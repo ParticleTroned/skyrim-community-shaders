@@ -627,9 +627,28 @@ bool TrackedShadowSlider(const char* label, float* value, float minimum, float m
 	shadowControls.at(label).maximum = maximum;
 	return changed;
 }
+namespace LightLimitFixDetail::SunShadowReuse
+{
+	bool available = true;
+	bool Available() { return available; }
+	bool TrackedShadowInt(const char* label, int* value, int minimum, int maximum, const char* format, ImGuiSliderFlags flags)
+	{
+		const bool changed = Util::Widgets::SliderInt(label, value, minimum, maximum, format, flags);
+		ObserveShadowControl(label);
+		shadowControls.at(label).minimum = static_cast<float>(minimum);
+		shadowControls.at(label).maximum = static_cast<float>(maximum);
+		return changed;
+	}
+	std::string failure;
+	std::atomic_bool suspended{ false };
+	std::string_view UnavailableReason() { return failure; }
+#include "settings_sun_reuse_under_test.h"
+}
 namespace LightLimitFixDetail::ShadowCulling
 {
 	std::atomic_bool available{ true };
+	std::atomic_bool subtreeAvailable{ true };
+	std::string subtreeFailure;
 	bool conflict = false;
 	std::string failure;
 #include "settings_shadow_culling_under_test.h"
@@ -2884,6 +2903,7 @@ int main()
 			for (const bool sps : { false, true }) {
 				conflict = sps;
 				available = !sps;
+				LightLimitFixDetail::SunShadowReuse::available = !sps;
 				for (const bool contact : { false, true }) {
 					LLFShadowsFixture shadows;
 					shadows.contact = contact;
@@ -2897,6 +2917,9 @@ int main()
 						require(shadows.correction == mode && shadows.contact == contact, "One correction choice stays editable independently of contact shadows and SPS");
 					}
 					const auto original = shadows.settings.ShadowCulling;
+					const auto cadence = shadowControls.at("Distant sun redraw interval");
+					require(cadence.minimum == 1 && cadence.maximum == 8 && original.sunRedrawInterval == 4 && cadence.disabled == sps,
+						"Sun redraw interval defaults to four, exposes 1..8, and respects its hook availability");
 					for (const char* slider : { "Sun shadow distance", "Torch shadow distance", "NPC distance" }) {
 						const auto observed = shadowControls.at(slider);
 						require(observed.minimum == 5 && observed.maximum == 300, "Existing shadow distance sliders retain 5..300 metres");
@@ -2932,6 +2955,7 @@ int main()
 			}
 			conflict = false;
 			available = true;
+			LightLimitFixDetail::SunShadowReuse::available = true;
 			LLFShadowsFixture noticeShadows;
 			const auto drawShadowNotice = [&] {
 				MenuUI::PageNoticeScope notices;
@@ -2947,6 +2971,7 @@ int main()
 				"Native shadow failure feedback must not move the controls");
 			require(shadowControls.at("Sun shadows").disabled && !shadowControls.at("Enable Point Light Contact Shadows").disabled,
 				"Native shadow failure leaves independent contact shadows editable");
+			require(!shadowControls.at("Distant sun redraw interval").disabled, "Caster-hook failure must not gate independent cascade reuse");
 			failure.clear();
 			available = true;
 			globals::features::vr.headset = false;
@@ -2971,6 +2996,12 @@ int main()
 				Validate(tuned);
 			};
 			enter("Small part radius", "25");
+			enter("Distant sun redraw interval", "8");
+			require(tuned.sunRedrawInterval == 8, "Sun redraw interval is editable");
+			enter("Distant sun redraw interval", "99");
+			require(tuned.sunRedrawInterval == 8, "Sun redraw interval clamps to eight");
+			enter("Distant sun redraw interval", "0");
+			require(tuned.sunRedrawInterval == 1, "Sun redraw interval clamps to every-frame drawing");
 			require(tuned.actorPartRadiusCentimeters == 25, "Small part size is independently editable in centimetres");
 			enter("Small part radius", "100");
 			require(tuned.actorPartRadiusCentimeters == MaximumActorPartRadiusCentimeters, "Small part size numeric entry is bounded");

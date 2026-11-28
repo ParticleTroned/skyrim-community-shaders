@@ -1,0 +1,14 @@
+Faster Shadows (Skyrim)
+Copyright (c) 2026 Asciimov
+
+Source: https://github.com/1001Bits/Faster-Shadows
+Source revision: ed8b34fbe920244f686db7e39e3969425b4cd316
+Reference directory: Skyrim/src
+License: MIT; the complete original notice is included in LICENSE beside
+this acknowledgment.
+
+CSX's Light Limit Fix distant sun-shadow reuse adapts Asciimov's cascade
+cadence and native pass-draining technique. CSX integrates it with its own
+shadow controls, settings, runtime hooks and validation. The adapted source
+retains Asciimov's copyright attribution. These notices accompany CSX's
+source and distributed packages.

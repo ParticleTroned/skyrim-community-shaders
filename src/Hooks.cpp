@@ -67,6 +67,7 @@
 #include "Features/InteriorSun.h"
 #include "Features/LightLimitFix.h"
 #include "Features/LightLimitFix/ShadowCulling.h"
+#include "Features/LightLimitFix/SunShadowReuse.h"
 #include "Features/PerformanceOverlay.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/TerrainBlending.h"
@@ -3081,6 +3082,8 @@ namespace Hooks
 		bool a_alphaTest,
 		uint32_t a_renderFlags)
 	{
+		if (LightLimitFixDetail::SunShadowReuse::Draining())
+			return;
 		if (ShouldSkipInvalidVRLightingMaterial(a_pass, a_technique) ||
 			ShouldSkipRenderPassForParticleLights(a_pass, a_technique) ||
 			LightLimitFixDetail::ShadowCulling::SkipShadowDraw(a_pass, a_technique)) {
@@ -3103,6 +3106,8 @@ namespace Hooks
 			bool a_alphaTest,
 			uint32_t a_renderFlags)
 		{
+			if (LightLimitFixDetail::SunShadowReuse::Draining())
+				return;
 			bool particleInvalidated = true;
 			if (ShouldSkipInvalidVRLightingMaterial(a_pass, a_technique) ||
 				ShouldSkipRenderPassForParticleLights(a_pass, a_technique, &particleInvalidated)) {
@@ -3143,6 +3148,8 @@ namespace Hooks
 			bool a_alphaTest,
 			uint32_t a_renderFlags)
 		{
+			if (LightLimitFixDetail::SunShadowReuse::Draining())
+				return;
 			if (ShouldSkipInvalidVRLightingMaterial(a_pass, a_technique) ||
 				ShouldSkipRenderPassForParticleLights(a_pass, a_technique) ||
 				LightLimitFixDetail::ShadowCulling::SkipShadowDraw(a_pass, a_technique)) {
@@ -3514,6 +3521,7 @@ namespace Hooks
 			REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
 		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately3>(
 			REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED));
+		LightLimitFixDetail::SunShadowReuse::NotifyDrawHooksInstalled();
 
 		// Patch render space in BSLightingShader::SetupGeometry to always use world space
 		// The variable updateEyePosition is set to 1 when not skinned. By patching to be 0 it will always use world space

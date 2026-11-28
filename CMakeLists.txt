@@ -856,6 +856,12 @@ install(
     DESTINATION ${CSX_PROJECT_LICENSE_DESTINATION}
     COMPONENT SKSE
 )
+install(
+    DIRECTORY
+        ${CMAKE_SOURCE_DIR}/package/SKSE/Plugins/CommunityShaders/Licenses/FasterShadows
+    DESTINATION ${CSX_PROJECT_LICENSE_DESTINATION}
+    COMPONENT SKSE
+)
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION SKSE/Plugins COMPONENT SKSE)
 install(
     FILES "${CSX_PROVENANCE_FINAL_MANIFEST}"
@@ -1974,6 +1980,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${_settings_ui_dir}/settings_lighting_pages_under_test.h"
             "${_settings_ui_dir}/settings_grass_under_test.h"
             "${_settings_ui_dir}/settings_shadow_culling_under_test.h"
+            "${_settings_ui_dir}/settings_sun_reuse_under_test.h"
             "${_settings_ui_dir}/settings_llf_shadows_under_test.h"
             "${_settings_ui_dir}/settings_point_shadow_correction_under_test.h"
             "${_settings_ui_dir}/settings_model_resolution_under_test.h"
@@ -2028,6 +2035,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Features/VolumetricLighting.cpp
             src/Features/LightLimitFix.cpp
             src/Features/LightLimitFix/ShadowCulling.cpp
+            src/Features/LightLimitFix/SunShadowReuse.cpp
             src/Features/FoliageLighting.cpp
             src/Features/FoliageLighting.h
             src/Features/SubsurfaceScattering.cpp
@@ -2056,6 +2064,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${_settings_ui_dir}/settings_lighting_pages_under_test.h"
             "${_settings_ui_dir}/settings_grass_under_test.h"
             "${_settings_ui_dir}/settings_shadow_culling_under_test.h"
+            "${_settings_ui_dir}/settings_sun_reuse_under_test.h"
             "${_settings_ui_dir}/settings_llf_shadows_under_test.h"
             "${_settings_ui_dir}/settings_point_shadow_correction_under_test.h"
             "${_settings_ui_dir}/settings_model_resolution_under_test.h"

@@ -6,6 +6,11 @@
 #include <stdexcept>
 #include <type_traits>
 
+namespace LightLimitFixDetail::SunShadowReuse
+{
+	void SetupResources() {}
+}
+
 using uint = std::uint32_t;
 using std::uint32_t;
 struct float3

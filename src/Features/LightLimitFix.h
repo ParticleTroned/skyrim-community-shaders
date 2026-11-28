@@ -350,7 +350,7 @@ public:
 	virtual json CapturePerformanceSettingsState() const override;
 	virtual bool SupportsPerformanceCostMeasurement() const override { return true; }
 	/** Includes deferred shadow requests in the overview state. */
-	bool IsPerformanceToggleEnabled() const override { return GetRequestedPointShadowCorrection() != PointShadowMode::Off || settings.EnableParticleLights || IsContactShadowsRequested() || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
+	bool IsPerformanceToggleEnabled() const override { return GetRequestedPointShadowCorrection() != PointShadowMode::Off || settings.EnableParticleLights || IsContactShadowsRequested() || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.ShadowCulling.sunRedrawInterval > 1 || settings.SkipRedundantLightAttach; }
 	/** Changes effect switches while retaining particle and shadow quality controls. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override
 	{
@@ -365,11 +365,12 @@ public:
 		settings.ShadowCulling.smallActorParts = a_enabled && defaults.ShadowCulling.smallActorParts;
 		settings.ShadowCulling.skipFlameEnclosure = a_enabled && defaults.ShadowCulling.skipFlameEnclosure;
 		settings.ShadowCulling.carriedLightNearCutoff = a_enabled && defaults.ShadowCulling.carriedLightNearCutoff;
+		settings.ShadowCulling.sunRedrawInterval = a_enabled ? defaults.ShadowCulling.sunRedrawInterval : 1;
 		settings.SkipRedundantLightAttach = a_enabled && defaults.SkipRedundantLightAttach;
 		LightLimitFixDetail::LightAttach::Invalidate();
 	}
 	virtual bool IsPerformanceCostMeasurementReady() const override;
-	virtual bool IsPerformanceCostMeasurementEnabled() const override { return GetEffectivePointShadowCorrection() != PointShadowMode::Off || settings.EnableParticleLights || settings.EnableContactShadows || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
+	virtual bool IsPerformanceCostMeasurementEnabled() const override { return GetEffectivePointShadowCorrection() != PointShadowMode::Off || settings.EnableParticleLights || settings.EnableContactShadows || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.ShadowCulling.sunRedrawInterval > 1 || settings.SkipRedundantLightAttach; }
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override
 	{
 		const Settings defaults{};
@@ -397,12 +398,14 @@ public:
 			settings.ShadowCulling.smallActorParts = defaults.ShadowCulling.smallActorParts;
 			settings.ShadowCulling.skipFlameEnclosure = defaults.ShadowCulling.skipFlameEnclosure;
 			settings.ShadowCulling.carriedLightNearCutoff = defaults.ShadowCulling.carriedLightNearCutoff;
+			settings.ShadowCulling.sunRedrawInterval = defaults.ShadowCulling.sunRedrawInterval;
 			return;
 		}
 
 		settings.EnableParticleLights = false;
 		SetContactShadowsEnabled(false);
 		settings.EnableParticleContactShadows = false;
+		settings.ShadowCulling.sunRedrawInterval = 1;
 		settings.ShadowCulling.sun = settings.ShadowCulling.torch = settings.ShadowCulling.actors = settings.ShadowCulling.smallActorParts = settings.ShadowCulling.skipFlameEnclosure = settings.ShadowCulling.carriedLightNearCutoff = false;
 	}
 	virtual json CapturePerformanceCostMeasurementState() const override

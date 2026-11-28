@@ -7,6 +7,7 @@
 #include "ShadowCullingSnapshot.h"
 #include "ShadowCullingSubtreePolicy.h"
 #include "State.h"
+#include "SunShadowReuse.h"
 #include "Utils/Game.h"
 #include "Utils/UI.h"
 #include <RE/B/BSCullingProcess.h>
@@ -646,6 +647,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			Util::Text::WrappedWarning("SPS is active, so CSX native shadow culling is inactive. Disable SPS and restart the game to use CSX native shadow culling.");
 		else if (!failure.empty())
 			MenuUI::PageNotice("Native shadow culling is unavailable.", MenuUI::NoticeKind::Error, failure);
+		SunShadowReuse::DrawSettings(settings.sunRedrawInterval);
 		const auto disabled = Util::DisableGuard(unavailable);
 		Util::Widgets::Checkbox("Sun shadows", &settings.sun);
 		Util::AddTooltip("Skip tiny distant sun-shadow casters. Both VR eyes and long shadows near the horizon remain protected.");
@@ -696,6 +698,7 @@ namespace LightLimitFixDetail::ShadowCulling
 	nlohmann::json Status(const Settings& settings)
 	{
 		nlohmann::json result{ { "settings", settings }, { "available", available.load() }, { "spsConflict", conflict }, { "error", failure } };
+		result["sunShadowReuse"] = SunShadowReuse::Status();
 		const auto captured = snapshot.Read();
 		result["active"] = active.load() && captured != nullptr;
 		result["shadowCameras"] = captured ? captured->cameraCount : 0;

@@ -6,6 +6,7 @@
 #include "InverseSquareLighting.h"
 #include "LightLimitFix/LightAttach.h"
 #include "LightLimitFix/ShadowCulling.h"
+#include "LightLimitFix/SunShadowReuse.h"
 #include "LightLimitFix/VRHookPolicy.h"
 #include "LinearLighting.h"
 #include "LocationContext.h"
@@ -1532,6 +1533,7 @@ void LightLimitFix::InvalidatePreparedPointLightColours()
 
 void LightLimitFix::SetupResources()
 {
+	LightLimitFixDetail::SunShadowReuse::SetupResources();
 	strictLightUploadValid = false;
 	frameChecker = {};
 	clusteredLightsAvailable = false;
@@ -1704,6 +1706,7 @@ void LightLimitFix::Reset()
 	LightLimitFixDetail::LightAttach::Update(settings.SkipRedundantLightAttach, settings.LightAttachRefreshFrames,
 		loaded && !globals::state->IsFeatureDisabled(GetShortName()));
 	LightLimitFixDetail::ShadowCulling::Update(settings.ShadowCulling, loaded && !globals::state->IsFeatureDisabled(GetShortName()));
+	LightLimitFixDetail::SunShadowReuse::Update(settings.ShadowCulling.sunRedrawInterval, loaded && !globals::state->IsFeatureDisabled(GetShortName()));
 	effectLightValidationCache.clear();
 	// Frame and load resets release retained lights outside the engine's queue lock.
 	sceneLightSnapshots.clear();
@@ -3335,6 +3338,7 @@ void LightLimitFix::PostPostLoad()
 	queuedEmitterIndices.reserve(static_cast<std::size_t>(MAX_LIGHTS) * 2u);
 	queuedBillboardIndices.reserve(static_cast<std::size_t>(MAX_LIGHTS) * 2u);
 	Hooks::Install();
+	LightLimitFixDetail::SunShadowReuse::Install();
 }
 
 void LightLimitFix::DataLoaded()

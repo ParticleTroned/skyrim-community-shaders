@@ -705,8 +705,12 @@ namespace
 				auto& lighting = globals::features::lightLimitFix;
 				if (args.contains("shadowCulling")) {
 					const auto status = LightLimitFixDetail::ShadowCulling::Status(lighting.settings.ShadowCulling);
-					if (!lighting.loaded || !status.at("available").get<bool>())
-						return json{ { "error", "CSX native shadow culling is unavailable; SPS retains control when loaded" }, { "errorCode", "feature_unavailable" } };
+					const auto& requested = args.at("shadowCulling");
+					const bool reuse = requested.contains("sunRedrawInterval");
+					const bool casters = requested.size() > (reuse ? 1u : 0u);
+					if (!lighting.loaded || (casters && !status.at("available").get<bool>()) ||
+						(reuse && !status.at("sunShadowReuse").at("available").get<bool>()))
+						return json{ { "error", "Requested CSX shadow controls are unavailable; inspect their status for the reason" }, { "errorCode", "feature_unavailable" } };
 					try {
 						lighting.settings.ShadowCulling = LightLimitFixDetail::ShadowCulling::Parse(args.at("shadowCulling"), lighting.settings.ShadowCulling);
 					} catch (const std::invalid_argument& error) {
@@ -864,6 +868,17 @@ namespace CSX::Api::FeatureDevBenchBridge
 				shadowResult[name] = { { "type", "integer" }, { "minimum", 0 } };
 			spec["description"] = spec["description"].get<std::string>() +
 			                      " shadow_culling also accepts sunSubtreePruning (default false). Complete static groups are pruned only when every child is protected by the existing sun-shadow policy. Native visibility-update, portal and custom-frustum contexts retain traversal. subtreeAvailable and subtreeError report installation; developer-only subtreesTested, subtreesPruned and subtreeGeometriesSkipped count proof attempts, complete branches and their geometry leaves, respectively. They are cumulative observations, not unique objects or measured frame-time savings.";
+			const json sunInterval{ { "type", "integer" }, { "minimum", 1 }, { "maximum", LightLimitFixDetail::SunShadowReuse::MaximumInterval }, { "default", LightLimitFixDetail::SunShadowReuse::DefaultInterval },
+				{ "description", "Farthest sun-cascade redraw interval in frames. 1 redraws every frame. Independent of caster culling; moving distant shadows may lag. Unavailable hooks retain native rendering." } };
+			spec["inputSchema"]["properties"]["shadowCulling"]["properties"]["sunRedrawInterval"] = sunInterval;
+			spec["outputSchema"]["properties"]["result"]["properties"]["settings"]["properties"]["sunRedrawInterval"] = sunInterval;
+			spec["outputSchema"]["properties"]["result"]["properties"]["sunShadowReuse"] = {
+				{ "type", "object" }, { "properties", { { "available", { { "type", "boolean" } } }, { "active", { { "type", "boolean" } } }, { "suspended", { { "type", "boolean" } } },
+														  { "error", { { "type", "string" } } }, { "mapsReused", { { "type", "integer" }, { "minimum", 0 } } },
+														  { "eyeCopiesSkipped", { { "type", "integer" }, { "minimum", 0 } } } } }
+			};
+			spec["description"] = spec["description"].get<std::string>() +
+			                      " shadow_culling also accepts sunRedrawInterval (integer 1..8, default 4), independently of sun caster culling. Only the farthest cascade can reuse its map; near cascades draw normally. Camera/view, sun, scene, owner, resource, settings and frame discontinuities refresh or invalidate retained maps. Native gathering and draining remain active, including VR; VR eye-to-map copies cannot overwrite a retained map. SPS or FasterShadows conflicts and unavailable hooks retain engine rendering. sunShadowReuse reports availability and the current request, not proof of a reused frame. Developer-only mapsReused counts retained native map calls (including volumetric maps); eyeCopiesSkipped counts suppressed VR copies. Menu Save persists the setting. Attribution and MIT license: Asciimov, Faster Shadows.";
 			spec["inputSchema"]["properties"]["action"]["enum"].push_back("skin");
 			spec["inputSchema"]["properties"]["skin"] = Skin::SettingsSchema();
 			spec["inputSchema"]["properties"]["skinOperation"] = { { "type", "string" }, { "enum", { "inspect", "reload" } } };

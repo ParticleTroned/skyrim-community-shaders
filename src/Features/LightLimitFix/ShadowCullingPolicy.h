@@ -2,6 +2,7 @@
 
 // Shadow-size and actor-part distance policy adapted from SPS, Copyright (c) 2026 dnai92.
 // Modified for CSX on 2026-10-30; GPL-3.0-or-later with the packaged SPS exceptions.
+#include "SunShadowReusePolicy.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -33,6 +34,7 @@ namespace LightLimitFixDetail::ShadowCulling
 		bool skipFlameEnclosure = true;
 		bool carriedLightNearCutoff = false;
 		bool sunSubtreePruning = false;
+		int sunRedrawInterval = SunShadowReuse::DefaultInterval;
 		float actorPartDistanceMeters = DefaultActorPartDistanceMeters, actorPartReturnDistanceMeters = DefaultActorPartReturnDistanceMeters;
 		float actorPartRadiusCentimeters = DefaultActorPartRadiusCentimeters;
 		bool operator==(const Settings&) const = default;
@@ -42,6 +44,8 @@ namespace LightLimitFixDetail::ShadowCulling
 	};
 	inline void Validate(const Settings& value)
 	{
+		if (value.sunRedrawInterval < 1 || value.sunRedrawInterval > SunShadowReuse::MaximumInterval)
+			throw std::invalid_argument("Sun redraw interval must be 1..8 frames");
 		if (!std::isfinite(value.sunDistanceMeters) || value.sunDistanceMeters < MinimumDistanceMeters || value.sunDistanceMeters > MaximumDistanceMeters ||
 			!std::isfinite(value.torchDistanceMeters) || value.torchDistanceMeters < MinimumDistanceMeters || value.torchDistanceMeters > MaximumDistanceMeters ||
 			!std::isfinite(value.actorDistanceMeters) || value.actorDistanceMeters < MinimumDistanceMeters || value.actorDistanceMeters > MaximumDistanceMeters)
@@ -73,6 +77,10 @@ namespace LightLimitFixDetail::ShadowCulling
 				if (!field.is_boolean())
 					throw std::invalid_argument(name + " must be boolean");
 				*flag = field.get<bool>();
+			} else if (name == "sunRedrawInterval") {
+				if (!field.is_number_integer() || field.get<double>() < 1 || field.get<double>() > SunShadowReuse::MaximumInterval)
+					throw std::invalid_argument("Sun redraw interval must be an integer in 1..8");
+				result.sunRedrawInterval = field.get<int>();
 			} else if (name == "minimumDistanceMeters" || name == "sunDistanceMeters" || name == "torchDistanceMeters" || name == "actorDistanceMeters" ||
 					   name == "actorPartDistanceMeters" || name == "actorPartReturnDistanceMeters" || name == "actorPartRadiusCentimeters") {
 				if (!field.is_number())
@@ -119,6 +127,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			{ "skipFlameEnclosure", settings.skipFlameEnclosure }, { "smallActorParts", settings.smallActorParts }, { "actorPartDistanceMeters", settings.actorPartDistanceMeters },
 			{ "carriedLightNearCutoff", settings.carriedLightNearCutoff },
 			{ "sunSubtreePruning", settings.sunSubtreePruning },
+			{ "sunRedrawInterval", settings.sunRedrawInterval },
 			{ "actorPartReturnDistanceMeters", settings.actorPartReturnDistanceMeters }, { "actorPartRadiusCentimeters", settings.actorPartRadiusCentimeters } };
 	}
 	inline void from_json(const nlohmann::json& value, Settings& settings) { settings = Parse(value, {}, true); }

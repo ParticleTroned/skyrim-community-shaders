@@ -469,6 +469,28 @@ are needed. Disabling remembered sizes also skips that learning work.
 Pressure detection, pending operations and reduced-texture restoration
 remain serviced; discretionary scanning shares a bounded frame budget.
 
+### Distant sun shadow reuse
+
+Light Limit Fix's **Shadow culling** controls include a **Distant sun redraw
+interval** from 1 to 8 frames, defaulting to 4. Only the farthest cascade
+reuses its map; nearer cascades redraw normally. An interval of 1 restores
+redraws every frame. Camera, sunlight, scene, ownership and resource changes
+force refreshes when the retained map is no longer suitable. Distant moving
+shadows can lag between refreshes. Reuse supports two or three cascades;
+other layouts retain native rendering.
+
+This implementation adapts the cascade cadence and native pass-draining
+technique from **Asciimov's**
+[Faster Shadows](https://github.com/1001Bits/Faster-Shadows), specifically
+its MIT-licensed Skyrim source. The
+[copyright and MIT license](package/SKSE/Plugins/CommunityShaders/Licenses/FasterShadows/LICENSE)
+and [acknowledgment](package/SKSE/Plugins/CommunityShaders/Licenses/FasterShadows/NOTICE.txt)
+are included with CSX packages. CSX retains native shadow collection and
+accumulator draining, including VR's two camera paths. In VR, retained maps
+also suppress the native eye-to-map copy that would overwrite their depth.
+Conflicting shadow-cache plugins or unavailable hooks retain normal engine
+rendering.
+
 ### SKSE Plugin API
 
 [LGPL-3.0-or-later](COPYING.LESSER): `include/VRAPI/CSinterface001.h` and

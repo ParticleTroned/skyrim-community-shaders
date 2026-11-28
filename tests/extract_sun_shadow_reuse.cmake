@@ -1,0 +1,8 @@
+include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+file(READ "${PROJECT_ROOT}/src/Features/LightLimitFix/SunShadowReuse.cpp" source)
+extract_between("${source}" "\t\tstruct History\n" "\n\t\tbool Available()" "sun_reuse_history.h")
+extract_between("${source}" "\t\ttemplate <class Descriptor>\n\t\tvoid RenderFar(" "\n\t\ttemplate <class Descriptor>\n\t\tvoid RenderDescriptor(" "sun_reuse_render.h")
+file(READ "${PROJECT_ROOT}/src/Api/FeatureDevBenchBridge.cpp" bridge)
+extract_between("${bridge}" "\t\t\tconst json sunInterval{" "\n\t\t\tspec[\"inputSchema\"][\"properties\"][\"action\"][\"enum\"].push_back(\"skin\");" "sun_reuse_schema.h")
+extract_between("${bridge}" "\t\t\tif (action == \"shadow_culling\") {" "\n\t\t\tif (action == \"texture_streaming\") {" "sun_reuse_action.h")

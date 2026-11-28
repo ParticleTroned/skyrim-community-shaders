@@ -6,6 +6,25 @@ add_controller_test(shadow_culling_bounds_test ShadowCullingBounds tests/shadow_
 target_link_libraries(shadow_culling_bounds_test PRIVATE nlohmann_json::nlohmann_json)
 add_controller_test(shadow_culling_subtree_test ShadowCullingSubtree tests/shadow_culling_subtree_test.cpp)
 target_link_libraries(shadow_culling_subtree_test PRIVATE nlohmann_json::nlohmann_json)
+add_controller_test(sun_shadow_reuse_test SunShadowReuse tests/sun_shadow_reuse_test.cpp)
+target_link_libraries(sun_shadow_reuse_test PRIVATE nlohmann_json::nlohmann_json)
+set(_sun_reuse_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/sun-shadow-reuse")
+set(_sun_reuse_headers "${_sun_reuse_dir}/sun_reuse_history.h" "${_sun_reuse_dir}/sun_reuse_render.h"
+    "${_sun_reuse_dir}/sun_reuse_schema.h" "${_sun_reuse_dir}/sun_reuse_action.h")
+add_custom_command(OUTPUT ${_sun_reuse_headers}
+    COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+        "-DOUTPUT_DIRECTORY=${_sun_reuse_dir}" -P "${PROJECT_SOURCE_DIR}/tests/extract_sun_shadow_reuse.cmake"
+    DEPENDS src/Features/LightLimitFix/SunShadowReuse.cpp src/Api/FeatureDevBenchBridge.cpp tests/extract_sun_shadow_reuse.cmake tests/extract_source_region.cmake
+    VERBATIM)
+add_controller_test(sun_shadow_reuse_runtime_test SunShadowReuseRuntime tests/sun_shadow_reuse_runtime_test.cpp)
+target_sources(sun_shadow_reuse_runtime_test PRIVATE ${_sun_reuse_headers})
+target_include_directories(sun_shadow_reuse_runtime_test PRIVATE "${_sun_reuse_dir}")
+target_link_libraries(sun_shadow_reuse_runtime_test PRIVATE nlohmann_json::nlohmann_json)
+target_compile_definitions(sun_shadow_reuse_runtime_test PRIVATE DEVBENCH_BRIDGE_ENABLED)
+if(MSVC)
+    target_compile_options(sun_shadow_reuse_test PRIVATE "$<$<CONFIG:Release>:/fp:fast>")
+    target_compile_options(sun_shadow_reuse_runtime_test PRIVATE "$<$<CONFIG:Release>:/fp:fast>")
+endif()
 
 set(_shadow_culling_draw_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/shadow-culling-draw")
 set(_shadow_culling_draw_headers

@@ -22,6 +22,7 @@ struct DynamicCubemaps : Feature
 public:
 	static constexpr uint32_t kPerformanceCubemapResolution = 128;
 	static constexpr uint32_t kQualityCubemapResolution = 256;
+	static constexpr uint32_t kMaxCubemapMipLevels = std::bit_width(kQualityCubemapResolution);
 
 	const std::string defaultDynamicCubeMapSavePath = "Data\\textures\\DynamicCubemaps";
 
@@ -37,11 +38,11 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(SpecularMapFilterSettingsCB);
 
 	Util::LazyShader<ID3D11ComputeShader> specularIrradianceCS;
-	std::unique_ptr<ConstantBuffer> spmapCB;
+	std::array<std::unique_ptr<Buffer>, kMaxCubemapMipLevels - 1> spmapCBs;
 	Texture2D* envTexture = nullptr;
 	Texture2D* envReflectionsTexture = nullptr;
 	std::unique_ptr<Texture2D> envFilteredTexture;
-	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> filteredUAVs;
+	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kMaxCubemapMipLevels - 1> filteredUAVs;
 
 	// Reflection capture
 
@@ -145,7 +146,7 @@ public:
 	STATIC_ASSERT_ALIGNAS_16(BC6HEncodeCB);
 
 	Util::LazyShader<ID3D11ComputeShader> bc6hEncodeCS;
-	std::unique_ptr<ConstantBuffer> bc6hEncodeCB;
+	std::array<std::unique_ptr<Buffer>, kMaxCubemapMipLevels> bc6hEncodeCBs;
 
 	winrt::com_ptr<ID3D11ShaderResourceView> envFilteredTextureArraySRV;
 
@@ -157,7 +158,7 @@ public:
 	uint32_t bc6hMipLevels = 0;
 	uint32_t bc6hScratchMipLevels = 0;
 
-	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 9> bc6hScratchUAVs;
+	std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, kMaxCubemapMipLevels> bc6hScratchUAVs;
 
 	// Editor window
 

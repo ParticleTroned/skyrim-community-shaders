@@ -4,6 +4,8 @@
 
 #include <DDSTextureLoader.h>
 #include <DirectXTex.h>
+#include <cstddef>
+#include <cstring>
 
 #include "FoveatedCommon.h"
 #include "GpuPass.h"
@@ -60,6 +62,18 @@ uint32_t DynamicCubemaps::GetCubemapResolutionForResourceCreation()
 
 namespace
 {
+	template <class T>
+	std::unique_ptr<Buffer> CreateCubemapMipConstants(const T& a_data, const char* a_name)
+	{
+		auto desc = ConstantBufferDesc<T>(false);
+		desc.Usage = D3D11_USAGE_IMMUTABLE;
+		// Initial data must cover the wrapper's full aligned allocation, including padding.
+		std::array<std::byte, GetCBufferSize(sizeof(T))> bytes{};
+		std::memcpy(bytes.data(), &a_data, sizeof(T));
+		D3D11_SUBRESOURCE_DATA initial{ bytes.data(), 0, 0 };
+		return std::make_unique<Buffer>(desc, &initial, a_name);
+	}
+
 	constexpr uint32_t kHighPriorityCubemapTaskBudget = 8;
 	constexpr uint32_t kWetnessCubemapCadence = 2;
 	constexpr uint32_t kFakeReflectionCubemapCadence = 4;
@@ -642,19 +656,14 @@ bool DynamicCubemaps::Irradiance(bool a_reflections)
 		context->CSSetSamplers(0, 1, &computeSampler);
 		context->CSSetShader(shader, nullptr, 0);
 
-		ID3D11Buffer* buffer = spmapCB->CB();
-		context->CSSetConstantBuffers(0, 1, &buffer);
-
-		float const delta_roughness = 1.0f / std::max(float(mipLevels - 1), 1.0f);
-
 		std::uint32_t size = std::max(envTexture->desc.Width, envTexture->desc.Height) / 2;
 
 		CS_GPU_PASS_SELECT(a_reflections, "DynamicCubemaps::IrradianceReflections", "DynamicCubemaps::Irradiance");
 		for (std::uint32_t level = 1; level < mipLevels; level++, size /= 2) {
 			const UINT numGroups = (UINT)std::max(1u, (size + 7u) / 8u);
 
-			const SpecularMapFilterSettingsCB spmapConstants = { level * delta_roughness };
-			spmapCB->Update(spmapConstants);
+			auto* buffer = spmapCBs[level - 1]->resource.get();
+			context->CSSetConstantBuffers(0, 1, &buffer);
 
 			auto uav = filteredUAVs[level - 1].get();
 
@@ -691,9 +700,6 @@ bool DynamicCubemaps::CompressToBC6H(bool a_reflections)
 	context->CSSetShader(shader, nullptr, 0);
 	context->CSSetShaderResources(0, 1, &srcSRV);
 
-	ID3D11Buffer* cb = bc6hEncodeCB->CB();
-	context->CSSetConstantBuffers(0, 1, &cb);
-
 	std::uint32_t mipDim = std::max(envTexture->desc.Width, envTexture->desc.Height);
 
 	{
@@ -704,11 +710,8 @@ bool DynamicCubemaps::CompressToBC6H(bool a_reflections)
 			std::uint32_t blocksX = std::max(1u, srcWidth / 4);
 			std::uint32_t blocksY = std::max(1u, srcHeight / 4);
 
-			BC6HEncodeCB cbData{};
-			cbData.TextureSizeInBlocksX = blocksX;
-			cbData.TextureSizeInBlocksY = blocksY;
-			cbData.MipLevel = level;
-			bc6hEncodeCB->Update(cbData);
+			auto* buffer = bc6hEncodeCBs[level]->resource.get();
+			context->CSSetConstantBuffers(0, 1, &buffer);
 
 			auto* uav = bc6hScratchUAVs[level].get();
 			context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
@@ -838,7 +841,6 @@ void DynamicCubemaps::UpdateCubemap(void (*a_beforeMainRead)(void*), void* a_con
 	auto context = globals::d3d::context;
 	if (!context || !captureResourcesReady)
 		return;
-	Util::BindSharedDataConstantBuffersForCS(context);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	if (captureRefreshRequested.exchange(false, std::memory_order_acq_rel)) {
 		resetCapture[0] = resetCapture[1] = true;
@@ -875,6 +877,7 @@ void DynamicCubemaps::UpdateCubemap(void (*a_beforeMainRead)(void*), void* a_con
 	if (!ShouldRunCurrentCubemapTask(foveationState.cadenceEnabled, foveationState.visibilityThrottleEnabled)) {
 		return;
 	}
+	Util::BindSharedDataConstantBuffersForCS(context);
 
 	switch (nextTask) {
 	case NextTask::kCapture:
@@ -950,7 +953,9 @@ bool DynamicCubemaps::SetupCapturePublicationResources(const D3D11_TEXTURE2D_DES
 		auto device = globals::d3d::device;
 		auto filtered = std::make_unique<Texture2D>(a_desc, "DynamicCubemaps::EnvFiltered");
 		filtered->CreateSRV(a_srvDesc);
-		std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 8> views;
+		decltype(filteredUAVs) views;
+		decltype(spmapCBs) constants;
+		const float deltaRoughness = 1.0f / float(a_desc.MipLevels - 1);
 		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
 		uavDesc.Format = a_desc.Format;
 		uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
@@ -959,6 +964,8 @@ bool DynamicCubemaps::SetupCapturePublicationResources(const D3D11_TEXTURE2D_DES
 			uavDesc.Texture2DArray.MipSlice = level;
 			DX::ThrowIfFailed(device->CreateUnorderedAccessView(filtered->resource.get(), &uavDesc, views[level - 1].put()));
 			Util::SetResourceName(views[level - 1].get(), "DynamicCubemaps::EnvFiltered UAV mip%u", level);
+			const SpecularMapFilterSettingsCB data{ level * deltaRoughness };
+			constants[level - 1] = CreateCubemapMipConstants(data, std::format("DynamicCubemaps::SpecularConstants mip{}", level).c_str());
 		}
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC arrayDesc{};
@@ -978,6 +985,7 @@ bool DynamicCubemaps::SetupCapturePublicationResources(const D3D11_TEXTURE2D_DES
 
 		envFilteredTexture = std::move(filtered);
 		filteredUAVs = std::move(views);
+		spmapCBs = std::move(constants);
 		envFilteredTextureArraySRV = std::move(arrayView);
 		captureLightingState = std::move(lighting);
 		return true;
@@ -1020,6 +1028,7 @@ bool DynamicCubemaps::SetupCompressionResources(const D3D11_TEXTURE2D_DESC& a_de
 	auto tailScratch = std::make_unique<Texture2D>(tailDesc, "DynamicCubemaps::BC6HTailScratch");
 
 	decltype(bc6hScratchUAVs) views;
+	decltype(bc6hEncodeCBs) constants;
 	D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
 	uavDesc.Format = scratchDesc.Format;
 	uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
@@ -1031,6 +1040,9 @@ bool DynamicCubemaps::SetupCompressionResources(const D3D11_TEXTURE2D_DESC& a_de
 		auto* texture = (tail ? tailScratch : scratch).get();
 		DX::ThrowIfFailed(device->CreateUnorderedAccessView(texture->resource.get(), &uavDesc, views[level].put()));
 		Util::SetResourceName(views[level].get(), "DynamicCubemaps::%s UAV mip%u", tail ? "BC6HTailScratch" : "BC6HScratch", level);
+		const auto blocks = std::max(1u, (a_desc.Width >> level) / 4);
+		const BC6HEncodeCB data{ blocks, blocks, level, 0 };
+		constants[level] = CreateCubemapMipConstants(data, std::format("DynamicCubemaps::BC6HConstants mip{}", level).c_str());
 	}
 
 	D3D11_TEXTURE2D_DESC compressedDesc{};
@@ -1056,6 +1068,7 @@ bool DynamicCubemaps::SetupCompressionResources(const D3D11_TEXTURE2D_DESC& a_de
 	bc6hScratchTexture = std::move(scratch);
 	bc6hTailScratchTexture = std::move(tailScratch);
 	bc6hScratchUAVs = std::move(views);
+	bc6hEncodeCBs = std::move(constants);
 	envTextureBC6H = std::move(environment);
 	envReflectionsTextureBC6H = std::move(reflections);
 	bc6hScratchMipLevels = scratchMipLevels;
@@ -1205,14 +1218,6 @@ void DynamicCubemaps::SetupResourcesImpl()
 			return;
 
 		updateCubemapCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<UpdateCubemapCB>(), "DynamicCubemaps::UpdateCubemapCB");
-	}
-
-	{
-		bc6hEncodeCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<BC6HEncodeCB>(), "DynamicCubemaps::BC6HEncodeCB");
-	}
-
-	{
-		spmapCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<SpecularMapFilterSettingsCB>(), "DynamicCubemaps::SpmapCB");
 	}
 
 	{

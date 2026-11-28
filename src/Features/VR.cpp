@@ -245,6 +245,24 @@ namespace
 		return std::max(2.0f, std::round(toggleHeight * 0.25f));
 	}
 
+	void RenderOverlayDrawData(ImDrawData* a_drawData, ID3D11Texture2D* a_texture)
+	{
+		if (!a_drawData || !a_texture || !std::isfinite(a_drawData->DisplaySize.x) ||
+			!std::isfinite(a_drawData->DisplaySize.y) || a_drawData->DisplaySize.x <= 0 || a_drawData->DisplaySize.y <= 0)
+			return;
+		D3D11_TEXTURE2D_DESC desc{};
+		a_texture->GetDesc(&desc);
+		const ImVec2 scale(float(desc.Width) / a_drawData->DisplaySize.x, float(desc.Height) / a_drawData->DisplaySize.y);
+		if (!std::isfinite(scale.x) || !std::isfinite(scale.y) || scale.x <= 0 || scale.y <= 0)
+			return;
+
+		// Both attachment modes share logical coordinates, even on a shorter controller texture.
+		const ImVec2 previousScale = a_drawData->FramebufferScale;
+		const SKSE::stl::scope_exit restoreScale([&] { a_drawData->FramebufferScale = previousScale; });
+		a_drawData->FramebufferScale = scale;
+		ImGui_ImplDX11_RenderDrawData(a_drawData);
+	}
+
 	bool ShouldDrawCustomVRCursorDot(bool a_visible, const ImVec2& a_cursorPos, const ImVec2& a_displaySize)
 	{
 		if (!a_visible ||
@@ -3091,7 +3109,7 @@ void VR::UpdateVROverlayPosition()
 	float baseWidth = 1.0f;
 	const float menuScale = GetEffectiveMenuScale();
 	float overlayWidth = baseWidth * GetEffectiveHMDMenuScale();
-	float hmdOverlayHeight = overlayWidth * VR::Config::kHMDOverlayAspect;
+	float hmdOverlayHeight = VR::Config::GetHMDOverlayTransformHeight(overlayWidth);
 	float controllerOverlayHeight = baseWidth * menuScale * VR::Config::kOverlayAspect;
 	const Vector3 hmdOffset = GetEffectiveHMDMenuOffset();
 	const bool showingClosedMenuOverlay = IsClosedMenuStatusOverlayActive();
@@ -3888,8 +3906,8 @@ void VR::SubmitOverlayFrame()
 		const ImVec2 customCursorPos = customVRCursorPos;
 		const OverlayType customCursorOverlayType = customVRCursorOverlayType;
 
-		auto renderImGuiToTexture = [&](ID3D11RenderTargetView* targetRTV, OverlayType targetOverlayType) {
-			if (!targetRTV) {
+		auto renderImGuiToTexture = [&](ID3D11Texture2D* targetTexture, ID3D11RenderTargetView* targetRTV, OverlayType targetOverlayType) {
+			if (!targetTexture || !targetRTV) {
 				return;
 			}
 
@@ -3923,9 +3941,9 @@ void VR::SubmitOverlayFrame()
 				cursorAugmentedDrawData.CmdListsCount = cursorAugmentedDrawData.CmdLists.Size;
 				cursorAugmentedDrawData.TotalIdxCount += cursorDrawList.IdxBuffer.Size;
 				cursorAugmentedDrawData.TotalVtxCount += cursorDrawList.VtxBuffer.Size;
-				ImGui_ImplDX11_RenderDrawData(&cursorAugmentedDrawData);
+				RenderOverlayDrawData(&cursorAugmentedDrawData, targetTexture);
 			} else {
-				ImGui_ImplDX11_RenderDrawData(renderDrawData);
+				RenderOverlayDrawData(renderDrawData, targetTexture);
 			}
 			globals::d3d::context->OMSetRenderTargets(1, &oldRTV, nullptr);
 			ID3D11ShaderResourceView* mipSRV = targetOverlayType == OverlayType::HMD ?
@@ -3936,7 +3954,8 @@ void VR::SubmitOverlayFrame()
 			}
 		};
 
-		renderImGuiToTexture(menuRTV.get(), OverlayType::HMD);
+		if (wantsHMDOverlay)
+			renderImGuiToTexture(menuTexture.get(), menuRTV.get(), OverlayType::HMD);
 
 		const bool controllerTextureUsedByIVROverlay = useIVROverlay && wantsControllerOverlay;
 		const bool controllerTextureUsedByInScene = useInSceneOverlay && wantsControllerOverlay;
@@ -3945,7 +3964,7 @@ void VR::SubmitOverlayFrame()
 			menuControllerRTV &&
 			(controllerTextureUsedByIVROverlay || controllerTextureUsedByInScene);
 		if (shouldRenderControllerTexture) {
-			renderImGuiToTexture(menuControllerRTV.get(), OverlayType::Controller);
+			renderImGuiToTexture(menuControllerTexture.get(), menuControllerRTV.get(), OverlayType::Controller);
 		}
 
 		if (useInSceneOverlay) {

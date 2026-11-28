@@ -22,6 +22,7 @@ set(_menu_frame_test_headers
     "${_menu_frame_test_dir}/menu_water_status_stack_under_test.h"
     "${_menu_frame_test_dir}/menu_shader_status_stack_under_test.h"
     "${_menu_frame_test_dir}/menu_desktop_status_under_test.h"
+    "${_menu_frame_test_dir}/menu_desktop_mirror_transform_under_test.h"
     "${_menu_frame_test_dir}/menu_feature_overlays_under_test.h"
     "${_menu_frame_test_dir}/menu_main_dockspace_under_test.h"
     "${_menu_frame_test_dir}/menu_font_size_under_test.h"

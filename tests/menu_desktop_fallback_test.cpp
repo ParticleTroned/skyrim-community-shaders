@@ -1,3 +1,4 @@
+#include "Menu/Layout.h"
 #include "Menu/OverlayPolicy.h"
 
 #include <fmt/format.h>
@@ -275,6 +276,7 @@ struct OverlayRenderer
 #include "menu_gamepad_filter_under_test.h"
 
 #include "menu_canvas_size_under_test.h"
+#include "menu_desktop_mirror_transform_under_test.h"
 #include "menu_font_size_under_test.h"
 #include "menu_frame_initialization_under_test.h"
 #include "menu_overlay_display_under_test.h"
@@ -322,8 +324,19 @@ void CheckCanvasAndFontFallback()
 		vr.selectedAttachMode = mode;
 		uint32_t width = 0, height = 0;
 		Require(vr.GetMenuCanvasSize(width, height) && width == 1920 &&
-					height == (mode == AttachMode::ControllerOnly ? 1080u : 1620u),
+					height == (mode == AttachMode::ControllerOnly ? 1080u : 1920u),
 			"Compatible VR canvas dimensions changed");
+		if (mode != AttachMode::ControllerOnly) {
+			for (const float desktopSide : { 1374.0f, 1530.0f, 1920.0f }) {
+				float scale = 0, offsetX = 0, offsetY = 0;
+				Require(ComputeDesktopMirrorTransform(float(width), float(height), desktopSide, desktopSide,
+							scale, offsetX, offsetY),
+					"HMD canvas cannot map to a square desktop window");
+				const float bottom = offsetY + (float(height) - MenuUI::Layout::CanvasPadding) * scale;
+				Require(std::abs(desktopSide - bottom - MenuUI::Layout::CanvasPadding * scale) < .01f,
+					"HMD mirror leaves unused desktop space below the expanded menu");
+			}
+		}
 		const auto queries = swapChain.queries;
 		Require(std::abs(ThemeManager::ResolveFontSize(*menu) - (mode == AttachMode::ControllerOnly ? 27.0f : 37.8f)) < 0.01f &&
 					swapChain.queries == queries,

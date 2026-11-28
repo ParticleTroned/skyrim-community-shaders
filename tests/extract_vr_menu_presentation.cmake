@@ -7,6 +7,7 @@ file(READ "${PROJECT_ROOT}/src/Features/VR.cpp" _vr)
 file(READ "${PROJECT_ROOT}/src/Utils/VRUtils.h" _utils_header)
 file(READ "${PROJECT_ROOT}/src/Utils/VRUtils.cpp" _utils)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+extract_between("${_vr}" "\tvoid RenderOverlayDrawData(" "\tbool ShouldDrawCustomVRCursorDot(" "vr_menu_texture_render_under_test.h")
 extract_between("${_header}"
     "static constexpr int kOverlayWidth"
     "static constexpr float kDefaultMenuScale"

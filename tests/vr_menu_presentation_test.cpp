@@ -276,10 +276,11 @@ namespace
 		const Matrix sceneScale = hmd ? VR::Config::CreateHMDOverlayScaleMatrix(scale) :
 		                                VR::Config::CreateOverlayScaleMatrix(scale);
 		const Matrix scene = sceneScale * placement;
+		const float transformHeight = hmd ? VR::Config::GetHMDOverlayTransformHeight(scale) : scale * aspect;
 		auto fixedTransform = MatrixToHmdMatrix34(placement);
-		ScaleOverlayTransform(fixedTransform, scale, scale * aspect);
+		ScaleOverlayTransform(fixedTransform, scale, transformHeight);
 		const Matrix native = relative ?
-		                          HmdMatrix34ToMatrix(CreateControllerOverlayTransform(offset.x, offset.y, offset.z, scale, scale * aspect)) * anchor :
+		                          HmdMatrix34ToMatrix(CreateControllerOverlayTransform(offset.x, offset.y, offset.z, scale, transformHeight)) * anchor :
 		                          HmdMatrix34ToMatrix(fixedTransform);
 		const auto toGeometry = [](const Vector3& v) { return WandSurfaceGeometry::Vector{ v.x, v.y, v.z }; };
 		const Vector3 topLeft = Vector3::Transform(Vector3(-0.5f, 0.5f, 0.0f), scene);
@@ -294,8 +295,10 @@ namespace
 			const float actualWidth = (Vector3::Transform(Vector3(0.5f, 0.5f, 0), scene) - topLeft).Length();
 			const float actualHeight = (Vector3::Transform(Vector3(-0.5f, -0.5f, 0), scene) - topLeft).Length();
 			const float referenceWidth = referenceScale * referenceScale / VRMenuPositioningPolicy::ScaleReferenceDistance;
+			// Preserve the 1920x1620 presentation's pixel proportions as the canvas grows.
+			const float referencePixelHeight = referenceWidth * 0.84375f * 0.84375f / 1620.0f;
 			if (std::abs(actualWidth / distance - referenceWidth) > 1e-5f ||
-				std::abs(actualHeight / distance - referenceWidth * aspect * aspect) > 1e-5f)
+				std::abs(actualHeight / distance / VR::Config::kHMDOverlayHeight - referencePixelHeight) > 1e-7f)
 				++failures;
 		}
 		Vector3 normal = placement.Backward();

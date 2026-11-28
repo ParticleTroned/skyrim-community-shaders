@@ -85,15 +85,15 @@ public:
 		static constexpr int kOverlayWidth = 1920;
 		static constexpr int kOverlayHeight = 1080;
 		static constexpr float kOverlayAspect = static_cast<float>(kOverlayHeight) / static_cast<float>(kOverlayWidth);
-		// Logical HMD menu layout is slightly less tall than the backing texture so the
-		// panel can fill more horizontal space while preserving a stable in-headset ratio.
+		// The baseline panel aspect reserves headroom before extending its lower edge.
 		static constexpr float kHMDMenuHeightScale = 1.4f;
 		static constexpr float kHMDMenuAspect = kOverlayAspect * kHMDMenuHeightScale;
-		// HMD presentation is intentionally taller than the controller texture so the menu does not read as a wide panel in-headset.
-		static constexpr float kHMDOverlayHeightScale = 1.5f;
+		// A square HMD canvas lets square desktop windows use their full height.
 		static constexpr int kHMDOverlayWidth = kOverlayWidth;
-		static constexpr int kHMDOverlayHeight = static_cast<int>(kOverlayHeight * kHMDOverlayHeightScale);
+		static constexpr int kHMDOverlayHeight = kHMDOverlayWidth;
 		static constexpr float kHMDOverlayAspect = static_cast<float>(kHMDOverlayHeight) / static_cast<float>(kHMDOverlayWidth);
+		// Preserve the original headset pixel proportions as the shared canvas grows.
+		static constexpr float kHMDOverlayReferenceAspect = kOverlayAspect * 1.5f;
 
 		/** Match IVROverlay's width, texture aspect and transform scaling on every menu path. */
 		static inline Matrix CreateOverlayScaleMatrix(float scale, float aspect = kOverlayAspect)
@@ -102,10 +102,18 @@ public:
 			return Matrix::CreateScale(extent.width, extent.height, scale);
 		}
 
-		/** Use the HMD texture aspect with the same dimensions as native IVROverlay. */
+		/** Preserve HMD text and control proportions independently of canvas height. */
+		static constexpr float GetHMDOverlayTransformHeight(float scale)
+		{
+			return scale * kHMDOverlayReferenceAspect;
+		}
+
+		/** Match the native HMD surface around the saved menu center. */
 		static inline Matrix CreateHMDOverlayScaleMatrix(float scale)
 		{
-			return CreateOverlayScaleMatrix(scale, kHMDOverlayAspect);
+			const auto extent = WandSurfaceGeometry::GetNativeOverlayExtent(
+				scale, scale, GetHMDOverlayTransformHeight(scale), kHMDOverlayAspect);
+			return Matrix::CreateScale(extent.width, extent.height, scale);
 		}
 
 		static constexpr float kDefaultMenuScale = 1.7f;      ///< Default overlay scale factor

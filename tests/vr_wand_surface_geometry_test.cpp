@@ -96,7 +96,7 @@ namespace
 		if (!Near(defaultExtent.width, 4.0f) || !Near(defaultExtent.height, 2.84765625f))
 			return false;
 		for (const float scale : { 0.5f, 1.0f, 1.5f, 2.0f }) {
-			if (!CoversHMDPresentationExtent(scale, 1620.0f) || !CoversHMDPresentationExtent(scale, 1080.0f))
+			if (!CoversHMDPresentationExtent(scale, 1920.0f) || !CoversHMDPresentationExtent(scale, 1620.0f) || !CoversHMDPresentationExtent(scale, 1080.0f))
 				return false;
 		}
 		return true;

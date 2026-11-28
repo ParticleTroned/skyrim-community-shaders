@@ -64,13 +64,13 @@ namespace
 	bool CheckDesktopMirrorMapping()
 	{
 		bool passed = true;
-		for (const ImVec2 canvas : { ImVec2(1920, 1620), ImVec2(1920, 1080) }) {
-			for (const ImVec2 buffer : { ImVec2(1920, 1080), ImVec2(1440, 1600), ImVec2(3840, 2160) }) {
+		for (const ImVec2 canvas : { ImVec2(1920, 1920), ImVec2(1920, 1620), ImVec2(1920, 1080) }) {
+			for (const ImVec2 buffer : { ImVec2(1374, 1374), ImVec2(1530, 1530), ImVec2(1920, 1080), ImVec2(1440, 1600), ImVec2(3840, 2160) }) {
 				for (const ImVec2 client : { buffer, ImVec2(960, 540), ImVec2(2560, 1440), ImVec2(1000, 1500) }) {
 					clientRect = { 0, 0, static_cast<long>(client.x), static_cast<long>(client.y) };
 					const float scale = std::min(buffer.x / canvas.x, buffer.y / canvas.y);
 					const ImVec2 offset((buffer.x - canvas.x * scale) * .25f, (buffer.y - canvas.y * scale) * .25f);
-					for (const ImVec2 uv : { ImVec2(.1f, .1f), ImVec2(.5f, .5f), ImVec2(.9f, .9f) }) {
+					for (const ImVec2 uv : { ImVec2(.1f, .1f), ImVec2(.5f, .5f), ImVec2(.9f, .9f), ImVec2(.995f, .995f) }) {
 						const ImVec2 expected(uv.x * canvas.x, uv.y * canvas.y);
 						screenCursor = {
 							std::lround((expected.x * scale + offset.x) * client.x / buffer.x),

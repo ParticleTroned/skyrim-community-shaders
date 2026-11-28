@@ -257,7 +257,7 @@ bool CheckWindowGeometry()
 	Menu menu;
 	for (bool vr : { false, true }) {
 		REL::Module::vr = vr;
-		for (ImVec2 canvas : { ImVec2(640, 480), ImVec2(1920, 1080), ImVec2(1920, 1620) }) {
+		for (ImVec2 canvas : { ImVec2(640, 480), ImVec2(1920, 1080), ImVec2(1920, 1620), ImVec2(1920, 1920) }) {
 			ImGui::GetIO().DisplaySize = canvas;
 			ImGui::GetStyle().WindowMinSize = { 8000, 8000 };
 			ImGui::NewFrame();
@@ -299,7 +299,7 @@ bool CheckWindowHeight()
 	Menu menu;
 	for (bool vr : { false, true }) {
 		REL::Module::vr = vr;
-		for (ImVec2 canvas : { ImVec2(1920, 1080), ImVec2(1920, 1620) }) {
+		for (ImVec2 canvas : { ImVec2(1920, 1080), ImVec2(1920, 1620), ImVec2(1920, 1920) }) {
 			ImGui::GetIO().DisplaySize = canvas;
 			menu.resetLayout = true;
 			for (const float top : { 100.0f, 400.0f, 320.0f, 160.0f }) {

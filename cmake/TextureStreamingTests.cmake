@@ -4,6 +4,8 @@ target_link_libraries(texture_streaming_policy_test PRIVATE nlohmann_json::nlohm
 
 add_controller_test(shadow_culling_bounds_test ShadowCullingBounds tests/shadow_culling_bounds_test.cpp)
 target_link_libraries(shadow_culling_bounds_test PRIVATE nlohmann_json::nlohmann_json)
+add_controller_test(shadow_culling_subtree_test ShadowCullingSubtree tests/shadow_culling_subtree_test.cpp)
+target_link_libraries(shadow_culling_subtree_test PRIVATE nlohmann_json::nlohmann_json)
 
 set(_shadow_culling_draw_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/shadow-culling-draw")
 set(_shadow_culling_draw_headers
@@ -13,6 +15,7 @@ set(_shadow_culling_draw_headers
     "${_shadow_culling_draw_dir}/shadow_culling_draw.h"
     "${_shadow_culling_draw_dir}/shadow_culling_history.h"
     "${_shadow_culling_draw_dir}/shadow_culling_capture.h"
+    "${_shadow_culling_draw_dir}/shadow_culling_subtree_native.h"
     "${_shadow_culling_draw_dir}/shadow_culling_update.h"
     "${_shadow_culling_draw_dir}/flame_holder_under_test.h")
 add_custom_command(OUTPUT ${_shadow_culling_draw_headers}

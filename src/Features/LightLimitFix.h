@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <mutex>
 #include <shared_mutex>
+#include <type_traits>
 #include <unordered_map>
 
 class ParticleLights;
@@ -180,8 +181,14 @@ public:
 		LightData StrictLights[15];
 	};
 	STATIC_ASSERT_ALIGNAS_16(StrictLightDataCB);
+	static_assert(std::is_trivially_copyable_v<StrictLightDataCB>);
+	static_assert(offsetof(StrictLightDataCB, StrictLights) == 16);
+	static_assert(sizeof(StrictLightDataCB) == 1456);
 
-	StrictLightDataCB strictLightDataTemp;
+	StrictLightDataCB strictLightDataTemp{};
+	StrictLightDataCB uploadedStrictLightData{};
+	bool strictLightUploadValid = false;
+	bool strictLightUploadWorld = false;
 
 	struct CachedParticleLight
 	{
@@ -322,10 +329,6 @@ public:
 	ParticleLightDiagnostics particleLightDiagnostics;
 
 	RE::NiPoint3 eyePositionCached[2]{};
-	bool wasEmpty = false;
-	bool wasWorld = false;
-	int previousRoomIndex = -1;
-	uint previousShadowBitMask = 0;
 	eastl::hash_map<RE::NiLight*, bool> jsonPlacedLightCache;
 	Util::FrameChecker jsonPlacedLightCacheFrameChecker;
 

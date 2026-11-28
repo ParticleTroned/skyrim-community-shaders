@@ -1533,6 +1533,8 @@ void LightLimitFix::InvalidatePreparedPointLightColours()
 
 void LightLimitFix::SetupResources()
 {
+	strictLightUploadValid = false;
+	frameChecker = {};
 	clusteredLightsAvailable = false;
 	InvalidatePreparedPointLightColours();
 	preparedPointLightColours.reset();
@@ -2003,7 +2005,7 @@ void LightLimitFix::BSLightingShader_SetupGeometry_After(RE::BSRenderPass*)
 	if (!shaderCache->IsEnabled())
 		return;
 
-	if (!smState || !strictLightDataCB) {
+	if (!context || !smState || !strictLightDataCB) {
 		return;
 	}
 
@@ -2014,17 +2016,19 @@ void LightLimitFix::BSLightingShader_SetupGeometry_After(RE::BSRenderPass*)
 
 	auto shadowSceneNode = smState->shadowSceneNode[0];
 
-	const auto isEmpty = strictLightDataTemp.NumStrictLights == 0;
 	const bool isWorld = accumulator->GetRuntimeData().activeShadowSceneNode == shadowSceneNode;
-	const auto roomIndex = strictLightDataTemp.RoomIndex;
-	const auto shadowBitMask = strictLightDataTemp.ShadowBitMask;
-
-	if (!isEmpty || (isEmpty && !wasEmpty) || isWorld != wasWorld || previousRoomIndex != roomIndex || shadowBitMask != previousShadowBitMask) {
+	const auto activeLightBytes = strictLightDataTemp.NumStrictLights * sizeof(LightData);
+	// Inactive entries are not read by shaders and must not defeat the empty-world fast path.
+	if (!strictLightUploadValid || isWorld != strictLightUploadWorld ||
+		strictLightDataTemp.NumStrictLights != uploadedStrictLightData.NumStrictLights ||
+		strictLightDataTemp.RoomIndex != uploadedStrictLightData.RoomIndex ||
+		strictLightDataTemp.ShadowBitMask != uploadedStrictLightData.ShadowBitMask ||
+		(activeLightBytes && std::memcmp(strictLightDataTemp.StrictLights, uploadedStrictLightData.StrictLights, activeLightBytes) != 0)) {
+		strictLightUploadValid = false;
 		strictLightDataCB->Update(strictLightDataTemp);
-		wasEmpty = isEmpty;
-		wasWorld = isWorld;
-		previousRoomIndex = roomIndex;
-		previousShadowBitMask = shadowBitMask;
+		std::memcpy(&uploadedStrictLightData, &strictLightDataTemp, offsetof(StrictLightDataCB, StrictLights) + activeLightBytes);
+		strictLightUploadWorld = isWorld;
+		strictLightUploadValid = true;
 	}
 
 	if (frameChecker.IsNewFrame()) {

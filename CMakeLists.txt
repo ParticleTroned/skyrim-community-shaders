@@ -2968,6 +2968,7 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(RoomAncestorLookup PROPERTIES TIMEOUT 30)
 
     include(tests/strict_light_upload.cmake)
+    include(tests/terrain_blending_cpu.cmake)
 
     set(_vr_scene_guards_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/vr-scene-guards"
@@ -3512,6 +3513,14 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_link_libraries(sharpener_bindings_test PRIVATE d3d11.lib)
     include("${PROJECT_SOURCE_DIR}/tests/d3d11_shader_test.cmake")
+
+    add_d3d_shader_test(terrain_blending_d3d_test TerrainBlendingD3D tests/terrain_blending_d3d_test.cpp)
+    add_dependencies(terrain_blending_d3d_test terrain_blending_cpu_headers)
+    target_include_directories(
+        terrain_blending_d3d_test
+        PRIVATE "${_terrain_blending_dir}"
+    )
+    target_compile_definitions(terrain_blending_d3d_test PRIVATE NOMINMAX)
 
     add_controller_test(skin_wetness_test SkinWetness tests/skin_wetness_test.cpp)
     add_d3d_shader_test(skin_shader_test SkinShader tests/skin_shader_test.cpp)

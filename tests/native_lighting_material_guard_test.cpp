@@ -210,8 +210,18 @@ struct TerrainBlending
 	}
 };
 
+namespace globals::game
+{
+	bool& isVR = vrRuntime;
+}
+
 namespace globals::features
 {
+	struct
+	{
+		bool customVRCursorVisible = false;
+		bool ShouldSuppressNativeMenuPointer(void*) const { return false; }
+	} vr;
 	struct
 	{
 		bool loaded = false;

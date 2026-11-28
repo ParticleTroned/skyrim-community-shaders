@@ -171,4 +171,9 @@ public:
 			logger::info("[Terrain Blending] Installed hooks");
 		}
 	};
+
+private:
+	uint32_t uploadedDepthBlendWidth = 0;
+	uint32_t uploadedDepthBlendHeight = 0;
+	bool depthBlendUploadValid = false;
 };

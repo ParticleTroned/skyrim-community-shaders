@@ -19,9 +19,12 @@
 #include <cmath>
 #include <cstdint>
 #include <intrin.h>
-#include <sstream>
 #include <stdexcept>
-#include <unordered_set>
+#include <winrt/base.h>
+#ifdef DEVBENCH_BRIDGE_ENABLED
+#	include <sstream>
+#	include <unordered_set>
+#endif
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	TerrainBlending::Settings,
@@ -43,38 +46,6 @@ namespace
 		return std::clamp(static_cast<uint32_t>(std::max(1l, std::lround(a_sceneExtent))), 1u, a_resourceExtent);
 	}
 
-	struct TbHookDiagnostics
-	{
-		uint64_t renderDepthCalls = 0;
-		uint64_t queueTerrainCalls = 0;
-		uint64_t queueNoBlendCalls = 0;
-		uint64_t terrainDepthDoubleDrawCalls = 0;
-		uint64_t renderPassInvocationCalls = 0;
-		uint64_t renderPassExecutedCalls = 0;
-		uint64_t renderPassTerrainCount = 0;
-		uint64_t renderPassNoBlendCount = 0;
-	};
-
-	TbHookDiagnostics tbHookDiagnostics{};
-
-	struct EngineHookDiagnostics
-	{
-		uint64_t beginTechniqueCalls = 0;
-		uint64_t gateSatisfiedCalls = 0;
-		uint64_t inShadowmaskPhaseCalls = 0;
-		uint64_t utilityCalls = 0;
-		uint64_t whitelistedCalls = 0;
-		uint64_t shouldApplyCalls = 0;
-		uint64_t obbApplied = 0;
-		uint64_t obbAlreadyBound = 0;
-		uint64_t obbMissingSrv = 0;
-		uint64_t shadowmaskApplied = 0;
-		uint64_t shadowmaskAlreadyBound = 0;
-		uint64_t shadowmaskMissingSrv = 0;
-		uint64_t slot2CallerRejected = 0;
-		uint64_t slot2FallbackApplied = 0;
-	};
-
 	struct EngineHookTechniqueOverrideState
 	{
 		bool active = false;
@@ -86,15 +57,61 @@ namespace
 		UINT previousStencilRef = 0;
 	};
 
-	EngineHookDiagnostics engineHookDiagnostics{};
 	EngineHookTechniqueOverrideState engineHookTechniqueState{};
+
+	struct DepthOverrideCacheEntry
+	{
+		winrt::com_ptr<ID3D11DepthStencilState> source;
+		winrt::com_ptr<ID3D11DepthStencilState> forced;
+	};
+
+	constexpr size_t kDepthOverrideCacheCapacity = 16;
+	std::array<DepthOverrideCacheEntry, kDepthOverrideCacheCapacity> depthOverrideCache{};
+	winrt::com_ptr<ID3D11Device> depthOverrideCacheDevice;
+	size_t nextDepthOverrideCacheEntry = 0;
+
+	void ResetEngineHookDepthStateCache()
+	{
+		depthOverrideCache = {};
+		depthOverrideCacheDevice = nullptr;
+		nextDepthOverrideCacheEntry = 0;
+	}
+
+	winrt::com_ptr<ID3D11DepthStencilState> GetEngineHookDepthState(ID3D11Device* a_device, ID3D11DepthStencilState* a_source)
+	{
+		if (depthOverrideCacheDevice.get() != a_device) {
+			ResetEngineHookDepthStateCache();
+			depthOverrideCacheDevice.copy_from(a_device);
+		}
+		for (const auto& entry : depthOverrideCache) {
+			if (entry.source.get() == a_source)
+				return entry.forced;
+		}
+
+		D3D11_DEPTH_STENCIL_DESC desc{};
+		a_source->GetDesc(&desc);
+		if (!desc.DepthEnable || desc.DepthFunc == D3D11_COMPARISON_ALWAYS)
+			return {};
+		desc.DepthFunc = D3D11_COMPARISON_ALWAYS;
+		winrt::com_ptr<ID3D11DepthStencilState> forced;
+		if (FAILED(a_device->CreateDepthStencilState(&desc, forced.put())) || !forced)
+			return {};
+		Util::SetResourceName(forced.get(), "TerrainBlending::ShadowmaskDepthState");
+
+		// Retained source identity prevents pointer reuse; active overrides own a separate reference.
+		auto& entry = depthOverrideCache[nextDepthOverrideCacheEntry];
+		entry.source.copy_from(a_source);
+		entry.forced = forced;
+		nextDepthOverrideCacheEntry = (nextDepthOverrideCacheEntry + 1) % depthOverrideCache.size();
+		return forced;
+	}
 
 	// Engine-hook override map for Utility shadowmask passes:
 	// 1) PS slot 17 override: bind TB-selected depth SRV for OBB depth reads; prevents occlusion instability / mesh popping.
 	// 2) PS slot 2 override: bind TB-selected depth SRV for shadowmask reads; prevents unstable/moving ground shadow imprint, and dark overlay style artifacts.
 	// 3) OM depth override: force DepthFunc=ALWAYS only on descriptor 0x1062002; mitigate shadowmask ground artifacts caused by failed depth testing in 0x1062002.
 	// All override paths below are gated by IsEngineHookFeatureGateSatisfied and all are VR-specific at runtime (isVR, gateSatisfied).
-	// Developer Mode only: logs one hook snapshot per gate-on cycle ([TB Override]/[TB DepthOverride]) and explicit fallback activate/reset events.
+	// Diagnostic builds in Developer Mode log hook snapshots and fallback activate/reset events.
 	// Fallbacks: caller fallback is in ShouldAllowCallerWithFallback(...) (2 and 3 widen after 5 rejects and collapse on first allowlisted hit), SRV-source fallback is in Util::GetCurrentSceneDepthSRV(...).
 	// Pixel descriptors:
 	// - 0x262002 -> apply (1) + (2)
@@ -133,11 +150,13 @@ namespace
 		bool broadFallbackActive = false;
 		bool sawAllowlistedHit = false;
 		uint64_t rejectTotal = 0;
+		bool gateActivePrevious = false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
 		std::unordered_set<uint32_t> blockedCallerRvas{};
 		bool hookActiveLogged = false;
 		bool fallbackActivatedLogged = false;
 		uint32_t fallbackTriggerRva = 0;
-		bool gateActivePrevious = false;
+#endif
 	};
 
 	CallerFallbackState slot2FallbackState{};
@@ -148,15 +167,20 @@ namespace
 		a_state.broadFallbackActive = false;
 		a_state.sawAllowlistedHit = false;
 		a_state.rejectTotal = 0;
+#ifdef DEVBENCH_BRIDGE_ENABLED
 		a_state.blockedCallerRvas.clear();
+		a_state.hookActiveLogged = false;
 		a_state.fallbackActivatedLogged = false;
 		a_state.fallbackTriggerRva = 0;
+#endif
 	}
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
 	bool IsDiagnosticSlot2GuardMode()
 	{
 		return globals::state && globals::state->IsDeveloperMode();
 	}
+#endif
 
 	// Caller identity must come from _ReturnAddress() at each hook callsite.
 	// Normalize to module-relative RVA so values are stable across process ASLR.
@@ -194,8 +218,8 @@ namespace
 		const bool a_enableAutoBroadFallback,
 		const uint64_t a_rejectThreshold,
 		const bool a_requireNoAllowlistedHitForFallback,
-		const char* a_logPrefix,
-		const char* a_fallbackLabel,
+		[[maybe_unused]] const char* a_logPrefix,
+		[[maybe_unused]] const char* a_fallbackLabel,
 		const uint32_t a_callerRva)
 	{
 		if (IsCallerAllowlisted(a_allowlist, a_callerRva)) {
@@ -213,11 +237,15 @@ namespace
 		}
 
 		a_state.rejectTotal++;
-		a_state.blockedCallerRvas.insert(a_callerRva);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		if (IsDiagnosticSlot2GuardMode())
+			a_state.blockedCallerRvas.insert(a_callerRva);
+#endif
 
 		const bool fallbackEligible = !a_requireNoAllowlistedHitForFallback || !a_state.sawAllowlistedHit;
 		if (a_enableAutoBroadFallback && fallbackEligible && a_state.rejectTotal >= a_rejectThreshold) {
 			a_state.broadFallbackActive = true;
+#ifdef DEVBENCH_BRIDGE_ENABLED
 			a_state.fallbackTriggerRva = a_callerRva;
 			if (!a_state.fallbackActivatedLogged && IsDiagnosticSlot2GuardMode()) {
 				logger::debug(
@@ -229,6 +257,7 @@ namespace
 					a_state.blockedCallerRvas.size());
 				a_state.fallbackActivatedLogged = true;
 			}
+#endif
 			return true;
 		}
 
@@ -238,13 +267,15 @@ namespace
 	void MaybeResetCallerFallbackOnGateTransition(
 		CallerFallbackState& a_state,
 		const bool a_gateSatisfied,
-		const char* a_resetLogLine)
+		[[maybe_unused]] const char* a_resetLogLine)
 	{
 		if (!a_state.gateActivePrevious && a_gateSatisfied) {
 			ResetCallerFallbackState(a_state);
+#ifdef DEVBENCH_BRIDGE_ENABLED
 			if (IsDiagnosticSlot2GuardMode()) {
 				logger::debug("{}", a_resetLogLine);
 			}
+#endif
 		}
 		a_state.gateActivePrevious = a_gateSatisfied;
 	}
@@ -319,30 +350,23 @@ namespace
 		ID3D11DeviceContext* a_context,
 		const uint32_t a_slot,
 		ID3D11ShaderResourceView* a_overrideSrv,
-		uint64_t& a_appliedCounter,
-		uint64_t& a_alreadyBoundCounter,
-		uint64_t& a_missingCounter,
 		SlotRewriteGate a_rewriteGate,
 		const uint32_t a_callerRva)
 	{
 		SlotOverrideResult result{};
 		result.hasSrv = a_overrideSrv != nullptr;
 		if (!result.hasSrv) {
-			a_missingCounter++;
 			return result;
 		}
 
 		ID3D11ShaderResourceView* currentSrv = nullptr;
 		a_context->PSGetShaderResources(a_slot, 1, &currentSrv);
 		result.alreadyBound = currentSrv == a_overrideSrv;
-		if (result.alreadyBound) {
-			a_alreadyBoundCounter++;
-		} else {
+		if (!result.alreadyBound) {
 			const bool canRewrite = a_rewriteGate ? a_rewriteGate(a_callerRva) : true;
 			if (canRewrite) {
 				a_context->PSSetShaderResources(a_slot, 1, &a_overrideSrv);
 				result.applied = true;
-				a_appliedCounter++;
 			}
 		}
 
@@ -353,6 +377,7 @@ namespace
 		return result;
 	}
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
 	template <size_t N>
 	void MaybeLogAllowlistHookActiveOnce(
 		CallerFallbackState& a_state,
@@ -388,6 +413,7 @@ namespace
 			a_state.fallbackTriggerRva);
 		a_state.hookActiveLogged = true;
 	}
+#endif
 
 	// Restores PS slots 17 and 2 to the SRVs that were bound before this shadowmask
 	// This keeps override scope limited to the targeted pass and avoids leaking TB depth bindings into unrelated draws.
@@ -453,36 +479,24 @@ namespace
 			}
 		}
 
-		ID3D11DepthStencilState* currentDepthStencilState = nullptr;
+		winrt::com_ptr<ID3D11DepthStencilState> currentDepthStencilState;
 		UINT currentStencilRef = 0;
-		context->OMGetDepthStencilState(&currentDepthStencilState, &currentStencilRef);
+		context->OMGetDepthStencilState(currentDepthStencilState.put(), &currentStencilRef);
 		if (!currentDepthStencilState) {
 			return;
 		}
 
-		D3D11_DEPTH_STENCIL_DESC depthStencilDesc{};
-		currentDepthStencilState->GetDesc(&depthStencilDesc);
-
-		if (!depthStencilDesc.DepthEnable || depthStencilDesc.DepthFunc == D3D11_COMPARISON_ALWAYS) {
-			currentDepthStencilState->Release();
+		auto forcedDepthStencilState = GetEngineHookDepthState(device, currentDepthStencilState.get());
+		if (!forcedDepthStencilState) {
 			return;
 		}
 
-		depthStencilDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;
-
-		ID3D11DepthStencilState* forcedDepthStencilState = nullptr;
-		const HRESULT hr = device->CreateDepthStencilState(&depthStencilDesc, &forcedDepthStencilState);
-		if (FAILED(hr) || !forcedDepthStencilState) {
-			currentDepthStencilState->Release();
-			return;
-		}
-
-		engineHookTechniqueState.previousDepthStencilState = currentDepthStencilState;
+		engineHookTechniqueState.previousDepthStencilState = currentDepthStencilState.detach();
 		engineHookTechniqueState.previousStencilRef = currentStencilRef;
-		engineHookTechniqueState.forcedDepthStencilState = forcedDepthStencilState;
+		engineHookTechniqueState.forcedDepthStencilState = forcedDepthStencilState.detach();
 		engineHookTechniqueState.depthStateForced = true;
 
-		context->OMSetDepthStencilState(forcedDepthStencilState, currentStencilRef);
+		context->OMSetDepthStencilState(engineHookTechniqueState.forcedDepthStencilState, currentStencilRef);
 	}
 
 	void ReleaseEngineHookTechniqueOverride()
@@ -610,25 +624,12 @@ void TerrainBlending::RestoreDefaultSettings()
 
 void TerrainBlending::OnBeginTechnique(RE::BSShader* a_shader, uint32_t a_pixelDescriptor, uint32_t a_callerRva)
 {
-	engineHookDiagnostics.beginTechniqueCalls++;
-
 	const auto gateState = EvaluateEngineHookPassGate(*this, a_shader, a_pixelDescriptor);
 	// Keep fallback state bounded to the same TB gate lifecycle as slot2 rewrite.
 	MaybeResetCallerFallbackOnGateTransition(slot2FallbackState, gateState.gateSatisfied, "[TB Override] slot2 fallback reset on TB/depth-culling off->on");
 	MaybeResetCallerFallbackOnGateTransition(depthOverrideFallbackState, gateState.gateSatisfied, "[TB DepthOverride] fallback reset on TB/depth-culling off->on");
 
-	if (gateState.gateSatisfied) {
-		engineHookDiagnostics.gateSatisfiedCalls++;
-	}
-	if (gateState.inShadowmaskPhase) {
-		engineHookDiagnostics.inShadowmaskPhaseCalls++;
-	}
-	if (gateState.isUtility) {
-		engineHookDiagnostics.utilityCalls++;
-	}
-	if (gateState.isWhitelistedDescriptor) {
-		engineHookDiagnostics.whitelistedCalls++;
-	}
+#ifdef DEVBENCH_BRIDGE_ENABLED
 	if (gateState.shouldApply) {
 		MaybeLogAllowlistHookActiveOnce(
 			slot2FallbackState,
@@ -648,6 +649,7 @@ void TerrainBlending::OnBeginTechnique(RE::BSShader* a_shader, uint32_t a_pixelD
 				kDepthOverrideAutoFallbackRejectThreshold);
 		}
 	}
+#endif
 
 	if (!gateState.shouldApply) {
 		ReleaseEngineHookTechniqueOverride();
@@ -677,18 +679,12 @@ void TerrainBlending::OnBeginTechnique(RE::BSShader* a_shader, uint32_t a_pixelD
 		context,
 		17u,
 		obbOverrideSrv,
-		engineHookDiagnostics.obbApplied,
-		engineHookDiagnostics.obbAlreadyBound,
-		engineHookDiagnostics.obbMissingSrv,
 		nullptr,
 		0u);
 	ApplyPixelShaderSlotOverride(
 		context,
 		2u,
 		shadowmaskOverrideSrv,
-		engineHookDiagnostics.shadowmaskApplied,
-		engineHookDiagnostics.shadowmaskAlreadyBound,
-		engineHookDiagnostics.shadowmaskMissingSrv,
 		&ShouldApplySlot2Rewrite,
 		a_callerRva);
 }
@@ -725,18 +721,12 @@ void TerrainBlending::OnUtilitySetupGeometry(RE::BSShader* a_shader, RE::BSRende
 		context,
 		17u,
 		obbOverrideSrv,
-		engineHookDiagnostics.obbApplied,
-		engineHookDiagnostics.obbAlreadyBound,
-		engineHookDiagnostics.obbMissingSrv,
 		nullptr,
 		0u);
 	ApplyPixelShaderSlotOverride(
 		context,
 		2u,
 		shadowmaskOverrideSrv,
-		engineHookDiagnostics.shadowmaskApplied,
-		engineHookDiagnostics.shadowmaskAlreadyBound,
-		engineHookDiagnostics.shadowmaskMissingSrv,
 		&ShouldApplySlot2Rewrite,
 		a_callerRva);
 }
@@ -769,9 +759,6 @@ void TerrainBlending::OnShaderPropertySetupGeometry(RE::BSShaderProperty* a_shad
 		context,
 		2u,
 		shadowmaskOverrideSrv,
-		engineHookDiagnostics.shadowmaskApplied,
-		engineHookDiagnostics.shadowmaskAlreadyBound,
-		engineHookDiagnostics.shadowmaskMissingSrv,
 		&ShouldApplySlot2Rewrite,
 		a_callerRva);
 }
@@ -807,18 +794,12 @@ void TerrainBlending::OnSetDirtyStates(bool a_isCompute, uint32_t a_callerRva)
 		context,
 		17u,
 		obbOverrideSrv,
-		engineHookDiagnostics.obbApplied,
-		engineHookDiagnostics.obbAlreadyBound,
-		engineHookDiagnostics.obbMissingSrv,
 		nullptr,
 		0u);
 	ApplyPixelShaderSlotOverride(
 		context,
 		2u,
 		shadowmaskOverrideSrv,
-		engineHookDiagnostics.shadowmaskApplied,
-		engineHookDiagnostics.shadowmaskAlreadyBound,
-		engineHookDiagnostics.shadowmaskMissingSrv,
 		&ShouldApplySlot2Rewrite,
 		a_callerRva);
 }
@@ -845,6 +826,8 @@ ID3D11ComputeShader* TerrainBlending::GetDepthBlendShader()
 
 void TerrainBlending::SetupResources()
 {
+	ResetEngineHookDepthStateCache();
+	depthBlendUploadValid = false;
 	auto renderer = globals::game::renderer;
 	auto device = globals::d3d::device;
 	static ID3D11Device* shaderDevice = nullptr;
@@ -1050,7 +1033,13 @@ void TerrainBlending::BlendPrepassDepths()
 	DepthBlendCB depthBlendData{};
 	depthBlendData.blendWidth = blendWidth;
 	depthBlendData.blendHeight = blendHeight;
-	depthBlendCB->Update(depthBlendData);
+	if (!depthBlendUploadValid || uploadedDepthBlendWidth != blendWidth || uploadedDepthBlendHeight != blendHeight) {
+		depthBlendUploadValid = false;
+		depthBlendCB->Update(depthBlendData);
+		uploadedDepthBlendWidth = blendWidth;
+		uploadedDepthBlendHeight = blendHeight;
+		depthBlendUploadValid = true;
+	}
 
 	context->OMSetRenderTargets(0, nullptr, nullptr);
 
@@ -1113,7 +1102,6 @@ void TerrainBlending::Hooks::Main_RenderDepth::thunk(bool a1, bool a2)
 
 	const bool tbActive = shaderCache->IsEnabled() && singleton.settings.Enabled;
 	const bool useBlendedDepthSRV = tbActive && ShouldUseBlendedDepthSRV() && singleton.GetDepthBlendShader();
-	tbHookDiagnostics.renderDepthCalls++;
 
 	if (tbActive) {
 		if (useBlendedDepthSRV) {
@@ -1181,7 +1169,6 @@ TerrainBlending::RenderPassImmediatelyAction TerrainBlending::OnRenderPassImmedi
 			}
 
 			if (inTerrain) {
-				tbHookDiagnostics.terrainDepthDoubleDrawCalls++;
 				return RenderPassImmediatelyAction::DrawTwice;
 			}
 		} else if (globals::state->inWorld) {
@@ -1190,7 +1177,6 @@ TerrainBlending::RenderPassImmediatelyAction TerrainBlending::OnRenderPassImmedi
 					if (shaderProperty->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape)) {
 						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags };
 						terrainRenderPasses.push_back(call);
-						tbHookDiagnostics.queueTerrainCalls++;
 						return RenderPassImmediatelyAction::Skip;
 					}
 
@@ -1198,7 +1184,6 @@ TerrainBlending::RenderPassImmediatelyAction TerrainBlending::OnRenderPassImmedi
 					if (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kNoTransparencyMultiSample)) {
 						RenderPass call{ a_pass, a_technique, a_alphaTest, a_renderFlags };
 						renderPasses.push_back(call);
-						tbHookDiagnostics.queueNoBlendCalls++;
 						return RenderPassImmediatelyAction::Skip;
 					}
 				}
@@ -1226,7 +1211,6 @@ bool TerrainBlending::Hooks::BSShaderProperty_SetupGeometry::thunk(RE::BSShaderP
 void TerrainBlending::RenderTerrainBlendingPasses()
 {
 	ZoneScoped;
-	tbHookDiagnostics.renderPassInvocationCalls++;
 
 	if (!settings.Enabled) {
 		renderDepth = false;
@@ -1253,11 +1237,8 @@ void TerrainBlending::RenderTerrainBlendingPasses()
 
 	const uint64_t terrainPassCount = static_cast<uint64_t>(terrainRenderPasses.size());
 	const uint64_t noBlendPassCount = static_cast<uint64_t>(renderPasses.size());
-	tbHookDiagnostics.renderPassTerrainCount += terrainPassCount;
-	tbHookDiagnostics.renderPassNoBlendCount += noBlendPassCount;
 
 	if (terrainPassCount != 0 || noBlendPassCount != 0) {
-		tbHookDiagnostics.renderPassExecutedCalls++;
 		CS_GPU_PASS("TerrainBlending::RenderPasses");
 
 		GET_INSTANCE_MEMBER(alphaBlendMode, shadowState)

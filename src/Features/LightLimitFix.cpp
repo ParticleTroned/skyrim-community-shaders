@@ -79,7 +79,6 @@ namespace
 	constexpr float kParticleConfigSaturationMax = 10.0f;
 	constexpr float kJsonPlacedLightIntensityMin = 0.0f;
 	constexpr float kJsonPlacedLightIntensityMax = 8.0f;
-	constexpr std::uint32_t kParticleLightCacheSweepInterval = 120;
 	constexpr std::uint32_t kParticleLightCacheMaxIdleFrames = 600;
 	constexpr std::size_t kParticleLightCacheMaxEntries = static_cast<std::size_t>(MAX_LIGHTS) * 32u;
 	constexpr std::size_t kMaxQueuedParticleLights = static_cast<std::size_t>(MAX_LIGHTS) * 16u;
@@ -1700,6 +1699,8 @@ void LightLimitFix::SetupRenderTargetResources()
 
 void LightLimitFix::Reset()
 {
+	if (!settings.EnableParticleLightsDetection)
+		particleLightDetection.Clear();
 	LightLimitFixDetail::LightAttach::Update(settings.SkipRedundantLightAttach, settings.LightAttachRefreshFrames,
 		loaded && !globals::state->IsFeatureDisabled(GetShortName()));
 	LightLimitFixDetail::ShadowCulling::Update(settings.ShadowCulling, loaded && !globals::state->IsFeatureDisabled(GetShortName()));
@@ -1735,24 +1736,16 @@ void LightLimitFix::Reset()
 
 void LightLimitFix::PruneParticleLightCache(std::uint32_t a_frame)
 {
-	if (a_frame - lastParticleLightCacheSweepFrame < kParticleLightCacheSweepInterval) {
+	// A stale zero only defers maintenance; every lookup still validates under the cache lock.
+	if (particleLightDiagnostics.cacheEntries.load(std::memory_order_relaxed) == 0)
 		return;
-	}
-	lastParticleLightCacheSweepFrame = a_frame;
-
 	const auto configVersion = globals::features::llf::particleLights.configVersion;
 	std::lock_guard<std::mutex> cacheLock{ particleLightsCacheMutex };
-	for (auto it = particleLightsReferences.begin(); it != particleLightsReferences.end();) {
-		const bool configChanged = it->second.reference.configVersion != configVersion;
-		const bool entryExpired = a_frame - it->second.lastSeenFrame > kParticleLightCacheMaxIdleFrames;
-		if (configChanged || entryExpired) {
-			it = particleLightsReferences.erase(it);
-		} else {
-			++it;
-		}
-	}
+	particleLightsReferences.Prune(a_frame, [&](const ParticleLightCacheEntry& entry) {
+		return entry.reference.configVersion != configVersion || a_frame - entry.lastSeenFrame > kParticleLightCacheMaxIdleFrames;
+	});
 
-	particleLightDiagnostics.cacheEntries.store(particleLightsReferences.size(), std::memory_order_relaxed);
+	particleLightDiagnostics.cacheEntries.store(particleLightsReferences.Size(), std::memory_order_relaxed);
 }
 
 void LightLimitFix::ReplaceSettings(Settings updated)
@@ -2113,7 +2106,7 @@ void LightLimitFix::ApplyJsonPlacedLightIntensityScale(
 	a_light.fade *= settings.JsonPlacedLightIntensity;
 }
 
-float LightLimitFix::CalculateLuminance(CachedParticleLight& light, RE::NiPoint3& point)
+float LightLimitFix::CalculateLuminance(const CachedParticleLight& light, RE::NiPoint3& point)
 {
 	// See BSLight::CalculateLuminance_14131D3D0
 	// Performs lighting on the CPU which is identical to GPU code
@@ -2133,16 +2126,13 @@ void LightLimitFix::AddParticleLightLuminance(RE::NiPoint3& targetPosition, int&
 	if (!shaderCache->IsEnabled())
 		return;
 
-	std::shared_lock<std::shared_mutex> lk{ cachedParticleLightsMutex };
 	int particleLightsDetectionHits = 0;
-	if (settings.EnableParticleLightsDetection) {
-		for (auto& light : cachedParticleLights) {
-			auto luminance = CalculateLuminance(light, targetPosition);
-			lightLevel += luminance;
-			if (luminance > 0.0)
-				particleLightsDetectionHits++;
-		}
-	}
+	particleLightDetection.Read([&](const CachedParticleLight& light) {
+		auto luminance = CalculateLuminance(light, targetPosition);
+		lightLevel += luminance;
+		if (luminance > 0.0)
+			particleLightsDetectionHits++;
+	});
 	numHits += particleLightsDetectionHits;
 }
 
@@ -2347,19 +2337,17 @@ LightLimitFix::ParticleLightReference LightLimitFix::GetParticleLightConfigs(RE:
 	std::optional<ParticleLightReference> cachedReference;
 	{
 		std::lock_guard<std::mutex> cacheLock{ particleLightsCacheMutex };
-		auto it = particleLightsReferences.find(key);
-		if (it != particleLightsReferences.end() &&
-			it->second.reference.configVersion == particleLights.configVersion &&
-			it->second.signature == signature &&
-			it->second.sourceTexturePath == material->sourceTexturePath &&
-			it->second.gradientTexturePath == material->greyscaleTexturePath) {
-			it->second.lastSeenFrame = frame;
-			if (!it->second.reference.valid || !billboard || it->second.tintResolvedFrame == frame) {
-				return it->second.reference;
+		auto* entry = particleLightsReferences.Find(key);
+		if (entry &&
+			entry->reference.configVersion == particleLights.configVersion &&
+			entry->signature == signature &&
+			entry->sourceTexturePath == material->sourceTexturePath &&
+			entry->gradientTexturePath == material->greyscaleTexturePath) {
+			entry->lastSeenFrame = frame;
+			if (!entry->reference.valid || !billboard || entry->tintResolvedFrame == frame) {
+				return entry->reference;
 			}
-			cachedReference = it->second.reference;
-		} else if (it != particleLightsReferences.end()) {
-			particleLightsReferences.erase(it);
+			cachedReference = entry->reference;
 		}
 	}
 
@@ -2375,12 +2363,11 @@ LightLimitFix::ParticleLightReference LightLimitFix::GetParticleLightConfigs(RE:
 		entry.tintResolvedFrame = billboard ? frame : 0;
 
 		std::lock_guard<std::mutex> cacheLock{ particleLightsCacheMutex };
-		if (auto it = particleLightsReferences.find(key); it != particleLightsReferences.end()) {
-			it->second = std::move(entry);
-		} else if (particleLightsReferences.size() < kParticleLightCacheMaxEntries) {
-			particleLightsReferences.emplace(key, std::move(entry));
-			particleLightDiagnostics.cacheEntries.store(particleLightsReferences.size(), std::memory_order_relaxed);
-		}
+		// Replacing invalid signatures in place keeps maintenance progress and avoids node churn.
+		const auto previousSize = particleLightsReferences.Size();
+		particleLightsReferences.Store(key, std::move(entry));
+		if (particleLightsReferences.Size() != previousSize)
+			particleLightDiagnostics.cacheEntries.store(particleLightsReferences.Size(), std::memory_order_relaxed);
 		return a_reference;
 	};
 
@@ -3339,7 +3326,8 @@ void LightLimitFix::PostPostLoad()
 	LightLimitFixDetail::LightAttach::Install();
 	LightLimitFixDetail::ShadowCulling::Install();
 	globals::features::llf::particleLights.GetConfigs();
-	particleLightsReferences.reserve(static_cast<std::size_t>(MAX_LIGHTS) * 4u);
+	particleLightsReferences.Reserve(static_cast<std::size_t>(MAX_LIGHTS) * 4u, kParticleLightCacheMaxEntries);
+	particleLightDetection.Reserve(MAX_LIGHTS);
 	queuedParticleEmitters.reserve(static_cast<std::size_t>(MAX_LIGHTS) * 2u);
 	currentParticleEmitters.reserve(static_cast<std::size_t>(MAX_LIGHTS) * 2u);
 	queuedBillboardLights.reserve(static_cast<std::size_t>(MAX_LIGHTS) * 2u);
@@ -3431,13 +3419,13 @@ void LightLimitFix::AddCachedParticleLights(
 		light.invRadius = 1.f / light.radius;
 		lightsData.push_back(light);
 
-		if (cachedParticleLights.size() < MAX_LIGHTS) {
+		if (particleLightDetection.Collecting()) {
 			CachedParticleLight cachedParticleLight{};
 			cachedParticleLight.grey = float3(light.color.x, light.color.y, light.color.z).Dot(luminanceWeights) * luminanceScale;
 			cachedParticleLight.radius = light.radius;
 			cachedParticleLight.position = { light.positionWS[0].data.x + eyePositionCached[0].x, light.positionWS[0].data.y + eyePositionCached[0].y, light.positionWS[0].data.z + eyePositionCached[0].z };
 
-			cachedParticleLights.push_back(cachedParticleLight);
+			particleLightDetection.Add(cachedParticleLight);
 		}
 	}
 }
@@ -3511,14 +3499,9 @@ void LightLimitFix::UpdateLights()
 	effectSpotlightScratch.clear();
 	effectSpotlightsAvailable = false;
 
-	auto clearCachedParticleLights = [&]() {
-		std::lock_guard<std::shared_mutex> lk{ cachedParticleLightsMutex };
-		cachedParticleLights.clear();
-	};
-
 	auto context = globals::d3d::context;
 	if (!context || !lights || !lights->resource) {
-		clearCachedParticleLights();
+		particleLightDetection.Clear();
 		return;
 	}
 
@@ -3526,7 +3509,7 @@ void LightLimitFix::UpdateLights()
 	auto& isl = globals::features::inverseSquareLighting;
 	auto clearAndUpdate = [&]() {
 		lightCount = 0;
-		clearCachedParticleLights();
+		particleLightDetection.Clear();
 		UpdateStructure();
 	};
 
@@ -3658,8 +3641,7 @@ void LightLimitFix::UpdateLights()
 
 	{
 		CS_PROFILE_CPU_SCOPE("LightLimitFix::ParticleLightsCPU");
-		std::lock_guard<std::shared_mutex> lk{ cachedParticleLightsMutex };
-		cachedParticleLights.clear();
+		particleLightDetection.Begin(settings.EnableParticleLightsDetection);
 
 		LightData clusteredLight{};
 		uint32_t clusteredLights = 0;
@@ -3823,6 +3805,7 @@ void LightLimitFix::UpdateLights()
 
 		flushClusteredLight();
 	}
+	particleLightDetection.Publish();
 
 	lightCount = std::min((uint)lightsData.size(), MAX_LIGHTS);
 	lightCountDiagnostics.Collect(globals::state->frameCount, [&] {

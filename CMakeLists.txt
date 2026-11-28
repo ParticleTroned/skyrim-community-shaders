@@ -2968,6 +2968,7 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(RoomAncestorLookup PROPERTIES TIMEOUT 30)
 
     include(tests/strict_light_upload.cmake)
+    include(tests/particle_light_cpu.cmake)
     include(tests/terrain_blending_cpu.cmake)
 
     set(_vr_scene_guards_test_dir

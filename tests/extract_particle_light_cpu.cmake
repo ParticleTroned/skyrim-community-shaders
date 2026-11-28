@@ -1,0 +1,6 @@
+include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+file(READ "${PROJECT_ROOT}/src/Features/LightLimitFix.cpp" source)
+extract_between("${source}" "void LightLimitFix::PruneParticleLightCache(" "void LightLimitFix::ReplaceSettings(" particle_cache_prune.h)
+extract_between("${source}" "float LightLimitFix::CalculateLuminance(" "void LightLimitFix::Prepass()" particle_detection_read.h)
+extract_between("${source}" "\tstd::optional<ParticleLightReference> cachedReference;" "\n\tauto cacheReference =" particle_cache_lookup.h)

@@ -11,6 +11,8 @@
 #include "Features/LightLimitFix/EffectSpotlight.h"
 #include "Features/LightLimitFix/LightAttach.h"
 #include "Features/LightLimitFix/LightCountDiagnostics.h"
+#include "Features/LightLimitFix/ParticleLightCache.h"
+#include "Features/LightLimitFix/ParticleLightDetection.h"
 #include "Features/LightLimitFix/ParticleLights.h"
 #include "Features/LightLimitFix/PreparedPointLightColours.h"
 #include "Features/LightLimitFix/SceneLightSnapshot.h"
@@ -21,7 +23,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
-#include <shared_mutex>
 #include <type_traits>
 #include <unordered_map>
 
@@ -313,9 +314,8 @@ public:
 		std::atomic<std::size_t> cacheEntries{ 0 };
 	};
 
-	eastl::hash_map<ParticleLightKey, ParticleLightCacheEntry, ParticleLightKeyHash> particleLightsReferences;
+	LightLimitFixDetail::ParticleLightCache<ParticleLightKey, ParticleLightCacheEntry, ParticleLightKeyHash> particleLightsReferences;
 	std::mutex particleLightsCacheMutex;
-	std::uint32_t lastParticleLightCacheSweepFrame = 0;
 
 	eastl::vector<ParticleEmitterLight> queuedParticleEmitters;
 	eastl::vector<ParticleEmitterLight> currentParticleEmitters;
@@ -545,12 +545,11 @@ public:
 
 	void BSLightingShader_SetupGeometry_After(RE::BSRenderPass* a_pass);
 
-	std::shared_mutex cachedParticleLightsMutex;
-	eastl::vector<CachedParticleLight> cachedParticleLights;
+	LightLimitFixDetail::ParticleLightDetection<CachedParticleLight> particleLightDetection;
 
 	eastl::hash_map<RE::NiNode*, uint8_t> roomNodes;
 
-	float CalculateLuminance(CachedParticleLight& light, RE::NiPoint3& point);
+	float CalculateLuminance(const CachedParticleLight& light, RE::NiPoint3& point);
 	void AddParticleLightLuminance(RE::NiPoint3& targetPosition, int& numHits, float& lightLevel);
 
 	struct Hooks

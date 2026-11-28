@@ -14,7 +14,6 @@
 #include <cmath>
 #include <cstring>
 #include <stdexcept>
-#include <unordered_set>
 #include <utility>
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -36,12 +35,6 @@ static constexpr float MAX_ACTOR_DISTANCE = 4096.0f;
 static constexpr float MAX_ACTOR_SQ_DISTANCE = MAX_ACTOR_DISTANCE * MAX_ACTOR_DISTANCE;
 static constexpr float MIN_COLLISION_RADIUS_DISTANCE_SCALE = 0.001f;
 static constexpr auto kEnabledTooltip = "On: nearby characters and creatures bend grass. Off: stops collision bending and flattening while keeping your settings.";
-
-struct GrassCollisionActorCandidate
-{
-	RE::ActorHandle handle;
-	float sqDistance;
-};
 
 template <class Records>
 static void UploadCollisionRecords(ID3D11DeviceContext* context, Buffer& buffer, const Records& values)
@@ -197,24 +190,26 @@ void GrassCollision::QueueCollisions()
 		NormalizeSettings();
 	const auto frame = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
 	queuedCamera = Util::GetEyePosition(0);
-	eastl::vector<GrassCollisionActorCandidate> candidates;
-	std::unordered_set<uint32_t> actors;
+	// Reuse storage without retaining actors across updates or after collection failure.
+	const SKSE::stl::scope_exit releaseCandidates([&]() noexcept { actorCandidates.clear(); });
+	candidateActorIDs.clear();
 	auto* player = RE::PlayerCharacter::GetSingleton();
 	auto add = [&](RE::ActorHandle handle) {
 		RE::ActorPtr actor;
 		if (!RE::Actor::LookupByHandle(handle.native_handle(), actor) || !actor || !actor->Is3DLoaded() ||
-			(!settings.TrackRagdolls && actor->IsDead()) || !actors.insert(actor->GetFormID()).second)
+			(!settings.TrackRagdolls && actor->IsDead()))
 			return;
 		const float distance = queuedCamera.GetSquaredDistance(actor->GetPosition());
-		if (std::isfinite(distance) && distance <= (queuedMode == GrassCollisionMode::Mode::Advanced ? MAX_ACTOR_SQ_DISTANCE : kBasicWorldSize * kBasicWorldSize * 0.25f))
-			candidates.push_back({ handle, distance });
+		if (std::isfinite(distance) && distance <= (queuedMode == GrassCollisionMode::Mode::Advanced ? MAX_ACTOR_SQ_DISTANCE : kBasicWorldSize * kBasicWorldSize * 0.25f) &&
+			candidateActorIDs.insert(actor->GetFormID()).second)
+			actorCandidates.push_back({ std::move(actor), distance });
 	};
 	if (const auto* lists = RE::ProcessLists::GetSingleton())
 		for (auto handle : lists->highActorHandles)
 			add(handle);
 	if (player)
 		add(player->GetHandle());
-	std::sort(candidates.begin(), candidates.end(), [](const auto& left, const auto& right) { return left.sqDistance < right.sqDistance; });
+	std::sort(actorCandidates.begin(), actorCandidates.end(), [](const auto& left, const auto& right) { return left.sqDistance < right.sqDistance; });
 	queuedBoundingBoxes.reserve(MAX_BOUNDING_BOXES);
 	if (queuedMode == GrassCollisionMode::Mode::Advanced)
 		queuedCollisions.reserve(MAX_COLLISIONS);
@@ -223,7 +218,7 @@ void GrassCollision::QueueCollisions()
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	QueueDiagnostics diagnostic;
 	diagnostic.frame = frame;
-	diagnostic.candidates = candidates.size();
+	diagnostic.candidates = actorCandidates.size();
 	diagnostic.cameraPosition = { queuedCamera.x, queuedCamera.y, queuedCamera.z };
 	const bool observe = DiagnosticsActive(frame);
 #endif
@@ -233,10 +228,8 @@ void GrassCollision::QueueCollisions()
 		ColliderHistory history;
 		float radius;
 	};
-	for (const auto& candidate : candidates) {
-		RE::ActorPtr actor;
-		if (!RE::Actor::LookupByHandle(candidate.handle.native_handle(), actor) || !actor)
-			continue;
+	for (const auto& candidate : actorCandidates) {
+		const auto& actor = candidate.actor;
 		auto* root = actor->Get3D(false);
 		if (!root)
 			continue;

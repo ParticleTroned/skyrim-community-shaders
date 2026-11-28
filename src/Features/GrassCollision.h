@@ -4,6 +4,7 @@
 #include "GrassCollisionMode.h"
 #include "Utils/LazyShader.h"
 
+#include <ankerl/unordered_dense.h>
 #include <array>
 #include <atomic>
 #include <cfloat>
@@ -258,6 +259,13 @@ private:
 	static constexpr float kWorldSize = 8192.0f;
 	static constexpr uint32_t kBasicFieldSize = 512;
 	static constexpr float kBasicWorldSize = 4096.0f;
+	struct ActorCandidate
+	{
+		RE::ActorPtr actor;
+		float sqDistance;
+	};
+	eastl::vector<ActorCandidate> actorCandidates;
+	ankerl::unordered_dense::set<uint32_t> candidateActorIDs;
 	struct ColliderHistory
 	{
 		RE::NiPoint3 pointA, pointB;

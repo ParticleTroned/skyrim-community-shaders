@@ -190,13 +190,13 @@ namespace LightLimitFixDetail::ShadowCulling
 	{
 		if (!PassMayCull(settings, demand) || !std::isfinite(demand.radius) || demand.radius <= 0)
 			return false;
-		const bool objects = !demand.actorPart && (demand.pass == Pass::Sun ? settings.sun : settings.torch);
-		const bool actors = demand.actorPart || settings.actors;
 		const double radius = demand.pass == Pass::Sun ? demand.radius / demand.sunElevationSine : demand.radius;
-		if (radius >= std::max(objects ? ObjectShadowRadius : 0, actors ? ShadowRadiusLimit(settings, true, demand.actorPart) : 0))
+		const bool objects = !demand.actorPart && (demand.pass == Pass::Sun ? settings.sun && demand.cascade >= 1 : settings.torch) && radius < ObjectShadowRadius;
+		const bool actors = (demand.actorPart || settings.actors) && radius < ShadowRadiusLimit(settings, true, demand.actorPart);
+		if (!objects && !actors)
 			return false;
-		const double minimum = std::min(objects ? MinimumDistance(settings, demand.pass, false) : std::numeric_limits<double>::infinity(),
-			actors ? MinimumDistance(settings, demand.pass, true, demand.actorPart) : std::numeric_limits<double>::infinity());
+		const double minimum = std::min(objects ? std::max(MinimumDistance(settings, demand.pass, false), radius / ObjectAngularSize) : std::numeric_limits<double>::infinity(),
+			actors ? std::max(MinimumDistance(settings, demand.pass, true, demand.actorPart), radius / ActorAngularSize) : std::numeric_limits<double>::infinity());
 		const double reach = demand.radius + EyeDistanceMargin + minimum;
 		for (unsigned eye = 0; eye < demand.eyeCount; ++eye) {
 			double squared = 0;

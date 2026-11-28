@@ -32,6 +32,7 @@ void Require(bool condition, std::source_location location = std::source_locatio
 
 namespace RE
 {
+	class NiVisibleArray;
 	struct RefObject
 	{
 		virtual ~RefObject() = default;

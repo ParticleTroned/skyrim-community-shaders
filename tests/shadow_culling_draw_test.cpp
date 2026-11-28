@@ -15,6 +15,7 @@
 
 namespace RE
 {
+	class NiVisibleArray;
 	template <class T>
 	struct NiPointer
 	{
@@ -128,8 +129,10 @@ std::uint64_t GetTickCount64() { return clockMs; }
 namespace LightLimitFixDetail::ShadowCulling
 {
 #include "shadow_culling_state.h"
+	unsigned classifyCalls = 0;
 	Caster Classify(const RE::BSGeometry& geometry)
 	{
+		++classifyCalls;
 		return { geometry.actor, geometry.dynamic, geometry.protectedGeometry, geometry.actorRoot, geometry.actor ? geometry.actorReference : nullptr };
 	}
 	bool carriedLightMatches = false;
@@ -544,11 +547,81 @@ void CheckCarriedLightCutoff()
 	C::snapshot.Publish({});
 }
 
+void CheckPassContexts()
+{
+	RE::NiCamera camera, otherCamera;
+	RE::NiLight source{ { { 10000, 0, 0 } } };
+	RE::BSShadowLight light{ { &source }, { 1000, 0, 0 } };
+	RE::BSGeometry geometry{ { { 10000, 0, 0 }, 1 } };
+	RE::BSCullingProcess culler{ &camera };
+	auto captured = std::make_shared<C::Snapshot>();
+	captured->sampledAt = clockMs;
+	captured->eyeCount = 2;
+	captured->sunSine = 1;
+	captured->cameraCount = 1;
+	captured->cameras[0] = { { &camera }, { &light }, { &source }, C::Pass::Sun, 1, light.worldTranslate, 10000 };
+	C::snapshot.Publish(captured);
+	C::active = true;
+	C::appendOriginal = [](RE::BSCullingProcess*, RE::BSGeometry& object, std::int32_t) { ++object.lightAssignments; };
+	{
+		const C::CollectionScope scope{ &culler, &camera };
+		const auto owners = captured.use_count();
+		for (unsigned i = 0; i < 100; ++i) {
+			const auto demand = C::ResolveCollection(culler);
+			Require(!demand.retained && demand.captured == captured.get() && demand.camera == &captured->cameras[0]);
+			C::Append(&culler, geometry, 0);
+			Require(captured.use_count() == owners && geometry.lightAssignments == 0);
+		}
+		C::collectionOriginal = [](RE::BSCullingProcess*, const RE::NiCamera*, RE::NiAVObject*, RE::NiVisibleArray*) {
+			Require(C::CollectionScope::current->camera == nullptr);
+			throw 1;
+		};
+		try {
+			C::Collect(&culler, &otherCamera, nullptr, nullptr);
+		} catch (int) {}
+		Require(C::CollectionScope::current == &scope);
+		{
+			const C::CollectionScope unknown{ &culler, &otherCamera };
+			C::Append(&culler, geometry, 0);
+			Require(geometry.lightAssignments == 1);
+		}
+		culler.camera = &otherCamera;
+		Require(!C::ResolveCollection(culler).camera);
+		culler.camera = &camera;
+		C::snapshot.Publish({});
+		Require(!C::ResolveCollection(culler).camera);
+	}
+	Require(!C::CollectionScope::current && captured.use_count() == 1);
+	captured->cameras[0].pass = C::Pass::Point;
+	captured->settings.actors = false;
+	captured->actorPartHistory = std::make_shared<C::ActorShadowHistory>(C::ActorPartDistances(captured->settings));
+	RE::TESObjectREFR actor{ { 10000, 0, 0 } };
+	geometry.actor = geometry.dynamic = true;
+	geometry.actorReference = &actor;
+	geometry.data.skinInstance = &geometry;
+	RE::BSShader shader;
+	RE::BSRenderPass pass{ &shader, &geometry };
+	C::snapshot.Publish(captured);
+	{
+		const C::DrawScope scope{ &light };
+		C::classifyCalls = 0;
+		const auto technique = VRShadowBatch::kUtilityTechniqueStart + VRShadowBatch::kRenderShadowmap;
+		Require(C::SkipShadowDraw(&pass, technique) && C::classifyCalls == 1);
+		const auto owners = captured.use_count();
+		Require(C::SkipShadowDraw(&pass, technique) && C::classifyCalls == 2 && captured.use_count() == owners);
+		C::snapshot.Publish({});
+		Require(!C::SkipShadowDraw(&pass, technique));
+	}
+	Require(captured.use_count() == 1);
+	C::active = false;
+}
+
 int main()
 {
 	try {
 		CheckFlameHolderDraws();
 		CheckCarriedLightCutoff();
+		CheckPassContexts();
 		CheckActorPartHistory();
 		CheckExistingActorPolicy();
 		CheckActorPartDraws();

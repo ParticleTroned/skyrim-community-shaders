@@ -18,39 +18,41 @@
 
 namespace LightLimitFixDetail::ShadowCulling
 {
+	struct Camera
+	{
+		RE::NiPointer<RE::NiCamera> owner;
+		RE::NiPointer<RE::BSShadowLight> pointOwner;
+		RE::NiPointer<RE::NiLight> pointSource;
+		Pass pass = Pass::Unknown;
+		unsigned cascade = 0;
+		RE::NiPoint3 lightPosition{};
+		float lightRadius = 0;
+	};
+	struct Snapshot
+	{
+		Settings settings;
+		RE::NiPointer<RE::ShadowSceneNode> scene;
+		// The retained scene directly owns its sun; intrusive release would delete it prematurely.
+		const RE::BSShadowLight* sunIdentity = nullptr;
+		std::shared_ptr<ActorShadowHistory> actorPartHistory;
+		std::array<Camera, 72> cameras;
+		std::array<std::array<double, 3>, 2> eyes{};
+		unsigned cameraCount = 0, eyeCount = 0;
+		double sunSine = 0;
+		bool interior = false;
+		std::uint64_t sampledAt = 0;
+		std::uint32_t frame = 0;
+	};
 	namespace
 	{
-		struct Camera
-		{
-			RE::NiPointer<RE::NiCamera> owner;
-			RE::NiPointer<RE::BSShadowLight> pointOwner;
-			RE::NiPointer<RE::NiLight> pointSource;
-			Pass pass = Pass::Unknown;
-			unsigned cascade = 0;
-			RE::NiPoint3 lightPosition{};
-			float lightRadius = 0;
-		};
-		struct Snapshot
-		{
-			Settings settings;
-			RE::NiPointer<RE::ShadowSceneNode> scene;
-			// The retained scene directly owns its sun; intrusive release would delete it prematurely.
-			const RE::BSShadowLight* sunIdentity = nullptr;
-			std::shared_ptr<ActorShadowHistory> actorPartHistory;
-			std::array<Camera, 72> cameras;
-			std::array<std::array<double, 3>, 2> eyes{};
-			unsigned cameraCount = 0, eyeCount = 0;
-			double sunSine = 0;
-			bool interior = false;
-			std::uint64_t sampledAt = 0;
-			std::uint32_t frame = 0;
-		};
 		SnapshotPublication<Snapshot> snapshot;
 		std::atomic_bool available{ false }, active{ false };
 		bool conflict = false;
 		std::string failure;
 		using AppendFunction = void (*)(RE::BSCullingProcess*, RE::BSGeometry&, std::int32_t);
 		AppendFunction appendOriginal = nullptr;
+		using CollectionFunction = void (*)(RE::BSCullingProcess*, const RE::NiCamera*, RE::NiAVObject*, RE::NiVisibleArray*);
+		CollectionFunction collectionOriginal = nullptr;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		std::atomic_uint64_t sunSkipped{ 0 }, torchSkipped{ 0 }, actorSkipped{ 0 }, pointDrawsTested{ 0 };
 		std::atomic_uint64_t actorPartDrawsSkipped{ 0 }, flameHolderDrawsSkipped{ 0 };
@@ -96,6 +98,19 @@ namespace LightLimitFixDetail::ShadowCulling
 			result.dynamic = result.protectedGeometry = true;
 			return result;
 		}
+		struct CasterCheck
+		{
+			Caster value;
+			bool ready = false;
+			const Caster& Get(const RE::BSGeometry& geometry)
+			{
+				if (!ready) {
+					value = Classify(geometry);
+					ready = true;
+				}
+				return value;
+			}
+		};
 		std::shared_ptr<const Snapshot> CurrentSnapshot()
 		{
 			if (!active.load(std::memory_order_acquire) || !globals::state || globals::state->IsSaveLoadSafeModeActive())
@@ -106,6 +121,72 @@ namespace LightLimitFixDetail::ShadowCulling
 			if (!captured || now < captured->sampledAt || now - captured->sampledAt > SnapshotMaxAgeMs)
 				return {};
 			return captured;
+		}
+		bool IsCurrent(const Snapshot* captured, std::uint64_t generation)
+		{
+			const auto now = GetTickCount64();
+			return captured && snapshot.Generation() == generation && now >= captured->sampledAt && now - captured->sampledAt <= SnapshotMaxAgeMs;
+		}
+		struct CollectionScope
+		{
+			RE::BSCullingProcess* culler;
+			CollectionScope* previous;
+			std::shared_ptr<const Snapshot> captured;
+			std::uint64_t generation;
+			const Camera* camera = nullptr;
+			static inline thread_local CollectionScope* current = nullptr;
+			CollectionScope(RE::BSCullingProcess* process, const RE::NiCamera* nativeCamera) :
+				culler(process), previous(std::exchange(current, this)), generation(snapshot.Generation())
+			{
+				captured = CurrentSnapshot();
+				if (captured)
+					for (unsigned index = 0; index < captured->cameraCount; ++index)
+						if (captured->cameras[index].owner.get() == nativeCamera) {
+							camera = &captured->cameras[index];
+							break;
+						}
+			}
+			~CollectionScope() { current = previous; }
+			CollectionScope(const CollectionScope&) = delete;
+			CollectionScope& operator=(const CollectionScope&) = delete;
+		};
+		void Collect(RE::BSCullingProcess* culler, const RE::NiCamera* camera, RE::NiAVObject* scene, RE::NiVisibleArray* visible)
+		{
+			if (!active.load(std::memory_order_acquire)) {
+				collectionOriginal(culler, camera, scene, visible);
+				return;
+			}
+			const CollectionScope scope{ culler, camera };
+			collectionOriginal(culler, camera, scene, visible);
+		}
+		struct CollectionDemand
+		{
+			std::shared_ptr<const Snapshot> retained;
+			const Snapshot* captured = nullptr;
+			const Camera* camera = nullptr;
+		};
+		CollectionDemand ResolveCollection(const RE::BSCullingProcess& culler)
+		{
+			CollectionDemand result;
+			if (!active.load(std::memory_order_acquire) || !globals::state || globals::state->IsSaveLoadSafeModeActive())
+				return result;
+			if (const auto* scope = CollectionScope::current; scope && scope->culler == &culler) {
+				if (scope->camera && scope->camera->owner.get() == culler.camera && IsCurrent(scope->captured.get(), scope->generation)) {
+					result.captured = scope->captured.get();
+					result.camera = scope->camera;
+				}
+				return result;
+			}
+			// Direct native jobs without a collection scope retain the existing per-check ownership.
+			result.retained = CurrentSnapshot();
+			if (result.retained)
+				for (unsigned index = 0; index < result.retained->cameraCount; ++index)
+					if (result.retained->cameras[index].owner.get() == culler.camera) {
+						result.captured = result.retained.get();
+						result.camera = &result.retained->cameras[index];
+						break;
+					}
+			return result;
 		}
 		std::shared_ptr<ActorShadowHistory> ActorPartHistoryFor(const Snapshot& captured, const std::shared_ptr<const Snapshot>& previous)
 		{
@@ -131,7 +212,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			return light && light->light && light->light.get() == matched.pointSource.get() &&
 			       light->worldTranslate == matched.lightPosition && light->light->GetLightRuntimeData().radius.x == matched.lightRadius;
 		}
-		bool Skip(const Snapshot& captured, const Camera& matched, RE::BSGeometry& geometry, bool actorPart = false)
+		bool Skip(const Snapshot& captured, const Camera& matched, RE::BSGeometry& geometry, bool actorPart = false, CasterCheck* sharedCheck = nullptr)
 		{
 			Demand demand;
 			demand.pass = matched.pass;
@@ -141,13 +222,15 @@ namespace LightLimitFixDetail::ShadowCulling
 			demand.interior = captured.interior;
 			demand.radius = geometry.worldBound.radius;
 			demand.actorPart = actorPart;
+			CasterCheck localCheck;
+			auto& check = sharedCheck ? *sharedCheck : localCheck;
 			Caster caster;
 			if (actorPart) {
 				if (!PassMayCull(captured.settings, demand) || !captured.actorPartHistory ||
 					!std::isfinite(demand.radius) || demand.radius <= 0 || demand.radius >= ShadowRadiusLimit(captured.settings, true, true) ||
 					!geometry.GetGeometryRuntimeData().skinInstance)
 					return false;
-				caster = Classify(geometry);
+				caster = check.Get(geometry);
 				// Observe nearby actors too, so returning inside the band clears every part's distance decision.
 				if (!BeyondActorPartDistance(captured, caster))
 					return false;
@@ -158,7 +241,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			if (matched.pass == Pass::Point && !MatchesPointLight(matched))
 				return false;
 			if (!actorPart)
-				caster = Classify(geometry);
+				caster = check.Get(geometry);
 			demand.actor = caster.actor;
 			demand.dynamic = caster.dynamic;
 			demand.protectedGeometry = caster.protectedGeometry;
@@ -196,17 +279,10 @@ namespace LightLimitFixDetail::ShadowCulling
 		void Append(RE::BSCullingProcess* culler, RE::BSGeometry& geometry, std::int32_t alphaGroup)
 		{
 			if (culler) {
-				if (const auto captured = CurrentSnapshot()) {
-					for (unsigned i = 0; i < captured->cameraCount; ++i) {
-						const auto& camera = captured->cameras[i];
-						if (camera.owner.get() != culler->camera)
-							continue;
-						// Point-light collection also assigns illumination; only sun casters may be omitted here.
-						if (camera.pass == Pass::Sun && Skip(*captured, camera, geometry))
-							return;
-						break;
-					}
-				}
+				const auto demand = ResolveCollection(*culler);
+				// Point-light collection also assigns illumination; only sun casters may be omitted here.
+				if (demand.camera && demand.camera->pass == Pass::Sun && Skip(*demand.captured, *demand.camera, geometry))
+					return;
 			}
 			appendOriginal(culler, geometry, alphaGroup);
 		}
@@ -272,6 +348,7 @@ namespace LightLimitFixDetail::ShadowCulling
 				}
 			}
 		}
+
 	}
 	bool NeedsSunDrawScope()
 	{
@@ -292,28 +369,38 @@ namespace LightLimitFixDetail::ShadowCulling
 	}
 	bool SkipShadowDraw(const RE::BSRenderPass* pass, std::uint32_t technique)
 	{
-		const auto* light = DrawScope::Current();
+		auto* scope = DrawScope::current;
+		const auto* light = scope ? scope->light : nullptr;
 		if (!light || !pass)
 			return false;
 		// Inactive or unknown light scopes leave queued render-pass state untouched.
-		const auto captured = CurrentSnapshot();
-		if (!captured)
+		if (!active.load(std::memory_order_acquire) || !globals::state || globals::state->IsSaveLoadSafeModeActive())
 			return false;
-		Camera sunCamera;
-		sunCamera.pass = Pass::Sun;
-		const bool sun = captured->sunIdentity == light;
-		if (sun && !captured->settings.ActorPartsEnabled())
-			return false;
-		const Camera* camera = sun ? &sunCamera : nullptr;
-		if (!sun) {
-			for (unsigned i = 0; i < captured->cameraCount; ++i) {
-				const auto& candidate = captured->cameras[i];
-				if (candidate.pass == Pass::Point && candidate.pointOwner.get() == light) {
-					camera = &candidate;
-					break;
+		const auto generation = snapshot.Generation();
+		if (!scope->captured || scope->generation != generation) {
+			scope->captured = CurrentSnapshot();
+			scope->generation = generation;
+			scope->cameraIndex = UINT32_MAX;
+			scope->sun = scope->captured && scope->captured->sunIdentity == light;
+			if (scope->captured && !scope->sun) {
+				for (unsigned i = 0; i < scope->captured->cameraCount; ++i) {
+					const auto& candidate = scope->captured->cameras[i];
+					if (candidate.pass == Pass::Point && candidate.pointOwner.get() == light) {
+						scope->cameraIndex = i;
+						break;
+					}
 				}
 			}
 		}
+		const auto* captured = scope->captured.get();
+		if (!IsCurrent(captured, generation))
+			return false;
+		const bool sun = scope->sun;
+		if (sun && !captured->settings.ActorPartsEnabled())
+			return false;
+		const Camera sunCamera{ .pass = Pass::Sun };
+		const Camera* camera = sun ? &sunCamera : scope->cameraIndex < captured->cameraCount ? &captured->cameras[scope->cameraIndex] :
+		                                                                                       nullptr;
 		if (!camera || !pass->shader || !pass->geometry ||
 			!VRShadowBatch::IsIsolatedShadowPass(pass->shader->shaderType.get() == RE::BSShader::Type::Utility,
 				technique, pass->numLights, pass->numShadowLights))
@@ -329,8 +416,9 @@ namespace LightLimitFixDetail::ShadowCulling
 #endif
 			return true;
 		}
-		return (!sun && Skip(*captured, *camera, *pass->geometry)) ||
-		       (captured->settings.ActorPartsEnabled() && Skip(*captured, *camera, *pass->geometry, true));
+		CasterCheck caster;
+		return (!sun && Skip(*captured, *camera, *pass->geometry, false, &caster)) ||
+		       (captured->settings.ActorPartsEnabled() && Skip(*captured, *camera, *pass->geometry, true, &caster));
 	}
 	void Install()
 	{
@@ -343,11 +431,24 @@ namespace LightLimitFixDetail::ShadowCulling
 		}
 		try {
 			REL::Relocation<std::uintptr_t> normal{ RE::VTABLE_BSCullingProcess[0] };
-			appendOriginal = reinterpret_cast<AppendFunction>(normal.write_vfunc(0x18, &Append));
+			appendOriginal = reinterpret_cast<AppendFunction>(reinterpret_cast<const std::uintptr_t*>(normal.address())[0x18]);
+			normal.write_vfunc(0x18, &Append);
 			available = true;
 		} catch (const std::exception& error) {
 			failure = error.what();
 			logger::warn("[LightLimitFix] Native shadow culling unavailable: {}", failure);
+		}
+		if (!available.load())
+			return;
+		try {
+			REL::Relocation<std::uintptr_t> normal{ RE::VTABLE_BSCullingProcess[0] };
+			if (globals::game::isVR && (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15 ||
+										   *reinterpret_cast<const std::uintptr_t*>(normal.address() + 0x17 * sizeof(std::uintptr_t)) != REL::Module::get().base() + 0xD99E90))
+				throw std::runtime_error("Unrecognized VR shadow collection entry");
+			collectionOriginal = reinterpret_cast<CollectionFunction>(reinterpret_cast<const std::uintptr_t*>(normal.address())[0x17]);
+			normal.write_vfunc(0x17, &Collect);
+		} catch (const std::exception& error) {
+			logger::warn("[LightLimitFix] Shadow collection context unavailable; retaining per-caster checks: {}", error.what());
 		}
 	}
 	void Update(const Settings& settings, bool featureEnabled)

@@ -54,6 +54,8 @@ namespace LightLimitFixDetail::ShadowCulling
 		{
 			return snapshot.load(std::memory_order_acquire);
 		}
+		/** Identify publication changes without reacquiring snapshot ownership. */
+		[[nodiscard]] std::uint64_t Generation() const noexcept { return generation.load(std::memory_order_acquire); }
 
 	private:
 		static_assert(std::atomic<std::uint64_t>::is_always_lock_free);

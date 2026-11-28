@@ -1,15 +1,19 @@
 #pragma once
 
 #include "FlameHolderShadow.h"
+#include <cstdint>
+#include <memory>
 #include <utility>
 
 namespace RE
 {
 	class BSShadowLight;
+	class BSRenderPass;
 }
 
 namespace LightLimitFixDetail::ShadowCulling
 {
+	struct Snapshot;
 	/** Bind shadow rejection to the synchronous native light render; null scopes suspend it. */
 	class DrawScope
 	{
@@ -24,8 +28,13 @@ namespace LightLimitFixDetail::ShadowCulling
 		[[nodiscard]] static FlameHolderContext* FlameHolder() noexcept { return current ? &current->flameHolder : nullptr; }
 
 	private:
+		friend bool SkipShadowDraw(const RE::BSRenderPass*, std::uint32_t);
 		RE::BSShadowLight* light;
 		DrawScope* previous;
+		std::shared_ptr<const Snapshot> captured;
+		std::uint64_t generation = 0;
+		unsigned cameraIndex = UINT32_MAX;
+		bool sun = false;
 		FlameHolderContext flameHolder;
 		static inline thread_local DrawScope* current = nullptr;
 	};

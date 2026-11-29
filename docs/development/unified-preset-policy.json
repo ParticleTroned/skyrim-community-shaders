@@ -2,7 +2,7 @@
     "schemaVersion": 4,
     "status": "provisional-calibration-v2",
     "generatedAtEvidenceDate": "2026-08-30",
-    "packageVersion": "d2026.11.28.1",
+    "packageVersion": "d2026.11.29.2",
     "policy": "one vendor-neutral base with three explicit graphics tiers and capability-selected DLSS or FSR",
     "presetCompatibility": {
         "contractVersion": 1,
@@ -19,7 +19,7 @@
     },
     "runtimeSettingsContract": {
         "revision": 37,
-        "sourceTreeSha256": "B1DFAB955FF9155BB0A68647C785CA44498BD7385350396954DD62A496C0C350",
+        "sourceTreeSha256": "ADB98EDD0C4C62E2295E30FD5F7D71F497064C47CB76D455CAB4CE606CC8FFBE",
         "inventory": {
             "fixedSources": [
                 "src/Api/FeatureDevBenchBridge.cpp",

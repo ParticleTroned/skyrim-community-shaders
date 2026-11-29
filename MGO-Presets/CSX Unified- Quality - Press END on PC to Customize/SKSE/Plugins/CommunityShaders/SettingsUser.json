@@ -79,7 +79,7 @@
   "Preset Compatibility": {
     "contractVersion": 1,
     "presetId": "csx-unified-quality",
-    "presetVersion": "d2026.11.28.1",
+    "presetVersion": "d2026.11.29.2",
     "target": {
       "runtime": "VR",
       "minimumVersion": "3.21",
@@ -87,7 +87,7 @@
     },
     "settingsContract": {
       "revision": 37,
-      "sourceTreeSha256": "B1DFAB955FF9155BB0A68647C785CA44498BD7385350396954DD62A496C0C350"
+      "sourceTreeSha256": "ADB98EDD0C4C62E2295E30FD5F7D71F497064C47CB76D455CAB4CE606CC8FFBE"
     }
   },
   "Upscaling": {

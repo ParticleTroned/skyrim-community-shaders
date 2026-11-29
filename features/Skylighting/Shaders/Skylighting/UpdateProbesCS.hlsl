@@ -121,7 +121,6 @@ static const float3 noise3D[32] = {
 		}
 
 		if (onScreen) {
-			DirectionalShadowLightData shadowData = DirectionalShadowLights[0];
 			float3 jitteredMS = cellCentreMS + noise3D[shadowSampleIndex] * 128;
 			// Rejected jitter positions must not pin a boundary probe to one sample forever.
 			shadowSampleIndex = (shadowSampleIndex + 1u) & 31u;
@@ -132,25 +131,26 @@ static const float3 noise3D[32] = {
 				float linearDepth = SharedData::GetScreenDepth(ndcDepth);
 
 				if (ndcDepth > 0 && ndcDepth < 1 && linearDepth > 0) {
-					if (linearDepth >= shadowData.EndSplitDistances.y) {
+					const float2 endSplitDistances = DirectionalShadowLights[0].EndSplitDistances;
+					if (linearDepth >= endSplitDistances.y) {
 						// The point is valid but beyond directional-shadow coverage.
 						advanceShadowHistory = true;
 					} else {
 						float3 positionWS = jitteredMS + FrameBuffer::CameraPosAdjust[0].xyz;
-						uint cascadeIndex = (linearDepth > shadowData.EndSplitDistances.x) ? 1u : 0u;
-						float3 positionLS = mul(shadowData.ShadowProj[cascadeIndex], float4(positionWS, 1)).xyz;
+						uint cascadeIndex = (linearDepth > endSplitDistances.x) ? 1u : 0u;
+						float3 positionLS = mul(DirectionalShadowLights[0].ShadowProj[cascadeIndex], float4(positionWS, 1)).xyz;
 						bool inCascade = all(positionLS.xy > 0) && all(positionLS.xy < 1) && positionLS.z > 0 && positionLS.z < 1;
 						// Jitter can leave the near cascade's footprint while remaining inside the wider cascade.
 						if (!inCascade && cascadeIndex == 0u) {
 							cascadeIndex = 1u;
-							positionLS = mul(shadowData.ShadowProj[1], float4(positionWS, 1)).xyz;
+							positionLS = mul(DirectionalShadowLights[0].ShadowProj[1], float4(positionWS, 1)).xyz;
 							inCascade = all(positionLS.xy > 0) && all(positionLS.xy < 1) && positionLS.z > 0 && positionLS.z < 1;
 						}
 
 						if (inCascade) {
 							shadowSample = ESRAMShadow.SampleCmpLevelZero(comparisonSampler, float3(positionLS.xy, cascadeIndex), positionLS.z);
 
-							float fade = saturate(linearDepth / shadowData.EndSplitDistances.y);
+							float fade = saturate(linearDepth / endSplitDistances.y);
 							float fadeFactor = 1.0 - pow(fade * fade, 8);
 							shadowSample = lerp(1.0, shadowSample, fadeFactor);
 							advanceShadowHistory = true;

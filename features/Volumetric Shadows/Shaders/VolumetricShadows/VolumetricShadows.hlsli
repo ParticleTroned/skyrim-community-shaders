@@ -29,18 +29,18 @@ namespace VolumetricShadows
 		return saturate(shadowMapDepth / max(maxDistance, 1e-4));
 	}
 
-	void SelectCascade(float shadowMapDepth, in DirectionalShadowLightData directionalShadowLightData, out uint primaryCascade, out bool needsBlending, out float blendFactor)
+	void SelectCascade(float shadowMapDepth, float2 endSplitDistances, float cascadeBlendStart, out uint primaryCascade, out bool needsBlending, out float blendFactor)
 	{
-		float blendSpan = directionalShadowLightData.EndSplitDistances.x - directionalShadowLightData.StartSplitDistances.y;
+		float blendSpan = endSplitDistances.x - cascadeBlendStart;
 		if (blendSpan > 1e-4) {
-			float cascadeSelect = saturate((shadowMapDepth - directionalShadowLightData.StartSplitDistances.y) / blendSpan);
+			float cascadeSelect = saturate((shadowMapDepth - cascadeBlendStart) / blendSpan);
 			primaryCascade = uint(cascadeSelect);
 			needsBlending = (cascadeSelect > 0.0) && (cascadeSelect < 1.0);
 			blendFactor = smoothstep(0, 1, cascadeSelect);
 			return;
 		}
 
-		primaryCascade = shadowMapDepth >= directionalShadowLightData.EndSplitDistances.x ? 1u : 0u;
+		primaryCascade = shadowMapDepth >= endSplitDistances.x ? 1u : 0u;
 		needsBlending = false;
 		blendFactor = 0.0;
 	}
@@ -76,7 +76,7 @@ namespace VolumetricShadows
 
 	float GetVSMShadow3D(float3 startPosition, float3 endPosition, float noise, uint baseSampleCount, uint eyeIndex, out float surfaceShadow)
 	{
-		DirectionalShadowLightData directionalShadowLightData = DirectionalShadowLights[0];
+		const float2 endSplitDistances = DirectionalShadowLights[0].EndSplitDistances;
 
 		// View-space z matches the linear cascade split distances from BSShadowDirectionalLight.
 		float3 midPosition = (startPosition + endPosition) * 0.5;
@@ -86,12 +86,12 @@ namespace VolumetricShadows
 		startPosition += FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
 		endPosition += FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
 
-		if (shadowMapDepth >= directionalShadowLightData.EndSplitDistances.y) {
+		if (shadowMapDepth >= endSplitDistances.y) {
 			surfaceShadow = 1.0;
 			return 1.0;
 		}
 
-		float fade = GetCascadeFade(shadowMapDepth, directionalShadowLightData.EndSplitDistances.y);
+		float fade = GetCascadeFade(shadowMapDepth, endSplitDistances.y);
 
 		uint sampleCount = max(1, ceil(float(baseSampleCount) * (1.0 - fade)));
 		float rcpSampleCount = rcp(sampleCount);
@@ -99,9 +99,9 @@ namespace VolumetricShadows
 		uint primaryCascade;
 		bool needsBlending;
 		float blendFactor;
-		SelectCascade(shadowMapDepth, directionalShadowLightData, primaryCascade, needsBlending, blendFactor);
+		SelectCascade(shadowMapDepth, endSplitDistances, DirectionalShadowLights[0].StartSplitDistances.y, primaryCascade, needsBlending, blendFactor);
 
-		float4x4 shadowProj = directionalShadowLightData.ShadowProj[primaryCascade];
+		float4x4 shadowProj = DirectionalShadowLights[0].ShadowProj[primaryCascade];
 		float3 startLS = mul(shadowProj, float4(startPosition, 1)).xyz;
 		float3 endLS = mul(shadowProj, float4(endPosition, 1)).xyz;
 		startLS.xy = saturate(startLS.xy);
@@ -115,7 +115,7 @@ namespace VolumetricShadows
 		{
 			uint secondaryCascade = 1 - primaryCascade;
 
-			shadowProj = directionalShadowLightData.ShadowProj[secondaryCascade];
+			shadowProj = DirectionalShadowLights[0].ShadowProj[secondaryCascade];
 			startLS = mul(shadowProj, float4(startPosition, 1)).xyz;
 			endLS = mul(shadowProj, float4(endPosition, 1)).xyz;
 			startLS.xy = saturate(startLS.xy);
@@ -140,22 +140,22 @@ namespace VolumetricShadows
 
 	float GetVSMShadow2D(float3 position, float3 positionWS, uint eyeIndex, out float detailedShadow)
 	{
-		DirectionalShadowLightData directionalShadowLightData = DirectionalShadowLights[0];
+		const float2 endSplitDistances = DirectionalShadowLights[0].EndSplitDistances;
 
 		float shadowMapDepth = FrameBuffer::WorldToView(position, true, eyeIndex).z;
 
-		if (shadowMapDepth >= directionalShadowLightData.EndSplitDistances.y) {
+		if (shadowMapDepth >= endSplitDistances.y) {
 			detailedShadow = 1.0;
 			return 1.0;
 		}
 
-		float fade = GetCascadeFade(shadowMapDepth, directionalShadowLightData.EndSplitDistances.y);
+		float fade = GetCascadeFade(shadowMapDepth, endSplitDistances.y);
 		uint primaryCascade;
 		bool needsBlending;
 		float blendFactor;
-		SelectCascade(shadowMapDepth, directionalShadowLightData, primaryCascade, needsBlending, blendFactor);
+		SelectCascade(shadowMapDepth, endSplitDistances, DirectionalShadowLights[0].StartSplitDistances.y, primaryCascade, needsBlending, blendFactor);
 
-		float3 positionLS = mul(directionalShadowLightData.ShadowProj[primaryCascade], float4(positionWS, 1)).xyz;
+		float3 positionLS = mul(DirectionalShadowLights[0].ShadowProj[primaryCascade], float4(positionWS, 1)).xyz;
 		positionLS.xy = saturate(positionLS.xy);
 
 		float shadow = SampleVSMCascade2D(primaryCascade, positionLS);
@@ -164,7 +164,7 @@ namespace VolumetricShadows
 		{
 			uint secondaryCascade = 1 - primaryCascade;
 
-			positionLS = mul(directionalShadowLightData.ShadowProj[secondaryCascade], float4(positionWS, 1)).xyz;
+			positionLS = mul(DirectionalShadowLights[0].ShadowProj[secondaryCascade], float4(positionWS, 1)).xyz;
 			positionLS.xy = saturate(positionLS.xy);
 
 			float shadowBlend = SampleVSMCascade2D(secondaryCascade, positionLS);

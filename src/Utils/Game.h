@@ -106,6 +106,8 @@ namespace Util
 	RE::TESObjectREFR* GetOwnUserData(const RE::NiAVObject* object);
 
 	RE::NiPoint3 GetAverageEyePosition();
+	/** Identify the active viewmodel render pass, independently of camera position. */
+	bool IsFirstPersonPass();
 	RE::NiPoint3 GetEyePosition(int eyeIndex);
 	RE::BSGraphics::ViewData GetCameraData(int eyeIndex);
 

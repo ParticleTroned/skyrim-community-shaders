@@ -61,7 +61,7 @@ namespace
 
 		ComPtr<ID3D11ComputeShader> Compile(bool vr, bool deferred, bool vsm, bool sky, const Material& material, const char* entry = "main")
 		{
-			std::vector<D3D_SHADER_MACRO> defines{ { "LIGHTING", "1" } };
+			std::vector<D3D_SHADER_MACRO> defines{ { "LIGHTING", "1" }, { "LIGHT_LIMIT_FIX", "1" } };
 			for (const auto& [enabled, name] : std::array<std::pair<bool, const char*>, 4>{ { { vr, "VR" }, { deferred, "DEFERRED" }, { vsm, "VOLUMETRIC_SHADOWS" }, { sky, "SKYLIGHTING_SHADOW_VIS" } } })
 				if (enabled)
 					defines.push_back({ name, "1" });
@@ -156,6 +156,17 @@ int main()
 			{ 0, 0, 0, 0 }, { 1, 0, 8, 0 }, { 1, 15, 1, 0 },
 			{ 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } } };
 		for (bool vr : { false, true }) {
+			auto routing = fixture.Compile(vr, false, true, false, materials[0], "FirstPersonRouting");
+			const auto routingPixels = fixture.Draw(routing.Get(), 0);
+			for (UINT condition = 0; condition < kCases; ++condition) {
+				const bool viewmodel = !vr && (condition & 1);
+				const bool rightEye = vr && (condition & 2);
+				const float origin = rightEye ? 40.0f : 10.0f;
+				const Pixel expected{ viewmodel ? 101.0f : origin + 1, viewmodel ? 202.0f : origin + 12,
+					viewmodel ? 303.0f : origin + 23, (condition & 4) && !viewmodel ? 7.0f : 2.0f };
+				if (routingPixels[condition] != expected)
+					throw std::runtime_error("First-person light routing or VSM projection failed: " + std::to_string(condition));
+			}
 			auto shader = fixture.Compile(vr, true, false, false, materials[0], "ContactRanges");
 			const auto pixels = fixture.Draw(shader.Get(), 0);
 			for (UINT condition = 0; condition < kCases; ++condition)
@@ -178,7 +189,7 @@ int main()
 								}
 							}
 					}
-		std::cout << "Passed " << permutations << " source-extracted shader permutations and " << cases << " GPU shadow-source cases.\n";
+		std::cout << "Passed " << permutations << " source-extracted shader permutations and " << cases << " GPU shadow-source cases, plus " << kCases * 2 << " first-person routing/projection cases.\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

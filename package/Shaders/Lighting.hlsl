@@ -4002,6 +4002,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif
 
+	float3 shadowPositionOffset = FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
+#	if defined(LIGHT_LIMIT_FIX)
+	shadowPositionOffset = LightLimitFix::GetShadowPositionOffset(eyeIndex);
+#	endif
+
 	float dirSoftShadow = 1.0;
 	float dirVSMDetailedShadow = 1.0;
 
@@ -4016,7 +4021,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		&& !useSkylightingShadow
 #		endif
 	) {
-		dirSoftShadow = ShadowSampling::GetLightingShadow(input.WorldPosition.xyz, eyeIndex, dirVSMDetailedShadow);
+		dirSoftShadow = ShadowSampling::GetLightingShadow(input.WorldPosition.xyz, shadowPositionOffset, eyeIndex, dirVSMDetailedShadow);
 		dirVSMShadowSampled = true;
 	}
 #	endif
@@ -4094,7 +4099,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float dirWorldShadow = 1.0;
 	if (inWorld || inReflection)
-		dirWorldShadow *= ShadowSampling::GetWorldShadow(input.WorldPosition.xyz, FrameBuffer::CameraPosAdjust[eyeIndex].xyz, eyeIndex);
+		dirWorldShadow *= ShadowSampling::GetWorldShadow(input.WorldPosition.xyz, shadowPositionOffset, eyeIndex);
 
 	dirLightColorMultiplier *= dirWorldShadow;
 
@@ -4352,7 +4357,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	bool hasContactShadowNoise = false;
 	float2 contactShadowScreenDim = 0.0;
 #			endif
-	[branch] if (inWorld && LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))
+	[branch] if (inWorld && !LightLimitFix::IsFirstPerson() && LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))
 	{
 		LightLimitFix::LightGrid clusterGrid = LightLimitFix::lightGrid[clusterIndex];
 		numClusteredLights = clusterGrid.lightCount;

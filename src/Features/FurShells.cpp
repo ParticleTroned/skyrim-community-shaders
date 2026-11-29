@@ -95,7 +95,6 @@ namespace
 	constexpr uint32_t MaxOverrideSize = 65536;
 	constexpr float PixelsPerShell = 1.0f;
 	constexpr float MaxMinFurPixels = 16.0f;
-	constexpr uint32_t FirstPersonRenderMode = 0x16;
 	constexpr size_t MaxDeferredPasses = 8192;
 	constexpr size_t MaxDepthStates = 128;
 	constexpr std::string_view EmptyOverlayPath = "textures\\actors\\character\\overlays\\default.dds";
@@ -109,12 +108,6 @@ namespace
 				return !a_actorOnly || reference->IsActor() ? reference->GetFormID() : 0;
 		}
 		return 0;
-	}
-
-	bool IsFirstPersonPass()
-	{
-		auto* accumulator = *globals::game::currentAccumulator.get();
-		return accumulator && static_cast<uint32_t>(accumulator->GetRuntimeData().renderMode) == FirstPersonRenderMode;
 	}
 
 	bool CanDrawShells(const RE::BSRenderPass& a_pass)
@@ -840,7 +833,7 @@ void FurShells::BeginPass(RE::BSShader* a_shader, RE::BSRenderPass* a_pass)
 	if (!CanDrawShells(*a_pass))
 		return;
 
-	const float distance = IsFirstPersonPass() ? 0.0f : std::max(0.0f, geometry->worldBound.center.GetDistance(Util::GetEyePosition(0)) - geometry->worldBound.radius);
+	const float distance = Util::IsFirstPersonPass() ? 0.0f : std::max(0.0f, geometry->worldBound.center.GetDistance(Util::GetEyePosition(0)) - geometry->worldBound.radius);
 	if (!std::isfinite(distance) || distance >= std::max(settings.FadeEnd, overrideFadeEnd))
 		return;
 

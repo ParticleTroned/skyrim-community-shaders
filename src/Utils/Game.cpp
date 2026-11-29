@@ -154,6 +154,12 @@ namespace Util
 		return (shadowState->GetVRRuntimeData().posAdjust.getEye(0) + shadowState->GetVRRuntimeData().posAdjust.getEye(1)) * 0.5f;
 	}
 
+	bool IsFirstPersonPass()
+	{
+		auto* accumulator = *globals::game::currentAccumulator.get();
+		return accumulator && accumulator->GetRuntimeData().renderMode == RE::BSShaderAccumulator::RENDER_MODE::kFirstPersonView;
+	}
+
 	RE::NiPoint3 GetEyePosition(int eyeIndex)
 	{
 		auto shadowState = globals::game::shadowState;

@@ -14,9 +14,34 @@ namespace LightLimitFix
 		uint NumStrictLights;
 		int RoomIndex;
 		uint ShadowBitMask;
+#if defined(VR)
 		uint pad0;
+#else
+		uint FirstPerson;
+#endif
 		Light StrictLights[15];
+#if !defined(VR)
+		float4 WorldEyePosition;
+#endif
 	};
+
+	bool IsFirstPerson()
+	{
+#if defined(VR)
+		return false;
+#else
+		return FirstPerson != 0;
+#endif
+	}
+
+	float3 GetShadowPositionOffset(uint eyeIndex)
+	{
+#if !defined(VR)
+		if (IsFirstPerson())
+			return WorldEyePosition.xyz;
+#endif
+		return FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
+	}
 
 #if defined(LIGHTING)
 #	include "LightLimitFix/PreparedPointLightColour.hlsli"

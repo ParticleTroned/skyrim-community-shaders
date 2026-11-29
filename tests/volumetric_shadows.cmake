@@ -35,6 +35,7 @@ add_custom_command(
         "${PROJECT_SOURCE_DIR}/tests/extract_lighting_shadow_sources.cmake"
     DEPENDS
         "${PROJECT_SOURCE_DIR}/package/Shaders/Lighting.hlsl"
+        "${PROJECT_SOURCE_DIR}/package/Shaders/Common/ShadowSampling.hlsli"
         "${PROJECT_SOURCE_DIR}/package/Shaders/Common/LightingFlags.hlsli"
         "${PROJECT_SOURCE_DIR}/package/Shaders/Common/Permutation.hlsli"
         "${PROJECT_SOURCE_DIR}/features/Light Limit Fix/Shaders/LightLimitFix/Common.hlsli"

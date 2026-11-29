@@ -12,6 +12,10 @@ struct float3
 {
 	float x, y, z;
 };
+struct float4
+{
+	float x, y, z, w;
+};
 struct uint128_t
 {
 	uint lanes[4];
@@ -37,13 +41,13 @@ struct ID3D11Buffer
 struct ConstantBuffer
 {
 	ID3D11Buffer resource;
-	std::array<std::byte, 1456> bytes{};
+	std::array<std::byte, 1472> bytes{};
 	unsigned uploads = 0;
 	bool fail = false;
 	template <class T>
 	void Update(const T& data)
 	{
-		static_assert(sizeof(T) == 1456);
+		static_assert(sizeof(T) == 1472);
 		if (fail)
 			throw std::runtime_error("upload failed");
 		std::memcpy(bytes.data(), &data, sizeof(data));
@@ -145,10 +149,22 @@ int main()
 	for (unsigned i = 0; i < 100; ++i)
 		draw();
 	Require(buffer.uploads == 1 && context.binds == 1);
-	data.pad0 = 7;
 	data.StrictLights[14].color.x = 12;
 	draw();
 	Require(buffer.uploads == 1);
+	data.WorldEyePosition.x = 100;
+	draw();
+	Require(buffer.uploads == 1);
+	data.FirstPerson = 1;
+	changed();
+	for (float* component : { &data.WorldEyePosition.x, &data.WorldEyePosition.y, &data.WorldEyePosition.z }) {
+		*component += 10;
+		changed();
+		Require(std::memcmp(buffer.bytes.data() + offsetof(LightLimitFix::StrictLightDataCB, WorldEyePosition),
+					&data.WorldEyePosition, sizeof(float4)) == 0);
+	}
+	data.FirstPerson = 0;
+	changed();
 	data.RoomIndex = 4;
 	changed();
 	data.ShadowBitMask = 3;

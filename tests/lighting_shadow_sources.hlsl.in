@@ -18,9 +18,25 @@ namespace SharedData
 	static ContactSettings lightLimitFixSettings;
 }
 @CONTACT_LIMIT@
+namespace LightLimitFix
+{
 @CONTACT_GRID@
+}
+typedef LightLimitFix::LightGrid LightGrid;
 static LightGrid contactShadowGrid[2];
 @CONTACT_RANGE@
+namespace FrameBuffer
+{
+	static const float4 CameraPosAdjust[2] = { float4(10, 20, 30, 0), float4(40, 50, 60, 0) };
+}
+namespace LightLimitFix
+{
+	static uint FirstPerson;
+	static float4 WorldEyePosition;
+@FIRST_PERSON_HELPERS@
+	static LightGrid lightGrid[1];
+	bool GetClusterIndex(float2 uv, float z, inout uint index) { index = 0; return true; }
+}
 namespace Skylighting
 {
 	bool IsEnabled() { return SharedData::skylightingSettings.Enabled != 0; }
@@ -31,7 +47,7 @@ static float vsmVisibility;
 namespace ShadowSampling
 {
 	bool HasDirectionalShadows() { return hasDirectionalShadows; }
-	float GetLightingShadow(float3 position, uint eyeIndex, out float detailedShadow)
+	float GetLightingShadow(float3 position, float3 offset, uint eyeIndex, out float detailedShadow)
 	{
 		++vsmSamples;
 		detailedShadow = SharedData::VolumetricShadowsEnabled ? 0.35 + 0.1 * eyeIndex : 1.0;
@@ -66,10 +82,49 @@ RWTexture2D<float4> Results : register(u0);
 #endif
 	Input input = (Input)0;
 	float screenNoise = 0.5;
+@POSITION_OFFSET@
 @ENGINE_MASK@
 @SHADOW_SELECTION@
 @SKYLIGHTING_MERGE@
 	Results[id.xy] = float4(dirSoftShadow, dirDetailedShadow, vsmSamples, Lighting::UseSkylightingShadowVisibility());
+}
+
+static float3 projectedShadowPosition;
+namespace VolumetricShadows
+{
+	float GetVSMShadow2D(float3 position, float3 positionWS, uint eyeIndex, out float detailedShadow)
+	{
+		projectedShadowPosition = positionWS;
+		detailedShadow = 0.25;
+		return 0.5;
+	}
+}
+namespace ProjectionShadowSampling
+{
+	bool HasDirectionalShadows() { return true; }
+@VSM_PROJECTION@
+}
+
+[numthreads(64, 1, 1)] void FirstPersonRouting(uint3 id : SV_DispatchThreadID)
+{
+	LightLimitFix::FirstPerson = id.x & 1;
+	LightLimitFix::WorldEyePosition = float4(100, 200, 300, 0);
+	uint eyeIndex = 0;
+#if defined(VR)
+	eyeIndex = (id.x >> 1) & 1;
+#endif
+	bool inWorld = (id.x & 4) != 0;
+@POSITION_OFFSET@
+	uint numClusteredLights = 0, totalLightCount = 2, clusterIndex = 0, lightOffset = 0;
+	float2 screenUV = 0.5;
+	float3 viewPosition = 0.0;
+	LightLimitFix::lightGrid[0].lightCount = 5;
+	LightLimitFix::lightGrid[0].offset = 3;
+@CLUSTER_SELECTION@
+	SharedData::VolumetricShadowsEnabled = true;
+	float detailed;
+	float soft = ProjectionShadowSampling::GetLightingShadow(float3(1, 2, 3), shadowPositionOffset, eyeIndex, detailed);
+	Results[id.xy] = float4(projectedShadowPosition, (soft == 0.5 && detailed == 0.25) ? totalLightCount : -1);
 }
 
 [numthreads(64, 1, 1)] void ContactRanges(uint3 id : SV_DispatchThreadID)

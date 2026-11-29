@@ -2944,6 +2944,8 @@ if(BUILD_CONTROLLER_TESTS)
     set(_room_ancestor_lookup_test_headers
         "${_room_ancestor_lookup_test_dir}/room_ancestor_clear_under_test.h"
         "${_room_ancestor_lookup_test_dir}/room_ancestor_lookup_under_test.h"
+        "${_room_ancestor_lookup_test_dir}/first_person_pass_under_test.h"
+        "${_room_ancestor_lookup_test_dir}/first_person_light_count_under_test.h"
     )
     add_custom_command(
         OUTPUT ${_room_ancestor_lookup_test_headers}
@@ -2953,6 +2955,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${PROJECT_SOURCE_DIR}/tests/extract_room_ancestor_lookup.cmake"
         DEPENDS
             src/Features/LightLimitFix.cpp
+            src/Utils/Game.cpp
             tests/extract_room_ancestor_lookup.cmake
             tests/extract_source_region.cmake
         VERBATIM

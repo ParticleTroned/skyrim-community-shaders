@@ -866,12 +866,14 @@ namespace
 		return (dx * dx) + (dy * dy) + (dz * dz) > conservativeDistance * conservativeDistance;
 	}
 
-	void ClearStrictLightData(LightLimitFix::StrictLightDataCB& a_data, bool a_resetRoomIndex) noexcept
+	void ClearStrictLightData(LightLimitFix::StrictLightDataCB& a_data, bool a_resetGeometryData) noexcept
 	{
 		a_data.NumStrictLights = 0;
 		a_data.ShadowBitMask = 0;
-		if (a_resetRoomIndex) {
+		if (a_resetGeometryData) {
 			a_data.RoomIndex = -1;
+			a_data.FirstPerson = 0;
+			a_data.WorldEyePosition = float4{};
 		}
 	}
 
@@ -1783,6 +1785,21 @@ void LightLimitFix::BSLightingShader_SetupGeometry_Before(RE::BSRenderPass* a_pa
 			}
 		}
 	}
+
+	if (globals::game::isVR)
+		return;
+
+	auto* smState = globals::game::smState;
+	auto* accumulator = *globals::game::currentAccumulator.get();
+	if (!smState || !accumulator)
+		return;
+
+	const bool inWorld = accumulator->GetRuntimeData().activeShadowSceneNode == smState->shadowSceneNode[0];
+	// Flat viewmodels use a local origin; the world cluster grid cannot identify their lights.
+	if (inWorld && Util::IsFirstPersonPass()) {
+		strictLightDataTemp.FirstPerson = 1;
+		strictLightDataTemp.WorldEyePosition = float4(eyePositionCached[0].x, eyePositionCached[0].y, eyePositionCached[0].z, 0.0f);
+	}
 }
 
 const LightLimitFix::SceneLightSnapshot* LightLimitFix::GetSceneLightSnapshot(RE::ShadowSceneNode* a_node)
@@ -1883,7 +1900,7 @@ void LightLimitFix::BSLightingShader_SetupGeometry_GeometrySetupConstantPointLig
 
 	constexpr uint32_t kStrictLightCapacity = 15;
 	const uint32_t availableSceneLights = a_pass->numLights > 0 ? (a_pass->numLights - 1) : 0;
-	const uint32_t requestedStrictLights = inWorld ? 0u : availableSceneLights;
+	const uint32_t requestedStrictLights = inWorld && !strictLightDataTemp.FirstPerson ? 0u : availableSceneLights;
 	const uint32_t strictLightCount = std::min(requestedStrictLights, kStrictLightCapacity);
 	const uint32_t shadowLightCount = std::min(static_cast<uint32_t>(a_pass->numShadowLights), availableSceneLights);
 	RefreshJsonPlacedLightCacheFrame();
@@ -1987,10 +2004,13 @@ void LightLimitFix::BSLightingShader_SetupGeometry_After(RE::BSRenderPass*)
 		strictLightDataTemp.NumStrictLights != uploadedStrictLightData.NumStrictLights ||
 		strictLightDataTemp.RoomIndex != uploadedStrictLightData.RoomIndex ||
 		strictLightDataTemp.ShadowBitMask != uploadedStrictLightData.ShadowBitMask ||
+		strictLightDataTemp.FirstPerson != uploadedStrictLightData.FirstPerson ||
+		(strictLightDataTemp.FirstPerson && std::memcmp(&strictLightDataTemp.WorldEyePosition, &uploadedStrictLightData.WorldEyePosition, sizeof(float4)) != 0) ||
 		(activeLightBytes && std::memcmp(strictLightDataTemp.StrictLights, uploadedStrictLightData.StrictLights, activeLightBytes) != 0)) {
 		strictLightUploadValid = false;
 		strictLightDataCB->Update(strictLightDataTemp);
 		std::memcpy(&uploadedStrictLightData, &strictLightDataTemp, offsetof(StrictLightDataCB, StrictLights) + activeLightBytes);
+		uploadedStrictLightData.WorldEyePosition = strictLightDataTemp.WorldEyePosition;
 		strictLightUploadWorld = isWorld;
 		strictLightUploadValid = true;
 	}

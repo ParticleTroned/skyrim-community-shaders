@@ -159,13 +159,15 @@ public:
 		uint NumStrictLights;
 		int RoomIndex;
 		uint ShadowBitMask;
-		uint pad0;
+		uint FirstPerson;
 		LightData StrictLights[15];
+		float4 WorldEyePosition;  ///< World-camera origin for flat viewmodel shadow projection.
 	};
 	STATIC_ASSERT_ALIGNAS_16(StrictLightDataCB);
 	static_assert(std::is_trivially_copyable_v<StrictLightDataCB>);
 	static_assert(offsetof(StrictLightDataCB, StrictLights) == 16);
-	static_assert(sizeof(StrictLightDataCB) == 1456);
+	static_assert(offsetof(StrictLightDataCB, WorldEyePosition) == 1456);
+	static_assert(sizeof(StrictLightDataCB) == 1472);
 
 	StrictLightDataCB strictLightDataTemp{};
 	StrictLightDataCB uploadedStrictLightData{};

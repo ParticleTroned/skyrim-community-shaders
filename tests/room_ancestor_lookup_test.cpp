@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -60,6 +61,19 @@ namespace RE
 	struct BSRenderPass
 	{
 		BSGeometry* geometry = nullptr;
+		std::uint32_t numLights = 0;
+		std::uint32_t numShadowLights = 0;
+	};
+	struct BSShaderAccumulator
+	{
+		enum class RENDER_MODE
+		{
+			kNormal,
+			kFirstPersonView = 0x16
+		};
+		RENDER_MODE renderMode = RENDER_MODE::kNormal;
+		void* activeShadowSceneNode = nullptr;
+		BSShaderAccumulator& GetRuntimeData() { return *this; }
 	};
 }
 
@@ -80,6 +94,11 @@ namespace REL
 
 namespace
 {
+	struct float4
+	{
+		float x = 0, y = 0, z = 0, w = 0;
+		bool operator==(const float4&) const = default;
+	};
 	struct ShaderCache
 	{
 		bool enabled = true;
@@ -89,6 +108,26 @@ namespace
 	{
 		ShaderCache shaderStorage;
 		ShaderCache* shaderCache = &shaderStorage;
+		namespace game
+		{
+			bool isVR = true;
+			int worldNode;
+			struct State
+			{
+				void* shadowSceneNode[1]{ &worldNode };
+			} state;
+			auto* smState = &state;
+			RE::BSShaderAccumulator accumulator;
+			struct Accessor
+			{
+				RE::BSShaderAccumulator* value = &accumulator;
+				RE::BSShaderAccumulator** get() { return &value; }
+			} currentAccumulator;
+		}
+	}
+	namespace Util
+	{
+#include "first_person_pass_under_test.h"
 	}
 	struct LightLimitFix
 	{
@@ -97,17 +136,72 @@ namespace
 			unsigned NumStrictLights = 0;
 			int RoomIndex = -1;
 			unsigned ShadowBitMask = 0;
+			unsigned FirstPerson = 0;
+			float4 WorldEyePosition{};
 			std::array<std::uint32_t, 15> inactivePayload{};
 			bool operator==(const StrictLightDataCB&) const = default;
 		};
 		StrictLightDataCB strictLightDataTemp;
 		std::unordered_map<RE::NiNode*, std::uint8_t> roomNodes;
+		float4 eyePositionCached[2]{};
 		void BSLightingShader_SetupGeometry_Before(RE::BSRenderPass* a_pass);
 	};
 
 #include "room_ancestor_clear_under_test.h"
 
 #include "room_ancestor_lookup_under_test.h"
+	std::uint32_t SelectStrictLightCount(RE::BSRenderPass* a_pass, bool inWorld, const LightLimitFix::StrictLightDataCB& strictLightDataTemp)
+	{
+#include "first_person_light_count_under_test.h"
+		return strictLightCount;
+	}
+
+	void TestFirstPersonRouting()
+	{
+		using namespace globals::game;
+		RE::BSGeometry geometry;
+		RE::BSRenderPass pass{ &geometry, 4, 0 };
+		LightLimitFix feature;
+		feature.eyePositionCached[0] = { 10, 20, 30, 0 };
+		for (bool vr : { false, true })
+			for (bool world : { false, true })
+				for (bool firstPerson : { false, true }) {
+					isVR = vr;
+					accumulator.activeShadowSceneNode = world ? &worldNode : nullptr;
+					accumulator.renderMode = firstPerson ? RE::BSShaderAccumulator::RENDER_MODE::kFirstPersonView : RE::BSShaderAccumulator::RENDER_MODE::kNormal;
+					feature.BSLightingShader_SetupGeometry_Before(&pass);
+					const bool viewmodel = !vr && world && firstPerson;
+					Require((feature.strictLightDataTemp.FirstPerson != 0) == viewmodel);
+					Require(feature.strictLightDataTemp.WorldEyePosition == (viewmodel ? feature.eyePositionCached[0] : float4{}));
+					for (std::uint32_t lights : { 0u, 1u, 4u, 255u }) {
+						pass.numLights = lights;
+						Require(SelectStrictLightCount(&pass, world, feature.strictLightDataTemp) ==
+								(world && !viewmodel ? 0u : std::min(lights ? lights - 1 : 0u, 15u)));
+					}
+				}
+		isVR = false;
+		accumulator.activeShadowSceneNode = &worldNode;
+		accumulator.renderMode = RE::BSShaderAccumulator::RENDER_MODE::kFirstPersonView;
+		feature.BSLightingShader_SetupGeometry_Before(&pass);
+		Require(feature.strictLightDataTemp.FirstPerson == 1);
+		ClearStrictLightData(feature.strictLightDataTemp, false);
+		Require(feature.strictLightDataTemp.FirstPerson == 1);
+		feature.eyePositionCached[0].x += 1;
+		feature.BSLightingShader_SetupGeometry_Before(&pass);
+		Require(feature.strictLightDataTemp.WorldEyePosition.x == 11);
+		currentAccumulator.value = nullptr;
+		Require(!Util::IsFirstPersonPass());
+		feature.BSLightingShader_SetupGeometry_Before(&pass);
+		Require(feature.strictLightDataTemp.FirstPerson == 0);
+		currentAccumulator.value = &accumulator;
+		smState = nullptr;
+		feature.BSLightingShader_SetupGeometry_Before(&pass);
+		Require(feature.strictLightDataTemp.FirstPerson == 0);
+		smState = &state;
+		feature.BSLightingShader_SetupGeometry_Before(nullptr);
+		Require(feature.strictLightDataTemp.FirstPerson == 0);
+		isVR = true;
+	}
 
 	LightLimitFix::StrictLightDataCB SeedPayload()
 	{
@@ -279,4 +373,5 @@ int main()
 	TestRoutingAndNearestIndex();
 	TestLiveTopologyAndRoomTable();
 	TestDeepValidTree();
+	TestFirstPersonRouting();
 }

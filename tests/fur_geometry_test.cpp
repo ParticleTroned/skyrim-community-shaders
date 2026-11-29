@@ -113,7 +113,6 @@ namespace
 	constexpr uint32_t MaxShells = 32;
 	constexpr size_t MaxDeferredPasses = 8192;
 	constexpr float PixelsPerShell = 1.0f;
-	bool IsFirstPersonPass() { return false; }
 	bool IsFurTechnique(uint32_t) { return true; }
 	bool IsSkinTechnique(uint32_t) { return false; }
 	unsigned projectionCalls = 0;
@@ -142,6 +141,7 @@ namespace FurInertia
 }
 namespace Util
 {
+	bool IsFirstPersonPass() { return false; }
 	RE::BSGeometry::Point GetEyePosition(int) { return {}; }
 	struct Camera
 	{

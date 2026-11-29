@@ -261,13 +261,18 @@ namespace ShadowSampling
 	}
 
 #if defined(VOLUMETRIC_SHADOWS)
-	float GetLightingShadow(float3 worldPosition, uint eyeIndex, out float detailedShadow)
+	float GetLightingShadow(float3 worldPosition, float3 positionOffset, uint eyeIndex, out float detailedShadow)
 	{
 		detailedShadow = 1.0;
 		float lightingShadow = 1.0;
 		if (HasDirectionalShadows() && SharedData::VolumetricShadowsEnabled)
-			lightingShadow = VolumetricShadows::GetVSMShadow2D(worldPosition, worldPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, eyeIndex, detailedShadow);
+			lightingShadow = VolumetricShadows::GetVSMShadow2D(worldPosition, worldPosition + positionOffset, eyeIndex, detailedShadow);
 		return lightingShadow;
+	}
+
+	float GetLightingShadow(float3 worldPosition, uint eyeIndex, out float detailedShadow)
+	{
+		return GetLightingShadow(worldPosition, FrameBuffer::CameraPosAdjust[eyeIndex].xyz, eyeIndex, detailedShadow);
 	}
 
 	float GetLightingShadow(float noise, float3 worldPosition, uint eyeIndex)

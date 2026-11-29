@@ -21,19 +21,12 @@ namespace
 	constexpr uint32_t TextureSlot = DetailMapsPolicy::TextureSlot;
 	constexpr uint32_t PerDrawSlot = DetailMapsPolicy::ConstantSlot;
 	constexpr uint32_t SamplerSlot = DetailMapsPolicy::SamplerSlot;
-	constexpr uint32_t FirstPersonRenderMode = 0x16;
 	constexpr size_t MaxEntries = 8192;
 	constexpr int32_t NoMatch = -1;
 	constexpr int32_t Excluded = -2;
 	constexpr uint32_t NoSet = std::numeric_limits<uint32_t>::max();
 	constexpr std::string_view SetsPath = "Data\\Shaders\\DetailMaps\\Sets";
 	constexpr std::string_view RulesPath = "Data\\Shaders\\DetailMaps\\Rules";
-
-	bool IsFirstPersonPass()
-	{
-		auto* accumulator = *globals::game::currentAccumulator.get();
-		return accumulator && static_cast<uint32_t>(accumulator->GetRuntimeData().renderMode) == FirstPersonRenderMode;
-	}
 
 	bool IsDetailDescriptor(uint32_t descriptor, bool allowForward)
 	{
@@ -435,7 +428,7 @@ void DetailMaps::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 
 bool DetailMaps::BindPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 {
-	const bool firstPerson = IsFirstPersonPass();
+	const bool firstPerson = Util::IsFirstPersonPass();
 	if (!shader || !pass || !pass->geometry || !pass->shaderProperty ||
 		(globals::state->permutationData.ExtraShaderDescriptor & ReflectionsFlag) != 0 ||
 		!IsDetailDescriptor(globals::state->modifiedPixelDescriptor, firstPerson))

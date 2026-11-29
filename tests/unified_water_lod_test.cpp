@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -18,6 +19,10 @@ namespace RE
 	struct NiNode;
 	struct BSMultiBoundNode;
 	struct BSTriShape;
+	struct NiRTTI
+	{};
+	inline NiRTTI rootRTTI, customRootRTTI, boundRTTI, boundShapeRTTI;
+	inline const NiRTTI* NiRTTI_BSMultiBoundNode = &rootRTTI;
 	struct NiCloningProcess
 	{};
 	struct NiUpdateData
@@ -28,9 +33,15 @@ namespace RE
 		unsigned refs = 0;
 		NiObject() { ++live; }
 		virtual ~NiObject() { --live; }
+		virtual const NiRTTI* GetRTTI() const { return nullptr; }
 		virtual BSTriShape* AsTriShape() { return nullptr; }
 		virtual BSMultiBoundNode* AsMultiBoundNode() { return nullptr; }
 		virtual NiObject* CreateClone(NiCloningProcess&) = 0;
+		NiObject* Clone()
+		{
+			NiCloningProcess cloning;
+			return CreateClone(cloning);
+		}
 		void IncRef() { ++refs; }
 		void DecRef()
 		{
@@ -71,6 +82,12 @@ namespace RE
 	struct NiAVObject : NiObject
 	{
 		NiNode* parent = nullptr;
+		std::string name;
+		bool controllers = false, collisionObject = false;
+		unsigned extraDataSize = 0, flags = 0;
+		bool GetControllers() const { return controllers; }
+		unsigned GetExtraDataSize() const { return extraDataSize; }
+		unsigned& GetFlags() { return flags; }
 		struct
 		{
 			Point translate;
@@ -108,9 +125,11 @@ namespace RE
 	struct BSTriShape : NiAVObject
 	{
 		static inline int clonesBeforeFailure = -1;
+		int cloneCalls = 0;
 		BSTriShape* AsTriShape() override { return this; }
 		NiObject* CreateClone(NiCloningProcess&) override
 		{
+			++cloneCalls;
 			if (clonesBeforeFailure == 0)
 				return nullptr;
 			if (clonesBeforeFailure > 0)
@@ -125,38 +144,109 @@ namespace RE
 	};
 	struct NiNode : NiAVObject
 	{
-		std::vector<NiPointer<NiAVObject>> children;
+		struct ChildArray : std::vector<NiPointer<NiAVObject>>
+		{
+			std::size_t size() const
+			{
+				return std::ranges::count_if(*this, [](const auto& child) { return bool(child); });
+			}
+			std::size_t free_idx() const { return std::vector<NiPointer<NiAVObject>>::size(); }
+			bool empty() const { return size() == 0; }
+		} children;
 		NiNode* AsNode() override { return this; }
 		auto& GetChildren() { return children; }
 		void AttachChild(NiAVObject* child, bool)
 		{
 			assert(child && !child->parent);
-			children.emplace_back(child);
+			const auto slot = std::ranges::find_if(children, [](const auto& entry) { return !entry; });
+			if (slot == children.end())
+				children.emplace_back(child);
+			else
+				*slot = NiPointer<NiAVObject>{ child };
 			child->parent = this;
 		}
 		void DetachChildAt(std::size_t i)
 		{
-			children[i]->parent = nullptr;
-			children.erase(children.begin() + i);
+			if (children[i])
+				children[i]->parent = nullptr;
+			children[i] = {};
 		}
 		void DetachChild2(NiAVObject* child)
 		{
-			for (auto i = children.size(); i-- > 0;)
+			for (auto i = children.free_idx(); i-- > 0;)
 				if (children[i].get() == child)
 					DetachChildAt(i);
 		}
 		NiObject* CreateClone(NiCloningProcess&) override { return new NiNode; }
 	};
-	struct BSMultiBoundNode : NiNode
+	struct BSMultiBoundShape : NiObject
 	{
-		static inline bool cloneFails = false;
-		BSMultiBoundNode* AsMultiBoundNode() override { return this; }
+		bool returnSelf = false;
+		float extent = 1;
+		const NiRTTI* GetRTTI() const override { return &boundShapeRTTI; }
+		NiObject* CreateClone(NiCloningProcess&) override
+		{
+			if (returnSelf)
+				return this;
+			auto copy = new BSMultiBoundShape;
+			copy->extent = extent;
+			return copy;
+		}
+	};
+	struct BSMultiBound : NiObject
+	{
+		bool cloneFails = false, returnSelf = false;
+		NiPointer<BSMultiBoundShape> data{ new BSMultiBoundShape };
+		const NiRTTI* GetRTTI() const override { return &boundRTTI; }
 		NiObject* CreateClone(NiCloningProcess& cloning) override
 		{
 			if (cloneFails)
 				return nullptr;
+			if (returnSelf)
+				return this;
+			auto copy = new BSMultiBound;
+			copy->data = NiPointer<BSMultiBoundShape>{ static_cast<BSMultiBoundShape*>(data->CreateClone(cloning)) };
+			return copy;
+		}
+	};
+	struct BSMultiBoundNode : NiNode
+	{
+		static inline bool cloneFails = false;
+		bool failClone = false, returnSelf = false;
+		int cloneCalls = 0;
+		const NiRTTI* rtti = &rootRTTI;
+		struct
+		{
+			NiPointer<BSMultiBound> multiBound{ new BSMultiBound };
+			int cullingMode = 0;
+		} runtimeData;
+		auto& GetRuntimeData() { return runtimeData; }
+		const auto& GetRuntimeData() const { return runtimeData; }
+		const NiRTTI* GetRTTI() const override { return rtti; }
+		BSMultiBoundNode* AsMultiBoundNode() override { return this; }
+		NiObject* CreateClone(NiCloningProcess& cloning) override
+		{
+			++cloneCalls;
+			if (cloneFails || failClone)
+				return nullptr;
+			if (returnSelf)
+				return this;
 			auto copy = new BSMultiBoundNode;
-			for (const auto& child : children) copy->AttachChild(static_cast<NiAVObject*>(child->CreateClone(cloning)), true);
+			copy->rtti = rtti;
+			copy->name = name;
+			copy->flags = flags;
+			copy->local = local;
+			copy->controllers = controllers;
+			copy->collisionObject = collisionObject;
+			copy->extraDataSize = extraDataSize;
+			copy->runtimeData.cullingMode = runtimeData.cullingMode;
+			copy->runtimeData.multiBound = NiPointer<BSMultiBound>{ static_cast<BSMultiBound*>(runtimeData.multiBound->CreateClone(cloning)) };
+			for (const auto& child : children) {
+				if (!child)
+					continue;
+				if (auto clonedChild = static_cast<NiAVObject*>(child->CreateClone(cloning)))
+					copy->AttachChild(clonedChild, true);
+			}
 			return copy;
 		}
 	};
@@ -171,7 +261,9 @@ namespace RE
 		}
 		worldUpdated = true;
 		if (auto node = AsNode())
-			for (const auto& child : node->GetChildren()) child->Update(data);
+			for (const auto& child : node->GetChildren())
+				if (child)
+					child->Update(data);
 	}
 	struct TESWorldSpace
 	{};
@@ -236,6 +328,8 @@ namespace RE
 		template <class F>
 		void TraverseScenegraphObjects(NiAVObject* object, F callback)
 		{
+			if (!object)
+				return;
 			callback(object);
 			if (auto node = object->AsNode())
 				for (const auto& child : node->GetChildren()) TraverseScenegraphObjects(child.get(), callback);
@@ -289,6 +383,12 @@ namespace globals::rtti
 }
 namespace REL
 {
+	template <class T>
+	struct Relocation
+	{
+		T value;
+		T get() const { return value; }
+	};
 	static std::array<std::uint8_t, 0x300> code;
 	static bool ae = false;
 	static unsigned writes = 0;
@@ -362,6 +462,7 @@ struct UnifiedWater
 	std::atomic_bool mapMenuOpen{ false };
 	WaterCache* waterCache = nullptr;
 	RE::NiPointer<RE::BSTriShape> waterMesh{ new RE::BSTriShape }, optimisedWaterMesh{ new RE::BSTriShape };
+	RE::NiPointer<RE::BSMultiBoundNode> waterLODTemplate{ new RE::BSMultiBoundNode };
 	RE::NiNode** gWaterLOD = nullptr;
 	UnifiedWaterLOD waterLOD;
 	std::atomic<RE::TES*> cachedTes{ nullptr };
@@ -489,7 +590,7 @@ struct Scene
 
 static void TestFallbacks()
 {
-	for (int mode = 0; mode < 8; ++mode) {
+	for (int mode = 0; mode < 9; ++mode) {
 		Scene s;
 		if (mode == 1)
 			s.uw.ready = false;
@@ -503,12 +604,14 @@ static void TestFallbacks()
 			RE::BSMultiBoundNode::cloneFails = true;
 		if (mode == 5) {
 			s.cache.instructions.push_back({ { &s.form } });
-			RE::BSTriShape::clonesBeforeFailure = 2;
+			RE::BSTriShape::clonesBeforeFailure = 1;
 		}
 		if (mode == 6)
 			s.uw.gWaterLOD = nullptr;
 		if (mode == 7)
 			globals::game::waterSystem = nullptr;
+		if (mode == 8)
+			s.original->runtimeData.multiBound->cloneFails = true;
 		const int before = registrations;
 		s.Attach();
 		s.CheckNative();
@@ -521,6 +624,117 @@ static void TestFallbacks()
 		RE::BSMultiBoundNode::cloneFails = false;
 		RE::BSTriShape::clonesBeforeFailure = -1;
 	}
+}
+
+static void TestRootOnlyCloning()
+{
+	Scene s;
+	s.original->name = "Terrain water";
+	s.original->flags = 0x120;
+	s.original->local.scale = 2;
+	s.original->local.translate = { 10, 20, 30 };
+	s.original->runtimeData.cullingMode = 3;
+	s.original->runtimeData.multiBound->data->extent = 8192;
+	const auto templateBound = s.uw.waterLODTemplate->runtimeData.multiBound.get();
+	{
+		auto root = UnifiedWaterLOD::CloneRoot(s.original.get(), s.uw.waterLODTemplate.get());
+		assert(root && root->children.empty() && s.nativeTile->cloneCalls == 0);
+		assert(root->name == s.original->name && root->flags == s.original->flags);
+		assert(root->local.scale == 2 && root->local.translate.z == 30);
+		assert(root->runtimeData.cullingMode == 3 && root->runtimeData.multiBound->data->extent == 8192);
+		assert(root->runtimeData.multiBound.get() != s.original->runtimeData.multiBound.get());
+		assert(root->runtimeData.multiBound.get() != templateBound);
+		assert(root->runtimeData.multiBound->data.get() != s.original->runtimeData.multiBound->data.get());
+		root->runtimeData.multiBound->data->extent = 1;
+		assert(s.original->runtimeData.multiBound->data->extent == 8192 && templateBound->data->extent == 1);
+		s.CheckNative();
+	}
+	s.original->runtimeData.multiBound->cloneFails = true;
+	assert(!UnifiedWaterLOD::CloneRoot(s.original.get(), s.uw.waterLODTemplate.get()));
+	s.CheckNative();
+	s.original->runtimeData.multiBound->cloneFails = false;
+	const auto nativeClones = s.nativeTile->cloneCalls;
+	for (int mode = 0; mode < 6; ++mode) {
+		s.original->controllers = mode == 0;
+		s.original->collisionObject = mode == 1;
+		s.original->extraDataSize = mode == 2 ? 1 : 0;
+		s.original->rtti = mode == 3 ? &RE::customRootRTTI : &RE::rootRTTI;
+		s.uw.waterLODTemplate->controllers = mode == 4;
+		auto root = UnifiedWaterLOD::CloneRoot(s.original.get(), mode == 5 ? nullptr : s.uw.waterLODTemplate.get());
+		assert(root && root->children.size() == 1 && s.nativeTile->cloneCalls == nativeClones + mode + 1);
+		s.CheckNative();
+	}
+	s.uw.waterLODTemplate->controllers = false;
+	RE::NiPointer<RE::BSMultiBoundNode> nonemptyTemplate{ new RE::BSMultiBoundNode };
+	RE::NiPointer<RE::BSTriShape> templateTile{ new RE::BSTriShape };
+	nonemptyTemplate->AttachChild(templateTile.get(), true);
+	auto root = UnifiedWaterLOD::CloneRoot(s.original.get(), nonemptyTemplate.get());
+	assert(root && root->children.size() == 1 && s.nativeTile->cloneCalls == nativeClones + 7 && templateTile->cloneCalls == 0);
+}
+
+static void TestInvalidClones()
+{
+	Scene s;
+	assert(!UnifiedWaterLOD::CloneRoot(nullptr, s.uw.waterLODTemplate.get()));
+	for (int mode = 0; mode < 3; ++mode) {
+		s.uw.waterLODTemplate->failClone = mode == 0;
+		s.uw.waterLODTemplate->returnSelf = mode == 1;
+		const auto bound = s.uw.waterLODTemplate->runtimeData.multiBound;
+		if (mode == 2)
+			s.uw.waterLODTemplate->runtimeData.multiBound = {};
+		auto root = UnifiedWaterLOD::CloneRoot(s.original.get(), s.uw.waterLODTemplate.get());
+		assert(root && root->children.size() == 1 && s.nativeTile->cloneCalls == mode + 1);
+		s.uw.waterLODTemplate->runtimeData.multiBound = bound;
+		s.CheckNative();
+	}
+	s.uw.waterLODTemplate->failClone = s.uw.waterLODTemplate->returnSelf = false;
+	for (bool useTemplate : { false, true }) {
+		for (int mode = 0; mode < 4; ++mode) {
+			const auto bound = s.original->runtimeData.multiBound;
+			const auto shape = bound->data;
+			if (mode == 0)
+				s.original->runtimeData.multiBound = {};
+			if (mode == 1)
+				bound->data = {};
+			bound->returnSelf = mode == 2;
+			shape->returnSelf = mode == 3;
+			const auto cloneCalls = s.original->cloneCalls;
+			assert(!UnifiedWaterLOD::CloneRoot(s.original.get(), useTemplate ? s.uw.waterLODTemplate.get() : nullptr));
+			if (mode < 2)
+				assert(s.original->cloneCalls == cloneCalls);
+			s.original->runtimeData.multiBound = bound;
+			bound->data = shape;
+			bound->returnSelf = shape->returnSelf = false;
+			s.CheckNative();
+		}
+	}
+}
+
+static void TestSparseCleanup()
+{
+	RE::NiPointer<RE::NiNode> root{ new RE::NiNode }, nested{ new RE::NiNode };
+	RE::NiPointer<RE::BSTriShape> first{ new RE::BSTriShape }, last{ new RE::BSTriShape };
+	root->AttachChild(first.get(), true);
+	root->AttachChild(nested.get(), true);
+	root->DetachChildAt(0);
+	nested->AttachChild(last.get(), true);
+	assert(root->GetChildren().size() == 1 && root->GetChildren().free_idx() == 2);
+	ClearWaterNodeChildren(root.get(), nullptr);
+	assert(!nested->parent && root->children.empty());
+	assert(nested->children.size() == 1 && last->parent == nested.get());
+	root->AttachChild(first.get(), true);
+	root->AttachChild(nested.get(), true);
+	root->DetachChildAt(0);
+	RE::TESWaterSystem system;
+	ClearWaterNodeChildren(root.get(), &system);
+	assert(root->children.empty() && nested->children.empty() && system.removals == 2);
+	assert(!nested->parent && !last->parent);
+	root->AttachChild(first.get(), true);
+	root->AttachChild(nested.get(), true);
+	root->DetachChildAt(0);
+	root->children.emplace_back(nested.get());
+	DetachAllChildOccurrences(root.get(), nested.get());
+	assert(root->children.empty() && !nested->parent);
 }
 
 static void TestPreviouslyRegisteredWater()
@@ -617,6 +831,7 @@ static void TestCachePublicationAndReload()
 	assert(registrations == registered && s.uw.IsGeneratedWater(s.block.water));
 	assert(s.original->children.front().get() == s.nativeTile.get());
 	assert(s.block.water->parent == s.lod.get() && s.original->parent == nullptr);
+	assert(s.nativeTile->cloneCalls == 0);
 	UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(&s.node, s.block.water);
 	assert(cullCalls == 1);
 	// A native sibling keeps its own visibility while generated water is hidden.
@@ -631,6 +846,9 @@ static void TestCachePublicationAndReload()
 	s.Detach();
 	s.CheckNative();
 	assert(s.lod->children.size() == 1 && s.system.removals == 3);
+	s.Attach();
+	assert(s.nativeTile->cloneCalls == 0 && s.block.water != s.original.get());
+	s.Detach();
 	s.cache.available = false;
 	s.Attach();
 	s.CheckNative();
@@ -662,6 +880,9 @@ int main(int argc, char**)
 	UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::func = NativeVisibility;
 	const auto live = RE::NiObject::live;
 	TestFallbacks();
+	TestRootOnlyCloning();
+	TestInvalidClones();
+	TestSparseCleanup();
 	TestCachePublicationAndReload();
 	TestPreviouslyRegisteredWater();
 	TestInitializationFailure();

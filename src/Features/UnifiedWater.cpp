@@ -276,16 +276,19 @@ static void ClearWaterNodeChildren(RE::NiNode* node, RE::TESWaterSystem* waterSy
 	if (!node)
 		return;
 
-	auto count = node->GetChildren().size();
+	auto count = node->GetChildren().free_idx();
 	while (count > 0) {
-		const auto child = node->GetChildren()[count - 1];
-		if (const auto childNode = child ? child->AsNode() : nullptr)
-			ClearWaterNodeChildren(childNode, waterSystem);
-
-		if (child && waterSystem)
+		const auto child = node->GetChildren()[--count];
+		if (!child)
+			continue;
+		// Discarding a clone must not clear descendants that a custom node may share.
+		if (waterSystem) {
+			if (const auto childNode = child->AsNode())
+				ClearWaterNodeChildren(childNode, waterSystem);
 			waterSystem->RemoveWater(child.get());
+		}
 
-		node->DetachChildAt(--count);
+		node->DetachChildAt(count);
 	}
 }
 
@@ -294,7 +297,7 @@ static void DetachAllChildOccurrences(RE::NiNode* node, const RE::NiAVObject* ch
 	if (!node || !childToDetach)
 		return;
 
-	auto count = node->GetChildren().size();
+	auto count = node->GetChildren().free_idx();
 	while (count > 0) {
 		const auto child = node->GetChildren()[count - 1];
 		if (child.get() == childToDetach) {
@@ -748,6 +751,7 @@ void UnifiedWater::DataLoaded()
 	RE::NiPointer<RE::NiNode> nif;
 	RE::NiPointer<RE::BSTriShape> loadedWaterMesh;
 	RE::NiPointer<RE::BSTriShape> loadedOptimisedWaterMesh;
+	RE::NiPointer<RE::BSMultiBoundNode> loadedWaterLODTemplate;
 
 	const auto fail = [this](std::string reason) {
 		logger::error("[Unified Water] {}; water falls back to vanilla rendering", reason);
@@ -770,6 +774,10 @@ void UnifiedWater::DataLoaded()
 	}
 	loadedWaterMesh = RE::NiPointer(waterShape);
 	logger::debug("[Unified Water] Water mesh loaded");
+	if (const auto root = nif->GetChildren().front()->AsMultiBoundNode(); UnifiedWaterLOD::CanCloneRootOnly(root)) {
+		loadedWaterLODTemplate = UnifiedWaterLOD::CloneRoot(root, nullptr);
+		ClearWaterNodeChildren(loadedWaterLODTemplate.get(), nullptr);
+	}
 
 	if (const auto error = RE::BSModelDB::Demand("meshes\\water\\optimisedwatermesh.nif", nif, args); error != RE::BSResource::ErrorCode::kNone) {
 		LogMeshLoadFailure(error, "meshes\\water\\OptimisedWaterMesh.nif");
@@ -815,6 +823,7 @@ void UnifiedWater::DataLoaded()
 	// retains native water until usable instructions are available.
 	waterMesh = std::move(loadedWaterMesh);
 	optimisedWaterMesh = std::move(loadedOptimisedWaterMesh);
+	waterLODTemplate = std::move(loadedWaterLODTemplate);
 	flowmap = loadedFlowmap.release();
 	waterCache = loadedWaterCache.release();
 	SetFlowmapTex();
@@ -1441,10 +1450,8 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 		return;
 	}
 
-	RE::NiCloningProcess waterCloning;
-	RE::NiPointer<RE::NiObject> clone{ block->water->CreateClone(waterCloning) };
-	RE::NiPointer<RE::BSMultiBoundNode> water{ clone ? clone->AsMultiBoundNode() : nullptr };
-	if (!water || water.get() == block->water) {
+	auto water = UnifiedWaterLOD::CloneRoot(block->water, uw.waterLODTemplate.get());
+	if (!water) {
 		logger::warn("[Unified Water] Cannot clone terrain water; retaining native water");
 		func(block);
 		return;
@@ -1456,9 +1463,8 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 	for (const auto& instruction : *instructions) {
 		if (!instruction.form.ptr)
 			continue;
-		RE::NiCloningProcess cloningProcess;
 		const auto targetShape = lodLevel > 4 || uw.settings.UseOptimisedMeshes ? uw.optimisedWaterMesh : uw.waterMesh;
-		RE::NiPointer<RE::NiObject> tileClone{ targetShape->CreateClone(cloningProcess) };
+		RE::NiPointer<RE::NiObject> tileClone{ targetShape->Clone() };
 		const auto shape = tileClone ? tileClone->AsTriShape() : nullptr;
 		if (!shape || shape == targetShape.get()) {
 			logger::warn("[Unified Water] Cannot clone water tile; retaining native water");

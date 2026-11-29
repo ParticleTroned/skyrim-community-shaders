@@ -172,6 +172,7 @@ struct UnifiedWater : OverlayFeature
 private:
 	RE::NiPointer<RE::BSTriShape> waterMesh;
 	RE::NiPointer<RE::BSTriShape> optimisedWaterMesh;
+	RE::NiPointer<RE::BSMultiBoundNode> waterLODTemplate;
 	Flowmap* flowmap = nullptr;
 	WaterCache* waterCache = nullptr;
 

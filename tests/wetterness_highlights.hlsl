@@ -243,3 +243,19 @@ RWStructuredBuffer<float4> Results : register(u0);
 	Results[id.x * 3 + 2] = float4(abs(actual.diffuse - expected.diffuse), state.enabled);
 }
 #endif
+
+#if defined(SURFACE_RAIN_TEST)
+[numthreads(64, 1, 1)] void CheckSurfaceRainProjection(uint3 id : SV_DispatchThreadID) {
+	uint surfaceSample = id.x % 256;
+	uint eyeIndex = 0;
+#	if defined(VR)
+	eyeIndex = id.x / 256;
+#	endif
+	PS_INPUT input = (PS_INPUT)0;
+	input.ModelPosition = float3(surfaceSample % 16, (surfaceSample / 16) % 8, 3);
+	float3 translation = float3(500, 750, 1000) + (surfaceSample / 128) * float3(32, 64, 96);
+	// Independent fixture input keeps the production camera correction observable.
+	input.WorldPosition = float4(input.ModelPosition + translation - float3(100 + 4 * eyeIndex, 200, 300), 1);
+	Results[id.x] = float4(GetSurfaceRainPosition(input, eyeIndex), IsActorRainSurface());
+}
+#endif

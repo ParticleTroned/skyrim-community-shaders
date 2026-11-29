@@ -403,7 +403,8 @@ public:
 		ETMaterialModel = 0b111 << 6,
 		THLandHasDisplacement = 1 << 9,
 		TVMeshVariation = 1 << 10,
-		IsMoon = 1 << 11
+		IsMoon = 1 << 11,
+		IsActorRainSurface = 1 << 12
 	};
 
 	bool inWorld = false;

@@ -1599,7 +1599,12 @@ namespace LightingExtensions
 				globals::features::detailMaps.BeginPass(shader, pass);
 
 			if (!globals::game::isVR)
-				geometryOwner = pass->geometry->GetUserData();
+				geometryOwner = pass && pass->geometry ? pass->geometry->GetUserData() : nullptr;
+			// Rigid equipment inherits its actor owner even without skinned vertices.
+			constexpr auto actorRainSurface = static_cast<uint32_t>(State::ExtraFeatureDescriptors::IsActorRainSurface);
+			state->permutationData.ExtraFeatureDescriptor &= ~actorRainSurface;
+			if (geometryOwner && geometryOwner->Is(RE::FormType::ActorCharacter))
+				state->permutationData.ExtraFeatureDescriptor |= actorRainSurface;
 			if (geometryOwner)
 				if (auto baseObject = geometryOwner->GetBaseObject())
 					if (baseObject->As<RE::TESObjectTREE>())

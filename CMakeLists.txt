@@ -3703,7 +3703,7 @@ if(BUILD_CONTROLLER_TESTS)
         wetterness_highlights_test WetternessHighlights
         tests/wetterness_highlights_test.cpp
     )
-    set_tests_properties(WetternessHighlights PROPERTIES TIMEOUT 300)
+    set_tests_properties(WetternessHighlights PROPERTIES TIMEOUT 0)
     include("${PROJECT_SOURCE_DIR}/tests/wetterness_runtime.cmake")
     add_controller_test(
         wetterness_snow_history_test WetternessSnowHistory

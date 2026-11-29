@@ -83,10 +83,10 @@ namespace
 		ComPtr<ID3D11ShaderResourceView> precipitationView;
 		ComPtr<ID3D11SamplerState> precipitationSampler;
 		UINT precipitationSlot = 0, samplerSlot = 0;
-		std::unique_ptr<ConstantBuffer> feature, inputs;
+		std::unique_ptr<ConstantBuffer> feature, inputs, permutation, frame;
 
 		Fixture(ID3D11Device* device, bool vr, bool pbr, const char* entry = "main", bool reference = false, const char* material = nullptr,
-			const std::filesystem::path& sourceRoot = ".")
+			const std::filesystem::path& sourceRoot = ".", bool deferred = false)
 		{
 			const bool surfaceChannels = std::strcmp(entry, "CheckSurfaceChannels") == 0;
 			const bool surfaceDirections = std::strcmp(entry, "CheckWetSurfaceDirections") == 0;
@@ -94,6 +94,10 @@ namespace
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "WETTERNESS", "1" } };
 			if (surfaceChannels)
 				defines.push_back({ "SKYLIGHTING", "1" });
+			if (std::strcmp(entry, "CheckSurfaceRainProjection") == 0)
+				defines.push_back({ "SURFACE_RAIN_TEST", "1" });
+			if (deferred)
+				defines.push_back({ "DEFERRED", "1" });
 			if (reference)
 				defines.push_back({ "WETTERNESS_REFERENCE", "1" });
 			if (vr)
@@ -248,6 +252,10 @@ namespace
 		Samples Dispatch(ID3D11DeviceContext* context, UINT groups = 16)
 		{
 			context->ClearState();
+			if (permutation)
+				permutation->Bind(context);
+			if (frame)
+				frame->Bind(context);
 			if (feature) {
 				feature->Bind(context);
 				if (inputs)
@@ -273,6 +281,58 @@ namespace
 			return samples;
 		}
 	};
+
+	void CheckActorRain(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	{
+		constexpr unsigned actorFlag = 1u << 12;
+		for (bool deferred : { false, true }) {
+			Fixture fixture(device, vr, false, "CheckSurfaceRainProjection", false, nullptr, ".", deferred);
+			fixture.permutation = std::make_unique<ConstantBuffer>(device, fixture.reflection.Get(), "Permutation::PerShader");
+			fixture.frame = std::make_unique<ConstantBuffer>(device, fixture.reflection.Get(), "FrameBuffer::PerFrame");
+			const std::array<Pixel, 2> cameras{ Pixel{ 100, 200, 300, 0 }, Pixel{ 104, 200, 300, 0 } };
+			if (vr)
+				fixture.frame->SetVariable("FrameBuffer::CameraPosAdjust", cameras);
+			else
+				fixture.frame->SetVariable("FrameBuffer::CameraPosAdjust", cameras[0]);
+			for (bool actor : { false, true }) {
+				fixture.permutation->SetVariable("Permutation::ExtraFeatureDescriptor", actor ? actorFlag : 0u);
+				for (bool world : { false, true }) {
+					if (!deferred)
+						fixture.frame->SetVariable("FrameBuffer::FrameParams", Pixel{ 0, float(world), 0, 0 });
+					const auto samples = fixture.Dispatch(context, 8);
+					for (size_t i = 0; i < 512; ++i) {
+						const auto sample = i % 256;
+						Pixel expected{ float(sample % 16), float((sample / 16) % 8), 3, float(actor) };
+						if (!actor && (deferred || world)) {
+							expected[0] += 500 + float(sample / 128) * 32;
+							expected[1] += 750 + float(sample / 128) * 64;
+							expected[2] += 1000 + float(sample / 128) * 96;
+						}
+						Require(samples[i] == expected, "Rain moved across an actor surface or changed world/preview coordinates");
+					}
+				}
+			}
+		}
+		Fixture surface(device, vr, false, "CheckSurfaceChannels");
+		surface.permutation = std::make_unique<ConstantBuffer>(device, surface.reflection.Get(), "Permutation::PerShader");
+		SurfaceCase wet{ "actor rain", 0.6f, 1, 1, 0.75f, 0, 0 };
+		const auto ground = surface.RunChannels(context, wet, 0, 0, false);
+		surface.permutation->SetVariable("Permutation::ExtraFeatureDescriptor", actorFlag);
+		const auto actorPuddles = surface.RunChannels(context, wet, 0, 0, false);
+		wet.puddles = 0;
+		const auto actorFilm = surface.RunChannels(context, wet, 0, 0, false);
+		bool groundPuddleChanged = false, retainedFilm = false;
+		for (size_t i = 0; i < actorFilm.size(); ++i) {
+			for (size_t c = 0; c < 4; ++c) {
+				Require(std::isfinite(actorFilm[i][c]) && Close(actorPuddles[i][c], actorFilm[i][c]), "Actor retained standing-water puddle effects");
+				groundPuddleChanged |= !Close(ground[i][c], actorPuddles[i][c]);
+			}
+			if (i % 6 == 1)
+				retainedFilm |= actorFilm[i][0] > 0;
+		}
+		Require(groundPuddleChanged && retainedFilm, "Actor puddle test did not exercise ground puddles and retained wet film");
+		std::cout << "PASS: actor rain anchoring and puddle exclusion VR=" << vr << '\n';
+	}
 
 	void CheckSurfaceChannels(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr,
 		const char* material, const std::filesystem::path& baselineRoot)
@@ -683,6 +743,7 @@ int main(int argc, char** argv)
 		CheckDistribution(device.Get(), context.Get());
 		CheckPuddleSlopes(device.Get(), context.Get());
 		for (bool vr : { false, true }) {
+			CheckActorRain(device.Get(), context.Get(), vr);
 			CheckCharacterScope(device.Get(), context.Get(), vr);
 			CheckWetSurfaceDirections(device.Get(), context.Get(), vr);
 			for (bool pbr : { false, true }) {

@@ -1185,6 +1185,26 @@ void ApplyVRLightingAuxiliaryOutputWeight(inout DirectLightingOutput lightingOut
 }
 
 #	if defined(WETTERNESS) || defined(WETNESS_EFFECTS)
+/** Includes rigid actor equipment independently of character rendering settings. */
+bool IsActorRainSurface()
+{
+	return (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::IsActorRainSurface) != 0;
+}
+
+/** Keeps surface drops attached to moving actors and preserves world and preview coordinates. */
+float3 GetSurfaceRainPosition(PS_INPUT input, uint eyeIndex)
+{
+#		if defined(SKINNED)
+	return input.ModelPosition.xyz;
+#		else
+	bool attachToModel = IsActorRainSurface();
+#			if !defined(DEFERRED)
+	attachToModel = attachToModel || !FrameBuffer::FrameParams.y;
+#			endif
+	return attachToModel ? input.ModelPosition.xyz : input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
+#		endif
+}
+
 /** Rain beads belong to the exposed fur surface, rather than every inner shell. */
 bool CanEvaluateSurfaceRainDrops(PS_INPUT input)
 {
@@ -1275,7 +1295,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 	// Keep puddle spawning farther away from the waterline than generic wet film.
 	// This prevents standing-water puddle patterns from appearing on water surfaces.
 	const float puddleWaterlineExclusionHeight = 12.0;
-	const bool puddleSurfaceAllowed = shoreHeightDelta > puddleWaterlineExclusionHeight;
+	const bool puddleSurfaceAllowed = !IsActorRainSurface() && shoreHeightDelta > puddleWaterlineExclusionHeight;
 	float wetnessDistToWater = abs(shoreHeightDelta);
 	float shoreRangeSafe = max(1.0, (float)CS_WETNESS_SETTINGS.ShoreRange);
 	// Keep shore wetness continuous at the waterline. A hard height gate here creates
@@ -1498,13 +1518,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 			float raindropFade = localRainOcclusion * distanceFadeout * vrWetternessDynamicDetailWeight;
 
 			if (raindropFade > 0.0)
-#		if defined(SKINNED)
-				raindropInfo = CS_GET_RAIN_DROPS(input.ModelPosition.xyz, CS_WETNESS_SETTINGS.Time, worldNormal, raindropFade);
-#		elif defined(DEFERRED)
-				raindropInfo = CS_GET_RAIN_DROPS(input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, CS_WETNESS_SETTINGS.Time, worldNormal, raindropFade);
-#		else
-				raindropInfo = CS_GET_RAIN_DROPS(!FrameBuffer::FrameParams.y ? input.ModelPosition.xyz : input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, CS_WETNESS_SETTINGS.Time, worldNormal, raindropFade);
-#		endif
+				raindropInfo = CS_GET_RAIN_DROPS(GetSurfaceRainPosition(input, eyeIndex), CS_WETNESS_SETTINGS.Time, worldNormal, raindropFade);
 			raindropInfo.w *= raindropFade;
 		}
 		raindropWetness = raindropInfo.w;
@@ -3900,13 +3914,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	                                (wetnessOcclusion > 0.5);
 
 	if (shouldCalculateRaindrops && CanEvaluateSurfaceRainDrops(input)) {
-#		if defined(SKINNED)
-		float3 ripplePosition = input.ModelPosition.xyz;
-#		elif defined(DEFERRED)
-		float3 ripplePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
-#		else
-		float3 ripplePosition = !FrameBuffer::FrameParams.y ? input.ModelPosition.xyz : input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
-#		endif
+		float3 ripplePosition = GetSurfaceRainPosition(input, eyeIndex);
 		raindropInfo = CS_GET_RAIN_DROPS(ripplePosition, SharedData::wetnessEffectsSettings.Time, wetnessNormal, flatnessAmount);
 	}
 
@@ -3926,7 +3934,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float puddle = wetness;
 
 #		if !defined(SKINNED) && !defined(SKIN)
-	if (wetness > 0.0 || puddleWetness > 0.0) {
+	if (!IsActorRainSurface() && (wetness > 0.0 || puddleWetness > 0.0)) {
 		float3 puddleCoords = ((input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz) * 0.5 + 0.5) * 0.01 / SharedData::wetnessEffectsSettings.PuddleRadius;
 		puddle = Random::perlinNoise(puddleCoords) * 0.5 + 0.5;
 		puddle = puddle * ((minWetnessAngle / SharedData::wetnessEffectsSettings.PuddleMaxAngle) * SharedData::wetnessEffectsSettings.MaxPuddleWetness * 0.25) + 0.5;

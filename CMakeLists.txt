@@ -3318,6 +3318,8 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE "${_fsr_save_reuse_test_dir}"
     )
 
+    include("${PROJECT_SOURCE_DIR}/tests/sky_directional_flash.cmake")
+
     set(_sky_fade_window_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/sky-fade-window-test"
     )

@@ -314,8 +314,10 @@ void SkySync::DataLoaded()
 	const auto data = RE::TESDataHandler::GetSingleton();
 	if (data && (data->LookupLoadedModByName("DVLaSS.esp"sv) || data->LookupLoadedLightModByName("DVLaSS.esp"sv)))
 		DisableOnConflict("DVLaSS");
-	if (const auto collection = globals::game::gameSettingCollection)
+	if (const auto collection = globals::game::gameSettingCollection) {
 		gSunAlphaTransTime = collection->GetSetting("fSunAlphaTransTime");
+		gWeatherFlashDirectional = collection->GetSetting("fWeatherFlashDirectional");
+	}
 }
 
 void SkySync::DisableOnConflict(std::string_view conflictName)
@@ -327,6 +329,7 @@ void SkySync::DisableOnConflict(std::string_view conflictName)
 
 void SkySync::ResetRuntimeState()
 {
+	directionalFlashActive = false;
 	RestoreSunlight();
 	RestoreWeatherLensFlares();
 	shadowFader.Reset();
@@ -408,9 +411,24 @@ float SkySync::NormalizeVolumetricLightingIntensity(float intensity)
 	return std::clamp(intensity, 0.0f, 1.0f);
 }
 
+void SkySync::CaptureDirectionalFlash(const RE::Sky* sky)
+{
+	directionalFlashActive = false;
+	if (!loaded || !settings.Enabled || worldspaceDisabled || !sky || !sky->currentWeather || sky->lastWeather || !gWeatherFlashDirectional)
+		return;
+
+	const float flash = gWeatherFlashDirectional->GetFloat() * sky->flash;
+	const auto& sunlight = sky->skyColor[RE::TESWeather::ColorTypes::kSunlight];
+	directionalFlashActive = std::isfinite(flash) && flash > 0.0f &&
+	                         std::isfinite(sunlight.red) && std::isfinite(sunlight.green) && std::isfinite(sunlight.blue) &&
+	                         (sunlight.red > 0.0f || sunlight.green > 0.0f || sunlight.blue > 0.0f);
+}
+
 void SkySync::Sky_Update::thunk(RE::Sky* sky)
 {
 	auto& skySync = globals::features::skySync;
+	// A skipped colour stage must not reuse a flash captured on a previous update.
+	skySync.directionalFlashActive = false;
 	// Remove our previous scale before the engine refreshes or reuses its light colour.
 	skySync.RestoreSunlight();
 	skySync.UpdateWorldspace();
@@ -839,7 +857,10 @@ void SkySync::ShadowFader::LockSunElevation(RE::NiPoint3 dirs[3], const float ti
 
 float SkySync::ShadowFader::SetLighting(const RE::Sun* sun, RE::NiPoint3 dir, float intensity)
 {
-	ClampDirection(dir);
+	if (globals::features::skySync.directionalFlashActive)
+		dir = { 0.0f, 0.0f, 1.0f };
+	else
+		ClampDirection(dir);
 
 	RE::NiMatrix3& m = sun->light->local.rotate;
 	m.entry[0][0] = -dir.x;

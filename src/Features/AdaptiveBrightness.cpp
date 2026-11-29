@@ -17,6 +17,7 @@
 #include "LocationContext.h"
 #include "Menu/VisualsWeather.h"
 #include "SettingsMigrations.h"
+#include "SkySync.h"
 #include "State.h"
 #include "UnderwaterDepthOfField.h"
 #include "Utils/D3D.h"
@@ -3639,6 +3640,7 @@ struct AdaptiveBrightness::Hooks
 				horizon = {};
 			}
 			func(a_sky);
+			globals::features::skySync.CaptureDirectionalFlash(a_sky);
 			if (!a_sky || !a_sky->currentWeather)
 				return;
 

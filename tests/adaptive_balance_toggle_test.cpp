@@ -264,6 +264,16 @@ const std::vector<const AdaptiveBrightness::LocationOverride*>& AdaptiveBrightne
 namespace globals::features
 {
 	AdaptiveBrightness adaptiveBrightness;
+	struct
+	{
+		unsigned captures = 0;
+		const RE::Sky* lastSky = nullptr;
+		void CaptureDirectionalFlash(const RE::Sky* sky)
+		{
+			++captures;
+			lastSky = sky;
+		}
+	} skySync;
 }
 namespace logger
 {
@@ -317,8 +327,10 @@ void CheckWeatherColors()
 	WeatherUpdateHook::thunk(&sky);
 	assert(effect == effectSource * 1.5f);
 	balance.SetEnabled(false);
+	const auto captures = globals::features::skySync.captures;
 	WeatherUpdateHook::thunk(&sky);
 	assert(effect == effectSource && statics == staticSource);
+	assert(globals::features::skySync.captures == captures + 1 && globals::features::skySync.lastSky == &sky);
 	balance.SetEnabled(true);
 	profile.advanced = false;
 	WeatherUpdateHook::thunk(&sky);

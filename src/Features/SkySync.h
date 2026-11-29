@@ -91,6 +91,8 @@ public:
 
 	/** @brief Returns the active caster's world-space direction before elevation limits, or nullopt when inactive or invalid. */
 	std::optional<RE::NiPoint3> GetCelestialLightDirection() const;
+	/** Samples the visible directional flash before the engine advances its timer. */
+	void CaptureDirectionalFlash(const RE::Sky* sky);
 
 	virtual void PostPostLoad() override;
 	virtual void DataLoaded() override;
@@ -215,6 +217,7 @@ private:
 	inline static RE::NiPoint3* gSunPosition = nullptr;
 	inline static float* gSunGlareSize = nullptr;
 	inline static RE::Setting* gSunAlphaTransTime = nullptr;
+	inline static RE::Setting* gWeatherFlashDirectional = nullptr;
 	inline static uint32_t* gMasserSize = nullptr;
 	inline static uint32_t* gSecundaSize = nullptr;
 
@@ -232,6 +235,7 @@ private:
 	float secundaPhaseIntensityFactor = 0.0f;
 	float volumetricLightingIntensityFactor = DefaultVolumetricLightingIntensityFactor;
 	float sunlightDimmingFactor = 1.0f;
+	bool directionalFlashActive = false;
 	WeatherColorAdjustment<RE::NiColor> sunlightAdjustment;
 	RE::NiPointer<RE::NiDirectionalLight> adjustedSunlight;
 

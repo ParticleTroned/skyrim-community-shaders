@@ -585,7 +585,7 @@ float3 ApplyParticlePointInfluence(float3 color)
 
 bool UseAmbientEffectLighting()
 {
-	return SharedData::adaptiveBalanceSettings.useAmbientEffectLighting &&
+	return SharedData::adaptiveBalanceSettings.useAmbientEffectLighting && !SharedData::InMapMenu &&
 	       (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
 }
 

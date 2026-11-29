@@ -38,6 +38,9 @@ add_d3d_shader_test(
 )
 target_link_libraries(adaptive_balance_color_shader_test PRIVATE nlohmann_json::nlohmann_json)
 set_tests_properties(AdaptiveBalanceColorShader PROPERTIES TIMEOUT 180)
+add_test(NAME LegacyLightFalloff COMMAND adaptive_balance_color_shader_test --light-falloff)
+set_tests_properties(LegacyLightFalloff PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 180 LABELS ControllerTests)
 
 add_d3d_shader_test(
     prepared_point_light_colour_test

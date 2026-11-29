@@ -11,6 +11,7 @@
 #include "Common/EyeAppearance.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
+#include "Common/LightAttenuation.hlsli"
 #include "Common/LodLandscape.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/MotionBlur.hlsli"
@@ -4280,8 +4281,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		if (intensityFactor == 1)
 			continue;
 
-		float intensityMultiplier = 1 - intensityFactor * intensityFactor;
 		uint lightFlags = Color::GetVanillaPointLightFlags(lightIndex);
+		float intensityMultiplier = LightAttenuation::LegacyFalloff(1 - intensityFactor * intensityFactor, lightFlags);
 		bool isPointLightLinear = (lightFlags & Color::PointLightFlagLinear) != 0;
 		float3 lightColor = Color::PointLight(PointLightColor[lightIndex].xyz, isPointLightLinear, lightFlags) * intensityMultiplier;
 		[branch] if (all(lightColor == 0.0)) continue;
@@ -4395,7 +4396,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float intensityFactor = saturate(lightDist / light.radius);
 		if (intensityFactor == 1)
 			continue;
-		float intensityMultiplier = 1 - intensityFactor * intensityFactor;
+		float intensityMultiplier = LightAttenuation::LegacyFalloff(1 - intensityFactor * intensityFactor, light.lightFlags);
 #			endif
 
 		float3 baseColour = LightLimitFix::GetPointLightColour(light, clusteredLightIndex, usePreparedColour && isClusteredLight);

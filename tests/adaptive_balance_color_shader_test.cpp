@@ -87,6 +87,7 @@ namespace
 		Emissive,
 		MappedEmission,
 		ZeroAttenuation,
+		LightFalloff,
 		Fire
 	};
 
@@ -120,6 +121,7 @@ namespace
 			if (referenceFlags)
 				defines.push_back({ "CSX_PERF_REFERENCE_FLAGS", referenceValue.c_str() });
 			auto code = Compile(mode == ShaderMode::MappedEmission        ? MAPPED_EMISSION_TEST_SHADER :
+								mode == ShaderMode::LightFalloff          ? L"tests/light_falloff.hlsl" :
 								mode == ShaderMode::ZeroAttenuation       ? ZERO_ATTENUATION_TEST_SHADER :
 								mode == ShaderMode::ReflectionComposition ? FORWARD_COMPOSITION_TEST_SHADER :
 																			L"tests/adaptive_balance_color.hlsl",
@@ -136,6 +138,8 @@ namespace
 			for (const auto* name : { "fireIntensity", "fireSaturation", "fireCurve" })
 				feature->SetMember("SharedData::adaptiveBalanceSettings", name, 1.0f);
 			if (mode == ShaderMode::Fire || mode == ShaderMode::Appearance || mode == ShaderMode::Emissive || mode == ShaderMode::MappedEmission || mode == ShaderMode::PointLights || mode == ShaderMode::ZeroAttenuation || mode == ShaderMode::ReflectionComposition)
+				permutation = std::make_unique<ConstantBuffer>(device, reflection.Get(), "Permutation::PerShader");
+			if (mode == ShaderMode::LightFalloff && std::find(extraDefines.begin(), extraDefines.end(), std::string_view("LL_COLOR_ADJUSTMENTS_USE_EXTRA_FLAGS")) != extraDefines.end())
 				permutation = std::make_unique<ConstantBuffer>(device, reflection.Get(), "Permutation::PerShader");
 			if (mode == ShaderMode::Emissive || mode == ShaderMode::MappedEmission) {
 				geometry = std::make_unique<ConstantBuffer>(device, reflection.Get(), "LLPerGeometry");
@@ -300,6 +304,7 @@ namespace
 		}
 	};
 
+#include "light_falloff_cases.h"
 #include "zero_attenuation_cases.h"
 
 	unsigned VerifyMappedEmission(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
@@ -1629,7 +1634,12 @@ int main(int argc, char** argv)
 		const bool fogOnly = argc == 2 && std::string_view(argv[1]) == "--fog";
 		const bool mappedEmissionOnly = argc == 2 && std::string_view(argv[1]) == "--mapped-emission";
 		const bool zeroAttenuationOnly = argc == 2 && std::string_view(argv[1]) == "--zero-attenuation";
-		Require(argc == 1 || reflectionsOnly || fogOnly || mappedEmissionOnly || zeroAttenuationOnly, "Unknown shader test arguments");
+		const bool lightFalloffOnly = argc == 2 && std::string_view(argv[1]) == "--light-falloff";
+		Require(argc == 1 || reflectionsOnly || fogOnly || mappedEmissionOnly || zeroAttenuationOnly || lightFalloffOnly, "Unknown shader test arguments");
+		if (lightFalloffOnly) {
+			VerifyLightFalloff(device.Get(), context.Get());
+			return 0;
+		}
 		if (zeroAttenuationOnly) {
 			VerifyZeroAttenuation(device.Get(), context.Get());
 			return 0;

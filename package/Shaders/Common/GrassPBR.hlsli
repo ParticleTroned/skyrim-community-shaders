@@ -8,6 +8,7 @@ cbuffer PerMaterial : register(b1)
 	float4 PBRParams2 : packoffset(c1);
 };
 
+#include "Common/LightAttenuation.hlsli"
 #include "Common/LightingEval.hlsli"
 #if defined(WATER_EFFECTS)
 #	include "WaterEffects/WaterCaustics.hlsli"
@@ -240,7 +241,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				float distanceFactor = saturate(lightDist / light.radius);
 				if (distanceFactor == 1)
 					continue;
-				float attenuation = 1 - distanceFactor * distanceFactor;
+				float attenuation = LightAttenuation::LegacyFalloff(1 - distanceFactor * distanceFactor, light.lightFlags);
 #		endif
 				const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
 				float3 lightColor = Color::PointLight(light.color.xyz, isPointLightLinear, light.lightFlags) * Color::PBRLightingCompensation * attenuation * light.fade;

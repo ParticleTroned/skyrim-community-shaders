@@ -1,5 +1,6 @@
 #include "Common/Color.hlsli"
 #include "Common/FrameBuffer.hlsli"
+#include "Common/LightAttenuation.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/VR.hlsli"
 
@@ -364,7 +365,7 @@ PS_OUTPUT main(PS_INPUT input)
 				float intensityMultiplier = InverseSquareLighting::GetAttenuation(lightDist, light);
 #		else
 				float intensityFactor = saturate(lightDist / light.radius);
-				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
+				float intensityMultiplier = LightAttenuation::LegacyFalloff(1 - intensityFactor * intensityFactor, light.lightFlags);
 #		endif
 
 				if (intensityMultiplier == 0.0)

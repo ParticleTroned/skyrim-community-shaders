@@ -1,4 +1,5 @@
 #include "Common/Game.hlsli"
+#include "Common/LightAttenuation.hlsli"
 #include "Common/SharedData.hlsli"
 
 namespace InverseSquareLighting
@@ -23,7 +24,7 @@ namespace InverseSquareLighting
 
 		float safeInvRadius = max(light.invRadius, 0.0f);
 		float intensityFactor = saturate(distance * safeInvRadius);
-		float reg = 1.0f - intensityFactor * intensityFactor;
+		float reg = LightAttenuation::LegacyFalloff(1.0f - intensityFactor * intensityFactor, light.lightFlags);
 
 		float attenuation = lerp(reg, invSq, isInvSq) * isEnabled;
 		return min(attenuation, 1.0e6f);

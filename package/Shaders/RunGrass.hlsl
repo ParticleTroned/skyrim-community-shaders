@@ -2,6 +2,7 @@
 #include "Common/Color.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
+#include "Common/LightAttenuation.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/MotionBlur.hlsli"
 #include "Common/Permutation.hlsli"
@@ -761,7 +762,7 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 				if (intensityFactor == 1)
 					continue;
 
-				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
+				float intensityMultiplier = LightAttenuation::LegacyFalloff(1 - intensityFactor * intensityFactor, light.lightFlags);
 #			endif
 
 				const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
@@ -1065,7 +1066,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				if (intensityFactor == 1)
 					continue;
 
-				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
+				float intensityMultiplier = LightAttenuation::LegacyFalloff(1 - intensityFactor * intensityFactor, light.lightFlags);
 #				endif
 
 				const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;

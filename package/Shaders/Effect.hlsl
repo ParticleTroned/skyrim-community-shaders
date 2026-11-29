@@ -6,6 +6,7 @@
 #include "Common/Color.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
+#include "Common/LightAttenuation.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/MotionBlur.hlsli"
 #include "Common/Permutation.hlsli"
@@ -778,7 +779,7 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 		[unroll] for (uint lightIndex = 0; lightIndex < 4; lightIndex++)
 		{
 			float3 pointLightColor = float3(PLightColorR[lightIndex], PLightColorG[lightIndex], PLightColorB[lightIndex]);
-			color += ApplyParticlePointInfluence(Color::PointLight(pointLightColor)) * lightFadeMul[lightIndex] * effectLightingMult;
+			color += ApplyParticlePointInfluence(Color::PointLight(pointLightColor)) * LightAttenuation::LegacyFalloff(lightFadeMul[lightIndex]) * effectLightingMult;
 		}
 	}
 
@@ -961,7 +962,7 @@ PS_OUTPUT main(PS_INPUT input)
 				float intensityMultiplier = InverseSquareLighting::GetAttenuation(lightDist, light);
 #			else
 				float intensityFactor = saturate(lightDist / light.radius);
-				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
+				float intensityMultiplier = LightAttenuation::LegacyFalloff(1 - intensityFactor * intensityFactor, light.lightFlags);
 #			endif
 
 				if (intensityMultiplier == 0.0)

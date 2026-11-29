@@ -46,7 +46,7 @@ namespace StreamingTextures
 	struct Modes
 	{
 		bool onPressure = true;
-		bool continuous = true;
+		bool continuous = false;
 		bool operator==(const Modes&) const = default;
 		[[nodiscard]] bool Enabled() const noexcept { return onPressure || continuous; }
 	};

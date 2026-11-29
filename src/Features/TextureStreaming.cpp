@@ -2051,7 +2051,7 @@ void TextureStreaming::DrawSettings()
 		Util::AddTooltip("Stream distant textures when GPU memory is tight. Restores detail when pressure clears. On by default.");
 		ImGui::Spacing();
 		Util::Widgets::Checkbox("Always stream", &modes.continuous);
-		Util::AddTooltip("Stream distant textures continuously, even with enough GPU memory. Nearby textures restore detail within the selected size cap. On by default.");
+		Util::AddTooltip("Stream distant textures continuously, even with enough GPU memory. Nearby textures restore detail within the selected size cap. Off by default.");
 		ImGui::Spacing();
 		int reserveSteps = options.reserveMiB / Util::TextureMemoryPolicy::ReserveStepMiB;
 		const auto reserveLabel = std::format("{} MiB", options.reserveMiB);

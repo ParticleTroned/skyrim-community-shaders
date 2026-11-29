@@ -146,8 +146,8 @@ DevBench's `shadow_culling` action exposes `smallActorParts`,
 `actorPartReturnDistanceMeters` inside `shadowCulling`. Partial updates
 preserve omitted settings and reject an invalid resulting distance pair
 before applying changes.
-Texture Streaming defaults to **off**, with **On pressure** selected and
-continuous streaming off when enabled. Explicit saved enable choices remain.
+Texture Streaming defaults to **on**, with **On pressure** selected and
+**Always stream** off. Explicit saved enable and mode choices remain.
 
 ## Requirements
 

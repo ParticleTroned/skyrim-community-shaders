@@ -1019,14 +1019,15 @@ int main()
 		Require(restoredMaster.state->enabled && restoredMaster.state->modes.continuous && restoredMaster.state->maximumDrop == 3,
 			"Re-enabling lost detailed tuning");
 		TextureStreaming mode;
-		Require(mode.state->enabled && mode.state->requestedEnabled && mode.state->modes.onPressure && mode.state->modes.continuous && mode.state->ReductionRequested(), "Streaming did not default on with both triggers enabled");
+		Require(mode.state->enabled && mode.state->requestedEnabled && mode.state->modes.onPressure && !mode.state->modes.continuous && !mode.state->ReductionRequested(), "Streaming did not default to pressure-only mode without healthy-budget reductions");
 		nlohmann::json absent = nlohmann::json::object();
 		mode.LoadSettings(absent);
-		Require(mode.state->enabled && mode.state->modes.onPressure && mode.state->modes.continuous, "Missing saved settings disabled streaming or lost a trigger");
+		Require(mode.state->enabled && mode.state->modes.onPressure && !mode.state->modes.continuous && !mode.state->ReductionRequested(), "Missing saved settings did not preserve pressure-only defaults");
 		absent["Modes"] = SerializeModes(Modes{ false, true });
 		mode.LoadSettings(absent);
 		Require(mode.state->enabled && mode.state->modes.continuous, "A saved trigger disabled the default-enabled master switch");
 		mode.RestoreDefaultSettings();
+		Require(mode.state->modes == Modes{ true, false } && !mode.state->ReductionRequested(), "Reset did not restore pressure-only mode without healthy-budget reductions");
 		mode.Configure(true, 2, std::nullopt, Modes{ true, false });
 		mode.state->pressure.conserving = true;
 		Require(mode.state->ReductionRequested(), "Default pressure trigger did not activate reductions");
@@ -1059,6 +1060,7 @@ int main()
 		mode.LoadSettings(saved = nlohmann::json::object());
 		Require(mode.state->modes == Modes{}, "Missing saved settings did not use the default triggers");
 		mode.state->pressure.conserving = false;
+		mode.Configure(true, 2, std::nullopt, Modes{ false, true });
 		originHookReady = false;
 		Util::Widgets::clicks = { { "Always stream", false } };
 		MenuUI::selected = "overview";

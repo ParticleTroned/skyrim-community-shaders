@@ -9,6 +9,7 @@ int main()
 	try {
 		using nlohmann::json;
 		DetailMapsConfig::Settings settings;
+		settings.Enabled = true;
 		settings.Tiling = 3;
 		settings.NormalStrength = 2;
 		const json original = settings;

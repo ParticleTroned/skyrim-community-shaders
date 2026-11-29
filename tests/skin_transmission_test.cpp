@@ -17,6 +17,8 @@ struct Skin
 {
 #include "skin_transmission_data.h"
 
+	Skin() { settings.EnableSkin = true; }
+
 	bool loaded = true, perGeometryCB = true, detailTexture = true;
 	std::string resourceError;
 	bool IsWetnessEnabled() const { return true; }

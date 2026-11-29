@@ -521,7 +521,7 @@ void CheckSpecialSampling()
 				IsStreamingSlot(&ordinary, ordinary.normalTexture.get(), &categories) && !categories,
 		"A colour/mask alias made unrelated normal pixels require material-map consent");
 	Require(IsStreamingSlot(&ordinary, ordinary.diffuseTexture.get(), &categories) && categories == MaterialMaps &&
-				!Categories{}.Allows(categories),
+				!ParseCategories(nlohmann::json::object()).Allows(categories),
 		"A shared lighting mask bypassed per-resource consent");
 	ordinary.rimSoftLightingTexture.reset();
 	Require(StaticMaterial(&geometry), "Unaliased ordinary diffuse was blocked");
@@ -531,7 +531,7 @@ void CheckSpecialSampling()
 	env.feature = RE::BSShaderMaterial::Feature::kEnvironmentMap;
 	geometry.data.shaderProperty->material = &env;
 	env.envMaskTexture = std::make_shared<RE::NiSourceTexture>();
-	Require(StaticMaterial(&geometry, &categories) && (categories & Parallax) && !Categories{ false, false, false, false, false }.Allows(categories), "Complex-material parallax bypassed disabled coverage");
+	Require(StaticMaterial(&geometry, &categories) && (categories & Parallax) && !Categories{ false, false, false, false, false, false }.Allows(categories), "Complex-material parallax bypassed disabled coverage");
 	globals::features::extendedMaterials.settings.EnableComplexMaterial = false;
 	Require(StaticMaterial(&geometry), "An ordinary environment material was blocked with complex sampling off");
 	env.diffuseTexture = env.envMaskTexture;
@@ -549,7 +549,7 @@ void CheckSpecialSampling()
 	pbr.emissiveTexture = std::make_shared<RE::NiSourceTexture>();
 	Require(StaticMaterial(&geometry, &categories) && categories == EmissiveStatics, "PBR emission bypassed its coverage toggle");
 	pbr.displacementTexture = std::make_shared<RE::NiSourceTexture>();
-	Require(StaticMaterial(&geometry, &categories) && (categories & Parallax) && !Categories{ false, false, false, false, false }.Allows(categories), "PBR displacement bypassed disabled coverage");
+	Require(StaticMaterial(&geometry, &categories) && (categories & Parallax) && !Categories{ false, false, false, false, false, false }.Allows(categories), "PBR displacement bypassed disabled coverage");
 	pbr.displacementTexture = globals::game::graphics.defaultTextureBlack;
 	pbr.diffuseTexture = pbr.rmaosTexture = std::make_shared<RE::NiSourceTexture>();
 	Require(StaticMaterial(&geometry, &categories) && categories == EmissiveStatics &&
@@ -560,7 +560,7 @@ void CheckSpecialSampling()
 	terrain.feature = RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend;
 	geometry.data.shaderProperty->material = &terrain;
 	globals::features::extendedMaterials.settings.EnableTerrain = true;
-	Require(StaticMaterial(&geometry, &categories) && categories == (Terrain | Parallax) && !Categories{ false, false, false, true, false }.Allows(categories), "Native terrain parallax bypassed its separate consent");
+	Require(StaticMaterial(&geometry, &categories) && categories == (Terrain | Parallax) && !Categories{ false, false, false, true, false, false }.Allows(categories), "Native terrain parallax bypassed its separate consent");
 	globals::features::extendedMaterials.settings.EnableTerrain = false;
 	auto& helper = globals::features::terrainHelper;
 	helper.enabled = true;
@@ -580,6 +580,7 @@ void CheckMaterialMaps()
 {
 	using namespace StreamingTextures;
 	Categories allowed;
+	allowed.materialMaps = false;
 	Require(!allowed.Allows(MaterialMaps), "Material-map coverage enabled without consent");
 	allowed.materialMaps = true;
 	Require(allowed.Allows(MaterialMaps | Terrain | Parallax) && ParseCategories(SerializeCategories(allowed)) == allowed,
@@ -636,7 +637,7 @@ void CheckParallaxCoverage()
 	Categories allowed;
 	Require(allowed.parallax && allowed.terrain && allowed.landscapeStatics && allowed.alphaTestedStatics && allowed.emissiveStatics,
 		"Existing texture coverage should default on");
-	Require(!allowed.materialMaps && !allowed.Allows(MaterialMaps), "New material-map coverage must require opt-in");
+	Require(allowed.materialMaps && allowed.Allows(MaterialMaps), "Material-map coverage should default on");
 	allowed = ParseCategories(nlohmann::json::object());
 	allowed.parallax = true;
 	Require(allowed.Allows(Parallax) && !allowed.Allows(Parallax | Terrain), "Parallax implicitly enabled terrain");
@@ -936,6 +937,7 @@ int main()
 			Require(!PathCategories(protectedPath, Terrain), "Expanded coverage bypassed a protected path");
 		MenuUI::selected = "overview";
 		TextureStreaming terrainControl;
+		terrainControl.state->categories.materialMaps = false;
 		terrainControl.Configure(true, 2);
 		Util::Widgets::clicks = { { "Terrain", false } };
 		terrainControl.DrawSettings();
@@ -1017,15 +1019,15 @@ int main()
 		Require(restoredMaster.state->enabled && restoredMaster.state->modes.continuous && restoredMaster.state->maximumDrop == 3,
 			"Re-enabling lost detailed tuning");
 		TextureStreaming mode;
-		Require(mode.state->enabled && mode.state->requestedEnabled && mode.state->modes == Modes{} && !mode.state->ReductionRequested(), "Streaming master did not default on with pressure mode retained");
+		Require(mode.state->enabled && mode.state->requestedEnabled && mode.state->modes.onPressure && mode.state->modes.continuous && mode.state->ReductionRequested(), "Streaming did not default on with both triggers enabled");
 		nlohmann::json absent = nlohmann::json::object();
 		mode.LoadSettings(absent);
-		Require(mode.state->enabled && mode.state->modes.onPressure && !mode.state->modes.continuous, "Missing saved settings disabled streaming or lost pressure mode");
+		Require(mode.state->enabled && mode.state->modes.onPressure && mode.state->modes.continuous, "Missing saved settings disabled streaming or lost a trigger");
 		absent["Modes"] = SerializeModes(Modes{ false, true });
 		mode.LoadSettings(absent);
 		Require(mode.state->enabled && mode.state->modes.continuous, "A saved trigger disabled the default-enabled master switch");
 		mode.RestoreDefaultSettings();
-		mode.Configure(true, 2);
+		mode.Configure(true, 2, std::nullopt, Modes{ true, false });
 		mode.state->pressure.conserving = true;
 		Require(mode.state->ReductionRequested(), "Default pressure trigger did not activate reductions");
 		const auto initialEpoch = mode.state->epoch;
@@ -1055,13 +1057,13 @@ int main()
 		mode.LoadSettings(saved = { { "Enabled", false } });
 		Require(!mode.state->enabled, "An explicit disabled older preset was silently enabled");
 		mode.LoadSettings(saved = nlohmann::json::object());
-		Require(mode.state->modes == Modes{}, "Missing saved settings did not use the pressure-on default");
+		Require(mode.state->modes == Modes{}, "Missing saved settings did not use the default triggers");
 		mode.state->pressure.conserving = false;
 		originHookReady = false;
-		Util::Widgets::clicks = { { "Always stream", true } };
+		Util::Widgets::clicks = { { "Always stream", false } };
 		MenuUI::selected = "overview";
 		mode.DrawSettings();
-		Require(!mode.state->modes.continuous && !Util::disabled, "Unavailable streaming controls changed modes or leaked disabled state");
+		Require(mode.state->modes.continuous && !Util::disabled, "Unavailable streaming controls changed modes or leaked disabled state");
 		originHookReady = true;
 		mode.Configure(true, 2, std::nullopt, std::nullopt, Options{ 2048, false, 1024 });
 		mode.SaveSettings(saved);

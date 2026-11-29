@@ -2051,7 +2051,7 @@ void TextureStreaming::DrawSettings()
 		Util::AddTooltip("Stream distant textures when GPU memory is tight. Restores detail when pressure clears. On by default.");
 		ImGui::Spacing();
 		Util::Widgets::Checkbox("Always stream", &modes.continuous);
-		Util::AddTooltip("Stream distant textures continuously, even with enough GPU memory. Nearby textures restore detail within the selected size cap. Saved between sessions.");
+		Util::AddTooltip("Stream distant textures continuously, even with enough GPU memory. Nearby textures restore detail within the selected size cap. On by default.");
 		ImGui::Spacing();
 		int reserveSteps = options.reserveMiB / Util::TextureMemoryPolicy::ReserveStepMiB;
 		const auto reserveLabel = std::format("{} MiB", options.reserveMiB);
@@ -2087,7 +2087,7 @@ void TextureStreaming::DrawSettings()
 			MenuUI::ToggleChoice{ "Emissive", &categories.emissiveStatics, "Allows reduced surface detail on glowing static objects. Their glow textures stay full quality. Off protects all of their textures." },
 			MenuUI::ToggleChoice{ "Terrain", &categories.terrain, "Allows reduced detail on nearby terrain textures when eligible. The nearest use keeps needed detail. Terrain with surface depth also needs Parallax enabled." },
 			MenuUI::ToggleChoice{ "Parallax", &categories.parallax, "Allows reduced texture detail on surfaces with depth effects. Off keeps their full detail. Terrain also needs Terrain enabled. Experimental: the appearance may change." },
-			MenuUI::ToggleChoice{ "Material maps", &categories.materialMaps, "Allows reduced detail in PBR roughness, metallic, occlusion and feature maps, terrain RMAOS, and lighting masks. Height, displacement, glow and runtime-generated textures remain protected. Off by default." },
+			MenuUI::ToggleChoice{ "Material maps", &categories.materialMaps, "Allows reduced detail in PBR roughness, metallic, occlusion and feature maps, terrain RMAOS, and lighting masks. Height, displacement, glow and runtime-generated textures remain protected. On by default." },
 		};
 		for (const auto& choice : choices) {
 			Util::Widgets::Checkbox(choice.label, choice.value);

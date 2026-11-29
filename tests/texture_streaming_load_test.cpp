@@ -241,10 +241,10 @@ int main()
 		Require(entry.LoadDrop(options, {}, 1, false) == 2, "Explicit cap depended on pressure or the distance mip limit");
 		entry.categories = Terrain;
 		Require(entry.LoadDrop(options, {}, 3, true) > 0, "Default terrain coverage could not use remembered sizes");
-		Require(entry.LoadDrop(options, Categories{ false, false, false, false, false }, 3, true) == 0, "Remembered size bypassed disabled coverage");
+		Require(entry.LoadDrop(options, Categories{ false, false, false, false, false, false }, 3, true) == 0, "Remembered size bypassed disabled coverage");
 		entry.categories = Terrain | Parallax;
 		Require(ParseRememberedSize(path, SerializeRememberedSize(entry)) == entry, "Remembered parallax consent was not retained");
-		Categories allowedParallax{ false, false, false, true, false };
+		Categories allowedParallax{ false, false, false, true, false, false };
 		Require(entry.LoadDrop(options, allowedParallax, 3, true) == 0, "Remembered load bypassed disabled parallax consent");
 		allowedParallax.parallax = true;
 		Require(entry.LoadDrop(options, allowedParallax, 3, true) > 0, "Consented terrain/parallax could not use remembered sizes");
@@ -284,7 +284,9 @@ int main()
 		Hooks::Remember(secondPath, entry);
 		Hooks::Forget(secondPath);
 		Require(Hooks::NeedsLearningRefresh(), "Removing one reduction hid another eligible entry");
-		Hooks::Configure(true, { false, true }, {}, {}, 2);
+		Categories baseCoverage;
+		baseCoverage.materialMaps = false;
+		Hooks::Configure(true, { false, true }, {}, baseCoverage, 2);
 		RE::NiSourceTexture source{ path };
 		ComPtr<ID3D11Texture2D> reduced;
 		ComPtr<ID3D11ShaderResourceView> reducedView;
@@ -302,7 +304,7 @@ int main()
 				auto mapRequest = Hooks::Prepare(device.Get(), 0);
 				Require(mapRequest && mapRequest->size.categories == MaterialMaps, "An eligible material-map load lost its consent requirement");
 			}
-			Hooks::Configure(true, { false, true }, {}, {}, 2);
+			Hooks::Configure(true, { false, true }, {}, baseCoverage, 2);
 			Require(!Hooks::Prepare(device.Get(), 0), "Disabling material maps retained a remembered reduction");
 			Hooks::Remember(path, entry);
 			auto request = Hooks::Prepare(device.Get(), 0);
@@ -347,7 +349,7 @@ int main()
 			Require(!Hooks::Prepare(device.Get(), 2048), "Remembered load overrode another mod's size request");
 			Hooks::Configure(false, {}, {}, {}, 2);
 			Require(!Hooks::Prepare(device.Get(), 0), "Disabled feature still reduced at load");
-			Hooks::Configure(true, {}, {}, {}, 2);
+			Hooks::Configure(true, { true, false }, {}, {}, 2);
 			Require(!Hooks::Prepare(device.Get(), 0), "Healthy budget applied a remembered reduction");
 			Util::GpuMemoryBudget::Get().snapshot.local.CurrentUsage = 9500ull << 20;
 			Require(Hooks::Prepare(device.Get(), 0).has_value(), "Pressure failed to enable remembered loads");
@@ -360,7 +362,7 @@ int main()
 			Require(!Hooks::Prepare(device.Get(), 0), "Closing one preview owner cleared another owner's guard");
 			Hooks::SetPreviewActive(false, 4);
 			Require(Hooks::Prepare(device.Get(), 0).has_value(), "Closing the preview did not resume remembered world loads");
-			Hooks::Configure(true, {}, options, {}, 1);
+			Hooks::Configure(true, { true, false }, options, {}, 1);
 			Util::GpuMemoryBudget::Get().snapshot.local.CurrentUsage = 4000ull << 20;
 			auto capped = Hooks::Prepare(device.Get(), 0);
 			Require(capped && capped->size.drop == 2, "Size cap was not independent of pressure");

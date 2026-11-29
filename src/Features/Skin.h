@@ -47,7 +47,7 @@ struct Skin : Feature
 
 	struct Settings
 	{
-		bool EnableSkin = true;
+		bool EnableSkin = false;
 		float SkinMainRoughness = 0.7f;
 		float SkinSecondRoughness = 0.35f;
 		float SkinSpecularTexMultiplier = 1.0f;

@@ -46,7 +46,7 @@ namespace StreamingTextures
 	struct Modes
 	{
 		bool onPressure = true;
-		bool continuous = false;
+		bool continuous = true;
 		bool operator==(const Modes&) const = default;
 		[[nodiscard]] bool Enabled() const noexcept { return onPressure || continuous; }
 	};
@@ -108,7 +108,7 @@ namespace StreamingTextures
 	{
 		if (!value.is_object())
 			throw std::invalid_argument("Texture categories must be an object");
-		Categories result{ false, false, false, false, false };
+		Categories result{ false, false, false, false, false, false };
 		for (const auto& [name, enabled] : value.items()) {
 			if (!enabled.is_boolean())
 				throw std::invalid_argument("Texture category values must be boolean");

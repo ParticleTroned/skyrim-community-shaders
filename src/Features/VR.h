@@ -116,7 +116,7 @@ public:
 			return Matrix::CreateScale(extent.width, extent.height, scale);
 		}
 
-		static constexpr float kDefaultMenuScale = 1.7f;      ///< Default overlay scale factor
+		static constexpr float kDefaultMenuScale = 1.6f;      ///< Default overlay scale factor
 		static constexpr float kMinMenuScale = 1.5f;          ///< Minimum allowed overlay scale
 		static constexpr float kMaxMenuScale = 2.0f;          ///< Maximum allowed overlay scale
 		static constexpr float kMinMenuOffset = -5.0f;        ///< Minimum configurable overlay offset in metres

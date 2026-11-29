@@ -25,7 +25,7 @@ namespace StreamingTextures
 		bool emissiveStatics = true;
 		bool terrain = true;
 		bool parallax = true;
-		bool materialMaps = false;
+		bool materialMaps = true;
 		bool operator==(const Categories&) const = default;
 
 		[[nodiscard]] bool Allows(std::uint32_t required) const noexcept

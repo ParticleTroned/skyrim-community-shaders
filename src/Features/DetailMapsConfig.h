@@ -11,7 +11,7 @@ namespace DetailMapsConfig
 {
 	struct Settings
 	{
-		bool Enabled = true;
+		bool Enabled = false;
 		float Tiling = 1.0f;
 		float AlbedoStrength = 1.0f;
 		float NormalStrength = 1.0f;

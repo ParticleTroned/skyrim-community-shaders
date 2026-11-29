@@ -660,7 +660,7 @@ namespace LightLimitFixDetail::ShadowCulling
 		Util::Widgets::Checkbox("Skip a light's own flame holder", &settings.skipFlameEnclosure);
 		Util::AddTooltip("Prevent a light's own holder from blocking its light. On by default, indoors and outdoors, independently of distance culling. Placed lights omit only small holders around or beneath their flame. Carried lights also omit rigid meshes belonging to the same actor when their bounding sphere encloses the light; skinned hands and bodies retain their shadows. Disable if a fixture or overlapping held mesh loses a wanted shadow.");
 		Util::Widgets::Checkbox("Carried light near-shadow cutoff", &settings.carriedLightNearCutoff);
-		Util::AddTooltip("Reduce hand and held-item self-shadowing around actor-carried point lights. Off by default. Removes shadow fragments within the smaller of 12 game units (17 cm) and 4.6875% of the light radius, including nearby walls or objects. Placed lights are unaffected. Changes apply without shader recompilation.");
+		Util::AddTooltip("Reduce hand and held-item self-shadowing around carried lights. May also remove shadows from very close objects. Placed lights are unaffected.");
 		ImGui::Spacing();
 		Util::Widgets::Checkbox("Distant NPC shadows", &settings.actors);
 		Util::AddTooltip("Also omit distant NPC shadows. Characters and their texture detail stay visible.");
@@ -671,7 +671,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			{
 				const auto subtreeDisabled = Util::DisableGuard(!subtreeAvailable.load());
 				Util::Widgets::Checkbox("Prune sun-shadow groups", &settings.sunSubtreePruning);
-				Util::AddTooltip("Experimental; off by default. Skip complete static groups only when their bounds and every child satisfy sun-shadow safeguards. Actors, animation, unknown nodes and the nearest cascade retain native traversal.");
+				Util::AddTooltip("Skip eligible groups of static objects to reduce sun-shadow work. Actors, animated objects and nearby shadows stay protected. On by default.");
 			}
 			if (!subtreeFailure.empty())
 				MenuUI::PageNotice("Sun-shadow group pruning is unavailable.", MenuUI::NoticeKind::Error, subtreeFailure);

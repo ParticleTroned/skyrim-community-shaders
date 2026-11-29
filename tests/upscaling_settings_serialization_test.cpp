@@ -101,7 +101,7 @@ int main()
 		Check(settings.neuralRenderingFaceDetailProtectionPercent == percent && json(settings).at("neuralRenderingFaceDetailProtectionPercent") == percent,
 			"Face protection did not round-trip");
 		from_json(json::object(), settings);
-		Check(settings.neuralRenderingFaceDetailProtectionPercent == 0, "Missing face protection must default off");
+		Check(settings.neuralRenderingFaceDetailProtectionPercent == 100, "Missing face protection must default to full strength");
 	}
 	for (const auto invalid : { json(-1), json(101), json(0.5), json(true), json(nullptr), json("75"), json(std::uint64_t{ 1 } << 32) }) {
 		Upscaling::Settings settings;

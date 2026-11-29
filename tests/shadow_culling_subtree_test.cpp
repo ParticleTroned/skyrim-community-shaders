@@ -47,8 +47,8 @@ bool Cull(const S::Bound& bound, const std::array<std::array<double, 3>, 2>& eye
 int main()
 {
 	try {
-		const auto settings = C::Parse({ { "sunSubtreePruning", true } });
-		Require(!C::Settings{}.sunSubtreePruning && settings.sunSubtreePruning && nlohmann::json(settings).get<C::Settings>() == settings);
+		const auto settings = C::Parse({ { "sunSubtreePruning", false } });
+		Require(C::Settings{}.sunSubtreePruning && !settings.sunSubtreePruning && nlohmann::json(settings).get<C::Settings>() == settings);
 		bool rejected = false;
 		try {
 			(void)C::Parse({ { "sunSubtreePruning", 1 } });

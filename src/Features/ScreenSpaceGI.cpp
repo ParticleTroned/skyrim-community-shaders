@@ -427,7 +427,6 @@ void ScreenSpaceGI::DrawSettings()
 {
 	ApplyPlatformSettingOverrides(settings);
 	SyncResolvedSharedMaskScale(settings);
-	static bool showAdvanced;
 	const bool isVR = REL::Module::IsVR();
 
 	MenuUI::SettingsPage page("ScreenSpaceGI", {
@@ -442,10 +441,6 @@ void ScreenSpaceGI::DrawSettings()
 	if (!page.Is("overview") && !page.Is("performance") && !page.Is("profiling")) {
 		if (!ShadersOK())
 			Util::Text::Error("Compute shaders failed to compile!");
-	}
-	if (page.Is("quality") || page.Is("look") || page.Is("smoothing")) {
-		Util::Widgets::Checkbox("Advanced options", &showAdvanced);
-		Util::AddTooltip("Shows extra tuning controls. Hiding them keeps their current values and does not change image quality.");
 	}
 	if (page.Is("coverage") && !isVR) {
 		const bool reverseDepth = globals::features::reverseZ.IsActive();
@@ -542,22 +537,20 @@ void ScreenSpaceGI::DrawSettings()
 				settings.VRCullDistance = ClampVRCullDistance(settings.VRCullDistance);
 			}
 
-			if (showAdvanced) {
-				int numSlices = static_cast<int>(settings.NumSlices);
-				if (Util::Widgets::SliderInt("Slices", &numSlices, kNumSlicesMin, kNumSlicesMax))
-					settings.NumSlices = static_cast<uint>(std::clamp(numSlices, kNumSlicesMin, kNumSlicesMax));
-				if (auto _tt = Util::HoverTooltipWrapper())
-					ImGui::Text(
-						"How many directions do the samples take.\n"
-						"Controls noise.");
+			int numSlices = static_cast<int>(settings.NumSlices);
+			if (Util::Widgets::SliderInt("Slices", &numSlices, kNumSlicesMin, kNumSlicesMax))
+				settings.NumSlices = static_cast<uint>(std::clamp(numSlices, kNumSlicesMin, kNumSlicesMax));
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::Text(
+					"How many directions do the samples take.\n"
+					"Controls noise.");
 
-				int numSteps = static_cast<int>(settings.NumSteps);
-				if (Util::Widgets::SliderInt("Steps Per Slice", &numSteps, kNumStepsMin, kNumStepsMax))
-					settings.NumSteps = static_cast<uint>(std::clamp(numSteps, kNumStepsMin, kNumStepsMax));
-				if (auto _tt = Util::HoverTooltipWrapper())
-					ImGui::Text(
-						"Samples per direction. Controls lighting accuracy and noise at large effect radii.");
-			}
+			int numSteps = static_cast<int>(settings.NumSteps);
+			if (Util::Widgets::SliderInt("Steps Per Slice", &numSteps, kNumStepsMin, kNumStepsMax))
+				settings.NumSteps = static_cast<uint>(std::clamp(numSteps, kNumStepsMin, kNumStepsMax));
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::Text(
+					"Samples per direction. Controls lighting accuracy and noise at large effect radii.");
 
 			recompileFlag |= Util::Widgets::Checkbox("Adaptive Sampling", &settings.EnableAdaptiveSampling);
 			if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -621,12 +614,10 @@ void ScreenSpaceGI::DrawSettings()
 				}
 			}
 
-			if (showAdvanced) {
-				Util::Widgets::SliderFloat("Min Screen Radius", &settings.MinScreenRadius, 0.f, 0.05f, "%.3f");
-				if (auto _tt = Util::HoverTooltipWrapper())
-					ImGui::Text(
-						"The minimum screen-space effect radius as proportion of display width, to prevent far field AO being too small.");
-			}
+			Util::Widgets::SliderFloat("Min Screen Radius", &settings.MinScreenRadius, 0.f, 0.05f, "%.3f");
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::Text(
+					"The minimum screen-space effect radius as proportion of display width, to prevent far field AO being too small.");
 
 			Util::Widgets::SliderFloat2("Depth Fade Range", &settings.DepthFadeRange.x, 1e4, 5e4, "%.0f units");
 			if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -638,17 +629,15 @@ void ScreenSpaceGI::DrawSettings()
 				Util::DrawMultiLineTooltip(tooltipLines);
 			}
 
-			if (showAdvanced) {
-				ImGui::Separator();
+			ImGui::Separator();
 
-				Util::Widgets::SliderFloat("Thickness", &settings.Thickness, 0.f, 128.0f, "%.1f units");
-				if (auto _tt = Util::HoverTooltipWrapper()) {
-					std::vector<std::string> tooltipLines = {
-						"How thick the occluders are. Only affects AO.",
-						Util::Units::FormatDistance(settings.Thickness)
-					};
-					Util::DrawMultiLineTooltip(tooltipLines);
-				}
+			Util::Widgets::SliderFloat("Thickness", &settings.Thickness, 0.f, 128.0f, "%.1f units");
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				std::vector<std::string> tooltipLines = {
+					"How thick the occluders are. Only affects AO.",
+					Util::Units::FormatDistance(settings.Thickness)
+				};
+				Util::DrawMultiLineTooltip(tooltipLines);
 			}
 		}
 
@@ -662,13 +651,11 @@ void ScreenSpaceGI::DrawSettings()
 		{
 			auto visualILGuard = Util::DisableGuard(!settings.Enabled || !settings.EnableGI);
 
-			if (showAdvanced) {
-				Util::Widgets::SliderFloat("IL Distance Compensation", &settings.GIDistanceCompensation, -5.0f, 5.0f, "%.1f");
-				if (auto _tt = Util::HoverTooltipWrapper())
-					ImGui::Text("Adjusts the contribution from distant bounced light. Higher values brighten it; lower values dim it.");
+			Util::Widgets::SliderFloat("IL Distance Compensation", &settings.GIDistanceCompensation, -5.0f, 5.0f, "%.1f");
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::Text("Adjusts the contribution from distant bounced light. Higher values brighten it; lower values dim it.");
 
-				ImGui::Separator();
-			}
+			ImGui::Separator();
 
 			Util::PercentageSlider("IL Saturation", &settings.GISaturation);
 		}
@@ -691,38 +678,36 @@ void ScreenSpaceGI::DrawSettings()
 				Util::AddTooltip("Smooths grain in nearby shadows and bounced light. Off keeps sharper but noisier detail.");
 			}
 
-			if (showAdvanced) {
+			ImGui::Separator();
+
+			{
+				auto temporalGuard = Util::DisableGuard(!settings.EnableTemporalDenoiser);
+				Util::Widgets::SliderInt("Max Frame Accumulation", (int*)&settings.MaxAccumFrames, 1, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
+				if (auto _tt = Util::HoverTooltipWrapper())
+					ImGui::Text("How many past frames to accumulate results with. Higher values are less noisy but potentially cause ghosting.");
+			}
+
+			ImGui::Separator();
+
+			{
+				auto disocclusionGuard = Util::DisableGuard(!settings.EnableTemporalDenoiser && !settings.EnableGI);
+
+				Util::PercentageSlider("Movement Disocclusion", &settings.DepthDisocclusion, 0.f, 20.f);
+				if (auto _tt = Util::HoverTooltipWrapper())
+					ImGui::Text(
+						"Stops old lighting lingering after movement. Lower values clear it more quickly but can reveal more grain.");
+
 				ImGui::Separator();
+			}
 
-				{
-					auto temporalGuard = Util::DisableGuard(!settings.EnableTemporalDenoiser);
-					Util::Widgets::SliderInt("Max Frame Accumulation", (int*)&settings.MaxAccumFrames, 1, 64, "%d", ImGuiSliderFlags_AlwaysClamp);
-					if (auto _tt = Util::HoverTooltipWrapper())
-						ImGui::Text("How many past frames to accumulate results with. Higher values are less noisy but potentially cause ghosting.");
-				}
+			{
+				auto blurGuard = Util::DisableGuard(!settings.EnableBlur);
+				Util::Widgets::SliderFloat("Blur Radius", &settings.BlurRadius, 0.f, 30.f, "%.1f px");
 
-				ImGui::Separator();
-
-				{
-					auto disocclusionGuard = Util::DisableGuard(!settings.EnableTemporalDenoiser && !settings.EnableGI);
-
-					Util::PercentageSlider("Movement Disocclusion", &settings.DepthDisocclusion, 0.f, 20.f);
-					if (auto _tt = Util::HoverTooltipWrapper())
-						ImGui::Text(
-							"Stops old lighting lingering after movement. Lower values clear it more quickly but can reveal more grain.");
-
-					ImGui::Separator();
-				}
-
-				{
-					auto blurGuard = Util::DisableGuard(!settings.EnableBlur);
-					Util::Widgets::SliderFloat("Blur Radius", &settings.BlurRadius, 0.f, 30.f, "%.1f px");
-
-					Util::Widgets::SliderFloat("Geometry Weight", &settings.DistanceNormalisation, 0.f, 5.f, "%.2f");
-					if (auto _tt = Util::HoverTooltipWrapper())
-						ImGui::Text(
-							"Higher values keep smoothing from crossing object edges, preserving sharper boundaries.");
-				}
+				Util::Widgets::SliderFloat("Geometry Weight", &settings.DistanceNormalisation, 0.f, 5.f, "%.2f");
+				if (auto _tt = Util::HoverTooltipWrapper())
+					ImGui::Text(
+						"Higher values keep smoothing from crossing object edges, preserving sharper boundaries.");
 			}
 		}
 

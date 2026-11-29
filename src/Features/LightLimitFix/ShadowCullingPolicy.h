@@ -32,7 +32,7 @@ namespace LightLimitFixDetail::ShadowCulling
 		bool smallActorParts = true;
 		bool skipFlameEnclosure = true;
 		bool carriedLightNearCutoff = false;
-		bool sunSubtreePruning = false;
+		bool sunSubtreePruning = true;
 		float actorPartDistanceMeters = DefaultActorPartDistanceMeters, actorPartReturnDistanceMeters = DefaultActorPartReturnDistanceMeters;
 		float actorPartRadiusCentimeters = DefaultActorPartRadiusCentimeters;
 		bool operator==(const Settings&) const = default;

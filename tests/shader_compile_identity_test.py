@@ -310,6 +310,8 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                     for token in macros.split()
                     if token not in {"D3DCOMPILE_DEBUG", "D3DCOMPILE_SKIP_OPTIMIZATION"}
                 ]
+                # This capture predates the runtime's grass wetness integration.
+                defines.append("WETTERNESS=")
                 captured = compile_task_defines([(source, stages[stage], f"{family}:{stage}:{descriptor}", defines)])
                 for key, expected in captured.items():
                     with self.subTest(stage=stage, descriptor=descriptor):

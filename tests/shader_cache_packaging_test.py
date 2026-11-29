@@ -649,12 +649,31 @@ class ShaderCachePackagingTests(unittest.TestCase):
         self.assertNotIn("WETTERNESS", config["common_defines"])
 
         for shader in config["shaders"]:
-            if shader["file"] == "RunGrass.hlsl":
-                continue
-            self.assertIn(
-                "WETTERNESS",
-                shader["configs"]["PSHADER"]["common_defines"],
-            )
+            for stage in shader["configs"].values():
+                self.assertIn("WETTERNESS", stage["common_defines"])
+
+    def test_shipped_wetterness_matches_grass_compiler_inputs(self) -> None:
+        import yaml
+        from hlslkit.compile_shaders import parse_shader_configs
+
+        for runtime, captured in BUILDER.configs_for(REPO).items():
+            for reverse_z in (False, True):
+                with self.subTest(runtime=runtime, reverse_z=reverse_z), tempfile.TemporaryDirectory() as temporary:
+                    filtered = BUILDER.filter_profile_defines(
+                        captured, Path(temporary) / "filtered.yaml", yaml,
+                        BUILDER.SHIPPED_CACHE_PROFILE,
+                        feature_states={"ReverseZ": True, "Wetterness": True},
+                        reverse_z_enabled=reverse_z,
+                    )
+                    tasks = parse_shader_configs(str(filtered))
+                    grass_stages = set()
+                    for source, stage, entry, defines in tasks:
+                        values = [value for value in defines if value.partition("=")[0] == "WETTERNESS"]
+                        expected = ["WETTERNESS="] if source in {"Lighting.hlsl", "Water.hlsl", "RunGrass.hlsl"} else []
+                        self.assertEqual(values, expected, (source, stage, entry))
+                        if source == "RunGrass.hlsl":
+                            grass_stages.add(stage)
+                    self.assertEqual(grass_stages, {"PSHADER", "VSHADER"})
 
     def test_profile_globals_reach_compiler_stages_without_capture_aliases(self) -> None:
         import yaml

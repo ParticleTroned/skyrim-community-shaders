@@ -1205,7 +1205,7 @@ SHIPPED_CACHE_PROFILE = CacheProfile(
     file_defines={
         "Lighting.hlsl": ("WETTERNESS",),
         "Water.hlsl": ("WETTERNESS",),
-        "RunGrass.hlsl": ("PBR_GRASS=1", "GRASS_OPTIMIZATIONS"),
+        "RunGrass.hlsl": ("PBR_GRASS=1", "GRASS_OPTIMIZATIONS", "WETTERNESS"),
     },
 )
 

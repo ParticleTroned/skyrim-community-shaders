@@ -87,7 +87,7 @@ The default `shipped` release profile:
 -   defaults Reverse Z compiler inputs to off for every cache profile,
     independently of the loaded feature's metadata and shader ABI;
 -   removes captured global occurrences of file-scoped defines before enabling
-    `WETTERNESS` only for `Lighting.hlsl` and `Water.hlsl`;
+    `WETTERNESS` only for `Lighting.hlsl`, `Water.hlsl` and `RunGrass.hlsl`;
 -   removes obsolete captured `VANILLA_FRESNEL` and `HDR_OUTPUT` defines;
 -   omits the VR feature metadata from an SE cache;
 -   compiles optimized release bytecode, without developer/debug defines.

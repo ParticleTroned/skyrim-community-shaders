@@ -23,6 +23,7 @@
 #include "Utils/D3D.h"
 #include "Utils/GpuMemoryBudget.h"
 #include "Utils/RendererContextAccess.h"
+#include "Utils/StringUtils.h"
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "BuildProvenance.h"
@@ -2241,7 +2242,7 @@ namespace NeuralRendering
 				ToString(runtime.Status()),
 				ToString(runtime.Trust()),
 				runtime.Version(),
-				runtime.Path().string());
+				Util::PathToUtf8(runtime.Path()));
 		});
 		if (!probeSucceeded) {
 			return FailLocked(
@@ -4756,7 +4757,7 @@ namespace NeuralRendering
 		};
 		BuildProvenance::AttachProducer(batch.metadata);
 		auto& runtime = Runtime::Instance();
-		batch.runtime = { { "path", runtime.Path().string() }, { "sha256", runtime.Hash() }, { "version", runtime.Version() } };
+		batch.runtime = { { "path", Util::PathToUtf8(runtime.Path()) }, { "sha256", runtime.Hash() }, { "version", runtime.Version() } };
 		ComPtr<IDXGIDevice> dxgi;
 		ComPtr<IDXGIAdapter> adapter;
 		DXGI_ADAPTER_DESC desc{};
@@ -5435,7 +5436,7 @@ namespace NeuralRendering
 		result.reconstructionOverride = state_->reconstructionExperiment_.Status();
 		result.runtimeIdentity = runtime.Identity();
 		result.trust = ToString(runtime.Trust());
-		result.runtimePath = runtime.Path().string();
+		result.runtimePath = Util::PathToUtf8(runtime.Path());
 		result.runtimeHash = runtime.Hash();
 		result.runtimeVersion = runtime.Version();
 		result.runtimeDriverRequirements = runtime.DriverRequirements();

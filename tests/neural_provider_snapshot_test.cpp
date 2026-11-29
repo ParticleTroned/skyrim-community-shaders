@@ -1,5 +1,6 @@
 #include "Features/Upscaling/NeuralRendering/NgxCapabilityInfo.h"
 #include "Features/Upscaling/NeuralRendering/ProviderIdentity.h"
+#include "Utils/StringUtils.h"
 
 #include <filesystem>
 #include <mutex>
@@ -70,7 +71,7 @@ namespace NeuralRendering
 		std::filesystem::path Path() const
 		{
 			CheckDiagnosticRead();
-			return "provider.dll";
+			return L"provider-\u00e4\u773c.dll";
 		}
 		std::string Hash() const
 		{
@@ -153,7 +154,8 @@ int main()
 	Require(captured.runtimeIdentity.initialization == ProviderInitialization::Failed && captured.runtimeIdentity.releaseMatch == ProviderReleaseMatch::NoMatch);
 	Require(captured.runtimeDriverRequirements.needsUpdate == true && captured.runtimeDriverRequirements.minimumMajor == 616u);
 	Require(captured.runtimeInitializationRoute.first == "NGX_D3D12_DIRECT_PROVIDER" && captured.runtimeInitializationRoute.second == "SDK discovery not attempted");
-	Require(captured.runtimeHash == "hash" && captured.runtimeVersion == "310.9.16" && captured.runtimePath == "provider.dll");
+	Require(captured.runtimeHash == "hash" && captured.runtimeVersion == "310.9.16");
+	Require(std::filesystem::path(std::u8string(captured.runtimePath.begin(), captured.runtimePath.end())) == L"provider-\u00e4\u773c.dll");
 	Require(reset.runtimeIdentity.initialization == ProviderInitialization::NotAttempted && !reset.runtimeDriverRequirements.needsUpdate.has_value());
 #else
 	Require(runtime.diagnosticReads == 0);

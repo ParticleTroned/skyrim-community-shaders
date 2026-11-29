@@ -2876,7 +2876,14 @@ if(BUILD_CONTROLLER_TESTS)
     foreach(
         _part
         IN
-        ITEMS near_white fallback material vertex_color vertex_scan resolve
+        ITEMS
+            near_white
+            fallback
+            material
+            vertex_color
+            vertex_scan
+            resolve
+            opacity
     )
         list(
             APPEND _billboard_light_tint_test_headers

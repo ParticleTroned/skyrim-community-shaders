@@ -39,6 +39,7 @@ namespace
 		struct BSEffectShaderProperty
 		{
 			NiColorA* emittanceColor = nullptr;
+			float alpha = 1;
 			struct Flags
 			{
 				bool vertexAlpha = false;
@@ -95,6 +96,7 @@ namespace
 		struct Config
 		{
 			RE::NiColorA colorMult;
+			float radiusMult = 1;
 		};
 		struct GradientConfig
 		{
@@ -170,6 +172,76 @@ namespace
 			ResolveBillboardTint(reference, &geometry, &material, &property);
 		}
 	};
+
+	float GetParticleLightAlpha(const Fixture& a_fixture, bool a_legacy)
+	{
+		const struct
+		{
+			bool UseParticleLights087LegacyMode;
+		} settings{ a_legacy };
+		const auto& config = a_fixture.reference.config;
+		const auto* material = &a_fixture.material;
+		const auto* shaderProperty = &a_fixture.property;
+		auto color = a_fixture.reference.baseColor;
+#include "billboard_tint_opacity_under_test.h"
+		return color.alpha;
+	}
+
+	void TestFallbackOpacity()
+	{
+		struct Case
+		{
+			RE::NiColorA material;
+			std::optional<RE::NiColorA> sibling;
+			RE::NiColorA expected;
+			bool gradient = false;
+		};
+		const std::array cases{
+			Case{ red, green, red },
+			Case{ white, green, green },
+			Case{ white, white, white },
+			Case{ white, std::nullopt, white },
+			Case{ dark, white, white },
+			Case{ dark, green, green },
+			Case{ dark, std::nullopt, blue },
+			Case{ dark, std::nullopt, green, true }
+		};
+		for (const auto& test : cases) {
+			for (bool vertexAlphaEnabled : { false, true }) {
+				Fixture fixture;
+				fixture.material.baseColor = test.material;
+				fixture.material.baseColor.alpha = 0.4f;
+				fixture.geometry.siblingTint = test.sibling;
+				fixture.reference.config.colorMult = blue;
+				fixture.reference.config.radiusMult = 1.7f;
+				fixture.reference.hasGradientConfig = test.gradient;
+				fixture.reference.gradientConfig.color = green;
+				fixture.property.alpha = 0.3f;
+				fixture.property.flags.vertexAlpha = vertexAlphaEnabled;
+				for (std::uint8_t alpha : std::array<std::uint8_t, 4>{ 128, 0, 255, 1 }) {
+					fixture.SetVertices({ VertexColor{ { 255, 255, 255, alpha } }, VertexColor{ { 255, 255, 255, 0 } }, VertexColor{ { 255, 255, 255, 0 } } });
+					fixture.Run();
+					auto expected = test.expected;
+					expected.alpha = vertexAlphaEnabled ? alpha / 255.f : 1.0f;
+					RequireColor(fixture.reference.baseColor, expected);
+					Require(std::abs(GetParticleLightAlpha(fixture, true) - expected.alpha * 0.4f * 0.3f) < 1e-6f);
+					Require(GetParticleLightAlpha(fixture, false) == 1.7f);
+				}
+
+				// Transparent RGB still uses fallback tint when opacity is ignored.
+				fixture.SetVertices({ VertexColor{ { 255, 0, 0, 0 } }, VertexColor{ { 0, 255, 0, 0 } }, VertexColor{ { 0, 0, 255, 0 } } });
+				fixture.Run();
+				auto expected = test.expected;
+				expected.alpha = vertexAlphaEnabled ? 0.0f : 1.0f;
+				RequireColor(fixture.reference.baseColor, expected);
+				Require(GetParticleLightAlpha(fixture, false) == 1.7f);
+
+				fixture.geometry.runtime.rendererData = nullptr;
+				fixture.Run();
+				RequireColor(fixture.reference.baseColor, test.expected);
+			}
+		}
+	}
 
 	void TestFallbackPrecedence()
 	{
@@ -263,19 +335,19 @@ namespace
 
 		fixture.vertices[0] = { { 255, 255, 255, 128 } };
 		fixture.Run();
-		RequireColor(fixture.reference.baseColor, blue);
+		RequireColor(fixture.reference.baseColor, { 0, 0, 1, 128 / 255.f });
 		Require(!fixture.reference.applyEffectMaterialTint);
 		Require(fixture.geometry.siblingQueries == 0);
 
 		fixture.material.baseColor = white;
 		fixture.Run();
-		RequireColor(fixture.reference.baseColor, green);
+		RequireColor(fixture.reference.baseColor, { 0, 1, 0, 128 / 255.f });
 		Require(!fixture.reference.applyEffectMaterialTint);
 		Require(fixture.geometry.siblingQueries == 1);
 
 		fixture.vertices = {};
 		fixture.Run();
-		RequireColor(fixture.reference.baseColor, green);
+		RequireColor(fixture.reference.baseColor, { 0, 1, 0, 0 });
 		Require(fixture.geometry.siblingQueries == 2);
 	}
 
@@ -331,8 +403,8 @@ namespace
 		Require(!TryGetMaxAlphaVertexColor(data.data(), 8, 5, 2, output));
 		Require(!TryGetMaxAlphaVertexColor(data.data(), 8, 4, 0, output));
 		const std::array<std::uint8_t, 4> transparent{ 255, 0, 0, 0 };
-		Require(!TryGetMaxAlphaVertexColor(transparent.data(), 4, 0, 1, output));
-		Require(output.data[0] == 0 && output.data[1] == 255 && output.data[3] == 255);
+		Require(TryGetMaxAlphaVertexColor(transparent.data(), 4, 0, 1, output));
+		Require(output.data[0] == 255 && output.data[1] == 0 && output.data[3] == 0);
 	}
 }
 
@@ -341,6 +413,7 @@ int main()
 	TestFallbackPrecedence();
 	TestMaterialUsabilityThreshold();
 	TestVertexTintAndAlpha();
+	TestFallbackOpacity();
 	TestDynamicInputs();
 	TestVertexLayoutValidation();
 	return 0;

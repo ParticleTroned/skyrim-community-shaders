@@ -2207,7 +2207,7 @@ bool TryGetMaxAlphaVertexColor(const std::uint8_t* a_rawVertexData, std::uint32_
 			const std::size_t byteOffset = static_cast<std::size_t>(a_vertexSize) * static_cast<std::size_t>(v) + static_cast<std::size_t>(a_colorOffset);
 			const auto* vertex = reinterpret_cast<const VertexColor*>(a_rawVertexData + byteOffset);
 			const std::uint8_t alpha = vertex->data[3];
-			if (alpha > maxAlpha) {
+			if (!found || alpha > maxAlpha) {
 				maxAlpha = alpha;
 				bestColor = *vertex;
 				found = true;
@@ -2245,10 +2245,13 @@ void ResolveBillboardTint(
 
 				VertexColor maxAlphaVertexColor{};
 				if (TryGetMaxAlphaVertexColor(rendererData->rawVertexData, vertexSize, offset, vertexCount, maxAlphaVertexColor)) {
-					a_reference.baseColor.red *= maxAlphaVertexColor.data[0] / 255.f;
-					a_reference.baseColor.green *= maxAlphaVertexColor.data[1] / 255.f;
-					a_reference.baseColor.blue *= maxAlphaVertexColor.data[2] / 255.f;
-					hasVertexTint = true;
+					// Fully transparent vertices supply opacity, but retain fallback RGB for modes that ignore it.
+					if (maxAlphaVertexColor.data[3] > 0) {
+						a_reference.baseColor.red *= maxAlphaVertexColor.data[0] / 255.f;
+						a_reference.baseColor.green *= maxAlphaVertexColor.data[1] / 255.f;
+						a_reference.baseColor.blue *= maxAlphaVertexColor.data[2] / 255.f;
+						hasVertexTint = true;
+					}
 					if (a_shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexAlpha)) {
 						a_reference.baseColor.alpha *= maxAlphaVertexColor.data[3] / 255.f;
 					}
@@ -2259,6 +2262,7 @@ void ResolveBillboardTint(
 
 	const bool vertexTintLooksWhite = hasVertexTint && IsNearWhiteTint(a_reference.baseColor);
 	if (!hasVertexTint || vertexTintLooksWhite) {
+		const float vertexAlpha = a_reference.baseColor.alpha;
 		const RE::NiColorA materialEmissiveTint = BuildEffectMaterialEmissiveTint(a_material, a_shaderProperty);
 		const float materialEmissiveLuma = GetEmissiveTintLuma(materialEmissiveTint);
 		const bool hasMaterialEmissiveTint = materialEmissiveLuma > 1e-4f;
@@ -2292,6 +2296,7 @@ void ResolveBillboardTint(
 				a_reference.gradientConfig);
 			a_reference.applyEffectMaterialTint = true;
 		}
+		a_reference.baseColor.alpha = vertexAlpha;
 	}
 }
 

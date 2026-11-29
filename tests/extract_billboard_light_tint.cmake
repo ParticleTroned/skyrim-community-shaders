@@ -31,3 +31,7 @@ extract_between(
     "LightLimitFix::ParticleLightReference LightLimitFix::GetParticleLightConfigs("
     "billboard_tint_resolve_under_test.h"
 )
+extract_between(
+    "${_source}" "\tconst float sourceAlpha =" "\n\tif (a_reference.billboard)"
+    "billboard_tint_opacity_under_test.h"
+)

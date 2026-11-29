@@ -314,6 +314,8 @@ namespace SIE
 	/// telemetry, and developer-facing diagnostics.
 	constexpr int kHeavyPriorityThreshold = 500;
 
+	class ShaderCache;
+
 	class CompilationSet
 	{
 		friend class ShaderCache;
@@ -335,7 +337,8 @@ namespace SIE
 			completionTime.store(0, std::memory_order_relaxed);
 		}
 
-		std::optional<ShaderCompilationTask> WaitTake(std::stop_token stoken);
+		/** @brief Waits using the owning cache, which need not be published globally yet. */
+		std::optional<ShaderCompilationTask> WaitTake(ShaderCache& shaderCache, std::stop_token stoken);
 		void Add(const ShaderCompilationTask& task);
 		/** @brief Drops unstarted speculative tasks while compilationMutex is held. */
 		void DropPrecompilesLocked();

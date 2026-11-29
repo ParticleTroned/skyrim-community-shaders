@@ -52,6 +52,10 @@ extract_between(
     "\n\tvoid CompilationSet::Add(" "shader_queue_release_slot.h"
 )
 extract_between(
+    "${_source}" "\tstd::optional<ShaderCompilationTask> CompilationSet::WaitTake("
+    "\n\tvoid CompilationSet::ReleaseDispatchSlot(" "shader_queue_wait_under_test.h"
+)
+extract_between(
     "${_source}" "\tvoid ShaderCache::TrackActiveShader("
     "\n\tvoid ShaderCache::ResetFrameShaderTracking("
     "shader_capture_tracking_under_test.h"

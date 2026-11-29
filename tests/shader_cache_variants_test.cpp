@@ -1,6 +1,7 @@
 #include "Features/DetailMapsPolicy.h"
 #include "Features/Upscaling/NeuralRendering/CharacterSettings.h"
 #include "ShaderCompilationEstimate.h"
+#include "ShaderCompilationSchedulingPolicy.h"
 #include "Utils/ShaderTrackingKeyCache.h"
 #include <Windows.h>
 #include <ankerl/unordered_dense.h>
@@ -146,12 +147,13 @@ namespace SIE
 namespace SIE
 {
 	constexpr int kHeavyPriorityThreshold = 500;
+	struct ShaderCache;
 	// Scheduling, engine and disk boundaries are stubbed; the queue admission,
 	// capture declarations, tracking, identity and eviction code comes from source.
 	struct CompilationSet
 	{
 		std::mutex compilationMutex;
-		std::condition_variable conditionVariable;
+		std::condition_variable_any conditionVariable;
 		std::set<ShaderCompilationTask, TaskPriorityLess> availableTasks, tasksInProgress, processedTasks;
 		std::atomic<uint64_t> generation{ 9 }, totalTasks{ 0 };
 		std::unique_ptr<ShaderCompilationEstimate::Estimator> estimate = std::make_unique<ShaderCompilationEstimate::Estimator>();
@@ -160,13 +162,15 @@ namespace SIE
 		std::atomic<uint32_t> dispatchedTasksInFlight{ 0 }, heavyTasksInFlight{ 0 };
 #include "shader_queue_generation.h"
 		std::atomic<int64_t> lastResetQpc{ 0 };
-		LARGE_INTEGER lastReset{}, lastCalculation{};
+		LARGE_INTEGER lastReset{}, lastCalculation{}, frequency{};
+		CompilationSet() { QueryPerformanceFrequency(&frequency); }
 		std::unordered_set<size_t> forgotten;
 		void Add(const ShaderCompilationTask& task);
 		void DropPrecompilesLocked();
 		void NotifyIfComplete() {}
 		void ClearTypeLocked(RE::BSShader::Type a_type);
 		void ReleaseDispatchSlot(const ShaderCompilationTask& a_task);
+		std::optional<ShaderCompilationTask> WaitTake(ShaderCache& shaderCache, std::stop_token stoken);
 		bool IsInProgress(size_t a_id)
 		{
 			std::lock_guard lock(compilationMutex);
@@ -187,6 +191,12 @@ namespace SIE
 #include "shader_pbr_utility_flags.h"
 		std::vector<uint32_t> pixelRequests;
 		std::atomic_bool backgroundCompilation{ false };
+		int32_t compilationThreadCount = 2, backgroundCompilationThreadCount = 1;
+		struct
+		{
+			std::size_t get_thread_count() const { return 4; }
+		} compilationPool;
+		bool IsCompiling() const { return compilationSet.totalTasks.load() != 0; }
 		void* GetPixelShader(const RE::BSShader& shader, uint32_t descriptor, PixelShaderLookup a_lookup = PixelShaderLookup::Compile)
 		{
 			// Assume an asynchronous cache miss; keep production intent and queue admission.
@@ -267,6 +277,7 @@ namespace SIE
 #include "shader_queue_add_under_test.h"
 #include "shader_queue_clear_type.h"
 #include "shader_queue_release_slot.h"
+#include "shader_queue_wait_under_test.h"
 }
 
 struct Upscaling
@@ -324,6 +335,39 @@ namespace
 	using SIE::ShaderClass;
 	using SIE::ShaderCompilationTask;
 	using Stage = ShaderCache::ActiveShaderCaptureStage;
+
+	void TestQueueBeforeOwnerPublication()
+	{
+		Require(globals::shaderCache == nullptr);
+		ShaderCache cache;
+		auto& queue = cache.compilationSet;
+		std::stop_source stopped;
+		stopped.request_stop();
+		Require(!queue.WaitTake(cache, stopped.get_token()));
+
+		RE::BSShader lighting;
+		RE::BSShader effect;
+		effect.shaderType.value = RE::BSShader::Effect;
+		ShaderCompilationTask heavy(ShaderClass::Pixel, lighting, 1);
+		ShaderCompilationTask light(ShaderClass::Pixel, effect, 2);
+		queue.Add(light);
+		queue.Add(heavy);
+		cache.backgroundCompilation = true;
+		const auto first = queue.WaitTake(cache, {});
+		Require(first && first->GetId() == heavy.GetId());
+		Require(queue.dispatchedTasksInFlight == 1 && queue.heavyTasksInFlight == 1);
+		Require(!queue.WaitTake(cache, stopped.get_token()));
+		Require(queue.availableTasks.size() == 1 && queue.availableTasks.contains(light));
+
+		cache.backgroundCompilation = false;
+		const auto second = queue.WaitTake(cache, {});
+		Require(second && second->GetId() == light.GetId());
+		Require(queue.dispatchedTasksInFlight == 2 && queue.tasksInProgress.size() == 2);
+		queue.ReleaseDispatchSlot(heavy);
+		queue.ReleaseDispatchSlot(light);
+		Require(queue.dispatchedTasksInFlight == 0 && queue.heavyTasksInFlight == 0);
+		Require(globals::shaderCache == nullptr);
+	}
 
 	void FinishWindow(ShaderCache& a_cache, bool a_menuVisible)
 	{
@@ -862,6 +906,7 @@ namespace
 int main()
 {
 	try {
+		TestQueueBeforeOwnerPublication();
 		TestTrackingKeyInputs();
 		TestTrackingKeyRetention();
 		TestTrackingKeyIntegration();

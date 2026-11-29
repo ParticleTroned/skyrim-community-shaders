@@ -6337,7 +6337,7 @@ namespace SIE
 		// below-normal avoids starving task publication when Skyrim runs High.
 		SetThreadPriority(managementThread, THREAD_PRIORITY_BELOW_NORMAL);
 		while (!stoken.stop_requested()) {
-			const auto& task = compilationSet.WaitTake(stoken);
+			const auto& task = compilationSet.WaitTake(*this, stoken);
 			if (!task.has_value())
 				break;  // exit because thread told to end
 			compilationPool.detach_task([this, stoken, t = task.value()] { ProcessCompilationSet(stoken, t); });
@@ -6789,15 +6789,14 @@ namespace SIE
 		return category;
 	}
 
-	std::optional<ShaderCompilationTask> CompilationSet::WaitTake(std::stop_token stoken)
+	std::optional<ShaderCompilationTask> CompilationSet::WaitTake(ShaderCache& shaderCache, std::stop_token stoken)
 	{
 		std::unique_lock lock(compilationMutex);
-		auto shaderCache = globals::shaderCache;
 		if (!conditionVariable.wait(
 				lock, stoken,
 				[this, &shaderCache]() {
-					const auto limit = ShaderCompilationSchedulingPolicy::DispatchLimit(shaderCache->compilationThreadCount,
-						shaderCache->backgroundCompilationThreadCount, shaderCache->backgroundCompilation.load(std::memory_order_relaxed), shaderCache->compilationPool.get_thread_count());
+					const auto limit = ShaderCompilationSchedulingPolicy::DispatchLimit(shaderCache.compilationThreadCount,
+						shaderCache.backgroundCompilationThreadCount, shaderCache.backgroundCompilation.load(std::memory_order_relaxed), shaderCache.compilationPool.get_thread_count());
 					return !availableTasks.empty() && dispatchedTasksInFlight.load(std::memory_order_relaxed) < limit;
 				})) {
 			/*Woke up because of a stop request. */
@@ -6806,7 +6805,7 @@ namespace SIE
 		// Session state is managed by Add(), Complete(), and Forget(). This branch is
 		// retained as a safety net but will not trigger because totalTasks is incremented
 		// before the conditionVariable notification.
-		if (!shaderCache->IsCompiling()) {
+		if (!shaderCache.IsCompiling()) {
 			QueryPerformanceCounter(&lastReset);
 			lastResetQpc.store(lastReset.QuadPart, std::memory_order_relaxed);
 			lastCalculation = lastReset;

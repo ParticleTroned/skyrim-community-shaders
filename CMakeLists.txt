@@ -2788,6 +2788,8 @@ if(BUILD_CONTROLLER_TESTS)
     )
     set_tests_properties(VRLoadingMenuClear PROPERTIES TIMEOUT 30)
 
+    include("${PROJECT_SOURCE_DIR}/tests/vr_menu_background_clear.cmake")
+
     set(_scene_depth_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/scene-depth"
     )

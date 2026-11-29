@@ -3371,6 +3371,29 @@ namespace Hooks
 		PatchMemory(Address, Data.begin(), Data.size());
 	}
 
+	struct BSShaderAccumulator_FinishAccumulatingVRUI
+	{
+		static void thunk(RE::BSGraphics::BSShaderAccumulator* a_accumulator, uint32_t a_renderFlags)
+		{
+			if (a_accumulator && a_accumulator->GetRuntimeData().renderMode == RE::BSShaderAccumulator::RENDER_MODE::kVRWorldSpaceUIPass &&
+				globals::game::shadowState && globals::game::renderer && globals::d3d::context) {
+				auto& shadow = globals::game::shadowState->GetVRRuntimeData();
+				constexpr auto menuBackground = RE::RENDER_TARGETS::kMENUBG;
+				if (shadow.renderTargets[0] == menuBackground && shadow.setRenderTargetMode[0] == RE::BSGraphics::SRTM_CLEAR) {
+					auto* renderer = globals::game::renderer;
+					if (auto* view = renderer->GetRuntimeData().renderTargets[menuBackground].RTV) {
+						CS_GPU_PASS("VR::MenuBackgroundClear");
+						// Empty UI batches cannot flush the pending clear before the engine restores its clear colour.
+						globals::d3d::context->ClearRenderTargetView(REX::W32::AsReal(view), renderer->GetRendererData().clearColor);
+						shadow.setRenderTargetMode[0] = RE::BSGraphics::SRTM_NO_CLEAR;
+					}
+				}
+			}
+			func(a_accumulator, a_renderFlags);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
 	struct BSLightingShader_SetupGeometry_GeometrySetupConstantPointLights
 	{
 		static void thunk(RE::BSGraphics::PixelShader* PixelShader, RE::BSRenderPass* Pass, DirectX::XMMATRIX& Transform, uint32_t LightCount, uint32_t ShadowLightCount, float WorldScale, uint32_t)
@@ -3415,6 +3438,9 @@ namespace Hooks
 		VRAlphaPassListFix::Install();
 		VRAlphaSort::Install();
 		Util::VRLoadingMenuClear::Install();
+		if (globals::game::isVR) {
+			stl::write_vfunc<0x2A, BSShaderAccumulator_FinishAccumulatingVRUI>(RE::VTABLE_BSShaderAccumulator[0]);
+		}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		// Construct the inert collector away from render-thread first use. Capture
 		// remains disabled until an explicit controller starts a bounded session.

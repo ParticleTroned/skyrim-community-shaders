@@ -20,7 +20,6 @@
 #include "Presets/SettingsDomains.h"
 #include "Utils/FeatureProfiling.h"
 #include "Utils/NumericEntry.h"
-#include "Utils/PointShadowCorrection.h"
 #include "Utils/StringUtils.h"
 #include "Utils/UISmoothing.h"
 #include "Utils/VRFrameTiming.h"
@@ -629,18 +628,13 @@ bool TrackedShadowSlider(const char* label, float* value, float minimum, float m
 }
 namespace LightLimitFixDetail::ShadowCulling
 {
-	std::atomic_bool available{ true }, subtreeAvailable{ true };
+	std::atomic_bool available{ true };
 	bool conflict = false;
-	std::string failure, subtreeFailure;
+	std::string failure;
 #include "settings_shadow_culling_under_test.h"
 }
 struct LLFShadowsFixture
 {
-	using PointShadowMode = PointShadowCorrection::Mode;
-	PointShadowMode correction = PointShadowMode::Off;
-	PointShadowMode GetRequestedPointShadowCorrection() const { return correction; }
-	void SetPointShadowCorrection(PointShadowMode mode) { correction = mode; }
-	void DrawPointShadowCorrectionSettings();
 	struct
 	{
 		bool ContactShadowsInteriorsOnly = false, EnableParticleContactShadows = false;
@@ -662,8 +656,6 @@ struct LLFShadowsFixture
 #include "settings_llf_shadows_under_test.h"
 	}
 };
-
-#include "settings_point_shadow_correction_under_test.h"
 
 struct GrassOptimizations
 {
@@ -2890,12 +2882,6 @@ int main()
 					const auto draw = [&] { shadows.Draw(); };
 					frame(draw);
 					frame(draw);
-					for (const auto& [help, mode] : std::array{
-							 std::pair{ "Default. Keeps point-light shadows on without extra seam correction.", PointShadowCorrection::Mode::Off },
-							 std::pair{ "Use if point-light shadows show seams or missing edges. Adds GPU work; shadows stay on in both modes.", PointShadowCorrection::Mode::ClipOnly } }) {
-						click(Util::controls.at(help).GetCenter(), draw);
-						require(shadows.correction == mode && shadows.contact == contact, "One correction choice stays editable independently of contact shadows and SPS");
-					}
 					const auto original = shadows.settings.ShadowCulling;
 					for (const char* slider : { "Sun shadow distance", "Torch shadow distance", "NPC distance" }) {
 						const auto observed = shadowControls.at(slider);
@@ -2908,7 +2894,7 @@ int main()
 					}
 					const auto radius = shadowControls.at("Small part radius");
 					require(radius.minimum == 0 && radius.maximum == MaximumActorPartRadiusCentimeters, "Actor-part radius uses bounded centimetres with zero/off");
-					for (const char* control : { "Sun shadows", "Torch shadows", "Skip a light's own flame holder", "Carried light near-shadow cutoff", "Distant NPC shadows", "Prune sun-shadow groups", "Small actor part shadows", "Indoor torches", "Sun shadow distance", "Torch shadow distance", "NPC distance", "Small part radius", "Small part cutoff distance", "Small part return distance" }) {
+					for (const char* control : { "Sun shadows", "Torch shadows", "Skip a light's own flame holder", "Carried light near-shadow cutoff", "Distant NPC shadows", "Small actor part shadows", "Indoor torches", "Sun shadow distance", "Torch shadow distance", "NPC distance", "Small part radius", "Small part cutoff distance", "Small part return distance" }) {
 						const auto observed = shadowControls.at(control);
 						require(observed.disabled == sps, "SPS alone gates native shadow controls independently of contact shadows");
 						require(!sps || observed.alpha < shadowControls.at("Enable Point Light Contact Shadows").alpha, "SPS greys native shadow controls while leaving contact shadows bright");
@@ -2919,8 +2905,6 @@ int main()
 					click(shadowControls.at("Enable Point Light Contact Shadows").center, draw);
 					require(shadows.contact != contact, "contact shadows stay editable when SPS is installed");
 					if (!sps) {
-						click(shadowControls.at("Prune sun-shadow groups").center, draw);
-						require(shadows.settings.ShadowCulling.sunSubtreePruning != original.sunSubtreePruning, "sun-shadow pruning can be toggled independently");
 						click(shadowControls.at("Carried light near-shadow cutoff").center, draw);
 						require(shadows.settings.ShadowCulling.carriedLightNearCutoff != original.carriedLightNearCutoff, "carried cutoff can be toggled independently");
 						click(shadowControls.at("Skip a light's own flame holder").center, draw);

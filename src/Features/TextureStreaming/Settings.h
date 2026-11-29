@@ -103,15 +103,17 @@ namespace StreamingTextures
 			throw std::invalid_argument("MaximumMipDrop must be an integer between 1 and 3");
 		return value.get<std::uint32_t>();
 	}
-	/** Saved settings and DevBench use the same strict optional-category boundary. */
-	inline Categories ParseCategories(const nlohmann::json& value)
+	/** Saved settings may retire obsolete coverage; live requests remain strict. */
+	inline Categories ParseCategories(const nlohmann::json& value, bool migrateSaved = false)
 	{
 		if (!value.is_object())
 			throw std::invalid_argument("Texture categories must be an object");
-		Categories result{ false, false, false, false, false, false };
+		Categories result{ false, false, false, false, false };
 		for (const auto& [name, enabled] : value.items()) {
 			if (!enabled.is_boolean())
 				throw std::invalid_argument("Texture category values must be boolean");
+			if (migrateSaved && name == "materialMaps")
+				continue;
 			if (name == "landscapeStatics")
 				result.landscapeStatics = enabled.get<bool>();
 			else if (name == "alphaTestedStatics")
@@ -122,8 +124,6 @@ namespace StreamingTextures
 				result.terrain = enabled.get<bool>();
 			else if (name == "parallax")
 				result.parallax = enabled.get<bool>();
-			else if (name == "materialMaps")
-				result.materialMaps = enabled.get<bool>();
 			else
 				throw std::invalid_argument("Unknown texture category: " + name);
 		}
@@ -132,7 +132,6 @@ namespace StreamingTextures
 	inline nlohmann::json SerializeCategories(const Categories& value)
 	{
 		return { { "landscapeStatics", value.landscapeStatics }, { "alphaTestedStatics", value.alphaTestedStatics },
-			{ "emissiveStatics", value.emissiveStatics }, { "terrain", value.terrain }, { "parallax", value.parallax },
-			{ "materialMaps", value.materialMaps } };
+			{ "emissiveStatics", value.emissiveStatics }, { "terrain", value.terrain }, { "parallax", value.parallax } };
 	}
 }

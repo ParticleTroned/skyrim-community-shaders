@@ -57,6 +57,17 @@ int main()
 	try {
 		C::Settings settings;
 		Require(settings.sunDistanceMeters == 20 && settings.torchDistanceMeters == 15 && settings.actorDistanceMeters == 50, "Rounded shadow distance defaults changed");
+		for (bool retired : { false, true }) {
+			const auto saved = nlohmann::json{ { "sunSubtreePruning", retired }, { "sunDistanceMeters", 31 } }.get<C::Settings>();
+			Require(saved.sunDistanceMeters == 31 && !nlohmann::json(saved).contains("sunSubtreePruning"), "Retired pruning setting lost current preferences");
+		}
+		bool retiredRejected = false;
+		try {
+			(void)C::Parse({ { "sunSubtreePruning", true } });
+		} catch (const std::invalid_argument&) {
+			retiredRejected = true;
+		}
+		Require(retiredRejected, "Live requests still advertise retired subtree pruning");
 		const auto migrated = nlohmann::json{ { "minimumDistanceMeters", 50 }, { "actorDistanceMeters", 75 } }.get<C::Settings>();
 		Require(migrated == settings, "Legacy automatic distances were not migrated");
 		const auto chosen = C::Parse({ { "sunDistanceMeters", 31 }, { "torchDistanceMeters", 19 }, { "actorDistanceMeters", 95 } }, settings);

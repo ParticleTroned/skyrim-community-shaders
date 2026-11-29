@@ -23,9 +23,6 @@ void Require(bool condition, const char* message)
 namespace logger
 {
 	template <class... T>
-	void info(const char*, T&&...)
-	{}
-	template <class... T>
 	void warn(const char*, T&&...)
 	{}
 	template <class... T>
@@ -241,20 +238,13 @@ int main()
 		Require(entry.LoadDrop(options, {}, 1, false) == 2, "Explicit cap depended on pressure or the distance mip limit");
 		entry.categories = Terrain;
 		Require(entry.LoadDrop(options, {}, 3, true) > 0, "Default terrain coverage could not use remembered sizes");
-		Require(entry.LoadDrop(options, Categories{ false, false, false, false, false, false }, 3, true) == 0, "Remembered size bypassed disabled coverage");
+		Require(entry.LoadDrop(options, Categories{ false, false, false, false, false }, 3, true) == 0, "Remembered size bypassed disabled coverage");
 		entry.categories = Terrain | Parallax;
 		Require(ParseRememberedSize(path, SerializeRememberedSize(entry)) == entry, "Remembered parallax consent was not retained");
-		Categories allowedParallax{ false, false, false, true, false, false };
+		Categories allowedParallax{ false, false, false, true, false };
 		Require(entry.LoadDrop(options, allowedParallax, 3, true) == 0, "Remembered load bypassed disabled parallax consent");
 		allowedParallax.parallax = true;
 		Require(entry.LoadDrop(options, allowedParallax, 3, true) > 0, "Consented terrain/parallax could not use remembered sizes");
-		entry.categories |= MaterialMaps;
-		Require(ParseRememberedSize(path, SerializeRememberedSize(entry)) == entry, "Remembered material-map requirements were not retained");
-		Require(entry.LoadDrop(options, allowedParallax, 3, true) == 0, "A saved material map bypassed disabled coverage and the cap");
-		allowedParallax.materialMaps = true;
-		Require(entry.LoadDrop(options, allowedParallax, 3, true) > 0, "Consented material maps could not use remembered sizes");
-		entry.categories |= 1u << 6;
-		Require(!ParseRememberedSize(path, SerializeRememberedSize(entry)), "Unknown remembered categories were admitted");
 		entry.categories = 0;
 		Util::PathHelpers::testPath = std::filesystem::temp_directory_path() / ("csx-streaming-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
 		std::filesystem::create_directory(Util::PathHelpers::testPath);
@@ -264,7 +254,7 @@ int main()
 		Require(Hooks::NeedsLearningRefresh(), "Learning resumed before the persistent catalog was ready");
 		{
 			std::ofstream file(cachePath);
-			file << nlohmann::json{ { "version", RememberedSizesVersion }, { "entries", { { path, SerializeRememberedSize(entry) }, { earlyPath, SerializeRememberedSize(entry) } } } }.dump();
+			file << nlohmann::json{ { "version", 1 }, { "entries", { { path, SerializeRememberedSize(entry) }, { earlyPath, SerializeRememberedSize(entry) } } } }.dump();
 		}
 		Hooks::Install();
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -284,29 +274,13 @@ int main()
 		Hooks::Remember(secondPath, entry);
 		Hooks::Forget(secondPath);
 		Require(Hooks::NeedsLearningRefresh(), "Removing one reduction hid another eligible entry");
-		Categories baseCoverage;
-		baseCoverage.materialMaps = false;
-		Hooks::Configure(true, { false, true }, {}, baseCoverage, 2);
+		Hooks::Configure(true, { false, true }, {}, {}, 2);
 		RE::NiSourceTexture source{ path };
 		ComPtr<ID3D11Texture2D> reduced;
 		ComPtr<ID3D11ShaderResourceView> reducedView;
 		RE::BSGraphics::Texture engine;
 		source.rendererTexture = &engine;
 		createBody = [&](RE::NiSourceTexture*) {
-			auto mapEntry = entry;
-			mapEntry.categories = MaterialMaps;
-			Hooks::Remember(path, mapEntry);
-			Require(!Hooks::Prepare(device.Get(), 0), "Remembered material maps loaded with coverage disabled");
-			Categories mapCoverage;
-			mapCoverage.materialMaps = true;
-			Hooks::Configure(true, { false, true }, {}, mapCoverage, 2);
-			{
-				auto mapRequest = Hooks::Prepare(device.Get(), 0);
-				Require(mapRequest && mapRequest->size.categories == MaterialMaps, "An eligible material-map load lost its consent requirement");
-			}
-			Hooks::Configure(true, { false, true }, {}, baseCoverage, 2);
-			Require(!Hooks::Prepare(device.Get(), 0), "Disabling material maps retained a remembered reduction");
-			Hooks::Remember(path, entry);
 			auto request = Hooks::Prepare(device.Get(), 0);
 			Require(request && request->size.drop == 2, "Known texture did not load at remembered size");
 			auto desc = entry.full;
@@ -349,7 +323,7 @@ int main()
 			Require(!Hooks::Prepare(device.Get(), 2048), "Remembered load overrode another mod's size request");
 			Hooks::Configure(false, {}, {}, {}, 2);
 			Require(!Hooks::Prepare(device.Get(), 0), "Disabled feature still reduced at load");
-			Hooks::Configure(true, { true, false }, {}, {}, 2);
+			Hooks::Configure(true, {}, {}, {}, 2);
 			Require(!Hooks::Prepare(device.Get(), 0), "Healthy budget applied a remembered reduction");
 			Util::GpuMemoryBudget::Get().snapshot.local.CurrentUsage = 9500ull << 20;
 			Require(Hooks::Prepare(device.Get(), 0).has_value(), "Pressure failed to enable remembered loads");
@@ -362,7 +336,7 @@ int main()
 			Require(!Hooks::Prepare(device.Get(), 0), "Closing one preview owner cleared another owner's guard");
 			Hooks::SetPreviewActive(false, 4);
 			Require(Hooks::Prepare(device.Get(), 0).has_value(), "Closing the preview did not resume remembered world loads");
-			Hooks::Configure(true, { true, false }, options, {}, 1);
+			Hooks::Configure(true, {}, options, {}, 1);
 			Util::GpuMemoryBudget::Get().snapshot.local.CurrentUsage = 4000ull << 20;
 			auto capped = Hooks::Prepare(device.Get(), 0);
 			Require(capped && capped->size.drop == 2, "Size cap was not independent of pressure");
@@ -400,7 +374,7 @@ int main()
 			std::ifstream file(cachePath);
 			file >> saved;
 		}
-		Require(saved.at("version") == RememberedSizesVersion && saved.at("entries").empty(), "Invalidation or the current residency contract was not persisted on shutdown");
+		Require(saved.at("entries").empty(), "Invalidation was not persisted on shutdown");
 		std::stop_source stopped;
 		stopped.request_stop();
 		{
@@ -410,27 +384,26 @@ int main()
 			Require(empty.ready && !empty.learningRefreshRequired.load() && !empty.rememberedReductions,
 				"An empty persisted catalog retained an unknown refresh requirement");
 		}
-		{
-			std::ofstream file(cachePath, std::ios::trunc);
-			file << nlohmann::json{ { "version", 1 }, { "entries", { { path, SerializeRememberedSize(entry) } } } }.dump();
-		}
-		{
-			Hooks::Catalog legacy;
-			legacy.path = cachePath;
-			legacy.Run(stopped.get_token());
-			Require(legacy.ready && !legacy.failures && legacy.entries.empty() && !legacy.rememberedReductions && !legacy.learningRefreshRequired.load(),
-				"A catalog without the current material-map contract reused stale residency");
-		}
-		for (const auto& invalidVersion : { nlohmann::json(2.5), nlohmann::json(0x100000002ull), nlohmann::json(-1), nlohmann::json("2"), nlohmann::json(nullptr) }) {
+		for (unsigned version : { 1u, 2u }) {
+			auto retired = entry;
+			retired.categories = 1u << 5;
 			{
 				std::ofstream file(cachePath, std::ios::trunc);
-				file << nlohmann::json{ { "version", invalidVersion }, { "entries", { { path, SerializeRememberedSize(entry) } } } }.dump();
+				file << nlohmann::json{ { "version", version }, { "entries", { { path, SerializeRememberedSize(entry) },
+																				 { "textures\\architecture\\retired.dds", SerializeRememberedSize(retired) } } } }
+							.dump();
 			}
-			Hooks::Catalog invalidContract;
-			invalidContract.path = cachePath;
-			invalidContract.Run(stopped.get_token());
-			Require(invalidContract.ready && invalidContract.failures == 1 && invalidContract.entries.empty() && !invalidContract.rememberedReductions,
-				"An invalid contract version was converted into an accepted residency contract");
+			Hooks::Catalog migrated;
+			migrated.path = cachePath;
+			migrated.Run(stopped.get_token());
+			Require(migrated.ready && !migrated.failures && migrated.entries.size() == 1 && migrated.entries.at(path) == entry,
+				"Catalog migration discarded compatible sizes or admitted retired material maps");
+			if (version == 2) {
+				std::ifstream file(cachePath);
+				nlohmann::json savedCatalog;
+				file >> savedCatalog;
+				Require(savedCatalog.at("version") == 1 && savedCatalog.at("entries").size() == 1, "Catalog migration was not persisted");
+			}
 		}
 		{
 			std::ofstream file(cachePath, std::ios::trunc);

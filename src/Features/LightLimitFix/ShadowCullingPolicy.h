@@ -32,7 +32,6 @@ namespace LightLimitFixDetail::ShadowCulling
 		bool smallActorParts = true;
 		bool skipFlameEnclosure = true;
 		bool carriedLightNearCutoff = false;
-		bool sunSubtreePruning = true;
 		float actorPartDistanceMeters = DefaultActorPartDistanceMeters, actorPartReturnDistanceMeters = DefaultActorPartReturnDistanceMeters;
 		float actorPartRadiusCentimeters = DefaultActorPartRadiusCentimeters;
 		bool operator==(const Settings&) const = default;
@@ -61,13 +60,17 @@ namespace LightLimitFixDetail::ShadowCulling
 		if (legacy && (value.contains("sunDistanceMeters") || value.contains("torchDistanceMeters")))
 			throw std::invalid_argument("Use either legacy minimumDistanceMeters or separate sun/torch distances");
 		for (const auto& [name, field] : value.items()) {
+			if (migrateLegacyDistances && name == "sunSubtreePruning") {
+				if (!field.is_boolean())
+					throw std::invalid_argument(name + " must be boolean");
+				continue;
+			}
 			bool* flag = name == "sun" ? &result.sun : name == "torch"              ? &result.torch :
 			                                       name == "actors"                 ? &result.actors :
 			                                       name == "interiorTorches"        ? &result.interiorTorches :
 			                                       name == "smallActorParts"        ? &result.smallActorParts :
 			                                       name == "skipFlameEnclosure"     ? &result.skipFlameEnclosure :
 			                                       name == "carriedLightNearCutoff" ? &result.carriedLightNearCutoff :
-			                                       name == "sunSubtreePruning"      ? &result.sunSubtreePruning :
 			                                                                          nullptr;
 			if (flag) {
 				if (!field.is_boolean())
@@ -118,7 +121,6 @@ namespace LightLimitFixDetail::ShadowCulling
 			{ "sunDistanceMeters", settings.sunDistanceMeters }, { "torchDistanceMeters", settings.torchDistanceMeters }, { "actorDistanceMeters", settings.actorDistanceMeters },
 			{ "skipFlameEnclosure", settings.skipFlameEnclosure }, { "smallActorParts", settings.smallActorParts }, { "actorPartDistanceMeters", settings.actorPartDistanceMeters },
 			{ "carriedLightNearCutoff", settings.carriedLightNearCutoff },
-			{ "sunSubtreePruning", settings.sunSubtreePruning },
 			{ "actorPartReturnDistanceMeters", settings.actorPartReturnDistanceMeters }, { "actorPartRadiusCentimeters", settings.actorPartRadiusCentimeters } };
 	}
 	inline void from_json(const nlohmann::json& value, Settings& settings) { settings = Parse(value, {}, true); }

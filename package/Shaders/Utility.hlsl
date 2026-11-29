@@ -57,7 +57,6 @@ struct VS_OUTPUT
 
 #	if defined(RENDER_SHADOWMAP_PB)
 	float4 TexCoord1: TEXCOORD2;
-	float3 ParaboloidViewPos: TEXCOORD6;
 #	elif defined(ALPHA_TEST) && (defined(RENDER_DEPTH) || defined(RENDER_SHADOWMAP))
 	float4 TexCoord1: TEXCOORD2;
 #	elif defined(ADDITIONAL_ALPHA_MASK)
@@ -89,7 +88,7 @@ struct VS_OUTPUT
 #endif  // VR
 };
 
-#if defined(VSHADER) || defined(GEOMETRYSHADER)
+#ifdef VSHADER
 cbuffer PerTechnique : register(b0)
 {
 #	if !defined(VR)
@@ -100,9 +99,7 @@ cbuffer PerTechnique : register(b0)
 	float2 ParabolaParam : packoffset(c2);       // inverse radius in x, y is 1 for forward hemisphere or -1 for backward hemisphere
 #	endif  // VR
 };
-#endif
 
-#ifdef VSHADER
 cbuffer PerMaterial : register(b1)
 {
 	float4 TexcoordOffset : packoffset(c0);
@@ -195,7 +192,6 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.PositionCS.xy = shadowDirection.xy / shadowDirection.z;
 	vsout.PositionCS.z = ParabolaParam.x * length(positionCSPerspective);
 	vsout.PositionCS.w = positionCS.w;
-	vsout.ParaboloidViewPos = positionCSPerspective;
 #		else
 	vsout.PositionCS = positionCS;
 #		endif
@@ -632,7 +628,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float shadowVisibility = 0;
 
-	if (unadjustedPositionLS.z >= 0) {
+	if (unadjustedPositionLS.z * 0.5 + 0.5 >= 0) {
 		float3 positionLS = unadjustedPositionLS.xyz / unadjustedPositionLS.w;
 		float3 lightDirection = normalize(normalize(positionLS) + float3(0, 0, 1));
 		float2 shadowMapUv = lightDirection.xy / lightDirection.z * 0.5 + 0.5;
@@ -647,8 +643,7 @@ PS_OUTPUT main(PS_INPUT input)
 #		elif defined(RENDER_SHADOWMASKDPB)
 	float3 positionLS = mul(transpose(ShadowMapProj[eyeIndex][0]), float4(positionMS.xyz, 1)).xyz;
 
-	// Receiver selection must use the same hemisphere plane as caster clipping.
-	bool lowerHalf = positionLS.z < 0;
+	bool lowerHalf = positionLS.z * 0.5 + 0.5 < 0;
 	float3 normalizedPositionLS = normalize(positionLS);
 
 	float shadowMapCompareValue = saturate(length(positionLS) / ShadowLightParam.x) - AlphaTestRef.y;
@@ -748,5 +743,3 @@ PS_OUTPUT main(PS_INPUT input)
 }
 
 #endif
-
-#include "Utility/ParaboloidClip.hlsli"

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "Utils/PointShadowCorrection.h"
 #include "Utils/RuntimeToggle.h"
 
 #include "Buffer.h"
@@ -31,8 +30,6 @@ struct LightLimitFix : OverlayFeature
 {
 private:
 	Util::RuntimeToggle runtimeToggle{ false };
-	PointShadowCorrection::RuntimeState pointShadowCorrection;
-	void DrawPointShadowCorrectionSettings();
 	void DrawLightCountDiagnostics();
 	LightLimitFixDetail::LightCountDiagnostics lightCountDiagnostics;
 	static constexpr std::string_view MOD_ID = "99548";
@@ -56,22 +53,6 @@ public:
 	/** @brief Read or stage the preference without touching render-owned settings. */
 	bool IsContactShadowsRequested() const { return runtimeToggle.Get(); }
 	void SetContactShadowsEnabled(bool enabled) { runtimeToggle.Set(enabled); }
-
-	using PointShadowMode = PointShadowCorrection::Mode;
-	/** Stage only this preference; rendering publishes it at a safe frame boundary. */
-	void SetPointShadowCorrection(PointShadowMode mode) { pointShadowCorrection.Request(mode); }
-	PointShadowMode GetRequestedPointShadowCorrection() const { return pointShadowCorrection.Requested(); }
-	PointShadowMode GetAppliedPointShadowCorrection() const { return pointShadowCorrection.Applied(); }
-	/** Keep disabled shadow passes out of the feature-availability lookup. */
-	PointShadowMode GetEffectivePointShadowCorrection() const
-	{
-		const auto mode = pointShadowCorrection.Applied();
-		return mode != PointShadowMode::Off && IsPointShadowCorrectionAvailable() ? mode : PointShadowMode::Off;
-	}
-	bool IsPointShadowCorrectionPending() const { return pointShadowCorrection.Pending(); }
-	bool IsPointShadowCorrectionAvailable() const;
-	/** Runs even when LLF is unavailable, so saved preferences can settle independently. */
-	void ApplyPointShadowCorrection();
 
 	virtual inline std::string GetName() override { return "Light Limit Fix"; }
 	virtual inline std::string GetShortName() override { return "LightLimitFix"; }
@@ -349,13 +330,12 @@ public:
 	virtual void DrawPerformanceSettings(bool a_advanced) override;
 	virtual json CapturePerformanceSettingsState() const override;
 	virtual bool SupportsPerformanceCostMeasurement() const override { return true; }
-	/** Includes deferred shadow requests in the overview state. */
-	bool IsPerformanceToggleEnabled() const override { return GetRequestedPointShadowCorrection() != PointShadowMode::Off || settings.EnableParticleLights || IsContactShadowsRequested() || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
+	/** Includes deferred contact-shadow requests in the overview state. */
+	bool IsPerformanceToggleEnabled() const override { return settings.EnableParticleLights || IsContactShadowsRequested() || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
 	/** Changes effect switches while retaining particle and shadow quality controls. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override
 	{
 		const Settings defaults{};
-		SetPointShadowCorrection(a_enabled ? defaults.PointShadowCorrection : PointShadowMode::Off);
 		settings.EnableParticleLights = a_enabled && defaults.EnableParticleLights;
 		SetContactShadowsEnabled(a_enabled && defaults.EnableContactShadows);
 		settings.EnableParticleContactShadows = a_enabled && defaults.EnableParticleContactShadows;
@@ -369,11 +349,10 @@ public:
 		LightLimitFixDetail::LightAttach::Invalidate();
 	}
 	virtual bool IsPerformanceCostMeasurementReady() const override;
-	virtual bool IsPerformanceCostMeasurementEnabled() const override { return GetEffectivePointShadowCorrection() != PointShadowMode::Off || settings.EnableParticleLights || settings.EnableContactShadows || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
+	virtual bool IsPerformanceCostMeasurementEnabled() const override { return settings.EnableParticleLights || settings.EnableContactShadows || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override
 	{
 		const Settings defaults{};
-		SetPointShadowCorrection(a_enabled ? defaults.PointShadowCorrection : PointShadowMode::Off);
 		settings.SkipRedundantLightAttach = a_enabled && defaults.SkipRedundantLightAttach;
 		LightLimitFixDetail::LightAttach::Invalidate();
 		if (a_enabled) {
@@ -416,7 +395,6 @@ public:
 			{ "MaxParticleDistance", settings.MaxParticleDistance },
 			{ "EnableParticleLightsOptimization", settings.EnableParticleLightsOptimization },
 			{ "EnableContactShadows", IsContactShadowsRequested() },
-			{ "PointShadowCorrection", GetRequestedPointShadowCorrection() },
 			{ "ContactShadowsInteriorsOnly", settings.ContactShadowsInteriorsOnly },
 			{ "EnableParticleContactShadows", settings.EnableParticleContactShadows },
 			{ "ContactShadowQuality", settings.ContactShadowQuality },
@@ -434,7 +412,6 @@ public:
 			return;
 
 		Settings updated = settings;
-		updated.PointShadowCorrection = a_state.value("PointShadowCorrection", GetRequestedPointShadowCorrection());
 		updated.EnableParticleLights = a_state.value("EnableParticleLights", settings.EnableParticleLights);
 		updated.EnableParticleLightsCulling = a_state.value("EnableParticleLightsCulling", settings.EnableParticleLightsCulling);
 		updated.EnableParticleLightsDetection = a_state.value("EnableParticleLightsDetection", settings.EnableParticleLightsDetection);
@@ -512,7 +489,6 @@ public:
 		float JsonPlacedLightIntensity = 1.0f;
 		bool JsonPlacedLightsInteriorsOnly = false;
 		bool JsonPlacedLightsPortalStrictOnly = false;
-		PointShadowMode PointShadowCorrection = PointShadowMode::Off;
 		bool EnableContactShadows = false;
 		bool ContactShadowsInteriorsOnly = false;
 		bool EnableParticleContactShadows = false;
@@ -530,7 +506,7 @@ public:
 	Settings settings;
 
 private:
-	/** Validate and replace once, preserving both render-owned applied values. */
+	/** Validate and replace settings while preserving the render-owned contact-shadow state. */
 	void ReplaceSettings(Settings updated);
 
 public:

@@ -723,7 +723,6 @@ namespace
 
 	void SanitizeSettings(LightLimitFix::Settings& a_settings)
 	{
-		PointShadowCorrection::Validate(a_settings.PointShadowCorrection);
 		a_settings.LightAttachRefreshFrames = std::clamp(a_settings.LightAttachRefreshFrames,
 			LightLimitFixDetail::LightAttach::MinimumRefreshFrames, LightLimitFixDetail::LightAttach::MaximumRefreshFrames);
 		LightLimitFixDetail::ShadowCulling::Validate(a_settings.ShadowCulling);
@@ -1104,7 +1103,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	JsonPlacedLightsInteriorsOnly,
 	JsonPlacedLightsPortalStrictOnly,
 	EnableContactShadows,
-	PointShadowCorrection,
 	ContactShadowsInteriorsOnly,
 	EnableParticleContactShadows,
 	ContactShadowQuality,
@@ -1288,7 +1286,6 @@ void LightLimitFix::DrawSettings()
 				}
 			}
 			ImGui::Spacing();
-			DrawPointShadowCorrectionSettings();
 			LightLimitFixDetail::ShadowCulling::DrawSettings(settings.ShadowCulling, true);
 		}
 	}
@@ -1402,27 +1399,6 @@ void LightLimitFix::DrawLightCountDiagnostics()
 	Util::AddTooltip("Coloured means RGB channels differ by more than 1% of the brightest channel, including warm candlelight. Shadow-casting counts do not measure shadow-map redraws or geometry cost.");
 }
 
-void LightLimitFix::DrawPointShadowCorrectionSettings()
-{
-	static constexpr std::array choices{
-		MenuUI::Choice{ "off", "Off", "Use the game's normal point-light shadows.", "Default. Keeps point-light shadows on without extra seam correction." },
-		MenuUI::Choice{ "clip_only", "Clip", "Reduce shadow seams around point lights.", "Use if point-light shadows show seams or missing edges. Adds GPU work; shadows stay on in both modes." }
-	};
-	int selected = static_cast<int>(GetRequestedPointShadowCorrection());
-	if (MenuUI::ChoiceSetting("Point-light shadow correction", &selected, choices))
-		SetPointShadowCorrection(static_cast<PointShadowMode>(selected));
-}
-
-bool LightLimitFix::IsPointShadowCorrectionAvailable() const
-{
-	return loaded && globals::state && !globals::state->IsFeatureDisabled("LightLimitFix");
-}
-
-void LightLimitFix::ApplyPointShadowCorrection()
-{
-	pointShadowCorrection.Apply(settings.PointShadowCorrection, globals::state);
-}
-
 void LightLimitFix::DrawPerformanceSettings(bool a_advanced)
 {
 	Util::Widgets::Checkbox("Enable Particle Lights", &settings.EnableParticleLights);
@@ -1432,7 +1408,6 @@ void LightLimitFix::DrawPerformanceSettings(bool a_advanced)
 		SetContactShadowsEnabled(contactShadows);
 	Util::Widgets::Checkbox("Interiors Only", &settings.ContactShadowsInteriorsOnly);
 
-	DrawPointShadowCorrectionSettings();
 	LightLimitFixDetail::ShadowCulling::DrawSettings(settings.ShadowCulling, a_advanced);
 	if (!a_advanced) {
 		return;
@@ -1473,15 +1448,13 @@ void LightLimitFix::DrawPerformanceSettings(bool a_advanced)
 
 bool LightLimitFix::IsPerformanceCostMeasurementReady() const
 {
-	return !Util::IsRuntimeToggleBlocked(globals::state) && !IsPointShadowCorrectionPending() &&
-	       (settings.EnableContactShadows != 0) == IsContactShadowsRequested();
+	return !Util::IsRuntimeToggleBlocked(globals::state) && (settings.EnableContactShadows != 0) == IsContactShadowsRequested();
 }
 
 json LightLimitFix::CapturePerformanceSettingsState() const
 {
 	json captured = settings;
 	captured["EnableContactShadows"] = IsContactShadowsRequested();
-	captured["PointShadowCorrection"] = GetRequestedPointShadowCorrection();
 	return captured;
 }
 
@@ -1751,7 +1724,6 @@ void LightLimitFix::PruneParticleLightCache(std::uint32_t a_frame)
 void LightLimitFix::ReplaceSettings(Settings updated)
 {
 	SanitizeSettings(updated);
-	pointShadowCorrection.ReplaceSetting(updated.PointShadowCorrection);
 	runtimeToggle.ReplaceSettings(settings, std::move(updated), &Settings::EnableContactShadows);
 	LightLimitFixDetail::LightAttach::Invalidate();
 }
@@ -1766,7 +1738,6 @@ void LightLimitFix::SaveSettings(json& o_json)
 	SanitizeSettings(settings);
 	o_json = settings;
 	o_json["EnableContactShadows"] = IsContactShadowsRequested();
-	o_json["PointShadowCorrection"] = GetRequestedPointShadowCorrection();
 }
 
 void LightLimitFix::RestoreDefaultSettings()

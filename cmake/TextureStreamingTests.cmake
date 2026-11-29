@@ -4,8 +4,6 @@ target_link_libraries(texture_streaming_policy_test PRIVATE nlohmann_json::nlohm
 
 add_controller_test(shadow_culling_bounds_test ShadowCullingBounds tests/shadow_culling_bounds_test.cpp)
 target_link_libraries(shadow_culling_bounds_test PRIVATE nlohmann_json::nlohmann_json)
-add_controller_test(shadow_culling_subtree_test ShadowCullingSubtree tests/shadow_culling_subtree_test.cpp)
-target_link_libraries(shadow_culling_subtree_test PRIVATE nlohmann_json::nlohmann_json)
 
 set(_shadow_culling_draw_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/shadow-culling-draw")
 set(_shadow_culling_draw_headers
@@ -15,7 +13,6 @@ set(_shadow_culling_draw_headers
     "${_shadow_culling_draw_dir}/shadow_culling_draw.h"
     "${_shadow_culling_draw_dir}/shadow_culling_history.h"
     "${_shadow_culling_draw_dir}/shadow_culling_capture.h"
-    "${_shadow_culling_draw_dir}/shadow_culling_subtree_native.h"
     "${_shadow_culling_draw_dir}/shadow_culling_update.h"
     "${_shadow_culling_draw_dir}/flame_holder_under_test.h")
 add_custom_command(OUTPUT ${_shadow_culling_draw_headers}
@@ -109,7 +106,7 @@ target_include_directories(texture_streaming_gate_test PRIVATE "${_streaming_gat
 
 set(_streaming_categories_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/streaming-categories")
 set(_streaming_categories_headers)
-foreach(_header material demand settings ui flags features sections mode geometry_types startup conflict landscape_lookup invalidation)
+foreach(_header material demand settings ui flags features sections mode geometry_types startup conflict landscape_lookup invalidation pbr_feature)
     list(APPEND _streaming_categories_headers "${_streaming_categories_dir}/streaming_${_header}_under_test.h")
 endforeach()
 add_custom_command(OUTPUT ${_streaming_categories_headers}
@@ -117,7 +114,7 @@ add_custom_command(OUTPUT ${_streaming_categories_headers}
         "-DOUTPUT_DIRECTORY=${_streaming_categories_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_texture_streaming_categories.cmake"
     DEPENDS src/Features/TextureStreaming.cpp src/Features/TextureStreaming/GeometryDemand.cpp
-        src/TruePBR/BSLightingShaderMaterialPBRLandscape.cpp
+        src/TruePBR/BSLightingShaderMaterialPBRLandscape.cpp src/TruePBR/BSLightingShaderMaterialPBR.cpp
         src/Menu/SettingsPage.h extern/CommonLibSSE-NG/include/RE/B/BSShaderMaterial.h
         extern/CommonLibSSE-NG/include/RE/B/BSShaderProperty.h
         extern/CommonLibSSE-NG/include/RE/B/BSGeometry.h

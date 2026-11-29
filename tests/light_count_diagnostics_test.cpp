@@ -214,7 +214,7 @@ void TestApi()
 	for (const auto& patch : { json(true), json::object(), json{ { "capture", 1 } }, json{ { "capture", true }, { "extra", 1 } } })
 		Require(Dispatch({ { "lightDiagnostics", patch } }).at("ok") == false, "Invalid payload rejected before capture");
 	Require(Dispatch({ { "unknown", true } }).at("ok") == false, "Unknown arguments rejected");
-	Require(Dispatch({ { "action", "point_shadow_correction" }, { "lightDiagnostics", { { "capture", true } } } }).at("ok") == false,
+	Require(Dispatch({ { "action", "inspect" }, { "lightDiagnostics", { { "capture", true } } } }).at("ok") == false,
 		"Capture fields cannot be routed through another action");
 	globals::state->disabled = true;
 	Require(Dispatch(capture).at("ok") == false, "Disabled LLF cannot start capture");

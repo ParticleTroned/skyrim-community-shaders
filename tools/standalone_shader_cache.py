@@ -199,15 +199,6 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
                 if adaptive:
                     macros.append(("ADAPTIVE_SAMPLING", ""))
                 add("ScreenSpaceGI/" + name, macros, feature="ScreenSpaceGI")
-    for source, _, _, definitions in engine_tasks:
-        if source != "Utility.hlsl":
-            continue
-        macros = [tuple(value.split("=", 1)) if "=" in value else (value, "")
-                  for value in definitions if value.partition("=")[0] not in {"VSHADER", "PSHADER", "CSHADER"}]
-        names = {name for name, _ in macros}
-        if "RENDER_SHADOWMAP_PB" not in names or names & {"LOD_LANDSCAPE", "STENCIL_ABOVE_WATER"} or any(name.startswith("RENDER_SHADOWMASK") for name in names):
-            continue
-        add(source, [*macros, ("PARABOLOID_CLIP_ONLY", "1")], profile="gs_5_0")
     return requests
 
 

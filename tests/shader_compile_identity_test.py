@@ -11,7 +11,6 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from skylighting_settings_test import block
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
@@ -30,43 +29,6 @@ RUNTIME_TEST = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 and not sys.
 
 
 class ShaderCompileIdentityTests(unittest.TestCase):
-    def test_paraboloid_geometry_inventory_uses_native_utility_inputs(self) -> None:
-        native = (REPO / "src/ShaderCache.cpp").read_text(encoding="utf-8")
-        clipping = block(native, "winrt::com_ptr<ID3D11GeometryShader> PrepareParaboloidClip(")
-        self.assertIn('name == "LOD_LANDSCAPE"', clipping)
-        self.assertIn('name == "STENCIL_ABOVE_WATER"', clipping)
-        self.assertIn('name.starts_with("RENDER_SHADOWMASK")', clipping)
-        self.assertIn('name == "RENDER_SHADOWMAP_PB"', clipping)
-        self.assertIn('defines.emplace_back("PARABOLOID_CLIP_ONLY", "1")', clipping)
-        with tempfile.TemporaryDirectory() as temporary:
-            for runtime in ("SE", "VR"):
-                for reversed_depth in (False, True):
-                    config = BUILDER.filter_profile_defines(
-                        BUILDER.configs_for(REPO)[runtime], Path(temporary) / "inputs.yaml", yaml,
-                        BUILDER.SHIPPED_CACHE_PROFILE, feature_states={"ReverseZ": True},
-                        reverse_z_enabled=reversed_depth,
-                    )
-                    engine = parse_shader_configs(str(config))
-                    requests = standalone.release_requests(runtime, {"ReverseZ": True},
-                        reverse_z_enabled=reversed_depth, engine_tasks=engine)
-                    geometry = [request for request in requests if request["profile"] == "gs_5_0"]
-                    self.assertTrue(geometry)
-                    self.assertTrue(all(("PARABOLOID_CLIP_ONLY", "1") in request["defines"] for request in geometry))
-                    for request in geometry:
-                        names = {name for name, _ in request["defines"]}
-                        self.assertIn("RENDER_SHADOWMAP_PB", names)
-                        self.assertIn("GEOMETRYSHADER", names)
-                        self.assertFalse(names & {"VSHADER", "PSHADER", "LOD_LANDSCAPE", "STENCIL_ABOVE_WATER"})
-                        self.assertFalse(any(name.startswith("RENDER_SHADOWMASK") for name in names))
-                        self.assertEqual("REVERSE_Z" in names, reversed_depth)
-                        if reversed_depth:
-                            self.assertIn(("REVERSE_Z", "1"), request["defines"])
-                        self.assertEqual("VR" in names, runtime == "VR")
-                    tasks = standalone.resolve_tasks(runtime, {"ReverseZ": True}, "fixture-abi",
-                        reverse_z_enabled=reversed_depth, engine_tasks=engine)
-                    self.assertEqual(len({standalone.serialize_defines(request["defines"]) for request in geometry}),
-                        sum(task["profile"] == "gs_5_0" for task in tasks.values()))
-
     def test_geometry_bytecode_requires_its_recorded_stage(self) -> None:
         BUILDER.validate_dxbc(make_dxbc(stage=2), ".gso")
         for stage in (0, 1, 3, 4, 5):

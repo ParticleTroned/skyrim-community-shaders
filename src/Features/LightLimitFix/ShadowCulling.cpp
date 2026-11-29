@@ -5,7 +5,6 @@
 #include "Menu/SettingsPage.h"
 #include "ShadowCullingDrawScope.h"
 #include "ShadowCullingSnapshot.h"
-#include "ShadowCullingSubtreePolicy.h"
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/UI.h"
@@ -54,16 +53,9 @@ namespace LightLimitFixDetail::ShadowCulling
 		AppendFunction appendOriginal = nullptr;
 		using CollectionFunction = void (*)(RE::BSCullingProcess*, const RE::NiCamera*, RE::NiAVObject*, RE::NiVisibleArray*);
 		CollectionFunction collectionOriginal = nullptr;
-		using ProcessFunction = void (*)(RE::BSCullingProcess*, RE::NiAVObject*, std::int32_t);
-		ProcessFunction processOriginal = nullptr;
-		std::uintptr_t plainNodeVtable = 0;
-		std::array<std::uintptr_t, 2> staticGeometryVtables{};
-		std::atomic_bool subtreeAvailable{ false }, subtreeActive{ false };
-		std::string subtreeFailure;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		std::atomic_uint64_t sunSkipped{ 0 }, torchSkipped{ 0 }, actorSkipped{ 0 }, pointDrawsTested{ 0 };
 		std::atomic_uint64_t actorPartDrawsSkipped{ 0 }, flameHolderDrawsSkipped{ 0 };
-		std::atomic_uint64_t subtreesTested{ 0 }, subtreesPruned{ 0 }, subtreeGeometriesSkipped{ 0 };
 #endif
 		struct Caster
 		{
@@ -356,100 +348,7 @@ namespace LightLimitFixDetail::ShadowCulling
 				}
 			}
 		}
-		bool IsPlainNode(const RE::NiAVObject* object) noexcept
-		{
-			return *reinterpret_cast<const std::uintptr_t*>(object) == plainNodeVtable;
-		}
-		unsigned ProveSunSubtree(RE::NiAVObject* root, const SubtreePolicy::Bound& bound)
-		{
-			return SubtreePolicy::Prove(root, [&](RE::NiAVObject* object, const auto& enqueue) {
-				using Visit = SubtreePolicy::Visit;
-				const auto& nativeBound = object->worldBound;
-				if (!SubtreePolicy::Contains(bound, { { nativeBound.center.x, nativeBound.center.y, nativeBound.center.z }, nativeBound.radius }) ||
-					object->GetFlags().any(RE::NiAVObject::Flag::kAlwaysDraw, RE::NiAVObject::Flag::kPreProcessedNode))
-					return Visit::Reject;
-				if (!IsPlainNode(object)) {
-					const auto vtable = *reinterpret_cast<const std::uintptr_t*>(object);
-					if (std::ranges::find(staticGeometryVtables, vtable) == staticGeometryVtables.end())
-						return Visit::Reject;
-					const auto* geometry = object->AsGeometry();
-					if (!geometry)
-						return Visit::Reject;
-					const auto caster = Classify(*geometry);
-					return caster.actor || caster.dynamic || caster.protectedGeometry ? Visit::Reject : Visit::Geometry;
-				}
-				auto* node = static_cast<RE::NiNode*>(object);
-				if (node->GetControllers())
-					return Visit::Reject;
-				const auto& children = node->GetChildren();
-				const auto slots = children.free_idx(), count = children.size();
-				const auto* data = children.begin();
-				if (slots > children.capacity() || count > slots || slots > SubtreePolicy::MaximumObjects ||
-					(children.capacity() && !Util::IsLikelyValidPointer(data)))
-					return Visit::Reject;
-				unsigned observed = 0;
-				for (unsigned index = 0; index < slots; ++index) {
-					if (auto* child = data[index].get()) {
-						if (++observed > count || !Util::IsLikelyValidPointer(child) || child->parent != node)
-							return Visit::Reject;
-						enqueue(child);
-					}
-				}
-				return observed == count ? Visit::Branch : Visit::Reject;
-			});
-		}
-		bool CanPruneSunSubtree(const RE::BSCullingProcess& culler, RE::NiAVObject* root)
-		{
-			const auto radius = root->worldBound.radius;
-			if (!Util::IsFinite(radius) || radius <= 0 || radius >= ObjectShadowRadius)
-				return false;
-			// Preserve native visibility updates, special frustums and alpha grouping.
-			if (!culler.recurseToGeometry || !culler.useVirtualAppend || culler.cameraRelatedUpdates || culler.updateAccumulateFlag ||
-				culler.doCustomCullPlanes || culler.isGroupingAlphas || culler.compoundFrustum || culler.portalGraphEntry ||
-				culler.cullMode.get() != RE::BSCullingProcess::BSCPCullingType::kNormal)
-				return false;
-			const auto context = ResolveCollection(culler);
-			const auto* captured = context.captured;
-			if (!context.camera || !captured->settings.sun || !captured->settings.sunSubtreePruning)
-				return false;
-			const auto& camera = *context.camera;
-			if (camera.pass != Pass::Sun || camera.cascade < 1)
-				return false;
-			const auto& nativeBound = root->worldBound;
-			const auto bound = SubtreePolicy::Inflate({ { nativeBound.center.x, nativeBound.center.y, nativeBound.center.z }, nativeBound.radius });
-			if (!bound)
-				return false;
-			Demand demand;
-			demand.pass = Pass::Sun;
-			demand.cascade = camera.cascade;
-			demand.eyeCount = captured->eyeCount;
-			demand.sunElevationSine = captured->sunSine;
-			demand.radius = bound->radius;
-			demand.dynamic = false;
-			if (!BoundsMayCull(captured->settings, demand, bound->center, captured->eyes))
-				return false;
-			for (unsigned eye = 0; eye < demand.eyeCount; ++eye)
-				demand.eyeDistance[eye] = SurfaceDistance(bound->center, bound->radius, captured->eyes[eye]) - EyeDistanceMargin;
-			if (!ShouldCull(captured->settings, demand))
-				return false;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-			subtreesTested.fetch_add(1, std::memory_order_relaxed);
-#endif
-			const auto geometries = ProveSunSubtree(root, *bound);
-#ifdef DEVBENCH_BRIDGE_ENABLED
-			if (geometries) {
-				subtreesPruned.fetch_add(1, std::memory_order_relaxed);
-				subtreeGeometriesSkipped.fetch_add(geometries, std::memory_order_relaxed);
-			}
-#endif
-			return geometries != 0;
-		}
-		void Process(RE::BSCullingProcess* culler, RE::NiAVObject* object, std::int32_t alphaGroup)
-		{
-			if (subtreeActive.load(std::memory_order_acquire) && culler && object && IsPlainNode(object) && CanPruneSunSubtree(*culler, object))
-				return;
-			processOriginal(culler, object, alphaGroup);
-		}
+
 	}
 	bool NeedsSunDrawScope()
 	{
@@ -551,25 +450,9 @@ namespace LightLimitFixDetail::ShadowCulling
 		} catch (const std::exception& error) {
 			logger::warn("[LightLimitFix] Shadow collection context unavailable; retaining per-caster checks: {}", error.what());
 		}
-		try {
-			REL::Relocation<std::uintptr_t> normal{ RE::VTABLE_BSCullingProcess[0] };
-			if (globals::game::isVR && (REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15 ||
-										   *reinterpret_cast<const std::uintptr_t*>(normal.address() + 0x16 * sizeof(std::uintptr_t)) != REL::Module::get().base() + 0xD99B60))
-				throw std::runtime_error("Unrecognized VR shadow traversal entry");
-			plainNodeVtable = REL::Relocation<std::uintptr_t>{ RE::VTABLE_NiNode[0] }.address();
-			staticGeometryVtables = { REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSTriShape[0] }.address(),
-				REL::Relocation<std::uintptr_t>{ RE::VTABLE_BSSubIndexTriShape[0] }.address() };
-			processOriginal = reinterpret_cast<ProcessFunction>(reinterpret_cast<const std::uintptr_t*>(normal.address())[0x16]);
-			normal.write_vfunc(0x16, &Process);
-			subtreeAvailable.store(true, std::memory_order_release);
-		} catch (const std::exception& error) {
-			subtreeFailure = error.what();
-			logger::warn("[LightLimitFix] Sun-shadow subtree pruning unavailable: {}", subtreeFailure);
-		}
 	}
 	void Update(const Settings& settings, bool featureEnabled)
 	{
-		subtreeActive.store(false, std::memory_order_release);
 		if (!available.load() || !featureEnabled || !settings.Active() || !globals::game::smState || !globals::game::shadowState || !globals::state ||
 			globals::state->IsSaveLoadSafeModeActive() || (globals::game::ui && globals::game::ui->GameIsPaused())) {
 			active.store(false, std::memory_order_release);
@@ -626,7 +509,6 @@ namespace LightLimitFixDetail::ShadowCulling
 			}
 			snapshot.Publish(std::move(captured));
 			active.store(true, std::memory_order_release);
-			subtreeActive.store(subtreeAvailable.load() && settings.sun && settings.sunSubtreePruning, std::memory_order_release);
 		} catch (const std::exception& error) {
 			active.store(false, std::memory_order_release);
 			snapshot.Publish({});
@@ -668,13 +550,6 @@ namespace LightLimitFixDetail::ShadowCulling
 		Util::AddTooltip("Default: 50 m. Nearby actor roots and large projected shadows remain protected.");
 		if (advanced) {
 			ImGui::Spacing();
-			{
-				const auto subtreeDisabled = Util::DisableGuard(!subtreeAvailable.load());
-				Util::Widgets::Checkbox("Prune sun-shadow groups", &settings.sunSubtreePruning);
-				Util::AddTooltip("Skip eligible groups of static objects to reduce sun-shadow work. Actors, animated objects and nearby shadows stay protected. On by default.");
-			}
-			if (!subtreeFailure.empty())
-				MenuUI::PageNotice("Sun-shadow group pruning is unavailable.", MenuUI::NoticeKind::Error, subtreeFailure);
 			Util::Widgets::Checkbox("Small actor part shadows", &settings.smallActorParts);
 			Util::AddTooltip("Omit tiny skinned actor-part shadows only while drawing shadow maps. Separate cutoff and return distances reduce repeated switching; both eyes, nearby lights and large projected shadows remain protected. On by default.");
 			Util::Widgets::SliderFloat("Small part radius", &settings.actorPartRadiusCentimeters, 0, MaximumActorPartRadiusCentimeters, "%.2f cm", ImGuiSliderFlags_AlwaysClamp);
@@ -700,12 +575,7 @@ namespace LightLimitFixDetail::ShadowCulling
 		result["active"] = active.load() && captured != nullptr;
 		result["shadowCameras"] = captured ? captured->cameraCount : 0;
 		result["eyes"] = captured ? captured->eyeCount : 0;
-		result["subtreeAvailable"] = subtreeAvailable.load();
-		result["subtreeError"] = subtreeFailure;
 #ifdef DEVBENCH_BRIDGE_ENABLED
-		result["subtreesTested"] = subtreesTested.load();
-		result["subtreesPruned"] = subtreesPruned.load();
-		result["subtreeGeometriesSkipped"] = subtreeGeometriesSkipped.load();
 		result["sunSkipped"] = sunSkipped.load();
 		result["torchSkipped"] = torchSkipped.load();
 		result["pointDrawsTested"] = pointDrawsTested.load();

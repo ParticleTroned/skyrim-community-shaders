@@ -7,7 +7,7 @@
 #		define VR_FP_Z 18.0
 #	endif
 
-#	if defined(VSHADER) || defined(GEOMETRYSHADER)
+#	if defined(VSHADER)
 #		include "Common/Math.hlsli"
 #	endif  // VSHADER
 
@@ -274,7 +274,7 @@ namespace Stereo
 
 #endif  // PSHADER
 
-#if defined(VSHADER) || defined(GEOMETRYSHADER)
+#ifdef VSHADER
 	struct VR_OUTPUT
 	{
 		float4 VRPosition;

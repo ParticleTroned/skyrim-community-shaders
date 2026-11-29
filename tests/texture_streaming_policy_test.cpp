@@ -29,15 +29,15 @@ int main()
 			}
 			Require(rejected, "Malformed mip limit escaped boundary validation");
 		}
-		for (unsigned selected = 0; selected < 64; ++selected) {
-			StreamingTextures::Categories categories{ (selected & 1u) != 0, (selected & 2u) != 0, (selected & 4u) != 0, (selected & 8u) != 0, (selected & 16u) != 0, (selected & 32u) != 0 };
-			for (unsigned required = 0; required < 64; ++required)
+		for (unsigned selected = 0; selected < 32; ++selected) {
+			StreamingTextures::Categories categories{ (selected & 1u) != 0, (selected & 2u) != 0, (selected & 4u) != 0, (selected & 8u) != 0, (selected & 16u) != 0 };
+			for (unsigned required = 0; required < 32; ++required)
 				Require(categories.Allows(required) == ((required & ~selected) == 0), "A shared consumer escaped category consent");
-			Require(!categories.Allows(64u), "Unknown category was admitted");
+			Require(!categories.Allows(32u), "Unknown category was admitted");
 			Require(StreamingTextures::ParseCategories(StreamingTextures::SerializeCategories(categories)) == categories, "Category settings lost a selection");
 		}
-		Require(StreamingTextures::ParseCategories(nlohmann::json::object()) == StreamingTextures::Categories{ false, false, false, false, false, false }, "An empty replacement retained default coverage");
-		Require(StreamingTextures::ParseCategories({ { "emissiveStatics", true } }) == StreamingTextures::Categories{ false, false, true, false, false, false }, "Independent category selection enabled another category");
+		Require(StreamingTextures::ParseCategories(nlohmann::json::object()) == StreamingTextures::Categories{ false, false, false, false, false }, "An empty replacement retained default coverage");
+		Require(StreamingTextures::ParseCategories({ { "emissiveStatics", true } }) == StreamingTextures::Categories{ false, false, true, false, false }, "Independent category selection enabled another category");
 		for (const auto& value : { nlohmann::json(nullptr), nlohmann::json(true), nlohmann::json::array(),
 				 nlohmann::json{ { "water", true } }, nlohmann::json{ { "alphaTestedStatics", 1 } },
 				 nlohmann::json{ { "landscapeStatics", "true" } }, nlohmann::json{ { "emissiveStatics", nullptr } } }) {

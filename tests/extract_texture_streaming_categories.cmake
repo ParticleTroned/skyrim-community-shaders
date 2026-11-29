@@ -1,5 +1,8 @@
 include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+file(READ "${PROJECT_ROOT}/src/TruePBR/BSLightingShaderMaterialPBR.cpp" source)
+extract_between("${source}" "RE::BSShaderMaterial::Feature BSLightingShaderMaterialPBR::GetFeature() const"
+    "void BSLightingShaderMaterialPBR::ApplyTextureSetData(" "streaming_pbr_feature_under_test.h")
 file(READ "${PROJECT_ROOT}/src/TruePBR/BSLightingShaderMaterialPBRLandscape.cpp" source)
 extract_between("${source}" "const BSLightingShaderMaterialPBRLandscape* BSLightingShaderMaterialPBRLandscape::GetRegistered("
     "bool BSLightingShaderMaterialPBRLandscape::HasGlint()" "streaming_landscape_lookup_under_test.h")

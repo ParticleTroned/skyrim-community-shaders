@@ -29,7 +29,6 @@ struct Resource
 {
 	std::atomic_uint references{ 1 }, releases{ 0 };
 	std::string name;
-	Resource* companion = nullptr;
 	void AddRef()
 	{
 		const auto previous = references.fetch_add(1);
@@ -43,11 +42,8 @@ struct Resource
 			resource.onRelease();
 		++releases;
 		++resource.releases;
-		if (previous == 1) {
-			if (companion)
-				companion->Release();
+		if (previous == 1)
 			--resource.live;
-		}
 	}
 };
 namespace winrt
@@ -75,7 +71,6 @@ namespace winrt
 				value->Release();
 		}
 		T* get() const { return value; }
-		explicit operator bool() const { return value != nullptr; }
 		T** put()
 		{
 			assert(!value);
@@ -89,7 +84,6 @@ namespace winrt
 }
 using ID3D11VertexShader = Resource;
 using ID3D11PixelShader = Resource;
-using ID3D11GeometryShader = Resource;
 constexpr bool FAILED(int result) { return result < 0; }
 namespace RE
 {
@@ -130,47 +124,6 @@ namespace logger
 	template <class... T>
 	void info(const char*, T&&...)
 	{}
-	template <class... T>
-	void warn(const char*, T&&...)
-	{}
-}
-namespace ParaboloidShadow
-{
-	int Attach(ID3D11VertexShader& vertex, ID3D11GeometryShader* geometry)
-	{
-		auto& slot = vertex.companion;
-		if (geometry)
-			geometry->AddRef();
-		if (slot)
-			slot->Release();
-		slot = geometry;
-		return 0;
-	}
-	winrt::com_ptr<ID3D11GeometryShader> Retain(ID3D11VertexShader* vertex)
-	{
-		winrt::com_ptr<ID3D11GeometryShader> retained;
-		auto* slot = vertex->companion;
-		if (slot) {
-			slot->AddRef();
-			*retained.put() = slot;
-		}
-		return retained;
-	}
-}
-bool prepareCompanions = false;
-Resource* prepared = nullptr;
-std::function<void()> onPrepare;
-winrt::com_ptr<ID3D11GeometryShader> PrepareParaboloidClip(const RE::BSShader&, uint32_t)
-{
-	assert(prepareCompanions && "Draw publication must not prepare auxiliary shaders");
-	winrt::com_ptr<ID3D11GeometryShader> result;
-	if (auto* shader = prepared) {
-		shader->AddRef();
-		*result.put() = shader;
-	}
-	if (onPrepare)
-		onPrepare();
-	return result;
 }
 namespace magic_enum
 {
@@ -187,7 +140,7 @@ struct Device
 	{
 		assert(resource.live == 0);
 		for (const auto& created : resources)
-			assert(created->references == 0 && created->releases >= 1);
+			assert(created->references == 0 && created->releases == 1);
 		resources.clear();
 		creates = resource.releases = resource.named = 0;
 		resource.onRelease = nullptr;
@@ -310,7 +263,7 @@ struct ShaderCache
 	bool IsDiskCacheActive() const { return false; }
 	bool IsTaskStale(std::optional<uint64_t> a_taskGeneration) const;
 	bool IsTaskStale(std::optional<uint64_t> a_taskGeneration, RE::BSShader::Type a_type) const;
-	RE::BSGraphics::VertexShader* MakeAndAddVertexShader(const RE::BSShader&, uint32_t, std::optional<uint64_t> = {}, bool = false);
+	RE::BSGraphics::VertexShader* MakeAndAddVertexShader(const RE::BSShader&, uint32_t, std::optional<uint64_t> = {});
 	RE::BSGraphics::PixelShader* MakeAndAddPixelShader(const RE::BSShader&, uint32_t, std::optional<uint64_t> = {});
 };
 

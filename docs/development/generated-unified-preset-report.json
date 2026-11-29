@@ -6,8 +6,8 @@
   "baseTemplate": "docs/development/unified-preset-templates/Base.SettingsUser.json",
   "baseSha256": "F4A3DECC2ED2C44055F4FCABD1AD3B539E986791CF6783630FF72DE4F393B22B",
   "runtimeSettingsContract": {
-    "revision": 38,
-    "sourceTreeSha256": "53CA2DFF20D99E91732E41F44CCA81D6917290E892C3791698D6D5402302001A"
+    "revision": 39,
+    "sourceTreeSha256": "2BA2BFEF109B37FC2D504FA632C3129CD345F5C0EF96FD63CD3762E6682DAA05"
   },
   "presetCompatibility": {
     "contractVersion": 1,
@@ -21,7 +21,7 @@
     {
       "tier": "Performance",
       "outputDirectory": "CSX Unified- Performance - Press END on PC to Customize",
-      "settingsSha256": "A3390314C3AAD5BD7C55078C7B784646D9ADA38BAA22E211950D6E116076133F",
+      "settingsSha256": "E59824EDF2FA258B5C6223A53521704BFCF7869E6B4234BDDDFDEA28CF40206C",
       "qualificationRefs": [
         "vendor-capability-selection",
         "runtime-lane-comparison",
@@ -32,7 +32,7 @@
     {
       "tier": "Balanced",
       "outputDirectory": "CSX Unified- Balanced - Press END on PC to Customize",
-      "settingsSha256": "21EFECE332F080E293E89BE7A9B4E7C77151EC05453E4C83116404C92509F37B",
+      "settingsSha256": "AFFB4B45C7B2D94C79BEC8B7A51DB510907DD7DE11AF5F7FD421D9FDF522C0C3",
       "qualificationRefs": [
         "vendor-capability-selection",
         "runtime-lane-comparison",
@@ -43,7 +43,7 @@
     {
       "tier": "Quality",
       "outputDirectory": "CSX Unified- Quality - Press END on PC to Customize",
-      "settingsSha256": "D9EA609E08A6AED1CF67444AF48B8D742B69135D9F39713BAFF941896AF822E2",
+      "settingsSha256": "6828ADF632D9896156E566B1D87D8E7300D8B65046EACE8E785535C02BF461E3",
       "qualificationRefs": [
         "vendor-capability-selection",
         "runtime-lane-comparison",

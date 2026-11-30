@@ -135,8 +135,11 @@ namespace
 			Require(prepared.x == observation.rect.baseX && prepared.y == observation.rect.baseY &&
 						prepared.width == observation.rect.width && prepared.height == observation.rect.height,
 				"Colour constants must retain full, reduced, or character-region coordinates");
-			for (float padding : reconstructed.padding)
-				Require(padding == 0.0f, "Extended constant-buffer padding must be initialized");
+			Require(reconstructed.regionCount == 0 && reconstructed.baselineOffset[0] == 0 && reconstructed.baselineOffset[1] == 0,
+				"Whole-region reconstruction must retain an unshifted baseline");
+			for (const auto& regionConstants : reconstructed.regions)
+				Require(regionConstants.baseX == 0 && regionConstants.baseY == 0 && regionConstants.width == 0 && regionConstants.height == 0,
+					"Unused reconstruction regions must be initialized");
 		}
 		if constexpr (kDevelopmentDiagnostics) {
 			Require(state.captureInputs_[routeIndex].configuration.settings.lightingPreservation == 0.25f,

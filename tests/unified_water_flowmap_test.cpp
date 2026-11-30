@@ -68,6 +68,7 @@ namespace globals::rtti
 }
 namespace RE
 {
+	struct BSMultiBoundNode;
 	template <class T>
 	struct NiPointer
 	{
@@ -99,6 +100,7 @@ namespace RE
 	{
 		std::vector<NiPointer<NiNode>> children;
 		NiNode* AsNode() { return this; }
+		BSMultiBoundNode* AsMultiBoundNode() { return nullptr; }
 		auto& GetChildren() { return children; }
 	};
 	namespace BSResource
@@ -132,6 +134,19 @@ namespace RE
 	{
 		static void GetTexture(const char* path, bool, NiPointer<NiTexture>& out, bool);
 	};
+}
+namespace UnifiedWaterLOD
+{
+	// These flowmap fixtures use ordinary nodes; specialized LOD roots have separate coverage.
+	bool CanCloneRootOnly(RE::BSMultiBoundNode* root)
+	{
+		assert(!root);
+		return false;
+	}
+	RE::NiPointer<RE::BSMultiBoundNode> CloneRoot(RE::BSMultiBoundNode*, std::nullptr_t)
+	{
+		throw std::logic_error("Flowmap fixture unexpectedly cloned a specialized LOD root");
+	}
 }
 namespace logger
 {
@@ -242,6 +257,11 @@ struct UnifiedWater
 {
 	RE::NiPointer<RE::BSTriShape> waterMesh;
 	RE::NiPointer<RE::BSTriShape> optimisedWaterMesh;
+	RE::NiPointer<RE::BSMultiBoundNode> waterLODTemplate;
+	static void ClearWaterNodeChildren(RE::BSMultiBoundNode*, std::nullptr_t)
+	{
+		throw std::logic_error("Flowmap fixture unexpectedly cleared a specialized LOD root");
+	}
 	Flowmap* flowmap = nullptr;
 	WaterCache* waterCache = nullptr;
 	RE::NiPointer<RE::NiSourceTexture> boundTexture;

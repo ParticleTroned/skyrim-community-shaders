@@ -1,6 +1,7 @@
 #include "Features/LightLimitFix/LightAttachPolicy.h"
 #include "Features/LightLimitFix/ShadowCullingPolicy.h"
 #include "Features/TextureStreaming/RestorationPriority.h"
+#include <atomic>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -18,7 +19,8 @@ void Require(bool value, const char* message)
 }
 namespace ShadowStartupFixture
 {
-	bool spsLoaded = false, conflict = false, available = false;
+	bool spsLoaded = false, conflict = false;
+	std::atomic_bool available = false;
 	unsigned writes = 0;
 	std::string failure;
 	namespace RE
@@ -26,20 +28,47 @@ namespace ShadowStartupFixture
 		constexpr std::array<std::uintptr_t, 1> VTABLE_BSCullingProcess{ 1 };
 	}
 	using AppendFunction = void (*)();
+	using CollectionFunction = void (*)();
 	AppendFunction appendOriginal = nullptr;
+	CollectionFunction collectionOriginal = nullptr;
 	void Append() {}
+	void Collect() {}
 	void Original() {}
+	std::array<std::uintptr_t, 0x19> vtable;
+	namespace globals::game
+	{
+		bool isVR = false;
+	}
+	namespace SKSE
+	{
+		constexpr unsigned RUNTIME_VR_1_4_15 = 1415;
+	}
 	void* Module(const wchar_t*) { return spsLoaded ? reinterpret_cast<void*>(1) : nullptr; }
 	namespace REL
 	{
+		struct Module
+		{
+			unsigned runtimeVersion = SKSE::RUNTIME_VR_1_4_15;
+			static Module& get()
+			{
+				static Module instance;
+				return instance;
+			}
+			unsigned version() const { return runtimeVersion; }
+			std::uintptr_t base() const { return reinterpret_cast<std::uintptr_t>(&Original) - 0xD99E90; }
+		};
 		template <class T>
 		struct Relocation
 		{
 			explicit Relocation(T) {}
-			T write_vfunc(unsigned, AppendFunction)
+			std::uintptr_t address() const { return reinterpret_cast<std::uintptr_t>(vtable.data()); }
+			T write_vfunc(unsigned slot, AppendFunction replacement)
 			{
+				Require(slot == 0x17 || slot == 0x18, "Unexpected shadow hook slot");
 				++writes;
-				return reinterpret_cast<T>(&Original);
+				const auto original = vtable.at(slot);
+				vtable.at(slot) = reinterpret_cast<std::uintptr_t>(replacement);
+				return original;
 			}
 		};
 	}
@@ -58,10 +87,27 @@ namespace ShadowStartupFixture
 		Install();
 		Require(conflict && !available && writes == 0, "SPS detection still replaced native shadow hooks");
 		conflict = spsLoaded = false;
-		Install();
-		Require(available && writes == 1, "Sun collection hook was not installed without SPS");
-		Install();
-		Require(writes == 1, "Repeated initialization chained the hook to itself");
+		for (const bool vr : { false, true }) {
+			for (const unsigned mismatch : { 0u, 1u, 2u }) {
+				globals::game::isVR = vr;
+				REL::Module::get().runtimeVersion = SKSE::RUNTIME_VR_1_4_15 + (mismatch == 1);
+				vtable.fill(reinterpret_cast<std::uintptr_t>(&Original));
+				if (vr && mismatch == 2)
+					vtable[0x17] = 0;
+				const auto expectedCollection = vtable[0x17];
+				appendOriginal = collectionOriginal = nullptr;
+				available = false;
+				writes = 0;
+				Install();
+				const bool collectionAllowed = !vr || mismatch == 0;
+				const unsigned expectedWrites = collectionAllowed ? 2 : 1;
+				Require(available && appendOriginal == &Original && writes == expectedWrites, "Per-caster fallback or collection installation failed");
+				Require(collectionAllowed ? reinterpret_cast<std::uintptr_t>(collectionOriginal) == expectedCollection : collectionOriginal == nullptr,
+					"Unknown VR collection entry was hooked or its original was lost");
+				Install();
+				Require(writes == expectedWrites, "Repeated initialization chained the hook to itself");
+			}
+		}
 	}
 }
 namespace ShadowSnapshotFixture
@@ -243,6 +289,7 @@ void CheckPerformanceControls()
 		bool IsContactShadowsRequested() const { return settings.EnableContactShadows; }
 		void SetContactShadowsEnabled(bool enabled) { settings.EnableContactShadows = enabled; }
 #include "shadow_controls_under_test.h"
+		void ReplaceSettings(const Settings& replacement) { settings = replacement; }
 	};
 	for (const bool enabled : { false, true }) {
 		Controls controls;

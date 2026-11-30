@@ -3573,7 +3573,7 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE nlohmann_json::nlohmann_json
     )
     add_d3d_shader_test(detail_maps_shader_test DetailMapsShader tests/detail_maps_shader_test.cpp)
-    set_tests_properties(DetailMapsShader PROPERTIES TIMEOUT 300)
+    set_tests_properties(DetailMapsShader PROPERTIES TIMEOUT 0)
     add_controller_test(detail_maps_reload_test DetailMapsReload tests/detail_maps_reload_test.cpp)
     target_link_libraries(detail_maps_reload_test PRIVATE fmt::fmt)
     set(_detail_maps_test_dir

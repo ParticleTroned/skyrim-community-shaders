@@ -23,6 +23,10 @@ def dirty_menu_fixture():
 #include <nlohmann/json.hpp>
 #include "FeatureSettingsScope.h"
 using json = nlohmann::json;
+namespace PerformanceTuningRenderer {
+bool active = false;
+bool HasActiveMeasurements() { return active; }
+}
 struct Menu {
     std::function<json()> capture;
     json settingsDirtyBaseline;
@@ -239,6 +243,8 @@ namespace globals {
 struct State {
     std::unordered_map<std::string, bool> disabled;
     bool IsDeveloperMode() const { return false; }
+    bool persistentMutationBlocked = false;
+    bool IsPersistentMutationBlocked() const { return persistentMutationBlocked; }
     bool IsFeatureDisabled(const std::string& name) const { return disabled.contains(name) && disabled.at(name); }
     auto& GetDisabledFeatures() { return disabled; }
 } stateStorage;
@@ -398,6 +404,16 @@ int main() {
     assert(feature.SetEnabledAtStartup(true, &error) && error.empty());
     menu.UpdateSettingsDirtyState();
     assert(menu.settingsDirty && !globals::state->disabled.contains("ReverseZ"));
+    menu.ResetSettingsDirtyState();
+    for (bool measuring : { false, true }) {
+        globals::state->persistentMutationBlocked = !measuring;
+        PerformanceTuningRenderer::active = measuring;
+        assert(!feature.SetEnabledAtStartup(false, &error) && !error.empty());
+        assert(feature.IsEnabledAtStartup() && !feature.IsActive());
+        assert(!menu.settingsDirtyCheckRequested && !menu.settingsDirty);
+    }
+    globals::state->persistentMutationBlocked = false;
+    PerformanceTuningRenderer::active = false;
     globals::menu = nullptr;
     feature.SetEnabledAtStartup(true);
     assert(feature.IsEnabledAtStartup());
@@ -442,6 +458,7 @@ struct Feature {
 namespace globals {
 struct State {
     std::unordered_map<std::string, bool> disabled;
+    bool IsPersistentMutationBlocked() const { return false; }
     bool IsFeatureDisabled(const std::string& name) const { return disabled.contains(name) && disabled.at(name); }
     auto& GetDisabledFeatures() { return disabled; }
 } storage;

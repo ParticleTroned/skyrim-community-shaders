@@ -28,10 +28,15 @@ class FeatureIssueScannerTests(unittest.TestCase):
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <latch>
 #include <map>
+#include <mutex>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 namespace REL {
@@ -103,17 +108,24 @@ KNOWN_FEATURE
 namespace FeatureIssues {
 FEATURE_FILE_INFO;
 FEATURE_ISSUE_INFO;
-std::vector<FeatureIssueInfo> issues;
-auto& s_featureIssues = issues;
+FEATURE_ISSUE_SUMMARY;
+std::vector<FeatureIssueInfo> s_featureIssues;
+std::mutex s_featureIssuesMutex;
 std::map<std::string, FeatureIssueInfo> s_obsoleteFeatureData{ { "WaterBlending", {} } };
-struct Lookup {
-    Feature* FindFeature(const std::string& name) { return Feature::FindRegisteredFeatureByShortName(name); }
-} s_featureLookupCache;
+FEATURE_LOOKUP_CACHE;
+FeatureLookupCache s_featureLookupCache;
 FeatureFileInfo GetFeatureFileInfo(const std::string&) { return {}; }
 void AddFeatureIssue(const std::string&, const std::string&, const std::string&,
     FeatureIssueInfo::IssueType, const FeatureFileInfo& = {}, const std::string& = "");
 ADD_FEATURE_ISSUE
+GET_FEATURE_ISSUES
+SUMMARIZE_FEATURE_ISSUES
+CLEAR_FEATURE_ISSUES
+REMOVE_FEATURE_ISSUE
+HAS_FEATURE_ISSUES
 COUNT_LOAD_FAILURES
+HAS_OBSOLETE_SHADER_MODIFYING_FEATURES
+HAS_POTENTIAL_SHADER_MODIFYING_FEATURES
 DELETE_FEATURE_FILES
 OBSOLETE_FEATURE
 ORPHAN_SCANNER
@@ -134,12 +146,65 @@ int main(int argc, char** argv) {
     using namespace FeatureIssues;
     using Type = FeatureIssueInfo::IssueType;
     Check(argc == 2, "Missing test directory");
+    {
+        std::latch start(3);
+        const auto write = [&] {
+            start.arrive_and_wait();
+            for (unsigned i = 0; i < 1000; ++i) {
+                AddFeatureIssue("FoliageLighting", "1", "failure", Type::VERSION_MISMATCH);
+                AddFeatureIssue("FoliageLighting", "1", "conflict", Type::CONFLICT);
+                RemoveFeatureIssue("FoliageLighting");
+                if (i % 3 == 0)
+                    ClearFeatureIssues();
+            }
+        };
+        std::jthread first(write);
+        std::jthread second(write);
+        start.arrive_and_wait();
+        for (unsigned i = 0; i < 2000; ++i) {
+            const auto snapshot = GetFeatureIssues();
+            const auto summary = SummarizeFeatureIssues(snapshot);
+            Check(snapshot.size() <= 2 && summary.loadFailureCount <= 1,
+                "Concurrent upserts created duplicate issues");
+            Check(summary.loadFailureCount == static_cast<size_t>(std::ranges::count_if(
+                snapshot, [](const auto& issue) { return !issue.IsConflict(); })),
+                "Issue count did not describe the captured snapshot");
+            (void)HasFeatureIssues();
+            (void)CountLoadFailures();
+            (void)HasObsoleteShaderModifyingFeatures();
+            (void)HasPotentialShaderModifyingFeatures();
+        }
+    }
+    ClearFeatureIssues();
+    s_obsoleteFeatureData.at("WaterBlending").modifiedShaderDirectory = true;
+    AddFeatureIssue("WaterBlending", "1", "obsolete", Type::OBSOLETE);
+    AddFeatureIssue("NotAFeature", "1", "unknown", Type::UNKNOWN);
+    AddFeatureIssue("NotAFeature", "1", "conflict", Type::CONFLICT);
+    const auto& retained = GetFeatureIssues();
+    const auto retainedSummary = SummarizeFeatureIssues(retained);
+    RemoveFeatureIssue("NotAFeature");
+    Check(GetFeatureIssues().size() == 2 && CountLoadFailures() == 1,
+        "Removal erased a conflict or failed to remove its matching warning");
+    ClearFeatureIssues();
+    Check(!HasFeatureIssues() && CountLoadFailures() == 0 &&
+        !HasObsoleteShaderModifyingFeatures() && !HasPotentialShaderModifyingFeatures(),
+        "Cleared issue summaries retained stale state");
+    Check(retained.size() == 3 && retained[0].shortName == "WaterBlending" &&
+        retainedSummary.loadFailureCount == 2 && retainedSummary.hasObsoleteShaderModifyingFeatures &&
+        retainedSummary.hasPotentialShaderModifyingFeatures &&
+        SummarizeFeatureIssues(retained).loadFailureCount == 2,
+        "Captured issues or their summaries changed after live removal/clear");
+    AddFeatureIssue("NotAFeature", "2", "replacement", Type::UNKNOWN);
+    Check(retained.size() == 3 && retained[1].version == "1" &&
+        !HasObsoleteShaderModifyingFeatures() && HasPotentialShaderModifyingFeatures(),
+        "A later update changed retained data or misclassified an unknown feature");
+    ClearFeatureIssues();
     for (const auto* runtime : { "SE", "AE", "VR" }) {
         REL::Module::vr = std::string(runtime) == "VR";
         Util::PathHelpers::featuresPath = std::filesystem::path(argv[1]) / runtime;
-        issues.clear();
+        s_featureIssues.clear();
         ScanForOrphanedFeatureINIs(false);
-        Check(issues.empty(), "Absent feature directory must be accepted");
+        Check(s_featureIssues.empty(), "Absent feature directory must be accepted");
         std::filesystem::create_directory(Util::PathHelpers::featuresPath);
         WriteINI("PerformanceTuning.ini");
         WriteINI("ReverseZ.ini");
@@ -161,81 +226,90 @@ int main(int argc, char** argv) {
         Check(FeatureVersions::FEATURE_CORE_NAMES.contains("ReverseZ"), "Reverse Z must be registered as core");
         Check(!Feature::FindRegisteredFeatureByShortName("PerformanceTuning"), "Fixture must model a built-in menu");
         ScanForOrphanedFeatureINIs(false);
-        Check(issues.empty(), "Known metadata-only INI was incorrectly reported");
+        Check(s_featureIssues.empty(), "Known metadata-only INI was incorrectly reported");
         WriteINI("NotAFeature.ini");
         ScanForOrphanedFeatureINIs(false);
-        Check(issues.size() == 1 && issues[0].shortName == "NotAFeature" &&
-            issues[0].issueType == Type::UNKNOWN, "Unknown INI warning was lost");
+        Check(s_featureIssues.size() == 1 && s_featureIssues[0].shortName == "NotAFeature" &&
+            s_featureIssues[0].issueType == Type::UNKNOWN, "Unknown INI warning was lost");
         std::filesystem::remove(Util::PathHelpers::featuresPath / "NotAFeature.ini");
-        issues.clear();
+        s_featureIssues.clear();
         WriteINI("WaterBlending.ini");
         ScanForOrphanedFeatureINIs(false);
-        Check(issues.size() == 1 && issues[0].shortName == "WaterBlending" &&
-            issues[0].issueType == Type::OBSOLETE, "Obsolete INI warning was lost");
+        Check(s_featureIssues.size() == 1 && s_featureIssues[0].shortName == "WaterBlending" &&
+            s_featureIssues[0].issueType == Type::OBSOLETE, "Obsolete INI warning was lost");
         std::filesystem::remove(Util::PathHelpers::featuresPath / "WaterBlending.ini");
-        issues.clear();
+        s_featureIssues.clear();
         s_obsoleteFeatureData.try_emplace("PerformanceTuning");
         ScanForOrphanedFeatureINIs(false);
-        Check(issues.size() == 1 && issues[0].issueType == Type::OBSOLETE,
+        Check(s_featureIssues.size() == 1 && s_featureIssues[0].issueType == Type::OBSOLETE,
             "Obsolete classification must take precedence over a version entry");
         s_obsoleteFeatureData.erase("PerformanceTuning");
-        issues.clear();
+        s_featureIssues.clear();
         foliage.loaded = false;
         foliage.failedLoadedMessage = "Version mismatch";
         ScanForOrphanedFeatureINIs(false);
-        Check(issues.empty(), "Unrequested loaded-feature scan ran");
+        Check(s_featureIssues.empty(), "Unrequested loaded-feature scan ran");
         ScanForOrphanedFeatureINIs(true);
-        Check(issues.size() == 1 && issues[0].shortName == "FoliageLighting" &&
-            issues[0].issueType == Type::VERSION_MISMATCH, "Failed loaded-feature issue was lost");
-        issues.clear();
+        Check(s_featureIssues.size() == 1 && s_featureIssues[0].shortName == "FoliageLighting" &&
+            s_featureIssues[0].issueType == Type::VERSION_MISMATCH, "Failed loaded-feature issue was lost");
+        s_featureIssues.clear();
         foliage.hidden = true;
         foliage.conflictMessage = "Hidden conflict";
         ScanForOrphanedFeatureINIs(true);
-        Check(issues.empty(), "Hidden feature failures and conflicts must not reappear during rescans");
+        Check(s_featureIssues.empty(), "Hidden feature failures and conflicts must not reappear during rescans");
         foliage.hidden = false;
         foliage.conflictMessage.clear();
         foliage.loaded = true;
         foliage.failedLoadedMessage.clear();
-        issues.clear();
+        s_featureIssues.clear();
         foliage.DisableForConflict("EVLaS");
         Check(!foliage.loaded && foliage.failedLoadedMessage.empty(), "Conflict became a load failure");
-        Check(issues.size() == 1 && issues[0].issueType == Type::CONFLICT &&
+        Check(s_featureIssues.size() == 1 && s_featureIssues[0].issueType == Type::CONFLICT &&
             CountLoadFailures() == 0, "Conflict was missing or counted as failed loading");
         foliage.DisableForConflict("DVLaSS");
-        Check(issues.size() == 1 && issues[0].rejectionReason.find("DVLaSS") != std::string::npos,
+        Check(s_featureIssues.size() == 1 && s_featureIssues[0].rejectionReason.find("DVLaSS") != std::string::npos,
             "Repeated conflict did not update its single record");
         foliage.failedLoadedMessage = "Real version failure";
         ScanForOrphanedFeatureINIs(true);
-        Check(issues.size() == 2 && CountLoadFailures() == 1 &&
+        Check(s_featureIssues.size() == 2 && CountLoadFailures() == 1 &&
             foliage.failedLoadedMessage == "Real version failure", "Conflict hid an independent load failure");
         foliage.DisableForConflict("EVLaS");
-        Check(issues.size() == 2 && CountLoadFailures() == 1 &&
+        Check(s_featureIssues.size() == 2 && CountLoadFailures() == 1 &&
             foliage.failedLoadedMessage == "Real version failure", "Repeated conflict erased a genuine failure");
-        auto conflict = issues[0];
+        auto conflict = s_featureIssues[0];
         Check(conflict.IsConflict(), "Expected the conflict record first");
         conflict.fileInfo.hasINI = true;
         conflict.fileInfo.hasDeployedFolder = true;
         Check(!DeleteFeatureFiles(conflict) && Util::FileHelpers::deleteAttempts == 0,
             "Conflict deletion reached the filesystem boundary");
-        issues.clear();
+        s_featureIssues.clear();
         foliage.failedLoadedMessage.clear();
         auto savedPath = Util::PathHelpers::featuresPath;
         Util::PathHelpers::featuresPath /= "absent";
         ScanForOrphanedFeatureINIs(true);
-        Check(issues.size() == 1 && issues[0].IsConflict() && CountLoadFailures() == 0,
+        Check(s_featureIssues.size() == 1 && s_featureIssues[0].IsConflict() && CountLoadFailures() == 0,
             "Conflict rescan depended on an installed feature directory");
         Util::PathHelpers::featuresPath = savedPath;
         foliage.loaded = true;
         foliage.conflictMessage.clear();
     }
-    std::cout << "SE, AE and VR metadata, unknown, obsolete and failed-feature scans passed\n";
+    std::cout << "Issue snapshots, concurrent mutations and SE/AE/VR feature scans passed\n";
 }
 '''
         for marker, value in (
             ("FEATURE_FILE_INFO", block(header, "struct FeatureFileInfo")),
             ("FEATURE_ISSUE_INFO", block(header, "struct FeatureIssueInfo")),
+            ("FEATURE_ISSUE_SUMMARY", block(header, "struct FeatureIssueSummary")),
+            ("FEATURE_LOOKUP_CACHE", block(source, "struct FeatureLookupCache")),
             ("ADD_FEATURE_ISSUE", block(source, "void AddFeatureIssue(")),
+            ("GET_FEATURE_ISSUES", block(source, "std::vector<FeatureIssueInfo> GetFeatureIssues(")),
+            ("SUMMARIZE_FEATURE_ISSUES", block(source, "FeatureIssueSummary SummarizeFeatureIssues(")),
+            ("CLEAR_FEATURE_ISSUES", block(source, "void ClearFeatureIssues(")),
+            ("REMOVE_FEATURE_ISSUE", block(source, "static void RemoveFeatureIssue(")),
+            ("HAS_FEATURE_ISSUES", block(source, "bool HasFeatureIssues(")),
             ("COUNT_LOAD_FAILURES", block(source, "size_t CountLoadFailures(")),
+            ("HAS_OBSOLETE_SHADER_MODIFYING_FEATURES", block(source, "bool HasObsoleteShaderModifyingFeatures(")),
+            ("HAS_POTENTIAL_SHADER_MODIFYING_FEATURES", block(source, "bool HasPotentialShaderModifyingFeatures(")),
             ("DELETE_FEATURE_FILES", block(source, "bool DeleteFeatureFiles(")),
             ("DISABLE_FOR_CONFLICT", block(feature, "void Feature::DisableForConflict(")),
             ("LEGACY_UTILITY_ALIAS", block(legacy_utility, "bool LegacyUtilityCompatibility::IsAlias(")),

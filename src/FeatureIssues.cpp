@@ -5,6 +5,8 @@
 #include "State.h"
 #include "Util.h"
 
+#include <mutex>
+
 namespace FeatureIssues
 {
 	// Forward declarations
@@ -13,23 +15,20 @@ namespace FeatureIssues
 
 	// Static storage for feature issues
 	static std::vector<FeatureIssueInfo> s_featureIssues;
+	static std::mutex s_featureIssuesMutex;
 
 	// Cache for feature lookup to avoid repeated iterations
 	struct FeatureLookupCache
 	{
 		std::unordered_map<std::string, Feature*> featuresByShortName;
-		bool initialized = false;
+		std::once_flag initialized;
 
 		void Initialize()
 		{
-			if (initialized)
-				return;
-
-			const auto& features = Feature::GetFeatureList();
-			for (auto* feature : features) {
-				featuresByShortName[feature->GetShortName()] = feature;
-			}
-			initialized = true;
+			std::call_once(initialized, [this] {
+				for (auto* feature : Feature::GetFeatureList())
+					featuresByShortName[feature->GetShortName()] = feature;
+			});
 		}
 
 		Feature* FindFeature(const std::string& shortName)
@@ -94,41 +93,58 @@ namespace FeatureIssues
 									 .issueType = FeatureIssueInfo::IssueType::OBSOLETE } }
 	};
 
-	const std::vector<FeatureIssueInfo>& GetFeatureIssues()
+	std::vector<FeatureIssueInfo> GetFeatureIssues()
 	{
+		const std::scoped_lock lock(s_featureIssuesMutex);
 		return s_featureIssues;
+	}
+
+	FeatureIssueSummary SummarizeFeatureIssues(std::span<const FeatureIssueInfo> issues)
+	{
+		FeatureIssueSummary summary;
+		for (const auto& issue : issues) {
+			summary.loadFailureCount += !issue.IsConflict();
+			summary.hasObsoleteShaderModifyingFeatures |= issue.IsObsolete() && issue.ModifiedShaderDirectory();
+			summary.hasPotentialShaderModifyingFeatures |= issue.IsUnknown();
+		}
+		summary.hasPotentialShaderModifyingFeatures |= summary.hasObsoleteShaderModifyingFeatures;
+		return summary;
 	}
 
 	void ClearFeatureIssues()
 	{
+		const std::scoped_lock lock(s_featureIssuesMutex);
 		s_featureIssues.clear();
+	}
+
+	static void RemoveFeatureIssue(const std::string& shortName)
+	{
+		const std::scoped_lock lock(s_featureIssuesMutex);
+		std::erase_if(s_featureIssues, [&](const auto& issue) { return issue.shortName == shortName && !issue.IsConflict(); });
 	}
 
 	bool HasFeatureIssues()
 	{
+		const std::scoped_lock lock(s_featureIssuesMutex);
 		return !s_featureIssues.empty();
 	}
 
 	size_t CountLoadFailures()
 	{
-		return static_cast<size_t>(std::ranges::count_if(s_featureIssues, [](const FeatureIssueInfo& issue) { return !issue.IsConflict(); }));
+		const std::scoped_lock lock(s_featureIssuesMutex);
+		return SummarizeFeatureIssues(s_featureIssues).loadFailureCount;
 	}
 
 	bool HasObsoleteShaderModifyingFeatures()
 	{
-		return std::any_of(s_featureIssues.begin(), s_featureIssues.end(),
-			[](const auto& issue) {
-				return issue.issueType == FeatureIssueInfo::IssueType::OBSOLETE && issue.ModifiedShaderDirectory();
-			});
+		const std::scoped_lock lock(s_featureIssuesMutex);
+		return SummarizeFeatureIssues(s_featureIssues).hasObsoleteShaderModifyingFeatures;
 	}
 
 	bool HasPotentialShaderModifyingFeatures()
 	{
-		return std::any_of(s_featureIssues.begin(), s_featureIssues.end(),
-			[](const auto& issue) {
-				return (issue.issueType == FeatureIssueInfo::IssueType::OBSOLETE && issue.ModifiedShaderDirectory()) ||
-			           issue.issueType == FeatureIssueInfo::IssueType::UNKNOWN;
-			});
+		const std::scoped_lock lock(s_featureIssuesMutex);
+		return SummarizeFeatureIssues(s_featureIssues).hasPotentialShaderModifyingFeatures;
 	}
 
 	FeatureFileInfo GetFeatureFileInfo(const std::string& featureName)
@@ -275,6 +291,7 @@ namespace FeatureIssues
 		}
 
 		// Check for duplicates before adding
+		std::unique_lock lock(s_featureIssuesMutex);
 		auto existingIssue = std::find_if(s_featureIssues.begin(), s_featureIssues.end(),
 			[&shortName, &issue](const FeatureIssueInfo& existing) {
 				return existing.shortName == shortName && existing.IsConflict() == issue.IsConflict();
@@ -290,14 +307,16 @@ namespace FeatureIssues
 				existingIssue->issueType == FeatureIssueInfo::IssueType::UNKNOWN) {
 				// Upgrade unknown to obsolete with full details
 				*existingIssue = issue;
+				lock.unlock();
 				logger::debug("Updated existing unknown issue to obsolete for feature: {}", shortName);
 			} else {
+				lock.unlock();
 				logger::debug("Skipping duplicate feature issue for: {}", shortName);
 			}
 			return;
 		}
 
-		s_featureIssues.push_back(issue);
+		s_featureIssues.push_back(std::move(issue));
 	}
 	bool DeleteFeatureFiles(const FeatureIssueInfo& issue)
 	{
@@ -355,7 +374,7 @@ namespace FeatureIssues
 		const auto menu = Menu::GetSingleton();
 		const auto& theme = menu->GetTheme();
 
-		const auto& featureIssues = GetFeatureIssues();
+		const auto featureIssues = GetFeatureIssues();
 
 		if (featureIssues.empty()) {
 			ImGui::TextWrapped("No feature issues found!");
@@ -440,7 +459,7 @@ namespace FeatureIssues
 
 		// Grouped pointers must remain valid until every issue has finished drawing.
 		if (!pendingRemoval.empty())
-			std::erase_if(s_featureIssues, [&](const auto& issue) { return issue.shortName == pendingRemoval && !issue.IsConflict(); });
+			RemoveFeatureIssue(pendingRemoval);
 
 		// Common cleanup actions section
 		ImGui::TextColored(theme.Palette.Text, "Cleanup Actions:");

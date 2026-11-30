@@ -2,6 +2,7 @@
 
 #include "Globals.h"
 #include <filesystem>
+#include <span>
 
 /**
  * Centralized system for tracking and managing feature issues
@@ -72,12 +73,18 @@ namespace FeatureIssues
 		bool ModifiedShaderDirectory() const { return modifiedShaderDirectory; }
 	};
 
-	/**
-	 * Get list of features with issues (obsolete, rejected, unknown, etc.)
-	 *
-	 * \return Reference to vector of feature issue information
-	 */
-	const std::vector<FeatureIssueInfo>& GetFeatureIssues();
+	/** @brief Copies the issue list so later mutations cannot invalidate readers. */
+	std::vector<FeatureIssueInfo> GetFeatureIssues();
+
+	struct FeatureIssueSummary
+	{
+		size_t loadFailureCount{ 0 };
+		bool hasObsoleteShaderModifyingFeatures{ false };
+		bool hasPotentialShaderModifyingFeatures{ false };
+	};
+
+	/** @brief Derives reporting flags and counts from one caller-owned snapshot. */
+	FeatureIssueSummary SummarizeFeatureIssues(std::span<const FeatureIssueInfo> issues);
 
 	/**
 	 * Clear the list of feature issues (useful after cleanup operations)

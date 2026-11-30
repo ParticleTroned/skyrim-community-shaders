@@ -6,7 +6,9 @@
 #include "Features/Upscaling/NeuralRendering/Style.h"
 
 #include <cstdlib>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <iostream>
 #include <tuple>
 
@@ -42,8 +44,56 @@ void Check(bool condition, const char* message)
 	}
 }
 
-int main()
+void VerifyUnifiedPresetReload(const std::filesystem::path& root)
 {
+	for (const auto tier : { "Performance", "Balanced", "Quality" }) {
+		const auto path = root / "MGO-Presets" /
+		                  (std::string("CSX Unified- ") + tier + " - Press END on PC to Customize") /
+		                  "SKSE/Plugins/CommunityShaders/SettingsUser.json";
+		std::ifstream input(path);
+		Check(input.is_open(), "Unified preset is missing");
+		const auto preset = json::parse(input);
+		Upscaling::Settings live;
+		live.neuralRenderingEnabled = true;
+		live.neuralRenderingGuidedReconstruction = false;
+		live.neuralRenderingConfidenceRejectionPercent = 50;
+		live.neuralRenderingFaceDetailProtectionPercent = 50;
+		live.neuralRenderingPeripheralCompressionPercent = 0;
+		live.neuralRenderingPauseInCombat = false;
+		live.neuralRenderingNetwork = 1;
+		const auto& upscaling = preset.at("Upscaling");
+		auto restored = upscaling.get<Upscaling::Settings>();
+		if (NeuralRendering::RenderingSettings(upscaling).empty())
+			NeuralRendering::CopyRenderingSettings(restored, live);
+		Check(!restored.neuralRenderingEnabled, "Legacy preset loading must disable NR before feature loading");
+		const auto rendering = NeuralRendering::PersistentRenderingSettings(preset.at("Neural Rendering").at("rendering"));
+		json merged = restored;
+		for (const auto& [name, value] : rendering.items()) {
+			Check(name.starts_with("neural") && merged.contains(name), "Strict NR reader received an unknown key");
+			merged[name] = value;
+		}
+		restored = merged.get<Upscaling::Settings>();
+		NeuralRendering::ValidateRenderingSettingsNormalization(rendering, json(restored));
+		Check(!restored.neuralRenderingEnabled && restored.neuralRenderingGuidedReconstruction &&
+				  restored.neuralRenderingConfidenceRejectionPercent == 0 && restored.neuralRenderingFaceDetailProtectionPercent == 0 &&
+				  restored.neuralRenderingPeripheralCompressionPercent == 100 && restored.neuralRenderingPauseInCombat &&
+				  restored.neuralRenderingNetwork == 0,
+			"Reloading a unified preset retained previous NR settings");
+	}
+}
+
+int main(int argc, char** argv)
+{
+	if (argc == 2) {
+		try {
+			VerifyUnifiedPresetReload(argv[1]);
+		} catch (const std::exception& error) {
+			std::cerr << error.what() << '\n';
+			return 1;
+		}
+		std::cout << "Unified preset NR reload passed\n";
+		return 0;
+	}
 	for (unsigned style : { 0u, 1u, 2u, 3u }) {
 		Upscaling::Settings settings;
 		from_json({ { "neuralRenderingStyle", style } }, settings);

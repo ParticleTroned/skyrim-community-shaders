@@ -69,9 +69,11 @@ int main(int argc, char** argv)
 		VerifySeasonalSettings(preset);
 		const auto& marker = preset.at("Preset Compatibility");
 		assert(marker.at("contractVersion") == policy.at("presetCompatibility").at("contractVersion"));
-		assert(marker.at("target") == policy.at("presetCompatibility").at("target"));
+		const bool unified = marker.at("presetId").get<std::string>().starts_with("csx-unified-");
+		if (unified)
+			assert(marker.at("target") == policy.at("presetCompatibility").at("target"));
 		const auto revision = marker.at("settingsContract").at("revision").get<std::uint32_t>();
-		assert(revision == PresetCompatibility::kSettingsContractRevision || revision == 34);
+		assert(revision == (unified ? 14u : 34u));
 		std::ifstream metadataInput(entry.path() / "meta.ini");
 		assert(metadataInput.is_open());
 		std::size_t versionCount = 0;
@@ -102,7 +104,8 @@ int main(int argc, char** argv)
 			invalid["Preset Compatibility"]["target"]["maximumVersionExclusive"] = "3.23";
 			assert(!PresetCompatibility::Evaluate(invalid, "CSX 3.21.0-VR").ShouldApply());
 		}
-		for (const auto label : { "CSX 3.20.0-VR", "CSX 3.22.0-VR", "CSX 3.21.0-SE", "CSX 3.21.0-AE" })
+		assert(PresetCompatibility::Evaluate(preset, "CSX 3.20.1-VR").ShouldApply() == unified);
+		for (const auto label : { "CSX 3.19.2-VR", "CSX 3.22.0-VR", "CSX 3.21.0-SE", "CSX 3.21.0-AE" })
 			assert(!PresetCompatibility::Evaluate(preset, label).ShouldApply());
 		assert(preset.at("Version") == "CSX 3.21.0-VR");
 		assert(preset.at("Reverse Z").at("EnableReverseZBuffer") == false);
@@ -124,33 +127,35 @@ int main(int argc, char** argv)
 		const auto preset = nlohmann::json::parse(input);
 		assert(preset.at("Adaptive Balance").at("globalProfile").at("grassPlacement").get<GrassPlacement::Settings>() == GrassPlacement::Settings{});
 		assert(preset.at("Adaptive Balance").at("imageSpaceTint") == nlohmann::json(ImageSpaceTint::Settings{}));
-		// Archived vendor presets retain the fingerprint of their source snapshot.
-		assert(preset.at("Preset Compatibility").at("settingsContract").at("revision") == PresetCompatibility::kSettingsContractRevision);
+		assert(preset.at("Preset Compatibility").at("settingsContract") == policy.at("presetCompatibility").at("settingsContract"));
+		assert(preset.at("Preset Compatibility").at("authoringSettingsContract").at("revision") == PresetCompatibility::kSettingsContractRevision);
 		assert(preset.at("Preset Compatibility").at("presetVersion") == policy.at("packageVersion"));
-		assert(preset.at("Preset Compatibility").at("settingsContract").at("sourceTreeSha256") ==
+		assert(preset.at("Preset Compatibility").at("authoringSettingsContract").at("sourceTreeSha256") ==
 			   policy.at("runtimeSettingsContract").at("sourceTreeSha256"));
 		assert(preset.at("VR").at("WandAimPitchTrimDegrees") == -26.0);
 		const auto& nr = preset.at("Neural Rendering").at("rendering");
 		assert(nr.at("neuralRenderingEnabled") == false);
 		assert(nr.at("neuralRenderingMode") == 2);
 		assert(nr.at("neuralRenderingInsertionPoint") == 0);
-		assert(nr.at("neuralRenderingNetwork") == 0);
 		assert(!nr.contains("neuralRenderingReconstructionFilter"));
-		assert(nr.at("neuralRenderingGuidedReconstruction") == true);
-		assert(nr.at("neuralRenderingConfidenceRejectionPercent") == 0);
-		assert(nr.at("neuralRenderingPeripheralCompressionPercent") == 100);
+		for (const auto field : { "neuralRenderingGuidedReconstruction", "neuralRenderingConfidenceRejectionPercent",
+				 "neuralRenderingFaceDetailProtectionPercent", "neuralRenderingPeripheralCompressionPercent",
+				 "neuralRenderingPauseInCombat", "neuralRenderingNetwork" }) {
+			assert(!nr.contains(field));
+			assert(preset.at("Upscaling").contains(field));
+		}
+		assert(preset.at("Upscaling").at("neuralRenderingEnabled") == false);
 		assert(nr.at("neuralRenderingModelResolutionPercent") == 90);
 		assert(nr.at("neuralRenderingPreset") == 4);
 		assert(nr.at("neuralRenderingIntensity") == 1.75);
 		assert(nr.at("neuralRenderingLocalTone") == 1.25);
 		assert(nr.at("neuralRenderingLocalStructure") == 1.5);
-		assert(nr.at("neuralRenderingSkinStructure") == 1.3);
-		assert(nr.at("neuralRenderingPauseInCombat") == true);
+		assert(nr.at("neuralRenderingSkinStructure").get<float>() == 1.3f);
 		assert(preset.at("Terrain Blending").at("LandscapeSeams") == 0);
 		assert(preset.at("Performance Overlay").at("ShowRenderTargets") == false);
 		const auto& shadowCulling = preset.at("Light Limit Fix").at("ShadowCulling");
-		for (const auto field : { "smallActorParts", "actorPartDistanceMeters", "actorPartReturnDistanceMeters", "actorPartRadiusCentimeters" })
-			assert(shadowCulling.contains(field));
+		for (const auto field : { "sunDistanceMeters", "torchDistanceMeters", "smallActorParts", "actorPartDistanceMeters", "actorPartReturnDistanceMeters", "actorPartRadiusCentimeters" })
+			assert(!shadowCulling.contains(field));
 		assert(shadowCulling.get<LightLimitFixDetail::ShadowCulling::Settings>() == LightLimitFixDetail::ShadowCulling::Settings{});
 		assert(preset.at("Sky Sync").at("DisabledWorldspaces") == nlohmann::json::array(
 																	  { "Blackreach", "AlftandWorld", "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" }));

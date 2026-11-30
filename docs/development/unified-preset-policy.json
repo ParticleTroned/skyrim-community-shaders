@@ -2,24 +2,32 @@
     "schemaVersion": 4,
     "status": "provisional-calibration-v2",
     "generatedAtEvidenceDate": "2026-08-30",
-    "packageVersion": "d2026.11.29.5",
+    "packageVersion": "d2026.11.30.1",
     "policy": "one vendor-neutral base with three explicit graphics tiers and capability-selected DLSS or FSR",
     "presetCompatibility": {
         "contractVersion": 1,
         "target": {
             "runtime": "VR",
-            "minimumVersion": "3.21",
+            "minimumVersion": "3.20",
+            "maximumVersionExclusive": "3.21"
+        },
+        "settingsContract": {
+            "revision": 14,
+            "sourceTreeSha256": "7BBE68C9857F6261476B514A2610AAC64171D0D8FC208F29516741A38710FC31"
+        },
+        "supportedVersions": {
+            "minimumVersion": "3.20.1",
             "maximumVersionExclusive": "3.22"
         }
     },
     "tierOrder": ["Performance", "Balanced", "Quality"],
     "baseTemplate": {
         "path": "docs/development/unified-preset-templates/Base.SettingsUser.json",
-        "sha256": "F4A3DECC2ED2C44055F4FCABD1AD3B539E986791CF6783630FF72DE4F393B22B"
+        "sha256": "5E681797AB8EF8CA83AE1D3614F131AFCC0F494F4EDF9BF7776BCAAC8A7361A8"
     },
     "runtimeSettingsContract": {
         "revision": 40,
-        "sourceTreeSha256": "DEFD521665BAF56C86C5110C18554C5B284EDC032C51A1901DED274393024042",
+        "sourceTreeSha256": "9F3880DE2B6F1BBF1A8DA0C0CCFFD63AF4B1AA0420CBF0207C1E52217F63DA97",
         "inventory": {
             "fixedSources": [
                 "src/Api/FeatureDevBenchBridge.cpp",
@@ -224,6 +232,45 @@
             "src/Utils/TextureMemoryPolicy.h"
         ]
     },
+    "backwardCompatibleDefaults": [
+        { "path": ["Light Limit Fix", "ShadowCulling", "sunDistanceMeters"], "value": 20.0 },
+        { "path": ["Light Limit Fix", "ShadowCulling", "torchDistanceMeters"], "value": 15.0 },
+        { "path": ["Light Limit Fix", "ShadowCulling", "smallActorParts"], "value": true },
+        { "path": ["Light Limit Fix", "ShadowCulling", "actorPartDistanceMeters"], "value": 7.14 },
+        {
+            "path": ["Light Limit Fix", "ShadowCulling", "actorPartReturnDistanceMeters"],
+            "value": 6.426
+        },
+        {
+            "path": ["Light Limit Fix", "ShadowCulling", "actorPartRadiusCentimeters"],
+            "value": 11.424
+        },
+        {
+            "path": ["Neural Rendering", "rendering", "neuralRenderingGuidedReconstruction"],
+            "value": true
+        },
+        {
+            "path": ["Neural Rendering", "rendering", "neuralRenderingConfidenceRejectionPercent"],
+            "value": 0
+        },
+        {
+            "path": ["Neural Rendering", "rendering", "neuralRenderingFaceDetailProtectionPercent"],
+            "value": 0
+        },
+        {
+            "path": [
+                "Neural Rendering",
+                "rendering",
+                "neuralRenderingPeripheralCompressionPercent"
+            ],
+            "value": 100
+        },
+        {
+            "path": ["Neural Rendering", "rendering", "neuralRenderingPauseInCombat"],
+            "value": true
+        },
+        { "path": ["Neural Rendering", "rendering", "neuralRenderingNetwork"], "value": 0 }
+    ],
     "baseNormalization": {
         "neutralTier": "Balanced",
         "removePaths": [

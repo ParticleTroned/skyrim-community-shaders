@@ -3221,6 +3221,14 @@ if(BUILD_CONTROLLER_TESTS)
         VERBATIM
     )
     add_controller_test(upscaling_settings_serialization_test UpscalingSettingsSerialization tests/upscaling_settings_serialization_test.cpp)
+    add_test(
+        NAME UnifiedPresetNeuralReload
+        COMMAND upscaling_settings_serialization_test "${PROJECT_SOURCE_DIR}"
+    )
+    set_tests_properties(
+        UnifiedPresetNeuralReload
+        PROPERTIES LABELS "ControllerTests"
+    )
     target_sources(
         upscaling_settings_serialization_test
         PRIVATE ${_upscaling_settings_serialization_headers}

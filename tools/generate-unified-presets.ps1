@@ -341,6 +341,8 @@ function New-PresetCompatibilityMarker {
         [Parameter(Mandatory = $true)][string]$RuntimeSettingsContractHash
     )
 
+    # The 3.21 legacy loader recognizes the 3.20.1 reader contract.
+    # Keep current authoring provenance separate from that compatibility floor.
     $target = $policy.presetCompatibility.target
     [ordered]@{
         contractVersion = [int]$policy.presetCompatibility.contractVersion
@@ -352,9 +354,14 @@ function New-PresetCompatibilityMarker {
             maximumVersionExclusive = [string]$target.maximumVersionExclusive
         }
         settingsContract = [ordered]@{
+            revision = [int]$policy.presetCompatibility.settingsContract.revision
+            sourceTreeSha256 = [string]$policy.presetCompatibility.settingsContract.sourceTreeSha256
+        }
+        authoringSettingsContract = [ordered]@{
             revision = [int]$policy.runtimeSettingsContract.revision
             sourceTreeSha256 = $RuntimeSettingsContractHash
         }
+        supportedVersions = $policy.presetCompatibility.supportedVersions
     }
 }
 
@@ -504,6 +511,50 @@ function Assert-RuntimeSettingsContract {
     $actual
 }
 
+function ConvertTo-BackwardCompatibleSettings {
+    param([Parameter(Mandatory = $true)]$Settings)
+
+    $reviewedPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($field in @('sunDistanceMeters', 'torchDistanceMeters', 'smallActorParts',
+            'actorPartDistanceMeters', 'actorPartReturnDistanceMeters', 'actorPartRadiusCentimeters')) {
+        $null = $reviewedPaths.Add("Light Limit Fix/ShadowCulling/$field")
+    }
+    foreach ($field in @('neuralRenderingGuidedReconstruction', 'neuralRenderingConfidenceRejectionPercent',
+            'neuralRenderingFaceDetailProtectionPercent', 'neuralRenderingPeripheralCompressionPercent',
+            'neuralRenderingPauseInCombat', 'neuralRenderingNetwork')) {
+        $null = $reviewedPaths.Add("Neural Rendering/rendering/$field")
+    }
+    if (@($policy.backwardCompatibleDefaults).Count -ne $reviewedPaths.Count) {
+        throw 'Backward-compatible paths must match the complete reviewed reader contract.'
+    }
+    $legacyRendering = [ordered]@{}
+    foreach ($default in $policy.backwardCompatibleDefaults) {
+        if ($default.path.Count -ne 3 -or
+            -not $reviewedPaths.Remove((ConvertTo-CanonicalPath $default.path))) {
+            throw 'Backward-compatible paths must match the complete reviewed reader contract.'
+        }
+        $actual = Get-JsonPathValue -Root $Settings -Path $default.path
+        if (-not (Test-EquivalentValue -Actual $actual -Expected $default.value)) {
+            throw "Backward-compatible default changed at $(ConvertTo-CanonicalPath $default.path); review the historical readers before exporting it."
+        }
+        if ($default.path[0] -ceq 'Neural Rendering') {
+            # The permissive legacy reader restores these values before the strict NR reader.
+            # Omitting them from both sections would retain live values on reload.
+            $legacyRendering[$default.path[-1]] = $actual
+        }
+        Remove-JsonPath -Root $Settings -Path $default.path
+    }
+    # Explicit disablement prevents a legacy-load transition from enabling NR.
+    $legacyRendering['neuralRenderingEnabled'] = $Settings.'Neural Rendering'.rendering.neuralRenderingEnabled
+    foreach ($entry in $legacyRendering.GetEnumerator()) {
+        $legacyPath = @('Upscaling', $entry.Key)
+        if (Test-JsonPathPresent -Root $Settings -Path $legacyPath) {
+            throw "Backward-compatible destination already exists: $(ConvertTo-CanonicalPath $legacyPath)"
+        }
+        $Settings.Upscaling | Add-Member -NotePropertyName $entry.Key -NotePropertyValue $entry.Value
+    }
+}
+
 function Assert-TierContract {
     $requiredTierOrder = @('Performance', 'Balanced', 'Quality')
     $declaredTierOrder = @($policy.tierOrder | ForEach-Object { [string]$_ })
@@ -516,9 +567,13 @@ function Assert-TierContract {
     }
     if ($policy.presetCompatibility.contractVersion -ne 1 -or
         $policy.presetCompatibility.target.runtime -cne 'VR' -or
-        $policy.presetCompatibility.target.minimumVersion -cne '3.21' -or
-        $policy.presetCompatibility.target.maximumVersionExclusive -cne '3.22') {
-        throw 'Preset compatibility must target CSX VR >= 3.21 and < 3.22 with contract version 1.'
+        $policy.presetCompatibility.target.minimumVersion -cne '3.20' -or
+        $policy.presetCompatibility.target.maximumVersionExclusive -cne '3.21' -or
+        $policy.presetCompatibility.settingsContract.revision -ne 14 -or
+        $policy.presetCompatibility.settingsContract.sourceTreeSha256 -cne '7BBE68C9857F6261476B514A2610AAC64171D0D8FC208F29516741A38710FC31' -or
+        $policy.presetCompatibility.supportedVersions.minimumVersion -cne '3.20.1' -or
+        $policy.presetCompatibility.supportedVersions.maximumVersionExclusive -cne '3.22') {
+        throw 'Preset compatibility must target the CSX 3.20.1 VR reader contract, retained by the 3.21 legacy loader.'
     }
 
     $ownedPaths = @($policy.tierOwnedPaths | ForEach-Object { ConvertTo-CanonicalPath $_ })
@@ -666,7 +721,7 @@ installationFile=CSX-Unified-$slug-Provisional.7z
 repository=Nexus
 ignoredVersion=
 comments=WABBAJACK_ALWAYS_ENABLE
-notes=PROVISIONAL unified $Tier preset generated from policy schema v4 for CSX 3.21.0-VR; qualification=$qualificationSummary
+notes=PROVISIONAL unified $Tier preset for CSX VR 3.20.1 through 3.21.x; authoring settings revision=$($policy.runtimeSettingsContract.revision); qualification=$qualificationSummary
 nexusDescription=
 url=
 hasCustomURL=false
@@ -1125,6 +1180,8 @@ try {
         Assert-CurrentSchema -Settings $settings
         Assert-GuardValues -Settings $settings
         Assert-NoHardDisabledFeatures -Settings $settings
+
+        ConvertTo-BackwardCompatibleSettings -Settings $settings
 
         $json = ConvertTo-CanonicalJson $settings
         $meta = Get-GeneratedMetaIni -Tier $tier -Definition $definition

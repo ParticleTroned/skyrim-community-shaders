@@ -4,16 +4,24 @@
   "policyStatus": "provisional-calibration-v2",
   "evidenceDate": "2026-08-30",
   "baseTemplate": "docs/development/unified-preset-templates/Base.SettingsUser.json",
-  "baseSha256": "F4A3DECC2ED2C44055F4FCABD1AD3B539E986791CF6783630FF72DE4F393B22B",
+  "baseSha256": "5E681797AB8EF8CA83AE1D3614F131AFCC0F494F4EDF9BF7776BCAAC8A7361A8",
   "runtimeSettingsContract": {
     "revision": 40,
-    "sourceTreeSha256": "DEFD521665BAF56C86C5110C18554C5B284EDC032C51A1901DED274393024042"
+    "sourceTreeSha256": "9F3880DE2B6F1BBF1A8DA0C0CCFFD63AF4B1AA0420CBF0207C1E52217F63DA97"
   },
   "presetCompatibility": {
     "contractVersion": 1,
     "target": {
       "runtime": "VR",
-      "minimumVersion": "3.21",
+      "minimumVersion": "3.20",
+      "maximumVersionExclusive": "3.21"
+    },
+    "settingsContract": {
+      "revision": 14,
+      "sourceTreeSha256": "7BBE68C9857F6261476B514A2610AAC64171D0D8FC208F29516741A38710FC31"
+    },
+    "supportedVersions": {
+      "minimumVersion": "3.20.1",
       "maximumVersionExclusive": "3.22"
     }
   },
@@ -21,7 +29,7 @@
     {
       "tier": "Performance",
       "outputDirectory": "CSX Unified- Performance - Press END on PC to Customize",
-      "settingsSha256": "F82F8A5E943F2197A77BFCA20145DC1F822C7BF68D5A6B208D25FB63EBC72CA9",
+      "settingsSha256": "D3E9279644BEE4A4E678FAAEB36D603537CE2D0F205C3A2ACB72740E6684F45A",
       "qualificationRefs": [
         "vendor-capability-selection",
         "runtime-lane-comparison",
@@ -32,7 +40,7 @@
     {
       "tier": "Balanced",
       "outputDirectory": "CSX Unified- Balanced - Press END on PC to Customize",
-      "settingsSha256": "FB26601A1DE44B7CA00A88BDAE6DB5512E62E0774D9E63EEA5527EE76280BB81",
+      "settingsSha256": "0C8853FB1C795D2FC1C4568ADE139A3D5D0353D1042534C4DA03F4E845CDE975",
       "qualificationRefs": [
         "vendor-capability-selection",
         "runtime-lane-comparison",
@@ -43,7 +51,7 @@
     {
       "tier": "Quality",
       "outputDirectory": "CSX Unified- Quality - Press END on PC to Customize",
-      "settingsSha256": "B6E30D73DD4ADB9C58338F800848609A72DA0EFEBFEDDED5A4EDF74A87F28D9F",
+      "settingsSha256": "5D7DF612A25F507BAF4790783A3628D5AA8B34413A653866B06CBAFC8838C5AA",
       "qualificationRefs": [
         "vendor-capability-selection",
         "runtime-lane-comparison",

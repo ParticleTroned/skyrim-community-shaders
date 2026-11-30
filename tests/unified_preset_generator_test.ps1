@@ -143,8 +143,12 @@ try {
         Assert-True ($compatibility.presetId -ceq "csx-unified-$($tierProperty.Name.ToLowerInvariant())") "Wrong preset identity for $($tierProperty.Name)."
         Assert-True ($compatibility.presetVersion -ceq $policy.packageVersion) "Wrong preset version for $($tierProperty.Name)."
         Assert-True ($compatibility.target.runtime -ceq 'VR') "Wrong runtime target for $($tierProperty.Name)."
-        Assert-True ($compatibility.target.minimumVersion -ceq '3.21') "Wrong minimum CSX version for $($tierProperty.Name)."
-        Assert-True ($compatibility.target.maximumVersionExclusive -ceq '3.22') "Wrong maximum CSX version for $($tierProperty.Name)."
+        Assert-True ($compatibility.target.minimumVersion -ceq '3.20') "Wrong legacy reader range for $($tierProperty.Name)."
+        Assert-True ($compatibility.target.maximumVersionExclusive -ceq '3.21') "Wrong legacy reader ceiling for $($tierProperty.Name)."
+        Assert-True ($compatibility.settingsContract.revision -eq 14) "Wrong baseline reader revision for $($tierProperty.Name)."
+        Assert-True ($compatibility.authoringSettingsContract.revision -eq $policy.runtimeSettingsContract.revision) "Stale authoring revision for $($tierProperty.Name)."
+        Assert-True ($compatibility.authoringSettingsContract.sourceTreeSha256 -ceq $policy.runtimeSettingsContract.sourceTreeSha256) "Stale authoring fingerprint for $($tierProperty.Name)."
+        Assert-True ($compatibility.supportedVersions.minimumVersion -ceq '3.20.1' -and $compatibility.supportedVersions.maximumVersionExclusive -ceq '3.22') "Wrong supported release range for $($tierProperty.Name)."
         Assert-True ($settings.'Weather Picker'.Enabled -eq $true) "Weather Picker was disabled for $($tierProperty.Name)."
         Assert-True ($settings.Menu.HideOverviewTabs -eq $false) "Overview navigation default changed for $($tierProperty.Name)."
         foreach ($profile in @($settings.'Adaptive Balance'.globalProfile) + @($settings.'Adaptive Balance'.profiles)) {
@@ -159,12 +163,18 @@ try {
         $neural = $settings.'Neural Rendering'
         Assert-True ($neural.schemaVersion -eq 1 -and $neural.colour.schemaVersion -eq 1) "Missing independent NR schema for $($tierProperty.Name)."
         Assert-True ($neural.rendering.neuralRenderingEnabled -eq $false) "NR was enabled by a graphics tier: $($tierProperty.Name)."
-        Assert-True ($neural.rendering.neuralRenderingFaceDetailProtectionPercent -eq 0) "Face protection default changed for $($tierProperty.Name)."
-        Assert-True ($neural.rendering.neuralRenderingConfidenceRejectionPercent -eq 0) "Confidence rejection default changed for $($tierProperty.Name)."
         Assert-True ($neural.colour.lightingPreservation -eq 1.0) "Lighting preservation default changed for $($tierProperty.Name)."
         Assert-True ($null -eq $neural.psobject.Properties['experiments']) "Session-only colour experiments leaked into $($tierProperty.Name)."
         Assert-True ($null -eq $settings.'Disable at Boot'.psobject.Properties['NeuralColor']) "Legacy NR boot key appeared in $($tierProperty.Name)."
         $maps[$tierProperty.Name] = Get-LeafMap $settings
+        foreach ($default in $policy.backwardCompatibleDefaults) {
+            $path = $default.path -join '/'
+            Assert-True (-not $maps[$tierProperty.Name].ContainsKey($path)) "Strict legacy reader would receive a newer default: $path"
+            if ($default.path[0] -ceq 'Neural Rendering') {
+                Assert-True ($settings.Upscaling.($default.path[-1]) -ceq $default.value) "Legacy NR reload value was lost: $path"
+            }
+        }
+        Assert-True ($settings.Upscaling.neuralRenderingEnabled -eq $false) "Legacy loading could enable NR for $($tierProperty.Name)."
     }
 
     $reference = $maps['Performance']
@@ -208,6 +218,34 @@ try {
         OutputRoot = $outputRoot; ReportPath = $reportPath
     } -Pattern 'tierOrder must be exactly' -Message 'A non-three-tier policy was accepted.'
     Assert-True ($baselineSnapshot -ceq (Get-PublicationSnapshot -OutputRoot $outputRoot -ReportPath $reportPath)) 'A rejected tier contract mutated the published generation.'
+    [System.IO.File]::WriteAllText($isolatedPolicyPath, $baselinePolicyText, $utf8)
+
+    foreach ($mutation in @('missing', 'duplicate', 'required-setting')) {
+        $invalidPolicy = $baselinePolicyText | ConvertFrom-Json -Depth 100
+        switch ($mutation) {
+            'missing' { $invalidPolicy.backwardCompatibleDefaults = @() }
+            'duplicate' { $invalidPolicy.backwardCompatibleDefaults[0] = $invalidPolicy.backwardCompatibleDefaults[1] }
+            'required-setting' {
+                $invalidPolicy.backwardCompatibleDefaults[0] = [pscustomobject]@{
+                    path = @('Neural Rendering', 'rendering', 'neuralRenderingEnabled'); value = $false
+                }
+            }
+        }
+        Write-JsonFile -Path $isolatedPolicyPath -Value $invalidPolicy
+        $null = Invoke-ExpectedFailure -GeneratorPath $isolatedGenerator -Arguments @{
+            OutputRoot = $outputRoot; ReportPath = $reportPath
+        } -Pattern 'Backward-compatible paths must match' -Message "An unsafe compatibility omission was accepted: $mutation"
+        Assert-True ($baselineSnapshot -ceq (Get-PublicationSnapshot -OutputRoot $outputRoot -ReportPath $reportPath)) 'A rejected omission mutated the published generation.'
+    }
+    [System.IO.File]::WriteAllText($isolatedPolicyPath, $baselinePolicyText, $utf8)
+
+    $invalidPolicy = $baselinePolicyText | ConvertFrom-Json -Depth 100
+    $invalidPolicy.backwardCompatibleDefaults[0].value += 1
+    Write-JsonFile -Path $isolatedPolicyPath -Value $invalidPolicy
+    $null = Invoke-ExpectedFailure -GeneratorPath $isolatedGenerator -Arguments @{
+        OutputRoot = $outputRoot; ReportPath = $reportPath
+    } -Pattern 'Backward-compatible default changed' -Message 'An unreviewed historical fallback was accepted.'
+    Assert-True ($baselineSnapshot -ceq (Get-PublicationSnapshot -OutputRoot $outputRoot -ReportPath $reportPath)) 'A rejected fallback mutated the published generation.'
     [System.IO.File]::WriteAllText($isolatedPolicyPath, $baselinePolicyText, $utf8)
 
     $invalidPolicy = $baselinePolicyText | ConvertFrom-Json -Depth 100

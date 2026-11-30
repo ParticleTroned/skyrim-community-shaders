@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from itertools import groupby
 from pathlib import Path
 
@@ -65,6 +66,7 @@ def write_manifest(
     *,
     compile_tasks: Iterable[CompileTask],
     standalone_tasks: dict[str, dict] | None = None,
+    reuse_context: tuple[Path, str, int] | None = None,
 ) -> int:
     """Fail closed if any blob lacks its exact compiler input or source closure."""
     from hlslkit.shader_digest import (
@@ -76,13 +78,17 @@ def write_manifest(
 
     if sys.platform != "win32":
         raise RuntimeError("shader-cache include ordering requires Windows")
+    compile_tasks = list(compile_tasks)
     task_defines = compile_task_defines(compile_tasks)
+    tasks_by_key = {(Path(task[0]).stem, task[2].rsplit(":", 1)[-1] + STAGE_EXTENSIONS[task[1].upper()]): task
+                    for task in compile_tasks}
     global_digest = hash_string(global_defines_state)
     digest_cache: dict[str, int | None] = {}
     entries: dict[str, str] = {}
     seen_tasks: set[tuple[str, str]] = set()
     standalone_tasks = standalone_tasks or {}
     standalone_inputs = {}
+    reuse_inputs = []
     for blob in sorted(cache_dir.rglob("*")):
         if not blob.is_file() or blob.suffix.lower() not in STAGE_EXTENSIONS.values():
             continue
@@ -110,10 +116,25 @@ def write_manifest(
         entries[blob.relative_to(cache_dir).as_posix()] = to_hex(
             combine_hashes(source_digest, compile_digest)
         )
+        if reuse_context is not None:
+            reuse_inputs.append((relative, tasks_by_key[task_key], blob))
     if missing := task_defines.keys() - seen_tasks:
         raise ValueError(f"compiler tasks have no output blobs: {sorted(missing)[:5]}")
     if missing := standalone_tasks.keys() - standalone_inputs.keys():
         raise ValueError(f"standalone compiler tasks have no output blobs: {sorted(missing)[:5]}")
+    compiled_content = {}
+    if reuse_context is not None:
+        import shader_content_reuse
+
+        fxc, abi, jobs = reuse_context
+        compiler = shader_content_reuse.compiler_identity(fxc)
+
+        def bind(item):
+            relative, task, blob = item
+            return relative, shader_content_reuse.compiled_content(fxc, shader_root, task, abi, compiler, blob)
+
+        with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+            compiled_content = dict(pool.map(bind, reuse_inputs))
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
     try:
@@ -122,6 +143,8 @@ def write_manifest(
             manifest = {"schemaVersion": SCHEMA_VERSION, "entries": entries}
             if standalone_inputs:
                 manifest["standaloneInputs"] = standalone_inputs
+            if compiled_content:
+                manifest["compiledContent"] = compiled_content
             json.dump(manifest, stream, sort_keys=True)
             stream.flush()
             os.fsync(stream.fileno())

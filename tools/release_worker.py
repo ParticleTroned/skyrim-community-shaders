@@ -36,7 +36,7 @@ def load_module(name: str, path: Path):
 def canonical_modules(config: dict):
     tools = Path(config["repository"]) / "tools"
     from build_provenance import sha256_file
-    for name in ("build_provenance", "shader_bytecode", "shader_cache_manifest", "standalone_shader_cache"):
+    for name in ("build_provenance", "shader_bytecode", "shader_cache_manifest", "standalone_shader_cache", "shader_content_reuse"):
         module = sys.modules.get(name)
         if module is not None and sha256_file(Path(module.__file__)) != sha256_file(tools / (name + ".py")):
             raise ValueError(f"Imported helper differs from the frozen release source: {name}")
@@ -73,6 +73,7 @@ def compile_mode(config: dict) -> int:
     file_inventory(shader_root)
     shared = {"schema": 1, "shaderRoot": str(shader_root), "shaderTree": tree_digest(shader_root),
               "compiler": sha256_file(Path(arguments.fxc)),
+              "compilerDll": sha256_file(Path(arguments.fxc).with_name("d3dcompiler_47.dll")),
               "compilerModule": sha256_file(Path(native.__file__)),
               "adapter": sha256_file(Path(adapter.__file__))}
     counters = {"reused": 0, "compiled": 0}
@@ -202,6 +203,7 @@ def worker_mode(config_path: Path, config: dict) -> int:
                 "python": sys.version,
                 "packages": {item.metadata["Name"]: item.version for item in importlib.metadata.distributions()},
                 "compiler": sha256_file(Path(config["fxc"])),
+                "compilerDll": sha256_file(Path(config["fxc"]).with_name("d3dcompiler_47.dll")),
                 "compilerPackage": {name: value for name, value in file_inventory(compiler_package).items()
                                     if name.endswith(".py")},
                 "source": source_inventory(source), "core": file_inventory(core),

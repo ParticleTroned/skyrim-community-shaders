@@ -16,6 +16,8 @@ extract_between("${_source}" "\tstd::string CompilationSet::GetStatsString("
     "\n\tUpdateListener::UpdateListener(" "compile_history_display.h")
 extract_between("${_source}" "\tvoid CompilationSet::Complete("
     "\n\tvoid CompilationSet::NotifyIfComplete()" "compile_history_completion.h")
+extract_between("${_source}" "\tvoid CompilationSet::NotifyIfComplete()"
+    "\n\tvoid CompilationSet::IncCacheHit(" "compile_history_notification.h")
 extract_between("${_source}" "\tShaderCompilationEstimate::Snapshot CompilationSet::GetEstimate()"
     "\n\tstd::string CompilationSet::GetStatsString(" "compile_history_estimate.h")
 extract_between("${_filesystem}" "\t\tbool WriteTextFileAtomic("

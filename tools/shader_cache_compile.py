@@ -2,10 +2,28 @@
 
 from __future__ import annotations
 
+import subprocess
+
 from hlslkit import compile_shaders as compiler
 
 _compile_shader = compiler.compile_shader
 _validate_shader_inputs = compiler.validate_shader_inputs
+
+
+class RuntimeCompilerProcess:
+    """Keep hlslkit's process ownership while matching runtime validation flags."""
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def Popen(self, command, *args, **kwargs):
+        if "/Fo" in command:
+            command.extend(["/Ges", "/Vd"])
+        return subprocess.Popen(command, *args, **kwargs)
+
+
+# The pinned runner has no additional-flags hook; isolate the adapter to it.
+compiler.subprocess = RuntimeCompilerProcess()
 
 
 def validate_shader_inputs(fxc_path, shader_file, output_dir, defines, shader_dir):

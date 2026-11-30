@@ -587,6 +587,8 @@ namespace SIE
 			bool a_flushManifest = false,
 			std::optional<Util::ShaderContentReuse::Identity> a_contentIdentity = std::nullopt);
 		void SetSaveLoadDiskPersistenceBlocked(bool a_blocked);
+		/** @brief Flushes completed-batch metadata through the save/load-aware disk worker. */
+		void QueueShaderCacheManifestFlush();
 		void DeleteDiskCache();
 		void ValidateDiskCache();
 		void CommitFeatureSetChange();

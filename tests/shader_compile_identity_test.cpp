@@ -1,3 +1,4 @@
+#include "Utils/CompileDedupe.h"
 #include "Utils/ShaderCacheManifest.h"
 #include "Utils/ShaderDefines.h"
 
@@ -86,11 +87,25 @@ int main(int argc, char** argv)
 				std::ifstream sourceFile(entry.at("source").get<std::string>(), std::ios::binary);
 				const std::string shaderSource{ std::istreambuf_iterator<char>(sourceFile), {} };
 				Microsoft::WRL::ComPtr<ID3DBlob> compiled;
-				assert(SUCCEEDED(D3DCompile(shaderSource.data(), shaderSource.size(), nullptr, macros.data(), nullptr, "main", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &compiled, &errors)));
+				constexpr auto flags = D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_SKIP_VALIDATION;
+				assert(SUCCEEDED(D3DCompile(shaderSource.data(), shaderSource.size(), nullptr, macros.data(), nullptr, "main", "ps_5_0", flags, 0, &compiled, &errors)));
 				std::ifstream bytecodeFile(entry.at("bytecode").get<std::string>(), std::ios::binary);
 				const std::string bytecode{ std::istreambuf_iterator<char>(bytecodeFile), {} };
 				assert(bytecode.size() == compiled->GetBufferSize());
 				assert(std::memcmp(bytecode.data(), compiled->GetBufferPointer(), bytecode.size()) == 0);
+				if (entry.contains("contentKey")) {
+					Microsoft::WRL::ComPtr<ID3DBlob> preprocessed;
+					assert(SUCCEEDED(D3DPreprocess(shaderSource.data(), shaderSource.size(), nullptr, macros.data(), nullptr, &preprocessed, &errors)));
+					std::string text(static_cast<const char*>(preprocessed->GetBufferPointer()), preprocessed->GetBufferSize());
+					if (!text.empty() && text.back() == '\0')
+						text.pop_back();
+					const auto normalized = CompileDedupe::StripLineDirectives(text);
+					const auto compiler = entry.at("compilerIdentity").get<std::string>();
+					const auto contentKey = CompileDedupe::MakeKey({ normalized, "main", "ps_5_0", flags, compiler }).ToHex();
+					if (contentKey != entry.at("contentKey").get<std::string>())
+						std::cerr << "Runtime content key " << contentKey << " for " << nlohmann::json(normalized).dump() << '\n';
+					assert(contentKey == entry.at("contentKey").get<std::string>());
+				}
 			}
 		}
 		manifest.Load(fixture.at("legacyManifest").get<std::string>());

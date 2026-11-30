@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import hashlib
 import json
 import re
 import subprocess
@@ -19,6 +20,7 @@ from hlslkit.compile_shaders import parse_shader_configs
 from hlslkit.shader_digest import combine_hashes, compute_shader_content_digest, hash_string, to_hex
 import yaml
 import standalone_shader_cache as standalone
+import shader_content_reuse as reuse
 from dxbc_fixtures import make_dxbc
 
 spec = importlib.util.spec_from_file_location("cache_builder", REPO / "tools/build-shader-cache.py")
@@ -29,6 +31,47 @@ RUNTIME_TEST = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 and not sys.
 
 
 class ShaderCompileIdentityTests(unittest.TestCase):
+    def test_shipped_reuse_pack_binding_and_legacy_records(self) -> None:
+        bytecode = make_dxbc(stage=0)
+        record = {"key": "a" * 32, "abi": "b" * 32, "bytecodeHash": hashlib.sha256(bytecode).hexdigest()}
+        for binding in (None, record):
+            inventory = BUILDER.PackagedCompatibilityInventory(REPO, ["default"])
+            identity = BUILDER.shader_pack_record_identity("Lighting/1.pso", "c" * 32, [], compiled_content=binding)
+            inventory.inspector("Optimized.A.csxpack")(identity["logicalKey"], identity["exactKey"], identity["metadata"], bytecode)
+            logical, metadata, error, _ = inventory.records["Optimized.A.csxpack"][identity["exactKey"]]
+            self.assertIsNone(error)
+            self.assertEqual(inventory.identify(logical, identity["exactKey"], metadata, error)[0], {"default"})
+        for field, value in (("key", "invalid"), ("abi", ""), ("bytecodeHash", "0" * 64), ("compatibility", "0" * 64)):
+            metadata = json.loads(identity["metadata"])
+            metadata["contentReuse"][field] = value
+            text = json.dumps(metadata, sort_keys=True, separators=(",", ":"))
+            inventory.inspector("Optimized.A.csxpack")(identity["logicalKey"], identity["exactKey"], text, bytecode)
+            logical, _, error, _ = inventory.records["Optimized.A.csxpack"][identity["exactKey"]]
+            self.assertIsNotNone(error)
+            with self.assertRaises(SystemExit):
+                inventory.identify(logical, identity["exactKey"], text, error)
+
+        for requirement in (None, False, 0, [], {}):
+            with self.subTest(requirement=requirement):
+                metadata = json.loads(identity["metadata"])
+                metadata["compatibilityRequirementSet"] = requirement
+                text = json.dumps(metadata, sort_keys=True, separators=(",", ":"))
+                inventory.inspector("Optimized.A.csxpack")(identity["logicalKey"], identity["exactKey"], text, bytecode)
+                logical, _, error, _ = inventory.records["Optimized.A.csxpack"][identity["exactKey"]]
+                self.assertIsNotNone(error)
+                with self.assertRaises(SystemExit):
+                    inventory.identify(logical, identity["exactKey"], text, error)
+
+    def test_content_keys_include_compiler_profile_and_semantics(self) -> None:
+        source = b"#line 1 \"test\"\n\nfloat4 main() { return 1; }\n"
+        key = reuse.content_key(source, "ps_5_0", "compiler-a")
+        self.assertEqual(key, reuse.content_key(b"float4 main() { return 1; }\n", "ps_5_0", "compiler-a"))
+        self.assertNotEqual(key, reuse.content_key(source, "vs_5_0", "compiler-a"))
+        self.assertNotEqual(key, reuse.content_key(source, "ps_5_0", "compiler-b"))
+        self.assertNotEqual(key, reuse.content_key(source.replace(b"return 1", b"return 0"), "ps_5_0", "compiler-a"))
+        self.assertNotEqual(BUILDER.shader_content_reuse_abi(REPO, "SE", "test"), BUILDER.shader_content_reuse_abi(REPO, "VR", "test"))
+        self.assertNotEqual(BUILDER.shader_content_reuse_abi(REPO, "VR", "test"), BUILDER.shader_content_reuse_abi(REPO, "VR", "changed"))
+
     def test_geometry_bytecode_requires_its_recorded_stage(self) -> None:
         BUILDER.validate_dxbc(make_dxbc(stage=2), ".gso")
         for stage in (0, 1, 3, 4, 5):
@@ -552,7 +595,7 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             tasks = parse_shader_configs(str(config_path))
             self.assertIn("A=", tasks[0][3])
             source = root / "Test.hlsl"
-            source.write_text("float4 main() : SV_Target { return A + 1; }", encoding="utf-8")
+            source.write_text("float4 main() : SV_Target {\n    return A + 1;\n}\n", encoding="utf-8")
             blob = root / "Test/1.pso"
             blob.parent.mkdir()
             command = [
@@ -564,11 +607,17 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             compiled = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             manifest = root / "Manifest.json"
-            write_manifest(root, root, "", manifest, compile_tasks=tasks)
+            fxc = Path(BUILDER.locate_fxc(None))
+            write_manifest(root, root, "", manifest, compile_tasks=tasks, reuse_context=(fxc, "b" * 32, 1))
+            binding = json.loads(manifest.read_text())["compiledContent"]["Test/1.pso"]
+            changed = (*tasks[0][:3], tasks[0][3] + ["UNRELATED_FEATURE="])
+            self.assertEqual(binding, reuse.compiled_content(fxc, root, changed, "b" * 32, reuse.compiler_identity(fxc), blob))
+            relevant = (*tasks[0][:3], [value if value != "A=" else "A=2" for value in tasks[0][3]])
+            self.assertNotEqual(binding["key"], reuse.compiled_content(fxc, root, relevant, "b" * 32, reuse.compiler_identity(fxc), blob)["key"])
             legacy = root / "Legacy.json"
             legacy.write_text('{"schemaVersion":1,"entries":{}}')
             fixture = root / "fixture.json"
-            fixture.write_text(json.dumps({"global": "", "manifest": str(manifest), "legacyManifest": str(legacy), "entries": [{"source": str(source), "path": "Test/1.pso", "defines": tasks[0][3], "bytecode": str(blob)}]}), encoding="utf-8")
+            fixture.write_text(json.dumps({"global": "", "manifest": str(manifest), "legacyManifest": str(legacy), "entries": [{"source": str(source), "path": "Test/1.pso", "defines": tasks[0][3], "bytecode": str(blob), "contentKey": binding["key"], "compilerIdentity": reuse.compiler_identity(fxc)}]}), encoding="utf-8")
             subprocess.run([str(RUNTIME_TEST), str(fixture)], check=True)
 
     def test_unknown_duplicate_and_invalid_tasks_fail_closed(self) -> None:

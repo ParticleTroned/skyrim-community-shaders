@@ -81,6 +81,10 @@ def main() -> int:
     standard_water = packaged_record("Water/1.pso", "1" * 32, "default", make_dxbc(marker=b"standard"))
     horizon_water = packaged_record("Water/1.pso", "2" * 32, "legacy-horizon-fix", make_dxbc(marker=b"horizon"))
     pair = [standard_water, horizon_water]
+    malformed_reuse = {**horizon_water, "metadata": json.dumps({
+        **json.loads(horizon_water["metadata"]),
+        "contentReuse": {}, "compatibilityRequirementSet": None,
+    })}
     inventory_cases = (
         ("preserved-pair-after-append", 1, [
             *pair,
@@ -100,6 +104,9 @@ def main() -> int:
         ("obsolete-generation-ignored", 5, pair, 1, [
             {**horizon_water, "exactKey": "obsolete", "metadata": "invalid"},
         ], True),
+        ("obsolete-reuse-metadata-ignored", 5, pair, 1, [malformed_reuse], True),
+        ("replaced-reuse-metadata-ignored", 2, pair, 1, [malformed_reuse], True),
+        ("active-reuse-metadata-rejected", 1, [standard_water, malformed_reuse], 0, [], False),
         ("active-truncated-bytecode", 1, [
             standard_water, {**horizon_water, "bytecode": horizon_water["bytecode"][:-1]},
         ], 0, [], False),

@@ -775,6 +775,7 @@ def shader_pack_record_identity(
     content_contract: str,
     registrations: list[dict[str, Any]],
     source: str | None = None,
+    compiled_content: dict | None = None,
 ) -> dict[str, str]:
     family = relative.split("/", 1)[0].lower()
     applicable = applicable_compatibility_registrations(
@@ -804,6 +805,8 @@ def shader_pack_record_identity(
                     }
                     for registration in applicable
                 ],
+                **({"contentReuse": {**compiled_content, "compatibility": sha256_hex(requirement)}}
+                   if compiled_content is not None else {}),
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -839,6 +842,14 @@ class PackagedCompatibilityInventory:
                 task = self.standalone_inputs.get(relative)
                 extension = standalone_shader_cache.STAGES[task["profile"]][1] if task else Path(relative).suffix
                 validate_dxbc(bytecode, extension)
+                metadata = json.loads(metadata_text)
+                if isinstance(metadata, dict) and "contentReuse" in metadata:
+                    import shader_content_reuse
+                    requirement = metadata.get("compatibilityRequirementSet")
+                    if not isinstance(requirement, str):
+                        raise ValueError("invalid shader compatibility requirement set")
+                    shader_content_reuse.validate_record(metadata["contentReuse"], hashlib.sha256(bytecode).hexdigest(),
+                        sha256_hex(requirement))
             except ValueError as exc:
                 error = str(exc)
             # Only visible records participate in admission; obsolete generations can be ignored.
@@ -861,8 +872,10 @@ class PackagedCompatibilityInventory:
         if bytecode_error is not None:
             raise SystemExit(f"invalid packaged shader bytecode {relative}: {bytecode_error}")
         matching = set()
+        reuse = metadata.get("contentReuse")
+        compiled_content = {name: reuse[name] for name in ("key", "abi", "bytecodeHash")} if isinstance(reuse, dict) and all(name in reuse for name in ("key", "abi", "bytecodeHash")) else None
         for name, variant in self.variants.items():
-            expected = shader_pack_record_identity(relative, content, variant["registrations"], task["source"] if task else None)
+            expected = shader_pack_record_identity(relative, content, variant["registrations"], task["source"] if task else None, compiled_content)
             if logical == expected["logicalKey"] and exact == expected["exactKey"] and metadata_text == expected["metadata"]:
                 matching.add(name)
         if not matching:
@@ -1073,6 +1086,9 @@ def build_managed_shader_packs(
         raise SystemExit("cache inputs must not be links or junctions")
     for variant_name, cache_dir, horizon_enabled, depth in inputs:
         manifest = read_cache_manifest_entries(cache_dir, f"{runtime}/{variant_name}")
+        compiled_content = json.loads((cache_dir / MANIFEST_FILE_NAME).read_text(encoding="utf-8")).get("compiledContent", {})
+        if not isinstance(compiled_content, dict) or not compiled_content.keys() <= manifest.keys():
+            raise SystemExit("invalid compiled shader content inventory")
         variant_inputs = read_standalone_pack_inputs(cache_dir)
         for relative, task in variant_inputs.items():
             if relative in standalone_inputs and standalone_inputs[relative] != task:
@@ -1090,9 +1106,13 @@ def build_managed_shader_packs(
                 else variants["default"]["registrations"]
             )
             task = variant_inputs.get(relative)
-            identity = shader_pack_record_identity(relative, content_contract, registrations, task["source"] if task else None)
-            exact_key = identity["exactKey"]
             bytecode = blob_path.read_bytes()
+            reuse = compiled_content.get(relative)
+            if reuse is not None:
+                import shader_content_reuse
+                shader_content_reuse.validate_record(reuse, hashlib.sha256(bytecode).hexdigest())
+            identity = shader_pack_record_identity(relative, content_contract, registrations, task["source"] if task else None, reuse)
+            exact_key = identity["exactKey"]
             previous = records.get(exact_key)
             if previous and previous["bytecode"] != bytecode:
                 raise SystemExit(f"{runtime}: identical pack identity has differing bytecode: {relative}")
@@ -1451,7 +1471,7 @@ def packaged_feature_directories(source_root: Path) -> dict[str, str]:
     return packages
 
 
-def feature_contracts(source_root: Path) -> dict[str, FeatureContract]:
+def feature_contracts(source_root: Path, *, packaged_only: bool = True) -> dict[str, FeatureContract]:
     """Read the AIO-relevant short-name and shader-define contracts."""
     packages = packaged_feature_directories(source_root)
     headers_root = source_root / "src/Features"
@@ -1459,14 +1479,16 @@ def feature_contracts(source_root: Path) -> dict[str, FeatureContract]:
         raise SystemExit(f"missing feature header directory: {headers_root}")
 
     contracts: dict[str, FeatureContract] = {}
-    for header in sorted(headers_root.rglob("*.h")):
+    for header in sorted([*headers_root.rglob("*.h"), source_root / "src/TruePBR.h"]):
+        if not header.is_file():
+            continue
         try:
             contents = header.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
             raise SystemExit(f"cannot read feature header {header}: {exc}") from exc
 
         short_name = feature_short_name_from_header(contents)
-        if not short_name or short_name not in packages:
+        if not short_name or (packaged_only and short_name not in packages):
             continue
 
         define_match = FEATURE_SHADER_DEFINE_PATTERN.search(contents)
@@ -1474,7 +1496,7 @@ def feature_contracts(source_root: Path) -> dict[str, FeatureContract]:
         abi_match = FEATURE_SHADER_ABI_PATTERN.search(contents)
         shader_abi = abi_match.group(1) if abi_match else ("1" if shader_define else None)
         contract = FeatureContract(
-            short_name, packages[short_name], shader_define, shader_abi
+            short_name, packages.get(short_name, short_name), shader_define, shader_abi
         )
         previous = contracts.setdefault(short_name, contract)
         if previous != contract:
@@ -2300,6 +2322,19 @@ def shader_cache_global_state(cache_dir: Path, runtime: str, shader_cache_abi: s
     return global_defines_state
 
 
+def shader_content_reuse_abi(source_root: Path, runtime: str, shader_cache_abi: str) -> str:
+    """Retain disabled feature ABIs, as CaptureGlobalCompileState does."""
+    from hlslkit.shader_digest import hash_string, to_hex
+
+    if runtime not in RUNTIME_EXCLUDED_FEATURES:
+        raise ValueError(f"unsupported runtime: {runtime}")
+    signature = ("VR;" if runtime == "VR" else "SE-AE;") + f"ShaderCacheABI={shader_cache_abi};"
+    signature += "".join(f"FeatureShaderABI={name}:{contract.shader_abi};"
+                         for name, contract in sorted(feature_contracts(source_root, packaged_only=False).items())
+                         if contract.shader_abi and name not in RUNTIME_EXCLUDED_FEATURES[runtime])
+    return to_hex(hash_string(signature))
+
+
 def write_shader_cache_manifest(
     cache_dir: Path,
     shader_root: Path,
@@ -2309,9 +2344,12 @@ def write_shader_cache_manifest(
     shader_cache_abi: str,
     compile_tasks: list[tuple[str, str, str, list[str]]],
     standalone_tasks: dict[str, dict] | None = None,
+    reuse_context: tuple[Path, str, int] | None = None,
 ) -> int:
     """Hash source/include content and the resolved macros for every blob."""
     standalone_arguments = {"standalone_tasks": standalone_tasks} if standalone_tasks is not None else {}
+    if reuse_context is not None:
+        standalone_arguments["reuse_context"] = reuse_context
     count = write_manifest(
         cache_dir,
         shader_root,
@@ -3385,6 +3423,7 @@ def compile_runtime_depth(
             shader_cache_abi,
             compile_tasks,
             standalone_tasks,
+            (Path(fxc), shader_content_reuse_abi(source_root, runtime, shader_cache_abi), jobs),
         )
         blob_count = validate_cache(
             cache_dir,

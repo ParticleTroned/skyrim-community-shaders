@@ -1,5 +1,6 @@
 #include "ShaderCompilationEstimate.h"
 #include "ShaderCompilationSchedulingPolicy.h"
+#include "Utils/CompileDedupe.h"
 
 #include <Windows.h>
 #include <atomic>
@@ -26,6 +27,7 @@
 namespace logger
 {
 	std::atomic<unsigned> warnings = 0;
+	std::atomic<unsigned> infoMessages = 0;
 	template <class... T>
 	void warn(const char*, T&&...)
 	{
@@ -33,7 +35,9 @@ namespace logger
 	}
 	template <class... T>
 	void info(const char*, T&&...)
-	{}
+	{
+		++infoMessages;
+	}
 	template <class... T>
 	void debug(const char*, T&&...)
 	{}
@@ -93,6 +97,9 @@ namespace globals
 	struct Cache
 	{
 		static Cache& Instance();
+		unsigned manifestFlushes = 0;
+		void QueueShaderCacheManifestFlush() { ++manifestFlushes; }
+		void TryCompleteStartupCompilationPhase() {}
 		bool success = true, diskHit = false;
 		bool GetCompletedShader(const SIE::ShaderCompilationTask&) const { return success; }
 		bool IsShaderLoadedFromDisk(const std::string&) const { return diskHit; }
@@ -115,6 +122,11 @@ namespace SIE
 {
 #include "compile_history_constants.h"
 	using ShaderCache = globals::Cache;
+	Util::CompileDedupe::Registry& GetCompileDedupe()
+	{
+		static Util::CompileDedupe::Registry registry;
+		return registry;
+	}
 	struct CompilationSet
 	{
 		CompilationSet()
@@ -128,7 +140,10 @@ namespace SIE
 		std::atomic<int64_t> completionTime = 0;
 		int64_t estimateBatchStartQpc = 0, estimateBatchEndQpc = 0;
 		std::set<ShaderCompilationTask> availableTasks, tasksInProgress, processedTasks;
-		void NotifyIfComplete() {}
+		void NotifyIfComplete();
+		std::condition_variable conditionVariable;
+		std::atomic<bool> compilationPhaseStarted = false;
+		std::atomic<uint64_t> contentDedupeTasks = 0, activeReuseTasks = 0, previousReuseTasks = 0;
 		void Complete(const ShaderCompilationTask&, double, bool, std::string_view);
 		void LoadEstimateHistory();
 		std::string PrepareEstimate(const ShaderCompilationTask&, std::string_view);
@@ -144,6 +159,7 @@ namespace SIE
 #include "compile_history_completion.h"
 #include "compile_history_display.h"
 #include "compile_history_estimate.h"
+#include "compile_history_notification.h"
 #include "compile_history_persistence.h"
 }
 
@@ -395,6 +411,28 @@ namespace
 		set.FinishStartupEstimate();
 		Require(!set.estimate && Util::FileHelpers::writes == writes, "Missing log directories must not prevent startup shutdown");
 	}
+
+	void LateReuseBatchFlushesWithoutCompilationLog()
+	{
+		SIE::CompilationSet set;
+		set.totalTasks = 1;
+		const auto flushes = globals::cache.manifestFlushes;
+		const auto logs = logger::infoMessages.load();
+		set.NotifyIfComplete();
+		Require(globals::cache.manifestFlushes == flushes, "An unfinished batch must not flush");
+		set.completedTasks = 1;
+		set.NotifyIfComplete();
+		Require(globals::cache.manifestFlushes == flushes + 1, "A reuse-only batch must flush");
+		const auto key = Util::ContentHash::HashString("late shared blob");
+		auto acquired = SIE::GetCompileDedupe().Acquire(key);
+		acquired.ticket->Publish("blob", 4);
+		set.totalTasks = 2;
+		set.completedTasks = 2;
+		set.NotifyIfComplete();
+		Require(globals::cache.manifestFlushes == flushes + 2 && SIE::GetCompileDedupe().RetainedBytes() == 0,
+			"A late terminal batch must flush and release shared blobs even with an existing completion time");
+		Require(logger::infoMessages == logs, "Reuse-only batches must not claim a source compilation");
+	}
 }
 
 int main()
@@ -411,6 +449,7 @@ int main()
 	CompletionCheckpointsOnlyLearnedSourceWork();
 	ClosingStopsLearningBeforeWriterDrain();
 	MissingLogDirectoryDisablesCheckpoints();
+	LateReuseBatchFlushesWithoutCompilationLog();
 	std::filesystem::current_path(previous);
 	std::filesystem::remove_all(root);
 }

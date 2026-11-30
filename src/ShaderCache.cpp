@@ -2957,8 +2957,6 @@ namespace SIE
 					a_taskGeneration);
 				return nullptr;
 			}
-			logger::debug("Compiling {} {}:{}:{:X} to {}", pathString, magic_enum::enum_name(type), magic_enum::enum_name(shaderClass), descriptor, MergeDefinesString(defines));
-
 			// compile shaders — match Utils/D3D.cpp CompileShader flag policy (strictness, optional toggles, validation).
 			winrt::com_ptr<ID3DBlob> errorBlob;
 			uint32_t flags = !compileState.developerMode ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : D3DCOMPILE_DEBUG;
@@ -3003,6 +3001,7 @@ namespace SIE
 					} else {
 						cache.IncSourceCompileTasks(type, a_taskGeneration);
 						cache.MarkCompilationPhaseStarted(type, a_taskGeneration);
+						logger::debug("Compiling {} {}:{}:{:X} to {}", pathString, magic_enum::enum_name(type), magic_enum::enum_name(shaderClass), descriptor, MergeDefinesString(defines));
 						if (g_compilationTiming && !cache.menuLoaded.load(std::memory_order_acquire)) {
 							g_compilationTiming->sourceCompiled = true;
 							g_compilationTiming->set.MarkEstimateSourceCompile(g_compilationTiming->task);
@@ -3061,7 +3060,8 @@ namespace SIE
 			}
 			if (errorBlob)
 				logger::debug("Shader logs:\n{}", static_cast<char*>(errorBlob->GetBufferPointer()));
-			logger::debug("Compiled shader {}:{}:{:X}", magic_enum::enum_name(type), magic_enum::enum_name(shaderClass), descriptor);
+			if (!dedupeHit)
+				logger::debug("Compiled shader {}:{}:{:X}", magic_enum::enum_name(type), magic_enum::enum_name(shaderClass), descriptor);
 
 			bool canShare = compileState.developerMode || dedupeHit;
 			if (!compileState.developerMode && !dedupeHit) {
@@ -4644,6 +4644,19 @@ namespace SIE
 				logger::warn(
 					"Shader-cache persistence queue reached its {}-record bound; additional records remain usable in memory but will not be persisted",
 					kMaximumDeferredDiskWrites);
+		}
+		deferredDiskWritesCV.notify_one();
+	}
+
+	void ShaderCache::QueueShaderCacheManifestFlush()
+	{
+		if (!IsDiskCacheActive() || ManagedShaderPackLayoutPresent())
+			return;
+		{
+			std::lock_guard lock{ deferredDiskWritesMutex };
+			if (!acceptDeferredDiskWrites.load(std::memory_order_acquire))
+				return;
+			deferredManifestFlushPending = true;
 		}
 		deferredDiskWritesCV.notify_one();
 	}
@@ -7014,9 +7027,10 @@ namespace SIE
 				previousReuseSnapshot = previousReuseTasks.load(std::memory_order_relaxed);
 				retainedSnapshot = GetCompileDedupe().RetainedBytes();
 				droppedSnapshot = GetCompileDedupe().DroppedBlobs();
-				GetCompileDedupe().Clear();
 			}
 			batchBecameTerminal = completedTasks + failedTasks >= totalTasks;
+			if (batchBecameTerminal)
+				GetCompileDedupe().Clear();
 		}
 
 		// Keep info logging outside the lock and only for phases that performed
@@ -7028,10 +7042,11 @@ namespace SIE
 				sharedSnapshot, retainedSnapshot >> 20, droppedSnapshot);
 			logger::info("Shader content reuse: {} installed-cache records and {} previous-cache blobs matched unchanged code",
 				activeReuseSnapshot, previousReuseSnapshot);
-			FlushShaderCacheManifest();
 		}
-		if (batchBecameTerminal)
+		if (batchBecameTerminal) {
+			ShaderCache::Instance().QueueShaderCacheManifestFlush();
 			ShaderCache::Instance().TryCompleteStartupCompilationPhase();
+		}
 
 		conditionVariable.notify_one();
 	}

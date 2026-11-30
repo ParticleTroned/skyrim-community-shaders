@@ -30,6 +30,20 @@ following:
 -   compiler flags and the resolved stage, feature, descriptor, and custom defines;
 -   the permutation inventory in the matching validation YAML.
 
+Shipped engine records also carry `contentReuse` metadata. The builder
+preprocesses the frozen macro tasks and binds their optimized content key
+to the actual bytecode SHA-256, runtime, every feature ABI (including
+disabled features), and external compatibility requirements. Compilation
+uses `/O3 /Ges /Vd`, matching the runtime's release flags. The key includes
+the version of `d3dcompiler_47.dll` beside FXC; keep that DLL with the SDK
+compiler. Resumable engine checkpoints also bind its hash.
+
+An unrelated feature toggle can reuse a record only when its preprocessed
+code and all remaining contracts match. A different compiler version,
+shader ABI, relevant macro, or bytecode hash prevents this reuse. Legacy
+records and standalone helpers retain their existing exact-input lookup.
+This does not weaken cache invalidation for lighting or shadow changes.
+
 `tools/standalone_shader_cache.py` adds helper requests using the existing
 runtime keys, compiler flags and macro serialization. Its inventory covers
 Dynamic Cubemaps, lighting, grass collision/culling, skylighting, terrain,

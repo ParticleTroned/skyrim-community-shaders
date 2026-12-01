@@ -952,6 +952,31 @@ class FomodPackageTests(unittest.TestCase):
                     "v3.18.0",
                 )
 
+    def test_se_only_installer_excludes_vr_and_matches_horizon_selection(self) -> None:
+        for horizon in (False, True):
+            with self.subTest(horizon=horizon), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                core, se_cache, _ = self._inputs(root)
+                self._write_cache(se_cache / BUILDER.CACHE_DIRECTORY, BUILDER.RUNTIME_SE_AE,
+                                  self.SHADER_CACHE_ABI, horizon)
+                output = root / "staged"
+                BUILDER.stage_package(core, se_cache, None, output, "v3.18.0",
+                                      include_vr=False, include_horizon_fix=horizon)
+                BUILDER.validate_staged_package(output, "v3.18.0", True, horizon, False)
+                self.assertFalse((output / "ShaderCache-VR").exists())
+                config = ET.parse(output / "fomod/ModuleConfig.xml")
+                self.assertEqual([item.get("name") for item in config.findall(".//plugin")],
+                                 ["Skyrim SE/AE", "No prebuilt shader cache"])
+
+    def test_cli_rejects_empty_or_inconsistent_runtime_selection(self) -> None:
+        base = ["--core", "core", "--output", "output", "--version", "test"]
+        with self.assertRaises(SystemExit):
+            BUILDER.parse_args([*base, "--no-include-vr", "--no-include-se-ae"])
+        with self.assertRaises(SystemExit):
+            BUILDER.parse_args([*base, "--se-cache", "se", "--vr-cache", "vr", "--no-include-vr"])
+        args = BUILDER.parse_args([*base, "--se-cache", "se", "--no-include-vr"])
+        self.assertIsNone(args.vr_cache)
+
     def test_refuses_staging_inside_an_input_tree(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage the release AIO with one managed shader cache per runtime.
 
-The caller supplies extracted AIO, VR, and optionally SE archive roots.
+The caller supplies extracted AIO and selected runtime archive roots.
 Each runtime archive must contain one ``ShaderCache`` whose managed pack contains all
 supported compatibility variants. The staged result installs the AIO
 unconditionally and uses one manual FOMOD page to select a runtime.
@@ -94,7 +94,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--vr-cache",
-        required=True,
         type=Path,
         help="Extracted VR archive root containing one managed cache.",
     )
@@ -110,6 +109,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=True,
         help="Include Horizon Fix compatibility cache records (default: included).",
     )
+    parser.add_argument(
+        "--include-vr", action=argparse.BooleanOptionalAction, default=True,
+        help="Include the VR cache and installer choice (default: included).",
+    )
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--version", required=True)
     args = parser.parse_args(argv)
@@ -117,14 +120,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--se-cache is required unless --no-include-se-ae is set")
     if not args.include_se_ae and args.se_cache is not None:
         parser.error("--se-cache cannot be used with --no-include-se-ae")
+    if args.include_vr and args.vr_cache is None:
+        parser.error("--vr-cache is required unless --no-include-vr is set")
+    if not args.include_vr and args.vr_cache is not None:
+        parser.error("--vr-cache cannot be used with --no-include-vr")
+    if not args.include_se_ae and not args.include_vr:
+        parser.error("at least one runtime cache must be included")
     return args
 
 
-def selected_cache_variants(include_se_ae: bool) -> tuple[CacheVariant, ...]:
+def selected_cache_variants(include_se_ae: bool, include_vr: bool = True) -> tuple[CacheVariant, ...]:
+    if not include_se_ae and not include_vr:
+        raise SystemExit("at least one runtime cache must be included")
     return tuple(
-        variant
-        for variant in CACHE_VARIANTS
-        if include_se_ae or variant.runtime != RUNTIME_SE_AE
+        variant for variant in CACHE_VARIANTS
+        if (include_se_ae or variant.runtime != RUNTIME_SE_AE)
+        and (include_vr or variant.runtime != RUNTIME_VR)
     )
 
 
@@ -167,7 +178,7 @@ def add_selection_page(
 
 
 def build_module_config(
-    include_se_ae: bool = True, include_horizon_fix: bool = True
+    include_se_ae: bool = True, include_horizon_fix: bool = True, include_vr: bool = True
 ) -> ET.ElementTree:
     root = ET.Element(
         "config",
@@ -199,16 +210,17 @@ def build_module_config(
         if include_horizon_fix
         else "Includes standard Water shaders only; Horizon Fix compatibility is not bundled."
     )
-    add_option(
-        runtime_plugins,
-        name="Skyrim VR",
-        description=(
-            "Install the prebuilt shader cache compiled for Skyrim VR. "
-            + compatibility_description
-        ),
-        flag=RUNTIME_FLAG,
-        value=RUNTIME_VR,
-    )
+    if include_vr:
+        add_option(
+            runtime_plugins,
+            name="Skyrim VR",
+            description=(
+                "Install the prebuilt shader cache compiled for Skyrim VR. "
+                + compatibility_description
+            ),
+            flag=RUNTIME_FLAG,
+            value=RUNTIME_VR,
+        )
     if include_se_ae:
         add_option(
             runtime_plugins,
@@ -233,7 +245,7 @@ def build_module_config(
 
     conditional_installs = ET.SubElement(root, "conditionalFileInstalls")
     patterns = ET.SubElement(conditional_installs, "patterns")
-    for variant in selected_cache_variants(include_se_ae):
+    for variant in selected_cache_variants(include_se_ae, include_vr):
         pattern = ET.SubElement(patterns, "pattern")
         dependencies = ET.SubElement(pattern, "dependencies", {"operator": "And"})
         ET.SubElement(
@@ -436,7 +448,7 @@ def flag_pairs(element: ET.Element) -> tuple[tuple[str, str], ...]:
     )
 
 
-def validate_module_config(config_path: Path, include_se_ae: bool = True) -> None:
+def validate_module_config(config_path: Path, include_se_ae: bool = True, include_vr: bool = True) -> None:
     try:
         root = ET.parse(config_path).getroot()
     except (OSError, ET.ParseError) as exc:
@@ -505,7 +517,8 @@ def validate_module_config(config_path: Path, include_se_ae: bool = True) -> Non
                     ("Skyrim SE/AE", RUNTIME_FLAG, RUNTIME_SE_AE),
                     ("No prebuilt shader cache", RUNTIME_FLAG, RUNTIME_NONE),
                 )
-                if include_se_ae or option[2] != RUNTIME_SE_AE
+                if (include_se_ae or option[2] != RUNTIME_SE_AE)
+                and (include_vr or option[2] != RUNTIME_VR)
             ),
         ),
     )
@@ -542,7 +555,7 @@ def validate_module_config(config_path: Path, include_se_ae: bool = True) -> Non
             raise SystemExit("manual FOMOD choices must set flags, not install files")
 
     patterns = root.findall("./conditionalFileInstalls/patterns/pattern")
-    variants = selected_cache_variants(include_se_ae)
+    variants = selected_cache_variants(include_se_ae, include_vr)
     if len(patterns) != len(variants):
         raise SystemExit(
             f"FOMOD must contain exactly {len(variants)} cache install patterns"
@@ -578,14 +591,14 @@ def validate_module_config(config_path: Path, include_se_ae: bool = True) -> Non
 
 def validate_staged_package(
     output: Path, version: str, include_se_ae: bool = True,
-    include_horizon_fix: bool = True,
+    include_horizon_fix: bool = True, include_vr: bool = True,
 ) -> None:
     core = output / CORE_DIRECTORY
     if not core.is_dir():
         raise SystemExit("staged FOMOD is missing its AIO Core directory")
     validate_core_plugin(core)
     shader_cache_abi = core_shader_cache_abi(core)
-    variants = selected_cache_variants(include_se_ae)
+    variants = selected_cache_variants(include_se_ae, include_vr)
     for variant in CACHE_VARIANTS:
         if variant not in variants:
             if path_entry_exists(output / variant.staging_directory):
@@ -597,7 +610,7 @@ def validate_staged_package(
         validate_cache_source(cache_directory, variant.runtime, shader_cache_abi, include_horizon_fix)
 
     fomod_directory = output / FOMOD_DIRECTORY
-    validate_module_config(fomod_directory / MODULE_CONFIG_FILE, include_se_ae)
+    validate_module_config(fomod_directory / MODULE_CONFIG_FILE, include_se_ae, include_vr)
     try:
         info_root = ET.parse(fomod_directory / INFO_FILE).getroot()
     except (OSError, ET.ParseError) as exc:
@@ -615,17 +628,23 @@ def validate_staged_package(
 def stage_package(
     core: Path,
     se_cache: Path | None,
-    vr_cache: Path,
+    vr_cache: Path | None,
     output: Path,
     version: str,
     *,
     include_se_ae: bool = True,
     include_horizon_fix: bool = True,
+    include_vr: bool = True,
 ) -> None:
+    selected_cache_variants(include_se_ae, include_vr)
     if include_se_ae and se_cache is None:
         raise SystemExit("--se-cache is required unless --no-include-se-ae is set")
     if not include_se_ae and se_cache is not None:
         raise SystemExit("--se-cache cannot be used with --no-include-se-ae")
+    if include_vr and vr_cache is None:
+        raise SystemExit("--vr-cache is required unless --no-include-vr is set")
+    if not include_vr and vr_cache is not None:
+        raise SystemExit("--vr-cache cannot be used with --no-include-vr")
     if not core.is_dir():
         raise SystemExit(f"missing extracted AIO tree: {core}")
     if not version.strip() or "\n" in version or "\r" in version:
@@ -644,7 +663,7 @@ def stage_package(
     validate_core_plugin(core)
     shader_cache_abi = core_shader_cache_abi(core)
     sources: dict[CacheVariant, Path] = {}
-    for variant in selected_cache_variants(include_se_ae):
+    for variant in selected_cache_variants(include_se_ae, include_vr):
         runtime_root = runtime_roots[variant.runtime]
         assert runtime_root is not None
         source = runtime_root / CACHE_DIRECTORY
@@ -665,14 +684,14 @@ def stage_package(
         fomod_directory = output / FOMOD_DIRECTORY
         fomod_directory.mkdir()
         write_installer_xml(
-            build_module_config(include_se_ae, include_horizon_fix),
+            build_module_config(include_se_ae, include_horizon_fix, include_vr),
             fomod_directory / MODULE_CONFIG_FILE,
         )
         write_installer_xml(
             build_info(version),
             fomod_directory / INFO_FILE,
         )
-        validate_staged_package(output, version, include_se_ae, include_horizon_fix)
+        validate_staged_package(output, version, include_se_ae, include_horizon_fix, include_vr)
     except (OSError, SystemExit):
         if output_owned:
             shutil.rmtree(output, ignore_errors=True)
@@ -684,11 +703,12 @@ def main() -> int:
     stage_package(
         args.core.resolve(),
         args.se_cache.resolve() if args.se_cache is not None else None,
-        args.vr_cache.resolve(),
+        args.vr_cache.resolve() if args.vr_cache is not None else None,
         args.output.resolve(),
         args.version,
         include_se_ae=args.include_se_ae,
         include_horizon_fix=args.include_horizon_fix,
+        include_vr=args.include_vr,
     )
     print(f"staged managed-cache FOMOD at {args.output.resolve()}")
     return 0

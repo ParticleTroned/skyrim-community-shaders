@@ -2,15 +2,16 @@
 
 `tools/release_worker.py` checkpoints the canonical shader compiler and
 uses `build-shader-cache.py` and `build-fomod-package.py` for validation,
-managed packs and installer assembly. It builds shipped SE/AE and VR
-caches with both Water compatibility variants. It never creates a tag,
-updates a GitHub release, publishes assets or changes power settings.
+managed packs and installer assembly. Its configuration selects runtimes,
+depth modes, Water compatibility and a canonical cache profile. It never
+creates a tag, updates a GitHub release, publishes assets or changes power
+settings.
 
 Use Windows with Python 3.12 or newer, the pinned environment from
 `tools/shader-cache-requirements.txt`, FXC, PowerShell 7 and optionally
 7-Zip. The production core must already have its original universal
-Release DLL and valid `CSX.BuildManifest.json`, with DevBench, Tracy and
-NVPerf disabled. This worker does not build the DLL.
+Release DLL and valid `CSX.BuildManifest.json`, with DevBench, Tracy,
+NVPerf and GPU crash logging disabled. This worker does not build the DLL.
 
 ## Prepare and run
 
@@ -49,6 +50,10 @@ values describe the required fields; replace every path and identity:
     "pluginVersion": "CSX <version>-VR",
     "fxc": "<SDK>/fxc.exe",
     "jobs": 8,
+    "runtimes": ["SE", "VR"],
+    "depthModes": ["off", "on"],
+    "includeHorizonFix": true,
+    "cacheProfile": "shipped",
     "python": "<pinned environment>/Scripts/python.exe",
     "pwsh": "<PowerShell>/pwsh.exe",
     "taskName": "CSX-Release-<unique name>"
@@ -60,10 +65,37 @@ and separate from source/core inputs. Junctions and symbolic links are
 rejected. `jobs` accepts integers from 1 through 64. Tune concurrency for
 the machine's memory and battery budget.
 
+The example selects every shipped runtime, both Reverse Z modes, and
+standard plus Horizon Fix Water variants. For a VR-only build without
+Horizon Fix, set `runtimes` to `["VR"]` and `includeHorizonFix` to `false`.
+`["SE"]` selects SE/AE alone. `depthModes` accepts `["off"]`, `["on"]`,
+or both; both modes share one managed cache per runtime, with automatic
+selection of matching records in the game.
+
+Runtime and profile names are validated against the frozen canonical
+builder. `cacheProfile` can select another supported profile, such as
+`patka` with VR and Horizon Fix excluded. Unsupported combinations fail
+before compilation. No worker edits are needed to change these selections.
+An SE/AE-only AIO also requires a frozen FOMOD assembler with
+`--no-include-vr` support; older assemblers still support VR-only and
+combined installers. Unsupported installer selections fail before compiling.
+For compatibility, configurations omitting the new fields retain the
+original defaults: both runtimes, Reverse Z off, Horizon Fix included,
+and the shipped profile.
+
+The effective selection is part of the build and package identities.
+Use a new task directory when changing the matrix or source inputs;
+existing checkpoints and completed archives are never relabeled for a
+different configuration. Completed-cache reuse validates the exact
+requested depth modes and their record coverage.
+
 For a complete AIO, add `package` with `version` (`csx<version>`),
 `sevenZip`, `pwsh` and `archiveName`
-(`CSX_AIO-<version>-Production-ShaderCache-FOMOD.7z`). Executable fields
-are absolute paths. Omit `package` to stop after both runtime caches.
+(`CSX_AIO-<version>-Production-ShaderCache-FOMOD.7z`). A descriptive archive
+suffix can identify the selected variants; names must start with the
+matching `CSX_AIO-<version>-` prefix, end in `.7z`, and contain no paths.
+Executable fields are absolute paths. Omit `package` to stop after the
+selected runtime caches. The installer includes only those runtimes.
 
 Run the copied Python worker with `--config <config.json>`, or run its
 copied `Register-ReleaseWorker.ps1 -Config <config.json>` to register and
@@ -80,15 +112,20 @@ sleep. After shutdown, interruption or process failure, the next run
 reuses verified completed compiler checkpoints. Logon is required after
 a reboot. No work executes while the computer is asleep or powered off.
 
-All writable destinations have OS ownership locks. A Windows job object
-terminates compiler descendants when their Python owner dies. Stopping
-the scheduled launcher can leave Python running; check the exact PID and
-command in `state/status.json` before stopping an owned process. The
-status is a phase receipt, not a liveness heartbeat. Duplicate workers
+The task root and individual writable destinations have OS ownership
+locks, including workers with separate workspaces targeting one archive.
+Archive names cannot overlap configured inputs or directories. A Windows
+job object terminates compiler descendants when their Python owner dies.
+Stopping the scheduled launcher can leave Python running; match the PID in
+`state/status.json` to the live process command before stopping an owned
+process. The status is a phase receipt, not a liveness heartbeat. Duplicate workers
 exit with code 75; the scheduled launcher treats that as a benign skip.
 
 Checkpoints verify compiler inputs, byte count, SHA-256 and shader stage.
 Missing, corrupt or previously adopted raw outputs are recompiled.
+Helper checkpoints use the canonical compiler's bounded pool and replay
+saved diagnostics. Older frozen compilers retain their existing invocation
+path and warnings in the append-only worker log.
 Unchanged non-Water permutations can be reused between compatibility
 variants. Rejected and interrupted output is retained; do not delete
 checkpoints to recover from a quiet compiler. Compilation can be slow.
@@ -97,6 +134,13 @@ Input changes fail closed. Use a new task directory for different source,
 core, compiler or worker implementations. Logs and atomic phase receipts
 remain under `state`. After completion the launcher disables only its
 verified owned task. Cleanup failure does not invalidate completed work.
+
+Partial shader-tree copies are retained under `state/displaced` and
+rebuilt from the verified source snapshot. Interrupted publication
+directories and runtime output without a completion receipt are retained
+there before the canonical publisher retries. Compiler, worker, source
+and core fingerprints are checked again before publishing caches and
+starting installer assembly.
 
 Packaging fingerprints all core/cache bytes and installer inputs. Each
 new archive is tested, fully extracted with CMake, structurally validated

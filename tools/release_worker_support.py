@@ -7,6 +7,7 @@ import ctypes
 import os
 from pathlib import Path
 import re
+import uuid
 
 from build_provenance import sha256_file
 
@@ -37,11 +38,59 @@ def file_inventory(root: Path) -> dict:
     return result
 
 
+def retain_interrupted(path: Path, state: Path, owner: Path) -> Path:
+    """Preserve interrupted owned output without following links or deleting data."""
+    path, state, owner = (checked_path(value) for value in (path, state, owner))
+    if path == owner or not path.is_relative_to(owner) or state.is_relative_to(path):
+        raise ValueError("Interrupted output must be strictly inside its owning directory")
+    file_inventory(path)
+    destination = checked_path(state / "displaced" / (path.name + "-" + uuid.uuid4().hex))
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    path.replace(destination)
+    return destination
+
+
+def release_archive_path(config: dict) -> Path:
+    """Keep the final archive separate from every configured input and directory."""
+    root = checked_path(Path(config["taskRoot"]))
+    archive = checked_path(root / config["package"]["archiveName"])
+    protected = [Path(config[name]) for name in ("repository", "core", "state", "workspace", "output", "fxc")]
+    protected.extend(Path(config[name]) for name in ("python", "pwsh") if name in config)
+    protected.extend(Path(config["package"][name]) for name in ("sevenZip", "pwsh"))
+    if (archive.parent != root or archive in (checked_path(path) for path in protected)
+            or (archive.exists() and not archive.is_file())):
+        raise ValueError("Release archive overlaps an input or directory")
+    return archive
+
+
+def cache_selection(config: dict) -> dict:
+    """Normalize explicit build selections while retaining legacy defaults."""
+    runtimes = config.get("runtimes", ["SE", "VR"])
+    depths = config.get("depthModes", ["off"])
+    profile = config.get("cacheProfile", "shipped")
+    horizon = config.get("includeHorizonFix", True)
+    if (not isinstance(runtimes, list) or not 1 <= len(runtimes) <= 16
+            or any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", value) for value in runtimes)
+            or len(set(runtimes)) != len(runtimes)):
+        raise ValueError("runtimes must be a nonempty list of distinct runtime names")
+    if (not isinstance(depths, list) or not depths
+            or any(not isinstance(value, str) or value not in ("off", "on") for value in depths)
+            or len(set(depths)) != len(depths)):
+        raise ValueError("depthModes must select off, on, or both without duplicates")
+    if not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9_-]{1,64}", profile):
+        raise ValueError("cacheProfile must name a canonical cache profile")
+    if type(horizon) is not bool:
+        raise ValueError("includeHorizonFix must be a boolean")
+    return {"runtimes": sorted(runtimes), "depthModes": sorted(depths),
+            "cacheProfile": profile, "includeHorizonFix": horizon}
+
+
 def validate_config(config: dict) -> dict:
     """Validate all paths and bounds before creating directories or locking."""
     required = {"repository", "taskRoot", "workspace", "output", "state", "core", "fxc",
                 "sourceCommit", "pluginVersion", "jobs"}
-    optional = {"package", "python", "pwsh", "taskName"}
+    optional = {"package", "python", "pwsh", "taskName", "runtimes", "depthModes",
+                "cacheProfile", "includeHorizonFix"}
     if not isinstance(config, dict) or not required <= config.keys() or config.keys() - required - optional:
         raise ValueError("Invalid worker configuration fields; see the release worker guide")
     if type(config["jobs"]) is not int or not 1 <= config["jobs"] <= 64:
@@ -70,7 +119,7 @@ def validate_config(config: dict) -> dict:
             raise ValueError(f"Missing {name} directory")
     if not paths["fxc"].is_file():
         raise ValueError("Missing FXC executable")
-    result = {**config, **{key: str(value) for key, value in paths.items()}}
+    result = {**config, **cache_selection(config), **{key: str(value) for key, value in paths.items()}}
     if "package" in config:
         package = config["package"]
         if not isinstance(package, dict) or set(package) != {"version", "sevenZip", "pwsh", "archiveName"}:
@@ -78,8 +127,9 @@ def validate_config(config: dict) -> dict:
         version = config["pluginVersion"].removeprefix("CSX ").removesuffix("-VR")
         if package["version"] != "csx" + version:
             raise ValueError("Package and plugin versions differ")
-        expected_name = f"CSX_AIO-{version}-Production-ShaderCache-FOMOD.7z"
-        if package["archiveName"] != expected_name:
+        archive_name = package["archiveName"]
+        if (not isinstance(archive_name, str) or not re.fullmatch(
+                rf"CSX_AIO-{re.escape(version)}-[A-Za-z0-9][A-Za-z0-9._-]{{0,180}}\.7z", archive_name)):
             raise ValueError("Unexpected release archive name")
         result["package"] = dict(package)
         for name in ("sevenZip", "pwsh"):
@@ -94,9 +144,21 @@ def validate_config(config: dict) -> dict:
             raise ValueError(f"Missing launcher executable: {name}")
         if name in config:
             result[name] = str(checked_path(Path(config[name])))
-    if "taskName" in config and not re.fullmatch(r"CSX-Release-[A-Za-z0-9_.-]{1,100}", config["taskName"]):
+    if "package" in result:
+        release_archive_path(result)
+    if "taskName" in config and (not isinstance(config["taskName"], str)
+                                or not re.fullmatch(r"CSX-Release-[A-Za-z0-9_.-]{1,100}", config["taskName"])):
         raise ValueError("taskName must be a simple CSX-Release-* name")
     return result
+
+
+@contextlib.contextmanager
+def worker_ownership(config: dict):
+    """Serialize both final archives and every independently shared destination."""
+    with contextlib.ExitStack() as owners:
+        for directory in sorted(Path(config[name]) for name in ("taskRoot", "state", "workspace", "output")):
+            owners.enter_context(exclusive_owner(directory / "owner.lock"))
+        yield
 
 
 @contextlib.contextmanager

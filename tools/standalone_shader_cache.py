@@ -218,8 +218,8 @@ def resolve_tasks(runtime: str, features: dict[str, bool], global_state: str, *,
     return result
 
 
-def compile_tasks(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fxc: str, jobs: int) -> None:
-    """Compile bounded requests; reject missing sources, failed FXC or bad DXBC."""
+def compile_tasks(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fxc: str, jobs: int, *, task_runner=None) -> None:
+    """Compile bounded requests, optionally wrapping each invocation for checkpoint reuse."""
     if not 0 < len(tasks) <= 4096 or jobs < 1:
         raise ValueError("invalid standalone compile workload")
     for request in tasks.values():
@@ -228,7 +228,7 @@ def compile_tasks(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fx
             raise ValueError(f"missing or escaped standalone source: {source}")
     (cache_dir / "Standalone").mkdir(exist_ok=True)
 
-    def compile_one(item):
+    def compile_default(item):
         relative, request = item
         destination = cache_dir / relative
         command = [fxc, "/nologo", "/T", request["profile"], "/E", request["entry"], "/O3", "/Ges", "/Vd", "/I", str(shader_root), "/Fo", str(destination)]
@@ -239,9 +239,14 @@ def compile_tasks(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fx
         diagnostics = result.stdout + result.stderr
         if result.returncode:
             raise RuntimeError(f"standalone shader failed: {relative}\n{diagnostics}")
-        if diagnostics.strip():
-            print(f"{request['source']}: {diagnostics.strip()}")
         validate_dxbc(destination.read_bytes(), STAGES[request["profile"]][1])
+        return diagnostics
+
+    def compile_one(item):
+        diagnostics = (task_runner(item, lambda: compile_default(item))
+                       if task_runner is not None else compile_default(item))
+        if diagnostics.strip():
+            print(f"{item[1]['source']}: {diagnostics.strip()}")
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(compile_one, tasks.items()))

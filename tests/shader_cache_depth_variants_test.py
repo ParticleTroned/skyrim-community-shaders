@@ -18,7 +18,8 @@ import shader_cache_packaging_test as packaging
 from shader_cache_packaging_test import BUILDER, REPO
 from fomod_package_test import BUILDER as FOMOD
 
-RUNTIME_TEST = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None
+RUNTIME_TEST = (Path(sys.argv.pop(1)).resolve()
+                if __name__ == "__main__" and len(sys.argv) > 1 and not sys.argv[1].startswith("-") else None)
 
 
 class DepthVariantTests(unittest.TestCase):

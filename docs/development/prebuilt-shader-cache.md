@@ -819,6 +819,11 @@ For the normal two-runtime FOMOD, omit the exclusion flag (or pass
 `--include-se-ae`) and supply both `--se-cache` and `--vr-cache`.
 `--no-include-se-ae` together with `--se-cache` is an argument error.
 
+For an SE/AE-only cache installer, pass `--no-include-vr`, omit
+`--vr-cache`, and supply `--se-cache`. This stages `Core`,
+`ShaderCache-SE-AE`, and `fomod`. At least one runtime must be included;
+supplying a cache for an excluded runtime is an argument error.
+
 In a manual **Release: Build Artifacts** workflow run, clear `include-se-ae`
 to build and package only the VR cache. This skips the SE/AE compilation job,
 archive download, and FOMOD payload. The workflow's existing tag and release

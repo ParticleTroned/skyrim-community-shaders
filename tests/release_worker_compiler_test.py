@@ -9,15 +9,41 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "tools/release_worker.py"
+sys.path.insert(0, str(ROOT / "tools"))
 
 
 @unittest.skipUnless(os.environ.get("CSX_TEST_FXC") and sys.platform == "win32", "Set CSX_TEST_FXC to run real Windows FXC recovery")
 class CompilerResumeTests(unittest.TestCase):
+    def test_checkpointed_helpers_match_direct_fxc_and_reuse_without_compiling(self):
+        import standalone_shader_cache as helpers
+        from release_worker import checkpoint_helpers
+        from release_worker_support import file_inventory
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shader_root = root / "Shaders"
+            shader_root.mkdir()
+            (shader_root / "Test.hlsl").write_text("float4 main() : SV_Target { return float4(MODE, 0, 0, 1); }")
+            direct, checkpointed = root / "direct", root / "checkpointed"
+            direct.mkdir()
+            checkpointed.mkdir()
+            tasks = {f"Standalone/{index}.cso": {"source": "Test.hlsl", "profile": "ps_5_0", "entry": "main",
+                                               "defines": [("MODE", str(index))]} for index in range(2)}
+            fxc = os.environ["CSX_TEST_FXC"]
+            helpers.compile_tasks(tasks, shader_root, direct, fxc, 2)
+            checkpoint_helpers(helpers.compile_tasks, tasks, shader_root, checkpointed, fxc, 2,
+                               root / "state", Path(helpers.__file__))
+            self.assertEqual(file_inventory(direct), file_inventory(checkpointed))
+            with patch.object(helpers.subprocess, "run", side_effect=AssertionError("Warm reuse invoked FXC")):
+                checkpoint_helpers(helpers.compile_tasks, tasks, shader_root, checkpointed, fxc, 2,
+                                   root / "state", Path(helpers.__file__))
+            self.assertEqual(file_inventory(direct), file_inventory(checkpointed))
+
     def test_interrupted_real_compile_resumes_and_changed_sources_miss(self):
         fxc = os.environ["CSX_TEST_FXC"]
         with tempfile.TemporaryDirectory() as temporary:

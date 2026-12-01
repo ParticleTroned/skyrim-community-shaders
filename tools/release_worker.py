@@ -1,9 +1,8 @@
-"""Resume both release cache runtimes using the canonical compiler and packer."""
+"""Resume selected release cache variants with the canonical compiler and packer."""
 
 from __future__ import annotations
 
 import argparse
-import contextlib
 import importlib.util
 import importlib.metadata
 import inspect
@@ -19,8 +18,11 @@ from pathlib import Path
 
 
 from release_worker_support import (
-    AlreadyRunning, checked_path, exclusive_owner, file_inventory, own_process_job, validate_config,
+    AlreadyRunning, cache_selection, checked_path, file_inventory, own_process_job,
+    retain_interrupted, validate_config, worker_ownership,
 )
+from release_worker_package import finish_package, package_runtime_options
+from shader_compile_checkpoints import Checkpoints, atomic_json
 
 
 def load_module(name: str, path: Path):
@@ -48,7 +50,6 @@ def compile_mode(config: dict) -> int:
     config = validate_config(config)
     verify_compiler_pin(Path(config["repository"]))
     builder = canonical_modules(config)
-    from shader_compile_checkpoints import Checkpoints
     from build_provenance import sha256_file, tree_digest
     from shader_cache_manifest import compile_task_defines
     adapter = load_module("canonical_shader_adapter", Path(config["repository"]) / "tools/shader_cache_compile.py")
@@ -130,43 +131,163 @@ def compile_mode(config: dict) -> int:
 
 def checkpoint_helpers(original, tasks, shader_root, cache_dir, fxc, jobs, state, implementation):
     """Checkpoint helpers individually while retaining the canonical FXC invocation."""
-    from shader_compile_checkpoints import Checkpoints
     from build_provenance import sha256_file, tree_digest
     import standalone_shader_cache
+    if not 0 < len(tasks) <= 4096 or not 1 <= jobs <= 64:
+        raise ValueError("Invalid standalone checkpoint workload")
     store = Checkpoints(state / "objects")
     shared = {"kind": "standalone", "shaderRoot": str(shader_root.resolve()),
               "shaderTree": tree_digest(shader_root), "compiler": sha256_file(Path(fxc)),
               "implementation": sha256_file(implementation)}
 
-    def one(item):
+    def one(item, compile_one):
         relative, request = item
         destination = cache_dir / relative
-        if not destination.resolve().is_relative_to(cache_dir.resolve()):
+        if not checked_path(destination).is_relative_to(checked_path(cache_dir)):
             raise RuntimeError("Standalone checkpoint escaped the task cache")
         inputs = {**shared, "request": {key: value for key, value in request.items() if key != "compile_digest"}}
         extension = standalone_shader_cache.STAGES[request["profile"]][1]
-        if store.restore(inputs, destination, extension) is None:
-            original({relative: request}, shader_root, cache_dir, fxc, 1)
-            store.save(inputs, destination, extension)
+        record = store.restore(inputs, destination, extension)
+        if record is None:
+            diagnostics = compile_one()
+            record = store.save(inputs, destination, extension, diagnostics=diagnostics)
+        return record["diagnostics"]
 
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        list(pool.map(one, tasks.items()))
+    if "task_runner" in inspect.signature(original).parameters:
+        original(tasks, shader_root, cache_dir, fxc, jobs, task_runner=one)
+    else:
+        # Older frozen compilers retain diagnostics in the append-only worker log.
+        def legacy(item):
+            def compile_one():
+                original(dict([item]), shader_root, cache_dir, fxc, 1)
+                return ""
+            one(item, compile_one)
+
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            list(pool.map(legacy, tasks.items()))
+
+
+def build_selection(config: dict, builder) -> dict:
+    """Validate requested capabilities against the frozen canonical builder."""
+    selection = cache_selection(config)
+    unknown = set(selection["runtimes"]) - builder.configs_for(Path(config["repository"])).keys()
+    if unknown:
+        raise ValueError(f"Unsupported cache runtimes: {', '.join(sorted(unknown))}")
+    profile = builder.CACHE_PROFILES.get(selection["cacheProfile"])
+    if profile is None:
+        raise ValueError(f"Unsupported cache profile: {selection['cacheProfile']}")
+    builder.validate_cache_profile(profile, selection["runtimes"])
+    variants = builder.compile_variants_for(profile, selection["includeHorizonFix"])
+    if selection["includeHorizonFix"] and builder.HORIZON_FIX_CACHE_VARIANT not in variants:
+        raise ValueError("The selected cache profile does not support Horizon Fix variants")
+    return selection
+
+
+def runtime_build_options(selection: dict, builder) -> dict:
+    """Translate the selected matrix to the canonical runtime builder options."""
+    return {"profile": builder.CACHE_PROFILES[selection["cacheProfile"]],
+            "include_horizon_fix": selection["includeHorizonFix"],
+            "reverse_z_enabled": selection["depthModes"] == ["on"],
+            "both_depth_conventions": len(selection["depthModes"]) == 2}
+
+
+def canonical_fomod(config: dict, selection: dict):
+    """Reject unsupported installer selections before starting compilation."""
+    fomod = load_module("release_fomod_validation", Path(config["repository"]) / "tools/build-fomod-package.py")
+    if "package" in config:
+        package_runtime_options(selection, fomod)
+    return fomod
+
+
+def validate_selected_cache(root: Path, runtime: str, abi: str, selection: dict, fomod) -> None:
+    """Require the requested depth matrix on fresh output and completed-cache reuse."""
+    fomod.validate_cache_source(root / "ShaderCache", "SE-AE" if runtime == "SE" else runtime,
+                                abi, selection["includeHorizonFix"])
+    manifest = json.loads((root / "ShaderCache/PackManifest.json").read_bytes())
+    depths = fomod.SHADER_CACHE_CONTRACT.validate_depth_variants(
+        manifest.get("depthVariants"), manifest["compatibilityVariants"])
+    if set(depths) != set(selection["depthModes"]):
+        raise ValueError(f"Completed {runtime} cache does not match the requested depth matrix")
+
+
+def prepare_shader_stage(snapshot: Path, stage: Path, state: Path, workspace: Path, builder) -> None:
+    """Recreate interrupted staging from the verified immutable snapshot."""
+    if stage.exists():
+        expected, actual = file_inventory(snapshot), file_inventory(stage)
+        if not stage.is_dir() or any(expected.get(name) != item for name, item in actual.items()):
+            retain_interrupted(stage, state, workspace)
+        elif actual == expected:
+            return
+    builder.shutil.copytree(snapshot, stage, dirs_exist_ok=True)
+
+
+def prepare_runtime_publication(output: Path, runtime: str, state: Path, builder) -> None:
+    """Retain incomplete publication state before the canonical publisher retries."""
+    for path in (output / f".{runtime}.publishing", output / f".{runtime}.previous", output / runtime):
+        checked_path(path)
+        if path.exists():
+            if path.name == runtime and not builder.is_replaceable_runtime_output(path):
+                raise ValueError(f"Refusing to replace unrecognized runtime output: {path}")
+            retain_interrupted(path, state, output)
+
+
+def immutable_inputs(config: dict) -> dict:
+    """Fingerprint all compiler, worker and release inputs at publication boundaries."""
+    from build_provenance import sha256_file
+    import hlslkit.compile_shaders
+    compiler_package = Path(hlslkit.compile_shaders.__file__).parent
+    return {
+        "packages": {item.metadata["Name"]: item.version for item in importlib.metadata.distributions()},
+        "compiler": sha256_file(Path(config["fxc"])),
+        "compilerPackage": {name: value for name, value in file_inventory(compiler_package).items()
+                            if name.endswith(".py")},
+        "source": source_inventory(Path(config["repository"])), "core": file_inventory(Path(config["core"])),
+        "worker": {name: sha256_file(Path(__file__).with_name(name)) for name in
+                   ("release_worker.py", "release_worker_support.py", "shader_compile_checkpoints.py",
+                    "release_worker_package.py", "build_provenance.py", "shader_bytecode.py")},
+    }
+
+
+def assert_inputs_unchanged(config: dict, identity: dict) -> None:
+    if any(identity.get(name) != value for name, value in immutable_inputs(config).items()):
+        raise ValueError("Build inputs changed during compilation; use a new task root")
+
+
+def production_core_abi(config: dict) -> str:
+    """Verify the universal production DLL against its exact producer manifest."""
+    from build_provenance import sha256_file, validate_manifest_identity
+    core = Path(config["core"])
+    manifest = json.loads((core / "SKSE/Plugins/CSX.BuildManifest.json").read_bytes())
+    validate_manifest_identity(manifest)
+    build = manifest["identity"]["build"]
+    expected_options = {"DEVBENCH_BRIDGE": "OFF", "TRACY_SUPPORT": "OFF", "NVPERF_SUPPORT": "OFF",
+                        "CSX_GPU_CRASH_LOGGING": "OFF", "ENABLE_SKYRIM_SE": "ON",
+                        "ENABLE_SKYRIM_AE": "ON", "ENABLE_SKYRIM_VR": "ON"}
+    if (build["configuration"] != "Release" or build["pluginVersion"] != config["pluginVersion"]
+            or any(build["options"].get(name) != value for name, value in expected_options.items())
+            or manifest["identity"]["source"]["dirty"] is not False):
+        raise ValueError("Release worker requires a clean universal production core")
+    if manifest["identity"]["source"]["commit"] != config["sourceCommit"]:
+        raise RuntimeError("Release core source identity changed")
+    dll = core / "SKSE/Plugins/CommunityShaders.dll"
+    if (sha256_file(dll) != manifest["artifact"]["sha256"]
+            or dll.stat().st_size != manifest["artifact"]["sizeBytes"]):
+        raise RuntimeError("Release production DLL differs from its producer manifest")
+    return manifest["identity"]["shaderCache"]["abiId"]
 
 
 def worker_mode(config_path: Path, config: dict) -> int:
-    from shader_compile_checkpoints import atomic_json
-    from build_provenance import sha256_file
     config = validate_config(config)
     builder = canonical_modules(config)
+    selection = build_selection(config, builder)
+    fomod = canonical_fomod(config, selection)
+    profile = builder.CACHE_PROFILES[selection["cacheProfile"]]
     state = Path(config["state"])
     workspace = Path(config["workspace"])
     output = Path(config["output"])
     source = Path(config["repository"])
     core = Path(config["core"])
-    with contextlib.ExitStack() as owners:
-        # Lock each destination, so different state directories cannot share writers.
-        for directory in sorted((state, workspace, output)):
-            owners.enter_context(exclusive_owner(directory / "owner.lock"))
+    with worker_ownership(config):
         job_handle = own_process_job()
         status_path = state / "status.json"
 
@@ -176,49 +297,25 @@ def worker_mode(config_path: Path, config: dict) -> int:
 
         try:
             status("validate-inputs")
-            core_manifest = json.loads((core / "SKSE/Plugins/CSX.BuildManifest.json").read_bytes())
-            from build_provenance import validate_manifest_identity
-            validate_manifest_identity(core_manifest)
-            build = core_manifest["identity"]["build"]
-            expected_options = {"DEVBENCH_BRIDGE": "OFF", "TRACY_SUPPORT": "OFF", "NVPERF_SUPPORT": "OFF",
-                                "ENABLE_SKYRIM_SE": "ON", "ENABLE_SKYRIM_AE": "ON", "ENABLE_SKYRIM_VR": "ON"}
-            if (build["configuration"] != "Release" or build["pluginVersion"] != config["pluginVersion"]
-                    or any(build["options"].get(name) != value for name, value in expected_options.items())
-                    or core_manifest["identity"]["source"]["dirty"]):
-                raise ValueError("Release worker requires a clean universal production core")
-            abi = core_manifest["identity"]["shaderCache"]["abiId"]
-            if core_manifest["identity"]["source"]["commit"] != config["sourceCommit"]:
-                raise RuntimeError("Release core source identity changed")
-            dll = core / "SKSE/Plugins/CommunityShaders.dll"
-            if (sha256_file(dll) != core_manifest["artifact"]["sha256"]
-                    or dll.stat().st_size != core_manifest["artifact"]["sizeBytes"]):
-                raise RuntimeError("Release production DLL differs from its producer manifest")
-            import hlslkit.compile_shaders
+            abi = production_core_abi(config)
             verify_compiler_pin(source)
-            # Include imported hlslkit helpers, not only its CLI module.
-            compiler_package = Path(hlslkit.compile_shaders.__file__).parent
             input_identity = {
                 "schema": 2, "sourceCommit": config["sourceCommit"],
                 "python": sys.version,
-                "packages": {item.metadata["Name"]: item.version for item in importlib.metadata.distributions()},
-                "compiler": sha256_file(Path(config["fxc"])),
-                "compilerPackage": {name: value for name, value in file_inventory(compiler_package).items()
-                                    if name.endswith(".py")},
-                "source": source_inventory(source), "core": file_inventory(core),
-                "worker": {name: sha256_file(Path(__file__).with_name(name)) for name in
-                           ("release_worker.py", "release_worker_support.py", "shader_compile_checkpoints.py",
-                            "release_worker_package.py", "build_provenance.py", "shader_bytecode.py")},
-                "version": config["pluginVersion"], "abi": abi,
+                **immutable_inputs(config),
+                "version": config["pluginVersion"], "abi": abi, "selection": selection,
             }
             identity_path = state / "inputs-v2.json"
             if identity_path.exists() and json.loads(identity_path.read_bytes()) != input_identity:
                 raise RuntimeError("Build inputs changed; use a new task root for different inputs")
             atomic_json(identity_path, input_identity)
-            distribution = builder.derive_distribution_profile(source)
+            distribution = (builder.derive_distribution_profile(source)
+                            if profile.name == builder.SHIPPED_CACHE_PROFILE.name else None)
             snapshots = {}
-            for runtime in ("SE", "VR"):
+            for runtime in selection["runtimes"]:
                 snapshot = state / f"source-{runtime}"
-                exclusions = distribution.excluded_packages if runtime == "SE" else frozenset(builder.NON_SHIPPED_PACKAGES)
+                exclusions = (distribution.excluded_packages if runtime == "SE" and distribution is not None
+                              else frozenset(builder.NON_SHIPPED_PACKAGES))
                 # Always derive and verify a fresh candidate, even after interrupted snapshot creation.
                 candidate = state / f".source-{runtime}-{uuid.uuid4().hex}"
                 builder.stage_merged_shaders(source, candidate, exclusions)
@@ -237,22 +334,15 @@ def worker_mode(config_path: Path, config: dict) -> int:
             os.environ["CSX_RELEASE_WORKER_CONFIG"] = str(config_path.resolve())
             compiler, yaml, write_manifest = builder.require_compile_tools()
             compiler = (sys.executable, str(Path(__file__).resolve()), "compile")
-            fomod = load_module("release_fomod_validation", source / "tools/build-fomod-package.py")
             original_helpers = builder.standalone_shader_cache.compile_tasks
             builder.standalone_shader_cache.compile_tasks = lambda tasks, stage, cache, fxc, jobs: checkpoint_helpers(
                 original_helpers, tasks, stage, cache, fxc, jobs, state, source / "tools/standalone_shader_cache.py")
-            for runtime in ("SE", "VR"):
+            for runtime in selection["runtimes"]:
                 status(runtime)
-                if source_inventory(source) != input_identity["source"] or file_inventory(core) != input_identity["core"]:
-                    raise ValueError("Release inputs changed during compilation")
+                assert_inputs_unchanged(config, input_identity)
                 snapshot = snapshots[runtime]
                 stage = workspace / f"staged-shaders-{runtime}"
-                if stage.exists():
-                    expected = file_inventory(snapshot)
-                    actual = file_inventory(stage)
-                    if any(expected.get(name) != item for name, item in actual.items()):
-                        raise RuntimeError(f"{runtime} preserved shader tree differs from release source")
-                builder.shutil.copytree(snapshot, stage, dirs_exist_ok=True)
+                prepare_shader_stage(snapshot, stage, state, workspace, builder)
                 marker = state / f"complete-{runtime}-v2.json"
                 published = output / runtime
                 if marker.exists() and published.exists():
@@ -260,28 +350,27 @@ def worker_mode(config_path: Path, config: dict) -> int:
                     if (expected["inputs"] != input_identity
                             or managed_fingerprint(published, builder) != expected["files"]):
                         raise RuntimeError(f"Published {runtime} cache or build inputs changed")
-                    fomod.validate_cache_source(published / "ShaderCache", "SE-AE" if runtime == "SE" else "VR", abi, True)
+                    validate_selected_cache(published, runtime, abi, selection, fomod)
                     print(f"{runtime}: preserved completed runtime verified", flush=True)
                     continue
                 candidate, counts, sections = builder.build_runtime(
                     source_root=source, stage=stage, workspace=workspace, runtime=runtime,
                     config_path=builder.configs_for(source)[runtime], plugin_version=config["pluginVersion"],
                     jobs=config["jobs"], fxc=config["fxc"], compiler=compiler, yaml=yaml,
-                    write_manifest=write_manifest, profile=builder.SHIPPED_CACHE_PROFILE,
-                    distribution_profile=distribution, include_horizon_fix=True, reverse_z_enabled=False)
-                if (file_inventory(stage) != file_inventory(snapshot)
-                        or source_inventory(source) != input_identity["source"]
-                        or file_inventory(core) != input_identity["core"]
-                        or sha256_file(Path(config["fxc"])) != input_identity["compiler"]):
+                    write_manifest=write_manifest, distribution_profile=distribution,
+                    **runtime_build_options(selection, builder))
+                if file_inventory(stage) != file_inventory(snapshot):
                     raise ValueError("Build inputs changed before cache publication")
-                fomod.validate_cache_source(candidate / "ShaderCache", "SE-AE" if runtime == "SE" else "VR", abi, True)
+                assert_inputs_unchanged(config, input_identity)
+                validate_selected_cache(candidate, runtime, abi, selection, fomod)
+                prepare_runtime_publication(output, runtime, state, builder)
                 builder.publish_runtime_cache(candidate, output, runtime)
                 atomic_json(marker, {"inputs": input_identity, "files": managed_fingerprint(published, builder),
                                      "blobCounts": counts, "featureSections": sections})
                 print(f"{runtime}: complete and checkpointed: {counts}", flush=True)
             if "package" in config:
                 status("package")
-                from release_worker_package import finish_package
+                assert_inputs_unchanged(config, input_identity)
                 finish_package(config, fomod)
             status("finished", "complete")
             return 0
@@ -323,7 +412,10 @@ def main() -> int:
     arguments = parser.parse_args()
     config = json.loads(arguments.config.read_text(encoding="utf-8-sig"))
     if arguments.validate_config:
-        print(json.dumps(validate_config(config)))
+        config = validate_config(config)
+        selection = build_selection(config, canonical_modules(config))
+        canonical_fomod(config, selection)
+        print(json.dumps(config))
         return 0
     try:
         return worker_mode(arguments.config, config)

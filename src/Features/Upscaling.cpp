@@ -1730,6 +1730,22 @@ namespace
 				   a_right.resources);
 	}
 
+	bool HasMatchingVRStableResourceKey(const Upscaling::VRRenderScaleProfileSnapshot& stable)
+	{
+		using Method = Upscaling::UpscaleMethod;
+		using Backend = Upscaling::VRRenderScaleBackendKind;
+		const auto& resources = stable.resources;
+		const bool backendMatches = (stable.method == Method::kDLSS && resources.backend == Backend::DLSS) ||
+		                            (stable.method == Method::kFSR && (resources.backend == Backend::FSRHost ||
+																		  resources.backend == Backend::FSRRuntime || resources.backend == Backend::FSR4Runtime));
+		return resources.valid && resources.active && resources.method == stable.method && backendMatches &&
+		       resources.qualityMode == std::min(stable.qualityMode, Upscaling::kQualityModeMaxIndex) &&
+		       resources.dlssPreset == Upscaling::ClampDLSSPresetUInt(stable.dlssPreset) &&
+		       resources.renderEyeWidth == stable.renderEyeWidth && resources.renderEyeHeight == stable.renderEyeHeight &&
+		       resources.displayEyeWidth == stable.displayEyeWidth && resources.displayEyeHeight == stable.displayEyeHeight &&
+		       resources.contextCount == 2u;
+	}
+
 	bool HasExactVRRenderScaleStableStereoPresentation(
 		const Upscaling::VRRenderScaleProfileSnapshot& a_stable,
 		const Upscaling::VRRenderScalePresentationSnapshot& a_presentation,
@@ -22266,20 +22282,7 @@ bool Upscaling::HasTruthfulStableVRVendorResources(
 		return false;
 	}
 
-	const auto& resources = a_stable.resources;
-	const bool resourceKeyMatches =
-		resources.valid &&
-		resources.active &&
-		resources.method == a_stable.method &&
-		resources.backend != VRRenderScaleBackendKind::None &&
-		resources.qualityMode == std::min(a_stable.qualityMode, kQualityModeMaxIndex) &&
-		resources.dlssPreset == ClampDLSSPresetUInt(a_stable.dlssPreset) &&
-		resources.renderEyeWidth == a_stable.renderEyeWidth &&
-		resources.renderEyeHeight == a_stable.renderEyeHeight &&
-		resources.displayEyeWidth == a_stable.displayEyeWidth &&
-		resources.displayEyeHeight == a_stable.displayEyeHeight &&
-		resources.contextCount == 2u;
-	if (!resourceKeyMatches)
+	if (!HasMatchingVRStableResourceKey(a_stable))
 		return false;
 
 	const auto& boot = perfMode.GetBootSnapshot();
@@ -36159,38 +36162,17 @@ bool Upscaling::IsVRRenderScaleStablePresentationPacketCurrent(
 	const bool replacementPreMutation =
 		current.state == VRRenderScaleTransitionState::Requested ||
 		current.state == VRRenderScaleTransitionState::WaitingForSafePoint;
-	const bool stableBackendExact =
-		(current.stable.method == UpscaleMethod::kDLSS &&
-			current.stable.resources.backend == VRRenderScaleBackendKind::DLSS) ||
-		(current.stable.method == UpscaleMethod::kFSR &&
-			(current.stable.resources.backend == VRRenderScaleBackendKind::FSRHost ||
-				current.stable.resources.backend ==
-					VRRenderScaleBackendKind::FSRRuntime ||
-				current.stable.resources.backend ==
-					VRRenderScaleBackendKind::FSR4Runtime));
-	if (!replacementPreMutation ||
-		!vrRenderScaleStableRuntimeProfileAuthoritative.load(
-			std::memory_order_acquire) ||
+	// The retention flag is authoritative only while a replacement is queued.
+	// Active contracts already publish their applied resources as stable.
+	const bool stableResourcesAvailable =
+		current.state == VRRenderScaleTransitionState::Active ||
+		(replacementPreMutation && vrRenderScaleStableRuntimeProfileAuthoritative.load(
+									   std::memory_order_acquire));
+	if (!stableResourcesAvailable ||
 		!IsVRRenderScaleStereoPresentationPacketCurrentLocked(
 			a_packet,
 			current) ||
-		!current.stable.resources.valid ||
-		!current.stable.resources.active ||
-		current.stable.resources.method != current.stable.method ||
-		!stableBackendExact ||
-		current.stable.resources.qualityMode !=
-			std::min(current.stable.qualityMode, kQualityModeMaxIndex) ||
-		current.stable.resources.dlssPreset !=
-			ClampDLSSPresetUInt(current.stable.dlssPreset) ||
-		current.stable.resources.renderEyeWidth !=
-			current.stable.renderEyeWidth ||
-		current.stable.resources.renderEyeHeight !=
-			current.stable.renderEyeHeight ||
-		current.stable.resources.displayEyeWidth !=
-			current.stable.displayEyeWidth ||
-		current.stable.resources.displayEyeHeight !=
-			current.stable.displayEyeHeight ||
-		current.stable.resources.contextCount != 2u ||
+		!HasMatchingVRStableResourceKey(current.stable) ||
 		!HasExactVRRenderScaleStableStereoPresentation(
 			current.stable,
 			current.presentation,

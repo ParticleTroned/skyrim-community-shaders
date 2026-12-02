@@ -1913,6 +1913,8 @@ namespace
 			int menuOverlayPath = static_cast<int>(settings.menuOverlayPath);
 			if (MenuUI::ChoiceSetting("Menu Overlay Path", &menuOverlayPath, menuOverlayPaths, IM_ARRAYSIZE(menuOverlayPaths))) {
 				settings.menuOverlayPath = static_cast<VR::Settings::MenuOverlayPath>(menuOverlayPath);
+				vr.InvalidatePresentedMenuSurfaces();
+				vr.ResetMenuInputRuntimeState();
 			}
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("Auto uses IVROverlay on SteamVR from startup; OpenComposite or runtimes without IVROverlay use in-scene.");
@@ -3998,6 +4000,10 @@ void VR::SubmitOverlayFrame()
 					logger::error("ShowOverlay failed for menu overlay: {} ({})", static_cast<int>(showError), magic_enum::enum_name(showError));
 				}
 				vrOverlayPresented = textureError == vr::VROverlayError_None && showError == vr::VROverlayError_None;
+				if (vrOverlayPresented && globals::state) {
+					for (unsigned eye = 0; eye < 2; ++eye)
+						menuPresentation.Record(static_cast<unsigned>(OverlayType::HMD), eye, globals::state->frameCount, false);
+				}
 			} else if (menuOverlayHandle != vr::k_ulOverlayHandleInvalid) {
 				cleanOverlay->HideOverlay(menuOverlayHandle);
 			}
@@ -4019,6 +4025,10 @@ void VR::SubmitOverlayFrame()
 				}
 				vrOverlayPresented = vrOverlayPresented ||
 				                     (textureError == vr::VROverlayError_None && showError == vr::VROverlayError_None);
+				if (textureError == vr::VROverlayError_None && showError == vr::VROverlayError_None && globals::state) {
+					for (unsigned eye = 0; eye < 2; ++eye)
+						menuPresentation.Record(static_cast<unsigned>(OverlayType::Controller), eye, globals::state->frameCount, false);
+				}
 			} else if (menuControllerOverlayHandle != vr::k_ulOverlayHandleInvalid) {
 				cleanOverlay->HideOverlay(menuControllerOverlayHandle);
 			}

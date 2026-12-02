@@ -401,8 +401,9 @@ namespace
 		VR::PresentedMenuSurface presentedSurface;
 		a_outUsedPresentedSurface = a_vr.TryGetPresentedMenuSurface(a_type, presentedSurface);
 		if (!a_outUsedPresentedSurface) {
-			if ((!a_vr.ShouldUseInSceneOverlay() && a_vr.openVRInfo.runtimeType == VRDetection::RuntimeType::SteamVR) ||
-				(g_ocuPointerFrame.providerAvailable && g_ocuNeedsPresentedSurface))
+			if (!WandInteractionPolicy::CanReconstructSurface(a_vr.ShouldUseInSceneOverlay(),
+					a_vr.openVRInfo.runtimeType == VRDetection::RuntimeType::SteamVR,
+					g_ocuPointerFrame.providerAvailable, g_ocuNeedsPresentedSurface))
 				return false;
 			// Startup and legacy IVROverlay fallback. The in-scene renderer replaces
 			// this with the exact world-space vertices after its first presentation.
@@ -810,16 +811,18 @@ bool VR::ShouldShowWandBeam(ControllerDevice a_controller) const
 
 bool VR::ShouldSuppressNativeMenuPointer(const RE::BSGeometry* a_geometry) const
 {
-	if (!globals::game::isVR || !a_geometry || !customVRCursorVisible || !wandState.isIntersecting ||
-		!IsMenuPointerInHeadset() || !ShouldPresentOverlayInHeadset() ||
-		!ShouldShowWandBeam(activeWandController))
-		return false;
-	if (customVRCursorOverlayType == OverlayType::Controller ? !menuControllerTexture : !menuTexture)
+	if (!globals::game::isVR || !a_geometry || !customVRCursorVisible || !wandState.isIntersecting)
 		return false;
 	auto* player = RE::PlayerCharacter::GetSingleton();
 	auto* nodes = player ? player->GetVRNodeData() : nullptr;
-	// Match the engine-owned object, leaving mod pointers and node visibility untouched.
-	return nodes && nodes->UIPointerGeo.get() == a_geometry;
+	if (!nodes || nodes->UIPointerGeo.get() != a_geometry)
+		return false;
+	if (!IsMenuPointerInHeadset() || !ShouldPresentOverlayInHeadset() ||
+		!ShouldShowWandBeam(activeWandController) || !HasRecentMenuPresentation(customVRCursorOverlayType))
+		return false;
+	if (customVRCursorOverlayType == OverlayType::Controller ? !menuControllerTexture : !menuTexture)
+		return false;
+	return true;
 }
 
 void VR::UpdateOCUPointerOwnership()

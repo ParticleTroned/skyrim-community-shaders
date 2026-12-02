@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "Features/VR/MenuPositioningPolicy.h"
+#include "Features/VR/MenuPresentationState.h"
 #include "Features/VR/OpenVRDetection.h"
 #include "Features/VR/WandSurfaceGeometry.h"
 #include "Features/VRDepthCullingEnablePolicy.h"
@@ -485,6 +486,10 @@ public:
 	void PublishPresentedMenuSurface(OverlayType type, const Matrix& worldMatrix);
 	bool TryGetPresentedMenuSurface(OverlayType type, PresentedMenuSurface& outSurface) const;
 	void InvalidatePresentedMenuSurfaces();
+	/** Record only a compositor-accepted copy that contains the menu for this eye. */
+	void RecordInSceneMenuPresentation(vr::EVREye eye);
+	/** Test the previous completed stereo frame before suppressing the engine pointer. */
+	bool HasRecentMenuPresentation(OverlayType type) const;
 	ControllerDevice GetWandPointingControllerDevice() const;
 	vr::TrackedDeviceIndex_t GetWandPointingControllerIndex() const;
 	void UpdateCursorFromWandPointing(bool a_forceCursorUpdate = false, ControllerDevice a_preferredController = ControllerDevice::Both);
@@ -786,6 +791,7 @@ public:
 	std::uint64_t ocuPointerFrameId = 0;
 	std::uint32_t ocuPointerOwnedHands = 0;
 	std::array<PresentedMenuSurface, 2> presentedMenuSurfaces{};
+	VRMenuPresentation::State menuPresentation;
 	ControllerDevice activeWandController = ControllerDevice::Both;
 	ControllerDevice capturedWandController = ControllerDevice::Both;
 	std::uint32_t lastWandHoveredID = 0;
@@ -830,9 +836,14 @@ public:
 			winrt::com_ptr<ID3D11Texture2D> texture;
 			winrt::com_ptr<ID3D11UnorderedAccessView> uav;
 			bool pendingCreate = false;
+			uint64_t retryAfterTick = 0;
+			bool failureLogged = false;
 		};
 		CachedRTV cachedEyeRTVs[2];
-		SubmitCopy submitCopies[2];
+		std::array<SubmitCopy, 2> submitCopies[2];
+		std::array<std::size_t, 2> recentSubmitCopy{};
+		std::array<bool, 2> preparedMenuValid{};
+		std::array<OverlayType, 2> preparedMenuType{};
 		vr::TrackedDevicePose_t cachedRenderPoses[vr::k_unMaxTrackedDeviceCount]{};
 		uint32_t cachedPoseFrame = 0;
 		bool cachedPosesValid = false;

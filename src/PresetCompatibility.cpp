@@ -80,7 +80,7 @@ namespace
 					   a_evaluation.presetId == "csx-nvidia-balanced" || a_evaluation.presetId == "csx-nvidia-quality" ||
 					   a_evaluation.presetId == "csx-nvidia-hoshipa-vr-stabilizer");
 		}
-		return (a_evaluation.settingsContractRevision == 8 &&
+		return ((a_evaluation.settingsContractRevision == 5 || a_evaluation.settingsContractRevision == 8) &&
 				   a_evaluation.minimumVersion == "3.19" && a_evaluation.maximumVersionExclusive == "3.20") ||
 		       ((a_evaluation.settingsContractRevision >= 8 && a_evaluation.settingsContractRevision <= 15) &&
 				   a_evaluation.minimumVersion == "3.20" && a_evaluation.maximumVersionExclusive == "3.21") ||

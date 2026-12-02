@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 
 namespace
 {
@@ -46,11 +47,99 @@ namespace
 				} },
 		};
 	}
+
+	void VerifyLegacy3192Presets()
+	{
+		// Keep the distributed revision-5 marker independent of the current contract.
+		const auto original = nlohmann::json::parse(R"json({
+			"Version": "CSX 3.19-VR",
+			"Preset Compatibility": {
+				"contractVersion": 1,
+				"presetId": "csx-unified-performance",
+				"presetVersion": "d2026.09.25.1",
+				"target": {"runtime": "VR", "minimumVersion": "3.19", "maximumVersionExclusive": "3.20"},
+				"settingsContract": {
+					"revision": 5,
+					"sourceTreeSha256": "93DAC2304B0C8C0AF14EEFCF8A1CBFF1002828A3B78E3E612F7ADE3C91B33A05"
+				}
+			},
+			"Upscaling": {"qualityMode": 4, "renderScaleMode": 1, "periphery_taa_enable": false}
+		})json");
+		const auto verifyRejected = [](const nlohmann::json& preset, std::string_view label) {
+			const auto evaluation = PresetCompatibility::Evaluate(preset, label);
+			assert(evaluation.disposition == PresetCompatibility::Disposition::kRejected);
+			assert(!evaluation.message.empty());
+			for (const bool fullSave : { false, true }) {
+				auto userSave = preset;
+				std::string error;
+				assert(!PresetCompatibility::PrepareUserSave(userSave, label, fullSave, error));
+				assert(userSave == preset && !error.empty());
+			}
+		};
+		const auto invalidMarkers = nlohmann::json::parse(R"json([
+			{"contractVersion": 2},
+			{"contractVersion": 4294967297},
+			{"presetVersion": ""},
+			{"settingsContract": {"revision": null}},
+			{"settingsContract": {"revision": -1}},
+			{"settingsContract": {"revision": 5.0}},
+			{"settingsContract": {"revision": "5"}},
+			{"settingsContract": {"revision": 4294967301}},
+			{"settingsContract": {"sourceTreeSha256": null}},
+			{"settingsContract": {"sourceTreeSha256": "invalid"}},
+			{"target": {"minimumVersion": "3.19.0"}},
+			{"target": {"maximumVersionExclusive": null}}
+		])json");
+		for (const auto presetId : { "csx-unified-performance", "csx-unified-balanced", "csx-unified-quality" }) {
+			auto preset = original;
+			preset["Preset Compatibility"]["presetId"] = presetId;
+			const auto before = preset;
+			for (const auto label : { "CSX 3.20.0-VR", "CSX 3.20.1-VR", "CSX 3.21.0-VR", "CSX 3.21.1-VR" }) {
+				assert(PresetCompatibility::Evaluate(preset, label).disposition == PresetCompatibility::Disposition::kCompatible);
+				assert(preset == before);
+				std::string error = "previous save failure";
+				assert(PresetCompatibility::PrepareUserSave(preset, label, false, error) && preset == before);
+				assert(error.empty());
+				auto userSave = preset;
+				assert(PresetCompatibility::PrepareUserSave(userSave, label, true, error));
+				auto expected = preset;
+				expected.erase("Preset Compatibility");
+				expected["Version"] = label;
+				assert(userSave == expected);
+				assert(error.empty());
+			}
+			for (const auto label : { "CSX 3.19.2-VR", "CSX 3.20.0-SE", "CSX 3.20.0-AE", "CSX 3.21.0-SE", "CSX 3.21.0-AE",
+					 "CSX 3.22.0-VR", "CSX 4.0.0-VR", "CSX 3.21.x-VR", "CSX 3.21.0.1-VR", "CSX 3.21.0" })
+				verifyRejected(preset, label);
+			for (const auto revision : { 0u, 4u, 6u, 7u, 9u, PresetCompatibility::kSettingsContractRevision + 1 }) {
+				auto unsupported = preset;
+				unsupported["Preset Compatibility"]["settingsContract"]["revision"] = revision;
+				verifyRejected(unsupported, "CSX 3.21.0-VR");
+			}
+			for (const auto changedRange : {
+					 nlohmann::json{ { "minimumVersion", "3.18" } },
+					 nlohmann::json{ { "maximumVersionExclusive", "3.21" } },
+					 nlohmann::json{ { "runtime", "SE" } } }) {
+				auto unsupported = preset;
+				unsupported["Preset Compatibility"]["target"].update(changedRange);
+				verifyRejected(unsupported, "CSX 3.21.0-VR");
+			}
+			for (const auto& patch : invalidMarkers) {
+				auto unsupported = preset;
+				unsupported["Preset Compatibility"].merge_patch(patch);
+				for (const auto label : { "CSX 3.20.0-VR", "CSX 3.21.0-VR" })
+					verifyRejected(unsupported, label);
+			}
+			preset["Preset Compatibility"]["presetId"] = "another-preset";
+			verifyRejected(preset, "CSX 3.21.0-VR");
+		}
+	}
 }
 
 int main(int argc, char** argv)
 {
 	using PresetCompatibility::Disposition;
+	VerifyLegacy3192Presets();
 	assert(argc == 2);
 	std::ifstream policyInput(std::filesystem::path(argv[1]) / "docs/development/unified-preset-policy.json");
 	assert(policyInput.is_open());

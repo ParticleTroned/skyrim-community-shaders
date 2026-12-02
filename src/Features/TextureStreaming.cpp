@@ -1127,7 +1127,7 @@ std::uint32_t TextureStreaming::State::Demand(Record& record)
 			Defer(Block::ConsumerContract, record);
 			return 0;
 		}
-		const auto edge = StreamingTextures::RequiredEdge(consumer.geometry.get(), this->demand);
+		const auto edge = StreamingTextures::RequiredEdgeForValidatedMaterial(consumer.geometry.get(), material, this->demand);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		if (!limitingGeometry || edge > required)
 			limitingGeometry = consumer.geometry.get();

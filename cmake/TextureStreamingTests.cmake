@@ -106,7 +106,7 @@ target_include_directories(texture_streaming_gate_test PRIVATE "${_streaming_gat
 
 set(_streaming_categories_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/streaming-categories")
 set(_streaming_categories_headers)
-foreach(_header material demand settings ui flags features sections mode geometry_types startup conflict landscape_lookup invalidation pbr_feature)
+foreach(_header material demand record_demand settings ui flags features sections mode geometry_types startup conflict landscape_lookup invalidation pbr_feature)
     list(APPEND _streaming_categories_headers "${_streaming_categories_dir}/streaming_${_header}_under_test.h")
 endforeach()
 add_custom_command(OUTPUT ${_streaming_categories_headers}
@@ -131,6 +131,11 @@ target_include_directories(texture_streaming_categories_debug_test PRIVATE "${_s
     "${PROJECT_SOURCE_DIR}/extern/CommonLibSSE-NG/include")
 target_link_libraries(texture_streaming_categories_debug_test PRIVATE nlohmann_json::nlohmann_json Microsoft::DirectXTex)
 target_compile_definitions(texture_streaming_categories_debug_test PRIVATE DEVBENCH_BRIDGE_ENABLED)
+if(MSVC)
+    foreach(_streaming_demand_test IN ITEMS texture_streaming_policy_test texture_streaming_categories_test texture_streaming_categories_debug_test)
+        target_compile_options(${_streaming_demand_test} PRIVATE "$<$<CONFIG:Release>:/fp:fast>")
+    endforeach()
+endif()
 
 set(_streaming_publication_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/streaming-publication")
 set(_streaming_publication_headers

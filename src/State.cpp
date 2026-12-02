@@ -39,6 +39,7 @@
 
 #include "Deferred.h"
 #include "EngineFixes/LODBlendRingFix.h"
+#include "EngineFixes/SunShadowReceiverFix.h"
 #include "EngineFixes/VRRigidMotionHistory.h"
 #include "FeatureIssues.h"
 #include "Features/AdaptiveBrightness.h"
@@ -959,6 +960,7 @@ void State::Reset()
 	UpdateSaveLoadSafeMode();
 	GrassPlacement::UpdateFrame();
 	LODBlendRingFix::GetInstance().Update();
+	SunShadowReceiver::Update();
 
 	globals::shaderCache->TickActiveShaderCapture(globals::menu && globals::menu->IsEnabled);
 	globals::shaderCache->ProcessPendingClear();

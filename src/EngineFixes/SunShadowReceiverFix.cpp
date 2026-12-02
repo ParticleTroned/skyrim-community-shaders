@@ -1,18 +1,18 @@
 #include "EngineFixes/SunShadowReceiverFix.h"
 
 #include "Compatibility.h"
-#include "EngineFixes/SunReceiverLog.h"
 #include "Globals.h"
 #include "State.h"
-#include "Utils/Game.h"
 #include "Utils/VirtualFunctionHook.h"
 #include <RE/B/BSShaderPropertyLightData.h>
 #include <RE/B/BSShadowDirectionalLight.h>
 #include <atomic>
-#include <memory>
 #include <stdexcept>
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/SunReceiverTrace.h"
+#	include "EngineFixes/SunReceiverLog.h"
+#	include "Utils/Game.h"
+#	include <memory>
 #	include <nlohmann/json.hpp>
 #endif
 
@@ -27,17 +27,29 @@ namespace SunShadowReceiver
 			const bool* nativeShadowSuppressed{};
 			const bool* vrDrawShadows{};
 			PassFunction original{};
+			std::atomic_uint32_t sunMask{};
 			bool installed{};
 			std::string installationError;
+#ifdef DEVBENCH_BRIDGE_ENABLED
 			std::atomic_bool enabled{ true }, logging{ true };
 			RepairLog repairs;
 			std::shared_ptr<spdlog::logger> log;
 			PTP_TIMER timer{};
 			std::atomic_uint64_t reportFailures{};
+#endif
 		};
 		Runtime* runtime{};
+		static_assert(std::atomic_uint32_t::is_always_lock_free);
 		static_assert(Policy::ReceiveShadows == static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kReceiveShadows));
 
+		bool ShadowsEnabled() noexcept
+		{
+			return globals::game::smState && !globals::game::smState->interior &&
+			       runtime->nativeShadowSuppressed && !*runtime->nativeShadowSuppressed &&
+			       (!runtime->vrDrawShadows || *runtime->vrDrawShadows);
+		}
+
+#ifdef DEVBENCH_BRIDGE_ENABLED
 		void ScheduleReport(PTP_TIMER timer) noexcept
 		{
 			LARGE_INTEGER relative{};
@@ -68,6 +80,7 @@ namespace SunShadowReceiver
 			// Rearm after completion so delayed file I/O cannot queue a burst of reports.
 			ScheduleReport(timer);
 		}
+#endif
 
 		RE::BSShaderProperty::RenderPassArray* Passes(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry,
 			std::uint32_t mode, RE::BSShaderAccumulator* accumulator)
@@ -80,6 +93,23 @@ namespace SunShadowReceiver
 		}
 	}
 
+	void Update() noexcept
+	{
+		if (!runtime || !runtime->installed)
+			return;
+		std::uint32_t mask = 0;
+		if (globals::state && !globals::state->IsSaveLoadSafeModeActive() && ShadowsEnabled()) {
+			if (const auto* scene = globals::game::smState->shadowSceneNode[0]) {
+				const auto& data = scene->GetRuntimeData();
+				mask = Policy::SunMask(data.shadowLightsAccum.data(), data.shadowLightsAccum.size(),
+					static_cast<RE::BSShadowLight*>(data.sunShadowDirLight), globals::game::isVR);
+			}
+		}
+		// Publish only the value: pass workers never retain a scene or light-array pointer.
+		runtime->sunMask.store(mask, std::memory_order_relaxed);
+	}
+
+#ifdef DEVBENCH_BRIDGE_ENABLED
 	Policy::Input ReadInputs(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry,
 		std::uint32_t mode, RE::BSShaderAccumulator* accumulator, std::uintptr_t& sun) noexcept
 	{
@@ -96,15 +126,13 @@ namespace SunShadowReceiver
 			return input;
 		input.flags = property->flags.underlying();
 		input.activeMask = Policy::ReadMask(lightData->activeLightMask);
-		input.shadowsEnabled = !globals::game::smState->interior && runtime->nativeShadowSuppressed && !*runtime->nativeShadowSuppressed &&
-		                       (!runtime->vrDrawShadows || *runtime->vrDrawShadows);
-		if (!(input.flags & Policy::ReceiveShadows) || (input.flags & Policy::ExcludedLod) || !input.shadowsEnabled)
+		input.shadowsEnabled = ShadowsEnabled();
+		if (Policy::EvaluateFlags(input.flags) != Policy::Reason::candidate || !input.shadowsEnabled)
 			return input;
+		input.sunMask = runtime->sunMask.load(std::memory_order_relaxed);
 		if (const auto* scene = globals::game::smState->shadowSceneNode[0]) {
 			const auto& data = scene->GetRuntimeData();
 			sun = reinterpret_cast<std::uintptr_t>(data.sunShadowDirLight);
-			input.sunMask = Policy::SunMask(data.shadowLightsAccum.data(), data.shadowLightsAccum.size(),
-				static_cast<RE::BSShadowLight*>(data.sunShadowDirLight), globals::game::isVR);
 		}
 		if (!input.sunMask || (input.activeMask & input.sunMask))
 			return input;
@@ -116,13 +144,15 @@ namespace SunShadowReceiver
 		input.radius = geometry->worldBound.radius;
 		return input;
 	}
+#endif
 
-	bool Repair(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry,
+	bool Repair(RE::BSLightingShaderProperty* property, [[maybe_unused]] RE::BSGeometry* geometry,
 		const Policy::Input& input, const Policy::Decision& decision) noexcept
 	{
 		auto* lightData = property ? property->lightData : nullptr;
 		if (!runtime || !lightData || !Policy::Apply(lightData->activeLightMask, reinterpret_cast<std::uintptr_t>(lightData), input, decision, true))
 			return false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
 		runtime->repairs.Record([&]() noexcept {
 			RepairExample example;
 			example.frame = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
@@ -148,26 +178,51 @@ namespace SunShadowReceiver
 			}
 			return example;
 		});
+#endif
 		return true;
 	}
 
 	RE::BSShaderProperty::RenderPassArray* ProcessPasses(RE::BSLightingShaderProperty* property,
 		RE::BSGeometry* geometry, std::uint32_t mode, RE::BSShaderAccumulator* accumulator, PassFunction original)
 	{
-		if (runtime->enabled.load(std::memory_order_relaxed)) {
-			std::uintptr_t sun{};
-			const auto input = ReadInputs(property, geometry, mode, accumulator, sun);
-			const auto decision = Policy::Evaluate(input);
-			if (decision.reason == Policy::Reason::candidate)
-				(void)Repair(property, geometry, input, decision);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		if (!runtime->enabled.load(std::memory_order_relaxed))
+			return original(property, geometry, mode, accumulator);
+#endif
+		const auto sunMask = runtime->sunMask.load(std::memory_order_relaxed);
+		if (!sunMask || !geometry || mode != 0 || !accumulator || accumulator != *runtime->primaryAccumulator)
+			return original(property, geometry, mode, accumulator);
+		const auto* lightData = property ? property->lightData : nullptr;
+		if (!lightData)
+			return original(property, geometry, mode, accumulator);
+		const auto activeMask = Policy::ReadMask(lightData->activeLightMask);
+		if ((activeMask & sunMask) || Policy::EvaluateFlags(property->flags.underlying()) != Policy::Reason::candidate)
+			return original(property, geometry, mode, accumulator);
+		const auto* camera = accumulator->camera;
+		if (!camera || !ShadowsEnabled() || !globals::state || globals::state->IsSaveLoadSafeModeActive())
+			return original(property, geometry, mode, accumulator);
+		const auto& bound = geometry->worldBound;
+		const auto& eye = camera->world.translate;
+		const auto decision = Policy::EvaluateBounds({ bound.center.x, bound.center.y, bound.center.z },
+			{ eye.x, eye.y, eye.z }, bound.radius, *runtime->shadowDistance);
+		if (decision.reason == Policy::Reason::candidate) {
+			Policy::Input input;
+			input.lightData = reinterpret_cast<std::uintptr_t>(lightData);
+			input.activeMask = activeMask;
+			input.sunMask = sunMask;
+			(void)Repair(property, geometry, input, decision);
 		}
 		return original(property, geometry, mode, accumulator);
 	}
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	bool Available() noexcept { return runtime && runtime->installed; }
-	const std::string& InstallationError() noexcept { return runtime->installationError; }
-	RE::BSShaderAccumulator* PrimaryAccumulator() noexcept { return runtime->primaryAccumulator ? *runtime->primaryAccumulator : nullptr; }
+	const std::string& InstallationError() noexcept
+	{
+		static const std::string notInitialized = "Not initialized";
+		return runtime ? runtime->installationError : notInitialized;
+	}
+	RE::BSShaderAccumulator* PrimaryAccumulator() noexcept { return runtime && runtime->primaryAccumulator ? *runtime->primaryAccumulator : nullptr; }
 
 	nlohmann::json Control(const nlohmann::json& args)
 	{
@@ -186,7 +241,7 @@ namespace SunShadowReceiver
 			if (settings->contains("logging"))
 				runtime->logging.store(settings->at("logging").get<bool>(), std::memory_order_relaxed);
 		}
-		return { { "available", Available() }, { "installationError", runtime ? runtime->installationError : "Not initialized" },
+		return { { "available", Available() }, { "installationError", InstallationError() },
 			{ "enabled", Available() && runtime->enabled.load() }, { "logging", runtime && runtime->logging.load() },
 			{ "loggingAvailable", runtime && runtime->timer }, { "loggingFailures", runtime ? runtime->reportFailures.load() : 0 },
 			{ "totalRepairs", runtime ? runtime->repairs.Total() : 0 }, { "countsAreUniqueObjects", false },
@@ -223,6 +278,7 @@ bool SunShadowReceiverFix::TryInstall()
 		if (hook.error != NO_ERROR)
 			throw std::runtime_error("Sun receiver hook installation failed: " + std::to_string(hook.error));
 		runtime->installed = true;
+#ifdef DEVBENCH_BRIDGE_ENABLED
 		runtime->log = spdlog::default_logger();
 		if (runtime->log)
 			runtime->timer = CreateThreadpoolTimer(&Report, runtime, nullptr);
@@ -233,9 +289,12 @@ bool SunShadowReceiverFix::TryInstall()
 			runtime->logging = false;
 			logger::warn("[Sun Shadow Fix] Repair enabled, but periodic logging is unavailable (Win32 error {})", GetLastError());
 		}
+#endif
 		return true;
 	} catch (const std::exception& error) {
+#ifdef DEVBENCH_BRIDGE_ENABLED
 		runtime->enabled = false;
+#endif
 		runtime->installationError = error.what();
 		logger::warn("[Sun Shadow Fix] {}", runtime->installationError);
 		return false;

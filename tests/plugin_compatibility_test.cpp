@@ -149,15 +149,15 @@ namespace
 	{
 		Fixture fixture;
 		const auto plugins = gameData / L"SKSE" / L"Plugins";
-		const auto& shadow = Compatibility::shadowFixes;
-		for (const auto* required : { shadow.dll, Compatibility::externalReverseZ.dll, L"CSSpotlightFix.dll" })
+		const Compatibility::IncompatiblePlugin blocked{ L"ShaderTools.dll" };
+		for (const auto* required : { blocked.dll, Compatibility::externalReverseZ.dll, L"CSSpotlightFix.dll" })
 			Require(std::ranges::count_if(Compatibility::incompatiblePlugins, [&](const auto& plugin) {
 				return std::wstring_view(plugin.dll) == required;
 			}) == 1,
 				"each required incompatible plugin must have exactly one blacklist entry");
-		auto probe = Compatibility::ProbePlugin(shadow, plugins);
+		auto probe = Compatibility::ProbePlugin(blocked, plugins);
 		Require(!probe.present && !probe.error, "absent plugin reported as conflict or probe failure");
-		probe = Compatibility::ProbePlugin(shadow, fixture.root / L"absent" / L"plugins");
+		probe = Compatibility::ProbePlugin(blocked, fixture.root / L"absent" / L"plugins");
 		Require(!probe.present && !probe.error, "missing parent directory is not a probe failure");
 		{
 			std::ofstream stream(plugins / L"CSSpotLightFix.ini");
@@ -166,7 +166,7 @@ namespace
 		}
 		CheckIncompatiblePlugins();
 		Require(errors.empty() && logged.empty(), "retained spotlight settings without the DLL must not block startup");
-		for (const auto* module : { L"SPS.dll", L"po3_MoonMod.dll", L"po3_SplashesOfStorms.dll", L"HorizonFix.dll" }) {
+		for (const auto* module : { Compatibility::shadowFixes.dll, L"SPS.dll", L"po3_MoonMod.dll", L"po3_SplashesOfStorms.dll", L"HorizonFix.dll" }) {
 			const auto file = plugins / module;
 			{
 				std::ofstream stream(file);
@@ -175,16 +175,20 @@ namespace
 			}
 			for (bool loaded : { false, true }) {
 				simulatedLoadedModule = loaded ? module : L"";
+				Require(Compatibility::IsLoaded({ module }) == loaded,
+					"feature-local ownership must distinguish an installed DLL from a loaded module");
 				CheckIncompatiblePlugins();
 				Require(errors.empty() && logged.empty(), "feature-local or supported companion DLL must not block CSX startup");
 			}
-			simulatedLoadedModule.clear();
 			fs::remove(file);
+			CheckIncompatiblePlugins();
+			Require(errors.empty() && logged.empty(), "a loaded companion DLL outside the plugins directory must not block startup");
+			simulatedLoadedModule.clear();
 		}
 
-		const auto installed = plugins / L"sHaDoWfIxEs.DlL";
+		const auto installed = plugins / L"sHaDeRtOoLs.DlL";
 		fs::create_directory(installed);
-		probe = Compatibility::ProbePlugin(shadow, plugins);
+		probe = Compatibility::ProbePlugin(blocked, plugins);
 		Require(!probe.present && !probe.error, "directory with a DLL name must not be blacklisted");
 		fs::remove(installed);
 		std::ofstream(installed) << "Not a loadable DLL";
@@ -198,10 +202,10 @@ namespace
 			FreeLibrary(invalidModule);
 		Require(restoredErrorMode, "cannot restore the thread error mode");
 		Require(!invalidModule, "legacy probe must miss an unloadable DLL");
-		ExpectStartupFailure([] { CheckIncompatiblePlugins(); }, shadow.reason);
+		ExpectStartupFailure([] { CheckIncompatiblePlugins(); }, "Incompatible DLL");
 		Require(errors.size() == 1 && logged.size() == 1, "installed mixed-case DLL was missed from another CWD");
-		Require(!Compatibility::IsLoaded(shadow), "detection must never load the conflicting DLL");
-		Require(errors.front().find("ShadowFixes.dll") != std::string::npos &&
+		Require(!Compatibility::IsLoaded(blocked), "detection must never load the conflicting DLL");
+		Require(errors.front().find("ShaderTools.dll") != std::string::npos &&
 					errors.front().find("Remove it to use CSX") != std::string::npos,
 			"conflict must name the plugin and removal instruction");
 		CheckIncompatiblePlugins();
@@ -223,7 +227,7 @@ namespace
 			probe = Compatibility::ProbePlugin(nestedLoaded, fixture.root / L"missing");
 			Require(probe.present && !probe.error, "nested plugin paths must detect loaded modules by basename");
 		}
-		probe = Compatibility::ProbePlugin(shadow, plugins);
+		probe = Compatibility::ProbePlugin(blocked, plugins);
 		Require(!probe.present && probe.error, "inspection failure must not masquerade as absence");
 		ExpectStartupFailure([] { CheckIncompatiblePlugins(); }, "Cannot check incompatible DLL");
 		Require(errors.size() == 1 && logged.size() == 1, "inspection failure must be logged before stopping startup");

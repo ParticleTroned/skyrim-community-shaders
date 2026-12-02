@@ -51,40 +51,55 @@ namespace SunShadowReceiver::Policy
 		bool rangeValid = false;
 	};
 
+	/** Share native receiver and LOD eligibility with the diagnostic reason classifier. */
+	inline Reason EvaluateFlags(std::uint64_t flags) noexcept
+	{
+		if (!(flags & ReceiveShadows))
+			return Reason::notReceiver;
+		if (flags & ExcludedLod)
+			return Reason::excludedLod;
+		return Reason::candidate;
+	}
+
+	/** Test receiver bounds without constructing a diagnostic input snapshot. */
+	inline Decision EvaluateBounds(const std::array<float, 3>& center, const std::array<float, 3>& camera,
+		float radius, float shadowDistance) noexcept
+	{
+		Decision result;
+		result.reason = Reason::invalidBounds;
+		if (!std::isfinite(radius) || radius < 0 || !std::isfinite(shadowDistance) || shadowDistance <= 0)
+			return result;
+		for (std::size_t i = 0; i < center.size(); ++i) {
+			if (!std::isfinite(center[i]) || !std::isfinite(camera[i]))
+				return result;
+			const double delta = double(center[i]) - camera[i];
+			result.distanceSquared += delta * delta;
+		}
+		const double range = double(shadowDistance) + radius;
+		result.rangeSquared = range * range;
+		result.rangeValid = true;
+		result.reason = result.distanceSquared < result.rangeSquared ? Reason::candidate : Reason::outsideRange;
+		return result;
+	}
+
 	/** Match receiver eligibility; malformed bounds fail closed before any native write. */
 	inline Decision Evaluate(const Input& input) noexcept
 	{
-		Decision result;
-		auto reject = [&](Reason reason) { result.reason = reason; return result; };
 		if (!input.primaryPass)
-			return reject(Reason::nonPrimaryPass);
+			return { Reason::nonPrimaryPass };
 		if (!input.available)
-			return reject(Reason::unavailable);
+			return { Reason::unavailable };
 		if (!input.identityStable)
-			return reject(Reason::identityChanged);
-		if (!(input.flags & ReceiveShadows))
-			return reject(Reason::notReceiver);
-		if (input.flags & ExcludedLod)
-			return reject(Reason::excludedLod);
+			return { Reason::identityChanged };
+		if (const auto reason = EvaluateFlags(input.flags); reason != Reason::candidate)
+			return { reason };
 		if (!input.shadowsEnabled)
-			return reject(Reason::shadowDisabled);
+			return { Reason::shadowDisabled };
 		if (!input.sunMask)
-			return reject(Reason::noSun);
+			return { Reason::noSun };
 		if (input.activeMask & input.sunMask)
-			return reject(Reason::alreadyPresent);
-		if (!std::isfinite(input.radius) || input.radius < 0 ||
-			!std::isfinite(input.shadowDistance) || input.shadowDistance <= 0)
-			return reject(Reason::invalidBounds);
-		for (std::size_t i = 0; i < input.center.size(); ++i) {
-			if (!std::isfinite(input.center[i]) || !std::isfinite(input.camera[i]))
-				return reject(Reason::invalidBounds);
-			const double delta = double(input.center[i]) - input.camera[i];
-			result.distanceSquared += delta * delta;
-		}
-		const double range = double(input.shadowDistance) + input.radius;
-		result.rangeSquared = range * range;
-		result.rangeValid = true;
-		return reject(result.distanceSquared < result.rangeSquared ? Reason::candidate : Reason::outsideRange);
+			return { Reason::alreadyPresent };
+		return EvaluateBounds(input.center, input.camera, input.radius, input.shadowDistance);
 	}
 
 	/** Preserve the native rule: any matching sun bit already supplies reception. */

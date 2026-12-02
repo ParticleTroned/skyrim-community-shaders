@@ -1,0 +1,6 @@
+include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
+file(READ "${PROJECT_ROOT}/src/EngineFixes/SunShadowReceiverFix.cpp" source)
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+extract_between("${source}" "\t\tstruct Runtime" "\n#ifdef DEVBENCH_BRIDGE_ENABLED\n\t\tvoid ScheduleReport" "sun_receiver_state_under_test.h")
+extract_between("${source}" "\tvoid Update() noexcept" "\n#ifdef DEVBENCH_BRIDGE_ENABLED\n\tbool Available()" "sun_receiver_pass_under_test.h")
+extract_between("${source}" "\tbool Available() noexcept" "\n\tnlohmann::json Control(" "sun_receiver_status_under_test.h")

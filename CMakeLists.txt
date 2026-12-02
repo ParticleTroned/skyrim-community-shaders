@@ -1916,6 +1916,52 @@ if(BUILD_CONTROLLER_TESTS)
     target_link_libraries(sun_receiver_trace_test PRIVATE xbyak::xbyak)
     add_controller_test(sun_receiver_policy_test SunReceiverPolicy tests/sun_receiver_policy_test.cpp)
     add_controller_test(sun_receiver_log_test SunReceiverLog tests/sun_receiver_log_test.cpp)
+    set(_sun_receiver_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/sun-receiver-test"
+    )
+    set(_sun_receiver_test_headers
+        "${_sun_receiver_test_dir}/sun_receiver_state_under_test.h"
+        "${_sun_receiver_test_dir}/sun_receiver_pass_under_test.h"
+        "${_sun_receiver_test_dir}/sun_receiver_status_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT ${_sun_receiver_test_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_sun_receiver_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_sun_receiver_runtime.cmake"
+        DEPENDS
+            src/EngineFixes/SunShadowReceiverFix.cpp
+            tests/extract_sun_receiver_runtime.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_custom_target(
+        sun_receiver_test_sources
+        DEPENDS ${_sun_receiver_test_headers}
+    )
+    add_controller_test(sun_receiver_runtime_test SunReceiverRuntime tests/sun_receiver_runtime_test.cpp)
+    add_controller_test(sun_receiver_runtime_devbench_test SunReceiverRuntimeDevBench tests/sun_receiver_runtime_test.cpp)
+    foreach(
+        target
+        IN
+        ITEMS sun_receiver_runtime_test sun_receiver_runtime_devbench_test
+    )
+        add_dependencies(${target} sun_receiver_test_sources)
+        target_include_directories(
+            ${target}
+            PRIVATE "${_sun_receiver_test_dir}"
+        )
+        target_compile_options(
+            ${target}
+            PRIVATE
+                "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/O2;/fp:fast>"
+        )
+    endforeach()
+    target_compile_definitions(
+        sun_receiver_runtime_devbench_test
+        PRIVATE DEVBENCH_BRIDGE_ENABLED
+    )
     set(_plugin_compatibility_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/plugin-compatibility-test"
     )

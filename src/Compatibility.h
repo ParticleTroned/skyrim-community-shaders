@@ -7,21 +7,19 @@
 
 /**
  * @file Compatibility.h
- * @brief Plugins that cannot run alongside CSX.
+ * @brief Plugin detection for startup and feature-local compatibility.
  */
 namespace Compatibility
 {
-	/** @brief A blocked plugin and, where known, why it is blocked. */
+	/** @brief A plugin checked for compatibility and an optional conflict reason. */
 	struct IncompatiblePlugin
 	{
 		const wchar_t* dll;         ///< DLL path relative to Data/SKSE/Plugins.
 		std::string_view reason{};  ///< Shown to the user; empty when the rationale is not recorded.
 	};
 
-	/** @brief Shadow Fixes shares the receiver hook with CSX's built-in repair. */
-	inline constexpr IncompatiblePlugin shadowFixes{
-		L"ShadowFixes.dll", "CSX already contains an alternative fix addressing the same sun-shadow receiver issue"
-	};
+	/** @brief A loaded Shadow Fixes DLL owns receiver repair; only CSX's repair yields. */
+	inline constexpr IncompatiblePlugin shadowFixes{ L"ShadowFixes.dll" };
 
 	/** @brief External depth reversal cannot share CSX's depth-convention ownership. */
 	inline constexpr IncompatiblePlugin externalReverseZ{
@@ -49,7 +47,6 @@ namespace Compatibility
 			"enable Show Detailed Lighting Controls, and adjust Spotlights and Linear Spotlights" },
 		{ L"NMN_DeformableTerrain.dll",
 			"Dynamic Terrain Deformation is not supported alongside CSX Terrain Blending" },
-		shadowFixes,
 		externalReverseZ
 	};
 

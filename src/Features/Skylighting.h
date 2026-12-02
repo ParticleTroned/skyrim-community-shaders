@@ -174,6 +174,8 @@ public:
 	float4 OcclusionDir;
 	uint frameCount = 0;
 	std::optional<uint32_t> lastOcclusionRenderFrame;
+	std::optional<uint32_t> lastOcclusionScheduleFrame;
+	uint occlusionScheduleCount = 0;
 	std::optional<uint> lastProbeUpdateCapture;
 	std::optional<uint32_t> lastProbeUpdateFrame;
 	uint occlusionCaptureCorner = 0;

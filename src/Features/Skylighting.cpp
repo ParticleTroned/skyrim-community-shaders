@@ -475,8 +475,6 @@ void Skylighting::LoadSettings(json& o_json)
 		previous.EnableSkylighting != settings.EnableSkylighting ||
 		previous.ProbeFieldSize != settings.ProbeFieldSize ||
 		previous.MaxZenith != settings.MaxZenith ||
-		previous.MinDiffuseVisibility != settings.MinDiffuseVisibility ||
-		previous.MinSpecularVisibility != settings.MinSpecularVisibility ||
 		previous.IncludeMarkedRoofOccluders != settings.IncludeMarkedRoofOccluders) {
 		QueueResetSkylighting(previous.ProbeGridQuality != settings.ProbeGridQuality);
 	}
@@ -603,6 +601,8 @@ void Skylighting::ResetSkylighting()
 	ResetProbeUpdateWindow(*this);
 	forcedFullUpdateFrames = kProbeHistoryWarmupUpdates;
 	lastOcclusionRenderFrame.reset();
+	lastOcclusionScheduleFrame.reset();
+	occlusionScheduleCount = 0;
 	lastProbeUpdateCapture.reset();
 	lastProbeUpdateFrame.reset();
 	occlusionCaptureCorner = 0;
@@ -1148,20 +1148,26 @@ std::optional<float> Skylighting::GetOcclusionCullBelowZ() const
 bool Skylighting::PrepareOcclusionCapture()
 {
 	const auto* state = globals::state;
-	if (!state || lastOcclusionRenderFrame == state->frameCount)
+	if (!state || lastOcclusionRenderFrame == state->frameCount || lastOcclusionScheduleFrame == state->frameCount)
 		return false;
 
 	const auto eyePosition = Util::GetEyePosition(0);
 	const auto cell = GetProbeCell({ eyePosition.x, eyePosition.y, eyePosition.z });
 	const bool cellMoved = cell.x != prevCellID.x || cell.y != prevCellID.y || cell.z != prevCellID.z;
-	if (!needsOcclusionRefresh && forcedFullUpdateFrames == 0 && !cellMoved &&
-		!IsUpdateDue(state->frameCount, lastOcclusionRenderFrame, GetOcclusionUpdateInterval(settings)))
+	const bool recovery = needsOcclusionRefresh || forcedFullUpdateFrames > 0 || cellMoved;
+	if (!recovery && !IsUpdateDue(state->frameCount, lastOcclusionScheduleFrame, GetOcclusionUpdateInterval(settings)))
+		return false;
+
+	// Unconsumed sky captures must not slow the independent roof refresh cadence.
+	lastOcclusionScheduleFrame = state->frameCount;
+	occlusionScheduleCount = (occlusionScheduleCount + 1u) % kZenithCaptureInterval;
+	zenithFrame = !needsOcclusionRefresh && occlusionScheduleCount == 0;
+	if (!recovery && !zenithFrame && !UsesIncrementalProbeSlices(settings, probeArrayDims[2]) &&
+		!IsUpdateDue(state->frameCount, lastProbeUpdateFrame, GetProbeUpdateInterval(settings)))
 		return false;
 
 	occlusionCaptureCorner = nextOcclusionCorner;
 	++frameCount;
-	// A reset needs a sky capture before its occlusion transform can be consumed.
-	zenithFrame = !needsOcclusionRefresh && frameCount % kZenithCaptureInterval == 0;
 	return true;
 }
 
@@ -1225,11 +1231,19 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 		activeSliceCount = sliceCount;
 		ResetProbeUpdateWindow(*this);
 	}
-	if (cellIDDiffI.x != 0 || cellIDDiffI.y != 0 || cellIDDiffI.z != 0) {
-		forcedFullUpdateFrames = std::max(forcedFullUpdateFrames, kOcclusionCornerCount);
+	const bool cellMoved = cellIDDiffI.x != 0 || cellIDDiffI.y != 0 || cellIDDiffI.z != 0;
+	if (cellMoved) {
+		// Only a freshly cleared volume can accept a disjoint grid without another reset.
+		if (std::abs(cellIDDiff.x) >= probeArrayDims[0] || std::abs(cellIDDiff.y) >= probeArrayDims[1] || std::abs(cellIDDiff.z) >= probeArrayDims[2]) {
+			if (forcedFullUpdateFrames == 0 || lastProbeUpdateCapture) {
+				QueueResetSkylighting();
+				return data;
+			}
+			forcedFullUpdateFrames = kProbeHistoryWarmupUpdates;
+		}
 		ResetProbeUpdateWindow(*this);
 	}
-	const bool shouldForceFullUpdate = forcedFullUpdateFrames > 0;
+	const bool shouldForceFullUpdate = forcedFullUpdateFrames > 0 || cellMoved;
 	forceProbeUpdateThisFrame = shouldForceFullUpdate;
 
 	probeUpdateSliceStart = 0;
@@ -1292,7 +1306,14 @@ void Skylighting::Prepass()
 		return;
 	}
 
-	{
+	const bool updatingIncrementalSlices = UsesIncrementalProbeSlices(settings, probeArrayDims[2]) && probeUpdateSliceCount < probeArrayDims[2];
+	const uint occlusionCornerBit = GetOcclusionCornerBit(occlusionCaptureCorner);
+	const bool updateDue = updatingIncrementalSlices ? (probeUpdateCornerMask & occlusionCornerBit) == 0 :
+	                                                   IsUpdateDue(globals::state->frameCount, lastProbeUpdateFrame, GetProbeUpdateInterval(settings));
+	const bool freshCapture = lastOcclusionRenderFrame == globals::state->frameCount && lastProbeUpdateCapture != frameCount;
+	const bool dispatchProbes = freshCapture && (forceProbeUpdateThisFrame || updateDue);
+	const bool clearShadowHistory = shadowDataAvailable && shadowHistoryNeedsReset;
+	if (dispatchProbes || clearShadowHistory) {
 		// Probe volumes were exposed to pixel shaders by the previous frame.
 		// Unbind them before writing the same resources through compute UAVs.
 		std::array<ID3D11ShaderResourceView*, 2> nullPixelSRVs{};
@@ -1301,51 +1322,48 @@ void Skylighting::Prepass()
 		context->PSSetShaderResources(53, 1, nullPixelSRVs.data() + 1);
 
 		// Recovery must clear every slice even when the probe dispatch is skipped.
-		if (shadowDataAvailable && shadowHistoryNeedsReset)
+		if (clearShadowHistory)
 			ClearShadowHistory();
 
-		ID3D11ShaderResourceView* directionalShadowLightsSRV = nullptr;
-		ID3D11ShaderResourceView* cascadeDepthSRV = nullptr;
-		if (shadowDataAvailable) {
-			directionalShadowLightsSRV = globals::deferred->directionalShadowLights->srv.get();
-			auto& cascadeDepthStencil = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM];
-			cascadeDepthSRV = REX::W32::AsReal(cascadeDepthStencil.depthSRV);
-		}
-
-		std::array<ID3D11ShaderResourceView*, 5> srvs = {
-			texOcclusion->srv.get(),
-			nullptr,
-			directionalShadowLightsSRV,
-			cascadeDepthSRV,
-			texZenithOcclusion->srv.get()
-		};
-		std::array<ID3D11UnorderedAccessView*, 4> uavs = {
-			texProbeArray->uav.get(),
-			texAccumFramesArray->uav.get(),
-			texShadowBitmask->uav.get(),
-			texShadowVisibility->uav.get()
-		};
-		std::array<ID3D11SamplerState*, 1> samplers = { comparisonSampler.get() };
-
-		// Update probe array
-		{
-			const bool updatingIncrementalSlices = UsesIncrementalProbeSlices(settings, probeArrayDims[2]) && probeUpdateSliceCount < probeArrayDims[2];
-			const uint occlusionCornerBit = GetOcclusionCornerBit(occlusionCaptureCorner);
-
-			bool shouldUpdateProbes = false;
-			if (updatingIncrementalSlices) {
-				shouldUpdateProbes = forceProbeUpdateThisFrame || ((probeUpdateCornerMask & occlusionCornerBit) == 0);
-			} else {
-				shouldUpdateProbes = forceProbeUpdateThisFrame ||
-				                     IsUpdateDue(globals::state->frameCount, lastProbeUpdateFrame, GetProbeUpdateInterval(settings));
+		if (dispatchProbes) {
+			ID3D11ShaderResourceView* directionalShadowLightsSRV = nullptr;
+			ID3D11ShaderResourceView* cascadeDepthSRV = nullptr;
+			if (shadowDataAvailable) {
+				directionalShadowLightsSRV = globals::deferred->directionalShadowLights->srv.get();
+				auto& cascadeDepthStencil = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS_ESRAM];
+				cascadeDepthSRV = REX::W32::AsReal(cascadeDepthStencil.depthSRV);
 			}
 
-			uint dispatchSliceCount = probeUpdateSliceCount == 0 ? 1 : probeUpdateSliceCount;
-			if (dispatchSliceCount > probeArrayDims[2])
-				dispatchSliceCount = probeArrayDims[2];
+			std::array<ID3D11ShaderResourceView*, 5> srvs = {
+				texOcclusion->srv.get(),
+				nullptr,
+				directionalShadowLightsSRV,
+				cascadeDepthSRV,
+				texZenithOcclusion->srv.get()
+			};
+			std::array<ID3D11UnorderedAccessView*, 4> uavs = {
+				texProbeArray->uav.get(),
+				texAccumFramesArray->uav.get(),
+				texShadowBitmask->uav.get(),
+				texShadowVisibility->uav.get()
+			};
+			std::array<ID3D11SamplerState*, 1> samplers = { comparisonSampler.get() };
+			const SKSE::stl::scope_exit unbindCompute([&]() noexcept {
+				srvs.fill(nullptr);
+				uavs.fill(nullptr);
+				samplers.fill(nullptr);
+				context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
+				context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
+				context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
+				context->CSSetShader(nullptr, nullptr, 0);
+			});
 
-			const bool freshCapture = lastOcclusionRenderFrame == globals::state->frameCount && lastProbeUpdateCapture != frameCount;
-			if (shouldUpdateProbes && freshCapture) {
+			// Update probe array
+			{
+				uint dispatchSliceCount = probeUpdateSliceCount == 0 ? 1 : probeUpdateSliceCount;
+				if (dispatchSliceCount > probeArrayDims[2])
+					dispatchSliceCount = probeArrayDims[2];
+
 				context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
 				context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 				context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
@@ -1355,11 +1373,13 @@ void Skylighting::Prepass()
 					context->Dispatch((probeArrayDims[0] + 7u) >> 3, (probeArrayDims[1] + 7u) >> 3, dispatchSliceCount);
 				}
 				// Buffer publication can repeat or outlive a skipped dispatch.
-				prevCellID = probeUpdateCellID;
 				lastProbeUpdateCapture = frameCount;
 				lastProbeUpdateFrame = globals::state->frameCount;
-				if (!zenithFrame)
+				// A roof capture cannot retire the new border's pending sky initialization.
+				if (!zenithFrame) {
+					prevCellID = probeUpdateCellID;
 					nextOcclusionCorner = (occlusionCaptureCorner + 1u) % kOcclusionCornerCount;
+				}
 				if (!zenithFrame && (forcedFullUpdateFrames > 0 || updatingIncrementalSlices)) {
 					probeUpdateCornerMask |= occlusionCornerBit;
 
@@ -1378,18 +1398,6 @@ void Skylighting::Prepass()
 					ResetProbeUpdateWindow(*this);
 				}
 			}
-		}
-
-		// Reset
-		{
-			srvs.fill(nullptr);
-			uavs.fill(nullptr);
-			samplers.fill(nullptr);
-
-			context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
-			context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-			context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-			context->CSSetShader(nullptr, nullptr, 0);
 		}
 	}
 

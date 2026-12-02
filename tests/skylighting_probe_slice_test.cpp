@@ -26,6 +26,7 @@ namespace
 	using ComPtr = Microsoft::WRL::ComPtr<T>;
 	constexpr uint32_t volumeWidth = 8;
 	constexpr uint32_t volumeDepth = 8;
+	constexpr std::array volumeOrigin{ 1u, 2u, 3u };
 	constexpr size_t volumeElements = volumeWidth * volumeWidth * volumeDepth;
 	constexpr uint16_t unknownRoofState = 2u << 13;
 
@@ -241,6 +242,7 @@ namespace
 		bool zenithValid = false;
 		bool roofCovered = false;
 		bool roofOutside = false;
+		std::array<int, 3> validMargin{};
 	};
 
 	using ProbeLighting = std::array<float, 4>;
@@ -307,7 +309,7 @@ namespace
 			frame = std::make_unique<ConstantBuffer>(device, reflection.Get(), "FrameBuffer::PerFrame");
 			Set("Enabled", 1u);
 			Set("ArrayDims", std::array{ volumeWidth, volumeWidth, volumeDepth });
-			Set("ArrayOrigin", std::array{ 1u, 2u, 3u });
+			Set("ArrayOrigin", volumeOrigin);
 			Set("ProbeFieldSize", 10240.0f);
 			Set("OcclusionSHBasis4Pi", ProbeLighting{ 8.0f, 0.0f, 0.0f, 0.0f });
 		}
@@ -339,7 +341,7 @@ namespace
 			zenithProjection[11] = test.roofCovered ? 0.75f : 0.25f;
 			zenithProjection[15] = 1.0f;
 			Set("ZenithViewProj", zenithProjection);
-			Set("ValidMargin", std::array{ 0, 0, test.invalid ? static_cast<int>(volumeDepth) : 0, 0 });
+			Set("ValidMargin", test.invalid ? std::array{ 0, 0, static_cast<int>(volumeDepth) } : test.validMargin);
 			// Align physical probe x=0 with camera-relative x=0 for the jitter rejection case.
 			Set("PosOffset", std::array{ test.rejectFirstJitter ? -4480.0f : 0.0f, 0.0f, 0.0f });
 			std::array<float, 16> occlusionProjection{};
@@ -601,6 +603,35 @@ namespace
 		std::cout << fixture.runtime << "roof classification, slice bounds and isolated sky accumulation passed\n";
 	}
 
+	void CheckMovementBorders(ProbeFixture& fixture)
+	{
+		constexpr std::array dimensions{ volumeWidth, volumeWidth, volumeDepth };
+		for (size_t axis = 0; axis < dimensions.size(); ++axis) {
+			for (int direction : { -1, 1 }) {
+				for (int distance : { 1, static_cast<int>(dimensions[axis]) - 1 }) {
+					SliceCase test{ "movement borders outside capture", 0, volumeDepth, volumeDepth, false, true };
+					test.validMargin[axis] = direction * distance;
+					ProbeState expected;
+					fixture.Reset(expected);
+					fixture.Dispatch(test);
+					for (size_t i = 0; i < volumeElements; ++i) {
+						const std::array coordinate{ i % volumeWidth, i / volumeWidth % volumeWidth, i / (volumeWidth * volumeWidth) };
+						const auto cell = (coordinate[axis] + dimensions[axis] - volumeOrigin[axis]) % dimensions[axis];
+						const int previousCell = static_cast<int>(cell) - test.validMargin[axis];
+						if (previousCell >= 0 && previousCell < static_cast<int>(dimensions[axis]))
+							continue;
+						expected.lighting[i] = { std::sqrt(4.0f * std::numbers::pi_v<float>), 0, 0, 0 };
+						expected.accumulation[i] = unknownRoofState;
+						expected.history[i] = UINT32_MAX;
+						expected.visibility[i] = 1.0f;
+					}
+					fixture.Verify(expected, std::string(test.name) + " axis " + std::to_string(axis) + " shift " + std::to_string(test.validMargin[axis]));
+				}
+			}
+		}
+		std::cout << fixture.runtime << "12 movement borders initialized in one dispatch with overlapping history retained\n";
+	}
+
 	void RunPermutation(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& path, bool vr)
 	{
 		ProbeFixture fixture(device, context, path, vr);
@@ -610,6 +641,7 @@ namespace
 		CheckRejectedJitterRecovery(fixture);
 		CheckAccumulationIndependence(fixture);
 		CheckRoofCoverage(fixture);
+		CheckMovementBorders(fixture);
 	}
 }
 

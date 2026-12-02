@@ -212,11 +212,12 @@ struct RecordingContext
 {
 	unsigned dispatchCount = 0;
 	unsigned dispatchedSlices = 0;
+	unsigned computeStateCalls = 0;
 	std::array<ID3D11ShaderResourceView*, 64> pixelResources{};
-	void CSSetSamplers(uint, uint, ID3D11SamplerState* const*) {}
-	void CSSetShaderResources(uint, uint, ID3D11ShaderResourceView* const*) {}
-	void CSSetUnorderedAccessViews(uint, uint, ID3D11UnorderedAccessView* const*, const UINT*) {}
-	void CSSetShader(ID3D11ComputeShader*, void*, uint) {}
+	void CSSetSamplers(uint, uint, ID3D11SamplerState* const*) { ++computeStateCalls; }
+	void CSSetShaderResources(uint, uint, ID3D11ShaderResourceView* const*) { ++computeStateCalls; }
+	void CSSetUnorderedAccessViews(uint, uint, ID3D11UnorderedAccessView* const*, const UINT*) { ++computeStateCalls; }
+	void CSSetShader(ID3D11ComputeShader*, void*, uint) { ++computeStateCalls; }
 	void Dispatch(uint, uint, uint slices)
 	{
 		++dispatchCount;
@@ -464,6 +465,7 @@ struct Fixture
 		feature.zenithFrame = false;
 		feature.occlusionCaptureCorner = feature.nextOcclusionCorner;
 		feature.lastOcclusionRenderFrame = state.frameCount;
+		feature.lastOcclusionScheduleFrame = state.frameCount;
 		feature.needsOcclusionRefresh = false;
 	}
 	bool CaptureIfDue()
@@ -507,6 +509,150 @@ void CheckOcclusionCutoff()
 	Require(!f.feature.worldProbeGrid && !f.feature.occlusionCullBelowZ, "reset must clear published and active cutoff state");
 }
 
+unsigned CheckMovementInitialization()
+{
+	unsigned scenarios = 0;
+	for (uint depth : { 64u, 96u, 128u }) {
+		for (uint axis = 0; axis < 3; ++axis) {
+			for (float direction : { -1.0f, 1.0f }) {
+				for (bool roofFirst : { false, true }) {
+					Fixture f;
+					f.Ready();
+					f.feature.probeArrayDims[0] = f.feature.probeArrayDims[1] = depth * 2;
+					f.feature.probeArrayDims[2] = depth;
+					f.feature.forcedFullUpdateFrames = 0;
+					f.feature.settings.EnableIncrementalProbeUpdates = true;
+					f.feature.settings.StableSliceCount = 11;
+					f.feature.settings.OcclusionUpdateInterval = 6;
+					f.feature.occlusionScheduleCount = roofFirst ? Skylighting::kZenithCaptureInterval - 1 : 0;
+					const float distance = direction * f.feature.settings.ProbeFieldSize / (depth * 2);
+					if (axis == 0)
+						Util::eye.x = distance;
+					else if (axis == 1)
+						Util::eye.y = distance;
+					else
+						Util::eye.z = distance;
+					const auto clears = f.context.clearCount;
+					for (uint capture = 0; capture < (roofFirst ? 2u : 1u); ++capture) {
+						++f.state.frameCount;
+						Require(f.CaptureIfDue(), "movement initialization must have a fresh capture");
+						f.Publish();
+						Require(f.published.ProbeUpdateSliceCount == depth && f.feature.forceProbeUpdateThisFrame, "new border probes require complete initialization");
+						f.feature.Prepass();
+						f.feature.Prepass();
+						Require(f.context.dispatchCount == capture + 1, "movement must consume each capture only once");
+						if (roofFirst && capture == 0) {
+							Require(f.feature.prevCellID.x == 0 && f.feature.prevCellID.y == 0 && f.feature.prevCellID.z == 0, "roof capture must not commit movement before sky initialization");
+						}
+					}
+					f.Publish();
+					Require(!f.feature.forceProbeUpdateThisFrame && !f.feature.forcedFullUpdateFrames && f.published.ProbeUpdateSliceCount == 11, "one sky capture must return movement to sliced updates");
+					Require(f.context.clearCount == clears, "overlapping movement must preserve existing history");
+					++f.state.frameCount;
+					Require(!f.CaptureIfDue(), "movement must immediately return to capture throttling");
+					f.Publish();
+					const auto computeCalls = f.context.computeStateCalls;
+					f.context.unboundSlots.clear();
+					f.feature.Prepass();
+					Require(f.context.computeStateCalls == computeCalls && f.context.unboundSlots.empty(), "idle frames must leave compute state and read-only probe bindings alone");
+					f.feature.shadowAvailable = true;
+					f.Publish();
+					f.feature.Prepass();
+					Require(f.context.clearCount == clears + 2 && f.context.computeStateCalls == computeCalls, "shadow recovery must clear idle histories without touching compute state");
+					Require(f.context.pixelResources[50] == &f.probes.srvObject && f.context.pixelResources[53] == &f.visibility.srvObject, "idle shadow recovery must restore consumer bindings");
+					++scenarios;
+				}
+			}
+		}
+	}
+	for (uint axis = 0; axis < 3; ++axis) {
+		for (uint remainingWarmup : { 0u, 4u }) {
+			for (bool freshCapture : { false, true }) {
+				Fixture f;
+				f.Ready();
+				f.Publish();
+				f.feature.Prepass();
+				f.feature.forcedFullUpdateFrames = remainingWarmup;
+				const float field = f.feature.settings.ProbeFieldSize;
+				if (axis == 0)
+					Util::eye.x = field;
+				else if (axis == 1)
+					Util::eye.y = -field;
+				else
+					Util::eye.z = field * 0.5f;
+				++f.state.frameCount;
+				if (freshCapture)
+					Require(f.CaptureIfDue(), "disjoint movement must allow a capture before publication");
+				f.Publish();
+				Require(!f.published.Enabled && f.feature.HasPendingReset(), "a disjoint relocation must disable old history even during warmup or without a capture");
+				const auto clears = f.context.clearCount;
+				const auto dispatches = f.context.dispatchCount;
+				f.feature.Prepass();
+				Require(f.context.dispatchCount == dispatches, "a pending relocation reset must not dispatch against old history");
+				f.feature.EarlyPrepass();
+				Require(f.context.clearCount == clears + 4 && f.feature.forcedFullUpdateFrames == Skylighting::kProbeHistoryWarmupUpdates, "a disjoint relocation must clear old history and retain complete reset warmup");
+				f.Publish();
+				Require(!f.published.Enabled, "cleared relocation history must wait for a new sky capture");
+				for (uint capture = 0; f.feature.forcedFullUpdateFrames; ++capture) {
+					Require(capture < 80, "disjoint relocation recovery must complete");
+					++f.state.frameCount;
+					Require(f.CaptureIfDue(), "disjoint relocation recovery must bypass capture throttling");
+					f.Publish();
+					Require(f.published.Enabled && !f.feature.HasPendingReset(), "cleared history must accept the new grid without repeatedly invalidating it");
+					f.feature.Prepass();
+				}
+				++scenarios;
+			}
+		}
+	}
+	return scenarios;
+}
+
+unsigned CheckMovementOverlapBoundary()
+{
+	unsigned scenarios = 0;
+	for (uint depth : { 64u, 96u, 128u }) {
+		for (uint axis = 0; axis < 3; ++axis) {
+			for (float direction : { -1.0f, 1.0f }) {
+				for (int boundaryOffset : { -1, 0, 1 }) {
+					Fixture f;
+					f.Ready();
+					f.feature.probeArrayDims[0] = f.feature.probeArrayDims[1] = depth * 2;
+					f.feature.probeArrayDims[2] = depth;
+					f.Publish();
+					f.feature.Prepass();
+					f.feature.forcedFullUpdateFrames = 0;
+					const float cells = static_cast<float>(static_cast<int>(f.feature.probeArrayDims[axis]) + boundaryOffset);
+					const float distance = direction * cells * f.feature.settings.ProbeFieldSize / (depth * 2);
+					if (axis == 0)
+						Util::eye.x = distance;
+					else if (axis == 1)
+						Util::eye.y = distance;
+					else
+						Util::eye.z = distance;
+					f.Capture();
+					const auto clears = f.context.clearCount;
+					const auto dispatches = f.context.dispatchCount;
+					f.Publish();
+					f.feature.Prepass();
+					if (boundaryOffset < 0) {
+						Require(f.published.Enabled && !f.feature.HasPendingReset(), "a one-cell overlap must retain existing history");
+						Require(f.context.dispatchCount == dispatches + 1 && f.context.dispatchedSlices == depth, "the largest overlapping move must initialize every new border in one dispatch");
+						f.Publish();
+						Require(!f.feature.forceProbeUpdateThisFrame && !f.feature.forcedFullUpdateFrames, "overlap boundary movement must return to the configured cadence");
+					} else {
+						Require(!f.published.Enabled && f.feature.HasPendingReset(), "touching and separated grids must invalidate previous history");
+						Require(f.context.dispatchCount == dispatches, "disjoint history must remain unused until reset");
+					}
+					Require(f.context.clearCount == clears, "movement publication must leave history clears to the reset owner");
+					++scenarios;
+				}
+			}
+		}
+	}
+	return scenarios;
+}
+
 unsigned CheckCadenceMatrix()
 {
 	unsigned scenarios = 0;
@@ -539,21 +685,28 @@ unsigned CheckCadenceMatrix()
 						Require(!f.feature.forcedFullUpdateFrames, "stationary recovery must complete without camera motion");
 						std::vector<uint> coverage(depth);
 						uint captures = 0;
+						uint roofCaptures = 0;
+						const uint firstScheduleCount = f.feature.occlusionScheduleCount;
 						const uint frames = 8 * ((depth + 12) / 13) * probeInterval;
 						for (uint elapsed = 1; elapsed <= frames; ++elapsed) {
 							++f.state.frameCount;
-							captures += f.CaptureIfDue();
+							const bool captured = f.CaptureIfDue();
+							captures += captured;
+							roofCaptures += captured && f.feature.zenithFrame;
+							Require(!f.CaptureIfDue(), "skipped and rendered opportunities must be counted only once per frame");
 							f.Publish();
 							const auto dispatches = f.context.dispatchCount;
 							const uint corner = f.feature.occlusionCaptureCorner;
 							f.feature.Prepass();
+							Require(f.context.dispatchCount <= dispatches + captured && (!captured || f.feature.zenithFrame || f.context.dispatchCount == dispatches + 1), "sky captures must be consumed; roof depth also serves receivers without dispatch");
 							if (f.context.dispatchCount == dispatches || f.feature.zenithFrame)
 								continue;
 							const uint end = f.published.ProbeUpdateSliceStart + f.published.ProbeUpdateSliceCount;
 							for (uint z = f.published.ProbeUpdateSliceStart; z < end; ++z)
 								coverage[z] |= GetOcclusionCornerBit(corner);
 						}
-						Require(captures == frames / captureInterval, "configured capture delays must resume after recovery");
+						Require(captures <= frames / captureInterval && (!incremental || captures == frames / captureInterval), "only unused full-grid sky captures may be skipped");
+						Require(roofCaptures == (firstScheduleCount + frames / captureInterval) / Skylighting::kZenithCaptureInterval, "unused sky captures must not delay roof captures");
 						Require(std::all_of(coverage.begin(), coverage.end(), [](uint mask) { return mask == 15; }), "capture and probe intervals must not starve any quadrant");
 						const auto clears = f.context.clearCount;
 						const uint covered = f.feature.probeUpdateCornerMask;
@@ -620,20 +773,21 @@ unsigned CheckDelayedCadenceRecovery()
 		f.feature.settings.EnableIncrementalProbeUpdates = false;
 		Util::eye.x += f.feature.settings.ProbeFieldSize / f.feature.probeArrayDims[0];
 		uint movementCaptures = 0;
-		for (uint corner = 0; corner < 4;) {
-			Require(++movementCaptures <= 5, "one roof capture may interrupt a movement sweep");
+		for (bool skyConsumed = false; !skyConsumed;) {
+			Require(++movementCaptures <= 2, "movement needs one sky capture and at most one intervening roof capture");
 			++f.state.frameCount;
 			Require(f.CaptureIfDue(), "movement and its recovery sweep must bypass capture throttling");
 			f.Publish();
 			Require(f.published.ProbeUpdateSliceCount == 96, "movement recovery must cover the complete grid");
 			f.feature.Prepass();
-			corner += !f.feature.zenithFrame;
+			skyConsumed = !f.feature.zenithFrame;
 		}
-		Require(!f.feature.forcedFullUpdateFrames && f.context.dispatchCount == recoveredDispatches + movementCaptures, "movement recovery must consume exactly one sky quadrant sweep");
+		Require(!f.feature.forcedFullUpdateFrames && f.context.dispatchCount == recoveredDispatches + movementCaptures, "movement must return to throttled updates after its first sky capture");
 		++f.state.frameCount;
 		Require(!f.CaptureIfDue(), "movement recovery must return to configured capture delays");
 		f.state.frameCount = UINT32_MAX - 15u;
 		f.feature.lastOcclusionRenderFrame = f.state.frameCount;
+		f.feature.lastOcclusionScheduleFrame = f.state.frameCount;
 		f.feature.lastProbeUpdateFrame = f.state.frameCount;
 		const auto beforeWrap = f.context.dispatchCount;
 		for (uint elapsed = 1; elapsed <= 32; ++elapsed) {
@@ -1036,24 +1190,18 @@ try {
 		f.Publish();
 		Require(f.published.Enabled && f.published.ValidMargin[0] == -2, "first publication must carry the newly exposed probe margin");
 		f.Publish();
-		Require(f.published.ValidMargin[0] == -2 && f.feature.forcedFullUpdateFrames == 4, "repeated HDR publication must retain the movement sweep");
+		Require(f.published.ValidMargin[0] == -2 && f.feature.forceProbeUpdateThisFrame && !f.feature.forcedFullUpdateFrames, "repeated HDR publication must retain movement without starting a recovery sweep");
 		f.feature.Prepass();
 		Require(f.context.dispatchCount == 1 && f.context.dispatchedSlices == 96, "first valid dispatch must update the entire probe depth");
-		Require(f.feature.prevCellID.x == 2 && f.feature.forcedFullUpdateFrames == 4, "one quadrant commits movement but cannot finish recovery");
-		for (uint corner = 1; corner < 4; ++corner) {
-			f.Capture();
-			f.Publish();
-			Require(f.published.ProbeUpdateSliceCount == 96, "movement recovery must cover the complete grid");
-			f.feature.Prepass();
-		}
+		Require(f.feature.prevCellID.x == 2 && !f.feature.forcedFullUpdateFrames, "one fresh sky quadrant must finish movement initialization");
 		f.Publish();
-		Require(f.published.ValidMargin[0] == 0 && !f.feature.forceProbeUpdateThisFrame, "all four quadrants must retire movement debt");
+		Require(f.published.ValidMargin[0] == 0 && !f.feature.forceProbeUpdateThisFrame, "one sky dispatch must retire movement debt");
 		for (uint frame = 1; frame <= 6; ++frame) {
 			f.Capture();
 			f.Publish();
 			f.feature.Prepass();
 		}
-		Require(f.context.dispatchCount == 5, "stable updates must retain the configured six-frame cadence");
+		Require(f.context.dispatchCount == 2, "stable updates must retain the configured six-frame cadence");
 		++scenarios;
 	}
 	for (uint unavailable = 0; unavailable < 8; ++unavailable) {
@@ -1290,6 +1438,8 @@ try {
 		++scenarios;
 	}
 	scenarios += CheckCadenceMatrix();
+	scenarios += CheckMovementInitialization();
+	scenarios += CheckMovementOverlapBoundary();
 	scenarios += CheckDelayedCadenceRecovery();
 	std::cout << scenarios << " production lifecycle scenarios passed\n";
 } catch (const std::exception& error) {

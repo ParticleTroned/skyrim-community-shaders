@@ -6,12 +6,19 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace SettingsMigrations
 {
+	/** A migration rejected before mutation must retain the current feature settings. */
+	struct Rejected : std::invalid_argument
+	{
+		using std::invalid_argument::invalid_argument;
+	};
+
 	inline constexpr std::string_view kEditorSettingsName = "CSX Editor";
 	inline constexpr std::string_view kLegacyEditorSettingsName = "CS Editor";
 

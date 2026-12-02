@@ -285,9 +285,49 @@ void CheckHeadsetSetupTransaction()
 	}
 }
 
+void CheckLegacyTaaDispatch()
+{
+	using namespace FoveatedMaskCalibration;
+	globals::game::isVR = true;
+	for (const auto method : { Upscaling::UpscaleMethod::kDLSS, Upscaling::UpscaleMethod::kFSR })
+		for (const float fov : { 0.8f, 1.0f })
+			for (const float center : { 0.25f, 0.3f, 0.65f })
+				for (const float feather : { 0.0f, 0.03f, 0.1f }) {
+					Upscaling upscaling;
+					upscaling.method = method;
+					auto& settings = upscaling.settings;
+					settings.neuralRenderingEnabled = false;
+					settings.periphery_taa_enable = true;
+					settings.foveatedCenterArea = fov;
+					settings.periphery_taa_center_area = center;
+					settings.periphery_taa_outer_scale = 0.9f;
+					settings.periphery_taa_center_blend_feather = feather;
+					settings.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(settings, false);
+					InheritFovOnlyBoundary(settings);
+					const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
+					Require(profile.vendorCenterScale == center && profile.sharedVisibleScale == 0.9f &&
+								profile.sharedVisibleFeather == FoveatedCommon::kCenterFeather,
+						"Legacy vendor and shared-effect masks must retain their independent sizes and outer feather");
+					Require(GetNormalFoveatedBlendFeather(settings, true) == feather,
+						"Legacy centre feather, including zero, must retain its prior support");
+					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true, profile.vendorCenterScale,
+								GetNormalFoveatedBlendFeather(settings, true), profile.centerHorizontalScale, method, true),
+						"Legacy vendor dispatch planning failed");
+					for (uint eye = 0; eye < 2; ++eye) {
+						const auto offset = upscaling.fovOffsets[eye];
+						const auto expected = FoveatedCommon::BuildCenteredDispatchBounds(0, 1511, 1217,
+							center, offset.x, offset.y, feather, settings.foveatedCenterHorizontalScale);
+						Require(Equal(upscaling.foveatedRectCache.plan.eyes[eye].output,
+									{ uint(expected.minX), uint(expected.minY), uint(expected.maxX), uint(expected.maxY) }),
+							"Legacy DLSS/FSR crop must use the small inner region, not the larger dormant FOV-only mask");
+					}
+				}
+}
+
 int main()
 {
 	try {
+		CheckLegacyTaaDispatch();
 		CheckHeadsetSetupTransaction();
 		Upscaling upscaling;
 		const auto baseline = upscaling.GetActiveUpscalingFoveatedProfile();

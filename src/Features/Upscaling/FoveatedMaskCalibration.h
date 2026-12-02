@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FoveatedMaskVisualization.h"
+#include "Utils/Finite.h"
 
 #include <algorithm>
 #include <array>
@@ -172,12 +173,27 @@ namespace FoveatedMaskCalibration
 		       (!peripheryTaa || (std::isfinite(centerScale) && std::abs(reference.centerScale - centerScale) <= 1e-6f));
 	}
 
-	/** Explicit user acceptance of one outer fit; inner TAA controls are independent. */
+	/** Frozen, bounded settings from before explicit mask confirmation was persisted. */
+	struct LegacyTaaProfile
+	{
+		uint32_t version = 0;
+		bool sharedBoundary = false;
+		Geometry geometry;
+		float outerFeather = FoveatedCommon::kCenterFeather;
+		float centerScale = 0.3f;
+		float outerScale = 0.8f;
+		float innerFeather = FoveatedCommon::kCenterFeather;
+		bool disableOuterFeather = false;
+		bool operator==(const LegacyTaaProfile&) const = default;
+	};
+
+	/** User acceptance and legacy TAA compatibility have separate ownership. */
 	struct SetupConfirmation
 	{
 		bool finished = false;
 		Geometry geometry;
 		float feather = FoveatedCommon::kCenterFeather;
+		LegacyTaaProfile legacyTaa;
 		bool operator==(const SetupConfirmation&) const = default;
 	};
 
@@ -187,6 +203,52 @@ namespace FoveatedMaskCalibration
 	{
 		return { true, { settings.foveatedCenterArea, settings.foveatedCenterHorizontalScale, { settings.foveatedLeftEyeMaskOffsetX + 0.5f, settings.foveatedLeftEyeMaskOffsetY + 0.5f, settings.foveatedRightEyeMaskOffsetX + 0.5f, settings.foveatedRightEyeMaskOffsetY + 0.5f } },
 			settings.foveatedOuterBlendFeather };
+	}
+
+	/** Capture every control that could change a retained legacy dispatch or mask. */
+	template <class Settings>
+	[[nodiscard]] inline LegacyTaaProfile CaptureLegacyTaaProfile(const Settings& settings, bool sharedBoundary)
+	{
+		return { 1, sharedBoundary, CaptureSetupConfirmation(settings).geometry,
+			settings.foveatedOuterBlendFeather, settings.periphery_taa_center_area,
+			settings.periphery_taa_outer_scale, settings.periphery_taa_center_blend_feather,
+			settings.foveatedDisableOuterFeather };
+	}
+
+	/** Compatibility never authorizes edits or substitutes for a confirmed FOV-only fit. */
+	template <class Settings>
+	[[nodiscard]] inline bool HasLegacyTaaProfile(const Settings& settings)
+	{
+		const auto& saved = settings.foveatedMaskSetup.legacyTaa;
+		const auto bounded = [](float value, float minimum, float maximum) {
+			return Util::IsFinite(value) && value >= minimum && value <= maximum;
+		};
+		if (saved.version != 1)
+			return false;
+		if (saved.sharedBoundary) {
+			const float support = saved.geometry.scale + 2.0f * FoveatedCommon::GetOuterFeather(saved.outerFeather, saved.disableOuterFeather);
+			if (std::abs(saved.outerScale - std::min(support, 1.0f)) > 1e-6f ||
+				!bounded(saved.centerScale, support > 1.0f ? saved.geometry.scale : FoveatedCommon::kCenterScaleMin, saved.geometry.scale))
+				return false;
+		}
+		return !settings.foveatedMaskSetup.finished &&
+		       saved == CaptureLegacyTaaProfile(settings, saved.sharedBoundary) &&
+		       bounded(saved.geometry.scale, FoveatedCommon::kCenterScaleMin, 1.0f) &&
+		       bounded(saved.geometry.horizontalScale, 1.0f, FoveatedCommon::kCenterHorizontalScaleMax) &&
+		       bounded(saved.centerScale, FoveatedCommon::kCenterScaleMin, 1.0f) &&
+		       bounded(saved.outerScale, std::max(saved.sharedBoundary ? FoveatedCommon::kCenterScaleMin : 0.3f, saved.centerScale), 1.0f) &&
+		       bounded(saved.outerFeather, 0.0f, FoveatedCommon::kMaximumFeather) &&
+		       bounded(saved.innerFeather, 0.0f, FoveatedCommon::kMaximumFeather) &&
+		       std::all_of(saved.geometry.centers.begin(), saved.geometry.centers.end(), [&](float value) {
+				   return bounded(value, 0.5f + kMinimumOffset, 0.5f + kMaximumOffset);
+			   });
+	}
+
+	/** Independent legacy profiles expand about their vendor centre and own their outer ring. */
+	template <class Settings>
+	[[nodiscard]] inline bool UsesIndependentLegacyTaaProfile(const Settings& settings)
+	{
+		return HasLegacyTaaProfile(settings) && !settings.foveatedMaskSetup.legacyTaa.sharedBoundary;
 	}
 
 	/** Geometry edits invalidate acceptance; the debug outer-fade toggle preserves it. */
@@ -205,6 +267,13 @@ namespace FoveatedMaskCalibration
 			   });
 	}
 
+	/** Retained legacy TAA does not claim user confirmation of a new outer fit. */
+	template <class Settings>
+	[[nodiscard]] inline bool HasPeripheryTaaSetup(const Settings& settings)
+	{
+		return HasFovOnlySetup(settings) || HasLegacyTaaProfile(settings);
+	}
+
 	/** Avoid shrinking feather support when the inherited outline exceeds the ring limit. */
 	template <class Settings>
 	[[nodiscard]] inline float MinimumInnerScale(const Settings& settings)
@@ -219,6 +288,8 @@ namespace FoveatedMaskCalibration
 	[[nodiscard]] inline float GetInnerFeather(const Settings& settings)
 	{
 		const float feather = FoveatedCommon::GetOuterFeather(settings.periphery_taa_center_blend_feather);
+		if (UsesIndependentLegacyTaaProfile(settings))
+			return settings.periphery_taa_center_blend_feather;
 		const float outerFeather = FoveatedCommon::GetOuterFeather(settings.foveatedOuterBlendFeather, settings.foveatedDisableOuterFeather);
 		const float support = FoveatedCommon::ClampCenterScale(settings.foveatedCenterArea) + 2.0f * outerFeather;
 		// Wide masks retain their existing centre support beyond the TAA ring's scale limit.
@@ -235,6 +306,8 @@ namespace FoveatedMaskCalibration
 	template <class Settings>
 	inline void InheritFovOnlyBoundary(Settings& settings)
 	{
+		if (HasLegacyTaaProfile(settings))
+			return;
 		const float visibleScale = FoveatedCommon::ClampCenterScale(settings.foveatedCenterArea);
 		const float feather = FoveatedCommon::ClampBlendFeather(settings.foveatedOuterBlendFeather);
 		settings.periphery_taa_outer_scale = std::min(visibleScale + 2.0f * FoveatedCommon::GetOuterFeather(feather, settings.foveatedDisableOuterFeather), 1.0f);

@@ -595,8 +595,59 @@ void CheckReconstructionHistoryTransition()
 	globals::game::isVR = true;
 }
 
+void CheckLegacyTaaControls()
+{
+	NeuralRendering::Renderer::Instance() = {};
+	globals::game::isVR = true;
+	Upscaling upscaling;
+	upscaling.settings.periphery_taa_enable = true;
+	upscaling.settings.foveatedMaskSetup.legacyTaa = FoveatedMaskCalibration::CaptureLegacyTaaProfile(upscaling.settings, false);
+	const auto saved = upscaling.settings;
+	Require(upscaling.IsPeripheryTAAEnabled(Upscaling::UpscaleMethod::kDLSS) &&
+				upscaling.IsPeripheryTAAEnabled(Upscaling::UpscaleMethod::kFSR),
+		"Retained legacy profiles must keep the runtime TAA dispatch gate open");
+	FoveationConfigurationRequest edit;
+	edit.peripheryTaaCenterScale = 0.4f;
+	const auto rejected = ApplyFoveationConfiguration(upscaling, edit, "foveation_configure", true);
+	Require(rejected.at("errorCode") == "foveation_legacy_profile_locked" && upscaling.settings == saved,
+		"Legacy geometry edits must reject without changing the working profile");
+	for (const auto member : { &FoveationConfigurationRequest::peripheryTaaBlendFeather,
+			 &FoveationConfigurationRequest::peripheryTaaOuterScale }) {
+		FoveationConfigurationRequest changed;
+		changed.*member = 0.1f;
+		const auto result = ApplyFoveationConfiguration(upscaling, changed, "foveation_configure", true);
+		Require(result.at("errorCode") == "foveation_legacy_profile_locked" && upscaling.settings == saved,
+			"Legacy feather and outer ring edits must reject transactionally");
+	}
+	{
+		FoveationConfigurationRequest preview;
+		preview.maskVisualization = true;
+		const auto result = ApplyFoveationConfiguration(upscaling, preview, "foveation_configure", true);
+		Require(result.at("ok") == true && upscaling.settings.foveatedPeripheryMaskVisualization &&
+					FoveatedMaskCalibration::HasLegacyTaaProfile(upscaling.settings) && upscaling.invalidations != 0,
+			"Preview must retain compatibility and invalidate prepared frame state");
+	}
+	for (bool enabled : { false, true }) {
+		FoveationConfigurationRequest toggle;
+		toggle.peripheryTaaEnabled = enabled;
+		const auto result = ApplyFoveationConfiguration(upscaling, toggle, "foveation_configure", true);
+		Require(result.at("ok") == true && upscaling.settings.periphery_taa_enable == enabled &&
+					FoveatedMaskCalibration::HasLegacyTaaProfile(upscaling.settings),
+			"Mode toggles must retain legacy geometry and allow returning to TAA");
+	}
+	upscaling.settings.neuralRenderingEnabled = true;
+	Require(!upscaling.IsPeripheryTAAEnabled(Upscaling::UpscaleMethod::kDLSS), "Legacy TAA must remain incompatible with NR");
+	upscaling.settings.neuralRenderingEnabled = false;
+	upscaling.settings.periphery_taa_enable = false;
+	std::string error;
+	Require(upscaling.ConfirmFoveatedMaskSetup(upscaling.settings, error) &&
+				FoveatedMaskCalibration::HasFovOnlySetup(upscaling.settings) && !FoveatedMaskCalibration::HasLegacyTaaProfile(upscaling.settings),
+		"Completing normal mask setup must retire compatibility through the production confirmation path");
+}
+
 int main()
 {
+	CheckLegacyTaaControls();
 	CheckReconstructionHistoryTransition();
 	CheckConfirmedCalibrationFailure();
 	CheckMaskSetupConfirmation();

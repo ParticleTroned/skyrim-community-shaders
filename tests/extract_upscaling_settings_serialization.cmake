@@ -16,3 +16,5 @@ foreach(_name IN ITEMS kDLSSPresetK kFsr4RuntimeSelectionSchemaVersion kFoveated
     file(APPEND "${OUTPUT_DIRECTORY}/upscaling_settings_enums.h" "${_constant}\n")
 endforeach()
 extract_between("${_source}" "namespace FSRTemporalTuningPolicy\n" "decltype(&D3D11CreateDeviceAndSwapChain)" "upscaling_settings_serialization_under_test.h")
+file(READ "${PROJECT_ROOT}/src/Feature.cpp" _feature)
+extract_between("${_feature}" "\t\t\tif (o_json[GetName()].is_structured()) {" "\n\t\t}\n\t}\n}" "feature_settings_load_under_test.h")

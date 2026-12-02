@@ -59,6 +59,7 @@ struct Upscaling
 		bool periphery_taa_enable = false;
 		uint32_t neuralRenderingMode = 2;
 		float foveatedCenterArea = 0.6f, periphery_taa_center_area = 0.3f;
+		float periphery_taa_outer_scale = 0.8f, periphery_taa_center_blend_feather = 0.05f;
 		float foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
 		bool foveatedDisableOuterFeather = false;
 		FoveatedMaskCalibration::Reference foveatedCalibrationReference;

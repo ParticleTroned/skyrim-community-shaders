@@ -1,4 +1,5 @@
 #include "Features/FoveatedCommon.h"
+#include "Features/Upscaling/FoveatedMaskCalibration.h"
 #include "Features/Upscaling/NeuralRendering/CharacterFocusPolicy.h"
 #include "Features/Upscaling/NeuralRendering/PipelinePolicy.h"
 
@@ -28,6 +29,9 @@ struct Upscaling
 		float foveatedLeftEyeMaskOffsetY = 0.0f;
 		float foveatedRightEyeMaskOffsetX = 0.0f;
 		float foveatedRightEyeMaskOffsetY = 0.0f;
+		float foveatedOuterBlendFeather = 0.05f, periphery_taa_outer_scale = 0.8f, periphery_taa_center_blend_feather = 0.05f;
+		bool foveatedDisableOuterFeather = false;
+		FoveatedMaskCalibration::SetupConfirmation foveatedMaskSetup;
 	} settings;
 
 	float2 GetDefaultFoveatedMaskCenterOffset(uint32_t eyeIndex) const;
@@ -127,6 +131,17 @@ int main()
 		Require(Near(inherited[0].x, offsets[0].x) && Near(inherited[1].x, offsets[1].x));
 		Require(Near(inherited[0].y, offsets[0].y) && Near(inherited[1].y, offsets[1].y));
 	}
+	upscaling.settings.periphery_taa_center_area = 0.3f;
+	upscaling.settings.foveatedMaskSetup.legacyTaa = FoveatedMaskCalibration::CaptureLegacyTaaProfile(upscaling.settings, false);
+	const auto legacy = upscaling.GetResolvedFoveatedMaskCenterOffsets(true);
+	Require(Near(legacy[0].x, -0.005f) && Near(legacy[1].x, -0.005f));
+	Require(Near(legacy[0].y, -0.02f) && Near(legacy[1].y, 0.03f));
+	upscaling.settings.periphery_taa_outer_scale = 0.7f;
+	upscaling.settings.foveatedMaskSetup.legacyTaa = FoveatedMaskCalibration::CaptureLegacyTaaProfile(upscaling.settings, true);
+	Require(FoveatedMaskCalibration::HasLegacyTaaProfile(upscaling.settings));
+	const auto shared = upscaling.GetResolvedFoveatedMaskCenterOffsets(true);
+	Require(Near(shared[0].x, offsets[0].x) && Near(shared[1].x, offsets[1].x));
+	upscaling.settings.foveatedMaskSetup = {};
 	globals::game::isVR = false;
 	const auto flat = upscaling.GetResolvedFoveatedMaskCenterOffsets();
 	Require(Near(flat[0].x, before[0].x) && Near(flat[1].x, before[1].x));

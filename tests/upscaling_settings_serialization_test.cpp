@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <format>
 #include <iostream>
+#include <limits>
 #include <tuple>
 
 using uint = unsigned;
@@ -22,9 +23,15 @@ namespace REL
 }
 namespace logger
 {
+	inline unsigned warnings = 0;
+	template <class... Args>
+	void info(const char*, Args&&...)
+	{}
 	template <class... Args>
 	void warn(const char*, Args&&...)
-	{}
+	{
+		++warnings;
+	}
 }
 struct Upscaling
 {
@@ -42,8 +49,186 @@ void Check(bool condition, const char* message)
 	}
 }
 
+struct FeatureLoadFixture
+{
+	Upscaling::Settings settings;
+	unsigned resets = 0;
+	const char* GetName() const { return "Upscaling"; }
+	void LoadSettings(json& value) { from_json(value, settings); }
+	void RestoreDefaultSettingsForLoad()
+	{
+		settings = {};
+		++resets;
+	}
+	void Load(json o_json)
+	{
+#include "feature_settings_load_under_test.h"
+	}
+};
+
+void CheckLegacyTaaMigration()
+{
+	using namespace FoveatedMaskCalibration;
+	REL::Module::vr = true;
+	Upscaling::Settings legacy;
+	legacy.foveatedVendorDispatch = true;
+	legacy.foveatedCenterArea = 0.8f;
+	legacy.periphery_taa_enable = true;
+	legacy.periphery_taa_center_area = 0.3f;
+	legacy.periphery_taa_outer_scale = 0.9f;
+	legacy.periphery_taa_center_blend_feather = 0.03f;
+	legacy.foveatedCenterHorizontalScale = 1.4f;
+	legacy.foveatedLeftEyeMaskOffsetX = 0.06f;
+	legacy.foveatedRightEyeMaskOffsetY = -0.02f;
+	json old = legacy;
+	old.erase("foveatedMaskSetup");
+	old.erase("foveatedCalibrationReference");
+	auto loaded = old.get<Upscaling::Settings>();
+	Check(HasLegacyTaaProfile(loaded) && HasPeripheryTaaSetup(loaded) && !HasFovOnlySetup(loaded),
+		"An old TAA profile must remain available without inventing user confirmation");
+	for (int repeat = 0; repeat != 3; ++repeat) {
+		InheritFovOnlyBoundary(loaded);
+		Check(loaded.periphery_taa_enable && loaded.periphery_taa_center_area == 0.3f &&
+				  loaded.periphery_taa_outer_scale == 0.9f && loaded.foveatedCenterArea == 0.8f &&
+				  GetInnerFeather(loaded) == 0.03f && loaded.foveatedLeftEyeMaskOffsetX == 0.06f &&
+				  loaded.foveatedRightEyeMaskOffsetY == -0.02f,
+			"Loading must preserve the small vendor centre, independent outer boundary, feather and offsets");
+		const json saved = loaded;
+		const auto restored = saved.get<Upscaling::Settings>();
+		Check(restored == loaded, "The migrated profile must survive save/reload without progressive changes");
+		loaded = restored;
+	}
+	for (bool enabled : { false, true }) {
+		loaded.periphery_taa_enable = enabled;
+		InheritFovOnlyBoundary(loaded);
+		Check(HasLegacyTaaProfile(loaded) && loaded.periphery_taa_enable == enabled,
+			"Explicit mode switches must not lose the saved compatibility profile");
+	}
+	for (unsigned version : { 1u, 2u, FoveatedMaskCalibration::kReferenceVersion }) {
+		auto calibrated = old;
+		Reference reference;
+		reference.version = FoveatedMaskCalibration::kReferenceVersion;
+		reference.leftToRight = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+		reference.peripheryTaa = true;
+		calibrated["foveatedCalibrationReference"] = reference;
+		calibrated["foveatedCalibrationReference"]["version"] = version;
+		Check(!calibrated.get<Upscaling::Settings>().foveatedMaskSetup.legacyTaa.sharedBoundary,
+			"Expiring old TAA calibration must not change its independent mask convention");
+		calibrated["foveatedCalibrationReference"]["peripheryTaa"] = false;
+		if (version == 1) {
+			auto retained = loaded;
+			bool rejected = false;
+			try {
+				from_json(calibrated, retained);
+			} catch (const std::exception&) {
+				rejected = true;
+			}
+			Check(rejected && retained == loaded, "Ambiguous old layouts must not guess eye positions or replace working settings");
+			FeatureLoadFixture feature{ loaded };
+			feature.Load({ { "Upscaling", calibrated } });
+			Check(feature.settings == loaded && feature.resets == 0, "Feature loading must retain settings on ambiguous legacy layouts");
+		} else {
+			Check(calibrated.get<Upscaling::Settings>().foveatedMaskSetup.legacyTaa.sharedBoundary,
+				"Unambiguous shared-boundary profiles must retain their newer eye-centre convention");
+			calibrated["periphery_taa_center_area"] = 0.9f;
+			bool rejected = false;
+			try {
+				(void)calibrated.get<Upscaling::Settings>();
+			} catch (const std::exception&) {
+				rejected = true;
+			}
+			Check(rejected, "Shared layouts must not bypass the inherited centre bounds during migration");
+		}
+	}
+	for (const json version : { json(0), json(-1), json(2), json(1.0), json(0x100000001ULL), json(true) }) {
+		json bad = loaded;
+		bad["foveatedMaskSetup"]["legacyTaa"]["version"] = version;
+		auto retained = loaded;
+		bool rejected = false;
+		try {
+			from_json(bad, retained);
+		} catch (const std::exception&) {
+			rejected = true;
+		}
+		Check(rejected && retained == loaded, "Compatibility versions must be checked before narrowing integers");
+	}
+	for (const auto& field : { "foveatedCenterArea", "periphery_taa_center_area", "periphery_taa_outer_scale",
+			 "foveatedCenterHorizontalScale", "foveatedLeftEyeMaskOffsetX", "foveatedLeftEyeMaskOffsetY",
+			 "foveatedRightEyeMaskOffsetX", "foveatedRightEyeMaskOffsetY",
+			 "foveatedOuterBlendFeather", "periphery_taa_center_blend_feather" }) {
+		json changed = loaded;
+		changed[field] = changed.at(field).get<float>() + 0.01f;
+		auto retained = loaded;
+		bool rejected = false;
+		try {
+			from_json(changed, retained);
+		} catch (const std::exception&) {
+			rejected = true;
+		}
+		Check(rejected && retained == loaded, "Edited compatibility geometry must reject atomically");
+		changed["periphery_taa_enable"] = false;
+		const auto editable = changed.get<Upscaling::Settings>();
+		Check(!HasLegacyTaaProfile(editable) && !editable.periphery_taa_enable &&
+				  json(editable).at(field) == changed.at(field),
+			"Explicitly disabling TAA must allow editing the FOV-only profile on reload");
+	}
+	for (const float invalid : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() }) {
+		auto unsafe = loaded;
+		unsafe.periphery_taa_center_area = invalid;
+		unsafe.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(unsafe, false);
+		Check(!HasLegacyTaaProfile(unsafe), "Non-finite compatibility snapshots must never authorize dispatch");
+	}
+	for (const auto invalid : { json(-1.0), json(2.0), json(nullptr), json("0.3") }) {
+		auto bad = old;
+		bad["periphery_taa_center_area"] = invalid;
+		auto retained = loaded;
+		bool rejected = false;
+		try {
+			from_json(bad, retained);
+		} catch (const std::exception&) {
+			rejected = true;
+		}
+		Check(rejected && retained == loaded, "Malformed legacy dimensions must not replace valid settings");
+	}
+	FeatureLoadFixture feature{ loaded };
+	for (const json malformed : { json(nullptr), json::object(), json{ { "version", 2 } } }) {
+		json bad = loaded;
+		bad["foveatedMaskSetup"]["legacyTaa"] = malformed;
+		const auto warnings = logger::warnings;
+		feature.Load({ { "Upscaling", bad } });
+		Check(feature.settings == loaded && feature.resets == 0 && logger::warnings == warnings + 1,
+			"Feature loading must report rejected migrations without resetting the working profile");
+	}
+	{
+		json bad = loaded;
+		bad["periphery_taa_center_area"] = 0.4f;
+		feature.Load({ { "Upscaling", bad } });
+		Check(feature.settings == loaded && feature.resets == 0, "Feature loading must retain settings on a frozen-geometry mismatch");
+		feature.Load({ { "Upscaling", { { "neuralRenderingStyle", -1 } } } });
+		Check(feature.resets == 1, "Unrelated invalid settings must retain the existing default-restoration policy");
+		feature.Load(json::object());
+		Check(feature.resets == 2, "Missing feature settings must still restore defaults");
+	}
+	json modern = legacy;
+	loaded = modern.get<Upscaling::Settings>();
+	InheritFovOnlyBoundary(loaded);
+	Check(!loaded.periphery_taa_enable && !HasLegacyTaaProfile(loaded), "Modern unconfirmed settings must not enter compatibility mode");
+	old["periphery_taa_enable"] = false;
+	Check(!HasLegacyTaaProfile(old.get<Upscaling::Settings>()), "Legacy TAA-off settings must remain off");
+	old["periphery_taa_enable"] = true;
+	REL::Module::vr = false;
+	Check(!HasLegacyTaaProfile(old.get<Upscaling::Settings>()), "SE/AE must not acquire VR compatibility state");
+	REL::Module::vr = true;
+	loaded = old.get<Upscaling::Settings>();
+	loaded.periphery_taa_enable = false;
+	loaded.foveatedMaskSetup = CaptureSetupConfirmation(loaded);
+	InheritFovOnlyBoundary(loaded);
+	Check(HasFovOnlySetup(loaded) && !HasLegacyTaaProfile(loaded), "Explicit new setup must retire compatibility");
+}
+
 int main()
 {
+	CheckLegacyTaaMigration();
 	for (unsigned style : { 0u, 1u, 2u, 3u }) {
 		Upscaling::Settings settings;
 		from_json({ { "neuralRenderingStyle", style } }, settings);

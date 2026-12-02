@@ -5,6 +5,7 @@
 #include "Menu/SettingsPage.h"
 #include "Presets/LookSceneRuntime.h"
 #include "SceneSettingsManager.h"
+#include "SettingsMigrations.h"
 #include "Utils/UI.h"
 
 #include <algorithm>
@@ -195,6 +196,8 @@ void Feature::Load(json& o_json)
 				logger::info("Loading {} settings", GetName());
 				try {
 					LoadSettings(o_json[GetName()]);
+				} catch (const SettingsMigrations::Rejected& error) {
+					logger::warn("{} settings migration rejected; current settings retained: {}", GetName(), error.what());
 				} catch (...) {
 					logger::warn("Invalid settings for {}, using default.", GetName());
 					RestoreDefaultSettingsForLoad();

@@ -486,6 +486,7 @@ void from_json(const json& a_json, Upscaling::Settings& a_settings)
 		parsed.foveatedCalibrationReference = {};
 		parsed.foveatedAutomaticMaskScaling = FoveatedMaskCalibration::kMaximumPercent;
 	}
+	FoveatedMaskCalibration::ReadLegacyTaaProfile(a_json, parsed, REL::Module::IsVR());
 	a_settings = parsed;
 }
 
@@ -6827,6 +6828,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		addFloat(ClampFoveatedMaskOffsetAdjustment(a_settings.foveatedRightEyeMaskOffsetX));
 		addFloat(ClampFoveatedMaskOffsetAdjustment(a_settings.foveatedRightEyeMaskOffsetY));
 		if (peripheryTAARequested) {
+			add(FoveatedMaskCalibration::UsesIndependentLegacyTaaProfile(a_settings));
 			addFloat(ClampFoveatedCenterScale(a_settings.foveatedCenterArea));
 			const float centerArea = ClampFoveatedCenterScale(
 				a_settings.periphery_taa_center_area);
@@ -18427,7 +18429,7 @@ void Upscaling::DrawPeripheryTAAControl()
 {
 	NeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);
 	const bool nrEnabled = IsNeuralRenderingEnabled(settings);
-	const bool setupReady = FoveatedMaskCalibration::HasFovOnlySetup(settings);
+	const bool setupReady = FoveatedMaskCalibration::HasPeripheryTaaSetup(settings);
 	if (auto combo = Util::Widgets::ComboBox("FOV mode", settings.periphery_taa_enable ? "FOV + TAA" : "FOV only")) {
 		for (const bool taa : { false, true }) {
 			const bool selected = settings.periphery_taa_enable == taa;
@@ -20005,6 +20007,10 @@ void Upscaling::DrawFoveatedSettings()
 	}
 
 	const uint64_t resourceSettingsKeyBefore = BuildUpscalingResourceMutationSettingsKey(settings);
+	auto invalidateChangedSettings = ScopeExit([&]() {
+		if (resourceSettingsKeyBefore != BuildUpscalingResourceMutationSettingsKey(settings))
+			InvalidateFrameScopedUpscalingState();
+	});
 	SanitizeFoveatedSettings(settings);
 	const UpscaleMethod upscaleMethod = GetUpscaleMethod();
 	const bool foveatedDispatchSupportedForMethod = SupportsFoveatedVendorDispatch(upscaleMethod);
@@ -20042,8 +20048,6 @@ void Upscaling::DrawFoveatedSettings()
 	};
 	if (!foveatedDispatchRequestedForMethod) {
 		drawInactiveSavedFoveatedProfile(foveatedDispatchSupportedForMethod ? "enable Foveated Upscaling (FOV)" : "requires DLSS or FSR");
-		if (resourceSettingsKeyBefore != BuildUpscalingResourceMutationSettingsKey(settings))
-			InvalidateFrameScopedUpscalingState();
 		return;
 	}
 
@@ -20082,7 +20086,9 @@ void Upscaling::DrawFoveatedSettings()
 		ImGui::TextUnformatted("Amber stripes (80% opaque) begin outside this eye's outline, including uncovered areas toward the centre.");
 		ImGui::TextUnformatted("Shared-view coverage gaps are checked automatically and reported separately below.");
 		ImGui::TextUnformatted("Preview bypasses DLSS/FSR, TAA and NR; the scene may shimmer. Turn it off to check image quality.");
-		ImGui::TextUnformatted(settings.periphery_taa_enable ? "The visible boundary is inherited from FOV only." :
+		ImGui::TextUnformatted(FoveatedMaskCalibration::HasLegacyTaaProfile(settings) && settings.periphery_taa_enable ?
+								   "The saved legacy TAA boundary is preserved." :
+							   settings.periphery_taa_enable ? "The visible boundary is inherited from FOV only." :
 															   "Run Automatic Headset Setup and adjust Outer Coverage, or fit each eye manually and press Calibrate Masks.");
 	}
 
@@ -20104,6 +20110,13 @@ void Upscaling::DrawFoveatedSettings()
 	Util::AddTooltip("Area saved estimates eye-texture pixels outside the mask, including pixels hidden by headset lenses. It includes feathering and is not a performance estimate.");
 
 	MenuUI::SectionHeading("Upscaling FOV Controls");
+
+	if (settings.periphery_taa_enable && FoveatedMaskCalibration::HasLegacyTaaProfile(settings)) {
+		Util::Text::WrappedWarning("Your saved FOV + TAA profile is preserved. To change its mask, select FOV only, fit both eyes and click Mask setup finished. Switching to FOV only can increase DLSS/FSR work.");
+		DrawFoveatedBlendSettings();
+		drawActiveFoveatedProfileStatus();
+		return;
+	}
 
 	const auto previousSettings = settings;
 	auto coverageTransition = ScopeExit([&]() {
@@ -20143,8 +20156,6 @@ void Upscaling::DrawFoveatedSettings()
 		DrawFoveatedBlendSettings();
 		FoveatedMaskCalibration::InheritFovOnlyBoundary(settings);
 		drawActiveFoveatedProfileStatus();
-		if (resourceSettingsKeyBefore != BuildUpscalingResourceMutationSettingsKey(settings))
-			InvalidateFrameScopedUpscalingState();
 		return;
 	}
 
@@ -20186,9 +20197,6 @@ void Upscaling::DrawFoveatedSettings()
 
 	ImGui::Dummy(ImVec2(0.0f, 4.0f));
 	drawActiveFoveatedProfileStatus();
-
-	if (resourceSettingsKeyBefore != BuildUpscalingResourceMutationSettingsKey(settings))
-		InvalidateFrameScopedUpscalingState();
 }
 
 Upscaling::OpenCompositeUpscalingBlocker Upscaling::GetOpenCompositeUpscalingBlocker(bool a_forceRefresh) const
@@ -43524,7 +43532,7 @@ bool Upscaling::IsFSRRuntimeFsr4PathActive(UpscaleMethod a_upscaleMethod) const
 bool Upscaling::IsPeripheryTAAEnabled(UpscaleMethod a_upscaleMethod) const
 {
 	return !IsNeuralRenderingEnabled(settings) && IsFoveatedVendorDispatchEnabled(a_upscaleMethod) &&
-	       settings.periphery_taa_enable && FoveatedMaskCalibration::HasFovOnlySetup(settings);
+	       settings.periphery_taa_enable && FoveatedMaskCalibration::HasPeripheryTaaSetup(settings);
 }
 
 bool Upscaling::IsPeripheryTAAPathActive(UpscaleMethod a_upscaleMethod) const
@@ -43584,6 +43592,10 @@ Upscaling::ActiveUpscalingFoveatedProfile Upscaling::GetActiveUpscalingFoveatedP
 
 	profile.sharedVisibleScale = ClampFoveatedCenterScale(settings.foveatedCenterArea);
 	profile.sharedVisibleFeather = GetNormalFoveatedBlendFeather(settings, false);
+	if (profile.usesPeripheryTAAOuterMask && FoveatedMaskCalibration::UsesIndependentLegacyTaaProfile(settings)) {
+		profile.sharedVisibleScale = ClampPeripheryTAAOuterScaleForCenter(settings.periphery_taa_outer_scale, maskParams.centerScale);
+		profile.sharedVisibleFeather = FoveatedCommon::kCenterFeather;
+	}
 	profile.centerHorizontalScale = maskParams.centerHorizontalScale;
 	profile.centerOffsets = GetResolvedFoveatedMaskCenterOffsets(profile.usesPeripheryTAAOuterMask);
 	if (!globals::game::isVR)
@@ -43620,7 +43632,8 @@ float2 Upscaling::GetResolvedFoveatedMaskCenterOffset(uint32_t eyeIndex, bool us
 	resolved.x += ClampFoveatedMaskOffsetAdjustment(userAdjustX);
 	resolved.y += ClampFoveatedMaskOffsetAdjustment(userAdjustY);
 
-	resolved.x = FoveatedCommon::ResolveMaskOffsetX(resolved.x, ClampFoveatedCenterScale(settings.foveatedCenterArea), params.centerHorizontalScale,
+	const bool legacyCenter = usePeripheryTAAProfile && FoveatedMaskCalibration::UsesIndependentLegacyTaaProfile(settings);
+	resolved.x = FoveatedCommon::ResolveMaskOffsetX(resolved.x, legacyCenter ? params.centerScale : ClampFoveatedCenterScale(settings.foveatedCenterArea), params.centerHorizontalScale,
 		!isLeftEye, globals::game::isVR);
 
 	resolved.x = std::clamp(resolved.x, kFoveatedMaskOffsetResolvedMin, kFoveatedMaskOffsetResolvedMax);

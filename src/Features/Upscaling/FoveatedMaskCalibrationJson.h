@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FoveatedMaskCalibration.h"
+#include "SettingsMigrations.h"
 
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -8,7 +9,59 @@
 namespace FoveatedMaskCalibration
 {
 	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(Geometry, scale, horizontalScale, centers)
-	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SetupConfirmation, finished, geometry, feather)
+	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(LegacyTaaProfile, version, sharedBoundary, geometry, outerFeather, centerScale, outerScale, innerFeather, disableOuterFeather)
+
+	inline void to_json(nlohmann::json& json, const SetupConfirmation& value)
+	{
+		json = { { "finished", value.finished }, { "geometry", value.geometry }, { "feather", value.feather } };
+		if (value.legacyTaa.version != 0)
+			json["legacyTaa"] = value.legacyTaa;
+	}
+
+	inline void from_json(const nlohmann::json& json, SetupConfirmation& value)
+	{
+		SetupConfirmation parsed;
+		json.at("finished").get_to(parsed.finished);
+		json.at("geometry").get_to(parsed.geometry);
+		json.at("feather").get_to(parsed.feather);
+		if (json.contains("legacyTaa")) {
+			try {
+				const auto& version = json.at("legacyTaa").at("version");
+				if (!version.is_number_integer() || version != 1)
+					throw SettingsMigrations::Rejected("Unsupported legacy TAA compatibility version");
+				json.at("legacyTaa").get_to(parsed.legacyTaa);
+			} catch (const nlohmann::json::exception&) {
+				throw SettingsMigrations::Rejected("Malformed legacy TAA compatibility profile");
+			}
+			if (parsed.finished)
+				throw SettingsMigrations::Rejected("Invalid legacy TAA compatibility profile");
+		}
+		value = parsed;
+	}
+
+	/** Preserve old TAA settings once; modern unconfirmed masks still require setup. */
+	template <class Settings>
+	inline void ReadLegacyTaaProfile(const nlohmann::json& json, Settings& settings, bool isVR)
+	{
+		if (!isVR) {
+			settings.foveatedMaskSetup.legacyTaa = {};
+			return;
+		}
+		if (!json.contains("foveatedMaskSetup") && settings.periphery_taa_enable) {
+			const auto reference = json.find("foveatedCalibrationReference");
+			const bool sharedBoundary = reference != json.end() && reference->value("version", 0u) != 0 &&
+			                            !reference->value("peripheryTaa", true);
+			// Version one cannot distinguish independent and shared eye-centre conventions.
+			if (sharedBoundary && reference->at("version") == 1)
+				throw SettingsMigrations::Rejected("Legacy FOV + TAA layout is ambiguous; load with TAA disabled and finish FOV-only mask setup");
+			settings.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(settings, sharedBoundary);
+		}
+		if (settings.foveatedMaskSetup.legacyTaa.version != 0 && !HasLegacyTaaProfile(settings)) {
+			if (settings.periphery_taa_enable)
+				throw SettingsMigrations::Rejected("Legacy TAA geometry is invalid or changed; use FOV-only mask setup before enabling TAA");
+			settings.foveatedMaskSetup.legacyTaa = {};
+		}
+	}
 
 	inline void to_json(nlohmann::json& json, const Reference& value)
 	{

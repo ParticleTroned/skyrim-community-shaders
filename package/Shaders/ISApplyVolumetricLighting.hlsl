@@ -1,6 +1,7 @@
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/ReverseZ.hlsli"
+#include "Common/SharedData.hlsli"
 #include "Common/VR.hlsli"
 #include "Common/VRStereoEffects.hlsli"
 
@@ -60,7 +61,20 @@ PS_OUTPUT main(PS_INPUT input)
 #	endif
 	float vl = g_IntensityX_TemporalY.x * VLTex.SampleLevel(VLSampler, float3(volumeUV, repartition), 0).x;
 
-	float noiseGrad = 0.03125 * NoiseGradSamplerTex.Sample(NoiseGradSamplerSampler, 0.125 * input.Position.xy).x;
+	// Dither must repeat within each eye at the active render resolution.
+	static const float kNoiseScale = 1.0 / 8.0;
+	float2 noisePosition = Stereo::EyeStableNoiseCoord(input.Position.xy,
+		SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy);
+#	ifdef VR
+	// UV roundoff must not shift bilinear noise samples off their texel centers.
+	noisePosition = floor(noisePosition) + 0.5;
+	// The one-pixel sampling footprint must remain constant across the eye seam.
+	float noiseGrad = 0.03125 * NoiseGradSamplerTex.SampleGrad(NoiseGradSamplerSampler, kNoiseScale * noisePosition,
+													   float2(kNoiseScale, 0), float2(0, kNoiseScale))
+	                                .x;
+#	else
+	float noiseGrad = 0.03125 * NoiseGradSamplerTex.Sample(NoiseGradSamplerSampler, kNoiseScale * noisePosition).x;
+#	endif
 
 	float adjustedVl = max(0.0, noiseGrad + vl - kVLThresholdBias);
 

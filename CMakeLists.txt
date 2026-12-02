@@ -3696,6 +3696,10 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(ParaboloidSampling PROPERTIES TIMEOUT 0)
 
     include("${PROJECT_SOURCE_DIR}/tests/volumetric_lighting_depth.cmake")
+    add_d3d_shader_test(
+        volumetric_lighting_stereo_test VolumetricLightingStereo
+        tests/volumetric_lighting_stereo_test.cpp
+    )
     include("${PROJECT_SOURCE_DIR}/tests/vanilla_ssao.cmake")
     add_d3d_shader_test(
         sss_skin_color_test SSSSkinColor tests/sss_skin_color_test.cpp

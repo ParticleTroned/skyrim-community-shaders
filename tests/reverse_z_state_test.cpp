@@ -2139,6 +2139,16 @@ float4 PS() : SV_Target { return 1; }
 		Util::captureDeviceContextState = CaptureReverseContextState;
 		{
 			const RejectHeapAllocations rejectAllocations;
+			Util::ScopedManualDeviceContextState guard(context1.get());
+			ID3D11DeviceContext_ClearState::thunk(context);
+			{
+				Util::ScopedManualDeviceContextState nestedGuard(context1.get());
+				ID3D11DeviceContext_ClearState::thunk(context);
+			}
+		}
+		verify();
+		{
+			const RejectHeapAllocations rejectAllocations;
 			Util::ScopedDeviceContextState guard(context1.get(), isolated.get());
 			Require(static_cast<bool>(guard), "Allocation-free isolation was unavailable");
 			ID3D11DeviceContext_ClearState::thunk(context);

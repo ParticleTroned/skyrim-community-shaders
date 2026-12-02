@@ -1913,6 +1913,8 @@ namespace
 			int menuOverlayPath = static_cast<int>(settings.menuOverlayPath);
 			if (MenuUI::ChoiceSetting("Menu Overlay Path", &menuOverlayPath, menuOverlayPaths, IM_ARRAYSIZE(menuOverlayPaths))) {
 				settings.menuOverlayPath = static_cast<VR::Settings::MenuOverlayPath>(menuOverlayPath);
+				vr.InvalidatePresentedMenuSurfaces();
+				vr.ResetMenuInputRuntimeState();
 			}
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("Auto uses IVROverlay on SteamVR from startup; OpenComposite or runtimes without IVROverlay use in-scene.");
@@ -3090,6 +3092,14 @@ void VR::SetMenuLayoutUnlocked(bool a_unlocked)
 	ResetMenuInputRuntimeState();
 }
 
+DirectX::XMFLOAT2 VR::GetNativeMenuTransformScale(OverlayType type) const
+{
+	if (openVRInfo.runtimeType == VRDetection::RuntimeType::OpenComposite)
+		return { 1.0f, 1.0f };
+	const float scale = type == OverlayType::HMD ? GetEffectiveHMDMenuScale() : GetEffectiveMenuScale();
+	return { scale, type == OverlayType::HMD ? Config::GetHMDOverlayTransformHeight(scale) : scale * Config::kOverlayAspect };
+}
+
 void VR::UpdateVROverlayPosition()
 {
 	Util::OpenVRContext ctx(true);
@@ -3109,8 +3119,8 @@ void VR::UpdateVROverlayPosition()
 	float baseWidth = 1.0f;
 	const float menuScale = GetEffectiveMenuScale();
 	float overlayWidth = baseWidth * GetEffectiveHMDMenuScale();
-	float hmdOverlayHeight = VR::Config::GetHMDOverlayTransformHeight(overlayWidth);
-	float controllerOverlayHeight = baseWidth * menuScale * VR::Config::kOverlayAspect;
+	const auto hmdTransformScale = GetNativeMenuTransformScale(OverlayType::HMD);
+	const auto controllerTransformScale = GetNativeMenuTransformScale(OverlayType::Controller);
 	const Vector3 hmdOffset = GetEffectiveHMDMenuOffset();
 	const bool showingClosedMenuOverlay = IsClosedMenuStatusOverlayActive();
 	if (showingClosedMenuOverlay) {
@@ -3120,8 +3130,8 @@ void VR::UpdateVROverlayPosition()
 			hmdOffset.x,
 			hmdOffset.y,
 			hmdOffset.z,
-			overlayWidth,
-			hmdOverlayHeight);
+			hmdTransformScale.x,
+			hmdTransformScale.y);
 
 		Util::SetOverlayInputFlags(ctx.overlay, menuOverlayHandle);
 		ctx.overlay->SetOverlayTransformTrackedDeviceRelative(
@@ -3148,8 +3158,8 @@ void VR::UpdateVROverlayPosition()
 				hmdOffset.x,
 				hmdOffset.y,
 				hmdOffset.z,
-				overlayWidth,
-				hmdOverlayHeight);
+				hmdTransformScale.x,
+				hmdTransformScale.y);
 
 			Util::SetOverlayInputFlags(ctx.overlay, menuOverlayHandle);
 			ctx.overlay->SetOverlayTransformTrackedDeviceRelative(menuOverlayHandle, vr::k_unTrackedDeviceIndex_Hmd, &hmdRelativeTransform);
@@ -3166,7 +3176,7 @@ void VR::UpdateVROverlayPosition()
 			if (IsHMDMenuPlacementReady()) {
 				// Scale the overlay based on width/height (same as relative HMD mode)
 				vr::HmdMatrix34_t fixedTransform = Util::MatrixToHmdMatrix34(fixedWorldOverlayPosition.m);
-				ScaleOverlayTransform(fixedTransform, overlayWidth, hmdOverlayHeight);
+				ScaleOverlayTransform(fixedTransform, hmdTransformScale.x, hmdTransformScale.y);
 
 				Util::SetOverlayInputFlags(ctx.overlay, menuOverlayHandle);
 				ctx.overlay->SetOverlayTransformAbsolute(menuOverlayHandle, vr::TrackingUniverseStanding, &fixedTransform);
@@ -3193,8 +3203,8 @@ void VR::UpdateVROverlayPosition()
 				controllerOffset.x,
 				controllerOffset.y,
 				controllerOffset.z,
-				baseWidth * menuScale,
-				controllerOverlayHeight);
+				controllerTransformScale.x,
+				controllerTransformScale.y);
 
 			Util::SetOverlayInputFlags(ctx.overlay, menuControllerOverlayHandle);
 			ctx.overlay->SetOverlayTransformTrackedDeviceRelative(menuControllerOverlayHandle, controllerIndex, &transform);
@@ -3225,7 +3235,7 @@ void VR::UpdateVROverlayControllerPosition()
 	// Texture size based on preset
 	float baseWidth = 1.0f;
 	float overlayWidth = baseWidth * GetEffectiveMenuScale();
-	float overlayHeight = overlayWidth * VR::Config::kOverlayAspect;
+	const auto transformScale = GetNativeMenuTransformScale(OverlayType::Controller);
 
 	// Find the appropriate controller for the controller overlay
 	const auto attachController = GetEffectiveMenuAttachController();
@@ -3241,8 +3251,8 @@ void VR::UpdateVROverlayControllerPosition()
 		controllerOffset.x,
 		controllerOffset.y,
 		controllerOffset.z,
-		overlayWidth,
-		overlayHeight);
+		transformScale.x,
+		transformScale.y);
 
 	Util::SetOverlayInputFlags(ctx.overlay, menuControllerOverlayHandle);
 	ctx.overlay->SetOverlayTransformTrackedDeviceRelative(menuControllerOverlayHandle, controllerIndex, &transform);
@@ -3998,6 +4008,10 @@ void VR::SubmitOverlayFrame()
 					logger::error("ShowOverlay failed for menu overlay: {} ({})", static_cast<int>(showError), magic_enum::enum_name(showError));
 				}
 				vrOverlayPresented = textureError == vr::VROverlayError_None && showError == vr::VROverlayError_None;
+				if (vrOverlayPresented && globals::state) {
+					for (unsigned eye = 0; eye < 2; ++eye)
+						menuPresentation.Record(static_cast<unsigned>(OverlayType::HMD), eye, globals::state->frameCount, false);
+				}
 			} else if (menuOverlayHandle != vr::k_ulOverlayHandleInvalid) {
 				cleanOverlay->HideOverlay(menuOverlayHandle);
 			}
@@ -4019,6 +4033,10 @@ void VR::SubmitOverlayFrame()
 				}
 				vrOverlayPresented = vrOverlayPresented ||
 				                     (textureError == vr::VROverlayError_None && showError == vr::VROverlayError_None);
+				if (textureError == vr::VROverlayError_None && showError == vr::VROverlayError_None && globals::state) {
+					for (unsigned eye = 0; eye < 2; ++eye)
+						menuPresentation.Record(static_cast<unsigned>(OverlayType::Controller), eye, globals::state->frameCount, false);
+				}
 			} else if (menuControllerOverlayHandle != vr::k_ulOverlayHandleInvalid) {
 				cleanOverlay->HideOverlay(menuControllerOverlayHandle);
 			}

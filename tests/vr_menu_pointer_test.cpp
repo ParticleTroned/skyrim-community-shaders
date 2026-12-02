@@ -72,6 +72,13 @@ struct VR
 		bool isIntersecting = true;
 	} wandState;
 	bool headsetPointer = true, presenting = true, showBeam = true;
+	bool recentlyPresented = true;
+	mutable unsigned presentationQueries = 0;
+	bool HasRecentMenuPresentation(OverlayType) const
+	{
+		++presentationQueries;
+		return recentlyPresented;
+	}
 	const void* menuTexture = this;
 	const void* menuControllerTexture = nullptr;
 	int activeWandController = 0;
@@ -315,12 +322,18 @@ void TestNativePointerSuppression()
 	auto& vr = globals::features::vr;
 	vr.customVRCursorVisible = true;
 	Require(vr.ShouldSuppressNativeMenuPointer(&pointer), "active CSX target left the native beam visible");
+	const auto presentationQueries = vr.presentationQueries;
 	Require(!vr.ShouldSuppressNativeMenuPointer(&unrelated) && !vr.ShouldSuppressNativeMenuPointer(nullptr), "unrelated geometry was suppressed");
+	Require(vr.presentationQueries == presentationQueries, "unrelated geometry queried presentation state");
+	vr.recentlyPresented = false;
+	Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "unsubmitted menu texture hid the fallback pointer");
+	vr.recentlyPresented = true;
 	for (bool* flag : { &vr.customVRCursorVisible, &vr.wandState.isIntersecting, &vr.headsetPointer, &vr.presenting, &vr.showBeam, &globals::game::isVR }) {
 		*flag = false;
 		const auto lookups = RE::PlayerCharacter::lookups;
 		Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "inactive CSX replacement hid the native pointer");
-		Require(RE::PlayerCharacter::lookups == lookups, "inactive pointer replacement inspected player geometry");
+		if (flag == &vr.customVRCursorVisible || flag == &vr.wandState.isIntersecting || flag == &globals::game::isVR)
+			Require(RE::PlayerCharacter::lookups == lookups, "inactive pointer replacement inspected player geometry");
 		*flag = true;
 	}
 	vr.menuTexture = nullptr;

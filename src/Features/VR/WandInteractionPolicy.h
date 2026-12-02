@@ -6,6 +6,12 @@ namespace WandInteractionPolicy
 {
 	inline constexpr float InactivePointerOpacity = 0.35f;
 
+	/** Native runtimes without coordinate queries reconstruct fresh placement after session changes. */
+	constexpr bool CanReconstructSurface(bool inScene, bool nativeCoordinatesSupported, bool providerAvailable, bool needsPresentedSurface)
+	{
+		return inScene ? !(providerAvailable && needsPresentedSurface) : !nativeCoordinatesSupported;
+	}
+
 	enum class Hand
 	{
 		None,

@@ -2,7 +2,9 @@
 
 #include "Buffer.h"
 #include "Features/VR/MenuPositioningPolicy.h"
+#include "Features/VR/MenuPresentationState.h"
 #include "Features/VR/OpenVRDetection.h"
+#include "Features/VR/OverlayComputeShader.h"
 #include "Features/VR/WandSurfaceGeometry.h"
 #include "Features/VRDepthCullingEnablePolicy.h"
 #include "Menu.h"
@@ -95,7 +97,7 @@ public:
 		// Preserve the original headset pixel proportions as the shared canvas grows.
 		static constexpr float kHMDOverlayReferenceAspect = kOverlayAspect * 1.5f;
 
-		/** Match IVROverlay's width, texture aspect and transform scaling on every menu path. */
+		/** Preserve the in-scene menu dimensions used by SteamVR's scaled overlays. */
 		static inline Matrix CreateOverlayScaleMatrix(float scale, float aspect = kOverlayAspect)
 		{
 			const auto extent = WandSurfaceGeometry::GetNativeOverlayExtent(scale, scale, scale * aspect, aspect);
@@ -108,7 +110,7 @@ public:
 			return scale * kHMDOverlayReferenceAspect;
 		}
 
-		/** Match the native HMD surface around the saved menu center. */
+		/** Preserve the in-scene HMD surface around the saved menu center. */
 		static inline Matrix CreateHMDOverlayScaleMatrix(float scale)
 		{
 			const auto extent = WandSurfaceGeometry::GetNativeOverlayExtent(
@@ -473,6 +475,8 @@ public:
 		HMD,
 		Controller
 	};
+	/** Keep OpenComposite poses rigid; its native quad size comes only from overlay width. */
+	[[nodiscard]] DirectX::XMFLOAT2 GetNativeMenuTransformScale(OverlayType type) const;
 	struct PresentedMenuSurface
 	{
 		Vector3 topLeft = Vector3::Zero;
@@ -485,6 +489,10 @@ public:
 	void PublishPresentedMenuSurface(OverlayType type, const Matrix& worldMatrix);
 	bool TryGetPresentedMenuSurface(OverlayType type, PresentedMenuSurface& outSurface) const;
 	void InvalidatePresentedMenuSurfaces();
+	/** Record only a compositor-accepted copy that contains the menu for this eye. */
+	void RecordInSceneMenuPresentation(vr::EVREye eye);
+	/** Test the previous completed stereo frame before suppressing the engine pointer. */
+	bool HasRecentMenuPresentation(OverlayType type) const;
 	ControllerDevice GetWandPointingControllerDevice() const;
 	vr::TrackedDeviceIndex_t GetWandPointingControllerIndex() const;
 	void UpdateCursorFromWandPointing(bool a_forceCursorUpdate = false, ControllerDevice a_preferredController = ControllerDevice::Both);
@@ -786,6 +794,7 @@ public:
 	std::uint64_t ocuPointerFrameId = 0;
 	std::uint32_t ocuPointerOwnedHands = 0;
 	std::array<PresentedMenuSurface, 2> presentedMenuSurfaces{};
+	VRMenuPresentation::State menuPresentation;
 	ControllerDevice activeWandController = ControllerDevice::Both;
 	ControllerDevice capturedWandController = ControllerDevice::Both;
 	std::uint32_t lastWandHoveredID = 0;
@@ -811,9 +820,9 @@ public:
 		winrt::com_ptr<ID3D11SamplerState> sampler;
 		winrt::com_ptr<ID3D11ShaderResourceView> menuSRV;
 		winrt::com_ptr<ID3D11ShaderResourceView> menuControllerSRV;
-		winrt::com_ptr<ID3D11ComputeShader> submitCompositeCS;
+		VROverlayCompute::Shader submitCompositeCS;
 		winrt::com_ptr<ID3D11Buffer> submitCompositeCB;
-		winrt::com_ptr<ID3D11ComputeShader> submitIndicatorCS;
+		VROverlayCompute::Shader submitIndicatorCS;
 		winrt::com_ptr<ID3D11Buffer> submitIndicatorCB;
 		ID3D11Texture2D* cachedMenuTexture = nullptr;
 		ID3D11Texture2D* cachedMenuControllerTexture = nullptr;
@@ -830,9 +839,14 @@ public:
 			winrt::com_ptr<ID3D11Texture2D> texture;
 			winrt::com_ptr<ID3D11UnorderedAccessView> uav;
 			bool pendingCreate = false;
+			uint64_t retryAfterTick = 0;
+			bool failureLogged = false;
 		};
 		CachedRTV cachedEyeRTVs[2];
-		SubmitCopy submitCopies[2];
+		std::array<SubmitCopy, 2> submitCopies[2];
+		std::array<std::size_t, 2> recentSubmitCopy{};
+		std::array<bool, 2> preparedMenuValid{};
+		std::array<OverlayType, 2> preparedMenuType{};
 		vr::TrackedDevicePose_t cachedRenderPoses[vr::k_unMaxTrackedDeviceCount]{};
 		uint32_t cachedPoseFrame = 0;
 		bool cachedPosesValid = false;

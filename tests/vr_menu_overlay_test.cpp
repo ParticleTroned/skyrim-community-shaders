@@ -1,6 +1,7 @@
 #define NOMINMAX
 #include "Features/VR/MenuOverlayGeometry.h"
 #include "Features/VR/MenuOverlayShader.h"
+#include "Features/VR/SubmitViewport.h"
 #include "d3d11_shader_test.h"
 
 #include <d3dcompiler.h>
@@ -122,11 +123,18 @@ namespace
 			Util::SetResourceName(sampler.Get(), "MenuOverlayTest::Sampler");
 		}
 
-		void Run(double angle, double depth, const Viewport& viewport, double roll = 0, double projectionOffset = 0, float mipLevel = 0)
+		void Run(double angle, double depth, const Viewport& viewport, double roll = 0, double projectionOffset = 0, float mipLevel = 0, bool flipX = false, bool flipY = false)
 		{
 			Constants cb{};
 			float pixelsPerUVArea;
-			const bool visible = Project(Quad(angle, depth, roll, projectionOffset), viewport, Width, Height, cb, pixelsPerUVArea);
+			auto quad = Quad(angle, depth, roll, projectionOffset);
+			for (auto& vertex : quad) {
+				if (flipX)
+					vertex.x = -vertex.x;
+				if (flipY)
+					vertex.y = -vertex.y;
+			}
+			const bool visible = Project(quad, viewport, Width, Height, cb, pixelsPerUVArea);
 			context->ClearUnorderedAccessViewFloat(uav.Get(), Scene.data());
 			if (visible) {
 				Require(cb.vertexCount >= 3 && cb.vertexCount <= MaxVertices && pixelsPerUVArea > 0, "finite clipped polygon");
@@ -150,8 +158,8 @@ namespace
 				const auto* row = reinterpret_cast<const Pixel*>(static_cast<const std::byte*>(mapped.pData) + y * mapped.RowPitch);
 				for (UINT x = 0; x < Width; ++x) {
 					Pixel expected = Scene;
-					const double projectedX = ((x + .5 - viewport.x) / viewport.width) * 2 - 1 - projectionOffset;
-					const double projectedY = 1 - ((y + .5 - viewport.y) / viewport.height) * 2;
+					const double projectedX = (flipX ? -1 : 1) * (((x + .5 - viewport.x) / viewport.width) * 2 - 1) - projectionOffset;
+					const double projectedY = (flipY ? -1 : 1) * (1 - ((y + .5 - viewport.y) / viewport.height) * 2);
 					const double rayX = std::cos(roll) * projectedX + std::sin(roll) * projectedY;
 					const double rayY = -std::sin(roll) * projectedX + std::cos(roll) * projectedY;
 					// Intersect an eye ray with the original world-space plane, independently of polygon clipping.
@@ -207,6 +215,17 @@ int main()
 				}
 			}
 		}
+		for (bool flipX : { false, true })
+			for (bool flipY : { false, true })
+				for (unsigned eye : { 0u, 1u }) {
+					VRSubmitViewport::Viewport region;
+					const float u0 = eye * .5f, u1 = u0 + .5f;
+					Require(VRSubmitViewport::Resolve(Width, Height, flipX ? u1 : u0, flipY ? 1.f : 0.f,
+								flipX ? u0 : u1, flipY ? 0.f : 1.f, region),
+						"valid eye bounds rejected");
+					fixture.Run(.35, 2, { region.x, region.y, region.width, region.height }, .41, .22, 1.25f, region.flipX, region.flipY);
+					++conditions;
+				}
 		Constants cb;
 		float area;
 		const Viewport full{ 0, 0, Width, Height };

@@ -18,7 +18,11 @@ cbuffer OverlayCompositeCB : register(b0)
 
 Texture2D<float4> MenuTexture : register(t0);
 SamplerState MenuSampler : register(s0);
+#ifdef OUTPUT_UNORM
+RWTexture2D<unorm float4> Target : register(u0);
+#else
 RWTexture2D<float4> Target : register(u0);
+#endif
 
 bool Barycentric(float2 p, float2 a, float2 b, float2 c, float invDenom, out float3 bary)
 {

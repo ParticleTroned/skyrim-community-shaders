@@ -8,6 +8,7 @@
 #include "Features/VR/MenuOverlayGeometry.h"
 #include "Features/VR/MenuOverlayShader.h"
 #include "Features/VR/OpenVRSubmitLeasePolicy.h"
+#include "Features/VR/SubmitViewport.h"
 #include "Features/VR/VRRenderScaleFrameBoundaryPolicy.h"
 #include "Features/VR/WandBeamRenderer.h"
 #include "Features/VR/WandSurfaceGeometry.h"
@@ -22,7 +23,10 @@
 #endif
 #include "State.h"
 #include "Util.h"
+#include "Utils/ComIdentity.h"
+#include "Utils/ComputeState.h"
 #include "Utils/DeviceContextState.h"
+#include "Utils/Finite.h"
 #include "Utils/VRUtils.h"
 #include <DirectXMath.h>
 #include <SimpleMath.h>
@@ -196,17 +200,36 @@ namespace
 
 	bool MatchesSubmitCopyDesc(const D3D11_TEXTURE2D_DESC& lhs, const D3D11_TEXTURE2D_DESC& rhs)
 	{
+		// Usage and binding flags belong to the source; private copies normalize them.
 		return lhs.Width == rhs.Width &&
 		       lhs.Height == rhs.Height &&
 		       lhs.MipLevels == rhs.MipLevels &&
 		       lhs.ArraySize == rhs.ArraySize &&
 		       lhs.Format == rhs.Format &&
 		       lhs.SampleDesc.Count == rhs.SampleDesc.Count &&
-		       lhs.SampleDesc.Quality == rhs.SampleDesc.Quality &&
-		       lhs.Usage == rhs.Usage &&
-		       lhs.BindFlags == rhs.BindFlags &&
-		       lhs.CPUAccessFlags == rhs.CPUAccessFlags &&
-		       lhs.MiscFlags == rhs.MiscFlags;
+		       lhs.SampleDesc.Quality == rhs.SampleDesc.Quality;
+	}
+
+	template <class Copy>
+	Copy& SelectSubmitCopy(std::array<Copy, 2>& copies, const D3D11_TEXTURE2D_DESC& sourceDesc, std::size_t& mostRecent)
+	{
+		for (std::size_t i = 0; i < copies.size(); ++i) {
+			if (MatchesSubmitCopyDesc(copies[i].sourceDesc, sourceDesc)) {
+				mostRecent = i;
+				if (!copies[i].texture || !copies[i].uav)
+					copies[i].pendingCreate = true;
+				return copies[i];
+			}
+		}
+		// Reduced engine output and final vendor output alternate during recovery.
+		// Retain both descriptions, with bounded eviction on a third size.
+		const auto slot = copies[0].sourceDesc.Width == 0 ? 0u : 1u - mostRecent;
+		mostRecent = slot;
+		auto& copy = copies[slot];
+		copy = {};
+		copy.sourceDesc = copy.pendingSourceDesc = sourceDesc;
+		copy.pendingCreate = true;
+		return copy;
 	}
 
 	DXGI_FORMAT GetRenderTargetViewFormat(DXGI_FORMAT format)
@@ -240,19 +263,6 @@ namespace
 			return false;
 		}
 		return (support & D3D11_FORMAT_SUPPORT_RENDER_TARGET) != 0;
-	}
-
-	bool SupportsUnorderedAccessView(ID3D11Device* device, DXGI_FORMAT format)
-	{
-		if (!device || format == DXGI_FORMAT_UNKNOWN) {
-			return false;
-		}
-
-		UINT support = 0;
-		if (FAILED(device->CheckFormatSupport(format, &support))) {
-			return false;
-		}
-		return (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
 	}
 
 	bool EnsureMenuTextureSRV(
@@ -520,6 +530,25 @@ namespace
 		return packet;
 	}
 
+	bool TryCreateMenuProjection(float left, float right, float bottom, float top, Matrix& projection)
+	{
+		constexpr float nearZ = 0.1f, farZ = 1000.0f;
+		if (!Util::IsFinite(left) || !Util::IsFinite(right) || !Util::IsFinite(bottom) || !Util::IsFinite(top))
+			return false;
+		left *= nearZ;
+		right *= nearZ;
+		bottom *= nearZ;
+		top *= nearZ;
+		// Match DirectX's nondegenerate frustum requirement before constructing the matrix.
+		if (right <= left || top <= bottom || DirectX::XMScalarNearEqual(left, right, 1e-5f) || DirectX::XMScalarNearEqual(bottom, top, 1e-5f))
+			return false;
+		const Matrix candidate = DirectX::XMMatrixPerspectiveOffCenterRH(left, right, bottom, top, nearZ, farZ);
+		if (DirectX::XMMatrixIsNaN(candidate) || DirectX::XMMatrixIsInfinite(candidate))
+			return false;
+		projection = candidate;
+		return true;
+	}
+
 	VR::OverlayType GetWandBeamOverlayType(const VR& a_vr, ControllerDevice a_controller)
 	{
 		const auto& hand = a_vr.wandHandStates[a_controller == ControllerDevice::Primary ? 0 : 1];
@@ -532,7 +561,7 @@ namespace
 
 	bool TryProjectWandBeam(VR& a_vr, ControllerDevice a_controller, VR::OverlayType a_type, const Matrix& a_menuWorld,
 		const Matrix& a_worldViewProjection, const WandBeamGeometry::Viewport& a_viewport,
-		UINT a_targetWidth, UINT a_targetHeight, WandBeamGeometry::ScreenBeam& a_beam)
+		UINT a_targetWidth, UINT a_targetHeight, WandBeamGeometry::ScreenBeam& a_beam, bool flipX = false, bool flipY = false)
 	{
 		if (a_vr.ocuPointerAvailable || !a_vr.ShouldShowWandBeam(a_controller))
 			return false;
@@ -564,7 +593,7 @@ namespace
 		}
 		const auto project = [&](const Vector3& a_point) {
 			const XMVECTOR clip = XMVector4Transform(XMVectorSet(a_point.x, a_point.y, a_point.z, 1.0f), a_worldViewProjection);
-			return WandBeamGeometry::ClipPoint{ XMVectorGetX(clip), XMVectorGetY(clip), XMVectorGetZ(clip), XMVectorGetW(clip) };
+			return WandBeamGeometry::ClipPoint{ XMVectorGetX(clip) * (flipX ? -1.0f : 1.0f), XMVectorGetY(clip) * (flipY ? -1.0f : 1.0f), XMVectorGetZ(clip), XMVectorGetW(clip) };
 		};
 		return WandBeamGeometry::Project(project(origin), project(endpoint), a_viewport,
 			a_targetWidth, a_targetHeight, WandBeamRenderer::RadiusPixels, a_beam);
@@ -581,7 +610,11 @@ cbuffer CaptureIndicatorCB : register(b0)
 	float3 Padding;
 };
 
+#ifdef OUTPUT_UNORM
+RWTexture2D<unorm float4> Target : register(u0);
+#else
 RWTexture2D<float4> Target : register(u0);
+#endif
 
 [numthreads(8, 8, 1)]
 void main(uint3 dispatchThreadID : SV_DispatchThreadID)
@@ -767,6 +800,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 			auto& upscaling = globals::features::upscaling;
 			const std::scoped_lock presentationWorkLock(
 				g_vrRenderScalePresentationWorkMutex);
+			vr.menuPresentation.BeginEye(static_cast<unsigned>(eEye));
 			const auto completedPairToken = g_vrSubmitPairBoundaryState.token;
 			const SKSE::stl::scope_exit recordEyeCompletion([=]() noexcept {
 				VRRenderScaleFrameBoundaryPolicy::RecordEyeCompletion(
@@ -1889,6 +1923,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 									false,
 									renderScalePresentationPacketPtr);
 								if (inSceneOverlayComposited) {
+									vr.RecordInSceneMenuPresentation(eEye);
 									vr.MarkAutoHideOverlayPresented();
 								}
 							}
@@ -1997,6 +2032,64 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 				const bool suppressOriginalFallback =
 					postLoadReleaseToken == 0 &&
 					originalSubmitDecision.ShouldSuppress();
+
+				const auto overlaySuppressionReasons =
+					upscaling.GetVRInSceneOverlaySubmitSuppressionReasons();
+				const bool menuSessionOpen =
+					globals::menu && globals::menu->IsMenuSessionOpen();
+				const bool stablePresentationProven =
+					menuSessionOpen &&
+					renderScalePresentationPacketPtr &&
+					(suppressOriginalFallback || VRInSceneOverlaySubmitPolicy::IsQueuedReplacementOnly(
+													 overlaySuppressionReasons)) &&
+					upscaling.IsVRRenderScaleStablePresentationPacketCurrent(
+						*renderScalePresentationPacketPtr,
+						eEye,
+						pTexture,
+						pBounds);
+				const bool admitInSceneOverlaySubmit =
+					VRInSceneOverlaySubmitPolicy::ShouldAdmit({
+						.suppressionReasons = overlaySuppressionReasons,
+						.mainMenuOpen = globals::state && globals::state->isMainMenuOpen,
+						.menuSessionOpen = menuSessionOpen,
+						.submitStageUpscalingActive =
+							upscaling.IsSubmitStageUpscalingActive(),
+						.renderTargetRecreateInProgress =
+							upscaling.IsPerfModeRenderTargetRecreateInProgress(),
+						.originalSubmitCandidateSafe =
+							!originalSubmitDecision.IsNativeRestoreGuarded() &&
+							(!suppressOriginalFallback || stablePresentationProven),
+						.stablePresentationProven = stablePresentationProven,
+						.deviceLost = upscaling.IsSubmitStageDeviceLost(),
+						.nativeRestoreGuardActive = nativeRestoreGuardActive,
+					});
+				if (postLoadReleaseToken == 0 &&
+					!nativeRestoreGuardActive &&
+					!upscaling.IsVRProtectedFullSizeSubmitTexture(pTexture) &&
+					admitInSceneOverlaySubmit) {
+					vr::Texture_t overlayTexture{};
+					if (vr.PrepareInSceneOverlaySubmitTexture(eEye, pTexture, pBounds, overlayTexture)) {
+						const auto result = submit(
+							"in-scene-overlay",
+							&overlayTexture,
+							pBounds,
+							nSubmitFlags,
+							0,
+							0,
+							nullptr,
+							nullptr,
+							false,
+							true,
+							false,
+							pTexture,
+							pBounds);
+						if (isCurrentSubmitSuccess(result)) {
+							vr.RecordInSceneMenuPresentation(eEye);
+							vr.MarkAutoHideOverlayPresented();
+						}
+						return result;
+					}
+				}
 				if (suppressOriginalFallback) {
 					if (nativeRestoreGuardActive) {
 						upscaling.RecordVRNativeRestorePresentationRejection(
@@ -2024,63 +2117,6 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 						presentationObservation.valid ?
 							&presentationObservation :
 							nullptr);
-				}
-
-				const auto overlaySuppressionReasons =
-					upscaling.GetVRInSceneOverlaySubmitSuppressionReasons();
-				const bool menuSessionOpen =
-					globals::menu && globals::menu->IsMenuSessionOpen();
-				const bool stablePresentationProven =
-					menuSessionOpen &&
-					renderScalePresentationPacketPtr &&
-					VRInSceneOverlaySubmitPolicy::IsQueuedReplacementOnly(
-						overlaySuppressionReasons) &&
-					upscaling.IsVRRenderScaleStablePresentationPacketCurrent(
-						*renderScalePresentationPacketPtr,
-						eEye,
-						pTexture,
-						pBounds);
-				const bool admitInSceneOverlaySubmit =
-					VRInSceneOverlaySubmitPolicy::ShouldAdmit({
-						.suppressionReasons = overlaySuppressionReasons,
-						.mainMenuOpen = globals::state && globals::state->isMainMenuOpen,
-						.menuSessionOpen = menuSessionOpen,
-						.submitStageUpscalingActive =
-							upscaling.IsSubmitStageUpscalingActive(),
-						.renderTargetRecreateInProgress =
-							upscaling.IsPerfModeRenderTargetRecreateInProgress(),
-						.originalSubmitCandidateSafe =
-							!originalSubmitDecision.ShouldSuppress() &&
-							!originalSubmitDecision.IsNativeRestoreGuarded(),
-						.stablePresentationProven = stablePresentationProven,
-						.deviceLost = upscaling.IsSubmitStageDeviceLost(),
-						.nativeRestoreGuardActive = nativeRestoreGuardActive,
-					});
-				if (postLoadReleaseToken == 0 &&
-					!nativeRestoreGuardActive &&
-					!upscaling.IsVRProtectedFullSizeSubmitTexture(pTexture) &&
-					admitInSceneOverlaySubmit) {
-					vr::Texture_t overlayTexture{};
-					if (vr.PrepareInSceneOverlaySubmitTexture(eEye, pTexture, pBounds, overlayTexture)) {
-						const auto result = submit(
-							"in-scene-overlay",
-							&overlayTexture,
-							pBounds,
-							nSubmitFlags,
-							0,
-							0,
-							nullptr,
-							nullptr,
-							false,
-							true,
-							false,
-							pTexture,
-							pBounds);
-						if (isCurrentSubmitSuccess(result)) {
-							vr.MarkAutoHideOverlayPresented();
-						}
-						return result;
-					}
 				}
 			}
 			if (postLoadReleaseToken == 0 &&
@@ -2176,7 +2212,16 @@ void VR::InitInSceneResources()
 	Util::CreateIsolatedDeviceContextState(device, context, temp.immediateContext,
 		temp.overlayContextState, "VR::InSceneOverlayContext");
 	if (!temp.immediateContext || !temp.overlayContextState) {
-		logger::warn("VR: Exact D3D11 state isolation is unavailable; direct in-scene overlay rendering will remain disabled");
+		logger::warn("VR: Exact D3D11 state isolation is unavailable; raster overlay rendering will remain disabled");
+	}
+
+	// Submit-time compute restores its bindings independently of raster state isolation.
+	if (!temp.immediateContext) {
+		const auto result = context->QueryInterface(__uuidof(ID3D11DeviceContext1), temp.immediateContext.put_void());
+		if (FAILED(result)) {
+			logger::error("VR: Failed to acquire the in-scene menu compute context (HRESULT: 0x{:08X})", static_cast<uint32_t>(result));
+			return;
+		}
 	}
 
 	// 1. Compile shaders - compile VS to get bytecode for input layout, PS separately
@@ -2358,26 +2403,13 @@ void VR::InitInSceneResources()
 	}
 	Util::SetResourceName(temp.sampler.get(), "VR::InSceneOverlaySampler");
 
-	ID3DBlob* csBlob = nullptr;
-	if (FAILED(D3DCompile(MenuOverlayGeometry::ShaderSource, sizeof(MenuOverlayGeometry::ShaderSource) - 1, "VRSubmitMenuCompositeCS", nullptr, nullptr,
-			"main", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &csBlob, &errorBlob))) {
-		if (errorBlob) {
-			logger::error("VR submit menu composite CS compile error: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
-			errorBlob->Release();
-		}
+	winrt::com_ptr<ID3DBlob> computeErrors;
+	auto computeResult = temp.submitCompositeCS.Create(device, MenuOverlayGeometry::ShaderSource, "main", "VR::SubmitMenuCompositeCS", computeErrors);
+	if (FAILED(computeResult)) {
+		logger::error("VR: Submit menu compute shader creation failed (HRESULT: 0x{:08X}): {}", static_cast<uint32_t>(computeResult),
+			computeErrors ? static_cast<const char*>(computeErrors->GetBufferPointer()) : "No compiler diagnostic");
 		return;
 	}
-	if (errorBlob) {
-		errorBlob->Release();
-		errorBlob = nullptr;
-	}
-	if (FAILED(device->CreateComputeShader(csBlob->GetBufferPointer(), csBlob->GetBufferSize(), nullptr, temp.submitCompositeCS.put()))) {
-		logger::error("VR: Failed to create submit menu composite compute shader");
-		csBlob->Release();
-		return;
-	}
-	csBlob->Release();
-	Util::SetResourceName(temp.submitCompositeCS.get(), "VR::SubmitMenuCompositeCS");
 
 	D3D11_BUFFER_DESC submitCompositeCBDesc = {};
 	submitCompositeCBDesc.Usage = D3D11_USAGE_DYNAMIC;
@@ -2390,40 +2422,12 @@ void VR::InitInSceneResources()
 	}
 	Util::SetResourceName(temp.submitCompositeCB.get(), "VR::SubmitMenuCompositeCB");
 
-	ID3DBlob* indicatorCSBlob = nullptr;
-	if (FAILED(D3DCompile(
-			kCaptureIndicatorCompositeCS,
-			sizeof(kCaptureIndicatorCompositeCS) - 1,
-			"VRCaptureIndicatorCompositeCS",
-			nullptr,
-			nullptr,
-			"main",
-			"cs_5_0",
-			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
-			0,
-			&indicatorCSBlob,
-			&errorBlob))) {
-		if (errorBlob) {
-			logger::error("VR capture indicator composite CS compile error: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
-			errorBlob->Release();
-		}
+	computeResult = temp.submitIndicatorCS.Create(device, kCaptureIndicatorCompositeCS, "main", "VR::CaptureIndicatorCompositeCS", computeErrors);
+	if (FAILED(computeResult)) {
+		logger::error("VR: Capture indicator compute shader creation failed (HRESULT: 0x{:08X}): {}", static_cast<uint32_t>(computeResult),
+			computeErrors ? static_cast<const char*>(computeErrors->GetBufferPointer()) : "No compiler diagnostic");
 		return;
 	}
-	if (errorBlob) {
-		errorBlob->Release();
-		errorBlob = nullptr;
-	}
-	if (FAILED(device->CreateComputeShader(
-			indicatorCSBlob->GetBufferPointer(),
-			indicatorCSBlob->GetBufferSize(),
-			nullptr,
-			temp.submitIndicatorCS.put()))) {
-		logger::error("VR: Failed to create capture indicator composite compute shader");
-		indicatorCSBlob->Release();
-		return;
-	}
-	indicatorCSBlob->Release();
-	Util::SetResourceName(temp.submitIndicatorCS.get(), "VR::CaptureIndicatorCompositeCS");
 
 	D3D11_BUFFER_DESC submitIndicatorCBDesc{};
 	submitIndicatorCBDesc.Usage = D3D11_USAGE_DYNAMIC;
@@ -2458,7 +2462,13 @@ bool VR::TryGetPresentedMenuSurface(OverlayType a_type, PresentedMenuSurface& a_
 	if (a_type == OverlayType::HMD && !IsHMDMenuPlacementReady())
 		return false;
 
-	if (!ShouldUseInSceneOverlay() && openVRInfo.runtimeType == VRDetection::RuntimeType::SteamVR) {
+	const bool useInSceneOverlay = ShouldUseInSceneOverlay();
+	// Other runtimes reconstruct native placement without querying unsupported overlay APIs.
+	// A cached in-scene surface cannot describe their current native overlay.
+	if (!useInSceneOverlay && openVRInfo.runtimeType != VRDetection::RuntimeType::SteamVR)
+		return false;
+
+	if (!useInSceneOverlay) {
 		auto* openvr = RE::BSOpenVR::GetSingleton();
 		auto* overlay = openvr ? RE::BSOpenVR::GetIVROverlayFromContext(&openvr->vrContext) : nullptr;
 		auto* compositor = RE::BSOpenVR::GetIVRCompositor();
@@ -2502,6 +2512,19 @@ void VR::InvalidatePresentedMenuSurfaces()
 {
 	std::lock_guard lock(g_presentedMenuSurfaceMutex);
 	presentedMenuSurfaces = {};
+	menuPresentation.Invalidate();
+}
+
+void VR::RecordInSceneMenuPresentation(vr::EVREye eye)
+{
+	const auto index = static_cast<unsigned>(eye);
+	if (index < 2 && globals::state && inSceneResources.preparedMenuValid[index])
+		menuPresentation.Record(static_cast<unsigned>(inSceneResources.preparedMenuType[index]), index, globals::state->frameCount, true);
+}
+
+bool VR::HasRecentMenuPresentation(OverlayType type) const
+{
+	return globals::state && menuPresentation.IsRecent(static_cast<unsigned>(type), globals::state->frameCount, ShouldUseInSceneOverlay());
 }
 
 void VR::RenderInSceneOverlay(vr::EVREye eye, ID3D11Texture2D* targetTexture, const vr::VRTextureBounds_t* bounds, ID3D11RenderTargetView* targetRTV, bool* overlayComposited)
@@ -2579,17 +2602,12 @@ void VR::RenderInSceneOverlay(vr::EVREye eye, ID3D11Texture2D* targetTexture, co
 	// Always get Eye and Projection matrices
 	eyeToHead = Util::HmdMatrix34ToMatrix(openvr->vrSystem->GetEyeToHeadTransform(eye));
 
-	// Use GetProjectionRaw to build a DirectX-compatible projection matrix (Depth [0, 1])
-	// IMPORTANT: OpenVR GetProjectionRaw has a known bug (Valve issue #110, open since 2016):
-	// The 3rd parameter (named "pTop") actually returns the BOTTOM tangent, and
-	// the 4th parameter (named "pBottom") actually returns the TOP tangent.
-	// We name our variables to match the ACTUAL values, not the misleading parameter names.
-	float left, right, bottom, top;
+	// OpenVR's third and fourth outputs are the negative and positive Y tangents.
+	// Initialize them because a runtime can return before publishing valid views.
+	float left = 0, right = 0, bottom = 0, top = 0;
 	openvr->vrSystem->GetProjectionRaw(eye, &left, &right, &bottom, &top);
-	float nearZ = 0.1f;
-	float farZ = 1000.0f;
-
-	proj = DirectX::XMMatrixPerspectiveOffCenterRH(left * nearZ, right * nearZ, bottom * nearZ, top * nearZ, nearZ, farZ);
+	if (!TryCreateMenuProjection(left, right, bottom, top, proj))
+		return;
 
 	// Log projection values once per eye
 	static bool projLogged[2] = { false, false };
@@ -2915,22 +2933,20 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 	}
 	auto* context = globals::d3d::context;
 	auto* device = globals::d3d::device;
-	if (!context || !device || !targetTexture || !targetUAV || !menuTexture || !inSceneResources.initialized || !inSceneResources.submitCompositeCS || !inSceneResources.submitCompositeCB || !inSceneResources.sampler) {
+	if (!context || !device || !targetTexture || !targetUAV || !menuTexture || !inSceneResources.initialized || !inSceneResources.immediateContext || !inSceneResources.submitCompositeCB || !inSceneResources.sampler) {
 		return;
 	}
 
-	const float targetWidth = static_cast<float>(targetDesc.Width);
-	const float targetHeight = static_cast<float>(targetDesc.Height);
-	float viewX = 0.0f;
-	float viewY = 0.0f;
-	float viewW = targetWidth;
-	float viewH = targetHeight;
-	if (bounds) {
-		viewX = std::clamp(bounds->uMin, 0.0f, 1.0f) * targetWidth;
-		viewY = std::clamp(bounds->vMin, 0.0f, 1.0f) * targetHeight;
-		viewW = std::max(1.0f, (std::clamp(bounds->uMax, 0.0f, 1.0f) - std::clamp(bounds->uMin, 0.0f, 1.0f)) * targetWidth);
-		viewH = std::max(1.0f, (std::clamp(bounds->vMax, 0.0f, 1.0f) - std::clamp(bounds->vMin, 0.0f, 1.0f)) * targetHeight);
-	}
+	auto* compositeShader = inSceneResources.submitCompositeCS.Get(targetUAV);
+	if (!compositeShader)
+		return;
+
+	VRSubmitViewport::Viewport submitViewport;
+	const vr::VRTextureBounds_t fullBounds{ 0, 0, 1, 1 };
+	const auto& region = bounds ? *bounds : fullBounds;
+	if (!VRSubmitViewport::Resolve(targetDesc.Width, targetDesc.Height, region.uMin, region.vMin, region.uMax, region.vMax, submitViewport))
+		return;
+	const auto [viewX, viewY, viewW, viewH, flipX, flipY] = submitViewport;
 
 	RE::BSOpenVR* openvr = RE::BSOpenVR::GetSingleton();
 	if (!openvr || !openvr->vrSystem) {
@@ -2975,11 +2991,11 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 	UpdateFixedWorldPositioning(hmdWorld);
 	Matrix eyeToHead = Util::HmdMatrix34ToMatrix(openvr->vrSystem->GetEyeToHeadTransform(eye));
 
-	float left, right, bottom, top;
+	float left = 0, right = 0, bottom = 0, top = 0;
 	openvr->vrSystem->GetProjectionRaw(eye, &left, &right, &bottom, &top);
-	const float nearZ = 0.1f;
-	const float farZ = 1000.0f;
-	Matrix proj = DirectX::XMMatrixPerspectiveOffCenterRH(left * nearZ, right * nearZ, bottom * nearZ, top * nearZ, nearZ, farZ);
+	Matrix proj;
+	if (!TryCreateMenuProjection(left, right, bottom, top, proj))
+		return;
 	Matrix vpHeadSpace = eyeToHead.Invert() * proj;
 	Matrix eyeToWorld = eyeToHead * hmdWorld;
 	Matrix vpWorldSpace = eyeToWorld.Invert() * proj;
@@ -3001,7 +3017,7 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 		const WandBeamGeometry::Viewport viewport{ viewX, viewY, viewW, viewH };
 		for (const auto controller : { ControllerDevice::Primary, ControllerDevice::Secondary }) {
 			if (TryProjectWandBeam(*this, controller, GetWandBeamOverlayType(*this, controller),
-					Matrix::Identity, vpWorldSpace, viewport, targetDesc.Width, targetDesc.Height, beam)) {
+					Matrix::Identity, vpWorldSpace, viewport, targetDesc.Width, targetDesc.Height, beam, flipX, flipY)) {
 				const auto colour = GetWandPointerColor(controller);
 				const bool drawn = WandBeamRenderer::Composite(device, inSceneResources.immediateContext.get(),
 					targetUAV, beam, viewport, { colour.x, colour.y, colour.z, colour.w });
@@ -3082,7 +3098,7 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 	for (size_t i = 0; i < quad.size(); ++i) {
 		const XMVECTOR local = XMVectorSet(vertices[i].x, vertices[i].y, vertices[i].z, 1.0f);
 		const XMVECTOR clip = XMVector4Transform(local, worldViewProjection);
-		quad[i] = { XMVectorGetX(clip), XMVectorGetY(clip), XMVectorGetZ(clip), XMVectorGetW(clip), uvs[i][0], uvs[i][1] };
+		quad[i] = { XMVectorGetX(clip) * (flipX ? -1.0f : 1.0f), XMVectorGetY(clip) * (flipY ? -1.0f : 1.0f), XMVectorGetZ(clip), XMVectorGetW(clip), uvs[i][0], uvs[i][1] };
 	}
 	MenuOverlayGeometry::Constants cbData{};
 	float pixelsPerUVArea = 0.0f;
@@ -3107,33 +3123,32 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 	std::memcpy(mapped.pData, &cbData, sizeof(cbData));
 	context->Unmap(inSceneResources.submitCompositeCB.get(), 0);
 
-	ID3D11ComputeShader* oldCS = nullptr;
-	ID3D11ShaderResourceView* oldSRV = nullptr;
-	ID3D11UnorderedAccessView* oldUAV = nullptr;
-	ID3D11SamplerState* oldSampler = nullptr;
-	ID3D11Buffer* oldCB = nullptr;
-	context->CSGetShader(&oldCS, nullptr, nullptr);
-	context->CSGetShaderResources(0, 1, &oldSRV);
-	context->CSGetUnorderedAccessViews(0, 1, &oldUAV);
-	context->CSGetSamplers(0, 1, &oldSampler);
-	context->CSGetConstantBuffers(0, 1, &oldCB);
+	D3DState::ComputeState restoreCompute(inSceneResources.immediateContext.get(), 1, 1);
+	winrt::com_ptr<ID3D11SamplerState> oldSampler;
+	context->CSGetSamplers(0, 1, oldSampler.put());
+	const SKSE::stl::scope_exit restoreSampler([&]() {
+		auto* sampler = oldSampler.get();
+		context->CSSetSamplers(0, 1, &sampler);
+	});
 
 	ID3D11ShaderResourceView* srv = overlaySRV;
 	ID3D11UnorderedAccessView* uav = targetUAV;
 	ID3D11SamplerState* sampler = inSceneResources.sampler.get();
 	ID3D11Buffer* cb = inSceneResources.submitCompositeCB.get();
-	context->CSSetShader(inSceneResources.submitCompositeCS.get(), nullptr, 0);
+	context->CSSetShader(compositeShader, nullptr, 0);
 	context->CSSetConstantBuffers(0, 1, &cb);
 	context->CSSetShaderResources(0, 1, &srv);
 	context->CSSetSamplers(0, 1, &sampler);
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	context->Dispatch((cbData.dispatchSize[0] + 7) / 8, (cbData.dispatchSize[1] + 7) / 8, 1);
 	PublishPresentedMenuSurface(presentedType, worldModelMatrix);
+	inSceneResources.preparedMenuValid[static_cast<unsigned>(eye)] = true;
+	inSceneResources.preparedMenuType[static_cast<unsigned>(eye)] = presentedType;
 	WandBeamGeometry::ScreenBeam beam;
 	const WandBeamGeometry::Viewport viewport{ viewX, viewY, viewW, viewH };
 	for (const auto controller : { ControllerDevice::Primary, ControllerDevice::Secondary }) {
 		if (TryProjectWandBeam(*this, controller, presentedType, worldModelMatrix, vpWorldSpace,
-				viewport, targetDesc.Width, targetDesc.Height, beam)) {
+				viewport, targetDesc.Width, targetDesc.Height, beam, flipX, flipY)) {
 			const auto colour = GetWandPointerColor(controller);
 			WandBeamRenderer::Composite(device, inSceneResources.immediateContext.get(), targetUAV, beam, viewport,
 				{ colour.x, colour.y, colour.z, colour.w });
@@ -3142,27 +3157,6 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 	if (overlayComposited) {
 		*overlayComposited = true;
 	}
-
-	ID3D11ShaderResourceView* nullSRV = nullptr;
-	ID3D11UnorderedAccessView* nullUAV = nullptr;
-	context->CSSetShaderResources(0, 1, &nullSRV);
-	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-	context->CSSetShader(oldCS, nullptr, 0);
-	context->CSSetConstantBuffers(0, 1, &oldCB);
-	context->CSSetShaderResources(0, 1, &oldSRV);
-	context->CSSetSamplers(0, 1, &oldSampler);
-	context->CSSetUnorderedAccessViews(0, 1, &oldUAV, nullptr);
-
-	if (oldCS)
-		oldCS->Release();
-	if (oldSRV)
-		oldSRV->Release();
-	if (oldUAV)
-		oldUAV->Release();
-	if (oldSampler)
-		oldSampler->Release();
-	if (oldCB)
-		oldCB->Release();
 }
 
 void VR::CompositeCaptureIndicatorSubmitTexture(
@@ -3176,8 +3170,7 @@ void VR::CompositeCaptureIndicatorSubmitTexture(
 	}
 	if (!ShouldRenderCaptureIndicatorInScene() ||
 		!targetUAV ||
-		!inSceneResources.initialized ||
-		!inSceneResources.submitIndicatorCS ||
+		!inSceneResources.initialized || !inSceneResources.immediateContext ||
 		!inSceneResources.submitIndicatorCB) {
 		return;
 	}
@@ -3187,29 +3180,24 @@ void VR::CompositeCaptureIndicatorSubmitTexture(
 		return;
 	}
 
-	const float targetWidth = static_cast<float>(targetDesc.Width);
-	const float targetHeight = static_cast<float>(targetDesc.Height);
-	float viewX = 0.0f;
-	float viewY = 0.0f;
-	float viewW = targetWidth;
-	float viewH = targetHeight;
-	if (bounds) {
-		const float u0 = std::clamp(bounds->uMin, 0.0f, 1.0f);
-		const float u1 = std::clamp(bounds->uMax, 0.0f, 1.0f);
-		const float v0 = std::clamp(bounds->vMin, 0.0f, 1.0f);
-		const float v1 = std::clamp(bounds->vMax, 0.0f, 1.0f);
-		viewX = std::min(u0, u1) * targetWidth;
-		viewY = std::min(v0, v1) * targetHeight;
-		viewW = std::max(1.0f, std::abs(u1 - u0) * targetWidth);
-		viewH = std::max(1.0f, std::abs(v1 - v0) * targetHeight);
-	}
+	auto* compositeShader = inSceneResources.submitIndicatorCS.Get(targetUAV);
+	if (!compositeShader)
+		return;
+
+	VRSubmitViewport::Viewport submitViewport;
+	const vr::VRTextureBounds_t fullBounds{ 0, 0, 1, 1 };
+	const auto& region = bounds ? *bounds : fullBounds;
+	if (!VRSubmitViewport::Resolve(targetDesc.Width, targetDesc.Height, region.uMin, region.vMin, region.uMax, region.vMax, submitViewport))
+		return;
+	const auto [viewX, viewY, viewW, viewH, flipX, flipY] = submitViewport;
+	(void)flipY;
 
 	SubmitIndicatorCB cbData{};
 	cbData.targetSize[0] = targetDesc.Width;
 	cbData.targetSize[1] = targetDesc.Height;
 	// A headset HUD must not require a head turn to inspect. Place the dot at
 	// eye height and one eighth of the submitted eye width left of centre.
-	cbData.centrePixels[0] = viewX + viewW * 0.375f;
+	cbData.centrePixels[0] = viewX + viewW * (flipX ? 0.625f : 0.375f);
 	cbData.centrePixels[1] = viewY + viewH * 0.5f;
 	cbData.radiusPixels = std::max(5.0f, std::min(viewW, viewH) * 0.006f);
 
@@ -3245,32 +3233,14 @@ void VR::CompositeCaptureIndicatorSubmitTexture(
 	std::memcpy(mapped.pData, &cbData, sizeof(cbData));
 	context->Unmap(inSceneResources.submitIndicatorCB.get(), 0);
 
-	ID3D11ComputeShader* oldCS = nullptr;
-	ID3D11UnorderedAccessView* oldUAV = nullptr;
-	ID3D11Buffer* oldCB = nullptr;
-	context->CSGetShader(&oldCS, nullptr, nullptr);
-	context->CSGetUnorderedAccessViews(0, 1, &oldUAV);
-	context->CSGetConstantBuffers(0, 1, &oldCB);
+	D3DState::ComputeState restoreCompute(inSceneResources.immediateContext.get(), 1, 0);
 
 	ID3D11UnorderedAccessView* uav = targetUAV;
 	ID3D11Buffer* cb = inSceneResources.submitIndicatorCB.get();
-	context->CSSetShader(inSceneResources.submitIndicatorCS.get(), nullptr, 0);
+	context->CSSetShader(compositeShader, nullptr, 0);
 	context->CSSetConstantBuffers(0, 1, &cb);
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	context->Dispatch((cbData.dispatchSize[0] + 7) / 8, (cbData.dispatchSize[1] + 7) / 8, 1);
-
-	ID3D11UnorderedAccessView* nullUAV = nullptr;
-	context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
-	context->CSSetShader(oldCS, nullptr, 0);
-	context->CSSetConstantBuffers(0, 1, &oldCB);
-	context->CSSetUnorderedAccessViews(0, 1, &oldUAV, nullptr);
-
-	if (oldCS)
-		oldCS->Release();
-	if (oldUAV)
-		oldUAV->Release();
-	if (oldCB)
-		oldCB->Release();
 
 	if (indicatorComposited) {
 		*indicatorComposited = true;
@@ -3285,108 +3255,118 @@ void VR::EnsureInSceneOverlaySubmitCopyResources()
 	}
 
 	for (int eyeIdx = 0; eyeIdx < 2; ++eyeIdx) {
-		auto& submitCopy = inSceneResources.submitCopies[eyeIdx];
-		if (!submitCopy.pendingCreate) {
-			continue;
-		}
+		for (std::size_t slot = 0; slot < inSceneResources.submitCopies[eyeIdx].size(); ++slot) {
+			auto& submitCopy = inSceneResources.submitCopies[eyeIdx][slot];
+			if (!submitCopy.pendingCreate) {
+				continue;
+			}
 
-		const auto sourceDesc = submitCopy.pendingSourceDesc;
-		if (sourceDesc.ArraySize != 1 || sourceDesc.SampleDesc.Count != 1) {
-			logger::error("VR: Cannot composite in-scene menu into submit texture with array={} samples={}", sourceDesc.ArraySize, sourceDesc.SampleDesc.Count);
-			submitCopy.pendingCreate = false;
-			continue;
-		}
+			const auto now = GetTickCount64();
+			if (now < submitCopy.retryAfterTick)
+				continue;
+			submitCopy.retryAfterTick = now + 1000;
 
-		const DXGI_FORMAT viewFormat = GetRenderTargetViewFormat(sourceDesc.Format);
-		if (!SupportsUnorderedAccessView(device, viewFormat)) {
-			logger::error("VR: Cannot create in-scene menu submit copy UAV (eye={}, {}x{}, Format: {}, ViewFormat: {}, ArraySize: {}, Samples: {}, BindFlags: 0x{:X})",
-				eyeIdx,
-				sourceDesc.Width,
-				sourceDesc.Height,
-				(uint32_t)sourceDesc.Format,
-				(uint32_t)viewFormat,
-				sourceDesc.ArraySize,
-				sourceDesc.SampleDesc.Count,
-				sourceDesc.BindFlags);
-			submitCopy.pendingCreate = false;
-			continue;
-		}
+			const auto sourceDesc = submitCopy.pendingSourceDesc;
+			if (!sourceDesc.Width || !sourceDesc.Height || sourceDesc.Width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || sourceDesc.Height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+				sourceDesc.MipLevels != 1 || sourceDesc.ArraySize != 1 || sourceDesc.SampleDesc.Count != 1) {
+				if (!std::exchange(submitCopy.failureLogged, true))
+					logger::error("VR: Cannot composite in-scene menu into submit texture with array={} samples={}", sourceDesc.ArraySize, sourceDesc.SampleDesc.Count);
+				submitCopy.pendingCreate = false;
+				continue;
+			}
 
-		D3D11_TEXTURE2D_DESC copyDesc = sourceDesc;
-		copyDesc.Usage = D3D11_USAGE_DEFAULT;
-		copyDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-		copyDesc.CPUAccessFlags = 0;
-		copyDesc.MiscFlags = 0;
+			const DXGI_FORMAT viewFormat = GetRenderTargetViewFormat(sourceDesc.Format);
+			if (!VROverlayCompute::SupportsTypedAccess(device, viewFormat)) {
+				if (!std::exchange(submitCopy.failureLogged, true))
+					logger::error("VR: Cannot create in-scene menu submit copy: unsupported typed UAV load/store format (eye={}, {}x{}, Format: {}, ViewFormat: {}, ArraySize: {}, Samples: {}, BindFlags: 0x{:X})",
+						eyeIdx,
+						sourceDesc.Width,
+						sourceDesc.Height,
+						(uint32_t)sourceDesc.Format,
+						(uint32_t)viewFormat,
+						sourceDesc.ArraySize,
+						sourceDesc.SampleDesc.Count,
+						sourceDesc.BindFlags);
+				submitCopy.pendingCreate = false;
+				continue;
+			}
 
-		winrt::com_ptr<ID3D11Texture2D> texture;
-		HRESULT hr = device->CreateTexture2D(&copyDesc, nullptr, texture.put());
-		if (FAILED(hr)) {
-			logger::error("VR: Failed to create in-scene menu submit copy texture (eye={}, {}x{}, Format: {}, ArraySize: {}, Samples: {}, HRESULT: 0x{:08X})",
-				eyeIdx,
-				copyDesc.Width,
-				copyDesc.Height,
-				(uint32_t)copyDesc.Format,
-				copyDesc.ArraySize,
-				copyDesc.SampleDesc.Count,
-				(uint32_t)hr);
-			submitCopy.pendingCreate = false;
-			continue;
-		}
+			D3D11_TEXTURE2D_DESC copyDesc = sourceDesc;
+			copyDesc.Usage = D3D11_USAGE_DEFAULT;
+			copyDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+			copyDesc.CPUAccessFlags = 0;
+			copyDesc.MiscFlags = 0;
 
-		D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
-		uavDesc.Format = viewFormat;
-		if (copyDesc.ArraySize > 1) {
-			uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
-			uavDesc.Texture2DArray.FirstArraySlice = (UINT)eyeIdx;
-			uavDesc.Texture2DArray.ArraySize = 1;
-			uavDesc.Texture2DArray.MipSlice = 0;
-		} else {
+			winrt::com_ptr<ID3D11Texture2D> texture;
+			HRESULT hr = device->CreateTexture2D(&copyDesc, nullptr, texture.put());
+			if (FAILED(hr)) {
+				if (!std::exchange(submitCopy.failureLogged, true))
+					logger::error("VR: Failed to create in-scene menu submit copy texture (eye={}, {}x{}, Format: {}, ArraySize: {}, Samples: {}, HRESULT: 0x{:08X})",
+						eyeIdx,
+						copyDesc.Width,
+						copyDesc.Height,
+						(uint32_t)copyDesc.Format,
+						copyDesc.ArraySize,
+						copyDesc.SampleDesc.Count,
+						(uint32_t)hr);
+				submitCopy.pendingCreate = false;
+				continue;
+			}
+
+			Util::SetResourceName(texture.get(), "VR::InSceneOverlaySubmitCopy%d:%zu", eyeIdx, slot);
+
+			D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc = {};
+			uavDesc.Format = viewFormat;
 			uavDesc.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
 			uavDesc.Texture2D.MipSlice = 0;
-		}
 
-		winrt::com_ptr<ID3D11UnorderedAccessView> uav;
-		hr = device->CreateUnorderedAccessView(texture.get(), &uavDesc, uav.put());
-		if (FAILED(hr)) {
-			logger::error("VR: Failed to create in-scene menu submit copy UAV (eye={}, {}x{}, Format: {}, ViewFormat: {}, ArraySize: {}, Samples: {}, HRESULT: 0x{:08X})",
+			winrt::com_ptr<ID3D11UnorderedAccessView> uav;
+			hr = device->CreateUnorderedAccessView(texture.get(), &uavDesc, uav.put());
+			if (FAILED(hr)) {
+				if (!std::exchange(submitCopy.failureLogged, true))
+					logger::error("VR: Failed to create in-scene menu submit copy UAV (eye={}, {}x{}, Format: {}, ViewFormat: {}, ArraySize: {}, Samples: {}, HRESULT: 0x{:08X})",
+						eyeIdx,
+						copyDesc.Width,
+						copyDesc.Height,
+						(uint32_t)copyDesc.Format,
+						(uint32_t)viewFormat,
+						copyDesc.ArraySize,
+						copyDesc.SampleDesc.Count,
+						(uint32_t)hr);
+				submitCopy.pendingCreate = false;
+				continue;
+			}
+
+			submitCopy.texture = std::move(texture);
+			submitCopy.uav = std::move(uav);
+			submitCopy.sourceDesc = sourceDesc;
+			submitCopy.pendingCreate = false;
+			inSceneResources.cachedEyeRTVs[eyeIdx].texture = nullptr;
+			inSceneResources.cachedEyeRTVs[eyeIdx].rtv = nullptr;
+			submitCopy.retryAfterTick = 0;
+			submitCopy.failureLogged = false;
+			Util::SetResourceName(submitCopy.uav.get(), "VR::InSceneOverlaySubmitCopy%d:%zu UAV", eyeIdx, slot);
+			logger::debug("VR: Created in-scene menu submit copy for eye {} ({}x{}, format={}, array={}, samples={})",
 				eyeIdx,
 				copyDesc.Width,
 				copyDesc.Height,
 				(uint32_t)copyDesc.Format,
-				(uint32_t)viewFormat,
 				copyDesc.ArraySize,
-				copyDesc.SampleDesc.Count,
-				(uint32_t)hr);
-			submitCopy.pendingCreate = false;
-			continue;
+				copyDesc.SampleDesc.Count);
 		}
-
-		submitCopy.texture = std::move(texture);
-		submitCopy.uav = std::move(uav);
-		submitCopy.sourceDesc = sourceDesc;
-		submitCopy.pendingCreate = false;
-		inSceneResources.cachedEyeRTVs[eyeIdx].texture = nullptr;
-		inSceneResources.cachedEyeRTVs[eyeIdx].rtv = nullptr;
-		Util::SetResourceName(submitCopy.texture.get(), eyeIdx == 0 ? "VR::InSceneOverlaySubmitCopyLeft" : "VR::InSceneOverlaySubmitCopyRight");
-		Util::SetResourceName(submitCopy.uav.get(), eyeIdx == 0 ? "VR::InSceneOverlaySubmitCopyLeft UAV" : "VR::InSceneOverlaySubmitCopyRight UAV");
-		logger::debug("VR: Created in-scene menu submit copy for eye {} ({}x{}, format={}, array={}, samples={})",
-			eyeIdx,
-			copyDesc.Width,
-			copyDesc.Height,
-			(uint32_t)copyDesc.Format,
-			copyDesc.ArraySize,
-			copyDesc.SampleDesc.Count);
 	}
 }
 
 bool VR::PrepareInSceneOverlaySubmitTexture(vr::EVREye eye, const vr::Texture_t* inputTexture, const vr::VRTextureBounds_t* bounds, vr::Texture_t& outputTexture)
 {
+	if (eye == vr::Eye_Left || eye == vr::Eye_Right)
+		inSceneResources.preparedMenuValid[static_cast<unsigned>(eye)] = false;
 	if (!inputTexture || !inputTexture->handle || inputTexture->eType != vr::TextureType_DirectX || !ShouldRenderInSceneContent(*this)) {
 		return false;
 	}
 
 	auto sourceTexture = ResolveSubmitTexture2D(inputTexture->handle);
-	auto* context = globals::d3d::context;
+	auto* context = inSceneResources.immediateContext.get();
 	if (!sourceTexture || !context) {
 		logger::error("VR: OpenVR submit handle is not a D3D11 texture; skipping in-scene menu compositing");
 		return false;
@@ -3400,15 +3380,17 @@ bool VR::PrepareInSceneOverlaySubmitTexture(vr::EVREye eye, const vr::Texture_t*
 	D3D11_TEXTURE2D_DESC sourceDesc{};
 	sourceTexture->GetDesc(&sourceDesc);
 
-	auto& submitCopy = inSceneResources.submitCopies[eyeIdx];
-	if (!submitCopy.texture || !submitCopy.uav || !MatchesSubmitCopyDesc(submitCopy.sourceDesc, sourceDesc)) {
-		submitCopy.texture = nullptr;
-		submitCopy.uav = nullptr;
-		submitCopy.pendingSourceDesc = sourceDesc;
-		submitCopy.pendingCreate = true;
+	winrt::com_ptr<ID3D11Device> sourceDevice;
+	sourceTexture->GetDevice(sourceDevice.put());
+	if (!Util::SameIdentity(sourceDevice.get(), globals::d3d::device))
 		return false;
-	}
+	auto& submitCopy = SelectSubmitCopy(inSceneResources.submitCopies[eyeIdx], sourceDesc, inSceneResources.recentSubmitCopy[eyeIdx]);
+	if (!submitCopy.texture || !submitCopy.uav)
+		return false;
 
+	// The menu is independent of scene output aliases and occlusion predicates.
+	// Preserve binding hooks while isolating the copy, menu and beam together.
+	Util::ScopedManualDeviceContextState submitState(context);
 	context->CopyResource(submitCopy.texture.get(), sourceTexture.get());
 	bool menuComposited = false;
 	if (ShouldRenderInSceneMenu(*this) || ShouldRenderStandaloneWandBeam(*this)) {

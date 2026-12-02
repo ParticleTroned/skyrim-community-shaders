@@ -449,6 +449,28 @@ int main(int argc, char** argv)
 			throw std::runtime_error("render aborted");
 		} catch (const std::runtime_error&) {}
 		verify();
+		std::cout << "Testing transient manual isolation" << std::endl;
+		try {
+			Util::ScopedManualDeviceContextState guard(context1.get());
+			winrt::com_ptr<ID3D11RenderTargetView> target;
+			winrt::com_ptr<ID3D11Predicate> inheritedPredicate;
+			BOOL value = TRUE;
+			context->OMGetRenderTargets(1, target.put(), nullptr);
+			context->GetPredication(inheritedPredicate.put(), &value);
+			Require(!target && !inheritedPredicate, "private pass inherits no outputs or predicate");
+			context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			{
+				Util::ScopedManualDeviceContextState nested(context1.get());
+				context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+			}
+			D3D11_PRIMITIVE_TOPOLOGY topology{};
+			context->IAGetPrimitiveTopology(&topology);
+			Require(topology == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST, "nested private pass restores outer state");
+			throw std::runtime_error("private pass aborted");
+		} catch (const std::runtime_error& error) {
+			Require(std::strcmp(error.what(), "private pass aborted") == 0, error.what());
+		}
+		verify();
 		context->ClearState();
 		TestExtendedBindingRestoration(device.get(), context1.get());
 		TestDynamicShaderRestoration(device.get(), context1.get());

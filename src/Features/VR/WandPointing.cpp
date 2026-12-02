@@ -382,9 +382,18 @@ namespace
 		const float menuScale = a_vr.GetEffectiveMenuScale();
 		if (!std::isfinite(menuScale) || menuScale < 1e-4f)
 			return false;
-		const Matrix overlayScale = a_type == VR::OverlayType::HMD ?
-		                                VR::Config::CreateHMDOverlayScaleMatrix(a_vr.GetEffectiveHMDMenuScale()) :
-		                                VR::Config::CreateOverlayScaleMatrix(menuScale);
+		Matrix overlayScale;
+		if (a_vr.ShouldUseInSceneOverlay()) {
+			overlayScale = a_type == VR::OverlayType::HMD ?
+			                   VR::Config::CreateHMDOverlayScaleMatrix(a_vr.GetEffectiveHMDMenuScale()) :
+			                   VR::Config::CreateOverlayScaleMatrix(menuScale);
+		} else {
+			const float width = a_type == VR::OverlayType::HMD ? a_vr.GetEffectiveHMDMenuScale() : menuScale;
+			const float aspect = a_type == VR::OverlayType::HMD ? VR::Config::kHMDOverlayAspect : VR::Config::kOverlayAspect;
+			const auto transformScale = a_vr.GetNativeMenuTransformScale(a_type);
+			const auto extent = WandSurfaceGeometry::GetNativeOverlayExtent(width, transformScale.x, transformScale.y, aspect);
+			overlayScale = Matrix::CreateScale(extent.width, extent.height, 1.0f);
+		}
 		a_overlayWorld = overlayScale * a_overlayWorld;
 		return true;
 	}
@@ -401,8 +410,9 @@ namespace
 		VR::PresentedMenuSurface presentedSurface;
 		a_outUsedPresentedSurface = a_vr.TryGetPresentedMenuSurface(a_type, presentedSurface);
 		if (!a_outUsedPresentedSurface) {
-			if ((!a_vr.ShouldUseInSceneOverlay() && a_vr.openVRInfo.runtimeType == VRDetection::RuntimeType::SteamVR) ||
-				(g_ocuPointerFrame.providerAvailable && g_ocuNeedsPresentedSurface))
+			if (!WandInteractionPolicy::CanReconstructSurface(a_vr.ShouldUseInSceneOverlay(),
+					a_vr.openVRInfo.runtimeType == VRDetection::RuntimeType::SteamVR,
+					g_ocuPointerFrame.providerAvailable, g_ocuNeedsPresentedSurface))
 				return false;
 			// Startup and legacy IVROverlay fallback. The in-scene renderer replaces
 			// this with the exact world-space vertices after its first presentation.
@@ -810,16 +820,18 @@ bool VR::ShouldShowWandBeam(ControllerDevice a_controller) const
 
 bool VR::ShouldSuppressNativeMenuPointer(const RE::BSGeometry* a_geometry) const
 {
-	if (!globals::game::isVR || !a_geometry || !customVRCursorVisible || !wandState.isIntersecting ||
-		!IsMenuPointerInHeadset() || !ShouldPresentOverlayInHeadset() ||
-		!ShouldShowWandBeam(activeWandController))
-		return false;
-	if (customVRCursorOverlayType == OverlayType::Controller ? !menuControllerTexture : !menuTexture)
+	if (!globals::game::isVR || !a_geometry || !customVRCursorVisible || !wandState.isIntersecting)
 		return false;
 	auto* player = RE::PlayerCharacter::GetSingleton();
 	auto* nodes = player ? player->GetVRNodeData() : nullptr;
-	// Match the engine-owned object, leaving mod pointers and node visibility untouched.
-	return nodes && nodes->UIPointerGeo.get() == a_geometry;
+	if (!nodes || nodes->UIPointerGeo.get() != a_geometry)
+		return false;
+	if (!IsMenuPointerInHeadset() || !ShouldPresentOverlayInHeadset() ||
+		!ShouldShowWandBeam(activeWandController) || !HasRecentMenuPresentation(customVRCursorOverlayType))
+		return false;
+	if (customVRCursorOverlayType == OverlayType::Controller ? !menuControllerTexture : !menuTexture)
+		return false;
+	return true;
 }
 
 void VR::UpdateOCUPointerOwnership()

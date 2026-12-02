@@ -1,4 +1,5 @@
 #include "Features/VR/WandBeamRenderer.h"
+#include "Features/VR/OverlayComputeShader.h"
 #include "Features/VR/WandBeamShader.h"
 #include "GpuPass.h"
 #include "Util.h"
@@ -30,7 +31,7 @@ namespace WandBeamRenderer
 			winrt::com_ptr<ID3D11Device> device;
 			winrt::com_ptr<ID3D11VertexShader> vertex;
 			winrt::com_ptr<ID3D11PixelShader> pixel;
-			winrt::com_ptr<ID3D11ComputeShader> compute;
+			VROverlayCompute::Shader compute;
 			winrt::com_ptr<ID3D11Buffer> constants;
 			bool failed = false;
 		};
@@ -65,8 +66,8 @@ namespace WandBeamRenderer
 			resources.failed = true;
 			Resources candidate;
 			candidate.device.copy_from(a_device);
-			winrt::com_ptr<ID3DBlob> vertex, pixel, compute;
-			if (!Compile("VSMain", "vs_5_0", vertex) || !Compile("PSMain", "ps_5_0", pixel) || !Compile("CSMain", "cs_5_0", compute))
+			winrt::com_ptr<ID3DBlob> vertex, pixel;
+			if (!Compile("VSMain", "vs_5_0", vertex) || !Compile("PSMain", "ps_5_0", pixel))
 				return false;
 			if (FAILED(a_device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), nullptr, candidate.vertex.put()))) {
 				logger::error("VR: Failed to create wand beam vertex shader");
@@ -78,11 +79,14 @@ namespace WandBeamRenderer
 				return false;
 			}
 			Util::SetResourceName(candidate.pixel.get(), "VR::WandBeamPS");
-			if (FAILED(a_device->CreateComputeShader(compute->GetBufferPointer(), compute->GetBufferSize(), nullptr, candidate.compute.put()))) {
-				logger::error("VR: Failed to create wand beam compute shader");
+			winrt::com_ptr<ID3DBlob> errors;
+			const auto result = candidate.compute.Create(a_device, ShaderSource, "CSMain", "VR::WandBeamCS", errors);
+			if (FAILED(result)) {
+				logger::error("VR: Wand beam compute shader creation failed (HRESULT: 0x{:08X}): {}", static_cast<uint32_t>(result),
+					errors ? static_cast<const char*>(errors->GetBufferPointer()) : "No compiler diagnostic");
 				return false;
 			}
-			Util::SetResourceName(candidate.compute.get(), "VR::WandBeamCS");
+
 			D3D11_BUFFER_DESC description{};
 			description.ByteWidth = sizeof(Constants);
 			description.Usage = D3D11_USAGE_DYNAMIC;
@@ -147,10 +151,14 @@ namespace WandBeamRenderer
 	{
 		if (!a_target || !Upload(a_device, a_context, a_beam, a_viewport, a_colour))
 			return false;
+		auto* shader = resources.compute.Get(a_target);
+		if (!shader)
+			return false;
+
 		CS_GPU_PASS("VR::WandBeam");
 		D3DState::ComputeState state(a_context, 1);
 		ID3D11Buffer* constants = resources.constants.get();
-		a_context->CSSetShader(resources.compute.get(), nullptr, 0);
+		a_context->CSSetShader(shader, nullptr, 0);
 		a_context->CSSetConstantBuffers(0, 1, &constants);
 		a_context->CSSetUnorderedAccessViews(0, 1, &a_target, nullptr);
 		a_context->Dispatch((a_beam.size[0] + 7) / 8, (a_beam.size[1] + 7) / 8, 1);

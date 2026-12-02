@@ -51,6 +51,31 @@ namespace Util
 	/** Registered during renderer initialization; a null observer adds no capture work. */
 	inline CaptureDeviceContextState captureDeviceContextState = nullptr;
 
+	/** Runs a private pass without inherited bindings or predication, retaining context hooks. */
+	class ScopedManualDeviceContextState
+	{
+	public:
+		explicit ScopedManualDeviceContextState(ID3D11DeviceContext1* a_context) : context(a_context)
+		{
+			if (captureDeviceContextState)
+				captureDeviceContextState(context, logicalState);
+			bindings.Capture(context);
+			context->ClearState();
+		}
+		~ScopedManualDeviceContextState()
+		{
+			bindings.Apply(context);
+			logicalState.Restore();
+		}
+		ScopedManualDeviceContextState(const ScopedManualDeviceContextState&) = delete;
+		ScopedManualDeviceContextState& operator=(const ScopedManualDeviceContextState&) = delete;
+
+	private:
+		ID3D11DeviceContext1* context;
+		DeviceContextStateSnapshot logicalState;
+		ManualDeviceContextState bindings;
+	};
+
 	namespace detail
 	{
 		inline winrt::com_ptr<ID3D11DeviceContext> registeredStateContext;

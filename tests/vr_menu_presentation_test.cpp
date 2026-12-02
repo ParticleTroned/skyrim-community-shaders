@@ -2,12 +2,14 @@
 #include "Features/VR/MenuPositioningPolicy.h"
 #include "Features/VR/OpenVRDetection.h"
 #include "Features/VR/WandSurfaceGeometry.h"
+#include "Utils/Finite.h"
 #include <SimpleMath.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
 #include <openvr.h>
 
 using DirectX::SimpleMath::Matrix;
@@ -15,6 +17,38 @@ using DirectX::SimpleMath::Vector3;
 
 namespace
 {
+#include "vr_menu_projection_under_test.h"
+
+	bool CheckProjection()
+	{
+		for (const auto tangents : { std::array{ -1.2f, .8f, -.9f, 1.1f }, std::array{ -.8f, 1.2f, -1.1f, .9f } }) {
+			Matrix projection;
+			if (!TryCreateMenuProjection(tangents[0], tangents[1], tangents[2], tangents[3], projection))
+				return false;
+			for (const float x : { 0.0f, .25f, .5f, .75f, 1.0f }) {
+				for (const float y : { 0.0f, .25f, .5f, .75f, 1.0f }) {
+					const float depth = 3.0f;
+					const Vector3 ray((tangents[0] + x * (tangents[1] - tangents[0])) * depth,
+						(tangents[2] + y * (tangents[3] - tangents[2])) * depth, -depth);
+					const auto ndc = Vector3::Transform(ray, projection);
+					if (std::abs(ndc.x - (2 * x - 1)) > 1e-5f || std::abs(ndc.y - (2 * y - 1)) > 1e-5f)
+						return false;
+				}
+			}
+		}
+		const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+		for (const auto tangents : { std::array{ 0.0f, 0.0f, 0.0f, 0.0f }, std::array{ 1.0f, -1.0f, -1.0f, 1.0f },
+				 std::array{ -1.0f, 1.0f, 1.0f, -1.0f }, std::array{ 0.0f, 1e-6f, -1.0f, 1.0f },
+				 std::array{ -1.0f, 1.0f, 0.0f, 1e-6f }, std::array{ nan, 1.0f, -1.0f, 1.0f },
+				 std::array{ -1.0f, inf, -1.0f, 1.0f }, std::array{ -1.0f, 1.0f, nan, 1.0f }, std::array{ -1.0f, 1.0f, -1.0f, inf } }) {
+			Matrix projection = Matrix::Identity;
+			volatile float runtimeTangents[]{ tangents[0], tangents[1], tangents[2], tangents[3] };
+			if (TryCreateMenuProjection(runtimeTangents[0], runtimeTangents[1], runtimeTangents[2], runtimeTangents[3], projection) || projection != Matrix::Identity)
+				return false;
+		}
+		return true;
+	}
+
 	struct MenuCompositor
 	{
 		unsigned reads = 0, waits = 0;
@@ -324,6 +358,10 @@ namespace
 int main()
 {
 	unsigned failures = CheckNonblockingPoses() ? 0 : 1;
+	if (!CheckProjection()) {
+		std::cout << "runtime projection changed ray mapping or accepted invalid FOV\n";
+		++failures;
+	}
 	if (!CheckFixedWorldPoseRecovery())
 		++failures;
 	unsigned surfaces = 0;

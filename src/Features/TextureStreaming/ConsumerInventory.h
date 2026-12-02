@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 namespace StreamingTextures
@@ -16,7 +15,8 @@ namespace StreamingTextures
 		void Promote(std::uint64_t completeScan)
 		{
 			if (completeScan && seen == completeScan && verified != completeScan) {
-				committed = std::move(scanning);
+				committed.swap(scanning);
+				scanning.clear();
 				verified = completeScan;
 			}
 		}

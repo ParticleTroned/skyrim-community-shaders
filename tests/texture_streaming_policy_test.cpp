@@ -5,6 +5,7 @@
 #include "Utils/GpuMemoryBudget.h"
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 
 namespace P = TextureStreamingPolicy;
@@ -14,9 +15,96 @@ void Require(bool condition, const char* message)
 	if (!condition)
 		throw std::runtime_error(message);
 }
+void CheckConsumerOwnership()
+{
+	StreamingTextures::ConsumerInventory<std::shared_ptr<int>> inventory;
+	inventory.Observe(1, 0);
+	inventory.scanning.push_back(std::make_shared<int>(10));
+	std::weak_ptr<int> first = inventory.scanning.front();
+	inventory.Promote(0);
+	Require(inventory.committed.empty() && first.use_count() == 1, "Incomplete scan lost ownership or became visible");
+	inventory.Observe(2, 1);
+	Require(inventory.verified == 1 && first.use_count() == 1 && inventory.scanning.empty(), "Lazy promotion changed consumer ownership");
+	inventory.scanning.push_back(inventory.committed.front());
+	Require(first.use_count() == 2, "Rescan did not retain the shared consumer");
+	const auto firstCapacity = inventory.committed.capacity();
+	const auto secondCapacity = inventory.scanning.capacity();
+	inventory.Promote(2);
+	Require(first.use_count() == 1 && inventory.scanning.empty(), "Promotion retained the old reference to a shared consumer");
+	Require(inventory.committed.capacity() == secondCapacity && inventory.scanning.capacity() == firstCapacity,
+		"Promotion discarded naturally grown consumer capacity");
+	const auto* committedBuffer = inventory.committed.data();
+	inventory.Promote(2);
+	Require(first.use_count() == 1 && inventory.committed.data() == committedBuffer, "Repeated promotion changed the committed scan");
+
+	inventory.Observe(3, 2);
+	inventory.scanning.push_back(std::make_shared<int>(30));
+	std::weak_ptr<int> abandoned = inventory.scanning.front();
+	const auto* scanBuffer = inventory.scanning.data();
+	inventory.Promote(2);
+	Require(first.use_count() == 1 && abandoned.use_count() == 1, "Incomplete rescan replaced committed ownership");
+	inventory.Observe(4, 2);
+	Require(abandoned.expired() && first.use_count() == 1 && inventory.verified == 2, "Interrupted scan leaked consumers or replaced the committed scan");
+	inventory.scanning.push_back(std::make_shared<int>(40));
+	std::weak_ptr<int> replacement = inventory.scanning.front();
+	Require(inventory.scanning.data() == scanBuffer, "Interrupted scan discarded reusable storage");
+	inventory.Promote(4);
+	Require(first.expired() && replacement.use_count() == 1 && inventory.scanning.empty(), "Retired consumers survived completed replacement");
+	Require(inventory.committed.data() == scanBuffer, "Promotion copied consumers into another allocation");
+	inventory.Observe(5, 4);
+	inventory.scanning.push_back(std::make_shared<int>(50));
+	std::weak_ptr<int> pending = inventory.scanning.front();
+	Require(inventory.scanning.data() == committedBuffer, "Next scan did not reuse retired committed storage");
+	const auto committedCapacity = inventory.committed.capacity();
+	const auto scanningCapacity = inventory.scanning.capacity();
+	inventory.Clear();
+	Require(replacement.expired() && pending.expired() && !inventory.seen && !inventory.verified,
+		"Clear retained consumers or scan generations");
+	Require(inventory.committed.capacity() == committedCapacity && inventory.scanning.capacity() == scanningCapacity,
+		"Clear changed the capacity retention policy");
+	inventory.Observe(6, 0);
+	inventory.scanning.push_back(std::make_shared<int>(60));
+	std::weak_ptr<int> restarted = inventory.scanning.front();
+	inventory.Promote(6);
+	Require(restarted.use_count() == 1 && inventory.verified == 6, "Restart failed to publish new consumers");
+	inventory.Observe(7, 6);
+	inventory.Promote(7);
+	Require(restarted.expired() && inventory.committed.empty() && inventory.verified == 7,
+		"Empty completed scan retained retired consumers");
+}
+
+void CheckConsumerBufferReuse()
+{
+	StreamingTextures::ConsumerInventory<std::shared_ptr<int>> inventory;
+	const auto consumer = std::make_shared<int>(1);
+	constexpr std::array<std::size_t, 3> smallerScans{ 3, 0, 11 };
+	std::size_t warmedCapacity = 0;
+	for (std::uint64_t scan = 1; scan <= 14; ++scan) {
+		const std::size_t count = scan <= 2 ? 17 : smallerScans[scan % smallerScans.size()];
+		inventory.Observe(scan, scan - 1);
+		for (std::size_t i = 0; i < count; ++i)
+			inventory.scanning.push_back(consumer);
+		Require(static_cast<std::size_t>(consumer.use_count()) == 1 + inventory.committed.size() + count,
+			"Changing scan size released committed consumers before promotion");
+		inventory.Promote(scan);
+		Require(inventory.committed.size() == count && inventory.scanning.empty() &&
+					static_cast<std::size_t>(consumer.use_count()) == 1 + count,
+			"Changing scan size retained retired references or published the wrong consumers");
+		const auto capacity = inventory.committed.capacity() + inventory.scanning.capacity();
+		if (scan == 2)
+			warmedCapacity = capacity;
+		else if (scan > 2)
+			Require(capacity == warmedCapacity, "Warmed buffers reallocated during smaller or empty scans");
+	}
+	inventory.Clear();
+	Require(consumer.use_count() == 1, "Clear retained consumers after changing scan sizes");
+}
+
 int main()
 {
 	try {
+		CheckConsumerOwnership();
+		CheckConsumerBufferReuse();
 		for (const auto& value : { nlohmann::json(1), nlohmann::json(2u), nlohmann::json(3) })
 			Require(StreamingTextures::ParseMaximumMipDrop(value) == value.get<std::uint32_t>(), "Valid mip limit rejected");
 		for (const auto& value : { nlohmann::json(1.5), nlohmann::json(2.0), nlohmann::json(-1), nlohmann::json(0),

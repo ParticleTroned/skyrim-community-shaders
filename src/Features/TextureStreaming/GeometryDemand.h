@@ -40,4 +40,6 @@ namespace StreamingTextures
 	};
 	/** Estimate texture demand from projected world bounds, both eyes and effective shader bias. */
 	double RequiredEdge(RE::BSGeometry* geometry, const DemandContext& demand);
+	/** Reuse StaticMaterial's result for this geometry only within the same evaluation and renderer ownership. */
+	double RequiredEdgeForValidatedMaterial(RE::BSGeometry* geometry, const RE::BSLightingShaderMaterialBase* material, const DemandContext& demand);
 }

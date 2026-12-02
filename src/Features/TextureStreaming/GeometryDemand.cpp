@@ -295,9 +295,13 @@ namespace StreamingTextures
 
 	double RequiredEdge(RE::BSGeometry* geometry, const DemandContext& demand)
 	{
+		return RequiredEdgeForValidatedMaterial(geometry, StaticMaterial(geometry), demand);
+	}
+
+	double RequiredEdgeForValidatedMaterial(RE::BSGeometry* geometry, const RE::BSLightingShaderMaterialBase* material, const DemandContext& demand)
+	{
 		const auto invalid = std::numeric_limits<double>::infinity();
-		const auto* material = StaticMaterial(geometry);
-		if (!material || !globals::state || !demand.Fresh(globals::state->frameCount, GetTickCount64()))
+		if (!geometry || !material || !globals::state || !demand.Fresh(globals::state->frameCount, GetTickCount64()))
 			return invalid;
 		double uvSpan = 1.0;
 		for (const auto& scale : material->texCoordScale) {

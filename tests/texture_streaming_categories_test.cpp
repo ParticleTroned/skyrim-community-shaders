@@ -1,8 +1,11 @@
+#include "Features/TextureStreaming/ConsumerInventory.h"
 #include "Features/TextureStreaming/DemandDiagnostics.h"
+#include "Features/TextureStreaming/Diagnostics.h"
 #include "Features/TextureStreaming/GeometryDemand.h"
 #include "Features/TextureStreaming/Settings.h"
 #include "Features/TextureStreaming/WorkSchedule.h"
 #include "TruePBR/MaterialRegistry.h"
+#include "Utils/Finite.h"
 #include "asset_load_diagnostics_fixture.h"
 #include <algorithm>
 #include <array>
@@ -137,6 +140,7 @@ namespace RE
 		} world;
 		bool controlled = false;
 		Kind GetType() const { return kind; }
+		std::string name = "static geometry";
 		const Data& GetGeometryRuntimeData() const { return data; }
 		bool GetControllers() const { return controlled; }
 	};
@@ -227,8 +231,23 @@ namespace StreamingTextures
 {
 #include "streaming_demand_under_test.h"
 #include "streaming_material_under_test.h"
+	struct Origin
+	{
+		bool protectedConsumer = false;
+		std::uint32_t requiredCategories = 0;
+	} simulatedOrigin;
+	bool ReadOrigin(void* texture, Origin& origin)
+	{
+		origin = simulatedOrigin;
+		return texture != nullptr;
+	}
+}
+namespace REX::W32
+{
+	void* AsReal(void* texture) { return texture; }
 }
 namespace Policy = TextureStreamingPolicy;
+using Block = StreamingTextures::Diagnostics::Block;
 #include "streaming_conflict_under_test.h"
 constexpr int NO_ERROR = 0;
 constexpr int ImGuiSliderFlags_AlwaysClamp = 1, ImGuiSliderFlags_NoInput = 2;
@@ -381,16 +400,35 @@ struct TextureStreaming : Feature
 {
 	bool loaded = true;
 	std::string failedLoadedMessage;
-	struct Inventory
+	struct Consumer
+	{
+		std::shared_ptr<RE::BSGeometry> geometry;
+	};
+	struct Inventory : StreamingTextures::ConsumerInventory<Consumer>
 	{
 		unsigned clears = 0;
-		void Clear() { ++clears; }
+		void Clear()
+		{
+			++clears;
+			StreamingTextures::ConsumerInventory<Consumer>::Clear();
+		}
 	};
 	struct Record
 	{
 		Inventory consumers;
 		std::array<std::uint64_t, 4> bytes{};
 		unsigned drop = 0;
+		unsigned distanceDrop = 0;
+		double restorationUrgency = 1;
+		bool previewProtected = false, protectedConsumer = false, terrainConsumer = false;
+		std::shared_ptr<RE::NiSourceTexture> source;
+		RE::NiSourceTexture::Resource* engine = nullptr;
+		void* current = nullptr;
+		struct Description
+		{
+			unsigned Width = 4096, Height = 4096, MipLevels = 13;
+		} full;
+		std::string path = "textures\\architecture\\wall.dds";
 	};
 	struct State
 	{
@@ -401,8 +439,14 @@ struct TextureStreaming : Feature
 		StreamingTextures::Modes modes;
 		StreamingTextures::Options options;
 		Policy::Pressure pressure;
+		StreamingTextures::Diagnostics diagnostics;
+		StreamingTextures::DemandContext demand;
+		std::uint32_t Demand(Record& record);
+		void Defer(Block reason, Record&) { diagnostics.Defer(reason); }
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		bool debugForceStreaming = false;
+		StreamingTextures::Diagnostics terrainInventoryDiagnostics;
+		StreamingTextures::DemandDiagnostics demandDiagnostics, terrainDemandDiagnostics;
 #endif
 		bool ReductionRequested() const noexcept;
 		void UpdateConfigurationDetail();
@@ -439,6 +483,7 @@ struct TextureStreaming : Feature
 #undef GetModuleHandleW
 #include "streaming_invalidation_under_test.h"
 #include "streaming_mode_under_test.h"
+#include "streaming_record_demand_under_test.h"
 #include "streaming_settings_under_test.h"
 #include "streaming_ui_under_test.h"
 
@@ -462,40 +507,56 @@ void CheckCameraIndependentDemand()
 	demand.eyes[0] = { 2000, 2000, 2000, 2000, 1, 1, 0 };
 	demand.eyes[1] = demand.eyes[0];
 	demand.forward[0] = { 1, 0, 0 };
-	const auto front = RequiredEdge(&geometry, demand);
+	const auto checkEdge = [&] {
+		const auto wrapped = RequiredEdge(&geometry, demand);
+		const auto validated = RequiredEdgeForValidatedMaterial(&geometry, StaticMaterial(&geometry), demand);
+		Require(wrapped == validated, "Validated material changed numerical demand or invalid-input protection");
+		return validated;
+	};
+	const auto front = checkEdge();
+	Require(std::abs(front - 400000.0 / 9388.0) < 1e-10, "Projected demand changed its bound or movement-horizon calculation");
 	material.texCoordScale[0].x = 0.25f;
-	Require(RequiredEdge(&geometry, demand) == 4 * front, "Material UV magnification discarded required detail");
+	Require(checkEdge() == 4 * front, "Material UV magnification discarded required detail");
 	material.texCoordScale[0].x = 1;
 	material.texCoordScale[1].y = -0.5f;
-	Require(RequiredEdge(&geometry, demand) == 2 * front, "Second UV buffer or mirrored magnification was ignored");
+	Require(checkEdge() == 2 * front, "Second UV buffer or mirrored magnification was ignored");
 	for (float invalid : { 0.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
 		material.texCoordScale[1].y = invalid;
-		Require(!std::isfinite(RequiredEdge(&geometry, demand)), "Invalid UV scale authorized a reduction");
+		Require(!Util::IsFinite(checkEdge()), "Invalid UV scale authorized a reduction");
 	}
 	material.texCoordScale[1].y = 1;
 	Require(TextureStreamingPolicy::DesiredDrop(4096, 13, front, 2) == 2, "A distant static bound could not request reduced mips");
 	geometry.world.scale = 8;
-	Require(RequiredEdge(&geometry, demand) == front, "World bounds were incorrectly scaled a second time");
+	Require(checkEdge() == front, "World bounds were incorrectly scaled a second time");
 	geometry.worldBound.center.x = -10000;
-	const auto behind = RequiredEdge(&geometry, demand);
-	Require(std::isfinite(front) && front > 0 && front == behind,
+	const auto behind = checkEdge();
+	Require(Util::IsFinite(front) && front > 0 && front == behind,
 		"Behind-camera geometry forced full detail instead of the same distance demand");
 	demand.forward[0] = { -1, 0, 0 };
-	Require(RequiredEdge(&geometry, demand) == behind, "Turning the camera changed the rotation-safe demand");
+	Require(checkEdge() == behind, "Turning the camera changed the rotation-safe demand");
 	demand.eyeCount = 2;
 	demand.positions[1] = { -8000, 0, 0 };
-	Require(RequiredEdge(&geometry, demand) > behind, "The nearer VR eye was ignored");
+	Require(checkEdge() > behind, "The nearer VR eye was ignored");
 	demand.positions[1] = { -10000, 0, 0 };
-	Require(!std::isfinite(RequiredEdge(&geometry, demand)), "An eye inside the movement horizon entered reduced detail");
+	Require(!Util::IsFinite(checkEdge()), "An eye inside the movement horizon entered reduced detail");
 	demand.eyeCount = 3;
-	Require(!std::isfinite(RequiredEdge(&geometry, demand)), "An invalid eye count accessed the fixed stereo arrays");
+	Require(!Util::IsFinite(checkEdge()), "An invalid eye count accessed the fixed stereo arrays");
 	demand.eyeCount = 1;
 	geometry.worldBound.radius = -1;
-	Require(!std::isfinite(RequiredEdge(&geometry, demand)), "An invalid geometry bound entered reduced detail");
+	Require(!Util::IsFinite(checkEdge()), "An invalid geometry bound entered reduced detail");
 	geometry.worldBound.radius = 100;
 	demand.frame -= 2;
-	Require(!std::isfinite(RequiredEdge(&geometry, demand)), "A stale renderer frame authorized a detail reduction");
+	Require(!Util::IsFinite(checkEdge()), "A stale renderer frame authorized a detail reduction");
 	demand.frame = globals::state->frameCount;
+	demand.frame -= 1;
+	demand.sampledAtMs -= DemandContext::MaximumAgeMs;
+	Require(checkEdge() == behind, "The inclusive demand freshness boundary rejected a valid snapshot");
+	demand.frame = globals::state->frameCount;
+	demand.sampledAtMs = GetTickCount64();
+	Require(!Util::IsFinite(RequiredEdge(nullptr, demand)) &&
+				!Util::IsFinite(RequiredEdgeForValidatedMaterial(nullptr, &material, demand)) &&
+				!Util::IsFinite(RequiredEdgeForValidatedMaterial(&geometry, nullptr, demand)),
+		"Missing geometry or material entered reduced detail");
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	DemandDiagnostics observations;
@@ -517,7 +578,120 @@ void CheckCameraIndependentDemand()
 	Require(observations.reasons[1] == 1, "Valid full-detail demand was confused with an invalid renderer sample");
 #endif
 	demand.sampledAtMs -= 251;
-	Require(!std::isfinite(RequiredEdge(&geometry, demand)), "Stale eye demand authorized a detail reduction");
+	Require(!Util::IsFinite(checkEdge()), "Stale eye demand authorized a detail reduction");
+}
+
+void CheckRecordDemandValidation()
+{
+	using namespace StreamingTextures;
+	TextureStreaming::State state;
+	state.options.maximumSize = 0;
+	state.demand.eyeCount = 2;
+	state.demand.frame = globals::state->frameCount;
+	state.demand.sampledAtMs = GetTickCount64();
+	state.demand.eyes[0] = state.demand.eyes[1] = { 2000, 2000, 2000, 2000, 1, 1, 0 };
+	auto geometry = std::make_shared<RE::BSGeometry>();
+	geometry->worldBound.center = { 10000, 0, 0 };
+	RE::BSLightingShaderMaterialBase ordinary;
+	BSLightingShaderMaterialPBR pbr;
+	BSLightingShaderMaterialPBR::All.Register(&pbr);
+	for (auto* material : { &ordinary, static_cast<RE::BSLightingShaderMaterialBase*>(&pbr) }) {
+		geometry->data.shaderProperty->material = material;
+		material->diffuseTexture = std::make_shared<RE::NiSourceTexture>();
+		material->normalTexture = std::make_shared<RE::NiSourceTexture>();
+		RE::NiSourceTexture::Resource resource{ material };
+		material->diffuseTexture->rendererTexture = material->normalTexture->rendererTexture = &resource;
+		TextureStreaming::Record record;
+		record.engine = &resource;
+		record.current = resource.texture;
+		record.consumers.Observe(state.completeScan, 0);
+		record.consumers.scanning.push_back({ geometry });
+		const auto referenceEdge = RequiredEdge(geometry.get(), state.demand);
+		const auto referenceDrop = Policy::DesiredDrop(4096, 13, referenceEdge, state.maximumDrop);
+		Require(referenceDrop == 2, "Fixture did not exercise reduced detail");
+		BSLightingShaderMaterialPBR::All.lookups = 0;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		state.demandDiagnostics = {};
+#endif
+		for (const auto& texture : { material->diffuseTexture, material->normalTexture }) {
+			record.source = texture;
+			Require(state.Demand(record) == referenceDrop && record.distanceDrop == referenceDrop &&
+						record.restorationUrgency == referenceEdge / 4096,
+				"Validated material changed a record's mip decision or restoration priority");
+		}
+		Require(BSLightingShaderMaterialPBR::All.lookups == 2, "Diffuse/normal demand repeated material validation within an evaluation");
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		Require(state.demandDiagnostics.samples[2].requiredEdge == referenceEdge &&
+					state.demandDiagnostics.samples[2].desiredDrop == referenceDrop,
+			"Validated demand lost its diagnostic edge or mip decision");
+#endif
+		const auto protectedDemand = [&](Block reason) {
+			state.diagnostics.lastBlock = Block::Count;
+			Require(state.Demand(record) == 0 && record.distanceDrop == 0 && state.diagnostics.lastBlock == reason,
+				"A changed live consumer contract failed to restore full detail");
+		};
+		RE::BSLightingShaderMaterialBase nearerMaterial;
+		nearerMaterial.normalTexture = record.source;
+		auto nearer = std::make_shared<RE::BSGeometry>();
+		nearer->data.shaderProperty->material = &nearerMaterial;
+		nearer->worldBound.center = { 1000, 0, 0 };
+		nearer->name = "nearer shared consumer";
+		record.consumers.committed.push_back({ nearer });
+		for (unsigned order = 0; order < 2; ++order) {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			state.demandDiagnostics = {};
+#endif
+			Require(state.Demand(record) == 1 && record.distanceDrop == 1 &&
+						std::abs(record.restorationUrgency - (400000.0 / 388.0) / 4096) < 1e-10,
+				"Shared texture demand ignored its strongest consumer or depended on visitation order");
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			Require(state.demandDiagnostics.geometryNames[2] == nearer->name &&
+						state.demandDiagnostics.samples[2].consumers == 2,
+				"Shared texture diagnostics lost the limiting consumer");
+#endif
+			std::ranges::reverse(record.consumers.committed);
+		}
+		nearerMaterial.texCoordScale[1].y = 0;
+		protectedDemand(Block::FullDetailDemand);
+		nearerMaterial.texCoordScale[1].y = 1;
+		nearer->data.alphaProperty = std::make_shared<RE::NiAlphaProperty>();
+		nearer->data.alphaProperty->blending = true;
+		protectedDemand(Block::ConsumerContract);
+		record.consumers.committed.pop_back();
+		material->rimSoftLightingTexture = std::make_shared<RE::NiSourceTexture>();
+		material->rimSoftLightingTexture->rendererTexture = &resource;
+		protectedDemand(Block::ConsumerContract);
+		Require(!Util::IsFinite(RequiredEdge(geometry.get(), state.demand)), "Validating wrapper admitted an auxiliary alias");
+		material->rimSoftLightingTexture.reset();
+		geometry->controlled = true;
+		protectedDemand(Block::ConsumerContract);
+		geometry->controlled = false;
+		geometry->data.skinInstance = geometry.get();
+		protectedDemand(Block::ConsumerContract);
+		geometry->data.skinInstance = nullptr;
+		geometry->data.shaderProperty->flags.value = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kOwnEmit);
+		state.categories = { false, false, false, false, false };
+		protectedDemand(Block::ConsumerContract);
+		geometry->data.shaderProperty->flags.value = 0;
+		record.source = std::make_shared<RE::NiSourceTexture>();
+		record.source->rendererTexture = &resource;
+		protectedDemand(Block::ConsumerContract);
+		record.source = material->normalTexture;
+		simulatedOrigin.requiredCategories = EmissiveStatics;
+		protectedDemand(Block::CategoryDisabled);
+		simulatedOrigin = {};
+		record.current = nullptr;
+		protectedDemand(Block::SourceChanged);
+		record.current = resource.texture;
+		state.demand.frame -= 2;
+		protectedDemand(Block::FullDetailDemand);
+		state.demand.frame = globals::state->frameCount;
+		state.demand.sampledAtMs -= 251;
+		protectedDemand(Block::FullDetailDemand);
+		state.demand.sampledAtMs = GetTickCount64();
+		Require(state.Demand(record) == referenceDrop, "Fresh revalidation did not recover streaming eligibility");
+	}
+	BSLightingShaderMaterialPBR::All.Unregister(&pbr);
 }
 
 void CheckSpecialSampling()
@@ -722,6 +896,7 @@ int main()
 		CheckSpecialSampling();
 		CheckParallaxCoverage();
 		CheckCameraIndependentDemand();
+		CheckRecordDemandValidation();
 		using namespace StreamingTextures;
 		using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
 		RE::BSLightingShaderMaterialGlowmap material;

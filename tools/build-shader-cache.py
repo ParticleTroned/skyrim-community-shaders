@@ -57,6 +57,7 @@ from shader_cache_manifest import (
     prepare_fxc_defines,
 )
 from shader_bytecode import validate_dxbc
+from csx_release import parse_version
 import standalone_shader_cache
 
 REPO = Path(__file__).resolve().parent.parent
@@ -2482,14 +2483,21 @@ def default_plugin_version(source_root: Path, runtime: str) -> str:
             if not match:
                 raise SystemExit(f"invalid CSX_VERSION in preset {preset_name}: {version!r}")
             major, minor, suffix = match.groups()
-            release = cache_variables.get("CSX_RELEASE_VERSION", "")
-            if release:
-                if not isinstance(release, str) or not re.fullmatch(
-                    rf"{major}\.{minor}\.(0|[1-9][0-9]*)", release
-                ):
-                    raise SystemExit(f"invalid CSX_RELEASE_VERSION in preset {preset_name}")
-                return f"CSX {release}-{suffix}"
-            return f"CSX {major}.{minor}.0-{suffix}"
+            manifest_path = source_root / "version/local-build.json"
+            try:
+                local_versions = json.loads(manifest_path.read_text(encoding="utf-8"))
+                if not isinstance(local_versions, dict):
+                    raise ValueError("Local build versions must be a JSON object")
+                versions = [local_versions.get(version, f"{major}.{minor}.0")]
+                release_version = cache_variables.get("CSX_RELEASE_VERSION", "")
+                if release_version != "":
+                    versions.append(release_version)
+                for numeric_version in versions:
+                    if not isinstance(numeric_version, str) or parse_version(numeric_version)[:2] != (int(major), int(minor)):
+                        raise ValueError("Numeric version must match the core compatibility line")
+            except (OSError, ValueError) as exc:
+                raise SystemExit(f"invalid plugin version for preset {preset_name}: {exc}") from exc
+            return f"CSX {numeric_version}-{suffix}"
 
     raise SystemExit(
         f"cannot derive {runtime} plugin version from CMakePresets.json; pass --plugin-version"

@@ -1,5 +1,6 @@
 """Exercise release allocation refusals and the CMake version handshake."""
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -77,6 +78,7 @@ class ReleaseTests(unittest.TestCase):
             for value, core, valid in (
                 ("3.19.2", "3.19-VR", True), ("3.15.7", "3.15-SE", True),
                 ("3.20.0", "3.20-VR", True), ("3.21.0", "3.21-VR", True),
+                ("3.21.1", "3.21-VR", True),
                 ("3.20.1", "3.21-VR", False),
                 ("3.19.2", "3.15-SE", False), ("03.19.2", "3.19-VR", False),
                 ("3.19.2-rc.1", "3.19-VR", False), ("3.19.65536", "3.19-VR", False),
@@ -88,6 +90,72 @@ class ReleaseTests(unittest.TestCase):
                         text=True, capture_output=True,
                     )
                     self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+
+    def test_local_versions_metadata_and_reconfiguration(self):
+        version_setup = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8").split("\nproject(", 1)[0]
+        # Metadata-only probes do not need the compiler/toolchain's CMake minimum.
+        version_setup = "cmake_minimum_required(VERSION 3.20)\n" + version_setup.split("\n", 1)[1]
+        version_setup = version_setup.replace("${CMAKE_CURRENT_LIST_DIR}/cmake/", f"{ROOT.as_posix()}/cmake/")
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "source"
+            build = Path(temporary) / "build"
+            (source / "version").mkdir(parents=True)
+            manifest = source / "version/local-build.json"
+            manifest.write_bytes((ROOT / "version/local-build.json").read_bytes())
+            (source / "CMakeLists.txt").write_text(
+                version_setup + '\nproject(VersionProbe VERSION "${_CSX_PROJECT_VERSION}" LANGUAGES NONE)\n'
+                'file(WRITE "${CMAKE_BINARY_DIR}/labels.txt" "${PROJECT_VERSION}|${CSX_PLUGIN_VERSION}|${CSX_BUILD_LABEL}")\n'
+                f'configure_file("{ROOT.as_posix()}/cmake/Plugin.h.in" "${{CMAKE_BINARY_DIR}}/Plugin.h" @ONLY)\n'
+                f'configure_file("{ROOT.as_posix()}/cmake/Version.rc.in" "${{CMAKE_BINARY_DIR}}/Version.rc" @ONLY)\n',
+                encoding="utf-8",
+            )
+
+            def configure(*arguments):
+                return subprocess.run(
+                    ["cmake", "-G", "Ninja", "-S", str(source), "-B", str(build),
+                     "-DCSX_VERSION=3.21-VR", "-DCSX_RELEASE_VERSION=", "-DCSX_TEST_BUILD=", *arguments],
+                    text=True, capture_output=True,
+                )
+
+            for arguments, expected in (
+                ([], "3.21.1|CSX 3.21.1-VR|CSX 3.21.1-VR"),
+                (["-DCSX_VERSION=3.15-SE"], "3.15.0|CSX 3.15.0-SE|CSX 3.15.0-SE"),
+                ([], "3.21.1|CSX 3.21.1-VR|CSX 3.21.1-VR"),
+                (["-DCSX_VERSION=3.22-VR"], "3.22.0|CSX 3.22.0-VR|CSX 3.22.0-VR"),
+                (["-DCSX_RELEASE_VERSION=3.21.3"], "3.21.3|CSX 3.21.3-VR|CSX 3.21.3-VR"),
+                (["-DCSX_TEST_BUILD=RC218-2026-09-07"], "3.21.1|CSX 3.21.1-VR|CSX 3.21-VR RC218 (2026-09-07)"),
+                ([], "3.21.1|CSX 3.21.1-VR|CSX 3.21.1-VR"),
+            ):
+                with self.subTest(arguments=arguments):
+                    result = configure(*arguments)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual((build / "labels.txt").read_text(encoding="utf-8"), expected)
+                    numeric, plugin, label = expected.split("|")
+                    header = (build / "Plugin.h").read_text(encoding="utf-8")
+                    self.assertIn(f'MENU_TITLE = "{label}"', header)
+                    self.assertIn(f'VERSION_LABEL = "{plugin}"', header)
+                    resource = (build / "Version.rc").read_text(encoding="utf-8")
+                    self.assertIn(f'FILEVERSION {numeric.replace(".", ", ")}, 0', resource)
+                    self.assertIn(f'"FileVersion", "{numeric}.0"', resource)
+                    self.assertIn(f'"ProductVersion", "{label}"', resource)
+
+            manifest.write_text(json.dumps({"3.21-VR": "3.21.2"}), encoding="utf-8")
+            result = subprocess.run(["cmake", "--build", str(build)], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((build / "labels.txt").read_text(encoding="utf-8"),
+                             "3.21.2|CSX 3.21.2-VR|CSX 3.21.2-VR")
+
+            for content in ('{', '[]', *(
+                json.dumps({"3.21-VR": value})
+                for value in ("", "3.21.01", "3.21.1-rc.1", "3.21.65536", "3.20.1", 1, None)
+            )):
+                with self.subTest(manifest=content):
+                    manifest.write_text(content, encoding="utf-8")
+                    result = configure()
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            manifest.unlink()
+            result = configure()
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

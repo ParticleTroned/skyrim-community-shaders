@@ -30,15 +30,18 @@ if(NOT CSX_VERSION MATCHES [[^([0-9]+)\.([0-9]+)-(SE|VR)$]])
         "CSX_VERSION must use the <major>.<minor>-<SE|VR> format."
     )
 endif()
-set(_CSX_PROJECT_VERSION "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}.0")
 set(CSX_RUNTIME "${CMAKE_MATCH_3}")
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/ReleaseVersion.cmake")
+csx_resolve_local_version(
+    "${CMAKE_CURRENT_LIST_DIR}/version/local-build.json"
+    "${CSX_VERSION}" _CSX_PROJECT_VERSION
+)
 set(CSX_RELEASE_VERSION
     ""
     CACHE STRING
     "Stable version supplied by release automation."
 )
 if(NOT "${CSX_RELEASE_VERSION}" STREQUAL "")
-    include("${CMAKE_CURRENT_LIST_DIR}/cmake/ReleaseVersion.cmake")
     csx_resolve_release_version(
         "${CSX_RELEASE_VERSION}" "${CSX_VERSION}"
         _CSX_PROJECT_VERSION _CSX_RELEASE_LABEL

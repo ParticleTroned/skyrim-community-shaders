@@ -75,7 +75,7 @@
     "Utility": true,
     "Water": true
   },
-  "Version": "CSX 3.21.0-VR",
+  "Version": "CSX 3.21.1-VR",
   "Preset Compatibility": {
     "contractVersion": 1,
     "presetId": "csx-unified-balanced",
@@ -87,7 +87,7 @@
     },
     "settingsContract": {
       "revision": 40,
-      "sourceTreeSha256": "487396EA96C87355397EB3767623A5568017724DE5511D091F03AE256CC508C9"
+      "sourceTreeSha256": "678918A80244DFC5A93C2810660EA59A108C5F073A045FA22C504162CB9B059F"
     }
   },
   "Upscaling": {

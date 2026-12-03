@@ -15,11 +15,11 @@
     "tierOrder": ["Performance", "Balanced", "Quality"],
     "baseTemplate": {
         "path": "docs/development/unified-preset-templates/Base.SettingsUser.json",
-        "sha256": "F4A3DECC2ED2C44055F4FCABD1AD3B539E986791CF6783630FF72DE4F393B22B"
+        "sha256": "D4199D0CC0A13C39231E2D578A153299DF640D3566FBEA4064C126BCD0492D20"
     },
     "runtimeSettingsContract": {
         "revision": 40,
-        "sourceTreeSha256": "487396EA96C87355397EB3767623A5568017724DE5511D091F03AE256CC508C9",
+        "sourceTreeSha256": "678918A80244DFC5A93C2810660EA59A108C5F073A045FA22C504162CB9B059F",
         "inventory": {
             "fixedSources": [
                 "src/Api/FeatureDevBenchBridge.cpp",

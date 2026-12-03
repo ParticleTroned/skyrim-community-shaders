@@ -193,7 +193,7 @@ int main(int argc, char** argv)
 		}
 		for (const auto label : { "CSX 3.20.0-VR", "CSX 3.22.0-VR", "CSX 3.21.0-SE", "CSX 3.21.0-AE" })
 			assert(!PresetCompatibility::Evaluate(preset, label).ShouldApply());
-		assert(preset.at("Version") == "CSX 3.21.0-VR");
+		assert(preset.at("Version") == "CSX 3.21.1-VR");
 		assert(preset.at("Reverse Z").at("EnableReverseZBuffer") == false);
 		assert(preset.at("Fur Shells").at("Enabled") == false);
 		assert(preset.at("Snow Cover").at("Enable") == 0);

@@ -71,7 +71,7 @@
         "Utility": true,
         "Water": true
     },
-    "Version": "CSX 3.21.0-VR",
+    "Version": "CSX 3.21.1-VR",
     "Upscaling": {
         "dlssPreset": 1,
         "dlssSharpener": 1,

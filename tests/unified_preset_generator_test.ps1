@@ -138,6 +138,9 @@ try {
         $settingsPath = Join-Path $outputRoot "$($tierProperty.Value.outputDirectory)\SKSE\Plugins\CommunityShaders\SettingsUser.json"
         Assert-True (Test-Path -LiteralPath $settingsPath -PathType Leaf) "Missing generated settings for $($tierProperty.Name)."
         $settings = Get-Content -Raw -LiteralPath $settingsPath | ConvertFrom-Json -Depth 100
+        $metaPath = Join-Path $outputRoot "$($tierProperty.Value.outputDirectory)\meta.ini"
+        $meta = Get-Content -Raw -LiteralPath $metaPath
+        Assert-True ($meta.Contains("for $($settings.Version);")) "Installer and settings versions differ for $($tierProperty.Name)."
         $compatibility = $settings.'Preset Compatibility'
         Assert-True ($compatibility.contractVersion -eq 1) "Missing compatibility contract for $($tierProperty.Name)."
         Assert-True ($compatibility.presetId -ceq "csx-unified-$($tierProperty.Name.ToLowerInvariant())") "Wrong preset identity for $($tierProperty.Name)."

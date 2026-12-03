@@ -179,6 +179,26 @@ constexpr std::array Numbers { Number{"Roughness", "lighting", 0}, Number{"Tilin
         entries = extract('Helper(); Helper();', 'void Sample::Helper() { ImGui::Button("Once"); Helper(); }')
         self.assertEqual([e["label"] for e in entries], ["Once"])
 
+    def test_visuals_local_lights_keep_all_twenty_searchable_controls(self):
+        root = path.parents[1]
+        sources = [catalog.Source(name, (root / name).read_text(encoding="utf-8-sig"))
+                   for name in ("src/Features/AdaptiveBrightness.h", "src/Features/AdaptiveBrightness.cpp",
+                                "src/Features/AdaptiveBalanceAppearance.h", "src/Features/Bloom.cpp")]
+        entries = catalog.collect(sources)
+        local = [e for e in entries if e["feature"] == "AdaptiveBrightness" and
+                 e["section"] == "global" and e["group"] == "Local Lights"]
+        expected = {"All Local Lights Saturation", "Local Light Authored Colour Curve"}
+        for target in ("Standard Lights", "Standard Spotlights", "Standard Omnidirectional",
+                       "Linear-authored Lights", "Linear-authored Spotlights", "Linear-authored Omnidirectional"):
+            expected.update(f"{target} {operation}" for operation in ("Brightness", "Saturation", "Gamma Offset"))
+        self.assertEqual({e["label"] for e in local}, expected)
+        self.assertEqual(len(local), 20)
+        self.assertTrue(all((e["selector"], e["choice"]) == ("Adjust", "Lighting") for e in local))
+        scene_gamma = [e for e in entries if e["section"] == "global" and e["label"] == "Scene Gamma Offset"]
+        self.assertEqual([(e["choice"], e["group"]) for e in scene_gamma], [("Colour", "")])
+        bloom = [e for e in entries if e["section"] == "global" and e["label"] == "Bloom Strength"]
+        self.assertEqual([e["choice"] for e in bloom], ["Bloom"])
+
     def test_unicode_and_quotes_have_portable_cpp_encoding(self):
         self.assertEqual(catalog.cpp_string('A"\\\n🕹'), '"A\\042\\134\\012\\360\\237\\225\\271"')
         entries = extract('ImGui::Button("日本語");')

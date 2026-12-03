@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Menu/SettingsPage.h"
 #include "Utils/Finite.h"
 #include "Utils/UI.h"
 
@@ -50,11 +51,11 @@ void Bloom::DrawProfileControls(Profile& a_profile, PresetSlots& a_presets)
 	ImGui::PushID(&a_profile);
 
 	const auto drawBloomSlider = [&]() {
-		Util::Widgets::SliderFloat("Bloom", &a_profile.EnhancementIntensity, 0.0f, kEnhancementIntensityMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		DrawTooltip("This layer's bloom strength: 0 adds none. Detailed controls can still reshape inherited bloom.");
+		Util::Widgets::SliderFloat("Bloom Strength", &a_profile.EnhancementIntensity, 0.0f, kEnhancementIntensityMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		DrawTooltip("Adds bloom from this layer (combined max 6). At 0, game bloom and other active layers still apply.");
 	};
 	const auto& style = ImGui::GetStyle();
-	const float bloomLabelWidth = ImGui::CalcTextSize("Bloom").x + style.ItemInnerSpacing.x;
+	const float bloomLabelWidth = ImGui::CalcTextSize("Bloom Strength").x + style.ItemInnerSpacing.x;
 	const float minimumSliderWidth = ImGui::CalcTextSize("0.00").x + style.FramePadding.x * 4.0f;
 	float minimumInlineWidth = bloomLabelWidth + minimumSliderWidth + style.CellPadding.x * 2.0f * (kPresetCount + 1);
 	for (uint preset = 0; preset < kPresetCount; ++preset) {
@@ -88,12 +89,13 @@ void Bloom::DrawProfileControls(Profile& a_profile, PresetSlots& a_presets)
 			[[maybe_unused]] auto presetStyle = Util::PresetButtonStyle(a_presets.selected == preset);
 			if (ImGui::Button(GetPresetName(preset)))
 				SelectPreset(a_profile, a_presets, preset);
+			DrawTooltip("Selects this layer's editable preset slot. Switching keeps edits, including hidden shaping settings.");
 		}
 		ImGui::EndTable();
 	}
 	if (ImGui::Button("Reset Preset"))
 		ResetPreset(a_profile, a_presets);
-	DrawTooltip("Restore the selected bloom preset. Other preset slots and profile layers retain their edits.");
+	DrawTooltip("Restores factory values for the selected slot; other slots and layers keep their edits.");
 
 	ImGui::PopID();
 	SanitizeProfile(a_profile);
@@ -102,18 +104,20 @@ void Bloom::DrawProfileControls(Profile& a_profile, PresetSlots& a_presets)
 bool Bloom::DrawAdvancedProfileSettings(Profile& a_profile)
 {
 	bool changed = false;
+	MenuUI::SectionHeading("Bloom shape and colour");
 	changed |= Util::Widgets::SliderFloat("Halo Radius", &a_profile.HaloRadius, 0.0f, kHaloRadiusMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-	DrawTooltip("Controls the radius of the enhancement's additional bloom samples. Higher values create wider halos.");
+	DrawTooltip("Width of the added halo. Requires Halo Spread above 0.");
 	changed |= Util::Widgets::SliderFloat("Halo Spread", &a_profile.HaloSpread, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	DrawTooltip("Blend original bloom with wider halo samples. Higher makes softer, wider halos.");
+	DrawTooltip("0 keeps the original shape; 1 uses the width set by Halo Radius.");
 	changed |= Util::Widgets::SliderFloat("Bloom Saturation", &a_profile.BloomSaturation, 0.0f, kBloomSaturationMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	DrawTooltip("Bloom color saturation: lower whitens it; higher preserves or strengthens its tint.");
+	DrawTooltip("Colour vividness before Tint. 0 makes bloom grey; 1 keeps its colour. Tint can recolour it.");
 	changed |= Util::Widgets::ColorEdit3("Bloom Tint", reinterpret_cast<float*>(&a_profile.BloomTint));
-	DrawTooltip("Colors the bloom halo without changing the underlying scene lighting.");
+	DrawTooltip("Colours enhanced bloom. White keeps its colour; black suppresses it.");
+	MenuUI::SectionHeading("Bloom compression");
 	changed |= Util::Widgets::SliderFloat("Compression Ceiling", &a_profile.CompressionCeiling, 0.0f, kCompressionCeilingMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	DrawTooltip("Maximum Bloom luminance approached by the soft limiter after tint and enhancement strength are applied.");
+	DrawTooltip("Softly limits enhanced bloom brightness; 0 suppresses enhancement.");
 	changed |= Util::Widgets::SliderFloat("Compression Threshold", &a_profile.CompressionThreshold, 0.0f, a_profile.CompressionCeiling, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	DrawTooltip("Bloom luminance where soft compression starts after tint and enhancement strength are applied.");
+	DrawTooltip("Compression starts at this bloom brightness. Dimmer bloom is not compressed; Ceiling 0 suppresses enhancement.");
 
 	SanitizeProfile(a_profile);
 	return changed;

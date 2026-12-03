@@ -353,6 +353,7 @@ namespace
 
 		int mode = static_cast<int>(ClampDofMode(a_mode));
 		const bool changed = Util::Widgets::Combo("Mode", &mode, modeLabels, IM_ARRAYSIZE(modeLabels));
+		DrawDofTooltip("Chooses blur in front of the focus point, behind it, on both sides, or neither.");
 
 		if (!changed)
 			return false;
@@ -376,6 +377,7 @@ namespace
 
 		int blurRadius = static_cast<int>(ClampDofBlurRadius(a_blurRadius));
 		const bool changed = Util::Widgets::Combo("Blur Radius", &blurRadius, blurRadiusLabels, IM_ARRAYSIZE(blurRadiusLabels));
+		DrawDofTooltip("Spread of the blur. Higher values produce wider blur.");
 
 		if (!changed)
 			return false;
@@ -399,19 +401,19 @@ namespace
 	{
 		bool changed = false;
 		changed |= Util::Widgets::SliderFloat("Near Blur", &a_values.nearBlur, kDofAutoFocusBlurMin, kDofAutoFocusBlurMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		DrawDofTooltip("Near-side blur amount before the game slider multiplier is applied.");
+		DrawDofTooltip("Blur strength in front of the focus point, scaled by Game Slider / Multiplier. 0 removes this blur.");
 		changed |= Util::Widgets::SliderFloat("Far Blur", &a_values.farBlur, kDofAutoFocusBlurMin, kDofAutoFocusBlurMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		DrawDofTooltip("Far-side blur amount before the game slider multiplier is applied.");
+		DrawDofTooltip("Blur strength behind the focus point, scaled by Game Slider / Multiplier. 0 removes this blur.");
 
 		changed |= Util::Widgets::SliderFloat("Game Slider / Multiplier", &a_values.blurMultiplier, kDofAutoFocusBlurMultiplierMin, kDofAutoFocusBlurMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		DrawDofTooltip("Scale Near Blur and Far Blur. Matches Settings > Display > Depth of Field and fDynamicDOFBlurMultiplier.");
+		DrawDofTooltip("Scales Near Blur and Far Blur. 0 removes both. Corresponds to Settings > Display > Depth of Field.");
 
 		if (auto fineTuning = Util::SectionWrapper("Fine tuning")) {
-			DrawDofTooltip("Auto Focus uses Skyrim's dynamic DOF. Game Slider / Multiplier matches Settings > Display > Depth of Field.");
+			DrawDofTooltip("Adjusts how far around the focus point the scene stays sharp and how gradually blur appears.");
 			changed |= Util::Widgets::SliderFloat("Near Distance", &a_values.nearDistance, kDofDistanceMin, kDofAutoFocusDepthMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-			DrawDofTooltip("Offset before pixels nearer than the sampled focus depth begin to blur.");
+			DrawDofTooltip("Sharp distance in front of the automatic focus point. Higher keeps nearby objects sharp for longer.");
 			changed |= Util::Widgets::SliderFloat("Far Distance", &a_values.farDistance, kDofDistanceMin, kDofAutoFocusDepthMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-			DrawDofTooltip("Offset before pixels farther than the sampled focus depth begin to blur.");
+			DrawDofTooltip("Sharp distance behind the automatic focus point. Higher keeps distant objects sharp for longer.");
 			changed |= Util::Widgets::SliderFloat("Near Range", &a_values.nearRange, kDofRangeMin, kDofAutoFocusDepthMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 			DrawDofTooltip("Near-blur fade width. Higher makes the transition more gradual.");
 			changed |= Util::Widgets::SliderFloat("Far Range", &a_values.farRange, kDofRangeMin, kDofAutoFocusDepthMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
@@ -431,13 +433,14 @@ namespace
 
 		if (a_allowAutoFocus) {
 			changed |= Util::Widgets::Checkbox("Auto Focus", &a_values.autoFocus);
-			DrawDofTooltip("Focus follows sampled scene depth. bDoDepthOfField can disable DOF; fDDOFFocusCenterweightExt controls sample weighting.");
+			DrawDofTooltip("Automatically focuses on the scene instead of a fixed distance. Requires depth of field to be enabled in the game.");
 		}
 
 		if (a_allowAutoFocus && a_values.autoFocus) {
 			changed |= DrawDofAutoFocusControls(a_values.autoFocusSettings);
 		} else {
 			changed |= Util::Widgets::SliderFloat("Strength", &a_values.strength, kDofStrengthMin, kDofStrengthMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			DrawDofTooltip("Overall blur strength for this section. 0 removes the blur.");
 			changed |= Util::Widgets::SliderFloat("Distance", &a_values.distance, kDofDistanceMin, kDofDistanceMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 			DrawDofTooltip("Fixed focus distance. Mode chooses blur in front, behind, both or neither.");
 			changed |= Util::Widgets::SliderFloat("Range", &a_values.range, kDofRangeMin, kDofRangeMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
@@ -453,7 +456,7 @@ namespace
 		}
 
 		changed |= Util::Widgets::Checkbox("Exclude Sky", &a_values.excludeSky);
-		DrawDofTooltip("Exclude the sky from DOF blur using the No Sky flag.");
+		DrawDofTooltip("Keeps the sky sharp while other parts of the scene blur.");
 		changed |= DrawDofBlurRadiusCombo(a_values.blurRadius);
 
 		if (changed) {
@@ -486,7 +489,7 @@ namespace
 			}
 
 			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("%s", "Lock depth of field controls to live image space values.");
+				ImGui::Text("%s", "Returns this section to the game's current focus and blur settings. Discards manual edits after confirmation.");
 			}
 			return;
 		}
@@ -503,7 +506,7 @@ namespace
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", hasLiveValues ?
 								  "Unlock depth of field for manual editing." :
-								  "No live image space values are available.");
+								  "The game's current focus and blur settings are unavailable.");
 		}
 	}
 
@@ -532,7 +535,7 @@ namespace
 			const Util::DisableGuard missingDataDisabled(!a_liveValues);
 			if (Util::WarningButton("Reset"))
 				AdaptiveBalanceDepthOfField::ResetOverrideToLive(a_override, a_liveValues);
-			DrawDofTooltip("Replace this section's manual values and baseline with the current live image space values.");
+			DrawDofTooltip("Replaces this section's manual settings with the game's current focus and blur values. Keeps manual editing unlocked.");
 		}
 
 		if (!a_liveValues) {

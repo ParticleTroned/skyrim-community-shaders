@@ -70,7 +70,7 @@ void WaterAppearance::DrawProfileControls(Profile& a_profile)
 		a_profile.WaterBrightness,
 		kWaterBrightnessMin,
 		kWaterBrightnessMax,
-		"Scales the final water output, including fog and additive water-light passes.");
+		"Brightness of the water, including its fog and light reflections. 1 is unchanged; 0 makes the water black.");
 	SanitizeProfile(a_profile);
 }
 
@@ -82,7 +82,7 @@ void WaterAppearance::DrawWaveAmplitudeControl(Profile& a_profile)
 		a_profile.WaveAmplitude,
 		kWaterAmountMin,
 		kWaterAmountMax,
-		"Base wave strength before Wind Response. Wind off keeps this fixed amplitude; final amplitude is capped at 2.");
+		"Wave strength before wind adjustments. 1 is unchanged. Wind off keeps it fixed; the combined wave strength is capped at 2.");
 	SanitizeProfile(a_profile);
 }
 
@@ -90,19 +90,19 @@ void WaterAppearance::DrawAdvancedProfileSettings(Profile& a_profile)
 {
 	SanitizeProfile(a_profile);
 
-	MenuUI::SectionHeading("Surface", "Identity values leave this layer neutral. Processing stops if the composed water appearance is also neutral.");
+	MenuUI::SectionHeading("Surface", "Water appearance for this layer, combined with active profiles. Hiding these controls keeps their effect.");
 	DrawWaterSlider(
 		"Fresnel Minimum",
 		a_profile.FresnelMin,
 		kWaterFresnelMin,
 		a_profile.FresnelMax,
-		"Sets the lower bound of the water reflection response.");
+		"Reflection strength when looking down toward the water. Higher values make more reflection visible at this angle.");
 	DrawWaterSlider(
 		"Fresnel Maximum",
 		a_profile.FresnelMax,
 		a_profile.FresnelMin,
 		kWaterFresnelMax,
-		"Sets the upper bound of the water reflection response at grazing view angles.");
+		"Reflection strength when looking across the water. Higher values make more reflection visible at this angle.");
 
 	MenuUI::SectionHeading("Reflections");
 	DrawWaterSlider(
@@ -110,13 +110,13 @@ void WaterAppearance::DrawAdvancedProfileSettings(Profile& a_profile)
 		a_profile.GlobalReflectionAmount,
 		kWaterAmountMin,
 		kWaterAmountMax,
-		"Scale environment, cubemap and screen-space reflections after LOD Blending's height-faded blend.");
+		"Strength of scenery reflected in water. 1 is unchanged; 0 removes these reflections. Direct sun and moon highlights are separate.");
 	DrawWaterSlider(
 		"Sun Specular Multiplier",
 		a_profile.SunSpecularMultiplier,
 		kWaterAmountMin,
 		kWaterSunSpecularMax,
-		"Scales the direct sun highlight reflected by the water surface.");
+		"Strength of direct sun and moon highlights on water. 1 is unchanged; 0 removes them. Moon Reflection Strength also applies at night.");
 
 	MenuUI::SectionHeading("Refraction and Clarity");
 	DrawWaterSlider(
@@ -124,17 +124,17 @@ void WaterAppearance::DrawAdvancedProfileSettings(Profile& a_profile)
 		a_profile.RefractionAmount,
 		kWaterAmountMin,
 		kWaterAmountMax,
-		"Scales the distortion applied to the scene viewed through water.");
+		"Distortion of scenery seen through water. 1 is unchanged; 0 removes the distortion.");
 	DrawWaterSlider(
 		"Muddiness",
 		a_profile.Muddiness,
 		kWaterAmountMin,
 		kWaterAmountMax,
-		"Scales the tinted water composition over the refracted scene without changing shallow-fallback detection.");
+		"How much water colour obscures underwater scenery. 1 is unchanged; lower looks clearer and higher looks muddier.");
 
 	MenuUI::SectionHeading("Caustics");
 	DrawWaterSlider("Caustics Strength", a_profile.CausticsStrength, kWaterAmountMin, kWaterAmountMax,
-		"Scales underwater light-pattern contrast. One preserves the current appearance; zero disables caustics.");
+		"Strength of underwater light patterns. 1 is unchanged; 0 removes them. Requires water caustics.");
 	DrawWaterSlider("Caustics Tiling", a_profile.CausticsTiling, kCausticsTilingMin, kCausticsTilingMax,
 		"Higher values make the caustics pattern smaller and repeat more often.");
 	DrawWaterSlider("Caustics Speed", a_profile.CausticsSpeed, kWaterAmountMin, kCausticsSpeedMax,
@@ -146,7 +146,7 @@ void WaterAppearance::DrawAdvancedProfileSettings(Profile& a_profile)
 	DrawWaterSlider("Parallax Strength", a_profile.ParallaxStrength, kWaterAmountMin, kWaterAmountMax,
 		"Scales the apparent depth of water waves, including flowmaps. Zero disables water parallax.");
 	Util::Widgets::SliderInt("Parallax Quality", &a_profile.ParallaxQuality, Profile::kMinParallaxQuality, Profile::kMaxParallaxQuality, "%d", ImGuiSliderFlags_AlwaysClamp);
-	DrawTooltip("16 keeps full-detail quality. Higher costs more samples; VR foveated detail reduction still applies.");
+	DrawTooltip("Detail of water-wave depth. 16 is the default; higher values can reduce performance. VR peripheral detail settings still apply.");
 
 	SanitizeProfile(a_profile);
 }

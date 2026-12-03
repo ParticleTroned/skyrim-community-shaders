@@ -31,15 +31,16 @@ namespace VolumetricLightingTuning
 		const char* label;
 		float Profile::* member;
 		float maximum;
+		const char* tooltip;
 	};
 	inline constexpr std::array kProfileFields{
-		ProfileField{ "ShaftIntensity", "GodrayShaftIntensity", "Godray Intensity", &Profile::ShaftIntensity, kShaftIntensityMax },
-		ProfileField{ "Opacity", "GodrayOpacity", "Godray Opacity", &Profile::Opacity, kOpacityMax },
-		ProfileField{ "Saturation", "GodraySaturation", "Godray Saturation", &Profile::Saturation, kSaturationMax },
-		ProfileField{ "CustomColorContribution", "CustomColorContribution", "Custom Colour Contribution", &Profile::CustomColorContribution, 1.0f },
-		ProfileField{ "CustomColorRed", "CustomColorRed", "Custom Colour Red", &Profile::CustomColorRed, 1.0f },
-		ProfileField{ "CustomColorGreen", "CustomColorGreen", "Custom Colour Green", &Profile::CustomColorGreen, 1.0f },
-		ProfileField{ "CustomColorBlue", "CustomColorBlue", "Custom Colour Blue", &Profile::CustomColorBlue, 1.0f }
+		ProfileField{ "ShaftIntensity", "GodrayShaftIntensity", "Godray Intensity", &Profile::ShaftIntensity, kShaftIntensityMax, "Brightness of light shafts. 1 is unchanged; 0 removes shafts while retaining broad haze." },
+		ProfileField{ "Opacity", "GodrayOpacity", "Godray Opacity", &Profile::Opacity, kOpacityMax, "Makes light shafts fainter or fuller. 1 is unchanged; 0 removes shafts. Does not change broad haze." },
+		ProfileField{ "Saturation", "GodraySaturation", "Godray Saturation", &Profile::Saturation, kSaturationMax, "Colour strength of light shafts before custom colour is mixed in. 0 removes the original colour; 1 leaves it unchanged." },
+		ProfileField{ "CustomColorContribution", "CustomColorContribution", "Custom Colour Contribution", &Profile::CustomColorContribution, 1.0f, "Blends light shafts toward the custom colour below. 0 keeps the original colour; 1 replaces it." },
+		ProfileField{ "CustomColorRed", "CustomColorRed", "Custom Colour Red", &Profile::CustomColorRed, 1.0f, "Red in the custom shaft colour. Has no effect when Custom Colour Contribution is 0." },
+		ProfileField{ "CustomColorGreen", "CustomColorGreen", "Custom Colour Green", &Profile::CustomColorGreen, 1.0f, "Green in the custom shaft colour. Has no effect when Custom Colour Contribution is 0." },
+		ProfileField{ "CustomColorBlue", "CustomColorBlue", "Custom Colour Blue", &Profile::CustomColorBlue, 1.0f, "Blue in the custom shaft colour. Has no effect when Custom Colour Contribution is 0." }
 	};
 
 	inline float ClampFinite(float a_value, float a_min, float a_max, float a_fallback)

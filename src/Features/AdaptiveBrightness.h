@@ -454,6 +454,8 @@ struct AdaptiveBrightness : Feature
 	void DrawColorSettings(ProfileSettings& a_profile);
 	void DrawGodraySettings();
 	void DrawBloomSettings(ProfileSettings& a_profile, bool a_showAdvancedControls, bool a_globalLayer);
+	/** Identifies the edited layer and whether the current scene uses its saved values. */
+	void DrawProfileLayerStatus(const ProfileSettings& a_profile, bool a_globalLayer) const;
 	void DrawWaterSettings(ProfileSettings& a_profile, bool a_showAdvancedControls, bool a_globalLayer);
 	void DrawWaterWindSettings(ProfileSettings& a_profile, bool a_globalLayer);
 	void DrawPresets();

@@ -1445,6 +1445,61 @@ void AdaptiveBrightness::DrawSettings()
 		DrawPresets();
 }
 
+void AdaptiveBrightness::DrawProfileLayerStatus(const ProfileSettings& a_profile, bool a_globalLayer) const
+{
+	if (a_globalLayer) {
+		ImGui::TextWrapped("Editing: Global");
+		Util::AddTooltip("Base values shared by time, location and weather profiles.");
+		return;
+	}
+
+	const auto& locations = GetActiveLocationLayers();
+	const LocationOverride* replacement = nullptr;
+	for (const auto* layer : locations)
+		if (layer && !layer->layered)
+			replacement = layer;
+
+	const auto active = GetActiveProfileBlend();
+	for (const auto profile : kProfileOrder) {
+		const auto* values = &settings.profiles[ProfileIndex(profile)];
+		if (&a_profile != values)
+			continue;
+		ImGui::TextWrapped("Editing: %s", GetProfileName(profile));
+		if (!IsRuntimeEnabled()) {
+			ImGui::TextWrapped("Not applied: Visuals is inactive.");
+		} else if (replacement) {
+			ImGui::TextWrapped("Replaced here by: %s", replacement->name.c_str());
+		} else {
+			const float weight = (active.from == values ? 1.0f - active.factor : 0.0f) +
+			                     (active.to == values ? active.factor : 0.0f);
+			if (weight > 0.0f)
+				ImGui::TextWrapped("Active here: %.0f%%", weight * 100.0f);
+			else
+				ImGui::TextWrapped("Inactive here");
+		}
+		return;
+	}
+
+	const bool editingCopy = locationOverrideEditProfile && &a_profile == &*locationOverrideEditProfile;
+	for (const auto& location : settings.locationOverrides) {
+		if (&a_profile != &location.profile && !(editingCopy && locationOverrideEditKey == location.key))
+			continue;
+		ImGui::TextWrapped("Editing: %s%s", location.name.c_str(), editingCopy ? " (unsaved working copy)" : "");
+		const auto position = std::ranges::find(locations, &location);
+		if (!IsRuntimeEnabled())
+			ImGui::TextWrapped("Not applied: Visuals is inactive.");
+		else if (position == locations.end())
+			ImGui::TextWrapped("Inactive here");
+		else if (replacement && position < std::ranges::find(locations, replacement))
+			ImGui::TextWrapped("Replaced here by: %s", replacement->name.c_str());
+		else
+			ImGui::TextWrapped("Saved layer: active here");
+		Util::AddTooltip(editingCopy ? "Save Profile applies your working copy. Until then, the saved values remain in use." : "Shows whether this saved layer is applied in the current scene.");
+		return;
+	}
+	ImGui::TextWrapped("Editing: profile values");
+}
+
 void AdaptiveBrightness::DrawProfileControls(
 	ProfileSettings& a_profile,
 	const char* a_tabBarID,
@@ -1464,6 +1519,7 @@ void AdaptiveBrightness::DrawProfileControls(
 																									4))
 		storage->SetInt(selectionId, selected);
 	const auto disabled = Util::DisableGuard(!a_allowEdits);
+	DrawProfileLayerStatus(a_profile, a_globalLayer);
 	switch (selected) {
 	case 0:
 		DrawLightingSettings(a_profile, a_showAdvancedControls, a_globalLayer);
@@ -1500,11 +1556,11 @@ void AdaptiveBrightness::DrawProfileControls(
 
 void AdaptiveBrightness::DrawGodraySettings()
 {
-	MenuUI::SectionHeading("Light shafts", "These exterior and interior bases control separated light shafts. Global, time and location appearance profiles adjust them further. Disabling Visuals bypasses all godray tuning and Atmospheric Clarity.");
+	MenuUI::SectionHeading("Light shafts", "Base settings for exterior and interior light shafts, combined with active Lighting profiles. Requires existing volumetric light and scene depth. Visuals off bypasses these settings.");
 	Util::Widgets::SliderFloat("Atmospheric Clarity", &settings.volumetricClarity,
 		AdaptiveBalanceGodray::kClarityMin, AdaptiveBalanceGodray::kClarityMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("Reduce broad volumetric haze independently of godray intensity, opacity, saturation and tint. Zero retains the haze; one removes it. Depth boundaries protect foreground silhouettes. This is a local contrast separation: broad uniform beams may also fade. Vanilla Fog Intensity controls distance fog separately. Missing depth preserves the original lighting. Works without detailed lighting controls.");
+		ImGui::TextWrapped("Removes broad haze while retaining distinct light shafts. 0 keeps haze; 1 removes the separated haze. Broad, uniform beams may also fade. Distance Fog Opacity is separate.");
 
 	MenuUI::DetailGrid grid("GodrayProfiles", 2, ImGui::GetFontSize() * 32);
 	const Util::Widgets::ControlLayout controls(true);
@@ -1513,8 +1569,10 @@ void AdaptiveBrightness::DrawGodraySettings()
 		MenuUI::SectionHeading(label);
 		ImGui::PushID(label);
 		const SKSE::stl::scope_exit restoreId([] { ImGui::PopID(); });
-		for (const auto& field : VolumetricLightingTuning::kProfileFields)
+		for (const auto& field : VolumetricLightingTuning::kProfileFields) {
 			Util::Widgets::SliderFloat(field.label, &(profile.*field.member), 0.0f, field.maximum, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			Util::AddTooltip(field.tooltip);
+		}
 		profile = VolumetricLightingTuning::SanitizeProfile(profile);
 	};
 	drawProfile("Exterior Godrays", settings.godrays.exterior);
@@ -1917,161 +1975,283 @@ void AdaptiveBrightness::DrawColorSettings(ProfileSettings& a_profile)
 {
 	Util::Widgets::SliderFloat("Contrast", &a_profile.contrast, kContrastMin, kContrastMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextUnformatted("Adjust luminance around middle gray without shifting hue. Lower softens contrast; higher deepens shadows and brightens highlights. Affects the whole scene, including sky, lighting and bloom. One is neutral; Global and active profile adjustments multiply.");
+		ImGui::TextUnformatted("Whole-scene contrast, including sky and bloom. Below 1 softens contrast; above 1 deepens shadows and brightens highlights. Active layers multiply.");
 	Util::Widgets::SliderFloat("Saturation", &a_profile.saturation, 0.0f, kSaturationMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextUnformatted("0 = monochrome; 1 = original colors; higher = stronger color. Works with Linear Lighting on or off.");
+		ImGui::TextUnformatted("Whole-scene colour strength. 0 is monochrome; 1 is unchanged; higher strengthens colour. Active layers multiply.");
+	const auto disabled = Util::DisableGuard(!a_profile.advanced);
+	Util::Widgets::SliderFloat("Scene Gamma Offset", &a_profile.appearance.sceneGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	Util::AddTooltip("Adjusts whole-scene midtones: negative brightens; positive darkens; 0 is unchanged. Requires this layer's Apply Detailed Lighting Adjustments under Lighting.");
 }
 
 namespace
 {
-	void DrawAppearanceSettings(AdaptiveBalanceAppearanceSettings& appearance)
+	using ProfileSettings = AdaptiveBrightness::ProfileSettings;
+	using Appearance = AdaptiveBalanceAppearanceSettings;
+
+	constexpr const AdaptiveBalanceAppearance::ScalarField* FindAppearanceScalar(float Appearance::* member)
 	{
-		constexpr std::array groups{ "Direct and Ambient Lighting", "Fog and Clouds", "Sky Gradient",
-			"Stars", "Moons", "Auroras", "Sky Static Mist", "Particles and Glow Sprites", "Godrays and Cloud Shadows", "Eyes",
-			"Scene Colour", "Point Light Colour", "Material Colour", "Atmosphere Colour" };
-		MenuUI::SectionHeading("Appearance controls", "Gamma offsets are neutral at zero; negative values lift midtones and positive values darken them. Saturation is neutral at one. Point-light subtype adjustments compose with the shared Point Lights controls.");
-		for (const auto* group : groups) {
-			MenuUI::SettingsSearch::PrepareGroup(group);
-			const bool expanded = ImGui::CollapsingHeader(group);
-			if (auto tooltip = Util::HoverTooltipWrapper()) {
-				if (std::string_view(group) == "Eyes")
-					ImGui::TextWrapped("Specular Brightness adjusts eye highlights and reflections. Eye Brightness scales all eye lighting. One preserves the original appearance; zero removes that contribution. Applies to eye materials in the scene, including reflections.");
-				else if (std::string_view(group) == "Auroras")
-					ImGui::TextWrapped("Intensity scales aurora RGB brightness; zero removes its colour contribution while preserving alpha and the model's blend mode. Colour Curve shapes dim colours and HDR highlights before intensity. One preserves the original appearance. Applies to sky objects in the game's aurora slot, including replacement models.");
-				else if (std::string_view(group) == "Moons")
-					ImGui::TextWrapped("Colour Curve adjusts the visible moon textures; one preserves their colours. Edge Trim clears a percentage of each texture edge to remove border bleed; zero preserves the full texture. Try 0.75 for a thin border; larger values may cut into the artwork. These controls affect both moons without changing their phases or the moonlight on surfaces.");
-				else if (std::string_view(group) == "Godrays and Cloud Shadows")
-					ImGui::TextWrapped("Godray profile adjustments compose over the exterior or interior base in Global > Godrays. Scale 1 and colour contribution 0 preserve that base. Atmospheric Clarity controls broad haze separately. Cloud shadow strength adjusts the active Cloud Shadows feature.");
-				else if (std::string_view(group) == "Particles and Glow Sprites")
-					ImGui::TextWrapped("Glow sprites include additive non-fire effects, such as some magic. Particle influence adjusts received light; fire has separate controls.");
-				else
-					ImGui::TextWrapped("One and white are neutral. Colour curves below one lift dim colours; above one deepen them and strengthen HDR highlights.");
-			}
-			if (!expanded)
+		for (const auto& field : AdaptiveBalanceAppearance::kScalars)
+			if (field.member == member)
+				return &field;
+		return nullptr;
+	}
+
+	struct LightingControl
+	{
+		const char* name;
+		const char* label;
+		const char* group;
+		const char* target;
+		const char* tooltip;
+		float ProfileSettings::* member;
+		const AdaptiveBalanceAppearance::ScalarField* appearance;
+		float minimum;
+		float maximum;
+	};
+	constexpr const char* kSaturationHelp = "Colour strength. 0 removes original colour; 1 preserves it; higher strengthens it.";
+	constexpr const char* kGammaHelp = "Adjusts midtones: negative brightens; positive darkens. 0 leaves them unchanged.";
+	constexpr const char* kColourCurveHelp = "Reshapes colour and brightness. 1 is unchanged; lower lifts dark colours; higher deepens them and boosts very bright colours.";
+	constexpr const char* kLocalBrightnessHelp = "Scales brightness. 1 is unchanged; 0 removes this light. Spotlight and omnidirectional adjustments also apply.";
+	constexpr const char* kSubtypeBrightnessHelp = "Scales brightness together with the parent light group. 1 is unchanged; 0 removes this light.";
+	constexpr std::array kLightingControls{
+		LightingControl{ "directionalLightMult", "Directional Light Brightness", "Sun, Moon & Ambient", "Sun & Moonlight", "Brightness of sunlight and moonlight on surfaces. 1 is unchanged; 0 removes this light.", &ProfileSettings::directionalLightMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "directionalGammaOffset", "Directional Gamma Offset", "Sun, Moon & Ambient", "Sun & Moonlight", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::directionalGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "directionalSaturation", "Directional Saturation", "Sun, Moon & Ambient", "Sun & Moonlight", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::directionalSaturation), 0.0f, 0.0f },
+		LightingControl{ "directionalCurve", "Directional Colour Curve", "Sun, Moon & Ambient", "Sun & Moonlight", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::directionalCurve), 0.0f, 0.0f },
+		LightingControl{ "ambientMult", "Ambient Brightness", "Sun, Moon & Ambient", "Ambient Light", "Brightness of ambient fill light. 1 is unchanged; 0 removes it.", &ProfileSettings::ambientMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "ambientGammaOffset", "Ambient Gamma Offset", "Sun, Moon & Ambient", "Ambient Light", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::ambientGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "ambientSaturation", "Ambient Saturation", "Sun, Moon & Ambient", "Ambient Light", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::ambientSaturation), 0.0f, 0.0f },
+		LightingControl{ "pointLightSaturation", "All Local Lights Saturation", "Local Lights", "All Local Lights", "Colour strength for all local lights after their group adjustments. 0 removes colour; 1 leaves it unchanged.", &ProfileSettings::pointLightSaturation, nullptr, 0.0f, kSaturationMax },
+		LightingControl{ "pointLightCurve", "Local Light Authored Colour Curve", "Local Lights", "All Local Lights", "Reshapes the original local-light colours. 1 is unchanged; lower lifts dark colours; higher deepens them and boosts very bright colours.", &ProfileSettings::pointLightCurve, nullptr, kPointLightCurveMin, kPointLightCurveMax },
+		LightingControl{ "pointLightMult", "Standard Lights Brightness", "Local Lights", "Standard Lights", kLocalBrightnessHelp, &ProfileSettings::pointLightMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "pointLightGammaOffset", "Standard Lights Gamma Offset", "Local Lights", "Standard Lights", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::pointLightGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "nonlinearPointLightSaturation", "Standard Lights Saturation", "Local Lights", "Standard Lights", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::nonlinearPointLightSaturation), 0.0f, 0.0f },
+		LightingControl{ "spotlightMult", "Standard Spotlights Brightness", "Local Lights", "Standard Spotlights", kSubtypeBrightnessHelp, &ProfileSettings::spotlightMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "spotlightSaturation", "Standard Spotlights Saturation", "Local Lights", "Standard Spotlights", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::spotlightSaturation), 0.0f, 0.0f },
+		LightingControl{ "spotlightGammaOffset", "Standard Spotlights Gamma Offset", "Local Lights", "Standard Spotlights", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::spotlightGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "omnidirectionalBulbMult", "Standard Omnidirectional Brightness", "Local Lights", "Standard Omnidirectional Lights", kSubtypeBrightnessHelp, &ProfileSettings::omnidirectionalBulbMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "omnidirectionalBulbSaturation", "Standard Omnidirectional Saturation", "Local Lights", "Standard Omnidirectional Lights", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::omnidirectionalBulbSaturation), 0.0f, 0.0f },
+		LightingControl{ "omnidirectionalBulbGammaOffset", "Standard Omnidirectional Gamma Offset", "Local Lights", "Standard Omnidirectional Lights", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::omnidirectionalBulbGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "linearPointLightMult", "Linear-authored Lights Brightness", "Local Lights", "Linear-authored Lights", kLocalBrightnessHelp, &ProfileSettings::linearPointLightMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "linearPointLightSaturation", "Linear-authored Lights Saturation", "Local Lights", "Linear-authored Lights", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::linearPointLightSaturation), 0.0f, 0.0f },
+		LightingControl{ "linearPointLightGammaOffset", "Linear-authored Lights Gamma Offset", "Local Lights", "Linear-authored Lights", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::linearPointLightGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "linearSpotlightMult", "Linear-authored Spotlights Brightness", "Local Lights", "Linear-authored Spotlights", kSubtypeBrightnessHelp, &ProfileSettings::linearSpotlightMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "linearSpotlightSaturation", "Linear-authored Spotlights Saturation", "Local Lights", "Linear-authored Spotlights", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::linearSpotlightSaturation), 0.0f, 0.0f },
+		LightingControl{ "linearSpotlightGammaOffset", "Linear-authored Spotlights Gamma Offset", "Local Lights", "Linear-authored Spotlights", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::linearSpotlightGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "linearOmnidirectionalBulbMult", "Linear-authored Omnidirectional Brightness", "Local Lights", "Linear-authored Omnidirectional Lights", kSubtypeBrightnessHelp, &ProfileSettings::linearOmnidirectionalBulbMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "linearOmnidirectionalBulbSaturation", "Linear-authored Omnidirectional Saturation", "Local Lights", "Linear-authored Omnidirectional Lights", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::linearOmnidirectionalBulbSaturation), 0.0f, 0.0f },
+		LightingControl{ "linearOmnidirectionalBulbGammaOffset", "Linear-authored Omnidirectional Gamma Offset", "Local Lights", "Linear-authored Omnidirectional Lights", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::linearOmnidirectionalBulbGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "emitColorMult", "Emissive Brightness", "Emissive Materials & Eyes", "Emissive Materials", "Brightness of self-lit materials. 1 is unchanged; 0 removes their self-lighting.", &ProfileSettings::emitColorMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "emissiveSaturation", "Emissive Saturation", "Emissive Materials & Eyes", "Emissive Materials", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::emissiveSaturation), 0.0f, 0.0f },
+		LightingControl{ "emissiveGammaOffset", "Emissive Gamma Offset", "Emissive Materials & Eyes", "Emissive Materials", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::emissiveGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "glowmapMult", "Glowmap Brightness", "Emissive Materials & Eyes", "Glowmaps", "Brightness of glow textures. 1 is unchanged; 0 removes their glow.", &ProfileSettings::glowmapMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "glowmapSaturation", "Glowmaps Saturation", "Emissive Materials & Eyes", "Glowmaps", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::glowmapSaturation), 0.0f, 0.0f },
+		LightingControl{ "glowmapGammaOffset", "Glowmaps Gamma Offset", "Emissive Materials & Eyes", "Glowmaps", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::glowmapGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "eyeSpecularBrightness", "Eye Specular Brightness", "Emissive Materials & Eyes", "Eyes", "Brightness of eye highlights and reflections. 1 is unchanged; 0 removes them. Eye Brightness also applies.", nullptr, FindAppearanceScalar(&Appearance::eyeSpecularBrightness), 0.0f, 0.0f },
+		LightingControl{ "eyeBrightness", "Eye Brightness", "Emissive Materials & Eyes", "Eyes", "Brightness of the whole eye, including highlights and reflections. 1 is unchanged; 0 makes it black.", nullptr, FindAppearanceScalar(&Appearance::eyeBrightness), 0.0f, 0.0f },
+		LightingControl{ "fireIntensity", "Flame Intensity", "Fire & Effects", "Visible Flames", "Brightness of visible flames. 1 is unchanged. Light cast onto nearby surfaces is controlled under Local lights.", &ProfileSettings::fireIntensity, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "fireSaturation", "Flame Saturation", "Fire & Effects", "Visible Flames", kSaturationHelp, &ProfileSettings::fireSaturation, nullptr, 0.0f, kSaturationMax },
+		LightingControl{ "fireCurve", "Flame Brightness Curve", "Fire & Effects", "Visible Flames", "Reshapes flame brightness while preserving its colour. 1 is unchanged; lower lifts dim flames; higher deepens them and boosts bright cores.", &ProfileSettings::fireCurve, nullptr, kFireCurveMin, kFireCurveMax },
+		LightingControl{ "effectBrightness", "Weather-lit Effect Brightness", "Fire & Effects", "Weather-lit Effects", "Brightness of weather or ambient lighting received by effects. 1 is unchanged; 0 removes this lighting.", &ProfileSettings::effectBrightness, nullptr, 0.0f, kGlobalSkyBrightnessMax },
+		LightingControl{ "effectSaturation", "Weather-lit Effect Saturation", "Fire & Effects", "Weather-lit Effects", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::effectSaturation), 0.0f, 0.0f },
+		LightingControl{ "effectGammaOffset", "Weather-lit Effect Gamma Offset", "Fire & Effects", "Weather-lit Effects", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::effectGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "effectLightingMult", "Lit Effect Brightness", "Fire & Effects", "Lit Effect Materials", "Scales lighting received by lit effects, including local lights. 1 is unchanged; 0 removes this lighting.", &ProfileSettings::effectLightingMult, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "effectLightingSaturation", "Lit Effect Saturation", "Fire & Effects", "Lit Effect Materials", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::effectLightingSaturation), 0.0f, 0.0f },
+		LightingControl{ "effectLightingGammaOffset", "Lit Effect Gamma Offset", "Fire & Effects", "Lit Effect Materials", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::effectLightingGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "particleIntensity", "Particle Intensity", "Fire & Effects", "Particles", "Brightness of visible particles. 1 is unchanged; this does not change the light they cast.", nullptr, FindAppearanceScalar(&Appearance::particleIntensity), 0.0f, 0.0f },
+		LightingControl{ "particleDirectionalInfluence", "Particle Received Sun / Moonlight", "Fire & Effects", "Particles", "Sunlight and moonlight received by particles. 1 is unchanged; 0 removes this lighting.", nullptr, FindAppearanceScalar(&Appearance::particleDirectionalInfluence), 0.0f, 0.0f },
+		LightingControl{ "particleAmbientInfluence", "Particle Received Ambient Light", "Fire & Effects", "Particles", "Ambient light received by particles. 1 is unchanged; 0 removes this lighting.", nullptr, FindAppearanceScalar(&Appearance::particleAmbientInfluence), 0.0f, 0.0f },
+		LightingControl{ "particlePointInfluence", "Particle Received Local Light", "Fire & Effects", "Particles", "Local light received by particles. 1 is unchanged; 0 removes this lighting. Does not change lights cast by particles.", nullptr, FindAppearanceScalar(&Appearance::particlePointInfluence), 0.0f, 0.0f },
+		LightingControl{ "lightSpriteIntensity", "Glow Sprite Intensity", "Fire & Effects", "Glow Sprites", "Brightness of glow sprites, such as some magic effects. 1 is unchanged; their cast light is controlled separately.", nullptr, FindAppearanceScalar(&Appearance::lightSpriteIntensity), 0.0f, 0.0f },
+		LightingControl{ "lightSpriteCurve", "Glow Sprite Curve", "Fire & Effects", "Glow Sprites", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::lightSpriteCurve), 0.0f, 0.0f },
+		LightingControl{ "skyBrightnessMult", "Sky Brightness", "Sky", "Whole Sky", "Brightness of the sky and sky objects. 1 is unchanged. Clouds use Cloud Brightness.", &ProfileSettings::skyBrightnessMult, nullptr, 0.0f, kGlobalSkyBrightnessMax },
+		LightingControl{ "skySaturation", "Sky Saturation", "Sky", "Whole Sky", kSaturationHelp, &ProfileSettings::skySaturation, nullptr, 0.0f, kSkySaturationMax },
+		LightingControl{ "skyGammaOffset", "Sky Gamma Offset", "Sky", "Whole Sky", kGammaHelp, &ProfileSettings::skyGammaOffset, nullptr, kGammaOffsetMin, kGammaOffsetMax },
+		LightingControl{ "skyTopIntensity", "Upper Sky Intensity", "Sky", "Upper Sky", "Brightness of the upper sky band. 1 is unchanged; Sky Brightness also applies.", nullptr, FindAppearanceScalar(&Appearance::skyTopIntensity), 0.0f, 0.0f },
+		LightingControl{ "skyTopCurve", "Upper Sky Curve", "Sky", "Upper Sky", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::skyTopCurve), 0.0f, 0.0f },
+		LightingControl{ "skyMiddleIntensity", "Middle Sky Intensity", "Sky", "Middle Sky", "Brightness of the middle sky band. 1 is unchanged; Sky Brightness also applies.", nullptr, FindAppearanceScalar(&Appearance::skyMiddleIntensity), 0.0f, 0.0f },
+		LightingControl{ "skyMiddleCurve", "Middle Sky Curve", "Sky", "Middle Sky", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::skyMiddleCurve), 0.0f, 0.0f },
+		LightingControl{ "skyHorizonIntensity", "Horizon Intensity", "Sky", "Horizon", "Brightness of the horizon band. 1 is unchanged; Sky Brightness also applies.", nullptr, FindAppearanceScalar(&Appearance::skyHorizonIntensity), 0.0f, 0.0f },
+		LightingControl{ "skyHorizonCurve", "Horizon Curve", "Sky", "Horizon", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::skyHorizonCurve), 0.0f, 0.0f },
+		LightingControl{ "sunGlareIntensity", "Sun Glare Intensity", "Sky", "Sun Glare", "Brightness of existing sun glare. 1 is unchanged; 0 removes it. Cannot add glare that the game is not drawing.", &ProfileSettings::sunGlareIntensity, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "sunGlareSaturation", "Sun Glare Saturation", "Sky", "Sun Glare", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::sunGlareSaturation), 0.0f, 0.0f },
+		LightingControl{ "sunGlareGammaOffset", "Sun Glare Gamma Offset", "Sky", "Sun Glare", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::sunGlareGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "starsIntensity", "Stars Intensity", "Sky", "Stars", "Brightness of visible stars. 1 is unchanged; 0 makes them black.", nullptr, FindAppearanceScalar(&Appearance::starsIntensity), 0.0f, 0.0f },
+		LightingControl{ "starsCurve", "Stars Colour Curve", "Sky", "Stars", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::starsCurve), 0.0f, 0.0f },
+		LightingControl{ "moonCurve", "Moon Colour Curve", "Sky", "Moon Textures", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::moonCurve), 0.0f, 0.0f },
+		LightingControl{ "moonEdgeTrim", "Moon Edge Trim (%)", "Sky", "Moon Textures", "Hides this percentage of each moon texture edge. 0 keeps the full texture. Large values can cut into the artwork; active layers add.", nullptr, FindAppearanceScalar(&Appearance::moonEdgeTrim), 0.0f, 0.0f },
+		LightingControl{ "auroraIntensity", "Aurora Intensity", "Sky", "Auroras", "Brightness of auroras and replacement aurora models. 1 is unchanged; 0 makes them black without changing transparency.", nullptr, FindAppearanceScalar(&Appearance::auroraIntensity), 0.0f, 0.0f },
+		LightingControl{ "auroraCurve", "Aurora Colour Curve", "Sky", "Auroras", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::auroraCurve), 0.0f, 0.0f },
+		LightingControl{ "cloudBrightnessMult", "Cloud Brightness", "Clouds & Fog", "Clouds", "Brightness of cloud colour. 1 is unchanged; 0 makes clouds black. Use Cloud Opacity to hide them.", &ProfileSettings::cloudBrightnessMult, nullptr, 0.0f, kGlobalSkyBrightnessMax },
+		LightingControl{ "cloudSaturation", "Cloud Saturation", "Clouds & Fog", "Clouds", kSaturationHelp, &ProfileSettings::cloudSaturation, nullptr, 0.0f, kSkySaturationMax },
+		LightingControl{ "cloudGammaOffset", "Cloud Gamma Offset", "Clouds & Fog", "Clouds", kGammaHelp, &ProfileSettings::cloudGammaOffset, nullptr, kGammaOffsetMin, kGammaOffsetMax },
+		LightingControl{ "cloudOpacity", "Cloud Opacity", "Clouds & Fog", "Clouds", "Cloud visibility. 1 is unchanged; 0 makes clouds transparent.", nullptr, FindAppearanceScalar(&Appearance::cloudOpacity), 0.0f, 0.0f },
+		LightingControl{ "fogIntensity", "Distance Fog Opacity", "Clouds & Fog", "Distance Fog", "Amount of distance fog. 1 is unchanged; 0 removes it. Volumetric haze is controlled separately.", &ProfileSettings::fogIntensity, nullptr, 0.0f, kGlobalLightingMultiplierMax },
+		LightingControl{ "fogGammaOffset", "Fog Colour Gamma Offset", "Clouds & Fog", "Distance Fog", kGammaHelp, &ProfileSettings::fogGammaOffset, nullptr, kGammaOffsetMin, kGammaOffsetMax },
+		LightingControl{ "fogAlphaGammaOffset", "Fog Transparency Gamma Offset", "Clouds & Fog", "Distance Fog", "Reshapes distance-fog visibility: negative makes it more opaque; positive makes it clearer. 0 is unchanged.", &ProfileSettings::fogAlphaGammaOffset, nullptr, kGammaOffsetMin, kGammaOffsetMax },
+		LightingControl{ "fogSaturation", "Vanilla Fog Saturation", "Clouds & Fog", "Distance Fog", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::fogSaturation), 0.0f, 0.0f },
+		LightingControl{ "fogBrightness", "Fog Colour Brightness", "Clouds & Fog", "Distance Fog", "Brightness of the fog colour. 1 is unchanged; 0 makes the fog black without removing it.", nullptr, FindAppearanceScalar(&Appearance::fogBrightness), 0.0f, 0.0f },
+		LightingControl{ "skyStaticBrightness", "Mist Lighting Brightness", "Clouds & Fog", "Sky Statics", "Brightness of lighting on sky objects and mist meshes. 1 is unchanged; use Mist Transparency to hide supported mist meshes.", &ProfileSettings::skyStaticBrightness, nullptr, 0.0f, kGlobalSkyBrightnessMax },
+		LightingControl{ "skyStaticTransparency", "Mist Transparency", "Clouds & Fog", "Sky Statics", "Fades supported mist meshes. 0 leaves them visible; 1 hides them. Does not affect distance fog or volumetric haze.", &ProfileSettings::skyStaticTransparency, nullptr, 0.0f, 1.0f },
+		LightingControl{ "skyStaticSaturation", "Sky Statics Saturation", "Clouds & Fog", "Sky Statics", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::skyStaticSaturation), 0.0f, 0.0f },
+		LightingControl{ "skyStaticGammaOffset", "Sky Statics Gamma Offset", "Clouds & Fog", "Sky Statics", kGammaHelp, nullptr, FindAppearanceScalar(&Appearance::skyStaticGammaOffset), 0.0f, 0.0f },
+		LightingControl{ "skyStaticCurve", "Mist Colour Curve", "Clouds & Fog", "Sky Statics", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::skyStaticCurve), 0.0f, 0.0f },
+		LightingControl{ "vlGammaOffset", "Volumetric Lighting Gamma Offset", "Haze & Godrays", "Haze & Shafts", kGammaHelp, &ProfileSettings::vlGammaOffset, nullptr, kGammaOffsetMin, kGammaOffsetMax },
+		LightingControl{ "volumetricIntensity", "Volumetric Lighting Intensity", "Haze & Godrays", "Haze & Shafts", "Brightness of both volumetric haze and light shafts. 1 is unchanged; 0 removes them. Lens flares are unaffected.", nullptr, FindAppearanceScalar(&Appearance::volumetricIntensity), 0.0f, 0.0f },
+		LightingControl{ "volumetricSaturation", "Volumetric Lighting Saturation", "Haze & Godrays", "Haze & Shafts", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::volumetricSaturation), 0.0f, 0.0f },
+		LightingControl{ "godrayIntensity", "Godray Intensity Scale", "Haze & Godrays", "Godray Adjustments", "Brightness multiplier for light shafts. 1 preserves the Global > Godrays base; 0 removes shafts while retaining broad haze.", nullptr, FindAppearanceScalar(&Appearance::godrayIntensity), 0.0f, 0.0f },
+		LightingControl{ "godrayOpacity", "Godray Opacity Scale", "Haze & Godrays", "Godray Adjustments", "Makes light shafts fainter or fuller. 1 preserves the Global > Godrays base; 0 removes shafts. Does not change broad haze.", nullptr, FindAppearanceScalar(&Appearance::godrayOpacity), 0.0f, 0.0f },
+		LightingControl{ "godrayTintAmount", "Godray Custom Colour Contribution", "Haze & Godrays", "Godray Adjustments", "Blends light shafts toward Godray Custom Colour. 0 keeps the inherited colour; 1 replaces it.", nullptr, FindAppearanceScalar(&Appearance::godrayTintAmount), 0.0f, 0.0f },
+		LightingControl{ "godraySaturation", "Godray Saturation Scale", "Haze & Godrays", "Godray Adjustments", "Colour strength of light shafts before custom colour is mixed in. 1 preserves the Global > Godrays base; 0 removes the original colour.", nullptr, FindAppearanceScalar(&Appearance::godraySaturation), 0.0f, 0.0f },
+		LightingControl{ "cloudShadowStrength", "Cloud Shadow Strength", "Haze & Godrays", "Cloud Shadows", "Strength of cloud shadows when Cloud Shadows is active. 1 is unchanged; 0 removes their shading.", nullptr, FindAppearanceScalar(&Appearance::cloudShadowStrength), 0.0f, 0.0f },
+	};
+
+	struct LightingTarget
+	{
+		const char* group;
+		const char* label;
+		const char* tooltip;
+	};
+	constexpr std::array kLightingTargets{
+		LightingTarget{ "Sun, Moon & Ambient", "Sun & Moonlight", "Sun and moonlight on surfaces. The visible sun, moon textures and ambient fill have separate controls." },
+		LightingTarget{ "Sun, Moon & Ambient", "Ambient Light", "Vanilla or image-based ambient illumination. Direct sun, moonlight and local lights remain separate." },
+		LightingTarget{ "Local Lights", "All Local Lights", "Shared colour adjustments for both colour-authoring groups, including spotlights and particle lights." },
+		LightingTarget{ "Local Lights", "Standard Lights", "Lights without the Linear colour flag, including ordinary engine lights and generated particle lights." },
+		LightingTarget{ "Local Lights", "Standard Spotlights", "Cone-shaped lights without the Linear colour flag. Also uses the Standard Lights adjustments." },
+		LightingTarget{ "Local Lights", "Standard Omnidirectional Lights", "Lights radiating in all directions without the Linear colour flag. Also uses the Standard Lights adjustments. Generated particle lights do not receive this subtype." },
+		LightingTarget{ "Local Lights", "Linear-authored Lights", "Lights carrying the Linear colour flag. This describes authored colour, not distance falloff, and does not require the global Linear Lighting feature." },
+		LightingTarget{ "Local Lights", "Linear-authored Spotlights", "Cone-shaped lights carrying the Linear colour flag. Also uses the Linear-authored Lights adjustments." },
+		LightingTarget{ "Local Lights", "Linear-authored Omnidirectional Lights", "Lights radiating in all directions with the Linear colour flag. Also uses the Linear-authored Lights adjustments." },
+		LightingTarget{ "Emissive Materials & Eyes", "Emissive Materials", "Self-lit material colour. Lights cast onto nearby surfaces are controlled under Local lights." },
+		LightingTarget{ "Emissive Materials & Eyes", "Glowmaps", "Glow supplied by material textures. Visible glow and cast light are independent contributions." },
+		LightingTarget{ "Emissive Materials & Eyes", "Eyes", "Brightness of the whole eye and of its shiny highlights can be adjusted separately." },
+		LightingTarget{ "Fire & Effects", "Visible Flames", "Visible flame colour, including similarly authored effects. Cast light is controlled under Local lights." },
+		LightingTarget{ "Fire & Effects", "Weather-lit Effects", "Weather or ambient/directional lighting applied to effect meshes. The effect material lighting controls remain a separate stage." },
+		LightingTarget{ "Fire & Effects", "Lit Effect Materials", "Lighting received by effects such as magic and smoke, including local lights. Can combine with Effect illumination." },
+		LightingTarget{ "Fire & Effects", "Particles", "Particle appearance and light received by particles. Received-light controls do not adjust lights emitted by the particles." },
+		LightingTarget{ "Fire & Effects", "Glow Sprites", "Additive non-fire sprites, including some magic effects. Their emitted local lights remain separate." },
+		LightingTarget{ "Sky", "Whole Sky", "Overall sky colour; clouds retain their own controls." },
+		LightingTarget{ "Sky", "Upper Sky", "Upper sky-gradient band. Composes with the whole-sky adjustments." },
+		LightingTarget{ "Sky", "Middle Sky", "Middle sky-gradient band. Composes with the whole-sky adjustments." },
+		LightingTarget{ "Sky", "Horizon", "Horizon sky-gradient band. Composes with the whole-sky adjustments." },
+		LightingTarget{ "Sky", "Sun Glare", "Glare already rendered by the engine. These controls do not restore absent glare or weather lens flares." },
+		LightingTarget{ "Sky", "Stars", "Visible star appearance. Surface lighting remains independent." },
+		LightingTarget{ "Sky", "Moon Textures", "Visible moon textures without changing phases or moonlight on surfaces." },
+		LightingTarget{ "Sky", "Auroras", "Auroras and models installed in their place. Brightness and colour changes preserve their transparency." },
+		LightingTarget{ "Clouds & Fog", "Clouds", "Cloud colour and opacity. Cloud shadows have their own strength control." },
+		LightingTarget{ "Clouds & Fog", "Distance Fog", "Distance-fog opacity and colour. Volumetric haze remains separate." },
+		LightingTarget{ "Clouds & Fog", "Sky Statics", "Mist meshes and their lighting. Colour curve, gamma and transparency remain independent." },
+		LightingTarget{ "Haze & Godrays", "Haze & Shafts", "Overall volumetric haze and shafts before lens flares. Atmospheric Clarity remains in Global > Godrays." },
+		LightingTarget{ "Haze & Godrays", "Godray Adjustments", "Adjustments to the exterior/interior bases in Global > Godrays. Apply to light shafts, independently of broad haze." },
+		LightingTarget{ "Haze & Godrays", "Cloud Shadows", "Strength of the active Cloud Shadows feature." },
+	};
+
+	struct LightingTint
+	{
+		const char* name;
+		const char* label;
+		const char* group;
+		const char* target;
+		float3 Appearance::* member;
+	};
+	constexpr std::array kLightingTints{
+		LightingTint{ "directionalTint", "Directional Tint", "Sun, Moon & Ambient", "Sun & Moonlight", &Appearance::directionalTint },
+		LightingTint{ "fogTint", "Fog Tint", "Clouds & Fog", "Distance Fog", &Appearance::fogTint },
+		LightingTint{ "cloudTint", "Cloud Tint", "Clouds & Fog", "Clouds", &Appearance::cloudTint },
+		LightingTint{ "skyTopTint", "Upper Sky Tint", "Sky", "Upper Sky", &Appearance::skyTopTint },
+		LightingTint{ "skyMiddleTint", "Middle Sky Tint", "Sky", "Middle Sky", &Appearance::skyMiddleTint },
+		LightingTint{ "skyHorizonTint", "Horizon Tint", "Sky", "Horizon", &Appearance::skyHorizonTint },
+		LightingTint{ "skyStaticTint", "Mist Tint", "Clouds & Fog", "Sky Statics", &Appearance::skyStaticTint },
+		LightingTint{ "godrayTint", "Godray Custom Colour", "Haze & Godrays", "Godray Adjustments", &Appearance::godrayTint },
+	};
+
+	consteval bool HasCompleteLightingLayout()
+	{
+		const auto hasTarget = [](const auto& field) {
+			return std::ranges::count_if(kLightingTargets, [&](const auto& target) {
+				return std::string_view(field.target) == target.label && std::string_view(field.group) == target.group;
+			}) == 1;
+		};
+		for (const auto& scalar : AdaptiveBalanceAppearance::kScalars) {
+			if (scalar.member == &Appearance::sceneGammaOffset)
 				continue;
-			MenuUI::DetailGrid grid(group, 2, ImGui::GetFontSize() * 32);
-			const Util::Widgets::ControlLayout controls(true);
-			for (const auto& field : AdaptiveBalanceAppearance::kScalars) {
-				if (std::string_view(field.group) != group)
-					continue;
-				grid.Next();
-				Util::Widgets::SliderFloat(field.label, &(appearance.*field.member), field.minimum, field.maximum, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-			}
-			for (const auto& field : AdaptiveBalanceAppearance::kTints) {
-				if (std::string_view(field.group) != group)
-					continue;
-				grid.Next();
-				auto& tint = appearance.*field.member;
-				Util::Widgets::ColorEdit3(field.label, &tint.x, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
-			}
+			if (std::ranges::count(kLightingControls, &scalar, &LightingControl::appearance) != 1)
+				return false;
 		}
-		AdaptiveBalanceAppearance::Sanitize(appearance);
+		for (const auto& tint : AdaptiveBalanceAppearance::kTints)
+			if (std::ranges::count(kLightingTints, tint.member, &LightingTint::member) != 1)
+				return false;
+		for (const auto& field : kLightingControls) {
+			if ((field.member == nullptr) == (field.appearance == nullptr))
+				return false;
+			if (!hasTarget(field))
+				return false;
+			if (field.member && std::ranges::count(kLightingControls, field.member, &LightingControl::member) != 1)
+				return false;
+		}
+		for (const auto& field : kLightingTints)
+			if (!hasTarget(field))
+				return false;
+		return true;
+	}
+	static_assert(HasCompleteLightingLayout());
+
+	void DrawLightingTarget(ProfileSettings& profile, const LightingTarget& target)
+	{
+		MenuUI::SectionHeading(target.label, target.tooltip);
+		MenuUI::DetailGrid grid(target.label, 3, ImGui::GetFontSize() * 24);
+		const Util::Widgets::ControlLayout controls(true);
+		for (const auto& field : kLightingControls) {
+			if (std::string_view(field.target) != target.label)
+				continue;
+			grid.Next();
+			float& value = field.appearance ? profile.appearance.*(field.appearance->member) : profile.*(field.member);
+			const float minimum = field.appearance ? field.appearance->minimum : field.minimum;
+			const float maximum = field.appearance ? field.appearance->maximum : field.maximum;
+			Util::Widgets::SliderFloat(field.label, &value, minimum, maximum, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			if (auto tooltip = Util::HoverTooltipWrapper())
+				ImGui::TextWrapped("%s: %s", target.label, field.tooltip);
+		}
+		for (const auto& field : kLightingTints) {
+			if (std::string_view(field.target) != target.label)
+				continue;
+			grid.Next();
+			auto& tint = profile.appearance.*(field.member);
+			Util::Widgets::ColorEdit3(field.label, &tint.x, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR);
+			if (auto tooltip = Util::HoverTooltipWrapper())
+				ImGui::TextWrapped("%s: %s", target.label, field.member == &Appearance::godrayTint ? "Colour mixed into light shafts by Godray Custom Colour Contribution. Has no effect when that contribution is 0." : "White preserves colour. Other colours tint it; active layers multiply their tints.");
+		}
 	}
 }
 
-void AdaptiveBrightness::DrawLightingSettings(
-	ProfileSettings& a_profile,
-	bool a_showAdvancedControls,
-	bool a_globalLayer)
+void AdaptiveBrightness::DrawLightingSettings(ProfileSettings& a_profile, bool a_showAdvancedControls, bool a_globalLayer)
 {
 	Util::Widgets::SliderFloat("Scene Brightness", &a_profile.brightness, kBrightnessMin, kBrightnessMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("Master lighting adjustment for this %s layer.", a_globalLayer ? "global" : "profile");
-
+	Util::AddTooltip("Balances scene brightness across lighting, glowing materials, sky, fog and water. 1 is unchanged. Works even when detailed lighting adjustments are off.");
 	if (a_globalLayer) {
 		Util::Widgets::SliderFloat("Moon Reflection Strength", &settings.moonReflectionStrength,
 			kMoonReflectionStrengthMin, kMoonReflectionStrengthMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextWrapped("Scale direct moonlit highlights on materials, wet surfaces and water. Zero removes these highlights; one preserves their strength; two doubles it. Follows the active climate's dusk and dawn. Diffuse moonlight, sky reflections and the moon itself remain independent. This global control works without detailed lighting.");
+		Util::AddTooltip("Brightness of direct moonlit highlights on materials and water. 1 is unchanged; 0 removes them. Does not change moon textures or diffuse moonlight.");
 		Util::Widgets::Checkbox("Ambient Lighting for Effects and Sky Statics", &settings.useAmbientEffectLighting);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextWrapped("Use ambient light (including active IBL) and shadowed directional light instead of weather lighting on effect meshes and sky statics. Their Brightness controls still apply. This global switch works without enabling detailed lighting controls.");
+		Util::AddTooltip("Lights effects and sky objects using ambient light and shadowed sunlight or moonlight. Off uses their weather lighting. Works without detailed lighting adjustments.");
 	}
-
 	if (!a_showAdvancedControls)
 		return;
 
-	Util::Widgets::Checkbox("Show Detailed Lighting Controls", &a_profile.advanced);
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("Shows and enables the detailed lighting and atmosphere adjustments for this layer.");
-	if (!a_profile.advanced)
-		return;
-
-	{
-		MenuUI::DetailGrid grid("LightingGroups", 2, ImGui::GetFontSize() * 32);
-		const Util::Widgets::ControlLayout controls(true);
-		grid.Next();
-		MenuUI::SectionHeading("Sky and atmosphere");
-		Util::Widgets::SliderFloat("Sky Brightness", &a_profile.skyBrightnessMult, 0.0f, kGlobalSkyBrightnessMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Sky Saturation", &a_profile.skySaturation, 0.0f, kSkySaturationMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Scales sky color saturation independently of clouds. One preserves the current colors; zero makes them monochrome.");
-		Util::Widgets::SliderFloat("Cloud Brightness", &a_profile.cloudBrightnessMult, 0.0f, kGlobalSkyBrightnessMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Cloud Saturation", &a_profile.cloudSaturation, 0.0f, kSkySaturationMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Vanilla Fog Intensity", &a_profile.fogIntensity, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Scales distance-fog opacity. Zero removes it; one preserves its current strength. Fog gamma remains independent.");
-		Util::Widgets::SliderFloat("Effect Brightness", &a_profile.effectBrightness, 0.0f, kGlobalSkyBrightnessMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Scales weather or ambient/directional effect lighting. One preserves brightness; the Effects lighting multiplier remains independent.");
-		Util::Widgets::SliderFloat("Sky Static Brightness", &a_profile.skyStaticBrightness, 0.0f, kGlobalSkyBrightnessMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Scales weather or ambient/directional sky-static lighting. One preserves brightness.");
-		Util::Widgets::SliderFloat("Sky Static Transparency", &a_profile.skyStaticTransparency, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Fades sky-static effect meshes such as mountain mist. Zero preserves visibility; one hides them.");
-		Util::Widgets::SliderFloat("Sun Glare Intensity", &a_profile.sunGlareIntensity, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Scales glare already drawn by the engine. Zero removes it; one preserves its brightness. Does not restore missing glare or weather lens flares.");
-		grid.Next();
-		MenuUI::SectionHeading("Direct lighting");
-		Util::Widgets::SliderFloat("Directional Light", &a_profile.directionalLightMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Point Lights", &a_profile.pointLightMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Point Light Saturation", &a_profile.pointLightSaturation, 0.0f, kSaturationMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Point-light saturation, including spotlights and particles: 0 = monochrome; 1 = original colors. Global and active profiles multiply. Works with Linear Lighting on or off.");
-
-		Util::Widgets::SliderFloat("Point Light Colour Curve", &a_profile.pointLightCurve, kPointLightCurveMin, kPointLightCurveMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Adjust point-light channels before intensity and saturation. 1 is neutral; lower lifts dim channels; higher deepens them and strengthens HDR channels. Global and active profiles multiply.");
-
-		MenuUI::SectionHeading("Point-light balance", "Subtype values multiply the Point Lights adjustment after the active layers are composed. Linear values target lights authored with linear falloff; they do not require Linear Lighting.");
-		Util::Widgets::SliderFloat("Spotlights", &a_profile.spotlightMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Omnidirectional Bulbs", &a_profile.omnidirectionalBulbMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Linear Point Lights", &a_profile.linearPointLightMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Linear Spotlights", &a_profile.linearSpotlightMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Linear Omnidirectional Bulbs", &a_profile.linearOmnidirectionalBulbMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-
-		MenuUI::SectionHeading("Fire", "Adjusts visible flame effects. Cast lights remain independent; some similarly authored effects also respond.");
-		Util::Widgets::SliderFloat("Intensity##Fire", &a_profile.fireIntensity, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Scales visible flame color. One preserves brightness; zero removes its color contribution.");
-		Util::Widgets::SliderFloat("Saturation##Fire", &a_profile.fireSaturation, 0.0f, kSaturationMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Zero makes flames monochrome; one preserves their colors; values above one intensify their colors.");
-		Util::Widgets::SliderFloat("Brightness Curve##Fire", &a_profile.fireCurve, kFireCurveMin, kFireCurveMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Adjust flame luminance in linear light without shifting hue. 1 is neutral; lower lifts dim parts; higher darkens dim areas and strengthens bright cores.");
-
-		grid.Next();
-		MenuUI::SectionHeading("Indirect and material lighting");
-		Util::Widgets::SliderFloat("Ambient", &a_profile.ambientMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Scale the selected vanilla or image-based ambient lighting. 1 preserves it; 0 removes it.");
-		Util::Widgets::SliderFloat("Emissive", &a_profile.emitColorMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Glowmaps", &a_profile.glowmapMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Effects", &a_profile.effectLightingMult, 0.0f, kGlobalLightingMultiplierMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-
-		grid.Next();
-		MenuUI::SectionHeading("Atmosphere gamma offsets");
-		Util::Widgets::SliderFloat("Sky", &a_profile.skyGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Clouds", &a_profile.cloudGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Fog", &a_profile.fogGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Fog Transparency", &a_profile.fogAlphaGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		Util::Widgets::SliderFloat("Volumetric Lighting", &a_profile.vlGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	Util::Widgets::Checkbox("Apply Detailed Lighting Adjustments", &a_profile.advanced);
+	Util::AddTooltip("Applies this layer's detailed lighting, atmosphere and scene gamma. Off keeps your values. Active layers multiply brightness, saturation and curves, and add gamma offsets.");
+	const char* groups[] = { "Sun, Moon & Ambient", "Local Lights", "Emissive Materials & Eyes", "Fire & Effects", "Sky", "Clouds & Fog", "Haze & Godrays" };
+	for (const auto* group : groups) {
+		MenuUI::SettingsSearch::PrepareGroup(group);
+		if (!ImGui::CollapsingHeader(group))
+			continue;
+		const auto disabled = Util::DisableGuard(!a_profile.advanced);
+		for (const auto& target : kLightingTargets)
+			if (std::string_view(target.group) == group)
+				DrawLightingTarget(a_profile, target);
 	}
-	DrawAppearanceSettings(a_profile.appearance);
+	AdaptiveBalanceAppearance::Sanitize(a_profile.appearance);
 }
 
 void AdaptiveBrightness::DrawBloomSettings(
@@ -2081,15 +2261,28 @@ void AdaptiveBrightness::DrawBloomSettings(
 {
 	if (a_globalLayer) {
 		Util::Widgets::Checkbox("Enable Bloom Enhancement", &settings.bloomEnabled);
-		Util::AddTooltip("Adds a soft glow around bright areas using your bloom profiles. Off removes this extra glow while keeping the game's original bloom. Global Bloom strength adds to every active profile; detailed shaping can also adjust inherited Bloom.");
-	}
+		Util::AddTooltip("Enables bloom enhancement for all layers. Off keeps game bloom and your settings. Requires game bloom.");
+	} else
+		ImGui::TextWrapped("Global enhancement: %s", settings.bloomEnabled ? "on" : "off");
 	Bloom::DrawProfileControls(a_profile.bloom, a_profile.bloomPresets);
+	if (IsRuntimeEnabled() && settings.bloomEnabled) {
+		const auto effective = GetEffectiveBloomSettings();
+		const float strength = effective.EnhancementIntensity * effective.BlendWeight;
+		ImGui::TextWrapped("Applied bloom strength: %.2f / %.2f", strength, Bloom::kEnhancementIntensityMax);
+		Util::AddTooltip("Game bloom is required. Black Bloom Tint or low Compression Ceiling can hide strength changes.");
+	} else {
+		ImGui::TextWrapped("Bloom enhancement: off (%s).", settings.bloomEnabled ? "Visuals inactive" : "global setting disabled");
+	}
+	if (!a_globalLayer) {
+		ImGui::TextWrapped("Global strength: %.2f", settings.globalProfile.bloom.EnhancementIntensity);
+		Util::AddTooltip("Global Bloom Strength; active layers can add to it, up to 6 combined.");
+	}
 	if (!a_showAdvancedControls)
 		return;
 
-	Util::Widgets::Checkbox("Show Detailed Bloom Controls", &a_profile.bloomAdvanced);
+	Util::Widgets::Checkbox("Show Bloom Shaping Controls", &a_profile.bloomAdvanced);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("Shows detailed shaping that can adjust Bloom inherited from earlier layers without adding strength.");
+		ImGui::TextWrapped("Shows shaping controls; hiding them keeps their effects.");
 	if (!a_profile.bloomAdvanced)
 		return;
 
@@ -2107,19 +2300,19 @@ void AdaptiveBrightness::DrawWaterSettings(
 	if (!a_showAdvancedControls)
 		return;
 
-	MenuUI::SectionHeading("Waves and Wind", "Wind Response multiplies Base Wave Amplitude between the calm and strong-wind scales. Wind off uses the base alone.");
+	MenuUI::SectionHeading("Waves and Wind", "Wind-driven waves vary Base Wave Amplitude between the calm and strong-wind scales. Wind off uses the base alone.");
 	WaterAppearance::DrawWaveAmplitudeControl(a_profile.water);
 	DrawWaterWindSettings(a_profile, a_globalLayer);
 
 	ImGui::Separator();
 	Util::Widgets::Checkbox("Show Detailed Water Controls", &a_profile.waterAdvanced);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("Show this layer's water color, surface, reflection, refraction, clarity, caustics and parallax controls.");
+		ImGui::Text("Shows this layer's water appearance controls. Hiding them keeps their effect.");
 	if (a_profile.waterAdvanced) {
 		ImGui::Indent();
 		Util::Widgets::SliderFloat("Water Color Gamma", &a_profile.waterGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Offsets water color gamma for this layer. This is separate from Water Brightness and surface appearance.");
+			ImGui::Text("Adjusts water-colour midtones: negative brightens; positive darkens; 0 is unchanged. Active layers add. Separate from Water Brightness.");
 		WaterAppearance::DrawAdvancedProfileSettings(a_profile.water);
 		ImGui::Unindent();
 	}

@@ -649,7 +649,8 @@ function Assert-GuardValues {
 function Get-GeneratedMetaIni {
     param(
         [Parameter(Mandatory = $true)][string]$Tier,
-        [Parameter(Mandatory = $true)]$Definition
+        [Parameter(Mandatory = $true)]$Definition,
+        [Parameter(Mandatory = $true)][string]$PluginVersion
     )
 
     $slug = $Tier.Replace(' ', '-')
@@ -666,7 +667,7 @@ installationFile=CSX-Unified-$slug-Provisional.7z
 repository=Nexus
 ignoredVersion=
 comments=WABBAJACK_ALWAYS_ENABLE
-notes=PROVISIONAL unified $Tier preset generated from policy schema v4 for CSX 3.21.0-VR; qualification=$qualificationSummary
+notes=PROVISIONAL unified $Tier preset generated from policy schema v4 for $PluginVersion; qualification=$qualificationSummary
 nexusDescription=
 url=
 hasCustomURL=false
@@ -1127,7 +1128,7 @@ try {
         Assert-NoHardDisabledFeatures -Settings $settings
 
         $json = ConvertTo-CanonicalJson $settings
-        $meta = Get-GeneratedMetaIni -Tier $tier -Definition $definition
+        $meta = Get-GeneratedMetaIni -Tier $tier -Definition $definition -PluginVersion $settings.Version
         $outputDirectory = [string]$script:resolvedTierOutputDirectories[$tier]
         $settingsPath = Join-Path $outputDirectory 'SKSE\Plugins\CommunityShaders\SettingsUser.json'
         $metaPath = Join-Path $outputDirectory 'meta.ini'

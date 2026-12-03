@@ -1120,6 +1120,9 @@ class ShaderCachePackagingTests(unittest.TestCase):
         }
         with tempfile.TemporaryDirectory() as temporary:
             source_root = Path(temporary)
+            (source_root / "version").mkdir()
+            manifest = source_root / "version/local-build.json"
+            manifest.write_text("{}", encoding="utf-8")
             (source_root / "CMakePresets.json").write_text(
                 json.dumps(presets),
                 encoding="utf-8",
@@ -1133,13 +1136,32 @@ class ShaderCachePackagingTests(unittest.TestCase):
                 "CSX 12.345.0-VR",
             )
             variables = presets["configurePresets"][0]["cacheVariables"]
+            manifest.write_text(json.dumps({"12.345-VR": "12.345.1"}), encoding="utf-8")
+            for runtime in ("SE", "VR"):
+                self.assertEqual(BUILDER.default_plugin_version(source_root, runtime), "CSX 12.345.1-VR")
+            for content in ('{', '[]', *(
+                json.dumps({"12.345-VR": value})
+                for value in ("", "12.345.01", "12.345.1-rc.1", "12.345.65536", "12.346.0", 1, None)
+            )):
+                manifest.write_text(content, encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    BUILDER.default_plugin_version(source_root, "VR")
+            manifest.unlink()
+            with self.assertRaises(SystemExit):
+                BUILDER.default_plugin_version(source_root, "VR")
+            manifest.write_text(json.dumps({"12.345-VR": "12.345.1"}), encoding="utf-8")
             variables["CSX_RELEASE_VERSION"] = "12.345.7"
             (source_root / "CMakePresets.json").write_text(json.dumps(presets), encoding="utf-8")
             self.assertEqual(BUILDER.default_plugin_version(source_root, "SE"), "CSX 12.345.7-VR")
-            variables["CSX_RELEASE_VERSION"] = "12.346.0"
-            (source_root / "CMakePresets.json").write_text(json.dumps(presets), encoding="utf-8")
-            with self.assertRaises(SystemExit):
-                BUILDER.default_plugin_version(source_root, "VR")
+            for invalid in ("12.346.0", "12.345.65536", "12.345.01", 1, None):
+                variables["CSX_RELEASE_VERSION"] = invalid
+                (source_root / "CMakePresets.json").write_text(json.dumps(presets), encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    BUILDER.default_plugin_version(source_root, "VR")
+
+    def test_shipped_caches_match_local_plugin_version(self) -> None:
+        for runtime in ("SE", "VR"):
+            self.assertEqual(BUILDER.default_plugin_version(REPO, runtime), "CSX 3.21.1-VR")
 
     def test_runtime_remains_in_each_record_compile_state(self) -> None:
         states: list[str] = []

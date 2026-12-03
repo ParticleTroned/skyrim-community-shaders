@@ -191,7 +191,7 @@
         "VRFramedEye": "Left",
         "VRFramedView": "Left"
     },
-    "Version": "CSX 3.21.0-VR",
+    "Version": "CSX 3.21.1-VR",
     "Replace Original Shaders": {
         "Lighting": true,
         "Effect": true,

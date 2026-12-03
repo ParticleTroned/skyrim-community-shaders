@@ -1707,7 +1707,7 @@
         "VRControllerBindingsVersion": 1,
         "WandAimPitchTrimDegrees": 0.0
     },
-    "Version": "CSX 3.21.0-VR",
+    "Version": "CSX 3.21.1-VR",
     "Volumetric Lighting": {
         "DisableWeatherInteractionDuringRain": false,
         "ExteriorCustomSize": {

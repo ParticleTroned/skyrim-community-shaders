@@ -1,0 +1,429 @@
+#include "Features/TextureStreaming/Diagnostics.h"
+#include "Features/TextureStreaming/GeometryDemand.h"
+#include "commonlib_d3d_bridge_fake.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <format>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace Policy = TextureStreamingPolicy;
+using Block = StreamingTextures::Diagnostics::Block;
+using HRESULT = int;
+constexpr HRESULT S_OK = 0, S_FALSE = 1, E_UNEXPECTED = -1;
+bool SUCCEEDED(HRESULT result) { return result >= 0; }
+bool FAILED(HRESULT result) { return result < 0; }
+constexpr unsigned D3D11_QUERY_EVENT = 0, D3D11_ASYNC_GETDATA_DONOTFLUSH = 1;
+struct D3D11_QUERY_DESC
+{
+	unsigned Query, MiscFlags;
+};
+constexpr auto uploadBytesPerFrame = 4 * Policy::MiB;
+#define CS_GPU_PASS(name) ((void)0)
+std::uint64_t clockNow = 10000;
+std::uint64_t GetTickCount64() { return clockNow; }
+
+struct ResourcePointer
+{
+	void* value = nullptr;
+	void* Get() const { return value; }
+	void Reset() { value = nullptr; }
+	explicit operator bool() const { return value != nullptr; }
+	void** operator&() { return &value; }
+};
+struct Context
+{
+	HRESULT retirementResult = S_FALSE;
+	HRESULT GetData(void*, void*, unsigned, unsigned) { return retirementResult; }
+};
+struct Device
+{
+	HRESULT creationResult = S_OK;
+	HRESULT CreateQuery(const D3D11_QUERY_DESC*, void** query)
+	{
+		*query = this;
+		return creationResult;
+	}
+};
+namespace globals
+{
+	struct State
+	{
+		unsigned frameCount = 10;
+	} frameState;
+	auto* state = &frameState;
+	namespace d3d
+	{
+		Context immediateContext;
+		Device testDevice;
+		auto* context = &immediateContext;
+		auto* device = &testDevice;
+	}
+}
+namespace logger
+{
+	template <class... Args>
+	void info(const char*, Args&&...)
+	{}
+}
+namespace Util
+{
+	void SetResourceName(void*, const char*) {}
+}
+struct TextureDescription
+{
+	std::uint64_t bytes = 4096;
+};
+struct Memory
+{
+	struct Snapshot
+	{
+		bool priorityWork = false, fresh = true;
+		bool Fresh(std::uint64_t) const { return fresh; }
+	} snapshot;
+	bool allowReservation = true, lastRefill = false, lastRequired = false;
+	unsigned reservationCalls = 0;
+	std::uint64_t lastBytes = 0, lastReserve = 0;
+	static Memory& Get()
+	{
+		static Memory value;
+		return value;
+	}
+	Snapshot Sample(Device*, unsigned = 0, bool = false) { return snapshot; }
+	bool TryReserveStreaming(Device*, std::uint64_t bytes, bool refill, bool required, std::uint64_t reserve)
+	{
+		++reservationCalls;
+		lastBytes = bytes;
+		lastRefill = refill;
+		lastRequired = required;
+		lastReserve = reserve;
+		return allowReservation;
+	}
+};
+enum class ReadKind
+{
+	Restore,
+	ValidateSource
+};
+struct ReadResult
+{
+	struct Request
+	{
+		std::uint64_t serial = 42, epoch = 1;
+		unsigned drop = 1;
+		ReadKind kind = ReadKind::Restore;
+		std::string path = "textures/test.dds";
+	} request;
+	std::shared_ptr<int> image = std::make_shared<int>();
+	std::string error;
+	std::uint64_t headerHash = 0, fileBytes = 0, sourceBytesRead = 0;
+};
+namespace StreamingTextures
+{
+	std::uint64_t LogicalBytes(const TextureDescription& full, unsigned drop) { return full.bytes >> (2 * drop); }
+	struct Origin
+	{
+		std::uint64_t serial;
+		bool protectedConsumer;
+	};
+	HRESULT WriteOrigin(void*, const Origin&) { return S_OK; }
+}
+struct Engine
+{
+	int resource, view;
+	void* texture = &resource;
+	void* resourceView = &view;
+	bool UAV = false;
+};
+struct Source
+{
+	Engine* rendererTexture = nullptr;
+};
+struct TextureStreaming
+{
+	struct State
+	{
+		struct Record
+		{
+			Engine* engine = nullptr;
+			std::shared_ptr<Source> source;
+			void* current = nullptr;
+			void* currentView = nullptr;
+			unsigned drop = 0, demanded = 2, cappedDrop = 0, demandCalls = 0;
+			bool sourceValidated = false, protectedConsumer = false;
+			std::uint64_t headerHash = 0, fileBytes = 0, retryAfter = 0;
+			TextureDescription full;
+			int view = 0;
+		};
+		struct Upload
+		{
+			ResourcePointer texture, view, copySource;
+			unsigned advances = 0;
+			HRESULT Begin(Device*, const TextureDescription&, int, unsigned)
+			{
+				texture.value = view.value = this;
+				return globals::d3d::device->creationResult;
+			}
+			HRESULT BeginCopy(Device* device, const TextureDescription& full, int srv, unsigned drop, void*, unsigned)
+			{
+				return Begin(device, full, srv, drop);
+			}
+			HRESULT Advance(Context*, int, std::uint64_t)
+			{
+				++advances;
+				return S_FALSE;
+			}
+			HRESULT AdvanceCopy(Context*, std::uint64_t)
+			{
+				++advances;
+				return S_FALSE;
+			}
+		};
+		struct Transaction
+		{
+			ReadResult payload;
+			Upload upload;
+			bool reservation = false, published = false, replacementCommitted = false, terrainConsumer = false;
+			ResourcePointer oldTexture, oldView, retirement;
+			std::uint64_t logicalReductionBytes = 0;
+		};
+		struct Reader
+		{
+			std::optional<ReadResult> result;
+			std::optional<ReadResult> Poll() { return std::exchange(result, std::nullopt); }
+		} reader;
+		bool reading = false, enabled = true;
+		std::uint64_t epoch = 1, cancelled = 0, admissionDeferrals = 0;
+		std::uint64_t sourceBytesRead = 0, sourceHeaderReads = 0, sourcePayloadReads = 0;
+		unsigned terrainRetiredReductions = 0;
+		std::uint64_t terrainRetiredLogicalBytes = 0;
+		unsigned failures = 0, publications = 0, targetLimit = UINT32_MAX, demandDelayMs = 0, demandDelayFrames = 0;
+		std::string detail;
+		std::map<std::uint64_t, Record> records;
+		std::vector<int> frontier;
+		std::optional<Transaction> transaction;
+		Memory::Snapshot memory;
+		StreamingTextures::Diagnostics diagnostics;
+		StreamingTextures::PressureEpisode pressureEpisode;
+		StreamingTextures::DemandContext demand;
+		struct
+		{
+			unsigned reserveMiB = 1024;
+		} options;
+		unsigned Demand(Record& record)
+		{
+			++diagnostics.demandChecks;
+			++record.demandCalls;
+			const auto distanceDrop = demand.Fresh(globals::state->frameCount, GetTickCount64()) ? record.demanded : 0;
+			const auto result = enabled && !record.protectedConsumer ? std::max(distanceDrop, record.cappedDrop) : 0;
+			clockNow += std::exchange(demandDelayMs, 0u);
+			globals::state->frameCount += std::exchange(demandDelayFrames, 0u);
+			return result;
+		}
+		unsigned Target(const Record&, unsigned demanded) const { return std::min(demanded, targetLimit); }
+		void CancelTransaction()
+		{
+			++cancelled;
+			transaction.reset();
+		}
+		void Fail(std::string reason)
+		{
+			++failures;
+			detail = std::move(reason);
+		}
+		void Publish(Record&, Transaction&) { ++publications; }
+		void ServiceTransaction();
+	};
+};
+#include "streaming_transaction_under_test.h"
+
+void Require(bool condition, const char* message)
+{
+	if (!condition)
+		throw std::runtime_error(message);
+}
+TextureStreaming::State MakeState(Engine& engine, unsigned resident, unsigned target, unsigned demanded)
+{
+	Memory::Get() = {};
+	globals::d3d::testDevice = {};
+	globals::d3d::immediateContext = {};
+	globals::frameState = {};
+	clockNow = 10000;
+	TextureStreaming::State state;
+	auto& record = state.records[42];
+	record.engine = &engine;
+	record.source = std::make_shared<Source>(&engine);
+	record.current = engine.texture;
+	record.currentView = engine.resourceView;
+	record.drop = resident;
+	record.demanded = demanded;
+	state.demand.eyeCount = 1;
+	state.demand.frame = globals::state->frameCount;
+	state.demand.sampledAtMs = clockNow;
+	state.transaction.emplace();
+	state.transaction->payload.request.drop = target;
+	state.transaction->payload.request.kind = target > resident ? ReadKind::ValidateSource : ReadKind::Restore;
+	return state;
+}
+void CheckAdmission()
+{
+	Engine engine;
+	for (const auto& test : { std::array{ 0u, 1u, 2u, UINT32_MAX, 0u, 0u },
+			 std::array{ 2u, 0u, 0u, UINT32_MAX, 1u, 1u },
+			 std::array{ 2u, 1u, 2u, UINT32_MAX, 1u, 0u },
+			 std::array{ 2u, 0u, 2u, 0u, 1u, 0u } }) {
+		auto state = MakeState(engine, test[0], test[1], test[2]);
+		state.targetLimit = test[3];
+		state.ServiceTransaction();
+		Require(state.transaction && state.transaction->upload.advances == 1 && !state.cancelled,
+			"Valid transaction did not advance its bounded upload");
+		Require(state.records.at(42).demandCalls == 1 && state.diagnostics.demandChecks == 1,
+			"Admission and reservation did not share exactly one demand evaluation");
+		const auto& memory = Memory::Get();
+		Require(memory.reservationCalls == 1 && memory.lastRefill == bool(test[4]) && memory.lastRequired == bool(test[5]) &&
+					memory.lastBytes == (4096u >> (2 * test[1])) && memory.lastReserve == 1024 * Policy::MiB,
+			"Reused demand changed replacement size, reserve, or required-refill classification");
+		state.ServiceTransaction();
+		Require(state.records.at(42).demandCalls == 2 && state.transaction->upload.advances == 2 && memory.reservationCalls == 1,
+			"An existing reservation skipped revalidation or reserved memory again");
+	}
+}
+void CheckRevalidation()
+{
+	Engine engine;
+	for (unsigned change = 0; change < 5; ++change) {
+		auto state = MakeState(engine, 0, 1, 2);
+		state.ServiceTransaction();
+		auto& record = state.records.at(42);
+		switch (change) {
+		case 0:
+			clockNow += StreamingTextures::DemandContext::MaximumAgeMs + 1;
+			break;
+		case 1:
+			globals::state->frameCount += 2;
+			break;
+		case 2:
+			record.protectedConsumer = true;
+			break;
+		case 3:
+			record.demanded = 0;
+			break;
+		case 4:
+			state.enabled = false;
+			break;
+		}
+		state.ServiceTransaction();
+		Require(!state.transaction && state.cancelled == 1 && record.demandCalls == 2 && Memory::Get().reservationCalls == 1,
+			"Demand was retained across a later service call or failed to cancel an unsafe reduction");
+	}
+	for (const auto& age : { std::pair{ 1u, StreamingTextures::DemandContext::MaximumAgeMs }, std::pair{ 0u, std::uint64_t{ 0 } } }) {
+		auto state = MakeState(engine, 0, 1, 2);
+		globals::state->frameCount += age.first;
+		clockNow += age.second;
+		state.ServiceTransaction();
+		Require(state.transaction && state.records.at(42).demandCalls == 1, "Valid freshness boundary rejected admission");
+	}
+	for (const bool frameExpiry : { false, true }) {
+		auto expires = MakeState(engine, 0, 1, 2);
+		expires.demandDelayMs = frameExpiry ? 0 : StreamingTextures::DemandContext::MaximumAgeMs + 1;
+		expires.demandDelayFrames = frameExpiry ? 2 : 0;
+		expires.ServiceTransaction();
+		Require(!expires.transaction && expires.cancelled == 1 && expires.records.at(42).demandCalls == 2 &&
+					!Memory::Get().reservationCalls,
+			"Demand that expired during evaluation authorized a reduction");
+
+		auto capped = MakeState(engine, 0, 1, 2);
+		capped.records.at(42).cappedDrop = 1;
+		capped.demandDelayMs = frameExpiry ? 0 : StreamingTextures::DemandContext::MaximumAgeMs + 1;
+		capped.demandDelayFrames = frameExpiry ? 2 : 0;
+		capped.ServiceTransaction();
+		Require(capped.transaction && capped.records.at(42).demandCalls == 2 && Memory::Get().reservationCalls == 1,
+			"Expired projection discarded an independently valid size cap");
+		capped.ServiceTransaction();
+		Require(capped.transaction && capped.records.at(42).demandCalls == 3 && Memory::Get().reservationCalls == 1,
+			"An existing capped upload repeated admission or skipped live revalidation");
+	}
+	auto refill = MakeState(engine, 2, 1, 2);
+	refill.demandDelayMs = StreamingTextures::DemandContext::MaximumAgeMs + 1;
+	refill.ServiceTransaction();
+	Require(!refill.transaction && !Memory::Get().reservationCalls,
+		"Expired demand retained a partial refill that now requires full detail");
+	auto fullRefill = MakeState(engine, 2, 0, 2);
+	fullRefill.demandDelayMs = StreamingTextures::DemandContext::MaximumAgeMs + 1;
+	fullRefill.ServiceTransaction();
+	Require(fullRefill.transaction && fullRefill.records.at(42).demandCalls == 2 && Memory::Get().lastRequired,
+		"Expired projection failed to classify the full-detail refill as required");
+}
+void CheckRejection()
+{
+	Engine engine;
+	for (unsigned change = 0; change < 6; ++change) {
+		auto state = MakeState(engine, 0, 1, 2);
+		auto& record = state.records.at(42);
+		switch (change) {
+		case 0:
+			record.source->rendererTexture = nullptr;
+			break;
+		case 1:
+			record.current = nullptr;
+			break;
+		case 2:
+			record.currentView = nullptr;
+			break;
+		case 3:
+			engine.UAV = true;
+			break;
+		case 4:
+			++state.transaction->payload.request.epoch;
+			break;
+		case 5:
+			++state.transaction->payload.request.serial;
+			break;
+		}
+		state.ServiceTransaction();
+		Require(!state.transaction && state.cancelled == 1 && !record.demandCalls && !Memory::Get().reservationCalls,
+			"Invalid source or request reached demand evaluation or memory admission");
+		engine.UAV = false;
+	}
+	auto excessive = MakeState(engine, 0, 2, 1);
+	excessive.ServiceTransaction();
+	Require(!excessive.transaction && excessive.cancelled == 1 && excessive.records.at(42).demandCalls == 1 &&
+				!Memory::Get().reservationCalls,
+		"An excessive reduction reached reservation");
+	auto denied = MakeState(engine, 0, 1, 2);
+	Memory::Get().allowReservation = false;
+	denied.ServiceTransaction();
+	Require(!denied.transaction && denied.admissionDeferrals == 1 && denied.records.at(42).retryAfter == clockNow + 1000 &&
+				denied.diagnostics.lastBlock == Block::ReplacementHeadroom && denied.records.at(42).demandCalls == 1,
+		"Reservation rejection lost its backoff, diagnostics, or single demand evaluation");
+	auto failed = MakeState(engine, 0, 1, 2);
+	globals::d3d::device->creationResult = E_UNEXPECTED;
+	failed.ServiceTransaction();
+	Require(!failed.transaction && failed.failures == 1 && failed.records.at(42).retryAfter == clockNow + 10000,
+		"Creation failure did not release its transaction and retain retry behavior");
+	auto priority = MakeState(engine, 2, 0, 0);
+	Memory::Get().snapshot.priorityWork = true;
+	priority.ServiceTransaction();
+	Require(!priority.transaction && priority.cancelled == 1 && priority.diagnostics.lastBlock == Block::PriorityWork,
+		"Priority work failed to cancel a refill after admission");
+}
+int main()
+{
+	try {
+		CheckAdmission();
+		CheckRevalidation();
+		CheckRejection();
+		std::cout << "PASS: transaction demand reuse, required/optional admission, freshness, revalidation and failure paths\n";
+		return 0;
+	} catch (const std::exception& error) {
+		std::cerr << error.what() << '\n';
+		return 1;
+	}
+}

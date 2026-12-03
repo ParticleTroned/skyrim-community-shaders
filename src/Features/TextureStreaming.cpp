@@ -1513,13 +1513,21 @@ void TextureStreaming::State::ServiceTransaction()
 	}
 	auto& record = found->second;
 	const auto target = work.payload.request.drop;
-	if (record.source->rendererTexture != record.engine || REX::W32::AsReal(record.engine->texture) != record.current || REX::W32::AsReal(record.engine->resourceView) != record.currentView || record.engine->UAV || target > Target(record, Demand(record))) {
+	if (record.source->rendererTexture != record.engine || REX::W32::AsReal(record.engine->texture) != record.current || REX::W32::AsReal(record.engine->resourceView) != record.currentView || record.engine->UAV) {
+		CancelTransaction();
+		return;
+	}
+	// Admission and reservation share this evaluation; later upload ticks revalidate it.
+	auto demanded = Demand(record);
+	if (!work.reservation && demanded && !demand.Fresh(globals::state->frameCount, GetTickCount64()))
+		demanded = Demand(record);
+	if (target > Target(record, demanded)) {
 		CancelTransaction();
 		return;
 	}
 	if (!work.reservation) {
 		const bool refill = target < record.drop;
-		work.reservation = Memory::Get().TryReserveStreaming(globals::d3d::device, StreamingTextures::LogicalBytes(record.full, target), refill, Demand(record) < record.drop, options.reserveMiB * Policy::MiB);
+		work.reservation = Memory::Get().TryReserveStreaming(globals::d3d::device, StreamingTextures::LogicalBytes(record.full, target), refill, demanded < record.drop, options.reserveMiB * Policy::MiB);
 		if (!work.reservation) {
 			++admissionDeferrals;
 			diagnostics.Defer(Block::ReplacementHeadroom);

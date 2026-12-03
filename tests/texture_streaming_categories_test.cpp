@@ -688,6 +688,13 @@ void CheckRecordDemandValidation()
 		state.demand.frame = globals::state->frameCount;
 		state.demand.sampledAtMs -= 251;
 		protectedDemand(Block::FullDetailDemand);
+		state.options.maximumSize = 1024;
+		Require(state.Demand(record) == 2 && record.distanceDrop == 0,
+			"Stale projection discarded the independently configured size cap");
+		record.protectedConsumer = true;
+		protectedDemand(Block::ProtectedConsumer);
+		record.protectedConsumer = false;
+		state.options.maximumSize = 0;
 		state.demand.sampledAtMs = GetTickCount64();
 		Require(state.Demand(record) == referenceDrop, "Fresh revalidation did not recover streaming eligibility");
 	}

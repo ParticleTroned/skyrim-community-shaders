@@ -51,7 +51,8 @@ set_tests_properties(ShadowCullingLifetime PROPERTIES TIMEOUT 30)
 set(_streaming_maintenance_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/streaming-maintenance")
 set(_streaming_tick_header "${_streaming_maintenance_dir}/streaming_tick_under_test.h")
 set(_streaming_select_header "${_streaming_maintenance_dir}/streaming_select_under_test.h")
-add_custom_command(OUTPUT "${_streaming_tick_header}" "${_streaming_select_header}"
+set(_streaming_transaction_header "${_streaming_maintenance_dir}/streaming_transaction_under_test.h")
+add_custom_command(OUTPUT "${_streaming_tick_header}" "${_streaming_select_header}" "${_streaming_transaction_header}"
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_streaming_maintenance_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_texture_streaming_maintenance.cmake"
@@ -64,6 +65,14 @@ add_controller_test(texture_streaming_selection_test TextureStreamingSelection t
 target_sources(texture_streaming_selection_test PRIVATE "${_streaming_select_header}")
 target_include_directories(texture_streaming_selection_test PRIVATE "${_streaming_maintenance_dir}")
 target_link_libraries(texture_streaming_selection_test PRIVATE nlohmann_json::nlohmann_json)
+
+add_controller_test(texture_streaming_transaction_test TextureStreamingTransaction tests/texture_streaming_transaction_test.cpp)
+add_controller_test(texture_streaming_transaction_debug_test TextureStreamingTransactionDebug tests/texture_streaming_transaction_test.cpp)
+target_compile_definitions(texture_streaming_transaction_debug_test PRIVATE DEVBENCH_BRIDGE_ENABLED)
+foreach(_streaming_transaction_test IN ITEMS texture_streaming_transaction_test texture_streaming_transaction_debug_test)
+    target_sources(${_streaming_transaction_test} PRIVATE "${_streaming_transaction_header}")
+    target_include_directories(${_streaming_transaction_test} PRIVATE "${_streaming_maintenance_dir}")
+endforeach()
 
 set(_streaming_traversal_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/streaming-traversal")
 set(_streaming_traversal_headers)

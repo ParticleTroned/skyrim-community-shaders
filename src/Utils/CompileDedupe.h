@@ -57,7 +57,7 @@ namespace Util::CompileDedupe
 		return out;
 	}
 
-	/// Upper bound on finished blobs held in memory.
+	/// Upper bound on finished bytecode and diagnostics held in memory.
 	inline constexpr uint64_t kDefaultMaxRetainedBytes = 1ull << 30;
 
 	class Registry;
@@ -69,12 +69,14 @@ namespace Util::CompileDedupe
 		{
 			Pending,
 			Done,
-			Failed
+			Failed,
+			CompileFailed
 		};
 		std::mutex mutex;
 		std::condition_variable ready;
 		State state = State::Pending;
 		std::shared_ptr<const std::vector<char>> blob;
+		std::shared_ptr<const std::string> compileError;
 	};
 
 	/// Owner's claim on a key; dropped unpublished, it fails and waiters retry.
@@ -92,6 +94,8 @@ namespace Util::CompileDedupe
 
 		/// Publishes final bytecode to waiters and relinquishes this claim.
 		void Publish(const void* a_data, size_t a_size);
+		/// Shares a diagnosed compiler failure without retrying identical inputs.
+		void FailCompile(std::string_view a_error);
 		/// Releases an unpublished claim so another task can retry.
 		void Fail();
 
@@ -101,11 +105,12 @@ namespace Util::CompileDedupe
 		std::shared_ptr<Entry> entry;
 	};
 
-	/// Exactly one of `blob` (reuse it) or `ticket` (compile it).
+	/// Exactly one of `blob`, `ticket`, or `compileError` describes the shared result.
 	struct Acquired
 	{
 		std::shared_ptr<const std::vector<char>> blob;
 		std::optional<Ticket> ticket;
+		std::shared_ptr<const std::string> compileError;
 	};
 
 	class Registry
@@ -115,7 +120,7 @@ namespace Util::CompileDedupe
 		explicit Registry(uint64_t a_maxRetainedBytes = kDefaultMaxRetainedBytes) :
 			maxRetainedBytes(a_maxRetainedBytes) {}
 
-		/// Returns a finished identical blob (waiting if one is in flight), else a ticket to compile with.
+		/// Waits for identical work, reuses its bytecode or failure, or claims a new compile.
 		Acquired Acquire(const ContentHash::Hash128& a_key)
 		{
 			for (;;) {
@@ -126,18 +131,20 @@ namespace Util::CompileDedupe
 					if (it == map.end()) {
 						entry = std::make_shared<Entry>();
 						map.emplace(a_key, entry);
-						return { nullptr, Ticket(*this, a_key, std::move(entry)) };
+						return { nullptr, Ticket(*this, a_key, std::move(entry)), nullptr };
 					}
 					entry = it->second;
 				}
 				std::unique_lock lock(entry->mutex);
 				entry->ready.wait(lock, [&] { return entry->state != Entry::State::Pending; });
 				if (entry->state == Entry::State::Done)
-					return { entry->blob, std::nullopt };
+					return { entry->blob, std::nullopt, nullptr };
+				if (entry->state == Entry::State::CompileFailed)
+					return { nullptr, std::nullopt, entry->compileError };
 			}
 		}
 
-		/// Drops every retained blob; tickets already handed out stay valid.
+		/// Drops retained bytecode and failures; tickets already handed out stay valid.
 		void Clear()
 		{
 			std::scoped_lock lock(mapMutex);
@@ -204,6 +211,21 @@ namespace Util::CompileDedupe
 			std::scoped_lock lock(entry->mutex);
 			entry->blob = std::move(blob);
 			entry->state = Entry::State::Done;
+		}
+		entry->ready.notify_all();
+		entry.reset();
+	}
+
+	inline void Ticket::FailCompile(std::string_view a_error)
+	{
+		if (!entry)
+			return;
+		auto error = std::make_shared<const std::string>(a_error);
+		registry->Retain(key, entry, error->size());
+		{
+			std::scoped_lock lock(entry->mutex);
+			entry->compileError = std::move(error);
+			entry->state = Entry::State::CompileFailed;
 		}
 		entry->ready.notify_all();
 		entry.reset();

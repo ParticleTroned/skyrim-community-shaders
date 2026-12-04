@@ -13,6 +13,8 @@
 #include "RE/M/MapMenu.h"
 #include "RE/N/NiRefObject.h"
 #include "RE/P/PlayerCharacter.h"
+#include "RE/R/Renderer.h"
+#include "RE/R/RendererShadowState.h"
 #include "RE/T/TESWaterNormals.h"
 #include "RE/T/TESWaterReflections.h"
 
@@ -1646,6 +1648,22 @@ void UnifiedWater::BSWaterShader_SetupGeometry::thunk(RE::BSShader* waterShader,
 	}
 
 	func(waterShader, pass, renderFlags);
+
+	const auto renderer = globals::game::renderer;
+	const auto shadowState = globals::game::shadowState;
+	if (!renderer || !shadowState || !globals::state || globals::state->isMapMenuOpen)
+		return;
+
+	const auto& reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
+	if (!reflections.SRV)
+		return;
+	const auto boundReflection = globals::game::isVR ? shadowState->GetVRRuntimeData().PSTexture[3] : shadowState->GetRuntimeData().PSTexture[3];
+	if (boundReflection != reflections.SRV)
+		return;
+
+	// Only the engine capture can retain an exterior scene after entering an interior.
+	if (IsInteriorCellActive())
+		shadowState->SetPSTexture(3, nullptr);
 }
 
 void UnifiedWater::TESWaterSystem_UpdateDisplacementMeshPosition::thunk(RE::TESWaterSystem* waterSystem)

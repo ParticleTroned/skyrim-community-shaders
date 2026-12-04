@@ -991,17 +991,25 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 	float distanceFactor, float refractionsDepthFactor, uint eyeIndex = 0)
 {
 	float3 specularColor = ReflectionColor.xyz * VarAmounts.y;
-	if (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections) {
+	bool hasEngineReflections = (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Reflections) != 0;
+	bool useCubemap = (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Cubemap) != 0;
+#			if defined(DYNAMIC_CUBEMAPS)
+	// The engine flag controls its capture, not the available environment reflection.
+	useCubemap = useCubemap || !hasEngineReflections;
+	bool hasReflectionSource = true;
+#			else
+	bool hasReflectionSource = hasEngineReflections;
+#			endif
+	if (hasReflectionSource) {
 		float3 finalSsrReflectionColor = 0.0.xxx;
 		float ssrFraction = 0.0;
 		float3 reflectionColor = 0.0.xxx;
 		float3 R = reflect(viewDirection, WaterParams.y * normal + float3(0, 0, 1 - WaterParams.y));
 
-		if (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Cubemap) {
+		if (useCubemap) {
 #			if defined(DYNAMIC_CUBEMAPS)
-			float3 dynamicCubemap;
 			if (SharedData::InInterior) {
-				dynamicCubemap = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
+				reflectionColor = DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
 			} else {
 #				if defined(SKYLIGHTING)
 #					if defined(VR)
@@ -1013,35 +1021,46 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 				sh2 skylighting = Skylighting::Sample(positionMSSkylight, R);
 				sh2 specularLobe = SphericalHarmonics::FauxSpecularLobe(normal, -viewDirection, 0.0);
 
-				float skylightingSpecular = Skylighting::EvaluateSpecular(skylighting, specularLobe, Skylighting::GetFadeOutFactor(positionMSSkylight));
+				float skylightingSpecular = saturate(Skylighting::EvaluateSpecular(skylighting, specularLobe, Skylighting::GetFadeOutFactor(positionMSSkylight)));
+#				else
+				float skylightingSpecular = 1.0;
+#				endif
 
-				float3 specularIrradiance = 1;
+				float3 specularIrradiance = 0.0;
 
 				if (skylightingSpecular < 1.0) {
 					specularIrradiance = Color::IrradianceToLinear(DynamicCubemaps::EnvTexture.SampleLevel(CubeMapSampler, R, 0).xyz);
 				}
 
-				float3 specularIrradianceReflections = 1.0;
+				float3 specularIrradianceReflections = 0.0;
 
 				if (skylightingSpecular > 0.0) {
-					specularIrradianceReflections = Color::IrradianceToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(CubeMapSampler, R, 0).xyz);
+					bool useEngineCubemap = hasEngineReflections && !SharedData::HideSky;
+#				if defined(VR)
+					useEngineCubemap = useEngineCubemap && !(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior);
+#				endif
+					float reflectionAmount = 0.0;
+					if (useEngineCubemap) {
+#				if defined(SKYLIGHTING)
+						// The visibility floor must not let an exterior capture replace covered water.
+						float minVisibility = saturate(SharedData::skylightingSettings.MinSpecularVisibility);
+						float skyVisibility = minVisibility < 1.0 ? saturate((skylightingSpecular - minVisibility) / (1.0 - minVisibility)) : 1.0;
+#				else
+						float skyVisibility = 1.0;
+#				endif
+						reflectionAmount = saturate(length(input.WPosition.xyz) / 1024.0) * skyVisibility;
+					}
+					[branch] if (reflectionAmount < 1.0)
+						specularIrradianceReflections = Color::IrradianceToLinear(DynamicCubemaps::EnvReflectionsTexture.SampleLevel(CubeMapSampler, R, 0).xyz);
+					[branch] if (reflectionAmount > 0.0)
+					{
+						float3 engineReflection = Color::IrradianceToLinear(CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz);
+						specularIrradianceReflections = lerp(specularIrradianceReflections, engineReflection, reflectionAmount);
+					}
 				}
 
-				dynamicCubemap = Color::IrradianceToGamma(lerp(specularIrradiance, specularIrradianceReflections, skylightingSpecular));
-#				else
-				dynamicCubemap = DynamicCubemaps::EnvReflectionsTexture.SampleLevel(CubeMapSampler, R, 0).xyz;
-#				endif
+				reflectionColor = Color::IrradianceToGamma(lerp(specularIrradiance, specularIrradianceReflections, skylightingSpecular));
 			}
-
-			// Native reflection captures do not describe interior or hidden-sky environments.
-			bool useDynamicCubemapOnly = SharedData::InInterior || SharedData::HideSky;
-#				if defined(VR)
-			useDynamicCubemapOnly = useDynamicCubemapOnly || (Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior);
-#				endif
-			if (useDynamicCubemapOnly)
-				reflectionColor = dynamicCubemap.xyz;
-			else
-				reflectionColor = lerp(dynamicCubemap.xyz, CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz, saturate(length(input.WPosition.xyz) / 1024.0));
 #			else
 			reflectionColor = CubeMapTex.SampleLevel(CubeMapSampler, R, 0).xyz;
 #			endif

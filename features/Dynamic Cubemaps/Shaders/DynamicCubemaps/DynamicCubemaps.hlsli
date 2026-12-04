@@ -2,6 +2,7 @@
 #define DYNAMICCUBEMAPS_HLSLI
 
 #include "Common/BRDF.hlsli"
+#include "Common/IrradianceScale.hlsli"
 
 #if defined(SKYLIGHTING)
 #	include "Skylighting/Skylighting.hlsli"
@@ -64,7 +65,7 @@ namespace DynamicCubemaps
 				if (skylightingSpecular < 1.0) {
 					specularIrradiance = EnvTexture.SampleLevel(SampColorSampler, R, level);
 					float lum = Color::RGBToLuminance(EnvTexture.SampleLevel(SampColorSampler, R, 15));
-					float dalcScaled = Color::IrradianceToGamma(Color::IrradianceToLinear(directionalAmbientColorSpecular) * skylightingSpecular);
+					float dalcScaled = Color::ScaleIrradianceByLinear(directionalAmbientColorSpecular, skylightingSpecular);
 					specularIrradiance = (specularIrradiance / max(lum, 0.001)) * dalcScaled;
 					specularIrradiance = Color::IrradianceToLinear(specularIrradiance);
 				}

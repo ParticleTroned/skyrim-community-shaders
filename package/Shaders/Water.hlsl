@@ -69,6 +69,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	include "Common/Random.hlsli"
 #	define ADAPTIVE_BALANCE_WATER_POINT_LIGHT_DATA
 #	include "Common/Color.hlsli"
+#	include "Common/IrradianceScale.hlsli"
 #	undef ADAPTIVE_BALANCE_WATER_POINT_LIGHT_DATA
 
 #	define WATER
@@ -2070,9 +2071,7 @@ PS_OUTPUT main(PS_INPUT input)
 		if (!SharedData::iblSettings.EnableIBL)
 #						endif
 		{
-			ambientColor = Color::IrradianceToLinear(ambientColor);
-			ambientColor *= diffuseOutput.skylightingDiffuse;
-			ambientColor = Color::IrradianceToGamma(ambientColor);
+			ambientColor = Color::ScaleIrradianceByLinear(ambientColor, diffuseOutput.skylightingDiffuse);
 		}
 #					endif
 

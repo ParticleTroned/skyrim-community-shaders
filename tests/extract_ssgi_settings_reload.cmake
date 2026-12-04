@@ -1,0 +1,7 @@
+include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+file(READ "${PROJECT_ROOT}/src/Features/ScreenSpaceGI.h" _header)
+file(READ "${PROJECT_ROOT}/src/Features/ScreenSpaceGI.cpp" _source)
+extract_between("${_header}" "\tstruct Settings" "\n\tint activeResourceProfile" "ssgi_settings.h")
+extract_between("${_source}" "NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(" "\nnamespace" "ssgi_settings_json.h")
+extract_between("${_source}" "void ScreenSpaceGI::LoadSettings(" "\nvoid ScreenSpaceGI::SaveSettings(" "ssgi_settings_reload.h")

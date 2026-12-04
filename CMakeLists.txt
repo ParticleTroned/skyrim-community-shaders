@@ -5500,6 +5500,36 @@ if(BUILD_CONTROLLER_TESTS)
             tests/extract_ocu_effect_integration.cmake
         VERBATIM
     )
+    set(_ssgi_reload_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/ssgi-reload")
+    set(_ssgi_reload_headers
+        "${_ssgi_reload_dir}/ssgi_settings.h"
+        "${_ssgi_reload_dir}/ssgi_settings_json.h"
+        "${_ssgi_reload_dir}/ssgi_settings_reload.h"
+    )
+    add_custom_command(
+        OUTPUT ${_ssgi_reload_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_ssgi_reload_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_ssgi_settings_reload.cmake"
+        DEPENDS
+            src/Features/ScreenSpaceGI.cpp
+            src/Features/ScreenSpaceGI.h
+            tests/extract_ssgi_settings_reload.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(ssgi_settings_reload_test SSGISettingsReload tests/ssgi_settings_reload_test.cpp)
+    target_sources(ssgi_settings_reload_test PRIVATE ${_ssgi_reload_headers})
+    target_include_directories(
+        ssgi_settings_reload_test
+        PRIVATE "${_ssgi_reload_dir}"
+    )
+    target_link_libraries(
+        ssgi_settings_reload_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+
     add_controller_test(ocu_effect_integration_test OCUEffectIntegration tests/ocu_effect_integration_test.cpp)
     target_sources(
         ocu_effect_integration_test

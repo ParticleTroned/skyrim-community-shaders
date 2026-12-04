@@ -1,6 +1,7 @@
 #include "ReferenceEffectWidget.h"
 #include "../EditorWindow.h"
 #include "../WeatherUtils.h"
+#include "Globals.h"
 #include "Menu/SettingsPage.h"
 
 namespace
@@ -141,8 +142,10 @@ void ReferenceEffectWidget::ApplyChanges()
 	if (!referenceEffect)
 		return;
 
-	referenceEffect->data.artObject = settings.artObject;
-	referenceEffect->data.effectShader = settings.effectShader;
+	auto& data = referenceEffect->data;
+	const auto previous = data;
+	data.artObject = settings.artObject;
+	data.effectShader = settings.effectShader;
 
 	referenceEffect->data.flags.reset();
 	if (settings.faceTarget)
@@ -152,7 +155,22 @@ void ReferenceEffectWidget::ApplyChanges()
 	if (settings.inheritRotation)
 		referenceEffect->data.flags.set(RE::BGSReferenceEffect::Flag::kInheritRotation);
 
-	Widget::ForceCurrentWeatherReinit();
+	RestartStaleSkyEffect(previous.artObject != data.artObject || previous.effectShader != data.effectShader ||
+						  previous.flags.underlying() != data.flags.underlying());
+}
+
+void ReferenceEffectWidget::RestartStaleSkyEffect(bool recordChanged) const
+{
+	auto* sky = globals::game::sky;
+	if (!sky || !sky->currentWeather || sky->currentWeather->referenceEffect != referenceEffect)
+		return;
+	auto& liveEffect = sky->currentReferenceEffect;
+	const auto* modelEffect = netimmerse_cast<RE::ModelReferenceEffect*>(liveEffect.get());
+	if (!modelEffect || (!recordChanged && modelEffect->artObject == settings.artObject))
+		return;
+	// Release the controller before the effect so the engine can stop it and recreate from the edited record.
+	liveEffect->controller = nullptr;
+	liveEffect.reset();
 }
 
 void ReferenceEffectWidget::RevertChanges()

@@ -1,22 +1,30 @@
 #include "Form.h"
+#include "EditorIDCache.h"
+
+#include <charconv>
+#include <string_view>
+#include <utility>
 
 Util::SpidComponents Util::ParseSpid(const std::string& spid)
 {
 	SpidComponents result;
 	auto tildePos = spid.find('~');
-	std::string hexPart = (tildePos != std::string::npos) ? spid.substr(0, tildePos) : spid;
-	if (tildePos != std::string::npos)
+	std::string_view hexPart = std::string_view(spid).substr(0, tildePos);
+	if (tildePos != std::string::npos) {
 		result.pluginName = spid.substr(tildePos + 1);
+		if (result.pluginName.empty() || result.pluginName.contains('~'))
+			return {};
+	}
 
 	// Strip 0x/0X prefix
 	if (hexPart.size() > 2 && hexPart[0] == '0' && (hexPart[1] == 'x' || hexPart[1] == 'X'))
-		hexPart = hexPart.substr(2);
+		hexPart.remove_prefix(2);
+	if (hexPart.empty())
+		return {};
 
-	try {
-		result.localFormId = static_cast<uint32_t>(std::stoul(hexPart, nullptr, 16));
-	} catch (...) {
-		result.localFormId = 0;
-	}
+	const auto [end, error] = std::from_chars(hexPart.data(), hexPart.data() + hexPart.size(), result.localFormId, 16);
+	if (error != std::errc{} || end != hexPart.data() + hexPart.size())
+		return {};
 	return result;
 }
 
@@ -117,11 +125,27 @@ std::string Util::GetFormEditorID(const RE::TESForm* form, FormEditorIDIndex* in
 {
 	if (!form)
 		return "";
+	static const bool directWeatherEditorID = REL::Module::IsAE() && REL::Module::get().version() >= SKSE::RUNTIME_SSE_1_6_1170;
+	const bool capturedWeather = directWeatherEditorID && form->Is(RE::FormType::Weather) && !form->IsDynamicForm();
+	// This loader bypasses the native setter, so its winning override takes precedence over that cache.
+	if (capturedWeather) {
+		if (auto cached = EditorIDCache::Find(form->GetFormID()))
+			return std::move(*cached);
+	}
 	const char* editorId = form->GetFormEditorID();
 	if (editorId && editorId[0] != '\0')
 		return std::string(editorId);
+	if (index) {
+		auto indexed = index->Find(form);
+		if (!indexed.empty())
+			return indexed;
+	}
+	if (!capturedWeather && !form->IsDynamicForm()) {
+		if (auto cached = EditorIDCache::Find(form->GetFormID()))
+			return std::move(*cached);
+	}
 	if (index)
-		return index->Find(form);
+		return "";
 
 	// Search the global EditorID map as fallback
 	auto [map, lock] = RE::TESForm::GetAllFormsByEditorID();

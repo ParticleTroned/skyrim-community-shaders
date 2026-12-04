@@ -247,12 +247,14 @@ namespace Util
 		 * @param path The JSON file to read
 		 * @param json The parsed JSON value
 		 * @param errorMessage Details when the read fails
+		 * @param maxBytes Maximum bytes read from the open file; zero leaves reads unbounded
 		 * @return Whether the file was read, missing, or invalid/unreadable
 		 */
 		JsonFileReadResult ReadJsonFile(
 			const std::filesystem::path& path,
 			nlohmann::json& json,
-			std::string& errorMessage);
+			std::string& errorMessage,
+			std::size_t maxBytes = 0);
 
 		/**
 		 * Writes text through atomic replacement, with a direct-write fallback for virtualized files.

@@ -2815,7 +2815,8 @@ bool State::SetFeatureDisabled(const std::string& featureName, bool isDisabled)
 
 bool State::IsFeatureDisabled(const std::string& featureName)
 {
-	return disabledFeatures.contains(featureName) && disabledFeatures[featureName];
+	const auto found = disabledFeatures.find(featureName);
+	return found != disabledFeatures.end() && found->second;
 }
 
 std::unordered_map<std::string, bool>& State::GetDisabledFeatures()

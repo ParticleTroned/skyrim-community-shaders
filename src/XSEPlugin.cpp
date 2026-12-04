@@ -33,6 +33,8 @@
 #include "MenuDevBenchBridge.h"
 #include "PerformanceTuningDevBenchBridge.h"
 #include "ProfilerDevBenchBridge.h"
+#include "TruePBR.h"
+#include "Utils/EditorIDCache.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/NvPerf.h"
 #	include "Diagnostics/EngineStutterMonitor.h"
@@ -260,6 +262,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				// Run feature PostPostLoad() first so features can disable themselves if needed
 				Feature::ForEachLoadedFeature("PostPostLoad", [](Feature* feature) { feature->PostPostLoad(); });
+				Util::EditorIDCache::Install(globals::features::truePBR.loaded);
 
 				// Temporary adapter for the existing Horizon Fix integration. Future
 				// external shader providers register their own identity through

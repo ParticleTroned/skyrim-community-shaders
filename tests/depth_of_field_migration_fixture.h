@@ -57,7 +57,7 @@ namespace Util
 			NotFound,
 			Error
 		};
-		JsonFileReadResult ReadJsonFile(const std::filesystem::path&, json&, std::string&);
+		JsonFileReadResult ReadJsonFile(const std::filesystem::path&, json&, std::string&, std::size_t = 0);
 		bool WriteTextFileAtomic(const std::filesystem::path& path, const std::string& data, std::string& error)
 		{
 			if (path.filename().string() == Fixture::failedWrite) {

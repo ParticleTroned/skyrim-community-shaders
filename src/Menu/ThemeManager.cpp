@@ -760,13 +760,7 @@ void ThemeManager::CreateDefaultThemeFiles()
 	// Only create a minimal default theme if no themes exist at all (rare fallback)
 	auto defaultThemeFile = themesDir / "Default.json";
 	try {
-		std::ofstream file(defaultThemeFile);
-		if (!file.is_open()) {
-			logger::warn("Failed to create default theme file: {}", defaultThemeFile.string());
-			return;
-		}
-
-		file << R"({
+		constexpr std::string_view defaultTheme = R"({
 	"DisplayName": "Default Dark",
 	"Description": "CSX dark theme with graphite, silver, and gold accents",
 	"Version": "1.1.0",
@@ -796,7 +790,11 @@ void ThemeManager::CreateDefaultThemeFiles()
 	}
 })";
 
-		file.close();
+		std::string error;
+		if (!Util::FileHelpers::WriteTextFileAtomic(defaultThemeFile, defaultTheme, error, false, false)) {
+			logger::warn("Failed to create default theme file {}: {}", defaultThemeFile.string(), error);
+			return;
+		}
 		logger::info("Created default theme file: {}", defaultThemeFile.string());
 	} catch (const std::exception& e) {
 		logger::warn("Failed to create default theme file: {}", e.what());
@@ -811,14 +809,12 @@ std::unique_ptr<ThemeManager::ThemeInfo> ThemeManager::LoadThemeFile(const std::
 	themeInfo->lastModified = GetFileModTime(filePath);
 
 	try {
-		std::ifstream file(filePath);
-		if (!file.is_open()) {
-			logger::warn("Failed to open theme file: {}", filePath.string());
+		json data;
+		std::string error;
+		if (Util::FileHelpers::ReadJsonFile(filePath, data, error, MAX_FILE_SIZE) != Util::FileHelpers::JsonFileReadResult::Success) {
+			logger::warn("Failed to read theme file {}: {}", filePath.string(), error.empty() ? "File not found" : error);
 			return themeInfo;
 		}
-
-		json data;
-		file >> data;
 
 		if (!ValidateThemeData(data)) {
 			logger::warn("Invalid theme data in file: {}", filePath.string());

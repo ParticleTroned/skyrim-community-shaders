@@ -3405,13 +3405,29 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	/**
-	 * @brief Installs hooks, detours, and memory patches for graphics, input, and rendering subsystems.
-	 *
-	 * Sets up function hooks and virtual method overrides for shader management, input polling, rendering pipeline stages, compute shader dispatch, material setup, batch rendering, and window procedure handling. Applies memory patches to adjust render pass cache sizes and offsets. Installs additional update hooks for frame timing and Reflex marker integration when not in VR mode.
-	 */
+	struct Precipitation_Restore
+	{
+		static void thunk(RE::NiPointer<RE::BSGeometry>* geometry, RE::BGSShaderParticleGeometryData* data, float* cubeSize, float* density)
+		{
+			const auto previous = geometry ? *geometry : RE::NiPointer<RE::BSGeometry>{};
+			func(geometry, data, cubeSize, density);
+			if (!previous || !geometry || previous == *geometry)
+				return;
+			auto* sky = globals::game::sky;
+			const auto* precipitation = sky ? sky->precip : nullptr;
+			if (!precipitation || previous == precipitation->currentPrecip || previous == precipitation->lastPrecip)
+				return;
+			// Active transition geometry must survive; only the replaced, unreferenced child is retired.
+			if (auto* parent = previous->parent)
+				parent->DetachChild(previous.get());
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	/** @brief Installs graphics, input and rendering hooks for the selected runtime. */
 	void Install()
 	{
+		stl::detour_thunk<Precipitation_Restore>(REL::VariantID(25640, 26181, 0x3BEE00).address());
 		VRShadowBatch::Install();
 		VRAlphaPassListFix::Install();
 		VRAlphaSort::Install();

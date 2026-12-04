@@ -5,6 +5,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <psapi.h>
 
 namespace Util
@@ -269,7 +270,8 @@ namespace Util
 		JsonFileReadResult ReadJsonFile(
 			const std::filesystem::path& path,
 			nlohmann::json& json,
-			std::string& errorMessage)
+			std::string& errorMessage,
+			std::size_t maxBytes)
 		{
 			errorMessage.clear();
 
@@ -288,7 +290,28 @@ namespace Util
 
 			try {
 				nlohmann::json parsed;
-				input >> parsed;
+				if (maxBytes) {
+					if (maxBytes >= static_cast<std::size_t>((std::numeric_limits<std::streamsize>::max)()) ||
+						maxBytes >= std::string{}.max_size()) {
+						errorMessage = "The JSON byte limit is too large";
+						return JsonFileReadResult::Error;
+					}
+					// Parse only measured bytes; a path-size check can race replacement or growth.
+					std::string bytes(maxBytes + 1, '\0');
+					input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+					bytes.resize(static_cast<std::size_t>(input.gcount()));
+					if (input.bad() || (input.fail() && !input.eof())) {
+						errorMessage = "An I/O error occurred while reading the file";
+						return JsonFileReadResult::Error;
+					}
+					if (bytes.size() > maxBytes) {
+						errorMessage = std::format("The JSON file exceeds the {} byte limit", maxBytes);
+						return JsonFileReadResult::Error;
+					}
+					parsed = nlohmann::json::parse(bytes);
+				} else {
+					input >> parsed;
+				}
 				if (input.bad()) {
 					errorMessage = "An I/O error occurred while reading the file";
 					return JsonFileReadResult::Error;
@@ -387,8 +410,8 @@ namespace Util
 				return "";
 			constexpr std::string_view trimTrailingChars = " \t\r\n\v\f.";
 			auto last = name.find_last_not_of(trimTrailingChars);
-			if (last == std::string::npos)
-				last = first;
+			if (last == std::string::npos || last < first)
+				return "";
 			name = name.substr(first, last - first + 1);
 
 			// Replace invalid characters
@@ -418,7 +441,10 @@ namespace Util
 
 			// Limit length
 			if (name.length() > 255u) {
-				name = name.substr(0, 255u);
+				std::size_t end = 255u;
+				while (end && (static_cast<unsigned char>(name[end]) & 0xC0u) == 0x80u)
+					--end;
+				name.resize(end);
 			}
 
 			return name;

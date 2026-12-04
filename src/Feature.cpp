@@ -9,6 +9,7 @@
 #include "Utils/UI.h"
 
 #include <algorithm>
+#include <unordered_map>
 
 #include "FeatureIssues.h"
 #include "FeatureVersions.h"
@@ -370,11 +371,24 @@ Feature* Feature::FindFeatureByShortName(const std::string& shortName)
 {
 	if (auto* legacy = LegacyUtilityCompatibility::Find(shortName, true))
 		return legacy;
-	for (auto* feature : GetFeatureList()) {
-		if (feature->loaded && feature->GetShortName() == shortName)
-			return feature;
+	const auto& features = GetFeatureList();
+	const bool developerMode = REL::Module::IsVR() && globals::state->IsDeveloperMode();
+	thread_local const std::vector<Feature*>* indexedFeatureList = nullptr;
+	thread_local bool indexedDeveloperMode = false;
+	thread_local std::unordered_map<std::string, Feature*> featuresByShortName;
+
+	// The VR list changes in place when developer mode changes; loaded flags remain live.
+	if (indexedFeatureList != &features || indexedDeveloperMode != developerMode) {
+		std::unordered_map<std::string, Feature*> nextIndex;
+		nextIndex.reserve(features.size());
+		for (auto* feature : features)
+			nextIndex.emplace(feature->GetShortName(), feature);
+		featuresByShortName = std::move(nextIndex);
+		indexedFeatureList = &features;
+		indexedDeveloperMode = developerMode;
 	}
-	return nullptr;
+	const auto found = featuresByShortName.find(shortName);
+	return found != featuresByShortName.end() && found->second->loaded ? found->second : nullptr;
 }
 
 Feature* Feature::FindRegisteredFeatureByShortName(const std::string& shortName)

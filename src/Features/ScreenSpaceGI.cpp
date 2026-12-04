@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <d3d11_1.h>
+#include <tuple>
 
 #include "Deferred.h"
 #include "FoveatedCommon.h"
@@ -948,6 +949,13 @@ void ScreenSpaceGI::RestorePerformanceCostMeasurementState(const json& a_state)
 
 void ScreenSpaceGI::LoadSettings(json& o_json)
 {
+	const auto previous = settings;
+	const auto shaderConfiguration = [this] {
+		return std::tuple{ settings.EnableGI, settings.EnableExperimentalSpecularGI,
+			settings.ResolutionMode, settings.EnableTemporalDenoiser, settings.EnableAdaptiveSampling,
+			settings.ExperimentalOCUEffectFoveation, HasGIResources() };
+	};
+	const auto previousShaderConfiguration = shaderConfiguration();
 	const bool wasEnabled = settings.Enabled;
 	runtimeToggle.ReplaceSettings(settings, o_json.get<Settings>(), &Settings::Enabled);
 	settings.ResolutionMode = std::clamp(settings.ResolutionMode, 0, 2);
@@ -974,7 +982,9 @@ void ScreenSpaceGI::LoadSettings(json& o_json)
 	ApplyPlatformSettingOverrides(settings);
 	ClearScreenSpaceGIProfilerTimersIfDisabled(wasEnabled, settings);
 
-	recompileFlag = true;
+	recompileFlag |= previousShaderConfiguration != shaderConfiguration();
+	if (settings != previous)
+		queuedResetHistory.store(true, std::memory_order_release);
 }
 
 void ScreenSpaceGI::SaveSettings(json& o_json)
@@ -1038,6 +1048,8 @@ void ScreenSpaceGI::SetupResources()
 	const int previousActiveResourceProfile = activeResourceProfile;
 	activeResourceProfile = ClampResourceProfile(settings.ResourceProfile);
 	const bool allocateGIResources = HasGIResources();
+	if (previousActiveResourceProfile != activeResourceProfile)
+		recompileFlag = true;
 	static ID3D11Device* staticResourceDevice = nullptr;
 	if (staticResourceDevice != device) {
 		texNoise = nullptr;

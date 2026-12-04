@@ -38,7 +38,11 @@ float4 PSMain(float4 position : SV_Position) : SV_Target
 	return float4(Colour.rgb, Coverage(position.xy));
 }
 
+#ifdef OUTPUT_UNORM
+RWTexture2D<unorm float4> Target : register(u0);
+#else
 RWTexture2D<float4> Target : register(u0);
+#endif
 
 [numthreads(8, 8, 1)]
 void CSMain(uint3 thread : SV_DispatchThreadID)

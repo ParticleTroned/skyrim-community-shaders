@@ -1,4 +1,5 @@
 #define NOMINMAX
+#include "Features/VR/OverlayComputeShader.h"
 #include "Utils/ComIdentity.h"
 #include "d3d11_shader_test.h"
 #include <openvr.h>

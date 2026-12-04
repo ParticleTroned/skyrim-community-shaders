@@ -4,6 +4,7 @@
 #include "Features/VR/MenuPositioningPolicy.h"
 #include "Features/VR/MenuPresentationState.h"
 #include "Features/VR/OpenVRDetection.h"
+#include "Features/VR/OverlayComputeShader.h"
 #include "Features/VR/WandSurfaceGeometry.h"
 #include "Features/VRDepthCullingEnablePolicy.h"
 #include "Menu.h"
@@ -817,9 +818,9 @@ public:
 		winrt::com_ptr<ID3D11SamplerState> sampler;
 		winrt::com_ptr<ID3D11ShaderResourceView> menuSRV;
 		winrt::com_ptr<ID3D11ShaderResourceView> menuControllerSRV;
-		winrt::com_ptr<ID3D11ComputeShader> submitCompositeCS;
+		VROverlayCompute::Shader submitCompositeCS;
 		winrt::com_ptr<ID3D11Buffer> submitCompositeCB;
-		winrt::com_ptr<ID3D11ComputeShader> submitIndicatorCS;
+		VROverlayCompute::Shader submitIndicatorCS;
 		winrt::com_ptr<ID3D11Buffer> submitIndicatorCB;
 		ID3D11Texture2D* cachedMenuTexture = nullptr;
 		ID3D11Texture2D* cachedMenuControllerTexture = nullptr;

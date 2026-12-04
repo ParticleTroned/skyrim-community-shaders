@@ -1,6 +1,6 @@
 set(_vr_menu_presentation_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/vr-menu-presentation")
 set(_vr_menu_presentation_headers)
-foreach(_part IN ITEMS scale path route native_scale matrix_conversion native_relative defaults effective offsets layout_lock fixed_helpers fixed_update world_admission poses fixed_poll desktop_helpers desktop_management texture_render presented_surface copy_cache copy_formats copy_submit resource_key packet resource_key_type fallback)
+foreach(_part IN ITEMS scale path route native_scale matrix_conversion native_relative defaults effective offsets layout_lock fixed_helpers fixed_update world_admission poses fixed_poll desktop_helpers desktop_management texture_render presented_surface copy_cache copy_formats copy_submit resource_key packet resource_key_type fallback indicator_shader)
     list(APPEND _vr_menu_presentation_headers
         "${_vr_menu_presentation_dir}/vr_menu_${_part}_under_test.h")
 endforeach()
@@ -18,6 +18,10 @@ add_custom_command(
     VERBATIM
 )
 add_custom_target(vr_menu_presentation_sources DEPENDS ${_vr_menu_presentation_headers})
+add_d3d_shader_test(vr_overlay_uav_test VROverlayUAV tests/vr_overlay_uav_test.cpp)
+add_dependencies(vr_overlay_uav_test vr_menu_presentation_sources)
+target_include_directories(vr_overlay_uav_test PRIVATE "${_vr_menu_presentation_dir}")
+
 add_controller_test(vr_menu_presentation_test VRMenuPresentation tests/vr_menu_presentation_test.cpp)
 add_dependencies(vr_menu_presentation_test vr_menu_presentation_sources)
 target_include_directories(vr_menu_presentation_test PRIVATE

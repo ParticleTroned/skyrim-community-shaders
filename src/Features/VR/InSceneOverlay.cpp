@@ -264,19 +264,6 @@ namespace
 		return (support & D3D11_FORMAT_SUPPORT_RENDER_TARGET) != 0;
 	}
 
-	bool SupportsUnorderedAccessView(ID3D11Device* device, DXGI_FORMAT format)
-	{
-		if (!device || format == DXGI_FORMAT_UNKNOWN) {
-			return false;
-		}
-
-		UINT support = 0;
-		if (FAILED(device->CheckFormatSupport(format, &support))) {
-			return false;
-		}
-		return (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
-	}
-
 	bool EnsureMenuTextureSRV(
 		ID3D11Texture2D* texture,
 		winrt::com_ptr<ID3D11ShaderResourceView>& srv,
@@ -603,7 +590,11 @@ cbuffer CaptureIndicatorCB : register(b0)
 	float3 Padding;
 };
 
+#ifdef OUTPUT_UNORM
+RWTexture2D<unorm float4> Target : register(u0);
+#else
 RWTexture2D<float4> Target : register(u0);
+#endif
 
 [numthreads(8, 8, 1)]
 void main(uint3 dispatchThreadID : SV_DispatchThreadID)
@@ -2383,26 +2374,13 @@ void VR::InitInSceneResources()
 	}
 	Util::SetResourceName(temp.sampler.get(), "VR::InSceneOverlaySampler");
 
-	ID3DBlob* csBlob = nullptr;
-	if (FAILED(D3DCompile(MenuOverlayGeometry::ShaderSource, sizeof(MenuOverlayGeometry::ShaderSource) - 1, "VRSubmitMenuCompositeCS", nullptr, nullptr,
-			"main", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &csBlob, &errorBlob))) {
-		if (errorBlob) {
-			logger::error("VR submit menu composite CS compile error: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
-			errorBlob->Release();
-		}
+	winrt::com_ptr<ID3DBlob> computeErrors;
+	auto computeResult = temp.submitCompositeCS.Create(device, MenuOverlayGeometry::ShaderSource, "main", "VR::SubmitMenuCompositeCS", computeErrors);
+	if (FAILED(computeResult)) {
+		logger::error("VR: Submit menu compute shader creation failed (HRESULT: 0x{:08X}): {}", static_cast<uint32_t>(computeResult),
+			computeErrors ? static_cast<const char*>(computeErrors->GetBufferPointer()) : "No compiler diagnostic");
 		return;
 	}
-	if (errorBlob) {
-		errorBlob->Release();
-		errorBlob = nullptr;
-	}
-	if (FAILED(device->CreateComputeShader(csBlob->GetBufferPointer(), csBlob->GetBufferSize(), nullptr, temp.submitCompositeCS.put()))) {
-		logger::error("VR: Failed to create submit menu composite compute shader");
-		csBlob->Release();
-		return;
-	}
-	csBlob->Release();
-	Util::SetResourceName(temp.submitCompositeCS.get(), "VR::SubmitMenuCompositeCS");
 
 	D3D11_BUFFER_DESC submitCompositeCBDesc = {};
 	submitCompositeCBDesc.Usage = D3D11_USAGE_DYNAMIC;
@@ -2415,40 +2393,12 @@ void VR::InitInSceneResources()
 	}
 	Util::SetResourceName(temp.submitCompositeCB.get(), "VR::SubmitMenuCompositeCB");
 
-	ID3DBlob* indicatorCSBlob = nullptr;
-	if (FAILED(D3DCompile(
-			kCaptureIndicatorCompositeCS,
-			sizeof(kCaptureIndicatorCompositeCS) - 1,
-			"VRCaptureIndicatorCompositeCS",
-			nullptr,
-			nullptr,
-			"main",
-			"cs_5_0",
-			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
-			0,
-			&indicatorCSBlob,
-			&errorBlob))) {
-		if (errorBlob) {
-			logger::error("VR capture indicator composite CS compile error: {}", static_cast<char*>(errorBlob->GetBufferPointer()));
-			errorBlob->Release();
-		}
+	computeResult = temp.submitIndicatorCS.Create(device, kCaptureIndicatorCompositeCS, "main", "VR::CaptureIndicatorCompositeCS", computeErrors);
+	if (FAILED(computeResult)) {
+		logger::error("VR: Capture indicator compute shader creation failed (HRESULT: 0x{:08X}): {}", static_cast<uint32_t>(computeResult),
+			computeErrors ? static_cast<const char*>(computeErrors->GetBufferPointer()) : "No compiler diagnostic");
 		return;
 	}
-	if (errorBlob) {
-		errorBlob->Release();
-		errorBlob = nullptr;
-	}
-	if (FAILED(device->CreateComputeShader(
-			indicatorCSBlob->GetBufferPointer(),
-			indicatorCSBlob->GetBufferSize(),
-			nullptr,
-			temp.submitIndicatorCS.put()))) {
-		logger::error("VR: Failed to create capture indicator composite compute shader");
-		indicatorCSBlob->Release();
-		return;
-	}
-	indicatorCSBlob->Release();
-	Util::SetResourceName(temp.submitIndicatorCS.get(), "VR::CaptureIndicatorCompositeCS");
 
 	D3D11_BUFFER_DESC submitIndicatorCBDesc{};
 	submitIndicatorCBDesc.Usage = D3D11_USAGE_DYNAMIC;
@@ -2959,9 +2909,13 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 	}
 	auto* context = globals::d3d::context;
 	auto* device = globals::d3d::device;
-	if (!context || !device || !targetTexture || !targetUAV || !menuTexture || !inSceneResources.initialized || !inSceneResources.immediateContext || !inSceneResources.submitCompositeCS || !inSceneResources.submitCompositeCB || !inSceneResources.sampler) {
+	if (!context || !device || !targetTexture || !targetUAV || !menuTexture || !inSceneResources.initialized || !inSceneResources.immediateContext || !inSceneResources.submitCompositeCB || !inSceneResources.sampler) {
 		return;
 	}
+
+	auto* compositeShader = inSceneResources.submitCompositeCS.Get(targetUAV);
+	if (!compositeShader)
+		return;
 
 	VRSubmitViewport::Viewport submitViewport;
 	const vr::VRTextureBounds_t fullBounds{ 0, 0, 1, 1 };
@@ -3157,7 +3111,7 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 	ID3D11UnorderedAccessView* uav = targetUAV;
 	ID3D11SamplerState* sampler = inSceneResources.sampler.get();
 	ID3D11Buffer* cb = inSceneResources.submitCompositeCB.get();
-	context->CSSetShader(inSceneResources.submitCompositeCS.get(), nullptr, 0);
+	context->CSSetShader(compositeShader, nullptr, 0);
 	context->CSSetConstantBuffers(0, 1, &cb);
 	context->CSSetShaderResources(0, 1, &srv);
 	context->CSSetSamplers(0, 1, &sampler);
@@ -3193,7 +3147,6 @@ void VR::CompositeCaptureIndicatorSubmitTexture(
 	if (!ShouldRenderCaptureIndicatorInScene() ||
 		!targetUAV ||
 		!inSceneResources.initialized || !inSceneResources.immediateContext ||
-		!inSceneResources.submitIndicatorCS ||
 		!inSceneResources.submitIndicatorCB) {
 		return;
 	}
@@ -3202,6 +3155,10 @@ void VR::CompositeCaptureIndicatorSubmitTexture(
 	if (!context) {
 		return;
 	}
+
+	auto* compositeShader = inSceneResources.submitIndicatorCS.Get(targetUAV);
+	if (!compositeShader)
+		return;
 
 	VRSubmitViewport::Viewport submitViewport;
 	const vr::VRTextureBounds_t fullBounds{ 0, 0, 1, 1 };
@@ -3256,7 +3213,7 @@ void VR::CompositeCaptureIndicatorSubmitTexture(
 
 	ID3D11UnorderedAccessView* uav = targetUAV;
 	ID3D11Buffer* cb = inSceneResources.submitIndicatorCB.get();
-	context->CSSetShader(inSceneResources.submitIndicatorCS.get(), nullptr, 0);
+	context->CSSetShader(compositeShader, nullptr, 0);
 	context->CSSetConstantBuffers(0, 1, &cb);
 	context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
 	context->Dispatch((cbData.dispatchSize[0] + 7) / 8, (cbData.dispatchSize[1] + 7) / 8, 1);
@@ -3295,9 +3252,9 @@ void VR::EnsureInSceneOverlaySubmitCopyResources()
 			}
 
 			const DXGI_FORMAT viewFormat = GetRenderTargetViewFormat(sourceDesc.Format);
-			if (!SupportsUnorderedAccessView(device, viewFormat)) {
+			if (!VROverlayCompute::SupportsTypedAccess(device, viewFormat)) {
 				if (!std::exchange(submitCopy.failureLogged, true))
-					logger::error("VR: Cannot create in-scene menu submit copy UAV (eye={}, {}x{}, Format: {}, ViewFormat: {}, ArraySize: {}, Samples: {}, BindFlags: 0x{:X})",
+					logger::error("VR: Cannot create in-scene menu submit copy: unsupported typed UAV load/store format (eye={}, {}x{}, Format: {}, ViewFormat: {}, ArraySize: {}, Samples: {}, BindFlags: 0x{:X})",
 						eyeIdx,
 						sourceDesc.Width,
 						sourceDesc.Height,

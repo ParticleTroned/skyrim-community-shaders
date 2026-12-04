@@ -283,7 +283,7 @@ float4 GetTerrainHeightQuadRayMarch(float screenNoise, PS_INPUT input,
 #if defined(TRUE_PBR)
 static const uint TERRAIN_DISPLACEMENT_MASK = (1u << 6u) | (1u << 7u) | (1u << 8u) | (1u << 9u) | (1u << 10u) | (1u << 11u);
 #endif
-#define TERRAIN_HEIGHT_AT(COORDS, MIP, QUALITY, WEIGHTS) \
+#define TERRAIN_HEIGHT_AT(COORDS, MIP, WEIGHTS) \
 	GetTerrainHeight(noise, input, COORDS, MIP, params, 0.0, input.LandBlendWeights1, input.LandBlendWeights2.xy, sharedOffset, WEIGHTS)
 
 inline bool TerrainHasAnyDisplacement()
@@ -301,47 +301,70 @@ inline float TerrainMaxWeightedHeightScale(PS_INPUT input, DisplacementParams pa
 	return TerrainMaxWeightedHeightScaleW(input.LandBlendWeights1, input.LandBlendWeights2.xy, params);
 }
 
+/// Shared per-pixel height and scale; zero initialization disables shadow sampling.
+struct TerrainParallaxShadowContext
+{
+	float BaseHeight;
+	float RayScale;
+	float ShadowStrength;
+};
+
 inline uint TerrainDirectionalShadowTapCount(float quality)
 {
-	return quality > 0.0 ? 1u : 0u;
+	return quality > 0.0 ? ParallaxShadowTapCount(quality) : 0u;
 }
 
-bool ComputeTerrainParallaxShadowBaseHeight(PS_INPUT input, float2 coords, float mipLevels[6], float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, out float sh0)
+/// Prepare from the final terrain UV and blend weights, once for all shadowing lights.
+bool ComputeTerrainParallaxShadowBaseHeight(PS_INPUT input, float2 coords, float mipLevels[6], float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, out TerrainParallaxShadowContext context)
 {
-	sh0 = 0.0;
-	bool hasShadow = TerrainHasAnyDisplacement() && SharedData::extendedMaterialSettings.ParallaxStrength > 0.0;
-	if (hasShadow) {
-		float weights[6] = { 0, 0, 0, 0, 0, 0 };
-		sh0 = TERRAIN_HEIGHT_AT(coords, mipLevels, quality, weights);
-	}
-	return hasShadow;
+	context = (TerrainParallaxShadowContext)0;
+	if (quality <= 0.0 || SharedData::extendedMaterialSettings.ParallaxStrength <= 0.0 || !TerrainHasAnyDisplacement())
+		return false;
+
+	float scale = 1.0;
+#if defined(TRUE_PBR)
+	scale = TerrainMaxWeightedHeightScale(input, params);
+	if (scale < 0.01)
+		return false;
+#endif
+	float weights[6];
+	context.BaseHeight = TERRAIN_HEIGHT_AT(coords, mipLevels, weights);
+	context.RayScale = 0.1 * scale * SharedData::extendedMaterialSettings.ParallaxStrength;
+	context.ShadowStrength = ShadowIntensity * 4.0 / scale;
+	return true;
 }
 
-// Soft shadow along light L. Strength matches the 4/tapCount object-shadow scale.
-float GetParallaxSoftShadowMultiplierTerrain(PS_INPUT input, float2 coords, float mipLevel[6], float3 L, float sh0, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
+// Keep one height vector live at a time; tap count controls both samples and strength.
+float TerrainParallaxSoftShadow(PS_INPUT input, float2 coords, float mipLevels[6], float3 lightDirection, TerrainParallaxShadowContext context, uint tapCount, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
 {
-	float result = 1.0;
-	if (quality > 0.0 && SharedData::extendedMaterialSettings.ParallaxStrength > 0.0) {
-		float shadowStrength = ShadowIntensity * 4.0;
-		float heights[6] = { 0, 0, 0, 0, 0, 0 };
-		float2 rayDir = L.xy * 0.1 * SharedData::extendedMaterialSettings.ParallaxStrength;
-		float shi = TERRAIN_HEIGHT_AT(coords + rayDir * rcp(1.0 + noise), mipLevel, quality, heights);
-		result = 1.0 - saturate(max(0, shi - sh0) * shadowStrength);
+	if (tapCount == 0 || context.RayScale <= 0.0)
+		return 1.0;
+
+	float2 rayDir = lightDirection.xy * context.RayScale;
+	float occlusion = 0.0;
+	[unroll] for (uint i = 0; i < 4; i++)
+	{
+		[branch] if (i < tapCount)
+		{
+			float weights[6];
+			float height = TERRAIN_HEIGHT_AT(coords + rayDir * rcp(float(i + 1) + noise), mipLevels, weights);
+			occlusion += max(0.0, height - context.BaseHeight);
+		}
 	}
-	return result;
+	return 1.0 - saturate(occlusion * (context.ShadowStrength / tapCount));
 }
 
-float EvaluateTerrainDirectionalParallaxShadowMultiplier(PS_INPUT input, float2 coords, float mipLevels[6], float3 lightDirection, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, float sh0)
+// Point lights keep one tap because this cost repeats for every eligible light.
+float GetParallaxSoftShadowMultiplierTerrain(PS_INPUT input, float2 coords, float mipLevels[6], float3 lightDirection, TerrainParallaxShadowContext context, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset)
 {
-	float result = 1.0;
-	if (TerrainDirectionalShadowTapCount(quality) > 0 && SharedData::extendedMaterialSettings.ParallaxStrength > 0.0) {
-		float shadowStrength = ShadowIntensity * 2.0;
-		float heights[6] = { 0, 0, 0, 0, 0, 0 };
-		float2 rayDir = lightDirection.xy * 0.1 * SharedData::extendedMaterialSettings.ParallaxStrength;
-		float shi = TERRAIN_HEIGHT_AT(coords + rayDir * rcp(1.0 + noise), mipLevels, quality, heights);
-		result = 1.0 - saturate(max(0, shi - sh0) * shadowStrength);
-	}
-	return result;
+	if (quality > 0.0)
+		return TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, context, 1u, noise, params, sharedOffset);
+	return 1.0;
+}
+
+float EvaluateTerrainDirectionalParallaxShadowMultiplier(PS_INPUT input, float2 coords, float mipLevels[6], float3 lightDirection, float quality, float noise, DisplacementParams params[6], StochasticOffsets sharedOffset, TerrainParallaxShadowContext context)
+{
+	return TerrainParallaxSoftShadow(input, coords, mipLevels, lightDirection, context, TerrainDirectionalShadowTapCount(quality), noise, params, sharedOffset);
 }
 
 #undef TERRAIN_HEIGHT_AT

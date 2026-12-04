@@ -1,6 +1,7 @@
 #include "Features/DetailMapsPolicy.h"
 #include "Features/Upscaling/NeuralRendering/CharacterSettings.h"
 #include "ShaderCompilationEstimate.h"
+#include "Utils/RetiredShader.h"
 #include "Utils/ShaderTrackingKeyCache.h"
 #include <Windows.h>
 #include <ankerl/unordered_dense.h>
@@ -206,6 +207,10 @@ namespace SIE
 		std::mutex mapMutex, vertexShadersMutex, pixelShadersMutex, computeShadersMutex;
 		using RuntimeMaps = std::array<std::unordered_map<uint32_t, std::unique_ptr<RuntimeShader>>, RE::BSShader::Total>;
 		RuntimeMaps vertexShaders, pixelShaders, computeShaders;
+		std::vector<Util::RetiredShader<std::unique_ptr<RuntimeShader>>> retired;
+		void RetireShader(std::unique_ptr<RuntimeShader>& a_shader) { retired.emplace_back(std::move(a_shader)); }
+		template <typename ShaderType, typename MutexType>
+		void ReleaseShader(ShaderType&, MutexType&, RE::BSShader::Type, uint32_t, std::atomic_uint64_t* = nullptr);
 		std::atomic_uint64_t graphicsShaderRevision{ 0 };
 		CompilationSet compilationSet;
 		std::vector<std::wstring> deletedPaths;
@@ -329,6 +334,7 @@ namespace
 	{
 		a_cache.activeShaderCaptureFramesRemaining.store(1);
 		a_cache.TickActiveShaderCapture(a_menuVisible);
+		a_cache.retired.clear();
 	}
 
 	void TestTrackingKeyInputs()

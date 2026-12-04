@@ -1520,18 +1520,23 @@ namespace
 			}
 		}
 
-		if (SUCCEEDED(DirectX::Convert(
-				sourceImage.GetImages(),
-				sourceImage.GetImageCount(),
-				sourceImage.GetMetadata(),
-				DXGI_FORMAT_B8G8R8X8_UNORM,
-				DirectX::TEX_FILTER_DEFAULT,
-				0.0f,
-				convertedImage))) {
+		if (sourceImage.GetMetadata().format == DXGI_FORMAT_B8G8R8X8_UNORM)
+			return sourceImage.GetImage(0, 0, 0);
+
+		const auto conversionResult = DirectX::Convert(
+			sourceImage.GetImages(),
+			sourceImage.GetImageCount(),
+			sourceImage.GetMetadata(),
+			DXGI_FORMAT_B8G8R8X8_UNORM,
+			DirectX::TEX_FILTER_DEFAULT,
+			0.0f,
+			convertedImage);
+		if (SUCCEEDED(conversionResult)) {
 			return convertedImage.GetImage(0, 0, 0);
 		}
 
-		return sourceImage.GetImage(0, 0, 0);
+		logger::error("Screenshot SDR format conversion failed (HRESULT {:08X})", static_cast<uint32_t>(conversionResult));
+		return nullptr;
 	}
 
 	// User capture paths live outside the game tree by default.

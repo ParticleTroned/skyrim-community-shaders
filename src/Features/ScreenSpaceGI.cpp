@@ -1334,6 +1334,7 @@ void ScreenSpaceGI::SetupRenderTargetResources()
 
 void ScreenSpaceGI::ClearShaderCache()
 {
+	queuedResetHistory.store(true, std::memory_order_release);
 	static const std::vector<winrt::com_ptr<ID3D11ComputeShader>*> shaderPtrs = {
 		&prefilterDepthsCompute,
 		&prefilterRadianceCompute,
@@ -1761,7 +1762,6 @@ void ScreenSpaceGI::DrawSSGI()
 		clearOutputsAndReturn();
 		return;
 	}
-	const bool loadingScreenResetQueued = queuedResetHistory.exchange(false, std::memory_order_acq_rel);
 
 	static uint64_t lastModeSignature = 0;
 	static bool hasModeSignature = false;
@@ -1801,9 +1801,13 @@ void ScreenSpaceGI::DrawSSGI()
 	const bool outputResumed = skippedLastFrame;
 	skippedLastFrame = false;
 
-	if (recompileFlag) {
+	const bool shaderRecompiled = recompileFlag;
+	if (shaderRecompiled) {
 		ClearShaderCache();
 		refreshActiveShaders();
+	}
+	const bool historyResetQueued = queuedResetHistory.exchange(false, std::memory_order_acq_rel);
+	if (shaderRecompiled) {
 		resetHistoryState("shader recompile");
 		clearOutputsAndReturn();
 		return;
@@ -1812,8 +1816,8 @@ void ScreenSpaceGI::DrawSSGI()
 		resetHistoryState("runtime mode switch");
 	else if (outputResumed)
 		resetHistoryState("output resumed");
-	else if (loadingScreenResetQueued)
-		resetHistoryState("loading screen closed");
+	else if (historyResetQueued)
+		resetHistoryState("history reset requested");
 
 	if (!ShadersOK()) {
 		logger::warn("SSGI shader set incomplete for current runtime mode; skipping frame.");

@@ -1310,7 +1310,8 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 		*globals::game::currentPixelShader = skipPixelShader ? nullptr : selected.pixel;
 		if (skipPixelShader && !selected.pixelCleared)
 			globals::d3d::context->PSSetShader(nullptr, nullptr, 0);
-	} else if (reverseShaderRequired || (!shaderFound && shader->shaderType.get() != RE::BSShader::Type::Effect && !UseNativeWaterShaders(*shader))) {
+	} else if (reverseShaderRequired || (!shaderFound && shader->shaderType.get() != RE::BSShader::Type::Effect &&
+											!UseNativeWaterShaders(*shader) && shaderCache->IsEnabled() && state->ShaderEnabled(shader->shaderType.get()))) {
 		RE::BSGraphics::VertexShader* vertexShader = shaderCache->GetVertexShader(*shader, state->modifiedVertexDescriptor);
 		RE::BSGraphics::PixelShader* pixelShader = skipPixelShader ? nullptr :
 		                                                             shaderCache->GetPixelShader(*shader, state->modifiedPixelDescriptor, SIE::ShaderCache::PixelShaderLookup::Draw);
@@ -3290,7 +3291,7 @@ namespace Hooks
 					}
 				});
 
-				if (state && shaderCache && state->ShaderEnabled(RE::BSShader::Type::ImageSpace)) {
+				if (state && shaderCache && (reverseVolumetricRequired || shaderCache->IsEnabled()) && state->ShaderEnabled(RE::BSShader::Type::ImageSpace)) {
 					RE::BSImagespaceShader* isShader = CurrentlyDispatchedShader;
 					uint32_t techniqueId = CurrentComputeShaderTechniqueId;
 					bool horizontalBlur = false;

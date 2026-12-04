@@ -6,6 +6,7 @@
 #include "Common/Color.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
+#include "Common/IrradianceScale.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/MotionBlur.hlsli"
 #include "Common/Permutation.hlsli"
@@ -613,9 +614,7 @@ float3 GetEffectAmbientLighting(float skylightingDiffuse)
 #	endif
 
 #	if defined(SKYLIGHTING)
-		ambientColor = Color::IrradianceToLinear(ambientColor);
-		ambientColor *= skylightingDiffuse;
-		ambientColor = Color::IrradianceToGamma(ambientColor);
+		ambientColor = Color::ScaleIrradianceByLinear(ambientColor, skylightingDiffuse);
 #	endif
 
 #	if defined(IBL)
@@ -760,9 +759,7 @@ float3 GetLightingColor(float3 msPosition, float3 worldPosition, float2 screenPo
 		if (!SharedData::InInterior) {
 			float skylightingDiffuse = GetEffectSkylightingDiffuse(worldPosition, eyeIndex);
 
-			color = Color::IrradianceToLinear(color);
-			color *= skylightingDiffuse;
-			color = Color::IrradianceToGamma(color);
+			color = Color::ScaleIrradianceByLinear(color, skylightingDiffuse);
 		}
 #		endif
 	}

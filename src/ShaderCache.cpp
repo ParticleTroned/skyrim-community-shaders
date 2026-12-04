@@ -2810,7 +2810,7 @@ namespace SIE
 			return result;
 		}
 
-		static ID3DBlob* CompileShader(
+		static winrt::com_ptr<Util::SharedShaderBlob> CompileShader(
 			ShaderClass shaderClass,
 			const RE::BSShader& shader,
 			uint32_t descriptor,
@@ -2885,38 +2885,38 @@ namespace SIE
 			}
 
 			// check diskcache
-			ID3DBlob* shaderBlob = nullptr;
+			winrt::com_ptr<ID3DBlob> shaderBlob;
 			const bool readDiskCache = useDiskCache && cache.IsSkipUnchangedShaders();
 			auto* managedPack = useDiskCache ? GetShaderPackStore(compileState.developerMode) : nullptr;
 			if (readDiskCache && managedPack) {
-				shaderBlob = LoadShaderBlobFromPack(
+				shaderBlob.attach(LoadShaderBlobFromPack(
 					*managedPack,
 					compileState.developerMode,
 					diskPath,
 					shaderSourcePath,
-					packCompileStateDigest);
+					packCompileStateDigest));
 				if (shaderBlob) {
 					logger::debug("Loaded shader from managed pack: {}", Util::WStringToString(diskPath));
 					if (dependencyTracker && !IsSaveLoadSafeModeActive()) {
 						if (const auto dependencies = GetShaderDependencyPaths(shaderSourcePath, ShaderSourceRoot()))
 							dependencyTracker->RegisterDependencies(Util::WStringToString(shaderSourcePath), *dependencies);
 					}
+					const auto sharedBlob = Util::SharedShaderBlob::Copy(*shaderBlob.get());
 					if (!cache.AddCompletedShader(
 							key,
 							shaderClass,
 							shader,
 							descriptor,
-							shaderBlob,
+							sharedBlob,
 							diskPath,
 							compileState.digest,
 							packCompileStateDigest,
 							compileState.developerMode,
 							/*fromDisk=*/true,
 							a_taskGeneration)) {
-						shaderBlob->Release();
 						return nullptr;
 					}
-					return shaderBlob;
+					return sharedBlob;
 				}
 			}
 
@@ -2945,24 +2945,24 @@ namespace SIE
 				} else if (auto cached = ReadVerifiedCachedShaderBlob(diskPath); !cached) {
 					logger::error("Failed to load {} shader {}::{:X}", magic_enum::enum_name(shaderClass), magic_enum::enum_name(type), descriptor);
 				} else {
-					shaderBlob = cached.detach();
+					shaderBlob = std::move(cached);
 					logger::debug("Loaded shader from {}", Util::WStringToString(diskPath));
+					const auto sharedBlob = Util::SharedShaderBlob::Copy(*shaderBlob.get());
 					if (!cache.AddCompletedShader(
 							key,
 							shaderClass,
 							shader,
 							descriptor,
-							shaderBlob,
+							sharedBlob,
 							diskPath,
 							compileState.digest,
 							packCompileStateDigest,
 							compileState.developerMode,
 							/*fromDisk=*/true,
 							a_taskGeneration)) {
-						shaderBlob->Release();
 						return nullptr;
 					}
-					return shaderBlob;
+					return sharedBlob;
 				}
 			}
 
@@ -3025,7 +3025,7 @@ namespace SIE
 							shared->blob = FindReusableShaderBlob(*contentIdentity, compileState.developerMode, diskPath, path,
 								packCompileStateDigest, diskCacheGeneration, reuseSource);
 					}
-					shaderBlob = shared->blob.detach();
+					shaderBlob = std::move(shared->blob);
 					dedupeHit = shaderBlob != nullptr;
 					if (dedupeHit) {
 						if (reuseSource == ContentReuseSource::None)
@@ -3043,7 +3043,7 @@ namespace SIE
 							g_compilationTiming->set.MarkEstimateSourceCompile(g_compilationTiming->task);
 						}
 						compileResult = shared->Compile(path, pathString, defines.data(), GetShaderProfile(shaderClass),
-							flags, includeHandler, &shaderBlob, errorBlob.put());
+							flags, includeHandler, shaderBlob.put(), errorBlob.put());
 					}
 					return SUCCEEDED(compileResult);
 				},
@@ -3085,9 +3085,7 @@ namespace SIE
 						magic_enum::enum_name(shaderClass), magic_enum::enum_name(type), descriptor);
 				}
 				cache.RecordCompileFailure(key, pathString, errorText);
-				if (shaderBlob != nullptr) {
-					shaderBlob->Release();
-				}
+				shaderBlob = nullptr;
 
 				cache.AddCompletedShader(
 					key,
@@ -3117,8 +3115,7 @@ namespace SIE
 
 				const auto stripResult = D3DStripShader(shaderBlob->GetBufferPointer(), shaderBlob->GetBufferSize(), stripFlags, strippedShaderBlob.put());
 				if (SUCCEEDED(stripResult) && strippedShaderBlob) {
-					shaderBlob->Release();
-					shaderBlob = strippedShaderBlob.detach();
+					shaderBlob = std::move(strippedShaderBlob);
 					canShare = true;
 				} else {
 					logger::warn("Cannot strip shader {} for sharing (HRESULT {:08X}); keeping its original bytecode", pathString, static_cast<uint32_t>(stripResult));
@@ -3134,10 +3131,11 @@ namespace SIE
 				shared->ticket.reset();
 			}
 
+			const auto sharedBlob = Util::SharedShaderBlob::Copy(*shaderBlob.get());
 			try {
 				if (sourceDigest) {
 					cache.PersistCompiledShaderBlob(
-						shaderBlob,
+						sharedBlob.get(),
 						compileState.developerMode,
 						diskPath,
 						path,
@@ -3158,7 +3156,7 @@ namespace SIE
 					shaderClass,
 					shader,
 					descriptor,
-					shaderBlob,
+					sharedBlob,
 					diskPath,
 					compileState.digest,
 					packCompileStateDigest,
@@ -3166,10 +3164,9 @@ namespace SIE
 					false,
 					a_taskGeneration,
 					sourceDigest, canShare ? contentIdentity : std::nullopt)) {
-				shaderBlob->Release();
 				return nullptr;
 			}
-			return shaderBlob;
+			return sharedBlob;
 		}
 
 		Util::ShaderAllocation::TrailingBytesOwner<RE::BSGraphics::VertexShader> CreateVertexShader(ID3DBlob& shaderData,
@@ -3762,7 +3759,7 @@ namespace SIE
 			std::lock_guard lockGuardV(vertexShadersMutex);
 			for (auto& shaders : vertexShaders) {
 				for (auto& [id, shader] : shaders) {
-					shader->shader->Release();
+					RetireShader(shader);
 				}
 				shaders.clear();
 				graphicsShaderRevision.fetch_add(1, std::memory_order_release);
@@ -3772,7 +3769,7 @@ namespace SIE
 			std::lock_guard lockGuardP(pixelShadersMutex);
 			for (auto& shaders : pixelShaders) {
 				for (auto& [id, shader] : shaders) {
-					shader->shader->Release();
+					RetireShader(shader);
 				}
 				shaders.clear();
 				graphicsShaderRevision.fetch_add(1, std::memory_order_release);
@@ -3782,7 +3779,7 @@ namespace SIE
 			std::lock_guard lockGuardC(computeShadersMutex);
 			for (auto& shaders : computeShaders) {
 				for (auto& [id, shader] : shaders) {
-					shader->shader->Release();
+					RetireShader(shader);
 				}
 				shaders.clear();
 			}
@@ -3808,8 +3805,8 @@ namespace SIE
 	}
 
 	template <typename ShaderType, typename MutexType>
-	void ReleaseShader(ShaderType& shaders,
-		MutexType& mutex, RE::BSShader::Type type, uint32_t descriptor, std::atomic_uint64_t* revision = nullptr)
+	void ShaderCache::ReleaseShader(ShaderType& shaders,
+		MutexType& mutex, RE::BSShader::Type type, uint32_t descriptor, std::atomic_uint64_t* revision)
 	{
 		std::lock_guard<MutexType> lockGuard(mutex);
 
@@ -3817,10 +3814,7 @@ namespace SIE
 			auto& shaderMap = shaders[static_cast<size_t>(type)];
 			auto shaderIt = shaderMap.find(descriptor);
 			if (shaderIt != shaderMap.end()) {
-				auto& shaderPtr = shaderIt->second;
-				if (shaderPtr && shaderPtr->shader) {
-					shaderPtr->shader->Release();
-				}
+				RetireShader(shaderIt->second);
 				shaderMap.erase(shaderIt);
 				if (revision)
 					revision->fetch_add(1, std::memory_order_release);
@@ -3986,17 +3980,17 @@ namespace SIE
 			std::scoped_lock lock(vertexShadersMutex, pixelShadersMutex, computeShadersMutex, mapMutex, compilationSet.compilationMutex);
 			compilationSet.ClearTypeLocked(a_type);
 			for (auto& [id, shader] : vertexShaders[static_cast<size_t>(a_type)]) {
-				shader->shader->Release();
+				RetireShader(shader);
 			}
 			vertexShaders[static_cast<size_t>(a_type)].clear();
 			graphicsShaderRevision.fetch_add(1, std::memory_order_release);
 			for (auto& [id, shader] : pixelShaders[static_cast<size_t>(a_type)]) {
-				shader->shader->Release();
+				RetireShader(shader);
 			}
 			pixelShaders[static_cast<size_t>(a_type)].clear();
 			graphicsShaderRevision.fetch_add(1, std::memory_order_release);
 			for (auto& [id, shader] : computeShaders[static_cast<size_t>(a_type)]) {
-				shader->shader->Release();
+				RetireShader(shader);
 			}
 			computeShaders[static_cast<size_t>(a_type)].clear();
 			const std::string_view typeName = magic_enum::enum_name(a_type);
@@ -4021,6 +4015,43 @@ namespace SIE
 		if (pendingClear.exchange(false, std::memory_order_acq_rel)) {
 			Clear();
 		}
+		DrainRetiredShaders();
+	}
+
+	void ShaderCache::DrainRetiredShaders()
+	{
+		if (!pendingShaderRetirement.load(std::memory_order_acquire))
+			return;
+		decltype(retiredVertexShaders) vertices;
+		decltype(retiredPixelShaders) pixels;
+		decltype(retiredComputeShaders) computes;
+		{
+			std::lock_guard lock(retiredShadersMutex);
+			vertices.swap(retiredVertexShaders);
+			pixels.swap(retiredPixelShaders);
+			computes.swap(retiredComputeShaders);
+			pendingShaderRetirement.store(false, std::memory_order_release);
+		}
+		// State::Reset runs after rendering; workers never touch engine binding state.
+		// D3D retains references to shaders still used by submitted GPU commands.
+		auto* state = globals::state;
+		for (const auto& retired : vertices) {
+			const auto* shader = retired.wrapper.get();
+			if (globals::game::currentVertexShader && *globals::game::currentVertexShader == shader)
+				*globals::game::currentVertexShader = nullptr;
+			if (state && state->techniqueShaderSelection.vertex == shader)
+				state->techniqueShaderSelection.vertex = nullptr;
+		}
+		for (const auto& retired : pixels) {
+			const auto* shader = retired.wrapper.get();
+			if (globals::game::currentPixelShader && *globals::game::currentPixelShader == shader) {
+				*globals::game::currentPixelShader = nullptr;
+				if (state)
+					state->selectedCustomPixelShaderType = RE::BSShader::Type::None;
+			}
+			if (state && state->techniqueShaderSelection.pixel == shader)
+				state->techniqueShaderSelection.pixel = nullptr;
+		}
 	}
 
 	namespace
@@ -4040,7 +4071,7 @@ namespace SIE
 		ShaderClass shaderClass,
 		const RE::BSShader& shader,
 		uint32_t descriptor,
-		ID3DBlob* a_blob,
+		const winrt::com_ptr<Util::SharedShaderBlob>& a_blob,
 		const std::wstring& a_diskPath,
 		const Util::ContentHash::Hash128& a_compileStateDigest,
 		const Util::ContentHash::Hash128& a_packCompileStateDigest,
@@ -4112,7 +4143,7 @@ namespace SIE
 				a_packCompileStateDigest,
 				a_developerMode,
 				a_sourceDigest,
-				Microsoft::WRL::ComPtr<ID3DBlob>{ fromDisk ? nullptr : a_blob },
+				Microsoft::WRL::ComPtr<ID3DBlob>{ fromDisk ? nullptr : a_blob.get() },
 				std::move(a_contentIdentity)
 			};
 
@@ -4140,7 +4171,7 @@ namespace SIE
 		return a_blob != nullptr && !evicted;
 	}
 
-	std::pair<ShaderCache::ClaimResult, ID3DBlob*> ShaderCache::ClaimCompilation(
+	std::pair<ShaderCache::ClaimResult, winrt::com_ptr<Util::SharedShaderBlob>> ShaderCache::ClaimCompilation(
 		const std::string& key,
 		RE::BSShader::Type a_type,
 		std::optional<uint64_t> a_taskGeneration)
@@ -4230,7 +4261,7 @@ namespace SIE
 		ApplyDeferredEviction(key);
 	}
 
-	ID3DBlob* ShaderCache::GetCompletedShader(const std::string& a_key)
+	winrt::com_ptr<Util::SharedShaderBlob> ShaderCache::GetCompletedShader(const std::string& a_key)
 	{
 		std::string type = SIE::SShaderCache::GetTypeFromShaderString(a_key);
 		UpdateShaderModifiedTime(type);
@@ -4250,14 +4281,14 @@ namespace SIE
 		return nullptr;
 	}
 
-	ID3DBlob* ShaderCache::GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader,
+	winrt::com_ptr<Util::SharedShaderBlob> ShaderCache::GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader,
 		uint32_t descriptor)
 	{
 		auto key = SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, true);
 		return GetCompletedShader(key);
 	}
 
-	ID3DBlob* ShaderCache::GetCompletedShader(const ShaderCompilationTask& a_task)
+	winrt::com_ptr<Util::SharedShaderBlob> ShaderCache::GetCompletedShader(const ShaderCompilationTask& a_task)
 	{
 		auto key = a_task.GetString();
 		return GetCompletedShader(key);
@@ -4613,7 +4644,7 @@ namespace SIE
 
 		if (key && sourceDigest && !IsTaskStale(taskGeneration)) {
 			try {
-				PersistCompiledShaderBlob(blob.get(), request.developerMode, key->diskPath,
+				PersistCompiledShaderBlob(Util::SharedShaderBlob::Copy(*blob.get()).get(), request.developerMode, key->diskPath,
 					request.source, key->looseDigest, key->packDigest, *sourceDigest, diskGeneration, true);
 			} catch (const std::exception& error) {
 				logger::warn("Cannot persist standalone shader {}; retaining it in memory: {}", request.source.string(), error.what());
@@ -4625,7 +4656,7 @@ namespace SIE
 	}
 
 	void ShaderCache::PersistCompiledShaderBlob(
-		ID3DBlob* a_shaderBlob,
+		Util::SharedShaderBlob* a_shaderBlob,
 		bool a_developerMode,
 		const std::wstring& a_diskPath,
 		const std::filesystem::path& a_shaderPath,
@@ -5426,7 +5457,7 @@ namespace SIE
 				continue;
 
 			auto* shaderBlob = record.compiledBlob.Get();
-			if (!shaderBlob || !record.sourceDigest || GetCompletedShader(record.key) != shaderBlob)
+			if (!shaderBlob || !record.sourceDigest || GetCompletedShader(record.key).get() != shaderBlob)
 				continue;
 
 			const bool managedLane = GetShaderPackStore(record.developerMode) != nullptr;
@@ -5674,55 +5705,52 @@ namespace SIE
 
 	void ShaderCache::SetFileWatcher(bool value)
 	{
-		const bool oldValue = useFileWatcher.exchange(value, std::memory_order_acq_rel);
-		if (value && !oldValue)
+		if (value)
 			StartFileWatcher();
-		else if (!value && oldValue)
+		else
 			StopFileWatcher();
 	}
 
 	void ShaderCache::StartFileWatcher()
 	{
-		logger::info("Starting FileWatcher");
-		if (!fileWatcher) {
-			fileWatcher = new efsw::FileWatcher();
-			listener = new UpdateListener(dependencyTracker.get());
-			// Add a folder to watch, and get the efsw::WatchID
-			// Reporting the files and directories changes to the instance of the listener
-			watchID = fileWatcher->addWatch("Data\\Shaders", listener, true);
-			// Start watching asynchronously the directories
+		std::lock_guard lock(fileWatcherMutex);
+		if (fileWatcher && listener && !listener->HasFailed())
+			return;
+		useFileWatcher.store(false, std::memory_order_release);
+		fileWatcher.reset();
+		listener.reset();
+		try {
+			listener = std::make_unique<UpdateListener>(dependencyTracker.get(), useFileWatcher);
+			fileWatcher = std::make_unique<efsw::FileWatcher>();
+			watchID = fileWatcher->addWatch("Data\\Shaders", listener.get(), true);
+			if (watchID < 0)
+				throw std::runtime_error(std::format("Cannot watch shader directory (efsw error {})", watchID));
+			useFileWatcher.store(true, std::memory_order_release);
+			listener->Start();
 			fileWatcher->watch();
-			std::string pathStr = "";
-			for (auto path : fileWatcher->directories()) {
-				pathStr += std::format("{}; ", path);
-			}
-			logger::debug("ShaderCache watching for changes in {}", pathStr);
-			// Capture listener by value so the thread does not race with StopFileWatcher()
-			// nulling this->listener before the thread has had a chance to start.
-			auto* capturedListener = listener;
-			capturedListener->fileWatcherThread = std::jthread([capturedListener]() {
-				capturedListener->processQueue();
-			});
-		} else {
-			logger::debug("ShaderCache already enabled");
+			logger::info("Shader file watcher started");
+		} catch (const std::exception& e) {
+			useFileWatcher.store(false, std::memory_order_release);
+			fileWatcher.reset();
+			listener.reset();
+			logger::error("Shader file watcher disabled: {}", e.what());
+		} catch (...) {
+			useFileWatcher.store(false, std::memory_order_release);
+			fileWatcher.reset();
+			listener.reset();
+			logger::error("Shader file watcher disabled: unknown startup failure");
 		}
 	}
 
 	void ShaderCache::StopFileWatcher()
 	{
-		logger::info("Stopping FileWatcher");
-		// Set flag first so processQueue()'s loop condition becomes false before we join.
+		std::lock_guard lock(fileWatcherMutex);
 		useFileWatcher.store(false, std::memory_order_release);
-		if (fileWatcher) {
-			fileWatcher->removeWatch(watchID);
-			fileWatcher = nullptr;
-		}
-		if (listener) {
-			// ~jthread() calls request_stop() + join(); processQueue() exits when
-			// UseFileWatcher() returns false (set above).
-			delete listener;
-			listener = nullptr;
-		}
+		if (listener)
+			listener->Stop();
+		// Stop callback production before releasing the listener's queue and mutex.
+		fileWatcher.reset();
+		listener.reset();
 	}
 
 	bool ShaderCache::UpdateShaderModifiedTime(const std::string& a_type, boolean a_forceUpdate)
@@ -5786,7 +5814,7 @@ namespace SIE
 
 			auto device = globals::d3d::device;
 
-			auto newShader = SShaderCache::CreateVertexShader(*shaderBlob, shader, descriptor);
+			auto newShader = SShaderCache::CreateVertexShader(*shaderBlob.get(), shader, descriptor);
 
 			winrt::com_ptr<ID3D11VertexShader> driverShader;
 			const auto result = device->CreateVertexShader(shaderBlob->GetBufferPointer(),
@@ -5833,7 +5861,7 @@ namespace SIE
 
 			auto device = globals::d3d::device;
 
-			auto newShader = SShaderCache::CreatePixelShader(*shaderBlob, shader, descriptor);
+			auto newShader = SShaderCache::CreatePixelShader(*shaderBlob.get(), shader, descriptor);
 			if (!newShader)
 				return nullptr;
 
@@ -5881,7 +5909,7 @@ namespace SIE
 
 			auto device = globals::d3d::device;
 
-			auto newShader = SShaderCache::CreateComputeShader(*shaderBlob, shader,
+			auto newShader = SShaderCache::CreateComputeShader(*shaderBlob.get(), shader,
 				descriptor);
 
 			winrt::com_ptr<ID3D11ComputeShader> driverShader;
@@ -7464,8 +7492,8 @@ namespace SIE
 			timing.enabled ? fmt::format("Elapsed/Estimated Time: {}/{}", elapsed, estimated) : fmt::format("Elapsed Time: {}", elapsed));
 	}
 
-	UpdateListener::UpdateListener(ShaderFileDependencyTracker* deps_) :
-		deps(deps_) {}
+	UpdateListener::UpdateListener(ShaderFileDependencyTracker* deps_, std::atomic_bool& a_enabled) :
+		deps(deps_), enabled(a_enabled) {}
 
 	void UpdateListener::UpdateCache(const std::filesystem::path& filePath, SIE::ShaderCache* cache, bool& fileDone)
 	{
@@ -7545,62 +7573,107 @@ namespace SIE
 		fileDone = false;
 	}
 
-	void UpdateListener::processQueue()
+	UpdateListener::~UpdateListener()
 	{
-		// File observation is latency-sensitive but not CPU-intensive. Do not inherit
-		// the compiler workers' Idle priority under a High-priority game process.
+		Stop();
+	}
+
+	void UpdateListener::Start()
+	{
+		fileWatcherThread = std::jthread([this](std::stop_token a_stop) {
+			try {
+				processQueue(a_stop);
+			} catch (const std::exception& e) {
+				failed.store(true, std::memory_order_release);
+				enabled.store(false, std::memory_order_release);
+				logger::error("Shader file watcher stopped: {}; toggle it to retry", e.what());
+			} catch (...) {
+				failed.store(true, std::memory_order_release);
+				enabled.store(false, std::memory_order_release);
+				logger::error("Shader file watcher stopped: unknown failure; toggle it to retry");
+			}
+		});
+	}
+
+	void UpdateListener::Stop()
+	{
+		if (fileWatcherThread.joinable()) {
+			fileWatcherThread.request_stop();
+			actionCV.notify_all();
+			fileWatcherThread.join();
+		}
+	}
+
+	void UpdateListener::processQueue(std::stop_token a_stop)
+	{
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-		std::unique_lock lock(actionMutex, std::defer_lock);
-		auto cache = globals::shaderCache;
-		while (cache->UseFileWatcher()) {
-			lock.lock();
-			if (!queue.empty()) {
+		auto* cache = globals::shaderCache;
+		while (!a_stop.stop_requested() && !failed.load(std::memory_order_acquire)) {
+			std::vector<fileAction> batch;
+			{
+				std::unique_lock lock(actionMutex);
+				if (!actionCV.wait(lock, a_stop, [this] { return failed.load(std::memory_order_acquire) || !queue.empty(); }) ||
+					failed.load(std::memory_order_acquire))
+					return;
 				if (IsSaveLoadSafeModeActive()) {
-					lock.unlock();
-					std::this_thread::sleep_for(std::chrono::milliseconds(100));
+					actionCV.wait_for(lock, a_stop, std::chrono::milliseconds(100), [] { return !IsSaveLoadSafeModeActive(); });
 					continue;
 				}
-
-				for (fileAction fAction : queue) {
-					const std::filesystem::path filePath = std::filesystem::path(std::format("{}\\{}", fAction.dir, fAction.filename));
-					bool fileDone = false;
-					switch (fAction.action) {
-					case efsw::Actions::Add:
-						logger::debug("Detected Added path {}", filePath.string());
-						UpdateCache(filePath, cache, fileDone);
-						break;
-					case efsw::Actions::Delete:
-						logger::debug("Detected Deleted path {}", filePath.string());
-						break;
-					case efsw::Actions::Modified:
-						if (!std::filesystem::is_directory(filePath)) {
-							logger::debug("Detected Changed path {}", filePath.string());
-						}
-						UpdateCache(filePath, cache, fileDone);
-						break;
-					case efsw::Actions::Moved:
-						logger::debug("Detected Moved path {}", filePath.string());
-						break;
-					default:
-						logger::error("Filewatcher received invalid action {}", magic_enum::enum_name(fAction.action));
-					}
-					if (fileDone)
-						continue;
-				}
-				queue.clear();
+				batch.swap(queue);
 			}
-			lock.unlock();
-			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			for (const fileAction& fAction : batch) {
+				if (a_stop.stop_requested())
+					return;
+				const std::filesystem::path filePath = std::filesystem::path(std::format("{}\\{}", fAction.dir, fAction.filename));
+				bool fileDone = false;
+				switch (fAction.action) {
+				case efsw::Actions::Add:
+					logger::debug("Detected Added path {}", filePath.string());
+					UpdateCache(filePath, cache, fileDone);
+					break;
+				case efsw::Actions::Delete:
+					logger::debug("Detected Deleted path {}", filePath.string());
+					break;
+				case efsw::Actions::Modified:
+					if (!std::filesystem::is_directory(filePath)) {
+						logger::debug("Detected Changed path {}", filePath.string());
+					}
+					UpdateCache(filePath, cache, fileDone);
+					break;
+				case efsw::Actions::Moved:
+					logger::debug("Detected Moved path {}", filePath.string());
+					break;
+				default:
+					logger::error("Filewatcher received invalid action {}", magic_enum::enum_name(fAction.action));
+				}
+				if (fileDone)
+					continue;
+			}
 		}
-		queue.clear();
 	}
 
 	void UpdateListener::handleFileAction(efsw::WatchID watchid, const std::string& dir, const std::string& filename, efsw::Action action, std::string oldFilename)
 	{
-		std::lock_guard lock(actionMutex);
-		if (queue.empty() || (queue.back().action != action && queue.back().filename != filename)) {
-			// only add if not a duplicate; esfw is very spammy
-			queue.push_back({ watchid, dir, filename, action, oldFilename });
+		try {
+			std::lock_guard lock(actionMutex);
+			if (failed.load(std::memory_order_acquire))
+				return;
+			if (queue.empty() || queue.back().watchID != watchid || queue.back().dir != dir ||
+				queue.back().action != action || queue.back().filename != filename || queue.back().oldFilename != oldFilename) {
+				// Only identical events can be coalesced without losing a changed path.
+				queue.push_back({ watchid, dir, filename, action, oldFilename });
+				actionCV.notify_one();
+			}
+		} catch (const std::exception& e) {
+			enabled.store(false, std::memory_order_release);
+			if (!failed.exchange(true, std::memory_order_acq_rel))
+				logger::error("Shader file watcher cannot queue changes: {}; toggle it to retry", e.what());
+			actionCV.notify_all();
+		} catch (...) {
+			enabled.store(false, std::memory_order_release);
+			if (!failed.exchange(true, std::memory_order_acq_rel))
+				logger::error("Shader file watcher cannot queue changes: unknown failure; toggle it to retry");
+			actionCV.notify_all();
 		}
 	}
 }

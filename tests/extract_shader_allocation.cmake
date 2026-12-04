@@ -3,7 +3,7 @@ file(READ "${PROJECT_ROOT}/src/ShaderCache.h" _header)
 file(READ "${PROJECT_ROOT}/src/ShaderCache.cpp" _source)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 extract_between(
-    "${_header}" "template <typename ShaderType" "std::atomic_bool isEnabled"
+    "${_header}" "template <typename ShaderType" "template <class Owner>"
     "shader_allocation_cache_under_test.h"
 )
 extract_between(

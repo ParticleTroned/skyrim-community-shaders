@@ -1391,12 +1391,14 @@ int main() {
     def test_retained_cache_resources(self):
         source = (ROOT / "src/ShaderCache.cpp").read_text(encoding="utf-8")
         methods = "template <typename Interface, typename Cache>\n" + block(source, "winrt::com_ptr<Interface> RetainShaderResource(")
-        methods += "\ntemplate <typename ShaderType, typename MutexType>\n" + block(source, "void ReleaseShader(")
+        methods += "\ntemplate <typename ShaderType, typename MutexType>\n" + block(source, "void ShaderCache::ReleaseShader(")
         for signature in ("winrt::com_ptr<ID3D11VertexShader> ShaderCache::RetainVertexShader(",
                           "winrt::com_ptr<ID3D11PixelShader> ShaderCache::RetainPixelShader(",
                           "void ShaderCache::EvictShaderResources("):
             methods += "\n" + block(source, signature)
         driver = r"""
+#include "Utils/RetiredShader.h"
+#include <vector>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -1441,6 +1443,10 @@ struct ShaderCache {
     struct Entry { Resource* shader; };
     using Cache = std::array<std::unordered_map<uint32_t, std::unique_ptr<Entry>>, 1>;
     Cache vertexShaders, pixelShaders, computeShaders;
+    std::vector<Util::RetiredShader<std::unique_ptr<Entry>>> retired;
+    void RetireShader(std::unique_ptr<Entry>& entry) { retired.emplace_back(std::move(entry)); }
+    template <typename ShaderType, typename MutexType>
+    void ReleaseShader(ShaderType&, MutexType&, RE::BSShader::Type, uint32_t, std::atomic_uint64_t* = nullptr);
     std::mutex vertexShadersMutex, pixelShadersMutex, computeShadersMutex;
     std::atomic_uint64_t graphicsShaderRevision{0};
     bool enabled = true, evictDuringLookup = false;
@@ -1474,7 +1480,9 @@ int main() {
             auto held = retain();
             assert(held && resource.references == 2);
             cache.EvictShaderResources(RE::BSShader::Type::Grass, 8, stage);
-            assert(cache.graphicsShaderRevision == 1 && resource.references == 1);
+            assert(cache.graphicsShaderRevision == 1 && resource.references == 2);
+            cache.retired.clear();
+            assert(resource.references == 1);
             assert(!retain());
             cache.EvictShaderResources(RE::BSShader::Type::Grass, 8, stage);
             assert(cache.graphicsShaderRevision == 1);
@@ -1483,7 +1491,9 @@ int main() {
         resource.references = 1;
         map[0][8] = std::make_unique<ShaderCache::Entry>(&resource);
         cache.evictDuringLookup = true;
-        assert(!retain() && resource.references == 0 && cache.graphicsShaderRevision == 2);
+        assert(!retain() && resource.references == 1 && cache.graphicsShaderRevision == 2);
+        cache.retired.clear();
+        assert(resource.references == 0);
     }
 }
 """.replace("METHODS", methods)

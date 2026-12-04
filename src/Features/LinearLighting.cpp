@@ -264,7 +264,7 @@ bool LinearLighting::IsRuntimeEnabled() const
 		return false;
 
 	auto state = globals::state;
-	if (state && state->IsMainOrLoadingMenuOpen())
+	if (state && (state->IsMainOrLoadingMenuOpen() || state->IsFlatWorldMapOpen()))
 		return false;
 
 	if (IsDisabledForCurrentCell())

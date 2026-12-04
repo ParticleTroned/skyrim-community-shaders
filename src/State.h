@@ -432,6 +432,9 @@ public:
 	bool isMainMenuOpen = false;
 	bool isLoadingMenuOpen = false;
 	bool isMapMenuOpen = false;
+	bool flatWorldMapLoaded = false;
+	/** Identifies flat map artwork while its companion plugin is loaded. */
+	bool IsFlatWorldMapOpen() const { return isMapMenuOpen && flatWorldMapLoaded; }
 	bool IsMainOrLoadingMenuOpen() const { return isMainMenuOpen || isLoadingMenuOpen; }
 	bool IsMainOrLoadingMenuOpen(RE::UI* ui) const
 	{

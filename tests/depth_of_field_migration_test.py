@@ -62,6 +62,15 @@ class DepthOfFieldMigrationTests(unittest.TestCase):
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_override_order_routing_and_personal_precedence(self):
+        self.check_case("override-order")
+
+    def test_override_discovery_bounds_failure_and_recovery(self):
+        self.check_case("override-discovery-boundaries")
+
+    def test_override_initial_overflow_keeps_providers_inactive(self):
+        self.check_case("override-initial-overflow")
+
     def test_godray_context_migration_and_precedence(self):
         self.check_case("godray-context-migration")
 

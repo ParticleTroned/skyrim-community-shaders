@@ -1,11 +1,12 @@
 #pragma once
 
+#include "TerrainVariationPolicy.h"
+
 #include <atomic>
 
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 
 /** @brief Reduces terrain texture tiling artifacts by adding stochastic variation to texture sampling. */
 struct TerrainVariation : Feature
@@ -82,8 +83,8 @@ private:
 		bool landscape = false;
 	};
 	std::shared_mutex meshTextureMutex;
-	std::unordered_set<std::string> landscapeDiffusePaths;
-	bool landscapeDiffusePathsAvailable = false;
+	TerrainVariationPolicy::TexturePathSet landscapeDiffusePaths;
+	TerrainVariationPolicy::TexturePathSet landscapeDiffuseFileNames;
 	std::unordered_map<const char*, CachedTexture> meshTextureCache;
 	std::atomic<uint64_t> meshTextureGeneration{ 0 };
 

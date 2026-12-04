@@ -39,8 +39,10 @@ void TerrainVariation::DrawSettings()
 		SetMeshSupportEnabled(meshSupport);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::TextUnformatted(
-			"Reduces texture repetition on eligible cliffs and ground meshes.\n"
+			"Reduces repetition on meshes using terrain textures or their copies.\n"
+			"Copies must share a filename and be in a landscape folder.\n"
 			"Keeps foliage, trees, decals and clamped textures unchanged.\n"
+			"Requires loaded landscape records.\n"
 			"Additional texture sampling may increase GPU cost.");
 	}
 }
@@ -80,16 +82,21 @@ void TerrainVariation::SetMeshSupportEnabled(bool a_enabled)
 
 void TerrainVariation::DataLoaded()
 {
-	std::unordered_set<std::string> paths;
-	bool pathsAvailable = false;
+	TerrainVariationPolicy::TexturePathSet paths;
+	TerrainVariationPolicy::TexturePathSet fileNames;
 	if (auto* dataHandler = RE::TESDataHandler::GetSingleton()) {
-		pathsAvailable = true;
-		auto addTextureSet = [&paths](RE::BGSTextureSet* textureSet) {
+		auto addTextureSet = [&paths, &fileNames](RE::BGSTextureSet* textureSet) {
 			if (!textureSet)
 				return;
 			const auto* path = textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse);
-			if (path && *path)
-				paths.insert(TerrainVariationPolicy::CanonicaliseTexturePath(path));
+			if (!path || !*path)
+				return;
+			auto canonical = TerrainVariationPolicy::CanonicaliseTexturePath(path);
+			if (!TerrainVariationPolicy::IsMeshDiffusePathAllowed(canonical))
+				return;
+			const auto [it, inserted] = paths.insert(std::move(canonical));
+			if (inserted)
+				fileNames.emplace(TerrainVariationPolicy::GetTextureFileName(*it));
 		};
 		for (auto* landTexture : dataHandler->GetFormArray<RE::TESLandTexture>()) {
 			if (!landTexture)
@@ -98,14 +105,14 @@ void TerrainVariation::DataLoaded()
 			addTextureSet(Util::GetSeasonalSwap(landTexture->textureSet));
 		}
 	} else {
-		logger::warn("TerrainVariation: landscape records unavailable; mesh support uses texture directory matching");
+		logger::warn("TerrainVariation: landscape records unavailable; mesh support will not match meshes");
 	}
 	const std::unique_lock lock(meshTextureMutex);
 	landscapeDiffusePaths.swap(paths);
-	landscapeDiffusePathsAvailable = pathsAvailable;
+	landscapeDiffuseFileNames.swap(fileNames);
 	meshTextureCache.clear();
 	meshTextureGeneration.fetch_add(1, std::memory_order_release);
-	logger::info("TerrainVariation: collected {} landscape diffuse paths", landscapeDiffusePaths.size());
+	logger::info("TerrainVariation: collected {} landscape diffuse paths ({} filenames)", landscapeDiffusePaths.size(), landscapeDiffuseFileNames.size());
 }
 
 bool TerrainVariation::IsLandscapeDiffuseTexture(const RE::BSFixedString& a_name)
@@ -117,12 +124,16 @@ bool TerrainVariation::IsLandscapeDiffuseTexture(const RE::BSFixedString& a_name
 		const std::shared_lock lock(meshTextureMutex);
 		if (const auto it = meshTextureCache.find(key); it != meshTextureCache.end())
 			return it->second.landscape;
+		if (landscapeDiffusePaths.empty())
+			return false;
 	}
 	const std::unique_lock lock(meshTextureMutex);
 	if (const auto it = meshTextureCache.find(key); it != meshTextureCache.end())
 		return it->second.landscape;
+	if (landscapeDiffusePaths.empty())
+		return false;
 	const auto canonical = TerrainVariationPolicy::CanonicaliseTexturePath(key);
-	const bool landscape = TerrainVariationPolicy::IsLandscapeDiffusePath(canonical, landscapeDiffusePaths, landscapeDiffusePathsAvailable);
+	const bool landscape = TerrainVariationPolicy::IsLandscapeDiffusePath(canonical, landscapeDiffusePaths, landscapeDiffuseFileNames);
 	meshTextureCache.emplace(key, CachedTexture{ a_name, landscape });
 	return landscape;
 }

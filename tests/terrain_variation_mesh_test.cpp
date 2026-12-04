@@ -197,8 +197,8 @@ struct TerrainVariation
 		bool landscape = false;
 	};
 	std::shared_mutex meshTextureMutex;
-	std::unordered_set<std::string> landscapeDiffusePaths;
-	bool landscapeDiffusePathsAvailable = false;
+	TerrainVariationPolicy::TexturePathSet landscapeDiffusePaths;
+	TerrainVariationPolicy::TexturePathSet landscapeDiffuseFileNames;
 	std::unordered_map<const char*, CachedTexture> meshTextureCache;
 	std::atomic<uint64_t> meshTextureGeneration{ 0 };
 	bool IsMeshSupportEnabled() const { return loaded && settings.enableMeshSupport != 0; }
@@ -219,22 +219,26 @@ void Require(bool condition, const char* message)
 void TestPathPolicy()
 {
 	using namespace TerrainVariationPolicy;
-	const std::unordered_set<std::string> registered{ "landscape/dirt.dds", "custom/ground.dds", "seasonal/snow.dds", "landscape/trees/bark.dds", "../custom/ground.dds" };
+	const TexturePathSet registered{ "landscape/dirt.dds", "custom/ground.dds", "seasonal/snow.dds", "landscape/trees/bark.dds", "../custom/ground.dds" };
+	const TexturePathSet names{ "dirt.dds", "ground.dds", "snow.dds" };
 	Require(CanonicaliseTexturePath("Data\\Textures\\LANDSCAPE\\Dirt.DDS") == "landscape/dirt.dds", "case and separators must normalize");
-	Require(IsLandscapeDiffusePath(CanonicaliseTexturePath("Textures/Custom/Ground.dds"), registered, true), "registered custom terrain path must match");
-	for (const auto* path : { "landscape/dirt.dds", "custom/ground.dds", "seasonal/snow.dds" })
-		Require(IsLandscapeDiffusePath(path, registered, true), "registered landscape path rejected");
-	for (const auto* path : { "landscape/dirtcliffs/dirtcliffsroots01.dds", "landscape/trees_extra/rock.dds" }) {
-		Require(!IsLandscapeDiffusePath(path, registered, true), "directory alone must not override loaded records");
-		Require(!IsLandscapeDiffusePath(path, {}, true), "an available empty record set must not use directory fallback");
-		Require(IsLandscapeDiffusePath(path, {}, false), "unavailable records must retain directory fallback");
+	Require(IsLandscapeDiffusePath(CanonicaliseTexturePath("Textures/Custom/Ground.dds"), registered, names), "registered custom terrain path must match");
+	for (const auto* path : { "landscape/dirt.dds", "custom/ground.dds", "seasonal/snow.dds",
+			 "landscape/rocks/ground.dds", "pbr/landscape/rocks/ground.dds", "landscape/mountains/dirt.dds", "landscape/snow/snow.dds" }) {
+		Require(IsLandscapeDiffusePath(path, registered, names), "registered texture or landscape copy rejected");
+		Require(!IsLandscapeDiffusePath(path, {}, {}), "missing or empty records must fail closed");
 	}
-	Require(!IsLandscapeDiffusePath("custom/ground.dds", {}, false), "directory fallback must not admit unrelated paths");
-	for (const auto* path : { "", "landscape/", "landscapes/dirt.dds", "architecture/rock.dds", "landscape/trees/bark.dds",
+	Require(names.contains(std::string_view("ground.dds")), "filename index must accept a non-owning lookup");
+	for (const auto* path : { "landscape/dirtcliffs/dirtcliffsroots01.dds", "landscape/trees_extra/rock.dds", "architecture/ground.dds", "landscapes/ground.dds" }) {
+		Require(!IsLandscapeDiffusePath(path, registered, names), "unrelated textures must remain excluded");
+		Require(!IsLandscapeDiffusePath(path, {}, {}), "directory alone must not qualify a texture");
+	}
+	for (const auto* path : { "", ".", "..", "landscape/", "landscape/trees/bark.dds", "pbr/landscape/trees/ground.dds",
 			 "landscape/../trees/bark.dds", "../custom/ground.dds", "/landscape/dirt.dds", "c:/landscape/dirt.dds", "landscape//dirt.dds", "landscape/./dirt.dds" }) {
-		Require(!IsLandscapeDiffusePath(path, registered, true), "unsafe or unrelated path selected from records");
-		Require(!IsLandscapeDiffusePath(path, {}, false), "unsafe or unrelated path selected by directory fallback");
+		Require(!IsMeshDiffusePathAllowed(path), "unsafe or tree texture must not populate either index");
+		Require(!IsLandscapeDiffusePath(path, registered, names), "unsafe or tree path selected from records");
 	}
+	Require(IsLandscapeDiffusePath("landscape/trees_extra/ground.dds", registered, names), "tree exclusion must match a directory component");
 }
 
 void TestRecordLoadingAndCache()
@@ -245,16 +249,17 @@ void TestRecordLoadingAndCache()
 	const RE::BSFixedString ground = "textures/custom/ground.dds";
 	const RE::BSFixedString snow = "textures/seasonal/snow.dds";
 	feature.DataLoaded();
-	Require(feature.IsLandscapeDiffuseTexture(roots), "missing data handler must permit directory fallback");
+	Require(!feature.IsLandscapeDiffuseTexture(roots), "missing data handler must reject directory-only guesses");
 	Require(!feature.IsLandscapeDiffuseTexture(ground), "missing records must reject unrelated directories");
-	Require(feature.IsLandscapeDiffuseTexture(roots), "cached directory fallback must remain eligible");
+	Require(!feature.IsLandscapeDiffuseTexture(roots), "repeated lookup without records must remain ineligible");
+	Require(feature.meshTextureCache.empty(), "unavailable records must not allocate per-texture cache entries");
 	Require(!feature.IsLandscapeDiffuseTexture(ground), "cached rejection must remain ineligible");
 	Require(!feature.IsLandscapeDiffuseTexture({}), "null texture names must be rejected");
 	Require(!feature.IsLandscapeDiffuseTexture(""), "empty texture names must be rejected");
 
 	RE::TESDataHandler::singleton = &handler;
 	feature.DataLoaded();
-	Require(!feature.IsLandscapeDiffuseTexture(roots), "available empty records must invalidate cached directory fallback");
+	Require(!feature.IsLandscapeDiffuseTexture(roots), "available empty records must reject unregistered textures");
 	Require(!feature.IsLandscapeDiffuseTexture(ground), "available empty records must reject custom textures");
 
 	RE::BGSTextureSet seasonal{ "DATA\\Textures\\Seasonal\\Snow.DDS" };
@@ -264,14 +269,21 @@ void TestRecordLoadingAndCache()
 	RE::BGSTextureSet nullPath;
 	RE::BGSTextureSet malformed{ "landscape/../trees/bark.dds" };
 	RE::BGSTextureSet tree{ "landscape/trees/bark.dds" };
+	RE::BGSTextureSet prefixedTree{ "pbr/landscape/trees/branches.dds" };
 	RE::TESLandTexture dirtRecord{ &dirt }, customRecord{ &custom }, emptyRecord{ &empty }, nullPathRecord{ &nullPath },
-		nullSetRecord, malformedRecord{ &malformed }, treeRecord{ &tree };
-	handler.records = { nullptr, &nullSetRecord, &nullPathRecord, &emptyRecord, &dirtRecord, &customRecord, &malformedRecord, &treeRecord };
+		nullSetRecord, malformedRecord{ &malformed }, treeRecord{ &tree }, prefixedTreeRecord{ &prefixedTree };
+	handler.records = { nullptr, &nullSetRecord, &nullPathRecord, &emptyRecord, &dirtRecord, &customRecord, &malformedRecord, &treeRecord, &prefixedTreeRecord };
 	feature.DataLoaded();
 	Require(!feature.IsLandscapeDiffuseTexture(roots), "loaded records must reject unregistered cliff roots");
 	Require(feature.IsLandscapeDiffuseTexture(ground), "loading registered custom texture must invalidate cached rejection");
 	Require(feature.IsLandscapeDiffuseTexture("textures/landscape/dirt.dds"), "base landscape texture paths must normalize");
 	Require(feature.IsLandscapeDiffuseTexture(snow), "seasonal texture paths must normalize");
+	Require(feature.IsLandscapeDiffuseTexture("textures/pbr/landscape/rocks/ground.dds"), "custom record must qualify a prefixed landscape copy");
+	Require(feature.IsLandscapeDiffuseTexture("textures/landscape/snow/snow.dds"), "seasonal record must qualify its landscape copy");
+	Require(!feature.IsLandscapeDiffuseTexture("textures/architecture/ground.dds"), "filename matches outside landscape must not qualify");
+	Require(!feature.IsLandscapeDiffuseTexture("textures/landscape/rocks/bark.dds"), "malformed or tree records must not poison filename matching");
+	Require(!feature.IsLandscapeDiffuseTexture("textures/landscape/rocks/branches.dds"), "prefixed tree records must not poison filename matching");
+	Require(feature.landscapeDiffusePaths.size() == 3 && feature.landscapeDiffuseFileNames.size() == 3, "indices must contain only distinct valid base and seasonal records");
 	Require(!feature.IsLandscapeDiffuseTexture(malformed.diffuse), "registered malformed texture must be rejected");
 	Require(!feature.IsLandscapeDiffuseTexture(tree.diffuse), "registered tree texture must be rejected");
 
@@ -282,11 +294,14 @@ void TestRecordLoadingAndCache()
 	Require(feature.IsLandscapeDiffuseTexture(roots), "reloading records must invalidate cached cliff-root rejection");
 	Require(!feature.IsLandscapeDiffuseTexture(ground), "reloading records must invalidate cached custom eligibility");
 	Require(!feature.IsLandscapeDiffuseTexture(snow), "reloading records must remove previous seasonal membership");
+	Require(!feature.IsLandscapeDiffuseTexture("textures/pbr/landscape/rocks/ground.dds"), "reloading must invalidate cached filename matches");
+	Require(!feature.IsLandscapeDiffuseTexture("textures/landscape/snow/snow.dds"), "reloading must remove seasonal filename matches");
 
 	RE::TESDataHandler::singleton = nullptr;
 	feature.DataLoaded();
-	Require(feature.IsLandscapeDiffuseTexture(roots), "unavailable records after reload must restore directory fallback");
+	Require(!feature.IsLandscapeDiffuseTexture(roots), "unavailable records after reload must invalidate prior eligibility");
 	Require(!feature.IsLandscapeDiffuseTexture(ground), "unavailable records must not retain old custom membership");
+	Require(feature.landscapeDiffusePaths.empty() && feature.landscapeDiffuseFileNames.empty() && feature.meshTextureCache.empty(), "failed record loading must retire both indices and cached results");
 }
 
 void TestDrawEligibility()
@@ -309,7 +324,7 @@ void TestDrawEligibility()
 		feature.UpdateMeshPermutation(candidate);
 		Require(state.permutationData.ExtraFeatureDescriptor == (preserved | (expected ? bit : 0u)), "eligibility must replace only its own descriptor bit");
 	};
-	check(&pass, true);
+	check(&pass, false);
 	RE::TESDataHandler handler;
 	RE::TESDataHandler::singleton = &handler;
 	feature.DataLoaded();
@@ -323,12 +338,23 @@ void TestDrawEligibility()
 	check(&pass, false);
 	RE::TESDataHandler::singleton = nullptr;
 	feature.DataLoaded();
-	check(&pass, true);
+	check(&pass, false);
 	RE::TESDataHandler::singleton = &handler;
 	feature.DataLoaded();
 	check(&pass, false);
 	texture.name = "textures/custom/ground.dds";
 	check(&pass, true);
+	texture.name = "textures/pbr/landscape/rocks/ground.dds";
+	check(&pass, true);
+	check(&pass, true);
+	handler.records = { &dirtRecord };
+	feature.DataLoaded();
+	check(&pass, false);
+	handler.records = { &dirtRecord, &groundRecord };
+	feature.DataLoaded();
+	check(&pass, true);
+	texture.name = "textures/pbr/landscape/trees/ground.dds";
+	check(&pass, false);
 	texture.name = "textures/landscape/dirt.dds";
 	check(nullptr, false);
 	pass.geometry = nullptr;

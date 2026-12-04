@@ -26,7 +26,7 @@ namespace Presets
 			{ "InteriorSun", { "Enabled", "ForceDoubleSidedRendering", "ForceSingleShadowCascade", "InteriorShadowDistance" } },
 			{ "InverseSquareLighting", { "Enabled" } },
 			{ "LODBlending", { "LODTerrainBrightness", "LODObjectBrightness", "LODObjectSnowBrightness", "DisableTerrainVertexColors", "LODTerrainGamma", "LODObjectGamma", "LODObjectSnowGamma", "WaterReflectionStrength" } },
-			{ "SkySync", { "Enabled", "UseAlternateSunPath", "EnableSunLensFlare", "MoonLightSource", "SunPath", "CustomAngle", "SunriseBeginOffset", "SunriseEndOffset", "SunsetBeginOffset", "SunsetEndOffset", "MinShadowElevation", "DimSunlightUnderHorizon", "HorizonFadeHours" } },
+			{ "SkySync", { "Enabled", "UseAlternateSunPath", "EnableSunLensFlare", "MoonLightSource", "SunPath", "CustomAngle", "SunriseBeginOffset", "SunriseEndOffset", "SunsetBeginOffset", "SunsetEndOffset", "MinShadowElevation", "DimSunlightUnderHorizon", "HorizonFadeHours", "HorizonFadeElevation", "HorizonElevation", "ShadowTransitionDuration", "DimVolumetricLighting", "NewMoonIntensity", "CrescentMoonIntensity", "FullMoonIntensity" } },
 			{ "ExtendedMaterials", { "EnableComplexMaterial", "EnableParallax", "EnableTerrain", "EnableHeightBlending", "EnableShadows", "EnableParallaxWarpingFix", "ParallaxStrength" } },
 			{ "TerrainShadows", { "EnableTerrainShadow" } },
 			{ "TerrainHelper", { "EnableTerrainHelper" } },

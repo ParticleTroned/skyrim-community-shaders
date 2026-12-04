@@ -193,6 +193,23 @@ namespace globals
 	namespace features
 	{
 		LinearLighting linearLighting;
+		struct SkySyncFixture
+		{
+			float light = 0.0f;
+			float moon = 0.0f;
+			float volumetric = 0.0f;
+			std::optional<float> moonShare;
+			struct LightingState
+			{
+				float lightNight;
+				float moonNight;
+				float volumetricNight;
+			};
+			LightingState GetLightingState() const { return { light, moon, volumetric }; }
+			std::optional<float> GetMoonLightWeight() const { return moonShare; }
+			void BeforeWeatherColors(RE::Sky*) {}
+			void AfterWeatherColors(RE::Sky*) {}
+		} skySync;
 	}
 }
 namespace LocationContext
@@ -367,6 +384,22 @@ void CheckWeatherColors()
 	const auto otherColor = otherSky.skyColor[0];
 	adjustment.Restore(&otherSky, otherSky.skyColor[0]);
 	assert(otherSky.skyColor[0] == otherColor);
+	effect = effectSource;
+	adjustment.Set(&sky, effect, staticSource);
+	assert(effect == staticSource);
+	adjustment.Restore(&sky, effect);
+	assert(effect == effectSource);
+	adjustment.Set(&sky, effect, staticSource);
+	adjustment.Set(&sky, effect, effect);
+	assert(effect == staticSource);
+	adjustment.Restore(&sky, effect);
+	assert(effect == effectSource);
+	adjustment.Set(&sky, effect, staticSource);
+	effect = staticSource * 0.5f;
+	adjustment.Restore(&sky, effect);
+	assert(effect == staticSource * 0.5f);
+	adjustment.Set(&sky, effect, { { std::numeric_limits<float>::infinity(), 0.0f, 0.0f } });
+	assert(effect == staticSource * 0.5f);
 	effect = effectSource;
 	adjustment.Apply(&sky, effect, -1.0f);
 	assert(effect == RE::NiColor{});
@@ -1841,8 +1874,62 @@ void CheckImageSpaceTint()
 		assert(!ValidateAdaptiveBalanceVisuals({ { "imageSpaceTint", update } }).empty());
 }
 
+void CheckCelestialProfileWeights()
+{
+	AdaptiveBrightness balance;
+	AdaptiveBrightness::ProfileSettings day, night;
+	day.advanced = night.advanced = true;
+	day.directionalLightMult = 0.5f;
+	night.directionalLightMult = 1.5f;
+	day.appearance.moonCurve = 0.5f;
+	night.appearance.moonCurve = 1.5f;
+	day.appearance.godrayIntensity = 0.5f;
+	night.appearance.godrayIntensity = 1.5f;
+	balance.testProfileBlend = { &day, &night, 0.25f };
+	LocationContext::context.inInterior = false;
+	auto& sync = globals::features::skySync;
+	sync = {};
+	const auto original = balance.GetEffectiveSharedLightingSettings();
+	sync.light = 1.0f;
+	sync.moon = 0.5f;
+	sync.volumetric = 1.0f;
+	const auto nightLight = balance.GetEffectiveSharedLightingSettings();
+	assert(Close(nightLight.directionalLightMult, 1.5f));
+	assert(Close(nightLight.appearance.moonCurve, 1.125f));
+	assert(Close(nightLight.appearance.godrayIntensity, 1.5f));
+	assert(nightLight.ambientMult == original.ambientMult && nightLight.skyBrightness == original.skyBrightness);
+	day.appearance.godrayTint = { 1, 0, 0 };
+	night.appearance.godrayTint = { 0, 0, 1 };
+	for (const float dayAmount : { 0.0f, 0.25f, 1.0f }) {
+		for (const float nightAmount : { 0.0f, 0.5f, 1.0f }) {
+			day.appearance.godrayTintAmount = dayAmount;
+			night.appearance.godrayTintAmount = nightAmount;
+			for (const float nightWeight : { 0.0f, 0.5f, 1.0f }) {
+				sync.volumetric = nightWeight;
+				const float weight = std::lerp(balance.testProfileBlend.factor, 1.0f, nightWeight);
+				const auto expected = AdaptiveBalanceAppearance::Lerp(day.appearance, night.appearance, weight);
+				const auto actual = balance.GetEffectiveSharedLightingSettings().appearance;
+				assert(Close(actual.godrayTintAmount, expected.godrayTintAmount));
+				assert(Close(actual.godrayTint.x, expected.godrayTint.x) && Close(actual.godrayTint.z, expected.godrayTint.z));
+			}
+		}
+	}
+	sync.volumetric = 0.5f;
+	day.appearance.godrayTintAmount = 0;
+	night.appearance.godrayTintAmount = 1;
+	const auto blueOnly = balance.GetEffectiveSharedLightingSettings().appearance;
+	assert(Close(blueOnly.godrayTintAmount, 0.625f) && blueOnly.godrayTint.x == 0 && blueOnly.godrayTint.z == 1);
+	LocationContext::context.inInterior = true;
+	assert(Close(balance.GetEffectiveSharedLightingSettings().directionalLightMult, original.directionalLightMult));
+	LocationContext::context.inInterior = false;
+	balance.SetEnabled(false);
+	assert(balance.GetEffectiveSharedLightingSettings().directionalLightMult == 1.0f);
+	sync = {};
+}
+
 int main()
 {
+	CheckCelestialProfileWeights();
 	CheckImageSpaceTint();
 	CheckPerWeatherProfiles();
 	CheckWeatherWindClamping();

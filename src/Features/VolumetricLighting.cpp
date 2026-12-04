@@ -12,7 +12,6 @@
 #include "InteriorSun.h"
 #include "LocationContext.h"
 #include "ReverseZ.h"
-#include "SkySync.h"
 #include "State.h"
 #include "Utils/RendererContextAccess.h"
 
@@ -443,8 +442,6 @@ void VolumetricLighting::PostPostLoad()
 		stl::write_thunk_call<RenderDepth>(REL::RelocationID(35560, 0).address() + REL::Relocate(0x2EE, 0));
 	}
 
-	stl::write_thunk_call<ApplyVolumetricLighting_VolumetricLightingDescriptor_Get>(REL::RelocationID(100475, 107193).address() + 0x354);
-
 	gVolumetricLightingSizeLow = reinterpret_cast<TextureSize*>(REL::RelocationID(527970, 414916).address());
 	gVolumetricLightingSizeMedium = reinterpret_cast<TextureSize*>(REL::RelocationID(527973, 414919).address());
 	gVolumetricLightingSizeHigh = reinterpret_cast<TextureSize*>(REL::RelocationID(527976, 414922).address());
@@ -690,28 +687,6 @@ void VolumetricLighting::RenderDepth::thunk()
 	func();
 	if (globals::game::bEnableVolumetricLighting && *globals::game::bEnableVolumetricLighting)
 		RenderVolumetricLighting(&GetVLDescriptor(), RE::Main::WorldRootCamera(), false);
-}
-
-VolumetricLighting::VolumetricLightingDescriptor* VolumetricLighting::ApplyVolumetricLighting_VolumetricLightingDescriptor_Get::thunk()
-{
-	auto* descriptor = func();
-	if (!descriptor)
-		return nullptr;
-
-	auto& feature = globals::features::volumetricLighting;
-	if (!IsImageSpaceReplacementEnabled()) {
-		return descriptor;
-	}
-
-	const float intensityScale = globals::features::skySync.GetVolumetricLightingIntensityFactor();
-	if (VolumetricLightingTuning::IsNear(intensityScale, 1.0f))
-		return descriptor;
-
-	feature.runtimeDescriptor = *descriptor;
-	auto& runtimeDescriptor = feature.runtimeDescriptor;
-	runtimeDescriptor.intensity *= intensityScale;
-
-	return std::addressof(runtimeDescriptor);
 }
 
 RE::BSImagespaceShader* VolumetricLighting::CreateShader(const std::string_view& name, const std::string_view& fileName, RE::BSComputeShader* computeShader)

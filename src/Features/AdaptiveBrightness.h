@@ -355,6 +355,8 @@ struct AdaptiveBrightness : Feature
 	virtual void SetupResources() override;
 	virtual void ClearShaderCache() override;
 	virtual void PostPostLoad() override;
+	/** Installs the shared weather-colour hook once, independently of Visuals enablement. */
+	static bool InstallWeatherColorHook();
 	virtual void DataLoaded() override;
 
 	bool IsRuntimeAvailable() const;

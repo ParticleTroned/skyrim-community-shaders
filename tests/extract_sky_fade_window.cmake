@@ -6,7 +6,13 @@ include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
 file(READ "${PROJECT_ROOT}/src/Features/SkySync.cpp" source)
 extract_between(
     "${source}"
-    "void SkySync::HideSunOutsideFadeWindow("
+    "void SkySync::FadeSunAtHorizon("
     "void SkySync::ProcessMoon("
     "sky_fade_window_under_test.h"
+)
+extract_between(
+    "${source}"
+    "float SkySync::UpdateFadeClock("
+    "float SkySync::GetHeightAboveHorizon("
+    "sky_fade_clock_under_test.h"
 )

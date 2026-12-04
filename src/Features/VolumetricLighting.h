@@ -147,12 +147,6 @@ public:
 private:
 	using VolumetricLightingDescriptor = RE::BSVolumetricLightingRenderData;
 
-	struct ApplyVolumetricLighting_VolumetricLightingDescriptor_Get
-	{
-		static VolumetricLightingDescriptor* thunk();
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
 	static const char* FromUnits(int32_t value, int32_t unitScale);
 	static VolumetricLightingDescriptor& GetVLDescriptor();
 	static void SetVLQuality(VolumetricLightingDescriptor& descriptor, std::uint32_t quality);
@@ -201,7 +195,6 @@ private:
 	bool runtimeEnabled = false;
 	bool initialised = false;
 	bool inInterior = false;
-	VolumetricLightingDescriptor runtimeDescriptor{};
 
 	struct VLData
 	{

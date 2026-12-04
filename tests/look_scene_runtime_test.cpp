@@ -1,3 +1,4 @@
+#include "Features/SkySyncSettings.h"
 #include "Presets/LocationSkyLighting.h"
 #include "Presets/LookSceneRuntime.h"
 #include "Presets/LookScenes.h"
@@ -285,6 +286,32 @@ void CheckLocationSkyLighting()
 	using namespace Presets::LookSceneRuntime;
 	std::string error;
 	Require(LocationSkyLighting::Validate(Json::object(), error), "Empty sky overrides must inherit");
+	for (const auto& field : LocationSkyLighting::Fields) {
+		for (const float bound : { field.minimum, field.maximum })
+			Require(LocationSkyLighting::Validate({ { std::string(field.name), bound } }, error), "Sky override boundary rejected");
+		Require(!LocationSkyLighting::Validate({ { std::string(field.name), field.maximum + 1 } }, error), "Sky override above bound accepted");
+	}
+	for (const auto& field : SkySyncSettings::Numbers) {
+		const auto key = std::string(field.name);
+		for (const float bound : { field.minimum, field.maximum }) {
+			const Json value = field.integer ? Json(static_cast<int>(bound)) : Json(bound);
+			Require(SkySyncSettings::Validate({ { key, value } }, error), "Sky setting boundary rejected");
+		}
+		for (const Json& invalid : std::vector<Json>{ field.minimum - 1, field.maximum + 1, true, nullptr, "1", std::numeric_limits<double>::infinity() })
+			Require(!SkySyncSettings::Validate({ { key, invalid } }, error), "Invalid sky setting accepted");
+	}
+	for (const auto key : SkySyncSettings::Booleans) {
+		Require(SkySyncSettings::Validate({ { std::string(key), false } }, error), "False sky setting rejected");
+		Require(!SkySyncSettings::Validate({ { std::string(key), 0 } }, error), "Integer boolean accepted");
+	}
+	Require(!SkySyncSettings::Validate({ { "HorizonElevation", -1 }, { "Unknown", true } }, error), "Mixed valid/invalid edit accepted");
+	Require(!SkySyncSettings::Validate(Json::object(), error), "Empty settings edit accepted");
+	for (uint64_t pattern : { 0x7ff8000000000000ull, 0x7ff0000000000001ull, 0x7ff0000000000000ull, 0xfff0000000000000ull }) {
+		volatile uint64_t bits = pattern;
+		const double invalid = std::bit_cast<double>(static_cast<uint64_t>(bits));
+		Require(!SkySyncSettings::Validate({ { "HorizonElevation", invalid } }, error), "Nonfinite sky setting accepted");
+		Require(!LocationSkyLighting::Validate({ { "HorizonElevation", invalid } }, error), "Nonfinite location setting accepted");
+	}
 	Require(LocationSkyLighting::Validate({ { "MinShadowElevation", 45.f }, { "HorizonFadeHours", 0.f } }, error), "Inclusive sky bounds rejected");
 	Json packAppearance{ { "locationOverrides", Json::array({ { { "key", "0x1~Test.esm" },
 													{ "skyLighting", { { "MinShadowElevation", 4.f } } } } }) } };

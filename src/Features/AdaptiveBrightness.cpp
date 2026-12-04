@@ -17,6 +17,7 @@
 #include "LocationContext.h"
 #include "Menu/VisualsWeather.h"
 #include "SettingsMigrations.h"
+#include "SkySync.h"
 #include "State.h"
 #include "UnderwaterDepthOfField.h"
 #include "Utils/D3D.h"
@@ -2830,6 +2831,8 @@ float AdaptiveBrightness::GetEffectiveMoonReflectionStrength() const
 		kMoonReflectionStrengthMin, kMoonReflectionStrengthMax, kMoonReflectionStrengthDefault);
 	if (strength == kMoonReflectionStrengthDefault)
 		return strength;
+	if (const auto moonWeight = globals::features::skySync.GetMoonLightWeight())
+		return std::lerp(kMoonReflectionStrengthDefault, strength, *moonWeight);
 	const auto* sky = globals::game::sky;
 	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull || !sky->currentClimate)
 		return kMoonReflectionStrengthDefault;
@@ -3505,6 +3508,10 @@ AdaptiveBrightness::EffectiveLinearLightingSettings AdaptiveBrightness::GetEffec
 		effectiveSettings = branches.to ?
 		                        LerpSettings(branches.from, *branches.to, branches.factor) :
 		                        branches.from;
+		if (branches.to && !LocationContext::Get().inInterior) {
+			const float weight = std::lerp(branches.factor, 1.0f, globals::features::skySync.GetLightingState().volumetricNight);
+			effectiveSettings.vlGamma = std::lerp(branches.from.vlGamma, branches.to->vlGamma, weight);
+		}
 	}
 
 	return {
@@ -3535,6 +3542,37 @@ SharedLightingSettings AdaptiveBrightness::GetEffectiveSharedLightingSettings() 
 		effectiveSettings = branches.to ?
 		                        LerpSettings(branches.from, *branches.to, branches.factor) :
 		                        branches.from;
+		if (branches.to && !LocationContext::Get().inInterior) {
+			const auto skyLighting = globals::features::skySync.GetLightingState();
+			if (skyLighting.lightNight == 0.0f && skyLighting.moonNight == 0.0f && skyLighting.volumetricNight == 0.0f)
+				return effectiveSettings;
+			const auto& from = branches.from;
+			const auto& to = *branches.to;
+			const auto blend = [&](float AdaptiveBalanceAppearanceSettings::* field, float weight) {
+				effectiveSettings.appearance.*field = std::lerp(from.appearance.*field, to.appearance.*field, weight);
+			};
+			if (skyLighting.lightNight > 0.0f) {
+				const float weight = std::lerp(branches.factor, 1.0f, skyLighting.lightNight);
+				effectiveSettings.directionalLightMult = std::lerp(from.directionalLightMult, to.directionalLightMult, weight);
+				for (const auto field : { &AdaptiveBalanceAppearanceSettings::directionalGammaOffset,
+						 &AdaptiveBalanceAppearanceSettings::directionalSaturation, &AdaptiveBalanceAppearanceSettings::directionalCurve })
+					blend(field, weight);
+				const auto& a = from.appearance.directionalTint;
+				const auto& b = to.appearance.directionalTint;
+				effectiveSettings.appearance.directionalTint = { std::lerp(a.x, b.x, weight), std::lerp(a.y, b.y, weight), std::lerp(a.z, b.z, weight) };
+			}
+			if (skyLighting.moonNight > 0.0f)
+				blend(&AdaptiveBalanceAppearanceSettings::moonCurve, std::lerp(branches.factor, 1.0f, skyLighting.moonNight));
+			if (skyLighting.volumetricNight > 0.0f) {
+				const float weight = std::lerp(branches.factor, 1.0f, skyLighting.volumetricNight);
+				for (const auto field : { &AdaptiveBalanceAppearanceSettings::godrayIntensity, &AdaptiveBalanceAppearanceSettings::godrayOpacity,
+						 &AdaptiveBalanceAppearanceSettings::godrayTintAmount, &AdaptiveBalanceAppearanceSettings::godraySaturation,
+						 &AdaptiveBalanceAppearanceSettings::volumetricIntensity, &AdaptiveBalanceAppearanceSettings::volumetricSaturation })
+					blend(field, weight);
+				effectiveSettings.appearance.godrayTint = AdaptiveBalanceAppearance::LerpGodrayTint(
+					from.appearance, to.appearance, weight, effectiveSettings.appearance.godrayTintAmount);
+			}
+		}
 	}
 
 	return effectiveSettings;
@@ -3818,6 +3856,7 @@ struct AdaptiveBrightness::Hooks
 	{
 		static void thunk(RE::Sky* a_sky)
 		{
+			globals::features::skySync.BeforeWeatherColors(a_sky);
 			if (a_sky) {
 				effect.Restore(a_sky, a_sky->skyColor[RE::TESWeather::ColorTypes::kEffectLighting]);
 				statics.Restore(a_sky, a_sky->skyColor[RE::TESWeather::ColorTypes::kSkyStatics]);
@@ -3832,6 +3871,7 @@ struct AdaptiveBrightness::Hooks
 				horizon = {};
 			}
 			func(a_sky);
+			globals::features::skySync.AfterWeatherColors(a_sky);
 			if (!a_sky || !a_sky->currentWeather)
 				return;
 
@@ -3888,14 +3928,24 @@ struct AdaptiveBrightness::Hooks
 	{
 		stl::write_vfunc<0x6, BSWaterShader_SetupGeometry>(RE::VTABLE_BSWaterShader[0]);
 		logger::info("[AdaptiveBalance] Installed shared-light water hook");
-		const auto error = stl::detour_thunk<Sky_GetFog>(REL::RelocationID(25686, 26233));
+		AdaptiveBrightness::InstallWeatherColorHook();
+	}
+};
+
+bool AdaptiveBrightness::InstallWeatherColorHook()
+{
+	static bool attempted = false;
+	if (!attempted) {
+		attempted = true;
+		const auto error = stl::detour_thunk<Hooks::Sky_GetFog>(REL::RelocationID(25686, 26233));
 		globals::features::adaptiveBrightness.weatherColorHookInstalled = error == NO_ERROR;
 		if (error == NO_ERROR)
 			logger::info("[AdaptiveBalance] Installed weather color hook");
 		else
 			logger::error("[AdaptiveBalance] Weather color hook failed ({}); weather brightness controls are unavailable", error);
 	}
-};
+	return globals::features::adaptiveBrightness.weatherColorHookInstalled;
+}
 
 void AdaptiveBrightness::PostPostLoad()
 {

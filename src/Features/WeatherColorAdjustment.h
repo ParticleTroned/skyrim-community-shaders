@@ -10,6 +10,19 @@ template <class Color>
 class WeatherColorAdjustment
 {
 public:
+	/** Publishes a finite replacement while preserving another writer's later edits. */
+	void Set(const void* a_owner, Color& a_color, Color a_adjusted) noexcept
+	{
+		Restore(a_owner, a_color);
+		if (!a_owner || a_color == a_adjusted || !Util::IsFinite(a_adjusted[0]) ||
+			!Util::IsFinite(a_adjusted[1]) || !Util::IsFinite(a_adjusted[2]))
+			return;
+		source = a_color;
+		applied = a_adjusted;
+		owner = a_owner;
+		a_color = applied;
+	}
+
 	/** Removes our last scale only while the same live object still contains our output. */
 	void Restore(const void* a_owner, Color& a_color) noexcept
 	{
@@ -27,7 +40,7 @@ public:
 			return;
 
 		const auto adjusted = a_color * scale;
-		if (!std::isfinite(adjusted[0]) || !std::isfinite(adjusted[1]) || !std::isfinite(adjusted[2]))
+		if (!Util::IsFinite(adjusted[0]) || !Util::IsFinite(adjusted[1]) || !Util::IsFinite(adjusted[2]))
 			return;
 		source = a_color;
 		applied = adjusted;
@@ -53,7 +66,7 @@ public:
 					adjusted[i] = std::pow(std::max(adjusted[i], 0.0f), curve);
 				adjusted[i] *= scale * tint;
 			}
-			if (!std::isfinite(adjusted[i]))
+			if (!Util::IsFinite(adjusted[i]))
 				return;
 		}
 		source = a_color;

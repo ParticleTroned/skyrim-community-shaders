@@ -27,6 +27,9 @@ namespace Util
 	template <std::floating_point T>
 	[[nodiscard]] constexpr T ClampFinite(T a_value, T a_min, T a_max, T a_default) noexcept
 	{
-		return std::isfinite(a_value) ? std::clamp(a_value, a_min, a_max) : a_default;
+		if constexpr (std::same_as<T, float> || std::same_as<T, double>)
+			return IsFinite(a_value) ? std::clamp(a_value, a_min, a_max) : a_default;
+		else
+			return std::isfinite(a_value) ? std::clamp(a_value, a_min, a_max) : a_default;
 	}
 }

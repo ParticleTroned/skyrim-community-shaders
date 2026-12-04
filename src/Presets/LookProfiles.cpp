@@ -120,7 +120,7 @@ namespace Presets
 			// Dynamic location lists need an entry shape even before the first authored location.
 			ab["locationOverrides"] = Json::array({ Json{ { "key", "" }, { "name", "" }, { "type", "Location" },
 				{ "cocCode", "" }, { "layered", false }, { "profile", ab.at("globalProfile") },
-				{ "skyLighting", { { "MinShadowElevation", 0.f }, { "HorizonFadeHours", 0.f } } } } });
+				{ "skyLighting", { { "MinShadowElevation", 0.f }, { "HorizonFadeHours", 0.f }, { "HorizonFadeElevation", 0.f }, { "HorizonElevation", 0.f }, { "ShadowTransitionDuration", 0.f }, { "NewMoonIntensity", 0.f }, { "CrescentMoonIntensity", 0.f }, { "FullMoonIntensity", 0.f } } } } });
 		}
 		return schemas;
 	}

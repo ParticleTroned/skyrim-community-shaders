@@ -270,6 +270,21 @@ namespace AdaptiveBalanceAppearance
 		return base;
 	}
 
+	/** Blends custom shaft colour using its already-blended contribution; inputs must be sanitized. */
+	inline float3 LerpGodrayTint(const Settings& from, const Settings& to, float factor, float amount)
+	{
+		if (amount > 0.0f) {
+			const float a = from.godrayTintAmount * (1.0f - factor) / amount;
+			const float b = to.godrayTintAmount * factor / amount;
+			return { from.godrayTint.x * a + to.godrayTint.x * b,
+				from.godrayTint.y * a + to.godrayTint.y * b,
+				from.godrayTint.z * a + to.godrayTint.z * b };
+		}
+		return { std::lerp(from.godrayTint.x, to.godrayTint.x, factor),
+			std::lerp(from.godrayTint.y, to.godrayTint.y, factor),
+			std::lerp(from.godrayTint.z, to.godrayTint.z, factor) };
+	}
+
 	/** Interpolates composed branches; premultiplied tint prevents colours from inactive layers bleeding in. */
 	inline Settings Lerp(Settings from, Settings to, float factor)
 	{
@@ -289,13 +304,7 @@ namespace AdaptiveBalanceAppearance
 			const auto& b = to.*field.member;
 			value = { std::lerp(a.x, b.x, factor), std::lerp(a.y, b.y, factor), std::lerp(a.z, b.z, factor) };
 		}
-		if (output.godrayTintAmount > 0.0f) {
-			const float a = from.godrayTintAmount * (1.0f - factor) / output.godrayTintAmount;
-			const float b = to.godrayTintAmount * factor / output.godrayTintAmount;
-			output.godrayTint = { from.godrayTint.x * a + to.godrayTint.x * b,
-				from.godrayTint.y * a + to.godrayTint.y * b,
-				from.godrayTint.z * a + to.godrayTint.z * b };
-		}
+		output.godrayTint = LerpGodrayTint(from, to, factor, output.godrayTintAmount);
 		return output;
 	}
 }

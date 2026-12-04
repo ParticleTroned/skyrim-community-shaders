@@ -1,7 +1,10 @@
 #include "SkySync.h"
+#include "AdaptiveBrightness.h"
 #include "Menu/SettingsPage.h"
 #include "RE/S/Setting.h"
+#include "SkySyncSettings.h"
 #include "Utils/UI.h"
+#include <bit>
 
 #include <algorithm>
 #include <array>
@@ -24,7 +27,14 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	SunsetEndOffset,
 	MinShadowElevation,
 	DimSunlightUnderHorizon,
-	HorizonFadeHours)
+	HorizonFadeHours,
+	HorizonFadeElevation,
+	HorizonElevation,
+	ShadowTransitionDuration,
+	DimVolumetricLighting,
+	NewMoonIntensity,
+	CrescentMoonIntensity,
+	FullMoonIntensity)
 
 void SkySync::DrawSettings()
 {
@@ -76,18 +86,25 @@ void SkySync::DrawSettings()
 		float fadeHours = settings.HorizonFadeHours;
 		bool dimmingChanged = Util::Widgets::Checkbox("Dim Sunlight Under Horizon", &dimSunlight);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Fade direct lighting around sunset and sunrise while preserving the weather's light colour.");
-		if (dimSunlight)
-			dimmingChanged |= Util::Widgets::SliderFloat("Horizon Fade Duration", &fadeHours, 0.0f, MaxHorizonFadeHours, "%.1f h", ImGuiSliderFlags_AlwaysClamp);
+			ImGui::TextUnformatted("Fade direct light by elevation, then bring in moonlight using night weather colours. Lightning stays visible.");
+		if (dimSunlight || settings.DimVolumetricLighting)
+			dimmingChanged |= Util::Widgets::SliderFloat("Moonlight Fade Duration", &fadeHours, 0.0f, MaxHorizonFadeHours, "%.1f h", ImGuiSliderFlags_AlwaysClamp);
 		if (dimmingChanged)
 			SetSunlightDimming(dimSunlight, fadeHours);
-		ImGui::Spacing();
-		ImGui::Spacing();
+		Util::Widgets::SliderFloat("Horizon elevation", &settings.HorizonElevation, MinHorizonElevation, 0.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+		Util::AddTooltip("The effective horizon for sun and moon lighting. Negative values let light persist below the geometric horizon.");
+		Util::Widgets::SliderFloat("Horizon fade elevation", &settings.HorizonFadeElevation, 0.0f, MaxHorizonFadeElevation, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+		Util::AddTooltip("Angular distance over which light reaches full strength above the effective horizon.");
+		Util::Widgets::SliderFloat("Shadow transition duration", &settings.ShadowTransitionDuration, 0.0f, 600.0f, "%.0f game seconds", ImGuiSliderFlags_AlwaysClamp);
+		Util::Widgets::Checkbox("Dim volumetric lighting", &settings.DimVolumetricLighting);
+		Util::Widgets::SliderFloat("New moon intensity", &settings.NewMoonIntensity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		Util::Widgets::SliderFloat("Crescent moon intensity", &settings.CrescentMoonIntensity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		Util::Widgets::SliderFloat("Full moon intensity", &settings.FullMoonIntensity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	}
 	if (page.Is("worldspaces"))
 		DrawWorldspaceSettings();
 	if (page.Is("timing")) {
-		MenuUI::SectionHeading("Sunrise and sunset", "Moves the visual sun path during sunrise/sunset. Moon lighting follows the climate's night timings.");
+		MenuUI::SectionHeading("Sunrise and sunset", "Moves the sun path and its lighting handover. Moonlight follows the effective horizon.");
 		Util::Widgets::SliderFloat("Sunrise Begin (Hours)", &settings.SunriseBeginOffset, -5.0f, 5.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::TextUnformatted("Offset for when the sun starts rising.");
@@ -183,11 +200,19 @@ json SkySync::GetWorldspaceStatus() const
 	return { { "disabledWorldspaces", settings.DisabledWorldspaces }, { "lastWorldspaceEditorID", cachedWorldspaceEditorID },
 		{ "lastWorldspaceDisabled", worldspaceDisabled }, { "updatePending", !worldspaceCacheValid } };
 }
+json SkySync::GetLightingStatus() const
+{
+	return { { "settings", settings }, { "active", active }, { "lightNightWeight", lightNightWeight },
+		{ "moonNightWeight", moonNightWeight }, { "volumetricNightWeight", volumetricNightWeight },
+		{ "sunlightFactor", sunlightDimmingFactor }, { "volumetricFactor", volumetricLightingIntensityFactor },
+		{ "lightningOverhead", directionalFlashActive }, { "transitioning", shadowFader.transitioning },
+		{ "caster", static_cast<uint32_t>(shadowFader.target) }, { "transitionGeneration", celestialTransitionGeneration } };
+}
 #endif
 
 RE::TESWorldSpace* SkySync::GetCurrentWorldspace()
 {
-	const auto player = RE::PlayerCharacter::GetSingleton();
+	const auto player = globals::game::player;
 	const auto cell = player ? player->GetParentCell() : nullptr;
 	return cell ? cell->GetRuntimeData().worldSpace : nullptr;
 }
@@ -236,9 +261,14 @@ void SkySync::LoadSettings(json& o_json)
 	settings.SunsetEndOffset = Util::ClampFinite(settings.SunsetEndOffset, -5.0f, 5.0f, defaults.SunsetEndOffset);
 	settings.MinShadowElevation = Util::ClampFinite(settings.MinShadowElevation, 0.0f, MaxShadowElevation, defaults.MinShadowElevation);
 	settings.HorizonFadeHours = Util::ClampFinite(settings.HorizonFadeHours, 0.0f, MaxHorizonFadeHours, DefaultHorizonFadeHours);
-	if (!settings.Enabled) {
+	settings.HorizonFadeElevation = Util::ClampFinite(settings.HorizonFadeElevation, 0.0f, MaxHorizonFadeElevation, defaults.HorizonFadeElevation);
+	settings.HorizonElevation = Util::ClampFinite(settings.HorizonElevation, MinHorizonElevation, 0.0f, defaults.HorizonElevation);
+	settings.ShadowTransitionDuration = Util::ClampFinite(settings.ShadowTransitionDuration, 0.0f, 600.0f, defaults.ShadowTransitionDuration);
+	settings.NewMoonIntensity = Util::ClampFinite(settings.NewMoonIntensity, 0.0f, 1.0f, defaults.NewMoonIntensity);
+	settings.CrescentMoonIntensity = Util::ClampFinite(settings.CrescentMoonIntensity, 0.0f, 1.0f, defaults.CrescentMoonIntensity);
+	settings.FullMoonIntensity = Util::ClampFinite(settings.FullMoonIntensity, 0.0f, 1.0f, defaults.FullMoonIntensity);
+	if (!settings.Enabled)
 		ResetRuntimeState();
-	}
 	SetSunAngle();
 }
 
@@ -258,35 +288,67 @@ void SkySync::RestoreDefaultSettings()
 
 bool SkySync::SetSunlightDimming(bool enabled, float fadeHours)
 {
-	if (!std::isfinite(fadeHours) || fadeHours < 0.0f || fadeHours > MaxHorizonFadeHours)
+	if (!Util::IsFinite(fadeHours) || fadeHours < 0.0f || fadeHours > MaxHorizonFadeHours)
 		return false;
 	settings.DimSunlightUnderHorizon = enabled;
 	settings.HorizonFadeHours = fadeHours;
 	return true;
 }
 
+bool SkySync::SetLightingSettings(const json& patch, std::string& error)
+{
+	if (!SkySyncSettings::Validate(patch, error))
+		return false;
+	json merged;
+	SaveSettings(merged);
+	merged.update(patch);
+	LoadSettings(merged);
+	return true;
+}
+
+SkySync::LightingState SkySync::GetLightingState() const
+{
+	std::scoped_lock lock(lightingStateMutex);
+	return publishedLighting;
+}
+
+void SkySync::PublishLightingState()
+{
+	LightingState next;
+	next.transitionGeneration = celestialTransitionGeneration;
+	next.active = active && loaded && settings.Enabled;
+	if (next.active) {
+		next.lightNight = lightNightWeight;
+		next.moonNight = moonNightWeight;
+		next.volumetricNight = volumetricNightWeight;
+		next.moonShare = std::clamp(shadowFader.lightWeights.y + shadowFader.lightWeights.z, 0.0f, 1.0f);
+		next.volumetricFactor = volumetricLightingIntensityFactor;
+		if (const auto sky = globals::game::sky; sky && sky->root) {
+			auto direction = sky->root->world.rotate * shadowFader.celestialDir;
+			const float length = direction.Unitize();
+			if (Util::IsFinite(length) && length > FLT_EPSILON)
+				next.celestialDirection = direction;
+		}
+	}
+	std::scoped_lock lock(lightingStateMutex);
+	publishedLighting = next;
+}
+
 float SkySync::GetVolumetricLightingIntensityFactor() const
 {
-	if (!loaded || !settings.Enabled)
-		return DefaultVolumetricLightingIntensityFactor;
+	return GetLightingState().volumetricFactor;
+}
 
-	return SkySync::NormalizeVolumetricLightingIntensity(volumetricLightingIntensityFactor);
+std::optional<float> SkySync::GetMoonLightWeight() const
+{
+	const auto lighting = GetLightingState();
+	return lighting.active ? std::optional{ lighting.moonShare } : std::nullopt;
 }
 
 std::optional<RE::NiPoint3> SkySync::GetCelestialLightDirection() const
 {
-	const auto sky = globals::game::sky;
-	if (!loaded || !settings.Enabled || !shadowFader.celestialDirection || !sky || !sky->root)
-		return std::nullopt;
-
-	auto direction = sky->root->world.rotate * *shadowFader.celestialDirection;
-	const float length = direction.Unitize();
-	if (!std::isfinite(length) || length <= FLT_EPSILON)
-		return std::nullopt;
-
-	return direction;
+	return GetLightingState().celestialDirection;
 }
-
 void SkySync::PostPostLoad()
 {
 	moonAndStarsLoaded = GetModuleHandle(L"po3_MoonMod.dll");
@@ -298,26 +360,33 @@ void SkySync::PostPostLoad()
 		return;
 	}
 
-	stl::detour_thunk<Moon_Update>(REL::RelocationID(25626, 26169));
-	stl::detour_thunk<Sky_Update>(REL::RelocationID(25682, 26229));
+	if (!AdaptiveBrightness::InstallWeatherColorHook()) {
+		DisableOnConflict("weather colour hook unavailable");
+		return;
+	}
+	const auto moonHook = stl::detour_thunk<Moon_Update>(REL::RelocationID(25626, 26169));
+	const auto skyHook = stl::detour_thunk<Sky_Update>(REL::RelocationID(25682, 26229));
+	if (moonHook != NO_ERROR || skyHook != NO_ERROR) {
+		logger::error("[Sky Sync] Native hooks unavailable (moon {}, sky {})", moonHook, skyHook);
+		DisableOnConflict("native sky hooks unavailable");
+		return;
+	}
 
 	gSunPosition = reinterpret_cast<RE::NiPoint3*>(REL::RelocationID(527924, 414871).address());
-	gSunGlareSize = reinterpret_cast<float*>(REL::RelocationID(502611, 370235).address());
-	gMasserSize = reinterpret_cast<uint32_t*>(REL::RelocationID(502558, 370155).address());
-	gSecundaSize = reinterpret_cast<uint32_t*>(REL::RelocationID(502570, 370173).address());
+	gVolumetricLighting = &RE::BSVolumetricLightingRenderData::GetCurrentRenderData();
 
 	logger::info("[Sky Sync] Installed hooks");
 }
-
 void SkySync::DataLoaded()
 {
 	const auto data = RE::TESDataHandler::GetSingleton();
 	if (data && (data->LookupLoadedModByName("DVLaSS.esp"sv) || data->LookupLoadedLightModByName("DVLaSS.esp"sv)))
 		DisableOnConflict("DVLaSS");
-	if (const auto collection = globals::game::gameSettingCollection)
+	if (const auto collection = globals::game::gameSettingCollection) {
 		gSunAlphaTransTime = collection->GetSetting("fSunAlphaTransTime");
+		gWeatherFlashDirectional = collection->GetSetting("fWeatherFlashDirectional");
+	}
 }
-
 void SkySync::DisableOnConflict(std::string_view conflictName)
 {
 	DisableForConflict(conflictName);
@@ -327,48 +396,160 @@ void SkySync::DisableOnConflict(std::string_view conflictName)
 
 void SkySync::ResetRuntimeState()
 {
-	RestoreSunlight();
+	RestoreWeatherColors(globals::game::sky);
 	RestoreWeatherLensFlares();
+	RestoreSkyRotation();
+	const bool wasActive = active;
+	if (wasActive)
+		++celestialTransitionGeneration;
+	active = false;
+	directionalFlashActive = false;
+	sunBelowHorizon = false;
+	volumetricNightWeight = lightNightWeight = moonNightWeight = moonlightFade = twilightCap = 0.0f;
+	currentDim = sunlightDimmingFactor = volumetricLightingIntensityFactor = 1.0f;
+	lastGameHour = -1.0f;
+	lastHoursPassed = -1.0f;
 	shadowFader.Reset();
-	volumetricLightingIntensityFactor = DefaultVolumetricLightingIntensityFactor;
+	std::fill(std::begin(rawDirections), std::end(rawDirections), RE::NiPoint3{});
+	if (wasActive)
+		PublishLightingState();
 }
 
-void SkySync::RestoreSunlight()
+void SkySync::RestoreWeatherColors(RE::Sky* sky)
 {
-	if (adjustedSunlight) {
-		sunlightAdjustment.Restore(adjustedSunlight.get(), adjustedSunlight->GetLightRuntimeData().diffuse);
-		adjustedSunlight.reset();
+	if (sky) {
+		sunlightAdjustment.Restore(sky, sky->skyColor[RE::TESWeather::ColorTypes::kSunlight]);
+		moonGlareAdjustment.Restore(sky, sky->skyColor[RE::TESWeather::ColorTypes::kMoonGlare]);
+	} else {
+		sunlightAdjustment = {};
+		moonGlareAdjustment = {};
 	}
-	sunlightDimmingFactor = 1.0f;
+	if (originalVolumetric && gVolumetricLighting) {
+		auto current = std::bit_cast<std::array<float, 12>>(*gVolumetricLighting);
+		for (size_t i = 0; i < current.size(); ++i)
+			if (current[i] == appliedVolumetric[i])
+				current[i] = (*originalVolumetric)[i];
+		*gVolumetricLighting = std::bit_cast<RE::BSVolumetricLightingRenderData>(current);
+	}
+	originalVolumetric.reset();
 }
 
-bool SkySync::ClimateTimings::IsDayTime(float time) const
+void SkySync::BeforeWeatherColors(RE::Sky* sky)
 {
-	return time >= weatherSunriseBegin && time < weatherSunsetEnd;
+	RestoreWeatherColors(sky);
+	directionalFlashActive = false;
+	volumetricNightWeight = lightNightWeight = moonNightWeight = 0.0f;
 }
 
-float SkySync::ClimateTimings::NightHorizonDistance(float time) const
+void SkySync::AfterWeatherColors(RE::Sky* sky)
 {
-	if (IsDayTime(time))
-		return 0.0f;
-	const float sinceSunset = time >= weatherSunsetEnd ? time - weatherSunsetEnd : time + HoursPerDay - weatherSunsetEnd;
-	const float untilSunrise = time < weatherSunriseBegin ? weatherSunriseBegin - time : weatherSunriseBegin + HoursPerDay - time;
-	return std::min(sinceSunset, untilSunrise);
+	const auto player = globals::game::player;
+	const auto cell = player ? player->GetParentCell() : nullptr;
+	if (!loaded || !settings.Enabled || !active || worldspaceDisabled || !sky || !cell ||
+		(cell->IsInteriorCell() && !cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows))))
+		return;
+	auto& direct = sky->skyColor[RE::TESWeather::ColorTypes::kSunlight];
+	auto& moonGlare = sky->skyColor[RE::TESWeather::ColorTypes::kMoonGlare];
+	auto light = direct;
+	auto moon = moonGlare;
+	const float flash = GetDirectionalFlash(sky);
+	const bool nightWeather = sunBelowHorizon && sky->currentWeather && sky->mode.get() == RE::Sky::Mode::kFull &&
+	                          !sky->extLightingOverride && !sky->currentRoom && !sky->previousRoom;
+	volumetricNightWeight = nightWeather && settings.DimVolumetricLighting ? 1.0f : 0.0f;
+	const float currentWeight = sky->lastWeather ? Util::ClampFinite(sky->currentWeatherPct, 0.0f, 1.0f, 1.0f) : 1.0f;
+	const float lastWeight = sky->lastWeather ? 1.0f - currentWeight : 0.0f;
+	if (nightWeather) {
+		auto nightBlend = [&](RE::TESWeather::ColorType type) {
+			auto color = [type](const RE::TESWeather* weather) {
+				return weather ? weather->colorData[type][RE::TESWeather::ColorTime::kNight] : RE::Color{};
+			};
+			return RE::Sky::COLOR_BLEND{ { color(sky->currentWeather), {}, color(sky->lastWeather), {} }, { currentWeight, 0.0f, lastWeight, 0.0f } };
+		};
+		if (settings.DimSunlightUnderHorizon) {
+			auto blend = nightBlend(RE::TESWeather::ColorTypes::kSunlight);
+			sky->SetColor(light, &blend, flash);
+			lightNightWeight = 1.0f;
+		}
+		auto blend = nightBlend(RE::TESWeather::ColorTypes::kMoonGlare);
+		RE::NiColor nightMoon;
+		sky->SetColor(nightMoon, &blend, 0.0f);
+		moonNightWeight = twilightCap;
+		moon += (nightMoon - moon) * moonNightWeight;
+	}
+	const float casterFactor = shadowFader.intensityFactor * shadowFader.casterFade;
+	sunlightDimmingFactor = casterFactor * (settings.DimSunlightUnderHorizon ? currentDim : 1.0f);
+	const RE::NiColor flashLight{ std::min(flash, std::max(light.red, 0.0f)), std::min(flash, std::max(light.green, 0.0f)), std::min(flash, std::max(light.blue, 0.0f)) };
+	directionalFlashActive = flashLight.red > 0.0f || flashLight.green > 0.0f || flashLight.blue > 0.0f;
+	light = (light - flashLight) * sunlightDimmingFactor + flashLight;
+	sunlightAdjustment.Set(sky, direct, light);
+	moonGlareAdjustment.Set(sky, moonGlare, moon);
+	volumetricLightingIntensityFactor = casterFactor * (settings.DimVolumetricLighting ? currentDim : 1.0f);
+	if (gVolumetricLighting) {
+		const auto original = std::bit_cast<std::array<float, 12>>(*gVolumetricLighting);
+		auto adjusted = nightWeather && settings.DimVolumetricLighting ? BlendNightVolumetricLighting(sky, currentWeight, lastWeight) : *gVolumetricLighting;
+		adjusted.intensity *= volumetricLightingIntensityFactor;
+		const auto values = std::bit_cast<std::array<float, 12>>(adjusted);
+		if (std::ranges::all_of(values, [](float value) { return Util::IsFinite(value); }) && values != original) {
+			originalVolumetric = original;
+			appliedVolumetric = values;
+			*gVolumetricLighting = adjusted;
+		}
+	}
 }
-
-float SkySync::ClimateTimings::SunlightDimming(float time, float fadeHours) const
+float SkySync::GetDirectionalFlash(const RE::Sky* sky)
 {
-	fadeHours = Util::ClampFinite(fadeHours, 0.0f, MaxHorizonFadeHours, DefaultHorizonFadeHours);
-
-	if (time >= weatherSunsetMiddle && time < weatherSunsetEnd)
-		return std::sqrt(std::clamp((weatherSunsetEnd - time) / (weatherSunsetEnd - weatherSunsetMiddle), 0.0f, 1.0f));
-	if (time >= weatherSunriseBegin && time < weatherSunriseMiddle)
-		return std::sqrt(std::clamp((time - weatherSunriseBegin) / (weatherSunriseMiddle - weatherSunriseBegin), 0.0f, 1.0f));
-	if (!IsDayTime(time) && fadeHours > 0.0f)
-		return std::clamp(NightHorizonDistance(time) / fadeHours, 0.0f, 1.0f);
-	return 1.0f;
+	// Sky::SetColor caps the added flash at 1
+	return sky && !sky->lastWeather && gWeatherFlashDirectional && gWeatherFlashDirectional->GetType() == RE::Setting::Type::kFloat ?
+	           Util::ClampFinite(gWeatherFlashDirectional->GetFloat() * sky->flash, 0.0f, 1.0f, 0.0f) :
+	           0.0f;
 }
+RE::BSVolumetricLightingRenderData SkySync::GetDefaultVolumetricLighting()
+{
+	// Resolve once but read live, as the console can change them
+	static const auto intensity = RE::GetINISetting("fVolumetricLightingIntensity:Display");
+	static const auto customColorContribution = RE::GetINISetting("fVolumetricLightingCustomColorContribution:Display");
+	static const auto densityContribution = RE::GetINISetting("fVolumetricLightingDensityContribution:Display");
+	static const auto densityScale = RE::GetINISetting("fVolumetricLightingDensityScale:Display");
+	static const auto windSpeedScale = RE::GetINISetting("fVolumetricLightingWindSpeedScale:Display");
+	static const auto windFallingSpeed = RE::GetINISetting("fVolumetricLightingWindFallingSpeed:Display");
+	static const auto phaseContribution = RE::GetINISetting("fVolumetricLightingPhaseContribution:Display");
+	static const auto phaseScattering = RE::GetINISetting("fVolumetricLightingPhaseScattering:Display");
+	static const auto rangeFactor = RE::GetINISetting("fVolumetricLightingRangeFactor:Display");
 
+	auto value = [](const RE::Setting* setting) { return setting && setting->GetType() == RE::Setting::Type::kFloat ? setting->GetFloat() : 0.0f; };
+	return {
+		value(intensity),
+		{ value(customColorContribution) },
+		{ 1.0f, 1.0f, 1.0f },
+		{ value(densityContribution), value(densityScale), value(windSpeedScale), value(windFallingSpeed) },
+		{ value(phaseContribution), value(phaseScattering) },
+		{ value(rangeFactor) }
+	};
+}
+RE::BSVolumetricLightingRenderData SkySync::BlendNightVolumetricLighting(const RE::Sky* sky, float currentWeight, float lastWeight)
+{
+	auto nightVolumetricLighting = [](const RE::TESWeather* weather) {
+		const auto form = weather ? weather->volumetricLighting[RE::TESWeather::ColorTime::kNight] : nullptr;
+		return form ? static_cast<const RE::BSVolumetricLightingRenderData&>(*form) : GetDefaultVolumetricLighting();
+	};
+
+	// Vanilla accumulates the render data as a flat array of floats
+	constexpr size_t FloatCount = sizeof(RE::BSVolumetricLightingRenderData) / sizeof(float);
+	static_assert(FloatCount * sizeof(float) == sizeof(RE::BSVolumetricLightingRenderData));
+	RE::BSVolumetricLightingRenderData result{};
+	auto accumulate = [&](const RE::BSVolumetricLightingRenderData& data, float weight) {
+		const auto source = std::bit_cast<std::array<float, FloatCount>>(data);
+		auto target = std::bit_cast<std::array<float, FloatCount>>(result);
+		for (size_t i = 0; i < FloatCount; ++i)
+			target[i] += source[i] * weight;
+		result = std::bit_cast<RE::BSVolumetricLightingRenderData>(target);
+	};
+
+	accumulate(nightVolumetricLighting(sky->currentWeather), currentWeight);
+	if (lastWeight > 0.0f)
+		accumulate(nightVolumetricLighting(sky->lastWeather), lastWeight);
+	return result;
+}
 void SkySync::ApplyWeatherLensFlareSetting(const RE::Sky* sky)
 {
 	if (!sky || !loaded || !settings.Enabled || worldspaceDisabled || settings.EnableSunLensFlare) {
@@ -390,7 +571,6 @@ void SkySync::ApplyWeatherLensFlareSetting(const RE::Sky* sky)
 	suppress(sky->currentWeather);
 	suppress(sky->lastWeather);
 }
-
 void SkySync::RestoreWeatherLensFlares()
 {
 	for (const auto& [weather, lensFlare] : suppressedWeatherLensFlares) {
@@ -401,87 +581,202 @@ void SkySync::RestoreWeatherLensFlares()
 	suppressedWeatherLensFlares.clear();
 }
 
-float SkySync::NormalizeVolumetricLightingIntensity(float intensity)
+void SkySync::Sky_Update::thunk(RE::Sky* sky, float deltaTime)
 {
-	if (!std::isfinite(intensity))
-		intensity = DefaultVolumetricLightingIntensityFactor;
-	return std::clamp(intensity, 0.0f, 1.0f);
-}
-
-void SkySync::Sky_Update::thunk(RE::Sky* sky)
-{
-	auto& skySync = globals::features::skySync;
-	// Remove our previous scale before the engine refreshes or reuses its light colour.
-	skySync.RestoreSunlight();
-	skySync.UpdateWorldspace();
-	skySync.ApplyWeatherLensFlareSetting(sky);
-	func(sky);
-	skySync.Update(sky);
+	auto& sync = globals::features::skySync;
+	const uint64_t loadFrame = globals::state ? globals::state->worldLoadTransitionStartFrame.load(std::memory_order_acquire) : 0;
+	if (loadFrame != sync.lastWorldLoadFrame) {
+		sync.ResetRuntimeState();
+		sync.worldspaceCacheValid = false;
+		sync.moonPhaseKnown.fill(false);
+		sync.lastWorldLoadFrame = loadFrame;
+	}
+	sync.RestoreWeatherColors(sky);
+	sync.UpdateWorldspace();
+	if (!sync.loaded || !sync.settings.Enabled || sync.worldspaceDisabled)
+		sync.ResetRuntimeState();
+	sync.ApplyWeatherLensFlareSetting(sky);
+	func(sky, deltaTime);
+	sync.Update(sky);
 }
 
 void SkySync::Update(const RE::Sky* sky)
 {
-	if (!loaded || !settings.Enabled || worldspaceDisabled) {
+	const auto player = globals::game::player;
+	if (!loaded || !settings.Enabled || worldspaceDisabled || !sky || !player || !sky->currentClimate ||
+		!sky->sun || !sky->sun->light || !sky->sun->root || !sky->sun->sunBase || !sky->sun->sunGlareNode || !sky->root || !gSunPosition) {
 		ResetRuntimeState();
 		return;
 	}
-
-	if (!sky) {
-		ResetRuntimeState();
-		return;
-	}
-
-	const auto sun = sky->sun;
-	const auto climate = sky->currentClimate;
-	const auto player = RE::PlayerCharacter::GetSingleton();
-	if (!sun || !sun->light || !sun->root || !sun->sunBase || !sun->sunGlareNode || !sky->root || !climate || !player || !gSunPosition || !gSunGlareSize || !gMasserSize || !gSecundaSize) {
-		ResetRuntimeState();
-		return;
-	}
-
 	const auto cell = player->GetParentCell();
-
-	if (cell != currentCell) {
-		const auto prevCell = currentCell;
-		if (cell)
-			SetSkyRotation(sky, cell);
-		if (cell && prevCell && (cell->IsInteriorCell() != prevCell->IsInteriorCell() || cell->GetRuntimeData().worldSpace != prevCell->GetRuntimeData().worldSpace))
-			shadowFader.Reset();
-	}
-
-	// Interior cells also require the sunlight-shadows flag.
-	if (cell && cell->IsInteriorCell() && !cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows))) {
+	if (!cell || (cell->IsInteriorCell() && !cell->cellFlags.all(static_cast<RE::TESObjectCELL::Flag>(CellFlagExt::kSunlightShadows)))) {
 		ResetRuntimeState();
 		return;
 	}
-
 	const float hour = sky->currentGameHour;
-	if (!std::isfinite(hour) || hour < 0.0f || hour > HoursPerDay || !timings.Update(climate)) {
+	if (!Util::IsFinite(hour) || hour < 0.0f || hour > HoursPerDay || !timings.Update(sky->currentClimate)) {
 		ResetRuntimeState();
 		return;
 	}
 	const float time = hour == HoursPerDay ? 0.0f : hour;
-	const bool isDayTime = timings.IsDayTime(time);
-
-	const auto worldSpace = player->GetWorldspace();
-	const float altitude = worldSpace ? player->GetPositionZ() - worldSpace->GetDefaultWaterHeight() : 0.0f;
-
-	ProcessSun(sun, time, altitude, isDayTime);
-	HideSunOutsideFadeWindow(sky);
-	ProcessMoon(sky->masser, time, Caster::Masser, altitude, isDayTime);
-	ProcessMoon(sky->secunda, time, Caster::Secunda, altitude, isDayTime);
-
-	if (settings.DimSunlightUnderHorizon) {
-		auto& diffuse = sun->light->GetLightRuntimeData().diffuse;
-		if (std::isfinite(diffuse.red) && std::isfinite(diffuse.green) && std::isfinite(diffuse.blue)) {
-			sunlightDimmingFactor = timings.SunlightDimming(time, settings.HorizonFadeHours);
-			if (sunlightDimmingFactor != 1.0f) {
-				adjustedSunlight = sun->light;
-				sunlightAdjustment.Apply(adjustedSunlight.get(), diffuse, sunlightDimmingFactor);
-			}
-		}
+	bool immediate = !active;
+	if (cell != currentCell || adjustedSkyRoot.get() != sky->root.get()) {
+		immediate |= !currentCell || cell->IsInteriorCell() != currentCellInterior || cell->GetRuntimeData().worldSpace != currentCellWorldspace;
+		SetSkyRotation(sky, cell);
 	}
-	volumetricLightingIntensityFactor = shadowFader.Update(sun, directions, intensities, isDayTime, time);
+	active = true;
+	const auto worldspace = player->GetWorldspace();
+	altitude = worldspace ? player->GetPositionZ() - worldspace->GetDefaultWaterHeight() : 0.0f;
+	if (!Util::IsFinite(altitude))
+		altitude = 0.0f;
+	const auto sunDir = GetSunDirectionAtHour(time);
+	const float height = GetHeightAboveHorizon(sunDir);
+	ProcessSun(sky, sunDir, height);
+	ProcessMoon(sky->masser, Caster::Masser);
+	ProcessMoon(sky->secunda, Caster::Secunda);
+	std::copy(std::begin(directions), std::end(directions), std::begin(rawDirections));
+	sunBelowHorizon = height < 0.0f;
+	if (!sunBelowHorizon)
+		HoldLowSunDirection(time, sunDir, directions[0]);
+	const float advance = UpdateFadeClock(time);
+	const bool wasTransitioning = shadowFader.transitioning;
+	const Caster previousTarget = shadowFader.target;
+	shadowFader.Update(sky, directions, intensities, settings.ShadowTransitionDuration, advance, immediate);
+	if (immediate || ((wasTransitioning || previousTarget != shadowFader.target) && !shadowFader.transitioning))
+		++celestialTransitionGeneration;
+	twilightCap = GetTwilightCap(time, height);
+	UpdateMoonlightFade(advance / SecondsPerGameHour, immediate);
+	currentDim = sunBelowHorizon ? moonlightFade * GetHorizonDim(GetHeightAboveHorizon(shadowFader.dimDir)) : GetHorizonDim(height);
+	PublishLightingState();
+}
+float SkySync::UpdateFadeClock(float hour)
+{
+	float advance = 0.0f;
+	if (const auto calendar = globals::game::calendar) {
+		if (calendar->timeScale && globals::game::deltaTime) {
+			const float elapsed = *globals::game::deltaTime * calendar->GetTimescale();
+			if (Util::IsFinite(elapsed))
+				advance = std::max(elapsed, 0.0f);
+		}
+		// Absolute time disambiguates long waits; smaller steps use the finer hour clock.
+		const float hoursPassed = calendar->GetHoursPassed();
+		if (Util::IsFinite(hoursPassed) && hoursPassed >= 0.0f) {
+			if (lastHoursPassed >= 0.0f) {
+				const float elapsedHours = std::abs(hoursPassed - lastHoursPassed);
+				if (elapsedHours >= HoursPerDay * 0.5f)
+					advance = std::max(advance, std::min(elapsedHours, HoursPerDay) * SecondsPerGameHour);
+			}
+			lastHoursPassed = hoursPassed;
+		} else {
+			lastHoursPassed = -1.0f;
+		}
+	} else {
+		lastHoursPassed = -1.0f;
+	}
+	if (lastGameHour >= 0.0f)
+		advance = std::max(advance, std::abs(std::remainder(hour - lastGameHour, HoursPerDay)) * SecondsPerGameHour);
+	lastGameHour = hour;
+	return std::min(advance, HoursPerDay * SecondsPerGameHour);
+}
+float SkySync::GetHeightAboveHorizon(const RE::NiPoint3& dir) const
+{
+	return DirectX::XMScalarASinEst(std::clamp(dir.z, -1.0f, 1.0f)) - DirectX::XMConvertToRadians(settings.HorizonElevation);
+}
+float SkySync::GetHorizonDim(float heightAboveHorizon) const
+{
+	// Elevation-based so every path fades over the same arc, however long it lingers near the horizon
+	const float fadeRadians = std::max(DirectX::XMConvertToRadians(settings.HorizonFadeElevation), FLT_EPSILON);
+	return std::clamp(heightAboveHorizon / fadeRadians, 0.0f, 1.0f);
+}
+void SkySync::UpdateMoonlightFade(float advanceHours, bool immediate)
+{
+	const float target = sunBelowHorizon ? 1.0f : 0.0f;
+	const float step = GetMoonlightFadeProgress(advanceHours);
+	moonlightFade = std::min(immediate ? target : std::clamp(target, moonlightFade - step, moonlightFade + step), twilightCap);
+}
+float SkySync::GetTwilightCap(float hour, float sunHeight) const
+{
+	if (sunHeight >= 0.0f)
+		return 0.0f;
+
+	// Derived from the clock rather than accumulated, so scrubbing either way gives the same light
+	const float sunriseHorizon = timings.sunrise;
+	const float hoursToSunrise = WrapHour(sunriseHorizon - hour);
+	const float hoursSinceHandover = WrapHour(hour - GetSunCrossing(DirectX::XMConvertToRadians(settings.HorizonElevation), false).hour);
+	if (hoursToSunrise < hoursSinceHandover)
+		return GetHorizonDim(-sunHeight);
+	return std::min(GetMoonlightFadeProgress(hoursSinceHandover), 1.0f);
+}
+
+const SkySync::SunCrossing& SkySync::GetSunCrossing(float elevation, bool rising) const
+{
+	const size_t index = rising ? 0 : (elevation == DirectX::XMConvertToRadians(settings.HorizonElevation) ? 2 : 1);
+	auto& cache = sunCrossings[index];
+	const std::array key{ timings.sunrise, timings.sunset, sunAngle, elevation, settings.UseAlternateSunPath ? 1.0f : 0.0f, rising ? 1.0f : 0.0f };
+	if (cache.valid && cache.key == key)
+		return cache;
+	const float halfNight = (HoursPerDay - (timings.sunset - timings.sunrise)) * 0.5f;
+	float above = (timings.sunrise + timings.sunset) * 0.5f;
+	float below = rising ? timings.sunrise - halfNight : timings.sunset + halfNight;
+	for (int i = 0; i < SunCrossingSearchIterations; ++i) {
+		const float middle = (above + below) * 0.5f;
+		const float height = DirectX::XMScalarASinEst(std::clamp(GetSunDirectionAtHour(middle).z, -1.0f, 1.0f));
+		(height >= elevation ? above : below) = middle;
+	}
+	cache = { key, below, GetSunDirectionAtHour(below), true };
+	return cache;
+}
+
+void SkySync::HoldLowSunDirection(float hour, const RE::NiPoint3& sunDir, RE::NiPoint3& shadowDir) const
+{
+	const float minimum = DirectX::XMConvertToRadians(settings.MinShadowElevation);
+	if (DirectX::XMScalarASinEst(std::clamp(sunDir.z, -1.0f, 1.0f)) < minimum) {
+		const float phase = GetAlternateSunPhase(hour, timings.sunrise, timings.sunset);
+		const bool rising = phase < DirectX::XM_PIDIV2 || phase >= 3.0f * DirectX::XM_PIDIV2;
+		shadowDir = GetSunCrossing(minimum, rising).direction;
+	}
+}
+
+RE::NiPoint3 SkySync::GetSunDirectionAtHour(float hour) const
+{
+	return settings.UseAlternateSunPath ? CalculateAlternateSunDirection(hour, timings.sunrise, timings.sunset, sunAngle) :
+	                                      CalculateVanillaSunDirection(hour, timings.sunrise, timings.sunset);
+}
+RE::NiPoint3 SkySync::CalculateVanillaSunDirection(float hour, float sunrise, float sunset)
+{
+	const float dayLength = sunset - sunrise;
+	const float hoursSinceSunrise = WrapHour(hour - sunrise);
+	const bool day = hoursSinceSunrise < dayLength;
+	const float x = day ? (1.0f - 2.0f * hoursSinceSunrise / dayLength) * SunPeakDistance :
+	                      (2.0f * (hoursSinceSunrise - dayLength) / (HoursPerDay - dayLength) - 1.0f) * SunPeakDistance;
+	const float z = day ? SunPeakDistance - std::abs(x) : std::abs(x) - SunPeakDistance;
+	RE::NiPoint3 dir{ x, VanillaSunOffsetY, z };
+	dir.Unitize();
+	return dir;
+}
+float SkySync::WrapHour(float hour)
+{
+	const float wrapped = std::fmod(hour, HoursPerDay);
+	return wrapped < 0.0f ? wrapped + HoursPerDay : wrapped;
+}
+
+float SkySync::GetAlternateSunPhase(float hour, float sunrise, float sunset)
+{
+	const float dayLength = sunset - sunrise;
+	const float hoursSinceSunrise = WrapHour(hour - sunrise);
+	if (hoursSinceSunrise < dayLength)
+		return DirectX::XM_PI * hoursSinceSunrise / dayLength;
+	return DirectX::XM_PI * (1.0f + (hoursSinceSunrise - dayLength) / (HoursPerDay - dayLength));
+}
+RE::NiPoint3 SkySync::CalculateAlternateSunDirection(float hour, float sunrise, float sunset, float sunAngle)
+{
+	float sinPhi, cosPhi, sinTilt, cosTilt;
+	DirectX::XMScalarSinCosEst(&sinPhi, &cosPhi, GetAlternateSunPhase(hour, sunrise, sunset));
+	DirectX::XMScalarSinCosEst(&sinTilt, &cosTilt, DirectX::XMConvertToRadians(sunAngle));
+
+	RE::NiPoint3 dir{ cosPhi, -sinPhi * cosTilt, sinPhi * sinTilt };
+	dir.Unitize();  // unit by construction, up to the estimates' error
+	return dir;
 }
 void SkySync::SetSunAngle()
 {
@@ -502,155 +797,107 @@ void SkySync::SetSunAngle()
 	}
 }
 
+void SkySync::RestoreSkyRotation()
+{
+	if (adjustedSkyRoot && adjustedSkyRoot->local.rotate == appliedSkyRotation) {
+		adjustedSkyRoot->local.rotate = originalSkyRotation;
+		RE::NiUpdateData updateData;
+		adjustedSkyRoot->Update(updateData);
+	}
+	adjustedSkyRoot.reset();
+	currentSkyRotation = D3D11_FLOAT32_MAX;
+	currentCell = nullptr;
+	currentCellWorldspace = nullptr;
+}
+
 void SkySync::SetSkyRotation(const RE::Sky* sky, RE::TESObjectCELL* cell)
 {
-	// If the interior cell isn't initialised it won't have the north rotation extra data ready, skip for a frame
 	if (cell->IsInteriorCell() && cell->cellState == static_cast<RE::TESObjectCELL::CellState>(0))
 		return;
-
-	currentCell = cell;
 	const float rotation = cell->GetNorthRotation();
+	if (!Util::IsFinite(rotation))
+		return;
+	if (adjustedSkyRoot.get() != sky->root.get()) {
+		RestoreSkyRotation();
+		adjustedSkyRoot = sky->root;
+		originalSkyRotation = sky->root->local.rotate;
+	}
+	currentCell = cell;
+	currentCellInterior = cell->IsInteriorCell();
+	currentCellWorldspace = cell->GetRuntimeData().worldSpace;
 	if (rotation == currentSkyRotation)
 		return;
-
 	currentSkyRotation = rotation;
-	sky->root->local.rotate = RE::NiMatrix3{ RE::NiPoint3{ 0.0f, 0.0f, -rotation } };
+	appliedSkyRotation = RE::NiMatrix3{ RE::NiPoint3{ 0.0f, 0.0f, -rotation } };
+	sky->root->local.rotate = appliedSkyRotation;
 	RE::NiUpdateData updateData;
 	sky->root->Update(updateData);
 }
 
-void SkySync::ProcessSun(const RE::Sun* sun, const float time, const float altitude, const bool isDayTime)
+void SkySync::ProcessSun(const RE::Sky* sky, const RE::NiPoint3& dir, float height)
 {
-	RE::NiPoint3 dir;
-	float dist;
-
-	// Timing offsets can leave no valid night arc; retain the engine path in that case.
-	const float dayLength = timings.sunset - timings.sunrise;
-	if (settings.UseAlternateSunPath && dayLength > 0.0f && dayLength < HoursPerDay) {
-		CalculateAlternateSunDirectionAndDistance(dir, dist, time, timings.sunrise, timings.sunset, sunAngle);
-	} else
-		CalculateSunDirectionAndDistance(sun, dir, dist);
-
-	rawDirections[static_cast<int>(Caster::Sun)] = dir;
-
-	const RE::NiPoint3 apparentDir = GetApparentDirection(dir, altitude);
-	SetSunPosition(sun, apparentDir, dist);
-
-	directions[static_cast<int>(Caster::Sun)] = apparentDir;
-
-	SetSunBaseVisibility(sun, isDayTime ? 1.0f : 0.0f);
-
-	intensities[static_cast<int>(Caster::Sun)] = isDayTime ? CalculateVisibility(dir, dist, *gSunGlareSize * SunScaleFactor) : 0.0f;
+	float distance = sky->sun->root->local.translate.Length();
+	if (settings.UseAlternateSunPath) {
+		const float phase = GetAlternateSunPhase(sky->currentGameHour, timings.sunrise, timings.sunset);
+		distance = std::lerp(SunHorizonDistance, SunPeakDistance, std::max(DirectX::XMScalarSinEst(phase), 0.0f));
+	}
+	if (!Util::IsFinite(distance) || distance <= FLT_EPSILON)
+		distance = SunPeakDistance;
+	directions[0] = GetApparentDirection(dir, altitude);
+	SetSunPosition(sky->sun, directions[0], distance);
+	FadeSunAtHorizon(sky, height);
+	intensities[0] = 1.0f;
 }
-
-void SkySync::HideSunOutsideFadeWindow(const RE::Sky* sky)
+void SkySync::FadeSunAtHorizon(const RE::Sky* sky, float sunHeight)
 {
-	if (!sky || !sky->sun || !sky->currentClimate || !gSunAlphaTransTime || gSunAlphaTransTime->GetType() != RE::Setting::Type::kFloat)
+	if (!sky || !sky->sun || !Util::IsFinite(sunHeight))
 		return;
-
-	const float transitionHours = gSunAlphaTransTime->GetFloat();
-	if (!std::isfinite(transitionHours) || transitionHours < 0.0f || !std::isfinite(sky->currentGameHour))
-		return;
-
-	// Match the engine's float operations so exact fade boundaries agree.
-	constexpr float HoursPerTimingUnit = 1.0f / 6.0f;
-	auto middleHour = [](const RE::TESClimate::Timing::Interval& interval) {
-		return (interval.end * HoursPerTimingUnit + interval.begin * HoursPerTimingUnit) * 0.5f;
+	const float fade = std::clamp((sunHeight - DirectX::XMConvertToRadians(SunDiscFadeStartElevation)) / DirectX::XMConvertToRadians(SunDiscFadeElevation), 0.0f, 1.0f);
+	// Rebuilt the way Sun::Update blends it, since its own glare alpha already carries the clock-based fade
+	const auto weatherGlare = [](const RE::TESWeather* weather, float weight) {
+		return weather ? static_cast<uint8_t>(weather->data.sunGlare) * SunGlareScale * weight : 0.0f;
 	};
-	const auto& timing = sky->currentClimate->timing;
-	const float halfTransition = transitionHours * 0.5f;
-	const float fadeInStart = middleHour(timing.sunrise) - halfTransition;
-	const float fadeOutEnd = middleHour(timing.sunset) + halfTransition;
-	const float hour = sky->currentGameHour;
-	if (hour > fadeInStart && hour < fadeOutEnd)
-		return;
+	const float weight = sky->lastWeather ? Util::ClampFinite(sky->currentWeatherPct, 0.0f, 1.0f, 1.0f) : 1.0f;
+	const float glare = weatherGlare(sky->currentWeather, weight) + weatherGlare(sky->lastWeather, 1.0f - weight);
 
-	for (const auto& geometry : { sky->sun->sunBase, sky->sun->sunGlare }) {
-		if (const auto property = geometry ? skyrim_cast<RE::BSSkyShaderProperty*>(geometry->GetGeometryRuntimeData().shaderProperty.get()) : nullptr)
-			property->kBlendColor.alpha = 0.0f;
+	const std::pair<RE::BSTriShape*, float> alphas[] = { { sky->sun->sunBase.get(), fade }, { sky->sun->sunGlare.get(), glare * fade } };
+	for (const auto& [geometry, alpha] : alphas) {
+		if (const auto prop = geometry ? skyrim_cast<RE::BSSkyShaderProperty*>(geometry->GetGeometryRuntimeData().shaderProperty.get()) : nullptr)
+			prop->kBlendColor.alpha = alpha;
 	}
 }
 
-void SkySync::ProcessMoon(const RE::Moon* moon, const float time, const Caster type, const float altitude, const bool isDayTime)
+void SkySync::ProcessMoon(const RE::Moon* moon, Caster type)
 {
-	intensities[static_cast<int>(type)] = 0.0f;
-	directions[static_cast<int>(type)] = { 0.0f, 0.0f, 1.0f };
-	rawDirections[static_cast<int>(type)] = { 0.0f, 0.0f, -1.0f };
-
-	if (!moon || !moon->root || !moon->moonMesh)
+	const size_t index = static_cast<size_t>(type);
+	directions[index] = {};
+	intensities[index] = 0.0f;
+	if (!moon || !moon->root || !moon->moonNode || !moon->moonMesh ||
+		moon->root->GetFlags().any(RE::NiAVObject::Flag::kHidden) || moon->moonNode->GetFlags().any(RE::NiAVObject::Flag::kHidden))
 		return;
-
-	const auto dir = moon->root->local.rotate.GetVectorY();
-
-	rawDirections[static_cast<int>(type)] = dir;
-
-	auto apparentDir = GetApparentDirection(dir, altitude);
-	SetMoonDirection(moon, apparentDir);
-
-	// Moon and Stars adjusts some intermediary rotation matrices for the moon
-	// Directly changing the directions here avoids 3 matrix multiplications and a vector rotation
+	auto direction = GetApparentDirection(moon->root->local.rotate.GetVectorY(), altitude);
+	if (direction == RE::NiPoint3{})
+		return;
+	SetMoonDirection(moon, direction);
 	if (moonAndStarsLoaded)
-		apparentDir = { apparentDir.y, -apparentDir.x, apparentDir.z };
-
-	directions[static_cast<int>(type)] = apparentDir;
-
-	if (isDayTime)
+		direction = { direction.y, -direction.x, direction.z };
+	directions[index] = direction;
+	const auto source = static_cast<MoonLightSource>(settings.MoonLightSource);
+	if ((source == MoonLightSource::Masser && type != Caster::Masser) || (source == MoonLightSource::Secunda && type != Caster::Secunda))
 		return;
-
-	const auto src = static_cast<MoonLightSource>(settings.MoonLightSource);
-	const bool isValidSource = src == MoonLightSource::Brightest || (src == MoonLightSource::Masser && type == Caster::Masser) || (src == MoonLightSource::Secunda && type == Caster::Secunda);
-	if (!isValidSource)
+	const auto property = skyrim_cast<RE::BSSkyShaderProperty*>(moon->moonMesh->GetGeometryRuntimeData().shaderProperty.get());
+	if (!property)
 		return;
-
-	const float moonRadius = type == Caster::Masser ? static_cast<float>(*gMasserSize) : static_cast<float>(*gSecundaSize);
-	float intensity = CalculateVisibility(dir, moon->moonMesh->local.translate.y, moonRadius);
-
-	if (type == Caster::Masser)
-		intensity *= masserPhaseIntensityFactor;
-	else if (type == Caster::Secunda)
-		intensity *= secundaPhaseIntensityFactor * SecundaIntensityFactor;
-
-	intensity *= SmoothStep(0.0f, MoonFadeHours, timings.NightHorizonDistance(time));
-
-	intensities[static_cast<int>(type)] = intensity;
+	const auto phase = moonPhases[index - 1];
+	const float phaseWeight = (std::abs(static_cast<float>(phase) - static_cast<float>(RE::Moon::Phases::Phase::kNewMoon)) - 1.0f) / 3.0f;
+	const float phaseIntensity = phase == RE::Moon::Phases::Phase::kNewMoon ? settings.NewMoonIntensity : std::lerp(settings.CrescentMoonIntensity, settings.FullMoonIntensity, phaseWeight);
+	intensities[index] = Util::ClampFinite(property->kBlendColor.alpha, 0.0f, 1.0f, 0.0f) * phaseIntensity *
+	                     (type == Caster::Secunda ? 0.67f : 1.0f) * GetHorizonDim(GetHeightAboveHorizon(direction));
 }
-
-inline void SkySync::CalculateSunDirectionAndDistance(const RE::Sun* sun, RE::NiPoint3& outDir, float& outDistance)
-{
-	outDir = sun->root->local.translate;
-	if (outDistance = outDir.Unitize(); outDistance < FLT_EPSILON) {
-		outDir = { 0.0f, 0.0f, 1.0f };
-		outDistance = SunPeakDistance;
-	}
-}
-
-inline void SkySync::CalculateAlternateSunDirectionAndDistance(RE::NiPoint3& outDir, float& outDist, const float time, const float sunrise, const float sunset, const float sunAngle)
-{
-	const float dayLength = sunset - sunrise;
-	float hoursSinceSunrise = std::fmod(time - sunrise, HoursPerDay);
-	if (hoursSinceSunrise < 0.0f)
-		hoursSinceSunrise += HoursPerDay;
-	// Day and night each cover half the circle, including timing offsets across midnight.
-	const float phi = hoursSinceSunrise < dayLength ? DirectX::XM_PI * (hoursSinceSunrise / dayLength) :
-	                                                  DirectX::XM_PI * (1.0f + (hoursSinceSunrise - dayLength) / (HoursPerDay - dayLength));
-	float sinPhi, cosPhi;
-	DirectX::XMScalarSinCosEst(&sinPhi, &cosPhi, phi);
-
-	float tiltRadians = DirectX::XMConvertToRadians(sunAngle);
-	float cosTilt, sinTilt;
-	DirectX::XMScalarSinCosEst(&sinTilt, &cosTilt, tiltRadians);
-
-	outDir = { cosPhi, -sinPhi * cosTilt, sinPhi * sinTilt };
-
-	if (const float length = outDir.Unitize(); length < FLT_EPSILON)
-		outDir = { 0.0f, 0.0f, 1.0f };
-
-	const float elevationRatio = std::max(sinPhi, 0.0f);
-	outDist = std::lerp(SunHorizonDistance, SunPeakDistance, elevationRatio);
-}
-
 RE::NiPoint3 SkySync::GetApparentDirection(const RE::NiPoint3& dir, const float altitude)
 {
+	if (!Util::IsFinite(dir.x) || !Util::IsFinite(dir.y) || !Util::IsFinite(dir.z))
+		return {};
 	const float dipAngle = -std::atan(altitude / RenderDistance);
 	float sinPhi, cosPhi;
 	DirectX::XMScalarSinCosEst(&sinPhi, &cosPhi, dipAngle);
@@ -665,10 +912,11 @@ RE::NiPoint3 SkySync::GetApparentDirection(const RE::NiPoint3& dir, const float 
 	const float z = dir.z * cosPhi + axisCrossDir.z * sinPhi + rotationAxis.z * (axisDotDir * oneMinusCosPhi);
 
 	RE::NiPoint3 rotated = { x, y, z };
-	rotated.Unitize();
+	const float length = rotated.Unitize();
+	if (!Util::IsFinite(length) || length <= FLT_EPSILON)
+		return {};
 	return rotated;
 }
-
 inline void SkySync::SetSunPosition(const RE::Sun* sun, const RE::NiPoint3& dir, const float distance)
 {
 	const auto position = dir * distance;
@@ -676,7 +924,6 @@ inline void SkySync::SetSunPosition(const RE::Sun* sun, const RE::NiPoint3& dir,
 	sun->sunGlareNode->local.translate = position;
 	*gSunPosition = position;
 }
-
 inline void SkySync::SetMoonDirection(const RE::Moon* moon, const RE::NiPoint3& dir)
 {
 	auto& m = moon->root->local.rotate;
@@ -684,176 +931,146 @@ inline void SkySync::SetMoonDirection(const RE::Moon* moon, const RE::NiPoint3& 
 	m.entry[1][1] = dir.y;
 	m.entry[2][1] = dir.z;
 }
-
-inline float SkySync::CalculateVisibility(const RE::NiPoint3& dir, const float dist, const float radius)
-{
-	const float height = dir.Dot({ 0.0f, 0.0f, 1.0f }) * dist;
-	return SmoothStep(-radius, radius, height);
-}
-
-inline void SkySync::SetSunBaseVisibility(const RE::Sun* sun, const float visibility)
-{
-	if (const auto property = skyrim_cast<RE::BSSkyShaderProperty*>(sun->sunBase->GetGeometryRuntimeData().shaderProperty.get()))
-		property->kBlendColor.alpha = visibility;
-}
-
 void SkySync::ShadowFader::Reset()
 {
-	fadePhase = Phase::None;
-	current = Caster::None;
-	target = Caster::None;
+	lightWeights = float3{ 1.0f, 0.0f, 0.0f };
+	startLightWeights = lightWeights;
+	target = source = Caster::Sun;
 	fadeTimer = 0.0f;
-	previousHoursPassed = globals::game::calendar ? globals::game::calendar->GetHoursPassed() : 0.0f;
-	sunriseReleased = false;
-	frozenHeading = 0.0f;
-	sunsetHeadingLocked = false;
-	celestialDirection.reset();
+	immediateTransitionRemaining = 0.0f;
+	transitioning = false;
+	intensityFactor = startIntensityFactor = 1.0f;
+	casterFade = startCasterFade = 1.0f;
 }
-
-float SkySync::ShadowFader::Update(const RE::Sun* sun, RE::NiPoint3 dirs[3], float intensities[3], const bool isDayTime, const float time)
+void SkySync::ShadowFader::Update(const RE::Sky* sky, RE::NiPoint3 dirs[], float intensities[], float fadeDuration, float fadeAdvance, bool a_immediateTransition)
 {
-	const float masserIntensity = intensities[static_cast<int>(Caster::Masser)];
-	const float secundaIntensity = intensities[static_cast<int>(Caster::Secunda)];
+	auto isValidDir = [](const RE::NiPoint3& d) { return d.x != 0.0f || d.y != 0.0f || d.z != 0.0f; };
 
-	auto desired = Caster::None;
-	if (isDayTime)
-		desired = Caster::Sun;
-	else if (masserIntensity > 0.0f && masserIntensity >= secundaIntensity)
-		desired = Caster::Masser;
-	else if (secundaIntensity > 0.0f)
-		desired = Caster::Secunda;
+	if (fadeDuration > 0.0f && a_immediateTransition)
+		immediateTransitionRemaining = fadeDuration;
+	else
+		immediateTransitionRemaining = std::max(immediateTransitionRemaining - fadeAdvance, 0.0f);
 
-	if (desired != target) {
-		target = desired;
-		fadeTimer = 0.0f;
+	Caster best;
 
-		if (current == Caster::None) {
-			fadePhase = Phase::FadeIn;
-			current = target;
-		} else
-			fadePhase = Phase::FadeOut;
-	}
+	if (globals::features::skySync.sunBelowHorizon) {
+		// A moon that gives no light (wrong source, below the horizon) must not hold off the zenith fallback
+		auto isLit = [&](Caster moon) { return isValidDir(dirs[static_cast<int>(moon)]) && intensities[static_cast<int>(moon)] > 0.0f; };
+		const bool masserValid = isLit(Caster::Masser);
+		const bool secundaValid = isLit(Caster::Secunda);
 
-	float fadeAdvance = 0.0f;
-	// A fading-out moon must not retain the light once the weather starts its dawn colours.
-	if (isDayTime && current != Caster::Sun) {
-		current = Caster::Sun;
-		fadePhase = Phase::FadeIn;
-		fadeTimer = 0.0f;
-	}
-	if (const auto calendar = globals::game::calendar) {
-		const float currentHoursPassed = calendar->GetHoursPassed();
-		const float timeScale = calendar->GetTimescale();
-		const bool validCurrentHours = std::isfinite(currentHoursPassed);
-		const bool validPreviousHours = std::isfinite(previousHoursPassed);
-		const float hoursPassedDiff = validCurrentHours && validPreviousHours ? std::abs(currentHoursPassed - previousHoursPassed) : FadeTime / SecondsPerGameHour;
-		if (validCurrentHours)
-			previousHoursPassed = currentHoursPassed;
-		if (timeScale <= 0.0f || !validCurrentHours || !validPreviousHours || hoursPassedDiff >= 0.01f) {
-			fadePhase = Phase::None;
-			current = target;
-		} else {
-			fadeAdvance = hoursPassedDiff * SecondsPerGameHour;
-		}
-	} else if (globals::game::deltaTime) {
-		fadeAdvance = *globals::game::deltaTime * 20.0f;
-	}
-
-	// Capture this frame's caster before elevation limits or the end-of-frame handoff.
-	celestialDirection.reset();
-	if (current != Caster::None)
-		celestialDirection = dirs[static_cast<int>(current)];
-	LockSunElevation(dirs, time);
-
-	if (current == Caster::None) {
-		fadePhase = Phase::None;
-		return SetLighting(sun, { 0.0f, 0.0f, 1.0f }, 0.0f);
-	}
-
-	const auto& dir = dirs[static_cast<int>(current)];
-	const auto intensity = intensities[static_cast<int>(current)];
-	const auto targetDir = target == Caster::None ? RE::NiPoint3{ 0.0f, 0.0f, 1.0f } : dirs[static_cast<int>(target)];
-
-	if (fadePhase == Phase::None) {
-		return SetLighting(sun, dir, intensity);
-	}
-
-	fadeTimer = std::min(fadeTimer + fadeAdvance, FadeTime);
-
-	const float t = fadeTimer / FadeTime;
-	const float fade = fadePhase == Phase::FadeIn ? t : 1.0f - t;
-	const float vlFactor = target == Caster::None ? 1.0f : ComputeVLFactor(dir, targetDir);
-	const float lightingIntensity = SetLighting(sun, dir, intensity * fade * vlFactor);
-
-	if (fadePhase == Phase::FadeOut) {
-		if (t >= 1.0f || intensity <= 0.0f) {
-			current = target;
-			fadePhase = Phase::FadeIn;
-			fadeTimer = 0.0f;
-		}
-	} else if (fadePhase == Phase::FadeIn) {
-		if (t >= 1.0f)
-			fadePhase = Phase::None;
-	}
-
-	return lightingIntensity;
-}
-
-void SkySync::ShadowFader::LockSunElevation(RE::NiPoint3 dirs[3], const float time)
-{
-	// Keep the visual sun on its apparent path; only latch the shadow/VL caster near the horizon.
-	const auto& skySync = globals::features::skySync;
-	const auto& climateTimings = skySync.timings;
-	const int sunIdx = static_cast<int>(Caster::Sun);
-	const float minElev = DirectX::XMConvertToRadians(skySync.settings.MinShadowElevation);
-	const float sunriseMiddle = (climateTimings.sunriseBegin + climateTimings.sunriseEnd) * 0.5f;
-	const float sunsetMiddle = (climateTimings.sunsetBegin + climateTimings.sunsetEnd) * 0.5f;
-	const bool sunRising = time >= climateTimings.sunriseBegin && time < sunriseMiddle;
-	const bool sunSetting = time >= sunsetMiddle && time < climateTimings.sunsetEnd;
-
-	if (sunSetting) {
-		const float range = sunsetMiddle < climateTimings.sunsetEnd ? climateTimings.sunsetEnd - sunsetMiddle : 0.0f;
-		const float t = range > FLT_EPSILON ? std::clamp((time - sunsetMiddle) / range, 0.0f, 1.0f) : 1.0f;
-		const float dim = std::sqrt(std::max(0.0f, 1.0f - t));
-		if (dim <= SunsetHeadingLockThreshold) {
-			if (!sunsetHeadingLocked) {
-				frozenHeading = std::atan2(dirs[sunIdx].y, dirs[sunIdx].x);
-				sunsetHeadingLocked = true;
-			}
-			SetDirection(dirs[sunIdx], frozenHeading, minElev);
-		} else {
-			SetElevation(dirs[sunIdx], minElev);
-		}
-	} else if (sunRising) {
-		if (!sunriseReleased) {
-			if (DirectX::XMScalarASinEst(dirs[sunIdx].z) >= minElev)
-				sunriseReleased = true;
-			else
-				SetElevation(dirs[sunIdx], minElev);
-		}
+		if (!masserValid && !secundaValid)
+			best = Caster::Zenith;
+		else if (!masserValid)
+			best = Caster::Secunda;
+		else if (!secundaValid || intensities[static_cast<int>(Caster::Secunda)] <= intensities[static_cast<int>(Caster::Masser)])
+			best = Caster::Masser;
+		else
+			best = Caster::Secunda;
 	} else {
-		sunriseReleased = false;
-		sunsetHeadingLocked = false;
+		best = Caster::Sun;
 	}
+
+	auto casterDir = [&](Caster c) {
+		return c == Caster::Zenith ? ZenithDirection : dirs[static_cast<int>(c)];
+	};
+	const RE::NiPoint3 celestialTargetDir = best == Caster::Zenith ? ZenithDirection : globals::features::skySync.rawDirections[static_cast<int>(best)];
+
+	// If best source changed, begin a new transition
+	if (best != target) {
+		source = target;
+		target = best;
+		startDir = currentDir;
+		startIntensityFactor = intensityFactor;
+		startCasterFade = casterFade;
+		startCelestialDir = celestialDir;
+		startLightWeights = lightWeights;
+		fadeTimer = 0.0f;
+		transitioning = true;
+	}
+
+	const RE::NiPoint3 targetDir = casterDir(target);
+	const float targetCasterFade = target == Caster::Zenith ? 0.0f : 1.0f;
+	const float3 targetLightWeights = {
+		target == Caster::Sun ? 1.0f : 0.0f,
+		target == Caster::Masser ? 1.0f : 0.0f,
+		target == Caster::Secunda ? 1.0f : 0.0f
+	};
+
+	if (!transitioning) {
+		currentDir = dimDir = targetDir;
+		celestialDir = celestialTargetDir;
+		lightWeights = targetLightWeights;
+		intensityFactor = 1.0f;
+		casterFade = targetCasterFade;
+		immediateTransitionRemaining = 0.0f;
+		SetLighting(sky, currentDir);
+		return;
+	}
+
+	const float effectiveFadeAdvance = immediateTransitionRemaining > 0.0f ? fadeDuration : fadeAdvance;
+	fadeTimer = std::min(fadeTimer + effectiveFadeAdvance, fadeDuration);
+	const float t = Progress(fadeDuration);
+	lightWeights = float3{
+		std::lerp(startLightWeights.x, targetLightWeights.x, t),
+		std::lerp(startLightWeights.y, targetLightWeights.y, t),
+		std::lerp(startLightWeights.z, targetLightWeights.z, t)
+	};
+
+	currentDir = {
+		std::lerp(startDir.x, targetDir.x, t),
+		std::lerp(startDir.y, targetDir.y, t),
+		std::lerp(startDir.z, targetDir.z, t)
+	};
+	// Opposite start and target directions cancel at the midpoint; pass through straight up instead
+	if (currentDir.Unitize() <= FLT_EPSILON)
+		currentDir = ZenithDirection;
+	celestialDir = {
+		std::lerp(startCelestialDir.x, celestialTargetDir.x, t),
+		std::lerp(startCelestialDir.y, celestialTargetDir.y, t),
+		std::lerp(startCelestialDir.z, celestialTargetDir.z, t)
+	};
+	if (celestialDir.Unitize() <= FLT_EPSILON)
+		celestialDir = ZenithDirection;
+
+	if (t >= 1.0f) {
+		currentDir = targetDir;
+		celestialDir = celestialTargetDir;
+		transitioning = false;
+		immediateTransitionRemaining = 0.0f;
+	}
+
+	// The zenith is only a stand-in, so a swing to or from it is dimmed by the real caster's elevation;
+	// startDir is only a fallback for a hidden source, as it is mid-swing when a transition was interrupted
+	if (target == Caster::Zenith) {
+		const RE::NiPoint3 sourceDir = casterDir(source);
+		dimDir = isValidDir(sourceDir) ? sourceDir : startDir;
+	} else {
+		dimDir = source == Caster::Zenith ? targetDir : currentDir;
+	}
+
+	// Fade out as the direction leaves the old caster and back in as it reaches the new one
+	const float fadeOut = startIntensityFactor * ComputeAlignmentFactor(currentDir, startDir);
+	intensityFactor = std::max(fadeOut, ComputeAlignmentFactor(currentDir, targetDir));
+	casterFade = std::lerp(startCasterFade, targetCasterFade, t);
+	SetLighting(sky, currentDir);
 }
-
-float SkySync::ShadowFader::SetLighting(const RE::Sun* sun, RE::NiPoint3 dir, float intensity)
+void SkySync::ShadowFader::SetLighting(const RE::Sky* sky, RE::NiPoint3 dir)
 {
-	ClampDirection(dir);
+	if (globals::features::skySync.directionalFlashActive)
+		dir = ZenithDirection;
+	else
+		ClampDirection(dir);
 
-	RE::NiMatrix3& m = sun->light->local.rotate;
+	RE::NiMatrix3& m = sky->sun->light->local.rotate;
 	m.entry[0][0] = -dir.x;
 	m.entry[1][0] = -dir.y;
 	m.entry[2][0] = -dir.z;
 
 	RE::NiUpdateData updateData;
-	sun->light->Update(updateData);
-
-	intensity = SkySync::NormalizeVolumetricLightingIntensity(intensity);
-	return intensity;
+	sky->sun->light->Update(updateData);
 }
-
-inline void SkySync::ShadowFader::SetDirection(RE::NiPoint3& dir, const float headingRadians, const float elevRadians)
+inline void SkySync::ShadowFader::SetDirection(RE::NiPoint3& dir, float headingRadians, float elevRadians)
 {
 	float sinElev, cosElev, sinHeading, cosHeading;
 	DirectX::XMScalarSinCosEst(&sinElev, &cosElev, elevRadians);
@@ -863,30 +1080,27 @@ inline void SkySync::ShadowFader::SetDirection(RE::NiPoint3& dir, const float he
 	dir.y = cosElev * sinHeading;
 	dir.z = sinElev;
 }
-
-inline void SkySync::ShadowFader::SetElevation(RE::NiPoint3& dir, const float elevRadians)
+inline void SkySync::ShadowFader::SetElevation(RE::NiPoint3& dir, float elevRadians)
 {
 	SetDirection(dir, std::atan2(dir.y, dir.x), elevRadians);
 }
-
-float SkySync::ShadowFader::ComputeVLFactor(const RE::NiPoint3& current, const RE::NiPoint3& target)
+float SkySync::ShadowFader::ComputeAlignmentFactor(const RE::NiPoint3& current, const RE::NiPoint3& target)
 {
 	const float dot = std::clamp(current.Dot(target), -1.0f, 1.0f);
 	const float angle = DirectX::XMConvertToDegrees(DirectX::XMScalarACosEst(dot));
-	return std::clamp((VLFadeEndAngle - angle) / (VLFadeEndAngle - VLFadeStartAngle), 0.0f, 1.0f);
-}
 
+	return std::clamp((AlignmentFadeEndAngle - angle) / (AlignmentFadeEndAngle - AlignmentFadeStartAngle), 0.0f, 1.0f);
+}
 inline void SkySync::ShadowFader::ClampDirection(RE::NiPoint3& dir)
 {
 	const float minDegrees = globals::features::skySync.settings.MinShadowElevation;
 	const float minElev = DirectX::XMConvertToRadians(minDegrees);
-	const float elev = DirectX::XMScalarASinEst(dir.z);
+	const float elev = DirectX::XMScalarASinEst(std::clamp(dir.z, -1.0f, 1.0f));
 	if (elev >= minElev)
 		return;
 
 	SetElevation(dir, minElev);
 }
-
 bool SkySync::ClimateTimings::Update(const RE::TESClimate* climate)
 {
 	const auto& timing = climate->timing;
@@ -918,28 +1132,40 @@ bool SkySync::ClimateTimings::Update(const RE::TESClimate* climate)
 		sunsetBegin = sunriseEnd + kMinGapHours;
 	if (sunsetEnd <= sunsetBegin)
 		sunsetEnd = sunsetBegin + kMinGapHours;
-	sunrise = (sunriseBegin + sunriseEnd) * 0.5f - 0.25f;
-	sunset = (sunsetBegin + sunsetEnd) * 0.5f + 0.25f;
-	return true;
+	const auto& sync = globals::features::skySync;
+	const float halfTransition = sync.settings.UseAlternateSunPath ? AlternateSunHorizonOffsetHours :
+	                                                                 (gSunAlphaTransTime && gSunAlphaTransTime->GetType() == RE::Setting::Type::kFloat ? Util::ClampFinite(gSunAlphaTransTime->GetFloat(), 0.0f, 12.0f, DefaultSunAlphaTransTime) : DefaultSunAlphaTransTime) * 0.5f;
+	sunrise = (sunriseBegin + sunriseEnd) * 0.5f - halfTransition;
+	sunset = (sunsetBegin + sunsetEnd) * 0.5f + halfTransition;
+	return Util::IsFinite(sunrise) && Util::IsFinite(sunset) && sunset - sunrise >= kMinGapHours && sunset - sunrise <= HoursPerDay - kMinGapHours;
 }
-
-void SkySync::Moon_Update::thunk(RE::Moon* moon, RE::Sky* sky)
+void SkySync::Moon_Update::thunk(RE::Moon* moon, RE::Sky* sky, float deltaTime)
 {
-	const auto updateMoonTexture = moon->updateMoonTexture;
+	const auto updateMoonTexture = moon ? moon->updateMoonTexture : false;
 
-	func(moon, sky);
+	func(moon, sky, deltaTime);
+	if (!moon || !sky || !moon->moonMesh || (moon != sky->masser && moon != sky->secunda))
+		return;
+	const size_t index = moon == sky->masser ? 0 : 1;
+	auto& singleton = globals::features::skySync;
+	if (!singleton.loaded || !singleton.settings.Enabled || singleton.worldspaceDisabled) {
+		singleton.moonPhaseKnown[index] = false;
+		return;
+	}
 
-	if (auto& singleton = globals::features::skySync; singleton.settings.Enabled && updateMoonTexture != moon->updateMoonTexture) {
+	if (!singleton.moonPhaseKnown[index] || updateMoonTexture != moon->updateMoonTexture) {
 		// Gets the texture name of the current moon phase when it changes rather than reading direct global variables
 		// Allows for compatability with other mods that don't directly update the in-game phase values
 		const auto moonShaderProperty = skyrim_cast<RE::BSSkyShaderProperty*>(moon->moonMesh->GetGeometryRuntimeData().shaderProperty.get());
 
+		if (!moonShaderProperty || !moonShaderProperty->GetBaseTexture())
+			return;
 		const auto name = moonShaderProperty->GetBaseTexture()->name.c_str();
 		const size_t len = std::strlen(name);
 		std::string lower;
 		lower.reserve(len);
 		for (size_t i = 0; i < len; ++i) {
-			lower.push_back(static_cast<char>(std::tolower(name[i])));
+			lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(name[i]))));
 		}
 
 		static constexpr std::array<std::pair<std::string_view, RE::Moon::Phases::Phase>, 8> Lookup{
@@ -961,18 +1187,7 @@ void SkySync::Moon_Update::thunk(RE::Moon* moon, RE::Sky* sky)
 			}
 		}
 
-		float* intensityFactor = moon == sky->masser ? &singleton.masserPhaseIntensityFactor : &singleton.secundaPhaseIntensityFactor;
-		if (phase == RE::Moon::Phases::Phase::kNewMoon) {
-			*intensityFactor = NewMoonIntensityFactor;
-		} else {
-			const float t = (abs(static_cast<float>(phase) - static_cast<float>(RE::Moon::Phases::Phase::kNewMoon)) - 1.0f) / 3.0f;
-			*intensityFactor = std::lerp(CrescentMoonIntensityFactor, FullMoonIntensityFactor, t);
-		}
+		singleton.moonPhases[index] = phase;
+		singleton.moonPhaseKnown[index] = true;
 	}
-}
-
-inline float SkySync::SmoothStep(const float start, const float end, const float x)
-{
-	const float t = std::clamp((x - start) / (end - start), 0.0f, 1.0f);
-	return t * t * (3.0f - 2.0f * t);
 }

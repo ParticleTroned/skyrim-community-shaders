@@ -2252,6 +2252,10 @@ if(BUILD_CONTROLLER_TESTS)
         look_scene_runtime_test
         PRIVATE nlohmann_json::nlohmann_json
     )
+    target_compile_options(
+        look_scene_runtime_test
+        PRIVATE "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/fp:fast>"
+    )
 
     add_controller_test(path_validation_test PathValidation tests/path_validation_test.cpp)
     add_controller_test(look_profiles_test LookProfiles tests/look_profiles_test.cpp)
@@ -3369,7 +3373,9 @@ if(BUILD_CONTROLLER_TESTS)
         "${CMAKE_CURRENT_BINARY_DIR}/generated/sky-fade-window-test"
     )
     add_custom_command(
-        OUTPUT "${_sky_fade_window_test_dir}/sky_fade_window_under_test.h"
+        OUTPUT
+            "${_sky_fade_window_test_dir}/sky_fade_window_under_test.h"
+            "${_sky_fade_window_test_dir}/sky_fade_clock_under_test.h"
         COMMAND
             "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
             "-DOUTPUT_DIRECTORY=${_sky_fade_window_test_dir}" -P
@@ -3383,11 +3389,17 @@ if(BUILD_CONTROLLER_TESTS)
     add_controller_test(sky_fade_window_test SkyFadeWindow tests/sky_fade_window_test.cpp)
     target_sources(
         sky_fade_window_test
-        PRIVATE "${_sky_fade_window_test_dir}/sky_fade_window_under_test.h"
+        PRIVATE
+            "${_sky_fade_window_test_dir}/sky_fade_window_under_test.h"
+            "${_sky_fade_window_test_dir}/sky_fade_clock_under_test.h"
     )
     target_include_directories(
         sky_fade_window_test
         PRIVATE "${_sky_fade_window_test_dir}"
+    )
+    target_compile_options(
+        sky_fade_window_test
+        PRIVATE "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/fp:fast>"
     )
 
     add_controller_test(

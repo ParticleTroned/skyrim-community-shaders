@@ -385,7 +385,8 @@ bool TerrainShadows::UpdateShadow(bool a_refreshImmediately)
 		return false;
 
 	auto currentLightDirection = sunLight->GetWorldDirection();
-	if (const auto celestialDirection = globals::features::skySync.GetCelestialLightDirection())
+	const auto skyLighting = globals::features::skySync.GetLightingState();
+	if (const auto celestialDirection = skyLighting.celestialDirection)
 		currentLightDirection = -*celestialDirection;
 	else if (currentLightDirection.z > 0)
 		currentLightDirection = -currentLightDirection;
@@ -396,6 +397,10 @@ bool TerrainShadows::UpdateShadow(bool a_refreshImmediately)
 		return false;
 	}
 
+	const auto transition = skyLighting.transitionGeneration;
+	if (transition != celestialTransitionGeneration)
+		a_refreshImmediately = true;
+	celestialTransitionGeneration = transition;
 	if (!hasPreviousLightDirection || Util::HasDirectionalLightDiscontinuity(currentLightDirection, previousLightDirection))
 		a_refreshImmediately = true;
 	previousLightDirection = currentLightDirection;

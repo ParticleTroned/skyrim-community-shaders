@@ -35,6 +35,7 @@ public:
 
 	bool needPrecompute = false;
 	uint shadowUpdateIdx = 0;
+	uint64_t celestialTransitionGeneration = 0;
 	bool hasPreviousLightDirection = false;
 	RE::NiPoint3 previousLightDirection{};
 

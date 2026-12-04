@@ -199,6 +199,63 @@ namespace
 		}
 	}
 
+	void CompilerFailurePolicy()
+	{
+		const std::string error = "Shader.hlsl(1): error X3000: unexpected token\n";
+		assert(SharedCompile::IsShareableFailure(E_FAIL, error));
+		assert(SharedCompile::IsShareableFailure(E_FAIL, "error X4502: invalid output semantic"));
+		for (const HRESULT result : { S_OK, E_OUTOFMEMORY, E_ABORT, E_INVALIDARG })
+			assert(!SharedCompile::IsShareableFailure(result, error));
+		for (const auto* diagnostic : { "", "warning X3206: truncation", "error X3093: out of memory",
+				 "error X8000: internal failure", "error X1507: file open failed", "error X30a0: malformed", "error X3000", "error: unknown" })
+			assert(!SharedCompile::IsShareableFailure(E_FAIL, diagnostic));
+		assert(!SharedCompile::IsShareableFailure(E_FAIL, error + "error X3093: out of memory"));
+
+		const auto key = Util::CompileDedupe::MakeKey({ "invalid", "main", "ps_5_0", flags, "test" });
+		for (const auto result : { E_OUTOFMEMORY, E_FAIL }) {
+			GetCompileDedupe().Clear();
+			SharedCompile shared;
+			shared.preprocessed = true;
+			auto owner = GetCompileDedupe().Acquire(key);
+			shared.ticket.emplace(std::move(*owner.ticket));
+			shared.RecordFailure(result, error);
+			shared.ticket.reset();
+			auto next = GetCompileDedupe().Acquire(key);
+			assert(next.ticket.has_value() == (result == E_OUTOFMEMORY));
+			assert(static_cast<bool>(next.compileError) == (result == E_FAIL));
+		}
+		GetCompileDedupe().Clear();
+	}
+
+	void CompilerFailureAndSourceRecovery()
+	{
+		Fixture fixture;
+		Fixture::Write(fixture.include, "#define VALUE unknown_identifier\n");
+		D3D_SHADER_MACRO firstDefines[]{ { "UNUSED_BIT", "1" }, {} };
+		D3D_SHADER_MACRO secondDefines[]{ { "UNUSED_BIT", "2" }, {} };
+		TrackingIncludeHandler includes(fixture.root), reusedIncludes(fixture.root);
+		auto owner = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), firstDefines,
+			"ps_5_0", flags, false, includes);
+		winrt::com_ptr<ID3DBlob> blob, errors;
+		const auto result = owner.Compile(fixture.root.wstring(), fixture.root.string(), firstDefines,
+			"ps_5_0", flags, includes, blob.put(), errors.put());
+		assert(FAILED(result) && errors);
+		const auto error = std::string_view(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize());
+		owner.RecordFailure(result, error);
+		owner.ticket.reset();
+		auto reused = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), secondDefines,
+			"ps_5_0", flags, false, reusedIncludes);
+		assert(reused.compileError && !reused.blob && !reused.ticket);
+		assert(*reused.compileError == error && !reusedIncludes.includes.empty());
+		Fixture::Write(fixture.include, "#define VALUE 1\n");
+		auto fixed = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), secondDefines,
+			"ps_5_0", flags, false, reusedIncludes);
+		assert(fixed.ticket && !fixed.compileError);
+		errors = nullptr;
+		assert(SUCCEEDED(fixed.Compile(fixture.root.wstring(), fixture.root.string(), secondDefines,
+			"ps_5_0", flags, reusedIncludes, blob.put(), errors.put())));
+	}
+
 	void RuntimeMacrosAndFallback()
 	{
 		Fixture fixture;
@@ -236,6 +293,8 @@ int main()
 {
 	SnapshotEdits();
 	DebugAndCompilerInputs();
+	CompilerFailurePolicy();
+	CompilerFailureAndSourceRecovery();
 	RuntimeMacrosAndFallback();
 	CompilationSet counters;
 	counters.generation = 2;

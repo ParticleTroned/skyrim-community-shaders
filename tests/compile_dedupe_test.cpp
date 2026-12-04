@@ -126,6 +126,56 @@ namespace
 		assert(*registry.Acquire(key).blob == std::vector<char>({ 'o', 'k' }));
 	}
 
+	void CompilerFailureIsShared()
+	{
+		Registry registry;
+		const auto key = Key("invalid");
+		const std::string error = "Shader.hlsl(1): error X3000: syntax error";
+		auto owner = registry.Acquire(key);
+		auto waiter = std::async(std::launch::async, [&] { return std::make_unique<Acquired>(registry.Acquire(key)); });
+		WaitForWaiter(registry, key);
+		owner.ticket->FailCompile(error);
+		owner.ticket.reset();
+		auto failed = waiter.get();
+		assert(!failed->ticket && !failed->blob && failed->compileError);
+		assert(*failed->compileError == error);
+		assert(registry.Acquire(key).compileError == failed->compileError);
+		assert(registry.RetainedBytes() == error.size());
+		assert(registry.Acquire(Key("edited")).ticket);
+		registry.Clear();
+		assert(registry.RetainedBytes() == 0);
+		assert(registry.Acquire(key).ticket);
+	}
+
+	void CompilerFailureAfterClear()
+	{
+		Registry registry;
+		const auto key = Key("late-failure");
+		auto oldOwner = registry.Acquire(key);
+		auto waiter = std::async(std::launch::async, [&] { return std::make_unique<Acquired>(registry.Acquire(key)); });
+		WaitForWaiter(registry, key);
+		registry.Clear();
+		auto replacement = registry.Acquire(key);
+		oldOwner.ticket->FailCompile("old source error");
+		assert(waiter.get()->compileError);
+		assert(registry.RetainedBytes() == 0);
+		replacement.ticket->Publish("ok", 2);
+		assert(registry.Acquire(key).blob && !registry.Acquire(key).compileError);
+	}
+
+	void CompilerFailureRetentionCap()
+	{
+		Registry registry(3);
+		const auto key = Key("diagnostics");
+		auto owner = registry.Acquire(key);
+		auto waiter = std::async(std::launch::async, [&] { return std::make_unique<Acquired>(registry.Acquire(key)); });
+		WaitForWaiter(registry, key);
+		owner.ticket->FailCompile("long error");
+		assert(*waiter.get()->compileError == "long error");
+		assert(registry.RetainedBytes() == 0 && registry.DroppedBlobs() == 1);
+		assert(registry.Acquire(key).ticket);
+	}
+
 	void ClearWithPendingWaiter()
 	{
 		Registry registry(4);
@@ -180,6 +230,9 @@ int main()
 	KeySeparation();
 	ConcurrentOwner();
 	FailedOwnerRetries();
+	CompilerFailureIsShared();
+	CompilerFailureAfterClear();
+	CompilerFailureRetentionCap();
 	ClearWithPendingWaiter();
 	RetentionCap();
 }

@@ -2726,9 +2726,41 @@ namespace SIE
 		{
 			winrt::com_ptr<ID3DBlob> blob;
 			std::optional<Util::CompileDedupe::Ticket> ticket;
+			std::shared_ptr<const std::string> compileError;
 			std::optional<Util::ContentHash::Hash128> key;
 			std::string source;
 			bool preprocessed = false;
+
+			/** Accepts diagnosed HLSL errors; resource and unclassified failures remain retryable. */
+			static bool IsShareableFailure(HRESULT a_result, std::string_view a_error)
+			{
+				if (a_result != E_FAIL)
+					return false;
+				bool diagnosed = false;
+				for (auto pos = a_error.find("error "); pos != std::string_view::npos; pos = a_error.find("error ", pos + 6)) {
+					const auto diagnostic = a_error.substr(pos + 6);
+					if (diagnostic.size() < 6 || diagnostic[0] != 'X' || diagnostic[5] != ':')
+						return false;
+					unsigned code = 0;
+					for (size_t digit = 1; digit <= 4; ++digit) {
+						if (diagnostic[digit] < '0' || diagnostic[digit] > '9')
+							return false;
+						code = code * 10 + static_cast<unsigned>(diagnostic[digit] - '0');
+					}
+					// HLSL source/constraint diagnostics occupy X3xxx/X4xxx; X3093 is out of memory.
+					if (code < 3000 || code >= 5000 || code == 3093)
+						return false;
+					diagnosed = true;
+				}
+				return diagnosed;
+			}
+
+			/** Retains only failures of the keyed snapshot, preserving fallback retries. */
+			void RecordFailure(HRESULT a_result, std::string_view a_error)
+			{
+				if (preprocessed && ticket && IsShareableFailure(a_result, a_error))
+					ticket->FailCompile(a_error);
+			}
 
 			/** Compiles the keyed snapshot, falling back to file compilation if preprocessing failed. */
 			HRESULT Compile(const std::wstring& a_path, const std::string& a_pathString,
@@ -2769,9 +2801,10 @@ namespace SIE
 			result.key = Util::CompileDedupe::MakeKey(
 				{ keyText, "main", a_profile, a_flags, BuildProvenance::GetShaderCompilerIdentity() });
 			auto acquired = GetCompileDedupe().Acquire(*result.key);
+			result.compileError = std::move(acquired.compileError);
 			if (acquired.ticket) {
 				result.ticket.emplace(std::move(*acquired.ticket));
-			} else if (SUCCEEDED(D3DCreateBlob(acquired.blob->size(), result.blob.put()))) {
+			} else if (acquired.blob && SUCCEEDED(D3DCreateBlob(acquired.blob->size(), result.blob.put()))) {
 				std::memcpy(result.blob->GetBufferPointer(), acquired.blob->data(), acquired.blob->size());
 			}
 			return result;
@@ -3000,6 +3033,8 @@ namespace SIE
 						else
 							cache.IncContentReuseTasks(reuseSource == ContentReuseSource::PreviousCache, type, a_taskGeneration);
 						compileResult = S_OK;
+					} else if (shared->compileError) {
+						compileResult = E_FAIL;
 					} else {
 						cache.IncSourceCompileTasks(type, a_taskGeneration);
 						cache.MarkCompilationPhaseStarted(type, a_taskGeneration);
@@ -3029,11 +3064,20 @@ namespace SIE
 
 			if (FAILED(compileResult)) {
 				std::string errorText;
-				if (errorBlob) {
+				if (shared->compileError) {
+					errorText = "Shared compiler failure from identical preprocessed input:\n" + *shared->compileError;
+				} else if (errorBlob) {
 					// Compiler blobs are sized byte buffers and need not be NUL-terminated.
 					errorText.assign(static_cast<char*>(errorBlob->GetBufferPointer()), errorBlob->GetBufferSize());
 					if (!errorText.empty() && errorText.back() == '\0')
 						errorText.pop_back();
+				}
+				try {
+					shared->RecordFailure(compileResult, errorText);
+				} catch (const std::exception& e) {
+					logger::warn("Cannot share shader failure for {}: {}; retaining retry behavior", pathString, e.what());
+				}
+				if (!errorText.empty()) {
 					logger::error("Failed to compile {} shader {}::{:X}:\n{}",
 						magic_enum::enum_name(shaderClass), magic_enum::enum_name(type), descriptor, errorText);
 				} else {

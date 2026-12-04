@@ -2731,7 +2731,7 @@ namespace SIE
 		/** Holds the exact compiler input whose key owns or reuses shared bytecode. */
 		struct SharedCompile
 		{
-			winrt::com_ptr<ID3DBlob> blob;
+			winrt::com_ptr<Util::SharedShaderBlob> blob;
 			std::optional<Util::CompileDedupe::Ticket> ticket;
 			std::shared_ptr<const std::string> compileError;
 			std::optional<Util::ContentHash::Hash128> key;
@@ -2811,13 +2811,13 @@ namespace SIE
 			result.compileError = std::move(acquired.compileError);
 			if (acquired.ticket) {
 				result.ticket.emplace(std::move(*acquired.ticket));
-			} else if (acquired.blob && SUCCEEDED(D3DCreateBlob(acquired.blob->size(), result.blob.put()))) {
-				std::memcpy(result.blob->GetBufferPointer(), acquired.blob->data(), acquired.blob->size());
+			} else if (acquired.blob) {
+				result.blob = Util::SharedShaderBlob::Share(std::move(acquired.blob));
 			}
 			return result;
 		}
 
-		static ID3DBlob* CompileShader(
+		static winrt::com_ptr<Util::SharedShaderBlob> CompileShader(
 			ShaderClass shaderClass,
 			const RE::BSShader& shader,
 			uint32_t descriptor,
@@ -2898,38 +2898,38 @@ namespace SIE
 			}
 
 			// check diskcache
-			ID3DBlob* shaderBlob = nullptr;
+			winrt::com_ptr<ID3DBlob> shaderBlob;
 			const bool readDiskCache = useDiskCache && cache.IsSkipUnchangedShaders();
 			auto* managedPack = useDiskCache ? GetShaderPackStore(compileState.developerMode) : nullptr;
 			if (readDiskCache && managedPack) {
-				shaderBlob = LoadShaderBlobFromPack(
+				shaderBlob.attach(LoadShaderBlobFromPack(
 					*managedPack,
 					compileState.developerMode,
 					diskPath,
 					shaderSourcePath,
-					packCompileStateDigest);
+					packCompileStateDigest));
 				if (shaderBlob) {
 					logger::debug("Loaded shader from managed pack: {}", Util::WStringToString(diskPath));
 					if (dependencyTracker && !IsSaveLoadSafeModeActive()) {
 						if (const auto dependencies = GetShaderDependencyPaths(shaderSourcePath, ShaderSourceRoot()))
 							dependencyTracker->RegisterDependencies(Util::WStringToString(shaderSourcePath), *dependencies);
 					}
+					const auto sharedBlob = Util::SharedShaderBlob::Copy(*shaderBlob.get());
 					if (!cache.AddCompletedShader(
 							key,
 							shaderClass,
 							shader,
 							descriptor,
-							shaderBlob,
+							sharedBlob,
 							diskPath,
 							compileState.digest,
 							packCompileStateDigest,
 							compileState.developerMode,
 							/*fromDisk=*/true,
 							a_taskGeneration)) {
-						shaderBlob->Release();
 						return nullptr;
 					}
-					return shaderBlob;
+					return sharedBlob;
 				}
 			}
 
@@ -2958,24 +2958,24 @@ namespace SIE
 				} else if (auto cached = ReadVerifiedCachedShaderBlob(diskPath); !cached) {
 					logger::error("Failed to load {} shader {}::{:X}", magic_enum::enum_name(shaderClass), magic_enum::enum_name(type), descriptor);
 				} else {
-					shaderBlob = cached.detach();
+					shaderBlob = std::move(cached);
 					logger::debug("Loaded shader from {}", Util::WStringToString(diskPath));
+					const auto sharedBlob = Util::SharedShaderBlob::Copy(*shaderBlob.get());
 					if (!cache.AddCompletedShader(
 							key,
 							shaderClass,
 							shader,
 							descriptor,
-							shaderBlob,
+							sharedBlob,
 							diskPath,
 							compileState.digest,
 							packCompileStateDigest,
 							compileState.developerMode,
 							/*fromDisk=*/true,
 							a_taskGeneration)) {
-						shaderBlob->Release();
 						return nullptr;
 					}
-					return shaderBlob;
+					return sharedBlob;
 				}
 			}
 
@@ -3023,11 +3023,13 @@ namespace SIE
 						contentIdentity = Util::ShaderContentReuse::Identity{
 							shared->key->ToHex(), compileState.reuseAbiDigest.ToHex(), compatibility.digest
 						};
-						if (!shared->blob && shared->ticket && readDiskCache)
-							shared->blob = FindReusableShaderBlob(*contentIdentity, compileState.developerMode, diskPath, path,
-								packCompileStateDigest, diskCacheGeneration, reuseSource);
+						if (!shared->blob && shared->ticket && readDiskCache) {
+							if (const auto reused = FindReusableShaderBlob(*contentIdentity, compileState.developerMode, diskPath, path,
+									packCompileStateDigest, diskCacheGeneration, reuseSource))
+								shared->blob = Util::SharedShaderBlob::Copy(*reused.get());
+						}
 					}
-					shaderBlob = shared->blob.detach();
+					shaderBlob.copy_from(shared->blob.get());
 					dedupeHit = shaderBlob != nullptr;
 					if (dedupeHit) {
 						if (reuseSource == ContentReuseSource::None)
@@ -3045,7 +3047,7 @@ namespace SIE
 							g_compilationTiming->set.MarkEstimateSourceCompile(g_compilationTiming->task);
 						}
 						compileResult = shared->Compile(path, pathString, defines.data(), GetShaderProfile(shaderClass),
-							flags, includeHandler, &shaderBlob, errorBlob.put());
+							flags, includeHandler, shaderBlob.put(), errorBlob.put());
 					}
 					return SUCCEEDED(compileResult);
 				},
@@ -3087,9 +3089,7 @@ namespace SIE
 						magic_enum::enum_name(shaderClass), magic_enum::enum_name(type), descriptor);
 				}
 				cache.RecordCompileFailure(key, pathString, errorText);
-				if (shaderBlob != nullptr) {
-					shaderBlob->Release();
-				}
+				shaderBlob = nullptr;
 
 				cache.AddCompletedShader(
 					key,
@@ -3119,8 +3119,7 @@ namespace SIE
 
 				const auto stripResult = D3DStripShader(shaderBlob->GetBufferPointer(), shaderBlob->GetBufferSize(), stripFlags, strippedShaderBlob.put());
 				if (SUCCEEDED(stripResult) && strippedShaderBlob) {
-					shaderBlob->Release();
-					shaderBlob = strippedShaderBlob.detach();
+					shaderBlob = std::move(strippedShaderBlob);
 					canShare = true;
 				} else {
 					logger::warn("Cannot strip shader {} for sharing (HRESULT {:08X}); keeping its original bytecode", pathString, static_cast<uint32_t>(stripResult));
@@ -3136,10 +3135,11 @@ namespace SIE
 				shared->ticket.reset();
 			}
 
+			const auto sharedBlob = shared->blob ? shared->blob : Util::SharedShaderBlob::Copy(*shaderBlob.get());
 			try {
 				if (sourceDigest) {
 					cache.PersistCompiledShaderBlob(
-						shaderBlob,
+						sharedBlob.get(),
 						compileState.developerMode,
 						diskPath,
 						path,
@@ -3160,7 +3160,7 @@ namespace SIE
 					shaderClass,
 					shader,
 					descriptor,
-					shaderBlob,
+					sharedBlob,
 					diskPath,
 					compileState.digest,
 					packCompileStateDigest,
@@ -3168,10 +3168,9 @@ namespace SIE
 					false,
 					a_taskGeneration,
 					sourceDigest, canShare ? contentIdentity : std::nullopt)) {
-				shaderBlob->Release();
 				return nullptr;
 			}
-			return shaderBlob;
+			return sharedBlob;
 		}
 
 		Util::ShaderAllocation::TrailingBytesOwner<RE::BSGraphics::VertexShader> CreateVertexShader(ID3DBlob& shaderData,
@@ -4042,7 +4041,7 @@ namespace SIE
 		ShaderClass shaderClass,
 		const RE::BSShader& shader,
 		uint32_t descriptor,
-		ID3DBlob* a_blob,
+		const winrt::com_ptr<Util::SharedShaderBlob>& a_blob,
 		const std::wstring& a_diskPath,
 		const Util::ContentHash::Hash128& a_compileStateDigest,
 		const Util::ContentHash::Hash128& a_packCompileStateDigest,
@@ -4115,7 +4114,7 @@ namespace SIE
 				a_packCompileStateDigest,
 				a_developerMode,
 				a_sourceDigest,
-				Microsoft::WRL::ComPtr<ID3DBlob>{ fromDisk ? nullptr : a_blob },
+				Microsoft::WRL::ComPtr<Util::SharedShaderBlob>{ fromDisk ? nullptr : a_blob.get() },
 				std::move(a_contentIdentity)
 			};
 
@@ -4143,7 +4142,7 @@ namespace SIE
 		return a_blob != nullptr && !evicted;
 	}
 
-	std::pair<ShaderCache::ClaimResult, ID3DBlob*> ShaderCache::ClaimCompilation(
+	std::pair<ShaderCache::ClaimResult, winrt::com_ptr<Util::SharedShaderBlob>> ShaderCache::ClaimCompilation(
 		const std::string& key,
 		RE::BSShader::Type a_type,
 		std::optional<uint64_t> a_taskGeneration)
@@ -4233,7 +4232,7 @@ namespace SIE
 		ApplyDeferredEviction(key);
 	}
 
-	ID3DBlob* ShaderCache::GetCompletedShader(const std::string& a_key)
+	winrt::com_ptr<Util::SharedShaderBlob> ShaderCache::GetCompletedShader(const std::string& a_key)
 	{
 		std::string type = SIE::SShaderCache::GetTypeFromShaderString(a_key);
 		UpdateShaderModifiedTime(type);
@@ -4253,14 +4252,14 @@ namespace SIE
 		return nullptr;
 	}
 
-	ID3DBlob* ShaderCache::GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader,
+	winrt::com_ptr<Util::SharedShaderBlob> ShaderCache::GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader,
 		uint32_t descriptor)
 	{
 		auto key = SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, true);
 		return GetCompletedShader(key);
 	}
 
-	ID3DBlob* ShaderCache::GetCompletedShader(const ShaderCompilationTask& a_task)
+	winrt::com_ptr<Util::SharedShaderBlob> ShaderCache::GetCompletedShader(const ShaderCompilationTask& a_task)
 	{
 		auto key = a_task.GetString();
 		return GetCompletedShader(key);
@@ -4617,7 +4616,7 @@ namespace SIE
 
 		if (key && sourceDigest && !IsTaskStale(taskGeneration)) {
 			try {
-				PersistCompiledShaderBlob(blob.get(), request.developerMode, key->diskPath,
+				PersistCompiledShaderBlob(Util::SharedShaderBlob::Copy(*blob.get()).get(), request.developerMode, key->diskPath,
 					request.source, key->looseDigest, key->packDigest, *sourceDigest, diskGeneration, true);
 			} catch (const std::exception& error) {
 				logger::warn("Cannot persist standalone shader {}; retaining it in memory: {}", request.source.string(), error.what());
@@ -4629,7 +4628,7 @@ namespace SIE
 	}
 
 	void ShaderCache::PersistCompiledShaderBlob(
-		ID3DBlob* a_shaderBlob,
+		Util::SharedShaderBlob* a_shaderBlob,
 		bool a_developerMode,
 		const std::wstring& a_diskPath,
 		const std::filesystem::path& a_shaderPath,
@@ -5430,7 +5429,7 @@ namespace SIE
 				continue;
 
 			auto* shaderBlob = record.compiledBlob.Get();
-			if (!shaderBlob || !record.sourceDigest || GetCompletedShader(record.key) != shaderBlob)
+			if (!shaderBlob || !record.sourceDigest || GetCompletedShader(record.key).get() != shaderBlob)
 				continue;
 
 			const bool managedLane = GetShaderPackStore(record.developerMode) != nullptr;
@@ -5790,7 +5789,7 @@ namespace SIE
 
 			auto device = globals::d3d::device;
 
-			auto newShader = SShaderCache::CreateVertexShader(*shaderBlob, shader, descriptor);
+			auto newShader = SShaderCache::CreateVertexShader(*shaderBlob.get(), shader, descriptor);
 
 			winrt::com_ptr<ID3D11VertexShader> driverShader;
 			const auto result = device->CreateVertexShader(shaderBlob->GetBufferPointer(),
@@ -5837,7 +5836,7 @@ namespace SIE
 
 			auto device = globals::d3d::device;
 
-			auto newShader = SShaderCache::CreatePixelShader(*shaderBlob, shader, descriptor);
+			auto newShader = SShaderCache::CreatePixelShader(*shaderBlob.get(), shader, descriptor);
 			if (!newShader)
 				return nullptr;
 
@@ -5885,7 +5884,7 @@ namespace SIE
 
 			auto device = globals::d3d::device;
 
-			auto newShader = SShaderCache::CreateComputeShader(*shaderBlob, shader,
+			auto newShader = SShaderCache::CreateComputeShader(*shaderBlob.get(), shader,
 				descriptor);
 
 			winrt::com_ptr<ID3D11ComputeShader> driverShader;

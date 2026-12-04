@@ -201,11 +201,18 @@ bool failPixelReflection = false;
 std::function<void()> afterCompile;
 namespace SShaderCache
 {
-	Blob* CompileShader(ShaderClass, const RE::BSShader&, uint32_t, bool, int*, std::optional<uint64_t>)
+	struct BlobHandle
+	{
+		Blob* value;
+		Blob* get() const { return value; }
+		Blob* operator->() const { return value; }
+		explicit operator bool() const { return value != nullptr; }
+	};
+	BlobHandle CompileShader(ShaderClass, const RE::BSShader&, uint32_t, bool, int*, std::optional<uint64_t>)
 	{
 		if (afterCompile)
 			afterCompile();
-		return failCompile ? nullptr : &blob;
+		return { failCompile ? nullptr : &blob };
 	}
 	auto CreateVertexShader(const Blob&, const RE::BSShader&, uint32_t)
 	{

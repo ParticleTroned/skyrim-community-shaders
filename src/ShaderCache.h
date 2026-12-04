@@ -31,6 +31,7 @@
 #include "Utils/ShaderAllocation.h"
 #include "Utils/ShaderContentReuse.h"
 #include "Utils/ShaderTrackingKeyCache.h"
+#include "Utils/SharedShaderBlob.h"
 #include "Utils/WinApi.h"
 
 using namespace std::chrono;
@@ -483,7 +484,7 @@ namespace SIE
 
 	struct ShaderCacheResult
 	{
-		ID3DBlob* blob;
+		winrt::com_ptr<Util::SharedShaderBlob> blob;
 		ShaderCompilationTask::Status status;
 		system_clock::time_point compileTime = system_clock::now();
 		bool loadedFromDisk = false;  ///< true when the shader blob was read from the disk cache rather than compiled
@@ -578,7 +579,7 @@ namespace SIE
 			const std::function<winrt::com_ptr<ID3DBlob>()>& a_compile,
 			const std::function<bool(ID3DBlob*)>& a_createShader);
 		void PersistCompiledShaderBlob(
-			ID3DBlob* a_shaderBlob,
+			Util::SharedShaderBlob* a_shaderBlob,
 			bool a_developerMode,
 			const std::wstring& a_diskPath,
 			const std::filesystem::path& a_shaderPath,
@@ -685,7 +686,7 @@ namespace SIE
 			ShaderClass shaderClass,
 			const RE::BSShader& shader,
 			uint32_t descriptor,
-			ID3DBlob* a_blob,
+			const winrt::com_ptr<Util::SharedShaderBlob>& a_blob,
 			const std::wstring& a_diskPath,
 			const Util::ContentHash::Hash128& a_compileStateDigest,
 			const Util::ContentHash::Hash128& a_packCompileStateDigest,
@@ -702,7 +703,7 @@ namespace SIE
 			Claimed,   // Claimed as Pending; caller must compile and call AddCompletedShader
 			RejectedStale
 		};
-		std::pair<ClaimResult, ID3DBlob*> ClaimCompilation(
+		std::pair<ClaimResult, winrt::com_ptr<Util::SharedShaderBlob>> ClaimCompilation(
 			const std::string& key,
 			RE::BSShader::Type a_type,
 			std::optional<uint64_t> a_taskGeneration = std::nullopt);
@@ -711,9 +712,9 @@ namespace SIE
 			RE::BSShader::Type a_type,
 			std::optional<uint64_t> a_taskGeneration = std::nullopt);
 
-		ID3DBlob* GetCompletedShader(const std::string& a_key);
-		ID3DBlob* GetCompletedShader(const SIE::ShaderCompilationTask& a_task);
-		ID3DBlob* GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor);
+		winrt::com_ptr<Util::SharedShaderBlob> GetCompletedShader(const std::string& a_key);
+		winrt::com_ptr<Util::SharedShaderBlob> GetCompletedShader(const SIE::ShaderCompilationTask& a_task);
+		winrt::com_ptr<Util::SharedShaderBlob> GetCompletedShader(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor);
 		bool IsShaderLoadedFromDisk(const std::string& a_key);
 		ShaderCompilationTask::Status GetShaderStatus(const std::string& a_key);
 		std::string GetShaderStatsString(bool a_timeOnly = false, bool a_elapsedOnly = false);
@@ -1232,7 +1233,7 @@ namespace SIE
 			Util::ContentHash::Hash128 packCompileStateDigest;
 			bool developerMode = false;
 			std::optional<Util::ContentHash::Hash128> sourceDigest;
-			Microsoft::WRL::ComPtr<ID3DBlob> compiledBlob;
+			Microsoft::WRL::ComPtr<Util::SharedShaderBlob> compiledBlob;
 			std::optional<Util::ShaderContentReuse::Identity> contentIdentity;
 
 			bool operator<(const hlslRecord& other) const
@@ -1254,7 +1255,7 @@ namespace SIE
 
 		struct DeferredDiskWrite
 		{
-			Microsoft::WRL::ComPtr<ID3DBlob> shaderBlob;
+			Microsoft::WRL::ComPtr<Util::SharedShaderBlob> shaderBlob;
 			std::wstring diskPath;
 			std::filesystem::path shaderPath;
 			Util::ContentHash::Hash128 compileStateDigest;

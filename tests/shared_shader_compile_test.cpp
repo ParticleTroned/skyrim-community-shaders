@@ -1,6 +1,7 @@
 #include "Utils/CompileDedupe.h"
 #include "Utils/ShaderInclude.h"
 #include "Utils/ShaderSourceProvenance.h"
+#include "Utils/SharedShaderBlob.h"
 
 #include <algorithm>
 #include <array>
@@ -167,6 +168,12 @@ namespace
 			"ps_5_0", flags, false, reuseIncludes);
 		assert(reused.blob && !reused.ticket && !reuseIncludes.includes.empty());
 		assert(Equal(reused.blob.get(), expected.get()));
+		auto secondReuse = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), secondDefines,
+			"ps_5_0", flags, false, reuseIncludes);
+		assert(secondReuse.blob && secondReuse.blob->GetBufferPointer() == reused.blob->GetBufferPointer());
+		GetCompileDedupe().Clear();
+		reused.blob = nullptr;
+		assert(Equal(secondReuse.blob.get(), expected.get()));
 	}
 
 	void DebugAndCompilerInputs()

@@ -4,6 +4,7 @@
 #include "OverlayFeature.h"
 #include "PerformanceOverlay/ABTesting/ABTestAggregator.h"
 #include "PerformanceOverlay/DrawCallRow.h"
+#include "Utils/GraphSampleGate.h"
 #include "Utils/PerfUtils.h"
 #include <nlohmann/json.hpp>
 #include <unordered_map>
@@ -212,6 +213,7 @@ struct PerformanceOverlay : OverlayFeature
 		// Frame time history buffers
 		CircularBuffer<float> frameTimeHistory;
 		CircularBuffer<float> postFGFrameTimeHistory;
+		Util::GraphSampleGate graphSampleGate;
 
 		// State flags
 		bool isFrameGenerationActive = false;

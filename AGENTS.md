@@ -104,23 +104,69 @@ contradict this policy.
     ```
 
 -   Keep each section specific to the final diff and wrap its prose at 72 columns where practical. Do not substitute a change list for the rationale or omit implementation details because a commit is small.
--   Preserve accurate Git authorship. Before creating a commit, inspect the configured author and committer identities; do not invent or silently replace either identity. When rewriting a commit, preserve its existing author name, email, and author date unless the user explicitly directs a correction.
--   Preserve original author metadata when carrying an existing commit through a merge or cherry-pick. When manually porting another person's material contribution, add their verified identity with a `Co-authored-by: Name <email>` trailer instead of claiming sole authorship.
--   Add co-author trailers only for people who materially authored the committed work. Do not invent names or email addresses, and do not credit reviewers, tools, or assistants merely for reviewing, generating, or applying a change.
+-   Preserve accurate Git authorship. Before creating a commit, inspect the
+    configured author and committer identities; do not invent either
+    identity. When rewriting a commit authored for this repository,
+    preserve its author name, email, and author date unless the user
+    explicitly directs a correction. Apply the external-import rules
+    below when creating destination commits from another repository.
+-   For external contributors, assign Git author metadata or
+    `Co-authored-by: Name <email>` trailers to new destination commits only
+    for their contributions through a PR to this repository, or when
+    explicitly instructed by the user. A PR that merely imports someone's
+    external work does not establish that person's participation here.
+-   For external cherry-picks, apply the source changes without retaining
+    source authorship on the new destination commit by default, for
+    example with `git cherry-pick --no-commit`. Commit the import under the
+    verified configured destination identity. Credit original authors and
+    co-authors in source-attribution prose rather than copying their
+    identities into destination author metadata or co-author trailers.
+    Retain source metadata only under the PR or explicit-instruction rule
+    above; do not rewrite existing shared history.
+-   For cherry-picked, manually ported, combined, or adapted work, credit
+    the original author and source in ordinary prose in the commit body
+    and PR body when applicable. Distinguish the original work from local
+    adaptations; do not automatically add a new co-author trailer.
+-   Authorship and co-author credit must reflect material authorship of
+    the relevant contribution. The user's instruction is sufficient: do not
+    contact the author, independently verify consent, or request additional
+    confirmation. Reusing earlier work alone does not authorize a trailer.
+    Follow attribution preferences supplied by the user while preserving
+    source credit.
+    Do not invent names or email addresses, and do not credit reviewers,
+    tools, or assistants merely for reviewing, generating, or applying a
+    change.
 -   Keep mechanical formatting separate from behavioral changes when that materially improves reviewability.
 
-### Attribution for work based on external PRs
+### Attribution for work based on external code
 
-When a change is based on a PR from another repository, apply these rules
+When a change is based on code from another repository, apply these rules
 to its attribution in commit messages, PR descriptions, and write-ups:
 
--   Acknowledge the original author and include their verified GitHub-associated
-    email when known. Preserve the authorship and co-author requirements above;
-    never invent a missing identity or email address.
+-   Acknowledge the original author using their verified public identity.
+    Email addresses are optional; when including one, use the author's
+    preferred public or GitHub noreply address. Never invent a missing
+    identity or email address.
 -   Name the source repository and include a link to the repository.
--   Mention the source PR number in plain text using `PR<number>`.
+-   Include the source commit revision when known. When the source is a PR,
+    mention its number in plain text using `PR<number>`.
     Do not link directly to the PR or use automatically linked GitHub shorthand
     such as `#<number>` or `owner/repo#<number>`.
+-   For a cherry-pick, explicitly state that the change was cherry-picked
+    from another repository, name and link that repository, and record the
+    exact source commit revision. Identify the original author and any
+    co-authors as authors in that source repository, and identify the local
+    importer separately. Describe any local adaptations.
+-   Use concise factual labels:
+    `Original author in the source repository:` and
+    `Imported into this repository by:`. These labels are sufficient; do
+    not append a separate disclaimer about authorship, co-authorship,
+    participation, or endorsement.
+-   Keep a concise source acknowledgment in the commit body as well as the
+    PR body so attribution travels with Git history.
+-   Preserve copyright, license, and other required notices in the code
+    and distributed materials. Commit and PR acknowledgments do not replace
+    those notices; GPLv3 does not require a `Co-authored-by` trailer.
 
 ## Comments and documentation
 

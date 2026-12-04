@@ -336,12 +336,17 @@ namespace
 	static_assert(GrassPolicy::kMaxResidentRecordBytes / GrassInstancePacking::kStride <= (1u << 24));
 	struct Bucket
 	{
+		Bucket() = default;
+		Bucket(Bucket&&) = default;
+		Bucket& operator=(Bucket&&) = default;
+		Bucket(const Bucket&) = delete;
+		Bucket& operator=(const Bucket&) = delete;
 		std::vector<Source> sources;
 		std::vector<SliceRun> runs;
 		GrassCulling::Hierarchy culling;
 		uint32_t instances = 0;
 		GrassPassCache::Cache outcomes;
-		std::unique_ptr<RecordAllocation> records;
+		std::shared_ptr<RecordAllocation> records;
 		CullResult result;
 		CullPlan plan;
 		uint32_t recordsCapacity = 0;
@@ -641,21 +646,21 @@ namespace
 		combine(source.model);
 		return value;
 	}
-	std::unique_ptr<Buffer> RawBuffer(uint32_t bytes, UINT bind, UINT misc, const char* name)
+	std::unique_ptr<Buffer> RawBuffer(uint32_t bytes, UINT bind, UINT misc, const char* name, ID3D11Device* device = nullptr)
 	{
 		D3D11_BUFFER_DESC desc{};
 		desc.ByteWidth = bytes;
 		desc.Usage = D3D11_USAGE_DEFAULT;
 		desc.BindFlags = bind;
 		desc.MiscFlags = misc | D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
-		auto result = std::make_unique<Buffer>(desc, nullptr, name);
+		auto result = std::make_unique<Buffer>(desc, nullptr, name, device);
 		if (bind & D3D11_BIND_SHADER_RESOURCE) {
 			D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
 			srv.Format = DXGI_FORMAT_R32_TYPELESS;
 			srv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
 			srv.BufferEx.NumElements = bytes / 4;
 			srv.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
-			result->CreateSRV(srv);
+			result->CreateSRV(srv, device);
 		}
 		if (bind & D3D11_BIND_UNORDERED_ACCESS) {
 			D3D11_UNORDERED_ACCESS_VIEW_DESC uav{};
@@ -663,7 +668,7 @@ namespace
 			uav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
 			uav.Buffer.NumElements = bytes / 4;
 			uav.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
-			result->CreateUAV(uav);
+			result->CreateUAV(uav, device);
 		}
 		return result;
 	}
@@ -835,6 +840,28 @@ struct GrassBucketRenderer::Impl
 	std::unique_ptr<Buffer> recordPool, cullInputs, dispatchParameters, cullFrameParameters;
 	std::vector<CullBucketInput> cullInputCPU;
 	bool recordLayoutDirty = true;
+	struct RecordBuffers
+	{
+		std::unique_ptr<Buffer> pool, upload;
+	};
+	struct RecordMove
+	{
+		std::shared_ptr<RecordAllocation> allocation;
+		uint32_t destination, bytes, copied = 0;
+	};
+	struct RecordTransfer
+	{
+		std::future<RecordBuffers> result;
+		std::unique_ptr<Buffer> replacement;
+		std::vector<RecordMove> moves;
+		size_t next = 0;
+	};
+	std::unique_ptr<BS::thread_pool<>> recordWorker;
+	std::unique_ptr<RecordTransfer> recordTransfer;
+	std::unique_ptr<Buffer> recordUpload;
+	std::optional<uint32_t> recordFailureFrame, recordUnderusedFrame;
+	bool recordFailureReported = false;
+	uint32_t recordUploadOffset = 0, recordUploadCursor = 0;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	std::atomic_uint32_t cullingControls{ 3 };
 	bool frameCombinedCulling = true, frameAlphaRejection = true;
@@ -969,7 +996,9 @@ struct GrassBucketRenderer::Impl
 	void RestoreCurrentGeometry();
 	bool PrepareBucket(Bucket& bucket);
 	void UploadCulling();
-	void PrepareRecordPool();
+	void PrepareRecordPool(uint32_t& budget);
+	void BeginRecordTransfer(uint32_t bytes);
+	void AdvanceRecordTransfer(uint32_t& budget);
 	void RetireCulling();
 	void PrepareCullBuffers(uint32_t survivors, uint32_t argumentBytes);
 	void DispatchCulling(uint32_t firstGroup, uint32_t groups, bool disableAlpha = false);
@@ -991,13 +1020,15 @@ struct GrassBucketRenderer::Impl
 	bool MainDepthBound() const;
 	bool HasBatchDrawState() const;
 	float frameHeight = 0;
-	void UploadRecords(Bucket& bucket);
+	void UploadRecords(uint32_t budget);
 	void EmitDraws(const Bucket& bucket);
 };
 
 GrassBucketRenderer::GrassBucketRenderer() : impl(std::make_unique<Impl>()) {}
 GrassBucketRenderer::~GrassBucketRenderer()
 {
+	impl->recordWorker.reset();
+	impl->recordTransfer.reset();
 	for (const auto& load : impl->lodLoads) load->cancelled.store(true, std::memory_order_relaxed);
 	impl->lodWorker.reset();
 	impl->lodLoads.clear();
@@ -2258,7 +2289,7 @@ bool GrassBucketRenderer::Impl::EnsureRecords(Bucket& bucket)
 	const uint64_t previous = bucket.records ? uint64_t(bucket.recordsCapacity) * bucket.RecordStride() : 0;
 	if (previous > residentRecordBytes || !MakeRecordRoom(bytes > previous ? bytes - previous : 0))
 		return false;
-	bucket.records = std::make_unique<RecordAllocation>();
+	bucket.records = std::make_shared<RecordAllocation>();
 	bucket.records->stride = stride;
 	recordLayoutDirty = true;
 	bucket.recordsCapacity = next;
@@ -2290,8 +2321,98 @@ void GrassBucketRenderer::Impl::RetireCulling()
 	cullingBuckets.clear();
 }
 
-void GrassBucketRenderer::Impl::PrepareRecordPool()
+void GrassBucketRenderer::Impl::BeginRecordTransfer(uint32_t bytes)
 {
+	auto transfer = std::make_unique<RecordTransfer>();
+	uint32_t base = 0;
+	for (auto* collection : { &buckets, &dormantBuckets })
+		for (auto& bucket : *collection)
+			if (bucket.records) {
+				const auto count = bucket.recordsDirty ? bucket.dirtyFirstInstance : bucket.instances;
+				transfer->moves.push_back({ bucket.records, base, bucket.records->base == UINT32_MAX ? 0u : count * bucket.RecordStride() });
+				base += bucket.RecordUnits();
+			}
+	winrt::com_ptr<ID3D11Device> device;
+	context->GetDevice(device.put());
+	if (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED)
+		throw std::runtime_error("Grass record streaming requires a multithreaded device");
+	DX::ThrowIfFailed(device->GetDeviceRemovedReason());
+	if (!recordWorker)
+		recordWorker = std::make_unique<BS::thread_pool<>>(1);
+	const bool needsUpload = !recordUpload;
+	transfer->result = recordWorker->submit_task([device = std::move(device), bytes, needsUpload] {
+		RecordBuffers buffers;
+		buffers.pool = RawBuffer(bytes, D3D11_BIND_SHADER_RESOURCE, 0, "GrassOptimizations::RecordPool", device.get());
+		if (needsUpload) {
+			D3D11_BUFFER_DESC desc{};
+			desc.ByteWidth = GrassPolicy::kRecordUploadRingBytes;
+			desc.Usage = D3D11_USAGE_DYNAMIC;
+			desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+			buffers.upload = std::make_unique<Buffer>(desc, nullptr, "GrassOptimizations::RecordUpload", device.get());
+		}
+		return buffers;
+	});
+	recordTransfer = std::move(transfer);
+}
+
+void GrassBucketRenderer::Impl::AdvanceRecordTransfer(uint32_t& budget)
+{
+	auto& transfer = *recordTransfer;
+	if (!transfer.replacement) {
+		if (transfer.result.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+			return;
+		auto buffers = transfer.result.get();
+		transfer.replacement = std::move(buffers.pool);
+		if (buffers.upload) {
+			recordUpload = std::move(buffers.upload);
+			recordUploadOffset = 0;
+		}
+	}
+	CS_GPU_PASS("GrassOptimizations::MigrateRecords");
+	while (transfer.next < transfer.moves.size()) {
+		auto& move = transfer.moves[transfer.next];
+		if (move.allocation.use_count() > 1 && move.copied < move.bytes) {
+			if (!budget)
+				return;
+			const auto bytes = std::min(budget, move.bytes - move.copied);
+			const auto first = move.allocation->base * GrassInstancePacking::kStride + move.copied;
+			const D3D11_BOX box{ first, 0, 0, first + bytes, 1, 1 };
+			context->CopySubresourceRegion(transfer.replacement->resource.get(), 0,
+				move.destination * GrassInstancePacking::kStride + move.copied, 0, 0, recordPool->resource.get(), 0, &box);
+			move.copied += bytes;
+			budget -= bytes;
+			if (move.copied < move.bytes)
+				return;
+		}
+		++transfer.next;
+	}
+	// Publish addresses only after every retained prefix is ordered before its readers.
+	for (const auto& move : transfer.moves) move.allocation->base = move.destination;
+	recordPool = std::move(transfer.replacement);
+	recordTransfer.reset();
+	recordFailureFrame.reset();
+	recordFailureReported = false;
+	recordUnderusedFrame.reset();
+	recordLayoutDirty = true;
+}
+
+void GrassBucketRenderer::Impl::PrepareRecordPool(uint32_t& budget)
+{
+	if (recordTransfer) {
+		try {
+			AdvanceRecordTransfer(budget);
+		} catch (const std::exception& error) {
+			recordTransfer.reset();
+			recordFailureFrame = frame;
+			if (!std::exchange(recordFailureReported, true))
+				logger::warn("Grass record allocation deferred; retaining native fallback: {}", error.what());
+			winrt::com_ptr<ID3D11Device> device;
+			context->GetDevice(device.put());
+			DX::ThrowIfFailed(device->GetDeviceRemovedReason());
+		}
+		return;
+	}
 	if (!recordLayoutDirty)
 		return;
 	uint32_t total = 0;
@@ -2310,6 +2431,8 @@ void GrassBucketRenderer::Impl::PrepareRecordPool()
 	inspect(dormantBuckets);
 	if (!total) {
 		recordPool.reset();
+		recordUpload.reset();
+		recordUnderusedFrame.reset();
 		recordLayoutDirty = false;
 		return;
 	}
@@ -2344,9 +2467,18 @@ void GrassBucketRenderer::Impl::PrepareRecordPool()
 				}
 	}
 	if (!missing && recordPool->desc.ByteWidth / GrassInstancePacking::kStride <= uint64_t(total) * 4) {
+		recordUnderusedFrame.reset();
 		recordLayoutDirty = false;
 		return;
 	}
+	if (!missing) {
+		if (!recordUnderusedFrame)
+			recordUnderusedFrame = frame;
+		if (uint32_t(frame - *recordUnderusedFrame) < GrassPolicy::kRecordPoolTrimFrames)
+			return;
+	}
+	if (recordFailureFrame && uint32_t(frame - *recordFailureFrame) < GrassPolicy::kRecordAllocationRetryFrames)
+		return;
 	const uint32_t bytes = std::bit_ceil(total) * GrassInstancePacking::kStride;
 	// All source captures remain owned, so a pressure rebuild can upload them again.
 	if (recordPool && !GrassPolicy::ReplacementFitsBudget(recordPool->desc.ByteWidth, bytes, GrassPolicy::kMaxResidentRecordBytes)) {
@@ -2359,33 +2491,16 @@ void GrassBucketRenderer::Impl::PrepareRecordPool()
 					bucket.dirtyFirstInstance = 0;
 				}
 	}
-	std::unique_ptr<Buffer> replacement;
 	try {
-		replacement = RawBuffer(bytes, D3D11_BIND_SHADER_RESOURCE, 0, "GrassOptimizations::RecordPool");
+		BeginRecordTransfer(bytes);
 	} catch (const std::exception& error) {
-		if (missing || !recordPool)
-			throw;
-		logger::warn("Grass record pool shrink deferred: {}", error.what());
-		recordLayoutDirty = false;
-		return;
+		recordFailureFrame = frame;
+		if (!std::exchange(recordFailureReported, true))
+			logger::warn("Grass record allocation deferred; retaining native fallback: {}", error.what());
+		winrt::com_ptr<ID3D11Device> device;
+		context->GetDevice(device.put());
+		DX::ThrowIfFailed(device->GetDeviceRemovedReason());
 	}
-	uint32_t base = 0;
-	for (auto* collection : { &buckets, &dormantBuckets })
-		for (auto& bucket : *collection)
-			if (bucket.records) {
-				if (recordPool && bucket.records->base != UINT32_MAX) {
-					const auto count = bucket.recordsDirty ? bucket.dirtyFirstInstance : bucket.instances;
-					if (count) {
-						const UINT first = bucket.records->base * GrassInstancePacking::kStride;
-						const D3D11_BOX box{ first, 0, 0, first + count * bucket.RecordStride(), 1, 1 };
-						context->CopySubresourceRegion(replacement->resource.get(), 0, base * GrassInstancePacking::kStride, 0, 0, recordPool->resource.get(), 0, &box);
-					}
-				}
-				bucket.records->base = base;
-				base += bucket.RecordUnits();
-			}
-	recordPool = std::move(replacement);
-	recordLayoutDirty = false;
 }
 
 void GrassBucketRenderer::Impl::PrepareCullBuffers(uint32_t survivors, uint32_t argumentBytes)
@@ -2420,7 +2535,7 @@ void GrassBucketRenderer::Impl::PrepareCullBuffers(uint32_t survivors, uint32_t 
 	CullBuffers replacement;
 	try {
 		replacement.output = RawBuffer(target * GrassPolicy::kSurvivorIndexBytes, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_UNORDERED_ACCESS, 0, "GrassOptimizations::Compacted");
-		replacement.extras = Structured<std::array<float, 7>>(target, true, false, "GrassOptimizations::Extras");
+		replacement.extras = Structured<GrassPolicy::SurvivorExtra>(target, true, false, "GrassOptimizations::Extras");
 		replacement.arguments = RawBuffer(args, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, "GrassOptimizations::IndirectArgs");
 	} catch (const std::exception& error) {
 		if (!buffers.output || buffers.capacity < survivors || buffers.argumentCapacity < argumentBytes)
@@ -3085,9 +3200,17 @@ bool GrassBucketRenderer::Impl::PrepareBucket(Bucket& bucket)
 void GrassBucketRenderer::Impl::UploadCulling()
 {
 	cullingBuckets.clear();
+	uint32_t recordBudget = GrassPolicy::kRecordMaintenanceBytes;
+	PrepareRecordPool(recordBudget);
+	if (!recordTransfer)
+		UploadRecords(recordBudget);
 	uint64_t candidateIndexWork = 0, survivors = 0, groups = 0;
 	for (auto& bucket : buckets)
 		if (bucket.plan.prepared && !bucket.plan.empty) {
+			if (!recordPool || !bucket.records || bucket.records->base == UINT32_MAX || bucket.recordsDirty) {
+				bucket.plan.prepared = false;
+				continue;
+			}
 			auto& plan = bucket.plan;
 			plan.slot = uint32_t(cullingBuckets.size());
 			plan.outputBase = uint32_t(survivors);
@@ -3107,7 +3230,6 @@ void GrassBucketRenderer::Impl::UploadCulling()
 	const auto slots = uint32_t(cullingBuckets.size());
 	if (!slots)
 		return;
-	PrepareRecordPool();
 	PrepareCullBuffers(uint32_t(survivors), slots * kCullArgumentBytes);
 	if (!table || table->desc.ByteWidth < frameSlices.size() * sizeof(Slice))
 		table = Structured<Slice>(std::bit_ceil(uint32_t(frameSlices.size())), false, true, "GrassOptimizations::FrameSlices");
@@ -3204,7 +3326,6 @@ void GrassBucketRenderer::Impl::UploadCulling()
 	if (diagnostics.load(std::memory_order_relaxed) && frameSettings.EnableOcclusionCulling)
 		(useHiZ ? hiZBatches : hiZUnavailable).fetch_add(slots, std::memory_order_relaxed);
 #endif
-	for (auto* bucket : cullingBuckets) UploadRecords(*bucket);
 	constexpr UINT zeros[4]{};
 	context->ClearUnorderedAccessViewUint(cullBuffers.arguments->uav.get(), zeros);
 	RunCulling();
@@ -3257,50 +3378,117 @@ void GrassBucketRenderer::Impl::RunCulling(const Bucket* recovery)
 	DispatchCulling(0, lastPlan.dispatchStart + (lastPlan.params.instances + 63) / 64);
 }
 
-void GrassBucketRenderer::Impl::UploadRecords(Bucket& bucket)
+void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 {
-#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
+	if (!recordPool || !recordUpload || !budget || buckets.empty())
+		return;
 	CS_GPU_PASS("GrassOptimizations::UploadRecords");
+	struct Copy
+	{
+		ID3D11Buffer* source;
+		const uint8_t* data;
+		uint32_t first, destination, bytes;
+	};
+	struct Progress
+	{
+		Bucket* bucket;
+		uint32_t count;
+	};
+	std::vector<Copy> copies;
+	std::vector<Progress> progress;
+	uint32_t stagingBytes = 0;
+	const auto start = recordUploadCursor % buckets.size();
+	for (size_t visited = 0; visited < buckets.size() && budget; ++visited) {
+		const auto index = (start + visited) % buckets.size();
+		auto& bucket = buckets[index];
+		recordUploadCursor = uint32_t((index + 1) % buckets.size());
+		if (!bucket.plan.prepared || bucket.plan.empty || !bucket.records || bucket.records->base == UINT32_MAX)
+			continue;
+		if (!bucket.recordsDirty) {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			if (diagnostics.load(std::memory_order_relaxed))
+				++reusedRecordBuckets;
 #endif
-	auto& records = *recordPool;
-	const UINT poolOffset = bucket.records->base * GrassInstancePacking::kStride;
-	if (bucket.recordsDirty) {
+			continue;
+		}
+		const auto stride = bucket.RecordStride();
+		if (bucket.dirtyFirstInstance > bucket.instances ||
+			uint64_t(bucket.records->base) * GrassInstancePacking::kStride + uint64_t(bucket.instances) * stride > recordPool->desc.ByteWidth)
+			throw std::length_error("Grass upload exceeds its retained range");
+		const auto first = bucket.dirtyFirstInstance * stride;
+		const auto bytes = std::min(budget / stride, bucket.instances - bucket.dirtyFirstInstance) * stride;
+		if (!bytes)
+			continue;
+		const auto end = first + bytes;
 		uint32_t offset = 0;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		uint32_t uploadedBytes = 0;
-#endif
-		for (const auto& source : bucket.sources)
+		for (const auto& source : bucket.sources) {
 			for (const auto& group : source.groups) {
-				const UINT bytes = group.count * bucket.RecordStride();
-				if (offset + bytes <= bucket.dirtyFirstInstance * bucket.RecordStride()) {
-					offset += bytes;
-					continue;
+				const auto groupEnd = offset + group.count * stride;
+				const auto begin = std::max(offset, first);
+				const auto limit = std::min(groupEnd, end);
+				if (begin < limit) {
+					const auto count = limit - begin;
+					const auto destination = bucket.records->base * GrassInstancePacking::kStride + begin;
+					if (stride == GrassPolicy::kRecordBytes && group.buffer) {
+						copies.push_back({ group.buffer.get(), nullptr, begin - offset, destination, count });
+					} else {
+						const auto* data = stride == GrassInstancePacking::kStride ?
+						                       reinterpret_cast<const uint8_t*>(group.compact->data()) :
+						                       group.bytes->data();
+						copies.push_back({ recordUpload->resource.get(), data + begin - offset, stagingBytes, destination, count });
+						stagingBytes += count;
+					}
 				}
-				const D3D11_BOX box{ 0, 0, 0, bytes, 1, 1 };
-				if (bucket.RecordStride() == GrassPolicy::kRecordBytes && group.buffer)
-					context->CopySubresourceRegion(records.resource.get(), 0, poolOffset + offset, 0, 0, group.buffer.get(), 0, &box);
-				else {
-					const D3D11_BOX destination{ poolOffset + offset, 0, 0, poolOffset + offset + bytes, 1, 1 };
-					context->UpdateSubresource(records.resource.get(), 0, &destination, bucket.RecordStride() == GrassInstancePacking::kStride ? static_cast<const void*>(group.compact->data()) : group.bytes->data(), 0, 0);
-				}
-				offset += bytes;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-				uploadedBytes += bytes;
-#endif
+				offset = groupEnd;
+				if (offset >= end)
+					break;
 			}
-		bucket.recordsDirty = false;
-		bucket.dirtyFirstInstance = bucket.instances;
+			if (offset >= end)
+				break;
+		}
+		if (offset < end)
+			throw std::length_error("Grass upload sources do not cover the reserved range");
+		progress.push_back({ &bucket, bytes / stride });
+		budget -= bytes;
+	}
+	if (stagingBytes) {
+		if (stagingBytes > GrassPolicy::kRecordUploadRingBytes - recordUploadOffset)
+			recordUploadOffset = 0;
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		const auto mode = recordUploadOffset ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD;
+		DX::ThrowIfFailed(context->Map(recordUpload->resource.get(), 0, mode, 0, &mapped));
+		const SKSE::stl::scope_exit unmap([&]() noexcept { context->Unmap(recordUpload->resource.get(), 0); });
+		for (auto& copy : copies)
+			if (copy.data) {
+				copy.first += recordUploadOffset;
+				std::memcpy(static_cast<uint8_t*>(mapped.pData) + copy.first, copy.data, copy.bytes);
+			}
+		recordUploadOffset += stagingBytes;
+	}
+	// Adjacent CPU groups share one copy without bridging gaps owned by other allocations.
+	for (size_t index = 0; index < copies.size();) {
+		auto copy = copies[index++];
+		while (index < copies.size()) {
+			const auto& next = copies[index];
+			if (next.source != copy.source || next.first != copy.first + copy.bytes || next.destination != copy.destination + copy.bytes)
+				break;
+			copy.bytes += next.bytes;
+			++index;
+		}
+		const D3D11_BOX box{ copy.first, 0, 0, copy.first + copy.bytes, 1, 1 };
+		context->CopySubresourceRegion(recordPool->resource.get(), 0, copy.destination, 0, 0, copy.source, 0, &box);
+	}
+	for (const auto& entry : progress) {
+		auto& bucket = *entry.bucket;
+		bucket.dirtyFirstInstance += entry.count;
+		bucket.recordsDirty = bucket.dirtyFirstInstance < bucket.instances;
 #ifdef DEVBENCH_BRIDGE_ENABLED
+		const auto bytes = entry.count * bucket.RecordStride();
 		if (diagnostics.load(std::memory_order_relaxed)) {
 			++uploadedRecordBuckets;
-			uploadedRecordBytes += uploadedBytes;
+			uploadedRecordBytes += bytes;
 		}
-		frameWork.uploadedRecordBytes += uploadedBytes;
-#endif
-	} else {
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		if (diagnostics.load(std::memory_order_relaxed))
-			++reusedRecordBuckets;
+		frameWork.uploadedRecordBytes += bytes;
 #endif
 	}
 }
@@ -3372,13 +3560,15 @@ void GrassBucketRenderer::Impl::EmitDraws(const Bucket& bucket)
 	context->VSSetConstantBuffers1(2, 1, &geometry, &geometryFirst, &geometryCount);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 	ID3D11ShaderResourceView* normalLength = nullptr;
-	if ((globals::features::grassLighting.loaded && globals::features::grassLighting.settings.Enabled) || meshes[2].farLOD) {
+	const bool pbrTexture = globals::features::truePBR.loaded && globals::features::grassLighting.loaded &&
+	                        (globals::state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrass));
+	if (!pbrTexture && ((globals::features::grassLighting.loaded && globals::features::grassLighting.settings.Enabled) || meshes[2].farLOD)) {
 		// Classify the bound atlas so replacement texture views match pixel sampling.
 		winrt::com_ptr<ID3D11ShaderResourceView> texture;
 		context->PSGetShaderResources(0, 1, texture.put());
 		normalLength = textureCache.Get(context.get(), texture.get(), frame);
 	}
-	const std::array<ID3D11ShaderResourceView*, 3> sources{ cullBuffers.extras->srv.get(), recordPool->srv.get(), normalLength };
+	const std::array<ID3D11ShaderResourceView*, 4> sources{ cullBuffers.extras->srv.get(), recordPool->srv.get(), normalLength, table->srv.get() };
 	context->VSSetShaderResources(2, UINT(sources.size()), sources.data());
 	for (UINT tier = 0; tier < 3; ++tier) {
 		if (!meshes[tier].vertices || !meshes[tier].indices)
@@ -3704,7 +3894,7 @@ void GrassBucketRenderer::Impl::PublishTelemetry()
 	snapshot.combinedCulling = frameCombinedCulling;
 	snapshot.alphaRejection = frameAlphaRejection;
 	snapshot.refineHiZ = frameSettings.RefineHiZ;
-	snapshot.scratchBufferBytes = bytes(table) + bytes(disabled) + bytes(cullInputs) + bytes(dispatchParameters) + bytes(cullFrameParameters);
+	snapshot.scratchBufferBytes = bytes(table) + bytes(disabled) + bytes(cullInputs) + bytes(dispatchParameters) + bytes(cullFrameParameters) + bytes(recordUpload);
 	for (const auto& buffer : frameConstants)
 		snapshot.scratchBufferBytes += bytes(buffer);
 	snapshot.diagnosticBufferBytes = bytes(gpuCounters);
@@ -3831,7 +4021,7 @@ json GrassBucketRenderer::GetDiagnostics() const
 	};
 	return { { "telemetrySchema", 1 }, { "telemetry", std::move(telemetry) }, { "backgroundPreparation", preparation },
 		{ "telemetryError", self.telemetryFailed.load(std::memory_order_relaxed) ? json("snapshot_failed") : json(nullptr) },
-		{ "telemetryScope", "resources at publication; work and main-depth culling viewport from last completed grass frame; CPU bytes cover resident snapshot payloads; active/dormant record bytes are occupied pool ranges; recordPoolBytes is physical allocation; buffer bytes exclude HiZ textures and native asset ownership; LOD references may be shared with native assets" },
+		{ "telemetryScope", "resources at publication; work and main-depth culling viewport from last completed grass frame; CPU bytes cover resident snapshot payloads; active/dormant record bytes are occupied pool ranges; recordPoolBytes is the published allocation; scratchBufferBytes includes the upload ring; pending replacement is excluded; buffer bytes exclude HiZ textures and native asset ownership; LOD references may be shared with native assets" },
 		{ "hookInstalled", self.installed }, { "renderingAvailable", IsRenderingAvailable() }, { "diagnosticsEnabled", self.diagnostics.load(std::memory_order_relaxed) },
 		{ "captureAttempts", value(self.captureAttempts) }, { "capturedSources", value(self.capturedSources) },
 		{ "admittedSources", value(self.admittedSources) }, { "drawAttempts", value(self.drawAttempts) },

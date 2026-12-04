@@ -20,14 +20,8 @@ cbuffer StereoParameters : register(b1)
 	float4 EyeClipEdge[2];
 };
 #endif
-struct Slice
-{
-	uint first, count, end;
-	float previousPlacementDelta;
-	float4 originFade;
-};
 ByteAddressBuffer Records : register(t0);
-StructuredBuffer<Slice> Slices : register(t1);
+StructuredBuffer<GrassInstanceSlice> Slices : register(t1);
 Texture2D<float> DepthPyramid : register(t2);
 RWByteAddressBuffer Compacted : register(u0);
 RWStructuredBuffer<GrassInstanceExtra> Extras : register(u1);
@@ -196,7 +190,7 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 	uint left = commonSlice < GrassParameter(SliceCount) ? commonSlice : FindSlice(index);
 	if (left >= GrassParameter(SliceCount))
 		return 0;
-	Slice slice = Slices[GrassParameter(SliceOffset) + left];
+	GrassInstanceSlice slice = Slices[GrassParameter(SliceOffset) + left];
 	sourceRecord = slice.first + index - (slice.end - slice.count);
 	float4 instance1, instance2, instance3, instance4;
 	uint nativeSeed;
@@ -342,9 +336,9 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 			windComputed = true;
 		}
 		GrassInstanceExtra extra;
-		extra.originFade = float4(slice.originFade.xyz, simple ? -fade : fade);
+		extra.sliceIndex = GrassParameter(SliceOffset) + left;
+		extra.fade = simple ? -fade : fade;
 		extra.wind = wind;
-		extra.previousPlacementDelta = slice.previousPlacementDelta;
 		extras[eye] = extra;
 		eyeMask |= 1u << eye;
 		Count(4 + tier);

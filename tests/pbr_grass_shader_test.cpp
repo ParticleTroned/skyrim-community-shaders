@@ -280,6 +280,7 @@ int main(int argc, char** argv)
 									if (optimized) {
 										CheckBinding(shader.Get(), "GrassBatch", 9);
 										CheckBinding(shader.Get(), "GrassInstanceExtras", 2);
+										CheckBinding(shader.Get(), "GrassInstanceSlices", 5);
 									}
 								} else
 									CheckOutputs(shader.Get(), pbr, depth);

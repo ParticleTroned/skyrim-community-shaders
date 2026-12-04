@@ -440,6 +440,7 @@ struct GrassBucketRenderer {
         PRODUCTION_LOAD;
         std::vector<std::unique_ptr<LODLoad>> lodLoads;
         std::unique_ptr<BS::thread_pool<>> lodWorker;
+    std::unique_ptr<int> recordWorker, recordTransfer;
         std::unique_ptr<int> preparationWorker, preparationJob;
         std::vector<int> queuedGroups;
         static inline unsigned loads = 0;

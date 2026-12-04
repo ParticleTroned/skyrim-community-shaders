@@ -147,6 +147,7 @@ struct GrassBucketRenderer {
         struct LODLoad { std::atomic_bool cancelled{false}; };
         std::vector<std::unique_ptr<LODLoad>> lodLoads;
         std::unique_ptr<int> lodWorker;
+    std::unique_ptr<int> recordWorker, recordTransfer;
         void ClearDrawContext() {}
         void PrepareFrame();
         void PublishTelemetry() {}

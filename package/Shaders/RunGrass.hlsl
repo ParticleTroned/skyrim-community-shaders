@@ -247,13 +247,14 @@ VS_OUTPUT main(VS_INPUT input)
 #		ifdef GRASS_OPTIMIZATIONS
 	LoadGrassBatchInstance(input.InstanceData1, input.InstanceData2, input.InstanceData3, input.InstanceData4);
 #		endif
+	float3 batchOffset;
 	float2 placement = GetGrassPlacementOffsets(
 #		ifdef GRASS_OPTIMIZATIONS
-		input.InstanceID
+		input.InstanceID,
 #		else
-		0
+		0,
 #		endif
-	);
+		batchOffset);
 	input.InstanceData1.z += placement.x;
 	VS_OUTPUT vsout;
 
@@ -273,7 +274,6 @@ VS_OUTPUT main(VS_INPUT input)
 	float3 windDisplacement = GetWindDisplacement(input, false);
 	float3 previousWindDisplacement = GetWindDisplacement(input, true);
 #		ifdef GRASS_OPTIMIZATIONS
-	float3 batchOffset = GetGrassBatchOffset(input.InstanceID);
 	msPosition.xyz += batchOffset;
 #		endif
 
@@ -362,13 +362,14 @@ VS_OUTPUT main(VS_INPUT input)
 #		ifdef GRASS_OPTIMIZATIONS
 	LoadGrassBatchInstance(input.InstanceData1, input.InstanceData2, input.InstanceData3, input.InstanceData4);
 #		endif
+	float3 batchOffset;
 	float2 placement = GetGrassPlacementOffsets(
 #		ifdef GRASS_OPTIMIZATIONS
-		input.InstanceID
+		input.InstanceID,
 #		else
-		0
+		0,
 #		endif
-	);
+		batchOffset);
 	input.InstanceData1.z += placement.x;
 	VS_OUTPUT vsout;
 
@@ -387,7 +388,6 @@ VS_OUTPUT main(VS_INPUT input)
 	float3 windDisplacement = GetWindDisplacement(input, false);
 	float3 previousWindDisplacement = GetWindDisplacement(input, true);
 #		ifdef GRASS_OPTIMIZATIONS
-	float3 batchOffset = GetGrassBatchOffset(input.InstanceID);
 	msPosition.xyz += batchOffset;
 #		endif
 
@@ -629,17 +629,20 @@ float3 ApplyGrassSnowMeltDarkening(float3 color, SnowCover::CoverageInputs footp
 
 float4 SampleGrassLightingBaseColor(PS_INPUT input, out bool complex, bool fullTexture = false)
 {
-	float normalLength = 0;
-#	ifdef GRASS_OPTIMIZATIONS
-	normalLength = input.TextureNormalLength;
-#	endif
-	[branch] if (!(normalLength > 0))
-		normalLength = GetGrassTextureNormalLength(TexBaseSampler);
-	complex = abs(normalLength - 1.0) < SharedData::grassLightingSettings.ComplexGrassThreshold;
 #	if defined(PBR_GRASS)
 	fullTexture = fullTexture || (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::PBRGrass);
 #	endif
-	complex = complex && !fullTexture;
+	complex = false;
+	[branch] if (!fullTexture)
+	{
+		float normalLength = 0;
+#	ifdef GRASS_OPTIMIZATIONS
+		normalLength = input.TextureNormalLength;
+#	endif
+		[branch] if (!(normalLength > 0))
+			normalLength = GetGrassTextureNormalLength(TexBaseSampler);
+		complex = abs(normalLength - 1.0) < SharedData::grassLightingSettings.ComplexGrassThreshold;
+	}
 	float4 baseColor;
 	if (complex) {
 		baseColor = TexBaseSampler.SampleBias(SampBaseSampler, float2(input.TexCoord.x, input.TexCoord.y * 0.5), SharedData::MipBias);

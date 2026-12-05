@@ -6,9 +6,6 @@
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/GpuCrashDiagnostics.h"
 #endif
-#if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
-#	include "Diagnostics/NvPerf.h"
-#endif
 
 #ifdef TRACY_ENABLE
 ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, std::string_view a_name, const Util::PassTimingHandle& a_capture, bool a_detailOnly) :
@@ -30,16 +27,13 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 	else
 		Profiler::MarkCaptureUnavailable(a_capture, "profiler_uninitialized", detailOnly);
 
-	cpuZone.emplace(a_sourceLocation, -1, true);
+	if (TracyIsConnected) {
+		cpuZone.emplace(a_sourceLocation, -1, true);
+		if (state && state->tracyCtx)
+			gpuZone.emplace(state->tracyCtx, a_sourceLocation, true);
+	}
 
-	if (state && state->tracyCtx)
-		gpuZone.emplace(state->tracyCtx, a_sourceLocation, true);
-
-	if (state && (state->frameAnnotations
-#	if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
-					 || NvPerf::RangesActive()
-#	endif
-						 )) {
+	if (state && state->DrawEventsConsumed()) {
 		state->BeginDrawEvent(a_name);
 		annotationOpen = true;
 	}
@@ -66,28 +60,26 @@ ScopedGpuPass::ScopedGpuPass(std::string_view a_name, const Util::PassTimingHand
 		Profiler::MarkCaptureUnavailable(a_capture, "profiler_uninitialized", detailOnly);
 
 #ifdef TRACY_ENABLE
-	cpuZone.emplace(
-		uint32_t(0),
-		"GpuPass", sizeof("GpuPass") - 1,
-		"ScopedGpuPass", sizeof("ScopedGpuPass") - 1,
-		a_name.data(), a_name.size(),
-		uint32_t(0), -1, true);
-
-	if (state && state->tracyCtx) {
-		gpuZone.emplace(state->tracyCtx,
+	if (TracyIsConnected) {
+		cpuZone.emplace(
 			uint32_t(0),
 			"GpuPass", sizeof("GpuPass") - 1,
 			"ScopedGpuPass", sizeof("ScopedGpuPass") - 1,
 			a_name.data(), a_name.size(),
-			0, true);
+			uint32_t(0), -1, true);
+
+		if (state && state->tracyCtx) {
+			gpuZone.emplace(state->tracyCtx,
+				uint32_t(0),
+				"GpuPass", sizeof("GpuPass") - 1,
+				"ScopedGpuPass", sizeof("ScopedGpuPass") - 1,
+				a_name.data(), a_name.size(),
+				0, true);
+		}
 	}
 #endif
 
-	if (state && (state->frameAnnotations
-#if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
-					 || NvPerf::RangesActive()
-#endif
-						 )) {
+	if (state && state->DrawEventsConsumed()) {
 		state->BeginDrawEvent(a_name);
 		annotationOpen = true;
 	}

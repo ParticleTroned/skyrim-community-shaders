@@ -289,6 +289,26 @@ The cleanup refuses to run while Git-related processes exist and validates that
 every target remains inside the common Git object directory. It does not run
 `git gc`, remove branches, or touch build and shader caches.
 
+## Optional NVIDIA hardware counters
+
+Developer builds can enable Nsight Perf with `DEVBENCH_BRIDGE=ON`,
+`NVPERF_SUPPORT=ON`, and `NVPERF_SDK_ROOT` pointing to an installed SDK.
+The build requires the SDK explicitly and never downloads it. These
+counters cover the D3D11 immediate context, including VR; they do not
+measure separate D3D12 neural-rendering queues.
+
+`Diagnostics/NvPerfHost` supplies plugin paths, renderer access and build
+identity. The profiler retains its own device/context references for each
+capture and checks for replacement or removal. Keep those lifetime checks
+when adapting the host to another plugin. Captures retain unique CSV and
+metadata files in the log directory's `NvPerf` subdirectory.
+
+Capture ranges do not change the saved Frame Annotations preference.
+Detailed engine hooks still require that preference at startup; enabling
+hardware capture does not install additional hooks. D3D tool detection is
+refreshed at renderer setup and player-view entry. Named CPU/GPU pass
+timing remains available independently of external annotation consumers.
+
 ## Production performance API
 
 The developer bridge's `communityshaders.performance` profile controls

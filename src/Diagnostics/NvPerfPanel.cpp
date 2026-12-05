@@ -22,6 +22,7 @@ namespace NvPerf
 		const auto device = GetDeviceInfo();
 		if (!device.built) {
 			ImGui::TextDisabled("Hardware counters are not included in this build.");
+			ImGui::TextWrapped("%s", device.error.c_str());
 			return;
 		}
 		if (!device.probed) {

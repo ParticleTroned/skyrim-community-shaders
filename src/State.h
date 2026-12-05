@@ -291,16 +291,29 @@ public:
 	void CheckTypedUAVLoadSupport();
 	void ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescriptor, uint& a_pixelDescriptor, bool a_forceDeferred = false);
 
-	/** @brief Opens a named D3D annotation and Tracy zone. */
+	/** @brief Whether an annotation consumer is active; independent of public pass timing. */
+	[[nodiscard]] bool PerfEventsConsumed() const;
+	/** @brief Whether installed detailed hooks should construct their event labels. */
+	[[nodiscard]] bool AnnotateDraws() const;
+	/** @brief Whether capture-only scopes are wanted, without enabling per-draw Tracy zones. */
+	[[nodiscard]] bool DrawEventsConsumed() const;
+	/** @brief Frame-cached D3D marker admission; does not poll tools on the draw path. */
+	[[nodiscard]] bool PerfMarkersConsumed() const { return d3dAnnotationsActive; }
+	/** @brief Opens a named scope, retaining the consumers needed by EndPerfEvent. */
 	void BeginPerfEvent(std::string_view title);
-	/** @brief Formats an event title into reusable thread-local storage. */
+	/** @brief Formats only consumed titles into reusable thread-local storage. */
 	template <class... Args>
 	void BeginPerfEvent(std::format_string<Args...> fmt, Args&&... args)
 	{
+		const auto consumers = GetPerfEventConsumers();
+		if (!consumers) {
+			BeginPerfEventForConsumers({}, consumers);
+			return;
+		}
 		thread_local std::string perfTitle;
 		perfTitle.clear();
 		std::format_to(std::back_inserter(perfTitle), fmt, std::forward<Args>(args)...);
-		BeginPerfEvent(std::string_view{ perfTitle });
+		BeginPerfEventForConsumers(std::string_view{ perfTitle }, consumers);
 	}
 	void EndPerfEvent();
 
@@ -322,6 +335,8 @@ public:
 	template <class... Args>
 	void SetPerfMarker(std::format_string<Args...> fmt, Args&&... args)
 	{
+		if (!PerfMarkersConsumed())
+			return;
 		thread_local std::string markerText;
 		markerText.clear();
 		std::format_to(std::back_inserter(markerText), fmt, std::forward<Args>(args)...);
@@ -639,6 +654,17 @@ public:
 	}
 
 private:
+	enum PerfConsumer : uint8_t
+	{
+		D3DConsumer = 1,
+		NvPerfConsumer = 2,
+		TracyConsumer = 4,
+		CrashConsumer = 8
+	};
+	uint8_t GetPerfEventConsumers() const;
+	void BeginPerfEventForConsumers(std::string_view title, uint8_t consumers);
+	bool d3dAnnotationsActive = false;
+
 	SkyShader::ContextCache skyShaderContextCache;
 	std::optional<SkyShader::ScopedBindings> skyShaderBindings;
 	/** Uses current world samples or the no-water sentinel for the shared upload. */

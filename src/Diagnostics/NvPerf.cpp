@@ -1,18 +1,13 @@
 #include "Diagnostics/NvPerf.h"
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
-#	include "Api/ServiceFoundation.h"
-#	include "BuildProvenance.h"
-#	include "Features/RenderDoc.h"
+#	include "Diagnostics/NvPerfHost.h"
 #	include <chrono>
 #	include <limits>
 #	include <format>
 #	include <nlohmann/json.hpp>
 #	include <stdexcept>
 
-#	include "Globals.h"
-#	include "State.h"
-#	include "Utils/FileSystem.h"
 #	include "Utils/StringUtils.h"
 
 #	include <algorithm>
@@ -149,8 +144,7 @@ namespace NvPerf
 
 	std::filesystem::path CsvPath()
 	{
-		const auto log = Util::PathHelpers::GetLogPath();
-		return log.empty() ? std::filesystem::path{} : log.parent_path() / "NvPerf";
+		return Host::CsvPath();
 	}
 
 #	if defined(NVPERF_ENABLED)
@@ -305,7 +299,7 @@ namespace NvPerf
 				for (const auto& frame : result.frames)
 					frames.push_back({ { "sample", frame.sample }, { "pass", frame.pass }, { "frame", frame.frame } });
 				nlohmann::json metadata{
-					{ "producer", BuildProvenance::GetProducer() }, { "captureId", result.id }, { "success", result.success },
+					{ "producer", Host::Producer() }, { "captureId", result.id }, { "success", result.success },
 					{ "error", result.error }, { "chip", result.chipName }, { "samples", result.samples },
 					{ "passesPerSample", result.passesPerSample }, { "passFrames", std::move(frames) },
 					{ "droppedRanges", result.droppedRanges }, { "droppedTraceBytes", result.droppedTraceBytes },
@@ -422,23 +416,23 @@ namespace NvPerf
 		ID3D11DeviceContext* Context()
 		{
 			auto& profiler = Get();
-			return profiler.capture ? profiler.capture->context.get() : globals::d3d::context;
+			return profiler.capture ? profiler.capture->context.get() : Host::Context();
 		}
 
 		// Loads and initializes the library and identifies the device. Caller holds the mutex.
 		bool ProbeLocked(Profiler& a_profiler)
 		{
 			auto& device = a_profiler.device;
-			if (device.probed && a_profiler.probedDevice.get() == globals::d3d::device)
+			if (device.probed && a_profiler.probedDevice.get() == Host::Device())
 				return device.gpuSupported;
 			device = {};
-			a_profiler.probedDevice.copy_from(globals::d3d::device);
-			if (!globals::d3d::device) {
+			a_profiler.probedDevice.copy_from(Host::Device());
+			if (!Host::Device()) {
 				device.error = "the D3D11 device is not created yet";
 				return false;
 			}
 			device.probed = true;
-			device.libraryPath = std::filesystem::absolute(Util::PathHelpers::GetCommunityShaderPath() / "NvPerf" / "nvperf_grfx_host.dll");
+			device.libraryPath = std::filesystem::absolute(Host::DataDirectory() / "NvPerf" / "nvperf_grfx_host.dll");
 			// The import is delay-loaded: it must be loaded by path before the first NVPW call, which would otherwise
 			// raise rather than fail.
 			if (!::GetModuleHandleW(L"nvperf_grfx_host.dll") && !::LoadLibraryExW(device.libraryPath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)) {
@@ -456,7 +450,7 @@ namespace NvPerf
 			}
 			device.available = true;
 			NVPW_D3D11_Device_GetDeviceIndex_Params index{ NVPW_D3D11_Device_GetDeviceIndex_Params_STRUCT_SIZE };
-			index.pDevice = globals::d3d::device;
+			index.pDevice = Host::Device();
 			if (Failed(NVPW_D3D11_Device_GetDeviceIndex(&index), "NVPW_D3D11_Device_GetDeviceIndex")) {
 				device.error = "the D3D11 device is not an NVIDIA GPU the profiler knows";
 				return false;
@@ -980,7 +974,7 @@ namespace NvPerf
 				a_error = capture.failure;
 
 			auto& result = capture.result;
-			result.endFrame = globals::state ? globals::state->frameCount : result.startFrame;
+			result.endFrame = Host::FrameCount(result.startFrame);
 			result.samples = capture.sample;
 			result.passesPerSample = capture.passesPerSample;
 			result.metrics.clear();
@@ -1040,8 +1034,8 @@ namespace NvPerf
 			capture.id = a_id;
 			capture.configuration = std::move(a_configuration);
 			capture.delayFrames = capture.configuration.delayFrames;
-			capture.device.copy_from(globals::d3d::device);
-			capture.context.copy_from(globals::d3d::context);
+			capture.device.copy_from(Host::Device());
+			capture.context.copy_from(Host::Context());
 			g_rangeFailure.store(false, std::memory_order_relaxed);
 			a_profiler.rangeStack.clear();
 			a_profiler.unbalancedRanges = 0;
@@ -1049,11 +1043,9 @@ namespace NvPerf
 			auto& result = capture.result;
 			result.id = a_id;
 			result.ranges = capture.configuration.ranges;
-			result.startFrame = globals::state->frameCount;
-			result.buildId = BuildProvenance::GetBuildId();
-			const auto directory = CsvPath();
-			if (!directory.empty())
-				result.csvPath = directory / (CSX::Api::ServiceFoundation::NewId() + ".csv");
+			result.startFrame = Host::FrameCount();
+			result.buildId = Host::BuildId();
+			result.csvPath = Host::NewCapturePath();
 			if (a_cancel) {
 				Finish(a_profiler, "cancelled");
 				return;
@@ -1070,7 +1062,7 @@ namespace NvPerf
 			result.chipName = chipName;
 			if (!capture.context || !capture.device)
 				error = "D3D11 renderer unavailable";
-			if (globals::features::renderDoc.IsAvailable())
+			if (Host::CaptureToolActive())
 				error = "close the RenderDoc session before hardware-counter capture";
 			if (error.empty() && !BuildConfig(capture, chipName, error) && error.empty())
 				error = "could not configure the capture";
@@ -1095,7 +1087,7 @@ namespace NvPerf
 				Finish(a_profiler, "capture exceeded five minutes");
 				return;
 			}
-			if (capture.context.get() != globals::d3d::context || capture.device.get() != globals::d3d::device ||
+			if (capture.context.get() != Host::Context() || capture.device.get() != Host::Device() ||
 				FAILED(capture.device->GetDeviceRemovedReason())) {
 				Finish(a_profiler, "D3D11 device/context changed or was removed");
 				return;
@@ -1158,8 +1150,8 @@ namespace NvPerf
 				}
 				capture.passActive = true;
 				if (capture.result.frames.empty())
-					capture.result.startFrame = globals::state->frameCount;
-				capture.result.frames.push_back({ capture.sample, capture.passesSubmitted, globals::state->frameCount });
+					capture.result.startFrame = Host::FrameCount();
+				capture.result.frames.push_back({ capture.sample, capture.passesSubmitted, Host::FrameCount() });
 				g_rangesActive.store(true, std::memory_order_relaxed);
 				SetStatus(a_profiler, capture, CaptureState::Capturing);
 			} else {
@@ -1387,7 +1379,7 @@ namespace NvPerf
 				return;
 			auto& capture = *profiler.capture;
 			if (profiler.rangeStack.size() >= kMaxStackDepth || name.size() > MaxNameLength ||
-				capture.context.get() != globals::d3d::context) {
+				capture.context.get() != Host::Context()) {
 				g_rangeFailure.store(true, std::memory_order_relaxed);
 				g_rangesActive.store(false, std::memory_order_relaxed);
 				return;
@@ -1435,7 +1427,10 @@ namespace NvPerf
 
 	namespace
 	{
-		constexpr const char* kNotBuilt = "built without Nsight Perf (configure with -DNVPERF_SUPPORT=ON)";
+		std::string NotBuilt()
+		{
+			return std::format("built without Nsight Perf ({})", Host::BuildHint());
+		}
 	}
 
 	bool Probe() { return false; }
@@ -1443,13 +1438,13 @@ namespace NvPerf
 	DeviceInfo GetDeviceInfo()
 	{
 		DeviceInfo info;
-		info.error = kNotBuilt;
+		info.error = NotBuilt();
 		return info;
 	}
 
 	bool RequestCapture(const CaptureConfiguration&, std::uint64_t&, std::string& a_error)
 	{
-		a_error = kNotBuilt;
+		a_error = NotBuilt();
 		return false;
 	}
 

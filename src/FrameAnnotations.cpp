@@ -152,7 +152,7 @@ namespace FrameAnnotations
 			if (TryReplaceDynamicResolutionUpsample<EffectType>(Upscaling::DynamicResolutionUpsampleStage::Render))
 				return;
 
-			const bool annotate = globals::state->frameAnnotations;
+			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("{} Draw", BuildEventName(EffectType));
 
@@ -188,7 +188,7 @@ namespace FrameAnnotations
 			if (TryReplaceDynamicResolutionUpsample<EffectType>(Upscaling::DynamicResolutionUpsampleStage::Dispatch))
 				return;
 
-			const bool annotate = globals::state->frameAnnotations;
+			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("{} Dispatch", BuildEventName(EffectType));
 
@@ -212,7 +212,7 @@ namespace FrameAnnotations
 	{
 		static void thunk(RE::BSGraphics::BSShaderAccumulator* shaderAccumulator, uint32_t renderFlags)
 		{
-			const bool frameAnnotations = globals::state->frameAnnotations;
+			const bool frameAnnotations = globals::state->AnnotateDraws();
 			if (frameAnnotations) {
 				globals::state->BeginPerfEvent("BSShaderAccumulator::FinishAccumulatingDispatch [{}] <{}>",
 					static_cast<uint32_t>(shaderAccumulator->GetRuntimeData().renderMode), renderFlags);
@@ -232,7 +232,7 @@ namespace FrameAnnotations
 	{
 		static void thunk(RE::NiAVObject* camera, int a2, bool a3, bool a4, bool a5)
 		{
-			const bool annotate = globals::state->frameAnnotations;
+			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("Cubemap {}", camera->name.c_str());
 
@@ -255,7 +255,7 @@ namespace FrameAnnotations
 				LightLimitFixDetail::ShadowCulling::NeedsSunDrawScope() ? light : nullptr
 			};
 			CS_GPU_PASS("SharedScene::DirectionalShadows");
-			const bool annotate = globals::state->frameAnnotations;
+			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("Directional Light Shadowmaps");
 
@@ -275,7 +275,7 @@ namespace FrameAnnotations
 			const Util::ScopedFlag carriedScope{ globals::state->permutationData.ExtraShaderDescriptor,
 				static_cast<uint32_t>(State::ExtraShaderDescriptors::CarriedShadowLight), false };
 			const LightLimitFixDetail::ShadowCulling::DrawScope shadowScope{ light };
-			const bool annotate = globals::state->frameAnnotations;
+			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("Spot Light Shadowmaps");
 
@@ -296,7 +296,7 @@ namespace FrameAnnotations
 				static_cast<uint32_t>(State::ExtraShaderDescriptors::CarriedShadowLight),
 				LightLimitFixDetail::ShadowCulling::UseCarriedLightNearCutoff(light) };
 			const LightLimitFixDetail::ShadowCulling::DrawScope shadowScope{ light };
-			const bool annotate = globals::state->frameAnnotations;
+			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("Omnidirectional Light Shadowmaps");
 
@@ -315,7 +315,7 @@ namespace FrameAnnotations
 			void* passIndexList,
 			uint32_t renderFlags)
 		{
-			const bool frameAnnotations = globals::state->frameAnnotations;
+			const bool frameAnnotations = globals::state->AnnotateDraws();
 			if (frameAnnotations) {
 				globals::state->BeginPerfEvent("BSBatchRenderer::RenderBatches ({:X})[{}] <{}>", *currentPass, *bucketIndex,
 					renderFlags);
@@ -351,12 +351,13 @@ namespace FrameAnnotations
 		{
 			renderShadowmasksPhaseDepth.fetch_add(1, std::memory_order_relaxed);
 
-			if (globals::state->frameAnnotations)
+			const bool annotate = globals::state->AnnotateDraws();
+			if (annotate)
 				globals::state->BeginPerfEvent("Shadowmasks");
 
 			func(a1);
 
-			if (globals::state->frameAnnotations)
+			if (annotate)
 				globals::state->EndPerfEvent();
 
 			const uint32_t remaining = renderShadowmasksPhaseDepth.fetch_sub(1, std::memory_order_relaxed) - 1;
@@ -409,7 +410,7 @@ namespace FrameAnnotations
 	{
 		static void thunk(bool a1)
 		{
-			const bool annotate = globals::state->frameAnnotations;
+			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("World");
 
@@ -477,7 +478,7 @@ namespace FrameAnnotations
 	{
 		static void thunk(void* shaderAccumulator, uint32_t firstPass, uint32_t lastPass, uint32_t renderFlags, int groupIndex)
 		{
-			const bool frameAnnotations = globals::state->frameAnnotations;
+			const bool frameAnnotations = globals::state->AnnotateDraws();
 			const bool vrMenuTrace = Upscaling::BeginVRMenuAccumulatorTrace(
 				shaderAccumulator,
 				firstPass,
@@ -510,7 +511,7 @@ namespace FrameAnnotations
 	{
 		static void thunk(void* passList, uint32_t renderFlags)
 		{
-			const bool frameAnnotations = globals::state->frameAnnotations;
+			const bool frameAnnotations = globals::state->AnnotateDraws();
 			if (frameAnnotations) {
 				globals::state->BeginPerfEvent("BSShaderAccumulator::RenderPersistentPassList <{}>", renderFlags);
 			}

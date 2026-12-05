@@ -39,20 +39,18 @@ static const int maxIterations = 64;
 static const int maxBinaryIterations = 6;
 
 static const float rayLength = 1.0;
-#	ifndef UNIFIED_WATER
+#	ifdef UNIFIED_WATER
+static const float maxValidDepth = 1.0 - 1e-6;
+#	else
 static const float maxValidDepth = 0.9999;
 #	endif
 
-/** Cleared depth cannot establish a reflection hit, including beyond the far plane. */
+/** Exclude invalid depth and the sky band without rounding sampled native depth. */
 bool IsReflectionDepthValid(float rawDepth)
 {
 	if (!DepthOrder::IsSceneDepth(rawDepth))
 		return false;
-#	ifndef UNIFIED_WATER
 	return !FrameBuffer::IsNearerDepth(FrameBuffer::ToNativeDepth(maxValidDepth), rawDepth);
-#	else
-	return true;
-#	endif
 }
 
 #	if defined(VR)

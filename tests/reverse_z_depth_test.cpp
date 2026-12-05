@@ -909,6 +909,7 @@ RWBuffer<float> Output : register(u0);
 	void TestReflectionHits()
 	{
 		using D3D11ShaderTest::Check;
+		size_t checked = 0;
 		winrt::com_ptr<ID3D11Device> device;
 		winrt::com_ptr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
@@ -1029,7 +1030,11 @@ RWBuffer<float4> Output : register(u0);
 					geometry.SetVariable("DefaultNormal", std::array{ 0.0f, 1.0f, 0.0f });
 					const auto order = reversed ? Depth::Convention::Reversed : Depth::Convention::Standard;
 					const float ordinaryDepth = reversed ? 0.001f : 0.999f;
-					const float nativeCutoff = reversed ? 1.0f - 0.9999f : 0.9999f;
+					const float standardCutoff = unifiedWater ? 1.0f - 1e-6f : 0.9999f;
+					const float nativeCutoff = reversed ? 1.0f - standardCutoff : standardCutoff;
+					const float nonWaterCutoff = reversed ? 1.0f - 0.9999f : 0.9999f;
+					const float moonMaskDepth = 3.0f / 16777216.0f;
+					const float cloudDepth = 9.0f / 16777216.0f;
 					const float infinity = std::numeric_limits<float>::infinity();
 					const float nan = std::numeric_limits<float>::quiet_NaN();
 					struct Sample
@@ -1039,7 +1044,7 @@ RWBuffer<float4> Output : register(u0);
 					};
 					const std::array samples{
 						Sample{ ordinaryDepth, 1, true },
-						Sample{ reversed ? 1e-10f : std::nextafter(1.0f, 0.0f), 1, unifiedWater },
+						Sample{ reversed ? 1e-10f : std::nextafter(1.0f, 0.0f), 1, false },
 						Sample{ Depth::Near(order), 1, true },
 						Sample{ Depth::Far(order), 1, false },
 						Sample{ -0.01f, 1, false }, Sample{ 1.01f, 1, false },
@@ -1047,7 +1052,12 @@ RWBuffer<float4> Output : register(u0);
 						Sample{ ordinaryDepth, 0, false }, Sample{ ordinaryDepth, -1, false },
 						Sample{ ordinaryDepth, infinity, false }, Sample{ ordinaryDepth, nan, false },
 						Sample{ nativeCutoff, 1, true },
-						Sample{ std::nextafter(nativeCutoff, Depth::Far(order)), 1, unifiedWater }
+						Sample{ std::nextafter(nativeCutoff, Depth::Far(order)), 1, false },
+						Sample{ std::nextafter(nativeCutoff, Depth::Near(order)), 1, true },
+						Sample{ nonWaterCutoff, 1, true },
+						Sample{ std::nextafter(nonWaterCutoff, Depth::Far(order)), 1, unifiedWater },
+						Sample{ reversed ? moonMaskDepth : 1.0f - moonMaskDepth, 1, false },
+						Sample{ reversed ? cloudDepth : 1.0f - cloudDepth, 1, false }
 					};
 					for (const auto& sample : samples) {
 						geometry.SetVariable("SSRParams", std::array{ 1.0f, sample.radius, 0.0f, 1.0f });
@@ -1072,6 +1082,7 @@ RWBuffer<float4> Output : register(u0);
 						std::memcpy(results.data(), mapped.pData, sizeof(results));
 						context->Unmap(staging.get(), 0);
 						for (const auto& actual : results) {
+							++checked;
 							Require(std::isfinite(actual.x) && std::isfinite(actual.y) && std::isfinite(actual.z) &&
 										std::isfinite(actual.w) && actual.w >= 0 && actual.w <= 1,
 								"Reflection returned a nonfinite colour or invalid confidence");
@@ -1085,7 +1096,7 @@ RWBuffer<float4> Output : register(u0);
 				}
 			}
 		}
-		std::cout << "SSR: 224 ray checks across depth orders, both eyes and water modes passed\n";
+		std::cout << "SSR: " << checked << " ray checks across depth orders, both eyes and water modes passed\n";
 	}
 	void TestDepthHelper(const std::string& source, uint32_t standardExpected, uint32_t reversedExpected, UINT compileFlags = D3DCOMPILE_IEEE_STRICTNESS)
 	{

@@ -3,6 +3,8 @@
 namespace MenuOverlayGeometry
 {
 	inline constexpr char ShaderSource[] = R"(
+static const uint MaxPolygonVertices = 12;
+
 cbuffer OverlayCompositeCB : register(b0)
 {
 	uint2 TargetSize;
@@ -10,8 +12,8 @@ cbuffer OverlayCompositeCB : register(b0)
 	uint2 DispatchSize;
 	uint VertexCount;
 	uint Padding;
-	float4 PolygonPixels[12];
-	float4 PolygonUV[12];
+	float4 PolygonPixels[MaxPolygonVertices];
+	float4 PolygonUV[MaxPolygonVertices];
 	float MenuMipLevel;
 	float3 Padding2;
 };
@@ -56,16 +58,19 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 	float2 p = float2(targetPixel) + 0.5f;
 	float2 uv = 0.0f;
 	bool covered = false;
-	for (uint i = 1; i + 1 < min(VertexCount, 12u); ++i) {
-		float3 bary;
-		if (!Barycentric(p, PolygonPixels[0].xy, PolygonPixels[i].xy, PolygonPixels[i + 1].xy, PolygonUV[i].z, bary))
-			continue;
-		float invW = dot(bary, float3(PolygonPixels[0].z, PolygonPixels[i].z, PolygonPixels[i + 1].z));
-		if (invW <= 0.0f)
-			return;
-		uv = (bary.x * PolygonUV[0].xy + bary.y * PolygonUV[i].xy + bary.z * PolygonUV[i + 1].xy) / invW;
-		covered = true;
-		break;
+	// Constant bounds and guarded work keep polygon CB accesses statically indexed.
+	[unroll]
+	for (uint i = 1; i + 1 < MaxPolygonVertices; ++i) {
+		if (!covered && i + 1 < VertexCount) {
+			float3 bary;
+			if (Barycentric(p, PolygonPixels[0].xy, PolygonPixels[i].xy, PolygonPixels[i + 1].xy, PolygonUV[i].z, bary)) {
+				float invW = dot(bary, float3(PolygonPixels[0].z, PolygonPixels[i].z, PolygonPixels[i + 1].z));
+				if (invW <= 0.0f)
+					return;
+				uv = (bary.x * PolygonUV[0].xy + bary.y * PolygonUV[i].xy + bary.z * PolygonUV[i + 1].xy) / invW;
+				covered = true;
+			}
+		}
 	}
 	if (!covered)
 		return;

@@ -7,6 +7,7 @@
 #include <d3dcompiler.h>
 #include <iostream>
 #include <memory>
+#include <string_view>
 
 namespace
 {
@@ -23,6 +24,24 @@ namespace
 	{
 		if (!condition)
 			throw std::runtime_error(message);
+	}
+
+	ComPtr<ID3DBlob> CompileMenuShader(bool unorm)
+	{
+		const D3D_SHADER_MACRO macros[] = { { "OUTPUT_UNORM", "1" }, { nullptr, nullptr } };
+		ComPtr<ID3DBlob> code, errors, assembly;
+		const auto compiled = D3DCompile(ShaderSource, sizeof(ShaderSource) - 1, "VRMenuOverlay", unorm ? macros : nullptr, nullptr,
+			"main", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+			0, code.GetAddressOf(), errors.GetAddressOf());
+		if (FAILED(compiled) && errors)
+			std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+		Check(compiled);
+		Check(D3DDisassemble(code->GetBufferPointer(), code->GetBufferSize(), 0, nullptr, assembly.GetAddressOf()));
+		const std::string_view text(static_cast<const char*>(assembly->GetBufferPointer()), assembly->GetBufferSize());
+		Require(text.find("immediateIndexed") != std::string_view::npos && text.find("dynamicIndexed") == std::string_view::npos,
+			"menu constants must use fixed indices in both typed-UAV variants");
+		Require(text.find("\nloop") == std::string_view::npos, "the polygon fan must be fully unrolled");
+		return code;
 	}
 
 	std::array<Vertex, 4> Quad(double angle, double depth, double roll = 0, double projectionOffset = 0)
@@ -57,13 +76,8 @@ namespace
 		{
 			Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 				device.GetAddressOf(), nullptr, context.GetAddressOf()));
-			ComPtr<ID3DBlob> code, errors;
-			const auto compiled = D3DCompile(ShaderSource, sizeof(ShaderSource) - 1, "VRMenuOverlay", nullptr, nullptr,
-				"main", "cs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
-				0, code.GetAddressOf(), errors.GetAddressOf());
-			if (FAILED(compiled) && errors)
-				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
-			Check(compiled);
+			const auto code = CompileMenuShader(false);
+			CompileMenuShader(true);
 			Check(device->CreateComputeShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.GetAddressOf()));
 			Util::SetResourceName(shader.Get(), "MenuOverlayTest::Shader");
 			Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
@@ -123,6 +137,52 @@ namespace
 			Util::SetResourceName(sampler.Get(), "MenuOverlayTest::Sampler");
 		}
 
+		void Dispatch(const Constants& cb)
+		{
+			std::memcpy(constants->bytes.data(), &cb, sizeof(cb));
+			constants->Bind(context.Get());
+			context->CSSetShader(shader.Get(), nullptr, 0);
+			context->CSSetShaderResources(0, 1, srv.GetAddressOf());
+			context->CSSetSamplers(0, 1, sampler.GetAddressOf());
+			context->CSSetUnorderedAccessViews(0, 1, uav.GetAddressOf(), nullptr);
+			context->Dispatch((cb.dispatchSize[0] + 7) / 8, (cb.dispatchSize[1] + 7) / 8, 1);
+			context->ClearState();
+		}
+
+		void CheckFanLimits()
+		{
+			for (unsigned triangle = 1; triangle + 1 < MaxVertices; ++triangle) {
+				Constants cb{};
+				cb.targetSize[0] = cb.dispatchSize[0] = Width;
+				cb.targetSize[1] = cb.dispatchSize[1] = Height;
+				cb.polygonPixels[0] = { 0, 0, 1, 0 };
+				cb.polygonPixels[triangle] = { float(Width), 0, 1, 0 };
+				cb.polygonPixels[triangle + 1] = { 0, float(Height), 1, 0 };
+				cb.polygonUV[0] = { .5f, .5f, 0, 0 };
+				cb.polygonUV[triangle] = { .5f, .5f, 1.f / (Width * Height), 0 };
+				cb.polygonUV[triangle + 1] = { .5f, .5f, 0, 0 };
+				for (bool included : { false, true }) {
+					// Only this triangle is nondegenerate, exposing each fixed index and its count guard.
+					cb.vertexCount = triangle + (included ? 2 : 1);
+					context->ClearUnorderedAccessViewFloat(uav.Get(), Scene.data());
+					Dispatch(cb);
+					context->CopyResource(staging.Get(), output.Get());
+					D3D11_MAPPED_SUBRESOURCE mapped{};
+					Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+					const auto* row = reinterpret_cast<const Pixel*>(static_cast<const std::byte*>(mapped.pData) + (Height / 4) * mapped.RowPitch);
+					const Pixel observed = row[Width / 4];
+					context->Unmap(staging.Get(), 0);
+					Pixel expected = Scene;
+					if (included)
+						for (unsigned channel = 0; channel < 3; ++channel)
+							expected[channel] = Scene[channel] * .4f + (channel == 2 ? .75f : .5f) * .6f;
+					for (unsigned channel = 0; channel < 4; ++channel)
+						Require(std::isfinite(observed[channel]) && std::abs(observed[channel] - expected[channel]) < 2e-4f,
+							"each fan triangle must render only when included by the vertex count");
+				}
+			}
+		}
+
 		void Run(double angle, double depth, const Viewport& viewport, double roll = 0, double projectionOffset = 0, float mipLevel = 0, bool flipX = false, bool flipY = false)
 		{
 			Constants cb{};
@@ -141,14 +201,7 @@ namespace
 				Require(cb.dispatchOrigin[0] + .5 >= viewport.x && cb.dispatchOrigin[0] + cb.dispatchSize[0] - .5 < viewport.x + viewport.width,
 					"dispatch must remain within its stereo eye");
 				cb.menuMipLevel = mipLevel;
-				std::memcpy(constants->bytes.data(), &cb, sizeof(cb));
-				constants->Bind(context.Get());
-				context->CSSetShader(shader.Get(), nullptr, 0);
-				context->CSSetShaderResources(0, 1, srv.GetAddressOf());
-				context->CSSetSamplers(0, 1, sampler.GetAddressOf());
-				context->CSSetUnorderedAccessViews(0, 1, uav.GetAddressOf(), nullptr);
-				context->Dispatch((cb.dispatchSize[0] + 7) / 8, (cb.dispatchSize[1] + 7) / 8, 1);
-				context->ClearState();
+				Dispatch(cb);
 			}
 			context->CopyResource(staging.Get(), output.Get());
 			D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -198,6 +251,7 @@ int main()
 {
 	try {
 		Fixture fixture;
+		fixture.CheckFanLimits();
 		unsigned conditions = 0;
 		for (const Viewport viewport : { Viewport{ 0, 0, Width, Height }, Viewport{ 0, 0, Width / 2, Height }, Viewport{ Width / 2, 0, Width / 2, Height }, Viewport{ 13.25f, 7.75f, 91.5f, 77.5f }, Viewport{ 12.25f, 9.25f, .5f, .5f } }) {
 			for (double depth : { .05, .5, 2.0, 1001.0 }) {

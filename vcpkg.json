@@ -14,7 +14,16 @@
         },
         "commonlibsse-ng": {
             "description": "Dependencies of clib-ng",
-            "dependencies": ["catch2", "fmt", "directxtk", "rapidcsv", "spdlog"]
+            "dependencies": [
+                "catch2",
+                "fmt",
+                "directxtk",
+                "rapidcsv",
+                {
+                    "name": "spdlog",
+                    "features": ["wchar"]
+                }
+            ]
         },
         "devbench-bridge": {
             "description": "Expose CSX render-scale iteration controls through devbench.",

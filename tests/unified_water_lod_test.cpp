@@ -54,6 +54,7 @@ namespace RE
 	{
 		T* ptr = nullptr;
 		NiPointer() = default;
+		NiPointer(std::nullptr_t) {}
 		explicit NiPointer(T* p) : ptr(p)
 		{
 			if (ptr)
@@ -294,12 +295,12 @@ namespace RE
 		int level = 4;
 		int GetLODLevel() const { return level; }
 	};
-	struct BGSTerrainBlock
+	struct BGSTerrainChunk
 	{
-		BGSTerrainNode* node;
-		BSMultiBoundNode* chunk;
-		BSMultiBoundNode* water;
-		bool loaded = true, attached = false, waterAttached = false;
+		BGSTerrainNode* terrainNode;
+		NiPointer<BSMultiBoundNode> chunk;
+		NiPointer<BSMultiBoundNode> waterNode;
+		bool doneLoading = true, attached = false, waterAttached = false;
 	};
 	struct BSSpinLockGuard
 	{
@@ -339,12 +340,12 @@ namespace RE
 namespace REX
 {
 	template <class T>
-	struct EnumSet
+	struct TEnumSet
 	{
 		T value;
-		EnumSet(T v) : value(v) {}
+		TEnumSet(T v) : value(v) {}
 		operator T() const { return value; }
-		EnumSet& operator|=(T v)
+		TEnumSet& operator|=(T v)
 		{
 			value |= v;
 			return *this;
@@ -443,14 +444,14 @@ struct UnifiedWater
 		static void thunk(RE::TESWaterSystem*, RE::NiAVObject*, RE::TESWorldSpace*, RE::NiNode*, RE::BSMultiBoundNode*, bool);
 		static inline decltype(&thunk) func;
 	};
-	struct BGSTerrainBlock_Attach
+	struct BGSTerrainChunk_Attach
 	{
-		static void thunk(RE::BGSTerrainBlock*);
+		static void thunk(RE::BGSTerrainChunk*);
 		static inline decltype(&thunk) func;
 	};
-	struct BGSTerrainBlock_Detach
+	struct BGSTerrainChunk_Detach
 	{
-		static void thunk(RE::BGSTerrainBlock*);
+		static void thunk(RE::BGSTerrainChunk*);
 		static inline decltype(&thunk) func;
 	};
 	struct BGSTerrainNode_UpdateWaterMeshSubVisibility
@@ -508,21 +509,21 @@ namespace globals::features
 
 static int nativeAttach = 0, nativeDetach = 0, nativeVisibility = 0, registrations = 0;
 static bool rejectNativeAttach = false;
-static void NativeAttach(RE::BGSTerrainBlock* block)
+static void NativeAttach(RE::BGSTerrainChunk* block)
 {
 	++nativeAttach;
-	if (!block || block->attached || !block->loaded || !block->chunk || rejectNativeAttach)
+	if (!block || block->attached || !block->doneLoading || !block->chunk || rejectNativeAttach)
 		return;
 	block->attached = true;
-	if (block->water) {
+	if (block->waterNode) {
 		++registrations;
 		block->waterAttached = true;
 	}
 }
-static void NativeDetach(RE::BGSTerrainBlock* block)
+static void NativeDetach(RE::BGSTerrainChunk* block)
 {
 	++nativeDetach;
-	if (block->water) {
+	if (block->waterNode) {
 		assert(block->waterAttached);
 		block->waterAttached = false;
 	}
@@ -547,7 +548,7 @@ struct Scene
 	RE::NiPointer<RE::BSMultiBoundNode> chunk{ new RE::BSMultiBoundNode }, original{ new RE::BSMultiBoundNode }, lod{ new RE::BSMultiBoundNode };
 	RE::NiPointer<RE::BSTriShape> nativeTile{ new RE::BSTriShape };
 	RE::NiNode* lodPtr = lod.get();
-	RE::BGSTerrainBlock block{ &node, chunk.get(), original.get() };
+	RE::BGSTerrainChunk block{ &node, chunk, original };
 	WaterCache cache;
 	UnifiedWater& uw = globals::features::unifiedWater;
 	Scene()
@@ -564,8 +565,8 @@ struct Scene
 		original->AttachChild(nativeTile.get(), true);
 		chunk->AttachChild(original.get(), true);
 	}
-	void Attach() { UnifiedWater::BGSTerrainBlock_Attach::thunk(&block); }
-	void Detach() { UnifiedWater::BGSTerrainBlock_Detach::thunk(&block); }
+	void Attach() { UnifiedWater::BGSTerrainChunk_Attach::thunk(&block); }
+	void Detach() { UnifiedWater::BGSTerrainChunk_Detach::thunk(&block); }
 	void Ready()
 	{
 		cache.available = true;
@@ -573,7 +574,7 @@ struct Scene
 	}
 	void CheckNative() const
 	{
-		assert(block.water == original.get() && original->parent == chunk.get());
+		assert(block.waterNode.get() == original.get() && original->parent == chunk.get());
 		assert(original->children.size() == 1 && original->children.front().get() == nativeTile.get());
 		assert(!uw.IsGeneratedWater(original.get()) && !uw.IsGeneratedWater(nativeTile.get()));
 	}
@@ -746,7 +747,7 @@ static void TestPreviouslyRegisteredWater()
 	s.block.waterAttached = true;
 	s.Attach();
 	assert(s.original->parent == nullptr && s.system.removals == 2);
-	assert(s.lod->children.size() == 1 && s.lod->children.front().get() == s.block.water);
+	assert(s.lod->children.size() == 1 && s.lod->children.front().get() == s.block.waterNode.get());
 	s.Detach();
 	s.CheckNative();
 	assert(s.lod->children.empty());
@@ -773,7 +774,7 @@ static void TestInitializationFailure()
 	assert(!s.block.attached && !s.block.waterAttached && s.system.removals == 0 && s.lod->children.empty());
 	rejectNativeAttach = false;
 	s.Attach();
-	assert(s.block.water != s.original.get());
+	assert(s.block.waterNode.get() != s.original.get());
 }
 
 static void TestVisibilityAndReparentedDetach()
@@ -783,15 +784,15 @@ static void TestVisibilityAndReparentedDetach()
 	s.uw.exterior = false;
 	s.uw.UpdateWaterLODCull();
 	s.Attach();
-	assert(s.block.water->culled);
-	const auto writes = s.block.water->cullWrites;
+	assert(s.block.waterNode->culled);
+	const auto writes = s.block.waterNode->cullWrites;
 	const auto acquisitions = RE::BSSpinLockGuard::acquisitions;
 	for (int frame = 0; frame < 120; ++frame) s.uw.UpdateWaterLODCull();
-	assert(s.block.water->cullWrites == writes && RE::BSSpinLockGuard::acquisitions == acquisitions);
+	assert(s.block.waterNode->cullWrites == writes && RE::BSSpinLockGuard::acquisitions == acquisitions);
 	s.uw.mapMenuOpen = true;
 	s.uw.UpdateWaterLODCull();
-	assert(!s.block.water->culled && s.block.water->cullWrites == writes + 1);
-	RE::NiPointer<RE::BSMultiBoundNode> replacement{ s.block.water }, otherParent{ new RE::BSMultiBoundNode };
+	assert(!s.block.waterNode->culled && s.block.waterNode->cullWrites == writes + 1);
+	RE::NiPointer<RE::BSMultiBoundNode> replacement{ s.block.waterNode }, otherParent{ new RE::BSMultiBoundNode };
 	s.lod->DetachChild2(replacement.get());
 	otherParent->AttachChild(replacement.get(), true);
 	s.Detach();
@@ -807,7 +808,7 @@ static void TestLODRegistrationGate()
 	assert(nativeLODRegistrations == 1);
 	s.Ready();
 	s.Attach();
-	auto water = s.block.water;
+	auto* water = s.block.waterNode.get();
 	UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, water->children.front().get(), &s.world, s.lod.get(), water, true);
 	UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, water, &s.world, s.lod.get(), water, false);
 	assert(nativeLODRegistrations == 1 && water->parent == s.lod.get());
@@ -827,27 +828,27 @@ static void TestCachePublicationAndReload()
 	assert(registrations == registered);
 	s.Detach();
 	s.Attach();
-	assert(s.block.water != s.original.get() && s.uw.materialInitializations == 1);
-	assert(registrations == registered && s.uw.IsGeneratedWater(s.block.water));
+	assert(s.block.waterNode.get() != s.original.get() && s.uw.materialInitializations == 1);
+	assert(registrations == registered && s.uw.IsGeneratedWater(s.block.waterNode.get()));
 	assert(s.original->children.front().get() == s.nativeTile.get());
-	assert(s.block.water->parent == s.lod.get() && s.original->parent == nullptr);
+	assert(s.block.waterNode->parent == s.lod.get() && s.original->parent == nullptr);
 	assert(s.nativeTile->cloneCalls == 0);
-	UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(&s.node, s.block.water);
+	UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(&s.node, s.block.waterNode.get());
 	assert(cullCalls == 1);
 	// A native sibling keeps its own visibility while generated water is hidden.
 	RE::NiPointer<RE::BSMultiBoundNode> sibling{ new RE::BSMultiBoundNode };
 	s.lod->AttachChild(sibling.get(), true);
 	s.uw.exterior = false;
 	s.uw.UpdateWaterLODCull();
-	assert(s.block.water->culled && !sibling->culled && !s.lod->culled);
+	assert(s.block.waterNode->culled && !sibling->culled && !s.lod->culled);
 	s.uw.mapMenuOpen = true;
 	s.uw.UpdateWaterLODCull();
-	assert(!s.block.water->culled);
+	assert(!s.block.waterNode->culled);
 	s.Detach();
 	s.CheckNative();
 	assert(s.lod->children.size() == 1 && s.system.removals == 3);
 	s.Attach();
-	assert(s.nativeTile->cloneCalls == 0 && s.block.water != s.original.get());
+	assert(s.nativeTile->cloneCalls == 0 && s.block.waterNode.get() != s.original.get());
 	s.Detach();
 	s.cache.available = false;
 	s.Attach();
@@ -875,8 +876,8 @@ int main(int argc, char**)
 {
 	REL::ae = argc > 1;
 	TestFlowmapPatchPreflight();
-	UnifiedWater::BGSTerrainBlock_Attach::func = NativeAttach;
-	UnifiedWater::BGSTerrainBlock_Detach::func = NativeDetach;
+	UnifiedWater::BGSTerrainChunk_Attach::func = NativeAttach;
+	UnifiedWater::BGSTerrainChunk_Detach::func = NativeDetach;
 	UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::func = NativeVisibility;
 	const auto live = RE::NiObject::live;
 	TestFallbacks();

@@ -3662,7 +3662,7 @@ void LightLimitFix::UpdateLights()
 			}
 
 			std::uint32_t numVertices = static_cast<std::uint32_t>(particleData->GetActiveVertexCount());
-			const std::uint32_t runtimeMaxVertices = static_cast<std::uint32_t>(particleRuntimeData.maxNumVertices);
+			const std::uint32_t runtimeMaxVertices = static_cast<std::uint32_t>(particleData->maxNumVertices);
 			const std::uint32_t runtimeNumVertices = static_cast<std::uint32_t>(particleRuntimeData.numVertices);
 			if (runtimeMaxVertices == 0) {
 				return;

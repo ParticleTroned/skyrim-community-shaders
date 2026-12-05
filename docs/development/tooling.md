@@ -77,6 +77,14 @@ CSX compiles its pinned CommonLib fork from source. Its build sets
 `COMMONLIB_BUILD_FROM_SOURCE=ON` before adding the dependency, so a cached or
 explicit upstream prebuilt bundle cannot bypass the fork's runtime fixes.
 
+CommonLib fork pins use the full upstream semantic version followed by
+`-csx`, for example `19.0.0-csx`, without a `commonlib-` or `v` prefix.
+Keep the upstream merge ancestry in the dependency fork and pin the CSX
+submodule to the resulting commit. Retain the fork's fixes unless the
+upstream implementation provides an equivalent correction. CommonLib 19
+also requires the `wchar` feature of spdlog; keep it in CSX's dependency
+manifest when updating the fork.
+
 ```powershell
 # Run Git with this worktree as a command-scoped safe directory
 pwsh ./tools/git.ps1 status --short

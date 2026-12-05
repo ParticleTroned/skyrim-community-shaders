@@ -1051,9 +1051,9 @@ void UnifiedWater::PostPostLoad()
 	stl::write_thunk_call<TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams>(REL::RelocationID(31388, 32179).address() + REL::Relocate(0x360, 0x3BC, 0x35B));
 	stl::write_vfunc<0x4, BSWaterShaderMaterial_ComputeCRC32>(RE::VTABLE_BSWaterShaderMaterial[0]);
 
-	stl::detour_thunk<BGSTerrainBlock_Attach>(REL::RelocationID(30934, 31737));
+	stl::detour_thunk<BGSTerrainChunk_Attach>(REL::RelocationID(30934, 31737));
 
-	stl::detour_thunk<BGSTerrainBlock_Detach>(REL::RelocationID(30936, 31739));
+	stl::detour_thunk<BGSTerrainChunk_Detach>(REL::RelocationID(30936, 31739));
 	stl::detour_thunk<TESWaterSystem_AddWater>(REL::RelocationID(31388, 32179));
 	stl::detour_thunk<TESWaterSystem_AddLODWater>(REL::RelocationID(31404, 32209));
 
@@ -1373,7 +1373,7 @@ void UnifiedWater::TES_SetWorldSpace::thunk(RE::TES* tes, RE::TESWorldSpace* wor
 	uw.UpdateWaterLODCull();
 
 	if (enteringChild) {
-		// BGSTerrainBlock_Attach calls Enable() on block attach.
+		// BGSTerrainChunk_Attach calls Enable() on block attach.
 		// Child-worldspace transitions can keep old LOD blocks attached, so re-enable here.
 		if (const auto waterSystem = globals::game::waterSystem)
 			waterSystem->Enable();
@@ -1427,19 +1427,19 @@ void UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(const RE::
 	CullWaterParentByGridCells(waterParent);
 }
 
-void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
+void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 {
 	const auto waterSystem = globals::game::waterSystem;
 	auto& uw = globals::features::unifiedWater;
 
-	if (!waterSystem || !uw.IsWaterDataReady() || !block || !block->loaded || block->attached ||
-		!block->chunk || !block->water || !block->node || !block->node->manager || !uw.gWaterLOD || !*uw.gWaterLOD) {
+	if (!waterSystem || !uw.IsWaterDataReady() || !block || !block->doneLoading || block->attached ||
+		!block->chunk || !block->waterNode || !block->terrainNode || !block->terrainNode->manager || !uw.gWaterLOD || !*uw.gWaterLOD) {
 		func(block);
 		return;
 	}
 
 	uw.TryCompleteDeferredChildWorldspaceCull(uw.cachedTes.load(std::memory_order_acquire));
-	const auto node = block->node;
+	const auto node = block->terrainNode;
 	const auto lodLevel = node->GetLODLevel();
 	const auto worldSpace = node->manager->worldSpace;
 	// The snapshot owns every instruction pointer until material initialization completes.
@@ -1450,7 +1450,7 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 		return;
 	}
 
-	auto water = UnifiedWaterLOD::CloneRoot(block->water, uw.waterLODTemplate.get());
+	auto water = UnifiedWaterLOD::CloneRoot(block->waterNode.get(), uw.waterLODTemplate.get());
 	if (!water) {
 		logger::warn("[Unified Water] Cannot clone terrain water; retaining native water");
 		func(block);
@@ -1504,7 +1504,7 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 
 		if (const auto prop = shape->GetGeometryRuntimeData().shaderProperty.get(); prop && prop->GetRTTI() == globals::rtti::BSWaterShaderPropertyRTTI.get()) {
 			const auto waterShaderProp = static_cast<RE::BSWaterShaderProperty*>(prop);
-			REX::EnumSet waterFlags = static_cast<RE::BSWaterShaderProperty::WaterFlag>(0b10000100);
+			REX::TEnumSet waterFlags = static_cast<RE::BSWaterShaderProperty::WaterFlag>(0b10000100);
 			waterFlags |= RE::BSWaterShaderProperty::WaterFlag::kUseCubemapReflections;
 			waterFlags |= RE::BSWaterShaderProperty::WaterFlag::kUseReflections;
 			if (instruction->form.ptr->flags.any(RE::TESWaterForm::Flag::kEnableFlowmap))
@@ -1515,11 +1515,11 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 		}
 	}
 
-	RE::NiPointer<RE::BSMultiBoundNode> original{ block->water };
+	RE::NiPointer<RE::BSMultiBoundNode> original{ block->waterNode };
 	{
 		// Native attach owns terrain work; keep original water intact until it succeeds.
-		block->water = nullptr;
-		const SKSE::stl::scope_exit restore([&] { block->water = original.get(); });
+		block->waterNode = nullptr;
+		const SKSE::stl::scope_exit restore([&] { block->waterNode = original; });
 		func(block);
 	}
 	if (!block->attached)
@@ -1534,7 +1534,7 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 	}
 	if (original->parent)
 		DetachAllChildOccurrences(original->parent, original.get());
-	block->water = water.get();
+	block->waterNode = water;
 	block->waterAttached = true;
 	(*uw.gWaterLOD)->AttachChild(water.get(), true);
 	uw.UpdateWaterLODCull();
@@ -1542,7 +1542,7 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 		RE::BSSpinLockGuard guard(waterSystem->lock);
 		const auto instruction = built.front().second;
 		uw.reflectionCapture.RegisterSource(
-			water.get(), ResolveLODDataWorldSpace(block->node->manager->worldSpace), instruction->form.ptr, instruction->waterHeight);
+			water.get(), ResolveLODDataWorldSpace(block->terrainNode->manager->worldSpace), instruction->form.ptr, instruction->waterHeight);
 		uw.reflectionRetryFrames = 0;
 	}
 	waterSystem->Enable();
@@ -1561,14 +1561,14 @@ void UnifiedWater::BGSTerrainBlock_Attach::thunk(RE::BGSTerrainBlock* block)
 	}
 }
 
-void UnifiedWater::BGSTerrainBlock_Detach::thunk(RE::BGSTerrainBlock* block)
+void UnifiedWater::BGSTerrainChunk_Detach::thunk(RE::BGSTerrainChunk* block)
 {
 	auto& uw = globals::features::unifiedWater;
 	const auto waterSystem = globals::game::waterSystem;
 	if (!block)
 		return;
 
-	RE::NiPointer<RE::BSMultiBoundNode> water{ block->water };
+	RE::NiPointer<RE::BSMultiBoundNode> water{ block->waterNode };
 	RE::NiPointer<RE::BSMultiBoundNode> original;
 	if (waterSystem) {
 		RE::BSSpinLockGuard guard(waterSystem->lock);
@@ -1585,8 +1585,8 @@ void UnifiedWater::BGSTerrainBlock_Detach::thunk(RE::BGSTerrainBlock* block)
 	}
 
 	{
-		block->water = nullptr;
-		const SKSE::stl::scope_exit restore([&] { block->water = original.get(); });
+		block->waterNode = nullptr;
+		const SKSE::stl::scope_exit restore([&] { block->waterNode = original; });
 		func(block);
 	}
 	ClearWaterNodeChildren(water.get(), waterSystem);
@@ -1597,7 +1597,7 @@ void UnifiedWater::BGSTerrainBlock_Detach::thunk(RE::BGSTerrainBlock* block)
 	if (block->chunk)
 		block->chunk->AttachChild(original.get(), true);
 	else
-		block->water = nullptr;
+		block->waterNode = nullptr;
 	block->waterAttached = false;
 	{
 		RE::BSSpinLockGuard guard(waterSystem->lock);
@@ -1656,7 +1656,7 @@ void UnifiedWater::TESWaterSystem_UpdateDisplacementMeshPosition::thunk(RE::TESW
 
 	// Game-thread fallback for deferred child-worldspace cull completion.
 	// Needed when entering child worldspaces with already-attached LOD blocks,
-	// where BGSTerrainBlock_Attach/UpdateWaterMeshSubVisibility may not run.
+	// where BGSTerrainChunk_Attach/UpdateWaterMeshSubVisibility may not run.
 	uw.TryCompleteDeferredChildWorldspaceCull(uw.cachedTes.load(std::memory_order_acquire));
 	uw.UpdateWaterLODCull();
 

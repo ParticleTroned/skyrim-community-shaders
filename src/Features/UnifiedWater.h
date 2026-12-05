@@ -82,9 +82,9 @@ struct UnifiedWater : OverlayFeature
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	struct BGSTerrainBlock_Attach
+	struct BGSTerrainChunk_Attach
 	{
-		static void thunk(RE::BGSTerrainBlock* block);
+		static void thunk(RE::BGSTerrainChunk* block);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
@@ -95,9 +95,9 @@ struct UnifiedWater : OverlayFeature
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	struct BGSTerrainBlock_Detach
+	struct BGSTerrainChunk_Detach
 	{
-		static void thunk(RE::BGSTerrainBlock* block);
+		static void thunk(RE::BGSTerrainChunk* block);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 

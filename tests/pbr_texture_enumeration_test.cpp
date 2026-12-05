@@ -42,8 +42,14 @@ namespace RE
 	struct BSLightingShaderMaterialBase : BSShaderMaterial
 	{
 		NiPointer<NiSourceTexture> rimSoftLightingTexture, specularBackLightingTexture;
+		const char* receivedRootName = nullptr;
+		const char* receivedGeometryName = nullptr;
 		virtual uint32_t GetTextures(NiSourceTexture**) = 0;
-		void ReceiveValuesFromRootMaterial(bool, bool, bool, bool, bool) {}
+		void ReceiveValuesFromRootMaterial(bool, bool, bool, bool, bool, const char* rootName, const char* geometryName)
+		{
+			receivedRootName = rootName;
+			receivedGeometryName = geometryName;
+		}
 	};
 	struct BSShaderProperty
 	{
@@ -79,7 +85,7 @@ public:
 	Feature GetFeature() const override { return Feature::kMultiTexLandLODBlend; }
 	uint32_t GetTextures(RE::NiSourceTexture** textures) override;
 	uint32_t CollectTextures(std::span<RE::NiSourceTexture*> textures) const;
-	void ReceiveValuesFromRootMaterial(bool, bool, bool, bool, bool);
+	void ReceiveValuesFromRootMaterial(bool, bool, bool, bool, bool, const char*, const char*);
 	static const BSLightingShaderMaterialPBRLandscape* GetRegistered(const RE::BSShaderMaterial*);
 	bool HasGlint() const;
 };
@@ -258,7 +264,11 @@ namespace
 			fixture.material.landscapeDisplacementTextures[i].value = nullptr;
 			fixture.material.landscapeRMAOSTextures[i].value = nullptr;
 		}
-		fixture.material.ReceiveValuesFromRootMaterial(false, false, false, false, false);
+		const char rootName[] = "TerrainRoot";
+		const char geometryName[] = "TerrainGeometry";
+		fixture.material.ReceiveValuesFromRootMaterial(false, false, false, false, false, rootName, geometryName);
+		Require(fixture.material.receivedRootName == rootName && fixture.material.receivedGeometryName == geometryName,
+			"Material callback lost the engine's root or geometry name");
 		for (unsigned i = 0; i < 6; ++i) {
 			Require(fixture.material.landscapeBaseColorTextures[i].value == globals::game::graphics.defaultTextureBlack.value, "Missing base colour fallback");
 			Require(fixture.material.landscapeNormalTextures[i].value == globals::game::graphics.defaultTextureNormalMap.value, "Missing normal fallback");

@@ -60,15 +60,15 @@ public:
 	// MUST use regular heap (new), NOT Make()/scrap heap. BSLightingShaderProperty::LinkObject
 	// calls ScrapHeap::Free() immediately after Link — a scrap-heap canonical would be popped
 	// off the stack and freed while property->material still points to it (use-after-free).
-	RE::BSShaderMaterial* Create() override;                                                                                      // 01
-	void CopyMembers(RE::BSShaderMaterial* that) override;                                                                        // 02
-	std::uint32_t ComputeCRC32(uint32_t srcHash) override;                                                                        // 04
-	Feature GetFeature() const override;                                                                                          // 06
-	void OnLoadTextureSet(std::uint64_t arg1, RE::BSTextureSet* inTextureSet) override;                                           // 08
-	void ClearTextures() override;                                                                                                // 09
-	void ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN) override;  // 0A
-	uint32_t GetTextures(RE::NiSourceTexture** textures) override;                                                                // 0B
-	void LoadBinary(RE::NiStream& stream) override;                                                                               // 0D
+	RE::BSShaderMaterial* Create() override;                                                                                                                                      // 01
+	void CopyMembers(RE::BSShaderMaterial* that) override;                                                                                                                        // 02
+	std::uint32_t ComputeCRC32(uint32_t srcHash) override;                                                                                                                        // 04
+	Feature GetFeature() const override;                                                                                                                                          // 06
+	void OnLoadTextureSet(std::uint64_t arg1, RE::BSTextureSet* inTextureSet) override;                                                                                           // 08
+	void ClearTextures() override;                                                                                                                                                // 09
+	void ReceiveValuesFromRootMaterial(bool skinned, bool rimLighting, bool softLighting, bool backLighting, bool MSN, const char* rootName, const char* geometryName) override;  // 0A
+	uint32_t GetTextures(RE::NiSourceTexture** textures) override;                                                                                                                // 0B
+	void LoadBinary(RE::NiStream& stream) override;                                                                                                                               // 0D
 
 	// Allocates a scrap-heap temp for use during BSLightingShaderProperty::LoadBinary.
 	// The temp is direct-assigned to property->material so that BSLightingShaderProperty::LinkObject

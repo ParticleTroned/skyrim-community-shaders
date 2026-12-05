@@ -251,6 +251,11 @@ namespace TestConstants
 
 	// Should be in similar range
 	ASSERT(IsTrue, vis_approx > 0.0f);
+
+	// At normal incidence the masking term is one, regardless of roughness.
+	ASSERT(IsTrue, abs(BRDF::Vis_SmithJointApprox(0.0f, 1.0f, 1.0f) - 0.25f) < 1e-6f);
+	ASSERT(IsTrue, abs(BRDF::Vis_SmithJointApprox(0.5f, 1.0f, 1.0f) - 0.25f) < 1e-6f);
+	ASSERT(IsTrue, abs(BRDF::Vis_SmithJointApprox(1.0f, 1.0f, 1.0f) - 0.25f) < 1e-6f);
 }
 
 	/// @tags brdf, ibl, specular

@@ -2,9 +2,8 @@
 #include "Menu/SettingsPage.h"
 #include "Utils/UI.h"
 // Screenshot Feature
-// Non-blocking screenshot tool for flat (SE/AE) and VR. GPU copy runs on the
-// render thread; encoding and disk I/O run on a dedicated worker thread so
-// capture does not stall the frame.
+// Staging and bounded readback use the renderer owner; image preparation,
+// encoding and disk I/O run on an isolated worker for SE, AE and VR.
 
 #include "Api/ScreenshotService.h"
 #include "Features/ScreenshotApi.h"
@@ -14,6 +13,7 @@
 #	include "Features/ScreenshotNativeImage.h"
 #endif
 #include "Features/ScreenshotNeuralEvidence.h"
+#include "Features/ScreenshotReadback.h"
 #include "Features/ScreenshotStorageSecurity.h"
 #include "Features/VR.h"
 #include "Globals.h"
@@ -48,7 +48,6 @@ namespace
 {
 	constexpr uint32_t kCaptureTimeoutPresents = 6;
 	constexpr std::size_t kMaxOutstandingScreenshots = 2;
-	constexpr auto kReadbackMapTimeout = std::chrono::milliseconds(500);
 
 	const char* CaptureEyeName(ScreenshotFeature::CaptureEye a_eye)
 	{
@@ -105,7 +104,6 @@ namespace
 		       a_state == "dropped";
 	}
 
-	constexpr auto kReadbackMapRetryDelay = std::chrono::milliseconds(1);
 	constexpr uint32_t kFramedEyeOutputWidth = CSX::ScreenshotPolicy::FramedWidth;
 	constexpr uint32_t kFramedEyeOutputHeight = CSX::ScreenshotPolicy::FramedHeight;
 	constexpr float kStereoFeatherFraction = 0.08f;
@@ -166,55 +164,6 @@ namespace
 		bool needsPreviewCache = false;
 		const char* description = "(none)";
 	};
-
-	bool PopulateScratchImageFromStagingTexture(
-		ID3D11DeviceContext* context,
-		ID3D11Texture2D* stagingTexture,
-		DXGI_FORMAT format,
-		uint32_t width,
-		uint32_t height,
-		DirectX::ScratchImage& image)
-	{
-		if (!context || !stagingTexture || width == 0 || height == 0) {
-			return false;
-		}
-
-		const HRESULT initHr = image.Initialize2D(format, width, height, 1, 1);
-		if (FAILED(initHr)) {
-			return false;
-		}
-
-		const auto* destImage = image.GetImage(0, 0, 0);
-		auto* destPixels = image.GetPixels();
-		if (!destImage || !destPixels) {
-			return false;
-		}
-		std::memset(destPixels, 0, image.GetPixelsSize());
-
-		HRESULT mapResult = E_FAIL;
-		const auto mapDeadline = std::chrono::steady_clock::now() + kReadbackMapTimeout;
-		do {
-			mapResult = Util::TryReadbackWithRendererOwnership(context, stagingTexture,
-				Util::GetRendererContextLock(globals::game::renderer, context), [&](const D3D11_MAPPED_SUBRESOURCE& mapped) -> HRESULT {
-					if (!mapped.pData || mapped.RowPitch == 0)
-						return E_FAIL;
-					// Bound row copies by the driver's mapped extent and both row pitches.
-					const size_t bytesPerRow = std::min<size_t>(destImage->rowPitch, mapped.RowPitch);
-					const size_t mappedDepth = mapped.DepthPitch != 0 ? mapped.DepthPitch : mapped.RowPitch * destImage->height;
-					const size_t rowsToCopy = std::min<size_t>(destImage->height, mappedDepth / mapped.RowPitch);
-					const auto* srcPixels = static_cast<const uint8_t*>(mapped.pData);
-					for (size_t row = 0; row < rowsToCopy; ++row)
-						memcpy(destPixels + row * destImage->rowPitch, srcPixels + row * mapped.RowPitch, bytesPerRow);
-					return S_OK;
-				});
-			if (mapResult != DXGI_ERROR_WAS_STILL_DRAWING) {
-				break;
-			}
-			std::this_thread::sleep_for(kReadbackMapRetryDelay);
-		} while (std::chrono::steady_clock::now() < mapDeadline);
-
-		return SUCCEEDED(mapResult);
-	}
 
 	void StripAlphaForBmp(DirectX::ScratchImage& image)
 	{
@@ -1806,6 +1755,30 @@ json ScreenshotFeature::BuildCaptureDescriptor(
 	};
 }
 
+struct ScreenshotFeature::ReadbackRequest
+{
+	struct Plane
+	{
+		winrt::com_ptr<ID3D11Texture2D> staging;
+		winrt::com_ptr<ID3D11DeviceContext> context;
+		DirectX::ScratchImage image;
+		CSX::ScreenshotReadback::RowCopy rows;
+	};
+	std::array<Plane, 2> planes;
+	uint32_t count = 0;
+	uint32_t nextPlane = 0;
+	HRESULT result = E_PENDING;
+	CSX::ScreenshotReadback::Deadline deadline{ std::chrono::steady_clock::now() };
+
+	void ReleaseResources() noexcept
+	{
+		for (auto& plane : planes) {
+			plane.staging = nullptr;
+			plane.context = nullptr;
+		}
+	}
+};
+
 ScreenshotFeature::ScreenshotFeature() :
 	screenshotWorkerState(std::make_shared<ScreenshotWorkerState>())
 {
@@ -2842,6 +2815,8 @@ void ScreenshotFeature::SetBurstDeferral(bool a_defer)
 		if (screenshotWorkerState->deferEncoding == a_defer)
 			return;
 		screenshotWorkerState->deferEncoding = a_defer;
+		if (screenshotWorkerState->readback)
+			screenshotWorkerState->readback->deadline.SetPaused(a_defer, std::chrono::steady_clock::now());
 	}
 	screenshotWorkerState->condition.notify_all();
 }
@@ -3032,6 +3007,127 @@ void ScreenshotFeature::StopWorkerThread()
 	}
 }
 
+std::shared_ptr<ScreenshotFeature::ReadbackRequest> ScreenshotFeature::ReadScreenshotPlanes(
+	const std::shared_ptr<ScreenshotWorkerState>& a_state, PendingScreenshot& a_screenshot)
+{
+	{
+		std::lock_guard lock(a_state->mutex);
+		if (a_state->stopRequested)
+			return {};
+	}
+	if (!a_screenshot.planeCount || a_screenshot.planeCount > a_screenshot.planes.size())
+		return {};
+	auto request = std::make_shared<ReadbackRequest>();
+	request->count = a_screenshot.planeCount;
+	for (uint32_t index = 0; index < request->count; ++index) {
+		auto& source = a_screenshot.planes[index];
+		auto& plane = request->planes[index];
+		if (!source.stagingTexture || !source.immediateContext || !source.width || !source.height ||
+			source.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || source.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
+			return {};
+		winrt::check_hresult(plane.image.Initialize2D(source.format, source.width, source.height, 1, 1));
+		if (!plane.image.GetImage(0, 0, 0) || !plane.image.GetPixels())
+			return {};
+		// A partial driver mapping must leave deterministic pixels outside its extent.
+		std::memset(plane.image.GetPixels(), 0, plane.image.GetPixelsSize());
+		plane.staging = std::move(source.stagingTexture);
+		plane.context = std::move(source.immediateContext);
+	}
+
+	{
+		std::unique_lock lock(a_state->mutex);
+		if (a_state->stopRequested)
+			return {};
+		request->deadline = CSX::ScreenshotReadback::Deadline(std::chrono::steady_clock::now());
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		request->deadline.SetPaused(a_state->deferEncoding, std::chrono::steady_clock::now());
+#endif
+		a_state->readback = request;
+		a_state->readbackPending.store(true, std::memory_order_release);
+		const SKSE::stl::scope_exit clear([&] {
+			request->ReleaseResources();
+			a_state->readbackPending.store(false, std::memory_order_release);
+			a_state->readback.reset();
+		});
+		while (request->result == E_PENDING) {
+			if (a_state->stopRequested) {
+				request->result = E_ABORT;
+				break;
+			}
+			if (request->deadline.Paused()) {
+				a_state->condition.wait(lock);
+			} else if (request->deadline.Expired(std::chrono::steady_clock::now())) {
+				request->result = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+			} else {
+				a_state->condition.wait_until(lock, request->deadline.Next());
+			}
+		}
+	}
+	if (FAILED(request->result)) {
+		logger::error("Screenshot readback failed: 0x{:08X}", static_cast<uint32_t>(request->result));
+		return {};
+	}
+	return request;
+}
+
+void ScreenshotFeature::ProcessPendingReadback()
+{
+	const auto& state = screenshotWorkerState;
+	if (!state->readbackPending.load(std::memory_order_acquire))
+		return;
+	std::unique_lock lock(state->mutex, std::try_to_lock);
+	if (!lock.owns_lock() || !state->readback)
+		return;
+	auto& request = *state->readback;
+	if (request.deadline.Paused())
+		return;
+	if (state->stopRequested)
+		request.result = E_ABORT;
+	else if (request.deadline.Expired(std::chrono::steady_clock::now()))
+		request.result = HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+	std::size_t budget = CSX::ScreenshotReadback::BytesPerPresent;
+	while (request.result == E_PENDING && request.nextPlane < request.count && budget) {
+		auto& plane = request.planes[request.nextPlane];
+		const auto* image = plane.image.GetImage(0, 0, 0);
+		const auto beforeCopy = budget;
+		const HRESULT result = Util::TryReadbackWithRendererOwnership(plane.context.get(), plane.staging.get(),
+			Util::GetRendererContextLock(globals::game::renderer, plane.context.get()),
+			[&](const D3D11_MAPPED_SUBRESOURCE& mapped) -> HRESULT {
+				if (!image)
+					return E_FAIL;
+				const auto copied = plane.rows.Copy(
+					{ reinterpret_cast<std::byte*>(plane.image.GetPixels()), plane.image.GetPixelsSize() },
+					image->rowPitch, image->height, mapped.pData, mapped.RowPitch, mapped.DepthPitch, budget);
+				switch (copied) {
+				case CSX::ScreenshotReadback::CopyResult::Complete:
+					return S_OK;
+				case CSX::ScreenshotReadback::CopyResult::Pending:
+					return S_FALSE;
+				default:
+					return E_FAIL;
+				}
+			});
+		if (budget != beforeCopy)
+			request.deadline.Progress(std::chrono::steady_clock::now());
+		if (result == DXGI_ERROR_WAS_STILL_DRAWING || result == S_FALSE)
+			break;
+		if (FAILED(result)) {
+			request.result = result;
+			break;
+		}
+		plane.staging = nullptr;
+		plane.context = nullptr;
+		if (++request.nextPlane == request.count)
+			request.result = S_OK;
+	}
+	if (request.result != E_PENDING) {
+		request.ReleaseResources();
+		state->readbackPending.store(false, std::memory_order_release);
+		lock.unlock();
+		state->condition.notify_all();
+	}
+}
+
 void ScreenshotFeature::ScreenshotWorkerLoop(std::shared_ptr<ScreenshotWorkerState> a_state)
 {
 	const auto screenshotApi = a_state->api;
@@ -3084,8 +3180,6 @@ void ScreenshotFeature::ScreenshotWorkerLoop(std::shared_ptr<ScreenshotWorkerSta
 				++reportedArtifacts;
 			}
 		});
-		if (!screenshot.requestId.empty() && screenshotApi)
-			screenshotApi->OnArtifactEncoding(screenshot.requestId);
 
 		try {
 			if (screenshot.planeCount == 0 || screenshot.planeCount > screenshot.planes.size()) {
@@ -3093,24 +3187,19 @@ void ScreenshotFeature::ScreenshotWorkerLoop(std::shared_ptr<ScreenshotWorkerSta
 				continue;
 			}
 
-			std::array<DirectX::ScratchImage, 2> mappedPlanes;
+			auto readback = ReadScreenshotPlanes(a_state, screenshot);
+			if (!readback) {
+				reportFailure("Failed to read screenshot image planes.");
+				continue;
+			}
+			if (!screenshot.requestId.empty() && screenshotApi)
+				screenshotApi->OnArtifactEncoding(screenshot.requestId);
 			std::array<DirectX::ScratchImage, 2> orientedPlanes;
 			std::array<const DirectX::Image*, 2> planeImages{};
 			bool planeFailure = false;
 			for (uint32_t index = 0; index < screenshot.planeCount; ++index) {
 				const auto& plane = screenshot.planes[index];
-				if (!PopulateScratchImageFromStagingTexture(
-						plane.immediateContext.get(),
-						plane.stagingTexture.get(),
-						plane.format,
-						plane.width,
-						plane.height,
-						mappedPlanes[index])) {
-					planeFailure = true;
-					break;
-				}
-
-				const DirectX::Image* image = mappedPlanes[index].GetImage(0, 0, 0);
+				const DirectX::Image* image = readback->planes[index].image.GetImage(0, 0, 0);
 				if (!image) {
 					planeFailure = true;
 					break;
@@ -3180,7 +3269,7 @@ void ScreenshotFeature::ScreenshotWorkerLoop(std::shared_ptr<ScreenshotWorkerSta
 				auto getPlane = [&](std::size_t a_eye) -> std::pair<DirectX::ScratchImage*, const DirectX::Image*> {
 					const std::size_t index = screenshot.planeCount > 1 ? std::min(a_eye, static_cast<std::size_t>(screenshot.planeCount - 1)) : 0u;
 					const auto& plane = screenshot.planes[index];
-					auto* scratch = plane.flipHorizontal || plane.flipVertical ? &orientedPlanes[index] : &mappedPlanes[index];
+					auto* scratch = plane.flipHorizontal || plane.flipVertical ? &orientedPlanes[index] : &readback->planes[index].image;
 					return { scratch, planeImages[index] };
 				};
 				auto composeSideBySide = [&](DirectX::ScratchImage& a_composed) -> const DirectX::Image* {
@@ -3414,7 +3503,7 @@ void ScreenshotFeature::ScreenshotWorkerLoop(std::shared_ptr<ScreenshotWorkerSta
 					const auto& plane = screenshot.planes[dominantIndex];
 					assembledImage = plane.flipHorizontal || plane.flipVertical ?
 					                     &orientedPlanes[dominantIndex] :
-					                     &mappedPlanes[dominantIndex];
+					                     &readback->planes[dominantIndex].image;
 					assembled = planeImages[dominantIndex];
 					combinedWidth = static_cast<uint32_t>(assembled->width);
 					combinedHeight = static_cast<uint32_t>(assembled->height);
@@ -3424,7 +3513,7 @@ void ScreenshotFeature::ScreenshotWorkerLoop(std::shared_ptr<ScreenshotWorkerSta
 				const auto& plane = screenshot.planes[0];
 				assembledImage = plane.flipHorizontal || plane.flipVertical ?
 				                     &orientedPlanes[0] :
-				                     &mappedPlanes[0];
+				                     &readback->planes[0].image;
 				assembled = planeImages[0];
 			} else {
 				if (FAILED(combinedImage.Initialize2D(combinedFormat, combinedWidth, combinedHeight, 1, 1))) {
@@ -4134,6 +4223,7 @@ void ScreenshotFeature::OnBeforePresent(IDXGISwapChain* a_swapChain)
 {
 	EnsureScreenshotApi();
 	screenshotApi->Tick(*this, globals::state ? globals::state->frameCount : 0u);
+	ProcessPendingReadback();
 	if (!HasPendingCapture()) {
 		return;
 	}

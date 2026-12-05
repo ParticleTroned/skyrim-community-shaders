@@ -6268,6 +6268,62 @@ if(BUILD_CONTROLLER_TESTS)
         PROPERTIES LABELS "ControllerTests"
     )
 
+    add_executable(screenshot_readback_test tests/screenshot_readback_test.cpp)
+    target_compile_features(screenshot_readback_test PRIVATE cxx_std_23)
+    target_include_directories(
+        screenshot_readback_test
+        PRIVATE "${PROJECT_SOURCE_DIR}/src"
+    )
+    add_test(NAME ScreenshotReadback COMMAND screenshot_readback_test)
+    set_tests_properties(ScreenshotReadback PROPERTIES LABELS "ControllerTests")
+
+    set(_screenshot_readback_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/screenshot-readback"
+    )
+    set(_screenshot_readback_test_header
+        "${_screenshot_readback_test_dir}/screenshot_readback_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT "${_screenshot_readback_test_header}"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_screenshot_readback_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_screenshot_readback.cmake"
+        DEPENDS
+            src/Features/ScreenshotFeature.cpp
+            tests/extract_screenshot_readback.cmake
+        VERBATIM
+    )
+    foreach(_readback_variant IN ITEMS production devbench)
+        set(_readback_target "screenshot_readback_${_readback_variant}_test")
+        add_executable(
+            ${_readback_target}
+            tests/screenshot_readback_lifecycle_test.cpp
+            "${_screenshot_readback_test_header}"
+        )
+        target_compile_features(${_readback_target} PRIVATE cxx_std_23)
+        target_include_directories(
+            ${_readback_target}
+            PRIVATE
+                "${PROJECT_SOURCE_DIR}/src"
+                "${_screenshot_readback_test_dir}"
+        )
+        if(_readback_variant STREQUAL "devbench")
+            target_compile_definitions(
+                ${_readback_target}
+                PRIVATE DEVBENCH_BRIDGE_ENABLED=1
+            )
+        endif()
+        add_test(
+            NAME "ScreenshotReadback_${_readback_variant}"
+            COMMAND ${_readback_target}
+        )
+        set_tests_properties(
+            "ScreenshotReadback_${_readback_variant}"
+            PROPERTIES LABELS "ControllerTests"
+        )
+    endforeach()
+
     set(_screenshot_capture_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/screenshot-capture"
     )

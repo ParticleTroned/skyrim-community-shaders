@@ -3,6 +3,7 @@
 #include "BuildProvenance.h"
 #include "Features/ScreenshotApiPolicy.h"
 #include "Features/ScreenshotFeature.h"
+#include "Features/ScreenshotReadback.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Features/ScreenshotReferencePolicy.h"
 #endif
@@ -1387,8 +1388,12 @@ ScreenshotApi::json ScreenshotApi::BuildCapabilities(const ScreenshotFeature&) c
 									  { "maximumPinnedMeasurementBatches", Util::kCaptureRetentionCapacity },
 									  { "maximumPinnedExposures", Util::kCaptureRetentionCapacity } } },
 		{ "burst", { { "maximumFrames", ScreenshotBurst::MaximumFrames }, { "maximumBytes", ScreenshotBurst::MaximumBytes },
-					   { "maximumRegions", ScreenshotBurst::MaximumRegions }, { "nativeRegionAtlas", true }, { "deferredEncoding", true } } },
+					   { "maximumRegions", ScreenshotBurst::MaximumRegions }, { "nativeRegionAtlas", true }, { "deferredEncoding", true }, { "deferredReadback", true } } },
 #endif
+		{ "readback", { { "owner", "render_thread" }, { "maximumBytesPerPresent", CSX::ScreenshotReadback::BytesPerPresent },
+						  { "progressTimeoutMs", CSX::ScreenshotReadback::ProgressTimeout.count() },
+						  { "maximumActiveMs", std::chrono::duration_cast<std::chrono::milliseconds>(CSX::ScreenshotReadback::TotalTimeout).count() },
+						  { "storagePreparation", "worker" }, { "encodingStartsAfterReadback", true } } },
 		{ "sources", std::move(sources) },
 		{ "views", { "source_native", "left_eye", "right_eye", "side_by_side", "framed_left", "framed_right", "framed_combined" } },
 		{ "formats", { "png", "bmp" } },

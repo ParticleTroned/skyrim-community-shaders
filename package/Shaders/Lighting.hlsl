@@ -2225,7 +2225,8 @@ float3 GetWetnessCubemapContribution(
 	float3 wetnessReflectance,
 	float postRainBlend,
 	float postRainCubemapGlareReductionFromClarity,
-	sh2 skylightingSH)
+	sh2 skylightingSH,
+	float skylightingFadeOut)
 {
 	if (!any(wetnessReflectance > 0.0)) {
 		return 0.0;
@@ -2239,7 +2240,8 @@ float3 GetWetnessCubemapContribution(
 		viewDirection,
 		waterRoughnessSpecular,
 		wetCubemapSampleDirection,
-		skylightingSH));
+		skylightingSH,
+		skylightingFadeOut));
 	wetCubemapIrradiance = ApplyWetnessCubemapClarity(wetCubemapIrradiance, postRainBlend, postRainCubemapGlareReductionFromClarity);
 	return wetnessReflectance * wetCubemapIrradiance;
 }
@@ -3587,6 +3589,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		else
 	float3 positionMSSkylight = input.WorldPosition.xyz;
 #		endif
+#		if !defined(DEFERRED) && defined(DYNAMIC_CUBEMAPS)
+	// Later snow and hair shading can change the normal; both probe heights must use the same bias.
+	const float3 skylightingSampleNormal = worldNormal;
+#		endif
 #		if defined(SKYLIGHTING_SHADOW_VIS)
 	float skylightingShadowVisibility = 1.0;
 #		endif
@@ -4877,13 +4883,26 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if !defined(DEFERRED)
 #		if defined(DYNAMIC_CUBEMAPS)
 #			if defined(SKYLIGHTING)
-	if (any(baseMaterialCubemapSpecular > 0))
-		specularColor += baseMaterialCubemapSpecular * SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(screenUV, worldNormal, vertexNormal, viewDirection, material.Roughness, skylightingSH));
+	bool needsSpecularSkylighting = any(baseMaterialCubemapSpecular > 0.0);
 #				if defined(WETTERNESS)
-	specularColor += GetWetnessCubemapContribution(screenUV, wetIndirectNormal, vertexNormal, viewDirection, waterRoughnessSpecular, wetnessReflectance, postRainBlend, postRainCubemapGlareReductionFromClarity, skylightingSH);
+	needsSpecularSkylighting = needsSpecularSkylighting || any(wetnessReflectance > 0.0);
+#				elif defined(WETNESS_EFFECTS)
+	needsSpecularSkylighting = needsSpecularSkylighting || (waterRoughnessSpecular < 1.0 && any(wetnessReflectance > 0.0));
+#				endif
+	sh2 skylightingSpecularSH = skylightingSH;
+	float skylightingSpecularFadeOut = 1.0;
+	[branch] if (inWorld && needsSpecularSkylighting)
+	{
+		skylightingSpecularFadeOut = Skylighting::GetHorizontalFadeOutFactor(positionMSSkylight);
+		skylightingSpecularSH = Skylighting::SampleSpecular(skylightingSH, positionMSSkylight, skylightingSampleNormal, skylightingSpecularFadeOut);
+	}
+	if (any(baseMaterialCubemapSpecular > 0))
+		specularColor += baseMaterialCubemapSpecular * SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(screenUV, worldNormal, vertexNormal, viewDirection, material.Roughness, skylightingSpecularSH, skylightingSpecularFadeOut));
+#				if defined(WETTERNESS)
+	specularColor += GetWetnessCubemapContribution(screenUV, wetIndirectNormal, vertexNormal, viewDirection, waterRoughnessSpecular, wetnessReflectance, postRainBlend, postRainCubemapGlareReductionFromClarity, skylightingSpecularSH, skylightingSpecularFadeOut);
 #				elif defined(WETNESS_EFFECTS)
 	if (waterRoughnessSpecular < 1 && any(wetnessReflectance > 0))
-		specularColor += wetnessReflectance * SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(screenUV, wetnessNormal, vertexNormal, viewDirection, waterRoughnessSpecular, skylightingSH));
+		specularColor += wetnessReflectance * SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradiance(screenUV, wetnessNormal, vertexNormal, viewDirection, waterRoughnessSpecular, skylightingSpecularSH, skylightingSpecularFadeOut));
 #				endif
 #			else
 	if (any(baseMaterialCubemapSpecular > 0))

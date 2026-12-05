@@ -22,6 +22,7 @@ namespace Skylighting
 
 	const static sh2 UNIT_SH = float4(sqrt(4.0 * Math::PI), 0, 0, 0);
 	const static float DEFAULT_PROBE_FIELD_SIZE = 4096.f * 2.5f;
+	const static float FADE_MARGIN = 0.05;
 	// Keep interpolation defined when every neighboring probe is behind the surface.
 	const static float MIN_TANGENT_WEIGHT = 1e-3;
 
@@ -71,7 +72,22 @@ namespace Skylighting
 		float3 uvw = saturate(positionMSAdjusted / GetArraySize(SharedData::skylightingSettings) + .5);
 		float3 dists = min(uvw, 1 - uvw);
 		float edgeDist = min(dists.x, min(dists.y, dists.z));
-		return saturate(edgeDist * 20);
+		return saturate(edgeDist / FADE_MARGIN);
+	}
+
+	/** Fades specular and shadow visibility only at the horizontal volume edges. */
+	float GetHorizontalFadeOutFactor(float3 positionMS)
+	{
+		return GetFadeOutFactor(float3(positionMS.xy, SharedData::skylightingSettings.PosOffset.z));
+	}
+
+	/** Keeps height-extended samples inside converged layers, in eye-zero-relative space. */
+	float3 ClampToArrayHeight(float3 positionMS)
+	{
+		const float halfHeight = GetArraySize(SharedData::skylightingSettings).z * (0.5 - FADE_MARGIN);
+		const float centreZ = SharedData::skylightingSettings.PosOffset.z;
+		positionMS.z = clamp(positionMS.z, centreZ - halfHeight, centreZ + halfHeight);
+		return positionMS;
 	}
 
 	float MixDiffuse(float visibility)
@@ -95,9 +111,9 @@ namespace Skylighting
 		return MixDiffuse(CosineLobeVisibility(skylightingSH, normal, fadeOutFactor));
 	}
 
-	float EvaluateVisibility(sh2 skylightingSH)
+	float EvaluateVisibility(sh2 skylightingSH, float fadeOutFactor = 1.0)
 	{
-		return MixSpecular(CosineLobeVisibility(skylightingSH, float3(0, 0, 1), 1.0));
+		return MixSpecular(CosineLobeVisibility(skylightingSH, float3(0, 0, 1), fadeOutFactor));
 	}
 
 	float EvaluateSpecular(sh2 skylightingSH, sh2 specularLobe, float fadeOutFactor = 1.0)
@@ -152,139 +168,124 @@ namespace Skylighting
 	}
 #	endif
 
-	sh2 Sample(float3 positionMS, float3 normalWS)
-	{
-		const SharedData::SkylightingSettings params = SharedData::skylightingSettings;
-		const uint3 arrayDims = GetArrayDims(params);
-		const float3 arraySize = GetArraySize(params);
-		const float3 cellSize = GetCellSize(params);
-		sh2 unoccludedProbe = GetUnoccludedProbe();
-
-		if (!IsEnabled(params) || SharedData::InInterior)
-			return unoccludedProbe;
-
-		positionMS.xyz += normalWS * cellSize * 0.5;  // Receiver normal bias
-
-		float3 positionMSAdjusted = positionMS - params.PosOffset.xyz;
-		float3 uvw = positionMSAdjusted / arraySize + .5;
-
-		if (any(uvw < 0) || any(uvw > 1))
-			return unoccludedProbe;
-
-#	if defined(SKYLIGHTING_COVERAGE)
-		float roofDepth;
-		bool receiverCovered = RoofCoverage::ReceiverIsCovered(positionMS, roofDepth);
-#	endif
-
-		float3 cellVxCoord = uvw * arrayDims;
-		int3 cell000 = floor(cellVxCoord - 0.5);
-		float3 trilinearPos = cellVxCoord - 0.5 - cell000;
-		const uint3 lowerProbe = WrapProbeIndexOnce(uint3(max(cell000, 0)) + params.ArrayOrigin.xyz, arrayDims);
-		const uint3 upperProbe = WrapProbeIndexOnce(uint3(max(cell000 + 1, 0)) + params.ArrayOrigin.xyz, arrayDims);
-
-		sh2 sum = 0;
-		float wsum = 0;
-		for (int i = 0; i < 2; i++)
-			for (int j = 0; j < 2; j++)
-				for (int k = 0; k < 2; k++) {
-					int3 offset = int3(i, j, k);
-					int3 cellID = cell000 + offset;
-
-					if (any(cellID < 0) || any((uint3)cellID >= arrayDims))
-						continue;
-
-					float3 probeOffset = offset - trilinearPos;
-					uint3 cellTexID = offset == 0 ? lowerProbe : upperProbe;
-					float tangentWeight = GetProbeTangentWeight(probeOffset, normalWS);
-#	if defined(SKYLIGHTING_COVERAGE)
-					tangentWeight = GetRoofAdjustedTangentWeight(tangentWeight, receiverCovered, cellTexID,
-						positionMS, probeOffset, cellSize, roofDepth);
-#	endif
-					float3 trilinearWeights = 1 - abs(probeOffset);
-					float w = trilinearWeights.x * trilinearWeights.y * trilinearWeights.z * tangentWeight;
-
-					sh2 probe = SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], w);
-
-					sum = SphericalHarmonics::Add(sum, probe);
-					wsum += w;
-				}
-
-		return SphericalHarmonics::Scale(sum, rcp(wsum + EPSILON_WEIGHT_SUM));
-	}
-
-#	if defined(SKYLIGHTING_SHADOW_VIS)
 	struct ShadowedSample
 	{
 		sh2 Probe;
 		float Visibility;
 	};
 
-	/** Samples visibility only when the material and current shadow data require it. */
-	ShadowedSample SampleWithShadow(float3 positionMS, float3 normalWS, bool sampleShadowVisibility = true)
+	/** Shares interpolation while excluding unused SH, coverage and shadow texture reads. */
+	ShadowedSample SampleSurface(float3 positionMS, float3 normalWS, bool sampleProbe, bool sampleShadowVisibility)
 	{
-		ShadowedSample result = (ShadowedSample)0;
+		ShadowedSample result;
 		result.Probe = GetUnoccludedProbe();
 		result.Visibility = 1.0;
+		const SharedData::SkylightingSettings params = SharedData::skylightingSettings;
+		if (!IsEnabled(params) || SharedData::InInterior)
+			return result;
 
-		// Materials without soft-shadow lighting keep the probe-only sampling cost.
-		// Missing directional inputs must not read a stale visibility volume.
-		if (!sampleShadowVisibility || SharedData::skylightingSettings.ShadowDataAvailable == 0) {
-			result.Probe = Sample(positionMS, normalWS);
-		} else {
-			const SharedData::SkylightingSettings params = SharedData::skylightingSettings;
-			if (IsEnabled(params) && !SharedData::InInterior) {
-				const uint3 arrayDims = GetArrayDims(params);
-				const float3 arraySize = GetArraySize(params);
-				const float3 cellSize = GetCellSize(params);
-				positionMS.xyz += normalWS * cellSize * 0.5;
-				float3 positionMSAdjusted = positionMS - params.PosOffset.xyz;
-				float3 uvw = positionMSAdjusted / arraySize + .5;
-				if (!any(uvw < 0) && !any(uvw > 1)) {
-#		if defined(SKYLIGHTING_COVERAGE)
-					float roofDepth;
-					bool receiverCovered = RoofCoverage::ReceiverIsCovered(positionMS, roofDepth);
-#		endif
-					float3 cellVxCoord = uvw * arrayDims;
-					int3 cell000 = floor(cellVxCoord - 0.5);
-					float3 trilinearPos = cellVxCoord - 0.5 - cell000;
-					const uint3 lowerProbe = WrapProbeIndexOnce(uint3(max(cell000, 0)) + params.ArrayOrigin.xyz, arrayDims);
-					const uint3 upperProbe = WrapProbeIndexOnce(uint3(max(cell000 + 1, 0)) + params.ArrayOrigin.xyz, arrayDims);
-					sh2 shSum = 0;
-					float shWeightSum = 0;
-					float shadowSum = 0;
-					float shadowWeightSum = 0;
+		const uint3 arrayDims = GetArrayDims(params);
+		const float3 arraySize = GetArraySize(params);
+		const float3 cellSize = GetCellSize(params);
+		positionMS += normalWS * cellSize * 0.5;
+		float3 uvw = (positionMS - params.PosOffset.xyz) / arraySize + .5;
+		if (any(uvw < 0) || any(uvw > 1))
+			return result;
 
-					for (int i = 0; i < 2; i++)
-						for (int j = 0; j < 2; j++)
-							for (int k = 0; k < 2; k++) {
-								int3 cellOffset = int3(i, j, k);
-								int3 cellID = cell000 + cellOffset;
-								if (any(cellID < 0) || any((uint3)cellID >= arrayDims))
-									continue;
+#	if defined(SKYLIGHTING_COVERAGE)
+		float roofDepth = 0.0;
+		bool receiverCovered = false;
+		[branch] if (sampleProbe)
+			receiverCovered = RoofCoverage::ReceiverIsCovered(positionMS, roofDepth);
+#	endif
+		float3 cellVxCoord = uvw * arrayDims;
+		int3 cell000 = floor(cellVxCoord - 0.5);
+		float3 trilinearPos = cellVxCoord - 0.5 - cell000;
+		const uint3 lowerProbe = WrapProbeIndexOnce(uint3(max(cell000, 0)) + params.ArrayOrigin.xyz, arrayDims);
+		const uint3 upperProbe = WrapProbeIndexOnce(uint3(max(cell000 + 1, 0)) + params.ArrayOrigin.xyz, arrayDims);
+		sh2 shSum = 0;
+		float shWeightSum = 0;
+#	if defined(SKYLIGHTING_SHADOW_VIS)
+		sampleShadowVisibility = sampleShadowVisibility && params.ShadowDataAvailable != 0;
+		float shadowSum = 0;
+		float shadowWeightSum = 0;
+#	endif
 
-								float3 probeOffset = cellOffset - trilinearPos;
-								float3 trilinearWeights = 1 - abs(probeOffset);
-								float triWeight = trilinearWeights.x * trilinearWeights.y * trilinearWeights.z;
-								uint3 cellTexID = cellOffset == 0 ? lowerProbe : upperProbe;
-								float tangentWeight = GetProbeTangentWeight(probeOffset, normalWS);
-#		if defined(SKYLIGHTING_COVERAGE)
-								tangentWeight = GetRoofAdjustedTangentWeight(tangentWeight, receiverCovered, cellTexID,
-									positionMS, probeOffset, cellSize, roofDepth);
-#		endif
-								float shWeight = triWeight * tangentWeight;
+		for (int i = 0; i < 2; i++)
+			for (int j = 0; j < 2; j++)
+				for (int k = 0; k < 2; k++) {
+					int3 cellOffset = int3(i, j, k);
+					int3 cellID = cell000 + cellOffset;
+					if (any(cellID < 0) || any((uint3)cellID >= arrayDims))
+						continue;
 
-								shSum = SphericalHarmonics::Add(shSum, SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], shWeight));
-								shWeightSum += shWeight;
-								shadowSum += ShadowVisibilityProbeArray[cellTexID] * triWeight;
-								shadowWeightSum += triWeight;
-							}
-
-					result.Visibility = lerp(1.0, shadowSum / max(shadowWeightSum, EPSILON_WEIGHT_SUM), GetFadeOutFactor(positionMS));
-					result.Probe = SphericalHarmonics::Scale(shSum, rcp(shWeightSum + EPSILON_WEIGHT_SUM));
+					float3 probeOffset = cellOffset - trilinearPos;
+					float3 trilinearWeights = 1 - abs(probeOffset);
+					float triWeight = trilinearWeights.x * trilinearWeights.y * trilinearWeights.z;
+					uint3 cellTexID = cellOffset == 0 ? lowerProbe : upperProbe;
+					[branch] if (sampleProbe)
+					{
+						float tangentWeight = GetProbeTangentWeight(probeOffset, normalWS);
+#	if defined(SKYLIGHTING_COVERAGE)
+						tangentWeight = GetRoofAdjustedTangentWeight(tangentWeight, receiverCovered, cellTexID,
+							positionMS, probeOffset, cellSize, roofDepth);
+#	endif
+						float shWeight = triWeight * tangentWeight;
+						shSum = SphericalHarmonics::Add(shSum, SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], shWeight));
+						shWeightSum += shWeight;
+					}
+#	if defined(SKYLIGHTING_SHADOW_VIS)
+					[branch] if (sampleShadowVisibility)
+					{
+						shadowSum += ShadowVisibilityProbeArray[cellTexID] * triWeight;
+						shadowWeightSum += triWeight;
+					}
+#	endif
 				}
-			}
+
+		if (sampleProbe)
+			result.Probe = SphericalHarmonics::Scale(shSum, rcp(shWeightSum + EPSILON_WEIGHT_SUM));
+#	if defined(SKYLIGHTING_SHADOW_VIS)
+		if (sampleShadowVisibility)
+			result.Visibility = lerp(1.0, shadowSum / max(shadowWeightSum, EPSILON_WEIGHT_SUM), GetHorizontalFadeOutFactor(positionMS));
+#	endif
+		return result;
+	}
+
+	/** Samples normal-biased diffuse SH with the receiver's original height. */
+	sh2 Sample(float3 positionMS, float3 normalWS)
+	{
+		return SampleSurface(positionMS, normalWS, true, false).Probe;
+	}
+
+	/** Reuses diffuse SH unless the specular receiver needs a different height. */
+	sh2 SampleSpecular(sh2 diffuseSH, float3 positionMS, float3 normalWS, float fadeOutFactor)
+	{
+		if (fadeOutFactor <= 0.0 || !IsEnabled() || SharedData::InInterior)
+			return GetUnoccludedProbe();
+		const float3 clampedMS = ClampToArrayHeight(positionMS);
+		[branch] if (clampedMS.z != positionMS.z) return Sample(clampedMS, normalWS);
+		return diffuseSH;
+	}
+
+#	if defined(SKYLIGHTING_SHADOW_VIS)
+	/** Extends shadow visibility in height while preserving diffuse SH and shared in-volume reads. */
+	ShadowedSample SampleWithShadow(float3 positionMS, float3 normalWS, bool sampleShadowVisibility = true)
+	{
+		ShadowedSample result;
+		result.Visibility = 1.0;
+		if (!sampleShadowVisibility || !IsEnabled() || SharedData::InInterior ||
+			SharedData::skylightingSettings.ShadowDataAvailable == 0 || GetHorizontalFadeOutFactor(positionMS) <= 0.0) {
+			result.Probe = Sample(positionMS, normalWS);
+			return result;
 		}
 
+		const float3 clampedMS = ClampToArrayHeight(positionMS);
+		[branch] if (clampedMS.z == positionMS.z) return SampleSurface(positionMS, normalWS, true, true);
+
+		// Clamped shadow-only sampling needs neither SH loads nor roof classification.
+		result = SampleSurface(clampedMS, normalWS, false, true);
+		result.Probe = Sample(positionMS, normalWS);
 		return result;
 	}
 #	endif

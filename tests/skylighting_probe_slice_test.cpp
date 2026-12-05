@@ -35,11 +35,32 @@ namespace
 
 	void CheckReceiverShaders(bool vr)
 	{
-		for (bool composite : { false, true }) {
+		for (uint32_t variant = 0; variant < 8; ++variant) {
+			const bool composite = variant == 1 || variant == 4 || variant == 7;
+			const bool water = variant == 6;
 			auto includes = PackageIncludes::AllFeatures(".");
 			std::vector<D3D_SHADER_MACRO> defines{
 				{ composite ? "COMPUTESHADER" : "PSHADER", "" }, { "SKYLIGHTING", "" }
 			};
+			if (variant >= 2)
+				defines.push_back({ "DYNAMIC_CUBEMAPS", "" });
+			if (variant >= 3 && !water && variant != 7) {
+				defines.push_back({ "IBL", "" });
+				defines.push_back({ "SSGI", "" });
+			}
+			if (variant == 2)
+				defines.push_back({ "WETNESS_EFFECTS", "" });
+			if (variant == 3) {
+				defines.push_back({ "WETTERNESS", "" });
+				defines.push_back({ "WETNESS_EFFECTS", "" });
+				defines.push_back({ "SNOW_COVER", "" });
+			}
+			if (variant == 5)
+				defines.push_back({ "DEFERRED", "" });
+			if (water) {
+				defines.push_back({ "SPECULAR", "" });
+				defines.push_back({ "NUM_SPECULAR_LIGHTS", "0" });
+			}
 			if (vr) {
 				defines.push_back({ "VR", "" });
 				if (composite)
@@ -48,7 +69,7 @@ namespace
 			defines.push_back({ nullptr, nullptr });
 			ComPtr<ID3DBlob> bytecode, errors;
 			const auto compiled = D3DCompileFromFile(
-				composite ? L"package/Shaders/DeferredCompositeCS.hlsl" : L"package/Shaders/Lighting.hlsl",
+				water ? L"package/Shaders/Water.hlsl" : (composite ? L"package/Shaders/DeferredCompositeCS.hlsl" : L"package/Shaders/Lighting.hlsl"),
 				defines.data(), &includes, "main", composite ? "cs_5_0" : "ps_5_0",
 				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
 				0, bytecode.GetAddressOf(), errors.GetAddressOf());
@@ -56,7 +77,7 @@ namespace
 				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
 			Check(compiled);
 		}
-		std::cout << (vr ? "VR" : "SE/AE") << " roof receiver shaders compiled without warnings\n";
+		std::cout << (vr ? "VR" : "SE/AE") << " skylighting receiver shaders compiled without warnings\n";
 	}
 
 	struct ShaderIncludes : ID3DInclude
@@ -79,19 +100,24 @@ namespace
 		ComPtr<ID3D11Texture3D> texture;
 		ComPtr<ID3D11Texture3D> staging;
 		ComPtr<ID3D11UnorderedAccessView> uav;
+		ComPtr<ID3D11ShaderResourceView> srv;
 
-		Volume(ID3D11Device* device, DXGI_FORMAT format, const char* name)
+		Volume(ID3D11Device* device, DXGI_FORMAT format, const char* name, bool readable = false)
 		{
 			D3D11_TEXTURE3D_DESC desc{};
 			desc.Width = desc.Height = volumeWidth;
 			desc.Depth = volumeDepth;
 			desc.MipLevels = 1;
 			desc.Format = format;
-			desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+			desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | (readable ? D3D11_BIND_SHADER_RESOURCE : 0);
 			Check(device->CreateTexture3D(&desc, nullptr, texture.GetAddressOf()));
 			Util::SetResourceName(texture.Get(), "SkylightingTest::%s", name);
 			Check(device->CreateUnorderedAccessView(texture.Get(), nullptr, uav.GetAddressOf()));
 			Util::SetResourceName(uav.Get(), "SkylightingTest::%s UAV", name);
+			if (readable) {
+				Check(device->CreateShaderResourceView(texture.Get(), nullptr, srv.GetAddressOf()));
+				Util::SetResourceName(srv.Get(), "SkylightingTest::%s SRV", name);
+			}
 			desc.BindFlags = 0;
 			desc.Usage = D3D11_USAGE_STAGING;
 			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -632,6 +658,95 @@ namespace
 		std::cout << fixture.runtime << "12 movement borders initialized in one dispatch with overlapping history retained\n";
 	}
 
+	void CheckReceiverSampling(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	{
+		ShaderIncludes includes;
+		const D3D_SHADER_MACRO defines[]{ { "COMPUTESHADER", "" }, { vr ? "VR" : "WINPC", "" }, { nullptr, nullptr } };
+		ComPtr<ID3DBlob> bytecode, errors;
+		const auto compiled = D3DCompileFromFile(L"tests/skylighting_receiver.hlsl", defines, &includes, "main", "cs_5_0",
+			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+			0, bytecode.GetAddressOf(), errors.GetAddressOf());
+		if (errors)
+			std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+		Check(compiled);
+		ComPtr<ID3D11ShaderReflection> reflection;
+		Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
+		ComPtr<ID3D11ComputeShader> shader;
+		Check(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, shader.GetAddressOf()));
+		Util::SetResourceName(shader.Get(), "SkylightingTest::ReceiverCS");
+		ConstantBuffer feature(device, reflection.Get(), "SharedData::FeatureData");
+		ConstantBuffer shared(device, reflection.Get(), "SharedData::SharedData");
+		feature.SetMember("SharedData::skylightingSettings", "ArrayDims", std::array{ volumeWidth, volumeWidth, volumeDepth });
+		feature.SetMember("SharedData::skylightingSettings", "ArrayOrigin", volumeOrigin);
+		feature.SetMember("SharedData::skylightingSettings", "ProbeFieldSize", 10240.0f);
+		feature.SetMember("SharedData::skylightingSettings", "PosOffset", std::array{ 173.0f, -389.0f, 1200.0f });
+
+		using Pixel = std::array<float, 4>;
+		Volume<Pixel> probes(device, DXGI_FORMAT_R32G32B32A32_FLOAT, "ReceiverProbes", true);
+		Volume<float> visibility(device, DXGI_FORMAT_R32_FLOAT, "ReceiverVisibility", true);
+		probes.Fill(context, std::vector<Pixel>(volumeElements, Pixel{ std::sqrt(4.0f * std::numbers::pi_v<float>) * 0.25f, 0, 0, 0 }));
+		visibility.Fill(context, std::vector<float>(volumeElements, 0.4f));
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = 8;
+		desc.Height = desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+		desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+		desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+		ComPtr<ID3D11Texture2D> output, staging;
+		Check(device->CreateTexture2D(&desc, nullptr, output.GetAddressOf()));
+		Util::SetResourceName(output.Get(), "SkylightingTest::ReceiverResults");
+		ComPtr<ID3D11UnorderedAccessView> outputView;
+		Check(device->CreateUnorderedAccessView(output.Get(), nullptr, outputView.GetAddressOf()));
+		Util::SetResourceName(outputView.Get(), "SkylightingTest::ReceiverResults UAV");
+		desc.BindFlags = 0;
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		Check(device->CreateTexture2D(&desc, nullptr, staging.GetAddressOf()));
+		Util::SetResourceName(staging.Get(), "SkylightingTest::ReceiverReadback");
+		const std::array<Pixel, 8> expected{
+			Pixel{ .25f, .25f, .4f, 1 }, Pixel{ .25f, .25f, .4f, 1 },
+			Pixel{ .265f, .25f, .4f, 1 }, Pixel{ .85f, .25f, .4f, 1 },
+			Pixel{ 1, .25f, .4f, 1 }, Pixel{ 1, .25f, .4f, 1 },
+			Pixel{ 1, 1, 1, 0 }, Pixel{ 1, .625f, .7f, .5f }
+		};
+		for (uint32_t mode = 0; mode < 4; ++mode) {
+			context->ClearState();
+			feature.SetMember("SharedData::skylightingSettings", "Enabled", mode == 3 ? 0u : 1u);
+			feature.SetMember("SharedData::skylightingSettings", "ShadowDataAvailable", mode == 1 ? 0u : 1u);
+			shared.SetVariable("SharedData::InInterior", mode == 2 ? 1u : 0u);
+			feature.Bind(context);
+			shared.Bind(context);
+			ID3D11ShaderResourceView* probeView = probes.srv.Get();
+			ID3D11ShaderResourceView* shadowView = mode == 1 ? nullptr : visibility.srv.Get();
+			context->CSSetShaderResources(0, 1, &probeView);
+			context->CSSetShaderResources(53, 1, &shadowView);
+			ID3D11UnorderedAccessView* target = outputView.Get();
+			context->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
+			context->CSSetShader(shader.Get(), nullptr, 0);
+			context->Dispatch(1, 1, 1);
+			context->ClearState();
+			context->CopyResource(staging.Get(), output.Get());
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+			std::array<Pixel, 8> actual;
+			std::memcpy(actual.data(), mapped.pData, sizeof(actual));
+			context->Unmap(staging.Get(), 0);
+			for (size_t sample = 0; sample < actual.size(); ++sample) {
+				Pixel wanted = expected[sample];
+				if (mode == 1)
+					wanted[2] = 1;
+				if (mode >= 2)
+					wanted[0] = wanted[1] = wanted[2] = 1;
+				if (mode == 3)
+					wanted[3] = 0;
+				for (size_t component = 0; component < wanted.size(); ++component)
+					if (!std::isfinite(actual[sample][component]) || std::abs(actual[sample][component] - wanted[component]) > 1e-4f)
+						throw std::runtime_error("Skylighting receiver boundary/fallback mismatch: mode " + std::to_string(mode) +
+												 ", sample " + std::to_string(sample) + ", component " + std::to_string(component));
+			}
+		}
+		std::cout << (vr ? "VR" : "SE/AE") << " skylighting receiver boundary and fallback cases passed\n";
+	}
+
 	void RunPermutation(ID3D11Device* device, ID3D11DeviceContext* context, const std::filesystem::path& path, bool vr)
 	{
 		ProbeFixture fixture(device, context, path, vr);
@@ -654,6 +769,8 @@ int main(int argc, char** argv)
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, device.GetAddressOf(), nullptr, context.GetAddressOf()));
+		CheckReceiverSampling(device.Get(), context.Get(), false);
+		CheckReceiverSampling(device.Get(), context.Get(), true);
 		const std::filesystem::path path = argc > 1 ? argv[1] : "features/Skylighting/Shaders/Skylighting/UpdateProbesCS.hlsl";
 		RunPermutation(device.Get(), context.Get(), path, false);
 		RunPermutation(device.Get(), context.Get(), path, true);

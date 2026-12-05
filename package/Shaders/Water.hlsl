@@ -1019,10 +1019,13 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 				float3 positionMSSkylight = input.WPosition.xyz;
 #					endif
 
-				sh2 skylighting = Skylighting::Sample(positionMSSkylight, R);
+				float skylightingFadeOut = Skylighting::GetHorizontalFadeOutFactor(positionMSSkylight);
+				sh2 skylighting = Skylighting::GetUnoccludedProbe();
+				[branch] if (skylightingFadeOut > 0.0)
+					skylighting = Skylighting::Sample(Skylighting::ClampToArrayHeight(positionMSSkylight), R);
 				sh2 specularLobe = SphericalHarmonics::FauxSpecularLobe(normal, -viewDirection, 0.0);
 
-				float skylightingSpecular = saturate(Skylighting::EvaluateSpecular(skylighting, specularLobe, Skylighting::GetFadeOutFactor(positionMSSkylight)));
+				float skylightingSpecular = saturate(Skylighting::EvaluateSpecular(skylighting, specularLobe, skylightingFadeOut));
 #				else
 				float skylightingSpecular = 1.0;
 #				endif

@@ -139,23 +139,20 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 
 #if defined(DYNAMIC_CUBEMAPS)
 	float3 reflectance = saturate(ReflectanceTexture[dispatchID.xy]);
-#	if defined(SKYLIGHTING)
-	bool needsSkylighting = any(reflectance > 0.0);
-#		if defined(SSGI) && defined(IBL)
-	needsSkylighting = needsSkylighting || SharedData::iblSettings.EnableIBL;
-#		endif
-	sh2 skylightingSH = Skylighting::GetUnoccludedProbe();
-	[branch] if (needsSkylighting)
-	{
-#		if defined(VR)
-		float3 positionMS = positionWS.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
-#		else
-		float3 positionMS = positionWS.xyz;
-#		endif
-		// Normal bias keeps both lighting lobes on the receiver's side of thin surfaces.
-		skylightingSH = Skylighting::Sample(positionMS, normalWS);
-	}
+#endif
+#if defined(SKYLIGHTING)
+#	if defined(VR)
+	float3 positionMSSkylight = positionWS.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
+#	else
+	float3 positionMSSkylight = positionWS.xyz;
 #	endif
+	bool needsDiffuseSkylighting = false;
+#	if defined(SSGI) && defined(IBL)
+	needsDiffuseSkylighting = SharedData::iblSettings.EnableIBL;
+#	endif
+	sh2 skylightingSH = Skylighting::GetUnoccludedProbe();
+	[branch] if (needsDiffuseSkylighting)
+		skylightingSH = Skylighting::Sample(positionMSSkylight, normalWS);
 #endif
 
 #if defined(SSGI)
@@ -178,7 +175,7 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 		float3 vanillaDALC = Color::Ambient(max(0, SharedData::GetAmbient(normalWS)));
 
 #		if defined(SKYLIGHTING)
-		float skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, normalWS);
+		float skylightingDiffuse = Skylighting::EvaluateDiffuse(skylightingSH, normalWS, Skylighting::GetFadeOutFactor(positionMSSkylight));
 		directionalAmbientColor = AdaptiveBalanceAppearance::ApplyAmbientSaturation(ImageBasedLighting::GetDiffuseIBLOccluded(vanillaDALC, -normalWS, skylightingDiffuse)) * albedo;
 #		else
 		directionalAmbientColor = AdaptiveBalanceAppearance::ApplyAmbientSaturation(ImageBasedLighting::GetDiffuseIBL(vanillaDALC, -normalWS)) * albedo;
@@ -234,10 +231,19 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 		float skylightingVisibility = 1.0;
 
 #	if defined(SKYLIGHTING)
-		skylightingSpecular = Skylighting::EvaluateSpecular(skylightingSH, specularLobe);
+		float skylightingFadeOut = Skylighting::GetHorizontalFadeOutFactor(positionMSSkylight);
+		sh2 skylightingSpecularSH = Skylighting::GetUnoccludedProbe();
+		[branch] if (skylightingFadeOut > 0.0)
+		{
+			if (needsDiffuseSkylighting)
+				skylightingSpecularSH = Skylighting::SampleSpecular(skylightingSH, positionMSSkylight, normalWS, skylightingFadeOut);
+			else
+				skylightingSpecularSH = Skylighting::Sample(Skylighting::ClampToArrayHeight(positionMSSkylight), normalWS);
+		}
+		skylightingSpecular = Skylighting::EvaluateSpecular(skylightingSpecularSH, specularLobe, skylightingFadeOut);
 #		if defined(IBL)
 		if (!SharedData::InInterior && SharedData::iblSettings.EnableIBL && SharedData::iblSettings.DALCMode == 3) {
-			skylightingVisibility = Skylighting::EvaluateVisibility(skylightingSH);
+			skylightingVisibility = Skylighting::EvaluateVisibility(skylightingSpecularSH, skylightingFadeOut);
 		}
 #		endif
 #	endif

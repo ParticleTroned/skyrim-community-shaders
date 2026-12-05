@@ -23,7 +23,7 @@ namespace DynamicCubemaps
 		return (normal.y > 0.5 ? reflectionInputs.y : reflectionInputs.x).xxx;
 	}
 	float3 GetDynamicCubemapSpecularIrradiance(float2 uv, float3 normal, float3 vertexNormal,
-		float3 viewDirection, float roughness, sh2 visibility)
+		float3 viewDirection, float roughness, sh2 visibility, float fadeOut)
 	{
 		return GetDynamicCubemapSpecularIrradiance(uv, normal, vertexNormal, viewDirection, roughness);
 	}
@@ -34,12 +34,14 @@ float3 GetWetnessCubemapContribution(float2 uv, float3 normal, float3 vertexNorm
 	return reflectance * reflectionInputs.y;
 }
 float3 GetWetnessCubemapContribution(float2 uv, float3 normal, float3 vertexNormal,
-	float3 viewDirection, float roughness, float3 reflectance, float postRain, float clarity, sh2 visibility)
+	float3 viewDirection, float roughness, float3 reflectance, float postRain, float clarity, sh2 visibility, float fadeOut)
 {
 	return GetWetnessCubemapContribution(uv, normal, vertexNormal, viewDirection, roughness, reflectance, postRain, clarity);
 }
 namespace Skylighting
 {
+	float GetHorizontalFadeOutFactor(float3 positionMS) { return 1.0; }
+	sh2 SampleSpecular(sh2 diffuseSH, float3 positionMS, float3 normal, float fadeOut) { return diffuseSH; }
 	void ApplySkylighting(inout float3 color, inout float3 ambient, inout float3 albedo, float visibility)
 	{
 		color *= visibility;
@@ -72,6 +74,9 @@ namespace Skylighting
 	bool dynamicCubemap = true;
 	float2 screenUV = 0;
 	float3 worldNormal = float3(0, 0, 1);
+	bool inWorld = true;
+	float3 positionMSSkylight = 0;
+	float3 skylightingSampleNormal = worldNormal;
 	float3 vertexNormal = worldNormal;
 	float3 viewDirection = worldNormal;
 	float3 wetIndirectNormal = float3(0, 1, 0);

@@ -1591,6 +1591,7 @@ namespace LightingExtensions
 
 			auto state = globals::state;
 
+			state->UpdateProjectedTexturePermutation(pass);
 			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsTree);
 
 			if (globals::features::skin.loaded)
@@ -1599,7 +1600,7 @@ namespace LightingExtensions
 			if (globals::features::detailMaps.IsEnabled())
 				globals::features::detailMaps.BeginPass(shader, pass);
 
-			if (!globals::game::isVR)
+			if (!globals::game::isVR && pass && pass->geometry)
 				geometryOwner = pass->geometry->GetUserData();
 			if (geometryOwner)
 				if (auto baseObject = geometryOwner->GetBaseObject())

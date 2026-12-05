@@ -22,6 +22,7 @@
 #ifndef NOMINMAX
 #	define NOMINMAX
 #endif
+#include <DirectXTex.h>
 #include <Windows.h>
 
 #include <algorithm>
@@ -2838,6 +2839,27 @@ void State::UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass)
 	if (alphaProperty && alphaProperty->GetAlphaBlending() &&
 		alphaProperty->GetDestBlendMode() == RE::NiAlphaProperty::AlphaFunction::kOne) {
 		permutationData.ExtraShaderDescriptor |= additiveLighting;
+	}
+}
+
+void State::UpdateProjectedTexturePermutation(RE::BSRenderPass* a_pass)
+{
+	constexpr auto projectedTextureIsSRGB = static_cast<uint32_t>(ExtraFeatureDescriptors::ProjectedTextureIsSRGB);
+	permutationData.ExtraFeatureDescriptor &= ~projectedTextureIsSRGB;
+	if (!a_pass || !(currentPixelDescriptor & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV)))
+		return;
+	// Hair reuses the projected-UV bit for depth-writing decals.
+	if ((0x3F & (currentPixelDescriptor >> 24)) == static_cast<uint32_t>(SIE::ShaderCache::LightingShaderTechniques::Hair))
+		return;
+	auto* shadowState = globals::game::shadowState;
+	if (!shadowState)
+		return;
+	GET_INSTANCE_MEMBER(PSTexture, shadowState)
+	if (auto* srv = PSTexture[3]) {
+		D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+		REX::W32::AsReal(srv)->GetDesc(&viewDesc);
+		if (DirectX::IsSRGB(viewDesc.Format))
+			permutationData.ExtraFeatureDescriptor |= projectedTextureIsSRGB;
 	}
 }
 

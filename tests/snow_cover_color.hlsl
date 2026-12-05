@@ -87,7 +87,8 @@ float4 ProjectedColor(float4 position : SV_Position) : SV_Target0
 #	endif
 	float3 color;
 	if (position.x < 1) {
-		color = Color::ProjectedTextureColor(TexProjDiffuseSampler.Load(int3(ProjectedTexel, 0, 0)).rgb);
+		bool projectedTextureIsSRGB = (Permutation::ExtraFeatureDescriptor & Permutation::ExtraFeatureFlags::ProjectedTextureIsSRGB) != 0;
+		color = Color::ProjectedTextureColor(TexProjDiffuseSampler.Load(int3(ProjectedTexel, 0, 0)).rgb, projectedTextureIsSRGB);
 		if (!pbr)
 			color *= Color::VanillaDiffuseColorMult();
 	} else if (position.x < 2) {

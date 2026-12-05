@@ -403,7 +403,8 @@ public:
 		ETMaterialModel = 0b111 << 6,
 		THLandHasDisplacement = 1 << 9,
 		TVMeshVariation = 1 << 10,
-		IsMoon = 1 << 11
+		IsMoon = 1 << 11,
+		ProjectedTextureIsSRGB = 1 << 12
 	};
 
 	bool inWorld = false;
@@ -450,6 +451,8 @@ public:
 	 * @param a_pass Lighting render pass to inspect.
 	 */
 	void UpdateLightingShaderPermutation(RE::BSRenderPass* a_pass);
+	/** Publishes the projected diffuse view's transfer function after native geometry setup. */
+	void UpdateProjectedTexturePermutation(RE::BSRenderPass* a_pass);
 	/** Identifies moon geometry from the native sky type and clears stale identification on every sky draw. */
 	void UpdateSkyShaderPermutation(RE::BSRenderPass* a_pass);
 	/** Flags sky-object draws under the active sky's aurora root; clears stale flags on every effect draw. */

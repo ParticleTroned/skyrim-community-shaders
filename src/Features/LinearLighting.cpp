@@ -289,7 +289,7 @@ RE::NiColor LinearLighting::ColorToLinear(RE::NiColor inColor, float gamma)
 
 void LinearLighting::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 {
-	if (!PerGeometryCB || !a_pass || !globals::d3d::context)
+	if (!PerGeometryCB || !globals::d3d::context)
 		return;
 
 	if (!IsRuntimeEnabled())
@@ -297,7 +297,7 @@ void LinearLighting::BSLightingShader_SetupGeometry(RE::BSRenderPass* a_pass)
 
 	PerGeometryData perGeometryData{};
 	perGeometryData.emissiveMult = 1.0f;
-	if (auto* shaderProperty = a_pass->shaderProperty;
+	if (auto* shaderProperty = a_pass ? a_pass->shaderProperty : nullptr;
 		shaderProperty && shaderProperty->GetRTTI() == globals::rtti::BSLightingShaderPropertyRTTI.get()) {
 		auto* lightProperty = static_cast<RE::BSLightingShaderProperty*>(shaderProperty);
 		perGeometryData.emissiveMult = lightProperty->emissiveMult;

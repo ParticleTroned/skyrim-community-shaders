@@ -100,6 +100,7 @@ namespace Permutation
 		static const int THLandHasDisplacement = (1 << 9);
 		static const int TVMeshVariation = (1 << 10);
 		static const uint IsMoon = (1 << 11);
+		static const uint ProjectedTextureIsSRGB = (1 << 12);
 	}
 
 	cbuffer PerShader : register(b4)

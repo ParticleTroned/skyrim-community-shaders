@@ -56,8 +56,61 @@ namespace RE
 		BSLightingShaderProperty* shaderProperty = nullptr;
 	};
 }
+enum class DXGI_FORMAT
+{
+	Unknown,
+	UNORM,
+	SRGB
+};
+struct D3D11_SHADER_RESOURCE_VIEW_DESC
+{
+	DXGI_FORMAT Format{};
+};
+struct TestView
+{
+	DXGI_FORMAT format = DXGI_FORMAT::Unknown;
+	unsigned queries = 0;
+	void GetDesc(D3D11_SHADER_RESOURCE_VIEW_DESC* desc)
+	{
+		++queries;
+		desc->Format = format;
+	}
+};
+namespace DirectX
+{
+	bool IsSRGB(DXGI_FORMAT format) { return format == DXGI_FORMAT::SRGB; }
+}
+namespace REX::W32
+{
+	TestView* AsReal(TestView* view) { return view; }
+}
+namespace SIE::ShaderCache
+{
+	enum class LightingShaderFlags : uint32_t
+	{
+		ProjectedUV = 1 << 15
+	};
+	enum class LightingShaderTechniques : uint32_t
+	{
+		Hair = 6
+	};
+}
 namespace globals
 {
+	namespace game
+	{
+		bool isVR = false;
+		struct ShadowState
+		{
+			struct Data
+			{
+				TestView* PSTexture[16]{};
+			} flat, vr;
+			Data& GetRuntimeData() { return flat; }
+			Data& GetVRRuntimeData() { return vr; }
+		};
+		ShadowState* shadowState = nullptr;
+	}
 	namespace rtti
 	{
 		struct Type
@@ -83,6 +136,19 @@ namespace globals
 		Context* context = &testContext;
 	}
 }
+#define GET_INSTANCE_MEMBER(value, source) \
+	auto& value = globals::game::isVR ? source->GetVRRuntimeData().value : source->GetRuntimeData().value;
+struct State
+{
+#include "projected_texture_flags.h"
+	uint32_t currentPixelDescriptor = 0;
+	struct
+	{
+		uint32_t ExtraFeatureDescriptor = 0;
+	} permutationData;
+	void UpdateProjectedTexturePermutation(RE::BSRenderPass* pass);
+};
+#include "projected_texture_permutation.h"
 constexpr unsigned kPerGeometryCBRegister = 8;
 struct LinearLighting
 {
@@ -125,9 +191,12 @@ void CheckGeometryUploads()
 	const auto binds = context.binds;
 	lighting.enabled = false;
 	lighting.BSLightingShader_SetupGeometry(&pass);
+	Require(context.binds == binds);
 	lighting.enabled = true;
 	lighting.BSLightingShader_SetupGeometry(nullptr);
-	Require(context.binds == binds);
+	const float neutralEmission = 1;
+	Require(context.binds == binds + 1 &&
+			std::memcmp(lighting.PerGeometryCB->bytes.data(), &neutralEmission, sizeof(float)) == 0);
 	property.emissiveMult = 2;
 	lighting.PerGeometryCB->fail = true;
 	bool failed = false;
@@ -136,7 +205,7 @@ void CheckGeometryUploads()
 	} catch (const std::runtime_error&) {
 		failed = true;
 	}
-	Require(failed && !lighting.perGeometryUploadValid && context.binds == binds);
+	Require(failed && !lighting.perGeometryUploadValid && context.binds == binds + 1);
 	lighting.PerGeometryCB->fail = false;
 	lighting.BSLightingShader_SetupGeometry(&pass);
 	Require(lighting.perGeometryUploadValid);
@@ -169,8 +238,44 @@ void CheckGeometryUploads()
 	Require(std::memcmp(lighting.PerGeometryCB->bytes.data(), &defaultEmission, sizeof(float)) == 0);
 }
 
+void CheckProjectedViews()
+{
+	constexpr auto srgbBit = static_cast<uint32_t>(State::ExtraFeatureDescriptors::ProjectedTextureIsSRGB);
+	constexpr auto unrelated = ~srgbBit;
+	constexpr auto projected = static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV);
+	State state;
+	RE::BSRenderPass pass;
+	globals::game::ShadowState shadow;
+	TestView encoded{ DXGI_FORMAT::UNORM }, linear{ DXGI_FORMAT::SRGB };
+	for (bool vr : { false, true }) {
+		globals::game::isVR = vr;
+		shadow.flat.PSTexture[3] = &encoded;
+		shadow.vr.PSTexture[3] = &linear;
+		for (unsigned condition = 0; condition < 6; ++condition) {
+			globals::game::shadowState = condition == 1 ? nullptr : &shadow;
+			state.currentPixelDescriptor = condition == 2 ? 0 : projected;
+			if (condition == 3)
+				state.currentPixelDescriptor |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderTechniques::Hair) << 24;
+			state.permutationData.ExtraFeatureDescriptor = unrelated | srgbBit;
+			const auto before = encoded.queries + linear.queries;
+			state.UpdateProjectedTexturePermutation(condition == 0 ? nullptr : &pass);
+			const bool query = condition >= 4;
+			Require(encoded.queries + linear.queries == before + (query ? 1 : 0));
+			Require(state.permutationData.ExtraFeatureDescriptor == (unrelated | (query && vr ? srgbBit : 0)));
+		}
+		auto& active = vr ? shadow.vr : shadow.flat;
+		for (auto* view : { &linear, &encoded, static_cast<TestView*>(nullptr), &linear }) {
+			active.PSTexture[3] = view;
+			state.UpdateProjectedTexturePermutation(&pass);
+			Require(state.permutationData.ExtraFeatureDescriptor == (unrelated | (view == &linear ? srgbBit : 0)));
+		}
+	}
+	globals::game::shadowState = nullptr;
+}
+
 int main()
 {
 	CheckGeometryUploads();
+	CheckProjectedViews();
 	Require(ConstantBuffer::liveInstances == 0);
 }

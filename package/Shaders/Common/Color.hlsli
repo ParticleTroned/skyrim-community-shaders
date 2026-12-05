@@ -490,12 +490,16 @@ namespace Color
 	}
 
 	/** Decodes projected texture colors into the active material's lighting space. */
-	float3 ProjectedTextureColor(float3 color)
+	float3 ProjectedTextureColor(float3 color, bool linearInput = false)
 	{
 #	if defined(TRUE_PBR)
-		// Projected PBR views retain sRGB texels; native PBR views decode them before shading.
-		return PBRDiffuse(SRGB::Decode(color));
+		[branch] if (!linearInput)
+			color = SRGB::Decode(color);
+		return PBRDiffuse(color);
 #	else
+		// Category gamma consumes encoded colors even when the view decoded them.
+		[branch] if (linearInput)
+			color = SRGB::Encode(color);
 		return ColorToLinear(color);
 #	endif
 	}

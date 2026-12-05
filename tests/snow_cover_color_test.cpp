@@ -242,13 +242,16 @@ namespace
 		view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 		view.Texture2D.MipLevels = 1;
 		for (size_t i = 0; i < views.size(); ++i) {
-			view.Format = i == 1 && pbr ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+			view.Format = i == 1 ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
 			Check(device->CreateShaderResourceView(texture.Get(), &view, views[i].GetAddressOf()));
 			Util::SetResourceName(views[i].Get(), "SnowColorTest::Projected Material %zu SRV", i);
 		}
 		Target output(device);
 		size_t count = 0;
-		for (uint32_t mode = 0; mode < 4; ++mode) {
+		for (uint32_t condition = 0; condition < 8; ++condition) {
+			const uint32_t mode = condition & 3;
+			const bool projectedSRGB = (condition & 4) != 0;
+			permutation.SetVariable("Permutation::ExtraFeatureDescriptor", projectedSRGB ? 1u << 12 : 0u);
 			const bool linearLighting = (mode & 1) != 0;
 			features.SetMember("SharedData::linearLightingSettings", "enableLinearLighting", static_cast<uint32_t>(linearLighting));
 			features.SetMember("SharedData::linearLightingSettings", "enableAdaptiveBrightnessColorAdjustments", (mode >> 1));
@@ -261,8 +264,8 @@ namespace
 					for (uint32_t texel = 0; texel < texels.size(); ++texel) {
 						samples.SetVariable("ProjectedTexel", texel);
 						output.Bind(context, vertex, shader.Get());
-						context->PSSetShaderResources(3, 1, views[0].GetAddressOf());
-						context->PSSetShaderResources(112, 1, views[1].GetAddressOf());
+						context->PSSetShaderResources(3, 1, views[projectedSRGB ? 1 : 0].GetAddressOf());
+						context->PSSetShaderResources(112, 1, views[pbr ? 1 : 0].GetAddressOf());
 						features.Bind(context, D3D11ShaderTest::Stage::Pixel);
 						samples.Bind(context, D3D11ShaderTest::Stage::Pixel);
 						permutation.Bind(context, D3D11ShaderTest::Stage::Pixel);
@@ -273,7 +276,7 @@ namespace
 						for (size_t route = 0; route < colors.size(); ++route) {
 							for (size_t channel = 0; channel < 3; ++channel)
 								if (!std::isfinite(colors[route][channel]) || !std::isfinite(native[channel]) || std::abs(colors[route][channel] - native[channel]) > 2e-5f || colors[route][3] != (active ? 2.0f : 1.0f))
-									throw std::runtime_error("Projected/native snow color mismatch: VR=" + std::to_string(vr) + " PBR=" + std::to_string(pbr) + " mode=" + std::to_string(mode) + " gamma=" + std::to_string(controls[0]) + " scene=" + std::to_string(scene) + " texel=" + std::to_string(texel) + " route=" + std::to_string(route));
+									throw std::runtime_error("Projected/native snow color mismatch: VR=" + std::to_string(vr) + " PBR=" + std::to_string(pbr) + " SRGB=" + std::to_string(projectedSRGB) + " mode=" + std::to_string(mode) + " gamma=" + std::to_string(controls[0]) + " scene=" + std::to_string(scene) + " texel=" + std::to_string(texel) + " route=" + std::to_string(route));
 							++count;
 						}
 					}

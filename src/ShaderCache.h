@@ -474,6 +474,8 @@ namespace SIE
 		std::array<std::atomic<uint64_t>, RE::BSShader::Type::Total> typeEpochs{};
 		/// Tasks awaiting dispatch, ordered by cached priority and task id.
 		std::set<ShaderCompilationTask, TaskPriorityLess> availableTasks;
+		/// Rendering requests admitted in background mode take precedence over retained work.
+		std::set<ShaderCompilationTask, TaskPriorityLess> demandedTasks;
 		std::set<ShaderCompilationTask, TaskPriorityLess> tasksInProgress;
 		std::set<ShaderCompilationTask, TaskPriorityLess> processedTasks;  // completed or failed
 		std::condition_variable_any conditionVariable;

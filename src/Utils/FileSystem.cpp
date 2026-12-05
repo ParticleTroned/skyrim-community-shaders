@@ -338,8 +338,12 @@ namespace Util
 			if (!path.parent_path().empty())
 				std::filesystem::create_directories(path.parent_path(), directoryError);
 			if (directoryError) {
-				errorMessage = std::format("Could not create the settings directory: {}", directoryError.message());
-				return false;
+				// Another writer may have created the parent while this call was failing.
+				std::error_code statusError;
+				if (!std::filesystem::is_directory(path.parent_path(), statusError) || statusError) {
+					errorMessage = std::format("Could not create the settings directory: {}", directoryError.message());
+					return false;
+				}
 			}
 
 			static std::atomic_uint64_t nextStagingFileID{ 0 };

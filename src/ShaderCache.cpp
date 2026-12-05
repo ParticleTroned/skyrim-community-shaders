@@ -6870,7 +6870,7 @@ namespace SIE
 				[this, &shaderCache]() {
 					const auto limit = ShaderCompilationSchedulingPolicy::DispatchLimit(shaderCache->compilationThreadCount,
 						shaderCache->backgroundCompilationThreadCount, shaderCache->backgroundCompilation.load(std::memory_order_relaxed), shaderCache->compilationPool.get_thread_count());
-					return !availableTasks.empty() && dispatchedTasksInFlight.load(std::memory_order_relaxed) < limit;
+					return (!demandedTasks.empty() || !availableTasks.empty()) && dispatchedTasksInFlight.load(std::memory_order_relaxed) < limit;
 				})) {
 			/*Woke up because of a stop request. */
 			return std::nullopt;
@@ -6884,20 +6884,11 @@ namespace SIE
 			lastCalculation = lastReset;
 		}
 
-		// Startup policy: keep dispatching the hardest queued work first.
-		// This preserves the existing priority score while preventing light tasks
-		// from bypassing queued heavy shaders and stretching the tail.
-		auto bestIt = availableTasks.end();
-		if (!availableTasks.empty()) {
-			bestIt = std::prev(availableTasks.end());
-		}
-
-		if (bestIt == availableTasks.end()) {
-			return std::nullopt;
-		}
-
+		// Rendering demand takes precedence; each lane retains hardest-first ordering.
+		auto& queuedTasks = demandedTasks.empty() ? availableTasks : demandedTasks;
+		const auto bestIt = std::prev(queuedTasks.end());
 		ShaderCompilationTask task = *bestIt;
-		availableTasks.erase(bestIt);
+		queuedTasks.erase(bestIt);
 
 		if (task.GetPriority() >= kHeavyPriorityThreshold) {
 			heavyTasksInFlight.fetch_add(1, std::memory_order_relaxed);
@@ -6929,22 +6920,37 @@ namespace SIE
 	void CompilationSet::Add(const ShaderCompilationTask& task)
 	{
 		std::unique_lock lock(compilationMutex);
-		if (task.IsPrecompile() && globals::shaderCache->backgroundCompilation.load(std::memory_order_relaxed))
+		const bool background = globals::shaderCache->backgroundCompilation.load(std::memory_order_relaxed);
+		if (task.IsPrecompile() && background)
 			return;
 		auto inProgressIt = tasksInProgress.find(task);
 		auto processedIt = processedTasks.find(task);
 		// Shared bytecode still needs a runtime shader object for each descriptor.
-		if (inProgressIt == tasksInProgress.end() && processedIt == processedTasks.end()) {
+		if (inProgressIt == tasksInProgress.end() && processedIt == processedTasks.end() && !demandedTasks.contains(task)) {
 			LARGE_INTEGER now;
 			QueryPerformanceCounter(&now);
 			auto queuedTask = task;
 			queuedTask.SetEnqueuedQpc(now.QuadPart);
 			queuedTask.SetGeneration(LiveGeneration(task.GetType()));
-			auto [queuedIt, wasAdded] = availableTasks.insert(queuedTask);
-			if (!wasAdded && !task.IsPrecompile() && queuedIt->IsPrecompile()) {
-				auto node = availableTasks.extract(queuedIt);
-				node.value().RequireForRendering();
-				availableTasks.insert(std::move(node));
+			bool wasAdded;
+			bool wasPromoted = false;
+			if (background) {
+				if (auto node = availableTasks.extract(queuedTask)) {
+					node.value().RequireForRendering();
+					demandedTasks.insert(std::move(node));
+					wasAdded = false;
+					wasPromoted = true;
+				} else {
+					wasAdded = demandedTasks.insert(queuedTask).second;
+				}
+			} else {
+				auto [queuedIt, inserted] = availableTasks.insert(queuedTask);
+				wasAdded = inserted;
+				if (!wasAdded && !task.IsPrecompile() && queuedIt->IsPrecompile()) {
+					auto node = availableTasks.extract(queuedIt);
+					node.value().RequireForRendering();
+					availableTasks.insert(std::move(node));
+				}
 			}
 			if (wasAdded) {
 				// Increment counters inside the lock so that WaitTake, which reads
@@ -6971,7 +6977,7 @@ namespace SIE
 				}
 			}
 			lock.unlock();
-			if (wasAdded) {
+			if (wasAdded || wasPromoted) {
 				conditionVariable.notify_one();
 			}
 		}
@@ -7184,6 +7190,7 @@ namespace SIE
 	{
 		std::scoped_lock lock(compilationMutex);
 		availableTasks.clear();
+		demandedTasks.clear();
 		tasksInProgress.clear();
 		processedTasks.clear();
 		totalTasks = 0;
@@ -7219,7 +7226,7 @@ namespace SIE
 		typeEpochs[static_cast<size_t>(a_type)].fetch_add(1, std::memory_order_release);
 		const auto matches = [a_type](const ShaderCompilationTask& task) { return task.GetType() == a_type; };
 		std::erase_if(processedTasks, matches);
-		for (auto* tasks : { &availableTasks, &tasksInProgress }) {
+		for (auto* tasks : { &availableTasks, &demandedTasks, &tasksInProgress }) {
 			for (auto it = tasks->begin(); it != tasks->end();) {
 				if (!matches(*it)) {
 					++it;
@@ -7228,7 +7235,7 @@ namespace SIE
 				// Canceled tasks cannot complete; their physical worker slots retire separately.
 				totalTasks.fetch_sub(1, std::memory_order_relaxed);
 				if (estimate) {
-					if (tasks == &availableTasks)
+					if (tasks != &tasksInProgress)
 						estimate->CancelQueued(it->GetEstimateCategory());
 					else
 						estimate->CancelRunning(it->GetId());
@@ -7441,7 +7448,7 @@ namespace SIE
 		QueryPerformanceCounter(&now);
 		if (!estimate) {
 			ShaderCompilationEstimate::Snapshot result;
-			result.active = !availableTasks.empty() || !tasksInProgress.empty();
+			result.active = !demandedTasks.empty() || !availableTasks.empty() || !tasksInProgress.empty();
 			const auto completed = completionTime.load(std::memory_order_relaxed);
 			const auto end = completed != 0 && !result.active ? completed : now.QuadPart;
 			if (totalTasks.load(std::memory_order_relaxed) != 0)

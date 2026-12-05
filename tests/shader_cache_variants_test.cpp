@@ -1,6 +1,7 @@
 #include "Features/DetailMapsPolicy.h"
 #include "Features/Upscaling/NeuralRendering/CharacterSettings.h"
 #include "ShaderCompilationEstimate.h"
+#include "ShaderCompilationSchedulingPolicy.h"
 #include "Utils/RetiredShader.h"
 #include "Utils/ShaderTrackingKeyCache.h"
 #include <Windows.h>
@@ -22,6 +23,7 @@
 #include <set>
 #include <source_location>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -147,13 +149,14 @@ namespace SIE
 namespace SIE
 {
 	constexpr int kHeavyPriorityThreshold = 500;
-	// Scheduling, engine and disk boundaries are stubbed; the queue admission,
-	// capture declarations, tracking, identity and eviction code comes from source.
+	// Engine and disk boundaries are stubbed; queue scheduling and bookkeeping
+	// come from production source along with capture, tracking and eviction.
 	struct CompilationSet
 	{
+		CompilationSet() { QueryPerformanceFrequency(&frequency); }
 		std::mutex compilationMutex;
-		std::condition_variable conditionVariable;
-		std::set<ShaderCompilationTask, TaskPriorityLess> availableTasks, tasksInProgress, processedTasks;
+		std::condition_variable_any conditionVariable;
+		std::set<ShaderCompilationTask, TaskPriorityLess> availableTasks, demandedTasks, tasksInProgress, processedTasks;
 		std::atomic<uint64_t> generation{ 9 }, totalTasks{ 0 };
 		std::unique_ptr<ShaderCompilationEstimate::Estimator> estimate = std::make_unique<ShaderCompilationEstimate::Estimator>();
 		int64_t estimateBatchStartQpc = 0, estimateBatchEndQpc = 0;
@@ -161,9 +164,10 @@ namespace SIE
 		std::atomic<uint32_t> dispatchedTasksInFlight{ 0 }, heavyTasksInFlight{ 0 };
 #include "shader_queue_generation.h"
 		std::atomic<int64_t> lastResetQpc{ 0 };
-		LARGE_INTEGER lastReset{}, lastCalculation{};
+		LARGE_INTEGER frequency{}, lastReset{}, lastCalculation{};
 		std::unordered_set<size_t> forgotten;
 		void Add(const ShaderCompilationTask& task);
+		std::optional<ShaderCompilationTask> WaitTake(std::stop_token stoken);
 		void DropPrecompilesLocked();
 		void NotifyIfComplete() {}
 		void ClearTypeLocked(RE::BSShader::Type a_type);
@@ -188,6 +192,12 @@ namespace SIE
 #include "shader_pbr_utility_flags.h"
 		std::vector<uint32_t> pixelRequests;
 		std::atomic_bool backgroundCompilation{ false };
+		int compilationThreadCount = 4, backgroundCompilationThreadCount = 2;
+		struct Pool
+		{
+			size_t get_thread_count() const { return 4; }
+		} compilationPool;
+		bool IsCompiling() const { return compilationSet.totalTasks != 0; }
 		void* GetPixelShader(const RE::BSShader& shader, uint32_t descriptor, PixelShaderLookup a_lookup = PixelShaderLookup::Compile)
 		{
 			// Assume an asynchronous cache miss; keep production intent and queue admission.
@@ -271,6 +281,7 @@ namespace SIE
 #include "shader_eviction_under_test.h"
 #include "shader_queue_add_under_test.h"
 #include "shader_queue_clear_type.h"
+#include "shader_queue_dispatch.h"
 #include "shader_queue_release_slot.h"
 }
 
@@ -508,10 +519,89 @@ namespace
 		queue.Add(unused);
 		Require(queue.totalTasks == 2);
 		queue.Add({ ShaderClass::Pixel, shader, 10 });
-		Require(queue.totalTasks == 3 && !queue.availableTasks.find(unused)->IsPrecompile());
+		Require(queue.totalTasks == 3 && !queue.demandedTasks.find(unused)->IsPrecompile());
 		cache.backgroundCompilation = false;
 		queue.Add({ ShaderClass::Vertex, shader, 13, true });
 		Require(queue.totalTasks == 4);
+		globals::shaderCache = nullptr;
+	}
+
+	void TestDemandDispatchAndInvalidation()
+	{
+		ShaderCache cache;
+		globals::shaderCache = &cache;
+		auto& queue = cache.compilationSet;
+		RE::BSShader heavy, light;
+		light.shaderType.value = RE::BSShader::ImageSpace;
+		ShaderCompilationTask retainedHeavy(ShaderClass::Pixel, heavy, 1);
+		ShaderCompilationTask retainedLight(ShaderClass::Pixel, light, 1);
+		ShaderCompilationTask currentLight(ShaderClass::Pixel, light, 2);
+		ShaderCompilationTask currentHeavy(ShaderClass::Pixel, heavy, 2);
+		queue.Add(retainedHeavy);
+		queue.Add(retainedLight);
+		queue.Add(currentLight);
+		const auto original = *queue.availableTasks.find(currentLight);
+		cache.SetBackgroundCompilation(true);
+		queue.Add(currentLight);
+		queue.Add(currentLight);
+		queue.Add(currentHeavy);
+		Require(queue.totalTasks == 4 && queue.estimate->PendingTasks() == 4);
+		Require(queue.availableTasks.size() == 2 && queue.demandedTasks.size() == 2);
+		const auto promoted = *queue.demandedTasks.find(currentLight);
+		Require(promoted.GetGeneration() == original.GetGeneration());
+		Require(promoted.GetEnqueuedQpc() == original.GetEnqueuedQpc() && !promoted.IsPrecompile());
+		cache.SetBackgroundCompilation(false);
+		queue.Add(currentLight);
+		queue.Add({ ShaderClass::Pixel, light, 2, true });
+		Require(queue.totalTasks == 4 && queue.availableTasks.size() == 2 && queue.demandedTasks.size() == 2);
+		cache.SetBackgroundCompilation(true);
+		std::stop_source stopped;
+		stopped.request_stop();
+		// A stopped token makes missing work or exhausted capacity return instead of hanging.
+		const auto first = queue.WaitTake(stopped.get_token());
+		const auto second = queue.WaitTake(stopped.get_token());
+		Require(first && second && first->GetId() == currentHeavy.GetId() && second->GetId() == currentLight.GetId());
+		Require(!queue.WaitTake(stopped.get_token()) && queue.dispatchedTasksInFlight == 2);
+		Require(queue.heavyTasksInFlight == 1 && queue.estimate->PendingTasks() == 4);
+		queue.Add(currentLight);
+		Require(queue.totalTasks == 4 && queue.demandedTasks.empty());
+		queue.ReleaseDispatchSlot(*first);
+		const auto third = queue.WaitTake(stopped.get_token());
+		Require(third && third->GetId() == retainedHeavy.GetId());
+		queue.ReleaseDispatchSlot(*second);
+		queue.ReleaseDispatchSlot(*third);
+		queue.Add(retainedLight);
+		Require(queue.demandedTasks.contains(retainedLight) && queue.availableTasks.empty());
+		{
+			std::scoped_lock lock(queue.compilationMutex);
+			queue.ClearTypeLocked(RE::BSShader::ImageSpace);
+		}
+		Require(queue.demandedTasks.empty() && queue.totalTasks == 2 && queue.estimate->PendingTasks() == 2);
+		Require(!queue.IsCurrentGeneration(*second) && queue.IsCurrentGeneration(*first));
+		queue.Add(retainedLight);
+		const auto replacement = queue.WaitTake(stopped.get_token());
+		Require(replacement && replacement->GetId() == retainedLight.GetId() && queue.IsCurrentGeneration(*replacement));
+		queue.ReleaseDispatchSlot(*replacement);
+		globals::shaderCache = nullptr;
+	}
+
+	void TestStartupDispatchOrdering()
+	{
+		ShaderCache cache;
+		globals::shaderCache = &cache;
+		RE::BSShader heavy, light;
+		light.shaderType.value = RE::BSShader::ImageSpace;
+		auto& queue = cache.compilationSet;
+		queue.Add({ ShaderClass::Pixel, light, 1 });
+		queue.Add({ ShaderClass::Pixel, heavy, 1, true });
+		std::stop_source stopped;
+		stopped.request_stop();
+		const auto first = queue.WaitTake(stopped.get_token());
+		const auto second = queue.WaitTake(stopped.get_token());
+		Require(first && second && first->GetType() == RE::BSShader::Lighting && second->GetType() == RE::BSShader::ImageSpace);
+		Require(!queue.WaitTake(stopped.get_token()));
+		queue.ReleaseDispatchSlot(*first);
+		queue.ReleaseDispatchSlot(*second);
 		globals::shaderCache = nullptr;
 	}
 
@@ -610,6 +700,8 @@ namespace
 
 	void TestScopedInvalidation()
 	{
+		ShaderCache cache;
+		globals::shaderCache = &cache;
 		RE::BSShader lighting, imageSpace;
 		imageSpace.shaderType.value = RE::BSShader::ImageSpace;
 		SIE::CompilationSet queue;
@@ -660,6 +752,7 @@ namespace
 		++queue.generation;
 		Require(!queue.IsCurrentGeneration(lightingRunning) && !queue.IsCurrentGeneration(replacement));
 		Require(queue.generation != standaloneGeneration);
+		globals::shaderCache = nullptr;
 	}
 
 	void TestUntruncatedTypeEpoch()
@@ -679,6 +772,8 @@ namespace
 
 	void TestCategoryVariantIdentity()
 	{
+		ShaderCache cache;
+		globals::shaderCache = &cache;
 		for (const auto type : { RE::BSShader::Lighting, RE::BSShader::Grass,
 				 RE::BSShader::DistantTree, RE::BSShader::Sky, RE::BSShader::Effect }) {
 			const auto flag = ShaderCache::GetCharacterCategoryFlag(type);
@@ -696,6 +791,7 @@ namespace
 			Require(queue.availableTasks.size() == 2);
 		}
 		Require(ShaderCache::GetCharacterCategoryFlag(RE::BSShader::ImageSpace) == 0);
+		globals::shaderCache = nullptr;
 	}
 
 	void TestCategoryPrewarm()
@@ -716,6 +812,7 @@ namespace
 				const auto flag = ShaderCache::GetCharacterCategoryFlag(type);
 				for (const bool priorCategoryLayout : { false, true }) {
 					ShaderCache cache;
+					globals::shaderCache = &cache;
 					constexpr uint32_t descriptor = 0x10001u;
 					cache.PrewarmDeferredPixelShaders(shader, descriptor | (priorCategoryLayout ? flag : 0),
 						upscaling.NeedsCharacterCategoryShaders());
@@ -723,6 +820,7 @@ namespace
 					Require(cache.pixelRequests.front() == descriptor);
 					if (expected && flag)
 						Require(cache.pixelRequests.back() == (descriptor | flag));
+					globals::shaderCache = nullptr;
 				}
 			}
 		}
@@ -875,6 +973,8 @@ int main()
 		TestEstimateCategories();
 		TestGameplayQueueDoesNotRestartEstimate();
 		TestDemandPreservesQueuedWork();
+		TestDemandDispatchAndInvalidation();
+		TestStartupDispatchOrdering();
 		TestCaptureAndClearVariants(false);
 		TestCaptureAndClearVariants(true);
 		TestProtectedVariants();

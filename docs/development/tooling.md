@@ -79,11 +79,23 @@ explicit upstream prebuilt bundle cannot bypass the fork's runtime fixes.
 
 CommonLib fork pins use the full upstream semantic version followed by
 `-csx`, for example `19.0.0-csx`, without a `commonlib-` or `v` prefix.
-Keep the upstream merge ancestry in the dependency fork and pin the CSX
-submodule to the resulting commit. Retain the fork's fixes unless the
-upstream implementation provides an equivalent correction. CommonLib 19
-also requires the `wchar` feature of spdlog; keep it in CSX's dependency
-manifest when updating the fork.
+Further fork revisions of the same upstream release append a revision,
+such as `19.0.0-csx.1`, then `.2`. Published tags are immutable.
+
+Keep `ng` as the fork's single permanent development branch, with `origin`
+pointing to the CSX fork and `upstream` to `alandtse/CommonLibSSE-NG`.
+Start each update from `origin/ng`, preserve upstream merge ancestry, and
+retain the fork's fixes unless upstream provides a verified equivalent.
+Review and validate the changes before publishing `ng` and its release tag;
+then commit the exact tagged submodule revision here on `main-VR`, preserving
+this repository's linear history. Remove temporary review branches only
+after integration and after checking that no open PR still uses them.
+
+The fork's semantic-release workflow is restricted to the upstream
+repository. Its CMake and vcpkg versions retain the upstream base version;
+the CSX revision is recorded in the tag. CommonLib 19 also requires the
+`wchar` feature of spdlog; keep it in CSX's dependency manifest when updating
+the fork.
 
 ```powershell
 # Run Git with this worktree as a command-scoped safe directory

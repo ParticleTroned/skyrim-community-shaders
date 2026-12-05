@@ -33,6 +33,7 @@
 #include "Upscaling/CompositeOutputFormat.h"
 #include "Upscaling/DX12SwapChain.h"
 #include "Upscaling/FSRColorContractDevBenchBridge.h"
+#include "Upscaling/FaceGenCopy.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "RenderMap/D3DContextHooks.h"
 #	include "Upscaling/ColourPipelineProbe.h"
@@ -23102,7 +23103,9 @@ void Upscaling::PostPostLoad()
 		stl::detour_thunk<SetScissorRect>(REL::RelocationID(75564, 77365));
 
 	// Patches facegen texture generation to not use dynamic resolution
-	stl::detour_thunk<BSFaceGenManager_UpdatePendingCustomizationTextures>(REL::RelocationID(26455, 27041));
+	const auto faceGenUpdate = REL::RelocationID(26455, 27041).address();
+	UpscalingFaceGen::Install(faceGenUpdate);
+	stl::detour_thunk<BSFaceGenManager_UpdatePendingCustomizationTextures>(faceGenUpdate);
 
 	// Patches precipitation camera to not use dynamic resolution
 	stl::write_thunk_call<Main_RenderPrecipitation>(REL::RelocationID(35560, 36559).address() + REL::Relocate(0x3A1, 0x3A1, 0x2FA));

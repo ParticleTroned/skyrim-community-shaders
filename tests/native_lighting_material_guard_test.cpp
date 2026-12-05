@@ -347,11 +347,13 @@ int main()
 	Hooks::BSBatchRenderer_RenderPassImmediately1::func.callback = NativeDraw;
 	Hooks::BSBatchRenderer_RenderPassImmediately2::func.callback = NativeDraw;
 	Hooks::BSBatchRenderer_RenderPassImmediately3::func.callback = NativeDraw;
+	Hooks::BSBatchRenderer_RenderPassImmediately4::func.callback = NativeDraw;
 	constexpr std::array entries{
 		Hooks::BSBatchRenderer_RenderPassImmediately1::thunk,
 		Hooks::BSBatchRenderer_RenderPassImmediately2::thunk,
 		Hooks::BSBatchRenderer_RenderPassImmediately3::thunk,
-		Hooks::DrawRenderPassImmediately
+		Hooks::DrawRenderPassImmediately,
+		Hooks::BSBatchRenderer_RenderPassImmediately4::thunk
 	};
 	RE::BSLightingShaderMaterialBase material;
 	RE::BSLightingShader shader;

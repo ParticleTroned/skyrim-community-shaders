@@ -5693,6 +5693,39 @@ if(BUILD_CONTROLLER_TESTS)
     )
     add_controller_test(light_count_production_test LightCountProduction tests/light_count_diagnostics_test.cpp)
 
+    set(_persistent_alpha_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/persistent_alpha_draw_test"
+    )
+    add_custom_command(
+        OUTPUT "${_persistent_alpha_dir}/persistent_alpha_draw_scan.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_persistent_alpha_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_persistent_alpha_draw.cmake"
+        DEPENDS
+            src/Hooks.cpp
+            tests/extract_persistent_alpha_draw.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(persistent_alpha_draw_test PersistentAlphaDraw tests/persistent_alpha_draw_test.cpp)
+    target_sources(
+        persistent_alpha_draw_test
+        PRIVATE "${_persistent_alpha_dir}/persistent_alpha_draw_scan.h"
+    )
+    target_include_directories(
+        persistent_alpha_draw_test
+        PRIVATE "${_persistent_alpha_dir}" "${DETOURS_INCLUDE_DIRS}"
+    )
+    target_link_libraries(
+        persistent_alpha_draw_test
+        PRIVATE "${DETOURS_LIBRARY}"
+    )
+    target_compile_definitions(
+        persistent_alpha_draw_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+
     include("${PROJECT_SOURCE_DIR}/tests/volumetric_lighting_composite.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/shader_include.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/standalone_shader_cache.cmake")

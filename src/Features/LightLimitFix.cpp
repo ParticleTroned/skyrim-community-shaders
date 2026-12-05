@@ -1295,7 +1295,7 @@ void LightLimitFix::DrawSettings()
 		DrawLightCountDiagnostics();
 		ImGui::Text(std::format("Clustered Light Count : {}", lightCount).c_str());
 		ImGui::Text(std::format(
-			"Particle Lights Count : {}",
+			"Particle Light Sources : {}",
 			particleLightDiagnostics.currentEmitters.load(std::memory_order_relaxed) +
 				particleLightDiagnostics.currentBillboards.load(std::memory_order_relaxed))
 				.c_str());
@@ -1378,7 +1378,7 @@ json LightLimitFix::GetLightCountDiagnostics() const
 		{ "requestedFrame", capture.id ? json(capture.requestedFrame) : json(nullptr) },
 		{ "sample", sample.available ? json{ { "frame", sample.frame }, { "ageFrames", std::uint32_t(frame - sample.frame) },
 										   { "pointLights", sample.counts.pointLights }, { "shadowCastingPointLights", sample.counts.shadowCastingPointLights },
-										   { "colouredPointLights", sample.counts.colouredPointLights } } :
+										   { "colouredPointLights", sample.counts.colouredPointLights }, { "generatedParticleLights", sample.counts.generatedParticleLights } } :
 									   json(nullptr) } };
 }
 #endif
@@ -1392,10 +1392,11 @@ void LightLimitFix::DrawLightCountDiagnostics()
 		ImGui::Text("Point Lights : %u", sample.counts.pointLights);
 		ImGui::Text("Shadow-casting Point Lights : %u", sample.counts.shadowCastingPointLights);
 		ImGui::Text("Coloured Point Lights : %u", sample.counts.colouredPointLights);
+		ImGui::Text("Generated Particle Lights : %u", sample.counts.generatedParticleLights);
 	} else {
-		ImGui::TextDisabled("Point-light counts: waiting for a lighting update.");
+		ImGui::TextDisabled("Light counts: waiting for a lighting update.");
 	}
-	ImGui::TextWrapped("This view requests live counts; closing it stops automatic collection. Includes point lights used by LLF; excludes spotlights and particle lights. Coloured lights may also cast shadows.");
+	ImGui::TextWrapped("This view requests live counts; closing it stops automatic collection. Counts cover lights uploaded to LLF. Engine point-light counts exclude spotlights and particle lights. Generated particle lights are counted separately from their emitter and billboard sources. Coloured point lights may also cast shadows.");
 	Util::AddTooltip("Coloured means RGB channels differ by more than 1% of the brightest channel, including warm candlelight. Shadow-casting counts do not measure shadow-map redraws or geometry cost.");
 }
 
@@ -1474,7 +1475,7 @@ void LightLimitFix::DrawOverlay()
 		DrawLightCountDiagnostics();
 		ImGui::Text(std::format("Clustered Light Count : {}", lightCount).c_str());
 		ImGui::Text(std::format(
-			"Particle Lights Count : {}",
+			"Particle Light Sources : {}",
 			particleLightDiagnostics.currentEmitters.load(std::memory_order_relaxed) +
 				particleLightDiagnostics.currentBillboards.load(std::memory_order_relaxed))
 				.c_str());
@@ -3781,8 +3782,11 @@ void LightLimitFix::UpdateLights()
 	lightCount = std::min((uint)lightsData.size(), MAX_LIGHTS);
 	lightCountDiagnostics.Collect(globals::state->frameCount, [&] {
 		LightLimitFixDetail::LightCountDiagnostics::Counts counts;
-		for (const auto& light : lightsData) {
-			if (light.lightFlags.any(LightFlags::OmniDirectional) && light.lightFlags.none(LightFlags::Spot, LightFlags::Particle))
+		for (std::size_t index = 0; index < lightCount; ++index) {
+			const auto& light = lightsData[index];
+			if (light.lightFlags.any(LightFlags::Particle))
+				++counts.generatedParticleLights;
+			else if (light.lightFlags.any(LightFlags::OmniDirectional) && light.lightFlags.none(LightFlags::Spot, LightFlags::Particle))
 				counts.RecordPoint(light.lightFlags.any(LightFlags::Shadow), light.color.x, light.color.y, light.color.z);
 		}
 		return counts;

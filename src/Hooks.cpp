@@ -47,6 +47,7 @@
 #include "TruePBR.h"
 #include "Util.h"
 #include "Utils/ShaderDescriptor.h"
+#include <detours/detours.h>
 #include <utility>
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -3135,7 +3136,8 @@ namespace Hooks
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	struct BSBatchRenderer_RenderPassImmediately3  // This is from 1.4.0 but absent in 1.4.6
+	template <std::size_t Index>
+	struct BSBatchRenderer_AlphaRenderPass
 	{
 		static void thunk(RE::BSRenderPass* a_pass,
 			uint32_t a_technique,
@@ -3157,6 +3159,8 @@ namespace Hooks
 
 		static inline REL::Relocation<decltype(thunk)> func;  // This is from 1.4.0 but absent in 1.4.6
 	};
+	using BSBatchRenderer_RenderPassImmediately3 = BSBatchRenderer_AlphaRenderPass<3>;
+	using BSBatchRenderer_RenderPassImmediately4 = BSBatchRenderer_AlphaRenderPass<4>;
 
 	static void DrawAdmittedRenderPassImmediately(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags)
 	{
@@ -3177,6 +3181,58 @@ namespace Hooks
 		// Stored passes must be admitted afresh after any intervening engine work.
 		if (!ShouldSkipInvalidVRLightingMaterial(a_pass, a_technique))
 			DrawAdmittedRenderPassImmediately(a_pass, a_technique, a_alphaTest, a_renderFlags);
+	}
+
+	// The caller supplies verified executable bounds, including decoder lookahead.
+	static std::uintptr_t ScanPersistentPassListDrawCall(std::uintptr_t function, std::uintptr_t target, std::size_t functionBytes)
+	{
+		constexpr std::size_t maxInstructionBytes = 15;
+		const auto scanEnd = function + std::min<std::size_t>(functionBytes, 0x200);
+		std::uintptr_t found = 0;
+		__try {
+			for (auto instruction = function; instruction < scanEnd;) {
+				void* destination = nullptr;
+				const auto next = reinterpret_cast<std::uintptr_t>(DetourCopyInstruction(nullptr, nullptr, reinterpret_cast<void*>(instruction), &destination, nullptr));
+				if (next <= instruction || next - instruction > maxInstructionBytes || next - function > functionBytes)
+					return 0;
+				if (next > scanEnd)
+					break;
+				if (next - instruction == 5 && *reinterpret_cast<const std::uint8_t*>(instruction) == 0xE8 && reinterpret_cast<std::uintptr_t>(destination) == target) {
+					if (found)
+						return 0;
+					found = instruction;
+				}
+				instruction = next;
+			}
+		} __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+			return 0;
+		}
+		return found;
+	}
+
+	static std::uintptr_t FindPersistentPassListDrawCall()
+	{
+		const auto function = REL::RelocationID(100840, 107630).address();
+		const auto target = REL::RelocationID(100854, 107644).address();
+		if (target != BSBatchRenderer_RenderPassImmediately1::func.address() ||
+			target != BSBatchRenderer_RenderPassImmediately2::func.address() ||
+			target != BSBatchRenderer_RenderPassImmediately3::func.address())
+			return 0;
+		const auto text = REL::Module::get().segment(REL::Segment::textx);
+		const auto containsCode = [&text](std::uintptr_t address, std::size_t bytes) {
+			return address >= text.address() && address - text.address() <= text.size() &&
+			       bytes <= text.size() - (address - text.address());
+		};
+		if (!containsCode(function, 1) || !containsCode(target, 1))
+			return 0;
+		DWORD64 imageBase = 0;
+		const auto bounds = RtlLookupFunctionEntry(function, &imageBase, nullptr);
+		if (!bounds || imageBase != REL::Module::get().base() || imageBase + bounds->BeginAddress != function || bounds->EndAddress <= bounds->BeginAddress)
+			return 0;
+		const auto functionBytes = std::size_t(bounds->EndAddress - bounds->BeginAddress);
+		if (!containsCode(function, functionBytes) || !containsCode(function, std::min<std::size_t>(functionBytes, 0x200) + 15))
+			return 0;
+		return ScanPersistentPassListDrawCall(function, target, functionBytes);
 	}
 
 	struct Main_Update
@@ -3529,6 +3585,16 @@ namespace Hooks
 			REL::RelocationID(100852, 107642).address() + REL::Relocate(0x29E, 0x28F));
 		stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately3>(
 			REL::RelocationID(100871, 107667).address() + REL::Relocate(0xEE, 0xED));
+		// AE inlines the persistent alpha loop; SE and VR use the third hook.
+		if (REL::Module::IsAE()) {
+			const auto call = FindPersistentPassListDrawCall();
+			if (call && SKSE::GetTrampoline().free_size() >= 14) {
+				stl::write_thunk_call<BSBatchRenderer_RenderPassImmediately4>(call);
+				logger::info("Hooked persistent alpha particle-light admission");
+			} else {
+				logger::warn("Persistent alpha particle-light call is unsupported, modified, or lacks trampoline space; retaining existing hooks");
+			}
+		}
 
 		// Patch render space in BSLightingShader::SetupGeometry to always use world space
 		// The variable updateEyePosition is set to 1 when not skinned. By patching to be 0 it will always use world space

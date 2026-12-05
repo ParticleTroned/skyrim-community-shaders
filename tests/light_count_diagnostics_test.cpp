@@ -121,6 +121,7 @@ struct LightLimitFix
 	};
 	void UpdateCounts(const std::vector<LightData>& lightsData)
 	{
+		const auto lightCount = std::min<std::size_t>(lightsData.size(), 1024);
 #	include "light_count_collection.h"
 	}
 };
@@ -203,14 +204,25 @@ void TestApi()
 	feature.UpdateCounts(lights);
 	response = Dispatch().at("result").at("lightDiagnostics");
 	Require(response.at("sample").at("pointLights") == 2 && response.at("sample").at("shadowCastingPointLights") == 1 &&
-				response.at("sample").at("colouredPointLights") == 1,
-		"Production collection excludes spotlight, particle and non-point entries");
+				response.at("sample").at("colouredPointLights") == 1 && response.at("sample").at("generatedParticleLights") == 1,
+		"Production collection separates particle lights from engine point lights");
 	globals::state->Frame(120);
 	response = Dispatch().at("result").at("lightDiagnostics");
 	Require(response.at("status") == "complete" && response.at("sample").at("ageFrames") == 100, "Slow API polling retains a labelled historical sample");
 	Require(Dispatch({ { "lightDiagnostics", { { "capture", false } } } }).at("ok") == true, "capture=false only reads");
 	feature.UpdateCounts(lights);
 	Require(!feature.lightCountDiagnostics.Read(120).available, "Reading retained captures never restarts collection");
+	std::vector<LightLimitFix::LightData> manyLights(1025, { { 1 | 4 }, { 1, 0, 0 } });
+	manyLights.back() = { { 1 | 8 }, { 1, 0, 0 } };
+	Dispatch(capture);
+	feature.UpdateCounts(manyLights);
+	response = Dispatch().at("result").at("lightDiagnostics");
+	Require(response.at("sample").at("pointLights") == 0 && response.at("sample").at("generatedParticleLights") == 1024,
+		"Counts exclude entries beyond the uploaded prefix and count each generated light");
+	Dispatch(capture);
+	feature.UpdateCounts({});
+	response = Dispatch().at("result").at("lightDiagnostics");
+	Require(response.at("sample").at("generatedParticleLights") == 0, "Empty updates must clear the generated-light count");
 	for (const auto& patch : { json(true), json::object(), json{ { "capture", 1 } }, json{ { "capture", true }, { "extra", 1 } } })
 		Require(Dispatch({ { "lightDiagnostics", patch } }).at("ok") == false, "Invalid payload rejected before capture");
 	Require(Dispatch({ { "unknown", true } }).at("ok") == false, "Unknown arguments rejected");
@@ -234,7 +246,7 @@ void TestApi()
 	AddLightDiagnosticsSchema(spec);
 	Require(spec["inputSchema"]["properties"]["action"]["enum"].at(0) == "light_diagnostics", "Schema advertises the action");
 	Require(spec["inputSchema"]["properties"]["lightDiagnostics"]["additionalProperties"] == false, "Schema rejects unknown capture fields");
-	Require(spec["outputSchema"]["properties"]["result"]["properties"]["lightDiagnostics"]["properties"]["sample"]["properties"].size() == 5,
+	Require(spec["outputSchema"]["properties"]["result"]["properties"]["lightDiagnostics"]["properties"]["sample"]["properties"].size() == 6,
 		"Schema describes sample age and every count");
 }
 #endif

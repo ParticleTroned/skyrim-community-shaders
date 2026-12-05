@@ -1,6 +1,7 @@
 #include "BSLightingShaderMaterialPBR.h"
 
 #include "TruePBR.h"
+#include "Utils/Finite.h"
 
 static bool IsTextureSet(RE::BSTextureSet* textureSet)
 {
@@ -59,6 +60,13 @@ void BSLightingShaderMaterialPBR::CopyMembers(RE::BSShaderMaterial* that)
 	coatSpecularLevel = pbrThat->coatSpecularLevel;
 	fuzzColor = pbrThat->fuzzColor;
 	fuzzWeight = pbrThat->fuzzWeight;
+	fuzzRoughness = pbrThat->fuzzRoughness;
+	subsurfaceBalance = pbrThat->subsurfaceBalance;
+	thinSurfaceSpecularWeight = pbrThat->thinSurfaceSpecularWeight;
+	thinSurfaceBackSpecularWeight = pbrThat->thinSurfaceBackSpecularWeight;
+	thinSurfaceBackRoughnessScale = pbrThat->thinSurfaceBackRoughnessScale;
+	grassThinSurfaceOverride = pbrThat->grassThinSurfaceOverride;
+	grassFuzzRoughnessOverride = pbrThat->grassFuzzRoughnessOverride;
 	glintParameters = pbrThat->glintParameters;
 	projectedMaterialBaseColorScale = pbrThat->projectedMaterialBaseColorScale;
 	projectedMaterialRoughness = pbrThat->projectedMaterialRoughness;
@@ -83,6 +91,12 @@ std::uint32_t BSLightingShaderMaterialPBR::ComputeCRC32(uint32_t srcHash)
 		float coatSpecularLevel = 0.f;
 		std::array<float, 3> fuzzColor = { 0.f, 0.f, 0.f };
 		float fuzzWeight = 0.f;
+		float fuzzRoughness = 0.f;
+		float subsurfaceBalance = 0.f;
+		float thinSurfaceSpecularWeight = 0.f;
+		float thinSurfaceBackSpecularWeight = 0.f;
+		float thinSurfaceBackRoughnessScale = 0.f;
+		uint32_t grassOverrideFlags = 0;
 		float screenSpaceScale = 0.f;
 		float logMicrofacetDensity = 0.f;
 		float microfacetRoughness = 0.f;
@@ -109,6 +123,12 @@ std::uint32_t BSLightingShaderMaterialPBR::ComputeCRC32(uint32_t srcHash)
 	hashes.fuzzColor[1] = fuzzColor[1] * 100.f;
 	hashes.fuzzColor[2] = fuzzColor[2] * 100.f;
 	hashes.fuzzWeight = fuzzWeight * 100.f;
+	hashes.fuzzRoughness = fuzzRoughness;
+	hashes.subsurfaceBalance = subsurfaceBalance;
+	hashes.thinSurfaceSpecularWeight = thinSurfaceSpecularWeight;
+	hashes.thinSurfaceBackSpecularWeight = thinSurfaceBackSpecularWeight;
+	hashes.thinSurfaceBackRoughnessScale = thinSurfaceBackRoughnessScale;
+	hashes.grassOverrideFlags = (grassThinSurfaceOverride ? 1u : 0u) | (grassFuzzRoughnessOverride ? 2u : 0u);
 	hashes.screenSpaceScale = glintParameters.screenSpaceScale * 100.f;
 	hashes.logMicrofacetDensity = glintParameters.logMicrofacetDensity * 100.f;
 	hashes.microfacetRoughness = glintParameters.microfacetRoughness * 100.f;
@@ -147,6 +167,11 @@ void BSLightingShaderMaterialPBR::ApplyTextureSetData(const TruePBR::PBRTextureS
 	specularColorScale = textureSetData.roughnessScale;
 	specularPower = textureSetData.specularLevel;
 	rimLightPower = textureSetData.displacementScale;
+	fuzzRoughness = Util::ClampFinite(textureSetData.fuzzRoughness, -1.f, 1.f, -1.f);
+	subsurfaceBalance = Util::ClampFinite(textureSetData.subsurfaceBalance, 0.f, 1.f, 0.75f);
+	thinSurfaceSpecularWeight = Util::ClampFinite(textureSetData.thinSurfaceSpecularWeight, 0.f, 1.f, 0.5f);
+	thinSurfaceBackSpecularWeight = Util::ClampFinite(textureSetData.thinSurfaceBackSpecularWeight, 0.f, 1.f, 0.5f);
+	thinSurfaceBackRoughnessScale = Util::ClampFinite(textureSetData.thinSurfaceBackRoughnessScale, 0.f, 3.f, 1.f);
 
 	if (pbrFlags.any(PBRFlags::TwoLayer)) {
 		specularColor = textureSetData.coatColor;
@@ -166,6 +191,19 @@ void BSLightingShaderMaterialPBR::ApplyTextureSetData(const TruePBR::PBRTextureS
 	}
 
 	glintParameters = textureSetData.glintParameters;
+	ApplyGrassOverrides();
+}
+
+void BSLightingShaderMaterialPBR::ApplyGrassOverrides()
+{
+	if (grassThinSurfaceOverride) {
+		subsurfaceBalance = (*grassThinSurfaceOverride)[0];
+		thinSurfaceSpecularWeight = (*grassThinSurfaceOverride)[1];
+		thinSurfaceBackSpecularWeight = (*grassThinSurfaceOverride)[2];
+		thinSurfaceBackRoughnessScale = (*grassThinSurfaceOverride)[3];
+	}
+	if (grassFuzzRoughnessOverride)
+		fuzzRoughness = *grassFuzzRoughnessOverride;
 }
 
 void BSLightingShaderMaterialPBR::ApplyMaterialObjectData(const TruePBR::PBRMaterialObjectData& materialObjectData)
@@ -205,6 +243,7 @@ void BSLightingShaderMaterialPBR::OnLoadTextureSet(std::uint64_t arg1, RE::BSTex
 			textureSet = RE::NiPointer(inTextureSet);
 		}
 		DiscardMislinkedTextureSet(textureSet);
+		TruePBR::PBRTextureSetData* textureSetData = nullptr;
 		if (textureSet != nullptr) {
 			textureSet->SetTexture(RmaosTexture, rmaosTexture);
 			textureSet->SetTexture(EmissiveTexture, emissiveTexture);
@@ -216,15 +255,13 @@ void BSLightingShaderMaterialPBR::OnLoadTextureSet(std::uint64_t arg1, RE::BSTex
 			if (bgsTextureSet == nullptr) {
 				bgsTextureSet = skyrim_cast<RE::BGSTextureSet*>(inTextureSet);
 			}
-			if (bgsTextureSet) {
-				if (auto* textureSetData = globals::features::truePBR.GetPBRTextureSetData(bgsTextureSet)) {
-					ApplyTextureSetData(*textureSetData);
-					All.Update(this, [textureSetData](auto& extensions) {
-						extensions.textureSetData = textureSetData;
-					});
-				}
-			}
+			textureSetData = globals::features::truePBR.GetPBRTextureSetData(bgsTextureSet);
+			if (textureSetData)
+				ApplyTextureSetData(*textureSetData);
 		}
+		All.Update(this, [textureSetData](auto& extensions) {
+			extensions.textureSetData = textureSetData;
+		});
 
 		if (lock != nullptr) {
 			*lock = 0;
@@ -320,8 +357,9 @@ void BSLightingShaderMaterialPBR::LoadBinary(RE::NiStream& stream)
 		glintParameters.densityRandomization = parameters[3];
 
 		if (stream.header.version > 0x4A) {
-			float dummy;
-			stream.iStr->read(&dummy, 1);
+			float environmentMapScale;
+			stream.iStr->read(&environmentMapScale, 1);
+			fuzzRoughness = Util::IsFinite(environmentMapScale) && environmentMapScale >= 0.f && environmentMapScale < 1.f ? environmentMapScale : -1.f;
 		}
 	}
 }

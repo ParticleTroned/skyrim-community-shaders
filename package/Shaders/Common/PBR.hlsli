@@ -135,6 +135,11 @@ namespace PBR
 		float VdotH = dot(V, H);
 
 		float satNdotL = clamp(NdotL, EPSILON_DOT_CLAMP, 1);
+#if defined(TREE_ANIM)
+		float outputNdotL = saturate(NdotL);
+#else
+		float outputNdotL = satNdotL;
+#endif
 		float satNdotV = saturate(abs(NdotV) + EPSILON_DOT_CLAMP);
 		float satVdotL = saturate(VdotL);
 		float satNdotH = saturate(NdotH);
@@ -157,8 +162,8 @@ namespace PBR
 #endif
 			float3 kD = 1 - F;
 
-			lightingOutput.diffuse += detailedLightColor * satNdotL * BRDF::Diffuse_Lambert() * kD;
-			lightingOutput.specular += Fr * detailedLightColor * satNdotL;
+			lightingOutput.diffuse += detailedLightColor * outputNdotL * BRDF::Diffuse_Lambert() * kD;
+			lightingOutput.specular += Fr * detailedLightColor * outputNdotL;
 
 			float2 specularBRDF = BRDF::EnvBRDF(material.Roughness, satNdotV);
 			lightingOutput.specular *= 1 + material.F0 * (1 / (specularBRDF.x + specularBRDF.y) - 1);
@@ -166,7 +171,7 @@ namespace PBR
 #if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
 			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
 			{
-				float3 fuzzSpecular = SpecularMicroflakes(material.Roughness, material.FuzzColor, satNdotL, satNdotV, satNdotH, satVdotH) * detailedLightColor * satNdotL;
+				float3 fuzzSpecular = SpecularMicroflakes(material.Roughness, material.FuzzColor, satNdotL, satNdotV, satNdotH, satVdotH) * detailedLightColor * outputNdotL;
 				fuzzSpecular *= 1 + material.FuzzColor * (1 / (specularBRDF.x + specularBRDF.y) - 1);
 				lightingOutput.specular = lerp(lightingOutput.specular, fuzzSpecular, material.FuzzWeight);
 			}
@@ -188,7 +193,8 @@ namespace PBR
 				float forwardScatter = exp2(saturate(-VdotL) * subsurfacePower - subsurfacePower);
 				float backScatter = saturate(satNdotL * material.Thickness + (1.0 - material.Thickness)) * 0.5;
 				float subsurface = lerp(backScatter, 1, forwardScatter) * (1.0 - material.Thickness);
-				lightingOutput.transmission += material.SubsurfaceColor * subsurface * softLightColor * BRDF::Diffuse_Lambert() * kD;
+				float3 transmissionKD = 1 - saturate(material.F0 * specularBRDF.x + specularBRDF.y);
+				lightingOutput.transmission += material.SubsurfaceColor * subsurface * softLightColor * BRDF::Diffuse_Lambert() * transmissionKD;
 			}
 #	else
 			{
@@ -234,7 +240,11 @@ namespace PBR
 		const float3 V = context.viewDir;
 		const float3 VN = context.vertexNormal;
 
+#if defined(TREE_ANIM)
+		float NdotV = saturate(abs(dot(N, V)));
+#else
 		float NdotV = saturate(dot(N, V));
+#endif
 
 #if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
 		[branch] if ((PBRFlags & Flags::HairMarschner) != 0)
@@ -262,6 +272,9 @@ namespace PBR
 
 			float2 specularBRDF = BRDF::EnvBRDF(material.Roughness, NdotV);
 			lobeWeights.specular = material.F0 * specularBRDF.x + specularBRDF.y;
+#if defined(TREE_ANIM)
+			lobeWeights.specular = saturate(lobeWeights.specular);
+#endif
 
 			float3 kD = 1 - lobeWeights.specular;
 			lobeWeights.diffuse *= kD;

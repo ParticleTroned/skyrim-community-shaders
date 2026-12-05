@@ -2,6 +2,7 @@
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
+#	include "Utils/Finite.h"
 #	include "Api/DevBenchJson.h"
 
 #	include "Api/DevBenchMainThreadDispatch.h"
@@ -859,6 +860,7 @@ namespace
 			{ "skySyncSunlight", { { "loaded", globals::features::skySync.loaded }, { "skySyncEnabled", globals::features::skySync.settings.Enabled }, { "dimmingEnabled", globals::features::skySync.settings.DimSunlightUnderHorizon }, { "fadeHours", globals::features::skySync.settings.HorizonFadeHours }, { "appliedFactor", globals::features::skySync.GetSunlightDimmingFactor() } } },
 			{ "foliageLightingEnabled", globals::features::foliageLighting.IsEnabled() },
 			{ "grassOptimizations", globals::features::grassOptimizations.GetDiagnostics() },
+			{ "grassLighting", globals::features::grassLighting.CapturePerformanceSettingsState() },
 			{ "grassCollision", { { "loaded", globals::features::grassCollision.loaded }, { "enabled", globals::features::grassCollision.settings.EnableGrassCollision }, { "collisionStrength", globals::features::grassCollision.GetCollisionStrength() } } },
 			{ "motionAdaptiveSharpening", MotionSharpeningStatus() },
 			{ "foliageLightingActive", globals::features::foliageLighting.IsRuntimeEnabled() },
@@ -1163,6 +1165,45 @@ namespace
 				return { { "ok", true }, { "action", action }, { "persisted", false }, { "skySyncWorldspaces", skySync.GetWorldspaceStatus() } };
 			});
 		}
+		if (action == "configure_grass_lighting") {
+			const auto patch = a_args.value("grassLighting", json{});
+			if (!patch.is_object() || patch.empty())
+				return { { "error", "grassLighting must be a nonempty object" }, { "action", action } };
+			for (const auto& [key, value] : patch.items()) {
+				if (key == "EnableNewLightingModel") {
+					if (!value.is_boolean())
+						return { { "error", "EnableNewLightingModel must be boolean" }, { "action", action } };
+				} else if (key == "PBRWrappedLightingAmount" || key == "SubsurfaceBalance" || key == "CanopyOcclusion" || key == "ClumpShading") {
+					if (!value.is_number() || !Util::IsFinite(value.get<double>()) || value.get<double>() < 0 || value.get<double>() > 1)
+						return { { "error", key + " must be finite and in [0,1]" }, { "action", action } };
+				} else
+					return { { "error", "Unknown grass lighting setting: " + key }, { "action", action } };
+			}
+			return RunOnMainThread([patch, action]() -> json {
+				auto& lighting = globals::features::grassLighting;
+				if (!globals::menu || !lighting.loaded)
+					return { { "error", "Grass Lighting or menu unavailable" }, { "action", action } };
+				if (PerformanceTuningRenderer::HasActiveMeasurements())
+					return { { "error", "Finish or cancel the performance measurement before changing grass lighting" }, { "action", action } };
+				if (!globals::menu->PrepareSettingsMutation())
+					return { { "error", globals::menu->GetSettingsSaveMessage() }, { "action", action } };
+				auto settings = lighting.settings;
+				if (patch.contains("EnableNewLightingModel"))
+					settings.EnableNewLightingModel = patch["EnableNewLightingModel"].get<bool>();
+				if (patch.contains("PBRWrappedLightingAmount"))
+					settings.PBRWrappedLightingAmount = patch["PBRWrappedLightingAmount"].get<float>();
+				if (patch.contains("SubsurfaceBalance"))
+					settings.SubsurfaceBalance = patch["SubsurfaceBalance"].get<float>();
+				if (patch.contains("CanopyOcclusion"))
+					settings.CanopyOcclusion = patch["CanopyOcclusion"].get<float>();
+				if (patch.contains("ClumpShading"))
+					settings.ClumpShading = patch["ClumpShading"].get<float>();
+				lighting.settings = settings;
+				lighting.SanitizeSettings();
+				globals::menu->RequestSettingsDirtyCheck();
+				return { { "action", action }, { "persisted", false }, { "grassLighting", lighting.CapturePerformanceSettingsState() } };
+			});
+		}
 		if (action == "feature_settings") {
 			const auto featureName = a_args.value("feature", std::string{});
 			const auto operation = a_args.value("settingsOperation", std::string{});
@@ -1311,7 +1352,7 @@ namespace
 			return {
 				{ "error", "unknown action" },
 				{ "action", action },
-				{ "supported", json::array({ "location_sky_lighting", "apply_visuals_weather", "feature_settings", "status", "search_settings", "reveal_setting", "search_status", "grass_placement", "reset_adaptive_balance_dof", "configure_grass_collision", "grass_telemetry", "set_grass_collision_strength", "open", "open_vr_fov", "set_fov_enabled", "set_fov_blend_curve", "close", "screenshot", "set_path", "set_layout_unlocked", "reset_menu_layout", "set_menu_placement", "set_wand_settings", "texture_stats", "set_depth_culling_settings", "set_depth_culling_legacy_mode", "set_depth_culling_telemetry_enabled", "reset_depth_culling_telemetry", "set_adaptive_balance_enabled", "set_adaptive_balance_visuals", "set_adaptive_balance_dof", "set_foliage_lighting_enabled", "set_terrain_variation_mesh_enabled", "set_pbr_grass_enabled", "set_pbr_grass_diagnostics_enabled", "set_truepbr_verbose_json_logging", "set_dynamic_cubemap_resolution", "request_dynamic_cubemap_refresh", "prepare_coc", "prepare_tuning", "set_motion_adaptive_sharpening", "set_parallax_strength", "set_sky_sync_sunlight", "set_sky_sync_disabled_worldspaces", "set_grass_optimizations_enabled", "set_grass_optimizations_settings", "set_grass_background_preparation_enabled", "set_grass_culling_controls", "set_grass_hiz_enabled", "set_grass_optimizations_diagnostics_enabled", "ui_status", "open_feature", "select_tab", "set_sidebar_visible", "scroll", "restore_defaults", "set_visuals_profile_ui", "set_hide_overview_tabs" }) },
+				{ "supported", json::array({ "configure_grass_lighting", "location_sky_lighting", "apply_visuals_weather", "feature_settings", "status", "search_settings", "reveal_setting", "search_status", "grass_placement", "reset_adaptive_balance_dof", "configure_grass_collision", "grass_telemetry", "set_grass_collision_strength", "open", "open_vr_fov", "set_fov_enabled", "set_fov_blend_curve", "close", "screenshot", "set_path", "set_layout_unlocked", "reset_menu_layout", "set_menu_placement", "set_wand_settings", "texture_stats", "set_depth_culling_settings", "set_depth_culling_legacy_mode", "set_depth_culling_telemetry_enabled", "reset_depth_culling_telemetry", "set_adaptive_balance_enabled", "set_adaptive_balance_visuals", "set_adaptive_balance_dof", "set_foliage_lighting_enabled", "set_terrain_variation_mesh_enabled", "set_pbr_grass_enabled", "set_pbr_grass_diagnostics_enabled", "set_truepbr_verbose_json_logging", "set_dynamic_cubemap_resolution", "request_dynamic_cubemap_refresh", "prepare_coc", "prepare_tuning", "set_motion_adaptive_sharpening", "set_parallax_strength", "set_sky_sync_sunlight", "set_sky_sync_disabled_worldspaces", "set_grass_optimizations_enabled", "set_grass_optimizations_settings", "set_grass_background_preparation_enabled", "set_grass_culling_controls", "set_grass_hiz_enabled", "set_grass_optimizations_diagnostics_enabled", "ui_status", "open_feature", "select_tab", "set_sidebar_visible", "scroll", "restore_defaults", "set_visuals_profile_ui", "set_hide_overview_tabs" }) },
 			};
 		}
 		const std::string path = a_args.value("path", std::string());
@@ -2036,6 +2077,17 @@ namespace MenuDevBenchBridge
 			};
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("reset_adaptive_balance_dof");
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("feature_settings");
+			document["inputSchema"]["properties"]["action"]["enum"].push_back("configure_grass_lighting");
+			document["inputSchema"]["properties"]["grassLighting"] = {
+				{ "type", "object" }, { "additionalProperties", false }, { "minProperties", 1 },
+				{ "properties", { { "EnableNewLightingModel", { { "type", "boolean" }, { "default", false } } },
+									{ "PBRWrappedLightingAmount", { { "type", "number" }, { "minimum", 0 }, { "maximum", 1 } } },
+									{ "SubsurfaceBalance", { { "type", "number" }, { "minimum", 0 }, { "maximum", 1 } } },
+									{ "CanopyOcclusion", { { "type", "number" }, { "minimum", 0 }, { "maximum", 1 } } },
+									{ "ClumpShading", { { "type", "number" }, { "minimum", 0 }, { "maximum", 1 } } } } }
+			};
+			document["description"] = document["description"].get<std::string>() +
+			                          " configure_grass_lighting stages grassLighting controls without saving or enabling Grass Lighting/PBR grass. EnableNewLightingModel defaults false and selects thin-surface transmission, canopy/clump shading and authored PBR grass fuzz/emission. Other model controls accept finite values in [0,1]. Partial updates preserve unspecified controls; active performance measurements block changes. status.grassLighting reports configured values.";
 			document["inputSchema"]["properties"]["settingsOperation"] = { { "type", "string" }, { "enum", { "save", "load", "defaults" } }, { "description", "Required with feature_settings and a feature short name. Save persists that feature page's settings; load restores its last saved session baseline; defaults applies its native defaults in memory. VR includes its embedded Reverse Z setting. Other features and global settings remain unchanged. Uses the same availability and ownership guards as the feature footer." } };
 			document["inputSchema"]["properties"]["feature"]["description"] = "Feature short name or built-in page ID: Home, Settings, DevTools, Performance, Profiling or PerformanceTuning. Query ui_status for registered sections.";
 			document["description"] = document["description"].get<std::string>() +

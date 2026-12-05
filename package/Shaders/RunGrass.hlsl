@@ -70,6 +70,7 @@ struct VS_OUTPUT
 	float4 WorldPosition: POSITION1;
 	float4 PreviousWorldPosition: POSITION2;
 	float4 VertexNormal: POSITION4;
+	float4 ClumpNormal: POSITION5;
 #	ifdef VR
 	float ClipDistance: SV_ClipDistance0;
 	float CullDistance: SV_CullDistance0;
@@ -353,6 +354,20 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.VertexNormal.xyz = GrassCollision::DeformNormal(vsout.VertexNormal.xyz, collisionAxis, collisionAngle, compressionScale);
 #		endif
 	vsout.VertexNormal.w = input.Color.w;
+	vsout.ClumpNormal = float4(0, 0, 1, 1);
+	[branch] if (Permutation::EnableGrassLightingModel != 0)
+	{
+		float canopyHeight = Permutation::GrassCanopyHeight;
+#		ifdef GRASS_OPTIMIZATIONS
+		if (GrassBatchEnabled)
+			canopyHeight = GrassBatchCanopyHeight;
+#		endif
+		vsout.ClumpNormal.w = canopyHeight < 0 ? 1 : saturate(input.Position.z / max(canopyHeight, 1.0));
+		vsout.ClumpNormal.xyz = mul(world3x3, input.Position.xyz + float3(0, 0, 0.5 * max(abs(canopyHeight), 1.0)));
+#		ifdef GRASS_COLLISION
+		vsout.ClumpNormal.xyz = GrassCollision::DeformNormal(vsout.ClumpNormal.xyz, collisionAxis, collisionAngle, compressionScale);
+#		endif
+	}
 
 	return vsout;
 }
@@ -844,6 +859,15 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 	}
 #		endif
 
+#		if defined(GRASS_LIGHTING) && defined(PBR_GRASS)
+	[branch] if (pbrTexture && SharedData::grassLightingSettings.Enabled && SharedData::grassLightingSettings.EnableNewLightingModel &&
+				 SharedData::truePBRSettings.Enabled && (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::PBRGrassShading))
+	{
+		diffuseColor *= Color::PBRLightingScale;
+		directionalAmbientColor *= Color::PBRLightingScale;
+		albedo *= Color::PBRLightingScale;
+	}
+#		endif
 	psout.Diffuse = float4(diffuseColor, 1);
 	psout.MotionVectors = float4(MotionBlur::GetSSMotionVector(input.WorldPosition, input.PreviousWorldPosition, eyeIndex), 0, 1);
 #		if defined(GRASS_LIGHTING)
@@ -867,6 +891,7 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 
 #	ifdef GRASS_LIGHTING
 #		include "GrassLighting/GrassLighting.hlsli"
+#		include "Common/GrassSurface.hlsli"
 #		if defined(PBR_GRASS)
 #			include "Common/GrassPBR.hlsli"
 #		endif
@@ -900,6 +925,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 
 	PS_OUTPUT psout = (PS_OUTPUT)0;
+	const bool newModel = SharedData::grassLightingSettings.EnableNewLightingModel != 0;
+	float3 faceNormal = float3(0, 0, 1);
+	[branch] if (newModel)
+		faceNormal = GrassSurface::FaceNormal(input.WorldPosition.xyz, SafeNormalizeLighting(-input.WorldPosition.xyz, float3(0, 0, 1)), SafeNormalizeLighting(input.VertexNormal.xyz, float3(0, 0, 1), EPSILON_LENGTH_SQ));
 
 	bool complex;
 	float4 baseColor = SampleGrassLightingBaseColor(input, complex);
@@ -935,7 +964,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition, true, eyeIndex);
 	float screenNoise = Random::InterleavedGradientNoise(Stereo::EyeStableNoiseCoord(input.HPosition.xy, SharedData::BufferDim.xy), SharedData::FrameCount);
 
-	if (!(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::GrassSphereNormal) && !frontFace)
+	const bool sphereNormal = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::GrassSphereNormal) != 0;
+	if (!sphereNormal && !frontFace)
 		normal = -normal;
 
 	float3x3 tbn = 0;
@@ -946,6 +976,23 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// This is because we don't have pre-computed tangents.
 		tbn = GrassLighting::CalculateTBN(normal, -input.WorldPosition.xyz, input.TexCoord.xy);
 		normal = normalize(mul(normalColor, tbn));
+	}
+
+	float3 clumpNormal = float3(0, 0, 1);
+	float canopyVisibility = 1;
+	float dirClumpVisibility = 1;
+	float3 specularNormal = normal;
+	const bool useClumpOcclusion = !sphereNormal && !complex;
+	[branch] if (newModel)
+	{
+		viewDirection = SafeNormalizeLighting(viewDirection, float3(0, 0, 1), EPSILON_LENGTH_SQ);
+		normal = SafeNormalizeLighting(normal, float3(0, 0, 1), EPSILON_LENGTH_SQ);
+		clumpNormal = SafeNormalizeLighting(input.ClumpNormal.xyz, normal);
+		canopyVisibility = GrassSurface::CanopyVisibility(input.ClumpNormal.w);
+		if (!sphereNormal)
+			normal = GrassSurface::BlendClumpNormal(normal, clumpNormal);
+		specularNormal = GrassSurface::ViewNormal(normal, viewDirection);
+		dirClumpVisibility = canopyVisibility * (useClumpOcclusion ? GrassSurface::ClumpVisibility(clumpNormal, SharedData::DirLightDirection.xyz) : 1);
 	}
 
 	if (!complex || SharedData::grassLightingSettings.OverrideComplexGrassSettings)
@@ -996,9 +1043,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float vanillaGrassWrapAmount = saturate(input.VertexNormal.w * 10.0) * 0.5;
 	bool useVanillaGrassWrappedLighting = !complex && SharedData::grassLightingSettings.EnableWrappedLighting;
 
-	lightsDiffuseColor += dirLightColor * GetWrappedDiffuseMultiplier(dirLightAngle, vanillaGrassWrapAmount, useVanillaGrassWrappedLighting) * Color::VanillaNormalization();
-	[branch] if (SharedData::foliageLightingSettings.EnableGrassScattering != 0)
-		lightsDiffuseColor += dirLightColor * GetFoliageTransmission(dirLightAngle, dot(viewDirection, SharedData::DirLightDirection.xyz)) * Color::VanillaNormalization();
+	[branch] if (!newModel)
+	{
+		lightsDiffuseColor += dirLightColor * GetWrappedDiffuseMultiplier(dirLightAngle, vanillaGrassWrapAmount, useVanillaGrassWrappedLighting) * Color::VanillaNormalization();
+		[branch] if (SharedData::foliageLightingSettings.EnableGrassScattering != 0)
+			lightsDiffuseColor += dirLightColor * GetFoliageTransmission(dirLightAngle, dot(viewDirection, SharedData::DirLightDirection.xyz)) * Color::VanillaNormalization();
+	}
 
 	float3 vertexColor = Color::ColorToLinear(input.Color.xyz);
 	float vertexAO = max(max(vertexColor.r, vertexColor.g), vertexColor.b);
@@ -1016,6 +1066,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif  // SKYLIGHTING
 
 	float3 albedo = baseColor.xyz * vertexColor;
+	float snowCoverage = 0;
 #			if defined(SNOW_COVER)
 	[branch] if (SnowCover::IsActive())
 	{
@@ -1027,7 +1078,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		SnowCover::GrassSnowState snow = SnowCover::GetGrassSnowState(normal, input.WorldPosition.xyz, input.TexCoord.xy, viewPosition.xyz, snowSkyVisibility, complex, eyeIndex, TexBaseSampler);
 		SnowCover::FireMeltSample fireMelt = (SnowCover::FireMeltSample)0;
 		albedo = ApplyGrassSnowMeltDarkening(albedo, snow.footprint, fireMelt);
-		SnowCover::ApplyGrassSnow(albedo, snow, false, true, fireMelt);
+		snowCoverage = SnowCover::ApplyGrassSnow(albedo, snow, false, true, fireMelt).Coverage;
 	}
 #			endif
 
@@ -1037,10 +1088,23 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		dirSoftShadow = min(dirSoftShadow, skylightingShadowVisibility);
 #			endif
 
-	float3 subsurfaceColor = unshadowedDirLightColor * dirSoftShadow * GetSoftLightMultiplier(dirLightAngle, softLightRolloff) * Color::VanillaNormalization();
+	GrassSurface::Surface surface = (GrassSurface::Surface)0;
+	float3 subsurfaceColor = 0;
+	[branch] if (newModel)
+	{
+		float opacity = 1 - 0.5 * saturate(SharedData::grassLightingSettings.SubsurfaceScatteringAmount) * (1 - snowCoverage);
+		surface = GrassSurface::CreateSurface(albedo, albedo, opacity, SharedData::grassLightingSettings.SubsurfaceBalance, false);
+		GrassSurface::DirectScattering(surface, unshadowedDirLightColor * Color::VanillaNormalization(), dirLightAngle,
+			useVanillaGrassWrappedLighting ? vanillaGrassWrapAmount : 0, dirShadow * dirDetailShadow * dirClumpVisibility,
+			dirSoftShadow * dirClumpVisibility, GrassSurface::BackVisibility(faceNormal, SharedData::DirLightDirection.xyz), lightsDiffuseColor, subsurfaceColor);
+		dirLightColor *= dirClumpVisibility;
+		[branch] if (SharedData::foliageLightingSettings.EnableGrassScattering != 0)
+			lightsDiffuseColor += albedo * dirLightColor * GetFoliageTransmission(dirLightAngle, dot(viewDirection, SharedData::DirLightDirection.xyz)) * Color::VanillaNormalization();
+	}
+	else subsurfaceColor = unshadowedDirLightColor * dirSoftShadow * GetSoftLightMultiplier(dirLightAngle, softLightRolloff) * Color::VanillaNormalization();
 
 	if (GRASS_DETAILED(complex))
-		lightsSpecularColor += GrassLighting::GetLightSpecularInput(SharedData::DirLightDirection.xyz, viewDirection, normal, dirLightColor, SharedData::grassLightingSettings.Glossiness) * Color::VanillaNormalization() * Color::MoonReflectionMultiplier();
+		lightsSpecularColor += GrassLighting::GetLightSpecularInput(SharedData::DirLightDirection.xyz, viewDirection, specularNormal, dirLightColor, SharedData::grassLightingSettings.Glossiness) * Color::VanillaNormalization() * Color::MoonReflectionMultiplier();
 
 #			if defined(LIGHT_LIMIT_FIX)
 	uint clusterIndex = 0;
@@ -1081,23 +1145,38 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					lightShadow *= shadowComponent;
 				}
 
-				float3 normalizedLightDirection = normalize(lightDirection);
+				float3 normalizedLightDirection = SafeNormalizeLighting(lightDirection, normal);
+				[branch] if (newModel)
+					lightShadow *= canopyVisibility * (useClumpOcclusion ? GrassSurface::ClumpVisibility(clumpNormal, normalizedLightDirection) : 1);
 
 				lightColor *= lightShadow;
 
 				float lightAngle = dot(normal, normalizedLightDirection);
 				float3 lightDiffuseColor;
 
-				lightDiffuseColor = lightColor * GetWrappedDiffuseMultiplier(lightAngle, vanillaGrassWrapAmount, useVanillaGrassWrappedLighting);
-				[branch] if (SharedData::foliageLightingSettings.EnableGrassScattering != 0)
-					lightDiffuseColor += lightColor * GetFoliageTransmission(lightAngle, dot(viewDirection, normalizedLightDirection));
+				[branch] if (newModel)
+				{
+					float3 transmission;
+					GrassSurface::DirectScattering(surface, lightColor, lightAngle,
+						useVanillaGrassWrappedLighting ? vanillaGrassWrapAmount : 0, 1, 1,
+						GrassSurface::BackVisibility(faceNormal, normalizedLightDirection), lightDiffuseColor, transmission);
+					subsurfaceColor += transmission * Color::VanillaNormalization();
+					[branch] if (SharedData::foliageLightingSettings.EnableGrassScattering != 0)
+						lightDiffuseColor += albedo * lightColor * GetFoliageTransmission(lightAngle, dot(viewDirection, normalizedLightDirection));
+				}
+				else
+				{
+					lightDiffuseColor = lightColor * GetWrappedDiffuseMultiplier(lightAngle, vanillaGrassWrapAmount, useVanillaGrassWrappedLighting);
+					[branch] if (SharedData::foliageLightingSettings.EnableGrassScattering != 0)
+						lightDiffuseColor += lightColor * GetFoliageTransmission(lightAngle, dot(viewDirection, normalizedLightDirection));
 
-				subsurfaceColor += lightColor * GetSoftLightMultiplier(lightAngle, softLightRolloff) * Color::VanillaNormalization();
+					subsurfaceColor += lightColor * GetSoftLightMultiplier(lightAngle, softLightRolloff) * Color::VanillaNormalization();
+				}
 
 				lightsDiffuseColor += lightDiffuseColor * Color::VanillaNormalization();
 
 				if (complex)
-					lightsSpecularColor += GrassLighting::GetLightSpecularInput(normalizedLightDirection, viewDirection, normal, lightColor, SharedData::grassLightingSettings.Glossiness) * Color::VanillaNormalization();
+					lightsSpecularColor += GrassLighting::GetLightSpecularInput(normalizedLightDirection, viewDirection, specularNormal, lightColor, SharedData::grassLightingSettings.Glossiness) * Color::VanillaNormalization();
 			}
 		}
 	}
@@ -1118,9 +1197,17 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			endif
 
 	directionalAmbientColor = Color::ApplyAmbientBalance(directionalAmbientColor);
-	diffuseColor += directionalAmbientColor;
-	diffuseColor *= albedo;
-	diffuseColor += subsurfaceColor * albedo;
+	[branch] if (newModel)
+	{
+		albedo = surface.reflection * canopyVisibility;
+		diffuseColor += directionalAmbientColor * albedo + subsurfaceColor;
+	}
+	else
+	{
+		diffuseColor += directionalAmbientColor;
+		diffuseColor *= albedo;
+		diffuseColor += subsurfaceColor * albedo;
+	}
 
 	directionalAmbientColor *= albedo;
 
@@ -1132,6 +1219,32 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		Skylighting::ApplySkylighting(diffuseColor, directionalAmbientColor, albedo, skylightingDiffuse);
 	}
 #			endif
+
+	[branch] if (newModel)
+	{
+		float3 samplePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
+		[unroll] for (uint side = 0; side < 2; ++side)
+		{
+			float3 weight = (side == 0 ? surface.frontTransmission : surface.backTransmission) * canopyVisibility;
+			[branch] if (any(weight > 0))
+			{
+				float3 transmissionNormal = side == 0 ? normal : -normal;
+#			if defined(SKYLIGHTING)
+				sh2 probe = skylightingSH;
+				if (side != 0)
+					probe = Skylighting::Sample(samplePosition, transmissionNormal);
+#			endif
+				float3 ambient;
+				diffuseColor += GrassSurface::TransmissionAmbient(weight, transmissionNormal, samplePosition, vertexAO, surface.opacity, ambient
+#			if defined(SKYLIGHTING)
+					,
+					probe
+#			endif
+				);
+				directionalAmbientColor += ambient;
+			}
+		}
+	}
 
 	specularColor += lightsSpecularColor;
 	specularColor *= specColor.w * SharedData::grassLightingSettings.SpecularStrength;

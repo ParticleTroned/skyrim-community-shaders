@@ -10,6 +10,8 @@ cbuffer GrassBatch : register(b9)
 	uint GrassBatchBase;
 	float GrassBatchCollisionDistance;
 	float4 GrassBatchOrigin;
+	float GrassBatchCanopyHeight;
+	float3 GrassBatchPadding;
 };
 
 StructuredBuffer<GrassInstanceExtra> GrassInstanceExtras : register(t2);

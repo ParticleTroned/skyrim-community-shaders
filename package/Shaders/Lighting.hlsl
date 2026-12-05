@@ -4858,6 +4858,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	specularColor *= complexSpecular;
 #	endif  // defined (EMAT) && defined(ENVMAP)
 
+#	if defined(TRUE_PBR) && defined(SKYLIGHTING)
+	// Ambient multibounce uses material reflectance before the scene-lighting scale.
+	float3 skylightingAlbedo = indirectLobeWeights.diffuse * vertexColor.xyz;
+#	endif
 #	if defined(LOD_LAND_BLEND) && defined(TRUE_PBR)
 	{
 		lodLandDiffuseColor += directionalAmbientColor;
@@ -4866,6 +4870,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		specularColor = lerp(specularColor * Color::PBRLightingScale, 0, lodLandBlendFactor);
 		indirectLobeWeights.diffuse = lerp(indirectLobeWeights.diffuse * Color::PBRLightingScale, vertexColor * lodLandColor.xyz * lodLandFadeFactor, lodLandBlendFactor);
+#		if defined(SKYLIGHTING)
+		skylightingAlbedo = lerp(skylightingAlbedo, vertexColor * lodLandColor.xyz * lodLandFadeFactor, lodLandBlendFactor);
+#		endif
 		indirectLobeWeights.specular = lerp(indirectLobeWeights.specular, 0, lodLandBlendFactor);
 		material.Roughness = lerp(material.Roughness, 1, lodLandBlendFactor);
 	}
@@ -4929,7 +4936,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (!(SharedData::iblSettings.EnableIBL || useStaticIBL))
 #		endif
 	{
-		Skylighting::ApplySkylighting(color.xyz, directionalAmbientColor, outputAlbedo, skylightingDiffuse);
+		Skylighting::ApplySkylighting(color.xyz, directionalAmbientColor,
+#		if defined(TRUE_PBR)
+			skylightingAlbedo,
+#		else
+			outputAlbedo,
+#		endif
+			skylightingDiffuse);
 	}
 #	endif
 

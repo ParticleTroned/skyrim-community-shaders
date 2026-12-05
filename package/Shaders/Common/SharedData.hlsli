@@ -64,6 +64,12 @@ namespace SharedData
 		bool EnableWrappedLighting;
 		float ComplexGrassThreshold;
 		uint Enabled;
+		uint EnableNewLightingModel;
+		float PBRWrappedLightingAmount;
+		float SubsurfaceBalance;
+		float CanopyOcclusion;
+		float ClumpShading;
+		uint3 padding;
 	};
 
 	struct CPMSettings

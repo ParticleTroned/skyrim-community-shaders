@@ -225,8 +225,10 @@ namespace
 		uint32_t enabled, eye, base;
 		float collisionDistance;
 		std::array<float, 4> origin;
+		float canopyHeight = -1.f;
+		std::array<float, 3> padding{};
 	};
-	static_assert(sizeof(DrawConstants) == 32 && offsetof(DrawConstants, collisionDistance) == 12);
+	static_assert(sizeof(DrawConstants) == 48 && offsetof(DrawConstants, collisionDistance) == 12 && offsetof(DrawConstants, canopyHeight) == 32);
 	struct Mesh
 	{
 		RE::NiPointer<RE::NiNode> owner;
@@ -235,6 +237,7 @@ namespace
 		uint32_t indexCount = 0;
 		float radius = 0;
 		float coverageRadius = 0;
+		float canopyHeight = -1.f;
 		bool farLOD = false;
 	};
 	using Outcome = GrassPassCache::Outcome;
@@ -3046,6 +3049,7 @@ bool GrassBucketRenderer::Impl::LoadLODMesh(const LODKey& key, Mesh& mesh)
 		return false;
 	mesh.radius = bound.center.Length() + bound.radius;
 	mesh.coverageRadius = bound.radius;
+	mesh.canopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);
 	mesh.farLOD = key.tier == 1;
 	if (!std::isfinite(mesh.radius))
 		return false;
@@ -3408,6 +3412,7 @@ bool GrassBucketRenderer::Impl::PrepareBucket(Bucket& bucket)
 	meshes[0].indices = representative.indices;
 	meshes[0].descriptor = representative.descriptor;
 	meshes[0].indexCount = representative.triangles * 3;
+	meshes[0].canopyHeight = GrassLighting::GetCanopyHeight(representative.bound.center.z, representative.bound.radius);
 	std::array<winrt::com_ptr<ID3D11InputLayout>, 3> meshLayouts;
 	meshLayouts[0].copy_from(Layout(representative.descriptor));
 	if (!meshLayouts[0])
@@ -3572,7 +3577,7 @@ void GrassBucketRenderer::Impl::UploadCulling()
 					const auto index = tier * params.eyes + eye;
 					const uint32_t enabled = 1u | (tier == 2 && plan.meshes[tier].farLOD ? 2u : 0u) |
 					                         (cullingBuckets[slot]->RecordStride() == GrassInstancePacking::kStride ? 4u : 0u);
-					const DrawConstants draw{ enabled, eye, plan.outputBase + index * params.capacity, frameSettings.CollisionDistance, params.origin };
+					const DrawConstants draw{ enabled, eye, plan.outputBase + index * params.capacity, frameSettings.CollisionDistance, params.origin, plan.meshes[tier].canopyHeight };
 					std::memcpy(bytes + kDrawOffset + index * 256, &draw, sizeof(draw));
 				}
 		}

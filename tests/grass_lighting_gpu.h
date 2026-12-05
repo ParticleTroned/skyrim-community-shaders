@@ -53,6 +53,7 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
     input.WorldPosition = float4(input.HPosition.xy, 10, 1);
     input.PreviousWorldPosition = input.WorldPosition;
     input.VertexNormal = float4(0.70710678, 0, 0.70710678, 0);
+    input.ClumpNormal = float4(0, 0, 1, 0);
     input.Color = 1;
     input.TexCoord.xy = input.HPosition.xy * 0.5 + 0.5;
     input.VertexMult = texel == 0 ? 0 : (texel == 1 ? -1 : -2);
@@ -78,7 +79,7 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
 		Check(D3DReflect(pixelCode->GetBufferPointer(), pixelCode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
 		context->ClearState();
 		std::vector<std::unique_ptr<D3D11ShaderTest::ConstantBuffer>> constants;
-		D3D11ShaderTest::ConstantBuffer *features = nullptr, *shared = nullptr, *permutation = nullptr;
+		D3D11ShaderTest::ConstantBuffer *features = nullptr, *shared = nullptr, *permutation = nullptr, *material = nullptr;
 		D3D11_SHADER_DESC shader{};
 		Check(reflection->GetDesc(&shader));
 		for (UINT i = 0; i < shader.ConstantBuffers; ++i) {
@@ -91,8 +92,12 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
 				shared = value.get();
 			if (std::strcmp(buffer.Name, "Permutation::PerShader") == 0)
 				permutation = value.get();
-			if (std::strcmp(buffer.Name, "PerMaterial") == 0)
-				value->SetVariable("PBRParams1", std::array<float, 3>{ .5f, .04f, 0 });
+			if (std::strcmp(buffer.Name, "PerMaterial") == 0) {
+				material = value.get();
+				value->SetVariable("PBRParams1", std::array<float, 3>{ .5f, .04f, 1 });
+				value->SetVariable("PBRParams4", Pixel{ .75f, .5f, .5f, 1 });
+				value->SetVariable("PBRParams5", Pixel{ -1, 0, 0, 0 });
+			}
 			if (std::strcmp(buffer.Name, "VRValues") == 0)
 				value->SetVariable("StereoEnabled", 1.0f);
 			if (std::strcmp(buffer.Name, "PerFrame") == 0)
@@ -101,7 +106,7 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
 				value->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1, 1, 1, 1 });
 			value->Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
 		}
-		Require(features && shared && permutation, "Grass lighting must retain its light, material and feature controls");
+		Require(features && shared && permutation && material, "Grass lighting must retain its light, material and feature controls");
 		features->SetMember("SharedData::adaptiveBalanceSettings", "appearance", AdaptiveBalanceTest::NeutralAppearance());
 		features->SetMember("SharedData::adaptiveBalanceSettings", "directionalLightMult", 1.0f);
 		features->SetMember("SharedData::adaptiveBalanceSettings", "ambientMult", 1.0f);
@@ -130,7 +135,48 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
 		context->PSSetShaderResources(2, 1, normalTexture.GetAddressOf());
 		context->PSSetShaderResources(25, 1, cloudTexture.GetAddressOf());
 		context->PSSetShaderResources(60, 1, terrainTexture.GetAddressOf());
-		return CheckScenarios(vr, *features, *shared, *permutation);
+		const auto modelCases = CheckModel(*features, *shared, *permutation, *material);
+		return modelCases + CheckScenarios(vr, *features, *shared, *permutation);
+	}
+
+	unsigned CheckModel(D3D11ShaderTest::ConstantBuffer& features, D3D11ShaderTest::ConstantBuffer& shared,
+		D3D11ShaderTest::ConstantBuffer& permutation, D3D11ShaderTest::ConstantBuffer& material)
+	{
+		features.SetMember("SharedData::grassLightingSettings", "Enabled", 1u);
+		permutation.SetVariable("Permutation::ExtraShaderDescriptor", 1u | (1u << 5) | (1u << 9) | (1u << 10));
+		permutation.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+		shared.SetVariable("SharedData::DirLightColor", Pixel{});
+		for (const auto* name : { "SharedData::AmbientSHR", "SharedData::AmbientSHG", "SharedData::AmbientSHB" })
+			shared.SetVariable(name, Pixel{});
+		shared.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+		context->PSSetSamplers(6, 1, sampler.GetAddressOf());
+		context->PSSetShaderResources(6, 1, normalTexture.GetAddressOf());
+		material.SetVariable("PBRFlags", 1u);
+		material.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+		features.SetMember("SharedData::grassLightingSettings", "EnableNewLightingModel", 0u);
+		features.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+		const auto legacy = DrawPixels();
+		features.SetMember("SharedData::grassLightingSettings", "EnableNewLightingModel", 1u);
+		features.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+		const auto emissive = DrawPixels();
+		for (UINT texel = 0; texel < 2; ++texel)
+			for (UINT channel = 0; channel < 3; ++channel)
+				Require(std::isfinite(emissive[texel][channel]) && emissive[texel][channel] > .01f && std::abs(legacy[texel][channel]) < 1e-6f,
+					"Authored grass emission must light both detail levels only with the new model enabled");
+		features.SetMember("SharedData::grassLightingSettings", "CanopyOcclusion", 1.0f);
+		features.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+		const auto occludedEmission = DrawPixels();
+		for (UINT texel = 0; texel < 2; ++texel)
+			for (UINT channel = 0; channel < 3; ++channel)
+				Require(std::abs(occludedEmission[texel][channel] - emissive[texel][channel]) < 1e-6f, "Canopy must not shadow self-emission");
+		material.SetVariable("PBRFlags", 0u);
+		material.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+		features.SetMember("SharedData::grassLightingSettings", "CanopyOcclusion", 0.0f);
+		features.SetMember("SharedData::grassLightingSettings", "EnableNewLightingModel", 0u);
+		features.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+		for (const auto* name : { "SharedData::AmbientSHR", "SharedData::AmbientSHG", "SharedData::AmbientSHB" })
+			shared.SetVariable(name, Pixel{ .1f, 0, 0, 0 });
+		return 2;
 	}
 
 	unsigned CheckScenarios(bool vr, D3D11ShaderTest::ConstantBuffer& features,
@@ -166,53 +212,55 @@ PS_INPUT LightingVertex(uint vertex : SV_VertexID) {
 			features.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
 		};
 		unsigned cases = 0;
-		for (bool enhanced : { false, true })
-			for (bool pbr : { false, true })
-				for (bool linear : { false, true }) {
-					features.SetMember("SharedData::grassLightingSettings", "Enabled", UINT(enhanced));
-					features.SetMember("SharedData::linearLightingSettings", "enableLinearLighting", UINT(linear));
-					permutation.SetVariable("Permutation::ExtraShaderDescriptor", 1u | (1u << 5) | (pbr ? (1u << 9) | (1u << 10) : 0u));
-					permutation.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
-					shared.SetVariable("SharedData::DirLightDirection", suns[2].direction);
-					shared.SetVariable("SharedData::DirLightColor", suns[2].color);
-					shared.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
-					setShadow(shadows[0]);
-					const auto ambient = DrawPixels();
-					for (const auto& texel : ambient)
-						for (UINT channel = 0; channel < 3; ++channel)
-							Require(std::isfinite(texel[channel]) && texel[channel] > 1e-4f, "Grass ambient control must remain visible without direct light");
-					for (UINT sun = 0; sun < suns.size(); ++sun) {
-						shared.SetVariable("SharedData::DirLightDirection", suns[sun].direction);
-						shared.SetVariable("SharedData::DirLightColor", suns[sun].color);
+		for (bool newModel : { false, true })
+			for (bool enhanced : { false, true })
+				for (bool pbr : { false, true })
+					for (bool linear : { false, true }) {
+						features.SetMember("SharedData::grassLightingSettings", "EnableNewLightingModel", UINT(newModel));
+						features.SetMember("SharedData::grassLightingSettings", "Enabled", UINT(enhanced));
+						features.SetMember("SharedData::linearLightingSettings", "enableLinearLighting", UINT(linear));
+						permutation.SetVariable("Permutation::ExtraShaderDescriptor", 1u | (1u << 5) | (pbr ? (1u << 9) | (1u << 10) : 0u));
+						permutation.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+						shared.SetVariable("SharedData::DirLightDirection", suns[2].direction);
+						shared.SetVariable("SharedData::DirLightColor", suns[2].color);
 						shared.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
 						setShadow(shadows[0]);
-						const auto unshadowed = DrawPixels();
-						for (UINT texel = 0; texel < unshadowed.size(); ++texel)
+						const auto ambient = DrawPixels();
+						for (const auto& texel : ambient)
 							for (UINT channel = 0; channel < 3; ++channel)
-								Require(std::isfinite(unshadowed[texel][channel]) &&
-											(sun == 2 ? std::abs(unshadowed[texel][channel] - ambient[texel][channel]) < 1e-6f : unshadowed[texel][channel] > ambient[texel][channel] + 1e-4f),
-									"Grass direct-light control must contribute only when the sun is lit");
-						for (const auto& shadow : shadows) {
-							setShadow(shadow);
-							const auto pixels = DrawPixels();
-							const float visibility = (shadow.terrain ? shadow.terrainVisibility : 1) * (shadow.cloud ? shadow.cloudVisibility : 1);
-							for (UINT texel = 0; texel < pixels.size(); ++texel)
-								for (UINT channel = 0; channel < 3; ++channel) {
-									const float expected = ambient[texel][channel] + (unshadowed[texel][channel] - ambient[texel][channel]) * visibility;
-									if (!std::isfinite(pixels[texel][channel]) || std::abs(pixels[texel][channel] - expected) > 1e-5f)
-										throw std::runtime_error("Grass world shadow mismatch: VR=" + std::to_string(vr) +
-																 " enhanced=" + std::to_string(enhanced) + " PBR=" + std::to_string(pbr) + " linear=" + std::to_string(linear) +
-																 " terrain=" + std::to_string(shadow.terrain) + ":" + std::to_string(shadow.terrainVisibility) +
-																 " cloud=" + std::to_string(shadow.cloud) + ":" + std::to_string(shadow.cloudVisibility) +
-																 " sun=" + std::to_string(sun) + " texel=" + std::to_string(texel) + " visibility=" + std::to_string(visibility) +
-																 " expected=" + std::to_string(expected) + " actual=" + std::to_string(pixels[texel][channel]));
-								}
-							for (UINT channel = 0; channel < 3; ++channel)
-								Require(std::abs(pixels[2][channel] - pixels[3][channel]) < 1e-5f, "Billboard lighting must match on both faces");
-							++cases;
+								Require(std::isfinite(texel[channel]) && texel[channel] > 1e-4f, "Grass ambient control must remain visible without direct light");
+						for (UINT sun = 0; sun < suns.size(); ++sun) {
+							shared.SetVariable("SharedData::DirLightDirection", suns[sun].direction);
+							shared.SetVariable("SharedData::DirLightColor", suns[sun].color);
+							shared.Bind(context.Get(), D3D11ShaderTest::Stage::Pixel);
+							setShadow(shadows[0]);
+							const auto unshadowed = DrawPixels();
+							for (UINT texel = 0; texel < unshadowed.size(); ++texel)
+								for (UINT channel = 0; channel < 3; ++channel)
+									Require(std::isfinite(unshadowed[texel][channel]) &&
+												(sun == 2 ? std::abs(unshadowed[texel][channel] - ambient[texel][channel]) < 1e-6f : unshadowed[texel][channel] > ambient[texel][channel] + 1e-4f),
+										"Grass direct-light control must contribute only when the sun is lit");
+							for (const auto& shadow : shadows) {
+								setShadow(shadow);
+								const auto pixels = DrawPixels();
+								const float visibility = (shadow.terrain ? shadow.terrainVisibility : 1) * (shadow.cloud ? shadow.cloudVisibility : 1);
+								for (UINT texel = 0; texel < pixels.size(); ++texel)
+									for (UINT channel = 0; channel < 3; ++channel) {
+										const float expected = ambient[texel][channel] + (unshadowed[texel][channel] - ambient[texel][channel]) * visibility;
+										if (!std::isfinite(pixels[texel][channel]) || std::abs(pixels[texel][channel] - expected) > 1e-5f)
+											throw std::runtime_error("Grass world shadow mismatch: VR=" + std::to_string(vr) +
+																	 " enhanced=" + std::to_string(enhanced) + " PBR=" + std::to_string(pbr) + " linear=" + std::to_string(linear) +
+																	 " terrain=" + std::to_string(shadow.terrain) + ":" + std::to_string(shadow.terrainVisibility) +
+																	 " cloud=" + std::to_string(shadow.cloud) + ":" + std::to_string(shadow.cloudVisibility) +
+																	 " sun=" + std::to_string(sun) + " texel=" + std::to_string(texel) + " visibility=" + std::to_string(visibility) +
+																	 " expected=" + std::to_string(expected) + " actual=" + std::to_string(pixels[texel][channel]));
+									}
+								for (UINT channel = 0; channel < 3; ++channel)
+									Require(std::abs(pixels[2][channel] - pixels[3][channel]) < 1e-5f, "Billboard lighting must match on both faces");
+								++cases;
+							}
 						}
 					}
-				}
 		return cases;
 	}
 };

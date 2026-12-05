@@ -2281,6 +2281,9 @@ namespace SIE
 			grassPS.insert({ "PBRFlags", grassConstants.PBRFlags });
 			grassPS.insert({ "PBRParams1", grassConstants.PBRParams1 });
 			grassPS.insert({ "PBRParams2", grassConstants.PBRParams2 });
+			grassPS.insert({ "PBRParams3", grassConstants.PBRParams3 });
+			grassPS.insert({ "PBRParams4", grassConstants.PBRParams4 });
+			grassPS.insert({ "PBRParams5", grassConstants.PBRParams5 });
 
 			auto& particleVS = result[static_cast<size_t>(RE::BSShader::Type::Particle)]
 									 [static_cast<size_t>(ShaderClass::Vertex)];

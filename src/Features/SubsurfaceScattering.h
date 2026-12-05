@@ -62,11 +62,16 @@ public:
 		float4 HumanProfile;
 		float SSSS_FOVY;
 		uint BurleySamples;
-		uint pad[2];
+		uint ActiveDim[2];
 		float4 MeanFreePathBase;
 		float4 MeanFreePathHuman;
+		uint BufferDim[2];
+		uint pad[2];
 	};
 	STATIC_ASSERT_ALIGNAS_16(BlurCB);
+	static_assert(sizeof(BlurCB) == 768);
+	static_assert(offsetof(BlurCB, ActiveDim) == 712);
+	static_assert(offsetof(BlurCB, BufferDim) == 752);
 
 	ConstantBuffer* blurCB = nullptr;
 	BlurCB blurCBData{};

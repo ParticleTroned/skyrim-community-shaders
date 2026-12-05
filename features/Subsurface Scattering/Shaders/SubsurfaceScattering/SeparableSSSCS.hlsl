@@ -15,14 +15,17 @@ cbuffer PerFrameSSS : register(b1)
 	float4 HumanProfile;
 	float SSSS_FOVY;
 	uint BurleySamples;
-	uint2 pad;
+	uint2 SSSActiveDim;
 	float4 MeanFreePathBase;
 	float4 MeanFreePathHuman;
+	uint2 SSSBufferDim;
+	uint2 pad;
 };
 
 #include "Common/Color.hlsli"
 #include "Common/Random.hlsli"
 #include "Common/SharedData.hlsli"
+#include "SubsurfaceScattering/Viewport.hlsli"
 
 #if defined(BURLEY)
 #	include "SubsurfaceScattering/Burley.hlsli"
@@ -32,11 +35,22 @@ cbuffer PerFrameSSS : register(b1)
 
 [numthreads(8, 8, 1)] void main(uint3 DTid : SV_DispatchThreadID) {
 	// Early exit if dispatch thread is outside screen bounds
-	if (any(DTid.xy >= uint2(SharedData::BufferDim.xy)))
+	if (any(DTid.xy >= SSSBufferDim))
 		return;
 
 	float2 texCoord = (DTid.xy + 0.5) * SharedData::BufferDim.zw;
-	uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(texCoord);
+	// Preserve padding in the produced diffuse rectangle without sampling inactive masks.
+	if (any(DTid.xy >= SSSActiveDim)) {
+#if defined(BURLEY)
+		SSSRW[DTid.xy] = ColorTexture[DTid.xy];
+#elif defined(HORIZONTAL)
+		float4 color = ColorTexture[DTid.xy];
+		color.rgb = Color::IrradianceToLinear(color.rgb);
+		SSSRW[DTid.xy] = color;
+#endif
+		return;
+	}
+	uint eyeIndex = SSSGetEyeIndex(DTid.xy);
 
 #if defined(BURLEY)
 
@@ -61,7 +75,7 @@ cbuffer PerFrameSSS : register(b1)
 	float humanClass = MaskTexture[DTid.xy].y;
 	bool humanProfile = humanClass > 0.5;
 
-	float4 color = SSSSBlurCS(DTid.xy, texCoord, float2(1.0, 0.0), sssAmount, humanProfile);
+	float4 color = SSSSBlurCS(DTid.xy, eyeIndex, float2(1.0, 0.0), sssAmount, humanProfile);
 	SSSRW[DTid.xy] = max(0, color);
 
 #else
@@ -73,7 +87,7 @@ cbuffer PerFrameSSS : register(b1)
 		bool humanProfile = humanClass > 0.5;
 
 		float4 originalColor = SSSRW[DTid.xy];
-		float4 color = SSSSBlurCS(DTid.xy, texCoord, float2(0.0, 1.0), sssAmount, humanProfile);
+		float4 color = SSSSBlurCS(DTid.xy, eyeIndex, float2(0.0, 1.0), sssAmount, humanProfile);
 		color.rgb = Color::IrradianceToGamma(color.rgb);
 		SSSRW[DTid.xy] = float4(color.rgb, originalColor.a);
 	}

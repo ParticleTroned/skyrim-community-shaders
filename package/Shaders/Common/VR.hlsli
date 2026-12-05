@@ -246,8 +246,12 @@ namespace Stereo
 	*/
 	int2 ClampToEyeBounds(int2 px, uint eyeIndex, float2 frameDim)
 	{
+#ifdef VR
 		int halfWidth = (int)((uint)frameDim.x >> 1);
 		px.x = clamp(px.x, eyeIndex == 0 ? 0 : halfWidth, eyeIndex == 0 ? (halfWidth - 1) : ((int)frameDim.x - 1));
+#else
+		px.x = clamp(px.x, 0, (int)frameDim.x - 1);
+#endif
 		px.y = clamp(px.y, 0, (int)frameDim.y - 1);
 		return px;
 	}

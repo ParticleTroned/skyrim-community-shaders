@@ -5441,6 +5441,37 @@ if(BUILD_CONTROLLER_TESTS)
         tests/overlay_policy_test.cpp
     )
     add_controller_test(overlay_frame_timing_test OverlayFrameTiming tests/overlay_frame_timing_test.cpp)
+    add_controller_test(cloud_occlusion_test CloudOcclusion tests/cloud_occlusion_test.cpp)
+    set(_cloud_occlusion_dir "${CMAKE_CURRENT_BINARY_DIR}/cloud_occlusion_test")
+    set(_cloud_occlusion_headers)
+    foreach(_part members methods)
+        list(
+            APPEND _cloud_occlusion_headers
+            "${_cloud_occlusion_dir}/cloud_occlusion_${_part}.h"
+        )
+    endforeach()
+    list(
+        APPEND _cloud_occlusion_headers
+        "${_cloud_occlusion_dir}/cloud_frame_checker.h"
+    )
+    add_custom_command(
+        OUTPUT ${_cloud_occlusion_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_cloud_occlusion_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_cloud_occlusion.cmake"
+        DEPENDS
+            tests/extract_cloud_occlusion.cmake
+            src/Features/CloudShadows.cpp
+            src/Features/CloudShadows.h
+            src/Utils/Game.h
+        VERBATIM
+    )
+    target_sources(cloud_occlusion_test PRIVATE ${_cloud_occlusion_headers})
+    target_include_directories(
+        cloud_occlusion_test
+        PRIVATE "${_cloud_occlusion_dir}"
+    )
     set(_stable_menu_test_dir "${CMAKE_CURRENT_BINARY_DIR}/vr_stable_menu_test")
     set(_stable_menu_test_headers)
     foreach(_part path snapshots proof observation)

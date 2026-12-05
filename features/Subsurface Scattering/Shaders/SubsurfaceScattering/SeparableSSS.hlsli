@@ -93,7 +93,7 @@
 
 float4 SSSSBlurCS(
 	uint2 DTid,
-	float2 texcoord,
+	uint eyeIndex,
 	float2 dir,
 	float sssAmount,
 	bool humanProfile)
@@ -124,30 +124,23 @@ float4 SSSSBlurCS(
 	float scale = distanceToProjectionWindow / depthM;
 
 	// Calculate the final step to fetch the surrounding pixels:
-	float2 finalStep = scale * SharedData::BufferDim.xy * dir;
+	float2 finalStep = scale * float2(SSSActiveDim) * dir;
 	finalStep *= sssAmount;
 	finalStep *= profile.x;  // Modulate it using the profile
 	finalStep *= 1.0 / 3.0;  // Divide by 3 as the kernels range from -3 to 3.
 
 #if defined(VR)
-	finalStep.x *= 0.5;                 // Halve horizontal screen resolution
-	uint eyeIndex = texcoord.x >= 0.5;  // 0 = left 1 = right
-	uint bufferDimHalfX = uint(SharedData::BufferDim.x * 0.5);
-	uint2 minCoord = uint2(eyeIndex ? bufferDimHalfX : 0, 0);
-	uint2 maxCoord = uint2(eyeIndex ? SharedData::BufferDim.x : bufferDimHalfX, SharedData::BufferDim.y);
-#else
-	uint2 minCoord = uint2(0, 0);
-	uint2 maxCoord = uint2(SharedData::BufferDim.x, SharedData::BufferDim.y);
+	finalStep.x *= 0.5;
 #endif
+	float2 minPixel, maxPixel;
+	SSSGetSampleBounds(eyeIndex, minPixel, maxPixel);
 
 	// Accumulate the other samples:
 	for (uint i = kernelOffset + 1; i < kernelOffset + SSSS_N_SAMPLES; i++) {
 		float2 offset = Kernels[i].a * finalStep;
 
-		uint2 coords = DTid.xy + int2(offset + 0.5);
-
-		// Clamp for dynamic resolution
-		coords = clamp(coords, minCoord, maxCoord);
+		float2 samplePixel = float2(DTid.xy) + round(offset);
+		uint2 coords = uint2(clamp(samplePixel, minPixel, maxPixel));
 
 		float3 color = ColorTexture[coords].rgb;
 

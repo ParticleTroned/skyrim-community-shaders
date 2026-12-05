@@ -537,6 +537,7 @@ void State::Draw(bool isCompute)
 			globals::features::snowCover.ResetRuntimeStateAfterGameLoad();
 			globals::features::grassCollision.ResetRuntimeStateAfterGameLoad();
 			globals::features::skin.ResetRuntimeStateAfterGameLoad();
+			globals::features::cloudShadows.ResetRuntimeStateAfterGameLoad();
 			pendingPostLoadRuntimeReset = false;
 			logger::info("Applied deferred post-load runtime reset");
 		}

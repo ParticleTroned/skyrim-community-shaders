@@ -8,6 +8,7 @@
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/D3D.h"
+#include "Utils/Finite.h"
 
 #include <algorithm>
 #include <cmath>
@@ -446,6 +447,14 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(bool a_deferCopy)
 		blurCBData.HumanProfile = { settings.HumanProfile.BlurRadius, settings.HumanProfile.Thickness, 0, 0 };
 
 		blurCBData.BurleySamples = settings.BurleySamples;
+		const auto activeSize = Util::ConvertToDynamic(globals::state->screenSize, true);
+		blurCBData.BufferDim[0] = blurHorizontalTemp->desc.Width;
+		blurCBData.BufferDim[1] = blurHorizontalTemp->desc.Height;
+		// These bounds also cover the rounded dispatch tail and reduced temporary.
+		blurCBData.ActiveDim[0] = static_cast<uint32_t>(std::lround(Util::ClampFinite(activeSize.x, 1.0f, static_cast<float>(blurCBData.BufferDim[0]), 1.0f)));
+		blurCBData.ActiveDim[1] = static_cast<uint32_t>(std::lround(Util::ClampFinite(activeSize.y, 1.0f, static_cast<float>(blurCBData.BufferDim[1]), 1.0f)));
+		if (globals::game::isVR && blurCBData.ActiveDim[0] < 2)
+			return {};
 
 		blurCBData.MeanFreePathBase = settings.MeanFreePathBase;
 		blurCBData.MeanFreePathHuman = settings.MeanFreePathHuman;

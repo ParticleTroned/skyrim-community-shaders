@@ -105,20 +105,27 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 
 	float2 uvScale = (GAME_UNIT_TO_CM * 0.1f * (0.5f / tan(0.5 * radians(SSSS_FOVY)))) / centerDepth;  // Scale in mm
 
+	uvScale *= float2(SSSActiveDim) * SharedData::BufferDim.zw;
+	float2 minPixel, maxPixel;
+	SSSGetSampleBounds(eyeIndex, minPixel, maxPixel);
+
 	// center sample weight
 	float centerRadius = 0.5f * (SharedData::BufferDim.z / uvScale.x + SharedData::BufferDim.w / uvScale.y);
 	float centerRadiusCDF = GetBurleyCDF(d, centerRadius, 0).x;
 	float3 centerWeight = GetBurleyCDF(d3d, centerRadius, 0);
 
-	int3 seed = int3(DTid.xy, 0);
-	int seedStart = Random::pcg3d(int3(seed.xy, SharedData::FrameCount)).x;
+	uint rngState = Random::pcg3d(uint3(DTid.xy, SharedData::FrameCount)).x;
+	float jitter = Random::f1(rngState);
+	float rotation = Random::f1(rngState);
+	float inverseSampleCount = rcp((float)BurleySamples);
 
 	[loop] for (int i = 0; i < (int)BurleySamples; ++i)
 	{
-		seed.z = seedStart++;
-		float2 rand = float2(Random::pcg3d(seed).xy) / 4294967296.0f;  // to [0, 1)
+		float2 rand = float2((i + jitter) * inverseSampleCount, Random::R1Sequence(i, rotation));
 
 		rand.x = centerRadiusCDF + rand.x * (1.0f - centerRadiusCDF);
+		// Float rounding can reach one even when jitter is below one; log(0) is unbounded.
+		rand.x = min(rand.x, asfloat(0x3f7fffff));
 
 		// generate radius & angle for sampling
 		float radius = max(RadiusApprox(d, rand.x), 1e-5f);
@@ -131,9 +138,8 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 		uvOffset.y *= sin(theta);
 
 		float2 sampleUV = texCoord + uvOffset;
-		// Keep Burley diffusion samples inside the current eye's SBS half in VR.
-		float2 clampedUV = saturate(Stereo::ClampToEyeUV(sampleUV, eyeIndex));
-		uint2 samplePixcoord = uint2(clampedUV * SharedData::BufferDim.xy);
+		// Clamp before integer conversion so large or negative offsets cannot wrap.
+		uint2 samplePixcoord = uint2(clamp(sampleUV * SharedData::BufferDim.xy, minPixel, maxPixel));
 		float maskSample = MaskTexture[samplePixcoord].x;
 		bool mask = maskSample > 1e-5f;
 

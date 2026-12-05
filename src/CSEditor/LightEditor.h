@@ -3,6 +3,7 @@
 #include "LightPicker.h"
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -25,6 +26,14 @@ struct LightEditor
 {
 	/** @brief Draw the light editor ImGui settings panel. */
 	void DrawSettings();
+	/** @brief Ask before leaving an edited light; return true if the continuation ran immediately. */
+	bool RequestDiscard(std::function<void()> continuation);
+	/** @brief Render the pending save/discard/cancel decision from the editor root. */
+	void DrawDiscardPrompt();
+	/** @brief Resolve a pending decision; a failed write preserves the edits and continuation. */
+	bool ResolveDiscardPrompt(bool save, bool discard, bool remember = false);
+	[[nodiscard]] bool HasDiscardPrompt() const { return static_cast<bool>(discardContinuation); }
+	[[nodiscard]] bool HasUnwrittenChanges() const;
 	/** @brief Enables or disables editing, restoring live state and cancelling transient work on disable. */
 	void SetEnabled(bool value);
 	[[nodiscard]] bool IsEnabled() const { return enabled; }
@@ -60,6 +69,22 @@ struct LightEditor
 	bool ApplyOverrides(RE::NiLight* niLight, ISLCommon::RuntimeLightDataExt* runtimeData) const;
 
 private:
+	struct LightInfo;
+	void DrawPanes();
+	void DrawLightList();
+	void UpdateHoverFlash(const LightInfo& light);
+	void DrawInspector();
+	void DrawAdjustments();
+	void DrawFlags();
+	float topPaneRatio = 0.55f;
+	float listPaneRatio = 0.45f;
+	float splitDragOffset = 0.0f;
+	std::string lightSearch;
+	std::vector<size_t> visibleLights;
+	std::function<void()> discardContinuation;
+	bool rememberDiscard = false;
+	bool promptReloadPending = false;
+	int lightListFrame = -1;
 	bool enabled = false;
 	bool disableInvSqLights = false;
 	bool disableRegularLights = false;
@@ -148,6 +173,7 @@ private:
 	std::vector<LightInfo> lights = {};
 	std::unordered_map<RE::TESObjectREFR*, uint32_t> lightsAttached = {};
 
+	LightInfo pinnedLight = {};
 	LightInfo selected = {};
 	LightInfo previous = {};
 	LightInfo savedSelection = {};

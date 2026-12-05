@@ -280,7 +280,10 @@ void CSEditor::ToggleEditorWindow()
 		return;
 	if (!editorWindow->open)
 		EnsureDataLoaded();
-	editorWindow->open = !editorWindow->open;
+	if (editorWindow->open)
+		editorWindow->RequestClose();
+	else
+		editorWindow->open = true;
 }
 
 void CSEditor::ApplySavedEditorOverrides()

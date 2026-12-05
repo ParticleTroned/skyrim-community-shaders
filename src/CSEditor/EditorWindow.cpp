@@ -26,7 +26,7 @@
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EditorWindow::Settings::PaletteColorEntry, r, g, b, useCount, lastUsedTime, isFavorite)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EditorWindow::Settings::PaletteValueEntry, name, value, useCount, lastUsedTime, isFavorite)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EditorWindow::Settings::PaletteFavoriteColor, hasValue, r, g, b)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EditorWindow::Settings, recordMarkers, markedRecords, autoApplyChanges, useTextButtons, enableInheritFromParent, editorUIScale, favoriteWidgets, recentWidgets, maxRecentWidgets, showViewport, widgetTypeSizes, paletteColors, paletteValues, paletteFavorites)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(EditorWindow::Settings, recordMarkers, markedRecords, autoApplyChanges, skipToolDiscardPrompt, useTextButtons, enableInheritFromParent, editorUIScale, favoriteWidgets, recentWidgets, maxRecentWidgets, showViewport, widgetTypeSizes, paletteColors, paletteValues, paletteFavorites)
 
 void DrawIconStar(ImVec2 center, float radius, ImU32 color, bool filled)
 {
@@ -251,9 +251,7 @@ void EditorWindow::ShowObjectsWindow()
 			}
 
 			if (m_selectedCategory == "Light Editor") {
-				BeginScrollableContent("##LightEditorScroll");
 				lightEditor.DrawSettings();
-				EndScrollableContent();
 				ImGui::EndChild();
 				ImGui::EndTable();
 				ImGui::End();
@@ -1311,7 +1309,7 @@ void EditorWindow::RenderUI()
 		// Close button
 		ImGui::SetCursorScreenPos(ImVec2(xButtonX, cursorY));
 		if (Util::ErrorButton("X", ImVec2(closeButtonSize, closeButtonSize)))
-			open = false;
+			RequestClose();
 		Util::AddTooltip("Close CSX Editor (Esc)");
 
 		ImGui::PopClipRect();  // End bottom-border clip rect
@@ -1347,6 +1345,7 @@ void EditorWindow::RenderUI()
 	CSXEditorLayout::ApplyDefaults(layout->browser, layoutCond);
 	lightEditor.GatherLights();
 	ShowObjectsWindow();
+	lightEditor.DrawDiscardPrompt();
 
 	if (settings.showViewport) {
 		CSXEditorLayout::ApplyDefaults(layout->viewport, layoutCond);
@@ -1517,6 +1516,24 @@ void EditorWindow::OpenCellLightingWidget(RE::TESObjectCELL* cell, bool showNoti
 	currentCellLightingWidget->SetOpen(true);
 	if (requestFocus)
 		currentCellLightingWidget->RequestFocus();
+}
+
+bool EditorWindow::RequestClose()
+{
+	return lightEditor.RequestDiscard([this] { open = false; });
+}
+
+bool EditorWindow::SetSkipToolDiscardPrompt(bool value)
+{
+	if (settings.skipToolDiscardPrompt == value)
+		return true;
+	const bool previous = settings.skipToolDiscardPrompt;
+	settings.skipToolDiscardPrompt = value;
+	if (Save())
+		return true;
+	settings.skipToolDiscardPrompt = previous;
+	SaveSettings();
+	return false;
 }
 
 void EditorWindow::UpdateOpenState()
@@ -1759,6 +1776,11 @@ void EditorWindow::ShowSettingsWindow()
 			Util::AddTooltip("Show checkboxes to copy settings from parent weather (editor-only feature)");
 
 			ImGui::Separator();
+			bool discardWithoutAsking = settings.skipToolDiscardPrompt;
+			if (Util::Widgets::Checkbox("Discard unwritten light changes without asking", &discardWithoutAsking))
+				SetSkipToolDiscardPrompt(discardWithoutAsking);
+			Util::AddTooltip("Switching lights or closing the editor discards light edits not written to Light Placer. Disable to restore Save / Discard / Cancel.");
+			ImGui::Separator();
 			ImGui::TextUnformatted("UI Scale");
 			ImGui::Spacing();
 
@@ -1910,7 +1932,7 @@ void EditorWindow::DeleteRecordMarker(const std::string& name)
 	Save();
 }
 
-void EditorWindow::Save()
+bool EditorWindow::Save()
 {
 	const auto file = Util::PathHelpers::GetCommunityShaderPath() / std::format("{}.json", settingsFilename);
 
@@ -1922,11 +1944,14 @@ void EditorWindow::Save()
 		if (!Util::FileHelpers::WriteTextFileAtomic(file, j.dump(1), errorMessage)) {
 			logger::warn("Failed to save settings file ({}): {}", file.string(), errorMessage);
 			ShowNotification("Editor settings not saved: " + errorMessage, Util::Colors::GetError());
+			return false;
 		}
 	} catch (const std::exception& e) {
 		logger::warn("Error serializing settings file ({}): {}", file.string(), e.what());
 		ShowNotification("Editor settings not saved: " + std::string(e.what()), Util::Colors::GetError());
+		return false;
 	}
+	return true;
 }
 
 void EditorWindow::Load()

@@ -3,6 +3,7 @@
 #include "Features/InverseSquareLighting.h"
 #include "Features/LightLimitFix.h"
 #include "Globals.h"
+#include "LightEditorPolicy.h"
 #include "Menu.h"
 #include "RE/B/BSLight.h"
 #include "RE/B/BSShadowLight.h"
@@ -489,35 +490,50 @@ std::string LightEditor::LighEdidForFormId(RE::FormID formId)
 	return edid ? *edid : std::string{};
 }
 
+namespace
+{
+	void LightSection(const char* label)
+	{
+		const auto start = ImGui::GetCursorScreenPos();
+		const float right = start.x + ImGui::GetContentRegionAvail().x;
+		ImGui::SetCursorScreenPos({ std::max(start.x, right - ImGui::CalcTextSize(label).x), start.y });
+		ImGui::TextDisabled("%s", label);
+		const auto min = ImGui::GetItemRectMin();
+		const float end = min.x - ImGui::GetStyle().ItemSpacing.x;
+		if (end > start.x) {
+			const float y = (min.y + ImGui::GetItemRectMax().y) * 0.5f;
+			ImGui::GetWindowDrawList()->AddLine({ start.x, y }, { end, y }, ImGui::GetColorU32(ImGuiCol_Separator));
+		}
+	}
+}
+
 void LightEditor::DrawSettings()
 {
 	if (State::GetSingleton()->IsPersistentMutationBlocked()) {
 		ImGui::TextDisabled("Light Editor is unavailable while persistent mutations are blocked.");
 		return;
 	}
-
 	bool requestedEnabled = enabled;
-	if (Util::Widgets::Checkbox("Enable Light Editor", &requestedEnabled))
-		SetEnabled(requestedEnabled);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s",
-			"Preview light edits live. Save Light Placer lights to their JSON configs. Intended for editing, not gameplay.");
+	if (Util::Widgets::Checkbox("Enable Light Editor", &requestedEnabled)) {
+		if (requestedEnabled)
+			SetEnabled(true);
+		else
+			RequestDiscard([this] { SetEnabled(false); });
 	}
-
 	if (!enabled)
 		return;
-
-	ImGui::Spacing();
-	ImGui::Text("%s", "Light Editor");
-	ImGui::Separator();
-
-	const bool isAttaching = (attachPhase != AttachPhase::Idle);
-	if (isAttaching) {
-		ImGui::TextColored(Util::Colors::GetInfo(), "%s", "Attaching light, please wait...");
-		ImGui::Separator();
-		ImGui::BeginDisabled();
+	ImGui::Text("Light Editor | %u lights | %u casting shadows", totalLightCount, activeShadowLightCount);
+	ImGui::SameLine();
+	Util::Widgets::Checkbox("Log Mode", &extendedLogMode);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::Text("%s", "Extend slider ranges and use a logarithmic scale.");
 	}
 
+	const bool isAttaching = attachPhase != AttachPhase::Idle;
+	if (isAttaching)
+		ImGui::TextColored(Util::Colors::GetInfo(), "%s", "Attaching light, please wait...");
+	ImGui::BeginDisabled(isAttaching || HasDiscardPrompt());
+	const SKSE::stl::scope_exit endDisabled([] { ImGui::EndDisabled(); });
 	Util::Widgets::Checkbox("Disable Regular Falloff Lights", &disableRegularLights);
 	Util::Widgets::Checkbox("Disable Inverse Square Falloff Lights", &disableInvSqLights);
 
@@ -538,12 +554,14 @@ void LightEditor::DrawSettings()
 
 	ImGui::SameLine();
 	if (ImGui::Button("Reload LP")) {
-		QueueReselectCurrentLP();  // capture before RestoreOriginal clears lpInfo/activeRefr
-		RestoreOriginal();
-		previous = {};
-		waitFrames = 3;
-		ScheduleConsoleCommand("reloadlp");
-		EditorWindow::GetSingleton()->ShowNotification("Reloading Light Placer configs...", Util::Colors::GetInfo());
+		RequestDiscard([this] {
+			QueueReselectCurrentLP();
+			RestoreOriginal();
+			previous = {};
+			waitFrames = 3;
+			ScheduleConsoleCommand("reloadlp");
+			EditorWindow::GetSingleton()->ShowNotification("Reloading Light Placer configs...", Util::Colors::GetInfo());
+		});
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("%s", "Reload all Light Placer JSON configs in-game (reloadlp).");
@@ -560,10 +578,59 @@ void LightEditor::DrawSettings()
 
 	ImGui::Separator();
 
-	ImGui::Text("Total Lights: %u", totalLightCount);
-	ImGui::Text("Active Shadow Lights: %u", activeShadowLightCount);
-	ImGui::Separator();
+	DrawPanes();
+}
 
+void LightEditor::DrawPanes()
+{
+	const ImVec2 origin = ImGui::GetCursorScreenPos();
+	const ImVec2 available = ImGui::GetContentRegionAvail();
+	const float scale = Util::GetUIScale();
+	const float divider = 8.0f * scale;
+	if (!std::isfinite(available.x) || !std::isfinite(available.y) || available.x <= divider + 2 || available.y <= divider + 2)
+		return;
+	if (EditorWindow::GetSingleton()->resetLayout) {
+		topPaneRatio = 0.55f;
+		listPaneRatio = 0.45f;
+	}
+	const float width = available.x - divider;
+	const float height = available.y - divider;
+	float top = CSXLightEditorPolicy::SplitExtent(height, topPaneRatio, 96.0f * scale);
+	float left = CSXLightEditorPolicy::SplitExtent(width, listPaneRatio, 96.0f * scale);
+	const auto split = [&](const char* id, ImVec2 position, ImVec2 size, float& ratio, float extent, float total, bool vertical) {
+		ImGui::SetCursorScreenPos(position);
+		ImGui::InvisibleButton(id, size);
+		if (ImGui::IsItemActivated())
+			splitDragOffset = (vertical ? ImGui::GetIO().MousePos.x : ImGui::GetIO().MousePos.y) - extent;
+		if (ImGui::IsItemActive()) {
+			const float mouse = vertical ? ImGui::GetIO().MousePos.x : ImGui::GetIO().MousePos.y;
+			const float minimum = std::min(96.0f * scale, total * 0.45f);
+			ratio = std::clamp((mouse - splitDragOffset) / total, minimum / total, 1.0f - minimum / total);
+		}
+		if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+			ImGui::SetMouseCursor(vertical ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
+		ImGui::GetWindowDrawList()->AddRectFilled(position, { position.x + size.x, position.y + size.y },
+			ImGui::GetColorU32(ImGui::IsItemActive() ? ImGuiCol_SeparatorActive : ImGui::IsItemHovered() ? ImGuiCol_SeparatorHovered :
+																										   ImGuiCol_Separator));
+	};
+	split("##LightVerticalSplit", { origin.x + left, origin.y }, { divider, top }, listPaneRatio, left, width, true);
+	split("##LightHorizontalSplit", { origin.x, origin.y + top }, { available.x, divider }, topPaneRatio, top, height, false);
+	const auto pane = [&](const char* id, ImVec2 position, ImVec2 size, auto draw) {
+		ImGui::SetCursorScreenPos(position);
+		if (ImGui::BeginChild(id, size, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar))
+			draw();
+		ImGui::EndChild();
+	};
+	pane("##LightList", origin, { left, top }, [this] { DrawLightList(); });
+	pane("##LightInspector", { origin.x + left + divider, origin.y }, { width - left, top }, [this] { DrawInspector(); });
+	pane("##LightAdjustments", { origin.x, origin.y + top + divider }, { available.x, height - top }, [this] { DrawAdjustments(); });
+	ImGui::SetCursorScreenPos(origin);
+	ImGui::Dummy(available);
+}
+
+void LightEditor::DrawLightList()
+{
+	lightListFrame = ImGui::GetFrameCount();
 	{
 		const auto& style = ImGui::GetStyle();
 		const float arrowWidth = ImGui::GetFrameHeight();
@@ -586,86 +653,110 @@ void LightEditor::DrawSettings()
 		ImGui::SetNextItemWidth(filterComboWidth);
 		int selectedFilter = static_cast<int>(filterOption);
 		if (Util::Widgets::Combo("##Type", &selectedFilter, filterLabels, static_cast<int>(FilterOption::Count))) {
-			filterOption = static_cast<FilterOption>(selectedFilter);
+			RequestDiscard([this, selectedFilter] { filterOption = static_cast<FilterOption>(selectedFilter); });
 		}
 
-		ImGui::SameLine();
 		ImGui::SetNextItemWidth(sortComboWidth);
 		int selectedSort = static_cast<int>(sortOption);
 		if (Util::Widgets::Combo("##Sorting", &selectedSort, sortLabels, static_cast<int>(SortOption::Count))) {
 			sortOption = static_cast<SortOption>(selectedSort);
 		}
 
-		ImGui::SameLine();
-		Util::Widgets::Checkbox("Shadows Only", &shadowsOnly);
+		bool requestedShadows = shadowsOnly;
+		if (Util::Widgets::Checkbox("Shadows Only", &requestedShadows))
+			RequestDiscard([this, requestedShadows] { shadowsOnly = requestedShadows; });
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", "Only show lights with HemiShadow or OmniShadow flags.");
 		}
 	}
 
-	static constexpr const char* kLightsComboId = "LightsCombo";
-	LightInfo thisFrameHovered = {};
-	bool anyItemHovered = false;  // mouse over any combo entry this frame (flashable or not)
-	bool lightsComboOpen;
-	{
-		auto combo = Util::Widgets::ComboBox("Lights", selected.isSelected ? GetLightName(selected).c_str() : "Select a light");
-		lightsComboOpen = static_cast<bool>(combo);
-		if (lightsComboOpen) {
-			auto searchText = Util::DrawComboSearchInput(kLightsComboId);
-			for (auto& light : lights) {
-				const auto displayName = GetLightName(light);
-				if (!searchText.empty() && !Util::StringMatchesSearch(displayName, searchText))
-					continue;
-				const bool isSelected = light == selected;
-				if (ImGui::Selectable(displayName.c_str(), isSelected)) {
-					selected = light;
-					Util::ClearComboSearch(kLightsComboId);
+	ImGui::SetNextItemWidth(-1.0f);
+	Util::Widgets::InputTextWithHint("##LightSearch", "Search lights", &lightSearch);
+	LightInfo thisFrameHovered{};
+	if (ImGui::BeginChild("##LightRows", { 0, 0 })) {
+		visibleLights.clear();
+		const bool navigating = ImGui::GetIO().NavVisible && ImGui::IsWindowFocused();
+		size_t pinnedRow = lights.size();
+		for (size_t i = 0; i < lights.size(); ++i) {
+			if (!lightSearch.empty() && !Util::StringMatchesSearch(GetLightName(lights[i]), lightSearch))
+				continue;
+			if (!navigating && selected.isSelected && lights[i] == selected)
+				pinnedRow = visibleLights.size();
+			visibleLights.push_back(i);
+		}
+		if (!navigating && !(selected == pinnedLight)) {
+			pinnedLight = selected;
+			ImGui::SetScrollY(0.0f);
+		}
+		ImGuiListClipper clipper;
+		clipper.Begin(static_cast<int>(visibleLights.size()), ImGui::GetTextLineHeightWithSpacing());
+		while (clipper.Step()) {
+			for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+				const size_t index = CSXLightEditorPolicy::PinnedIndex(static_cast<size_t>(row), pinnedRow, visibleLights.size());
+				const auto& light = lights[visibleLights[index]];
+				const auto label = GetLightName(light);
+				const bool isSelected = selected.isSelected && light == selected;
+				ImGui::PushID(light.ptr);
+				if (ImGui::Selectable(label.c_str(), isSelected, ImGuiSelectableFlags_SelectOnNav) && !isSelected) {
+					const RE::NiPointer<RE::NiLight> node(static_cast<RE::NiLight*>(light.ptr));
+					RequestDiscard([this, light, node] {
+						const auto target = std::ranges::find_if(lights, [&](const auto& entry) { return entry == light && entry.ptr == light.ptr; });
+						if (target != lights.end()) {
+							pendingAutoSelect = false;
+							savedSelection = {};
+							selected = *target;
+							// Reload may reorder attached bulbs; retain the destination's authored identity.
+							if (promptReloadPending && light.isAttached) {
+								const auto targetLP = ParseLPLightName(node->name.c_str());
+								if (targetLP.isLPLight) {
+									pendingSelectRefrId = light.id;
+									pendingSelectConfigPath = targetLP.configPath;
+									pendingSelectLighEdid = targetLP.lightEDID;
+									pendingAutoSelect = true;
+									pendingAutoSelectTTL = 10;
+									selected = {};
+								}
+							}
+						} else {
+							EditorWindow::GetSingleton()->ShowNotification("The requested light is no longer available. Select it again.", Util::Colors::GetWarning());
+						}
+					});
 				}
-				// Flash only a flashable target: a ref/attached light (id != 0) other than the selected one
-				// (whose fade ApplyOverrides drives). Selected/Other hover leaves thisFrameHovered empty, clearing it.
-				if (ImGui::IsItemHovered()) {
-					anyItemHovered = true;
-					if (!isSelected && light.id != 0)
-						thisFrameHovered = light;
-				}
-				if (isSelected)
-					ImGui::SetItemDefaultFocus();
+				if (ImGui::IsItemHovered() && !isSelected && light.id != 0)
+					thisFrameHovered = light;
+				ImGui::PopID();
 			}
-		} else {
-			Util::ClearComboSearch(kLightsComboId);
 		}
 	}
+	ImGui::EndChild();
+	UpdateHoverFlash(thisFrameHovered);
+}
 
-	// Re-evaluate the hover flash whenever the mouse is over an entry or the combo closed. Moving onto
-	// a non-flashable target (empty thisFrameHovered) stops the blink; dead-space hover keeps it going.
-	if (anyItemHovered || !lightsComboOpen) {
-		if (!(thisFrameHovered == comboHoveredLight)) {
-			if (hoverFlashNiLight) {
-				if (auto* rd = ISLCommon::RuntimeLightDataExt::Get(hoverFlashNiLight.get()))
-					rd->fade = hoverFlashOriginalFade;
-				hoverFlashNiLight.reset();
-			}
-			comboHoveredLight = thisFrameHovered;
-			hoverFlashVisible = true;
-			hoverFlashLastToggle = ImGui::GetTime();
+void LightEditor::UpdateHoverFlash(const LightInfo& thisFrameHovered)
+{
+	if (!(thisFrameHovered == comboHoveredLight)) {
+		if (hoverFlashNiLight) {
+			if (auto* data = ISLCommon::RuntimeLightDataExt::Get(hoverFlashNiLight.get()))
+				data->fade = hoverFlashOriginalFade;
+			hoverFlashNiLight.reset();
 		}
+		comboHoveredLight = thisFrameHovered;
+		hoverFlashVisible = true;
+		hoverFlashLastToggle = ImGui::GetTime();
 	}
-	if (comboHoveredLight.id != 0) {
-		const double now = ImGui::GetTime();
-		if (now - hoverFlashLastToggle >= 0.25) {
-			hoverFlashVisible = !hoverFlashVisible;
-			hoverFlashLastToggle = now;
-		}
+	if (comboHoveredLight.id != 0 && ImGui::GetTime() - hoverFlashLastToggle >= 0.25) {
+		hoverFlashVisible = !hoverFlashVisible;
+		hoverFlashLastToggle = ImGui::GetTime();
 	}
+}
 
-	ImGui::Separator();
-
-	if (!selected.isSelected) {
-		if (isAttaching)
-			ImGui::EndDisabled();
+void LightEditor::DrawInspector()
+{
+	if (!selected.isSelected || !(selected == previous)) {
+		ImGui::TextDisabled("Select a light to inspect.");
 		return;
 	}
-
+	LightSection("Identity");
 	if (selected.isRef || selected.isAttached) {
 		ImGui::Text("Owner: 0x%08X | %s", selected.id, displayInfo.ownerEditorId.c_str());
 		ImGui::Text("Owner last edited by: %s", displayInfo.ownerLastEditedBy.c_str());
@@ -684,6 +775,7 @@ void LightEditor::DrawSettings()
 	ImGui::Spacing();
 	ImGui::Separator();
 
+	LightSection("Actions");
 	if (ImGui::Button("Reset")) {
 		current = original;
 		if (selected.isRef)
@@ -701,7 +793,6 @@ void LightEditor::DrawSettings()
 		waitFrames = 1;
 	}
 
-	ImGui::SameLine();
 	if (ImGui::Button("Toggle Light")) {
 		const auto activeRef = GetActiveRefr();
 		if (lpInfo.isLPLight && activeRef)
@@ -721,7 +812,7 @@ void LightEditor::DrawSettings()
 	}
 
 	if (lpInfo.isLPLight) {
-		ImGui::SameLine();
+		LightSection("Light Placer");
 		{
 			auto _style = Util::StatusButtonStyle(lpMatchFound ? Util::Colors::GetSuccess() : Util::Colors::GetError());
 			if (!lpRawDataLoaded)
@@ -747,18 +838,12 @@ void LightEditor::DrawSettings()
 				ImGui::Text("No matching entry found in %s.\nSaving will fail.", lpInfo.configPath.c_str());
 		}
 
-		ImGui::SameLine();
 		if (Util::ErrorButton("Delete"))
 			deleteConfirmPopupRequested = true;
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("%s", "Delete this light from Light Placer JSON. If it is the entry's only light, its models/formIDs entry is also removed.");
 		}
 		DrawDeleteConfirmation();
-	}
-	ImGui::SameLine();
-	Util::Widgets::Checkbox("Log Mode", &extendedLogMode);
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("%s", "Extend slider ranges and use a logarithmic scale.");
 	}
 
 	if (lpInfo.isLPLight) {
@@ -792,10 +877,8 @@ void LightEditor::DrawSettings()
 		};
 
 		doFilterButton(true);
-		ImGui::SameLine();
 		doFilterButton(false);
 
-		ImGui::SameLine();
 		if (!lpRawDataLoaded)
 			ImGui::BeginDisabled();
 		if (ImGui::Button("Save as Separate Entry")) {
@@ -822,7 +905,15 @@ void LightEditor::DrawSettings()
 	}
 
 	ImGui::Spacing();
+}
 
+void LightEditor::DrawAdjustments()
+{
+	if (!selected.isSelected || !(selected == previous)) {
+		ImGui::TextDisabled("Select a light to adjust.");
+		return;
+	}
+	LightSection("Appearance");
 	if (selected.isAttached) {
 		EnsureLighFormListBuilt();
 		const char* kOriginalLabel = "(Original)";
@@ -922,79 +1013,193 @@ void LightEditor::DrawSettings()
 	ImGui::Spacing();
 
 	if (!selected.isOther && current.data.lighFormId != 0 && selected.hasPosition) {
+		LightSection("Position");
 		ImGui::Text("X: %.2f, Y: %.2f, Z: %.2f", displayInfo.pos.x, displayInfo.pos.y, displayInfo.pos.z);
 		if (selected.isRef) {
 			ImGui::Spacing();
 			Util::Widgets::SliderFloat3("Position Offset", &current.pos.x, -500.f, 500.f, "%.0f");
 		} else if (lpInfo.isLPLight) {
 			ImGui::Spacing();
-			Util::Widgets::SliderFloat3("Position", &current.pos.x, -1000.f, 1000.f, "%.0f");
+			float* coordinates[] = { &current.pos.x, &current.pos.y, &current.pos.z };
+			const char* labels[] = { "Position X", "Position Y", "Position Z" };
+			for (size_t axis = 0; axis < 3; ++axis) {
+				double value = *coordinates[axis];
+				if (Util::Widgets::InputDouble(labels[axis], &value, 0.25, 10.0, "%.3f")) {
+					float narrowed = 0.0f;
+					if (CSXLightEditorPolicy::TryPosition(value, narrowed))
+						*coordinates[axis] = narrowed;
+					else
+						EditorWindow::GetSingleton()->ShowNotification("Position must be finite and fit the Light Placer integer range.", Util::Colors::GetWarning());
+				}
+			}
 		}
 
 		ImGui::Spacing();
 
-		auto* flags = reinterpret_cast<uint32_t*>(&current.tesFlags);
-		auto* runtimeFlags = reinterpret_cast<uint32_t*>(&current.data.flags);
+		DrawFlags();
+	}
+}
 
-		if (lpInfo.isLPLight) {
-			ImGui::Text("%s", "LP Flags");
-			static constexpr const char* kLPFlagNames[] = {
-				"NoExternalEmittance", "PortalStrict", "IgnoreScale",
-				"InverseSquare", "Flicker", "Linear", "Shadow",
-				"RandomAnimStart", "SyncAddonNodes", "UpdateOnCellTransition", "UpdateOnWaiting"
-			};
-			for (const char* flagName : kLPFlagNames) {
-				const bool isInvSqEntry = (std::string_view(flagName) == "InverseSquare");
-				const bool disabled = isInvSqEntry && selected.isSpotlight;
-				if (disabled)
-					ImGui::BeginDisabled();
-				bool inSet = lpFlagSet.contains(flagName);
-				if (Util::Widgets::Checkbox(flagName, &inSet)) {
-					if (inSet)
-						lpFlagSet.insert(flagName);
-					else
-						lpFlagSet.erase(flagName);
-					// NoExternalEmittance and an emittance source are mutually exclusive: enabling the
-					// flag clears the source (combo shows None; the source line is dropped on save).
-					if (inSet && std::string_view(flagName) == "NoExternalEmittance")
-						ClearExternalEmittance();
-					SyncLPFlagsToRuntime();
-				}
-				if (disabled)
-					ImGui::EndDisabled();
+void LightEditor::DrawFlags()
+{
+	auto* flags = reinterpret_cast<uint32_t*>(&current.tesFlags);
+	auto* runtimeFlags = reinterpret_cast<uint32_t*>(&current.data.flags);
+
+	if (lpInfo.isLPLight) {
+		LightSection("Light Placer Flags");
+		static constexpr const char* kLPFlagNames[] = {
+			"NoExternalEmittance", "PortalStrict", "IgnoreScale",
+			"InverseSquare", "Flicker", "Linear", "Shadow",
+			"RandomAnimStart", "SyncAddonNodes", "UpdateOnCellTransition", "UpdateOnWaiting"
+		};
+		for (const char* flagName : kLPFlagNames) {
+			const bool isInvSqEntry = (std::string_view(flagName) == "InverseSquare");
+			const bool disabled = isInvSqEntry && selected.isSpotlight;
+			if (disabled)
+				ImGui::BeginDisabled();
+			bool inSet = lpFlagSet.contains(flagName);
+			if (Util::Widgets::Checkbox(flagName, &inSet)) {
+				if (inSet)
+					lpFlagSet.insert(flagName);
+				else
+					lpFlagSet.erase(flagName);
+				// NoExternalEmittance and an emittance source are mutually exclusive: enabling the
+				// flag clears the source (combo shows None; the source line is dropped on save).
+				if (inSet && std::string_view(flagName) == "NoExternalEmittance")
+					ClearExternalEmittance();
+				SyncLPFlagsToRuntime();
 			}
+			if (disabled)
+				ImGui::EndDisabled();
 		}
-
-		ImGui::Text("%s", "Light Flags");
-		ImGui::BeginDisabled(lpInfo.isLPLight);
-
-		if (!lpInfo.isLPLight) {
-			// Inverse Square is disabled for spotlights since they have their own falloff model.
-			ImGui::BeginDisabled(selected.isSpotlight);
-			Util::Widgets::CheckboxFlags("Inverse Square", runtimeFlags, static_cast<uint32_t>(LightLimitFix::LightFlags::InverseSquare));
-			ImGui::EndDisabled();
-			Util::Widgets::CheckboxFlags("Linear", runtimeFlags, static_cast<uint32_t>(LightLimitFix::LightFlags::Linear));
-		}
-
-		// Dynamic and Negative are always shown; Flicker/OmniShadow/PortalStrict are hidden for LP lights.
-		Util::Widgets::CheckboxFlags("Dynamic", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic));
-		Util::Widgets::CheckboxFlags("Negative", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kNegative));
-		if (!lpInfo.isLPLight)
-			Util::Widgets::CheckboxFlags("Flicker", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kFlicker));
-		Util::Widgets::CheckboxFlags("Flicker Slow", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kFlickerSlow));
-		Util::Widgets::CheckboxFlags("Pulse", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kPulse));
-		Util::Widgets::CheckboxFlags("Pulse Slow", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kPulseSlow));
-		Util::Widgets::CheckboxFlags("Hemi Shadow", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kHemiShadow));
-		if (!lpInfo.isLPLight)
-			Util::Widgets::CheckboxFlags("Omni Shadow", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kOmniShadow));
-		if (!lpInfo.isLPLight)
-			Util::Widgets::CheckboxFlags("Portal Strict", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kPortalStrict));
-
-		ImGui::EndDisabled();
 	}
 
-	if (isAttaching)
+	LightSection("Light Flags");
+	ImGui::BeginDisabled(lpInfo.isLPLight);
+
+	if (!lpInfo.isLPLight) {
+		// Inverse Square is disabled for spotlights since they have their own falloff model.
+		ImGui::BeginDisabled(selected.isSpotlight);
+		Util::Widgets::CheckboxFlags("Inverse Square", runtimeFlags, static_cast<uint32_t>(LightLimitFix::LightFlags::InverseSquare));
 		ImGui::EndDisabled();
+		Util::Widgets::CheckboxFlags("Linear", runtimeFlags, static_cast<uint32_t>(LightLimitFix::LightFlags::Linear));
+	}
+
+	// Dynamic and Negative are always shown; Flicker/OmniShadow/PortalStrict are hidden for LP lights.
+	Util::Widgets::CheckboxFlags("Dynamic", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kDynamic));
+	Util::Widgets::CheckboxFlags("Negative", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kNegative));
+	if (!lpInfo.isLPLight)
+		Util::Widgets::CheckboxFlags("Flicker", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kFlicker));
+	Util::Widgets::CheckboxFlags("Flicker Slow", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kFlickerSlow));
+	Util::Widgets::CheckboxFlags("Pulse", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kPulse));
+	Util::Widgets::CheckboxFlags("Pulse Slow", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kPulseSlow));
+	Util::Widgets::CheckboxFlags("Hemi Shadow", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kHemiShadow));
+	if (!lpInfo.isLPLight)
+		Util::Widgets::CheckboxFlags("Omni Shadow", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kOmniShadow));
+	if (!lpInfo.isLPLight)
+		Util::Widgets::CheckboxFlags("Portal Strict", flags, static_cast<uint32_t>(RE::TES_LIGHT_FLAGS::kPortalStrict));
+
+	ImGui::EndDisabled();
+}
+
+bool LightEditor::HasUnwrittenChanges() const
+{
+	if (!enabled || !activeNiLight || !selected.isSelected || !(selected == previous))
+		return false;
+	const auto& a = current.data;
+	const auto& b = original.data;
+	return a.lighFormId != b.lighFormId || a.diffuse.red != b.diffuse.red ||
+	       a.diffuse.green != b.diffuse.green || a.diffuse.blue != b.diffuse.blue ||
+	       a.fade != b.fade || a.radius != b.radius || a.size != b.size || a.cutoffOverride != b.cutoffOverride ||
+	       (!lpInfo.isLPLight && (a.flags.underlying() != b.flags.underlying() || current.tesFlags != original.tesFlags)) ||
+	       current.pos != (selected.isRef ? RE::NiPoint3{} : original.pos) ||
+	       shadowDepthBias != originalShadowDepthBias || lpFlagSet != originalLpFlagSet ||
+	       useExternalEmittance != originalUseExternalEmittance || externalEmittanceEdid != originalExternalEmittanceEdid;
+}
+
+bool LightEditor::RequestDiscard(std::function<void()> continuation)
+{
+	if (HasDiscardPrompt())
+		return false;
+	if (!State::GetSingleton()->IsPersistentMutationBlocked() && HasUnwrittenChanges()) {
+		if (!EditorWindow::GetSingleton()->settings.skipToolDiscardPrompt) {
+			discardContinuation = std::move(continuation);
+			rememberDiscard = false;
+			return false;
+		}
+		ResetOverrides();
+	}
+	continuation();
+	return true;
+}
+
+bool LightEditor::ResolveDiscardPrompt(bool save, bool discard, bool remember)
+{
+	if (!HasDiscardPrompt() || (save && discard))
+		return false;
+	if (!save && !discard) {
+		discardContinuation = {};
+		return true;
+	}
+	if (State::GetSingleton()->IsPersistentMutationBlocked())
+		return false;
+	if (!HasUnwrittenChanges()) {
+		discardContinuation = {};
+		return false;
+	}
+	if (save) {
+		if (!SaveToLightPlacer(saveColorToLP)) {
+			NotifyResult(false, "", "Save failed - edits retained. See log.");
+			return false;
+		}
+		QueueReselectCurrentLP();
+		ScheduleConsoleCommand("reloadlp");
+		waitFrames = 3;
+	}
+	if (discard && remember && !EditorWindow::GetSingleton()->SetSkipToolDiscardPrompt(true))
+		return false;
+	auto continuation = std::move(discardContinuation);
+	discardContinuation = {};
+	ResetOverrides();
+	promptReloadPending = save;
+	const SKSE::stl::scope_exit clearReload([this] { promptReloadPending = false; });
+	continuation();
+	return true;
+}
+
+void LightEditor::DrawDiscardPrompt()
+{
+	if (lightListFrame != ImGui::GetFrameCount() || HasDiscardPrompt())
+		UpdateHoverFlash({});
+	if (!HasDiscardPrompt())
+		return;
+	if (!HasUnwrittenChanges() || State::GetSingleton()->IsPersistentMutationBlocked()) {
+		discardContinuation = {};
+		return;
+	}
+	ImGui::OpenPopup("Unwritten light changes");
+	bool open = true;
+	if (auto popup = Util::CenteredPopupModal("Unwritten light changes", &open)) {
+		ImGui::TextWrapped("Save or discard this light's unwritten changes before continuing?");
+		ImGui::TextWrapped("%s", GetLightName(selected).c_str());
+		Util::Widgets::Checkbox("Don't ask me again (always discard)", &rememberDiscard);
+		ImGui::TextDisabled("Revert this preference in Settings > General.");
+		const bool canSave = lpInfo.isLPLight && lpRawDataLoaded && lpMatchFound;
+		ImGui::BeginDisabled(!canSave);
+		const bool save = ImGui::Button("Save to Light Placer");
+		ImGui::EndDisabled();
+		if (!canSave)
+			Util::AddTooltip("This light cannot be written to a matching Light Placer entry.");
+		ImGui::SameLine();
+		const bool discard = Util::ErrorButton("Discard");
+		ImGui::SameLine();
+		const bool cancel = ImGui::Button("Cancel");
+		ImGui::SetItemDefaultFocus();
+		if ((save || discard || cancel) && ResolveDiscardPrompt(save, discard, rememberDiscard))
+			ImGui::CloseCurrentPopup();
+	}
+	if (!open)
+		discardContinuation = {};
 }
 
 void LightEditor::SetEnabled(bool value)
@@ -1024,7 +1229,16 @@ void LightEditor::BeginPick()
 		editorWindow->ShowNotification("Enable the Editor Viewport before selecting a mesh.", Util::Colors::GetWarning());
 		return;
 	}
-	picker.BeginPick();
+	RequestDiscard([this] {
+		ResetOverrides();
+		savedSelection = {};
+		pendingAutoSelect = false;
+		if (HasDeferredWork()) {
+			EditorWindow::GetSingleton()->ShowNotification("Wait for the light refresh to finish, then select a mesh again.", Util::Colors::GetInfo());
+			return;
+		}
+		picker.BeginPick();
+	});
 }
 
 void LightEditor::CancelPick()
@@ -2194,6 +2408,7 @@ void LightEditor::ScanFilterListEntries(RE::TESObjectREFR* refr, const std::vect
 
 void LightEditor::ResetOverrides()
 {
+	discardContinuation = {};
 	CancelPick();
 	ResetAddLightPopupState(true);
 	if (selected.isSelected)

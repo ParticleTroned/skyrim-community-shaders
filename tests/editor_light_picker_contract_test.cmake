@@ -9,15 +9,15 @@ file(READ "${PROJECT_ROOT}/src/CSEditor/EditorWindow.h" _editor_header)
 file(READ "${PROJECT_ROOT}/src/CSEditor/LightPicker.cpp" _picker)
 file(READ "${PROJECT_ROOT}/src/Features/VR/Input.cpp" _vr_input)
 file(READ "${PROJECT_ROOT}/src/Menu/OverlayRenderer.cpp" _overlay)
+string(REGEX MATCH "\"mutations\", json::array\\(\\{[^}]*\\}" _mutations "${_bridge}")
 
-foreach(_action IN ITEMS open_light_editor begin_light_pick cancel_light_pick)
+foreach(_action IN ITEMS open_light_editor begin_light_pick cancel_light_pick
+    enable_always_discard disable_always_discard save_light_prompt discard_light_prompt cancel_light_prompt)
     string(FIND "${_bridge}" "if (a_action == \"${_action}\")" _parse_position)
-    string(FIND "${_bridge}" "\"${_action}\", " _registry_middle_position)
-    string(FIND "${_bridge}" "\"${_action}\" })" _registry_last_position)
+    string(FIND "${_mutations}" "\"${_action}\"" _registry_position)
     string(FIND "${_bridge}" "\"${_action}\"]" _schema_last_position)
     string(FIND "${_bridge}" "\"${_action}\",\"" _schema_middle_position)
-    if(_parse_position EQUAL -1 OR
-       (_registry_middle_position EQUAL -1 AND _registry_last_position EQUAL -1))
+    if(_parse_position EQUAL -1 OR _registry_position EQUAL -1)
         message(FATAL_ERROR "Editor DevBench action is not parsed and registered: ${_action}")
     endif()
     if(_schema_last_position EQUAL -1 AND _schema_middle_position EQUAL -1)
@@ -32,6 +32,9 @@ foreach(_snapshot_field IN ITEMS
     "\"viewportVisible\""
     "\"pickerActive\""
     "\"deferredWorkPending\""
+    "\"discardPromptPending\""
+    "\"unwrittenChanges\""
+    "\"alwaysDiscard\""
 )
     string(FIND "${_bridge}" "${_snapshot_field}" _snapshot_position)
     if(_snapshot_position EQUAL -1)

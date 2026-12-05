@@ -1,6 +1,7 @@
 #include "VRAPI/CSeditorapi.h"
 
 #include <cassert>
+#include <initializer_list>
 #include <string_view>
 #include <type_traits>
 
@@ -11,7 +12,7 @@ int main()
 	static_assert(std::is_standard_layout_v<MutationRequest001>);
 	static_assert(std::is_standard_layout_v<Interface001>);
 	static_assert(ServiceMajor == 1 && MinimumServiceMinor == 0 && LegacySchemaRevision == 1);
-	static_assert(ServiceMinor == 1 && SchemaRevision == 2);
+	static_assert(ServiceMinor == 2 && SchemaRevision == 3);
 	static_assert((ServiceCapabilities & kCapabilitySnapshot) != 0);
 	static_assert((ServiceCapabilities & kCapabilityPreflightTokens) != 0);
 	static_assert((ServiceCapabilities & kCapabilityLightPickerControl) != 0);
@@ -23,7 +24,12 @@ int main()
 	static_assert(!SupportsMutationAction(LegacyServiceCapabilities, MutationAction::kBeginLightPick));
 	static_assert(!SupportsMutationAction(LegacyServiceCapabilities, MutationAction::kCancelLightPick));
 	static_assert(SupportsMutationAction(ServiceCapabilities, MutationAction::kOpenLightEditor));
-	static_assert(!SupportsMutationAction(ServiceCapabilities, static_cast<MutationAction>(9)));
+	static_assert(!SupportsMutationAction(ServiceCapabilities, static_cast<MutationAction>(14)));
+	for (auto action : { MutationAction::kEnableAlwaysDiscard, MutationAction::kDisableAlwaysDiscard,
+			 MutationAction::kSaveLightPrompt, MutationAction::kDiscardLightPrompt, MutationAction::kCancelLightPrompt }) {
+		assert(SupportsMutationAction(ServiceCapabilities, action));
+		assert(!SupportsMutationAction(LegacyServiceCapabilities, action));
+	}
 	static_assert(static_cast<std::uint32_t>(MutationAction::kOpenLightEditor) == 6);
 	static_assert(static_cast<std::uint32_t>(MutationAction::kBeginLightPick) == 7);
 	static_assert(static_cast<std::uint32_t>(MutationAction::kCancelLightPick) == 8);
@@ -36,8 +42,8 @@ int main()
 	assert(snapshot.structSize == sizeof(Snapshot001));
 	assert(mutation.structSize == sizeof(MutationRequest001));
 	assert(interface.structSize == sizeof(Interface001));
-	assert(interface.major == 1 && interface.minor == 1);
-	assert(interface.schemaRevision == 2);
+	assert(interface.major == 1 && interface.minor == 2);
+	assert(interface.schemaRevision == 3);
 	assert(std::string_view(ServiceName) == "csx.editor");
 	return 0;
 }

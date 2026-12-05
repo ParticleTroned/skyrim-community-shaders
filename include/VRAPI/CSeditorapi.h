@@ -8,8 +8,8 @@ namespace CSX::EditorAPI
 	inline constexpr std::uint32_t ServiceMajor = 1;
 	inline constexpr std::uint32_t MinimumServiceMinor = 0;
 	inline constexpr std::uint32_t LegacySchemaRevision = 1;
-	inline constexpr std::uint32_t ServiceMinor = 1;
-	inline constexpr std::uint32_t SchemaRevision = 2;
+	inline constexpr std::uint32_t ServiceMinor = 2;
+	inline constexpr std::uint32_t SchemaRevision = 3;
 
 	enum class Status : std::uint32_t
 	{
@@ -43,7 +43,12 @@ namespace CSX::EditorAPI
 		kExitPreview = 5,
 		kOpenLightEditor = 6,
 		kBeginLightPick = 7,
-		kCancelLightPick = 8
+		kCancelLightPick = 8,
+		kEnableAlwaysDiscard = 9,
+		kDisableAlwaysDiscard = 10,
+		kSaveLightPrompt = 11,
+		kDiscardLightPrompt = 12,
+		kCancelLightPrompt = 13
 	};
 
 	enum MutationFlag : std::uint64_t
@@ -60,15 +65,16 @@ namespace CSX::EditorAPI
 		kCapabilityPreviewInspection = 1ull << 3,
 		kCapabilityPreviewExit = 1ull << 4,
 		kCapabilityPreflightTokens = 1ull << 5,
-		kCapabilityLightPickerControl = 1ull << 6
+		kCapabilityLightPickerControl = 1ull << 6,
+		kCapabilityLightEditDecisions = 1ull << 7
 	};
 
 	inline constexpr std::uint64_t ServiceCapabilities =
 		kCapabilitySnapshot | kCapabilityWindowControl | kCapabilityLayoutReset |
 		kCapabilityPreviewInspection | kCapabilityPreviewExit | kCapabilityPreflightTokens |
-		kCapabilityLightPickerControl;
+		kCapabilityLightPickerControl | kCapabilityLightEditDecisions;
 	inline constexpr std::uint64_t LegacyServiceCapabilities =
-		ServiceCapabilities & ~kCapabilityLightPickerControl;
+		ServiceCapabilities & ~(kCapabilityLightPickerControl | kCapabilityLightEditDecisions);
 
 	[[nodiscard]] constexpr bool SupportsMutationAction(
 		std::uint64_t a_capabilities,
@@ -85,6 +91,12 @@ namespace CSX::EditorAPI
 		case MutationAction::kBeginLightPick:
 		case MutationAction::kCancelLightPick:
 			return (a_capabilities & kCapabilityLightPickerControl) != 0;
+		case MutationAction::kEnableAlwaysDiscard:
+		case MutationAction::kDisableAlwaysDiscard:
+		case MutationAction::kSaveLightPrompt:
+		case MutationAction::kDiscardLightPrompt:
+		case MutationAction::kCancelLightPrompt:
+			return (a_capabilities & kCapabilityLightEditDecisions) != 0;
 		default:
 			return false;
 		}

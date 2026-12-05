@@ -37,6 +37,10 @@ public:
 	};
 
 	bool open = false;
+	/** @brief Close through the light edit decision, preserving edits when cancelled or a write fails. */
+	bool RequestClose();
+	/** @brief Persist the discard preference; restore the previous value if persistence fails. */
+	bool SetSkipToolDiscardPrompt(bool value);
 	PreviewMode previewMode = PreviewMode::None;
 	const static int maxRecordMarkers = 10;
 
@@ -220,6 +224,7 @@ public:
 		};
 		std::map<std::string, std::string> markedRecords;
 		bool autoApplyChanges = true;
+		bool skipToolDiscardPrompt = false;
 		bool useTextButtons = false;
 		bool enableInheritFromParent = false;
 		float editorUIScale = 1.0f;
@@ -262,7 +267,7 @@ public:
 
 	Settings settings;
 
-	void Save();
+	bool Save();
 	void AddToRecent(const std::string& widgetId, const std::string& category);
 	void ToggleFavorite(const std::string& widgetId);
 	bool IsFavorite(const std::string& widgetId) const;

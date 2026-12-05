@@ -1496,6 +1496,16 @@ void Menu::CloseMenu()
 	if (!IsEnabled && !editorWasOpen)
 		return;
 
+	if (editorWindow && State::GetSingleton()->IsPersistentMutationBlocked())
+		editorWindow->lightEditor.ResetOverrides();
+	if (editorWindow && editorWasOpen && editorWindow->lightEditor.HasUnwrittenChanges()) {
+		if (!editorWindow->lightEditor.RequestDiscard([this] { CloseMenu(); }))
+			return;
+		// The continuation owns the complete close, including VR input cleanup.
+		return;
+	}
+	if (editorWindow && editorWindow->lightEditor.HasDiscardPrompt())
+		return;
 	if (editorWindow) {
 		editorWindow->open = false;
 		editorWindow->UpdateOpenState();
@@ -1796,7 +1806,7 @@ void Menu::ProcessInputEventQueue()
 					if (editorWindow && editorWindow->IsInPreviewMode()) {
 						editorWindow->ExitPreviewMode();
 					} else if (editorWindow && editorWindow->open && editorWindow->ShouldHandleEscapeKey()) {
-						editorWindow->open = false;
+						editorWindow->RequestClose();
 					} else if (IsEnabled && (!editorWindow || !editorWindow->open)) {
 						CloseMenu();
 					}

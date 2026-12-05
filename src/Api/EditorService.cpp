@@ -68,6 +68,9 @@ namespace
 		bool lightPickerActive = false;
 		bool lightDeferredWorkPending = false;
 		bool lightViewportVisible = false;
+		bool lightDiscardPrompt = false;
+		bool lightUnwrittenChanges = false;
+		bool skipToolDiscardPrompt = false;
 		CSX::EditorAPI::PreviewMode previewMode = CSX::EditorAPI::PreviewMode::kNone;
 		bool operator==(const StateSignature&) const = default;
 	};
@@ -192,7 +195,7 @@ namespace
 				editor->UpdateOpenState();
 				break;
 			case CSX::EditorAPI::MutationAction::kClose:
-				editor->open = false;
+				editor->RequestClose();
 				editor->UpdateOpenState();
 				break;
 			case CSX::EditorAPI::MutationAction::kToggle:
@@ -216,6 +219,20 @@ namespace
 			case CSX::EditorAPI::MutationAction::kCancelLightPick:
 				editor->CancelLightPick();
 				break;
+			case CSX::EditorAPI::MutationAction::kEnableAlwaysDiscard:
+			case CSX::EditorAPI::MutationAction::kDisableAlwaysDiscard:
+				if (!editor->SetSkipToolDiscardPrompt(mutation.action == CSX::EditorAPI::MutationAction::kEnableAlwaysDiscard))
+					return FillReceipt(a_output, Status::kInternalError, "discard preference could not be saved; previous value retained");
+				break;
+			case CSX::EditorAPI::MutationAction::kSaveLightPrompt:
+			case CSX::EditorAPI::MutationAction::kDiscardLightPrompt:
+			case CSX::EditorAPI::MutationAction::kCancelLightPrompt:
+				if (!editor->lightEditor.ResolveDiscardPrompt(
+						mutation.action == CSX::EditorAPI::MutationAction::kSaveLightPrompt,
+						mutation.action == CSX::EditorAPI::MutationAction::kDiscardLightPrompt))
+					return FillReceipt(a_output, Status::kBlocked, "light decision failed; edits and pending decision retained");
+				editor->UpdateOpenState();
+				break;
 			default:
 				return FillReceipt(a_output, Status::kInvalidArgument, "mutation action is unknown");
 			}
@@ -225,7 +242,8 @@ namespace
 			if (changed)
 				++revision;
 			lastState = after;
-			strings.message = changed ? "editor mutation applied" : "editor already matched requested state";
+			strings.message = after.lightDiscardPrompt ? "light decision pending; resolve with save_light_prompt, discard_light_prompt or cancel_light_prompt" : changed ? "editor mutation applied" :
+			                                                                                                                                                               "editor already matched requested state";
 			a_output = { .structSize = sizeof(MutationReceipt001), .status = Status::kSuccess, .applied = 1, .changed = changed ? 1u : 0u, .previousStateRevision = previousRevision, .stateRevision = revision, .message = strings.message.c_str() };
 			return Status::kSuccess;
 		}
@@ -264,6 +282,9 @@ namespace
 				.lightPickerActive = editor && editor->IsLightPickerActive(),
 				.lightDeferredWorkPending = editor && editor->HasLightEditorDeferredWork(),
 				.lightViewportVisible = editor && editor->IsEditorViewportVisible(),
+				.lightDiscardPrompt = editor && editor->lightEditor.HasDiscardPrompt(),
+				.lightUnwrittenChanges = editor && editor->lightEditor.HasUnwrittenChanges(),
+				.skipToolDiscardPrompt = editor && editor->settings.skipToolDiscardPrompt,
 				.previewMode = editor ? ConvertPreviewMode(editor->GetPreviewMode()) : CSX::EditorAPI::PreviewMode::kNone,
 			};
 		}
@@ -286,7 +307,10 @@ namespace
 
 		static bool IsDisruptive(CSX::EditorAPI::MutationAction a_action, const StateSignature& a_state)
 		{
-			if (a_action == CSX::EditorAPI::MutationAction::kOpenLightEditor ||
+			if (a_action == CSX::EditorAPI::MutationAction::kEnableAlwaysDiscard ||
+				a_action == CSX::EditorAPI::MutationAction::kDiscardLightPrompt ||
+				a_action == CSX::EditorAPI::MutationAction::kSaveLightPrompt ||
+				a_action == CSX::EditorAPI::MutationAction::kOpenLightEditor ||
 				a_action == CSX::EditorAPI::MutationAction::kBeginLightPick) {
 				return true;
 			}
@@ -297,7 +321,18 @@ namespace
 
 		static bool CanApply(CSX::EditorAPI::MutationAction a_action, const StateSignature& a_state)
 		{
+			if (a_state.lightDiscardPrompt && a_action != CSX::EditorAPI::MutationAction::kSaveLightPrompt &&
+				a_action != CSX::EditorAPI::MutationAction::kDiscardLightPrompt && a_action != CSX::EditorAPI::MutationAction::kCancelLightPrompt)
+				return false;
 			switch (a_action) {
+			case CSX::EditorAPI::MutationAction::kEnableAlwaysDiscard:
+			case CSX::EditorAPI::MutationAction::kDisableAlwaysDiscard:
+				return a_state.available && a_state.resourcesInitialized && !a_state.persistentMutationBlocked && !a_state.saveLoadSafeModeActive;
+			case CSX::EditorAPI::MutationAction::kSaveLightPrompt:
+			case CSX::EditorAPI::MutationAction::kDiscardLightPrompt:
+				return a_state.lightDiscardPrompt && !a_state.persistentMutationBlocked && !a_state.saveLoadSafeModeActive;
+			case CSX::EditorAPI::MutationAction::kCancelLightPrompt:
+				return a_state.lightDiscardPrompt;
 			case CSX::EditorAPI::MutationAction::kOpen:
 				return a_state.editorOpen || a_state.canOpen;
 			case CSX::EditorAPI::MutationAction::kClose:
@@ -332,6 +367,8 @@ namespace
 
 		static std::string BlockReason(CSX::EditorAPI::MutationAction a_action, const StateSignature& a_state)
 		{
+			if (a_state.lightDiscardPrompt)
+				return "resolve the pending light decision first; saving and discarding require no persistence guard";
 			if (a_action == CSX::EditorAPI::MutationAction::kOpen || a_action == CSX::EditorAPI::MutationAction::kToggle) {
 				if (!a_state.available)
 					return UnavailableReason(a_state);
@@ -387,6 +424,10 @@ namespace
 			}
 			if (a_action == CSX::EditorAPI::MutationAction::kCancelLightPick)
 				return "Light Editor picker is not active";
+			if (a_action == CSX::EditorAPI::MutationAction::kEnableAlwaysDiscard || a_action == CSX::EditorAPI::MutationAction::kDisableAlwaysDiscard)
+				return "discard preferences require initialized editor resources and no save/load guard";
+			if (a_action == CSX::EditorAPI::MutationAction::kSaveLightPrompt || a_action == CSX::EditorAPI::MutationAction::kDiscardLightPrompt || a_action == CSX::EditorAPI::MutationAction::kCancelLightPrompt)
+				return "no light decision is pending, or persistence is blocked";
 			return "mutation action is unsupported";
 		}
 

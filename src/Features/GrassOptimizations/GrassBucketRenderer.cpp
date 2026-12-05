@@ -9,6 +9,7 @@
 #include "Globals.h"
 #include "GpuPass.h"
 #include "GrassBucketPreparation.h"
+#include "GrassCapturePreparation.h"
 #include "GrassCullingHierarchy.h"
 #include "GrassD3DState.h"
 #include "GrassFadeHistory.h"
@@ -254,6 +255,7 @@ namespace
 		Allocation,
 		Stale,
 		Destroyed,
+		PreparationPending,
 		Count
 	};
 	enum class DrawRejection : size_t
@@ -451,7 +453,8 @@ namespace
 		}
 		return prefix;
 	}
-	void CacheRootBounds(Group& group, const void* bytes)
+	template <bool Cancellable = false>
+	void CacheRootBounds(Group& group, const void* bytes, std::stop_token stop = {})
 	{
 		if (!bytes || !group.count)
 			return;
@@ -470,6 +473,10 @@ namespace
 		}
 		bool nondegenerate = true;
 		for (uint32_t instance = 0; instance < group.count; ++instance) {
+			if constexpr (Cancellable) {
+				if ((instance & 255) == 0 && stop.stop_requested())
+					return;
+			}
 			std::array<uint16_t, 16> packed{};
 			std::array<float, 16> record{};
 			if (!GrassInstancePacking::Decode(static_cast<const uint8_t*>(bytes) + instance * GrassPolicy::kRecordBytes, packed, record))
@@ -493,6 +500,22 @@ namespace
 			group.maxBasisNorm += GrassInstancePacking::kBoundsSlack;
 		}
 		group.boundsKnown = nondegenerate;
+	}
+	GrassCapturePreparation::Key CaptureKey(const Lifetime& lifetime, uint64_t generation, const Group& group)
+	{
+		return { reinterpret_cast<uintptr_t>(&lifetime), reinterpret_cast<uintptr_t>(group.identity),
+			reinterpret_cast<uintptr_t>(group.identity->m_data), reinterpret_cast<uintptr_t>(group.identity->buffer),
+			generation, group.engineIndex, group.count };
+	}
+	void ApplyPreparedBounds(Group& group, const Group& prepared)
+	{
+		group.compact = prepared.compact;
+		group.lo = prepared.lo;
+		group.hi = prepared.hi;
+		group.minVariance = prepared.minVariance;
+		group.maxVariance = prepared.maxVariance;
+		group.maxBasisNorm = prepared.maxBasisNorm;
+		group.boundsKnown = prepared.boundsKnown;
 	}
 	void DiscardCompactRecords(Source& source)
 	{
@@ -778,6 +801,7 @@ namespace
 			globals::features::grassOptimizations.GetRenderer().MarkGroupsChanged(shape, group, false);
 			globals::features::grassOptimizations.GetRenderer().RecordGeneratedGroups(shape, { &group, 1 }, true);
 			GrassPlacement::ObserveGroups(shape);
+			globals::features::grassOptimizations.GetRenderer().QueueCapture(shape);
 			return group;
 		}
 		static inline REL::Relocation<decltype(thunk)> original;
@@ -787,14 +811,77 @@ namespace
 		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSTArray<uint32_t>& instances)
 		{
 			GrassPlacement::BeforeGroupMutation(shape);
+			auto& renderer = globals::features::grassOptimizations.GetRenderer();
+			renderer.QueueCapture(shape, true);
 			const auto previousCount = instances.size();
 			original(shape, instances);
 			if (instances.size() > previousCount)
 				globals::features::grassOptimizations.GetRenderer().RecordGeneratedGroups(shape,
 					{ instances.data() + previousCount, instances.size() - previousCount });
 			GrassPlacement::ObserveGroups(shape);
+			const bool deferred = instances.size() == previousCount;
+			renderer.QueueCapture(shape, deferred);
+			if (!deferred)
+				renderer.CaptureAttached();
 		}
 		static inline REL::Relocation<decltype(thunk)> original;
+	};
+	struct QueuedBufferHook
+	{
+		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSMultiStreamInstanceTriShape::GroupHeader* header,
+			uint16_t* data, RE::BSTArray<uint32_t>& indices)
+		{
+			auto& renderer = globals::features::grassOptimizations.GetRenderer();
+			renderer.QueueCapture(shape, true);
+			func(shape, header, data, indices);
+			renderer.QueueCapture(shape, true);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	struct QueuedFileHook
+	{
+		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSStream* stream, RE::BSTArray<uint32_t>& indices)
+		{
+			auto& renderer = globals::features::grassOptimizations.GetRenderer();
+			renderer.QueueCapture(shape, true);
+			func(shape, stream, indices);
+			renderer.QueueCapture(shape, true);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	struct AttachGroupsHook
+	{
+		static void thunk()
+		{
+			auto& renderer = globals::features::grassOptimizations.GetRenderer();
+			const auto epoch = renderer.AttachmentEpoch();
+			func();
+			renderer.CaptureAttached(epoch);
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	struct DirectBufferHook
+	{
+		static uint32_t thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSMultiStreamInstanceTriShape::GroupHeader* header, uint16_t* data)
+		{
+			const auto group = func(shape, header, data);
+			auto& renderer = globals::features::grassOptimizations.GetRenderer();
+			renderer.QueueCapture(shape);
+			renderer.CaptureAttached();
+			return group;
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+	struct DirectFileHook
+	{
+		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSStream* stream)
+		{
+			func(shape, stream);
+			auto& renderer = globals::features::grassOptimizations.GetRenderer();
+			renderer.QueueCapture(shape);
+			renderer.CaptureAttached();
+		}
+		static inline REL::Relocation<decltype(thunk)> func;
 	};
 	struct ModelHook
 	{
@@ -805,11 +892,48 @@ namespace
 			if (shape && path) {
 				GrassPlacement::RecordModel(shape, path->c_str());
 				globals::features::grassOptimizations.GetRenderer().RecordModel(shape, path->c_str());
+				globals::features::grassOptimizations.GetRenderer().QueueCapture(shape);
+				globals::features::grassOptimizations.GetRenderer().CaptureAttached();
 			}
 			return shape;
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+	template <class Hook>
+	void InstallCaptureCall(uintptr_t callsite)
+	{
+		const auto text = REL::Module::get().segment(REL::Segment::textx);
+		if (text.size() < 5 || callsite < text.address() || callsite - text.address() > text.size() - 5 ||
+			*reinterpret_cast<const uint8_t*>(callsite) != 0xE8) {
+			logger::warn("Grass early capture call unavailable; retaining visibility capture");
+			return;
+		}
+		int32_t displacement = 0;
+		std::memcpy(&displacement, reinterpret_cast<const void*>(callsite + 1), sizeof(displacement));
+		const auto target = callsite + 5 + displacement;
+		if (target < text.address() || target - text.address() >= text.size()) {
+			logger::warn("Grass early capture call is modified; retaining its existing owner");
+			return;
+		}
+		stl::write_thunk_call<Hook>(callsite);
+	}
+	bool InstallCaptureHooks()
+	{
+		const auto address = REL::VariantID(74603, 76335, 0xD8FFE0).address();
+		const auto attached = Util::InstallDetour(address, reinterpret_cast<void**>(&AttachGroupsHook::func), reinterpret_cast<void*>(AttachGroupsHook::thunk));
+		if (attached.error != NO_ERROR) {
+			logger::warn("Grass attachment capture unavailable (error {}); retaining visibility capture", attached.error);
+			return false;
+		}
+		const auto bufferOffset = REL::Module::IsAE() ?
+		                              (REL::Module::get().version() >= REL::Version{ 1, 7, 99, 0 } ? 0x768 : 0x756) :
+		                              0x7FF;
+		InstallCaptureCall<QueuedBufferHook>(REL::RelocationID(15205, 15373).address() + bufferOffset);
+		InstallCaptureCall<QueuedFileHook>(REL::RelocationID(15206, 15374).address() + REL::Relocate(0x394, 0x384));
+		InstallCaptureCall<DirectBufferHook>(REL::RelocationID(15205, 15373).address() + bufferOffset + 7);
+		InstallCaptureCall<DirectFileHook>(REL::RelocationID(15206, 15374).address() + REL::Relocate(0x39B, 0x38B));
+		return true;
+	}
 }
 
 struct GrassBucketRenderer::Impl
@@ -823,6 +947,23 @@ struct GrassBucketRenderer::Impl
 	uint64_t cpuRecordBytes = 0;
 	bool preparedBatching = false;
 	std::unordered_map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
+	struct PendingCapture
+	{
+		std::shared_ptr<Lifetime> lifetime;
+		uint64_t epoch;
+		uint32_t nextGroup = 0;
+		bool attached;
+	};
+	std::unordered_map<RE::BSMultiStreamInstanceTriShape*, PendingCapture> pendingCaptures;
+	std::atomic_uint64_t attachmentEpoch{ 0 };
+	std::atomic_bool capturesPending{ false }, capturePreparationFailed{ false }, attachmentHookInstalled{ false };
+	uint32_t captureBudgetFrame = UINT32_MAX, captureBytes = 0, captureVisits = 0;
+	GrassCapturePreparation::Queue<Group, GrassInstancePacking::kStride> recordCaptures{ [](std::span<const uint8_t> bytes, std::stop_token stop) {
+		Group result{};
+		result.count = uint32_t(bytes.size() / GrassPolicy::kRecordBytes);
+		CacheRootBounds<true>(result, bytes.data(), stop);
+		return result;
+	} };
 	std::vector<Bucket> buckets;
 	std::vector<Bucket> dormantBuckets;
 	std::unordered_map<RE::BSMultiStreamInstanceTriShape*, Admission> admitted;
@@ -971,6 +1112,7 @@ struct GrassBucketRenderer::Impl
 	void PollCounters();
 #endif
 	bool RefreshSource(RE::BSMultiStreamInstanceTriShape* shape, bool nativeVisible);
+	void CaptureAttachedLocked(uint64_t attachedEpoch, uint32_t now);
 	void ReadNativeSettings();
 	std::shared_ptr<const QueuedGroup> QueuedFor(RE::BSMultiStreamInstanceTriShape* shape, uint32_t now) const;
 	bool MatchesQueuedSources(const Bucket& bucket) const;
@@ -1040,6 +1182,141 @@ GrassBucketRenderer::~GrassBucketRenderer()
 }
 bool GrassBucketRenderer::IsHookInstalled() const { return impl->installed; }
 bool GrassBucketRenderer::IsRenderingAvailable() const { return impl->installed && !impl->failed.load(std::memory_order_relaxed); }
+
+uint64_t GrassBucketRenderer::AttachmentEpoch() const
+{
+	return impl->attachmentEpoch.load(std::memory_order_acquire);
+}
+
+void GrassBucketRenderer::QueueCapture(RE::BSMultiStreamInstanceTriShape* shape, bool deferred)
+{
+	auto& feature = globals::features::grassOptimizations;
+	if (!shape || !feature.loaded || !feature.IsEnabled() || impl->capturePreparationFailed.load(std::memory_order_relaxed) ||
+		(deferred && !impl->attachmentHookInstalled.load(std::memory_order_acquire)) ||
+		!(impl->preparationRequest.load(std::memory_order_relaxed) & 1))
+		return;
+	const auto property = shape->GetGeometryRuntimeData().shaderProperty.get();
+	if (!property || property->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSGrassShaderProperty }.get())
+		return;
+	try {
+		std::scoped_lock lock(impl->captureMutex);
+		auto& lifetime = impl->identities[shape].first;
+		if (!lifetime)
+			lifetime = std::make_shared<Lifetime>();
+		if (!impl->pendingCaptures.contains(shape) && impl->pendingCaptures.size() >= GrassCapturePreparation::kMaxPendingShapes)
+			return;
+		const auto epoch = impl->attachmentEpoch.fetch_add(1, std::memory_order_acq_rel) + 1;
+		impl->pendingCaptures.insert_or_assign(shape, Impl::PendingCapture{ lifetime, epoch, 0, !deferred });
+		impl->capturesPending.store(true, std::memory_order_release);
+	} catch (const std::exception& error) {
+		if (!impl->capturePreparationFailed.exchange(true, std::memory_order_relaxed))
+			logger::warn("Grass early capture unavailable; retaining visibility capture: {}", error.what());
+	}
+}
+
+void GrassBucketRenderer::CaptureAttached(uint64_t attachedEpoch)
+{
+	try {
+		if (const auto failure = impl->recordCaptures.TakeFailure())
+			std::rethrow_exception(failure);
+		auto& feature = globals::features::grassOptimizations;
+		const bool enabled = feature.loaded && feature.IsEnabled() && !impl->failed.load(std::memory_order_relaxed) &&
+		                     !impl->capturePreparationFailed.load(std::memory_order_relaxed) && (impl->preparationRequest.load(std::memory_order_relaxed) & 1);
+		const auto now = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
+		impl->recordCaptures.Prune(now);
+		if (!enabled) {
+			impl->recordCaptures.Clear();
+			if (impl->capturesPending.load(std::memory_order_acquire)) {
+				std::scoped_lock lock(impl->captureMutex);
+				impl->pendingCaptures.clear();
+				impl->capturesPending.store(false, std::memory_order_release);
+			}
+			return;
+		}
+		if (!impl->capturesPending.load(std::memory_order_acquire))
+			return;
+		const GrassRuntime::GroupReadLock groupsLock;
+		std::scoped_lock lock(impl->captureMutex);
+		impl->CaptureAttachedLocked(attachedEpoch, globals::state->frameCountAtomic.load(std::memory_order_relaxed));
+	} catch (const std::exception& error) {
+		if (!impl->capturePreparationFailed.exchange(true, std::memory_order_relaxed))
+			logger::warn("Grass early preparation unavailable; retaining visibility capture: {}", error.what());
+		impl->recordCaptures.Clear();
+	} catch (...) {
+		if (!impl->capturePreparationFailed.exchange(true, std::memory_order_relaxed))
+			logger::warn("Grass early preparation failed; retaining visibility capture");
+		impl->recordCaptures.Clear();
+	}
+}
+
+void GrassBucketRenderer::Impl::CaptureAttachedLocked(uint64_t attachedEpoch, uint32_t now)
+{
+	if (captureBudgetFrame != now) {
+		captureBudgetFrame = now;
+		captureBytes = captureVisits = 0;
+	}
+	for (auto& [shape, request] : pendingCaptures)
+		if (attachedEpoch && request.epoch <= attachedEpoch)
+			request.attached = true;
+	for (auto it = pendingCaptures.begin(); it != pendingCaptures.end();) {
+		auto* shape = it->first;
+		auto& request = it->second;
+		const auto identity = identities.find(shape);
+		if (identity == identities.end() || identity->second.first != request.lifetime || !request.lifetime->alive.load(std::memory_order_acquire)) {
+			it = pendingCaptures.erase(it);
+			continue;
+		}
+		if (!request.attached) {
+			++it;
+			continue;
+		}
+		const auto property = shape->GetGeometryRuntimeData().shaderProperty.get();
+		if (!property || property->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSGrassShaderProperty }.get()) {
+			it = pendingCaptures.erase(it);
+			continue;
+		}
+		const auto generation = request.lifetime->generation.load(std::memory_order_acquire);
+		const auto& groups = shape->GetMultiStreamTrishapeRuntimeData().instanceGroups;
+		while (request.nextGroup < groups.size()) {
+			if (captureVisits >= GrassCapturePreparation::kGroupVisitsPerFrame)
+				return;
+			++captureVisits;
+			const auto index = request.nextGroup;
+			const auto* native = groups[index];
+			const uint64_t bytes = native ? uint64_t(native->instanceCount) * GrassPolicy::kRecordBytes : 0;
+			if (!native || !native->vertexBuffer || !bytes || bytes > GrassCapturePreparation::kSnapshotBytesPerFrame ||
+				!GrassRuntime::MatchesInstanceBytes(*native->vertexBuffer, bytes) || !GrassRuntime::HasInstanceData(*native->vertexBuffer, bytes)) {
+				++request.nextGroup;
+				continue;
+			}
+			Group group{};
+			group.identity = native->vertexBuffer;
+			group.count = native->instanceCount;
+			group.engineIndex = index;
+			const auto key = CaptureKey(*request.lifetime, generation, group);
+			if (recordCaptures.Find(key, false).status != GrassCapturePreparation::Status::Missing) {
+				++request.nextGroup;
+				continue;
+			}
+			const auto resident = residents.find(shape);
+			if (resident != residents.end() && resident->second.generation == generation &&
+				ReuseGroupRecords(group, resident->second.groups, reinterpret_cast<ID3D11Buffer*>(native->vertexBuffer->buffer)) && group.boundsKnown) {
+				++request.nextGroup;
+				continue;
+			}
+			if (bytes > GrassCapturePreparation::kSnapshotBytesPerFrame - captureBytes)
+				return;
+			if (recordCaptures.Submit(key, { static_cast<const uint8_t*>(native->vertexBuffer->m_data), size_t(bytes) }, now,
+					[lifetime = request.lifetime, generation] {
+						return lifetime->alive.load(std::memory_order_acquire) && lifetime->generation.load(std::memory_order_acquire) == generation;
+					}))
+				captureBytes += uint32_t(bytes);
+			++request.nextGroup;
+		}
+		it = pendingCaptures.erase(it);
+	}
+	capturesPending.store(!pendingCaptures.empty(), std::memory_order_release);
+}
 
 void GrassBucketRenderer::RecordModel(RE::BSMultiStreamInstanceTriShape* shape, const char* path)
 {
@@ -1111,6 +1388,8 @@ void GrassBucketRenderer::RecordGeneratedGroups(RE::BSMultiStreamInstanceTriShap
 void GrassBucketRenderer::RemoveShape(RE::BSMultiStreamInstanceTriShape* shape)
 {
 	std::scoped_lock lock(impl->captureMutex);
+	impl->pendingCaptures.erase(shape);
+	impl->capturesPending.store(!impl->pendingCaptures.empty(), std::memory_order_release);
 	if (auto found = impl->identities.find(shape); found != impl->identities.end()) {
 		if (found->second.first)
 			found->second.first->alive.store(false, std::memory_order_release);
@@ -1420,14 +1699,15 @@ bool GrassBucketRenderer::CaptureVisible(RE::BSMultiStreamInstanceTriShape* shap
 #endif
 	if (!impl->installed || impl->failed || !impl->context || !shape)
 		return GRASS_CAPTURE_REJECT(Unavailable);
-	bool captured = false;
+	bool captured = false, waitingForPreparation = false;
 	const SKSE::stl::scope_exit retireRejected([&]() noexcept {
 		if (captured)
 			return;
 		std::scoped_lock lock(impl->captureMutex);
 		if (auto found = impl->residents.find(shape); found != impl->residents.end()) {
 			// Reject prepared buckets as well as the resident snapshot on capture failure.
-			++found->second.lifetime->generation;
+			if (!waitingForPreparation)
+				++found->second.lifetime->generation;
 			impl->EraseResident(shape);
 			++impl->residentRevision;
 		}
@@ -1517,6 +1797,19 @@ bool GrassBucketRenderer::CaptureVisible(RE::BSMultiStreamInstanceTriShape* shap
 			if (!GrassRuntime::MatchesInstanceBytes(*group->vertexBuffer, bytes))
 				return GRASS_CAPTURE_REJECT(GroupBuffer);
 			ReuseGroupRecords(snapshot, previousGroups, reinterpret_cast<ID3D11Buffer*>(group->vertexBuffer->buffer));
+			bool prepared = false;
+			if (!snapshot.boundsKnown && (impl->preparationRequest.load(std::memory_order_acquire) & 1)) {
+				const auto lookup = impl->recordCaptures.Find(CaptureKey(*source.lifetime, source.generation, snapshot));
+				if (lookup.status == GrassCapturePreparation::Status::Pending) {
+					waitingForPreparation = true;
+					return GRASS_CAPTURE_REJECT(PreparationPending);
+				}
+				if (lookup.status == GrassCapturePreparation::Status::Ready) {
+					ApplyPreparedBounds(snapshot, *lookup.result);
+					snapshot.bytes = lookup.bytes;
+					prepared = true;
+				}
+			}
 			if (group->vertexBuffer->buffer) {
 				snapshot.bytes.reset();
 				snapshot.buffer.copy_from(reinterpret_cast<ID3D11Buffer*>(group->vertexBuffer->buffer));
@@ -1532,9 +1825,9 @@ bool GrassBucketRenderer::CaptureVisible(RE::BSMultiStreamInstanceTriShape* shap
 					snapshot.bytes = std::make_shared<const std::vector<uint8_t>>(data, data + bytes);
 				source.cpuRecordBytes += bytes;
 			}
-			if (!snapshot.boundsKnown && GrassRuntime::HasInstanceData(*group->vertexBuffer, bytes))
+			if (!prepared && !snapshot.boundsKnown && GrassRuntime::HasInstanceData(*group->vertexBuffer, bytes))
 				CacheRootBounds(snapshot, group->vertexBuffer->m_data);
-			else if (!snapshot.boundsKnown && snapshot.bytes)
+			else if (!prepared && !snapshot.boundsKnown && snapshot.bytes)
 				CacheRootBounds(snapshot, snapshot.bytes->data());
 			if (snapshot.compact)
 				source.cpuRecordBytes += uint64_t(snapshot.count) * GrassInstancePacking::kStride;
@@ -1585,6 +1878,7 @@ bool GrassBucketRenderer::CaptureVisible(RE::BSMultiStreamInstanceTriShape* shap
 		auto& resident = impl->residents.emplace(shape, std::move(source)).first->second;
 		impl->cpuRecordBytes = nextCpuBytes;
 		impl->AssignQueue(resident);
+		impl->recordCaptures.Forget(reinterpret_cast<uintptr_t>(resident.lifetime.get()));
 		captured = true;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		if (impl->diagnostics.load(std::memory_order_relaxed))
@@ -1673,6 +1967,7 @@ void GrassBucketRenderer::ClearShaderCache()
 
 void GrassBucketRenderer::EndFrame()
 {
+	CaptureAttached();
 	std::vector<std::shared_ptr<const QueuedGroup>> retired;
 	bool preparationChanged;
 	{
@@ -3801,6 +4096,7 @@ void GrassBucketRenderer::InstallHooks()
 	GeneratedHook::original = table.write_vfunc(REL::Relocate(0x3A, 0x3A, 0x3B), GeneratedHook::thunk);
 	DestroyHook::original = table.write_vfunc(0, DestroyHook::thunk);
 	PlacementBoundHook::original = table.write_vfunc(REL::Relocate(0x2F, 0x2F, 0x30), PlacementBoundHook::thunk);
+	impl->attachmentHookInstalled.store(InstallCaptureHooks(), std::memory_order_release);
 	// Direct plugin loads bypass the engine's grass task call sites.
 	const auto modelHookError = stl::detour_thunk<ModelHook>(REL::RelocationID(15214, 15383));
 	if (modelHookError != NO_ERROR)
@@ -3956,7 +4252,7 @@ json GrassBucketRenderer::GetDiagnostics() const
 	const auto value = [](const std::atomic_uint64_t& counter) { return counter.load(std::memory_order_relaxed); };
 	static constexpr std::array captureNames{
 		"unavailable", "geometry", "source", "mesh", "fade", "groupCapacity",
-		"groupBuffer", "empty", "frameCapacity", "allocation", "stale", "destroyed"
+		"groupBuffer", "empty", "frameCapacity", "allocation", "stale", "destroyed", "preparationPending"
 	};
 	static constexpr std::array drawNames{
 		"shader", "capacity", "depthTarget", "destroyed", "regenerated", "resources", "layout",
@@ -4008,6 +4304,7 @@ json GrassBucketRenderer::GetDiagnostics() const
 	}
 	const auto controls = self.cullingControls.load(std::memory_order_relaxed);
 	const auto request = value(self.preparationRequest);
+	const auto earlyCapture = self.recordCaptures.GetSnapshot();
 	const json preparation = {
 		{ "enabled", bool(request & 1) }, { "active", self.preparationActive.load(std::memory_order_relaxed) },
 		{ "updatePending", request != value(self.preparationAppliedRequest) },
@@ -4017,7 +4314,10 @@ json GrassBucketRenderer::GetDiagnostics() const
 		{ "discarded", value(self.preparationDiscarded) }, { "rejectedBuckets", value(self.preparationRejectedBuckets) },
 		{ "frames", value(self.preparationFrames) },
 		{ "renderMilliseconds", double(value(self.preparationRenderNanoseconds)) / 1e6 },
-		{ "workerMilliseconds", double(value(self.preparationWorkerNanoseconds)) / 1e6 }
+		{ "workerMilliseconds", double(value(self.preparationWorkerNanoseconds)) / 1e6 },
+		{ "earlyCapture", { { "pending", earlyCapture.pending }, { "ready", earlyCapture.ready }, { "reservedBytes", earlyCapture.reservedBytes },
+							  { "attachmentPending", self.capturesPending.load(std::memory_order_acquire) }, { "attachmentHookInstalled", self.attachmentHookInstalled.load(std::memory_order_acquire) },
+							  { "failed", earlyCapture.failed || self.capturePreparationFailed.load(std::memory_order_relaxed) } } }
 	};
 	return { { "telemetrySchema", 1 }, { "telemetry", std::move(telemetry) }, { "backgroundPreparation", preparation },
 		{ "telemetryError", self.telemetryFailed.load(std::memory_order_relaxed) ? json("snapshot_failed") : json(nullptr) },

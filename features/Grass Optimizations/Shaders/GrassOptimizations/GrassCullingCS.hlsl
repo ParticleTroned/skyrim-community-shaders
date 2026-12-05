@@ -212,12 +212,34 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 	valid = valid && isfinite(radius);
 	float pixels = 1e20;
 	float distance = 0;
+	uint activeEyes = EYES;
+#ifdef VR
+	activeEyes = StereoEnabled == 0 ? 1 : EYES;
+#endif
 	if (valid) {
+		distance = rootDistance;
+		bool finiteDistances = isfinite(rootDistance);
+#ifdef VR
+		if (StereoEnabled != 0) {
+			float otherDistance = length(mul(GrassGeometry(World)[1], float4(root, 1)).xyz);
+			distance = min(distance, otherDistance);
+			finiteDistances = finiteDistances && isfinite(otherDistance);
+		}
+#endif
+		// Cost scaling only shortens the base range; leave its floating-point boundary to the exact test.
+		float baseDistance = GrassParameter(RenderDistance);
+		if (finiteDistances && isfinite(baseDistance) && baseDistance > 0 && distance > baseDistance + max(baseDistance * 1e-5, .001)) {
+			CountN(0, activeEyes);
+			CountN(8, activeEyes);
+			return 0;
+		}
 		pixels = 0;
 		[unroll] for (uint eye = 0; eye < EYES; ++eye)
 		{
-			float eyeDistance = length(mul(GrassGeometry(World)[Eye(eye)], float4(root, 1)).xyz);
-			distance = eye == 0 ? eyeDistance : min(distance, eyeDistance);
+#ifdef VR
+			if (StereoEnabled == 0 && eye != 0)
+				continue;
+#endif
 			float4 projectionW = GrassGeometry(WorldViewProj)[Eye(eye)][3];
 			float clipW = dot(projectionW, float4(root, 1));
 			float focal = length(GrassGeometry(WorldViewProj)[Eye(eye)][1].xyz) * GrassParameter(ViewHeight) * .5;
@@ -236,6 +258,11 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 	float costBias = GrassParameter(MeshCostBias) * saturate((distance - GrassParameter(CostBiasStartDistance)) / max(GrassParameter(CostBiasStartDistance), 1e-4));
 	float pixelScale = lerp(1, meshWeight, costBias);
 	float maximumDistance = GrassParameter(RenderDistance) * lerp(1, 1 / max(meshWeight, 1), costBias);
+	if (valid && GrassParameter(RenderDistance) > 0 && distance > maximumDistance) {
+		CountN(0, activeEyes);
+		CountN(8, activeEyes);
+		return 0;
+	}
 	float keep, minimumPixels;
 	bool thin;
 	bool farPolicy = GrassParameter(FarPolicyEnabled) && tier == 2;
@@ -283,13 +310,9 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 		}
 		float fade = slice.originFade.w * densityFade;
 		if (valid && GrassParameter(RenderDistance) > 0) {
-			if (distance > maximumDistance) {
-				Count(8);
-				continue;
-			}
 			float nativeDistance;
 #ifdef VR
-			nativeDistance = length(mul(GrassGeometry(World)[0], float4(root, 1)).xyz);
+			nativeDistance = rootDistance;
 #else
 			nativeDistance = length(mul(GrassGeometry(WorldViewProj)[0], float4(root, 1)).xyz);
 #endif

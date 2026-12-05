@@ -175,6 +175,7 @@ struct GrassBucketRenderer {
     std::unique_ptr<Impl> impl = std::make_unique<Impl>();
     ~GrassBucketRenderer();
     void EndFrame();
+    void CaptureAttached() {}
     void SetBackgroundPreparationEnabled(bool enabled);
 };
 METHODS

@@ -102,6 +102,8 @@ namespace GrassPlacement {
 struct Renderer {
     Records records;
     void RecordModel(RE::BSMultiStreamInstanceTriShape* object, const char* path) { records.emplace_back(object, path); }
+    void QueueCapture(RE::BSMultiStreamInstanceTriShape*) {}
+    void CaptureAttached() {}
 };
 namespace globals::features {
     struct Feature {
@@ -317,6 +319,10 @@ struct GrassBucketRenderer {
 namespace globals::features {
     inline struct Renderer {
         std::vector<uint32_t> recorded;
+        std::vector<bool> deferredCaptures;
+        unsigned captureCalls = 0;
+        void QueueCapture(RE::BSMultiStreamInstanceTriShape*, bool deferred = false) { deferredCaptures.push_back(deferred); }
+        void CaptureAttached() { ++captureCalls; }
         void RecordGeneratedGroups(RE::BSMultiStreamInstanceTriShape*, std::span<const uint32_t> indices) {
             recorded.insert(recorded.end(), indices.begin(), indices.end());
         }
@@ -379,10 +385,14 @@ int main() {
         GeneratedHook::original.target = [](auto*, auto&) {};
         GeneratedHook::thunk(&shape, handles);
         Require(globals::features::renderer.recorded.empty(), "No-op generation changed existing grass");
+        Require(globals::features::renderer.deferredCaptures == std::vector<bool>{true, true} &&
+            globals::features::renderer.captureCalls == 0, "Queued generation was captured before native attachment");
         GeneratedHook::original.target = [](auto*, auto& list) { list.push_back(7); list.push_back(9); };
         GeneratedHook::thunk(&shape, handles);
         Require(globals::features::renderer.recorded == std::vector<uint32_t>{7,9},
             "Generation must track only appended groups without rebuilding the existing shape");
+        Require(globals::features::renderer.deferredCaptures == std::vector<bool>{true, true, true, false} &&
+            globals::features::renderer.captureCalls == 1, "Attached generation did not schedule early preparation");
         std::cout << "Streaming reuses unchanged bytes and bounds; no-op generation preserves residency\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

@@ -655,6 +655,29 @@ void RunCullingShader(bool vr, bool reversed = false)
 	for (UINT eye = 0; eye < eyes; ++eye) Require(values[eye * 8 + 4] == 2, "Distance override lost resident near grass or retained distant grass");
 	counts = read(counters.Get());
 	Require(counts[8] == eyes, "Distance diagnostics do not reconcile");
+	values = dispatch(true, true, false, false);
+	counts = read(counters.Get());
+	Require(counts[0] == 3 * eyes && counts[8] == eyes && counts[2] == 2 * eyes,
+		"Early distance rejection lost diagnostic totals when density and frustum also reject");
+	if (vr) {
+		auto separatedEyes = matrices;
+		separatedEyes[16 + 3] = -4;
+		native.SetVariable("World", separatedEyes);
+		native.Bind(context.Get());
+		values = dispatch(false, false, false, false);
+		for (UINT eye = 0; eye < eyes; ++eye)
+			Require(values[eye * 8 + 4] == 3, "Shared distance rejection discarded grass near only one eye");
+		stereo->SetVariable("StereoEnabled", 0.0f);
+		stereo->Bind(context.Get());
+		values = dispatch(false, false, false, false);
+		counts = read(counters.Get());
+		Require(values[4] == 2 && values[12] == 0 && counts[0] == 3 && counts[8] == 1,
+			"Mono VR distance rejection used the inactive eye or double-counted it");
+		stereo->SetVariable("StereoEnabled", 1.0f);
+		stereo->Bind(context.Get());
+		native.SetVariable("World", matrices);
+		native.Bind(context.Get());
+	}
 	params.SetVariable("RenderDistance", 0.0f);
 	params.SetVariable("InvisibleFadeCull", .2f);
 	values = dispatch(false, false, false, false);

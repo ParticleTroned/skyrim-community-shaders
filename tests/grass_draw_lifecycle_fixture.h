@@ -478,6 +478,8 @@ public:
 		Admission currentAdmission{};
 		std::unordered_map<RE::BSMultiStreamInstanceTriShape*, Admission> admitted;
 		std::unordered_map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
+		std::unordered_map<RE::BSMultiStreamInstanceTriShape*, unsigned> pendingCaptures;
+		std::atomic_bool capturesPending{ false };
 		std::unordered_map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
 		uint64_t residentRevision = 0, cpuRecordBytes = 0;
 		std::unordered_map<unsigned, std::weak_ptr<Queue>> queues;
@@ -585,6 +587,7 @@ public:
 	void PrepareGeometry(RE::BSRenderPass*, RE::BSShader*, uint32_t, GrassRuntime::SetupGeometry, std::optional<uint32_t>);
 	void FinishGeometry(RE::BSRenderPass*);
 	void EndFrame();
+	void CaptureAttached() {}
 	void RemoveShape(RE::BSMultiStreamInstanceTriShape*);
 	using RenderPass = void (*)(RE::BSRenderPass*, uint32_t, bool, uint32_t);
 	void DrawRenderPass(RE::BSRenderPass*, uint32_t, bool, uint32_t, RenderPass);

@@ -56,7 +56,7 @@ void PaletteWindow::DrawColorsTab()
 			if (ImGui::ColorButton(id.c_str(), colorVec, ImGuiColorEditFlags_NoAlpha, ImVec2(buttonSize, buttonSize))) {
 				copiedColor = color;
 				hasColorInClipboard = true;
-				ImGui::SetClipboardText(std::format("{:.3f}, {:.3f}, {:.3f}", color.x, color.y, color.z).c_str());
+				ImGui::SetClipboardText(std::format("{}, {}, {}", color.x, color.y, color.z).c_str());
 			}
 
 			// Drag source
@@ -127,7 +127,7 @@ void PaletteWindow::DrawColorsTab()
 			if (ImGui::ColorButton(id.c_str(), color, ImGuiColorEditFlags_NoAlpha, ImVec2(buttonSize, buttonSize))) {
 				copiedColor = entry->color;
 				hasColorInClipboard = true;
-				ImGui::SetClipboardText(std::format("{:.3f}, {:.3f}, {:.3f}", entry->color.x, entry->color.y, entry->color.z).c_str());
+				ImGui::SetClipboardText(std::format("{}, {}, {}", entry->color.x, entry->color.y, entry->color.z).c_str());
 			}
 
 			// Drag source
@@ -164,7 +164,7 @@ void PaletteWindow::DrawColorsTab()
 			if (ImGui::ColorButton(id.c_str(), color, ImGuiColorEditFlags_NoAlpha, ImVec2(buttonSize, buttonSize))) {
 				copiedColor = entry->color;
 				hasColorInClipboard = true;
-				ImGui::SetClipboardText(std::format("{:.3f}, {:.3f}, {:.3f}", entry->color.x, entry->color.y, entry->color.z).c_str());
+				ImGui::SetClipboardText(std::format("{}, {}, {}", entry->color.x, entry->color.y, entry->color.z).c_str());
 			}
 
 			// Drag source
@@ -210,7 +210,7 @@ void PaletteWindow::DrawValuesTab()
 				copiedValue = entry->value;
 				copiedValueName = entry->name;
 				hasValueInClipboard = true;
-				ImGui::SetClipboardText(std::to_string(entry->value).c_str());
+				ImGui::SetClipboardText(std::format("{}", entry->value).c_str());
 			}
 
 			Util::AddTooltip(std::format("Used {} times\nClick to copy", entry->useCount).c_str());
@@ -232,7 +232,7 @@ void PaletteWindow::DrawValuesTab()
 				copiedValue = entry->value;
 				copiedValueName = entry->name;
 				hasValueInClipboard = true;
-				ImGui::SetClipboardText(std::to_string(entry->value).c_str());
+				ImGui::SetClipboardText(std::format("{}", entry->value).c_str());
 			}
 
 			// Right-click to remove

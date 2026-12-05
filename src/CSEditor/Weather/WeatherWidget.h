@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../Widget.h"
+#include "CloudPreviewCache.h"
 
+#include <memory>
 #include <winrt/base.h>
 
 using TESWeather = RE::TESWeather;
@@ -98,8 +100,8 @@ public:
 	Settings originalSettings;
 	Settings vanillaSettings;
 
-	// Cloud texture cache (layer index -> SRV)
-	std::map<int, winrt::com_ptr<ID3D11ShaderResourceView>> cloudTextureCache;
+	/** Release previews on the render thread after prior desktop and VR draw submission. */
+	void ReleaseCloudPreviews() { cloudPreviewCache.reset(); }
 
 	void DrawWidget() override;
 	const char* GetWidgetTypeName() const override { return "Weather"; }
@@ -126,6 +128,7 @@ public:
 	void NavigateToFeatureSetting(const std::string& featureName, const std::string& settingName);
 
 private:
+	std::unique_ptr<CSXEditor::CloudPreviewCache<winrt::com_ptr<ID3D11ShaderResourceView>, TESWeather::kTotalLayers>> cloudPreviewCache;
 	void MarkSavedState() override;
 	void InitializeInheritFlags();
 	void DrawDALCSettings();

@@ -914,25 +914,38 @@ void EditorWindow::ShowViewportWindow()
 	ImGui::End();
 }
 
+bool EditorWindow::CanUseEditorShortcuts() const
+{
+	return open && !IsPreviewFlying() && ImGui::GetCurrentContext() &&
+	       !ImGui::GetIO().WantTextInput && !lightEditor.HasDiscardPrompt() &&
+	       !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+}
+
+Widget* EditorWindow::GetFocusedRecordWidget()
+{
+	for (auto* collection : GetWidgetCollections())
+		for (auto& widget : *collection)
+			if (widget && WidgetFactory::IsWidgetFocused(*widget))
+				return widget.get();
+	if (currentCellLightingWidget && WidgetFactory::IsWidgetFocused(*currentCellLightingWidget))
+		return currentCellLightingWidget.get();
+	return nullptr;
+}
+
 void EditorWindow::ShowWidgetWindow()
 {
-	// Global shortcut for closing focused widget (Ctrl+W)
-	if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_W, false)) {
-		if (lastFocusedWidget && lastFocusedWidget->IsOpen()) {
-			lastFocusedWidget->SetOpen(false);
-			lastFocusedWidget = nullptr;
-		}
+	if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_W, false) && CanUseEditorShortcuts()) {
+		if (auto* focused = GetFocusedRecordWidget())
+			focused->SetOpen(false);
 	}
 
 	// Draw all open widgets using WidgetFactory template
 	for (auto* collection : GetWidgetCollections())
-		WidgetFactory::DrawOpenWidgets(*collection, lastFocusedWidget);
+		WidgetFactory::DrawOpenWidgets(*collection);
 
 	// Draw current cell lighting widget if open
 	if (currentCellLightingWidget && currentCellLightingWidget->IsOpen()) {
 		currentCellLightingWidget->DrawWidget();
-		if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
-			lastFocusedWidget = currentCellLightingWidget.get();
 	}
 }
 
@@ -955,7 +968,7 @@ void EditorWindow::RenderUI()
 	}
 
 	// Check for Ctrl+Z to undo
-	if ((ImGui::IsKeyDown(ImGuiKey_LeftCtrl) || ImGui::IsKeyDown(ImGuiKey_RightCtrl)) && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
+	if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false) && CanUseEditorShortcuts()) {
 		if (CanUndo()) {
 			PerformUndo();
 		}
@@ -1473,9 +1486,6 @@ void EditorWindow::OpenCellLightingWidget(RE::TESObjectCELL* cell, bool showNoti
 		return;
 	}
 
-	if (lastFocusedWidget == currentCellLightingWidget.get())
-		lastFocusedWidget = nullptr;
-
 	const auto hasUndoState = [&](std::string_view identity) {
 		return std::ranges::any_of(undoStack, [&](const UndoState& state) {
 			return state.widgetIdentity == identity;
@@ -1556,7 +1566,6 @@ void EditorWindow::UpdateOpenState()
 		suppressNextEditorEscape = false;
 		viewportImageRect = {};
 		RestoreVanityCamera();
-		lastFocusedWidget = nullptr;
 		previewResourceReleasePending.store(true, std::memory_order_release);
 	}
 
@@ -1574,7 +1583,7 @@ void EditorWindow::ReleasePendingPreviewResources()
 	tempTexture = nullptr;
 	for (auto& widget : weatherWidgets)
 		if (auto* weatherWidget = dynamic_cast<WeatherWidget*>(widget.get()))
-			weatherWidget->cloudTextureCache.clear();
+			weatherWidget->ReleaseCloudPreviews();
 }
 
 void EditorWindow::AdvanceLightEditorDeferredWork()

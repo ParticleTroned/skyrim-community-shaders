@@ -302,8 +302,10 @@ private:
 	std::atomic_bool previewResourceReleasePending{ false };
 	ViewportImageRect viewportImageRect;
 
-	// Widget focus tracking for Ctrl+W
-	Widget* lastFocusedWidget = nullptr;
+	/** Allow editor shortcuts only when text, popups and game input do not own them. */
+	bool CanUseEditorShortcuts() const;
+	/** Resolve current keyboard focus against live open record windows. */
+	Widget* GetFocusedRecordWidget();
 	void OpenCellLightingWidget(RE::TESObjectCELL* cell, bool showNotification, bool requestFocus = false);
 	Widget* FindWidgetByIdentity(std::string_view identity);
 

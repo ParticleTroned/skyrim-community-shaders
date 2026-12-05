@@ -4,6 +4,7 @@
 #include "Utils/UI.h"
 #include "imgui_internal.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <filesystem>
@@ -631,6 +632,41 @@ namespace TOD
 		ImGui::Text("%s", label);
 	}
 
+	static bool DrawInheritCheckboxAndLabel(const char* label, bool& inheritFlag)
+	{
+		const bool previousInherit = inheritFlag;
+		const bool changed = Util::Widgets::Checkbox((std::string("##inherit_") + label).c_str(), &inheritFlag);
+		if (changed)
+			PushUndoWithPreviousValue(g_currentWidget, inheritFlag, previousInherit);
+		Util::AddTooltip("Inherit from parent weather");
+		ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+		ImGui::AlignTextToFramePadding();
+
+		auto* window = ImGui::GetCurrentWindow();
+		const float available = ImGui::GetContentRegionAvail().x;
+		if (window->SkipItems || available <= 0.0f)
+			return changed;
+		const ImVec2 size = ImGui::CalcTextSize(label);
+		const ImVec2 position(window->DC.CursorPos.x, window->DC.CursorPos.y + window->DC.CurrLineTextBaseOffset);
+		const float width = std::min(size.x, available);
+		const ImRect bounds(position, ImVec2(position.x + width, position.y + size.y));
+		ImGui::ItemSize(ImVec2(width, size.y), 0.0f);
+		if (!ImGui::ItemAdd(bounds, 0))
+			return changed;
+
+		if (size.x <= width) {
+			window->DrawList->AddText(position, ImGui::GetColorU32(ImGuiCol_Text), label);
+		} else {
+			// Even the ellipsis must stay inside a narrow table column.
+			window->DrawList->PushClipRect(bounds.Min, bounds.Max, true);
+			const SKSE::stl::scope_exit restoreClip([window] { window->DrawList->PopClipRect(); });
+			ImGui::RenderTextEllipsis(window->DrawList, bounds.Min, bounds.Max, bounds.Max.x, label, nullptr, &size);
+		}
+		if (size.x > width && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+			ImGui::SetTooltip("%s", label);
+		return changed;
+	}
+
 	static bool PushTODHighlight(const char* label)
 	{
 		return g_currentWidget && g_currentWidget->PushHighlightIfNeeded(label);
@@ -703,9 +739,11 @@ namespace TOD
 		GetTimeOfDayFactors(factors);
 		bool changed = false;
 		const bool highlighted = PushTODHighlight(label);
+		const float buttonSize = ImGui::GetFrameHeight() * 1.5f;
 
 		ImGui::TableNextRow();
 		ImGui::TableSetColumnIndex(0);
+		ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (buttonSize - ImGui::GetFrameHeight()) * 0.5f);
 
 		// Only highlight the title text based on active time of day
 		bool anyActive = false;
@@ -729,9 +767,6 @@ namespace TOD
 		float spacing = ImGui::GetStyle().ItemSpacing.x;
 		// Match the header calculation exactly
 		float columnWidth = (totalWidth - 3 * spacing) / 4.0f;
-
-		// Use a fixed button size
-		const float buttonSize = ImGui::GetFrameHeight() * 1.5f;
 
 		for (int i = 0; i < Count; ++i) {
 			if (i > 0)
@@ -928,14 +963,15 @@ namespace TOD
 
 	bool DrawTODColorRow(const char* label, float3 colors[4], bool& inheritFlag, const float3 parentColors[4])
 	{
-		const float scale = Util::GetUIScale();
 		float factors[4];
 		GetTimeOfDayFactors(factors);
 		bool changed = false;
 		const bool highlighted = PushTODHighlight(label);
+		const float buttonSize = ImGui::GetFrameHeight() * 1.5f;
 
 		ImGui::TableNextRow();
 		ImGui::TableSetColumnIndex(0);
+		ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (buttonSize - ImGui::GetFrameHeight()) * 0.5f);
 
 		bool anyActive = false;
 		for (int i = 0; i < Count; ++i) {
@@ -947,33 +983,17 @@ namespace TOD
 		if (!anyActive)
 			ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.5f);
 
-		// Draw label text
-		DrawCenteredLabel(label);
-
-		// Draw inherit checkbox right under the label
 		if (parentColors) {
-			ImGui::SameLine();
-			ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.2f, 0.2f, 0.2f, 1.0f));
-			ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
-			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2 * scale, 2 * scale));
-
-			std::string inheritId = std::string("##inherit_") + label;
-			const bool previousInherit = inheritFlag;
-			if (Util::Widgets::Checkbox(inheritId.c_str(), &inheritFlag)) {
-				PushUndoWithPreviousValue(g_currentWidget, inheritFlag, previousInherit);
+			if (DrawInheritCheckboxAndLabel(label, inheritFlag)) {
 				if (inheritFlag) {
-					// Copy all parent values
 					for (int i = 0; i < Count; ++i) {
 						colors[i] = parentColors[i];
 					}
 				}
 				changed = true;
 			}
-
-			ImGui::PopStyleVar();
-			ImGui::PopStyleColor(2);
-
-			Util::AddTooltip("Inherit from parent weather");
+		} else {
+			DrawCenteredLabel(label);
 		}
 
 		if (!anyActive)
@@ -984,7 +1004,6 @@ namespace TOD
 		float totalWidth = ImGui::GetContentRegionAvail().x;
 		float spacing = ImGui::GetStyle().ItemSpacing.x;
 		float columnWidth = (totalWidth - 3 * spacing) / 4.0f;
-		const float buttonSize = ImGui::GetFrameHeight() * 1.5f;
 
 		for (int i = 0; i < Count; ++i) {
 			if (i > 0)
@@ -1145,26 +1164,14 @@ namespace TOD
 
 	bool DrawTODFloatRow(const char* label, float values[4], bool& inheritFlag, const float parentValues[4], float minValue, float maxValue, const char* format)
 	{
-		const float scale = Util::GetUIScale();
 		bool changed = false;
 		const bool highlighted = PushTODHighlight(label);
 
 		ImGui::TableNextRow();
 		ImGui::TableSetColumnIndex(0);
 
-		DrawCenteredLabel(label);
-
-		// Draw inherit checkbox
 		if (parentValues) {
-			ImGui::SameLine();
-			ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.2f, 0.2f, 0.2f, 1.0f));
-			ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0.6f, 0.6f, 0.6f, 1.0f));
-			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2 * scale, 2 * scale));
-
-			std::string inheritId = std::string("##inherit_") + label;
-			const bool previousInherit = inheritFlag;
-			if (Util::Widgets::Checkbox(inheritId.c_str(), &inheritFlag)) {
-				PushUndoWithPreviousValue(g_currentWidget, inheritFlag, previousInherit);
+			if (DrawInheritCheckboxAndLabel(label, inheritFlag)) {
 				if (inheritFlag) {
 					for (int i = 0; i < Count; ++i) {
 						values[i] = parentValues[i];
@@ -1172,11 +1179,8 @@ namespace TOD
 				}
 				changed = true;
 			}
-
-			ImGui::PopStyleVar();
-			ImGui::PopStyleColor(2);
-
-			Util::AddTooltip("Inherit from parent weather");
+		} else {
+			DrawCenteredLabel(label);
 		}
 
 		ImGui::TableSetColumnIndex(1);

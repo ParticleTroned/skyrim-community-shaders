@@ -1284,8 +1284,6 @@ void WeatherWidget::DrawFogRow(bool matches, const char* inheritKey, const char*
 	if (!matches)
 		return;
 
-	const float scale = Util::GetUIScale();
-
 	const char* highlightId = nullptr;
 	if (PushHighlightIfNeeded(dayPropKey))
 		highlightId = dayPropKey;
@@ -1295,9 +1293,6 @@ void WeatherWidget::DrawFogRow(bool matches, const char* inheritKey, const char*
 	ImGui::TableNextRow();
 	ImGui::TableSetColumnIndex(0);
 	if (hasParent) {
-		ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.15f, 0.15f, 0.15f, 1.0f));
-		ImGui::PushStyleColor(ImGuiCol_CheckMark, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
-		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f * scale, 2.0f * scale));
 		if (WeatherUtils::DrawCheckbox(std::format("##Fog{}", label), settings.inheritFlags[inheritKey], this))
 			changed = true;
 		if (parentWidget && settings.inheritFlags[inheritKey]) {
@@ -1309,8 +1304,6 @@ void WeatherWidget::DrawFogRow(bool matches, const char* inheritKey, const char*
 				changed = true;
 			}
 		}
-		ImGui::PopStyleVar();
-		ImGui::PopStyleColor(2);
 		ImGui::SameLine();
 	}
 	ImGui::AlignTextToFramePadding();

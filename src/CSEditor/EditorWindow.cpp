@@ -958,7 +958,11 @@ void EditorWindow::RenderUI()
 		return;
 	float previousScale = ImGui::GetStyle().FontScaleMain;
 	ImGui::GetStyle().FontScaleMain = settings.editorUIScale;
-	const SKSE::stl::scope_exit restoreScale([previousScale] { ImGui::GetStyle().FontScaleMain = previousScale; });
+	ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase);
+	const SKSE::stl::scope_exit restoreScale([previousScale] {
+		ImGui::GetStyle().FontScaleMain = previousScale;
+		ImGui::PopFont();
+	});
 	const auto* mainViewport = ImGui::GetMainViewport();
 	float menuBottom = mainViewport->WorkPos.y;
 
@@ -1879,8 +1883,15 @@ void EditorWindow::ShowSettingsWindow()
 
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
-				if (recordMarkers.size() < maxRecordMarkers && ImGui::Selectable("Add new marker") && !AddRecordMarker())
-					ShowNotification("No marker could be added.", Util::Colors::GetWarning());
+				if (recordMarkers.size() < maxRecordMarkers) {
+					const ImVec2 cellStart = ImGui::GetCursorScreenPos();
+					const bool addMarker = Util::TableRowSelectable("##AddMarker", false, ImGuiSelectableFlags_SpanAllColumns);
+					ImGui::SetCursorScreenPos(cellStart);
+					ImGui::AlignTextToFramePadding();
+					ImGui::TextUnformatted("Add new marker");
+					if (addMarker && !AddRecordMarker())
+						ShowNotification("No marker could be added.", Util::Colors::GetWarning());
+				}
 
 				ImGui::EndTable();
 			}

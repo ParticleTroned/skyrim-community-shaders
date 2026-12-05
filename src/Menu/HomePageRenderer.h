@@ -40,11 +40,12 @@ public:
 	static bool ShouldShowFirstTimeSetup();
 	static void RenderFirstTimeSetupDialog();
 	static bool TryCompleteFirstTimeSetupFromInput(uint32_t key, bool skipNextKeyRelease = true);
+	/** Consumes a matched completion shortcut, including failed saves that must be retried. */
+	static bool TryCompleteFirstTimeSetup(uint32_t closingKey, bool skipNextKeyRelease);
 	static bool ShouldSkipKeyRelease(uint32_t key);
 
 private:
 	static void RenderWelcomeSection();
-	static void MarkFirstTimeSetupComplete(uint32_t closingKey, bool skipNextKeyRelease = true);
 
 	// State
 	static bool isFirstTimeSetupShown;

@@ -99,8 +99,9 @@ namespace FeatureSettingsSaveTest
 		JsonFileReadResult result = JsonFileReadResult::Success;
 		JsonFileReadResult ReadJsonFile(const std::filesystem::path&, json& value, std::string& error)
 		{
-			value = file;
-			error = "Cannot read settings";
+			if (result == JsonFileReadResult::Success)
+				value = file;
+			error = result == JsonFileReadResult::Error ? "Cannot read settings" : "";
 			return result;
 		}
 	}
@@ -169,6 +170,7 @@ namespace FeatureSettingsSaveTest
 		};
 		bool blocked = false;
 		bool Save(ConfigMode mode = ConfigMode::USER, Feature* feature = nullptr);
+		bool SaveFirstTimeSetupSettings(const json& values, std::string& error);
 		bool IsPersistentMutationBlocked() const { return blocked; }
 		std::filesystem::path GetConfigPath(ConfigMode) { return "SettingsUser.json"; }
 		void SaveToJson(json& values, bool)
@@ -177,6 +179,59 @@ namespace FeatureSettingsSaveTest
 		}
 	};
 #include "feature_settings_save_under_test.h"
+
+	void RunSetup(auto require)
+	{
+		State state;
+		std::string error;
+		const json saved = {
+			{ "Menu", { { "Theme", "saved theme" }, { "FirstTimeSetupCompleted", false } } },
+			{ "Feature", { { "value", 7 } } }, { "Unknown", { false, 0, nullptr } }
+		};
+		const int resets = globals::menu->resets;
+		const json single{ { "FirstTimeSetupCompleted", true }, { "ToggleKey", 35 }, { "CSEditorToggleKey", 0 } };
+		const json chord{ { "FirstTimeSetupCompleted", true }, { "ToggleKey", { 17, 35 } }, { "CSEditorToggleKey", { 17, 16, 35 } } };
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
+		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
+		for (const auto& setup : { single, chord }) {
+			Util::FileHelpers::file = saved;
+			require(state.SaveFirstTimeSetupSettings(setup, error) && error.empty(), "setup accepts canonical single-key and chord encodings");
+			auto expected = saved;
+			expected["Menu"].update(setup);
+			require(Util::FileHelpers::file == expected && globals::menu->resets == resets,
+				"setup changes only its three fields without clearing unrelated dirty state");
+			const int writes = SettingsSerialization::writes;
+			require(state.SaveFirstTimeSetupSettings(setup, error) && SettingsSerialization::writes == writes, "unchanged setup avoids another disk write");
+		}
+		for (const json malformed : { json::array(), json{ { "Menu", nullptr } }, json{ { "Preset Compatibility", false } } }) {
+			Util::FileHelpers::file = malformed;
+			const int writes = SettingsSerialization::writes;
+			require(!state.SaveFirstTimeSetupSettings(single, error) && !error.empty() &&
+						Util::FileHelpers::file == malformed && SettingsSerialization::writes == writes,
+				"setup protects malformed and rejected on-disk settings");
+		}
+		Util::FileHelpers::file = saved;
+		for (const json badKey : { json("End"), json(-1), json(0x100000000ULL), json{ 17, "End" } }) {
+			auto invalid = single;
+			invalid["ToggleKey"] = badKey;
+			require(!state.SaveFirstTimeSetupSettings(invalid, error) && Util::FileHelpers::file == saved, "setup rejects malformed shortcut storage");
+		}
+		auto extra = single;
+		extra["Theme"] = "unsaved theme";
+		require(!state.SaveFirstTimeSetupSettings(extra, error) && Util::FileHelpers::file == saved, "setup cannot persist extra Menu fields");
+		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Error;
+		require(!state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == saved, "setup retains unreadable settings");
+		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
+		SettingsSerialization::fail = true;
+		require(!state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == saved, "failed setup write preserves the saved document");
+		SettingsSerialization::fail = false;
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json{ { "Preset Compatibility", false } }, Plugin::VERSION_LABEL));
+		require(!state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == saved, "setup honors a rejected loaded profile");
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
+		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::NotFound;
+		require(state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == json{ { "Menu", single } }, "new setup writes only its owned values");
+		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
+	}
 
 	void Run(auto require)
 	{
@@ -277,6 +332,7 @@ namespace FeatureSettingsSaveTest
 		reverseZ.settings["EnableReverseZBuffer"] = true;
 		require(state.Save(State::ConfigMode::USER, &vr) && Util::FileHelpers::file["Reverse Z"]["EnableReverseZBuffer"] == false && reverseZ.notified == 2,
 			"saving VR preserves retained Reverse Z settings when its package is unavailable");
+		RunSetup(require);
 		Feature::features.clear();
 	}
 }

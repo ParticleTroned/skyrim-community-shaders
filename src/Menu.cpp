@@ -663,6 +663,38 @@ void Menu::AcceptCurrentFeatureSettingsAsClean(const std::string& a_featureSetti
 	ClearSettingsSaveResult();
 }
 
+bool Menu::SaveFirstTimeSetup()
+{
+	std::string error;
+	try {
+		json setup{ { "FirstTimeSetupCompleted", true } };
+		InputCombo::ComboList::to_json(setup["ToggleKey"], settings.ToggleKey);
+		InputCombo::ComboList::to_json(setup["CSEditorToggleKey"], settings.CSEditorToggleKey);
+
+		// Prepare the narrow baseline update before committing anything to disk.
+		json savedBaseline;
+		if (settingsDirtyBaselineInitialized) {
+			savedBaseline = settingsDirtyBaseline;
+			savedBaseline["Menu"].update(setup);
+		}
+		if (globals::state->SaveFirstTimeSetupSettings(setup, error)) {
+			settings.FirstTimeSetupCompleted = true;
+			if (settingsDirtyBaselineInitialized)
+				settingsDirtyBaseline.swap(savedBaseline);
+			RequestSettingsDirtyCheck();
+			ClearSettingsSaveResult();
+			return true;
+		}
+	} catch (const std::exception& exception) {
+		error = exception.what();
+	} catch (...) {
+		error = "An unknown error prevented saving setup settings.";
+	}
+	logger::warn("First-time setup was not saved: {}", error);
+	ReportSettingsSaveResult(false, "Setup was not saved: " + error + " Correct the problem and try again.");
+	return false;
+}
+
 bool Menu::CopySavedFeatureSettings(const std::string& a_name, json& a_settings)
 {
 	if (!EnsureSettingsDirtyBaseline())
@@ -1637,8 +1669,6 @@ void Menu::ProcessInputEventQueue()
 			}
 
 			const bool wasCapturingHotkey = IsCapturingHotkeyInput();
-			const bool allowSetupCloseKey = wasCapturingHotkey && HomePageRenderer::ShouldShowFirstTimeSetup() &&
-			                                (key == VK_RETURN || key == VK_ESCAPE);
 
 			if (event.IsDown() && !wasCapturingHotkey && HomePageRenderer::TryCompleteFirstTimeSetupFromInput(key)) {
 				escapeConsumed = key == VK_ESCAPE;
@@ -1660,7 +1690,7 @@ void Menu::ProcessInputEventQueue()
 				};
 
 				KeyAction keyActions[] = {
-					{ settings.ToggleKey, [this]() {
+					{ settings.ToggleKey, [this, key, combosOnly]() {
 						 if (!HomePageRenderer::ShouldShowFirstTimeSetup()) {
 							 if (IsMenuSessionOpen()) {
 								 CloseMenu();
@@ -1668,6 +1698,8 @@ void Menu::ProcessInputEventQueue()
 								 OpenMenu(true);
 								 ImGui::GetIO().ClearInputKeys();  // Prevent toggle key from remaining "held" in ImGui after open.
 							 }
+						 } else {
+							 HomePageRenderer::TryCompleteFirstTimeSetup(key, combosOnly);
 						 }
 					 } },
 					{ settings.SkipCompilationKey, [this, shaderCache]() { if (!ShouldSwallowInput() && shaderCache->IsCompiling()) shaderCache->SetBackgroundCompilation(true); } },
@@ -1743,16 +1775,11 @@ void Menu::ProcessInputEventQueue()
 					{ &settings.ScreenshotKey, &settingScreenshotKey, [this](std::vector<InputCombo> keys) { settings.ScreenshotKey = keys; settingScreenshotKey = false; } },
 				};
 				bool handled = false;
-				bool closedFirstTimeSetup = false;
 				for (auto& h : hotkeyActions) {
 					if (*(h.settingFlag)) {
-						// During first-time setup, don't capture Enter or Escape as hotkeys
-						// These keys cancel capture and close the dialog instead.
+						// Cancelling capture preserves the binding and keeps setup open.
 						if (HomePageRenderer::ShouldShowFirstTimeSetup() && (key == VK_RETURN || key == VK_ESCAPE)) {
 							*(h.settingFlag) = false;  // Cancel hotkey capture mode
-							if (!IsCapturingHotkeyInput()) {
-								closedFirstTimeSetup = HomePageRenderer::TryCompleteFirstTimeSetupFromInput(key, false);
-							}
 							handled = true;
 							break;
 						}
@@ -1788,9 +1815,6 @@ void Menu::ProcessInputEventQueue()
 						handled = true;
 						break;
 					}
-				}
-				if (closedFirstTimeSetup) {
-					continue;
 				}
 				if (!handled && !nestedEscape) {
 					// Single-key hotkeys fire on key-up; combos already fired on key-down.
@@ -1832,10 +1856,9 @@ void Menu::ProcessInputEventQueue()
 									  std::any_of(std::begin(hotkeys), std::end(hotkeys),
 										  [key](const auto* combo) { return InputCombo::MatchesKeyboardCombo(*combo, key); }));
 
-			// Always forward key-up events. Suppress key-down during active hotkeys,
-			// and during hotkey capture except setup close keys (Enter/Escape).
+			// Key-up must clear ImGui state even when capture suppresses key-down.
 			const bool isKeyDown = event.IsPressed();
-			const bool suppressForwarding = isKeyDown && ((isHotkey && !nestedEscape) || (wasCapturingHotkey && !allowSetupCloseKey));
+			const bool suppressForwarding = isKeyDown && ((isHotkey && !nestedEscape) || wasCapturingHotkey);
 			if (!suppressForwarding) {
 				// DirectInput loses key-up events after alt-tab; validate against OS state.
 				bool pressed = isKeyDown && (GetAsyncKeyState(key) & Constants::KEY_PRESSED_MASK);

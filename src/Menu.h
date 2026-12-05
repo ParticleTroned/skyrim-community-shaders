@@ -141,6 +141,8 @@ public:
 	bool PrepareSettingsMutation() { return EnsureSettingsDirtyBaseline(); }
 	void ResetSettingsDirtyState();
 	void AcceptCurrentFeatureSettingsAsClean(const std::string& a_featureSettingsName);
+	/** Persists setup before completing it, preserving unrelated edits and their saved baseline. */
+	bool SaveFirstTimeSetup();
 	/** Copies saved feature values and owned Menu fields in their root-settings shape. */
 	bool CopySavedFeatureSettings(const std::string& a_name, json& a_settings);
 	/** Capture feature-owned shortcuts while retaining their existing Menu storage. */

@@ -17,11 +17,37 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <initializer_list>
 #include <string>
 
 namespace
 {
+	bool HasUsableSetupHotkey()
+	{
+		const auto& keys = Menu::GetSingleton()->GetSettings().ToggleKey;
+		const auto isModifier = [](uint32_t key) {
+			return key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL ||
+			       key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT ||
+			       key == VK_MENU || key == VK_LMENU || key == VK_RMENU;
+		};
+		if (keys.empty() || keys.size() > 4 || keys.back().GetDevice() != InputDeviceType::Keyboard ||
+			keys.back().GetKey() < VK_BACK || keys.back().GetKey() >= 0xFF || isModifier(keys.back().GetKey()) ||
+			keys.back().GetKey() == VK_RETURN || keys.back().GetKey() == VK_ESCAPE)
+			return false;
+		bool ctrl = false, shift = false, alt = false;
+		for (auto it = keys.begin(); it != keys.end() - 1; ++it) {
+			const auto key = it->GetKey();
+			if (it->GetDevice() != InputDeviceType::Keyboard || !isModifier(key))
+				return false;
+			ctrl |= key == VK_CONTROL || key == VK_LCONTROL || key == VK_RCONTROL;
+			shift |= key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT;
+			alt |= key == VK_MENU || key == VK_LMENU || key == VK_RMENU;
+		}
+		// Layout recovery owns this chord before menu shortcuts are dispatched.
+		return !(keys.back().GetKey() == VK_END && ctrl && shift && !alt);
+	}
+
 	float CenteredTextX(float windowWidth, float textWidth)
 	{
 		return std::max(0.0f, (windowWidth - textWidth) * 0.5f);
@@ -350,7 +376,7 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 	ImGui::Spacing();
 
 	// Description - centered
-	const char* description = "Please select a hotkey to access the menu:";
+	const char* description = "Click the key below to choose a menu hotkey:";
 	float descWidth = ImGui::CalcTextSize(description).x;
 	ImGui::SetCursorPosX((windowWidth - descWidth) * 0.5f);
 	ImGui::Text("%s", description);
@@ -398,20 +424,18 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 	ImGui::SetWindowFontScale(fontScale);
 
 	// Handle click to start hotkey capture
-	if (clicked) {
+	if (clicked && !menu->settingToggleKey && !ImGui::IsKeyPressed(ImGuiKey_Enter)) {
 		menu->settingToggleKey = true;
 	}
 
 	// Show hotkey capture message or hotkey text
 	if (menu->settingToggleKey) {
-		const char* pressKeyText = "Press any key to set as toggle key...";
-		float pressKeyWidth = ImGui::CalcTextSize(pressKeyText).x;
-		ImGui::SetCursorPosX((windowWidth - pressKeyWidth) * 0.5f);
-		ImGui::Text("%s", pressKeyText);
+		DrawCenteredText("Press a key to bind it, or Escape to cancel.", textPadding,
+			std::max(1.0f, windowWidth - 2.0f * textPadding), ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 	}
 
 	// CSX Editor hotkey status — updates live as user picks keys
-	{
+	if (!menu->settingToggleKey) {
 		auto& weatherKey = menu->GetSettings().CSEditorToggleKey;
 		if (weatherKey.empty()) {
 			const char* warnText = "CSX Editor hotkey unbound \xe2\x80\x94 chosen key uses Shift";
@@ -455,21 +479,19 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 
 	ImGui::Spacing();
 
-	// Check for Enter or Escape key to close, but only if not capturing a hotkey
-	bool escapePressed = ImGui::IsKeyPressed(ImGuiKey_Escape);
-	bool enterPressed = ImGui::IsKeyPressed(ImGuiKey_Enter);
-	bool shouldClose = (enterPressed || escapePressed) && !menu->settingToggleKey;
-
-	if (shouldClose) {
-		MarkFirstTimeSetupComplete(escapePressed ? VK_ESCAPE : VK_RETURN);
-		// Note: Settings are automatically saved to ensure welcome screen won't show again
+	if (!menu->settingToggleKey) {
+		const auto helpText = HasUsableSetupHotkey() ?
+		                          std::format("Press {}, Enter or Escape to continue.", currentKeyName) :
+		                          std::string("Choose a keyboard shortcut before continuing.");
+		DrawCenteredText(helpText.c_str(), textPadding, std::max(1.0f, windowWidth - 2.0f * textPadding),
+			themeSettings.StatusPalette.InfoColor);
 	}
 
-	// Center the help text
-	const char* helpText = "Press Escape or Enter to continue";
-	float helpWidth = ImGui::CalcTextSize(helpText).x;
-	ImGui::SetCursorPosX((windowWidth - helpWidth) * 0.5f);
-	ImGui::TextDisabled("%s", helpText);
+	if (menu->IsSettingsSaveMessageError()) {
+		ImGui::Spacing();
+		DrawCenteredText(menu->GetSettingsSaveMessage().c_str(), textPadding,
+			std::max(1.0f, windowWidth - 2.0f * textPadding), Util::Colors::GetError());
+	}
 
 	ImGui::End();
 	ImGui::PopStyleVar(2);
@@ -497,31 +519,23 @@ bool HomePageRenderer::TryCompleteFirstTimeSetupFromInput(uint32_t key, bool ski
 	if (key != VK_RETURN && key != VK_ESCAPE) {
 		return false;
 	}
+	return TryCompleteFirstTimeSetup(key, skipNextKeyRelease);
+}
 
+bool HomePageRenderer::TryCompleteFirstTimeSetup(uint32_t closingKey, bool skipNextKeyRelease)
+{
 	if (!ShouldShowFirstTimeSetup()) {
 		return false;
 	}
 
 	auto menu = Menu::GetSingleton();
-	if (menu->settingToggleKey) {
+	if (menu->IsCapturingHotkeyInput()) {
 		return false;
 	}
 
-	MarkFirstTimeSetupComplete(key, skipNextKeyRelease);
-	return true;
-}
-
-void HomePageRenderer::MarkFirstTimeSetupComplete(uint32_t closingKey, bool skipNextKeyRelease)
-{
-	// Set the flag in the Menu settings
-	auto menu = Menu::GetSingleton();
-	menu->GetSettings().FirstTimeSetupCompleted = true;
-	menu->settingToggleKey = false;
-
-	// Immediately save settings to ensure the flag is persisted
-	// This prevents the welcome screen from showing again even if user doesn't manually save
-	globals::state->Save();
-
-	isFirstTimeSetupShown = true;  // Mark as shown this session
+	// Consume the release even when saving fails, so a retry needs a fresh press.
 	keyThatClosedDialog = skipNextKeyRelease ? closingKey : 0;
+	if (HasUsableSetupHotkey() && menu->SaveFirstTimeSetup())
+		isFirstTimeSetupShown = true;
+	return true;
 }

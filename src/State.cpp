@@ -1951,6 +1951,57 @@ void State::LoadFromJson(
 	}
 }
 
+bool State::SaveFirstTimeSetupSettings(const json& a_values, std::string& a_error)
+{
+	a_error.clear();
+	try {
+		const auto isBinding = [](const json& binding) {
+			const auto isKey = [](const json& key) {
+				return key.is_number_integer() && key >= 0 && key <= (std::numeric_limits<uint32_t>::max)();
+			};
+			return isKey(binding) || (binding.is_array() && binding.size() <= 4 && std::all_of(binding.begin(), binding.end(), isKey));
+		};
+		if (!a_values.is_object() || a_values.size() != 3 ||
+			!a_values.contains("FirstTimeSetupCompleted") || a_values.at("FirstTimeSetupCompleted") != true ||
+			!a_values.contains("ToggleKey") || !isBinding(a_values.at("ToggleKey")) ||
+			!a_values.contains("CSEditorToggleKey") || !isBinding(a_values.at("CSEditorToggleKey"))) {
+			a_error = "The setup settings are incomplete.";
+			return false;
+		}
+		const auto compatibility = PresetCompatibility::GetPublished();
+		if (!compatibility.ShouldApply()) {
+			a_error = compatibility.message;
+			return false;
+		}
+
+		const auto configPath = GetConfigPath(ConfigMode::USER);
+		json saved = json::object();
+		if (Util::FileHelpers::ReadJsonFile(configPath, saved, a_error) == Util::FileHelpers::JsonFileReadResult::Error)
+			return false;
+		if (!PresetCompatibility::PrepareUserSave(saved, Plugin::VERSION_LABEL, false, a_error))
+			return false;
+		if (saved.contains("Menu") && !saved.at("Menu").is_object()) {
+			a_error = "The saved Menu settings are not a JSON object.";
+			return false;
+		}
+
+		bool changed = false;
+		auto& savedMenu = saved["Menu"];
+		for (const auto& [key, value] : a_values.items()) {
+			if (!savedMenu.contains(key) || savedMenu.at(key) != value) {
+				savedMenu[key] = value;
+				changed = true;
+			}
+		}
+		return !changed || SettingsSerialization::WriteFileAtomic(configPath, saved, a_error);
+	} catch (const std::exception& error) {
+		a_error = error.what();
+	} catch (...) {
+		a_error = "An unknown error prevented saving setup settings.";
+	}
+	return false;
+}
+
 bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 {
 	const auto configPath = GetConfigPath(a_configMode);

@@ -2591,7 +2591,6 @@ public:
 	/** Invalidates copied inputs after presentation or before replacing their resources. */
 	void InvalidateFrameGenerationInputs() noexcept;
 	bool IsFrameGenerationActive() const;
-	float GetFrameGenerationFrameTime() const;
 	bool IsUpscalingActive() const;
 
 	// Feature interface overrides
@@ -4571,7 +4570,6 @@ public:
 	void LoadUpscalingSDKs();  // Loads all SDKs at once
 	void SetUIBuffer();
 	HANDLE GetFrameLatencyWaitableObject() const;
-	float GetFrameTime() const;
 
 	// Backend interface methods
 	bool IsBackendInitialized() const;

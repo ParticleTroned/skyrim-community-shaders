@@ -4,6 +4,7 @@
 #include "OverlayFeature.h"
 #include "PerformanceOverlay/ABTesting/ABTestAggregator.h"
 #include "PerformanceOverlay/DrawCallRow.h"
+#include "PerformanceOverlay/FrameTiming.h"
 #include "Utils/GraphSampleGate.h"
 #include "Utils/PerfUtils.h"
 #include <nlohmann/json.hpp>
@@ -144,24 +145,7 @@ struct PerformanceOverlay : OverlayFeature
 	// ============================================================================
 	// CORE PERFORMANCE DISPLAY FUNCTIONS
 	// ============================================================================
-	/**
-	* @brief Updates all runtime state related to the performance overlay graph.
-	*
-	* This function synchronizes the frame time history buffer, tracks min/max frame times,
-	* and computes the normalized Y-axis range for the frame time graph using statistical analysis.
-	*
-	* Steps performed:
-	*   1. Resizes the frameTimeHistory buffer if the user has changed the setting.
-	*   2. Inserts the latest frame time into the circular history buffer.
-	*   3. Updates instantaneous min/max frame time values, with full rescans if necessary.
-	*   4. Calculates the average (mean) and standard deviation of frame times in the buffer.
-	*   5. Sets the graph Y-axis range to be centered on the average, with a spread of ±2 standard deviations,
-	*      clamped to user-friendly minimum and maximum values.
-	*   6. Smooths the min/max Y-axis values for visual stability using exponential smoothing.
-	*
-	*
-	* No parameters; uses settings from the singleton.
-	*/
+	/** Samples each render frame once, updates smoothed readouts, and gates graph history after gaps. */
 	void UpdateGraphValues();
 	void DrawFPS();
 	void DrawVRAM();
@@ -219,9 +203,8 @@ struct PerformanceOverlay : OverlayFeature
 		bool isFrameGenerationActive = false;
 
 		// Performance counters
-		int64_t frequency;
-		int64_t lastFrameCounter;
-		int64_t currentFrameCounter;
+		int64_t frequency = 0;
+		PerformanceOverlayTiming::FrameSampler frameSampler;
 
 		// Current frame metrics
 		float frameTimeMs = 0.0f;
@@ -235,10 +218,8 @@ struct PerformanceOverlay : OverlayFeature
 		float postFGSmoothFps = 0.0f;
 		float postFGSmoothFrameTimeMs = 0.0f;
 
-		// Update timing using QueryPerformanceCounter
-		float updateTimer = 0.0f;
+		// Frequency shared with the manual A/B result age display.
 		LARGE_INTEGER overlayTimingFrequency = { 0 };
-		LARGE_INTEGER lastUpdateTime = { 0 };
 
 		// Min/max tracking
 		float minFrameTime = 1000.0f;
@@ -264,9 +245,9 @@ struct PerformanceOverlay : OverlayFeature
 		static constexpr float kGraphSpreadMultiplier = 2.0f;        // Standard deviation multiplier for graph range
 		static constexpr float kGraphMinSpread = 2.0f;               // ms - Minimum graph spread
 		static constexpr float kGraphMaxSpread = 20.0f;              // ms - Maximum graph spread
-		static constexpr float kFrameGenerationMultiplier = 2.0f;    // Frame generation doubles frame rate
-		static constexpr float kMinUpdateInterval = 0.001f;          // seconds - Minimum update interval
-		static constexpr float kMaxUpdateInterval = 2.0f;            // seconds - Maximum update interval
+		static constexpr float kFrameGenerationMultiplier = 2.0f;    // Estimated displayed frames per game frame
+		static constexpr float kMinUpdateInterval = 0.001f;          // seconds - Minimum smoothing time
+		static constexpr float kMaxUpdateInterval = 2.0f;            // seconds - Maximum smoothing time
 		static constexpr float kDefaultWindowPadding = 10.0f;        // pixels - Default window padding
 		static constexpr float kLabelPadding = 100.0f;               // pixels - Padding for labels
 		static constexpr float kDrawCallsTableWidth = 600.0f;        // pixels - Draw calls table width

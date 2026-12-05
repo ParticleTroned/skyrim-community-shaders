@@ -5440,6 +5440,7 @@ if(BUILD_CONTROLLER_TESTS)
         OverlayPolicy
         tests/overlay_policy_test.cpp
     )
+    add_controller_test(overlay_frame_timing_test OverlayFrameTiming tests/overlay_frame_timing_test.cpp)
     set(_stable_menu_test_dir "${CMAKE_CURRENT_BINARY_DIR}/vr_stable_menu_test")
     set(_stable_menu_test_headers)
     foreach(_part path snapshots proof observation)

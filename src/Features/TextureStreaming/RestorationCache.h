@@ -1,6 +1,9 @@
 #pragma once
 
 #include "TextureData.h"
+#ifdef TRACY_SUPPORT
+#	include <Tracy/Tracy.hpp>
+#endif
 #include <algorithm>
 #include <iterator>
 #include <list>
@@ -22,7 +25,7 @@ namespace StreamingTextures
 		struct Snapshot
 		{
 			std::uint64_t limitBytes = 0, bytes = 0, entries = 0, generation = 1;
-#ifdef DEVBENCH_BRIDGE_ENABLED
+#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 			std::uint64_t hits = 0, misses = 0, evictions = 0, storeFailures = 0;
 #endif
 		};
@@ -37,6 +40,9 @@ namespace StreamingTextures
 			std::scoped_lock lock(mutex);
 			auto result = status;
 			result.entries = entries.size();
+#ifdef TRACY_SUPPORT
+			TraceStatus();
+#endif
 			return result;
 		}
 
@@ -46,13 +52,19 @@ namespace StreamingTextures
 			std::scoped_lock lock(mutex);
 			const auto found = index.find(serial);
 			if (generation != status.generation || found == index.end() || found->second->path != path || !MatchesDDS(*found->second->pixels, full)) {
-#ifdef DEVBENCH_BRIDGE_ENABLED
+#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 				++status.misses;
+#endif
+#ifdef TRACY_SUPPORT
+				TraceStatus();
 #endif
 				return {};
 			}
-#ifdef DEVBENCH_BRIDGE_ENABLED
+#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 			++status.hits;
+#endif
+#ifdef TRACY_SUPPORT
+			TraceStatus();
 #endif
 			entries.splice(entries.begin(), entries, found->second);
 			return found->second->pixels;
@@ -71,7 +83,7 @@ namespace StreamingTextures
 				if (const auto found = index.find(serial); found != index.end())
 					Erase(found->second);
 				while (!entries.empty() && (status.bytes > status.limitBytes - bytes || entries.size() >= maximumEntries)) {
-#ifdef DEVBENCH_BRIDGE_ENABLED
+#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 					++status.evictions;
 #endif
 					Erase(std::prev(entries.end()));
@@ -84,9 +96,12 @@ namespace StreamingTextures
 					throw;
 				}
 				status.bytes += bytes;
+#ifdef TRACY_SUPPORT
+				TraceStatus();
+#endif
 				return true;
 			} catch (const std::bad_alloc&) {
-#ifdef DEVBENCH_BRIDGE_ENABLED
+#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 				++status.storeFailures;
 #endif
 				ClearUnlocked();
@@ -117,12 +132,27 @@ namespace StreamingTextures
 		Entries entries;
 		std::unordered_map<std::uint64_t, Entries::iterator> index;
 
+#ifdef TRACY_SUPPORT
+		void TraceStatus() const
+		{
+			TracyPlot("TextureStreaming::CacheBytes", static_cast<std::int64_t>(status.bytes));
+			TracyPlot("TextureStreaming::CacheEntries", static_cast<std::int64_t>(entries.size()));
+			TracyPlot("TextureStreaming::CacheHits", static_cast<std::int64_t>(status.hits));
+			TracyPlot("TextureStreaming::CacheMisses", static_cast<std::int64_t>(status.misses));
+			TracyPlot("TextureStreaming::CacheEvictions", static_cast<std::int64_t>(status.evictions));
+			TracyPlot("TextureStreaming::CacheStoreFailures", static_cast<std::int64_t>(status.storeFailures));
+		}
+#endif
+
 		void ClearUnlocked()
 		{
 			++status.generation;
 			entries.clear();
 			index.clear();
 			status.bytes = 0;
+#ifdef TRACY_SUPPORT
+			TraceStatus();
+#endif
 		}
 
 		void Erase(Entries::iterator entry)

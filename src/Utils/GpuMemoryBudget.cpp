@@ -1,5 +1,8 @@
 #include "GpuMemoryBudget.h"
 #include "ComIdentity.h"
+#ifdef TRACY_SUPPORT
+#	include <Tracy/Tracy.hpp>
+#endif
 #include <algorithm>
 
 namespace Util
@@ -133,6 +136,9 @@ namespace Util
 
 	GpuMemoryBudget::Reservation GpuMemoryBudget::TryReserveStreaming(ID3D11Device* source, std::uint64_t bytes, bool refill, bool required, std::uint64_t reserveBytes)
 	{
+#ifdef TRACY_SUPPORT
+		ZoneScopedN("TextureStreaming::MemoryAdmission");
+#endif
 		std::scoped_lock lock(mutex);
 		auto observation = SampleLocked(source, 0, true);
 #ifdef DEVBENCH_BRIDGE_ENABLED

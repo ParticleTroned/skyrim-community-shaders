@@ -28,6 +28,28 @@
 #	endif
 #endif
 
+#if !EXPECT_TRACY
+#	include "Features/TextureStreaming/TracyDiagnostics.h"
+// The disabled header must introduce neither dependencies nor diagnostic types.
+namespace StreamingTextures::TracyDiagnostics
+{
+	struct Snapshot
+	{};
+	enum class PayloadKind
+	{
+	};
+	class PayloadAllocation
+	{};
+	class Pixels
+	{};
+	namespace detail
+	{
+		struct State
+		{};
+	}
+}
+#endif
+
 namespace
 {
 	std::string_view passName;

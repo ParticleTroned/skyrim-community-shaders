@@ -74,6 +74,15 @@ foreach(_streaming_transaction_test IN ITEMS texture_streaming_transaction_test 
     target_include_directories(${_streaming_transaction_test} PRIVATE "${_streaming_maintenance_dir}")
 endforeach()
 
+add_d3d_shader_test(texture_streaming_tracy_test TextureStreamingTracy tests/texture_streaming_tracy_test.cpp)
+target_sources(texture_streaming_tracy_test PRIVATE src/Features/TextureStreaming/TextureData.cpp)
+target_compile_definitions(texture_streaming_tracy_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(texture_streaming_tracy_test PRIVATE Microsoft::DirectXTex)
+block()
+    set(TRACY_SUPPORT ON)
+    csx_configure_tracy(texture_streaming_tracy_test)
+endblock()
+
 set(_streaming_traversal_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/streaming-traversal")
 set(_streaming_traversal_headers)
 foreach(_header children pointer array preview_roots)

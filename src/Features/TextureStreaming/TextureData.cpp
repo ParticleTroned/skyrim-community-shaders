@@ -1,5 +1,8 @@
 #include "TextureData.h"
 #include "Utils/ResourceName.h"
+#ifdef TRACY_SUPPORT
+#	include "TracyDiagnostics.h"
+#endif
 #include <algorithm>
 #include <bit>
 #include <mutex>
@@ -120,17 +123,33 @@ namespace StreamingTextures
 		desc.Height >>= drop;
 		desc.MipLevels -= drop;
 		desc.Usage = D3D11_USAGE_DEFAULT;
-		auto hr = device->CreateTexture2D(&desc, nullptr, &texture);
+		HRESULT hr;
+		{
+#ifdef TRACY_SUPPORT
+			ZoneScopedN("TextureStreaming::CreateTexture2D");
+#endif
+			hr = device->CreateTexture2D(&desc, nullptr, &texture);
+		}
 		if (FAILED(hr))
 			return hr;
 		Util::SetResourceName(texture.Get(), "TextureStreaming::Replacement");
 		viewDesc.Texture2D.MipLevels = desc.MipLevels;
-		hr = device->CreateShaderResourceView(texture.Get(), &viewDesc, &view);
+		{
+#ifdef TRACY_SUPPORT
+			ZoneScopedN("TextureStreaming::CreateShaderResourceView");
+#endif
+			hr = device->CreateShaderResourceView(texture.Get(), &viewDesc, &view);
+		}
 		if (FAILED(hr))
 			return hr;
 		Util::SetResourceName(view.Get(), "TextureStreaming::Replacement.SRV");
 		const D3D11_QUERY_DESC query{ D3D11_QUERY_EVENT, 0 };
-		hr = device->CreateQuery(&query, &fence);
+		{
+#ifdef TRACY_SUPPORT
+			ZoneScopedN("TextureStreaming::CreateUploadQuery");
+#endif
+			hr = device->CreateQuery(&query, &fence);
+		}
 		if (SUCCEEDED(hr))
 			Util::SetResourceName(fence.Get(), "TextureStreaming::UploadFence");
 		return hr;
@@ -175,6 +194,9 @@ namespace StreamingTextures
 	}
 	HRESULT Upload::Transfer(ID3D11DeviceContext* context, const DirectX::ScratchImage* source, std::uint64_t bytes)
 	{
+#ifdef TRACY_SUPPORT
+		ZoneScopedN("TextureStreaming::Transfer");
+#endif
 		if (!context || !texture || !fence || (!source && !copySource))
 			return E_UNEXPECTED;
 		if (submitted)
@@ -200,6 +222,9 @@ namespace StreamingTextures
 					return E_INVALIDARG;
 				context->UpdateSubresource(texture.Get(), mip, region, image->pixels + row * rowPitch, static_cast<UINT>(rowPitch), 0);
 			}
+#ifdef TRACY_SUPPORT
+			TracyDiagnostics::Transfer(static_cast<bool>(copySource), count * rowPitch);
+#endif
 			row += static_cast<std::uint32_t>(count);
 			bytes -= count * rowPitch;
 			if (row == totalRows) {

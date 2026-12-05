@@ -127,7 +127,7 @@ namespace SIE
 		LARGE_INTEGER frequency{}, lastReset{}, lastCalculation{}, totalTime{};
 		std::atomic<int64_t> completionTime = 0;
 		int64_t estimateBatchStartQpc = 0, estimateBatchEndQpc = 0;
-		std::set<ShaderCompilationTask> availableTasks, tasksInProgress, processedTasks;
+		std::set<ShaderCompilationTask> availableTasks, demandedTasks, tasksInProgress, processedTasks;
 		void NotifyIfComplete() {}
 		void Complete(const ShaderCompilationTask&, double, bool, std::string_view);
 		void LoadEstimateHistory();
@@ -382,6 +382,18 @@ namespace
 			"Finalization must retry a failed in-flight checkpoint without learning late gameplay timings");
 	}
 
+	void DemandRemainsActiveWithoutStartupEstimate()
+	{
+		SIE::CompilationSet set;
+		set.estimate.reset();
+		Require(!set.GetEstimate().active, "Empty queues are inactive without an estimator");
+		set.totalTasks = 1;
+		set.demandedTasks.insert(SIE::ShaderCompilationTask{});
+		Require(set.GetEstimate().active, "Demanded work keeps gameplay compilation active");
+		set.demandedTasks.clear();
+		Require(!set.GetEstimate().active, "Drained demand no longer reports activity");
+	}
+
 	void MissingLogDirectoryDisablesCheckpoints()
 	{
 		Util::PathHelpers::logPath.clear();
@@ -411,6 +423,7 @@ int main()
 	CompletionCheckpointsOnlyLearnedSourceWork();
 	ClosingStopsLearningBeforeWriterDrain();
 	MissingLogDirectoryDisablesCheckpoints();
+	DemandRemainsActiveWithoutStartupEstimate();
 	std::filesystem::current_path(previous);
 	std::filesystem::remove_all(root);
 }

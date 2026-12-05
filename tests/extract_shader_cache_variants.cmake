@@ -48,6 +48,10 @@ extract_between(
     "\n\tvoid CompilationSet::Forget(" "shader_queue_clear_type.h"
 )
 extract_between(
+    "${_source}" "\tstd::optional<ShaderCompilationTask> CompilationSet::WaitTake("
+    "\n\tvoid CompilationSet::ReleaseDispatchSlot(" "shader_queue_dispatch.h"
+)
+extract_between(
     "${_source}" "\tvoid CompilationSet::ReleaseDispatchSlot("
     "\n\tvoid CompilationSet::Add(" "shader_queue_release_slot.h"
 )

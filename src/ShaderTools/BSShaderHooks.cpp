@@ -1,97 +1,132 @@
 #include "BSShaderHooks.h"
 
+#include "ShaderCompiler.h"
+
+#include <RE/B/BSShader.h>
+#include <charconv>
+#include <d3d11.h>
+#include <exception>
+#include <filesystem>
+#include <optional>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <winrt/base.h>
+
 namespace BSShaderHooks
 {
-	void hk_LoadShaders(REX::BSShader* bsShader, std::uintptr_t)
+	namespace
 	{
-		logger::info("BSShader::LoadShaders called on {} - ps count {}", bsShader->m_LoaderType, bsShader->m_PixelShaderTable.size());
-
-		if (strcmp("Lighting", bsShader->m_LoaderType) == 0) {
-			std::unordered_map<REX::TechniqueID, std::wstring> techniqueFileMap;
-
-			const auto shaderDir = std::filesystem::current_path() /= "Data/SKSE/plugins/shaders/"sv;
-
-			if (std::filesystem::exists(shaderDir)) {
-				std::size_t foundCount = 0;
-				std::size_t successCount = 0;
-				std::size_t failedCount = 0;
-
-				for (const auto& entry : std::filesystem::directory_iterator(shaderDir)) {
-					if (entry.path().extension().generic_string() != ".hlsl"sv)
-						continue;
-
-					auto filenameStr = entry.path().filename().string();
-					auto techniqueIdStr = filenameStr.substr(0, filenameStr.find('_'));
-					const REX::TechniqueID techniqueId = std::strtoul(techniqueIdStr.c_str(), nullptr, 16);
-					logger::info("found shader technique id {:08x} with path {}", techniqueId, entry.path().generic_string());
-					foundCount++;
-					techniqueFileMap.insert(std::make_pair(techniqueId, absolute(entry.path()).wstring()));
-				}
-
-				for (const auto& entry : bsShader->m_PixelShaderTable) {
-					auto tFileIt = techniqueFileMap.find(entry->m_TechniqueID);
-					if (tFileIt != techniqueFileMap.end()) {
-						if (const auto shader = ShaderCompiler::CompileAndRegisterPixelShader(tFileIt->second)) {
-							logger::info("shader compiled successfully, replacing old shader");
-							successCount++;
-							entry->m_Shader = shader;
-						} else {
-							failedCount++;
-						}
-					}
-				}
-			}
+		std::optional<std::uint32_t> ParseTechniqueID(std::string_view a_text)
+		{
+			if (a_text.starts_with("0x") || a_text.starts_with("0X"))
+				a_text.remove_prefix(2);
+			if (a_text.empty())
+				return std::nullopt;
+			std::uint32_t value{};
+			const auto [end, error] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), value, 16);
+			if (error != std::errc{} || end != a_text.data() + a_text.size())
+				return std::nullopt;
+			return value;
 		}
 
-		std::unordered_map<REX::TechniqueID, std::wstring> techniqueFileMap;
+		using TechniqueFiles = std::unordered_map<std::uint32_t, std::filesystem::path>;
 
-		const auto shaderDir = std::filesystem::current_path() /= std::format("Data\\Shaders\\{}\\"sv, bsShader->m_LoaderType);
-		if (std::filesystem::exists(shaderDir)) {
-			logger::info("{}", shaderDir.generic_string());
-
-			std::size_t foundCount = 0;
-			std::size_t successCount = 0;
-			std::size_t failedCount = 0;
-
-			for (const auto& entry : std::filesystem::directory_iterator(shaderDir)) {
-				std::string fileStr = entry.path().filename().generic_string();
-
-				std::string techniqueIDStr;
-				REX::TechniqueID techniqueId;
-				if (fileStr.ends_with(".ps.hlsl")) {
-					techniqueIDStr = fileStr.substr(0, fileStr.length() - 8);
-					techniqueId = std::strtoul(techniqueIDStr.c_str(), nullptr, 16);
-					auto tFileIt = techniqueFileMap.find(techniqueId);
-					if (tFileIt != techniqueFileMap.end() && !tFileIt->second.ends_with(L".hlsl"))
-						continue;  // favour compiled binary blobs
-				} else if (fileStr.ends_with(".ps")) {
-					techniqueIDStr = fileStr.substr(0, fileStr.length() - 3);
-					techniqueId = std::strtoul(techniqueIDStr.c_str(), nullptr, 16);
-					continue;
-				} else {
-					continue;
+		void SelectOverride(TechniqueFiles& a_files, std::uint32_t a_id, const std::filesystem::path& a_path)
+		{
+			const auto existing = a_files.find(a_id);
+			if (existing != a_files.end()) {
+				const bool existingBinary = existing->second.extension() == L".ps";
+				const bool candidateBinary = a_path.extension() == L".ps";
+				if (existingBinary != candidateBinary) {
+					if (existingBinary)
+						return;
+				} else if (existing->second <= a_path) {
+					return;
 				}
-
-				logger::info("found shader technique id {:08x} with path {}", techniqueId, entry.path().generic_string());
-				foundCount++;
-				techniqueFileMap.insert(std::make_pair(techniqueId, absolute(entry.path()).wstring()));
 			}
+			a_files.insert_or_assign(a_id, a_path);
+		}
 
-			for (const auto& entry : bsShader->m_PixelShaderTable) {
-				auto tFileIt = techniqueFileMap.find(entry->m_TechniqueID);
-				if (tFileIt != techniqueFileMap.end()) {
-					bool compile = tFileIt->second.ends_with(L".hlsl");
-					if (const auto shader = compile ? ShaderCompiler::CompileAndRegisterPixelShader(tFileIt->second) : ShaderCompiler::RegisterPixelShader(tFileIt->second)) {
-						logger::info("shader compiled successfully, replacing old shader");
-						successCount++;
-						entry->m_Shader = shader;
+		void LoadOverrides(RE::BSShader& a_shader, const std::filesystem::path& a_directory, bool a_legacy)
+		{
+			try {
+				if (!std::filesystem::exists(a_directory))
+					return;
+				TechniqueFiles files;
+				for (const auto& entry : std::filesystem::directory_iterator(a_directory)) {
+					const auto filename = entry.path().filename().string();
+					std::string_view idText = filename;
+					if (a_legacy && idText.ends_with(".hlsl")) {
+						idText.remove_suffix(5);
+						idText = idText.substr(0, idText.find('_'));
+					} else if (!a_legacy && idText.ends_with(".ps.hlsl")) {
+						idText.remove_suffix(8);
+					} else if (!a_legacy && idText.ends_with(".ps")) {
+						idText.remove_suffix(3);
 					} else {
-						failedCount++;
+						continue;
+					}
+					const auto id = ParseTechniqueID(idText);
+					if (!id) {
+						logger::warn("Ignoring shader override with invalid technique ID: {}", entry.path().string());
+						continue;
+					}
+					if (!entry.is_regular_file())
+						continue;
+					SelectOverride(files, *id, entry.path());
+				}
+				if (files.empty())
+					return;
+
+				std::size_t successes = 0;
+				std::size_t failures = 0;
+				for (const auto& entry : a_shader.pixelShaders) {
+					if (!entry)
+						continue;
+					const auto selected = files.find(entry->id);
+					if (selected == files.end())
+						continue;
+					try {
+						const auto& path = selected->second;
+						winrt::com_ptr<ID3D11PixelShader> replacement;
+						replacement.attach(path.extension() == L".ps" ? ShaderCompiler::RegisterPixelShader(path.native()) :
+																		ShaderCompiler::CompileAndRegisterPixelShader(path.native()));
+						if (!replacement) {
+							++failures;
+							continue;
+						}
+						// Transfer the new creation reference to the engine wrapper; bound D3D state retains its own references.
+						auto* previous = std::exchange(entry->shader, reinterpret_cast<decltype(entry->shader)>(replacement.detach()));
+						if (previous)
+							previous->Release();
+						++successes;
+					} catch (const std::exception& error) {
+						++failures;
+						logger::error("Shader override {:08X} failed: {}", entry->id, error.what());
 					}
 				}
+				logger::info("Shader overrides in {}: selected {}, replaced {}, failed {}", a_directory.string(), files.size(), successes, failures);
+			} catch (const std::exception& error) {
+				logger::error("Cannot load shader overrides from {}: {}", a_directory.string(), error.what());
 			}
-
-			logger::info("found shaders: {} successfully replaced: {} failed to replace: {}", foundCount, successCount, failedCount);
 		}
+	}
+
+	void hk_LoadShaders(RE::BSShader* bsShader, std::uintptr_t)
+	try {
+		if (!bsShader || !bsShader->fxpFilename || bsShader->pixelShaders.empty())
+			return;
+		const std::string_view loaderType = bsShader->fxpFilename;
+		if (loaderType.empty() || loaderType == "." || loaderType == ".." || loaderType.find_first_of("/\\:") != std::string_view::npos) {
+			logger::error("Ignoring shader overrides with invalid loader name");
+			return;
+		}
+		logger::info("BSShader::LoadShaders called on {} - ps count {}", loaderType, bsShader->pixelShaders.size());
+		if (loaderType == "Lighting")
+			LoadOverrides(*bsShader, L"Data/SKSE/plugins/shaders", true);
+		LoadOverrides(*bsShader, std::filesystem::path(L"Data/Shaders") / loaderType, false);
+	} catch (const std::exception& error) {
+		logger::error("Cannot prepare shader overrides: {}", error.what());
 	}
 }

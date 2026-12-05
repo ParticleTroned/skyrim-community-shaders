@@ -14,6 +14,7 @@
 
 #include "Utils/CharacterCategoryAuthoring.h"
 
+#include "ShaderTools/BSShader.h"
 #include "ShaderTools/BSShaderHooks.h"
 #include "Utils/D3DContextProtection.h"
 #include "Utils/ExternalEmittance.h"
@@ -1164,7 +1165,7 @@ struct BSShader_LoadShaders
 				shaderCache->PrewarmDeferredPixelShaders(*shader, pixelShaderDescriptor, categories, true);
 			}
 		}
-		BSShaderHooks::hk_LoadShaders((REX::BSShader*)shader, stream);
+		BSShaderHooks::hk_LoadShaders(shader, stream);
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		// Record the entries only after every cache and loose-shader replacement

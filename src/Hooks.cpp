@@ -1672,29 +1672,8 @@ namespace GrassExtensions
 			}
 		}
 
-		static void thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
+		static void PrepareDrawState(RE::BSRenderPass* pass)
 		{
-#ifdef DEVBENCH_BRIDGE_ENABLED
-			auto& renderMap = CSX::RenderMap::GetRuntime();
-			[[maybe_unused]] CSX::RenderMap::Collector::ScopeGuard renderMapScope;
-			if (renderMap.IsCapturing()) {
-				if (globals::state)
-					renderMap.SetCpuFrame(globals::state->frameCount);
-				renderMapScope = renderMap.EnterGeometry(
-					BuildRenderMapGeometryBoundary(shader, pass, renderFlags, RE::BSShader::Type::Grass));
-			}
-#endif
-			// Native setup advances property history before CPU shader constants may be readable.
-			auto* const windProperty = pass ? pass->shaderProperty : nullptr;
-			std::optional<uint32_t> nativeWindTimer;
-			if (windProperty) {
-				auto* property = static_cast<RE::BSGrassShaderProperty*>(windProperty);
-				nativeWindTimer = GrassRuntime::GetPropertyData(property, globals::game::isVR).windTimer;
-			}
-			SetupNativeGeometry(shader, pass, renderFlags);
-			if (pass && pass->shaderProperty != windProperty)
-				nativeWindTimer.reset();
-
 			auto state = globals::state;
 
 			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::GrassSphereNormal);
@@ -1718,6 +1697,34 @@ namespace GrassExtensions
 					state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::GrassSphereNormal);
 				}
 			}
+		}
+
+		static void thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
+		{
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			auto& renderMap = CSX::RenderMap::GetRuntime();
+			[[maybe_unused]] CSX::RenderMap::Collector::ScopeGuard renderMapScope;
+			if (renderMap.IsCapturing()) {
+				if (globals::state)
+					renderMap.SetCpuFrame(globals::state->frameCount);
+				renderMapScope = renderMap.EnterGeometry(
+					BuildRenderMapGeometryBoundary(shader, pass, renderFlags, RE::BSShader::Type::Grass));
+			}
+#endif
+			if (globals::features::grassOptimizations.GetRenderer().TryPrepareRetainedGeometry(pass, shader, renderFlags, SetupNativeGeometry, PrepareDrawState))
+				return;
+			// Native setup advances property history before CPU shader constants may be readable.
+			auto* const windProperty = pass ? pass->shaderProperty : nullptr;
+			std::optional<uint32_t> nativeWindTimer;
+			if (windProperty) {
+				auto* property = static_cast<RE::BSGrassShaderProperty*>(windProperty);
+				nativeWindTimer = GrassRuntime::GetPropertyData(property, globals::game::isVR).windTimer;
+			}
+			SetupNativeGeometry(shader, pass, renderFlags);
+			if (pass && pass->shaderProperty != windProperty)
+				nativeWindTimer.reset();
+
+			PrepareDrawState(pass);
 			globals::features::grassOptimizations.PrepareGeometry(pass, shader, renderFlags, SetupNativeGeometry, nativeWindTimer);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

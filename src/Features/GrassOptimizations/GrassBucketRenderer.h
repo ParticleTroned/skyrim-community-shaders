@@ -16,6 +16,8 @@ public:
 	void EndFrame();
 	/** @brief Preserve geometry inputs and pre-setup wind history for batching at the native draw boundary. */
 	void PrepareGeometry(RE::BSRenderPass*, RE::BSShader*, uint32_t, GrassRuntime::SetupGeometry, std::optional<uint32_t> nativeWindTimer);
+	/** @brief Reuse an owned main-view batch, retaining native setup for incompatible passes. */
+	bool TryPrepareRetainedGeometry(RE::BSRenderPass*, RE::BSShader*, uint32_t, GrassRuntime::SetupGeometry, void (*prepareDrawState)(RE::BSRenderPass*));
 	/** @brief Finish owned coverage before native geometry state is restored, including empty native groups. */
 	void FinishGeometry(RE::BSRenderPass* pass);
 	bool IsHookInstalled() const;

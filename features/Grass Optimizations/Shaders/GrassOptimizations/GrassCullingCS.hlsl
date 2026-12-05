@@ -370,6 +370,8 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 }
 
 groupshared uint CommonSlice;
+groupshared uint CommonSliceEnd;
+groupshared uint FollowingSlice;
 groupshared uint BinCounts[3 * EYES];
 groupshared uint BinOffsets[3 * EYES];
 
@@ -396,8 +398,16 @@ groupshared uint BinOffsets[3 * EYES];
 #endif
 	if (lane == 0) {
 		CommonSlice = FindSlice(id.x);
-		if (CommonSlice < GrassParameter(SliceCount) && Slices[GrassParameter(SliceOffset) + CommonSlice].end < min(id.x + 64, GrassParameter(InstanceCount)))
-			CommonSlice = GrassParameter(SliceCount);
+		CommonSliceEnd = 0;
+		FollowingSlice = GrassParameter(SliceCount);
+		if (CommonSlice < GrassParameter(SliceCount)) {
+			CommonSliceEnd = Slices[GrassParameter(SliceOffset) + CommonSlice].end;
+			const uint groupEnd = min(id.x + 64, GrassParameter(InstanceCount));
+			const uint next = CommonSlice + 1;
+			// Two adjacent slices cover ordinary unaligned groups without per-lane searches.
+			[branch] if (CommonSliceEnd < groupEnd && next < GrassParameter(SliceCount)) if (Slices[GrassParameter(SliceOffset) + next].end >= groupEnd)
+				FollowingSlice = next;
+		}
 	}
 	if (lane < 3 * EYES)
 		BinCounts[lane] = 0;
@@ -409,7 +419,7 @@ groupshared uint BinOffsets[3 * EYES];
 	uint tier = 0, eyeMask = 0;
 	GrassInstanceExtra extras[EYES];
 	if (id.x < GrassParameter(InstanceCount))
-		eyeMask = CullInstance(id.x, CommonSlice, sourceRecord, tier, extras);
+		eyeMask = CullInstance(id.x, id.x < CommonSliceEnd ? CommonSlice : FollowingSlice, sourceRecord, tier, extras);
 	uint localSlots[EYES];
 	[unroll] for (uint reserveEye = 0; reserveEye < EYES; ++reserveEye) if (eyeMask & (1u << reserveEye))
 		InterlockedAdd(BinCounts[tier * GrassParameter(EyeCount) + reserveEye], 1, localSlots[reserveEye]);

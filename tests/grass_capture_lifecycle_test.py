@@ -822,7 +822,8 @@ int main() {
         methods = "\n".join(block(source, signature) for signature in (
             "bool CurrentGroups(", "bool GrassBucketRenderer::QueueVisible(",
             "void GrassBucketRenderer::Impl::UnassignQueue(",
-            "std::shared_ptr<const QueuedGroup> GrassBucketRenderer::Impl::QueuedFor("))
+            "const QueuedGroup* GrassBucketRenderer::Impl::QueuedFor(RE::",
+            "const QueuedGroup* GrassBucketRenderer::Impl::QueuedFor(const Lifetime&"))
         queued_types = "\n".join(block(source, signature) + ";" for signature in ("struct QueuedShape", "struct QueuedGroup\n"))
         layout = block(runtime, "struct GroupLayout") + ";\n" + block(runtime, "inline GroupLayout CaptureGroupLayout(")
         driver = r'''
@@ -872,7 +873,8 @@ struct Lifetime {
     std::atomic_bool alive{true};
     std::atomic_uint64_t generation{0};
     std::atomic_uint32_t observedFrame{0};
-    std::weak_ptr<const QueuedGroup> queued;
+    uint64_t queuedEpoch = 0;
+    size_t queuedIndex = 0;
 };
 struct QueueGroup {
     bool batching = true;
@@ -907,10 +909,12 @@ struct GrassBucketRenderer {
         std::map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
         std::map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
         std::vector<std::shared_ptr<const QueuedGroup>> queuedGroups;
+        uint64_t queuedEpoch = 1;
         bool nativeSettingsReady = false;
         void ReadNativeSettings() { nativeSettingsReady = true; }
         void UnassignQueue(Source&);
-        std::shared_ptr<const QueuedGroup> QueuedFor(RE::BSMultiStreamInstanceTriShape*, uint32_t) const;
+        const QueuedGroup* QueuedFor(RE::BSMultiStreamInstanceTriShape*, uint32_t) const;
+        const QueuedGroup* QueuedFor(const Lifetime&, uint32_t) const;
         uint64_t residentRevision = 0;
         std::atomic_bool diagnostics{true};
         unsigned cachedSources = 0, nativeVisibilityBypassed = 0, queuedRepresentatives = 0, queueDuplicates = 0;

@@ -4123,7 +4123,8 @@ if(BUILD_CONTROLLER_TESTS)
         GrassDrawLifecycle
         PROPERTIES
             LABELS "ControllerTests"
-            ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}"
+            ENVIRONMENT
+                "CXX=${CMAKE_CXX_COMPILER};CSX_DENSE_INCLUDE=$<TARGET_PROPERTY:unordered_dense::unordered_dense,INTERFACE_INCLUDE_DIRECTORIES>"
     )
     add_test(
         NAME GpuCrashDiagnostics
@@ -4171,7 +4172,8 @@ if(BUILD_CONTROLLER_TESTS)
         GrassPreparationLifecycle
         PROPERTIES
             LABELS "ControllerTests"
-            ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}"
+            ENVIRONMENT
+                "CXX=${CMAKE_CXX_COMPILER};CSX_DENSE_INCLUDE=$<TARGET_PROPERTY:unordered_dense::unordered_dense,INTERFACE_INCLUDE_DIRECTORIES>"
     )
     add_test(
         NAME GrassBufferLifecycle

@@ -75,6 +75,28 @@ namespace
 		Require(runs[1].record == 5 && runs[2].record == 8 && !runs[2].known && runs[3].record == 11,
 			"Unknown bounds or record offsets changed");
 	}
+	void CheckSpatialRuns()
+	{
+		Group group{};
+		group.count = 64;
+		group.boundsKnown = true;
+		group.lo = { -10, -10, 0 };
+		group.hi = { -1, -1, 1 };
+		Source source{ 1, std::make_shared<Queue>(), 0, { group, group } };
+		source.groups.back().lo = { 1, 1, 0 };
+		source.groups.back().hi = { 10, 10, 1 };
+		auto result = Build({ source });
+		Require(result.front().runs.size() == 2 && result.front().runs.back().record == 64,
+			"Cell boundaries did not split substantial groups in original record order");
+		for (auto& item : source.groups) item.count = 8;
+		Require(Build({ source }).front().runs.size() == 1, "Tiny groups fragmented the GPU slice table");
+		for (auto& item : source.groups) item.count = 64;
+		source.groups.back() = group;
+		Require(Build({ source }).front().runs.size() == 1, "A shared cell lost contiguous coalescing");
+		Require(!GrassSpatial::Cell({ 2, 0, 0 }, { 1, 0, 0 }) &&
+					!GrassSpatial::Cell({ 1e30f, 0, 0 }, { 1e30f, 0, 0 }),
+			"Invalid spatial coordinates were narrowed into a cell");
+	}
 	void CheckCapacity()
 	{
 		const auto queue = std::make_shared<Queue>();
@@ -115,6 +137,7 @@ int main()
 		CheckGrouping();
 		CheckRuns();
 		CheckCapacity();
+		CheckSpatialRuns();
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

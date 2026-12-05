@@ -112,6 +112,44 @@ inline void CheckCullingHierarchy()
 			check(condition);
 		}
 	}
+	// A deferred spatial build must keep original record order before and after publication.
+	bounds.resize(256);
+	for (size_t index = 0; index < bounds.size(); ++index) {
+		const float x = float(index % 16) * 1024 - 8192, y = float(index / 16) * 1024 - 8192;
+		bounds[index] = { { x, y, 1000 }, { x + 1, y + 1, 1001 }, 1, 10, 10, true };
+	}
+	std::shuffle(bounds.begin(), bounds.end(), random);
+	GrassCulling::Hierarchy spatial;
+	size_t budget = 0, reads = 0;
+	const auto spatialBounds = [&](size_t index) { ++reads; return bounds[index]; };
+	spatial.Update({}, bounds.size(), spatialBounds, &budget);
+	const auto checkSpatial = [&]() {
+		size_t next = 0;
+		spatial.Cull(query, [&](size_t first, size_t end, bool visible) {
+			require(first == next && end <= bounds.size());
+			for (size_t index = first; index < end; ++index)
+				require(visible || !referenceVisible(bounds[index], query));
+			next = end;
+		});
+		require(next == bounds.size());
+	};
+	checkSpatial();
+	budget = bounds.size();
+	spatial.Update({}, bounds.size(), spatialBounds, &budget);
+	require(budget == 0 && reads == bounds.size() && !spatial.SpatialOrderingFailed());
+	checkSpatial();
+	budget = bounds.size();
+	spatial.Update({}, bounds.size(), spatialBounds, &budget);
+	require(budget == bounds.size() && reads == bounds.size());
+	GrassCulling::Hierarchy::Key moved{};
+	++moved[1];
+	for (auto& box : bounds) {
+		box.lo[0] += 5000;
+		box.hi[0] += 5000;
+	}
+	spatial.Update(moved, bounds.size(), spatialBounds, &budget);
+	checkSpatial();
+	require(reads == bounds.size() * 2 && budget == bounds.size());
 	// These ordered blocks lie wholly outside; the right eye alone retains the last run.
 	bounds.assign(129, { { 20000, 0, 1000 }, { 20001, 1, 1001 }, 1, 10, 10, true });
 	bounds.back() = { { -700, 0, 1000 }, { -699, 1, 1001 }, 1, 10, 10, true };

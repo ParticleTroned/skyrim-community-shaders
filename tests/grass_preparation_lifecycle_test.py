@@ -31,6 +31,7 @@ class GrassPreparationLifecycleTests(unittest.TestCase):
         methods += "\n#ifdef DEVBENCH_BRIDGE_ENABLED\n" + block(source, "void GrassBucketRenderer::SetBackgroundPreparationEnabled(") + "\n#endif\n"
         driver = r'''
 #include "Features/GrassOptimizations/GrassBucketPreparation.h"
+#include <ankerl/unordered_dense.h>
 #include <chrono>
 #include <future>
 #include <iostream>
@@ -63,7 +64,7 @@ template<class... T> struct thread_pool {
     }
 };
 }
-struct Lifetime { std::atomic_bool alive{true}; std::atomic_uint64_t generation{0}; };
+struct Lifetime { std::atomic_bool alive{true}; std::atomic_uint64_t generation{0}; uint64_t queuedEpoch = 0; };
 struct Queue { bool batching = true; std::vector<uintptr_t> members; std::atomic_bool compatible{true}; };
 struct Group {
     uint32_t count = 1;
@@ -127,9 +128,13 @@ struct GrassBucketRenderer {
         bool preparedBatching = true, failed = false;
         GrassPolicy::Settings frameSettings;
         uint32_t frame = 1;
+        size_t spatialSortBudget = GrassPolicy::kMaxBatchSlices;
+        uint64_t queuedEpoch = 1;
+        std::unordered_map<uintptr_t, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
         bool frameCollisionEnabled = false, frameCollisionBasic = false, cullingPrepared = false, drawShadersChecked = false;
         float frameCollisionStrength = 0;
         void* current = nullptr;
+        struct { void* pass = nullptr; } deferredGeometry;
         struct {} frameWork;
         uint32_t telemetryViewportCount = 0;
         std::atomic_bool telemetryFailed{false};
@@ -139,7 +144,7 @@ struct GrassBucketRenderer {
         std::atomic_uint64_t publishedResultBytes{0};
         std::atomic_bool diagnostics{false};
         std::atomic_uint64_t bucketRebuilds{0}, admittedSources{0}, persistentBucketFrames{0};
-        std::unordered_map<uintptr_t, Source> residents;
+        ankerl::unordered_dense::map<uintptr_t, Source> residents;
         std::unordered_multimap<size_t, std::weak_ptr<Queue>> queues;
         std::unordered_map<uintptr_t, Admission> admitted;
         std::vector<Bucket> buckets, dormantBuckets;
@@ -186,6 +191,23 @@ bool PrepareAndEndFrame(GrassBucketRenderer::Impl& state) {
     state.frame = globals::state->frameCount;
     state.EndBackgroundPreparation(state.frameSettings, !state.HasCurrentPreparation());
     return ready;
+}
+void CheckDenseResidentRetirement() {
+    GrassBucketRenderer renderer;
+    auto& state = *renderer.impl;
+    for (uintptr_t id = 1; id <= 129; ++id) {
+        Source source{id};
+        source.contractValid = id % 3 == 0;
+        state.residents.emplace(id, std::move(source));
+    }
+    const auto enabled = globals::features::grassOptimizations.settings.Enabled;
+    globals::features::grassOptimizations.settings.Enabled = false;
+    ++globals::state->frameCount;
+    state.PrepareFrame();
+    globals::features::grassOptimizations.settings.Enabled = enabled;
+    Require(state.residents.size() == 43, "Dense erase skipped a relocated resident");
+    for (const auto& [id, source] : state.residents)
+        Require(id % 3 == 0 && source.contractValid, "An invalid resident survived frame preparation");
 }
 void CheckChangedModelAndSplitQueue() {
     GrassBucketRenderer renderer;
@@ -610,6 +632,7 @@ int main() {
         Require(!BS::pending, "Renderer shutdown did not drain its borrowed snapshot");
         CheckUnusedRetirement();
         CheckChangedModelAndSplitQueue();
+        CheckDenseResidentRetirement();
         CheckLatePublicationKeepsCurrentPreparation();
         CheckFramePreparationBeforeAdmission();
         CheckFrameEndPreparation();
@@ -660,6 +683,7 @@ int main() {
         }
         Require(!BS::pending, "Production shutdown did not drain its borrowed snapshot");
         CheckChangedModelAndSplitQueue();
+        CheckDenseResidentRetirement();
         CheckLatePublicationKeepsCurrentPreparation();
         CheckFramePreparationBeforeAdmission();
         CheckFrameEndPreparation();
@@ -683,6 +707,9 @@ int main() {
                 with self.subTest(devbench=devbench):
                     command = [compiler, "/nologo", "/std:c++latest", "/EHsc", "/W4", "/WX",
                                "/I" + str(ROOT / "src"), str(cpp), "/Fe:" + str(executable)]
+                    for include in os.environ.get("CSX_DENSE_INCLUDE", "").split(";"):
+                        if include:
+                            command.append("/I" + include)
                     if devbench:
                         command.append("/DDEVBENCH_BRIDGE_ENABLED")
                     result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=60)

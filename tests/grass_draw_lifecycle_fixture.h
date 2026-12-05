@@ -5,6 +5,7 @@
 #include "Features/GrassOptimizations/GrassPassCache.h"
 #include "Features/GrassOptimizations/GrassPolicy.h"
 #include "Utils/GrassGroupLock.h"
+#include <ankerl/unordered_dense.h>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -106,6 +107,10 @@ namespace RE
 	{};
 	inline NiRTTI grassRTTI;
 	inline const NiRTTI* NiRTTI_BSGrassShaderProperty = &grassRTTI;
+	struct NiSourceTexture
+	{
+		void* rendererTexture = nullptr;
+	};
 	struct BSShaderProperty
 	{
 		const NiRTTI* GetRTTI() const { return &grassRTTI; }
@@ -140,6 +145,8 @@ namespace RE
 		struct ShadowState
 		{
 			uint32_t addressUpdates = 0, filterUpdates = 0;
+			void* texture = nullptr;
+			void SetPSTexture(uint32_t, void* value) { texture = value; }
 			bool alphaTestEnabled = false;
 			float alphaTestRef = 0;
 			const ShadowState& GetRuntimeData() const { return *this; }
@@ -189,6 +196,18 @@ namespace RE
 			std::shared_ptr<BSShaderProperty> shaderProperty;
 		} geometry;
 		Geometry& GetGeometryRuntimeData() { return geometry; }
+		struct
+		{
+			struct
+			{
+				struct
+				{
+					float z = 0;
+				} center;
+				float radius = 0;
+			} modelBound;
+		} model;
+		auto& GetModelData() { return model; }
 	};
 	struct BSRenderPass
 	{
@@ -280,7 +299,8 @@ struct Lifetime
 {
 	std::atomic_bool alive{ true };
 	std::atomic_uint64_t generation{ 0 };
-	std::weak_ptr<const QueuedGroup> queued;
+	uint64_t queuedEpoch = 0;
+	size_t queuedIndex = 0;
 };
 struct Queue
 {
@@ -316,6 +336,7 @@ struct Source
 	bool forbidNativeGeometry = false;
 	std::shared_ptr<Queue> queue = std::make_shared<Queue>();
 	std::shared_ptr<RE::BSShaderProperty> property;
+	std::shared_ptr<RE::NiSourceTexture> texture;
 	std::vector<RE::BSLight*> lights;
 	std::array<float, 3> origin{};
 };
@@ -327,13 +348,21 @@ struct Bucket
 	struct Plan
 	{
 		bool prepared = false;
+		RE::BSShader* setupShader = nullptr;
+		RE::BSMultiStreamInstanceTriShape* setupShape = nullptr;
+		uint32_t setupFlags = 0;
 		struct
 		{
 			float alphaThreshold = 0;
 		} params;
 		bool empty = false;
 		std::array<float, 152> geometry{};
-		void Retire() { prepared = empty = false; }
+		void Retire()
+		{
+			prepared = empty = false;
+			setupShader = nullptr;
+			setupShape = nullptr;
+		}
 	} plan;
 };
 struct FakeContext
@@ -413,6 +442,8 @@ namespace globals
 		struct Permutation
 		{
 			uint32_t ExtraShaderDescriptor = 0;
+			bool EnableGrassLightingModel = false;
+			float GrassCanopyHeight = 0;
 		} permutationData;
 	} stateStorage;
 	inline State* state = &stateStorage;
@@ -439,6 +470,14 @@ namespace globals
 		{
 			bool loaded = true;
 		} adaptiveBrightness;
+		inline struct Lighting
+		{
+			bool loaded = false;
+			struct
+			{
+				bool Enabled = false, EnableNewLightingModel = false;
+			} settings;
+		} grassLighting;
 		inline struct PBR
 		{
 			bool IsPBRGrassMaterial(void*) const { return false; }
@@ -450,6 +489,10 @@ namespace globals
 		} grassCollision;
 	}
 }
+struct GrassLighting
+{
+	static float GetCanopyHeight(float center, float radius) { return center + radius; }
+};
 using State = globals::State;
 inline bool CurrentGeometry(const Source& source)
 {
@@ -474,16 +517,25 @@ public:
 		FakeBuffer* disabled = nullptr;
 		uint32_t nativeFallbackDepth = 0, currentPass = 0;
 		bool currentMainPass = false, currentDrawObserved = false;
+		struct DeferredGeometry
+		{
+			RE::BSRenderPass* pass = nullptr;
+			RE::BSShader* shader = nullptr;
+			uint32_t flags = 0;
+			GrassRuntime::SetupGeometry setup = nullptr;
+			void (*prepareDrawState)(RE::BSRenderPass*) = nullptr;
+		} deferredGeometry;
 		std::array<float, 3> currentOrigin{};
 		Admission currentAdmission{};
-		std::unordered_map<RE::BSMultiStreamInstanceTriShape*, Admission> admitted;
-		std::unordered_map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
+		ankerl::unordered_dense::map<RE::BSMultiStreamInstanceTriShape*, Admission> admitted;
+		ankerl::unordered_dense::map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
 		std::unordered_map<RE::BSMultiStreamInstanceTriShape*, unsigned> pendingCaptures;
 		std::atomic_bool capturesPending{ false };
-		std::unordered_map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
+		ankerl::unordered_dense::map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
 		uint64_t residentRevision = 0, cpuRecordBytes = 0;
 		std::unordered_map<unsigned, std::weak_ptr<Queue>> queues;
 		std::vector<std::shared_ptr<const QueuedGroup>> queuedGroups;
+		uint64_t queuedEpoch = 1;
 		struct TextureCache
 		{
 			uint32_t frameCalls = 0, lastFrame = 0;
@@ -526,11 +578,13 @@ public:
 		void PrepareCulling(RE::BSRenderPass*, RE::BSShader*, uint32_t, GrassRuntime::SetupGeometry);
 		void CopyGeometryConstants();
 		void RestoreCurrentGeometry();
+		void EnsureNativeGeometry();
 		void MakeNativeVisible(RE::BSMultiStreamInstanceTriShape*);
 		void MakeNativeVisibleLocked(RE::BSMultiStreamInstanceTriShape*) {}
 		void EraseResident(RE::BSMultiStreamInstanceTriShape*);
 		void UnassignQueue(Source&);
-		std::shared_ptr<const QueuedGroup> QueuedFor(RE::BSMultiStreamInstanceTriShape*, uint32_t) const;
+		const QueuedGroup* QueuedFor(RE::BSMultiStreamInstanceTriShape*, uint32_t) const;
+		const QueuedGroup* QueuedFor(const Lifetime&, uint32_t) const;
 		bool MatchesQueuedSources(const Bucket&) const;
 		std::function<void()> beforeBucketWork;
 		void RejectDraw(DrawRejection) {}
@@ -586,6 +640,7 @@ public:
 												uint32_t, uint32_t, RE::BSGraphics::VertexDesc, RE::BSGraphics::VertexBuffer*) { ++nativeCalls; };
 	void PrepareGeometry(RE::BSRenderPass*, RE::BSShader*, uint32_t, GrassRuntime::SetupGeometry, std::optional<uint32_t>);
 	void FinishGeometry(RE::BSRenderPass*);
+	bool TryPrepareRetainedGeometry(RE::BSRenderPass*, RE::BSShader*, uint32_t, GrassRuntime::SetupGeometry, void (*)(RE::BSRenderPass*));
 	void EndFrame();
 	void CaptureAttached() {}
 	void RemoveShape(RE::BSMultiStreamInstanceTriShape*);
@@ -720,7 +775,8 @@ struct Fixture
 		auto queued = std::make_shared<QueuedGroup>(1u, bucket.sources.front().queue->representative.load(), bucket.sources.front().queue);
 		for (auto& source : bucket.sources) {
 			renderer.impl->identities[source.identity].first = source.lifetime;
-			source.lifetime->queued = queued;
+			source.lifetime->queuedEpoch = renderer.impl->queuedEpoch;
+			source.lifetime->queuedIndex = 0;
 			queued->members.push_back({ RE::NiPointer<RE::BSMultiStreamInstanceTriShape>{ source.identity }, source.lifetime });
 		}
 		renderer.impl->queuedGroups = { queued };

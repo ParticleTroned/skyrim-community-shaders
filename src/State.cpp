@@ -85,12 +85,30 @@
 #include "WeatherManager.h"
 #include "WeatherVariableRegistry.h"
 
-#ifdef TRACY_ENABLE
-static thread_local std::vector<TracyCZoneCtx> s_tracyPerfZones;
+namespace
+{
+	struct DrawEventScope
+	{
+		REX::W32::ComPtr<REX::W32::ID3DUserDefinedAnnotation> annotation;
+#if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
+		bool nvPerf = false;
+#endif
+	};
+
+	struct PerfEventScope : DrawEventScope
+	{
+#ifdef TRACY_SUPPORT
+		TracyCZoneCtx tracyZone{};
+		bool tracy = false;
 #endif
 #ifdef DEVBENCH_BRIDGE_ENABLED
-static thread_local std::vector<uint64_t> s_gpuCrashPerfZones;
+		uint64_t crashPass = 0;
 #endif
+	};
+
+	thread_local std::vector<DrawEventScope> drawEventScopes;
+	thread_local std::vector<PerfEventScope> perfEventScopes;
+}
 
 namespace
 {
@@ -683,7 +701,8 @@ void State::Debug()
 		// Per-draw annotations must remain capture-only. Dynamic Tracy zones allocate
 		// a source location for every draw and cannot be sustained at this frequency.
 		BeginDrawEvent("Draw: CS {}::{:x}::{}", magic_enum::enum_name(currentShader->shaderType.get()), permutationData.PixelShaderDescriptor, currentShader->fxpFilename);
-		SetPerfMarker("Defines: {}", SIE::ShaderCache::GetDefinesString(*currentShader, permutationData.PixelShaderDescriptor));
+		if (PerfMarkersConsumed())
+			SetPerfMarker("Defines: {}", SIE::ShaderCache::GetDefinesString(*currentShader, permutationData.PixelShaderDescriptor));
 		EndDrawEvent();
 	}
 }
@@ -2300,6 +2319,8 @@ void State::SetupResources()
 	delete featureDataCB;
 	featureDataCB = nullptr;
 	pPerf = nullptr;
+	d3dAnnotationsActive = false;
+	drawAnnotationsActive = false;
 #ifdef TRACY_ENABLE
 	if (tracyCtx) {
 		TracyD3D11Destroy(tracyCtx);
@@ -2321,6 +2342,8 @@ void State::SetupResources()
 			__uuidof(REX::W32::ID3DUserDefinedAnnotation),
 			reinterpret_cast<void**>(pPerf.ReleaseAndGetAddressOf()));
 	}
+
+	RefreshDrawAnnotations();
 
 	if (globals::profiler && globals::d3d::device && globals::d3d::context) {
 		globals::profiler->Initialize(globals::d3d::device, globals::d3d::context, !globals::game::isVR);
@@ -2491,89 +2514,149 @@ namespace
 	}
 }
 
+uint8_t State::GetPerfEventConsumers() const
+{
+	uint8_t consumers = d3dAnnotationsActive ? D3DConsumer : 0;
+#if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
+	if (NvPerf::RangesActive())
+		consumers |= NvPerfConsumer;
+#endif
+#ifdef TRACY_SUPPORT
+	if (TracyIsConnected)
+		consumers |= TracyConsumer;
+#endif
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (CSX::Diagnostics::GpuCrash::IsEnabled())
+		consumers |= CrashConsumer;
+#endif
+	return consumers;
+}
+
+bool State::PerfEventsConsumed() const
+{
+	return GetPerfEventConsumers() != 0;
+}
+
+bool State::DrawEventsConsumed() const
+{
+#if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
+	if (NvPerf::RangesActive())
+		return true;
+#endif
+	return frameAnnotations && d3dAnnotationsActive;
+}
+
+bool State::AnnotateDraws() const
+{
+#if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
+	if (NvPerf::RangesActive())
+		return true;
+#endif
+	return frameAnnotations && PerfEventsConsumed();
+}
+
 void State::RefreshDrawAnnotations()
 {
-	drawAnnotationsActive = frameAnnotations &&
-	                        ((pPerf.Get() && pPerf->GetStatus()) ||
-								GetModuleHandleW(L"renderdoc.dll") ||
-								GetModuleHandleW(L"WinPixGpuCapturer.dll"));
+	d3dAnnotationsActive = pPerf.Get() &&
+	                       (pPerf->GetStatus() || GetModuleHandleW(L"renderdoc.dll") || GetModuleHandleW(L"WinPixGpuCapturer.dll"));
+	drawAnnotationsActive = DrawEventsConsumed();
 }
 
 void State::BeginDrawEvent(std::string_view title)
 {
+	auto& scope = drawEventScopes.emplace_back();
 #if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
-	NvPerf::PushRange(title);
+	scope.nvPerf = NvPerf::RangesActive();
+	if (scope.nvPerf)
+		NvPerf::PushRange(title);
 #endif
-	// Keep high-frequency draw annotations available to RenderDoc/PIX without
-	// creating a dynamic Tracy source location for every geometry draw.
-	if (pPerf.Get()) {
+	// Retain the exact annotation interface so resource replacement cannot mispair scopes.
+	if (d3dAnnotationsActive) {
+		scope.annotation = pPerf;
 		thread_local std::wstring wideTitle;
-		pPerf->BeginEvent(WidenAnnotation(wideTitle, title));
+		scope.annotation->BeginEvent(WidenAnnotation(wideTitle, title));
 	}
 }
 
 void State::EndDrawEvent()
 {
+	if (drawEventScopes.empty()) {
+		logger::warn("EndDrawEvent called without a matching BeginDrawEvent");
+		return;
+	}
+	auto scope = std::move(drawEventScopes.back());
+	drawEventScopes.pop_back();
+	if (scope.annotation.Get())
+		scope.annotation->EndEvent();
 #if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
-	NvPerf::PopRange();
+	if (scope.nvPerf)
+		NvPerf::PopRange();
 #endif
-	if (pPerf.Get())
-		pPerf->EndEvent();
 }
 
 void State::BeginPerfEvent(std::string_view title)
 {
+	BeginPerfEventForConsumers(title, GetPerfEventConsumers());
+}
+
+void State::BeginPerfEventForConsumers(std::string_view title, uint8_t consumers)
+{
+	// Empty entries keep nesting balanced when consumers attach inside an inactive scope.
+	auto& scope = perfEventScopes.emplace_back();
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	if (CSX::Diagnostics::GpuCrash::IsEnabled())
-		s_gpuCrashPerfZones.push_back(CSX::Diagnostics::GpuCrash::BeginPass(title));
+	if (consumers & CrashConsumer)
+		scope.crashPass = CSX::Diagnostics::GpuCrash::BeginPass(title);
 #endif
 #if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
-	NvPerf::PushRange(title);
+	scope.nvPerf = (consumers & NvPerfConsumer) != 0;
+	if (scope.nvPerf)
+		NvPerf::PushRange(title);
 #endif
-#ifdef TRACY_ENABLE
-	// Use dynamic source location so Tracy displays the title as the zone name
-	// rather than the static function name "BeginPerfEvent".
-	const auto srcloc = ___tracy_alloc_srcloc_name(
-		static_cast<uint32_t>(__LINE__),
-		__FILE__, sizeof(__FILE__) - 1,
-		__func__, sizeof(__func__) - 1,
-		title.data(), title.size(),
-		0);
-	const TracyCZoneCtx ctx = ___tracy_emit_zone_begin_alloc(srcloc, true);
-	s_tracyPerfZones.push_back(ctx);
+#ifdef TRACY_SUPPORT
+	if (consumers & TracyConsumer) {
+		const auto srcloc = ___tracy_alloc_srcloc_name(
+			static_cast<uint32_t>(__LINE__),
+			__FILE__, sizeof(__FILE__) - 1,
+			__func__, sizeof(__func__) - 1,
+			title.data(), title.size(),
+			0);
+		scope.tracyZone = ___tracy_emit_zone_begin_alloc(srcloc, true);
+		scope.tracy = true;
+	}
 #endif
-	if (pPerf.Get()) {
+	if (consumers & D3DConsumer) {
+		scope.annotation = pPerf;
 		thread_local std::wstring wideTitle;
-		pPerf->BeginEvent(WidenAnnotation(wideTitle, title));
+		scope.annotation->BeginEvent(WidenAnnotation(wideTitle, title));
 	}
 }
 
 void State::EndPerfEvent()
 {
-#ifdef DEVBENCH_BRIDGE_ENABLED
-	if (!s_gpuCrashPerfZones.empty()) {
-		CSX::Diagnostics::GpuCrash::EndPass(s_gpuCrashPerfZones.back());
-		s_gpuCrashPerfZones.pop_back();
+	if (perfEventScopes.empty()) {
+		logger::warn("EndPerfEvent called without a matching BeginPerfEvent");
+		return;
 	}
+	auto scope = std::move(perfEventScopes.back());
+	perfEventScopes.pop_back();
+	if (scope.annotation.Get())
+		scope.annotation->EndEvent();
+#ifdef TRACY_SUPPORT
+	if (scope.tracy)
+		TracyCZoneEnd(scope.tracyZone);
 #endif
 #if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
-	NvPerf::PopRange();
+	if (scope.nvPerf)
+		NvPerf::PopRange();
 #endif
-#ifdef TRACY_ENABLE
-	if (!s_tracyPerfZones.empty()) {
-		TracyCZoneEnd(s_tracyPerfZones.back());
-		s_tracyPerfZones.pop_back();
-	} else {
-		logger::warn("EndPerfEvent called without a matching BeginPerfEvent");
-	}
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	CSX::Diagnostics::GpuCrash::EndPass(scope.crashPass);
 #endif
-	if (pPerf.Get())
-		pPerf->EndEvent();
 }
 
 void State::SetPerfMarker(std::string_view title)
 {
-	if (pPerf.Get()) {
+	if (PerfMarkersConsumed()) {
 		thread_local std::wstring wideMarker;
 		pPerf->SetMarker(WidenAnnotation(wideMarker, title));
 	}

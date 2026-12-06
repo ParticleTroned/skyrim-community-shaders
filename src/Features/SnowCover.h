@@ -2,6 +2,7 @@
 
 #include "Buffer.h"
 #include "Feature.h"
+#include "SnowCover/Config.h"
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/HeightMap.h"
@@ -224,9 +225,6 @@ public:
 	std::filesystem::path alternateTexture;
 	bool useLandscapeSnowColor = false;
 	std::array<std::string, 2> landscapeSnowColorPaths{};
-	char mapTextureInput[256] = "";
-	char mainTextureInput[256] = "";
-	char alternateTextureInput[256] = "";
 
 	float snowingSpeed = 1.0f;
 	float meltingSpeed = 1.0f;
@@ -261,11 +259,14 @@ public:
 
 	void LoadSettings(json& o_json) override;
 	void SaveSettings(json& o_json) override;
+	void ValidateSettingsForSave(const json& values) const override;
+	void OnSettingsSaved() override;
+	std::string_view GetSettingsFooterText() const override { return "Save includes global settings and every edited region. Installed region files are kept unchanged."; }
 
 	void RestoreDefaultSettings() override;
 	void Reload();
-	/** Persists current world settings; the menu can explicitly include draft texture paths. */
-	void SaveConfig(bool applyTextureInputs = true);
+	/** Saves all personal snow settings through the ordinary CSX save transaction. */
+	bool SaveConfig();
 	/** Current in-memory world controls, including texture paths. */
 	json GetWorldConfig() const;
 	void ResetWorldConfig();
@@ -305,7 +306,20 @@ private:
 	void PublishSurvival(bool snowy);
 	std::atomic<bool> survivalRequested{ false };
 	bool texturesLoaded = false;
-	void ResetRuntimeState();
+	void ResetRuntimeState(bool preserveSnow = false);
+	SnowConfig::Overrides worldOverrides;
+	json worldConfigBase = json::object();
+	json appliedWorldConfig = json::object();
+	bool editGlobal = true;
+	bool editingTexture = false;
+	bool worldEditsPending = false;
+	std::string worldEditError;
+	/** Applies validated personal edits to the current installed region configuration. */
+	void ApplyWorldOverrides();
+	/** Regional edits require the displayed configuration to match the current world. */
+	bool HasCurrentWorldConfig() const;
+	/** Previews changed drafts once editing finishes, retaining invalid drafts for correction. */
+	void ApplyPendingWorldEdits();
 	void UpdateFrame();
 	void LoadGeometryLists();
 	bool LoadWorldConfig(const json& config, bool worldTransition = false);
@@ -314,9 +328,9 @@ private:
 	void ValidateSettings();
 	void DrawCoverageSettings();
 	void DrawWorldActions();
-	void DrawSeasonSettings();
-	void DrawWorldSettings();
-	void DrawMaterialSettings();
+	void DrawSeasonSettings(json& config);
+	void DrawWorldSettings(json& config);
+	void DrawMaterialSettings(json& config);
 	bool IsBuilding(RE::TESObjectREFR* ref);
 	bool IsSnowFree(const RE::BSRenderPass* pass, uint32_t flags) const;
 	void UpdateSurvival();

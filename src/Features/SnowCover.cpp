@@ -1,6 +1,8 @@
 #include "SnowCover.h"
 
 #include "GpuPass.h"
+#include "Menu.h"
+#include "Menu/PerformanceTuningRenderer.h"
 #include "Profiler.h"
 #include "SnowCover/ColorSource.h"
 #include "SnowCover/Config.h"
@@ -159,7 +161,7 @@ void SnowCover::Reset()
 	if (active.load(std::memory_order_relaxed) == requested)
 		return;
 	active.store(requested, std::memory_order_relaxed);
-	ResetRuntimeState();
+	ResetRuntimeState(true);
 	if (requested) {
 		LoadGeometryLists();
 		if (!lastWorldspace.empty() && SnowEnvironment::GetCurrentWorldspaceOrCellEditorID() == lastWorldspace)
@@ -170,14 +172,18 @@ void SnowCover::Reset()
 void SnowCover::ResetRuntimeStateAfterGameLoad()
 {
 	lastWorldspace.clear();
+	worldConfigBase.clear();
+	appliedWorldConfig.clear();
+	worldEditsPending = false;
 	ResetRuntimeState();
 }
 
-void SnowCover::ResetRuntimeState()
+void SnowCover::ResetRuntimeState(bool preserveSnow)
 {
 	WetternessSnowMelt::Reset();
 	lastGameHours = -1.0;
-	timeSnowing = 0.0f;
+	if (!preserveSnow)
+		timeSnowing = 0.0f;
 	perFrame = {};
 	frame = {};
 	fireFrame = {};
@@ -232,9 +238,6 @@ void SnowCover::ResetWorldConfig()
 	mainTexture.clear();
 	alternateTexture.clear();
 	useLandscapeSnowColor = false;
-	mapTextureInput[0] = '\0';
-	mainTextureInput[0] = '\0';
-	alternateTextureInput[0] = '\0';
 }
 
 void SnowCover::UpdateMapTransform()
@@ -298,39 +301,45 @@ json SnowCover::GetWorldConfig() const
 	};
 }
 
-void SnowCover::SaveConfig(bool applyTextureInputs)
+bool SnowCover::SaveConfig()
 {
-	ValidateSettings();
-	if (lastWorldspace.empty() || SnowEnvironment::GetCurrentWorldspaceOrCellEditorID() != lastWorldspace || globals::state->IsMainOrLoadingMenuOpen()) {
-		status = "Wait for the current worldspace config to load before saving.";
+	const bool saved = globals::state->Save(State::ConfigMode::USER, this);
+	status = saved ? "All Snow Cover settings saved." : "Snow settings were not saved. Check the settings save message.";
+	return saved;
+}
+
+void SnowCover::ApplyWorldOverrides()
+{
+	if (worldConfigBase.empty())
 		return;
-	}
-	std::filesystem::path path;
-	try {
-		auto config = GetWorldConfig();
-		if (applyTextureInputs) {
-			config["MapTexture"] = mapTextureInput;
-			config["MainTexture"] = mainTextureInput;
-			config["AltTexture"] = alternateTextureInput;
-		}
-		SnowConfig::ValidateWorld(config);
-		path = GetConfigPath(lastWorldspace);
-		std::filesystem::create_directories(path.parent_path());
-		std::string writeError;
-		if (!Util::FileHelpers::WriteTextFileAtomic(path, config.dump(4), writeError, false)) {
-			status = std::string("Could not save the worldspace config. See the log for details.");
-			logger::error("[Snow Cover] Failed to write {}: {}", path.generic_string(), writeError);
-			return;
-		}
-		if (LoadWorldConfig(config) || (wsettings.EnableSnowCover && !texturesLoaded))
+	const auto resolved = worldOverrides.Resolve(worldConfigBase, lastWorldspace);
+	SnowConfig::ValidateWorld(resolved);
+	if (resolved != appliedWorldConfig) {
+		if (LoadWorldConfig(resolved) || (wsettings.EnableSnowCover && !texturesLoaded))
 			refreshTextures.store(true);
+		appliedWorldConfig = resolved;
 		frame = {};
-	} catch (const std::exception& e) {
-		status = std::string("Could not save the worldspace config. See the log for details.");
-		logger::error("[Snow Cover] Error saving {}: {}", path.generic_string(), e.what());
-		return;
 	}
-	status = std::string("Worldspace config saved.");
+}
+
+bool SnowCover::HasCurrentWorldConfig() const
+{
+	return !globals::state->IsMainOrLoadingMenuOpen() && !worldConfigBase.empty() && !lastWorldspace.empty() &&
+	       SnowEnvironment::GetCurrentWorldspaceOrCellEditorID() == lastWorldspace;
+}
+
+void SnowCover::ApplyPendingWorldEdits()
+{
+	if (!worldEditsPending || editingTexture || !HasCurrentWorldConfig())
+		return;
+	worldEditsPending = false;
+	try {
+		SnowConfig::ValidateWorld(worldOverrides.Resolve(worldConfigBase, lastWorldspace, !editGlobal));
+		ApplyWorldOverrides();
+		worldEditError.clear();
+	} catch (const std::exception& error) {
+		worldEditError = error.what();
+	}
 }
 
 bool SnowCover::LoadWorldConfig(const json& input, bool worldTransition)
@@ -378,17 +387,16 @@ bool SnowCover::LoadWorldConfig(const json& input, bool worldTransition)
 	const bool nextLandscapeSnowColor = config.at("UseLandscapeSnowColor");
 	bool texturesChanged = nextLandscapeSnowColor != useLandscapeSnowColor;
 	useLandscapeSnowColor = nextLandscapeSnowColor;
-	auto updatePath = [&](const char* key, std::filesystem::path& path, auto& text) {
-		const auto next = config.at(key).get<std::string>();
-		if (next != path.generic_string()) {
+	auto updatePath = [&](const char* key, std::filesystem::path& path) {
+		const std::filesystem::path next(config.at(key).get<std::string>());
+		if (next != path) {
 			path = next;
-			strncpy_s(text, next.c_str(), _TRUNCATE);
 			texturesChanged = true;
 		}
 	};
-	updatePath("MainTexture", mainTexture, mainTextureInput);
-	updatePath("AltTexture", alternateTexture, alternateTextureInput);
-	updatePath("MapTexture", mapTexture, mapTextureInput);
+	updatePath("MainTexture", mainTexture);
+	updatePath("AltTexture", alternateTexture);
+	updatePath("MapTexture", mapTexture);
 	ValidateSettings();
 	return texturesChanged;
 }
@@ -524,7 +532,9 @@ void SnowCover::Reload()
 	timeSnowing = 0.0f;
 	lastGameHours = -1.0;
 	lastWorldspace = current;
+	worldEditsPending = false;
 	ResetWorldConfig();
+	worldConfigBase = GetWorldConfig();
 	ReleaseTextures();
 	trackedFires.clear();
 	fireBaseCache.clear();
@@ -538,15 +548,26 @@ void SnowCover::Reload()
 	try {
 		const auto path = GetConfigPath(current);
 		std::ifstream file(path);
-		if (!file) {
-			status = "No snow config exists for this worldspace or cell.";
+		if (file)
+			LoadWorldConfig(json::parse(file), true);
+		worldConfigBase = GetWorldConfig();
+		appliedWorldConfig = worldConfigBase;
+		try {
+			const auto resolved = worldOverrides.Resolve(worldConfigBase, lastWorldspace);
+			LoadWorldConfig(resolved, true);
+			appliedWorldConfig = resolved;
+			worldEditError.clear();
+		} catch (const std::exception& error) {
+			worldEditError = error.what();
+		}
+		if (!wsettings.EnableSnowCover) {
+			status = "Snow is disabled in this region. Its personal edits are retained.";
 			return;
 		}
-		LoadWorldConfig(json::parse(file), true);
 		if (!TryLoadTextures())
 			return;
 		WetternessSnowMelt::ResumeWorld(*this);
-		status = "Worldspace config loaded.";
+		status = worldEditError.empty() ? "Worldspace config loaded." : "Installed region settings loaded; invalid personal edits were not applied.";
 	} catch (const std::exception& e) {
 		wsettings.EnableSnowCover = false;
 		status = "Could not load the snow config. See the log for details.";
@@ -622,7 +643,9 @@ void SnowCover::Prepass()
 
 void SnowCover::LoadSettings(json& o_json)
 {
-	SnowConfig::Validate(o_json, SnowConfig::Schemas().at("settings"), "snowCover");
+	auto overrides = SnowConfig::Overrides::Load(o_json);
+	if (!worldConfigBase.empty())
+		SnowConfig::ValidateWorld(overrides.Resolve(worldConfigBase, lastWorldspace));
 	WetternessSnowMelt::Reset();
 	settings = o_json;
 	const FireMeltSettings defaults{};
@@ -631,7 +654,11 @@ void SnowCover::LoadSettings(json& o_json)
 	fireMeltSettings.RadiusScale = o_json.value("FireMeltRadiusScale", defaults.RadiusScale);
 	fireMeltSettings.Strength = o_json.value("FireMeltStrength", defaults.Strength);
 	survivalEnabled = o_json.value("SurvivalEnabled", false);
+	worldOverrides = std::move(overrides);
+	worldEditsPending = false;
+	worldEditError.clear();
 	ValidateSettings();
+	ApplyWorldOverrides();
 	if (!resourcesReady)
 		active.store(settings.Enable != 0, std::memory_order_relaxed);
 }
@@ -644,6 +671,20 @@ void SnowCover::SaveSettings(json& o_json)
 	o_json["FireMeltRadiusScale"] = fireMeltSettings.RadiusScale;
 	o_json["FireMeltStrength"] = fireMeltSettings.Strength;
 	o_json["SurvivalEnabled"] = survivalEnabled;
+	worldOverrides.Save(o_json);
+}
+
+void SnowCover::ValidateSettingsForSave(const json& values) const
+{
+	const auto overrides = SnowConfig::Overrides::Load(values);
+	if (!worldConfigBase.empty())
+		SnowConfig::ValidateWorld(overrides.Resolve(worldConfigBase, lastWorldspace));
+}
+
+void SnowCover::OnSettingsSaved()
+{
+	ApplyWorldOverrides();
+	worldEditsPending = false;
 }
 
 void SnowCover::RestoreDefaultSettings()
@@ -653,6 +694,10 @@ void SnowCover::RestoreDefaultSettings()
 	fireMeltSettings = {};
 	meltWetnessEnabled = false;
 	survivalEnabled = false;
+	worldOverrides = {};
+	worldEditsPending = false;
+	worldEditError.clear();
+	ApplyWorldOverrides();
 	if (!resourcesReady)
 		active.store(false, std::memory_order_relaxed);
 }
@@ -972,6 +1017,8 @@ json SnowCover::GetDiagnostics()
 	return {
 		{ "settings", configured },
 		{ "world", GetWorldConfig() },
+		{ "installedWorld", worldConfigBase },
+		{ "editError", worldEditError },
 		{ "status", status },
 		{ "Worldspace", lastWorldspace },
 		{ "MasterEnabled", settings.Enable != 0 },
@@ -1009,61 +1056,65 @@ json SnowCover::Control(const json& args)
 	for (const auto& [key, value] : args.items()) {
 		(void)value;
 		if (key != "action" && key != "contractMajor" && key != "clientId" && key != "commandId" && key != "expectedBuildId" &&
-			key != "snowCover" && key != "snowWorld" && key != "snowOperation")
+			key != "snowCover" && key != "snowWorld" && key != "snowOperation" && key != "snowScope")
 			throw std::invalid_argument("Unknown snow_cover argument: " + key);
 	}
 	if (!loaded)
 		throw std::invalid_argument("Snow Cover must be loaded");
 	const auto operation = args.value("snowOperation", std::string("inspect"));
-	if (operation != "inspect" && operation != "reload" && operation != "save" && operation != "world_defaults")
+	const auto scope = args.value("snowScope", std::string("region"));
+	if (scope != "region" && scope != "global")
+		throw std::invalid_argument("snowScope must be region or global");
+	if (operation != "inspect" && operation != "reload" && operation != "save" && operation != "world_defaults" && operation != "use_global" && operation != "global_defaults")
 		throw std::invalid_argument("Unknown snowOperation");
 	if (operation != "inspect" && (args.contains("snowCover") || args.contains("snowWorld")))
 		throw std::invalid_argument("Apply settings and world commands in separate calls");
 	const bool changing = operation != "inspect" || args.contains("snowCover") || args.contains("snowWorld");
 	if (changing && globals::state->IsMainOrLoadingMenuOpen())
 		throw std::invalid_argument("Snow mutations wait until a world is loaded");
-	if ((args.contains("snowWorld") || operation == "save" || operation == "world_defaults") &&
-		(lastWorldspace.empty() || SnowEnvironment::GetCurrentWorldspaceOrCellEditorID() != lastWorldspace))
-		throw std::invalid_argument("Enable Snow Cover and wait for its current world config before editing or saving world settings");
-	if (args.contains("snowCover") || args.contains("snowWorld")) {
-		const auto schemas = GetControlSchemas();
-		json currentSettings;
-		SaveSettings(currentSettings);
-		auto nextSettings = currentSettings;
-		const auto currentWorld = GetWorldConfig();
-		auto nextWorld = currentWorld;
-		if (args.contains("snowCover")) {
-			SnowConfig::Validate(args.at("snowCover"), schemas.at("settings"), "snowCover");
-			nextSettings.update(args.at("snowCover"));
-		}
+	if (changing && (globals::state->IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements()))
+		throw std::invalid_argument("Snow mutations are unavailable during save/load or active measurements");
+	if ((args.contains("snowWorld") || operation == "world_defaults" || operation == "use_global") &&
+		!HasCurrentWorldConfig())
+		throw std::invalid_argument("Enable Snow Cover and wait for its current world config before editing world settings");
+	if (changing && !globals::menu->PrepareSettingsMutation())
+		throw std::runtime_error("Could not preserve saved settings");
+	json currentSettings;
+	SaveSettings(currentSettings);
+	auto nextSettings = currentSettings;
+	if (args.contains("snowCover")) {
+		SnowConfig::Validate(args.at("snowCover"), GetControlSchemas().at("settings"), "snowCover");
+		nextSettings.update(args.at("snowCover"));
+	}
+	if (args.contains("snowWorld") || operation == "world_defaults" || operation == "use_global" || operation == "global_defaults") {
+		auto overrides = args.contains("snowCover") ? SnowConfig::Overrides::Load(nextSettings) : worldOverrides;
 		if (args.contains("snowWorld")) {
-			SnowConfig::Validate(args.at("snowWorld"), schemas.at("world"), "snowWorld");
-			nextWorld.update(args.at("snowWorld"));
+			SnowConfig::Validate(args.at("snowWorld"), GetControlSchemas().at(scope == "global" ? "global" : "world"), "snowWorld");
+			const auto before = overrides.Resolve(worldConfigBase, lastWorldspace, scope != "global");
+			auto after = before;
+			after.update(args.at("snowWorld"));
+			SnowConfig::ValidateWorld(after);
+			overrides.Edit(lastWorldspace, scope == "global", before, after);
+		} else if (operation == "world_defaults") {
+			overrides.regions.erase(lastWorldspace);
+		} else if (operation == "use_global") {
+			overrides.UseGlobal(lastWorldspace);
+		} else {
+			overrides.global = json::object();
 		}
-		SnowConfig::ValidateWorld(nextWorld);
-		if (nextSettings != currentSettings)
-			LoadSettings(nextSettings);
-		if (nextWorld != currentWorld) {
-			if (LoadWorldConfig(nextWorld) || (wsettings.EnableSnowCover && !texturesLoaded))
-				refreshTextures.store(true);
-		}
-		if (nextSettings != currentSettings || nextWorld != currentWorld)
-			frame = {};
+		overrides.Save(nextSettings);
+	}
+	if (nextSettings != currentSettings) {
+		LoadSettings(nextSettings);
+		status.clear();
+		frame = {};
+		globals::menu->RequestSettingsDirtyCheck();
 	}
 	if (operation == "reload")
 		reloadRequested.store(true);
-	else if (operation == "save") {
-		SaveConfig(false);
-		if (status != "Worldspace config saved.")
-			throw std::runtime_error(status);
-	} else if (operation == "world_defaults") {
-		WetternessSnowMelt::Reset();
-		const auto enabled = wsettings.EnableSnowCover;
-		ResetWorldConfig();
-		wsettings.EnableSnowCover = enabled;
-		refreshTextures.store(true);
-		frame = {};
-	}
+	else if (operation == "save" && !SaveConfig())
+		throw std::runtime_error(status);
 	return GetDiagnostics();
 }
+
 #endif

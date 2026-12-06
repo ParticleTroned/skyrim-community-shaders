@@ -2011,6 +2011,9 @@ bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 		} else {
 			SaveToJson(settings, a_configMode == ConfigMode::DEFAULT);
 		}
+		for (auto* feature : Feature::GetFeatureList())
+			if (feature->loaded && feature->HasFeatureSettings() && (!a_feature || FeatureSettingsScope::Includes(a_feature->GetName(), feature->GetName())))
+				feature->ValidateSettingsForSave(settings.at(feature->GetName()));
 	} catch (const std::exception& e) {
 		return reportFailure(
 			std::format("Failed to collect settings for {}: {}", configPath.string(), e.what()),

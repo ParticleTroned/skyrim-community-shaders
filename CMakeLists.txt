@@ -3397,6 +3397,58 @@ if(BUILD_CONTROLLER_TESTS)
     )
     set_tests_properties(PBRMaterialRegistry PROPERTIES TIMEOUT 30)
     add_controller_test(snow_cover_math_test SnowCoverMath tests/snow_cover_math_test.cpp)
+    add_controller_test(snow_cover_settings_test SnowCoverSettings tests/snow_cover_settings_test.cpp)
+    target_sources(
+        snow_cover_settings_test
+        PRIVATE src/Features/SnowCover/Config.cpp
+    )
+    target_link_libraries(
+        snow_cover_settings_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    set_tests_properties(
+        SnowCoverSettings
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    set(_snow_settings_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/snow-settings-test"
+    )
+    set(_snow_settings_headers
+        "${_snow_settings_test_dir}/snow_toggle_under_test.h"
+        "${_snow_settings_test_dir}/snow_settings_under_test.h"
+        "${_snow_settings_test_dir}/snow_apply_under_test.h"
+        "${_snow_settings_test_dir}/snow_control_under_test.h"
+        "${_snow_settings_test_dir}/snow_reload_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT ${_snow_settings_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_snow_settings_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_snow_settings.cmake"
+        DEPENDS
+            src/Features/SnowCover.cpp
+            tests/extract_snow_settings.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(snow_cover_persistence_test SnowCoverPersistence tests/snow_cover_persistence_test.cpp)
+    target_sources(
+        snow_cover_persistence_test
+        PRIVATE ${_snow_settings_headers} src/Features/SnowCover/Config.cpp
+    )
+    target_include_directories(
+        snow_cover_persistence_test
+        PRIVATE "${_snow_settings_test_dir}"
+    )
+    target_link_libraries(
+        snow_cover_persistence_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    set_tests_properties(
+        SnowCoverPersistence
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
     set(_snow_pass_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/snow-pass-test"
     )

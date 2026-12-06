@@ -51,7 +51,7 @@ namespace
 {
 	using json = nlohmann::json;
 	using namespace CSX::FeatureAPI;
-	constexpr auto DevBenchSchemaRevision = 50;
+	constexpr auto DevBenchSchemaRevision = 51;
 	std::atomic_bool g_registered{ false };
 
 	CSX::Api::ServiceFoundation& Foundation()
@@ -441,6 +441,8 @@ namespace
 					return json{ { "error", error.what() }, { "errorCode", "invalid_settings" } };
 				} catch (const json::exception& error) {
 					return json{ { "error", error.what() }, { "errorCode", "invalid_settings" } };
+				} catch (const std::runtime_error& error) {
+					return json{ { "error", error.what() }, { "errorCode", "snow_request_failed" } };
 				}
 			});
 			if (result.contains("error"))
@@ -450,7 +452,7 @@ namespace
 			response["result"] = json{ { "snowCover", std::move(result) } };
 			return response;
 		}
-		for (const auto* field : { "snowCover", "snowWorld", "snowOperation" })
+		for (const auto* field : { "snowCover", "snowWorld", "snowOperation", "snowScope" })
 			if (args.contains(field) && action != "snow_cover")
 				return Foundation().MakeError(args, "invalid_settings", "Snow fields require the snow_cover action", "validation", false, field);
 		if (action == "fur_shells") {
@@ -885,9 +887,10 @@ namespace CSX::Api::FeatureDevBenchBridge
 			const auto schemas = SnowCover::GetControlSchemas();
 			properties["snowCover"] = schemas.at("settings");
 			properties["snowWorld"] = schemas.at("world");
-			properties["snowOperation"] = { { "type", "string" }, { "enum", { "inspect", "reload", "save", "world_defaults" } } };
-			spec["description"] = spec["description"].get<std::string>() + " snow_cover inspects or changes optional seasonal snow, quality controls and world config. Omit settings for read-only inspection. Enable snow and wait for Worldspace to match the current world before editing or saving world settings. Commands reload/save/world_defaults must be separate from edits; save persists applied world settings without unsubmitted menu texture edits. Snow quality controls default off; bounds culling defaults on. snowWorld.ObjectFadeAmount defaults to zero and applies equally to full-detail objects and their distant models; saved region values are retained and terrain/world-map surfaces are exempt. Survival cold overrides require a CPU-readable R8/BC4 map and an in-map sample, or the constant fallback map.";
-			spec["description"] = spec["description"].get<std::string>() + " snowWorld.UseLandscapeSnowColor defaults false. True follows canonical main/alternate snow landscape records, their effective texture-set paths, seasonal swaps and PBR classification. Missing or ambiguous canonical records use standard snow01/snow02 texture paths. Source changes refresh automatically. Color follows native legacy/PBR diffuse controls while keeping configured normals, material maps and tints. Missing or unsupported color textures fall back independently to configured snow colors. LandscapeSnowColorMask reports uploaded source bits 0/1 for main/alternate and PBR-source bits 2/3; LandscapeSnowColorPaths lists the loaded Data-relative source paths in that order, empty for configured fallback. Apply changes before snowOperation=save to persist them per region. Footprint shading is unchanged.";
+			properties["snowScope"] = { { "type", "string" }, { "enum", { "region", "global" } }, { "default", "region" }, { "description", "Scope for snowWorld edits. Global excludes EnableSnowCover and MapTexture/MapMin/MapMax/MapZscale." } };
+			properties["snowOperation"] = { { "type", "string" }, { "enum", { "inspect", "reload", "save", "world_defaults", "use_global", "global_defaults" } } };
+			spec["description"] = spec["description"].get<std::string>() + " snow_cover inspects or changes optional seasonal snow, quality controls and world config. Omit settings for read-only inspection. Enable snow and wait for Worldspace to match the current world before editing snowWorld. Mutations are blocked during save/load or active measurements. Saving persists all stored regions without requiring the current world to match. Commands must be separate from edits. snowScope selects region (default) or global for snowWorld edits. Personal Global and Regions overrides are also included in snowCover settings. save persists all personal snow settings and pending valid menu edits through SettingsUser.json, never overwriting installed region files; invalid drafts reject the save. reload rereads installed region defaults while retaining personal edits. world_defaults removes all current-region overrides; use_global removes only its shared appearance overrides, retaining map and enable overrides; global_defaults removes global edits. Global appearance edits apply after installed world defaults and before personal regional overrides. Unedited worlds retain their existing appearance. Off/on preserves weather accumulation in the same world and excludes time spent disabled; actual save loads and world changes reset accumulation. Snow quality controls default off; bounds culling defaults on. snowWorld.ObjectFadeAmount defaults to zero and applies equally to full-detail objects and their distant models; saved region values are retained and terrain/world-map surfaces are exempt. Survival cold overrides require a CPU-readable R8/BC4 map and an in-map sample, or the constant fallback map.";
+			spec["description"] = spec["description"].get<std::string>() + " snowWorld.UseLandscapeSnowColor defaults false. True follows canonical main/alternate snow landscape records, their effective texture-set paths, seasonal swaps and PBR classification. Missing or ambiguous canonical records use standard snow01/snow02 texture paths. Source changes refresh automatically. Color follows native legacy/PBR diffuse controls while keeping configured normals, material maps and tints. Missing or unsupported color textures fall back independently to configured snow colors. LandscapeSnowColorMask reports uploaded source bits 0/1 for main/alternate and PBR-source bits 2/3; LandscapeSnowColorPaths lists the loaded Data-relative source paths in that order, empty for configured fallback. Apply changes before snowOperation=save to persist the chosen scope. Footprint shading is unchanged.";
 			spec["description"] = spec["description"].get<std::string>() + " When MeltWetnessEnabled and Wetterness are enabled, lost local Snow Cover feeds surface and puddle wetness using Wetterness material/weather drying times. Coverage is the thickness proxy: light early-cleared patches dry first. MeltWetnessEnabled defaults off and can be changed through snowCover. Fire melting remains controlled independently. MeltWetness reports bounded world-history activity and light/heavy drying hours in stone, grass, dirt, puddle order. Game time advances drying during waiting, sleeping and travel; up to 32 visited world histories survive travel loading screens. Time skips use current weather and retain drying already completed. Newly observed fire footprints start at arrival. Save loads, time rewinds and config changes clear history. Melt applies to stationary world surfaces and grass; moving geometry has no reconstructed history. Camera distance and shelter masks remain local. No synthetic rain or raindrops are generated.";
 			auto& snowResult = spec["outputSchema"]["properties"]["result"]["properties"]["snowCover"];
 			snowResult = { { "type", "object" }, { "description", "Snow settings, world config, activity and fire/Survival/melt-wetness diagnostics." } };

@@ -140,6 +140,8 @@ public:
 	virtual void DrawSettingsHeaderControls() {}
 	/** Additional context shown in the settings footer's status tooltip. */
 	virtual std::string_view GetSettingsFooterText() const { return {}; }
+	/** Rejects invalid drafts before writing settings; snapshots still include them for dirty tracking. */
+	virtual void ValidateSettingsForSave(const json&) const {}
 	virtual void DrawSettings();
 	/** Named quality presets shared by tuning and the unified Performance profiles. */
 	virtual std::vector<std::string> GetPerformancePresetNames() const { return {}; }

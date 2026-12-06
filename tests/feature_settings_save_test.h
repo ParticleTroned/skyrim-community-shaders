@@ -9,6 +9,7 @@ namespace FeatureSettingsSaveTest
 		bool loaded = true;
 		int notified = 0;
 		json settings;
+		bool rejectDraft = false;
 		static inline std::vector<Feature*> features;
 		static const auto& GetFeatureList() { return features; }
 		const std::string& GetName() const { return name; }
@@ -19,6 +20,11 @@ namespace FeatureSettingsSaveTest
 		void SaveSettings(json& value) { value = settings; }
 		void SaveBaseSettings(json& value) { value = settings; }
 		void OnSettingsSaved() { ++notified; }
+		void ValidateSettingsForSave(const json&) const
+		{
+			if (rejectDraft)
+				throw std::invalid_argument("Invalid personal settings draft");
+		}
 	};
 	namespace Presets
 	{
@@ -196,6 +202,12 @@ namespace FeatureSettingsSaveTest
 		require(!state.Save(State::ConfigMode::USER, &selected) && globals::menu->accepted.empty(), "failed override persistence keeps the feature dirty");
 		overrideFailure = false;
 		const auto before = Util::FileHelpers::file;
+		const auto writesBeforeValidation = SettingsSerialization::writes;
+		selected.rejectDraft = true;
+		require(!state.Save(State::ConfigMode::USER, &selected) && !state.Save(), "feature and global saves reject invalid drafts");
+		require(SettingsSerialization::writes == writesBeforeValidation && Util::FileHelpers::file == before && globals::menu->accepted.empty() && globals::menu->resets == 0,
+			"invalid drafts cannot write files or clear unsaved state");
+		selected.rejectDraft = false;
 		SettingsSerialization::fail = true;
 		selected.settings["value"] = 7;
 		require(!state.Save(State::ConfigMode::USER, &selected) && Util::FileHelpers::file == before && globals::menu->accepted.empty(), "failed writes preserve saved values and dirty state");

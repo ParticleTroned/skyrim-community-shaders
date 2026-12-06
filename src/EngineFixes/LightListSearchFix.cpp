@@ -62,8 +62,10 @@ bool LightListSearchFix::TryInstall()
 		return true;
 	if (!Util::PointerSearch::HasAvx2())
 		return Decline("AVX2 CPU/OS support is unavailable");
+	if (REL::Module::IsVR() && REL::Module::get().version() != SKSE::RUNTIME_VR_1_4_15)
+		return Decline("VR runtime has no verified light-list address");
 
-	const auto target = REL::RelocationID(100990, 107777).address();
+	const auto target = REL::VariantID(100990, 107777, 0x1354950).address();
 	const auto text = REL::Module::get().segment(REL::Segment::textx);
 	std::array<std::uint8_t, LightListSearch::Policy::NativeCodeSize> bytes{};
 	SIZE_T read = 0;

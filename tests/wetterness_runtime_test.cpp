@@ -3,6 +3,7 @@
 #include "commonlib_d3d_bridge_fake.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -23,6 +24,15 @@ namespace WetternessSnowMelt
 {
 	bool active = false;
 	bool HasHistory() { return active; }
+}
+namespace WaterRainRipples
+{
+	bool featureEnabled = false, vanillaEnabled = false;
+	void UpdateSettings(bool feature, bool vanilla)
+	{
+		featureEnabled = feature;
+		vanillaEnabled = vanilla;
+	}
 }
 namespace REX::W32
 {
@@ -503,6 +513,22 @@ namespace
 		Require(!data.settings.EnableWetterness && !f.wetness.IsRuntimeProcessingActive(), "Expired snowmelt did not restore dry inactivity");
 	}
 
+	void CheckNativeRipplePolicy()
+	{
+		Wetterness wetness;
+		wetness.InvalidateSanitizedSettingsCache();
+		Require(WaterRainRipples::featureEnabled && !WaterRainRipples::vanillaEnabled, "Wetterness defaults must suppress the native overlay");
+		wetness.SetVanillaRipplesEnabled(true);
+		Require(WaterRainRipples::featureEnabled && WaterRainRipples::vanillaEnabled, "Native ripple toggle was not published");
+		wetness.settings.EnableWetterness = 0;
+		wetness.InvalidateSanitizedSettingsCache();
+		Require(!WaterRainRipples::featureEnabled, "Master disable did not restore native weather control");
+		wetness.loaded = false;
+		wetness.settings.EnableWetterness = 1;
+		wetness.SetVanillaRipplesEnabled(false);
+		Require(!WaterRainRipples::featureEnabled && WaterRainRipples::vanillaEnabled, "Unloaded Wetterness overwrote the active owner's policy");
+	}
+
 	void CheckPresetRoundTrips()
 	{
 		Wetterness wetness;
@@ -545,6 +571,7 @@ int main()
 		CheckPuddleSlopeToggle();
 		CheckRainFilmControls();
 		CheckSnowMeltLifecycle();
+		CheckNativeRipplePolicy();
 		CheckPresetRoundTrips();
 		std::cout << "Wetterness runtime lifecycle passed\n";
 		return 0;

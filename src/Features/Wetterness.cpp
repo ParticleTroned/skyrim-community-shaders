@@ -7,6 +7,7 @@
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/UI.h"
+#include "Utils/WaterRainRipples.h"
 #include "WeatherPicker.h"
 #include "Wetterness/SnowMelt.h"
 #include "WetternessLightingPolicy.h"
@@ -1215,6 +1216,14 @@ void Wetterness::ResetRuntimeState() const
 void Wetterness::InvalidateSanitizedSettingsCache()
 {
 	sanitizedSettingsCacheValid = false;
+	if (loaded)
+		WaterRainRipples::UpdateSettings(settings.EnableWetterness != 0, enableVanillaRipples.load(std::memory_order_relaxed));
+}
+
+void Wetterness::SetVanillaRipplesEnabled(bool enabled)
+{
+	enableVanillaRipples = enabled;
+	InvalidateSanitizedSettingsCache();
 }
 
 const Wetterness::Settings& Wetterness::GetSanitizedSettings() const
@@ -1252,6 +1261,26 @@ void Wetterness::DrawEnabledCheckbox()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::TextUnformatted("Enables wetness visuals. Off = no rain film, puddles, or shore wetness.");
 	}
+}
+
+void Wetterness::PostPostLoad()
+{
+	WaterRainRipples::Install();
+	InvalidateSanitizedSettingsCache();
+}
+
+void Wetterness::DrawVanillaRippleSettings()
+{
+	const bool externallyControlled = WaterRainRipples::IsExternallyControlled();
+	ImGui::BeginDisabled(externallyControlled);
+	bool enabled = enableVanillaRipples.load(std::memory_order_relaxed);
+	if (Util::Widgets::Checkbox("Enable Vanilla Ripples", &enabled))
+		SetVanillaRipplesEnabled(enabled);
+	ImGui::EndDisabled();
+	if (externallyControlled)
+		ImGui::TextDisabled("Vanilla ripples are controlled by Splashes of Storms.");
+	else if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted("Adds Skyrim's large textured rain rings over the water. Off uses Wetterness ripples alone. Disabling Wetterness restores Skyrim's weather-controlled ripples.");
 }
 
 void Wetterness::DrawPuddleMaskSettings()
@@ -1442,7 +1471,7 @@ void Wetterness::DrawSettings()
 	if (page.Is("rain")) {
 		Util::UIntCheckbox("Enable Raindrop Effects", settings.EnableRaindropFx);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Adds moving splashes and ripple rings during rain. Off keeps wet surfaces and puddles while saving the work of these extra effects.");
+			ImGui::TextUnformatted("Adds surface wetness marks and ripple normals during rain. Off keeps wet surfaces and puddles while saving the work of these extra effects.");
 		}
 
 		const bool raindropSettingsDisabled = settings.EnableRaindropFx == 0;
@@ -1452,14 +1481,15 @@ void Wetterness::DrawSettings()
 
 		Util::UIntCheckbox("Enable Splashes", settings.EnableSplashes);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Shows splash marks where raindrops hit. Off = no splash marks. Reduces raindrop effect cost when disabled.");
+			ImGui::TextUnformatted("Adds temporary wetness marks to solid surfaces where raindrops hit. This does not create water spray or splash particles.");
 		}
 
 		Util::UIntCheckbox("Enable Ripples", settings.EnableRipples);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Shows circular ripple rings on wet surfaces. Off = no ripple rings. Can be a noticeable cost in heavy rain.");
+			ImGui::TextUnformatted("Adds circular ripple normals to water and wet surfaces. Vanilla ripples are controlled separately below.");
 		}
 		ImGui::EndDisabled();
+		DrawVanillaRippleSettings();
 
 		ImGui::BeginDisabled(raindropAdvancedDisabled);
 		Util::Widgets::SliderFloat("Rain Phase Fade", &settings.RaindropTransitionFalloff, 0.5f, 6.0f, "%.2f");
@@ -2217,8 +2247,11 @@ void Wetterness::DrawPerformanceSettings(bool a_advanced)
 
 	ImGui::BeginDisabled(raindropSettingsDisabled);
 	Util::UIntCheckbox("Enable Splashes", settings.EnableSplashes);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted("Adds temporary wetness marks to solid surfaces; does not create water spray or splash particles.");
 	Util::UIntCheckbox("Enable Ripples", settings.EnableRipples);
 	ImGui::EndDisabled();
+	DrawVanillaRippleSettings();
 
 	ImGui::BeginDisabled(raindropAdvancedDisabled);
 	Util::Widgets::SliderFloat("Raindrop Effect Range", &settings.RaindropFxRangeWorldUnits, RAINDROP_FX_RANGE_UI_MIN_GAME_UNITS, RAINDROP_FX_RANGE_UI_MAX_GAME_UNITS, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
@@ -2239,6 +2272,7 @@ json Wetterness::CapturePerformanceSettingsState() const
 {
 	return {
 		{ "Settings", settings },
+		{ "EnableVanillaRipples", enableVanillaRipples.load(std::memory_order_relaxed) },
 		{ "ModernWetIndirectSpecularScale", modernWetIndirectSpecularScale },
 		{ "LegacyWetIndirectSpecularScale", legacyWetIndirectSpecularScale },
 		{ "PuddleDryingHours", puddleDryingHours },
@@ -2267,6 +2301,7 @@ void Wetterness::SetPerformanceCostMeasurementEnabled(bool a_enabled)
 {
 	if (a_enabled) {
 		ApplyDefaultWetternessUiPreset(*this);
+		enableVanillaRipples = false;
 		settings.EnableWetterness = 1u;
 	} else {
 		settings.EnableWetterness = 0u;
@@ -2290,6 +2325,7 @@ void Wetterness::RestorePerformanceCostMeasurementState(const json& a_state)
 {
 	if (!a_state.is_object())
 		return;
+	enableVanillaRipples = JsonValueOr<bool>(a_state, "EnableVanillaRipples", enableVanillaRipples.load(std::memory_order_relaxed));
 	restrictPuddleSlopes = a_state.value("RestrictPuddleSlopes", restrictPuddleSlopes);
 	preserveWetnessHighlights = a_state.value("PreserveWetnessHighlights", preserveWetnessHighlights);
 
@@ -2791,6 +2827,7 @@ void Wetterness::Prepass()
 
 void Wetterness::LoadSettings(json& o_json)
 {
+	enableVanillaRipples = JsonValueOr<bool>(o_json, "EnableVanillaRipples", false);
 	const bool isObject = o_json.is_object();
 	const bool hasExplicitWetternessSettings = JsonHasAnyNonDebugKey(o_json);
 	settings = {};
@@ -2903,6 +2940,7 @@ void Wetterness::SaveSettings(json& o_json)
 	SanitizeShaderFacingSettings(settings);
 	InvalidateSanitizedSettingsCache();
 	o_json = settings;
+	o_json["EnableVanillaRipples"] = enableVanillaRipples.load(std::memory_order_relaxed);
 	o_json["ModernWetIndirectSpecularScale"] = modernWetIndirectSpecularScale;
 	o_json["LegacyWetIndirectSpecularScale"] = legacyWetIndirectSpecularScale;
 	o_json["PuddleDryingHours"] = puddleDryingHours;
@@ -2931,6 +2969,7 @@ void Wetterness::SaveSettings(json& o_json)
 void Wetterness::RestoreDefaultSettings()
 {
 	settings = {};
+	enableVanillaRipples = false;
 	restrictPuddleSlopes = true;
 	preserveWetnessHighlights = true;
 	puddleMaskMode = PuddleMaskMode::Textured;

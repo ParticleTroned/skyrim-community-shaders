@@ -4,6 +4,7 @@
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/UI.h"
+#include "Utils/WaterRainRipples.h"
 #include "WeatherPicker.h"
 #include "Wetterness.h"
 
@@ -202,50 +203,13 @@ static void DrawWeatherAnalysisLabel(const char* a_label)
 	ImGui::Spacing();
 }
 
-// Ripples code borrowed from po3 SplashesofStorms
-// https://github.com/powerof3/SplashesOfStorms/blob/master/src/Hooks.cpp under MIT License
 namespace Ripples
 {
-	// Cache settings to avoid repeated singleton access
-	static bool s_isEnabled = false;
-	static bool s_vanillaRipplesEnabled = false;
-
-	struct ToggleWaterSplashes
-	{
-		static void thunk(RE::TESWaterSystem* a_waterSystem, bool a_enabled, float a_fadeAmount)
-		{
-			// Apply our logic only if wetness effects are enabled
-			if (s_isEnabled) {
-				a_enabled = a_enabled && s_vanillaRipplesEnabled;
-			}
-			for (auto& waterObject : a_waterSystem->waterObjects) {
-				if (waterObject) {
-					if (const auto& rippleObject = waterObject->waterRippleObject; rippleObject) {
-						rippleObject->SetAppCulled(!a_enabled);
-					}
-				}
-			}
-
-			func(a_waterSystem, a_enabled, a_fadeAmount);
-		}
-		static inline REL::Relocation<decltype(thunk)> func;
-	};
-
 	void UpdateSettings()
 	{
 		auto& wetnessEffects = globals::features::wetnessEffects;
-		s_isEnabled = wetnessEffects.settings.EnableWetnessEffects;
-		s_vanillaRipplesEnabled = wetnessEffects.settings.EnableVanillaRipples;
-		logger::debug("[{}] UpdateSettings: EnableWetnessEffects={}, EnableVanillaRipples={}",
-			wetnessEffects.GetName(), s_isEnabled, s_vanillaRipplesEnabled);
-	}
-
-	void Install()
-	{
-		auto& wetnessEffects = globals::features::wetnessEffects;
-		REL::Relocation<std::uintptr_t> target{ RELOCATION_ID(25638, 26179), REL::VariantOffset(0x238, 0x223, 0x238) };
-		stl::write_thunk_call<ToggleWaterSplashes>(target.address());
-		logger::info("[{}] Installed ripple hooks", wetnessEffects.GetName());
+		if (wetnessEffects.loaded && !globals::features::wetterness.loaded)
+			WaterRainRipples::UpdateSettings(wetnessEffects.settings.EnableWetnessEffects != 0, wetnessEffects.settings.EnableVanillaRipples != 0);
 	}
 }
 
@@ -261,14 +225,8 @@ void WetnessEffects::PostPostLoad()
 		return;
 	}
 
-	splashesOfStormsLoaded = static_cast<bool>(GetModuleHandle(L"po3_SplashesOfStorms.dll"));
-	if (splashesOfStormsLoaded) {
-		logger::info("[{}] Splashes of Storms detected, compatibility enabled", GetName());
-		return;
-	}
-
-	// Only hook if SoS is not loaded
-	Ripples::Install();
+	WaterRainRipples::Install();
+	Ripples::UpdateSettings();
 }
 
 bool WetnessEffects::HasPerformanceSettings() const
@@ -423,8 +381,9 @@ void WetnessEffects::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("Enables circular ripples on puddles, and to a less extent other wet surfaces");
 
-		ImGui::BeginDisabled(splashesOfStormsLoaded);
-		std::string checkboxLabel = splashesOfStormsLoaded ?
+		const bool externallyControlled = WaterRainRipples::IsExternallyControlled();
+		ImGui::BeginDisabled(externallyControlled);
+		std::string checkboxLabel = externallyControlled ?
 		                                "Enable Vanilla Ripples - Controlled by Splashes of Storms" :
 		                                "Enable Vanilla Ripples";
 
@@ -433,7 +392,7 @@ void WetnessEffects::DrawSettings()
 		}
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			Util::DrawMultiLineTooltip({ "Enables default ripples (e.g., Ripples01).",
-				"Disabling may not take effect until the next weather change." });
+				"Changes apply on the next game update." });
 		}
 		ImGui::EndDisabled();
 		Util::Widgets::SliderFloat("Effect Range", &settings.RaindropFxRange, 1e2f, 2e3f, "%.0f units");

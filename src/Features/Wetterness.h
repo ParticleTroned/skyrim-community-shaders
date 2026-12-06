@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Buffer.h"
+#include <atomic>
 #include <cstddef>
 
 struct Wetterness : Feature
@@ -212,6 +213,9 @@ public:
 	};
 
 	Settings settings;
+	std::atomic<bool> enableVanillaRipples{ false };
+	/** Updates the CPU-only native ripple policy without changing the shader buffer layout. */
+	void SetVanillaRipplesEnabled(bool enabled);
 	PuddleMaskMode puddleMaskMode = PuddleMaskMode::Textured;
 	bool restrictPuddleSlopes = true;
 	bool preserveWetnessHighlights = true;
@@ -256,6 +260,7 @@ public:
 	ClimatePreset climatePreset = defaultPreset;
 
 	PerFrame GetCommonBufferData() const;
+	void PostPostLoad() override;
 	/** Maps the persisted ground-film scale to the user-facing percentage. */
 	float GetRainFilmPercent() const;
 	/** Updates rain-film strength without resetting accumulation; nonfinite input retains the current value. */
@@ -314,6 +319,7 @@ public:
 
 private:
 	void DrawEnabledCheckbox();
+	void DrawVanillaRippleSettings();
 	/** Draws the shared puddle-mask quality selector. */
 	void DrawPuddleMaskSettings();
 	void DrawWeatherAnalysis() const;

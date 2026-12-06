@@ -164,8 +164,6 @@ public:
 private:
 	void DrawWeatherAnalysis() const;
 
-	bool splashesOfStormsLoaded = false;
-
 	// Weather wetness calculation result for debug display
 	struct WeatherWetnessResult
 	{

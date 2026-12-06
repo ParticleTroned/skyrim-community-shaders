@@ -3624,6 +3624,15 @@ if(BUILD_CONTROLLER_TESTS)
     target_compile_definitions(terrain_blending_d3d_test PRIVATE NOMINMAX)
 
     add_controller_test(skin_wetness_test SkinWetness tests/skin_wetness_test.cpp)
+    add_controller_test(water_rain_ripples_test WaterRainRipples tests/water_rain_ripples_test.cpp)
+    add_test(
+        NAME WaterRainRipplesExternalOwner
+        COMMAND water_rain_ripples_test external
+    )
+    set_tests_properties(
+        WaterRainRipplesExternalOwner
+        PROPERTIES LABELS "ControllerTests"
+    )
     add_d3d_shader_test(skin_shader_test SkinShader tests/skin_shader_test.cpp)
     set_tests_properties(SkinShader PROPERTIES TIMEOUT 0)
     add_d3d_shader_test(perlin_noise_test PerlinNoise tests/perlin_noise_test.cpp)

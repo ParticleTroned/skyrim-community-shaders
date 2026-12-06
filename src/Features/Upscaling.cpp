@@ -68958,7 +68958,7 @@ void Upscaling::UpscaleDepth()
 		(!depth.views[0] || !refractionNormals.texture || !refractionNormals.textureCopy || !refractionNormals.SRVCopy || !refractionNormals.RTV || !saoCameraZ.RTV)) {
 		return;
 	}
-	if (depthUpscaleActive && isVR && (!depthCopy.stencilSRV || !depthCopy.views[0])) {
+	if (depthUpscaleActive && isVR && (!depthCopy.stencilSRV || depth.texture == depthCopy.texture)) {
 		return;
 	}
 
@@ -69030,9 +69030,9 @@ void Upscaling::UpscaleDepth()
 			CopyResourceIfNonAliased(context, REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
 		}
 
-		// Clear stencil to be 0xFF
+		// Preserve the input stencil while initializing the destination as hidden.
 		if (isVR) {
-			context->ClearDepthStencilView(REX::W32::AsReal(depthCopy.views[0]), D3D11_CLEAR_STENCIL, 1.0f, 0xFF);
+			context->ClearDepthStencilView(REX::W32::AsReal(depth.views[0]), D3D11_CLEAR_STENCIL, 1.0f, 0xFF);
 		}
 
 		// Set depth stencil state to write 0x00

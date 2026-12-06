@@ -20,7 +20,8 @@ Texture2D<float4> RefractionNormals : register(t0);
 Texture2D<float> DepthTex : register(t1);
 
 #	if defined(VR)
-Texture2D<uint> StencilTex : register(t2);
+// Both D24S8 and D32S8 stencil views expose their value in green.
+Texture2D<uint2> StencilTex : register(t2);
 #	endif
 
 cbuffer JitterCB : register(b0)
@@ -94,7 +95,7 @@ PS_OUTPUT main(PS_INPUT input)
 	uv = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(uv, input.TexCoord);
 
 #	if defined(VR)
-	uint4 stencilSamples = StencilTex.GatherRed(LinearSampler, uv);
+	uint4 stencilSamples = StencilTex.GatherGreen(LinearSampler, uv);
 
 	// Choose the minimum stencil value
 	uint minStencil = min(min(stencilSamples.x, stencilSamples.y), min(stencilSamples.z, stencilSamples.w));

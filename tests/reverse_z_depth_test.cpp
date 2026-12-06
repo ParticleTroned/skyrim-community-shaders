@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <d3d11.h>
 #include <d3d11shader.h>
@@ -566,6 +567,182 @@ RWBuffer<uint> Output : register(u0);
 			}
 		}
 	}
+	struct StencilTexture
+	{
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		winrt::com_ptr<ID3D11DepthStencilView> dsv;
+		winrt::com_ptr<ID3D11ShaderResourceView> depth, stencil;
+	};
+
+	StencilTexture CreateStencilTexture(ID3D11Device* device, UINT width, UINT height, bool reversed,
+		const std::vector<uint8_t>& stencilValues, float depthValue)
+	{
+		using D3D11ShaderTest::Check;
+		Require(stencilValues.size() == size_t(width) * height, "Invalid stencil fixture dimensions");
+		std::vector<uint64_t> floatPixels(stencilValues.size());
+		std::vector<uint32_t> normalizedPixels(stencilValues.size());
+		for (size_t i = 0; i < stencilValues.size(); ++i) {
+			floatPixels[i] = std::bit_cast<uint32_t>(depthValue) | (uint64_t(stencilValues[i]) << 32);
+			normalizedPixels[i] = uint32_t(depthValue * 0xFFFFFFu) | (uint32_t(stencilValues[i]) << 24);
+		}
+		D3D11_TEXTURE2D_DESC desc{};
+		desc.Width = width;
+		desc.Height = height;
+		desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+		desc.Format = reversed ? DXGI_FORMAT_R32G8X24_TYPELESS : DXGI_FORMAT_R24G8_TYPELESS;
+		desc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+		D3D11_SUBRESOURCE_DATA initial{ reversed ? static_cast<const void*>(floatPixels.data()) : normalizedPixels.data(), width * (reversed ? 8u : 4u), 0 };
+		StencilTexture result;
+		Check(device->CreateTexture2D(&desc, &initial, result.texture.put()));
+		Util::SetResourceName(result.texture.get(), "StencilTest::DepthStencil");
+		D3D11_DEPTH_STENCIL_VIEW_DESC dsvDesc{};
+		dsvDesc.Format = reversed ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : DXGI_FORMAT_D24_UNORM_S8_UINT;
+		dsvDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+		Check(device->CreateDepthStencilView(result.texture.get(), &dsvDesc, result.dsv.put()));
+		Util::SetResourceName(result.dsv.get(), "StencilTest::DepthStencil DSV");
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+		srvDesc.Texture2D.MipLevels = 1;
+		srvDesc.Format = reversed ? DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS : DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+		Check(device->CreateShaderResourceView(result.texture.get(), &srvDesc, result.depth.put()));
+		Util::SetResourceName(result.depth.get(), "StencilTest::Depth SRV");
+		srvDesc.Format = reversed ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT : DXGI_FORMAT_X24_TYPELESS_G8_UINT;
+		Check(device->CreateShaderResourceView(result.texture.get(), &srvDesc, result.stencil.put()));
+		Util::SetResourceName(result.stencil.get(), "StencilTest::Stencil SRV");
+		return result;
+	}
+
+	void TestUpscaleStencil()
+	{
+		using D3D11ShaderTest::Check;
+		constexpr UINT width = 48, height = 24;
+		winrt::com_ptr<ID3D11Device> device;
+		winrt::com_ptr<ID3D11DeviceContext> context;
+		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+			D3D11_SDK_VERSION, device.put(), nullptr, context.put()));
+		PackageIncludes includes{ "package/Shaders", "features/Upscaling/Shaders" };
+		const D3D_SHADER_MACRO vertexDefines[]{ { "VSHADER", "1" }, { nullptr, nullptr } };
+		winrt::com_ptr<ID3DBlob> vertexCode;
+		Check(D3DCompileFromFile(L"features/Upscaling/Shaders/Upscaling/UpscaleVS.hlsl", vertexDefines, &includes,
+			"main", "vs_5_0", D3DCOMPILE_ENABLE_STRICTNESS, 0, vertexCode.put(), nullptr));
+		winrt::com_ptr<ID3D11VertexShader> vertexShader;
+		Check(device->CreateVertexShader(vertexCode->GetBufferPointer(), vertexCode->GetBufferSize(), nullptr, vertexShader.put()));
+		Util::SetResourceName(vertexShader.get(), "StencilTest::Fullscreen");
+		D3D11_RASTERIZER_DESC rasterizerDesc{};
+		rasterizerDesc.FillMode = D3D11_FILL_SOLID;
+		rasterizerDesc.CullMode = D3D11_CULL_NONE;
+		winrt::com_ptr<ID3D11RasterizerState> rasterizer;
+		Check(device->CreateRasterizerState(&rasterizerDesc, rasterizer.put()));
+		Util::SetResourceName(rasterizer.get(), "StencilTest::Rasterizer");
+		D3D11_SAMPLER_DESC samplerDesc{};
+		samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		samplerDesc.AddressU = samplerDesc.AddressV = samplerDesc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		samplerDesc.MaxLOD = D3D11_FLOAT32_MAX;
+		winrt::com_ptr<ID3D11SamplerState> sampler;
+		Check(device->CreateSamplerState(&samplerDesc, sampler.put()));
+		Util::SetResourceName(sampler.get(), "StencilTest::Sampler");
+		D3D11_DEPTH_STENCIL_DESC stateDesc{};
+		stateDesc.DepthEnable = true;
+		stateDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+		stateDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;
+		stateDesc.StencilEnable = true;
+		stateDesc.StencilReadMask = stateDesc.StencilWriteMask = 255;
+		stateDesc.FrontFace = { D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_REPLACE, D3D11_COMPARISON_ALWAYS };
+		stateDesc.BackFace = stateDesc.FrontFace;
+		winrt::com_ptr<ID3D11DepthStencilState> depthState;
+		Check(device->CreateDepthStencilState(&stateDesc, depthState.put()));
+		Util::SetResourceName(depthState.get(), "StencilTest::WriteVisible");
+		unsigned checked = 0;
+		for (bool reversed : { false, true }) {
+			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "VR", "1" } };
+			if (reversed)
+				defines.push_back({ "REVERSE_Z", "1" });
+			defines.push_back({ nullptr, nullptr });
+			winrt::com_ptr<ID3DBlob> code, errors;
+			const auto result = D3DCompileFromFile(L"features/Upscaling/Shaders/Upscaling/DepthRefractionUpscalePS.hlsl", defines.data(), &includes,
+				"main", "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+				0, code.put(), errors.put());
+			if (errors)
+				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+			Check(result);
+			winrt::com_ptr<ID3D11PixelShader> shader;
+			Check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.put()));
+			Util::SetResourceName(shader.get(), "StencilTest::DepthUpscale");
+			winrt::com_ptr<ID3D11ShaderReflection> reflection;
+			Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
+			D3D11ShaderTest::ConstantBuffer frame(device.get(), reflection.get(), "FrameBuffer::PerFrame");
+			D3D11ShaderTest::ConstantBuffer shared(device.get(), reflection.get(), "SharedData::SharedData");
+			D3D11ShaderTest::ConstantBuffer jitterConstants(device.get(), reflection.get(), "JitterCB");
+			shared.SetVariable("SharedData::BufferDim", XMFLOAT4{ width, height, 1.0f / width, 1.0f / height });
+			for (float scale : { 1.0f, 2.0f / 3.0f, 0.5f }) {
+				const UINT inputWidth = UINT(width * scale), inputHeight = UINT(height * scale);
+				std::vector<uint8_t> stencilValues(width * height, 255);
+				for (UINT y = 0; y < inputHeight; ++y)
+					for (UINT x = 0; x < inputWidth; ++x) {
+						const UINT edgeDistance = x < inputWidth / 2 ? x : inputWidth - 1 - x;
+						stencilValues[y * width + x] = y > inputHeight / 2 && edgeDistance < y - inputHeight / 2 ? 255 : 0;
+					}
+				const float sourceDepth = reversed ? 0.75f : 0.25f;
+				auto source = CreateStencilTexture(device.get(), width, height, reversed, stencilValues, sourceDepth);
+				auto destination = CreateStencilTexture(device.get(), width, height, reversed, std::vector<uint8_t>(width * height, 0), 0.5f);
+				D3D11_TEXTURE2D_DESC readbackDesc{};
+				destination.texture->GetDesc(&readbackDesc);
+				readbackDesc.Usage = D3D11_USAGE_STAGING;
+				readbackDesc.BindFlags = 0;
+				readbackDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+				winrt::com_ptr<ID3D11Texture2D> readback;
+				Check(device->CreateTexture2D(&readbackDesc, nullptr, readback.put()));
+				Util::SetResourceName(readback.get(), "StencilTest::Readback");
+				frame.SetVariable("FrameBuffer::DynamicResolutionParams1", XMFLOAT4{ scale, scale, scale, scale });
+				frame.SetVariable("FrameBuffer::DynamicResolutionParams2", XMFLOAT4{ 1 / scale, 1 / scale, scale, scale });
+				for (const auto jitter : { XMFLOAT2{}, XMFLOAT2{ 0.25f, -0.375f }, XMFLOAT2{ -0.25f, 0.375f } }) {
+					for (float kernel : { 0.0f, 1.0f }) {
+						context->ClearState();
+						context->ClearDepthStencilView(destination.dsv.get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.5f, 255);
+						frame.Bind(context.get(), D3D11ShaderTest::Stage::Pixel);
+						shared.Bind(context.get(), D3D11ShaderTest::Stage::Pixel);
+						jitterConstants.SetVariable("jitter", jitter);
+						jitterConstants.SetVariable("useWideKernel", kernel);
+						jitterConstants.Bind(context.get(), D3D11ShaderTest::Stage::Pixel);
+						context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+						context->VSSetShader(vertexShader.get(), nullptr, 0);
+						context->PSSetShader(shader.get(), nullptr, 0);
+						context->RSSetState(rasterizer.get());
+						const D3D11_VIEWPORT viewport{ 0, 0, width, height, 0, 1 };
+						context->RSSetViewports(1, &viewport);
+						ID3D11ShaderResourceView* inputs[]{ nullptr, source.depth.get(), source.stencil.get() };
+						context->PSSetShaderResources(0, 3, inputs);
+						auto* rawSampler = sampler.get();
+						context->PSSetSamplers(0, 1, &rawSampler);
+						context->OMSetDepthStencilState(depthState.get(), 0);
+						context->OMSetRenderTargets(0, nullptr, destination.dsv.get());
+						context->Draw(3, 0);
+						context->ClearState();
+						context->CopyResource(readback.get(), destination.texture.get());
+						D3D11_MAPPED_SUBRESOURCE mapped{};
+						Check(context->Map(readback.get(), 0, D3D11_MAP_READ, 0, &mapped));
+						bool correct = true;
+						for (UINT eye = 0; eye < 2; ++eye) {
+							for (bool hidden : { false, true }) {
+								const UINT x = hidden ? (eye ? width - 2 : 1) : eye * width / 2 + width / 4;
+								const UINT y = hidden ? height - 2 : height / 4;
+								const auto* row = static_cast<const std::byte*>(mapped.pData) + y * mapped.RowPitch;
+								const UINT stencil = reversed ? UINT(reinterpret_cast<const uint64_t*>(row)[x] >> 32) & 255 : reinterpret_cast<const uint32_t*>(row)[x] >> 24;
+								const float depth = reversed ? std::bit_cast<float>(UINT(reinterpret_cast<const uint64_t*>(row)[x])) : float(reinterpret_cast<const uint32_t*>(row)[x] & 0xFFFFFFu) / 0xFFFFFFu;
+								correct &= stencil == (hidden ? 255u : 0u) && std::abs(depth - (hidden ? 0.5f : sourceDepth)) < 1e-6f;
+							}
+						}
+						context->Unmap(readback.get(), 0);
+						Require(correct, "Depth upscale must preserve hidden stencil/depth and write visible pixels in both eyes");
+						++checked;
+					}
+				}
+			}
+		}
+		Require(checked == 36, "Depth upscale stencil coverage matrix is incomplete");
+		std::cout << "Depth upscale stencil: " << checked << " WARP passes across depth formats, stereo scales, jitter and kernels\n";
+	}
+
 	void TestUnderwaterSkyMask()
 	{
 		using D3D11ShaderTest::Check;
@@ -600,25 +777,20 @@ RWBuffer<uint> Output : register(u0);
 			for (UINT x = 0; x < width; ++x)
 				nativeMask[y * width + x] = x < width / 2 + y ? 1.0f : 0.0f;
 		D3D11_SUBRESOURCE_DATA initial{ nativeMask.data(), width * sizeof(float), 0 };
-		winrt::com_ptr<ID3D11Texture2D> mask, depth, stencil, output, readback;
+		winrt::com_ptr<ID3D11Texture2D> mask, depth, output, readback;
 		Check(device->CreateTexture2D(&desc, &initial, mask.put()));
 		Util::SetResourceName(mask.get(), "UnderwaterMaskTest::NativeDiagonal");
 		Check(device->CreateTexture2D(&desc, nullptr, depth.put()));
 		Util::SetResourceName(depth.get(), "UnderwaterMaskTest::Depth");
-		std::array<UINT, width * height> stencilValues{};
-		constexpr UINT hiddenX = width / 2 + 4, hiddenY = height / 2;
+		std::vector<uint8_t> stencilValues(width * height);
+		// Keep the stencil probe below both sky horizons so ignoring it changes visible fog.
+		constexpr UINT hiddenX = width / 2 + 4, hiddenY = height - 4;
 		stencilValues[hiddenY * width + hiddenX] = 255;
-		desc.Format = DXGI_FORMAT_R32_UINT;
-		initial.pSysMem = stencilValues.data();
-		Check(device->CreateTexture2D(&desc, &initial, stencil.put()));
-		Util::SetResourceName(stencil.get(), "UnderwaterMaskTest::Stencil");
-		winrt::com_ptr<ID3D11ShaderResourceView> maskSRV, depthSRV, stencilSRV;
+		winrt::com_ptr<ID3D11ShaderResourceView> maskSRV, depthSRV;
 		Check(device->CreateShaderResourceView(mask.get(), nullptr, maskSRV.put()));
 		Util::SetResourceName(maskSRV.get(), "UnderwaterMaskTest::NativeDiagonal SRV");
 		Check(device->CreateShaderResourceView(depth.get(), nullptr, depthSRV.put()));
 		Util::SetResourceName(depthSRV.get(), "UnderwaterMaskTest::Depth SRV");
-		Check(device->CreateShaderResourceView(stencil.get(), nullptr, stencilSRV.put()));
-		Util::SetResourceName(stencilSRV.get(), "UnderwaterMaskTest::Stencil SRV");
 		desc.Format = DXGI_FORMAT_R32_FLOAT;
 		desc.BindFlags = D3D11_BIND_RENDER_TARGET;
 		Check(device->CreateTexture2D(&desc, nullptr, output.put()));
@@ -656,6 +828,7 @@ RWBuffer<uint> Output : register(u0);
 				if (!vr && mode.variant)
 					continue;
 				for (bool reversed : { false, true }) {
+					auto stencil = CreateStencilTexture(device.get(), width, height, reversed, stencilValues, 0.5f);
 					std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
 					if (vr)
 						defines.push_back({ "VR", "1" });
@@ -710,7 +883,7 @@ RWBuffer<uint> Output : register(u0);
 						context->RSSetState(rasterizer.get());
 						const D3D11_VIEWPORT viewport{ 0, 0, width, height, 0, 1 };
 						context->RSSetViewports(1, &viewport);
-						ID3D11ShaderResourceView* inputs[]{ mode.variant == 2 ? nullptr : maskSRV.get(), depthSRV.get(), stencilSRV.get() };
+						ID3D11ShaderResourceView* inputs[]{ mode.variant == 2 ? nullptr : maskSRV.get(), depthSRV.get(), stencil.stencil.get() };
 						context->PSSetShaderResources(0, 3, inputs);
 						auto* rawSampler = sampler.get();
 						context->PSSetSamplers(0, 1, &rawSampler);
@@ -1228,6 +1401,7 @@ RWBuffer<uint> Output : register(u0);
 int main()
 {
 	try {
+		TestUpscaleStencil();
 		TestMatrices();
 		TestWaterProjection();
 		TestWaterProjection(true);

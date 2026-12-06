@@ -3885,7 +3885,7 @@ void LightLimitFix::UpdateStructure()
 		context->CSSetShader(clusterBuilding, nullptr, 0);
 		{
 			CS_GPU_PASS("LightLimitFix::ClusterBuild");
-			context->Dispatch((clusterSize[0] + 15) / 16, (clusterSize[1] + 15) / 16, (clusterSize[2] + 3) / 4);
+			context->Dispatch((clusterSize[0] * clusterSize[1] * clusterSize[2] + 63) / 64, 1, 1);
 		}
 
 		ID3D11UnorderedAccessView* null_uav = nullptr;

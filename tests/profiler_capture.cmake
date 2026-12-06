@@ -1,3 +1,6 @@
+add_controller_test(frame_cadence_test FrameCadence tests/frame_cadence_test.cpp)
+target_compile_definitions(frame_cadence_test PRIVATE DEVBENCH_BRIDGE_ENABLED)
+
 add_controller_test(
     profiler_capture_test
     ProfilerCapture

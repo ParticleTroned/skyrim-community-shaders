@@ -5,8 +5,10 @@
 
 #	include "Api/DevBenchMainThreadDispatch.h"
 #	include "Api/ProfilerService.h"
+#	include "Api/RuntimeThreadAffinity.h"
 #	include "Api/ServiceFoundation.h"
 #	include "BuildProvenance.h"
+#	include "Features/Upscaling.h"
 #	include "Globals.h"
 #	include "Profiler.h"
 
@@ -36,7 +38,7 @@ namespace
 	using CSX::ProfilerAPI::Status;
 	using CSX::ProfilerAPI::TimerDescriptor001;
 	using CSX::ProfilerAPI::TimingDomain;
-	constexpr std::uint32_t kDevBenchSchemaRevision = 4;
+	constexpr std::uint32_t kDevBenchSchemaRevision = 5;
 	constexpr std::uint32_t kExportTimerLimit = 128;
 	std::atomic_bool g_registered{ false };
 	std::mutex g_terminalEventMutex;
@@ -60,26 +62,40 @@ namespace
 	const char* StatusName(Status a_status)
 	{
 		switch (a_status) {
-		case Status::kSuccess: return "success";
-		case Status::kInvalidArgument: return "invalid_argument";
-		case Status::kStructureTooSmall: return "structure_too_small";
-		case Status::kUnavailable: return "unavailable";
-		case Status::kWrongThread: return "wrong_thread";
-		case Status::kDisabled: return "disabled";
-		case Status::kBusy: return "busy";
-		case Status::kCaptureNotFound: return "capture_not_found";
-		case Status::kTimerNotFound: return "timer_not_found";
-		default: return "internal_error";
+		case Status::kSuccess:
+			return "success";
+		case Status::kInvalidArgument:
+			return "invalid_argument";
+		case Status::kStructureTooSmall:
+			return "structure_too_small";
+		case Status::kUnavailable:
+			return "unavailable";
+		case Status::kWrongThread:
+			return "wrong_thread";
+		case Status::kDisabled:
+			return "disabled";
+		case Status::kBusy:
+			return "busy";
+		case Status::kCaptureNotFound:
+			return "capture_not_found";
+		case Status::kTimerNotFound:
+			return "timer_not_found";
+		default:
+			return "internal_error";
 		}
 	}
 
 	const char* CaptureStateName(CaptureState a_state)
 	{
 		switch (a_state) {
-		case CaptureState::kRunning: return "running";
-		case CaptureState::kCompleted: return "completed";
-		case CaptureState::kCancelled: return "cancelled";
-		default: return "none";
+		case CaptureState::kRunning:
+			return "running";
+		case CaptureState::kCompleted:
+			return "completed";
+		case CaptureState::kCancelled:
+			return "cancelled";
+		default:
+			return "none";
 		}
 	}
 
@@ -120,6 +136,96 @@ namespace
 	json ApiFailure(Status a_status)
 	{
 		return { { "_apiError", StatusName(a_status) }, { "_apiStatus", static_cast<std::uint32_t>(a_status) } };
+	}
+
+	json FrameCadenceJson(const Util::FrameCadence::Snapshot& snapshot)
+	{
+		using CadenceState = Util::FrameCadence::State;
+		using StopReason = Util::FrameCadence::StopReason;
+		const char* state = "none";
+		switch (snapshot.state) {
+		case CadenceState::Running:
+			state = "running";
+			break;
+		case CadenceState::Completed:
+			state = "completed";
+			break;
+		case CadenceState::Cancelled:
+			state = "cancelled";
+			break;
+		default:
+			break;
+		}
+		const char* reason = nullptr;
+		switch (snapshot.reason) {
+		case StopReason::UserCancelled:
+			reason = "user_cancelled";
+			break;
+		case StopReason::ClockUnavailable:
+			reason = "clock_unavailable";
+			break;
+		case StopReason::FrameDiscontinuity:
+			reason = "frame_discontinuity";
+			break;
+		case StopReason::DeviceReleased:
+			reason = "device_released";
+			break;
+		default:
+			break;
+		}
+		const bool hasSamples = snapshot.samples != 0;
+		return {
+			{ "cadenceCaptureId", snapshot.captureId }, { "state", state },
+			{ "reason", reason ? json(reason) : json(nullptr) },
+			{ "timingSemantics", "engine_frame_wall_clock" }, { "unit", "ms" },
+			{ "source", globals::game::isVR ? "vr_state_reset" : "flat_pre_present" },
+			{ "includesGeneratedFrames", false },
+			{ "frameGeneration", globals::features::upscaling.IsFrameGenerationActive() },
+			{ "frameGenerationScope", "current_at_inspection" },
+			{ "requestedFrames", snapshot.requestedFrames }, { "samples", snapshot.samples },
+			{ "hasBaseline", snapshot.hasBaseline },
+			{ "firstBoundaryFrame", snapshot.hasBaseline ? json(snapshot.firstFrame) : json(nullptr) },
+			{ "lastBoundaryFrame", snapshot.hasBaseline ? json(snapshot.lastFrame) : json(nullptr) },
+			{ "ms", hasSamples ? json(snapshot.lastMs) : json(nullptr) },
+			{ "avgMs", hasSamples ? json(snapshot.statistics.average) : json(nullptr) },
+			{ "p95Ms", hasSamples ? json(snapshot.statistics.p95) : json(nullptr) },
+			{ "p99Ms", hasSamples ? json(snapshot.statistics.p99) : json(nullptr) }
+		};
+	}
+
+	json FrameCadenceAction(const std::string& action, const json& args)
+	{
+		if (!CSX::Api::IsRuntimeMainThread())
+			return ApiFailure(Status::kWrongThread);
+		if (!globals::profiler)
+			return ApiFailure(Status::kUnavailable);
+		if (args.contains("captureId"))
+			return ApiFailure(Status::kInvalidArgument);
+		auto& profiler = *globals::profiler;
+		if (action == "cadence_start") {
+			const auto frames = args.find("frameCount");
+			if (args.contains("cadenceCaptureId") || frames == args.end() || !frames->is_number_unsigned() ||
+				frames->get<uint64_t>() == 0 || frames->get<uint64_t>() > Util::FrameCadence::kCapacity)
+				return ApiFailure(Status::kInvalidArgument);
+			if (profiler.GetFrameCadenceCapture().state == Util::FrameCadence::State::Running)
+				return ApiFailure(Status::kBusy);
+			if (!profiler.StartFrameCadenceCapture(frames->get<uint32_t>()))
+				return ApiFailure(Status::kUnavailable);
+		} else {
+			const auto id = args.find("cadenceCaptureId");
+			if (id == args.end()) {
+				if (action == "cadence_cancel")
+					return ApiFailure(Status::kInvalidArgument);
+			} else {
+				if (!id->is_number_unsigned() || id->get<uint64_t>() == 0)
+					return ApiFailure(Status::kInvalidArgument);
+				if (id->get<uint64_t>() != profiler.GetFrameCadenceCapture().captureId)
+					return ApiFailure(Status::kCaptureNotFound);
+			}
+			if (action == "cadence_cancel")
+				profiler.CancelFrameCadenceCapture();
+		}
+		return FrameCadenceJson(profiler.GetFrameCadenceCapture());
 	}
 
 	json TimerJson(std::uint32_t a_index, const TimerDescriptor001& a_timer)
@@ -249,11 +355,12 @@ namespace
 	json BuildResult(const json& a_args)
 	{
 		const auto action = a_args.value("action", std::string{});
+		const bool cadenceView = action == "cadence_start" || action == "cadence_status" || action == "cadence_cancel";
 		const bool cpuView = action == "cpu_snapshot" || action == "cpu_timers" || action == "cpu_history";
 		const bool known = action == "registry" || action == "snapshot" || action == "timers" || action == "history" ||
 		                   action == "set_enabled" || action == "clear_history" || action == "start_capture" ||
 		                   action == "capture_status" || action == "cancel_capture" || action == "events" || action == "acknowledge_events" ||
-		                   cpuView || action == "request_capture" || action == "capture_export";
+		                   cpuView || cadenceView || action == "request_capture" || action == "capture_export";
 		if (!known)
 			return Foundation().MakeError(a_args, "unknown_action", "action is not supported", "validation", false, "action");
 
@@ -270,7 +377,8 @@ namespace
 				{ "mainThreadAffine", true },
 				{ "registryMainThreadAffine", false },
 				{ "capture", { { "minimumFrames", 1 }, { "maximumFrames", 300 }, { "singleActiveSession", true }, { "requiresEnabled", true } } },
-				{ "actions", json::array({ "registry", "snapshot", "timers", "history", "set_enabled", "clear_history", "start_capture", "capture_status", "cancel_capture", "events", "acknowledge_events", "request_capture", "cpu_snapshot", "cpu_timers", "cpu_history", "capture_export" }) },
+				{ "cadenceCapture", { { "minimumFrames", 1 }, { "maximumFrames", Util::FrameCadence::kCapacity }, { "singleActiveSession", true }, { "requiresEnabled", false }, { "developerOnly", true }, { "timingSemantics", "engine_frame_wall_clock" } } },
+				{ "actions", json::array({ "registry", "snapshot", "timers", "history", "set_enabled", "clear_history", "start_capture", "capture_status", "cancel_capture", "events", "acknowledge_events", "request_capture", "cpu_snapshot", "cpu_timers", "cpu_history", "capture_export", "cadence_start", "cadence_status", "cadence_cancel" }) },
 			};
 			return response;
 		}
@@ -313,7 +421,9 @@ namespace
 				return Foundation().MakeError(a_args, "invalid_field", "domain must be gpu or cpu", "validation", false, "domain");
 		}
 
-		auto result = RunOnMainThread([action, a_args, cpuView] {
+		auto result = RunOnMainThread([action, a_args, cpuView, cadenceView] {
+			if (cadenceView)
+				return FrameCadenceAction(action, a_args);
 			const auto* api = CSX::Api::GetProfilerService001();
 			if (!api)
 				return json{ { "_dispatchError", "profiler API unavailable" } };
@@ -471,15 +581,16 @@ namespace CSX::Api::ProfilerApiDevBenchBridge
 			return;
 		}
 		const char* descriptor = R"({
-			"description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. If the first D3D11 GPU frame acquisition fails, that entire frame has no D3D11 GPU sample; independent CPU timing continues. Bounded captures can require more rendered frames under query pressure. Versioned CSX profiler API with paired snapshots and bounded captures, plus an independent CPU view. All timer values and histories are self time. snapshot/timers/history preserve their paired-frame semantics. cpu_snapshot/cpu_timers/cpu_history publish at each CPU capture frame boundary without waiting for GPU queries; use their own capturedFrameCount and publicationCount, and separate catalog indices. CPU views retain the last publication while idle and do not accept captureId. request_capture queues one next-frame request for mode cpu, gpu or both; requests combine, so another consumer or a bounded capture can require both sources. CPU-only requests issue no GPU timestamps unless another consumer requests GPU work. capture_export returns a bounded page of both CPU/GPU histories from one completed or cancelled capture; offset/limit select up to 128 timers, nextOffset continues the frozen catalog. Missing histories have null statistics. Progress quality distinguishes resolved frames from complete timings; invalid GPU frames prohibit self-time comparison. All inspection is non-mutating. On VR, VR::NativeDepthReadback records CPU self time around the native visibility-result readback routine, excluding Advanced recovery. It includes native mapping, CPU copy and result-reset work; it does not isolate GPU waiting. VR::DepthCullingRecovery separately records Advanced coherence checks, validation and bounded recovery, including early exits. VR::DepthCullingProducerValidation records producer evidence/projection validation and pose capture after native downscaling; it excludes native downscaling, GPU culling and the separate submission hook. These scopes are available only in DevBench builds and require an active CPU capture; absent scopes do not prove zero cost. The legacy communityshaders.profiler tool remains available.",
+			"description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. If the first D3D11 GPU frame acquisition fails, that entire frame has no D3D11 GPU sample; independent CPU timing continues. Bounded captures can require more rendered frames under query pressure. Versioned CSX profiler API with paired snapshots and bounded captures, plus an independent CPU view. All timer values and histories are self time. snapshot/timers/history preserve their paired-frame semantics. cpu_snapshot/cpu_timers/cpu_history publish at each CPU capture frame boundary without waiting for GPU queries; use their own capturedFrameCount and publicationCount, and separate catalog indices. CPU views retain the last publication while idle and do not accept captureId. request_capture queues one next-frame request for mode cpu, gpu or both; requests combine, so another consumer or a bounded capture can require both sources. CPU-only requests issue no GPU timestamps unless another consumer requests GPU work. capture_export returns a bounded page of both CPU/GPU histories from one completed or cancelled capture; offset/limit select up to 128 timers, nextOffset continues the frozen catalog. Missing histories have null statistics. Progress quality distinguishes resolved frames from complete timings; invalid GPU frames prohibit self-time comparison. All inspection is non-mutating. On VR, VR::NativeDepthReadback records CPU self time around the native visibility-result readback routine, excluding Advanced recovery. It includes native mapping, CPU copy and result-reset work; it does not isolate GPU waiting. VR::DepthCullingRecovery separately records Advanced coherence checks, validation and bounded recovery, including early exits. VR::DepthCullingProducerValidation records producer evidence/projection validation and pose capture after native downscaling; it excludes native downscaling, GPU culling and the separate submission hook. These scopes are available only in DevBench builds and require an active CPU capture; absent scopes do not prove zero cost. cadence_start requires frameCount 1-300 and starts an independent developer-only engine-frame wall-clock capture without enabling CPU/GPU pass profiling. It needs one initial boundary plus frameCount consecutive intervals; duplicates are ignored. Invalid clocks, frame gaps or device release cancel it with a reason and retain its valid prefix, including genuine long hitches. cadence_status reads the current or retained capture; optional cadenceCaptureId rejects stale IDs. cadence_cancel requires cadenceCaptureId. These actions reject pass captureId; only the latest cadence capture is retained. Before any valid sample, ms/avgMs/p95Ms/p99Ms are null. Percentiles use linear interpolation over at most 300 intervals, not a long-run FPS benchmark. On VR the source is State::Reset; on flat runtimes it is the pre-Present boundary, not accepted/displayed Presents. This is neither CPU busy time, full GPU duration nor HMD/compositor FPS. frameGeneration describes current state at inspection, not the capture window or a measured output multiplier. Sampling is independent of overlay visibility, stops automatically, and is absent from production builds. The legacy communityshaders.profiler tool remains available.",
 			"inputSchema":{"type":"object","required":["contractMajor","clientId","commandId","action"],"properties":{
 				"contractMajor":{"type":"integer","const":1},"clientId":{"type":"string","minLength":1,"maxLength":128},
 				"commandId":{"type":"string","minLength":1,"maxLength":128},"expectedBuildId":{"type":"string"},
-				"action":{"type":"string","enum":["registry","snapshot","timers","history","set_enabled","clear_history","start_capture","capture_status","cancel_capture","events","acknowledge_events","request_capture","cpu_snapshot","cpu_timers","cpu_history","capture_export"]},
+				"action":{"type":"string","enum":["registry","snapshot","timers","history","set_enabled","clear_history","start_capture","capture_status","cancel_capture","events","acknowledge_events","request_capture","cpu_snapshot","cpu_timers","cpu_history","capture_export","cadence_start","cadence_status","cadence_cancel"]},
 				"mode":{"type":"string","enum":["cpu","gpu","both"],"default":"both","description":"Sources requested by request_capture for one next frame; concurrent requests combine."},
 				"prefix":{"type":"string","description":"Timer-name prefix filter; VR::NativeDepthReadback selects native readback, VR::DepthCullingRecovery selects Advanced validation and recovery, and VR::DepthCullingProducerValidation selects post-downscale producer validation."},"timerIndex":{"type":"integer","minimum":0},"domain":{"type":"string","enum":["gpu","cpu"],"description":"Timing domain for self-time history samples."},
 				"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":300,"description":"History samples or export timer page size; capture_export accepts at most 128 timers."},"enabled":{"type":"boolean"},
 				"frameCount":{"type":"integer","minimum":1,"maximum":300},"clearHistory":{"type":"boolean"},"captureId":{"type":"integer","minimum":1},
+				"cadenceCaptureId":{"type":"integer","minimum":1,"description":"Separate cadence session identity, required to cancel; optional on cadence_status. Replaced on the next cadence_start."},
 				"afterEventId":{"type":"integer","minimum":0},"throughEventId":{"type":"integer","minimum":0}
 			}},
 			"outputSchema":{"type":"object","description":"Invalid UTF-8 in output strings is replaced with U+FFFD; valid UTF-8 output is unchanged. If the first D3D11 GPU frame acquisition fails, that entire frame has no D3D11 GPU sample; independent CPU timing continues. Bounded captures can require more rendered frames under query pressure."}

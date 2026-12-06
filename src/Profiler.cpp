@@ -212,6 +212,9 @@ void Profiler::Initialize(ID3D11Device* device, ID3D11DeviceContext* a_context, 
 
 void Profiler::Release()
 {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	frameCadence.Cancel(Util::FrameCadence::StopReason::DeviceReleased);
+#endif
 	StopRenderTargetCapture();
 	++historyEpoch;
 	UpdateGpuCaptureEpoch(false, true);
@@ -957,8 +960,23 @@ void Profiler::EndCpuPass()
 	completedCpuTimers.push_back(std::move(completed));
 }
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+bool Profiler::StartFrameCadenceCapture(uint32_t frames)
+{
+	LARGE_INTEGER frequency{};
+	return initialized && context && QueryPerformanceFrequency(&frequency) && frameCadence.Start(frames, frequency.QuadPart);
+}
+#endif
+
 void Profiler::EndFrame(uint32_t a_frameCount)
 {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (frameCadence.WantsSample(a_frameCount)) {
+		LARGE_INTEGER counter{};
+		const bool valid = QueryPerformanceCounter(&counter) != 0;
+		frameCadence.Sample(a_frameCount, valid ? counter.QuadPart : 0);
+	}
+#endif
 	if (!initialized || !context) {
 		StopRenderTargetCapture();
 		captureRequested.store(false, std::memory_order_release);

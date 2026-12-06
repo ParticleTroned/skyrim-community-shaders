@@ -5,6 +5,10 @@
 #include "Utils/PassTimingCapture.h"
 #include "Utils/ProfilerTiming.h"
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+#	include "Utils/FrameCadenceCapture.h"
+#endif
+
 #include <atomic>
 #include <cstdint>
 #include <d3d11.h>
@@ -201,6 +205,14 @@ public:
 	bool BeginCpuPass(std::string_view name);
 	void EndCpuPass();
 	void EndFrame(uint32_t a_frameCount);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	/** Owner-thread only: starts bounded wall-clock sampling without requesting any pass timers. */
+	bool StartFrameCadenceCapture(uint32_t frames);
+	/** Owner-thread only: stops sampling while retaining the valid partial result. */
+	void CancelFrameCadenceCapture() { frameCadence.Cancel(Util::FrameCadence::StopReason::UserCancelled); }
+	/** Owner-thread only: reads the current or retained capture without starting clock acquisition. */
+	const Util::FrameCadence::Snapshot& GetFrameCadenceCapture() const { return frameCadence.GetSnapshot(); }
+#endif
 	/** @brief Closes flat timing before Present; true grants ownership of the matching completion. */
 	bool BeginFlatPresent(uint32_t frameCount, UINT flags, bool supported = true);
 	/** @brief Accepts or rejects that Present, then starts the next flat frame. */
@@ -371,6 +383,9 @@ private:
 	// Each successful BeginPass owns either a GPU interval or a CPU fallback scope.
 	std::vector<bool> activePassUsesGpu;
 	double cpuTicksToMs = 0.0;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	Util::FrameCadence::Capture frameCadence;
+#endif
 
 	PerfEventCallback beginPerfEvent;
 	PerfEventCallback endPerfEvent;

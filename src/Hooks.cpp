@@ -3138,12 +3138,16 @@ namespace Hooks
 				if (ShouldSkipInvalidVRLightingMaterial(a_pass, a_technique))
 					return;
 			}
-			DrawAdmittedRenderPassImmediately(a_pass, a_technique, a_alphaTest, a_renderFlags);
-
 			if (action == TerrainBlending::RenderPassImmediatelyAction::DrawTwice) {
+				{
+					CS_GPU_PASS("TerrainBlending::TerrainDepth");
+					DrawAdmittedRenderPassImmediately(a_pass, a_technique, a_alphaTest, a_renderFlags);
+				}
 				// Native setup can replace material state, even within the same terrain pair.
 				if (!ShouldSkipInvalidVRLightingMaterial(a_pass, a_technique))
 					DrawAdmittedRenderPassImmediately(a_pass, a_technique, a_alphaTest, a_renderFlags);
+			} else {
+				DrawAdmittedRenderPassImmediately(a_pass, a_technique, a_alphaTest, a_renderFlags);
 			}
 		}
 

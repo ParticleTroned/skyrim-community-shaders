@@ -3587,6 +3587,9 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_compile_definitions(terrain_blending_d3d_test PRIVATE NOMINMAX)
 
+    add_d3d_shader_test(terrain_blending_surface_shader_test TerrainBlendingSurfaceShader tests/terrain_blending_surface_shader_test.cpp)
+    set_tests_properties(TerrainBlendingSurfaceShader PROPERTIES TIMEOUT 180)
+
     add_controller_test(skin_wetness_test SkinWetness tests/skin_wetness_test.cpp)
     add_d3d_shader_test(skin_shader_test SkinShader tests/skin_shader_test.cpp)
     set_tests_properties(SkinShader PROPERTIES TIMEOUT 0)

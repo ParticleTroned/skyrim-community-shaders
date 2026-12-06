@@ -403,6 +403,10 @@ VS_OUTPUT main(VS_INPUT input)
 
 typedef VS_OUTPUT PS_INPUT;
 
+#if defined(TERRAIN_BLENDING)
+#	define TERRAIN_BLENDING_OBJECTS
+#endif
+
 #if !defined(LANDSCAPE)
 #	undef TERRAIN_BLENDING
 #endif
@@ -1043,6 +1047,10 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 
 #	if defined(TERRAIN_BLENDING)
 #		include "TerrainBlending/TerrainBlending.hlsli"
+#	endif
+
+#	if defined(DEFERRED) && !defined(LANDSCAPE) && defined(TERRAIN_BLENDING_OBJECTS)
+#		include "TerrainBlending/Surface.hlsli"
 #	endif
 
 #	if defined(SKYLIGHTING)
@@ -3252,6 +3260,34 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	baseColor.xyz = GetWorldMapBaseColor(rawBaseColor.xyz, baseColor.xyz, projWeight);
 #	endif  // WORLD_MAP
 
+#	if defined(LIGHT_LIMIT_FIX) && defined(DEFERRED)
+	float contactShadowViewScale = 1.0;
+#	endif
+#	if defined(DEFERRED) && !defined(LANDSCAPE) && defined(TERRAIN_BLENDING_OBJECTS)
+	[branch] if (SharedData::terrainBlendingSettings.Enabled && inWorld && !inReflection && !SharedData::InMapMenu
+#		if defined(REVERSE_Z)
+				 && FrameBuffer::IsReverseProjection(eyeIndex)
+#		endif
+	)
+	{
+		const float visibleRawDepth = SharedData::DepthTexture.Load(int3(input.Position.xy, 0)).x;
+		const float buriedDepth = TerrainBlending::GetBuriedDepth(visibleRawDepth, viewPosition.z);
+		[branch] if (buriedDepth > 0.0)
+		{
+			const float normalBlend = TerrainBlending::GetObjectNormalBlend(buriedDepth, SharedData::terrainBlendingSettings.BlendStrength);
+			worldNormal = SafeNormalize3(lerp(worldNormal, float3(0, 0, 1), normalBlend), float3(0, 0, 1));
+#		if defined(TREE_SNOW_COVERAGE_NORMAL)
+			treeSnowCoverageNormal = SafeNormalize3(lerp(treeSnowCoverageNormal, float3(0, 0, 1), normalBlend), float3(0, 0, 1));
+#		endif
+#		if defined(LIGHT_LIMIT_FIX)
+			const float surfaceDepth = viewPosition.z - buriedDepth;
+			if (surfaceDepth > LightLimitFix::GetContactShadowMinSceneDepth())
+				contactShadowViewScale = saturate(surfaceDepth / viewPosition.z);
+#		endif
+		}
+	}
+#	endif
+
 #	if defined(FUR_SHELLS)
 	if (input.FurShell > 0.0)
 		worldNormal = normalize(worldNormal - viewDirection * (min(dot(worldNormal, viewDirection), 0.0) - 1e-3));
@@ -4349,6 +4385,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float contactShadowNoise = 0.0;
 	bool hasContactShadowNoise = false;
 	float2 contactShadowScreenDim = 0.0;
+	float3 contactShadowViewPosition = viewPosition;
 #			endif
 	[branch] if (inWorld && LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))
 	{
@@ -4480,6 +4517,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		[branch] if (isContactShadowCandidate)
 		{
 			if (!hasContactShadowNoise) {
+				// The view-space scale preserves each eye's projected ray and is shared by all lights.
+				contactShadowViewPosition *= contactShadowViewScale;
 				contactShadowScreenDim = LightLimitFix::GetContactShadowScreenDim();
 				contactShadowNoise = Random::InterleavedGradientNoise(
 					LightLimitFix::GetContactShadowNoiseCoord(input.Position.xy, screenUV, contactShadowScreenDim),
@@ -4487,7 +4526,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				hasContactShadowNoise = true;
 			}
 
-			contactShadow = LightLimitFix::ContactShadows(viewPosition, screenUV, light.positionWS[eyeIndex].xyz, contactShadowNoise, contactShadowScreenDim, isParticleLight, eyeIndex);
+			contactShadow = LightLimitFix::ContactShadows(contactShadowViewPosition, screenUV, light.positionWS[eyeIndex].xyz, contactShadowNoise, contactShadowScreenDim, isParticleLight, eyeIndex);
 			contactShadow = ApplyVRLightingAuxiliaryShadowWeight(contactShadow, vrAuxDetailWeight);
 		}
 #			endif

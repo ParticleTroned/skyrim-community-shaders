@@ -40,6 +40,7 @@
 #include <imgui_impl_dx11.h>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -1815,10 +1816,20 @@ bool ScreenshotFeature::IsInMenu() const
 	return true;
 }
 
-void ScreenshotFeature::SuppressVanillaMultiScreenshot() const
+void ScreenshotFeature::ApplyVanillaScreenshotSetting()
+{
+	if (!loaded)
+		return;
+	auto* setting = globals::game::bAllowScreenShot;
+	nativeCapture.Apply(setting ? &setting->data.b : nullptr);
+}
+
+void ScreenshotFeature::SuppressVanillaMultiScreenshot()
 {
 	const auto* allowScreenshot = globals::game::bAllowScreenShot;
-	if (!allowScreenshot || allowScreenshot->GetBool())
+	const auto allowed = allowScreenshot ? std::optional(allowScreenshot->GetBool()) : std::nullopt;
+	nativeCapture.Observe(allowed);
+	if (!allowed || *allowed)
 		return;
 
 	// The native multi-screenshot path bypasses the INI opt-out and changes game timing.
@@ -1828,7 +1839,7 @@ void ScreenshotFeature::SuppressVanillaMultiScreenshot() const
 
 Feature::SettingsHeaderStatus ScreenshotFeature::GetSettingsHeaderStatus() const
 {
-	return enabled.load(std::memory_order_acquire) ? SettingsHeaderStatus{} : SettingsHeaderStatus{ "Off", true, "CSX screenshot capture is turned off. Use Enabled to allow captures; vanilla screenshots are unchanged." };
+	return enabled.load(std::memory_order_acquire) ? SettingsHeaderStatus{} : SettingsHeaderStatus{ "Off", true, "CSX screenshot capture is turned off. Use Enabled to allow captures. Disable vanilla screenshots is a separate preference below." };
 }
 
 void ScreenshotFeature::DrawSettingsEnabledControl()
@@ -1836,11 +1847,12 @@ void ScreenshotFeature::DrawSettingsEnabledControl()
 	bool runtimeEnabled = enabled.load(std::memory_order_acquire);
 	if (Util::Widgets::Checkbox("Enabled", &runtimeEnabled))
 		SetEnabled(runtimeEnabled);
-	Util::AddTooltip("Controls Community Shaders captures. Vanilla Skyrim screenshots are unaffected.");
+	Util::AddTooltip("Controls Community Shaders captures. The separate Disable vanilla screenshots preference controls Skyrim's own captures.");
 }
 
 void ScreenshotFeature::PostPostLoad()
 {
+	ApplyVanillaScreenshotSetting();
 	// Seed VR-specific presets here rather than in LoadSettings: Feature::Load
 	// only dispatches to LoadSettings when the JSON already has a settings
 	// block, so a fresh install would skip a seed placed there. Left first so
@@ -1857,6 +1869,12 @@ void ScreenshotFeature::PostPostLoad()
 void ScreenshotFeature::LoadSettings(json& a_json)
 {
 	const bool captureEnabled = a_json.value("Enabled", true);
+	if (a_json.contains("DisableVanillaScreenshot")) {
+		if (a_json["DisableVanillaScreenshot"].is_boolean())
+			SetDisableVanillaScreenshot(a_json["DisableVanillaScreenshot"].get<bool>());
+		else
+			logger::warn("Ignoring non-boolean DisableVanillaScreenshot preference");
+	}
 	if (a_json.contains("ScreenshotPath")) {
 		const auto candidate = a_json["ScreenshotPath"].get<std::string>();
 		try {
@@ -1973,6 +1991,7 @@ void ScreenshotFeature::LoadSettings(json& a_json)
 
 void ScreenshotFeature::SaveSettings(json& a_json)
 {
+	a_json["DisableVanillaScreenshot"] = GetVanillaScreenshotStatus().disabled;
 	a_json["Enabled"] = enabled.load(std::memory_order_acquire);
 	a_json["ScreenshotPath"] = screenshotPath;
 	a_json["FrameCapturePath"] = frameCapturePath;
@@ -2077,9 +2096,22 @@ void ScreenshotFeature::DrawCaptureSourceSettings()
 	auto& menu = *globals::menu;
 	Util::InputComboWidget("Screenshot Key:", menu.GetSettings().ScreenshotKey, menu.settingScreenshotKey, "Change##Screenshot",
 		ScreenshotShortcut::DisplayName(menu.GetSettings().ScreenshotKey));
-	if (IsRuntimeEnabled() && HotkeyCollidesWithVanilla()) {
+	auto native = GetVanillaScreenshotStatus();
+	bool disableVanilla = native.disabled;
+	if (Util::Widgets::Checkbox("Disable vanilla screenshots", &disableVanilla)) {
+		SetDisableVanillaScreenshot(disableVanilla);
+		native = GetVanillaScreenshotStatus();
+	}
+	Util::AddTooltip("Suppress Skyrim's PrintScreen and multi-screenshot captures. Skyrim.ini is never changed. Unchecking restores the value from before CSX's override unless another runtime writer changed it. Independent of CSX capture enablement.");
+	if (native.pending)
+		MenuUI::AvailabilityNotice("Native screenshot preference is waiting for input processing.");
+	else if (!native.applied || !native.allowed)
+		MenuUI::AvailabilityNotice("The native screenshot preference could not be applied. Reload CSX settings or toggle the preference to retry once Skyrim's setting is available.");
+	else if (native.disabled && *native.allowed)
+		MenuUI::AvailabilityNotice("Another runtime writer enabled vanilla screenshots. Toggle this preference off and on to suppress them again.");
+	if (IsRuntimeEnabled() && !native.pending && native.allowed.value_or(false) && HotkeyCollidesWithVanilla()) {
 		Util::Text::WrappedWarning(
-			"This hotkey also triggers vanilla PrintScreen. Set bAllowScreenShot=0 in Skyrim.ini to prevent the vanilla save, or choose another hotkey.");
+			"This hotkey also triggers vanilla PrintScreen. Suppress native capture above to prevent the extra save, or choose another hotkey.");
 	}
 
 	if (globals::game::isVR) {

@@ -898,9 +898,35 @@ namespace
 		};
 	}
 
+	json NativeScreenshotStatus()
+	{
+		const auto status = globals::features::screenshotFeature.GetVanillaScreenshotStatus();
+		return { { "disabled", status.disabled }, { "pending", status.pending }, { "applied", status.applied },
+			{ "nativeAllowed", status.allowed ? json(*status.allowed) : json(nullptr) } };
+	}
+
 	json BuildResult(const json& a_args)
 	{
 		const std::string action = a_args.value("action", std::string("status"));
+		if (action == "native_screenshot") {
+			if (a_args.contains("disabled") && !a_args["disabled"].is_boolean())
+				return { { "ok", false }, { "error", "disabled must be a boolean" } };
+			return RunOnMainThread([request = a_args]() -> json {
+				auto& screenshot = globals::features::screenshotFeature;
+				if (request.contains("disabled")) {
+					if (!screenshot.loaded || !globals::menu)
+						return { { "ok", false }, { "error", "Screenshot settings are unavailable" } };
+					if (const auto* reason = MenuUI::GetFeatureMutationBlockReason(&screenshot))
+						return { { "ok", false }, { "error", reason } };
+					if (!globals::menu->PrepareSettingsMutation())
+						return { { "ok", false }, { "error", globals::menu->GetSettingsSaveMessage() } };
+					screenshot.SetDisableVanillaScreenshot(request["disabled"].get<bool>());
+					screenshot.ApplyVanillaScreenshotSetting();
+					globals::menu->RequestSettingsDirtyCheck();
+				}
+				return { { "ok", true }, { "action", "native_screenshot" }, { "persisted", false }, { "nativeScreenshot", NativeScreenshotStatus() } };
+			});
+		}
 		if (action == "search_settings" || action == "reveal_setting" || action == "search_status") {
 			const auto key = action == "search_settings" ? "query" : "resultId";
 			if (action != "search_status" && (!a_args.contains(key) || !a_args[key].is_string()))
@@ -2089,6 +2115,18 @@ namespace MenuDevBenchBridge
 			document["description"] = document["description"].get<std::string>() +
 			                          " configure_grass_lighting stages grassLighting controls without saving or enabling Grass Lighting/PBR grass. EnableNewLightingModel defaults false and selects thin-surface transmission, canopy/clump shading and authored PBR grass fuzz/emission. Other model controls accept finite values in [0,1]. Partial updates preserve unspecified controls; active performance measurements block changes. status.grassLighting reports configured values.";
 			document["inputSchema"]["properties"]["settingsOperation"] = { { "type", "string" }, { "enum", { "save", "load", "defaults" } }, { "description", "Required with feature_settings and a feature short name. Save persists that feature page's settings; load restores its last saved session baseline; defaults applies its native defaults in memory. VR includes its embedded Reverse Z setting. Other features and global settings remain unchanged. Uses the same availability and ownership guards as the feature footer." } };
+			document["inputSchema"]["properties"]["action"]["enum"].push_back("native_screenshot");
+			document["inputSchema"]["properties"]["disabled"] = { { "type", "boolean" }, { "description", "Optional with native_screenshot: true suppresses Skyrim native screenshots in memory; false releases CSX's override. Omit to inspect status. Does not change CSX capture enablement or write Skyrim.ini." } };
+			document["outputSchema"]["properties"]["nativeScreenshot"] = {
+				{ "type", "object" }, { "required", { "disabled", "pending", "applied", "nativeAllowed" } },
+				{ "properties", { { "disabled", { { "type", "boolean" }, { "description", "Requested CSX preference; defaults true." } } },
+									{ "pending", { { "type", "boolean" }, { "description", "A preference update still awaits the input owner." } } },
+									{ "applied", { { "type", "boolean" }, { "description", "The last application found a valid native setting; this does not assert continued ownership after other plugins write it." } } },
+									{ "nativeAllowed", { { "type", { "boolean", "null" } }, { "description", "Effective permission last observed by the input owner or application; null means unavailable or not yet observed." } } } } }
+			};
+			document["description"] = document["description"].get<std::string>() +
+			                          " native_screenshot optionally stages disabled (boolean, default preference true), applies it on the game thread and reports nativeScreenshot. With disabled omitted it only reports status. The preference is independent of CSX capture enablement. Unchecking restores the value preceding CSX's override only while the same setting still contains CSX's value; detectable changes by another writer are preserved. Missing settings remain untouched and applied=false. This action never saves CSX settings or writes Skyrim.ini. The existing native multi-screenshot guard continues to honor effective bAllowScreenShot, including manual opt-outs. A true ok acknowledges the action; inspect pending, applied and nativeAllowed for its effect.";
+
 			document["inputSchema"]["properties"]["feature"]["description"] = "Feature short name or built-in page ID: Home, Settings, DevTools, Performance, Profiling or PerformanceTuning. Query ui_status for registered sections.";
 			document["description"] = document["description"].get<std::string>() +
 			                          " Performance links to TextureStreaming, Profiling, PerformanceTuning and PerformanceOverlay. PerformanceOverlay shows current keyboard and VR controller shortcuts beside its counters; Change keyboard shortcut opens Settings/hotkeys, and Change controller shortcuts opens Settings/vr_controls for assigning, changing or clearing bindings. The streaming tab sits between presets and timings and opens one continuous TextureStreaming view with texture detail, coverage and status. Its legacy quality/categories/status links resolve to overview. DevTools keeps its shared tabs visible in every tool: overview, renderdoc, nsightperf, devbench, shaders, shader_debug, testing, logging, and vr_diagnostics (VR-only). Each developer tool uses one continuous settings view; RenderDoc capture, storage and files are together. Legacy RenderDoc overview/capture/storage/files routes resolve to DevTools/renderdoc; DevTools diagnostics resolves to logging. Settings has at most nine tabs including Overview: hotkeys, vr_menu, vr_controls, desktop, startup, behaviour (Interface: behaviour and layout), themes (Theme: presets and colours), and fonts. vr_menu, vr_controls and desktop are VR-only. Legacy Settings layout and colours routes resolve to behaviour and themes. Legacy General, Advanced and moved VR interface routes resolve to their new hosts. Screenshot opens one continuous page with no tabs; its source/output/framing/sequence routes resolve to overview, including the scroll viewport. Live crop preview is an optional UI-only control; crop presets and values remain available when it is off. Visuals is the visible and unified-settings name for AdaptiveBrightness; its stable feature ID and shader identifiers are unchanged. Older Adaptive Balance and Adaptive Brightness settings are accepted. Tabs stay on one row without horizontal scrolling; feature performance/profiling routes use icons at the right of that row. Profiling stays disabled until enabled globally. Wetterness shore routes to surface; ScreenSpaceGI indirect routes to look. Feature headers use green for ready and magenta for off or attention, with a persistent explanation above their tabs. Shared feature controls, context and banners render inside the content below pinned tabs; only readiness notices remain in the feature header. Overview cards use compact title-and-description layouts and fit additional columns when space is short. Home opens its welcome content directly with no tabs or overview tiles. Shader-cache status and recovery controls appear first in DevTools/shaders; legacy Home/welcome resolves to Home/overview and Home/cache to DevTools/shaders. Header Save and Restore saved act on all CSX settings. The camera takes one screenshot through the existing settings-based screenshot service; shader-cache actions remain in DevTools. Existing feature toggles and navigation retain their actions.";

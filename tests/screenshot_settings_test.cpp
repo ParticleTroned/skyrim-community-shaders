@@ -52,6 +52,8 @@ struct ScreenshotFeature
 	SequenceDefaults sequenceDefaults{};
 	bool runtimeEnabled = true, applyCropToScreenshot = true;
 	bool sdrUsePng = true, frameCaptureUsePng = false, copyToClipboard = false;
+	bool disableVanillaScreenshot = true;
+	void SetDisableVanillaScreenshot(bool value) { disableVanillaScreenshot = value; }
 	CaptureEye screenshotEye = CaptureEye::Left, frameCaptureEye = CaptureEye::Left;
 	VRCaptureSource vrCaptureSource = VRCaptureSource::HMDSubmission;
 	VRFramedView vrFramedView = VRFramedView::Left;
@@ -113,6 +115,19 @@ int main()
 	};
 	ScreenshotApi api;
 	ScreenshotFeature feature;
+	for (const bool disabled : { false, true }) {
+		json native = { { "DisableVanillaScreenshot", disabled } };
+		feature.LoadSettings(native);
+		check(feature.disableVanillaScreenshot == disabled, "native capture preference was not loaded");
+		for (const auto& invalid : { json(nullptr), json(0), json("false"), json::array() }) {
+			native["DisableVanillaScreenshot"] = invalid;
+			feature.LoadSettings(native);
+			check(feature.disableVanillaScreenshot == disabled, "invalid native preference changed the retained value");
+		}
+		json unrelated = json::object();
+		feature.LoadSettings(unrelated);
+		check(feature.disableVanillaScreenshot == disabled, "partial settings reset the native preference");
+	}
 	const std::vector<InputCombo> defaultShortcut{ InputCombo::Keyboard(VK_SNAPSHOT) };
 	const std::vector<InputCombo> customShortcut{ InputCombo::Keyboard(VK_CONTROL), InputCombo::Keyboard(VK_F12) };
 	check(std::string_view(ScreenshotShortcut::DisplayName(defaultShortcut)) == "F12/Print Screen", "default screenshot label must name both keys");

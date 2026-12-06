@@ -71,6 +71,12 @@ void DrawSettings() { Util::Widgets::Checkbox("Skip a light's own flame holder",
                    if name == "Util::InputComboWidget" and len(args) > 1 and "ScreenshotKey" in args[1]]
         self.assertEqual(len(editors), 1)
 
+    def test_native_screenshot_toggle_has_one_search_home(self):
+        entries = catalog.generate(path.parents[1])
+        self.assertEqual([(e["feature"], e["page"], e["section"]) for e in entries
+                          if e["label"] == "Disable vanilla screenshots"],
+                         [("Screenshot", "Screenshot", "overview")])
+
 
     def test_developer_controls_follow_dev_tools_sections(self):
         sources = [catalog.Source("src/Menu.cpp", '''

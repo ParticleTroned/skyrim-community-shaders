@@ -1,6 +1,7 @@
 set(_api_discovery_test_dir
     "${CMAKE_CURRENT_BINARY_DIR}/generated/api-discovery"
 )
+add_controller_test(screenshot_native_capture_test ScreenshotNativeCapture tests/screenshot_native_capture_test.cpp)
 set(_api_discovery_header
     "${_api_discovery_test_dir}/api_discovery_under_test.h"
 )

@@ -2337,6 +2337,7 @@ struct BSInputDeviceManager_PollInputDevices
 	{
 		// Run Reflex frame pacing as early as possible in the frame loop.
 		globals::features::upscaling.streamline.UpdateReflex();
+		globals::features::screenshotFeature.ApplyVanillaScreenshotSetting();
 
 		auto menu = globals::menu;
 		const bool shouldSwallowInput = menu->ShouldSwallowInput();

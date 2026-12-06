@@ -5,6 +5,7 @@
 #endif
 
 #include "Feature.h"
+#include "Features/ScreenshotNativeCapture.h"
 #include "Utils/Subrect.h"
 #include <array>
 #include <atomic>
@@ -70,12 +71,20 @@ struct ScreenshotFeature : public Feature
 	virtual void LoadSettings(json& a_json) override;
 	/** Persist canonical capture choices and their backward-compatible sequence mirror. */
 	virtual void SaveSettings(json& a_json) override;
+	/** Restore the native-capture preference without changing capture jobs or output settings. */
+	void RestoreDefaultSettings() override { SetDisableVanillaScreenshot(true); }
 	virtual void PostPostLoad() override;
 	/** Release the UI-only preview at Present after the main menu closes. */
 	void Reset() override;
 
 	/** Honor the native screenshot opt-out after input dispatch, before the render loop consumes its queue. */
-	void SuppressVanillaMultiScreenshot() const;
+	void SuppressVanillaMultiScreenshot();
+	/** Apply a pending native capture preference on the game thread before input dispatch. */
+	void ApplyVanillaScreenshotSetting();
+	/** Stage a native-only preference; the input owner applies it without writing Skyrim.ini. */
+	void SetDisableVanillaScreenshot(bool value) { nativeCapture.SetDisabled(value); }
+	/** Last input-owner observation, separate from the requested preference and CSX capture enablement. */
+	ScreenshotNativeCapture::Control::Status GetVanillaScreenshotStatus() const { return nativeCapture.GetStatus(); }
 
 	/** Submits one contract-v1 capture for the native UI or screenshot hotkey. */
 	void RequestUiCapture();
@@ -143,6 +152,7 @@ struct ScreenshotFeature : public Feature
 	SequenceDefaults sequenceDefaults{};
 
 private:
+	ScreenshotNativeCapture::Control nativeCapture;
 	void DrawCaptureSourceSettings();
 	void DrawOutputSettings();
 	void DrawFramingSettings();

@@ -48,15 +48,29 @@ namespace FurShells
 	Texture2D<float4> TexShell : register(t124);
 	Texture2D<float4> TexDepth : register(t125);
 
-	bool IsRootCovered(float4 rootPosition, float rootSlope, uint eyeIndex)
+	static const float RootSlopeBias = 0.25;
+
+	bool IsRootCovered(float4 rootPosition, uint eyeIndex)
 	{
 		bool covered = false;
-		[branch] if (!(RootTest <= 0.0 || rootPosition.w <= 0.0))
+		[branch] if (RootTest > 0.0)
 		{
-			float2 uv = rootPosition.xy / rootPosition.w * float2(0.5, -0.5) + 0.5;
-			if (all(uv >= 0.0) && all(uv <= 1.0)) {
-				uint width, height;
-				TexDepth.GetDimensions(width, height);
+			uint width, height;
+			TexDepth.GetDimensions(width, height);
+			float inverseDepth = rcp(rootPosition.w > 0.0 ? rootPosition.w : 1.0);
+			float2 uv = rootPosition.xy * inverseDepth * float2(0.5, -0.5) + 0.5;
+			float2 texel = uv;
+#	if defined(VR)
+			texel.x = (texel.x + eyeIndex) * 0.5;
+#	endif
+			texel *= FrameBuffer::DynamicResolutionParams1.xy * float2(width, height);
+			// Derivatives must precede per-pixel validity branches and eye-boundary clamping.
+			float2 texelDx = ddx(texel);
+			float2 texelDy = ddy(texel);
+			float2 depthSlope = float2(ddx(rootPosition.w), ddy(rootPosition.w));
+			float2 inverseSlope = float2(ddx(inverseDepth), ddy(inverseDepth));
+			float determinant = texelDx.x * texelDy.y - texelDx.y * texelDy.x;
+			if (rootPosition.w > 0.0 && all(uv >= 0.0) && all(uv <= 1.0)) {
 				float2 sampleUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(Stereo::ConvertToStereoUV(uv, eyeIndex));
 #	if defined(VR)
 				sampleUV = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(sampleUV, eyeIndex, uint2(width, height), FrameBuffer::DynamicResolutionParams1.xy);
@@ -64,9 +78,21 @@ namespace FurShells
 				uint2 activeDimensions = min(max(uint2(float2(width, height) * FrameBuffer::DynamicResolutionParams1.xy), 1u), uint2(width, height));
 				int3 sampleCoord = int3(sampleUV * float2(width, height), 0);
 				sampleCoord.xy = clamp(sampleCoord.xy, int2(0, 0), int2(activeDimensions) - 1);
+				float rootDepth = rootPosition.w;
+				float slope = abs(depthSlope.x) + abs(depthSlope.y);
+				[flatten] if (determinant > 0.25 && determinant < 4.0)
+				{
+					// Reciprocal depth is affine across the projected root triangle, even at grazing angles.
+					float2 gradient = float2(inverseSlope.x * texelDy.y - inverseSlope.y * texelDx.y, inverseSlope.y * texelDx.x - inverseSlope.x * texelDy.x) / determinant;
+					float sampleInverseDepth = inverseDepth + dot(gradient, float2(sampleCoord.xy) + 0.5 - texel);
+					if (sampleInverseDepth > 0.0) {
+						rootDepth = rcp(sampleInverseDepth);
+						slope = RootSlopeBias * (abs(gradient.x) + abs(gradient.y)) * rootDepth * rootDepth;
+					}
+				}
 				float sceneDepth = SharedData::GetScreenDepth(TexDepth.Load(sampleCoord).x);
-				float bias = 0.03 + rootSlope + 2e-8 * rootPosition.w * rootPosition.w;
-				covered = sceneDepth < rootPosition.w - bias;
+				float bias = 0.03 + slope + 2e-8 * rootPosition.w * rootPosition.w;
+				covered = sceneDepth < rootDepth - bias;
 			}
 		}
 		return covered;

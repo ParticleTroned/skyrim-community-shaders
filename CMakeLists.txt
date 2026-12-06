@@ -3899,6 +3899,7 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE "${_fur_geometry_test_dir}"
     )
     add_d3d_shader_test(fur_touch_shader_test FurTouchShader tests/fur_touch_shader_test.cpp)
+    add_d3d_shader_test(fur_root_occlusion_test FurRootOcclusion tests/fur_root_occlusion_test.cpp)
     add_d3d_shader_test(fur_depth_binding_test FurDepthBinding tests/fur_depth_binding_test.cpp)
     target_link_libraries(fur_depth_binding_test PRIVATE windowsapp.lib)
     target_compile_definitions(fur_depth_binding_test PRIVATE NOMINMAX)

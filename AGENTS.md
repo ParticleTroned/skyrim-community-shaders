@@ -14,6 +14,7 @@ contradict this policy.
 -   **PR title:** Keep the descriptive portion at or below 50 characters when practical and keep the title current because squash merge and release automation consume it.
 -   **PR body:** Wrap prose at 72 columns where practical and use `Why`, `What changed`, applicable safety/failure behavior, and exact validation evidence. Update stale text before merge.
 -   **Release-aware type:** Use `feat`, `fix`, or `perf` only for user-visible release changes. Developer tooling and build infrastructure are `build`; CI is `ci`; documentation and agent guidance are `docs`.
+-   **Feature versions:** When increasing a version in `features/*/Shaders/Features/*.ini`, update the matching entry in `include/FeatureVersions.h` in the same change. Run the `FeatureVersionRegistry` check to verify all feature versions and core flags in both the checked-in and CMake-generated registries match the feature INIs and `CORE` markers before committing or packaging.
 -   **Commits:** Use the same Conventional Commit format. Every agent-created or rewritten commit must have a wrapped body with explicit `Rationale:` and `Implementation:` sections and accurate attribution. Stage only in-scope files.
 -   **Comments:** Keep inline comments to one or two lines. Explain why, not what. Describe present invariants, not removed code, one-off incidents, commits, PRs, or tools.
 -   **Minimal churn:** Do not reformat unrelated code, rename adjacent symbols, or mix opportunistic cleanup into the requested change.

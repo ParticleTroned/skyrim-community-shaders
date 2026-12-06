@@ -2326,7 +2326,7 @@ void EditorWindow::DrawTimeControls()
 
 void EditorWindow::DisableVanityCamera()
 {
-	vanityCameraSuppression.Acquire();
+	vanityCameraSuppression.Request();
 }
 
 void EditorWindow::RestoreVanityCamera()

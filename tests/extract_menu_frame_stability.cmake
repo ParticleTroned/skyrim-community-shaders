@@ -10,7 +10,7 @@ extract_between("${_theme_header}" "static constexpr float DEFAULT_SCREEN_HEIGHT
 string(REGEX MATCH "static constexpr float OVERLAY_WINDOW_POSITION[^\n]+" _status_position "${_theme_header}")
 file(APPEND "${OUTPUT_DIRECTORY}/menu_font_constants_under_test.h" "${_status_position}\n")
 file(READ "${PROJECT_ROOT}/src/Features/VR.h" _vr_header)
-extract_between("${_vr_header}" "static constexpr int kOverlayWidth" "/** Match IVROverlay" "menu_canvas_constants_under_test.h")
+extract_between("${_vr_header}" "static constexpr int kOverlayWidth" "/** Preserve the in-scene menu dimensions" "menu_canvas_constants_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Features/VR.cpp" _vr)
 extract_between("${_vr}" "bool VR::GetMenuCanvasSize(" "void VR::RecreateOverlayTexturesIfNeeded(" "menu_canvas_size_under_test.h")
 extract_between("${_theme}"

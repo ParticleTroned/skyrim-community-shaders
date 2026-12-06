@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 
 namespace Util
 {
@@ -10,14 +11,22 @@ namespace Util
 	/**
 	 * @brief Keeps Skyrim's automatic idle camera suppressed while at least one lease is active.
 	 *
-	 * Ownership is thread-safe. The first lease saves the current delay and the
+	 * Requests are thread-safe. The first confirmed lease saves the delay and the
 	 * final lease restores it and starts a fresh idle interval.
 	 * Camera updates run in the main update hook without changing camera
-	 * permission. Reacquiring is idempotent and never submits a task.
+	 * permission. Repeated requests are idempotent and never submit a task.
 	 */
 	class VanityCameraSuppressionLease
 	{
 	public:
+		enum class Status
+		{
+			Idle,
+			Pending,
+			Active,
+			Unavailable
+		};
+
 		VanityCameraSuppressionLease() = default;
 		~VanityCameraSuppressionLease();
 
@@ -26,13 +35,17 @@ namespace Util
 		VanityCameraSuppressionLease(VanityCameraSuppressionLease&&) = delete;
 		VanityCameraSuppressionLease& operator=(VanityCameraSuppressionLease&&) = delete;
 
-		/** @return True when owned; false until the game thread finds the INI setting. */
-		bool Acquire();
+		/** @brief Requests suppression; only a subsequent game update can confirm it. */
+		void Request();
 		void Release();
 
-		[[nodiscard]] bool IsActive() const { return active.load(std::memory_order_relaxed); }
+		/** @brief Reports the latest game-thread result for this request. */
+		[[nodiscard]] Status GetStatus() const;
+		[[nodiscard]] bool IsRequested() const { return requested.load(std::memory_order_acquire); }
+		[[nodiscard]] bool IsActive() const { return GetStatus() == Status::Active; }
 
 	private:
-		std::atomic<bool> active = false;
+		std::atomic<bool> requested = false;
+		std::uint64_t requestRevision = 0;
 	};
 }

@@ -214,6 +214,7 @@ struct ShadowState
 		uint32_t rasterStateDepthBiasMode = 0;
 	} data;
 	auto& GetVRRuntimeData() { return data; }
+	auto& GetRuntimeData() { return data; }
 };
 namespace globals
 {
@@ -989,10 +990,10 @@ namespace
 							ReapplyMappedStates(context);
 							const RejectHeapAllocations rejectAllocations;
 							ID3D11DeviceContext_RSSetViewports::thunk(context, 1, &requested);
-							const auto expected = ShouldFlip() ? MirrorViewportDepth(vr && projection && !nearMask ? scene : requested) : requested;
+							const auto expected = ShouldFlip() ? MirrorViewportDepth((vr || globals::features::reverseZ.IsActive()) && projection && !nearMask ? scene : requested) : requested;
 							auto expectedLayered = expected;
-							if (vr && target && projection && !nearMask)
-								expectedLayered.MaxDepth -= .000030f - nativeViewportBiases[mode];
+							if ((vr || globals::features::reverseZ.IsActive()) && target && projection && !nearMask)
+								expectedLayered.MaxDepth -= vr ? .000030f - nativeViewportBiases[mode] : kFlatViewportHeadroom - (scene.MaxDepth - requested.MaxDepth);
 							D3D11_VIEWPORT actual{};
 							UINT count = 1;
 							context->RSGetViewports(&count, &actual);
@@ -1602,19 +1603,61 @@ namespace
 		globals::game::renderer = previousRenderer;
 	}
 
+	void TestFlatViewportValidation()
+	{
+		const bool previousVR = globals::game::isVR;
+		const bool previousActive = globals::features::reverseZ.IsActive();
+		globals::game::isVR = false;
+		globals::features::reverseZ.activeThisBoot = true;
+		ShadowState shadow;
+		globals::game::shadowState = &shadow;
+		const D3D11_VIEWPORT requested{ 0, 0, 2, 2, 0, 1.0f - .000026f };
+		shadow.data.viewPort = requested;
+		Require(ResolveNativeViewportCorrection(requested).has_value(), "Flat native bias was not recognized");
+		for (float maximum : { -1.0f, 0.0f, 1.1f, 0.9f, std::numeric_limits<float>::quiet_NaN() }) {
+			auto invalid = requested;
+			invalid.MaxDepth = maximum;
+			shadow.data.viewPort = invalid;
+			Require(!ResolveNativeViewportCorrection(invalid), "Invalid or oversized flat viewport bias was accepted");
+		}
+		shadow.data.viewPort = requested;
+		for (float maximum : { -1.0f, 1.1f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+			shadow.eyes[0].viewDepthRange.y = maximum;
+			Require(!ResolveNativeViewportCorrection(requested), "Invalid flat camera range was accepted");
+		}
+		shadow.eyes[0].viewDepthRange = { .1f, 1 };
+		Require(!ResolveNativeViewportCorrection(requested), "Nonstandard flat camera range was normalized");
+		shadow.eyes[0].viewDepthRange.x = 0;
+		auto custom = requested;
+		custom.Width = 4;
+		Require(!ResolveNativeViewportCorrection(custom), "Custom viewport inherited native flat bias");
+		globals::features::reverseZ.activeThisBoot = false;
+		Require(!ResolveNativeViewportCorrection(requested), "Standard flat depth enabled layer correction");
+		globals::features::reverseZ.activeThisBoot = true;
+		g_isolatedContext = true;
+		Require(!ResolveNativeViewportCorrection(requested), "Isolated pass inherited native flat metadata");
+		g_isolatedContext = false;
+		globals::game::shadowState = nullptr;
+		Require(!ResolveNativeViewportCorrection(requested), "Missing flat shadow state was dereferenced");
+		globals::game::isVR = previousVR;
+		globals::features::reverseZ.activeThisBoot = previousActive;
+	}
+
 	template <class SetDepth, class VisibleSamples>
 	void TestNativeViewportDepthOrdering(ID3D11DeviceContext* context, ID3D11DepthStencilView* view,
-		const D3D11_VIEWPORT& scene, SetDepth setDepth, VisibleSamples visibleSamples)
+		const D3D11_VIEWPORT& scene, SetDepth setDepth, VisibleSamples visibleSamples, bool vr)
 	{
 		ShadowState shadow;
 		shadow.data.viewPort = scene;
 		for (auto& eye : shadow.eyes)
 			eye.viewDepthRange = { scene.MinDepth, scene.MaxDepth };
 		const bool previousVR = globals::game::isVR;
-		globals::game::isVR = true;
-		const auto range = MirrorViewportDepth(scene);
+		globals::game::isVR = vr;
+		auto range = MirrorViewportDepth(scene);
+		if (!vr)
+			range.MaxDepth -= kFlatViewportHeadroom;
 		for (float depth : { .00003f, .0006f, .02f, .5f }) {
-			const float gap = std::max(8.0f * (std::nextafter(depth, 1.0f) - depth), depth * depth * .1f);
+			const float gap = std::max(8.0f * (std::nextafter(depth, 1.0f) - depth), vr ? depth * depth * .1f : depth * .001f);
 			for (uint32_t mode = 0; mode < nativeViewportBiases.size(); ++mode) {
 				context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, range.MinDepth + (range.MaxDepth - range.MinDepth) * depth, 0);
 				shadow.data.rasterStateDepthBiasMode = mode;
@@ -1644,14 +1687,15 @@ namespace
 
 	template <class SetDepth, class VisibleSamples>
 	void TestNativeViewportLayering(ID3D11Device* device, ID3D11DeviceContext* context, ID3D11DepthStencilView* view,
-		SetDepth setDepth, VisibleSamples visibleSamples)
+		SetDepth setDepth, VisibleSamples visibleSamples, bool vr)
 	{
 		const D3D11_VIEWPORT scene{ 0, 0, 2, 2, 0, 1 };
+		const float headroom = vr ? .000030f : kFlatViewportHeadroom;
 		ShadowState shadow;
 		for (auto& eye : shadow.eyes)
 			eye.viewDepthRange = { 0, 1 };
 		const bool previousVR = globals::game::isVR;
-		globals::game::isVR = true;
+		globals::game::isVR = vr;
 		g_reverseTargetBound = g_projectionReversed = true;
 		D3D11_RASTERIZER_DESC desc = CD3D11_RASTERIZER_DESC(D3D11_DEFAULT);
 		desc.CullMode = D3D11_CULL_NONE;
@@ -1682,7 +1726,7 @@ namespace
 			setDepth(sample[1]);
 			Require(visibleSamples() == (sample[1] >= sample[0] ? 4 : 0), "Unbiased layer control did not reproduce rounding-dependent rejection");
 			globals::game::shadowState = &shadow;
-			context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, sample[0] * (1 - .000030f), 0);
+			context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, sample[0] * (1 - headroom), 0);
 			for (uint32_t mode = 0; mode < nativeViewportBiases.size(); ++mode) {
 				if (nativeViewportBiases[mode] <= 0)
 					continue;
@@ -1743,7 +1787,7 @@ namespace
 			}
 		}
 		setDepth(samples[0][0]);
-		context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, samples[0][0] * (1 - .000030f), 0);
+		context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, samples[0][0] * (1 - headroom), 0);
 		for (uint32_t mode = 0; mode < nativeViewportBiases.size(); ++mode) {
 			setMode(mode);
 			CaptureOcclusionDepthRange(nativeViewportBiases);
@@ -2063,15 +2107,17 @@ float4 PS() : SV_Target { return 1; }
 			const OcclusionViewportScope scope(context);
 			Require(visibleSamples() == 4, "Missing producer viewport did not retain visible bounds");
 		}
-		TestNativeViewportDepthOrdering(context, view.get(), scene, setBoundDepth, visibleSamples);
-		TestNativeViewportLayering(device, context, view.get(), setBoundDepth, visibleSamples);
+		for (bool vr : { false, true }) {
+			TestNativeViewportDepthOrdering(context, view.get(), scene, setBoundDepth, visibleSamples, vr);
+			TestNativeViewportLayering(device, context, view.get(), setBoundDepth, visibleSamples, vr);
+		}
 		TestStandardViewportDepthOrdering(device, context, setBoundDepth, visibleSamples);
 		context->OMSetRenderTargets(0, nullptr, nullptr);
 		ID3D11DeviceContext_ClearState::thunk(context);
 	}
 
 	void TestIsolatedContextState(ID3D11Device* device, ID3D11DeviceContext* context,
-		ID3D11DepthStencilState* depth, ID3D11RasterizerState* raster)
+		ID3D11DepthStencilState* depth, ID3D11RasterizerState* raster, bool vr)
 	{
 		winrt::com_ptr<ID3D11DeviceContext1> context1, nestedContext;
 		std::unique_ptr<Util::IsolatedDeviceContextState> isolated, nested;
@@ -2097,12 +2143,12 @@ float4 PS() : SV_Target { return 1; }
 		ID3D11DeviceContext_OMSetDepthStencilState::thunk(context, depth, 21);
 		ID3D11DeviceContext_RSSetState::thunk(context, raster);
 		ShadowState shadow;
-		shadow.data.viewPort = D3D11_VIEWPORT{ 0, 0, 4, 4, .2f, .7f };
+		shadow.data.viewPort = D3D11_VIEWPORT{ 0, 0, 4, 4, vr ? .2f : 0.0f, .7f };
 		for (auto& eye : shadow.eyes)
-			eye.viewDepthRange = { .2f, .7f };
+			eye.viewDepthRange = { vr ? .2f : 0.0f, .7f };
 		shadow.data.rasterStateDepthBiasMode = 6;
 		const bool previousVR = globals::game::isVR;
-		globals::game::isVR = true;
+		globals::game::isVR = vr;
 		globals::game::shadowState = &shadow;
 		D3D11_VIEWPORT viewport = shadow.data.viewPort;
 		viewport.MaxDepth -= nativeViewportBiases[6];
@@ -2317,6 +2363,7 @@ int main()
 		Require(logicalRaster.get() == requestedRaster.get(), "Rasterizer getter lost logical ownership");
 		TestRequestedStateMappingCache(device.get(), context.get(), requestedDepth.get(), requestedRaster.get());
 		TestNativeViewportBiasMapping(context.get());
+		TestFlatViewportValidation();
 		TestStandardViewportMapping(device.get(), context.get());
 		TestStandardViewportTargets(device.get(), context.get());
 		TestFurDepthDomain(device.get(), context.get());
@@ -2324,7 +2371,8 @@ int main()
 		TestOcclusionViewportRanges(context.get());
 		TestOcclusionViewportBiases(context.get());
 		TestOcclusionViewport(device.get(), context.get());
-		TestIsolatedContextState(device.get(), context.get(), requestedDepth.get(), requestedRaster.get());
+		for (bool vr : { false, true })
+			TestIsolatedContextState(device.get(), context.get(), requestedDepth.get(), requestedRaster.get(), vr);
 
 		rasterDesc.DepthBias = std::numeric_limits<INT>::min();
 		requestedRaster = nullptr;

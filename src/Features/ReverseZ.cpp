@@ -164,10 +164,31 @@ namespace
 	RE::BSGraphics::ViewData* PublishedViewData(uint32_t a_eye);
 	uint32_t PublishedDepthStencilTarget();
 
+	// A shared near-end reserve keeps native layers independent of primitive size and leaves the far endpoint unchanged.
+	constexpr float kFlatViewportHeadroom = 1e-3f;
+
+	std::optional<NativeViewportCorrection> ResolveFlatViewportCorrection(const D3D11_VIEWPORT& a_viewport)
+	{
+		if (!globals::features::reverseZ.IsActive())
+			return std::nullopt;
+		const auto& native = globals::game::shadowState->GetRuntimeData();
+		if (a_viewport.MinDepth != 0.0f || std::memcmp(&native.viewPort, &a_viewport, sizeof(a_viewport)) != 0)
+			return std::nullopt;
+		const auto* view = PublishedViewData(0);
+		if (!view || view->viewDepthRange.x != 0.0f || !std::isfinite(view->viewDepthRange.y) || view->viewDepthRange.y > 1.0f)
+			return std::nullopt;
+		const float offset = view->viewDepthRange.y - a_viewport.MaxDepth;
+		if (!(a_viewport.MaxDepth > kFlatViewportHeadroom && offset >= 0.0f && offset < kFlatViewportHeadroom))
+			return std::nullopt;
+		return NativeViewportCorrection{ view->viewDepthRange.y, kFlatViewportHeadroom - offset, false };
+	}
+
 	std::optional<NativeViewportCorrection> ResolveNativeViewportCorrection(const D3D11_VIEWPORT& a_viewport)
 	{
-		if (!globals::game::isVR || !globals::game::shadowState || g_isolatedContext)
+		if (!globals::game::shadowState || g_isolatedContext)
 			return std::nullopt;
+		if (!globals::game::isVR)
+			return ResolveFlatViewportCorrection(a_viewport);
 		const auto& native = globals::game::shadowState->GetVRRuntimeData();
 		if (std::memcmp(&native.viewPort, &a_viewport, sizeof(a_viewport)) != 0)
 			return std::nullopt;

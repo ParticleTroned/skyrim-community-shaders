@@ -1,7 +1,9 @@
+#include "Utils/MappedBufferCopy.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include <type_traits>
 
 using UINT = unsigned;
 struct ID3D11Resource
@@ -23,7 +25,7 @@ namespace globals
 		};
 		struct FrameBuffer
 		{
-			std::array<std::uint8_t, 0x400> bytes{};
+			std::array<std::uint8_t, 720> bytes{};
 			bool operator==(const FrameBuffer&) const = default;
 		};
 		struct
@@ -52,6 +54,13 @@ namespace globals
 		{
 			bool enabled = false;
 			unsigned fixups = 0;
+			bool FixupMappedFrameBuffer(FrameBuffer& buffer)
+			{
+				++fixups;
+				if (enabled)
+					buffer.bytes[0] ^= 0x80;
+				return enabled;
+			}
 			bool FixupMappedFrameBufferVR(FrameBufferVR& buffer)
 			{
 				++fixups;
@@ -146,4 +155,44 @@ int main()
 	CacheFramebuffer(&flat);
 	require(game::frameBufferCached.nonVR == flat);
 	require(features::upscaling.captures == expectedCaptures);
+
+	// Exercise aligned streaming loads, unaligned fallbacks and exact copy boundaries.
+	alignas(16) std::array<std::uint8_t, 0x570 + 32> mapped{};
+	alignas(16) std::array<std::uint8_t, 0x570 + 32> copied{};
+	for (std::size_t i = 0; i < mapped.size(); ++i)
+		mapped[i] = static_cast<std::uint8_t>(i * 17 + 3);
+	for (std::size_t offset = 0; offset < 16; ++offset) {
+		for (std::size_t outputOffset = 0; outputOffset < 16; ++outputOffset) {
+			for (const std::size_t size : { 0u, 1u, 15u, 16u, 17u, 720u, 0x570u }) {
+				copied.fill(0xA5);
+				Util::CopyFromMappedBuffer(copied.data() + outputOffset, mapped.data() + offset, size);
+				for (std::size_t i = 0; i < copied.size(); ++i)
+					require(copied[i] == (i >= outputOffset && i < outputOffset + size ? mapped[offset + i - outputOffset] : 0xA5));
+			}
+		}
+	}
+	Util::CopyFromMappedBuffer(nullptr, nullptr, 0);
+	for (const bool vr : { false, true }) {
+		game::isVR = vr;
+		for (const bool reverse : { false, true }) {
+			features::reverseZ.enabled = reverse;
+			for (std::size_t offset = 0; offset < 16; ++offset) {
+				mapped.fill(0x37);
+				const auto fixups = features::reverseZ.fixups;
+				game::mappedFrameBuffer = &mapped;
+				CacheMappedFramebuffer(mapped.data() + offset);
+				const auto size = vr ? sizeof(FrameBufferVR) : sizeof(FrameBuffer);
+				const auto* cached = vr ? game::frameBufferCached.vr.bytes.data() : game::frameBufferCached.nonVR.bytes.data();
+				for (std::size_t i = 0; i < mapped.size(); ++i)
+					require(mapped[i] == (reverse && i == offset ? 0xB7 : 0x37));
+				for (std::size_t i = 0; i < size; ++i)
+					require(cached[i] == (reverse && i == 0 ? 0xB7 : 0x37));
+				require(features::reverseZ.fixups == fixups + 1 && game::mappedFrameBuffer == nullptr);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+				expectedCaptures += vr;
+#endif
+				require(features::upscaling.captures == expectedCaptures);
+			}
+		}
+	}
 }

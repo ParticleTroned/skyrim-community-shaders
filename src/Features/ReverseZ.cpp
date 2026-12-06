@@ -1020,12 +1020,14 @@ bool ReverseZ::ExpectPublishedReversal(const RE::NiCamera* a_camera, bool a_rend
 	return !a_camera->GetRuntimeData2().viewFrustum.bOrtho;
 }
 
-void ReverseZ::FixupMappedFrameBuffer(globals::FrameBuffer& buffer)
+bool ReverseZ::FixupMappedFrameBuffer(globals::FrameBuffer& buffer)
 {
 	if (activeThisBoot && g_reversalActive.load(std::memory_order_acquire) && g_projectionReversed) {
 		static thread_local UploadedEyeInverseCache cache;
 		FixupUploadedEye(FlatUploadedEye(buffer), cache, GetGeneration());
+		return true;
 	}
+	return false;
 }
 bool ReverseZ::FixupMappedFrameBufferVR(globals::FrameBufferVR& buffer)
 {

@@ -134,6 +134,7 @@ struct LightLimitFix
 		return addAccepted;
 	}
 	bool CheckParticleLights(RE::BSRenderPass*, uint32_t, bool* = nullptr);
+	[[msvc::noinline]] bool CheckParticleLightPass(RE::BSRenderPass*, RE::BSEffectShaderProperty*);
 };
 
 struct TerrainBlending

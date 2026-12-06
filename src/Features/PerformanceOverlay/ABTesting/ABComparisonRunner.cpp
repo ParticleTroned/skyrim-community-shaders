@@ -215,11 +215,7 @@ struct ABComparisonRunner::Impl
 		}
 		Require(MenuUI::PerformanceResultsPage::GetStore().TryPause(), "results task in progress");
 		resultIoPaused = true;
-		if (!camera.Acquire()) {
-			MenuUI::PerformanceResultsPage::GetStore().Resume();
-			resultIoPaused = false;
-			throw std::runtime_error("vanity camera suppression unavailable");
-		}
+		camera.Request();
 		baseline = std::move(a);
 		change = std::move(b);
 		expected = baseline;
@@ -399,6 +395,14 @@ struct ABComparisonRunner::Impl
 		Require(!globals::menu->IsEnabled, "menu opened during comparison");
 		Require(!ABTestingManager::GetSingleton()->IsEnabled() && globals::profiler->GetBoundedCaptureProgress().state != Profiler::CaptureSessionState::Running, "measurement ownership changed");
 		Require(now <= deadline, "comparison deadline exceeded");
+		const auto cameraStatus = camera.GetStatus();
+		Require(cameraStatus != Util::VanityCameraSuppressionLease::Status::Unavailable &&
+					cameraStatus != Util::VanityCameraSuppressionLease::Status::Idle,
+			"vanity camera suppression unavailable");
+		if (cameraStatus == Util::VanityCameraSuppressionLease::Status::Pending) {
+			readySince = 0;
+			return;
+		}
 		if (!vr) {
 			Require(globals::profiler->IsUserEnabled(), "profiler disabled during comparison");
 			globals::profiler->RequestCapture();
@@ -540,7 +544,7 @@ void ABComparisonRunner::Update()
 			impl->lastRequest["accepted"] = true;
 		} catch (const std::exception& error) {
 			impl->lastRequest["error"] = error.what();
-			if (!wasActive && impl->camera.IsActive())
+			if (!wasActive && impl->camera.IsRequested())
 				impl->Stop(error.what());
 		}
 	}

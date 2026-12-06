@@ -9,6 +9,8 @@
 static thread_local bool onGameThread = false;
 static std::atomic<unsigned> offThreadNativeAccesses = 0;
 static unsigned originalGameUpdates = 0;
+static unsigned settingLookups = 0;
+static unsigned retiredSettingReads = 0;
 namespace RE
 {
 	struct Main
@@ -20,15 +22,23 @@ namespace RE
 		{
 			float f = 120.0f;
 		} data;
-		float GetFloat() const { return data.f; }
+		bool retired = false;
+		float GetFloat() const
+		{
+			if (retired)
+				++retiredSettingReads;
+			return data.f;
+		}
 	};
 	Setting setting;
+	Setting* resolvedSetting = &setting;
 	bool settingAvailable = true;
 	Setting* GetINISetting(const char*)
 	{
 		if (!onGameThread)
 			++offThreadNativeAccesses;
-		return settingAvailable ? &setting : nullptr;
+		++settingLookups;
+		return settingAvailable ? resolvedSetting : nullptr;
 	}
 	struct PlayerCamera
 	{
@@ -114,10 +124,15 @@ int main()
 	RE::PlayerCamera::singleton = &camera;
 	Main_Update::func = [](RE::Main*, float) { ++originalGameUpdates; };
 	Menu menu;
-	passed &= Check(!menu.vanityCameraSuppression.Acquire(), "ownership fails closed before the first game update");
-	GameUpdate();
+	using Status = Util::VanityCameraSuppressionLease::Status;
+	for (int frame = 0; frame < 54000; ++frame)
+		GameUpdate();
+	passed &= Check(settingLookups == 0 && !g_suppressionWorkPending.load(),
+		"ordinary gameplay never searches settings or enters suppression work");
 	menu.mainOpen = true;
 	menu.UpdateIdleCameraSuppression();
+	passed &= Check(menu.vanityCameraSuppression.GetStatus() == Status::Pending,
+		"a new request awaits game-thread confirmation");
 	for (int request = 0; request < 1000; ++request)
 		menu.UpdateIdleCameraSuppression();
 	passed &= Check(camera.runtime.idleTimer == 0.01f && RE::setting.GetFloat() == 120,
@@ -125,13 +140,18 @@ int main()
 	GameUpdate();
 	passed &= Check(camera.runtime.idleTimer > 120 && camera.runtime.allowAutoVanityMode,
 		"opening CSX refreshes an expired countdown without changing camera permission");
+	passed &= Check(menu.vanityCameraSuppression.IsActive(), "native suppression confirms activation");
 	for (int frame = 0; frame < 20000; ++frame) {
 		camera.runtime.idleTimer -= 1.0f;
 		GameUpdate();
 	}
 	passed &= Check(camera.runtime.idleTimer > 120, "long browsing sessions keep idle suppression alive");
 	Util::VanityCameraSuppressionLease editor;
-	editor.Acquire();
+	editor.Request();
+	passed &= Check(editor.GetStatus() == Status::Pending && menu.vanityCameraSuppression.IsActive(),
+		"an overlapping request needs its own confirmation without invalidating existing owners");
+	GameUpdate();
+	passed &= Check(editor.IsActive(), "the next game update confirms the overlapping owner");
 	menu.mainOpen = false;
 	menu.editorOpen = true;
 	menu.UpdateIdleCameraSuppression();
@@ -163,6 +183,8 @@ int main()
 	menu.mainOpen = true;
 	menu.UpdateIdleCameraSuppression();
 	GameUpdate();
+	passed &= Check(menu.vanityCameraSuppression.GetStatus() == Status::Unavailable,
+		"a missing camera cannot confirm suppression");
 	RE::PlayerCamera::singleton = &replacement;
 	menu.UpdateIdleCameraSuppression();
 	GameUpdate();
@@ -176,8 +198,11 @@ int main()
 	GameUpdate();
 	menu.mainOpen = true;
 	menu.UpdateIdleCameraSuppression();
-	passed &= Check(!menu.vanityCameraSuppression.IsActive(),
-		"missing game-thread dependencies fail without claiming ownership");
+	passed &= Check(menu.vanityCameraSuppression.GetStatus() == Status::Pending,
+		"idle availability is never reused as confirmation");
+	GameUpdate();
+	passed &= Check(menu.vanityCameraSuppression.GetStatus() == Status::Unavailable && menu.vanityCameraSuppression.IsRequested(),
+		"missing dependencies retain a cancellable request without confirming suppression");
 	RE::settingAvailable = true;
 	GameUpdate();
 	menu.UpdateIdleCameraSuppression();
@@ -188,6 +213,7 @@ int main()
 	GameUpdate();
 
 	const float originalTimer = replacement.runtime.idleTimer;
+	const unsigned lookupsBeforeCancellation = settingLookups;
 	menu.mainOpen = true;
 	menu.UpdateIdleCameraSuppression();
 	menu.mainOpen = false;
@@ -195,6 +221,7 @@ int main()
 	GameUpdate();
 	passed &= Check(RE::setting.GetFloat() == 45 && replacement.runtime.idleTimer == originalTimer,
 		"closing before the game update cancels stale suppression without touching the camera");
+	passed &= Check(settingLookups == lookupsBeforeCancellation, "cancelled unconfirmed requests need no setting search");
 	menu.mainOpen = true;
 	menu.UpdateIdleCameraSuppression();
 	GameUpdate();
@@ -215,12 +242,64 @@ int main()
 
 	{
 		Util::VanityCameraSuppressionLease temporary;
-		temporary.Acquire();
+		temporary.Request();
 		GameUpdate();
 	}
 	GameUpdate();
 	passed &= Check(RE::setting.GetFloat() == 45 && camera.runtime.idleTimer == 45,
 		"destruction releases ownership and restores the effective delay");
+
+	menu.mainOpen = true;
+	menu.UpdateIdleCameraSuppression();
+	GameUpdate();
+	RE::Setting replacementSetting;
+	replacementSetting.data.f = 75;
+	RE::setting.retired = true;
+	RE::resolvedSetting = &replacementSetting;
+	GameUpdate();
+	passed &= Check(retiredSettingReads == 0 && RE::setting.data.f == 10000 && replacementSetting.GetFloat() == 10000,
+		"a replaced setting is never read or restored through the stale pointer");
+	menu.mainOpen = false;
+	menu.UpdateIdleCameraSuppression();
+	GameUpdate();
+	passed &= Check(replacementSetting.GetFloat() == 75 && camera.runtime.idleTimer == 75,
+		"the replacement setting gets its own saved delay and restoration");
+	RE::setting.retired = false;
+	RE::setting.data.f = 45;
+	RE::resolvedSetting = &RE::setting;
+
+	menu.mainOpen = true;
+	menu.UpdateIdleCameraSuppression();
+	GameUpdate();
+	RE::setting.retired = true;
+	RE::settingAvailable = false;
+	menu.mainOpen = false;
+	menu.UpdateIdleCameraSuppression();
+	GameUpdate();
+	passed &= Check(retiredSettingReads == 0 && camera.runtime.idleTimer == 45 && !g_suppressionWorkPending.load(),
+		"removal before final release resets the owned camera without dereferencing the removed setting");
+	RE::setting.retired = false;
+	RE::setting.data.f = 45;
+	RE::settingAvailable = true;
+
+	menu.mainOpen = true;
+	menu.UpdateIdleCameraSuppression();
+	GameUpdate();
+	RE::settingAvailable = false;
+	RE::setting.retired = true;
+	GameUpdate();
+	passed &= Check(menu.vanityCameraSuppression.GetStatus() == Status::Unavailable && camera.runtime.idleTimer == 45,
+		"dependency loss revokes confirmation and releases the owned camera countdown");
+	RE::setting.retired = false;
+	RE::settingAvailable = true;
+	GameUpdate();
+	passed &= Check(menu.vanityCameraSuppression.IsActive(), "a pending owner can recover after temporary lookup failure");
+	menu.mainOpen = false;
+	menu.UpdateIdleCameraSuppression();
+	GameUpdate();
+
+	passed &= Check(RE::setting.GetFloat() == 45 && camera.runtime.idleTimer == 45,
+		"temporary lookup failure never replaces the saved delay with the suppression value");
 
 	std::barrier phase(9);
 	std::vector<std::thread> callers;
@@ -229,7 +308,7 @@ int main()
 			Util::VanityCameraSuppressionLease lease;
 			for (int repeat = 0; repeat < 100; ++repeat) {
 				phase.arrive_and_wait();
-				lease.Acquire();
+				lease.Request();
 				lease.Release();
 				phase.arrive_and_wait();
 			}
@@ -247,6 +326,11 @@ int main()
 	GameUpdate();
 	passed &= Check(offThreadNativeAccesses == 0 && RE::setting.GetFloat() == 45,
 		"all native camera and INI access runs on the game thread and final release restores settings");
+	const unsigned idleLookups = settingLookups;
+	for (int frame = 0; frame < 54000; ++frame)
+		GameUpdate();
+	passed &= Check(settingLookups == idleLookups && retiredSettingReads == 0 && !g_suppressionWorkPending.load(),
+		"final release returns to idle without searches or stale setting reads");
 	passed &= Check(originalGameUpdates == gameUpdates, "the production main hook forwards each update exactly once");
 	passed &= Check(globals::features::upscaling.combatUpdates == gameUpdates,
 		"the production main hook publishes combat state on every game update");

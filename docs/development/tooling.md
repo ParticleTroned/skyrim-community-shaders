@@ -345,6 +345,9 @@ Status requests are fresh and do not enter the command journal.
 
 The service forwards quick scans, three-scan batches, feature comparisons,
 upscaling sweeps and saved-result exports to the existing UI controllers.
+Accepted measurements wait for game-thread confirmation of idle-camera
+suppression before collecting samples. Pending requests remain cancellable;
+missing camera or INI dependencies fail the run without blocking restoration.
 Three-scan results report the equal-weight mean and standard error across
 the three scan means within that run, with three seconds of stable rendering
 between scans. The first scan also requires three seconds of stable rendering.

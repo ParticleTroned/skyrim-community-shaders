@@ -537,7 +537,7 @@ namespace
 	void SyncFeatureCostVanityCameraSuppression()
 	{
 		if (PerformanceTuningRenderer::HasActiveMeasurements())
-			g_featureCostVanityCameraSuppression.Acquire();
+			g_featureCostVanityCameraSuppression.Request();
 		else
 			g_featureCostVanityCameraSuppression.Release();
 	}
@@ -1292,8 +1292,7 @@ namespace
 		pending.cell = GetMeasurementCellId();
 		pending.settings = CaptureQuickScanSettings();
 		pending.reopenMenu = globals::menu->IsEnabled;
-		if (!g_featureCostVanityCameraSuppression.Acquire())
-			return "camera_suppression_failed";
+		g_featureCostVanityCameraSuppression.Request();
 		if (!BeginSavedRun("quick_scan")) {
 			SyncFeatureCostVanityCameraSuppression();
 			return "results_busy";
@@ -1393,7 +1392,14 @@ namespace
 			scan.fpsVrPrepared = true;
 			scan.controller.started = now;
 		}
-		const auto action = scan.controller.Poll(now, QuickScanReady(), CaptureQuickScanRenderConfiguration(), recorderReady,
+		const auto cameraStatus = g_featureCostVanityCameraSuppression.GetStatus();
+		if (cameraStatus == Util::VanityCameraSuppressionLease::Status::Unavailable ||
+			cameraStatus == Util::VanityCameraSuppressionLease::Status::Idle) {
+			FinishQuickScan(Failed, "Automatic vanity camera suppression became unavailable.");
+			return;
+		}
+		const bool cameraReady = cameraStatus == Util::VanityCameraSuppressionLease::Status::Active;
+		const auto action = scan.controller.Poll(now, cameraReady && QuickScanReady(), CaptureQuickScanRenderConfiguration(), recorderReady,
 			PerformanceQuickScan::IsGameMenuOpen(globals::game::ui));
 		if (action == GameMenuOpened) {
 			FinishQuickScan(Failed, "Quick scan stopped because a game menu opened. Close the game menu, then start the scan again.");
@@ -1502,10 +1508,7 @@ namespace
 			logger::warn("Actual feature cost measurement was not started because another measurement is active");
 			return false;
 		}
-		if (!g_featureCostVanityCameraSuppression.Acquire()) {
-			logger::error("Actual feature cost measurement was not started because the automatic vanity camera could not be suppressed");
-			return false;
-		}
+		g_featureCostVanityCameraSuppression.Request();
 		auto* menu = globals::menu;
 		if (!menu || (!menu->IsEnabled && !allowClosedMenu)) {
 			g_featureCostVanityCameraSuppression.Release();
@@ -1645,8 +1648,21 @@ namespace
 		const ProfilingRenderer::PerformanceTimingSummary& current,
 		double currentTime)
 	{
-		if (!feature || !IsFeatureCostMeasurementActive(state) ||
-			state.phase == FeatureCostMeasurementPhase::AwaitingMenuClose)
+		if (!feature || !IsFeatureCostMeasurementActive(state))
+			return;
+		if (state.phase != FeatureCostMeasurementPhase::Restoring) {
+			const auto cameraStatus = g_featureCostVanityCameraSuppression.GetStatus();
+			if (cameraStatus == Util::VanityCameraSuppressionLease::Status::Unavailable ||
+				cameraStatus == Util::VanityCameraSuppressionLease::Status::Idle) {
+				StopFeatureCostMeasurement(feature, state, currentTime, "Automatic vanity camera suppression became unavailable.");
+				return;
+			}
+			if (cameraStatus == Util::VanityCameraSuppressionLease::Status::Pending) {
+				state.phaseDeadlineTime = currentTime + state.waits.current;
+				return;
+			}
+		}
+		if (state.phase == FeatureCostMeasurementPhase::AwaitingMenuClose)
 			return;
 		if (current.flatTiming) {
 			ResolveFlatFeatureCostSamples(state.currentSample, current);

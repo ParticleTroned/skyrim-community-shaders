@@ -1494,7 +1494,7 @@ bool Menu::IsMenuSessionOpen() const
 void Menu::UpdateIdleCameraSuppression()
 {
 	if (ShouldSwallowInput())
-		vanityCameraSuppression.Acquire();
+		vanityCameraSuppression.Request();
 	else
 		vanityCameraSuppression.Release();
 }

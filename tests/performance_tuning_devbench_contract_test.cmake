@@ -117,12 +117,12 @@ string(FIND "${_scan_source}"
     "PerformanceQuickScan::IsGameMenuOpen(globals::game::ui)" _menu_guard
 )
 string(FIND "${_scan_source}"
-    "g_featureCostVanityCameraSuppression.Acquire()" _camera_acquire
+    "g_featureCostVanityCameraSuppression.Request()" _camera_request
 )
 string(FIND "${_scan_source}"
     "BeginSavedRun(\"quick_scan\")" _saved_run_start
 )
-if(_menu_guard EQUAL -1 OR _camera_acquire LESS _menu_guard OR
+if(_menu_guard EQUAL -1 OR _camera_request LESS _menu_guard OR
     _saved_run_start LESS _menu_guard)
     message(FATAL_ERROR
         "Open game menus must reject quick scans before acquiring run resources"
@@ -291,7 +291,7 @@ foreach(_renderer_contract IN ITEMS
     "constexpr double kFeatureCostTraceIntervalSeconds = 0.1"
     "kFeatureCostMeasurementBlockCount == 6"
     "g_quickScan.controller.phase == PerformanceQuickScan::Phase::Complete"
-    "scan.controller.Poll(now, QuickScanReady(), CaptureQuickScanRenderConfiguration(), recorderReady,"
+    "scan.controller.Poll(now, cameraReady && QuickScanReady(), CaptureQuickScanRenderConfiguration(), recorderReady,"
     "PerformanceQuickScan::IsGameMenuOpen(globals::game::ui));"
     "if (action == GameMenuOpened)"
     "Quick scan stopped because a game menu opened."

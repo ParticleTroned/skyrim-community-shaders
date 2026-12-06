@@ -337,7 +337,7 @@ private:
 	};
 	std::string m_selectedCategory = "Weather";
 	std::string m_previousSelectedCategory = "Weather";
-	char m_filterBuffer[256] = {};
+	std::string m_filterBuffer;
 	bool m_showOnlyFlagged = false;
 	bool m_showOnlyFavorites = false;
 	FilterColumn m_currentFilterColumn = FilterColumn::All;

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <functional>
+#include <string>
 #include <string_view>
 
 #include <initializer_list>
@@ -15,7 +16,6 @@
 namespace WidgetUI
 {
 	// Search bar / dropdown
-	constexpr int kSearchBufferSize = 256;
 	constexpr float kSearchBarWidth = 200.0f;
 	constexpr float kSearchDropdownWidth = 300.0f;
 	constexpr size_t kSearchDropdownMaxResults = 5;
@@ -210,7 +210,7 @@ public:
 	void DrawWidgetHeader(const char* searchId, bool showApply = true, bool showSaveLoadRevert = false, bool showForceWeather = false, RE::TESWeather* weather = nullptr);
 
 	// Search functionality
-	char searchBuffer[WidgetUI::kSearchBufferSize] = "";
+	std::string searchBuffer;
 	int deleteConfirmationFrame = -1;
 
 	// Unified search dropdown + tab navigation + highlight helpers.
@@ -263,7 +263,7 @@ public:
 			draw(settingId.c_str());
 	}
 
-	bool ShouldOpenSearchSection() const { return searchBuffer[0] != '\0' || navigatedFromSearch; }
+	bool ShouldOpenSearchSection() const { return !searchBuffer.empty() || navigatedFromSearch; }
 
 	// True if the given id matches the currently highlighted setting within the
 	// animated highlight window.

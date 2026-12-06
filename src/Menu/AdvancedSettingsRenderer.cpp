@@ -595,7 +595,7 @@ void AdvancedSettingsRenderer::RenderShaderCompileStatistics()
 			cachedRows = shaderCache->GetAllTaskRecords();
 		}
 
-		static char taskFilterText[256] = "";
+		static std::string taskFilterText;
 		static int taskSearchColumn = 0;
 		static size_t taskSortColumn = 7;
 		static bool taskSortAscending = false;
@@ -669,7 +669,8 @@ void AdvancedSettingsRenderer::RenderShaderCompileStatistics()
 		};
 
 		Util::TableFilterState<SlowTaskRecord> filterState(getFilterableFields);
-		filterState.filterText = taskFilterText;
+		filterState.filterText.swap(taskFilterText);
+		const SKSE::stl::scope_exit restoreTaskFilter([&] { filterState.filterText.swap(taskFilterText); });
 		filterState.searchColumn = taskSearchColumn;
 		std::vector<Util::TableInputEvent<SlowTaskRecord>> inputEvents = {
 			{ Util::TableInputEventType::ContextMenu,
@@ -687,8 +688,6 @@ void AdvancedSettingsRenderer::RenderShaderCompileStatistics()
 			filterState,
 			inputEvents);
 
-		strncpy_s(taskFilterText, filterState.filterText.c_str(), sizeof(taskFilterText) - 1);
-		taskFilterText[sizeof(taskFilterText) - 1] = '\0';
 		taskSearchColumn = filterState.searchColumn;
 		ImGui::TreePop();
 	}
@@ -969,7 +968,7 @@ void AdvancedSettingsRenderer::RenderShaderBlockingPanel()
 		}
 
 		// Static variables to maintain table filter state
-		static char filterText[256] = "";
+		static std::string filterText;
 		static int searchColumn = 0;        // 0 = All Columns, 1 = Type, 2 = Class, 3 = Descriptor, 4 = Draw Calls, 5 = Key
 		static size_t sortColumn = 4;       // Default sort by Frame % (draw calls)
 		static bool sortAscending = false;  // Descending by default (highest usage first)		// Create shader rows for the table utility (simplified - no filter data needed)
@@ -1087,7 +1086,8 @@ void AdvancedSettingsRenderer::RenderShaderBlockingPanel()
 		Util::TableFilterState<ShaderRow> filterState(getFilterableFields);
 
 		// Initialize filter state from existing variables
-		filterState.filterText = std::string(filterText, filterText + strlen(filterText));
+		filterState.filterText.swap(filterText);
+		const SKSE::stl::scope_exit restoreFilter([&] { filterState.filterText.swap(filterText); });
 		filterState.searchColumn = searchColumn;
 
 		// Define input events for row interactions
@@ -1111,8 +1111,6 @@ void AdvancedSettingsRenderer::RenderShaderBlockingPanel()
 			getRowTooltip);
 
 		// Update static variables with modified filter state
-		strncpy_s(filterText, filterState.filterText.c_str(), sizeof(filterText) - 1);
-		filterText[sizeof(filterText) - 1] = '\0';
 		searchColumn = filterState.searchColumn;
 	}
 }

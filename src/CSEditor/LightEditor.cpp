@@ -671,7 +671,7 @@ void LightEditor::DrawLightList()
 	}
 
 	ImGui::SetNextItemWidth(-1.0f);
-	Util::Widgets::InputTextWithHint("##LightSearch", "Search lights", &lightSearch);
+	Util::DrawEditorSearchInput("##LightSearch", "Search lights", lightSearch);
 	LightInfo thisFrameHovered{};
 	if (ImGui::BeginChild("##LightRows", { 0, 0 })) {
 		visibleLights.clear();
@@ -1259,6 +1259,7 @@ bool LightEditor::HasDeferredWork() const
 
 static constexpr std::string_view kPopupPrefsPath =
 	R"(Data\SKSE\Plugins\CommunityShaders\LightEditorPrefs.json)";
+static constexpr std::size_t kMaxPopupPrefsBytes = 1024 * 1024;
 
 void LightEditor::SavePopupPrefs() const
 {
@@ -1271,38 +1272,60 @@ void LightEditor::SavePopupPrefs() const
 	j["addLighSearch"] = addLighSearch;
 	j["addPopupMode"] = addPopupMode;
 	j["addLightSubMode"] = addLightSubMode;
+	const auto contents = j.dump(1, '\t');
+	if (contents.size() > kMaxPopupPrefsBytes) {
+		logger::warn("[LightEditor] Popup preferences exceed the size limit; previous file retained");
+		return;
+	}
 	std::string writeError;
-	if (!Util::FileHelpers::WriteTextFileAtomic(std::filesystem::path(kPopupPrefsPath.data()), j.dump(1, '\t'), writeError))
+	if (!Util::FileHelpers::WriteTextFileAtomic(std::filesystem::path(kPopupPrefsPath.data()), contents, writeError))
 		logger::warn("[LightEditor] Failed to save popup preferences: {}", writeError);
 }
 
 void LightEditor::LoadPopupPrefs()
 {
-	std::ifstream in(kPopupPrefsPath.data());
-	if (!in.is_open())
+	nlohmann::json j;
+	std::string error;
+	const auto result = Util::FileHelpers::ReadJsonFile(std::filesystem::path(kPopupPrefsPath.data()), j, error, kMaxPopupPrefsBytes);
+	if (result == Util::FileHelpers::JsonFileReadResult::NotFound)
 		return;
-	nlohmann::ordered_json j;
-	try {
-		in >> j;
-	} catch (...) {
+	if (result != Util::FileHelpers::JsonFileReadResult::Success || !j.is_object()) {
+		logger::warn("[LightEditor] Could not load popup preferences: {}", error.empty() ? "expected a JSON object" : error);
 		return;
 	}
-	if (auto it = j.find("addConfigSearch"); it != j.end() && it->is_string()) {
-		auto s = it->get<std::string>();
-		std::strncpy(addConfigSearch, s.c_str(), sizeof(addConfigSearch) - 1);
-		addConfigSearch[sizeof(addConfigSearch) - 1] = '\0';  // strncpy won't terminate an oversized source
-	}
-	if (auto it = j.find("addAttachMode"); it != j.end() && it->is_number_integer())
-		addAttachMode = it->get<int>();
-	if (auto it = j.find("addLighSearch"); it != j.end() && it->is_string()) {
-		auto s = it->get<std::string>();
-		std::strncpy(addLighSearch, s.c_str(), sizeof(addLighSearch) - 1);
-		addLighSearch[sizeof(addLighSearch) - 1] = '\0';
-	}
-	if (auto it = j.find("addPopupMode"); it != j.end() && it->is_number_integer())
-		addPopupMode = it->get<int>();
-	if (auto it = j.find("addLightSubMode"); it != j.end() && it->is_number_integer())
-		addLightSubMode = it->get<int>();
+	const auto readSearch = [&](const char* key, std::string& search) {
+		const auto it = j.find(key);
+		if (it == j.end())
+			return;
+		if (it->is_string() && it->get_ref<const std::string&>().find('\0') == std::string::npos)
+			search = it->get_ref<const std::string&>();
+		else
+			logger::warn("[LightEditor] Ignoring invalid popup search preference {}", key);
+	};
+	const auto readMode = [&](const char* key, int& mode, int maximum) {
+		const auto it = j.find(key);
+		if (it == j.end())
+			return;
+		if (it->is_number_unsigned()) {
+			const auto value = it->get<std::uint64_t>();
+			if (value <= static_cast<std::uint64_t>(maximum)) {
+				mode = static_cast<int>(value);
+				return;
+			}
+		} else if (it->is_number_integer()) {
+			const auto value = it->get<std::int64_t>();
+			if (value >= -1 && value <= maximum) {
+				mode = static_cast<int>(value);
+				return;
+			}
+		}
+		logger::warn("[LightEditor] Ignoring invalid popup mode preference {}", key);
+	};
+	readSearch("addConfigSearch", addConfigSearch);
+	readSearch("addLighSearch", addLighSearch);
+	readMode("addAttachMode", addAttachMode, 2);
+	readMode("addPopupMode", addPopupMode, ModeRemoveFromList);
+	readMode("addLightSubMode", addLightSubMode, SubModeNewEntry);
 }
 
 void LightEditor::DrawAddLightButton()
@@ -1363,7 +1386,7 @@ bool LightEditor::MatchesComboFilter(std::string_view filter, const std::string&
 }
 
 std::unique_ptr<Util::Widgets::ComboBox> LightEditor::BeginSearchableCombo(const char* label, const char* preview, const char* searchId,
-	char* searchBuf, size_t searchBufSize, std::string_view& filterOut, bool openNow)
+	std::string& search, std::string_view& filterOut, bool openNow)
 {
 	filterOut = {};
 	auto combo = std::make_unique<Util::Widgets::ComboBox>(label, preview, ImGuiComboFlags_HeightLarge, openNow);
@@ -1372,9 +1395,9 @@ std::unique_ptr<Util::Widgets::ComboBox> LightEditor::BeginSearchableCombo(const
 	if (ImGui::IsWindowAppearing())
 		ImGui::SetKeyboardFocusHere();
 	ImGui::SetNextItemWidth(-1.0f);
-	ImGui::InputText(searchId, searchBuf, searchBufSize);
+	Util::DrawEditorSearchInput(searchId, "Search...", search);
 	ImGui::Separator();
-	filterOut = searchBuf;
+	filterOut = search;
 	return combo;
 }
 
@@ -1397,7 +1420,7 @@ int LightEditor::DrawAttachedBulbCombo(const char* searchId, bool openNow)
 	int clicked = -1;
 	const char* preview = (addSelectedBulb >= 0 && addSelectedBulb < (int)attachedBulbs.size()) ? attachedBulbs[addSelectedBulb].lightEDID.c_str() : "Select a bulb";
 	std::string_view filter;
-	if (auto combo = BeginSearchableCombo("Attached bulb", preview, searchId, addBulbSearch, sizeof(addBulbSearch), filter, openNow)) {
+	if (auto combo = BeginSearchableCombo("Attached bulb", preview, searchId, addBulbSearch, filter, openNow)) {
 		for (int i = 0; i < (int)attachedBulbs.size(); ++i) {
 			const auto& bulb = attachedBulbs[i];
 			const std::string label = fmt::format("{}[{}]  ({})", bulb.lightEDID, bulb.index, bulb.configPath);
@@ -1422,7 +1445,7 @@ void LightEditor::DrawLightRecordCombo(const char* searchId)
 	if (const auto* edid = LighEdidPtrForFormId(addSelectedLighFormId))
 		preview = edid->c_str();
 	std::string_view filter;
-	if (auto combo = BeginSearchableCombo("Light record", preview, searchId, addLighSearch, sizeof(addLighSearch), filter, false)) {
+	if (auto combo = BeginSearchableCombo("Light record", preview, searchId, addLighSearch, filter, false)) {
 		for (auto& [edid, ligh] : s_lighFormList) {
 			if (!MatchesComboFilter(filter, edid))
 				continue;
@@ -1463,11 +1486,11 @@ void LightEditor::ResetAddLightPopupState(bool requestClose)
 	lpConfigPaths.clear();
 	attachedBulbs.clear();
 	addSelectedBulb = -1;
-	addBulbSearch[0] = '\0';
+	addBulbSearch.clear();
 	editBulbComboPendingOpen = false;
 	filterListEntries.clear();
 	addSelectedFilterEntry = -1;
-	addFilterSearch[0] = '\0';
+	addFilterSearch.clear();
 	addFilterEntryType = 0;
 	addSelectedConfig = -1;
 	addAttachMode = -1;
@@ -1589,7 +1612,7 @@ void LightEditor::DrawAddLightPopup()
 			if (!hasBulbs || addLightSubMode == SubModeNewEntry) {
 				const char* configPreview = (addSelectedConfig >= 0 && addSelectedConfig < (int)lpConfigPaths.size()) ? lpConfigPaths[addSelectedConfig].c_str() : "Select a config";
 				std::string_view cfgFilter;
-				if (auto combo = BeginSearchableCombo("Target JSON", configPreview, "##cfg_search", addConfigSearch, sizeof(addConfigSearch), cfgFilter, false)) {
+				if (auto combo = BeginSearchableCombo("Target JSON", configPreview, "##cfg_search", addConfigSearch, cfgFilter, false)) {
 					if (lpConfigPaths.empty())
 						ImGui::TextDisabled("%s", "No configs found in Data\\LightPlacer\\");
 					for (int i = 0; i < (int)lpConfigPaths.size(); ++i) {
@@ -1786,7 +1809,7 @@ void LightEditor::DrawAddLightPopup()
 		if (addPopupMode == ModeRemoveFromList) {
 			const char* filterPreview = (addSelectedFilterEntry >= 0 && addSelectedFilterEntry < (int)filterListEntries.size()) ? filterListEntries[addSelectedFilterEntry].lightEDID.c_str() : "Select a bulb";
 			std::string_view filterSv;
-			if (auto combo = BeginSearchableCombo("Attached bulb", filterPreview, "##filter_search", addFilterSearch, sizeof(addFilterSearch), filterSv, false)) {
+			if (auto combo = BeginSearchableCombo("Attached bulb", filterPreview, "##filter_search", addFilterSearch, filterSv, false)) {
 				for (int i = 0; i < (int)filterListEntries.size(); ++i) {
 					const auto& fe = filterListEntries[i];
 					const std::string lbl = fmt::format("[{}]  {}  ({})  \"{}\"",
@@ -2303,7 +2326,7 @@ void LightEditor::GatherAttachedBulbs(RE::TESObjectREFR* refr)
 {
 	attachedBulbs.clear();
 	addSelectedBulb = -1;
-	addBulbSearch[0] = '\0';
+	addBulbSearch.clear();
 	if (!refr)
 		return;
 
@@ -2349,7 +2372,7 @@ void LightEditor::ScanFilterListEntries(RE::TESObjectREFR* refr, const std::vect
 {
 	filterListEntries.clear();
 	addSelectedFilterEntry = -1;
-	addFilterSearch[0] = '\0';
+	addFilterSearch.clear();
 	addFilterEntryType = 0;
 	if (!refr)
 		return;

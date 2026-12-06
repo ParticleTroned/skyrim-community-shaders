@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <imgui_internal.h>
+#include <imgui_stdlib.h>
 #include <iostream>
 #include <mutex>
 #include <shared_mutex>
@@ -160,8 +161,14 @@ namespace SKSE::stl
 	struct scope_exit
 	{
 		F f;
+		bool active = true;
 		explicit scope_exit(F value) : f(std::move(value)) {}
-		~scope_exit() { f(); }
+		~scope_exit()
+		{
+			if (active)
+				f();
+		}
+		void release() { active = false; }
 	};
 }
 namespace MenuUI
@@ -184,7 +191,8 @@ namespace Util
 	bool IsButtonFlashActive(const char*) { return false; }
 	ImVec4 GetButtonFlashColor(ImVec4 value) { return value; }
 	void TriggerButtonFlash(const char*) {}
-	void AddTooltip(const char*, ImGuiHoveredFlags) {}
+	void AddTooltip(const char*, ImGuiHoveredFlags = 0) {}
+#include "ui_editor_search.h"
 }
 struct ThemeManager
 {
@@ -277,6 +285,80 @@ static void CheckEscape()
 	Require(menu.ConsumeNestedEscape(false, true), "closed popup retains release consumption");
 	ImGui::End();
 	ImGui::Render();
+}
+
+static void CheckEditorSearch()
+{
+	const auto originalFlags = ImGui::GetIO().ConfigFlags;
+	const SKSE::stl::scope_exit restoreFlags([&] { ImGui::GetIO().ConfigFlags = originalFlags; });
+	ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+	std::string query(300, 'x');
+	ImGuiID inputId = 0, clearId = 0;
+	ImVec2 clearPosition{};
+	bool focus = true, parentSawEscape = false;
+	auto draw = [&] {
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos({ 10, 10 });
+		ImGui::SetNextWindowSize({ 400, 180 });
+		ImGui::Begin("Editor search", nullptr, ImGuiWindowFlags_NoSavedSettings);
+		ImGui::SetNextItemWidth(250);
+		if (focus) {
+			ImGui::SetKeyboardFocusHere();
+			focus = false;
+		}
+		const bool changed = Util::DrawEditorSearchInput("Search", "Search...", query);
+		inputId = ImGui::GetItemID();
+		const auto min = ImGui::GetItemRectMin();
+		const auto max = ImGui::GetItemRectMax();
+		Require(std::abs(max.x - min.x - 250) < 0.1f, "search and clear retain the requested width");
+		clearPosition = { max.x - ImGui::GetFrameHeight() * .5f, (min.y + max.y) * .5f };
+		ImGui::PushID("Search");
+		clearId = ImGui::GetID("X##Clear");
+		Require(inputId == ImGui::GetID("##Input"), "clear control preserves the input item identity");
+		ImGui::PopID();
+		parentSawEscape |= ImGui::IsKeyPressed(ImGuiKey_Escape);
+		ImGui::End();
+		ImGui::Render();
+		return changed;
+	};
+	draw();
+	draw();
+	Require(query.size() == 300, "idle search preserves queries longer than the old buffer");
+	ImGui::GetIO().AddInputCharactersUTF8("\xc3\xa4");
+	Require(draw() && query.find("\xc3\xa4") != std::string::npos, "search accepts UTF-8 edits");
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+	Require(draw() && query.empty(), "Escape clears the active search");
+	Require(!parentSawEscape, "search Escape cannot also close its parent");
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+	draw();
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+	draw();
+	Require(!parentSawEscape && ImGui::GetActiveID() != inputId, "empty-search Escape only leaves text editing");
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+	draw();
+	query.assign(600, 'y');
+	ImGui::GetIO().AddMousePosEvent(clearPosition.x, clearPosition.y);
+	draw();
+	draw();
+	ImGui::GetIO().AddMouseButtonEvent(0, true);
+	draw();
+	ImGui::GetIO().AddMouseButtonEvent(0, false);
+	Require(draw() && query.empty(), "mouse clear empties the full query");
+	focus = true;
+	draw();
+	draw();
+	Require(query.empty(), "refocusing cannot restore stale input text after clear");
+	ImGui::ClearActiveID();
+	query = "keyboard";
+	ImGui::ActivateItemByID(clearId);
+	Require(draw() && query.empty(), "navigation can activate the clear button");
+	draw();
+	ImGui::ClearActiveID();
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+	draw();
+	Require(parentSawEscape, "a later unowned Escape remains available to the parent");
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+	draw();
 }
 
 static void CheckHeader()
@@ -472,6 +554,7 @@ int main()
 		frameIO.Fonts->AddFontDefault();
 		frameIO.Fonts->Build();
 		CheckEscape();
+		CheckEditorSearch();
 		CheckHeader();
 		frameIO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 		CheckRealDockedHeader();

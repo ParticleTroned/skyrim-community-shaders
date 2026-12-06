@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <functional>
 #include <imgui.h>
+#include <imgui_stdlib.h>
 #include <memory>
 #include <string>
 #include <utility>
@@ -930,10 +931,7 @@ namespace Util
 	{
 		// Filter controls
 		static std::string previousFilterText = "";
-		char filterBuffer[256] = { 0 };
-		strncpy_s(filterBuffer, filterText.c_str(), sizeof(filterBuffer) - 1);
-
-		ImGui::InputText("Filter", filterBuffer, IM_ARRAYSIZE(filterBuffer));
+		ImGui::InputText("Filter", &filterText);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("Filter shaders by the selected column. Case-insensitive.");
 		}
@@ -952,8 +950,7 @@ namespace Util
 
 		// Filter rows based on search column and filter text
 		std::vector<T> filteredRows;
-		std::string currentFilterText(filterBuffer);
-		filterText = currentFilterText;  // Update the reference
+		const auto& currentFilterText = filterText;
 
 		if (currentFilterText.empty()) {
 			filteredRows = originalRows;
@@ -1115,6 +1112,9 @@ namespace Util
 	 * @param availableWidth The available width for the search bar
 	 */
 	void DrawFeatureSearchBar(std::string& searchString, float availableWidth = 0.0f);
+
+	/** @brief Editor-only search with a navigable clear button and owned Escape cancellation. */
+	bool DrawEditorSearchInput(const char* id, const char* hint, std::string& text);
 
 	/**
 	 * Lightweight color math helpers used by UI styling code.
@@ -1502,10 +1502,7 @@ namespace Util
 		 */
 		void RenderControls(const std::vector<std::string>& columnHeaders)
 		{
-			char filterBuffer[256] = { 0 };
-			strncpy_s(filterBuffer, filterText.c_str(), sizeof(filterBuffer) - 1);
-
-			ImGui::InputText("Filter", filterBuffer, IM_ARRAYSIZE(filterBuffer));
+			ImGui::InputText("Filter", &filterText);
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				ImGui::Text("Filter table by the selected column. Case-insensitive.");
 			}
@@ -1521,9 +1518,6 @@ namespace Util
 			}
 
 			Util::Widgets::Combo("Search In", &searchColumn, searchOptionsCStr.data(), static_cast<int>(searchOptionsCStr.size()));
-
-			// Update filter text from buffer
-			filterText = filterBuffer;
 		}
 	};
 

@@ -24,6 +24,7 @@
 #include <dxgi.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <imgui_stdlib.h>
 #include <wrl/client.h>
 
 #include "../Feature.h"
@@ -1549,7 +1550,7 @@ namespace Util
 	{
 		struct ComboSearchState
 		{
-			char buffer[256] = {};
+			std::string buffer;
 			bool needsFocus = true;
 		};
 
@@ -1579,7 +1580,7 @@ namespace Util
 		snprintf(widgetId, sizeof(widgetId), "##%s_search", id);
 
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(paddingLeft, ImGui::GetStyle().FramePadding.y));
-		ImGui::InputTextWithHint(widgetId, "Search...", state.buffer, IM_ARRAYSIZE(state.buffer));
+		ImGui::InputTextWithHint(widgetId, "Search...", &state.buffer);
 		ImGui::PopStyleVar();
 
 		ImVec2 iconPos = ImVec2(
@@ -1595,7 +1596,7 @@ namespace Util
 	void ClearComboSearch(const char* id)
 	{
 		auto& state = detail::GetComboSearchStates()[id];
-		state.buffer[0] = '\0';
+		state.buffer.clear();
 		state.needsFocus = true;
 	}
 
@@ -1629,13 +1630,7 @@ namespace Util
 
 		// Draw the input field
 		ImGui::SetNextItemWidth(availableWidth);
-		char buffer[256];
-		strncpy_s(buffer, searchString.c_str(), sizeof(buffer) - 1);
-		buffer[sizeof(buffer) - 1] = '\0';
-
-		if (ImGui::InputTextWithHint("##feature_search", "Search settings and features...", buffer, sizeof(buffer))) {
-			searchString = buffer;
-		}
+		ImGui::InputTextWithHint("##feature_search", "Search settings and features...", &searchString);
 
 		// Draw search icon using the reusable function
 		const ImVec2 inputMin = ImGui::GetItemRectMin();
@@ -1646,6 +1641,45 @@ namespace Util
 		ImGui::PopStyleVar(2);
 		ImGui::PopStyleColor(5);
 		ImGui::PopID();
+	}
+
+	bool DrawEditorSearchInput(const char* id, const char* hint, std::string& text)
+	{
+		if (ImGui::GetCurrentWindow()->SkipItems)
+			return false;
+		const float width = std::max(4.0f, ImGui::CalcItemWidth());
+		const float buttonSize = std::min(ImGui::GetFrameHeight(), width * 0.25f);
+		const float gap = std::min(ImGui::GetStyle().ItemInnerSpacing.x, width * 0.1f);
+		ImGui::PushID(id);
+		const SKSE::stl::scope_exit restoreID([] { ImGui::PopID(); });
+		ImGui::BeginGroup();
+		SKSE::stl::scope_exit endGroup([] { ImGui::EndGroup(); });
+		ImGui::SetNextItemWidth(width - buttonSize - gap);
+		bool changed = ImGui::InputTextWithHint("##Input", hint, &text, ImGuiInputTextFlags_EscapeClearsAll);
+		auto inputItem = ImGui::GetCurrentContext()->LastItemData;
+		if ((ImGui::IsItemActive() || ImGui::IsItemDeactivated()) &&
+			ImGui::IsKeyPressed(ImGuiKey_Escape, ImGuiInputFlags_None, inputItem.ID)) {
+			// The same cancellation must not also close a parent combo, modal or editor.
+			ImGui::SetKeyOwner(ImGuiKey_Escape, inputItem.ID, ImGuiInputFlags_LockUntilRelease);
+		}
+		ImGui::SameLine(0.0f, gap);
+		{
+			DisableGuard disabled(text.empty());
+			if (ImGui::Button("X##Clear", ImVec2(buttonSize, ImGui::GetFrameHeight()))) {
+				text.clear();
+				if (auto* state = ImGui::GetInputTextState(inputItem.ID))
+					state->ReloadUserBufAndSelectAll();
+				changed = true;
+			}
+		}
+		AddTooltip("Clear search");
+		ImGui::EndGroup();
+		endGroup.release();
+		inputItem.Rect = ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+		if (changed)
+			inputItem.StatusFlags |= ImGuiItemStatusFlags_Edited;
+		ImGui::GetCurrentContext()->LastItemData = inputItem;
+		return changed;
 	}
 
 	void ShowSortedStringTableStrings(

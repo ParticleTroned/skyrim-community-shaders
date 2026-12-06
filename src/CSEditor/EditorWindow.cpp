@@ -138,7 +138,7 @@ namespace
 void EditorWindow::ResetObjectsFilter()
 {
 	m_currentFilterColumn = FilterColumn::All;
-	m_filterBuffer[0] = '\0';
+	m_filterBuffer.clear();
 	m_showOnlyFlagged = false;
 	m_showOnlyFavorites = false;
 }
@@ -149,7 +149,7 @@ bool EditorWindow::MatchesObjectFilter(Widget* w) const
 		"kFilterColumnNames must have one entry per FilterColumn value");
 	if (!w)
 		return false;
-	if (m_filterBuffer[0] == '\0')
+	if (m_filterBuffer.empty())
 		return true;
 	switch (m_currentFilterColumn) {
 	case FilterColumn::EditorID:
@@ -446,7 +446,7 @@ void EditorWindow::ShowObjectsWindow()
 				style.ItemSpacing.x + iconW +                               // flag icon
 				style.ItemSpacing.x + ImGui::CalcTextSize("Flagged").x;     // "Flagged" label
 			ImGui::SetNextItemWidth(std::max(50.0f, ImGui::GetContentRegionAvail().x - fixedW));
-			ImGui::InputTextWithHint("##ObjectFilter", "Filter... (Ctrl+F)", m_filterBuffer, sizeof(m_filterBuffer));
+			Util::DrawEditorSearchInput("##ObjectFilter", "Filter... (Ctrl+F)", m_filterBuffer);
 
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(comboW);

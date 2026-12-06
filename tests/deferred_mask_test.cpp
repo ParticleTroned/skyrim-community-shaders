@@ -169,7 +169,7 @@ int main()
 		D3D11_RENDER_TARGET_VIEW_DESC rtv{};
 		rtv.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
 		SetupRenderTarget(MASKS2, texture, srv, rtv, {}, NeuralRendering::kVertexAoFormat,
-			D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+			D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Masks2");
 		auto& target = renderer.renderTargets[MASKS2];
 		Deferred deferred;
 		for (unsigned failure = 1; failure <= 3; ++failure) {

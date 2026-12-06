@@ -12611,10 +12611,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		desc.Usage = D3D11_USAGE_DEFAULT;
 		desc.BindFlags = (createSRV ? D3D11_BIND_SHADER_RESOURCE : 0u) | (createUAV ? D3D11_BIND_UNORDERED_ACCESS : 0u) | (createRTV ? D3D11_BIND_RENDER_TARGET : 0u);
 
-		auto texture = eastl::make_unique<Texture2D>(desc);
-		if (name) {
-			Util::SetResourceName(texture->resource.get(), name);
-		}
+		auto texture = eastl::make_unique<Texture2D>(desc, name);
 
 		if (createSRV) {
 			D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
@@ -52595,11 +52592,11 @@ void Upscaling::SetupResources()
 	if (globals::game::isVR)
 		EnsureFoveatedDispatchShaders(false, true, "Mask preview ", "keeping normal presentation");
 	delete foveatedCenterBlendCB;
-	foveatedCenterBlendCB = new ConstantBuffer(ConstantBufferDesc<FoveatedCenterBlendCB>());
+	foveatedCenterBlendCB = new ConstantBuffer(ConstantBufferDesc<FoveatedCenterBlendCB>(), "Upscaling::FoveatedCenterBlendCB");
 	delete foveatedSpatialCompositeCB;
-	foveatedSpatialCompositeCB = new ConstantBuffer(ConstantBufferDesc<FoveatedSpatialCompositeCB>());
+	foveatedSpatialCompositeCB = new ConstantBuffer(ConstantBufferDesc<FoveatedSpatialCompositeCB>(), "Upscaling::FoveatedSpatialCompositeCB");
 	delete peripheryTAACB;
-	peripheryTAACB = new ConstantBuffer(ConstantBufferDesc<PeripheryTAACB>());
+	peripheryTAACB = new ConstantBuffer(ConstantBufferDesc<PeripheryTAACB>(), "Upscaling::PeripheryTAACB");
 
 	// Create blend state for depth upscaling
 	D3D11_BLEND_DESC blendDesc = {};

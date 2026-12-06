@@ -123,7 +123,7 @@ static void ReleaseRenderTargetSlot(RE::RENDER_TARGET target)
 	}
 }
 
-void SetupRenderTarget(RE::RENDER_TARGET target, D3D11_TEXTURE2D_DESC texDesc, D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc, D3D11_RENDER_TARGET_VIEW_DESC rtvDesc, D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc, DXGI_FORMAT format, uint bindFlags)
+void SetupRenderTarget(RE::RENDER_TARGET target, D3D11_TEXTURE2D_DESC texDesc, D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc, D3D11_RENDER_TARGET_VIEW_DESC rtvDesc, D3D11_UNORDERED_ACCESS_VIEW_DESC uavDesc, DXGI_FORMAT format, uint bindFlags, const char* name)
 {
 	auto renderer = globals::game::renderer;
 	auto device = globals::d3d::device;
@@ -138,21 +138,20 @@ void SetupRenderTarget(RE::RENDER_TARGET target, D3D11_TEXTURE2D_DESC texDesc, D
 	Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> srv;
 	Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rtv;
 	Microsoft::WRL::ComPtr<ID3D11UnorderedAccessView> uav;
-	const auto name = std::format("Deferred::{}", magic_enum::enum_name(target));
 	DX::ThrowIfFailed(device->CreateTexture2D(&texDesc, nullptr, texture.GetAddressOf()));
-	Util::SetResourceName(texture.Get(), "%s", name.c_str());
+	Util::SetResourceName(texture.Get(), "%s", name);
 
 	if (texDesc.BindFlags & D3D11_BIND_SHADER_RESOURCE) {
 		DX::ThrowIfFailed(device->CreateShaderResourceView(texture.Get(), &srvDesc, srv.GetAddressOf()));
-		Util::SetResourceName(srv.Get(), "%s SRV", name.c_str());
+		Util::SetResourceName(srv.Get(), "%s SRV", name);
 	}
 	if (texDesc.BindFlags & D3D11_BIND_RENDER_TARGET) {
 		DX::ThrowIfFailed(device->CreateRenderTargetView(texture.Get(), &rtvDesc, rtv.GetAddressOf()));
-		Util::SetResourceName(rtv.Get(), "%s RTV", name.c_str());
+		Util::SetResourceName(rtv.Get(), "%s RTV", name);
 	}
 	if (texDesc.BindFlags & D3D11_BIND_UNORDERED_ACCESS) {
 		DX::ThrowIfFailed(device->CreateUnorderedAccessView(texture.Get(), &uavDesc, uav.GetAddressOf()));
-		Util::SetResourceName(uav.Get(), "%s UAV", name.c_str());
+		Util::SetResourceName(uav.Get(), "%s UAV", name);
 	}
 
 	// Publish only a complete target; failures leave the previous layout usable.
@@ -267,26 +266,26 @@ void Deferred::SetupResources()
 		// TEMPORAL_AA_WATER_2
 
 		// Albedo
-		SetupRenderTarget(ALBEDO, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R10G10B10A2_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+		SetupRenderTarget(ALBEDO, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R10G10B10A2_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Albedo");
 		// Specular
-		SetupRenderTarget(SPECULAR, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R11G11B10_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+		SetupRenderTarget(SPECULAR, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R11G11B10_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Specular");
 		// Reflectance
-		SetupRenderTarget(REFLECTANCE, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+		SetupRenderTarget(REFLECTANCE, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Reflectance");
 		// Normal + Roughness
-		SetupRenderTarget(NORMALROUGHNESS, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R10G10B10A2_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+		SetupRenderTarget(NORMALROUGHNESS, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R10G10B10A2_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::NormalRoughness");
 		// Masks
-		SetupRenderTarget(MASKS, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R11G11B10_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+		SetupRenderTarget(MASKS, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R11G11B10_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Masks");
 		const bool categories = globals::features::upscaling.IsCharacterNeuralRenderingRouteConfigured();
 		const auto maskFormat = categories ? NeuralRendering::kCharacterCategoryFormat : NeuralRendering::kVertexAoFormat;
-		SetupRenderTarget(MASKS2, texDesc, srvDesc, rtvDesc, uavDesc, maskFormat, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+		SetupRenderTarget(MASKS2, texDesc, srvDesc, rtvDesc, uavDesc, maskFormat, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Masks2");
 		characterCategoryEnabled = categories;
 		characterCategoryCaptureValid = false;
 		failedCharacterCategoryMode.reset();
 		NeuralRendering::CharacterRendering::Instance().Invalidate();
 
 		// TAA Water Buffers
-		SetupRenderTarget(RE::RENDER_TARGETS::kWATER_1, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
-		SetupRenderTarget(RE::RENDER_TARGETS::kWATER_2, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+		SetupRenderTarget(RE::RENDER_TARGETS::kWATER_1, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Water1");
+		SetupRenderTarget(RE::RENDER_TARGETS::kWATER_2, texDesc, srvDesc, rtvDesc, uavDesc, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Water2");
 	}
 
 	{
@@ -601,7 +600,7 @@ void Deferred::UpdateCharacterCategoryTarget()
 		REX::W32::AsReal(target.RTV)->GetDesc(&rtvDesc);
 		SetupRenderTarget(MASKS2, textureDesc, srvDesc, rtvDesc, {},
 			requested ? NeuralRendering::kCharacterCategoryFormat : NeuralRendering::kVertexAoFormat,
-			D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+			D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, "Deferred::Masks2");
 		characterCategoryEnabled = requested;
 		failedCharacterCategoryMode.reset();
 	} catch (const std::exception& error) {

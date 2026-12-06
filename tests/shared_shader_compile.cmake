@@ -3,6 +3,9 @@ target_link_libraries(shared_shader_blob_test PRIVATE d3dcompiler.lib)
 target_compile_definitions(shared_shader_blob_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 set_tests_properties(SharedShaderBlob PROPERTIES TIMEOUT 30)
 
+add_controller_test(shader_debug_info_test ShaderDebugInfo tests/shader_debug_info_test.cpp)
+set_tests_properties(ShaderDebugInfo PROPERTIES TIMEOUT 30)
+
 add_controller_test(compile_dedupe_test CompileDedupe tests/compile_dedupe_test.cpp)
 target_link_libraries(compile_dedupe_test PRIVATE xxHash::xxhash)
 target_compile_definitions(compile_dedupe_test PRIVATE CSX_COMPILE_DEDUPE_TESTING)

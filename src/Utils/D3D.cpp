@@ -292,7 +292,8 @@ namespace Util
 		a_result = E_FAIL;
 		if (!device || !globals::state || !globals::shaderCache)
 			return nullptr;
-		const bool developerMode = globals::state->IsDeveloperMode();
+		const auto compileState = globals::shaderCache->GetCompileContextSnapshot();
+		const bool developerMode = compileState.developerMode;
 
 		CustomInclude include(L"Data\\Shaders", FilePath);
 
@@ -308,15 +309,14 @@ namespace Util
 			}
 		}
 
-		if (REL::Module::IsVR())
+		if (compileState.virtualReality)
 			macros.push_back({ "VR", "" });
-		if (developerMode) {
+		if (developerMode)
 			macros.push_back({ "D3DCOMPILE_SKIP_OPTIMIZATION", "" });
+		if (compileState.debugInfo)
 			macros.push_back({ "D3DCOMPILE_DEBUG", "" });
-		}
-		const auto shaderDefines = globals::state->GetShaderDefinesSnapshot();
-		if (!shaderDefines->defines.empty()) {
-			for (const auto& [name, definition] : shaderDefines->defines)
+		if (!compileState.shaderDefines.empty()) {
+			for (const auto& [name, definition] : compileState.shaderDefines)
 				macros.push_back({ name.c_str(), definition.c_str() });
 		}
 		if (!_stricmp(ProgramType, "ps_5_0"))
@@ -345,9 +345,11 @@ namespace Util
 
 		// Compiler setup
 		uint32_t flags = !developerMode ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : D3DCOMPILE_DEBUG;
-		if (globals::state->enablePartialPrecision.load(std::memory_order_relaxed))
+		if (compileState.debugInfo)
+			flags |= D3DCOMPILE_DEBUG;
+		if (compileState.partialPrecision)
 			flags |= D3DCOMPILE_PARTIAL_PRECISION;
-		if (globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed))
+		if (compileState.avoidFlowControl)
 			flags |= D3DCOMPILE_AVOID_FLOW_CONTROL;
 		// Disk cache on = user is running shipped, known-good shaders — skip the fxc
 		// validation pass to trim compile time. Disk cache off = dev workflow, keep
@@ -471,7 +473,7 @@ namespace Util
 			return SUCCEEDED(a_result);
 		};
 
-		const StandaloneShaderRequest request{ FilePath, macros, ProgramType, Program, flags, developerMode };
+		const StandaloneShaderRequest request{ FilePath, macros, ProgramType, Program, flags, developerMode, compileState.globalCompileStateDigest };
 		if (!globals::shaderCache->CompileStandaloneShaderCached(request, compile, createShader)) {
 			if (FAILED(hr))
 				logger::error("Failed to create shader object for {}:{} (HRESULT 0x{:08X})", str, Program, static_cast<uint32_t>(hr));

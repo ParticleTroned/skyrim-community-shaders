@@ -99,6 +99,7 @@ void RenderDoc::Load()
 			logger::warn("[RenderDoc] API 1.4 is required for stereo capture cancellation");
 		}
 	}
+	shaderDebugInfoRequired.store(true, std::memory_order_release);
 	lastCaptureCount = renderDocApi->GetNumCaptures();
 	// External capture sessions retain their paths, overlay and hotkeys.
 	if (!enableRenderDocCapture)
@@ -158,6 +159,8 @@ void RenderDoc::DrawSettings()
 	{
 		SettingsTabRenderer::RenderCaptureShortcuts();
 		MenuUI::SectionHeading("Capture Settings", "DLSS/NR outputs are captured at opaque boundaries. CSX passes replay normally; edits do not propagate through vendor inference, and inference internals/timing are unavailable.");
+		if (RequiresShaderDebugInfo())
+			ImGui::TextWrapped("Capture shaders include debug information. Optimization settings are unchanged; optimized variables may be unavailable.");
 		const auto disabled = Util::DisableGuard(!captureReady);
 
 		// Comments input for next capture

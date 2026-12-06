@@ -41,6 +41,8 @@ public:
 
 	// Core RenderDoc functionality
 	bool IsAvailable() const { return renderDocApi != nullptr; }
+	/** Startup-published capture policy, safe to read from shader compiler workers. */
+	bool RequiresShaderDebugInfo() const { return shaderDebugInfoRequired.load(std::memory_order_acquire); }
 	/** Allows VR upscaling only after vendor passthrough and the creation bridge succeed. */
 	bool ShouldBlockUpscaling() const { return (enableRenderDocCapture || renderDocModule) && !upscalingCompatible; }
 	bool IsUpscalingCompatible() const { return upscalingCompatible; }
@@ -133,6 +135,7 @@ private:
 	RenderDocFrameCapture vrFrameCapture;
 	std::atomic_bool cacheInvalidated{ false };
 	bool loadAttempted = false;
+	std::atomic_bool shaderDebugInfoRequired{ false };
 	bool vendorPassthrough = false;
 	bool safeStateRestoration = false;
 	bool upscalingCompatible = false;

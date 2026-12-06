@@ -20,6 +20,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <winrt/base.h>
 #include <wrl/client.h>
@@ -501,16 +502,18 @@ namespace SIE
 		friend class CompilationSet;
 
 	public:
-		/** Read-only global compiler provenance; no shader-specific completeness claim. */
+		/** Owned compiler inputs and global provenance; no shader-specific completeness claim. */
 		struct CompileContextSnapshot
 		{
 			bool developerMode = false;
+			bool debugInfo = false;
 			bool virtualReality = false;
 			bool partialPrecision = false;
 			bool avoidFlowControl = false;
 			std::string shaderDefinesCanonical;
 			std::string shaderDefinesSuffix;
-			std::string globalCompileStateDigest;
+			Util::ContentHash::Hash128 globalCompileStateDigest;
+			std::vector<std::pair<std::string, std::string>> shaderDefines;
 			std::string shaderCacheAbiId;
 			std::string shaderCompilerIdentity;
 		};

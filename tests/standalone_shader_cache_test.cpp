@@ -2,6 +2,7 @@
 
 #include "Utils/ShaderCacheManifest.h"
 #include "Utils/ShaderCompiler.h"
+#include "Utils/ShaderDebugInfo.h"
 #include "Utils/ShaderDefines.h"
 #include "Utils/ShaderInclude.h"
 #include "Utils/ShaderSourceProvenance.h"
@@ -42,6 +43,7 @@ struct TestState
 		std::vector<std::pair<std::string, std::string>> defines;
 	};
 	bool developer = false;
+	bool captureSymbols = false;
 	std::atomic_bool enablePartialPrecision = false, enableAvoidFlowControl = false;
 	std::shared_ptr<Defines> snapshot = std::make_shared<Defines>();
 	bool IsDeveloperMode() const { return developer; }
@@ -96,11 +98,6 @@ namespace SIE
 	bool managed = false, managedAvailable = false, failRead = false, failWrite = false;
 	int writes = 0, manifestFlushes = 0;
 	std::string globalIdentity = "test-abi";
-	struct Snapshot
-	{
-		Util::ContentHash::Hash128 digest;
-	};
-	Snapshot CaptureGlobalCompileState() { return { Util::ContentHash::HashString(globalIdentity) }; }
 	uint64_t GetDiskCacheGeneration() { return testDiskGeneration; }
 	bool ManagedShaderPackLayoutPresent() { return managed; }
 	std::string GetShaderPackFamily(const std::wstring&) { return "Standalone"; }
@@ -131,6 +128,18 @@ namespace SIE
 		{
 			std::atomic_uint64_t generation = 0;
 		} compilationSet;
+		struct CompileContextSnapshot
+		{
+			bool developerMode, debugInfo, virtualReality, partialPrecision, avoidFlowControl;
+			std::vector<std::pair<std::string, std::string>> shaderDefines;
+			Util::ContentHash::Hash128 globalCompileStateDigest;
+		};
+		CompileContextSnapshot GetCompileContextSnapshot() const
+		{
+			return { globals::state->developer, globals::state->developer || globals::state->captureSymbols,
+				REL::Module::vr, globals::state->enablePartialPrecision, globals::state->enableAvoidFlowControl,
+				globals::state->snapshot->defines, Util::ContentHash::HashString(globalIdentity) };
+		}
 		bool IsDiskCache() const { return enabled; }
 		bool IsDiskCacheActive() const { return enabled && !held; }
 		bool IsSkipUnchangedShaders() const { return skipUnchanged; }
@@ -280,7 +289,7 @@ int main()
 	globals::shaderCache = &cache;
 	{
 		std::array<D3D_SHADER_MACRO, 5> macros{ { { "EXTRA", "1" }, { "PSHADER", "" }, { "WINPC", "" }, { "DX11", "" }, { nullptr, nullptr } } };
-		const Util::StandaloneShaderRequest request{ L"Data/Shaders/test.hlsl", macros, "ps_5_0", "main", 34818, false };
+		const Util::StandaloneShaderRequest request{ L"Data/Shaders/test.hlsl", macros, "ps_5_0", "main", 34818, false, Util::ContentHash::HashString(SIE::globalIdentity) };
 		assert(SIE::BuildStandaloneCompileKey(request).packDigest.ToHex() == "86afdff32904f1c54f253703a78b0748");
 	}
 	winrt::com_ptr<ID3D11Device> device;
@@ -320,6 +329,11 @@ int main()
 	const std::vector<std::pair<const char*, const char*>> changed{ { "EXTRA", "2" } };
 	run(true, changed);
 	run(false, changed);
+	state.captureSymbols = true;
+	run(true, defines);
+	run(false, defines);
+	state.captureSymbols = false;
+	run(false, defines);
 	state.developer = true;
 	run(true, defines);
 	run(false, defines);
@@ -383,7 +397,7 @@ int main()
 	SIE::managed = SIE::managedAvailable = false;
 
 	std::array<D3D_SHADER_MACRO, 2> macros{ { { "EXTRA", "1" }, { nullptr, nullptr } } };
-	Util::StandaloneShaderRequest request{ L"Data/Shaders/test.hlsl", macros, "ps_5_0", "main", D3DCOMPILE_OPTIMIZATION_LEVEL3, false };
+	Util::StandaloneShaderRequest request{ L"Data/Shaders/test.hlsl", macros, "ps_5_0", "main", D3DCOMPILE_OPTIMIZATION_LEVEL3, false, Util::ContentHash::HashString(SIE::globalIdentity) };
 	int compiles = 0, creations = 0;
 	auto compile = [&] {
 		++compiles;
@@ -426,6 +440,8 @@ int main()
 	}));
 	assert(compiles == warmCompiles + 1 && creations == warmCreates + 2);
 	const auto identity = SIE::BuildStandaloneCompileKey(request).packDigest;
+	SIE::globalIdentity = "settings-changed-after-capture";
+	assert(identity == SIE::BuildStandaloneCompileKey(request).packDigest);
 	auto variant = request;
 	variant.entryPoint = "alternate";
 	assert(identity != SIE::BuildStandaloneCompileKey(variant).packDigest);
@@ -438,6 +454,31 @@ int main()
 	variant = request;
 	variant.source = L"Data/Shaders/another.hlsl";
 	assert(identity != SIE::BuildStandaloneCompileKey(variant).packDigest);
+	for (const bool managed : { false, true }) {
+		SIE::managed = SIE::managedAvailable = managed;
+		for (const bool debugInfo : { false, true }) {
+			request.flags = D3DCOMPILE_OPTIMIZATION_LEVEL3 | (debugInfo ? D3DCOMPILE_DEBUG : 0);
+			const auto key = SIE::BuildStandaloneCompileKey(request);
+			request.flags ^= D3DCOMPILE_DEBUG;
+			const auto wrongSymbols = compile();
+			request.flags ^= D3DCOMPILE_DEBUG;
+			const auto digest = SIE::GetShaderContentDigest(request.source, SIE::ShaderSourceRoot(), true);
+			assert(digest);
+			cache.PersistCompiledShaderBlob(wrongSymbols.get(), request.developerMode, key.diskPath,
+				request.source, key.looseDigest, key.packDigest, *digest, SIE::testDiskGeneration, true);
+			const auto beforeAdmission = compiles;
+			assert(cache.CompileStandaloneShaderCached(request, compile, create));
+			assert(compiles == beforeAdmission + 1);
+			assert(cache.CompileStandaloneShaderCached(request, compile, create));
+			assert(compiles == beforeAdmission + 1);
+			cache.skipUnchanged = false;
+			const auto beforeMismatch = SIE::writes;
+			assert(cache.CompileStandaloneShaderCached(request, [&] { return wrongSymbols; }, create));
+			assert(SIE::writes == beforeMismatch);
+			cache.skipUnchanged = true;
+		}
+	}
+	SIE::managed = SIE::managedAvailable = false;
 	std::ostringstream capturedLog;
 	auto previousLogger = spdlog::default_logger();
 	auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(capturedLog);

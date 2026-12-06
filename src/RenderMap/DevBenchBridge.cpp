@@ -114,6 +114,7 @@ namespace
 			{ "shaderCacheAbiId", compile.shaderCacheAbiId },
 			{ "shaderCompilerIdentity", compile.shaderCompilerIdentity },
 			{ "compileMode", compile.developerMode ? "debug" : "optimized" },
+			{ "shaderDebugInfo", compile.debugInfo },
 			{ "virtualReality", compile.virtualReality },
 			{ "compilerFlags", {
 								   { "partialPrecision", compile.partialPrecision },
@@ -125,9 +126,10 @@ namespace
 							   } },
 			{ "globalCompileState", {
 										{ "algorithm", "xxh3-128" },
-										{ "digest", compile.globalCompileStateDigest },
+										{ "digest", compile.globalCompileStateDigest.ToHex() },
 										{ "identityBasis", json::array({
 															   "compile-mode",
+															   "shader-debug-info",
 															   "virtual-reality",
 															   "partial-precision",
 															   "avoid-flow-control",

@@ -90,6 +90,14 @@ struct Feature
 namespace globals
 {
 	State* state;
+	namespace features
+	{
+		struct RenderDoc
+		{
+			bool enabled = false;
+			bool RequiresShaderDebugInfo() const { return enabled; }
+		} renderDoc;
+	}
 }
 
 namespace
@@ -352,6 +360,17 @@ namespace
 		Feature feature;
 		Feature::GetFeatureList() = { &feature };
 		const auto enabled = CaptureGlobalCompileState();
+		globals::features::renderDoc.enabled = true;
+		const auto capture = CaptureGlobalCompileState();
+		assert(capture.debugInfo && !capture.developerMode && capture.digest != enabled.digest);
+		assert(capture.reuseAbiDigest == enabled.reuseAbiDigest);
+		state.developer = true;
+		const auto developerCapture = CaptureGlobalCompileState();
+		globals::features::renderDoc.enabled = false;
+		const auto developer = CaptureGlobalCompileState();
+		assert(developer.debugInfo && developer.digest == developerCapture.digest && developer.digest != capture.digest);
+		state.developer = false;
+		assert(CaptureGlobalCompileState().digest == enabled.digest);
 		feature.loaded = false;
 		const auto disabled = CaptureGlobalCompileState();
 		assert(enabled.digest != disabled.digest && enabled.reuseAbiDigest == disabled.reuseAbiDigest);

@@ -3,6 +3,7 @@
 #include "BuildProvenance.h"
 #include "Features/GrassCollision.h"
 #include "Features/GrassLighting.h"
+#include "Features/RenderDoc.h"
 #include "Features/ReverseZ.h"
 #include "Features/UnifiedWater.h"
 #include "TruePBR.h"
@@ -46,6 +47,7 @@
 #include "Utils/ShaderCacheManifest.h"
 #include "Utils/ShaderCachePack.h"
 #include "Utils/ShaderCompiler.h"
+#include "Utils/ShaderDebugInfo.h"
 #include "Utils/ShaderDefines.h"
 #include "Utils/ShaderInclude.h"
 #include "Utils/ShaderSourceProvenance.h"
@@ -549,6 +551,7 @@ namespace SIE
 		struct GlobalCompileStateSnapshot
 		{
 			bool developerMode;
+			bool debugInfo;
 			bool isVR;
 			bool partialPrecision;
 			bool avoidFlowControl;
@@ -583,6 +586,8 @@ namespace SIE
 			std::string state;
 			if (a_snapshot.developerMode)
 				state += "D3DCOMPILE_SKIP_OPTIMIZATION;D3DCOMPILE_DEBUG;";
+			else if (a_snapshot.debugInfo)
+				state += "D3DCOMPILE_DEBUG;";
 			if (a_snapshot.isVR)
 				state += "VR;";
 			if (a_snapshot.partialPrecision)
@@ -597,8 +602,10 @@ namespace SIE
 		GlobalCompileStateSnapshot CaptureGlobalCompileState()
 		{
 			auto* state = globals::state;
+			const bool developerMode = state->IsDeveloperMode();
 			GlobalCompileStateSnapshot snapshot{
-				state->IsDeveloperMode(),
+				developerMode,
+				developerMode || globals::features::renderDoc.RequiresShaderDebugInfo(),
 				REL::Module::IsVR(),
 				state->enablePartialPrecision.load(std::memory_order_relaxed),
 				state->enableAvoidFlowControl.load(std::memory_order_relaxed),
@@ -2672,10 +2679,13 @@ namespace SIE
 			const std::string_view& name,
 			uint32_t descriptor,
 			ShaderClass shaderClass,
-			std::string_view customDefines)
+			std::string_view customDefines,
+			bool captureSymbols)
 		{
 			const auto suffixNarrow = Util::GetShaderDefinesSuffix(customDefines);
-			const std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
+			std::wstring suffix(suffixNarrow.begin(), suffixNarrow.end());
+			if (captureSymbols)
+				suffix += L"_symbols";
 
 			const auto wname = std::wstring(name.begin(), name.end());
 			switch (shaderClass) {
@@ -2692,7 +2702,8 @@ namespace SIE
 		std::wstring GetDiskPath(const std::string_view& name, uint32_t descriptor, ShaderClass shaderClass)
 		{
 			const auto shaderDefines = globals::state->GetShaderDefinesSnapshot();
-			return GetDiskPath(name, descriptor, shaderClass, shaderDefines->canonicalText);
+			return GetDiskPath(name, descriptor, shaderClass, shaderDefines->canonicalText,
+				!globals::state->IsDeveloperMode() && globals::features::renderDoc.RequiresShaderDebugInfo());
 		}
 
 		static std::string GetShaderString(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, bool hashkey, const std::array<D3D_SHADER_MACRO, 64>& defines)
@@ -2780,7 +2791,7 @@ namespace SIE
 
 		static SharedCompile AcquireSharedCompile(const std::wstring& a_path, const std::string& a_pathString,
 			const D3D_SHADER_MACRO* a_defines, const char* a_profile, uint32_t a_flags,
-			bool a_developerMode, TrackingIncludeHandler& a_includes)
+			TrackingIncludeHandler& a_includes)
 		{
 			SharedCompile result;
 			Util::ShaderInclude::File source;
@@ -2800,7 +2811,7 @@ namespace SIE
 				result.source.pop_back();
 			result.preprocessed = true;
 			// Debug bytecode must retain each source's original line information.
-			const auto keyText = a_developerMode ? result.source : Util::CompileDedupe::StripLineDirectives(result.source);
+			const auto keyText = (a_flags & D3DCOMPILE_DEBUG) ? result.source : Util::CompileDedupe::StripLineDirectives(result.source);
 			result.key = Util::CompileDedupe::MakeKey(
 				{ keyText, "main", a_profile, a_flags, BuildProvenance::GetShaderCompilerIdentity() });
 			auto acquired = GetCompileDedupe().Acquire(*result.key);
@@ -2842,10 +2853,10 @@ namespace SIE
 			} else if (shaderClass == ShaderClass::Compute) {
 				defines.push_back({ "CSHADER", nullptr });
 			}
-			if (compileState.developerMode) {
+			if (compileState.developerMode)
 				defines.push_back({ "D3DCOMPILE_SKIP_OPTIMIZATION", nullptr });
+			if (compileState.debugInfo)
 				defines.push_back({ "D3DCOMPILE_DEBUG", nullptr });
-			}
 			if (compileState.isVR)
 				defines.push_back({ "VR", nullptr });
 			for (const auto& [name, definition] : compileState.shaderDefines->defines)
@@ -2862,7 +2873,8 @@ namespace SIE
 				shader.fxpFilename,
 				descriptor,
 				shaderClass,
-				compileState.shaderDefines->canonicalText);
+				compileState.shaderDefines->canonicalText,
+				compileState.debugInfo && !compileState.developerMode);
 			const auto packCompileStateDigest = Util::ShaderDefines::CompileStateDigest(compileState.digest, defines);
 			const auto compatibility = CSX::Api::GetShaderCompatibilityRequirementSet(
 				GetShaderPackFamily(diskPath),
@@ -2898,6 +2910,8 @@ namespace SIE
 					diskPath,
 					shaderSourcePath,
 					packCompileStateDigest));
+				if (shaderBlob && !Util::ShaderDebugInfo::Matches(shaderBlob->GetBufferPointer(), shaderBlob->GetBufferSize(), compileState.debugInfo))
+					shaderBlob = nullptr;
 				if (shaderBlob) {
 					logger::debug("Loaded shader from managed pack: {}", Util::WStringToString(diskPath));
 					if (dependencyTracker && !IsSaveLoadSafeModeActive()) {
@@ -2945,7 +2959,8 @@ namespace SIE
 
 				if (diskCacheOutdated) {
 					// Fall through to recompile from source.
-				} else if (auto cached = ReadVerifiedCachedShaderBlob(diskPath); !cached) {
+				} else if (auto cached = ReadVerifiedCachedShaderBlob(diskPath); !cached ||
+																				 !Util::ShaderDebugInfo::Matches(cached->GetBufferPointer(), cached->GetBufferSize(), compileState.debugInfo)) {
 					logger::error("Failed to load {} shader {}::{:X}", magic_enum::enum_name(shaderClass), magic_enum::enum_name(type), descriptor);
 				} else {
 					shaderBlob = std::move(cached);
@@ -2998,6 +3013,8 @@ namespace SIE
 			// compile shaders — match Utils/D3D.cpp CompileShader flag policy (strictness, optional toggles, validation).
 			winrt::com_ptr<ID3DBlob> errorBlob;
 			uint32_t flags = !compileState.developerMode ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : D3DCOMPILE_DEBUG;
+			if (compileState.debugInfo)
+				flags |= D3DCOMPILE_DEBUG;
 			if (compileState.partialPrecision) {
 				flags |= D3DCOMPILE_PARTIAL_PRECISION;
 			}
@@ -3019,7 +3036,7 @@ namespace SIE
 				[&](bool a_refresh) { return GetShaderContentDigest(path, ShaderSourceRoot(), a_refresh); },
 				[&] {
 					shared.emplace(AcquireSharedCompile(path, pathString, defines.data(), GetShaderProfile(shaderClass),
-						flags, compileState.developerMode, preprocessHandler));
+						flags, preprocessHandler));
 					if (shared->key) {
 						contentIdentity = Util::ShaderContentReuse::Identity{
 							shared->key->ToHex(), compileState.reuseAbiDigest.ToHex(), compatibility.digest
@@ -3029,6 +3046,10 @@ namespace SIE
 								packCompileStateDigest, diskCacheGeneration, reuseSource);
 					}
 					shaderBlob = std::move(shared->blob);
+					if (shaderBlob && !Util::ShaderDebugInfo::Matches(shaderBlob->GetBufferPointer(), shaderBlob->GetBufferSize(), compileState.debugInfo)) {
+						shaderBlob = nullptr;
+						reuseSource = ContentReuseSource::None;
+					}
 					dedupeHit = shaderBlob != nullptr;
 					if (dedupeHit) {
 						if (reuseSource == ContentReuseSource::None)
@@ -3108,8 +3129,8 @@ namespace SIE
 				logger::debug("Shader logs:\n{}", static_cast<char*>(errorBlob->GetBufferPointer()));
 			logger::debug("Compiled shader {}:{}:{:X}", magic_enum::enum_name(type), magic_enum::enum_name(shaderClass), descriptor);
 
-			bool canShare = compileState.developerMode || dedupeHit;
-			if (!compileState.developerMode && !dedupeHit) {
+			bool canShare = compileState.debugInfo || dedupeHit;
+			if (!compileState.debugInfo && !dedupeHit) {
 				winrt::com_ptr<ID3DBlob> strippedShaderBlob;
 
 				const uint32_t stripFlags = D3DCOMPILER_STRIP_DEBUG_INFO |
@@ -3124,6 +3145,10 @@ namespace SIE
 					logger::warn("Cannot strip shader {} for sharing (HRESULT {:08X}); keeping its original bytecode", pathString, static_cast<uint32_t>(stripResult));
 				}
 			}
+			const bool symbolsMatch = Util::ShaderDebugInfo::Matches(shaderBlob->GetBufferPointer(), shaderBlob->GetBufferSize(), compileState.debugInfo);
+			canShare &= symbolsMatch;
+			if (!symbolsMatch)
+				logger::warn("Shader symbol policy mismatch for {}; keeping bytecode memory-only", pathString);
 			if (shared->ticket) {
 				try {
 					if (canShare)
@@ -3136,7 +3161,7 @@ namespace SIE
 
 			const auto sharedBlob = Util::SharedShaderBlob::Copy(*shaderBlob.get());
 			try {
-				if (sourceDigest) {
+				if (sourceDigest && symbolsMatch) {
 					cache.PersistCompiledShaderBlob(
 						sharedBlob.get(),
 						compileState.developerMode,
@@ -3166,7 +3191,7 @@ namespace SIE
 					compileState.developerMode,
 					false,
 					a_taskGeneration,
-					sourceDigest, canShare ? contentIdentity : std::nullopt)) {
+					symbolsMatch ? sourceDigest : std::nullopt, canShare ? contentIdentity : std::nullopt)) {
 				return nullptr;
 			}
 			return sharedBlob;
@@ -4522,12 +4547,14 @@ namespace SIE
 		const auto state = CaptureGlobalCompileState();
 		return {
 			.developerMode = state.developerMode,
+			.debugInfo = state.debugInfo,
 			.virtualReality = state.isVR,
 			.partialPrecision = state.partialPrecision,
 			.avoidFlowControl = state.avoidFlowControl,
 			.shaderDefinesCanonical = state.shaderDefines->canonicalText,
 			.shaderDefinesSuffix = Util::GetShaderDefinesSuffix(state.shaderDefines->canonicalText),
-			.globalCompileStateDigest = state.digest.ToHex(),
+			.globalCompileStateDigest = state.digest,
+			.shaderDefines = state.shaderDefines->defines,
 			.shaderCacheAbiId = std::string(BuildProvenance::GetShaderCacheAbiId()),
 			.shaderCompilerIdentity = BuildProvenance::GetShaderCompilerIdentity(),
 		};
@@ -4555,12 +4582,11 @@ namespace SIE
 
 		StandaloneCompileKey BuildStandaloneCompileKey(const Util::StandaloneShaderRequest& request)
 		{
-			const auto captured = CaptureGlobalCompileState();
 			const auto inputs = nlohmann::json::array({ "standalone-v1", request.source.lexically_normal().generic_string(),
 														  request.profile, request.entryPoint, request.flags })
 			                        .dump();
 			const auto packDigest = Util::ContentHash::CombineHashes(
-				Util::ShaderDefines::CompileStateDigest(captured.digest, request.macros),
+				Util::ShaderDefines::CompileStateDigest(request.globalCompileStateDigest, request.macros),
 				Util::ContentHash::HashString(inputs));
 			const auto hash = packDigest.ToHex();
 			const auto diskPath = std::format(L"Data/ShaderCache/Standalone/{}.cso", std::wstring(hash.begin(), hash.end()));
@@ -4582,6 +4608,7 @@ namespace SIE
 			!request.entryPoint || !*request.entryPoint || !compile || !createShader)
 			return false;
 
+		const bool debugInfo = (request.flags & D3DCOMPILE_DEBUG) != 0;
 		const auto diskGeneration = GetDiskCacheGeneration();
 		const auto taskGeneration = compilationSet.generation.load(std::memory_order_acquire);
 		std::optional<StandaloneCompileKey> key;
@@ -4611,7 +4638,8 @@ namespace SIE
 					}
 				}
 			}
-			if (cached && (diskGeneration != GetDiskCacheGeneration() || IsTaskStale(taskGeneration) ||
+			if (cached && (!Util::ShaderDebugInfo::Matches(cached->GetBufferPointer(), cached->GetBufferSize(), debugInfo) ||
+							  diskGeneration != GetDiskCacheGeneration() || IsTaskStale(taskGeneration) ||
 							  !IsDiskCacheActive() || cachedDigest != GetShaderContentDigest(request.source, ShaderSourceRoot(), true)))
 				cached = nullptr;
 		} catch (const std::exception& error) {
@@ -4645,7 +4673,10 @@ namespace SIE
 		if (!blob || !createShader(blob.get()))
 			return false;
 
-		if (key && sourceDigest && !IsTaskStale(taskGeneration)) {
+		const bool symbolsMatch = Util::ShaderDebugInfo::Matches(blob->GetBufferPointer(), blob->GetBufferSize(), debugInfo);
+		if (!symbolsMatch)
+			logger::warn("Standalone shader symbol policy mismatch for {}; keeping bytecode memory-only", request.source.string());
+		if (key && sourceDigest && symbolsMatch && !IsTaskStale(taskGeneration)) {
 			try {
 				PersistCompiledShaderBlob(Util::SharedShaderBlob::Copy(*blob.get()).get(), request.developerMode, key->diskPath,
 					request.source, key->looseDigest, key->packDigest, *sourceDigest, diskGeneration, true);

@@ -30,6 +30,23 @@ prerequisites, exact local and CI commands, version/update rules, validation
 gates, recovery procedures, scope boundary, and AI-agent instructions are in
 the [Prebuilt Shader Cache Runbook](./prebuilt-shader-cache.md).
 
+## RenderDoc shader symbols
+
+When RenderDoc's capture API initializes at startup, regular and standalone
+shaders request embedded source debug information. This keeps the configured
+optimization policy: Developer Mode remains a separate choice. Optimized
+variables may be unavailable in the debugger.
+
+Capture variants use distinct cache identities, so the first capture-enabled
+startup may compile shaders and consume more memory and disk space. Regular
+optimized capture files carry a `_symbols` suffix; standalone keys include
+the captured flags and macros. Ordinary optimized cache identities remain
+unchanged. Cache admission checks embedded debug chunks before reuse.
+
+The RenderDoc settings panel reports this startup policy. DevBench's
+`communityshaders.upscaling_api` action `renderdoc` reports it as
+`captureShaderDebugInfo`; it does not assert that every shader has compiled.
+
 ## Startup compilation estimates
 
 During initial startup, the compilation overlay shows elapsed time, a central

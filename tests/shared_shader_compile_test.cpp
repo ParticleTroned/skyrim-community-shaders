@@ -135,7 +135,7 @@ namespace
 			[&](bool a_refresh) { return a_refresh ? fixture.Digest() : before; },
 			[&] {
 				owner.emplace(AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), firstDefines,
-					"ps_5_0", flags, false, preprocessing));
+					"ps_5_0", flags, preprocessing));
 				assert(owner->preprocessed && owner->ticket && !owner->blob);
 				Fixture::Write(fixture.include, "#define VALUE 2\n");
 				errors = nullptr;
@@ -151,7 +151,7 @@ namespace
 
 		TrackingIncludeHandler changedIncludes(fixture.root);
 		auto changed = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), secondDefines,
-			"ps_5_0", flags, false, changedIncludes);
+			"ps_5_0", flags, changedIncludes);
 		assert(changed.ticket && !changed.blob);
 		winrt::com_ptr<ID3DBlob> changedBlob;
 		errors = nullptr;
@@ -164,7 +164,7 @@ namespace
 		Fixture::Write(fixture.include, "#define VALUE 1\n");
 		TrackingIncludeHandler reuseIncludes(fixture.root);
 		auto reused = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), secondDefines,
-			"ps_5_0", flags, false, reuseIncludes);
+			"ps_5_0", flags, reuseIncludes);
 		assert(reused.blob && !reused.ticket && !reuseIncludes.includes.empty());
 		assert(Equal(reused.blob.get(), expected.get()));
 	}
@@ -174,12 +174,12 @@ namespace
 		Fixture fixture;
 		const auto secondPath = fixture.directory / "Other.hlsl";
 		Fixture::Write(secondPath, fixture.shader);
-		for (const bool developer : { false, true }) {
+		for (const uint32_t compileFlags : { flags, uint32_t(D3DCOMPILE_DEBUG), flags | D3DCOMPILE_DEBUG }) {
 			GetCompileDedupe().Clear();
-			const auto compileFlags = developer ? D3DCOMPILE_DEBUG : flags;
+			const bool developer = (compileFlags & D3DCOMPILE_DEBUG) != 0;
 			TrackingIncludeHandler firstIncludes(fixture.root), secondIncludes(secondPath);
 			auto first = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), nullptr,
-				"ps_5_0", compileFlags, developer, firstIncludes);
+				"ps_5_0", compileFlags, firstIncludes);
 			winrt::com_ptr<ID3DBlob> blob, errors;
 			assert(SUCCEEDED(first.Compile(fixture.root.wstring(), fixture.root.string(), nullptr,
 				"ps_5_0", compileFlags, firstIncludes, blob.put(), errors.put())));
@@ -187,14 +187,14 @@ namespace
 				blob = Strip(std::move(blob));
 			first.ticket->Publish(blob->GetBufferPointer(), blob->GetBufferSize());
 			auto second = AcquireSharedCompile(secondPath.wstring(), secondPath.string(), nullptr,
-				"ps_5_0", compileFlags, developer, secondIncludes);
+				"ps_5_0", compileFlags, secondIncludes);
 			assert(second.ticket.has_value() == developer);
 			assert(static_cast<bool>(second.blob) == !developer);
 			auto otherFlags = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), nullptr,
-				"ps_5_0", compileFlags | D3DCOMPILE_AVOID_FLOW_CONTROL, developer, firstIncludes);
+				"ps_5_0", compileFlags | D3DCOMPILE_AVOID_FLOW_CONTROL, firstIncludes);
 			assert(otherFlags.ticket && !otherFlags.blob);
 			auto otherProfile = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), nullptr,
-				"vs_5_0", compileFlags, developer, firstIncludes);
+				"vs_5_0", compileFlags, firstIncludes);
 			assert(otherProfile.ticket && !otherProfile.blob);
 		}
 	}
@@ -235,7 +235,7 @@ namespace
 		D3D_SHADER_MACRO secondDefines[]{ { "UNUSED_BIT", "2" }, {} };
 		TrackingIncludeHandler includes(fixture.root), reusedIncludes(fixture.root);
 		auto owner = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), firstDefines,
-			"ps_5_0", flags, false, includes);
+			"ps_5_0", flags, includes);
 		winrt::com_ptr<ID3DBlob> blob, errors;
 		const auto result = owner.Compile(fixture.root.wstring(), fixture.root.string(), firstDefines,
 			"ps_5_0", flags, includes, blob.put(), errors.put());
@@ -244,12 +244,12 @@ namespace
 		owner.RecordFailure(result, error);
 		owner.ticket.reset();
 		auto reused = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), secondDefines,
-			"ps_5_0", flags, false, reusedIncludes);
+			"ps_5_0", flags, reusedIncludes);
 		assert(reused.compileError && !reused.blob && !reused.ticket);
 		assert(*reused.compileError == error && !reusedIncludes.includes.empty());
 		Fixture::Write(fixture.include, "#define VALUE 1\n");
 		auto fixed = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), secondDefines,
-			"ps_5_0", flags, false, reusedIncludes);
+			"ps_5_0", flags, reusedIncludes);
 		assert(fixed.ticket && !fixed.compileError);
 		errors = nullptr;
 		assert(SUCCEEDED(fixed.Compile(fixture.root.wstring(), fixture.root.string(), secondDefines,
@@ -265,7 +265,7 @@ namespace
 			D3D_SHADER_MACRO macros[]{ { "VR", nullptr }, {} };
 			const auto* defines = vr ? macros : nullptr;
 			TrackingIncludeHandler includes(fixture.root);
-			auto shared = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), defines, "ps_5_0", flags, false, includes);
+			auto shared = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), defines, "ps_5_0", flags, includes);
 			assert(shared.ticket && !shared.blob);
 			winrt::com_ptr<ID3DBlob> expected, compiled, errors;
 			assert(SUCCEEDED(D3DCompileFromFile(fixture.root.c_str(), defines, &includes, "main", "ps_5_0", flags, 0, expected.put(), errors.put())));
@@ -281,7 +281,7 @@ namespace
 		}
 		Fixture::Write(fixture.root, "#include \"Missing.hlsli\"\n");
 		TrackingIncludeHandler preprocessing(fixture.root), compilation(fixture.root);
-		auto failed = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), nullptr, "ps_5_0", flags, false, preprocessing);
+		auto failed = AcquireSharedCompile(fixture.root.wstring(), fixture.root.string(), nullptr, "ps_5_0", flags, preprocessing);
 		assert(!failed.preprocessed && !failed.ticket && !failed.blob);
 		winrt::com_ptr<ID3DBlob> blob, errors;
 		assert(FAILED(failed.Compile(fixture.root.wstring(), fixture.root.string(), nullptr, "ps_5_0", flags, compilation, blob.put(), errors.put())));

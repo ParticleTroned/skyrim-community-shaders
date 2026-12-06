@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ContentHash.h"
+
 #include <cstdint>
 #include <d3d11.h>
 #include <d3dcommon.h>
@@ -19,6 +21,7 @@ namespace Util
 		const char* entryPoint = "main";
 		uint32_t flags = 0;
 		bool developerMode = false;
+		ContentHash::Hash128 globalCompileStateDigest;
 	};
 
 	/** @brief Optional QPC accumulator separating compiler and device creation cost. */

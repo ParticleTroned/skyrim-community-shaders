@@ -4109,8 +4109,6 @@ namespace SIE
 		std::optional<Util::ContentHash::Hash128> a_sourceDigest,
 		std::optional<Util::ShaderContentReuse::Identity> a_contentIdentity)
 	{
-		auto keyWithDescriptor = SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, false);
-
 		Util::GenerationClaim::PublishOutcome outcome;
 		uint64_t liveGeneration = 0;
 		{
@@ -4137,17 +4135,20 @@ namespace SIE
 			if (outcome == Util::GenerationClaim::PublishOutcome::RejectedStaleCleanedPending) {
 				mapCV.notify_all();
 			}
-			logger::debug(
-				"Discarding stale-generation shader (task gen {}, current {}): {}",
-				a_taskGeneration.value_or(liveGeneration),
-				liveGeneration,
-				keyWithDescriptor);
+			if (spdlog::should_log(spdlog::level::debug))
+				logger::debug(
+					"Discarding stale-generation shader (task gen {}, current {}): {}",
+					a_taskGeneration.value_or(liveGeneration),
+					liveGeneration,
+					SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, false));
 			ApplyDeferredEviction(key);
 			return false;
 		}
 
 		const auto status = a_blob ? ShaderCompilationTask::Status::Completed : ShaderCompilationTask::Status::Failed;
-		logger::debug("Adding {} shader to map: {}", magic_enum::enum_name(status), keyWithDescriptor);
+		if (spdlog::should_log(spdlog::level::debug))
+			logger::debug("Adding {} shader to map: {}", magic_enum::enum_name(status),
+				SIE::SShaderCache::GetShaderString(shaderClass, shader, descriptor, false));
 		mapCV.notify_all();  // wake threads waiting on a Pending→Completed/Failed transition
 		const std::wstring path = SIE::SShaderCache::GetShaderPath(
 			shader.shaderType == RE::BSShader::Type::ImageSpace ?
@@ -6751,7 +6752,12 @@ namespace SIE
 	void ShaderCompilationTask::Perform() const
 	{
 		ZoneScoped;
-		ZoneText(GetString().c_str(), GetString().size());
+#ifdef TRACY_SUPPORT
+		if (TracyIsConnected) {
+			const auto taskString = GetString();
+			ZoneText(taskString.c_str(), taskString.size());
+		}
+#endif
 
 		if (shaderClass == ShaderClass::Vertex) {
 			ShaderCache::Instance().MakeAndAddVertexShader(shader, descriptor, GetGeneration());
@@ -7036,7 +7042,7 @@ namespace SIE
 	{
 		auto& cache = ShaderCache::Instance();
 		auto key = task.GetString();
-		auto shaderBlob = cache.GetCompletedShader(task);
+		auto shaderBlob = cache.GetCompletedShader(key);
 
 		// Determine whether this task was resolved from the disk cache or actually compiled.
 		bool wasDiskHit = cache.IsShaderLoadedFromDisk(key);

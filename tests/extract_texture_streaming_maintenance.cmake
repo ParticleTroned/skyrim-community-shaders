@@ -5,5 +5,7 @@ extract_between("${source}" "StreamingTextures::InventoryWork TextureStreaming::
     "void TextureStreaming::State::UpdatePressureDiagnostics(" "streaming_tick_under_test.h")
 extract_between("${source}" "void TextureStreaming::State::Select("
     "void TextureStreaming::State::Publish(" "streaming_select_under_test.h")
-extract_between("${source}" "void TextureStreaming::State::ServiceTransaction()"
+extract_between("${source}" "bool TextureStreaming::State::HasRetirements()"
+    "void TextureStreaming::State::QueueRetirement()" "streaming_retirement_policy_under_test.h")
+extract_between("${source}" "bool TextureStreaming::State::HasRetirements()"
     "StreamingTextures::InventoryWork TextureStreaming::State::InventoryMode()" "streaming_transaction_under_test.h")

@@ -52,7 +52,8 @@ set(_streaming_maintenance_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/streaming-
 set(_streaming_tick_header "${_streaming_maintenance_dir}/streaming_tick_under_test.h")
 set(_streaming_select_header "${_streaming_maintenance_dir}/streaming_select_under_test.h")
 set(_streaming_transaction_header "${_streaming_maintenance_dir}/streaming_transaction_under_test.h")
-add_custom_command(OUTPUT "${_streaming_tick_header}" "${_streaming_select_header}" "${_streaming_transaction_header}"
+set(_streaming_retirement_policy_header "${_streaming_maintenance_dir}/streaming_retirement_policy_under_test.h")
+add_custom_command(OUTPUT "${_streaming_tick_header}" "${_streaming_select_header}" "${_streaming_transaction_header}" "${_streaming_retirement_policy_header}"
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_streaming_maintenance_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_texture_streaming_maintenance.cmake"
@@ -62,7 +63,7 @@ add_controller_test(texture_streaming_maintenance_test TextureStreamingMaintenan
 target_sources(texture_streaming_maintenance_test PRIVATE "${_streaming_tick_header}")
 target_include_directories(texture_streaming_maintenance_test PRIVATE "${_streaming_maintenance_dir}")
 add_controller_test(texture_streaming_selection_test TextureStreamingSelection tests/texture_streaming_selection_test.cpp)
-target_sources(texture_streaming_selection_test PRIVATE "${_streaming_select_header}")
+target_sources(texture_streaming_selection_test PRIVATE "${_streaming_select_header}" "${_streaming_retirement_policy_header}")
 target_include_directories(texture_streaming_selection_test PRIVATE "${_streaming_maintenance_dir}")
 target_link_libraries(texture_streaming_selection_test PRIVATE nlohmann_json::nlohmann_json)
 

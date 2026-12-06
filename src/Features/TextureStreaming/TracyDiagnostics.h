@@ -11,6 +11,48 @@
 
 namespace StreamingTextures::TracyDiagnostics
 {
+	/** First observed required detail is separate from optional refill age. */
+	struct DetailWait
+	{
+		std::optional<std::uint64_t> requiredSince, eligibleSince;
+		std::uint32_t demandedDrop = UINT32_MAX;
+		bool Observe(bool required, std::uint32_t demanded, std::optional<bool> eligible, std::uint64_t now)
+		{
+			const auto previous = *this;
+			if (!required) {
+				requiredSince.reset();
+				eligibleSince.reset();
+			} else {
+				if (!requiredSince)
+					requiredSince = now;
+				if (eligible == false)
+					eligibleSince.reset();
+				else if (eligible == true && !eligibleSince)
+					eligibleSince = now;
+			}
+			demandedDrop = demanded;
+			return previous.requiredSince != requiredSince || previous.eligibleSince != eligibleSince ||
+			       ((previous.requiredSince || requiredSince) && previous.demandedDrop != demandedDrop);
+		}
+	};
+
+	enum class Gate
+	{
+		Transfer,
+		UploadFence,
+		Inventory,
+		Publication,
+		RetirementFence,
+		RetirementBudget,
+		DemandRejected
+	};
+	/** Deduplicate wait transitions without making or accelerating GPU queries. */
+	struct Progress
+	{
+		std::optional<Gate> gate;
+		bool submitted = false, uploadReady = false, retirementReady = false;
+	};
+
 	struct Snapshot
 	{
 		std::uint64_t readBufferBytes = 0, pixelBytes = 0, peakPayloadBytes = 0;

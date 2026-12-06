@@ -33,6 +33,13 @@
 // The disabled header must introduce neither dependencies nor diagnostic types.
 namespace StreamingTextures::TracyDiagnostics
 {
+	struct DetailWait
+	{};
+	enum class Gate
+	{
+	};
+	struct Progress
+	{};
 	struct Snapshot
 	{};
 	enum class PayloadKind

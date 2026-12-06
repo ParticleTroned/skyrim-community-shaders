@@ -68,6 +68,24 @@ namespace
 		const auto first = Trace::NextRequest();
 		Require(first && Trace::NextRequest() > first, "Request correlation IDs were reused");
 	}
+
+	void CheckRequiredDetailObservation()
+	{
+		StreamingTextures::TracyDiagnostics::DetailWait wait;
+		Require(!wait.Observe(false, 2, false, 10), "Optional refill became required detail");
+		Require(wait.Observe(true, 1, false, 20) && wait.requiredSince == 20 && !wait.eligibleSince,
+			"Blocked required detail lost its first observation");
+		Require(wait.Observe(true, 1, true, 30) && wait.requiredSince == 20 && wait.eligibleSince == 30,
+			"Eligibility replaced the required-detail timestamp");
+		Require(!wait.Observe(true, 1, std::nullopt, 40) && wait.eligibleSince == 30,
+			"Upload revalidation changed unobserved selection eligibility");
+		Require(wait.Observe(true, 0, false, 50) && wait.requiredSince == 20 && !wait.eligibleSince,
+			"More urgent demand reset the continuous required wait");
+		Require(wait.Observe(false, 0, false, 60) && !wait.requiredSince && !wait.eligibleSince,
+			"Satisfied detail retained an obsolete waiting timestamp");
+		Require(wait.Observe(true, 0, true, 70) && wait.requiredSince == 70 && wait.eligibleSince == 70,
+			"A new required episode inherited the previous wait");
+	}
 }
 
 int main()
@@ -75,6 +93,7 @@ int main()
 	try {
 		CheckSharedPayloadLifetime();
 		CheckBufferAndTransferAccounting();
+		CheckRequiredDetailObservation();
 		std::cout << "PASS: retained payload ownership, exceptional release and independent byte counters\n";
 		return 0;
 	} catch (const std::exception& error) {

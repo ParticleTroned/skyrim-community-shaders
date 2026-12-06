@@ -4,7 +4,7 @@ file(READ "${PROJECT_ROOT}/src/Features/TextureStreaming.cpp" source)
 extract_between("${source}" "template <class Get, class Set>"
     "\n}\n\nstruct TextureStreaming::State" "streaming_bindings_under_test.h")
 extract_between("${source}" "void TextureStreaming::State::Publish("
-    "void TextureStreaming::State::CancelTransaction()" "streaming_publication_under_test.h")
+    "bool TextureStreaming::State::HasRetirements()" "streaming_publication_under_test.h")
 
 extract_between("${source}" "enum class ReadKind"
     "template <class Get, class Set>" "streaming_reader_under_test.h")

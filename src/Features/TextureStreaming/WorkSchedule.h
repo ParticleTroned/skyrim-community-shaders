@@ -14,6 +14,7 @@ namespace StreamingTextures
 	inline constexpr auto RestorationBudget = std::chrono::microseconds(100);
 	inline constexpr auto PruningBudget = std::chrono::microseconds(50);
 	inline constexpr auto InventoryBudget = std::chrono::microseconds(200);
+	inline constexpr std::size_t MaximumPendingRetirements = 2;
 	enum class InventoryWork : std::uint8_t
 	{
 		Idle,

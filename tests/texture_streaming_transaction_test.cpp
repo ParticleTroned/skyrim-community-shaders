@@ -1,5 +1,6 @@
 #include "Features/TextureStreaming/Diagnostics.h"
 #include "Features/TextureStreaming/GeometryDemand.h"
+#include "Features/TextureStreaming/WorkSchedule.h"
 #include "commonlib_d3d_bridge_fake.h"
 #include <algorithm>
 #include <array>
@@ -41,7 +42,13 @@ struct ResourcePointer
 struct Context
 {
 	HRESULT retirementResult = S_FALSE;
-	HRESULT GetData(void*, void*, unsigned, unsigned) { return retirementResult; }
+	unsigned fences = 0, polls = 0;
+	void End(void*) { ++fences; }
+	HRESULT GetData(void*, void*, unsigned, unsigned)
+	{
+		++polls;
+		return retirementResult;
+	}
 };
 struct Device
 {
@@ -96,7 +103,12 @@ struct Memory
 		static Memory value;
 		return value;
 	}
-	Snapshot Sample(Device*, unsigned = 0, bool = false) { return snapshot; }
+	unsigned forcedSamples = 0;
+	Snapshot Sample(Device*, unsigned = 0, bool force = false)
+	{
+		forcedSamples += force;
+		return snapshot;
+	}
 	bool TryReserveStreaming(Device*, std::uint64_t bytes, bool refill, bool required, std::uint64_t reserve)
 	{
 		++reservationCalls;
@@ -166,6 +178,8 @@ struct TextureStreaming
 		{
 			ResourcePointer texture, view, copySource;
 			unsigned advances = 0;
+			HRESULT result = S_FALSE;
+			bool submitted = false;
 			HRESULT Begin(Device*, const TextureDescription&, int, unsigned)
 			{
 				texture.value = view.value = this;
@@ -178,12 +192,12 @@ struct TextureStreaming
 			HRESULT Advance(Context*, int, std::uint64_t)
 			{
 				++advances;
-				return S_FALSE;
+				return result;
 			}
 			HRESULT AdvanceCopy(Context*, std::uint64_t)
 			{
 				++advances;
-				return S_FALSE;
+				return result;
 			}
 		};
 		struct Transaction
@@ -191,6 +205,8 @@ struct TextureStreaming
 			ReadResult payload;
 			Upload upload;
 			bool reservation = false, published = false, replacementCommitted = false, terrainConsumer = false;
+			bool retirementFailed = false;
+			Context* context = nullptr;
 			ResourcePointer oldTexture, oldView, retirement;
 			std::uint64_t logicalReductionBytes = 0;
 		};
@@ -209,6 +225,7 @@ struct TextureStreaming
 		std::map<std::uint64_t, Record> records;
 		std::vector<int> frontier;
 		std::optional<Transaction> transaction;
+		std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingRetirements> retirements;
 		Memory::Snapshot memory;
 		StreamingTextures::Diagnostics diagnostics;
 		StreamingTextures::PressureEpisode pressureEpisode;
@@ -228,17 +245,28 @@ struct TextureStreaming
 			return result;
 		}
 		unsigned Target(const Record&, unsigned demanded) const { return std::min(demanded, targetLimit); }
-		void CancelTransaction()
-		{
-			++cancelled;
-			transaction.reset();
-		}
+		void CancelTransaction();
+		bool HasRetirements() const;
+		bool RetirementBackpressure() const;
+		bool IsRetiring(std::uint64_t serial) const;
+		void QueueRetirement();
+		HRESULT Retire(Transaction&);
+		void ServiceRetirements();
 		void Fail(std::string reason)
 		{
 			++failures;
 			detail = std::move(reason);
 		}
-		void Publish(Record&, Transaction&) { ++publications; }
+		void Publish(Record&, Transaction& work)
+		{
+			++publications;
+			work.published = work.replacementCommitted = true;
+			work.oldTexture = work.upload.texture;
+			work.oldView = work.upload.view;
+			work.upload.texture.Reset();
+			work.upload.view.Reset();
+			work.context->End(work.retirement.Get());
+		}
 		void ServiceTransaction();
 	};
 };
@@ -254,6 +282,7 @@ TextureStreaming::State MakeState(Engine& engine, unsigned resident, unsigned ta
 	Memory::Get() = {};
 	globals::d3d::testDevice = {};
 	globals::d3d::immediateContext = {};
+	globals::d3d::context = &globals::d3d::immediateContext;
 	globals::frameState = {};
 	clockNow = 10000;
 	TextureStreaming::State state;
@@ -414,12 +443,118 @@ void CheckRejection()
 	Require(!priority.transaction && priority.cancelled == 1 && priority.diagnostics.lastBlock == Block::PriorityWork,
 		"Priority work failed to cancel a refill after admission");
 }
+void CheckInventoryYield()
+{
+	Engine engine;
+	auto state = MakeState(engine, 0, 1, 2);
+	state.frontier.push_back(1);
+	state.transaction->upload.result = S_OK;
+	state.ServiceTransaction();
+	Require(!state.transaction && state.HasRetirements() && state.cancelled == 1 && !state.publications,
+		"An inventory-gated shrink retained the active upload or published unsafe detail");
+	auto& pending = state.retirements[0];
+	Require(pending && pending->reservation && pending->oldTexture && pending->oldView &&
+				pending->context == globals::d3d::context && globals::d3d::context->fences == 1,
+		"Yielded work lost its resources, reservation or owning completion fence");
+	Require(state.IsRetiring(42) && !state.IsRetiring(43) && !state.RetirementBackpressure(),
+		"One retirement blocked unrelated work or lost per-resource exclusivity");
+	state.ServiceRetirements();
+	Require(pending && pending->oldTexture && !Memory::Get().forcedSamples,
+		"Pending GPU work released resources or sampled post-release memory prematurely");
+	globals::d3d::context->retirementResult = S_OK;
+	Memory::Get().snapshot.fresh = false;
+	state.ServiceRetirements();
+	Require(pending && pending->reservation && !pending->oldTexture && !pending->oldView && Memory::Get().forcedSamples == 1,
+		"Completed work released its reservation without a fresh post-release memory observation");
+	Memory::Get().snapshot.fresh = true;
+	state.ServiceRetirements();
+	Require(!state.HasRetirements() && !state.IsRetiring(42) && state.diagnostics.retiredCancelledUploads == 1,
+		"A completed cancellation did not release its bounded slot exactly once");
+}
+
+void CheckRetirementOverlap()
+{
+	Engine engine;
+	auto state = MakeState(engine, 2, 0, 0);
+	auto& pending = state.retirements[0].emplace();
+	pending.payload.request.serial = 90;
+	pending.context = globals::d3d::context;
+	pending.published = pending.reservation = true;
+	pending.retirement.value = &engine;
+	pending.oldTexture.value = &engine;
+	state.ServiceTransaction();
+	Require(state.transaction && state.transaction->upload.advances == 1 && Memory::Get().lastRequired &&
+				state.retirements[0] && state.retirements[0]->oldTexture,
+		"Unrelated GPU retirement blocked a required restoration or released old resources");
+	state.transaction->upload.result = S_OK;
+	state.frontier.push_back(1);
+	state.ServiceTransaction();
+	Require(state.publications == 1 && !state.transaction && state.retirements[1] && !state.cancelled,
+		"A required restore waited for inventory or failed to queue its retirement");
+	Require(state.RetirementBackpressure(), "A full bounded retirement queue did not apply backpressure");
+	state.transaction.emplace();
+	state.transaction->published = true;
+	state.transaction->payload.request.serial = 100;
+	state.QueueRetirement();
+	Require(state.transaction && state.transaction->payload.request.serial == 100 && state.retirements[0]->payload.request.serial == 90 &&
+				state.retirements[1]->payload.request.serial == 42,
+		"Queue saturation overwrote pending work or dropped its lossless fallback");
+	state.transaction.reset();
+	state.reading = true;
+	state.reader.result.emplace();
+	state.ServiceTransaction();
+	Require(state.reading && state.reader.result && !state.transaction,
+		"Retirement backpressure consumed a completed reader result without a free pipeline slot");
+}
+
+void CheckRetirementFailureAndContext()
+{
+	Engine engine;
+	auto state = MakeState(engine, 2, 0, 0);
+	state.transaction.reset();
+	Context original, replacement;
+	auto& pending = state.retirements[0].emplace();
+	pending.context = &original;
+	pending.published = pending.reservation = true;
+	pending.retirement.value = pending.oldTexture.value = &engine;
+	globals::d3d::context = &replacement;
+	original.retirementResult = E_UNEXPECTED;
+	state.enabled = false;
+	++state.epoch;
+	state.ServiceRetirements();
+	Require(original.polls == 1 && replacement.polls == 0 && state.retirements[0] && pending.oldTexture && pending.reservation &&
+				state.RetirementBackpressure() && state.diagnostics.lastBlock == Block::RetirementFailed,
+		"Failed or old-device retirement lost ownership or admitted more work");
+	original.retirementResult = S_OK;
+	state.ServiceRetirements();
+	Require(!state.HasRetirements() && !state.RetirementBackpressure() && original.polls == 2 && replacement.polls == 0,
+		"Valid completion on the original context failed to recover retirement");
+	globals::d3d::context = &globals::d3d::immediateContext;
+}
+
+void CheckPartialCancellation()
+{
+	Engine engine;
+	auto state = MakeState(engine, 0, 1, 2);
+	state.ServiceTransaction();
+	Require(state.transaction && !state.transaction->upload.submitted && state.transaction->upload.advances == 1,
+		"Partial-cancellation fixture did not enter an unfinished transfer");
+	state.CancelTransaction();
+	Require(!state.transaction && state.retirements[0] && state.retirements[0]->oldTexture && state.retirements[0]->reservation &&
+				globals::d3d::context->fences == 1,
+		"An unfinished submission bypassed safe GPU retirement during cancellation");
+}
+
 int main()
 {
 	try {
 		CheckAdmission();
 		CheckRevalidation();
 		CheckRejection();
+		CheckInventoryYield();
+		CheckRetirementOverlap();
+		CheckRetirementFailureAndContext();
+		CheckPartialCancellation();
 		std::cout << "PASS: transaction demand reuse, required/optional admission, freshness, revalidation and failure paths\n";
 		return 0;
 	} catch (const std::exception& error) {

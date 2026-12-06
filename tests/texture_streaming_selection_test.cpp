@@ -102,6 +102,7 @@ struct TextureStreaming
 		struct Transaction
 		{
 			bool published = false;
+			bool retirementFailed = false;
 			struct
 			{
 				ReadRequest request;
@@ -118,6 +119,7 @@ struct TextureStreaming
 		} options;
 		bool reading = false, enabled = true;
 		std::optional<Transaction> transaction;
+		std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingRetirements> retirements;
 		Memory::Snapshot memory;
 		StreamingTextures::Diagnostics diagnostics;
 		StreamingTextures::WorkSchedule workSchedule;
@@ -134,9 +136,13 @@ struct TextureStreaming
 		}
 		unsigned Target(const Record& record, unsigned) const { return record.target; }
 		void Defer(Block block, const Record&) { diagnostics.Defer(block); }
+		bool HasRetirements() const;
+		bool RetirementBackpressure() const;
+		bool IsRetiring(std::uint64_t serial) const;
 		void Select(Deadline, Selection);
 	};
 };
+#include "streaming_retirement_policy_under_test.h"
 #include "streaming_select_under_test.h"
 
 void Require(bool value, const char* message)
@@ -192,6 +198,19 @@ int main()
 		active.records.at(3).sourceValidated = true;
 		active.Select(unlimited, Selection::Full);
 		Require(active.transaction && active.transaction->payload.request.serial == 3, "Full inventory failed to admit a validated reduction");
+		active.transaction.reset();
+		active.retirements[0].emplace().payload.request.serial = 1;
+		active.records.at(2).target = 0;
+		active.records.at(2).demand = 0;
+		active.Select(unlimited, Selection::Reduced);
+		Require(active.reading && active.reader.request.serial == 2,
+			"Per-resource retirement exclusivity blocked unrelated required detail or selected a retiring serial");
+		active.reading = false;
+		active.retirements[1].emplace();
+		const auto visits = active.records.at(2).visits;
+		active.Select(unlimited, Selection::Reduced);
+		Require(!active.reading && active.records.at(2).visits == visits && active.diagnostics.lastBlock == Block::RetirementPending,
+			"Retirement saturation admitted a reader job or evaluated more candidates");
 		std::cout << "PASS: production selection budgets, learning completion, disjoint lanes, preview protection and restoration priority\n";
 		return 0;
 	} catch (const std::exception& error) {

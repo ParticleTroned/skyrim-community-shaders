@@ -140,6 +140,8 @@ struct TextureStreaming
 			} payload;
 		};
 		std::optional<Transaction> transaction;
+		bool pendingRetirement = false;
+		bool HasRetirements() const { return pendingRetirement; }
 		struct Reader
 		{
 			void ClearCache() {}
@@ -253,6 +255,11 @@ int main()
 		for (unsigned i = 0; i < 3; ++i) Frame(state);
 		Require(state.transaction && state.serviced == retirementService + 3, "Idle monitoring stranded upload or retirement work");
 		state.transaction.reset();
+		state.pendingRetirement = true;
+		const auto queuedService = state.serviced;
+		for (unsigned i = 0; i < 3; ++i) Frame(state);
+		Require(state.serviced == queuedService + 3, "Idle monitoring stranded a separate retirement queue");
+		state.pendingRetirement = false;
 		Frame(state);
 		const auto drainedOwnership = Util::ownershipAttempts;
 		Frame(state);

@@ -474,6 +474,7 @@ void OverlayRenderer::RenderOverlay(
 	}
 
 	if (ShouldSkipRendering(menu, !drawableOverlays.empty())) {
+		globals::features::performanceOverlay.SetFrameStatisticsVisible(false);
 		io.ClearInputKeys();
 		io.ClearEventsQueue();
 		globals::features::vr.DiscardQueuedImGuiClickOwners();
@@ -485,8 +486,9 @@ void OverlayRenderer::RenderOverlay(
 	HandleFontReload(menu, cachedFontSize, currentFontSize);
 	InitializeImGuiFrame(menu, acceptsInput);
 	auto& performanceOverlay = globals::features::performanceOverlay;
-	if (ABTestingManager::GetSingleton()->IsEnabled() ||
-		std::ranges::find(drawableOverlays, &performanceOverlay) != drawableOverlays.end()) {
+	const bool performanceVisible = std::ranges::find(drawableOverlays, &performanceOverlay) != drawableOverlays.end();
+	performanceOverlay.SetFrameStatisticsVisible(performanceVisible && performanceOverlay.settings.ShowFPS);
+	if (ABTestingManager::GetSingleton()->IsEnabled() || performanceVisible) {
 		performanceOverlay.UpdateGraphValues();
 	}
 	HandleABTesting();

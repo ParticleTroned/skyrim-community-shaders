@@ -287,7 +287,7 @@ void PerformanceOverlay::DrawSettings()
 			Util::AddTooltip("Adds an outline around the overlay to separate it from the game view.");
 			Util::Widgets::SliderFloat("FPS Smoothing", &this->settings.UpdateInterval,
 				Settings::kMinUpdateInterval, Settings::kMaxUpdateInterval, "%.3f seconds", ImGuiSliderFlags_AlwaysClamp);
-			Util::AddTooltip("The FPS readout updates every frame. Longer smoothing times steady it; shorter times follow changes faster. The Avg readout uses the frame history.");
+			Util::AddTooltip("The FPS readout updates every frame. Longer smoothing times steady it; shorter times follow changes faster. Avg and 1% Low use a separate five-second render-frame window; statistics refresh at this interval, capped at four times per second.");
 			Util::Widgets::SliderInt("Frame History Size", &this->settings.FrameHistorySize,
 				this->settings.kMinFrameHistorySize, this->settings.kMaxFrameHistorySize, "%d", ImGuiSliderFlags_AlwaysClamp);
 
@@ -317,21 +317,20 @@ void PerformanceOverlay::LoadSettings(json& j)
 	// Bound loaded values before either history buffer can allocate storage.
 	this->settings.FrameHistorySize = std::clamp(this->settings.FrameHistorySize, Settings::kMinFrameHistorySize, Settings::kMaxFrameHistorySize);
 	this->settings.UpdateInterval = Util::ClampFinite(this->settings.UpdateInterval, Settings::kMinUpdateInterval, Settings::kMaxUpdateInterval, Settings{}.UpdateInterval);
-	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
-	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
+	ResizeFrameHistory();
 }
 
 void PerformanceOverlay::RestoreDefaultSettings()
 {
 	this->settings = PerformanceOverlay::Settings{};
 	// Reset runtime buffers/state to match defaults
-	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
-	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
+	ResizeFrameHistory();
 	this->state.smoothFps = 0.0f;
 	this->state.smoothFrameTimeMs = 0.0f;
 	this->state.postFGSmoothFps = 0.0f;
 	this->state.postFGSmoothFrameTimeMs = 0.0f;
 	this->state.frameSampler.Reset();
+	this->state.frameStatistics.Reset();
 	this->state.graphSampleGate.Reset();
 	this->state.minFrameTime = 1000.0f;
 	this->state.maxFrameTime = 0.0f;
@@ -358,9 +357,9 @@ void PerformanceOverlay::DataLoaded()
 	REX::W32::QueryPerformanceFrequency(&this->state.frequency);
 	this->state.overlayTimingFrequency.QuadPart = this->state.frequency;
 	this->state.frameSampler.Reset();
+	this->state.frameStatistics.Reset();
 	this->state.graphSampleGate.Reset();
-	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
-	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
+	ResizeFrameHistory();
 }
 
 void PerformanceOverlay::DrawOverlay()
@@ -458,7 +457,9 @@ void PerformanceOverlay::DrawOverlay()
 			fpsText = std::format("Raw FPS: {:.1f} ({:.2f} ms)", this->state.smoothFps, this->state.smoothFrameTimeMs);
 		}
 		const float fpsWidth = ImGui::CalcTextSize(fpsText.c_str()).x;
-		minWidth = std::max(minWidth, fpsWidth + Settings::kLabelPadding * scale);
+		const float statsWidth = ImGui::CalcTextSize(FrameStatisticsText().c_str()).x;
+		const float labelWidth = ImGui::CalcTextSize("Est. Post-FG FPS:").x;
+		minWidth = std::max(minWidth, (std::max(fpsWidth, statsWidth) + labelWidth + ImGui::GetStyle().CellPadding.x * 4) * settings.TextSize);
 	}
 	if (this->settings.ShowDrawCalls || this->settings.ShowRenderTargets) {
 		minWidth = std::max(minWidth, Settings::kDrawCallsTableWidth * scale * this->settings.TextSize);
@@ -635,6 +636,19 @@ void PerformanceOverlay::UpdateRenderTargetCapture()
 }
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
+json PerformanceOverlay::GetFrameStatisticsDiagnostics() const
+{
+	const auto& stats = state.frameStatistics.GetResult();
+	return { { "active", state.frameStatistics.IsActive() }, { "ready", stats.ready },
+		{ "windowSeconds", PerformanceOverlayTiming::FrameStatistics::kWindowMs / 1000.0 },
+		{ "sampledSeconds", stats.coverageMs / 1000.0 }, { "sampleCount", stats.samples },
+		{ "capacityLimited", stats.capacityLimited },
+		{ "averageFps", stats.ready ? json(stats.averageFps) : json(nullptr) },
+		{ "onePercentLowFps", stats.ready ? json(stats.onePercentLowFps) : json(nullptr) },
+		{ "lowDefinition", "1000 / discrete P99 render-frame milliseconds" },
+		{ "includesGeneratedFrames", false } };
+}
+
 json PerformanceOverlay::GetRenderTargetDiagnostics() const
 {
 	json result = { { "enabled", settings.ShowRenderTargets }, { "overlayEnabled", settings.ShowInOverlay },
@@ -663,25 +677,29 @@ json PerformanceOverlay::GetRenderTargetDiagnostics() const
 void PerformanceOverlay::DrawFPS()
 {
 	if (ImGui::BeginTable("FrametimeTargets", 2, ImGuiTableFlags_SizingStretchProp)) {
-		ImGui::TableSetupColumn("##prop", ImGuiTableColumnFlags_WidthFixed, ImGui::GetTextLineHeight() * 5);
+		ImGui::TableSetupColumn("##prop", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(this->state.isFrameGenerationActive ? "Est. Post-FG FPS:" : "FPS:").x);
 		ImGui::TableSetupColumn("##value");
 
 		ImGui::TableNextColumn();
 		ImGui::Text(this->state.isFrameGenerationActive ? "Raw FPS:" : "FPS:");
 		ImGui::TableNextColumn();
 
-		// Check if buffer is full for the avg
-		auto frameData = this->state.frameTimeHistory.GetData();
-		size_t validFrameCount = std::count_if(frameData.begin(), frameData.end(), [](float ft) { return ft > 0.0f; });
-		bool bufferIsFull = validFrameCount == frameData.size();
+		ImGui::Text("%.1f (%.2f ms)", this->state.smoothFps, this->state.smoothFrameTimeMs);
 
-		if (bufferIsFull) {
-			float avgFrameTime = std::accumulate(frameData.begin(), frameData.end(), 0.0f) / frameData.size();
-			float avgFps = (avgFrameTime > 0.001f) ? 1000.0f / avgFrameTime : 0.0f;
-			ImGui::Text("%.1f (%.2f ms) | Avg: %.1f", this->state.smoothFps, this->state.smoothFrameTimeMs, avgFps);
-		} else {
-			ImGui::Text("%.1f (%.2f ms)", this->state.smoothFps, this->state.smoothFrameTimeMs);
-		}
+		ImGui::TableNextColumn();
+		ImGui::TextUnformatted("Avg:");
+		ImGui::TableNextColumn();
+		ImGui::TextUnformatted(FrameStatisticsText().c_str());
+		const auto& stats = state.frameStatistics.GetResult();
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip(
+				"Render frames only, including hitches; generated frames are excluded.\n"
+				"Average is frames / time. 1%% Low is 1000 / the discrete 99th-percentile frame time,\n"
+				"not the average of the slowest 1%%. The window retains whole frames covering\n"
+				"approximately five seconds, with at least one second required during warmup.\n"
+				"Displayed sample: %zu frames over %.2f seconds.%s",
+				stats.samples, stats.coverageMs / 1000.0,
+				stats.capacityLimited ? "\nSample capacity exceeded; values are withheld until five-second coverage recovers." : "");
 
 		if (this->state.isFrameGenerationActive) {
 			ImGui::TableNextColumn();
@@ -2136,11 +2154,36 @@ void PerformanceOverlay::UpdateSummaryTestData(float smoothedFrameTime, float ot
 // PERFORMANCE OVERLAY STATE MANAGEMENT
 // ============================================================================
 
+void PerformanceOverlay::ResizeFrameHistory()
+{
+	if (state.frameTimeHistory.GetData().size() != static_cast<size_t>(settings.FrameHistorySize)) {
+		state.frameTimeHistory.Resize(settings.FrameHistorySize);
+		state.graphMoments.Rebuild(state.frameTimeHistory.GetData());
+	}
+	state.postFGFrameTimeHistory.Resize(settings.FrameHistorySize);
+}
+
+const std::string& PerformanceOverlay::FrameStatisticsText()
+{
+	if (frameStatisticsTextRevision != state.frameStatistics.Revision()) {
+		frameStatisticsTextRevision = state.frameStatistics.Revision();
+		const auto& stats = state.frameStatistics.GetResult();
+		if (stats.capacityLimited)
+			frameStatisticsText = "-- | 1% Low: -- (capacity limit)";
+		else if (!stats.ready)
+			frameStatisticsText = "-- | 1% Low: -- (warming up)";
+		else
+			frameStatisticsText = std::format("{:.1f} | 1% Low: {:.1f}", stats.averageFps, stats.onePercentLowFps);
+	}
+	return frameStatisticsText;
+}
+
 void PerformanceOverlay::UpdateGraphValues()
 {
 	if (!globals::state) {
 		state.frameSampler.Reset();
 		state.graphSampleGate.Reset();
+		state.frameStatistics.Reset();
 		return;
 	}
 	const auto frame = globals::state->frameCount;
@@ -2150,8 +2193,7 @@ void PerformanceOverlay::UpdateGraphValues()
 	state.isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
 	settings.FrameHistorySize = std::clamp(settings.FrameHistorySize, Settings::kMinFrameHistorySize, Settings::kMaxFrameHistorySize);
 	settings.UpdateInterval = Util::ClampFinite(settings.UpdateInterval, Settings::kMinUpdateInterval, Settings::kMaxUpdateInterval, Settings{}.UpdateInterval);
-	state.frameTimeHistory.Resize(settings.FrameHistorySize);
-	state.postFGFrameTimeHistory.Resize(settings.FrameHistorySize);
+	ResizeFrameHistory();
 
 	LARGE_INTEGER counter{};
 	if (!QueryPerformanceCounter(&counter))
@@ -2166,6 +2208,8 @@ void PerformanceOverlay::UpdateGraphValues()
 	state.postFGSmoothFrameTimeMs = state.isFrameGenerationActive ? state.smoothFrameTimeMs / Settings::kFrameGenerationMultiplier : 0;
 	state.postFGSmoothFps = state.isFrameGenerationActive ? state.smoothFps * Settings::kFrameGenerationMultiplier : 0;
 
+	state.frameStatistics.Update(frame, validSample, state.frameTimeMs, settings.UpdateInterval);
+
 	// Warmup excludes reopen/clock gaps from graphs while text resumes on the next valid frame.
 	if (!validSample)
 		state.graphSampleGate.Reset();
@@ -2175,6 +2219,7 @@ void PerformanceOverlay::UpdateGraphValues()
 	if (sampleGraph) {
 		const float oldFrameTime = state.frameTimeHistory.GetData()[state.frameTimeHistory.GetHeadIdx()];
 		state.frameTimeHistory.Push(state.frameTimeMs);
+		state.graphMoments.Replace(oldFrameTime, state.frameTimeMs, state.frameTimeHistory.GetData());
 
 		if (state.frameTimeMs > state.maxFrameTime) {
 			state.maxFrameTime = state.frameTimeMs;
@@ -2193,17 +2238,8 @@ void PerformanceOverlay::UpdateGraphValues()
 		  graphMax = Settings::kGraphSpreadMultiplier * kDefaultFrameTimeMs;
 	// Calculate mean and standard deviation for normalized graph range
 	if (!state.frameTimeHistory.GetData().empty()) {
-		// Calculate average frame time
-		avgFrameTime = std::accumulate(state.frameTimeHistory.GetData().begin(), state.frameTimeHistory.GetData().end(), 0.0f) / state.frameTimeHistory.GetData().size();
-
-		// Calculate standard deviation
-		float variance = 0.0f;
-		for (float ft : state.frameTimeHistory.GetData()) {
-			float diff = ft - avgFrameTime;
-			variance += diff * diff;
-		}
-		variance /= state.frameTimeHistory.GetData().size();
-		stdDev = std::sqrt(variance);
+		avgFrameTime = static_cast<float>(state.graphMoments.Mean());
+		stdDev = static_cast<float>(state.graphMoments.StandardDeviation(state.frameTimeHistory.GetData().size()));
 
 		// Calculate graph range
 		float spread = std::clamp(stdDev * Settings::kGraphSpreadMultiplier, Settings::kGraphMinSpread, Settings::kGraphMaxSpread);

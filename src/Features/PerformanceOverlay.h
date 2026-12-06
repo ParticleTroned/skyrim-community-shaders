@@ -4,6 +4,7 @@
 #include "OverlayFeature.h"
 #include "PerformanceOverlay/ABTesting/ABTestAggregator.h"
 #include "PerformanceOverlay/DrawCallRow.h"
+#include "PerformanceOverlay/FrameStatistics.h"
 #include "PerformanceOverlay/FrameTiming.h"
 #include "Utils/GraphSampleGate.h"
 #include "Utils/PerfUtils.h"
@@ -135,6 +136,8 @@ struct PerformanceOverlay : OverlayFeature
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	/** Owner-thread inspection; does not request background capture. */
 	json GetRenderTargetDiagnostics() const;
+	/** Owner-thread snapshot of visible render-frame statistics; never starts collection. */
+	json GetFrameStatisticsDiagnostics() const;
 #endif
 	// Settings persistence and defaults
 	void SaveSettings(json& j) override;
@@ -147,6 +150,8 @@ struct PerformanceOverlay : OverlayFeature
 	// ============================================================================
 	/** Samples each render frame once, updates smoothed readouts, and gates graph history after gaps. */
 	void UpdateGraphValues();
+	/** Enables statistics only for the visible FPS view, independently of A/B timing. */
+	void SetFrameStatisticsVisible(bool visible) { state.frameStatistics.SetActive(visible); }
 	void DrawFPS();
 	void DrawVRAM();
 	void DrawPostFGFrameTimeGraph();
@@ -198,6 +203,8 @@ struct PerformanceOverlay : OverlayFeature
 		CircularBuffer<float> frameTimeHistory;
 		CircularBuffer<float> postFGFrameTimeHistory;
 		Util::GraphSampleGate graphSampleGate;
+		PerformanceOverlayTiming::GraphMoments graphMoments;
+		PerformanceOverlayTiming::FrameStatistics frameStatistics;
 
 		// State flags
 		bool isFrameGenerationActive = false;
@@ -278,6 +285,11 @@ struct PerformanceOverlay : OverlayFeature
 	Settings settings;
 
 private:
+	/** Keeps graph moments synchronized with buffer resizing. */
+	void ResizeFrameHistory();
+	const std::string& FrameStatisticsText();
+	std::uint64_t frameStatisticsTextRevision = 0;
+	std::string frameStatisticsText = "-- | 1% Low: -- (warming up)";
 	void DrawRenderTargetControl();
 	void DrawRenderTargets(bool profilingView);
 	bool overlayRenderTargetsRequested = false;

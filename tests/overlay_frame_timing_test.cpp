@@ -1,3 +1,4 @@
+#include "Features/PerformanceOverlay/FrameStatistics.h"
 #include "Features/PerformanceOverlay/FrameTiming.h"
 #include "Utils/GraphSampleGate.h"
 
@@ -5,7 +6,9 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <random>
 #include <stdexcept>
+#include <vector>
 
 namespace
 {
@@ -110,6 +113,118 @@ namespace
 				Near(sampler.SmoothedFrameTimeMs(), 20);
 		}
 	}
+
+	void CheckWindowStatistics()
+	{
+		using PerformanceOverlayTiming::FrameStatistics;
+		for (int rate : { 30, 60, 90, 120, 240 }) {
+			FrameStatistics stats;
+			stats.SetActive(true);
+			for (std::uint32_t frame = 0; frame < rate * 12; ++frame)
+				stats.Update(frame, true, 1000.0f / rate, .5f);
+			const auto result = stats.GetResult();
+			Require(result.ready && !result.capacityLimited);
+			Require(result.coverageMs >= 5000 && result.coverageMs < 5000 + 1000.0 / rate + .001);
+			Near(result.averageFps, rate);
+			Near(result.onePercentLowFps, rate);
+			stats.SetActive(false);
+			stats.Update(9999, true, 5000, .5f);
+			Require(!stats.GetResult().ready && stats.GetResult().samples == 0);
+		}
+		FrameStatistics stats;
+		stats.SetActive(true);
+		for (std::uint32_t frame = 0; frame <= 100; ++frame)
+			stats.Update(frame, true, 10, .25f);
+		Require(stats.GetResult().ready);
+		Near(stats.GetResult().averageFps, 100);
+		const auto before = stats.GetResult().samples;
+		stats.Update(100, false, 5000, .25f);
+		Require(stats.GetResult().samples == before);
+		stats.Update(102, true, 10000, .25f);
+		Require(!stats.GetResult().ready);
+		stats.Update(103, true, 1000, .25f);
+		Near(stats.GetResult().averageFps, 1);
+		Near(stats.GetResult().onePercentLowFps, 1);
+		stats.Update(104, false, 10, .25f);
+		Require(!stats.GetResult().ready);
+		for (float invalid : { 0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+			stats.Reset();
+			stats.Update(0, true, 10, .25f);
+			stats.Update(1, true, invalid, .25f);
+			Require(!stats.GetResult().ready && stats.GetResult().samples == 0);
+		}
+		stats.Reset();
+		stats.Update(UINT32_MAX, true, 10, .25f);
+		stats.Update(0, true, 1000, .25f);
+		Require(stats.GetResult().ready);
+	}
+
+	void CheckPercentileAndCapacity()
+	{
+		using PerformanceOverlayTiming::FrameStatistics;
+		FrameStatistics stats;
+		stats.SetActive(true);
+		stats.Update(0, true, 250, .25f);
+		for (std::uint32_t frame = 1; frame <= 21; ++frame)
+			stats.Update(frame, true, frame == 20 ? 500.0f : frame == 21 ? 1000.0f :
+																		   250.0f,
+				.25f);
+		Require(stats.GetResult().samples == 16 && stats.GetResult().coverageMs == 5000);
+		Near(stats.GetResult().averageFps, 3.2);
+		Near(stats.GetResult().onePercentLowFps, 2);
+
+		stats.Reset();
+		stats.Update(0, true, 10, .25f);
+		stats.Update(1, true, 1e21f, .25f);
+		for (std::uint32_t frame = 2; frame <= 501; ++frame)
+			stats.Update(frame, true, 10, .25f);
+		Require(stats.GetResult().samples == 500 && stats.GetResult().coverageMs == 5000);
+		Near(stats.GetResult().averageFps, 100);
+
+		stats.Reset();
+		for (std::uint32_t frame = 0; frame <= FrameStatistics::kCapacity + 1; ++frame)
+			stats.Update(frame, true, 1, .001f);
+		Require(stats.GetResult().capacityLimited && !stats.GetResult().ready);
+		for (std::uint32_t frame = FrameStatistics::kCapacity + 2; frame < FrameStatistics::kCapacity + 202; ++frame)
+			stats.Update(frame, true, 10, .001f);
+		Require(!stats.GetResult().capacityLimited && stats.GetResult().ready && stats.GetResult().coverageMs >= 5000);
+
+		stats.Reset();
+		std::size_t lastCount = 0;
+		std::uint32_t lastRefresh = 0;
+		for (std::uint32_t frame = 0; frame <= 400; ++frame) {
+			stats.Update(frame, true, 10, .001f);
+			if (stats.GetResult().samples != lastCount) {
+				Require(frame - lastRefresh >= 25);
+				lastRefresh = frame;
+				lastCount = stats.GetResult().samples;
+			}
+		}
+	}
+
+	void CheckGraphMoments()
+	{
+		PerformanceOverlayTiming::GraphMoments moments;
+		std::mt19937 random(3022);
+		for (std::size_t count : { 1u, 120u, 600u, 1800u }) {
+			std::vector<float> values(count, 0);
+			moments.Rebuild(values);
+			for (std::size_t frame = 0; frame < count * 5; ++frame) {
+				const auto index = frame % count;
+				const float old = values[index];
+				values[index] = frame == count ? 1e21f : 1 + (random() % 10000) / 100.0f;
+				moments.Replace(old, values[index], values);
+				double mean = 0;
+				for (double value : values)
+					mean += value / count;
+				double variance = 0;
+				for (double value : values)
+					variance += (value - mean) * (value - mean) / count;
+				Require(std::abs(moments.Mean() - mean) <= std::max(1e-6, std::abs(mean) * 1e-10));
+				Require(std::abs(moments.StandardDeviation(count) - std::sqrt(variance)) <= std::max(1e-6, std::sqrt(variance) * 1e-10));
+			}
+		}
+	}
 }
 
 int main()
@@ -118,4 +233,7 @@ int main()
 	CheckContinuity();
 	CheckInvalidInput();
 	CheckGraphWarmup();
+	CheckWindowStatistics();
+	CheckPercentileAndCapacity();
+	CheckGraphMoments();
 }

@@ -58,6 +58,9 @@ constexpr float kDefaultFrameTimeMs = 1000.0f / kDefaultFPS;
 
 namespace
 {
+	constexpr auto kOtherFrameTimeTooltip = "Elapsed frame time not attributed to shader draws, clamped to zero. GPU timings are measured separately and can overlap these intervals.";
+	constexpr auto kCSPassesTooltip = "GPU time spent in CSX render passes while pass profiling is visible. This can overlap CPU wall-clock categories; do not add it to them.";
+
 	std::string RenderTargetBindingName(uint32_t depthStencil, uint32_t renderTarget)
 	{
 		std::string name;
@@ -145,12 +148,13 @@ auto MakeMetricColumn(const auto& theme, auto valueGetter, auto colorGetter, aut
   * @brief Calculates summary data (Other frame time, percentages, cost per call) from measured sum
   * @param smoothedFrameTime The total smoothed frame time
   * @param measuredSum The sum of measured frame times
-  * @return Tuple of (otherFrameTime, otherPercent, totalCostPerCall)
+  * @return Tuple of (nonnegative otherFrameTime, otherPercent, totalCostPerCall)
   */
 static std::tuple<float, float, float> CalculateSummaryData(float smoothedFrameTime, float measuredSum)
 {
 	float totalSmoothedDrawCalls = globals::state->GetTotalSmoothedDrawCalls();
-	float otherFrameTime = Util::CalculateOtherFrameTime(smoothedFrameTime, measuredSum);
+	// Independently sampled timings can briefly exceed the total frame time.
+	float otherFrameTime = std::max(0.0f, Util::CalculateOtherFrameTime(smoothedFrameTime, measuredSum));
 	float otherPercent = Util::CalculatePercentage(otherFrameTime, smoothedFrameTime);
 	float totalCostPerCall = Util::CalculateCostPerCall(smoothedFrameTime, totalSmoothedDrawCalls);
 	return { otherFrameTime, otherPercent, totalCostPerCall };
@@ -988,10 +992,10 @@ void PerformanceOverlay::ConvertABTestResultsToRows(const std::vector<Aggregated
 					row.tooltip = "Total frame time.";
 					break;
 				case SpecialShaderType::Other:
-					row.tooltip = "Unattributed frame time: UI, post-processing, engine work and GPU activity the overlay does not measure by shader type.";
+					row.tooltip = kOtherFrameTimeTooltip;
 					break;
 				case SpecialShaderType::CSPasses:
-					row.tooltip = "GPU time spent in CSX render passes while pass profiling is visible.";
+					row.tooltip = kCSPassesTooltip;
 					break;
 				}
 			}
@@ -1799,13 +1803,9 @@ std::pair<std::vector<DrawCallRow>, std::vector<DrawCallRow>> PerformanceOverlay
 	});
 
 	auto [otherFrameTime, otherPercent, totalCostPerCall] = CalculateSummaryData(smoothedFrameTime, measuredSum);
-	if (std::abs(otherFrameTime) < 1e-4f)
-		otherFrameTime = 0.0f;
 
 	float csPassesTime = this->settings.ShowCSPasses && globals::profiler ? globals::profiler->GetTotalTimeMs() : 0.0f;
 	float csPercent = smoothedFrameTime > 0.0f ? (csPassesTime / smoothedFrameTime) * 100.0f : 0.0f;
-	float remainingOtherTime = this->settings.ShowCSPasses ? std::max(0.0f, otherFrameTime - csPassesTime) : otherFrameTime;
-	float remainingOtherPercent = smoothedFrameTime > 0.0f ? (remainingOtherTime / smoothedFrameTime) * 100.0f : otherPercent;
 
 	std::optional<float> otherTestFrameTime, otherTestCostPerCall, totalTestFrameTime, totalTestCostPerCall;
 	auto itOther = this->testData.find(magic_enum::enum_integer(SpecialShaderType::Other));
@@ -1821,13 +1821,13 @@ std::pair<std::vector<DrawCallRow>, std::vector<DrawCallRow>> PerformanceOverlay
 	DrawCallRow csPassesRow = {
 		"CSX Passes:", magic_enum::enum_integer(SpecialShaderType::CSPasses), kDrawCallsNotApplicable, csPassesTime, csPercent,
 		0.0f,
-		std::string("GPU time spent in CSX render passes while pass profiling is visible."),
+		std::string(kCSPassesTooltip),
 		true, std::nullopt, std::nullopt
 	};
 	DrawCallRow otherRow = {
-		"Other:", magic_enum::enum_integer(SpecialShaderType::Other), kDrawCallsNotApplicable, remainingOtherTime, remainingOtherPercent,
+		"Other:", magic_enum::enum_integer(SpecialShaderType::Other), kDrawCallsNotApplicable, otherFrameTime, otherPercent,
 		0.0f,
-		std::string("Unattributed frame time: UI, post-processing, engine work and GPU activity outside measured shader types and visible CSX pass timings."),
+		std::string(kOtherFrameTimeTooltip),
 		true, otherTestFrameTime, otherTestCostPerCall
 	};
 	// Always use the actual total frame time for live data

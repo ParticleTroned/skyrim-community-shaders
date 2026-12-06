@@ -86,16 +86,19 @@ namespace
 		entries.erase(it);
 	}
 
-	/** @brief Removes an array-only water entry while the water-system lock is held. */
+	/** @brief Removes tile-created or array-only entries; firstNew is the post-repair size before native AddWater, under the water-system lock. */
 	template <class Entry>
-	void RemoveOrphanedEntry(RE::BSTArray<RE::NiPointer<Entry>>& entries, const Entry* entry)
+	void RemoveOrphanedEntry(RE::BSTArray<RE::NiPointer<Entry>>& entries, const Entry* entry, std::uint32_t firstNew)
 	{
 		if (!entry)
 			return;
 
 		const auto it = std::ranges::find_if(entries, [&](const auto& candidate) { return candidate.get() == entry; });
 		// The removed water object may have been the sole owner of an entry absent from this array.
-		if (it == entries.end() || (*it)->GetRefCount() != 1)
+		if (it == entries.end())
+			return;
+		// Temporary references do not own a new entry's raw tile material.
+		if (static_cast<std::uint32_t>(it - entries.begin()) < firstNew && (*it)->GetRefCount() != 1)
 			return;
 
 		EraseEntry(entries, it);
@@ -1200,6 +1203,13 @@ namespace
 		}
 	}
 
+	/** @brief Repairs both registries before native initialization; the caller holds the water-system lock. */
+	void RepairSharedWaterMaterials(RE::TESWaterSystem& waterSystem, const UnifiedWaterReflectionCapture& captures)
+	{
+		RepairSharedMaterials(waterSystem, waterSystem.waterReflections, &RE::TESWaterObject::reflections, captures);
+		RepairSharedMaterials(waterSystem, waterSystem.waterNormals, &RE::TESWaterObject::normals, captures);
+	}
+
 	RE::TESWaterReflections* FindDynamicReflection(RE::TESWaterSystem& waterSystem)
 	{
 		for (const auto& reflection : waterSystem.waterReflections) {
@@ -1220,16 +1230,18 @@ void UnifiedWater::TESWaterSystem_AddWater::thunk(RE::TESWaterSystem* waterSyste
 
 void UnifiedWater::TESWaterSystem_AddWater::InitializeLocked(RE::TESWaterSystem* waterSystem, RE::NiAVObject* water, RE::TESWaterForm* waterType, float waterHeight, const RE::BSTArray<RE::NiPointer<RE::BSMultiBoundAABB>>* multiBounds, bool noDisplacement, bool isProcedural)
 {
-	const auto& captures = globals::features::unifiedWater.reflectionCapture;
-	RepairSharedMaterials(*waterSystem, waterSystem->waterReflections, &RE::TESWaterObject::reflections, captures);
-	RepairSharedMaterials(*waterSystem, waterSystem->waterNormals, &RE::TESWaterObject::normals, captures);
+	RepairSharedWaterMaterials(*waterSystem, globals::features::unifiedWater.reflectionCapture);
 	func(waterSystem, water, waterType, waterHeight, multiBounds, noDisplacement, isProcedural);
 }
 
 bool UnifiedWater::InitializeWaterMaterial(RE::TESWaterSystem& waterSystem, RE::BSTriShape* shape, RE::TESWaterForm* form, float height)
 {
+	RepairSharedWaterMaterials(waterSystem, reflectionCapture);
+	// Repairs can erase earlier entries, so capture boundaries only after repair.
+	const auto firstNewReflection = waterSystem.waterReflections.size();
+	const auto firstNewNormals = waterSystem.waterNormals.size();
 	const auto count = waterSystem.waterObjects.size();
-	TESWaterSystem_AddWater::InitializeLocked(&waterSystem, shape, form, height, nullptr, true, false);
+	TESWaterSystem_AddWater::func(&waterSystem, shape, form, height, nullptr, true, false);
 	if (waterSystem.waterObjects.size() <= count || !waterSystem.waterObjects.back() ||
 		waterSystem.waterObjects.back()->shape.get() != shape)
 		return false;
@@ -1238,10 +1250,11 @@ bool UnifiedWater::InitializeWaterMaterial(RE::TESWaterSystem& waterSystem, RE::
 	const auto normals = waterSystem.waterObjects.back()->normals.get();
 	const auto property = GetWaterProperty(shape);
 	// AddWater may borrow another tile's reflection; only pin a verified material.
-	reflectionCapture.Retain(reflections, property);
+	const bool retainedReflection = reflectionCapture.Retain(reflections, property);
 	waterSystem.waterObjects.pop_back();
-	RemoveOrphanedEntry(waterSystem.waterReflections, reflections);
-	RemoveOrphanedEntry(waterSystem.waterNormals, normals);
+	if (!retainedReflection)
+		RemoveOrphanedEntry(waterSystem.waterReflections, reflections, firstNewReflection);
+	RemoveOrphanedEntry(waterSystem.waterNormals, normals, firstNewNormals);
 	return property && property->material;
 }
 

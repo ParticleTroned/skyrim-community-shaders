@@ -114,6 +114,59 @@ namespace
 		}
 		Require(tracker.Retire(1, false, retired) == 1);
 	}
+
+	void CheckBucketOwnershipAndCompaction()
+	{
+		Tracker<Owner, 4> tracker;
+		std::array<Owner, 4> retired;
+		std::array<Owner, 5> lights;
+		std::array<std::weak_ptr<int>, 5> lifetimes;
+		Signature signature;
+		Require(tracker.ShouldWalk(nullptr, signature, 10, 600));
+		Require(!tracker.RecordWalk({}, signature, 10));
+		tracker.Forget(nullptr);
+		for (std::size_t i = 0; i < lights.size(); ++i) {
+			lights[i] = std::make_shared<int>(static_cast<int>(i));
+			lifetimes[i] = lights[i];
+			Require(tracker.RecordWalk(lights[i], signature, 10) == (i < 4));
+		}
+		Require(tracker.Size() == 4 && lights[4].use_count() == 1);
+		for (std::size_t i = 0; i < 4; ++i)
+			Require(!tracker.ShouldWalk(lights[i].get(), signature, 11, 600));
+		Require(tracker.ShouldWalk(lights[4].get(), signature, 11, 600));
+		tracker.Forget(lights[4].get());
+		Require(tracker.Retire(11, false, retired) == 0);
+
+		tracker.Forget(lights[1].get());
+		Require(tracker.Retire(11, false, retired) == 1 && retired[0] == lights[1]);
+		Require(tracker.Size() == 3 && lights[1].use_count() == 2);
+		retired = {};
+		Require(lights[1].use_count() == 1);
+		Require(tracker.RecordWalk(lights[2], signature, 11));
+		Require(tracker.Size() == 3 && lights[2].use_count() == 2);
+		Require(tracker.RecordWalk(lights[4], signature, 11));
+		Require(tracker.Size() == 4 && lights[4].use_count() == 2);
+
+		tracker.Forget(lights[0].get());
+		tracker.Forget(lights[3].get());
+		Require(tracker.Retire(11, false, retired) == 2);
+		Require(tracker.Size() == 2);
+		Require(!tracker.ShouldWalk(lights[2].get(), signature, 12, 600));
+		Require(!tracker.ShouldWalk(lights[4].get(), signature, 12, 600));
+		lights = {};
+		Require(lifetimes[1].expired());
+		Require(!lifetimes[0].expired() && !lifetimes[3].expired());
+		retired = {};
+		Require(lifetimes[0].expired() && lifetimes[3].expired());
+		Require(!lifetimes[2].expired() && !lifetimes[4].expired());
+		Require(tracker.Retire(12, true, retired) == 2 && tracker.Size() == 0);
+		Require(!lifetimes[2].expired() && !lifetimes[4].expired());
+		retired = {};
+		Require(lifetimes[2].expired() && lifetimes[4].expired());
+		Require(tracker.Retire(12, true, retired) == 0);
+		Require(tracker.RecordWalk(std::make_shared<int>(6), signature, 13));
+		Require(tracker.Size() == 1 && tracker.Retire(13, true, retired) == 1);
+	}
 }
 
 int main()
@@ -122,6 +175,7 @@ int main()
 		CheckCadenceAndInputs();
 		CheckOwnershipAndRetirement();
 		CheckCollisionsAndReplacement();
+		CheckBucketOwnershipAndCompaction();
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

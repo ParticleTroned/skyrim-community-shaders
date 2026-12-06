@@ -92,6 +92,7 @@ struct Context
 {
 	ID3D11ComputeShader* shader = nullptr;
 	unsigned builds = 0, culls = 0, maps = 0, unmaps = 0, cleanups = 0;
+	std::array<unsigned, 3> buildGroups{}, cullGroups{};
 	std::array<ID3D11Buffer*, 7> constants{};
 	unsigned colourUnbinds = 0;
 	std::array<std::byte, 1024 * 96> upload{};
@@ -119,8 +120,10 @@ struct Context
 	void ClearUnorderedAccessViewUint(ID3D11UnorderedAccessView* view, const unsigned*) { ++view->clears; }
 	void Dispatch(unsigned x, unsigned y, unsigned z)
 	{
-		if (x && y && z)
+		if (x && y && z) {
 			shader->building ? ++builds : ++culls;
+			(shader->building ? buildGroups : cullGroups) = { x, y, z };
+		}
 	}
 	int Map(ID3D11Buffer*, unsigned, unsigned, unsigned, D3D11_MAPPED_SUBRESOURCE* mapped)
 	{
@@ -277,6 +280,23 @@ int main()
 			Require(lighting.clusteredLightsAvailable && context.builds == builds + 1 && context.culls == culls + 1, "Valid-size recovery omitted a fresh build");
 			Require(lighting.clusterSize[0] == (vr ? 17u : 34u), "Runtime eye width was not respected");
 		}
+		const auto originalSize = globals::testState.screenSize;
+		for (bool vr : { false, true }) {
+			globals::game::isVR = vr;
+			for (const auto& test : {
+					 std::array<unsigned, 6>{ 1, 1, 1, 1, 1, 8 },
+					 { 65, 129, 3, 1, 1, 8 },
+					 { 2048, 2048, 512, 2, 2, 8 },
+					 { 2064, 2208, 578, 3, 3, 8 },
+					 { 2448, 2448, 761, 3, 3, 8 },
+					 { 8192, 8192, 8192, 8, 8, 8 } }) {
+				globals::testState.screenSize = { float(test[0] * (vr ? 2 : 1)), float(test[1]) };
+				lighting.Upload();
+				Require(context.buildGroups == std::array<unsigned, 3>{ test[2], 1, 1 }, "Cluster build dispatch disagrees with the flattened shader");
+				Require(context.cullGroups == std::array<unsigned, 3>{ test[3], test[4], test[5] }, "Cluster culling lost its 3D dispatch");
+			}
+		}
+		globals::testState.screenSize = originalSize;
 		const auto builds = context.builds;
 		lighting.lightBuildingCB->failUpdate = true;
 		bool failed = false;

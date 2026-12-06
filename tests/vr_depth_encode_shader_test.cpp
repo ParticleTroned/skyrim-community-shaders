@@ -61,6 +61,7 @@ namespace
 				set(base + 5, 6, .5f, 3, 4);     // A donor tie must retain the centre vector.
 				set(base + 9, 1, .75f, 80, 0);   // Equal depth is not a donor.
 				set(base + 9, 4, .875f, 90, 0);  // Farther depth is not a donor.
+				set(base + 8, 7, 0, 1, 0);       // Mask classification must cross group and crop boundaries.
 			}
 			set(eyeWidth - 1, 2, .125f, 50, 0);
 			set(eyeWidth, 8, .125f, 100, 0);  // Opposite-eye motion must remain excluded.

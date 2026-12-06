@@ -28,12 +28,23 @@ RWTexture2D<float2> MotionVectorOutput : register(u2);
 RWTexture2D<float> DepthOutput : register(u3);
 #endif
 
+#if defined(DLSS)
+static const uint kEncodeDepthTileDim = 12;
+groupshared float DepthTile[kEncodeDepthTileDim * kEncodeDepthTileDim];
+groupshared float2 MotionTile[kEncodeDepthTileDim * kEncodeDepthTileDim];
+#endif
+
 float IsMaskedDepth(float depth)
 {
 	return (DepthOrder::Reversed ? depth >= 1.0 - MaskDepthThreshold : depth <= MaskDepthThreshold) ? 1.0 : 0.0;
 }
 
-float ComputeMaskEdgeFactor(uint2 sourcePos)
+float ComputeMaskEdgeFactor(uint2 sourcePos
+#if defined(DLSS)
+	,
+	uint2 tileCenter
+#endif
+)
 {
 	static const int2 offsets[4] = {
 		int2(1, 0),
@@ -42,7 +53,11 @@ float ComputeMaskEdgeFactor(uint2 sourcePos)
 		int2(0, -1)
 	};
 
+#if defined(DLSS)
+	float centerMasked = IsMaskedDepth(DepthTile[tileCenter.y * kEncodeDepthTileDim + tileCenter.x]);
+#else
 	float centerMasked = IsMaskedDepth(DepthMask[sourcePos]);
+#endif
 	float edge = 0.0;
 
 	[unroll] for (uint i = 0; i < 4; ++i)
@@ -51,7 +66,12 @@ float ComputeMaskEdgeFactor(uint2 sourcePos)
 		if (!IsEncodeTextureSourceSampleInBounds(samplePos, int2(TrueSamplingDim), SourceSamplingXBounds))
 			continue;
 
+#if defined(DLSS)
+		const uint2 tilePos = uint2(int2(tileCenter) + offsets[i]);
+		float neighborMasked = IsMaskedDepth(DepthTile[tilePos.y * kEncodeDepthTileDim + tilePos.x]);
+#else
 		float neighborMasked = IsMaskedDepth(DepthMask[samplePos]);
+#endif
 		edge = max(edge, abs(neighborMasked - centerMasked));
 	}
 
@@ -67,25 +87,26 @@ float ComputeSeamFactor(uint2 sourcePos)
 	return saturate((seamHalfWidth - seamDistance) / seamHalfWidth);
 }
 
-#if defined(DLSS)
-static const uint kEncodeDepthTileDim = 12;
-groupshared float DepthTile[kEncodeDepthTileDim * kEncodeDepthTileDim];
-#endif
-
 [numthreads(8, 8, 1)] void main(uint3 dispatchID : SV_DispatchThreadID
 #if defined(DLSS)
-	, uint3 groupThreadID : SV_GroupThreadID
+	,
+	uint3 groupThreadID : SV_GroupThreadID
 #endif
 ) {
 #if defined(DLSS)
 	const int2 tileOrigin = int2(dispatchID.xy - groupThreadID.xy) + int2(SourceOffset + 0.5) - 2;
 	const uint lane = groupThreadID.y * 8 + groupThreadID.x;
-	for (uint index = lane; index < kEncodeDepthTileDim * kEncodeDepthTileDim; index += 8 * 8) {
+	[unroll] for (uint index = lane; index < kEncodeDepthTileDim * kEncodeDepthTileDim; index += 8 * 8)
+	{
 		const int2 samplePos = tileOrigin + int2(index % kEncodeDepthTileDim, index / kEncodeDepthTileDim);
 		float sampleDepth = 0.0;
-		if (IsEncodeTextureSourceSampleInBounds(samplePos, int2(TrueSamplingDim), SourceSamplingXBounds))
+		float2 sampleMotion = 0.0;
+		if (IsEncodeTextureSourceSampleInBounds(samplePos, int2(TrueSamplingDim), SourceSamplingXBounds)) {
 			sampleDepth = DepthMask[samplePos];
+			sampleMotion = MotionVectorMask[samplePos];
+		}
 		DepthTile[index] = sampleDepth;
+		MotionTile[index] = sampleMotion;
 	}
 	// Partial groups must populate the full-eye halo before inactive output lanes leave.
 	GroupMemoryBarrierWithGroupSync();
@@ -109,8 +130,12 @@ groupshared float DepthTile[kEncodeDepthTileDim * kEncodeDepthTileDim];
 	float transparencyCompositionMask = NormalsWaterMask[sourcePos].z;
 	float reactiveMask = taaMask.x * 0.1 + taaMask.y;
 
-#if defined(DLSS) || defined(FSR)
+#if defined(DLSS)
+	float2 motionVector = MotionTile[tileCenter.y * kEncodeDepthTileDim + tileCenter.x];
+#elif defined(FSR)
 	float2 motionVector = MotionVectorMask[sourcePos];
+#endif
+#if defined(DLSS) || defined(FSR)
 	float2 outputMotionVector = motionVector;
 #endif
 
@@ -136,7 +161,7 @@ groupshared float DepthTile[kEncodeDepthTileDim * kEncodeDepthTileDim];
 
 			// Take neighbor if it's longer AND closer
 			if (FrameBuffer::IsNearerDepth(neighborDepth, depth)) {
-				float2 neighborMotionVector = MotionVectorMask[samplePos];
+				float2 neighborMotionVector = MotionTile[tilePos.y * kEncodeDepthTileDim + tilePos.x];
 
 				// Square motion vector for length
 				float motionLengthSq = dot(neighborMotionVector, neighborMotionVector);
@@ -154,7 +179,12 @@ groupshared float DepthTile[kEncodeDepthTileDim * kEncodeDepthTileDim];
 
 	if (VRSeamHardening > 0.5) {
 		float seamFactor = ComputeSeamFactor(sourcePos);
-		float maskEdgeFactor = ComputeMaskEdgeFactor(sourcePos);
+		float maskEdgeFactor = ComputeMaskEdgeFactor(sourcePos
+#if defined(DLSS)
+			,
+			tileCenter
+#endif
+		);
 
 #if defined(DLSS) || defined(FSR)
 		// Reduce temporal reprojection confidence near eye seam and HMD mask edges.

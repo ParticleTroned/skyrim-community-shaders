@@ -3,6 +3,7 @@
 #include "../../Utils/ComIdentity.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <d3d11.h>
 
 namespace SSS
@@ -16,11 +17,18 @@ namespace SSS
 			UINT width = 0;
 			UINT height = 0;
 			UINT enabled = 0;
-			UINT padding = 0;
+			float aoPower = 0;
+			float aoFadeStart = 0;
+			float aoFadeScale = 0;
+			float aoCullDistance = 0;
+			UINT aoResolved = 0;
 
 			bool operator==(const Control&) const = default;
 		};
-		static_assert(sizeof(Control) == 16);
+		static_assert(sizeof(Control) == 32);
+		static_assert(offsetof(Control, aoPower) == 12);
+		static_assert(offsetof(Control, aoFadeStart) == 16);
+		static_assert(offsetof(Control, aoResolved) == 28);
 
 		DeferredInput() = default;
 		DeferredInput(const DeferredInput&) = delete;

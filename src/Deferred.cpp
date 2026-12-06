@@ -190,7 +190,7 @@ void Deferred::SetupDiffuseInputBuffer()
 		desc.ByteWidth = sizeof(SSS::DeferredInput::Control);
 		diffuseInputCB = std::make_unique<ConstantBuffer>(desc, "Deferred::DiffuseInputCB");
 	} catch (const std::exception& e) {
-		logger::warn("[Deferred] Using the SSS copy path because diffuse input constants could not be allocated: {}", e.what());
+		logger::warn("[Deferred] Composite constants unavailable; using the SSS copy path and skipping AO: {}", e.what());
 	}
 }
 
@@ -773,6 +773,14 @@ void Deferred::DeferredPasses()
 	} else {
 		sssInput.Materialize();
 	}
+	if (ssgi_ao) {
+		// Use the render-owned constants that produced this frame's linear AO.
+		diffuseInput.aoPower = ssgi.ssgiCBData.AOPower;
+		diffuseInput.aoFadeStart = ssgi.ssgiCBData.DepthFadeRange.x;
+		diffuseInput.aoFadeScale = ssgi.ssgiCBData.DepthFadeScaleConst;
+		diffuseInput.aoCullDistance = ssgi.ssgiCBData.VRCullDistance;
+		diffuseInput.aoResolved = ssgi.ssgiCBData.AOOutputResolved;
+	}
 
 	// Deferred Composite
 	{
@@ -790,7 +798,7 @@ void Deferred::DeferredPasses()
 			REX::W32::AsReal(albedo.SRV),
 			REX::W32::AsReal(normalRoughness.SRV),
 			REX::W32::AsReal(masks.SRV),
-			dynamicCubemaps.loaded || REL::Module::IsVR() ? Util::GetCurrentSceneDepthSRV(false) : nullptr,
+			dynamicCubemaps.loaded || REL::Module::IsVR() || ssgi_ao ? Util::GetCurrentSceneDepthSRV(false) : nullptr,
 			dynamicCubemaps.loaded ? REX::W32::AsReal(reflectance.SRV) : nullptr,
 			dynamicCubemaps.loaded ? dynamicCubemaps.GetPublishedCubemap() : nullptr,
 			dynamicCubemaps.loaded ? dynamicCubemaps.GetPublishedCubemap(true) : nullptr,

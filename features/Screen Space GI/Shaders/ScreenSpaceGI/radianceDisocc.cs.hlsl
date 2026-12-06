@@ -14,11 +14,11 @@ Texture2D<half4> srcCurrNormal : register(t2);
 Texture2D<half3> srcPrevGeo : register(t3);  // maybe half-res
 Texture2D<float4> srcMotionVec : register(t4);
 Texture2D<unorm float> srcAccumFrames : register(t5);  // maybe half-res
-Texture2D<half> srcPrevAo : register(t6);              // maybe half-res
+Texture2D<float> srcPrevAo : register(t6);             // maybe half-res
 #ifdef GI
-Texture2D<half4> srcPrevIlY : register(t7);            // maybe half-res
-Texture2D<half2> srcPrevIlCoCg : register(t8);         // maybe half-res
-Texture2D<half4> srcPrevGISpecular : register(t9);    // maybe half-res
+Texture2D<half4> srcPrevIlY : register(t7);         // maybe half-res
+Texture2D<half2> srcPrevIlCoCg : register(t8);      // maybe half-res
+Texture2D<half4> srcPrevGISpecular : register(t9);  // maybe half-res
 #endif
 
 #ifdef GI
@@ -38,11 +38,9 @@ RWTexture2D<float4> outRemappedPrevGISpecular : register(u5);
 
 void readHistory(
 	uint eyeIndex, float curr_depth, float3 curr_pos, int2 pixCoord, float bilinear_weight,
-	inout half prev_ao, inout half4 prev_y, inout half2 prev_co_cg, inout half3 prev_ambient, inout float accum_frames, inout half4 prev_gi_specular, inout float wsum)
+	inout float prev_ao, inout half4 prev_y, inout half2 prev_co_cg, inout half3 prev_ambient, inout float accum_frames, inout half4 prev_gi_specular, inout float wsum)
 {
-#ifdef VR
-	pixCoord = ClampPixelCoordToEye(pixCoord, eyeIndex, OUT_FRAME_DIM);
-#endif
+	pixCoord = ClampHistoryPixelCoord(pixCoord, eyeIndex);
 	const float2 uv = (pixCoord + .5) * RCP_OUT_FRAME_DIM;
 	const float2 screen_pos = Stereo::ConvertFromStereoUV(uv, eyeIndex);
 	if (any(screen_pos < 0) || any(screen_pos > 1))
@@ -82,6 +80,8 @@ void readHistory(
 };
 
 [numthreads(8, 8, 1)] void main(const uint2 pixCoord : SV_DispatchThreadID) {
+	if (any(pixCoord >= uint2(OUT_FRAME_DIM)))
+		return;
 	const float2 frameScale = FrameDim * RcpTexDim;
 
 	const float2 uv = (pixCoord + .5) * RCP_OUT_FRAME_DIM;
@@ -95,7 +95,7 @@ void readHistory(
 	float2 prev_uv = Stereo::ConvertToStereoUV(prev_screen_pos, eyeIndex);
 
 	half3 prev_ambient = 0;
-	half prev_ao = 0;
+	float prev_ao = 0;
 	half4 prev_y = 0;
 	half2 prev_co_cg = 0;
 	half4 prev_gi_specular = 0;
@@ -108,16 +108,22 @@ void readHistory(
 #ifdef GI
 		outRadianceDisocc[pixCoord] = half3(0, 0, 0);
 #endif
+#ifdef TEMPORAL_DENOISER
 		outAccumFrames[pixCoord] = 1.0 / 255.0;
-#ifdef GI
+		outRemappedAo[pixCoord] = 0;
+#	ifdef GI
 		outRemappedIlY[pixCoord] = half4(0, 0, 0, 0);
 		outRemappedIlCoCg[pixCoord] = half2(0, 0);
+#		ifdef GI_SPECULAR
+		outRemappedPrevGISpecular[pixCoord] = 0;
+#		endif
+#	endif
 #endif
 		return;
 	}
 
 #ifdef REPROJECTION
-	if ((curr_depth <= DepthFadeRange.y) && !(any(prev_screen_pos < 0) || any(prev_screen_pos > 1))) {
+	if ((curr_depth <= DepthFadeRange.y) && all(isfinite(prev_screen_pos)) && !(any(prev_screen_pos < 0) || any(prev_screen_pos > 1))) {
 		// float3 curr_normal = GBuffer::DecodeNormal(srcCurrNormal[pixCoord]);
 		// curr_normal = ViewToWorldVector(curr_normal, FrameBuffer::CameraViewInverse[eyeIndex]);
 		float3 curr_pos = ScreenToViewPosition(screen_pos, curr_depth, eyeIndex);
@@ -141,7 +147,7 @@ void readHistory(
 			prev_ao, prev_y, prev_co_cg, prev_ambient, accum_frames, prev_gi_specular, wsum);
 
 		if (wsum > 1e-2) {
-			float rcpWsum = rcp(wsum + EPSILON_WEIGHT_SUM);
+			float rcpWsum = rcp(wsum);
 #	ifdef TEMPORAL_DENOISER
 			prev_ao *= rcpWsum;
 #		ifdef GI
@@ -166,22 +172,24 @@ void readHistory(
 #endif
 
 #ifdef TEMPORAL_DENOISER
-	float prevAccum = accum_frames * 255;
-	if (wsum < 1e-2)
-		prevAccum *= 0.5;
-
-	float2 motionVec = prev_screen_pos - screen_pos;
-	float motionLen = length(motionVec);
-	float maxAccumFrames = (float)MaxAccumFrames;
-	float motionMaxAccum = lerp(maxAccumFrames, max(maxAccumFrames * 0.25, 4.0), saturate(motionLen * 20));
+	float prevAccum = wsum > 1e-2 ? accum_frames * 255.0 : 0.0;
+	// Limit motion multiplied by history to about 16 pixels at 2160 lines.
+#	ifdef VR
+	const float eyeAspect = 0.5 * FrameDim.x * RcpFrameDim.y;
+#	else
+	const float eyeAspect = FrameDim.x * RcpFrameDim.y;
+#	endif
+	float2 motionVec = (prev_screen_pos - screen_pos) * float2(eyeAspect, 1.0);
+	float motionSpeed = all(isfinite(motionVec)) ? length(motionVec) : 1.0;
+	float motionMaxAccum = min(max((16.0 / 2160.0) / max(motionSpeed, 1e-6), 2.0), MaxAccumFrames);
 
 	accum_frames = max(1, min(prevAccum + 1, motionMaxAccum));
 	outAccumFrames[pixCoord] = accum_frames / 255.0;
 	outRemappedAo[pixCoord] = prev_ao;
-#ifdef GI
+#	ifdef GI
 	outRemappedIlY[pixCoord] = prev_y;
 	outRemappedIlCoCg[pixCoord] = prev_co_cg;
 	outRemappedPrevGISpecular[pixCoord] = prev_gi_specular;
-#endif
+#	endif
 #endif
 }

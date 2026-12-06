@@ -34,6 +34,7 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
 #include "Common/Math.hlsli"
+#include "Common/ScreenSpaceAO.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
 #include "ScreenSpaceGI/StereoReproject.hlsli"
 #include "ScreenSpaceGI/common.hlsli"
@@ -67,20 +68,7 @@ float GetDepthFade(float depth)
 
 float GetVRCullFade(float depth)
 {
-#ifdef VR
-	static const float kVRCullFadeFraction = 0.2;
-	static const float kVRCullFadeBandMin = 200.0;
-	static const float kVRCullFadeBandMax = 1200.0;
-
-	if (VRCullDistance <= 0.0)
-		return 1.0;
-
-	float fadeBand = clamp(VRCullDistance * kVRCullFadeFraction, kVRCullFadeBandMin, kVRCullFadeBandMax);
-	float fadeStart = VRCullDistance - fadeBand;
-	return 1.0 - smoothstep(fadeStart, VRCullDistance, depth);
-#else
-	return 1.0;
-#endif
+	return ScreenSpaceAO::CullFade(depth, VRCullDistance);
 }
 
 // Engine-specific screen & temporal noise loader
@@ -174,7 +162,7 @@ void CalculateGI(
 	//////////////////////////////////////////////////////////////////
 
 	uint2 noiseCoord = uint2(normalizedScreenPos * OUT_FRAME_DIM);
-	const float2 localNoise = SpatioTemporalNoise(noiseCoord, FrameIndex);
+	const float2 localNoise = SpatioTemporalNoise(noiseCoord, SharedData::FrameCount);
 	const float noiseSlice = localNoise.x;
 	const float noiseStep = localNoise.y;
 
@@ -252,7 +240,7 @@ void CalculateGI(
 		float angularScale = rcpNumSlices;
 #if defined(OCU_EFFECT_FOVEATION) && defined(TEMPORAL_DENOISER)
 		if (OCUEffectPolicy.w > 0 && numSlices < NumSlices) {
-			sampleSlice = (slice + FrameIndex) % NumSlices;
+			sampleSlice = (slice + SharedData::FrameCount) % NumSlices;
 			angularScale = rcp((float)NumSlices);
 		}
 #endif
@@ -431,8 +419,7 @@ void CalculateGI(
 	float depthFade = GetDepthFade(viewspaceZ);
 
 	visibility *= rcpNumSlices;
-	visibility = lerp(saturate(visibility), 0, depthFade);
-	visibility = 1 - pow(abs(1 - visibility), AOPower);
+	visibility = saturate(visibility);
 
 #ifdef GI
 	const float radianceScale = 4.0 * Math::PI * 0.03125 * rcpNumSlices;
@@ -537,44 +524,60 @@ void CalculateGI(
 			currAo, currY, currCoCg, currGIAOSpecular);
 
 #ifdef TEMPORAL_DENOISER
-		float lerpFactor = rcp(srcAccumFrames[pxCoord] * 255);
-#	ifdef GI
-		float4 prevY = srcPrevY[pxCoord];
-		float2 prevCoCg = srcPrevCoCg[pxCoord];
-		// Clamp history to the local color neighbourhood to prevent ghosting
-		// and reduce pops when disocclusion fires (SVGF, Schied 2017).
-		// 5-tap cross pattern. Skipped on saturated history: by that point
-		// the temporal blend has self-stabilised via prior frames' clamps,
-		// so the marginal bounding effect doesn't justify the bandwidth.
-		[branch] if (lerpFactor >= 0.15)
+		float lerpFactor = rcp(max(1.0, srcAccumFrames[pxCoord] * 255.0));
+		// Fresh or rejected history contributes nothing and needs no texture reads.
+		[branch] if (lerpFactor < 1.0)
 		{
-			float4 yL = srcPrevY[pxCoord + int2(-1, 0)];
-			float4 yR = srcPrevY[pxCoord + int2(1, 0)];
-			float4 yU = srcPrevY[pxCoord + int2(0, -1)];
-			float4 yD = srcPrevY[pxCoord + int2(0, 1)];
-			float2 cL = srcPrevCoCg[pxCoord + int2(-1, 0)];
-			float2 cR = srcPrevCoCg[pxCoord + int2(1, 0)];
-			float2 cU = srcPrevCoCg[pxCoord + int2(0, -1)];
-			float2 cD = srcPrevCoCg[pxCoord + int2(0, 1)];
+			float prevAo = srcPrevAo[pxCoord];
+#	ifdef GI
+			float4 prevY = srcPrevY[pxCoord];
+			float2 prevCoCg = srcPrevCoCg[pxCoord];
+#	endif
+			// Bound short history without sampling another eye or inactive texture pixels.
+			[branch] if (lerpFactor >= 0.15)
+			{
+				int2 pL = ClampHistoryPixelCoord(int2(pxCoord) + int2(-1, 0), eyeIndex);
+				int2 pR = ClampHistoryPixelCoord(int2(pxCoord) + int2(1, 0), eyeIndex);
+				int2 pU = ClampHistoryPixelCoord(int2(pxCoord) + int2(0, -1), eyeIndex);
+				int2 pD = ClampHistoryPixelCoord(int2(pxCoord) + int2(0, 1), eyeIndex);
+				float aL = srcPrevAo[pL];
+				float aR = srcPrevAo[pR];
+				float aU = srcPrevAo[pU];
+				float aD = srcPrevAo[pD];
+				float nMinAo = min(min(min(aL, aR), min(aU, aD)), currAo);
+				float nMaxAo = max(max(max(aL, aR), max(aU, aD)), currAo);
+				prevAo = clamp(prevAo, nMinAo, nMaxAo);
+#	ifdef GI
+				float4 yL = srcPrevY[pL];
+				float4 yR = srcPrevY[pR];
+				float4 yU = srcPrevY[pU];
+				float4 yD = srcPrevY[pD];
+				float2 cL = srcPrevCoCg[pL];
+				float2 cR = srcPrevCoCg[pR];
+				float2 cU = srcPrevCoCg[pU];
+				float2 cD = srcPrevCoCg[pD];
 
-			float4 nMinY = min(min(min(yL, yR), min(yU, yD)), currY);
-			float4 nMaxY = max(max(max(yL, yR), max(yU, yD)), currY);
-			float2 nMinCoCg = min(min(min(cL, cR), min(cU, cD)), currCoCg);
-			float2 nMaxCoCg = max(max(max(cL, cR), max(cU, cD)), currCoCg);
-			prevY = clamp(prevY, nMinY, nMaxY);
-			prevCoCg = clamp(prevCoCg, nMinCoCg, nMaxCoCg);
-		}
+				float4 nMinY = min(min(min(yL, yR), min(yU, yD)), currY);
+				float4 nMaxY = max(max(max(yL, yR), max(yU, yD)), currY);
+				float2 nMinCoCg = min(min(min(cL, cR), min(cU, cD)), currCoCg);
+				float2 nMaxCoCg = max(max(max(cL, cR), max(cU, cD)), currCoCg);
+				prevY = clamp(prevY, nMinY, nMaxY);
+				prevCoCg = clamp(prevCoCg, nMinCoCg, nMaxCoCg);
+#	endif
+			}
 
-		currY = lerp(prevY, currY, lerpFactor);
-		currCoCg = lerp(prevCoCg, currCoCg, lerpFactor);
+			currAo = lerp(prevAo, currAo, lerpFactor);
+#	ifdef GI
+			currY = lerp(prevY, currY, lerpFactor);
+			currCoCg = lerp(prevCoCg, currCoCg, lerpFactor);
 #	endif
 #	if defined(GI) && defined(GI_SPECULAR)
-		currGIAOSpecular = lerp(srcPrevGISpecular[pxCoord], currGIAOSpecular, lerpFactor);
+			currGIAOSpecular = lerp(srcPrevGISpecular[pxCoord], currGIAOSpecular, lerpFactor);
 #	endif
+		}
 #endif
 	}
 
-	currAo *= vrCullFade;
 #ifdef GI
 	currY *= vrCullFade;
 	currCoCg *= vrCullFade;
@@ -585,7 +588,13 @@ void CalculateGI(
 	currGIAOSpecular = filterNaN(currGIAOSpecular);
 #endif
 
+#ifdef CENTER_FULL_PASS
+	// This stateless path resolves before mask feathering, which represents coverage.
+	outAo[pxCoord] = 1.0 - ScreenSpaceAO::Visibility(currAo, viewspaceZ,
+							   AOPower, DepthFadeRange.x, DepthFadeScaleConst, VRCullDistance);
+#else
 	outAo[pxCoord] = currAo;
+#endif
 #ifdef GI
 	outY[pxCoord] = currY;
 	outCoCg[pxCoord] = currCoCg;

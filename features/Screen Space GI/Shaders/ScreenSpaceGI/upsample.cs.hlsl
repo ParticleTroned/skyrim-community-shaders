@@ -31,10 +31,8 @@ RWTexture2D<half4> outGiSpecular : register(u3);
 	// Early exit if dispatch thread is outside frame bounds
 	if (any(dtid >= uint2(FrameDim)))
 		return;
-#ifdef VR
 	const float2 fullResUV = (dtid + .5) * RcpFrameDim;
 	const uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(fullResUV);
-#endif
 #ifdef HALF_RES
 	int2 px00 = (dtid >> 1) + (dtid & 1) - 1;
 #else  // QUARTER_RES
@@ -43,12 +41,10 @@ RWTexture2D<half4> outGiSpecular : register(u3);
 	int2 px10 = px00 + int2(1, 0);
 	int2 px01 = px00 + int2(0, 1);
 	int2 px11 = px00 + int2(1, 1);
-#ifdef VR
-	px00 = ClampPixelCoordToEye(px00, eyeIndex, OUT_FRAME_DIM);
-	px10 = ClampPixelCoordToEye(px10, eyeIndex, OUT_FRAME_DIM);
-	px01 = ClampPixelCoordToEye(px01, eyeIndex, OUT_FRAME_DIM);
-	px11 = ClampPixelCoordToEye(px11, eyeIndex, OUT_FRAME_DIM);
-#endif
+	px00 = ClampHistoryPixelCoord(px00, eyeIndex);
+	px10 = ClampHistoryPixelCoord(px10, eyeIndex);
+	px01 = ClampHistoryPixelCoord(px01, eyeIndex);
+	px11 = ClampHistoryPixelCoord(px11, eyeIndex);
 
 	float4 d = float4(
 		srcDepth.Load(int3(px00, RES_MIP)),
@@ -93,9 +89,9 @@ RWTexture2D<half4> outGiSpecular : register(u3);
 	else
 	{
 		float2 uv = (dtid + .5) * RcpFrameDim * OUT_FRAME_DIM * RcpTexDim;
-#ifdef VR
-		uv = ClampPackedUVToEye(uv, eyeIndex, OUT_FRAME_DIM, TexDim);
-#endif
+		float2 minUV = (ClampHistoryPixelCoord(int2(0, 0), eyeIndex) + 0.5) * RcpTexDim;
+		float2 maxUV = (ClampHistoryPixelCoord(int2(OUT_FRAME_DIM), eyeIndex) + 0.5) * RcpTexDim;
+		uv = clamp(uv, minUV, maxUV);
 		ao = srcAo.SampleLevel(samplerLinearClamp, uv, 0);
 #ifdef GI
 		y = srcIlY.SampleLevel(samplerLinearClamp, uv, 0);

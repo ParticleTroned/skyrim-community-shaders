@@ -1233,16 +1233,22 @@ void ScreenSpaceGI::SetupResources()
 			}
 		}
 
-		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R8_UNORM;
+		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R16_UNORM;
 		{
-			texAo[0] = eastl::make_unique<Texture2D>(texDesc);
+			texAo[0] = eastl::make_unique<Texture2D>(texDesc, "ScreenSpaceGI::AO0");
 			texAo[0]->CreateSRV(srvDesc);
 			texAo[0]->CreateUAV(uavDesc);
 
-			texAo[1] = eastl::make_unique<Texture2D>(texDesc);
+			texAo[1] = eastl::make_unique<Texture2D>(texDesc, "ScreenSpaceGI::AO1");
 			texAo[1]->CreateSRV(srvDesc);
 			texAo[1]->CreateUAV(uavDesc);
 
+			texCenterAo = eastl::make_unique<Texture2D>(texDesc, "ScreenSpaceGI::CenterAO");
+			texCenterAo->CreateSRV(srvDesc);
+			texCenterAo->CreateUAV(uavDesc);
+		}
+		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R8_UNORM;
+		{
 			texAccumFrames[0] = eastl::make_unique<Texture2D>(texDesc);
 			texAccumFrames[0]->CreateSRV(srvDesc);
 			texAccumFrames[0]->CreateUAV(uavDesc);
@@ -1250,10 +1256,6 @@ void ScreenSpaceGI::SetupResources()
 			texAccumFrames[1] = eastl::make_unique<Texture2D>(texDesc);
 			texAccumFrames[1]->CreateSRV(srvDesc);
 			texAccumFrames[1]->CreateUAV(uavDesc);
-
-			texCenterAo = eastl::make_unique<Texture2D>(texDesc);
-			texCenterAo->CreateSRV(srvDesc);
-			texCenterAo->CreateUAV(uavDesc);
 		}
 
 		if (allocateGIResources) {
@@ -1568,6 +1570,8 @@ void ScreenSpaceGI::UpdateSB()
 {
 	float2 res = { (float)texWorkingDepth->desc.Width, (float)texWorkingDepth->desc.Height };
 	float2 dynres = GetHardenedSsgiFrameDim(res);
+	dynres.x = std::clamp(dynres.x, 1.0f, res.x);
+	dynres.y = std::clamp(dynres.y, 1.0f, res.y);
 	const bool isVR = REL::Module::IsVR();
 	const float centerMaskScale = ResolveFoveatedSharedMaskScale(settings);
 
@@ -1604,7 +1608,7 @@ void ScreenSpaceGI::UpdateSB()
 		data.RcpTexDim = float2(1.0f) / res;
 		data.FrameDim = dynres;
 		data.RcpFrameDim = float2(1.0f) / dynres;
-		data.FrameIndex = globals::state->frameCount;
+		data.AOOutputResolved = IsRuntimeFoveatedActive(settings);
 
 		data.NumSlices = settings.NumSlices;
 		data.NumSteps = settings.NumSteps;
@@ -1616,8 +1620,10 @@ void ScreenSpaceGI::UpdateSB()
 		data.AORadius = settings.AORadius / safeEffectRadius;
 		data.GIRadius = settings.GIRadius / safeEffectRadius;
 		data.Thickness = settings.Thickness;
-		const float depthFadeStart = std::min(settings.DepthFadeRange.x, settings.DepthFadeRange.y);
-		const float depthFadeEnd = std::max(settings.DepthFadeRange.x, settings.DepthFadeRange.y);
+		const float fadeNear = std::isfinite(settings.DepthFadeRange.x) ? std::max(0.0f, settings.DepthFadeRange.x) : 4e4f;
+		const float fadeFar = std::isfinite(settings.DepthFadeRange.y) ? std::max(0.0f, settings.DepthFadeRange.y) : 5e4f;
+		const float depthFadeStart = std::min(fadeNear, fadeFar);
+		const float depthFadeEnd = std::max(fadeNear, fadeFar);
 		data.DepthFadeRange = { depthFadeStart, depthFadeEnd };
 		const float depthFadeSpan = std::max(depthFadeEnd - depthFadeStart, 1.0f);
 		data.DepthFadeScaleConst = 1.0f / depthFadeSpan;
@@ -1626,15 +1632,15 @@ void ScreenSpaceGI::UpdateSB()
 		data.GIDistanceCompensation = settings.GIDistanceCompensation;
 		data.GICompensationMaxDist = settings.AORadius;
 
-		data.AOPower = settings.AOPower;
+		data.AOPower = std::isfinite(settings.AOPower) ? std::clamp(settings.AOPower, 0.0f, 6.0f) : 1.0f;
 		data.GIStrength = settings.GIStrength;
 
 		data.DepthDisocclusion = settings.DepthDisocclusion;
 		data.NormalDisocclusion = settings.NormalDisocclusion;
-		data.MaxAccumFrames = settings.MaxAccumFrames;
+		data.MaxAccumFrames = std::clamp(settings.MaxAccumFrames, 1u, 64u);
 		data.BlurRadius = settings.BlurRadius;
 		data.DistanceNormalisation = settings.DistanceNormalisation;
-		data.VRCullDistance = isVR ? ClampVRCullDistance(settings.VRCullDistance) : 0.0f;
+		data.VRCullDistance = isVR && std::isfinite(settings.VRCullDistance) ? ClampVRCullDistance(settings.VRCullDistance) : 0.0f;
 		data.CenterFullResMaskScale = centerMaskScale;
 		data.CenterFullResMaskHorizontalScale = GetSharedUpscalingCenterMaskHorizontalScale();
 		data.CenterFullResMaskFeather = GetSharedUpscalingCenterMaskFeather();
@@ -1777,13 +1783,24 @@ void ScreenSpaceGI::DrawSSGI()
 
 	static uint64_t lastModeSignature = 0;
 	static bool hasModeSignature = false;
+	if (!ssgiCB || !texWorkingDepth) {
+		if (!skippedLastFrame)
+			logger::warn("SSGI constants or depth resources unavailable; skipping frame.");
+		skippedLastFrame = true;
+		clearOutputsAndReturn();
+		return;
+	}
 	const uint modeCenterScaleMilli = static_cast<uint>(std::round(centerScale * 1000.0f));
 	const uint modeCenterHorizontalScaleMilli = static_cast<uint>(std::round(GetSharedUpscalingCenterMaskHorizontalScale() * 1000.0f));
+	UpdateSB();
 	uint64_t modeSignature = 1469598103934665603ull;
 	auto hashCombine = [&](uint64_t a_value) {
 		modeSignature ^= a_value + 0x9e3779b97f4a7c15ull + (modeSignature << 6) + (modeSignature >> 2);
 	};
 	hashCombine(static_cast<uint64_t>(resolutionMode));
+	hashCombine(static_cast<uint64_t>(ssgiCBData.FrameDim.x));
+	hashCombine(static_cast<uint64_t>(ssgiCBData.FrameDim.y));
+	hashCombine(static_cast<uint64_t>(Util::GetTemporal()));
 	hashCombine(static_cast<uint64_t>(foveatedSsgiActive));
 	hashCombine(static_cast<uint64_t>(settings.ExperimentalOCUEffectFoveation));
 	hashCombine(static_cast<uint64_t>(modeCenterScaleMilli));
@@ -1880,19 +1897,13 @@ void ScreenSpaceGI::DrawSSGI()
 	uint inputAoTexIdx = lastFrameAoTexIdx;
 	uint inputGITexIdx = lastFrameGITexIdx;
 
-	UpdateSB();
-
 	//////////////////////////////////////////////////////
 
 	auto renderer = globals::game::renderer;
 	auto rts = renderer->GetRuntimeData().renderTargets;
 	auto deferred = globals::deferred;
 
-	float2 size = {
-		(float)texWorkingDepth->desc.Width,
-		(float)texWorkingDepth->desc.Height
-	};
-	size = GetHardenedSsgiFrameDim(size);
+	const float2 size = ssgiCBData.FrameDim;
 	auto resolution = std::array{ (uint)size.x, (uint)size.y };
 	auto resChoices = std::array{
 		resolution, std::array{ resolution[0] >> 1, resolution[1] >> 1 }, std::array{ resolution[0] >> 2, resolution[1] >> 2 }
@@ -2061,8 +2072,14 @@ void ScreenSpaceGI::DrawSSGI()
 		}
 
 		inputAoTexIdx = dstAoIdx;
-		if (runILPath)
+		lastFrameAoTexIdx = inputAoTexIdx;
+		if (runILPath) {
+			// View-dependent specular stays in its own eye; align its ping-pong
+			// identity with the synchronized AO without copying GPU pixels.
+			std::swap(texGiSpecular[0], texGiSpecular[1]);
 			inputGITexIdx = dstGITexIdx;
+			lastFrameGITexIdx = inputGITexIdx;
+		}
 	};
 
 	//////////////////////////////////////////////////////

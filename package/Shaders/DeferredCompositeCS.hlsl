@@ -7,6 +7,7 @@
 #include "Common/GBuffer.hlsli"
 #include "Common/IrradianceScale.hlsli"
 #include "Common/MotionBlur.hlsli"
+#include "Common/ScreenSpaceAO.hlsli"
 #include "Common/Shading.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/Spherical Harmonics/SphericalHarmonics.hlsli"
@@ -24,7 +25,11 @@ cbuffer DeferredDiffuseInput : register(b0)
 {
 	uint2 DeferredDiffuseExtent;
 	uint DeferredDiffuseEnabled;
-	uint DeferredDiffusePadding;
+	float SsgiAOPower;
+	float SsgiAOFadeStart;
+	float SsgiAOFadeScale;
+	float SsgiAOCullDistance;
+	uint SsgiAOResolved;
 };
 
 RWTexture2D<float4> MainRW : register(u0);
@@ -61,9 +66,13 @@ Texture2D<float4> SsgiYTexture : register(t11);
 Texture2D<float4> SsgiCoCgTexture : register(t12);
 Texture2D<float4> SsgiSpecularTexture : register(t13);
 
-void SampleSSGI(uint2 pixCoord, float3 normalWS, out float ao, out float3 il)
+void SampleSSGI(uint2 pixCoord, float3 normalWS, float depth, out float ao, out float3 il)
 {
-	ao = 1 - SsgiAoTexture[pixCoord].x;
+	float storedAo = SsgiAoTexture[pixCoord].x;
+	[branch] if (SsgiAOResolved)
+		ao = 1.0 - storedAo;
+	else ao = ScreenSpaceAO::Visibility(storedAo, depth,
+		SsgiAOPower, SsgiAOFadeStart, SsgiAOFadeScale, SsgiAOCullDistance);
 	float4 ssgiIlYSh = SsgiYTexture[pixCoord];
 	// without ZH hallucination
 	// float ssgiIlY = SphericalHarmonics::FuncProductIntegral(ssgiIlYSh, SphericalHarmonics::EvaluateCosineLobe(normalWS));
@@ -159,7 +168,7 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 
 	float ssgiAo;
 	float3 ssgiIl;
-	SampleSSGI(dispatchID.xy, normalWS, ssgiAo, ssgiIl);
+	SampleSSGI(dispatchID.xy, normalWS, SharedData::GetScreenDepth(depth) * 0.99920h, ssgiAo, ssgiIl);
 
 	float vertexAO = 1.0 - CharacterCategoryMask::DecodeInverseVertexAo(
 							   Masks2Texture[dispatchID.xy]);

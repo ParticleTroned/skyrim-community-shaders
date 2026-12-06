@@ -38,7 +38,7 @@ cbuffer SSGICB : register(b1)
 	float2 FrameDim;
 	float2 RcpFrameDim;
 
-	uint FrameIndex;
+	uint AOOutputResolved;
 
 	uint NumSlices;
 	uint NumSteps;
@@ -125,6 +125,19 @@ float4 filterInf(float4 v) { return float4(filterInf(v.x), filterInf(v.y), filte
 #	define RCP_OUT_FRAME_DIM RcpFrameDim
 #	define OUT_FRAME_SCALE frameScale
 #endif
+
+// Match the dispatched rectangle and pixel-center eye assignment, including odd sizes.
+int2 ClampHistoryPixelCoord(int2 pxCoord, uint eyeIndex)
+{
+	int2 maxCoord = int2(max(uint2(OUT_FRAME_DIM), 1u)) - 1;
+	int2 minCoord = 0;
+#ifdef VR
+	int eyeSplit = clamp((int)ceil(OUT_FRAME_DIM.x * 0.5 - 0.5), 0, maxCoord.x + 1);
+	minCoord.x = eyeIndex == 0 ? 0 : eyeSplit;
+	maxCoord.x = eyeIndex == 0 ? max(eyeSplit - 1, 0) : maxCoord.x;
+#endif
+	return clamp(pxCoord, minCoord, maxCoord);
+}
 
 #ifdef VR
 uint GetEyeWidthPixels(float frameWidth)

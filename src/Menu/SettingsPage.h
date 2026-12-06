@@ -57,6 +57,7 @@ namespace MenuUI
 		const char* disabledReason = nullptr;  // Blocks entry and supplies help when unavailable.
 		const char* nextSectionId = nullptr;   // Explicit workflow successor; adjacency alone never implies a link.
 		SectionContent content = SectionContent::Settings;
+		bool showCompactSummary = false;  // Tool readiness must remain visible in compact overview cards.
 	};
 
 	/** A choice card; independent selections can supply their own selected state. */

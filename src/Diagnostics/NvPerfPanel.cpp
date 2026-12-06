@@ -1,6 +1,7 @@
 #include "Diagnostics/NvPerf.h"
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
+#	include "Menu/SettingsSearch.h"
 #	include "Utils/StringUtils.h"
 #	include "Utils/UI.h"
 
@@ -14,7 +15,9 @@ namespace NvPerf
 {
 	void DrawSettings()
 	{
+		MenuUI::SettingsSearch::PrepareGroup("NVIDIA hardware counters (D3D11)");
 		const bool expanded = ImGui::CollapsingHeader("NVIDIA hardware counters (D3D11)");
+		MenuUI::SettingsSearch::NotifyControl("NVIDIA hardware counters (D3D11)");
 		Util::AddTooltip("Developer capture of shader and memory bottlenecks. Uses live frames; keep the scene stable. D3D12 NR eye queues are not measured and parallel-eye scheduling is unchanged.");
 		if (!expanded)
 			return;
@@ -43,7 +46,9 @@ namespace NvPerf
 		const auto defaults = DefaultMetrics();
 		if (selected.size() != defaults.size())
 			selected.assign(defaults.size(), 1);
-		if (ImGui::TreeNode("Metrics")) {
+		const bool metricsExpanded = ImGui::TreeNode("Metrics");
+		MenuUI::SettingsSearch::NotifyControl("Metrics");
+		if (metricsExpanded) {
 			const SKSE::stl::scope_exit closeTree([] { ImGui::TreePop(); });
 			for (std::size_t index = 0; index < defaults.size(); ++index) {
 				bool checked = selected[index] != 0;
@@ -52,6 +57,7 @@ namespace NvPerf
 			}
 		}
 		ImGui::InputTextWithHint("Range filters", "Comma separated; trailing * matches a prefix", &filters);
+		MenuUI::SettingsSearch::NotifyControl("Range filters");
 		Util::Widgets::SliderInt("Samples", &samples, 1, static_cast<int>(MaxSamples), "%d", ImGuiSliderFlags_AlwaysClamp);
 		Util::Widgets::SliderInt("Nesting levels", &nesting, 1, MaxNestingLevels, "%d", ImGuiSliderFlags_AlwaysClamp);
 		Util::Widgets::SliderInt("Delay (frames)", &delay, 0, MaxDelayFrames, "%d", ImGuiSliderFlags_AlwaysClamp);
@@ -61,6 +67,7 @@ namespace NvPerf
 			ImGui::Text("Capture %llu: sample %u/%u, submitted pass %zu/%zu", static_cast<unsigned long long>(status.captureId), status.sample, status.samples, status.pass, status.passes);
 			if (ImGui::Button("Cancel hardware capture"))
 				CancelCapture(status.captureId);
+			MenuUI::SettingsSearch::NotifyControl("Cancel hardware capture");
 		} else if (ImGui::Button("Capture hardware counters")) {
 			error.clear();
 			CaptureConfiguration config;
@@ -86,6 +93,8 @@ namespace NvPerf
 				RequestCapture(config, id, error);
 			}
 		}
+		if (!busy)
+			MenuUI::SettingsSearch::NotifyControl("Capture hardware counters");
 		if (!error.empty())
 			ImGui::TextWrapped("%s", error.c_str());
 		if (!status.error.empty())
@@ -124,6 +133,7 @@ namespace NvPerf
 			ImGui::TextWrapped("CSV: %s", pathText.c_str());
 			if (ImGui::Button("Copy CSV path"))
 				ImGui::SetClipboardText(pathText.c_str());
+			MenuUI::SettingsSearch::NotifyControl("Copy CSV path");
 		}
 		if (!result->exportError.empty())
 			ImGui::TextWrapped("CSV export failed: %s", result->exportError.c_str());

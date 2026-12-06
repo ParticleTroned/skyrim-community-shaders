@@ -1249,7 +1249,7 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(const BuiltInMenu& menu)
 			notices.emplace();
 		const char* description = isHome                                     ? "" :
 		                          menu.name == "Settings"                    ? "Configure startup features, controls, display options, and menu appearance." :
-		                          menu.name == "Dev Tools"                   ? "Manage RenderDoc captures, shaders, caches, logging, and renderer tests." :
+		                          menu.name == "Dev Tools"                   ? "Inspect capture and automation tools, shaders, caches, logging, and renderer tests." :
 		                          menu.name == "Performance"                 ? "Choose performance presets, inspect timings, compare feature costs, and configure the overlay." :
 		                          menu.name == "Profiling"                   ? "Inspect live CPU and GPU timings in the current scene." :
 		                          menu.name == PERFORMANCE_PRESETS_MENU_NAME ? "Choose a performance preset or build MyPerformance from your saved choices." :

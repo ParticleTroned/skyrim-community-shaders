@@ -20,7 +20,11 @@ missing or unsupported SDK/GPU combinations report unavailable rather than
 preventing CSX from loading. Existing public release presets keep the
 developer bridge off.
 
-Developer controls appear on the Profiling page. The matching versioned
+Developer controls appear under Dev Tools > Nsight Perf and remain
+available on the Profiling page. Expand NVIDIA hardware counters (D3D11)
+to probe GPU support; the Dev Tools overview only reads cached status.
+Search reveals available counter controls without starting captures.
+The matching versioned
 DevBench tool is `communityshaders.nvperf`; its registered schema describes
 capture limits, polling, cancellation, results, and terminal events.
 Each exported CSV has an adjacent JSON record with build identity and

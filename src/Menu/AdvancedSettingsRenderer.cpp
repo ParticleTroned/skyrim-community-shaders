@@ -12,6 +12,7 @@
 #include <imgui.h>
 #include <imgui_stdlib.h>
 #include <thread>
+#include <utility>
 
 #include "CSEditor/EditorWindow.h"
 #include "FeatureIssues.h"
@@ -22,6 +23,7 @@
 #include "Fonts.h"
 #include "Globals.h"
 #include "Menu.h"
+#include "MenuDevBenchBridge.h"
 #include "ShaderCache.h"
 #include "ShaderCompilationSchedulingPolicy.h"
 #include "State.h"
@@ -30,6 +32,36 @@
 #include "Utils/ShaderCachePack.h"
 #include "Utils/TracyZones.h"
 #include "Utils/UI.h"
+
+#ifdef DEVBENCH_BRIDGE_ENABLED
+#	include "Diagnostics/NvPerf.h"
+#endif
+
+namespace
+{
+	std::string HardwareCounterSummary()
+	{
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		const auto device = NvPerf::GetDeviceInfo();
+		if (!device.built)
+			return "Not included in this build";
+		if (!device.probed)
+			return "Open the counter panel to check GPU support";
+		if (!device.available || !device.gpuSupported)
+			return "Unavailable; open for details";
+		return "GPU supported; D3D11 counters";
+#else
+		return "Requires a developer build";
+#endif
+	}
+
+	const char* DevBenchSummary()
+	{
+		if (!MenuDevBenchBridge::IsBuilt())
+			return "Requires a developer build";
+		return MenuDevBenchBridge::IsRegistered() ? "CSX menu controls registered" : "CSX menu controls not registered";
+	}
+}
 
 void AdvancedSettingsRenderer::RenderAdvancedSettings()
 {
@@ -44,7 +76,13 @@ void AdvancedSettingsRenderer::RenderRenderDocSettings(const std::function<void(
 void AdvancedSettingsRenderer::RenderPage(const std::function<void()>& a_renderDoc)
 {
 	const MenuUI::FeatureScope builtinScope(nullptr);
-	MenuUI::SettingsPage page("DevTools", { { "renderdoc", "RenderDoc", "Capture frames, inspect storage use, and manage recorded files.", "RenderDoc capture and files" }, { "shaders", "Shaders & Cache", "Configure shader compilation and cache behaviour.", "Compilation, flags and file watching" }, { "shader_debug", "Shader Debug", "Inspect active shaders, replacements and blocking.", "Active shaders and replacement controls" }, { "testing", "Testing", "Compare controlled settings and test scenes.", "Controlled A/B tests and scene preparation" }, { "logging", "Logging", "Choose logging and inspect runtime state.", "Developer mode, logs and runtime data" }, { "vr_diagnostics", "VR Diagnostics", "Inspect headset and controller diagnostics.", "Headset, controller and input state", globals::game::isVR } }, "Dev Tools", "Capture RenderDoc frames, manage shaders and caches, or inspect and test rendering.");
+	const bool overview = MenuUI::SettingsPage::Selected("DevTools") == "overview";
+	const auto tool = [](const char* id, const char* title, const char* description, std::string summary) {
+		MenuUI::Section section{ id, title, description, std::move(summary) };
+		section.showCompactSummary = true;
+		return section;
+	};
+	MenuUI::SettingsPage page("DevTools", { tool("renderdoc", "RenderDoc", "Capture frames, inspect storage use, and manage recorded files.", overview ? std::string(globals::features::renderDoc.GetSettingsHeaderStatus().label) : "Frame captures and recorded files"), tool("nsightperf", "Nsight Perf", "Inspect NVIDIA D3D11 hardware counters.", overview ? HardwareCounterSummary() : "NVIDIA hardware counters"), tool("devbench", "DevBench", "Inspect availability of CSX automation controls.", DevBenchSummary()), { "shaders", "Shaders & Cache", "Configure shader compilation and cache behaviour.", "Compilation, flags and file watching" }, { "shader_debug", "Shader Debug", "Inspect active shaders, replacements and blocking.", "Active shaders and replacement controls" }, { "testing", "Testing", "Compare controlled settings and test scenes.", "Controlled A/B tests and scene preparation" }, { "logging", "Logging", "Choose logging and inspect runtime state.", "Developer mode, logs and runtime data" }, { "vr_diagnostics", "VR Diagnostics", "Inspect headset and controller diagnostics.", "Headset, controller and input state", globals::game::isVR } }, "Dev Tools", "Capture frames and hardware counters, inspect automation, or manage and test shaders.");
 	if (a_renderDoc) {
 		if (page.Is("renderdoc")) {
 			const MenuUI::SettingsSearch::PageScope searchScope("DevTools");
@@ -52,6 +90,29 @@ void AdvancedSettingsRenderer::RenderPage(const std::function<void()>& a_renderD
 		} else if (MenuUI::SettingsPage::Selected("DevTools") != "renderdoc")
 			globals::menu->SelectFeatureMenu(FeatureListRenderer::GetBuiltInPageMenuEntryId("DevTools"));
 		return;
+	}
+	if (page.Is("nsightperf")) {
+		const MenuUI::SettingsSearch::PageScope searchScope("DevTools");
+		MenuUI::SectionHeading("Nsight Perf", "NVIDIA D3D11 counters use live frames and perturb timing. D3D12 NR eye queues are not measured. Detach RenderDoc before capturing.");
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		NvPerf::DrawSettings();
+#else
+		MenuUI::AvailabilityNotice("Hardware counters require a developer build with DevBench and Nsight Perf support.");
+#endif
+	}
+	if (page.Is("devbench")) {
+		MenuUI::SectionHeading("DevBench", DevBenchSummary());
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		if (MenuDevBenchBridge::IsRegistered()) {
+			ImGui::TextWrapped("CSX menu controls are registered with the DevBench host. Registration does not indicate that a client is connected or a recording is active.");
+			ImGui::TextWrapped("Use communityshaders.menu: ui_status lists available pages and sections; open_feature and select_tab navigate without changing settings. search_settings finds controls; reveal_setting reveals them without activating them.");
+			ImGui::TextWrapped("For hardware-counter captures, query communityshaders.nvperf status to check availability before requesting a capture.");
+		} else {
+			MenuUI::AvailabilityNotice("CSX menu controls were not registered. Check that the DevBench host is installed and loaded, then restart the game. CSX.log records registration failures.");
+		}
+#else
+		MenuUI::AvailabilityNotice("DevBench automation is not included in this build. Use a developer build with the DevBench bridge enabled.");
+#endif
 	}
 	if (page.Is("vr_diagnostics"))
 		VR::DrawInterfaceDiagnostics();

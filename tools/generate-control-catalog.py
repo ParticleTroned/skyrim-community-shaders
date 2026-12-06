@@ -388,9 +388,11 @@ def collect(sources: list[Source]):
         ("PerformanceTuningRenderer::Render", "PerformanceTuning", "tuning"),
         ("MenuUI::PerformancePage::RenderPresets", "PerformancePresets", "presets"),
         ("ProfilingRenderer::RenderStatistics", "Profiling", "timings"),
+        ("NvPerf::DrawSettings", "DevTools", "nsightperf"),
     ):
         for f in by_name.get(name, []):
-            walk(f, feature, feature, section, ("", ""), {})
+            environment = {"field.group": "NVIDIA hardware counters (D3D11)"} if name == "NvPerf::DrawSettings" else {}
+            walk(f, feature, feature, section, ("", ""), environment)
     result = []
     for identity, entry in sorted(entries.items()):
         entry["id"] = hashlib.sha256("\0".join(identity).encode()).hexdigest()[:24]

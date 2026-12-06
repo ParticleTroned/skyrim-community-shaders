@@ -187,7 +187,7 @@ namespace MenuUI
 			const auto* title = step.cardTitle ? step.cardTitle : step.title;
 			const float titleHeight = font->CalcTextSizeA(line * cardTitleScale, FLT_MAX, titleWidth, title).y;
 			const float summaryY = inset + titleHeight + line * cardTextGap;
-			const float summaryHeight = compact || step.summary.empty() ? 0 : font->CalcTextSizeA(line * cardSummaryScale, FLT_MAX, textWidth, step.summary.c_str()).y + line * cardTextGap;
+			const float summaryHeight = (compact && !step.showCompactSummary) || step.summary.empty() ? 0 : font->CalcTextSizeA(line * cardSummaryScale, FLT_MAX, textWidth, step.summary.c_str()).y + line * cardTextGap;
 			const float descriptionY = summaryY + summaryHeight;
 			const float descriptionHeight = *step.description ? font->CalcTextSizeA(line, FLT_MAX, textWidth, step.description).y : 0;
 			return { inset, titleOffset, titleWidth, summaryY, descriptionY, descriptionY + descriptionHeight + inset };
@@ -1149,7 +1149,7 @@ namespace MenuUI
 			}
 			draw->AddText(nullptr, line * cardTitleScale, { titleX, y + inset }, ImGui::GetColorU32(selected ? accent : style.Colors[ImGuiCol_Text]), step.cardTitle ? step.cardTitle : step.title, nullptr, text.titleWidth);
 			const float textWidth = std::max(1.0f, width - inset * 2);
-			if (!compact && !step.summary.empty())
+			if ((!compact || step.showCompactSummary) && !step.summary.empty())
 				draw->AddText(nullptr, line * cardSummaryScale, { minimum.x + inset, y + text.summaryY }, inactive ? muted : ImGui::GetColorU32(ImGuiCol_Text), step.summary.c_str(), nullptr, textWidth);
 			draw->AddText(nullptr, line, { minimum.x + inset, y + text.descriptionY }, muted, step.description, nullptr, textWidth);
 			return clicked;

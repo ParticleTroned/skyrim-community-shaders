@@ -3,6 +3,7 @@
 #include "ControlCatalog.h"
 #include "Feature.h"
 #include "FeatureIssues.h"
+#include "Features/RenderDoc.h"
 #include "Globals.h"
 #include "Menu.h"
 #include "Menu/ExternalSettingsPage.h"
@@ -22,6 +23,7 @@
 #include <utility>
 #include <vector>
 #ifdef DEVBENCH_BRIDGE_ENABLED
+#	include "Diagnostics/NvPerf.h"
 #	include <nlohmann/json.hpp>
 #endif
 
@@ -57,6 +59,10 @@ namespace MenuUI::SettingsSearch
 		std::string lastQuery;
 		bool queryValid = false;
 		bool truncated = false;
+		bool renderDocCaptureReady = false;
+		bool hardwareControlsReady = false;
+		bool hardwareCaptureBusy = false;
+		bool hardwareCsvAvailable = false;
 		thread_local std::string_view drawingPage;
 		struct Reveal
 		{
@@ -82,6 +88,21 @@ namespace MenuUI::SettingsSearch
 		bool Available(const Indexed& entry)
 		{
 			if (entry.control) {
+				if (entry.control->feature == "RenderDoc" && !renderDocCaptureReady &&
+					(entry.control->rawLabel == "Capture Frames" || entry.control->rawLabel == "Create Capture" || entry.control->rawLabel == "Comments"))
+					return false;
+				if (entry.control->page == "DevTools" && entry.control->section == "nsightperf" && entry.control->rawLabel != "Nsight Perf") {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+					if (entry.control->rawLabel != "NVIDIA hardware counters (D3D11)" && !hardwareControlsReady)
+						return false;
+					if ((entry.control->rawLabel == "Capture hardware counters" && hardwareCaptureBusy) ||
+						(entry.control->rawLabel == "Cancel hardware capture" && !hardwareCaptureBusy) ||
+						(entry.control->rawLabel == "Copy CSV path" && !hardwareCsvAvailable))
+						return false;
+#else
+					return false;
+#endif
+				}
 				const auto location = SettingsNavigation::Resolve(entry.control->page, entry.control->section);
 				if (!SettingsNavigation::SectionAvailable(location.page, location.section, globals::game::isVR))
 					return false;
@@ -137,6 +158,25 @@ namespace MenuUI::SettingsSearch
 					owner.controlsAvailable = controls;
 					queryValid = false;
 				}
+			}
+			const bool captureReady = globals::features::renderDoc.enableRenderDocCapture && globals::features::renderDoc.IsAvailable();
+			bool countersReady = false;
+			bool countersBusy = false;
+			bool csvAvailable = false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			const auto device = NvPerf::GetDeviceInfo();
+			countersReady = device.built && device.probed && device.available && device.gpuSupported;
+			const auto status = NvPerf::GetStatus();
+			countersBusy = status.state == NvPerf::CaptureState::Waiting || status.state == NvPerf::CaptureState::Capturing || status.state == NvPerf::CaptureState::Decoding;
+			const auto result = NvPerf::LatestResult();
+			csvAvailable = result && result->csvWritten;
+#endif
+			if (renderDocCaptureReady != captureReady || hardwareControlsReady != countersReady || hardwareCaptureBusy != countersBusy || hardwareCsvAvailable != csvAvailable) {
+				renderDocCaptureReady = captureReady;
+				hardwareControlsReady = countersReady;
+				hardwareCaptureBusy = countersBusy;
+				hardwareCsvAvailable = csvAvailable;
+				queryValid = false;
 			}
 		}
 

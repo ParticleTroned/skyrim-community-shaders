@@ -88,6 +88,17 @@ void SettingsTabRenderer::RenderShaderSettings() { ImGui::Checkbox("Enable Disk 
                          {"Enable Disk Cache": ("DevTools", "DevTools", "shaders"),
                           "Shader blocking": ("DevTools", "DevTools", "shader_debug")})
 
+    def test_hardware_counters_have_one_search_home(self):
+        entries = catalog.generate(path.parents[1])
+        for label in ("NVIDIA hardware counters (D3D11)", "Range filters", "Samples",
+                      "Nesting levels", "Capture hardware counters", "Cancel hardware capture"):
+            matches = [e for e in entries if e["label"] == label]
+            self.assertEqual([(e["feature"], e["page"], e["section"], e["group"]) for e in matches],
+                             [("DevTools", "DevTools", "nsightperf", "NVIDIA hardware counters (D3D11)")], label)
+        for label, section in (("Nsight Perf", "nsightperf"), ("DevBench", "devbench")):
+            self.assertEqual([(e["page"], e["section"]) for e in entries if e["label"] == label],
+                             [("DevTools", section)])
+
 
     def test_unvisited_tabs_and_helper_labels(self):
         entries = extract('''

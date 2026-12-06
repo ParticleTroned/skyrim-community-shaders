@@ -1,4 +1,5 @@
 #include "Menu/SettingsPage.h"
+#include "Menu/SettingsSearch.h"
 #include "Menu/SettingsTabRenderer.h"
 // RenderDoc feature implementation providing in-application graphics debugging capabilities
 #include "Features/RenderDoc.h"
@@ -200,6 +201,7 @@ void RenderDoc::DrawSettings()
 			}
 		}
 
+		MenuUI::SettingsSearch::NotifyControl("Create Capture");
 		if (ImGui::BeginPopup("Not enough disk space##RenderDoc")) {
 			ImGui::Text("Not enough free disk space to create a capture.");
 			ImGui::Text("At least %llu MB of free space is required.", static_cast<unsigned long long>(GetRequiredCaptureSpaceBytes() / (1024 * 1024)));

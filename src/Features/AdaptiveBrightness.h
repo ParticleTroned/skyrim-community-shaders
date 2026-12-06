@@ -1,11 +1,15 @@
 #pragma once
 
 #include "GrassPlacementSettings.h"
+#include "RE/N/NiColor.h"
+#include "WeatherColorGrading.h"
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,9 +25,15 @@
 #include "SharedLighting.h"
 #include "WaterAppearance.h"
 
+namespace WeatherVariables
+{
+	class FeatureWeatherRegistry;
+}
+
 namespace RE
 {
 	class BGSLocation;
+	class Sky;
 	class TESForm;
 	class TESWorldSpace;
 }
@@ -349,6 +359,8 @@ struct AdaptiveBrightness : Feature
 	virtual void LoadSettings(json& o_json) override;
 	/** Registers exterior adjustment values with the weather editor and weather automation API. */
 	void RegisterWeatherVariables() override;
+	/** Publishes a consistent pair of CPU weather-colour inputs for the sky update. */
+	void OnWeatherTransitionUpdated(RE::TESWeather* source, RE::TESWeather* target, const json& targetSettings) override;
 	bool UsesNeutralWeatherAdjustments() const override { return true; }
 	virtual void SaveSettings(json& o_json) override;
 	virtual void RestoreDefaultSettings() override;
@@ -492,4 +504,22 @@ struct AdaptiveBrightness : Feature
 	void EnsureLocationOverrideLookup() const;
 
 	struct Hooks;
+
+private:
+	using WeatherColorLayer = std::array<WeatherColorGrading::Grade, 5>;
+	static constexpr std::size_t kWeatherColorVariableCount = 11;
+	struct WeatherColorEndpoints
+	{
+		RE::TESWeather* source = nullptr;
+		RE::TESWeather* target = nullptr;
+		WeatherColorLayer from{};
+		WeatherColorLayer to{};
+	};
+	std::vector<std::function<void(const json&, WeatherColorLayer&, WeatherColorLayer&)>> weatherColorReaders;
+	mutable std::mutex weatherColorMutex;
+	WeatherColorEndpoints weatherColorEndpoints;
+	bool weatherColorPublicationFailed = false;
+	void RegisterWeatherColorReaders(WeatherVariables::FeatureWeatherRegistry& registry);
+	SharedLightingSettings GetEffectiveSharedLightingSettingsForWeather(std::optional<const ProfileSettings*> weather) const;
+	std::optional<std::array<RE::NiColor, 5>> GetCorrectedWeatherColors(RE::Sky* sky, const SharedLightingSettings& lighting) const;
 };

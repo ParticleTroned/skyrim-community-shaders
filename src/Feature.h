@@ -13,6 +13,11 @@
 #	include <string_view>
 #endif
 
+namespace RE
+{
+	class TESWeather;
+}
+
 struct Feature
 {
 	// For global settings search
@@ -265,6 +270,8 @@ public:
 	 */
 	virtual void RegisterWeatherVariables() {}
 	virtual void NormalizeWeatherSettings(json&) {}
+	/** Publishes resolved transition inputs after interpolation; null weather pointers release ownership. */
+	virtual void OnWeatherTransitionUpdated(RE::TESWeather*, RE::TESWeather*, const json&) {}
 	/** Keeps new weather overrides sparse when unset values form a neutral adjustment layer. */
 	virtual bool UsesNeutralWeatherAdjustments() const { return false; }
 

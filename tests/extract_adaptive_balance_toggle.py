@@ -53,7 +53,8 @@ def extract(root, output):
         + between(header, "\tstruct EffectiveLinearLightingSettings", "\tstatic constexpr std::size_t kInvalidLocationOverrideIndex")
         + between(header, "\tmutable float smoothedWaterWindSpeed", "\n\tvirtual void DrawSettings()")
         + between(header, "\tvirtual bool SupportsPerformanceCostMeasurement()", "\n\tvirtual void LoadSettings").replace(" override", "")
-        + between(header, "\tstruct ActiveProfileBlend", "\tProfile GetInteriorProfile()"), encoding="utf-8")
+        + between(header, "\tstruct ActiveProfileBlend", "\tProfile GetInteriorProfile()")
+        + between(header, "\tusing WeatherColorLayer", "\tvoid RegisterWeatherColorReaders").replace("std::mutex", "TestWeatherMutex"), encoding="utf-8")
     weather_hook = source[source.index("\tstruct Sky_GetFog\n"):]
     (output / "adaptive_balance_weather_hook_under_test.h").write_text(
         function(weather_hook, "\t\tstatic void thunk("), encoding="utf-8")
@@ -80,6 +81,13 @@ def extract(root, output):
         function(source, "float AdaptiveBrightness::GetEffectiveVolumetricClarity()"),
         function(source, "VolumetricLightingTuning::Profile AdaptiveBrightness::GetEffectiveGodrayProfile("),
         function(source, "float AdaptiveBrightness::GetEffectiveMoonReflectionStrength()"),
+        between(source, "constexpr std::array weatherColorTypes", "std::array<WeatherColorGrading::Grade, 5> GetWeatherColorGrades"),
+        function(source, "std::array<WeatherColorGrading::Grade, 5> GetWeatherColorGrades"),
+        function(source, "AdaptiveBrightness::ProfileSettings WeatherColorProfile"),
+        function(source, "RE::NiColor BlendWeatherColor"),
+        function(source, "void AdaptiveBrightness::RegisterWeatherColorReaders"),
+        function(source, "void AdaptiveBrightness::OnWeatherTransitionUpdated"),
+        function(source, "std::optional<std::array<RE::NiColor, 5>> AdaptiveBrightness::GetCorrectedWeatherColors"),
         function(source, "void AdaptiveBrightness::RegisterWeatherVariables()"),
         function(source, "const AdaptiveBrightness::ProfileSettings* AdaptiveBrightness::GetActiveWeatherProfile()"),
         between(source, "LinearLighting::Settings AdaptiveBrightness::GetNeutralLinearLightingSettings()", "void AdaptiveBrightness::UpdateVanillaPointLightData("),

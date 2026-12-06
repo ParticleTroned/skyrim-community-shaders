@@ -59,6 +59,7 @@
 #include <initializer_list>
 #include <memory>
 #include <numeric>
+#include <stdexcept>
 #include <system_error>
 #include <unordered_set>
 #include <utility>
@@ -1735,6 +1736,7 @@ void AdaptiveBrightness::RegisterWeatherVariables()
 	registerFloat("water.CausticsSpeed", "Water Caustics Speed", weatherProfile.water.CausticsSpeed, WaterAppearance::kWaterAmountMin, WaterAppearance::kCausticsSpeedMax);
 	registerFloat("water.CausticsDispersion", "Water Caustics Colour Dispersion", weatherProfile.water.CausticsDispersion, WaterAppearance::kWaterAmountMin, WaterAppearance::kWaterAmountMax);
 	registerFloat("water.ParallaxStrength", "Water Parallax Strength", weatherProfile.water.ParallaxStrength, WaterAppearance::kWaterAmountMin, WaterAppearance::kWaterAmountMax);
+	RegisterWeatherColorReaders(*registry);
 }
 
 void AdaptiveBrightness::ClearShaderCache()
@@ -3522,6 +3524,11 @@ AdaptiveBrightness::EffectiveLinearLightingSettings AdaptiveBrightness::GetEffec
 
 SharedLightingSettings AdaptiveBrightness::GetEffectiveSharedLightingSettings() const
 {
+	return GetEffectiveSharedLightingSettingsForWeather(std::nullopt);
+}
+
+SharedLightingSettings AdaptiveBrightness::GetEffectiveSharedLightingSettingsForWeather(std::optional<const ProfileSettings*> weather) const
+{
 	SharedLightingSettings neutralSettings{};
 	SanitizeSharedLightingSettings(neutralSettings);
 	const bool runtimeAvailable = IsRuntimeEnabled();
@@ -3538,7 +3545,7 @@ SharedLightingSettings AdaptiveBrightness::GetEffectiveSharedLightingSettings() 
 			activeProfiles,
 			locationLayers,
 			[this](const auto& a_base, const auto& a_layer) { return ApplyProfile(a_base, a_layer); },
-			GetActiveWeatherProfile());
+			weather ? *weather : GetActiveWeatherProfile());
 		effectiveSettings = branches.to ?
 		                        LerpSettings(branches.from, *branches.to, branches.factor) :
 		                        branches.from;
@@ -3849,6 +3856,184 @@ std::string AdaptiveBrightness::GetContextLabel() const
 	return std::format("Current profile: {} ({:.0f}% night blend)", GetProfileName(dominantProfile), nightFactor * 100.0f);
 }
 
+namespace
+{
+	constexpr std::array weatherColorTypes{
+		RE::TESWeather::ColorTypes::kSkyUpper, RE::TESWeather::ColorTypes::kSkyLower,
+		RE::TESWeather::ColorTypes::kHorizon, RE::TESWeather::ColorTypes::kEffectLighting,
+		RE::TESWeather::ColorTypes::kSkyStatics
+	};
+
+	std::array<WeatherColorGrading::Grade, 5> GetWeatherColorGrades(const SharedLightingSettings& lighting)
+	{
+		const auto& a = lighting.appearance;
+		const auto grade = [](float scale, float curve, float3 tint) {
+			return WeatherColorGrading::Sanitize({ scale, curve, { tint.x, tint.y, tint.z } });
+		};
+		return { grade(a.skyTopIntensity, a.skyTopCurve, a.skyTopTint),
+			grade(a.skyMiddleIntensity, a.skyMiddleCurve, a.skyMiddleTint),
+			grade(a.skyHorizonIntensity, a.skyHorizonCurve, a.skyHorizonTint),
+			WeatherColorGrading::Sanitize({ lighting.effectBrightness }, 2.0f),
+			WeatherColorGrading::Sanitize({ lighting.skyStaticBrightness }, 2.0f) };
+	}
+
+	AdaptiveBrightness::ProfileSettings WeatherColorProfile(const std::array<WeatherColorGrading::Grade, 5>& grades)
+	{
+		auto profile = AdaptiveBrightness::ProfileSettings::WeatherDefaults();
+		auto& a = profile.appearance;
+		a.skyTopIntensity = grades[0].scale;
+		a.skyTopCurve = grades[0].curve;
+		a.skyTopTint = { grades[0].tint[0], grades[0].tint[1], grades[0].tint[2] };
+		a.skyMiddleIntensity = grades[1].scale;
+		a.skyMiddleCurve = grades[1].curve;
+		a.skyMiddleTint = { grades[1].tint[0], grades[1].tint[1], grades[1].tint[2] };
+		a.skyHorizonIntensity = grades[2].scale;
+		a.skyHorizonCurve = grades[2].curve;
+		a.skyHorizonTint = { grades[2].tint[0], grades[2].tint[1], grades[2].tint[2] };
+		profile.effectBrightness = grades[3].scale;
+		profile.skyStaticBrightness = grades[4].scale;
+		return profile;
+	}
+
+	RE::NiColor BlendWeatherColor(const RE::Sky* sky, const RE::TESWeather* weather,
+		RE::TESWeather::ColorType type, RE::TESWeather::ColorTime first,
+		RE::TESWeather::ColorTime second, float firstWeight)
+	{
+		RE::Sky::COLOR_BLEND blend{};
+		blend.RGBVal[0] = weather->colorData[type][first];
+		blend.RGBVal[1] = weather->colorData[type][second];
+		blend.blend[0] = firstWeight;
+		blend.blend[1] = 1.0f - firstWeight;
+		RE::NiColor result;
+		static REL::Relocation<decltype(&RE::Sky::SetColor)> setColor{ REL::VariantID(25691, 26238, 0x3C4050) };
+		setColor(sky, result, &blend, 0.0f);
+		return result;
+	}
+}
+
+void AdaptiveBrightness::RegisterWeatherColorReaders(WeatherVariables::FeatureWeatherRegistry& registry)
+{
+	weatherColorReaders.clear();
+	{
+		std::scoped_lock lock(weatherColorMutex);
+		weatherColorEndpoints = {};
+	}
+	constexpr std::array<std::string_view, kWeatherColorVariableCount> names{
+		"appearance.skyTopIntensity", "appearance.skyTopCurve", "appearance.skyTopTint",
+		"appearance.skyMiddleIntensity", "appearance.skyMiddleCurve", "appearance.skyMiddleTint",
+		"appearance.skyHorizonIntensity", "appearance.skyHorizonCurve", "appearance.skyHorizonTint",
+		"effectBrightness", "skyStaticBrightness"
+	};
+	for (const auto& variable : registry.GetVariables()) {
+		const auto name = variable->GetName();
+		const auto found = std::ranges::find(names, name);
+		if (found == names.end())
+			continue;
+		const auto index = static_cast<std::size_t>(found - names.begin());
+		const auto slot = index < 9 ? index / 3 : index - 6;
+		if (index < 9 && index % 3 == 2) {
+			const auto typed = std::dynamic_pointer_cast<WeatherVariables::Float3Variable>(variable);
+			if (!typed)
+				throw std::logic_error("Weather colour tint registration has an incompatible type");
+			weatherColorReaders.emplace_back([typed, name, slot](const json& target, WeatherColorLayer& from, WeatherColorLayer& to) {
+				const auto it = target.find(name);
+				const json missing;
+				const auto [a, b] = typed->ResolveTransitionEndpoints(it == target.end() ? missing : *it);
+				from[slot].tint = { a.x, a.y, a.z };
+				to[slot].tint = { b.x, b.y, b.z };
+			});
+		} else {
+			const auto typed = std::dynamic_pointer_cast<WeatherVariables::FloatVariable>(variable);
+			if (!typed)
+				throw std::logic_error("Weather colour scalar registration has an incompatible type");
+			const bool curve = index < 9 && index % 3 == 1;
+			weatherColorReaders.emplace_back([typed, name, slot, curve](const json& target, WeatherColorLayer& from, WeatherColorLayer& to) {
+				const auto it = target.find(name);
+				const json missing;
+				const auto [a, b] = typed->ResolveTransitionEndpoints(it == target.end() ? missing : *it);
+				(curve ? from[slot].curve : from[slot].scale) = a;
+				(curve ? to[slot].curve : to[slot].scale) = b;
+			});
+		}
+	}
+	if (weatherColorReaders.size() != names.size())
+		throw std::logic_error("Weather colour transition registrations are incomplete");
+}
+
+void AdaptiveBrightness::OnWeatherTransitionUpdated(RE::TESWeather* source, RE::TESWeather* target, const json& targetSettings)
+{
+	WeatherColorEndpoints endpoints;
+	try {
+		if (source && target && source != target && weatherColorReaders.size() == kWeatherColorVariableCount) {
+			endpoints.source = source;
+			endpoints.target = target;
+			for (const auto& read : weatherColorReaders)
+				read(targetSettings, endpoints.from, endpoints.to);
+		}
+		weatherColorPublicationFailed = false;
+	} catch (const std::exception& error) {
+		endpoints = {};
+		if (!weatherColorPublicationFailed)
+			logger::warn("[AdaptiveBalance] Weather colour transition skipped: {}", error.what());
+		weatherColorPublicationFailed = true;
+	}
+	std::scoped_lock lock(weatherColorMutex);
+	weatherColorEndpoints = endpoints;
+}
+
+std::optional<std::array<RE::NiColor, 5>> AdaptiveBrightness::GetCorrectedWeatherColors(RE::Sky* sky, const SharedLightingSettings& lighting) const
+{
+	if (!sky || !sky->currentWeather || !sky->lastWeather || !(sky->currentWeatherPct > 0.0f && sky->currentWeatherPct < 1.0f) ||
+		!IsRuntimeEnabled() || LocationContext::Get().inInterior ||
+		sky->mode.get() != RE::Sky::Mode::kFull || sky->extLightingOverride || sky->currentRoom || sky->previousRoom ||
+		!GetActiveWeatherProfile())
+		return std::nullopt;
+	WeatherColorEndpoints endpoints;
+	{
+		std::scoped_lock lock(weatherColorMutex);
+		endpoints = weatherColorEndpoints;
+	}
+	if (endpoints.source != sky->lastWeather || endpoints.target != sky->currentWeather)
+		return std::nullopt;
+	const auto blended = GetWeatherColorGrades(lighting);
+	if (endpoints.from == endpoints.to && std::ranges::all_of(blended, [](const auto& grade) { return grade.curve == 1.0f; }))
+		return std::nullopt;
+	const auto fromProfile = WeatherColorProfile(endpoints.from);
+	const auto toProfile = WeatherColorProfile(endpoints.to);
+	const auto from = GetWeatherColorGrades(GetEffectiveSharedLightingSettingsForWeather(&fromProfile));
+	const auto to = GetWeatherColorGrades(GetEffectiveSharedLightingSettingsForWeather(&toProfile));
+	if (std::equal(from.begin(), from.end(), to.begin(), WeatherColorGrading::CanBlendAfterGrading))
+		return std::nullopt;
+	RE::Sky::COLOR_BLEND timeBlend{};
+	RE::TESWeather::ColorTime first = RE::TESWeather::ColorTime::kDay;
+	RE::TESWeather::ColorTime second = first;
+	static REL::Relocation<decltype(&RE::Sky::FillColorBlend)> fillColorBlend{ REL::VariantID(25706, 26253, 0x3C5B40) };
+	const float pct = sky->currentWeatherPct;
+	fillColorBlend(sky, timeBlend, sky->currentWeather, pct, first, second);
+	if (first >= RE::TESWeather::ColorTime::kTotal || second >= RE::TESWeather::ColorTime::kTotal)
+		return std::nullopt;
+	const float weight = timeBlend.blend[0] + timeBlend.blend[2];
+	if (!std::isfinite(weight) || weight < 0.0f || weight > 1.0f)
+		return std::nullopt;
+	std::array<RE::NiColor, 5> colors;
+	bool changed = false;
+	for (std::size_t i = 0; i < colors.size(); ++i) {
+		colors[i] = sky->skyColor[weatherColorTypes[i]];
+		if (WeatherColorGrading::CanBlendAfterGrading(from[i], to[i]))
+			continue;
+		const auto rawFrom = BlendWeatherColor(sky, endpoints.source, weatherColorTypes[i], first, second, weight);
+		const auto rawTo = BlendWeatherColor(sky, endpoints.target, weatherColorTypes[i], first, second, weight);
+		const auto sourceColor = WeatherColorGrading::Apply(rawFrom, from[i]);
+		const auto targetColor = WeatherColorGrading::Apply(rawTo, to[i]);
+		const auto reference = WeatherColorGrading::Apply(rawFrom * (1.0f - pct) + rawTo * pct, blended[i]);
+		if (sourceColor && targetColor && reference) {
+			colors[i] = WeatherColorGrading::Correct(colors[i], *reference, *sourceColor * (1.0f - pct) + *targetColor * pct);
+			changed |= colors[i] != sky->skyColor[weatherColorTypes[i]];
+		}
+	}
+	return changed ? std::optional{ colors } : std::nullopt;
+}
+
 struct AdaptiveBrightness::Hooks
 {
 	// Sky::Update computes sky colors before GetFog, so this hook can apply weather grading.
@@ -3886,6 +4071,13 @@ struct AdaptiveBrightness::Hooks
 					{ appearance.skyMiddleTint.x, appearance.skyMiddleTint.y, appearance.skyMiddleTint.z });
 				horizon.ApplyGrade(a_sky, a_sky->skyColor[RE::TESWeather::ColorTypes::kHorizon], appearance.skyHorizonIntensity, appearance.skyHorizonCurve,
 					{ appearance.skyHorizonTint.x, appearance.skyHorizonTint.y, appearance.skyHorizonTint.z });
+				if (const auto colors = globals::features::adaptiveBrightness.GetCorrectedWeatherColors(a_sky, lighting)) {
+					upper.Set(a_sky, a_sky->skyColor[RE::TESWeather::ColorTypes::kSkyUpper], (*colors)[0]);
+					middle.Set(a_sky, a_sky->skyColor[RE::TESWeather::ColorTypes::kSkyLower], (*colors)[1]);
+					horizon.Set(a_sky, a_sky->skyColor[RE::TESWeather::ColorTypes::kHorizon], (*colors)[2]);
+					effect.Set(a_sky, a_sky->skyColor[RE::TESWeather::ColorTypes::kEffectLighting], (*colors)[3]);
+					statics.Set(a_sky, a_sky->skyColor[RE::TESWeather::ColorTypes::kSkyStatics], (*colors)[4]);
+				}
 				loggedFailure = false;
 			} catch (const std::exception& error) {
 				if (!loggedFailure)

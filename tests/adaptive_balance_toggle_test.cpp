@@ -17,6 +17,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -94,6 +95,7 @@ namespace RE
 		float operator[](std::size_t i) const { return values[i]; }
 		float& operator[](std::size_t i) { return values[i]; }
 		NiColor operator*(float scale) const { return { { values[0] * scale, values[1] * scale, values[2] * scale } }; }
+		NiColor operator+(const NiColor& b) const { return { { values[0] + b[0], values[1] + b[1], values[2] + b[2] } }; }
 	};
 	struct TESWeather
 	{
@@ -105,6 +107,21 @@ namespace RE
 			kEffectLighting = 9,
 			kSkyStatics = 13
 		};
+		using ColorType = ColorTypes;
+		enum class ColorTime
+		{
+			kDay,
+			kNight,
+			kSunrise,
+			kSunset,
+			kTotal
+		};
+		struct Times
+		{
+			NiColor values[4]{};
+			NiColor& operator[](ColorTime time) { return values[static_cast<unsigned>(time)]; }
+			const NiColor& operator[](ColorTime time) const { return values[static_cast<unsigned>(time)]; }
+		} colorData[17];
 	};
 	struct PlayerCharacter
 	{
@@ -115,7 +132,7 @@ namespace RE
 			return &player;
 		}
 	};
-	struct Weather
+	struct Weather : TESWeather
 	{
 		struct
 		{
@@ -151,6 +168,25 @@ namespace RE
 		NiColor skyColor[17]{};
 		float windSpeed = 0.8f;
 		Weather* currentWeather = nullptr;
+		Weather* lastWeather = nullptr;
+		float currentWeatherPct = 1.0f;
+		bool extLightingOverride = false;
+		void* currentRoom = nullptr;
+		void* previousRoom = nullptr;
+		struct COLOR_BLEND
+		{
+			NiColor RGBVal[4]{};
+			float blend[4]{};
+		};
+		void FillColorBlend(COLOR_BLEND& blend, TESWeather*, float, TESWeather::ColorTime& first, TESWeather::ColorTime& second)
+		{
+			first = second = TESWeather::ColorTime::kDay;
+			blend.blend[0] = 1.0f;
+		}
+		void SetColor(NiColor& color, COLOR_BLEND* blend, float) const
+		{
+			color = blend->RGBVal[0] * blend->blend[0] + blend->RGBVal[1] * blend->blend[1];
+		}
 		std::shared_ptr<NiAVObject> auroraRoot;
 		static Sky* GetSingleton()
 		{
@@ -160,6 +196,31 @@ namespace RE
 	};
 	float GetSecondsSinceLastFrame() { return 1.0f / 60.0f; }
 }
+namespace REL
+{
+	struct VariantID
+	{
+		VariantID(int, int, int) {}
+	};
+	template <class F>
+	struct Relocation
+	{
+		Relocation(VariantID) {}
+		template <class Sky, class... Args>
+		void operator()(Sky* sky, Args&&... args) const
+		{
+			if constexpr (requires { sky->FillColorBlend(std::forward<Args>(args)...); })
+				sky->FillColorBlend(std::forward<Args>(args)...);
+			else
+				sky->SetColor(std::forward<Args>(args)...);
+		}
+	};
+}
+struct TestWeatherMutex
+{
+	void lock() {}
+	void unlock() {}
+};
 const void* GetCurrentPlayerCell(RE::PlayerCharacter* player) { return player->hasCell ? player : nullptr; }
 namespace SIE::ShaderCache
 {
@@ -260,6 +321,10 @@ struct AdaptiveBrightness
 	bool NeedsVanillaPointLightData() const;
 	EffectiveLinearLightingSettings GetEffectiveLinearLightingSettings(const LinearLighting::Settings&, bool) const;
 	SharedLightingSettings GetEffectiveSharedLightingSettings() const;
+	SharedLightingSettings GetEffectiveSharedLightingSettingsForWeather(std::optional<const ProfileSettings*>) const;
+	void RegisterWeatherColorReaders(WeatherVariables::FeatureWeatherRegistry&);
+	void OnWeatherTransitionUpdated(RE::TESWeather*, RE::TESWeather*, const json&);
+	std::optional<std::array<RE::NiColor, 5>> GetCorrectedWeatherColors(RE::Sky*, const SharedLightingSettings&) const;
 	Bloom::Settings GetEffectiveBloomSettings() const;
 	WaterAppearance::Settings GetEffectiveWaterAppearanceSettings() const;
 };
@@ -276,12 +341,6 @@ const std::vector<const AdaptiveBrightness::LocationOverride*>& AdaptiveBrightne
 	return testLocationLayers;
 }
 
-#include "adaptive_balance_under_test.h"
-
-namespace globals::features
-{
-	AdaptiveBrightness adaptiveBrightness;
-}
 namespace logger
 {
 	unsigned weatherWarnings = 0;
@@ -290,6 +349,13 @@ namespace logger
 	{
 		++weatherWarnings;
 	}
+}
+
+#include "adaptive_balance_under_test.h"
+
+namespace globals::features
+{
+	AdaptiveBrightness adaptiveBrightness;
 }
 struct WeatherUpdateHook
 {
@@ -304,6 +370,39 @@ struct WeatherUpdateHook
 };
 
 bool Close(float a, float b) { return std::abs(a - b) < 0.00001f; }
+
+void CheckWeatherTransitionGrading()
+{
+	using Color = std::array<float, 3>;
+	using namespace WeatherColorGrading;
+	const auto from = Apply(Color{ .2f, .2f, .2f }, Sanitize({ 4.0f }));
+	const auto to = Apply(Color{ .8f, .8f, .8f }, Sanitize({ 1.0f }));
+	const auto reference = Apply(Color{ .5f, .5f, .5f }, Sanitize({ 2.5f }));
+	assert(from && to && reference);
+	const auto corrected = Correct(*reference, *reference, *from);
+	assert(Close(corrected[0], .8f) && Close((*reference)[0], 1.25f));
+	assert(Close((*from)[0], (*to)[0]));
+	assert((Correct(Color{ 1, 2, 3 }, Color{}, Color{ 1, 1, 1 }) == Color{ 1, 2, 3 }));
+	assert((Correct(Color{ 1, 2, 3 }, Color{ 1, 1, 1 }, Color{ 100, 100, 100 }) == Color{ 8, 16, 24 }));
+	const float invalid = std::numeric_limits<float>::quiet_NaN();
+	assert(!Apply(Color{ invalid, 1, 1 }, Sanitize({ 1.0f, 2.0f })));
+	assert((Correct(Color{ 1, 2, 3 }, Color{ 1, invalid, 1 }, Color{ 2, 2, 2 }) == Color{ 1, 2, 3 }));
+	assert((Sanitize({ invalid, invalid, { invalid, invalid, invalid } }) == Grade{}));
+
+	float live = 2.0f;
+	WeatherVariables::FloatVariable variable("scale", "scale", "", &live, 1.0f, 0.0f, 5.0f);
+	variable.BeginTransition(json{});
+	variable.Lerp(json{}, json(4.0f), .25f);
+	assert(Close(live, 2.5f));
+	const auto endpoints = variable.ResolveTransitionEndpoints(json(4.0f));
+	assert(endpoints.first == 2.0f && endpoints.second == 4.0f && Close(live, 2.5f));
+	assert(variable.ResolveTransitionEndpoints(json{}).second == 2.0f);
+	assert(variable.ResolveTransitionEndpoints(json(99.0f)).second == 2.0f);
+	variable.RebaseTransition(json(.5f));
+	assert(variable.ResolveTransitionEndpoints(json(4.0f)).first == .5f);
+	variable.EndTransition();
+	assert(Close(variable.ResolveTransitionEndpoints(json(4.0f)).first, live));
+}
 
 void CheckWeatherColors()
 {
@@ -413,6 +512,59 @@ void CheckWeatherColors()
 	const auto largeColor = effect;
 	adjustment.Apply(&sky, effect, 2.0f);
 	assert(effect == largeColor);
+	balance = {};
+}
+
+void CheckWeatherTransitionIntegration()
+{
+	auto& balance = globals::features::adaptiveBrightness;
+	balance = {};
+	balance.RegisterWeatherVariables();
+	WeatherManager::active = true;
+	RE::Weather source, target, unrelated;
+	RE::Sky sky;
+	sky.currentWeather = &target;
+	sky.lastWeather = &source;
+	sky.currentWeatherPct = .5f;
+	globals::game::sky = &sky;
+	const auto type = RE::TESWeather::ColorTypes::kSkyUpper;
+	const auto time = RE::TESWeather::ColorTime::kDay;
+	source.colorData[type][time] = { { .2f, .2f, .2f } };
+	target.colorData[type][time] = { { .8f, .8f, .8f } };
+	sky.skyColor[type] = { { .5f, .5f, .5f } };
+	const json a = { { "appearance.skyTopIntensity", 4.0f } };
+	const json b = { { "appearance.skyTopIntensity", 1.0f } };
+	auto* registry = WeatherVariables::GlobalWeatherRegistry::GetSingleton()->GetFeatureRegistry(balance.GetShortName());
+	registry->LerpAllVariables(a, b, .5f);
+	// Capture the real source before evaluating the partial transition.
+	registry->BeginTransition(a, { "appearance.skyTopIntensity" });
+	registry->LerpAllVariables(a, b, .5f);
+	balance.OnWeatherTransitionUpdated(&source, &target, b);
+	for (int repeat = 0; repeat < 3; ++repeat) {
+		WeatherUpdateHook::thunk(&sky);
+		assert(Close(sky.skyColor[type][0], .8f));
+	}
+	sky.currentRoom = &sky;
+	WeatherUpdateHook::thunk(&sky);
+	assert(Close(sky.skyColor[type][0], 1.25f));
+	sky.currentRoom = nullptr;
+	balance.OnWeatherTransitionUpdated(&source, &unrelated, b);
+	WeatherUpdateHook::thunk(&sky);
+	assert(Close(sky.skyColor[type][0], 1.25f));
+	balance.OnWeatherTransitionUpdated(nullptr, nullptr, json{});
+	assert(!balance.GetCorrectedWeatherColors(&sky, balance.GetEffectiveSharedLightingSettings()));
+	const json curved = { { "appearance.skyTopIntensity", 1.0f }, { "appearance.skyTopCurve", 2.0f } };
+	registry->BeginTransition(curved, { "appearance.skyTopIntensity", "appearance.skyTopCurve" });
+	registry->LerpAllVariables(curved, curved, .5f);
+	balance.OnWeatherTransitionUpdated(&source, &target, curved);
+	WeatherUpdateHook::thunk(&sky);
+	assert(Close(sky.skyColor[type][0], .34f));
+	sky.lastWeather = nullptr;
+	balance.SetEnabled(false);
+	WeatherUpdateHook::thunk(&sky);
+	assert(Close(sky.skyColor[type][0], .5f));
+	WeatherManager::active = false;
+	globals::game::sky = nullptr;
 	balance = {};
 }
 
@@ -1942,6 +2094,8 @@ int main()
 	CheckAppearanceProfiles();
 	CheckSkyGradientOwnership();
 	CheckWeatherColors();
+	CheckWeatherTransitionGrading();
+	CheckWeatherTransitionIntegration();
 	CheckWeatherBrightnessComposition();
 	CheckAtmosphereControls();
 	CheckAmbientEffectLighting();

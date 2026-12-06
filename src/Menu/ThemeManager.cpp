@@ -2,6 +2,7 @@
 #include "../Menu.h"
 #include "Layout.h"
 #include "ThemePresets.h"
+#include "Utils/UIAnim.h"
 
 #include "BackgroundBlur.h"
 #include "Features/VR.h"
@@ -321,7 +322,8 @@ bool ThemeManager::ReloadFont(const Menu& menu, float& cachedFontSize)
 		return false;
 	}
 
-	// Clear existing fonts from the atlas
+	// Retained popup geometry belongs to the previous atlas generation.
+	Util::Anim::Reset();
 	io.Fonts->Clear();
 	io.Fonts->TexGlyphPadding = 1;
 

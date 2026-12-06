@@ -2,12 +2,29 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include <nlohmann/json_fwd.hpp>
 #endif
 
 namespace MenuUI::SettingsSearch
 {
+	enum class Kind
+	{
+		All,
+		Page,
+		Feature,
+		Setting
+	};
+	struct Result
+	{
+		std::string id, title, breadcrumb;
+		Kind kind;
+	};
+	/** Bounded catalog results for the palette; callers retain the snapshot until their next refresh. */
+	std::vector<Result> Find(std::string_view query, Kind kind = Kind::All);
+	/** Resolve a saved navigation ID against current feature availability. */
+	bool Describe(std::string_view id, Result& result);
 	/** Draw cached results in the sidebar; returns false for an empty query. */
 	bool Draw(std::string_view a_query);
 	/** Refresh registry metadata lazily on the next search after opening the menu. */

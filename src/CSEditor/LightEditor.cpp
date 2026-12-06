@@ -1731,7 +1731,8 @@ void LightEditor::DrawAddLightPopup()
 				std::string cellEdid;
 				if (refr)
 					if (auto* cell = refr->GetParentCell())
-						cellEdid = cell->GetFormEditorID();
+						if (const char* id = cell->GetFormEditorID())
+							cellEdid = id;
 
 				ImGui::Text("%s", "Add as:");
 				ImGui::SameLine();
@@ -1763,7 +1764,8 @@ void LightEditor::DrawAddLightPopup()
 				if (addFilterEntryType == 1) {
 					if (refr)
 						if (auto* cell = refr->GetParentCell())
-							entryStr = cell->GetFormEditorID();
+							if (const char* id = cell->GetFormEditorID())
+								entryStr = id;
 				}
 				if (entryStr.empty())
 					entryStr = FormatOwnerFormEntry(refr.get());
@@ -2359,7 +2361,8 @@ void LightEditor::ScanFilterListEntries(RE::TESObjectREFR* refr, const std::vect
 	if (!refEntry.empty())
 		entriesToScan.push_back(refEntry);
 	if (auto* cell = refr->GetParentCell()) {
-		std::string cellEdid = cell->GetFormEditorID();
+		const char* editorId = cell->GetFormEditorID();
+		std::string cellEdid = editorId ? editorId : "";
 		if (!cellEdid.empty())
 			entriesToScan.push_back(std::move(cellEdid));
 	}
@@ -2604,7 +2607,8 @@ void LightEditor::UpdateSelectedLight(RE::TESObjectREFR* refr, RE::TESObjectLIGH
 	displayInfo.baseObjectFormId = refr && refr->GetBaseObject() ? refr->GetBaseObject()->formID : 0;
 	displayInfo.ownerLastEditedBy = refr && refr->GetDescriptionOwnerFile() ? refr->GetDescriptionOwnerFile()->fileName : "Unknown";
 	displayInfo.cellFormId = refr && refr->GetParentCell() ? refr->GetParentCell()->GetFormID() : 0;
-	displayInfo.cellEditorId = refr && refr->GetParentCell() ? refr->GetParentCell()->GetFormEditorID() : "Unknown";
+	const char* cellEditorId = refr && refr->GetParentCell() ? refr->GetParentCell()->GetFormEditorID() : nullptr;
+	displayInfo.cellEditorId = cellEditorId ? cellEditorId : "Unknown";
 	displayInfo.lighFormId = ligh ? ligh->GetFormID() : 0;
 	displayInfo.lighEditorId = ligh ? clib_util::editorID::get_editorID(ligh) : "Unknown";
 }

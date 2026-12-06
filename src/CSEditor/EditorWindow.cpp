@@ -1,4 +1,5 @@
 #include "EditorWindow.h"
+#include "Utils/Notifications.h"
 
 #include "Features/CSEditor.h"
 #include "Features/VR.h"
@@ -2536,70 +2537,12 @@ Widget* EditorWindow::FindWidgetByIdentity(std::string_view identity)
 
 void EditorWindow::ShowNotification(const std::string& message, const ImVec4& color, float duration)
 {
-	// Guard against calls before ImGui is initialized
-	if (!ImGui::GetCurrentContext()) {
-		logger::warn("ShowNotification called before ImGui initialization: {}", message);
-		return;
-	}
-
-	Notification notif;
-	notif.message = message;
-	notif.color = color;
-	notif.startTime = static_cast<float>(ImGui::GetTime());
-	notif.duration = duration;
-	notifications.push_back(notif);
+	Util::Notifications::Show(message, color, duration);
 }
 
 void EditorWindow::RenderNotifications()
 {
-	// Guard against calls before ImGui is initialized
-	if (!ImGui::GetCurrentContext()) {
-		return;
-	}
-
-	float currentTime = static_cast<float>(ImGui::GetTime());
-	const float scale = Util::GetUIScale();
-	float yOffset = 10.0f * scale;
-
-	// Remove expired notifications
-	notifications.erase(
-		std::remove_if(notifications.begin(), notifications.end(),
-			[currentTime](const Notification& n) { return currentTime - n.startTime > n.duration; }),
-		notifications.end());
-
-	// Render active notifications
-	for (auto& notif : notifications) {
-		float elapsed = currentTime - notif.startTime;
-		float fadeStart = notif.duration - 0.5f;  // Start fading 0.5s before end
-		float alpha = 1.0f;
-
-		// Fade out in the last 0.5 seconds
-		if (elapsed > fadeStart) {
-			alpha = 1.0f - ((elapsed - fadeStart) / 0.5f);
-		}
-
-		// Position in top-left corner
-		ImGui::SetNextWindowPos(ImVec2(10.0f * scale, yOffset), ImGuiCond_Always);
-		ImGui::SetNextWindowBgAlpha(0.8f * alpha);
-
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 5.0f * scale);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(15.0f * scale, 10.0f * scale));
-
-		if (ImGui::Begin(std::format("##Notification{}", (void*)&notif).c_str(),
-				nullptr,
-				ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking)) {
-			ImVec4 colorWithAlpha = notif.color;
-			colorWithAlpha.w *= alpha;
-			ImGui::PushStyleColor(ImGuiCol_Text, colorWithAlpha);
-			ImGui::TextUnformatted(notif.message.c_str());
-			ImGui::PopStyleColor();
-
-			yOffset += ImGui::GetWindowSize().y + 5.0f * scale;
-		}
-		ImGui::End();
-
-		ImGui::PopStyleVar(2);
-	}
+	Util::Notifications::Draw();
 }
 
 void EditorWindow::RefreshJsonAttachmentCache(const std::vector<Widget*>& widgets)

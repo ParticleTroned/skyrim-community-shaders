@@ -58,6 +58,8 @@ namespace MenuUI::SettingsSearch
 		std::vector<Match> matches;
 		std::string lastQuery;
 		bool queryValid = false;
+		Kind lastKind = Kind::All;
+		bool lastAllowEmpty = false;
 		bool truncated = false;
 		bool renderDocCaptureReady = false;
 		bool hardwareControlsReady = false;
@@ -180,26 +182,34 @@ namespace MenuUI::SettingsSearch
 			}
 		}
 
-		void Search(std::string_view query)
+		void Search(std::string_view query, Kind kind = Kind::All, bool allowEmpty = false)
 		{
 			RefreshIndex();
 			query = query.substr(0, MaxQueryBytes);
-			if (queryValid && query == lastQuery)
+			if (queryValid && query == lastQuery && kind == lastKind && allowEmpty == lastAllowEmpty)
 				return;
 			lastQuery = query;
+			lastKind = kind;
+			lastAllowEmpty = allowEmpty;
 			navigationError.clear();
 			queryValid = true;
 			matches.clear();
 			truncated = false;
 			const auto folded = Util::ToLowerAscii(query);
 			const auto words = Policy::Words(folded);
-			if (words.empty())
+			if (words.empty() && !allowEmpty)
 				return;
 			for (size_t i = 0; i < index.size(); ++i) {
 				const auto& entry = index[i];
 				if (!Available(entry))
 					continue;
-				const int score = Policy::Score(entry.foldedTitle, entry.foldedLocation, words);
+				const auto entryKind = entry.control ? Kind::Setting : owners[entry.owner].feature ? Kind::Feature :
+				                                                                                     Kind::Page;
+				if (kind != Kind::All && kind != entryKind)
+					continue;
+				if (words.empty() && kind == Kind::All && entry.control)
+					continue;
+				const int score = words.empty() ? 0 : Policy::Score(entry.foldedTitle, entry.foldedLocation, words);
 				if (score >= 0)
 					matches.push_back({ i, score });
 			}
@@ -212,6 +222,34 @@ namespace MenuUI::SettingsSearch
 			});
 			matches.resize(count);
 		}
+	}
+
+	std::vector<Result> Find(std::string_view query, Kind kind)
+	{
+		std::scoped_lock lock(searchMutex);
+		Search(query, kind, true);
+		std::vector<Result> result;
+		result.reserve(matches.size());
+		for (const auto& match : matches) {
+			const auto& entry = index[match.index];
+			result.push_back({ entry.id, entry.title, entry.breadcrumb,
+				entry.control ? Kind::Setting : owners[entry.owner].feature ? Kind::Feature :
+																			  Kind::Page });
+		}
+		return result;
+	}
+
+	bool Describe(std::string_view id, Result& result)
+	{
+		std::scoped_lock lock(searchMutex);
+		RefreshIndex();
+		const auto found = std::ranges::find(index, id, &Indexed::id);
+		if (found == index.end() || !Available(*found))
+			return false;
+		result = { found->id, found->title, found->breadcrumb,
+			found->control ? Kind::Setting : owners[found->owner].feature ? Kind::Feature :
+																			Kind::Page };
+		return true;
 	}
 
 	void Invalidate()

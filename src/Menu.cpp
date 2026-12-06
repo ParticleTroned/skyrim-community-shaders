@@ -1,6 +1,11 @@
 #include "Menu.h"
 #include "FeatureSettingsScope.h"
+#include "Menu/GoToPalette.h"
+#include "Menu/ThemeCursor.h"
 #include "Presets/LookProfileState.h"
+#include "Utils/Notifications.h"
+#include "Utils/UIAnim.h"
+#include "Utils/UIHooks.h"
 
 #ifndef DIRECTINPUT_VERSION
 #	define DIRECTINPUT_VERSION 0x0800
@@ -152,6 +157,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Menu::ThemeSettings,
+	UseCustomCursor,
+	CursorScale,
+	Surfaces,
 	FontSize,
 	FontName,
 	GlobalScale,
@@ -186,6 +194,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	BackgroundShaderCompilationOnBoot,
 	ShowCompilationHUDInVR,
 	AutoHideFeatureList,
+	PinnedNavigation,
+	ReduceUIAnimations,
+	AnimationSpeed,
 	HideOverviewTabs,
 	SkipConstraintWarning,
 	RequireShiftToDock,
@@ -463,6 +474,9 @@ Menu::~Menu()
 
 	ImGui_ImplDX11_Shutdown();
 	ImGui_ImplWin32_Shutdown();
+	Util::Anim::Reset();
+	Util::Notifications::Reset();
+	MenuUI::ThemeCursor::Reset();
 	ImGui::DestroyContext();
 	dxgiAdapter3 = nullptr;
 }
@@ -473,6 +487,11 @@ void Menu::Load(json& o_json)
 	auto currentTheme = settings.Theme;
 
 	settings = o_json;
+	auto& pins = settings.PinnedNavigation;
+	std::erase_if(pins, [](const auto& id) { return id.empty() || id.size() > 255 || id.find('\0') != std::string::npos; });
+	if (pins.size() > 12)
+		pins.resize(12);
+	settings.AnimationSpeed = std::isfinite(settings.AnimationSpeed) ? std::clamp(settings.AnimationSpeed, .5f, 2.0f) : 1.0f;
 
 	// The legacy negative toggle never routed compilation status to the HMD in
 	// either state. Do not reinterpret its saved value as consent to show a new
@@ -779,6 +798,7 @@ bool Menu::LoadTheme(json& o_json)
 		PaletteFromJson(themeJson, candidate.FullPalette);
 		MenuFonts::NormalizeFontRoles(candidate, hasFontRoles);
 		candidate.GlobalScale = MenuUI::Layout::SanitizeGlobalScale(candidate.GlobalScale);
+		candidate.CursorScale = std::isfinite(candidate.CursorScale) ? std::clamp(candidate.CursorScale, .5f, 4.0f) : 1.0f;
 
 		auto& bodyRole = candidate.FontRoles[static_cast<size_t>(FontRole::Body)];
 		if (!Util::ValidateFont(bodyRole.File)) {
@@ -895,6 +915,7 @@ void Menu::Init()
 	// Setup Dear ImGui context
 	IMGUI_CHECKVERSION();
 	ImGui::CreateContext();
+	Util::UIHooks::Install();
 
 	// A validated unnamed theme is already the user's selection before ImGui starts.
 	if (!settings.SelectedThemePreset.empty() || savedThemeSnapshot.is_null()) {
@@ -1253,6 +1274,8 @@ void Menu::DrawSettings()
 			DrawFooter();
 		}
 
+		MenuUI::GoToPalette::Draw();
+
 		// Draw global popups (needs to be called once per frame)
 		Util::DrawClearShaderCacheConfirmation();
 
@@ -1460,7 +1483,9 @@ void Menu::DrawOverlay()
 
 	// Process deferred icon reload BEFORE rendering
 	if (pendingIconReload && canReload) {
+		Util::Anim::Reset();
 		if (Util::IconLoader::InitializeMenuIcons(this)) {
+			MenuUI::ThemeCursor::Reset();
 			pendingIconReload = false;
 		} else {
 			logger::warn("Menu::DrawOverlay() - Icon reload failed, will retry next frame");
@@ -1543,6 +1568,7 @@ void Menu::CloseMenu()
 		editorWindow->UpdateOpenState();
 	}
 	IsEnabled = false;
+	MenuUI::GoToPalette::Close();
 	MenuUI::SettingsSearch::CancelReveal();
 	globals::features::upscaling.EndFoveatedMaskVisualization();
 #ifdef DEVBENCH_BRIDGE_ENABLED

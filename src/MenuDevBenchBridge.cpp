@@ -36,6 +36,7 @@
 #	include "Menu/SettingsActions.h"
 #	include "Menu/SettingsNavigation.h"
 #	include "Menu/SettingsSearch.h"
+#	include "Menu/GoToPalette.h"
 #	include "Menu/FeatureListRenderer.h"
 #	include "Menu/ExternalSettingsPage.h"
 #	include "Menu/PerformanceTuningRenderer.h"
@@ -927,6 +928,71 @@ namespace
 				return { { "ok", true }, { "action", "native_screenshot" }, { "persisted", false }, { "nativeScreenshot", NativeScreenshotStatus() } };
 			});
 		}
+		if (action == "open_palette" || action == "pin_navigation") {
+			if (action == "pin_navigation" && (!a_args.contains("resultId") || !a_args["resultId"].is_string() ||
+												  a_args["resultId"].get_ref<const std::string&>().size() > 255))
+				return { { "ok", false }, { "error", "resultId must be a navigation ID of at most 255 bytes" } };
+			return RunOnMainThread([request = a_args, action]() -> json {
+				std::string error;
+				const bool ok = action == "open_palette" ? MenuUI::GoToPalette::Open(error) : MenuUI::GoToPalette::TogglePin(request["resultId"].get<std::string>(), error);
+				return { { "ok", ok }, { "action", action }, { "error", error }, { "persisted", false } };
+			});
+		}
+		if (action == "ui_preferences") {
+			if ((a_args.contains("animations") && !a_args["animations"].is_boolean()) ||
+				(a_args.contains("animationSpeed") && (!a_args["animationSpeed"].is_number() ||
+														  !std::isfinite(a_args["animationSpeed"].get<double>()) || a_args["animationSpeed"].get<double>() < .5 || a_args["animationSpeed"].get<double>() > 2)))
+				return { { "ok", false }, { "error", "animations must be boolean and animationSpeed must be finite in [0.5, 2]" } };
+			if ((a_args.contains("customCursor") && !a_args["customCursor"].is_boolean()) ||
+				(a_args.contains("cursorScale") && (!a_args["cursorScale"].is_number() || !std::isfinite(a_args["cursorScale"].get<double>()) ||
+													   a_args["cursorScale"].get<double>() < .5 || a_args["cursorScale"].get<double>() > 4)))
+				return { { "ok", false }, { "error", "customCursor must be boolean and cursorScale must be finite in [0.5, 4]" } };
+			if (a_args.contains("surfaceSettings") && (!a_args["surfaceSettings"].is_object() || !a_args.contains("surface") || !a_args["surface"].is_string()))
+				return { { "ok", false }, { "error", "surfaceSettings requires a surface role and an object" } };
+			return RunOnMainThread([request = a_args]() -> json {
+				if (!globals::menu || !globals::state)
+					return { { "ok", false }, { "error", "CSX menu unavailable" } };
+				auto& settings = globals::menu->GetSettings();
+				auto surfaces = settings.Theme.Surfaces;
+				if (request.contains("surfaceSettings")) {
+					const auto role = request["surface"].get<std::string>();
+					json serialized = surfaces;
+					if (!serialized.contains(role))
+						return { { "ok", false }, { "error", "Unknown surface role" } };
+					auto& target = serialized[role];
+					for (const auto& [key, value] : request["surfaceSettings"].items()) {
+						if (!target.contains(key))
+							return { { "ok", false }, { "error", "Unknown surface field: " + key } };
+						const auto& original = target[key];
+						const bool valid = original.is_boolean() ? value.is_boolean() : original.is_number() ? (value.is_number() && std::isfinite(value.get<double>())) :
+						                                                                                       (value.is_array() && value.size() == 4 && std::ranges::all_of(value, [](const json& v) { return v.is_number() && std::isfinite(v.get<double>()); }));
+						if (!valid)
+							return { { "ok", false }, { "error", "Invalid surface field: " + key } };
+						target[key] = value;
+					}
+					surfaces = serialized.get<Util::Surface::Settings>();
+				}
+				const bool mutation = request.contains("animations") || request.contains("animationSpeed") || request.contains("surfaceSettings") || request.contains("customCursor") || request.contains("cursorScale");
+				if (mutation) {
+					if (const char* reason = MenuUI::GetGlobalSettingsActionBlockReason(MenuUI::GlobalSettingsAction::Save))
+						return { { "ok", false }, { "error", reason } };
+					if (!globals::menu->PrepareSettingsMutation())
+						return { { "ok", false }, { "error", globals::menu->GetSettingsSaveMessage() } };
+					if (request.contains("animations"))
+						settings.ReduceUIAnimations = !request["animations"].get<bool>();
+					if (request.contains("animationSpeed"))
+						settings.AnimationSpeed = request["animationSpeed"].get<float>();
+					if (request.contains("customCursor"))
+						settings.Theme.UseCustomCursor = request["customCursor"].get<bool>();
+					if (request.contains("cursorScale"))
+						settings.Theme.CursorScale = request["cursorScale"].get<float>();
+					settings.Theme.Surfaces = std::move(surfaces);
+					globals::menu->RequestSettingsDirtyCheck();
+				}
+				return { { "ok", true }, { "action", "ui_preferences" }, { "animations", !settings.ReduceUIAnimations },
+					{ "animationSpeed", settings.AnimationSpeed }, { "customCursor", settings.Theme.UseCustomCursor }, { "cursorScale", settings.Theme.CursorScale }, { "surfaces", settings.Theme.Surfaces }, { "pins", settings.PinnedNavigation }, { "persisted", false } };
+			});
+		}
 		if (action == "search_settings" || action == "reveal_setting" || action == "search_status") {
 			const auto key = action == "search_settings" ? "query" : "resultId";
 			if (action != "search_status" && (!a_args.contains(key) || !a_args[key].is_string()))
@@ -1378,7 +1444,7 @@ namespace
 			return {
 				{ "error", "unknown action" },
 				{ "action", action },
-				{ "supported", json::array({ "configure_grass_lighting", "location_sky_lighting", "apply_visuals_weather", "feature_settings", "status", "search_settings", "reveal_setting", "search_status", "grass_placement", "reset_adaptive_balance_dof", "configure_grass_collision", "grass_telemetry", "set_grass_collision_strength", "open", "open_vr_fov", "set_fov_enabled", "set_fov_blend_curve", "close", "screenshot", "set_path", "set_layout_unlocked", "reset_menu_layout", "set_menu_placement", "set_wand_settings", "texture_stats", "set_depth_culling_settings", "set_depth_culling_legacy_mode", "set_depth_culling_telemetry_enabled", "reset_depth_culling_telemetry", "set_adaptive_balance_enabled", "set_adaptive_balance_visuals", "set_adaptive_balance_dof", "set_foliage_lighting_enabled", "set_terrain_variation_mesh_enabled", "set_pbr_grass_enabled", "set_pbr_grass_diagnostics_enabled", "set_truepbr_verbose_json_logging", "set_dynamic_cubemap_resolution", "request_dynamic_cubemap_refresh", "prepare_coc", "prepare_tuning", "set_motion_adaptive_sharpening", "set_parallax_strength", "set_sky_sync_sunlight", "set_sky_sync_disabled_worldspaces", "set_grass_optimizations_enabled", "set_grass_optimizations_settings", "set_grass_background_preparation_enabled", "set_grass_culling_controls", "set_grass_hiz_enabled", "set_grass_optimizations_diagnostics_enabled", "ui_status", "open_feature", "select_tab", "set_sidebar_visible", "scroll", "restore_defaults", "set_visuals_profile_ui", "set_hide_overview_tabs" }) },
+				{ "supported", json::array({ "configure_grass_lighting", "location_sky_lighting", "apply_visuals_weather", "feature_settings", "status", "open_palette", "pin_navigation", "ui_preferences", "search_settings", "reveal_setting", "search_status", "grass_placement", "reset_adaptive_balance_dof", "configure_grass_collision", "grass_telemetry", "set_grass_collision_strength", "open", "open_vr_fov", "set_fov_enabled", "set_fov_blend_curve", "close", "screenshot", "set_path", "set_layout_unlocked", "reset_menu_layout", "set_menu_placement", "set_wand_settings", "texture_stats", "set_depth_culling_settings", "set_depth_culling_legacy_mode", "set_depth_culling_telemetry_enabled", "reset_depth_culling_telemetry", "set_adaptive_balance_enabled", "set_adaptive_balance_visuals", "set_adaptive_balance_dof", "set_foliage_lighting_enabled", "set_terrain_variation_mesh_enabled", "set_pbr_grass_enabled", "set_pbr_grass_diagnostics_enabled", "set_truepbr_verbose_json_logging", "set_dynamic_cubemap_resolution", "request_dynamic_cubemap_refresh", "prepare_coc", "prepare_tuning", "set_motion_adaptive_sharpening", "set_parallax_strength", "set_sky_sync_sunlight", "set_sky_sync_disabled_worldspaces", "set_grass_optimizations_enabled", "set_grass_optimizations_settings", "set_grass_background_preparation_enabled", "set_grass_culling_controls", "set_grass_hiz_enabled", "set_grass_optimizations_diagnostics_enabled", "ui_status", "open_feature", "select_tab", "set_sidebar_visible", "scroll", "restore_defaults", "set_visuals_profile_ui", "set_hide_overview_tabs" }) },
 			};
 		}
 		const std::string path = a_args.value("path", std::string());
@@ -1841,6 +1907,35 @@ namespace MenuDevBenchBridge
 				{ "then", { { "required", { "combinedCulling", "alphaRejection" } } } } });
 			for (const auto* name : { "combinedCulling", "alphaRejection" })
 				document["inputSchema"]["properties"][name] = { { "type", "boolean" } };
+			for (const auto* action : { "open_palette", "pin_navigation", "ui_preferences" })
+				document["inputSchema"]["properties"]["action"]["enum"].push_back(action);
+			document["inputSchema"]["properties"]["animations"] = { { "type", "boolean" } };
+			document["inputSchema"]["properties"]["animationSpeed"] = { { "type", "number" }, { "minimum", .5 }, { "maximum", 2 } };
+			document["inputSchema"]["properties"]["customCursor"] = { { "type", "boolean" } };
+			document["inputSchema"]["properties"]["cursorScale"] = { { "type", "number" }, { "minimum", .5 }, { "maximum", 4 } };
+			document["outputSchema"]["properties"]["customCursor"] = { { "type", "boolean" } };
+			document["outputSchema"]["properties"]["cursorScale"] = { { "type", "number" } };
+			auto surfaceRoles = json::array();
+			for (size_t i = 0; i < static_cast<size_t>(Util::Surface::Role::Count); ++i)
+				surfaceRoles.push_back(Util::Surface::RoleKey(static_cast<Util::Surface::Role>(i)));
+			document["inputSchema"]["properties"]["surface"] = { { "type", "string" }, { "enum", surfaceRoles } };
+			json surfaceProperties = json::object();
+			const json surfaceDefaults = Util::Surface::Settings{};
+			for (const auto& [key, value] : surfaceDefaults["HomeCard"].items()) {
+				surfaceProperties[key] = value.is_boolean() ? json{ { "type", "boolean" } } : value.is_number() ? json{ { "type", "number" } } :
+				                                                                                                  json{ { "type", "array" }, { "minItems", 4 }, { "maxItems", 4 }, { "items", { { "type", "number" } } } };
+			}
+			document["inputSchema"]["properties"]["surfaceSettings"] = { { "type", "object" }, { "properties", surfaceProperties }, { "additionalProperties", false } };
+			document["inputSchema"]["allOf"].push_back({ { "if", { { "properties", { { "action", { { "const", "pin_navigation" } } } } }, { "required", { "action" } } } },
+				{ "then", { { "required", { "resultId" } } } } });
+			document["inputSchema"]["allOf"].push_back({ { "if", { { "properties", { { "action", { { "const", "ui_preferences" } } } } }, { "required", { "action", "surfaceSettings" } } } },
+				{ "then", { { "required", { "surface" } } } } });
+			for (const auto* field : { "surfaces" }) document["outputSchema"]["properties"][field] = { { "type", "object" } };
+			document["outputSchema"]["properties"]["animations"] = { { "type", "boolean" } };
+			document["outputSchema"]["properties"]["animationSpeed"] = { { "type", "number" } };
+			document["outputSchema"]["properties"]["pins"] = { { "type", "array" }, { "maxItems", 12 }, { "items", { { "type", "string" } } } };
+			document["description"] = document["description"].get<std::string>() +
+			                          " open_palette queues the menu Go to palette, rejecting measurements or existing dialogs. pin_navigation toggles a catalog resultId in Home quick access (12 maximum); Save settings persists pins. ui_preferences reads animation settings, pins and all theme surfaces; optional animations and animationSpeed change UI motion, off by default. Optional surface plus surfaceSettings edits one theme surface, sanitizing geometry and opacity to UI bounds. Changes are owner-thread, guarded and not automatically persisted: Save settings stores motion; Save Theme stores surfaces and optional customCursor/cursorScale. Catalog search/reveal remains available for the same styling controls.";
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("search_settings");
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("reveal_setting");
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("search_status");

@@ -1,5 +1,6 @@
 
 #pragma once
+#include "Utils/UISurface.h"
 
 #include "Feature.h"
 #include "Menu/ThemeManager.h"
@@ -284,6 +285,9 @@ public:
 			float SizeScale = 1.0f;
 		};
 
+		Util::Surface::Settings Surfaces;
+		bool UseCustomCursor = false;
+		float CursorScale = 1.0f;
 		float FontSize = ThemeManager::Constants::DEFAULT_FONT_SIZE;
 		std::string FontName = "Jost/Jost-Regular.ttf";         // Default font file name (legacy)
 		float GlobalScale = REL::Module::IsVR() ? -0.5f : 0.f;  // Legacy theme zoom, used only when menu zoom has not been saved.
@@ -462,11 +466,14 @@ public:
 		bool BackgroundShaderCompilationOnBoot = false;                                 // Load the menu immediately and compile shaders in the background on boot
 		bool ShowCompilationHUDInVR = false;                                            // Opt in to shader compilation status in the HMD; desktop status is unaffected
 		bool AutoHideFeatureList = false;                                               // Auto-hide left feature list panel, show on hover
-		bool HideOverviewTabs = false;                                                  // Open detail settings directly while retaining session navigation.
-		bool SkipConstraintWarning = false;                                             // Skip popup when a setting change creates new constraints
-		bool RequireShiftToDock = true;                                                 // Require holding Shift to dock windows
-		bool UseResolutionFont = true;                                                  // When true, runtime font size scales with screen resolution; when persisted to theme files, FontSize is zeroed for backward compatibility
-		float GlobalScale = ThemeManager::Constants::DEFAULT_GLOBAL_SCALE;              // UI zoom exponent, saved independently of theme appearance.
+		std::vector<std::string> PinnedNavigation;
+		bool ReduceUIAnimations = true;
+		float AnimationSpeed = 1.0f;
+		bool HideOverviewTabs = false;                                      // Open detail settings directly while retaining session navigation.
+		bool SkipConstraintWarning = false;                                 // Skip popup when a setting change creates new constraints
+		bool RequireShiftToDock = true;                                     // Require holding Shift to dock windows
+		bool UseResolutionFont = true;                                      // When true, runtime font size scales with screen resolution; when persisted to theme files, FontSize is zeroed for backward compatibility
+		float GlobalScale = ThemeManager::Constants::DEFAULT_GLOBAL_SCALE;  // UI zoom exponent, saved independently of theme appearance.
 		ThemeSettings Theme;
 		std::string SelectedThemePreset = "";  // Currently selected theme preset (empty = custom/user theme)
 	};

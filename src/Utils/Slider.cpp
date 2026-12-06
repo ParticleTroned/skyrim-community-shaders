@@ -5,6 +5,7 @@
 #include "Menu/SettingsSearch.h"
 #include "NumericEntry.h"
 #include "UI.h"
+#include "UIAnim.h"
 #include "UISmoothing.h"
 #include <array>
 #include <cstring>
@@ -340,7 +341,8 @@ namespace Util::Widgets
 				const auto trackMin = ImGui::GetItemRectMin();
 				const auto trackMax = ImGui::GetItemRectMax();
 				const float ratio = SliderPosition(type, *value, minimum, maximum, (flags & ImGuiSliderFlags_Logarithmic) != 0, geometry.epsilon, geometry.deadzone);
-				const float centre = geometry.start + (geometry.finish - geometry.start) * ratio;
+				const float visualRatio = (GImGui->ActiveId == trackId) ? ratio : Anim::Approach(trackId ^ 0xA5A5A5A5u, ratio, ThemeManager::Constants::ANIM_SLIDER_RATE);
+				const float centre = geometry.start + (geometry.finish - geometry.start) * visualRatio;
 				const float y = (trackMin.y + trackMax.y) * .5f;
 				const float radius = std::min(ImGui::GetStyle().GrabMinSize, std::max(1.0f, trackMax.x - trackMin.x - 4.0f)) * .5f;
 				const float thickness = std::max(2.0f, ImGui::GetFontSize() * .3f);
@@ -455,7 +457,7 @@ namespace Util::Widgets
 		return bodySize * checkboxBodyScale;
 	}
 
-	bool Checkbox(const char* label, bool* value)
+	static bool DrawBoolean(const char* label, bool* value, bool toggle)
 	{
 		const SKSE::stl::scope_exit reveal([label] { MenuUI::SettingsSearch::NotifyControl(label); });
 		auto& g = *GImGui;
@@ -469,9 +471,10 @@ namespace Util::Widgets
 		const auto id = window->GetID(label);
 		const auto labelSize = ImGui::CalcTextSize(label, nullptr, true);
 		const float square = CheckboxSize();
+		const float width = toggle ? square * 1.8f : square;
 		const float height = std::max(square, labelSize.y);
 		const auto origin = window->DC.CursorPos;
-		const ImRect bounds(origin, { origin.x + square + (labelSize.x > 0 ? style.ItemInnerSpacing.x + labelSize.x : 0), origin.y + height });
+		const ImRect bounds(origin, { origin.x + width + (labelSize.x > 0 ? style.ItemInnerSpacing.x + labelSize.x : 0), origin.y + height });
 		ImGui::ItemSize(bounds, (height - labelSize.y) * .5f);
 		if (!ImGui::ItemAdd(bounds, id))
 			return false;
@@ -483,21 +486,31 @@ namespace Util::Widgets
 		}
 		ImGui::RenderNavCursor(bounds, id);
 		// Label fonts can exceed the shared square without changing its hit area.
-		const ImRect box({ origin.x, origin.y + (height - square) * .5f }, { origin.x + square, origin.y + (height + square) * .5f });
+		const ImRect box({ origin.x, origin.y + (height - square) * .5f }, { origin.x + width, origin.y + (height + square) * .5f });
 		const auto accent = style.Colors[ImGuiCol_CheckMark];
 		const float luminance = accent.x * .2126f + accent.y * .7152f + accent.z * .0722f;
 		const ImVec4 checkedTick = luminance > .5f ? ImVec4(.12f, .12f, .10f, 1) : ImVec4(1, 1, 1, 1);
 		const ImU32 tick = ImGui::GetColorU32(*value ? checkedTick : accent);
 		const ImU32 background = *value ? ImGui::GetColorU32(accent) : ImGui::GetColorU32(held && hovered ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered :
 																																			   ImGuiCol_FrameBg);
-		ImGui::RenderFrame(box.Min, box.Max, background, true, style.FrameRounding);
+		ImGui::RenderFrame(box.Min, box.Max, background, true, toggle ? square * .5f : style.FrameRounding);
 		const bool mixed = (g.LastItemData.ItemFlags & ImGuiItemFlags_MixedValue) != 0;
-		if (mixed) {
+		if (toggle && !mixed) {
+			const float progress = Anim::Toggle(id ^ 0x7F4A7C15u, *value, ThemeManager::Constants::ANIM_SELECT_RATE);
+			const float radius = square * .36f;
+			const float centre = box.Min.x + square * .5f + (width - square) * progress;
+			window->DrawList->AddCircleFilled({ centre, box.Min.y + square * .5f }, radius, ImGui::GetColorU32(checkedTick));
+		} else if (mixed) {
 			const float padding = std::max(1.0f, std::floor(square / 3.6f));
 			window->DrawList->AddRectFilled({ box.Min.x + padding, box.Min.y + padding }, { box.Max.x - padding, box.Max.y - padding }, tick, style.FrameRounding);
-		} else if (*value) {
-			const float padding = std::max(1.0f, std::floor(square / 6));
-			ImGui::RenderCheckMark(window->DrawList, { box.Min.x + padding, box.Min.y + padding }, tick, square - padding * 2);
+		} else {
+			const float mark = Anim::Toggle(id ^ 0xB7E15163u, *value, ThemeManager::Constants::ANIM_CHECK_RATE);
+			if (mark > ThemeManager::Constants::ANIM_EPSILON) {
+				const float padding = std::max(1.0f, std::floor(square / 6));
+				const float size = (square - padding * 2) * (.7f + .3f * mark);
+				const float inset = (square - size) * .5f;
+				ImGui::RenderCheckMark(window->DrawList, { box.Min.x + inset, box.Min.y + inset }, Anim::ScaleAlphaU32(tick, mark), size);
+			}
 		}
 		if (g.LogEnabled)
 			ImGui::LogRenderedText(&origin, mixed ? "[~]" : *value ? "[x]" :
@@ -507,6 +520,9 @@ namespace Util::Widgets
 		IMGUI_TEST_ENGINE_ITEM_INFO(id, label, g.LastItemData.StatusFlags | ImGuiItemStatusFlags_Checkable | (*value ? ImGuiItemStatusFlags_Checked : 0));
 		return changed;
 	}
+
+	bool Checkbox(const char* label, bool* value) { return DrawBoolean(label, value, false); }
+	bool Switch(const char* label, bool* value) { return DrawBoolean(label, value, true); }
 
 	namespace
 	{

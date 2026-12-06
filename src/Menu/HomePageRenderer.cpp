@@ -8,17 +8,29 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include "Feature.h"
+#include "FeatureIssues.h"
 #include "Globals.h"
 #include "Menu.h"
+#include "Menu/FeatureListRenderer.h"
+#include "Menu/GoToPalette.h"
+#include "Menu/PerformancePage.h"
+#include "Menu/SettingsActions.h"
+#include "Menu/SettingsSearch.h"
 #include "Plugin.h"
+#include "ShaderCache.h"
 #include "State.h"
 #include "Util.h"
+#include "Utils/Notifications.h"
 #include "Utils/UI.h"
+#include "Utils/UIAnim.h"
+#include "Utils/UISurface.h"
 
 #include <algorithm>
 #include <array>
 #include <format>
 #include <initializer_list>
+#include <span>
 #include <string>
 
 namespace
@@ -122,10 +134,163 @@ bool HomePageRenderer::ShouldSkipKeyRelease(uint32_t key)
 	return false;
 }
 
+namespace
+{
+	class HomeCard
+	{
+	public:
+		explicit HomeCard(const char* title)
+		{
+			ImGui::PushID(title);
+			const auto& surface = Util::Surface::Get(Util::Surface::Role::HomeCard);
+			const float padding = surface.padding * Util::GetUIScale();
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { padding, padding });
+			visible = ImGui::BeginChild("Card", { 0, 0 }, ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
+				ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
+			if (visible) {
+				const auto pos = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+				Util::Surface::Options options;
+				options.clip = Util::Surface::ParentClipRect();
+				Util::Surface::Draw(ImGui::GetWindowDrawList(), pos, { pos.x + size.x, pos.y + size.y }, Util::Surface::Role::HomeCard, options);
+				MenuUI::SectionHeading(title);
+			}
+		}
+		~HomeCard()
+		{
+			ImGui::EndChild();
+			ImGui::PopStyleVar();
+			ImGui::PopID();
+		}
+		explicit operator bool() const { return visible; }
+
+	private:
+		bool visible;
+	};
+	void HomeDestination(const char* label, std::string_view id, const char* section = nullptr)
+	{
+		if (ImGui::Button(label)) {
+			std::string error;
+			if (!MenuUI::GoToPalette::Navigate(id, error))
+				Util::Notifications::Show(error, Util::Colors::GetWarning());
+			else if (section && !MenuUI::SettingsPage::Select(std::string(id.substr(5)).c_str(), section))
+				Util::Notifications::Show("That settings section is currently unavailable.", Util::Colors::GetWarning());
+		}
+	}
+	void QuickAccess(std::span<const std::string> ids, bool pinned = false)
+	{
+		std::string remove;
+		for (const auto& id : ids) {
+			MenuUI::SettingsSearch::Result result;
+			const bool available = MenuUI::SettingsSearch::Describe(id, result);
+			if (!available && !pinned)
+				continue;
+			ImGui::PushID(id.c_str());
+			if (pinned) {
+				if (ImGui::SmallButton("Unpin"))
+					remove = id;
+				ImGui::SameLine();
+			}
+			if (available) {
+				HomeDestination(result.title.c_str(), id);
+				Util::AddTooltip(result.breadcrumb.c_str());
+			} else {
+				ImGui::TextDisabled("Unavailable: %s", id.c_str());
+			}
+			ImGui::PopID();
+		}
+		if (!remove.empty()) {
+			std::string error;
+			if (!MenuUI::GoToPalette::TogglePin(remove, error))
+				Util::Notifications::Show(error, Util::Colors::GetWarning());
+		}
+	}
+}
+
 void HomePageRenderer::RenderHomePage()
 {
 	MenuUI::SettingsPage page("Home", {});
-	if (page.Is("overview"))
+	if (!page.Is("overview"))
+		return;
+	const Util::Anim::PageFade fade(ImGui::GetID("Home"));
+	auto& menu = *globals::menu;
+	auto* cache = globals::shaderCache;
+	if (HomeCard card{ "Needs attention" }) {
+		bool attention = false;
+		if (FeatureIssues::HasFeatureIssues()) {
+			attention = true;
+			if (ImGui::CollapsingHeader("Feature issues"))
+				FeatureIssues::DrawFeatureIssuesUI();
+		}
+		if (cache->GetCurrentFailedCount()) {
+			attention = true;
+			ImGui::TextWrapped("%llu shaders failed. Review shader status before clearing the cache.", static_cast<unsigned long long>(cache->GetCurrentFailedCount()));
+			HomeDestination("Review shaders", "page:DevTools", "shaders");
+		}
+		if (menu.HasUnsavedSettings()) {
+			attention = true;
+			ImGui::TextUnformatted("Unsaved CSX settings");
+			MenuUI::DrawGlobalSettingsButton(MenuUI::GlobalSettingsAction::Save, "Save settings", {});
+		}
+		if (menu.HasUnsavedTheme()) {
+			attention = true;
+			ImGui::TextUnformatted("Theme appearance has unsaved changes.");
+			HomeDestination("Review theme", "page:Settings", "themes");
+		}
+		if (!menu.GetSettingsSaveMessage().empty()) {
+			attention = true;
+			ImGui::TextWrapped("%s", menu.GetSettingsSaveMessage().c_str());
+		}
+		if (!attention)
+			ImGui::TextUnformatted("No outstanding settings or shader issues.");
+	}
+	if (HomeCard card{ "Presets" }) {
+		static double nextRefresh = -1;
+		static std::string summary;
+		if (ImGui::GetTime() >= nextRefresh) {
+			summary.clear();
+			const auto status = MenuUI::PerformancePage::Status();
+			for (const auto& profile : status["profiles"])
+				if (profile.value("matches", false)) {
+					if (!summary.empty())
+						summary += ", ";
+					summary += profile.value("name", "");
+				}
+			if (summary.empty())
+				summary = "Custom performance choices";
+			nextRefresh = ImGui::GetTime() + .5;
+		}
+		ImGui::TextWrapped("%s", summary.c_str());
+		HomeDestination("Performance presets", "page:PerformancePresets");
+		HomeDestination("Visuals", "page:AdaptiveBrightness");
+	}
+	if (HomeCard card{ "Quick access" }) {
+		const auto& pins = menu.GetSettings().PinnedNavigation;
+		if (!pins.empty()) {
+			ImGui::TextUnformatted("Pinned");
+			QuickAccess(pins, true);
+		}
+		const auto recent = MenuUI::GoToPalette::Recent();
+		if (!recent.empty()) {
+			ImGui::TextUnformatted("Recent");
+			QuickAccess(recent);
+		}
+		if (pins.empty() && recent.empty())
+			ImGui::TextWrapped("Pin a feature from its header, or use Go to to find a page or setting.");
+		if (ImGui::Button("Go to...  Ctrl+K"))
+			FeatureListRenderer::ToggleSearch();
+	}
+	if (HomeCard card{ "Shader status" }) {
+		ImGui::TextUnformatted(cache->IsCompiling() ? "Preparing shaders" : "Shader preparation is idle");
+		const auto total = cache->GetTotalTasks();
+		if (total) {
+			const auto complete = cache->GetCompletedTasks();
+			const float progress = std::clamp(static_cast<float>(complete) / static_cast<float>(total), 0.0f, 1.0f);
+			ImGui::ProgressBar(progress);
+			ImGui::TextUnformatted(cache->GetShaderStatsString(true, true).c_str());
+		}
+		HomeDestination("Shader tools", "page:DevTools", "shaders");
+	}
+	if (ImGui::CollapsingHeader("About CSX"))
 		RenderWelcomeSection();
 }
 

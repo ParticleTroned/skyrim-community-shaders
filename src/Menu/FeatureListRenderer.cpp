@@ -1,4 +1,5 @@
 #include "FeatureListRenderer.h"
+#include "GoToPalette.h"
 #include "Menu/AdvancedSettingsRenderer.h"
 #include "Menu/Layout.h"
 #include "Menu/MenuHeaderRenderer.h"
@@ -7,6 +8,8 @@
 #include "Menu/SettingsPage.h"
 #include "Menu/SettingsSearch.h"
 #include "Menu/StabilizerPage.h"
+#include "Utils/Notifications.h"
+#include "Utils/UIAnim.h"
 
 #include <algorithm>
 #include <array>
@@ -58,9 +61,6 @@ namespace
 	// Core built-in menu names that always appear before the feature list.
 	constexpr std::array<const char*, 3> CORE_MENU_NAMES = { "Performance", "Settings", "Dev Tools" };
 
-	bool searchVisible = false;
-	bool focusSearch = false;
-
 	constexpr float sidebarTextScale = 14.0f / 12.0f;
 	constexpr float sidebarIconTextInset = 1.9f;
 	struct SidebarFontScope
@@ -88,10 +88,16 @@ namespace
 
 	void DrawSidebarSelection(ImVec2 minimum, ImVec2 maximum)
 	{
+		const auto& surface = Util::Surface::Get(Util::Surface::Role::NavSelected);
+		if (!surface.enabled)
+			return;
 		auto* draw = ImGui::GetWindowDrawList();
-		draw->AddRectFilled(minimum, maximum, ImGui::GetColorU32(ImGuiCol_Header));
-		draw->AddRectFilled(minimum, { minimum.x + ImGui::GetStyle().FramePadding.x, maximum.y },
-			ImGui::GetColorU32(globals::menu->GetTheme().StatusPalette.InfoColor), ImGui::GetStyle().FrameRounding);
+		auto color = globals::menu->GetTheme().StatusPalette.InfoColor;
+		color.w *= surface.fillAlpha;
+		draw->AddRectFilled(minimum, maximum, ImGui::GetColorU32(color), ImGui::GetStyle().FrameRounding);
+		if (surface.accentBar)
+			draw->AddRectFilled(minimum, { minimum.x + surface.accentBarWidth * Util::GetUIScale(), maximum.y },
+				ImGui::GetColorU32(globals::menu->GetTheme().StatusPalette.InfoColor), ImGui::GetStyle().FrameRounding);
 	}
 
 	constexpr float featureDescriptionScale = 1.4f;
@@ -772,10 +778,9 @@ bool FeatureListRenderer::IsSidebarVisible() { return sidebarVisible; }
 
 void FeatureListRenderer::ToggleSearch()
 {
-	searchVisible = !searchVisible;
-	focusSearch = searchVisible;
-	if (searchVisible)
-		SetSidebarVisible(true);
+	std::string error;
+	if (!MenuUI::GoToPalette::Open(error))
+		Util::Notifications::Show(error, Util::Colors::GetWarning());
 }
 
 void FeatureListRenderer::ResetSidebarVisibility() { sidebarVisibilityOverride.reset(); }
@@ -850,7 +855,14 @@ void FeatureListRenderer::RenderFeatureList(
 		ImGui::EndTable();
 	}
 
-	selectedMenuEntryId = IsSelectableMenuEntry(menuList, selectedMenu) ? GetSelectableMenuEntryId(menuList[selectedMenu]) : std::string{};
+	const auto nextEntry = IsSelectableMenuEntry(menuList, selectedMenu) ? GetSelectableMenuEntryId(menuList[selectedMenu]) : std::string{};
+	if (nextEntry != selectedMenuEntryId && selectedMenu < menuList.size()) {
+		if (const auto* builtin = std::get_if<BuiltInMenu>(&menuList[selectedMenu]))
+			MenuUI::GoToPalette::Remember(std::string("page:") + BuiltInPageId(*builtin));
+		else if (const auto* feature = std::get_if<Feature*>(&menuList[selectedMenu]))
+			MenuUI::GoToPalette::Remember("page:" + (*feature)->GetShortName());
+	}
+	selectedMenuEntryId = nextEntry;
 
 	ImGui::EndChild();
 }
@@ -950,14 +962,6 @@ std::vector<FeatureListRenderer::MenuFuncInfo> FeatureListRenderer::BuildMenuLis
 		menuList.push_back("Unloaded Features"s);
 		std::ranges::copy(unloadedFeatures, std::back_inserter(menuList));
 	}
-	// Add top section for feature issues (rejected features, obsolete info, etc.)
-	if (FeatureIssues::HasFeatureIssues()) {
-		menuList.insert(menuList.begin(), BuiltInMenu{ "Feature Issues", []() {
-														  MenuUI::SettingsPage page("Feature Issues", { { "review", "Review", "Resolve unavailable or incompatible feature files.", "Feature status and recovery", true, true, "Review and resolve issues" } });
-														  if (page.Is("review"))
-															  FeatureIssues::DrawFeatureIssuesUI();
-													  } });
-	}
 
 	return menuList;
 }
@@ -1023,11 +1027,31 @@ void FeatureListRenderer::RenderLeftColumn(
 	// Draw the feature list
 	ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
 	ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4());
-	if (ImGui::BeginListBox("##MenusList", { -FLT_MIN, -FLT_MIN })) {
+	const bool footerNavigation = !globals::menu->GetTheme().ShowFooter;
+	const float footerHeight = footerNavigation ? ImGui::GetFrameHeightWithSpacing() : 0;
+	if (ImGui::BeginListBox("##MenusList", { -FLT_MIN, footerNavigation ? std::max(1.0f, ImGui::GetContentRegionAvail().y - footerHeight) : -FLT_MIN })) {
+		if (ImGui::BeginTable("##MainDestinations", 2, ImGuiTableFlags_SizingStretchSame)) {
+			ImGui::TableNextColumn();
+			if (ImGui::Button("Presets", { -FLT_MIN, ImGui::GetFrameHeight() })) {
+				std::string error;
+				if (!MenuUI::GoToPalette::Navigate("page:PerformancePresets", error))
+					Util::Notifications::Show(error, Util::Colors::GetWarning());
+			}
+			ImGui::TableNextColumn();
+			{
+				const auto disabled = Util::DisableGuard(MenuUI::GetGlobalSettingsActionBlockReason(MenuUI::GlobalSettingsAction::Save) != nullptr);
+				globals::features::csEditor.DrawLauncherRow(ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight());
+			}
+			ImGui::EndTable();
+		}
 		for (size_t i = 0; i < menuList.size(); ++i) {
 			const auto* menu = std::get_if<BuiltInMenu>(&menuList[i]);
 			const auto* feature = std::get_if<Feature*>(&menuList[i]);
 			if ((menu && IsCoreMenu(menu->name)) || (feature && IsTopLevelFeature(*feature))) {
+				if (feature && *feature == &globals::features::csEditor)
+					continue;
+				if (footerNavigation && menu && menu->name == "Settings")
+					continue;
 				const auto* selectedBuiltIn = selectedMenu < menuList.size() ? std::get_if<BuiltInMenu>(&menuList[selectedMenu]) : nullptr;
 				const auto* selectedFeature = selectedMenu < menuList.size() ? std::get_if<Feature*>(&menuList[selectedMenu]) : nullptr;
 				const bool groupSelected = menu &&
@@ -1049,15 +1073,9 @@ void FeatureListRenderer::RenderLeftColumn(
 		ImGui::SetCursorPosX(searchLeft);
 		ImGui::TextColored(Util::Color::SecondaryText(), "FEATURES");
 		ImGui::SetCursorPosX(searchLeft);
-		if (searchVisible) {
-			if (focusSearch) {
-				ImGui::SetKeyboardFocusHere();
-				focusSearch = false;
-			}
-			Util::DrawFeatureSearchBar(featureSearch);
-		} else {
-			featureSearch.clear();
-		}
+		featureSearch.clear();
+		if (ImGui::Button("Go to...  Ctrl+K", { -FLT_MIN, 0 }))
+			ToggleSearch();
 
 		if (!MenuUI::SettingsSearch::Draw(featureSearch)) {
 			for (size_t i = 0; i < menuList.size(); i++) {
@@ -1075,6 +1093,19 @@ void FeatureListRenderer::RenderLeftColumn(
 		}
 
 		ImGui::EndListBox();
+	}
+	if (footerNavigation && ImGui::BeginTable("##FooterNavigation", 2, ImGuiTableFlags_SizingStretchSame)) {
+		constexpr const char* labels[]{ "Settings", "Profiling" };
+		constexpr const char* ids[]{ "page:Settings", "page:Profiling" };
+		for (int i = 0; i < 2; ++i) {
+			ImGui::TableNextColumn();
+			if (ImGui::Button(labels[i], { -FLT_MIN, 0 })) {
+				std::string error;
+				if (!MenuUI::GoToPalette::Navigate(ids[i], error))
+					Util::Notifications::Show(error, Util::Colors::GetWarning());
+			}
+		}
+		ImGui::EndTable();
 	}
 	ImGui::PopStyleVar();
 	ImGui::PopStyleColor();
@@ -1102,6 +1133,7 @@ void FeatureListRenderer::RenderRightColumn(
 		PerformanceTuningRenderer::NotifyOverviewInactive();
 
 	if (selectedMenu < menuList.size()) {
+		const Util::Anim::PageFade fade(static_cast<ImGuiID>(selectedMenu + 1));
 		std::visit(DrawMenuVisitor{ pendingFeatureSelection }, menuList[selectedMenu]);
 	} else {
 		ImGui::TextDisabled("Please select an item on the left.");
@@ -1264,6 +1296,7 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(const BuiltInMenu& menu)
 				const float font = ImGui::GetFontSize();
 				const float available = ImGui::GetContentRegionAvail().x;
 				const float toggleSize = Util::Widgets::CheckboxSize();
+				const float toggleWidth = toggleSize * 1.8f;
 				ImFont* controlFont;
 				float controlFontSize, controlFontBaseSize, width;
 				{
@@ -1454,7 +1487,7 @@ void FeatureListRenderer::DrawMenuVisitor::RenderFeatureHeader(Feature* feat, bo
 	}
 	const float statusGap = spacing + font;
 	const float toggleSize = Util::Widgets::CheckboxSize();
-	const float controlsWidth = statusWidth + statusGap + toggleSize + ImGui::GetStyle().ItemInnerSpacing.x + enabledTextWidth;
+	const float controlsWidth = statusWidth + statusGap + toggleWidth + ImGui::GetStyle().ItemInnerSpacing.x + enabledTextWidth;
 	const bool stacked = availableWidth < controlsWidth + font * 15;
 	const auto titleStart = ImGui::GetCursorScreenPos();
 	auto [description, keyFeatures] = feat->GetFeatureSummary();
@@ -1485,6 +1518,24 @@ void FeatureListRenderer::DrawMenuVisitor::RenderFeatureHeader(Feature* feat, bo
 		ImGui::SetCursorScreenPos(afterTitle);
 	else
 		ImGui::Spacing();
+	const auto navigationId = "page:" + featureName;
+	const bool pinned = MenuUI::GoToPalette::IsPinned(navigationId);
+	if (ImGui::SmallButton(pinned ? "Unpin" : "Pin")) {
+		std::string error;
+		if (!MenuUI::GoToPalette::TogglePin(navigationId, error))
+			Util::Notifications::Show(error, Util::Colors::GetWarning());
+	}
+	Util::AddTooltip("Keep this feature in Home > Quick access. Save settings to persist pinned destinations.");
+	if (globals::menu->HasUnsavedFeatureSettings(feat->GetName())) {
+		if (availableWidth > ImGui::GetItemRectSize().x + spacing + ImGui::CalcTextSize("Modified - reset").x + ImGui::GetStyle().FramePadding.x * 2)
+			ImGui::SameLine();
+		const auto* reason = MenuUI::GetFeatureSettingsActionBlockReason(feat);
+		const Util::DisableGuard disabled(reason != nullptr);
+		if (ImGui::SmallButton("Modified - reset"))
+			MenuUI::InvokeFeatureSettingsAction(MenuUI::GlobalSettingsAction::RestoreDefaults, feat);
+		Util::AddTooltip(reason ? reason : "Changed since the last save. Reset this feature to defaults; other features keep their settings.");
+	}
+
 	if (const auto* failure = PerformanceTuningRenderer::GetFeatureToggleFailureReason(feat))
 		status = { "Attention", true, failure };
 	if (status.needsAttention && !status.message.empty())

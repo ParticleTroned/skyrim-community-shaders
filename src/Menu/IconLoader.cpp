@@ -26,12 +26,21 @@ namespace Util::IconLoader
 		ImVec2* size;
 	};
 
-	bool LoadTextureFromFile(ID3D11Device* device, const char* filename, ID3D11ShaderResourceView** out_srv, ImVec2& out_size)
+	bool LoadTextureFromFile(ID3D11Device* device, const char* filename, ID3D11ShaderResourceView** out_srv, ImVec2& out_size, unsigned maxDimension)
 	{
 		int image_width = 0;
 		int image_height = 0;
+		int components = 0;
+		if (!device || !out_srv || !filename || !maxDimension || maxDimension > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
+			!stbi_info(filename, &image_width, &image_height, &components) || image_width <= 0 || image_height <= 0 ||
+			static_cast<unsigned>(image_width) > maxDimension || static_cast<unsigned>(image_height) > maxDimension)
+			return false;
 		unsigned char* image_data = stbi_load(filename, &image_width, &image_height, nullptr, 4);
 		if (image_data == nullptr) {
+			return false;
+		}
+		if (image_width <= 0 || image_height <= 0 || static_cast<unsigned>(image_width) > maxDimension || static_cast<unsigned>(image_height) > maxDimension) {
+			stbi_image_free(image_data);
 			return false;
 		}
 
@@ -58,6 +67,11 @@ namespace Util::IconLoader
 
 		ID3D11DeviceContext* context = nullptr;
 		device->GetImmediateContext(&context);
+		if (!context) {
+			pTexture->Release();
+			stbi_image_free(image_data);
+			return false;
+		}
 		if (context) {
 			context->UpdateSubresource(pTexture, 0, nullptr, image_data, desc.Width * 4, 0);
 		}

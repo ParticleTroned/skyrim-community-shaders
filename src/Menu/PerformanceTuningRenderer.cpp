@@ -3316,7 +3316,7 @@ void PerformanceTuningRenderer::RenderFeatureEnabledControl(Feature* a_feature, 
 	const bool busy = HasActiveMeasurements();
 	{
 		auto guard = Util::DisableGuard(!a_feature->loaded || !supported || reason || busy);
-		if (Util::Widgets::Checkbox("Enabled", &enabled)) {
+		if (Util::Widgets::Switch("Enabled", &enabled)) {
 			const bool applied = SetRuntimeFeatureEnabled(a_feature, enabled);
 			g_featureCostUiMessage = applied ? "" : GetFeatureToggleFailureReason(a_feature);
 		}

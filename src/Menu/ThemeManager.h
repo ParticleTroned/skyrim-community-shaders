@@ -145,6 +145,40 @@ public:
 
 	struct Constants
 	{
+		static constexpr float HOME_CARD_PADDING = 12.0f;                 // Inner padding on every side of a Home card (1080p baseline)
+		static constexpr float LIST_HIGHLIGHT_HOVER_RATIO = 0.7f;         // Hover look of the list highlight, as a share of its selected strength
+		static constexpr float LIST_HIGHLIGHT_SELECTED_DARKEN = 0.8f;     // Colour multiplier of the highlight once it rests on the selected row
+		static constexpr float LIST_HIGHLIGHT_PRESS_DARKEN = 0.85f;       // Extra colour multiplier while the row is pressed
+		static constexpr float LIST_HIGHLIGHT_PRESS_BOOST = 1.5f;         // Strength multiplier while pressed
+		static constexpr float LIST_HIGHLIGHT_SNAP_ROWS = 6.0f;           // A move of more rows than this appears at the target instead of gliding
+		static constexpr float ANIM_HOVER_RATE = 18.0f;                   // Hover / press colour blend speed
+		static constexpr float ANIM_SELECT_RATE = 14.0f;                  // Selection highlight blend speed
+		static constexpr float ANIM_EPSILON = 0.002f;                     // Blend within this of its target snaps to it
+		static constexpr float ANIM_POPUP_SECONDS = 0.14f;                // Popup and palette fade / scale-in time
+		static constexpr float ANIM_POPUP_GHOST_MAX_GAP_SECONDS = 0.15f;  // A closed popup only fades out if it was open this recently, so hiding the whole menu leaves no ghost
+		static constexpr float ANIM_PAGE_ENTER_SECONDS = 0.18f;           // Page, feature page and Home card fade-in time
+		static constexpr float ANIM_CARD_STAGGER_SECONDS = 0.04f;         // Delay added per Home card
+		static constexpr float ANIM_PAGE_FADE_FROM = 0.4f;                // Page alpha at the start of that fade (never fully hidden, so there is no flash)
+		static constexpr float ANIM_GLIDE_RATE = 26.0f;                   // How fast a selection highlight glides to the newly selected item (nav, palette rows), per second
+		static constexpr float ANIM_SLIDER_RATE = 22.0f;                  // How fast a slider's grab glides to its value when not held, per second
+		static constexpr float ANIM_SLIDER_DRAG_RATE = 50.0f;             // The same while the slider is held, so a drag still feels direct
+		static constexpr float ANIM_CHECK_RATE = 50.0f;                   // How fast a check mark fades in and out, per second
+		static constexpr float ANIM_CHECK_POP_FROM = 0.7f;                // Check mark size, as a share of full, at the start of its fade-in
+		static constexpr float ANIM_SLIDER_SNAP_FRACTION = 0.0008f;       // A slider grab within this share of its track of the value snaps to it
+		static constexpr float ANIM_SPEED_MIN = 0.5f;                     // Animation speed multiplier range (Settings > Behavior)
+		static constexpr float ANIM_SPEED_MAX = 2.0f;
+		static constexpr float ANIM_PULSE_PERIOD = 2.6f;           // Seconds per attention pulse
+		static constexpr float NAV_SELECTED_BAR_INSET = 0.2f;      // Accent bar inset from the row's top and bottom, as a share of its height (nav and palette rows)
+		static constexpr float ANIM_SELECTED_BAR_WIDTH = 3.0f;     // Accent bar on the left edge of a selected row: nav, palette, editor lists (1080p baseline)
+		static constexpr float SURFACE_FILL_LIFT = 0.04f;          // Window colour lifted toward white so cards read above the page
+		static constexpr float SURFACE_BORDER_ALPHA = 0.08f;       // Hairline border opacity (white)
+		static constexpr float SURFACE_SHADOW_SPREAD = 6.0f;       // Floating surfaces' shadow growth (1080p baseline)
+		static constexpr float SURFACE_SHADOW_ALPHA = 0.22f;       // Shadow opacity (black)
+		static constexpr float SURFACE_SHADOW_OFFSET_X = 0.0f;     // Shadow sideways shift (1080p baseline)
+		static constexpr float SURFACE_SHADOW_OFFSET_Y = 2.0f;     // Shadow drop (1080p baseline)
+		static constexpr float SURFACE_SHADOW_OFFSET_MAX = 16.0f;  // Shadow offset range either way, each axis (1080p baseline)
+		static constexpr float NAV_SELECTED_FILL_ALPHA = 0.14f;    // Accent fill behind a selected nav or palette row
+
 		static constexpr float MIN_SCROLLBAR_SIZE = 28.0f;
 		static constexpr float MAX_SCROLLBAR_SIZE = 56.0f;
 

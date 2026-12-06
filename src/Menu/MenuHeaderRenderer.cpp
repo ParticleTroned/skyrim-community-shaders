@@ -1,8 +1,11 @@
 #include "MenuHeaderRenderer.h"
+#include "FeatureIssues.h"
 #include "FeatureListRenderer.h"
+#include "GoToPalette.h"
 #include "Layout.h"
 #include "PerformanceTuningRenderer.h"
 #include "SettingsPage.h"
+#include "Utils/UIAnim.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -255,7 +258,7 @@ std::array<MenuHeaderRenderer::ActionIcon, 3> MenuHeaderRenderer::NavigationIcon
 								globals::menu->SelectFeatureMenu("builtin:Home");
 						},
 				 ActionIcon::Glyph::Home },
-		ActionIcon{ "HeaderSearch", nullptr, nullptr, "Search features and settings", [] { FeatureListRenderer::ToggleSearch(); }, ActionIcon::Glyph::Search }, ActionIcon{ "HeaderSidebar", nullptr, nullptr, FeatureListRenderer::IsSidebarVisible() ? "Hide feature list" : "Show feature list", [] { FeatureListRenderer::SetSidebarVisible(!FeatureListRenderer::IsSidebarVisible()); }, ActionIcon::Glyph::Sidebar } };
+		ActionIcon{ "HeaderSearch", nullptr, nullptr, "Go to pages, features, settings or commands (Ctrl+K)", [] { FeatureListRenderer::ToggleSearch(); }, ActionIcon::Glyph::Search }, ActionIcon{ "HeaderSidebar", nullptr, nullptr, FeatureListRenderer::IsSidebarVisible() ? "Hide feature list" : "Show feature list", [] { FeatureListRenderer::SetSidebarVisible(!FeatureListRenderer::IsSidebarVisible()); }, ActionIcon::Glyph::Sidebar } };
 }
 
 std::vector<MenuHeaderRenderer::ActionIcon> MenuHeaderRenderer::BuildActionIcons(bool canShowIcons, const Menu::UIIcons& uiIcons)
@@ -342,6 +345,8 @@ void MenuHeaderRenderer::DrawActionButton(const ActionIcon& icon, ImVec2 minimum
 	}
 	ImVec4 tint = icon.glyph != ActionIcon::Glyph::Texture ? Util::Color::SecondaryText() : globals::menu->GetTheme().UseMonochromeIcons ? globals::menu->GetTheme().Palette.Text :
 	                                                                                                                                       ImVec4(1, 1, 1, 1);
+	if (icon.glyph == ActionIcon::Glyph::Home && (FeatureIssues::HasFeatureIssues() || globals::shaderCache->GetCurrentFailedCount()))
+		tint = globals::menu->GetTheme().StatusPalette.Error;
 	if (dirty)
 		tint = globals::menu->GetTheme().StatusPalette.Warning;
 	if (!hovered && !held && !flash && icon.glyph == ActionIcon::Glyph::Texture)
@@ -364,16 +369,22 @@ void MenuHeaderRenderer::RenderDockedIcons(const std::vector<ActionIcon>& action
 	const auto* node = window->DockNode;
 	if (actionIcons.empty() || window->SkipItems || !window->DockTabIsVisible || !node || !node->TabBar || node->IsHiddenTabBar() || node->IsNoTabBar())
 		return;
-	const auto titleBar = node->TabBar->BarRect;
-	const float titleBarHeight = titleBar.GetHeight();
-	const float iconSize = GetDockedActionIconSize(titleBarHeight);
+	const ImRect titleBar = node->TabBar->BarRect;
+	const float iconSize = GetDockedActionIconSize(titleBar.GetHeight());
 	const float spacing = ThemeManager::Constants::DOCKED_ICON_SPACING * uiScale;
-	float x = titleBar.Max.x - ThemeManager::Constants::DOCKED_RIGHT_MARGIN * uiScale;
-	const float y = titleBar.Min.y + (titleBarHeight - iconSize) * .5f;
-	ImGui::PushClipRect(titleBar.Min, titleBar.Max, false);
+	const float width = (iconSize + spacing) * static_cast<float>(actionIcons.size());
+	if (!ImGui::DockNodeBeginAmendTabBar(window->DockNode))
+		return;
+	const SKSE::stl::scope_exit endBar([] { ImGui::DockNodeEndAmendTabBar(); });
+	ImGui::TabItemSpacing("##CSXHeaderActions", ImGuiTabItemFlags_Trailing, width);
+	float x = titleBar.Max.x;
+	const float y = titleBar.Min.y + (titleBar.GetHeight() - iconSize) * .5f;
+	ImGui::PushClipRect(titleBar.Min, titleBar.Max, true);
 	const SKSE::stl::scope_exit restoreClip([] { ImGui::PopClipRect(); });
 	for (auto it = actionIcons.rbegin(); it != actionIcons.rend(); ++it) {
 		x -= iconSize + spacing;
+		if (x < titleBar.Min.x)
+			break;
 		DrawActionButton(*it, { x, y }, { x + iconSize, y + iconSize });
 	}
 }

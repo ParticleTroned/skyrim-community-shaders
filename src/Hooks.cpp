@@ -1904,6 +1904,8 @@ struct IDXGISwapChain_Present
 		if (globals::game::isVR)
 			CSX::Api::AdvanceAcceptedDrawFrame(globals::d3d::context);
 		menu->DrawOverlay();
+		if (state->IsDeveloperMode())
+			globals::shaderCache->ResetFrameShaderTracking();
 		globals::features::performanceOverlay.UpdateRenderTargetCapture();
 		globals::features::screenshotFeature.OnBeforePresent(This);
 		globals::features::screenshotFeature.DrawPostCaptureIndicator();

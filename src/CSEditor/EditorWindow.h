@@ -202,16 +202,6 @@ public:
 	void PerformUndo();
 	bool CanUndo() const { return !undoStack.empty(); }
 
-	// Notification system
-	struct Notification
-	{
-		std::string message;
-		ImVec4 color;
-		float startTime;
-		float duration;
-	};
-	std::vector<Notification> notifications;
-
 	void ShowNotification(const std::string& message, const ImVec4& color = Util::Colors::GetError(), float duration = 3.0f);
 	void RenderNotifications();
 

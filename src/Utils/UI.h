@@ -99,8 +99,6 @@ namespace Util
 		float CheckboxSize();
 		/** Checkbox with individual hover help; explicit caller help takes precedence. */
 		bool Checkbox(const char* label, bool* value);
-		/** Material switch with the same input and accessibility contract as Checkbox. */
-		bool Switch(const char* label, bool* value);
 		/** Shared checkbox for a flag mask, preserving unrelated bits. */
 		bool CheckboxFlags(const char* label, unsigned int* flags, unsigned int mask);
 		/** Aligned dropdown with large, individually selectable options. */

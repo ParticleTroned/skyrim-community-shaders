@@ -34,6 +34,5 @@ private:
 	static void RenderThemesTab();
 	static void RenderFontsTab();
 	static void RenderStylingTab();
-	static void RenderSurfaceSettings();
 	static void RenderColorsTab();
 };

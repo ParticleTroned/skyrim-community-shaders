@@ -1,5 +1,4 @@
 #include "SettingsPage.h"
-#include "Utils/UISurface.h"
 
 #include "Feature.h"
 #include "Globals.h"
@@ -736,9 +735,7 @@ namespace MenuUI
 		const auto start = ImGui::GetCursorScreenPos();
 		const ImVec2 end{ start.x + width, start.y + height };
 		auto* draw = ImGui::GetWindowDrawList();
-		Util::Surface::Options surface;
-		surface.rounding = line * .2f;
-		Util::Surface::Draw(draw, start, end, Util::Surface::Role::SectionCard, surface);
+		draw->AddRectFilled(start, end, ImGui::GetColorU32(ImGuiCol_FrameBg), line * .2f);
 		draw->AddLine(start, { start.x, end.y }, ImGui::GetColorU32(Util::Color::SecondaryText()), 2);
 		draw->AddText(nullptr, line * cardSummaryScale, { start.x + inset, start.y + inset }, ImGui::GetColorU32(ImGuiCol_Text), a_text, nullptr, textWidth);
 		bool clicked = false;
@@ -1091,13 +1088,19 @@ namespace MenuUI
 
 		void DrawCardSurface(ImDrawList* draw, ImVec2 minimum, ImVec2 maximum, float rounding, bool hovered, bool inactive)
 		{
-			Util::Surface::Options options;
-			options.rounding = rounding;
-			options.alpha = inactive ? .55f : 1.0f;
-			options.clip = Util::Surface::ParentClipRect();
-			Util::Surface::Draw(draw, minimum, maximum, Util::Surface::Role::OptionCard, options);
-			if (hovered)
-				draw->AddRect(minimum, maximum, ImGui::GetColorU32(ImGuiCol_HeaderHovered), rounding);
+			const auto background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+			const bool light = background.x + background.y + background.z > 1.5f;
+			const ImVec4 lift = light ? ImVec4(-.06f, -.05f, -.045f, 0) : ImVec4(.11f, .14f, .16f, 0);
+			const float strength = inactive ? .55f : hovered ? 1.15f :
+			                                                   1.0f;
+			const ImVec4 top{ std::clamp(background.x + lift.x * strength, 0.0f, 1.0f),
+				std::clamp(background.y + lift.y * strength, 0.0f, 1.0f),
+				std::clamp(background.z + lift.z * strength, 0.0f, 1.0f), cardOpacity };
+			const auto bottom = ImLerp(top, ImVec4(background.x, background.y, background.z, top.w), .22f);
+			const int firstVertex = draw->VtxBuffer.Size;
+			draw->AddRectFilled(minimum, maximum, ImGui::GetColorU32(top), rounding);
+			ImGui::ShadeVertsLinearColorGradientKeepAlpha(draw, firstVertex, draw->VtxBuffer.Size,
+				minimum, maximum, ImGui::GetColorU32(top), ImGui::GetColorU32(bottom));
 		}
 
 		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int a_ordinal, bool selected, bool compact, ImVec4 groupColor)

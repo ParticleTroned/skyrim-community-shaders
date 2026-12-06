@@ -19,7 +19,7 @@ TOKEN = re.compile(
 IDENTIFIER = re.compile(r"^[A-Za-z_]\w*$")
 CONTROL = re.compile(
     r"^(?:Slider(?:Float[234]?|Int[234]?|Scalar|Angle)(?:OnRelease)?|"
-    r"Drag(?:Float[234]?|Int[234]?|Scalar)|Checkbox(?:Flags)?|UIntCheckbox|Switch|"
+    r"Drag(?:Float[234]?|Int[234]?|Scalar)|Checkbox(?:Flags)?|UIntCheckbox|"
     r"ColorEdit[34]|Input(?:Text(?:WithHint|Multiline)?|Float|Int|Double|ComboWidget)|"
     r"Combo|ComboBox|BeginCombo|RadioButton|Button|SmallButton|ButtonWithFlash|"
     r"ChoiceSetting|NavigationChoice|ChoiceCards|CollapsingHeader|TreeNode(?:Ex)?|SectionHeading)$"

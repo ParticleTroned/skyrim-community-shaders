@@ -17,6 +17,7 @@ contradict this policy.
 -   **Commits:** Use the same Conventional Commit format. Every agent-created or rewritten commit must have a wrapped body with explicit `Rationale:` and `Implementation:` sections and accurate attribution. Stage only in-scope files.
 -   **Comments:** Keep inline comments to one or two lines. Explain why, not what. Describe present invariants, not removed code, one-off incidents, commits, PRs, or tools.
 -   **Minimal churn:** Do not reformat unrelated code, rename adjacent symbols, or mix opportunistic cleanup into the requested change.
+-   **CSX appearance:** Reject visual redesigns outside the CSX editor. Preserve the CSX logo, theme, colors, fonts, icons, spacing and layout; visually equivalent optimizations are allowed. Editor-only UI changes may be implemented within the authorized scope.
 -   **DRY review:** Search the full codebase for an existing utility or pattern before adding another implementation.
 -   **Complete work:** Do not ship TODO, FIXME, placeholders, swallowed errors, or known partial implementations unless the user explicitly requests a plan or scaffold.
 -   **Runtime safety:** Evaluate SE, AE, and VR behavior. Keep runtime-specific divergence small, explicit, and localized.
@@ -192,6 +193,13 @@ to its attribution in commit messages, PR descriptions, and write-ups:
 
 ## Code quality and architecture
 
+-   Preserve the existing CSX UI appearance outside the CSX editor. Reject
+    imported changes to branding, theme colors, opacity, fonts, icons,
+    spacing, layout or visual effects unless the user explicitly requests
+    that particular visual change. Optimizations and functional fixes must
+    retain the existing presentation and interaction contracts. Editor-only
+    UI changes are permitted within the requested work; changes to shared
+    helpers must not alter the appearance of non-editor CSX surfaces.
 -   Prefer complete, focused changes with explicit error handling and graceful degradation.
 -   In per-draw and per-light hooks, perform safe, cheap rejection checks
     before locks, allocations or string formatting. Shared-state reads

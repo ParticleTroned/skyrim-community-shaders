@@ -63,16 +63,6 @@ void DrawSettings() { Util::Widgets::Checkbox("Skip a light's own flame holder",
         for label, destination in expected.items():
             self.assertEqual([(e["page"], e["section"]) for e in entries if e["label"] == label], [destination], label)
         self.assertFalse(any(e["page"] == "VR" and e["section"] in ("layout", "controls", "diagnostics") for e in entries))
-        styling = {
-            "UI animations": "General", "Animation speed": "General", "Cursor scale": "General",
-            "Window Padding": "Spacing", "Window Border Size": "Borders", "Window Rounding": "Rounding",
-            "Button Text Align": "Widgets", "Fill lift": "Surfaces", "Shadow opacity": "Surfaces",
-        }
-        for label, choice in styling.items():
-            hits = [e for e in entries if e["page"] == "Settings" and e["label"] == label]
-            self.assertEqual([(e["section"], e["selector"], e["choice"]) for e in hits],
-                             [("behaviour", "Styling", choice)], label)
-
 
 
     def test_screenshot_binding_has_one_editor(self):

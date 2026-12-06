@@ -236,8 +236,10 @@ void SettingsTabRenderer::RenderGeneralSettings(SettingsState& state, const std:
 		drawStartup();
 	if (page.Is("hotkeys"))
 		RenderKeybindingsTab(state);
-	if (page.Is("behaviour"))
+	if (page.Is("behaviour")) {
+		RenderBehaviorTab();
 		RenderStylingTab();
+	}
 	if (page.Is("themes")) {
 		RenderThemesTab();
 		RenderColorsTab();
@@ -448,17 +450,6 @@ void SettingsTabRenderer::RenderBehaviorTab()
 	auto& themeSettings = globals::menu->GetSettings().Theme;
 
 	MenuUI::SectionHeading("Menu behaviour");
-	Util::Widgets::Checkbox("Use Custom Theme Cursor", &themeSettings.UseCustomCursor);
-	Util::AddTooltip("Use the theme's pixel-aligned cursor images. Missing images retain the standard cursor.");
-	Util::Widgets::SliderFloat("Cursor scale", &themeSettings.CursorScale, .5f, 4.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-	bool animations = !globals::menu->GetSettings().ReduceUIAnimations;
-	if (Util::Widgets::Checkbox("UI animations", &animations))
-		globals::menu->GetSettings().ReduceUIAnimations = !animations;
-	Util::AddTooltip("Animate menu controls and popup transitions. Off by default; this affects visible UI only.");
-	{
-		const Util::DisableGuard disabled(!animations);
-		Util::Widgets::SliderFloat("Animation speed", &globals::menu->GetSettings().AnimationSpeed, .5f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
-	}
 
 	Util::Widgets::Checkbox("Hide Overview tabs", &globals::menu->GetSettings().HideOverviewTabs);
 	Util::AddTooltip("Open settings directly without the Overview page. Remembers your selected tab during this session. Features without options show their explanation directly.");
@@ -1088,113 +1079,87 @@ void SettingsTabRenderer::RenderStylingTab()
 	auto& settings = globals::menu->GetSettings();
 	auto& themeSettings = settings.Theme;
 	auto& style = themeSettings.Style;
-	static int section = 0;
-	constexpr const char* sections[]{ "General", "Spacing", "Borders", "Rounding", "Widgets", "Surfaces" };
-	MenuUI::NavigationChoice("Styling", &section, sections, 6);
-	switch (section) {
-	case 0:
-		{
-			RenderBehaviorTab();
-			MenuUI::SectionHeading("Menu size");
-			if (ImGui::Button("Reset Menu"))
-				globals::menu->RequestLayoutReset();
-			Util::AddTooltip("Restore menu geometry, sidebar, zoom and font sizing. Emergency shortcut: Ctrl+Shift+End.");
-			if (Util::Widgets::SliderFloat("Global Scale", &settings.GlobalScale, -1.f, 1.f, "%.2f")) {
-				ImGui::GetStyle().FontScaleMain = MenuUI::Layout::EffectiveScale(settings.GlobalScale,
-					ImGui::GetIO().FontDefault->LegacySize, ImGui::GetIO().DisplaySize, ImGui::GetStyle().FontScaleDpi);
-			}
-			Util::AddTooltip("Save this zoom with Save settings. Changing the theme keeps your zoom.");
-			ImGui::Text("Effective zoom: %.0f%%", ImGui::GetStyle().FontScaleMain * 100.0f);
-			Util::AddTooltip("Zoom is limited to keep the menu usable on the current display. Zero on the slider means 100%.");
-			break;
-		}
-	case 1:
-		{
-			MenuUI::SectionHeading("Layout");
 
-			Util::Widgets::SliderFloat2("Window Padding", (float*)&style.WindowPadding, 0.0f, 20.0f, "%.0f");
-			Util::Widgets::SliderFloat2("Frame Padding", (float*)&style.FramePadding, 0.0f, 40.0f, "%.0f");
-			Util::AddTooltip("Applied immediately. Detail controls keep enough vertical padding for readable text.");
-			Util::Widgets::SliderFloat2("Item Spacing", (float*)&style.ItemSpacing, 0.0f, 20.0f, "%.0f");
-			Util::Widgets::SliderFloat2("Item Inner Spacing", (float*)&style.ItemInnerSpacing, 0.0f, 20.0f, "%.0f");
-			Util::Widgets::SliderFloat("Indent Spacing", &style.IndentSpacing, 0.0f, 30.0f, "%.0f");
-			float scrollbarSize = std::max(style.ScrollbarSize, ThemeManager::Constants::MIN_SCROLLBAR_SIZE);
-			if (Util::Widgets::SliderFloat("Scrollbar Size", &scrollbarSize, ThemeManager::Constants::MIN_SCROLLBAR_SIZE, ThemeManager::Constants::MAX_SCROLLBAR_SIZE, "%.0f"))
-				style.ScrollbarSize = scrollbarSize;
-			Util::AddTooltip("Applied immediately. The minimum keeps scrolling targets usable in VR.");
-			Util::Widgets::SliderFloat("Grab Min Size", &style.GrabMinSize, 1.0f, 64.0f, "%.0f");
-			Util::AddTooltip("Applied immediately. Detail sliders also enforce a text-sized minimum handle.");
-
-			MenuUI::SectionHeading("Scrollbar Opacity");
-			Util::Widgets::SliderFloat("Track Opacity", &themeSettings.ScrollbarOpacity.Background, 0.0f, 1.0f, "%.2f");
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::Text("Scrollbar track opacity: background behind the draggable thumb.");
-			Util::Widgets::SliderFloat("Thumb Opacity", &themeSettings.ScrollbarOpacity.Thumb, 0.0f, 1.0f, "%.2f");
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::Text("Scrollbar thumb opacity: the draggable part.");
-			Util::Widgets::SliderFloat("Thumb Hovered Opacity", &themeSettings.ScrollbarOpacity.ThumbHovered, 0.0f, 1.0f, "%.2f");
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::Text("Controls the opacity of the scrollbar thumb when hovered.");
-			Util::Widgets::SliderFloat("Thumb Active Opacity", &themeSettings.ScrollbarOpacity.ThumbActive, 0.0f, 1.0f, "%.2f");
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::Text("Controls the opacity of the scrollbar thumb when being dragged.");
-
-			MenuUI::SectionHeading("Tables");
-			Util::Widgets::SliderFloat2("Cell Padding", (float*)&style.CellPadding, 0.0f, 20.0f, "%.0f");
-			Util::Widgets::SliderAngle("Table Angled Headers Angle", &style.TableAngledHeadersAngle, -50.0f, +50.0f);
-			break;
-		}
-	case 2:
-		{
-			MenuUI::SectionHeading("Borders");
-			Util::Widgets::SliderFloat("Window Border Size", &style.WindowBorderSize, 0.0f, 5.0f, "%.0f");
-			Util::Widgets::SliderFloat("Child Border Size", &style.ChildBorderSize, 0.0f, 5.0f, "%.0f");
-			Util::Widgets::SliderFloat("Popup Border Size", &style.PopupBorderSize, 0.0f, 5.0f, "%.0f");
-			Util::Widgets::SliderFloat("Frame Border Size", &style.FrameBorderSize, 0.0f, 5.0f, "%.0f");
-			Util::Widgets::SliderFloat("Tab Border Size", &style.TabBorderSize, 0.0f, 5.0f, "%.0f");
-			Util::Widgets::SliderFloat("Tab Bar Border Size", &style.TabBarBorderSize, 0.0f, 5.0f, "%.0f");
-			break;
-		}
-	case 3:
-		{
-			MenuUI::SectionHeading("Rounding");
-			Util::Widgets::SliderFloat("Window Rounding", &style.WindowRounding, 0.0f, 12.0f, "%.0f");
-			Util::Widgets::SliderFloat("Child Rounding", &style.ChildRounding, 0.0f, 12.0f, "%.0f");
-			Util::Widgets::SliderFloat("Frame Rounding", &style.FrameRounding, 0.0f, 12.0f, "%.0f");
-			Util::Widgets::SliderFloat("Popup Rounding", &style.PopupRounding, 0.0f, 12.0f, "%.0f");
-			Util::Widgets::SliderFloat("Scrollbar Rounding", &style.ScrollbarRounding, 0.0f, 12.0f, "%.0f");
-			Util::Widgets::SliderFloat("Grab Rounding", &style.GrabRounding, 0.0f, 12.0f, "%.0f");
-			Util::Widgets::SliderFloat("Tab Rounding", &style.TabRounding, 0.0f, 12.0f, "%.0f");
-			break;
-		}
-	case 4:
-		{
-			MenuUI::SectionHeading("Widgets");
-			{
-				FontRoleGuard comboFont(Menu::FontRole::Body);
-				Util::Widgets::Combo("Color Button Position", (int*)&style.ColorButtonPosition, "Left\0Right\0");
-			}
-			Util::Widgets::SliderFloat2("Button Text Align", (float*)&style.ButtonTextAlign, 0.0f, 1.0f, "%.2f");
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::Text("Alignment applies when a button is larger than its text content.");
-			Util::Widgets::SliderFloat2("Selectable Text Align", (float*)&style.SelectableTextAlign, 0.0f, 1.0f, "%.2f");
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::Text("Alignment applies when a selectable is larger than its text content.");
-			Util::Widgets::SliderFloat("Separator Text Border Size", &style.SeparatorTextBorderSize, 0.0f, 10.0f, "%.0f");
-			Util::Widgets::SliderFloat2("Separator Text Align", (float*)&style.SeparatorTextAlign, 0.0f, 1.0f, "%.2f");
-			Util::Widgets::SliderFloat2("Separator Text Padding", (float*)&style.SeparatorTextPadding, 0.0f, 40.0f, "%.0f");
-			Util::Widgets::SliderFloat("Log Slider Deadzone", &style.LogSliderDeadzone, 0.0f, 12.0f, "%.0f");
-
-			MenuUI::SectionHeading("Docking");
-			Util::Widgets::SliderFloat("Docking Splitter Size", &style.DockingSeparatorSize, 0.0f, 12.0f, "%.0f");
-			break;
-		}
-	case 5:
-		{
-			RenderSurfaceSettings();
-			break;
-		}
+	MenuUI::SectionHeading("Menu size");
+	if (ImGui::Button("Reset Menu"))
+		globals::menu->RequestLayoutReset();
+	Util::AddTooltip("Restore menu geometry, sidebar, zoom and font sizing. Emergency shortcut: Ctrl+Shift+End.");
+	if (Util::Widgets::SliderFloat("Global Scale", &settings.GlobalScale, -1.f, 1.f, "%.2f")) {
+		ImGui::GetStyle().FontScaleMain = MenuUI::Layout::EffectiveScale(settings.GlobalScale,
+			ImGui::GetIO().FontDefault->LegacySize, ImGui::GetIO().DisplaySize, ImGui::GetStyle().FontScaleDpi);
 	}
+	Util::AddTooltip("Save this zoom with Save settings. Changing the theme keeps your zoom.");
+	ImGui::Text("Effective zoom: %.0f%%", ImGui::GetStyle().FontScaleMain * 100.0f);
+	Util::AddTooltip("Zoom is limited to keep the menu usable on the current display. Zero on the slider means 100%.");
+
+	MenuUI::SectionHeading("Layout");
+
+	Util::Widgets::SliderFloat2("Window Padding", (float*)&style.WindowPadding, 0.0f, 20.0f, "%.0f");
+	Util::Widgets::SliderFloat2("Frame Padding", (float*)&style.FramePadding, 0.0f, 40.0f, "%.0f");
+	Util::AddTooltip("Applied immediately. Detail controls keep enough vertical padding for readable text.");
+	Util::Widgets::SliderFloat2("Item Spacing", (float*)&style.ItemSpacing, 0.0f, 20.0f, "%.0f");
+	Util::Widgets::SliderFloat2("Item Inner Spacing", (float*)&style.ItemInnerSpacing, 0.0f, 20.0f, "%.0f");
+	Util::Widgets::SliderFloat("Indent Spacing", &style.IndentSpacing, 0.0f, 30.0f, "%.0f");
+	float scrollbarSize = std::max(style.ScrollbarSize, ThemeManager::Constants::MIN_SCROLLBAR_SIZE);
+	if (Util::Widgets::SliderFloat("Scrollbar Size", &scrollbarSize, ThemeManager::Constants::MIN_SCROLLBAR_SIZE, ThemeManager::Constants::MAX_SCROLLBAR_SIZE, "%.0f"))
+		style.ScrollbarSize = scrollbarSize;
+	Util::AddTooltip("Applied immediately. The minimum keeps scrolling targets usable in VR.");
+	Util::Widgets::SliderFloat("Grab Min Size", &style.GrabMinSize, 1.0f, 64.0f, "%.0f");
+	Util::AddTooltip("Applied immediately. Detail sliders also enforce a text-sized minimum handle.");
+
+	MenuUI::SectionHeading("Scrollbar Opacity");
+	Util::Widgets::SliderFloat("Track Opacity", &themeSettings.ScrollbarOpacity.Background, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("Scrollbar track opacity: background behind the draggable thumb.");
+	Util::Widgets::SliderFloat("Thumb Opacity", &themeSettings.ScrollbarOpacity.Thumb, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("Scrollbar thumb opacity: the draggable part.");
+	Util::Widgets::SliderFloat("Thumb Hovered Opacity", &themeSettings.ScrollbarOpacity.ThumbHovered, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("Controls the opacity of the scrollbar thumb when hovered.");
+	Util::Widgets::SliderFloat("Thumb Active Opacity", &themeSettings.ScrollbarOpacity.ThumbActive, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("Controls the opacity of the scrollbar thumb when being dragged.");
+
+	MenuUI::SectionHeading("Borders");
+	Util::Widgets::SliderFloat("Window Border Size", &style.WindowBorderSize, 0.0f, 5.0f, "%.0f");
+	Util::Widgets::SliderFloat("Child Border Size", &style.ChildBorderSize, 0.0f, 5.0f, "%.0f");
+	Util::Widgets::SliderFloat("Popup Border Size", &style.PopupBorderSize, 0.0f, 5.0f, "%.0f");
+	Util::Widgets::SliderFloat("Frame Border Size", &style.FrameBorderSize, 0.0f, 5.0f, "%.0f");
+	Util::Widgets::SliderFloat("Tab Border Size", &style.TabBorderSize, 0.0f, 5.0f, "%.0f");
+	Util::Widgets::SliderFloat("Tab Bar Border Size", &style.TabBarBorderSize, 0.0f, 5.0f, "%.0f");
+
+	MenuUI::SectionHeading("Rounding");
+	Util::Widgets::SliderFloat("Window Rounding", &style.WindowRounding, 0.0f, 12.0f, "%.0f");
+	Util::Widgets::SliderFloat("Child Rounding", &style.ChildRounding, 0.0f, 12.0f, "%.0f");
+	Util::Widgets::SliderFloat("Frame Rounding", &style.FrameRounding, 0.0f, 12.0f, "%.0f");
+	Util::Widgets::SliderFloat("Popup Rounding", &style.PopupRounding, 0.0f, 12.0f, "%.0f");
+	Util::Widgets::SliderFloat("Scrollbar Rounding", &style.ScrollbarRounding, 0.0f, 12.0f, "%.0f");
+	Util::Widgets::SliderFloat("Grab Rounding", &style.GrabRounding, 0.0f, 12.0f, "%.0f");
+	Util::Widgets::SliderFloat("Tab Rounding", &style.TabRounding, 0.0f, 12.0f, "%.0f");
+
+	MenuUI::SectionHeading("Tables");
+	Util::Widgets::SliderFloat2("Cell Padding", (float*)&style.CellPadding, 0.0f, 20.0f, "%.0f");
+	Util::Widgets::SliderAngle("Table Angled Headers Angle", &style.TableAngledHeadersAngle, -50.0f, +50.0f);
+
+	MenuUI::SectionHeading("Widgets");
+	{
+		FontRoleGuard comboFont(Menu::FontRole::Body);
+		Util::Widgets::Combo("Color Button Position", (int*)&style.ColorButtonPosition, "Left\0Right\0");
+	}
+	Util::Widgets::SliderFloat2("Button Text Align", (float*)&style.ButtonTextAlign, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("Alignment applies when a button is larger than its text content.");
+	Util::Widgets::SliderFloat2("Selectable Text Align", (float*)&style.SelectableTextAlign, 0.0f, 1.0f, "%.2f");
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::Text("Alignment applies when a selectable is larger than its text content.");
+	Util::Widgets::SliderFloat("Separator Text Border Size", &style.SeparatorTextBorderSize, 0.0f, 10.0f, "%.0f");
+	Util::Widgets::SliderFloat2("Separator Text Align", (float*)&style.SeparatorTextAlign, 0.0f, 1.0f, "%.2f");
+	Util::Widgets::SliderFloat2("Separator Text Padding", (float*)&style.SeparatorTextPadding, 0.0f, 40.0f, "%.0f");
+	Util::Widgets::SliderFloat("Log Slider Deadzone", &style.LogSliderDeadzone, 0.0f, 12.0f, "%.0f");
+
+	MenuUI::SectionHeading("Docking");
+	Util::Widgets::SliderFloat("Docking Splitter Size", &style.DockingSeparatorSize, 0.0f, 12.0f, "%.0f");
 }
 
 void SettingsTabRenderer::RenderColorsTab()
@@ -1309,40 +1274,4 @@ void SettingsTabRenderer::RenderDeveloperShortcuts()
 	Util::InputComboWidget("CSX Editor Toggle Key:", settings.CSEditorToggleKey, menu.settingCSEditorToggleKey, "Change##CSEditorToggle");
 	Util::InputComboWidget("Shader Block Previous Key:", settings.ShaderBlockPrevKey, menu.settingShaderBlockPrevKey, "Change##shaderPrev");
 	Util::InputComboWidget("Shader Block Next Key:", settings.ShaderBlockNextKey, menu.settingShaderBlockNextKey, "Change##shaderNext");
-}
-
-void SettingsTabRenderer::RenderSurfaceSettings()
-{
-	auto& surfaces = globals::menu->GetSettings().Theme.Surfaces;
-	static int role = 0;
-	constexpr const char* roles[]{ "Home cards", "Notifications", "Shader status", "Go to palette", "Navigation", "Option cards", "Section cards" };
-	Util::Widgets::Combo("Surface", &role, roles, 7);
-	auto& surface = surfaces.roles[role];
-	if (ImGui::Button("Restore surface defaults"))
-		surface = Util::Surface::Settings::Defaults(static_cast<Util::Surface::Role>(role));
-	Util::Widgets::Checkbox("Surface enabled", &surface.enabled);
-	Util::Widgets::SliderFloat("Fill lift", &surface.fillLift, 0, .5f);
-	Util::Widgets::SliderFloat("Fill opacity", &surface.fillAlpha, 0, 1);
-	Util::Widgets::SliderFloat("Corner radius", &surface.rounding, -1, 24);
-	Util::AddTooltip("Negative uses the current theme's rounding.");
-	Util::Widgets::Checkbox("Border", &surface.border);
-	Util::Widgets::SliderFloat("Border opacity", &surface.borderAlpha, 0, 1);
-	Util::Widgets::Checkbox("Custom border colour", &surface.useBorderColor);
-	Util::Widgets::ColorEdit4("Border colour", &surface.borderColor.x);
-	Util::Widgets::Checkbox("Shadow", &surface.shadow);
-	Util::Widgets::SliderFloat("Shadow spread", &surface.shadowSpread, 0, 32);
-	Util::Widgets::SliderFloat("Shadow opacity", &surface.shadowAlpha, 0, 1);
-	Util::Widgets::SliderFloat("Shadow horizontal offset", &surface.shadowOffsetX, -16, 16);
-	Util::Widgets::SliderFloat("Shadow vertical offset", &surface.shadowOffsetY, -16, 16);
-	if (role == 0)
-		Util::Widgets::SliderFloat("Card padding", &surface.padding, 0, 48);
-	if (role == 4) {
-		Util::Widgets::Checkbox("Accent bar", &surface.accentBar);
-		Util::Widgets::SliderFloat("Accent width", &surface.accentBarWidth, 0, 12);
-	}
-	surfaces.Sanitize();
-	const auto minimum = ImGui::GetCursorScreenPos();
-	const ImVec2 maximum{ minimum.x + ImGui::GetContentRegionAvail().x, minimum.y + ImGui::GetFrameHeight() * 3 };
-	Util::Surface::Draw(ImGui::GetWindowDrawList(), minimum, maximum, static_cast<Util::Surface::Role>(role));
-	ImGui::Dummy({ maximum.x - minimum.x, maximum.y - minimum.y });
 }

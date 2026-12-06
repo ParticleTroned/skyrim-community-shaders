@@ -1,8 +1,4 @@
 #include "OverlayRenderer.h"
-#include "GoToPalette.h"
-#include "ThemeCursor.h"
-#include "Utils/Notifications.h"
-#include "Utils/UIAnim.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Features/PerformanceOverlay/ABTesting/ABComparisonRunner.h"
 #endif
@@ -478,8 +474,6 @@ void OverlayRenderer::RenderOverlay(
 	}
 
 	if (ShouldSkipRendering(menu, !drawableOverlays.empty())) {
-		Util::Anim::Reset();
-		MenuUI::GoToPalette::Close();
 		globals::features::performanceOverlay.SetFrameStatisticsVisible(false);
 		io.ClearInputKeys();
 		io.ClearEventsQueue();
@@ -489,7 +483,6 @@ void OverlayRenderer::RenderOverlay(
 		return;
 	}
 
-	MenuUI::ThemeCursor::Prepare(menu);
 	HandleFontReload(menu, cachedFontSize, currentFontSize);
 	InitializeImGuiFrame(menu, acceptsInput);
 	auto& performanceOverlay = globals::features::performanceOverlay;
@@ -525,7 +518,6 @@ void OverlayRenderer::RenderOverlay(
 	}
 
 	RenderFeatureOverlays(drawableOverlays, false);
-	Util::Notifications::Draw();
 	RenderFirstTimeSetupOverlay();
 	ABTestingManager::GetSingleton()->DrawOverlayUI();
 	PatchOverlappingWindowBackgrounds();
@@ -795,7 +787,6 @@ void OverlayRenderer::InitializeImGuiFrame(Menu& menu, bool acceptsInput)
 	}
 
 	ImGui::NewFrame();
-	Util::Anim::BeginFrame(menu.IsEnabled || EditorWindow::GetSingleton()->open);
 
 	// Detect display size change (cross-session via ini handler, mid-session via member)
 	const float2 currentDisplaySize{ ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y };
@@ -841,12 +832,10 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 	const float maximumWidth = std::max(1.0f, viewport->WorkPos.x + viewport->WorkSize.x - position.x - style.DisplaySafeAreaPadding.x);
 	ImGui::SetNextWindowPos(position);
 	ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(maximumWidth, FLT_MAX));
-	const bool contentsVisible = ImGui::Begin("ShaderCompilationInfo", nullptr, kShaderStatusWindowFlags | ImGuiWindowFlags_NoBackground);
+	const bool contentsVisible = ImGui::Begin("ShaderCompilationInfo", nullptr, kShaderStatusWindowFlags);
 	const auto endWindow = SKSE::stl::scope_exit([] { ImGui::End(); });
 	if (!contentsVisible)
 		return;
-	const auto surfacePosition = ImGui::GetWindowPos(), surfaceSize = ImGui::GetWindowSize();
-	Util::Surface::Draw(ImGui::GetWindowDrawList(), surfacePosition, { surfacePosition.x + surfaceSize.x, surfacePosition.y + surfaceSize.y }, Util::Surface::Role::OverlayCard);
 	ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(1.0f, maximumWidth - ImGui::GetStyle().WindowPadding.x * 2.0f));
 	const auto restoreWrap = SKSE::stl::scope_exit([] { ImGui::PopTextWrapPos(); });
 
@@ -982,7 +971,6 @@ void OverlayRenderer::HandleABTesting()
 
 void OverlayRenderer::FinalizeImGuiFrame(const std::vector<OverlayFeature*>& overlays)
 {
-	MenuUI::ThemeCursor::Draw(*globals::menu);
 	ImGui::Render();
 
 	// Apply background blur behind ImGui windows before rendering them

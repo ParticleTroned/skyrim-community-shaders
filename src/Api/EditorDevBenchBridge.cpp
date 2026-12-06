@@ -120,6 +120,10 @@ namespace
 			return MutationAction::kDiscardLightPrompt;
 		if (a_action == "cancel_light_prompt")
 			return MutationAction::kCancelLightPrompt;
+		if (a_action == "duplicate_focused_view")
+			return MutationAction::kDuplicateFocusedView;
+		if (a_action == "close_focused_view")
+			return MutationAction::kCloseFocusedView;
 		return std::nullopt;
 	}
 
@@ -150,7 +154,7 @@ namespace
 			{ "unavailableReason", a_value.unavailableReason ? a_value.unavailableReason : "" },
 			{ "buildId", a_value.buildId ? a_value.buildId : "" },
 		};
-		const auto* editor = EditorWindow::GetSingleton();
+		auto* editor = EditorWindow::GetSingleton();
 		value["lightEditor"] = {
 			{ "selected", editor && editor->IsLightEditorSelected() },
 			{ "enabled", editor && editor->IsLightEditorEnabled() },
@@ -160,6 +164,16 @@ namespace
 			{ "discardPromptPending", editor && editor->lightEditor.HasDiscardPrompt() },
 			{ "unwrittenChanges", editor && editor->lightEditor.HasUnwrittenChanges() },
 			{ "alwaysDiscard", editor && editor->settings.skipToolDiscardPrompt },
+		};
+		const auto views = editor ? editor->GetRecordViewStatus() : EditorWindow::RecordViewStatus{};
+		value["recordViews"] = {
+			{ "revision", views.revision },
+			{ "openViews", views.openViews },
+			{ "focusedFormId", views.focusedFormId },
+			{ "focusedViewId", views.focusedViewId },
+			{ "canDuplicate", views.canDuplicate },
+			{ "canClose", views.canClose },
+			{ "maxViewsPerRecord", 16 },
 		};
 		return value;
 	}
@@ -197,7 +211,7 @@ namespace
 				{ "actions", json::array({ "registry", "snapshot", "preflight", "execute" }) },
 				{ "mutations", json::array({ "open", "close", "toggle", "reset_layout", "exit_preview",
 								   "open_light_editor", "begin_light_pick", "cancel_light_pick",
-								   "enable_always_discard", "disable_always_discard", "save_light_prompt", "discard_light_prompt", "cancel_light_prompt" }) },
+								   "enable_always_discard", "disable_always_discard", "save_light_prompt", "discard_light_prompt", "cancel_light_prompt", "duplicate_focused_view", "close_focused_view" }) },
 				{ "legacyInterfacesPreserved", true },
 			};
 			return response;
@@ -280,13 +294,13 @@ namespace CSX::Api::EditorDevBenchBridge
 			return;
 		}
 		const char* descriptor = R"({
-			"description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. Versioned CSX Editor state, bounded window lifecycle, and Light Editor picker, three-pane editor and unwritten-change decision API. Mutations require preflight then execute with identical arguments and the returned token.",
+			"description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. Versioned CSX Editor state, bounded record views with focus-safe duplication and closure, window lifecycle, and Light Editor picker, three-pane editor and unwritten-change decision API. Mutations require preflight then execute with identical arguments and the returned token.",
 			"inputSchema":{"type":"object","required":["contractMajor","clientId","commandId","action"],"properties":{
 				"contractMajor":{"type":"integer","const":1},"clientId":{"type":"string","minLength":1,"maxLength":128},
 				"commandId":{"type":"string","minLength":1,"maxLength":128},"expectedBuildId":{"type":"string"},
 				"action":{"type":"string","enum":["registry","snapshot","preflight","execute"]},
 				"mutation":{"type":"object","required":["action","expectedStateRevision"],"properties":{
-					"action":{"type":"string","enum":["open","close","toggle","reset_layout","exit_preview","open_light_editor","begin_light_pick","cancel_light_pick","enable_always_discard","disable_always_discard","save_light_prompt","discard_light_prompt","cancel_light_prompt"],"description":"open_light_editor selects and enables Light Editor; begin_light_pick starts pointer capture after a fresh snapshot reports lightEditor.viewportVisible=true; cancel_light_pick stops only the active picker. enable_always_discard and disable_always_discard persist the editor preference. Close or begin-pick can return a pending decision; resolve it with save_light_prompt, discard_light_prompt or cancel_light_prompt. Failed saves retain edits. open_light_editor exposes the clipped pinned list and adjustable three-pane layout; reset_layout restores its dividers."},
+					"action":{"type":"string","enum":["open","close","toggle","reset_layout","exit_preview","open_light_editor","begin_light_pick","cancel_light_pick","enable_always_discard","disable_always_discard","save_light_prompt","discard_light_prompt","cancel_light_prompt","duplicate_focused_view","close_focused_view"],"description":"open_light_editor selects and enables Light Editor; begin_light_pick starts pointer capture after a fresh snapshot reports lightEditor.viewportVisible=true; cancel_light_pick stops only the active picker. enable_always_discard and disable_always_discard persist the editor preference. Close or begin-pick can return a pending decision; resolve it with save_light_prompt, discard_light_prompt or cancel_light_prompt. Failed saves retain edits. open_light_editor exposes the clipped pinned list and adjustable three-pane layout; reset_layout restores its dividers. duplicate_focused_view opens an independent view of shared settings (maximum 16 per record); close_focused_view closes only that view. Inspect recordViews in snapshot first. Both actions reject changed focus, active text input, popups, preview and save/load guards."},
 					"expectedStateRevision":{"type":"integer","minimum":0},"allowDisruptive":{"type":"boolean","description":"Required for open_light_editor, begin_light_pick, enable_always_discard, save_light_prompt, discard_light_prompt and preview-disrupting lifecycle actions."},"preflightToken":{"type":"string"}
 				}}
 			}},

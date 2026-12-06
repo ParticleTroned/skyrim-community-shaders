@@ -28,10 +28,13 @@ namespace
 void VolumetricLightingWidget::DrawWidget()
 {
 	WeatherUtils::SetCurrentWidget(this);
-	if (BeginWidgetWindow()) {
-		DrawWidgetHeader("##VolumetricLightingSearch", true, true);
-		DrawSearchDropdown();
+	if (!BeginWidgetWindow()) {
+		ImGui::End();
+		return;
 	}
+	DrawWidgetHeader("##VolumetricLightingSearch", true, true);
+	DrawSearchDropdown();
+
 	bool changed = false;
 
 	if (ImGui::BeginTabBar("VolumetricLightingTabs")) {

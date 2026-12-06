@@ -919,6 +919,42 @@ void EditorWindow::ShowViewportWindow()
 	ImGui::End();
 }
 
+EditorWindow::RecordViewStatus EditorWindow::GetRecordViewStatus()
+{
+	RecordViewStatus status{ .revision = Widget::GetViewRevision() };
+	if (!open || !ImGui::GetCurrentContext())
+		return status;
+	for (auto* collection : GetWidgetCollections())
+		for (const auto& widget : *collection)
+			if (widget)
+				status.openViews += widget->GetOpenViewCount();
+	if (currentCellLightingWidget)
+		status.openViews += currentCellLightingWidget->GetOpenViewCount();
+	if (auto* focused = GetFocusedRecordWidget()) {
+		status.focusedFormId = focused->form ? focused->form->GetFormID() : 0;
+		status.focusedViewId = static_cast<int>(*focused->GetFocusedViewId());
+		status.canClose = CanUseEditorShortcuts();
+		status.canDuplicate = status.canClose && focused->CanOpenAnotherView();
+	}
+	return status;
+}
+
+bool EditorWindow::DuplicateFocusedRecordView()
+{
+	if (CanUseEditorShortcuts())
+		if (auto* focused = GetFocusedRecordWidget())
+			return focused->OpenAnotherView();
+	return false;
+}
+
+bool EditorWindow::CloseFocusedRecordView()
+{
+	if (CanUseEditorShortcuts())
+		if (auto* focused = GetFocusedRecordWidget())
+			return focused->CloseFocusedView();
+	return false;
+}
+
 bool EditorWindow::CanUseEditorShortcuts() const
 {
 	return open && !IsPreviewFlying() && ImGui::GetCurrentContext() &&
@@ -941,7 +977,7 @@ void EditorWindow::ShowWidgetWindow()
 {
 	if (ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_W, false) && CanUseEditorShortcuts()) {
 		if (auto* focused = GetFocusedRecordWidget())
-			focused->SetOpen(false);
+			focused->CloseFocusedView();
 	}
 
 	// Draw all open widgets using WidgetFactory template
@@ -950,7 +986,7 @@ void EditorWindow::ShowWidgetWindow()
 
 	// Draw current cell lighting widget if open
 	if (currentCellLightingWidget && currentCellLightingWidget->IsOpen()) {
-		currentCellLightingWidget->DrawWidget();
+		currentCellLightingWidget->DrawViews();
 	}
 }
 
@@ -1089,7 +1125,7 @@ void EditorWindow::RenderUI()
 			if (currentCellLightingWidget && currentCellLightingWidget->IsOpen()) {
 				++openCount;
 				if (ImGui::MenuItem(std::format("{}: {}", currentCellLightingWidget->GetWidgetTypeName(), currentCellLightingWidget->GetEditorID()).c_str()))
-					ImGui::SetWindowFocus(currentCellLightingWidget->GetWindowTitle().c_str());
+					currentCellLightingWidget->RequestFocus();
 			}
 
 			if (openCount == 0)
@@ -1420,8 +1456,8 @@ void EditorWindow::OpenWeatherFeatureSetting(RE::TESWeather* weather, const std:
 		auto* weatherWidget = dynamic_cast<WeatherWidget*>(widget.get());
 		if (weatherWidget && weatherWidget->weather == weather) {
 			// Open the widget if it's not already open
-			if (!weatherWidget->open) {
-				weatherWidget->open = true;
+			if (!weatherWidget->IsOpen()) {
+				weatherWidget->SetOpen(true);
 			}
 
 			// Set up navigation to the specific feature/setting

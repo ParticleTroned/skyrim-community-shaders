@@ -3,9 +3,12 @@
 
 #include "Util.h"
 #include "Utils/Form.h"
+#include "WidgetViews.h"
 
 #include <array>
+#include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -34,7 +37,7 @@ class Widget
 public:
 	RE::TESForm* form = nullptr;
 
-	virtual ~Widget() {};
+	virtual ~Widget() { ++viewRevision; }
 
 	static constexpr std::string_view kWeatherFolderName = "Weathers";
 	static constexpr std::string_view kLightingTemplateFolderName = "Lighting Templates";
@@ -152,26 +155,26 @@ public:
 	/// Call instead of SetupWidgetWindowDefaults + ImGui::Begin. Tracks per-type window size.
 	bool BeginWidgetWindow();
 
-	/// Queue focus for the next BeginWidgetWindow call (use instead of SetWindowFocus on a not-yet-drawn window).
-	void RequestFocus() { m_pendingFocus = true; }
-
-	bool open = false;
-
-	bool IsOpen() const
-	{
-		return open;
-	}
-
-	void SetOpen(bool state = true)
-	{
-		open = state;
-	}
-
-	/// Returns a window title with unique ImGui ID: "EditorID###FormID"
-	std::string GetWindowTitle() const
-	{
-		return std::format("{}###{}", GetEditorID(), GetFormID());
-	}
+	/// Queue focus on the active or last focused open view.
+	void RequestFocus();
+	bool IsOpen() const { return views.IsOpen(); }
+	void SetOpen(bool state = true);
+	/// Opens a shared-record view, or returns false at the per-record limit.
+	bool OpenAnotherView();
+	bool CanOpenAnotherView() const { return views.CanAdd(); }
+	/// Close only the view that currently owns ImGui navigation focus.
+	bool CloseFocusedView();
+	/// Draw open views and retire closed extra state before drawing begins.
+	void DrawViews();
+	/// Resolve actual navigation focus, including nested child windows.
+	std::optional<unsigned> GetFocusedViewId() const;
+	unsigned GetOpenViewCount() const { return views.OpenCount(); }
+	/// Bounded view identity for independent transient UI caches.
+	unsigned GetInteractionViewId() const { return View().id; }
+	/// Changes on view creation/closure to invalidate stale API preflight targets.
+	static std::uint64_t GetViewRevision() { return viewRevision; }
+	/// Preserve the primary ID; extra views carry a distinct ID and numbered label.
+	std::string GetWindowTitle() const;
 
 	void Save();
 	void Load(bool showNotification = true, bool applyChanges = true);
@@ -208,10 +211,6 @@ public:
 
 	// Draw common header with search bar and action buttons
 	void DrawWidgetHeader(const char* searchId, bool showApply = true, bool showSaveLoadRevert = false, bool showForceWeather = false, RE::TESWeather* weather = nullptr);
-
-	// Search functionality
-	std::string searchBuffer;
-	int deleteConfirmationFrame = -1;
 
 	// Unified search dropdown + tab navigation + highlight helpers.
 	// Widgets supply searchable entries via CollectSearchableSettings(); DrawSearchDropdown()
@@ -263,7 +262,7 @@ public:
 			draw(settingId.c_str());
 	}
 
-	bool ShouldOpenSearchSection() const { return !searchBuffer.empty() || navigatedFromSearch; }
+	bool ShouldOpenSearchSection() const { return !View().searchBuffer.empty() || View().navigatedFromSearch; }
 
 	// True if the given id matches the currently highlighted setting within the
 	// animated highlight window.
@@ -317,28 +316,36 @@ protected:
 	virtual void DrawMenu();
 	std::string GetFolderName() const;
 
-	// Cached dropdown position from DrawWidgetHeader so DrawSearchDropdown() can anchor below the search bar.
-	ImVec2 searchDropdownAnchor{ 0.0f, 0.0f };
-	ImVec2 searchInputMin{ 0.0f, 0.0f };
-	ImVec2 searchInputMax{ 0.0f, 0.0f };
+	struct WidgetView
+	{
+		unsigned id = 0;
+		std::uint64_t token = 0;
+		bool open = false;
+		bool pendingFocus = false;
+		std::optional<ImVec2> spawnPos;
+		std::string searchBuffer;
+		ImVec2 searchDropdownAnchor{}, searchInputMin{}, searchInputMax{};
+		bool dropdownVisible = false;
+		std::vector<SearchResult> searchResults;
+		std::string activeTabOverride;
+		std::string highlightedSetting, highlightedDisplaySetting;
+		float highlightStartTime = 0.0f;
+		bool scrollToHighlighted = false;
+		bool navigatedFromSearch = false;
+		std::string searchResultsForQuery;
+		int deleteConfirmationFrame = -1;
+	};
+	WidgetView& View();
+	const WidgetView& View() const;
 
-	// Whether the search result dropdown is currently visible.
-	bool dropdownVisible = false;
+private:
+	CSXEditor::WidgetViews<WidgetView> views;
+	WidgetView* currentView = nullptr;
+	unsigned focusedViewId = 0;
+	inline static std::uint64_t viewRevision = 0;
+	std::string GetWindowTitle(const WidgetView& view) const;
 
-	// Navigation / highlight state shared by the search dropdown.
-	std::vector<SearchResult> searchResults;
-	std::string activeTabOverride;
-	std::string highlightedSetting;
-	std::string highlightedDisplaySetting;
-	float highlightStartTime = 0.0f;
-	bool scrollToHighlighted = false;
-	bool navigatedFromSearch = false;
-
-	// Cache the last query searchResults was built for, so per-frame work is skipped
-	// while the buffer is unchanged.
-	std::string searchResultsForQuery;
-	bool m_pendingFocus = false;
-
+protected:
 	void ClearSearchState(bool clearBuffer);
 	void NavigateToSearchResult(const SearchResult& result);
 };

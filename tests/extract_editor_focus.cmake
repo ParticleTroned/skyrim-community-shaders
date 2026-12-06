@@ -7,3 +7,6 @@ extract_between("${header}" "\t// Draw all open widgets from a container." "\n\t
 file(READ "${PROJECT_ROOT}/src/CSEditor/EditorWindow.cpp" editor)
 extract_between("${editor}" "bool EditorWindow::CanUseEditorShortcuts()" "\nvoid EditorWindow::RenderUI()" "editor_focus_dispatch.h")
 extract_between("${editor}" "\t// Check for Ctrl+Z to undo" "\n\tif (ImGui::BeginMainMenuBar())" "editor_undo_dispatch.h")
+
+file(READ "${PROJECT_ROOT}/src/CSEditor/Widget.cpp" widget)
+extract_between("${widget}" "std::optional<unsigned> Widget::GetFocusedViewId()" "\nbool Widget::OpenAnotherView()" "editor_view_focus.h")

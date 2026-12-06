@@ -33,28 +33,6 @@ public:
 		return true;
 	}
 
-	// Call every frame with current item active state. Returns true if undo should be pushed.
-	bool UpdateActiveState(const std::string& key, bool isNowActive, double currentTime, double debounceDelay = DefaultDebounceDelay)
-	{
-		(void)currentTime;
-		(void)debounceDelay;
-		bool isPreviouslyActive = wasActive[key];
-		wasActive[key] = isNowActive;
-
-		// Push undo state only once when slider becomes active
-		if (isNowActive && !isPreviouslyActive && !undoPushedForSession[key]) {
-			undoPushedForSession[key] = true;
-			return true;  // Signal to push undo
-		}
-
-		// Every activation is a distinct undoable edit. Palette usage remains
-		// debounced separately through GetCompletedEntries().
-		if (!isNowActive && isPreviouslyActive)
-			undoPushedForSession[key] = false;
-
-		return false;
-	}
-
 	// Get pending values that have been idle for debounceDelay and should be tracked
 	std::vector<std::pair<std::string, T>> GetCompletedEntries(double currentTime, double debounceDelay = DefaultDebounceDelay)
 	{
@@ -83,15 +61,11 @@ public:
 	{
 		pendingValues.clear();
 		lastChangeTime.clear();
-		wasActive.clear();
-		undoPushedForSession.clear();
 	}
 
 private:
 	std::map<std::string, T> pendingValues;
 	std::map<std::string, double> lastChangeTime;
-	std::map<std::string, bool> wasActive;
-	std::map<std::string, bool> undoPushedForSession;
 };
 
 // ============================================================================
@@ -226,7 +200,7 @@ namespace WidgetFactory
 	{
 		for (auto& widget : widgets) {
 			if (widget->IsOpen()) {
-				widget->DrawWidget();
+				widget->DrawViews();
 			}
 		}
 	}
@@ -239,7 +213,7 @@ namespace WidgetFactory
 			if (widget->IsOpen()) {
 				++count;
 				if (ImGui::MenuItem(std::format("{}: {}", widget->GetWidgetTypeName(), widget->GetEditorID()).c_str()))
-					ImGui::SetWindowFocus(widget->GetWindowTitle().c_str());
+					widget->RequestFocus();
 			}
 		}
 		return count;

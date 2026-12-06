@@ -1,6 +1,7 @@
 #include "Widget.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <optional>
 
@@ -263,11 +264,11 @@ void Widget::DrawDeleteConfirmationModal(const char* popupId)
 {
 	if (!ImGui::IsPopupOpen(popupId))
 		return;
-	if (deleteConfirmationFrame == ImGui::GetFrameCount())
+	if (View().deleteConfirmationFrame == ImGui::GetFrameCount())
 		return;
 
 	if (auto popup = Util::CenteredPopupModal(popupId)) {
-		deleteConfirmationFrame = ImGui::GetFrameCount();
+		View().deleteConfirmationFrame = ImGui::GetFrameCount();
 		ImGui::Text("Are you sure you want to delete the saved settings file?");
 		ImGui::Spacing();
 		ImGui::Separator();
@@ -320,14 +321,153 @@ std::string Widget::GetFolderName() const
 	}
 }
 
+Widget::WidgetView& Widget::View()
+{
+	return currentView ? *currentView : *views.Find(views.Preferred(focusedViewId).id);
+}
+
+const Widget::WidgetView& Widget::View() const
+{
+	return currentView ? *currentView : views.Preferred(focusedViewId);
+}
+
+void Widget::RequestFocus()
+{
+	View().pendingFocus = true;
+}
+
+void Widget::SetOpen(bool state)
+{
+	if (state) {
+		if (!View().open) {
+			View().open = true;
+			++viewRevision;
+		}
+	} else if (IsOpen()) {
+		views.CloseAll();
+		if (!currentView)
+			views.PruneClosed();
+		++viewRevision;
+	}
+}
+
+std::string Widget::GetWindowTitle(const WidgetView& view) const
+{
+	if (view.id == 0)
+		return std::format("{}###{}", GetEditorID(), GetFormID());
+	return std::format("{} ({})###{}_{}", GetEditorID(), view.id + 1, GetFormID(), view.id);
+}
+
+std::string Widget::GetWindowTitle() const
+{
+	return GetWindowTitle(View());
+}
+
+std::optional<unsigned> Widget::GetFocusedViewId() const
+{
+	const auto* context = ImGui::GetCurrentContext();
+	if (!IsOpen() || !context || !context->NavWindow)
+		return std::nullopt;
+	std::optional<unsigned> focused;
+	views.ForEachOpen([&](const WidgetView& view) {
+		if (focused)
+			return;
+		const auto* window = ImGui::FindWindowByName(GetWindowTitle(view).c_str());
+		if (window && (window->Active || window->WasActive) && context->NavWindow->RootWindow == window->RootWindow)
+			focused = view.id;
+	});
+	return focused;
+}
+
+bool Widget::CloseFocusedView()
+{
+	const auto focused = GetFocusedViewId();
+	if (!focused)
+		return false;
+	views.Find(*focused)->open = false;
+	if (!currentView)
+		views.PruneClosed();
+	++viewRevision;
+	return true;
+}
+
+bool Widget::OpenAnotherView()
+{
+	if (!IsOpen() || !ImGui::GetCurrentContext())
+		return false;
+	if (!currentView)
+		if (const auto focused = GetFocusedViewId())
+			focusedViewId = *focused;
+	const auto* viewport = ImGui::GetMainViewport();
+	if (!std::isfinite(viewport->WorkPos.x) || !std::isfinite(viewport->WorkPos.y) || !std::isfinite(viewport->WorkSize.x) || !std::isfinite(viewport->WorkSize.y) ||
+		viewport->WorkSize.x <= 0 || viewport->WorkSize.y <= 0)
+		return false;
+	std::optional<ImVec2> spawn = viewport->WorkPos;
+	if (const auto* source = ImGui::FindWindowByName(GetWindowTitle().c_str()); source &&
+																				std::isfinite(source->Pos.x) && std::isfinite(source->Pos.y) &&
+																				std::isfinite(source->Size.x) && std::isfinite(source->Size.y)) {
+		const float cascade = ImGui::GetFrameHeight();
+		const ImVec2 min = viewport->WorkPos;
+		const ImVec2 max{ min.x + std::max(0.0f, viewport->WorkSize.x - source->Size.x),
+			min.y + std::max(0.0f, viewport->WorkSize.y - source->Size.y) };
+		spawn = ImVec2(std::clamp(source->Pos.x + cascade, min.x, max.x), std::clamp(source->Pos.y + cascade, min.y, max.y));
+	}
+	try {
+		if (auto* view = views.Add()) {
+			view->token = ++viewRevision;
+			view->pendingFocus = true;
+			view->spawnPos = spawn;
+			return true;
+		}
+	} catch (const std::exception& error) {
+		logger::error("Could not open another editor view: {}", error.what());
+	}
+	return false;
+}
+
+void Widget::DrawViews()
+{
+	if (currentView)
+		return;
+	views.PruneClosed();
+	const SKSE::stl::scope_exit restore([this] {
+		currentView = nullptr;
+		WeatherUtils::SetCurrentWidget(nullptr);
+	});
+	views.ForEachOpen([this](WidgetView& view) {
+		currentView = &view;
+		DrawWidget();
+	});
+	currentView = nullptr;
+	views.PruneClosed();
+}
+
 bool Widget::BeginWidgetWindow()
 {
+	auto& view = View();
 	SetupWidgetWindowDefaults(GetWidgetTypeName());
-	if (m_pendingFocus) {
-		ImGui::SetNextWindowFocus();
-		m_pendingFocus = false;
+	if (view.spawnPos) {
+		const auto* viewport = ImGui::GetMainViewport();
+		const ImVec2 maxPos{ viewport->WorkPos.x + std::max(0.0f, viewport->WorkSize.x - ImGui::GetStyle().WindowMinSize.x),
+			viewport->WorkPos.y + std::max(0.0f, viewport->WorkSize.y - ImGui::GetStyle().WindowMinSize.y) };
+		const ImVec2 position{ std::clamp(view.spawnPos->x, viewport->WorkPos.x, maxPos.x),
+			std::clamp(view.spawnPos->y, viewport->WorkPos.y, maxPos.y) };
+		ImGui::SetNextWindowSizeConstraints(ImVec2(1, 1), ImVec2(
+															  std::max(1.0f, viewport->WorkPos.x + viewport->WorkSize.x - position.x),
+															  std::max(1.0f, viewport->WorkPos.y + viewport->WorkSize.y - position.y)));
+		ImGui::SetNextWindowPos(position, ImGuiCond_Always);
+		view.spawnPos.reset();
 	}
-	bool result = Util::BeginWithRoundedClose(GetWindowTitle().c_str(), &open, ImGuiWindowFlags_NoSavedSettings | kStickyHeaderFlags);
+	if (view.pendingFocus) {
+		ImGui::SetNextWindowFocus();
+		view.pendingFocus = false;
+	}
+	const bool wasOpen = view.open;
+	const bool result = Util::BeginWithRoundedClose(GetWindowTitle().c_str(), &view.open, ImGuiWindowFlags_NoSavedSettings | kStickyHeaderFlags);
+	if (wasOpen != view.open)
+		++viewRevision;
+	if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
+		focusedViewId = view.id;
 	UpdateWidgetTypeSize(GetWidgetTypeName());
 	return result;
 }
@@ -380,9 +520,9 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 	auto menu = globals::menu;
 	bool useIcons = !editorWindow->settings.useTextButtons && menu && menu->GetSettings().Theme.ShowActionIcons;
 	const float scale = Util::GetUIScale();
-	if (navigatedFromSearch) {
+	if (View().navigatedFromSearch) {
 		ClearSearchState(true);
-		navigatedFromSearch = false;
+		View().navigatedFromSearch = false;
 	}
 
 	auto drawSearchBar = [&]() {
@@ -393,11 +533,11 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 			ClearSearchState(true);
 			ImGui::SetKeyboardFocusHere();
 		}
-		const bool changed = Util::DrawEditorSearchInput(searchId, "Search settings (Ctrl+F)", searchBuffer);
-		searchInputMin = ImGui::GetItemRectMin();
-		searchInputMax = ImGui::GetItemRectMax();
+		const bool changed = Util::DrawEditorSearchInput(searchId, "Search settings (Ctrl+F)", View().searchBuffer);
+		View().searchInputMin = ImGui::GetItemRectMin();
+		View().searchInputMax = ImGui::GetItemRectMax();
 		if (changed)
-			dropdownVisible = true;
+			View().dropdownVisible = true;
 	};
 
 	auto drawForceWeatherButton = [&]() {
@@ -567,6 +707,17 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 
 	DrawDeleteConfirmationModal();
 
+	{
+		const Util::DisableGuard limit(!CanOpenAnotherView());
+		const float width = ImGui::CalcTextSize("New Window").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+		if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= ImGui::GetCurrentWindow()->WorkRect.Max.x)
+			ImGui::SameLine();
+		if (ImGui::Button("New Window") && !OpenAnotherView())
+			editorWindow->ShowNotification("Could not open another window. Existing edits are kept.", Util::Colors::GetWarning());
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			ImGui::SetTooltip("Open another view of this record with its own tabs and search. Edits are shared. Maximum %u views per record.", CSXEditor::WidgetViews<WidgetView>::MaxViews);
+	}
+
 	if (showApply && RequiresManualApply() && editorWindow->settings.autoApplyChanges && menu) {
 		ImGui::SameLine();
 		ImGui::TextColored(Util::Colors::GetWarning(), "(Manual apply only)");
@@ -577,19 +728,19 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 
 	// Remember where the dropdown should appear so DrawSearchDropdown()
 	// (called after this function) can anchor itself below the search bar.
-	searchDropdownAnchor = ImGui::GetCursorScreenPos();
+	View().searchDropdownAnchor = ImGui::GetCursorScreenPos();
 
 	// Rebuild match list only when the query changed; this gates per-frame
 	// CollectSearchableSettings() walks plus three case-insensitive searches per entry.
-	if (!searchBuffer.empty()) {
-		if (searchResultsForQuery != searchBuffer) {
-			searchResults = CollectSearchableSettings();
-			std::erase_if(searchResults, [&](const SearchResult& r) {
-				return !ContainsStringIgnoreCase(r.displayName, searchBuffer) &&
-				       !ContainsStringIgnoreCase(r.tabName, searchBuffer) &&
-				       !ContainsStringIgnoreCase(r.settingId, searchBuffer);
+	if (!View().searchBuffer.empty()) {
+		if (View().searchResultsForQuery != View().searchBuffer) {
+			View().searchResults = CollectSearchableSettings();
+			std::erase_if(View().searchResults, [&](const SearchResult& r) {
+				return !ContainsStringIgnoreCase(r.displayName, View().searchBuffer) &&
+				       !ContainsStringIgnoreCase(r.tabName, View().searchBuffer) &&
+				       !ContainsStringIgnoreCase(r.settingId, View().searchBuffer);
 			});
-			searchResultsForQuery = searchBuffer;
+			View().searchResultsForQuery = View().searchBuffer;
 		}
 	} else {
 		ClearSearchState(false);
@@ -598,16 +749,16 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 
 void Widget::DrawSearchDropdown()
 {
-	if (!dropdownVisible || searchResults.empty())
+	if (!View().dropdownVisible || View().searchResults.empty())
 		return;
 
 	const float scale = Util::GetUIScale();
-	ImGui::SetNextWindowPos(searchDropdownAnchor, ImGuiCond_Always);
+	ImGui::SetNextWindowPos(View().searchDropdownAnchor, ImGuiCond_Always);
 	ImGui::SetNextWindowSize(ImVec2(WidgetUI::kSearchDropdownWidth * scale, 0));
 	ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 1.0f);
 	const ImVec4 dropdownBg = ImGui::GetStyleColorVec4(ImGuiCol_PopupBg);
 	ImGui::PushStyleColor(ImGuiCol_WindowBg, dropdownBg);
-	const std::string dropdownWindowId = std::format("##SearchDropdown_{}", static_cast<const void*>(this));
+	const std::string dropdownWindowId = std::format("##SearchDropdown_{}_{}", static_cast<const void*>(this), View().id);
 	if (ImGui::Begin(dropdownWindowId.c_str(), nullptr,
 			ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
 				ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
@@ -616,29 +767,29 @@ void Widget::DrawSearchDropdown()
 
 		// Treat clicks on the search input itself as "inside" so typing/cursor
 		// positioning in the input doesn't dismiss the dropdown.
-		const ImRect searchInputRect(searchInputMin, searchInputMax);
+		const ImRect searchInputRect(View().searchInputMin, View().searchInputMax);
 		const bool clickedOutside = ImGui::GetIO().MouseClicked[0] &&
 		                            !ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
 		                            !searchInputRect.Contains(ImGui::GetIO().MousePos);
 		if (clickedOutside || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-			dropdownVisible = false;
+			View().dropdownVisible = false;
 		} else {
-			const size_t shown = std::min(WidgetUI::kSearchDropdownMaxResults, searchResults.size());
+			const size_t shown = std::min(WidgetUI::kSearchDropdownMaxResults, View().searchResults.size());
 			for (size_t i = 0; i < shown; ++i) {
-				const auto& result = searchResults[i];
+				const auto& result = View().searchResults[i];
 				std::string label = result.tabName.empty() ? result.displayName : std::format("{} ({})", result.displayName, result.tabName);
 
 				ImGui::PushID(static_cast<int>(i));
 				if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_NoAutoClosePopups)) {
 					NavigateToSearchResult(result);
-					navigatedFromSearch = true;
+					View().navigatedFromSearch = true;
 				}
 				ImGui::PopID();
 			}
 
-			if (searchResults.size() > WidgetUI::kSearchDropdownMaxResults) {
+			if (View().searchResults.size() > WidgetUI::kSearchDropdownMaxResults) {
 				ImGui::Separator();
-				ImGui::TextDisabled("... %zu more results", searchResults.size() - WidgetUI::kSearchDropdownMaxResults);
+				ImGui::TextDisabled("... %zu more results", View().searchResults.size() - WidgetUI::kSearchDropdownMaxResults);
 			}
 		}
 	}
@@ -650,34 +801,34 @@ void Widget::DrawSearchDropdown()
 void Widget::ClearSearchState(bool clearBuffer)
 {
 	if (clearBuffer)
-		searchBuffer.clear();
-	searchResults.clear();
-	searchResultsForQuery.clear();
-	dropdownVisible = false;
+		View().searchBuffer.clear();
+	View().searchResults.clear();
+	View().searchResultsForQuery.clear();
+	View().dropdownVisible = false;
 }
 
 void Widget::NavigateToSearchResult(const SearchResult& result)
 {
-	activeTabOverride = result.tabName;
-	highlightedSetting = result.settingId;
-	highlightedDisplaySetting = result.displayName;
-	highlightStartTime = static_cast<float>(ImGui::GetTime());
-	scrollToHighlighted = true;
+	View().activeTabOverride = result.tabName;
+	View().highlightedSetting = result.settingId;
+	View().highlightedDisplaySetting = result.displayName;
+	View().highlightStartTime = static_cast<float>(ImGui::GetTime());
+	View().scrollToHighlighted = true;
 }
 
 int Widget::GetTabFlagsForOverride(const std::string& tabName)
 {
-	if (activeTabOverride.empty() || activeTabOverride != tabName)
+	if (View().activeTabOverride.empty() || View().activeTabOverride != tabName)
 		return 0;
-	activeTabOverride.clear();
+	View().activeTabOverride.clear();
 	return ImGuiTabItemFlags_SetSelected;
 }
 
 bool Widget::MatchesSearch(const std::string& settingId) const
 {
-	if (searchBuffer.empty())
+	if (View().searchBuffer.empty())
 		return true;
-	return std::any_of(searchResults.begin(), searchResults.end(),
+	return std::any_of(View().searchResults.begin(), View().searchResults.end(),
 		[&](const SearchResult& r) { return r.settingId == settingId; });
 }
 
@@ -690,9 +841,9 @@ bool Widget::MatchesAnySearch(std::initializer_list<const char*> settingIds) con
 
 bool Widget::IsHighlighted(const std::string& settingId) const
 {
-	if (highlightedSetting != settingId && highlightedDisplaySetting != settingId)
+	if (View().highlightedSetting != settingId && View().highlightedDisplaySetting != settingId)
 		return false;
-	const float elapsed = static_cast<float>(ImGui::GetTime()) - highlightStartTime;
+	const float elapsed = static_cast<float>(ImGui::GetTime()) - View().highlightStartTime;
 	return elapsed < WidgetUI::kHighlightDurationSeconds;
 }
 
@@ -700,7 +851,7 @@ void Widget::PushHighlightStyle(const std::string& settingId)
 {
 	if (!IsHighlighted(settingId))
 		return;
-	const float elapsed = static_cast<float>(ImGui::GetTime()) - highlightStartTime;
+	const float elapsed = static_cast<float>(ImGui::GetTime()) - View().highlightStartTime;
 	const float normalized = std::clamp(elapsed / WidgetUI::kHighlightDurationSeconds, 0.0f, 1.0f);
 	const float triangularFade = 1.0f - std::abs(normalized * 2.0f - 1.0f);
 	const float alpha = std::clamp(WidgetUI::kHighlightMaxAlpha * triangularFade, 0.0f, WidgetUI::kHighlightMaxAlpha);
@@ -715,8 +866,8 @@ void Widget::PopHighlightStyle(const std::string& settingId)
 	if (!IsHighlighted(settingId))
 		return;
 	ImGui::PopStyleColor(2);
-	if (scrollToHighlighted) {
+	if (View().scrollToHighlighted) {
 		ImGui::SetScrollHereY(0.5f);
-		scrollToHighlighted = false;
+		View().scrollToHighlighted = false;
 	}
 }

@@ -8,8 +8,10 @@ namespace CSX::EditorAPI
 	inline constexpr std::uint32_t ServiceMajor = 1;
 	inline constexpr std::uint32_t MinimumServiceMinor = 0;
 	inline constexpr std::uint32_t LegacySchemaRevision = 1;
-	inline constexpr std::uint32_t ServiceMinor = 2;
-	inline constexpr std::uint32_t SchemaRevision = 3;
+	inline constexpr std::uint32_t PreviousServiceMinor = 2;
+	inline constexpr std::uint32_t PreviousSchemaRevision = 3;
+	inline constexpr std::uint32_t ServiceMinor = 3;
+	inline constexpr std::uint32_t SchemaRevision = 4;
 
 	enum class Status : std::uint32_t
 	{
@@ -48,7 +50,9 @@ namespace CSX::EditorAPI
 		kDisableAlwaysDiscard = 10,
 		kSaveLightPrompt = 11,
 		kDiscardLightPrompt = 12,
-		kCancelLightPrompt = 13
+		kCancelLightPrompt = 13,
+		kDuplicateFocusedView = 14,
+		kCloseFocusedView = 15
 	};
 
 	enum MutationFlag : std::uint64_t
@@ -66,15 +70,18 @@ namespace CSX::EditorAPI
 		kCapabilityPreviewExit = 1ull << 4,
 		kCapabilityPreflightTokens = 1ull << 5,
 		kCapabilityLightPickerControl = 1ull << 6,
-		kCapabilityLightEditDecisions = 1ull << 7
+		kCapabilityLightEditDecisions = 1ull << 7,
+		kCapabilityRecordViews = 1ull << 8
 	};
 
 	inline constexpr std::uint64_t ServiceCapabilities =
 		kCapabilitySnapshot | kCapabilityWindowControl | kCapabilityLayoutReset |
 		kCapabilityPreviewInspection | kCapabilityPreviewExit | kCapabilityPreflightTokens |
-		kCapabilityLightPickerControl | kCapabilityLightEditDecisions;
+		kCapabilityLightPickerControl | kCapabilityLightEditDecisions | kCapabilityRecordViews;
+	inline constexpr std::uint64_t PreviousServiceCapabilities =
+		ServiceCapabilities & ~kCapabilityRecordViews;
 	inline constexpr std::uint64_t LegacyServiceCapabilities =
-		ServiceCapabilities & ~(kCapabilityLightPickerControl | kCapabilityLightEditDecisions);
+		PreviousServiceCapabilities & ~(kCapabilityLightPickerControl | kCapabilityLightEditDecisions);
 
 	[[nodiscard]] constexpr bool SupportsMutationAction(
 		std::uint64_t a_capabilities,
@@ -97,6 +104,9 @@ namespace CSX::EditorAPI
 		case MutationAction::kDiscardLightPrompt:
 		case MutationAction::kCancelLightPrompt:
 			return (a_capabilities & kCapabilityLightEditDecisions) != 0;
+		case MutationAction::kDuplicateFocusedView:
+		case MutationAction::kCloseFocusedView:
+			return (a_capabilities & kCapabilityRecordViews) != 0;
 		default:
 			return false;
 		}

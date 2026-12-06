@@ -124,6 +124,7 @@ public:
 
 	// Navigation state for opening specific features
 	std::string pendingFeatureNavigation = "";
+	std::uint64_t pendingFeatureViewToken = 0;
 	std::string pendingSettingHighlight = "";
 	void NavigateToFeatureSetting(const std::string& featureName, const std::string& settingName);
 

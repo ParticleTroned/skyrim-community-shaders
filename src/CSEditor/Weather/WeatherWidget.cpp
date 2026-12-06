@@ -108,72 +108,74 @@ void WeatherWidget::DrawWidget()
 {
 	WeatherUtils::SetCurrentWidget(this);
 	const float scale = Util::GetUIScale();
-	if (BeginWidgetWindow()) {
-		// Draw header with search and all buttons
-		DrawWidgetHeader("##WeatherSearch", true, true, true, weather);
-		DrawSearchDropdown();
+	if (!BeginWidgetWindow()) {
+		ImGui::End();
+		return;
+	}
+	// Draw header with search and all buttons
+	DrawWidgetHeader("##WeatherSearch", true, true, true, weather);
+	DrawSearchDropdown();
 
-		auto editorWindow = EditorWindow::GetSingleton();
-		auto& widgets = editorWindow->weatherWidgets;
+	auto editorWindow = EditorWindow::GetSingleton();
+	auto& widgets = editorWindow->weatherWidgets;
 
-		// Keep the cached pointer synchronized after load/undo, including a
-		// transition back to "None".
-		parent = GetParent();
-		if (settings.parent != "None" && parent == nullptr)
-			settings.parent = "None";
+	// Keep the cached pointer synchronized after load/undo, including a
+	// transition back to "None".
+	parent = GetParent();
+	if (settings.parent != "None" && parent == nullptr)
+		settings.parent = "None";
 
-		if (editorWindow->settings.enableInheritFromParent) {
-			if (auto combo = Util::Widgets::ComboBox("Parent", settings.parent.c_str())) {
-				// Option for "None"
-				if (ImGui::Selectable("None", parent == nullptr)) {
+	if (editorWindow->settings.enableInheritFromParent) {
+		if (auto combo = Util::Widgets::ComboBox("Parent", settings.parent.c_str())) {
+			// Option for "None"
+			if (ImGui::Selectable("None", parent == nullptr)) {
+				editorWindow->PushUndoState(this);
+				parent = nullptr;
+				settings.parent = "None";
+			}
+
+			for (int i = 0; i < widgets.size(); i++) {
+				auto& widget = widgets[i];
+
+				// Skip self-selection
+				if (widget.get() == this)
+					continue;
+
+				// Option for each widget
+				if (ImGui::Selectable(widget->GetEditorID().c_str(), parent == widget.get())) {
 					editorWindow->PushUndoState(this);
-					parent = nullptr;
-					settings.parent = "None";
+					parent = (WeatherWidget*)widget.get();
+					settings.parent = widget->GetEditorID();
 				}
 
-				for (int i = 0; i < widgets.size(); i++) {
-					auto& widget = widgets[i];
-
-					// Skip self-selection
-					if (widget.get() == this)
-						continue;
-
-					// Option for each widget
-					if (ImGui::Selectable(widget->GetEditorID().c_str(), parent == widget.get())) {
-						editorWindow->PushUndoState(this);
-						parent = (WeatherWidget*)widget.get();
-						settings.parent = widget->GetEditorID();
-					}
-
-					// Set default focus to the current parent
-					if (parent == widget.get()) {
-						ImGui::SetItemDefaultFocus();
-					}
+				// Set default focus to the current parent
+				if (parent == widget.get()) {
+					ImGui::SetItemDefaultFocus();
 				}
 			}
+		}
+		ImGui::SameLine();
+		ImGui::TextDisabled("(?)");
+		if (ImGui::IsItemHovered()) {
+			ImGui::BeginTooltip();
+			ImGui::TextUnformatted("Editor-only feature: Set a parent weather to copy settings from.");
+			ImGui::TextUnformatted("Use 'Inherit From Parent' checkboxes to copy specific values.");
+			ImGui::TextColored(Util::Colors::GetWarning(), "Note: This is NOT the same as cell lighting template inheritance.");
+			ImGui::EndTooltip();
+		}
+
+		if (parent) {
 			ImGui::SameLine();
-			ImGui::TextDisabled("(?)");
-			if (ImGui::IsItemHovered()) {
-				ImGui::BeginTooltip();
-				ImGui::TextUnformatted("Editor-only feature: Set a parent weather to copy settings from.");
-				ImGui::TextUnformatted("Use 'Inherit From Parent' checkboxes to copy specific values.");
-				ImGui::TextColored(Util::Colors::GetWarning(), "Note: This is NOT the same as cell lighting template inheritance.");
-				ImGui::EndTooltip();
+			if (Util::ButtonWithFlash("Inherit All")) {
+				editorWindow->PushUndoState(this);
+				InheritAllFromParent();
 			}
+			Util::AddTooltip("Copy all parameter values from parent weather");
 
-			if (parent) {
+			if (!parent->IsOpen()) {
 				ImGui::SameLine();
-				if (Util::ButtonWithFlash("Inherit All")) {
-					editorWindow->PushUndoState(this);
-					InheritAllFromParent();
-				}
-				Util::AddTooltip("Copy all parameter values from parent weather");
-
-				if (!parent->IsOpen()) {
-					ImGui::SameLine();
-					if (Util::ButtonWithFlash("Open"))
-						parent->SetOpen(true);
-				}
+				if (Util::ButtonWithFlash("Open"))
+					parent->SetOpen(true);
 			}
 		}
 	}
@@ -1084,9 +1086,9 @@ void WeatherWidget::DrawCloudSettings()
 		bool layerOpen = ImGui::CollapsingHeader(layer.c_str(), flags);
 		if (isTarget) {
 			ImGui::PopStyleColor(3);
-			if (scrollToHighlighted) {
+			if (View().scrollToHighlighted) {
 				ImGui::SetScrollHereY(0.5f);
-				scrollToHighlighted = false;
+				View().scrollToHighlighted = false;
 			}
 		}
 
@@ -1798,7 +1800,7 @@ void WeatherWidget::DrawFeatureSettings()
 		};
 
 		// Handle pending navigation - auto-expand this feature if it matches
-		bool shouldAutoExpand = (pendingFeatureNavigation == featureName);
+		bool shouldAutoExpand = (pendingFeatureViewToken == View().token && pendingFeatureNavigation == featureName);
 		if (shouldAutoExpand) {
 			ImGui::SetNextItemOpen(true);
 		}
@@ -2094,7 +2096,7 @@ void WeatherWidget::DrawFeatureSettings()
 	}
 
 	// Clear navigation state after processing
-	if (!pendingFeatureNavigation.empty()) {
+	if (pendingFeatureViewToken == View().token && !pendingFeatureNavigation.empty()) {
 		pendingFeatureNavigation.clear();
 		pendingSettingHighlight.clear();
 	}
@@ -2102,12 +2104,13 @@ void WeatherWidget::DrawFeatureSettings()
 
 void WeatherWidget::NavigateToFeatureSetting(const std::string& featureName, const std::string& settingName)
 {
-	// Store the navigation request
+	// Route this request only to the selected view, including after another view closes.
+	pendingFeatureViewToken = View().token;
 	pendingFeatureNavigation = featureName;
 	pendingSettingHighlight = settingName;
 
 	// Switch to Features tab
-	activeTabOverride = "Features";
+	View().activeTabOverride = "Features";
 }
 
 std::vector<Widget::SearchResult> WeatherWidget::CollectSearchableSettings() const

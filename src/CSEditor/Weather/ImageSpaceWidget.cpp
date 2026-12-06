@@ -95,10 +95,13 @@ void ImageSpaceWidget::DrawWidget()
 	WeatherUtils::SetCurrentWidget(this);
 	auto editorWindow = EditorWindow::GetSingleton();
 
-	if (BeginWidgetWindow()) {
-		DrawWidgetHeader("##ImageSpaceSearch", true, true);
-		DrawSearchDropdown();
+	if (!BeginWidgetWindow()) {
+		ImGui::End();
+		return;
 	}
+	DrawWidgetHeader("##ImageSpaceSearch", true, true);
+	DrawSearchDropdown();
+
 	BeginScrollableContent("##ISScroll");
 	{
 		if (PropertyDrawer::BeginTable("ImageSpaceSettings")) {

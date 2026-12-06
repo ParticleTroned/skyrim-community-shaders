@@ -121,6 +121,22 @@ public:
 
 	void ShowViewportWindow();
 
+	struct RecordViewStatus
+	{
+		std::uint64_t revision = 0;
+		std::uint32_t focusedFormId = 0;
+		int focusedViewId = -1;
+		unsigned openViews = 0;
+		bool canDuplicate = false;
+		bool canClose = false;
+		bool operator==(const RecordViewStatus&) const = default;
+	};
+	/// Main-thread inspection of record views and the current shortcut target.
+	RecordViewStatus GetRecordViewStatus();
+	/// Duplicate or close only the focused view, respecting popup and input ownership.
+	bool DuplicateFocusedRecordView();
+	bool CloseFocusedRecordView();
+
 	void ShowWidgetWindow();
 
 	void RenderUI();

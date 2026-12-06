@@ -55,10 +55,12 @@ namespace
 void CellLightingWidget::DrawWidget()
 {
 	WeatherUtils::SetCurrentWidget(this);
-	if (BeginWidgetWindow()) {
-		DrawWidgetHeader("##CellLightingSearch", true, true);
-		DrawSearchDropdown();
+	if (!BeginWidgetWindow()) {
+		ImGui::End();
+		return;
 	}
+	DrawWidgetHeader("##CellLightingSearch", true, true);
+	DrawSearchDropdown();
 
 	if (!cell || !cell->IsInteriorCell()) {
 		ImGui::TextColored(Util::Colors::GetWarning(), "This cell is not an interior cell.");

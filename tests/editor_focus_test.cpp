@@ -1,8 +1,12 @@
 #include <imgui_internal.h>
 
+#include "CSEditor/WidgetViews.h"
+
 #include <array>
+#include <cstdint>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -15,20 +19,41 @@ void Require(bool condition, const char* message)
 
 struct Widget
 {
-	std::string title;
-	bool open = true;
-	bool IsOpen() const { return open; }
-	void SetOpen(bool value) { open = value; }
-	std::string GetWindowTitle() const { return title; }
-	void DrawWidget()
+	struct WidgetView
 	{
-		ImGui::Begin(title.c_str(), &open);
-		ImGui::BeginChild("Nested");
-		ImGui::TextUnformatted("Record");
-		ImGui::EndChild();
-		ImGui::End();
+		unsigned id = 0;
+		bool open = false;
+	};
+	CSXEditor::WidgetViews<WidgetView> views;
+	WidgetView* currentView = nullptr;
+	std::string title;
+	inline static std::uint64_t viewRevision = 0;
+	bool& open = views.primary.open;
+	explicit Widget(std::string name) : title(std::move(name)) { open = true; }
+	bool IsOpen() const { return views.IsOpen(); }
+	void SetOpen(bool value)
+	{
+		if (value)
+			open = true;
+		else
+			views.CloseAll();
+	}
+	std::string GetWindowTitle(const WidgetView& view) const { return view.id == 0 ? title : title + "_" + std::to_string(view.id); }
+	std::optional<unsigned> GetFocusedViewId() const;
+	bool CloseFocusedView();
+	void DrawViews()
+	{
+		views.PruneClosed();
+		views.ForEachOpen([&](WidgetView& view) {
+			ImGui::Begin(GetWindowTitle(view).c_str(), &view.open);
+			ImGui::BeginChild("Nested");
+			ImGui::TextUnformatted("Record");
+			ImGui::EndChild();
+			ImGui::End();
+		});
 	}
 };
+#include "editor_view_focus.h"
 namespace WidgetFactory
 {
 	bool IsWidgetFocused(const Widget& widget);
@@ -76,6 +101,7 @@ try {
 	editor.widgets.push_back(std::make_unique<Widget>("A###1"));
 	editor.widgets.push_back(std::make_unique<Widget>("B###2"));
 	editor.currentCellLightingWidget = std::make_unique<Widget>("Cell###3");
+	editor.widgets[0]->views.Add();
 	ImGui::NewFrame();
 	editor.ShowWidgetWindow();
 	ImGui::Begin("Browser");
@@ -101,8 +127,15 @@ try {
 		io.AddKeyEvent(key, false);
 		io.AddKeyEvent(ImGuiMod_Ctrl, false);
 		ImGui::NewFrame();
+		editor.ShowWidgetWindow();
+		ImGui::Begin("Browser");
+		ImGui::End();
 		ImGui::Render();
 	};
+	auto* extra = ImGui::FindWindowByName("A###1_1");
+	Require(extra, "Extra views have unique windows");
+	press(ImGuiKey_W, extra, false, false);
+	Require(editor.widgets[0]->open && editor.widgets[0]->views.OpenCount() == 1, "Closing an extra view preserves the shared record and primary view");
 	press(ImGuiKey_W, browser, false, false);
 	Require(editor.widgets[0]->open && editor.widgets[1]->open, "Browser focus cannot close a previously focused record");
 	press(ImGuiKey_W, b, true, false);

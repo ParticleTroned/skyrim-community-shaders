@@ -12,7 +12,8 @@ file(READ "${PROJECT_ROOT}/src/Menu/OverlayRenderer.cpp" _overlay)
 string(REGEX MATCH "\"mutations\", json::array\\(\\{[^}]*\\}" _mutations "${_bridge}")
 
 foreach(_action IN ITEMS open_light_editor begin_light_pick cancel_light_pick
-    enable_always_discard disable_always_discard save_light_prompt discard_light_prompt cancel_light_prompt)
+    enable_always_discard disable_always_discard save_light_prompt discard_light_prompt cancel_light_prompt
+    duplicate_focused_view close_focused_view)
     string(FIND "${_bridge}" "if (a_action == \"${_action}\")" _parse_position)
     string(FIND "${_mutations}" "\"${_action}\"" _registry_position)
     string(FIND "${_bridge}" "\"${_action}\"]" _schema_last_position)

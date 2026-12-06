@@ -66,10 +66,13 @@ LightingTemplateWidget::~LightingTemplateWidget()
 void LightingTemplateWidget::DrawWidget()
 {
 	WeatherUtils::SetCurrentWidget(this);
-	if (BeginWidgetWindow()) {
-		DrawWidgetHeader("##LightingTemplateSearch", true, true);
-		DrawSearchDropdown();
+	if (!BeginWidgetWindow()) {
+		ImGui::End();
+		return;
 	}
+	DrawWidgetHeader("##LightingTemplateSearch", true, true);
+	DrawSearchDropdown();
+
 	if (ImGui::BeginTabBar("LightingTemplateSettingsTabs", ImGuiTabBarFlags_None)) {
 		const ImGuiTabItemFlags basicFlags = GetTabFlagsForOverride(LightingTemplateTab::kBasic);
 		const ImGuiTabItemFlags fogFlags = GetTabFlagsForOverride(LightingTemplateTab::kFog);

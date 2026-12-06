@@ -15,10 +15,13 @@ namespace
 void LensFlareWidget::DrawWidget()
 {
 	WeatherUtils::SetCurrentWidget(this);
-	if (BeginWidgetWindow()) {
-		DrawWidgetHeader("##LensFlareSearch", true, true);
-		DrawSearchDropdown();
+	if (!BeginWidgetWindow()) {
+		ImGui::End();
+		return;
 	}
+	DrawWidgetHeader("##LensFlareSearch", true, true);
+	DrawSearchDropdown();
+
 	BeginScrollableContent("##LFScroll");
 	{
 		bool changed = false;

@@ -11,11 +11,7 @@
 
 bool WidgetFactory::IsWidgetFocused(const Widget& widget)
 {
-	const auto* context = ImGui::GetCurrentContext();
-	if (!widget.IsOpen() || !context || !context->NavWindow)
-		return false;
-	const auto* window = ImGui::FindWindowByName(widget.GetWindowTitle().c_str());
-	return window && context->NavWindow->RootWindow == window->RootWindow;
+	return widget.GetFocusedViewId().has_value();
 }
 
 namespace WeatherUtils::TexturePath
@@ -122,15 +118,13 @@ auto DrawWithWidgetHighlight(Widget* widget, const std::string& settingId, DrawF
 	return widget ? widget->DrawWithHighlight(settingId, draw) : draw();
 }
 
-// Compose a per-widget-scoped key so global static maps in this file
-// (color caches, popup-open trackers, debounced trackers) don't collide
-// when two widgets share a label string (e.g. "Specular", "Fresnel Power").
+// Bound transient cache keys to record/view IDs while keeping palette labels shared.
 constexpr std::string_view kScopeSep = "::";
 
 static std::string WidgetScopedKey(const Widget* widget, std::string_view label)
 {
 	return widget ?
-	           std::format("{}{}{}", widget->GetStableIdentity(), kScopeSep, label) :
+	           std::format("{}/{}{}{}", widget->GetStableIdentity(), widget->GetInteractionViewId(), kScopeSep, label) :
 	           std::string(label);
 }
 
@@ -388,10 +382,10 @@ namespace WeatherUtils
 
 		const T previous = property;
 		const bool changed = DrawWithWidgetHighlight(effectiveWidget, settingID, draw);
-		const bool isNowActive = ImGui::IsItemActive();
+
 		const std::string trackerKey = WidgetScopedKey(effectiveWidget, settingID);
 
-		if (tracker.UpdateActiveState(trackerKey, isNowActive, currentTime, debounceDelay))
+		if (ImGui::IsItemActivated())
 			PushUndoWithPreviousValue(effectiveWidget, property, previous);
 
 		if (changed)
@@ -714,7 +708,7 @@ namespace TOD
 				changed = true;
 				s_todSliderTracker.OnValueChanged(trackerKey, values[i], currentTime);
 			}
-			if (s_todSliderTracker.UpdateActiveState(trackerKey, ImGui::IsItemActive(), currentTime, debounceDelay))
+			if (ImGui::IsItemActivated())
 				PushUndoWithPreviousValue(g_currentWidget, values[i], previousValue);
 
 			Util::AddTooltip(std::format("{:.0f}%", factors[i] * 100.0f).c_str());
@@ -822,7 +816,7 @@ namespace TOD
 			bool wasOpen = wasPopupOpen[scopedId];
 
 			// Push undo state when popup first opens
-			if (isPopupOpen && !wasOpen) {
+			if (isPopupOpen && ImGui::IsWindowAppearing()) {
 				if (g_currentWidget) {
 					EditorWindow::GetSingleton()->PushUndoState(g_currentWidget);
 				}
@@ -920,7 +914,6 @@ namespace TOD
 
 			ImGui::PushItemWidth(sliderWidth);
 			std::string id = std::string("##") + label + std::to_string(i);
-			std::string itemKey = ScopedKey(std::string(label) + "_slider_" + std::to_string(i));
 
 			ImGui::BeginDisabled(isInherited);
 			const float previousValue = values[i];
@@ -933,8 +926,7 @@ namespace TOD
 			}
 
 			// Push undo state when slider becomes active
-			bool isNowActive = ImGui::IsItemActive();
-			if (s_todSliderInheritTracker.UpdateActiveState(itemKey, isNowActive, currentTime, debounceDelay)) {
+			if (ImGui::IsItemActivated()) {
 				PushUndoWithPreviousValue(g_currentWidget, values[i], previousValue);
 			}
 
@@ -1065,12 +1057,10 @@ namespace TOD
 			}
 
 			// Color picker popup
-			static std::map<std::string, bool> wasPopupOpenInherit;
 			bool isPopupOpen = ImGui::BeginPopup(id.c_str());
-			bool wasOpen = wasPopupOpenInherit[scopedId];
 
 			// Push undo state when popup first opens
-			if (isPopupOpen && !wasOpen) {
+			if (isPopupOpen && ImGui::IsWindowAppearing()) {
 				if (g_currentWidget) {
 					EditorWindow::GetSingleton()->PushUndoState(g_currentWidget);
 				}
@@ -1102,7 +1092,6 @@ namespace TOD
 				}
 			}
 
-			wasPopupOpenInherit[scopedId] = isPopupOpen;
 			ImGui::EndDisabled();
 
 			if (inheritFlag) {
@@ -1122,8 +1111,6 @@ namespace TOD
 
 	bool DrawTODFloatRow(const char* label, float values[4], float minValue, float maxValue, const char* format)
 	{
-		const double debounceDelay = 2.0;
-		double currentTime = ImGui::GetTime();
 		bool changed = false;
 		const bool highlighted = PushTODHighlight(label);
 
@@ -1141,8 +1128,6 @@ namespace TOD
 				ImGui::SameLine();
 			ImGui::PushID(i);
 
-			std::string itemId = ScopedKey(std::string(label) + "_" + std::to_string(i));
-
 			ImGui::SetNextItemWidth(columnWidth);
 			const float previousValue = values[i];
 			if (Util::Widgets::SliderFloat("##value", &values[i], minValue, maxValue, format)) {
@@ -1150,8 +1135,7 @@ namespace TOD
 			}
 
 			// Push undo state when slider becomes active
-			bool isNowActive = ImGui::IsItemActive();
-			if (s_todFloatTracker.UpdateActiveState(itemId, isNowActive, currentTime, debounceDelay)) {
+			if (ImGui::IsItemActivated()) {
 				PushUndoWithPreviousValue(g_currentWidget, values[i], previousValue);
 			}
 
@@ -1210,7 +1194,7 @@ namespace TOD
 				changed = true;
 				s_todFloatTracker.OnValueChanged(itemId, values[i], ImGui::GetTime());
 			}
-			if (s_todFloatTracker.UpdateActiveState(itemId, ImGui::IsItemActive(), ImGui::GetTime(), 2.0))
+			if (ImGui::IsItemActivated())
 				PushUndoWithPreviousValue(g_currentWidget, values[i], previousValue);
 			if (inheritFlag)
 				Util::AddTooltip("Inherited from parent weather");
@@ -1262,8 +1246,7 @@ namespace TOD
 				changed = true;
 				s_todInt8Tracker.OnValueChanged(itemId, values[i], currentTime);
 			}
-			if (s_todInt8Tracker.UpdateActiveState(
-					itemId, ImGui::IsItemActive(), currentTime, debounceDelay)) {
+			if (ImGui::IsItemActivated()) {
 				PushUndoWithPreviousValue(g_currentWidget, values[i], previousValue);
 			}
 

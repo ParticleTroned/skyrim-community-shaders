@@ -72,6 +72,7 @@ namespace
 		bool lightUnwrittenChanges = false;
 		bool skipToolDiscardPrompt = false;
 		CSX::EditorAPI::PreviewMode previewMode = CSX::EditorAPI::PreviewMode::kNone;
+		EditorWindow::RecordViewStatus recordViews;
 		bool operator==(const StateSignature&) const = default;
 	};
 
@@ -233,6 +234,14 @@ namespace
 					return FillReceipt(a_output, Status::kBlocked, "light decision failed; edits and pending decision retained");
 				editor->UpdateOpenState();
 				break;
+			case CSX::EditorAPI::MutationAction::kDuplicateFocusedView:
+				if (!editor->DuplicateFocusedRecordView())
+					return FillReceipt(a_output, Status::kBlocked, "focused record view could not be duplicated");
+				break;
+			case CSX::EditorAPI::MutationAction::kCloseFocusedView:
+				if (!editor->CloseFocusedRecordView())
+					return FillReceipt(a_output, Status::kBlocked, "focused record view could not be closed");
+				break;
 			default:
 				return FillReceipt(a_output, Status::kInvalidArgument, "mutation action is unknown");
 			}
@@ -286,6 +295,7 @@ namespace
 				.lightUnwrittenChanges = editor && editor->lightEditor.HasUnwrittenChanges(),
 				.skipToolDiscardPrompt = editor && editor->settings.skipToolDiscardPrompt,
 				.previewMode = editor ? ConvertPreviewMode(editor->GetPreviewMode()) : CSX::EditorAPI::PreviewMode::kNone,
+				.recordViews = editor ? editor->GetRecordViewStatus() : EditorWindow::RecordViewStatus{},
 			};
 		}
 
@@ -360,6 +370,14 @@ namespace
 				       a_state.previewMode == CSX::EditorAPI::PreviewMode::kNone;
 			case CSX::EditorAPI::MutationAction::kCancelLightPick:
 				return a_state.lightPickerActive;
+			case CSX::EditorAPI::MutationAction::kDuplicateFocusedView:
+			case CSX::EditorAPI::MutationAction::kCloseFocusedView:
+				return a_state.available && a_state.canOpen && a_state.editorOpen &&
+				       !a_state.persistentMutationBlocked && !a_state.saveLoadSafeModeActive &&
+				       a_state.previewMode == CSX::EditorAPI::PreviewMode::kNone &&
+				       (a_action == CSX::EditorAPI::MutationAction::kDuplicateFocusedView ?
+							   a_state.recordViews.canDuplicate :
+							   a_state.recordViews.canClose);
 			default:
 				return false;
 			}
@@ -428,6 +446,8 @@ namespace
 				return "discard preferences require initialized editor resources and no save/load guard";
 			if (a_action == CSX::EditorAPI::MutationAction::kSaveLightPrompt || a_action == CSX::EditorAPI::MutationAction::kDiscardLightPrompt || a_action == CSX::EditorAPI::MutationAction::kCancelLightPrompt)
 				return "no light decision is pending, or persistence is blocked";
+			if (a_action == CSX::EditorAPI::MutationAction::kDuplicateFocusedView || a_action == CSX::EditorAPI::MutationAction::kCloseFocusedView)
+				return "focus an open record view with no popup, text input, preview or save/load guard; duplication is limited to 16 views per record";
 			return "mutation action is unsupported";
 		}
 
@@ -473,6 +493,12 @@ namespace
 	EditorServiceContext& GetLegacyEditorServiceContext()
 	{
 		static EditorServiceContext context{ &GetEditorService(), CSX::EditorAPI::LegacyServiceCapabilities };
+		return context;
+	}
+
+	EditorServiceContext& GetPreviousEditorServiceContext()
+	{
+		static EditorServiceContext context{ &GetEditorService(), CSX::EditorAPI::PreviousServiceCapabilities };
 		return context;
 	}
 
@@ -544,6 +570,22 @@ namespace
 		};
 		return &service;
 	}
+
+	const CSX::EditorAPI::Interface001* GetPreviousEditorService001()
+	{
+		static const CSX::EditorAPI::Interface001 service{
+			.structSize = sizeof(CSX::EditorAPI::Interface001),
+			.major = CSX::EditorAPI::ServiceMajor,
+			.minor = CSX::EditorAPI::PreviousServiceMinor,
+			.schemaRevision = CSX::EditorAPI::PreviousSchemaRevision,
+			.capabilities = CSX::EditorAPI::PreviousServiceCapabilities,
+			.context = &GetPreviousEditorServiceContext(),
+			.GetSnapshot = &GetSnapshotFn,
+			.Preflight = &PreflightFn,
+			.Execute = &ExecuteFn,
+		};
+		return &service;
+	}
 }
 
 namespace CSX::Api
@@ -575,17 +617,22 @@ namespace CSX::Api
 			auto& registry = GetProcessServiceRegistry();
 			const auto legacyStatus = registry.Register({ EditorAPI::ServiceName, EditorAPI::ServiceMajor,
 				EditorAPI::MinimumServiceMinor, EditorAPI::LegacySchemaRevision, registryCapabilities, GetLegacyEditorService001() });
+			const auto previousStatus = registry.Register({ EditorAPI::ServiceName, EditorAPI::ServiceMajor,
+				EditorAPI::PreviousServiceMinor, EditorAPI::PreviousSchemaRevision, registryCapabilities, GetPreviousEditorService001() });
 			const auto currentStatus = registry.Register({ EditorAPI::ServiceName, EditorAPI::ServiceMajor,
 				EditorAPI::ServiceMinor, EditorAPI::SchemaRevision, registryCapabilities, GetEditorService001() });
 			const auto registrationAccepted = [](ServiceAPI::Status a_status) {
 				return a_status == ServiceAPI::Status::kSuccess ||
 				       a_status == ServiceAPI::Status::kAlreadyRegistered;
 			};
-			if (!registrationAccepted(legacyStatus) || !registrationAccepted(currentStatus)) {
-				logger::error("Failed to register CSX editor service ABI {}.{} ({}) / {}.{} ({})",
+			if (!registrationAccepted(legacyStatus) || !registrationAccepted(previousStatus) || !registrationAccepted(currentStatus)) {
+				logger::error("Failed to register CSX editor service ABI {}.{} ({}) / {}.{} ({}) / {}.{} ({})",
 					EditorAPI::ServiceMajor,
 					EditorAPI::MinimumServiceMinor,
 					static_cast<std::uint32_t>(legacyStatus),
+					EditorAPI::ServiceMajor,
+					EditorAPI::PreviousServiceMinor,
+					static_cast<std::uint32_t>(previousStatus),
 					EditorAPI::ServiceMajor,
 					EditorAPI::ServiceMinor,
 					static_cast<std::uint32_t>(currentStatus));

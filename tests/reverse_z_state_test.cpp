@@ -265,6 +265,7 @@ namespace
 	uint32_t PublishedDepthStencilTarget() { return publishedDepthStencilTarget; }
 	std::array nativeViewportBiases{ 0.0f, .000015f, 0.0f, 0.0f, 0.0f, 0.0f,
 		.000026f, .000015f, .000028f, .000017f, .000030f, .000019f };
+	constexpr std::array nativeViewportLayerRanks{ 0, 1, 0, 0, 0, 0, 4, 1, 5, 2, 6, 3 };
 	unsigned nativeViewportBiasReads = 0, publishedViewportReads = 0;
 	std::span<const float> NativeViewportDepthBiases()
 	{
@@ -1134,7 +1135,7 @@ namespace
 					ID3D11DeviceContext_RSSetViewports::thunk(context, 1, &requested);
 					auto expected = requested;
 					if (vr && target < RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS) {
-						expected.MaxDepth = scene.MaxDepth;
+						expected.MaxDepth = scene.MaxDepth - nativeViewportLayerRanks[mode] * (4.0f / 16777215.0f);
 						expected.MinDepth += (.000030f - nativeViewportBiases[mode]) * 8.0f;
 					}
 					D3D11_VIEWPORT actual{};
@@ -1165,11 +1166,47 @@ namespace
 				D3D11_VIEWPORT actual{};
 				UINT count = 1;
 				context->RSGetViewports(&count, &actual);
-				Require(actual.MinDepth == range[0] + (.000030f - nativeViewportBiases[mode]) && actual.MaxDepth == range[1],
+				Require(actual.MinDepth == range[0] + (.000030f - nativeViewportBiases[mode]) &&
+							actual.MaxDepth == range[1] - nativeViewportLayerRanks[mode] * (4.0f / 16777215.0f),
 					"Constrained depth range did not retain bounded native layer spacing");
 				Require(actual.MinDepth < actual.MaxDepth, "Constrained depth range collapsed after layer correction");
 			}
 		}
+		const auto savedBiases = nativeViewportBiases;
+		for (auto& bias : nativeViewportBiases)
+			bias *= .0001f;
+		for (auto& eye : shadow.eyes)
+			eye.viewDepthRange = { 0, 1e-8f };
+		for (uint32_t mode = 0; mode < nativeViewportBiases.size(); ++mode) {
+			auto requested = scene;
+			requested.MaxDepth = 1e-8f - nativeViewportBiases[mode];
+			shadow.data.viewPort = requested;
+			shadow.data.rasterStateDepthBiasMode = mode;
+			const RejectHeapAllocations rejectAllocations;
+			ID3D11DeviceContext_RSSetViewports::thunk(context, 1, &requested);
+			D3D11_VIEWPORT actual{};
+			UINT count = 1;
+			context->RSGetViewports(&count, &actual);
+			Require(actual.MaxDepth == requested.MaxDepth && actual.MinDepth >= 0 && actual.MinDepth < actual.MaxDepth,
+				"Sub-quantum native layers exceeded their bias or collapsed the depth interval");
+		}
+		nativeViewportBiases = savedBiases;
+		for (auto& eye : shadow.eyes)
+			eye.viewDepthRange = { .5f, std::nextafter(.5f, 1.0f) };
+		for (auto& bias : nativeViewportBiases)
+			bias *= .0015f;
+		auto narrow = scene;
+		narrow.MinDepth = shadow.eyes[0].viewDepthRange.x;
+		narrow.MaxDepth = shadow.eyes[0].viewDepthRange.y;
+		shadow.data.viewPort = narrow;
+		shadow.data.rasterStateDepthBiasMode = 0;
+		ID3D11DeviceContext_RSSetViewports::thunk(context, 1, &narrow);
+		D3D11_VIEWPORT actualNarrow{};
+		UINT narrowCount = 1;
+		context->RSGetViewports(&narrowCount, &actualNarrow);
+		Require(std::memcmp(&actualNarrow, &narrow, sizeof(narrow)) == 0 && !g_nativeViewportCorrection,
+			"Float-rounded layer correction collapsed a valid native viewport");
+		nativeViewportBiases = savedBiases;
 		for (auto& eye : shadow.eyes)
 			eye.viewDepthRange = { scene.MinDepth, scene.MaxDepth };
 		shadow.data.viewPort = scene;
@@ -1307,7 +1344,7 @@ namespace
 			D3D11_VIEWPORT actual{}, expected = requested;
 			UINT count = 1;
 			if (corrected) {
-				expected.MaxDepth = scene.MaxDepth;
+				expected.MaxDepth = scene.MaxDepth - 16.0f / 16777215.0f;
 				expected.MinDepth = (.000030f - nativeViewportBiases[6]) * 8.0f;
 			}
 			context->RSGetViewports(&count, &actual);
@@ -1550,9 +1587,6 @@ namespace
 		Require(visibleSamples() == 4, "Blood decal lost depth separation from the blended road");
 
 		for (float depth : { .9999f, .99999f }) {
-			float hiddenDepth = depth;
-			for (unsigned step = 0; step < 8; ++step)
-				hiddenDepth = std::nextafter(hiddenDepth, 1.0f);
 			for (uint32_t baseMode = 0; baseMode < nativeViewportBiases.size(); ++baseMode) {
 				context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, 1, 0);
 				setMode(baseMode);
@@ -1561,6 +1595,11 @@ namespace
 				Require(visibleSamples() == 4, "Distant opaque surface control failed");
 				context->OMSetDepthStencilState(read.get(), 0);
 				for (uint32_t layerMode = 0; layerMode < nativeViewportBiases.size(); ++layerMode) {
+					float hiddenDepth = depth;
+					// Adjacent layers must still occlude at eight steps; wider gaps include only their reserved bias.
+					const int rankGap = std::max(0, nativeViewportLayerRanks[layerMode] - nativeViewportLayerRanks[baseMode]);
+					for (int step = 0; step < std::max(8, 4 * (rankGap + 1)); ++step)
+						hiddenDepth = std::nextafter(hiddenDepth, 1.0f);
 					setMode(layerMode);
 					setDepth(hiddenDepth);
 					Require(visibleSamples() == 0, "Precision margin pulled a distant hidden decal through its wall");
@@ -1572,10 +1611,7 @@ namespace
 			}
 		}
 
-		for (float depth : { .1f, .96f, .972f, .98f }) {
-			float roundedBehind = depth;
-			for (unsigned step = 0; step < 3; ++step)
-				roundedBehind = std::nextafter(roundedBehind, 1.0f);
+		for (float depth : { .1f, .96f, .972f, .98f, .995f, .999f, .9999f, .99999f, .999999f }) {
 			for (uint32_t baseMode = 0; baseMode < nativeViewportBiases.size(); ++baseMode) {
 				context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, 1, 0);
 				setMode(baseMode);
@@ -1589,9 +1625,14 @@ namespace
 					if (nativeViewportBiases[layerMode] == nativeViewportBiases[baseMode])
 						continue;
 					setMode(layerMode);
-					setDepth(roundedBehind, 0, true);
-					Require(visibleSamples(12) == (nativeViewportBiases[layerMode] > nativeViewportBiases[baseMode] ? 4 : 0),
-						"D24 layer order changed across independently rounded surfaces");
+					for (const float direction : { 0.0f, 1.0f }) {
+						float roundedDepth = depth;
+						for (unsigned step = 0; step < 3; ++step)
+							roundedDepth = std::nextafter(roundedDepth, direction);
+						setDepth(roundedDepth, 0, true);
+						Require(visibleSamples(12) == (nativeViewportBiases[layerMode] > nativeViewportBiases[baseMode] ? 4 : 0),
+							"D24 layer order changed across independently rounded surfaces");
+					}
 				}
 			}
 		}

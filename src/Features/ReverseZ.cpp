@@ -144,6 +144,7 @@ namespace
 	{
 		float maxDepth;
 		float headroom;
+		float farDepthInset;
 		bool standardScene;
 	};
 	std::optional<NativeViewportCorrection> g_nativeViewportCorrection;
@@ -180,7 +181,7 @@ namespace
 		const float offset = view->viewDepthRange.y - a_viewport.MaxDepth;
 		if (!(a_viewport.MaxDepth > kFlatViewportHeadroom && offset >= 0.0f && offset < kFlatViewportHeadroom))
 			return std::nullopt;
-		return NativeViewportCorrection{ view->viewDepthRange.y, kFlatViewportHeadroom - offset, false };
+		return NativeViewportCorrection{ view->viewDepthRange.y, kFlatViewportHeadroom - offset, 0.0f, false };
 	}
 
 	std::optional<NativeViewportCorrection> ResolveNativeViewportCorrection(const D3D11_VIEWPORT& a_viewport)
@@ -211,15 +212,25 @@ namespace
 			native.viewPort.minDepth != range.x || native.viewPort.maxDepth != range.y - bias)
 			return std::nullopt;
 		float maximumBias = 0;
-		for (const float layerBias : biases) {
+		uint32_t layerRank = 0;
+		for (auto layer = biases.begin(); layer != biases.end(); ++layer) {
+			const float layerBias = *layer;
 			if (!std::isfinite(layerBias) || layerBias < 0 || layerBias >= range.y - range.x)
 				return std::nullopt;
 			maximumBias = std::max(maximumBias, layerBias);
+			if (standardScene && layerBias < bias && std::find(biases.begin(), layer, layerBias) == layer)
+				++layerRank;
 		}
-		// D24 needs more near-relative separation; a shared far endpoint keeps distant decals occluded.
+		// Near-relative spacing alone vanishes at distance; four D24 steps cover independent projection rounding.
 		constexpr float standardHeadroomScale = 8.0f;
+		constexpr float standardLayerDepthStep = 4.0f / 16777215.0f;
 		const float scale = standardScene && maximumBias * standardHeadroomScale <= (range.y - range.x) * 0.5f ? standardHeadroomScale : 1.0f;
-		return NativeViewportCorrection{ range.y, (maximumBias - bias) * scale, standardScene };
+		// Stay within the native bias and preserve its viewport if float rounding collapses the corrected interval.
+		const float farDepthInset = standardScene ? std::min(bias, layerRank * standardLayerDepthStep) : 0.0f;
+		const float headroom = (maximumBias - bias) * scale;
+		if (standardScene && range.x + headroom >= range.y - farDepthInset)
+			return std::nullopt;
+		return NativeViewportCorrection{ range.y, headroom, farDepthInset, standardScene };
 	}
 
 	bool HasNativeViewportCorrection(bool a_flip)
@@ -252,8 +263,10 @@ namespace
 		if (HasNativeViewportCorrection(a_flip)) {
 			if (a_flip)
 				mapped.MaxDepth -= g_nativeViewportCorrection->headroom;
-			else
+			else {
 				mapped.MinDepth += g_nativeViewportCorrection->headroom;
+				mapped.MaxDepth -= g_nativeViewportCorrection->farDepthInset;
+			}
 		}
 		return mapped;
 	}

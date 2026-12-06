@@ -173,9 +173,8 @@ PS_OUTPUT main(PS_INPUT input)
 	}
 #		endif
 
-	// WaterData is a 5 by 5 grid centered on the camera; tile 12 (row 2, col 2) is
-	// always the camera's own tile.  Pass eyeIndex so GetWaterData corrects the .w
-	// (water surface height) from eye-0 camera-relative Z into the current eye's frame.
+	// The grid is centered on eye 0; the current eye can occupy an adjacent tile.
+	// Pass eyeIndex to select that tile and convert its height into this eye's frame.
 	float waterHeight = SharedData::GetWaterData(float3(0, 0, 0), eyeIndex).w;
 
 	// Tile sentinel: try the CPU water-system fallback. It is stored eye-0

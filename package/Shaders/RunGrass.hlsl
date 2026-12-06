@@ -724,7 +724,7 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 
 #		if defined(WATER_LIGHTING)
 		if (dirShadow > 0.0) {
-			float4 waterData = SharedData::GetWaterData(input.WorldPosition.xyz);
+			float4 waterData = SharedData::GetWaterData(input.WorldPosition.xyz, eyeIndex);
 			dirShadow *= WaterLighting::ComputeCaustics(waterData, input.WorldPosition.xyz, eyeIndex);
 		}
 #		endif
@@ -1022,7 +1022,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #			if defined(WATER_LIGHTING)
 		if (dirShadow > 0.0) {
-			float4 waterData = SharedData::GetWaterData(input.WorldPosition.xyz);
+			float4 waterData = SharedData::GetWaterData(input.WorldPosition.xyz, eyeIndex);
 			dirShadow *= WaterLighting::ComputeCaustics(waterData, input.WorldPosition.xyz, eyeIndex);
 		}
 #			endif

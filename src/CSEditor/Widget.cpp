@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <optional>
 
 #include "EditorWindow.h"
 #include "State.h"
@@ -427,12 +428,33 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 			Util::AddTooltip(isLocked ? "Unlock Weather" : "Force This Weather");
 	};
 
+	std::optional<bool> unsavedChanges;
+	auto hasUnsavedChanges = [&]() {
+		if (!unsavedChanges.has_value())
+			unsavedChanges = HasUnsavedChanges();
+		return *unsavedChanges;
+	};
+
 	auto drawUnsavedIndicator = [&]() {
-		if (!HasUnsavedChanges() || !menu)
+		if (!hasUnsavedChanges() || !menu)
 			return;
 		ImGui::SameLine();
 		ImGui::TextColored(Util::Colors::GetWarning(), "(UNSAVED CHANGES)");
 		Util::AddTooltip("Unsaved changes - click save to keep");
+	};
+
+	auto drawSaveButton = [&](auto drawButton) {
+		if (!hasUnsavedChanges())
+			return drawButton(ImVec4(1, 1, 1, 1));
+		constexpr float kUnsavedHoverAlpha = 0.4f;
+		constexpr float kUnsavedPressAlpha = 0.6f;
+		const auto color = Util::Colors::GetWarning();
+		auto tint = Util::StyledButtonWrapper(ImGui::GetStyleColorVec4(ImGuiCol_Button),
+			Util::Color::WithAlpha(color, color.w * kUnsavedHoverAlpha),
+			Util::Color::WithAlpha(color, color.w * kUnsavedPressAlpha));
+		ImGui::PushStyleColor(ImGuiCol_Text, color);
+		const SKSE::stl::scope_exit restoreText([] { ImGui::PopStyleColor(); });
+		return drawButton(color);
 	};
 
 	if (useIcons) {
@@ -448,12 +470,20 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 		ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
 		auto iconButtonStyle = Util::TransparentIconButtonStyle();
 
-		auto iconButton = [&](const char* suffix, void* texture, const char* tooltip, auto callback) {
+		auto iconButton = [&](const char* suffix, void* texture, const char* tooltip, auto callback, bool save = false) {
 			if (!texture)
 				return;
 			ImGui::SameLine();
-			if (ImGui::ImageButton((std::string(searchId) + suffix).c_str(), texture, buttonSize))
+			const auto drawButton = [&](const ImVec4& tint) {
+				return ImGui::ImageButton((std::string(searchId) + suffix).c_str(), texture, buttonSize,
+					ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0), tint);
+			};
+			if (save ? drawSaveButton(drawButton) : drawButton(ImVec4(1, 1, 1, 1))) {
 				callback();
+				unsavedChanges.reset();
+			}
+			if (ImGui::IsItemHovered())
+				ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 			Util::AddTooltip(tooltip);
 		};
 
@@ -471,7 +501,7 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 
 		// Save/Load/Revert/Delete group
 		if (showSaveLoadRevert) {
-			iconButton("_Save", menu->uiIcons.saveSettings.texture, "Save to file", [&]() { Save(); });
+			iconButton("_Save", menu->uiIcons.saveSettings.texture, "Save to file", [&]() { Save(); }, true);
 			iconButton("_Load", menu->uiIcons.loadSettings.texture, "Load saved file (or reset to vanilla if no file)", [&]() { Load(); });
 			iconButton("_Revert", menu->uiIcons.featureSettingRevert.texture, "Revert to original game values", [&]() { RevertChanges(); });
 
@@ -493,10 +523,14 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 			drawSearchBar();
 			drawForceWeatherButton();
 
-			auto textButton = [&](const char* label, const char* tooltip, auto callback) {
+			auto textButton = [&](const char* label, const char* tooltip, auto callback, bool save = false) {
 				ImGui::SameLine();
-				if (Util::ButtonWithFlash(label))
+				if (save ? drawSaveButton([&](const ImVec4&) { return Util::ButtonWithFlash(label); }) : Util::ButtonWithFlash(label)) {
 					callback();
+					unsavedChanges.reset();
+				}
+				if (ImGui::IsItemHovered())
+					ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 				Util::AddTooltip(tooltip);
 			};
 
@@ -510,11 +544,13 @@ void Widget::DrawWidgetHeader(const char* searchId, bool showApply, bool showSav
 
 			// Save/Load/Revert/Delete group
 			if (showSaveLoadRevert) {
-				textButton("Save", "Save to file", [&]() { Save(); });
+				textButton("Save", "Save to file", [&]() { Save(); }, true);
 				textButton("Load", "Load saved file (or reset to vanilla if no file)", [&]() { Load(); });
 				ImGui::SameLine();
-				if (Util::WarningButton("Revert"))
+				if (Util::WarningButton("Revert")) {
 					RevertChanges();
+					unsavedChanges.reset();
+				}
 				Util::AddTooltip("Revert to original game values");
 
 				if (HasSavedFile()) {

@@ -101,8 +101,6 @@ public:
 	static constexpr float kMaxFlySpeed = 100.0f;
 	static constexpr float kFlySpeedScrollStep = 2.0f;
 	static constexpr float kToggleActiveAlpha = 0.6f;
-	static constexpr float kToggleHoverAlpha = 0.8f;
-	static constexpr float kInactiveHoverAlpha = 0.25f;
 
 	// Preview mode state
 	float flySpeed = kDefaultFlySpeed;

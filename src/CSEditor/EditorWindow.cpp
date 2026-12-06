@@ -99,10 +99,14 @@ bool IconButton(const char* label, bool filled, const char* iconType)
 	ImVec2 buttonSize(ImGui::GetFrameHeight(), ImGui::GetFrameHeight());
 	ImVec2 cursorPos = ImGui::GetCursorScreenPos();
 
-	bool result = ImGui::InvisibleButton(label, buttonSize);
+	bool result = ImGui::InvisibleButton(label, buttonSize, ImGuiButtonFlags_EnableNav);
+	if (!ImGui::IsItemVisible())
+		return result;
 
 	bool hovered = ImGui::IsItemHovered();
 	bool active = ImGui::IsItemActive();
+	if (hovered)
+		ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
 	ImU32 bgColor = active  ? ImGui::GetColorU32(ImGuiCol_ButtonActive) :
 	                hovered ? ImGui::GetColorU32(ImGuiCol_ButtonHovered) :
@@ -1137,19 +1141,19 @@ void EditorWindow::RenderUI()
 		// Undo button (stays on left side)
 		if (menu && menu->uiIcons.undo.texture) {
 			bool canUndo = CanUndo();
-			ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(kIconButtonPadding, kIconButtonPadding));
 			{
+				ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+				ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(kIconButtonPadding, kIconButtonPadding));
+				const SKSE::stl::scope_exit restoreUndoStyle([] { ImGui::PopStyleVar(2); });
 				auto _style = Util::TransparentIconButtonStyle();
-				auto textColor = canUndo ? menu->GetTheme().Palette.Text : menu->GetTheme().StatusPalette.Disable;
+				auto undoTint = canUndo ? iconTint : menu->GetTheme().StatusPalette.Disable;
 				if (!canUndo)
-					textColor.w = 0.5f;
-				ImGui::PushStyleColor(ImGuiCol_Text, textColor);
-				if (ImGui::ImageButton("##GlobalUndo", menu->uiIcons.undo.texture, iconButtonSize, ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0), iconTint) && canUndo)
+					undoTint.w = 0.5f;
+				if (ImGui::ImageButton("##GlobalUndo", menu->uiIcons.undo.texture, iconButtonSize, ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0), undoTint) && canUndo)
 					PerformUndo();
-				ImGui::PopStyleColor();
+				if (canUndo && ImGui::IsItemHovered())
+					ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 			}
-			ImGui::PopStyleVar(2);
 			Util::AddTooltip(canUndo ? std::format("Undo (Ctrl+Z) - {} states", (int)undoStack.size()).c_str() : "Undo (Ctrl+Z) - No changes to undo");
 		}
 
@@ -1261,27 +1265,31 @@ void EditorWindow::RenderUI()
 			ImGui::TextColored(Util::GetPulsingColor(statusPalette.CurrentHotkey), "%s", previewStatusBuf);
 		}
 
-		// Toggle-style icon button helper (active: SuccessColor bg, inactive: transparent)
+		// Keep the selected fill beneath the theme's hover and press highlight.
 		auto DrawToggleIconButton = [&](const char* id, ImTextureRef texture, bool isActive, float posX) -> bool {
 			ImGui::SetCursorScreenPos(ImVec2(posX, cursorY));
-			ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(kIconButtonPadding, kIconButtonPadding));
+			const ImVec2 buttonSize(iconButtonSize.x + kIconButtonPadding * 2, iconButtonSize.y + kIconButtonPadding * 2);
+			const bool clicked = ImGui::InvisibleButton(id, buttonSize, ImGuiButtonFlags_EnableNav);
+			if (!ImGui::IsItemVisible())
+				return clicked;
+			const ImVec2 min = ImGui::GetItemRectMin();
+			const ImVec2 max = ImGui::GetItemRectMax();
+			auto* drawList = ImGui::GetWindowDrawList();
+			const float rounding = ImGui::GetStyle().FrameRounding;
 			if (isActive) {
 				auto color = statusPalette.SuccessColor;
 				color.w = kToggleActiveAlpha;
-				auto hover = color;
-				hover.w = kToggleHoverAlpha;
-				ImGui::PushStyleColor(ImGuiCol_Button, color);
-				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
-			} else {
-				auto hover = menu->GetTheme().Palette.Text;
-				hover.w = kInactiveHoverAlpha;
-				ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
+				drawList->AddRectFilled(min, max, ImGui::GetColorU32(color), rounding);
 			}
-			bool clicked = ImGui::ImageButton(id, texture, iconButtonSize, ImVec2(0, 0), ImVec2(1, 1), ImVec4(0, 0, 0, 0), iconTint);
-			ImGui::PopStyleColor(2);
-			ImGui::PopStyleVar(2);
+			const bool hovered = ImGui::IsItemHovered();
+			const bool held = ImGui::IsItemActive();
+			if (hovered)
+				ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+			if (hovered || held)
+				drawList->AddRectFilled(min, max, ImGui::GetColorU32(held && hovered ? ImGuiCol_ButtonActive : ImGuiCol_ButtonHovered), rounding);
+			const ImVec2 imageMin(min.x + kIconButtonPadding, min.y + kIconButtonPadding);
+			drawList->AddImage(texture, imageMin, ImVec2(imageMin.x + iconButtonSize.x, imageMin.y + iconButtonSize.y),
+				ImVec2(0, 0), ImVec2(1, 1), ImGui::GetColorU32(iconTint));
 			return clicked;
 		};
 

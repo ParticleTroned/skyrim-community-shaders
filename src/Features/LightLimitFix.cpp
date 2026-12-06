@@ -2399,13 +2399,13 @@ bool LightLimitFix::CheckParticleLights(RE::BSRenderPass* a_pass, uint32_t, bool
 {
 	if (a_admissionInvalidated)
 		*a_admissionInvalidated = false;
-	if (!a_pass || !a_pass->geometry || !a_pass->shaderProperty) {
+	if (!settings.EnableParticleLights || !a_pass || !a_pass->geometry || !a_pass->shaderProperty) {
 		return true;
 	}
 
 	auto shaderCache = globals::shaderCache;
 
-	if (!shaderCache->IsEnabled() || !settings.EnableParticleLights)
+	if (!shaderCache->IsEnabled())
 		return true;
 
 	auto* shaderProperty = a_pass->shaderProperty->GetRTTI() == globals::rtti::BSEffectShaderPropertyRTTI.get() ?
@@ -2417,6 +2417,11 @@ bool LightLimitFix::CheckParticleLights(RE::BSRenderPass* a_pass, uint32_t, bool
 	// Only identity/flag reads precede this boundary; effect work may invoke callbacks.
 	if (a_admissionInvalidated)
 		*a_admissionInvalidated = true;
+	return CheckParticleLightPass(a_pass, shaderProperty);
+}
+
+bool LightLimitFix::CheckParticleLightPass(RE::BSRenderPass* a_pass, RE::BSEffectShaderProperty* shaderProperty)
+{
 	auto reference = GetParticleLightConfigs(a_pass, shaderProperty);
 	if (reference.valid) {
 		if (AddParticleLight(a_pass, reference)) {

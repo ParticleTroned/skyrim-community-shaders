@@ -623,6 +623,9 @@ public:
 	virtual bool IsCore() const override { return true; }
 
 private:
+	/** Process eligible effects out of line so rejected passes avoid their stack and vector work. */
+	[[msvc::noinline]] bool CheckParticleLightPass(RE::BSRenderPass* a_pass, RE::BSEffectShaderProperty* a_shaderProperty);
+
 	/** Revoke shader readiness before replacing resources or producer bytecode. */
 	void InvalidatePreparedPointLightColours();
 

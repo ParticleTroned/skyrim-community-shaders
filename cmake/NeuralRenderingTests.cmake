@@ -509,6 +509,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 foreach(_bridge IN ITEMS on off)
     add_controller_test(nr_camera_upload_${_bridge}_test NRCameraUpload_${_bridge}
         tests/nr_camera_upload_gate_test.cpp)
+    target_sources(nr_camera_upload_${_bridge}_test PRIVATE src/Utils/MappedBufferCopy.cpp)
     target_include_directories(nr_camera_upload_${_bridge}_test PRIVATE "${_nr_camera_directory}")
 endforeach()
 target_compile_definitions(nr_camera_upload_on_test PRIVATE DEVBENCH_BRIDGE_ENABLED)

@@ -822,7 +822,7 @@ struct ReverseZ {
     void ApplyReverseProjection(void*, const RE::NiCamera*);
     bool ExpectPublishedReversal(const RE::NiCamera*, bool) const;
     bool IsReverseDepthView(ID3D11DepthStencilView*) const;
-    void FixupMappedFrameBuffer(globals::FrameBuffer&);
+    bool FixupMappedFrameBuffer(globals::FrameBuffer&);
     bool FixupMappedFrameBufferVR(globals::FrameBufferVR&);
 };
 CAMERA_HELPERS
@@ -1089,7 +1089,7 @@ int main() {
         Require(!reverse.ExpectPublishedReversal(&menu, false), "Startup menu was forced into reversed projection");
         Require(!reverse.ExpectPublishedReversal(&world, false), "Unbuilt world camera activated reverse projection");
         const auto startupFlat = flat;
-        reverse.FixupMappedFrameBuffer(flat);
+        Require(!reverse.FixupMappedFrameBuffer(flat), "Startup flat upload requested a redundant GPU write");
         Require(std::memcmp(&startupFlat, &flat, sizeof(flat)) == 0, "Startup menu upload was reversed before world activation");
         globals::FrameBufferVR startupStereo{};
         for (uint32_t eye = 0; eye < 2; ++eye) Fill(VRUploadedEye(startupStereo, eye), 0, 1, 100000);
@@ -1132,7 +1132,7 @@ int main() {
         Require(reverse.ExpectPublishedReversal(&world, false), "Active world projection was not recognized");
         Require(!reverse.ExpectPublishedReversal(&world, true), "Cubemap capture inherited the world camera's depth convention");
         const auto flatProjection = flat.CameraProj, flatPrevious = flat.CameraPreviousViewProjUnjittered;
-        reverse.FixupMappedFrameBuffer(flat);
+        Require(reverse.FixupMappedFrameBuffer(flat), "Active flat upload did not request corrected bytes");
         Require(reverse.rejected == 0, "Startup upload blocked rendering because global range is unset");
         CheckReversal(FlatUploadedEye(flat), flatProjection, flatPrevious);
         const auto once = flat;
@@ -1259,7 +1259,7 @@ int main() {
         ):
             helpers.append(block(source, signature) + (";" if signature.startswith("struct ") else ""))
         methods = [block(source, signature) for signature in (
-            "void ReverseZ::ReversePublishedProjection(", "void ReverseZ::FixupMappedFrameBuffer(",
+            "void ReverseZ::ReversePublishedProjection(", "bool ReverseZ::FixupMappedFrameBuffer(",
             "bool ReverseZ::FixupMappedFrameBufferVR(", "void ReverseZ::ApplyReverseProjection(",
             "bool ReverseZ::ExpectPublishedReversal(", "bool ReverseZ::IsReverseDepthView(",
         )]

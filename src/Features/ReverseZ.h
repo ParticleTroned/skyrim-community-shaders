@@ -60,7 +60,8 @@ struct ReverseZ : Feature
 	void RegisterSceneDepthView(ID3D11DepthStencilView*);
 	/** Releases a feature-owned view's retained identity before its owner recreates it. */
 	void UnregisterSceneDepthView(ID3D11DepthStencilView*);
-	void FixupMappedFrameBuffer(globals::FrameBuffer&);
+	/** Returns whether reversed camera normalization ran and needs uploading. */
+	bool FixupMappedFrameBuffer(globals::FrameBuffer&);
 	/** Capture a conservative scene depth range including native VR viewport biases. */
 	void PrepareOcclusionDepthRange();
 	/** Invoke the non-null native renderer with matching occlusion depth and scoped restoration. */

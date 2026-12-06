@@ -61,10 +61,12 @@
 #include "TruePBR.h"
 #include "Utils/DeviceContextState.h"
 #include "Utils/Game.h"
+#include "Utils/MappedBufferCopy.h"
 #include "Utils/VRFrameBufferUpload.h"
 #include <array>
 #include <cstring>
 #include <mutex>
+#include <type_traits>
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/GpuCrashDiagnostics.h"
@@ -301,6 +303,26 @@ namespace globals
 #endif
 	}
 
+	/// Correct the CPU copy and upload it before Unmap, avoiding repeated reads from WC memory.
+	void CacheMappedFramebuffer(void* data)
+	{
+		using namespace game;
+		static_assert(std::is_trivially_copyable_v<FrameBuffer> && std::is_trivially_copyable_v<FrameBufferVR>);
+		if (isVR) {
+			FrameBufferVR corrected;
+			Util::CopyFromMappedBuffer(&corrected, data, sizeof(corrected));
+			if (features::reverseZ.FixupMappedFrameBufferVR(corrected))
+				std::memcpy(data, &corrected, sizeof(corrected));
+			CacheFramebuffer(&corrected);
+		} else {
+			FrameBuffer corrected;
+			Util::CopyFromMappedBuffer(&corrected, data, sizeof(corrected));
+			if (features::reverseZ.FixupMappedFrameBuffer(corrected))
+				std::memcpy(data, &corrected, sizeof(corrected));
+			CacheFramebuffer(&corrected);
+		}
+	}
+
 	static bool vrFrameBufferUploadHookReady = false;
 	bool IsVRFrameBufferUploadHookReady() { return vrFrameBufferUploadHookReady; }
 
@@ -473,11 +495,7 @@ namespace globals
 		{
 			if (This == d3d::context && Subresource == 0 && *globals::game::perFrame.get() == pResource && globals::game::mappedFrameBuffer) {
 				auto* bytes = globals::game::mappedFrameBuffer->pData;
-				if (game::isVR)
-					features::reverseZ.FixupMappedFrameBufferVR(*static_cast<FrameBufferVR*>(bytes));
-				else
-					features::reverseZ.FixupMappedFrameBuffer(*static_cast<FrameBuffer*>(bytes));
-				CacheFramebuffer(bytes);
+				CacheMappedFramebuffer(bytes);
 			}
 			func(This, pResource, Subresource);
 		}

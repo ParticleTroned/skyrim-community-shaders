@@ -180,6 +180,31 @@ namespace StreamingTextures
 		}
 		return hr;
 	}
+	bool SupportsConcurrentCreation(ID3D11Device* device)
+	{
+		if (!device || (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED))
+			return false;
+		D3D11_FEATURE_DATA_THREADING threading{};
+		return SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_THREADING, &threading, sizeof(threading))) && threading.DriverConcurrentCreates;
+	}
+	HRESULT CreateReplacement(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& full, D3D11_SHADER_RESOURCE_VIEW_DESC view,
+		std::uint32_t drop, ID3D11Resource* source, std::uint32_t sourceDrop, Upload& upload,
+		Microsoft::WRL::ComPtr<ID3D11Query>& retirement)
+	{
+		auto hr = source ? upload.BeginCopy(device, full, view, drop, source, sourceDrop) : upload.Begin(device, full, view, drop);
+		if (FAILED(hr))
+			return hr;
+		const D3D11_QUERY_DESC query{ D3D11_QUERY_EVENT, 0 };
+		{
+#ifdef TRACY_SUPPORT
+			ZoneScopedN("TextureStreaming::CreateRetirementQuery");
+#endif
+			hr = device->CreateQuery(&query, &retirement);
+		}
+		if (SUCCEEDED(hr))
+			Util::SetResourceName(retirement.Get(), "TextureStreaming::RetirementFence");
+		return hr;
+	}
 	HRESULT Upload::Advance(ID3D11DeviceContext* context, const DirectX::ScratchImage& source, std::uint64_t bytes)
 	{
 		if (copySource)

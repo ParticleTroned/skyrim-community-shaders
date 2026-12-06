@@ -64,4 +64,10 @@ namespace StreamingTextures
 	private:
 		HRESULT Transfer(ID3D11DeviceContext* context, const DirectX::ScratchImage* source, std::uint64_t bytes);
 	};
+	/** Require a multithreaded device and native concurrent object creation. */
+	bool SupportsConcurrentCreation(ID3D11Device* device);
+	/** Allocate private resources without context work or engine publication. */
+	HRESULT CreateReplacement(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& full, D3D11_SHADER_RESOURCE_VIEW_DESC view,
+		std::uint32_t drop, ID3D11Resource* source, std::uint32_t sourceDrop, Upload& upload,
+		Microsoft::WRL::ComPtr<ID3D11Query>& retirement);
 }

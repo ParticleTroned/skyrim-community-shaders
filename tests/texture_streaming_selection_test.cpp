@@ -36,6 +36,13 @@ namespace StreamingTextures
 }
 struct Memory
 {
+	static Memory& Get()
+	{
+		static Memory value;
+		return value;
+	}
+	bool reserve = true;
+	bool TryReserveStreaming(void*, std::uint64_t, bool, bool, std::uint64_t) { return reserve; }
 	struct Snapshot
 	{
 		struct
@@ -47,6 +54,26 @@ struct Memory
 		bool Fresh(std::uint64_t) const { return fresh; }
 	};
 	static bool StreamingFits(std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, bool, bool, bool, std::uint64_t, std::uint64_t) { return true; }
+};
+namespace globals::d3d
+{
+	inline void* device = nullptr;
+}
+namespace StreamingTextures
+{
+	inline bool concurrent = false;
+	bool SupportsConcurrentCreation(void*) { return concurrent; }
+}
+struct DevicePointer
+{
+	void* value = nullptr;
+	void* Get() const { return value; }
+	explicit operator bool() const { return value != nullptr; }
+	DevicePointer& operator=(void* pointer)
+	{
+		value = pointer;
+		return *this;
+	}
 };
 enum class ReadKind
 {
@@ -60,6 +87,11 @@ struct ReadRequest
 	int full = 0;
 	unsigned drop = 0;
 	ReadKind kind = ReadKind::Restore;
+	bool preparationReservation = false, sourceValidated = false;
+	DevicePointer device;
+	void* copySource = nullptr;
+	int view = 0;
+	unsigned sourceDrop = 0;
 };
 struct Engine
 {
@@ -95,7 +127,7 @@ struct TextureStreaming
 				std::uint64_t verified = 0;
 				std::vector<int> committed;
 			} consumers;
-			int full = 0;
+			int full = 0, view = 0;
 			std::string path = "textures/test.dds";
 			std::array<std::uint64_t, 4> bytes{ 1024, 256, 64, 16 };
 		};
@@ -119,6 +151,7 @@ struct TextureStreaming
 		} options;
 		bool reading = false, enabled = true;
 		std::optional<Transaction> transaction;
+		std::optional<bool> concurrentCreation;
 		std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingRetirements> retirements;
 		Memory::Snapshot memory;
 		StreamingTextures::Diagnostics diagnostics;
@@ -136,6 +169,7 @@ struct TextureStreaming
 		}
 		unsigned Target(const Record& record, unsigned) const { return record.target; }
 		void Defer(Block block, const Record&) { diagnostics.Defer(block); }
+		void Fail(std::string value) { detail = std::move(value); }
 		bool HasRetirements() const;
 		bool RetirementBackpressure() const;
 		bool IsRetiring(std::uint64_t serial) const;
@@ -150,9 +184,35 @@ void Require(bool value, const char* message)
 	if (!value)
 		throw std::runtime_error(message);
 }
+void CheckPreparationAdmission()
+{
+	using State = TextureStreaming::State;
+	using Selection = State::Selection;
+	for (const bool reserve : { false, true }) {
+		State state;
+		state.concurrentCreation = true;
+		globals::d3d::device = &engine;
+		Memory::Get().reserve = reserve;
+		state.workSchedule.mode = StreamingTextures::InventoryWork::Active;
+		auto& record = state.records[42];
+		record.drop = 2;
+		record.target = record.demand = 0;
+		state.reducedRecords.insert(42);
+		state.Select(State::Deadline::max(), Selection::Reduced);
+		Require(state.reading == reserve && state.reader.request.preparationReservation == reserve,
+			"Worker preparation bypassed peak-allocation admission");
+		if (reserve)
+			Require(state.reader.request.device && state.reader.request.sourceDrop == 2,
+				"Required restoration did not receive immutable worker creation metadata");
+	}
+	Memory::Get().reserve = true;
+	globals::d3d::device = nullptr;
+}
+
 int main()
 {
 	try {
+		CheckPreparationAdmission();
 		using State = TextureStreaming::State;
 		using Selection = State::Selection;
 		const auto unlimited = State::Deadline::max();

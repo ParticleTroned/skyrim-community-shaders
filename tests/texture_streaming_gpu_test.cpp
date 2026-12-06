@@ -214,7 +214,7 @@ int main()
 			Require(!StreamingTextures::MatchesDDSHeader(header, TextureStreamingPolicy::MaximumPayloadBytes + 1, full), "Unbounded DDS file was admitted");
 		}
 
-		CheckStreamingReader();
+		CheckStreamingReader(device.Get());
 		CheckStreamingInventory(device.Get());
 		CheckStreamingPublication(device.Get(), context.Get());
 		using Memory = Util::GpuMemoryBudget;

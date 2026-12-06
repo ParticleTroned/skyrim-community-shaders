@@ -256,6 +256,12 @@ namespace
 		std::uint32_t drop = 0;
 		ReadKind kind = ReadKind::Restore;
 		std::uint64_t cacheGeneration = 0;
+		Memory::Reservation preparationReservation;
+		ComPtr<ID3D11Device> device;
+		ComPtr<ID3D11Resource> copySource;
+		D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+		std::uint32_t sourceDrop = 0;
+		bool sourceValidated = false;
 #ifdef TRACY_SUPPORT
 		std::uint64_t traceId = 0, traceWaitingSince = 0;
 		std::optional<std::uint64_t> traceRequiredSince, traceEligibleSince;
@@ -269,6 +275,8 @@ namespace
 	{
 		ReadRequest request;
 		StreamingTextures::TexturePixels image;
+		StreamingTextures::Upload preparedUpload;
+		ComPtr<ID3D11Query> preparedRetirement;
 		std::uint64_t headerHash = 0, fileBytes = 0;
 		std::string error;
 
@@ -515,7 +523,35 @@ namespace
 		return result;
 	}
 
-	/** Only file names and immutable metadata cross the worker boundary. */
+	ReadResult PrepareRequest(ReadRequest request, StreamingTextures::RestorationCache& cache)
+	{
+		ReadResult result;
+		if (request.sourceValidated)
+			result.request = std::move(request);
+		else
+			result = ReadDDS(std::move(request), cache);
+#ifdef TRACY_SUPPORT
+		TraceRequest(result.request, result.error.empty() ? "reader_ready" : "read_failed", &result);
+#endif
+		if (result.error.empty() && result.request.device) {
+#ifdef TRACY_SUPPORT
+			ZoneScopedN("TextureStreaming::WorkerCreateReplacement");
+			TraceRequest(result.request, "creation_started", &result);
+#endif
+			const auto& job = result.request;
+			const auto hr = StreamingTextures::CreateReplacement(job.device.Get(), job.full, job.view, job.drop,
+				job.copySource.Get(), job.sourceDrop, result.preparedUpload, result.preparedRetirement);
+			result.request.copySource.Reset();
+			if (FAILED(hr))
+				result.error = std::format("Replacement creation failed: 0x{:08X}", static_cast<std::uint32_t>(hr));
+#ifdef TRACY_SUPPORT
+			TraceRequest(job, FAILED(hr) ? "creation_failed" : "creation_ready", &result);
+#endif
+		}
+		return result;
+	}
+
+	/** Worker requests own immutable metadata, reservations and COM resources. */
 	class Reader
 	{
 	public:
@@ -531,7 +567,8 @@ namespace
 			TraceRequest(request, "queued");
 #endif
 			std::scoped_lock lock(mutex);
-			input = std::move(request);
+			if (pending)
+				throw std::logic_error("A preparation request is already pending");
 			if (!worker.joinable()) {
 				worker = std::jthread([this](std::stop_token stop) {
 					while (!stop.stop_requested()) {
@@ -550,20 +587,35 @@ namespace
 						auto request = std::move(*input);
 						input.reset();
 						lock.unlock();
-						auto value = ReadDDS(std::move(request), cache);
+						ReadResult value;
+						try {
+							value = PrepareRequest(std::move(request), cache);
+						} catch (const std::exception& error) {
+							value.request.serial = request.serial;
+							value.request.epoch = request.epoch;
+							value.error = error.what();
+						} catch (...) {
+							value.request.serial = request.serial;
+							value.request.epoch = request.epoch;
+							value.error = "Unknown preparation worker failure";
+						}
 #ifdef TRACY_SUPPORT
-						TraceRequest(value.request, value.error.empty() ? "reader_ready" : "read_failed", &value);
+						TraceRequest(value.request, value.error.empty() ? "preparation_ready" : "preparation_failed", &value);
 #endif
 						lock.lock();
 						output = std::move(value);
 					}
 				});
 			}
+			input = std::move(request);
+			pending = true;
 			wake.notify_one();
 		}
 		std::optional<ReadResult> Poll()
 		{
 			std::scoped_lock lock(mutex);
+			if (output)
+				pending = false;
 			return std::exchange(output, std::nullopt);
 		}
 		StreamingTextures::RestorationCache::Snapshot CacheStatus() const { return cache.GetStatus(); }
@@ -575,6 +627,7 @@ namespace
 		std::condition_variable_any wake;
 		std::optional<ReadRequest> input;
 		std::optional<ReadResult> output;
+		bool pending = false;
 		std::jthread worker;
 	};
 
@@ -658,14 +711,14 @@ struct TextureStreaming::State
 	};
 	struct Transaction
 	{
+		Memory::Reservation reservation;
 		ReadResult payload;
 		StreamingTextures::Upload upload;
-		Memory::Reservation reservation;
 		ComPtr<ID3D11Resource> oldTexture;
 		ComPtr<ID3D11ShaderResourceView> oldView;
 		ComPtr<ID3D11Query> retirement;
 		ComPtr<ID3D11DeviceContext> context;
-		bool published = false, replacementCommitted = false, retirementFailed = false;
+		bool published = false, replacementCommitted = false, retirementFailed = false, resourcesReady = false;
 #ifdef TRACY_SUPPORT
 		bool traceRetirementFailed = false;
 		StreamingTextures::TracyDiagnostics::Progress traceProgress;
@@ -703,6 +756,7 @@ struct TextureStreaming::State
 	std::optional<Transaction> transaction;
 	std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingRetirements> retirements;
 	Reader reader;
+	std::optional<bool> concurrentCreation;
 #ifdef TRACY_SUPPORT
 	std::optional<std::uint64_t> traceConnection;
 	std::uint64_t traceMemoryAt = 0;
@@ -1480,7 +1534,35 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 		StreamingTextures::TracyDiagnostics::GetSnapshot();
 	TraceRequest(request, "selected");
 #endif
-	if (!selectedRefill && record.sourceValidated) {
+	if (!concurrentCreation.has_value())
+		concurrentCreation = StreamingTextures::SupportsConcurrentCreation(globals::d3d::device);
+	if (*concurrentCreation) {
+		const auto demanded = Demand(record);
+		if (request.drop > Target(record, demanded))
+			return;
+		request.preparationReservation = Memory::Get().TryReserveStreaming(globals::d3d::device, record.bytes[request.drop],
+			selectedRefill, demanded < record.drop, options.reserveMiB * Policy::MiB);
+		if (!request.preparationReservation) {
+			Defer(Block::ReplacementHeadroom, record);
+			record.retryAfter = GetTickCount64() + 1000;
+			++admissionDeferrals;
+			return;
+		}
+		request.device = globals::d3d::device;
+		request.view = record.view;
+		request.sourceDrop = record.drop;
+		request.sourceValidated = !selectedRefill && record.sourceValidated;
+		if (!selectedRefill)
+			request.copySource = record.current;
+#ifdef TRACY_SUPPORT
+		request.traceAdmissionObserved = true;
+		request.traceRequired = demanded < record.drop;
+		request.traceDemandedDrop = demanded;
+		request.traceAllowedDrop = Target(record, demanded);
+		TraceRequest(request, "admitted");
+#endif
+	}
+	if (!request.device && !selectedRefill && record.sourceValidated) {
 #ifdef TRACY_SUPPORT
 		TraceRequest(request, "queued_gpu_copy");
 #endif
@@ -1488,9 +1570,14 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 		transaction->payload.request = std::move(request);
 		detail = "Copying resident lower mips on the GPU";
 	} else {
-		reader.Start(std::move(request));
-		reading = true;
-		detail = selectedRefill ? "Reading restoration mips or using RAM cache" : "Validating DDS source before GPU reduction";
+		try {
+			reader.Start(std::move(request));
+			reading = true;
+			detail = selectedRefill ? "Preparing restoration mips or using RAM cache" : "Preparing a resident-mip reduction";
+		} catch (const std::exception& error) {
+			record.retryAfter = GetTickCount64() + 10000;
+			Fail(std::format("Preparation worker unavailable: {}", error.what()));
+		}
 	}
 }
 
@@ -1728,7 +1815,8 @@ void TextureStreaming::State::CancelTransaction()
 #ifdef TRACY_SUPPORT
 	TraceRequest(work.payload.request, "cancelled", &work.payload);
 #endif
-	if (work.upload.texture && work.retirement) {
+	// Preparation binds no context; only owner-bound uploads can need GPU retirement.
+	if (work.context && work.upload.texture && work.retirement) {
 		// Cancellation must retire submitted uploads before releasing their peak reservation.
 		work.oldTexture = work.upload.texture;
 		work.oldView = work.upload.view;
@@ -1785,6 +1873,9 @@ void TextureStreaming::State::ServiceTransaction()
 					record.fileBytes = result->fileBytes;
 				}
 				transaction.emplace();
+				transaction->reservation = std::move(result->request.preparationReservation);
+				transaction->upload = std::move(result->preparedUpload);
+				transaction->retirement = std::move(result->preparedRetirement);
 				transaction->payload = std::move(*result);
 			}
 		}
@@ -1804,7 +1895,8 @@ void TextureStreaming::State::ServiceTransaction()
 		return;
 	}
 	const auto found = records.find(work.payload.request.serial);
-	if (work.payload.request.epoch != epoch || found == records.end()) {
+	if (work.payload.request.epoch != epoch || found == records.end() ||
+		(work.payload.request.device && work.payload.request.device.Get() != globals::d3d::device)) {
 #ifdef TRACY_SUPPORT
 		TraceRequest(work.payload.request, "epoch_or_record_rejected", &work.payload);
 #endif
@@ -1820,9 +1912,9 @@ void TextureStreaming::State::ServiceTransaction()
 		CancelTransaction();
 		return;
 	}
-	// Admission and reservation share this evaluation; later upload ticks revalidate it.
+	// Prepared allocations still require fresh demand before their first transfer.
 	auto demanded = Demand(record);
-	if (!work.reservation && demanded && !demand.Fresh(globals::state->frameCount, GetTickCount64()))
+	if (!work.resourcesReady && demanded && !demand.Fresh(globals::state->frameCount, GetTickCount64()))
 		demanded = Demand(record);
 	const auto allowed = Target(record, demanded);
 #ifdef TRACY_SUPPORT
@@ -1860,22 +1952,10 @@ void TextureStreaming::State::ServiceTransaction()
 		}
 #ifdef TRACY_SUPPORT
 		TraceRequest(work.payload.request, "admitted", &work.payload);
+		TraceRequest(work.payload.request, "creation_owner", &work.payload);
 #endif
-		work.context = context;
-		auto hr = work.payload.request.kind == ReadKind::ValidateSource ?
-		              work.upload.BeginCopy(globals::d3d::device, record.full, record.view, target, record.current, record.drop) :
-		              work.upload.Begin(globals::d3d::device, record.full, record.view, target);
-		const D3D11_QUERY_DESC query{ D3D11_QUERY_EVENT, 0 };
-		if (SUCCEEDED(hr)) {
-#ifdef TRACY_SUPPORT
-			ZoneScopedN("TextureStreaming::CreateRetirementQuery");
-#endif
-			hr = globals::d3d::device->CreateQuery(&query, &work.retirement);
-		}
-		if (SUCCEEDED(hr)) {
-			Util::SetResourceName(work.retirement.Get(), "TextureStreaming::RetirementFence");
-			hr = StreamingTextures::WriteOrigin(work.upload.texture.Get(), { work.payload.request.serial, record.protectedConsumer });
-		}
+		const auto hr = StreamingTextures::CreateReplacement(globals::d3d::device, record.full, record.view, target,
+			work.payload.request.kind == ReadKind::ValidateSource ? record.current : nullptr, record.drop, work.upload, work.retirement);
 		if (FAILED(hr)) {
 #ifdef TRACY_SUPPORT
 			TraceRequest(work.payload.request, "creation_failed", &work.payload);
@@ -1885,6 +1965,17 @@ void TextureStreaming::State::ServiceTransaction()
 			transaction.reset();
 			return;
 		}
+	}
+	if (!work.resourcesReady) {
+		if (!work.upload.texture || !work.retirement ||
+			FAILED(StreamingTextures::WriteOrigin(work.upload.texture.Get(), { work.payload.request.serial, record.protectedConsumer }))) {
+			Fail("Could not prepare replacement resource provenance");
+			record.retryAfter = GetTickCount64() + 10000;
+			transaction.reset();
+			return;
+		}
+		work.context = context;
+		work.resourcesReady = true;
 	}
 	if (target < record.drop && Memory::Get().Sample(globals::d3d::device).priorityWork) {
 #ifdef TRACY_SUPPORT
@@ -2108,6 +2199,7 @@ void TextureStreaming::State::Tick()
 				TraceRequest(transaction->payload.request, "device_reset", &transaction->payload);
 #endif
 			CancelTransaction();
+			concurrentCreation.reset();
 			records.clear();
 			reducedRecords.clear();
 			reader.ClearCache();

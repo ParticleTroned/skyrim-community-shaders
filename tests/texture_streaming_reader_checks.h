@@ -9,6 +9,8 @@
 
 namespace StreamingReaderFixture
 {
+	using Memory = Util::GpuMemoryBudget;
+	using Microsoft::WRL::ComPtr;
 	namespace Policy = TextureStreamingPolicy;
 	std::vector<std::uint8_t> file;
 	std::uint64_t bytesRead = 0;
@@ -48,6 +50,10 @@ namespace StreamingReaderFixture
 #define GlobalMemoryStatusEx FixtureMemoryStatusEx
 #include "streaming_reader_under_test.h"
 #undef GlobalMemoryStatusEx
+	ReadRequest CloneRequest(const ReadRequest& request)
+	{
+		return { request.serial, request.epoch, request.path, request.full, request.drop, request.kind, request.cacheGeneration };
+	}
 
 	StreamingTextures::TexturePixels Pixels(DXGI_FORMAT format = DXGI_FORMAT_BC1_UNORM)
 	{
@@ -65,7 +71,7 @@ void CheckReadDiagnostics([[maybe_unused]] const StreamingReaderFixture::ReadRes
 #endif
 }
 
-void CheckStreamingReader()
+void CheckStreamingReader(ID3D11Device* device)
 {
 	using namespace StreamingReaderFixture;
 	using namespace StreamingTextures;
@@ -78,12 +84,12 @@ void CheckStreamingReader()
 	const auto original = file;
 	RestorationCache cache;
 	ReadRequest request{ 123, 77, "textures\\test.dds", full, 2, ReadKind::ValidateSource, cache.GetStatus().generation };
-	auto result = ReadDDS(request, cache);
+	auto result = ReadDDS(CloneRequest(request), cache);
 	CheckReadDiagnostics(result, 148, false);
 	Require(result.error.empty() && !result.image && bytesRead == 148,
 		"A shrink read pixels instead of validating only the DDS header");
 	request.kind = ReadKind::Restore;
-	result = ReadDDS(request, cache);
+	result = ReadDDS(CloneRequest(request), cache);
 	CheckReadDiagnostics(result, file.size(), false);
 	Require(result.error.empty() && result.image &&
 				cache.GetStatus().bytes == pixels->GetPixelsSize(),
@@ -91,30 +97,30 @@ void CheckStreamingReader()
 	const auto retained = result.image;
 	const auto readsBeforeHit = bytesRead;
 	available = false;
-	result = ReadDDS(request, cache);
+	result = ReadDDS(CloneRequest(request), cache);
 	CheckReadDiagnostics(result, 0, true);
 	Require(result.error.empty() && result.image == retained && bytesRead == readsBeforeHit,
 		"A cache hit reopened the source or duplicated pixels");
 	request.serial++;
-	result = ReadDDS(request, cache);
+	result = ReadDDS(CloneRequest(request), cache);
 	Require(!result.error.empty() && !result.image, "A new resource serial reused stale restoration pixels");
 	request.serial--;
 	request.path = "textures\\different.dds";
-	Require(!ReadDDS(request, cache).error.empty(), "A different path reused stale restoration pixels");
+	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "A different path reused stale restoration pixels");
 	request.path = "textures\\test.dds";
 	request.full.Format = DXGI_FORMAT_BC1_UNORM_SRGB;
-	Require(!ReadDDS(request, cache).error.empty(), "Different metadata reused stale restoration pixels");
+	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "Different metadata reused stale restoration pixels");
 	request.full = full;
 	available = true;
 	request.kind = ReadKind::ValidateSource;
 	file.resize(148);
-	Require(!ReadDDS(request, cache).error.empty(), "A truncated payload admitted a GPU-only reduction");
+	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "A truncated payload admitted a GPU-only reduction");
 	file = original;
 	request.full.Width /= 2;
-	Require(!ReadDDS(request, cache).error.empty(), "A changed DDS contract admitted a reduction");
+	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "A changed DDS contract admitted a reduction");
 	request.full = full;
 	completeRead = false;
-	Require(!ReadDDS(request, cache).error.empty(), "An incomplete source header admitted a reduction");
+	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "An incomplete source header admitted a reduction");
 	completeRead = true;
 
 	RestorationCache limited(2 * pixels->GetPixelsSize());
@@ -135,17 +141,17 @@ void CheckStreamingReader()
 
 	request.kind = ReadKind::Restore;
 	physical = 0;
-	result = ReadDDS(request, cache);
+	result = ReadDDS(CloneRequest(request), cache);
 	Require(result.error.empty() && result.image && !cache.GetStatus().bytes,
 		"Low physical headroom did not release the optional cache and use bounded restoration");
 	physical = 4 * Policy::RestorationCacheBytes;
 	commit = 0;
-	Require(!ReadDDS(request, cache).error.empty(), "Restoration ignored insufficient commit headroom");
+	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "Restoration ignored insufficient commit headroom");
 	commit = physical.load();
 	memoryAvailable = false;
-	Require(!ReadDDS(request, cache).error.empty(), "Restoration allocated without known commit headroom");
+	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "Restoration allocated without known commit headroom");
 	request.kind = ReadKind::ValidateSource;
-	Require(ReadDDS(request, cache).error.empty(), "An allocation-free source check required restoration memory");
+	Require(ReadDDS(CloneRequest(request), cache).error.empty(), "An allocation-free source check required restoration memory");
 	memoryAvailable = true;
 
 	for (const auto format : { DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB }) {
@@ -160,13 +166,34 @@ void CheckStreamingReader()
 	file = original;
 	Reader reader;
 	request.kind = ReadKind::Restore;
-	reader.Start(request);
+	reader.Start(CloneRequest(request));
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	std::optional<ReadResult> threaded;
 	while (!(threaded = reader.Poll()) && std::chrono::steady_clock::now() < deadline)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	Require(threaded && threaded->error.empty() && threaded->image && reader.CacheStatus().entries == 1,
 		"The worker failed to publish a restoration or capture its cache generation");
+	D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+	view.Format = full.Format;
+	view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	view.Texture2D.MipLevels = full.MipLevels;
+	auto preparation = CloneRequest(request);
+	preparation.device = device;
+	preparation.view = view;
+	preparation.preparationReservation = Memory::Get().Reserve(Memory::Owner::Streaming, device, LogicalBytes(full, request.drop));
+	reader.Start(std::move(preparation));
+	std::optional<ReadResult> prepared;
+	const auto preparationDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (!(prepared = reader.Poll()) && std::chrono::steady_clock::now() < preparationDeadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	Require(prepared && prepared->error.empty() && prepared->image && prepared->preparedUpload.texture &&
+				prepared->preparedUpload.view && prepared->preparedUpload.fence && prepared->preparedRetirement &&
+				prepared->request.preparationReservation && !prepared->preparedUpload.submitted,
+		"Combined preparation failed to return pixels, private resources and their reservation together");
+	Require(!SupportsConcurrentCreation(nullptr), "A missing device allowed worker creation");
+	prepared.reset();
+	Require(!Memory::Get().Sample(device).pendingBytes, "Discarding unsubmitted preparation leaked its reservation");
+
 	physical = 0;
 	const auto idleDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
 	while (reader.CacheStatus().bytes && std::chrono::steady_clock::now() < idleDeadline)

@@ -140,6 +140,7 @@ struct TextureStreaming
 			} payload;
 		};
 		std::optional<Transaction> transaction;
+		std::optional<bool> concurrentCreation;
 		bool pendingRetirement = false;
 		bool HasRetirements() const { return pendingRetirement; }
 		struct Reader

@@ -124,6 +124,38 @@ enum class ReadKind
 	Restore,
 	ValidateSource
 };
+struct TestUpload
+{
+	ResourcePointer texture, view, copySource;
+	unsigned advances = 0;
+	HRESULT result = S_FALSE;
+	bool submitted = false;
+	HRESULT Begin(Device*, const TextureDescription&, int, unsigned)
+	{
+		texture.value = view.value = this;
+		return globals::d3d::device->creationResult;
+	}
+	HRESULT BeginCopy(Device* device, const TextureDescription& full, int srv, unsigned drop, void*, unsigned)
+	{
+		return Begin(device, full, srv, drop);
+	}
+	HRESULT Advance(Context*, int, std::uint64_t)
+	{
+		++advances;
+		return result;
+	}
+	HRESULT AdvanceCopy(Context*, std::uint64_t)
+	{
+		++advances;
+		return result;
+	}
+};
+struct DevicePointer
+{
+	Device* value = nullptr;
+	Device* Get() const { return value; }
+	explicit operator bool() const { return value != nullptr; }
+};
 struct ReadResult
 {
 	struct Request
@@ -132,7 +164,11 @@ struct ReadResult
 		unsigned drop = 1;
 		ReadKind kind = ReadKind::Restore;
 		std::string path = "textures/test.dds";
+		bool preparationReservation = false;
+		DevicePointer device;
 	} request;
+	TestUpload preparedUpload;
+	ResourcePointer preparedRetirement;
 	std::shared_ptr<int> image = std::make_shared<int>();
 	std::string error;
 	std::uint64_t headerHash = 0, fileBytes = 0, sourceBytesRead = 0;
@@ -174,38 +210,13 @@ struct TextureStreaming
 			TextureDescription full;
 			int view = 0;
 		};
-		struct Upload
-		{
-			ResourcePointer texture, view, copySource;
-			unsigned advances = 0;
-			HRESULT result = S_FALSE;
-			bool submitted = false;
-			HRESULT Begin(Device*, const TextureDescription&, int, unsigned)
-			{
-				texture.value = view.value = this;
-				return globals::d3d::device->creationResult;
-			}
-			HRESULT BeginCopy(Device* device, const TextureDescription& full, int srv, unsigned drop, void*, unsigned)
-			{
-				return Begin(device, full, srv, drop);
-			}
-			HRESULT Advance(Context*, int, std::uint64_t)
-			{
-				++advances;
-				return result;
-			}
-			HRESULT AdvanceCopy(Context*, std::uint64_t)
-			{
-				++advances;
-				return result;
-			}
-		};
+		using Upload = TestUpload;
 		struct Transaction
 		{
 			ReadResult payload;
 			Upload upload;
 			bool reservation = false, published = false, replacementCommitted = false, terrainConsumer = false;
-			bool retirementFailed = false;
+			bool retirementFailed = false, resourcesReady = false;
 			Context* context = nullptr;
 			ResourcePointer oldTexture, oldView, retirement;
 			std::uint64_t logicalReductionBytes = 0;
@@ -270,6 +281,17 @@ struct TextureStreaming
 		void ServiceTransaction();
 	};
 };
+namespace StreamingTextures
+{
+	HRESULT CreateReplacement(Device* device, const TextureDescription& full, int view, unsigned drop, void* source,
+		unsigned sourceDrop, TestUpload& upload, ResourcePointer& retirement)
+	{
+		const auto result = source ? upload.BeginCopy(device, full, view, drop, source, sourceDrop) : upload.Begin(device, full, view, drop);
+		if (SUCCEEDED(result))
+			retirement.value = device;
+		return result;
+	}
+}
 #include "streaming_transaction_under_test.h"
 
 void Require(bool condition, const char* message)
@@ -539,10 +561,120 @@ void CheckPartialCancellation()
 	state.ServiceTransaction();
 	Require(state.transaction && !state.transaction->upload.submitted && state.transaction->upload.advances == 1,
 		"Partial-cancellation fixture did not enter an unfinished transfer");
+	auto* original = globals::d3d::context;
+	Context replacement;
+	globals::d3d::context = &replacement;
 	state.CancelTransaction();
 	Require(!state.transaction && state.retirements[0] && state.retirements[0]->oldTexture && state.retirements[0]->reservation &&
-				globals::d3d::context->fences == 1,
+				state.retirements[0]->context == original && original->fences == 1 && !replacement.fences,
 		"An unfinished submission bypassed safe GPU retirement during cancellation");
+	globals::d3d::context = original;
+}
+
+void CheckPreparedCancellation()
+{
+	Engine engine;
+	for (unsigned change = 0; change < 8; ++change) {
+		auto state = MakeState(engine, 0, 1, 2);
+		auto& work = *state.transaction;
+		work.reservation = true;
+		work.upload.texture.value = work.upload.view.value = work.retirement.value = &engine;
+		auto& record = state.records.at(42);
+		switch (change) {
+		case 0:
+			++work.payload.request.epoch;
+			break;
+		case 1:
+			++work.payload.request.serial;
+			break;
+		case 2:
+			work.payload.request.device.value = reinterpret_cast<Device*>(&engine);
+			break;
+		case 3:
+			record.source->rendererTexture = nullptr;
+			break;
+		case 4:
+			record.current = nullptr;
+			break;
+		case 5:
+			record.currentView = nullptr;
+			break;
+		case 6:
+			engine.UAV = true;
+			break;
+		case 7:
+			record.demanded = 0;
+			break;
+		}
+		Require(!work.context && !work.resourcesReady && !work.upload.advances,
+			"Prepared-cancellation fixture already bound an upload context");
+		state.ServiceTransaction();
+		Require(!state.transaction && !state.HasRetirements() && state.cancelled == 1 &&
+					!globals::d3d::context->fences && !Memory::Get().reservationCalls,
+			"Rejected preparation retained unissued GPU work or used an unbound context");
+		engine.UAV = false;
+	}
+	auto state = MakeState(engine, 0, 1, 0);
+	state.transaction.reset();
+	state.reading = true;
+	state.reader.result.emplace();
+	auto& result = *state.reader.result;
+	result.request.preparationReservation = true;
+	result.request.device.value = globals::d3d::device;
+	result.preparedUpload.texture.value = result.preparedUpload.view.value = result.preparedRetirement.value = &engine;
+	state.ServiceTransaction();
+	Require(!state.reading && !state.reader.result && !state.transaction && !state.HasRetirements() && state.cancelled == 1 &&
+				!globals::d3d::context->fences && !Memory::Get().reservationCalls,
+		"Demand rejection after worker handoff failed to release the prepared transaction");
+}
+
+void CheckPreparedDemandFreshness()
+{
+	Engine engine;
+	for (const bool frameExpiry : { false, true }) {
+		for (const bool capped : { false, true }) {
+			auto state = MakeState(engine, 0, 1, 2);
+			auto& work = *state.transaction;
+			work.reservation = true;
+			work.upload.texture.value = work.upload.view.value = work.retirement.value = &engine;
+			state.records.at(42).cappedDrop = capped ? 1 : 0;
+			state.demandDelayMs = frameExpiry ? 0 : StreamingTextures::DemandContext::MaximumAgeMs + 1;
+			state.demandDelayFrames = frameExpiry ? 2 : 0;
+			state.ServiceTransaction();
+			Require(state.records.at(42).demandCalls == 2 && !Memory::Get().reservationCalls,
+				"Prepared work bypassed freshness revalidation or repeated memory admission");
+			Require(capped ? state.transaction && state.transaction->upload.advances == 1 :
+							 !state.transaction && state.cancelled == 1 && !state.HasRetirements() && !globals::d3d::context->fences,
+				"Prepared work used expired projected demand or discarded a valid size cap");
+		}
+	}
+}
+
+void CheckPreparedResults()
+{
+	Engine engine;
+	auto state = MakeState(engine, 2, 0, 0);
+	state.transaction.reset();
+	state.reading = true;
+	state.reader.result.emplace();
+	auto& result = *state.reader.result;
+	result.request.drop = 0;
+	result.request.preparationReservation = true;
+	result.request.device.value = globals::d3d::device;
+	result.preparedUpload.texture.value = &engine;
+	result.preparedUpload.view.value = &engine;
+	result.preparedRetirement.value = &engine;
+	Memory::Get().allowReservation = false;
+	globals::d3d::device->creationResult = -1;
+	state.ServiceTransaction();
+	Require(state.transaction && state.transaction->resourcesReady && state.transaction->upload.advances == 1 &&
+				!Memory::Get().reservationCalls && !state.failures,
+		"Required preparation re-created resources, re-admitted memory or added a second worker polling cycle");
+	state = MakeState(engine, 2, 0, 0);
+	state.transaction->payload.request.device.value = reinterpret_cast<Device*>(&engine);
+	state.ServiceTransaction();
+	Require(!state.transaction && state.cancelled == 1 && !Memory::Get().reservationCalls,
+		"Prepared work from a different device reached upload admission");
 }
 
 int main()
@@ -555,6 +687,9 @@ int main()
 		CheckRetirementOverlap();
 		CheckRetirementFailureAndContext();
 		CheckPartialCancellation();
+		CheckPreparedCancellation();
+		CheckPreparedDemandFreshness();
+		CheckPreparedResults();
 		std::cout << "PASS: transaction demand reuse, required/optional admission, freshness, revalidation and failure paths\n";
 		return 0;
 	} catch (const std::exception& error) {

@@ -1998,7 +1998,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float LdotN = saturate(dot(lightDirection, normal));
 		uint lightFlags = Color::GetVanillaPointLightFlags(lightIndex);
 		bool isPointLightLinear = (lightFlags & Color::PointLightFlagLinear) != 0;
-		float3 lightColor = (Color::PointLightPreserveHDRIntensity(LightColor[lightIndex].xyz, isPointLightLinear, lightFlags) * Color::VanillaNormalization() * pow(LdotN, FresnelRI.z)) * lightColorMul;
+		float3 lightColor = (Color::PointLightPreserveHDRIntensity(LightColor[lightIndex].xyz, isPointLightLinear, lightFlags) * Color::VanillaNormalization() * (FresnelRI.z > 0.0 ? pow(LdotN, FresnelRI.z) : 1.0)) * lightColorMul;
 		finalColor += lightColor;
 	}
 
@@ -2184,7 +2184,7 @@ PS_OUTPUT main(PS_INPUT input)
 			}
 
 			const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
-			float3 lightColor = Color::PointLightPreserveHDRIntensity(light.color.xyz, isPointLightLinear, light.lightFlags) * Color::VanillaNormalization() * pow(HdotN, FresnelRI.z) * light.fade;
+			float3 lightColor = Color::PointLightPreserveHDRIntensity(light.color.xyz, isPointLightLinear, light.lightFlags) * Color::VanillaNormalization() * (FresnelRI.z > 0.0 ? pow(HdotN, FresnelRI.z) : 1.0) * light.fade;
 			specularLighting += lightColor * intensityMultiplier * contactShadow;
 		}
 	}

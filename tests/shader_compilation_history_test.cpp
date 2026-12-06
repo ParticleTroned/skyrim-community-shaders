@@ -94,7 +94,7 @@ namespace globals
 	{
 		static Cache& Instance();
 		bool success = true, diskHit = false;
-		bool GetCompletedShader(const SIE::ShaderCompilationTask&) const { return success; }
+		bool GetCompletedShader(const std::string&) const { return success; }
 		bool IsShaderLoadedFromDisk(const std::string&) const { return diskHit; }
 		int compilationThreadCount = 4, backgroundCompilationThreadCount = 1;
 		std::atomic<bool> backgroundCompilation = false;

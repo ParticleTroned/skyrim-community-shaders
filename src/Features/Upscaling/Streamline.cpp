@@ -1894,23 +1894,37 @@ std::optional<Streamline::FrameTokenSnapshot> Streamline::AcquireFrameToken(
 			sl::FrameToken* acquiredToken = nullptr;
 			const uint32_t requestedFrame = a_requestedFrame;
 			if (SL_FAILED(result, slGetNewFrameToken(acquiredToken, &requestedFrame))) {
-				logger::error(
-					"[Streamline] Could not get {} frame token for frame {}: {}",
-					a_consumer ? a_consumer : "unknown",
-					a_requestedFrame,
-					magic_enum::enum_name(result));
+				if (frameTokenSDKErrorLogged.First()) {
+					logger::error(
+						"[Streamline] Could not get {} frame token for frame {}: {}",
+						a_consumer ? a_consumer : "unknown",
+						a_requestedFrame,
+						magic_enum::enum_name(result));
+				}
 				return std::nullopt;
 			}
 
-			if (!acquiredToken || static_cast<uint32_t>(*acquiredToken) != a_requestedFrame) {
-				logger::error(
-					"[Streamline] Rejected incoherent {} frame token for frame {}: token={}",
-					a_consumer ? a_consumer : "unknown",
-					a_requestedFrame,
-					acquiredToken ? static_cast<uint32_t>(*acquiredToken) : 0u);
+			if (!acquiredToken) {
+				if (frameTokenNullErrorLogged.First()) {
+					logger::error(
+						"[Streamline] Rejected null {} frame token for frame {}",
+						a_consumer ? a_consumer : "unknown", a_requestedFrame);
+				}
+				return std::nullopt;
+			}
+			const uint32_t tokenFrame = static_cast<uint32_t>(*acquiredToken);
+			if (tokenFrame != a_requestedFrame) {
+				if (frameTokenMismatchErrorLogged.First()) {
+					logger::error(
+						"[Streamline] Rejected incoherent {} frame token for frame {}: token={}",
+						a_consumer ? a_consumer : "unknown", a_requestedFrame, tokenFrame);
+				}
 				return std::nullopt;
 			}
 
+			frameTokenSDKErrorLogged.Reset();
+			frameTokenNullErrorLogged.Reset();
+			frameTokenMismatchErrorLogged.Reset();
 			return acquiredToken;
 		});
 }
@@ -2985,7 +2999,11 @@ void Streamline::ResetDLSSIdleFences()
 
 void Streamline::ResetFrameTracking(StreamlineFrameTokenPublication::ResetScope a_scope)
 {
-	frameTokenCoordinator.Reset(a_scope);
+	frameTokenCoordinator.Reset(a_scope, [this]() {
+		frameTokenSDKErrorLogged.Reset();
+		frameTokenNullErrorLogged.Reset();
+		frameTokenMismatchErrorLogged.Reset();
+	});
 	dlssFrameConstantsCache = {};
 	InvalidateDLSSCropHistory();
 }
@@ -3337,12 +3355,11 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 			return;
 		const sl::Result markerResult = slPCLSetMarker(marker, *frameToken);
 		if (markerResult != sl::Result::eOk) {
-			static bool markerErrorLogged[2][2] = { { false, false }, { false, false } };
+			static Util::OnceFlag markerErrorLogged[2][2];
 			const uint32_t logIdx = globals::game::isVR ? std::min(eyeIndex, 1u) : 0u;
 			const uint32_t boundedStageIndex = std::min(stageIndex, 1u);
-			if (markerErrorLogged[logIdx][boundedStageIndex])
+			if (!markerErrorLogged[logIdx][boundedStageIndex].First())
 				return;
-			markerErrorLogged[logIdx][boundedStageIndex] = true;
 			logger::warn(
 				"[Streamline] slPCLSetMarker({}) failed{}: {}",
 				stageName,

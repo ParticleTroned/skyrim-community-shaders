@@ -7,6 +7,7 @@
 
 #include "../../Buffer.h"
 #include "../../State.h"
+#include "../../Utils/Logging.h"
 #include "DLSSResultPolicy.h"
 #include "DLSSViewportCrop.h"
 #include "ReflexBackend.h"
@@ -173,6 +174,9 @@ public:
 		StreamlineFrameTokenPublication::Coordinator<sl::FrameToken*>;
 	using FrameTokenSnapshot = FrameTokenCoordinator::Snapshot;
 	FrameTokenCoordinator frameTokenCoordinator;
+	Util::OnceFlag frameTokenSDKErrorLogged;
+	Util::OnceFlag frameTokenNullErrorLogged;
+	Util::OnceFlag frameTokenMismatchErrorLogged;
 
 	bool isRTXBelow40series = false;
 	struct DLSSOptionsCache

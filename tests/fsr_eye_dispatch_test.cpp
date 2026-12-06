@@ -7,6 +7,7 @@
 #include "Features/Upscaling/VRSubmitInputFreshnessPolicy.h"
 #include "Features/Upscaling/VRSubmitTemporalSnapshot.h"
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
+#include "Utils/Logging.h"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -191,7 +193,7 @@ struct FidelityFX
 	uint32_t fsrContextMaxRenderHeight = 0;
 	uint32_t fsrContextDisplayWidth = 0;
 	uint32_t fsrContextDisplayHeight = 0;
-	bool fsrDispatchCrashLogged = false;
+	Util::OnceFlag fsrDispatchCrashLogged;
 	bool hostSupported = false;
 	bool sharedGuidesQuarantined = false;
 	bool hostDispatchReady = true;
@@ -394,7 +396,8 @@ namespace
 
 	Upscaling& Reset()
 	{
-		globals::features::upscaling = {};
+		std::destroy_at(&globals::features::upscaling);
+		std::construct_at(&globals::features::upscaling);
 		globals::state = &globals::testState;
 		globals::testShaderCache = {};
 		globals::d3d::context = &globals::d3d::testContext;
@@ -649,7 +652,7 @@ namespace
 			Require(upscaling.DispatchVendorEyeRegion(UpscaleMethod::kFSR, Region(1, 504)) == Result::Failed &&
 						provider.runtimeCalls == 0 && provider.hostCalls == 1 && provider.hostEyeMask == 2 &&
 						provider.hostQuarantines == (crashed ? 1u : 0u) &&
-						provider.fsrDispatchCrashLogged == crashed &&
+						provider.fsrDispatchCrashLogged.First() != crashed &&
 						provider.quarantines == 0 && provider.fsr4Failures == 0 &&
 						upscaling.failedEvaluations == 1 && upscaling.successfulEvaluations == 0 &&
 						provider.deviceProbes == 1 && upscaling.deviceLossHandlers == 1,

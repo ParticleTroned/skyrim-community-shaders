@@ -44,6 +44,7 @@
 
 #include "../../Buffer.h"
 #include "../../State.h"
+#include "../../Utils/Logging.h"
 #include "FSRTemporalTuningPolicy.h"
 #include "VRRelatchDrainFence.h"
 #include "VRRelatchDrainPolicy.h"
@@ -447,7 +448,7 @@ private:
 	HMODULE runtimeUpscalerModule = nullptr;
 
 	// Flag to prevent spamming the log with FSR3 dispatch crash messages
-	bool fsrDispatchCrashLogged = false;
+	Util::OnceFlag fsrDispatchCrashLogged;
 
 	bool runtimeUpscalerFailureLatched = false;
 	bool runtimeFsr4FailureLatched = false;

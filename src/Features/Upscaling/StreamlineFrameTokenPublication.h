@@ -48,11 +48,19 @@ namespace StreamlineFrameTokenPublication
 		/** Lifecycle resets invalidate the token; frame ordering survives every reset. */
 		void Reset(ResetScope a_scope = ResetScope::Lifecycle)
 		{
+			Reset(a_scope, []() {});
+		}
+
+		/** Runs owner recovery under the acquisition lock; callbacks must not reenter. */
+		template <class ResetOwner>
+		void Reset(ResetScope a_scope, ResetOwner&& a_resetOwner)
+		{
 			if (a_scope == ResetScope::DispatchFailure)
 				return;
 			std::lock_guard lock(mutex_);
 			if (published_)
 				published_->token.reset();
+			std::forward<ResetOwner>(a_resetOwner)();
 		}
 
 	private:

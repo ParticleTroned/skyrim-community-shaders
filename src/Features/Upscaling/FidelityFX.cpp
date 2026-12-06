@@ -3087,7 +3087,7 @@ FidelityFX::LifecycleResult FidelityFX::DestroyFSRResources(bool a_waitForIdle, 
 		ReleaseIdleRuntimeUpscalerInterop();
 		ResetRuntimeUpscalerTracking(true);
 	}
-	fsrDispatchCrashLogged = false;
+	fsrDispatchCrashLogged.Reset();
 	return LifecycleResult::Ready;
 }
 
@@ -4786,9 +4786,8 @@ FidelityFX::UpscaleResult FidelityFX::UpscaleRegion(uint32_t a_contextIndex, ID3
 		QuarantineHostFSRContext(
 			a_contextIndex,
 			"an FSR3 host dispatch fault");
-		if (!fsrDispatchCrashLogged) {
+		if (fsrDispatchCrashLogged.First()) {
 			logger::critical("[FidelityFX] Region FSR3 dispatch faulted for eye {} (exception 0x{:08X}); its indeterminate context and shared scratch ownership have been quarantined for this session.", a_contextIndex, hostDispatchExceptionCode);
-			fsrDispatchCrashLogged = true;
 		}
 	}
 

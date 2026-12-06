@@ -2,6 +2,7 @@
 #include "Features/Upscaling/NvidiaComIdentity.h"
 #include "Features/Upscaling/NvidiaPipelinePolicy.h"
 #include "Features/Upscaling/StreamlineFrameTokenPublication.h"
+#include "Utils/Logging.h"
 
 #include <array>
 #include <atomic>
@@ -100,6 +101,65 @@ namespace
 		       firstCaller->token == &current && firstCaller->acquired &&
 		       secondCaller && secondCaller->frame == 2 &&
 		       secondCaller->token == &current && !secondCaller->acquired;
+	}
+
+	bool TestConcurrentWarningClaims()
+	{
+		Util::OnceFlag warning;
+		for (unsigned episode = 0; episode < 2; ++episode) {
+			std::atomic_uint32_t claims{ 0 };
+			std::array<std::thread, 16> callers;
+			for (auto& caller : callers) {
+				caller = std::thread([&]() {
+					if (warning.First())
+						++claims;
+				});
+			}
+			for (auto& caller : callers)
+				caller.join();
+			if (claims != 1 || warning.First())
+				return false;
+			warning.Reset();
+		}
+		Util::OnceFlag otherOwner;
+		return warning.First() && otherOwner.First();
+	}
+
+	bool TestWarningRecoveryScope()
+	{
+		Coordinator coordinator;
+		Util::OnceFlag warning;
+		unsigned logs = 0;
+		unsigned resets = 0;
+		const auto fail = [&]() {
+			return coordinator.Resolve(7, [&](std::uint32_t) -> std::optional<Token*> {
+				if (warning.First())
+					++logs;
+				return std::nullopt;
+			});
+		};
+		const auto reset = [&]() {
+			warning.Reset();
+			++resets;
+		};
+		if (fail() || fail() || logs != 1)
+			return false;
+		coordinator.Reset(StreamlineFrameTokenPublication::ResetScope::DispatchFailure, reset);
+		if (fail() || logs != 1 || resets != 0)
+			return false;
+		coordinator.Reset(StreamlineFrameTokenPublication::ResetScope::Lifecycle, reset);
+		if (fail() || logs != 2 || resets != 1)
+			return false;
+		Token current{ 7 };
+		const auto recovered = coordinator.Resolve(7, [&](std::uint32_t) -> std::optional<Token*> {
+			warning.Reset();
+			return &current;
+		});
+		const auto reused = coordinator.Resolve(7, [&](std::uint32_t) -> std::optional<Token*> {
+			++logs;
+			return std::nullopt;
+		});
+		return recovered && reused && !reused->acquired && logs == 2 && warning.First();
 	}
 
 	bool TestFailureAndReset()
@@ -397,6 +457,8 @@ namespace
 int main()
 {
 	return TestConcurrentPublication() &&
+	               TestConcurrentWarningClaims() &&
+	               TestWarningRecoveryScope() &&
 	               TestFailureAndReset() &&
 	               TestStaleFrameCannotReplacePublication() &&
 	               TestDispatchFailureCannotReopenStaleFrame() &&

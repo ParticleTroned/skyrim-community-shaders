@@ -165,6 +165,11 @@ public:
 	void OpenMenu(bool a_cancelUserMeasurement = false);
 	/// Closes the main menu and any active CSX Editor surface as one UI session.
 	void CloseMenu();
+	/** Stages only explicit UI preference edits, separately from measurement overrides. */
+	bool SetUIPreferences(const json& a_patch);
+	/** Saves staged UI preferences atomically; failed or busy saves remain pending. */
+	bool SaveUIPreferences();
+	bool HasPendingUIPreferences() const { return !pendingUIPreferences.empty(); }
 
 	/** @brief Translates raw Skyrim input events into the internal key event queue. */
 	void ProcessInputEvents(RE::InputEvent* const* a_events);
@@ -544,6 +549,7 @@ private:
 	void ApplyPendingLayoutReset();
 	Settings settings;
 	json settingsDirtyBaseline = json::object();
+	json pendingUIPreferences = json::object();
 	json savedThemeSnapshot;
 	json CaptureThemeSnapshot() const;
 	bool settingsDirtyBaselineInitialized = false;

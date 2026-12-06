@@ -21,6 +21,7 @@
 #include "Utils/FeatureProfiling.h"
 #include "Utils/NumericEntry.h"
 #include "Utils/StringUtils.h"
+#include "Utils/UIPreferences.h"
 #include "Utils/UISmoothing.h"
 #include "Utils/VRFrameTiming.h"
 #include <algorithm>
@@ -905,6 +906,7 @@ void key(ImGuiKey keyCode, const std::function<void()>& draw)
 	frame(draw);
 }
 #include "feature_settings_save_test.h"
+#include "ui_preferences_test.h"
 
 int main()
 {
@@ -921,6 +923,7 @@ int main()
 			require(MenuUI::GetGlobalSettingsActionHelp(Action::Save) == defaultHelp, "cleared feedback restores the save action help");
 		}
 		FeatureSettingsSaveTest::Run(require);
+		UIPreferencesTest::Run(require);
 		{
 			RenderDoc capture;
 			auto& state = globals::stateStorage;

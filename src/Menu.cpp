@@ -2,6 +2,7 @@
 #include "FeatureSettingsScope.h"
 #include "Presets/LookProfileState.h"
 #include "Utils/Notifications.h"
+#include "Utils/UIPreferences.h"
 
 #ifndef DIRECTINPUT_VERSION
 #	define DIRECTINPUT_VERSION 0x0800
@@ -627,6 +628,7 @@ bool Menu::EnsureSettingsDirtyBaseline()
 
 void Menu::ResetSettingsDirtyState()
 {
+	pendingUIPreferences.clear();
 	settingsDirtyBaseline = json::object();
 	settingsDirtyBaselineInitialized = false;
 	settingsDirty = false;
@@ -660,9 +662,12 @@ void Menu::AcceptCurrentFeatureSettingsAsClean(const std::string& a_featureSetti
 	for (auto* feature : Feature::GetFeatureList())
 		if (feature->GetName() == a_featureSettingsName)
 			Presets::CopyFeatureProfileState(settingsDirtyBaseline, currentSettings, feature->GetShortName());
-	settingsDirty = currentSettings != settingsDirtyBaseline;
+	if (a_featureSettingsName == "Performance Overlay")
+		pendingUIPreferences.erase(a_featureSettingsName);
 	UpdateDirtySettingsSections(currentSettings);
-	ClearSettingsSaveResult();
+	settingsDirty = !dirtySettingsSections.empty();
+	if (pendingUIPreferences.empty())
+		ClearSettingsSaveResult();
 }
 
 bool Menu::SaveFirstTimeSetup()
@@ -735,7 +740,7 @@ void Menu::UpdateDirtySettingsSections(const json& currentSettings)
 	dirtySettingsSections.clear();
 	for (const auto& [name, value] : currentSettings.items()) {
 		const auto saved = settingsDirtyBaseline.find(name);
-		if (saved == settingsDirtyBaseline.end() || *saved != value)
+		if (saved == settingsDirtyBaseline.end() || !UIPreferences::SettingsEqual(name, value, *saved, pendingUIPreferences))
 			dirtySettingsSections.insert(name);
 	}
 	for (const auto& [name, value] : settingsDirtyBaseline.items()) {
@@ -760,8 +765,8 @@ void Menu::UpdateSettingsDirtyState()
 
 	json currentSettings;
 	if (CaptureCurrentSettingsSnapshot(currentSettings)) {
-		settingsDirty = currentSettings != settingsDirtyBaseline;
 		UpdateDirtySettingsSections(currentSettings);
+		settingsDirty = !dirtySettingsSections.empty();
 		if (settingsDirty && !settingsSaveMessageIsError)
 			ClearSettingsSaveResult();
 	}
@@ -1196,11 +1201,12 @@ void Menu::DrawSettings()
 		windowFlags |= ImGuiWindowFlags_NoResize;
 	}
 
+	bool keepOpen = IsEnabled;
 	const bool contentsVisible = [&] {
 		// A saved theme minimum must not override the viewport-bounded constraints.
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, minimumWindowSize);
 		const SKSE::stl::scope_exit restoreMinimum([] { ImGui::PopStyleVar(); });
-		return ImGui::Begin(title.c_str(), &IsEnabled, windowFlags);
+		return ImGui::Begin(title.c_str(), &keepOpen, windowFlags);
 	}();
 	if (contentsVisible) {
 		ImGui::SetScrollX(0.0f);
@@ -1276,11 +1282,8 @@ void Menu::DrawSettings()
 	}
 	UpdateSettingsDirtyState();
 
-	if (!IsEnabled) {
-		globals::features::upscaling.EndFoveatedMaskVisualization();
-		systemCommitLastRefreshTime = -1.0;
-		PerformanceTuningRenderer::NotifyMenuClosed();
-	}
+	if (!keepOpen)
+		CloseMenu();
 }
 
 /** Draw interface preferences and startup controls using their existing settings owners. */
@@ -1504,6 +1507,114 @@ bool Menu::HasClosedMenuOverlay() const
 	return PerformanceTuningRenderer::HasActiveMeasurements();
 }
 
+bool Menu::SetUIPreferences(const json& a_patch)
+{
+	std::string error;
+	try {
+		if (!UIPreferences::Valid(a_patch)) {
+			error = "The UI preference patch contains unsupported fields or values.";
+		} else if (!globals::state || globals::state->IsPersistentMutationBlocked() ||
+				   PerformanceTuningRenderer::HasActiveMeasurements() || ABTestingManager::GetSingleton()->IsEnabled()) {
+			error = "UI preferences cannot be changed while settings are owned by another operation.";
+		} else if (a_patch.contains("Performance Overlay") && !globals::features::performanceOverlay.loaded) {
+			error = "Performance Overlay is unavailable.";
+		} else {
+			const auto preference = [this](const std::string& section, const std::string& key) -> bool& {
+				if (section == "Performance Overlay")
+					return globals::features::performanceOverlay.settings.ShowInOverlay;
+				return key == "SkipConstraintWarning" ? settings.SkipConstraintWarning : settings.SkipClearCacheConfirmation;
+			};
+			auto pending = pendingUIPreferences;
+			bool changed = false;
+			for (const auto& [section, values] : a_patch.items()) {
+				for (const auto& [key, value] : values.items()) {
+					if (preference(section, key) != value.get<bool>()) {
+						pending[section][key] = value;
+						changed = true;
+					}
+				}
+			}
+			for (const auto& [section, values] : a_patch.items()) {
+				for (const auto& [key, value] : values.items())
+					preference(section, key) = value.get<bool>();
+			}
+			pendingUIPreferences.swap(pending);
+			if (changed)
+				RequestSettingsDirtyCheck();
+			return IsMenuSessionOpen() || SaveUIPreferences();
+		}
+	} catch (const std::exception& exception) {
+		error = exception.what();
+	} catch (...) {
+		error = "An unknown error prevented changing UI preferences.";
+	}
+	ReportSettingsSaveResult(false, error);
+	return false;
+}
+
+bool Menu::SaveUIPreferences()
+{
+	if (pendingUIPreferences.empty())
+		return true;
+	std::string error;
+	try {
+		if (ABTestingManager::GetSingleton()->IsEnabled()) {
+			error = "UI preferences cannot be saved during A/B testing.";
+		} else if (!globals::state) {
+			error = "Settings are unavailable.";
+		} else if (globals::state->IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements()) {
+			error = "UI preferences cannot be saved while settings are owned by another operation.";
+		} else {
+			// A later bulk preset/default edit supersedes an earlier explicit UI edit.
+			const json current{ { "Menu", { { "SkipConstraintWarning", settings.SkipConstraintWarning },
+											  { "SkipClearCacheConfirmation", settings.SkipClearCacheConfirmation } } },
+				{ "Performance Overlay", { { "ShowInOverlay", globals::features::performanceOverlay.settings.ShowInOverlay } } } };
+			json patch = pendingUIPreferences;
+			for (auto owner = patch.begin(); owner != patch.end();) {
+				for (auto value = owner->begin(); value != owner->end();)
+					if (*value != current.at(owner.key()).at(value.key()))
+						value = owner->erase(value);
+					else
+						++value;
+				if (owner->empty())
+					owner = patch.erase(owner);
+				else
+					++owner;
+			}
+			if (patch.empty()) {
+				pendingUIPreferences.clear();
+				RequestSettingsDirtyCheck();
+				return true;
+			}
+			// Prepare only affected baseline sections; the commit below cannot allocate.
+			json baselineUpdates = json::object();
+			if (settingsDirtyBaselineInitialized) {
+				for (const auto& [section, values] : patch.items()) {
+					const auto saved = settingsDirtyBaseline.find(section);
+					if (saved != settingsDirtyBaseline.end() && saved->is_object()) {
+						baselineUpdates[section] = *saved;
+						baselineUpdates[section].update(values);
+					}
+				}
+			}
+			if (globals::state->SaveUIPreferences(patch, error)) {
+				for (auto& [section, values] : baselineUpdates.items())
+					settingsDirtyBaseline.at(section).swap(values);
+				pendingUIPreferences.clear();
+				ReportSettingsSaveResult(true, "UI preferences saved.");
+				return true;
+			}
+		}
+	} catch (const std::exception& exception) {
+		error = exception.what();
+	} catch (...) {
+		error = "An unknown error prevented saving UI preferences.";
+	}
+	logger::warn("UI preferences were not saved: {}", error);
+	ReportSettingsSaveResult(false, "UI preferences were not saved: " + error + " Reopen and close the menu to retry.");
+	return false;
+}
+
 void Menu::OpenMenu(bool a_cancelUserMeasurement)
 {
 	if (a_cancelUserMeasurement)
@@ -1544,7 +1655,10 @@ void Menu::CloseMenu()
 		editorWindow->open = false;
 		editorWindow->UpdateOpenState();
 	}
-	IsEnabled = false;
+	if (IsEnabled) {
+		IsEnabled = false;
+		SaveUIPreferences();
+	}
 	MenuUI::SettingsSearch::CancelReveal();
 	globals::features::upscaling.EndFoveatedMaskVisualization();
 #ifdef DEVBENCH_BRIDGE_ENABLED

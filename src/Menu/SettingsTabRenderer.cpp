@@ -260,7 +260,7 @@ void SettingsTabRenderer::RenderShaderCacheActions()
 	auto& menuSettings = globals::menu->GetSettings();
 	bool skipConfirmation = menuSettings.SkipClearCacheConfirmation;
 	if (Util::Widgets::Checkbox("Skip Clear Cache Confirmation", &skipConfirmation)) {
-		menuSettings.SkipClearCacheConfirmation = skipConfirmation;
+		globals::menu->SetUIPreferences(json{ { "Menu", { { "SkipClearCacheConfirmation", skipConfirmation } } } });
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("Clear the shader cache immediately without confirmation.");

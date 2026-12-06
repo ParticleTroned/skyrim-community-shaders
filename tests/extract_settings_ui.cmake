@@ -221,3 +221,6 @@ string(REPLACE "Util::Widgets::Checkbox(" "TrackedShadowCheckbox(" source "${sou
 string(REPLACE "Util::Widgets::SliderFloat(" "TrackedShadowSlider(" source "${source}")
 extract_between("${source}" "void Skin::DrawSettings()" "
 Skin::SkinData Skin::GetCommonBufferData()" "settings_advanced_skin_under_test.h")
+
+file(READ "${PROJECT_ROOT}/src/Menu.cpp" ui_preference_source)
+extract_between("${ui_preference_source}" "bool Menu::SetUIPreferences(" "void Menu::OpenMenu(" "ui_preferences_under_test.h")

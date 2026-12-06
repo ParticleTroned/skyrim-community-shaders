@@ -1766,7 +1766,7 @@ void FeatureListRenderer::DrawMenuVisitor::RenderReactiveConstraintWarningDialog
 		if (ImGui::Button("OK", ImVec2(buttonWidth, 0))) {
 			if (g_dontShowAgainCheckbox) {
 				if (auto* menu = globals::menu) {
-					menu->GetSettings().SkipConstraintWarning = true;
+					menu->SetUIPreferences(json{ { "Menu", { { "SkipConstraintWarning", true } } } });
 				}
 			}
 			g_reactiveWarningShow = false;

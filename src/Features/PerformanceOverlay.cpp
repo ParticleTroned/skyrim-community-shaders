@@ -225,7 +225,9 @@ Feature::SettingsHeaderStatus PerformanceOverlay::GetSettingsHeaderStatus() cons
 
 void PerformanceOverlay::DrawSettingsEnabledControl()
 {
-	Util::Widgets::Checkbox("Enabled", &settings.ShowInOverlay);
+	bool enabled = settings.ShowInOverlay;
+	if (Util::Widgets::Checkbox("Enabled", &enabled))
+		globals::menu->SetUIPreferences(json{ { "Performance Overlay", { { "ShowInOverlay", enabled } } } });
 	Util::AddTooltip("Shows or hides the performance overlay.");
 }
 
@@ -326,7 +328,9 @@ void PerformanceOverlay::LoadSettings(json& j)
 
 void PerformanceOverlay::RestoreDefaultSettings()
 {
+	const bool visible = settings.ShowInOverlay;
 	this->settings = PerformanceOverlay::Settings{};
+	settings.ShowInOverlay = visible;
 	// Reset runtime buffers/state to match defaults
 	ResizeFrameHistory();
 	this->state.smoothFps = 0.0f;
@@ -416,22 +420,14 @@ void PerformanceOverlay::DrawOverlay()
 	const float defaultPad = Settings::kDefaultWindowPadding * scale;
 	const bool resetPosition = this->resetWindowPositionPending;
 	const bool resetSize = this->resetWindowSizePending;
-	if (!this->settings.PositionSet) {
-		this->settings.Position = ImVec2(defaultPad, defaultPad);
-		this->settings.PositionSet = true;
-	}
-
-	ImVec2 targetPosition = this->settings.Position;
+	ImVec2 targetPosition = settings.PositionSet ? settings.Position : ImVec2(defaultPad, defaultPad);
 	bool autoOffsetForShaderCompile = false;
 
 	const float minWindowHeight = Settings::kMinWindowHeight * scale * this->settings.TextSize;
 	ImVec2 sizeGuess = ImVec2(Settings::kDrawCallsTableWidth * scale * this->settings.TextSize, minWindowHeight);
-	if (!resetSize) {
-		if (auto* perfWin = ImGui::FindWindowByName(kOverlayWindowName);
-			perfWin && perfWin->Size.x > 0.0f && perfWin->Size.y > 0.0f) {
-			sizeGuess = perfWin->Size;
-		}
-	}
+	const auto* existingWindow = ImGui::FindWindowByName(kOverlayWindowName);
+	if (!resetSize && existingWindow && existingWindow->Size.x > 0.0f && existingWindow->Size.y > 0.0f)
+		sizeGuess = existingWindow->Size;
 	autoOffsetForShaderCompile = OverlayRenderer::MoveWindowBelowShaderCompilationStatus(targetPosition, sizeGuess, ImVec2(0.0f, 0.0f));
 
 	const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
@@ -449,9 +445,11 @@ void PerformanceOverlay::DrawOverlay()
 	const bool positionClamped = targetPosition.x != unclampedPosition.x || targetPosition.y != unclampedPosition.y;
 	const bool restoreAfterShaderCompile = !autoOffsetForShaderCompile && this->autoOffsetForShaderCompileLastFrame;
 
+	const auto* context = ImGui::GetCurrentContext();
+	const bool moving = existingWindow && (context->MovingWindow == existingWindow || context->NavWindowingTarget == existingWindow);
 	ImGui::SetNextWindowPos(
 		targetPosition,
-		resetPosition || autoOffsetForShaderCompile || restoreAfterShaderCompile || positionClamped ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+		resetPosition || autoOffsetForShaderCompile || restoreAfterShaderCompile || (positionClamped && !moving) ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
 
 	// Calculate a default/minimum size so the bottom VRAM row is not clipped on first open.
 	float minWidth = 0.0f;
@@ -492,10 +490,19 @@ void PerformanceOverlay::DrawOverlay()
 		ImGui::SetWindowPos(targetPosition, ImGuiCond_Always);
 	}
 
-	// Track if window has been moved
-	ImVec2 currentPos = ImGui::GetWindowPos();
-	if (!autoOffsetForShaderCompile && (currentPos.x != this->settings.Position.x || currentPos.y != this->settings.Position.y)) {
-		this->settings.Position = currentPos;
+	// Automatic viewport and compilation offsets must not become user placement.
+	const auto* window = ImGui::GetCurrentWindow();
+	const ImVec2 currentPos = ImGui::GetWindowPos();
+	if (!autoOffsetForShaderCompile && !resetPosition && !restoreAfterShaderCompile &&
+		((context->MovingWindow == window && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) || context->NavWindowingTarget == window) &&
+		(currentPos.x != std::trunc(targetPosition.x) || currentPos.y != std::trunc(targetPosition.y))) {
+		settings.Position = currentPos;
+		settings.PositionSet = true;
+		placementDirtyPending = true;
+	}
+	if (placementDirtyPending && !moving) {
+		placementDirtyPending = false;
+		menu->RequestSettingsDirtyCheck();
 	}
 
 	ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f * scale, 1.0f * scale));

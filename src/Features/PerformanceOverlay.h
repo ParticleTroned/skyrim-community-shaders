@@ -316,6 +316,7 @@ private:
 	std::vector<SettingsDiffEntry> settingsDiff;
 	bool settingsDiffLoaded = false;
 	bool resetWindowPositionPending = false;
+	bool placementDirtyPending = false;
 	bool resetWindowSizePending = false;
 	bool autoOffsetForShaderCompileLastFrame = false;
 	void ResetWindowPosition();

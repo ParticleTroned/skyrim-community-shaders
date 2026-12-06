@@ -500,7 +500,7 @@ namespace Util
 				// Save preference if checkbox is checked
 				if (dontAskAgainCheckbox) {
 					if (auto* menu = globals::menu) {
-						menu->GetSettings().SkipClearCacheConfirmation = true;
+						menu->SetUIPreferences(nlohmann::json{ { "Menu", { { "SkipClearCacheConfirmation", true } } } });
 					}
 				}
 

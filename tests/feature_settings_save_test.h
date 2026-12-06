@@ -171,6 +171,8 @@ namespace FeatureSettingsSaveTest
 		bool blocked = false;
 		bool Save(ConfigMode mode = ConfigMode::USER, Feature* feature = nullptr);
 		bool SaveFirstTimeSetupSettings(const json& values, std::string& error);
+		bool SaveUIPreferences(const json& values, std::string& error);
+		bool SaveSettingsPatch(const json& values, std::string& error);
 		bool IsPersistentMutationBlocked() const { return blocked; }
 		std::filesystem::path GetConfigPath(ConfigMode) { return "SettingsUser.json"; }
 		void SaveToJson(json& values, bool)
@@ -231,6 +233,55 @@ namespace FeatureSettingsSaveTest
 		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::NotFound;
 		require(state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == json{ { "Menu", single } }, "new setup writes only its owned values");
 		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
+	}
+
+	void RunUIPreferences(auto require)
+	{
+		State state;
+		std::string error;
+		const json saved{
+			{ "Menu", { { "Theme", "saved theme" }, { "SkipConstraintWarning", false } } },
+			{ "Performance Overlay", { { "ShowInOverlay", true }, { "TextSize", 1.5 } } },
+			{ "Unknown", { false, 0, nullptr } }
+		};
+		const json patch{ { "Menu", { { "SkipConstraintWarning", true }, { "SkipClearCacheConfirmation", true } } },
+			{ "Performance Overlay", { { "ShowInOverlay", false } } } };
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
+		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
+		Util::FileHelpers::file = saved;
+		auto expected = saved;
+		expected.merge_patch(patch);
+		require(state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == expected,
+			"UI preference transaction preserves all unrelated saved data");
+		const int writes = SettingsSerialization::writes;
+		require(state.SaveUIPreferences(patch, error) && SettingsSerialization::writes == writes,
+			"identical disk values avoid an atomic replacement");
+		for (const json invalid : { json::array(), json::object(), json{ { "Menu", json::object() } },
+				 json{ { "Menu", { { "Theme", false } } } }, json{ { "Menu", { { "SkipConstraintWarning", 1 } } } },
+				 json{ { "Performance Overlay", { { "ShowInOverlay", nullptr } } } } }) {
+			require(!state.SaveUIPreferences(invalid, error) && !error.empty() && Util::FileHelpers::file == expected,
+				"invalid UI fields or types cannot mutate disk");
+		}
+		for (const json invalidDisk : { json::array(), json{ { "Menu", nullptr } },
+				 json{ { "Performance Overlay", 42 } }, json{ { "Preset Compatibility", false } } }) {
+			Util::FileHelpers::file = invalidDisk;
+			require(!state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == invalidDisk,
+				"malformed saved owners retain their original file");
+		}
+		Util::FileHelpers::file = saved;
+		state.blocked = true;
+		require(!state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == saved, "busy writer retains settings");
+		state.blocked = false;
+		SettingsSerialization::fail = true;
+		require(!state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == saved, "failed replacement retains settings");
+		SettingsSerialization::fail = false;
+		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Error;
+		require(!state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == saved, "failed read retains settings");
+		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json{ { "Preset Compatibility", false } }, Plugin::VERSION_LABEL));
+		require(!state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == saved, "loaded rejection blocks preference saves");
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
+		require(state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == expected, "valid retry applies the complete patch");
 	}
 
 	void Run(auto require)
@@ -333,6 +384,7 @@ namespace FeatureSettingsSaveTest
 		require(state.Save(State::ConfigMode::USER, &vr) && Util::FileHelpers::file["Reverse Z"]["EnableReverseZBuffer"] == false && reverseZ.notified == 2,
 			"saving VR preserves retained Reverse Z settings when its package is unavailable");
 		RunSetup(require);
+		RunUIPreferences(require);
 		Feature::features.clear();
 	}
 }

@@ -82,6 +82,7 @@
 #include "Utils/SettingsOverlay.h"
 #include "Utils/SphericalHarmonics.h"
 #include "Utils/TracyZones.h"
+#include "Utils/UIPreferences.h"
 #include "Utils/WorldLoadTransitionPolicy.h"
 #include "WeatherManager.h"
 #include "WeatherVariableRegistry.h"
@@ -1984,36 +1985,62 @@ bool State::SaveFirstTimeSetupSettings(const json& a_values, std::string& a_erro
 			a_error = "The setup settings are incomplete.";
 			return false;
 		}
+		return SaveSettingsPatch(json{ { "Menu", a_values } }, a_error);
+	} catch (const std::exception& error) {
+		a_error = error.what();
+	} catch (...) {
+		a_error = "An unknown error prevented saving setup settings.";
+	}
+	return false;
+}
+
+bool State::SaveUIPreferences(const json& a_values, std::string& a_error)
+{
+	a_error.clear();
+	if (!UIPreferences::Valid(a_values)) {
+		a_error = "The UI preference patch contains unsupported fields or values.";
+		return false;
+	}
+	if (IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements()) {
+		a_error = "UI preferences cannot be saved while settings are owned by another operation.";
+		return false;
+	}
+	return SaveSettingsPatch(a_values, a_error);
+}
+
+bool State::SaveSettingsPatch(const json& a_patch, std::string& a_error)
+{
+	try {
 		const auto compatibility = PresetCompatibility::GetPublished();
 		if (!compatibility.ShouldApply()) {
 			a_error = compatibility.message;
 			return false;
 		}
-
 		const auto configPath = GetConfigPath(ConfigMode::USER);
 		json saved = json::object();
 		if (Util::FileHelpers::ReadJsonFile(configPath, saved, a_error) == Util::FileHelpers::JsonFileReadResult::Error)
 			return false;
 		if (!PresetCompatibility::PrepareUserSave(saved, Plugin::VERSION_LABEL, false, a_error))
 			return false;
-		if (saved.contains("Menu") && !saved.at("Menu").is_object()) {
-			a_error = "The saved Menu settings are not a JSON object.";
-			return false;
-		}
-
 		bool changed = false;
-		auto& savedMenu = saved["Menu"];
-		for (const auto& [key, value] : a_values.items()) {
-			if (!savedMenu.contains(key) || savedMenu.at(key) != value) {
-				savedMenu[key] = value;
-				changed = true;
+		for (const auto& [section, values] : a_patch.items()) {
+			if (saved.contains(section) && !saved.at(section).is_object()) {
+				a_error = "The saved " + section + " settings are not a JSON object.";
+				return false;
+			}
+			auto& target = saved[section];
+			for (const auto& [key, value] : values.items()) {
+				if (!target.contains(key) || target.at(key) != value) {
+					target[key] = value;
+					changed = true;
+				}
 			}
 		}
 		return !changed || SettingsSerialization::WriteFileAtomic(configPath, saved, a_error);
 	} catch (const std::exception& error) {
 		a_error = error.what();
 	} catch (...) {
-		a_error = "An unknown error prevented saving setup settings.";
+		a_error = "An unknown error prevented saving settings.";
 	}
 	return false;
 }

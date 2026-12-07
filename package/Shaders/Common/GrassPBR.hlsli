@@ -121,7 +121,6 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if (newModel)
 		faceNormal = GrassSurface::FaceNormal(input.WorldPosition.xyz, SafeNormalizeLighting(-input.WorldPosition.xyz, float3(0, 0, 1)), SafeNormalizeLighting(input.VertexNormal.xyz, float3(0, 0, 1), EPSILON_LENGTH_SQ));
 	float4 baseColor = TexBaseSampler.SampleBias(SampBaseSampler, input.TexCoord.xy, SharedData::MipBias);
-	baseColor.xyz = Color::PBRDiffuse(baseColor.xyz);
 
 #if defined(RENDER_DEPTH)
 	float diffuseAlpha = input.Color.w * baseColor.w;
@@ -137,6 +136,8 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.PS.w = diffuseAlpha;
 	return psout;
 #else
+	baseColor.xyz = Color::PBRDiffuse(baseColor.xyz);
+
 	if (SharedData::ShouldDisableTerrainVertexColors())
 		input.Color.xyz = 1;
 

@@ -678,12 +678,6 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 	float4 baseColor;
 	if (billboard) {
 		baseColor = SampleGrassLightingBaseColor(input, complex, pbrTexture);
-		if (pbrTexture)
-			baseColor.xyz = Color::PBRDiffuse(baseColor.xyz);
-		else
-			baseColor.xyz = Color::Diffuse(baseColor.xyz);
-		if (SharedData::grassLightingSettings.Enabled && ((!complex && !pbrTexture) || SharedData::grassLightingSettings.OverrideComplexGrassSettings))
-			baseColor.xyz *= SharedData::grassLightingSettings.BasicGrassBrightness;
 	} else {
 		baseColor = TexBaseSampler.SampleBias(SampBaseSampler, input.TexCoord.xy, SharedData::MipBias);
 	}
@@ -736,6 +730,13 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 
 	float3 normal = -normalize(cross(ddx_coarse(input.WorldPosition.xyz), ddy_coarse(input.WorldPosition.xyz)));
 	if (billboard) {
+		if (pbrTexture)
+			baseColor.xyz = Color::PBRDiffuse(baseColor.xyz);
+		else
+			baseColor.xyz = Color::Diffuse(baseColor.xyz);
+		if (SharedData::grassLightingSettings.Enabled && ((!complex && !pbrTexture) || SharedData::grassLightingSettings.OverrideComplexGrassSettings))
+			baseColor.xyz *= SharedData::grassLightingSettings.BasicGrassBrightness;
+
 		// Authored upward tilt keeps vertical cards lit by overhead sunlight.
 #		ifdef GRASS_LIGHTING
 		float3 billboardNormal = normalize(input.VertexNormal.xyz);
@@ -933,8 +934,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	bool complex;
 	float4 baseColor = SampleGrassLightingBaseColor(input, complex);
 
-	baseColor.xyz = Color::Diffuse(baseColor.xyz);
-
 #		if defined(RENDER_DEPTH) || defined(DO_ALPHA_TEST)
 	float diffuseAlpha = input.Color.w * baseColor.w;
 	if ((diffuseAlpha - AlphaTestRefRS) < 0) {
@@ -947,6 +946,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.PS.xyz = input.Depth.xxx / input.Depth.yyy;
 	psout.PS.w = diffuseAlpha;
 #		else
+	baseColor.xyz = Color::Diffuse(baseColor.xyz);
+
 	if (SharedData::ShouldDisableTerrainVertexColors())
 		input.Color.xyz = 1;
 

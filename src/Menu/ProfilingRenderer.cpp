@@ -843,6 +843,7 @@ bool ProfilingRenderer::RenderFeatureTimingGraph(const std::string& featurePrefi
 		return false;
 
 	std::vector<legit::ProfilerTask> tasks;
+	tasks.reserve(data.entries.size());
 	double accumulated = 0.0;
 	for (const auto& e : data.entries) {
 		legit::ProfilerTask task;

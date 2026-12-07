@@ -160,19 +160,34 @@ int main() {
         method = block(source, "void GrassBucketRenderer::Impl::ReadNativeSettings(")
         driver = r'''
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
+#include "Features/GrassOptimizations/GrassFadePolicy.h"
 namespace RE {
-    struct Setting { float value; float GetFloat() const { return value; } };
+    unsigned reads = 0, lookups = 0;
+    struct Setting { float value; float GetFloat() const { ++reads; return value; } };
     std::map<std::string, Setting> ini;
     Setting* GetINISetting(const char* key) {
+        ++lookups;
         const auto entry = ini.find(key); return entry == ini.end() ? nullptr : &entry->second;
     }
 }
+namespace globals {
+    struct State { std::atomic_uint32_t frameCountAtomic{UINT32_MAX}; } stateStorage;
+    State* state = &stateStorage;
+}
 struct GrassBucketRenderer { struct Impl {
-    float nativeRenderDistance = 8000, fadeInSeconds = 0;
+    float nativeRenderDistance = 8000;
     bool nativeSettingsReady = false;
+    uint32_t nativeSettingsFrame = 0;
+    RE::Setting* fadeInSetting = nullptr;
+    GrassPolicy::FadePolicy fadePolicy;
     void ReadNativeSettings();
 }; };
 METHOD
@@ -182,14 +197,35 @@ int main() {
     RE::ini["fGrassFadeRange:Grass"].value = 0;
     RE::ini["fGrassFadeInTime:Grass"].value = .25f;
     state.ReadNativeSettings();
-    if (!state.nativeSettingsReady || state.nativeRenderDistance != 40000 || state.fadeInSeconds != .25f) return 1;
-    for (float invalid : {-1.f, INFINITY, NAN, 100001.f}) {
-        for (auto& [key, setting] : RE::ini) setting.value = invalid;
-        state.ReadNativeSettings();
-        if (state.nativeRenderDistance != 8000 || state.fadeInSeconds != 0) return 2;
+    if (!state.nativeSettingsReady || state.nativeRenderDistance != 40000 || state.fadePolicy.Evaluate(.125f) != .5f) return 1;
+    if (RE::lookups != 3 || RE::reads != 3) return 2;
+    RE::ini["fGrassFadeInTime:Grass"].value = 2.f;
+    state.ReadNativeSettings();
+    if (RE::reads != 3 || state.fadePolicy.Evaluate(.125f) != .5f) return 3;
+    ++globals::state->frameCountAtomic;
+    std::mutex captureMutex;
+    {
+        std::vector<std::jthread> workers;
+        for (int i = 0; i < 16; ++i) workers.emplace_back([&] {
+            std::scoped_lock lock(captureMutex);
+            state.ReadNativeSettings();
+            if (state.fadePolicy.Evaluate(.25f) != .125f) std::terminate();
+        });
     }
+    if (RE::lookups != 3 || RE::reads != 4) return 4;
+    for (float invalid : {-1.f, INFINITY, NAN, 100001.f}) {
+        ++globals::state->frameCountAtomic;
+        RE::ini["fGrassFadeInTime:Grass"].value = invalid;
+        state.ReadNativeSettings();
+        if (state.fadePolicy.Evaluate(0.f) != 1.f || state.nativeRenderDistance != 40000) return 5;
+        for (auto& [key, setting] : RE::ini) setting.value = invalid;
+        state.nativeSettingsReady = false;
+        state.ReadNativeSettings();
+        if (state.nativeRenderDistance != 8000 || state.fadePolicy.Evaluate(0.f) != 1.f) return 6;
+    }
+    state.nativeSettingsReady = false;
     RE::ini.clear(); state.ReadNativeSettings();
-    if (state.nativeRenderDistance != 8000 || state.fadeInSeconds != 0) return 3;
+    if (state.nativeRenderDistance != 8000 || state.fadePolicy.Evaluate(0.f) != 1.f) return 7;
 }
 '''.replace("METHOD", method)
         result = self.compile_and_run(driver, False)
@@ -910,8 +946,6 @@ struct GrassBucketRenderer {
         std::map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
         std::vector<std::shared_ptr<const QueuedGroup>> queuedGroups;
         uint64_t queuedEpoch = 1;
-        bool nativeSettingsReady = false;
-        void ReadNativeSettings() { nativeSettingsReady = true; }
         void UnassignQueue(Source&);
         const QueuedGroup* QueuedFor(RE::BSMultiStreamInstanceTriShape*, uint32_t) const;
         const QueuedGroup* QueuedFor(const Lifetime&, uint32_t) const;

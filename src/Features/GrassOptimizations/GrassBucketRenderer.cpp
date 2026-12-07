@@ -13,6 +13,7 @@
 #include "GrassCullingHierarchy.h"
 #include "GrassD3DState.h"
 #include "GrassFadeHistory.h"
+#include "GrassFadePolicy.h"
 #include "GrassFrustum.h"
 #include "GrassHiZ.h"
 #include "GrassHiZPolicy.h"
@@ -28,6 +29,7 @@
 #include "State.h"
 #include "TruePBR.h"
 #include "Util.h"
+#include "Utils/Finite.h"
 #include "Utils/LazyShader.h"
 #include "Utils/ShaderCompiler.h"
 #include <DirectXPackedVector.h>
@@ -1052,11 +1054,13 @@ struct GrassBucketRenderer::Impl
 	FrustumParameters frustumData;
 	float nativeRenderDistance = 8000.0f;
 	bool nativeSettingsReady = false;
+	uint32_t nativeSettingsFrame = 0;
+	RE::Setting* fadeInSetting = nullptr;
+	GrassPolicy::FadePolicy fadePolicy;
 	uint32_t frame = UINT32_MAX;
 	uint64_t residentRecordBytes = 0;
 	bool installed = false;
 	std::atomic_bool failed{ false };
-	float fadeInSeconds = 0;
 	RE::BSMultiStreamInstanceTriShape* current = nullptr;
 	RE::BSRenderPass* currentSetupPass = nullptr;
 	RE::BSShader* currentNativeShader = nullptr;
@@ -1137,6 +1141,7 @@ struct GrassBucketRenderer::Impl
 #endif
 	bool RefreshSource(RE::BSMultiStreamInstanceTriShape* shape, bool nativeVisible);
 	void CaptureAttachedLocked(uint64_t attachedEpoch, uint32_t now);
+	/** @brief Refresh once per active frame while captureMutex is held exclusively. */
 	void ReadNativeSettings();
 	/** @brief Borrow a frame owner only while captureMutex is locked. */
 	const QueuedGroup* QueuedFor(const Lifetime& lifetime, uint32_t now) const;
@@ -1498,6 +1503,7 @@ void GrassBucketRenderer::Impl::MakeNativeVisibleLocked(RE::BSMultiStreamInstanc
 	if (!property || property->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSGrassShaderProperty }.get())
 		return;
 	auto& data = GrassRuntime::GetPropertyData(static_cast<RE::BSGrassShaderProperty*>(property), globals::game::isVR);
+	ReadNativeSettings();
 	data.fadeAlphas.resize(runtime.instanceGroups.size());
 	for (uint32_t group = 0; group < runtime.instanceGroups.size(); ++group) {
 		auto live = runtime.instanceGroups[group];
@@ -1505,7 +1511,7 @@ void GrassBucketRenderer::Impl::MakeNativeVisibleLocked(RE::BSMultiStreamInstanc
 			continue;
 		const auto time = identity->second.first->fadeHistory.Start(live->vertexBuffer);
 		live->isVisible = true;
-		data.fadeAlphas[group] = fadeInSeconds > 0 ? std::clamp((globals::state->timer - time) / fadeInSeconds, 0.0f, 1.0f) : 1.0f;
+		data.fadeAlphas[group] = fadePolicy.Evaluate(globals::state->timer - time);
 	}
 	if (found != residents.end())
 		found->second.nativeVisibleFrame = now;
@@ -1541,8 +1547,6 @@ bool GrassBucketRenderer::QueueVisible(RE::BSMultiStreamInstanceTriShape* shape,
 	const auto now = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
 	const bool batching = globals::features::grassOptimizations.IsCrossCellBatchingEnabled();
 	const GrassRuntime::GroupReadLock groupsLock;
-	if (!impl->nativeSettingsReady)
-		impl->ReadNativeSettings();
 	std::shared_ptr<QueueGroup> queue;
 	{
 		std::shared_lock lock(impl->captureMutex);
@@ -1692,6 +1696,7 @@ bool GrassBucketRenderer::Impl::RefreshSource(RE::BSMultiStreamInstanceTriShape*
 		}
 		unchanged &= groupIndex == cached.groups.size();
 		if (unchanged) {
+			ReadNativeSettings();
 			if (nativeVisible)
 				cached.nativeVisibleFrame = UINT64_MAX;
 			groupIndex = 0;
@@ -1700,7 +1705,7 @@ bool GrassBucketRenderer::Impl::RefreshSource(RE::BSMultiStreamInstanceTriShape*
 				if (!group || !group->instanceCount)
 					continue;
 				auto& snapshot = cached.groups[groupIndex++];
-				const float fade = fadeInSeconds > 0 ? std::clamp((globals::state->timer - snapshot.birthTime) / fadeInSeconds, 0.0f, 1.0f) : 1.0f;
+				const float fade = fadePolicy.Evaluate(globals::state->timer - snapshot.birthTime);
 				snapshot.visible = nativeVisible && group->isVisible;
 				snapshot.fade = snapshot.visible && index < grassData.fadeAlphas.size() ? grassData.fadeAlphas[uint32_t(index)] : fade;
 				if (!std::isfinite(snapshot.fade))
@@ -1900,11 +1905,12 @@ bool GrassBucketRenderer::CaptureVisible(RE::BSMultiStreamInstanceTriShape* shap
 				source.queue = previous.queue;
 		}
 		const auto now = globals::state->timer;
+		impl->ReadNativeSettings();
 		for (auto& group : source.groups) {
 			const auto born = source.lifetime->fadeHistory.Capture(group.identity);
 			group.birthTime = born;
 			if (!group.visible)
-				group.fade = impl->fadeInSeconds > 0 ? std::clamp((now - born) / impl->fadeInSeconds, 0.0f, 1.0f) : 1.0f;
+				group.fade = impl->fadePolicy.Evaluate(now - born);
 		}
 		const uint64_t nextCpuBytes = impl->cpuRecordBytes - previousBytes + source.cpuRecordBytes;
 		impl->EraseResident(shape);
@@ -1928,21 +1934,31 @@ bool GrassBucketRenderer::CaptureVisible(RE::BSMultiStreamInstanceTriShape* shap
 
 void GrassBucketRenderer::Impl::ReadNativeSettings()
 {
-	const auto iniFloat = [](const char* key, float fallback) {
-		auto setting = RE::GetINISetting(key);
-		const auto value = setting ? setting->GetFloat() : fallback;
-		return std::isfinite(value) && value >= 0 && value <= 100000 ? value : fallback;
-	};
-	nativeRenderDistance = std::max(1.0f, iniFloat("fGrassStartFadeDistance:Grass", 6000) + iniFloat("fGrassFadeRange:Grass", 2000));
-	fadeInSeconds = iniFloat("fGrassFadeInTime:Grass", 0);
-	nativeSettingsReady = true;
+	const auto now = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
+	if (nativeSettingsReady && nativeSettingsFrame == now)
+		return;
+	if (!nativeSettingsReady) {
+		const auto iniFloat = [](const char* key, float fallback) {
+			auto setting = RE::GetINISetting(key);
+			const auto value = setting ? setting->GetFloat() : fallback;
+			return Util::IsFinite(value) && value >= 0 && value <= 100000 ? value : fallback;
+		};
+		nativeRenderDistance = std::max(1.0f, iniFloat("fGrassStartFadeDistance:Grass", 6000) + iniFloat("fGrassFadeRange:Grass", 2000));
+		fadeInSetting = RE::GetINISetting("fGrassFadeInTime:Grass");
+		nativeSettingsReady = true;
+	}
+	fadePolicy.Update(fadeInSetting ? fadeInSetting->GetFloat() : 0);
+	nativeSettingsFrame = now;
 }
 
 void GrassBucketRenderer::SetupResources()
 {
 	try {
 		// Grass plugins finish applying their INI overrides before the first visibility pass.
-		impl->nativeSettingsReady = false;
+		{
+			std::scoped_lock lock(impl->captureMutex);
+			impl->nativeSettingsReady = false;
+		}
 		impl->textureCache.Reset();
 		DX::ThrowIfFailed(globals::d3d::context->QueryInterface(__uuidof(ID3D11DeviceContext1), impl->context.put_void()));
 		D3D11_SUBRESOURCE_DATA data{};
@@ -2076,6 +2092,7 @@ void GrassBucketRenderer::Impl::PrepareFrame()
 	PollCounters();
 #endif
 	std::unique_lock lock(captureMutex);
+	ReadNativeSettings();
 	std::erase_if(queues, [](const auto& entry) { return entry.second.expired(); });
 	for (size_t index = 0; index < residents.size();) {
 		auto it = residents.begin() + index;
@@ -2449,6 +2466,7 @@ void GrassBucketRenderer::Impl::EndBackgroundPreparation(const GrassPolicy::Sett
 // The caller holds captureMutex so native fades and generation snapshots agree.
 void GrassBucketRenderer::Impl::RefreshFades()
 {
+	ReadNativeSettings();
 	for (auto& bucket : buckets) {
 		if (bucket.sources.front().queue->queuedFrame != frame)
 			continue;
@@ -2457,7 +2475,7 @@ void GrassBucketRenderer::Impl::RefreshFades()
 			const auto& live = residents.at(source.identity);
 			auto& group = source.groups[run.firstGroup];
 			group.fade = live.capturedFrame == frame ? live.groups[run.firstGroup].fade :
-			                                           (fadeInSeconds > 0 ? std::clamp((globals::state->timer - group.birthTime) / fadeInSeconds, 0.0f, 1.0f) : 1.0f);
+			                                           fadePolicy.Evaluate(globals::state->timer - group.birthTime);
 		}
 	}
 }

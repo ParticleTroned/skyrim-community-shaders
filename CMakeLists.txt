@@ -2829,6 +2829,7 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/light_list_search.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/light_editor_decisions.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/editor_focus.cmake")
+    include("${PROJECT_SOURCE_DIR}/tests/editor_time.cmake")
     add_controller_test(
         light_attach_gate_test
         LightAttachGate

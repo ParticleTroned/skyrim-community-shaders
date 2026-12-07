@@ -1375,7 +1375,7 @@ void EditorWindow::RenderUI()
 		}
 
 		if (hasPauseButton) {
-			bool isPaused = IsTimePaused();
+			bool isPaused = restorePauseAfterMenu || IsTimePaused();
 			if (DrawToggleIconButton("##GlobalPauseTime", menu->uiIcons.pauseTime.texture, isPaused, pauseButtonX))
 				TogglePause();
 			Util::AddTooltip(isPaused ? "Resume Time" : "Pause Time");
@@ -1642,6 +1642,8 @@ void EditorWindow::UpdateOpenState()
 		viewportImageRect = {};
 		RestoreVanityCamera();
 		previewResourceReleasePending.store(true, std::memory_order_release);
+		if (IsTimePaused())
+			logger::info("[CSEditor] Closed with time still manually paused");
 	}
 
 	wasOpen = open;
@@ -2261,12 +2263,18 @@ void EditorWindow::UnlockWeather()
 
 void EditorWindow::PauseTime()
 {
-	if (timePaused)
+	if (timeRunningForMenu) {
+		restorePauseAfterMenu = true;
+		SetTimeRunningForMenu(true);
 		return;
+	}
 
 	auto calendar = globals::game::calendar ? globals::game::calendar : RE::Calendar::GetSingleton();
 	if (calendar && calendar->timeScale) {
-		savedTimeScale = calendar->timeScale->value;
+		const float scale = calendar->timeScale->value;
+		if (timePaused && scale == 0.0f)
+			return;
+		savedTimeScale = std::isfinite(scale) && scale > 0.0f ? scale : kVanillaTimeScale;
 		calendar->timeScale->value = 0.0f;
 		timePaused = true;
 		logger::info("Time paused (saved timescale: {})", savedTimeScale);
@@ -2275,15 +2283,42 @@ void EditorWindow::PauseTime()
 
 void EditorWindow::ResumeTime()
 {
+	restorePauseAfterMenu = false;
+	if (timeRunningForMenu) {
+		SetTimeRunningForMenu(true);
+		return;
+	}
 	if (!timePaused)
 		return;
 
 	auto calendar = globals::game::calendar ? globals::game::calendar : RE::Calendar::GetSingleton();
 	if (calendar && calendar->timeScale) {
-		calendar->timeScale->value = savedTimeScale;
+		// A running clock belongs to its latest writer, not to our stale pause flag.
+		if (calendar->timeScale->value == 0.0f) {
+			calendar->timeScale->value = savedTimeScale;
+			logger::info("Time resumed (timescale: {})", savedTimeScale);
+		}
 		timePaused = false;
-		logger::info("Time resumed (timescale: {})", savedTimeScale);
 	}
+}
+
+void EditorWindow::TogglePause()
+{
+	if (restorePauseAfterMenu || IsTimePaused())
+		ResumeTime();
+	else
+		PauseTime();
+}
+
+bool EditorWindow::IsTimePaused() const
+{
+	if (!timePaused)
+		return false;
+	auto calendar = globals::game::calendar ? globals::game::calendar : RE::Calendar::GetSingleton();
+	if (!calendar || !calendar->timeScale)
+		return false;
+	timePaused = calendar->timeScale->value == 0.0f;
+	return timePaused;
 }
 
 void EditorWindow::ResetTimeScale()
@@ -2291,6 +2326,7 @@ void EditorWindow::ResetTimeScale()
 	auto calendar = globals::game::calendar ? globals::game::calendar : RE::Calendar::GetSingleton();
 	if (!calendar || !calendar->timeScale)
 		return;
+	timePaused = !timeRunningForMenu && timePaused && calendar->timeScale->value == 0.0f;
 	if (timePaused)
 		savedTimeScale = kVanillaTimeScale;
 	else
@@ -2319,28 +2355,28 @@ namespace
 void EditorWindow::SetTimeRunningForMenu(bool a_needsRunningTime)
 {
 	auto calendar = globals::game::calendar ? globals::game::calendar : RE::Calendar::GetSingleton();
-	if (!calendar || !calendar->timeScale)
-		return;
+	if (calendar && calendar->timeScale && calendar->timeScale->value != 0.0f)
+		timePaused = false;
 
 	if (a_needsRunningTime) {
-		if (timeRestoredForMenu || calendar->timeScale->value != 0.0f)
+		if (!timeRunningForMenu) {
+			restorePauseAfterMenu = timePaused;
+			timeRunningForMenu = true;
+		}
+		if (!calendar || !calendar->timeScale)
 			return;
 
-		// Only re-pause afterwards if the pause is ours. A zero timescale set by a stale save,
-		// console command, or another mod stays restored so it cannot freeze the game again.
-		wasPausedBeforeMenu = timePaused;
-		if (savedTimeScale <= 0.0f)
-			savedTimeScale = kVanillaTimeScale;
-		if (timePaused)
-			ResumeTime();
-		else
-			calendar->timeScale->value = std::max(savedTimeScale, kVanillaTimeScale);
-		timeRestoredForMenu = true;
-	} else if (timeRestoredForMenu) {
-		if (wasPausedBeforeMenu)
+		// An externally stopped clock must run for these menus without acquiring pause ownership.
+		const float scale = calendar->timeScale->value;
+		if (!std::isfinite(scale) || scale <= 0.0f)
+			calendar->timeScale->value = timePaused ? savedTimeScale : std::max(savedTimeScale, kVanillaTimeScale);
+		timePaused = false;
+	} else if (timeRunningForMenu) {
+		timeRunningForMenu = false;
+		const bool restore = restorePauseAfterMenu;
+		restorePauseAfterMenu = false;
+		if (restore)
 			PauseTime();
-		timeRestoredForMenu = false;
-		wasPausedBeforeMenu = false;
 	}
 }
 
@@ -2407,15 +2443,14 @@ void EditorWindow::DrawTimeControls()
 		return;
 
 	// An external timescale change (console, another mod, or the menu guard) overrides our pause.
-	if (timePaused && calendar->timeScale->value > 0.0f)
-		timePaused = false;
+	timePaused = timePaused && calendar->timeScale->value == 0.0f;
 
 	const float framePadX = ImGui::GetStyle().FramePadding.x * 2.0f;
 	const float buttonWidth = std::max({ ImGui::CalcTextSize("Resume Time").x,
 								  ImGui::CalcTextSize("Pause Time").x,
 								  ImGui::CalcTextSize("Reset Speed").x }) +
 	                          framePadX;
-	if (ImGui::Button(timePaused ? "Resume Time" : "Pause Time", ImVec2(buttonWidth, 0)))
+	if (ImGui::Button(timePaused || restorePauseAfterMenu ? "Resume Time" : "Pause Time", ImVec2(buttonWidth, 0)))
 		TogglePause();
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::Text("Pause or resume game time progression");

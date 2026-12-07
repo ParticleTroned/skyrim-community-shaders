@@ -172,11 +172,14 @@ public:
 	/** Forces weather on the engine thread, preserving locks and refreshing sky visuals. */
 	static void ForceWeather(RE::Sky* a_sky, RE::TESWeather* a_weather, bool a_override);
 
+	/** Pause now, or defer the request while a time-sensitive menu needs a running clock. */
 	void PauseTime();
+	/** Release an owned pause and cancel any deferred pause without replacing an external speed. */
 	void ResumeTime();
-	inline void TogglePause() { timePaused ? ResumeTime() : PauseTime(); }
+	void TogglePause();
 	void ResetTimeScale();
-	bool IsTimePaused() const { return timePaused; }
+	/** Report an actual editor-owned pause, excluding deferred requests and unavailable clocks. */
+	bool IsTimePaused() const;
 	void SetTimeRunningForMenu(bool a_needsRunningTime);
 
 	class MenuOpenCloseEventHandler : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
@@ -314,11 +317,11 @@ private:
 	Widget* FindWidgetByIdentity(std::string_view identity);
 
 	// Time control state
-	bool timePaused = false;
+	mutable bool timePaused = false;
 	float savedTimeScale = kVanillaTimeScale;
 	float timeScaleSlider = kVanillaTimeScale;
-	bool timeRestoredForMenu = false;
-	bool wasPausedBeforeMenu = false;
+	bool timeRunningForMenu = false;
+	bool restorePauseAfterMenu = false;
 
 	// Sorting state
 	enum class SortColumn

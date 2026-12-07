@@ -1,0 +1,6 @@
+include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+file(READ "${PROJECT_ROOT}/src/CSEditor/EditorWindow.cpp" editor)
+extract_between("${editor}" "void EditorWindow::PauseTime()" "\nnamespace\n{" "editor_time_actions.h")
+extract_between("${editor}" "void EditorWindow::SetTimeRunningForMenu(" "\nRE::BSEventNotifyControl" "editor_time_menu.h")
+extract_between("${editor}" "void EditorWindow::UpdateOpenState()" "\nvoid EditorWindow::ReleasePendingPreviewResources()" "editor_time_close.h")

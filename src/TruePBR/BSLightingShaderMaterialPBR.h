@@ -106,6 +106,8 @@ public:
 
 	const RE::NiColor& GetFuzzColor() const;
 	float GetFuzzWeight() const;
+	/** @brief Return authored fuzz roughness, or -1 to use sampled base roughness. */
+	float GetFuzzRoughness() const;
 
 	const GlintParameters& GetGlintParameters() const;
 

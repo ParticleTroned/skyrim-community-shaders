@@ -1335,6 +1335,7 @@ bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::B
 			PBRProjectedUVParams1[0] = pbrMaterial->GetProjectedMaterialBaseColorScale()[0];
 			PBRProjectedUVParams1[1] = pbrMaterial->GetProjectedMaterialBaseColorScale()[1];
 			PBRProjectedUVParams1[2] = pbrMaterial->GetProjectedMaterialBaseColorScale()[2];
+			PBRProjectedUVParams1[3] = pbrMaterial->GetFuzzRoughness();
 			shadowState->SetPSConstant(PBRProjectedUVParams1, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.MaterialObjectRGBScale);
 
 			std::array<float, 4> PBRProjectedUVParams2{};
@@ -1513,6 +1514,10 @@ bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::B
 					PBRParams3[2] = pbrMaterial->GetFuzzColor().blue;
 					PBRParams3[3] = pbrMaterial->GetFuzzWeight();
 					shadowState->SetPSConstant(PBRParams3, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.MultiLayerParallaxData);
+					if ((lightingFlags & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ProjectedUV)) == 0) {
+						const std::array<float, 4> fuzzMaterialParams{ 1.f, 1.f, 1.f, pbrMaterial->GetFuzzRoughness() };
+						shadowState->SetPSConstant(fuzzMaterialParams, RE::BSGraphics::ConstantGroupLevel::PerMaterial, lightingPSConstants.MaterialObjectRGBScale);
+					}
 				} else {
 					if (pbrMaterial->GetGlintParameters().enabled) {
 						shaderFlags.set(PBRShaderFlags::Glint);

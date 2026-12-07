@@ -1,4 +1,5 @@
 #include "EditorWindow.h"
+#include "Features/Skin/Profiles.h"
 #include "Utils/Notifications.h"
 
 #include "Features/CSEditor.h"
@@ -230,7 +231,7 @@ void EditorWindow::ShowObjectsWindow()
 			// List of categories
 			const char* categories[] = { "Weather", "ImageSpace", "Lighting Template", "Cell Lighting",
 				"Volumetric Lighting", "Shader Particle Geometry", "Lens Flare", "Visual Effect",
-				"Interior Only", "Light Editor" };
+				"Interior Only", "Light Editor", "Skin Editor" };
 			for (int i = 0; i < IM_ARRAYSIZE(categories); ++i) {
 				// Highlight the selected category
 				if (ImGui::Selectable(categories[i], m_selectedCategory == categories[i])) {
@@ -255,6 +256,13 @@ void EditorWindow::ShowObjectsWindow()
 				return;
 			}
 
+			if (m_selectedCategory == "Skin Editor") {
+				SkinProfiles::Get().Draw(globals::features::skin);
+				ImGui::EndChild();
+				ImGui::EndTable();
+				ImGui::End();
+				return;
+			}
 			if (m_selectedCategory == "Light Editor") {
 				lightEditor.DrawSettings();
 				ImGui::EndChild();
@@ -1408,6 +1416,7 @@ void EditorWindow::RenderUI()
 	lightEditor.GatherLights();
 	ShowObjectsWindow();
 	lightEditor.DrawDiscardPrompt();
+	SkinProfiles::Get().DrawClosePrompt();
 
 	if (settings.showViewport) {
 		CSXEditorLayout::ApplyDefaults(layout->viewport, layoutCond);
@@ -1579,6 +1588,8 @@ void EditorWindow::OpenCellLightingWidget(RE::TESObjectCELL* cell, bool showNoti
 
 bool EditorWindow::RequestClose()
 {
+	if (!SkinProfiles::Get().RequestClose())
+		return false;
 	return lightEditor.RequestDiscard([this] { open = false; });
 }
 

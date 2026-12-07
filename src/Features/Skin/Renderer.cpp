@@ -1,4 +1,5 @@
 #include "Features/Skin.h"
+#include "Profiles.h"
 
 #include "Globals.h"
 #include "ShaderCache.h"
@@ -166,6 +167,9 @@ void Skin::LoadDetailTexture()
 void Skin::SetupResources()
 {
 	ResetResources();
+	SkinProfiles::ResetIfCreated();
+	profileGeometryCB.reset();
+	hasPreviousProfileData = false;
 	perGeometryCB.reset();
 	detailTexture = nullptr;
 	detailSampler = nullptr;
@@ -191,6 +195,16 @@ void Skin::SetupResources()
 
 void Skin::Prepass()
 {
+	if (settings.EnableSkin && resourceError.empty() && SkinProfiles::Enabled()) {
+		try {
+			if (!profileGeometryCB)
+				profileGeometryCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<ProfileGeometryData>(false), "Skin::ProfileGeometry");
+			SkinProfiles::Get().Prepass(*this);
+		} catch (const std::exception& error) {
+			SkinProfiles::SetEnabled(false);
+			logger::warn("Skin profile resources unavailable: {}", error.what());
+		}
+	}
 	if (!settings.EnableSkin || !resourceError.empty() || pendingTextureCount == 0 ||
 		(hasTextureLoadFrame && lastTextureLoadFrame == globals::state->frameCount))
 		return;
@@ -273,6 +287,8 @@ void Skin::BeginPass(RE::BSRenderPass* a_pass)
 		return;
 	pendingViews = {};
 	pendingThickness = nullptr;
+	pendingDetail = nullptr;
+	pendingProfile = false;
 	useDetailSampler = false;
 	PerGeometryData data{};
 	data.flags.w = -1;
@@ -292,9 +308,46 @@ void Skin::BeginPass(RE::BSRenderPass* a_pass)
 			const float detailFlags = float(detailReconstructZ) + (IsHead(*a_pass) ? 2.0f : 0.0f);
 			data.flags = float4(float(bool(pendingViews[1])), pendingViews[0] ? (grayscale ? 2.0f : 1.0f) : 0.0f, detailFlags, float(bool(pendingThickness)));
 			useDetailSampler = settings.EnableSkinDetail && settings.SkinDetailStrength != 0 && detailTexture && detailSampler;
+			if (SkinProfiles::Enabled()) {
+				const auto originalViews = pendingViews;
+				const bool originalGrayscale = grayscale;
+				try {
+					if (auto profile = SkinProfiles::Get().Find(*a_pass); profile && profileGeometryCB) {
+						pendingDetail = detailTexture;
+						if (profile->replace[0])
+							pendingViews[1] = profile->views[0];
+						if (profile->replace[1]) {
+							pendingViews[0] = profile->views[1];
+							grayscale = profile->grayscale;
+						}
+						if (profile->replace[2])
+							pendingDetail = profile->views[2];
+						const bool reconstruct = profile->replace[2] ? profile->reconstructNormal : detailReconstructZ;
+						data.flags.x = float(bool(pendingViews[1]));
+						data.flags.y = pendingViews[0] ? (grayscale ? 2.0f : 1.0f) : 0.0f;
+						data.flags.z = float(reconstruct) + (IsHead(*a_pass) ? 2.0f : 0.0f) + 4.0f;
+						profile->data.skinDetailParams.w = float(profile->data.skinDetailParams.w > 0 && pendingDetail && detailSampler);
+						useDetailSampler = profile->data.skinDetailParams.w > 0;
+						const ProfileGeometryData upload{ data, profile->data };
+						if (!hasPreviousProfileData || std::memcmp(&previousProfileData, &upload, sizeof(upload))) {
+							profileGeometryCB->Update(upload);
+							previousProfileData = upload;
+							hasPreviousProfileData = true;
+						}
+						pendingProfile = true;
+					}
+				} catch (const std::exception& error) {
+					SkinProfiles::SetEnabled(false);
+					pendingViews = originalViews;
+					pendingDetail = detailTexture;
+					data.flags = float4(float(bool(pendingViews[1])), pendingViews[0] ? (originalGrayscale ? 2.0f : 1.0f) : 0.0f, detailFlags, float(bool(pendingThickness)));
+					useDetailSampler = settings.EnableSkinDetail && settings.SkinDetailStrength != 0 && detailTexture && detailSampler;
+					logger::warn("Skin profile preparation failed: {}", error.what());
+				}
+			}
 		}
 	}
-	if (!hasPreviousData || std::memcmp(&previousData, &data, sizeof(data)) != 0) {
+	if (!pendingProfile && (!hasPreviousData || std::memcmp(&previousData, &data, sizeof(data)) != 0)) {
 		perGeometryCB->Update(data);
 		previousData = data;
 		hasPreviousData = true;
@@ -306,16 +359,16 @@ void Skin::SetShaderResources(ID3D11DeviceContext* a_context)
 {
 	if (!resourcesDirty)
 		return;
-	ID3D11Buffer* buffer = perGeometryCB->CB();
+	ID3D11Buffer* buffer = pendingProfile ? profileGeometryCB->CB() : perGeometryCB->CB();
 	a_context->PSSetConstantBuffers(PerGeometrySlot, 1, &buffer);
 	resourcesDirty = false;
-	if (previousData.flags.w < 0)
+	if (!pendingProfile && previousData.flags.w < 0)
 		return;
 	const std::array views{ pendingViews[0].get(), pendingViews[1].get() };
 	a_context->PSSetShaderResources(ExtraSlot, static_cast<UINT>(views.size()), views.data());
 	ID3D11ShaderResourceView* thickness = pendingThickness.get();
 	a_context->PSSetShaderResources(ThicknessSlot, 1, &thickness);
-	ID3D11ShaderResourceView* detail = detailTexture.get();
+	ID3D11ShaderResourceView* detail = pendingProfile ? pendingDetail.get() : detailTexture.get();
 	a_context->PSSetShaderResources(DetailSlot, 1, &detail);
 	if (useDetailSampler) {
 		samplerState.emplace(a_context);

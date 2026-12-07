@@ -1,4 +1,5 @@
 #include "Features/Skin.h"
+#include "Profiles.h"
 
 #include "Features/Skin/WetnessPolicy.h"
 #include "Globals.h"
@@ -49,6 +50,7 @@ float Skin::GetWaterHeight(const RE::TESObjectREFR* a_actor, const RE::NiPoint3&
 
 void Skin::ResetRuntimeStateAfterGameLoad()
 {
+	SkinProfiles::ResetIfCreated();
 	actorWetness.clear();
 	lastPruneFrame = 0;
 }

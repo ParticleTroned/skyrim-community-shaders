@@ -17,9 +17,16 @@ namespace Skin
 	{
 		float4 skinPerGeometry;
 		float4 skinMaterialFlags;
+		SharedData::SkinData skinProfile;
 	};
 
-	SharedData::SkinData GetSkinData() { return SharedData::skinData; }
+	SharedData::SkinData GetSkinData()
+	{
+#if defined(CS_SKIN_SHADING)
+		[branch] if (((uint)skinMaterialFlags.z & 4u) != 0) return skinProfile;
+#endif
+		return SharedData::skinData;
+	}
 	bool IsEnabled() { return SharedData::skinData.skinParams.w > 0 && skinMaterialFlags.w >= 0; }
 
 #if defined(CS_SKIN_SHADING)

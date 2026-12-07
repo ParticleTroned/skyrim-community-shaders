@@ -22,6 +22,7 @@ struct Skin
 	bool loaded = true, perGeometryCB = true, detailTexture = true;
 	std::string resourceError;
 	bool IsWetnessEnabled() const { return true; }
+	SkinData PackData(const Settings& effective) const;
 };
 #include "skin_transmission_packing.h"
 
@@ -135,6 +136,18 @@ namespace
 			}
 			if (skin.settings.sssWidth >= .5f)
 				Require(packed.noMapTransmissionProfile.x > 0, "Supported thick profiles must not be replaced with zero");
+		}
+		for (float width : { .001f, .1f, .5f, 1.0f }) {
+			skin.settings.sssWidth = width;
+			const auto profile = skin.GetCommonBufferData();
+			skin.settings.sssWidth = width == .1f ? .8f : .1f;
+			feature.SetVariable("SharedData::skinData", skin.GetCommonBufferData());
+			geometry.SetVariable("Skin::skinProfile", profile);
+			geometry.SetVariable("Skin::skinMaterialFlags", Pixel{ 0, 0, 4, 0 });
+			const auto pixels = fixture.Draw(context, feature, geometry);
+			const Pixel expected{ profile.noMapTransmissionProfile.x, profile.noMapTransmissionProfile.y, profile.noMapTransmissionProfile.z, 1 };
+			for (unsigned channel = 0; channel < 3; ++channel)
+				Require(Close(pixels[0][channel], expected[channel]), "Per-surface profile used global transmission data");
 		}
 		for (unsigned gate = 0; gate < 6; ++gate) {
 			skin = {};

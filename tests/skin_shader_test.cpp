@@ -97,7 +97,7 @@ int main()
 											Binding(reflection.Get(), "Skin::TexSkinWetness", 74);
 										D3D11_SHADER_BUFFER_DESC buffer{};
 										Check(reflection->GetConstantBufferByName("Skin::SkinPerGeometry")->GetDesc(&buffer));
-										Require(buffer.Size == 32, "Skin per-geometry CPU/GPU layout mismatch");
+										Require(buffer.Size == 160, "Skin profile CPU/GPU layout mismatch");
 									}
 									++count;
 								}

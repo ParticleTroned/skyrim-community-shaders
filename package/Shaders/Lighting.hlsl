@@ -2979,14 +2979,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 #	if defined(CS_SKIN_SHADING)
 	const bool skinEnabled = Skin::IsEnabled();
-	SharedData::SkinData skinData = SharedData::skinData;
+	SharedData::SkinData skinData = Skin::GetSkinData();
 	float4 skinExtra = 1;
 	float4 skinWetnessNormal = float4(0.5, 0.5, 1, 1);
 	float skinWetMask = 1;
 	float skinThickness = 1;
 	const bool hasSkinExtra = Skin::skinMaterialFlags.x > 0.5;
 	const bool hasSkinWetness = Skin::skinMaterialFlags.y > 0.5;
-	const float skinBodyTiling = Skin::skinMaterialFlags.z >= 2.0 ? 1.0 : skinData.skinDetailParams.y;
+	const float skinBodyTiling = (uint(Skin::skinMaterialFlags.z) & 2u) != 0 ? 1.0 : skinData.skinDetailParams.y;
 #		if defined(WETTERNESS) || defined(WETNESS_EFFECTS)
 	const bool skinNeedsWetness = skinData.physicalParams.w > 0 && skinData.wetResponse > 0 &&
 	                              (Skin::skinPerGeometry.x > 0 || Skin::skinPerGeometry.y > 0 || skinData.skinParams2.y > 0);

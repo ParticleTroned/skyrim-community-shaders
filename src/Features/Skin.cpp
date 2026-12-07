@@ -1,4 +1,5 @@
 #include "Skin.h"
+#include "Skin/Profiles.h"
 
 #include "Skin/TransmissionProfile.h"
 
@@ -124,16 +125,19 @@ std::pair<std::string, std::vector<std::string>> Skin::GetFeatureSummary()
 void Skin::LoadSettings(json& a_json)
 {
 	settings = Parse(a_json, Settings{}, false);
+	SkinProfiles::SetEnabled(a_json.contains("EnableProfiles") && a_json["EnableProfiles"].is_boolean() && a_json["EnableProfiles"].get<bool>());
 }
 
 void Skin::SaveSettings(json& a_json)
 {
 	a_json = Serialize(settings);
+	a_json["EnableProfiles"] = SkinProfiles::Enabled();
 }
 
 void Skin::RestoreDefaultSettings()
 {
 	settings = {};
+	SkinProfiles::SetEnabled(false);
 }
 
 json Skin::CapturePerformanceSettingsState() const
@@ -209,10 +213,11 @@ void Skin::DrawSettings()
 		ReloadTextures();
 }
 
-Skin::SkinData Skin::GetCommonBufferData() const
+Skin::SkinData Skin::GetCommonBufferData() const { return PackData(settings); }
+
+Skin::SkinData Skin::PackData(const Settings& effective) const
 {
 	SkinData data{};
-	const auto effective = settings;
 	const bool enabled = loaded && effective.EnableSkin && perGeometryCB && resourceError.empty();
 	data.skinParams = float4(effective.SkinMainRoughness, effective.SkinSecondRoughness, effective.SkinSpecularTexMultiplier, float(enabled));
 	data.skinParams2 = float4(effective.SecondarySpecularStrength, effective.ExtraSkinWetness, effective.F0, effective.BaseColorMultiplier);
@@ -228,6 +233,64 @@ Skin::SkinData Skin::GetCommonBufferData() const
 		const auto& profile = cache.Get(effective.sssWidth);
 		data.noMapTransmissionProfile = float3(profile[0], profile[1], profile[2]);
 	}
+	return data;
+}
+
+SkinMaterials::Parameters Skin::ProfileDefaults() const
+{
+	SkinMaterials::Parameters result;
+	result.values[0] = float(settings.SkinMainRoughness);
+	result.values[1] = float(settings.F0);
+	result.values[2] = float(settings.FuzzStrength);
+	result.values[3] = float(settings.EnableSkinDetail);
+	result.values[4] = float(settings.SkinDetailStrength);
+	result.values[5] = float(settings.SkinDetailTiling);
+	result.values[6] = float(settings.SSSAmount);
+	result.values[7] = float(settings.Translucency);
+	result.values[8] = float(settings.sssWidth);
+	result.values[9] = float(settings.WetResponse);
+	result.values[10] = float(settings.SkinSecondRoughness);
+	result.values[11] = float(settings.SkinSpecularTexMultiplier);
+	result.values[12] = float(settings.SecondarySpecularStrength);
+	result.values[13] = float(settings.BaseColorMultiplier);
+	result.values[14] = float(settings.PhysicalMainRoughnessMultiplier);
+	result.values[15] = float(settings.PhysicalSecondRoughnessMultiplier);
+	result.values[16] = float(settings.PhysicalSpecularStrength);
+	result.values[17] = float(settings.ExtraEdgeRoughness);
+	result.values[18] = float(settings.FuzzRoughness);
+	result.values[19] = float(settings.FuzzF0);
+	result.values[20] = float(settings.UseSSS);
+	result.values[21] = float(settings.BodyTilingMultiplier);
+	return result;
+}
+
+Skin::SkinData Skin::ProfileData(const SkinMaterials::Parameters& a_parameters) const
+{
+	auto effective = settings;
+	effective.SkinMainRoughness = a_parameters.values[0];
+	effective.F0 = a_parameters.values[1];
+	effective.FuzzStrength = a_parameters.values[2];
+	effective.EnableSkinDetail = a_parameters.values[3] != 0;
+	effective.SkinDetailStrength = a_parameters.values[4];
+	effective.SkinDetailTiling = a_parameters.values[5];
+	effective.SSSAmount = a_parameters.values[6];
+	effective.Translucency = a_parameters.values[7];
+	effective.sssWidth = a_parameters.values[8];
+	effective.WetResponse = a_parameters.values[9];
+	effective.SkinSecondRoughness = a_parameters.values[10];
+	effective.SkinSpecularTexMultiplier = a_parameters.values[11];
+	effective.SecondarySpecularStrength = a_parameters.values[12];
+	effective.BaseColorMultiplier = a_parameters.values[13];
+	effective.PhysicalMainRoughnessMultiplier = a_parameters.values[14];
+	effective.PhysicalSecondRoughnessMultiplier = a_parameters.values[15];
+	effective.PhysicalSpecularStrength = a_parameters.values[16];
+	effective.ExtraEdgeRoughness = a_parameters.values[17];
+	effective.FuzzRoughness = a_parameters.values[18];
+	effective.FuzzF0 = a_parameters.values[19];
+	effective.UseSSS = a_parameters.values[20] != 0;
+	effective.BodyTilingMultiplier = a_parameters.values[21];
+	auto data = PackData(effective);
+	data.skinDetailParams.w = float(data.skinParams.w > 0 && effective.EnableSkinDetail && effective.SkinDetailStrength != 0);
 	return data;
 }
 
@@ -256,6 +319,11 @@ json Skin::SettingsSchema()
 
 json Skin::Control(const json& a_args)
 {
+	if (a_args.contains("skinEditor")) {
+		if (a_args.contains("skin") || a_args.contains("skinOperation"))
+			throw std::invalid_argument("Use skinEditor separately from global skin settings");
+		return { { "editor", SkinProfiles::Get().Control(*this, a_args.at("skinEditor")) } };
+	}
 	const auto operation = a_args.value("skinOperation", std::string("inspect"));
 	if (operation != "inspect" && operation != "reload")
 		throw std::invalid_argument("Unknown skin operation");

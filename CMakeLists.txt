@@ -375,7 +375,10 @@ target_compile_definitions(
 include(TracySupport)
 csx_configure_tracy(${PROJECT_NAME})
 if(WIN32)
-    target_link_libraries(${PROJECT_NAME} PRIVATE bcrypt shell32 wintrust)
+    target_link_libraries(
+        ${PROJECT_NAME}
+        PRIVATE bcrypt shell32 wintrust comdlg32
+    )
 endif()
 
 file(
@@ -3591,6 +3594,19 @@ if(BUILD_CONTROLLER_TESTS)
     add_d3d_shader_test(terrain_blending_surface_shader_test TerrainBlendingSurfaceShader tests/terrain_blending_surface_shader_test.cpp)
     set_tests_properties(TerrainBlendingSurfaceShader PROPERTIES TIMEOUT 180)
 
+    add_controller_test(skin_material_test SkinMaterial tests/skin_material_test.cpp)
+    target_sources(
+        skin_material_test
+        PRIVATE src/Features/Skin/Material/Material.cpp
+    )
+    target_link_libraries(
+        skin_material_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    target_compile_options(
+        skin_material_test
+        PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/fp:fast>"
+    )
     add_controller_test(skin_wetness_test SkinWetness tests/skin_wetness_test.cpp)
     add_d3d_shader_test(skin_shader_test SkinShader tests/skin_shader_test.cpp)
     set_tests_properties(SkinShader PROPERTIES TIMEOUT 0)

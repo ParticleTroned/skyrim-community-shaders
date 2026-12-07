@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Feature.h"
+#include "Skin/Material/Material.h"
 
 #include <array>
 #include <cstddef>
@@ -21,7 +22,7 @@ struct Skin : Feature
 	std::string GetName() override { return "Advanced Skin"; }
 	std::string GetShortName() override { return "Skin"; }
 	std::string_view GetShaderDefineName() override { return "CS_SKIN"; }
-	std::string_view GetShaderCacheAbiVersion() override { return "4"; }
+	std::string_view GetShaderCacheAbiVersion() override { return "5"; }
 	std::string_view GetCategory() const override { return FeatureCategories::kCharacters; }
 	bool SupportsVR() override { return true; }
 	bool HasShaderDefine(RE::BSShader::Type a_type) override { return a_type == RE::BSShader::Type::Lighting; }
@@ -89,6 +90,9 @@ struct Skin : Feature
 	static_assert(offsetof(SkinData, noMapTransmissionProfile) == 116);
 	/** Packs validated settings and the unit-thickness transmission profile. */
 	SkinData GetCommonBufferData() const;
+	/** Validated base values for editor inheritance and cached profile composition. */
+	SkinMaterials::Parameters ProfileDefaults() const;
+	SkinData ProfileData(const SkinMaterials::Parameters& a_parameters) const;
 	/** Prepares actor and optional-map data after the native lighting setup. */
 	void BeginPass(RE::BSRenderPass* a_pass);
 	/** Restores sampler state even when the feature was disabled during a pass. */
@@ -103,6 +107,7 @@ struct Skin : Feature
 #endif
 
 private:
+	SkinData PackData(const Settings& a_effective) const;
 	struct TexturePathHash
 	{
 		using is_transparent = void;
@@ -144,6 +149,17 @@ private:
 	float4 GetWetness(RE::BSGeometry* a_geometry, bool a_skinned);
 	static float GetWaterHeight(const RE::TESObjectREFR* a_actor, const RE::NiPoint3& a_position);
 	static bool IsOverlay(const RE::BSRenderPass& a_pass);
+	struct ProfileGeometryData
+	{
+		PerGeometryData geometry{};
+		SkinData profile{};
+	};
+	static_assert(sizeof(ProfileGeometryData) == 160);
+	std::unique_ptr<ConstantBuffer> profileGeometryCB;
+	ProfileGeometryData previousProfileData{};
+	bool hasPreviousProfileData = false;
+	bool pendingProfile = false;
+	winrt::com_ptr<ID3D11ShaderResourceView> pendingDetail;
 	std::unique_ptr<ConstantBuffer> perGeometryCB;
 	winrt::com_ptr<ID3D11ShaderResourceView> detailTexture;
 	winrt::com_ptr<ID3D11ShaderResourceView> pendingThickness;

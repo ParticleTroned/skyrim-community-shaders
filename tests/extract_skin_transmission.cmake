@@ -15,6 +15,6 @@ endfunction()
 
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 file(READ "${PROJECT_ROOT}/src/Features/Skin.h" HEADER)
-extract("${HEADER}" "\tstruct Settings" "\t/** Prepares actor" "skin_transmission_data.h")
+extract("${HEADER}" "\tstruct Settings" "\t/** Validated base" "skin_transmission_data.h")
 file(READ "${PROJECT_ROOT}/src/Features/Skin.cpp" SOURCE)
-extract("${SOURCE}" "Skin::SkinData Skin::GetCommonBufferData() const" "bool Skin::IsWetnessEnabled() const" "skin_transmission_packing.h")
+extract("${SOURCE}" "Skin::SkinData Skin::GetCommonBufferData() const" "SkinMaterials::Parameters Skin::ProfileDefaults() const" "skin_transmission_packing.h")

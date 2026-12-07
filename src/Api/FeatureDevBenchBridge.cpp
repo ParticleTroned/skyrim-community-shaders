@@ -1,5 +1,6 @@
 #include "Api/FeatureDevBenchBridge.h"
 #include "Features/Skin.h"
+#include "Features/Skin/Profiles.h"
 #include "LegacyUtilityCompatibility.h"
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -276,7 +277,7 @@ namespace
 					return Foundation().MakeError(args, "invalid_settings", "Expected restrictPuddleSlopes or preserveWetnessHighlights boolean, or rainFilmPercent in [0,100]", "validation", false, "wetterness." + name);
 			}
 		}
-		for (const auto* field : { "skin", "skinOperation" })
+		for (const auto* field : { "skin", "skinOperation", "skinEditor" })
 			if (args.contains(field) && action != "skin")
 				return Foundation().MakeError(args, "invalid_settings", "Skin fields require the skin action", "validation", false, field);
 		if (action == "skin") {
@@ -789,15 +790,16 @@ namespace CSX::Api::FeatureDevBenchBridge
 			auto spec = json::parse(descriptor);
 			spec["inputSchema"]["properties"]["action"]["enum"].push_back("skin");
 			spec["inputSchema"]["properties"]["skin"] = Skin::SettingsSchema();
+			spec["inputSchema"]["properties"]["skinEditor"] = SkinProfiles::Schema();
 			spec["inputSchema"]["properties"]["skinOperation"] = { { "type", "string" }, { "enum", { "inspect", "reload" } } };
 			spec["outputSchema"]["properties"]["result"]["properties"]["skin"] = {
 				{ "type", "object" }, { "properties", { { "available", { { "type", "boolean" } } },
-														  { "ready", { { "type", "boolean" } } }, { "settings", Skin::SettingsSchema() },
+														  { "ready", { { "type", "boolean" } } }, { "editor", { { "type", "object" } } }, { "settings", Skin::SettingsSchema() },
 														  { "detailLoaded", { { "type", "boolean" } } }, { "resourceError", { { "type", "string" } } },
 														  { "sessionOnly", { { "const", true } } } } }
 			};
 			spec["description"] = spec["description"].get<std::string>() +
-			                      " skin inspects Advanced Skin on SE, AE and VR. Optional skin applies validated partial session settings without shader compilation. WetParams is a four-component array. EnableSkin controls runtime lighting, detail and actor wetness; EnableSkinDetail and UseSSS control detail normals and transmission. SSSAmount scales the Advanced Skin post-process diffusion mask from 0 to 1; male/female Burley tuning still applies, while zero skips diffusion and its color adjustments. WetResponse scales rain, sweat and retained water on Advanced Skin from 0 to 1 without changing hair or clothing. Both default to 1. Sweat and retained water require Wetterness or Wetness Effects. skinOperation=reload reloads optional DDS maps; do not combine it with settings. Menu Save persists settings. Reports resource availability and optional detail loading. No editor or per-character profiles are exposed.";
+			                      " skin inspects Advanced Skin on SE, AE and VR. Optional skin applies validated partial session settings without shader compilation. WetParams is a four-component array. EnableSkin controls runtime lighting, detail and actor wetness; EnableSkinDetail and UseSSS control detail normals and transmission. SSSAmount scales the Advanced Skin post-process diffusion mask from 0 to 1; male/female Burley tuning still applies, while zero skips diffusion and its color adjustments. WetResponse scales rain, sweat and retained water on Advanced Skin from 0 to 1 without changing hair or clothing. Both default to 1. Sweat and retained water require Wetterness or Wetness Effects. skinOperation=reload reloads optional DDS maps; do not combine it with settings. Menu Save persists settings. Reports resource availability and optional detail loading. skinEditor operates the editor without opening UI: inspect, enable, selectActor (reference ID), select (key and material/character/characterMaterial layer), edit (complete sparse changes), preview, undo, redo, clear, revert, reload, outputFolder, import, export, pack, retryJob, discardJob and channelPreview. Profiles default off separately from EnableSkin. Save writes the selected layer; export and completed pack jobs write files. Other scalar edits are session drafts until save. Switching dirty drafts fails until save or revert. Character import preserves the complete character customization as an undoable draft. retryJob retries a failed packed output using the current outputFolder; discardJob drops completed output. Normal texture overrides take priority over diffuse overrides. Whole-character edits accept scalars only. Pack is asynchronous and inspect reports jobRunning; polling or opening the editor publishes completed output. Images are limited to 2048 square, runtime DDS to 4096 square and 32 MiB each, residency to 256 MiB. Output paths for material resources stay under the selected folder.";
 			spec["inputSchema"]["properties"]["action"]["enum"].push_back("vr_alpha_sort");
 			spec["description"] = spec["description"].get<std::string>() +
 			                      " vr_alpha_sort inspects VR 1.4.15 distance ordering: active provider (engineFixes, csx or none), local installation, metric, and local sorted queue and consume-scope counts. CSX defers when Engine Fixes reports AlphaDistanceSort installed; otherwise it attempts its guarded fallback. installed and the counters describe CSX only; active also includes a confirmed Engine Fixes provider. It changes no live settings; replacement builds are required for A/B. Distance ordering covers alpha lists, grouped depth keys, queue peeking and consumption; opaque ordering is unchanged. This remains object-level transparency ordering, not per-pixel sorting.";

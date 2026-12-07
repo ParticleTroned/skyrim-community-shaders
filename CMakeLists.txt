@@ -6263,6 +6263,22 @@ if(BUILD_CONTROLLER_TESTS)
     )
     set_tests_properties(DevBenchMainThreadDispatch PROPERTIES TIMEOUT 10)
 
+    add_controller_test(dev_flags_test DevFlags tests/dev_flags_test.cpp)
+    target_sources(dev_flags_test PRIVATE src/Diagnostics/DevFlags.cpp)
+    target_compile_definitions(dev_flags_test PRIVATE DEVBENCH_BRIDGE_ENABLED)
+    target_link_libraries(dev_flags_test PRIVATE spdlog::spdlog)
+    add_controller_test(
+        dev_flags_production_test
+        DevFlagsProduction
+        tests/dev_flags_production_test.cpp
+    )
+    target_sources(
+        dev_flags_production_test
+        PRIVATE
+            src/Diagnostics/DevFlags.cpp
+            src/Diagnostics/DevFlagsDevBenchBridge.cpp
+    )
+
     add_controller_test(
         devbench_json_test
         DevBenchJson

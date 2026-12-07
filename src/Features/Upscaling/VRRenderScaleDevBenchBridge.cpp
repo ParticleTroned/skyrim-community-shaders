@@ -12513,7 +12513,11 @@ namespace VRRenderScaleDevBenchBridge
 				"renderer pointers are skipped during correlation. "
 				"capture.niSourceTextureInvalidRendererTextureCount counts skipped "
 				"owners; capture.niSourceTextureFirstInvalidRendererTexture "
-				"reports the first owner and raw renderer pointer, or null.";
+				"reports the first owner and raw renderer pointer, or null. "
+				"Texture byte estimates use format-aware logical mip, array and sample payload sizes, "
+				"including supported packed/planar formats; they exclude driver padding and residency. "
+				"Unknown formats or invalid descriptors retain estimateKnown=false and zero estimated "
+				"bytes; outstandingUnknownEstimateCount reports live textures omitted from byte totals.";
 			const std::string stressAcceptanceDescription =
 				" The record and stop actions retain the raw two-frame presentation "
 				"stretch result as a diagnostic_only gate; it does not reject the "
@@ -12531,6 +12535,21 @@ namespace VRRenderScaleDevBenchBridge
 				descriptor["description"].get<std::string>() + submitFreshnessDescription + readinessRetryDescription + ownedDrainDescription + ordinarySaveDescription + textureLifetimeDescription + stressAcceptanceDescription + dlssResultDescription;
 			descriptor["inputSchema"]["properties"]["action"]["description"] =
 				"Select a diagnostic or control action." + submitFreshnessDescription + readinessRetryDescription + ownedDrainDescription + ordinarySaveDescription + textureLifetimeDescription + stressAcceptanceDescription + dlssResultDescription;
+			json lifetimeCapture = { { "type", "object" } };
+			lifetimeCapture["properties"]["outstandingUnknownEstimateCount"] = {
+				{ "type", "integer" }, { "minimum", 0 }, { "description", "Live textures whose logical byte payload could not be estimated; excluded from byte totals." }
+			};
+			auto& lifetimeGroups = lifetimeCapture["properties"]["groups"];
+			lifetimeGroups["type"] = "array";
+			lifetimeGroups["items"]["type"] = "object";
+			lifetimeGroups["items"]["properties"]["estimateKnown"] = {
+				{ "type", "boolean" }, { "description", "False for an unknown format or invalid descriptor; zero bytes then means unknown." }
+			};
+			lifetimeGroups["items"]["properties"]["estimatedBytesPerTexture"] = {
+				{ "type", "integer" }, { "minimum", 0 }, { "description", "Logical mip/array/sample payload bytes, excluding driver alignment and residency." }
+			};
+			descriptor["outputSchema"]["allOf"].push_back({ { "if", { { "required", json::array({ "action" }) }, { "properties", { { "action", { { "pattern", "^texture_lifetime_" } } } } } } },
+				{ "then", { { "properties", { { "capture", std::move(lifetimeCapture) } } } } } });
 			descriptor["inputSchema"]["properties"]["milestone"] = {
 				{ "type", "string" },
 				{ "enum", json::array({ "strict", "presentation", "cleanup" }) },

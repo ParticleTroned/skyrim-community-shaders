@@ -27,6 +27,7 @@
 #include "Utils/ComputeState.h"
 #include "Utils/DeviceContextState.h"
 #include "Utils/Finite.h"
+#include "Utils/ShaderCompiler.h"
 #include "Utils/VRUtils.h"
 #include <DirectXMath.h>
 #include <SimpleMath.h>
@@ -2226,63 +2227,6 @@ void VR::InitInSceneResources()
 		}
 	}
 
-	// 1. Compile shaders - compile VS to get bytecode for input layout, PS separately
-	ID3DBlob* vsBlob = nullptr;
-	ID3DBlob* psBlob = nullptr;
-	ID3DBlob* errorBlob = nullptr;
-
-	// Compile vertex shader
-	if (FAILED(D3DCompileFromFile(L"Data\\Shaders\\VR\\InSceneOverlay.vs.hlsl", nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-			"main", "vs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vsBlob, &errorBlob))) {
-		if (errorBlob) {
-			logger::error("VR InScene VS compile error: {}", (char*)errorBlob->GetBufferPointer());
-			errorBlob->Release();
-		}
-		return;
-	}
-	if (errorBlob) {
-		errorBlob->Release();
-		errorBlob = nullptr;
-	}
-
-	// Compile pixel shader
-	if (FAILED(D3DCompileFromFile(L"Data\\Shaders\\VR\\InSceneOverlay.ps.hlsl", nullptr, D3D_COMPILE_STANDARD_FILE_INCLUDE,
-			"main", "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &psBlob, &errorBlob))) {
-		if (errorBlob) {
-			logger::error("VR InScene PS compile error: {}", (char*)errorBlob->GetBufferPointer());
-			errorBlob->Release();
-		}
-		if (vsBlob)
-			vsBlob->Release();
-		return;
-	}
-	if (errorBlob) {
-		errorBlob->Release();
-		errorBlob = nullptr;
-	}
-
-	// Create shader objects from bytecode
-	ID3D11VertexShader* vs = nullptr;
-	ID3D11PixelShader* ps = nullptr;
-	if (FAILED(device->CreateVertexShader(vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), nullptr, &vs)) ||
-		FAILED(device->CreatePixelShader(psBlob->GetBufferPointer(), psBlob->GetBufferSize(), nullptr, &ps))) {
-		logger::error("VR: Failed to create shader objects");
-		if (vs)
-			vs->Release();
-		if (ps)
-			ps->Release();
-		if (vsBlob)
-			vsBlob->Release();
-		if (psBlob)
-			psBlob->Release();
-		return;
-	}
-
-	temp.vs.attach(vs);
-	temp.ps.attach(ps);
-	if (psBlob)
-		psBlob->Release();  // Don't need PS blob anymore
-
 	// 2. Input Layout
 	D3D11_INPUT_ELEMENT_DESC polygonLayout[2];
 	polygonLayout[0].SemanticName = "POSITION";
@@ -2301,13 +2245,37 @@ void VR::InitInSceneResources()
 	polygonLayout[1].InputSlotClass = D3D11_INPUT_PER_VERTEX_DATA;
 	polygonLayout[1].InstanceDataStepRate = 0;
 
-	if (FAILED(device->CreateInputLayout(polygonLayout, 2, vsBlob->GetBufferPointer(), vsBlob->GetBufferSize(), temp.inputLayout.put()))) {
-		logger::error("VR: Failed to create input layout");
-		vsBlob->Release();
+	const auto vertexResult = Util::UseCachedShaderBytecode(L"Data\\Shaders\\VR\\InSceneOverlay.vs.hlsl", "vs_5_0",
+		D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+		[&](ID3DBlob* blob) {
+			temp.vs = nullptr;
+			temp.inputLayout = nullptr;
+			const auto result = device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, temp.vs.put());
+			if (FAILED(result))
+				return result;
+			Util::SetResourceName(temp.vs.get(), "VR::InSceneOverlayVS");
+			const auto layoutResult = device->CreateInputLayout(polygonLayout, 2, blob->GetBufferPointer(), blob->GetBufferSize(), temp.inputLayout.put());
+			if (SUCCEEDED(layoutResult))
+				Util::SetResourceName(temp.inputLayout.get(), "VR::InSceneOverlayLayout");
+			return layoutResult;
+		});
+	if (FAILED(vertexResult)) {
+		logger::error("VR: Overlay vertex shader/input layout unavailable: 0x{:08X}", static_cast<uint32_t>(vertexResult));
 		return;
 	}
-
-	vsBlob->Release();
+	const auto pixelResult = Util::UseCachedShaderBytecode(L"Data\\Shaders\\VR\\InSceneOverlay.ps.hlsl", "ps_5_0",
+		D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, D3D_COMPILE_STANDARD_FILE_INCLUDE,
+		[&](ID3DBlob* blob) {
+			temp.ps = nullptr;
+			const auto result = device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, temp.ps.put());
+			if (SUCCEEDED(result))
+				Util::SetResourceName(temp.ps.get(), "VR::InSceneOverlayPS");
+			return result;
+		});
+	if (FAILED(pixelResult)) {
+		logger::error("VR: Overlay pixel shader unavailable: 0x{:08X}", static_cast<uint32_t>(pixelResult));
+		return;
+	}
 
 	// 3. Buffers
 	// Quad Vertices (XY plane, z=0, size=1)

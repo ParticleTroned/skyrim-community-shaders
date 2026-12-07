@@ -28,6 +28,15 @@ try {
 		SelectSettingsCaptureSource("hmd_submission", false) != "desktop_mirror" ||
 		SelectSettingsCaptureSource("desktop_mirror", true) != "desktop_mirror")
 		throw std::runtime_error("settings capture source ignored the active runtime");
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (!ResolveCaptureSource("clean_scene", "reject", false) ||
+		ResolveCaptureSource("clean_scene", "reject", true) ||
+		ResolveCaptureSource("clean_scene", "desktop_mirror", false))
+		throw std::runtime_error("clean source lost flat-only, no-fallback contract");
+#else
+	if (ResolveCaptureSource("clean_scene", "reject", false))
+		throw std::runtime_error("production advertised a developer capture source");
+#endif
 	const auto hmd = ResolveCaptureSource("hmd_submission", "reject", true);
 	const auto desktopFallback = ResolveCaptureSource("hmd_submission", "desktop_mirror", false);
 	if (!hmd || hmd.resolved != "hmd_submission" || hmd.fallbackUsed ||

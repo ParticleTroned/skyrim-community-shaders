@@ -12,6 +12,9 @@ namespace CSX::Screenshot
 	inline nlohmann::json ReferenceCommand(const nlohmann::json& request, bool vr)
 	{
 		using json = nlohmann::json;
+		const bool excludeUi = request.value("excludeUi", false);
+		if (excludeUi && vr)
+			throw std::invalid_argument("clean scene capture is unavailable in VR");
 		const auto text = request.at("outputPath").get<std::string>();
 		const auto id = request.at("requestId").get<std::string>();
 		auto path = std::filesystem::path(std::u8string(text.begin(), text.end())).lexically_normal();
@@ -38,7 +41,9 @@ namespace CSX::Screenshot
 		return {
 			{ "contractMajor", 1 }, { "clientId", "devbench.capture" }, { "commandId", id }, { "action", "capture" },
 			{ "useSettings", false }, { "referenceOutputPath", Util::PathToUtf8(path) },
-			{ "capture", { { "source", { { "kind", vr ? "hmd_submission" : "desktop_mirror" }, { "fallback", "reject" } } },
+			{ "capture", { { "source", { { "kind", excludeUi ? "clean_scene" : vr ? "hmd_submission" :
+																					"desktop_mirror" },
+										   { "fallback", "reject" } } },
 							 { "outputs", json::array({ output }) },
 							 { "destination", { { "policy", "absolute" }, { "directory", Util::PathToUtf8(path.parent_path()) }, { "overwrite", "never" } } },
 							 { "clipboard", "none" } } }
@@ -63,6 +68,7 @@ namespace CSX::Screenshot
 				Util::CopyJsonInto(event[it.key()], it.value());
 			Util::CopyJsonInto(event["width"], artifact.at("actual").at("width"));
 			Util::CopyJsonInto(event["height"], artifact.at("actual").at("height"));
+			event["uiExcluded"] = artifact.at("actual").value("uiExcluded", false);
 			event["ok"] = true;
 		} else {
 			const auto error = receipt.find("error");

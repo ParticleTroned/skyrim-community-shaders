@@ -14,6 +14,18 @@ int main()
 	const json reference = { { "outputPath", Util::PathToUtf8(referencePath) }, { "requestId", "checkpoint-1" } };
 	const auto vrReference = CSX::Screenshot::ReferenceCommand(reference, true);
 	const auto flatReference = CSX::Screenshot::ReferenceCommand(reference, false);
+	auto cleanReference = reference;
+	cleanReference["excludeUi"] = true;
+	if (CSX::Screenshot::ReferenceCommand(cleanReference, false).at("capture").at("source").at("kind") != "clean_scene")
+		throw std::runtime_error("explicit clean reference did not select the clean source");
+	bool cleanVrRejected = false;
+	try {
+		CSX::Screenshot::ReferenceCommand(cleanReference, true);
+	} catch (const std::invalid_argument&) {
+		cleanVrRejected = true;
+	}
+	if (!cleanVrRejected)
+		throw std::runtime_error("VR clean reference was admitted");
 	const auto encodedPath = vrReference.at("referenceOutputPath").get<std::string>();
 	if (vrReference.at("capture").at("outputs").at(0).at("view") != "side_by_side" ||
 		flatReference.at("capture").at("source").at("kind") != "desktop_mirror" ||
@@ -45,6 +57,9 @@ int main()
 	if (!completion.at("ok").get<bool>() || completion.at("requestId") != "host-reference" ||
 		completion.at("width") != 2048 || completion.at("height") != 1024 || completion.at("uiExcluded") != false)
 		throw std::runtime_error("reference completion lost committed image identity");
+	receipt["artifacts"][0]["actual"]["uiExcluded"] = true;
+	if (CSX::Screenshot::ReferenceCompletion(receipt).at("uiExcluded") != true)
+		throw std::runtime_error("clean reference completion lost exclusion evidence");
 	for (const char* state : { "failed", "cancelled", "failed_partial", "cancelled_partial", "encoding" }) {
 		receipt["state"] = state;
 		if (CSX::Screenshot::ReferenceCompletion(receipt).at("ok").get<bool>())

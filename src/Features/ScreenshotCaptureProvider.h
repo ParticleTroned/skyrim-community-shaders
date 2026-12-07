@@ -43,7 +43,7 @@ namespace CSX::Screenshot
 		if ((request.contains("scale") && (!request.at("scale").is_number() || request.at("scale") != 1)) ||
 			(request.contains("subrect") && !request.at("subrect").is_null()))
 			throw std::invalid_argument("burst supports only whole native frames with scale=1");
-		const bool excludeUi = request.value("excludeUi", true);
+		const bool excludeUi = request.value("excludeUi", false);
 		const auto manifestText = request.value("manifestPath", Util::PathToUtf8(directory / (prefix + "_manifest.json")));
 		const auto manifest = std::filesystem::path(std::u8string(manifestText.begin(), manifestText.end())).lexically_normal();
 		const auto filename = Util::PathToUtf8(manifest.filename());
@@ -51,7 +51,7 @@ namespace CSX::Screenshot
 			!ScreenshotPolicy::IsSafeWindowsFilenameSegment(filename) || Util::ToLowerAscii(manifest.extension().string()) != ".json")
 			throw std::invalid_argument("burst manifestPath must be an absolute JSON path with a safe filename");
 		auto command = ReferenceCommand({ { "requestId", request.at("requestId") },
-											{ "outputPath", Util::PathToUtf8(directory / ProviderFrameName(prefix, 1)) } },
+											{ "outputPath", Util::PathToUtf8(directory / ProviderFrameName(prefix, 1)) }, { "excludeUi", excludeUi } },
 			vr);
 		command["clientId"] = "devbench.capture.burst";
 		command["action"] = "sequence_start";
@@ -86,6 +86,7 @@ namespace CSX::Screenshot
 			{ "outputDir", provider.options.at("outputDir") }, { "unwritten", json::array() },
 			{ "unscheduled", requested - scheduled },
 			{ "clock", "monotonic; gameTimeMs aliases wallMs, not simulation time" } };
+		bool allFramesClean = true;
 		uint64_t firstTime = 0;
 		uint64_t previousTime = 0;
 		uint32_t previousOrdinal = 0;
@@ -112,6 +113,11 @@ namespace CSX::Screenshot
 				actual.at("format") != "png" || actual.at("width").get<uint32_t>() == 0 || actual.at("height").get<uint32_t>() == 0)
 				throw std::runtime_error("burst frame lacks a committed native PNG receipt");
 			const auto& acquisition = child.at("actual").at("acquisition");
+			const bool clean = actual.value("uiExcluded", false) && acquisition.value("uiExcluded", false) &&
+			                   acquisition.value("sourceKind", std::string{}) == "clean_scene";
+			if (provider.options.value("excludeUi", false) && !clean)
+				throw std::runtime_error("clean burst frame lacks pre-UI acquisition evidence");
+			allFramesClean = allFramesClean && clean;
 			const auto timestamp = acquisition.at("monotonicTimestampUs").get<uint64_t>();
 			if (result["frames"].empty()) {
 				result["width"] = actual.at("width");
@@ -123,9 +129,10 @@ namespace CSX::Screenshot
 			previousTime = timestamp;
 			const auto milliseconds = (timestamp - firstTime) / 1000.0;
 			result["frames"].push_back({ { "index", ordinal - 1 },
-				{ "file", expectedName },
+				{ "file", expectedName }, { "uiExcluded", clean },
 				{ "gameFrame", acquisition.at("engineFrame") }, { "wallMs", milliseconds }, { "gameTimeMs", milliseconds } });
 		}
+		result["uiExcluded"] = !result["frames"].empty() && allFramesClean;
 		if (result["frames"].size() != document.at("counts").at("written").get<uint32_t>())
 			throw std::runtime_error("burst manifest frame count differs from the API receipt");
 		return result;
@@ -148,7 +155,7 @@ namespace CSX::Screenshot
 			{ "active", !done }, { "done", done }, { "ok", ok }, { "state", state },
 			{ "requested", counts.at("requested") }, { "saved", counts.at("written") }, { "captured", counts.at("written") },
 			{ "failed", counts.at("failed") }, { "dropped", counts.at("dropped") }, { "cancelled", counts.at("cancelled") },
-			{ "uiExcluded", false }, { "width", provider.value("width", 0u) }, { "height", provider.value("height", 0u) },
+			{ "uiExcluded", committed && provider.value("uiExcluded", false) }, { "width", provider.value("width", 0u) }, { "height", provider.value("height", 0u) },
 			{ "manifest", committed ? provider.at("manifestPath") : json(nullptr) },
 			{ "manifestPath", committed ? provider.at("manifestPath") : json(nullptr) } };
 		if (done && !ok) {

@@ -23086,7 +23086,12 @@ void Upscaling::PostPostLoad()
 	}
 
 	bool isGOG = !GetModuleHandle(L"steam_api64.dll");
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	globals::features::screenshotFeature.SetCleanSceneHookAvailable(
+		stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084)) == NO_ERROR);
+#else
 	stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084));
+#endif
 
 	// Calculates resolution and jitter
 	stl::write_thunk_call<Main_UpdateJitter>(REL::RelocationID(75460, 77245).address() + REL::Relocate(0xE5, isGOG ? 0x133 : 0xE2, 0x104));
@@ -69287,6 +69292,9 @@ void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
 	// VR interface texture production is not the headset scene-output boundary.
 	if (!globals::game::isVR)
 		upscaling.ApplyMainFinalLdrNeuralStereo();
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	globals::features::screenshotFeature.OnBeforeInterface();
+#endif
 	upscaling.BeginVRMenuDrawInterface();
 	const bool presentationTrace = IsVRMenuPresentationTraceActive();
 	const uint32_t presentationTraceSession = presentationTrace ?

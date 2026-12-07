@@ -121,12 +121,39 @@
         },
         "capture": {
             "type": "object",
+            "allOf": [
+                {
+                    "if": {
+                        "properties": {
+                            "source": {
+                                "properties": { "kind": { "const": "clean_scene" } },
+                                "required": ["kind"]
+                            }
+                        },
+                        "required": ["source"]
+                    },
+                    "then": {
+                        "properties": {
+                            "source": { "properties": { "fallback": { "const": "reject" } } },
+                            "outputs": {
+                                "items": { "properties": { "view": { "const": "source_native" } } }
+                            }
+                        }
+                    }
+                }
+            ],
             "properties": {
                 "source": {
                     "type": "object",
                     "properties": {
                         "kind": {
-                            "enum": ["settings_default", "desktop_mirror", "hmd_submission"]
+                            "enum": [
+                                "settings_default",
+                                "desktop_mirror",
+                                "hmd_submission",
+                                "clean_scene"
+                            ],
+                            "description": "clean_scene is developer-only SE/AE pre-HUD SDR capture. Requires the installed pre-interface hook, reject fallback, an unpaused rendered scene and SDR8 single-sample textures. Unsupported in VR and strict buffered bursts. Acquires at the next eligible pre-interface boundary after Present dispatch."
                         },
                         "fallback": { "enum": ["reject", "desktop_mirror"] }
                     },

@@ -40,6 +40,10 @@ namespace CSX::ScreenshotPolicy
 		std::string_view a_fallback,
 		bool a_vrRuntime)
 	{
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		if (a_requested == "clean_scene")
+			return !a_vrRuntime && a_fallback == "reject" ? SourceResolution{ "clean_scene", false } : SourceResolution{};
+#endif
 		if (a_requested == "desktop_mirror")
 			return { "desktop_mirror", false };
 		if (a_requested != "hmd_submission")

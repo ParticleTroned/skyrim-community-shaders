@@ -4,6 +4,7 @@
 import copy
 import json
 import pathlib
+import re
 import sys
 
 from jsonschema import Draft202012Validator
@@ -49,9 +50,50 @@ def check_framing_requests(root: pathlib.Path) -> None:
             raise RuntimeError(f"invalid framing request accepted: {output}")
 
 
+def check_clean_requests(root: pathlib.Path) -> None:
+    public = json.loads((root / "docs/development/schemas/screenshot-request-v1.schema.json").read_text(encoding="utf-8"))
+    bridge = (root / "src/ScreenshotDevBenchBridge.cpp").read_text(encoding="utf-8")
+    descriptors = {
+        name: json.loads(body)
+        for name, body in re.findall(r'const char\* (\w+) = R"\((.*?)\)";', bridge, re.S)
+    }
+    capture = {"source": {"kind": "clean_scene", "fallback": "reject"}, "outputs": [{"view": "source_native"}]}
+    for schema in (public, descriptors["descriptor"]["inputSchema"]):
+        Draft202012Validator.check_schema(schema)
+        validator = Draft202012Validator(schema)
+        for sequence in (False, True):
+            request = {"contractMajor": 1, "clientId": "test", "commandId": "clean", "action": "sequence_start" if sequence else "capture"}
+            if sequence:
+                request["sequence"] = {"frameCount": 2, "capture": copy.deepcopy(capture)}
+                selected = request["sequence"]["capture"]
+            else:
+                request["capture"] = copy.deepcopy(capture)
+                selected = request["capture"]
+            validator.validate(request)
+            selected["source"]["fallback"] = "desktop_mirror"
+            if validator.is_valid(request):
+                raise RuntimeError("clean capture accepted dirty fallback")
+            selected["source"]["fallback"] = "reject"
+            selected["outputs"][0]["view"] = "side_by_side"
+            if validator.is_valid(request):
+                raise RuntimeError("clean flat capture accepted stereo output")
+    provider = descriptors["referenceDesc"]["inputSchema"]
+    if provider["properties"]["excludeUi"]["default"] is not False:
+        raise RuntimeError("clean capture changed provider defaults")
+    validator = Draft202012Validator(provider)
+    for action in ("capture", "burst"):
+        request = {"action": action, "requestId": "test", "excludeUi": True}
+        request.update({"outputPath": "capture.png"} if action == "capture" else {"outputDir": "captures", "prefix": "frame", "count": 2})
+        validator.validate(request)
+        request["excludeUi"] = "yes"
+        if validator.is_valid(request):
+            raise RuntimeError("provider accepted untyped UI-exclusion request")
+
+
 def main() -> int:
     root = pathlib.Path(__file__).resolve().parents[1]
     check_framing_requests(root)
+    check_clean_requests(root)
     schema = json.loads(
         (root / "docs/development/schemas/screenshot-sequence-manifest-v1.schema.json").read_text(
             encoding="utf-8"

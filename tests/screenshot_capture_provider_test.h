@@ -29,6 +29,11 @@ inline void RunScreenshotCaptureProviderTests()
 	check(command.at("sequence").at("capture").at("outputs").front().at("view") == "side_by_side");
 	check(ProviderBurstCommand(request, false).at("sequence").at("capture").at("source").at("kind") == "desktop_mirror");
 	check(command.at("sequence").at("capture").at("clipboard") == "none" && !command.at("sequence").contains("burst"));
+	auto cleanRequest = request;
+	cleanRequest["excludeUi"] = true;
+	const auto cleanCommand = ProviderBurstCommand(cleanRequest, false);
+	check(cleanCommand.at("sequence").at("capture").at("source").at("kind") == "clean_scene");
+	rejects([&] { ProviderBurstCommand(cleanRequest, true); });
 	check(ProviderFrameName("frame", 1) == "frame_0000.png" && ProviderFrameName("frame", 600) == "frame_0599.png");
 	for (const auto& patch : {
 			 json{ { "count", 0 } }, json{ { "count", 601 } }, json{ { "count", -1 } }, json{ { "count", 1.5 } },
@@ -64,6 +69,19 @@ inline void RunScreenshotCaptureProviderTests()
 	check(manifest.at("frames")[1].at("file") == "frame_0002.png" && manifest.at("frames")[1].at("wallMs") == 60.0);
 	check(manifest.at("frames")[0].at("gameFrame") == 101 && manifest.at("dropped").size() == 1 && manifest.at("unwritten").size() == 1);
 	check(manifest.at("width") == 200 && manifest.at("uiExcluded") == false);
+	ProviderBurst cleanProvider{ .runId = 8, .options = cleanCommand.at("providerBurst") };
+	rejects([&] { ProviderManifest(document, cleanProvider); });
+	auto cleanDocument = document;
+	for (auto& child : cleanDocument["children"]) {
+		if (child["artifacts"].empty())
+			continue;
+		child["artifacts"][0]["actual"]["uiExcluded"] = true;
+		child["actual"]["acquisition"].update({ { "uiExcluded", true }, { "sourceKind", "clean_scene" } });
+	}
+	const auto cleanManifest = ProviderManifest(cleanDocument, cleanProvider);
+	check(cleanManifest.at("uiExcluded") == true && cleanManifest.at("frames")[0].at("uiExcluded") == true);
+	cleanDocument["children"][2]["actual"]["acquisition"]["sourceKind"] = "desktop_mirror";
+	rejects([&] { ProviderManifest(cleanDocument, cleanProvider); });
 	for (const auto& patch : { json{ { "width", 201 } }, json{ { "height", 0 } }, json{ { "format", "bmp" } } }) {
 		auto invalid = document;
 		invalid["children"][2]["artifacts"][0]["actual"].update(patch);
@@ -88,6 +106,7 @@ inline void RunScreenshotCaptureProviderTests()
 	empty["children"] = json::array();
 	empty["counts"].update({ { "scheduled", 0 }, { "written", 0 } });
 	check(ProviderManifest(empty, provider).at("unscheduled") == 4);
+	check(ProviderManifest(empty, cleanProvider).at("uiExcluded") == false);
 
 	json receipt = { { "requestId", "api-1" }, { "commandId", "host-1" }, { "state", "finalizing" },
 		{ "terminalUtc", nullptr }, { "counts", document.at("counts") },
@@ -101,6 +120,8 @@ inline void RunScreenshotCaptureProviderTests()
 	receipt["captureProvider"].update({ { "committed", true }, { "manifestPath", "manifest.json" }, { "width", 200 }, { "height", 100 } });
 	status = ProviderBurstStatus(receipt);
 	check(status.at("ok") == true && status.at("done") == true && status.at("apiRequestId") == "api-1" && status.at("runId") == 7);
+	receipt["captureProvider"]["uiExcluded"] = true;
+	check(ProviderBurstStatus(receipt).at("uiExcluded") == true);
 	for (const auto* state : { "stopped", "cancelled", "cancelled_partial", "failed", "failed_partial" }) {
 		receipt["state"] = state;
 		check(ProviderBurstStatus(receipt).at("ok") == false);

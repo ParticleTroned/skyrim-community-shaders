@@ -382,6 +382,7 @@ void ScreenshotApi::ManifestWorkerLoop(std::shared_ptr<ManifestWorkerState> a_st
 				result.providerArtifact = DescribeCommittedArtifact(provider.manifestPath, hostCommitted);
 				result.providerArtifact["width"] = manifest.at("width");
 				result.providerArtifact["height"] = manifest.at("height");
+				result.providerArtifact["uiExcluded"] = manifest.at("uiExcluded");
 			}
 #endif
 			result.success = true;
@@ -1016,8 +1017,12 @@ ScreenshotApi::json ScreenshotApi::NormalizeCaptureDescriptor(
 	std::string requestedSourceKind = source.value("kind", useSettings ? settingsSourceKind : std::string{});
 	if (requestedSourceKind == "settings_default")
 		requestedSourceKind = settingsSourceKind;
-	if (requestedSourceKind != "desktop_mirror" && requestedSourceKind != "hmd_submission")
-		throw std::runtime_error("capture.source.kind must be desktop_mirror or hmd_submission");
+	if (requestedSourceKind != "desktop_mirror" && requestedSourceKind != "hmd_submission"
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		&& requestedSourceKind != "clean_scene"
+#endif
+	)
+		throw std::runtime_error("capture.source.kind is unsupported by this build");
 	const auto fallback = source.value("fallback", "reject");
 	if (fallback != "reject" && fallback != "desktop_mirror")
 		throw std::runtime_error("capture.source.fallback must be reject or desktop_mirror");
@@ -1026,8 +1031,12 @@ ScreenshotApi::json ScreenshotApi::NormalizeCaptureDescriptor(
 	if (!sourceResolution)
 		throw CaptureDescriptorError(
 			"source_unavailable", "capture.source.kind",
-			"hmd_submission is unavailable on this runtime and desktop fallback was not requested");
+			"requested capture source or fallback is unavailable on this runtime");
 	const std::string sourceKind(sourceResolution.resolved);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (sourceKind == "clean_scene" && !a_feature.CanCaptureCleanScene())
+		throw CaptureDescriptorError("source_unavailable", "capture.source.kind", "the flat pre-interface capture hook is unavailable");
+#endif
 
 	json outputs = capture.value("outputs", json::array());
 	if (!outputs.is_array())
@@ -1053,8 +1062,8 @@ ScreenshotApi::json ScreenshotApi::NormalizeCaptureDescriptor(
 		const auto view = output.value("view", std::string("source_native"));
 		if (std::find(views.begin(), views.end(), view) == views.end())
 			throw std::runtime_error("capture output view is unsupported");
-		if (sourceKind == "desktop_mirror" && view != "source_native")
-			throw std::runtime_error("desktop_mirror supports only source_native outputs");
+		if (sourceKind != "hmd_submission" && view != "source_native")
+			throw std::runtime_error("flat capture sources support only source_native outputs");
 		auto encoding = output.value("encoding", json::object());
 		const auto format = encoding.value("format", std::string(useSettings && !settingsUsePng ? "bmp" : "png"));
 		if (format != "png" && format != "bmp")
@@ -1375,9 +1384,15 @@ void ScreenshotApi::ApplySettingsPatch(ScreenshotFeature& a_feature, const json&
 	}
 }
 
-ScreenshotApi::json ScreenshotApi::BuildCapabilities(const ScreenshotFeature&) const
+ScreenshotApi::json ScreenshotApi::BuildCapabilities(const ScreenshotFeature& a_feature) const
 {
 	json sources = { "desktop_mirror" };
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (a_feature.CanCaptureCleanScene())
+		sources.push_back("clean_scene");
+#else
+	(void)a_feature;
+#endif
 	if (globals::game::isVR)
 		sources.push_back("hmd_submission");
 	return {

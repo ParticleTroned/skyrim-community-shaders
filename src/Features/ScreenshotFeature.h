@@ -123,6 +123,14 @@ struct ScreenshotFeature : public Feature
 		const nlohmann::json& a_neuralEvidence = nlohmann::json::object());
 	/** Maintains readback protection and services capture immediately before Present. */
 	void OnBeforePresent(IDXGISwapChain* a_swapChain);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	/** Publish whether the pre-interface hook was installed successfully. */
+	void SetCleanSceneHookAvailable(bool a_available) noexcept { cleanSceneHookAvailable.store(a_available, std::memory_order_release); }
+	/** Clean capture requires the flat pre-interface source boundary. */
+	bool CanCaptureCleanScene() const noexcept;
+	/** Stage an explicitly requested flat SDR scene before HUD and menu blur. */
+	void OnBeforeInterface();
+#endif
 	/** Draws the recording indicator only after this frame's source has been staged. */
 	void DrawPostCaptureIndicator();
 
@@ -153,6 +161,9 @@ struct ScreenshotFeature : public Feature
 
 private:
 	ScreenshotNativeCapture::Control nativeCapture;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	std::atomic_bool cleanSceneHookAvailable{ false };
+#endif
 	void DrawCaptureSourceSettings();
 	void DrawOutputSettings();
 	void DrawFramingSettings();
@@ -220,6 +231,7 @@ private:
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		ScreenshotBurst::Plan burst;
 		bool strictNative = false;
+		bool cleanScene = false;
 #endif
 		std::string screenshotPath;
 		Util::Subrect::UVRegion cropUV{};
@@ -266,6 +278,7 @@ private:
 		bool desktopSource = false;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		bool nativePixels = false;
+		bool uiExcluded = false;
 #endif
 	};
 
@@ -380,7 +393,12 @@ private:
 	bool QueueDesktopCapture(
 		IDXGISwapChain* a_swapChain,
 		const CaptureOptions& a_options,
-		bool a_ownsQueueSlot);
+		bool a_ownsQueueSlot
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		,
+		ID3D11Texture2D* a_cleanScene = nullptr
+#endif
+	);
 	void ClearActiveCapture(ActiveCapture& a_capture);
 	void FallBackToDesktopCapture(ActiveCapture& a_capture, std::string_view a_reason);
 	CaptureStartResult TryStartApiCapture(

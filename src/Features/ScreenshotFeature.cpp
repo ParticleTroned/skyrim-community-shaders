@@ -11,6 +11,7 @@
 #include "Features/ScreenshotFeature.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Features/ScreenshotNativeImage.h"
+#	include "Hooks.h"
 #endif
 #include "Features/ScreenshotNeuralEvidence.h"
 #include "Features/ScreenshotReadback.h"
@@ -41,6 +42,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <shared_mutex>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -2601,6 +2603,14 @@ ScreenshotFeature::CaptureStartResult ScreenshotFeature::TryStartApiCapture(
 	const auto source = a_effectiveDescriptor.value("source", nlohmann::json::object());
 	const auto sourceKind = source.value("kind", std::string("desktop_mirror"));
 	const auto fallback = source.value("fallback", std::string("reject"));
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	options.cleanScene = sourceKind == "clean_scene";
+	if (options.cleanScene) {
+		if (!CanCaptureCleanScene() || fallback != "reject" || options.burst)
+			return CaptureStartResult::SourceUnavailable;
+		options.strictNative = true;
+	}
+#endif
 	options.allowDesktopFallback = fallback == "desktop_mirror";
 	const auto outputs = a_effectiveDescriptor.value("outputs", nlohmann::json::array());
 	if (outputs.empty())
@@ -2735,8 +2745,15 @@ ScreenshotFeature::CaptureStartResult ScreenshotFeature::TryStartApiCapture(
 	}
 	screenshotApi->OnSourceWaiting(
 		activeCapture.options.requestId,
-		ActualSourceKind(activeCapture.source));
-	logger::debug("Screenshot request {} is waiting for {}", activeCapture.options.requestId, DescribeCaptureSource(activeCapture.source));
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		activeCapture.options.cleanScene ? "clean_scene" :
+#endif
+										   ActualSourceKind(activeCapture.source));
+	logger::debug("Screenshot request {} is waiting for {}", activeCapture.options.requestId,
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		activeCapture.options.cleanScene ? "pre-UI SDR scene" :
+#endif
+										   DescribeCaptureSource(activeCapture.source));
 	return CaptureStartResult::Started;
 }
 
@@ -2824,7 +2841,11 @@ bool ScreenshotFeature::HasPendingDesktopMirrorCapture() const
 
 	std::lock_guard lock(captureStateMutex);
 	return activeCapture.pending &&
-	       activeCapture.source == VRCaptureSource::DesktopMirror;
+	       activeCapture.source == VRCaptureSource::DesktopMirror
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	       && !activeCapture.options.cleanScene
+#endif
+		;
 }
 
 std::size_t ScreenshotFeature::GetOutstandingCaptureJobCount() const
@@ -2934,6 +2955,9 @@ nlohmann::json ScreenshotFeature::BuildAcquisitionRecord(
 		a_screenshot.planeCount == 2 ? a_screenshot.planes[1].neuralEvidence : nlohmann::json::object());
 	return {
 		{ "sourceKind", a_sourceKind },
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		{ "uiExcluded", a_screenshot.uiExcluded },
+#endif
 		{ "engineFrame", a_engineFrame },
 		{ "compositorCycle", a_compositorCycle ? nlohmann::json(*a_compositorCycle) : nlohmann::json(nullptr) },
 		{ "planes", std::move(planes) },
@@ -3454,6 +3478,9 @@ void ScreenshotFeature::ScreenshotWorkerLoop(std::shared_ptr<ScreenshotWorkerSta
 								{},
 								{
 									{ "view", actualView },
+#ifdef DEVBENCH_BRIDGE_ENABLED
+									{ "uiExcluded", screenshot.uiExcluded },
+#endif
 									{ "width", savedImage ? savedImage->width : 0 },
 									{ "height", savedImage ? savedImage->height : 0 },
 									{ "format", output.saveAsPng ? "png" : "bmp" },
@@ -3893,7 +3920,12 @@ bool ScreenshotFeature::StageTexturePlane(
 bool ScreenshotFeature::QueueDesktopCapture(
 	IDXGISwapChain* a_swapChain,
 	const CaptureOptions& a_options,
-	bool a_ownsQueueSlot)
+	bool a_ownsQueueSlot
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	,
+	ID3D11Texture2D* a_cleanScene
+#endif
+)
 {
 	if (!a_ownsQueueSlot) {
 		logger::error("Desktop screenshot capture did not own an encoder slot.");
@@ -3921,6 +3953,16 @@ bool ScreenshotFeature::QueueDesktopCapture(
 				sourceTexture.put_void());
 		}
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		if (a_options.cleanScene) {
+			if (!a_cleanScene)
+				return false;
+			sourceTexture.copy_from(a_cleanScene);
+			sourceDescription = "Pre-UI SDR scene";
+		} else if (a_cleanScene) {
+			return false;
+		}
+#endif
 		winrt::com_ptr<ID3D11Texture2D> slotTextureKeepAlive;
 		if (!sourceTexture && !globals::game::isVR
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -3976,6 +4018,7 @@ bool ScreenshotFeature::QueueDesktopCapture(
 		screenshot.desktopSource = true;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		screenshot.nativePixels = a_options.strictNative;
+		screenshot.uiExcluded = a_options.cleanScene;
 #endif
 		screenshot.cropUV = a_options.cropUV;
 		screenshot.applyCrop = false;
@@ -3997,7 +4040,10 @@ bool ScreenshotFeature::QueueDesktopCapture(
 				screenshot.requestId,
 				BuildAcquisitionRecord(
 					screenshot,
-					"desktop_mirror",
+#ifdef DEVBENCH_BRIDGE_ENABLED
+					a_options.cleanScene ? "clean_scene" :
+#endif
+										   "desktop_mirror",
 					globals::state ? globals::state->frameCount : 0u,
 					std::nullopt));
 		}
@@ -4251,6 +4297,66 @@ void ScreenshotFeature::ObserveAcceptedVRSubmit(
 	}
 }
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+bool ScreenshotFeature::CanCaptureCleanScene() const noexcept
+{
+	return !globals::game::isVR && cleanSceneHookAvailable.load(std::memory_order_acquire);
+}
+
+void ScreenshotFeature::OnBeforeInterface()
+{
+	if (!CanCaptureCleanScene() || !HasPendingCapture() || !globals::state ||
+		globals::state->isLoadingMenuOpen || !globals::game::renderer ||
+		!globals::game::ui || globals::game::ui->GameIsPaused())
+		return;
+	std::lock_guard lock(captureStateMutex);
+	if (!IsRuntimeEnabled() || !activeCapture.pending || !activeCapture.options.cleanScene)
+		return;
+
+	// Never sample a target table while recreation is replacing its publication.
+	std::shared_lock targetLock(Hooks::GetRenderTargetRecreationMutex(), std::try_to_lock);
+	if (!targetLock.owns_lock() || globals::state->GetCompletedRenderTargetResourcePublicationGeneration() == 0)
+		return;
+	const Util::RendererOwnership ownership(Util::GetRendererContextLock(globals::game::renderer, globals::d3d::context));
+	if (!ownership || !ValidateReadbackContext(globals::d3d::context))
+		return;
+	const auto requestId = activeCapture.options.requestId;
+	bool queued = false;
+	try {
+		winrt::com_ptr<ID3D11Texture2D> scene;
+		if (globals::features::upscaling.d3d12SwapChainActive) {
+			// The framebuffer RTV can already point at the separate UI layer.
+			(void)globals::features::upscaling.dx12SwapChain.GetBuffer(0, __uuidof(ID3D11Texture2D), scene.put_void());
+		} else {
+			winrt::com_ptr<ID3D11Texture2D> holder;
+			scene.copy_from(ResolveSlotTexture(
+				globals::game::renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kFRAMEBUFFER], holder));
+		}
+		winrt::com_ptr<ID3D11Device> device;
+		D3D11_TEXTURE2D_DESC desc{};
+		if (scene) {
+			scene->GetDevice(device.put());
+			scene->GetDesc(&desc);
+		}
+		if (device.get() == globals::d3d::device && scene &&
+			desc.Width <= CSX::ScreenshotPolicy::MaximumFramedDimension &&
+			desc.Height <= CSX::ScreenshotPolicy::MaximumFramedDimension) {
+			CS_GPU_PASS("Screenshot::CleanScene");
+			queued = QueueDesktopCapture(nullptr, activeCapture.options,
+				std::exchange(activeCapture.ownsQueueSlot, false), scene.get());
+		}
+	} catch (const std::exception& error) {
+		logger::error("Clean screenshot staging failed: {}", error.what());
+	} catch (...) {
+		logger::error("Clean screenshot staging failed with an unknown exception.");
+	}
+	ClearActiveCapture(activeCapture);
+	capturePending.store(false, std::memory_order_release);
+	if (!queued)
+		screenshotApi->OnSourceTerminal(requestId, "failed", "clean_scene_stage_failed");
+}
+#endif
+
 void ScreenshotFeature::OnBeforePresent(IDXGISwapChain* a_swapChain)
 {
 	EnsureScreenshotApi();
@@ -4265,6 +4371,18 @@ void ScreenshotFeature::OnBeforePresent(IDXGISwapChain* a_swapChain)
 		return;
 	}
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (activeCapture.options.cleanScene) {
+		// Only the pre-interface boundary may satisfy a clean request.
+		if (++activeCapture.presentsWaited >= kCaptureTimeoutPresents || !CanCaptureCleanScene()) {
+			const auto requestId = activeCapture.options.requestId;
+			ClearActiveCapture(activeCapture);
+			capturePending.store(false, std::memory_order_release);
+			screenshotApi->OnSourceTerminal(requestId, "failed", "clean_scene_unavailable");
+		}
+		return;
+	}
+#endif
 	++activeCapture.presentsWaited;
 	if (activeCapture.source == VRCaptureSource::HMDSubmission) {
 		if (activeCapture.presentsWaited >= kCaptureTimeoutPresents) {

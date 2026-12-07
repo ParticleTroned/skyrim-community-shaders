@@ -334,6 +334,8 @@ bool ThemeManager::ReloadFont(const Menu& menu, float& cachedFontSize)
 
 	float fontSize = ResolveFontSize(menu);
 	auto fontsRoot = Util::PathHelpers::GetFontsPath();
+	// Font normalization and fallback can change persisted theme values.
+	const_cast<Menu&>(menu).RequestThemeDirtyCheck();
 	menu.loadedFontRoles.fill(nullptr);
 
 	std::unordered_map<std::string, ImFont*> atlasCache;

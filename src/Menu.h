@@ -130,8 +130,10 @@ public:
 	void Init();
 	void DrawSettings();
 	bool HasUnsavedSettings() const { return settingsDirty; }
-	/** Theme edits are saved separately from global settings. */
-	bool HasUnsavedTheme() const;
+	/** Returns cached theme dirtiness; force a fresh comparison before discarding edits. */
+	bool HasUnsavedTheme(bool forceRefresh = false) const;
+	/** Invalidates theme dirtiness after a change outside the theme controls. */
+	void RequestThemeDirtyCheck() { themeDirtyCheckRequested = true; }
 	/** Accepts a successfully loaded or written theme as the edit baseline. */
 	void AcceptCurrentThemeAsSaved();
 	/** Whether a feature differs from the last successfully saved settings. */
@@ -552,6 +554,10 @@ private:
 	json pendingUIPreferences = json::object();
 	json savedThemeSnapshot;
 	json CaptureThemeSnapshot() const;
+	void ResetThemeDirtyState();
+	mutable std::atomic<bool> themeDirtyCheckRequested{ true };
+	mutable bool themeDirty = true;
+	mutable bool themeDirtyCheckFailed = false;
 	bool settingsDirtyBaselineInitialized = false;
 	bool settingsDirty = false;
 	std::unordered_set<std::string> dirtySettingsSections;

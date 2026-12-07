@@ -557,6 +557,20 @@ namespace SIE
 		inline static bool IsShaderSourceAvailable(const RE::BSShader& shader);
 
 		bool IsCompiling();
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		/** @brief Queue counters sampled together; standalone requests include cache and creation work. */
+		struct CompilationActivity
+		{
+			uint64_t generation = 0;
+			uint64_t totalTasks = 0;
+			uint64_t completedTasks = 0;
+			uint64_t failedTasks = 0;
+			uint64_t pendingTasks = 0;
+			uint64_t standaloneRequestsActive = 0;
+		};
+		/** @brief Thread-safe activity sample; never dispatches work or reserves an idle state. */
+		CompilationActivity GetCompilationActivity() const;
+#endif
 		/** Observes the same estimate used by the compilation UI; never dispatches work. */
 		ShaderCompilationEstimate::Snapshot GetCompilationEstimate() { return compilationSet.GetEstimate(); }
 		/** Stops ETA collection at DataLoaded, even if startup compilation continues in the background. */
@@ -1325,6 +1339,9 @@ namespace SIE
 		std::mutex pixelShadersMutex;
 		std::mutex computeShadersMutex;
 		CompilationSet compilationSet;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		std::atomic<uint64_t> standaloneRequestsActive{ 0 };
+#endif
 		ankerl::unordered_dense::map<std::string, ShaderCacheResult> shaderMap{};
 		std::mutex mapMutex;                                                                      // guard for shaderMap
 		std::condition_variable mapCV;                                                            // signalled when a Pending entry transitions to Completed/Failed

@@ -116,6 +116,22 @@ namespace
 		return std::nullopt;
 	}
 
+	json CompilationActivityJson(const SIE::ShaderCache& a_cache)
+	{
+		const auto activity = a_cache.GetCompilationActivity();
+		return {
+			{ "activityAvailable", true },
+			{ "active", activity.pendingTasks != 0 || activity.standaloneRequestsActive != 0 },
+			{ "matrixActive", activity.pendingTasks != 0 },
+			{ "generation", activity.generation },
+			{ "totalTasks", activity.totalTasks },
+			{ "completedTasks", activity.completedTasks },
+			{ "failedTasks", activity.failedTasks },
+			{ "pendingTasks", activity.pendingTasks },
+			{ "standaloneRequestsActive", activity.standaloneRequestsActive },
+		};
+	}
+
 	json SnapshotJson(const Snapshot001& a_snapshot)
 	{
 		return {
@@ -191,6 +207,12 @@ namespace
 		Snapshot001 snapshot;
 		const auto status = a_api.GetSnapshot(a_api.context, &snapshot);
 		auto snapshotJson = SnapshotJson(snapshot);
+		if (const auto* cache = globals::shaderCache)
+			snapshotJson["compilation"].update(CompilationActivityJson(*cache));
+		else {
+			snapshotJson["compilation"]["activityAvailable"] = false;
+			snapshotJson["compilation"]["active"] = nullptr;
+		}
 		snapshotJson["diskCache"]["installation"] = nullptr;
 		if (globals::shaderCache) {
 			using Issue = Util::ShaderCachePack::InstallationIssue;
@@ -267,7 +289,7 @@ namespace
 		const auto action = a_args.value("action", std::string{});
 		const bool knownAction = action == "registry" || action == "snapshot" || action == "features" ||
 		                         action == "preflight" || action == "execute" || action == "backgroundCompile" ||
-		                         action == "exportTrace";
+		                         action == "exportTrace" || action == "compilationStatus";
 		if (!knownAction)
 			return Foundation().MakeError(a_args, "unknown_action", "action is not supported", "validation", false, "action");
 		if (action == "registry") {
@@ -282,8 +304,9 @@ namespace
 				{ "registryMainThreadAffine", false },
 				{ "backgroundCompileMainThreadAffine", false },
 				{ "exportTraceMainThreadAffine", false },
+				{ "compilationStatusMainThreadAffine", false },
 				{ "preflightTokenLifetimeMs", 30000 },
-				{ "actions", json::array({ "registry", "snapshot", "features", "preflight", "execute", "backgroundCompile", "exportTrace" }) },
+				{ "actions", json::array({ "registry", "snapshot", "features", "preflight", "execute", "backgroundCompile", "exportTrace", "compilationStatus" }) },
 				{ "statusCodes", json::array({
 									 "success",
 									 "invalid_argument",
@@ -314,6 +337,17 @@ namespace
 								   "stop_compilation",
 								   "capture_active_shaders",
 							   }) },
+			};
+			return response;
+		}
+		if (action == "compilationStatus") {
+			const auto* cache = globals::shaderCache;
+			if (!cache)
+				return Foundation().MakeError(a_args, "service_unavailable", "shader cache is not initialized", "dispatch", true);
+			auto response = Foundation().MakeEnvelope(a_args, true);
+			response["result"] = {
+				{ "action", "compilationStatus" },
+				{ "compilation", CompilationActivityJson(*cache) },
 			};
 			return response;
 		}
@@ -533,7 +567,7 @@ namespace CSX::Api::ShaderDevBenchBridge
 			return;
 		}
 		const char* descriptor = R"({
-			"description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. Versioned CSX shader, feature, compilation, and cache lifecycle API. Disk-cache rollback flags in each snapshot come from one publication; compilation counters remain live. snapshot.compilation.estimate exposes the read-only startup UI ETA with elapsed and remaining milliseconds, heuristic bounds, enabled/calibration status, learned fraction, source sample count and dispatch capacity capped by remaining tasks. Unmeasured costs adapt from median measured-to-default ratios across at least three categories in the same shader stage, with three source samples per category. Calibration requires direct measurements or a calibrated stage model to support half the remaining cost; inferred stage costs do not increase learnedFraction. The UI labels the central total separately from its heuristic range. Remaining times are available immediately, including before calibration, null when disabled and zero when enabled but idle. Startup timing history is retained beside CSX.log as CSX-CompileTimeHistory.json and checkpointed as tasks complete at most every five seconds, with a final flush at DataLoaded. The model is detached before waiting for active writers, and all history I/O drains before startup returns. ETA collection stops at DataLoaded, including when background compilation continues. Observation never schedules compilation. snapshot.diskCache.installation reports the boot admission issue (not_checked, none, wrong_runtime, invalid_pack) without triggering cache admission, cachedRuntime when mismatched, requiredRuntime (SE includes AE), and repairRequired. Rejected installations require resolving the installation or access problem and restarting; accept_cache_rebuild is blocked with cache_installation_repair_required. snapshot.compilation.sourceCompiles counts actual compiler invocations; contentDedupeTasks counts tasks reusing identical preprocessed bytecode across different shader keys. activeReuseTasks counts matching content in installed packs or the active loose cache; previousReuseTasks counts matching content in the loose rollback cache. snapshot.compilation.recentFailures contains the last 32 source compile failures as {key,path,error,epoch,frame}; error text is capped at 2000 bytes. Mutations use preflight followed by execute with the exact same arguments and returned token. backgroundCompile releases the boot compile wait and wakes the dispatcher to apply the background thread budget. exportTrace writes completed task timings as Chrome Trace JSON after a build finishes. set_skip_unchanged permits only content-verified disk hits when true; false skips disk reads while preserving disk writes.",
+			"description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. Versioned CSX shader, feature, compilation, and cache lifecycle API. Disk-cache rollback flags in each snapshot come from one publication. compilationStatus returns result.compilation on the request thread without game-thread dispatch. Use a fresh commandId for each sample; repeated commands replay their original receipt. It exposes the same activity fields as snapshot.compilation: activityAvailable, active, matrixActive, generation, totalTasks, completedTasks, failedTasks, pendingTasks and standaloneRequestsActive. Queue counters are copied together under their writer lock; standalone activity is sampled while that lock holds. active covers pending matrix tasks or active standalone requests; matrix counters exclude standalone work and discarded stale tasks. generation is the observed queue invalidation epoch; a clear can retain old counters until its bookkeeping finishes. standaloneRequestsActive counts validated synchronous cache requests through cache lookup, compilation, shader acceptance and immediate persistence, even across a matrix clear. It excludes future requests, work before cache entry and deferred disk writes; idle is not a feature-readiness guarantee. An unavailable cache returns an error for compilationStatus and activityAvailable=false, active=null in snapshots. Other compilation counters and estimates remain independently sampled. Activity tracking is compiled only with DEVBENCH_BRIDGE_ENABLED. snapshot.compilation.estimate exposes the read-only startup UI ETA with elapsed and remaining milliseconds, heuristic bounds, enabled/calibration status, learned fraction, source sample count and dispatch capacity capped by remaining tasks. Unmeasured costs adapt from median measured-to-default ratios across at least three categories in the same shader stage, with three source samples per category. Calibration requires direct measurements or a calibrated stage model to support half the remaining cost; inferred stage costs do not increase learnedFraction. The UI labels the central total separately from its heuristic range. Remaining times are available immediately, including before calibration, null when disabled and zero when enabled but idle. Startup timing history is retained beside CSX.log as CSX-CompileTimeHistory.json and checkpointed as tasks complete at most every five seconds, with a final flush at DataLoaded. The model is detached before waiting for active writers, and all history I/O drains before startup returns. ETA collection stops at DataLoaded, including when background compilation continues. Observation never schedules compilation. snapshot.diskCache.installation reports the boot admission issue (not_checked, none, wrong_runtime, invalid_pack) without triggering cache admission, cachedRuntime when mismatched, requiredRuntime (SE includes AE), and repairRequired. Rejected installations require resolving the installation or access problem and restarting; accept_cache_rebuild is blocked with cache_installation_repair_required. snapshot.compilation.sourceCompiles counts actual compiler invocations; contentDedupeTasks counts tasks reusing identical preprocessed bytecode across different shader keys. activeReuseTasks counts matching content in installed packs or the active loose cache; previousReuseTasks counts matching content in the loose rollback cache. snapshot.compilation.recentFailures contains the last 32 source compile failures as {key,path,error,epoch,frame}; error text is capped at 2000 bytes. Mutations use preflight followed by execute with the exact same arguments and returned token. backgroundCompile releases the boot compile wait and wakes the dispatcher to apply the background thread budget. exportTrace writes completed task timings as Chrome Trace JSON after a build finishes. set_skip_unchanged permits only content-verified disk hits when true; false skips disk reads while preserving disk writes.",
 			"inputSchema":{
 				"type":"object",
 				"required":["contractMajor","clientId","commandId","action"],
@@ -542,7 +576,7 @@ namespace CSX::Api::ShaderDevBenchBridge
 					"clientId":{"type":"string","minLength":1,"maxLength":128},
 					"commandId":{"type":"string","minLength":1,"maxLength":128},
 					"expectedBuildId":{"type":"string"},
-					"action":{"type":"string","enum":["registry","snapshot","features","preflight","execute","backgroundCompile","exportTrace"],"description":"snapshot includes compilation.contentDedupeTasks for shared bytecode and activeReuseTasks/previousReuseTasks for verified disk content reuse. backgroundCompile enables demand-only background compilation, drops unstarted startup precompiles that no draw or explicit compile requested, and wakes the dispatcher; result.changed reports whether the mode changed."},
+					"action":{"type":"string","enum":["registry","snapshot","features","preflight","execute","backgroundCompile","exportTrace","compilationStatus"],"description":"compilationStatus returns read-only activity counters without game-thread dispatch; use a fresh commandId per sample. snapshot includes compilation.contentDedupeTasks for shared bytecode and activeReuseTasks/previousReuseTasks for verified disk content reuse. backgroundCompile enables demand-only background compilation, drops unstarted startup precompiles that no draw or explicit compile requested, and wakes the dispatcher; result.changed reports whether the mode changed."},
 					"path":{"type":"string","description":"exportTrace only: UTF-8 destination relative to the Community Shaders log directory; defaults to compile-trace.json. The returned path is UTF-8. Null characters, malformed UTF-8 and paths outside that directory are rejected."},
 					"mutation":{
 						"type":"object",
@@ -562,16 +596,41 @@ namespace CSX::Api::ShaderDevBenchBridge
 			},
 			"outputSchema":{
 				"type":"object",
-				"description":"Invalid UTF-8 in output strings is replaced with U+FFFD; valid UTF-8 output is unchanged. Disk-cache rollback flags in each snapshot are coherent; installation remains not_checked until boot admission finishes, then remains fixed; other counters may advance independently.",
+				"$defs":{
+					"compilationActivity":{
+						"type":"object",
+						"required":["activityAvailable","active"],
+						"properties":{
+							"activityAvailable":{"type":"boolean"},
+							"active":{"type":["boolean","null"],"description":"Pending matrix work or active standalone requests; null if unavailable. A momentary sample, not a readiness guarantee."},
+							"matrixActive":{"type":"boolean"},
+							"generation":{"type":"integer","minimum":0,"description":"Observed invalidation epoch; old counters may persist until clear bookkeeping finishes."},
+							"totalTasks":{"type":"integer","minimum":0},
+							"completedTasks":{"type":"integer","minimum":0},
+							"failedTasks":{"type":"integer","minimum":0},
+							"pendingTasks":{"type":"integer","minimum":0,"description":"Saturating total minus completed and failed; excludes discarded stale tasks."},
+							"standaloneRequestsActive":{"type":"integer","minimum":0,"description":"Entered synchronous standalone cache requests, including cache hits and shader creation; excludes future requests and deferred writes."}
+						},
+						"if":{"properties":{"activityAvailable":{"const":true}},"required":["activityAvailable"]},
+						"then":{
+							"required":["matrixActive","generation","totalTasks","completedTasks","failedTasks","pendingTasks","standaloneRequestsActive"],
+							"properties":{"active":{"type":"boolean"}}
+						},
+						"else":{"properties":{"active":{"type":"null"}}}
+					}
+				},
+				"description":"Invalid UTF-8 in output strings is replaced with U+FFFD; valid UTF-8 output is unchanged. Disk-cache rollback flags in each snapshot are coherent; installation remains not_checked until boot admission finishes, then remains fixed. Compilation activity counters are coherent within their sample; other counters may advance independently.",
 				"properties":{
 					"result":{
 						"type":"object",
 						"properties":{
+							"compilation":{"$ref":"#/$defs/compilationActivity"},
 							"snapshot":{
 								"type":"object",
 								"properties":{
 									"compilation":{
 										"type":"object",
+										"allOf":[{"$ref":"#/$defs/compilationActivity"}],
 										"properties":{
 											"estimate":{
 												"type":"object",

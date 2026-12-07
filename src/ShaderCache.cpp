@@ -4341,6 +4341,23 @@ namespace SIE
 		return compilationSet.totalTasks && compilationSet.completedTasks + compilationSet.failedTasks < compilationSet.totalTasks;
 	}
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	ShaderCache::CompilationActivity ShaderCache::GetCompilationActivity() const
+	{
+		std::scoped_lock lock(compilationSet.compilationMutex);
+		CompilationActivity activity{
+			.generation = compilationSet.generation.load(std::memory_order_relaxed),
+			.totalTasks = compilationSet.totalTasks.load(std::memory_order_relaxed),
+			.completedTasks = compilationSet.completedTasks.load(std::memory_order_relaxed),
+			.failedTasks = compilationSet.failedTasks.load(std::memory_order_relaxed),
+			.standaloneRequestsActive = standaloneRequestsActive.load(std::memory_order_relaxed),
+		};
+		const auto unfinished = activity.totalTasks > activity.completedTasks ? activity.totalTasks - activity.completedTasks : 0;
+		activity.pendingTasks = unfinished > activity.failedTasks ? unfinished - activity.failedTasks : 0;
+		return activity;
+	}
+#endif
+
 	void ShaderCache::TryCompleteStartupCompilationPhase()
 	{
 		if (!ShaderCompilationSchedulingPolicy::ShouldCompleteStartupCompilation(
@@ -4585,6 +4602,13 @@ namespace SIE
 		if (request.source.empty() || !request.profile || !*request.profile ||
 			!request.entryPoint || !*request.entryPoint || !compile || !createShader)
 			return false;
+
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		standaloneRequestsActive.fetch_add(1, std::memory_order_relaxed);
+		const SKSE::stl::scope_exit finishRequest([this]() noexcept {
+			standaloneRequestsActive.fetch_sub(1, std::memory_order_relaxed);
+		});
+#endif
 
 		const bool debugInfo = (request.flags & D3DCOMPILE_DEBUG) != 0;
 		const auto diskGeneration = GetDiskCacheGeneration();

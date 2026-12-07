@@ -407,7 +407,10 @@ void IBL::Prepass()
 	} else {
 		if (envIBLWritten) {
 			const float zero[4] = {};
-			context->ClearUnorderedAccessViewFloat(envIBLTexture->uav.get(), zero);
+			{
+				CS_GPU_PASS("IBL::ClearEnvironment");
+				context->ClearUnorderedAccessViewFloat(envIBLTexture->uav.get(), zero);
+			}
 			envIBLWritten = false;
 		}
 		// Still need to set sampler and shader for sky IBL dispatch below

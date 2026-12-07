@@ -429,11 +429,14 @@ void GrassCollision::ClearFields()
 {
 	if (!fieldsCleared) {
 		const float zero[4]{};
-		for (size_t i = 0; i < deformation.size(); ++i) {
-			if (deformation[i])
-				globals::d3d::context->ClearUnorderedAccessViewFloat(deformation[i]->uav.get(), zero);
-			if (velocity[i])
-				globals::d3d::context->ClearUnorderedAccessViewFloat(velocity[i]->uav.get(), zero);
+		{
+			CS_GPU_PASS("GrassCollision::Clear");
+			for (size_t i = 0; i < deformation.size(); ++i) {
+				if (deformation[i])
+					globals::d3d::context->ClearUnorderedAccessViewFloat(deformation[i]->uav.get(), zero);
+				if (velocity[i])
+					globals::d3d::context->ClearUnorderedAccessViewFloat(velocity[i]->uav.get(), zero);
+			}
 		}
 		fieldsCleared = true;
 	}
@@ -1197,8 +1200,11 @@ bool GrassCollision::UpdateCollisionTexture(const UpdateConstants& constants, bo
 			return false;
 		const auto next = 1 - fieldIndex;
 		const float zero[4]{};
-		globals::d3d::context->ClearUnorderedAccessViewFloat(deformation[next]->uav.get(), zero);
-		globals::d3d::context->ClearUnorderedAccessViewFloat(velocity[next]->uav.get(), zero);
+		{
+			CS_GPU_PASS("GrassCollision::Clear");
+			globals::d3d::context->ClearUnorderedAccessViewFloat(deformation[next]->uav.get(), zero);
+			globals::d3d::context->ClearUnorderedAccessViewFloat(velocity[next]->uav.get(), zero);
+		}
 		fieldIndex = next;
 		return false;
 	}

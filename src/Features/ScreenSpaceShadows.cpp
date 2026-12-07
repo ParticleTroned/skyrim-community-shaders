@@ -868,6 +868,7 @@ void ScreenSpaceShadows::Prepass()
 	const bool drawShadows = sky && bendSettings.Enable && sky->mode.get() == RE::Sky::Mode::kFull;
 	if (drawShadows || !shadowTextureCleared) {
 		const float white[4] = { 1, 1, 1, 1 };
+		CS_GPU_PASS("ScreenSpaceShadows::Clear");
 		context->ClearUnorderedAccessViewFloat(screenSpaceShadowsTexture->uav.get(), white);
 	}
 	shadowTextureCleared = !drawShadows;

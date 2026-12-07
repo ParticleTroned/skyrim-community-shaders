@@ -8,6 +8,7 @@
 #include "Diagnostics/D3DTextureLifetimeTracker.h"
 #include "Diagnostics/VRPipelineDiagnostics.h"
 #include "GpuPass.h"
+#include "Utils/ResourceSize.h"
 #include "Utils/TracyZones.h"
 
 #include <array>

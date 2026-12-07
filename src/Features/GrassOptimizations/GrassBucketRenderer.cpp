@@ -29,7 +29,9 @@
 #include "TruePBR.h"
 #include "Util.h"
 #include "Utils/LazyShader.h"
+#include "Utils/ShaderCompiler.h"
 #include <DirectXPackedVector.h>
+#include <d3d11shader.h>
 
 #include <BS_thread_pool.hpp>
 #include <ankerl/unordered_dense.h>
@@ -2959,15 +2961,47 @@ void GrassBucketRenderer::Impl::PrepareCullBuffers(uint32_t survivors, uint32_t 
 
 void GrassBucketRenderer::Impl::CompileSignature()
 {
-	if (!signature) {
-		winrt::com_ptr<ID3DBlob> errors;
-		const auto result = D3DCompileFromFile(L"Data\\Shaders\\GrassOptimizations\\GrassInstanceSignatureVS.hlsl", nullptr, nullptr,
-			"main", "vs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, signature.put(), errors.put());
-		if (FAILED(result)) {
-			if (errors)
-				logger::error("Grass input signature: {}", static_cast<const char*>(errors->GetBufferPointer()));
-			DX::ThrowIfFailed(result);
-		}
+	if (signature)
+		return;
+	const auto result = Util::UseCachedShaderBytecode(L"Data\\Shaders\\GrassOptimizations\\GrassInstanceSignatureVS.hlsl", "vs_5_0",
+		D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3, nullptr,
+		[&](ID3DBlob* blob) -> HRESULT {
+			signature = nullptr;
+			winrt::com_ptr<ID3D11ShaderReflection> reflection;
+			auto status = D3DReflect(blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(reflection.put()));
+			if (FAILED(status))
+				return status;
+			D3D11_SHADER_DESC desc{};
+			status = reflection->GetDesc(&desc);
+			if (FAILED(status))
+				return status;
+			constexpr const char* names[] = { "POSITION", "TEXCOORD", "NORMAL", "COLOR", "TEXCOORD", "TEXCOORD", "TEXCOORD", "TEXCOORD" };
+			constexpr UINT indices[] = { 0, 0, 0, 0, 4, 5, 6, 7 };
+			if (D3D11_SHVER_GET_TYPE(desc.Version) != D3D11_SHVER_VERTEX_SHADER || desc.InputParameters != std::size(names))
+				return E_INVALIDARG;
+			uint32_t seen = 0;
+			for (UINT i = 0; i < desc.InputParameters; ++i) {
+				D3D11_SIGNATURE_PARAMETER_DESC input{};
+				status = reflection->GetInputParameterDesc(i, &input);
+				if (FAILED(status))
+					return status;
+				if (!input.SemanticName)
+					return E_INVALIDARG;
+				UINT slot = 0;
+				while (slot < std::size(names) && (_stricmp(input.SemanticName, names[slot]) || input.SemanticIndex != indices[slot]))
+					++slot;
+				if (slot == std::size(names) || (seen & (1u << slot)) != 0 ||
+					input.ComponentType != D3D_REGISTER_COMPONENT_FLOAT32 || input.Mask != (slot == 1 ? 3 : 15) ||
+					input.SystemValueType != D3D_NAME_UNDEFINED || input.Stream != 0)
+					return E_INVALIDARG;
+				seen |= 1u << slot;
+			}
+			signature.copy_from(blob);
+			return S_OK;
+		});
+	if (FAILED(result)) {
+		logger::error("Grass input signature unavailable: 0x{:08X}", static_cast<uint32_t>(result));
+		DX::ThrowIfFailed(result);
 	}
 }
 

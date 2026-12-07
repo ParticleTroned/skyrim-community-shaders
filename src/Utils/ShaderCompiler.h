@@ -6,6 +6,7 @@
 #include <d3d11.h>
 #include <d3dcommon.h>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -30,6 +31,12 @@ namespace Util
 		uint64_t bytecodeCompilationQpcTicks = 0;
 		uint64_t d3dObjectCreationQpcTicks = 0;
 	};
+
+	/** @brief Reuse verified bytecode with exact flags and no injected macros; nullptr or standard includes only.
+	 * The synchronous consumer must replace partial outputs on retry and accept only usable bytecode.
+	 * Cache absence/failure falls back to compilation; compile and consumer HRESULTs are preserved. */
+	HRESULT UseCachedShaderBytecode(const wchar_t* path, const char* profile, uint32_t flags,
+		ID3DInclude* includes, const std::function<HRESULT(ID3DBlob*)>& consume);
 
 	/** Compile a packaged shader and create its object on the renderer's D3D11 device. */
 	ID3D11DeviceChild* CompileShader(

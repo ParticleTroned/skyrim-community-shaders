@@ -2488,6 +2488,7 @@ if(BUILD_CONTROLLER_TESTS)
         tracy_boundary_OFF_test
         PRIVATE
             src/Diagnostics/D3DTextureLifetimeTracker.cpp
+            src/Utils/ResourceSize.cpp
             src/Diagnostics/VRPipelineDiagnostics.cpp
     )
 
@@ -6262,6 +6263,14 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE nlohmann_json::nlohmann_json
     )
     set_tests_properties(DevBenchMainThreadDispatch PROPERTIES TIMEOUT 10)
+
+    add_controller_test(resource_size_test ResourceSize tests/resource_size_test.cpp)
+    target_sources(resource_size_test PRIVATE src/Utils/ResourceSize.cpp)
+    target_compile_definitions(
+        resource_size_test
+        PRIVATE DEVBENCH_BRIDGE_ENABLED NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(resource_size_test PRIVATE Microsoft::DirectXTex)
 
     add_controller_test(renderdoc_files_test RenderDocFiles tests/renderdoc_files_test.cpp)
     target_sources(

@@ -7,6 +7,7 @@ and detailed test or provenance records stay in ignored local documentation.
 ## Build and fork setup
 
 -   [Developer tooling](tooling.md): setup, Git wrappers, hooks, and Windows builds.
+-   [Fork change review](fork-change-review.md): side-branch commits, merge residue, and adapted imports.
 -   [VSCode setup](vscode-setup.md): editor support and optional shader deployment.
 -   [Runtime downloads](runtime-downloads.md): DLL development when runtime payloads are unavailable.
 -   [Build identities](build-provenance.md): manifests, artifact hashes, and verification.

@@ -29,8 +29,9 @@ namespace GrassLighting
 		float3 T = dp2perp * duv1.x + dp1perp * duv2.x;
 		float3 B = dp2perp * duv1.y + dp1perp * duv2.y;
 
-		// construct a scale-invariant frame
-		float invmax = rsqrt(max(dot(T, T), dot(B, B)));
+		// Collapsed UV derivatives must not turn zero tangent axes into NaNs.
+		float maxLengthSq = max(dot(T, T), dot(B, B));
+		float invmax = rsqrt(maxLengthSq == 0.0 ? 1.0 : maxLengthSq);
 		return float3x3(T * invmax, B * invmax, N);
 	}
 }

@@ -170,14 +170,13 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (pbrDetail) {
 		float4 normalSample = TexNormalSampler.SampleBias(SampNormalSampler, input.TexCoord.xy, SharedData::MipBias);
 		float3x3 tbn = GrassLighting::CalculateTBN(vertexNormal, -input.WorldPosition.xyz, input.TexCoord.xy);
-		normal = normalize(mul(GrassLighting::TransformNormal(normalSample.xyz), tbn));
+		normal = SafeNormalizeLighting(mul(GrassLighting::TransformNormal(normalSample.xyz), tbn), vertexNormal, 0.0);
 		[branch] if ((PBRFlags & GrassPBR::HasRmaosTexture) != 0)
 			rawRMAOS = TexRMAOSSampler.SampleBias(SampRMAOSSampler, input.TexCoord.xy, SharedData::MipBias) *
 		               float4(PBRParams1.x, 1, 1, PBRParams1.y);
 	}
 	[branch] if (newModel)
 	{
-		normal = SafeNormalizeLighting(normal, vertexNormal, EPSILON_LENGTH_SQ);
 		if (!sphereNormal)
 			normal = GrassSurface::BlendClumpNormal(normal, clumpNormal);
 	}

@@ -975,7 +975,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		// world-space -> tangent-space -> world-space.
 		// This is because we don't have pre-computed tangents.
 		tbn = GrassLighting::CalculateTBN(normal, -input.WorldPosition.xyz, input.TexCoord.xy);
-		normal = normalize(mul(normalColor, tbn));
+		normal = SafeNormalizeLighting(mul(normalColor, tbn), normal, 0.0);
 	}
 
 	float3 clumpNormal = float3(0, 0, 1);

@@ -69,6 +69,9 @@ namespace Glints
 struct MaterialProperties
 {
 	float3 BaseColor;
+#if defined(TRUE_PBR) || defined(CS_SKIN_SHADING)
+	float3 DirectSpecularEnergyCompensation;
+#endif
 #if !defined(TRUE_PBR)
 	float Shininess;
 	float Glossiness;
@@ -85,7 +88,6 @@ struct MaterialProperties
 	float FuzzWeight;
 	float FuzzRoughness;
 	float3 FuzzColor;
-	float3 DirectSpecularEnergyCompensation;
 	float3 TransmissionProfile;
 #	endif
 #else
@@ -106,6 +108,11 @@ struct MaterialProperties
 	float3 CoatF0;
 	float3 FuzzColor;
 	float FuzzWeight;
+	float FuzzRoughness;
+#	if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
+	float2 DirectEnvBRDF;
+	float DirectFuzzEnergyLoss;
+#	endif
 	float GlintScreenSpaceScale;
 	float GlintLogMicrofacetDensity;
 	float GlintMicrofacetRoughness;

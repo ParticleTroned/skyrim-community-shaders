@@ -96,19 +96,6 @@ namespace Skin
 		return profile;
 	}
 
-	// Filament-style compensation using a fit to the F = 1 integral of D_GGX * Vis_SmithJointApprox.
-	float3 GGXEnergyCompensation(float roughness, float NdotV, float3 F0)
-	{
-		float a = roughness * roughness;
-		float t = NdotV * rcp(NdotV + 1.103665f * a);
-		float x = 2.0f * t - 1.0f;
-		float grazingLoss = 1.424916f + x * (0.341704f + x * (-0.646581f - 0.742605f * x)) -
-		                    roughness * (0.847600f + 1.693598f * x);
-		float roughnessLoss = 1.841562f + 0.210406f * NdotV - 0.899554f * roughness;
-		float singleScatterAlbedo = saturate(1.0f - t * ((1.0f - t) * grazingLoss + a * a * roughnessLoss));
-		return 1.0f + F0 * (rcp(max(singleScatterAlbedo, 1e-4f)) - 1.0f);
-	}
-
 	float3 DualSpecularGGX(float AverageRoughness, float Lobe0Roughness, float Lobe1Roughness, float LobeMix, float3 SpecularColor, float NdotL, float NdotV, float NdotH, float VdotH, out float3 F)
 	{
 		float D = lerp(BRDF::D_GGX(Lobe0Roughness, NdotH), BRDF::D_GGX(Lobe1Roughness, NdotH), LobeMix);
@@ -137,7 +124,7 @@ namespace Skin
 
 		const float oNdotL = dot(N, L);
 		float NdotL = clamp(oNdotL, 1e-5, 1.0);
-		float NdotV = saturate(abs(dot(N, V)) + 1e-5);
+		float NdotV = saturate(abs(dot(N, V)) + EPSILON_DOT_CLAMP);
 		float NdotH = saturate(dot(N, H));
 		float VdotH = saturate(dot(V, H));
 

@@ -105,6 +105,15 @@ void SettingsTabRenderer::RenderShaderSettings() { ImGui::Checkbox("Enable Disk 
             self.assertEqual([(e["page"], e["section"]) for e in entries if e["label"] == label],
                              [("DevTools", section)])
 
+    def test_renderdoc_header_toggle_has_one_search_home(self):
+        root = path.parents[1]
+        sources = [catalog.Source(name, (root / name).read_text(encoding="utf-8"))
+                   for name in ("src/Features/RenderDoc.h", "src/Features/RenderDoc.cpp")]
+        entries = catalog.collect(sources)
+        self.assertEqual([(e["feature"], e["page"], e["section"], e["raw"]) for e in entries
+                          if e["label"] == "Enabled"],
+                         [("RenderDoc", "DevTools", "renderdoc", "Enabled")])
+
 
     def test_unvisited_tabs_and_helper_labels(self):
         entries = extract('''

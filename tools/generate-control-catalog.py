@@ -376,7 +376,7 @@ def collect(sources: list[Source]):
                 walk(target, feature, page, active_section, navigation, env)
 
     for f in functions:
-        if f.name.endswith("::DrawSettings") and f.owner in features:
+        if (f.name.endswith("::DrawSettings") or f.name == "RenderDoc::DrawSettingsEnabledControl") and f.owner in features:
             feature = features[f.owner]
             section = {"PerformanceOverlay": "overlay", "RenderDoc": "renderdoc", "Screenshot": "overview"}.get(feature, "")
             page = "DevTools" if feature == "RenderDoc" else feature

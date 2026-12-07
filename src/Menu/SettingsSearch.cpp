@@ -77,6 +77,20 @@ namespace MenuUI::SettingsSearch
 		};
 		Reveal reveal;
 		std::string navigationError;
+		constexpr std::string_view SearchAliases(const ControlCatalog::Entry& control)
+		{
+			if (control.page != "DevTools")
+				return {};
+			if (control.feature == "RenderDoc" && control.section == "renderdoc" && control.rawLabel == "Enabled")
+				return "enable renderdoc capture";
+			if (control.feature == "DevTools") {
+				if (control.section == "nsightperf" && control.rawLabel == "Nsight Perf")
+					return "nvperf nvidia gpu hardware counters";
+				if (control.section == "devbench" && control.rawLabel == "DevBench")
+					return "automation mcp rest";
+			}
+			return {};
+		}
 		void ExpireReveal()
 		{
 			if (reveal.active && std::chrono::steady_clock::now() >= reveal.deadline) {
@@ -144,6 +158,13 @@ namespace MenuUI::SettingsSearch
 				for (auto& entry : index) {
 					entry.foldedTitle = Util::ToLowerAscii(entry.title);
 					entry.foldedLocation = Util::ToLowerAscii(entry.breadcrumb + " " + entry.feature);
+					if (entry.control) {
+						const auto aliases = SearchAliases(*entry.control);
+						if (!aliases.empty()) {
+							entry.foldedLocation += ' ';
+							entry.foldedLocation += aliases;
+						}
+					}
 				}
 				queryValid = false;
 			}

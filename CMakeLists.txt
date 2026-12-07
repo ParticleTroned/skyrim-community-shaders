@@ -6031,6 +6031,7 @@ if(BUILD_CONTROLLER_TESTS)
     include(tests/vr_menu_pointer.cmake)
     include(tests/vr_menu_layer_lifetime.cmake)
     include(tests/menu_lookup.cmake)
+    include(tests/texture_preview.cmake)
     add_executable(
         preset_compatibility_test
         EXCLUDE_FROM_ALL

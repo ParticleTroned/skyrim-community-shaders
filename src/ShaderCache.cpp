@@ -1170,10 +1170,13 @@ namespace SIE
 			const Util::ShaderContentReuse::Identity& a_identity,
 			bool a_developerMode, const std::wstring& a_diskPath, const std::filesystem::path& a_shaderPath,
 			const Util::ContentHash::Hash128& a_packCompileStateDigest, uint64_t a_diskCacheGeneration,
-			ContentReuseSource& a_source)
+			ContentReuseSource& a_source, bool a_standalone = false)
 		{
 			a_source = ContentReuseSource::None;
 			std::shared_lock lock{ g_diskCacheMutationMutex };
+			std::unique_lock standaloneLock{ g_standaloneCacheIOMutex, std::defer_lock };
+			if (a_standalone)
+				standaloneLock.lock();
 			auto& cache = ShaderCache::Instance();
 			if (a_diskCacheGeneration != GetDiskCacheGeneration() || !cache.IsDiskCacheActive() || !cache.IsSkipUnchangedShaders())
 				return nullptr;
@@ -2748,25 +2751,7 @@ namespace SIE
 			/** Accepts diagnosed HLSL errors; resource and unclassified failures remain retryable. */
 			static bool IsShareableFailure(HRESULT a_result, std::string_view a_error)
 			{
-				if (a_result != E_FAIL)
-					return false;
-				bool diagnosed = false;
-				for (auto pos = a_error.find("error "); pos != std::string_view::npos; pos = a_error.find("error ", pos + 6)) {
-					const auto diagnostic = a_error.substr(pos + 6);
-					if (diagnostic.size() < 6 || diagnostic[0] != 'X' || diagnostic[5] != ':')
-						return false;
-					unsigned code = 0;
-					for (size_t digit = 1; digit <= 4; ++digit) {
-						if (diagnostic[digit] < '0' || diagnostic[digit] > '9')
-							return false;
-						code = code * 10 + static_cast<unsigned>(diagnostic[digit] - '0');
-					}
-					// HLSL source/constraint diagnostics occupy X3xxx/X4xxx; X3093 is out of memory.
-					if (code < 3000 || code >= 5000 || code == 3093)
-						return false;
-					diagnosed = true;
-				}
-				return diagnosed;
+				return Util::IsShaderSourceFailure(a_result, a_error);
 			}
 
 			/** Retains only failures of the keyed snapshot, preserving fallback retries. */
@@ -2794,21 +2779,10 @@ namespace SIE
 			TrackingIncludeHandler& a_includes)
 		{
 			SharedCompile result;
-			Util::ShaderInclude::File source;
-			Util::ShaderInclude::ReadError readError;
-			if (!Util::ShaderInclude::Read(a_path, source, readError)) {
-				Util::ShaderInclude::Report(a_path, a_path, readError);
+			auto preprocessed = Util::ShaderInclude::Preprocess(a_path, a_defines, &a_includes, a_pathString);
+			if (!preprocessed)
 				return result;
-			}
-			winrt::com_ptr<ID3DBlob> preprocessed;
-			winrt::com_ptr<ID3DBlob> errors;
-			if (FAILED(D3DPreprocess(source.data.get(), source.size, a_pathString.c_str(), a_defines,
-					&a_includes, preprocessed.put(), errors.put())) ||
-				!preprocessed)
-				return result;
-			result.source.assign(static_cast<const char*>(preprocessed->GetBufferPointer()), preprocessed->GetBufferSize());
-			if (!result.source.empty() && result.source.back() == '\0')
-				result.source.pop_back();
+			result.source = std::move(*preprocessed);
 			result.preprocessed = true;
 			// Debug bytecode must retain each source's original line information.
 			const auto keyText = (a_flags & D3DCOMPILE_DEBUG) ? result.source : Util::CompileDedupe::StripLineDirectives(result.source);
@@ -4555,6 +4529,7 @@ namespace SIE
 			.shaderDefinesCanonical = state.shaderDefines->canonicalText,
 			.shaderDefinesSuffix = Util::GetShaderDefinesSuffix(state.shaderDefines->canonicalText),
 			.globalCompileStateDigest = state.digest,
+			.reuseAbiDigest = state.reuseAbiDigest,
 			.shaderDefines = state.shaderDefines->defines,
 			.shaderCacheAbiId = std::string(BuildProvenance::GetShaderCacheAbiId()),
 			.shaderCompilerIdentity = BuildProvenance::GetShaderCompilerIdentity(),
@@ -4579,6 +4554,7 @@ namespace SIE
 			std::wstring diskPath;
 			Util::ContentHash::Hash128 packDigest;
 			Util::ContentHash::Hash128 looseDigest;
+			std::string compatibility;
 		};
 
 		StandaloneCompileKey BuildStandaloneCompileKey(const Util::StandaloneShaderRequest& request)
@@ -4595,7 +4571,7 @@ namespace SIE
 				GetShaderPackFamily(diskPath), request.source.string());
 			return {
 				diskPath, packDigest,
-				Util::ContentHash::CombineHashes(packDigest, Util::ContentHash::HashString(compatibility.canonical))
+				Util::ContentHash::CombineHashes(packDigest, Util::ContentHash::HashString(compatibility.canonical)), compatibility.digest
 			};
 		}
 	}
@@ -4603,7 +4579,8 @@ namespace SIE
 	bool ShaderCache::CompileStandaloneShaderCached(
 		const Util::StandaloneShaderRequest& request,
 		const std::function<winrt::com_ptr<ID3DBlob>()>& compile,
-		const std::function<bool(ID3DBlob*)>& createShader)
+		const std::function<bool(ID3DBlob*)>& createShader,
+		const std::function<winrt::com_ptr<ID3DBlob>(const std::string&)>& compileSnapshot)
 	{
 		if (request.source.empty() || !request.profile || !*request.profile ||
 			!request.entryPoint || !*request.entryPoint || !compile || !createShader)
@@ -4641,7 +4618,7 @@ namespace SIE
 			}
 			if (cached && (!Util::ShaderDebugInfo::Matches(cached->GetBufferPointer(), cached->GetBufferSize(), debugInfo) ||
 							  diskGeneration != GetDiskCacheGeneration() || IsTaskStale(taskGeneration) ||
-							  !IsDiskCacheActive() || cachedDigest != GetShaderContentDigest(request.source, ShaderSourceRoot(), true)))
+							  !IsDiskCacheActive() || !IsSkipUnchangedShaders() || cachedDigest != GetShaderContentDigest(request.source, ShaderSourceRoot(), true)))
 				cached = nullptr;
 		} catch (const std::exception& error) {
 			cached = nullptr;
@@ -4660,18 +4637,56 @@ namespace SIE
 			logger::warn("Cached standalone shader was rejected by D3D; recompiling {}", request.source.string());
 		}
 
+		std::optional<Util::ShaderContentReuse::Identity> contentIdentity;
+		bool reusedContent = false;
 		winrt::com_ptr<ID3DBlob> blob;
-		const auto sourceDigest = Util::ShaderSourceProvenance::CompileWithStableDigest(
-			[&](bool) {
-				return key && IsDiskCacheActive() ?
-			               GetShaderContentDigest(request.source, ShaderSourceRoot(), true) :
-			               std::nullopt;
-			},
-			[&] { blob = compile(); return bool(blob); },
-			[&](std::exception_ptr) {
-				logger::warn("Cannot verify standalone shader source {}; retaining bytecode in memory", request.source.string());
-			});
-		if (!blob || !createShader(blob.get()))
+		const auto readDigest = [&](bool) {
+			return key && IsDiskCacheActive() ? GetShaderContentDigest(request.source, ShaderSourceRoot(), true) : std::nullopt;
+		};
+		const auto digestFailure = [&](std::exception_ptr) {
+			logger::warn("Cannot verify standalone shader source {}; retaining bytecode in memory", request.source.string());
+		};
+		auto sourceDigest = Util::ShaderSourceProvenance::CompileWithStableDigest(readDigest, [&] {
+				std::optional<std::string> source;
+				if (key && compileSnapshot && !request.reuseAbiDigest.empty() && !request.compilerIdentity.empty() &&
+					IsDiskCacheActive() && IsSkipUnchangedShaders()) {
+					try {
+						source = Util::ShaderInclude::Preprocess(request.source, request.macros.data(), request.includes,
+							Util::WStringToString(request.source.wstring()));
+						if (source) {
+							const auto keyText = debugInfo ? *source : Util::CompileDedupe::StripLineDirectives(*source);
+							const auto contentKey = Util::CompileDedupe::MakeKey(
+								{ keyText, request.entryPoint, request.profile, request.flags, request.compilerIdentity });
+							contentIdentity = Util::ShaderContentReuse::Identity{ contentKey.ToHex(), request.reuseAbiDigest, key->compatibility };
+							ContentReuseSource reuseSource{};
+							if (!cached)
+								blob = FindReusableShaderBlob(*contentIdentity, request.developerMode, key->diskPath,
+									request.source, key->packDigest, diskGeneration, reuseSource, true);
+							if (blob && (IsTaskStale(taskGeneration) || diskGeneration != GetDiskCacheGeneration() ||
+											!IsDiskCacheActive() || !IsSkipUnchangedShaders() ||
+											!Util::ShaderDebugInfo::Matches(blob->GetBufferPointer(), blob->GetBufferSize(), debugInfo)))
+								blob = nullptr;
+							if (blob) {
+								reusedContent = true;
+								return true;
+							}
+						}
+					} catch (const std::exception& error) {
+						contentIdentity.reset();
+						logger::warn("Standalone content reuse failed for {}; compiling: {}", request.source.string(), error.what());
+					}
+				}
+				blob = source ? compileSnapshot(*source) : compile();
+				return bool(blob); }, digestFailure);
+		if (reusedContent && (!sourceDigest || IsTaskStale(taskGeneration) ||
+								 diskGeneration != GetDiskCacheGeneration() || !IsDiskCacheActive() || !IsSkipUnchangedShaders() ||
+								 !createShader(blob.get()))) {
+			// Unstable or rejected cache bytes must fall back without another cache lookup.
+			contentIdentity.reset();
+			reusedContent = false;
+			sourceDigest = Util::ShaderSourceProvenance::CompileWithStableDigest(readDigest, [&] { blob = compile(); return bool(blob); }, digestFailure);
+		}
+		if (!blob || (!reusedContent && !createShader(blob.get())))
 			return false;
 
 		const bool symbolsMatch = Util::ShaderDebugInfo::Matches(blob->GetBufferPointer(), blob->GetBufferSize(), debugInfo);
@@ -4680,7 +4695,7 @@ namespace SIE
 		if (key && sourceDigest && symbolsMatch && !IsTaskStale(taskGeneration)) {
 			try {
 				PersistCompiledShaderBlob(Util::SharedShaderBlob::Copy(*blob.get()).get(), request.developerMode, key->diskPath,
-					request.source, key->looseDigest, key->packDigest, *sourceDigest, diskGeneration, true);
+					request.source, key->looseDigest, key->packDigest, *sourceDigest, diskGeneration, true, contentIdentity);
 			} catch (const std::exception& error) {
 				logger::warn("Cannot persist standalone shader {}; retaining it in memory: {}", request.source.string(), error.what());
 			} catch (...) {
@@ -6444,7 +6459,7 @@ namespace SIE
 		// below-normal avoids starving task publication when Skyrim runs High.
 		SetThreadPriority(managementThread, THREAD_PRIORITY_BELOW_NORMAL);
 		while (!stoken.stop_requested()) {
-			const auto& task = compilationSet.WaitTake(stoken);
+			const auto& task = compilationSet.WaitTake(*this, stoken);
 			if (!task.has_value())
 				break;  // exit because thread told to end
 			compilationPool.detach_task([this, stoken, t = task.value()] { ProcessCompilationSet(stoken, t); });
@@ -6901,15 +6916,14 @@ namespace SIE
 		return category;
 	}
 
-	std::optional<ShaderCompilationTask> CompilationSet::WaitTake(std::stop_token stoken)
+	std::optional<ShaderCompilationTask> CompilationSet::WaitTake(ShaderCache& shaderCache, std::stop_token stoken)
 	{
 		std::unique_lock lock(compilationMutex);
-		auto shaderCache = globals::shaderCache;
 		if (!conditionVariable.wait(
 				lock, stoken,
 				[this, &shaderCache]() {
-					const auto limit = ShaderCompilationSchedulingPolicy::DispatchLimit(shaderCache->compilationThreadCount,
-						shaderCache->backgroundCompilationThreadCount, shaderCache->backgroundCompilation.load(std::memory_order_relaxed), shaderCache->compilationPool.get_thread_count());
+					const auto limit = ShaderCompilationSchedulingPolicy::DispatchLimit(shaderCache.compilationThreadCount,
+						shaderCache.backgroundCompilationThreadCount, shaderCache.backgroundCompilation.load(std::memory_order_relaxed), shaderCache.compilationPool.get_thread_count());
 					return (!demandedTasks.empty() || !availableTasks.empty()) && dispatchedTasksInFlight.load(std::memory_order_relaxed) < limit;
 				})) {
 			/*Woke up because of a stop request. */
@@ -6918,7 +6932,7 @@ namespace SIE
 		// Session state is managed by Add(), Complete(), and Forget(). This branch is
 		// retained as a safety net but will not trigger because totalTasks is incremented
 		// before the conditionVariable notification.
-		if (!shaderCache->IsCompiling()) {
+		if (!shaderCache.IsCompiling()) {
 			QueryPerformanceCounter(&lastReset);
 			lastResetQpc.store(lastReset.QuadPart, std::memory_order_relaxed);
 			lastCalculation = lastReset;

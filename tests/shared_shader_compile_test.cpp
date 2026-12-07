@@ -1,4 +1,5 @@
 #include "Utils/CompileDedupe.h"
+#include "Utils/ShaderCompiler.h"
 #include "Utils/ShaderInclude.h"
 #include "Utils/ShaderSourceProvenance.h"
 

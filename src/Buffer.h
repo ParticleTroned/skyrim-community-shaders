@@ -304,6 +304,16 @@ public:
 		}
 	}
 
+	/** Adopts an owned texture without losing its reference if naming throws. */
+	explicit Texture2D(winrt::com_ptr<ID3D11Texture2D> a_resource, const char* name) : resource(std::move(a_resource))
+	{
+		resource->GetDesc(&desc);
+		if (name) {
+			name_ = name;
+			detail::SetD3DName(resource.get(), name_);
+		}
+	}
+
 	/** Keeps the single NT sharing handle alive for repeated imports on the render thread. */
 	HANDLE GetOrCreateSharedHandle()
 	{

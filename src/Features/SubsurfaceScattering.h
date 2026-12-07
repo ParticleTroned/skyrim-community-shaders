@@ -128,10 +128,11 @@ public:
 	float3 Gaussian(DiffusionProfile& a_profile, float variance, float r);
 	float3 Profile(DiffusionProfile& a_profile, float r);
 	void CalculateKernel(DiffusionProfile& a_profile, Kernel& kernel);
-	bool EnsureBlurHorizontalTemp(uint32_t a_width, uint32_t a_height, bool a_throwOnFailure = true);
+	bool EnsureBlurHorizontalTemp(const RE::BSGraphics::RenderTargetData& a_main, uint32_t a_width, uint32_t a_height, bool a_throwOnFailure = true);
 
 	/** Optionally hands completed Burley output to this invocation's deferred composite. */
-	SSS::DeferredInput DrawSSS(bool a_deferCopy = false);
+	/** Scatters and materializes into the same scene target used by deferred composition. */
+	SSS::DeferredInput DrawSSS(const RE::BSGraphics::RenderTargetData& a_main, bool a_deferCopy = false);
 
 	virtual void LoadSettings(json& o_json) override;
 	virtual void SaveSettings(json& o_json) override;

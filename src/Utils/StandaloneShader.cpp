@@ -18,9 +18,11 @@ namespace Util
 			return E_INVALIDARG;
 		HRESULT result = E_FAIL;
 		try {
-			auto compile = [&]() -> winrt::com_ptr<ID3DBlob> {
+			auto compile = [&](const std::string* snapshot = nullptr) -> winrt::com_ptr<ID3DBlob> {
 				winrt::com_ptr<ID3DBlob> blob, errors;
-				result = D3DCompileFromFile(path, nullptr, includes, "main", profile, flags, 0, blob.put(), errors.put());
+				result = snapshot ? D3DCompile(snapshot->data(), snapshot->size(), std::filesystem::path(path).string().c_str(),
+										nullptr, nullptr, "main", profile, flags, 0, blob.put(), errors.put()) :
+				                    D3DCompileFromFile(path, nullptr, includes, "main", profile, flags, 0, blob.put(), errors.put());
 				if (errors) {
 					auto message = std::string_view(static_cast<const char*>(errors->GetBufferPointer()), errors->GetBufferSize());
 					if (!message.empty() && message.back() == '\0')
@@ -41,8 +43,10 @@ namespace Util
 			const auto snapshot = globals::shaderCache->GetCompileContextSnapshot();
 			StandaloneShaderRequest request{ path, {}, profile, "main", flags, snapshot.developerMode,
 				ContentHash::CombineHashes(snapshot.globalCompileStateDigest,
-					ContentHash::HashString(includes ? "ExactShaderInputs.v1:standard" : "ExactShaderInputs.v1:none")) };
-			const bool accepted = globals::shaderCache->CompileStandaloneShaderCached(request, compile, accept);
+					ContentHash::HashString(includes ? "ExactShaderInputs.v1:standard" : "ExactShaderInputs.v1:none")),
+				includes, snapshot.reuseAbiDigest.ToHex(), snapshot.shaderCompilerIdentity };
+			const bool accepted = globals::shaderCache->CompileStandaloneShaderCached(request, compile, accept,
+				[&](const std::string& source) { return compile(&source); });
 			return accepted ? S_OK : FAILED(result) ? result :
 			                                          E_FAIL;
 		} catch (const std::bad_alloc&) {

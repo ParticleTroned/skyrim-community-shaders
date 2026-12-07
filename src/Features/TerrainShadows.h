@@ -81,8 +81,12 @@ public:
 	std::unique_ptr<Texture2D> texHeightMap = nullptr;
 	std::unique_ptr<Texture2D> texShadowHeight = nullptr;
 	bool shadowHeightValid = false;
+	uint resourceRetryFrames = 0;
+	bool resourceFailureReported = false;
 
 	bool IsHeightMapReady();
+	/** True only for a fully initialized shadow map of the current world. */
+	bool IsShadowMapReady();
 
 	virtual void SetupResources() override;
 	void ParseHeightmapPath(std::filesystem::path p, bool xlodgen_style);

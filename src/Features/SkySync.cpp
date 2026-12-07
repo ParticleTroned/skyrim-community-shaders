@@ -981,7 +981,8 @@ void SkySync::ShadowFader::Update(const RE::Sky* sky, RE::NiPoint3 dirs[], float
 		source = target;
 		target = best;
 		startDir = currentDir;
-		startIntensityFactor = intensityFactor;
+		// A fully dark fallback has no outgoing light; interrupted fades still do.
+		startIntensityFactor = source == Caster::Zenith && casterFade == 0.0f ? 0.0f : intensityFactor;
 		startCasterFade = casterFade;
 		startCelestialDir = celestialDir;
 		startLightWeights = lightWeights;

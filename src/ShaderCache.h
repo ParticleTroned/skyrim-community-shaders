@@ -316,6 +316,7 @@ struct TaskPriorityLess
 
 namespace SIE
 {
+	class ShaderCache;
 	/// Threshold above which a shader task is considered "heavy" and benefits
 	/// from P-core placement on hybrid CPUs. Used for thread-priority hints,
 	/// telemetry, and developer-facing diagnostics.
@@ -342,7 +343,7 @@ namespace SIE
 			completionTime.store(0, std::memory_order_relaxed);
 		}
 
-		std::optional<ShaderCompilationTask> WaitTake(std::stop_token stoken);
+		std::optional<ShaderCompilationTask> WaitTake(ShaderCache& shaderCache, std::stop_token stoken);
 		void Add(const ShaderCompilationTask& task);
 		/** @brief Drops unstarted speculative tasks while compilationMutex is held. */
 		void DropPrecompilesLocked();
@@ -513,6 +514,7 @@ namespace SIE
 			std::string shaderDefinesCanonical;
 			std::string shaderDefinesSuffix;
 			Util::ContentHash::Hash128 globalCompileStateDigest;
+			Util::ContentHash::Hash128 reuseAbiDigest;
 			std::vector<std::pair<std::string, std::string>> shaderDefines;
 			std::string shaderCacheAbiId;
 			std::string shaderCompilerIdentity;
@@ -578,11 +580,13 @@ namespace SIE
 		CompileContextSnapshot GetCompileContextSnapshot() const;
 		void SetDiskCache(bool value);
 		/** Reuses verified standalone bytecode, retrying source when device creation rejects a hit.
-		 * Callbacks run synchronously; only accepted bytecode with stable source inputs is persisted. */
+		 * Callbacks run synchronously; the snapshot callback must compile the supplied expanded text.
+		 * Only accepted bytecode with stable source inputs is persisted. */
 		bool CompileStandaloneShaderCached(
 			const Util::StandaloneShaderRequest& a_request,
 			const std::function<winrt::com_ptr<ID3DBlob>()>& a_compile,
-			const std::function<bool(ID3DBlob*)>& a_createShader);
+			const std::function<bool(ID3DBlob*)>& a_createShader,
+			const std::function<winrt::com_ptr<ID3DBlob>(const std::string&)>& a_compileSnapshot = {});
 		void PersistCompiledShaderBlob(
 			Util::SharedShaderBlob* a_shaderBlob,
 			bool a_developerMode,

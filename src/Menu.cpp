@@ -2,6 +2,7 @@
 #include "FeatureSettingsScope.h"
 #include "Presets/LookProfileState.h"
 #include "Utils/Notifications.h"
+#include "Utils/TexturePreview.h"
 #include "Utils/UIPreferences.h"
 
 #ifndef DIRECTINPUT_VERSION
@@ -1474,6 +1475,9 @@ void Menu::ApplyPendingLayoutReset()
  */
 void Menu::DrawOverlay()
 {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	Util::TexturePreview::ProcessPending();
+#endif
 	ApplyPendingLayoutReset();
 	// Only process reloads when ImGui is NOT in an active frame
 	ImGuiContext* ctx = ImGui::GetCurrentContext();

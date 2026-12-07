@@ -204,7 +204,8 @@ public:
 	bool gameSettingsInitialized = false;
 	bool IsSSRRuntimeActive() const;
 	/** Calls the optional synchronous hook immediately before capture reads MAIN. */
-	void UpdateCubemap(void (*a_beforeMainRead)(void*) = nullptr, void* a_context = nullptr);
+	/** Captures the active deferred scene after its optional SSS dependency resolves. */
+	void UpdateCubemap(ID3D11ShaderResourceView* a_scene, void (*a_beforeMainRead)(void*) = nullptr, void* a_context = nullptr);
 
 	void PostDeferred();
 
@@ -267,7 +268,7 @@ public:
 	ID3D11ComputeShader* GetComputeShaderSpecularIrradiance();
 
 	/** @brief Captures one cubemap stage, or returns false when its shader is unavailable. */
-	bool UpdateCubemapCapture(bool a_reflections, void (*a_beforeMainRead)(void*), void* a_context);
+	bool UpdateCubemapCapture(bool a_reflections, ID3D11ShaderResourceView* a_scene, void (*a_beforeMainRead)(void*), void* a_context);
 
 	/** @brief Runs cubemap inference, or returns false when its shader is unavailable. */
 	bool Inferrence(bool a_reflections);

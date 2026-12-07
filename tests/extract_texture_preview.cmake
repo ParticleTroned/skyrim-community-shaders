@@ -1,0 +1,5 @@
+include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+file(READ "${PROJECT_ROOT}/src/Utils/TexturePreview.cpp" source)
+extract_between("${source}" "\t\tusing json =" "\n\t\tID3D11ShaderResourceView* Resolve(" "texture_preview_state.h")
+extract_between("${source}" "\tjson Schema()" "\n\tvoid Draw()" "texture_preview_control.h")

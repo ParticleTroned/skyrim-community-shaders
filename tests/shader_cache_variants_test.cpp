@@ -107,6 +107,7 @@ struct Feature
 
 namespace SIE
 {
+	class ShaderCache;
 #include "shader_task_declarations.h"
 #include "shader_task_identity_under_test.h"
 
@@ -167,7 +168,7 @@ namespace SIE
 		LARGE_INTEGER frequency{}, lastReset{}, lastCalculation{};
 		std::unordered_set<size_t> forgotten;
 		void Add(const ShaderCompilationTask& task);
-		std::optional<ShaderCompilationTask> WaitTake(std::stop_token stoken);
+		std::optional<ShaderCompilationTask> WaitTake(ShaderCache& shaderCache, std::stop_token stoken);
 		void DropPrecompilesLocked();
 		void NotifyIfComplete() {}
 		void ClearTypeLocked(RE::BSShader::Type a_type);
@@ -558,15 +559,17 @@ namespace
 		std::stop_source stopped;
 		stopped.request_stop();
 		// A stopped token makes missing work or exhausted capacity return instead of hanging.
-		const auto first = queue.WaitTake(stopped.get_token());
-		const auto second = queue.WaitTake(stopped.get_token());
+		globals::shaderCache = nullptr;
+		const auto first = queue.WaitTake(cache, stopped.get_token());
+		globals::shaderCache = &cache;
+		const auto second = queue.WaitTake(cache, stopped.get_token());
 		Require(first && second && first->GetId() == currentHeavy.GetId() && second->GetId() == currentLight.GetId());
-		Require(!queue.WaitTake(stopped.get_token()) && queue.dispatchedTasksInFlight == 2);
+		Require(!queue.WaitTake(cache, stopped.get_token()) && queue.dispatchedTasksInFlight == 2);
 		Require(queue.heavyTasksInFlight == 1 && queue.estimate->PendingTasks() == 4);
 		queue.Add(currentLight);
 		Require(queue.totalTasks == 4 && queue.demandedTasks.empty());
 		queue.ReleaseDispatchSlot(*first);
-		const auto third = queue.WaitTake(stopped.get_token());
+		const auto third = queue.WaitTake(cache, stopped.get_token());
 		Require(third && third->GetId() == retainedHeavy.GetId());
 		queue.ReleaseDispatchSlot(*second);
 		queue.ReleaseDispatchSlot(*third);
@@ -579,7 +582,7 @@ namespace
 		Require(queue.demandedTasks.empty() && queue.totalTasks == 2 && queue.estimate->PendingTasks() == 2);
 		Require(!queue.IsCurrentGeneration(*second) && queue.IsCurrentGeneration(*first));
 		queue.Add(retainedLight);
-		const auto replacement = queue.WaitTake(stopped.get_token());
+		const auto replacement = queue.WaitTake(cache, stopped.get_token());
 		Require(replacement && replacement->GetId() == retainedLight.GetId() && queue.IsCurrentGeneration(*replacement));
 		queue.ReleaseDispatchSlot(*replacement);
 		globals::shaderCache = nullptr;
@@ -596,10 +599,12 @@ namespace
 		queue.Add({ ShaderClass::Pixel, heavy, 1, true });
 		std::stop_source stopped;
 		stopped.request_stop();
-		const auto first = queue.WaitTake(stopped.get_token());
-		const auto second = queue.WaitTake(stopped.get_token());
+		globals::shaderCache = nullptr;
+		const auto first = queue.WaitTake(cache, stopped.get_token());
+		globals::shaderCache = &cache;
+		const auto second = queue.WaitTake(cache, stopped.get_token());
 		Require(first && second && first->GetType() == RE::BSShader::Lighting && second->GetType() == RE::BSShader::ImageSpace);
-		Require(!queue.WaitTake(stopped.get_token()));
+		Require(!queue.WaitTake(cache, stopped.get_token()));
 		queue.ReleaseDispatchSlot(*first);
 		queue.ReleaseDispatchSlot(*second);
 		globals::shaderCache = nullptr;

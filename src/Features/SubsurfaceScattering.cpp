@@ -384,7 +384,7 @@ void SubsurfaceScattering::CalculateKernel(DiffusionProfile& a_profile, Kernel& 
 	}
 }
 
-SSS::DeferredInput SubsurfaceScattering::DrawSSS(bool a_deferCopy)
+SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTargetData& a_main, bool a_deferCopy)
 {
 	if (!settings.EnableSubsurfaceScattering) {
 		validMaterials = false;
@@ -416,10 +416,10 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(bool a_deferCopy)
 	if (!renderer || !context || !blurCB)
 		return {};
 
-	if (!EnsureBlurHorizontalTemp(sssWidth, sssHeight, false))
+	if (!EnsureBlurHorizontalTemp(a_main, sssWidth, sssHeight, false))
 		return {};
 
-	auto main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
+	const auto& main = a_main;
 	if (!main.texture || !main.SRV || !main.UAV)
 		return {};
 
@@ -552,7 +552,7 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(bool a_deferCopy)
 	return result;
 }
 
-bool SubsurfaceScattering::EnsureBlurHorizontalTemp(uint32_t a_width, uint32_t a_height, bool a_throwOnFailure)
+bool SubsurfaceScattering::EnsureBlurHorizontalTemp(const RE::BSGraphics::RenderTargetData& main, uint32_t a_width, uint32_t a_height, bool a_throwOnFailure)
 {
 	const auto failPrerequisite = [a_throwOnFailure](const char* a_message) {
 		if (a_throwOnFailure)
@@ -560,17 +560,13 @@ bool SubsurfaceScattering::EnsureBlurHorizontalTemp(uint32_t a_width, uint32_t a
 		return false;
 	};
 
-	auto renderer = globals::game::renderer;
-	if (!renderer)
-		return failPrerequisite("SubsurfaceScattering::EnsureBlurHorizontalTemp missing renderer");
-
-	auto main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
 	if (!main.texture || !main.SRV || !main.UAV)
 		return failPrerequisite("SubsurfaceScattering::EnsureBlurHorizontalTemp missing main render target resources");
 
 	D3D11_TEXTURE2D_DESC texDesc{};
 	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
-	if (texDesc.Width == 0 || texDesc.Height == 0)
+	if (texDesc.Width == 0 || texDesc.Height == 0 || texDesc.SampleDesc.Count != 1 || texDesc.ArraySize != 1 || texDesc.MipLevels != 1 ||
+		a_width > texDesc.Width || a_height > texDesc.Height)
 		return failPrerequisite("SubsurfaceScattering::EnsureBlurHorizontalTemp invalid main render target size");
 
 	a_width = std::clamp(a_width, 1u, texDesc.Width);
@@ -686,7 +682,7 @@ void SubsurfaceScattering::SetupResources()
 	D3D11_TEXTURE2D_DESC texDesc{};
 	REX::W32::AsReal(main.texture)->GetDesc(&texDesc);
 
-	EnsureBlurHorizontalTemp(texDesc.Width, texDesc.Height, false);
+	EnsureBlurHorizontalTemp(main, texDesc.Width, texDesc.Height, false);
 }
 
 void SubsurfaceScattering::SetupRenderTargetResources()

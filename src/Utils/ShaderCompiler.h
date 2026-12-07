@@ -8,11 +8,37 @@
 #include <filesystem>
 #include <functional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace Util
 {
+	/** Only diagnosed HLSL errors can be cached; resource and unknown errors must retry. */
+	inline bool IsShaderSourceFailure(HRESULT result, std::string_view error)
+	{
+		if (result != E_FAIL)
+			return false;
+		bool diagnosed = false;
+		for (auto pos = error.find("error "); pos != std::string_view::npos; pos = error.find("error ", pos + 6)) {
+			const auto diagnostic = error.substr(pos + 6);
+			if (diagnostic.size() < 6 || diagnostic[0] != 'X' || diagnostic[5] != ':')
+				return false;
+			unsigned code = 0;
+			for (size_t digit = 1; digit <= 4; ++digit) {
+				if (diagnostic[digit] < '0' || diagnostic[digit] > '9')
+					return false;
+				code = code * 10 + static_cast<unsigned>(diagnostic[digit] - '0');
+			}
+			// HLSL source diagnostics occupy X3xxx/X4xxx; X3093 is out of memory.
+			if (code < 3000 || code >= 5000 || code == 3093)
+				return false;
+			diagnosed = true;
+		}
+		return diagnosed;
+	}
+
 	/** Captured compiler inputs borrowed only for one synchronous standalone request. */
 	struct StandaloneShaderRequest
 	{
@@ -23,6 +49,9 @@ namespace Util
 		uint32_t flags = 0;
 		bool developerMode = false;
 		ContentHash::Hash128 globalCompileStateDigest;
+		ID3DInclude* includes = nullptr;
+		std::string reuseAbiDigest;
+		std::string compilerIdentity;
 	};
 
 	/** @brief Optional QPC accumulator separating compiler and device creation cost. */

@@ -214,7 +214,15 @@ ID3D11ComputeShader* TerrainShadows::GetShadowUpdateProgram()
 bool TerrainShadows::IsHeightMapReady()
 {
 	auto* worldspace = GetLandWorldspace();
-	return worldspace && cachedHeightmap && cachedHeightmap->worldspace == worldspace->GetFormEditorID();
+	return worldspace && cachedHeightmap && texHeightMap && texHeightMap->resource && texHeightMap->srv &&
+	       texHeightMap->desc.Width && texHeightMap->desc.Height &&
+	       cachedHeightmap->worldspace == worldspace->GetFormEditorID();
+}
+
+bool TerrainShadows::IsShadowMapReady()
+{
+	return loaded && settings.EnableTerrainShadow && IsHeightMapReady() && !needPrecompute &&
+	       texShadowHeight && texShadowHeight->resource && texShadowHeight->srv && texShadowHeight->uav && shadowHeightValid;
 }
 
 TerrainShadows::PerFrame TerrainShadows::GetCommonBufferData()
@@ -222,7 +230,7 @@ TerrainShadows::PerFrame TerrainShadows::GetCommonBufferData()
 	bool isHeightmapReady = IsHeightMapReady();
 
 	PerFrame data = {
-		.EnableTerrainShadow = settings.EnableTerrainShadow && isHeightmapReady,
+		.EnableTerrainShadow = IsShadowMapReady(),
 	};
 
 	if (isHeightmapReady) {
@@ -251,7 +259,7 @@ void TerrainShadows::LoadHeightmap()
 	if (!heightmaps.contains(worldspace_name))  // no height map for that, but we don't remove cache
 		return;
 
-	if (cachedHeightmap && cachedHeightmap->worldspace == worldspace_name)  // already cached
+	if (IsHeightMapReady())
 		return;
 
 	auto device = globals::d3d::device;
@@ -261,48 +269,35 @@ void TerrainShadows::LoadHeightmap()
 		auto& target_heightmap = heightmaps[worldspace_name];
 
 		DirectX::ScratchImage image;
-		try {
-			std::filesystem::path path{ target_heightmap.dir };
-			path /= target_heightmap.filename;
-
-			DX::ThrowIfFailed(LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image));
-		} catch (const DX::com_exception& e) {
-			logger::error("{}", e.what());
-			return;
-		}
-
-		ID3D11Resource* pResource = nullptr;
-		try {
-			DX::ThrowIfFailed(CreateTexture(device,
-				image.GetImages(), image.GetImageCount(),
-				image.GetMetadata(), &pResource));
-		} catch (const DX::com_exception& e) {
-			logger::error("{}", e.what());
-			return;
-		}
-
-		texHeightMap.reset();
-		texHeightMap = std::make_unique<Texture2D>(reinterpret_cast<ID3D11Texture2D*>(pResource), "TerrainShadows::HeightMap");
+		std::filesystem::path path{ target_heightmap.dir };
+		path /= target_heightmap.filename;
+		DX::ThrowIfFailed(LoadFromDDSFile(path.c_str(), DirectX::DDS_FLAGS_NONE, nullptr, image));
+		winrt::com_ptr<ID3D11Resource> resource;
+		DX::ThrowIfFailed(CreateTexture(device, image.GetImages(), image.GetImageCount(), image.GetMetadata(), resource.put()));
+		Util::SetResourceName(resource.get(), "TerrainShadows::HeightMap");
+		auto candidate = std::make_unique<Texture2D>(resource.as<ID3D11Texture2D>(), "TerrainShadows::HeightMap");
 
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {
-			.Format = texHeightMap->desc.Format,
+			.Format = candidate->desc.Format,
 			.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D,
 			.Texture2D = {
 				.MostDetailedMip = 0,
 				.MipLevels = 1 }
 		};
-		texHeightMap->CreateSRV(srvDesc);
+		candidate->CreateSRV(srvDesc);
+		texHeightMap = std::move(candidate);
 
 		cachedHeightmap = &heightmaps[worldspace_name];
 	}
 
 	shadowUpdateIdx = 0;
 	needPrecompute = true;
+	shadowHeightValid = false;
 }
 
 void TerrainShadows::Precompute()
 {
-	if (!cachedHeightmap)
+	if (!IsHeightMapReady())
 		return;
 
 	logger::info("Creating shadow texture...");
@@ -341,9 +336,10 @@ void TerrainShadows::Precompute()
 			.Texture2D = { .MipSlice = 0 }
 		};
 
-		texShadowHeight = std::make_unique<Texture2D>(texDesc, "TerrainShadows::ShadowHeight");
-		texShadowHeight->CreateSRV(srvDesc);
-		texShadowHeight->CreateUAV(uavDesc);
+		auto candidate = std::make_unique<Texture2D>(texDesc, "TerrainShadows::ShadowHeight");
+		candidate->CreateSRV(srvDesc);
+		candidate->CreateUAV(uavDesc);
+		texShadowHeight = std::move(candidate);
 	}
 
 	needPrecompute = false;
@@ -354,7 +350,8 @@ bool TerrainShadows::UpdateShadow(bool a_refreshImmediately)
 	ZoneScoped;
 	shadowHeightValid = false;
 
-	if (!IsHeightMapReady())
+	if (!IsHeightMapReady() || needPrecompute || !texShadowHeight || !texShadowHeight->srv ||
+		!texShadowHeight->uav || !shadowUpdateCB || !globals::d3d::context)
 		return false;
 
 	auto* updateProgram = GetShadowUpdateProgram();
@@ -470,6 +467,13 @@ bool TerrainShadows::UpdateShadow(bool a_refreshImmediately)
 		ID3D11Buffer* buffer = nullptr;
 	} old, newer;
 
+	const SKSE::stl::scope_exit releaseBindings([&]() noexcept {
+		context->CSSetUnorderedAccessViews(0, ARRAYSIZE(old.uavs), old.uavs, nullptr);
+		context->CSSetShaderResources(0, ARRAYSIZE(old.srvs), old.srvs);
+		context->CSSetShader(old.shader, nullptr, 0);
+		context->CSSetConstantBuffers(0, 1, &old.buffer);
+	});
+
 	/* ---- DISPATCH ---- */
 
 	newer.srvs[0] = texHeightMap->srv.get();
@@ -491,21 +495,14 @@ bool TerrainShadows::UpdateShadow(bool a_refreshImmediately)
 		}
 	}
 
-	/* ---- RESTORE ---- */
-	context->CSSetShaderResources(0, ARRAYSIZE(old.srvs), old.srvs);
-	context->CSSetShader(old.shader, nullptr, 0);
-	context->CSSetUnorderedAccessViews(0, ARRAYSIZE(old.uavs), old.uavs, nullptr);
-	context->CSSetConstantBuffers(0, 1, &old.buffer);
 	shadowHeightValid = true;
 	return true;
 }
 
 void TerrainShadows::ReflectionsPrepass()
 {
-	if (texShadowHeight && shadowHeightValid) {
-		auto context = globals::d3d::context;
-
-		std::array<ID3D11ShaderResourceView*, 1> srvs = { texShadowHeight->srv.get() };
+	if (auto context = globals::d3d::context) {
+		std::array<ID3D11ShaderResourceView*, 1> srvs = { IsShadowMapReady() ? texShadowHeight->srv.get() : nullptr };
 		context->PSSetShaderResources(60, (uint)srvs.size(), srvs.data());
 		context->CSSetShaderResources(60, (uint)srvs.size(), srvs.data());
 	}
@@ -513,22 +510,29 @@ void TerrainShadows::ReflectionsPrepass()
 
 void TerrainShadows::EarlyPrepass()
 {
-	LoadHeightmap();
-
-	if (!settings.EnableTerrainShadow)
-		return;
-
-	const bool refreshImmediately = needPrecompute;
-	if (needPrecompute)
-		Precompute();
-
-	UpdateShadow(refreshImmediately);
-
-	if (texShadowHeight && shadowHeightValid) {
-		auto context = globals::d3d::context;
-
-		std::array<ID3D11ShaderResourceView*, 1> srvs = { texShadowHeight->srv.get() };
-		context->PSSetShaderResources(60, (uint)srvs.size(), srvs.data());
-		context->CSSetShaderResources(60, (uint)srvs.size(), srvs.data());
+	const bool wasReady = IsShadowMapReady();
+	if (settings.EnableTerrainShadow && globals::d3d::device && globals::d3d::context) {
+		if (resourceRetryFrames) {
+			--resourceRetryFrames;
+		} else {
+			try {
+				LoadHeightmap();
+				const bool refreshImmediately = needPrecompute || !shadowHeightValid;
+				if (needPrecompute)
+					Precompute();
+				if (UpdateShadow(refreshImmediately))
+					resourceFailureReported = false;
+			} catch (const std::exception& error) {
+				shadowHeightValid = false;
+				resourceRetryFrames = 120;
+				if (!std::exchange(resourceFailureReported, true))
+					logger::warn("Terrain shadows unavailable; retrying resources after cooldown: {}", error.what());
+			}
+		}
+	} else {
+		shadowHeightValid = false;
 	}
+	ReflectionsPrepass();
+	if (wasReady != IsShadowMapReady())
+		globals::state->UpdateFeatureData(false);
 }

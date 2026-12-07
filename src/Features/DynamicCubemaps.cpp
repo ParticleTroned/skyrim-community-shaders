@@ -513,7 +513,7 @@ ID3D11ComputeShader* DynamicCubemaps::GetComputeShaderBC6HEncode()
 		"DynamicCubemaps::BC6HEncodeCS");
 }
 
-bool DynamicCubemaps::UpdateCubemapCapture(bool a_reflections, void (*a_beforeMainRead)(void*), void* a_context)
+bool DynamicCubemaps::UpdateCubemapCapture(bool a_reflections, ID3D11ShaderResourceView* a_scene, void (*a_beforeMainRead)(void*), void* a_context)
 {
 	auto renderer = globals::game::renderer;
 	auto context = globals::d3d::context;
@@ -525,8 +525,13 @@ bool DynamicCubemaps::UpdateCubemapCapture(bool a_reflections, void (*a_beforeMa
 		return false;
 
 	auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY];
-	auto& main = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMAIN];
-	if (!depth.depthSRV || !main.SRV)
+	if (!depth.depthSRV || !a_scene)
+		return false;
+	D3D11_SHADER_RESOURCE_VIEW_DESC sceneView{}, depthView{};
+	a_scene->GetDesc(&sceneView);
+	REX::W32::AsReal(depth.depthSRV)->GetDesc(&depthView);
+	if (sceneView.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || sceneView.Texture2D.MostDetailedMip != 0 ||
+		depthView.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || depthView.Texture2D.MostDetailedMip != 0)
 		return false;
 
 	const uint index = a_reflections ? 1 : 0;
@@ -557,7 +562,7 @@ bool DynamicCubemaps::UpdateCubemapCapture(bool a_reflections, void (*a_beforeMa
 	if (a_beforeMainRead)
 		a_beforeMainRead(a_context);
 
-	ID3D11ShaderResourceView* srvs[2] = { REX::W32::AsReal(depth.depthSRV), REX::W32::AsReal(main.SRV) };
+	ID3D11ShaderResourceView* srvs[2] = { REX::W32::AsReal(depth.depthSRV), a_scene };
 	ID3D11UnorderedAccessView* uavs[4] = {
 		(a_reflections ? envCaptureReflectionsTexture : envCaptureTexture)->uav.get(),
 		(a_reflections ? envCaptureRawReflectionsTexture : envCaptureRawTexture)->uav.get(),
@@ -833,7 +838,7 @@ void DynamicCubemaps::FinishCurrentCubemapTask(bool a_cadenceEnabled)
 	nextCadenceTaskFrame = cadenceFrameCounter + GetCurrentCubemapCadence();
 }
 
-void DynamicCubemaps::UpdateCubemap(void (*a_beforeMainRead)(void*), void* a_context)
+void DynamicCubemaps::UpdateCubemap(ID3D11ShaderResourceView* a_scene, void (*a_beforeMainRead)(void*), void* a_context)
 {
 	ZoneScoped;
 	CS_GPU_PASS("DynamicCubemaps::UpdateCubemap");
@@ -881,7 +886,7 @@ void DynamicCubemaps::UpdateCubemap(void (*a_beforeMainRead)(void*), void* a_con
 
 	switch (nextTask) {
 	case NextTask::kCapture:
-		if (UpdateCubemapCapture(false, a_beforeMainRead, a_context))
+		if (UpdateCubemapCapture(false, a_scene, a_beforeMainRead, a_context))
 			nextTask = NextTask::kInferrence;
 		break;
 
@@ -901,7 +906,7 @@ void DynamicCubemaps::UpdateCubemap(void (*a_beforeMainRead)(void*), void* a_con
 		break;
 
 	case NextTask::kCapture2:
-		if (UpdateCubemapCapture(true, a_beforeMainRead, a_context))
+		if (UpdateCubemapCapture(true, a_scene, a_beforeMainRead, a_context))
 			nextTask = NextTask::kInferrence2;
 		break;
 

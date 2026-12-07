@@ -755,11 +755,11 @@ void Deferred::DeferredPasses()
 	auto dispatchCount = Util::GetScreenDispatchCount(true, submitStageSceneDomain);
 
 	auto& sss = globals::features::subsurfaceScattering;
-	auto sssInput = sss.loaded ? sss.DrawSSS(true) : SSS::DeferredInput{};
+	auto sssInput = sss.loaded ? sss.DrawSSS(main, true) : SSS::DeferredInput{};
 
 	auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 	if (dynamicCubemaps.loaded)
-		dynamicCubemaps.UpdateCubemap([](void* input) { static_cast<SSS::DeferredInput*>(input)->Materialize(); }, &sssInput);
+		dynamicCubemaps.UpdateCubemap(REX::W32::AsReal(main.SRV), [](void* input) { static_cast<SSS::DeferredInput*>(input)->Materialize(); }, &sssInput);
 
 	auto& ibl = globals::features::ibl;
 

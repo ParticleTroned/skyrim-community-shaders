@@ -18,6 +18,7 @@ contradict this policy.
 -   **Comments:** Keep inline comments to one or two lines. Explain why, not what. Describe present invariants, not removed code, one-off incidents, commits, PRs, or tools.
 -   **Minimal churn:** Do not reformat unrelated code, rename adjacent symbols, or mix opportunistic cleanup into the requested change.
 -   **CSX appearance:** Reject visual redesigns outside the CSX editor. Preserve the CSX logo, theme, colors, fonts, icons, spacing and layout; visually equivalent optimizations are allowed. Editor-only UI changes may be implemented within the authorized scope.
+-   **Developer improvements:** Implement useful development and troubleshooting improvements by default; do not reject them merely because they are developer-only. Assess performance approval against production builds: critically review and seek approval for a possible production CPU/GPU cost unless already authorized. Compile diagnostics out of production and keep active developer captures bounded.
 -   **DRY review:** Search the full codebase for an existing utility or pattern before adding another implementation.
 -   **Complete work:** Do not ship TODO, FIXME, placeholders, swallowed errors, or known partial implementations unless the user explicitly requests a plan or scaffold.
 -   **Runtime safety:** Evaluate SE, AE, and VR behavior. Keep runtime-specific divergence small, explicit, and localized.

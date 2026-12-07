@@ -25,6 +25,7 @@
 #	include "Features/TerrainSeams.h"
 #	include "Features/FurShells.h"
 #	include "Features/DetailMaps.h"
+#	include "Features/IBL.h"
 #	include "Features/SnowCover.h"
 #	include "Features/SeasonalWeather.h"
 #	include "Features/Upscaling.h"
@@ -53,7 +54,7 @@ namespace
 {
 	using json = nlohmann::json;
 	using namespace CSX::FeatureAPI;
-	constexpr auto DevBenchSchemaRevision = 50;
+	constexpr auto DevBenchSchemaRevision = 51;
 	std::atomic_bool g_registered{ false };
 
 	CSX::Api::ServiceFoundation& Foundation()
@@ -235,6 +236,50 @@ namespace
 		return { { "lightDiagnostics", feature.GetLightCountDiagnostics() } };
 	}
 
+	json ControlIBLSampling(const json& args)
+	{
+		for (const auto& [name, value] : args.items()) {
+			(void)value;
+			if (name != "action" && name != "contractMajor" && name != "clientId" && name != "commandId" &&
+				name != "expectedBuildId" && name != "iblSampling")
+				throw std::invalid_argument("Unknown ibl_sampling argument");
+		}
+		auto& feature = globals::features::ibl;
+		const bool vr = REL::Module::IsVR();
+		const auto patch = args.find("iblSampling");
+		if (patch != args.end()) {
+			if (!patch->is_object() || patch->size() != 1 || !patch->contains("vrSupersampling") ||
+				!patch->at("vrSupersampling").is_boolean())
+				throw std::invalid_argument("iblSampling requires exactly one boolean vrSupersampling field");
+			if (!vr || !feature.loaded)
+				return { { "error", "IBL sampling control requires available IBL in VR" }, { "errorCode", "feature_unavailable" } };
+			feature.SetVRDiffuseSupersampling(patch->at("vrSupersampling").get<bool>());
+		}
+		return { { "iblSampling", { { "available", vr && feature.loaded }, { "vr", vr },
+									  { "vrSupersampling", feature.GetVRDiffuseSupersampling() },
+									  { "requestedSamples", feature.IsDiffuseSupersamplingEnabled() ? 4096 : 256 },
+									  { "projectionEnabled", feature.IsRuntimeEnabled() }, { "sessionOnly", true } } } };
+	}
+
+	void AddIBLSamplingSchema(json& spec)
+	{
+		spec["inputSchema"]["properties"]["action"]["enum"].push_back("ibl_sampling");
+		spec["inputSchema"]["properties"]["iblSampling"] = {
+			{ "type", "object" }, { "additionalProperties", false }, { "required", { "vrSupersampling" } },
+			{ "properties", { { "vrSupersampling", { { "type", "boolean" } } } } }
+		};
+		spec["outputSchema"]["properties"]["result"]["properties"]["iblSampling"] = {
+			{ "type", "object" }, { "additionalProperties", false },
+			{ "required", { "available", "vr", "vrSupersampling", "requestedSamples", "projectionEnabled", "sessionOnly" } },
+			{ "properties", { { "available", { { "type", "boolean" } } }, { "vr", { { "type", "boolean" } } },
+								{ "vrSupersampling", { { "type", "boolean" } } },
+								{ "requestedSamples", { { "type", "integer" }, { "enum", { 256, 4096 } } } },
+								{ "projectionEnabled", { { "type", "boolean" } } }, { "sessionOnly", { { "const", true } } } } }
+		};
+		spec["description"] = spec["description"].get<std::string>() +
+		                      " ibl_sampling reads the IBL projection sampling preference. Optional iblSampling.vrSupersampling changes it on the main thread in VR: false (default) requests 256 samples; true requests 4096. SE/AE request 4096 and reject this VR mutation. This call does not save settings, enable IBL, or change weather. A later normal settings save persists the preference. Weather and appearance presets cannot override it. The next enabled projection selects a cached shader variant; first use may compile synchronously. Compilation failure falls back to 256 samples and logs once until shader-cache reset; failure of both variants disables dynamic IBL output. Read-only queries never compile. requestedSamples and projectionEnabled report policy, not successful GPU work, shader readiness or measured performance. Static IBL is unchanged. Settle after first use before comparing timings.";
+	}
+
 	void AddLightDiagnosticsSchema(json& spec)
 	{
 		spec["inputSchema"]["properties"]["action"]["enum"].push_back("light_diagnostics");
@@ -261,6 +306,23 @@ namespace
 	json BuildResult(const json& args)
 	{
 		const auto action = args.value("action", std::string{});
+		if (args.contains("iblSampling") && action != "ibl_sampling")
+			return Foundation().MakeError(args, "invalid_settings", "iblSampling requires the ibl_sampling action", "validation", false, "iblSampling");
+		if (action == "ibl_sampling") {
+			auto result = OnMain([args] {
+				try {
+					return ControlIBLSampling(args);
+				} catch (const std::invalid_argument& error) {
+					return json{ { "error", error.what() }, { "errorCode", "invalid_settings" } };
+				}
+			});
+			if (result.contains("error"))
+				return Foundation().MakeError(args, result.value("errorCode", std::string("main_thread_dispatch_failed")),
+					result.value("detail", result.at("error").get<std::string>()), "request", false);
+			auto response = Foundation().MakeEnvelope(args, true);
+			response["result"] = std::move(result);
+			return response;
+		}
 		if (args.contains("lightDiagnostics") && action != "light_diagnostics")
 			return Foundation().MakeError(args, "invalid_settings", "lightDiagnostics requires the light_diagnostics action", "validation", false, "lightDiagnostics");
 
@@ -579,6 +641,7 @@ namespace
 			response["result"]["actions"].push_back("vr_alpha_sort");
 			response["result"]["actions"].push_back("light_attach");
 			response["result"]["actions"].push_back("light_diagnostics");
+			response["result"]["actions"].push_back("ibl_sampling");
 			response["result"]["actions"].push_back("anti_lag2");
 			response["result"]["actions"].push_back("wetterness");
 			response["result"]["actions"].push_back("skin");
@@ -887,6 +950,7 @@ namespace CSX::Api::FeatureDevBenchBridge
 			spec["description"] = spec["description"].get<std::string>() +
 			                      " performance_costs inspects or stages independent DevBench-only optimization references. Optional performanceCosts is a partial object: true selects the optimized path, false its previous calculation. Settings are session-only and apply together at the next render-frame boundary; active measurements and shader compilation defer application without cancelling work. Feature enablement, visual parameters and temporal histories are preserved. GPU changes invalidate memory shader caches; default optimized permutations reuse production inputs, but first reference use may compile. Wait for pending=false and shaderCompiling=false, then settle before measuring total frame time. ready reports this control/compilation barrier only; requiredConditions explains scene applicability and is not proof of observed work. failedShaderTasks reports compiler failures separately. These controls do not start measurements, change weather, save settings, or clear disk caches.";
 			AddLightDiagnosticsSchema(spec);
+			AddIBLSamplingSchema(spec);
 			spec["inputSchema"]["properties"]["action"]["enum"].push_back("light_attach");
 			spec["inputSchema"]["properties"]["lightAttach"] = lightAttachSchemas.at("settings");
 			spec["outputSchema"]["properties"]["result"]["properties"]["lightAttach"] = lightAttachSchemas.at("status");

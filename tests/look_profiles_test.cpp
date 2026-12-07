@@ -260,6 +260,12 @@ try {
 	auto current = schemas["Skylighting"];
 	auto selected = ReplaceAppearance("Skylighting", current, pack.baseline["Skylighting"]);
 	Require(selected["EnableSkylighting"] == true && selected["ProbeGridQuality"] == 2 && selected["MinDiffuseVisibility"] == .7f, "selection preserves performance");
+	for (const bool supersampling : { false, true }) {
+		const Json ibl = { { "SkyIBLScale", 1.f }, { "VRDiffuseSupersampling", supersampling } };
+		const Json appearance = { { "SkyIBLScale", 1.5f }, { "VRDiffuseSupersampling", !supersampling } };
+		const auto result = ReplaceAppearance("ImageBasedLighting", ibl, appearance);
+		Require(result["SkyIBLScale"] == 1.5f && result["VRDiffuseSupersampling"] == supersampling, "IBL appearance changes preserve the local sampling preference");
+	}
 	const Json mixed = { { "profiles", Json::array({ Json{ { "brightness", 1.f }, { "ParallaxQuality", 3 }, { "advanced", true } } }) } };
 	const Json visual = { { "profiles", Json::array({ Json{ { "brightness", 2.f } } }) } };
 	const auto layered = ReplaceAppearance("AdaptiveBrightness", mixed, visual);

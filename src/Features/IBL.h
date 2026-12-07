@@ -2,6 +2,8 @@
 
 #include "Utils/LazyShader.h"
 
+#include <atomic>
+
 struct IBL : Feature
 {
 public:
@@ -31,6 +33,7 @@ public:
 	bool envIBLWritten = true;
 	Texture2D* skyIBLTexture = nullptr;
 	Util::LazyShader<ID3D11ComputeShader> diffuseIBLCS;
+	Util::LazyShader<ID3D11ComputeShader> diffuseIBLSupersampledCS;
 	/** @brief Whether the dynamic IBL textures were written by the current pass. */
 	bool dynamicIBLValid = false;
 
@@ -98,7 +101,16 @@ public:
 	eastl::unique_ptr<Texture2D> staticSpecularIBLTexture = nullptr;
 
 	ID3D11ComputeShader* GetDiffuseIBLCS();
+	/** @brief Publishes the VR sampling preference without invalidating cached shaders. */
+	void SetVRDiffuseSupersampling(bool a_enabled);
+	/** @brief Returns the requested VR preference, independent of feature enablement. */
+	bool GetVRDiffuseSupersampling() const { return vrDiffuseSupersampling.load(std::memory_order_relaxed); }
+	/** @brief SE/AE request supersampling; VR opts in through its local preference. */
+	bool IsDiffuseSupersamplingEnabled() const;
 	CommonBufferData GetCommonBufferData() const;
 	bool IsDisabledForCurrentScene(const Settings& a_settings) const;
 	bool IsRuntimeEnabled() const;
+
+private:
+	std::atomic_bool vrDiffuseSupersampling{ false };
 };

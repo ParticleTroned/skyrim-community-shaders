@@ -352,3 +352,29 @@ namespace TestConstants
 	ASSERT(IsTrue, abs(shY.y - coeff * dirY.y) < TestConstants::EXACT_TOLERANCE);
 	ASSERT(IsTrue, abs(shZ.y - coeff * dirZ.y) < TestConstants::EXACT_TOLERANCE);
 }
+
+/// @tags spherical-harmonics, sampling, supersampling
+[numthreads(1, 1, 1)] void TestStratifiedSphereIntegral() {
+	float4 integral = 0.0;
+	float3 secondMoment = 0.0;
+	float maxMappingError = 0.0;
+	float maxLegacyError = 0.0;
+	for (uint y = 0; y < 64; ++y) {
+		for (uint x = 0; x < 64; ++x) {
+			const uint2 grid = uint2(x, y);
+			const float3 direction = SphericalHarmonics::GetUniformSphereCellSample(grid / 4, grid % 4, 16, 4);
+			const float2 coord = (float2(grid) + 0.5) / 64.0;
+			const float3 reference = SphericalHarmonics::GetUniformSphereSample(coord.x, coord.y);
+			maxMappingError = max(maxMappingError, length(direction - reference));
+			const float3 single = SphericalHarmonics::GetUniformSphereCellSample(grid, uint2(0, 0), 64, 1);
+			maxLegacyError = max(maxLegacyError, length(single - reference));
+			integral += float4(1.0, direction) * (4.0 * Math::PI / 4096.0);
+			secondMoment += direction * direction / 4096.0;
+		}
+	}
+	ASSERT(IsTrue, maxMappingError < TestConstants::EXACT_TOLERANCE);
+	ASSERT(IsTrue, maxLegacyError < TestConstants::EXACT_TOLERANCE);
+	ASSERT(IsTrue, abs(integral.x - 4.0 * Math::PI) < 0.001);
+	ASSERT(IsTrue, all(abs(integral.yzw) < 0.001));
+	ASSERT(IsTrue, all(abs(secondMoment - 1.0 / 3.0) < 0.001));
+}

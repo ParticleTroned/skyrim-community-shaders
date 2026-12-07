@@ -23,6 +23,13 @@ void Sample::DrawSettings() {
 
 
 class CatalogTests(unittest.TestCase):
+    def test_ibl_supersampling_uses_existing_lighting_page(self):
+        entries = catalog.generate(path.parents[1])
+        controls = [e for e in entries if e["label"] == "Supersample IBL"]
+        self.assertEqual(len(controls), 1)
+        self.assertEqual(controls[0]["feature"], "ImageBasedLighting")
+        self.assertEqual(controls[0]["section"], "lighting")
+
     def test_qualified_namespace_helper_preserves_section(self):
         entries = extract('''
 if (page.Is("shadows")) Detail::Shadows::DrawSettings();

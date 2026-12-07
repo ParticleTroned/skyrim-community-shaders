@@ -186,6 +186,12 @@ void IBL::DrawSettings()
 		}
 	}
 	if (page.Is("lighting")) {
+		if (REL::Module::IsVR()) {
+			bool supersampling = GetVRDiffuseSupersampling();
+			if (Util::Widgets::Checkbox("Supersample IBL", &supersampling))
+				SetVRDiffuseSupersampling(supersampling);
+			Util::AddTooltip("On: uses 4096 samples for steadier environment and sky lighting around small bright details, at increased GPU cost. Off: keeps 256 samples. This preference is independent of weather and appearance presets.");
+		}
 		if (Util::WeatherUI::SliderFloat("Env IBL Scale", this, "EnvIBLScale", &settings.EnvIBLScale, kIBLScaleMin, kIBLScaleMax, "%.2f"))
 			changedWeatherBaselines.insert("EnvIBLScale");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -256,19 +262,23 @@ void IBL::DrawSettings()
 
 void IBL::LoadSettings(json& o_json)
 {
+	const bool supersampling = o_json.value("VRDiffuseSupersampling", false);
 	settings = o_json;
 	SanitizeSettings(settings);
+	SetVRDiffuseSupersampling(supersampling);
 }
 
 void IBL::SaveSettings(json& o_json)
 {
 	o_json = GetSanitizedSettings(settings);
+	o_json["VRDiffuseSupersampling"] = GetVRDiffuseSupersampling();
 }
 
 void IBL::RestoreDefaultSettings()
 {
 	settings = {};
 	SanitizeSettings(settings);
+	SetVRDiffuseSupersampling(false);
 }
 
 void IBL::RegisterWeatherVariables()
@@ -567,11 +577,26 @@ void IBL::SetupResources()
 void IBL::ClearShaderCache()
 {
 	diffuseIBLCS.Reset();
+	diffuseIBLSupersampledCS.Reset();
 	dynamicIBLValid = false;
 }
 
 ID3D11ComputeShader* IBL::GetDiffuseIBLCS()
 {
+	if (IsDiffuseSupersamplingEnabled()) {
+		if (diffuseIBLSupersampledCS)
+			return diffuseIBLSupersampledCS.get();
+		if (!diffuseIBLSupersampledCS.HasFailed()) {
+			std::vector<std::pair<const char*, const char*>> defines{ { "IBL_SUPERSAMPLE", "1" } };
+			if (globals::features::dynamicCubemaps.loaded)
+				defines.push_back({ "DYNAMIC_CUBEMAPS", nullptr });
+			if (auto* shader = diffuseIBLSupersampledCS.Get(
+					L"Data\\Shaders\\IBL\\DiffuseIBLCS.hlsl", defines, "cs_5_0", "main", "IBL::DiffuseIBLSupersampledCS"))
+				return shader;
+			logger::warn("IBL supersampling shader unavailable; using 256 samples until shader cache reset");
+		}
+	}
+
 	if (diffuseIBLCS || diffuseIBLCS.HasFailed())
 		return diffuseIBLCS.get();
 	std::vector<std::pair<const char*, const char*>> defines;
@@ -583,6 +608,16 @@ ID3D11ComputeShader* IBL::GetDiffuseIBLCS()
 		"cs_5_0",
 		"main",
 		"IBL::DiffuseIBLCS");
+}
+
+void IBL::SetVRDiffuseSupersampling(bool a_enabled)
+{
+	vrDiffuseSupersampling.store(a_enabled, std::memory_order_relaxed);
+}
+
+bool IBL::IsDiffuseSupersamplingEnabled() const
+{
+	return !REL::Module::IsVR() || GetVRDiffuseSupersampling();
 }
 
 IBL::CommonBufferData IBL::GetCommonBufferData() const

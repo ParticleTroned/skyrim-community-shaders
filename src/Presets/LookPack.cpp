@@ -57,6 +57,19 @@ namespace Presets
 			return document.value("feature", stem.substr(stem.rfind('_') == std::string::npos ? 0 : stem.rfind('_') + 1));
 		}
 
+		void MergeIgnoredBaselineSettings(Json& output, const Json& ignored, const std::string& path)
+		{
+			for (const auto& [key, value] : ignored.items()) {
+				const auto existing = output.find(key);
+				if (existing == output.end())
+					output[key] = value;
+				else if (existing->is_object() && value.is_object())
+					MergeIgnoredBaselineSettings(*existing, value, path + "/" + key);
+				else if (*existing != value)
+					throw std::runtime_error("Conflicting ignored baseline settings: " + path + "/" + key);
+			}
+		}
+
 		Json ReadObject(const std::filesystem::path& path)
 		{
 			std::ifstream input(path, std::ios::binary);
@@ -151,8 +164,16 @@ namespace Presets
 				}
 				const auto relativeFolder = folder.lexically_relative(pack.sourceRoot);
 				const auto context = DocumentKey(relativeFolder);
-				if (context == "Baseline")
-					BaselineCompatibility::EraseUnsupportedSettings(feature, schemas.at(feature), values);
+				if (context == "Baseline") {
+					std::vector<std::string> ignored;
+					auto removed = BaselineCompatibility::PruneUnsupportedSettings(schemas.at(feature), values, ignored, "/" + feature);
+					if (!removed.empty()) {
+						const auto document = DocumentKey(file.lexically_relative(pack.sourceRoot));
+						pack.ignoredBaselineSettings[document] = std::move(removed);
+						for (const auto& reason : ignored)
+							pack.notices.push_back(document + ": ignored setting. " + reason);
+					}
+				}
 				std::string error;
 				if (!ValidatePatch(values, schemas.at(feature), error, "/" + feature)) {
 					pack.errors.push_back(feature + ": " + error);
@@ -432,16 +453,24 @@ namespace Presets
 					}
 					if (!IsPackId(feature))
 						throw std::runtime_error("Invalid feature name");
+					if (name == "Baseline" && !ValidatePatch(values, schemas.at(feature), error, "/" + feature))
+						throw std::runtime_error(error);
 					std::filesystem::create_directories(layerPath);
-					Json output = values;
+					Json output = Json::object();
 					for (const auto& [relative, original] : pack.documents) {
 						const auto path = Utf8Path(relative);
 						const auto originalFeature = DocumentFeature(original, path);
 						if (DocumentKey(path.parent_path()) != name || originalFeature != feature)
 							continue;
+						if (name == "Baseline") {
+							if (const auto ignored = pack.ignoredBaselineSettings.find(relative); ignored != pack.ignoredBaselineSettings.end())
+								MergeIgnoredBaselineSettings(output, ignored->second, "/" + feature);
+						}
 						if (original.contains("_metadata") && original["_metadata"].value("enabled", true))
 							Overlay(output["_metadata"], original["_metadata"]);
 					}
+					// Current appearance wins over an ignored source value repaired by the user.
+					Overlay(output, values);
 					if (name != "Baseline")
 						output["_feature"] = feature;
 					if (!SettingsSerialization::WriteFileAtomic(layerPath / Utf8Path(feature + ".json"), output, error))

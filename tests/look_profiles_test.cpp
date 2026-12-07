@@ -85,16 +85,18 @@ void CheckBaselineCompatibility(const std::filesystem::path& root)
 
 	auto typo = mixed;
 	typo["LocalShadowSlot"] = 16;
-	Require(!load("Shadow-typo", typo).IsCompatible(), "Unknown shadow spellings must still be rejected");
+	Require(load("Shadow-typo", typo).IsCompatible(), "Unknown baseline spellings must not reject valid siblings");
 	auto malformed = mixed;
 	malformed["ParticleBrightness"] = "invalid";
-	Require(!load("Shadow-malformed", malformed).IsCompatible(), "Supported values must still be validated");
+	const auto malformedPack = load("Shadow-malformed", malformed);
+	Require(malformedPack.IsCompatible() && !malformedPack.baseline["LightLimitFix"].contains("ParticleBrightness"),
+		"Wrongly typed values must be ignored without rejecting valid siblings");
 	Require(!load("Shadow-other-feature", foreign, "Skylighting").IsCompatible(),
-		"The compatibility exception must not apply to another feature");
+		"A document with no supported appearance must not create an override");
 	Require(!load("Shadow-scene", foreign, "LightLimitFix", "InteriorOnly").IsCompatible(),
 		"The baseline compatibility exception must not apply to scene rules");
 	Require(!load("Shadow-nested", { { "Nested", foreign } }).IsCompatible(),
-		"Only exact top-level fields may be ignored");
+		"Pruning all nested fields must not leave an empty override");
 
 	auto futureSchemas = schemas;
 	futureSchemas["LightLimitFix"].update(foreign);
@@ -104,9 +106,80 @@ void CheckBaselineCompatibility(const std::filesystem::path& root)
 		auto invalid = mixed;
 		invalid[key] = "invalid";
 		Save(root / "Shadow-future" / "Baseline" / "LightLimitFix.json", invalid);
-		Require(!ReadLookPack(root, "Shadow-future", futureSchemas).IsCompatible(),
-			"A shadow field recognized by the active schema must not bypass validation");
+		const auto future = ReadLookPack(root, "Shadow-future", futureSchemas);
+		Require(future.IsCompatible() && future.ignoredBaselineSettings.at("Baseline/LightLimitFix.json").at(key) == "invalid",
+			"A recognized field with an invalid type must be retained for recovery but not applied");
 	}
+}
+
+void CheckPartialBaselines(const std::filesystem::path& root)
+{
+	Json schema = Json::object();
+	schema["AdaptiveBrightness"] = {
+		{ "enabled", true },
+		{ "imageSpaceTint", { { "enabled", false }, { "amount", 0.0 }, { "color", { 1.0, 1.0, 1.0 } } } },
+		{ "locationOverrides", Json::array({ Json{ { "key", "" }, { "profile", { { "brightness", 1.0 } } } } }) }
+	};
+	schema["ImageBasedLighting"] = { { "SkyIBLScale", 1.0 }, { "VRDiffuseSupersampling", false } };
+	const Json original{ { "enabled", "wrong type" }, { "ForeignSetting", { { "keep", "raw" } } },
+		{ "imageSpaceTint", { { "enabled", true }, { "amount", 1 }, { "ForeignTint", 7 }, { "color", { 0.1, "bad", 0.3 } } } } };
+	Save(root / "Partial" / "Baseline" / "AdaptiveBrightness.json", original);
+	Save(root / "Partial" / "Baseline" / "ImageBasedLighting.json", { { "SkyIBLScale", 1.5 }, { "VRDiffuseSupersampling", true } });
+	auto pack = ReadLookPack(root, "Partial", schema);
+	const Json appearance{ { "imageSpaceTint", { { "enabled", true }, { "amount", 1.0 } } } };
+	Require(pack.IsCompatible() && pack.baseline.at("AdaptiveBrightness") == appearance,
+		"Nested valid siblings survive while incompatible arrays are removed atomically");
+	Require(pack.baseline.at("ImageBasedLighting") == Json{ { "SkyIBLScale", 1.5 } },
+		"Partial baseline loading retains local performance-setting ownership");
+	Require(pack.notices.size() == 5 && pack.documents.at("Baseline/AdaptiveBrightness.json") == original,
+		"Each ignored field and retained local preference is reported without modifying the original");
+	Require(pack.ignoredBaselineSettings.at("Baseline/AdaptiveBrightness.json").at("imageSpaceTint").at("color") == original["imageSpaceTint"]["color"],
+		"Invalid arrays retain every element and index for recovery");
+	pack.id = "Partial-export";
+	std::string error;
+	Require(WriteLookPack(root, pack, schema, error), "Partially compatible baselines export");
+	const auto exported = ReadLookPack(root, pack.id, schema);
+	Require(exported.IsCompatible() && exported.baseline == pack.baseline &&
+				exported.documents.at("Baseline/AdaptiveBrightness.json") == original,
+		"Partial application and ignored fields survive export and import");
+	Require(ReadProfileDocument(root / "Partial" / "Baseline" / "AdaptiveBrightness.json") == original,
+		"Export never rewrites the source");
+	pack.baseline["AdaptiveBrightness"]["enabled"] = false;
+	pack.baseline["AdaptiveBrightness"]["imageSpaceTint"]["color"] = { 0.5, 0.6, 0.7 };
+	pack.id = "Partial-repaired";
+	Require(WriteLookPack(root, pack, schema, error), "Repaired appearance exports");
+	const auto repaired = ReadLookPack(root, pack.id, schema);
+	Require(repaired.IsCompatible() && repaired.baseline == pack.baseline &&
+				repaired.documents.at("Baseline/AdaptiveBrightness.json").at("ForeignSetting") == original.at("ForeignSetting"),
+		"Valid current appearance replaces invalid source values while foreign data stays preserved");
+	auto invalidExport = pack;
+	invalidExport.id = "Partial-invalid-export";
+	invalidExport.baseline["AdaptiveBrightness"]["enabled"] = "bad";
+	Require(!WriteLookPack(root, invalidExport, schema, error),
+		"Partial import compatibility must not hide an invalid current appearance during export");
+	for (const Json invalid : { Json(true), Json("bad"), Json(nullptr), Json(1e12) }) {
+		Save(root / "Partial-invalid" / "Baseline" / "AdaptiveBrightness.json", { { "enabled", true }, { "imageSpaceTint", { { "amount", invalid } } } });
+		const auto result = ReadLookPack(root, "Partial-invalid", schema);
+		Require(result.IsCompatible() && result.baseline.at("AdaptiveBrightness") == Json{ { "enabled", true } } && !result.notices.empty(),
+			"Type, null and numeric bounds remain enforced without discarding valid settings");
+	}
+	for (const auto* layer : { "InteriorOnly", "TimeOfDay/Night", "Weather/0x2~Test.esm", "Locations/0x1~Test.esm" }) {
+		Save(root / "Partial-scene" / layer / "AdaptiveBrightness.json", original);
+		Require(!ReadLookPack(root, "Partial-scene", schema).IsCompatible(), "Scene layers retain strict validation");
+		std::filesystem::remove(root / "Partial-scene" / layer / "AdaptiveBrightness.json");
+	}
+	Save(root / "Partial-duplicate" / "Baseline" / "AdaptiveBrightness.json", { { "enabled", true },
+																				  { "locationOverrides", Json::array({ Json{ { "key", "duplicate" } }, Json{ { "key", "duplicate" } } }) } });
+	const auto duplicate = ReadLookPack(root, "Partial-duplicate", schema);
+	Require(duplicate.IsCompatible() && duplicate.baseline.at("AdaptiveBrightness") == Json{ { "enabled", true } },
+		"Invalid location identities reject the whole array without applying a partial list");
+	Save(root / "Partial-conflict" / "Baseline" / "a_AdaptiveBrightness.json", { { "enabled", true }, { "Foreign", 1 } });
+	Save(root / "Partial-conflict" / "Baseline" / "b_AdaptiveBrightness.json", { { "Foreign", 2 } });
+	auto conflict = ReadLookPack(root, "Partial-conflict", schema);
+	Require(conflict.IsCompatible(), "Conflicting ignored fields do not affect accepted appearance");
+	conflict.id = "Partial-conflict-export";
+	Require(!WriteLookPack(root, conflict, schema, error) && error.find("Conflicting ignored baseline settings") != std::string::npos,
+		"Export reports conflicting ignored source data instead of silently losing it");
 }
 #include "look_profile_persistence_test.h"
 
@@ -127,6 +200,7 @@ try {
 	} cleanup{ root };
 	std::filesystem::create_directories(root);
 	CheckBaselineCompatibility(root);
+	CheckPartialBaselines(root);
 	{
 		const Json settings{ { "imageSpaceTint", { { "enabled", true }, { "amount", 0.5 }, { "color", { 0.5, 0.6, 0.4 } } } } };
 		const Json tintSchemas{ { "AdaptiveBrightness", settings } };
@@ -255,6 +329,7 @@ try {
 	Save(root / "Bad" / "Baseline" / "Skylighting.json", { { "MinDiffuseVisibility", "oops" } });
 	Require(ReadLookPack(root, "Bad", schemas).CompatibilityStatus() == "invalid", "invalid numeric setting is distinguished from unavailable features");
 	Save(root / "Bad" / "Baseline" / "PostProcessing.json", { { "Exposure", 1.f } });
+	Save(root / "Bad" / "Baseline" / "Skylighting.json", { { "_metadata", { { "enabled", "invalid" } } } });
 	const auto mixedErrors = ReadLookPack(root, "Bad", schemas);
 	Require(mixedErrors.CompatibilitySummary() == "Invalid profile." && !mixedErrors.unavailable.empty(), "malformed values take priority without hiding missing capabilities");
 	auto current = schemas["Skylighting"];

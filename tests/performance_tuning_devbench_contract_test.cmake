@@ -34,6 +34,8 @@ endif()
 
 foreach(_schema_contract IN ITEMS
     "results_status"
+    "Visuals Baseline files apply recognized valid settings"
+    "source baseline document and reason for each ignored setting"
     "refresh_results"
     "load_result"
     "export_result"

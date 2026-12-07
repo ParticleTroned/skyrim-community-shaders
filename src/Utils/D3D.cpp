@@ -372,28 +372,31 @@ namespace Util
 				shaderCompileFailures.insert(failureKey);
 		};
 
-		auto compile = [&]() -> winrt::com_ptr<ID3DBlob> {
+		auto compile = [&](const std::string* snapshot = nullptr) -> winrt::com_ptr<ID3DBlob> {
 			a_result = E_FAIL;
 			winrt::com_ptr<ID3DBlob> shaderBlob;
 			winrt::com_ptr<ID3DBlob> shaderErrors;
 
-			if (!std::filesystem::exists(FilePath)) {
+			if (!snapshot && !std::filesystem::exists(FilePath)) {
 				recordFailure();
 				logger::error("Failed to compile shader; {} does not exist", str);
 				return nullptr;
 			}
 			logger::debug("Compiling {} with {}", str, DefinesToString(macros));
 			const uint64_t compilationBegin = a_timing ? queryQpc() : 0;
-			const HRESULT compilationResult = a_result = D3DCompileFromFile(
-				FilePath,
-				macros.data(),
-				&include,
-				Program,
-				ProgramType,
-				flags,
-				0,
-				shaderBlob.put(),
-				shaderErrors.put());
+			const HRESULT compilationResult = a_result = snapshot ?
+			                                                 D3DCompile(snapshot->data(), snapshot->size(), str.c_str(), nullptr, nullptr, Program,
+																 ProgramType, flags, 0, shaderBlob.put(), shaderErrors.put()) :
+			                                                 D3DCompileFromFile(
+																 FilePath,
+																 macros.data(),
+																 &include,
+																 Program,
+																 ProgramType,
+																 flags,
+																 0,
+																 shaderBlob.put(),
+																 shaderErrors.put());
 			if (a_timing) {
 				accumulateElapsed(
 					a_timing->bytecodeCompilationQpcTicks,
@@ -401,11 +404,11 @@ namespace Util
 					queryQpc());
 			}
 			if (FAILED(compilationResult)) {
-				if (compilationResult != E_OUTOFMEMORY)
-					recordFailure();
 				auto errorText = shaderErrors ? std::string_view(static_cast<const char*>(shaderErrors->GetBufferPointer()), shaderErrors->GetBufferSize()) : std::string_view("Unknown error");
 				if (!errorText.empty() && errorText.back() == '\0')
 					errorText.remove_suffix(1);
+				if (IsShaderSourceFailure(compilationResult, errorText))
+					recordFailure();
 				logger::warn("Shader compilation failed:\n\n{}", errorText);
 				return nullptr;
 			}
@@ -471,8 +474,9 @@ namespace Util
 			return SUCCEEDED(a_result);
 		};
 
-		const StandaloneShaderRequest request{ FilePath, macros, ProgramType, Program, flags, developerMode };
-		if (!globals::shaderCache->CompileStandaloneShaderCached(request, compile, createShader)) {
+		const StandaloneShaderRequest request{ FilePath, macros, ProgramType, Program, flags, developerMode, {}, &include };
+		if (!globals::shaderCache->CompileStandaloneShaderCached(request, compile, createShader,
+				[&](const std::string& source) { return compile(&source); })) {
 			if (FAILED(hr))
 				logger::error("Failed to create shader object for {}:{} (HRESULT 0x{:08X})", str, Program, static_cast<uint32_t>(hr));
 			if (SUCCEEDED(a_result))

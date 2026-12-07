@@ -4,6 +4,8 @@
 #include <d3dcompiler.h>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace Util::ShaderInclude
 {
@@ -25,6 +27,9 @@ namespace Util::ShaderInclude
 	bool Read(const std::filesystem::path& path, File& contents, ReadError& error) noexcept;
 	/** Emits bounded, deduplicated diagnostics without throwing into the compiler. */
 	void Report(const std::filesystem::path& source, const std::filesystem::path& attemptedPath, const ReadError& error) noexcept;
+	/** Captures the expanded input once so content identity and compilation cannot diverge. */
+	std::optional<std::string> Preprocess(const std::filesystem::path& source,
+		const D3D_SHADER_MACRO* macros, ID3DInclude* includes, const std::string& sourceName);
 }
 
 namespace Util

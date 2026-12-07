@@ -1,7 +1,10 @@
 #include "reverse_z_test_stub.h"
 
+#include "Utils/CompileDedupe.h"
+#include "Utils/CryptoHash.h"
 #include "Utils/ShaderCacheManifest.h"
 #include "Utils/ShaderCompiler.h"
+#include "Utils/ShaderDebugInfo.h"
 #include "Utils/ShaderDefines.h"
 #include "Utils/ShaderInclude.h"
 #include "Utils/ShaderSourceProvenance.h"
@@ -31,6 +34,11 @@
 #include <unordered_set>
 #include <winrt/base.h>
 
+namespace BuildProvenance
+{
+	std::string compilerIdentity = "content-test-fxc";
+	std::string GetShaderCompilerIdentity() { return compilerIdentity; }
+}
 namespace logger = spdlog;
 namespace SIE
 {
@@ -83,9 +91,10 @@ namespace CSX::Api
 	struct Compatibility
 	{
 		std::string canonical;
+		std::string digest;
 	};
 	std::string externalCompatibility = "test-contract";
-	Compatibility GetShaderCompatibilityRequirementSet(const std::string&, const std::string&) { return { externalCompatibility }; }
+	Compatibility GetShaderCompatibilityRequirementSet(const std::string&, const std::string&) { return { externalCompatibility, Util::CryptoHash::Sha256Hex(externalCompatibility) }; }
 }
 namespace SIE
 {
@@ -97,11 +106,13 @@ namespace SIE
 	bool managed = false, managedAvailable = false, failRead = false, failWrite = false;
 	int writes = 0, manifestFlushes = 0;
 	std::string globalIdentity = "test-abi";
+	std::string reuseIdentity = "content-test-abi";
 	struct Snapshot
 	{
 		Util::ContentHash::Hash128 digest;
+		Util::ContentHash::Hash128 reuseAbiDigest;
 	};
-	Snapshot CaptureGlobalCompileState() { return { Util::ContentHash::HashString(globalIdentity) }; }
+	Snapshot CaptureGlobalCompileState() { return { Util::ContentHash::HashString(globalIdentity), Util::ContentHash::HashString(reuseIdentity) }; }
 	uint64_t GetDiskCacheGeneration() { return testDiskGeneration; }
 	bool ManagedShaderPackLayoutPresent() { return managed; }
 	std::string GetShaderPackFamily(const std::wstring&) { return "Standalone"; }
@@ -124,6 +135,30 @@ namespace SIE
 		it->second->AddRef();
 		return it->second.get();
 	}
+	enum class ContentReuseSource
+	{
+		None,
+		ActiveCache
+	};
+	unsigned contentLookups = 0;
+	winrt::com_ptr<ID3DBlob> FindReusableShaderBlob(const Util::ShaderContentReuse::Identity& identity,
+		bool, const std::wstring& path, const std::filesystem::path&, const Util::ContentHash::Hash128&,
+		uint64_t generation, ContentReuseSource& source, bool standalone)
+	{
+		assert(standalone);
+		++contentLookups;
+		if (generation != testDiskGeneration || managed)
+			return nullptr;
+		const auto record = GetShaderCacheManifest().GetContentKey(GetManifestKey(path));
+		if (!record || !Util::ShaderContentReuse::Matches(*record, identity))
+			return nullptr;
+		auto blob = ReadVerifiedCachedShaderBlob(path);
+		if (!blob || !Util::ShaderContentReuse::Verify(*record,
+						 std::string_view(static_cast<const char*>(blob->GetBufferPointer()), blob->GetBufferSize())))
+			return nullptr;
+		source = ContentReuseSource::ActiveCache;
+		return blob;
+	}
 	class ShaderCache
 	{
 	public:
@@ -137,11 +172,12 @@ namespace SIE
 		bool IsSkipUnchangedShaders() const { return skipUnchanged; }
 		bool IsTaskStale(std::optional<uint64_t> value) const { return value && *value != compilationSet.generation; }
 		bool CompileStandaloneShaderCached(const Util::StandaloneShaderRequest&,
-			const std::function<winrt::com_ptr<ID3DBlob>()>&, const std::function<bool(ID3DBlob*)>&);
+			const std::function<winrt::com_ptr<ID3DBlob>()>&, const std::function<bool(ID3DBlob*)>&,
+			const std::function<winrt::com_ptr<ID3DBlob>(const std::string&)>& = {});
 		void PersistCompiledShaderBlob(ID3DBlob* blob, bool developer, const std::wstring& path,
 			const std::filesystem::path&, const Util::ContentHash::Hash128& looseDigest,
 			const Util::ContentHash::Hash128& packDigest, const Util::ContentHash::Hash128& sourceDigest,
-			uint64_t generation, bool flush)
+			uint64_t generation, bool flush, std::optional<Util::ShaderContentReuse::Identity> content = std::nullopt)
 		{
 			if (!IsDiskCacheActive() || generation != testDiskGeneration)
 				return;
@@ -154,7 +190,10 @@ namespace SIE
 				if (!WriteCachedShaderBlob(path, blob))
 					return;
 				auto& manifest = GetShaderCacheManifest();
-				manifest.Set(GetManifestKey(path), Util::ContentHash::CombineHashes(sourceDigest, looseDigest).ToHex());
+				manifest.Set(GetManifestKey(path), Util::ContentHash::CombineHashes(sourceDigest, looseDigest).ToHex(),
+					content ? std::optional{ Util::ShaderContentReuse::Bind(*content,
+								  std::string_view(static_cast<const char*>(blob->GetBufferPointer()), blob->GetBufferSize())) } :
+							  std::nullopt);
 				assert(flush);
 				assert(manifest.Save());
 				++manifestFlushes;
@@ -198,13 +237,26 @@ namespace
 		std::memcpy((*errors)->GetBufferPointer(), message.data(), message.size());
 		return E_FAIL;
 	}
+	HRESULT CompileSnapshotForTest(LPCVOID source, SIZE_T size, LPCSTR name,
+		const D3D_SHADER_MACRO* macros, ID3DInclude* include, LPCSTR entry,
+		LPCSTR target, UINT flags, UINT flags2, ID3DBlob** blob, ID3DBlob** errors)
+	{
+		++compilerCalls;
+		lastCompilerMacros = macros;
+		lastCompilerIncludes = include;
+		lastCompilerFlags = flags;
+		return D3DCompile(source, size, name, macros, include, entry, target,
+			flags, flags2, blob, errors);
+	}
 }
 namespace Util
 {
 #include "standalone_failures_under_test.h"
 #define D3DCompileFromFile CompileForTest
+#define D3DCompile CompileSnapshotForTest
 #include "standalone_consumer_under_test.h"
 #include "standalone_d3d_under_test.h"
+#undef D3DCompile
 #undef D3DCompileFromFile
 }
 struct GrassBucketRenderer
@@ -331,7 +383,7 @@ void VerifyExactBytecodeConsumer(SIE::ShaderCache& cache, ID3D11Device* device)
 	assert(SUCCEEDED(run()) && compilerCalls == before + 1 && accepted == acceptsBefore + 2);
 	before = compilerCalls;
 	assert(SUCCEEDED(run(D3D_COMPILE_STANDARD_FILE_INCLUDE)) && compilerCalls == before + 1);
-	assert(lastCompilerIncludes == D3D_COMPILE_STANDARD_FILE_INCLUDE && !lastCompilerMacros && lastCompilerFlags == flags);
+	assert(!lastCompilerIncludes && !lastCompilerMacros && lastCompilerFlags == flags);
 	before = compilerCalls;
 	cache.enabled = false;
 	assert(SUCCEEDED(run()) && compilerCalls == before + 1);
@@ -427,7 +479,7 @@ int main()
 	const auto sourceTime = std::filesystem::last_write_time("Data/Shaders/test.hlsl");
 	Write("Data/Shaders/test.hlsl", std::string(source) + "// changed source\n");
 	std::filesystem::last_write_time("Data/Shaders/test.hlsl", sourceTime);
-	run(true, defines);
+	run(false, defines);
 	run(true, defines, "alternate");
 	run(false, defines, "alternate");
 	const std::vector<std::pair<const char*, const char*>> changed{ { "EXTRA", "2" } };
@@ -551,6 +603,82 @@ int main()
 	variant = request;
 	variant.source = L"Data/Shaders/another.hlsl";
 	assert(identity != SIE::BuildStandaloneCompileKey(variant).packDigest);
+	for (const bool managed : { false, true }) {
+		SIE::managed = SIE::managedAvailable = managed;
+		for (const bool debugInfo : { false, true }) {
+			request.flags = D3DCOMPILE_OPTIMIZATION_LEVEL3 | (debugInfo ? D3DCOMPILE_DEBUG : 0);
+			const auto key = SIE::BuildStandaloneCompileKey(request);
+			request.flags ^= D3DCOMPILE_DEBUG;
+			const auto wrongSymbols = compile();
+			request.flags ^= D3DCOMPILE_DEBUG;
+			const auto digest = SIE::GetShaderContentDigest(request.source, SIE::ShaderSourceRoot(), true);
+			assert(digest);
+			cache.PersistCompiledShaderBlob(wrongSymbols.get(), request.developerMode, key.diskPath,
+				request.source, key.looseDigest, key.packDigest, *digest, SIE::testDiskGeneration, true);
+			const auto beforeAdmission = compiles;
+			assert(cache.CompileStandaloneShaderCached(request, compile, create));
+			assert(compiles == beforeAdmission + 1);
+			assert(cache.CompileStandaloneShaderCached(request, compile, create));
+			assert(compiles == beforeAdmission + 1);
+			cache.skipUnchanged = false;
+			const auto beforeMismatch = SIE::writes;
+			assert(cache.CompileStandaloneShaderCached(request, [&] { return wrongSymbols; }, create));
+			assert(SIE::writes == beforeMismatch);
+			cache.skipUnchanged = true;
+		}
+	}
+	SIE::managed = SIE::managedAvailable = false;
+	{
+		// Comment edits miss the exact cache but keep the same expanded program.
+		Util::CustomInclude include;
+		request.includes = &include;
+
+		const std::string shaderSource = "float4 main() : SV_Target { return float4(1,0,0,1); }\n";
+		const auto commented = [&](std::string_view comment) { return "// " + std::string(comment) + "\n" + shaderSource; };
+		unsigned snapshots = 0;
+		auto snapshot = [&](const std::string& expanded) {
+			++snapshots;
+			winrt::com_ptr<ID3DBlob> blob, errors;
+			assert(SUCCEEDED(D3DCompile(expanded.data(), expanded.size(), request.source.string().c_str(),
+				nullptr, nullptr, request.entryPoint, request.profile, request.flags, 0, blob.put(), errors.put())));
+			return blob;
+		};
+		Write(request.source, commented("initial"));
+		assert(cache.CompileStandaloneShaderCached(request, compile, create, snapshot));
+		assert(snapshots == 1);
+		const auto lookups = SIE::contentLookups;
+		assert(cache.CompileStandaloneShaderCached(request, compile, create, snapshot));
+		assert(snapshots == 1 && SIE::contentLookups == lookups);
+		Write(request.source, commented("first change"));
+		assert(cache.CompileStandaloneShaderCached(request, compile, create, snapshot));
+		assert(snapshots == 1 && SIE::contentLookups == lookups + 1);
+		Write(request.source, commented("second change"));
+		bool reject = true;
+		const auto beforeReject = compiles;
+		assert(cache.CompileStandaloneShaderCached(request, compile, [&](ID3DBlob* blob) { return std::exchange(reject, false) ? false : create(blob); }, snapshot));
+		assert(compiles == beforeReject + 1);
+		Write(request.source, commented("third change"));
+		BuildProvenance::compilerIdentity = "different-fxc";
+		assert(cache.CompileStandaloneShaderCached(request, compile, create, snapshot));
+		assert(snapshots == 2);
+		Write(request.source, commented("fourth change"));
+		SIE::reuseIdentity = "different-runtime-abi";
+		assert(cache.CompileStandaloneShaderCached(request, compile, create, snapshot));
+		assert(snapshots == 3);
+		Write(request.source, commented("fifth change"));
+		const auto beforeDisabled = SIE::contentLookups;
+		cache.skipUnchanged = false;
+		assert(cache.CompileStandaloneShaderCached(request, compile, create, snapshot));
+		assert(snapshots == 3 && SIE::contentLookups == beforeDisabled);
+		cache.skipUnchanged = true;
+		Write(request.source, commented("sixth change"));
+		const auto beforeUnstable = SIE::writes;
+		assert(cache.CompileStandaloneShaderCached(request, compile, create, [&](const std::string& expanded) {
+			Write(request.source, shaderSource + "// edited during compile\n");
+			return snapshot(expanded);
+		}));
+		assert(snapshots == 4 && SIE::writes == beforeUnstable);
+	}
 	std::ostringstream capturedLog;
 	auto previousLogger = spdlog::default_logger();
 	auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(capturedLog);
@@ -577,9 +705,6 @@ int main()
 	assert(ending == "\n" || ending == "\r\n");
 	injectSizedError = false;
 	const auto failedCompileCalls = compilerCalls;
-	assert(!Util::CompileShader(L"Data/Shaders/test.hlsl", defines, "ps_5_0"));
-	assert(compilerCalls == failedCompileCalls);
-	Util::ClearShaderCompileFailures();
 	winrt::com_ptr<ID3D11DeviceChild> recovered;
 	recovered.attach(Util::CompileShader(L"Data/Shaders/test.hlsl", defines, "ps_5_0"));
 	assert(recovered && compilerCalls == failedCompileCalls + 1);

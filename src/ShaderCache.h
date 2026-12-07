@@ -573,11 +573,13 @@ namespace SIE
 		CompileContextSnapshot GetCompileContextSnapshot() const;
 		void SetDiskCache(bool value);
 		/** Reuses verified standalone bytecode, retrying source when device creation rejects a hit.
-		 * Callbacks run synchronously; only accepted bytecode with stable source inputs is persisted. */
+		 * Callbacks run synchronously; the snapshot callback must compile the supplied expanded text.
+		 * Only accepted bytecode with stable source inputs is persisted. */
 		bool CompileStandaloneShaderCached(
 			const Util::StandaloneShaderRequest& a_request,
 			const std::function<winrt::com_ptr<ID3DBlob>()>& a_compile,
-			const std::function<bool(ID3DBlob*)>& a_createShader);
+			const std::function<bool(ID3DBlob*)>& a_createShader,
+			const std::function<winrt::com_ptr<ID3DBlob>(const std::string&)>& a_compileSnapshot = {});
 		void PersistCompiledShaderBlob(
 			Util::SharedShaderBlob* a_shaderBlob,
 			bool a_developerMode,

@@ -1,3 +1,10 @@
+add_controller_test(shader_debug_info_test ShaderDebugInfo tests/shader_debug_info_test.cpp)
+if(MSVC)
+    target_compile_options(shader_debug_info_test PRIVATE /UNDEBUG)
+else()
+    target_compile_options(shader_debug_info_test PRIVATE -UNDEBUG)
+endif()
+
 add_controller_test(shared_shader_blob_test SharedShaderBlob tests/shared_shader_blob_test.cpp)
 target_link_libraries(shared_shader_blob_test PRIVATE d3dcompiler.lib)
 target_compile_definitions(shared_shader_blob_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

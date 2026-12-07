@@ -11,6 +11,26 @@
 
 namespace Util::ShaderInclude
 {
+	std::optional<std::string> Preprocess(const std::filesystem::path& path,
+		const D3D_SHADER_MACRO* macros, ID3DInclude* includes, const std::string& sourceName)
+	{
+		File source;
+		ReadError error;
+		if (!Read(path, source, error)) {
+			Report(path, path, error);
+			return std::nullopt;
+		}
+		winrt::com_ptr<ID3DBlob> text, errors;
+		if (FAILED(D3DPreprocess(source.data.get(), source.size, sourceName.c_str(), macros,
+				includes, text.put(), errors.put())) ||
+			!text)
+			return std::nullopt;
+		std::string result(static_cast<const char*>(text->GetBufferPointer()), text->GetBufferSize());
+		if (!result.empty() && result.back() == '\0')
+			result.pop_back();
+		return result;
+	}
+
 	bool Read(const std::filesystem::path& path, File& contents, ReadError& error) noexcept
 	{
 		contents = {};

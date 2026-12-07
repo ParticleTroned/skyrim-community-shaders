@@ -112,6 +112,31 @@ namespace PBR
 		return color;
 	}
 
+	/// Prepares view-only factors after surface filtering, using the normalized direct-light context.
+	void PrepareDirectEnergyCompensation(inout MaterialProperties material, DirectContext context)
+	{
+#if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
+		[branch] if ((PBRFlags & Flags::HairMarschner) != 0) return;
+#endif
+		float NdotV = saturate(abs(dot(context.worldNormal, context.viewDir)) + EPSILON_DOT_CLAMP);
+		material.DirectSpecularEnergyCompensation = BRDF::GGXEnergyCompensation(material.Roughness, NdotV, material.F0);
+
+#if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
+		const uint legacyConsumers = Flags::Fuzz
+#	if !defined(TREE_ANIM)
+		                             | Flags::Subsurface
+#	endif
+			;
+		[branch] if ((PBRFlags & legacyConsumers) != 0)
+		{
+			// Charlie fuzz and transmission retain their own energy model.
+			material.DirectEnvBRDF = BRDF::EnvBRDF(material.Roughness, NdotV);
+			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
+				material.DirectFuzzEnergyLoss = 1 / (material.DirectEnvBRDF.x + material.DirectEnvBRDF.y) - 1;
+		}
+#endif
+	}
+
 	void GetDirectLightInput(out DirectLightingOutput lightingOutput, DirectContext context, MaterialProperties material, float3x3 tbnTr, float2 uv)
 	{
 		lightingOutput = (DirectLightingOutput)0;
@@ -160,14 +185,13 @@ namespace PBR
 			lightingOutput.diffuse += detailedLightColor * satNdotL * BRDF::Diffuse_Lambert() * kD;
 			lightingOutput.specular += Fr * detailedLightColor * satNdotL;
 
-			float2 specularBRDF = BRDF::EnvBRDF(material.Roughness, satNdotV);
-			lightingOutput.specular *= 1 + material.F0 * (1 / (specularBRDF.x + specularBRDF.y) - 1);
+			lightingOutput.specular *= material.DirectSpecularEnergyCompensation;
 
 #if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
 			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
 			{
 				float3 fuzzSpecular = SpecularMicroflakes(material.Roughness, material.FuzzColor, satNdotL, satNdotV, satNdotH, satVdotH) * detailedLightColor * satNdotL;
-				fuzzSpecular *= 1 + material.FuzzColor * (1 / (specularBRDF.x + specularBRDF.y) - 1);
+				fuzzSpecular *= 1 + material.FuzzColor * material.DirectFuzzEnergyLoss;
 				lightingOutput.specular = lerp(lightingOutput.specular, fuzzSpecular, material.FuzzWeight);
 			}
 
@@ -188,7 +212,8 @@ namespace PBR
 				float forwardScatter = exp2(saturate(-VdotL) * subsurfacePower - subsurfacePower);
 				float backScatter = saturate(satNdotL * material.Thickness + (1.0 - material.Thickness)) * 0.5;
 				float subsurface = lerp(backScatter, 1, forwardScatter) * (1.0 - material.Thickness);
-				lightingOutput.transmission += material.SubsurfaceColor * subsurface * softLightColor * BRDF::Diffuse_Lambert() * kD;
+				float3 transmissionKD = 1 - saturate(material.F0 * material.DirectEnvBRDF.x + material.DirectEnvBRDF.y);
+				lightingOutput.transmission += material.SubsurfaceColor * subsurface * softLightColor * BRDF::Diffuse_Lambert() * transmissionKD;
 			}
 #	else
 			{

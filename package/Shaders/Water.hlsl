@@ -2152,40 +2152,47 @@ PS_OUTPUT main(PS_INPUT input)
 			float3 H = normalize(normalizedLightDirection - viewDirection);
 			float HdotN = saturate(dot(H, normal));
 
+			const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
+			float3 lightColor = Color::PointLightPreserveHDRIntensity(light.color.xyz, isPointLightLinear, light.lightFlags) * Color::VanillaNormalization() * (FresnelRI.z > 0.0 ? pow(HdotN, FresnelRI.z) : 1.0) * light.fade * intensityMultiplier;
+
 			float contactShadow = 1.0;
 			const bool isParticleLight = (light.lightFlags & LightLimitFix::LightFlags::Particle) != 0;
 			[branch] if (
 				contactShadowsEnabled &&
 				contactShadowDetailEnabled &&
 				contactShadowCount > 0 &&
-				HdotN > 0.0 &&
 				intensityMultiplier > 1e-5 &&
-				LightLimitFix::CanUseContactShadows(light, isParticleLight) &&
-				LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount))
+				LightLimitFix::CanUseContactShadows(light, isParticleLight))
 			{
-				if (!hasContactShadowNoise) {
-					contactShadowNoise = Random::InterleavedGradientNoise(
-						LightLimitFix::GetContactShadowNoiseCoord(input.HPosition.xy, screenUV, contactShadowScreenDim),
-						SharedData::FrameCount);
-					hasContactShadowNoise = true;
-				}
+				// Tiny lobes stay lit without tracing; signed colors need the same magnitude bound.
+				const float3 lightMagnitude = abs(lightColor);
+				[branch] if (max(lightMagnitude.x, max(lightMagnitude.y, lightMagnitude.z)) > 1e-4)
+				{
+					[branch] if (LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount))
+					{
+						if (!hasContactShadowNoise) {
+							contactShadowNoise = Random::InterleavedGradientNoise(
+								LightLimitFix::GetContactShadowNoiseCoord(input.HPosition.xy, screenUV, contactShadowScreenDim),
+								SharedData::FrameCount);
+							hasContactShadowNoise = true;
+						}
 
-				contactShadow = LightLimitFix::ContactShadows(
-					viewPosition,
-					screenUV,
-					light.positionWS[eyeIndex].xyz,
-					contactShadowNoise,
-					contactShadowScreenDim,
-					isParticleLight,
-					eyeIndex);
+						contactShadow = LightLimitFix::ContactShadows(
+							viewPosition,
+							screenUV,
+							light.positionWS[eyeIndex].xyz,
+							contactShadowNoise,
+							contactShadowScreenDim,
+							isParticleLight,
+							eyeIndex);
 #					if defined(VR)
-				contactShadow = lerp(1.0, contactShadow, contactShadowDetailWeight);
+						contactShadow = lerp(1.0, contactShadow, contactShadowDetailWeight);
 #					endif
+					}
+				}
 			}
 
-			const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
-			float3 lightColor = Color::PointLightPreserveHDRIntensity(light.color.xyz, isPointLightLinear, light.lightFlags) * Color::VanillaNormalization() * (FresnelRI.z > 0.0 ? pow(HdotN, FresnelRI.z) : 1.0) * light.fade;
-			specularLighting += lightColor * intensityMultiplier * contactShadow;
+			specularLighting += lightColor * contactShadow;
 		}
 	}
 	specularColor += specularLighting * 3;

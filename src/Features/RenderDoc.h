@@ -41,6 +41,21 @@ public:
 
 	// Core RenderDoc functionality
 	bool IsAvailable() const { return renderDocApi != nullptr; }
+	/** Whether the active RenderDoc warning participates in the status overlay. */
+	bool ShouldShowOverlayWarning() const
+	{
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		return IsAvailable() && IsOverlayWarningVisible();
+#else
+		return IsAvailable();
+#endif
+	}
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	/** Session-only warning preference, independent of capture availability. */
+	bool IsOverlayWarningVisible() const { return overlayWarningVisible.load(std::memory_order_relaxed); }
+	/** Atomically change the warning preference without changing capture policy. */
+	void SetOverlayWarningVisible(bool visible) { overlayWarningVisible.store(visible, std::memory_order_relaxed); }
+#endif
 	/** Startup-published capture policy, safe to read from shader compiler workers. */
 	bool RequiresShaderDebugInfo() const { return shaderDebugInfoRequired.load(std::memory_order_acquire); }
 	/** Allows VR upscaling only after vendor passthrough and the creation bridge succeed. */
@@ -136,6 +151,9 @@ public:
 	std::string GetOverlayWarningMessage() const;
 
 private:
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	std::atomic_bool overlayWarningVisible{ true };
+#endif
 	RenderDocFrameCapture vrFrameCapture;
 	std::atomic_bool cacheInvalidated{ false };
 	bool loadAttempted = false;

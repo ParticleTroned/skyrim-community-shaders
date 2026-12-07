@@ -546,6 +546,9 @@ void RenderDoc::RestoreDefaultSettings()
 {
 	SetCaptureEnabled(false);
 	SetCaptureFrameCount(1);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	SetOverlayWarningVisible(true);
+#endif
 }
 
 void RenderDoc::ClearShaderCache()

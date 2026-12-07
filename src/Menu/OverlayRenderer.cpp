@@ -672,7 +672,7 @@ bool OverlayRenderer::ShouldSkipRendering(const Menu& menu, bool hasDrawableFeat
 
 	const bool hasShaderCompilationStatus =
 		ShouldShowShaderCompilationStatus(menu) &&
-		(shaderCache->IsCompiling() || (failed && !hide) || renderDoc->IsAvailable());
+		(shaderCache->IsCompiling() || (failed && !hide) || renderDoc->ShouldShowOverlayWarning());
 
 	return !(hasShaderCompilationStatus ||
 			 menu.IsEnabled ||
@@ -810,8 +810,8 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 	const bool showFailures = failed != 0 && !shaderCache->IsHideErrors();
 	const bool isCompiling = shaderCache->IsCompiling();
 	auto* renderDoc = RenderDoc::GetSingleton();
-	const bool renderDocAvailable = renderDoc->IsAvailable();
-	if (!isCompiling && !showFailures && !renderDocAvailable)
+	const bool showRenderDocWarning = renderDoc->ShouldShowOverlayWarning();
+	if (!isCompiling && !showFailures && !showRenderDocWarning)
 		return;
 
 	const auto* viewport = ImGui::GetMainViewport();
@@ -930,7 +930,7 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 
 	if (showFailures)
 		DrawShaderCompilationFailures(failed);
-	if (renderDocAvailable)
+	if (showRenderDocWarning)
 		ImGui::TextColored(Util::Colors::GetWarning(), "%s", renderDoc->GetOverlayWarningMessage().c_str());
 }
 

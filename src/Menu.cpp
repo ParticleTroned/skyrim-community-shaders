@@ -469,6 +469,7 @@ Menu::~Menu()
 
 void Menu::Load(json& o_json)
 {
+	RequestThemeDirtyCheck();
 	// Store current Theme state before loading config
 	auto currentTheme = settings.Theme;
 
@@ -570,7 +571,11 @@ void Menu::Load(json& o_json)
 
 void Menu::Save(json& o_json)
 {
-	settings.Theme.FontName = settings.Theme.FontRoles[static_cast<size_t>(FontRole::Body)].File;
+	const auto& bodyFont = settings.Theme.FontRoles[static_cast<size_t>(FontRole::Body)].File;
+	if (settings.Theme.FontName != bodyFont) {
+		RequestThemeDirtyCheck();
+		settings.Theme.FontName = bodyFont;
+	}
 
 	o_json = settings;
 
@@ -762,6 +767,7 @@ bool Menu::LoadTheme(json& o_json)
 		PaletteToJson(snapshot, candidate.FullPalette);
 		settings.Theme = std::move(candidate);
 		savedThemeSnapshot = std::move(snapshot);
+		ResetThemeDirtyState();
 		BackgroundBlur::SetEnabled(settings.Theme.BackgroundBlurEnabled);
 		return true;
 	} catch (const std::exception& e) {
@@ -771,6 +777,7 @@ bool Menu::LoadTheme(json& o_json)
 }
 void Menu::SaveTheme(json& o_json)
 {
+	RequestThemeDirtyCheck();
 	settings.Theme.FontName = settings.Theme.FontRoles[static_cast<size_t>(FontRole::Body)].File;
 
 	if (!Util::ValidateFont(settings.Theme.FontName)) {
@@ -793,12 +800,33 @@ json Menu::CaptureThemeSnapshot() const
 
 bool Menu::HasUnsavedTheme() const
 {
-	return savedThemeSnapshot.is_null() || CaptureThemeSnapshot() != savedThemeSnapshot;
+	if (!themeDirtyCheckRequested.exchange(false))
+		return themeDirty;
+
+	try {
+		themeDirty = savedThemeSnapshot.is_null() || CaptureThemeSnapshot() != savedThemeSnapshot;
+		themeDirtyCheckFailed = false;
+	} catch (const std::exception& e) {
+		if (!themeDirtyCheckFailed)
+			logger::warn("Could not check unsaved theme changes: {}", e.what());
+		themeDirtyCheckFailed = true;
+		themeDirty = true;
+	}
+	return themeDirty;
+}
+
+void Menu::ResetThemeDirtyState()
+{
+	themeDirty = false;
+	themeDirtyCheckFailed = false;
+	themeDirtyCheckRequested = false;
 }
 
 void Menu::AcceptCurrentThemeAsSaved()
 {
+	RequestThemeDirtyCheck();
 	savedThemeSnapshot = CaptureThemeSnapshot();
+	ResetThemeDirtyState();
 }
 
 std::vector<std::string> Menu::DiscoverThemes()
@@ -1358,6 +1386,7 @@ void Menu::ApplyPendingLayoutReset()
 
 	EnsureSettingsDirtyBaseline();
 	const ThemeSettings defaults{};
+	RequestThemeDirtyCheck();
 	settings.GlobalScale = ThemeManager::Constants::DEFAULT_GLOBAL_SCALE;
 	settings.Theme.FontSize = defaults.FontSize;
 	settings.Theme.Style = defaults.Style;
@@ -1478,6 +1507,7 @@ void Menu::OpenMenu(bool a_cancelUserMeasurement)
 		return;
 
 	IsEnabled = true;
+	RequestThemeDirtyCheck();
 	MenuUI::SettingsSearch::Invalidate();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	MenuUI::DevBenchViewport::Invalidate();

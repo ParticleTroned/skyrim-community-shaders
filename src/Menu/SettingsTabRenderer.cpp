@@ -5,6 +5,7 @@
 #include "Utils/WinApi.h"
 
 #include <format>
+#include <imgui_internal.h>
 #include <set>
 #include <string>
 #include <windows.h>
@@ -200,6 +201,14 @@ namespace
 
 	void RenderSaveInfoText()
 	{
+		static int lastFrame = -2;
+		const int frame = ImGui::GetFrameCount();
+		const auto& context = *ImGui::GetCurrentContext();
+		if (lastFrame != frame - 1 || context.ActiveIdHasBeenEditedThisFrame ||
+			ImGui::IsMouseReleased(ImGuiMouseButton_Left) || ImGui::IsMouseReleased(ImGuiMouseButton_Right) ||
+			context.NavActivateId != 0)
+			globals::menu->RequestThemeDirtyCheck();
+		lastFrame = frame;
 		if (!globals::menu->HasUnsavedTheme())
 			return;
 		MenuUI::PageNotice("Theme edits are not saved. Use Save Theme or Save As New Theme in Settings > Theme.", MenuUI::NoticeKind::Pending);

@@ -5574,6 +5574,7 @@ if(BUILD_CONTROLLER_TESTS)
     )
     include("${PROJECT_SOURCE_DIR}/tests/shader_cache_variants.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/perf_events.cmake")
+    include("${PROJECT_SOURCE_DIR}/tests/theme_dirty.cmake")
     set(_shader_block_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/shader-block-formatting"
     )

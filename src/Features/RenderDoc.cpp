@@ -248,7 +248,8 @@ void RenderDoc::DrawSettings()
 			ImGui::EndPopup();
 		}
 
-		uint32_t diskUsageMB = CalculateCapturesDiskUsage();
+		const auto& captureFiles = GetCachedCaptureFiles();
+		uint32_t diskUsageMB = CalculateCapturesDiskUsage(captureFiles);
 		float diskUsageGB = static_cast<float>(diskUsageMB) / 1024.0f;
 
 		// Use color-coded value display for disk usage
@@ -271,6 +272,7 @@ void RenderDoc::DrawSettings()
 
 			if (ImGui::Button("Yes, Delete All")) {
 				ClearFrameCaptures();
+				(void)GetCachedCaptureFiles();
 				ImGui::CloseCurrentPopup();
 			}
 			ImGui::SameLine();
@@ -281,9 +283,6 @@ void RenderDoc::DrawSettings()
 		}
 
 		ImGui::Spacing();
-		// Get cached capture files (auto-refreshes every 5 seconds)
-		const auto& captureFiles = GetCachedCaptureFiles();
-
 		// Refresh button
 		if (ImGui::Button("Refresh List")) {
 			ClearFailedDeletions();
@@ -427,11 +426,11 @@ std::string RenderDoc::GetCapturesDirectory() const
 	return path.string();
 }
 
-uint32_t RenderDoc::CalculateCapturesDiskUsage()
+uint32_t RenderDoc::CalculateCapturesDiskUsage(std::span<const CaptureFileInfo> files)
 {
-	// Share the file list's refresh interval instead of walking the directory every frame.
+	// The summary and table share one refresh decision per draw.
 	uint64_t totalSize = 0;
-	for (const auto& capture : GetCachedCaptureFiles())
+	for (const auto& capture : files)
 		totalSize += capture.fileSize;
 	return static_cast<uint32_t>(std::min<uint64_t>(totalSize / (1024 * 1024), UINT32_MAX));
 }

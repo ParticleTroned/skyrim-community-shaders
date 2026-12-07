@@ -97,6 +97,20 @@ namespace CSX::ScreenshotStorage
 			return information;
 		}
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		FileRevision RevisionOf(HANDLE handle)
+		{
+			const auto info = ReadIdentity(handle, false);
+			if (info.nFileIndexHigh == 0 && info.nFileIndexLow == 0)
+				throw std::runtime_error("capture filesystem did not supply a stable file identity");
+			if (info.nNumberOfLinks != 1)
+				throw std::runtime_error("capture file must have exactly one hard link");
+			const auto ticks = [](FILETIME time) { return (std::uint64_t(time.dwHighDateTime) << 32) | time.dwLowDateTime; };
+			const auto bytes = (std::uint64_t(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+			return { std::format("{}:{:016x}:{:016x}:{:016x}", Identity(info), bytes, ticks(info.ftCreationTime), ticks(info.ftLastWriteTime)), bytes };
+		}
+#endif
+
 		std::filesystem::path NormalizeFinalPath(std::wstring a_path)
 		{
 			static constexpr std::wstring_view uncPrefix = L"\\\\?\\UNC\\";
@@ -453,6 +467,13 @@ namespace CSX::ScreenshotStorage
 		return DescribeHandle(handle);
 	}
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	FileRevision CommittedFile::Revision() const
+	{
+		return RevisionOf(static_cast<HANDLE>(handle));
+	}
+#endif
+
 	CommittedArtifact CommittedFile::DescribeHandle(void* a_handle)
 	{
 		if (!a_handle || a_handle == INVALID_HANDLE_VALUE)
@@ -554,6 +575,57 @@ namespace CSX::ScreenshotStorage
 	}
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
+	std::shared_ptr<DirectoryLease> DirectoryLease::OpenManagedDirectory(const std::filesystem::path& a_directory)
+	{
+		const auto requested = std::filesystem::absolute(a_directory).lexically_normal();
+		auto expected = requested.root_path();
+		std::vector<ScopedHandle> chain;
+		auto retain = [&] {
+			if (chain.size() >= kMaximumDestinationComponents)
+				throw std::invalid_argument("capture directory has too many components");
+			chain.emplace_back(OpenDirectory(expected));
+			if (chain.back().Get() == INVALID_HANDLE_VALUE)
+				throw std::runtime_error(std::format("capture directory open failed with Win32 error {}", GetLastError()));
+			ReadIdentity(chain.back().Get(), true);
+			if (!SamePath(FinalPath(chain.back().Get()), expected))
+				throw std::runtime_error("capture directory resolved outside its managed path");
+		};
+		retain();
+		for (const auto& component : requested.relative_path()) {
+			expected /= component;
+			retain();
+		}
+		ScopedHandle directoryHandle(OpenDirectory(requested));
+		if (directoryHandle.Get() == INVALID_HANDLE_VALUE)
+			throw std::runtime_error(std::format("capture directory lease failed with Win32 error {}", GetLastError()));
+		const auto identity = Identity(ReadIdentity(directoryHandle.Get(), true));
+		if (identity != Identity(ReadIdentity(chain.back().Get(), true)))
+			throw std::runtime_error("capture directory changed during admission");
+		auto lease = std::unique_ptr<DirectoryLease>(new DirectoryLease(
+			chain.back().Get(), directoryHandle.Get(), requested, requested, identity, identity));
+		chain.back().Release();
+		directoryHandle.Release();
+		lease->protectedAncestors.reserve(chain.size());
+		for (auto& ancestor : chain)
+			if (ancestor.Get() != INVALID_HANDLE_VALUE)
+				lease->protectedAncestors.push_back(ancestor.Release());
+		return std::shared_ptr<DirectoryLease>(std::move(lease));
+	}
+
+	void DirectoryLease::RemoveUnchangedChild(const std::filesystem::path& a_path, std::string_view a_revision) const
+	{
+		VerifyDirectChild(a_path);
+		ScopedHandle file(CreateFileW(a_path.c_str(), GENERIC_READ | DELETE, FILE_SHARE_READ, nullptr,
+			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+		if (file.Get() == INVALID_HANDLE_VALUE)
+			throw std::runtime_error(std::format("capture file cannot be locked for deletion (Win32 error {})", GetLastError()));
+		if (!SamePath(FinalPath(file.Get()), a_path) || RevisionOf(file.Get()).identity != a_revision)
+			throw std::runtime_error("capture file changed since listing; list it again before deleting");
+		Verify();
+		if (const auto error = DeleteHandle(file.Get()); error != ERROR_SUCCESS)
+			throw std::runtime_error(std::format("capture deletion failed with Win32 error {}", error));
+	}
+
 	std::shared_ptr<DirectoryLease> DirectoryLease::OpenOutputDirectory(const std::filesystem::path& a_directory)
 	{
 		const auto requested = a_directory.lexically_normal();

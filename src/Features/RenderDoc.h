@@ -80,8 +80,12 @@ public:
 	std::string GetCapturesDirectory() const;
 	std::string GetCapturePath(uint32_t a_index);
 	uint32_t GetNumCaptures() const;
-	uint32_t CalculateCapturesDiskUsage();
+	static uint32_t CalculateCapturesDiskUsage(std::span<const CaptureFileInfo> files);
 	void ClearFrameCaptures();
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	/** @brief Atomically schedule the UI-owned capture list for refresh after developer file actions. */
+	void NotifyCaptureFileChange() { InvalidateCaptureCache(); }
+#endif
 	void SetPendingCaptureComments(std::string a_comments);
 	void ApplyPendingCaptureComments(uint32_t a_index);
 

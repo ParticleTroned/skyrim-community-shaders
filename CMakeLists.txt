@@ -6263,6 +6263,19 @@ if(BUILD_CONTROLLER_TESTS)
     )
     set_tests_properties(DevBenchMainThreadDispatch PROPERTIES TIMEOUT 10)
 
+    add_controller_test(renderdoc_files_test RenderDocFiles tests/renderdoc_files_test.cpp)
+    target_sources(
+        renderdoc_files_test
+        PRIVATE
+            src/Diagnostics/RenderDocFiles.cpp
+            src/Features/ScreenshotStorageSecurity.cpp
+    )
+    target_compile_definitions(
+        renderdoc_files_test
+        PRIVATE DEVBENCH_BRIDGE_ENABLED NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(renderdoc_files_test PRIVATE bcrypt)
+
     add_controller_test(dev_flags_test DevFlags tests/dev_flags_test.cpp)
     target_sources(dev_flags_test PRIVATE src/Diagnostics/DevFlags.cpp)
     target_compile_definitions(dev_flags_test PRIVATE DEVBENCH_BRIDGE_ENABLED)

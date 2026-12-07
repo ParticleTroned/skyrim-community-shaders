@@ -37,6 +37,7 @@
 #include "Utils/EditorIDCache.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/DevFlags.h"
+#	include "Diagnostics/RenderDocFiles.h"
 #	include "Diagnostics/FrameRecorder.h"
 #	include "Diagnostics/NvPerf.h"
 #	include "Diagnostics/EngineStutterMonitor.h"
@@ -214,6 +215,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 			// PostPostLoad attempt below provides the deterministic retry.
 			CSX::Api::ProfilerApiDevBenchBridge::Install();
 #ifdef DEVBENCH_BRIDGE_ENABLED
+			CSX::Diagnostics::RenderDocFiles::InstallDevBench();
 			CSX::Diagnostics::DevFlags::InstallDevBench();
 			CSX::Diagnostics::FrameRecorder::InstallDevBench();
 			NvPerf::InstallDevBench();
@@ -237,6 +239,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				ScreenshotDevBenchBridge::Install();
 				CSX::Api::ProfilerApiDevBenchBridge::Install();
 #ifdef DEVBENCH_BRIDGE_ENABLED
+				CSX::Diagnostics::RenderDocFiles::InstallDevBench();
 				CSX::Diagnostics::DevFlags::InstallDevBench();
 				CSX::Diagnostics::FrameRecorder::InstallDevBench();
 				NvPerf::InstallDevBench();
@@ -356,6 +359,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				ProfilerDevBenchBridge::Install();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 				CSX::Diagnostics::Stutters::Install();
+				CSX::Diagnostics::RenderDocFiles::InstallDevBench();
 				CSX::Diagnostics::DevFlags::InstallDevBench();
 				CSX::Diagnostics::FrameRecorder::InstallDevBench();
 #endif

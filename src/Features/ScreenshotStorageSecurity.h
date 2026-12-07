@@ -10,6 +10,13 @@
 
 namespace CSX::ScreenshotStorage
 {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	struct FileRevision
+	{
+		std::string identity;
+		std::uint64_t bytes = 0;
+	};
+#endif
 #ifdef CSX_SCREENSHOT_STORAGE_TESTING
 	using DirectoryCreationTestHook = void (*)(const std::filesystem::path&);
 	void SetDirectoryCreationTestHook(DirectoryCreationTestHook a_hook) noexcept;
@@ -53,6 +60,10 @@ namespace CSX::ScreenshotStorage
 		CommittedFile& operator=(const CommittedFile&) = delete;
 
 		CommittedArtifact Describe() const;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		/** @brief Describe file identity, size and timestamps without reading capture contents. */
+		FileRevision Revision() const;
+#endif
 
 	private:
 		explicit CommittedFile(void* a_handle, std::filesystem::path a_path);
@@ -78,6 +89,10 @@ namespace CSX::ScreenshotStorage
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		/** Hold a host-selected directory without following a reparse point at its leaf. */
 		static std::shared_ptr<DirectoryLease> OpenOutputDirectory(const std::filesystem::path& a_directory);
+		/** @brief Open existing storage and retain every ancestor; reject reparse points without creating directories. */
+		static std::shared_ptr<DirectoryLease> OpenManagedDirectory(const std::filesystem::path& a_directory);
+		/** @brief Mark one unchanged regular child for deletion through its locked handle; never recurse. */
+		void RemoveUnchangedChild(const std::filesystem::path& a_path, std::string_view a_revision) const;
 #endif
 
 		~DirectoryLease();

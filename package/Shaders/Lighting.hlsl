@@ -1973,7 +1973,6 @@ void ApplyWetnessDeferredOutput(
 	float wetnessGlossinessSpecular,
 	float3 wetnessReflectance,
 	float waterRoughnessSpecular,
-	float rainFilmWeight,
 	float3 wetIndirectNormal,
 	uint eyeIndex)
 {
@@ -1984,11 +1983,11 @@ void ApplyWetnessDeferredOutput(
 	float wetDeferredBlend = saturate(wetnessGlossinessSpecular * wetDeferredCubemapScale);
 	indirectLobeWeights.specular *= lerp(1.0, wetDeferredCubemapScale, saturate(wetnessGlossinessSpecular));
 	indirectLobeWeights.specular += wetnessReflectance;
-	if (waterRoughnessSpecular < 1) {
+	// The single deferred reflection lobe follows the water film only when it is smoother.
+	if (waterRoughnessSpecular < material.Roughness) {
 		float3 wetScreenSpaceNormal = SafeNormalize3(FrameBuffer::WorldToView(wetIndirectNormal, false, eyeIndex), screenSpaceNormal);
 		screenSpaceNormal = lerp(screenSpaceNormal, wetScreenSpaceNormal, wetDeferredBlend);
-		float wetMaterialRoughness = lerp(waterRoughnessSpecular, min(material.Roughness, waterRoughnessSpecular), rainFilmWeight);
-		material.Roughness = lerp(material.Roughness, wetMaterialRoughness, wetDeferredBlend);
+		material.Roughness = lerp(material.Roughness, waterRoughnessSpecular, wetDeferredBlend);
 	}
 }
 #	endif
@@ -5143,13 +5142,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		wetnessGlossinessSpecular,
 		wetnessReflectance,
 		waterRoughnessSpecular,
-		wetnessSurface.rainFilmWeight,
 		wetIndirectNormal,
 		eyeIndex);
 #		elif defined(WETNESS_EFFECTS)
 	indirectLobeWeights.specular += wetnessReflectance;
-	if (waterRoughnessSpecular < 1) {
-		// Reflection is from the water film surface; wetnessReflectance scales intensity by wetness amount.
+	// The single deferred reflection lobe follows the water film only when it is smoother.
+	if (waterRoughnessSpecular < material.Roughness) {
 		screenSpaceNormal = normalize(FrameBuffer::WorldToView(wetnessNormal, false, eyeIndex));
 		material.Roughness = waterRoughnessSpecular;
 	}

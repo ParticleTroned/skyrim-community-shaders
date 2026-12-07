@@ -1160,6 +1160,104 @@ namespace NvPerf
 		}
 	}
 
+	SampleSummaryPage SummarizeSamplePage(const CaptureResult& result, std::size_t offset, std::size_t limit)
+	{
+		SampleSummaryPage page;
+		page.totalRanges = result.summary.size();
+		page.offset = std::min(offset, page.totalRanges);
+		const std::size_t groupCount = std::min({ limit, std::size_t{ 16 }, page.totalRanges - page.offset });
+		if (groupCount == 0)
+			return page;
+
+		std::size_t sampleCount = std::min<std::size_t>(result.samples, MaxSamples);
+		for (const auto& range : result.rangeResults) {
+			if (range.sample >= MaxSamples)
+				page.invalidSampleIndex = true;
+			else
+				sampleCount = std::max(sampleCount, static_cast<std::size_t>(range.sample) + 1);
+		}
+		const auto metricCount = std::min(result.metrics.size(), MaxMetrics);
+		struct MetricTotals
+		{
+			double value = 0.0;
+			double weight = 0.0;
+		};
+		struct SampleState
+		{
+			std::uint32_t occurrences = 0;
+			bool incomplete = false;
+		};
+		std::vector<MetricTotals> totals(groupCount * sampleCount * metricCount);
+		std::vector<SampleState> states(groupCount * sampleCount);
+		std::unordered_map<std::string_view, std::size_t> groups;
+		for (std::size_t group = 0; group < groupCount; ++group)
+			groups.emplace(result.summary[page.offset + group].name, group);
+		const auto keyOf = [&](const std::string& name) -> const std::string& {
+			const auto* filter = MatchingFilter(result.ranges, name);
+			return filter ? *filter : name;
+		};
+		std::size_t timeMetric = metricCount;
+		for (std::size_t m = 0; m < metricCount; ++m)
+			if (result.metrics[m].name == "gpu__time_duration" && IsSummed(result.metrics[m]))
+				timeMetric = m;
+		for (const auto& range : result.rangeResults) {
+			if (range.sample >= sampleCount)
+				continue;
+			const auto& key = keyOf(range.name);
+			const auto group = groups.find(key);
+			if (group == groups.end() || std::ranges::any_of(range.enclosing,
+											 [&](const std::string& parent) { return keyOf(parent) == key; }))
+				continue;
+			const std::size_t row = group->second * sampleCount + range.sample;
+			auto& state = states[row];
+			++state.occurrences;
+			if (range.values.size() < metricCount)
+				state.incomplete = true;
+			const double time = timeMetric < range.values.size() ? range.values[timeMetric] : 1.0;
+			for (std::size_t m = 0; m < metricCount && m < range.values.size(); ++m) {
+				const double value = range.values[m];
+				const bool summed = IsSummed(result.metrics[m]);
+				if (!std::isfinite(value) || (!summed && (!std::isfinite(time) || time <= 0.0))) {
+					state.incomplete = true;
+					continue;
+				}
+				const double weight = summed ? 1.0 : time;
+				auto& metric = totals[row * metricCount + m];
+				metric.value += value * weight;
+				metric.weight += weight;
+			}
+		}
+		page.ranges.reserve(groupCount);
+		for (std::size_t group = 0; group < groupCount; ++group) {
+			RangeSampleSummary entry;
+			entry.name = result.summary[page.offset + group].name;
+			entry.samples.reserve(sampleCount);
+			for (std::size_t sample = 0; sample < sampleCount; ++sample) {
+				const std::size_t row = group * sampleCount + sample;
+				const bool complete = sample < result.samples;
+				SampleSummary item;
+				item.sample = static_cast<std::uint32_t>(sample);
+				item.occurrences = states[row].occurrences;
+				item.complete = complete;
+				item.incomplete = states[row].incomplete || !complete;
+				item.values.reserve(metricCount);
+				for (std::size_t m = 0; m < metricCount; ++m) {
+					const auto& metric = totals[row * metricCount + m];
+					const bool summed = IsSummed(result.metrics[m]);
+					const double value = metric.weight > 0.0 ?
+					                         (summed ? metric.value : metric.value / metric.weight) :
+					                         (summed && complete && !item.occurrences ? 0.0 : std::nan(""));
+					if (metric.weight > 0.0 && !std::isfinite(value))
+						item.incomplete = true;
+					item.values.push_back(value);
+				}
+				entry.samples.push_back(std::move(item));
+			}
+			page.ranges.push_back(std::move(entry));
+		}
+		return page;
+	}
+
 	bool Probe()
 	{
 		auto& profiler = Get();

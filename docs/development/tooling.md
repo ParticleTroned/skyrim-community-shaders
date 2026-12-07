@@ -309,6 +309,21 @@ hardware capture does not install additional hooks. D3D tool detection is
 refreshed at renderer setup and player-view entry. Named CPU/GPU pass
 timing remains available independently of external annotation consumers.
 
+## Developer frame recorder
+
+With `DEVBENCH_BRIDGE=ON`, `communityshaders.frames` records up to 16,384
+Present intervals after an explicit `start` request. Use its returned `id`
+for `stop` and `read`; `status` reports progress. `read` accepts `offset`
+and `limit` and returns at most 128 frames per call. The tool is compiled
+out when the developer bridge is off and needs neither Tracy nor NvPerf.
+
+Each frame carries the CSX game frame, Present result, frame-generation
+state, QPC interval, raw TSC value and checked thread/process cycle deltas.
+In VR, `observedCompositorFrame` is the latest compositor index observed
+after Present and can lag the CSX frame. Invalid cycle readings are null;
+CPU milliseconds scaled by the observed TSC rate are estimates. Use the
+raw counters and the existing VR compositor timing for interpretation.
+
 ## Production performance API
 
 The developer bridge's `communityshaders.performance` profile controls

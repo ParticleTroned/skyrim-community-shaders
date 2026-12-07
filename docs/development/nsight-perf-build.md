@@ -27,6 +27,11 @@ Search reveals available counter controls without starting captures.
 The matching versioned
 DevBench tool is `communityshaders.nvperf`; its registered schema describes
 capture limits, polling, cancellation, results, and terminal events.
+For `result`, request `perSample: true` to calculate one sample series for
+each returned range summary. `summaryOffset` and `summaryLimit` page up to 16
+range summaries independently of the detailed range page. Each series keeps
+metric order, marks incomplete samples, and reports null for unavailable
+rates. This work runs when requested, after capture publication.
 Each exported CSV has an adjacent JSON record with build identity and
 the frame IDs used by its counter passes. Export errors remain distinct
 from counter-collection failures.

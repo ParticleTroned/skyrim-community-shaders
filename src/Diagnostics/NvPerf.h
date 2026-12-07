@@ -97,6 +97,35 @@ namespace NvPerf
 		std::filesystem::path csvPath;
 	};
 
+#	ifdef NVPERF_ENABLED
+	/** @brief One sample of an existing range summary; invalid metric values are NaN. */
+	struct SampleSummary
+	{
+		std::uint32_t sample = 0;
+		std::uint32_t occurrences = 0;
+		bool complete = false;
+		bool incomplete = false;
+		std::vector<double> values;
+	};
+
+	struct RangeSampleSummary
+	{
+		std::string name;
+		std::vector<SampleSummary> samples;
+	};
+
+	struct SampleSummaryPage
+	{
+		std::size_t offset = 0;
+		std::size_t totalRanges = 0;
+		bool invalidSampleIndex = false;
+		std::vector<RangeSampleSummary> ranges;
+	};
+
+	/** @brief Aggregate only a bounded page of immutable capture results on demand. */
+	SampleSummaryPage SummarizeSamplePage(const CaptureResult& result, std::size_t offset, std::size_t limit);
+#	endif
+
 	enum class CaptureState
 	{
 		Idle,

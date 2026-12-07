@@ -36,6 +36,7 @@
 #include "RE/B/BSLightingShaderMaterialEye.h"
 #include "RE/B/BSLightingShaderMaterialMultiLayerParallax.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
+#	include "Diagnostics/FrameRecorder.h"
 #	include "RenderMap/D3DContextHooks.h"
 #	include "RenderMap/Runtime.h"
 #	include "RenderMap/ShaderBytecodeCatalogue.h"
@@ -1936,6 +1937,9 @@ struct IDXGISwapChain_Present
 			state->startupMenuBlurSourceReady = true;
 
 		TracyD3D11Collect(state->tracyCtx);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		CSX::Diagnostics::FrameRecorder::OnPresentEnd(state->frameCount, SUCCEEDED(retval));
+#endif
 #if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
 		NvPerf::OnPresentEnd();
 #endif

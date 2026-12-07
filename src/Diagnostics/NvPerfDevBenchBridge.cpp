@@ -22,7 +22,7 @@ namespace
 
 	CSX::Api::ServiceFoundation& Foundation()
 	{
-		static CSX::Api::ServiceFoundation foundation({ "communityshaders.nvperf", 1, 0, 1 });
+		static CSX::Api::ServiceFoundation foundation({ "communityshaders.nvperf", 1, 1, 1 });
 		static std::once_flag metadata;
 		std::call_once(metadata, [&] { foundation.SetServerMetadataProvider([] { return BuildProvenance::GetProducer(); }); });
 		return foundation;
@@ -73,7 +73,8 @@ namespace
 		return number;
 	}
 
-	json ResultJson(const NvPerf::CaptureResult& result, bool detail, std::size_t offset, std::size_t limit)
+	json ResultJson(const NvPerf::CaptureResult& result, bool detail, std::size_t offset, std::size_t limit,
+		bool perSample, std::size_t summaryOffset, std::size_t summaryLimit)
 	{
 		json metrics = json::array();
 		for (const auto& metric : result.metrics) metrics.push_back(NvPerf::FormatMetric(metric));
@@ -111,18 +112,37 @@ namespace
 			out["offset"] = offset;
 			out["nextOffset"] = end < result.rangeResults.size() ? json(end) : json(nullptr);
 		}
+		if (perSample) {
+#	ifdef NVPERF_ENABLED
+			const auto page = NvPerf::SummarizeSamplePage(result, summaryOffset, summaryLimit);
+			json ranges = json::array();
+			for (const auto& range : page.ranges) {
+				json samples = json::array();
+				for (const auto& sample : range.samples)
+					samples.push_back({ { "sample", sample.sample }, { "occurrences", sample.occurrences },
+						{ "complete", sample.complete }, { "incomplete", sample.incomplete }, { "values", values(sample.values) } });
+				ranges.push_back({ { "range", range.name }, { "samples", std::move(samples) } });
+			}
+			const auto end = page.offset + page.ranges.size();
+			out["perSample"] = std::move(ranges);
+			out["perSampleOffset"] = page.offset;
+			out["nextPerSampleOffset"] = end < page.totalRanges ? json(end) : json(nullptr);
+			out["totalPerSampleRanges"] = page.totalRanges;
+			out["invalidSampleIndex"] = page.invalidSampleIndex;
+#	endif
+		}
 		return out;
 	}
 
 	json Handle(const json& args)
 	{
-		Unsigned(args, "contractMinor", 0, 0, 0);
+		Unsigned(args, "contractMinor", 0, 0, 1);
 		const auto action = args.value("action", std::string{});
 		std::set<std::string_view> allowed{ "contractMajor", "contractMinor", "clientId", "commandId", "expectedBuildId", "action" };
 		if (action == "capture")
 			allowed.insert({ "metrics", "ranges", "samples", "delayFrames", "nestingLevels" });
 		else if (action == "result")
-			allowed.insert({ "captureId", "detail", "offset", "limit" });
+			allowed.insert({ "captureId", "detail", "offset", "limit", "perSample", "summaryOffset", "summaryLimit" });
 		else if (action == "cancel")
 			allowed.insert("captureId");
 		else if (action == "events")
@@ -187,10 +207,15 @@ namespace
 			const auto id = Unsigned(args, "captureId", status.captureId, 1, UINT64_MAX);
 			if (args.contains("detail") && !args.at("detail").is_boolean())
 				throw std::invalid_argument("detail must be boolean");
+			if (args.contains("perSample") && !args.at("perSample").is_boolean())
+				throw std::invalid_argument("perSample must be boolean");
 			const auto offset = Unsigned(args, "offset", 0, 0, 16384);
 			const auto limit = Unsigned(args, "limit", 64, 1, 128);
+			const auto summaryOffset = Unsigned(args, "summaryOffset", 0, 0, 16384);
+			const auto summaryLimit = Unsigned(args, "summaryLimit", 16, 1, 16);
 			if (latest && latest->id == id)
-				result = ResultJson(*latest, args.value("detail", false), offset, limit);
+				result = ResultJson(*latest, args.value("detail", false), offset, limit,
+					args.value("perSample", false), summaryOffset, summaryLimit);
 			else if (id && status.captureId == id && (status.state == NvPerf::CaptureState::Waiting || status.state == NvPerf::CaptureState::Capturing || status.state == NvPerf::CaptureState::Decoding))
 				result = { { "pending", true }, { "capture", StatusJson(status) } };
 			else
@@ -238,16 +263,17 @@ namespace NvPerf
 		if (!host)
 			return;
 		constexpr const char* descriptor = R"({
-            "description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. Optional developer-only NVIDIA hardware counters for CSX D3D11 immediate-context ranges. Requires NVPERF_SUPPORT and SDK. D3D12 NR eye queues are not instrumented and parallel-eye scheduling is unchanged. One SDK pass per live frame, not deterministic replay: compare only stable workloads. Capture may perturb timings. status queues render-thread probing; repeat with a new commandId. capture is idempotent per clientId/commandId and returns captureId. cancel requires that id. result retains the latest completed capture; detail returns at most 128 ranges per page with nextOffset. Values follow metrics order; nonfinite values are null and mark capture incomplete. Counters are summed per sample, rates time-weighted when duration is included. CSV export errors are separate from capture validity; returned csvPath values are UTF-8. events journals terminal outcomes. Requests expire after five minutes of progressing render frames. Engine ranges require their existing annotation hooks; CSX pass ranges work independently of timing capture.",
+            "description":"Reply and event strings replace invalid UTF-8 with U+FFFD; request validation remains strict. Optional developer-only NVIDIA hardware counters for CSX D3D11 immediate-context ranges. Requires NVPERF_SUPPORT and SDK. D3D12 NR eye queues are not instrumented and parallel-eye scheduling is unchanged. One SDK pass per live frame, not deterministic replay: compare only stable workloads. Capture may perturb timings. status queues render-thread probing; repeat with a new commandId. capture is idempotent per clientId/commandId and returns captureId. cancel requires that id. result retains the latest completed capture; detail returns at most 128 ranges per page with nextOffset. perSample=true computes a separate, at most 16-range page from immutable results on request, with one metric array per sample and nextPerSampleOffset. Completed samples without a range report zero for counters and null for rates; partial or invalid samples are marked incomplete. Values follow metrics order; nonfinite values are null and mark capture incomplete. Counters are summed per sample, rates time-weighted when duration is included. CSV export errors are separate from capture validity; returned csvPath values are UTF-8. events journals terminal outcomes. Requests expire after five minutes of progressing render frames. Engine ranges require their existing annotation hooks; CSX pass ranges work independently of timing capture.",
             "inputSchema":{"type":"object","required":["contractMajor","clientId","commandId","action"],"additionalProperties":false,"properties":{
-                "contractMajor":{"type":"integer","const":1},"contractMinor":{"type":"integer","minimum":0,"maximum":0},
+                "contractMajor":{"type":"integer","const":1},"contractMinor":{"type":"integer","minimum":0,"maximum":1},
                 "clientId":{"type":"string","minLength":1,"maxLength":128},"commandId":{"type":"string","minLength":1,"maxLength":128},"expectedBuildId":{"type":"string"},
                 "action":{"type":"string","enum":["status","metrics","capture","cancel","result","events"]},
                 "metrics":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string","minLength":1,"maxLength":240}},
                 "ranges":{"type":"array","maxItems":32,"items":{"type":"string","minLength":1,"maxLength":240}},
                 "samples":{"type":"integer","minimum":1,"maximum":64},"delayFrames":{"type":"integer","minimum":0,"maximum":600},
                 "nestingLevels":{"type":"integer","minimum":1,"maximum":8},"captureId":{"type":"integer","minimum":1},"detail":{"type":"boolean"},
-                "offset":{"type":"integer","minimum":0,"maximum":16384},"limit":{"type":"integer","minimum":1,"maximum":128},"afterEventId":{"type":"integer","minimum":0}
+                "offset":{"type":"integer","minimum":0,"maximum":16384},"limit":{"type":"integer","minimum":1,"maximum":128},
+                 "perSample":{"type":"boolean"},"summaryOffset":{"type":"integer","minimum":0,"maximum":16384},"summaryLimit":{"type":"integer","minimum":1,"maximum":16},"afterEventId":{"type":"integer","minimum":0}
             }},"outputSchema":{"description":"Invalid UTF-8 in output strings is replaced with U+FFFD; valid UTF-8 output is unchanged.","type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"},"result":{"type":"object","properties":{"csvPath":{"type":"string","description":"UTF-8 filesystem path to the capture CSV."}}},"error":{"type":"object"}}}
         })";
 		host->RegisterTool("communityshaders.nvperf", descriptor, &ToolHandler, nullptr);

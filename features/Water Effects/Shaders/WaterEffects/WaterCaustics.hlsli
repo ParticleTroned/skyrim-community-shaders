@@ -45,10 +45,11 @@ namespace WaterEffects
 			float2 dispersionOffset = float2(0.6, 0.8) * dispersionAmount;
 
 			// Use unwrapped gradients before varying branches to avoid mip seams and undefined derivatives.
-			float2 causticsUVDdx = ddx(causticsUV);
-			float2 causticsUVDdy = ddy(causticsUV);
-			float2 dispersionDdx = float2(0.6, 0.8) * ddx(dispersionAmount);
-			float2 dispersionDdy = float2(0.6, 0.8) * ddy(dispersionAmount);
+			const float mipScale = exp2(SharedData::MipBias);
+			float2 causticsUVDdx = ddx(causticsUV) * mipScale;
+			float2 causticsUVDdy = ddy(causticsUV) * mipScale;
+			float2 dispersionDdx = float2(0.6, 0.8) * ddx(dispersionAmount) * mipScale;
+			float2 dispersionDdy = float2(0.6, 0.8) * ddy(dispersionAmount) * mipScale;
 
 			[branch] if (shoreFactorCaustics > 0.0)
 			{

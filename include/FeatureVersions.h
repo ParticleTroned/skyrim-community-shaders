@@ -56,7 +56,7 @@ namespace FeatureVersions
         {"VR"sv,                   {2,5,0}},
         {"VolumetricLighting"sv,   {1,1,7}},
         {"VolumetricShadows"sv,    {2,5,2}},
-        {"WaterEffects"sv,         {1,2,2}},
+        {"WaterEffects"sv,         {1,2,3}},
         {"WeatherPicker"sv,        {1,5,0}},
         {"WetnessEffects"sv,       {3,2,0}},
         {"Wetterness"sv,           {1,10,0}},

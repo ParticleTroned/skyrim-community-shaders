@@ -19,6 +19,7 @@
 #include "Upscaling.h"
 #include "Util.h"
 #include "Utils/D3D.h"
+#include "Utils/RenderExtent.h"
 #include "Utils/UI.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -1066,6 +1067,9 @@ void ScreenSpaceGI::SetupResources()
 	texRadianceTemp = nullptr;
 	for (auto& uav : uavRadiance)
 		uav = nullptr;
+	texWorkingDepth = nullptr;
+	for (auto& uav : uavWorkingDepth)
+		uav = nullptr;
 	texNormal = nullptr;
 	for (auto& uav : uavNormal)
 		uav = nullptr;
@@ -1133,23 +1137,25 @@ void ScreenSpaceGI::SetupResources()
 		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 		texDesc.CPUAccessFlags = 0;
 		texDesc.MiscFlags = 0;
+		const uint mipCount = Util::MipChainLength(texDesc.Width, texDesc.Height, 5);
 
 		if (allocateGIResources) {
 			srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
-			texDesc.MipLevels = srvDesc.Texture2D.MipLevels = 5;
+			texDesc.MipLevels = srvDesc.Texture2D.MipLevels = mipCount;
 			uavDesc.Texture2D.MipSlice = 0;
 
-			texRadiance = eastl::make_unique<Texture2D>(texDesc);
+			texRadiance = eastl::make_unique<Texture2D>(texDesc, "ScreenSpaceGI::Radiance");
 			texRadiance->CreateSRV(srvDesc);
 
 			// Create individual UAVs for each mip level for prefiltering
-			for (uint i = 0; i < 5; ++i) {
+			for (uint i = 0; i < mipCount; ++i) {
 				D3D11_UNORDERED_ACCESS_VIEW_DESC mipUavDesc = {
 					.Format = DXGI_FORMAT_R11G11B10_FLOAT,
 					.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D,
 					.Texture2D = { .MipSlice = i }
 				};
 				DX::ThrowIfFailed(device->CreateUnorderedAccessView(texRadiance->resource.get(), &mipUavDesc, uavRadiance[i].put()));
+				Util::SetResourceName(uavRadiance[i].get(), "ScreenSpaceGI::Radiance::Mip%u UAV", i);
 			}
 
 			// Staging texture for mip 0 radiance. radianceDisocc writes it directly,
@@ -1173,25 +1179,26 @@ void ScreenSpaceGI::SetupResources()
 				.Texture2D = { .MipSlice = 0 }
 			};
 
-			texRadianceTemp = eastl::make_unique<Texture2D>(tempTexDesc);
+			texRadianceTemp = eastl::make_unique<Texture2D>(tempTexDesc, "ScreenSpaceGI::RadianceTemp");
 			texRadianceTemp->CreateSRV(tempSrvDesc);
 			texRadianceTemp->CreateUAV(tempUavDesc);
 		}
 
 		texDesc.Format = srvDesc.Format = uavDesc.Format = DXGI_FORMAT_R16_FLOAT;
-		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = 5;
+		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = mipCount;
 
 		{
-			texWorkingDepth = eastl::make_unique<Texture2D>(texDesc);
+			texWorkingDepth = eastl::make_unique<Texture2D>(texDesc, "ScreenSpaceGI::WorkingDepth");
 			texWorkingDepth->CreateSRV(srvDesc);
-			for (int i = 0; i < 5; ++i) {
+			for (uint i = 0; i < mipCount; ++i) {
 				uavDesc.Texture2D.MipSlice = i;
 				DX::ThrowIfFailed(device->CreateUnorderedAccessView(texWorkingDepth->resource.get(), &uavDesc, uavWorkingDepth[i].put()));
+				Util::SetResourceName(uavWorkingDepth[i].get(), "ScreenSpaceGI::WorkingDepth::Mip%u UAV", i);
 			}
 		}
 
 		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R8G8_UNORM;
-		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = allocateGIResources ? 5u : 1u;
+		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = allocateGIResources ? mipCount : 1u;
 		{
 			texNormal = eastl::make_unique<Texture2D>(texDesc, "ScreenSpaceGI::Normals");
 			texNormal->CreateSRV(srvDesc);

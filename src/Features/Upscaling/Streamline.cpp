@@ -6,6 +6,7 @@
 #include "StreamlineConstants.h"
 #include "Utils/GraphicsCameraState.h"
 #include "Utils/NvidiaBindingWorkaround.h"
+#include "Utils/RenderExtent.h"
 
 #include <algorithm>
 #include <array>
@@ -3059,6 +3060,8 @@ bool Streamline::EvaluateDLSS(sl::ViewportHandle vp, uint32_t eyeIndex,
 		!colorIn || !colorOut || !depth || !mvec || !reactiveMask || !transparencyMask)
 		return false;
 	if (eyeIndex >= kDLSSPassEyeCount)
+		return false;
+	if (Util::IsMinimizedExtent(extentIn.width, extentIn.height) || Util::IsMinimizedExtent(extentOut.width, extentOut.height))
 		return false;
 
 	sl::Resource colorInRes = { sl::ResourceType::eTex2d, colorIn, 0 };

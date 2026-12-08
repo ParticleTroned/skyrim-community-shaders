@@ -72,6 +72,22 @@ the AIO without scheduling an upload; a real upload requires both IDs.
 Publishing the GitHub
 release triggers only the existing dry run, never a Nexus upload.
 
+Real uploads publish the optional `changelog` input, or the GitHub release
+notes with the generated audit removed, through a separate official API
+step. Notes exceeding 65,535 UTF-16 units retain a link to the full release.
+The final file description must fit 255 units. Prepared notes travel between
+jobs in an internal artifact, keeping them out of matrix outputs and the
+upload process environment.
+
+Runs for the same game and mod are serialized. Failed version lookups stop
+the upload; optional files do not establish that the MAIN version exists.
+After a successful upload, a missing changelog can be retried without
+uploading the AIO again. Existing nonempty version notes are preserved.
+Unknown or inconsistent API results stop publication, and append requests
+are never automatically retried. A concurrent publisher outside this
+workflow can still race the existing-entry check. A changelog failure is
+reported separately from the already completed file upload.
+
 ## Validate packaging
 
 The FidelityFX runtime component includes the binary redistribution licence
@@ -87,6 +103,7 @@ Run the focused release suites before publishing a fork's AIO:
 
 ```text
 python tests/csx_distribution_test.py
+python tests/nexus_changelog_test.py
 python tests/csx_release_test.py
 python tests/release_fomod_workflow_test.py
 ```

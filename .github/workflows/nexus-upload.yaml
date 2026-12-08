@@ -149,12 +149,14 @@ jobs:
                   fi
                   python tools/feature_version_audit.py "${ARGS[@]}"
                   python -c "
-                  import json, sys, fnmatch
+                  import json, sys, fnmatch, os
+                  from pathlib import Path
                   sys.path.insert(0, 'tools')
-                  from csx_release import strip_feature_audit
+                  from nexus_changelog import prepare_changelog, file_description, release_url
                   with open('release.json') as f:
                       release = json.load(f)
-                  body = strip_feature_audit(release.get('body') or '')
+                  link = release_url(os.environ['GITHUB_REPOSITORY'], os.environ['RELEASE_TAG'])
+                  body = prepare_changelog(release.get('body') or '', os.environ['INPUT_CHANGELOG'], link)
                   with open('nexus-matrix-raw.json') as f:
                       data = json.load(f)
                   if len(data) != 1 or data[0]['artifact_pattern'] != 'CSX_AIO-*.7z':
@@ -164,7 +166,9 @@ jobs:
                              if fnmatch.fnmatchcase(a['name'], row['artifact_pattern'])]
                   if len(matches) != 1:
                       raise ValueError(f'Expected exactly one released CSX AIO; found {matches}')
-                  row['changelog'] = body
+                  row['file_description'] = file_description(row['file_description'], link)
+                  row['has_changelog'] = bool(body.strip())
+                  Path('nexus-changelog.txt').write_text(body, encoding='utf-8')
                   upload_data = [row] if row['auto_upload'] else []
                   has_uploads = bool(upload_data)
                   with open('nexus-matrix.json', 'w') as f:
@@ -192,7 +196,17 @@ jobs:
                   DRY_RUN: ${{ steps.dryrun.outputs.dry_run }}
                   INPUT_MOD_FILENAME: ${{ inputs.mod_filename || 'Community Shaders Expanded (CSX)' }}
                   INPUT_ARTIFACT_PATTERN: ${{ inputs.artifact_pattern || 'CSX_AIO-*.7z' }}
+                  INPUT_CHANGELOG: ${{ inputs.changelog || '' }}
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Retain prepared changelog
+              uses: actions/upload-artifact@v7
+              with:
+                  name: csx-nexus-changelog
+                  path: nexus-changelog.txt
+                  if-no-files-found: error
+                  retention-days: 7
+                  overwrite: true
 
     prepare-artifacts:
         needs: prepare-nexus-matrix
@@ -343,53 +357,47 @@ jobs:
             needs.prepare-nexus-matrix.outputs.dry_run != 'true' &&
             needs.prepare-nexus-matrix.outputs.has_uploads == 'true'
         runs-on: ubuntu-latest
+        concurrency:
+            group: csx-nexus-${{ inputs.nexus_game_id || 'skyrimspecialedition' }}-${{ matrix.nexus_mod_id }}
+            cancel-in-progress: false
         strategy:
             matrix: ${{ fromJson(needs.prepare-nexus-matrix.outputs.upload_matrix) }}
             fail-fast: false
         steps:
+            - name: Checkout dispatch tooling
+              uses: actions/checkout@v6
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+
             - name: Download artifact
               uses: actions/download-artifact@v7
               with:
                   name: nexus-upload-${{ matrix.name }}
                   path: upload/
 
+            - name: Download prepared changelog
+              uses: actions/download-artifact@v7
+              with:
+                  name: csx-nexus-changelog
+                  path: release-notes/
+
             - name: Check if version already exists on Nexus
               id: version-check
+              timeout-minutes: 3
               env:
                   MOD_ID: ${{ matrix.nexus_mod_id }}
                   VERSION: ${{ matrix.mod_version || needs.prepare-nexus-matrix.outputs.version }}
                   GAME_ID: ${{ inputs.nexus_game_id || 'skyrimspecialedition' }}
                   API_KEY: ${{ secrets.UNEX_APIKEY }}
               run: |
-                  if [ -z "$API_KEY" ] || [ -z "$MOD_ID" ]; then
-                    echo "should_upload=true" >> $GITHUB_OUTPUT
-                    exit 0
-                  fi
-                  EXISTING=$(curl -sf \
-                    -H "apikey: $API_KEY" \
-                    -H "Accept: application/json" \
-                    "https://api.nexusmods.com/v1/games/$GAME_ID/mods/$MOD_ID/files.json" \
-                    | python3 -c "
-                  import json, sys, os
-                  data = json.load(sys.stdin)
-                  main = [f for f in data.get('files', []) if f.get('category_name') == 'MAIN']
-                  versions = [f.get('version', '') for f in (main or data.get('files', []))]
-                  print('true' if os.environ['VERSION'] in versions else 'false')
-                  " 2>/dev/null || echo "false")
-                  if [ "$EXISTING" = "true" ]; then
-                    echo "Version $VERSION already exists on Nexus for mod $MOD_ID — skipping upload."
-                    echo "should_upload=false" >> $GITHUB_OUTPUT
-                  else
-                    echo "should_upload=true" >> $GITHUB_OUTPUT
-                  fi
+                  python3 tools/nexus_changelog.py check-version
 
             - name: Find artifact and build description
               if: steps.version-check.outputs.should_upload == 'true'
               id: prep
               env:
                   FILE_DESC: ${{ matrix.file_description }}
-                  RELEASE_TAG: ${{ needs.prepare-nexus-matrix.outputs.tag }}
-                  REPO: ${{ github.repository }}
               run: |
                   shopt -s nullglob
                   assets=(upload/CSX_AIO-*.7z)
@@ -399,15 +407,10 @@ jobs:
                   fi
                   FILE="${assets[0]}"
                   echo "file=$FILE" >> $GITHUB_OUTPUT
-                  LINK="https://github.com/${REPO}/releases/tag/${RELEASE_TAG}"
-                  # Preserve multiline descriptions in the workflow output protocol.
+                  # The prepared description already includes the release link.
                   {
                     echo 'description<<NEXUS_DESC_EOF'
-                    if [ -n "$FILE_DESC" ]; then
-                      printf '%s Full changelog: %s\n' "$FILE_DESC" "$LINK"
-                    else
-                      printf 'Full changelog: %s\n' "$LINK"
-                    fi
+                    printf '%s\n' "$FILE_DESC"
                     echo 'NEXUS_DESC_EOF'
                   } >> "$GITHUB_OUTPUT"
 
@@ -436,6 +439,27 @@ jobs:
                   display_name: ${{ matrix.mod_filename }}
                   description: ${{ steps.prep.outputs.description }}
                   file_category: main
+
+            - name: Publish missing changelog
+              id: changelog
+              if: matrix.has_changelog && (steps.upload.outcome == 'success' || steps.version-check.outputs.should_upload == 'false')
+              timeout-minutes: 3
+              env:
+                  GAME_ID: ${{ inputs.nexus_game_id || 'skyrimspecialedition' }}
+                  MOD_ID: ${{ matrix.nexus_mod_id }}
+                  VERSION: ${{ needs.prepare-nexus-matrix.outputs.version }}
+                  API_KEY: ${{ secrets.UNEX_APIKEY }}
+              run: |
+                  python3 tools/nexus_changelog.py publish --notes release-notes/nexus-changelog.txt
+
+            - name: Report changelog failure
+              if: failure() && steps.changelog.outcome == 'failure'
+              run: |
+                  {
+                    echo '### CSX Nexus changelog failed'
+                    echo 'The file upload succeeded or the file version already exists. Notes were not confirmed.'
+                    echo 'Rerun to check existing notes and publish only if they are missing.'
+                  } >> "$GITHUB_STEP_SUMMARY"
 
             - name: Report upload failure
               if: steps.upload.outcome == 'failure'

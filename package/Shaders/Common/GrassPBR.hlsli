@@ -417,7 +417,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		{
 			float3 glow = Color::Glowmap(TexEmissiveSampler.SampleBias(SampEmissiveSampler, input.TexCoord.xy, SharedData::MipBias).xyz, true);
 			float3 tint = Color::SrgbToLinear(input.Color.xyz);
-			tint = GrassSurface::ApplyVertexAOStrength(tint, SharedData::truePBRSettings.VertexAOStrength);
+			tint = PBR::ApplyVertexAOStrength(tint, SharedData::truePBRSettings.VertexAOStrength);
 			tint = Color::PBRDiffuse(tint);
 			glow = Color::AdjustUtilityColor(glow, SharedData::adaptiveBalanceSettings.appearance.emissiveSaturation, SharedData::adaptiveBalanceSettings.appearance.emissiveGammaOffset);
 			if (ENABLE_BRIGHTNESS_ADJUSTMENTS)

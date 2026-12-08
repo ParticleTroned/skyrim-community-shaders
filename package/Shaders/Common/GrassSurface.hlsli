@@ -116,14 +116,6 @@ namespace GrassSurface
 	}
 
 #if defined(PBR_GRASS)
-	// Black vertices represent fully occluded white, with no recoverable colour tint.
-	float3 ApplyVertexAOStrength(float3 color, float strength)
-	{
-		float ao = max(max(color.r, color.g), color.b);
-		float3 tint = ao > 0 ? color / max(ao, EPSILON_DIVISION) : 1;
-		return tint * lerp(1, ao, saturate(strength));
-	}
-
 	// OpenPBR sheen fits from MaterialX (Zeltner et al. 2022).
 	float FuzzDirectionalAlbedo(float NdotV, float roughness)
 	{

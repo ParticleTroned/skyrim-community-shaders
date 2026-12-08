@@ -3391,9 +3391,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (SharedData::ShouldDisableTerrainVertexColors())
 		pbrVertexColor = 1;
 #		endif
-	pbrVertexColor = Color::SrgbToLinear(pbrVertexColor);
-	float pbrVertexAO = max(max(pbrVertexColor.x, pbrVertexColor.y), pbrVertexColor.z);
-	pbrVertexColor = pbrVertexAO == 0.0f ? 1.0f : pbrVertexColor * lerp(1 / max(pbrVertexAO, 0.001), 1, SharedData::truePBRSettings.VertexAOStrength);
+	pbrVertexColor = PBR::ApplyVertexAOStrength(Color::SrgbToLinear(pbrVertexColor), SharedData::truePBRSettings.VertexAOStrength);
 
 	if (!Color::UseLinearLightingColorAdjustments()) {
 		baseColor.xyz = Color::SrgbToLinear(baseColor.xyz) * pbrVertexColor;
@@ -4625,9 +4623,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		emitColor *= glowColor;
 
 #		if defined(TRUE_PBR)
-		float3 emitVertexColor = Color::SrgbToLinear(input.Color.xyz);
-		float emitVertexAO = max(max(emitVertexColor.r, emitVertexColor.g), emitVertexColor.b);
-		emitVertexColor = emitVertexAO == 0.0f ? 1.0f : emitVertexColor * lerp(1 / max(emitVertexAO, 1e-4), 1, SharedData::truePBRSettings.VertexAOStrength);
+		float3 emitVertexColor = PBR::ApplyVertexAOStrength(Color::SrgbToLinear(input.Color.xyz), SharedData::truePBRSettings.VertexAOStrength);
 
 		if (Color::UseLinearLightingColorAdjustments())
 			emitColor *= emitVertexColor;

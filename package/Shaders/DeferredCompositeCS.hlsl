@@ -24,6 +24,7 @@ cbuffer DeferredDiffuseInput : register(b0)
 	uint2 DeferredDiffuseExtent;
 	uint DeferredDiffuseEnabled;
 	uint DeferredDiffusePadding;
+	uint4 DeferredDiffuseRects[2];
 };
 
 RWTexture2D<float4> MainRW : register(u0);
@@ -117,7 +118,9 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 	float3 normalVS = GBuffer::DecodeNormal(normalGlossiness.xy);
 
 	float3 diffuseColor;
-	[branch] if (DeferredDiffuseEnabled && all(dispatchID.xy < DeferredDiffuseExtent))
+	[branch] if (DeferredDiffuseEnabled && all(dispatchID.xy < DeferredDiffuseExtent) &&
+				 ((all(dispatchID.xy >= DeferredDiffuseRects[0].xy) && all(dispatchID.xy < DeferredDiffuseRects[0].zw)) ||
+					 (all(dispatchID.xy >= DeferredDiffuseRects[1].xy) && all(dispatchID.xy < DeferredDiffuseRects[1].zw))))
 		diffuseColor = DeferredDiffuseTexture.Load(int3(dispatchID.xy, 0)).xyz;
 	else diffuseColor = MainRW[dispatchID.xy].xyz;
 	float3 specularColor = SpecularTexture[dispatchID.xy];

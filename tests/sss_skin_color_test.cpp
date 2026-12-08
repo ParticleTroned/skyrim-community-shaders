@@ -244,6 +244,10 @@ namespace
 		else
 			frame.SetVariable("FrameBuffer::CameraViewInverse", identity);
 		sss.SetVariable("SSSS_FOVY", 90.0f);
+		sss.SetVariable("SSSActiveDim", std::array{ 8u, 4u });
+		sss.SetVariable("SSSBufferDim", std::array{ 8u, 4u });
+		sss.SetVariable("SSSDispatchRects", std::array{ 0u, 0u, 8u, 4u, 0u, 0u, 0u, 0u });
+		sss.SetVariable("SSSDispatchSplit", 8u);
 		sss.SetVariable("BurleySamples", 16u);
 		sss.SetVariable("MeanFreePathBase", Pixel{ 0.56f, 0.56f, 0.56f, 2.67f });
 		sss.SetVariable("MeanFreePathHuman", Pixel{ 1, 0.37f, 0.3f, 2.67f });

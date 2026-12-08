@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <mutex>
 
 #include "Buffer.h"
@@ -62,18 +63,45 @@ public:
 		float4 HumanProfile;
 		float SSSS_FOVY;
 		uint BurleySamples;
-		uint pad[2];
+		uint ActiveDim[2];
 		float4 MeanFreePathBase;
 		float4 MeanFreePathHuman;
+		uint BufferDim[2];
+		uint pad[2];
+		SSS::Regions DispatchRects;
+		uint DispatchSplit;
+		uint dispatchPad[3];
 	};
 	STATIC_ASSERT_ALIGNAS_16(BlurCB);
+	static_assert(sizeof(BlurCB) == 816);
+	static_assert(offsetof(BlurCB, ActiveDim) == 712);
+	static_assert(offsetof(BlurCB, BufferDim) == 752);
+	static_assert(offsetof(BlurCB, DispatchRects) == 768);
+	static_assert(offsetof(BlurCB, DispatchSplit) == 800);
 
 	ConstantBuffer* blurCB = nullptr;
 	BlurCB blurCBData{};
 
 	bool validMaterial = true;
 	bool updateKernels = true;
-	bool validMaterials = false;
+	/** Render-thread snapshots; uncertainty and budget exhaustion retain full coverage. */
+	struct SkinBounds
+	{
+		static constexpr uint32_t kMaximumBounds = 128;
+		std::array<RE::NiBound, kMaximumBounds> spheres{};
+		uint32_t count = 0;
+		bool fullScreen = false;
+		bool Empty() const { return !fullScreen && count == 0; }
+		void Clear()
+		{
+			count = 0;
+			fullScreen = false;
+		}
+		void Add(RE::BSGeometry* a_geometry);
+	} skinBounds;
+
+	/** Conservative skin/hair regions including separable intermediate samples. */
+	SSS::Regions GetDispatchRegions() const;
 
 	Texture2D* blurHorizontalTemp = nullptr;
 

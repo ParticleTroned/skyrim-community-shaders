@@ -1476,11 +1476,6 @@ namespace SIE
 			return nullptr;
 		}
 
-		uint32_t GetTechnique(uint32_t descriptor)
-		{
-			return 0x3F & (descriptor >> 24);
-		}
-
 		static void GetLightingShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			static_assert((static_cast<uint32_t>(ShaderCache::LightingShaderFlags::LandscapeSeams) &
@@ -6773,7 +6768,7 @@ namespace SIE
 
 		// Known heavy Lighting techniques and flags from straggler analysis
 		if (type == RE::BSShader::Type::Lighting) {
-			const auto technique = static_cast<ShaderCache::LightingShaderTechniques>(0x3F & (descriptor >> 24));
+			const auto technique = ShaderCache::GetLightingTechnique(descriptor);
 
 			// LANDSCAPE techniques (MTLand, MTLandLODBlend) are among the heaviest
 			// due to multi-texture blending codegen — regularly 60-130s compile times
@@ -6819,7 +6814,7 @@ namespace SIE
 		Category category{ static_cast<size_t>(type) * kStageCount + stage,
 			shaderClass == ShaderClass::Pixel ? 800.0 : 150.0 };
 		if (type == RE::BSShader::Type::Lighting) {
-			const auto technique = static_cast<ShaderCache::LightingShaderTechniques>((descriptor >> 24) & 0x3F);
+			const auto technique = ShaderCache::GetLightingTechnique(descriptor);
 			const auto hasFlag = [this](ShaderCache::LightingShaderFlags a_flag) {
 				return (descriptor & static_cast<uint32_t>(a_flag)) != 0;
 			};

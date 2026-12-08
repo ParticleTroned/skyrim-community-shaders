@@ -1,8 +1,10 @@
 #pragma once
 
 #include "../../Utils/ComIdentity.h"
+#include "Regions.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <d3d11.h>
 
 namespace SSS
@@ -17,10 +19,11 @@ namespace SSS
 			UINT height = 0;
 			UINT enabled = 0;
 			UINT padding = 0;
+			Regions regions{};
 
 			bool operator==(const Control&) const = default;
 		};
-		static_assert(sizeof(Control) == 16);
+		static_assert(sizeof(Control) == 48);
 
 		DeferredInput() = default;
 		DeferredInput(const DeferredInput&) = delete;
@@ -28,25 +31,33 @@ namespace SSS
 		DeferredInput(DeferredInput&&) = default;
 		DeferredInput& operator=(DeferredInput&&) = delete;
 
-		/** Retains the exact legacy copy and the rectangle written by this dispatch. */
+		/** Retains only pixels written by the completed dispatch, including each eye. */
 		DeferredInput(ID3D11DeviceContext* a_context, ID3D11Texture2D* a_source,
 			ID3D11ShaderResourceView* a_srv, ID3D11UnorderedAccessView* a_sourceUAV,
-			ID3D11Texture2D* a_destination, UINT a_producedWidth, UINT a_producedHeight, bool a_allowRegionCopy) :
-			context(a_context), source(a_source), destination(a_destination), srv(a_srv), state(State::Pending)
+			ID3D11Texture2D* a_destination, const Regions& a_regions) :
+			context(a_context), source(a_source), destination(a_destination), srv(a_srv), regions(a_regions)
 		{
+			if (!context || !source || !destination || !srv || !a_sourceUAV ||
+				Util::SameIdentity(source.Get(), destination.Get()))
+				return;
 			source->GetDesc(&sourceDesc);
 			destination->GetDesc(&destinationDesc);
 			srv->GetDesc(&srvDesc);
 			a_sourceUAV->GetDesc(&sourceUAVDesc);
-			copyRegion = a_allowRegionCopy &&
-			             (sourceDesc.Width != destinationDesc.Width || sourceDesc.Height != destinationDesc.Height);
-			copyBox = { 0, 0, 0, sourceDesc.Width, sourceDesc.Height, 1 };
-			if (copyRegion) {
-				copyBox.right = std::min(copyBox.right, destinationDesc.Width);
-				copyBox.bottom = std::min(copyBox.bottom, destinationDesc.Height);
+			if (sourceDesc.SampleDesc.Count != 1 || destinationDesc.SampleDesc.Count != 1 ||
+				sourceDesc.ArraySize != 1 || destinationDesc.ArraySize != 1 || sourceDesc.Format != destinationDesc.Format)
+				return;
+			for (const auto& rect : regions) {
+				if (rect.Empty())
+					continue;
+				if (rect.right > std::min(sourceDesc.Width, destinationDesc.Width) ||
+					rect.bottom > std::min(sourceDesc.Height, destinationDesc.Height))
+					return;
+				width = std::max(width, rect.right);
+				height = std::max(height, rect.bottom);
 			}
-			producedWidth = std::min(a_producedWidth, sourceDesc.Width);
-			producedHeight = std::min(a_producedHeight, sourceDesc.Height);
+			if (width && height)
+				state = State::Pending;
 		}
 
 		~DeferredInput() { Materialize(); }
@@ -56,10 +67,12 @@ namespace SSS
 		{
 			if (state != State::Pending || !context)
 				return;
-			if (copyRegion)
-				context->CopySubresourceRegion(destination.Get(), 0, 0, 0, 0, source.Get(), 0, &copyBox);
-			else
-				context->CopyResource(destination.Get(), source.Get());
+			for (const auto& rect : regions) {
+				if (rect.Empty())
+					continue;
+				const D3D11_BOX box{ rect.left, rect.top, 0, rect.right, rect.bottom, 1 };
+				context->CopySubresourceRegion(destination.Get(), 0, rect.left, rect.top, 0, source.Get(), 0, &box);
+			}
 			state = State::Copied;
 		}
 
@@ -70,11 +83,11 @@ namespace SSS
 				state = State::Consumed;
 		}
 
-		/** Selects direct input only when all legacy copy pixels are produced and overwritten. */
+		/** Selects direct input only when composition overwrites every produced region. */
 		Control Prepare(ID3D11UnorderedAccessView* a_output, UINT a_compositeWidth, UINT a_compositeHeight)
 		{
 			if (CanConsume(a_output, a_compositeWidth, a_compositeHeight))
-				return { copyBox.right, copyBox.bottom, 1, 0 };
+				return { width, height, 1, 0, regions };
 			Materialize();
 			return {};
 		}
@@ -93,11 +106,7 @@ namespace SSS
 
 		bool CanConsume(ID3D11UnorderedAccessView* a_output, UINT a_width, UINT a_height) const
 		{
-			if (state != State::Pending || !context || !a_output || !copyBox.right || !copyBox.bottom ||
-				copyBox.right > producedWidth || copyBox.bottom > producedHeight ||
-				copyBox.right > a_width || copyBox.bottom > a_height)
-				return false;
-			if (!copyRegion && (sourceDesc.Width != destinationDesc.Width || sourceDesc.Height != destinationDesc.Height))
+			if (state != State::Pending || !context || !a_output || width > a_width || height > a_height)
 				return false;
 			if (sourceDesc.MipLevels != 1 || sourceDesc.ArraySize != 1 || sourceDesc.SampleDesc.Count != 1 ||
 				destinationDesc.MipLevels != 1 || destinationDesc.ArraySize != 1 || destinationDesc.SampleDesc.Count != 1 ||
@@ -133,9 +142,8 @@ namespace SSS
 		D3D11_TEXTURE2D_DESC sourceDesc{}, destinationDesc{};
 		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
 		D3D11_UNORDERED_ACCESS_VIEW_DESC sourceUAVDesc{};
-		D3D11_BOX copyBox{};
-		UINT producedWidth = 0, producedHeight = 0;
-		bool copyRegion = false;
+		Regions regions{};
+		UINT width = 0, height = 0;
 		State state = State::Empty;
 	};
 }

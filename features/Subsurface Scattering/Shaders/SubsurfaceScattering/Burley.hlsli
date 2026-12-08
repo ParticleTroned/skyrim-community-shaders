@@ -105,6 +105,10 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 
 	float2 uvScale = (GAME_UNIT_TO_CM * 0.1f * (0.5f / tan(0.5 * radians(SSSS_FOVY)))) / centerDepth;  // Scale in mm
 
+	uvScale *= float2(SSSActiveDim) * SharedData::BufferDim.zw;
+	float2 minPixel, maxPixel;
+	SSSGetSampleBounds(eyeIndex, minPixel, maxPixel);
+
 	// center sample weight
 	float centerRadius = 0.5f * (SharedData::BufferDim.z / uvScale.x + SharedData::BufferDim.w / uvScale.y);
 	float centerRadiusCDF = GetBurleyCDF(d, centerRadius, 0).x;
@@ -131,9 +135,8 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 		uvOffset.y *= sin(theta);
 
 		float2 sampleUV = texCoord + uvOffset;
-		// Keep Burley diffusion samples inside the current eye's SBS half in VR.
-		float2 clampedUV = saturate(Stereo::ClampToEyeUV(sampleUV, eyeIndex));
-		uint2 samplePixcoord = uint2(clampedUV * SharedData::BufferDim.xy);
+		// Clamp before integer conversion so offsets cannot cross the active eye.
+		uint2 samplePixcoord = uint2(clamp(sampleUV * SharedData::BufferDim.xy, minPixel, maxPixel));
 		float maskSample = MaskTexture[samplePixcoord].x;
 		bool mask = maskSample > 1e-5f;
 

@@ -38,7 +38,7 @@ def load_module(name: str, path: Path):
 def canonical_modules(config: dict):
     tools = Path(config["repository"]) / "tools"
     from build_provenance import sha256_file
-    for name in ("build_provenance", "shader_bytecode", "shader_cache_manifest", "standalone_shader_cache"):
+    for name in ("build_provenance", "shader_bytecode", "shader_cache_manifest", "standalone_shader_cache", "shader_compile_policy"):
         module = sys.modules.get(name)
         if module is not None and sha256_file(Path(module.__file__)) != sha256_file(tools / (name + ".py")):
             raise ValueError(f"Imported helper differs from the frozen release source: {name}")
@@ -76,6 +76,9 @@ def compile_mode(config: dict) -> int:
               "compiler": sha256_file(Path(arguments.fxc)),
               "compilerModule": sha256_file(Path(native.__file__)),
               "adapter": sha256_file(Path(adapter.__file__))}
+    policy_path = Path(config["repository"]) / "tools/shader_compile_policy.py"
+    if policy_path.is_file():
+        shared["compilePolicy"] = sha256_file(policy_path)
     counters = {"reused": 0, "compiled": 0}
     counter_lock = threading.Lock()
     from hlslkit.compile_shaders import parse_shader_configs

@@ -26,7 +26,7 @@ on:
                 required: false
                 default: ""
             scope:
-                description: "Which conventional-commit types to cherry-pick (breaking changes are always excluded)"
+                description: "Which conventional-commit types to cherry-pick (breaking changes and release metadata are excluded)"
                 required: true
                 type: choice
                 default: fix-only
@@ -35,7 +35,7 @@ on:
                     - fix+perf
                     - fix+perf+chore
             commits:
-                description: "Optional space- or comma-separated SHAs to cherry-pick instead of the scope filter."
+                description: "Optional space- or comma-separated SHAs instead of the scope filter; breaking changes and release metadata remain excluded."
                 required: false
                 default: ""
             dry_run:
@@ -153,21 +153,31 @@ jobs:
                     return 1
                   }
 
+                  # Version metadata belongs to the release line that generated it.
+                  RELEASE_SUBJECT_RE='^chore\(release\):'
                   : > /tmp/skipped.md
+                  : > /tmp/skipped-release.md
                   SKIPPED_BREAKING=0
+                  SKIPPED_RELEASE=0
 
                   if [[ -n "${EXPLICIT_COMMITS}" ]]; then
                     mapfile -t RAW < <(echo "${EXPLICIT_COMMITS}" | tr ',' ' ' | xargs -n1)
                     CANDIDATES=()
                     for sha in "${RAW[@]}"; do
+                      SUBJECT=$(git log -1 --format=%s "${sha}")
+                      if [[ "${SUBJECT}" =~ ${RELEASE_SUBJECT_RE} ]]; then
+                        SKIPPED_RELEASE=$((SKIPPED_RELEASE+1))
+                        printf -- '- `%s` %s — release metadata\n' "${sha:0:9}" "${SUBJECT}" >> /tmp/skipped-release.md
+                        continue
+                      fi
                       if is_breaking "${sha}"; then
                         SKIPPED_BREAKING=$((SKIPPED_BREAKING+1))
-                        echo "- \`${sha:0:9}\` $(git log -1 --format=%s ${sha} 2>/dev/null) — breaking change" >> /tmp/skipped.md
+                        echo "- \`${sha:0:9}\` ${SUBJECT} — breaking change" >> /tmp/skipped.md
                       else
                         CANDIDATES+=("${sha}")
                       fi
                     done
-                    SOURCE_DESC="explicit list (${#RAW[@]} requested, ${#CANDIDATES[@]} after breaking-change filter)"
+                    SOURCE_DESC="explicit list (${#RAW[@]} requested, ${#CANDIDATES[@]} after release-metadata and breaking-change filters)"
                   else
                     case "${SCOPE}" in
                       fix-only)        TYPES='fix' ;;
@@ -182,6 +192,11 @@ jobs:
                     for sha in "${UNMERGED[@]}"; do
                       SUBJECT=$(git log -1 --format=%s "${sha}")
                       [[ "${SUBJECT}" =~ ${TYPE_RE} ]] || continue
+                      if [[ "${SUBJECT}" =~ ${RELEASE_SUBJECT_RE} ]]; then
+                        SKIPPED_RELEASE=$((SKIPPED_RELEASE+1))
+                        printf -- '- `%s` %s — release metadata\n' "${sha:0:9}" "${SUBJECT}" >> /tmp/skipped-release.md
+                        continue
+                      fi
                       if is_breaking "${sha}"; then
                         SKIPPED_BREAKING=$((SKIPPED_BREAKING+1))
                         echo "- \`${sha:0:9}\` ${SUBJECT} — breaking change" >> /tmp/skipped.md
@@ -218,6 +233,7 @@ jobs:
                   echo "dedup_count=${DEDUP}"             >> "$GITHUB_OUTPUT"
                   echo "conflict_count=${CONFLICTS}"      >> "$GITHUB_OUTPUT"
                   echo "skipped_breaking=${SKIPPED_BREAKING}" >> "$GITHUB_OUTPUT"
+                  echo "skipped_release=${SKIPPED_RELEASE}" >> "$GITHUB_OUTPUT"
                   echo "source_desc=${SOURCE_DESC}"       >> "$GITHUB_OUTPUT"
 
                   {
@@ -233,10 +249,12 @@ jobs:
                     echo "| Cherry-picked | ${PICKED} |"
                     echo "| Already applied (skipped) | ${DEDUP} |"
                     echo "| Breaking changes (skipped) | ${SKIPPED_BREAKING} |"
+                    echo "| Release metadata (skipped) | ${SKIPPED_RELEASE} |"
                     echo "| Conflicts (skipped) | ${CONFLICTS} |"
                     if (( PICKED > 0 ));    then echo ""; echo "### Picked"; cat /tmp/picked.md; fi
                     if (( DEDUP > 0 ));     then echo ""; echo "### Already applied"; cat /tmp/dedup.md; fi
                     if (( SKIPPED_BREAKING > 0 )); then echo ""; echo "### Skipped breaking changes"; cat /tmp/skipped.md; fi
+                    if (( SKIPPED_RELEASE > 0 )); then echo ""; echo "### Skipped release metadata"; cat /tmp/skipped-release.md; fi
                     if (( CONFLICTS > 0 )); then echo ""; echo "### Conflicts — resolve manually"; cat /tmp/conflicts.md; fi
                   } >> "$GITHUB_STEP_SUMMARY"
 
@@ -292,6 +310,7 @@ jobs:
                   DEDUP='${{ steps.cherry.outputs.dedup_count }}'
                   CONFLICTS='${{ steps.cherry.outputs.conflict_count }}'
                   SKIPPED_BREAKING='${{ steps.cherry.outputs.skipped_breaking }}'
+                  SKIPPED_RELEASE='${{ steps.cherry.outputs.skipped_release }}'
 
                   {
                     echo "Automated hotfix candidate built off \`${BASE}\`."
@@ -299,6 +318,7 @@ jobs:
                     echo "- **${PICKED}** commit(s) cherry-picked from \`dev\` (${SOURCE_DESC})"
                     [[ "${DEDUP}" != "0" ]] && echo "- ${DEDUP} already applied to \`${HOTFIX}\` (skipped, see below)"
                     [[ "${SKIPPED_BREAKING}" != "0" ]] && echo "- ${SKIPPED_BREAKING} breaking change(s) skipped (see below)"
+                    [[ "${SKIPPED_RELEASE}" != "0" ]] && echo "- ${SKIPPED_RELEASE} release metadata commit(s) skipped (see below)"
                     [[ "${CONFLICTS}" != "0" ]] && echo "- ⚠️ **${CONFLICTS}** commit(s) failed to cherry-pick (see below)"
                     echo ""
                     echo "### How to use this PR"
@@ -320,6 +340,11 @@ jobs:
                       echo ""
                       echo "### Breaking changes (skipped)"
                       cat /tmp/skipped.md
+                    fi
+                    if [[ "${SKIPPED_RELEASE}" != "0" ]]; then
+                      echo ""
+                      echo "### Release metadata (skipped)"
+                      cat /tmp/skipped-release.md
                     fi
                     if [[ "${CONFLICTS}" != "0" ]]; then
                       echo ""

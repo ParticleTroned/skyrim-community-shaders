@@ -1068,7 +1068,8 @@ float3 FurShells::GetWind() const
 		return {};
 	const float angle = Util::ClampFinite(sky->windAngle, -100000.0f, 100000.0f, 0.0f);
 	const float speed = Util::ClampFinite(sky->windSpeed, 0.0f, 1.0f, 0.0f) * settings.WindStrength;
-	return float3{ std::sin(angle), std::cos(angle), 0.0f } * std::min(speed, 1.5f);
+	// Sky wind angles run counter-clockwise from the world-space +X axis.
+	return float3{ std::cos(angle), std::sin(angle), 0.0f } * std::min(speed, 1.5f);
 }
 
 void FurShells::ClearDynamics()

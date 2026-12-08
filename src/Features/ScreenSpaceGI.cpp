@@ -1754,19 +1754,23 @@ void ScreenSpaceGI::DrawSSGI()
 		};
 		clearUavIfValid(texAccumFrames[0]);
 		clearUavIfValid(texAccumFrames[1]);
-		clearUavIfValid(texAo[0]);
-		clearUavIfValid(texAo[1]);
-		clearUavIfValid(texIlY[0]);
-		clearUavIfValid(texIlY[1]);
-		clearUavIfValid(texIlCoCg[0]);
-		clearUavIfValid(texIlCoCg[1]);
-		clearUavIfValid(texGiSpecular[0]);
-		clearUavIfValid(texGiSpecular[1]);
+		// Both output sets stay zero throughout an idle interval.
+		if (!idleOutputsCleared) {
+			clearUavIfValid(texAo[0]);
+			clearUavIfValid(texAo[1]);
+			clearUavIfValid(texIlY[0]);
+			clearUavIfValid(texIlY[1]);
+			clearUavIfValid(texIlCoCg[0]);
+			clearUavIfValid(texIlCoCg[1]);
+			clearUavIfValid(texGiSpecular[0]);
+			clearUavIfValid(texGiSpecular[1]);
+		}
 		clearUavIfValid(texPrevGeo);
 		logger::debug("SSGI history reset ({})", a_reason);
 	};
 
 	auto clearOutputsAndReturn = [&]() {
+		skippedLastFrame = true;
 		if (idleOutputsCleared)
 			return;
 		FLOAT clr[4] = { 0.f, 0.f, 0.f, 0.f };
@@ -1783,8 +1787,7 @@ void ScreenSpaceGI::DrawSSGI()
 		idleOutputsCleared = true;
 	};
 
-	if (!(settings.Enabled && ssgiOutputNeeded)) {
-		skippedLastFrame = true;
+	if (!(settings.Enabled && ssgiOutputNeeded) || globals::state->IsFlatWorldMapOpen()) {
 		clearOutputsAndReturn();
 		return;
 	}
@@ -1794,7 +1797,6 @@ void ScreenSpaceGI::DrawSSGI()
 	if (!ssgiCB || !texWorkingDepth) {
 		if (!skippedLastFrame)
 			logger::warn("SSGI constants or depth resources unavailable; skipping frame.");
-		skippedLastFrame = true;
 		clearOutputsAndReturn();
 		return;
 	}
@@ -1835,26 +1837,15 @@ void ScreenSpaceGI::DrawSSGI()
 		lastModeSignature = modeSignature;
 		hasModeSignature = true;
 	}
-	const bool outputResumed = skippedLastFrame;
-	skippedLastFrame = false;
-
 	const bool shaderRecompiled = recompileFlag;
 	if (shaderRecompiled) {
 		ClearShaderCache();
 		refreshActiveShaders();
 	}
-	const bool historyResetQueued = queuedResetHistory.exchange(false, std::memory_order_acq_rel);
 	if (shaderRecompiled) {
-		resetHistoryState("shader recompile");
 		clearOutputsAndReturn();
 		return;
 	}
-	if (modeSignatureChanged)
-		resetHistoryState("runtime mode switch");
-	else if (outputResumed)
-		resetHistoryState("output resumed");
-	else if (historyResetQueued)
-		resetHistoryState("history reset requested");
 
 	if (!ShadersOK()) {
 		logger::warn("SSGI shader set incomplete for current runtime mode; skipping frame.");
@@ -1901,6 +1892,15 @@ void ScreenSpaceGI::DrawSSGI()
 		return;
 	}
 
+	// Keep pending resets until the active shader path can consume fresh history.
+	const bool historyResetQueued = queuedResetHistory.exchange(false, std::memory_order_acq_rel);
+	if (modeSignatureChanged)
+		resetHistoryState("runtime mode switch");
+	else if (skippedLastFrame)
+		resetHistoryState("output resumed");
+	else if (historyResetQueued)
+		resetHistoryState("history reset requested");
+	skippedLastFrame = false;
 	idleOutputsCleared = false;
 	CS_GPU_PASS("ScreenSpaceGI::SSGI");
 

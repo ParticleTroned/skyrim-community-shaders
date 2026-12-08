@@ -952,16 +952,8 @@ void State::Reset()
 	selectedCustomPixelShaderType = RE::BSShader::Type::None;
 	if (globals::game::isVR)
 		globals::profiler->EndFrame(frameCount);
-	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
-	const auto& terrain = globals::features::terrainBlending;
-	const auto& pbr = globals::features::truePBR;
-	TerrainSeams::GetInstance().Update(terrain.loaded && terrain.settings.Enabled && terrain.settings.LandscapeSeams &&
-									   pbr.loaded && pbr.settings.Enabled && globals::shaderCache->IsEnabled());
-	if (!globals::game::ui->GameIsPaused())
-		timer += RE::GetSecondsSinceLastFrame();
 
-	// Cache menu open states once per frame to avoid repeated IsMenuOpen calls
-	// (each call constructs a BSFixedString, which is expensive at scale).
+	// Reset callbacks need current menu transitions, without repeating fixed-string lookups.
 	if (auto ui = globals::game::ui) {
 		isMainMenuOpen = ui->IsMenuOpen(RE::MainMenu::MENU_NAME);
 		isLoadingMenuOpen = ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME);
@@ -971,6 +963,14 @@ void State::Reset()
 		isLoadingMenuOpen = false;
 		isMapMenuOpen = false;
 	}
+
+	Feature::ForEachLoadedFeature("Reset", [](Feature* feature) { feature->Reset(); });
+	const auto& terrain = globals::features::terrainBlending;
+	const auto& pbr = globals::features::truePBR;
+	TerrainSeams::GetInstance().Update(terrain.loaded && terrain.settings.Enabled && terrain.settings.LandscapeSeams &&
+									   pbr.loaded && pbr.settings.Enabled && globals::shaderCache->IsEnabled());
+	if (auto ui = globals::game::ui; ui && !ui->GameIsPaused())
+		timer += RE::GetSecondsSinceLastFrame();
 
 	lastModifiedPixelDescriptor = 0;
 	lastModifiedVertexDescriptor = 0;

@@ -15,6 +15,7 @@
 #	include "EngineFixes/SunShadowReceiverFix.h"
 #	include "EngineFixes/LightListSearchFix.h"
 #	include "EngineFixes/EmptyOverlayCullFix.h"
+#	include "EngineFixes/ShadowCasterFlagFix.h"
 #	include "EngineFixes/VRAlphaPassListFix.h"
 #	include "EngineFixes/VRAlphaSort.h"
 #	include "Api/FeatureService.h"
@@ -55,7 +56,7 @@ namespace
 {
 	using json = nlohmann::json;
 	using namespace CSX::FeatureAPI;
-	constexpr auto DevBenchSchemaRevision = 52;
+	constexpr auto DevBenchSchemaRevision = 53;
 	std::atomic_bool g_registered{ false };
 
 	CSX::Api::ServiceFoundation& Foundation()
@@ -307,6 +308,8 @@ namespace
 	json BuildResult(const json& args)
 	{
 		const auto action = args.value("action", std::string{});
+		if (args.contains("shadowCasterFlag") && action != "shadow_caster_flag")
+			return Foundation().MakeError(args, "invalid_settings", "shadowCasterFlag requires the shadow_caster_flag action", "validation", false, "shadowCasterFlag");
 		if (args.contains("iblSampling") && action != "ibl_sampling")
 			return Foundation().MakeError(args, "invalid_settings", "iblSampling requires the ibl_sampling action", "validation", false, "iblSampling");
 		if (action == "ibl_sampling") {
@@ -487,6 +490,21 @@ namespace
 			response["result"] = std::move(result);
 			return response;
 		}
+		if (action == "shadow_caster_flag") {
+			auto result = OnMain([args] {
+				try {
+					return ShadowCasterFlag::Control(args);
+				} catch (const std::invalid_argument& error) {
+					return json{ { "error", error.what() }, { "errorCode", "invalid_settings" } };
+				}
+			});
+			if (result.contains("error"))
+				return Foundation().MakeError(args, result.value("errorCode", std::string("main_thread_dispatch_failed")),
+					result.value("detail", result.at("error").get<std::string>()), "request", false);
+			auto response = Foundation().MakeEnvelope(args, true);
+			response["result"] = std::move(result);
+			return response;
+		}
 		if (args.contains("emptyOverlayCull") && action != "empty_overlay_cull")
 			return Foundation().MakeError(args, "invalid_settings", "emptyOverlayCull requires the empty_overlay_cull action", "validation", false, "emptyOverlayCull");
 		if (action == "empty_overlay_cull") {
@@ -648,6 +666,7 @@ namespace
 			response["result"]["actions"].push_back("performance_costs");
 			response["result"]["actions"].push_back("gpu_crash_diagnostics");
 			response["result"]["actions"].push_back("empty_overlay_cull");
+			response["result"]["actions"].push_back("shadow_caster_flag");
 			response["result"]["actions"].push_back("vr_alpha_list");
 			response["result"]["actions"].push_back("vr_alpha_sort");
 			response["result"]["actions"].push_back("light_attach");
@@ -970,6 +989,16 @@ namespace CSX::Api::FeatureDevBenchBridge
 			spec["inputSchema"]["properties"]["lightAttach"] = lightAttachSchemas.at("settings");
 			spec["outputSchema"]["properties"]["result"]["properties"]["lightAttach"] = lightAttachSchemas.at("status");
 			spec["description"] = spec["description"].get<std::string>() + " light_attach inspects the default-on experimental world-light update gate. Optional lightAttach.enabled and refreshFrames (1..600, default 60) change session settings; omit lightAttach for read-only status. Interval 1 keeps native updates. Unsupported hooks cannot be enabled. Shadow lights, engine-path strict lights and non-world scenes retain native updates; loading suspends tracking. Geometry and portal-content changes can leave membership stale until refresh, including first-person lighting. Visual correctness and CSX performance are unmeasured. Counters are cumulative eligible native walks, skips and ineligible bypasses while active; disabled calls are not counted. trackedLights includes references awaiting retirement. Fixed trackingStorageBytes includes retirement storage. A hook call and atomic check remain when disabled; no shader compilation is triggered.";
+			spec["inputSchema"]["properties"]["action"]["enum"].push_back("shadow_caster_flag");
+			spec["inputSchema"]["properties"]["shadowCasterFlag"] = { { "type", "object" }, { "additionalProperties", false },
+				{ "required", { "enabled" } }, { "properties", { { "enabled", { { "type", "boolean" } } } } } };
+			auto& casterOutput = spec["outputSchema"]["properties"]["result"]["properties"];
+			for (const auto* name : { "available", "enabled", "sessionOnly" })
+				casterOutput[name] = { { "type", "boolean" } };
+			casterOutput["installationError"] = { { "type", "string" } };
+			casterOutput["suppressedReturns"] = { { "type", "integer" }, { "minimum", 0 },
+				{ "description", "Cumulative non-null native pass-list returns suppressed while enabled; not unique objects, passes or GPU draws." } };
+			spec["description"] = spec["description"].get<std::string>() + " shadow_caster_flag inspects the default-on cast-shadow flag correction for lighting geometry in plain, clamped and PB shadow-map modes on SE/AE/VR. Optional shadowCasterFlag.enabled toggles an installed correction for session-only comparisons; omit it for status. Native pass bookkeeping always runs; receiving-shadow masks and other modes are unchanged. Reports available, enabled, installationError, suppressedReturns and sessionOnly. Unavailable hooks reject changes. Disabling retains hook, mode-check and activation-check overhead. Counters count suppressed non-null returns, not objects or GPU draws. No settings are persisted and no shader compilation is triggered.";
 			spec["inputSchema"]["properties"]["action"]["enum"].push_back("empty_overlay_cull");
 			spec["inputSchema"]["properties"]["emptyOverlayCull"] = { { "type", "object" }, { "additionalProperties", false },
 				{ "required", { "enabled" } }, { "properties", { { "enabled", { { "type", "boolean" } } } } } };

@@ -2262,6 +2262,39 @@ if(BUILD_CONTROLLER_TESTS)
 
     add_controller_test(path_validation_test PathValidation tests/path_validation_test.cpp)
     add_controller_test(reflection_face_schedule_test ReflectionFaceSchedule tests/reflection_face_schedule_test.cpp)
+    set(_shadow_caster_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/shadow-caster-test"
+    )
+    add_custom_command(
+        OUTPUT "${_shadow_caster_test_dir}/shadow_caster_flag_under_test.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_shadow_caster_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_shadow_caster_flag.cmake"
+        DEPENDS
+            src/EngineFixes/ShadowCasterFlagFix.cpp
+            tests/extract_shadow_caster_flag.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    foreach(_variant production devbench)
+        set(_target "shadow_caster_flag_${_variant}_test")
+        add_controller_test(${_target} "ShadowCasterFlag-${_variant}" tests/shadow_caster_flag_test.cpp)
+        target_sources(
+            ${_target}
+            PRIVATE "${_shadow_caster_test_dir}/shadow_caster_flag_under_test.h"
+        )
+        target_include_directories(
+            ${_target}
+            PRIVATE "${_shadow_caster_test_dir}"
+        )
+        if(_variant STREQUAL "devbench")
+            target_compile_definitions(
+                ${_target}
+                PRIVATE DEVBENCH_BRIDGE_ENABLED
+            )
+        endif()
+    endforeach()
     add_controller_test(look_profiles_test LookProfiles tests/look_profiles_test.cpp)
     set(_look_profiles_test
         "${CMAKE_CURRENT_BINARY_DIR}/look_profiles_under_test.h"

@@ -19,6 +19,8 @@ from hlslkit.compile_shaders import parse_shader_configs
 from hlslkit.shader_digest import combine_hashes, compute_shader_content_digest, hash_string, to_hex
 import yaml
 import standalone_shader_cache as standalone
+import shader_cache_compile as compiler_adapter
+from shader_compile_policy import digest_tag, skips_optimization
 from dxbc_fixtures import make_dxbc
 
 spec = importlib.util.spec_from_file_location("cache_builder", REPO / "tools/build-shader-cache.py")
@@ -29,6 +31,113 @@ RUNTIME_TEST = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 and not sys.
 
 
 class ShaderCompileIdentityTests(unittest.TestCase):
+    def test_lighting_policy_preserves_other_families_and_overrides(self) -> None:
+        for source in ("Lighting.hlsl", "Effect.hlsl", "Grass.hlsl", "LightingExtra.hlsl"):
+            for stage in ("PSHADER", "VSHADER", "CSHADER"):
+                for combination in range(8):
+                    debug, partial, avoid = (bool(combination & bit) for bit in (1, 2, 4))
+                    expected = source == "Lighting.hlsl" and stage == "PSHADER" and combination == 0
+                    self.assertEqual(skips_optimization(source, stage, debug_compile=debug,
+                        partial_precision=partial, avoid_flow_control=avoid), expected)
+                    state = "VR;ABI=test;" + ";".join(name for name, enabled in (
+                        ("D3DCOMPILE_DEBUG", debug), ("D3DCOMPILE_PARTIAL_PRECISION", partial),
+                        ("D3DCOMPILE_AVOID_FLOW_CONTROL", avoid)) if enabled)
+                    self.assertEqual(digest_tag(source, stage, state), "opt=skip;" if expected else "")
+        self.assertEqual(digest_tag("Lighting.hlsl", "PSHADER", "D3DCOMPILE_SKIP_OPTIMIZATION;"), "")
+
+    def test_lighting_compiles_once_with_exact_flags_and_failure_tracking(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "Lighting.hlsl").write_text("mock source", encoding="utf-8")
+            defines = ["PSHADER=", "VR=", "VALUE=2"]
+            process = mock.Mock()
+            process.returncode = 0
+            process.poll.return_value = 0
+            process.communicate.return_value = ("warning retained", "")
+            with mock.patch.object(compiler_adapter.compiler.stop_event, "is_set", return_value=False), \
+                 mock.patch.object(compiler_adapter, "_validate_shader_inputs", return_value=None) as validate, \
+                 mock.patch.object(compiler_adapter.subprocess, "Popen", return_value=process) as launch, \
+                 mock.patch.object(compiler_adapter, "_compile_shader", side_effect=AssertionError("duplicate compile")):
+                result = compiler_adapter.compile_shader("fxc", "Lighting.hlsl", "PSHADER", "Lighting:Pixel:A",
+                    defines, str(root), str(root), False, False, "3")
+                self.assertTrue(result["success"])
+                self.assertEqual(result["log"], "warning retained")
+                command = launch.call_args.args[0]
+                self.assertEqual(result["cmd"], command)
+                self.assertTrue({"/Od", "/Ges", "/Vd", "PSHADER= ", "VR= ", "VALUE=2"} <= set(command))
+                self.assertFalse({"/O3", "/Zi", "D3DCOMPILE_SKIP_OPTIMIZATION"} & set(command))
+                self.assertEqual(command[command.index("/T") + 1], "ps_5_0")
+                self.assertEqual(command[command.index("/Fo") + 1], str(root / "Lighting/A.pso"))
+                self.assertEqual(validate.call_args.args[3], ["PSHADER", "VR", "VALUE=2"])
+                launch.assert_called_once()
+                self.assertNotIn(process, compiler_adapter.compiler.running_processes)
+                self.assertEqual(defines, ["PSHADER=", "VR=", "VALUE=2"])
+                process.returncode = 1
+                process.poll.return_value = 1
+                process.communicate.return_value = ("", "injected compiler error")
+                result = compiler_adapter.compile_shader("fxc", "Lighting.hlsl", "PSHADER", "main:A",
+                    defines, str(root), str(root), optimization_level="3")
+                self.assertFalse(result["success"])
+                self.assertIn("injected compiler error", result["log"])
+                process.returncode = -1
+                process.poll.side_effect = [None, -1]
+                process.communicate.side_effect = [OSError("lost compiler pipe"), ("", "")]
+                result = compiler_adapter.compile_shader("fxc", "Lighting.hlsl", "PSHADER", "main:A",
+                    defines, str(root), str(root), optimization_level="3")
+                self.assertFalse(result["success"])
+                process.kill.assert_called_once()
+                self.assertNotIn(process, compiler_adapter.compiler.running_processes)
+
+    def test_lighting_adapter_retains_overrides_and_cancellation(self) -> None:
+        with mock.patch.object(compiler_adapter, "_compile_shader", return_value="unchanged") as original, \
+             mock.patch.object(compiler_adapter, "compile_lighting", side_effect=AssertionError("unexpected policy")):
+            for source, stage, defines, options in (
+                ("Effect.hlsl", "PSHADER", [], {}), ("Lighting.hlsl", "VSHADER", [], {}),
+                ("Lighting.hlsl", "PSHADER", ["D3DCOMPILE_DEBUG="], {}),
+                ("Lighting.hlsl", "PSHADER", ["D3DCOMPILE_SKIP_OPTIMIZATION="], {}),
+                ("Lighting.hlsl", "PSHADER", ["D3DCOMPILE_AVOID_FLOW_CONTROL="], {}),
+                ("Lighting.hlsl", "PSHADER", [], {"force_partial_precision": True}),
+                ("Lighting.hlsl", "PSHADER", [], {"strip_debug_defines": True}),
+                ("Lighting.hlsl", "PSHADER", [], {"optimization_level": "1"}),
+            ):
+                result = compiler_adapter.compile_shader("fxc", source, stage, "main:A", defines,
+                    "output", "shaders", **{"optimization_level": "3", **options})
+                self.assertEqual(result, "unchanged")
+            self.assertEqual(original.call_count, 8)
+        with mock.patch.object(compiler_adapter.compiler.stop_event, "is_set", return_value=True), \
+             mock.patch.object(compiler_adapter.subprocess, "Popen", side_effect=AssertionError("cancelled launch")):
+            result = compiler_adapter.compile_shader("fxc", "Lighting.hlsl", "PSHADER", "main:A", [],
+                "output", "shaders", optimization_level="3")
+            self.assertFalse(result["success"])
+            self.assertEqual(result["log"], "Compilation aborted.")
+
+    def test_lighting_policy_invalidates_only_matching_loose_and_pack_records(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            tasks = [("Lighting.hlsl", "PSHADER", "main:A", ["PSHADER=", "VR="]),
+                     ("Lighting.hlsl", "VSHADER", "main:B", ["VSHADER=", "VR="]),
+                     ("Effect.hlsl", "PSHADER", "main:C", ["PSHADER=", "VR="])]
+            for source, stage, entry, _ in tasks:
+                (root / source).write_bytes(b"mock source")
+                family = root / Path(source).stem
+                family.mkdir(exist_ok=True)
+                (family / (entry[-1] + (".pso" if stage == "PSHADER" else ".vso"))).write_bytes(b"DXBC")
+            manifest = root / "Manifest.json"
+            for state in ("ABI=test;", "VR;ABI=test;", "D3DCOMPILE_DEBUG;ABI=test;",
+                          "D3DCOMPILE_PARTIAL_PRECISION;ABI=test;", "D3DCOMPILE_AVOID_FLOW_CONTROL;ABI=test;"):
+                with mock.patch("shader_cache_manifest.digest_tag", return_value=""):
+                    write_manifest(root, root, state, manifest, compile_tasks=tasks)
+                previous = json.loads(manifest.read_text())["entries"]
+                write_manifest(root, root, state, manifest, compile_tasks=tasks)
+                current = json.loads(manifest.read_text())["entries"]
+                for name, old in previous.items():
+                    changed = name == "Lighting/A.pso" and "D3DCOMPILE" not in state
+                    self.assertEqual(old != current[name], changed)
+                    old_key = BUILDER.shader_pack_record_identity(name, old, [])
+                    new_key = BUILDER.shader_pack_record_identity(name, current[name], [])
+                    self.assertEqual(old_key["logicalKey"], new_key["logicalKey"])
+                    self.assertEqual(old_key["exactKey"] != new_key["exactKey"], changed)
+
     def test_geometry_bytecode_requires_its_recorded_stage(self) -> None:
         BUILDER.validate_dxbc(make_dxbc(stage=2), ".gso")
         for stage in (0, 1, 3, 4, 5):
@@ -541,35 +650,36 @@ class ShaderCompileIdentityTests(unittest.TestCase):
 
     @unittest.skipUnless(RUNTIME_TEST, "pass shader_compile_identity_test.exe for compiler parity")
     def test_fxc_empty_macros_match_runtime_bytecode(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            config = {"shaders": [{"file": "Test.hlsl", "configs": {"PSHADER": {
-                "common_defines": [["PSHADER", "A"]], "entries": [{"entry": "main:1", "defines": []}]
-            }}}]}
-            prepare_fxc_defines(config)
-            config_path = root / "config.yaml"
-            config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
-            tasks = parse_shader_configs(str(config_path))
-            self.assertIn("A=", tasks[0][3])
-            source = root / "Test.hlsl"
-            source.write_text("float4 main() : SV_Target { return A + 1; }", encoding="utf-8")
-            blob = root / "Test/1.pso"
-            blob.parent.mkdir()
-            command = [
-                sys.executable, str(REPO / "tools/shader_cache_compile.py"),
-                "--fxc", BUILDER.locate_fxc(None), "--config", str(config_path),
-                "--shader-dir", str(root), "--output-dir", str(root),
-                "--optimization-level", "3", "--jobs", "1",
-            ]
-            compiled = subprocess.run(command, capture_output=True, text=True)
-            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
-            manifest = root / "Manifest.json"
-            write_manifest(root, root, "", manifest, compile_tasks=tasks)
-            legacy = root / "Legacy.json"
-            legacy.write_text('{"schemaVersion":1,"entries":{}}')
-            fixture = root / "fixture.json"
-            fixture.write_text(json.dumps({"global": "", "manifest": str(manifest), "legacyManifest": str(legacy), "entries": [{"source": str(source), "path": "Test/1.pso", "defines": tasks[0][3], "bytecode": str(blob)}]}), encoding="utf-8")
-            subprocess.run([str(RUNTIME_TEST), str(fixture)], check=True)
+        for family in ("Test", "Lighting"):
+            with tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                config = {"shaders": [{"file": family + ".hlsl", "configs": {"PSHADER": {
+                    "common_defines": [["PSHADER", "A"]], "entries": [{"entry": "main:1", "defines": []}]
+                }}}]}
+                prepare_fxc_defines(config)
+                config_path = root / "config.yaml"
+                config_path.write_text(yaml.safe_dump(config), encoding="utf-8")
+                tasks = parse_shader_configs(str(config_path))
+                self.assertIn("A=", tasks[0][3])
+                source = root / (family + ".hlsl")
+                source.write_text("float4 main() : SV_Target { return A + 1; }", encoding="utf-8")
+                blob = root / family / "1.pso"
+                blob.parent.mkdir()
+                command = [
+                    sys.executable, str(REPO / "tools/shader_cache_compile.py"),
+                    "--fxc", BUILDER.locate_fxc(None), "--config", str(config_path),
+                    "--shader-dir", str(root), "--output-dir", str(root),
+                    "--optimization-level", "3", "--jobs", "1",
+                ]
+                compiled = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+                manifest = root / "Manifest.json"
+                write_manifest(root, root, "", manifest, compile_tasks=tasks)
+                legacy = root / "Legacy.json"
+                legacy.write_text('{"schemaVersion":1,"entries":{}}')
+                fixture = root / "fixture.json"
+                fixture.write_text(json.dumps({"global": "", "manifest": str(manifest), "legacyManifest": str(legacy), "entries": [{"source": str(source), "path": family + "/1.pso", "defines": tasks[0][3], "bytecode": str(blob)}]}), encoding="utf-8")
+                subprocess.run([str(RUNTIME_TEST), str(fixture)], check=True)
 
     def test_unknown_duplicate_and_invalid_tasks_fail_closed(self) -> None:
         task = ("Grass.hlsl", "PSHADER", "main:7", ["PSHADER"])
@@ -621,6 +731,8 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                 source = root / "Shaders"
                 source.mkdir(exist_ok=True)
                 tasks = [
+                    ("Lighting.hlsl", "PSHADER", "main:A", ["PSHADER", "CS_SKIN"]),
+                    ("Lighting.hlsl", "VSHADER", "main:B", ["VSHADER", "CS_SKIN"]),
                     ("Grass.hlsl", "PSHADER", "main:7", ["PSHADER", "DO_ALPHA_TEST"]),
                     ("Grass.hlsl", "VSHADER", "main:8", ["VSHADER", "RENDER_DEPTH"]),
                     ("Water.hlsl", "PSHADER", "main:1", ["PSHADER", "HORIZON_FIX", "UNIFIED_WATER"]),

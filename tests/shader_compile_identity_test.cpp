@@ -1,4 +1,5 @@
 #include "Utils/ShaderCacheManifest.h"
+#include "Utils/ShaderCompileFlags.h"
 #include "Utils/ShaderDefines.h"
 
 #include <d3dcompiler.h>
@@ -18,6 +19,25 @@ using namespace Util;
 
 int main(int argc, char** argv)
 {
+	for (unsigned combination = 0; combination < 64; ++combination) {
+		const bool lighting = combination & 1, developer = combination & 2, debug = combination & 4;
+		const bool partial = combination & 8, avoid = combination & 16, disk = combination & 32;
+		uint32_t expected = developer ? D3DCOMPILE_DEBUG : D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+		if (debug)
+			expected |= D3DCOMPILE_DEBUG;
+		if (partial)
+			expected |= D3DCOMPILE_PARTIAL_PRECISION;
+		if (avoid)
+			expected |= D3DCOMPILE_AVOID_FLOW_CONTROL;
+		if (disk)
+			expected |= D3DCOMPILE_SKIP_VALIDATION;
+		const bool skips = lighting && !developer && !debug && !partial && !avoid;
+		if (skips)
+			expected = (expected & ~D3DCOMPILE_OPTIMIZATION_LEVEL3) | D3DCOMPILE_SKIP_OPTIMIZATION;
+		const auto flags = ShaderCompileFlags::Resolve(lighting, developer, debug, partial, avoid, disk);
+		assert(flags == expected);
+		assert(ShaderCompileFlags::DigestTag(flags) == (skips ? "opt=skip;" : ""));
+	}
 	const auto global = ContentHash::HashString("ShaderCacheABI=test;");
 	std::array<D3D_SHADER_MACRO, 5> defines{ { { "OUTPUT", "0" }, { "PSHADER", nullptr }, { "OUTPUT", "0" }, { nullptr, nullptr }, { "IGNORED", nullptr } } };
 	const auto original = defines;
@@ -79,14 +99,20 @@ int main(int argc, char** argv)
 			macros.push_back({ nullptr, nullptr });
 			const auto sourceDigest = ContentHash::HashFile(entry.at("source").get<std::string>());
 			assert(sourceDigest);
-			const auto compileDigest = ShaderDefines::CompileStateDigest(ContentHash::HashString(fixture.at("global").get<std::string>()), macros);
+			auto globalDigest = ContentHash::HashString(fixture.at("global").get<std::string>());
+			const auto path = entry.at("path").get<std::string>();
+			const auto flags = ShaderCompileFlags::Resolve(path.starts_with("Lighting/") && path.ends_with(".pso"), false, false, false, false, true);
+			if (const auto tag = ShaderCompileFlags::DigestTag(flags); !tag.empty())
+				globalDigest = ContentHash::CombineHashes(globalDigest, ContentHash::HashString(tag));
+			const auto compileDigest = ShaderDefines::CompileStateDigest(globalDigest, macros);
 			const auto expected = ContentHash::CombineHashes(*sourceDigest, compileDigest).ToHex();
 			assert(manifest.Get(entry.at("path").get<std::string>()) == expected);
 			if (entry.contains("bytecode")) {
 				std::ifstream sourceFile(entry.at("source").get<std::string>(), std::ios::binary);
 				const std::string shaderSource{ std::istreambuf_iterator<char>(sourceFile), {} };
 				Microsoft::WRL::ComPtr<ID3DBlob> compiled;
-				assert(SUCCEEDED(D3DCompile(shaderSource.data(), shaderSource.size(), nullptr, macros.data(), nullptr, "main", "ps_5_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &compiled, &errors)));
+				const auto compilerFlags = path.starts_with("Lighting/") ? flags : D3DCOMPILE_OPTIMIZATION_LEVEL3;
+				assert(SUCCEEDED(D3DCompile(shaderSource.data(), shaderSource.size(), nullptr, macros.data(), nullptr, "main", "ps_5_0", compilerFlags, 0, &compiled, &errors)));
 				std::ifstream bytecodeFile(entry.at("bytecode").get<std::string>(), std::ios::binary);
 				const std::string bytecode{ std::istreambuf_iterator<char>(bytecodeFile), {} };
 				assert(bytecode.size() == compiled->GetBufferSize());

@@ -90,7 +90,23 @@ The default `shipped` release profile:
     `WETTERNESS` only for `Lighting.hlsl`, `Water.hlsl` and `RunGrass.hlsl`;
 -   removes obsolete captured `VANILLA_FRESNEL` and `HDR_OUTPUT` defines;
 -   omits the VR feature metadata from an SE cache;
--   compiles optimized release bytecode, without developer/debug defines.
+-   compiles release bytecode using the runtime's family policy, without
+    developer/debug defines.
+
+Engine Lighting pixel shaders use FXC `/Od`, `/Ges` and `/Vd` under the
+default production configuration in SE/AE and VR. The driver still optimizes
+the resulting bytecode. Other families and standalone helpers retain their
+existing flags. Developer/RenderDoc, partial-precision and avoid-flow-control
+overrides retain their existing runtime policies.
+
+The compiler adapter selects this policy on the first invocation. The
+manifest includes its `opt=skip;` tag before the macro digest, so old `/O3`
+Lighting records miss without invalidating unaffected runtime cache entries.
+The resumable worker also binds checkpoints to the policy implementation.
+Do not regenerate manifests over older bytecode to adopt a new policy;
+recompile through the canonical builder or resume worker first. Faster FXC
+compilation does not establish a GPU performance gain: qualify resulting
+bytecode and recurring frame cost on the target runtimes before shipping.
 
 The builder applies profile-wide feature defines to compiler-consumed stage
 lists, including captures without shared YAML aliases. Utility retains its

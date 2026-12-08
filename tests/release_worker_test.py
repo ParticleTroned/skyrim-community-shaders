@@ -32,6 +32,72 @@ def bytecode(stage=0):
     return b"DXBC" + bytes(16) + struct.pack("<III", 1, 52, 1) + struct.pack("<I", 36) + b"SHDR" + struct.pack("<III", 8, (stage << 16) | 0x50, 2)
 
 
+class CompilerPolicyCheckpointTests(unittest.TestCase):
+    def test_lighting_checkpoints_require_the_current_policy(self):
+        import release_worker as worker
+        from hlslkit import compile_shaders as native
+        from unittest.mock import Mock
+        import yaml
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            workspace = root / "workspace"
+            shaders, output = workspace / "shaders", workspace / "cache"
+            shaders.mkdir(parents=True)
+            output.mkdir()
+            (shaders / "Lighting.hlsl").write_text("mock source")
+            config_path = workspace / "inputs.yaml"
+            config_path.write_text(yaml.safe_dump({"shaders": [{"file": "Lighting.hlsl", "configs": {
+                "PSHADER": {"common_defines": ["PSHADER=", "VR="],
+                            "entries": [{"entry": "main:A", "defines": []}]}}}]}))
+            fxc = root / "fxc.exe"
+            fxc.write_bytes(b"mock executable, never run")
+            config = {"repository": str(ROOT), "workspace": str(workspace), "state": str(root / "state"),
+                      "jobs": 1, "fxc": str(fxc)}
+            arguments = SimpleNamespace(shader_dir=str(shaders), output_dir=str(output), config=str(config_path),
+                                        extra_includes=None, jobs=1, fxc=str(fxc))
+            calls = []
+
+            def launch(command, **kwargs):
+                calls.append(command)
+                Path(command[command.index("/Fo") + 1]).write_bytes(bytecode())
+                process = Mock(returncode=0)
+                process.poll.return_value = 0
+                process.communicate.return_value = ("diagnostics retained", "")
+                return process
+
+            def main():
+                result = native.compile_shader(str(fxc), "Lighting.hlsl", "PSHADER", "main:A",
+                    ["PSHADER=", "VR="], str(output), str(shaders), optimization_level="3")
+                self.assertTrue(result["success"])
+                self.assertEqual(result["log"], "diagnostics retained")
+                return 0
+
+            def run(policy):
+                def digest(path):
+                    return policy if path.name == "shader_compile_policy.py" else sha256_file(path)
+
+                with patch.object(worker, "validate_config", return_value=config), \
+                     patch.object(worker, "canonical_modules", return_value=SimpleNamespace(cache_blob_paths=lambda _: [])), \
+                     patch.object(native, "parse_arguments", return_value=arguments), \
+                     patch.object(native, "compile_shader", native.compile_shader), \
+                     patch.object(native, "validate_shader_inputs", return_value=None), \
+                     patch.object(native.stop_event, "is_set", return_value=False), \
+                     patch.object(native, "main", side_effect=main), \
+                     patch("build_provenance.sha256_file", side_effect=digest), \
+                     patch("subprocess.Popen", side_effect=launch):
+                    self.assertEqual(worker.compile_mode(config), 0)
+
+            run("original-policy")
+            self.assertEqual(len(calls), 1)
+            self.assertIn("/Od", calls[0])
+            run("original-policy")
+            self.assertEqual(len(calls), 1)
+            run("changed-policy")
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(native.running_processes)
+
+
 class CheckpointTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

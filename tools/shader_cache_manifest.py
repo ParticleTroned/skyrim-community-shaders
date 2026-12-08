@@ -11,6 +11,8 @@ from collections.abc import Callable, Iterable
 from itertools import groupby
 from pathlib import Path
 
+from shader_compile_policy import digest_tag
+
 
 SCHEMA_VERSION = 2
 STAGE_EXTENSIONS = {"PSHADER": ".pso", "VSHADER": ".vso", "CSHADER": ".cso"}
@@ -106,7 +108,10 @@ def write_manifest(
         source_digest = compute_shader_content_digest(source, shader_root, digest_cache)
         if source_digest is None:
             raise ValueError(f"cannot verify compiled shader source: {source}")
-        compile_digest = combine_hashes(global_digest, hash_string(task_defines[task_key]))
+        stage = next(stage for stage, extension in STAGE_EXTENSIONS.items() if extension == blob.suffix.lower())
+        policy = digest_tag(source.name, stage, global_defines_state)
+        policy_digest = combine_hashes(global_digest, hash_string(policy)) if policy else global_digest
+        compile_digest = combine_hashes(policy_digest, hash_string(task_defines[task_key]))
         entries[blob.relative_to(cache_dir).as_posix()] = to_hex(
             combine_hashes(source_digest, compile_digest)
         )

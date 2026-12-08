@@ -45,6 +45,7 @@
 #include "Utils/ShaderAllocation.h"
 #include "Utils/ShaderCacheManifest.h"
 #include "Utils/ShaderCachePack.h"
+#include "Utils/ShaderCompileFlags.h"
 #include "Utils/ShaderCompiler.h"
 #include "Utils/ShaderDefines.h"
 #include "Utils/ShaderInclude.h"
@@ -62,6 +63,14 @@ namespace SIE
 	static const std::filesystem::path& PreviousDiskCachePath();
 	namespace
 	{
+		static_assert(Util::ShaderCompileFlags::Flags::kDebug == D3DCOMPILE_DEBUG);
+		static_assert(Util::ShaderCompileFlags::Flags::kSkipValidation == D3DCOMPILE_SKIP_VALIDATION);
+		static_assert(Util::ShaderCompileFlags::Flags::kSkipOptimization == D3DCOMPILE_SKIP_OPTIMIZATION);
+		static_assert(Util::ShaderCompileFlags::Flags::kPartialPrecision == D3DCOMPILE_PARTIAL_PRECISION);
+		static_assert(Util::ShaderCompileFlags::Flags::kAvoidFlowControl == D3DCOMPILE_AVOID_FLOW_CONTROL);
+		static_assert(Util::ShaderCompileFlags::Flags::kEnableStrictness == D3DCOMPILE_ENABLE_STRICTNESS);
+		static_assert(Util::ShaderCompileFlags::Flags::kOptimizationLevel3 == D3DCOMPILE_OPTIMIZATION_LEVEL3);
+
 		bool IsSaveLoadSafeModeActive()
 		{
 			auto* state = globals::state;
@@ -2826,6 +2835,12 @@ namespace SIE
 			}
 
 			auto compileState = CaptureGlobalCompileState();
+			const auto flags = Util::ShaderCompileFlags::Resolve(
+				shaderClass == ShaderClass::Pixel && shader.shaderType == RE::BSShader::Type::Lighting,
+				compileState.developerMode, false, compileState.partialPrecision,
+				compileState.avoidFlowControl, useDiskCache);
+			if (const auto policy = Util::ShaderCompileFlags::DigestTag(flags); !policy.empty())
+				compileState.digest = Util::ContentHash::CombineHashes(compileState.digest, Util::ContentHash::HashString(policy));
 			if (g_compilationTiming && !globals::shaderCache->menuLoaded.load(std::memory_order_acquire)) {
 				auto& timing = *g_compilationTiming;
 				timing.context = timing.set.PrepareEstimate(timing.task,
@@ -2995,18 +3010,7 @@ namespace SIE
 			}
 			logger::debug("Compiling {} {}:{}:{:X} to {}", pathString, magic_enum::enum_name(type), magic_enum::enum_name(shaderClass), descriptor, MergeDefinesString(defines));
 
-			// compile shaders — match Utils/D3D.cpp CompileShader flag policy (strictness, optional toggles, validation).
 			winrt::com_ptr<ID3DBlob> errorBlob;
-			uint32_t flags = !compileState.developerMode ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : D3DCOMPILE_DEBUG;
-			if (compileState.partialPrecision) {
-				flags |= D3DCOMPILE_PARTIAL_PRECISION;
-			}
-			if (compileState.avoidFlowControl) {
-				flags |= D3DCOMPILE_AVOID_FLOW_CONTROL;
-			}
-			if (useDiskCache) {
-				flags |= D3DCOMPILE_SKIP_VALIDATION;
-			}
 
 			TrackingIncludeHandler includeHandler(path);
 			TrackingIncludeHandler preprocessHandler(path);

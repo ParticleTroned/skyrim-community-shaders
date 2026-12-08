@@ -643,10 +643,18 @@ void State::Draw(bool isCompute)
 			const bool sceneDepthValid = isSunGlare && !isMapMenuOpen && !Util::IsInterior() && sky &&
 			                             !sky->flags.any(RE::Sky::Flags::kHideSky) &&
 			                             !(permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(ExtraShaderDescriptors::IsReflections));
-			// Sky writes the depth copy, so the main depth view supplies opaque scene visibility.
-			auto* depth = sceneDepthValid && globals::game::renderer ?
-			                  reinterpret_cast<ID3D11ShaderResourceView*>(globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].depthSRV) :
-			                  nullptr;
+			ID3D11ShaderResourceView* depth = nullptr;
+			if (sceneDepthValid && globals::game::renderer) {
+				auto& depths = globals::game::renderer->GetDepthStencilData().depthStencils;
+				auto readDepth = RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
+				if (auto* shadowState = globals::game::shadowState) {
+					const uint32_t boundDepth = globals::game::isVR ? shadowState->GetVRRuntimeData().depthStencil : shadowState->GetRuntimeData().depthStencil;
+					// Glare can write either depth surface; sample the other when its view exists.
+					if (boundDepth == RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN && depths[RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY].depthSRV)
+						readDepth = RE::RENDER_TARGETS_DEPTHSTENCIL::kPOST_ZPREPASS_COPY;
+				}
+				depth = reinterpret_cast<ID3D11ShaderResourceView*>(depths[readDepth].depthSRV);
+			}
 			skyShaderBindings.emplace(skyShaderContextCache, context, depth, globals::features::reverseZ.IsActive() ? permutationCB->CB() : nullptr, isSunGlare);
 		}
 	}

@@ -290,6 +290,38 @@ struct Vertex { float4 color : COLOR0; };
 				context->VSGetShaderResources(17, 1, &bound);
 				Require(!bound, "A depth attachment must never also be bound as a visibility SRV");
 			}
+			D3D11_TEXTURE2D_DESC copyDesc{};
+			depth->GetDesc(&copyDesc);
+			ComPtr<ID3D11Texture2D> depthCopy;
+			Check(device->CreateTexture2D(&copyDesc, nullptr, &depthCopy));
+			Util::SetResourceName(depthCopy.Get(), "SunGlareTest::DepthCopy");
+			D3D11_SHADER_RESOURCE_VIEW_DESC copyViewDesc{};
+			depthView->GetDesc(&copyViewDesc);
+			ComPtr<ID3D11ShaderResourceView> copyView;
+			Check(device->CreateShaderResourceView(depthCopy.Get(), &copyViewDesc, &copyView));
+			Util::SetResourceName(copyView.Get(), "SunGlareTest::DepthCopy SRV");
+			ComPtr<ID3D11DepthStencilView> copyDsv;
+			Check(device->CreateDepthStencilView(depthCopy.Get(), &dsvDesc, &copyDsv));
+			Util::SetResourceName(copyDsv.Get(), "SunGlareTest::DepthCopy DSV");
+			{
+				SkyShader::ScopedBindings bindings(contextCache, context.Get(), copyView.Get());
+				ComPtr<ID3D11ShaderResourceView> bound;
+				context->VSGetShaderResources(17, 1, &bound);
+				Require(bound.Get() == copyView.Get(), "Writable main depth must allow sampling the separate scene copy");
+			}
+			restored.Reset();
+			context->VSGetShaderResources(17, 1, &restored);
+			Require(!restored, "Alternate scene depth must restore the originally empty SRV slot");
+			context->OMSetRenderTargets(0, nullptr, copyDsv.Get());
+			{
+				SkyShader::ScopedBindings bindings(contextCache, context.Get(), depthView.Get());
+				ComPtr<ID3D11ShaderResourceView> bound;
+				context->VSGetShaderResources(17, 1, &bound);
+				Require(bound.Get() == depthView.Get(), "Writable copy depth must allow sampling main scene depth");
+			}
+			restored.Reset();
+			context->VSGetShaderResources(17, 1, &restored);
+			Require(!restored, "Main scene depth must restore the originally empty SRV slot");
 			context->ClearState();
 			{
 				SkyShader::ScopedBindings bindings(contextCache, context.Get(), depthView.Get());

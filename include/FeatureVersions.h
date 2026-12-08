@@ -38,7 +38,7 @@ namespace FeatureVersions
         {"RenderDoc"sv,            {1,1,0}},
         {"ReverseZ"sv,             {1,0,0}},
         {"ScreenSpaceGI"sv,        {4,5,2}},
-        {"ScreenSpaceShadows"sv,   {2,4,0}},
+        {"ScreenSpaceShadows"sv,   {2,4,1}},
         {"Screenshot"sv,           {1,5,1}},
         {"SeasonalWeather"sv,      {1,0,1}},
         {"Skin"sv,                 {0,2,0}},

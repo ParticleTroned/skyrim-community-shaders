@@ -274,6 +274,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				// Run feature PostPostLoad() first so features can disable themselves if needed
 				Feature::ForEachLoadedFeature("PostPostLoad", [](Feature* feature) { feature->PostPostLoad(); });
+				Hooks::InstallMenuSharedDataFallback();
 				Util::EditorIDCache::Install(globals::features::truePBR.loaded);
 
 				// Temporary adapter for the existing Horizon Fix integration. Future

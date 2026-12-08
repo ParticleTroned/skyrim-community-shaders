@@ -4179,6 +4179,8 @@ public:
 	/** Returns false without copying when required shaders or resources are unavailable. */
 	bool CopySharedD3D12Resources();
 	void PostDisplay();
+	/** Reports successful interface-hook installation during startup. */
+	bool HasMenuInterfaceHook() const { return menuInterfaceHookInstalled; }
 	void PerformUpscaling();
 	void UpscaleDepth();
 	void RefreshSubmitStageUnderwaterMask();
@@ -4610,6 +4612,7 @@ public:
 private:
 	/** Preserves capture wrapping through the verified VR device-creation import thunk. */
 	bool InstallRenderDocDeviceCreationBridge();
+	bool menuInterfaceHookInstalled = false;
 	void SetNeuralExecutionContext(NeuralRendering::RendererApplyArgs& a_args,
 		const UpscalingDLSS::ViewportCrop& a_dlssCrop, const std::array<uint32_t, 2>& a_colorOrigin,
 		const std::array<uint32_t, 2>& a_guideOrigin) noexcept;

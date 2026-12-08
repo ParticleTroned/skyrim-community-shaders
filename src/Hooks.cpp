@@ -85,6 +85,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <exception>
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include <bit>
 #endif
@@ -2591,6 +2592,41 @@ namespace Hooks
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
+
+	struct MenuSharedDataFallback
+	{
+		static void thunk(int64_t a1)
+		{
+			auto* state = globals::state;
+			if (!uploadFailed && state && state->CanUpdateMenuSharedData()) {
+				try {
+					state->UpdateSharedData(false, false);
+				} catch (const std::exception& error) {
+					uploadFailed = true;
+					logger::error("Menu shared-data fallback disabled until restart: {}", error.what());
+				} catch (...) {
+					uploadFailed = true;
+					logger::error("Menu shared-data fallback disabled until restart: unknown upload failure");
+				}
+			}
+			func(a1);
+		}
+		// A failed device upload must not be retried merely because a setting changes.
+		static inline bool uploadFailed = false;
+		static inline REL::Relocation<decltype(thunk)> func;
+	};
+
+	void InstallMenuSharedDataFallback()
+	{
+		static bool attempted = false;
+		if (attempted || globals::features::upscaling.HasMenuInterfaceHook())
+			return;
+		attempted = true;
+		if (stl::detour_thunk<MenuSharedDataFallback>(REL::RelocationID(79947, 82084)) == NO_ERROR)
+			logger::info("Installed core menu shared-data fallback");
+		else
+			logger::warn("Menu shared-data fallback unavailable; retaining native interface rendering");
+	}
 
 	struct CreateRenderTarget_Main
 	{

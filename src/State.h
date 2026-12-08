@@ -464,6 +464,8 @@ public:
 
 	/** Uploads shared data, retaining water samples only within their frame and eye-0 origin. */
 	void UpdateSharedData(bool a_inWorld, bool a_prepass);
+	/** Checks menu-upload dependencies on the render thread without allocating or querying water. */
+	bool CanUpdateMenuSharedData() const;
 	void UpdateFeatureData(bool a_inWorld);
 	/**
 	 * @brief Updates the lighting permutation from the current render pass blend state.

@@ -23086,11 +23086,10 @@ void Upscaling::PostPostLoad()
 	}
 
 	bool isGOG = !GetModuleHandle(L"steam_api64.dll");
+	menuInterfaceHookInstalled =
+		stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084)) == NO_ERROR;
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	globals::features::screenshotFeature.SetCleanSceneHookAvailable(
-		stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084)) == NO_ERROR);
-#else
-	stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084));
+	globals::features::screenshotFeature.SetCleanSceneHookAvailable(menuInterfaceHookInstalled);
 #endif
 
 	// Calculates resolution and jitter

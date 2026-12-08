@@ -2777,6 +2777,28 @@ void State::UpdateWaterData(SharedDataCB& a_data, bool a_inWorld)
 	}
 }
 
+bool State::CanUpdateMenuSharedData() const
+{
+	if (!globals::shaderCache || !globals::shaderCache->IsEnabled() ||
+		!globals::d3d::device || !globals::d3d::context ||
+		setupResourcesDevice != globals::d3d::device || setupResourcesContext != globals::d3d::context ||
+		!sharedDataCB || !featureDataCB || !globals::game::renderer ||
+		!globals::game::graphicsState || !globals::game::shadowState ||
+		!globals::game::cameraNear || !globals::game::cameraFar ||
+		!std::isfinite(screenSize.x) || !std::isfinite(screenSize.y) || screenSize.x <= 0 || screenSize.y <= 0)
+		return false;
+
+	const float nearPlane = *globals::game::cameraNear;
+	const float farPlane = *globals::game::cameraFar;
+	if (!std::isfinite(nearPlane) || !std::isfinite(farPlane) || nearPlane <= 0 || farPlane <= nearPlane)
+		return false;
+
+	const auto* shaderManager = globals::game::smState;
+	const auto* scene = shaderManager ? shaderManager->shadowSceneNode[0] : nullptr;
+	const auto* sun = scene ? scene->GetRuntimeData().sunLight : nullptr;
+	return sun && skyrim_cast<RE::NiDirectionalLight*>(sun->light.get());
+}
+
 void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] bool a_prepass)
 {
 	{

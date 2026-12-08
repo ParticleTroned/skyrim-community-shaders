@@ -6,14 +6,80 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace Util::ShaderDefines
 {
+	inline constexpr std::size_t kGeneratedCapacity = 128;
+	using GeneratedArray = std::array<D3D_SHADER_MACRO, kGeneratedCapacity>;
+
+	/** @brief Rejects incomplete macro construction before cache identity or compilation. */
+	class BuildError : public std::runtime_error
+	{
+	public:
+		using std::runtime_error::runtime_error;
+	};
+
+	/** @brief Measures native output within its supplied storage, requiring a terminator. */
+	inline std::size_t TerminatedCount(std::span<const D3D_SHADER_MACRO> a_defines)
+	{
+		const auto end = std::ranges::find_if(a_defines, [](const auto& macro) { return !macro.Name; });
+		if (end == a_defines.end())
+			throw BuildError("Shader macros are not terminated");
+		return static_cast<std::size_t>(end - a_defines.begin());
+	}
+
+	/** @brief Appends borrowed macros within fixed storage; Finish publishes their terminator. */
+	class Writer
+	{
+	public:
+		explicit Writer(std::span<D3D_SHADER_MACRO> a_defines, std::size_t a_count = 0) :
+			defines(a_defines), count(a_count)
+		{
+			if (count >= defines.size())
+				throw BuildError("Shader macros have no terminator space");
+		}
+
+		/** @brief Appends without consuming the final terminator slot or changing macro ownership. */
+		void Append(const char* a_name, const char* a_definition = nullptr)
+		{
+			if (!a_name)
+				throw BuildError("Shader macro name is null");
+			if (count >= defines.size() - 1)
+				throw BuildError("Shader macro capacity exceeded");
+			defines[count++] = { a_name, a_definition };
+		}
+
+		/** @brief Returns the populated prefix, excluding uninitialized or unused tail entries. */
+		std::span<const D3D_SHADER_MACRO> Written() const { return defines.first(count); }
+
+		/** @brief Terminates a complete list and returns its macro count. */
+		std::size_t Finish()
+		{
+			defines[count] = { nullptr, nullptr };
+			return count;
+		}
+
+	private:
+		std::span<D3D_SHADER_MACRO> defines;
+		std::size_t count;
+	};
+
+	/** @brief Checks the exact combined storage count, including its terminator, without overflow. */
+	inline std::size_t CombinedCount(std::size_t a_prefix, std::size_t a_users, std::size_t a_generated, std::size_t a_maximum)
+	{
+		if (a_generated >= a_maximum || a_prefix > a_maximum - 1 - a_generated ||
+			a_users > a_maximum - 1 - a_generated - a_prefix)
+			throw BuildError("Combined shader macro capacity exceeded");
+		return a_prefix + a_users + a_generated + 1;
+	}
+
 	namespace detail
 	{
 		template <typename Range>

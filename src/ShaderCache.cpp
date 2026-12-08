@@ -1487,152 +1487,147 @@ namespace SIE
 			return nullptr;
 		}
 
-		static void GetLightingShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetLightingShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
+			if (defines.size() < Util::ShaderDefines::kGeneratedCapacity)
+				throw Util::ShaderDefines::BuildError("Native lighting macros require complete scratch storage");
 			static_assert((static_cast<uint32_t>(ShaderCache::LightingShaderFlags::LandscapeSeams) &
 							  ShaderCache::GetCharacterCategoryFlag(RE::BSShader::Type::Lighting)) == 0);
 			static REL::Relocation<void(uint32_t, D3D_SHADER_MACRO*)> VanillaGetLightingShaderDefines(RELOCATION_ID(101631, 108698));
 			VanillaGetLightingShaderDefines(descriptor & ~static_cast<uint32_t>(ShaderCache::LightingShaderFlags::DetailMaps), defines.data());
 
-			size_t lastIndex = std::ranges::find_if(defines, [](const D3D_SHADER_MACRO& macro) { return macro.Name == nullptr; }) - defines.begin();
-			if (lastIndex == defines.size())
-				throw std::length_error("Lighting shader macros are not terminated");
-			const auto appendDefine = [&](const char* name) {
-				if (lastIndex + 1 >= defines.size())
-					throw std::length_error("Lighting shader macro capacity exceeded");
-				defines[lastIndex++] = { name, nullptr };
-			};
+			Util::ShaderDefines::Writer writer(defines, Util::ShaderDefines::TerminatedCount(defines));
 
 			if (descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::Deferred)) {
-				appendDefine("DEFERRED");
+				writer.Append("DEFERRED");
 			}
 			if ((descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::TruePbr)) != 0) {
-				appendDefine("TRUE_PBR");
+				writer.Append("TRUE_PBR");
 				if ((descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::AnisoLighting)) != 0) {
-					appendDefine("GLINT");
+					writer.Append("GLINT");
 				}
 			}
 
 			if ((descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::LandscapeSeams)) != 0)
-				appendDefine("LANDSCAPE_SEAMS");
+				writer.Append("LANDSCAPE_SEAMS");
 
 			if ((descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::FurShells)) != 0) {
-				appendDefine("FUR_SHELLS");
+				writer.Append("FUR_SHELLS");
 				if ((descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::FurShellsDepth)) != 0)
-					appendDefine("FUR_SHELLS_DEPTH");
+					writer.Append("FUR_SHELLS_DEPTH");
 			}
 
 			if ((descriptor & static_cast<uint32_t>(ShaderCache::LightingShaderFlags::DetailMaps)) != 0)
-				appendDefine("DETAIL_MAPS");
+				writer.Append("DETAIL_MAPS");
 
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::Lighting)) {
-					appendDefine(feature->GetShaderDefineName().data());
+					writer.Append(feature->GetShaderDefineName().data());
 				}
 			}
 
-			defines[lastIndex] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetBloodSplaterShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetBloodSplaterShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
-			size_t lastIndex = 0;
+			Util::ShaderDefines::Writer writer(defines);
 			if (descriptor == static_cast<uint32_t>(ShaderCache::BloodSplatterShaderTechniques::Splatter)) {
-				defines[lastIndex++] = { "SPLATTER", nullptr };
+				writer.Append("SPLATTER", nullptr);
 			} else if (descriptor == static_cast<uint32_t>(ShaderCache::BloodSplatterShaderTechniques::Flare)) {
-				defines[lastIndex++] = { "FLARE", nullptr };
+				writer.Append("FLARE", nullptr);
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::BloodSplatter)) {
-					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
+					writer.Append(feature->GetShaderDefineName().data(), nullptr);
 				}
 			}
 
-			defines[lastIndex] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetDistantTreeShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetDistantTreeShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			const auto technique = descriptor & 1;
-			size_t lastIndex = 0;
+			Util::ShaderDefines::Writer writer(defines);
 			if (technique == static_cast<uint32_t>(ShaderCache::DistantTreeShaderTechniques::Depth)) {
-				defines[lastIndex++] = { "RENDER_DEPTH", nullptr };
+				writer.Append("RENDER_DEPTH", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::DistantTreeShaderFlags::AlphaTest)) {
-				defines[lastIndex++] = { "DO_ALPHA_TEST", nullptr };
+				writer.Append("DO_ALPHA_TEST", nullptr);
 			}
 
 			if (descriptor & static_cast<uint32_t>(ShaderCache::DistantTreeShaderFlags::Deferred)) {
-				defines[lastIndex++] = { "DEFERRED", nullptr };
+				writer.Append("DEFERRED", nullptr);
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::DistantTree)) {
-					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
+					writer.Append(feature->GetShaderDefineName().data(), nullptr);
 				}
 			}
 
-			defines[lastIndex] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetSkyShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetSkyShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			using enum ShaderCache::SkyShaderTechniques;
 
 			const auto technique = static_cast<ShaderCache::SkyShaderTechniques>(descriptor & 255);
-			size_t lastIndex = 0;
+			Util::ShaderDefines::Writer writer(defines);
 			switch (technique) {
 			case SunOcclude:
 				{
-					defines[lastIndex++] = { "OCCLUSION", nullptr };
+					writer.Append("OCCLUSION", nullptr);
 					break;
 				}
 			case SunGlare:
 				{
-					defines[lastIndex++] = { "TEX", nullptr };
-					defines[lastIndex++] = { "DITHER", nullptr };
+					writer.Append("TEX", nullptr);
+					writer.Append("DITHER", nullptr);
 					break;
 				}
 			case MoonAndStarsMask:
 				{
-					defines[lastIndex++] = { "TEX", nullptr };
-					defines[lastIndex++] = { "MOONMASK", nullptr };
+					writer.Append("TEX", nullptr);
+					writer.Append("MOONMASK", nullptr);
 					break;
 				}
 			case Stars:
 				{
-					defines[lastIndex++] = { "HORIZFADE", nullptr };
+					writer.Append("HORIZFADE", nullptr);
 					break;
 				}
 			case Clouds:
 				{
-					defines[lastIndex++] = { "TEX", nullptr };
-					defines[lastIndex++] = { "CLOUDS", nullptr };
+					writer.Append("TEX", nullptr);
+					writer.Append("CLOUDS", nullptr);
 					break;
 				}
 			case CloudsLerp:
 				{
-					defines[lastIndex++] = { "TEX", nullptr };
-					defines[lastIndex++] = { "CLOUDS", nullptr };
-					defines[lastIndex++] = { "TEXLERP", nullptr };
+					writer.Append("TEX", nullptr);
+					writer.Append("CLOUDS", nullptr);
+					writer.Append("TEXLERP", nullptr);
 					break;
 				}
 			case CloudsFade:
 				{
-					defines[lastIndex++] = { "TEX", nullptr };
-					defines[lastIndex++] = { "CLOUDS", nullptr };
-					defines[lastIndex++] = { "TEXFADE", nullptr };
+					writer.Append("TEX", nullptr);
+					writer.Append("CLOUDS", nullptr);
+					writer.Append("TEXFADE", nullptr);
 					break;
 				}
 			case Texture:
 				{
-					defines[lastIndex++] = { "TEX", nullptr };
+					writer.Append("TEX", nullptr);
 					break;
 				}
 			case Sky:
 				{
-					defines[lastIndex++] = { "DITHER", nullptr };
+					writer.Append("DITHER", nullptr);
 					break;
 				}
 			}
@@ -1640,241 +1635,241 @@ namespace SIE
 			uint32_t flags = descriptor >> 8;
 
 			if (flags) {
-				defines[lastIndex++] = { "DEFERRED", nullptr };
+				writer.Append("DEFERRED", nullptr);
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::Sky)) {
-					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
+					writer.Append(feature->GetShaderDefineName().data(), nullptr);
 				}
 			}
 
-			defines[lastIndex] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetGrassShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetGrassShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			const auto technique = descriptor & 0b1111;
-			size_t lastIndex = 0;
+			Util::ShaderDefines::Writer writer(defines);
 			if (globals::features::truePBR.loaded && globals::features::grassLighting.loaded)
-				defines[lastIndex++] = { "PBR_GRASS", "1" };
+				writer.Append("PBR_GRASS", "1");
 			if (technique == static_cast<uint32_t>(ShaderCache::GrassShaderTechniques::RenderDepth)) {
-				defines[lastIndex++] = { "RENDER_DEPTH", nullptr };
+				writer.Append("RENDER_DEPTH", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::GrassShaderFlags::AlphaTest)) {
-				defines[lastIndex++] = { "DO_ALPHA_TEST", nullptr };
+				writer.Append("DO_ALPHA_TEST", nullptr);
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
 				if ((descriptor & uint32_t(ShaderCache::GrassShaderFlags::NoCollision)) && feature == &globals::features::grassCollision)
 					continue;
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::Grass)) {
-					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
+					writer.Append(feature->GetShaderDefineName().data(), nullptr);
 				}
 			}
 
 			if (descriptor & uint32_t(ShaderCache::GrassShaderFlags::BasicCollision))
-				defines[lastIndex++] = { "GRASS_COLLISION_BASIC", nullptr };
+				writer.Append("GRASS_COLLISION_BASIC", nullptr);
 
-			defines[lastIndex] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetParticleShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetParticleShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			using enum ShaderCache::ParticleShaderTechniques;
 
 			const auto technique = static_cast<ShaderCache::ParticleShaderTechniques>(descriptor);
-			size_t lastIndex = 0;
+			Util::ShaderDefines::Writer writer(defines);
 			switch (technique) {
 			case ParticlesGryColor:
 				{
-					defines[lastIndex++] = { "GRAYSCALE_TO_COLOR", nullptr };
+					writer.Append("GRAYSCALE_TO_COLOR", nullptr);
 					break;
 				}
 			case ParticlesGryAlpha:
 				{
-					defines[lastIndex++] = { "GRAYSCALE_TO_ALPHA", nullptr };
+					writer.Append("GRAYSCALE_TO_ALPHA", nullptr);
 					break;
 				}
 			case ParticlesGryColorAlpha:
 				{
-					defines[lastIndex++] = { "GRAYSCALE_TO_COLOR", nullptr };
-					defines[lastIndex++] = { "GRAYSCALE_TO_ALPHA", nullptr };
+					writer.Append("GRAYSCALE_TO_COLOR", nullptr);
+					writer.Append("GRAYSCALE_TO_ALPHA", nullptr);
 					break;
 				}
 			case EnvCubeSnow:
 				{
-					defines[lastIndex++] = { "ENVCUBE", nullptr };
-					defines[lastIndex++] = { "SNOW", nullptr };
+					writer.Append("ENVCUBE", nullptr);
+					writer.Append("SNOW", nullptr);
 					break;
 				}
 			case EnvCubeRain:
 				{
-					defines[lastIndex++] = { "ENVCUBE", nullptr };
-					defines[lastIndex++] = { "RAIN", nullptr };
+					writer.Append("ENVCUBE", nullptr);
+					writer.Append("RAIN", nullptr);
 					break;
 				}
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::Particle)) {
-					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
+					writer.Append(feature->GetShaderDefineName().data(), nullptr);
 				}
 			}
 
-			defines[lastIndex] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetEffectShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetEffectShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
-			size_t lastIndex = 0;
+			Util::ShaderDefines::Writer writer(defines);
 
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Vc)) {
-				defines[lastIndex++] = { "VC", nullptr };
+				writer.Append("VC", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::TexCoord)) {
-				defines[lastIndex++] = { "TEXCOORD", nullptr };
+				writer.Append("TEXCOORD", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::TexCoordIndex)) {
-				defines[lastIndex++] = { "TEXCOORD_INDEX", nullptr };
+				writer.Append("TEXCOORD_INDEX", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Skinned)) {
-				defines[lastIndex++] = { "SKINNED", nullptr };
+				writer.Append("SKINNED", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Normals)) {
-				defines[lastIndex++] = { "NORMALS", nullptr };
+				writer.Append("NORMALS", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::BinormalTangent)) {
-				defines[lastIndex++] = { "BINORMAL_TANGENT", nullptr };
+				writer.Append("BINORMAL_TANGENT", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Texture)) {
-				defines[lastIndex++] = { "TEXTURE", nullptr };
+				writer.Append("TEXTURE", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::IndexedTexture)) {
-				defines[lastIndex++] = { "INDEXED_TEXTURE", nullptr };
+				writer.Append("INDEXED_TEXTURE", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Falloff)) {
-				defines[lastIndex++] = { "FALLOFF", nullptr };
+				writer.Append("FALLOFF", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::AddBlend)) {
-				defines[lastIndex++] = { "ADDBLEND", nullptr };
+				writer.Append("ADDBLEND", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::MultBlend)) {
-				defines[lastIndex++] = { "MULTBLEND", nullptr };
+				writer.Append("MULTBLEND", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Particles)) {
-				defines[lastIndex++] = { "PARTICLES", nullptr };
+				writer.Append("PARTICLES", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::StripParticles)) {
-				defines[lastIndex++] = { "STRIP_PARTICLES", nullptr };
+				writer.Append("STRIP_PARTICLES", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Blood)) {
-				defines[lastIndex++] = { "BLOOD", nullptr };
+				writer.Append("BLOOD", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Membrane)) {
-				defines[lastIndex++] = { "MEMBRANE", nullptr };
+				writer.Append("MEMBRANE", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Lighting)) {
-				defines[lastIndex++] = { "LIGHTING", nullptr };
+				writer.Append("LIGHTING", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::ProjectedUv)) {
-				defines[lastIndex++] = { "PROJECTED_UV", nullptr };
+				writer.Append("PROJECTED_UV", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Soft)) {
-				defines[lastIndex++] = { "SOFT", nullptr };
+				writer.Append("SOFT", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::GrayscaleToColor)) {
-				defines[lastIndex++] = { "GRAYSCALE_TO_COLOR", nullptr };
+				writer.Append("GRAYSCALE_TO_COLOR", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::GrayscaleToAlpha)) {
-				defines[lastIndex++] = { "GRAYSCALE_TO_ALPHA", nullptr };
+				writer.Append("GRAYSCALE_TO_ALPHA", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::IgnoreTexAlpha)) {
-				defines[lastIndex++] = { "IGNORE_TEX_ALPHA", nullptr };
+				writer.Append("IGNORE_TEX_ALPHA", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::MultBlendDecal)) {
-				defines[lastIndex++] = { "MULTBLEND_DECAL", nullptr };
+				writer.Append("MULTBLEND_DECAL", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::AlphaTest)) {
-				defines[lastIndex++] = { "ALPHA_TEST", nullptr };
+				writer.Append("ALPHA_TEST", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::SkyObject)) {
-				defines[lastIndex++] = { "SKY_OBJECT", nullptr };
+				writer.Append("SKY_OBJECT", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::MsnSpuSkinned)) {
-				defines[lastIndex++] = { "MSN_SPU_SKINNED", nullptr };
+				writer.Append("MSN_SPU_SKINNED", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::MotionVectorsNormals)) {
-				defines[lastIndex++] = { "MOTIONVECTORS_NORMALS", nullptr };
+				writer.Append("MOTIONVECTORS_NORMALS", nullptr);
 			}
 
 			if (descriptor & static_cast<uint32_t>(ShaderCache::EffectShaderFlags::Deferred)) {
-				defines[lastIndex++] = { "DEFERRED", nullptr };
+				writer.Append("DEFERRED", nullptr);
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::Effect)) {
-					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
+					writer.Append(feature->GetShaderDefineName().data(), nullptr);
 				}
 			}
 
-			defines[lastIndex] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetWaterShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetWaterShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
-			size_t lastIndex = 0;
-			defines[lastIndex++] = { "WATER", nullptr };
-			defines[lastIndex++] = { "FOG", nullptr };
+			Util::ShaderDefines::Writer writer(defines);
+			writer.Append("WATER", nullptr);
+			writer.Append("FOG", nullptr);
 
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Vc)) {
-				defines[lastIndex++] = { "VC", nullptr };
+				writer.Append("VC", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::NormalTexCoord)) {
-				defines[lastIndex++] = { "NORMAL_TEXCOORD", nullptr };
+				writer.Append("NORMAL_TEXCOORD", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Reflections)) {
-				defines[lastIndex++] = { "REFLECTIONS", nullptr };
+				writer.Append("REFLECTIONS", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Refractions)) {
-				defines[lastIndex++] = { "REFRACTIONS", nullptr };
+				writer.Append("REFRACTIONS", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Depth)) {
-				defines[lastIndex++] = { "DEPTH", nullptr };
+				writer.Append("DEPTH", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Interior)) {
-				defines[lastIndex++] = { "INTERIOR", nullptr };
+				writer.Append("INTERIOR", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Wading)) {
-				defines[lastIndex++] = { "WADING", nullptr };
+				writer.Append("WADING", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::VertexAlphaDepth)) {
-				defines[lastIndex++] = { "VERTEX_ALPHA_DEPTH", nullptr };
+				writer.Append("VERTEX_ALPHA_DEPTH", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Cubemap)) {
-				defines[lastIndex++] = { "CUBEMAP", nullptr };
+				writer.Append("CUBEMAP", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Flowmap)) {
-				defines[lastIndex++] = { "FLOWMAP", nullptr };
+				writer.Append("FLOWMAP", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::BlendNormals)) {
-				defines[lastIndex++] = { "BLEND_NORMALS", nullptr };
+				writer.Append("BLEND_NORMALS", nullptr);
 			}
 
 			const auto technique = (descriptor >> 11) & 0xF;
 			if (technique == static_cast<uint32_t>(ShaderCache::WaterShaderTechniques::Underwater)) {
-				defines[lastIndex++] = { "UNDERWATER", nullptr };
+				writer.Append("UNDERWATER", nullptr);
 			} else if (technique == static_cast<uint32_t>(ShaderCache::WaterShaderTechniques::Lod)) {
-				defines[lastIndex++] = { "LOD", nullptr };
+				writer.Append("LOD", nullptr);
 			} else if (technique == static_cast<uint32_t>(ShaderCache::WaterShaderTechniques::Stencil)) {
-				defines[lastIndex++] = { "STENCIL", nullptr };
+				writer.Append("STENCIL", nullptr);
 			} else if (technique == static_cast<uint32_t>(ShaderCache::WaterShaderTechniques::Simple)) {
-				defines[lastIndex++] = { "SIMPLE", nullptr };
+				writer.Append("SIMPLE", nullptr);
 			} else if (technique < 8) {
 				static constexpr std::array<const char*, 8> numLightDefines = { { "0", "1", "2", "3", "4",
 					"5", "6", "7" } };
-				defines[lastIndex++] = { "SPECULAR", nullptr };
-				defines[lastIndex++] = { "NUM_SPECULAR_LIGHTS", numLightDefines[technique] };
+				writer.Append("SPECULAR", nullptr);
+				writer.Append("NUM_SPECULAR_LIGHTS", numLightDefines[technique]);
 			}
 
 			for (auto* feature : Feature::GetFeatureList()) {
@@ -1882,123 +1877,123 @@ namespace SIE
 					if (feature == &globals::features::unifiedWater &&
 						(descriptor & static_cast<uint32_t>(ShaderCache::WaterShaderFlags::NativeWater)))
 						continue;
-					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
+					writer.Append(feature->GetShaderDefineName().data(), nullptr);
 				}
 			}
 
-			defines[lastIndex] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetUtilityShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetUtilityShaderDefines(uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			using enum ShaderCache::UtilityShaderFlags;
 
-			size_t lastIndex = 0;
+			Util::ShaderDefines::Writer writer(defines);
 
 			if (descriptor & static_cast<uint32_t>(Vc)) {
-				defines[lastIndex++] = { "VC", nullptr };
+				writer.Append("VC", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(Texture)) {
-				defines[lastIndex++] = { "TEXTURE", nullptr };
+				writer.Append("TEXTURE", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(Skinned)) {
-				defines[lastIndex++] = { "SKINNED", nullptr };
+				writer.Append("SKINNED", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(Normals)) {
-				defines[lastIndex++] = { "NORMALS", nullptr };
+				writer.Append("NORMALS", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(AlphaTest)) {
-				defines[lastIndex++] = { "ALPHA_TEST", nullptr };
+				writer.Append("ALPHA_TEST", nullptr);
 			}
 
 			if (descriptor & static_cast<uint32_t>(LodLandscape)) {
 				if (descriptor &
 					(static_cast<uint32_t>(RenderShadowmask) |
 						static_cast<uint32_t>(RenderShadowmaskSpot))) {
-					defines[lastIndex++] = { "FOCUS_SHADOW", nullptr };
+					writer.Append("FOCUS_SHADOW", nullptr);
 				} else {
-					defines[lastIndex++] = { "LOD_LANDSCAPE", nullptr };
+					writer.Append("LOD_LANDSCAPE", nullptr);
 				}
 			}
 
 			if ((descriptor & static_cast<uint32_t>(RenderNormal)) &&
 				!(descriptor & static_cast<uint32_t>(RenderNormalClear))) {
-				defines[lastIndex++] = { "RENDER_NORMAL", nullptr };
+				writer.Append("RENDER_NORMAL", nullptr);
 
 			} else if (!(descriptor & static_cast<uint32_t>(RenderNormal)) &&
 					   (descriptor & static_cast<uint32_t>(RenderNormalClear))) {
-				defines[lastIndex++] = { "RENDER_NORMAL_CLEAR", nullptr };
+				writer.Append("RENDER_NORMAL_CLEAR", nullptr);
 
 			} else if ((descriptor & static_cast<uint32_t>(RenderNormal)) &&
 					   (descriptor & static_cast<uint32_t>(RenderNormalClear))) {
-				defines[lastIndex++] = { "STENCIL_ABOVE_WATER", nullptr };
+				writer.Append("STENCIL_ABOVE_WATER", nullptr);
 			}
 
 			if (descriptor & static_cast<uint32_t>(RenderNormalFalloff)) {
-				defines[lastIndex++] = { "RENDER_NORMAL_FALLOFF", nullptr };
+				writer.Append("RENDER_NORMAL_FALLOFF", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(RenderNormalClamp)) {
-				defines[lastIndex++] = { "RENDER_NORMAL_CLAMP", nullptr };
+				writer.Append("RENDER_NORMAL_CLAMP", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(RenderDepth)) {
-				defines[lastIndex++] = { "RENDER_DEPTH", nullptr };
+				writer.Append("RENDER_DEPTH", nullptr);
 			}
 
 			if (descriptor & static_cast<uint32_t>(OpaqueEffect)) {
-				defines[lastIndex++] = { "OPAQUE_EFFECT", nullptr };
+				writer.Append("OPAQUE_EFFECT", nullptr);
 
 				if (!(descriptor & static_cast<uint32_t>(RenderShadowmap)) &&
 					(descriptor & static_cast<uint32_t>(AdditionalAlphaMask))) {
-					defines[lastIndex++] = { "ADDITIONAL_ALPHA_MASK", nullptr };
+					writer.Append("ADDITIONAL_ALPHA_MASK", nullptr);
 				}
 				if (descriptor & static_cast<uint32_t>(GrayscaleToAlpha)) {
-					defines[lastIndex++] = { "GRAYSCALE_TO_ALPHA", nullptr };
+					writer.Append("GRAYSCALE_TO_ALPHA", nullptr);
 				}
 			} else {
 				if (descriptor & static_cast<uint32_t>(RenderShadowmap)) {
-					defines[lastIndex++] = { "RENDER_SHADOWMAP", nullptr };
+					writer.Append("RENDER_SHADOWMAP", nullptr);
 
 					if (descriptor & static_cast<uint32_t>(RenderShadowmapPb)) {
-						defines[lastIndex++] = { "RENDER_SHADOWMAP_PB", nullptr };
+						writer.Append("RENDER_SHADOWMAP_PB", nullptr);
 					}
 				} else if (descriptor &
 						   static_cast<uint32_t>(AdditionalAlphaMask)) {
-					defines[lastIndex++] = { "ADDITIONAL_ALPHA_MASK", nullptr };
+					writer.Append("ADDITIONAL_ALPHA_MASK", nullptr);
 				}
 				if (descriptor & static_cast<uint32_t>(RenderShadowmapClamped)) {
-					defines[lastIndex++] = { "RENDER_SHADOWMAP_CLAMPED", nullptr };
+					writer.Append("RENDER_SHADOWMAP_CLAMPED", nullptr);
 				}
 			}
 
 			if (descriptor & static_cast<uint32_t>(GrayscaleMask)) {
-				defines[lastIndex++] = { "GRAYSCALE_MASK", nullptr };
+				writer.Append("GRAYSCALE_MASK", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(RenderShadowmask)) {
-				defines[lastIndex++] = { "RENDER_SHADOWMASK", nullptr };
+				writer.Append("RENDER_SHADOWMASK", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(RenderShadowmaskSpot)) {
-				defines[lastIndex++] = { "RENDER_SHADOWMASKSPOT", nullptr };
+				writer.Append("RENDER_SHADOWMASKSPOT", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(RenderShadowmaskPb)) {
-				defines[lastIndex++] = { "RENDER_SHADOWMASKPB", nullptr };
+				writer.Append("RENDER_SHADOWMASKPB", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(RenderShadowmaskDpb)) {
-				defines[lastIndex++] = { "RENDER_SHADOWMASKDPB", nullptr };
+				writer.Append("RENDER_SHADOWMASKDPB", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(RenderBaseTexture)) {
-				defines[lastIndex++] = { "RENDER_BASE_TEXTURE", nullptr };
+				writer.Append("RENDER_BASE_TEXTURE", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(TreeAnim)) {
-				defines[lastIndex++] = { "TREE_ANIM", nullptr };
+				writer.Append("TREE_ANIM", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(LodObject)) {
-				defines[lastIndex++] = { "LOD_OBJECT", nullptr };
+				writer.Append("LOD_OBJECT", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(LocalMapFogOfWar)) {
-				defines[lastIndex++] = { "LOCALMAP_FOGOFWAR", nullptr };
+				writer.Append("LOCALMAP_FOGOFWAR", nullptr);
 			}
 			if (descriptor & static_cast<uint32_t>(TruePbr)) {
-				defines[lastIndex++] = { "TRUE_PBR", nullptr };
+				writer.Append("TRUE_PBR", nullptr);
 			}
 
 			if (descriptor & (static_cast<uint32_t>(RenderShadowmask) |
@@ -2008,116 +2003,123 @@ namespace SIE
 				static constexpr std::array<const char*, 5> shadowFilters = { { "0", "1", "2",
 					"3", "4" } };
 				const size_t shadowFilterIndex = std::clamp((descriptor >> 17) & 0b111, 0u, 4u);
-				defines[lastIndex++] = { "SHADOWFILTER", shadowFilters[shadowFilterIndex] };
+				writer.Append("SHADOWFILTER", shadowFilters[shadowFilterIndex]);
 			} else if ((!(descriptor & static_cast<uint32_t>(OpaqueEffect)) &&
 						   (descriptor &
 							   static_cast<uint32_t>(RenderShadowmap))) ||
 					   (descriptor & static_cast<uint32_t>(RenderDepth))) {
 				if (descriptor & static_cast<uint32_t>(DepthWriteDecals)) {
-					defines[lastIndex++] = { "DEPTH_WRITE_DECALS", nullptr };
+					writer.Append("DEPTH_WRITE_DECALS", nullptr);
 				}
 			} else {
 				if (descriptor & (static_cast<uint32_t>(DepthWriteDecals) |
 									 static_cast<uint32_t>(DebugColor))) {
-					defines[lastIndex++] = { "DEBUG_COLOR", nullptr };
+					writer.Append("DEBUG_COLOR", nullptr);
 				}
 				if (descriptor & static_cast<uint32_t>(DebugShadowSplit)) {
-					defines[lastIndex++] = { "DEBUG_SHADOWSPLIT", nullptr };
+					writer.Append("DEBUG_SHADOWSPLIT", nullptr);
 				}
 			}
 
-			defines[lastIndex++] = { "SHADOWSPLITCOUNT", "3" };
+			writer.Append("SHADOWSPLITCOUNT", "3");
 
 			if ((descriptor & 0x14000) != 0x14000 &&
 				((descriptor & 0x20004000) == 0x4000 || (descriptor & 0x1E02000) == 0x2000) &&
 				!(descriptor & 0x80) && (descriptor & 0x14000) != 0x10000) {
-				defines[lastIndex++] = { "NO_PIXEL_SHADER", nullptr };
+				writer.Append("NO_PIXEL_SHADER", nullptr);
 			}
 
-			defines[lastIndex++] = { nullptr, nullptr };
+			return writer.Finish();
 		}
 
-		static void GetImagespaceShaderDefines(const RE::BSShader& shader, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t GetImagespaceShaderDefines(const RE::BSShader& shader, std::span<D3D_SHADER_MACRO> defines)
 		{
+			if (defines.size() < Util::ShaderDefines::kGeneratedCapacity)
+				throw Util::ShaderDefines::BuildError("Native imagespace macros require complete scratch storage");
 			auto& isShader = const_cast<RE::BSImagespaceShader&>(static_cast<const RE::BSImagespaceShader&>(shader));
 			auto* macros = reinterpret_cast<RE::BSImagespaceShader::ShaderMacro*>(defines.data());
 			isShader.GetShaderMacros(macros);
-			size_t lastIndex = std::ranges::find_if(defines, [](const D3D_SHADER_MACRO& macro) { return macro.Name == nullptr; }) - defines.begin();
-			if (lastIndex == defines.size())
-				throw std::length_error("Imagespace shader macros are not terminated");
-			const auto appendDefine = [&](const char* name, const char* definition) {
-				if (lastIndex + 1 >= defines.size())
-					throw std::length_error("Imagespace shader macro capacity exceeded");
-				defines[lastIndex++] = { name, definition };
-			};
+			Util::ShaderDefines::Writer writer(defines, Util::ShaderDefines::TerminatedCount(defines));
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::ImageSpace)) {
 					if (feature == &globals::features::horizonFix && !HorizonFix::HasImagespaceShaderDefine(isShader.originalShaderName))
 						continue;
-					appendDefine(feature->GetShaderDefineName().data(), nullptr);
+					writer.Append(feature->GetShaderDefineName().data(), nullptr);
 					auto options = feature->GetShaderDefineOptions();
 					if (!options.empty()) {
 						for (auto& option : options) {
 							const char* definition = option.second.empty() ? nullptr : option.second.data();
-							appendDefine(option.first.data(), definition);
+							writer.Append(option.first.data(), definition);
 						}
 					}
 				}
 			}
-			defines[lastIndex] = { nullptr, nullptr };
-			return;
+			return writer.Finish();
 		}
 
-		static void GetShaderDefines(const RE::BSShader& shader, uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		static std::size_t BuildShaderDefines(const RE::BSShader& shader, uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
 		{
 			const auto categoryFlag = ShaderCache::GetCharacterCategoryFlag(shader.shaderType.get());
 			const bool categories = (descriptor & categoryFlag) != 0;
 			descriptor &= ~categoryFlag;
+			std::size_t macroCount = 0;
 			switch (shader.shaderType.get()) {
 			case RE::BSShader::Type::Grass:
-				GetGrassShaderDefines(descriptor, defines);
+				macroCount = GetGrassShaderDefines(descriptor, defines);
 				break;
 			case RE::BSShader::Type::Sky:
-				GetSkyShaderDefines(descriptor, defines);
+				macroCount = GetSkyShaderDefines(descriptor, defines);
 				break;
 			case RE::BSShader::Type::Water:
-				GetWaterShaderDefines(descriptor, defines);
+				macroCount = GetWaterShaderDefines(descriptor, defines);
 				break;
 			case RE::BSShader::Type::BloodSplatter:
-				GetBloodSplaterShaderDefines(descriptor, defines);
+				macroCount = GetBloodSplaterShaderDefines(descriptor, defines);
 				break;
 			case RE::BSShader::Type::ImageSpace:
-				GetImagespaceShaderDefines(shader, defines);
+				macroCount = GetImagespaceShaderDefines(shader, defines);
 				break;
 			case RE::BSShader::Type::Lighting:
-				GetLightingShaderDefines(descriptor, defines);
+				macroCount = GetLightingShaderDefines(descriptor, defines);
 				break;
 			case RE::BSShader::Type::DistantTree:
-				GetDistantTreeShaderDefines(descriptor, defines);
+				macroCount = GetDistantTreeShaderDefines(descriptor, defines);
 				break;
 			case RE::BSShader::Type::Particle:
-				GetParticleShaderDefines(descriptor, defines);
+				macroCount = GetParticleShaderDefines(descriptor, defines);
 				break;
 			case RE::BSShader::Type::Effect:
-				GetEffectShaderDefines(descriptor, defines);
+				macroCount = GetEffectShaderDefines(descriptor, defines);
 				break;
 			case RE::BSShader::Type::Utility:
-				GetUtilityShaderDefines(descriptor, defines);
+				macroCount = GetUtilityShaderDefines(descriptor, defines);
 				break;
 			}
-			if (globals::features::reverseZ.IsActive() && std::ranges::none_of(defines, [](const auto& macro) { return macro.Name && std::strcmp(macro.Name, "REVERSE_Z") == 0; })) {
-				auto end = std::ranges::find_if(defines, [](const auto& macro) { return macro.Name == nullptr; });
-				if (std::distance(end, defines.end()) < 2)
-					throw std::length_error("Reverse Z shader macro capacity exceeded");
-				*end++ = { "REVERSE_Z", "1" };
-				*end = { nullptr, nullptr };
-			}
-			if (categories) {
-				auto end = std::ranges::find_if(defines, [](const auto& macro) { return macro.Name == nullptr; });
-				if (std::distance(end, defines.end()) < 2)
-					throw std::length_error("Character category shader macro capacity exceeded");
-				*end++ = { "CHARACTER_CATEGORY", nullptr };
-				*end = { nullptr, nullptr };
+			Util::ShaderDefines::Writer writer(defines, macroCount);
+			if (globals::features::reverseZ.IsActive() && std::ranges::none_of(writer.Written(), [](const auto& macro) { return std::strcmp(macro.Name, "REVERSE_Z") == 0; }))
+				writer.Append("REVERSE_Z", "1");
+			if (categories)
+				writer.Append("CHARACTER_CATEGORY");
+			return writer.Finish();
+		}
+
+		static void ReportMacroFailure(const RE::BSShader& shader, uint32_t descriptor, const char* reason)
+		{
+			static std::array<std::once_flag, static_cast<std::size_t>(RE::BSShader::Type::Total) + 1> reported;
+			const auto index = (std::min)(static_cast<std::size_t>(shader.shaderType.get()), reported.size() - 1);
+			std::call_once(reported[index], [&] {
+				logger::error("Rejected shader macros for {}::{:X}: {}; retaining shader fallback (logged once per shader type)",
+					shader.fxpFilename, descriptor, reason);
+			});
+		}
+
+		static std::optional<std::size_t> GetShaderDefines(const RE::BSShader& shader, uint32_t descriptor, std::span<D3D_SHADER_MACRO> defines)
+		{
+			try {
+				return BuildShaderDefines(shader, descriptor, defines);
+			} catch (const Util::ShaderDefines::BuildError& error) {
+				ReportMacroFailure(shader, descriptor, error.what());
+				return std::nullopt;
 			}
 		}
 
@@ -2723,7 +2725,7 @@ namespace SIE
 				!globals::state->IsDeveloperMode() && globals::features::renderDoc.RequiresShaderDebugInfo());
 		}
 
-		static std::string GetShaderString(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, bool hashkey, const std::array<D3D_SHADER_MACRO, 64>& defines)
+		static std::string GetShaderString(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, bool hashkey, const Util::ShaderDefines::GeneratedArray& defines)
 		{
 			auto sourceShaderFile = shader.fxpFilename;
 			std::string result;
@@ -2736,8 +2738,9 @@ namespace SIE
 
 		static std::string GetShaderString(ShaderClass shaderClass, const RE::BSShader& shader, uint32_t descriptor, bool hashkey)
 		{
-			std::array<D3D_SHADER_MACRO, 64> defines{};
-			GetShaderDefines(shader, descriptor, std::span{ defines });
+			Util::ShaderDefines::GeneratedArray defines{};
+			if (!GetShaderDefines(shader, descriptor, std::span{ defines }))
+				return {};
 			return GetShaderString(shaderClass, shader, descriptor, hashkey, defines);
 		}
 
@@ -2837,9 +2840,19 @@ namespace SIE
 					fmt::format("{};validation={}", compileState.digest.ToHex(), !useDiskCache));
 			}
 			// Cache admission and compilation must use the same captured macros.
-			std::array<D3D_SHADER_MACRO, 64> descriptorDefines{};
-			GetShaderDefines(shader, descriptor, std::span{ descriptorDefines });
+			Util::ShaderDefines::GeneratedArray descriptorDefines{};
+			const auto descriptorCount = GetShaderDefines(shader, descriptor, std::span{ descriptorDefines });
+			if (!descriptorCount)
+				return nullptr;
 			std::vector<D3D_SHADER_MACRO> defines;
+			const std::size_t stageCount = shaderClass == ShaderClass::Vertex || shaderClass == ShaderClass::Pixel || shaderClass == ShaderClass::Compute ? 1 : 0;
+			const auto prefixCount = stageCount + compileState.developerMode + compileState.debugInfo + compileState.isVR;
+			try {
+				defines.reserve(Util::ShaderDefines::CombinedCount(prefixCount, compileState.shaderDefines->defines.size(), *descriptorCount, defines.max_size()));
+			} catch (const Util::ShaderDefines::BuildError& error) {
+				ReportMacroFailure(shader, descriptor, error.what());
+				return nullptr;
+			}
 			if (shaderClass == ShaderClass::Vertex) {
 				defines.push_back({ "VSHADER", nullptr });
 			} else if (shaderClass == ShaderClass::Pixel) {
@@ -2855,7 +2868,7 @@ namespace SIE
 				defines.push_back({ "VR", nullptr });
 			for (const auto& [name, definition] : compileState.shaderDefines->defines)
 				defines.push_back({ name.c_str(), definition.c_str() });
-			const auto descriptorEnd = std::ranges::find_if(descriptorDefines, [](const auto& macro) { return !macro.Name; });
+			const auto descriptorEnd = descriptorDefines.begin() + *descriptorCount;
 			defines.insert(defines.end(), descriptorDefines.begin(), descriptorEnd);
 			defines.push_back({ nullptr, nullptr });
 
@@ -4273,6 +4286,8 @@ namespace SIE
 
 	winrt::com_ptr<Util::SharedShaderBlob> ShaderCache::GetCompletedShader(const std::string& a_key)
 	{
+		if (a_key.empty())
+			return nullptr;
 		std::string type = SIE::SShaderCache::GetTypeFromShaderString(a_key);
 		UpdateShaderModifiedTime(type);
 		std::scoped_lock lockM{ mapMutex };
@@ -6025,8 +6040,9 @@ namespace SIE
 
 	std::string ShaderCache::GetDefinesString(const RE::BSShader& shader, uint32_t descriptor)
 	{
-		std::array<D3D_SHADER_MACRO, 64> defines{};
-		SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
+		Util::ShaderDefines::GeneratedArray defines{};
+		if (!SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines }))
+			return "Macro construction failed; see CSX.log";
 
 		return SIE::SShaderCache::MergeDefinesString(defines, true);
 	}
@@ -6400,8 +6416,10 @@ namespace SIE
 		if (!developerMode && !capturing)
 			return;
 
-		std::array<D3D_SHADER_MACRO, 64> defines{};
-		SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
+		Util::ShaderDefines::GeneratedArray defines{};
+		const auto macroCount = SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
+		if (!macroCount)
+			return;
 		std::lock_guard lock(activeShadersMutex);
 		const auto definesGeneration = globals::state->GetShaderDefinesGeneration();
 		if (definesGeneration != activeShaderKeysDefinesGeneration) {
@@ -6409,7 +6427,7 @@ namespace SIE
 			activeShaderKeysDefinesGeneration = definesGeneration;
 		}
 		const auto taskId = ShaderCompilationTask::MakeId(shaderClass, shader.shaderType.get(), descriptor);
-		const auto& key = activeShaderKeys.GetOrCreate(taskId, shader.fxpFilename, defines, [&] {
+		const auto& key = activeShaderKeys.GetOrCreate(taskId, shader.fxpFilename, std::span{ defines }.first(*macroCount), [&] {
 			return SShaderCache::GetShaderString(shaderClass, shader, descriptor, true, defines);
 		});
 
@@ -6670,6 +6688,10 @@ namespace SIE
 		}
 
 		const auto taskKey = task.GetString();
+		if (taskKey.empty()) {
+			compilationSet.Complete(task, 0.0, false, {});
+			return;
+		}
 
 		// The large blocking startup batch yields to the desktop even when another
 		// plugin raises Skyrim's process class. Once DataLoaded releases the game,
@@ -7090,7 +7112,7 @@ namespace SIE
 		auto shaderBlob = cache.GetCompletedShader(key);
 
 		// Determine whether this task was resolved from the disk cache or actually compiled.
-		bool wasDiskHit = cache.IsShaderLoadedFromDisk(key);
+		bool wasDiskHit = !key.empty() && cache.IsShaderLoadedFromDisk(key);
 		bool checkpointHistory = false;
 
 		// Perform all completion operations under one mutex acquisition

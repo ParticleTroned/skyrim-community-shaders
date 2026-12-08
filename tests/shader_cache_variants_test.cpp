@@ -3,6 +3,7 @@
 #include "ShaderCompilationEstimate.h"
 #include "ShaderCompilationSchedulingPolicy.h"
 #include "Utils/RetiredShader.h"
+#include "Utils/ShaderDefines.h"
 #include "Utils/ShaderTrackingKeyCache.h"
 #include <Windows.h>
 #include <ankerl/unordered_dense.h>
@@ -84,7 +85,8 @@ namespace RE
 			bool operator==(Type other) const { return value == other; }
 		} shaderType{ Lighting };
 		std::string fxpFilename = "Shared";
-		std::array<D3D_SHADER_MACRO, 64> macros{};
+		Util::ShaderDefines::GeneratedArray macros{};
+		bool invalidMacros = false;
 		struct NativePixelShader
 		{
 			uint32_t id;
@@ -118,12 +120,15 @@ namespace SIE
 	namespace SShaderCache
 	{
 		unsigned keyBuilds = 0;
-		void GetShaderDefines(const RE::BSShader& a_shader, uint32_t, std::span<D3D_SHADER_MACRO> a_defines)
+		std::optional<std::size_t> GetShaderDefines(const RE::BSShader& a_shader, uint32_t, std::span<D3D_SHADER_MACRO> a_defines)
 		{
+			if (a_shader.invalidMacros)
+				return std::nullopt;
 			std::copy(a_shader.macros.begin(), a_shader.macros.end(), a_defines.begin());
+			return Util::ShaderDefines::TerminatedCount(a_defines);
 		}
 		std::string GetShaderString(ShaderClass a_class, const RE::BSShader& a_shader, uint32_t, bool,
-			const std::array<D3D_SHADER_MACRO, 64>& a_defines)
+			const Util::ShaderDefines::GeneratedArray& a_defines)
 		{
 			++keyBuilds;
 			auto key = a_shader.fxpFilename + std::to_string(static_cast<int>(a_class));
@@ -408,6 +413,10 @@ namespace
 		cache.TrackActiveShader(ShaderClass::Pixel, shader, 10);
 		Require(SIE::SShaderCache::keyBuilds == 0 && cache.activeShaders.empty());
 		globals::state->developer = true;
+		shader.invalidMacros = true;
+		cache.TrackActiveShader(ShaderClass::Pixel, shader, 10);
+		Require(SIE::SShaderCache::keyBuilds == 0 && cache.activeShaders.empty());
+		shader.invalidMacros = false;
 		cache.TrackActiveShader(ShaderClass::Pixel, shader, 10);
 		cache.TrackActiveShader(ShaderClass::Pixel, shader, 10);
 		Require(SIE::SShaderCache::keyBuilds == 1 && cache.activeShaders.size() == 1);

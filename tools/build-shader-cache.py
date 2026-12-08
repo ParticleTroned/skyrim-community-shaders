@@ -2082,7 +2082,7 @@ def effect_stage_descriptor_policy(source_root: Path) -> dict[str, tuple[int, fr
     header = (source_root / "src/ShaderCache.h").read_text(encoding="utf-8")
     source = (source_root / "src/ShaderCache.cpp").read_text(encoding="utf-8")
     enum = re.search(r"enum class EffectShaderFlags\s*\{(.*?)\n\t\t\};", header, re.DOTALL)
-    emitter = re.search(r"static void GetEffectShaderDefines\(.*?\n\t\t\}", source, re.DOTALL)
+    emitter = re.search(r"static std::size_t GetEffectShaderDefines\(.*?\n\t\t\}", source, re.DOTALL)
     if enum is None or emitter is None:
         raise SystemExit("cannot locate runtime Effect descriptor policy")
     flags: dict[str, int] = {}
@@ -2106,7 +2106,7 @@ def effect_stage_descriptor_policy(source_root: Path) -> dict[str, tuple[int, fr
         used_bits.add(bit)
     macros = dict(re.findall(
         r"if \(descriptor & static_cast<uint32_t>\(ShaderCache::EffectShaderFlags::(\w+)\)\)\s*\{"
-        r'\s*defines\[lastIndex\+\+\] = \{ "(\w+)", nullptr \};', emitter[0],
+        r'\s*writer\.Append\("(\w+)", nullptr\);', emitter[0],
     ))
     policy = {}
     for stage, name in (("VSHADER", "Vertex"), ("PSHADER", "Pixel")):

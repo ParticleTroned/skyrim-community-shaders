@@ -25,6 +25,7 @@ class WaterShaderContractTests(unittest.TestCase):
         header = (ROOT / "src/ShaderCache.h").read_text(encoding="utf-8")
         state = (ROOT / "src/State.cpp").read_text(encoding="utf-8")
         hooks = (ROOT / "src/Hooks.cpp").read_text(encoding="utf-8")
+        defines = (ROOT / "src/Utils/ShaderDefines.h").read_text(encoding="utf-8")
         driver = r'''
 #include <array>
 #include <cstdint>
@@ -35,6 +36,7 @@ class WaterShaderContractTests(unittest.TestCase):
 #include <string_view>
 #include <vector>
 #include <d3dcommon.h>
+MACRO_WRITER
 namespace RE { struct BSShader {
     enum class Type { Water, Lighting };
     struct Value {
@@ -162,7 +164,10 @@ int main(int argc, char**) {
         driver = driver.replace(
             "PREPARE_LOOKUP", block(hooks, "const auto prepareLookup =").replace("SIE::ShaderCache", "ShaderCache")
         )
-        driver = driver.replace("MACROS", block(cache, "static void GetWaterShaderDefines("))
+        driver = driver.replace("MACRO_WRITER", "namespace Util::ShaderDefines {\n" +
+                                block(defines, "class BuildError :") + ";\n" +
+                                block(defines, "class Writer") + ";\n}")
+        driver = driver.replace("MACROS", block(cache, "static std::size_t GetWaterShaderDefines("))
         driver = driver.replace("NATIVE_SELECTION", block(hooks, "bool UseNativeWaterShaders("))
         reverse = (ROOT / "src/Features/ReverseZ.cpp").read_text(encoding="utf-8")
         for placeholder, feature in (("WATER_DEFINE", "UnifiedWater"), ("REVERSE_DEFINE", "ReverseZ"),

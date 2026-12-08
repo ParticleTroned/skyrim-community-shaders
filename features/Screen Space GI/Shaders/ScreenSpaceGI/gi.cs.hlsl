@@ -61,6 +61,26 @@ RWTexture2D<float4> outGISpecular : register(u3);
 #endif
 RWTexture2D<half3> outPrevGeo : register(u4);
 
+#if defined(GI) && !defined(CENTER_FULL_PASS)
+float2 LoadNormalMip(float2 uv, float lod, uint eyeIndex)
+{
+	uint mip = min((uint)(lod + 0.5), 4u);
+	float2 frameDim = OUT_FRAME_DIM / (1u << mip);
+	uint2 textureDim = max(uint2(TexDim) >> mip, 1u);
+#	ifdef VR
+	if (frameDim.x <= 1.0 || textureDim.x < 2) {
+		mip = 0;
+		frameDim = OUT_FRAME_DIM;
+		textureDim = uint2(TexDim);
+	}
+#	endif
+	uint2 validDim = min(mip == 0 ? uint2(frameDim) : uint2(ceil(frameDim)), textureDim);
+	// Explicit texels keep odd-sized backing mips inside the sampled eye and active frame.
+	int2 pixel = ClampFramePixelCoord(int2(uv * frameDim), eyeIndex, frameDim, validDim);
+	return srcNormal.Load(int3(pixel, mip));
+}
+#endif
+
 float GetDepthFade(float depth)
 {
 	return saturate((depth - DepthFadeRange.x) * DepthFadeScaleConst);
@@ -363,7 +383,7 @@ void CalculateGI(
 #	ifdef CENTER_FULL_PASS
 					float3 normalSample = GBuffer::DecodeNormal(srcNormalRoughness.SampleLevel(samplerPointClamp, sampleUV * frameScale, 0).xy);
 #	else
-					float3 normalSample = GBuffer::DecodeNormal(srcNormal.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance));
+					float3 normalSample = GBuffer::DecodeNormal(LoadNormalMip(sampleUV, mipLevelRadiance, sampleEyeIndex));
 #	endif
 					if (dot(samplePos, normalSample) > 0)
 						normalSample = -normalSample;

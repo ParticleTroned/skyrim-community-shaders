@@ -37,7 +37,7 @@ namespace FeatureVersions
         {"PerformanceTuning"sv,    {1,0,0}},
         {"RenderDoc"sv,            {1,1,0}},
         {"ReverseZ"sv,             {1,0,0}},
-        {"ScreenSpaceGI"sv,        {4,5,1}},
+        {"ScreenSpaceGI"sv,        {4,5,2}},
         {"ScreenSpaceShadows"sv,   {2,4,0}},
         {"Screenshot"sv,           {1,5,1}},
         {"SeasonalWeather"sv,      {1,0,1}},

@@ -19,6 +19,7 @@ Texture2D<float> srcPrevAo : register(t6);             // maybe half-res
 Texture2D<half4> srcPrevIlY : register(t7);         // maybe half-res
 Texture2D<half2> srcPrevIlCoCg : register(t8);      // maybe half-res
 Texture2D<half4> srcPrevGISpecular : register(t9);  // maybe half-res
+Texture2D<float> srcNDCDepth : register(t10);
 #endif
 
 #ifdef GI
@@ -78,6 +79,52 @@ void readHistory(
 		wsum += bilinear_weight;
 	}
 };
+
+#ifdef GI
+/** @brief Exclude sky before radiance mip filtering, retaining only this eye's active surface samples. */
+half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
+{
+#	if defined(HALF_RES) || defined(QUARTER_RES)
+	const int2 minCoord = ClampFramePixelCoord(int2(0, 0), eyeIndex, FrameDim);
+	const int2 maxCoord = ClampFramePixelCoord(int2(FrameDim), eyeIndex, FrameDim);
+	const int2 topLeft = int2(pixCoord << RES_MIP) + (1 << (RES_MIP - 1)) - 1;
+	[branch] if (any(topLeft < minCoord) || any(topLeft + 1 > maxCoord))
+	{
+		float3 radiance = 0;
+		uint surfaceCount = 0;
+		[unroll] for (uint y = 0; y < 2; ++y)
+			[unroll] for (uint x = 0; x < 2; ++x)
+		{
+			const int2 tap = clamp(topLeft + int2(x, y), minCoord, maxCoord);
+			[branch] if (DepthOrder::IsSceneDepth(srcNDCDepth.Load(int3(tap, 0))))
+			{
+				radiance += srcDiffuse.Load(int3(tap, 0)).rgb;
+				++surfaceCount;
+			}
+		}
+		return radiance / max(surfaceCount, 1u);
+	}
+	// Integer-aligned texel corners keep depth gathers and colour filtering on the same footprint.
+	const float2 texCoord = (topLeft + 1.0) * RcpTexDim;
+	const float4 depths = srcNDCDepth.GatherRed(samplerPointClamp, texCoord);
+	const bool4 surface = bool4(DepthOrder::IsSceneDepth(depths.x), DepthOrder::IsSceneDepth(depths.y), DepthOrder::IsSceneDepth(depths.z), DepthOrder::IsSceneDepth(depths.w));
+	const float surfaceCount = dot(float4(surface), 1.0.xxxx);
+	[branch] if (surfaceCount == 0) return 0;
+	[branch] if (surfaceCount == 4) return srcDiffuse.SampleLevel(samplerLinearClamp, texCoord, 0).rgb;
+	const float4 red = srcDiffuse.GatherRed(samplerPointClamp, texCoord);
+	const float4 green = srcDiffuse.GatherGreen(samplerPointClamp, texCoord);
+	const float4 blue = srcDiffuse.GatherBlue(samplerPointClamp, texCoord);
+	// Select away sky values before arithmetic so nonfinite sky colour cannot poison surface radiance.
+	return float3(dot(surface ? red : 0.0, 1.0.xxxx),
+			   dot(surface ? green : 0.0, 1.0.xxxx),
+			   dot(surface ? blue : 0.0, 1.0.xxxx)) /
+	       surfaceCount;
+#	else
+	[branch] if (!DepthOrder::IsSceneDepth(srcNDCDepth[pixCoord])) return 0;
+	return srcDiffuse[pixCoord].rgb;
+#	endif
+}
+#endif
 
 [numthreads(8, 8, 1)] void main(const uint2 pixCoord : SV_DispatchThreadID) {
 	if (any(pixCoord >= uint2(OUT_FRAME_DIM)))
@@ -165,7 +212,7 @@ void readHistory(
 
 	half3 radiance = 0;
 #ifdef GI
-	radiance = Color::RadianceToLinear(FULLRES_LOAD(srcDiffuse, pixCoord, uv * frameScale, samplerLinearClamp).rgb * GIStrength);
+	radiance = Color::RadianceToLinear(LoadSurfaceRadiance(pixCoord, eyeIndex) * GIStrength);
 	radiance = filterNaN(radiance);
 	radiance = filterInf(radiance);
 	outRadianceDisocc[pixCoord] = radiance;

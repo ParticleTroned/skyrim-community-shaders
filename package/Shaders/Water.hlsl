@@ -1,18 +1,6 @@
 #include "Common/ReverseZ.hlsli"
 #if defined(HORIZON_FIX)
-namespace HorizonFix
-{
-	// Depth (z/w) that water folded back from beyond the far clip plane lands at: eight
-	// depth quanta inside the far plane, exactly representable in both D24 and D32F
-	// buffers - behind everything the scene rendered, in front of the depth clear.
-	static const float FoldedDepth = 1.0 - 8.0 / 16777216.0;
-
-	// Scene depth at or beyond this counts as "nothing rendered behind the water": the
-	// clear value, folded far water (FoldedDepth), or an external plugin's depth-clamped
-	// far-water backdrop a few quanta inside that. The margin is a few world units at the
-	// far plane, where no real surface can render.
-	static const float EmptyDepthThreshold = 1.0 - 64.0 / 16777216.0;
-}
+#	include "Common/HorizonFix.hlsli"
 #endif
 
 #if defined(UNDERWATERMASK)

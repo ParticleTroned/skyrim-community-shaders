@@ -7,6 +7,10 @@
 #include "Common/VRReproject.hlsli"
 #include "Common/VRStereoEffects.hlsli"
 
+#if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
+#	include "Common/HorizonFix.hlsli"
+#endif
+
 typedef VS_OUTPUT PS_INPUT;
 
 struct PS_OUTPUT
@@ -46,11 +50,11 @@ static const float maxValidDepth = 0.9999;
 #	endif
 
 /** Exclude invalid depth and the sky band without rounding sampled native depth. */
-bool IsReflectionDepthValid(float rawDepth)
+bool IsReflectionDepthValid(float rawDepth, float maximumDepth = maxValidDepth)
 {
 	if (!DepthOrder::IsSceneDepth(rawDepth))
 		return false;
-	return !FrameBuffer::IsNearerDepth(FrameBuffer::ToNativeDepth(maxValidDepth), rawDepth);
+	return !FrameBuffer::IsNearerDepth(FrameBuffer::ToNativeDepth(maximumDepth), rawDepth);
 }
 
 #	if defined(VR)
@@ -116,7 +120,8 @@ float4 GetReflectionColor(
 	float3 projReflectionDirection,
 	float3 projPosition,
 	uint eyeIndex,
-	uint2 depthTextureDimensions
+	uint2 depthTextureDimensions,
+	uint2 normalTextureDimensions
 #	if defined(VR)
 	,
 	int raymarchIterations,
@@ -159,7 +164,15 @@ float4 GetReflectionColor(
 		if (!IsReflectionDepthValid(iterationRawDepth))
 			continue;
 
-		if (FrameBuffer::IsNearerDepth(iterationRawDepth, raySample.z)) {
+#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
+		[branch]
+#	endif
+			if (FrameBuffer::IsNearerDepth(iterationRawDepth, raySample.z))
+		{
+#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
+			// Pre-water color at a water pixel is not a valid reflection surface.
+			[branch] if (NormalTex.SampleLevel(NormalSampler, ConvertRaySample(sampleUV, sampleEyeIndex, normalTextureDimensions), 0).z > 0) continue;
+#	endif
 			float3 binaryMinRaySample = prevRaySample;
 			float3 binaryMaxRaySample = raySample;
 			float3 binaryRaySample = raySample;
@@ -175,7 +188,12 @@ float4 GetReflectionColor(
 
 				Stereo::ResolveMonoUVForEye(binaryRaySample, eyeIndex, sampleUV, hitEyeIndex);
 				iterationRawDepth = DepthTex.SampleLevel(DepthSampler, ConvertRaySample(sampleUV, hitEyeIndex, depthTextureDimensions), 0).x;
-				if (!IsReflectionDepthValid(iterationRawDepth)) {
+				bool validSample = IsReflectionDepthValid(iterationRawDepth);
+#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
+				[branch] if (validSample)
+					validSample = NormalTex.SampleLevel(NormalSampler, ConvertRaySample(sampleUV, hitEyeIndex, normalTextureDimensions), 0).z <= 0;
+#	endif
+				if (!validSample) {
 					if (FrameBuffer::IsNearerDepth(iterationRawDepth, binaryRaySample.z))
 						binaryMaxRaySample = binaryRaySample;
 					else
@@ -283,8 +301,10 @@ PS_OUTPUT main(PS_INPUT input)
 #	if defined(VR)
 	uint2 depthTextureDimensions;
 	DepthTex.GetDimensions(depthTextureDimensions.x, depthTextureDimensions.y);
+	uint2 normalTextureDimensions;
+	NormalTex.GetDimensions(normalTextureDimensions.x, normalTextureDimensions.y);
 	normalScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
-		screenPosition, eyeIndex, NormalTex, FrameBuffer::DynamicResolutionParams1.xy);
+		screenPosition, eyeIndex, normalTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
 	depthScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		screenPosition, eyeIndex, depthTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
 #	endif
@@ -297,7 +317,11 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 viewNormal = DefaultNormal;
 
 	float nativeDepth = DepthTex.SampleLevel(DepthSampler, depthScreenPosition, 0).x;
+#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
+	[branch] if (!IsReflectionDepthValid(nativeDepth, HorizonFix::SkyDepthThreshold))
+#	else
 	[branch] if (!IsReflectionDepthValid(nativeDepth))
+#	endif
 	{
 		return psout;
 	}
@@ -368,10 +392,10 @@ PS_OUTPUT main(PS_INPUT input)
 		binaryIterations = GetSSRBinaryIterations(raymarchIterations);
 	}
 	psout.Color = GetReflectionColor(
-		projReflectionDirection, projPosition, eyeIndex, depthTextureDimensions,
+		projReflectionDirection, projPosition, eyeIndex, depthTextureDimensions, normalTextureDimensions,
 		raymarchIterations, binaryIterations, ssrFoveationWeight);
 #	else
-	psout.Color = GetReflectionColor(projReflectionDirection, projPosition, eyeIndex, uint2(1, 1));
+	psout.Color = GetReflectionColor(projReflectionDirection, projPosition, eyeIndex, uint2(1, 1), uint2(1, 1));
 #	endif
 
 	return psout;

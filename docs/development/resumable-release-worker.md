@@ -66,7 +66,7 @@ rejected. `jobs` accepts integers from 1 through 64. Tune concurrency for
 the machine's memory and battery budget.
 
 The example selects every shipped runtime, both Reverse Z modes, and
-standard plus Horizon Fix Water variants. For a VR-only build without
+standard plus Horizon Fix Water, DOF and reflection variants. For a VR-only build without
 Horizon Fix, set `runtimes` to `["VR"]` and `includeHorizonFix` to `false`.
 `["SE"]` selects SE/AE alone. `depthModes` accepts `["off"]`, `["on"]`,
 or both; both modes share one managed cache per runtime, with automatic
@@ -126,7 +126,7 @@ Missing, corrupt or previously adopted raw outputs are recompiled.
 Helper checkpoints use the canonical compiler's bounded pool and replay
 saved diagnostics. Older frozen compilers retain their existing invocation
 path and warnings in the append-only worker log.
-Unchanged non-Water permutations can be reused between compatibility
+Unchanged permutations outside those consumers can be reused between compatibility
 variants. Rejected and interrupted output is retained; do not delete
 checkpoints to recover from a quiet compiler. Compilation can be slow.
 

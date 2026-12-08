@@ -128,11 +128,11 @@ the SE/AE cache. The compatibility and recovery rules below apply to all three
 game runtimes.
 
 Every shipped SE/AE and VR build compiles standard and Horizon Fix inputs, then
-places both compatible Water variants in one managed `ShaderCache`. Runtime
-registration selects the exact Water record; the installer no longer asks the
+places both compatible Water, DOF and reflection variants in one managed `ShaderCache`. Runtime
+registration selects the matching consumer record; the installer no longer asks the
 user to choose a Horizon cache. The builder requires the loose inputs to have
 identical permutation inventories and rejects bytecode differences outside
-Water before packing them. Named profiles compile one input variant into the
+Water, DOF and reflection consumers before packing them. Named profiles compile one input variant into the
 same managed layout.
 
 Named tester profiles are opt-in. Omitting `--profile` always selects
@@ -456,7 +456,7 @@ This compiles HLSL but does not build the C++ plugin. The builder:
    ABI, and enabled feature ABI contracts;
 6. writes `Info.ini` with provenance and explicit feature shader ABI values;
 7. validates metadata, every manifest entry, every blob, the `DXBC` signature,
-   and the bounded Water-only delta between each runtime's inputs;
+   and the bounded folded-water consumer delta between each runtime's inputs;
 8. writes optimized and developer A/B packs, verifies every SHA-256 committed
    record and generation, and removes the loose blobs and temporary manifest;
 9. packages each runtime's managed cache into a raw archive with no installer
@@ -671,7 +671,7 @@ Successful builder completion already proves:
 
 -   both compile inputs of every shipped runtime have the same nonempty permutation
     inventory;
--   only Water blobs differ between each runtime's standard and Horizon Fix
+-   only Water, DOF and reflection consumer blobs differ between each runtime's standard and Horizon Fix
     variants;
 -   every requested single-cache named profile contains at least one compiled
     blob;
@@ -694,11 +694,11 @@ Successful builder completion already proves:
 Raw archive and FOMOD validation also reconstruct each record's canonical
 identity and check the actual permutation coverage of every declared
 compatibility variant. Empty packs, declaration-only Horizon support, missing
-Water counterparts, and inconsistent record metadata are rejected. Matching
+consumer counterparts, and inconsistent record metadata are rejected. Matching
 installation-baseline metadata alone does not prove a usable release cache.
 Coverage uses records visible under the runtime's active/fallback generation
 rules. Every path must retain a shared content contract across variants unless
-that source has a declared compatibility define change. Horizon Water records
+that source has a declared compatibility define change. Horizon consumer records
 have distinct macro fingerprints, and at least one Water pair must have
 different bytecode. Additional contents may
 coexist; each visible optimized record must still match a declared variant's
@@ -764,7 +764,7 @@ The standalone SE and VR archives are validated internal workflow artifacts,
 available to maintainers for manual installation. Public CSX releases attach
 only the complete AIO. Each internal cache archive contains a managed `ShaderCache`
 directory. Its optimized pack contains both the standard and Horizon-compatible
-Water records; runtime compatibility registration selects the exact record.
+consumer records; runtime compatibility registration selects the exact record.
 
 For manual installation, copy the matching runtime's `ShaderCache` directory
 to `<Skyrim>\Data\ShaderCache`. Never merge the SE/AE and VR caches.
@@ -792,7 +792,7 @@ provenance; it does not discard the container merely because the DLL changed.
 An exact or overlapping-range-compatible record is reused. Only a missing or
 incompatible record is compiled locally and appended, while older versions
 remain available until compaction. Enabling or disabling Horizon Fix does not
-require reinstalling the cache because both compatible Water records coexist.
+require reinstalling the cache because both compatible consumer records coexist.
 Restart the game after changing the companion plugin or CSX feature state so
 the frozen compatibility registry reflects it. The Horizon contract applies
 only when both the companion DLL and CSX compatibility feature are active.
@@ -827,7 +827,7 @@ pass `--no-include-se-ae` and omit `--se-cache`:
 Use an existing matching AIO Core and managed VR cache, and choose a new output
 directory. The command stages `Core`, `ShaderCache-VR`, and `fomod`; the
 installer offers **Skyrim VR** and **No prebuilt shader cache**. Both Horizon
-Water variants remain required inside the VR cache. It does not build or
+compatibility variants remain required inside the VR cache. It does not build or
 require an SE/AE cache and does not change the universal Core DLL.
 
 To generate that cache alone, use `tools/build-shader-cache.py --runtime VR`.

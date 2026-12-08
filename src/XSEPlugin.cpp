@@ -301,6 +301,20 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 					const auto result = CSX::Api::GetShaderCompatibilityRegistry().Register(registration);
 					if (result.status != CSX::ShaderCompatibilityAPI::Status::kSuccess)
 						logger::warn("Horizon Fix shader compatibility registration failed: {}", result.message);
+
+					const std::array imageScopes{
+						CSX::ShaderCompatibilityAPI::Scope001{ sizeof(CSX::ShaderCompatibilityAPI::Scope001), CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily, "ISDepthOfField" },
+						CSX::ShaderCompatibilityAPI::Scope001{ sizeof(CSX::ShaderCompatibilityAPI::Scope001), CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily, "ISDepthOfFieldFogged" },
+						CSX::ShaderCompatibilityAPI::Scope001{ sizeof(CSX::ShaderCompatibilityAPI::Scope001), CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily, "ISDepthOfFieldMaskedFogged" },
+						CSX::ShaderCompatibilityAPI::Scope001{ sizeof(CSX::ShaderCompatibilityAPI::Scope001), CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily, "ReflectionsRayTracing" },
+					};
+					auto imageRegistration = registration;
+					imageRegistration.identity = "legacy.horizonfix.imagespace";
+					imageRegistration.scopes = imageScopes.data();
+					imageRegistration.scopeCount = static_cast<std::uint32_t>(imageScopes.size());
+					const auto imageResult = CSX::Api::GetShaderCompatibilityRegistry().Register(imageRegistration);
+					if (imageResult.status != CSX::ShaderCompatibilityAPI::Status::kSuccess)
+						logger::warn("Horizon Fix imagespace compatibility registration failed: {}", imageResult.message);
 				}
 
 				// Register scene settings event handler (Interior Only transitions)

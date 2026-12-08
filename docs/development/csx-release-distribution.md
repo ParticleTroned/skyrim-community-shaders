@@ -4,7 +4,7 @@ The public CSX installer is one `CSX_AIO-*.7z` archive. It contains the
 production SE/AE/VR plugin, all shipped feature packages and the shader-cache
 FOMOD. DevBench and Tracy are disabled. The installer offers VR, SE/AE, or
 no prebuilt shader cache; both runtime caches contain standard and Horizon
-Fix Water variants. Bundling an integration does not bundle its companion
+Fix Water, DOF and reflection variants. Bundling an integration does not bundle its companion
 plugin or remove hardware/runtime requirements.
 
 `release-build.yaml` assembles and validates this final archive before

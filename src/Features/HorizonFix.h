@@ -8,21 +8,27 @@
  * HorizonFix (an SKSE plugin) fills the horizon gap between the farthest visible water and the
  * sky with a skirt of distant water tiles. Those tiles need shader-side support: the HORIZON_FIX
  * define in Water.hlsl folds beyond-far-plane water back onto the far plane and shades it as
- * bottomless where nothing rendered behind it.
+ * bottomless where nothing rendered behind it. DOF and reflection shaders distinguish
+ * that folded surface from clear depth and reject pre-water color as a reflection hit.
  *
  * This feature's only job is to enable that define while the HorizonFix plugin is installed. It
  * self-disables in PostPostLoad when the plugin is absent, so water keeps exact vanilla
  * far-clip behavior. Detection fixes the active contract before cache admission; managed
- * caches retain both Water variants, and only a missing variant compiles from source.
+ * caches retain both compatibility variants, and only a missing variant compiles from source.
  */
 struct HorizonFix : Feature
 {
 	virtual inline std::string GetName() override { return "Horizon Fix"; }
 	virtual inline std::string GetShortName() override { return "HorizonFix"; }
 	virtual inline std::string_view GetShaderDefineName() override { return "HORIZON_FIX"; }
-	// The Water-scoped compatibility provider owns this feature's shader ABI.
+	// Scoped compatibility providers own this feature's shader ABI.
 	virtual std::string_view GetShaderCacheAbiVersion() override { return ""; }
-	virtual inline bool HasShaderDefine(RE::BSShader::Type t) override { return t == RE::BSShader::Type::Water; }
+	virtual inline bool HasShaderDefine(RE::BSShader::Type t) override { return t == RE::BSShader::Type::Water || t == RE::BSShader::Type::ImageSpace; }
+	/** @brief Limits imagespace macros to sources that consume folded water depth. */
+	static constexpr bool HasImagespaceShaderDefine(std::string_view a_source)
+	{
+		return a_source == "ISDepthOfField" || a_source == "ISReflectionsRayTracing";
+	}
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kWater; }
 	virtual inline bool SupportsVR() override { return true; }
 	virtual bool IsInMenu() const override { return !pluginDetectionComplete || pluginInstalled; }

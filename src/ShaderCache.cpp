@@ -3,6 +3,7 @@
 #include "BuildProvenance.h"
 #include "Features/GrassCollision.h"
 #include "Features/GrassLighting.h"
+#include "Features/HorizonFix.h"
 #include "Features/RenderDoc.h"
 #include "Features/ReverseZ.h"
 #include "Features/UnifiedWater.h"
@@ -2042,14 +2043,23 @@ namespace SIE
 			auto* macros = reinterpret_cast<RE::BSImagespaceShader::ShaderMacro*>(defines.data());
 			isShader.GetShaderMacros(macros);
 			size_t lastIndex = std::ranges::find_if(defines, [](const D3D_SHADER_MACRO& macro) { return macro.Name == nullptr; }) - defines.begin();
+			if (lastIndex == defines.size())
+				throw std::length_error("Imagespace shader macros are not terminated");
+			const auto appendDefine = [&](const char* name, const char* definition) {
+				if (lastIndex + 1 >= defines.size())
+					throw std::length_error("Imagespace shader macro capacity exceeded");
+				defines[lastIndex++] = { name, definition };
+			};
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::ImageSpace)) {
-					defines[lastIndex++] = { feature->GetShaderDefineName().data(), nullptr };
+					if (feature == &globals::features::horizonFix && !HorizonFix::HasImagespaceShaderDefine(isShader.originalShaderName))
+						continue;
+					appendDefine(feature->GetShaderDefineName().data(), nullptr);
 					auto options = feature->GetShaderDefineOptions();
 					if (!options.empty()) {
 						for (auto& option : options) {
 							const char* definition = option.second.empty() ? nullptr : option.second.data();
-							defines[lastIndex++] = { option.first.data(), definition };
+							appendDefine(option.first.data(), definition);
 						}
 					}
 				}

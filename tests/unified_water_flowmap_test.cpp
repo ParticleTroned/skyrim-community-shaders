@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "Features/UnifiedWater/CellBounds.h"
+#include "Features/UnifiedWater/LoadWatchdog.h"
 #include "Utils/StringUtils.h"
 
 namespace fs = std::filesystem;

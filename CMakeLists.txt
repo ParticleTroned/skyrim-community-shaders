@@ -5921,6 +5921,22 @@ if(BUILD_CONTROLLER_TESTS)
             tests/extract_unified_water_flowmap.cmake
         VERBATIM
     )
+    add_controller_test(unified_water_bounds_test UnifiedWaterBounds tests/unified_water_bounds_test.cpp)
+    add_controller_test(unified_water_watchdog_test UnifiedWaterWatchdog tests/unified_water_watchdog_test.cpp)
+    set_tests_properties(UnifiedWaterWatchdog PROPERTIES TIMEOUT 15)
+    target_compile_definitions(
+        unified_water_watchdog_test
+        PRIVATE DEVBENCH_BRIDGE_ENABLED NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(
+        unified_water_watchdog_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    add_controller_test(unified_water_watchdog_production_test UnifiedWaterWatchdogProduction tests/unified_water_watchdog_production_test.cpp)
+    target_sources(
+        unified_water_watchdog_production_test
+        PRIVATE src/Features/UnifiedWater/LoadWatchdog.cpp
+    )
     add_controller_test(unified_water_flowmap_test UnifiedWaterFlowmap tests/unified_water_flowmap_test.cpp)
     add_custom_target(
         unified_water_flowmap_test_sources

@@ -71,6 +71,17 @@ and the shared widgets. The DevBench menu tool exposes `search_settings`,
 and respects measurement, dialog and section guards. A queued result does
 not establish that its control is visible.
 
+The developer feature API exposes the read-only `water_load_status` action
+for Unified Water loading investigations. It returns copied operation IDs,
+stages, context and elapsed milliseconds without dispatching to the game
+thread. Concurrent worldspace jobs and queued cache publication have
+independent lifetimes. `prolonged` means a stage has lasted at least ten
+seconds; it does not prove a deadlock or identify a cause. Check
+`watcherFailed` and `rejectedOperations` before treating an empty operation
+list as complete diagnostic coverage. This watcher requires
+`DEVBENCH_BRIDGE=ON`; its thread, bookkeeping and stage logs are absent from
+production builds. It does not cancel loading or alter water settings.
+
 ## Daily commands
 
 CSX compiles its pinned CommonLib fork from source. Its build sets

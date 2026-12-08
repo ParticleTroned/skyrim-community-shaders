@@ -1,15 +1,45 @@
 ﻿#include "WaterCache.h"
 
+#include "CellBounds.h"
+#include "LoadWatchdog.h"
+
 #include <BS_thread_pool.hpp>
 #include <cmath>
 #include <limits>
 #include <new>
+#include <stdexcept>
+#include <string_view>
 #include <unordered_set>
 
 #include "Utils/WinApi.h"
 
 namespace
 {
+	void ReportCacheFailure(std::string_view stage, std::string_view detail) noexcept
+	{
+		try {
+			logger::error("[Unified Water] [Cache] {}: {}", stage, detail);
+		} catch (...) {
+			OutputDebugStringA("[Unified Water] Cache operation and diagnostic logging failed\n");
+		}
+	}
+
+	bool NotifyCacheCompletion(WaterCache::CompletionCallback& callback, bool succeeded) noexcept
+	{
+		auto completion = std::move(callback);
+		callback = nullptr;
+		try {
+			if (completion)
+				completion(succeeded);
+			return true;
+		} catch (const std::exception& error) {
+			ReportCacheFailure("Completion callback failed", error.what());
+		} catch (...) {
+			ReportCacheFailure("Completion callback failed", "Unknown exception");
+		}
+		return false;
+	}
+
 	// Far beyond normal terrain heights, but below sentinel/garbage values
 	constexpr float kMaxValidCellHeight = 50000.0f;
 
@@ -39,36 +69,16 @@ namespace
 		if (!worldSpace)
 			return false;
 
-		const auto wsMin = worldSpace->minimumCoords;
-		const auto wsMax = worldSpace->maximumCoords;
-		const bool invalidCoords =
-			!std::isfinite(wsMin.x) ||
-			!std::isfinite(wsMin.y) ||
-			!std::isfinite(wsMax.x) ||
-			!std::isfinite(wsMax.y) ||
-			wsMin.x == FLT_MIN ||
-			wsMin.y == FLT_MIN ||
-			wsMax.x == FLT_MAX ||
-			wsMax.y == FLT_MAX ||
-			wsMin.x == FLT_MAX ||
-			wsMin.y == FLT_MAX ||
-			wsMax.x == FLT_MIN ||
-			wsMax.y == FLT_MIN;
-		if (invalidCoords)
+		UnifiedWaterBounds::CellBounds bounds;
+		if (!UnifiedWaterBounds::TryCellBounds(worldSpace->minimumCoords.x, worldSpace->minimumCoords.y,
+				worldSpace->maximumCoords.x, worldSpace->maximumCoords.y, bounds) ||
+			!UnifiedWaterBounds::TryExtent(bounds.minX, bounds.maxX, UnifiedWaterBounds::MaxWorldspaceCells, width) ||
+			!UnifiedWaterBounds::TryExtent(bounds.minY, bounds.maxY, UnifiedWaterBounds::MaxWorldspaceCells, height))
 			return false;
-
-		Util::WorldToCell(wsMin, minX, minY);
-		Util::WorldToCell(wsMax, maxX, maxY);
-		maxX -= 1;
-		maxY -= 1;
-
-		const int64_t boundsWidth = static_cast<int64_t>(maxX) - static_cast<int64_t>(minX) + 1;
-		const int64_t boundsHeight = static_cast<int64_t>(maxY) - static_cast<int64_t>(minY) + 1;
-		if (boundsWidth <= 0 || boundsHeight <= 0 || boundsWidth > 512 || boundsHeight > 512)
-			return false;
-
-		width = static_cast<int32_t>(boundsWidth);
-		height = static_cast<int32_t>(boundsHeight);
+		minX = bounds.minX;
+		minY = bounds.minY;
+		maxX = bounds.maxX;
+		maxY = bounds.maxY;
 		return true;
 	}
 
@@ -242,6 +252,7 @@ bool WaterCache::RegenerateCaches(CompletionCallback a_onComplete)
 		return false;
 	}
 
+	CS_WATER_LOAD_SCOPE(watchdog, "clearing worldspace caches", "Virtual filesystem or file removal may be delayed");
 	logger::info("[Unified Water] [Cache] Clearing and regenerating caches...");
 
 	namespace fs = std::filesystem;
@@ -271,6 +282,7 @@ bool WaterCache::RegenerateCaches(CompletionCallback a_onComplete)
 
 bool WaterCache::LoadCaches(bool a_requireComplete)
 {
+	CS_WATER_LOAD_SCOPE(watchdog, "loading worldspace caches", "Reading and validating cache files");
 	const auto t0 = std::chrono::steady_clock::now();
 
 	auto worldSpaces = GetValidWorldSpaces();
@@ -290,6 +302,7 @@ bool WaterCache::LoadCaches(bool a_requireComplete)
 		if (newCacheMap->contains(key))
 			continue;
 
+		CS_WATER_LOAD_STEP(watchdog, "loading worldspace cache", key);
 		DiskCache diskCache;
 		const auto fileName = std::format("{}_cache.wc", key);
 		if (!TryReadCacheFromFile(fileName, diskCache.header, diskCache.instructions)) {
@@ -334,6 +347,7 @@ bool WaterCache::GenerateCaches(CompletionCallback a_onComplete)
 		return false;
 	}
 
+	CS_WATER_LOAD_SCOPE(watchdog, "preparing worldspace cache build", "Collecting worldspaces and creating cache workers");
 	const auto worldSpaces = GetValidWorldSpaces();
 
 	{
@@ -354,73 +368,110 @@ bool WaterCache::GenerateCaches(CompletionCallback a_onComplete)
 	async.failed.store(false);
 	buildProgress.Start(static_cast<uint32_t>(worldSpaces.size()));
 	async.running.store(true);
+	CS_WATER_LOAD_STEP(watchdog, "building worldspace caches", "Background workers are active; individual operations identify worldspaces");
 
 	logger::info("[Unified Water] [Cache] Starting async disk cache build for {} WorldSpaces on {} threads", buildProgress.total.load(), threads);
 
-	for (auto& worldSpace : worldSpaces) {
-		const auto* editorIDView = worldSpace ? worldSpace->GetFormEditorID() : nullptr;
-		if (!worldSpace || !editorIDView || !*editorIDView) {
-			logger::warn("[Unified Water] [Cache] WorldSpace has no EditorID - skipping");
-			buildProgress.Done(true);
-			continue;
-		}
-
-		std::string editorID{ editorIDView };
-		async.pool->detach_task([this, worldSpace, editorID = std::move(editorID)] {
-			DiskCache cache = {};
-			const auto name = std::format("{}_cache.wc", editorID);
-			const auto success = BuildDiskCache(worldSpace, cache) && TryWriteCacheToFile(name, cache.header, cache.instructions);
-			if (success) {
-				logger::debug("[Unified Water] [Cache] {} generation complete", editorID.c_str());
-			} else {
-				async.failed.store(true, std::memory_order_relaxed);
-				logger::error("[Unified Water] [Cache] {} generation failed", editorID.c_str());
+	try {
+		for (auto& worldSpace : worldSpaces) {
+			const auto* editorIDView = worldSpace ? worldSpace->GetFormEditorID() : nullptr;
+			if (!worldSpace || !editorIDView || !*editorIDView) {
+				logger::warn("[Unified Water] [Cache] WorldSpace has no EditorID - skipping");
+				buildProgress.Done(true);
+				continue;
 			}
 
-			buildProgress.Done(success);
-		});
-	}
-
-	async.monitor = std::jthread([this, onComplete = std::move(a_onComplete)](const std::stop_token& st) mutable {
-		using namespace std::chrono_literals;
-		while (!st.stop_requested()) {
-			const auto bp = this->GetBuildProgressSnapshot();
-			if (bp.done >= bp.total)
-				break;
-			std::this_thread::sleep_for(50ms);
+			std::string editorID{ editorIDView };
+			async.pool->detach_task([this, worldSpace, editorID = std::move(editorID)] {
+				CS_WATER_LOAD_SCOPE(worldWatchdog, "building worldspace cache", editorID);
+				bool success = false;
+				const auto finish = SKSE::stl::scope_exit([&] {
+					if (!success)
+						async.failed.store(true, std::memory_order_relaxed);
+					buildProgress.Done(success);
+				});
+				try {
+					DiskCache cache = {};
+					const auto name = std::format("{}_cache.wc", editorID);
+					if (BuildDiskCache(worldSpace, cache)) {
+						CS_WATER_LOAD_STEP(worldWatchdog, "writing worldspace cache", editorID);
+						success = TryWriteCacheToFile(name, cache.header, cache.instructions);
+					}
+					if (success)
+						logger::debug("[Unified Water] [Cache] {} generation complete", editorID.c_str());
+					else
+						ReportCacheFailure(editorID, "Cache generation failed");
+				} catch (const std::exception& error) {
+					ReportCacheFailure(editorID, error.what());
+				} catch (...) {
+					ReportCacheFailure(editorID, "Unknown cache generation exception");
+				}
+			});
 		}
 
-		if (async.pool)
-			async.pool->wait();
+		async.monitor = std::jthread([this, onComplete = std::move(a_onComplete) CS_WATER_LOAD_CAPTURE(watchdog)]() mutable {
+			try {
+				// Every task is queued before this monitor starts; the pool signals completion.
+				if (async.pool)
+					async.pool->wait();
+				buildProgress.Stop();
+				logger::info("[Unified Water] [Cache] Disk caches generated in {} ms  ({} / {} complete - {} failed)", buildProgress.ElapsedMs(), buildProgress.completed.load(), buildProgress.total.load(), buildProgress.failed.load());
 
-		buildProgress.Stop();
+				auto* taskInterface = SKSE::GetTaskInterface();
+				if (!taskInterface)
+					throw std::runtime_error("Game-thread cache publication is unavailable");
 
-		logger::info("[Unified Water] [Cache] Disk caches generated in {} ms  ({} / {} complete - {} failed)", buildProgress.ElapsedMs(), buildProgress.completed.load(), buildProgress.total.load(), buildProgress.failed.load());
-
-		auto* taskInterface = SKSE::GetTaskInterface();
-		if (!taskInterface) {
-			async.failed.store(true, std::memory_order_release);
-			logger::error("[Unified Water] [Cache] Could not queue runtime cache publication on the game thread");
-			if (onComplete)
-				onComplete(false);
-			async.running.store(false, std::memory_order_release);
-			return;
-		}
-
-		taskInterface->AddTask([this, onComplete = std::move(onComplete)] {
-			const bool publishedCompletely = LoadCaches(true);
-			if (!publishedCompletely) {
+				CS_WATER_LOAD_STEP(watchdog, "queued cache publication", "Waiting for the game thread to publish completed caches");
+				taskInterface->AddTask([this, onComplete CS_WATER_LOAD_CAPTURE(watchdog)]() mutable {
+					const auto finish = SKSE::stl::scope_exit([this] { async.running.store(false, std::memory_order_release); });
+					CS_WATER_LOAD_STEP(watchdog, "publishing worldspace caches", "Validating generated files and publishing runtime caches");
+					try {
+						const bool publishedCompletely = LoadCaches(true);
+						if (!publishedCompletely) {
+							async.failed.store(true, std::memory_order_release);
+							logger::error("[Unified Water] [Cache] Generated caches could not be published completely");
+						}
+						if (!NotifyCacheCompletion(onComplete, publishedCompletely && !async.failed.load(std::memory_order_acquire)))
+							async.failed.store(true, std::memory_order_release);
+					} catch (const std::exception& error) {
+						async.failed.store(true, std::memory_order_release);
+						ReportCacheFailure("Publication failed", error.what());
+						NotifyCacheCompletion(onComplete, false);
+					} catch (...) {
+						async.failed.store(true, std::memory_order_release);
+						ReportCacheFailure("Publication failed", "Unknown exception");
+						NotifyCacheCompletion(onComplete, false);
+					}
+				});
+			} catch (const std::exception& error) {
 				async.failed.store(true, std::memory_order_release);
-				logger::error("[Unified Water] [Cache] Generated caches could not be published completely");
+				buildProgress.Stop();
+				async.running.store(false, std::memory_order_release);
+				ReportCacheFailure("Completion failed", error.what());
+				NotifyCacheCompletion(onComplete, false);
+			} catch (...) {
+				async.failed.store(true, std::memory_order_release);
+				buildProgress.Stop();
+				async.running.store(false, std::memory_order_release);
+				ReportCacheFailure("Completion failed", "Unknown exception");
+				NotifyCacheCompletion(onComplete, false);
 			}
-
-			const bool succeeded = publishedCompletely && !async.failed.load(std::memory_order_acquire);
-			if (onComplete)
-				onComplete(succeeded);
-
-			async.running.store(false, std::memory_order_release);
 		});
-	});
+	} catch (const std::exception& error) {
+		async.pool->wait();
+		async.failed.store(true, std::memory_order_release);
+		buildProgress.Stop();
+		async.running.store(false, std::memory_order_release);
+		ReportCacheFailure("Cache scheduling failed", error.what());
+		return false;
+	} catch (...) {
+		async.pool->wait();
+		async.failed.store(true, std::memory_order_release);
+		buildProgress.Stop();
+		async.running.store(false, std::memory_order_release);
+		ReportCacheFailure("Cache scheduling failed", "Unknown exception");
+		return false;
+	}
 
 	return true;
 }

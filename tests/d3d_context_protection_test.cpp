@@ -1,3 +1,4 @@
+#include "Features/UnifiedWater/LoadWatchdog.h"
 #include "Utils/D3DContextProtection.h"
 #include "Utils/RendererContextAccess.h"
 #include "Utils/VRLoadingMenuClear.h"

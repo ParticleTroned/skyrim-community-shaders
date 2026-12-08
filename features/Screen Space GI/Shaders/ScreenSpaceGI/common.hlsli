@@ -126,6 +126,24 @@ float4 filterInf(float4 v) { return float4(filterInf(v.x), filterInf(v.y), filte
 #	define OUT_FRAME_SCALE frameScale
 #endif
 
+// Match the dispatched rectangle and pixel-center eye assignment, including odd sizes.
+int2 ClampFramePixelCoord(int2 pxCoord, uint eyeIndex, float2 frameDim, uint2 validDim)
+{
+	int2 maxCoord = int2(max(validDim, 1u)) - 1;
+	int2 minCoord = 0;
+#ifdef VR
+	int eyeSplit = clamp((int)ceil(frameDim.x * 0.5 - 0.5), 0, maxCoord.x + 1);
+	minCoord.x = eyeIndex == 0 ? 0 : eyeSplit;
+	maxCoord.x = eyeIndex == 0 ? max(eyeSplit - 1, 0) : maxCoord.x;
+#endif
+	return clamp(pxCoord, minCoord, maxCoord);
+}
+
+int2 ClampFramePixelCoord(int2 pxCoord, uint eyeIndex, float2 frameDim)
+{
+	return ClampFramePixelCoord(pxCoord, eyeIndex, frameDim, uint2(frameDim));
+}
+
 #ifdef VR
 uint GetEyeWidthPixels(float frameWidth)
 {

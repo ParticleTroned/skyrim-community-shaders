@@ -90,7 +90,7 @@ struct ScreenSpaceGI
 	bool loaded = true, resources = true, recompileFlag = false;
 	std::atomic_bool queuedResetHistory{ false }, ocuEffectActive{ false };
 	std::atomic<const char*> ocuEffectStatus{ "disabled" };
-	winrt::com_ptr<ID3D11ComputeShader> prefilterDepthsCompute, prefilterNormalCompute,
+	winrt::com_ptr<ID3D11ComputeShader> prefilterDepthsCompute, prefilterNormalCompute, prefilterNormalAOOnlyCompute,
 		prefilterRadianceCompute, radianceDisoccAOOnlyCompute, radianceDisoccCompute,
 		giAOOnlyCompute, giCompute, centerGIMaskedAOOnlyCompute, centerGIMaskedCompute,
 		upsampleAOOnlyCompute, upsampleCompute, centerBlendAOOnlyCompute, centerBlendCompute,
@@ -185,6 +185,37 @@ void TestPermutations()
 						}
 }
 
+void TestNormalPrefilterProfiles()
+{
+	for (bool vr : { false, true })
+		for (bool resources : { false, true })
+			for (bool gi : { false, true })
+				for (int resolution : { 0, 1, 2 }) {
+					REL::Module::vr = vr;
+					ScreenSpaceGI effect;
+					effect.resources = resources;
+					effect.settings.EnableGI = gi;
+					effect.settings.ResolutionMode = resolution;
+					Require(effect.CompileComputeShaders(), "normal profile compilation failed");
+					Require(effect.prefilterNormalAOOnlyCompute && !HasDefine(effect.prefilterNormalAOOnlyCompute->defines, "GI"),
+						"AO normal mip0 requires its independent shader");
+					Require(static_cast<bool>(effect.prefilterNormalCompute) == resources, "GI normal chain ignored the resource profile");
+					for (auto* shader : { effect.prefilterNormalAOOnlyCompute.get(), effect.prefilterNormalCompute.get() }) {
+						if (!shader)
+							continue;
+						Require(HasDefine(shader->defines, "GI") == (shader == effect.prefilterNormalCompute.get()) &&
+									HasDefine(shader->defines, "VR") == vr &&
+									HasDefine(shader->defines, "HALF_RES") == (resolution == 1) &&
+									HasDefine(shader->defines, "QUARTER_RES") == (resolution == 2) &&
+									!HasDefine(shader->defines, "TEMPORAL_DENOISER"),
+							"normal profile inherited unrelated settings or lost its sampling permutation");
+					}
+					effect.resources = false;
+					Require(effect.CompileComputeShaders() && !effect.prefilterNormalCompute && effect.prefilterNormalAOOnlyCompute,
+						"AO profile retained an unused GI normal shader");
+				}
+}
+
 void TestDevBench()
 {
 	auto& effect = globals::features::screenSpaceGI;
@@ -222,8 +253,9 @@ int main()
 	try {
 		TestShaderFailures();
 		TestPermutations();
+		TestNormalPrefilterProfiles();
 		TestDevBench();
-		std::cout << "PASS: optional failure isolation, 96 shader permutations and DevBench setting lifecycle\n";
+		std::cout << "PASS: optional failure isolation, 96 shader permutations, 24 normal profiles and DevBench setting lifecycle\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

@@ -1191,12 +1191,14 @@ void ScreenSpaceGI::SetupResources()
 		}
 
 		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R8G8_UNORM;
+		texDesc.MipLevels = srvDesc.Texture2D.MipLevels = allocateGIResources ? 5u : 1u;
 		{
-			texNormal = eastl::make_unique<Texture2D>(texDesc);
+			texNormal = eastl::make_unique<Texture2D>(texDesc, "ScreenSpaceGI::Normals");
 			texNormal->CreateSRV(srvDesc);
-			for (uint i = 0; i < 5; ++i) {
+			for (uint i = 0; i < texDesc.MipLevels; ++i) {
 				uavDesc.Texture2D.MipSlice = i;
 				DX::ThrowIfFailed(device->CreateUnorderedAccessView(texNormal->resource.get(), &uavDesc, uavNormal[i].put()));
+				Util::SetResourceName(uavNormal[i].get(), "ScreenSpaceGI::Normals::Mip%u UAV", i);
 			}
 		}
 
@@ -1350,6 +1352,7 @@ void ScreenSpaceGI::ClearShaderCache()
 		&prefilterDepthsCompute,
 		&prefilterRadianceCompute,
 		&prefilterNormalCompute,
+		&prefilterNormalAOOnlyCompute,
 		&radianceDisoccCompute,
 		&radianceDisoccAOOnlyCompute,
 		&giCompute,
@@ -1396,7 +1399,7 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing)
 	std::vector<ShaderCompileInfo>
 		shaderInfos = {
 			{ &prefilterDepthsCompute, "prefilterDepths.cs.hlsl", { { "LINEAR_FILTER", "" } } },
-			{ &prefilterNormalCompute, "prefilterNormal.cs.hlsl", {} },
+			{ &prefilterNormalAOOnlyCompute, "prefilterNormal.cs.hlsl", {}, true, false, false },
 			{ &radianceDisoccAOOnlyCompute, "radianceDisocc.cs.hlsl", {}, true, true, false },
 			{ &giAOOnlyCompute, "gi.cs.hlsl", {}, true, true, false, true },
 			{ &centerGIMaskedAOOnlyCompute, "gi.cs.hlsl", { { "CENTER_FULL_PASS", "" } }, false, false, false, true },
@@ -1412,6 +1415,7 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing)
 		shaderInfos.push_back({ &centerStereoSyncAOOnlyCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" }, { "CENTER_DISPATCH", "" } }, false, false, false });
 	}
 	if (HasGIResources()) {
+		shaderInfos.push_back({ &prefilterNormalCompute, "prefilterNormal.cs.hlsl", { { "GI", "" } }, true, false, false });
 		shaderInfos.push_back({ &prefilterRadianceCompute, "prefilterRadiance.cs.hlsl", {} });
 		shaderInfos.push_back({ &radianceDisoccCompute, "radianceDisocc.cs.hlsl", {} });
 		shaderInfos.push_back({ &giCompute, "gi.cs.hlsl", {}, true, true, true, true });
@@ -1460,6 +1464,8 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing)
 	// Optional variants must never retain a previous permutation after failure.
 	giAOOnlyOCUEffectCompute = nullptr;
 	giOCUEffectCompute = nullptr;
+	if (!HasGIResources())
+		prefilterNormalCompute = nullptr;
 	std::vector<winrt::com_ptr<ID3D11ComputeShader>> compiledShaders(shaderInfos.size());
 	bool compilationComplete = true;
 	for (std::size_t i = 0; i < shaderInfos.size(); ++i) {
@@ -1490,7 +1496,7 @@ bool ScreenSpaceGI::ShadersOK()
 	const bool baseShadersOK = texNoise &&
 	                           texWorkingDepth &&
 	                           texPrevGeo &&
-	                           texNormal &&
+	                           texNormal && texNormal->srv && uavNormal[0] &&
 	                           texAo[0] &&
 	                           texAo[1] &&
 	                           texAccumFrames[0] &&
@@ -1501,6 +1507,7 @@ bool ScreenSpaceGI::ShadersOK()
 	const bool runtimeGIActive = !foveatedSsgiActive && IsGIActive();
 	const bool fullGIShadersOK = !runtimeGIActive ||
 	                             (texRadiance &&
+									 uavNormal[1] && uavNormal[2] && uavNormal[3] && uavNormal[4] &&
 									 texRadianceTemp &&
 									 texIlY[0] &&
 									 texIlY[1] &&
@@ -1525,7 +1532,7 @@ bool ScreenSpaceGI::ShadersOK()
 bool ScreenSpaceGI::RequiredShadersOK() const
 {
 	const bool baseShadersOK = prefilterDepthsCompute &&
-	                           prefilterNormalCompute &&
+	                           prefilterNormalAOOnlyCompute &&
 	                           radianceDisoccAOOnlyCompute &&
 	                           giAOOnlyCompute &&
 	                           upsampleAOOnlyCompute &&
@@ -1535,6 +1542,7 @@ bool ScreenSpaceGI::RequiredShadersOK() const
 	const bool runtimeGIActive = !foveatedSsgiActive && IsGIActive();
 	const bool fullGIShadersOK = !runtimeGIActive ||
 	                             (prefilterRadianceCompute &&
+									 prefilterNormalCompute &&
 									 radianceDisoccCompute &&
 									 giCompute &&
 									 blurCompute &&
@@ -1859,7 +1867,9 @@ void ScreenSpaceGI::DrawSSGI()
 		clearOutputsAndReturn();
 		return false;
 	};
-	if (!requireActiveShader(runRadianceDisoccPass, activeRadianceDisoccCompute, "radianceDisocc(active)") ||
+	auto activePrefilterNormalCompute = runILPath ? prefilterNormalCompute.get() : prefilterNormalAOOnlyCompute.get();
+	if (!requireActiveShader(!foveatedSsgiActive, activePrefilterNormalCompute, "prefilterNormal(active)") ||
+		!requireActiveShader(runRadianceDisoccPass, activeRadianceDisoccCompute, "radianceDisocc(active)") ||
 		!requireActiveShader(!foveatedSsgiActive, activeGICompute, "gi(active)") ||
 		!requireActiveShader(blurEnabled, blurCompute.get(), "blur") ||
 		!requireActiveShader(stereoSyncBaseEnabled, activeStereoSyncCompute, "stereoSync(active)") ||
@@ -2152,14 +2162,16 @@ void ScreenSpaceGI::DrawSSGI()
 		resetViews();
 		srvs.at(0) = REX::W32::AsReal(rts[NORMALROUGHNESS].SRV);
 		uavs.at(0) = uavNormal[0].get();
-		uavs.at(1) = uavNormal[1].get();
-		uavs.at(2) = uavNormal[2].get();
-		uavs.at(3) = uavNormal[3].get();
-		uavs.at(4) = uavNormal[4].get();
+		if (runILPath) {
+			uavs.at(1) = uavNormal[1].get();
+			uavs.at(2) = uavNormal[2].get();
+			uavs.at(3) = uavNormal[3].get();
+			uavs.at(4) = uavNormal[4].get();
+		}
 
 		context->CSSetShaderResources(0, 1, srvs.data());
-		context->CSSetUnorderedAccessViews(0, 5, uavs.data(), nullptr);
-		context->CSSetShader(prefilterNormalCompute.get(), nullptr, 0);
+		context->CSSetUnorderedAccessViews(0, runILPath ? 5u : 1u, uavs.data(), nullptr);
+		context->CSSetShader(activePrefilterNormalCompute, nullptr, 0);
 		{
 			CS_GPU_PASS("ScreenSpaceGI::PrefilterNormals");
 			context->Dispatch((internalRes[0] + 15u) >> 4, (internalRes[1] + 15u) >> 4, 1);

@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 
+#include "Features/DynamicCubemaps/ExteriorCapture.h"
 #include "Features/LightLimitFix/ShadowCulling.h"
 #include "Features/LightLimitFix/ShadowCullingDrawScope.h"
 #include "Features/TerrainBlending.h"
@@ -25,38 +26,6 @@ namespace FrameAnnotations
 	namespace
 	{
 		std::atomic_uint32_t renderShadowmasksPhaseDepth{ 0 };
-
-		/** @brief Clears native reflections when the interior cell or exterior worldspace changes. */
-		void ResetWaterReflectionCubemapOnSceneChange()
-		{
-			const auto tes = globals::game::tes;
-			const auto renderer = globals::game::renderer;
-			const auto context = globals::d3d::context;
-			if (!tes || !renderer || !context)
-				return;
-
-			const auto interiorCell = tes->interiorCell;
-			const auto worldSpace = interiorCell ? nullptr : tes->GetRuntimeData2().worldSpace;
-			static const RE::TESObjectCELL* previousInteriorCell = nullptr;
-			static const RE::TESWorldSpace* previousWorldSpace = nullptr;
-			static bool initialized = false;
-			if (initialized && interiorCell == previousInteriorCell && worldSpace == previousWorldSpace)
-				return;
-
-			auto& reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGETS_CUBEMAP::kREFLECTIONS];
-			// Retry the scene transition until every face can be cleared together.
-			for (auto* rtv : reflections.cubeSideRTV)
-				if (!rtv)
-					return;
-
-			const float clear[4]{};
-			for (auto* rtv : reflections.cubeSideRTV)
-				context->ClearRenderTargetView(REX::W32::AsReal(rtv), clear);
-
-			previousInteriorCell = interiorCell;
-			previousWorldSpace = worldSpace;
-			initialized = true;
-		}
 
 		// Shader defines change rarely, so cache their filename suffix instead of
 		// re-deriving and allocating it for every annotated geometry draw.
@@ -440,9 +409,10 @@ namespace FrameAnnotations
 		static void thunk()
 		{
 			CS_GPU_PASS("Water::RenderWaterEffects");
-			ResetWaterReflectionCubemapOnSceneChange();
+			ExteriorCapture::BeforeWater();
 			globals::features::unifiedWater.MaintainReflectionCapture();
 			func();
+			ExteriorCapture::AfterWater();
 		};
 		static inline REL::Relocation<decltype(thunk)> func;
 	};

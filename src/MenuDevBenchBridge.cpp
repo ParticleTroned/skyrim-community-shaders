@@ -11,6 +11,7 @@
 #	include "Features/AdaptiveBalanceGodraySettings.h"
 #	include "Features/AdaptiveBrightness.h"
 #	include "Features/DynamicCubemaps.h"
+#	include "Features/DynamicCubemaps/ExteriorCapture.h"
 #	include "Features/ExtendedMaterials.h"
 #	include "Features/FoliageLighting.h"
 #	include "Features/GrassCollision.h"
@@ -877,6 +878,7 @@ namespace
 									 { "activeResolution", dynamicCubemaps.GetActiveCubemapResolution() },
 									 { "activeMipLevels", dynamicCubemaps.GetActiveCubemapMipLevels() },
 									 { "restartRequired", dynamicCubemaps.IsCubemapResolutionRestartRequired() },
+									 { "exteriorCapture", ExteriorCapture::GetDiagnostics() },
 								 } },
 			{ "depthCullingTemporal", depthCullingTemporalStatus },
 			{ "menuOffsetX", effectiveHMDOffset.x },
@@ -1028,6 +1030,7 @@ namespace
 				if (!cubemaps.loaded)
 					return { { "error", "Dynamic Cubemaps is not loaded" }, { "errorCode", "dynamic_cubemaps_unavailable" } };
 				cubemaps.RequestCaptureRefresh();
+				ExteriorCapture::RequestReset();
 				return { { "ok", true }, { "action", "request_dynamic_cubemap_refresh" }, { "queued", true }, { "persisted", false } };
 			});
 		}
@@ -1978,7 +1981,20 @@ namespace MenuDevBenchBridge
 			                          " set_sky_sync_disabled_worldspaces replaces the entire disabledWorldspaces array without saving or enabling Sky Sync. Accepts at most 128 nonempty editor IDs, each at most 256 UTF-8 bytes and without control characters; case-insensitive duplicates are removed. An empty array clears the exclusions. Invalid input leaves the list unchanged. Active performance measurements block mutation. Applies on the next enabled Sky Sync update on SE/AE/VR, restoring owned light and lens-flare adjustments and resetting caster state when exclusion changes. skySyncWorldspaces in status or the setter response reports the list, last evaluated worldspace and exclusion, and updatePending. In excluded realms, Sky Sync leaves lighting and weather lens flares to the game.";
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("request_dynamic_cubemap_refresh");
 			document["description"] = document["description"].get<std::string>() +
-			                          " request_dynamic_cubemap_refresh queues a render-thread history reset for both cubemap captures. It preserves settings and uses the existing high-priority update cadence. queued acknowledges the request, not completed GPU work or automatic lighting detection. Requires loaded Dynamic Cubemaps; processing waits for rendering and ready resources. Inspect DynamicCubemaps::DetectLighting and Publish profiler passes and screenshots for runtime evidence.";
+			                          " request_dynamic_cubemap_refresh queues render-thread history resets for both cubemap captures and invalidates the outdoor engine fallback. It preserves settings; queued acknowledges the request, not completed GPU work. Requires loaded Dynamic Cubemaps; processing waits for rendering and ready resources. dynamicCubemaps.exteriorCapture in status is the latest synchronized render-thread snapshot: valid means a complete fallback cube, faceMask tracks the next refresh, and reason distinguishes capture, native capture, scheduled pause, engine deferral and unavailable rendering. frame identifies snapshot age; null lastFallbackFrame means no fallback draw in this session. The fallback runs only when native water did not capture, normally one face per frame with a one-second pause after six faces. A refresh that produces no new face invalidates old fallback data and backs off for one second. Ordinary native water capture cadence is unchanged. Diagnostic counters count emitted faces and completed fallback cubes across scene resets; production builds omit this telemetry. Inspect DynamicCubemaps::ExteriorCapture, DetectLighting and Publish profiler passes and screenshots for runtime evidence.";
+			const json exteriorCaptureSchema = {
+				{ "type", { "object", "null" } },
+				{ "properties", { { "reason", { { "type", "string" }, { "enum", { "captured", "native_capture", "scheduled_pause", "engine_deferred", "unavailable" } } } },
+									{ "valid", { { "type", "boolean" } } }, { "objectAllocated", { { "type", "boolean" } } },
+									{ "faceMask", { { "type", "integer" }, { "minimum", 0 }, { "maximum", 63 } } },
+									{ "nextRefreshSeconds", { { "type", "number" } } },
+									{ "renderedFaces", { { "type", "integer" }, { "minimum", 0 } } },
+									{ "completedCubes", { { "type", "integer" }, { "minimum", 0 } } },
+									{ "frame", { { "type", "integer" }, { "minimum", 0 } } },
+									{ "lastFallbackFrame", { { "type", { "integer", "null" } }, { "minimum", 0 } } } } }
+			};
+			document["outputSchema"]["properties"]["dynamicCubemaps"]["properties"]["exteriorCapture"] = exteriorCaptureSchema;
+			document["outputSchema"]["properties"]["status"]["properties"]["dynamicCubemaps"]["properties"]["exteriorCapture"] = exteriorCaptureSchema;
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("reset_menu_layout");
 			document["outputSchema"]["properties"]["status"]["properties"]["menuLayoutResetPending"] = {
 				{ "type", "boolean" }, { "description", "Recovery is queued until the next overlay frame." }

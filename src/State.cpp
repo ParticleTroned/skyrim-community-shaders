@@ -47,6 +47,7 @@
 #include "Features/CSEditor.h"
 #include "Features/CloudShadows.h"
 #include "Features/DynamicCubemaps.h"
+#include "Features/DynamicCubemaps/ExteriorCapture.h"
 #include "Features/FoveatedCommon.h"
 #include "Features/GrassCollision.h"
 #include "Features/InteriorSun.h"
@@ -557,6 +558,7 @@ void State::Draw(bool isCompute)
 			globals::features::grassCollision.ResetRuntimeStateAfterGameLoad();
 			globals::features::skin.ResetRuntimeStateAfterGameLoad();
 			globals::features::cloudShadows.ResetRuntimeStateAfterGameLoad();
+			ExteriorCapture::RequestReset();
 			pendingPostLoadRuntimeReset = false;
 			logger::info("Applied deferred post-load runtime reset");
 		}

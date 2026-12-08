@@ -2261,6 +2261,7 @@ if(BUILD_CONTROLLER_TESTS)
     )
 
     add_controller_test(path_validation_test PathValidation tests/path_validation_test.cpp)
+    add_controller_test(reflection_face_schedule_test ReflectionFaceSchedule tests/reflection_face_schedule_test.cpp)
     add_controller_test(look_profiles_test LookProfiles tests/look_profiles_test.cpp)
     set(_look_profiles_test
         "${CMAKE_CURRENT_BINARY_DIR}/look_profiles_under_test.h"

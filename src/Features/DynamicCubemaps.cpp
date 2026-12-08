@@ -1,4 +1,5 @@
 #include "DynamicCubemaps.h"
+#include "DynamicCubemaps/ExteriorCapture.h"
 #include "Menu/SettingsPage.h"
 #include "Utils/UI.h"
 
@@ -395,6 +396,8 @@ void DynamicCubemaps::PostPostLoad()
 
 RE::BSEventNotifyControl MenuOpenCloseEventHandler::ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*)
 {
+	if (a_event->menuName == RE::LoadingMenu::MENU_NAME || a_event->menuName == RE::MapMenu::MENU_NAME)
+		ExteriorCapture::RequestReset();
 	// When entering a new cell, reset the capture
 	if (a_event->menuName == RE::LoadingMenu::MENU_NAME) {
 		if (!a_event->opening) {
@@ -787,7 +790,7 @@ uint32_t DynamicCubemaps::GetCurrentCubemapCadence() const
 		return kWetnessCubemapCadence;
 	}
 
-	if (fakeReflections) {
+	if (fakeReflections || exteriorReflectionsAvailable) {
 		return kFakeReflectionCubemapCadence;
 	}
 
@@ -807,7 +810,7 @@ bool DynamicCubemaps::ShouldRunCurrentCubemapTask(bool a_cadenceEnabled, bool a_
 	}
 
 	const bool reflectionTask = IsReflectionTask(nextTask);
-	if (a_visibilityThrottleEnabled && reflectionTask && !realActiveReflections && !fakeReflections) {
+	if (a_visibilityThrottleEnabled && reflectionTask && !realActiveReflections && !fakeReflections && !exteriorReflectionsAvailable) {
 		nextTask = NextTask::kCapture;
 		return false;
 	}
@@ -1096,6 +1099,7 @@ void DynamicCubemaps::SetupResources()
 
 void DynamicCubemaps::SetupResourcesImpl()
 {
+	ExteriorCapture::RequestReset();
 	cubemapValid[0] = cubemapValid[1] = false;
 	resetCapture[0] = resetCapture[1] = true;
 	nextTask = NextTask::kCapture;
@@ -1237,8 +1241,9 @@ void DynamicCubemaps::SetupResourcesImpl()
 void DynamicCubemaps::Reset()
 {
 	const auto foveationState = GetDynamicCubemapFoveationState(*this);
-	realActiveReflections = globals::state->activeReflections;
-	activeReflections = realActiveReflections;
+	realActiveReflections = globals::state->activeReflections && !ExteriorCapture::RenderedFallback(globals::state->frameCount);
+	exteriorReflectionsAvailable = ExteriorCapture::HasCapture();
+	activeReflections = realActiveReflections || exteriorReflectionsAvailable;
 
 	if (globals::game::sky)
 		fakeReflections = activeReflections && globals::game::sky->flags.any(RE::Sky::Flags::kHideSky);

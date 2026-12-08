@@ -19,6 +19,7 @@
 
 #include "Features/CSEditor.h"
 #include "Features/DynamicCubemaps.h"
+#include "Features/DynamicCubemaps/ExteriorCapture.h"
 #include "Features/FurShells.h"
 #include "Features/IBL.h"
 #include "Features/ScreenSpaceGI.h"
@@ -33,6 +34,7 @@
 #include "Hooks.h"
 #include "Utils/D3D.h"
 #include "Utils/ResourceName.h"
+#include "Utils/ScopedFlag.h"
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 namespace
@@ -1157,13 +1159,13 @@ void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumula
 
 void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camera, int a2, bool a3, bool a4, bool a5)
 {
-	auto deferred = globals::deferred;
-	auto state = globals::state;
-
-	deferred->ReflectionsPrepasses();
-	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
-	func(camera, a2, a3, a4, a5);
-	state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
+	ExteriorCapture::RenderCubemap(camera, { a2, a3, a4, a5 }, [](RE::NiAVObject* target, const ExteriorCapture::Draw& draw) {
+		CS_GPU_PASS("Engine::ReflectionCubemap");
+		globals::deferred->ReflectionsPrepasses();
+		const Util::ScopedFlag reflections(globals::state->permutationData.ExtraShaderDescriptor,
+			static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections), true);
+		func(target, draw.faceMask, draw.silhouettes, draw.clearScenes, draw.extra);
+	});
 }
 
 void Deferred::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)

@@ -101,6 +101,7 @@ public:
 	ID3D11ShaderResourceView* defaultCubemap = nullptr;
 
 	bool realActiveReflections = false;
+	bool exteriorReflectionsAvailable = false;
 	bool activeReflections = false;
 	bool fakeReflections = false;
 

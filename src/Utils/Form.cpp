@@ -121,31 +121,33 @@ std::string Util::FormEditorIDIndex::Find(const RE::TESForm* form)
 	return entry != editorIDs.end() ? entry->second : "";
 }
 
-std::string Util::GetFormEditorID(const RE::TESForm* form, FormEditorIDIndex* index)
+std::optional<std::string> Util::GetKnownFormEditorID(const RE::TESForm* form)
 {
 	if (!form)
-		return "";
+		return std::nullopt;
 	static const bool directWeatherEditorID = REL::Module::IsAE() && REL::Module::get().version() >= SKSE::RUNTIME_SSE_1_6_1170;
 	const bool capturedWeather = directWeatherEditorID && form->Is(RE::FormType::Weather) && !form->IsDynamicForm();
 	// This loader bypasses the native setter, so its winning override takes precedence over that cache.
 	if (capturedWeather) {
 		if (auto cached = EditorIDCache::Find(form->GetFormID()))
-			return std::move(*cached);
+			return cached;
 	}
 	const char* editorId = form->GetFormEditorID();
 	if (editorId && editorId[0] != '\0')
 		return std::string(editorId);
-	if (index) {
-		auto indexed = index->Find(form);
-		if (!indexed.empty())
-			return indexed;
-	}
-	if (!capturedWeather && !form->IsDynamicForm()) {
-		if (auto cached = EditorIDCache::Find(form->GetFormID()))
-			return std::move(*cached);
-	}
-	if (index)
+	if (!capturedWeather && !form->IsDynamicForm())
+		return EditorIDCache::Find(form->GetFormID());
+	return std::nullopt;
+}
+
+std::string Util::GetFormEditorID(const RE::TESForm* form, FormEditorIDIndex* index)
+{
+	if (auto known = GetKnownFormEditorID(form))
+		return std::move(*known);
+	if (!form)
 		return "";
+	if (index)
+		return index->Find(form);
 
 	// Search the global EditorID map as fallback
 	auto [map, lock] = RE::TESForm::GetAllFormsByEditorID();

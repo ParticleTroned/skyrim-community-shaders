@@ -184,30 +184,34 @@ namespace Skylighting
 
 		sh2 sum = 0;
 		float wsum = 0;
-		for (int i = 0; i < 2; i++)
-			for (int j = 0; j < 2; j++)
-				for (int k = 0; k < 2; k++) {
-					int3 offset = int3(i, j, k);
-					int3 cellID = cell000 + offset;
+		[unroll] for (int i = 0; i < 2; i++)
+			[unroll] for (int j = 0; j < 2; j++)
+				[unroll] for (int k = 0; k < 2; k++)
+		{
+			int3 offset = int3(i, j, k);
+			int3 cellID = cell000 + offset;
+			bool inGrid = all(cellID >= 0) && all((uint3)cellID < arrayDims);
 
-					if (any(cellID < 0) || any((uint3)cellID >= arrayDims))
-						continue;
-
-					float3 probeOffset = offset - trilinearPos;
-					uint3 cellTexID = offset == 0 ? lowerProbe : upperProbe;
-					float tangentWeight = GetProbeTangentWeight(probeOffset, normalWS);
+			float3 probeOffset = offset - trilinearPos;
+			float3 trilinearWeights = 1 - abs(probeOffset);
+			float triWeight = trilinearWeights.x * trilinearWeights.y * trilinearWeights.z;
+			[branch] if (inGrid && triWeight > 0)
+			{
+				uint3 cellTexID = offset == 0 ? lowerProbe : upperProbe;
+				float tangentWeight = GetProbeTangentWeight(probeOffset, normalWS);
 #	if defined(SKYLIGHTING_COVERAGE)
-					tangentWeight = GetRoofAdjustedTangentWeight(tangentWeight, receiverCovered, cellTexID,
-						positionMS, probeOffset, cellSize, roofDepth);
+				tangentWeight = GetRoofAdjustedTangentWeight(tangentWeight, receiverCovered, cellTexID,
+					positionMS, probeOffset, cellSize, roofDepth);
 #	endif
-					float3 trilinearWeights = 1 - abs(probeOffset);
-					float w = trilinearWeights.x * trilinearWeights.y * trilinearWeights.z * tangentWeight;
 
-					sh2 probe = SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], w);
+				float w = triWeight * tangentWeight;
 
-					sum = SphericalHarmonics::Add(sum, probe);
-					wsum += w;
-				}
+				sh2 probe = SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], w);
+
+				sum = SphericalHarmonics::Add(sum, probe);
+				wsum += w;
+			}
+		}
 
 		return SphericalHarmonics::Scale(sum, rcp(wsum + EPSILON_WEIGHT_SUM));
 	}
@@ -254,30 +258,33 @@ namespace Skylighting
 					float shadowSum = 0;
 					float shadowWeightSum = 0;
 
-					for (int i = 0; i < 2; i++)
-						for (int j = 0; j < 2; j++)
-							for (int k = 0; k < 2; k++) {
-								int3 cellOffset = int3(i, j, k);
-								int3 cellID = cell000 + cellOffset;
-								if (any(cellID < 0) || any((uint3)cellID >= arrayDims))
-									continue;
+					[unroll] for (int i = 0; i < 2; i++)
+						[unroll] for (int j = 0; j < 2; j++)
+							[unroll] for (int k = 0; k < 2; k++)
+					{
+						int3 cellOffset = int3(i, j, k);
+						int3 cellID = cell000 + cellOffset;
+						bool inGrid = all(cellID >= 0) && all((uint3)cellID < arrayDims);
 
-								float3 probeOffset = cellOffset - trilinearPos;
-								float3 trilinearWeights = 1 - abs(probeOffset);
-								float triWeight = trilinearWeights.x * trilinearWeights.y * trilinearWeights.z;
-								uint3 cellTexID = cellOffset == 0 ? lowerProbe : upperProbe;
-								float tangentWeight = GetProbeTangentWeight(probeOffset, normalWS);
+						float3 probeOffset = cellOffset - trilinearPos;
+						float3 trilinearWeights = 1 - abs(probeOffset);
+						float triWeight = trilinearWeights.x * trilinearWeights.y * trilinearWeights.z;
+						[branch] if (inGrid && triWeight > 0)
+						{
+							uint3 cellTexID = cellOffset == 0 ? lowerProbe : upperProbe;
+							float tangentWeight = GetProbeTangentWeight(probeOffset, normalWS);
 #		if defined(SKYLIGHTING_COVERAGE)
-								tangentWeight = GetRoofAdjustedTangentWeight(tangentWeight, receiverCovered, cellTexID,
-									positionMS, probeOffset, cellSize, roofDepth);
+							tangentWeight = GetRoofAdjustedTangentWeight(tangentWeight, receiverCovered, cellTexID,
+								positionMS, probeOffset, cellSize, roofDepth);
 #		endif
-								float shWeight = triWeight * tangentWeight;
+							float shWeight = triWeight * tangentWeight;
 
-								shSum = SphericalHarmonics::Add(shSum, SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], shWeight));
-								shWeightSum += shWeight;
-								shadowSum += ShadowVisibilityProbeArray[cellTexID] * triWeight;
-								shadowWeightSum += triWeight;
-							}
+							shSum = SphericalHarmonics::Add(shSum, SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], shWeight));
+							shWeightSum += shWeight;
+							shadowSum += ShadowVisibilityProbeArray[cellTexID] * triWeight;
+							shadowWeightSum += triWeight;
+						}
+					}
 
 					result.Visibility = lerp(1.0, shadowSum / max(shadowWeightSum, EPSILON_WEIGHT_SUM), GetFadeOutFactor(positionMS));
 					result.Probe = SphericalHarmonics::Scale(shSum, rcp(shWeightSum + EPSILON_WEIGHT_SUM));
@@ -342,18 +349,19 @@ namespace Skylighting
 		{
 			int3 offset = int3(i, j, k);
 			int3 cellID = cell000 + offset;
-
-			if (any(cellID < 0) || any((uint3)cellID >= arrayDims))
-				continue;
+			bool inGrid = all(cellID >= 0) && all((uint3)cellID < arrayDims);
 
 			float3 trilinearWeights = 1 - abs(offset - trilinearPos);
 			float w = trilinearWeights.x * trilinearWeights.y * trilinearWeights.z;
 
-			uint3 cellTexID = offset == 0 ? lowerProbe : upperProbe;
-			sh2 probe = SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], w);
+			[branch] if (inGrid && w > 0)
+			{
+				uint3 cellTexID = offset == 0 ? lowerProbe : upperProbe;
+				sh2 probe = SphericalHarmonics::Scale(SkylightingProbeArray[cellTexID], w);
 
-			sum = SphericalHarmonics::Add(sum, probe);
-			wsum += w;
+				sum = SphericalHarmonics::Add(sum, probe);
+				wsum += w;
+			}
 		}
 
 		return SphericalHarmonics::Scale(sum, rcp(wsum + EPSILON_WEIGHT_SUM));

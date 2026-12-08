@@ -7,6 +7,7 @@
 
 #include "imgui_internal.h"
 
+#include "../BoundedColorEdit.h"
 #include "../EditorWindow.h"
 #include "FeatureIssues.h"
 #include "Features/SeasonalWeather.h"
@@ -1997,13 +1998,17 @@ void WeatherWidget::DrawFeatureSettings()
 							float3 value = currentValue.get<float3>();
 							float colorArray[3] = { value.x, value.y, value.z };
 
-							const auto flags = colorVar->HasRange() && colorVar->GetMax() > 1.0f ?
-							                       ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR :
-							                       ImGuiColorEditFlags_None;
-							const bool valueChanged = ImGui::ColorEdit3(varDisplayName.c_str(), colorArray, flags);
-							if (ImGui::IsItemActivated())
+							const bool hdr = colorVar->HasRange() && colorVar->GetMax() > 1.0f;
+							CSXEditor::ColorEditResult edit;
+							if (hdr) {
+								edit = CSXEditor::DrawBoundedColorEdit3(varDisplayName.c_str(), colorArray, colorVar->GetMin(), colorVar->GetMax());
+							} else {
+								edit.changed = ImGui::ColorEdit3(varDisplayName.c_str(), colorArray);
+								edit.activated = ImGui::IsItemActivated();
+							}
+							if (edit.activated)
 								EditorWindow::GetSingleton()->PushUndoState(this);
-							if (valueChanged) {
+							if (edit.changed) {
 								for (auto& component : colorArray)
 									component = Util::ClampFinite(component, colorVar->GetMin(), colorVar->GetMax(), std::clamp(1.0f, colorVar->GetMin(), colorVar->GetMax()));
 								featureJson[varName] = json{ colorArray[0], colorArray[1], colorArray[2] };
@@ -2014,13 +2019,16 @@ void WeatherWidget::DrawFeatureSettings()
 								ImGui::Text("%s", tooltip.c_str());
 							}
 
-							if (ImGui::BeginPopupContextItem()) {
+							if (!hdr && ImGui::BeginPopupContextItem()) {
 								if (ImGui::MenuItem("Reset to Global")) {
-									EditorWindow::GetSingleton()->PushUndoState(this);
-									featureJson.erase(varName);
-									modified = true;
+									edit.reset = true;
 								}
 								ImGui::EndPopup();
+							}
+							if (edit.reset) {
+								EditorWindow::GetSingleton()->PushUndoState(this);
+								featureJson.erase(varName);
+								modified = true;
 							}
 
 						} else if (dynamic_cast<WeatherVariables::Float4Variable*>(var.get())) {

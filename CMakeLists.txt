@@ -6303,6 +6303,21 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_link_libraries(renderdoc_files_test PRIVATE bcrypt)
 
+    add_controller_test(development_conditions_test DevelopmentConditions tests/development_conditions_test.cpp)
+    target_compile_definitions(
+        development_conditions_test
+        PRIVATE DEVBENCH_BRIDGE_ENABLED
+    )
+    target_link_libraries(
+        development_conditions_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    add_controller_test(development_conditions_production_test DevelopmentConditionsProduction tests/development_conditions_production_test.cpp)
+    target_sources(
+        development_conditions_production_test
+        PRIVATE src/Diagnostics/DevelopmentConditions.cpp
+    )
+
     add_controller_test(dev_flags_test DevFlags tests/dev_flags_test.cpp)
     target_sources(dev_flags_test PRIVATE src/Diagnostics/DevFlags.cpp)
     target_compile_definitions(dev_flags_test PRIVATE DEVBENCH_BRIDGE_ENABLED)

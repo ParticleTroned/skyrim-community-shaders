@@ -36,6 +36,7 @@
 #include "TruePBR.h"
 #include "Utils/EditorIDCache.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
+#	include "Diagnostics/DevelopmentConditions.h"
 #	include "Diagnostics/DevFlags.h"
 #	include "Diagnostics/RenderDocFiles.h"
 #	include "Diagnostics/FrameRecorder.h"
@@ -217,6 +218,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			CSX::Diagnostics::RenderDocFiles::InstallDevBench();
 			CSX::Diagnostics::DevFlags::InstallDevBench();
+			CSX::Diagnostics::DevelopmentConditions::InstallDevBench();
 			CSX::Diagnostics::FrameRecorder::InstallDevBench();
 			NvPerf::InstallDevBench();
 #endif
@@ -241,6 +243,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 #ifdef DEVBENCH_BRIDGE_ENABLED
 				CSX::Diagnostics::RenderDocFiles::InstallDevBench();
 				CSX::Diagnostics::DevFlags::InstallDevBench();
+				CSX::Diagnostics::DevelopmentConditions::InstallDevBench();
 				CSX::Diagnostics::FrameRecorder::InstallDevBench();
 				NvPerf::InstallDevBench();
 #endif
@@ -361,6 +364,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				CSX::Diagnostics::Stutters::Install();
 				CSX::Diagnostics::RenderDocFiles::InstallDevBench();
 				CSX::Diagnostics::DevFlags::InstallDevBench();
+				CSX::Diagnostics::DevelopmentConditions::InstallDevBench();
 				CSX::Diagnostics::FrameRecorder::InstallDevBench();
 #endif
 				MenuDevBenchBridge::Install();
@@ -382,6 +386,9 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 		}
 	case SKSE::MessagingInterface::kPreLoadGame:
 		{
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			CSX::Diagnostics::DevelopmentConditions::ResetGame();
+#endif
 			if (errors.empty()) {
 				const bool initialProcessSaveLoad =
 					!g_initialGameEntryConsumed.load(std::memory_order_acquire);
@@ -412,6 +419,9 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 	case SKSE::MessagingInterface::kPostLoadGame:
 	case SKSE::MessagingInterface::kNewGame:
 		{
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			CSX::Diagnostics::DevelopmentConditions::ResetGame();
+#endif
 			if (errors.empty()) {
 				const bool newGame = message->type == SKSE::MessagingInterface::kNewGame;
 				const bool firstGameEntry =

@@ -324,6 +324,39 @@ after Present and can lag the CSX frame. Invalid cycle readings are null;
 CPU milliseconds scaled by the observed TSC rate are estimates. Use the
 raw counters and the existing VR compositor timing for interpretation.
 
+## Development conditions
+
+With `DEVBENCH_BRIDGE=ON`, `communityshaders.development_conditions` provides
+in-place developer setup without adding menu controls. The tool, state and
+lifecycle listeners are compiled out when the bridge is off.
+
+Use contract major 1, minor 0, `clientId`, a fresh `commandId` and action
+`status` to read the current `generation`. Supply it as `expectedGeneration`
+for `apply` or `release`. Identical command retries replay their receipt;
+new observations require a new command ID. Load events and returning to the
+main menu invalidate older generations. Generation zero fails closed.
+
+`apply` requires a loaded player and an open menu for console dispatch. It
+sets speedmult to 500, requests paused time, sets noon and forces weather
+81A without teleporting. Protected menus can defer the pause; inspect the
+observed `timeScale`. `suppressIdleCamera` defaults to true and acquires the
+existing shared suppression lease. Its `cameraStatus` confirms whether the
+game-thread camera update has applied it. False leaves an existing lease
+alone. `release` drops only this tool's camera lease; final restoration runs
+on the next camera update after all owners release. It does **not** restore
+speed, time, weather or AI/collision settings. No configuration is saved.
+
+`toggleAI` and `togglePlayerCollision` default to false. Explicit true
+requires the Console menu open for the first attempt in that generation.
+Each toggle is consumed once, including uncertain dispatch failures. AI is
+global with no selected reference; collision targets the player. The
+original selection is restored unless a reset or menu replacement intervenes;
+`selectionRestore` reports the outcome. A toggle can enable behavior that
+was already disabled. Console dispatch has no success result, so receipts
+report attempted commands and whether dispatch returned, with actual AI
+and collision enabled states left null. Partial failures retain receipts.
+Review observations before repeating setup with a new command ID.
+
 ## Production performance API
 
 The developer bridge's `communityshaders.performance` profile controls

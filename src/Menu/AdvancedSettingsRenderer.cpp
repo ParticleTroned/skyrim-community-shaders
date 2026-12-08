@@ -1136,7 +1136,9 @@ void AdvancedSettingsRenderer::RenderTestingSection()
 		ImGui::Spacing();
 		// Test Conditions button - runs a set of console commands to prepare the player for testing
 		if (ImGui::Button("Test Conditions", { -1, 0 })) {
-			if (auto ui = RE::UI::GetSingleton(); ui && !ui->menuStack.empty() && RE::PlayerCharacter::GetSingleton()) {
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			if (auto ui = RE::UI::GetSingleton(); ui && !ui->menuStack.empty() && player && player->GetParentCell() &&
+												  !globals::state->IsMainOrLoadingMenuOpen(ui) && !globals::state->IsWorldLoadTransitionActive()) {
 				RE::Console::ExecuteCommand("player.setav speedmult 1000");
 				RE::Console::ExecuteCommand("tgm");
 				RE::Console::ExecuteCommand("tcl");

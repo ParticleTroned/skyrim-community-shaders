@@ -20,6 +20,9 @@ cbuffer PerFrameSSS : register(b1)
 	float4 MeanFreePathHuman;
 	uint2 SSSBufferDim;
 	uint2 pad;
+	uint4 SSSDispatchRects[2];
+	uint SSSDispatchSplit;
+	uint3 dispatchPad;
 };
 
 #include "Common/Color.hlsli"
@@ -34,30 +37,23 @@ cbuffer PerFrameSSS : register(b1)
 #endif
 
 [numthreads(8, 8, 1)] void main(uint3 DTid : SV_DispatchThreadID) {
-	// Early exit if dispatch thread is outside screen bounds
-	if (any(DTid.xy >= SSSBufferDim))
+	uint region = DTid.x >= SSSDispatchSplit ? 1 : 0;
+	uint4 rect = SSSDispatchRects[region];
+	DTid.x -= region ? SSSDispatchSplit : 0;
+	DTid.xy += rect.xy;
+	// Rounded groups must never read or write outside their produced region.
+	if (any(DTid.xy >= rect.zw) || any(DTid.xy >= SSSActiveDim) || any(DTid.xy >= SSSBufferDim))
 		return;
 
 	float2 texCoord = (DTid.xy + 0.5) * SharedData::BufferDim.zw;
-	// Preserve padding in the produced diffuse rectangle without sampling inactive masks.
-	if (any(DTid.xy >= SSSActiveDim)) {
-#if defined(BURLEY)
-		SSSRW[DTid.xy] = ColorTexture[DTid.xy];
-#elif defined(HORIZONTAL)
-		float4 color = ColorTexture[DTid.xy];
-		color.rgb = Color::IrradianceToLinear(color.rgb);
-		SSSRW[DTid.xy] = color;
-#endif
-		return;
-	}
 	uint eyeIndex = SSSGetEyeIndex(DTid.xy);
 
 #if defined(BURLEY)
 
 	float sssAmount = saturate(MaskTexture[DTid.xy].x);
 
-	// The temporary is a complete diffuse input. Preserve non-SSS pixels so
-	// composition and copy fallback cannot read stale skin-mask data.
+	// Non-skin pixels inside each produced region must remain valid for
+	// composition and region-copy fallback.
 	if (sssAmount > 0.0) {
 		float humanClass = MaskTexture[DTid.xy].y;
 		bool humanProfile = humanClass > 0.5;
@@ -71,7 +67,7 @@ cbuffer PerFrameSSS : register(b1)
 
 #elif defined(HORIZONTAL)
 
-	float sssAmount = MaskTexture[DTid.xy].x;
+	float sssAmount = saturate(MaskTexture[DTid.xy].x);
 	float humanClass = MaskTexture[DTid.xy].y;
 	bool humanProfile = humanClass > 0.5;
 
@@ -80,7 +76,7 @@ cbuffer PerFrameSSS : register(b1)
 
 #else
 
-	float sssAmount = MaskTexture[DTid.xy].x;
+	float sssAmount = saturate(MaskTexture[DTid.xy].x);
 
 	if (sssAmount > 0.0) {
 		float humanClass = MaskTexture[DTid.xy].y;

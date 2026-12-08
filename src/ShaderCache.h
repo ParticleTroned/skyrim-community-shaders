@@ -934,6 +934,26 @@ namespace SIE
 			MTLandLODBlend = 19,
 		};
 
+		/** Extracts the technique field from a shader descriptor. */
+		static constexpr uint32_t GetTechnique(uint32_t a_descriptor)
+		{
+			return 0x3F & (a_descriptor >> 24);
+		}
+
+		static constexpr uint32_t LightingTechniqueStart = 0x4800002D;
+
+		/** Decodes the lighting technique from a shader descriptor. */
+		static constexpr LightingShaderTechniques GetLightingTechnique(uint32_t a_descriptor)
+		{
+			return static_cast<LightingShaderTechniques>(GetTechnique(a_descriptor));
+		}
+
+		/** Decodes the lighting technique from an engine pass enum. */
+		static constexpr LightingShaderTechniques GetLightingPassTechnique(uint32_t a_passEnum)
+		{
+			return GetLightingTechnique(a_passEnum - LightingTechniqueStart);
+		}
+
 		enum class LightingShaderFlags : uint32_t
 		{
 			VC = 1 << 0,

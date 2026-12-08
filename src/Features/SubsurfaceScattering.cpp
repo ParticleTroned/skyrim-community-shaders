@@ -1,5 +1,8 @@
 #include "SubsurfaceScattering.h"
+
 #include "Menu/SettingsPage.h"
+#include "Upscaling/NeuralRendering/CharacterActorPolicy.h"
+#include "Utils/GeometryBounds.h"
 #include "Utils/UI.h"
 
 #include "Deferred.h"
@@ -384,14 +387,115 @@ void SubsurfaceScattering::CalculateKernel(DiffusionProfile& a_profile, Kernel& 
 	}
 }
 
+void SubsurfaceScattering::SkinBounds::Add(RE::BSGeometry* a_geometry)
+{
+	if (fullScreen)
+		return;
+	if (!a_geometry || count == spheres.size() || a_geometry->GetFlags().any(RE::NiAVObject::Flag::kFixedBound)) {
+		fullScreen = true;
+		return;
+	}
+	const auto& bound = a_geometry->worldBound;
+	if (!(bound.radius > 0) || !std::isfinite(bound.radius) ||
+		!std::isfinite(bound.center.x) || !std::isfinite(bound.center.y) || !std::isfinite(bound.center.z)) {
+		fullScreen = true;
+		return;
+	}
+	spheres[count++] = bound;
+}
+
+SSS::Regions SubsurfaceScattering::GetDispatchRegions() const
+{
+	const auto width = blurCBData.ActiveDim[0], height = blurCBData.ActiveDim[1];
+	const SSS::Regions full{ SSS::Rect{ 0, 0, width, height }, SSS::Rect{} };
+	if (skinBounds.fullScreen || !globals::state || !globals::state->inWorld)
+		return full;
+
+	// The vertical pass needs horizontal results beyond the skin mask. The
+	// near plane bounds every valid scene depth without trusting mesh depth.
+	double verticalPadding = 1;
+	if (settings.SSMode == 0) {
+		const double nearDepth = globals::game::cameraNear ? *globals::game::cameraNear : 0;
+		const double projection = 1.0 / std::tan(blurCBData.SSSS_FOVY * (3.141592653589793 / 360.0));
+		if (!std::isfinite(blurCBData.BaseProfile.x) || !std::isfinite(blurCBData.HumanProfile.x))
+			return full;
+		const double radius = std::max(std::abs(blurCBData.BaseProfile.x), std::abs(blurCBData.HumanProfile.x));
+		if (!(nearDepth > 0) || !std::isfinite(nearDepth) || !std::isfinite(projection) || !std::isfinite(radius))
+			return full;
+		double kernelReach = 0;
+		for (const auto* kernel : { &blurCBData.BaseKernel, &blurCBData.HumanKernel }) {
+			for (const auto& sample : kernel->Sample) {
+				if (!std::isfinite(sample.w))
+					return full;
+				kernelReach = std::max(kernelReach, static_cast<double>(std::abs(sample.w)));
+			}
+		}
+		verticalPadding += std::ceil(kernelReach * radius * std::abs(projection) * height / (3.0 * nearDepth) * 1.001) + 1;
+		if (!std::isfinite(verticalPadding))
+			return full;
+	}
+
+	SSS::Regions regions{};
+	const uint32_t eyeCount = globals::game::isVR ? 2 : 1;
+	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
+		const uint32_t offset = eye ? width / 2 : 0;
+		const uint32_t eyeWidth = eyeCount == 1 ? width : eye ? width - offset :
+		                                                        width / 2;
+		const auto& frame = globals::game::frameBufferCached;
+		const auto& origin = frame.GetCameraPosAdjust(eye);
+		const auto viewProjection = frame.GetCameraViewProjUnjittered(eye).Transpose();
+		const auto rasterProjection = frame.GetCameraViewProj(eye).Transpose();
+		NeuralRendering::CharacterRect combined{};
+		for (uint32_t i = 0; i < skinBounds.count; ++i) {
+			const auto& sphere = skinBounds.spheres[i];
+			const auto box = Util::GeometryBounds::FromCenterExtent(
+				{ sphere.center.x, sphere.center.y, sphere.center.z }, { sphere.radius, sphere.radius, sphere.radius });
+			if (!box.IsValid())
+				return full;
+			std::array<NeuralRendering::CharacterClipPoint, 8> corners{}, rasterCorners{};
+			for (uint32_t corner = 0; corner < 8; ++corner) {
+				const float4 point{
+					(corner & 1 ? box.maximum[0] : box.minimum[0]) - origin.x,
+					(corner & 2 ? box.maximum[1] : box.minimum[1]) - origin.y,
+					(corner & 4 ? box.maximum[2] : box.minimum[2]) - origin.z, 1
+				};
+				const auto clip = DirectX::SimpleMath::Vector4::Transform(point, viewProjection);
+				const auto raster = DirectX::SimpleMath::Vector4::Transform(point, rasterProjection);
+				// Eye-plane intersections and invalid transforms cannot exclude pixels.
+				if (!(clip.w > 0) || !(raster.w > 0))
+					return full;
+				corners[corner] = { clip.x, clip.y, clip.w };
+				rasterCorners[corner] = { raster.x, raster.y, raster.w };
+			}
+			NeuralRendering::CharacterRect projected{};
+			const auto result = NeuralRendering::ResolveCharacterProjectionPair(corners, rasterCorners, eyeWidth, height, projected);
+			if (result == NeuralRendering::CharacterProjectionResult::Uncertain)
+				return full;
+			combined = NeuralRendering::CharacterRegionPolicy::Union(combined, projected);
+			if (combined.minX == 0 && combined.minY == 0 && combined.maxX == eyeWidth && combined.maxY == height)
+				break;
+		}
+		if (combined.IsValid()) {
+			const auto pad = static_cast<uint32_t>(std::min(verticalPadding, static_cast<double>(height)));
+			regions[eye] = {
+				offset + (combined.minX > 0 ? combined.minX - 1 : 0),
+				combined.minY > pad ? combined.minY - pad : 0,
+				offset + std::min(combined.maxX + 1, eyeWidth),
+				std::min(combined.maxY + pad, height)
+			};
+		}
+	}
+	return regions;
+}
+
 SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTargetData& a_main, bool a_deferCopy)
 {
 	if (!settings.EnableSubsurfaceScattering) {
-		validMaterials = false;
+		skinBounds.Clear();
 		return {};
 	}
 
-	if (!validMaterials)
+	if (skinBounds.Empty())
 		return {};
 
 	if (settings.SSMode == 0) {
@@ -403,8 +507,6 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 
 	ZoneScoped;
 	CS_GPU_PASS("SubsurfaceScattering::DrawSSS");
-
-	validMaterials = false;
 
 	const bool submitStageSceneDomain = globals::features::upscaling.loaded && globals::features::upscaling.IsSubmitStageUpscalingActive();
 	const auto sssSize = submitStageSceneDomain ? Util::ConvertToDynamic(globals::state->screenSize, true) : globals::state->screenSize;
@@ -436,8 +538,6 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 	if (!blurUAV || !blurHorizontalTemp->srv || !blurHorizontalTemp->resource)
 		return {};
 
-	auto dispatchCount = Util::GetScreenDispatchCount(true, submitStageSceneDomain);
-
 	{
 		auto cameraData = Util::GetCameraData(0);
 
@@ -458,9 +558,21 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 
 		blurCBData.MeanFreePathBase = settings.MeanFreePathBase;
 		blurCBData.MeanFreePathHuman = settings.MeanFreePathHuman;
-
-		blurCB->Update(blurCBData);
 	}
+
+	blurCBData.DispatchRects = GetDispatchRegions();
+	skinBounds.Clear();
+	SSS::Dispatch dispatchCount(blurCBData.DispatchRects);
+	const SSS::Regions full{ SSS::Rect{ 0, 0, blurCBData.ActiveDim[0], blurCBData.ActiveDim[1] }, SSS::Rect{} };
+	const SSS::Dispatch fullDispatch(full);
+	if (dispatchCount.x * dispatchCount.y >= fullDispatch.x * fullDispatch.y) {
+		blurCBData.DispatchRects = full;
+		dispatchCount = fullDispatch;
+	}
+	if (!dispatchCount.x || !dispatchCount.y)
+		return {};
+	blurCBData.DispatchSplit = dispatchCount.split;
+	blurCB->Update(blurCBData);
 
 	Util::BindGlobalConstantBuffersForCS(context);
 
@@ -512,7 +624,7 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 				}
 			}
 		} else if (settings.SSMode == 1) {
-			// Burley produces the complete diffuse input, including non-skin pixels.
+			// Every pixel inside the produced regions is valid diffuse input.
 			{
 				auto shader = GetComputeShaderBurley();
 				context->CSSetShader(shader, nullptr, 0);
@@ -544,9 +656,7 @@ SSS::DeferredInput SubsurfaceScattering::DrawSSS(const RE::BSGraphics::RenderTar
 		return {};
 
 	SSS::DeferredInput result(context, blurHorizontalTemp->resource.get(), blurHorizontalTemp->srv.get(), blurUAV,
-		REX::W32::AsReal(main.texture),
-		std::min(dispatchCount.x * 8u, static_cast<uint32_t>(globals::state->screenSize.x)),
-		std::min(dispatchCount.y * 8u, static_cast<uint32_t>(globals::state->screenSize.y)), submitStageSceneDomain);
+		REX::W32::AsReal(main.texture), blurCBData.DispatchRects);
 	if (!a_deferCopy)
 		result.Materialize();
 	return result;
@@ -692,6 +802,7 @@ void SubsurfaceScattering::SetupRenderTargetResources()
 
 void SubsurfaceScattering::Reset()
 {
+	skinBounds.Clear();
 	if (auto state = globals::state) {
 		ApplyClampedHumanSkinControls(
 			state->sssHumanMaleIntensity,
@@ -808,6 +919,12 @@ void SubsurfaceScattering::BSLightingShader_SetupSkin(RE::BSRenderPass* a_pass)
 	auto state = globals::state;
 
 	if (deferred->deferredPass) {
+		if (settings.EnableSubsurfaceScattering && a_pass) {
+			using Technique = SIE::ShaderCache::LightingShaderTechniques;
+			const auto technique = SIE::ShaderCache::GetLightingPassTechnique(a_pass->passEnum);
+			if (technique == Technique::Facegen || technique == Technique::FacegenRGBTint || technique == Technique::Hair)
+				skinBounds.Add(a_pass->geometry);
+		}
 		bool isBeastRace = true;
 		bool isFemale = false;
 
@@ -825,8 +942,6 @@ void SubsurfaceScattering::BSLightingShader_SetupSkin(RE::BSRenderPass* a_pass)
 					}
 				}
 			}
-
-			validMaterials = true;
 		}
 
 		state->permutationData.ExtraShaderDescriptor &= ~((uint)State::ExtraShaderDescriptors::IsBeastRace | (uint)State::ExtraShaderDescriptors::IsFemale);

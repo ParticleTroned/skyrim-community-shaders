@@ -233,10 +233,10 @@ namespace
 	}
 
 	SSS::DeferredInput Pending(ID3D11DeviceContext* context, const Texture& source, const Texture& target,
-		UINT producedWidth = width, UINT producedHeight = height, bool region = false)
+		const SSS::Regions& regions = SSS::Regions{ SSS::Rect{ 0, 0, width, height }, SSS::Rect{} })
 	{
 		return { context, source.resource.Get(), source.srv.Get(), source.uav.Get(), target.resource.Get(),
-			producedWidth, producedHeight, region };
+			regions };
 	}
 
 	void CheckLifetime(ID3D11Device* device, ID3D11DeviceContext* context)
@@ -265,9 +265,9 @@ namespace
 			input.Materialize();
 		}
 		Require(target.Read(device, context) == expected, "Consumed input overwrote composition");
-		for (int reason = 0; reason != 4; ++reason) {
+		for (int reason = 1; reason != 4; ++reason) {
 			Clear(context, target, { 1, 1, 1, 1 });
-			auto input = Pending(context, source, target, reason == 0 ? width - 1 : width);
+			auto input = Pending(context, source, target);
 			auto control = input.Prepare(reason == 1 ? other.uav.Get() : reason == 2 ? nullptr :
 																					   target.uav.Get(),
 				reason == 3 ? width - 1 : width, height);
@@ -292,6 +292,39 @@ namespace
 		Require(target.Read(device, context) == expected, "Resource recreation invalidated the retained result");
 	}
 
+	void CheckPartialCopy(ID3D11Device* device, ID3D11DeviceContext* context)
+	{
+		Texture source(device, DXGI_FORMAT_R32G32B32A32_FLOAT), target(device, source.desc.Format);
+		const Pixel produced{ 3, 5, 7, 0.75f }, original{ 1, 2, 4, 0.5f };
+		const SSS::Regions regions{ SSS::Rect{ 2, 1, 7, 5 }, SSS::Rect{ width / 2 + 1, 3, width - 2, height - 1 } };
+		Clear(context, source, produced);
+		Clear(context, target, original);
+		{
+			auto input = Pending(context, source, target, regions);
+			const auto control = input.Prepare(target.uav.Get(), width, height);
+			Require(control.enabled && control.regions == regions, "Partial handoff lost exact regions");
+			input.Materialize();
+		}
+		const auto bytes = target.Read(device, context);
+		for (UINT y = 0; y < height; ++y) {
+			for (UINT x = 0; x < width; ++x) {
+				Pixel actual{};
+				std::memcpy(actual.data(), bytes.data() + (y * width + x) * sizeof(Pixel), sizeof(Pixel));
+				bool inside = false;
+				for (const auto& rect : regions)
+					inside |= x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+				Require(actual == (inside ? produced : original), "Partial copy overwrote a gap, border or other eye");
+			}
+		}
+		const auto expected = bytes;
+		for (const auto& invalid : { SSS::Regions{}, SSS::Regions{ SSS::Rect{ 0, 0, width + 1, height }, SSS::Rect{} } }) {
+			auto input = Pending(context, source, target, invalid);
+			Require(!input.View() && !input.Prepare(target.uav.Get(), width, height).enabled, "Invalid production footprint accepted");
+			input.Materialize();
+			Require(target.Read(device, context) == expected, "Invalid regions copied unproduced pixels");
+		}
+	}
+
 	void CheckViews(ID3D11Device* device, ID3D11DeviceContext* context)
 	{
 		for (bool srgb : { false, true }) {
@@ -305,7 +338,7 @@ namespace
 			ComPtr<ID3D11ShaderResourceView> view;
 			Check(device->CreateShaderResourceView(source.resource.Get(), &alternate, view.GetAddressOf()));
 			Util::SetResourceName(view.Get(), "SSSDeferredTest::Alternate SRV");
-			SSS::DeferredInput input(context, source.resource.Get(), view.Get(), source.uav.Get(), target.resource.Get(), width, height, false);
+			SSS::DeferredInput input(context, source.resource.Get(), view.Get(), source.uav.Get(), target.resource.Get(), SSS::Regions{ SSS::Rect{ 0, 0, width, height }, SSS::Rect{} });
 			Require(!input.Prepare(target.uav.Get(), width, height).enabled, "Incompatible typed interpretation accepted");
 			Require(!input.View(), "Incompatible SRV survived materialization");
 			if (!srgb) {
@@ -360,6 +393,77 @@ namespace
 		}
 	};
 
+	void CheckSeparableRegions(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reverse)
+	{
+		std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" }, { "FRAMEBUFFER", "1" } };
+		if (vr)
+			defines.push_back({ "VR", "1" });
+		if (reverse)
+			defines.push_back({ "REVERSE_Z", "1" });
+		Shader vertical(device, L"features/Subsurface Scattering/Shaders/SubsurfaceScattering/SeparableSSSCS.hlsl", defines);
+		defines.push_back({ "HORIZONTAL", "1" });
+		Shader horizontal(device, L"features/Subsurface Scattering/Shaders/SubsurfaceScattering/SeparableSSSCS.hlsl", defines);
+		const SSS::Regions core{ SSS::Rect{ 3, 5, 8, 9 }, SSS::Rect{ 19, 4, 25, 8 } };
+		const SSS::Regions padded{ SSS::Rect{ 2, 2, 9, 12 }, SSS::Rect{ 18, 1, 26, 11 } };
+		std::array<Pixel, width * height> colors{}, masks{}, depths{};
+		for (UINT y = 0; y < height; ++y) {
+			for (UINT x = 0; x < width; ++x) {
+				const auto i = y * width + x;
+				colors[i] = { float(x + 1) / width, float(y + 1) / height, 0.1f, 0.5f };
+				depths[i] = { 0.5f, 0, 0, 0 };
+				for (UINT eye = 0; eye < 2; ++eye) {
+					const auto& rect = core[eye];
+					if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom)
+						masks[i] = { 1, float(eye), 0, 0 };
+				}
+			}
+		}
+		Texture original(device, DXGI_FORMAT_R32G32B32A32_FLOAT, width, height, colors.data());
+		Texture mask(device, original.desc.Format, width, height, masks.data()), depth(device, original.desc.Format, width, height, depths.data());
+		std::vector<std::byte> expected;
+		for (bool cropped : { false, true }) {
+			Texture main(device, original.desc.Format), temporary(device, original.desc.Format);
+			context->CopyResource(main.resource.Get(), original.resource.Get());
+			Clear(context, temporary, { 1000, 2000, 3000, 1 });
+			const auto regions = cropped ? padded : SSS::Regions{ SSS::Rect{ 0, 0, width, height }, SSS::Rect{} };
+			const SSS::Dispatch dispatch(regions);
+			for (const Shader* shader : { &horizontal, &vertical }) {
+				ConstantBuffer shared(device, shader->reflection.Get(), "SharedData::SharedData");
+				ConstantBuffer feature(device, shader->reflection.Get(), "SharedData::FeatureData");
+				ConstantBuffer sss(device, shader->reflection.Get(), "PerFrameSSS");
+				shared.SetVariable("SharedData::CameraData", Pixel{ 1, 1, 0, 100 });
+				feature.SetMember("SharedData::linearLightingSettings", "enableLinearLighting", 0u);
+				sss.SetVariable("SSSS_FOVY", 90.0f);
+				sss.SetVariable("BaseProfile", Pixel{ 8, 1, 0, 0 });
+				sss.SetVariable("HumanProfile", Pixel{ 8, 1, 0, 0 });
+				sss.SetVariable("SSSActiveDim", std::array{ width, height });
+				sss.SetVariable("SSSBufferDim", std::array{ width, height });
+				sss.SetVariable("SSSDispatchRects", regions);
+				sss.SetVariable("SSSDispatchSplit", dispatch.split);
+				std::array<Pixel, 42> kernels{};
+				for (unsigned i = 0; i < kernels.size(); ++i)
+					kernels[i] = { 1.0f / 21, 1.0f / 21, 1.0f / 21, i % 21 == 0 ? 0.0f : i % 2 ? -3.0f :
+																								 3.0f };
+				sss.SetVariable("Kernels", kernels);
+				shared.Bind(context);
+				feature.Bind(context);
+				sss.Bind(context);
+				ID3D11ShaderResourceView* inputs[]{ shader == &horizontal ? main.srv.Get() : temporary.srv.Get(), depth.srv.Get(), mask.srv.Get() };
+				context->CSSetShaderResources(0, 3, inputs);
+				auto* output = shader == &horizontal ? temporary.uav.Get() : main.uav.Get();
+				context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+				context->CSSetShader(shader->shader.Get(), nullptr, 0);
+				context->Dispatch(dispatch.x, dispatch.y, 1);
+				context->ClearState();
+			}
+			const auto actual = main.Read(device, context);
+			if (!cropped)
+				expected = actual;
+			else
+				Require(actual == expected, "Separable cropped dispatch read stale intermediate halo or crossed eyes");
+		}
+	}
+
 	void CheckComposition(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reverse, bool linear, bool gi, DXGI_FORMAT format)
 	{
 		std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" }, { "FRAMEBUFFER", "1" }, { "TERRAIN_BLENDING", "1" } };
@@ -409,13 +513,25 @@ namespace
 		Clear(context, masks2, {});
 		Clear(context, giTexture, { 0.2f, 0, 0, 0 });
 
-		for (int domain = 0; domain != 3; ++domain) {
+		for (int domain = 0; domain != 5; ++domain) {
 			const bool cropped = domain == 1;
 			const UINT tempWidth = cropped ? 17 : width, tempHeight = cropped ? 9 : height;
 			const UINT groupsX = domain == 2 ? 2 : (tempWidth + 7) / 8, groupsY = (tempHeight + 7) / 8;
 			const float ratioX = cropped ? 16.6f / width : domain == 2 ? 16.0f / width :
 			                                                             1.0f;
 			const float ratioY = cropped ? 8.6f / height : 1.0f;
+			const UINT activeWidth = domain == 2 ? 16 : tempWidth;
+			SSS::Regions regions{ SSS::Rect{ 0, 0, activeWidth, tempHeight }, SSS::Rect{} };
+			if (domain >= 3) {
+				regions = { SSS::Rect{ 2, 1, 7, 5 }, SSS::Rect{ width / 2 + 1, 3, width - 2, height - 1 } };
+				if (domain == 4)
+					regions[0] = {};
+			}
+			const SSS::Dispatch dispatch(regions);
+			sss.SetVariable("SSSActiveDim", std::array{ activeWidth, tempHeight });
+			sss.SetVariable("SSSBufferDim", std::array{ tempWidth, tempHeight });
+			sss.SetVariable("SSSDispatchRects", regions);
+			sss.SetVariable("SSSDispatchSplit", dispatch.split);
 			for (auto* constants : { &burleyConstants, &compositeConstants }) {
 				constants->frame.SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ ratioX, ratioY, ratioX, ratioY });
 				constants->frame.SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1 / ratioX, 1 / ratioY, ratioX, ratioX });
@@ -430,8 +546,38 @@ namespace
 			auto* output = temp.uav.Get();
 			context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
 			context->CSSetShader(burley.shader.Get(), nullptr, 0);
-			context->Dispatch(groupsX, groupsY, 1);
+			context->Dispatch(dispatch.x, dispatch.y, 1);
 			context->ClearState();
+
+			Texture reference(device, format, tempWidth, tempHeight);
+			Clear(context, reference, { 1000, 2000, 3000, 0.25f });
+			const SSS::Regions full{ SSS::Rect{ 0, 0, activeWidth, tempHeight }, SSS::Rect{} };
+			sss.SetVariable("SSSDispatchRects", full);
+			sss.SetVariable("SSSDispatchSplit", (activeWidth + 7) / 8 * 8);
+			burleyConstants.Bind(context);
+			sss.Bind(context);
+			context->CSSetShaderResources(0, 5, inputs);
+			output = reference.uav.Get();
+			context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+			context->CSSetShader(burley.shader.Get(), nullptr, 0);
+			context->Dispatch((activeWidth + 7) / 8, (tempHeight + 7) / 8, 1);
+			context->ClearState();
+			const auto actualPixels = temp.Read(device, context), referencePixels = reference.Read(device, context);
+			const auto pixelBytes = actualPixels.size() / (tempWidth * tempHeight);
+			Texture sentinel(device, format, tempWidth, tempHeight);
+			Clear(context, sentinel, { 1000, 2000, 3000, 0.25f });
+			const auto sentinelPixels = sentinel.Read(device, context);
+			for (UINT y = 0; y < tempHeight; ++y) {
+				for (UINT x = 0; x < tempWidth; ++x) {
+					bool inside = false;
+					for (const auto& rect : regions)
+						inside |= x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+					const auto offset = (y * tempWidth + x) * pixelBytes;
+					const auto& expectedPixels = inside ? referencePixels : sentinelPixels;
+					Require(std::memcmp(actualPixels.data() + offset, expectedPixels.data() + offset, pixelBytes) == 0,
+						"Cropped Burley changed produced values or wrote its dispatch tail");
+				}
+			}
 
 			std::array<std::vector<std::byte>, 3> expected;
 			std::vector<std::byte> captureInput;
@@ -442,14 +588,14 @@ namespace
 				Clear(context, motion, { 0.3f, -0.7f, 0, 0 });
 				// Keep the baseline independent of the handoff's copy and rectangle logic.
 				if (route == 0) {
-					if (cropped) {
-						const D3D11_BOX box{ 0, 0, 0, tempWidth, tempHeight, 1 };
-						context->CopySubresourceRegion(main.resource.Get(), 0, 0, 0, 0, temp.resource.Get(), 0, &box);
-					} else {
-						context->CopyResource(main.resource.Get(), temp.resource.Get());
+					for (const auto& rect : regions) {
+						if (rect.Empty())
+							continue;
+						const D3D11_BOX box{ rect.left, rect.top, 0, rect.right, rect.bottom, 1 };
+						context->CopySubresourceRegion(main.resource.Get(), 0, rect.left, rect.top, 0, reference.resource.Get(), 0, &box);
 					}
 				}
-				auto input = route == 0 ? SSS::DeferredInput{} : Pending(context, temp, main, std::min(width, groupsX * 8), std::min(height, groupsY * 8), cropped);
+				auto input = route == 0 ? SSS::DeferredInput{} : Pending(context, temp, main, regions);
 				if (route == 2)
 					input.Materialize();
 				if (route == 0)
@@ -457,7 +603,7 @@ namespace
 				if (route == 2)
 					Require(main.Read(device, context) == captureInput, "Capture/detector MAIN input changed");
 				auto data = input.Prepare(main.uav.Get(), std::min(width, groupsX * 8), std::min(height, groupsY * 8));
-				Require(bool(data.enabled) == (route == 1 && domain != 2), "Unexpected direct eligibility");
+				Require(bool(data.enabled) == (route == 1), "Unexpected direct eligibility");
 				std::memcpy(control.bytes.data(), &data, sizeof(data));
 				compositeConstants.Bind(context);
 				control.Bind(context);
@@ -496,6 +642,10 @@ int main()
 		CheckControlUpload(device.Get(), context.Get());
 		CheckLifetime(device.Get(), context.Get());
 		CheckViews(device.Get(), context.Get());
+		CheckPartialCopy(device.Get(), context.Get());
+		for (bool vr : { false, true })
+			for (bool reverse : { false, true })
+				CheckSeparableRegions(device.Get(), context.Get(), vr, reverse);
 		for (bool vr : { false, true })
 			for (bool reverse : { false, true })
 				for (bool linear : { false, true })

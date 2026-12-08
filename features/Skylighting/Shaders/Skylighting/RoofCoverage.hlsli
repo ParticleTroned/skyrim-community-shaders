@@ -71,7 +71,8 @@ namespace Skylighting
 		/** Open probes below the receiver's roof remain valid neighbors. */
 		bool ProbeIsAboveRoof(uint3 probeIndex, float3 probePositionMS, float roofDepth)
 		{
-			return ((ProbeState[probeIndex] >> STATE_SHIFT) & 3u) == OPEN && Project(probePositionMS).z < roofDepth;
+			[branch] if (((ProbeState[probeIndex] >> STATE_SHIFT) & 3u) == OPEN) return Project(probePositionMS).z < roofDepth;
+			return false;
 		}
 #endif
 	}

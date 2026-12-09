@@ -1,4 +1,5 @@
 #pragma once
+#include "Features/TextureStreaming/MaterialDemandCache.h"
 
 #include "Features/TextureStreaming/Categories.h"
 #include "Features/TextureStreaming/RememberedSizes.h"
@@ -75,6 +76,7 @@ namespace
 	{
 		struct State
 		{
+			StreamingTextures::MaterialDemandCache materialDemand;
 			struct Record
 			{
 				Engine* engine = nullptr;
@@ -87,6 +89,8 @@ namespace
 				bool protectedConsumer = false;
 				std::shared_ptr<void> loadLifetime;
 				std::uint64_t stableSince = 0, retryAfter = 0;
+				Policy::AdmissionRetry admissionRetry;
+				Policy::RestorationHold restorationHold;
 			};
 			struct Transaction
 			{
@@ -256,6 +260,8 @@ void CheckStreamingPublication(ID3D11Device* device, ID3D11DeviceContext* contex
 				auto* old = f.engine.resourceView;
 				const auto expected = f.work.upload.desc;
 				f.state.Publish(f.record, f.work);
+				RequirePublication(target ? !f.record.restorationHold.restoredAtMs : f.record.restorationHold.restoredAtMs == f.record.stableSince,
+					"Publication failed to distinguish restoration protection from reduction");
 				RequirePublication(f.work.replacementCommitted && !f.state.cancelled && f.work.oldView.Get() == old,
 					"Unavailable engine metadata blocked publication or lost retirement ownership");
 				RequirePublication(f.engine.width == (fields & 1 ? expected.Width : 0) &&

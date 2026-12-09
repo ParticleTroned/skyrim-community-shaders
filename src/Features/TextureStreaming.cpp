@@ -8,6 +8,7 @@
 #include "TextureStreaming/Diagnostics.h"
 #include "TextureStreaming/GeometryDemand.h"
 #include "TextureStreaming/LoadHooks.h"
+#include "TextureStreaming/MaterialDemandCache.h"
 #include "TextureStreaming/Preview.h"
 #include "TextureStreaming/RestorationCache.h"
 #include "TextureStreaming/RestorationPriority.h"
@@ -30,14 +31,17 @@
 #	include "TextureStreaming/TracyDiagnostics.h"
 #	include <cstdio>
 #endif
+#include <RE/P/PlayerCharacter.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -57,8 +61,6 @@ namespace
 	using Exclusion = Diagnostics::Exclusion;
 	constexpr auto streamingConflictWarning = "SPS is active, so CSX texture streaming is inactive. Disable SPS and restart the game to use CSX texture streaming.";
 	constexpr std::size_t maximumRecords = 16384, maximumConsumers = 256, maximumFrontier = 16384;
-	constexpr std::size_t maximumReducedTextures = 512;
-	constexpr std::uint64_t uploadBytesPerFrame = 4 * Policy::MiB;
 
 	/** Visits used child slots, rejecting implausible addresses and inventory overflow before retention. */
 	template <class Children, class Visitor>
@@ -281,6 +283,7 @@ namespace
 		ComPtr<ID3D11Query> preparedRetirement;
 		std::uint32_t imageFirstMip = 0;
 		std::uint64_t headerHash = 0, fileBytes = 0;
+		bool sourceRejected = false;
 		std::string error;
 
 #if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
@@ -345,13 +348,72 @@ namespace
 		StreamingTextures::TracyDiagnostics::GetSnapshot();
 #endif
 		const bool healthy = memory.ullAvailPhys >= Policy::SystemMemoryReserveBytes &&
-		                     memory.ullAvailPageFile >= Policy::SystemMemoryReserveBytes + 2 * Policy::MaximumPayloadBytes;
+		                     memory.ullAvailPageFile >= Policy::SystemMemoryReserveBytes + Policy::CacheCommitReserveBytes;
 		if (!healthy)
 			cache.Clear(true);
 		return { memory.ullAvailPageFile, healthy };
 	}
 
-	ReadResult ReadDDS(ReadRequest request, StreamingTextures::RestorationCache& cache)
+	void CheckReaderCancellation(std::stop_token stop)
+	{
+		if (stop.stop_requested())
+			throw std::runtime_error("DDS preparation was cancelled");
+	}
+
+	/** Preserve DDS bytes through bounded reads and non-seekable archive streams. */
+	std::uint64_t ReadDDSRange(RE::BSResourceNiBinaryStream& stream, const ReadRequest& request,
+		std::span<const std::uint8_t> header, std::uint64_t fileBytes, std::uint64_t offset, std::span<std::uint8_t> output,
+		StreamingTextures::RestorationCache& cache, std::stop_token stop)
+	{
+		const auto read = [stop](auto& source, std::span<std::uint8_t> bytes) {
+			while (!bytes.empty()) {
+				CheckReaderCancellation(stop);
+				const auto count = static_cast<std::uint32_t>(std::min<std::size_t>(bytes.size(), 16 * Policy::MiB));
+				if (!source.read(bytes.data(), count))
+					throw std::runtime_error("DDS mip-range payload read was incomplete");
+				bytes = bytes.subspan(count);
+			}
+		};
+		auto position = static_cast<std::uint64_t>(stream.tell());
+		if (header.size() > 148 || offset < header.size() || offset < position || offset > fileBytes || output.size() > fileBytes - offset)
+			throw std::runtime_error("DDS mip range is outside the buffered source");
+		while (position < offset) {
+			CheckReaderCancellation(stop);
+			const auto step = static_cast<std::int32_t>(std::min<std::uint64_t>(offset - position, INT32_MAX));
+			stream.seek(step);
+			const auto next = static_cast<std::uint64_t>(stream.tell());
+			if (next != position + step)
+				break;
+			position = next;
+		}
+		if (stream.tell() == offset) {
+			read(stream, output);
+			return output.size();
+		}
+		// Archive decompression may prevent seeking; reopen and verify identity before discarding the prefix.
+		CheckReaderCancellation(stop);
+		RE::BSResourceNiBinaryStream fallback(request.path);
+		std::array<std::uint8_t, 148> repeated{};
+		if (!fallback.good() || !fallback.stream)
+			throw std::runtime_error("DDS source could not be reopened for sequential reading");
+		const bool changedSize = fallback.stream->totalSize != fileBytes;
+		if (!changedSize && !fallback.read(repeated.data(), static_cast<std::uint32_t>(header.size())))
+			throw std::runtime_error("Reopened DDS source header read was incomplete");
+		if (changedSize || std::memcmp(repeated.data(), header.data(), header.size()) != 0) {
+			cache.Invalidate(request.serial, request.cacheGeneration);
+			throw std::runtime_error("DDS source changed while reopening its mip range");
+		}
+		std::array<std::uint8_t, 64 * 1024> discard;
+		for (auto remaining = offset - header.size(); remaining;) {
+			const auto count = std::min<std::uint64_t>(remaining, discard.size());
+			read(fallback, std::span(discard).first(static_cast<std::size_t>(count)));
+			remaining -= count;
+		}
+		read(fallback, output);
+		return offset + output.size();
+	}
+
+	ReadResult ReadDDS(ReadRequest request, StreamingTextures::RestorationCache& cache, std::stop_token stop = {})
 	{
 #ifdef TRACY_SUPPORT
 		ZoneScopedN("TextureStreaming::ReadDDS");
@@ -364,6 +426,7 @@ namespace
 		ReadResult result;
 		result.request = std::move(request);
 		try {
+			CheckReaderCancellation(stop);
 			if (result.request.kind == ReadKind::Restore &&
 				(result.request.drop >= result.request.full.MipLevels || result.request.drop > Policy::MaximumDrop))
 				throw std::runtime_error("DDS restoration mip range is invalid");
@@ -416,8 +479,10 @@ namespace
 				cache.Invalidate(result.request.serial, result.request.cacheGeneration);
 				cached = {};
 			}
-			if (size < 128 || size > Policy::MaximumPayloadBytes)
+			if (size < 128 || size > Policy::MaximumPayloadBytes) {
+				result.sourceRejected = true;
 				throw std::runtime_error("DDS payload exceeds the bounded reader contract");
+			}
 			std::array<std::uint8_t, 148> header{};
 			const auto headerBytes = std::min<std::size_t>(size, header.size());
 			{
@@ -443,8 +508,10 @@ namespace
 				cached = {};
 			}
 			if (result.request.kind == ReadKind::ValidateSource) {
-				if (!StreamingTextures::MatchesDDSHeader(headerSpan, size, result.request.full))
-					throw std::runtime_error("DDS source header no longer matches the original texture contract");
+				if (!StreamingTextures::MatchesDDSHeader(headerSpan, size, result.request.full)) {
+					result.sourceRejected = true;
+					throw std::runtime_error("DDS source layout is incompatible with the tracked texture");
+				}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 				asset.Bytes(headerBytes);
 				asset.Result(true);
@@ -453,9 +520,12 @@ namespace
 			}
 			const auto endMip = cached.image ? cached.firstMip : result.request.full.MipLevels;
 			const auto range = StreamingTextures::DDSRangeForMips(headerSpan, size, result.request.full, result.request.drop, endMip);
-			if (!range)
-				throw std::runtime_error("DDS source no longer matches the restoration range contract");
+			if (!range) {
+				result.sourceRejected = true;
+				throw std::runtime_error("DDS source layout is incompatible with the restoration mip range");
+			}
 			const auto pixelBytes = StreamingTextures::LogicalBytes(result.request.full, result.request.drop);
+			CheckReaderCancellation(stop);
 			if (!pixelBytes || memory.availableCommit < Policy::SystemMemoryReserveBytes + pixelBytes)
 				throw std::runtime_error("Insufficient system commit headroom for DDS restoration");
 #ifdef TRACY_SUPPORT
@@ -469,7 +539,7 @@ namespace
 				ZoneValue(pixelBytes);
 #endif
 				const auto& full = result.request.full;
-				if (FAILED(image->Initialize2D(full.Format, full.Width >> result.request.drop, full.Height >> result.request.drop, 1, full.MipLevels - result.request.drop)) ||
+				if (FAILED(image->Initialize2D(full.Format, std::max(1u, full.Width >> result.request.drop), std::max(1u, full.Height >> result.request.drop), 1, full.MipLevels - result.request.drop)) ||
 					image->GetPixelsSize() != pixelBytes)
 					throw std::runtime_error("DDS restoration payload allocation failed");
 			}
@@ -478,7 +548,7 @@ namespace
 #endif
 			// Legacy DDS probes include payload bytes that must not require a backward seek.
 			const auto prefixBytes = range->offset < headerBytes ? std::min<std::uint64_t>(range->bytes, headerBytes - range->offset) : 0;
-			const auto readBytes = range->bytes - prefixBytes;
+			auto readBytes = range->bytes - prefixBytes;
 			{
 #ifdef TRACY_SUPPORT
 				ZoneScopedN("TextureStreaming::ReadPayload");
@@ -486,18 +556,9 @@ namespace
 #endif
 				if (prefixBytes)
 					std::memcpy(image->GetPixels(), header.data() + range->offset, static_cast<std::size_t>(prefixBytes));
-				if (readBytes) {
-					const auto readOffset = range->offset + prefixBytes;
-					const auto position = stream.tell();
-					if (readOffset < position)
-						throw std::runtime_error("DDS mip range precedes the buffered source prefix");
-					if (readOffset > position)
-						stream.seek(static_cast<std::int32_t>(readOffset - position));
-					if (stream.tell() != readOffset)
-						throw std::runtime_error("DDS mip-range seek was incomplete");
-					if (!stream.read(image->GetPixels() + prefixBytes, static_cast<std::uint32_t>(readBytes)))
-						throw std::runtime_error("DDS mip-range payload read was incomplete");
-				}
+				if (readBytes)
+					readBytes = ReadDDSRange(stream, result.request, headerSpan, size, range->offset + prefixBytes,
+						std::span(image->GetPixels() + prefixBytes, static_cast<std::size_t>(readBytes)), cache, stop);
 			}
 #if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 			result.sourceBytesRead += readBytes;
@@ -510,6 +571,7 @@ namespace
 				ZoneScopedN("TextureStreaming::CopyCachedMips");
 #endif
 				for (auto mip = cached.firstMip; mip < result.request.full.MipLevels; ++mip) {
+					CheckReaderCancellation(stop);
 					const auto* from = cached.image->GetImage(mip - cached.firstMip, 0, 0);
 					const auto* to = image->GetImage(mip - result.request.drop, 0, 0);
 					if (!from || !to || from->width != to->width || from->height != to->height || from->rowPitch != to->rowPitch || from->slicePitch != to->slicePitch)
@@ -517,6 +579,7 @@ namespace
 					std::memcpy(to->pixels, from->pixels, from->slicePitch);
 				}
 			}
+			CheckReaderCancellation(stop);
 			if (!StreamingTextures::MatchesDDS(*image, result.request.full, result.request.drop))
 				throw std::runtime_error("DDS mip chain is invalid or incomplete");
 			result.image = std::move(image);
@@ -546,13 +609,18 @@ namespace
 		return result;
 	}
 
-	ReadResult PrepareRequest(ReadRequest request, StreamingTextures::RestorationCache& cache)
+	ReadResult PrepareRequest(ReadRequest request, StreamingTextures::RestorationCache& cache, std::stop_token stop = {})
 	{
 		ReadResult result;
 		if (request.sourceValidated)
 			result.request = std::move(request);
 		else
-			result = ReadDDS(std::move(request), cache);
+			result = ReadDDS(std::move(request), cache, stop);
+		if (stop.stop_requested()) {
+			result.image.reset();
+			result.error = "DDS preparation was cancelled";
+			return result;
+		}
 #ifdef TRACY_SUPPORT
 		TraceRequest(result.request, result.error.empty() ? "reader_ready" : "read_failed", &result);
 #endif
@@ -612,7 +680,7 @@ namespace
 						lock.unlock();
 						ReadResult value;
 						try {
-							value = PrepareRequest(std::move(request), cache);
+							value = PrepareRequest(std::move(request), cache, stop);
 						} catch (const std::exception& error) {
 							value.request.serial = request.serial;
 							value.request.epoch = request.epoch;
@@ -643,6 +711,7 @@ namespace
 		}
 		StreamingTextures::RestorationCache::Snapshot CacheStatus() const { return cache.GetStatus(); }
 		void ClearCache(bool onlyIfPopulated = false) { cache.Clear(onlyIfPopulated); }
+		void SetCacheLimit(std::uint64_t bytes) { cache.SetLimit(bytes); }
 
 	private:
 		StreamingTextures::RestorationCache cache;
@@ -697,9 +766,12 @@ struct TextureStreaming::State
 	struct Consumer
 	{
 		RE::NiPointer<RE::BSGeometry> geometry;
+		bool actor = false, worldObject = false;
 	};
 	struct Record
 	{
+		std::uint64_t exclusionEpoch = 0;
+		bool userExcluded = false;
 		RE::NiPointer<RE::NiSourceTexture> source;
 		RE::BSGraphics::Texture* engine = nullptr;
 		ID3D11Resource* current = nullptr;
@@ -712,25 +784,27 @@ struct TextureStreaming::State
 		std::array<std::uint64_t, Policy::MaximumDrop + 1> bytes{};
 		StreamingTextures::ConsumerInventory<Consumer> consumers;
 		std::uint64_t stableSince = 0, retryAfter = 0, restorationWaitingSince = 0;
+		std::uint64_t rejectedSourceEpoch = 0;
+		Policy::AdmissionRetry admissionRetry;
+		Policy::RestorationHold restorationHold;
 #ifdef TRACY_SUPPORT
 		StreamingTextures::TracyDiagnostics::DetailWait traceDetail;
 #endif
 		double restorationUrgency = 0;
 		bool previewProtected = false;
-		std::uint32_t drop = 0, desired = 0;
+		std::uint32_t drop = 0, desired = 0, candidateDrop = 0;
 		bool protectedConsumer = false, sourceValidated = false;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		bool terrainConsumer = false;
 #endif
 		std::uint64_t headerHash = 0, fileBytes = 0;
-		std::uint32_t rememberedDrop = UINT32_MAX, distanceDrop = 0;
+		std::uint32_t rememberedDrop = UINT32_MAX, distanceDrop = 0, cappedDrop = 0;
 		std::shared_ptr<void> loadLifetime;
 	};
 	struct Node
 	{
 		RE::NiPointer<RE::NiAVObject> object;
-		bool staticOwner = false;
-		bool protectedHierarchy = false;
+		StreamingTextures::SceneCoverage coverage;
 	};
 	struct Transaction
 	{
@@ -742,6 +816,7 @@ struct TextureStreaming::State
 		ComPtr<ID3D11Query> retirement;
 		ComPtr<ID3D11DeviceContext> context;
 		bool published = false, replacementCommitted = false, retirementFailed = false, resourcesReady = false;
+		std::uint32_t lastPolledFrame = UINT32_MAX;
 #ifdef TRACY_SUPPORT
 		bool traceRetirementFailed = false;
 		StreamingTextures::TracyDiagnostics::Progress traceProgress;
@@ -778,9 +853,10 @@ struct TextureStreaming::State
 	std::unordered_set<RE::NiAVObject*> visited;
 	std::optional<Transaction> transaction;
 	std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingRetirements> retirements;
+	std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingUploads> uploads;
 	Reader reader;
 	std::uint64_t readingSerial = 0;
-	StreamingTextures::RestorationQueue<maximumReducedTextures> restorations;
+	StreamingTextures::RestorationQueue<Policy::RestorationQueueCapacity> restorations;
 	std::optional<bool> concurrentCreation;
 #ifdef TRACY_SUPPORT
 	std::optional<std::uint64_t> traceConnection;
@@ -795,6 +871,8 @@ struct TextureStreaming::State
 	Diagnostics diagnostics;
 	StreamingTextures::PressureEpisode pressureEpisode;
 	StreamingTextures::DemandContext demand;
+	StreamingTextures::MaterialDemandCache materialDemand;
+	StreamingTextures::FrameWorkBudget workBudget;
 	std::uint64_t shrinks = 0, restores = 0, failures = 0, admissionDeferrals = 0, cancelled = 0;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	std::uint64_t gpuCopyShrinks = 0, cachedRestores = 0, ddsRestores = 0, sourceHeaderReads = 0, sourcePayloadReads = 0, sourceBytesRead = 0;
@@ -811,7 +889,7 @@ struct TextureStreaming::State
 	Memory::Snapshot memory;
 
 	void SuspendInventory(const char* reason);
-	void ObserveTexture(RE::NiSourceTexture* source, RE::BSGeometry* geometry, bool eligible, std::uint32_t requiredCategories);
+	void ObserveTexture(RE::NiSourceTexture* source, RE::BSGeometry* geometry, bool eligible, std::uint32_t requiredCategories, bool actor = false);
 	void Defer(Block reason, const Record& record)
 	{
 		diagnostics.Defer(reason);
@@ -828,7 +906,7 @@ struct TextureStreaming::State
 	std::vector<RE::NiPointer<RE::NiAVObject>> previewRoots, previewFrontier;
 	std::unordered_set<RE::NiAVObject*> previewVisited;
 	std::uint64_t nextPreviewScanMs = 0;
-	bool previewActive = false;
+	bool previewActive = false, actorProtectionReady = false;
 	void ScanPreviews();
 	void ProtectPreviewTexture(RE::NiSourceTexture* texture);
 	using Deadline = std::chrono::steady_clock::time_point;
@@ -845,7 +923,7 @@ struct TextureStreaming::State
 	std::uint32_t Demand(Record& record);
 	std::uint32_t Target(const Record& record, std::uint32_t demanded) const
 	{
-		return ReductionRequested() ? demanded : std::min(demanded, Policy::CappedDrop(record.full.Width, record.full.Height, record.full.MipLevels, options.maximumSize));
+		return ReductionRequested() ? demanded : std::min(demanded, StreamingTextures::CappedMipDrop(record.full, options.maximumSize));
 	}
 	bool ReductionRequested() const noexcept;
 	StreamingTextures::InventoryWork InventoryMode() const;
@@ -854,11 +932,13 @@ struct TextureStreaming::State
 	void Select(Deadline deadline, Selection selection);
 	void ServicePreparation();
 	void ServiceUpload();
-	void ServiceTransaction();
+	void ServiceTransaction(bool servicePending = true);
 	void CancelTransaction();
 	bool HasRetirements() const;
 	bool RetirementBackpressure() const;
 	bool IsRetiring(std::uint64_t serial) const;
+	std::size_t PendingReductions() const;
+	void CancelUploads();
 	void QueueRetirement();
 	HRESULT Retire(Transaction& work);
 	void ServiceRetirements();
@@ -878,7 +958,7 @@ void TextureStreaming::State::AdoptLoads()
 {
 	if (!StreamingTextures::LoadHooks::HasPending())
 		return;
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(400);
+	const auto deadline = std::min(workBudget.deadline, std::chrono::steady_clock::now() + std::chrono::microseconds(50));
 	for (unsigned count = 0; count < 64 && std::chrono::steady_clock::now() < deadline; ++count) {
 		auto load = StreamingTextures::LoadHooks::Poll();
 		if (!load)
@@ -906,8 +986,8 @@ void TextureStreaming::State::AdoptLoads()
 		record.view.Texture2D.MipLevels = record.full.MipLevels;
 		record.drop = record.desired = load->size.drop;
 		auto resident = record.full;
-		resident.Width >>= record.drop;
-		resident.Height >>= record.drop;
+		resident.Width = std::max(1u, record.full.Width >> record.drop);
+		resident.Height = std::max(1u, record.full.Height >> record.drop);
 		resident.MipLevels -= record.drop;
 		StreamingTextures::UpdateEngineMetadata(*engine, resident);
 		record.headerHash = load->size.headerHash;
@@ -927,7 +1007,7 @@ void TextureStreaming::State::AdoptLoads()
 	}
 }
 
-void TextureStreaming::State::ObserveTexture(RE::NiSourceTexture* source, RE::BSGeometry* geometry, bool eligible, std::uint32_t requiredCategories)
+void TextureStreaming::State::ObserveTexture(RE::NiSourceTexture* source, RE::BSGeometry* geometry, bool eligible, std::uint32_t requiredCategories, bool actor)
 {
 	++diagnostics.textureObservations;
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -969,9 +1049,17 @@ void TextureStreaming::State::ObserveTexture(RE::NiSourceTexture* source, RE::BS
 		if (normalizedPath)
 			path = &*normalizedPath;
 	}
-	eligible &= path != nullptr;
-	requiredCategories |= StreamingTextures::MaterialPathCategories(pathCategories, requiredCategories);
-	if (!eligible && path)
+	eligible &= path != nullptr && (!(pathCategories & StreamingTextures::Characters) || actor) &&
+	            (!(pathCategories & StreamingTextures::Clothing) || actor || (requiredCategories & StreamingTextures::WorldObjects));
+	// A shared resource must have one DDS identity for restoration and path exclusions.
+	if (it != records.end() && path && path != &it->second.path && *path != it->second.path)
+		eligible = false;
+	requiredCategories = StreamingTextures::ConsumerCategories(pathCategories, requiredCategories);
+	const bool movingConsumer = ((requiredCategories | origin.requiredCategories) & StreamingTextures::WorldObjects) != 0;
+	const bool movingPathProtected = movingConsumer && it != records.end() && path == &it->second.path &&
+	                                 (origin.requiredCategories & StreamingTextures::WorldObjects);
+	// Revoke prior static learning once per tracked moving DDS identity, including aliases.
+	if (path && (!eligible || (movingConsumer && !movingPathProtected)))
 		StreamingTextures::LoadHooks::Forget(*path);
 	if ((!eligible && !origin.protectedConsumer) || (requiredCategories & ~origin.requiredCategories)) {
 		origin.protectedConsumer |= !eligible;
@@ -990,7 +1078,8 @@ void TextureStreaming::State::ObserveTexture(RE::NiSourceTexture* source, RE::BS
 			exclude(path ? Exclusion::ProtectedConsumer : Exclusion::ProtectedPath);
 			return;
 		}
-		if (records.size() >= maximumRecords) {
+		constexpr auto recordAllowance = sizeof(Record) + 4 * maximumConsumers * sizeof(Consumer) + 1024;
+		if (records.size() >= std::min<std::size_t>(maximumRecords, Policy::InventoryTrackingBytes / recordAllowance)) {
 			exclude(Exclusion::InventoryLimit);
 			return;
 		}
@@ -1048,6 +1137,11 @@ void TextureStreaming::State::ObserveTexture(RE::NiSourceTexture* source, RE::BS
 			classify(contract);
 			return;
 		}
+		// Textures that cannot shrink under any selectable cap need no demand tracking.
+		if (!StreamingTextures::CappedMipDrop(value.full, Policy::MinimumEdge)) {
+			classify(StreamingTextures::TextureRejection::Dimensions);
+			return;
+		}
 		if (!StreamingTextures::LogicalBytes(value.full, 0)) {
 			classify(StreamingTextures::TextureRejection::PayloadSize);
 			return;
@@ -1080,7 +1174,10 @@ void TextureStreaming::State::ObserveTexture(RE::NiSourceTexture* source, RE::BS
 	if (record.protectedConsumer)
 		StreamingTextures::LoadHooks::Forget(record.path);
 	if (!record.protectedConsumer && record.consumers.scanning.size() < maximumConsumers)
-		record.consumers.scanning.push_back({ RE::NiPointer<RE::BSGeometry>(geometry) });
+		record.consumers.Add({ RE::NiPointer<RE::BSGeometry>(geometry), actor, bool(requiredCategories & StreamingTextures::WorldObjects) },
+			[](const Consumer& previous, const Consumer& current) {
+				return previous.geometry.get() == current.geometry.get() && previous.actor == current.actor && previous.worldObject == current.worldObject;
+			});
 	else if (record.consumers.scanning.size() >= maximumConsumers)
 		record.protectedConsumer = true;
 }
@@ -1143,7 +1240,22 @@ void TextureStreaming::State::ScanPreviews()
 	}
 	auto roots = std::move(preview.roots);
 	previewActive = !roots.empty() || StreamingTextures::Preview::Active();
+	// Player textures share the bounded protection scan without pausing world streaming.
+	if (auto* player = RE::PlayerCharacter::GetSingleton(); (categories.characters || categories.clothing) && player) {
+		for (bool firstPerson : { false, true }) {
+			auto* root = player->Get3D(firstPerson);
+			if (!root)
+				continue;
+			if (!Util::IsLikelyValidPointer(root)) {
+				SuspendInventory("Invalid player texture protection root; texture streaming suspended until restart");
+				return;
+			}
+			if (std::ranges::none_of(roots, [&](const auto& item) { return item.get() == root; }))
+				roots.emplace_back(root);
+		}
+	}
 	if (roots != previewRoots) {
+		actorProtectionReady = false;
 		previewRoots = std::move(roots);
 		previewFrontier.clear();
 		previewVisited.clear();
@@ -1158,7 +1270,7 @@ void TextureStreaming::State::ScanPreviews()
 		previewFrontier = previewRoots;
 		previewVisited.clear();
 	}
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(400);
+	const auto deadline = std::min(workBudget.deadline, std::chrono::steady_clock::now() + std::chrono::microseconds(50));
 	for (unsigned count = 0; !previewFrontier.empty() && count < 512 && std::chrono::steady_clock::now() < deadline; ++count) {
 		auto object = std::move(previewFrontier.back());
 		previewFrontier.pop_back();
@@ -1191,8 +1303,10 @@ void TextureStreaming::State::ScanPreviews()
 			return;
 		}
 	}
-	if (previewFrontier.empty())
+	if (previewFrontier.empty()) {
+		actorProtectionReady = true;
 		nextPreviewScanMs = now + 250;
+	}
 }
 
 void TextureStreaming::State::InvalidateInventory(std::uint64_t now)
@@ -1209,6 +1323,8 @@ void TextureStreaming::State::InvalidateInventory(std::uint64_t now)
 
 void TextureStreaming::State::Scan(Deadline deadline)
 {
+	if (std::chrono::steady_clock::now() >= deadline)
+		return;
 	if (!inventoryFailure.empty())
 		return;
 	if (frontier.empty()) {
@@ -1225,11 +1341,16 @@ void TextureStreaming::State::Scan(Deadline deadline)
 		if (workSchedule.DeferUnchangedLearning(now, globals::state->frameCount, demand, epoch, originSerial.load(), root,
 				StreamingTextures::LoadHooks::NeedsLearningRefresh()))
 			return;
+		if (workSchedule.DeferUnchangedActive(now, globals::state->frameCount, demand, epoch, originSerial.load(), root,
+				reading || transaction || HasRetirements() || StreamingTextures::LoadHooks::NeedsLearningRefresh()))
+			return;
 		++scan;
 		workSchedule.Begin(now);
 		visited.clear();
-		frontier.push_back({ RE::NiPointer<RE::NiAVObject>(root), false });
+		frontier.push_back({ RE::NiPointer<RE::NiAVObject>(root), {} });
 	}
+	materialDemand.Invalidate();
+	const auto* player = RE::PlayerCharacter::GetSingleton();
 	unsigned count = 0;
 	while (!frontier.empty() && ++count <= 512 && std::chrono::steady_clock::now() < deadline) {
 		auto node = std::move(frontier.back());
@@ -1237,45 +1358,43 @@ void TextureStreaming::State::Scan(Deadline deadline)
 		if (!node.object || !visited.insert(node.object.get()).second)
 			continue;
 		++diagnostics.nodesVisited;
-		if (auto* reference = Util::GetOwnUserData(node.object.get())) {
-			auto* base = reference->GetBaseObject();
-			node.staticOwner = base && (base->GetFormType() == RE::FormType::Static || base->GetFormType() == RE::FormType::Land);
-			node.protectedHierarchy |= !node.staticOwner;
-		}
-		node.protectedHierarchy |= node.object->GetControllers() != nullptr;
+		auto& coverage = node.coverage;
+		coverage.Observe(node.object.get(), player);
 		if (auto* geometry = node.object->AsGeometry()) {
 			++diagnostics.geometryObservations;
 			std::uint32_t requiredCategories = 0;
-			bool staticGeometry = !node.protectedHierarchy;
+			StreamingTextures::MaterialTextureSlots slots;
+			const bool worldObject = coverage.RequiresWorldObjects(geometry);
+			bool supportedHierarchy = !coverage.protectedHierarchy && (!coverage.animatedHierarchy || coverage.actorOwner || worldObject);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			StreamingTextures::MaterialInspection inspection;
-			auto* material = staticGeometry ? StreamingTextures::StaticMaterial(geometry, &requiredCategories, &inspection) : nullptr;
-			if (staticGeometry) {
+			auto* material = supportedHierarchy ? StreamingTextures::StreamingMaterial(geometry, &requiredCategories, coverage.actorOwner, &slots, worldObject, &inspection) : nullptr;
+			if (supportedHierarchy) {
 				const auto* name = geometry->name.c_str() ? geometry->name.c_str() : "";
 				materialDiagnostics.Observe(inspection, name);
 				if (inspection.materialFeature == static_cast<std::uint32_t>(RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend))
 					terrainMaterialDiagnostics.Observe(inspection, name);
 			}
 #else
-			auto* material = staticGeometry ? StreamingTextures::StaticMaterial(geometry, &requiredCategories) : nullptr;
+			auto* material = supportedHierarchy ? StreamingTextures::StreamingMaterial(geometry, &requiredCategories, coverage.actorOwner, &slots, worldObject) : nullptr;
 #endif
-			staticGeometry &= node.staticOwner || (requiredCategories & StreamingTextures::Terrain);
-			if (!staticGeometry)
+			supportedHierarchy &= coverage.staticOwner || coverage.actorOwner || worldObject || (requiredCategories & StreamingTextures::Terrain);
+			if (!supportedHierarchy)
 				material = nullptr;
 			const bool categoryEnabled = categories.Allows(requiredCategories);
 			const auto& bound = geometry->worldBound;
-			const bool measurable = material && std::isfinite(bound.radius) && bound.radius > 0 &&
-			                        std::isfinite(bound.center.x) && std::isfinite(bound.center.y) && std::isfinite(bound.center.z);
-			const bool eligible = material && (!categoryEnabled || measurable);
+			const auto actorBounds = material && coverage.actorOwner && (categories.characters || categories.clothing) ? StreamingTextures::ActorBoundsFor(geometry) : std::nullopt;
+			const bool measurable = material && (coverage.actorOwner ? actorBounds.has_value() : (std::isfinite(bound.radius) && bound.radius > 0 && std::isfinite(bound.center.x) && std::isfinite(bound.center.y) && std::isfinite(bound.center.z)));
+			const bool eligible = material && (worldObject || !(coverage.actorOwner ? (categories.characters || categories.clothing) : categoryEnabled) || measurable);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			if (inspection.materialFeature == static_cast<std::uint32_t>(RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend)) {
 				++terrainInventoryDiagnostics.geometryObservations;
-				terrainInventoryDiagnostics.staticGeometryObservations += staticGeometry;
+				terrainInventoryDiagnostics.staticGeometryObservations += supportedHierarchy;
 				terrainInventoryDiagnostics.supportedMaterialObservations += material != nullptr;
 				terrainInventoryDiagnostics.measurableGeometryObservations += measurable;
 			}
 #endif
-			diagnostics.staticGeometryObservations += staticGeometry;
+			diagnostics.staticGeometryObservations += supportedHierarchy && !coverage.actorOwner && !worldObject;
 			diagnostics.supportedMaterialObservations += material != nullptr;
 			diagnostics.measurableGeometryObservations += measurable;
 			if (auto* property = geometry->GetGeometryRuntimeData().shaderProperty.get()) {
@@ -1283,24 +1402,30 @@ void TextureStreaming::State::Scan(Deadline deadline)
 				{
 					State& state;
 					RE::BSGeometry* geometry;
-					RE::BSLightingShaderMaterialBase* material;
-					bool eligible;
+					const StreamingTextures::MaterialTextureSlots& slots;
+					std::array<RE::NiSourceTexture*, StreamingTextures::MaterialTextureSlots::Capacity> observed;
+					std::size_t observedCount = 0;
+					bool eligible, actor;
 					std::uint32_t requiredCategories;
-					Visitor(State& s, RE::BSGeometry* g, RE::BSLightingShaderMaterialBase* m, bool e, std::uint32_t c) :
-						state(s), geometry(g), material(m), eligible(e), requiredCategories(c) {}
+					Visitor(State& s, RE::BSGeometry* g, const StreamingTextures::MaterialTextureSlots& m, bool e, std::uint32_t c, bool a) :
+						state(s), geometry(g), slots(m), eligible(e), actor(a), requiredCategories(c) {}
 					std::uint32_t Accept(RE::NiSourceTexture* texture) override
 					{
-						const bool ordinarySlot = StreamingTextures::IsStreamingSlot(material, texture);
-						state.ObserveTexture(texture, geometry, eligible && ordinarySlot, requiredCategories);
+						if (!texture || std::find(observed.begin(), observed.begin() + observedCount, texture) != observed.begin() + observedCount)
+							return 1;
+						if (observedCount < observed.size())
+							observed[observedCount++] = texture;
+						const auto slotCategories = slots.CategoriesFor(texture);
+						state.ObserveTexture(texture, geometry, eligible && slotCategories.has_value(), requiredCategories | slotCategories.value_or(0), actor);
 						return 1;
 					}
-				} visitor(*this, geometry, material, eligible, requiredCategories);
+				} visitor(*this, geometry, slots, eligible, requiredCategories, coverage.actorOwner);
 				PBRTextures::ForEach(*property, visitor);
 			}
 		}
 		if (auto* branch = node.object->AsNode()) {
 			if (!VisitInventoryChildren(branch->GetChildren(), maximumFrontier - frontier.size(), [&](auto* child) {
-					frontier.push_back({ RE::NiPointer<RE::NiAVObject>(child), node.staticOwner, node.protectedHierarchy });
+					frontier.push_back({ RE::NiPointer<RE::NiAVObject>(child), coverage });
 				})) {
 				SuspendInventory("Invalid or oversized world child inventory; texture streaming suspended until restart");
 				return;
@@ -1336,6 +1461,7 @@ std::uint32_t TextureStreaming::State::Demand(Record& record)
 		++terrainInventoryDiagnostics.demandChecks;
 #endif
 	record.distanceDrop = 0;
+	record.cappedDrop = 0;
 	record.restorationUrgency = 1;
 	if (record.previewProtected) {
 		record.restorationUrgency = 64;
@@ -1344,7 +1470,16 @@ std::uint32_t TextureStreaming::State::Demand(Record& record)
 	record.consumers.Promote(completeScan);
 	if (!enabled)
 		return 0;
-	if (!completeScan || record.consumers.verified != completeScan || record.consumers.committed.empty()) {
+	if (record.exclusionEpoch != epoch) {
+		record.userExcluded = options.excludedPaths.Matches(record.path);
+		record.exclusionEpoch = epoch;
+	}
+	if (record.userExcluded) {
+		Defer(Block::CustomExclusion, record);
+		return 0;
+	}
+
+	if (!record.consumers.Ready(completeScan)) {
 		Defer(Block::InventoryIncomplete, record);
 		return 0;
 	}
@@ -1358,33 +1493,53 @@ std::uint32_t TextureStreaming::State::Demand(Record& record)
 		Defer(Block::SourceChanged, record);
 		return 0;
 	}
-	if (!categories.Allows(origin.requiredCategories)) {
+	if (!categories.Allows(origin.requiredCategories) || ((origin.requiredCategories & StreamingTextures::ActorTextures) && !actorProtectionReady)) {
 		Defer(Block::CategoryDisabled, record);
 		return 0;
 	}
 	double required = 0;
+	std::uint32_t minimumSize = 0;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	RE::BSGeometry* limitingGeometry = nullptr;
+	std::optional<StreamingTextures::ReferenceBounds> limitingBounds;
 #endif
 	for (auto& consumer : record.consumers.committed) {
-		std::uint32_t requiredCategories = 0;
-		const auto* material = StreamingTextures::StaticMaterial(consumer.geometry.get(), &requiredCategories);
-		if (!material || !categories.Allows(requiredCategories) ||
-			!StreamingTextures::IsStreamingSlot(material, record.source.get())) {
+		const auto& sample = materialDemand.Get(consumer.geometry.get(), consumer.actor, [&] {
+			StreamingTextures::MaterialDemand result;
+			const auto* material = StreamingTextures::StreamingMaterial(consumer.geometry.get(), &result.categories, consumer.actor, &result.slots, consumer.worldObject);
+			if (!material)
+				return result;
+			result.bounds = consumer.actor ? StreamingTextures::ActorBoundsFor(consumer.geometry.get()) :
+				consumer.worldObject ? StreamingTextures::WorldObjectBoundsFor(consumer.geometry.get(), materialDemand.boundsBudget) : std::nullopt;
+			if ((consumer.actor || consumer.worldObject) && !result.bounds)
+				return result;
+			result.edge = StreamingTextures::RequiredEdgeForValidatedMaterial(consumer.geometry.get(), material, demand, result.bounds ? &*result.bounds : nullptr);
+			result.valid = true;
+			return result; }, consumer.worldObject);
+		const auto slotCategories = sample.slots.CategoriesFor(record.source.get());
+		const auto requiredCategories = StreamingTextures::ConsumerCategories(record.pathCategories, sample.categories | slotCategories.value_or(0));
+		if (!sample.valid || !categories.Allows(requiredCategories) || !slotCategories) {
 			Defer(Block::ConsumerContract, record);
 			return 0;
 		}
-		const auto edge = StreamingTextures::RequiredEdgeForValidatedMaterial(consumer.geometry.get(), material, this->demand);
+		minimumSize = std::max(minimumSize, StreamingTextures::MinimumSizeForCategories(options, requiredCategories));
+		const auto edge = sample.edge;
 #ifdef DEVBENCH_BRIDGE_ENABLED
-		if (!limitingGeometry || edge > required)
+		if (!limitingGeometry || edge > required) {
 			limitingGeometry = consumer.geometry.get();
+			limitingBounds = sample.bounds;
+		}
 #endif
 		required = std::max(required, edge);
 	}
+	// A cached material must not extend the lifetime of its camera sample.
+	if (!demand.Fresh(globals::state->frameCount, GetTickCount64()))
+		required = std::numeric_limits<double>::infinity();
 	record.restorationUrgency = required / std::max(1u, std::max(record.full.Width, record.full.Height) >> record.drop);
-	const auto drop = Policy::DesiredDrop(std::max(record.full.Width, record.full.Height), record.full.MipLevels, required, maximumDrop,
-		std::min(record.full.Width, record.full.Height));
-	const auto desired = std::max(drop, Policy::CappedDrop(record.full.Width, record.full.Height, record.full.MipLevels, options.maximumSize));
+	const auto drop = StreamingTextures::SafeMipDrop(record.full,
+		Policy::DesiredDrop(std::max(record.full.Width, record.full.Height), record.full.MipLevels, required, maximumDrop, minimumSize));
+	record.cappedDrop = StreamingTextures::CappedMipDrop(record.full, options.maximumSize);
+	const auto desired = std::max(drop, record.cappedDrop);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	StreamingTextures::DemandDiagnostics::Sample sample;
 	sample.requiredEdge = required;
@@ -1397,8 +1552,8 @@ std::uint32_t TextureStreaming::State::Demand(Record& record)
 	sample.context = demand;
 	if (limitingGeometry) {
 		const auto& bound = limitingGeometry->worldBound;
-		sample.boundCenter = { bound.center.x, bound.center.y, bound.center.z };
-		sample.boundRadius = bound.radius;
+		sample.boundCenter = limitingBounds ? limitingBounds->center : std::array<double, 3>{ bound.center.x, bound.center.y, bound.center.z };
+		sample.boundRadius = limitingBounds ? limitingBounds->radius : bound.radius;
 	}
 	const auto* geometryName = limitingGeometry && limitingGeometry->name.c_str() ? limitingGeometry->name.c_str() : "";
 	demandDiagnostics.Observe(sample, record.path, geometryName);
@@ -1427,16 +1582,20 @@ std::optional<StreamingTextures::RestorationPriority> TextureStreaming::State::E
 		Defer(Block::SourceChanged, record);
 		return std::nullopt;
 	}
+	if (record.rejectedSourceEpoch == epoch) {
+		Defer(Block::SourceLayout, record);
+		return std::nullopt;
+	}
 	if (record.loadLifetime && !completeScan && enabled && !record.previewProtected)
 		return std::nullopt;
 	const auto demanded = Demand(record);
-	const auto target = Target(record, demanded);
+	const bool inventoryReady = record.consumers.Ready(completeScan);
+	auto target = Target(record, demanded);
 #ifdef TRACY_SUPPORT
 	bool traceEligible = false;
 	const SKSE::stl::scope_exit traceDetail([&] { TraceDetail(record, id, demanded, traceEligible); });
 #endif
-	if (record.sourceValidated && record.headerHash && record.rememberedDrop != record.distanceDrop && completeScan && record.consumers.verified == completeScan &&
-		!record.consumers.committed.empty() && !record.protectedConsumer) {
+	if (record.sourceValidated && record.headerHash && record.rememberedDrop != record.distanceDrop && inventoryReady && !record.protectedConsumer) {
 		StreamingTextures::Origin origin;
 		if (StreamingTextures::ReadOrigin(record.current, origin) && !origin.protectedConsumer) {
 			StreamingTextures::LoadHooks::Remember(record.path, { record.full, record.distanceDrop, origin.requiredCategories, record.headerHash, record.fileBytes });
@@ -1463,6 +1622,7 @@ std::optional<StreamingTextures::RestorationPriority> TextureStreaming::State::E
 	}
 	const bool refill = target < record.drop;
 	const bool required = demanded < record.drop;
+	const bool urgent = options.urgentRestores && Policy::UrgentRestore(required, record.previewProtected, record.restorationUrgency);
 	if (!refill)
 		++diagnostics.shrinkCandidates;
 	else if (required)
@@ -1477,32 +1637,42 @@ std::optional<StreamingTextures::RestorationPriority> TextureStreaming::State::E
 		Defer(Block::PriorityWork, record);
 		return std::nullopt;
 	}
-	if (!refill && (!completeScan || !frontier.empty() || now - record.stableSince < Policy::StableDemandMs)) {
-		Defer(!completeScan || !frontier.empty() ? Block::InventoryIncomplete : Block::DemandSettling, record);
+	if (!refill && (!inventoryReady || now - record.stableSince < Policy::StableDemandMs)) {
+		Defer(!inventoryReady ? Block::InventoryIncomplete : Block::DemandSettling, record);
 		return std::nullopt;
 	}
-	if (!record.drop) {
-		const auto pending = transaction ? records.find(transaction->payload.request.serial) : records.end();
-		const bool reducing = pending != records.end() && !pending->second.drop &&
-		                      transaction->payload.request.kind == ReadKind::ValidateSource;
-		if (reducedRecords.size() + reducing >= maximumReducedTextures) {
-			Defer(Block::ReducedLimit, record);
+	if (options.adaptiveRestoreHold) {
+		target = record.restorationHold.Limit(now, memory, options.reserveMiB * Policy::MiB,
+			pressure.conserving, record.drop, target, record.cappedDrop);
+		if (target == record.drop) {
+			Defer(Block::RestoredDetailHold, record);
 			return std::nullopt;
 		}
 	}
-	if (!Memory::StreamingFits(memory.local.Budget, memory.local.CurrentUsage, memory.pendingBytes,
-			record.bytes[target], refill, required, memory.priorityWork, memory.recoveryDemandBytes, options.reserveMiB * Policy::MiB)) {
+	if (!record.drop && options.maximumReducedTextures && Policy::ReductionAdmissionFull(reducedRecords.size(), PendingReductions(), options.maximumReducedTextures)) {
+		Defer(Block::ReducedLimit, record);
+		return std::nullopt;
+	}
+	const bool fits = Memory::StreamingFits(memory.local.Budget, memory.local.CurrentUsage, memory.pendingBytes,
+		record.bytes[target], refill, required, memory.priorityWork, memory.recoveryDemandBytes, options.reserveMiB * Policy::MiB, urgent);
+	if (!record.admissionRetry.Ready(now, memory, options.retryOnHeadroom && refill, fits)) {
+		Defer(Block::RetryBackoff, record);
+		return std::nullopt;
+	}
+	if (!fits) {
 		const bool softDemandBlocked = memory.recoveryDemandBytes && Memory::StreamingFits(memory.local.Budget,
-																		 memory.local.CurrentUsage, memory.pendingBytes, record.bytes[target], refill, required, memory.priorityWork, 0, options.reserveMiB * Policy::MiB);
+																		 memory.local.CurrentUsage, memory.pendingBytes, record.bytes[target], refill, required, memory.priorityWork, 0, options.reserveMiB * Policy::MiB, urgent);
 		Defer(softDemandBlocked ? Block::RecoveryHeadroom : Block::ReplacementHeadroom, record);
 		// Discovery must not turn transient in-flight overlap into a retry cooldown.
-		if (!reading && !transaction) {
-			record.retryAfter = now + 1000;
+		if (!reading && !transaction && !HasRetirements()) {
+			record.admissionRetry.Block(now, memory);
 			++admissionDeferrals;
 		}
 		return std::nullopt;
 	}
 	const auto saving = record.bytes[record.drop] - std::min(record.bytes[record.drop], record.bytes[target]);
+	// Settling follows requested demand; dispatch may satisfy only a cap during a hold.
+	record.candidateDrop = target;
 #ifdef TRACY_SUPPORT
 	traceEligible = true;
 #endif
@@ -1587,6 +1757,7 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 
 	if (reading)
 		return;
+	// Complete the admitted candidate even when its indivisible demand check exhausts the slice.
 	if (selection == Selection::Full && restorations.Size())
 		return;
 	if (selection != Selection::Full) {
@@ -1603,8 +1774,8 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 		return;
 	restorations.Forget(selected);
 	auto& record = records.at(selected);
-	ReadRequest request{ selected, epoch, record.path, record.full, record.desired, selectedRefill ? ReadKind::Restore : ReadKind::ValidateSource };
-	request.queuedBehindUpload = transaction.has_value();
+	ReadRequest request{ selected, epoch, record.path, record.full, record.candidateDrop, selectedRefill ? ReadKind::Restore : ReadKind::ValidateSource };
+	request.queuedBehindUpload = transaction.has_value() || HasRetirements();
 #ifdef TRACY_SUPPORT
 	request.traceId = TracyIsConnected ? StreamingTextures::TracyDiagnostics::NextRequest() : 0;
 	request.traceResidentDrop = record.drop;
@@ -1625,11 +1796,13 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 		const auto demanded = Demand(record);
 		if (request.drop > Target(record, demanded))
 			return;
+		Memory::Snapshot observed;
+		const bool urgent = options.urgentRestores && Policy::UrgentRestore(demanded < record.drop, record.previewProtected, record.restorationUrgency);
 		request.preparationReservation = Memory::Get().TryReserveStreaming(globals::d3d::device, record.bytes[request.drop],
-			selectedRefill, demanded < record.drop, options.reserveMiB * Policy::MiB);
+			selectedRefill, demanded < record.drop, options.reserveMiB * Policy::MiB, urgent, &observed);
 		if (!request.preparationReservation) {
 			Defer(Block::ReplacementHeadroom, record);
-			record.retryAfter = GetTickCount64() + 1000;
+			record.admissionRetry.Block(GetTickCount64(), observed);
 			++admissionDeferrals;
 			return;
 		}
@@ -1668,6 +1841,7 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 
 void TextureStreaming::State::Publish(Record& record, Transaction& work)
 {
+	materialDemand.Invalidate();
 	auto* context = globals::d3d::context;
 	auto* old = REX::W32::AsReal(record.engine->resourceView);
 	StreamingTextures::Origin origin;
@@ -1768,6 +1942,8 @@ void TextureStreaming::State::Publish(Record& record, Transaction& work)
 	if (!record.drop)
 		record.loadLifetime.reset();
 	record.stableSince = GetTickCount64();
+	record.restorationHold.Published(previousDrop, record.drop, record.stableSince);
+	record.admissionRetry = {};
 	context->End(work.retirement.Get());
 	work.published = true;
 	work.replacementCommitted = true;
@@ -1786,18 +1962,32 @@ void TextureStreaming::State::Publish(Record& record, Transaction& work)
 
 bool TextureStreaming::State::HasRetirements() const
 {
-	return std::ranges::any_of(retirements, [](const auto& pending) { return pending.has_value(); });
+	const auto active = [](const auto& pending) { return pending.has_value(); };
+	return std::ranges::any_of(retirements, active) || std::ranges::any_of(uploads, active);
 }
 
 bool TextureStreaming::State::RetirementBackpressure() const
 {
 	return std::ranges::all_of(retirements, [](const auto& pending) { return pending.has_value(); }) ||
-	       std::ranges::any_of(retirements, [](const auto& pending) { return pending && pending->retirementFailed; });
+	       std::ranges::any_of(retirements, [](const auto& pending) { return pending && pending->retirementFailed; }) ||
+	       std::ranges::any_of(uploads, [](const auto& pending) { return pending && pending->retirementFailed; });
 }
 
 bool TextureStreaming::State::IsRetiring(std::uint64_t serial) const
 {
-	return std::ranges::any_of(retirements, [serial](const auto& pending) { return pending && pending->payload.request.serial == serial; });
+	const auto matches = [serial](const auto& pending) { return pending && pending->payload.request.serial == serial; };
+	return std::ranges::any_of(retirements, matches) || std::ranges::any_of(uploads, matches);
+}
+
+std::size_t TextureStreaming::State::PendingReductions() const
+{
+	const auto reducing = [&](const auto& work) {
+		if (!work || work->published || work->payload.request.kind != ReadKind::ValidateSource)
+			return false;
+		const auto found = records.find(work->payload.request.serial);
+		return found != records.end() && !found->second.drop;
+	};
+	return reducing(transaction) + std::ranges::count_if(uploads, reducing);
 }
 
 void TextureStreaming::State::QueueRetirement()
@@ -1882,7 +2072,11 @@ void TextureStreaming::State::ServiceRetirements()
 #endif
 	bool released = false;
 	for (auto& pending : retirements) {
-		if (pending && Retire(*pending) == S_OK) {
+		if (!pending)
+			continue;
+		if (!workBudget.Available())
+			break;
+		if (Retire(*pending) == S_OK) {
 			pending.reset();
 			released = true;
 		}
@@ -1916,6 +2110,13 @@ void TextureStreaming::State::CancelTransaction()
 	}
 }
 
+void TextureStreaming::State::CancelUploads()
+{
+	for (auto& pending : uploads)
+		if (pending)
+			StreamingTextures::VisitTransaction(transaction, pending, [&] { CancelTransaction(); });
+}
+
 void TextureStreaming::State::ServicePreparation()
 {
 	if (!transaction && reading) {
@@ -1943,7 +2144,18 @@ void TextureStreaming::State::ServicePreparation()
 #ifdef TRACY_SUPPORT
 				TraceRequest(result->request, "read_rejected", &*result);
 #endif
-				records.at(result->request.serial).retryAfter = GetTickCount64() + 10000;
+				auto& record = records.at(result->request.serial);
+				if (result->sourceRejected) {
+					record.sourceValidated = false;
+					StreamingTextures::LoadHooks::Forget(record.path);
+				}
+				if (result->sourceRejected && !record.drop) {
+					// A resource reload or lifecycle/configuration epoch admits a fresh source probe.
+					record.rejectedSourceEpoch = epoch;
+				} else {
+					// Existing reductions retain retries so cached or repaired sources can restore required detail.
+					record.retryAfter = GetTickCount64() + 10000;
+				}
 				Fail(std::format("{}: {}", result->error, result->request.path));
 			} else {
 				auto& record = records.at(result->request.serial);
@@ -1964,7 +2176,7 @@ void TextureStreaming::State::ServicePreparation()
 
 void TextureStreaming::State::ServiceUpload()
 {
-	if (!transaction)
+	if (!transaction || !workBudget.Available())
 		return;
 	auto& work = *transaction;
 #ifdef TRACY_SUPPORT
@@ -1997,7 +2209,30 @@ void TextureStreaming::State::ServiceUpload()
 		CancelTransaction();
 		return;
 	}
-	// Prepared allocations still require fresh demand before their first transfer.
+	const auto uploadFailed = [&](HRESULT hr) {
+		if (SUCCEEDED(hr))
+			return false;
+#ifdef TRACY_SUPPORT
+		TraceRequest(work.payload.request, "upload_failed", &work.payload);
+#endif
+		record.retryAfter = GetTickCount64() + 10000;
+		Fail(std::format("Replacement upload failed: 0x{:08X}", static_cast<std::uint32_t>(hr)));
+		CancelTransaction();
+		return true;
+	};
+	if (work.upload.submitted) {
+		const auto ready = work.upload.Poll(context);
+		if (uploadFailed(ready))
+			return;
+		if (ready != S_OK) {
+#ifdef TRACY_SUPPORT
+			TraceGate(work, StreamingTextures::TracyDiagnostics::Gate::UploadFence, ready);
+#endif
+			return;
+		}
+	}
+	// Publication and first transfer revalidate independently of cached selection demand.
+	materialDemand.Invalidate();
 	auto demanded = Demand(record);
 	if (!work.resourcesReady && demanded && !demand.Fresh(globals::state->frameCount, GetTickCount64()))
 		demanded = Demand(record);
@@ -2009,7 +2244,7 @@ void TextureStreaming::State::ServiceUpload()
 	work.payload.request.traceRequiredSince = record.traceDetail.requiredSince;
 	work.payload.request.traceEligibleSince = record.traceDetail.eligibleSince;
 #endif
-	if (!record.drop && target && reducedRecords.size() >= maximumReducedTextures) {
+	if (!record.drop && target && Policy::ReductionAdmissionFull(reducedRecords.size(), 0, options.maximumReducedTextures)) {
 		diagnostics.Defer(Block::ReducedLimit);
 		CancelTransaction();
 		return;
@@ -2019,6 +2254,12 @@ void TextureStreaming::State::ServiceUpload()
 		TraceGate(work, StreamingTextures::TracyDiagnostics::Gate::DemandRejected, E_ABORT);
 		TraceRequest(work.payload.request, "demand_rejected", &work.payload);
 #endif
+		CancelTransaction();
+		return;
+	}
+	if (options.adaptiveRestoreHold && target > record.restorationHold.Limit(GetTickCount64(), memory, options.reserveMiB * Policy::MiB,
+													pressure.conserving, record.drop, target, record.cappedDrop)) {
+		Defer(Block::RestoredDetailHold, record);
 		CancelTransaction();
 		return;
 	}
@@ -2039,7 +2280,10 @@ void TextureStreaming::State::ServiceUpload()
 		work.payload.request.traceAdmissionObserved = true;
 		work.payload.request.traceRequired = demanded < record.drop;
 #endif
-		work.reservation = Memory::Get().TryReserveStreaming(globals::d3d::device, StreamingTextures::LogicalBytes(record.full, target), refill, demanded < record.drop, options.reserveMiB * Policy::MiB);
+		Memory::Snapshot observed;
+		const bool urgent = options.urgentRestores && Policy::UrgentRestore(demanded < record.drop, record.previewProtected, record.restorationUrgency);
+		work.reservation = Memory::Get().TryReserveStreaming(globals::d3d::device, StreamingTextures::LogicalBytes(record.full, target),
+			refill, demanded < record.drop, options.reserveMiB * Policy::MiB, urgent, &observed);
 		if (!work.reservation) {
 #ifdef TRACY_SUPPORT
 			TraceRequest(work.payload.request, "admission_deferred", &work.payload);
@@ -2047,7 +2291,7 @@ void TextureStreaming::State::ServiceUpload()
 			++admissionDeferrals;
 			diagnostics.Defer(Block::ReplacementHeadroom);
 			detail = "Replacement overlap waits for shared memory headroom";
-			record.retryAfter = GetTickCount64() + 1000;
+			record.admissionRetry.Block(GetTickCount64(), observed);
 			transaction.reset();
 			return;
 		}
@@ -2086,14 +2330,21 @@ void TextureStreaming::State::ServiceUpload()
 		CancelTransaction();
 		return;
 	}
+	// Finish one admitted validation/transfer; the caller gates subsequent work on the deadline.
+	if (!work.upload.submitted && !workBudget.remainingBytes)
+		return;
+	const auto transferred = work.upload.transferredBytes;
 	const auto hr = [&] {
+		if (work.upload.submitted)
+			return S_OK;
 		if (work.payload.request.kind == ReadKind::ValidateSource) {
 			CS_GPU_PASS("TextureStreaming::Shrink");
-			return work.upload.AdvanceCopy(context, uploadBytesPerFrame);
+			return work.upload.AdvanceCopy(context, workBudget.remainingBytes);
 		}
 		CS_GPU_PASS("TextureStreaming::Restore");
-		return work.payload.image ? work.upload.Advance(context, *work.payload.image, uploadBytesPerFrame, work.payload.imageFirstMip) : E_UNEXPECTED;
+		return work.payload.image ? work.upload.Advance(context, *work.payload.image, workBudget.remainingBytes, work.payload.imageFirstMip) : E_UNEXPECTED;
 	}();
+	workBudget.Consume(work.upload.transferredBytes - transferred);
 #ifdef TRACY_SUPPORT
 	if (work.upload.submitted && !work.traceProgress.submitted) {
 		work.traceProgress.submitted = true;
@@ -2106,43 +2357,48 @@ void TextureStreaming::State::ServiceUpload()
 	if (hr == S_FALSE)
 		TraceGate(work, work.upload.submitted ? StreamingTextures::TracyDiagnostics::Gate::UploadFence : StreamingTextures::TracyDiagnostics::Gate::Transfer, hr);
 	else if (hr == S_OK)
-		TraceGate(work, target < record.drop || frontier.empty() ? StreamingTextures::TracyDiagnostics::Gate::Publication : StreamingTextures::TracyDiagnostics::Gate::Inventory, hr);
+		TraceGate(work, StreamingTextures::TracyDiagnostics::Gate::Publication, hr);
 #endif
-	if (FAILED(hr)) {
-#ifdef TRACY_SUPPORT
-		TraceRequest(work.payload.request, "upload_failed", &work.payload);
-#endif
-		record.retryAfter = GetTickCount64() + 10000;
-		Fail(std::format("Replacement upload failed: 0x{:08X}", static_cast<std::uint32_t>(hr)));
-		CancelTransaction();
-	} else if (hr == S_OK && (target < record.drop || frontier.empty())) {
+	if (uploadFailed(hr))
+		return;
+	if (hr == S_OK) {
 		Publish(record, work);
 		QueueRetirement();
-	} else if (hr == S_OK) {
-#ifdef TRACY_SUPPORT
-		TraceRequest(work.payload.request, "inventory_yield", &work.payload);
-#endif
-		// Keep the full-detail source when a new inventory prevents safe reduction publication.
-		CancelTransaction();
 	}
 }
 
-void TextureStreaming::State::ServiceTransaction()
+void TextureStreaming::State::ServiceTransaction(bool servicePending)
 {
+	if (!transaction && !reading && !HasRetirements())
+		return;
 #ifdef TRACY_SUPPORT
 	ZoneScopedN("TextureStreaming::ServiceTransaction");
 	TracyPlot("TextureStreaming::PreparationPending", static_cast<std::int64_t>(reading));
-	TracyPlot("TextureStreaming::PreparationOverlapsUpload", static_cast<std::int64_t>(reading && transaction.has_value()));
+	TracyPlot("TextureStreaming::PreparationOverlapsUpload", static_cast<std::int64_t>(reading && (transaction || std::ranges::any_of(uploads, [](const auto& pending) { return pending.has_value(); }))));
 #endif
-	ServiceRetirements();
-	for (unsigned handoff = 0; handoff < 2 && !RetirementBackpressure(); ++handoff) {
+	if (servicePending) {
+		ServiceRetirements();
+		for (auto& pending : uploads) {
+			if (pending && pending->lastPolledFrame != globals::state->frameCount && workBudget.Available()) {
+				pending->lastPolledFrame = globals::state->frameCount;
+				StreamingTextures::VisitTransaction(transaction, pending, [&] { ServiceUpload(); });
+			}
+		}
+	}
+	for (unsigned handoff = 0; handoff < StreamingTextures::MaximumWorkHandoffs && !RetirementBackpressure() && workBudget.Available(); ++handoff) {
 		ServicePreparation();
 		if (!transaction)
 			return;
-		const bool pollOnly = transaction->upload.submitted;
 		ServiceUpload();
-		// Only a fence poll leaves the entire native-frame transfer allowance unused.
-		if (transaction || !pollOnly)
+		if (transaction && transaction->upload.submitted && !transaction->published) {
+			const auto slot = std::ranges::find_if(uploads, [](const auto& pending) { return !pending; });
+			if (slot != uploads.end()) {
+				transaction->lastPolledFrame = globals::state->frameCount;
+				slot->emplace(std::move(*transaction));
+				transaction.reset();
+			}
+		}
+		if (transaction || !workBudget.remainingBytes)
 			return;
 	}
 }
@@ -2216,8 +2472,9 @@ void TextureStreaming::State::TraceMemory(std::uint64_t now)
 	TracyPlot("TextureStreaming::ReductionRequested", static_cast<std::int64_t>(ReductionRequested()));
 	TracyPlot("TextureStreaming::FrontierCount", static_cast<std::int64_t>(frontier.size()));
 	TracyPlot("TextureStreaming::ReducedCount", static_cast<std::int64_t>(reducedRecords.size()));
-	TracyPlot("TextureStreaming::ReducedLimit", static_cast<std::int64_t>(maximumReducedTextures));
+	TracyPlot("TextureStreaming::ReducedLimit", static_cast<std::int64_t>(options.maximumReducedTextures));
 	TracyPlot("TextureStreaming::PendingRetirements", static_cast<std::int64_t>(std::ranges::count_if(retirements, [](const auto& pending) { return pending.has_value(); })));
+	TracyPlot("TextureStreaming::PendingUploads", static_cast<std::int64_t>(std::ranges::count_if(uploads, [](const auto& pending) { return pending.has_value(); })));
 	TracyPlot("TextureStreaming::RetirementBackpressure", static_cast<std::int64_t>(RetirementBackpressure()));
 	TracyPlot("TextureStreaming::Blocked::ReplacementHeadroom", static_cast<std::int64_t>(diagnostics.blocked[static_cast<std::size_t>(Block::ReplacementHeadroom)]));
 	TracyPlot("TextureStreaming::Blocked::RecoveryHeadroom", static_cast<std::int64_t>(diagnostics.blocked[static_cast<std::size_t>(Block::RecoveryHeadroom)]));
@@ -2267,6 +2524,10 @@ void TextureStreaming::State::Tick()
 				if (pending)
 					adopt(*pending);
 			}
+			for (auto& pending : uploads) {
+				if (pending)
+					adopt(*pending);
+			}
 			for (auto& [id, record] : records)
 				record.traceDetail = {};
 			StreamingTextures::TracyDiagnostics::GetSnapshot();
@@ -2278,6 +2539,7 @@ void TextureStreaming::State::Tick()
 		detail = "Disabled";
 		return;
 	}
+	workBudget.Begin();
 	memory = Memory::Get().SampleStreaming(globals::d3d::device);
 	const bool transition = globals::features::upscaling.IsTextureStreamingTransitionActive();
 	memory.priorityWork |= transition;
@@ -2306,6 +2568,7 @@ void TextureStreaming::State::Tick()
 	Util::RendererOwnership owner(Util::GetRendererContextLock(globals::game::renderer, globals::d3d::context));
 	if (!owner)
 		return;
+	const StreamingTextures::MaterialDemandCache::Update cacheScope(materialDemand);
 	AdoptLoads();
 	ScanPreviews();
 	if (paused && !blocked)
@@ -2320,6 +2583,7 @@ void TextureStreaming::State::Tick()
 				TraceRequest(transaction->payload.request, "device_reset", &transaction->payload);
 #endif
 			CancelTransaction();
+			CancelUploads();
 			concurrentCreation.reset();
 			records.clear();
 			reducedRecords.clear();
@@ -2331,10 +2595,12 @@ void TextureStreaming::State::Tick()
 	if (blocked) {
 		diagnostics.Defer(loading ? Block::WorldLoading : Block::Transition);
 		const bool previewWork = transaction && records.contains(transaction->payload.request.serial) && records.at(transaction->payload.request.serial).previewProtected;
-		if (transition || !previewWork)
+		if (transition || !previewWork) {
 			CancelTransaction();
+			CancelUploads();
+		}
 		ServiceTransaction();
-		const auto deadline = std::chrono::steady_clock::now() + StreamingTextures::MaintenanceBudget;
+		const auto deadline = workBudget.deadline;
 		if (loading && !transition && previewActive)
 			Select(deadline, Selection::Preview);
 		Prune(deadline);
@@ -2345,22 +2611,40 @@ void TextureStreaming::State::Tick()
 	if (workSchedule.Update(inventoryWork, now))
 		InvalidateInventory(now);
 	ServiceTransaction();
+	const bool activeUploadServiced = transaction.has_value();
 	const bool inventoryDue = !frontier.empty() || workSchedule.Due(now);
 	const bool fullSelection = inventoryWork == StreamingTextures::InventoryWork::Active || learningRemaining;
 	if (enabled && !inventoryDue && !fullSelection && reducedRecords.empty())
 		return;
 	const auto startWork = std::chrono::steady_clock::now();
-	const auto deadline = startWork + StreamingTextures::MaintenanceBudget;
+	const auto deadline = workBudget.deadline;
 	if (!reducedRecords.empty())
-		Select(startWork + StreamingTextures::RestorationBudget, Selection::Reduced);
+		Select(std::min(deadline, startWork + StreamingTextures::RestorationBudget), Selection::Reduced);
 	if (inventoryDue || fullSelection || !enabled || !reducedRecords.empty())
 		Prune(std::min(deadline, std::chrono::steady_clock::now() + StreamingTextures::PruningBudget));
-	if (enabled && originHookReady && inventoryDue)
+	// Validated reductions receive a slice before discovery can consume the remaining frame budget.
+	const bool selectedBeforeScan = completeScan && inventoryDue && inventoryWork == StreamingTextures::InventoryWork::Active && !workSchedule.prioritizeInventory;
+	if (selectedBeforeScan)
+		Select(std::min(deadline, std::chrono::steady_clock::now() + StreamingTextures::SelectionBudget), Selection::Full);
+	if (enabled && originHookReady && inventoryDue) {
+		// An indivisible demand check may overrun its slice; give discovery the next opportunity.
+		workSchedule.prioritizeInventory = selectedBeforeScan && !workBudget.Available();
 		Scan(std::min(deadline, std::chrono::steady_clock::now() + StreamingTextures::InventoryBudget));
-	else if (enabled && !originHookReady)
+	} else if (enabled && !originHookReady)
 		diagnostics.Defer(Block::OriginUnavailable);
-	if (inventoryWork == StreamingTextures::InventoryWork::Active || learningRemaining)
+	if (!selectedBeforeScan && (inventoryWork == StreamingTextures::InventoryWork::Active || learningRemaining))
 		Select(deadline, Selection::Full);
+	for (std::size_t handoff = 0; handoff < StreamingTextures::MaximumWorkHandoffs && workBudget.Available() && workBudget.remainingBytes &&
+								  !activeUploadServiced && !reading && transaction && !RetirementBackpressure();
+		++handoff) {
+		ServiceTransaction(false);
+		if (reading || transaction || RetirementBackpressure())
+			break;
+		if (!reducedRecords.empty())
+			Select(std::min(deadline, std::chrono::steady_clock::now() + StreamingTextures::RestorationBudget), Selection::Reduced);
+		if (!reading && !transaction && (inventoryWork == StreamingTextures::InventoryWork::Active || learningRemaining))
+			Select(deadline, Selection::Full);
+	}
 }
 
 void TextureStreaming::State::UpdatePressureDiagnostics(std::uint64_t now)
@@ -2403,6 +2687,7 @@ void TextureStreaming::State::Prune(Deadline deadline)
 		const bool replaced = record.source->rendererTexture != record.engine || REX::W32::AsReal(record.engine->texture) != record.current;
 		// A partially scanned texture belongs to the next inventory, not an expired one.
 		if ((!record.drop && (!enabled || record.consumers.Expired(completeScan))) || replaced) {
+			materialDemand.Invalidate();
 			reducedRecords.erase(id);
 			records.erase(current);
 		}
@@ -2510,17 +2795,25 @@ void TextureStreaming::Configure(bool enabled, std::uint32_t maximumDrop, std::o
 	if (options)
 		StreamingTextures::ValidateOptions(*options);
 	if (maximumDrop < 1 || maximumDrop > Policy::MaximumDrop)
-		throw std::invalid_argument("MaximumMipDrop must be between 1 and 3");
+		throw std::invalid_argument("MaximumMipDrop must be between 1 and 6");
 	std::scoped_lock lock(state->mutex);
 	const auto nextModes = modes.value_or(state->modes);
 	const bool coverageChanged = categories && state->categories != *categories;
 	const bool active = enabled && !state->externalStreamingConflict && state->inventoryFailure.empty();
-	if (coverageChanged || state->modes != nextModes || state->enabled != active || state->maximumDrop != maximumDrop || (options && state->options != *options))
+	const bool residencyChanged = options && (state->options.reserveMiB != options->reserveMiB ||
+												 state->options.rememberedSizes != options->rememberedSizes || state->options.maximumSize != options->maximumSize ||
+												 state->options.minimumSize != options->minimumSize || state->options.characterMinimumSize != options->characterMinimumSize ||
+												 state->options.clothingMinimumSize != options->clothingMinimumSize || state->options.excludedPaths != options->excludedPaths || state->options.retryOnHeadroom != options->retryOnHeadroom ||
+												 state->options.urgentRestores != options->urgentRestores || state->options.adaptiveRestoreHold != options->adaptiveRestoreHold);
+	if (coverageChanged || state->modes != nextModes || state->enabled != active || state->maximumDrop != maximumDrop || residencyChanged)
 		++state->epoch;
 	if (options && state->options.reserveMiB != options->reserveMiB)
 		state->pressure = {};
-	if (options)
+	if (options) {
+		if (state->options.ramCacheMiB != options->ramCacheMiB)
+			state->reader.SetCacheLimit(options->ramCacheMiB * Policy::MiB);
 		state->options = *options;
+	}
 	if (coverageChanged) {
 		state->categories = *categories;
 		state->InvalidateInventory(GetTickCount64());
@@ -2608,12 +2901,16 @@ nlohmann::json TextureStreaming::GetStatus() const
 								 { "observations", state->pressureEpisode.active ? DiagnosticStatus(state->diagnostics, state->pressureEpisode.initial) : nlohmann::json(nullptr) } } },
 		{ "reading", state->reading }, { "transactionActive", state->transaction.has_value() || state->HasRetirements() },
 		{ "retirementCount", std::ranges::count_if(state->retirements, [](const auto& pending) { return pending.has_value(); }) },
-		{ "retirementLimit", StreamingTextures::MaximumPendingRetirements }, { "paused", state->paused && (state->enabled || !state->records.empty() || state->reading || state->transaction.has_value() || state->HasRetirements()) }, { "detail", state->detail },
+		{ "retirementLimit", StreamingTextures::MaximumPendingRetirements },
+		{ "uploadCount", std::ranges::count_if(state->uploads, [](const auto& pending) { return pending.has_value(); }) },
+		{ "uploadLimit", StreamingTextures::MaximumPendingUploads }, { "paused", state->paused && (state->enabled || !state->records.empty() || state->reading || state->transaction.has_value() || state->HasRetirements()) }, { "detail", state->detail },
 		{ "memory", { { "valid", memory.Fresh(GetTickCount64()) }, { "budgetBytes", memory.local.Budget },
 						{ "usageBytes", memory.local.CurrentUsage }, { "pendingBytes", memory.pendingBytes }, { "recoveryDemandBytes", memory.recoveryDemandBytes }, { "priorityWork", memory.priorityWork },
 						{ "sampledAtMs", memory.sampledAtMs }, { "deviceGeneration", memory.generation }, { "sampleSequence", memory.sequence },
 						{ "adapterLuidLow", memory.adapter.LowPart }, { "adapterLuidHigh", memory.adapter.HighPart } } } };
 #ifdef DEVBENCH_BRIDGE_ENABLED
+	const auto demandCache = state->materialDemand.GetSnapshot();
+	result["materialDemandCache"] = { { "hits", demandCache.hits }, { "computations", demandCache.computations } };
 	const auto simulation = Memory::Get().GetStreamingPressure();
 	const auto now = GetTickCount64();
 	const bool simulationActive = simulation.Active(now, simulation.generation);
@@ -2665,7 +2962,7 @@ Feature::SettingsHeaderStatus TextureStreaming::GetSettingsHeaderStatus() const
 		return { "Suspended", true, state->inventoryFailure };
 	if (!originHookReady.load())
 		return { "Unavailable", true, "Texture source tracking could not start. Restart the game to try again." };
-	return state->requestedEnabled ? SettingsHeaderStatus{} : SettingsHeaderStatus{ "Off", true, "Texture streaming is turned off. Use Enabled to allow texture reductions; full detail returns as textures reload." };
+	return state->requestedEnabled ? SettingsHeaderStatus{} : SettingsHeaderStatus{ "Off", true, "Texture streaming is turned off. Use Enabled to allow texture reductions; full detail returns as memory allows." };
 }
 
 void TextureStreaming::DrawSettingsEnabledControl()
@@ -2684,7 +2981,7 @@ void TextureStreaming::DrawSettingsEnabledControl()
 	const auto disabled = Util::DisableGuard(conflict || inventorySuspended || !originHookReady.load());
 	if (Util::Widgets::Checkbox("Enabled", &enabled))
 		Configure(enabled, maximum);
-	Util::AddTooltip("On: reduces distant texture detail under the selected conditions to free graphics memory. Off: restores full detail as textures reload.", ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled);
+	Util::AddTooltip("Reduce texture detail to save graphics memory, using the controls below. Turning this off restores full detail as memory allows.", ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled);
 }
 
 bool TextureStreaming::IsPerformanceCostMeasurementEnabled() const
@@ -2710,6 +3007,60 @@ const char* TextureStreaming::GetPerformanceToggleBlockReason() const
 	           "Texture Streaming is unavailable; check its feature page for the conflict or inventory issue." :
 	           nullptr;
 }
+static void DrawTextureCoverageControls(StreamingTextures::Options& options)
+{
+	const auto& sizes = Policy::MinimumSizeChoices;
+	constexpr auto labels =
+		"Same as main minimum\0"
+		"256\0"
+		"512\0"
+		"1K\0"
+		"2K\0"
+		"4K\0";
+	const auto selection = [&](std::uint32_t minimum) {
+		return minimum ? static_cast<int>(std::find(sizes.begin(), sizes.end(), minimum) - sizes.begin()) + 1 : 0;
+	};
+	const auto sizeFor = [&](int index) { return index > 0 && index <= static_cast<int>(sizes.size()) ? sizes[index - 1] : 0u; };
+	int characterMinimum = selection(options.characterMinimumSize);
+	if (Util::Widgets::Combo("Character minimum distance size", &characterMinimum, labels))
+		options.characterMinimumSize = sizeFor(characterMinimum);
+	Util::AddTooltip("Keep the longer side of distant NPC body, face and hair textures at least this large. Same as main minimum follows Minimum distance size above. Requires Characters. Maximum size takes priority.");
+	int clothingMinimum = selection(options.clothingMinimumSize);
+	if (Util::Widgets::Combo("Clothing and armor minimum distance size", &clothingMinimum, labels))
+		options.clothingMinimumSize = sizeFor(clothingMinimum);
+	Util::AddTooltip("Keep the longer side of distant NPC clothing and armor textures at least this large. Same as main minimum follows Minimum distance size above. Requires Clothing and armor. Maximum size takes priority.");
+
+	static std::array<char, StreamingTextures::PathExclusions::MaximumTextLength + 1> draft{};
+	static StreamingTextures::PathExclusions applied;
+	static std::string error;
+	const auto syncDraft = [&] {
+		std::size_t offset = 0;
+		for (const auto& path : options.excludedPaths.Paths()) {
+			std::copy(path.begin(), path.end(), draft.begin() + offset);
+			offset += path.size();
+			draft[offset++] = '\n';
+		}
+		draft[offset] = '\0';
+		applied = options.excludedPaths;
+		error.clear();
+	};
+	if (applied != options.excludedPaths)
+		syncDraft();
+	Util::Widgets::InputTextMultiline("Texture exclusions", draft.data(), draft.size(), ImVec2(-1, ImGui::GetTextLineHeightWithSpacing() * 5));
+	Util::AddTooltip("Keep matching textures at full detail. Enter one part of a texture path per line, such as armor/my_pack. Case and slash direction do not matter; wildcards are unsupported. Click Apply texture exclusions to use the list.");
+	if (ImGui::Button("Apply texture exclusions")) {
+		try {
+			options.excludedPaths = StreamingTextures::PathExclusions::FromText(draft.data());
+			syncDraft();
+		} catch (const std::invalid_argument& failure) {
+			error = failure.what();
+		}
+	}
+	Util::AddTooltip("Use this list now. Clear the box and apply to remove custom exclusions. Restoring detail waits for enough VRAM; save settings to keep the list next session.");
+	if (!error.empty())
+		Util::Text::WrappedWarning("%s", error.c_str());
+}
+
 void TextureStreaming::DrawSettings()
 {
 	bool enabled, conflict;
@@ -2748,32 +3099,58 @@ void TextureStreaming::DrawSettings()
 		const auto previousOptions = options;
 		const auto previousMaximum = maximum;
 		Util::Widgets::Checkbox("On pressure", &modes.onPressure);
-		Util::AddTooltip("Stream distant textures when GPU memory is tight. Restores detail when pressure clears. On by default.");
+		Util::AddTooltip("Reduce distant detail when free VRAM falls below Keep free. Detail returns as memory recovers, unless Always stream is also enabled.");
 		ImGui::Spacing();
 		Util::Widgets::Checkbox("Always stream", &modes.continuous);
-		Util::AddTooltip("Stream distant textures continuously, even with enough GPU memory. Nearby textures restore detail within the selected size cap. Off by default.");
+		Util::AddTooltip("Reduce distant texture detail even when VRAM is plentiful. Nearby textures regain detail as memory allows, within Maximum size.");
 		ImGui::Spacing();
 		int reserveSteps = options.reserveMiB / Util::TextureMemoryPolicy::ReserveStepMiB;
 		const auto reserveLabel = std::format("{} MiB", options.reserveMiB);
 		if (Util::Widgets::SliderInt("Keep free", &reserveSteps, 1, Util::TextureMemoryPolicy::MaximumReserveMiB / Util::TextureMemoryPolicy::ReserveStepMiB,
 				reserveLabel.c_str(), ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput))
 			options.reserveMiB = std::clamp(reserveSteps, 1, static_cast<int>(Util::TextureMemoryPolicy::MaximumReserveMiB / Util::TextureMemoryPolicy::ReserveStepMiB)) * Util::TextureMemoryPolicy::ReserveStepMiB;
-		Util::AddTooltip("Start pressure streaming below this free VRAM budget. Refills preserve the reserve; optional refills wait for another 1 GiB of headroom.");
+		Util::AddTooltip("Preferred free VRAM reserve. Higher values start pressure streaming sooner and leave less room to restore detail. Urgent detail reserve allowance can use part of it.");
 		Util::Widgets::Checkbox("Remember sizes", &options.rememberedSizes);
-		Util::AddTooltip("Reuse validated texture sizes across loads and sessions when streaming is active. New or changed sources load normally first.");
-		constexpr std::array sizes{ 0u, 1024u, 2048u, 4096u, 8192u };
+		Util::AddTooltip("Load known textures at their remembered reduced size to reduce loading work while streaming is active. Characters, clothing and movable objects load at full detail first. Off still allows Maximum size.");
+		Util::Widgets::Checkbox("Retry restores when memory frees", &options.retryOnHeadroom);
+		Util::AddTooltip("Restore needed detail sooner when enough VRAM becomes available, instead of waiting for the next timed retry.");
+		Util::Widgets::Checkbox("Urgent detail reserve allowance", &options.urgentRestores);
+		Util::AddTooltip("Let urgently needed detail use up to 256 MiB of Keep free, while retaining at least 256 MiB. Can reduce visible blur when VRAM is tight.");
+		Util::Widgets::Checkbox("Adaptive restored detail hold", &options.adaptiveRestoreHold);
+		Util::AddTooltip("Keep recently restored detail for up to 30 seconds to avoid repeated reductions and reloads. The delay shortens as VRAM fills. Maximum size still applies.");
+		int cacheMiB = static_cast<int>(options.ramCacheMiB);
+		if (Util::Widgets::SliderInt("Restoration RAM cache", &cacheMiB, 0, Policy::MaximumRestorationCacheMiB, "%d MiB", ImGuiSliderFlags_AlwaysClamp))
+			options.ramCacheMiB = std::clamp(cacheMiB, 0, static_cast<int>(Policy::MaximumRestorationCacheMiB));
+		Util::AddTooltip("Keep restored texture data in system RAM for faster reuse. Higher values use more RAM; 0 disables this cache. The cache clears when system RAM is low.");
+		int reducedLimit = static_cast<int>(options.maximumReducedTextures);
+		if (Util::Widgets::SliderInt("Reduced texture admission limit", &reducedLimit, Policy::MinimumReducedTextures, Policy::MaximumReducedTextures, reducedLimit ? "%d" : "Automatic", ImGuiSliderFlags_AlwaysClamp))
+			options.maximumReducedTextures = std::clamp(reducedLimit, static_cast<int>(Policy::MinimumReducedTextures), static_cast<int>(Policy::MaximumReducedTextures));
+		Util::AddTooltip("Automatic uses bounded tracking memory and frame work without a separate texture-count limit. A number caps new reductions. Lowering it keeps existing reductions; remembered-size loads may exceed it.");
+		const auto& minimumSizes = Policy::MinimumSizeChoices;
+		int selectedMinimum = static_cast<int>(std::find(minimumSizes.begin(), minimumSizes.end(), options.minimumSize) - minimumSizes.begin());
+		if (Util::Widgets::Combo("Minimum distance size", &selectedMinimum,
+				"256\0"
+				"512\0"
+				"1K\0"
+				"2K\0"
+				"4K\0"))
+			options.minimumSize = minimumSizes[selectedMinimum];
+		Util::AddTooltip("Keep the longest texture dimension at or above this size when distance streaming. Higher values preserve detail but save less VRAM. Character and clothing controls can override it; shared textures keep the larger minimum. Maximum size takes priority.");
+		const auto& sizes = Policy::MaximumSizeChoices;
 		int selectedSize = static_cast<int>(std::find(sizes.begin(), sizes.end(), options.maximumSize) - sizes.begin());
 		if (Util::Widgets::Combo("Maximum size", &selectedSize,
 				"Unlimited\0"
+				"256\0"
+				"512\0"
 				"1K\0"
 				"2K\0"
 				"4K\0"
 				"8K\0"))
 			options.maximumSize = sizes[selectedSize];
-		Util::AddTooltip("Caps eligible textures even nearby and with enough VRAM. Reduces fine detail. Protected textures stay full size; Unlimited preserves source detail.");
+		Util::AddTooltip("Limit the longest texture dimension even up close; lower values reduce detail. Compressed textures may stay larger to preserve valid block dimensions. Overrides distance minimums. Unlimited removes this cap but still allows distance streaming. Protected textures stay full size.");
 		Util::Widgets::SliderInt("Maximum mip levels removed", &maximum, 1, Policy::MaximumDrop, "%d", ImGuiSliderFlags_AlwaysClamp);
 		maximum = std::clamp(maximum, 1, static_cast<int>(Policy::MaximumDrop));
-		Util::AddTooltip("Limits how many steps of texture detail may be removed with distance. Higher values save more memory but look softer. The separate size cap can reduce detail further.");
+		Util::AddTooltip("Remove up to this many mip levels during distance streaming. Each level halves texture width and height. Higher values can save more VRAM. Maximum size can reduce further.");
 		if (modes != previousModes || options != previousOptions || maximum != previousMaximum)
 			Configure(enabled, maximum, std::nullopt, modes, options);
 	}
@@ -2781,24 +3158,38 @@ void TextureStreaming::DrawSettings()
 		const auto settingsAvailabilityGuard = Util::DisableGuard(!available || !enabled);
 		MenuUI::SectionHeading("Coverage", "Choose which additional texture types may lose detail. Protected textures remain at full quality.");
 		const auto previous = categories;
+		const auto previousOptions = options;
 		const std::array choices{
 			MenuUI::ToggleChoice{ "Landscape", &categories.landscapeStatics, "Allows reduced texture detail on static objects using landscape textures. Off keeps those objects at full texture detail." },
 			MenuUI::ToggleChoice{ "Cutouts", &categories.alphaTestedStatics, "Allows reduced detail on static cutout surfaces such as fences. Fine edges may soften. Off protects their full detail." },
-			MenuUI::ToggleChoice{ "Emissive", &categories.emissiveStatics, "Allows reduced surface detail on glowing static objects. Their glow textures stay full quality. Off protects all of their textures." },
-			MenuUI::ToggleChoice{ "Terrain", &categories.terrain, "Allows reduced detail on nearby terrain textures when eligible. The nearest use keeps needed detail. Terrain with surface depth also needs Parallax enabled." },
-			MenuUI::ToggleChoice{ "Parallax", &categories.parallax, "Allows reduced texture detail on surfaces with depth effects. Off keeps their full detail. Terrain also needs Terrain enabled. Experimental: the appearance may change." },
+			MenuUI::ToggleChoice{ "Emissive", &categories.emissiveStatics, "Allows reduced surface detail on glowing static objects. The Glow maps switch controls glow detail. Off protects all of their textures." },
+			MenuUI::ToggleChoice{ "Terrain", &categories.terrain, "Allow distant ground textures to lose detail. Nearby ground keeps the detail it needs. Terrain with depth effects also requires Parallax." },
+			MenuUI::ToggleChoice{ "Movable and animated objects", &categories.worldObjects, "Allow supported doors, furniture, containers, clutter and animated world objects to lose distant detail. Uses current ownership and bounds. Off restores their full detail; NPC settings stay separate." },
+			MenuUI::ToggleChoice{ "Characters (body, face, hair)", &categories.characters, "Allow supported NPC body, face and hair textures to lose distant detail. Player, preview and generated face textures stay protected. Off keeps full detail." },
+			MenuUI::ToggleChoice{ "Clothing and armor", &categories.clothing, "Allow distant NPC clothing and armor textures to lose detail. Player equipment and inventory previews stay protected. Off keeps full detail." },
+			MenuUI::ToggleChoice{ "Parallax", &categories.parallax, "Allow textures on surfaces with depth effects to lose detail. The Height maps switch controls depth-map detail. Ground textures also require Terrain. Off keeps full detail." },
+			MenuUI::ToggleChoice{ "Height maps", &categories.heightMaps, "Reduce distant parallax and displacement-map detail. Surface and terrain coverage switches still apply; off keeps these maps full size." },
+			MenuUI::ToggleChoice{ "Material property maps", &categories.materialProperties, "Reduce distant PBR roughness, metalness, occlusion and reflectance-map detail. Off keeps these maps full size." },
+			MenuUI::ToggleChoice{ "Glow maps", &categories.glowMaps, "Reduce distant glow and emissive-map detail. Static glowing surfaces also require Emissive; off keeps their glow maps full size." },
+			MenuUI::ToggleChoice{ "Reflection masks", &categories.reflectionMasks, "Reduce distant 2D reflection and complex-material masks. Cubemaps stay protected; off keeps these masks full size." },
+			MenuUI::ToggleChoice{ "Lighting maps", &categories.lightingMaps, "Reduce distant rim, soft-lighting, specular and backlighting-map detail. Off keeps these maps full size." },
+			MenuUI::ToggleChoice{ "Layer and PBR feature maps", &categories.layerMaps, "Reduce distant multilayer, coat, fuzz and subsurface feature-map detail. Off keeps these maps full size." },
+			MenuUI::ToggleChoice{ "Character detail maps", &categories.characterDetailMaps, "Reduce eligible file-backed face tint, detail and subsurface maps. Requires Characters; player and generated textures stay protected." },
+			MenuUI::ToggleChoice{ "Terrain detail maps", &categories.terrainDetailMaps, "Reduce distant terrain overlay and noise-map detail. Requires Terrain; height and PBR property maps use their own switches." },
 		};
 		for (const auto& choice : choices) {
 			Util::Widgets::Checkbox(choice.label, choice.value);
 			Util::AddTooltip(choice.tooltip, ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled);
 			ImGui::Spacing();
 		}
-		if (categories != previous)
-			Configure(enabled, maximum, categories);
+		DrawTextureCoverageControls(options);
+		if (categories != previous || options != previousOptions)
+			Configure(enabled, maximum, categories, std::nullopt, options);
 	}
 	MenuUI::SectionHeading("Status");
 	MenuUI::DetailNote(detail.c_str());
 	MenuUI::DetailText(std::format("Reduced textures: {}", reduced).c_str());
+	Util::AddTooltip("Number of textures currently stored at reduced detail.");
 	MenuUI::DetailText(std::format("Capacity removed: {:.1f} MiB", static_cast<double>(logicalBytesRemoved) / Policy::MiB).c_str());
-	Util::AddTooltip("Logical texture capacity; physical VRAM relief may differ.");
+	Util::AddTooltip("Texture data removed from GPU resources. Actual VRAM savings may differ.");
 }

@@ -13,7 +13,7 @@ namespace StreamingTextures
 		struct Sample
 		{
 			double requiredEdge = 0, boundRadius = 0;
-			std::array<float, 3> boundCenter{};
+			std::array<double, 3> boundCenter{};
 			std::uint32_t fullWidth = 0, fullHeight = 0, mipLevels = 0, desiredDrop = 0, currentFrame = 0;
 			std::size_t consumers = 0;
 			DemandContext context;

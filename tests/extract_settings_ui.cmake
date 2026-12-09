@@ -69,6 +69,7 @@ file(WRITE "${OUTPUT_DIRECTORY}/settings_grass_under_test.h" "${grass_methods}\n
 file(READ "${PROJECT_ROOT}/src/Features/LightLimitFix/ShadowCulling.cpp" source)
 string(REPLACE "Util::Widgets::Checkbox(" "TrackedShadowCheckbox(" source "${source}")
 string(REPLACE "Util::Widgets::SliderFloat(" "TrackedShadowSlider(" source "${source}")
+string(REPLACE "Util::Widgets::SliderScalar(" "TrackedShadowScalar(" source "${source}")
 extract_between("${source}" "\tvoid DrawSettings(Settings& settings, bool advanced)" "\tnlohmann::json Status(" "settings_shadow_culling_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Features/LightLimitFix.cpp" source)
 string(REPLACE "Util::Widgets::Checkbox(" "TrackedShadowCheckbox(" source "${source}")

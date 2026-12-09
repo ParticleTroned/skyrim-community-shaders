@@ -7,6 +7,8 @@ file(READ "${PROJECT_ROOT}/src/TruePBR/BSLightingShaderMaterialPBRLandscape.cpp"
 extract_between("${source}" "const BSLightingShaderMaterialPBRLandscape* BSLightingShaderMaterialPBRLandscape::GetRegistered("
     "bool BSLightingShaderMaterialPBRLandscape::HasGlint()" "streaming_landscape_lookup_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Features/TextureStreaming/GeometryDemand.cpp" source)
+extract_between("${source}" "static bool HasSupportedObjectControllers("
+    "static bool SharesTextureResource(" "streaming_actor_under_test.h")
 extract_between("${source}" "static bool SharesTextureResource("
     "double RequiredEdge(" "streaming_material_under_test.h")
 extract_between("${source}" "double RequiredEdge("
@@ -21,7 +23,7 @@ extract_between("${source}" "void TextureStreaming::PostPostLoad()"
 extract_between("${source}" "constexpr auto streamingConflictWarning"
     "constexpr std::size_t maximumRecords" "streaming_conflict_under_test.h")
 extract_between("${source}" "bool TextureStreaming::State::ReductionRequested() const noexcept"
-    "void TextureStreaming::State::Select(" "streaming_mode_under_test.h")
+    "std::optional<StreamingTextures::RestorationPriority> TextureStreaming::State::EvaluateCandidate(" "streaming_mode_under_test.h")
 extract_between("${source}" "void TextureStreaming::State::UpdateConfigurationDetail()"
     "nlohmann::json TextureStreaming::GetStatus()" "streaming_settings_under_test.h")
 string(FIND "${source}" "Feature::SettingsHeaderStatus TextureStreaming::GetSettingsHeaderStatus() const" start)
@@ -36,3 +38,7 @@ extract_between("${source}" "enum class SectionContent" "struct Choice" "streami
 
 file(READ "${PROJECT_ROOT}/extern/CommonLibSSE-NG/include/RE/B/BSGeometry.h" source)
 extract_between("${source}" "enum class Type" "struct MODEL_DATA" "streaming_geometry_types_under_test.h")
+
+file(READ "${PROJECT_ROOT}/src/Utils/GeometryBounds.cpp" source)
+extract_between("${source}" "GeometryBounds ReadGeometryBounds("
+    "\n}" "streaming_native_bounds_under_test.h")

@@ -115,9 +115,9 @@ namespace Util
 		Snapshot SampleStreaming(ID3D11Device* device, std::uint64_t maxAgeMs = 250, bool force = false);
 		/** Register replacement overlap after a client's own admission policy succeeds. */
 		Reservation Reserve(Owner owner, ID3D11Device* device, std::uint64_t bytes);
-		/** Atomically admit a bounded streaming replacement with a fresh budget observation. */
+		/** Atomically admit a replacement; optional output preserves the exact admission observation. */
 		Reservation TryReserveStreaming(ID3D11Device* device, std::uint64_t bytes, bool refill, bool required = false,
-			std::uint64_t reserveBytes = TextureMemoryPolicy::DefaultReserveMiB * MiB);
+			std::uint64_t reserveBytes = TextureMemoryPolicy::DefaultReserveMiB * MiB, bool urgent = false, Snapshot* observation = nullptr);
 		/** Publish active priority and soft future demand together without touching allocation tickets. */
 		void SetOwnerWork(Owner owner, bool priorityWork, std::uint64_t recoveryDemandBytes);
 		void SetPriorityWork(Owner owner, bool pending);
@@ -131,12 +131,15 @@ namespace Util
 		/** Test peak usage without credit for a future retirement. */
 		static constexpr bool StreamingFits(std::uint64_t budget, std::uint64_t usage, std::uint64_t outstanding,
 			std::uint64_t bytes, bool refill, bool required, bool priorityWork, std::uint64_t recoveryDemandBytes = 0,
-			std::uint64_t reserveBytes = TextureMemoryPolicy::DefaultReserveMiB * MiB) noexcept
+			std::uint64_t reserveBytes = TextureMemoryPolicy::DefaultReserveMiB * MiB, bool urgent = false) noexcept
 		{
 			if (!budget || !bytes || (refill && priorityWork))
 				return false;
 			const auto projected = Add(Add(Add(usage, outstanding), bytes), refill && !required ? recoveryDemandBytes : 0);
-			const auto reserve = refill ? Add(reserveBytes, required ? 0 : TextureMemoryPolicy::RefillGapBytes) : TextureMemoryPolicy::ReductionOverlapBytes;
+			const auto requiredReserve = urgent ? std::max(TextureMemoryPolicy::MinimumRestoreReserveBytes,
+													  reserveBytes - std::min(reserveBytes, TextureMemoryPolicy::UrgentRestoreAllowanceBytes)) :
+			                                      reserveBytes;
+			const auto reserve = refill ? (required ? requiredReserve : Add(reserveBytes, TextureMemoryPolicy::RefillGapBytes)) : TextureMemoryPolicy::ReductionOverlapBytes;
 			return projected < budget && budget - projected > reserve;
 		}
 

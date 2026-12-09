@@ -603,7 +603,7 @@ struct ShadowControlObservation
 	ImVec2 center;
 	bool disabled;
 	float alpha;
-	float minimum = 0, maximum = 0;
+	double minimum = 0, maximum = 0;
 };
 std::map<std::string, ShadowControlObservation> shadowControls;
 void ObserveShadowControl(const char* label)
@@ -624,6 +624,14 @@ bool TrackedShadowSlider(const char* label, float* value, float minimum, float m
 	ObserveShadowControl(label);
 	shadowControls.at(label).minimum = minimum;
 	shadowControls.at(label).maximum = maximum;
+	return changed;
+}
+bool TrackedShadowScalar(const char* label, ImGuiDataType type, void* value, const double* minimum, const double* maximum, const char* format, ImGuiSliderFlags flags = 0)
+{
+	const bool changed = Util::Widgets::SliderScalar(label, type, value, minimum, maximum, format, flags);
+	ObserveShadowControl(label);
+	shadowControls.at(label).minimum = *minimum;
+	shadowControls.at(label).maximum = *maximum;
 	return changed;
 }
 namespace LightLimitFixDetail::ShadowCulling
@@ -2919,7 +2927,7 @@ int main()
 					}
 					const auto radius = shadowControls.at("Small part radius");
 					require(radius.minimum == 0 && radius.maximum == MaximumActorPartRadiusCentimeters, "Actor-part radius uses bounded centimetres with zero/off");
-					for (const char* control : { "Sun shadows", "Torch shadows", "Skip a light's own flame holder", "Carried light near-shadow cutoff", "Distant NPC shadows", "Small actor part shadows", "Indoor torches", "Sun shadow distance", "Torch shadow distance", "NPC distance", "Small part radius", "Small part cutoff distance", "Small part return distance" }) {
+					for (const char* control : { "Sun shadows", "Torch shadows", "Skip a light's own flame holder", "Carried light near-shadow cutoff", "Include movable world-object shadows", "Near-light shadow fast path", "Sun shadow radius limit", "Point shadow radius limit", "Sun shadow angular limit", "Point shadow angular limit", "Distant NPC shadows", "Small actor part shadows", "Indoor torches", "Sun shadow distance", "Torch shadow distance", "NPC distance", "Small part radius", "Small part cutoff distance", "Small part return distance" }) {
 						const auto observed = shadowControls.at(control);
 						require(observed.disabled == sps, "SPS alone gates native shadow controls independently of contact shadows");
 						require(!sps || observed.alpha < shadowControls.at("Enable Point Light Contact Shadows").alpha, "SPS greys native shadow controls while leaving contact shadows bright");
@@ -2930,6 +2938,10 @@ int main()
 					click(shadowControls.at("Enable Point Light Contact Shadows").center, draw);
 					require(shadows.contact != contact, "contact shadows stay editable when SPS is installed");
 					if (!sps) {
+						click(shadowControls.at("Include movable world-object shadows").center, draw);
+						require(shadows.settings.ShadowCulling.worldObjects != original.worldObjects, "world shadow coverage can be toggled independently");
+						click(shadowControls.at("Near-light shadow fast path").center, draw);
+						require(shadows.settings.ShadowCulling.pointLightFastPath != original.pointLightFastPath, "point-light fast path can be toggled independently");
 						click(shadowControls.at("Carried light near-shadow cutoff").center, draw);
 						require(shadows.settings.ShadowCulling.carriedLightNearCutoff != original.carriedLightNearCutoff, "carried cutoff can be toggled independently");
 						click(shadowControls.at("Skip a light's own flame holder").center, draw);
@@ -2981,6 +2993,14 @@ int main()
 				key(ImGuiKey_Enter, draw);
 				Validate(tuned);
 			};
+			enter("Point shadow radius limit", "205");
+			require(tuned.torchRadiusLimit == 205 && tuned.sunRadiusLimit == 150, "Point radius is independently editable");
+			enter("Sun shadow radius limit", "5000");
+			require(tuned.sunRadiusLimit == MaximumShadowRadius, "Sun radius numeric entry is bounded");
+			enter("Point shadow angular limit", "0.01");
+			require(tuned.torchAngularSize == 0.01 && tuned.sunAngularSize == 0.035, "Point angular threshold is independently editable");
+			enter("Sun shadow angular limit", "0");
+			require(tuned.sunAngularSize == MinimumAngularSize, "Sun angular numeric entry is bounded");
 			enter("Small part radius", "25");
 			require(tuned.actorPartRadiusCentimeters == 25, "Small part size is independently editable in centimetres");
 			enter("Small part radius", "100");

@@ -10,8 +10,8 @@ namespace StreamingTextures
 {
 	using Util::NormalizeTexturePath;
 
-	/** Persisted residency uses the diffuse/normal material-consumer contract. */
-	inline constexpr std::uint32_t RememberedSizesVersion = 1;
+	/** Persisted residency includes material slots and moving-reference consent. */
+	inline constexpr std::uint32_t RememberedSizesVersion = 4;
 
 	/** Persist only a previously validated source contract, never pointers or GPU resources. */
 	struct RememberedSize
@@ -29,22 +29,21 @@ namespace StreamingTextures
 		[[nodiscard]] bool Valid(std::string_view path) const
 		{
 			const auto required = PathCategories(path, categories);
-			D3D11_SHADER_RESOURCE_VIEW_DESC view{};
-			view.Format = full.Format;
-			view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-			view.Texture2D.MipLevels = full.MipLevels;
-			return required && !(categories & ~(LandscapeStatics | AlphaTestedStatics | EmissiveStatics | Terrain | Parallax)) &&
+			return required && !(categories & ~KnownCategories) &&
 			       ((*required & categories) == *required) && headerHash && fileBytes >= 128 && fileBytes <= TextureStreamingPolicy::MaximumPayloadBytes &&
-			       Suitable(full, view) && LogicalBytes(full, 0) && drop <= TextureStreamingPolicy::MaximumDrop &&
-			       drop < full.MipLevels && (std::min(full.Width, full.Height) >> drop) >= TextureStreamingPolicy::MinimumResidentEdge;
+			       SuitableResource(full) && LogicalBytes(full, 0) && drop <= TextureStreamingPolicy::MaximumDrop &&
+			       drop < full.MipLevels && SafeMipDrop(full, drop) == drop;
 		}
 
 		[[nodiscard]] std::uint32_t LoadDrop(const Options& options, const Categories& allowed, std::uint32_t maximumDrop, bool reductionRequested) const
 		{
-			if (!allowed.Allows(categories))
+			// Moving consumers require current ownership and bounds before any reduction.
+			if ((categories & (ActorTextures | WorldObjects)) || !allowed.Allows(categories))
 				return 0;
-			const auto remembered = options.rememberedSizes && reductionRequested ? std::min(drop, maximumDrop) : 0u;
-			return std::max(remembered, TextureStreamingPolicy::CappedDrop(full.Width, full.Height, full.MipLevels, options.maximumSize));
+			const auto distanceLimit = TextureStreamingPolicy::DesiredDrop(std::max(full.Width, full.Height), full.MipLevels, 1,
+				maximumDrop, options.minimumSize);
+			const auto remembered = options.rememberedSizes && reductionRequested ? std::min(drop, distanceLimit) : 0u;
+			return SafeMipDrop(full, std::max(remembered, CappedMipDrop(full, options.maximumSize)));
 		}
 	};
 	inline std::uint64_t HeaderHash(std::span<const std::uint8_t> header)

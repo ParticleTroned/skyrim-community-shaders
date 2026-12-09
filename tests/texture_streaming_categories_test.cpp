@@ -2,6 +2,8 @@
 #include "Features/TextureStreaming/DemandDiagnostics.h"
 #include "Features/TextureStreaming/Diagnostics.h"
 #include "Features/TextureStreaming/GeometryDemand.h"
+#include "Features/TextureStreaming/MaterialDemandCache.h"
+#include "Features/TextureStreaming/MipDimensions.h"
 #include "Features/TextureStreaming/Settings.h"
 #include "Features/TextureStreaming/WorkSchedule.h"
 #include "TruePBR/MaterialRegistry.h"
@@ -63,6 +65,10 @@ namespace RE
 		std::shared_ptr<NiSourceTexture> rimSoftLightingTexture, specularBackLightingTexture;
 		std::shared_ptr<NiSourceTexture> diffuseTexture, normalTexture;
 	};
+	struct BSLightingShaderMaterialFacegen : BSLightingShaderMaterialBase
+	{
+		std::shared_ptr<NiSourceTexture> tintTexture, detailTexture, subsurfaceTexture;
+	};
 	struct BSLightingShaderMaterialGlowmap : BSLightingShaderMaterialBase
 	{
 		std::shared_ptr<NiSourceTexture> glowTexture;
@@ -80,6 +86,7 @@ namespace RE
 	struct BSLightingShaderMaterialMultiLayerParallax : BSLightingShaderMaterialBase
 	{
 		std::shared_ptr<NiSourceTexture> layerTexture, envTexture, envMaskTexture;
+		float parallaxInnerLayerUScale = 1, parallaxInnerLayerVScale = 1;
 	};
 	struct BSLightingShaderMaterialLandscape : BSLightingShaderMaterialBase
 	{
@@ -176,12 +183,22 @@ struct BSLightingShaderMaterialPBRLandscape : RE::BSLightingShaderMaterialBase
 {
 	static constexpr std::uint32_t NumTiles = 6;
 	static const BSLightingShaderMaterialPBRLandscape* GetRegistered(const RE::BSShaderMaterial* material);
-	inline static PBRMaterialRegistry<BSLightingShaderMaterialPBRLandscape, bool> All;
+	struct Registry : PBRMaterialRegistry<BSLightingShaderMaterialPBRLandscape, bool>
+	{
+		mutable unsigned lookups = 0;
+		bool Contains(BSLightingShaderMaterialPBRLandscape* material) const
+		{
+			++lookups;
+			return PBRMaterialRegistry::Contains(material);
+		}
+	};
+	static Registry All;
 	std::uint32_t numLandscapeTextures = 1;
 	std::array<std::shared_ptr<RE::NiSourceTexture>, NumTiles> landscapeBaseColorTextures, landscapeNormalTextures;
 	std::array<std::shared_ptr<RE::NiSourceTexture>, NumTiles> landscapeDisplacementTextures, landscapeRMAOSTextures;
 	std::shared_ptr<RE::NiSourceTexture> terrainOverlayTexture, terrainNoiseTexture;
 };
+BSLightingShaderMaterialPBRLandscape::Registry BSLightingShaderMaterialPBRLandscape::All;
 #include "streaming_landscape_lookup_under_test.h"
 namespace globals
 {
@@ -226,6 +243,7 @@ namespace globals
 	} runtimeState;
 	auto* state = &runtimeState;
 }
+#define GetTickCount64 FixtureGetTickCount64
 std::uint64_t GetTickCount64();
 namespace StreamingTextures
 {
@@ -249,12 +267,20 @@ namespace REX::W32
 namespace Policy = TextureStreamingPolicy;
 using Block = StreamingTextures::Diagnostics::Block;
 #include "streaming_conflict_under_test.h"
+#undef NO_ERROR
 constexpr int NO_ERROR = 0;
 constexpr int ImGuiSliderFlags_AlwaysClamp = 1, ImGuiSliderFlags_NoInput = 2;
 constexpr int ImGuiHoveredFlags_DelayNormal = 1, ImGuiHoveredFlags_AllowWhenDisabled = 2;
+struct ImVec2
+{
+	float x, y;
+};
 namespace ImGui
 {
 	void Spacing() {}
+	float GetTextLineHeightWithSpacing() { return 16; }
+	std::vector<std::string> buttons;
+	bool Button(const char*);
 }
 bool simulatedSPSLoaded = false;
 unsigned hookInstalls = 0;
@@ -314,6 +340,7 @@ namespace Util
 	{
 		std::string warning;
 		void WrappedWarning(const char* text) { warning = text; }
+		void WrappedWarning(const char*, const char* text) { warning = text; }
 	}
 	namespace Widgets
 	{
@@ -337,10 +364,39 @@ namespace Util
 			sliderEdits.erase(found);
 			return true;
 		}
-		bool Combo(const char*, int*, const char*) { return false; }
+		std::map<std::string, std::string> textEdits;
+		bool InputTextMultiline(const char* name, char* buffer, std::size_t size, ImVec2)
+		{
+			const auto found = textEdits.find(name);
+			if (disabled || found == textEdits.end())
+				return false;
+			const auto length = std::min(size - 1, found->second.size());
+			std::copy_n(found->second.data(), length, buffer);
+			buffer[length] = '\0';
+			textEdits.erase(found);
+			return true;
+		}
+		std::map<std::string, int> comboEdits;
+		bool Combo(const char* name, int* value, const char*)
+		{
+			const auto found = comboEdits.find(name);
+			if (disabled || found == comboEdits.end())
+				return false;
+			*value = found->second;
+			comboEdits.erase(found);
+			return true;
+		}
 	}
 }
 
+bool ImGui::Button(const char* label)
+{
+	const auto found = std::find(buttons.begin(), buttons.end(), label);
+	if (Util::disabled || found == buttons.end())
+		return false;
+	buttons.erase(found);
+	return true;
+}
 namespace StreamingTextures::LoadHooks
 {
 	void Install() {}
@@ -403,6 +459,7 @@ struct TextureStreaming : Feature
 	struct Consumer
 	{
 		std::shared_ptr<RE::BSGeometry> geometry;
+		bool actor = false, worldObject = false;
 	};
 	struct Inventory : StreamingTextures::ConsumerInventory<Consumer>
 	{
@@ -415,32 +472,39 @@ struct TextureStreaming : Feature
 	};
 	struct Record
 	{
+		std::uint64_t exclusionEpoch = 0;
+		bool userExcluded = false;
 		Inventory consumers;
 		std::array<std::uint64_t, 4> bytes{};
 		unsigned drop = 0;
-		unsigned distanceDrop = 0;
+		unsigned distanceDrop = 0, cappedDrop = 0, pathCategories = 0;
 		double restorationUrgency = 1;
 		bool previewProtected = false, protectedConsumer = false, terrainConsumer = false;
 		std::shared_ptr<RE::NiSourceTexture> source;
 		RE::NiSourceTexture::Resource* engine = nullptr;
 		void* current = nullptr;
-		struct Description
-		{
-			unsigned Width = 4096, Height = 4096, MipLevels = 13;
-		} full;
+		D3D11_TEXTURE2D_DESC full{ 4096, 4096, 13, 1, DXGI_FORMAT_BC7_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
 		std::string path = "textures\\architecture\\wall.dds";
 	};
 	struct State
 	{
 		std::mutex mutex;
 		StreamingTextures::Categories categories;
+		bool actorProtectionReady = true;
 		bool requestedEnabled = StreamingTextures::DefaultEnabled, enabled = StreamingTextures::DefaultEnabled, externalStreamingConflict = false;
 		std::string inventoryFailure;
 		StreamingTextures::Modes modes;
 		StreamingTextures::Options options;
+		struct
+		{
+			std::uint64_t cacheLimit = Policy::RestorationCacheBytes;
+			void SetCacheLimit(std::uint64_t bytes) { cacheLimit = bytes; }
+		} reader;
 		Policy::Pressure pressure;
 		StreamingTextures::Diagnostics diagnostics;
 		StreamingTextures::DemandContext demand;
+		StreamingTextures::MaterialDemandCache materialDemand;
+		StreamingTextures::FrameWorkBudget workBudget;
 		std::uint32_t Demand(Record& record);
 		void Defer(Block reason, Record&) { diagnostics.Defer(reason); }
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -483,6 +547,13 @@ struct TextureStreaming : Feature
 #undef GetModuleHandleW
 #include "streaming_invalidation_under_test.h"
 #include "streaming_mode_under_test.h"
+namespace StreamingTextures
+{
+	std::optional<ReferenceBounds> actorBoundsFixture;
+	std::optional<ReferenceBounds> ActorBoundsFor(RE::BSGeometry*) { return actorBoundsFixture; }
+	std::optional<ReferenceBounds> objectBoundsFixture;
+	std::optional<ReferenceBounds> WorldObjectBoundsFor(RE::BSGeometry*, Util::GeometryBoundsBudget&) { return objectBoundsFixture; }
+}
 #include "streaming_record_demand_under_test.h"
 #include "streaming_settings_under_test.h"
 #include "streaming_ui_under_test.h"
@@ -509,12 +580,24 @@ void CheckCameraIndependentDemand()
 	demand.forward[0] = { 1, 0, 0 };
 	const auto checkEdge = [&] {
 		const auto wrapped = RequiredEdge(&geometry, demand);
-		const auto validated = RequiredEdgeForValidatedMaterial(&geometry, StaticMaterial(&geometry), demand);
+		const auto validated = RequiredEdgeForValidatedMaterial(&geometry, StreamingMaterial(&geometry), demand);
 		Require(wrapped == validated, "Validated material changed numerical demand or invalid-input protection");
 		return validated;
 	};
 	const auto front = checkEdge();
 	Require(std::abs(front - 400000.0 / 9388.0) < 1e-10, "Projected demand changed its bound or movement-horizon calculation");
+	RE::BSLightingShaderMaterialMultiLayerParallax layers;
+	layers.feature = RE::BSShaderMaterial::Feature::kMultilayerParallax;
+	geometry.data.shaderProperty->material = &layers;
+	layers.parallaxInnerLayerUScale = -0.25f;
+	Require(checkEdge() == 4 * front, "Inner-layer magnification discarded required detail");
+	layers.texCoordScale[0].x = 0.5f;
+	Require(checkEdge() == 8 * front, "Inner-layer and surface magnification were not combined");
+	for (const float scale : { 0.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+		layers.parallaxInnerLayerVScale = scale;
+		Require(!Util::IsFinite(checkEdge()), "Invalid inner-layer scale authorized a reduction");
+	}
+	geometry.data.shaderProperty->material = &material;
 	material.texCoordScale[0].x = 0.25f;
 	Require(checkEdge() == 4 * front, "Material UV magnification discarded required detail");
 	material.texCoordScale[0].x = 1;
@@ -620,6 +703,31 @@ void CheckRecordDemandValidation()
 				"Validated material changed a record's mip decision or restoration priority");
 		}
 		Require(BSLightingShaderMaterialPBR::All.lookups == 2, "Diffuse/normal demand repeated material validation within an evaluation");
+		record.consumers.unverifiedConsumer = true;
+		state.options.maximumSize = 1024;
+		Require(state.Demand(record) == 0 && !record.cappedDrop && state.diagnostics.lastBlock == Block::InventoryIncomplete,
+			"An unverified consumer retained distance or capped reduction permission");
+		record.consumers.unverifiedConsumer = false;
+		state.options.maximumSize = 0;
+		{
+			const MaterialDemandCache::Update owned(state.materialDemand);
+			BSLightingShaderMaterialPBR::All.lookups = 0;
+			for (const auto& texture : { material->diffuseTexture, material->normalTexture }) {
+				record.source = texture;
+				Require(state.Demand(record) == referenceDrop, "Shared material demand changed per-texture eligibility");
+			}
+			Require(BSLightingShaderMaterialPBR::All.lookups == 1, "Texture slots repeated the shared geometry/material calculation");
+			state.materialDemand.Invalidate();
+			Require(state.Demand(record) == referenceDrop && BSLightingShaderMaterialPBR::All.lookups == 2,
+				"Inventory/publication invalidation did not revalidate material demand");
+			state.demand.sampledAtMs -= DemandContext::MaximumAgeMs + 1;
+			Require(state.Demand(record) == 0 && !record.distanceDrop && BSLightingShaderMaterialPBR::All.lookups == 2,
+				"A cached material extended expired stereo demand");
+			state.options.maximumSize = 1024;
+			Require(state.Demand(record) == 2 && !record.distanceDrop, "Expired cached demand lost the independent size cap");
+			state.options.maximumSize = 0;
+			state.demand.sampledAtMs = GetTickCount64();
+		}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		Require(state.demandDiagnostics.samples[2].requiredEdge == referenceEdge &&
 					state.demandDiagnostics.samples[2].desiredDrop == referenceDrop,
@@ -660,8 +768,11 @@ void CheckRecordDemandValidation()
 		record.consumers.committed.pop_back();
 		material->rimSoftLightingTexture = std::make_shared<RE::NiSourceTexture>();
 		material->rimSoftLightingTexture->rendererTexture = &resource;
+		Require(state.Demand(record) == referenceDrop, "Consented lighting alias could not stream");
+		state.categories.lightingMaps = false;
 		protectedDemand(Block::ConsumerContract);
-		Require(!Util::IsFinite(RequiredEdge(geometry.get(), state.demand)), "Validating wrapper admitted an auxiliary alias");
+		state.categories.lightingMaps = true;
+		Require(state.Demand(record) == referenceDrop, "Re-enabled lighting consent retained stale protection");
 		material->rimSoftLightingTexture.reset();
 		geometry->controlled = true;
 		protectedDemand(Block::ConsumerContract);
@@ -697,8 +808,166 @@ void CheckRecordDemandValidation()
 		state.options.maximumSize = 0;
 		state.demand.sampledAtMs = GetTickCount64();
 		Require(state.Demand(record) == referenceDrop, "Fresh revalidation did not recover streaming eligibility");
+		state.options.excludedPaths = PathExclusions({ "ARCHITECTURE/wall.dds" });
+		++state.epoch;
+		state.options.maximumSize = 256;
+		Require(state.Demand(record) == 0 && record.userExcluded && !record.protectedConsumer && !record.cappedDrop && state.diagnostics.lastBlock == Block::CustomExclusion,
+			"Custom exclusion failed to override a cap or became permanent consumer protection");
+		state.options.excludedPaths = {};
+		++state.epoch;
+		state.options.maximumSize = 0;
+		Require(state.Demand(record) == referenceDrop && !record.userExcluded,
+			"Clearing custom exclusions left stale protection in a demand record");
 	}
 	BSLightingShaderMaterialPBR::All.Unregister(&pbr);
+}
+
+void CheckActorRecordDemand()
+{
+	using namespace StreamingTextures;
+	TextureStreaming::State state;
+	state.categories.characters = true;
+	state.options.maximumSize = 0;
+	state.options.minimumSize = 1024;
+	state.demand.eyeCount = 2;
+	state.demand.frame = globals::state->frameCount;
+	state.demand.sampledAtMs = GetTickCount64();
+	state.demand.eyes[0] = state.demand.eyes[1] = { 2000, 2000, 2000, 2000, 1, 1, 0 };
+	auto geometry = std::make_shared<RE::BSGeometry>();
+	RE::BSLightingShaderMaterialBase material;
+	material.diffuseTexture = std::make_shared<RE::NiSourceTexture>();
+	RE::NiSourceTexture::Resource resource{ &material };
+	material.diffuseTexture->rendererTexture = &resource;
+	geometry->data.shaderProperty->material = &material;
+	geometry->data.skinInstance = geometry.get();
+	geometry->controlled = true;
+	TextureStreaming::Record record;
+	record.source = material.diffuseTexture;
+	record.engine = &resource;
+	record.current = resource.texture;
+	record.pathCategories = Characters;
+	record.consumers.Observe(state.completeScan, 0);
+	record.consumers.scanning.push_back({ geometry, true });
+	simulatedOrigin.requiredCategories = Characters;
+	actorBoundsFixture = ReferenceBounds{ { 10000, 0, 0 }, 128 };
+	Require(state.Demand(record) == 2, "Validated distant actor could not stream independently of clothing");
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	Require(state.demandDiagnostics.samples[2].boundRadius == 128 && state.demandDiagnostics.samples[2].boundCenter[0] == 10000,
+		"Actor diagnostics reported mesh bounds instead of the effective whole-actor demand");
+#endif
+
+	state.actorProtectionReady = false;
+	Require(state.Demand(record) == 0, "Actor reduction preceded player texture protection");
+	state.actorProtectionReady = true;
+	state.categories.characters = false;
+	Require(state.Demand(record) == 0, "Disabling character coverage failed to request restoration");
+	state.categories.characters = true;
+	actorBoundsFixture->center = { 500, 0, 0 };
+	Require(state.Demand(record) == 0, "A nearby actor retained a distant reduction");
+	actorBoundsFixture.reset();
+	state.options.maximumSize = 256;
+	Require(state.Demand(record) == 0, "A size cap bypassed expired actor ownership");
+	actorBoundsFixture = ReferenceBounds{ { 10000, 0, 0 }, 128 };
+	state.options.maximumSize = 0;
+	simulatedOrigin.requiredCategories = Clothing;
+	record.pathCategories = Clothing;
+	Require(state.Demand(record) == 0, "Character consent enabled clothing");
+	state.categories.characters = false;
+	state.categories.clothing = true;
+	Require(state.Demand(record) == 2, "Clothing depended on character consent");
+	state.maximumDrop = 6;
+	state.options.clothingMinimumSize = 512;
+	Require(state.Demand(record) == 3, "Clothing override could not reduce below the global 1K floor");
+	state.options.characterMinimumSize = 2048;
+	state.categories.characters = true;
+	record.pathCategories = Characters | Clothing;
+	simulatedOrigin.requiredCategories = Characters | Clothing;
+	Require(state.Demand(record) == 1, "Shared actor categories did not retain their strongest minimum");
+	RE::BSLightingShaderMaterialFacegen face;
+	face.feature = RE::BSShaderMaterial::Feature::kFaceGen;
+	face.diffuseTexture = material.diffuseTexture;
+	auto faceGeometry = std::make_shared<RE::BSGeometry>();
+	faceGeometry->data.skinInstance = &face;
+	faceGeometry->data.shaderProperty->material = &face;
+	faceGeometry->data.shaderProperty->flags.value = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kFace);
+	record.pathCategories = 0;
+	record.consumers.committed.push_back({ faceGeometry, true });
+	for (unsigned order = 0; order < 2; ++order) {
+		Require(state.Demand(record) == 1, "Shared character/clothing consumers depended on visitation order");
+		std::ranges::reverse(record.consumers.committed);
+	}
+	record.consumers.committed.pop_back();
+	record.pathCategories = Characters;
+	simulatedOrigin.requiredCategories = Characters;
+	state.options.characterMinimumSize = 0;
+	state.options.minimumSize = 2048;
+	Require(state.Demand(record) == 1, "Use-global character floor did not track the global setting");
+	state.options.maximumSize = 256;
+	Require(state.Demand(record) == 4, "Category minimum silently overrode the explicit maximum-size cap");
+	record.previewProtected = true;
+	Require(state.Demand(record) == 0 && record.restorationUrgency == 64, "Protected shared actor textures lost priority restoration");
+	simulatedOrigin = {};
+	actorBoundsFixture.reset();
+}
+
+std::optional<std::uint32_t> SlotCategoriesFor(RE::BSGeometry& geometry, const RE::NiSourceTexture* texture, bool actor = false)
+{
+	StreamingTextures::MaterialTextureSlots slots;
+	if (!StreamingTextures::StreamingMaterial(&geometry, nullptr, actor, &slots))
+		return std::nullopt;
+	return slots.CategoriesFor(texture);
+}
+
+void CheckAuxiliaryCoverage()
+{
+	using namespace StreamingTextures;
+	const std::array controls{
+		std::tuple{ "heightMaps", HeightMaps, "Height maps" },
+		std::tuple{ "materialProperties", MaterialProperties, "Material property maps" },
+		std::tuple{ "glowMaps", GlowMaps, "Glow maps" },
+		std::tuple{ "reflectionMasks", ReflectionMasks, "Reflection masks" },
+		std::tuple{ "lightingMaps", LightingMaps, "Lighting maps" },
+		std::tuple{ "layerMaps", LayerMaps, "Layer and PBR feature maps" },
+		std::tuple{ "characterDetailMaps", CharacterDetailMaps, "Character detail maps" },
+		std::tuple{ "terrainDetailMaps", TerrainDetailMaps, "Terrain detail maps" }
+	};
+	Require(Categories{}.Allows(AuxiliaryTextures), "Auxiliary coverage defaults are incomplete");
+	Require(!Categories{}.Allows(1u << 5) && !Categories{}.Allows(1u << 16), "Unknown category bits bypassed consent");
+	const auto migrated = ParseCategories({ { "parallax", false }, { "heightMaps", false } }, true);
+	Require(!migrated.parallax && !migrated.heightMaps && migrated.glowMaps, "Saved migration lost explicit choices or new defaults");
+	TextureStreaming feature;
+	feature.Configure(true, 2);
+	MenuUI::selected = "overview";
+	for (const auto& [key, bit, label] : controls) {
+		const auto selected = ParseCategories({ { key, true } });
+		Require(selected.Allows(bit) && !selected.Allows(AuxiliaryTextures ^ bit) &&
+					ParseCategories(SerializeCategories(selected)) == selected,
+			"A live category selection enabled unrequested maps or failed to round-trip");
+		const auto epoch = feature.state->epoch;
+		Util::Widgets::clicks = { { label, false } };
+		feature.DrawSettings();
+		Require(!feature.state->categories.Allows(bit) && Util::Widgets::clicks.empty() && feature.state->epoch == epoch + 1,
+			"An auxiliary UI toggle failed to invalidate pending reductions");
+		Util::Widgets::clicks = { { label, true } };
+		feature.DrawSettings();
+		Require(feature.state->categories.Allows(bit), "An auxiliary UI toggle could not be re-enabled");
+	}
+	RE::NiSourceTexture first, alias, absent;
+	RE::NiSourceTexture::Resource resource{ &first };
+	first.rendererTexture = alias.rendererTexture = absent.rendererTexture = &resource;
+	MaterialTextureSlots slots;
+	slots.Add(&first, 0);
+	slots.Add(&alias, HeightMaps);
+	slots.Add(&first, MaterialProperties);
+	Require(slots.CategoriesFor(&first) == (HeightMaps | MaterialProperties) &&
+				slots.CategoriesFor(&alias) == (HeightMaps | MaterialProperties) && !slots.CategoriesFor(&absent),
+		"Shared pixels lost a slot requirement or authorized an unbound wrapper");
+	slots.Add(&alias, UINT32_MAX);
+	Require(!slots.CategoriesFor(&first), "A protected cubemap alias authorized a reduction");
+	slots = {};
+	for (std::size_t i = 0; i <= MaterialTextureSlots::Capacity; ++i)
+		slots.Add(&first, 0);
+	Require(!slots.valid && !slots.CategoriesFor(&first), "Slot overflow did not fail closed");
 }
 
 void CheckSpecialSampling()
@@ -709,20 +978,20 @@ void CheckSpecialSampling()
 	RE::BSLightingShaderMaterialBase ordinary;
 	geometry.data.shaderProperty->material = &ordinary;
 	ordinary.diffuseTexture = ordinary.rimSoftLightingTexture = std::make_shared<RE::NiSourceTexture>();
-	Require(!IsStreamingSlot(StaticMaterial(&geometry), ordinary.diffuseTexture.get()), "An auxiliary alias entered diffuse streaming");
+	Require(SlotCategoriesFor(geometry, ordinary.diffuseTexture.get()) == LightingMaps, "A diffuse alias lost lighting-map consent");
 	ordinary.rimSoftLightingTexture.reset();
-	Require(StaticMaterial(&geometry), "Unaliased ordinary diffuse was blocked");
+	Require(StreamingMaterial(&geometry), "Unaliased ordinary diffuse was blocked");
 	ordinary.feature = static_cast<RE::BSShaderMaterial::Feature>(99);
-	Require(!StaticMaterial(&geometry), "Unknown material sampling was assumed ordinary");
+	Require(!StreamingMaterial(&geometry), "Unknown material sampling was assumed ordinary");
 	RE::BSLightingShaderMaterialEnvmap env;
 	env.feature = RE::BSShaderMaterial::Feature::kEnvironmentMap;
 	geometry.data.shaderProperty->material = &env;
 	env.envMaskTexture = std::make_shared<RE::NiSourceTexture>();
-	Require(StaticMaterial(&geometry, &categories) && (categories & Parallax) && !Categories{ false, false, false, false, false }.Allows(categories), "Complex-material parallax bypassed disabled coverage");
+	Require(StreamingMaterial(&geometry, &categories) && (categories & Parallax) && !Categories{ false, false, false, false, false }.Allows(categories), "Complex-material parallax bypassed disabled coverage");
 	globals::features::extendedMaterials.settings.EnableComplexMaterial = false;
-	Require(StaticMaterial(&geometry), "An ordinary environment material was blocked with complex sampling off");
+	Require(StreamingMaterial(&geometry), "An ordinary environment material was blocked with complex sampling off");
 	env.diffuseTexture = env.envMaskTexture;
-	Require(!StaticMaterial(&geometry), "An environment mask alias entered diffuse streaming");
+	Require(SlotCategoriesFor(geometry, env.diffuseTexture.get()) == ReflectionMasks, "An environment mask alias lost its required toggle");
 	globals::features::extendedMaterials.settings.EnableComplexMaterial = true;
 	BSLightingShaderMaterialPBR pbr;
 	BSLightingShaderMaterialPBR::All.Register(&pbr);
@@ -733,48 +1002,49 @@ void CheckSpecialSampling()
 	pbr.displacementTexture = globals::game::graphics.defaultTextureBlack;
 	pbr.emissiveTexture = globals::game::graphics.defaultTextureBlack;
 	BSLightingShaderMaterialPBR::All.lookups = 0;
-	Require(StaticMaterial(&geometry, &categories) && !categories, "PBR default placeholders were mistaken for active maps");
-	Require(IsStreamingSlot(&pbr, pbr.diffuseTexture.get()) && IsStreamingSlot(&pbr, pbr.normalTexture.get()) &&
-				!IsStreamingSlot(&pbr, pbr.displacementTexture.get()) && BSLightingShaderMaterialPBR::All.lookups == 1,
+	MaterialTextureSlots pbrSlots;
+	Require(StreamingMaterial(&geometry, &categories, false, &pbrSlots) && !categories, "PBR default placeholders were mistaken for active maps");
+	Require(pbrSlots.CategoriesFor(pbr.diffuseTexture.get()) == 0 && pbrSlots.CategoriesFor(pbr.normalTexture.get()) == 0 &&
+				!pbrSlots.CategoriesFor(pbr.displacementTexture.get()) && BSLightingShaderMaterialPBR::All.lookups == 1,
 		"Texture enumeration repeated the material registry lookup");
 	pbr.emissiveTexture = std::make_shared<RE::NiSourceTexture>();
-	Require(StaticMaterial(&geometry, &categories) && categories == EmissiveStatics, "PBR emission bypassed its coverage toggle");
+	Require(StreamingMaterial(&geometry, &categories) && categories == EmissiveStatics, "PBR emission bypassed its coverage toggle");
 	pbr.displacementTexture = std::make_shared<RE::NiSourceTexture>();
-	Require(StaticMaterial(&geometry, &categories) && (categories & Parallax) && !Categories{ false, false, false, false, false }.Allows(categories), "PBR displacement bypassed disabled coverage");
+	Require(StreamingMaterial(&geometry, &categories) && (categories & Parallax) && !Categories{ false, false, false, false, false }.Allows(categories), "PBR displacement bypassed disabled coverage");
 	pbr.displacementTexture = globals::game::graphics.defaultTextureBlack;
 	pbr.pbrFlags.interlayer = true;
-	Require(StaticMaterial(&geometry, &categories) && (categories & Parallax), "PBR interlayer parallax lost coverage");
+	Require(StreamingMaterial(&geometry, &categories) && (categories & Parallax), "PBR interlayer parallax lost coverage");
 	pbr.pbrFlags.interlayer = false;
 	for (auto* auxiliary : { &pbr.rmaosTexture, &pbr.emissiveTexture, &pbr.displacementTexture, &pbr.featuresTexture0, &pbr.featuresTexture1 }) {
 		*auxiliary = std::make_shared<RE::NiSourceTexture>();
 		RE::NiSourceTexture::Resource shared{ &pbr };
 		(*auxiliary)->rendererTexture = pbr.normalTexture->rendererTexture = &shared;
-		Require(!IsStreamingSlot(StaticMaterial(&geometry), pbr.normalTexture.get()), "A PBR auxiliary resource alias entered streaming");
+		Require((SlotCategoriesFor(geometry, pbr.normalTexture.get()).value_or(0) & AuxiliaryTextures) != 0, "A PBR alias lost auxiliary consent");
 		pbr.normalTexture->rendererTexture = nullptr;
 		auxiliary->reset();
 	}
 	BSLightingShaderMaterialPBR::All.Unregister(&pbr);
 	ordinary.feature = BSLightingShaderMaterialPBR::FEATURE;
 	geometry.data.shaderProperty->material = &ordinary;
-	Require(!StaticMaterial(&geometry), "An unregistered custom feature ID authorized a derived-layout cast");
+	Require(!StreamingMaterial(&geometry), "An unregistered custom feature ID authorized a derived-layout cast");
 	RE::BSLightingShaderMaterialLandscape terrain;
 	terrain.feature = RE::BSShaderMaterial::Feature::kMultiTexLandLODBlend;
 	geometry.data.shaderProperty->material = &terrain;
 	globals::features::extendedMaterials.settings.EnableTerrain = true;
-	Require(StaticMaterial(&geometry, &categories) && categories == (Terrain | Parallax) && !Categories{ false, false, false, true, false }.Allows(categories), "Native terrain parallax bypassed its separate consent");
+	Require(StreamingMaterial(&geometry, &categories) && categories == (Terrain | Parallax) && !Categories{ false, false, false, true, false }.Allows(categories), "Native terrain parallax bypassed its separate consent");
 	globals::features::extendedMaterials.settings.EnableTerrain = false;
 	auto& helper = globals::features::terrainHelper;
 	helper.enabled = true;
 	helper.extendedSlots[terrain.hashKey].parallax[0] = globals::game::graphics.defaultTextureNormalMap;
-	Require(StaticMaterial(&geometry), "A Terrain Helper placeholder blocked ordinary terrain");
+	Require(StreamingMaterial(&geometry), "A Terrain Helper placeholder blocked ordinary terrain");
 	helper.extendedSlots[terrain.hashKey].parallax[0] = std::make_shared<RE::NiSourceTexture>();
-	Require(StaticMaterial(&geometry, &categories) && categories == (Terrain | Parallax), "Terrain Helper parallax did not require both coverage choices");
+	Require(StreamingMaterial(&geometry, &categories) && categories == (Terrain | Parallax), "Terrain Helper parallax did not require both coverage choices");
 	terrain.landscapeNormalTexture[0] = helper.extendedSlots[terrain.hashKey].parallax[0];
-	Require(!IsStreamingSlot(StaticMaterial(&geometry), terrain.landscapeNormalTexture[0].get()), "A terrain height alias entered color streaming");
+	Require(SlotCategoriesFor(geometry, terrain.landscapeNormalTexture[0].get()) == HeightMaps, "A terrain alias lost height-map consent");
 	terrain.landscapeNormalTexture[0].reset();
 	helper.enabled = false;
 	helper.extendedSlots.clear();
-	Require(StaticMaterial(&geometry), "Disabled Terrain Helper continued to block terrain");
+	Require(StreamingMaterial(&geometry), "Disabled Terrain Helper continued to block terrain");
 }
 
 void CheckParallaxCoverage()
@@ -811,13 +1081,13 @@ void CheckParallaxCoverage()
 		geometry.data.shaderProperty->material = &material;
 		geometry.data.shaderProperty->flags.value = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kParallax);
 		std::uint32_t required = 0;
-		Require(StaticMaterial(&geometry, &required) && required == Parallax, "Known parallax layout did not classify color slots");
-		Require(IsStreamingSlot(&material, material.diffuseTexture.get()) && IsStreamingSlot(&material, material.normalTexture.get()) &&
-					!IsStreamingSlot(&material, material.heightTexture.get()),
-			"Parallax consent admitted height pixels");
+		Require(StreamingMaterial(&geometry, &required) && required == Parallax, "Known parallax layout did not classify color slots");
+		Require(SlotCategoriesFor(geometry, material.diffuseTexture.get()) == 0 && SlotCategoriesFor(geometry, material.normalTexture.get()) == 0 &&
+					SlotCategoriesFor(geometry, material.heightTexture.get()) == HeightMaps,
+			"Parallax slots lost their individual coverage");
 		RE::NiSourceTexture::Resource shared{ &material };
 		material.diffuseTexture->rendererTexture = material.heightTexture->rendererTexture = &shared;
-		Require(!StaticMaterial(&geometry), "Distinct texture wrappers sharing height pixels escaped protection");
+		Require(SlotCategoriesFor(geometry, material.diffuseTexture.get()) == HeightMaps, "Distinct wrappers sharing height pixels lost the height toggle");
 	}
 	RE::BSLightingShaderMaterialMultiLayerParallax material;
 	material.feature = RE::BSShaderMaterial::Feature::kMultilayerParallax;
@@ -825,9 +1095,9 @@ void CheckParallaxCoverage()
 	material.diffuseTexture = std::make_shared<RE::NiSourceTexture>();
 	geometry.data.shaderProperty->material = &material;
 	std::uint32_t required = 0;
-	Require(StaticMaterial(&geometry, &required) && required == Parallax && !IsStreamingSlot(&material, material.layerTexture.get()), "Inner-layer texture escaped protection");
+	Require(StreamingMaterial(&geometry, &required) && required == Parallax && SlotCategoriesFor(geometry, material.layerTexture.get()) == LayerMaps, "Inner-layer texture lost its category");
 	material.diffuseTexture = material.layerTexture;
-	Require(!StaticMaterial(&geometry), "An inner layer alias entered color streaming");
+	Require(SlotCategoriesFor(geometry, material.diffuseTexture.get()) == LayerMaps, "An inner layer alias lost the layer toggle");
 }
 
 void CheckStreamingConflict()
@@ -896,10 +1166,195 @@ void CheckStreamingConflict()
 		"Restoring settings bypassed inventory suspension");
 }
 
+void CheckTextureCoverageControls()
+{
+	using namespace StreamingTextures;
+	TextureStreaming feature;
+	MenuUI::selected = "overview";
+	auto epoch = feature.state->epoch;
+	Util::Widgets::comboEdits = { { "Character minimum distance size", 3 }, { "Clothing and armor minimum distance size", 2 } };
+	feature.DrawSettings();
+	Require(feature.state->options.characterMinimumSize == 1024 && feature.state->options.clothingMinimumSize == 512 && feature.state->epoch > epoch,
+		"Actor floor controls failed to update independent settings and cancel stale reductions");
+	epoch = feature.state->epoch;
+	Util::Widgets::textEdits = { { "Texture exclusions", " Data/Textures/Actors/Character/Face \narmor/special" } };
+	feature.DrawSettings();
+	Require(feature.state->options.excludedPaths.Paths().empty() && feature.state->epoch == epoch, "Typing changed exclusions before Apply");
+	ImGui::buttons = { "Apply texture exclusions" };
+	feature.DrawSettings();
+	Require(feature.state->options.excludedPaths.Matches("textures\\actors\\character\\face.dds") && feature.state->epoch > epoch,
+		"Applying exclusions failed to normalize and invalidate old reductions");
+	nlohmann::json saved;
+	feature.SaveSettings(saved);
+	TextureStreaming restored;
+	restored.LoadSettings(saved);
+	Require(restored.state->options == feature.state->options, "Category floors or custom exclusions did not survive saved settings");
+	epoch = feature.state->epoch;
+	Util::Widgets::textEdits = { { "Texture exclusions", "*.dds" } };
+	ImGui::buttons = { "Apply texture exclusions" };
+	feature.DrawSettings();
+	Require(feature.state->epoch == epoch && feature.state->options == restored.state->options && !Util::Text::warning.empty(),
+		"Invalid exclusion partially applied or lacked a visible error");
+	Util::Widgets::textEdits = { { "Texture exclusions", "\n \n" } };
+	ImGui::buttons = { "Apply texture exclusions" };
+	feature.DrawSettings();
+	Require(feature.state->options.excludedPaths.Paths().empty() && feature.state->epoch > epoch, "Applying an empty editor did not clear exclusions");
+	Util::Widgets::comboEdits = { { "Character minimum distance size", 0 }, { "Clothing and armor minimum distance size", 0 } };
+	feature.DrawSettings();
+	Require(!feature.state->options.characterMinimumSize && !feature.state->options.clothingMinimumSize, "Use-global controls did not clear overrides");
+	feature.RestoreDefaultSettings();
+	Require(feature.state->options == Options{}, "Default reset retained custom texture coverage settings");
+}
+
+void CheckWorldObjectCoverage()
+{
+	using namespace StreamingTextures;
+	Require(!Categories{}.worldObjects, "Expanded coverage must default off");
+	const auto allowed = ParseCategories({ { "worldObjects", true } });
+	Require(allowed.Allows(WorldObjects) && !allowed.characters && !allowed.clothing, "Moving-object toggle changed actor consent");
+	Require(ParseCategories(SerializeCategories(allowed)) == allowed, "Moving-object consent did not round-trip");
+	TextureStreaming feature;
+	MenuUI::selected = "overview";
+	Util::Widgets::clicks = { { "Movable and animated objects", true } };
+	const auto epoch = feature.state->epoch;
+	feature.DrawSettings();
+	Require(feature.state->categories.worldObjects && feature.state->epoch > epoch, "UI toggle failed to invalidate in-flight work");
+	nlohmann::json saved;
+	feature.SaveSettings(saved);
+	TextureStreaming restored;
+	restored.LoadSettings(saved);
+	Require(restored.state->categories.worldObjects, "Saved moving-object consent was lost");
+	Util::Widgets::clicks.clear();
+	TextureStreaming::State state;
+	state.categories.worldObjects = true;
+	state.demand.eyeCount = 2;
+	state.demand.frame = globals::state->frameCount;
+	state.demand.sampledAtMs = GetTickCount64();
+	state.demand.eyes[0] = state.demand.eyes[1] = { 2000, 2000, 2000, 2000, 1, 1, 0 };
+	auto geometry = std::make_shared<RE::BSGeometry>();
+	RE::BSLightingShaderMaterialBase material;
+	material.diffuseTexture = std::make_shared<RE::NiSourceTexture>();
+	RE::NiSourceTexture::Resource resource{ &material };
+	material.diffuseTexture->rendererTexture = &resource;
+	geometry->data.shaderProperty->material = &material;
+	geometry->controlled = true;
+	std::uint32_t required = 0;
+	Require(!StreamingMaterial(geometry.get()) && StreamingMaterial(geometry.get(), &required, false, nullptr, true) && required == WorldObjects,
+		"Transform animation did not require expanded coverage");
+	geometry->data.shaderProperty->controlled = true;
+	Require(!StreamingMaterial(geometry.get(), nullptr, false, nullptr, true), "Animated material sampling escaped protection");
+	geometry->data.shaderProperty->controlled = false;
+	geometry->kind.value = RE::BSGeometry::Type::kDynamicTriShape;
+	Require(!StreamingMaterial(geometry.get(), nullptr, false, nullptr, true), "Unbounded morphing geometry was admitted");
+	geometry->kind.value = RE::BSGeometry::Type::kTriShape;
+	geometry->data.shaderProperty->flags.value = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned);
+	Require(!StreamingMaterial(geometry.get(), &required, false, nullptr, true), "Skin flag without current skin data was admitted");
+	geometry->data.skinInstance = geometry.get();
+	Require(StreamingMaterial(geometry.get(), &required, false, nullptr, true) && required == WorldObjects, "Non-actor skin incorrectly required NPC consent");
+	TextureStreaming::Record record;
+	record.source = material.diffuseTexture;
+	record.engine = &resource;
+	record.current = resource.texture;
+	record.consumers.Observe(state.completeScan, 0);
+	record.consumers.scanning.push_back({ geometry, false, true });
+	objectBoundsFixture = ReferenceBounds{ { 10000, 0, 0 }, 100 };
+	Require(state.Demand(record) == 2, "Validated distant moving object was not reducible");
+	state.categories.worldObjects = false;
+	state.options.maximumSize = 256;
+	Require(state.Demand(record) == 0, "Disabling expanded coverage failed to override size cap");
+	state.categories.worldObjects = true;
+	objectBoundsFixture.reset();
+	Require(state.Demand(record) == 0, "Invalid owner or current bounds escaped the size cap");
+	state.options.maximumSize = 0;
+	objectBoundsFixture = ReferenceBounds{ { 200, 0, 0 }, 100 };
+	Require(state.Demand(record) == 0, "Object movement retained stale distant demand");
+	objectBoundsFixture = ReferenceBounds{ { 10000, 0, 0 }, 100 };
+	state.materialDemand.Begin();
+	Require(state.Demand(record) == 2, "Cached moving demand was not reducible");
+	objectBoundsFixture.reset();
+	state.materialDemand.Invalidate();
+	Require(state.Demand(record) == 0, "Publication validation retained stale moving bounds");
+	state.materialDemand.End();
+	MaterialDemandCache cache;
+	cache.Begin();
+	unsigned computed = 0;
+	auto compute = [&] { ++computed; return MaterialDemand{}; };
+	cache.Get(geometry.get(), false, compute);
+	cache.Get(geometry.get(), false, compute, true);
+	cache.Get(geometry.get(), false, compute, true);
+	Require(computed == 2, "Static and moving bounds shared a cache entry or repeated slot work");
+	cache.boundsBudget.reserved = 100;
+	cache.Invalidate();
+	Require(cache.boundsBudget.reserved == 100, "Publication invalidation bypassed the shared skin budget");
+	cache.Begin();
+	Require(cache.boundsBudget.reserved == 0, "A new update failed to replenish its skin budget");
+	cache.End();
+}
+
+void CheckCharacterCoverage()
+{
+	using namespace StreamingTextures;
+	const auto defaults = Categories{};
+	Require(!defaults.characters && !defaults.clothing, "Actor coverage must default off");
+	const auto characters = ParseCategories({ { "characters", true } });
+	const auto clothing = ParseCategories({ { "clothing", true } });
+	Require(characters.Allows(Characters) && !characters.Allows(Clothing) && clothing.Allows(Clothing) && !clothing.Allows(Characters), "Actor toggles are not independent");
+	Require(ParseCategories(SerializeCategories(characters)) == characters, "Character coverage did not round-trip");
+	TextureStreaming controls;
+	controls.Configure(true, 2);
+	MenuUI::selected = "overview";
+	Util::Widgets::clicks = { { "Characters (body, face, hair)", true } };
+	controls.DrawSettings();
+	Require(controls.state->categories.characters && !controls.state->categories.clothing, "Character UI changed clothing consent");
+	Util::Widgets::clicks = { { "Clothing and armor", true }, { "Characters (body, face, hair)", false } };
+	controls.DrawSettings();
+	Require(!controls.state->categories.characters && controls.state->categories.clothing, "Clothing UI changed character consent");
+	Util::Widgets::clicks.clear();
+
+	Require(PathCategories("textures\\actors\\character\\hair.dds") == Characters && PathCategories("textures\\armor\\mail.dds") == Clothing, "Actor paths lost category identity");
+	Require(ConsumerCategories(Characters, Clothing | AlphaTestedStatics) == (Characters | AlphaTestedStatics), "Skinned body path required the clothing switch");
+	RE::BSGeometry geometry;
+	RE::BSLightingShaderMaterialFacegen face;
+	face.feature = RE::BSShaderMaterial::Feature::kFaceGen;
+	face.diffuseTexture = std::make_shared<RE::NiSourceTexture>();
+	face.normalTexture = std::make_shared<RE::NiSourceTexture>();
+	geometry.kind.value = RE::BSGeometry::Type::kDynamicTriShape;
+	geometry.data.skinInstance = &face;
+	geometry.data.shaderProperty->material = &face;
+	geometry.data.shaderProperty->flags.value = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kFace);
+	std::uint32_t required = 0;
+	Require(!StreamingMaterial(&geometry), "Actor face escaped owner validation");
+	Require(StreamingMaterial(&geometry, &required, true) == &face && (required & Characters), "Validated file-backed face was rejected");
+	face.tintTexture = face.diffuseTexture;
+	Require(SlotCategoriesFor(geometry, face.diffuseTexture.get(), true) == CharacterDetailMaps, "Face tint alias lost its detail-map toggle");
+	face.tintTexture.reset();
+	face.diffuseRenderTargetSourceIndex = 0;
+	Require(!StreamingMaterial(&geometry, &required, true), "Generated face render target entered streaming");
+	face.diffuseRenderTargetSourceIndex = -1;
+	face.feature = RE::BSShaderMaterial::Feature::kHairTint;
+	geometry.data.shaderProperty->flags.value = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kHairTint);
+	geometry.data.alphaProperty = std::make_shared<RE::NiAlphaProperty>();
+	geometry.data.alphaProperty->blending = true;
+	Require(StreamingMaterial(&geometry, &required, true) && required == Characters, "File-backed blended hair depended on static coverage");
+	geometry.data.alphaProperty->controlled = true;
+	Require(!StreamingMaterial(&geometry, &required, true), "Animated hair alpha escaped protection");
+	geometry.data.alphaProperty.reset();
+	face.feature = RE::BSShaderMaterial::Feature::kDefault;
+	geometry.data.shaderProperty->flags.value = static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kSkinned);
+	Require(StreamingMaterial(&geometry, &required, true) && required == Clothing, "Skinned clothing lost its independent category");
+	geometry.data.shaderProperty->flags.value |= static_cast<std::uint64_t>(RE::BSShaderProperty::EShaderPropertyFlag::kEyeReflect);
+	Require(!StreamingMaterial(&geometry, &required, true), "Eye sampling escaped protection");
+}
+
 int main()
 {
 	try {
+		CheckCharacterCoverage();
+		CheckWorldObjectCoverage();
+		CheckTextureCoverageControls();
+		CheckActorRecordDemand();
 		CheckStreamingConflict();
+		CheckAuxiliaryCoverage();
 		CheckSpecialSampling();
 		CheckParallaxCoverage();
 		CheckCameraIndependentDemand();
@@ -911,85 +1366,85 @@ int main()
 		auto& property = *geometry.data.shaderProperty;
 		property.material = &material;
 		std::uint32_t categories = UINT32_MAX;
-		Require(StaticMaterial(&geometry, &categories) == &material && categories == 0, "Ordinary static material changed eligibility");
+		Require(StreamingMaterial(&geometry, &categories) == &material && categories == 0, "Ordinary static material changed eligibility");
 		property.flags.value = static_cast<std::uint64_t>(Flag::kOwnEmit);
-		Require(StaticMaterial(&geometry, &categories) == &material && categories == EmissiveStatics, "Emissive coverage was not independently classified");
+		Require(StreamingMaterial(&geometry, &categories) == &material && categories == EmissiveStatics, "Emissive coverage was not independently classified");
 		geometry.data.alphaProperty = std::make_shared<RE::NiAlphaProperty>();
 		property.flags.value |= static_cast<std::uint64_t>(Flag::kTwoSided);
-		Require(StaticMaterial(&geometry, &categories) == &material && categories == (EmissiveStatics | AlphaTestedStatics), "Combined cutout/emissive material lost a required toggle");
+		Require(StreamingMaterial(&geometry, &categories) == &material && categories == (EmissiveStatics | AlphaTestedStatics), "Combined cutout/emissive material lost a required toggle");
 		geometry.data.alphaProperty->blending = true;
-		Require(!StaticMaterial(&geometry, &categories), "Blended transparency entered cutout streaming");
+		Require(!StreamingMaterial(&geometry, &categories), "Blended transparency entered cutout streaming");
 		geometry.data.alphaProperty->blending = false;
 		geometry.data.alphaProperty->testing = false;
-		Require(StaticMaterial(&geometry, &categories) && categories == EmissiveStatics, "An inactive alpha property blocked an opaque static");
+		Require(StreamingMaterial(&geometry, &categories) && categories == EmissiveStatics, "An inactive alpha property blocked an opaque static");
 		geometry.data.alphaProperty->testing = true;
 		geometry.data.alphaProperty->controlled = true;
-		Require(!StaticMaterial(&geometry, &categories), "Animated alpha contract entered streaming");
+		Require(!StreamingMaterial(&geometry, &categories), "Animated alpha contract entered streaming");
 		geometry.data.alphaProperty.reset();
 		property.flags.value = 0;
 		for (const auto feature : { RE::BSShaderMaterial::Feature::kMultiTexLand,
 				 RE::BSShaderMaterial::Feature::kLODLand, RE::BSShaderMaterial::Feature::kLODObjectsHD, RE::BSShaderMaterial::Feature::kFaceGen }) {
 			material.feature = feature;
-			Require(!StaticMaterial(&geometry, &categories), "Special, terrain, character or LOD material entered optional coverage");
+			Require(!StreamingMaterial(&geometry, &categories), "Special, terrain, character or LOD material entered optional coverage");
 		}
 		material.feature = RE::BSShaderMaterial::Feature::kDefault;
 		material.type = RE::BSShaderMaterial::Type::kWater;
-		Require(!StaticMaterial(&geometry, &categories), "Water material entered static streaming");
+		Require(!StreamingMaterial(&geometry, &categories), "Water material entered static streaming");
 		material.type = RE::BSShaderMaterial::Type::kLighting;
 		for (const auto flag : { Flag::kLODLandscape, Flag::kLODObjects, Flag::kHDLODObjects, Flag::kBillboard, Flag::kParallax,
 				 Flag::kMultiTextureLandscape, Flag::kTreeAnim, Flag::kSkinned, Flag::kProjectedUV }) {
 			property.flags.value = static_cast<std::uint64_t>(flag);
-			Require(!StaticMaterial(&geometry, &categories), "A protected shader flag escaped optional coverage");
+			Require(!StreamingMaterial(&geometry, &categories), "A protected shader flag escaped optional coverage");
 		}
 		property.flags.value = 0;
 		material.feature = RE::BSShaderMaterial::Feature::kGlowMap;
 		material.glowTexture = std::make_shared<RE::NiSourceTexture>();
-		Require(StaticMaterial(&geometry, &categories) && categories == EmissiveStatics, "Static glow material could not classify ordinary slots");
+		Require(StreamingMaterial(&geometry, &categories) && categories == EmissiveStatics, "Static glow material could not classify ordinary slots");
 		material.diffuseTexture = material.glowTexture;
-		Require(!StaticMaterial(&geometry, &categories), "Glow map aliased with a streamed diffuse texture");
+		Require(SlotCategoriesFor(geometry, material.diffuseTexture.get()) == GlowMaps, "Glow alias lost glow-map consent");
 		material.diffuseTexture.reset();
 		geometry.data.skinInstance = &material;
-		Require(!StaticMaterial(&geometry, &categories), "Skinned emissive material entered static streaming");
+		Require(!StreamingMaterial(&geometry, &categories), "Skinned emissive material entered static streaming");
 		geometry.data.skinInstance = nullptr;
 		geometry.controlled = true;
-		Require(!StaticMaterial(&geometry, &categories), "Animated geometry entered static streaming");
+		Require(!StreamingMaterial(&geometry, &categories), "Animated geometry entered static streaming");
 
 		geometry.controlled = false;
 		material.feature = RE::BSShaderMaterial::Feature::kDefault;
 		geometry.kind.value = RE::BSGeometry::Type::kSubIndexTriShape;
-		Require(StaticMaterial(&geometry, &categories) == &material, "Segmented static geometry was incorrectly rejected");
+		Require(StreamingMaterial(&geometry, &categories) == &material, "Segmented static geometry was incorrectly rejected");
 		geometry.kind.value = RE::BSGeometry::Type::kMultiIndexTriShape;
 		RE::BSLightingShaderMaterialEnvmap environment;
 		environment.feature = RE::BSShaderMaterial::Feature::kEnvironmentMap;
 		property.material = &environment;
-		Require(StaticMaterial(&geometry, &categories) == &environment, "A static multi-index environment material blocked ordinary diffuse and normal maps");
+		Require(StreamingMaterial(&geometry, &categories) == &environment, "A static multi-index environment material blocked ordinary diffuse and normal maps");
 		property.material = &material;
 		geometry.kind.value = RE::BSGeometry::Type::kTriShape;
 		property.flags.value = static_cast<std::uint64_t>(Flag::kAssumeShadowmask);
-		Require(StaticMaterial(&geometry, &categories) == &material, "A shadow-only flag blocked ordinary texture sampling");
+		Require(StreamingMaterial(&geometry, &categories) == &material, "A shadow-only flag blocked ordinary texture sampling");
 		for (const auto flag : { Flag::kRemappableTextures, Flag::kEnvmapLightFade, Flag::kEnvMap, Flag::kVertexAlpha, Flag::kVertexLighting,
 				 Flag::kDecal, Flag::kDynamicDecal, Flag::kTwoSided, Flag::kSoftLighting, Flag::kBackLighting }) {
 			property.flags.value = static_cast<std::uint64_t>(flag);
-			Require(StaticMaterial(&geometry, &categories) == &material, "Ordinary texture metadata was mistaken for unsupported sampling");
+			Require(StreamingMaterial(&geometry, &categories) == &material, "Ordinary texture metadata was mistaken for unsupported sampling");
 		}
 		property.flags.value = static_cast<std::uint64_t>(Flag::kRemappableTextures) | static_cast<std::uint64_t>(Flag::kEnvmapLightFade);
-		Require(StaticMaterial(&geometry, &categories) == &material, "Common remapping and environment fade metadata blocked a static material");
+		Require(StreamingMaterial(&geometry, &categories) == &material, "Common remapping and environment fade metadata blocked a static material");
 		property.flags.value |= static_cast<std::uint64_t>(Flag::kParallax);
-		Require(!StaticMaterial(&geometry, &categories), "Permitting metadata flags bypassed parallax protection");
+		Require(!StreamingMaterial(&geometry, &categories), "Permitting metadata flags bypassed parallax protection");
 		property.flags.value = 0;
 		for (const auto type : { RE::BSGeometry::Type::kDynamicTriShape, RE::BSGeometry::Type::kSubIndexLandTriShape,
 				 RE::BSGeometry::Type::kMeshLODTriShape, RE::BSGeometry::Type::kLODMultiIndexTriShape }) {
 			geometry.kind.value = type;
-			Require(!StaticMaterial(&geometry, &categories), "Dynamic, terrain or LOD geometry entered streaming");
+			Require(!StreamingMaterial(&geometry, &categories), "Dynamic, terrain or LOD geometry entered streaming");
 		}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		MaterialInspection inspection;
 		geometry.kind.value = RE::BSGeometry::Type::kDynamicTriShape;
-		Require(!StaticMaterial(&geometry, &categories, &inspection) && inspection.reason == MaterialRejection::GeometryType && inspection.geometryType == 4,
+		Require(!StreamingMaterial(&geometry, &categories, false, nullptr, false, &inspection) && inspection.reason == MaterialRejection::GeometryType && inspection.geometryType == 4,
 			"Geometry rejection did not preserve the actual runtime type");
 		geometry.kind.value = RE::BSGeometry::Type::kTriShape;
 		property.flags.value = static_cast<std::uint64_t>(Flag::kProjectedUV) | static_cast<std::uint64_t>(Flag::kSpecular);
-		Require(!StaticMaterial(&geometry, &categories, &inspection) && inspection.reason == MaterialRejection::ShaderFlags &&
+		Require(!StreamingMaterial(&geometry, &categories, false, nullptr, false, &inspection) && inspection.reason == MaterialRejection::ShaderFlags &&
 					inspection.disallowedFlags == static_cast<std::uint64_t>(Flag::kProjectedUV) && inspection.materialType == static_cast<std::uint32_t>(material.type),
 			"Shader rejection lost the offending bits or material type");
 		MaterialDiagnostics observations;
@@ -1000,10 +1455,10 @@ int main()
 					observations.geometryNames[reason] == std::string(128, 'x'),
 			"Diagnostics were not cumulative, bounded and representative");
 		property.flags.value = 0;
-		Require(StaticMaterial(&geometry, &categories, &inspection) && inspection.reason == MaterialRejection::None && inspection.disallowedFlags == 0,
+		Require(StreamingMaterial(&geometry, &categories, false, nullptr, false, &inspection) && inspection.reason == MaterialRejection::None && inspection.disallowedFlags == 0,
 			"Successful inspection retained a previous rejection");
 		geometry.data.skinInstance = &material;
-		Require(!StaticMaterial(&geometry, &categories, &inspection) && inspection.reason == MaterialRejection::Skin && inspection.materialType == UINT32_MAX,
+		Require(!StreamingMaterial(&geometry, &categories, false, nullptr, false, &inspection) && inspection.reason == MaterialRejection::Skin && inspection.materialType == UINT32_MAX,
 			"Early rejection invented unavailable material metadata");
 		geometry.data.skinInstance = nullptr;
 #else
@@ -1017,15 +1472,15 @@ int main()
 		terrain.landscapeDiffuseTexture[0] = std::make_shared<RE::NiSourceTexture>();
 		terrain.landscapeNormalTexture[4] = std::make_shared<RE::NiSourceTexture>();
 		terrain.terrainNoiseTexture = std::make_shared<RE::NiSourceTexture>();
-		Require(StaticMaterial(&geometry, &categories) == &terrain && categories == Terrain, "Near terrain was not independently classified");
-		Require(IsStreamingSlot(&terrain, terrain.landscapeDiffuseTexture[0].get()) &&
-					IsStreamingSlot(&terrain, terrain.landscapeNormalTexture[4].get()) && !IsStreamingSlot(&terrain, terrain.terrainNoiseTexture.get()),
-			"Terrain layer slots or auxiliary protection were incomplete");
+		Require(StreamingMaterial(&geometry, &categories) == &terrain && categories == Terrain, "Near terrain was not independently classified");
+		Require(SlotCategoriesFor(geometry, terrain.landscapeDiffuseTexture[0].get()) == 0 &&
+					SlotCategoriesFor(geometry, terrain.landscapeNormalTexture[4].get()) == 0 && SlotCategoriesFor(geometry, terrain.terrainNoiseTexture.get()) == TerrainDetailMaps,
+			"Terrain layer or detail coverage was incomplete");
 		terrain.numLandscapeTextures = 7;
-		Require(!StaticMaterial(&geometry), "An invalid layer count escaped the terrain boundary");
+		Require(!StreamingMaterial(&geometry), "An invalid layer count escaped the terrain boundary");
 		terrain.numLandscapeTextures = 6;
 		terrain.terrainOverlayTexture = terrain.landscapeDiffuseTexture[0];
-		Require(!StaticMaterial(&geometry), "An overlay aliased a streamed terrain layer");
+		Require(SlotCategoriesFor(geometry, terrain.landscapeDiffuseTexture[0].get()) == TerrainDetailMaps, "Terrain overlay alias lost its toggle");
 		terrain.terrainOverlayTexture.reset();
 		{
 			BSLightingShaderMaterialPBRLandscape pbrTerrain;
@@ -1035,10 +1490,16 @@ int main()
 			BSLightingShaderMaterialPBRLandscape::All.Register(&pbrTerrain);
 			property.material = &pbrTerrain;
 			property.flags.value = static_cast<std::uint64_t>(Flag::kVertexLighting) | static_cast<std::uint64_t>(Flag::kMultiTextureLandscape);
-			Require(StaticMaterial(&geometry, &categories) == &pbrTerrain && categories == Terrain &&
-						IsStreamingSlot(&pbrTerrain, pbrTerrain.landscapeBaseColorTextures[0].get()) &&
-						IsStreamingSlot(&pbrTerrain, pbrTerrain.landscapeNormalTextures[0].get()),
+			Require(StreamingMaterial(&geometry, &categories) == &pbrTerrain && categories == Terrain &&
+						SlotCategoriesFor(geometry, pbrTerrain.landscapeBaseColorTextures[0].get()) == 0 &&
+						SlotCategoriesFor(geometry, pbrTerrain.landscapeNormalTextures[0].get()) == 0,
 				"PBR terrain's first layer was read using the vanilla texture layout");
+			BSLightingShaderMaterialPBRLandscape::All.lookups = 0;
+			MaterialTextureSlots terrainSlots;
+			Require(StreamingMaterial(&geometry, &categories, false, &terrainSlots) &&
+						terrainSlots.CategoriesFor(pbrTerrain.landscapeBaseColorTextures[0].get()) == 0 &&
+						BSLightingShaderMaterialPBRLandscape::All.lookups == 1,
+				"Terrain classification repeated registry locking within one evaluation");
 			pbrTerrain.numLandscapeTextures = 6;
 			for (std::uint32_t layer = 1; layer < 5; ++layer) {
 				pbrTerrain.landscapeBaseColorTextures[layer] = globals::game::graphics.defaultTextureBlack;
@@ -1049,37 +1510,37 @@ int main()
 			pbrTerrain.landscapeNormalTextures[5] = std::make_shared<RE::NiSourceTexture>();
 			pbrTerrain.landscapeDisplacementTextures[0] = std::make_shared<RE::NiSourceTexture>();
 			pbrTerrain.landscapeRMAOSTextures[5] = std::make_shared<RE::NiSourceTexture>();
-			Require(StaticMaterial(&geometry, &categories) == &pbrTerrain && categories == (Terrain | Parallax) &&
-						IsStreamingSlot(&pbrTerrain, pbrTerrain.landscapeBaseColorTextures[5].get()) &&
-						IsStreamingSlot(&pbrTerrain, pbrTerrain.landscapeNormalTextures[5].get()) &&
-						!IsStreamingSlot(&pbrTerrain, pbrTerrain.landscapeDisplacementTextures[0].get()) &&
-						!IsStreamingSlot(&pbrTerrain, pbrTerrain.landscapeRMAOSTextures[5].get()),
-				"PBR terrain lost its final layer, parallax consent or auxiliary protection");
+			Require(StreamingMaterial(&geometry, &categories) == &pbrTerrain && categories == (Terrain | Parallax) &&
+						SlotCategoriesFor(geometry, pbrTerrain.landscapeBaseColorTextures[5].get()) == 0 &&
+						SlotCategoriesFor(geometry, pbrTerrain.landscapeNormalTextures[5].get()) == 0 &&
+						SlotCategoriesFor(geometry, pbrTerrain.landscapeDisplacementTextures[0].get()) == HeightMaps &&
+						SlotCategoriesFor(geometry, pbrTerrain.landscapeRMAOSTextures[5].get()) == MaterialProperties,
+				"PBR terrain lost its final layer or auxiliary coverage");
 			pbrTerrain.landscapeRMAOSTextures[5] = pbrTerrain.landscapeBaseColorTextures[0];
-			Require(!StaticMaterial(&geometry), "PBR terrain streamed an auxiliary alias");
+			Require(SlotCategoriesFor(geometry, pbrTerrain.landscapeBaseColorTextures[0].get()) == MaterialProperties, "PBR terrain property alias lost its toggle");
 			pbrTerrain.landscapeRMAOSTextures[5].reset();
 			RE::NiSourceTexture::Resource sharedTerrainResource;
 			int terrainResourceIdentity;
 			sharedTerrainResource.texture = &terrainResourceIdentity;
 			pbrTerrain.landscapeDisplacementTextures[0]->rendererTexture = &sharedTerrainResource;
 			pbrTerrain.landscapeNormalTextures[5]->rendererTexture = &sharedTerrainResource;
-			Require(!StaticMaterial(&geometry), "PBR terrain streamed a height-map resource alias");
+			Require(SlotCategoriesFor(geometry, pbrTerrain.landscapeNormalTextures[5].get()) == HeightMaps, "PBR terrain height alias lost its toggle");
 			pbrTerrain.landscapeNormalTextures[5]->rendererTexture = nullptr;
 			pbrTerrain.numLandscapeTextures = 7;
-			Require(!StaticMaterial(&geometry), "PBR terrain accepted an out-of-range layer count");
+			Require(!StreamingMaterial(&geometry), "PBR terrain accepted an out-of-range layer count");
 			pbrTerrain.numLandscapeTextures = 6;
 			BSLightingShaderMaterialPBRLandscape::All.Unregister(&pbrTerrain);
-			Require(!StaticMaterial(&geometry), "An unregistered PBR landscape was cast as vanilla terrain");
+			Require(!StreamingMaterial(&geometry), "An unregistered PBR landscape was cast as vanilla terrain");
 			property.material = &terrain;
 			property.flags.value = 0;
 		}
 		property.flags.value = static_cast<std::uint64_t>(Flag::kLODLandscape);
-		Require(!StaticMaterial(&geometry), "Terrain opt-in admitted LOD");
+		Require(!StreamingMaterial(&geometry), "Terrain opt-in admitted LOD");
 		property.flags.value = 0;
 		Require(PathCategories("textures\\landscape\\dirt.dds", Terrain) == 0 &&
 					PathCategories("textures\\landscape\\dirt.dds") == LandscapeStatics,
 			"Terrain wrongly required the unrelated landscape-mesh toggle");
-		for (const auto* protectedPath : { "textures\\armor\\a.dds", "textures\\books\\a.dds", "textures\\fonts\\a.dds",
+		for (const auto* protectedPath : { "textures\\actors\\creature\\a.dds", "textures\\books\\a.dds", "textures\\fonts\\a.dds",
 				 "textures\\interface\\a.dds", "textures\\terrain\\a.dds", "textures\\world\\maps\\a.dds" })
 			Require(!PathCategories(protectedPath, Terrain), "Expanded coverage bypassed a protected path");
 		MenuUI::selected = "overview";
@@ -1210,8 +1671,34 @@ int main()
 		invalidOptions["Options"]["maximumSize"] = 1536;
 		mode.LoadSettings(invalidOptions);
 		Require(mode.state->epoch == revision && mode.state->options.maximumSize == 1024, "Invalid cap partially mutated configuration");
+		auto capacityOptions = mode.state->options;
+		capacityOptions.ramCacheMiB = 3986;
+		capacityOptions.maximumReducedTextures = 4096;
+		mode.Configure(true, 2, std::nullopt, std::nullopt, capacityOptions);
+		Require(mode.state->epoch == revision && mode.state->reader.cacheLimit == 3986 * Policy::MiB,
+			"Capacity-only changes cancelled pending work or failed to update the reader cache");
+		mode.SaveSettings(saved);
+		continuous.LoadSettings(saved);
+		Require(continuous.state->options == capacityOptions && continuous.state->reader.cacheLimit == 3986 * Policy::MiB,
+			"Capacity controls did not survive saving and reloading");
+		invalidOptions = saved;
+		invalidOptions["Options"]["maximumReducedTextures"] = 16385;
+		mode.LoadSettings(invalidOptions);
+		Require(mode.state->options == capacityOptions && mode.state->epoch == revision,
+			"Invalid admission settings partially mutated configuration");
 		mode.RestoreDefaultSettings();
 		Require(mode.state->options == Options{}, "Defaults retained reserve, remembered toggle or size cap");
+		mode.Configure(true, 2);
+		const auto restorationRevision = mode.state->epoch;
+		Util::Widgets::clicks = { { "Retry restores when memory frees", false }, { "Urgent detail reserve allowance", false }, { "Adaptive restored detail hold", false } };
+		mode.DrawSettings();
+		Require(!mode.state->options.retryOnHeadroom && !mode.state->options.urgentRestores && !mode.state->options.adaptiveRestoreHold &&
+					mode.state->epoch > restorationRevision,
+			"Restoration policy UI failed to apply settings and invalidate old preparations");
+		mode.SaveSettings(saved);
+		continuous.LoadSettings(saved);
+		Require(continuous.state->options == mode.state->options, "Restoration policy switches did not survive saved configuration");
+		mode.RestoreDefaultSettings();
 		mode.SaveSettings(saved);
 		auto badModes = saved;
 		badModes["Modes"]["continuous"] = 1;
@@ -1254,14 +1741,29 @@ int main()
 #endif
 		mode.Configure(true, 2);
 		MenuUI::selected = "overview";
-		Util::Widgets::sliderEdits = { { "Keep free", INT_MAX }, { "Maximum mip levels removed", INT_MAX } };
+		Util::Widgets::sliderEdits = { { "Keep free", INT_MAX }, { "Maximum mip levels removed", INT_MAX },
+			{ "Restoration RAM cache", INT_MAX }, { "Reduced texture admission limit", INT_MAX } };
 		mode.DrawSettings();
 		Require(mode.state->options.reserveMiB == Util::TextureMemoryPolicy::MaximumReserveMiB && mode.state->maximumDrop == Policy::MaximumDrop,
 			"Out-of-range menu input bypassed maximum bounds");
-		Util::Widgets::sliderEdits = { { "Keep free", INT_MIN }, { "Maximum mip levels removed", INT_MIN } };
+		Require(mode.state->options.ramCacheMiB == Policy::MaximumRestorationCacheMiB &&
+					mode.state->options.maximumReducedTextures == Policy::MaximumReducedTextures,
+			"Capacity sliders escaped maximum bounds");
+		Util::Widgets::sliderEdits = { { "Keep free", INT_MIN }, { "Maximum mip levels removed", INT_MIN },
+			{ "Restoration RAM cache", INT_MIN }, { "Reduced texture admission limit", INT_MIN } };
 		mode.DrawSettings();
 		Require(mode.state->options.reserveMiB == Util::TextureMemoryPolicy::ReserveStepMiB && mode.state->maximumDrop == 1,
 			"Out-of-range menu input bypassed minimum bounds");
+		Require(mode.state->options.ramCacheMiB == 0 && mode.state->reader.cacheLimit == 0 &&
+					mode.state->options.maximumReducedTextures == Policy::MinimumReducedTextures,
+			"Capacity sliders escaped minimum bounds");
+		for (int index = 0; index < 5; ++index) {
+			Util::Widgets::comboEdits = { { "Minimum distance size", index }, { "Maximum size", index < 2 ? index + 1 : 0 } };
+			mode.DrawSettings();
+			Require(mode.state->options.minimumSize == (256u << index) &&
+						mode.state->options.maximumSize == (index < 2 ? 256u << index : 0u),
+				"Minimum-size or 256/512 maximum-size choices mapped to the wrong value");
+		}
 		std::cout << "PASS: static material protection, terrain slots, combined page controls, independent triggers, persistence and pending-work invalidation\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

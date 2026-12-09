@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 
@@ -13,6 +14,11 @@ namespace StreamingTextures
 		double urgency = 0;
 		std::uint64_t waitingSince = 0, saving = 0, serial = 0;
 		static constexpr std::uint64_t maximumWaitMilliseconds = 5000;
+		bool operator==(const RestorationPriority& other) const noexcept
+		{
+			return kind == other.kind && waitingSince == other.waitingSince && saving == other.saving && serial == other.serial &&
+			       std::bit_cast<std::uint64_t>(urgency) == std::bit_cast<std::uint64_t>(other.urgency);
+		}
 
 		/** Classify live demand for selection and unsubmitted preparation handoff. */
 		[[nodiscard]] static unsigned Kind(bool refill, bool required, bool previewProtected) noexcept

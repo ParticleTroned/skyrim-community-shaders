@@ -130,10 +130,12 @@ namespace LightLimitFixDetail::ShadowCulling
 {
 #include "shadow_culling_state.h"
 	unsigned classifyCalls = 0;
-	Caster Classify(const RE::BSGeometry& geometry)
+	Caster Classify(const RE::BSGeometry& geometry, bool worldObjects)
 	{
 		++classifyCalls;
-		return { geometry.actor, geometry.dynamic, geometry.protectedGeometry, geometry.actorRoot, geometry.actor ? geometry.actorReference : nullptr };
+		if (!geometry.GetGeometryRuntimeData().skinInstance && worldObjects)
+			return { false, false, geometry.protectedGeometry };
+		return { geometry.actor, geometry.dynamic, geometry.protectedGeometry, geometry.actorRoot, geometry.actor ? geometry.actorReference : nullptr, geometry.protectedGeometry };
 	}
 	bool carriedLightMatches = false;
 	unsigned carriedLightCalls = 0;
@@ -175,7 +177,7 @@ void CheckActorPartHistory()
 	Require(beyond(1, 501));
 	Require(!beyond(2, 475));
 	Require(!beyond(513, 475));
-	Require(!beyond(513, 501));
+	Require(beyond(513, 501));
 	Require(beyond(1, 475));
 	Require(beyond(1, 501));
 	Require(!beyond(1, 475, 1251));
@@ -198,65 +200,80 @@ void CheckActorPartHistory()
 	eyes = {};
 	Require(!ordered.Beyond(1, { 2000, 0, 0 }, eyes, 2, 1300, 10));
 	Require(!ordered.Beyond(1, { 987, 0, 0 }, eyes, 2, 1300, 11));
-	Require(!ordered.Beyond(513, { 2000, 0, 0 }, eyes, 2, 1550, 12));
+	Require(ordered.Beyond(513, { 2000, 0, 0 }, eyes, 2, 1550, 12));
 	Require(ordered.Beyond(513, { 2000, 0, 0 }, eyes, 2, 1551, 13));
-	Require(!ordered.Beyond(1, { 2000, 0, 0 }, eyes, 2, 1551, 13));
+	Require(ordered.Beyond(1, { 2000, 0, 0 }, eyes, 2, 1551, 13));
 
 	std::atomic_bool allCorrect{ true };
 	std::array<std::thread, 4> workers;
-	for (auto& worker : workers)
-		worker = std::thread([&] {
+	for (unsigned index = 0; index < workers.size(); ++index)
+		workers[index] = std::thread([&, handle = 1 + index * 512] {
 			for (unsigned i = 0; i < 1000; ++i)
-				if (!beyond(1, 1000, 1300))
+				if (!beyond(handle, 1000, 1300))
 					allCorrect = false;
 		});
 	for (auto& worker : workers)
 		worker.join();
 	Require(allCorrect);
+	Require(beyond(1, 475, 1300));
+	Require(!beyond(513, 475, 1300));
 
-	{
-		const auto member = &C::Snapshot::actorPartHistory;
+	for (bool parts : { false, true }) {
+		const auto member = parts ? &C::Snapshot::actorPartHistory : &C::Snapshot::actorHistory;
 		RE::ShadowSceneNode scene, otherScene;
 		auto previous = std::make_shared<C::Snapshot>();
-		previous->settings.smallActorParts = true;
 		previous->scene.value = &scene;
 		previous->sampledAt = 1000;
 		previous->frame = 20;
-		previous.get()->*member = std::make_shared<C::ActorShadowHistory>(C::ActorPartDistances({}));
+		previous.get()->*member = C::ActorHistoryFor(*previous, {}, parts);
 		auto next = *previous;
-		Require(C::ActorPartHistoryFor(next, previous) == previous.get()->*member);
-		Require(C::ActorPartHistoryFor(next, {}) != previous.get()->*member);
+		const auto preserved = [&] { return C::ActorHistoryFor(next, previous, parts) == previous.get()->*member; };
+		Require(preserved());
+		for (auto flag : { &C::Settings::pointLightFastPath, &C::Settings::worldObjects, &C::Settings::sun, &C::Settings::torch, &C::Settings::interiorTorches }) {
+			next = *previous;
+			next.settings.*flag = !(next.settings.*flag);
+			Require(preserved());
+		}
+		for (auto threshold : { &C::Settings::sunRadiusLimit, &C::Settings::torchRadiusLimit, &C::Settings::sunAngularSize, &C::Settings::torchAngularSize }) {
+			next = *previous;
+			next.settings.*threshold *= 1.1;
+			Require(preserved());
+		}
+		next = *previous;
+		Require(C::ActorHistoryFor(next, {}, parts) != previous.get()->*member);
 		next.frame += 1;
-		Require(C::ActorPartHistoryFor(next, previous) == previous.get()->*member);
+		Require(preserved());
 		next.frame = previous->frame - 1;
-		Require(C::ActorPartHistoryFor(next, previous) != previous.get()->*member);
+		Require(!preserved());
 		previous->frame = UINT32_MAX;
 		next.frame = 0;
-		Require(C::ActorPartHistoryFor(next, previous) != previous.get()->*member);
+		Require(!preserved());
 		previous->frame = 20;
 		next = *previous;
 		next.sampledAt += C::SnapshotMaxAgeMs + 1;
-		Require(C::ActorPartHistoryFor(next, previous) != previous.get()->*member);
+		Require(!preserved());
 		next.sampledAt = previous->sampledAt - 1;
-		Require(C::ActorPartHistoryFor(next, previous) != previous.get()->*member);
+		Require(!preserved());
 		next = *previous;
 		next.scene.value = &otherScene;
-		Require(C::ActorPartHistoryFor(next, previous) != previous.get()->*member);
+		Require(!preserved());
+		for (auto distance : { &C::Settings::actorDistanceMeters, &C::Settings::actorPartDistanceMeters, &C::Settings::actorPartReturnDistanceMeters }) {
+			next = *previous;
+			next.settings.*distance += 0.1f;
+			Require(preserved() == (parts == (distance == &C::Settings::actorDistanceMeters)));
+		}
 		next = *previous;
-		next.settings.actorDistanceMeters += 1;
-		Require(C::ActorPartHistoryFor(next, previous) != previous.get()->*member);
-		for (auto distanceMember : { &C::Settings::actorPartDistanceMeters, &C::Settings::actorPartReturnDistanceMeters, &C::Settings::actorPartRadiusCentimeters }) {
-			next = *previous;
-			next.settings.*distanceMember += 0.1f;
-			Require(C::ActorPartHistoryFor(next, previous) != previous.get()->*member);
-		}
-		for (auto settingMember : { &C::Settings::actorPartDistanceMeters, &C::Settings::actorPartReturnDistanceMeters, &C::Settings::actorPartRadiusCentimeters }) {
-			next = *previous;
-			next.settings.*settingMember = 0;
-			Require(!C::ActorPartHistoryFor(next, previous));
-		}
-		next.settings.smallActorParts = false;
-		Require(!C::ActorPartHistoryFor(next, previous));
+		next.settings.actorPartRadiusCentimeters += 0.1f;
+		Require(preserved());
+		if (parts)
+			for (auto setting : { &C::Settings::actorPartDistanceMeters, &C::Settings::actorPartReturnDistanceMeters, &C::Settings::actorPartRadiusCentimeters }) {
+				next = *previous;
+				next.settings.*setting = 0;
+				Require(!C::ActorHistoryFor(next, previous, parts));
+			}
+		next = *previous;
+		(parts ? next.settings.smallActorParts : next.settings.actors) = false;
+		Require(!C::ActorHistoryFor(next, previous, parts));
 	}
 
 	C::ActorShadowHistory tuned(C::ActorPartDistances(C::Parse({ { "actorPartDistanceMeters", 20 }, { "actorPartReturnDistanceMeters", 10 } })));
@@ -270,23 +287,133 @@ void CheckActorPartHistory()
 	Require(!tunedBeyond(15));
 }
 
-void CheckExistingActorPolicy()
+void CheckDistantActorPolicy()
 {
-	RE::BSGeometry geometry{ { {}, 1 } };
+	RE::TESObjectREFR actor;
+	RE::BSGeometry geometry{ { { 10000, 0, 0 }, 1000 } };
 	geometry.actor = true;
+	geometry.actorReference = &actor;
+	geometry.data.skinInstance = &actor;
 	C::Snapshot captured;
-	captured.settings.sun = captured.settings.torch = false;
+	captured.settings.sun = captured.settings.torch = captured.settings.interiorTorches = false;
+	captured.interior = true;
 	captured.eyeCount = 2;
 	captured.sunSine = 1;
-	C::Camera camera;
-	camera.pass = C::Pass::Sun;
-	for (const auto [distance, culled] : { std::pair{ 47., false }, { 51., true }, { 47., false } }) {
-		geometry.worldBound.center.x = static_cast<float>(distance / C::MetersPerUnit + C::EyeDistanceMargin);
-		Require(C::Skip(captured, camera, geometry) == culled);
+	captured.actorHistory = C::ActorHistoryFor(captured, {}, false);
+	RE::NiLight source{ { { 10000, 0, 0 } } };
+	RE::BSShadowLight light{ { &source }, { 10000, 0, 0 } };
+	for (const auto pass : { C::Pass::Sun, C::Pass::Point }) {
+		C::Camera camera{ {}, { &light }, { &source }, pass, 0, light.worldTranslate, 10000 };
+		for (const auto [distance, culled] : { std::pair{ 47., false }, { 51., true }, { 47., true }, { 44., false }, { 47., false } }) {
+			actor.position.x = static_cast<float>(distance / C::MetersPerUnit);
+			Require(C::Skip(captured, camera, geometry) == culled);
+		}
+		actor.position.x = 10000;
+		Require(C::Skip(captured, camera, geometry));
+		captured.eyes[1] = { 9990, 0, 0 };
+		Require(!C::Skip(captured, camera, geometry));
+		captured.eyes = {};
+		captured.settings.actors = false;
+		Require(!C::Skip(captured, camera, geometry));
+		captured.settings.actors = true;
+		geometry.actorReference = nullptr;
+		Require(!C::Skip(captured, camera, geometry));
+		geometry.actorReference = &actor;
+		geometry.worldBound.radius = std::numeric_limits<float>::quiet_NaN();
+		Require(!C::Skip(captured, camera, geometry));
+		geometry.worldBound.radius = 1000;
+		captured.sunSine = 0;
+		Require(C::Skip(captured, camera, geometry) == (pass == C::Pass::Point));
+		captured.sunSine = 1;
+		actor.position.x = std::numeric_limits<float>::quiet_NaN();
+		Require(!C::Skip(captured, camera, geometry));
+		actor.position.x = 10000;
+		if (pass == C::Pass::Point) {
+			source.data.radius.x += 1;
+			Require(!C::Skip(captured, camera, geometry));
+			source.data.radius.x -= 1;
+			light.light.value = nullptr;
+			Require(!C::Skip(captured, camera, geometry));
+			light.light.value = &source;
+			Require(C::Skip(captured, camera, geometry));
+		}
 	}
-	geometry.worldBound.center.x = 10000;
 	captured.settings.actors = false;
-	Require(!C::Skip(captured, camera, geometry));
+	Require(!C::ActorHistoryFor(captured, {}, false));
+}
+
+void CheckPointLightFastDraws()
+{
+	RE::NiCamera camera;
+	RE::NiLight source{ { { 10000, 0, 0 } } };
+	RE::BSShadowLight light{ { &source }, { 20010, 0, 0 } };
+	RE::TESObjectREFR actor{ { 20000, 0, 0 } };
+	RE::BSGeometry geometry{ { { 20000, 0, 0 }, 40 } };
+	RE::BSShader shader;
+	RE::BSRenderPass pass{ &shader, &geometry };
+	const auto technique = VRShadowBatch::kUtilityTechniqueStart + VRShadowBatch::kRenderShadowmap;
+	const auto draw = [&](bool enabled, bool actors = true, bool validLight = true, bool closeSecondEye = false) {
+		auto captured = std::make_shared<C::Snapshot>();
+		captured->settings.pointLightFastPath = enabled;
+		captured->settings.skipFlameEnclosure = false;
+		captured->settings.actors = actors;
+		captured->sampledAt = clockMs;
+		captured->frame = 1;
+		captured->eyeCount = 2;
+		if (closeSecondEye)
+			captured->eyes[1] = { geometry.worldBound.center.x, geometry.worldBound.center.y, geometry.worldBound.center.z };
+		captured->cameraCount = 1;
+		captured->actorPartHistory = std::make_shared<C::ActorShadowHistory>(C::ActorPartDistances(captured->settings));
+		captured->cameras[0] = { { &camera }, { &light }, { validLight ? &source : nullptr }, C::Pass::Point, 0, light.worldTranslate, 10000 };
+		C::snapshot.Publish(captured);
+		C::active = true;
+		C::classifyCalls = 0;
+		const C::DrawScope scope{ &light };
+		const bool culled = C::SkipShadowDraw(&pass, technique);
+		return std::pair{ culled, captured };
+	};
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	const auto initialKeeps = C::pointLightFastKeeps.load();
+#endif
+	for (bool enabled : { false, true }) {
+		Require(!draw(enabled).first && C::classifyCalls == (enabled ? 0u : 1u));
+		Require(!draw(enabled, true, false).first && C::classifyCalls == 0);
+	}
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	Require(C::pointLightFastKeeps.load() == initialKeeps + 1);
+#endif
+	{
+		auto captured = std::make_shared<C::Snapshot>(*draw(true).second);
+		captured->settings.skipFlameEnclosure = true;
+		C::snapshot.Publish(captured);
+		C::flameHolderMatches = true;
+		C::classifyCalls = 0;
+		const C::DrawScope scope{ &light };
+		Require(C::SkipShadowDraw(&pass, technique) && C::classifyCalls == 0);
+		C::flameHolderMatches = false;
+	}
+	light.worldTranslate = {};
+	for (bool enabled : { false, true }) {
+		Require(draw(enabled).first && C::classifyCalls == 1);
+		Require(!draw(enabled, true, true, true).first && C::classifyCalls == 0);
+	}
+	// Rigid actor attachments follow ordinary object thresholds, as in SPS.
+	light.worldTranslate.x = 17960;
+	geometry.actor = true;
+	for (bool enabled : { false, true })
+		Require(!draw(enabled).first && C::classifyCalls == (enabled ? 0u : 1u));
+	geometry.actorReference = &actor;
+	geometry.data.skinInstance = &actor;
+	geometry.worldBound.radius = 4;
+	light.worldTranslate.x = 20004;
+	for (bool enabled : { false, true }) {
+		const auto [culled, captured] = draw(enabled);
+		Require(!culled && C::classifyCalls == 1);
+		Require(captured->actorPartHistory->Beyond(1, { 475 + C::EyeDistanceMargin, 0, 0 },
+			captured->eyes, 2, clockMs + 1, 2));
+	}
+	C::snapshot.Publish({});
+	C::active = false;
 }
 
 void CheckActorPartDraws()
@@ -315,7 +442,7 @@ void CheckActorPartDraws()
 		auto next = std::make_shared<C::Snapshot>(desired);
 		next->sampledAt = ++clockMs;
 		next->frame = captured ? captured->frame + 1 : 1;
-		next->actorPartHistory = C::ActorPartHistoryFor(*next, captured);
+		next->actorPartHistory = C::ActorHistoryFor(*next, captured, true);
 		captured = std::move(next);
 		C::snapshot.Publish(captured);
 	};
@@ -623,7 +750,8 @@ int main()
 		CheckCarriedLightCutoff();
 		CheckPassContexts();
 		CheckActorPartHistory();
-		CheckExistingActorPolicy();
+		CheckDistantActorPolicy();
+		CheckPointLightFastDraws();
 		CheckActorPartDraws();
 		RE::NiCamera camera;
 		RE::NiLight source{ { { 10000, 0, 0 } } };
@@ -656,6 +784,8 @@ int main()
 		// Both ordinary and actor casters keep native light assignment even when their shadow is culled.
 		for (const bool actor : { false, true }) {
 			geometry.actor = actor;
+			geometry.data.skinInstance = actor ? &geometry : nullptr;
+			captured->actorHistory = C::ActorHistoryFor(*captured, {}, false);
 			Require(C::Skip(*captured, captured->cameras[0], geometry));
 			const auto assignments = geometry.lightAssignments;
 			C::Append(&culler, geometry, 3);
@@ -668,6 +798,7 @@ int main()
 			Require(!C::SkipShadowDraw(&pass, shadowTechnique));
 		}
 		geometry.actor = false;
+		geometry.data.skinInstance = nullptr;
 		{
 			const C::DrawScope scope{ &light };
 			shader.shaderType.value = RE::BSShader::Type::Lighting;

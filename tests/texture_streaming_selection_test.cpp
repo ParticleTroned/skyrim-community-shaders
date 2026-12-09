@@ -1,3 +1,4 @@
+#include "Features/TextureStreaming/ConsumerInventory.h"
 #include "Features/TextureStreaming/Diagnostics.h"
 #include "Features/TextureStreaming/Policy.h"
 #include "Features/TextureStreaming/RestorationPriority.h"
@@ -9,13 +10,15 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace Policy = TextureStreamingPolicy;
 using Block = StreamingTextures::Diagnostics::Block;
-std::uint64_t GetTickCount64() { return 10000; }
+std::uint64_t clockNow = 10000;
+std::uint64_t GetTickCount64() { return clockNow; }
 namespace StreamingTextures
 {
 	struct Origin
@@ -44,18 +47,25 @@ struct Memory
 	}
 	bool reserve = true;
 	static inline bool fits = true;
-	bool TryReserveStreaming(void*, std::uint64_t, bool, bool, std::uint64_t) { return reserve; }
 	struct Snapshot
 	{
 		struct
 		{
 			std::uint64_t Budget = 8192 * Policy::MiB, CurrentUsage = 1024 * Policy::MiB;
 		} local;
-		std::uint64_t pendingBytes = 0, recoveryDemandBytes = 0;
+		std::uint64_t pendingBytes = 0, recoveryDemandBytes = 0, generation = 1, sequence = 1;
 		bool priorityWork = false, fresh = true;
 		bool Fresh(std::uint64_t) const { return fresh; }
 	};
-	static bool StreamingFits(std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, bool, bool, bool, std::uint64_t, std::uint64_t) { return fits; }
+	Snapshot observed;
+	bool lastUrgent = false;
+	bool TryReserveStreaming(void*, std::uint64_t, bool, bool, std::uint64_t, bool urgent, Snapshot* observation)
+	{
+		lastUrgent = urgent;
+		*observation = observed;
+		return reserve;
+	}
+	static bool StreamingFits(std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, bool, bool, bool, std::uint64_t, std::uint64_t, bool) { return fits; }
 };
 namespace globals::d3d
 {
@@ -105,7 +115,6 @@ struct Source
 {
 	Engine* rendererTexture = &engine;
 } source;
-constexpr std::size_t maximumReducedTextures = 4096;
 struct TextureStreaming
 {
 	struct State
@@ -125,13 +134,12 @@ struct TextureStreaming
 			void* currentView = nullptr;
 			bool previewProtected = false, loadLifetime = false, sourceValidated = false, protectedConsumer = false;
 			std::uint64_t headerHash = 0, fileBytes = 0, stableSince = 0, retryAfter = 0, restorationWaitingSince = 0;
-			unsigned rememberedDrop = 0, distanceDrop = 0, drop = 0, desired = 0, target = 0, demand = 0, visits = 0;
+			std::uint64_t rejectedSourceEpoch = 0;
+			Policy::AdmissionRetry admissionRetry;
+			Policy::RestorationHold restorationHold;
+			unsigned cappedDrop = 0, rememberedDrop = 0, distanceDrop = 0, drop = 0, desired = 0, candidateDrop = 0, target = 0, demand = 0, visits = 0;
 			double restorationUrgency = 0;
-			struct
-			{
-				std::uint64_t verified = 0;
-				std::vector<int> committed;
-			} consumers;
+			StreamingTextures::ConsumerInventory<int> consumers{ { 1 }, {}, 1, 1 };
 			int full = 0, view = 0;
 			std::string path = "textures/test.dds";
 			std::array<std::uint64_t, 4> bytes{ 1024, 256, 64, 16 };
@@ -153,14 +161,18 @@ struct TextureStreaming
 		struct
 		{
 			unsigned reserveMiB = 1024;
+			bool retryOnHeadroom = true, urgentRestores = true, adaptiveRestoreHold = true;
+			std::size_t maximumReducedTextures = Policy::DefaultReducedTextures;
 		} options;
 		bool reading = false, enabled = true;
 		std::uint64_t readingSerial = 0;
-		StreamingTextures::RestorationQueue<maximumReducedTextures> restorations;
+		StreamingTextures::RestorationQueue<Policy::RestorationQueueCapacity> restorations;
 		std::optional<Transaction> transaction;
 		std::optional<bool> concurrentCreation;
 		std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingRetirements> retirements;
+		std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingUploads> uploads;
 		Memory::Snapshot memory;
+		Policy::Pressure pressure;
 		StreamingTextures::Diagnostics diagnostics;
 		StreamingTextures::WorkSchedule workSchedule;
 		std::unordered_map<std::uint64_t, Record> records;
@@ -169,9 +181,12 @@ struct TextureStreaming
 		std::uint64_t epoch = 1, completeScan = 1, reducedCursor = 0, selectionCursor = 0, admissionDeferrals = 0;
 		std::size_t learningRemaining = 0;
 		std::string detail;
+		Deadline demandCompletesAt = Deadline::min();
 		unsigned Demand(Record& record)
 		{
 			++record.visits;
+			if (demandCompletesAt != Deadline::min())
+				std::this_thread::sleep_until(demandCompletesAt);
 			return record.demand;
 		}
 		unsigned Target(const Record& record, unsigned) const { return record.target; }
@@ -180,6 +195,7 @@ struct TextureStreaming
 		bool HasRetirements() const;
 		bool RetirementBackpressure() const;
 		bool IsRetiring(std::uint64_t serial) const;
+		std::size_t PendingReductions() const;
 		std::optional<StreamingTextures::RestorationPriority> EvaluateCandidate(std::uint64_t, Record&, Selection);
 		void Select(Deadline, Selection);
 	};
@@ -217,6 +233,79 @@ void CheckPreparationAdmission()
 	globals::d3d::device = nullptr;
 }
 
+void CheckMemoryRetryAndHold()
+{
+	using State = TextureStreaming::State;
+	State state;
+	auto& record = state.records[42];
+	record.drop = 2;
+	state.reducedRecords.insert(42);
+	state.memory.pendingBytes = 512 * Policy::MiB;
+	Memory::fits = false;
+	state.Select(State::Deadline::max(), State::Selection::Reduced);
+	Require(record.admissionRetry.afterMs == clockNow + 1000 && !record.retryAfter, "Memory deferral reused the source failure deadline");
+	Memory::fits = true;
+	++state.memory.sequence;
+	state.Select(State::Deadline::max(), State::Selection::Reduced);
+	Require(!state.reading, "A new budget sample retried without capacity improving");
+	state.memory.pendingBytes = 0;
+	record.retryAfter = clockNow + 10000;
+	state.Select(State::Deadline::max(), State::Selection::Reduced);
+	Require(!state.reading, "Freed memory bypassed source failure backoff");
+	record.retryAfter = 0;
+	state.options.retryOnHeadroom = false;
+	state.Select(State::Deadline::max(), State::Selection::Reduced);
+	Require(!state.reading, "Disabled early retry still bypassed the wait");
+	state.options.retryOnHeadroom = true;
+	state.Select(State::Deadline::max(), State::Selection::Reduced);
+	Require(state.reading, "Freed pending capacity did not retry required restoration");
+
+	State held;
+	auto& restored = held.records[42];
+	restored.desired = restored.target = restored.demand = 2;
+	restored.restorationHold.Published(2, 0, clockNow - 4000);
+	held.workSchedule.mode = StreamingTextures::InventoryWork::Active;
+	held.Select(State::Deadline::max(), State::Selection::Full);
+	Require(!held.reading && held.diagnostics.lastBlock == Block::RestoredDetailHold, "Settled distance demand bypassed restored detail protection");
+	restored.cappedDrop = 1;
+	held.Select(State::Deadline::max(), State::Selection::Full);
+	Require(held.reading && held.reader.request.drop == 1 && restored.desired == 2 && !restored.stableSince,
+		"A cap bypassed the distance hold or restarted demand settling");
+	held.reading = false;
+	held.readingSerial = 0;
+	restored.cappedDrop = 0;
+	held.options.adaptiveRestoreHold = false;
+	held.Select(State::Deadline::max(), State::Selection::Full);
+	Require(held.reading, "Disabling the hold failed to restore ordinary selection");
+	held.reading = false;
+	held.readingSerial = 0;
+	held.options.adaptiveRestoreHold = true;
+	const auto savedClock = clockNow;
+	clockNow = restored.restorationHold.restoredAtMs + Policy::MaximumRestorationHoldMs;
+	held.Select(State::Deadline::max(), State::Selection::Full);
+	Require(held.reading && held.reader.request.drop == 2 && !restored.stableSince,
+		"Hold expiry added another settling delay to already stable demand");
+	clockNow = savedClock;
+
+	State atomic;
+	atomic.concurrentCreation = true;
+	auto& urgent = atomic.records[42];
+	urgent.drop = 2;
+	urgent.restorationUrgency = 2;
+	atomic.reducedRecords.insert(42);
+	Memory::Get().reserve = false;
+	Memory::Get().observed = atomic.memory;
+	Memory::Get().observed.pendingBytes = 1024 * Policy::MiB;
+	Memory::Get().observed.sequence = 99;
+	atomic.Select(State::Deadline::max(), State::Selection::Reduced);
+	Require(Memory::Get().lastUrgent && urgent.admissionRetry.sequence == 99 &&
+				urgent.admissionRetry.headroom == 6144 * Policy::MiB,
+		"Concurrent preparation lost urgency or the actual rejecting observation");
+	Memory::Get().reserve = true;
+	atomic.Select(State::Deadline::max(), State::Selection::Reduced);
+	Require(!atomic.reading, "Older discovery observation immediately retried an atomic denial");
+	Memory::Get() = {};
+}
 void CheckSourceIdentity()
 {
 	using State = TextureStreaming::State;
@@ -267,10 +356,19 @@ void CheckPreparationOverlap()
 	auto& candidate = capped.records[42];
 	candidate.desired = candidate.target = candidate.demand = 1;
 	capped.records[55].drop = 0;
-	for (unsigned id = 0; id < maximumReducedTextures - 1; ++id)
+	capped.options.maximumReducedTextures = 512;
+	for (unsigned id = 0; id < capped.options.maximumReducedTextures - 1; ++id)
 		capped.reducedRecords.insert(id + 100);
 	Require(!capped.EvaluateCandidate(42, candidate, State::Selection::Full) && capped.diagnostics.lastBlock == Block::ReducedLimit,
 		"An overlapping reduction bypassed the reduced-texture count limit");
+	capped.options.maximumReducedTextures = 1024;
+	Require(capped.EvaluateCandidate(42, candidate, State::Selection::Full).has_value(),
+		"Increasing the admission limit did not admit a pending reduction");
+	capped.options.maximumReducedTextures = 128;
+	candidate.drop = 2;
+	candidate.target = candidate.demand = 0;
+	Require(capped.EvaluateCandidate(42, candidate, State::Selection::Full).has_value(),
+		"Lowering the admission limit blocked required restoration of an existing reduction");
 }
 
 void CheckRetainedPriorities()
@@ -334,22 +432,107 @@ void CheckRetainedPriorities()
 	Require(pressure.records.at(42).retryAfter == 0 && pressure.admissionDeferrals == 0,
 		"Discovery behind active work imposed an admission cooldown");
 	pressure.reading = false;
+	pressure.uploads[0].emplace().payload.request.serial = 99;
 	pressure.Select(unlimited, State::Selection::Reduced);
-	Require(pressure.records.at(42).retryAfter == 11000 && pressure.admissionDeferrals == 1,
+	Require(pressure.records.at(42).admissionRetry.afterMs == 0 && pressure.admissionDeferrals == 0,
+		"GPU overlap imposed an admission cooldown before memory retirement");
+	pressure.uploads[0].reset();
+	pressure.Select(unlimited, State::Selection::Reduced);
+	Require(pressure.records.at(42).admissionRetry.afterMs == 11000 && pressure.admissionDeferrals == 1,
 		"Actual idle admission lost its memory cooldown");
 	Memory::fits = true;
+}
+
+void CheckExpandedAdmissions()
+{
+	using State = TextureStreaming::State;
+	State state;
+	state.options.maximumReducedTextures = Policy::MaximumReducedTextures;
+	for (unsigned id = 1; id <= Policy::MaximumReducedTextures; ++id) {
+		state.records[id].drop = 2;
+		state.reducedRecords.insert(id);
+	}
+	const std::vector<std::uint64_t> order(state.reducedRecords.begin(), state.reducedRecords.end());
+	const auto urgent = order.back();
+	state.records.at(urgent).previewProtected = true;
+	state.reading = true;
+	for (unsigned pass = 0; pass < Policy::MaximumReducedTextures / 64; ++pass) {
+		state.Select(State::Deadline::max(), State::Selection::Reduced);
+		unsigned visits = 0;
+		for (const auto& [id, record] : state.records)
+			visits += record.visits;
+		Require(visits == (pass + 1) * 64 && state.restorations.Size() <= Policy::RestorationQueueCapacity,
+			"Expanded admission changed per-pass discovery or priority storage bounds");
+	}
+	for (const auto& [id, record] : state.records)
+		Require(record.visits == 1, "Expanded reduced inventory skipped or repeated a record before completing discovery");
+	Require(state.restorations.Size() == Policy::RestorationQueueCapacity, "Expanded inventory did not saturate the bounded priority queue");
+	state.reading = false;
+	state.Select(State::Deadline::max(), State::Selection::Reduced);
+	Require(state.reading && state.reader.request.serial == urgent && state.reader.request.kind == ReadKind::Restore,
+		"Saturated priority storage lost an urgent restore beyond its initial capacity");
+}
+
+void CheckRescanAndRejectedSources()
+{
+	using State = TextureStreaming::State;
+	State state;
+	state.frontier.push_back(1);
+	auto& record = state.records[42];
+	record.desired = record.target = record.demand = 1;
+	Require(state.EvaluateCandidate(42, record, State::Selection::Full).has_value(),
+		"An ongoing rescan blocked a validated reduction");
+	record.consumers.unverifiedConsumer = true;
+	Require(!state.EvaluateCandidate(42, record, State::Selection::Full) && state.diagnostics.lastBlock == Block::InventoryIncomplete,
+		"An unverified new consumer admitted a reduction");
+	record.consumers.unverifiedConsumer = false;
+	record.stableSince = clockNow;
+	Require(!state.EvaluateCandidate(42, record, State::Selection::Full) && state.diagnostics.lastBlock == Block::DemandSettling,
+		"Rescan progress bypassed the demand settling hold");
+	record.stableSince = 0;
+	record.rejectedSourceEpoch = state.epoch;
+	const auto visits = record.visits;
+	const auto savedClock = clockNow;
+	clockNow += 60000;
+	Require(!state.EvaluateCandidate(42, record, State::Selection::Full) && record.visits == visits && state.diagnostics.lastBlock == Block::SourceLayout,
+		"An incompatible source repeated demand work or became eligible after a timed retry");
+	auto& other = state.records[43];
+	other.desired = other.target = other.demand = 1;
+	Require(state.EvaluateCandidate(43, other, State::Selection::Full).has_value(),
+		"An incompatible source blocked an unrelated texture");
+	++state.epoch;
+	Require(state.EvaluateCandidate(42, record, State::Selection::Full).has_value(),
+		"A new lifecycle epoch could not revalidate a previously rejected source");
+	clockNow = savedClock;
 }
 
 int main()
 {
 	try {
 		CheckPreparationAdmission();
+		CheckMemoryRetryAndHold();
 		CheckSourceIdentity();
 		CheckPreparationOverlap();
 		CheckRetainedPriorities();
+		CheckExpandedAdmissions();
+		CheckRescanAndRejectedSources();
 		using State = TextureStreaming::State;
 		using Selection = State::Selection;
 		const auto unlimited = State::Deadline::max();
+		for (const bool restore : { false, true }) {
+			State expensive;
+			expensive.concurrentCreation = false;
+			auto& record = expensive.records[42];
+			record.drop = restore ? 2 : 0;
+			record.desired = record.target = record.demand = restore ? 0 : 1;
+			record.sourceValidated = true;
+			if (restore)
+				expensive.reducedRecords.insert(42);
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
+			expensive.demandCompletesAt = deadline;
+			expensive.Select(deadline, restore ? Selection::Reduced : Selection::Full);
+			Require(expensive.reading || expensive.transaction.has_value(), "An admitted candidate starved when demand exhausted its CPU slice");
+		}
 		State learning;
 		learning.workSchedule.mode = StreamingTextures::InventoryWork::Learning;
 		for (unsigned id = 1; id <= 160; ++id) learning.records.emplace(id, State::Record{});

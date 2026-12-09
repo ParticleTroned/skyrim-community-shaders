@@ -7,14 +7,46 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <utility>
 
 namespace StreamingTextures
 {
+	/** Temporarily service one queued transaction while preserving the active owner on every exit. */
+	template <class Transaction, class Function>
+	void VisitTransaction(std::optional<Transaction>& active, std::optional<Transaction>& pending, Function&& function)
+	{
+		active.swap(pending);
+		struct Restore
+		{
+			std::optional<Transaction>& active;
+			std::optional<Transaction>& pending;
+			~Restore() { active.swap(pending); }
+		} restore{ active, pending };
+		std::forward<Function>(function)();
+	}
 	inline constexpr auto MaintenanceBudget = std::chrono::microseconds(400);
 	inline constexpr auto RestorationBudget = std::chrono::microseconds(100);
+	inline constexpr auto SelectionBudget = std::chrono::microseconds(100);
 	inline constexpr auto PruningBudget = std::chrono::microseconds(50);
 	inline constexpr auto InventoryBudget = std::chrono::microseconds(200);
 	inline constexpr std::size_t MaximumPendingRetirements = 2;
+	inline constexpr std::size_t MaximumPendingUploads = 2, MaximumWorkHandoffs = 4;
+	/** One allowance spans all transfers and maintenance in a native frame. */
+	struct FrameWorkBudget
+	{
+		using Clock = std::chrono::steady_clock;
+		static constexpr std::uint64_t TransferBytes = 4 * TextureStreamingPolicy::MiB;
+		Clock::time_point deadline = Clock::time_point::max();
+		std::uint64_t remainingBytes = TransferBytes;
+		void Begin(Clock::time_point now = Clock::now()) noexcept
+		{
+			deadline = now + MaintenanceBudget;
+			remainingBytes = TransferBytes;
+		}
+		[[nodiscard]] bool Available() const noexcept { return Clock::now() < deadline; }
+		void Consume(std::uint64_t bytes) noexcept { remainingBytes -= std::min(bytes, remainingBytes); }
+	};
 	enum class InventoryWork : std::uint8_t
 	{
 		Idle,
@@ -35,11 +67,12 @@ namespace StreamingTextures
 	{
 		static constexpr std::uint64_t LearningIntervalMs = 5000, MinimumActiveRestMs = 250, MaximumRestMs = 5000;
 		static constexpr std::uint64_t LearningRefreshMs = 30000;
+		static constexpr std::uint64_t StableActiveRefreshMs = 1000;
 		// This schedules remembered-size learning, never live reduction or restoration demand.
 		static constexpr double LearningMovement = TextureStreamingPolicy::MovementHorizon / 32;
 		InventoryWork mode = InventoryWork::Idle;
 		std::uint64_t nextScanMs = 0, startedAtMs = 0, lastDurationMs = 0;
-		bool running = false;
+		bool running = false, prioritizeInventory = false;
 
 		/** Mode changes invalidate the caller's inventory before admitting new reductions. */
 		bool Update(InventoryWork next, std::uint64_t now) noexcept
@@ -53,7 +86,9 @@ namespace StreamingTextures
 		void Reset(std::uint64_t now) noexcept
 		{
 			learning.valid = false;
+			active.valid = false;
 			running = false;
+			prioritizeInventory = false;
 			startedAtMs = now;
 			lastDurationMs = 0;
 			nextScanMs = now + (mode == InventoryWork::Learning ? LearningIntervalMs : 0);
@@ -66,6 +101,21 @@ namespace StreamingTextures
 		{
 			running = true;
 			startedAtMs = now;
+		}
+		/** Delay only discovery; reduced-texture demand and pending completions retain their frame service. */
+		[[nodiscard]] bool DeferUnchangedActive(std::uint64_t now, std::uint32_t frame, const DemandContext& demand,
+			std::uint64_t epoch, std::uint64_t resources, const void* root, bool pending) noexcept
+		{
+			if (mode != InventoryWork::Active || running)
+				return false;
+			const bool fresh = demand.Fresh(frame, now);
+			if (!pending && fresh && active.valid && root && active.root == root && active.epoch == epoch && active.resources == resources &&
+				now >= active.startedAtMs && now - active.startedAtMs < StableActiveRefreshMs && SameLearningDemand(active.demand, demand)) {
+				nextScanMs = active.startedAtMs + StableActiveRefreshMs;
+				return true;
+			}
+			active = { demand, epoch, resources, now, root, fresh && !pending };
+			return false;
 		}
 		/** Defer only learning that cannot authorize remembered reductions; periodically rescan unknown consumers. */
 		[[nodiscard]] bool DeferUnchangedLearning(std::uint64_t now, std::uint32_t frame, const DemandContext& demand,
@@ -109,7 +159,7 @@ namespace StreamingTextures
 			std::uint64_t epoch = 0, resources = 0, startedAtMs = 0;
 			const void* root = nullptr;
 			bool valid = false;
-		} learning;
+		} learning, active;
 
 		static bool SameLearningDemand(const DemandContext& previous, const DemandContext& current) noexcept
 		{

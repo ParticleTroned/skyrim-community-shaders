@@ -2,6 +2,7 @@
 
 // Shadow-size and actor-part distance policy adapted from SPS, Copyright (c) 2026 dnai92.
 // Modified for CSX on 2026-10-30; GPL-3.0-or-later with the packaged SPS exceptions.
+#include "Utils/Finite.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,7 +18,10 @@ namespace LightLimitFixDetail::ShadowCulling
 	inline constexpr double EyeDistanceMargin = 512;
 	inline constexpr double MinimumSunSine = 0.17364817766693033;
 	inline constexpr double ObjectShadowRadius = 150, ObjectAngularSize = 0.035;
-	inline constexpr double ActorShadowRadius = 256, ActorAngularSize = 0.02;
+	inline constexpr double ActorPartAngularSize = 0.02;
+	inline constexpr double MinimumShadowRadius = 1, MaximumShadowRadius = 1024;
+	inline constexpr double MinimumAngularSize = 0.001, MaximumAngularSize = 0.25;
+	inline constexpr double MinimumPointSurfaceDistance = 1, MaximumPointRadiusRatio = 0.1;
 	inline constexpr float DefaultActorPartRadiusCentimeters = static_cast<float>(8 * MetersPerUnit * 100);
 	inline constexpr float MaximumActorPartRadiusCentimeters = 50;
 	inline constexpr std::uint64_t SnapshotMaxAgeMs = 250;
@@ -32,6 +36,10 @@ namespace LightLimitFixDetail::ShadowCulling
 		bool smallActorParts = true;
 		bool skipFlameEnclosure = true;
 		bool carriedLightNearCutoff = false;
+		bool pointLightFastPath = true;
+		bool worldObjects = true;
+		double sunRadiusLimit = ObjectShadowRadius, torchRadiusLimit = ObjectShadowRadius;
+		double sunAngularSize = ObjectAngularSize, torchAngularSize = ObjectAngularSize;
 		float actorPartDistanceMeters = DefaultActorPartDistanceMeters, actorPartReturnDistanceMeters = DefaultActorPartReturnDistanceMeters;
 		float actorPartRadiusCentimeters = DefaultActorPartRadiusCentimeters;
 		bool operator==(const Settings&) const = default;
@@ -41,6 +49,12 @@ namespace LightLimitFixDetail::ShadowCulling
 	};
 	inline void Validate(const Settings& value)
 	{
+		for (double radius : { value.sunRadiusLimit, value.torchRadiusLimit })
+			if (!Util::IsFinite(radius) || radius < MinimumShadowRadius || radius > MaximumShadowRadius)
+				throw std::invalid_argument("Ordinary shadow radius limits must be 1..1024 game units");
+		for (double angular : { value.sunAngularSize, value.torchAngularSize })
+			if (!Util::IsFinite(angular) || angular < MinimumAngularSize || angular > MaximumAngularSize)
+				throw std::invalid_argument("Ordinary shadow angular limits must be 0.001..0.25");
 		if (!std::isfinite(value.sunDistanceMeters) || value.sunDistanceMeters < MinimumDistanceMeters || value.sunDistanceMeters > MaximumDistanceMeters ||
 			!std::isfinite(value.torchDistanceMeters) || value.torchDistanceMeters < MinimumDistanceMeters || value.torchDistanceMeters > MaximumDistanceMeters ||
 			!std::isfinite(value.actorDistanceMeters) || value.actorDistanceMeters < MinimumDistanceMeters || value.actorDistanceMeters > MaximumDistanceMeters)
@@ -71,8 +85,18 @@ namespace LightLimitFixDetail::ShadowCulling
 			                                       name == "smallActorParts"        ? &result.smallActorParts :
 			                                       name == "skipFlameEnclosure"     ? &result.skipFlameEnclosure :
 			                                       name == "carriedLightNearCutoff" ? &result.carriedLightNearCutoff :
+			                                       name == "pointLightFastPath"     ? &result.pointLightFastPath :
+			                                       name == "worldObjects"           ? &result.worldObjects :
 			                                                                          nullptr;
-			if (flag) {
+			double* threshold = name == "sunRadiusLimit" ? &result.sunRadiusLimit : name == "torchRadiusLimit" ? &result.torchRadiusLimit :
+			                                                                    name == "sunAngularSize"       ? &result.sunAngularSize :
+			                                                                    name == "torchAngularSize"     ? &result.torchAngularSize :
+			                                                                                                     nullptr;
+			if (threshold) {
+				if (!field.is_number())
+					throw std::invalid_argument(name + " must be numeric");
+				*threshold = field.get<double>();
+			} else if (flag) {
 				if (!field.is_boolean())
 					throw std::invalid_argument(name + " must be boolean");
 				*flag = field.get<bool>();
@@ -121,6 +145,10 @@ namespace LightLimitFixDetail::ShadowCulling
 			{ "sunDistanceMeters", settings.sunDistanceMeters }, { "torchDistanceMeters", settings.torchDistanceMeters }, { "actorDistanceMeters", settings.actorDistanceMeters },
 			{ "skipFlameEnclosure", settings.skipFlameEnclosure }, { "smallActorParts", settings.smallActorParts }, { "actorPartDistanceMeters", settings.actorPartDistanceMeters },
 			{ "carriedLightNearCutoff", settings.carriedLightNearCutoff },
+			{ "pointLightFastPath", settings.pointLightFastPath },
+			{ "worldObjects", settings.worldObjects },
+			{ "sunRadiusLimit", settings.sunRadiusLimit }, { "torchRadiusLimit", settings.torchRadiusLimit },
+			{ "sunAngularSize", settings.sunAngularSize }, { "torchAngularSize", settings.torchAngularSize },
 			{ "actorPartReturnDistanceMeters", settings.actorPartReturnDistanceMeters }, { "actorPartRadiusCentimeters", settings.actorPartRadiusCentimeters } };
 	}
 	inline void from_json(const nlohmann::json& value, Settings& settings) { settings = Parse(value, {}, true); }
@@ -154,31 +182,73 @@ namespace LightLimitFixDetail::ShadowCulling
 	struct ActorDistanceBand
 	{
 		double cutoff, returning;
+		bool operator==(const ActorDistanceBand&) const = default;
 	};
+	/** Whole actors return below 90% of the cutoff; distances use the actor position. */
+	inline ActorDistanceBand ActorDistances(const Settings& settings) noexcept
+	{
+		const double cutoff = settings.actorDistanceMeters / MetersPerUnit;
+		return { cutoff, cutoff * 0.9 };
+	}
+	/** Validate the pass, eye count and sun elevation before applying any caster policy. */
+	inline bool ValidShadowPass(const Demand& demand) noexcept
+	{
+		return demand.eyeCount && demand.eyeCount <= demand.eyeDistance.size() &&
+		       (demand.pass == Pass::Point || (demand.pass == Pass::Sun && Util::IsFinite(demand.sunElevationSine) &&
+												  demand.sunElevationSine >= MinimumSunSine && demand.sunElevationSine <= 1));
+	}
+	/** Distant actor shadows are independent of ordinary caster size and indoor torch settings. */
+	inline bool ActorPassMayCull(const Settings& settings, const Demand& demand) noexcept { return settings.actors && ValidShadowPass(demand); }
 	/** Tiny-part actor thresholds exclude the common eye movement margin. */
 	inline ActorDistanceBand ActorPartDistances(const Settings& settings) noexcept
 	{
 		return { settings.actorPartDistanceMeters / MetersPerUnit, settings.actorPartReturnDistanceMeters / MetersPerUnit };
 	}
-	inline double MinimumDistance(const Settings& settings, Pass pass, bool actor, bool actorPart = false) noexcept
+	inline double MinimumDistance(const Settings& settings, Pass pass, bool actorPart = false) noexcept
 	{
-		return (actorPart ? settings.actorPartReturnDistanceMeters : actor         ? settings.actorDistanceMeters :
-																 pass == Pass::Sun ? settings.sunDistanceMeters :
-																					 settings.torchDistanceMeters) /
+		return (actorPart ? settings.actorPartReturnDistanceMeters : pass == Pass::Sun ? settings.sunDistanceMeters :
+																						 settings.torchDistanceMeters) /
 		       MetersPerUnit;
 	}
-	/** Shared projected-size limit for the broad phase and final caster decision. */
-	inline double ShadowRadiusLimit(const Settings& settings, bool actor, bool actorPart = false) noexcept
+	/** Projected-size limits apply only to ordinary objects and the separate tiny-part policy. */
+	inline double ShadowRadiusLimit(const Settings& settings, Pass pass, bool actorPart = false) noexcept
 	{
-		return actorPart ? settings.actorPartRadiusCentimeters / (100 * MetersPerUnit) : actor ? ActorShadowRadius :
-		                                                                                         ObjectShadowRadius;
+		return actorPart ? settings.actorPartRadiusCentimeters / (100 * MetersPerUnit) : pass == Pass::Sun ? settings.sunRadiusLimit :
+		                                                                                                     settings.torchRadiusLimit;
+	}
+	inline double AngularSizeLimit(const Settings& settings, Pass pass, bool actorPart) noexcept
+	{
+		return actorPart ? ActorPartAngularSize : pass == Pass::Sun ? settings.sunAngularSize :
+		                                                              settings.torchAngularSize;
+	}
+	/** Prove a non-skinned point caster must be kept before checking its eligibility. */
+	inline bool PointLightBoundsKeep(const Settings& settings, double radius, double lightRadius,
+		const std::array<double, 3>& center, const std::array<double, 3>& light) noexcept
+	{
+		if (!Util::IsFinite(radius) || radius <= 0 || !Util::IsFinite(lightRadius) || lightRadius <= 0)
+			return false;
+		const double limit = settings.torch ? ShadowRadiusLimit(settings, Pass::Point) : 0.0;
+		if (limit <= 0)
+			return false;
+		const double surfaceReach = std::max({ MinimumPointSurfaceDistance, radius / MaximumPointRadiusRatio, radius * (lightRadius / limit) });
+		const double reach = radius + surfaceReach;
+		const double reachSquared = reach * reach;
+		double squared = 0;
+		for (unsigned axis = 0; axis < center.size(); ++axis) {
+			if (!Util::IsFinite(center[axis]) || !Util::IsFinite(light[axis]))
+				return false;
+			const double delta = center[axis] - light[axis];
+			squared += delta * delta;
+		}
+		// Borderline arithmetic uses the full projected-shadow policy.
+		return Util::IsFinite(reachSquared) && Util::IsFinite(squared) &&
+		       squared < reachSquared * (1 - 128 * std::numeric_limits<double>::epsilon());
 	}
 	/** Pass-wide keep decisions precede light validation and geometry classification. */
 	inline bool PassMayCull(const Settings& settings, const Demand& demand) noexcept
 	{
-		return (demand.pass == Pass::Sun || demand.pass == Pass::Point) && demand.eyeCount && demand.eyeCount <= demand.eyeDistance.size() &&
-		       (demand.actorPart ? settings.ActorPartsEnabled() : settings.actors || (demand.pass == Pass::Sun ? settings.sun : settings.torch)) &&
-		       (demand.pass != Pass::Sun || (std::isfinite(demand.sunElevationSine) && demand.sunElevationSine >= MinimumSunSine && demand.sunElevationSine <= 1)) &&
+		return ValidShadowPass(demand) &&
+		       (demand.actorPart ? settings.ActorPartsEnabled() : (demand.pass == Pass::Sun ? settings.sun : settings.torch)) &&
 		       (demand.pass != Pass::Point || !demand.interior || settings.interiorTorches);
 	}
 	inline bool CasterMayCull(const Settings& settings, const Demand& demand) noexcept
@@ -187,7 +257,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			return false;
 		if (demand.actorPart)
 			return demand.actor && settings.ActorPartsEnabled();
-		return demand.actor ? settings.actors : !demand.dynamic && (demand.pass == Pass::Sun ? settings.sun && demand.cascade >= 1 : settings.torch);
+		return !demand.actor && !demand.dynamic && (demand.pass == Pass::Sun ? settings.sun && demand.cascade >= 1 : settings.torch);
 	}
 	/** Necessary bounds only: failure keeps the caster without inspecting its ownership hierarchy. */
 	inline bool BoundsMayCull(const Settings& settings, const Demand& demand, const std::array<double, 3>& center,
@@ -196,12 +266,9 @@ namespace LightLimitFixDetail::ShadowCulling
 		if (!PassMayCull(settings, demand) || !std::isfinite(demand.radius) || demand.radius <= 0)
 			return false;
 		const double radius = demand.pass == Pass::Sun ? demand.radius / demand.sunElevationSine : demand.radius;
-		const bool objects = !demand.actorPart && (demand.pass == Pass::Sun ? settings.sun && demand.cascade >= 1 : settings.torch) && radius < ObjectShadowRadius;
-		const bool actors = (demand.actorPart || settings.actors) && radius < ShadowRadiusLimit(settings, true, demand.actorPart);
-		if (!objects && !actors)
+		if ((!demand.actorPart && demand.pass == Pass::Sun && demand.cascade < 1) || radius >= ShadowRadiusLimit(settings, demand.pass, demand.actorPart))
 			return false;
-		const double minimum = std::min(objects ? std::max(MinimumDistance(settings, demand.pass, false), radius / ObjectAngularSize) : std::numeric_limits<double>::infinity(),
-			actors ? std::max(MinimumDistance(settings, demand.pass, true, demand.actorPart), radius / ActorAngularSize) : std::numeric_limits<double>::infinity());
+		const double minimum = std::max(MinimumDistance(settings, demand.pass, demand.actorPart), radius / AngularSizeLimit(settings, demand.pass, demand.actorPart));
 		const double reach = demand.radius + EyeDistanceMargin + minimum;
 		for (unsigned eye = 0; eye < demand.eyeCount; ++eye) {
 			double squared = 0;
@@ -237,19 +304,19 @@ namespace LightLimitFixDetail::ShadowCulling
 			return false;
 		double shadowRadius = demand.radius;
 		if (demand.pass == Pass::Point) {
-			if (!std::isfinite(demand.lightDistance) || !std::isfinite(demand.lightRadius) || demand.lightDistance <= 1 ||
-				demand.lightRadius <= 0 || demand.radius / demand.lightDistance >= 0.1)
+			if (!std::isfinite(demand.lightDistance) || !std::isfinite(demand.lightRadius) || demand.lightDistance <= MinimumPointSurfaceDistance ||
+				demand.lightRadius <= 0 || demand.radius / demand.lightDistance >= MaximumPointRadiusRatio)
 				return false;
 			shadowRadius *= std::max(1.0, demand.lightRadius / demand.lightDistance);
 		} else {
 			shadowRadius /= demand.sunElevationSine;
 		}
-		if (!std::isfinite(shadowRadius) || shadowRadius >= ShadowRadiusLimit(settings, demand.actor, demand.actorPart))
+		if (!std::isfinite(shadowRadius) || shadowRadius >= ShadowRadiusLimit(settings, demand.pass, demand.actorPart))
 			return false;
-		const auto minimum = MinimumDistance(settings, demand.pass, demand.actor, demand.actorPart);
+		const auto minimum = MinimumDistance(settings, demand.pass, demand.actorPart);
 		for (unsigned eye = 0; eye < demand.eyeCount; ++eye) {
 			const auto distance = demand.eyeDistance[eye];
-			if (!std::isfinite(distance) || distance <= minimum || shadowRadius / distance >= (demand.actor ? ActorAngularSize : ObjectAngularSize))
+			if (!std::isfinite(distance) || distance <= minimum || shadowRadius / distance >= AngularSizeLimit(settings, demand.pass, demand.actorPart))
 				return false;
 		}
 		return true;

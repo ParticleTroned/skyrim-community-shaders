@@ -1,6 +1,8 @@
 """Exercise search metadata extraction without compiling or rendering game UI."""
 
 import importlib.util
+import json
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -23,6 +25,47 @@ void Sample::DrawSettings() {
 
 
 class CatalogTests(unittest.TestCase):
+    def test_point_light_fast_path_has_one_shadow_control(self):
+        entries = catalog.generate(path.parents[1])
+        controls = [e for e in entries if e["label"] == "Near-light shadow fast path"]
+        self.assertEqual([(e["page"], e["section"]) for e in controls],
+                         [("LightLimitFix", "shadows")])
+
+    def test_actor_coverage_and_shadow_thresholds_are_discoverable(self):
+        entries = catalog.generate(path.parents[1])
+        for label, page in [("Characters (body, face, hair)", "TextureStreaming"),
+                            ("Clothing and armor", "TextureStreaming"),
+                            ("Movable and animated objects", "TextureStreaming"),
+                            ("Character minimum distance size", "TextureStreaming"),
+                            ("Clothing and armor minimum distance size", "TextureStreaming"),
+                            ("Texture exclusions", "TextureStreaming"),
+                            ("Sun shadow radius limit", "LightLimitFix"),
+                            ("Point shadow radius limit", "LightLimitFix"),
+                            ("Sun shadow angular limit", "LightLimitFix"),
+                            ("Point shadow angular limit", "LightLimitFix")]:
+            controls = [e for e in entries if e["label"] == label]
+            self.assertEqual([e["page"] for e in controls], [page], label)
+
+    def test_auxiliary_texture_devbench_contract(self):
+        source = (path.parents[1] / "src/Api/FeatureDevBenchBridge.cpp").read_text(encoding="utf-8")
+        descriptor = json.loads(re.search(r'const char\* descriptor = R"\((.*?)\)";', source, re.S)[1])
+        request = descriptor["inputSchema"]["properties"]["textureStreaming"]["properties"]["categories"]
+        response = descriptor["outputSchema"]["properties"]["result"]["properties"]["categories"]
+        for key in ("heightMaps", "materialProperties", "glowMaps", "reflectionMasks",
+                    "lightingMaps", "layerMaps", "characterDetailMaps", "terrainDetailMaps", "worldObjects"):
+            self.assertEqual(request["properties"][key], {"type": "boolean"})
+            self.assertEqual(response["properties"][key], {"type": "boolean"})
+        self.assertFalse(request["additionalProperties"])
+        self.assertIn("omitted fields are false", descriptor["description"])
+
+    def test_auxiliary_texture_toggles_are_discoverable(self):
+        entries = catalog.generate(path.parents[1])
+        for label in ("Height maps", "Material property maps", "Glow maps",
+                      "Reflection masks", "Lighting maps", "Layer and PBR feature maps",
+                      "Character detail maps", "Terrain detail maps"):
+            controls = [e for e in entries if e["label"] == label]
+            self.assertEqual([e["page"] for e in controls], ["TextureStreaming"], label)
+
     def test_qualified_namespace_helper_preserves_section(self):
         entries = extract('''
 if (page.Is("shadows")) Detail::Shadows::DrawSettings();

@@ -38,7 +38,22 @@ namespace StreamingTextures
 
 		explicit RestorationCache(std::uint64_t limit = TextureStreamingPolicy::RestorationCacheBytes)
 		{
-			status.limitBytes = std::min(limit, TextureStreamingPolicy::RestorationCacheBytes);
+			SetLimit(limit);
+		}
+
+		/** Trim cached ownership immediately; active readers retain their immutable payloads. */
+		void SetLimit(std::uint64_t bytes)
+		{
+			std::scoped_lock lock(mutex);
+			status.limitBytes = std::min(bytes, TextureStreamingPolicy::MaximumRestorationCacheMiB * TextureStreamingPolicy::MiB);
+			maximumEntries = std::max<std::uint64_t>(defaultMaximumEntries,
+				status.limitBytes * defaultMaximumEntries / TextureStreamingPolicy::RestorationCacheBytes);
+			while (!entries.empty() && (status.bytes > status.limitBytes || entries.size() > maximumEntries)) {
+#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
+				++status.evictions;
+#endif
+				Erase(std::prev(entries.end()));
+			}
 		}
 
 		[[nodiscard]] Snapshot GetStatus() const
@@ -169,7 +184,8 @@ namespace StreamingTextures
 			std::uint64_t headerHash, fileBytes;
 		};
 		using Entries = std::list<Entry>;
-		static constexpr std::size_t maximumEntries = 1024;
+		static constexpr std::size_t defaultMaximumEntries = 1024;
+		std::size_t maximumEntries = defaultMaximumEntries;
 		mutable std::mutex mutex;
 		Snapshot status;
 		Entries entries;

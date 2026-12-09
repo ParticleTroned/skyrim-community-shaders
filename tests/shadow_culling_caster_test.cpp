@@ -8,7 +8,11 @@ namespace RE
 	{
 		Static,
 		Land,
-		Tree
+		Tree,
+		Door,
+		Furniture,
+		Container,
+		Misc
 	};
 	struct Form
 	{
@@ -84,7 +88,12 @@ To netimmerse_cast(From* object)
 }
 namespace Util
 {
-	RE::TESObjectREFR* GetOwnUserData(const RE::NiAVObject* object) { return object->reference; }
+	unsigned referenceQueries = 0;
+	RE::TESObjectREFR* GetOwnUserData(const RE::NiAVObject* object)
+	{
+		++referenceQueries;
+		return object->reference;
+	}
 }
 namespace C
 {
@@ -108,39 +117,64 @@ int main()
 		RE::BSGeometry geometry;
 		geometry.parent = &root;
 		geometry.data = { { &property }, &geometry };
-		auto result = C::Classify(geometry);
+		auto result = C::Classify(geometry, true);
 		Require(result.actor && result.actorReference == &actor && result.actorRoot == &root && !result.protectedGeometry);
 		// A nearer non-actor owner wins, even when the mesh is skinned under an actor ancestor.
 		geometry.reference = &nonActor;
-		result = C::Classify(geometry);
+		result = C::Classify(geometry, true);
 		Require(!result.actor && !result.actorReference && result.dynamic);
 		geometry.reference = nullptr;
 		root.reference = &nonActor;
-		Require(!C::Classify(geometry).actorReference);
+		Require(!C::Classify(geometry, true).actorReference);
 		root.reference = &actor;
 		property.flags.protectedFlag = true;
-		Require(C::Classify(geometry).protectedGeometry);
+		Require(C::Classify(geometry, true).protectedActorPart && !C::Classify(geometry, true).protectedGeometry);
 		property.flags.protectedFlag = false;
 		property.controllers = &property;
-		Require(C::Classify(geometry).protectedGeometry);
+		Require(C::Classify(geometry, true).protectedActorPart && !C::Classify(geometry, true).protectedGeometry);
 		property.controllers = nullptr;
 		material.type = RE::BSShaderMaterial::Type::kEffect;
-		Require(C::Classify(geometry).protectedGeometry);
+		Require(C::Classify(geometry, true).protectedActorPart && !C::Classify(geometry, true).protectedGeometry);
 		material.type = RE::BSShaderMaterial::Type::kLighting;
 		property.material = nullptr;
-		Require(C::Classify(geometry).protectedGeometry);
+		Require(C::Classify(geometry, true).protectedGeometry);
 		property.material = &material;
 		geometry.data.shaderProperty.value = nullptr;
-		Require(C::Classify(geometry).protectedGeometry);
+		Require(C::Classify(geometry, true).protectedGeometry);
 		geometry.data.shaderProperty.value = &property;
+		// Ordinary non-skinned casters use current bounds even without a form owner.
+		geometry.data.skinInstance = nullptr;
+		geometry.parent = nullptr;
+		for (const auto type : { RE::FormType::Door, RE::FormType::Furniture, RE::FormType::Container, RE::FormType::Misc }) {
+			tree.type = type;
+			geometry.reference = &nonActor;
+			Util::referenceQueries = 0;
+			result = C::Classify(geometry, true);
+			Require(!result.dynamic && !result.protectedGeometry && Util::referenceQueries == 0);
+			Require(C::Classify(geometry, false).dynamic && Util::referenceQueries == 1);
+		}
+		geometry.reference = nullptr;
+		geometry.controllers = &geometry;
+		property.controllers = &property;
+		property.flags.protectedFlag = true;
+		material.type = RE::BSShaderMaterial::Type::kEffect;
+		Require(!C::Classify(geometry, true).protectedGeometry && !C::Classify(geometry, true).dynamic);
+		Require(C::Classify(geometry, false).protectedGeometry);
+		RE::BSDynamicTriShape dynamic;
+		dynamic.data.shaderProperty.value = &property;
+		Require(!C::Classify(dynamic, true).dynamic);
+		geometry.controllers = property.controllers = nullptr;
+		property.flags.protectedFlag = false;
+		material.type = RE::BSShaderMaterial::Type::kLighting;
+		geometry.data.skinInstance = &geometry;
 		std::array<RE::NiAVObject, 32> chain;
 		for (unsigned i = 1; i < chain.size(); ++i)
 			chain[i - 1].parent = &chain[i];
 		geometry.parent = &chain.front();
 		chain.back().reference = &actor;
-		Require(!C::Classify(geometry).actorReference);
+		Require(!C::Classify(geometry, true).actorReference);
 		chain[30].reference = &actor;
-		Require(C::Classify(geometry).actorReference == &actor);
+		Require(C::Classify(geometry, true).actorReference == &actor);
 		std::cout << "Shadow caster ownership and protection passed\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

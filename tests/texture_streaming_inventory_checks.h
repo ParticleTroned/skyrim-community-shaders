@@ -11,7 +11,12 @@ namespace StreamingTextures::LoadHooks
 {
 	inline std::string forgottenPreview;
 	inline bool enabled = true;
-	inline void Forget(const std::string& name) { forgottenPreview = name; }
+	inline unsigned forgetCalls = 0;
+	inline void Forget(const std::string& name)
+	{
+		forgottenPreview = name;
+		++forgetCalls;
+	}
 	inline void Configure(bool active, const Modes&, const Options&, const Categories&, std::uint32_t) { enabled = active; }
 }
 namespace StreamingInventoryFixture
@@ -68,6 +73,7 @@ namespace StreamingInventoryFixture
 			struct Consumer
 			{
 				RE::NiPointer<RE::BSGeometry> geometry;
+				bool actor = false, worldObject = false;
 			};
 			struct Record
 			{
@@ -107,7 +113,7 @@ namespace StreamingInventoryFixture
 			bool enabled = true;
 			unsigned failures = 0;
 			void Fail(const char*) { ++failures; }
-			void ObserveTexture(RE::NiSourceTexture*, RE::BSGeometry*, bool, std::uint32_t);
+			void ObserveTexture(RE::NiSourceTexture*, RE::BSGeometry*, bool, std::uint32_t, bool = false);
 			void ProtectPreviewTexture(RE::NiSourceTexture*);
 			void SuspendInventory(const char*);
 #include "streaming_defer_under_test.h"
@@ -126,6 +132,71 @@ void CheckStreamingInventory(ID3D11Device* device)
 	view.Format = full.Format;
 	view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 	view.Texture2D.MipLevels = full.MipLevels;
+	for (const auto edge : { 128u, 256u, 512u, 1020u }) {
+		auto shape = full;
+		shape.Width = shape.Height = edge;
+		shape.MipLevels = std::bit_width(edge);
+		auto shapeView = view;
+		shapeView.Texture2D.MipLevels = shape.MipLevels;
+		Upload original;
+		Check(original.Begin(device, shape, shapeView, 0));
+		Check(WriteOrigin(original.texture.Get(), { 74, false, 0 }));
+		RE::BSGraphics::Texture engine{ original.texture.Get(), original.view.Get() };
+		RE::NiSourceTexture source{ { "textures/architecture/size.dds" }, &engine };
+		RE::BSGeometry geometry;
+		StreamingInventoryFixture::TextureStreaming::State state;
+		state.ObserveTexture(&source, &geometry, true, 0);
+		Require(state.records.size() == (edge == 512 ? 1u : 0u),
+			"Unreducible textures consumed inventory work or a reducible small texture was excluded");
+		Origin observed;
+		Require(ReadOrigin(original.texture.Get(), observed) && !observed.protectedConsumer,
+			"Skipping unprofitable inventory changed shared-resource protection");
+	}
+	for (const auto* path : { "textures/actors/character/body.dds", "textures/armor/mail.dds" }) {
+		Upload original;
+		Check(original.Begin(device, full, view, 0));
+		Check(WriteOrigin(original.texture.Get(), { 75, false, 0 }));
+		RE::BSGraphics::Texture engine{ original.texture.Get(), original.view.Get() };
+		RE::NiSourceTexture source{ { path }, &engine };
+		RE::BSGeometry geometry;
+		StreamingInventoryFixture::TextureStreaming::State state;
+		state.ObserveTexture(&source, &geometry, true, Clothing, true);
+		Origin observed;
+		Require(ReadOrigin(original.texture.Get(), observed) && !observed.protectedConsumer && state.records.empty(),
+			"Disabled actor coverage permanently poisoned a valid resource");
+		state.categories.characters = state.categories.clothing = true;
+		state.ObserveTexture(&source, &geometry, true, Clothing, true);
+		Require(state.records.size() == 1 && state.records.at(75).consumers.scanning.front().actor,
+			"Actor admission lost ownership revalidation");
+		Require(observed.requiredCategories == (std::string_view(path).find("character") != std::string_view::npos ? Characters : Clothing),
+			"Body or clothing path lost independent consent");
+		state.ObserveTexture(&source, &geometry, true, 0, false);
+		Require(ReadOrigin(original.texture.Get(), observed) && observed.protectedConsumer && state.records.at(75).protectedConsumer,
+			"Unsupported static sharing failed to protect an actor texture");
+	}
+	{
+		Upload original;
+		Check(original.Begin(device, full, view, 0));
+		Check(WriteOrigin(original.texture.Get(), { 77, false, 0 }));
+		RE::BSGraphics::Texture engine{ original.texture.Get(), original.view.Get() };
+		RE::NiSourceTexture source{ { "textures/architecture/rescan.dds" }, &engine };
+		RE::BSGeometry geometry, shared;
+		StreamingInventoryFixture::TextureStreaming::State state;
+		state.ObserveTexture(&source, &geometry, true, 0);
+		state.completeScan = state.scan++;
+		state.ObserveTexture(&source, &geometry, true, 0);
+		auto& consumers = state.records.at(77).consumers;
+		Require(consumers.Ready(state.completeScan), "Observing an unchanged consumer blocked the completed inventory");
+		state.ObserveTexture(&source, &shared, true, 0);
+		Require(!consumers.Ready(state.completeScan), "Observing a new geometry failed to revoke the completed inventory");
+		state.completeScan = state.scan++;
+		consumers.Promote(state.completeScan);
+		Require(consumers.Ready(state.completeScan) && consumers.committed.size() == 2,
+			"The completed rescan failed to publish all shared consumers");
+		state.categories.worldObjects = true;
+		state.ObserveTexture(&source, &geometry, true, WorldObjects);
+		Require(!consumers.Ready(state.completeScan), "A changed bounds-ownership policy reused old consumer validation");
+	}
 	for (unsigned protection = 0; protection < 5; ++protection) {
 		Upload original;
 		Check(original.Begin(device, full, view, 0));
@@ -141,10 +212,10 @@ void CheckStreamingInventory(ID3D11Device* device)
 		Require(state.records.at(70).consumers.scanning.size() == 11 &&
 					ReadOrigin(original.texture.Get(), observed) && observed.requiredCategories == (Terrain | LandscapeStatics),
 			"Repeated metadata reuse lost a consumer or its material-specific categories");
-		RE::NiSourceTexture alias{ { "textures/armor/shared.dds" }, &engine };
+		RE::NiSourceTexture alias{ { "textures/architecture/shared.dds" }, &engine };
 		switch (protection) {
 		case 0:
-			source.name.text = "textures/armor/renamed.dds";
+			source.name.text = "textures/architecture/renamed.dds";
 			break;
 		case 1:
 			source.name.text = nullptr;
@@ -226,6 +297,34 @@ void CheckStreamingInventory(ID3D11Device* device)
 		state.ObserveTexture(&source, &geometry, true, 0);
 		Origin observed;
 		Require(state.records.empty() && ReadOrigin(original.texture.Get(), observed) && observed.protectedConsumer, "An unnamed texture was admitted or lost protection");
+	}
+	{
+		Upload original;
+		Check(original.Begin(device, full, view, 0));
+		Check(WriteOrigin(original.texture.Get(), { 76, false, 0 }));
+		RE::BSGraphics::Texture engine{ original.texture.Get(), original.view.Get() };
+		RE::NiSourceTexture source{ { "textures/armor/dropped.dds" }, &engine };
+		RE::BSGeometry geometry;
+		StreamingInventoryFixture::TextureStreaming::State state;
+		LoadHooks::forgottenPreview.clear();
+		state.ObserveTexture(&source, &geometry, true, WorldObjects);
+		Require(LoadHooks::forgottenPreview == "textures\\armor\\dropped.dds", "Moving consumer retained an earlier static remembered reduction");
+		Origin observed;
+		Require(state.records.empty() && ReadOrigin(original.texture.Get(), observed) && !observed.protectedConsumer &&
+					observed.requiredCategories == (WorldObjects | Clothing),
+			"Disabled moving coverage permanently poisoned a dropped armor resource");
+		state.categories.worldObjects = true;
+		state.ObserveTexture(&source, &geometry, true, WorldObjects);
+		Require(state.records.empty(), "Dropped armor bypassed separate clothing consent");
+		state.categories.clothing = true;
+		state.ObserveTexture(&source, &geometry, true, WorldObjects);
+		Require(state.records.size() == 1 && state.records.at(76).consumers.scanning.front().worldObject,
+			"Enabling moving coverage failed to retain live ownership validation");
+		const auto forgetCalls = LoadHooks::forgetCalls;
+		state.ObserveTexture(&source, &geometry, true, WorldObjects);
+		Require(LoadHooks::forgetCalls == forgetCalls, "Tracked moving demand repeatedly locked the remembered-size catalog");
+		state.ObserveTexture(&source, &geometry, false, 0);
+		Require(state.records.at(76).protectedConsumer, "A protected shared consumer lost full-detail protection");
 	}
 	Upload original, other;
 	Check(original.Begin(device, full, view, 0));

@@ -134,7 +134,8 @@ namespace Util
 		return ReserveLocked(owner, bytes);
 	}
 
-	GpuMemoryBudget::Reservation GpuMemoryBudget::TryReserveStreaming(ID3D11Device* source, std::uint64_t bytes, bool refill, bool required, std::uint64_t reserveBytes)
+	GpuMemoryBudget::Reservation GpuMemoryBudget::TryReserveStreaming(ID3D11Device* source, std::uint64_t bytes, bool refill, bool required, std::uint64_t reserveBytes,
+		bool urgent, Snapshot* observed)
 	{
 #ifdef TRACY_SUPPORT
 		ZoneScopedN("TextureStreaming::MemoryAdmission");
@@ -144,8 +145,10 @@ namespace Util
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		observation = streamingPressure.Apply(observation, GetTickCount64());
 #endif
+		if (observed)
+			*observed = observation;
 		if (!observation.Fresh(GetTickCount64()) || !StreamingFits(observation.local.Budget,
-														observation.local.CurrentUsage, observation.pendingBytes, bytes, refill, required, observation.priorityWork, observation.recoveryDemandBytes, reserveBytes))
+														observation.local.CurrentUsage, observation.pendingBytes, bytes, refill, required, observation.priorityWork, observation.recoveryDemandBytes, reserveBytes, urgent))
 			return {};
 		return ReserveLocked(Owner::Streaming, bytes);
 	}

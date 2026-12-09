@@ -24,7 +24,7 @@ namespace StreamingTextures
 		BindFlags,
 		CpuAccess,
 		MiscFlags,
-		Compression,
+		UnsupportedFormat,
 		TypelessFormat,
 		ViewDimension,
 		ViewFirstMip,
@@ -54,7 +54,7 @@ namespace StreamingTextures
 			std::string_view("notTexture2D"), std::string_view("powerOfTwo"), std::string_view("dimensions"),
 			std::string_view("mipChain"), std::string_view("arraySize"), std::string_view("sampleCount"),
 			std::string_view("usage"), std::string_view("bindFlags"), std::string_view("cpuAccess"),
-			std::string_view("miscFlags"), std::string_view("compression"), std::string_view("typelessFormat"),
+			std::string_view("miscFlags"), std::string_view("unsupportedFormat"), std::string_view("typelessFormat"),
 			std::string_view("viewDimension"), std::string_view("viewFirstMip"), std::string_view("viewMipCount"),
 			std::string_view("viewFormat"), std::string_view("viewResource"), std::string_view("payloadSize"), std::string_view("engineDimensions"),
 			std::string_view("engineMipCount")

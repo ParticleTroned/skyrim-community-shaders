@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Finite.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,7 +23,7 @@ namespace Util
 		[[nodiscard]] bool IsValid() const noexcept
 		{
 			for (std::size_t axis = 0; axis < 3; ++axis)
-				if (!std::isfinite(minimum[axis]) || !std::isfinite(maximum[axis]) || minimum[axis] >= maximum[axis])
+				if (!IsFinite(minimum[axis]) || !IsFinite(maximum[axis]) || minimum[axis] >= maximum[axis])
 					return false;
 			return true;
 		}
@@ -33,7 +35,7 @@ namespace Util
 				return 0.0f;
 			double squaredDistance = 0.0;
 			for (std::size_t axis = 0; axis < 3; ++axis) {
-				if (!std::isfinite(a_point[axis]))
+				if (!IsFinite(a_point[axis]))
 					return 0.0f;
 				const auto delta = std::max({ 0.0, static_cast<double>(minimum[axis]) - a_point[axis],
 					static_cast<double>(a_point[axis]) - maximum[axis] });
@@ -48,7 +50,7 @@ namespace Util
 		{
 			GeometryBounds result;
 			for (std::size_t axis = 0; axis < 3; ++axis) {
-				if (!std::isfinite(a_center[axis]) || !std::isfinite(a_extent[axis]) || a_extent[axis] <= 0.0)
+				if (!IsFinite(a_center[axis]) || !IsFinite(a_extent[axis]) || a_extent[axis] <= 0.0)
 					return {};
 				result.minimum[axis] = std::nextafter(static_cast<float>(a_center[axis] - a_extent[axis]), -std::numeric_limits<float>::infinity());
 				result.maximum[axis] = std::nextafter(static_cast<float>(a_center[axis] + a_extent[axis]), std::numeric_limits<float>::infinity());
@@ -76,7 +78,7 @@ namespace Util
 		const std::array<std::array<float, 3>, 3>& a_rotation,
 		const std::array<float, 3>& a_translation, float a_scale) noexcept
 	{
-		if (!std::isfinite(a_radius) || a_radius <= 0.0f || !std::isfinite(a_scale) || a_scale == 0.0f)
+		if (!IsFinite(a_radius) || a_radius <= 0.0f || !IsFinite(a_scale) || a_scale == 0.0f)
 			return {};
 		std::array<double, 3> center{}, extent{};
 		for (std::size_t row = 0; row < 3; ++row) {

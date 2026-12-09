@@ -9,6 +9,10 @@ CSX texture streaming was developed with reference to SPS. The reference
 covers distance-based demand, GPU copies of lower mip levels, a restoration
 RAM buffer, adjustable VRAM reserve, remembered load sizes and a size cap.
 Preview protection and urgency-ranked restoration also reference SPS.
+Texture format coverage, longest-edge sizing, block-aligned mip selection
+and non-seekable archive fallback reference src/TextureStream.cpp at
+revision a6b66ed2214ac5a6fdd135786f2dbd92f66eb154. CSX preserves typed
+views, validates DXGI families and retains bounded transfer and retirement.
 CSX idle inventories reuse unchanged demand until a bounded refresh.
 Reduced textures receive service before new demand.
 

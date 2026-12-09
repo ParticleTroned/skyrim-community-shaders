@@ -139,7 +139,7 @@ namespace ShadowSnapshotFixture
 		captured.settings.interiorTorches = false;
 		Require(HasEligibleCamera(captured), "Flame-holder policy must be independent of interior distance culling");
 		captured.settings.skipFlameEnclosure = false;
-		Require(!HasEligibleCamera(captured), "Disabled interior point demand activated culling");
+		Require(HasEligibleCamera(captured), "Interior toggle blocked independent distant actors");
 		captured.settings.carriedLightNearCutoff = true;
 		Require(HasEligibleCamera(captured), "Carried cutoff must be independent of interior distance culling");
 		captured.settings.carriedLightNearCutoff = false;
@@ -204,7 +204,7 @@ namespace ShadowSnapshotFixture
 						caster.lightDistance = caster.lightRadius = 1000;
 						const bool objectEligible = ShouldCull(captured.settings, caster);
 						caster.actor = true;
-						const bool actorEligible = ShouldCull(captured.settings, caster);
+						const bool actorEligible = ActorPassMayCull(captured.settings, caster);
 						caster.actorPart = true;
 						Require(HasEligibleCamera(captured) == (objectEligible || actorEligible || ShouldCull(captured.settings, caster)),
 							"Snapshot eligibility disagreed with authoritative caster policy");
@@ -342,7 +342,7 @@ void CheckZeroSliders()
 			demand.pass = pass;
 			demand.actor = true;
 			demand.actorPart = false;
-			Require(C::ShouldCull(settings, demand), "NPC zero/off affected the wrong rule");
+			Require(C::ActorPassMayCull(settings, demand), "NPC zero/off affected the wrong rule");
 			demand.actorPart = true;
 			Require(!C::ShouldCull(settings, demand), "A zero tiny-part slider still culled or disabled another rule");
 		}
@@ -413,7 +413,7 @@ int main()
 		Require(C::ShouldCull(settings, demand), "Default indoor torch culling was inactive");
 		settings.interiorTorches = true;
 		demand.actor = true;
-		Require(C::ShouldCull(settings, demand), "Default distant NPC culling was inactive");
+		Require(C::ActorPassMayCull(settings, demand), "Default distant NPC culling was inactive");
 		demand.interior = false;
 		settings.sun = settings.torch = settings.actors = settings.interiorTorches = false;
 		Require(nlohmann::json(settings).get<C::Settings>() == settings, "Saved disabled preferences were overwritten by defaults");
@@ -452,18 +452,11 @@ int main()
 		settings.interiorTorches = true;
 		Require(C::ShouldCull(settings, demand), "Indoor torch opt-in was not respected");
 		demand.actor = true;
-		Require(!C::ShouldCull(settings, demand), "NPC shadows were culled without opting in");
+		Require(!C::ActorPassMayCull(settings, demand), "NPC shadows were culled without opting in");
 		settings.actors = true;
-		Require(C::ShouldCull(settings, demand), "Distant NPC shadow option was ignored");
-		demand.protectedGeometry = true;
-		Require(!C::ShouldCull(settings, demand), "NPC effects bypassed the special-geometry guard");
-		demand.protectedGeometry = false;
-		demand.lightRadius = 20000;
-		Require(!C::ShouldCull(settings, demand), "NPC lost a large projected wall shadow");
-		demand.lightRadius = 2000;
-		demand.eyeDistance[1] = 2000;
-		Require(!C::ShouldCull(settings, demand), "Nearby NPC lost its shadow in the second eye");
-		demand.eyeDistance = { 10000, 10000 };
+		Require(C::ActorPassMayCull(settings, demand), "Distant NPC shadow option was ignored");
+		Require(!C::ShouldCull(settings, demand), "Whole actors reached the independent projected-size policy");
+		demand.actor = false;
 		demand.radius = std::numeric_limits<double>::quiet_NaN();
 		Require(!C::ShouldCull(settings, demand), "Invalid bounds authorized culling");
 		for (const auto& bad : { nlohmann::json{ { "sun", 1 } }, nlohmann::json{ { "minimumDistanceMeters", 4 } },

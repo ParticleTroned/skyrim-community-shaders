@@ -1,4 +1,5 @@
 #include "Features/TextureStreaming/LoadHooks.h"
+#include "Features/TextureStreaming/WorkSchedule.h"
 #include "Utils/NativeTextureLoading.h"
 #include "commonlib_d3d_bridge_fake.h"
 #include "d3d11_shader_test.h"
@@ -159,6 +160,7 @@ struct TextureStreaming
 {
 	struct State
 	{
+		StreamingTextures::FrameWorkBudget workBudget;
 		struct Record
 		{
 			RE::NiPointer<RE::NiSourceTexture> source;
@@ -210,6 +212,38 @@ int main()
 		entry.fileBytes = RE::sourceBytes.size();
 		const std::string path = "textures\\architecture\\remember.dds";
 		Require(ParseRememberedSize(path, SerializeRememberedSize(entry)) == entry, "Persisted source metadata did not round-trip");
+		for (auto category : { Characters, Clothing }) {
+			auto actor = entry;
+			actor.categories = category;
+			Categories allowed;
+			allowed.characters = allowed.clothing = true;
+			Options capped;
+			capped.maximumSize = 256;
+			const auto actorPath = category == Characters ? "textures\\actors\\character\\face.dds" : "textures\\armor\\mail.dds";
+			Require(ParseRememberedSize(actorPath, SerializeRememberedSize(actor)) == actor && actor.LoadDrop(capped, allowed, 6, true) == 0,
+				"Actor texture was reduced during loading before current ownership was checked");
+		}
+		for (unsigned drop : { 4u, 5u, 6u }) {
+			auto deeper = entry;
+			deeper.drop = drop;
+			Require(ParseRememberedSize(path, SerializeRememberedSize(deeper)) == deeper &&
+						deeper.LoadDrop({}, {}, 6, true) == 4 && deeper.LoadDrop({}, {}, 2, true) == 2,
+				"Deep remembered mips failed persistence or bypassed the distance floor or mip limit");
+		}
+		{
+			auto shaped = entry;
+			shaped.full.Width = 1008;
+			shaped.full.Height = 528;
+			shaped.full.MipLevels = 10;
+			shaped.full.Format = DXGI_FORMAT_BC7_TYPELESS;
+			shaped.drop = 2;
+			Options cap;
+			cap.maximumSize = 128;
+			Require(ParseRememberedSize(path, SerializeRememberedSize(shaped)) == shaped && shaped.LoadDrop(cap, {}, 6, true) == 2,
+				"Remembered typeless or non-power-of-two metadata did not preserve valid block alignment");
+			shaped.drop = 3;
+			Require(!ParseRememberedSize(path, SerializeRememberedSize(shaped)), "Remembered mip had invalid compressed dimensions");
+		}
 		for (const auto hash : { std::uint64_t{ 1 }, std::uint64_t{ INT64_MAX }, std::uint64_t{ INT64_MAX } + 1, std::uint64_t{ UINT64_MAX } }) {
 			auto boundary = entry;
 			boundary.headerHash = hash;
@@ -233,9 +267,17 @@ int main()
 		Options options;
 		Require(entry.LoadDrop(options, {}, 1, true) == 1, "Remembered size bypassed the current mip limit");
 		Require(entry.LoadDrop(options, {}, 3, false) == 0, "Healthy pressure mode loaded a remembered reduction");
+		options.minimumSize = 4096;
+		Require(entry.LoadDrop(options, {}, 6, true) == 0, "Remembered loading bypassed the selected distance floor");
 		options.maximumSize = 1024;
 		options.rememberedSizes = false;
 		Require(entry.LoadDrop(options, {}, 1, false) == 2, "Explicit cap depended on pressure or the distance mip limit");
+		options.maximumSize = 256;
+		Require(entry.LoadDrop(options, {}, 1, false) == 4, "Remembered loading failed to apply the 256 size cap");
+		options.maximumSize = 512;
+		Require(entry.LoadDrop(options, {}, 1, false) == 3, "Remembered loading failed to apply the 512 size cap");
+		options.minimumSize = 256;
+		options.maximumSize = 1024;
 		entry.categories = Terrain;
 		Require(entry.LoadDrop(options, {}, 3, true) > 0, "Default terrain coverage could not use remembered sizes");
 		Require(entry.LoadDrop(options, Categories{ false, false, false, false, false }, 3, true) == 0, "Remembered size bypassed disabled coverage");
@@ -245,6 +287,20 @@ int main()
 		Require(entry.LoadDrop(options, allowedParallax, 3, true) == 0, "Remembered load bypassed disabled parallax consent");
 		allowedParallax.parallax = true;
 		Require(entry.LoadDrop(options, allowedParallax, 3, true) > 0, "Consented terrain/parallax could not use remembered sizes");
+		entry.categories = HeightMaps | MaterialProperties;
+		Require(ParseRememberedSize(path, SerializeRememberedSize(entry)) == entry, "Auxiliary requirements did not persist");
+		Categories disabled;
+		disabled.heightMaps = false;
+		Require(!entry.LoadDrop(options, disabled, 3, true), "A remembered cap bypassed disabled height maps");
+		disabled.heightMaps = true;
+		disabled.materialProperties = false;
+		Require(!entry.LoadDrop(options, disabled, 3, true), "A remembered alias bypassed disabled property maps");
+		entry.categories = WorldObjects;
+		disabled.worldObjects = true;
+		Require(ParseRememberedSize(path, SerializeRememberedSize(entry)) == entry, "Moving resource consent did not persist");
+		Require(!entry.LoadDrop(options, disabled, 6, true), "Moving resource reduced before current ownership and bounds validation");
+		entry.categories = 1u << 17;
+		Require(!ParseRememberedSize(path, SerializeRememberedSize(entry)), "Unknown auxiliary bits entered remembered loads");
 		entry.categories = 0;
 		Util::PathHelpers::testPath = std::filesystem::temp_directory_path() / ("csx-streaming-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
 		std::filesystem::create_directory(Util::PathHelpers::testPath);
@@ -254,7 +310,7 @@ int main()
 		Require(Hooks::NeedsLearningRefresh(), "Learning resumed before the persistent catalog was ready");
 		{
 			std::ofstream file(cachePath);
-			file << nlohmann::json{ { "version", 1 }, { "entries", { { path, SerializeRememberedSize(entry) }, { earlyPath, SerializeRememberedSize(entry) } } } }.dump();
+			file << nlohmann::json{ { "version", RememberedSizesVersion }, { "entries", { { path, SerializeRememberedSize(entry) }, { earlyPath, SerializeRememberedSize(entry) } } } }.dump();
 		}
 		Hooks::Install();
 		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -284,6 +340,7 @@ int main()
 			auto request = Hooks::Prepare(device.Get(), 0);
 			Require(request && request->size.drop == 2, "Known texture did not load at remembered size");
 			auto desc = entry.full;
+			desc.Format = DXGI_FORMAT_BC1_UNORM_SRGB;
 			desc.Width >>= 2;
 			desc.Height >>= 2;
 			desc.MipLevels -= 2;
@@ -301,7 +358,7 @@ int main()
 		Require(source.references == 1 && Hooks::Status().at("activeLoads") == 1, "Pending reduced texture was not retained");
 		Require(Hooks::HasPending(), "Queued source ownership was invisible to a disabled streaming tick");
 		auto loaded = Hooks::Poll();
-		Require(loaded && loaded->size.full.Width == 4096 && loaded->size.drop == 2 && loaded->serial == 10, "Full restoration contract was lost at load handoff");
+		Require(loaded && loaded->size.full.Width == 4096 && loaded->size.drop == 2 && loaded->serial == 10 && loaded->size.full.Format == DXGI_FORMAT_BC1_UNORM_SRGB, "Full restoration contract was lost at load handoff");
 		loaded.reset();
 		Require(source.references == 0 && Hooks::Status().at("activeLoads") == 0 && !Hooks::Poll() && !Hooks::HasPending(), "Load handoff leaked ownership or duplicated a source");
 		{
@@ -313,7 +370,7 @@ int main()
 			TextureStreaming::State state;
 			state.AdoptLoads();
 			const auto& record = state.records.at(10);
-			Require(record.full.Width == 4096 && record.view.Texture2D.MipLevels == 13 && record.drop == 2 &&
+			Require(record.full.Width == 4096 && record.full.Format == DXGI_FORMAT_BC1_UNORM_SRGB && record.view.Format == DXGI_FORMAT_BC1_UNORM_SRGB && record.view.Texture2D.MipLevels == 13 && record.drop == 2 &&
 						record.bytes[0] > record.bytes[2] && record.sourceValidated && state.reducedRecords.contains(10) &&
 						engine.width == 1024 && engine.height == 512 && engine.mips == 11,
 				"Adoption lost the full restoration descriptor or reduced-record registration");
@@ -327,6 +384,13 @@ int main()
 			Require(!Hooks::Prepare(device.Get(), 0), "Healthy budget applied a remembered reduction");
 			Util::GpuMemoryBudget::Get().snapshot.local.CurrentUsage = 9500ull << 20;
 			Require(Hooks::Prepare(device.Get(), 0).has_value(), "Pressure failed to enable remembered loads");
+			Options excluded;
+			excluded.excludedPaths = PathExclusions({ "ARCHITECTURE" });
+			excluded.maximumSize = 256;
+			Hooks::Configure(true, {}, excluded, {}, 2);
+			Require(!Hooks::Prepare(device.Get(), 0), "A remembered load bypassed custom exclusion with a cap");
+			Hooks::Configure(true, {}, {}, {}, 2);
+			Require(Hooks::Prepare(device.Get(), 0).has_value(), "Clearing exclusions permanently disabled remembered loading");
 			Hooks::SetPreviewActive(true);
 			Require(Hooks::Status().at("previewLoadGuardActive") && !Hooks::Prepare(device.Get(), 0), "Inventory preview inherited a remembered reduction under pressure");
 			Hooks::SetPreviewActive(true, 2);
@@ -384,7 +448,7 @@ int main()
 			Require(empty.ready && !empty.learningRefreshRequired.load() && !empty.rememberedReductions,
 				"An empty persisted catalog retained an unknown refresh requirement");
 		}
-		for (unsigned version : { 1u, 2u }) {
+		for (unsigned version : { 1u, 2u, 3u, RememberedSizesVersion }) {
 			auto retired = entry;
 			retired.categories = 1u << 5;
 			{
@@ -396,13 +460,13 @@ int main()
 			Hooks::Catalog migrated;
 			migrated.path = cachePath;
 			migrated.Run(stopped.get_token());
-			Require(migrated.ready && !migrated.failures && migrated.entries.size() == 1 && migrated.entries.at(path) == entry,
-				"Catalog migration discarded compatible sizes or admitted retired material maps");
-			if (version == 2) {
+			Require(migrated.ready && !migrated.failures && (version == RememberedSizesVersion ? migrated.entries.size() == 1 && migrated.entries.at(path) == entry : migrated.entries.empty()),
+				"Catalog migration retained unsafe old consent or lost current entries");
+			if (version != RememberedSizesVersion) {
 				std::ifstream file(cachePath);
 				nlohmann::json savedCatalog;
 				file >> savedCatalog;
-				Require(savedCatalog.at("version") == 1 && savedCatalog.at("entries").size() == 1, "Catalog migration was not persisted");
+				Require(savedCatalog.at("version") == RememberedSizesVersion && savedCatalog.at("entries").empty(), "Catalog migration was not persisted");
 			}
 		}
 		{

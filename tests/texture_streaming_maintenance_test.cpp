@@ -1,3 +1,4 @@
+#include "Features/TextureStreaming/MaterialDemandCache.h"
 #include "Features/TextureStreaming/Policy.h"
 #include "Features/TextureStreaming/WorkSchedule.h"
 #include <atomic>
@@ -152,9 +153,13 @@ struct TextureStreaming
 			void Defer(Block) {}
 		} diagnostics;
 		std::uint32_t lastFrame = UINT32_MAX, worldStart = 0;
-		std::uint64_t epoch = 1, deviceGeneration = 0;
+		std::uint64_t epoch = 1, deviceGeneration = 0, completeScan = 0;
+		unsigned fullSelectionsAtScan = 0;
+		bool exhaustSelectionBudget = false;
 		std::size_t learningRemaining = 0;
 		StreamingTextures::WorkSchedule workSchedule;
+		StreamingTextures::MaterialDemandCache materialDemand;
+		StreamingTextures::FrameWorkBudget workBudget;
 		Policy::Pressure pressure;
 		Memory::Snapshot memory;
 		std::string detail;
@@ -170,7 +175,9 @@ struct TextureStreaming
 			}
 		}
 		void ScanPreviews() { ++previews; }
-		void ServiceTransaction() { ++serviced; }
+		void ServiceTransaction(bool = true) { ++serviced; }
+		void CancelUploads() {}
+		bool RetirementBackpressure() const { return false; }
 		void CancelTransaction()
 		{
 			++cancelled;
@@ -181,12 +188,17 @@ struct TextureStreaming
 		{
 			++invalidated;
 			frontier.clear();
+			completeScan = 0;
 			learningRemaining = 0;
 			workSchedule.Reset(now);
 		}
-		void Scan(Deadline)
+		void Scan(Deadline deadline)
 		{
+			if (!workBudget.Available() || std::chrono::steady_clock::now() >= deadline)
+				return;
 			++scans;
+			fullSelectionsAtScan = fullSelections;
+			++completeScan;
 			workSchedule.Begin(clockMs);
 			workSchedule.Complete(clockMs);
 			if (workSchedule.mode == InventoryWork::Learning)
@@ -196,6 +208,8 @@ struct TextureStreaming
 		{
 			if (selection == Selection::Full) {
 				++fullSelections;
+				if (exhaustSelectionBudget)
+					workBudget.deadline = Deadline::min();
 				learningRemaining = 0;
 			} else if (selection == Selection::Reduced)
 				++reducedSelections;
@@ -253,8 +267,10 @@ int main()
 		state.reading = false;
 		state.transaction.emplace();
 		const auto retirementService = state.serviced;
+		const auto lookaheadSelections = state.fullSelections;
 		for (unsigned i = 0; i < 3; ++i) Frame(state);
 		Require(state.transaction && state.serviced == retirementService + 3, "Idle monitoring stranded upload or retirement work");
+		Require(state.fullSelections == lookaheadSelections + 3, "Active transfers suppressed preparation of the next texture");
 		state.transaction.reset();
 		state.pendingRetirement = true;
 		const auto queuedService = state.serviced;
@@ -504,6 +520,25 @@ int main()
 		learning.Complete(65100);
 		demand.sampledAtMs = 70100;
 		Require(!learning.DeferUnchangedLearning(70100, 100, demand, 1, 1, &root, false), "Repeated invalid projections authorized learning reuse");
+		State active;
+		active.modes.continuous = true;
+		Frame(active);
+		const auto selections = active.fullSelections;
+		active.frontier.push_back(1);
+		Frame(active);
+		Require(active.fullSelectionsAtScan == selections + 1 && active.fullSelections == selections + 1,
+			"An ongoing scan ran before validated reduction selection or selected twice");
+		active.exhaustSelectionBudget = true;
+		const auto completed = active.scans;
+		Frame(active);
+		Require(active.scans == completed && active.workSchedule.prioritizeInventory,
+			"An over-budget demand check did not yield the next discovery opportunity");
+		Frame(active);
+		Require(active.scans == completed + 1 && !active.workSchedule.prioritizeInventory,
+			"Repeated expensive selection starved scene discovery");
+		active.workSchedule.prioritizeInventory = true;
+		active.workSchedule.Reset(clockMs);
+		Require(!active.workSchedule.prioritizeInventory, "Inventory reset retained stale scheduling priority");
 		std::cout << "PASS: production Tick idle/learning/pressure/cap/restore/preview/transition/device/frame gates and scan cadence\n";
 		return 0;
 	} catch (const std::exception& error) {

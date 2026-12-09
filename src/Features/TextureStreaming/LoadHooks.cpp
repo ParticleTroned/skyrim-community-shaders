@@ -97,18 +97,19 @@ namespace StreamingTextures::LoadHooks
 							throw std::runtime_error("Remembered-size file read was incomplete");
 						const auto document = nlohmann::json::parse(bytes);
 						const auto version = document.find("version");
-						if (version == document.end() || !version->is_number_integer() || (*version != RememberedSizesVersion && *version != 2) || !document.contains("entries") ||
+						if (version == document.end() || !version->is_number_integer() || (*version < 1 || *version > RememberedSizesVersion) || !document.contains("entries") ||
 							!document["entries"].is_object() || document["entries"].size() > maximumEntries)
 							throw std::runtime_error("Remembered-size file has an unsupported schema");
 						std::scoped_lock lock(mutex);
-						// Entry validation excludes retired coverage before publishing a compatible catalog.
-						if (*version == 2)
+						// Older catalogs lack complete consumer consent; relearn before reducing on load.
+						if (*version != RememberedSizesVersion)
 							++revision;
-						for (const auto& [name, value] : document["entries"].items())
-							if (const auto entry = ParseRememberedSize(name, value); entry && entries.size() < maximumEntries && !protectedPaths.contains(name)) {
-								const auto [position, inserted] = entries.try_emplace(name, *entry);
-								rememberedReductions += inserted && position->second.drop != 0;
-							}
+						else
+							for (const auto& [name, value] : document["entries"].items())
+								if (const auto entry = ParseRememberedSize(name, value); entry && entries.size() < maximumEntries && !protectedPaths.contains(name)) {
+									const auto [position, inserted] = entries.try_emplace(name, *entry);
+									rememberedReductions += inserted && position->second.drop != 0;
+								}
 					} else if (ec != std::errc::no_such_file_or_directory) {
 						throw std::runtime_error(ec.message());
 					}
@@ -221,7 +222,7 @@ namespace StreamingTextures::LoadHooks
 			{
 				std::scoped_lock lock(catalog.mutex);
 				const auto found = catalog.entries.find(path);
-				if (!catalog.enabled || catalog.protectionLimit || !catalog.ready || found == catalog.entries.end() || catalog.protectedPaths.contains(path))
+				if (!catalog.enabled || catalog.protectionLimit || !catalog.ready || found == catalog.entries.end() || catalog.protectedPaths.contains(path) || catalog.options.excludedPaths.Matches(path))
 					return std::nullopt;
 				entry = found->second;
 				options = catalog.options;
@@ -283,10 +284,11 @@ namespace StreamingTextures::LoadHooks
 		texture->GetDesc(&desc);
 		if (desc.Width == load.size.full.Width && desc.Height == load.size.full.Height && desc.MipLevels == load.size.full.MipLevels)
 			return;
-		for (unsigned drop = 1; drop <= TextureStreamingPolicy::MaximumDrop; ++drop)
-			if (desc.Width == (load.size.full.Width >> drop) && desc.Height == (load.size.full.Height >> drop) &&
-				desc.MipLevels == load.size.full.MipLevels - drop && desc.Format == load.size.full.Format) {
+		for (unsigned drop = 1; drop <= TextureStreamingPolicy::MaximumDrop && drop < load.size.full.MipLevels; ++drop)
+			if (desc.Width == std::max(1u, load.size.full.Width >> drop) && desc.Height == std::max(1u, load.size.full.Height >> drop) &&
+				desc.MipLevels == load.size.full.MipLevels - drop && CompatibleFormats(desc.Format, load.size.full.Format)) {
 				load.size.drop = drop;
+				load.size.full.Format = desc.Format;
 				origin.preloaded = true;
 				if (FAILED(WriteOrigin(resource, origin))) {
 					logger::error("[TextureStreaming] Could not track reduced DDS source {}", load.path);

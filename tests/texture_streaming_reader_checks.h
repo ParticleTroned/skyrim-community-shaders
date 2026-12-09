@@ -5,6 +5,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <optional>
+#include <stop_token>
 #include <utility>
 
 namespace StreamingReaderFixture
@@ -15,7 +16,9 @@ namespace StreamingReaderFixture
 	std::vector<std::uint8_t> file;
 	std::uint64_t bytesRead = 0, backwardSeeks = 0;
 	std::atomic_uint64_t physical{ 4 * Policy::RestorationCacheBytes }, commit{ 4 * Policy::RestorationCacheBytes };
-	bool available = true, completeRead = true, memoryAvailable = true, allowSeek = true, failPayloadRead = false;
+	bool available = true, completeRead = true, memoryAvailable = true, allowSeek = true, failPayloadRead = false, changeOnFailedSeek = false;
+	std::stop_source* cancelAfterRead = nullptr;
+	std::uint64_t cancelAtBytes = 0;
 	BOOL FixtureMemoryStatusEx(MEMORYSTATUSEX* value)
 	{
 		value->ullAvailPhys = physical;
@@ -46,6 +49,10 @@ namespace StreamingReaderFixture
 					return;
 				}
 				const auto next = static_cast<std::int64_t>(position) + offset;
+				if (!allowSeek && changeOnFailedSeek) {
+					file[32] ^= 1;
+					changeOnFailedSeek = false;
+				}
 				if (allowSeek && next >= 0 && static_cast<std::uint64_t>(next) <= file.size())
 					position = static_cast<std::size_t>(next);
 			}
@@ -56,6 +63,8 @@ namespace StreamingReaderFixture
 				std::memcpy(output, file.data() + position, size);
 				position += size;
 				bytesRead += size;
+				if (cancelAfterRead && bytesRead >= cancelAtBytes)
+					cancelAfterRead->request_stop();
 				return true;
 			}
 		};
@@ -134,13 +143,16 @@ void CheckStreamingReader(ID3D11Device* device)
 	available = true;
 	request.kind = ReadKind::ValidateSource;
 	file.resize(148);
-	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "A truncated payload admitted a GPU-only reduction");
+	result = ReadDDS(CloneRequest(request), cache);
+	Require(!result.error.empty() && result.sourceRejected, "A truncated payload was admitted or scheduled for repeated retries");
 	file = original;
 	request.full.Width /= 2;
-	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "A changed DDS contract admitted a reduction");
+	result = ReadDDS(CloneRequest(request), cache);
+	Require(!result.error.empty() && result.sourceRejected, "An incompatible DDS contract was admitted or scheduled for repeated retries");
 	request.full = full;
 	completeRead = false;
-	Require(!ReadDDS(CloneRequest(request), cache).error.empty(), "An incomplete source header admitted a reduction");
+	result = ReadDDS(CloneRequest(request), cache);
+	Require(!result.error.empty() && !result.sourceRejected, "A short source read was admitted or permanently rejected");
 	completeRead = true;
 
 	RestorationCache limited(2 * pixels->GetPixelsSize());
@@ -166,6 +178,27 @@ void CheckStreamingReader(ID3D11Device* device)
 	RestorationCache tooSmall(pixels->GetPixelsSize() - 1);
 	Require(!tooSmall.Store(1, "a", full, pixels, tooSmall.GetStatus().generation) && !tooSmall.GetStatus().bytes,
 		"An oversized entry bypassed the cache limit");
+	RestorationCache adjustable;
+	adjustable.SetLimit(2048 * Policy::MiB);
+	const auto adjustableGeneration = adjustable.GetStatus().generation;
+	for (std::uint64_t id = 1; id <= 1100; ++id)
+		Require(adjustable.Store(id, "capacity", full, pixels, adjustableGeneration), "Expanded cache rejected a valid entry");
+	Require(adjustable.GetStatus().entries == 1100 && adjustable.GetStatus().bytes > Policy::RestorationCacheBytes,
+		"Expanded cache retained a hidden 512 MiB or 1024-entry ceiling");
+	const auto activePixels = adjustable.Find(1100, "capacity", full, adjustableGeneration);
+	adjustable.SetLimit(pixels->GetPixelsSize());
+	Require(adjustable.GetStatus().entries == 1 && adjustable.GetStatus().bytes == pixels->GetPixelsSize() &&
+				adjustable.Find(1100, "capacity", full, adjustableGeneration) == activePixels,
+		"Lowering cache capacity failed to trim the least recently used entries");
+	adjustable.SetLimit(0);
+	Require(!adjustable.GetStatus().bytes && !adjustable.GetStatus().entries && activePixels->GetPixels()[0] == 37 &&
+				!adjustable.Store(1101, "capacity", full, pixels, adjustableGeneration),
+		"Disabled cache retained entries, accepted an in-flight store or invalidated pinned pixels");
+	adjustable.SetLimit(Policy::RestorationCacheBytes);
+	Require(adjustable.Store(1102, "capacity", full, pixels, adjustableGeneration), "Re-enabling the cache failed");
+	adjustable.SetLimit(UINT64_MAX);
+	Require(adjustable.GetStatus().limitBytes == Policy::MaximumRestorationCacheMiB * Policy::MiB,
+		"Cache capacity bypassed its allocation boundary");
 
 	request.kind = ReadKind::Restore;
 	physical = 0;
@@ -182,7 +215,11 @@ void CheckStreamingReader(ID3D11Device* device)
 	Require(ReadDDS(CloneRequest(request), cache).error.empty(), "An allocation-free source check required restoration memory");
 	memoryAvailable = true;
 
-	for (const auto format : { DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB }) {
+	const auto formats = { DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
+		DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+		DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, DXGI_FORMAT_B8G8R8X8_UNORM, DXGI_FORMAT_B8G8R8X8_UNORM_SRGB,
+		DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_UNORM, DXGI_FORMAT_B5G6R5_UNORM, DXGI_FORMAT_B5G5R5A1_UNORM, DXGI_FORMAT_B4G4R4A4_UNORM };
+	for (const auto format : formats) {
 		const auto image = Pixels(format);
 		Check(DirectX::SaveToDDSMemory(image->GetImages(), image->GetImageCount(), image->GetMetadata(), DirectX::DDS_FLAGS_NONE, blob));
 		const auto* header = static_cast<const std::uint8_t*>(blob.GetBufferPointer());
@@ -191,13 +228,21 @@ void CheckStreamingReader(ID3D11Device* device)
 		Require(MatchesDDSHeader({ header, 148 }, blob.GetBufferSize(), descriptor), "A legacy or DX10 DDS header was rejected");
 		Require(!MatchesDDSHeader({ header, 127 }, blob.GetBufferSize(), descriptor), "An incomplete DDS header was accepted");
 	}
-	for (const auto format : { DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB }) {
+	for (const auto format : formats) {
 		const auto source = Pixels(format);
 		Check(DirectX::SaveToDDSMemory(source->GetImages(), source->GetImageCount(), source->GetMetadata(), DirectX::DDS_FLAGS_NONE, blob));
 		const auto* data = static_cast<const std::uint8_t*>(blob.GetBufferPointer());
 		file.assign(data, data + blob.GetBufferSize());
+		if (format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+			std::uint32_t flags = 0;
+			std::memcpy(&flags, file.data() + 8, sizeof(flags));
+			flags = (flags & ~0x8u) | 0x80000u;
+			const auto slicePitch = static_cast<std::uint32_t>(source->GetImage(0, 0, 0)->slicePitch);
+			std::memcpy(file.data() + 8, &flags, sizeof(flags));
+			std::memcpy(file.data() + 20, &slicePitch, sizeof(slicePitch));
+		}
 		const auto payloadOffset = file.size() - source->GetPixelsSize();
-		Require(payloadOffset == (format == DXGI_FORMAT_BC1_UNORM ? 128 : 148), "DDS fixture has an unexpected payload boundary");
+		Require(payloadOffset == 128 || payloadOffset == 148, "DDS fixture has an unexpected payload boundary");
 		RestorationCache ranges;
 		auto rangeRequest = CloneRequest(request);
 		rangeRequest.kind = ReadKind::Restore;
@@ -206,7 +251,7 @@ void CheckStreamingReader(ID3D11Device* device)
 		std::uint32_t previousMip = rangeRequest.full.MipLevels;
 		TexturePixels firstTail;
 		std::uint64_t firstHeaderHash = 0;
-		for (const auto firstMip : { 2u, 1u, 0u }) {
+		for (const auto firstMip : { 5u, 4u, 3u, 2u, 1u, 0u }) {
 			rangeRequest.drop = firstMip;
 			const auto before = bytesRead;
 			auto partial = ReadDDS(CloneRequest(rangeRequest), ranges);
@@ -246,7 +291,10 @@ void CheckStreamingReader(ID3D11Device* device)
 		rangeRequest.drop = 2;
 		allowSeek = false;
 		auto rejected = ReadDDS(CloneRequest(rangeRequest), ranges);
-		Require(!rejected.error.empty() && !rejected.image && !ranges.GetStatus().entries, "An unsuccessful resource seek was accepted");
+		Require(rejected.error.empty() && rejected.image && ranges.GetStatus().entries == 1, "A non-seekable archive could not restore through sequential reading");
+		Require(std::memcmp(rejected.image->GetPixels(), source->GetImage(2, 0, 0)->pixels, rejected.image->GetPixelsSize()) == 0, "Archive fallback changed mip bytes");
+		ranges.Clear();
+		rangeRequest.cacheGeneration = ranges.GetStatus().generation;
 		allowSeek = true;
 		failPayloadRead = true;
 		rejected = ReadDDS(CloneRequest(rangeRequest), ranges);
@@ -392,4 +440,90 @@ void CheckStreamingReader(ID3D11Device* device)
 	reader.ClearCache();
 	Require(!reader.CacheStatus().bytes && reader.CacheStatus().generation > threaded->request.cacheGeneration,
 		"Device/cancellation cache clearing retained the worker generation");
+}
+
+void CheckDDSInterpretations()
+{
+	using namespace StreamingReaderFixture;
+	using namespace StreamingTextures;
+	for (const auto formats : { std::pair{ DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_TYPELESS },
+			 std::pair{ DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB },
+			 std::pair{ DXGI_FORMAT_BC7_UNORM_SRGB, DXGI_FORMAT_BC7_TYPELESS },
+			 std::pair{ DXGI_FORMAT_R8_UINT, DXGI_FORMAT_R8_TYPELESS },
+			 std::pair{ DXGI_FORMAT_R16_SNORM, DXGI_FORMAT_R16_TYPELESS } }) {
+		const auto original = Pixels(formats.first);
+		DirectX::Blob blob;
+		Check(DirectX::SaveToDDSMemory(original->GetImages(), original->GetImageCount(), original->GetMetadata(), DirectX::DDS_FLAGS_NONE, blob));
+		const auto* data = static_cast<const std::uint8_t*>(blob.GetBufferPointer());
+		file.assign(data, data + blob.GetBufferSize());
+		const D3D11_TEXTURE2D_DESC full{ 1024, 1024, 11, 1, formats.second, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+		RestorationCache cache;
+		ReadRequest request{ 999, 1, "textures\\test.dds", full, 2, ReadKind::ValidateSource, cache.GetStatus().generation };
+		Require(ReadDDS(CloneRequest(request), cache).error.empty(), "Compatible DDS metadata was rejected before shrinking");
+		request.kind = ReadKind::Restore;
+		for (const auto drop : { 2u, 0u }) {
+			request.drop = drop;
+			const auto result = ReadDDS(CloneRequest(request), cache);
+			Require(result.error.empty() && result.image && result.image->GetMetadata().format == formats.second,
+				"DDS interpretation was not preserved during restore");
+			for (auto mip = drop; mip < full.MipLevels; ++mip) {
+				const auto* expected = original->GetImage(mip, 0, 0);
+				const auto* actual = result.image->GetImage(mip - drop, 0, 0);
+				Require(actual && actual->slicePitch == expected->slicePitch && std::memcmp(actual->pixels, expected->pixels, expected->slicePitch) == 0,
+					"Compatible DDS restoration changed original pixel bytes");
+			}
+			available = false;
+			Require(ReadDDS(CloneRequest(request), cache).image == result.image, "Compatible restore missed its immutable cache");
+			available = true;
+		}
+		cache.Clear();
+		request.cacheGeneration = cache.GetStatus().generation;
+		request.drop = 2;
+		Require(ReadDDS(CloneRequest(request), cache).image != nullptr, "Could not seed the archive upgrade fixture");
+		request.drop = 1;
+		allowSeek = false;
+		changeOnFailedSeek = true;
+		const auto changed = ReadDDS(CloneRequest(request), cache);
+		Require(!changed.error.empty() && !changed.image && !cache.GetStatus().entries, "A changed archive retained stale cached mips");
+		allowSeek = true;
+		changeOnFailedSeek = false;
+	}
+}
+
+void CheckReaderCancellation()
+{
+	using namespace StreamingReaderFixture;
+	using namespace StreamingTextures;
+	const auto pixels = Pixels();
+	DirectX::Blob blob;
+	Check(DirectX::SaveToDDSMemory(pixels->GetImages(), pixels->GetImageCount(), pixels->GetMetadata(), DirectX::DDS_FLAGS_NONE, blob));
+	const auto* data = static_cast<const std::uint8_t*>(blob.GetBufferPointer());
+	file.assign(data, data + blob.GetBufferSize());
+	const D3D11_TEXTURE2D_DESC full{ 1024, 1024, 11, 1, DXGI_FORMAT_BC1_UNORM, { 1, 0 }, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+	RestorationCache cache;
+	ReadRequest request{ 999, 1, "textures\\test.dds", full, 2, ReadKind::Restore, cache.GetStatus().generation };
+	std::stop_source cancelled;
+	cancelled.request_stop();
+	const auto before = bytesRead;
+	const auto skipped = ReadDDS(CloneRequest(request), cache, cancelled.get_token());
+	Require(!skipped.error.empty() && !skipped.image && bytesRead == before && !cache.GetStatus().entries,
+		"Cancelled restoration still read or cached source data");
+	auto preparedRequest = CloneRequest(request);
+	preparedRequest.sourceValidated = true;
+	Require(!PrepareRequest(std::move(preparedRequest), cache, cancelled.get_token()).error.empty(),
+		"Previously validated preparation bypassed shutdown cancellation");
+	for (bool seekable : { false, true }) {
+		std::stop_source stopped;
+		cancelAfterRead = &stopped;
+		allowSeek = seekable;
+		const auto start = bytesRead;
+		const auto expectedBytes = seekable ? 148 + LogicalBytes(full, request.drop) : 2 * 148 + 64 * 1024;
+		cancelAtBytes = start + expectedBytes;
+		const auto result = ReadDDS(CloneRequest(request), cache, stopped.get_token());
+		cancelAfterRead = nullptr;
+		Require(stopped.stop_requested() && !result.error.empty() && !result.image && !cache.GetStatus().entries && bytesRead - start == expectedBytes,
+			"Cancellation continued archive discards or published a completed cancelled payload");
+	}
+	allowSeek = true;
+	Require(ReadDDS(CloneRequest(request), cache).error.empty(), "Cancelled restoration prevented a later valid request");
 }

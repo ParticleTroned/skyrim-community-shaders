@@ -64,6 +64,9 @@ namespace StreamingTextures
 			RetirementPending,
 			RetirementFailed,
 			CategoryDisabled,
+			RestoredDetailHold,
+			CustomExclusion,
+			SourceLayout,
 			Count
 		};
 		static constexpr std::array exclusionNames{
@@ -76,7 +79,8 @@ namespace StreamingTextures
 			std::string_view("consumerContract"), std::string_view("fullDetailDemand"), std::string_view("demandSettling"),
 			std::string_view("retryBackoff"), std::string_view("priorityWork"), std::string_view("replacementHeadroom"),
 			std::string_view("recoveryHeadroom"), std::string_view("reducedLimit"), std::string_view("sourceChanged"),
-			std::string_view("readerPending"), std::string_view("uploadPending"), std::string_view("retirementPending"), std::string_view("retirementFailed"), std::string_view("categoryDisabled")
+			std::string_view("readerPending"), std::string_view("uploadPending"), std::string_view("retirementPending"), std::string_view("retirementFailed"), std::string_view("categoryDisabled"),
+			std::string_view("restoredDetailHold"), std::string_view("customExclusion"), std::string_view("sourceLayout")
 		};
 		static_assert(exclusionNames.size() == static_cast<std::size_t>(Exclusion::Count));
 		static_assert(blockNames.size() == static_cast<std::size_t>(Block::Count));

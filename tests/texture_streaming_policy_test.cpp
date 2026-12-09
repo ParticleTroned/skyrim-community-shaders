@@ -15,6 +15,154 @@ void Require(bool condition, const char* message)
 	if (!condition)
 		throw std::runtime_error(message);
 }
+void CheckTextureCoverageOptions()
+{
+	using namespace StreamingTextures;
+	const auto paths = PathExclusions::FromText(" Data/Textures/Actors/Character/Face \nactors\\character\\face\n\nARMOR/MyPack");
+	Require(paths.Paths().size() == 2 && paths.Matches("textures\\actors\\character\\face.dds") && paths.Matches("textures\\armor\\mypack\\mail.dds") &&
+				!paths.Matches("textures\\architecture\\wall.dds"),
+		"Exclusion normalization, duplicate removal or fragment matching failed");
+	Require(PathExclusions::FromText("\n \r\n").Paths().empty(), "Blank exclusion lines became catch-all patterns");
+	Options options;
+	options.excludedPaths = paths;
+	const auto snapshot = options;
+	options.excludedPaths = {};
+	Require(!options.excludedPaths.Matches("textures\\armor\\mypack\\mail.dds") && snapshot.excludedPaths == paths,
+		"Changing exclusions mutated an in-flight immutable settings snapshot");
+	Require(ParseOptions(SerializeOptions(snapshot)) == snapshot, "Custom exclusions did not round-trip");
+	for (const auto global : P::MinimumSizeChoices) {
+		options.minimumSize = global;
+		for (const auto character : { 0u, 256u, 512u, 1024u, 2048u, 4096u })
+			for (const auto clothing : { 0u, 256u, 512u, 1024u, 2048u, 4096u }) {
+				options.characterMinimumSize = character;
+				options.clothingMinimumSize = clothing;
+				Require(ParseOptions(SerializeOptions(options)) == options &&
+							MinimumSizeForCategories(options, Characters) == (character ? character : global) &&
+							MinimumSizeForCategories(options, Clothing) == (clothing ? clothing : global) &&
+							MinimumSizeForCategories(options, Characters | Clothing) == std::max(character ? character : global, clothing ? clothing : global) &&
+							MinimumSizeForCategories(options, LandscapeStatics) == global,
+					"Actor floor selection failed inheritance, shared-category maximum or persistence");
+			}
+	}
+	const auto rejects = [](const nlohmann::json& paths) {
+		auto serialized = SerializeOptions({});
+		serialized["excludedPaths"] = paths;
+		try {
+			(void)ParseOptions(serialized);
+		} catch (const std::invalid_argument&) {
+			return true;
+		}
+		return false;
+	};
+	for (const auto& value : { nlohmann::json(nullptr), nlohmann::json(true), nlohmann::json("armor"), nlohmann::json::object(),
+			 nlohmann::json::array({ true }), nlohmann::json::array({ "" }), nlohmann::json::array({ " " }),
+			 nlohmann::json::array({ "../armor" }), nlohmann::json::array({ "*.dds" }), nlohmann::json::array({ "C:/textures" }),
+			 nlohmann::json::array({ "/armor" }), nlohmann::json::array({ "textures/" }), nlohmann::json::array({ "a\nb" }),
+			 nlohmann::json::array({ std::string("a\0b", 3) }), nlohmann::json::array({ std::string(261, 'a') }) })
+		Require(rejects(value), "Malformed exclusion crossed the settings boundary");
+	Require(rejects(std::vector<std::string>(65, "armor")) && rejects(std::vector<std::string>(32, std::string(260, 'a'))),
+		"Exclusion count or aggregate-size limit was bypassed");
+	Require(!rejects(std::vector<std::string>(64, "armor")) && !rejects(std::vector<std::string>{ std::string(260, 'a') }),
+		"Valid exclusion limits were rejected");
+	bool textRejected = false;
+	try {
+		(void)PathExclusions::FromText(std::string(PathExclusions::MaximumTextLength + 1, '\n'));
+	} catch (const std::invalid_argument&) {
+		textRejected = true;
+	}
+	Require(textRejected, "Oversized editor input crossed its bound");
+}
+
+void CheckRestorationPolicies()
+{
+	constexpr auto m = P::MiB;
+	constexpr auto reserve = 1024 * m;
+	const auto fits = [&](std::uint64_t free, std::uint64_t pending, bool required, bool urgent, bool priority = false) {
+		return Memory::StreamingFits(8192 * m, 8192 * m - free, pending, 128 * m, true, required, priority, 0, reserve, urgent);
+	};
+	Require(!fits(1024 * m, 0, true, false) && fits(1024 * m, 0, true, true), "Urgent detail did not receive its bounded allowance");
+	Require(!fits(896 * m, 0, true, true), "Urgent detail crossed its remaining reserve");
+	Require(!fits(1024 * m, 128 * m, true, true), "Separate urgent restores spent the allowance twice");
+	Require(!fits(1024 * m, 0, false, true) && !fits(1024 * m, 0, true, true, true), "Urgency bypassed optional refill or priority constraints");
+	Require(!Memory::StreamingFits(8192 * m, 7808 * m, 0, 128 * m, true, true, false, 0, 256 * m, true),
+		"Minimum reserve was borrowable");
+	Require(!Memory::StreamingFits(UINT64_MAX, UINT64_MAX - 1, 2, m, true, true, false, 0, reserve, true),
+		"Urgent overlap overflow was admitted");
+	Require(P::UrgentRestore(true, false, 2.0) && P::UrgentRestore(true, true, 1.0), "Urgent demand or preview was missed");
+	Require(!P::UrgentRestore(false, true, 64) && !P::UrgentRestore(true, false, 1.999) &&
+				!P::UrgentRestore(true, false, std::numeric_limits<double>::infinity()) &&
+				!P::UrgentRestore(true, false, std::numeric_limits<double>::quiet_NaN()),
+		"Nonurgent or invalid demand authorized reserve spending");
+
+	Memory::Snapshot memory;
+	memory.result = S_OK;
+	memory.local.Budget = 8192 * m;
+	memory.local.CurrentUsage = 6144 * m;
+	memory.pendingBytes = 512 * m;
+	memory.generation = 1;
+	memory.sequence = 7;
+	memory.sampledAtMs = 1000;
+	P::AdmissionRetry retry;
+	retry.Block(1000, memory);
+	Require(!retry.Ready(1100, memory, true, true), "Unchanged capacity caused an early retry");
+	++memory.sequence;
+	Require(!retry.Ready(1100, memory, true, true), "A new sample alone caused an early retry");
+	memory.pendingBytes = 0;
+	Require(retry.Ready(1100, memory, true, true), "Retired pending allocation did not unblock restoration");
+	Require(!retry.Ready(1100, memory, false, true) && !retry.Ready(1100, memory, true, false),
+		"Disabled early retry or insufficient capacity bypassed the wait");
+	memory.generation = 2;
+	Require(!retry.Ready(1100, memory, true, true), "Another device generation authorized an early retry");
+	memory.generation = 1;
+	memory.sequence = 6;
+	Require(!retry.Ready(1100, memory, true, true), "An older sample authorized an early retry");
+	memory.sequence = 8;
+	Require(!retry.Ready(1501, memory, true, true) && retry.Ready(2000, memory, false, false),
+		"Stale capacity authorized an early retry or normal retry never expired");
+	retry.Block(UINT64_MAX - 10, memory);
+	Require(retry.afterMs == UINT64_MAX, "Memory retry overflowed its deadline");
+
+	P::RestorationHold hold;
+	hold.Published(2, 0, 1000);
+	const auto held = [&](std::uint64_t now, bool pressure = false, unsigned cap = 0) {
+		memory.sampledAtMs = now;
+		return hold.Limit(now, memory, reserve, pressure, 0, 2, cap) < 2;
+	};
+	Require(held(30999) && !held(31000) && !held(999), "Restoration hold exceeded its 30-second lifetime");
+	memory.pendingBytes = 512 * m;
+	Require(held(15999) && !held(16000), "Pending allocations did not shorten the hold to 15 seconds");
+	memory.recoveryDemandBytes = 512 * m;
+	Require(!held(1001), "Soft recovery demand did not release the hold at reserve");
+	memory.pendingBytes = memory.recoveryDemandBytes = 0;
+	Require(!held(1001, true) && held(1001, false, 1) &&
+				hold.Limit(1001, memory, reserve, false, 0, 2, 1) == 1,
+		"Pressure blocked reclamation or a cap authorized excessive distance reduction");
+	memory.priorityWork = true;
+	Require(!held(1001), "Priority rendering retained the hold");
+	memory.priorityWork = false;
+	memory.result = E_FAIL;
+	Require(!held(1001), "Unknown capacity retained the hold");
+	memory.result = S_OK;
+	hold.Published(0, 1, 1001);
+	Require(hold.restoredAtMs == 1000 && held(1002) &&
+				hold.Limit(1002, memory, reserve, false, 1, 2, 1) == 1 && !held(31000),
+		"A cap reduction erased or renewed restoration protection");
+
+	auto options = StreamingTextures::SerializeOptions({});
+	for (const auto* key : { "retryOnHeadroom", "urgentRestores", "adaptiveRestoreHold" }) {
+		options[key] = false;
+		Require(StreamingTextures::SerializeOptions(StreamingTextures::ParseOptions(options)) == options, "Restoration switch did not round-trip");
+		options[key] = 1;
+		bool rejected = false;
+		try {
+			(void)StreamingTextures::ParseOptions(options);
+		} catch (const std::invalid_argument&) {
+			rejected = true;
+		}
+		Require(rejected, "Restoration switch accepted a numeric value");
+		options[key] = true;
+	}
+}
 void CheckConsumerOwnership()
 {
 	StreamingTextures::ConsumerInventory<std::shared_ptr<int>> inventory;
@@ -100,15 +248,48 @@ void CheckConsumerBufferReuse()
 	Require(consumer.use_count() == 1, "Clear retained consumers after changing scan sizes");
 }
 
+void CheckConsumerRefreshSafety()
+{
+	StreamingTextures::ConsumerInventory<int> inventory;
+	const auto equal = [](int previous, int current) { return previous == current; };
+	inventory.Observe(1, 0);
+	inventory.Add(11, equal);
+	inventory.Add(22, equal);
+	Require(!inventory.Ready(0), "An incomplete initial inventory admitted reductions");
+	inventory.Promote(1);
+	Require(inventory.Ready(1), "A completed inventory stayed blocked");
+	inventory.Observe(2, 1);
+	inventory.Add(11, equal);
+	inventory.Add(22, equal);
+	Require(inventory.Ready(1), "An unchanged rescan blocked validated consumers");
+	inventory.Observe(3, 1);
+	inventory.Add(22, equal);
+	inventory.Add(11, equal);
+	Require(inventory.Ready(1), "Reordered known consumers blocked validated demand");
+	inventory.Add(33, equal);
+	Require(!inventory.Ready(1), "A new consumer retained permission from an incomplete inventory");
+	inventory.Observe(4, 1);
+	inventory.Add(11, equal);
+	Require(!inventory.Ready(1), "Abandoning an incomplete scan forgot its unverified consumer");
+	inventory.Add(33, equal);
+	inventory.Promote(4);
+	Require(inventory.Ready(4) && !inventory.Ready(5), "Consumer readiness ignored the completed inventory generation");
+	inventory.Clear();
+	Require(!inventory.Ready(4) && !inventory.unverifiedConsumer, "Clearing inventory retained stale readiness");
+}
+
 int main()
 {
 	try {
+		CheckRestorationPolicies();
+		CheckTextureCoverageOptions();
 		CheckConsumerOwnership();
 		CheckConsumerBufferReuse();
-		for (const auto& value : { nlohmann::json(1), nlohmann::json(2u), nlohmann::json(3) })
+		CheckConsumerRefreshSafety();
+		for (const auto& value : { nlohmann::json(1), nlohmann::json(2u), nlohmann::json(3), nlohmann::json(4), nlohmann::json(5), nlohmann::json(6) })
 			Require(StreamingTextures::ParseMaximumMipDrop(value) == value.get<std::uint32_t>(), "Valid mip limit rejected");
 		for (const auto& value : { nlohmann::json(1.5), nlohmann::json(2.0), nlohmann::json(-1), nlohmann::json(0),
-				 nlohmann::json(4), nlohmann::json(UINT64_MAX), nlohmann::json(true), nlohmann::json("2"), nlohmann::json(nullptr) }) {
+				 nlohmann::json(7), nlohmann::json(UINT64_MAX), nlohmann::json(true), nlohmann::json("2"), nlohmann::json(nullptr) }) {
 			bool rejected = false;
 			try {
 				(void)StreamingTextures::ParseMaximumMipDrop(value);
@@ -124,8 +305,13 @@ int main()
 			Require(!categories.Allows(32u), "Unknown category was admitted");
 			Require(StreamingTextures::ParseCategories(StreamingTextures::SerializeCategories(categories)) == categories, "Category settings lost a selection");
 		}
-		Require(StreamingTextures::ParseCategories(nlohmann::json::object()) == StreamingTextures::Categories{ false, false, false, false, false }, "An empty replacement retained default coverage");
-		Require(StreamingTextures::ParseCategories({ { "emissiveStatics", true } }) == StreamingTextures::Categories{ false, false, true, false, false }, "Independent category selection enabled another category");
+		const auto emptyCategories = StreamingTextures::ParseCategories(nlohmann::json::object());
+		const auto onlyEmissive = StreamingTextures::ParseCategories({ { "emissiveStatics", true } });
+		for (unsigned bit = 0; bit < 32; ++bit) {
+			const auto required = 1u << bit;
+			Require(!emptyCategories.Allows(required), "An empty replacement retained default coverage");
+			Require(onlyEmissive.Allows(required) == (required == StreamingTextures::EmissiveStatics), "Independent category selection enabled another category");
+		}
 		for (const auto& value : { nlohmann::json(nullptr), nlohmann::json(true), nlohmann::json::array(),
 				 nlohmann::json{ { "water", true } }, nlohmann::json{ { "alphaTestedStatics", 1 } },
 				 nlohmann::json{ { "landscapeStatics", "true" } }, nlohmann::json{ { "emissiveStatics", nullptr } } }) {
@@ -138,11 +324,15 @@ int main()
 			Require(rejected, "Malformed or unknown category settings were accepted");
 		}
 		Require(StreamingTextures::PathCategories("textures\\architecture\\wall.dds") == 0u, "Ordinary texture became optional");
+		Require(StreamingTextures::PathCategories("textures\\actors\\character\\face.dds") == StreamingTextures::Characters &&
+					!StreamingTextures::Categories{}.Allows(StreamingTextures::Characters),
+			"Character paths lost default-off consent");
+
 		Require(StreamingTextures::PathCategories("textures\\landscape\\rocks\\rock.dds") == StreamingTextures::LandscapeStatics, "Static landscape texture lost its category");
 		for (const auto* path : { "textures\\terrain\\tamriel\\tamriel.4.0.0.dds", "textures\\landscape\\water\\water.dds",
 				 "textures\\water\\water.dds", "textures\\lod\\water.dds", "textures\\dyndolod\\atlas.dds",
 				 "textures\\architecture\\wall_lod.dds", "textures\\trees\\tamriel.treelod.dds", "textures\\trees\\tamriel.objects_n.dds",
-				 "textures\\actors\\character\\face.dds", "textures\\effects\\fire.dds", "textures\\cubemaps\\map.dds",
+				 "textures\\actors\\creature\\face.dds", "textures\\effects\\fire.dds", "textures\\cubemaps\\map.dds",
 				 "textures\\interface\\icon.dds", "textures\\sky\\cloud.dds", "textures\\..\\wall.dds",
 				 "textures\\wall.png", "textures\\d:wall.dds", "architecture\\wall.dds" })
 			Require(!StreamingTextures::PathCategories(path), "Protected water, LOD or special texture path was admitted");
@@ -165,6 +355,18 @@ int main()
 		Require(P::DesiredDrop(4096, 13, P::RequiredEdge(eyes, 2, 256, 0), 3) == 0, "Invalid camera or near bounds must preserve full detail");
 		Require(P::DesiredDrop(1024, 11, 1, 999) == 2, "Minimum edge or drop limit escaped validation");
 		Require(P::DesiredDrop(8192, 14, 1, 3) == 3, "Maximum mip drop not enforced");
+		Require(P::DesiredDrop(4096, 13, 1, 6) == 4 && P::DesiredDrop(8192, 14, 1, 6) == 5 &&
+					P::DesiredDrop(16384, 15, 1, 6) == 6,
+			"Large distant textures could not reach the 256-pixel floor");
+		Require(P::DesiredDrop(8192, 14, 1024, 6) == 3 && P::DesiredDrop(8192, 14, 1, 6, 1024) == 3,
+			"Deeper reductions bypassed live detail demand or the longest-edge minimum");
+		for (const auto minimum : { 256u, 512u, 1024u, 2048u, 4096u }) {
+			StreamingTextures::Options options;
+			options.minimumSize = minimum;
+			Require(StreamingTextures::ParseOptions(StreamingTextures::SerializeOptions(options)) == options &&
+						(8192u >> P::DesiredDrop(8192, 14, 1, 6, minimum)) == minimum,
+				"Minimum distance-size choices failed persistence or mip selection");
+		}
 		StreamingTextures::ConsumerInventory<int> inventory;
 		inventory.Observe(1, 0);
 		inventory.scanning.push_back(10);
@@ -189,6 +391,33 @@ int main()
 		Require(P::CappedDrop(8192, 256, 14, 1024) == 3, "Size cap was overridden by the distance detail floor");
 		Require(P::CappedDrop(4096, 4096, 13, 0) == 0, "Unlimited retained a size cap");
 		Require(P::CappedDrop(4096, 4096, 13, 8192) == 0, "Cap upscaled a smaller texture");
+		Require(P::CappedDrop(8192, 8192, 14, 256) == 5 && P::CappedDrop(8192, 8192, 14, 512) == 4 &&
+					P::CappedDrop(16384, 16384, 15, 256) == 6,
+			"Small size caps stopped before their requested dimensions");
+		Require(P::CappedDrop(8192, 256, 14, 256) == 5, "Small caps did not use the longest texture edge");
+		Require(StreamingTextures::ParseOptions({ { "reserveMiB", 1024 }, { "rememberedSizes", true }, { "maximumSize", 0 } }) ==
+					StreamingTextures::Options{},
+			"Older options did not retain default capacity settings");
+		for (const auto cache : { 0u, 512u, 3986u, 16384u })
+			for (const auto count : { 0u, 1u, 128u, 512u, 4096u, 16384u })
+				for (const auto cap : { 0u, 256u, 512u }) {
+					const StreamingTextures::Options options{ 1024, true, cap, cache, count };
+					Require(StreamingTextures::ParseOptions(StreamingTextures::SerializeOptions(options)) == options,
+						"Expanded capacities or small caps did not round-trip");
+				}
+		for (const auto* key : { "ramCacheMiB", "maximumReducedTextures", "minimumSize", "characterMinimumSize", "clothingMinimumSize" })
+			for (const auto& bad : { nlohmann::json(-1), nlohmann::json(UINT64_MAX), nlohmann::json(1.5),
+					 nlohmann::json(true), nlohmann::json(nullptr), nlohmann::json("512"), nlohmann::json(16385) }) {
+				auto options = StreamingTextures::SerializeOptions({});
+				options[key] = bad;
+				bool rejected = false;
+				try {
+					(void)StreamingTextures::ParseOptions(options);
+				} catch (const std::invalid_argument&) {
+					rejected = true;
+				}
+				Require(rejected, "Malformed capacity escaped boundary validation");
+			}
 		for (const auto reserve : { 256u, 1024u, 8192u }) {
 			StreamingTextures::Options options{ reserve, false, 1024 };
 			Require(StreamingTextures::ParseOptions(StreamingTextures::SerializeOptions(options)) == options, "Residency options did not round-trip");

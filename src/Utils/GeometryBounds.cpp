@@ -22,10 +22,11 @@ namespace Util
 			return fallback;
 		const auto* skin = a_geometry.GetGeometryRuntimeData().skinInstance.get();
 		const auto* data = skin ? skin->skinData.get() : nullptr;
-		if (!data || !data->GetBoneDataAddress(0) || (!skin->bones && !skin->boneWorldTransforms))
+		const auto boneCount = skin ? skin->numMatrices : 0;
+		if (!data || !boneCount || boneCount > data->GetBoneCount() || !data->GetBoneDataAddress(0) || (!skin->bones && !skin->boneWorldTransforms))
 			return fallback;
 
-		return RefineGeometryBounds(fallback, data->GetBoneCount(), a_budget, [&](std::uint32_t index) noexcept {
+		return RefineGeometryBounds(fallback, boneCount, a_budget, [&](std::uint32_t index) noexcept {
 			const auto* transform = skin->boneWorldTransforms ? skin->boneWorldTransforms[index] : nullptr;
 			if (!transform && skin->bones && skin->bones[index])
 				transform = &skin->bones[index]->world;

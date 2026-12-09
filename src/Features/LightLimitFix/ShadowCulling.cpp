@@ -35,6 +35,7 @@ namespace LightLimitFixDetail::ShadowCulling
 		// The retained scene directly owns its sun; intrusive release would delete it prematurely.
 		const RE::BSShadowLight* sunIdentity = nullptr;
 		std::shared_ptr<ActorShadowHistory> actorPartHistory;
+		std::shared_ptr<ActorShadowHistory> actorHistory;
 		std::array<Camera, 72> cameras;
 		std::array<std::array<double, 3>, 2> eyes{};
 		unsigned cameraCount = 0, eyeCount = 0;
@@ -56,33 +57,42 @@ namespace LightLimitFixDetail::ShadowCulling
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		std::atomic_uint64_t sunSkipped{ 0 }, torchSkipped{ 0 }, actorSkipped{ 0 }, pointDrawsTested{ 0 };
 		std::atomic_uint64_t actorPartDrawsSkipped{ 0 }, flameHolderDrawsSkipped{ 0 };
+		std::atomic_uint64_t pointLightFastKeeps{ 0 };
 #endif
 		struct Caster
 		{
 			bool actor = false, dynamic = true, protectedGeometry = true;
 			const RE::NiAVObject* actorRoot = nullptr;
 			RE::TESObjectREFR* actorReference = nullptr;
+			bool protectedActorPart = true;
 		};
-		Caster Classify(const RE::BSGeometry& geometry)
+		Caster Classify(const RE::BSGeometry& geometry, bool worldObjects)
 		{
 			Caster result;
 			const auto& data = geometry.GetGeometryRuntimeData();
 			const auto* property = data.shaderProperty.get();
 			if (!property || !property->material)
 				return result;
+			// Ordinary SPS casters need no reference walk; skinning alone selects the actor path.
+			if (!data.skinInstance && worldObjects) {
+				result.dynamic = result.protectedGeometry = false;
+				return result;
+			}
 			using Flag = RE::BSShaderProperty::EShaderPropertyFlag;
-			result.protectedGeometry = property->material->GetType() != RE::BSShaderMaterial::Type::kLighting ||
-			                           property->GetControllers() != nullptr || geometry.GetControllers() != nullptr ||
-			                           property->flags.any(Flag::kTreeAnim, Flag::kBillboard, Flag::kProjectedUV, Flag::kRefraction, Flag::kTempRefraction);
+			result.protectedActorPart = property->material->GetType() != RE::BSShaderMaterial::Type::kLighting ||
+			                            property->GetControllers() != nullptr || geometry.GetControllers() != nullptr ||
+			                            property->flags.any(Flag::kTreeAnim, Flag::kBillboard, Flag::kProjectedUV, Flag::kRefraction, Flag::kTempRefraction);
+			result.protectedGeometry = !data.skinInstance && result.protectedActorPart;
 			if (result.protectedGeometry)
 				return result;
-			result.dynamic = data.skinInstance != nullptr || result.protectedGeometry ||
+			result.dynamic = data.skinInstance != nullptr ||
 			                 netimmerse_cast<const RE::BSDynamicTriShape*>(&geometry) != nullptr;
 			unsigned depthCounter = 0;
 			for (const RE::NiAVObject* object = &geometry; object; object = object->parent) {
-				result.dynamic |= object->GetControllers() != nullptr;
+				if (!data.skinInstance)
+					result.dynamic |= object->GetControllers() != nullptr;
 				if (auto* reference = Util::GetOwnUserData(object)) {
-					result.actor = reference->IsActor();
+					result.actor = data.skinInstance && reference->IsActor();
 					if (result.actor) {
 						result.actorRoot = object;
 						result.actorReference = reference;
@@ -102,10 +112,10 @@ namespace LightLimitFixDetail::ShadowCulling
 		{
 			Caster value;
 			bool ready = false;
-			const Caster& Get(const RE::BSGeometry& geometry)
+			const Caster& Get(const RE::BSGeometry& geometry, bool worldObjects)
 			{
 				if (!ready) {
-					value = Classify(geometry);
+					value = Classify(geometry, worldObjects);
 					ready = true;
 				}
 				return value;
@@ -188,22 +198,27 @@ namespace LightLimitFixDetail::ShadowCulling
 					}
 			return result;
 		}
-		std::shared_ptr<ActorShadowHistory> ActorPartHistoryFor(const Snapshot& captured, const std::shared_ptr<const Snapshot>& previous)
+		std::shared_ptr<ActorShadowHistory> ActorHistoryFor(const Snapshot& captured, const std::shared_ptr<const Snapshot>& previous, bool parts)
 		{
-			if (!captured.settings.ActorPartsEnabled())
+			if (!(parts ? captured.settings.ActorPartsEnabled() : captured.settings.actors))
 				return {};
-			if (previous && previous->settings == captured.settings && previous->scene.get() == captured.scene.get() &&
-				previous->actorPartHistory && captured.frame >= previous->frame &&
+			const auto member = parts ? &Snapshot::actorPartHistory : &Snapshot::actorHistory;
+			const auto band = [parts](const Settings& settings) { return parts ? ActorPartDistances(settings) : ActorDistances(settings); };
+			const auto distances = band(captured.settings);
+			// Independent culling controls must not reset an unchanged actor return band.
+			if (previous && band(previous->settings) == distances && previous->scene.get() == captured.scene.get() &&
+				previous.get()->*member && captured.frame >= previous->frame &&
 				captured.sampledAt >= previous->sampledAt && captured.sampledAt - previous->sampledAt <= SnapshotMaxAgeMs)
-				return previous->actorPartHistory;
-			return std::make_shared<ActorShadowHistory>(ActorPartDistances(captured.settings));
+				return previous.get()->*member;
+			return std::make_shared<ActorShadowHistory>(distances, parts ? EyeDistanceMargin : 0);
 		}
-		bool BeyondActorPartDistance(const Snapshot& captured, const Caster& caster)
+		bool BeyondActorDistance(const Snapshot& captured, const Caster& caster, bool parts)
 		{
-			if (!captured.actorPartHistory || !caster.actorReference || caster.protectedGeometry)
+			const auto& history = parts ? captured.actorPartHistory : captured.actorHistory;
+			if (!history || !caster.actorReference || caster.protectedGeometry || (parts && caster.protectedActorPart))
 				return false;
 			const auto position = caster.actorReference->GetPosition();
-			return captured.actorPartHistory->Beyond(caster.actorReference->GetHandle().native_handle(),
+			return history->Beyond(caster.actorReference->GetHandle().native_handle(),
 				{ position.x, position.y, position.z }, captured.eyes, captured.eyeCount, captured.sampledAt, captured.frame);
 		}
 		bool MatchesPointLight(const Camera& matched)
@@ -225,28 +240,53 @@ namespace LightLimitFixDetail::ShadowCulling
 			CasterCheck localCheck;
 			auto& check = sharedCheck ? *sharedCheck : localCheck;
 			Caster caster;
+			const std::array<double, 3> center{ geometry.worldBound.center.x, geometry.worldBound.center.y, geometry.worldBound.center.z };
+			if (!Util::IsFinite(demand.radius) || demand.radius <= 0 ||
+				!std::all_of(center.begin(), center.end(), [](double value) { return Util::IsFinite(value); }))
+				return false;
+			if (!actorPart && geometry.GetGeometryRuntimeData().skinInstance) {
+				if (!ActorPassMayCull(captured.settings, demand) || !captured.actorHistory ||
+					(matched.pass == Pass::Point && !MatchesPointLight(matched)))
+					return false;
+				const bool skip = BeyondActorDistance(captured, check.Get(geometry, captured.settings.worldObjects), false);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+				if (skip) {
+					(matched.pass == Pass::Sun ? sunSkipped : torchSkipped).fetch_add(1, std::memory_order_relaxed);
+					actorSkipped.fetch_add(1, std::memory_order_relaxed);
+				}
+#endif
+				return skip;
+			}
 			if (actorPart) {
 				if (!PassMayCull(captured.settings, demand) || !captured.actorPartHistory ||
-					!std::isfinite(demand.radius) || demand.radius <= 0 || demand.radius >= ShadowRadiusLimit(captured.settings, true, true) ||
+					demand.radius >= ShadowRadiusLimit(captured.settings, demand.pass, true) ||
+					(matched.pass == Pass::Point && !MatchesPointLight(matched)) ||
 					!geometry.GetGeometryRuntimeData().skinInstance)
 					return false;
-				caster = check.Get(geometry);
+				caster = check.Get(geometry, captured.settings.worldObjects);
 				// Observe nearby actors too, so returning inside the band clears every part's distance decision.
-				if (!BeyondActorPartDistance(captured, caster))
+				if (!BeyondActorDistance(captured, caster, true))
 					return false;
 			}
-			const std::array<double, 3> center{ geometry.worldBound.center.x, geometry.worldBound.center.y, geometry.worldBound.center.z };
-			if (!BoundsMayCull(captured.settings, demand, center, captured.eyes))
+			if (!BoundsMayCull(captured.settings, demand, center, captured.eyes) ||
+				(!actorPart && matched.pass == Pass::Point && !MatchesPointLight(matched)))
 				return false;
-			if (matched.pass == Pass::Point && !MatchesPointLight(matched))
-				return false;
+			if (!actorPart && captured.settings.pointLightFastPath && matched.pass == Pass::Point) {
+				if (PointLightBoundsKeep(captured.settings, demand.radius, matched.lightRadius, center,
+						{ matched.lightPosition.x, matched.lightPosition.y, matched.lightPosition.z })) {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+					pointLightFastKeeps.fetch_add(1, std::memory_order_relaxed);
+#endif
+					return false;
+				}
+			}
 			if (!actorPart)
-				caster = check.Get(geometry);
+				caster = check.Get(geometry, captured.settings.worldObjects);
 			demand.actor = caster.actor;
 			demand.dynamic = caster.dynamic;
 			demand.protectedGeometry = caster.protectedGeometry;
 			const auto minimumShadowRadius = demand.pass == Pass::Sun ? demand.radius / demand.sunElevationSine : demand.radius;
-			if (!CasterMayCull(captured.settings, demand) || minimumShadowRadius >= ShadowRadiusLimit(captured.settings, demand.actor, actorPart))
+			if (!CasterMayCull(captured.settings, demand) || minimumShadowRadius >= ShadowRadiusLimit(captured.settings, demand.pass, actorPart))
 				return false;
 			std::array<double, 3> actorRoot{};
 			if (caster.actorRoot) {
@@ -299,6 +339,8 @@ namespace LightLimitFixDetail::ShadowCulling
 					return true;
 				demand.pass = camera.pass;
 				demand.cascade = camera.cascade;
+				if (ActorPassMayCull(captured.settings, demand))
+					return true;
 				demand.actorPart = true;
 				demand.actor = true;
 				if (PassMayCull(captured.settings, demand) && CasterMayCull(captured.settings, demand))
@@ -307,9 +349,6 @@ namespace LightLimitFixDetail::ShadowCulling
 				if (!PassMayCull(captured.settings, demand))
 					return false;
 				demand.actor = false;
-				if (CasterMayCull(captured.settings, demand))
-					return true;
-				demand.actor = true;
 				return CasterMayCull(captured.settings, demand);
 			});
 		}
@@ -484,8 +523,9 @@ namespace LightLimitFixDetail::ShadowCulling
 				return;
 			}
 			captured->scene.reset(scene);
-			if (settings.ActorPartsEnabled())
-				captured->actorPartHistory = ActorPartHistoryFor(*captured, snapshot.Read());
+			const auto previous = snapshot.Read();
+			captured->actorHistory = ActorHistoryFor(*captured, previous, false);
+			captured->actorPartHistory = ActorHistoryFor(*captured, previous, true);
 			captured->interior = globals::game::smState->interior;
 			auto& data = scene->GetRuntimeData();
 			{
@@ -545,11 +585,23 @@ namespace LightLimitFixDetail::ShadowCulling
 		Util::AddTooltip("Reduce hand and held-item self-shadowing around carried lights. May also remove shadows from very close objects. Placed lights are unaffected.");
 		ImGui::Spacing();
 		Util::Widgets::Checkbox("Distant NPC shadows", &settings.actors);
-		Util::AddTooltip("Also omit distant NPC shadows. Characters and their texture detail stay visible.");
+		Util::AddTooltip("Omit distant character and creature shadows using one actor-distance rule for their skinned meshes. Shadows return at 90% of the cutoff. Both VR eyes and low sun remain protected; characters and their textures stay visible.");
 		Util::Widgets::SliderFloat("NPC distance", &settings.actorDistanceMeters, MinimumDistanceMeters, MaximumDistanceMeters, "%.0f m");
-		Util::AddTooltip("Default: 50 m. Nearby actor roots and large projected shadows remain protected.");
+		Util::AddTooltip("Distance from the actor position to the nearer VR eye. Default: omit beyond 50 m, restore within 45 m. Independent of mesh size, the world-object movement margin and indoor torch culling.");
+		Util::Widgets::Checkbox("Include movable world-object shadows", &settings.worldObjects);
+		Util::AddTooltip("Apply sun and torch culling to non-skinned world casters, including doors, furniture, clutter and animated meshes. On by default. Off retains the static-object restriction. Distance, current bounds and projected-shadow checks still apply; skinned actors use their own controls.");
 		if (advanced) {
 			ImGui::Spacing();
+			Util::Widgets::Checkbox("Near-light shadow fast path", &settings.pointLightFastPath);
+			Util::AddTooltip("Reduce CPU work for shadows that must be kept near a light. Intended to preserve the same shadows and actor return behavior. On by default; toggle to compare performance.");
+			Util::Widgets::SliderScalar("Sun shadow radius limit", ImGuiDataType_Double, &settings.sunRadiusLimit, &MinimumShadowRadius, &MaximumShadowRadius, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+			Util::AddTooltip("Ordinary sun shadows may be omitted only below this projected radius, plus the distance and angular tests. Higher values can remove more shadows. Default: 150 game units. NPC limits are independent.");
+			Util::Widgets::SliderScalar("Point shadow radius limit", ImGuiDataType_Double, &settings.torchRadiusLimit, &MinimumShadowRadius, &MaximumShadowRadius, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+			Util::AddTooltip("Ordinary point-light shadows may be omitted only below this projected radius. Light magnification, distance and angular tests still apply. Higher values can remove more shadows. Default: 150; SPS presets may use 205.");
+			Util::Widgets::SliderScalar("Sun shadow angular limit", ImGuiDataType_Double, &settings.sunAngularSize, &MinimumAngularSize, &MaximumAngularSize, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+			Util::AddTooltip("Maximum projected shadow-radius / eye-distance ratio eligible for ordinary sun culling. Higher values can omit larger visible shadows. Default: 0.035.");
+			Util::Widgets::SliderScalar("Point shadow angular limit", ImGuiDataType_Double, &settings.torchAngularSize, &MinimumAngularSize, &MaximumAngularSize, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+			Util::AddTooltip("Maximum projected shadow-radius / eye-distance ratio eligible for ordinary point-light culling. Higher values can omit larger visible shadows. Default: 0.035.");
 			Util::Widgets::Checkbox("Small actor part shadows", &settings.smallActorParts);
 			Util::AddTooltip("Omit tiny skinned actor-part shadows only while drawing shadow maps. Separate cutoff and return distances reduce repeated switching; both eyes, nearby lights and large projected shadows remain protected. On by default.");
 			Util::Widgets::SliderFloat("Small part radius", &settings.actorPartRadiusCentimeters, 0, MaximumActorPartRadiusCentimeters, "%.2f cm", ImGuiSliderFlags_AlwaysClamp);
@@ -565,7 +617,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			else
 				ImGui::TextWrapped("Small actor-part culling is off. Enable its checkbox and set all three sliders above 0.");
 			Util::Widgets::Checkbox("Indoor torches", &settings.interiorTorches);
-			Util::AddTooltip("Allow torch, NPC and small actor-part shadow culling indoors. Near lights and large projected shadows remain protected.");
+			Util::AddTooltip("Allow ordinary torch and small actor-part shadow culling indoors. Near lights and large projected shadows remain protected. Distant NPC shadows use their independent distance control.");
 		}
 	}
 	nlohmann::json Status(const Settings& settings)
@@ -579,6 +631,7 @@ namespace LightLimitFixDetail::ShadowCulling
 		result["sunSkipped"] = sunSkipped.load();
 		result["torchSkipped"] = torchSkipped.load();
 		result["pointDrawsTested"] = pointDrawsTested.load();
+		result["pointLightFastKeeps"] = pointLightFastKeeps.load();
 		result["actorPartDrawsSkipped"] = actorPartDrawsSkipped.load();
 		result["flameHolderDrawsSkipped"] = flameHolderDrawsSkipped.load();
 		result["npcSkipped"] = actorSkipped.load();

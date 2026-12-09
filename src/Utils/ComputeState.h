@@ -11,14 +11,14 @@ namespace D3DState
 	class ComputeState
 	{
 	public:
-		explicit ComputeState(ID3D11DeviceContext1* context, UINT usedUAVs = 4, UINT usedSRVs = 3) : ctx(context), uavCount(std::min(usedUAVs, 14u)), srvCount(std::min(usedSRVs, 4u))
+		explicit ComputeState(ID3D11DeviceContext1* context, UINT usedUAVs = 4, UINT usedSRVs = 3) : ctx(context), uavCount(std::min(usedUAVs, 14u)), srvCount(std::min(usedSRVs, 5u))
 		{
 			ctx->CSGetShader(shader.put(), classes.data(), &classCount);
 			std::array<ID3D11Buffer*, 4> rawBuffers{};
 			ctx->CSGetConstantBuffers1(0, static_cast<UINT>(rawBuffers.size()), rawBuffers.data(), first.data(), count.data());
 			for (UINT i = 0; i < buffers.size(); ++i)
 				buffers[i].attach(rawBuffers[i]);
-			std::array<ID3D11ShaderResourceView*, 4> rawSRVs{};
+			std::array<ID3D11ShaderResourceView*, 5> rawSRVs{};
 			ctx->CSGetShaderResources(0, srvCount, rawSRVs.data());
 			for (UINT i = 0; i < srvCount; ++i)
 				srvs[i].attach(rawSRVs[i]);
@@ -29,7 +29,7 @@ namespace D3DState
 		}
 		~ComputeState()
 		{
-			std::array<ID3D11ShaderResourceView*, 4> emptySRVs{};
+			std::array<ID3D11ShaderResourceView*, 5> emptySRVs{};
 			std::array<ID3D11UnorderedAccessView*, 14> emptyUAVs{};
 			ctx->CSSetShaderResources(0, srvCount, emptySRVs.data());
 			ctx->CSSetUnorderedAccessViews(0, uavCount, emptyUAVs.data(), nullptr);
@@ -37,7 +37,7 @@ namespace D3DState
 			for (UINT i = 0; i < buffers.size(); ++i)
 				rawBuffers[i] = buffers[i].get();
 			ctx->CSSetConstantBuffers1(0, static_cast<UINT>(rawBuffers.size()), rawBuffers.data(), first.data(), count.data());
-			std::array<ID3D11ShaderResourceView*, 4> rawSRVs{};
+			std::array<ID3D11ShaderResourceView*, 5> rawSRVs{};
 			for (UINT i = 0; i < srvCount; ++i)
 				rawSRVs[i] = srvs[i].get();
 			ctx->CSSetShaderResources(0, srvCount, rawSRVs.data());
@@ -60,7 +60,7 @@ namespace D3DState
 		UINT classCount = static_cast<UINT>(classes.size());
 		std::array<winrt::com_ptr<ID3D11Buffer>, 4> buffers;
 		std::array<UINT, 4> first{}, count{};
-		std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 4> srvs;
+		std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 5> srvs;
 		std::array<winrt::com_ptr<ID3D11UnorderedAccessView>, 14> uavs;
 	};
 

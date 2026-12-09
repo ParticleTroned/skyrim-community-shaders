@@ -95,7 +95,31 @@ struct GrassCullBucket
 	GrassCullGeometry geometry;
 	GrassFrustumParameters frustum;
 };
+#	ifdef GRASS_SHARED_CULL_VIEW
+struct GrassSharedView
+{
+	float4 MatrixRows[12];
+	float3 PlaneNormals[12];
+};
+struct GrassSharedCullBucket
+{
+	uint DispatchStart, RecordBase, OutputBase, ArgsBase;
+	uint InstanceCount, SliceCount, Capacity, SliceOffset;
+	float4 RepresentativeOrigin, ModelBound;
+	uint4 IndexCounts;
+	float4 MeshWeights;
+	float QualityRadius, FarCoverage, AlphaThreshold;
+	uint Flags;
+	float4 MatrixOrigins[4];
+	float4 GeometryTail[3];
+	float PlaneOffsets[12];
+	uint PlanesValid, ProjectionModes, ViewIndex, Padding;
+};
+StructuredBuffer<GrassSharedCullBucket> CullBuckets : register(t3);
+StructuredBuffer<GrassSharedView> CullViews : register(t4);
+#	else
 StructuredBuffer<GrassCullBucket> CullBuckets : register(t3);
+#	endif
 cbuffer CullFrameParameters : register(b2)
 {
 	GrassParameters FrameParameters;
@@ -111,7 +135,50 @@ static GrassParameters ActiveParameters;
 
 void LoadGrassBucket(uint index)
 {
+#	ifdef GRASS_SHARED_CULL_VIEW
+	GrassSharedCullBucket compact = CullBuckets[index];
+	GrassSharedView view = CullViews[compact.ViewIndex];
+	Bucket.DispatchStart = compact.DispatchStart;
+	Bucket.RecordBase = compact.RecordBase;
+	Bucket.OutputBase = compact.OutputBase;
+	Bucket.ArgsBase = compact.ArgsBase;
+	Bucket.InstanceCount = compact.InstanceCount;
+	Bucket.SliceCount = compact.SliceCount;
+	Bucket.Capacity = compact.Capacity;
+	Bucket.SliceOffset = compact.SliceOffset;
+	Bucket.RepresentativeOrigin = compact.RepresentativeOrigin;
+	Bucket.ModelBound = compact.ModelBound;
+	Bucket.IndexCounts = compact.IndexCounts;
+	Bucket.MeshWeights = compact.MeshWeights;
+	Bucket.QualityRadius = compact.QualityRadius;
+	Bucket.FarCoverage = compact.FarCoverage;
+	Bucket.AlphaThreshold = compact.AlphaThreshold;
+	Bucket.Flags = compact.Flags;
+	[unroll] for (uint eye = 0; eye < 2; ++eye)
+	{
+		[unroll] for (uint row = 0; row < 3; ++row)
+		{
+			Bucket.geometry.WorldViewProj[eye][row] = view.MatrixRows[eye * 3 + row];
+			Bucket.geometry.World[eye][row] = view.MatrixRows[(eye + 2) * 3 + row];
+		}
+		Bucket.geometry.WorldViewProj[eye][3] = compact.MatrixOrigins[eye];
+		Bucket.geometry.World[eye][3] = compact.MatrixOrigins[eye + 2];
+	}
+	Bucket.geometry.WindVector = compact.GeometryTail[0].xyz;
+	Bucket.geometry.WindTimer = compact.GeometryTail[0].w;
+	Bucket.geometry.ScaleMask = compact.GeometryTail[1].xyz;
+	Bucket.geometry.PreviousWindTimer = compact.GeometryTail[1].w;
+	Bucket.geometry.AlphaParam1 = compact.GeometryTail[2].x;
+	Bucket.geometry.AlphaParam2 = compact.GeometryTail[2].y;
+	Bucket.geometry.ProjectionAsymptote = compact.GeometryTail[2].zw;
+	[unroll] for (uint plane = 0; plane < 12; ++plane)
+		Bucket.frustum.CullingPlanes[plane] = float4(view.PlaneNormals[plane], compact.PlaneOffsets[plane]);
+	Bucket.frustum.CullingPlanesValid = compact.PlanesValid;
+	Bucket.frustum.ProjectionModes = compact.ProjectionModes;
+	Bucket.frustum.CullingPlanesPadding = 0;
+#	else
 	Bucket = CullBuckets[index];
+#	endif
 	ActiveParameters = FrameParameters;
 	ActiveParameters.InstanceCount = Bucket.InstanceCount;
 	ActiveParameters.SliceCount = Bucket.SliceCount;

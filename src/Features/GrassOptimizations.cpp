@@ -8,7 +8,7 @@
 #include <cmath>
 namespace GrassPolicy
 {
-	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings, Enabled, RetainTextureClassifications, AlternativeRecordPlacement, CrossCellBatching, FrustumCulling,
+	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings, Enabled, SmallBucketPreflight, ShareCullViewConstants, RetainTextureClassifications, AlternativeRecordPlacement, CrossCellBatching, FrustumCulling,
 		DensityReduction, MinPixelSize, FullDetailPixelSize, MinDensity, EnableMeshLOD, EnableMidLOD, EnableFarLOD,
 		MidLODPixelSize, FarLODPixelSize, MeshLODBandPixels, EnableOcclusionCulling, RefineHiZ, OcclusionTightness, OcclusionBias,
 		MeshCostBias, CostBiasStartDistance, InvisibleFadeCull, RenderDistanceOverride, EdgeFadeStart, SimpleShadingPixelSize, CollisionDistance,
@@ -162,6 +162,10 @@ void GrassOptimizations::DrawControls(bool advanced, std::string_view section)
 			Util::AddTooltip("Try an alternate placement only when the existing placement cannot fit all pending grass.", tooltipFlags);
 			changed |= Util::Widgets::Checkbox("Keep resident grass classifications", &next.RetainTextureClassifications);
 			Util::AddTooltip("Reuse grass atlas classifications while their resident group is retained.", tooltipFlags);
+			changed |= Util::Widgets::Checkbox("Share grass view constants", &next.ShareCullViewConstants);
+			Util::AddTooltip("Reuse identical camera and frustum values across grass batches.", tooltipFlags);
+			changed |= Util::Widgets::Checkbox("Check small grass batches early", &next.SmallBucketPreflight);
+			Util::AddTooltip("Skip GPU culling when conservative CPU bounds reject every chunk of a small batch.", tooltipFlags);
 			changed |= Util::Widgets::Checkbox("Combine grass across cells", &next.CrossCellBatching);
 			Util::AddTooltip("Handle grass from several areas together. Can improve performance without changing its density or appearance.", tooltipFlags);
 		}

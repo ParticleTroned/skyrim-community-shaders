@@ -1818,6 +1818,8 @@ namespace MenuDevBenchBridge
 				{ "description", "Finer hidden-grass checks; requires EnableOcclusionCulling. Extra depth reads may help obstructed views and cost performance in open areas." } };
 			grassProperties["AlternativeRecordPlacement"] = { { "type", "boolean" }, { "default", grassDefaults.AlternativeRecordPlacement }, { "description", "Try an alternate placement only when the existing placement cannot fit all pending grass." } };
 			grassProperties["RetainTextureClassifications"] = { { "type", "boolean" }, { "default", grassDefaults.RetainTextureClassifications }, { "description", "Reuse grass atlas classifications while their resident group is retained." } };
+			grassProperties["ShareCullViewConstants"] = { { "type", "boolean" }, { "default", grassDefaults.ShareCullViewConstants }, { "description", "Reuse identical camera and frustum values across grass batches." } };
+			grassProperties["SmallBucketPreflight"] = { { "type", "boolean" }, { "default", grassDefaults.SmallBucketPreflight }, { "description", "Skip GPU culling when conservative CPU bounds reject every chunk of a small batch." } };
 			grassProperties["FarLODOptimization"] = { { "type", "boolean" }, { "default", grassDefaults.FarLODOptimization } };
 			grassProperties["ProportionalDensityFade"] = { { "type", "boolean" }, { "default", grassDefaults.ProportionalDensityFade } };
 			grassProperties["FarLODMinPixelSize"] = { { "type", "number" }, { "minimum", 0 }, { "maximum", 64 }, { "default", grassDefaults.FarLODMinPixelSize } };

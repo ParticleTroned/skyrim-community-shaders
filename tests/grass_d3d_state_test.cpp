@@ -23,7 +23,7 @@ namespace
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext1> context;
 		std::array<ComPtr<ID3D11Buffer>, 5> constants;
-		std::array<ComPtr<ID3D11ShaderResourceView>, 4> srvs;
+		std::array<ComPtr<ID3D11ShaderResourceView>, 6> srvs;
 		std::array<ComPtr<ID3D11UnorderedAccessView>, 15> uavs;
 		UINT availableUavs;
 		ComPtr<ID3D11UnorderedAccessView> overlappingUav;
@@ -110,7 +110,7 @@ namespace
 		auto* c = f.context.Get();
 		c->ClearState();
 		const UINT used = std::min(requested, 14u);
-		const UINT usedSRVs = std::min(requestedSRVs, 4u);
+		const UINT usedSRVs = std::min(requestedSRVs, 5u);
 		std::array<ID3D11Buffer*, 5> buffers{};
 		std::array<UINT, 5> first{}, count{};
 		for (UINT i = 0; i < buffers.size(); ++i) {
@@ -135,7 +135,7 @@ namespace
 		c->CSSetShader(f.shader.Get(), nullptr, 0);
 		try {
 			D3DState::ComputeState restore(c, requested, requestedSRVs);
-			std::array<ID3D11ShaderResourceView*, 4> emptySRVs{};
+			std::array<ID3D11ShaderResourceView*, 5> emptySRVs{};
 			c->CSSetShaderResources(0, usedSRVs, emptySRVs.data());
 			std::array<ID3D11UnorderedAccessView*, 14> emptyUAVs{};
 			c->CSSetUnorderedAccessViews(0, used, emptyUAVs.data(), nullptr);
@@ -253,7 +253,7 @@ int main()
 			Fixture fixture(level);
 			for (bool holes : { false, true })
 				for (bool unwind : { false, true }) {
-					for (UINT usedSRVs : { 4u, 32u })
+					for (UINT usedSRVs : { 4u, 5u, 32u })
 						CheckCompute(fixture, 2, holes, unwind, usedSRVs);
 					for (UINT used : { 0u, 1u, 3u, 4u })
 						CheckCompute(fixture, used, holes, unwind);

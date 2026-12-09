@@ -786,6 +786,8 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 				globals::features::renderDoc.CompleteVRFrameCapture(completedIdentity.compositorCycle);
 				g_vrSubmitPairBoundaryState = {};
 				g_vrRelatchPairCompletion = {};
+				if (globals::features::upscaling.IsVRStartupMainMenuRenderStateActive())
+					globals::features::upscaling.ServiceVRRenderScaleStartupAtFrameBoundary();
 				globals::features::upscaling.ServiceVRRenderScaleRelatchAtFrameBoundary();
 			}
 		}

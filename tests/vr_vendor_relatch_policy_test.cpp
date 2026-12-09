@@ -446,6 +446,26 @@ namespace
 		return true;
 	}
 
+	constexpr bool CoversStartupPreparationAdmission()
+	{
+		for (uint32_t bits = 0; bits < 64; ++bits) {
+			for (uint32_t mask = 0; mask <= kAllWorkGateSources; ++mask) {
+				const StartupPreparationAdmission state{
+					.initialMainMenu = (bits & 1) != 0,
+					.completedWorldFrame = (bits & 2) != 0,
+					.dependenciesReady = (bits & 4) != 0,
+					.profileReady = (bits & 8) != 0,
+					.loadingOrReset = (bits & 16) != 0,
+					.recoveryActive = (bits & 32) != 0,
+					.gateSources = mask,
+				};
+				if (CanPrepareStartup(state) != (bits == 13 && mask <= 3))
+					return false;
+			}
+		}
+		return !CanPrepareStartup({ true, false, true, true, false, false, 1u << 31 });
+	}
+
 	constexpr bool CoversRenderScaleRuntimeActivation()
 	{
 		RenderScaleRuntimeActivation state{};
@@ -3939,6 +3959,7 @@ namespace
 	static_assert(CoversStartupMainMenuStateDefinition());
 	static_assert(CoversStartupRenderScaleDirectHandoff());
 	static_assert(CoversRenderScaleRuntimeActivation());
+	static_assert(CoversStartupPreparationAdmission());
 	static_assert(CoversRenderTransitionCoverAdmission());
 	static_assert(CoversLoadingFadeHoldAdmission());
 	static_assert(CoversLoadingPresentationReleaseAdmission());

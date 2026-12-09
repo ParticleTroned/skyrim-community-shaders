@@ -444,6 +444,27 @@ namespace VRVendorRelatchPolicy
 		       !a_state.startupDirectHandoffActive;
 	}
 
+	struct StartupPreparationAdmission
+	{
+		bool initialMainMenu = false;
+		bool completedWorldFrame = false;
+		bool dependenciesReady = false;
+		bool profileReady = false;
+		bool loadingOrReset = false;
+		bool recoveryActive = false;
+		WorkGateMask gateSources = 0;
+	};
+
+	[[nodiscard]] constexpr bool CanPrepareStartup(const StartupPreparationAdmission& a_state) noexcept
+	{
+		constexpr auto allowed = static_cast<WorkGateMask>(WorkGateSource::ProcessStartup) |
+		                         static_cast<WorkGateMask>(WorkGateSource::MainMenu);
+		return a_state.initialMainMenu && !a_state.completedWorldFrame &&
+		       a_state.dependenciesReady && a_state.profileReady &&
+		       !a_state.loadingOrReset && !a_state.recoveryActive &&
+		       (a_state.gateSources & ~allowed) == 0;
+	}
+
 	struct RenderScaleRuntimeActivation
 	{
 		bool loaded = false;

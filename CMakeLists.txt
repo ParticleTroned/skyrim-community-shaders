@@ -4679,6 +4679,33 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE DEVBENCH_BRIDGE_ENABLED=1
     )
     set_tests_properties(VRRelatchDrainController PROPERTIES TIMEOUT 15)
+    set(_vr_startup_test_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/vr-startup")
+    set(_vr_startup_test_headers
+        "${_vr_startup_test_dir}/vr_startup_prepare_under_test.h"
+        "${_vr_startup_test_dir}/vr_startup_reuse_under_test.h"
+        "${_vr_startup_test_dir}/vr_startup_noop_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT ${_vr_startup_test_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_vr_startup_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_vr_startup_resources.cmake"
+        DEPENDS
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.cpp"
+            tests/extract_vr_startup_resources.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(vr_startup_resources_test VRStartupResources tests/vr_startup_resources_test.cpp)
+    target_sources(
+        vr_startup_resources_test
+        PRIVATE ${_vr_startup_test_headers}
+    )
+    target_include_directories(
+        vr_startup_resources_test
+        PRIVATE "${_vr_startup_test_dir}"
+    )
     add_controller_test(
         vr_relatch_release_policy_test
         VRRelatchReleasePolicy

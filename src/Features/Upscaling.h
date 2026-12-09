@@ -2732,6 +2732,12 @@ public:
 	UpscaleMethod GetLegacyDLSSPreferredUpscaleMethodForAPI() const;
 	UpscaleMethod GetRuntimeUpscaleMethod() const;
 	void UpdateVRStartupMainMenuRenderState();
+	/** Prepare the initial reduced contract only at a completed native stereo pair. */
+	void ServiceVRRenderScaleStartupAtFrameBoundary();
+	/** Tests cold-start dependencies without granting world or loading presentation authority. */
+	[[nodiscard]] bool CanPrepareVRRenderScaleStartup() const;
+	/** Caller owns the relatch queue; first-load reuse requires the exact prepared contract. */
+	[[nodiscard]] bool HasPreparedVRStartupDLSSResources() const;
 	bool IsVRStartupMainMenuRenderStateActive() const noexcept
 	{
 		return vrStartupMainMenuRenderStateActive.load(std::memory_order_acquire);
@@ -3577,6 +3583,8 @@ public:
 	std::atomic<bool> vrStartupMainMenuObserved{ false };
 	std::atomic<bool> vrStartupMainMenuRenderStateDefined{ false };
 	std::atomic<bool> vrStartupMainMenuRenderStateActive{ false };
+	std::atomic<uint64_t> vrStartupRenderScalePreparationEpoch{ 0 };
+	std::atomic<uint32_t> vrStartupDLSSPreparedGeneration{ 0 };
 	std::atomic<bool> vrStartupRenderScaleDirectHandoffActive{ false };
 	std::atomic<bool> vrStartupRenderScaleBootSizingRecognized{ false };
 	// A pre-mutation deadline with no resource-backed stable contract leaves the
@@ -5018,6 +5026,7 @@ private:
 	/** @brief Reports readiness deferral only before this call releases provider or shared resources. */
 	VRVendorResourceResetResult ResetVRVendorRuntimeResources(bool a_destroyDLSSResources, bool a_destroyPeripheryTAAResources, bool a_destroyFSRResources = true, bool a_waitForFSRIdleTeardown = false, bool a_fsrTeardownAlreadyReady = false, bool a_destroySharedResources = true, bool a_preserveVRIntermediateTextures = false, bool a_includePendingFSRReset = true, bool* a_readinessDeferredBeforeRelease = nullptr, uint64_t a_relatchDrainEpoch = 0);
 	VRVendorResourceResetResult RecreateVendorRuntimeResources(UpscaleMethod a_upscaleMethod, bool a_recreateTemporalResources);
+	VRVendorResourceResetResult PrepareVRStartupDLSSResources();
 	VRRenderScaleHotPresentationContract CaptureVRRenderScaleHotPresentationContractLocked(
 		uint64_t a_compositorCycleToken,
 		uint32_t a_frame) const;

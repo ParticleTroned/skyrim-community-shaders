@@ -150,6 +150,7 @@ public:
 	PFun_slSetFeatureLoaded* slSetFeatureLoaded{};
 	PFun_slEvaluateFeature* slEvaluateFeature{};
 	PFun_slAllocateResources* slAllocateResources{};
+	PFun_slSetTagForFrame* slSetTagForFrame{};
 	PFun_slFreeResources* slFreeResources{};
 	PFun_slGetFeatureRequirements* slGetFeatureRequirements{};
 	PFun_slGetFeatureVersion* slGetFeatureVersion{};
@@ -178,6 +179,7 @@ public:
 	struct DLSSOptionsCache
 	{
 		bool valid = false;
+		bool startupAllocationComplete = false;
 		uint32_t viewport = UINT32_MAX;
 		uint32_t outputWidth = 0;
 		uint32_t outputHeight = 0;
@@ -613,6 +615,10 @@ public:
 		uint32_t qualityMode,
 		uint32_t dlssPreset) const;
 	bool SetDLSSOptions(DLSSViewportRole viewportRole, sl::ViewportHandle p_viewport, uint32_t eyeIndex, uint32_t width, uint32_t height, bool colorBuffersHDR, uint32_t qualityMode, uint32_t dlssPreset, const DLSSDispatchDiagnostics* diagnostics = nullptr);
+	/** Allocates a cold VR viewport without evaluating unrendered scene inputs. */
+	DLSSViewportPreparationResult AllocateStartupVRDLSSViewport(DLSSViewportRole a_role, uint32_t a_eye,
+		uint32_t a_quality, uint32_t a_preset, const sl::Extent& a_input, const sl::Extent& a_output,
+		ID3D11Resource* a_color, ID3D11Resource* a_outputColor, ID3D11Resource* a_depth, ID3D11Resource* a_motion);
 	void InvalidateDLSSOptionsCache();
 	void InvalidateDLSSCropHistory();
 	void ResetDLSSIdleFences();
@@ -655,6 +661,8 @@ public:
 	{
 		return a_device && boundDeviceIdentity == a_device;
 	}
+	/** @brief Requires successful explicit startup allocation for both eyes of one slot. */
+	[[nodiscard]] bool HasVRDLSSStartupAllocation(DLSSViewportRole a_role, uint32_t a_quality, uint32_t a_preset) const noexcept;
 	/** @brief Proves exact option identity and ownership for both eyes of one slot. */
 	[[nodiscard]] bool HasCompleteVRDLSSViewportResources(
 		DLSSViewportRole a_viewportRole,

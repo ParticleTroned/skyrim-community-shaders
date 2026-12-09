@@ -60,6 +60,13 @@ namespace globals
 		struct Upscaling
 		{
 			uint32_t calls = 0, neuralBegins = 0, neuralEnds = 0;
+			uint32_t startupCalls = 0;
+			bool IsVRStartupMainMenuRenderStateActive() const { return true; }
+			void ServiceVRRenderScaleStartupAtFrameBoundary()
+			{
+				ValidateRelatchBoundary();
+				++startupCalls;
+			}
 			uint64_t activeNeuralBoundary = 0;
 			bool neuralEnabled = true, invalidNeuralEnd = false;
 			bool IsNeuralRenderingRequested() const { return neuralEnabled; }
@@ -79,11 +86,15 @@ namespace globals
 				++neuralEnds;
 				activeNeuralBoundary = 0;
 			}
-			void ServiceVRRenderScaleRelatchAtFrameBoundary()
+			void ValidateRelatchBoundary()
 			{
 				if (nativeDepth != 0 || returnedEyes < 2 || g_vrSubmitPairBoundaryState.active ||
 					activeNeuralBoundary != 0 || g_vrRelatchPairCompletion.identity.token != 0)
 					throw std::runtime_error("Relatch ran before native/eye return or before boundary ownership was cleared");
+			}
+			void ServiceVRRenderScaleRelatchAtFrameBoundary()
+			{
+				ValidateRelatchBoundary();
 				++calls;
 			}
 		} upscaling;
@@ -233,6 +244,8 @@ namespace
 			                      sample == Scenario::DeepNestedThenComplete || sample == Scenario::NestedThrowThenComplete;
 			Require(globals::features::upscaling.calls == (complete ? 1u : 0u),
 				"Native callback service did not match the exact completed, unchanged outer stereo owner");
+			Require(globals::features::upscaling.startupCalls == (complete ? 1u : 0u),
+				"Startup preparation escaped the completed stereo boundary");
 			Require(globals::features::renderDoc.completions == (complete ? 1u : 0u),
 				"Capture completion did not match the exact completed, unchanged outer stereo owner");
 			Require(!g_vrSubmitPairBoundaryState.active && g_vrRelatchPairCompletion.identity.token == 0 && nativeDepth == 0,

@@ -746,6 +746,7 @@ namespace
 	// thread observes this override, so concurrent OpenVR submission still sees
 	// the previous active presentation contract if recreation fails.
 	thread_local bool g_vrNativeRenderTargetRecreateOverrideActive = false;
+	thread_local bool g_vrStartupPreparationActive = false;
 	thread_local bool g_vrRelatchFrameBoundaryActive = false;
 	thread_local uint64_t g_vrRelatchDrainCommitEpoch = 0;
 	constexpr uint32_t kDefaultRenderScaleQualityMode = 3u;  // Quality
@@ -6523,10 +6524,8 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 
 	bool CanStartVRRenderScaleRuntime(const Upscaling& a_upscaling)
 	{
-		if (!CanActivateVRRenderScaleRuntime(a_upscaling))
-			return false;
-
-		return true;
+		return CanActivateVRRenderScaleRuntime(a_upscaling) ||
+		       (g_vrStartupPreparationActive && a_upscaling.CanPrepareVRRenderScaleStartup());
 	}
 
 	bool ShouldBlockVRRenderScaleBootLatchForPendingWork(const Upscaling& a_upscaling)
@@ -7250,7 +7249,8 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		const bool preserveInactiveVendorReset = ShouldIncludeInactiveVRVendorReset(a_upscaling, upscaleMethod);
 		if (upscaleMethod == Upscaling::UpscaleMethod::kDLSS) {
 			a_upscaling.pendingDLSSHistoryReset.store(true, std::memory_order_relaxed);
-			a_upscaling.MarkVendorRuntimeResourcesDirty(Upscaling::UpscaleMethod::kDLSS);
+			if (!a_upscaling.HasPreparedVRStartupDLSSResources())
+				a_upscaling.MarkVendorRuntimeResourcesDirty(Upscaling::UpscaleMethod::kDLSS);
 			if (!preserveInactiveVendorReset)
 				a_upscaling.ClearVendorRuntimeResourcesDirty(Upscaling::UpscaleMethod::kFSR);
 		} else if (upscaleMethod == Upscaling::UpscaleMethod::kFSR) {
@@ -18793,7 +18793,7 @@ std::string Upscaling::GetNeuralRenderingUpscalingWaitMessage() const
 	if (globals::game::isVR && IsVRStartupNativeFallbackRestartRequired())
 		return "Render Scale could not start. Open Display > Upscaling for recovery options, or restart.";
 	if (globals::game::isVR && IsVRStartupMainMenuRenderStateActive())
-		return "Load a save to activate DLSS, Render Scale and NR Before DLSS.";
+		return "NR Before DLSS becomes available after loading a save.";
 	if (const auto* blocker = GetNeuralRenderingUpscalingProfileBlocker(GetNeuralRenderingMode(), GetRuntimeUpscaleMethod(), GetRuntimeQualityMode(), GetVRRenderScaleModeRequested()))
 		return std::format("NR is waiting for compatible rendering ({}). Check active settings in Display > Upscaling.", blocker);
 	return "NR is waiting for Render Scale to become active. Check Display > Upscaling, or select After upscaling in Mode.";
@@ -23279,7 +23279,7 @@ Upscaling::UpscaleMethod Upscaling::GetRuntimeUpscaleMethod() const
 		return requestedMethod;
 	if (IsRenderDocUpscalingBlocked())
 		return requestedMethod;
-	if (IsVRStartupMainMenuRenderStateActive())
+	if (IsVRStartupMainMenuRenderStateActive() && !g_vrStartupPreparationActive)
 		return UpscaleMethod::kNONE;
 	if (IsVRStartupNativeFallbackRestartRequired()) {
 		return UpscaleMethod::kNONE;
@@ -23444,11 +23444,11 @@ void Upscaling::UpdateVRStartupMainMenuRenderState()
 		return;
 	}
 
-	// This is a runtime presentation definition, not a settings mutation. Keep
-	// the configured gameplay profile intact so it can activate after the first
-	// completed world frame. Before that point no physical Render Scale contract
-	// can exist, so None also defines Render Scale as off without a relatch.
+	// Keep native presentation until a boundary-owned startup preparation or the
+	// ordinary world-frame handoff establishes the configured physical contract.
 	vrStartupMainMenuRenderStateActive.store(true, std::memory_order_release);
+	if (!globals::features::vr.InstallSubmitHook())
+		logger::warn("[VRRenderScale] Initial preparation has no stereo boundary; retaining the ordinary startup handoff.");
 	InvalidateFrameScopedUpscalingState();
 	RequestHistoryReset();
 	logger::debug(
@@ -24315,7 +24315,7 @@ bool Upscaling::GetVRRenderScaleModeRequested() const
 
 	if (IsOpenCompositeUpscalingBlocked())
 		return false;
-	if (IsVRStartupMainMenuRenderStateActive())
+	if (IsVRStartupMainMenuRenderStateActive() && !g_vrStartupPreparationActive)
 		return false;
 	if (IsVRStartupNativeFallbackRestartRequired()) {
 		return false;
@@ -28189,6 +28189,106 @@ void Upscaling::RequestPerfModeRenderTargetRecreate(
 	}
 }
 
+bool Upscaling::CanPrepareVRRenderScaleStartup() const
+{
+	const auto* state = globals::state;
+	if (!globals::game::isVR || !state || !IsVRStartupMainMenuRenderStateActive())
+		return false;
+	const auto desired = GetPendingVRRenderScaleDesiredProfile();
+	return VRVendorRelatchPolicy::CanPrepareStartup({
+		.initialMainMenu = IsMainMenuContextActive(),
+		.completedWorldFrame = state->lastCompletedWorldRenderFrame != std::numeric_limits<uint32_t>::max(),
+		.dependenciesReady = loaded && globals::d3d::device && globals::d3d::context &&
+	                         globals::game::renderer && globals::shaderCache &&
+	                         globals::shaderCache->IsEnableRequested() && !globals::shaderCache->IsCompiling() &&
+	                         streamline.IsDLSSRuntimeReady() && streamline.IsBoundToD3DDevice(globals::d3d::device) &&
+	                         streamline.slAllocateResources && streamline.slSetTagForFrame,
+		.profileReady = desired.method == UpscaleMethod::kDLSS &&
+	                    IsVRRenderScaleDesiredProfileActive(desired, GetConfiguredUpscaleMethodForTransition()) &&
+	                    perfMode.trueHMDEyeWidth != 0 && perfMode.trueHMDEyeHeight != 0 &&
+	                    !HasPendingVRUpscalingTransition() && !HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(*this),
+		.loadingOrReset = IsVRLoadingPresentationContextActive(state) ||
+	                      IsSaveLoadMutationContextActive(state) || IsRaceSexMenuContextActive(globals::game::ui) ||
+	                      state->pendingPostLoadRuntimeReset || postLoadRuntimeResetPending.load(std::memory_order_acquire),
+		.recoveryActive = IsSubmitStageDeviceLost() || IsOpenCompositeUpscalingBlocked() ||
+	                      IsRenderDocUpscalingBlocked() || IsVRStartupNativeFallbackRestartRequired() ||
+	                      pendingPostLoadRuntimeResetEpoch.load(std::memory_order_acquire) != 0,
+		.gateSources = VRVendorRelatchPolicy::GetStateMask(GetVRVendorWorkGateState()),
+	});
+}
+
+bool Upscaling::HasPreparedVRStartupDLSSResources() const
+{
+	const auto generation = vrStartupDLSSPreparedGeneration.load(std::memory_order_acquire);
+	if (generation == 0 || !globals::state || !globals::game::renderer ||
+		globals::state->lastCompletedWorldRenderFrame != std::numeric_limits<uint32_t>::max() ||
+		HasPendingVRUpscalingTransition())
+		return false;
+	const auto& boot = perfMode.GetBootSnapshot();
+	const auto desired = GetPendingVRRenderScaleDesiredProfile();
+	if (boot.generation != generation || boot.method != UpscaleMethod::kDLSS ||
+		!IsVRRenderScaleDesiredProfileActive(desired, GetConfiguredUpscaleMethodForTransition()) ||
+		!IsVRRenderScaleDesiredProfilePhysicallyConverged(desired) ||
+		runtimeResolutionPlan.foveatedActive != IsFoveatedVendorDispatchEnabled(UpscaleMethod::kDLSS))
+		return false;
+	auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
+	auto* color = REX::W32::AsReal(targets[RE::RENDER_TARGETS::kVR_FRAMEBUFFER].texture);
+	auto* motion = REX::W32::AsReal(targets[RE::RENDER_TARGETS::kMOTION_VECTOR].texture);
+	if (!AreActiveVRIntermediateTexturesCompatible(UpscaleMethod::kDLSS,
+			boot.renderEyeWidth, boot.renderEyeHeight, boot.displayEyeWidth, boot.displayEyeHeight,
+			color, motion, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), boot.generation))
+		return false;
+	const auto allocated = [&](Streamline::DLSSViewportRole a_role,
+							   const std::array<uint32_t, 2>& a_widths, const std::array<uint32_t, 2>& a_heights) {
+		return streamline.HasVRDLSSStartupAllocation(a_role, boot.qualityMode, boot.dlssPreset) &&
+		       streamline.HasCompleteVRDLSSViewportResources(a_role, boot.qualityMode, boot.dlssPreset,
+				   a_widths, a_heights, { color, color });
+	};
+	if (!allocated(Streamline::DLSSViewportRole::FullEye,
+			{ boot.displayEyeWidth, boot.displayEyeWidth }, { boot.displayEyeHeight, boot.displayEyeHeight }))
+		return false;
+	const auto& region = runtimeResolutionPlan.foveatedRegion;
+	return !runtimeResolutionPlan.foveatedActive ||
+	       (region.IsValid() && allocated(Streamline::DLSSViewportRole::SubmitStageFoveatedCenter,
+									{ region.eyes[0].output.Width(), region.eyes[1].output.Width() },
+									{ region.eyes[0].output.Height(), region.eyes[1].output.Height() }));
+}
+
+void Upscaling::ServiceVRRenderScaleStartupAtFrameBoundary()
+{
+	if (!CanPrepareVRRenderScaleStartup() || g_vrRelatchFrameBoundaryActive)
+		return;
+	const std::scoped_lock queueLock(perfModeRenderTargetRecreateQueueMutex);
+	if (!CanPrepareVRRenderScaleStartup() || perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire))
+		return;
+	if (pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) &&
+		pendingPerfModeRenderTargetRecreateEpoch.load(std::memory_order_acquire) !=
+			vrStartupRenderScalePreparationEpoch.load(std::memory_order_acquire))
+		return;
+
+	g_vrStartupPreparationActive = true;
+	const auto startupScope = ScopeExit([&]() { g_vrStartupPreparationActive = false; });
+	if (!pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire)) {
+		RequestPerfModeRenderTargetRecreate("initial main-menu preparation", VRUpscalingTransitionOrigin::PostLoadSync);
+		if (!pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire))
+			return;
+		vrStartupRenderScalePreparationEpoch.store(
+			pendingPerfModeRenderTargetRecreateEpoch.load(std::memory_order_acquire), std::memory_order_release);
+	}
+	ServiceVRRenderScaleRelatchAtFrameBoundary();
+	if (!pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) &&
+		HasPreparedVRStartupDLSSResources() &&
+		!IsSubmitStageDeviceLost()) {
+		vrStartupMainMenuRenderStateActive.store(false, std::memory_order_release);
+		vrStartupRenderScalePreparationEpoch.store(0, std::memory_order_release);
+		InvalidateFrameScopedUpscalingState();
+		RequestHistoryReset();
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		logger::info("[VRRenderScale] Prepared reduced scene targets and DLSS before the first world frame.");
+#endif
+	}
+}
+
 bool Upscaling::RequiresVRRenderScaleRelatchFrameBoundary() const
 {
 	const std::scoped_lock queueLock(perfModeRenderTargetRecreateQueueMutex);
@@ -28205,6 +28305,10 @@ bool Upscaling::RequiresVRRenderScaleRelatchFrameBoundaryLocked() const
 	const auto origin = LoadVRUpscalingTransitionOrigin(pendingPerfModeRenderTargetRecreateOrigin);
 	const auto epoch = pendingPerfModeRenderTargetRecreateEpoch.load(std::memory_order_acquire);
 	const auto controller = GetVRRenderScaleTransitionSnapshot();
+	if (epoch != 0 && controller.targetEpoch == epoch &&
+		epoch == vrStartupRenderScalePreparationEpoch.load(std::memory_order_acquire) &&
+		origin == VRUpscalingTransitionOrigin::PostLoadSync)
+		return true;
 	const auto matches = [&](const VRRenderScaleProfileSnapshot& a_profile) {
 		return a_profile.valid && a_profile.requestID != 0 &&
 		       a_profile.transitionEpoch == epoch && a_profile.origin == origin;
@@ -28301,6 +28405,9 @@ void Upscaling::ServiceVRRenderScaleRelatchAtFrameBoundary()
 		return;
 	const std::scoped_lock queueLock(perfModeRenderTargetRecreateQueueMutex);
 	const auto epoch = pendingPerfModeRenderTargetRecreateEpoch.load(std::memory_order_acquire);
+	if (epoch != 0 && epoch == vrStartupRenderScalePreparationEpoch.load(std::memory_order_acquire) &&
+		IsVRStartupMainMenuRenderStateActive() && !g_vrStartupPreparationActive)
+		return;
 	const bool boundaryRequired = RequiresVRRenderScaleRelatchFrameBoundaryLocked();
 	if (vrRenderScaleRelatchDrain.epoch != 0 &&
 		(!boundaryRequired || vrRenderScaleRelatchDrain.epoch != epoch ||
@@ -29490,6 +29597,8 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 		return nullptr;
 	};
 	auto shouldSkipNoOpRelatch = [&]() {
+		if (g_vrStartupPreparationActive && !HasPreparedVRStartupDLSSResources())
+			return false;
 		if (preserveActiveContractForRecovery)
 			return false;
 
@@ -30310,9 +30419,21 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 		return false;
 	}
 	SetVRRenderScaleTransitionState(VRRenderScaleTransitionState::Applying, "render-target and vendor resources");
-	SampleVRRenderScaleMemory(true, "before relatch");
 	bool completedLowPeakNativeRestore = false;
 	try {
+		// Poll only already-displaced ownership before sampling admission. Live
+		// targets and unfinished GPU generations remain owned by their existing paths.
+		if (globals::d3d::device && !IsSubmitStageDeviceLost()) {
+			if (HasPendingVRIntermediateTextureCleanup())
+				ServiceVRIntermediateTextureCleanup(true);
+			(void)ServiceVREngineTargetRetirement("before relatch allocation");
+		}
+		const bool memorySampled = SampleVRRenderScaleMemory(true, "before relatch");
+		if (g_vrStartupPreparationActive &&
+			(!memorySampled || !GetVRRenderScaleTransitionSnapshot().memory.systemCommitValid)) {
+			requeueRelatch(kVRRenderScaleRelatchBusyRetryFrames);
+			return false;
+		}
 		const bool pendingDLSSResetForRelatch = pendingDLSSReset.load(std::memory_order_acquire);
 		const bool pendingFSRResetForRelatch = pendingFSRReset.load(std::memory_order_acquire);
 		// An active physical contract is the sole previous-owner authority, including
@@ -32998,6 +33119,9 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 				relatchUpscaleMethod,
 				relatchUpscaleMethod != UpscaleMethod::kFSR || relatchPlan.recreateFSRResources);
 		}
+		if (vendorRecreateResult == VRVendorResourceResetResult::Ready &&
+			g_vrStartupPreparationActive && relatchUpscaleMethod == UpscaleMethod::kDLSS)
+			vendorRecreateResult = PrepareVRStartupDLSSResources();
 		const bool targetRequiresFSRCompatibility =
 			VRVendorRelatchPolicy::RequiresFSRCompatibility(
 				relatchUpscaleMethod == UpscaleMethod::kFSR);
@@ -41735,6 +41859,55 @@ Upscaling::VRVendorResourceResetResult Upscaling::ResetVRVendorRuntimeResources(
 		DestroyCommonUpscalingTextures();
 	if (a_destroyPeripheryTAAResources)
 		DestroyPeripheryTAAResources();
+	return VRVendorResourceResetResult::Ready;
+}
+
+Upscaling::VRVendorResourceResetResult Upscaling::PrepareVRStartupDLSSResources()
+{
+	vrStartupDLSSPreparedGeneration.store(0, std::memory_order_release);
+	if (!g_vrStartupPreparationActive || !CanPrepareVRRenderScaleStartup())
+		return VRVendorResourceResetResult::Pending;
+	const auto& boot = perfMode.GetBootSnapshot();
+	if (!IsVRRenderScaleModeLatched() || boot.method != UpscaleMethod::kDLSS ||
+		!AreCommonVendorTexturesReady(UpscaleMethod::kDLSS))
+		return VRVendorResourceResetResult::Failed;
+	RefreshRuntimeResolutionState();
+	if (runtimeResolutionPlan.foveatedActive && !runtimeResolutionPlan.foveatedRegion.IsValid())
+		return VRVendorResourceResetResult::Failed;
+	auto& targets = globals::game::renderer->GetRuntimeData().renderTargets;
+	auto* color = REX::W32::AsReal(targets[RE::RENDER_TARGETS::kVR_FRAMEBUFFER].texture);
+	auto* motion = REX::W32::AsReal(targets[RE::RENDER_TARGETS::kMOTION_VECTOR].texture);
+	EnsureVRIntermediateTextures(boot.renderEyeWidth, boot.renderEyeHeight,
+		boot.displayEyeWidth, boot.displayEyeHeight, color, motion,
+		reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), boot.generation);
+	if (!AreActiveVRIntermediateTexturesCompatible(UpscaleMethod::kDLSS,
+			boot.renderEyeWidth, boot.renderEyeHeight, boot.displayEyeWidth, boot.displayEyeHeight,
+			color, motion, reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), boot.generation))
+		return VRVendorResourceResetResult::Failed;
+	for (uint32_t eye = 0; eye < 2; ++eye) {
+		const auto allocate = [&](Streamline::DLSSViewportRole a_role, uint32_t a_inWidth,
+								  uint32_t a_inHeight, uint32_t a_outWidth, uint32_t a_outHeight) {
+			const auto result = streamline.AllocateStartupVRDLSSViewport(a_role, eye, boot.qualityMode, boot.dlssPreset,
+				{ 0, 0, a_inWidth, a_inHeight }, { 0, 0, a_outWidth, a_outHeight },
+				vrIntermediateColorIn[eye]->resource.get(), vrIntermediateColorOut[eye]->resource.get(),
+				vrIntermediateDepth[eye]->resource.get(), vrIntermediateMotionVectors[eye]->resource.get());
+			return result == Streamline::DLSSViewportPreparationResult::Ready   ? VRVendorResourceResetResult::Ready :
+			       result == Streamline::DLSSViewportPreparationResult::Pending ? VRVendorResourceResetResult::Pending :
+			                                                                      VRVendorResourceResetResult::Failed;
+		};
+		const auto fullEyeResult = allocate(Streamline::DLSSViewportRole::FullEye, boot.renderEyeWidth,
+			boot.renderEyeHeight, boot.displayEyeWidth, boot.displayEyeHeight);
+		if (fullEyeResult != VRVendorResourceResetResult::Ready)
+			return fullEyeResult;
+		if (runtimeResolutionPlan.foveatedActive) {
+			const auto& region = runtimeResolutionPlan.foveatedRegion.eyes[eye];
+			const auto centerResult = allocate(Streamline::DLSSViewportRole::SubmitStageFoveatedCenter,
+				region.input.Width(), region.input.Height(), region.output.Width(), region.output.Height());
+			if (centerResult != VRVendorResourceResetResult::Ready)
+				return centerResult;
+		}
+	}
+	vrStartupDLSSPreparedGeneration.store(boot.generation, std::memory_order_release);
 	return VRVendorResourceResetResult::Ready;
 }
 

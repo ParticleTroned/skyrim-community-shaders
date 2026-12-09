@@ -4,6 +4,7 @@
 #include "NeuralRendering/NativeEvaluationLayoutJson.h"
 #include "NvidiaProject.h"
 #include "StreamlineConstants.h"
+#include "Utils/DeviceContextState.h"
 #include "Utils/GraphicsCameraState.h"
 #include "Utils/NvidiaBindingWorkaround.h"
 
@@ -111,6 +112,7 @@ namespace
 		PFun_slSetFeatureLoaded* setFeatureLoaded = nullptr;
 		PFun_slEvaluateFeature* evaluateFeature = nullptr;
 		PFun_slAllocateResources* allocateResources = nullptr;
+		PFun_slSetTagForFrame* setTagForFrame = nullptr;
 		PFun_slFreeResources* freeResources = nullptr;
 		PFun_slGetFeatureRequirements* getFeatureRequirements = nullptr;
 		PFun_slGetFeatureVersion* getFeatureVersion = nullptr;
@@ -340,6 +342,7 @@ namespace
 		bindings.setFeatureLoaded = reinterpret_cast<PFun_slSetFeatureLoaded*>(GetProcAddress(a_module, "slSetFeatureLoaded"));
 		bindings.evaluateFeature = reinterpret_cast<PFun_slEvaluateFeature*>(GetProcAddress(a_module, "slEvaluateFeature"));
 		bindings.allocateResources = reinterpret_cast<PFun_slAllocateResources*>(GetProcAddress(a_module, "slAllocateResources"));
+		bindings.setTagForFrame = reinterpret_cast<PFun_slSetTagForFrame*>(GetProcAddress(a_module, "slSetTagForFrame"));
 		bindings.freeResources = reinterpret_cast<PFun_slFreeResources*>(GetProcAddress(a_module, "slFreeResources"));
 		bindings.getFeatureRequirements = reinterpret_cast<PFun_slGetFeatureRequirements*>(GetProcAddress(a_module, "slGetFeatureRequirements"));
 		bindings.getFeatureVersion = reinterpret_cast<PFun_slGetFeatureVersion*>(GetProcAddress(a_module, "slGetFeatureVersion"));
@@ -1526,6 +1529,7 @@ bool Streamline::LoadInterposer()
 	slSetFeatureLoaded = bindings.setFeatureLoaded;
 	slEvaluateFeature = bindings.evaluateFeature;
 	slAllocateResources = bindings.allocateResources;
+	slSetTagForFrame = bindings.setTagForFrame;
 	slFreeResources = bindings.freeResources;
 	slGetFeatureRequirements = bindings.getFeatureRequirements;
 	slGetFeatureVersion = bindings.getFeatureVersion;
@@ -1604,6 +1608,7 @@ void Streamline::Shutdown()
 	slSetFeatureLoaded = nullptr;
 	slEvaluateFeature = nullptr;
 	slAllocateResources = nullptr;
+	slSetTagForFrame = nullptr;
 	slFreeResources = nullptr;
 	slGetFeatureRequirements = nullptr;
 	slGetFeatureVersion = nullptr;
@@ -2351,6 +2356,7 @@ bool Streamline::SetDLSSOptions(DLSSViewportRole viewportRole, sl::ViewportHandl
 	}
 
 	cache.valid = true;
+	cache.startupAllocationComplete = false;
 	cache.viewport = viewportKey;
 	cache.outputWidth = width;
 	cache.outputHeight = height;
@@ -2375,6 +2381,114 @@ bool Streamline::SetDLSSOptions(DLSSViewportRole viewportRole, sl::ViewportHandl
 		}
 	}
 	return true;
+}
+
+Streamline::DLSSViewportPreparationResult Streamline::AllocateStartupVRDLSSViewport(DLSSViewportRole a_role, uint32_t a_eye,
+	uint32_t a_quality, uint32_t a_preset, const sl::Extent& a_input, const sl::Extent& a_output,
+	ID3D11Resource* a_color, ID3D11Resource* a_outputColor, ID3D11Resource* a_depth, ID3D11Resource* a_motion)
+{
+	if (!globals::game::isVR || !globals::d3d::context || !IsDLSSRuntimeReady() ||
+		!IsBoundToD3DDevice(globals::d3d::device) || !slAllocateResources || !slSetTagForFrame ||
+		static_cast<uint32_t>(a_role) >= kVRDLSSViewportRoleCount ||
+		a_eye >= 2 || !a_input || !a_output || !a_color || !a_outputColor || !a_depth || !a_motion)
+		return DLSSViewportPreparationResult::Failed;
+	const auto fits = [](ID3D11Resource* a_resource, const sl::Extent& a_extent) {
+		winrt::com_ptr<ID3D11Texture2D> texture;
+		if (FAILED(a_resource->QueryInterface(IID_PPV_ARGS(texture.put()))))
+			return false;
+		winrt::com_ptr<ID3D11Device> device;
+		texture->GetDevice(device.put());
+		if (!Util::SameIdentity(device.get(), globals::d3d::device))
+			return false;
+		D3D11_TEXTURE2D_DESC desc{};
+		texture->GetDesc(&desc);
+		return a_extent.left <= desc.Width && a_extent.top <= desc.Height &&
+		       a_extent.width <= desc.Width - a_extent.left && a_extent.height <= desc.Height - a_extent.top;
+	};
+	if (!fits(a_color, a_input) || !fits(a_outputColor, a_output) || !fits(a_depth, a_input) || !fits(a_motion, a_input))
+		return DLSSViewportPreparationResult::Failed;
+	const auto preparation = PrepareVRDLSSViewport(a_role, a_quality, a_preset);
+	if (preparation != DLSSViewportPreparationResult::Ready)
+		return preparation;
+	const int slotIndex = FindVRDLSSViewportSlot(a_role, a_quality, a_preset);
+	if (slotIndex < 0)
+		return DLSSViewportPreparationResult::Failed;
+	auto& slot = vrDLSSViewportSlots[GetDLSSViewportRoleIndex(a_role)][slotIndex];
+	const auto viewportHandle = slot.viewport[a_eye];
+	if (!SetDLSSOptions(a_role, viewportHandle, a_eye, a_output.width, a_output.height,
+			GetDLSSColorBuffersHDR(a_color), a_quality, a_preset))
+		return DLSSViewportPreparationResult::Failed;
+	auto& options = slot.optionsCache[a_eye];
+	if (options.startupAllocationComplete)
+		return DLSSViewportPreparationResult::Ready;
+
+	winrt::com_ptr<ID3D11DeviceContext1> context;
+	if (FAILED(globals::d3d::context->QueryInterface(IID_PPV_ARGS(context.put()))))
+		return DLSSViewportPreparationResult::Failed;
+	Util::ScopedManualDeviceContextState state(context.get());
+	const auto succeeded = [&](sl::Result a_result, const char* a_operation) {
+		if (a_result == sl::Result::eOk)
+			return true;
+		logger::warn("[Streamline] Startup {} failed for viewport {}: {}", a_operation,
+			static_cast<uint32_t>(viewportHandle), magic_enum::enum_name(a_result));
+		return false;
+	};
+
+	// Streamline's explicit allocator reads frame zero. These allocation-only
+	// constants never enter temporal evaluation or the gameplay token coordinator.
+	constexpr uint32_t allocationFrame = 0;
+	sl::FrameToken* token = nullptr;
+	if (!succeeded(slGetNewFrameToken(token, &allocationFrame), "frame token") || !token)
+		return DLSSViewportPreparationResult::Failed;
+	sl::Constants constants{};
+	const sl::float4x4 identity{ { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } } };
+	constants.cameraViewToClip = constants.clipToCameraView = constants.clipToLensClip = identity;
+	constants.clipToPrevClip = constants.prevClipToClip = identity;
+	constants.jitterOffset = constants.cameraPinholeOffset = { 0, 0 };
+	constants.mvecScale = { 1, 1 };
+	constants.cameraPos = { 0, 0, 0 };
+	constants.cameraUp = { 0, 1, 0 };
+	constants.cameraRight = { 1, 0, 0 };
+	constants.cameraFwd = { 0, 0, 1 };
+	constants.cameraNear = 0.1f;
+	constants.cameraFar = 1.0f;
+	constants.cameraFOV = 1.0f;
+	constants.cameraAspectRatio = static_cast<float>(a_output.width) / a_output.height;
+	constants.depthInverted = globals::features::reverseZ.IsActive() ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+	constants.cameraMotionIncluded = constants.reset = sl::Boolean::eTrue;
+	constants.motionVectors3D = sl::Boolean::eFalse;
+	constants.motionVectorsInvalidValue = FLT_MIN;
+	if (!succeeded(slSetConstants(constants, *token, viewportHandle), "constants"))
+		return DLSSViewportPreparationResult::Failed;
+
+	sl::Resource resources[] = {
+		{ sl::ResourceType::eTex2d, a_color }, { sl::ResourceType::eTex2d, a_outputColor },
+		{ sl::ResourceType::eTex2d, a_depth }, { sl::ResourceType::eTex2d, a_motion }
+	};
+	sl::ResourceTag tags[] = {
+		{ &resources[0], sl::kBufferTypeScalingInputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &a_input },
+		{ &resources[1], sl::kBufferTypeScalingOutputColor, sl::ResourceLifecycle::eValidUntilEvaluate, &a_output },
+		{ &resources[2], sl::kBufferTypeDepth, sl::ResourceLifecycle::eValidUntilEvaluate, &a_input },
+		{ &resources[3], sl::kBufferTypeMotionVectors, sl::ResourceLifecycle::eValidUntilEvaluate, &a_input }
+	};
+	bool tagsCleared = false;
+	const auto clearTags = [&]() {
+		for (auto& tag : tags)
+			tag.resource = nullptr;
+		tagsCleared = succeeded(slSetTagForFrame(*token, viewportHandle, tags, static_cast<uint32_t>(std::size(tags)), context.get()), "tag cleanup");
+		return tagsCleared;
+	};
+	const auto clearTagsOnExit = SKSE::stl::scope_exit([&]() {
+		if (!tagsCleared)
+			(void)clearTags();
+	});
+	if (!succeeded(slSetTagForFrame(*token, viewportHandle, tags, static_cast<uint32_t>(std::size(tags)), context.get()), "resource tags"))
+		return DLSSViewportPreparationResult::Failed;
+	InvalidateDLSSRelatchDrain();
+	const bool allocated = succeeded(
+		slAllocateResources(context.get(), sl::kFeatureDLSS, viewportHandle), "resource allocation");
+	options.startupAllocationComplete = clearTags() && allocated;
+	return options.startupAllocationComplete ? DLSSViewportPreparationResult::Ready : DLSSViewportPreparationResult::Failed;
 }
 
 int Streamline::FindVRDLSSViewportSlot(DLSSViewportRole viewportRole, uint32_t qualityMode, uint32_t dlssPreset) const
@@ -2777,6 +2891,19 @@ bool Streamline::IsVRDLSSViewportResourceCompatible(
 	       options.dlssPreset == dlssPreset &&
 	       options.isHDR == GetDLSSColorBuffersHDR(a_colorInput) &&
 	       options.useLegacyProfile == isRTXBelow40series;
+}
+
+bool Streamline::HasVRDLSSStartupAllocation(DLSSViewportRole a_role, uint32_t a_quality, uint32_t a_preset) const noexcept
+{
+	if (static_cast<uint32_t>(a_role) >= kVRDLSSViewportRoleCount)
+		return false;
+	const int slotIndex = FindVRDLSSViewportSlot(a_role, a_quality, a_preset);
+	if (slotIndex < 0)
+		return false;
+	const auto& slot = vrDLSSViewportSlots[GetDLSSViewportRoleIndex(a_role)][slotIndex];
+	return slot.resourcesAllocated[0] && slot.resourcesAllocated[1] &&
+	       slot.optionsCache[0].valid && slot.optionsCache[1].valid &&
+	       slot.optionsCache[0].startupAllocationComplete && slot.optionsCache[1].startupAllocationComplete;
 }
 
 bool Streamline::HasCompleteVRDLSSViewportResources(

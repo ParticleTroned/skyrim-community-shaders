@@ -19,6 +19,10 @@
 // Production controller and proof predicates run with scripted provider polls;
 // graphics creation and the downstream full relatch are observable dependencies.
 struct Upscaling;
+namespace logger
+{
+	inline void info(const char*) {}
+}
 namespace globals
 {
 	struct State
@@ -147,6 +151,25 @@ struct FidelityFX
 
 struct Streamline
 {
+	enum class DLSSViewportRole
+	{
+		FullEye,
+		SubmitStageFoveatedCenter
+	};
+	static constexpr uint32_t kVRDLSSViewportRoleCount = 2;
+	struct StartupSlot
+	{
+		bool resourcesAllocated[2]{ true, true };
+		struct Options
+		{
+			bool valid = true;
+			bool startupAllocationComplete = false;
+		} optionsCache[2];
+	} vrDLSSViewportSlots[2][1];
+	bool startupSlotFound = true;
+	static uint32_t GetDLSSViewportRoleIndex(DLSSViewportRole a_role) { return static_cast<uint32_t>(a_role); }
+	int FindVRDLSSViewportSlot(DLSSViewportRole, uint32_t, uint32_t) const { return startupSlotFound ? 0 : -1; }
+	bool HasVRDLSSStartupAllocation(DLSSViewportRole, uint32_t, uint32_t) const noexcept;
 	enum class DLSSResourceTeardownResult
 	{
 		Ready,
@@ -179,7 +202,8 @@ struct Streamline
 enum class VRUpscalingTransitionOrigin
 {
 	Settings,
-	Recovery
+	Recovery,
+	PostLoadSync
 };
 enum class VRRenderScaleRetryKind
 {
@@ -253,6 +277,24 @@ struct Upscaling
 	std::atomic<bool> postLoadRuntimeResetPending{ false };
 	std::atomic<VRUpscalingTransitionOrigin> pendingPerfModeRenderTargetRecreateOrigin{ VRUpscalingTransitionOrigin::Settings };
 	std::atomic<uint64_t> pendingPerfModeRenderTargetRecreateEpoch{ 7 };
+	std::atomic<uint64_t> vrStartupRenderScalePreparationEpoch{ 0 };
+	std::atomic<bool> vrStartupMainMenuRenderStateActive{ true };
+	std::atomic<bool> perfModeRenderTargetRecreateInProgress{ false };
+	bool startupAllowed = true, startupPrepared = false, completeStartup = false;
+	bool applyStartupActive = false;
+	uint32_t startupRequests = 0, invalidations = 0, historyResets = 0;
+	bool CanPrepareVRRenderScaleStartup() const { return startupAllowed && vrStartupMainMenuRenderStateActive; }
+	bool IsVRStartupMainMenuRenderStateActive() const { return vrStartupMainMenuRenderStateActive; }
+	bool HasPreparedVRStartupDLSSResources() const { return startupPrepared; }
+	void InvalidateFrameScopedUpscalingState() { ++invalidations; }
+	void RequestHistoryReset() { ++historyResets; }
+	void RequestPerfModeRenderTargetRecreate(const char*, VRUpscalingTransitionOrigin a_origin)
+	{
+		++startupRequests;
+		pendingPerfModeRenderTargetRecreateOrigin = a_origin;
+		pendingPerfModeRenderTargetRecreate = true;
+	}
+	void ServiceVRRenderScaleStartupAtFrameBoundary();
 	std::atomic<uint32_t> pendingVRRenderScaleContractGeneration{ 11 };
 	std::atomic<uint32_t> pendingPerfModeRenderTargetRecreateFrame{ 100 };
 	std::atomic<uint32_t> pendingPerfModeRenderTargetRecreateDelayFrames{ kVRUpscalingTransitionApplyDelayFrames };
@@ -297,8 +339,13 @@ struct Upscaling
 		++applyCalls;
 		applyCommitEpoch = g_vrRelatchDrainCommitEpoch;
 		applyBoundaryActive = g_vrRelatchFrameBoundaryActive;
+		applyStartupActive = g_vrStartupPreparationActive;
 		if (throwDuringApply)
 			throw std::runtime_error("injected downstream relatch failure");
+		if (completeStartup) {
+			startupPrepared = true;
+			pendingPerfModeRenderTargetRecreate = false;
+		}
 		return false;
 	}
 	bool ApplyVRRenderScaleMemoryReliefTransitionCleanup(const char*, bool)
@@ -361,6 +408,7 @@ namespace
 		globals::d3d::device = &globals::d3d::originalDevice;
 		globals::d3d::context = &globals::d3d::originalContext;
 		g_vrRelatchFrameBoundaryActive = false;
+		g_vrStartupPreparationActive = false;
 		g_vrRelatchDrainCommitEpoch = 0;
 		controller.vrRenderScaleRelatchDrain = { .epoch = 7, .requestID = 4, .sourceGeneration = 10, .targetGeneration = 11, .fsrRevision = controller.fidelityFX.fsrRelatchDrainProof.ProviderRevision(), .dlssRevision = controller.streamline.dlssRelatchDrainProof.ProviderRevision(), .needsFSR = true, .needsDLSS = true, .waitingForProviderDrain = true, .retryQueuedFrame = 100, .beginFrame = 100 };
 		controller.vrRenderScaleRelatchDrainEpoch = 7;
@@ -370,6 +418,83 @@ namespace
 	bool HasReason(const Upscaling& a_controller, std::string_view a_reason)
 	{
 		return std::ranges::any_of(a_controller.events, [&](const auto& a_event) { return a_event.reason == a_reason; });
+	}
+
+	void StartupServiceKeepsScopedAuthority()
+	{
+		for (const bool allowed : { false, true }) {
+			auto& controller = Reset();
+			controller.ClearVRRenderScaleRelatchDrain();
+			controller.pendingPerfModeRenderTargetRecreate = false;
+			controller.startupAllowed = allowed;
+			controller.completeStartup = true;
+			controller.ServiceVRRenderScaleStartupAtFrameBoundary();
+			Require(controller.startupRequests == static_cast<uint32_t>(allowed) &&
+						controller.applyCalls == static_cast<uint32_t>(allowed),
+				"Startup ignored its admission predicate");
+			Require(!g_vrStartupPreparationActive && !g_vrRelatchFrameBoundaryActive &&
+						controller.perfModeRenderTargetRecreateQueueMutex.depth == 0,
+				"Startup leaked scoped authority");
+			Require(!allowed || (controller.applyStartupActive && controller.applyBoundaryActive &&
+									!controller.vrStartupMainMenuRenderStateActive && controller.historyResets == 1),
+				"Startup published without the owned preparation");
+			controller.ServiceVRRenderScaleStartupAtFrameBoundary();
+			Require(controller.startupRequests == static_cast<uint32_t>(allowed), "Completed startup allocated again");
+		}
+		{
+			auto& controller = Reset();
+			controller.ServiceVRRenderScaleStartupAtFrameBoundary();
+			Require(controller.startupRequests == 0 && controller.applyCalls == 0, "Startup hijacked a pending settings request");
+		}
+		{
+			auto& controller = Reset();
+			controller.ClearVRRenderScaleRelatchDrain();
+			controller.pendingPerfModeRenderTargetRecreate = false;
+			controller.throwDuringApply = true;
+			bool caught = false;
+			try {
+				controller.ServiceVRRenderScaleStartupAtFrameBoundary();
+			} catch (const std::runtime_error&) {
+				caught = true;
+			}
+			Require(caught && !g_vrStartupPreparationActive && !g_vrRelatchFrameBoundaryActive &&
+						controller.vrStartupMainMenuRenderStateActive,
+				"Failed startup released presentation or leaked admission");
+		}
+	}
+
+	void StartupRequiresExactBoundaryOwnership()
+	{
+		auto& controller = Reset();
+		controller.pendingPerfModeRenderTargetRecreateOrigin = VRUpscalingTransitionOrigin::PostLoadSync;
+		controller.vrStartupRenderScalePreparationEpoch = 7;
+		Require(controller.RequiresVRRenderScaleRelatchFrameBoundary(), "Startup lost its exact stereo boundary");
+		controller.transition.targetEpoch = 8;
+		Require(!controller.RequiresVRRenderScaleRelatchFrameBoundary(), "Superseded startup acquired the boundary");
+		controller.transition.targetEpoch = 7;
+		controller.vrStartupRenderScalePreparationEpoch = 6;
+		Require(!controller.RequiresVRRenderScaleRelatchFrameBoundary(), "Stale startup epoch acquired the boundary");
+		controller.vrStartupRenderScalePreparationEpoch = 7;
+		controller.postLoadRuntimeResetPending = true;
+		Require(!controller.RequiresVRRenderScaleRelatchFrameBoundary(), "Startup bypassed post-load recovery ownership");
+		controller.postLoadRuntimeResetPending = false;
+		controller.deviceLost = true;
+		Require(!controller.RequiresVRRenderScaleRelatchFrameBoundary(), "Startup admitted a lost device");
+	}
+
+	void StartupCannotEscapeItsPreparationScope()
+	{
+		auto& controller = Reset();
+		controller.ClearVRRenderScaleRelatchDrain();
+		controller.pendingPerfModeRenderTargetRecreateOrigin = VRUpscalingTransitionOrigin::PostLoadSync;
+		controller.vrStartupRenderScalePreparationEpoch = 7;
+		controller.startupAllowed = false;
+		controller.ServiceVRRenderScaleStartupAtFrameBoundary();
+		controller.ServiceVRRenderScaleRelatchAtFrameBoundary();
+		Require(controller.applyCalls == 0, "Ordinary service bypassed blocked startup preparation");
+		controller.vrStartupMainMenuRenderStateActive = false;
+		controller.ServiceVRRenderScaleRelatchAtFrameBoundary();
+		Require(controller.applyCalls == 1 && !controller.applyStartupActive, "World handoff could not resume ordinary recovery");
 	}
 
 	void BoundaryChecksKeepQueueOwnership()
@@ -708,8 +833,35 @@ namespace
 	}
 }
 
+void StartupAllocationRequiresBothEyes()
+{
+	Streamline provider;
+	using Role = Streamline::DLSSViewportRole;
+	for (auto role : { Role::FullEye, Role::SubmitStageFoveatedCenter }) {
+		auto& options = provider.vrDLSSViewportSlots[static_cast<uint32_t>(role)][0].optionsCache;
+		for (uint32_t mask = 0; mask < 4; ++mask) {
+			options[0].startupAllocationComplete = (mask & 1) != 0;
+			options[1].startupAllocationComplete = (mask & 2) != 0;
+			Require(provider.HasVRDLSSStartupAllocation(role, 3, 11) == (mask == 3),
+				"Startup reuse accepted an eye without completed explicit allocation");
+		}
+		options[0].valid = false;
+		Require(!provider.HasVRDLSSStartupAllocation(role, 3, 11), "Invalidated options retained startup allocation authority");
+		options[0].valid = true;
+		provider.vrDLSSViewportSlots[static_cast<uint32_t>(role)][0].resourcesAllocated[1] = false;
+		Require(!provider.HasVRDLSSStartupAllocation(role, 3, 11), "Released eye retained startup allocation authority");
+	}
+	Require(!provider.HasVRDLSSStartupAllocation(static_cast<Role>(2), 3, 11), "Startup reuse accepted an invalid viewport role");
+	provider.startupSlotFound = false;
+	Require(!provider.HasVRDLSSStartupAllocation(Role::FullEye, 3, 11), "Startup reuse accepted a missing or incompatible slot");
+}
+
 int main()
 {
+	StartupAllocationRequiresBothEyes();
+	StartupServiceKeepsScopedAuthority();
+	StartupRequiresExactBoundaryOwnership();
+	StartupCannotEscapeItsPreparationScope();
 	BoundaryChecksKeepQueueOwnership();
 	RequiresExactOrdinaryOwner();
 	PendingBudgetPreservesConservativeRetry();

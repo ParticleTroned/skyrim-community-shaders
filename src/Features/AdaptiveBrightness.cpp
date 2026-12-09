@@ -139,6 +139,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	dayStartHour,
 	nightStartHour,
 	transitionHours,
+	smoothSameCellSceneChanges,
 	globalProfile,
 	depthOfField,
 	imageSpaceTint,
@@ -2361,6 +2362,12 @@ void AdaptiveBrightness::DrawWaterWindSettings(ProfileSettings& a_profile, bool 
 void AdaptiveBrightness::DrawLocationOverrides(bool a_includePresetControls, bool a_showAdvancedControls, bool a_allowEdits)
 {
 	MenuUI::SectionHeading("Location Override Profiles", "Layers apply after the base profile, from broad to specific: parent/current worldspaces > location hierarchy > exact cell. Legacy profiles replace broader context layers at their position to preserve their saved look.");
+
+	{
+		const auto disabled = Util::DisableGuard(!a_allowEdits);
+		Util::Widgets::Checkbox("Smooth same-cell scene changes", &settings.smoothSameCellSceneChanges);
+		Util::AddTooltip("Off by default. Smooths scene-preset and sky-lighting override changes when you move between locations inside the same exterior cell. Uses the preset's location transition duration (5 seconds by default). Existing cell-crossing fades are unchanged; loading screens, interiors and worldspace changes remain immediate. Active fades add CPU work to blend and apply settings, at most about 30 times per second; cost grows with the number of affected settings. No extra rendering pass is added, but blended settings can change rendering cost. Does not smooth legacy Visuals location profiles.");
+	}
 
 	const auto targets = GetCurrentLocationOverrideTargets();
 	const auto* activeOverride = GetActiveLocationOverride();

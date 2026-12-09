@@ -200,6 +200,7 @@ struct AdaptiveBrightness : Feature
 		float dayStartHour = 9.0f;
 		float nightStartHour = 21.0f;
 		float transitionHours = 1.0f;
+		bool smoothSameCellSceneChanges = false;
 		ProfileSettings globalProfile = ProfileSettings::GlobalDefaults();
 		AdaptiveBalanceDepthOfField::Settings depthOfField;
 		ImageSpaceTint::Settings imageSpaceTint;

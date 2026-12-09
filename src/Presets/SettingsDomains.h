@@ -7,6 +7,7 @@
 namespace Presets
 {
 	using Json = nlohmann::json;
+	inline constexpr unsigned MaxSettingsDepth = 64;
 	enum class SettingsDomain
 	{
 		Appearance,

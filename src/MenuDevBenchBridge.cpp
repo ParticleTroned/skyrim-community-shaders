@@ -956,6 +956,27 @@ namespace
 				return result;
 			});
 		}
+		if (action == "scene_transitions") {
+			if (a_args.contains("enabled") && !a_args["enabled"].is_boolean())
+				return { { "ok", false }, { "error", "enabled must be a boolean" } };
+			return RunOnMainThread([request = a_args]() -> json {
+				auto& balance = globals::features::adaptiveBrightness;
+				if (!balance.loaded || !globals::menu)
+					return { { "ok", false }, { "error", "Visuals settings are unavailable" } };
+				if (request.contains("enabled")) {
+					if (const auto* reason = MenuUI::GetFeatureMutationBlockReason(&balance))
+						return { { "ok", false }, { "error", reason } };
+					if (PerformanceTuningRenderer::HasActiveMeasurements())
+						return { { "ok", false }, { "error", "Finish or cancel the performance measurement first" } };
+					if (!globals::menu->PrepareSettingsMutation())
+						return { { "ok", false }, { "error", globals::menu->GetSettingsSaveMessage() } };
+					balance.settings.smoothSameCellSceneChanges = request["enabled"].get<bool>();
+					globals::menu->RequestSettingsDirtyCheck();
+				}
+				return { { "ok", true }, { "action", "scene_transitions" }, { "persisted", false },
+					{ "smoothSameCellSceneChanges", balance.settings.smoothSameCellSceneChanges } };
+			});
+		}
 		if (action == "location_sky_lighting") {
 			return RunOnMainThread([request = a_args]() -> json {
 				const bool mutation = request.contains("skyLighting");
@@ -1403,7 +1424,7 @@ namespace
 			return {
 				{ "error", "unknown action" },
 				{ "action", action },
-				{ "supported", json::array({ "configure_grass_lighting", "location_sky_lighting", "apply_visuals_weather", "feature_settings", "status", "search_settings", "reveal_setting", "search_status", "grass_placement", "reset_adaptive_balance_dof", "configure_grass_collision", "grass_telemetry", "set_grass_collision_strength", "open", "open_vr_fov", "set_fov_enabled", "set_fov_blend_curve", "close", "screenshot", "set_path", "set_layout_unlocked", "reset_menu_layout", "set_menu_placement", "set_wand_settings", "texture_stats", "set_depth_culling_settings", "set_depth_culling_legacy_mode", "set_depth_culling_telemetry_enabled", "reset_depth_culling_telemetry", "set_adaptive_balance_enabled", "set_adaptive_balance_visuals", "set_adaptive_balance_dof", "set_foliage_lighting_enabled", "set_terrain_variation_mesh_enabled", "set_pbr_grass_enabled", "set_pbr_grass_diagnostics_enabled", "set_truepbr_verbose_json_logging", "set_dynamic_cubemap_resolution", "request_dynamic_cubemap_refresh", "prepare_coc", "prepare_tuning", "set_motion_adaptive_sharpening", "set_parallax_strength", "set_sky_sync_sunlight", "set_sky_sync_disabled_worldspaces", "set_grass_optimizations_enabled", "set_grass_optimizations_settings", "set_grass_background_preparation_enabled", "set_grass_culling_controls", "set_grass_hiz_enabled", "set_grass_optimizations_diagnostics_enabled", "ui_status", "open_feature", "select_tab", "set_sidebar_visible", "scroll", "restore_defaults", "set_visuals_profile_ui", "set_hide_overview_tabs" }) },
+				{ "supported", json::array({ "scene_transitions", "configure_grass_lighting", "location_sky_lighting", "apply_visuals_weather", "feature_settings", "status", "search_settings", "reveal_setting", "search_status", "grass_placement", "reset_adaptive_balance_dof", "configure_grass_collision", "grass_telemetry", "set_grass_collision_strength", "open", "open_vr_fov", "set_fov_enabled", "set_fov_blend_curve", "close", "screenshot", "set_path", "set_layout_unlocked", "reset_menu_layout", "set_menu_placement", "set_wand_settings", "texture_stats", "set_depth_culling_settings", "set_depth_culling_legacy_mode", "set_depth_culling_telemetry_enabled", "reset_depth_culling_telemetry", "set_adaptive_balance_enabled", "set_adaptive_balance_visuals", "set_adaptive_balance_dof", "set_foliage_lighting_enabled", "set_terrain_variation_mesh_enabled", "set_pbr_grass_enabled", "set_pbr_grass_diagnostics_enabled", "set_truepbr_verbose_json_logging", "set_dynamic_cubemap_resolution", "request_dynamic_cubemap_refresh", "prepare_coc", "prepare_tuning", "set_motion_adaptive_sharpening", "set_parallax_strength", "set_sky_sync_sunlight", "set_sky_sync_disabled_worldspaces", "set_grass_optimizations_enabled", "set_grass_optimizations_settings", "set_grass_background_preparation_enabled", "set_grass_culling_controls", "set_grass_hiz_enabled", "set_grass_optimizations_diagnostics_enabled", "ui_status", "open_feature", "select_tab", "set_sidebar_visible", "scroll", "restore_defaults", "set_visuals_profile_ui", "set_hide_overview_tabs" }) },
 			};
 		}
 		const std::string path = a_args.value("path", std::string());
@@ -1842,6 +1863,14 @@ namespace MenuDevBenchBridge
 			                          "Overview routes resolve to the first available detail unless cards are the only route to content; continuous single-page views keep their overview ID. "
 			                          "Explanation-only pages show How it works directly, retaining feature tools. Explicit detail links remain authoritative.";
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("grass_placement");
+			document["inputSchema"]["properties"]["action"]["enum"].push_back("scene_transitions");
+			document["outputSchema"]["properties"]["smoothSameCellSceneChanges"] = { { "type", "boolean" } };
+			document["description"] = document["description"].get<std::string>() +
+			                          " scene_transitions reads the default-off same-cell scene smoothing preference; optional boolean enabled changes it. "
+			                          "Smooths scene-preset and sky-lighting changes inside one exterior cell using the preset duration, default 5 seconds. "
+			                          "Legacy Visuals location profiles and existing cell-crossing fades are unchanged. Loading, interior and worldspace changes remain immediate. "
+			                          "Active fades add CPU blending/application work at approximately 30 Hz, no new rendering pass; blended settings can change rendering cost. "
+			                          "Measurement and mutation guards apply. Changes remain unsaved until Save Settings.";
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("location_sky_lighting");
 			document["inputSchema"]["properties"]["skyLighting"] = {
 				{ "type", "object" }, { "additionalProperties", false },

@@ -47,6 +47,12 @@ namespace Util
 			throw std::runtime_error("Could not read geometry configuration");
 	}
 
+	/** Decode UTF-8 paths explicitly instead of using the Windows ANSI code page. */
+	inline std::filesystem::path PathFromUtf8(std::string_view value)
+	{
+		return std::filesystem::path(std::u8string(value.begin(), value.end()));
+	}
+
 	/** Preserve Unicode filenames when passing paths through JSON and DevBench. */
 	inline std::string PathToUtf8(const std::filesystem::path& path)
 	{

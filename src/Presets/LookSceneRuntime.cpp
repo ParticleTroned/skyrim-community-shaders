@@ -1,8 +1,10 @@
 #include "LookSceneRuntime.h"
 
 #include "Feature.h"
+#include "Features/AdaptiveBrightness.h"
 #include "Globals.h"
 #include "LookScenes.h"
+#include "SceneNumericRanges.h"
 #include "SceneSettingsManager.h"
 #include "State.h"
 #include "Utils/Form.h"
@@ -52,6 +54,7 @@ namespace Presets::LookSceneRuntime
 		std::vector<std::string> lastLocations;
 		std::chrono::steady_clock::time_point lastTick{};
 		float transitionStart = 0;
+		bool sameCellTransition = false;
 		Json cachedBase = Json::object(), authoredBase = Json::object();
 		unsigned suspended = 0;
 		std::string failure;
@@ -90,6 +93,8 @@ namespace Presets::LookSceneRuntime
 		void ResetResolution()
 		{
 			lastContext.reset();
+			transitionStart = -1000.f;
+			sameCellTransition = false;
 			cachedBase = Json::object();
 			features.clear();
 			for (const auto* source : { &layers, &locationOverrides })
@@ -286,12 +291,14 @@ namespace Presets::LookSceneRuntime
 		lastFrame = ~uint32_t{ 0 };
 		lastContext.reset();
 		cachedBase = Json::object();
+		transitionStart = -1000.f;
+		sameCellTransition = false;
 	}
 	void Use(const LookPack* pack)
 	{
-		Restore();
-		fieldAddresses.clear();
-		layers.clear();
+		std::map<std::string, Json> preparedLayers;
+		std::map<std::string, bool> preparedContexts;
+		auto preparedManifest = pack ? pack->manifest : Json::object();
 		const auto contextKey = [](const std::string& key) {
 			if (!key.starts_with("Weather/") && !key.starts_with("Locations/"))
 				return key;
@@ -302,16 +309,24 @@ namespace Presets::LookSceneRuntime
 		};
 		if (pack)
 			for (const auto& [key, values] : pack->scenes)
-				if (!layers.emplace(contextKey(key), values).second)
+				if (!preparedLayers.emplace(contextKey(key), values).second)
 					throw std::runtime_error("Duplicate scene context: " + key);
-		manifest = pack ? pack->manifest : Json::object();
-		periodicContexts.clear();
+		bool adjusted = false;
+		for (auto& [key, values] : preparedLayers) adjusted |= SceneNumericRanges::NormalizeLayer(values);
 		if (pack)
-			for (const auto& [key, enabled] : pack->periodicContexts) periodicContexts.emplace(contextKey(key), enabled);
+			for (const auto& [key, enabled] : pack->periodicContexts) preparedContexts.emplace(contextKey(key), enabled);
+		Restore();
+		fieldAddresses.clear();
+		layers = std::move(preparedLayers);
+		manifest = std::move(preparedManifest);
+		periodicContexts = std::move(preparedContexts);
 		ResetResolution();
+		if (adjusted)
+			logger::warn("Scene preset values were limited to supported control ranges; authored files are unchanged");
 	}
 	void SetLocationOverrides(std::map<std::string, Json> overrides)
 	{
+		for (auto& [key, values] : overrides) SceneNumericRanges::NormalizeLayer(values);
 		if (locationOverrides != overrides) {
 			locationOverrides = std::move(overrides);
 			locationOverridesChanged = true;
@@ -348,11 +363,20 @@ namespace Presets::LookSceneRuntime
 			if ((layers.empty() && locationOverrides.empty()) || !failure.empty() || lastFrame == globals::state->frameCount)
 				return;
 			lastFrame = globals::state->frameCount;
+			const bool smoothSameCell = globals::features::adaptiveBrightness.settings.smoothSameCellSceneChanges;
+			if (sameCellTransition && !smoothSameCell) {
+				transitionStart = -1000.f;
+				sameCellTransition = false;
+				lastContext.reset();
+				lastTick = {};
+			}
 			const auto now = std::chrono::steady_clock::now();
 			const bool resolveDue = now - lastTick >= std::chrono::milliseconds(33);
 			if (!RE::PlayerCharacter::GetSingleton() || globals::state->isLoadingMenuOpen || globals::state->isMainMenuOpen) {
 				Restore();
 				lastContext.reset();
+				transitionStart = -1000.f;
+				sameCellTransition = false;
 				return;
 			}
 			if (!resolveDue && !previousFields.empty()) {
@@ -361,6 +385,10 @@ namespace Presets::LookSceneRuntime
 			}
 			lastTick = now;
 			const auto context = Context();
+			if (lastContext && !CanEaseLocationChange(*lastContext, context, true)) {
+				transitionStart = -1000.f;
+				sameCellTransition = false;
+			}
 			const auto duration = manifest.value("locationTransitionSeconds", 5.f);
 			const auto sinceTransition = globals::state->timer - transitionStart;
 			if (lastContext && *lastContext == context && (sinceTransition < 0 || sinceTransition >= duration)) {
@@ -385,7 +413,14 @@ namespace Presets::LookSceneRuntime
 			cachedBase = base;
 			if (lastLocations != context.locations) {
 				transitionFrom = previousLocations;
-				transitionStart = lastContext && !lastContext->interior && !context.interior && lastContext->worldspace == context.worldspace && lastContext->cell != context.cell ? globals::state->timer : -1000.f;
+				sameCellTransition = lastContext && lastContext->cell == context.cell;
+				const bool changedWithinCell = sameCellTransition && smoothSameCell &&
+				                               BlendSceneLayers(locationBase, previousLocations, locations, 0.f) !=
+				                                   BlendSceneLayers(locationBase, previousLocations, locations, 1.f);
+				const bool animate = lastContext && CanEaseLocationChange(*lastContext, context, smoothSameCell) &&
+				                     (!sameCellTransition || changedWithinCell);
+				transitionStart = animate ? globals::state->timer : -1000.f;
+				sameCellTransition = animate && sameCellTransition;
 				lastLocations = context.locations;
 			}
 			const auto elapsed = globals::state->timer - transitionStart;

@@ -2224,7 +2224,34 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE nlohmann_json::nlohmann_json
     )
 
+    add_test(
+        NAME SceneNumericCatalog
+        COMMAND
+            "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/scene_numeric_catalog_test.py"
+    )
+    set_tests_properties(
+        SceneNumericCatalog
+        PROPERTIES LABELS "ControllerTests"
+    )
+
+    add_controller_test(scene_numeric_ranges_test SceneNumericRanges tests/scene_numeric_ranges_test.cpp)
+    add_dependencies(scene_numeric_ranges_test csx_scene_numeric_ranges)
+    target_sources(
+        scene_numeric_ranges_test
+        PRIVATE
+            src/Presets/LookScenes.cpp
+            src/Presets/SceneNumericRanges.cpp
+            src/Presets/SettingsDomains.cpp
+            "${CSX_SCENE_NUMERIC_RANGES}"
+    )
+    target_link_libraries(
+        scene_numeric_ranges_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+
     add_controller_test(look_scene_runtime_test LookSceneRuntime tests/look_scene_runtime_test.cpp)
+    add_dependencies(look_scene_runtime_test csx_scene_numeric_ranges)
     set(_look_scene_test
         "${CMAKE_CURRENT_BINARY_DIR}/look_scene_runtime_under_test.h"
     )
@@ -2245,6 +2272,8 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE
             "${_look_scene_test}"
             src/Presets/LookScenes.cpp
+            src/Presets/SceneNumericRanges.cpp
+            "${CSX_SCENE_NUMERIC_RANGES}"
             src/Presets/SettingsDomains.cpp
     )
     target_include_directories(
@@ -2296,6 +2325,7 @@ if(BUILD_CONTROLLER_TESTS)
         endif()
     endforeach()
     add_controller_test(look_profiles_test LookProfiles tests/look_profiles_test.cpp)
+    add_dependencies(look_profiles_test csx_scene_numeric_ranges)
     set(_look_profiles_test
         "${CMAKE_CURRENT_BINARY_DIR}/look_profiles_under_test.h"
     )
@@ -2314,6 +2344,8 @@ if(BUILD_CONTROLLER_TESTS)
             "${_look_profiles_test}"
             src/Presets/SettingsDomains.cpp
             src/Presets/LookScenes.cpp
+            src/Presets/SceneNumericRanges.cpp
+            "${CSX_SCENE_NUMERIC_RANGES}"
             src/Presets/LookPack.cpp
             src/Utils/PathValidation.cpp
     )

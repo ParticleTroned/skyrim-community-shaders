@@ -4,6 +4,7 @@
 #include "Globals.h"
 #include "Menu.h"
 #include "Presets/LookSceneRuntime.h"
+#include "Presets/SceneNumericRanges.h"
 #include "Presets/SettingsDomains.h"
 #include "State.h"
 #include "Utils/FileSystem.h"
@@ -21,6 +22,25 @@
 
 namespace
 {
+	bool RemoveOverwriteFile(const std::filesystem::path& folder, const std::string& filename)
+	{
+		try {
+			if (!Util::IsSinglePathComponent(filename))
+				throw std::invalid_argument("Invalid overwrite filename");
+			const auto path = folder / Util::PathFromUtf8(filename);
+			std::error_code error;
+			const bool removed = std::filesystem::remove(path, error);
+			if (error)
+				throw std::filesystem::filesystem_error("Could not delete overwrite", path, error);
+			if (removed)
+				logger::info("[SceneSettings] Deleted overwrite file: {}", Util::PathToUtf8(path));
+			return true;
+		} catch (const std::exception& error) {
+			logger::error("[SceneSettings] Failed to delete overwrite {}: {}", filename, error.what());
+			return false;
+		}
+	}
+
 	void ApplyFeatureSettings(const std::map<std::string, json>& candidate)
 	{
 		std::map<std::string, json> before;
@@ -400,13 +420,14 @@ void SceneSettingsManager::RemoveSetting(SceneType type, size_t index)
 		return;
 
 	auto& entry = vec[index];
-	if (entry.source == EntrySource::Overwrite && !entry.sourceFilename.empty()) {
-		auto filepath = GetOverwritesPath(type) / entry.sourceFilename;
-		std::error_code ec;
-		if (std::filesystem::remove(filepath, ec))
-			logger::info("[SceneSettings] Deleted overwrite file: {}", filepath.string());
-		else
-			logger::error("[SceneSettings] Failed to delete overwrite file: {} ({})", filepath.string(), ec.message());
+	if (entry.source == EntrySource::Overwrite) {
+		const auto filename = entry.sourceFilename;
+		if (!RemoveOverwriteFile(GetOverwritesPath(type), filename))
+			return;
+		// One overwrite file can supply several entries; retire its whole layer together.
+		std::erase_if(vec, [&](const auto& value) { return value.source == EntrySource::Overwrite && value.sourceFilename == filename; });
+		ReapplyIfActive();
+		return;
 	}
 
 	logger::info("[SceneSettings] Removed {} entry: {}.{} (source={})", GetSceneTypeName(type),
@@ -452,17 +473,14 @@ bool SceneSettingsManager::AreAllOverwritesPaused(SceneType type) const
 
 void SceneSettingsManager::DeleteAllOverwrites(SceneType type)
 {
-	auto overwritesPath = GetOverwritesPath(type);
-	std::error_code ec;
-
+	const auto overwritesPath = GetOverwritesPath(type);
 	auto& vec = GetEntriesMut(type);
-	for (const auto& entry : vec) {
-		if (entry.source == EntrySource::Overwrite && !entry.sourceFilename.empty())
-			std::filesystem::remove(overwritesPath / entry.sourceFilename, ec);
-	}
-
-	std::erase_if(vec, [](const SettingEntry& e) {
-		return e.source == EntrySource::Overwrite;
+	std::map<std::string, bool> removed;
+	for (const auto& entry : vec)
+		if (entry.source == EntrySource::Overwrite && !removed.contains(entry.sourceFilename))
+			removed.emplace(entry.sourceFilename, RemoveOverwriteFile(overwritesPath, entry.sourceFilename));
+	std::erase_if(vec, [&](const auto& entry) {
+		return entry.source == EntrySource::Overwrite && removed.at(entry.sourceFilename);
 	});
 
 	ReapplyIfActive();
@@ -672,7 +690,9 @@ void SceneSettingsManager::ApplySettings(SceneType type)
 				feature->SaveSettings(settings);
 			if (!settings.contains(entry.settingKey))
 				continue;
-			const json patch{ { entry.settingKey, entry.value } };
+			json layer{ { entry.featureShortName, { { entry.settingKey, entry.value } } } };
+			Presets::SceneNumericRanges::NormalizeLayer(layer);
+			const auto& patch = layer.at(entry.featureShortName);
 			if (entry.source == EntrySource::LookPack) {
 				auto appearance = Presets::SelectDomain(entry.featureShortName, settings, Presets::SettingsDomain::Appearance);
 				Presets::Overlay(appearance, patch);
@@ -680,7 +700,7 @@ void SceneSettingsManager::ApplySettings(SceneType type)
 			} else if (lookPersistence && entry.source == EntrySource::User) {
 				Presets::Overlay(settings, patch);
 			} else
-				settings[entry.settingKey] = entry.value;
+				settings[entry.settingKey] = patch.at(entry.settingKey);
 		}
 	}
 	ApplyFeatureSettings(candidate);

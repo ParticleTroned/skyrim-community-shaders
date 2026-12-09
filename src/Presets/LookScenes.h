@@ -18,6 +18,8 @@ namespace Presets
 		std::string worldspace, cell;
 		bool operator==(const LookSceneContext&) const = default;
 	};
+	/** Only continuous exterior movement in one worldspace may ease scene changes. */
+	bool CanEaseLocationChange(const LookSceneContext& previous, const LookSceneContext& current, bool smoothSameCell);
 	/** Canonical matching for file-key contexts, independent of plugin case and hex padding. */
 	std::string SceneFormKey(std::string_view key);
 	/** Overlays covered leaf fields without replacing neighbouring array elements. */

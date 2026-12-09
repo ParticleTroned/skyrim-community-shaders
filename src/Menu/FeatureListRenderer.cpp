@@ -2,6 +2,7 @@
 #include "Menu/AdvancedSettingsRenderer.h"
 #include "Menu/Layout.h"
 #include "Menu/MenuHeaderRenderer.h"
+#include "Menu/ProfilerRecordingUI.h"
 #include "Menu/SettingsActions.h"
 #include "Menu/SettingsNavigation.h"
 #include "Menu/SettingsPage.h"
@@ -1260,7 +1261,9 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(const BuiltInMenu& menu)
 			const float inset = MenuUI::SettingsPage::OverviewTextInset(pageId, ImGui::GetContentRegionAvail().x);
 			ImGui::Indent(inset);
 			const SKSE::stl::scope_exit restoreIndent([inset] { ImGui::Unindent(inset); });
-			if (menu.name == "Profiling") {
+			const bool stutterRecording = menu.name == "Dev Tools" && globals::state->IsDeveloperMode() &&
+			                              MenuUI::SettingsPage::Selected("DevTools") == "stutters";
+			if (menu.name == "Profiling" || stutterRecording) {
 				const float font = ImGui::GetFontSize();
 				const float available = ImGui::GetContentRegionAvail().x;
 				const float toggleSize = Util::Widgets::CheckboxSize();
@@ -1282,7 +1285,10 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(const BuiltInMenu& menu)
 				{
 					ImGui::PushFont(controlFont, controlFontBaseSize);
 					const SKSE::stl::scope_exit restoreFont([] { ImGui::PopFont(); });
-					ProfilingRenderer::RenderEnabledControl();
+					if (stutterRecording)
+						MenuUI::ProfilerRecordingUI::DrawEnabledControl();
+					else
+						ProfilingRenderer::RenderEnabledControl();
 				}
 				if (!stacked)
 					ImGui::SetCursorScreenPos(afterTitle);

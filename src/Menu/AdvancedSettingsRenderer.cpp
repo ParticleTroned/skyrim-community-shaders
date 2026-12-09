@@ -2,6 +2,7 @@
 #include "FeatureListRenderer.h"
 #include "Menu/SettingsPage.h"
 #include "Menu/SettingsSearch.h"
+#include "ProfilerRecordingUI.h"
 #include "SettingsActions.h"
 #include "SettingsTabRenderer.h"
 #include "Utils/WinApi.h"
@@ -44,7 +45,7 @@ void AdvancedSettingsRenderer::RenderRenderDocSettings(const std::function<void(
 void AdvancedSettingsRenderer::RenderPage(const std::function<void()>& a_renderDoc)
 {
 	const MenuUI::FeatureScope builtinScope(nullptr);
-	MenuUI::SettingsPage page("DevTools", { { "renderdoc", "RenderDoc", "Capture frames, inspect storage use, and manage recorded files.", "RenderDoc capture and files" }, { "shaders", "Shaders & Cache", "Configure shader compilation and cache behaviour.", "Compilation, flags and file watching" }, { "shader_debug", "Shader Debug", "Inspect active shaders, replacements and blocking.", "Active shaders and replacement controls" }, { "testing", "Testing", "Compare controlled settings and test scenes.", "Controlled A/B tests and scene preparation" }, { "logging", "Logging", "Choose logging and inspect runtime state.", "Developer mode, logs and runtime data" }, { "vr_diagnostics", "VR Diagnostics", "Inspect headset and controller diagnostics.", "Headset, controller and input state", globals::game::isVR } }, "Dev Tools", "Capture RenderDoc frames, manage shaders and caches, or inspect and test rendering.");
+	MenuUI::SettingsPage page("DevTools", { { "renderdoc", "RenderDoc", "Capture frames, inspect storage use, and manage recorded files.", "RenderDoc capture and files" }, { "shaders", "Shaders & Cache", "Configure shader compilation and cache behaviour.", "Compilation, flags and file watching" }, { "shader_debug", "Shader Debug", "Inspect active shaders, replacements and blocking.", "Active shaders and replacement controls" }, { "testing", "Testing", "Compare controlled settings and test scenes.", "Controlled A/B tests and scene preparation" }, { "stutters", "Stutter recording", "Record frame-budget overruns and optional within-budget jumps during a walk.", "Sensitivity, background recording and pass timings", globals::state->IsDeveloperMode() }, { "logging", "Logging", "Choose logging and inspect runtime state.", "Developer mode, logs and runtime data" }, { "vr_diagnostics", "VR Diagnostics", "Inspect headset and controller diagnostics.", "Headset, controller and input state", globals::game::isVR } }, "Dev Tools", "Capture RenderDoc frames, manage shaders and caches, or inspect and test rendering.");
 	if (a_renderDoc) {
 		if (page.Is("renderdoc")) {
 			const MenuUI::SettingsSearch::PageScope searchScope("DevTools");
@@ -70,6 +71,8 @@ void AdvancedSettingsRenderer::RenderPage(const std::function<void()>& a_renderD
 	}
 	if (page.Is("logging"))
 		RenderDiagnosticsSection();
+	if (page.Is("stutters"))
+		MenuUI::ProfilerRecordingUI::Draw();
 	if (page.Is("renderdoc")) {
 		globals::menu->SelectFeatureMenu(globals::features::renderDoc.GetShortName());
 	}

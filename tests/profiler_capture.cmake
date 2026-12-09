@@ -19,3 +19,9 @@ target_include_directories(
     BEFORE
     PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiler_stubs"
 )
+
+add_controller_test(profiler_recording_test ProfilerRecording tests/profiler_recording_test.cpp)
+target_sources(profiler_recording_test PRIVATE src/Diagnostics/ProfilerRecording.cpp)
+target_link_libraries(profiler_recording_test PRIVATE nlohmann_json::nlohmann_json)
+target_include_directories(profiler_recording_test BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiler_stubs")
+set_tests_properties(ProfilerRecording PROPERTIES TIMEOUT 15)

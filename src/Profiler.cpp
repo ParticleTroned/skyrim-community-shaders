@@ -9,6 +9,7 @@
 #include <span>
 #include <spdlog/spdlog.h>
 #include <unordered_map>
+#include <utility>
 
 namespace
 {
@@ -212,6 +213,7 @@ void Profiler::Initialize(ID3D11Device* device, ID3D11DeviceContext* a_context, 
 
 void Profiler::Release()
 {
+	DetachFrameObserver("device_released");
 	StopRenderTargetCapture();
 	++historyEpoch;
 	UpdateGpuCaptureEpoch(false, true);
@@ -271,6 +273,7 @@ void Profiler::SetUserEnabled(bool a_enabled)
 {
 	userEnabled.store(a_enabled, std::memory_order_release);
 	if (!a_enabled) {
+		DetachFrameObserver("profiling_disabled", false);
 		StopRenderTargetCapture();
 		UpdateGpuCaptureEpoch(false);
 		if (flatTiming) {
@@ -408,6 +411,8 @@ void Profiler::LatchCaptureRequest()
 	gpuAcquisitionBlocked = false;
 	const auto requested = captureRequested.exchange(0, std::memory_order_acq_rel);
 	activeCaptureMode = IsUserEnabled() ? static_cast<CaptureMode>(requested) : CaptureMode::None;
+	if (frameObserver && IsUserEnabled() && frameObserver->WantsCapture())
+		activeCaptureMode = CaptureMode::Both;
 	activeCaptureSessionId = IsUserEnabled() && boundedCapture.state == CaptureSessionState::Running &&
 	                                 boundedCapture.submittedFrames < boundedCapture.requestedFrames ?
 	                             boundedCapture.sessionId :
@@ -424,7 +429,7 @@ bool Profiler::StartBoundedCapture(uint32_t a_frameCount, bool a_clearHistory, u
 {
 	a_sessionId = 0;
 	if (!initialized || !IsUserEnabled() || a_frameCount == 0 || a_frameCount > kHistorySize ||
-		boundedCapture.state == CaptureSessionState::Running) {
+		boundedCapture.state == CaptureSessionState::Running || frameObserver) {
 		return false;
 	}
 
@@ -443,6 +448,33 @@ bool Profiler::StartBoundedCapture(uint32_t a_frameCount, bool a_clearHistory, u
 	a_sessionId = boundedCapture.sessionId;
 	RequestCapture();
 	return true;
+}
+
+bool Profiler::SetFrameObserver(FrameObserver* observer, bool enableProfiling)
+{
+	if (observer && (!initialized || (!IsUserEnabled() && !enableProfiling) || frameObserver ||
+						boundedCapture.state == CaptureSessionState::Running))
+		return false;
+	DetachFrameObserver("detached");
+	if (observer) {
+		observerOwnsProfiling = !IsUserEnabled();
+		if (observerOwnsProfiling)
+			SetUserEnabled(true);
+		frameObserver = observer;
+	}
+	observerCpuRefusals = cpuSlotRefusals;
+	observerCpuIncomplete = false;
+	return true;
+}
+
+void Profiler::DetachFrameObserver(const char* reason, bool restoreProfiling)
+{
+	auto* previous = std::exchange(frameObserver, nullptr);
+	const bool ownedProfiling = std::exchange(observerOwnsProfiling, false);
+	if (previous)
+		previous->Stop(reason);
+	if (ownedProfiling && restoreProfiling)
+		SetUserEnabled(false);
 }
 
 bool Profiler::CancelBoundedCapture(uint64_t a_sessionId)
@@ -469,6 +501,7 @@ const std::vector<Profiler::TimerResult>* Profiler::GetBoundedCaptureResults(uin
 
 void Profiler::ClearTimers()
 {
+	DetachFrameObserver("profiler_history_cleared");
 	StopRenderTargetCapture();
 	++historyEpoch;
 	UpdateGpuCaptureEpoch(GetGpuCaptureEpoch() != 0, true);
@@ -506,6 +539,7 @@ void Profiler::ClearTimers()
 
 void Profiler::ClearTimersForFeature(const std::string& featureName)
 {
+	DetachFrameObserver("profiler_history_cleared");
 	++historyEpoch;
 	std::string prefix = featureName + "::";
 	{
@@ -950,6 +984,7 @@ void Profiler::EndCpuPass()
 	AddCpuChildTime(timer.ordinal, completion.coveredMs);
 	completed.outermostCpuInRoot = timer.outermostCpuInRoot;
 	if (completed.name.empty() || !IsValidProfilerSample(completed.cpuMs)) {
+		observerCpuIncomplete = true;
 		if (frameActive)
 			frames[writeFrame].cpuTimingsIncomplete = true;
 		return;
@@ -959,6 +994,12 @@ void Profiler::EndCpuPass()
 
 void Profiler::EndFrame(uint32_t a_frameCount)
 {
+	if (frameObserver) {
+		if (frameObserver->Finished())
+			SetFrameObserver(nullptr);
+		else
+			frameObserver->Boundary(a_frameCount);
+	}
 	if (!initialized || !context) {
 		StopRenderTargetCapture();
 		captureRequested.store(false, std::memory_order_release);
@@ -1124,9 +1165,11 @@ void Profiler::CompleteFlatPresent(HRESULT a_result)
 void Profiler::PublishImmediateCpuResults(uint32_t a_frameCount)
 {
 	std::unordered_map<std::string, ActiveTimerData> samples;
-	const auto add = [&samples](const auto& timer) {
-		if (timer.name.empty() || !IsValidProfilerSample(timer.cpuMs))
+	const auto add = [this, &samples](const auto& timer) {
+		if (timer.name.empty() || !IsValidProfilerSample(timer.cpuMs)) {
+			observerCpuIncomplete = true;
 			return;
+		}
 		auto& sample = samples[timer.name];
 		sample.cpuMs += timer.cpuSelfMs;
 		if (timer.outermostCpuInRoot)
@@ -1166,6 +1209,13 @@ void Profiler::PublishImmediateCpuResults(uint32_t a_frameCount)
 		return cpuPublicationCount - timer.lastSampleCycle >= kTimerRetireCycles;
 	});
 	RebuildImmediateCpuResults();
+	if (frameObserver) {
+		frameObserver->Cpu(a_frameCount, immediateCpuResults,
+			!observerCpuIncomplete && activeCpuTimers.empty() && cpuSlotRefusals == observerCpuRefusals &&
+				(!frameActive || (!frames[writeFrame].cpuTimingsIncomplete && frames[writeFrame].activeTimerStack.empty())));
+		observerCpuRefusals = cpuSlotRefusals;
+		observerCpuIncomplete = false;
+	}
 }
 
 void Profiler::RebuildImmediateCpuResults()
@@ -1403,6 +1453,8 @@ bool Profiler::CollectResults()
 	}
 
 	RebuildResults(&activeTimers);
+	if (frameObserver)
+		frameObserver->Resolved(capturedFrameCount, results, cpuCaptureValid, gpuCaptureValid && gpuFrameResolved);
 	return true;
 }
 

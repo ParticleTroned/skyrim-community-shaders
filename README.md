@@ -14,6 +14,38 @@ This fork inherits the original GPL-3.0-or-later license with the Modding Except
 
 ## Repeatable performance scans
 
+For a manual walk, enable **Debug** logging and open **Dev Tools > Stutter
+recording**. The standard **Enabled** switch in the header starts and stops
+recording, temporarily enabling profiling if needed and restoring it after
+the final drain. Set the intended application FPS; use the reduced FPS target if
+deliberately running at half rate. **Detection threshold (ms)** directly sets
+the minimum extra frame time, from 0 to 5 ms (default 0.5 ms). Lower values
+detect smaller stutters and more ordinary timing jitter. At 90 FPS, a 0.5 ms
+threshold records frames above 11.61 ms: the 11.11 ms budget plus 0.5 ms.
+
+**Detect jumps within frame budget** additionally records increases over
+the median of up to 60 preceding within-budget frames, using the same
+threshold after at least 10 eligible samples. This baseline adapts to sustained
+changes. Stop recording before adjusting settings. Recording continues with
+the menu closed. Switching logging to Info hides the section but retains
+all settings and the recording state; return to Debug to stop it. Recording
+starts off in each game session. This section uses the shared Dev Tools
+overview and respects **Hide Overview Tabs**.
+
+The recorder saves `CSX-ProfilerIncidents-*.jsonl` in the SKSE log folder.
+Incident windows retain engine-frame CPU/GPU pass self times, nearby frames,
+location, loading/compilation context, and increases over preceding healthy
+frames. Loading, paused, and open CSX menu frames do not trigger incidents.
+Completed OpenVR observations retain their own frame identities;
+they are not assumed to match a particular engine frame. Missing timings and
+dropped packets remain explicit. A pass increase is evidence of correlation,
+not proof of the underlying cause. Recording uses the production profiler
+without requiring DevBench or Tracy, but active profiling has measurement
+overhead. Latest NR queue GPU timings are retained separately from pass totals.
+Disabled recording requests no captures and starts no worker.
+Stop allows a short asynchronous drain; check the displayed completion/error
+state. Recording stops with an explicit error at the 256 MiB file limit.
+
 In **Performance Tuning > Quick scan all features**, select **3 scans +
 automatic CSV**. CSX closes the menu, waits for five seconds of rendering
 readiness, then captures three 300-frame scans with at least ten seconds

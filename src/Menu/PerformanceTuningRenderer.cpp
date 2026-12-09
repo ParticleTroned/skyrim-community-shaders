@@ -3909,6 +3909,8 @@ void PerformanceTuningRenderer::NotifyMenuClosed()
 
 bool PerformanceTuningRenderer::HasActiveMeasurements()
 {
+	if (globals::profiler && globals::profiler->HasFrameObserver())
+		return true;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	if (ABComparisonRunner::Get().IsRunning())
 		return true;

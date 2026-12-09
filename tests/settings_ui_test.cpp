@@ -1401,6 +1401,31 @@ int main()
 			require(MenuUI::SettingsPage::Select("DevTools", "logging") && MenuUI::SettingsPage::Open("DevTools") &&
 						MenuUI::SettingsPage::Selected("DevTools") == "logging",
 				"Dev Tools retains its selected detail on reopening");
+			const bool previousHideOverview = globals::menu->settings.HideOverviewTabs;
+			for (const bool hideOverview : { false, true }) {
+				globals::menu->settings.HideOverviewTabs = hideOverview;
+				frame(tools);
+				require(MenuUI::SettingsPage::Select("DevTools", "stutters"), "Debug exposes the stutter section");
+				frame(tools);
+				for (const auto& page : MenuUI::SettingsPage::Describe()) {
+					if (page["page"] != "DevTools")
+						continue;
+					for (const auto& tab : page["tabs"])
+						if (tab["id"] == "overview")
+							require(tab["showTab"] == !hideOverview, "stutter navigation ignores the shared Overview preference");
+				}
+				frame([] { DrawUiReviewPage("DevTools", false); });
+				MenuUI::SettingsPage::Select("DevTools", "stutters");
+				frame([] { DrawUiReviewPage("DevTools", false); });
+				require(MenuUI::SettingsPage::Selected("DevTools") != "stutters", "Info renders the hidden stutter section");
+				for (const auto& page : MenuUI::SettingsPage::Describe())
+					if (page["page"] == "DevTools")
+						for (const auto& tab : page["tabs"])
+							require(tab["id"] != "stutters", "hidden stutter section leaked into navigation metadata");
+			}
+			globals::menu->settings.HideOverviewTabs = previousHideOverview;
+			frame(tools);
+			MenuUI::SettingsPage::Select("DevTools", "logging");
 			for (const bool vr : { false, true }) {
 				globals::game::isVR = vr;
 				const auto runtimePage = [&] {

@@ -153,6 +153,23 @@ public:
 		uint32_t invalidCpuFrames = 0;
 	};
 
+	/** Owner-thread consumer of source-frame publications; callbacks must not wait for I/O. */
+	class FrameObserver
+	{
+	public:
+		virtual ~FrameObserver() = default;
+		virtual bool WantsCapture() const noexcept = 0;
+		virtual bool Finished() const noexcept = 0;
+		virtual void Boundary(uint32_t frame) noexcept = 0;
+		virtual void Cpu(uint32_t frame, const std::vector<TimerResult>& timers, bool complete) noexcept = 0;
+		virtual void Resolved(uint32_t frame, const std::vector<TimerResult>& timers, bool cpuComplete, bool gpuComplete) noexcept = 0;
+		virtual void Stop(const char* reason) noexcept = 0;
+	};
+	/** Attaches one continuous owner; optional profiling activation is restored on detach. */
+	bool SetFrameObserver(FrameObserver* observer, bool enableProfiling = false);
+	bool HasFrameObserver() const { return frameObserver != nullptr; }
+	bool IsFrameObserver(const FrameObserver* observer) const { return frameObserver == observer; }
+
 	/** @brief Flat timing is opt-in; VR retains the original pass capture lifecycle. */
 	void Initialize(ID3D11Device* device, ID3D11DeviceContext* context, bool flatRuntime = false);
 	void Release();
@@ -349,6 +366,11 @@ private:
 	uint32_t writeFrame = 0;
 	uint32_t readFrame = 0;
 	bool initialized = false;
+	FrameObserver* frameObserver = nullptr;
+	bool observerOwnsProfiling = false;
+	void DetachFrameObserver(const char* reason, bool restoreProfiling = true);
+	uint32_t observerCpuRefusals = 0;
+	bool observerCpuIncomplete = false;
 	bool frameActive = false;
 	std::atomic_bool userEnabled{ false };
 	std::atomic<uint8_t> captureRequested{ 0 };

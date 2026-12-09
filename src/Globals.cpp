@@ -54,6 +54,7 @@
 #include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "Menu.h"
+#include "Menu/ProfilerRecordingUI.h"
 #include "Profiler.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -275,8 +276,10 @@ namespace globals
 
 	void OnGameWindowClose()
 	{
-		if (!game::quitGame.exchange(true, std::memory_order_acq_rel) && shaderCache) {
-			shaderCache->StopCompilation();
+		if (!game::quitGame.exchange(true, std::memory_order_acq_rel)) {
+			MenuUI::ProfilerRecordingUI::Shutdown();
+			if (shaderCache)
+				shaderCache->StopCompilation();
 		}
 	}
 

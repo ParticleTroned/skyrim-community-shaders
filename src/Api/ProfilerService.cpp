@@ -252,7 +252,7 @@ namespace
 				return Status::kWrongThread;
 			if (!globals::profiler)
 				return Status::kUnavailable;
-			if (globals::profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running)
+			if (globals::profiler->HasFrameObserver() || globals::profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running)
 				return Status::kBusy;
 			globals::profiler->SetUserEnabled(a_enabled);
 			return Status::kSuccess;
@@ -264,7 +264,7 @@ namespace
 				return Status::kWrongThread;
 			if (!globals::profiler)
 				return Status::kUnavailable;
-			if (globals::profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running)
+			if (globals::profiler->HasFrameObserver() || globals::profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running)
 				return Status::kBusy;
 			globals::profiler->ClearTimers();
 			return Status::kSuccess;

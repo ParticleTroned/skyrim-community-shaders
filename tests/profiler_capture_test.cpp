@@ -61,6 +61,140 @@ namespace
 		}
 	};
 
+	struct RecordingObserver final : Profiler::FrameObserver
+	{
+		bool active = true, finished = false;
+		std::vector<uint32_t> cpuFrames, gpuFrames;
+		std::vector<bool> cpuQuality, gpuQuality;
+		bool WantsCapture() const noexcept override { return active; }
+		bool Finished() const noexcept override { return finished; }
+		void Boundary(uint32_t) noexcept override {}
+		void Cpu(uint32_t frame, const std::vector<Profiler::TimerResult>&, bool valid) noexcept override
+		{
+			cpuFrames.push_back(frame);
+			cpuQuality.push_back(valid);
+		}
+		void Resolved(uint32_t frame, const std::vector<Profiler::TimerResult>&, bool, bool valid) noexcept override
+		{
+			gpuFrames.push_back(frame);
+			gpuQuality.push_back(valid);
+		}
+		void Stop(const char*) noexcept override
+		{
+			active = false;
+			finished = true;
+		}
+	};
+
+	void BackgroundRecording()
+	{
+		RecordingObserver observer;
+		Fixture f;
+		const auto idleWrites = f.context.writes, idleReads = f.context.reads;
+		const auto idleClock = profilerTestClock;
+		for (uint32_t frame = 0; frame < 10; ++frame) {
+			Check(!f.profiler.BeginPass("Dormant", false), "disabled recording requested pass work");
+			f.profiler.EndFrame(frame);
+		}
+		Check(f.context.writes == idleWrites && f.context.reads == idleReads, "disabled recording issued GPU queries");
+		Check(profilerTestClock == idleClock, "disabled recording read the performance clock");
+		Check(f.profiler.SetFrameObserver(&observer), "recording admission failed");
+		uint64_t bounded = 0;
+		Check(!f.profiler.StartBoundedCapture(3, false, bounded), "bounded capture interrupted recording");
+		f.profiler.EndFrame(10);
+		for (uint32_t frame = 11; frame <= 13; ++frame) {
+			Pass(f.profiler, "Recorded");
+			f.profiler.EndFrame(frame);
+		}
+		f.context.pending = true;
+		Pass(f.profiler, "Recorded");
+		f.profiler.EndFrame(14);
+		Check(!observer.cpuFrames.empty() && observer.cpuFrames.back() == 14, "CPU publication waited for GPU");
+		Check(observer.gpuFrames.empty(), "pending GPU produced fabricated results");
+		f.context.pending = false;
+		observer.active = false;
+		f.Drain(15);
+		Check(!observer.gpuFrames.empty() && observer.gpuFrames.front() == 11, "delayed GPU lost its source frame");
+		Check(observer.gpuQuality.front(), "valid GPU result was lost");
+		observer.finished = true;
+		f.profiler.EndFrame(24);
+		Check(!f.profiler.HasFrameObserver(), "finished recording remained attached");
+		const auto writes = f.context.writes, reads = f.context.reads;
+		f.Drain(25);
+		Check(f.context.writes == writes && f.context.reads == reads, "stopped recording retained GPU work");
+		Check(f.profiler.StartBoundedCapture(1, false, bounded), "recording did not release ownership");
+		Check(!f.profiler.SetFrameObserver(&observer), "recording interrupted a bounded capture");
+	}
+
+	void RecordingQualityAndOwnership()
+	{
+		RecordingObserver first, second;
+		Fixture f;
+		Check(f.profiler.SetFrameObserver(&first), "first observer refused");
+		Check(!f.profiler.SetFrameObserver(&second) && f.profiler.IsFrameObserver(&first), "another owner replaced the recorder");
+		f.profiler.EndFrame(0);
+		Pass(f.profiler, "Invalid::Gpu");
+		f.profiler.EndFrame(1);
+		f.context.disjoint = true;
+		first.active = false;
+		f.Drain(2);
+		Check(!first.gpuQuality.empty() && !first.gpuQuality.front(), "invalid GPU timing was reported as complete");
+		f.profiler.ClearTimers();
+		Check(first.finished && !f.profiler.HasFrameObserver(), "history reset kept stale recording ownership");
+		Check(f.profiler.SetFrameObserver(&second), "owner could not restart");
+		f.profiler.SetUserEnabled(false);
+		Check(second.finished && !f.profiler.HasFrameObserver(), "profiler disable left recorder active");
+	}
+
+	void RecordingCpuQuality()
+	{
+		RecordingObserver observer;
+		Fixture f;
+		Check(f.profiler.SetFrameObserver(&observer), "CPU quality observer refused");
+		f.profiler.EndFrame(0);
+		Check(f.profiler.BeginCpuPass("Invalid::Cpu"), "CPU scope refused");
+		profilerTestClock += 2000;
+		f.profiler.EndCpuPass();
+		f.profiler.EndFrame(1);
+		Check(!observer.cpuQuality.back(), "discarded invalid CPU duration looked complete");
+		Pass(f.profiler, "Valid");
+		f.profiler.EndFrame(2);
+		Check(observer.cpuQuality.back(), "invalid CPU state leaked into a later frame");
+		Check(f.profiler.BeginPass("Unfinished", false), "GPU-backed scope refused");
+		f.profiler.EndFrame(3);
+		Check(!observer.cpuQuality.back(), "unfinished GPU-backed CPU scope looked complete");
+		f.profiler.Release();
+	}
+
+	void RecordingProfilerRestoration()
+	{
+		RecordingObserver observer, existingProfiler;
+		Fixture f;
+		f.profiler.SetUserEnabled(false);
+		Check(!f.profiler.SetFrameObserver(&observer), "recording enabled profiling without ownership consent");
+		Check(f.profiler.SetFrameObserver(&observer, true) && f.profiler.IsUserEnabled(), "recording did not activate owned profiling");
+		f.profiler.EndFrame(0);
+		Pass(f.profiler, "Owned");
+		f.profiler.EndFrame(1);
+		observer.active = false;
+		f.Drain(2);
+		observer.finished = true;
+		f.profiler.EndFrame(10);
+		Check(!f.profiler.IsUserEnabled() && !f.profiler.HasFrameObserver(), "recording left its owned profiling enabled");
+		f.Drain(11);
+		const auto clock = profilerTestClock;
+		const auto reads = f.context.reads, writes = f.context.writes;
+		for (uint32_t frame = 20; frame < 30; ++frame) {
+			Check(!f.profiler.BeginPass("Off", false), "stopped recording captured a pass");
+			f.profiler.EndFrame(frame);
+		}
+		Check(clock == profilerTestClock && reads == f.context.reads && writes == f.context.writes, "stopped recording retained clock/query work");
+		f.profiler.SetUserEnabled(true);
+		Check(f.profiler.SetFrameObserver(&existingProfiler, true), "existing profiler observer refused");
+		f.profiler.SetFrameObserver(nullptr);
+		Check(f.profiler.IsUserEnabled(), "recording disabled independently enabled profiling");
+	}
+
 	void ExternalGpuCaptureIsolation()
 	{
 		Fixture f;
@@ -538,6 +672,10 @@ int main()
 {
 	try {
 		ExternalGpuCaptureIsolation();
+		BackgroundRecording();
+		RecordingQualityAndOwnership();
+		RecordingCpuQuality();
+		RecordingProfilerRestoration();
 		RetainedEvidenceModes();
 		QueryAllocationFailure();
 		CpuOnlyAndModeSwitch();

@@ -709,14 +709,83 @@ namespace VRDepthCullingTemporal
 #endif
 		}
 
+		struct CheckedNativeDepthReadbackCopy
+		{
+			static constexpr std::size_t kStagingBufferOffset = 0x18;
+			static constexpr std::size_t kElementCapacityOffset = 0x28;
+
+			static HRESULT Copy(const std::byte* a_buffer, void* a_destination, std::uint32_t a_stride, std::uint32_t a_count)
+			{
+				if (!a_buffer || !a_destination || a_stride != sizeof(std::uint32_t))
+					return E_INVALIDARG;
+				const auto capacity = ReadCullerField<std::uint32_t>(a_buffer, kElementCapacityOffset);
+				const auto count = a_count ? a_count : capacity;
+				if (!capacity || capacity > kMaximumObjects || count > capacity)
+					return E_INVALIDARG;
+				auto* staging = ReadCullerField<ID3D11Resource*>(a_buffer, kStagingBufferOffset);
+				auto* context = globals::d3d::context;
+				HRESULT result = E_POINTER;
+				if (context && staging) {
+					D3D11_MAPPED_SUBRESOURCE mapped{};
+					result = context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped);
+					if (SUCCEEDED(result)) {
+						const auto unmap = SKSE::stl::scope_exit([&]() { context->Unmap(staging, 0); });
+						if (mapped.pData) {
+							std::memcpy(a_destination, mapped.pData, count * sizeof(std::uint32_t));
+							return S_OK;
+						}
+						result = E_POINTER;
+					}
+				}
+				// Missing GPU evidence must not hide objects or reuse the previous batch.
+				std::fill_n(static_cast<std::uint32_t*>(a_destination), count, 1u);
+				return result;
+			}
+
+			static void thunk(void*, const std::byte* a_buffer, void* a_destination, std::uint32_t a_stride, std::uint32_t a_count)
+			{
+				lastResult = Copy(a_buffer, a_destination, a_stride, a_count);
+				if (FAILED(lastResult) && lastResult != lastReportedFailure) {
+					const auto reason = globals::d3d::device ? globals::d3d::device->GetDeviceRemovedReason() : E_POINTER;
+					logger::error("VR: native depth-culling readback failed; discarding visibility evidence. result=0x{:08X} deviceReason=0x{:08X}",
+						static_cast<std::uint32_t>(lastResult), static_cast<std::uint32_t>(reason));
+				}
+				lastReportedFailure = lastResult;
+			}
+
+			static void Install()
+			{
+				if (installed)
+					return;
+				// Only replace the verified VR culler call; other native readers keep their ABI.
+				const auto callsite = REL::Offset(0x13562A6).address();
+				if (!REL::verify_code(callsite, REL::make_pattern<"E8 05 AF A6 FF">()) ||
+					!REL::verify_code(REL::Offset(0xDC11B0).address(), REL::make_pattern<"48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57">())) {
+					logger::error("VR: checked native depth readback not installed because its callsite or helper was not recognized");
+					return;
+				}
+				stl::write_thunk_call<CheckedNativeDepthReadbackCopy>(callsite);
+				installed = true;
+			}
+			static inline bool installed = false;
+			static inline thread_local HRESULT lastResult = S_OK;
+			static inline thread_local HRESULT lastReportedFailure = S_OK;
+			static inline REL::Relocation<decltype(thunk)> func;
+		};
+
 		struct DepthCullingReadback
 		{
-			static void ReadNative(void* a_culler)
+			static bool ReadNative(void* a_culler)
 			{
 #ifdef DEVBENCH_BRIDGE_ENABLED
 				CS_PROFILE_CPU_SCOPE("VR::NativeDepthReadback");
 #endif
+				const auto previousResult = std::exchange(CheckedNativeDepthReadbackCopy::lastResult, E_PENDING);
+				const auto restoreResult = SKSE::stl::scope_exit([&]() {
+					CheckedNativeDepthReadbackCopy::lastResult = previousResult;
+				});
 				func(a_culler);
+				return SUCCEEDED(CheckedNativeDepthReadbackCopy::lastResult);
 			}
 
 			static void thunk(void* a_culler)
@@ -733,7 +802,10 @@ namespace VRDepthCullingTemporal
 				const auto policyEpoch = g_policyEpoch.load(std::memory_order_acquire);
 				const auto projection = CaptureReadbackProjection(cullingEpoch, policyEpoch);
 				const auto batch = ReadBatch(a_culler);
-				ReadNative(a_culler);
+				if (!ReadNative(a_culler)) {
+					ClearVisibilityHistory();
+					return;
+				}
 				if (ReadBatch(a_culler) == batch) {
 					RetainNativeVisibility(batch, consumed, projection);
 					RecoverHighRiskObjects(batch, consumed, projection);
@@ -848,6 +920,7 @@ namespace VRDepthCullingTemporal
 			return;
 		}
 
+		CheckedNativeDepthReadbackCopy::Install();
 		const auto readbackCallsite = REL::Offset(0x132208B).address();
 		const auto renderCallsite =
 			REL::RelocationID(100421, 107139).address() + REL::Relocate(0x3B1, 0);

@@ -12,6 +12,10 @@
 #include <type_traits>
 #include <utility>
 
+constexpr std::int32_t S_OK = 0;
+constexpr std::int32_t E_PENDING = static_cast<std::int32_t>(0x8000000Au);
+constexpr bool SUCCEEDED(std::int32_t a_result) { return a_result >= 0; }
+
 namespace
 {
 	void Require(bool a_condition, const char* a_message)
@@ -115,6 +119,16 @@ namespace REL
 namespace SKSE
 {
 	inline constexpr unsigned RUNTIME_VR_1_4_15 = 1415;
+	namespace stl
+	{
+		template <class Callback>
+		struct scope_exit
+		{
+			Callback callback;
+			explicit scope_exit(Callback a_callback) : callback(std::move(a_callback)) {}
+			~scope_exit() { callback(); }
+		};
+	}
 }
 
 namespace logger
@@ -164,6 +178,10 @@ namespace VRDepthCullingTemporal
 	namespace
 	{
 		namespace SubmissionPolicy = VRDepthCullingSubmissionPolicy;
+		struct CheckedNativeDepthReadbackCopy
+		{
+			static inline std::int32_t lastResult = S_OK;
+		};
 		using SubmissionPolicy::Reason;
 		SubmissionPolicy::Handoff g_handoff;
 		SubmissionPolicy::ReadbackProjection g_pendingReadbackProjection;
@@ -291,6 +309,7 @@ namespace
 		};
 		DepthCullingReadback::func = [](void*) {
 			++nativeReadbacks;
+			CheckedNativeDepthReadbackCopy::lastResult = S_OK;
 			if (duringReadback)
 				duringReadback();
 		};
@@ -341,6 +360,15 @@ namespace
 		Require(g_visibilityHistory.Size() == 0 && retentionCalls == 0 && validRecoveries == 0,
 			"Replaced readback batch reused visibility history");
 		Reset(Mode::Balanced);
+		SeedVisibilityHistory();
+		WarmProducer();
+		DepthCullingRender::thunk(&shader, 37);
+		duringReadback = [] { CheckedNativeDepthReadbackCopy::lastResult = -1; };
+		DepthCullingReadback::thunk(&shader);
+		Require(g_visibilityHistory.Size() == 0 && retentionCalls == 0 && validRecoveries == 0 &&
+					g_pendingReadbackProjection.camera == 0,
+			"Failed native readback published projection, retained history or attempted recovery");
+		Reset(Mode::Balanced);
 		WarmProducer();
 		DepthCullingRender::thunk(&shader, 37);
 		DepthCullingReadback::thunk(&shader);
@@ -349,6 +377,28 @@ namespace
 						g_cullingEpoch.load(), g_policyEpoch.load()) == Reason::None &&
 					SubmissionPolicy::Matches(retainedProjection, 1, g_cullingEpoch.load(), g_policyEpoch.load()),
 			"Visibility retention lost the current native handoff or ran after recovery");
+	}
+
+	void TestReadbackOwnership()
+	{
+		Reset(Mode::Balanced);
+		duringReadback = [] {
+			if (nativeReadbacks == 1) {
+				CheckedNativeDepthReadbackCopy::lastResult = -1;
+				Require(DepthCullingReadback::ReadNative(nullptr), "Nested successful read failed");
+			}
+		};
+		Require(!DepthCullingReadback::ReadNative(nullptr), "Nested success erased the outer read failure");
+		Reset(Mode::Balanced);
+		SeedVisibilityHistory();
+		auto shader = Shader();
+		WarmProducer();
+		DepthCullingRender::thunk(&shader, 37);
+		DepthCullingReadback::func = [](void*) {};
+		DepthCullingReadback::thunk(&shader);
+		Require(g_visibilityHistory.Size() == 0 && retentionCalls == 0 && validRecoveries == 0 &&
+					g_pendingReadbackProjection.camera == 0,
+			"Unobserved native copy was accepted as fresh visibility evidence");
 	}
 
 	void TestReverseZRouting()
@@ -491,7 +541,8 @@ int main()
 	TestPreparationBoundaries(false);
 	TestPreparationBoundaries(true);
 	TestVisibilityLifecycle();
+	TestReadbackOwnership();
 	TestReverseZRouting();
 	TestRegistrationAndUnrelatedEvents();
-	std::puts("Passed 8 map-close, culling epoch, history and depth-routing integration cases");
+	std::puts("Passed map-close, readback ownership, culling epoch, history and depth-routing integration cases");
 }

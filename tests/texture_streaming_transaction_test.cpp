@@ -1,5 +1,6 @@
 #include "Features/TextureStreaming/Diagnostics.h"
 #include "Features/TextureStreaming/GeometryDemand.h"
+#include "Features/TextureStreaming/RestorationQueue.h"
 #include "Features/TextureStreaming/WorkSchedule.h"
 #include "commonlib_d3d_bridge_fake.h"
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -26,6 +28,7 @@ struct D3D11_QUERY_DESC
 {
 	unsigned Query, MiscFlags;
 };
+constexpr std::size_t maximumReducedTextures = 512;
 constexpr auto uploadBytesPerFrame = 4 * Policy::MiB;
 #define CS_GPU_PASS(name) ((void)0)
 std::uint64_t clockNow = 10000;
@@ -127,7 +130,8 @@ enum class ReadKind
 struct TestUpload
 {
 	ResourcePointer texture, view, copySource;
-	unsigned advances = 0;
+	unsigned advances = 0, lastFirstMip = UINT32_MAX;
+	std::uint64_t transferAllowance = 0;
 	HRESULT result = S_FALSE;
 	bool submitted = false;
 	HRESULT Begin(Device*, const TextureDescription&, int, unsigned)
@@ -139,14 +143,17 @@ struct TestUpload
 	{
 		return Begin(device, full, srv, drop);
 	}
-	HRESULT Advance(Context*, int, std::uint64_t)
+	HRESULT Advance(Context*, int, std::uint64_t bytes, unsigned firstMip = 0)
 	{
 		++advances;
+		transferAllowance += submitted ? 0 : bytes;
+		lastFirstMip = firstMip;
 		return result;
 	}
-	HRESULT AdvanceCopy(Context*, std::uint64_t)
+	HRESULT AdvanceCopy(Context*, std::uint64_t bytes)
 	{
 		++advances;
+		transferAllowance += submitted ? 0 : bytes;
 		return result;
 	}
 };
@@ -164,12 +171,13 @@ struct ReadResult
 		unsigned drop = 1;
 		ReadKind kind = ReadKind::Restore;
 		std::string path = "textures/test.dds";
-		bool preparationReservation = false;
+		bool preparationReservation = false, queuedBehindUpload = false;
 		DevicePointer device;
 	} request;
 	TestUpload preparedUpload;
 	ResourcePointer preparedRetirement;
 	std::shared_ptr<int> image = std::make_shared<int>();
+	unsigned imageFirstMip = 0;
 	std::string error;
 	std::uint64_t headerHash = 0, fileBytes = 0, sourceBytesRead = 0;
 };
@@ -205,7 +213,7 @@ struct TextureStreaming
 			void* current = nullptr;
 			void* currentView = nullptr;
 			unsigned drop = 0, demanded = 2, cappedDrop = 0, demandCalls = 0;
-			bool sourceValidated = false, protectedConsumer = false;
+			bool sourceValidated = false, protectedConsumer = false, previewProtected = false;
 			std::uint64_t headerHash = 0, fileBytes = 0, retryAfter = 0;
 			TextureDescription full;
 			int view = 0;
@@ -227,6 +235,8 @@ struct TextureStreaming
 			std::optional<ReadResult> Poll() { return std::exchange(result, std::nullopt); }
 		} reader;
 		bool reading = false, enabled = true;
+		std::uint64_t readingSerial = 0;
+		StreamingTextures::RestorationQueue<maximumReducedTextures> restorations;
 		std::uint64_t epoch = 1, cancelled = 0, admissionDeferrals = 0;
 		std::uint64_t sourceBytesRead = 0, sourceHeaderReads = 0, sourcePayloadReads = 0;
 		unsigned terrainRetiredReductions = 0;
@@ -278,6 +288,9 @@ struct TextureStreaming
 			work.upload.view.Reset();
 			work.context->End(work.retirement.Get());
 		}
+		std::unordered_set<std::uint64_t> reducedRecords;
+		void ServicePreparation();
+		void ServiceUpload();
 		void ServiceTransaction();
 	};
 };
@@ -653,12 +666,13 @@ void CheckPreparedDemandFreshness()
 void CheckPreparedResults()
 {
 	Engine engine;
-	auto state = MakeState(engine, 2, 0, 0);
+	auto state = MakeState(engine, 2, 1, 1);
 	state.transaction.reset();
 	state.reading = true;
 	state.reader.result.emplace();
 	auto& result = *state.reader.result;
-	result.request.drop = 0;
+	result.request.drop = 1;
+	result.imageFirstMip = 1;
 	result.request.preparationReservation = true;
 	result.request.device.value = globals::d3d::device;
 	result.preparedUpload.texture.value = &engine;
@@ -667,7 +681,7 @@ void CheckPreparedResults()
 	Memory::Get().allowReservation = false;
 	globals::d3d::device->creationResult = -1;
 	state.ServiceTransaction();
-	Require(state.transaction && state.transaction->resourcesReady && state.transaction->upload.advances == 1 &&
+	Require(state.transaction && state.transaction->resourcesReady && state.transaction->upload.advances == 1 && state.transaction->upload.lastFirstMip == 1 &&
 				!Memory::Get().reservationCalls && !state.failures,
 		"Required preparation re-created resources, re-admitted memory or added a second worker polling cycle");
 	state = MakeState(engine, 2, 0, 0);
@@ -675,6 +689,123 @@ void CheckPreparedResults()
 	state.ServiceTransaction();
 	Require(!state.transaction && state.cancelled == 1 && !Memory::Get().reservationCalls,
 		"Prepared work from a different device reached upload admission");
+}
+
+void PrepareAhead(TextureStreaming::State& state, Engine& engine)
+{
+	auto& record = state.records[43];
+	record = state.records.at(42);
+	record.engine = &engine;
+	record.source = std::make_shared<Source>(&engine);
+	record.current = engine.texture;
+	record.currentView = engine.resourceView;
+	record.drop = 2;
+	record.demanded = 0;
+	state.reading = true;
+	state.readingSerial = 43;
+	auto& result = state.reader.result.emplace();
+	result.request.serial = 43;
+	result.request.epoch = state.epoch;
+	result.request.drop = 0;
+	result.request.preparationReservation = true;
+	result.request.device.value = globals::d3d::device;
+	result.preparedUpload.texture.value = result.preparedUpload.view.value = result.preparedRetirement.value = &engine;
+}
+
+void CheckPreparationPipeline()
+{
+	Engine activeEngine, aheadEngine;
+	auto state = MakeState(activeEngine, 2, 0, 0);
+	state.ServiceTransaction();
+	state.transaction->upload.submitted = true;
+	const auto allowance = state.transaction->upload.transferAllowance;
+	PrepareAhead(state, aheadEngine);
+	state.ServiceTransaction();
+	Require(state.reading && state.reader.result && state.transaction->payload.request.serial == 42 &&
+				state.transaction->upload.transferAllowance == allowance,
+		"Ready look-ahead work replaced an active upload or a fence poll spent transfer allowance");
+	state.transaction->upload.result = S_OK;
+	const auto reservations = Memory::Get().reservationCalls;
+	++globals::state->frameCount;
+	state.ServiceTransaction();
+	Require(state.publications == 1 && state.transaction && state.transaction->payload.request.serial == 43 &&
+				!state.reading && !state.readingSerial && !state.reader.result,
+		"A ready preparation added an idle owner frame after upload completion");
+	Require(state.transaction->upload.advances == 1 && state.transaction->upload.transferAllowance == uploadBytesPerFrame &&
+				Memory::Get().reservationCalls == reservations && state.retirements[0] && state.retirements[0]->oldTexture,
+		"Handoff repeated admission, changed transfer allowance or released unretired old resources");
+	state = MakeState(activeEngine, 2, 0, 0);
+	state.ServiceTransaction();
+	PrepareAhead(state, aheadEngine);
+	state.transaction->upload.result = E_UNEXPECTED;
+	state.ServiceTransaction();
+	Require(state.reading && state.reader.result && !state.transaction && state.HasRetirements(),
+		"A partial-transfer failure spent a second transfer allowance in the same owner tick");
+	++globals::state->frameCount;
+	state.ServiceTransaction();
+	Require(state.transaction && state.transaction->payload.request.serial == 43 && !state.reading,
+		"A safely retained preparation did not resume after partial-transfer failure");
+	state = MakeState(activeEngine, 2, 0, 0);
+	state.ServiceTransaction();
+	state.transaction->upload.submitted = true;
+	state.transaction->upload.result = S_OK;
+	PrepareAhead(state, aheadEngine);
+	++state.reader.result->request.epoch;
+	state.ServiceTransaction();
+	Require(state.publications == 1 && state.cancelled == 1 && !state.transaction && !state.reading && !state.reader.result &&
+				state.HasRetirements(),
+		"An obsolete look-ahead result reached upload or stranded its private reservation");
+	state = MakeState(activeEngine, 0, 1, 2);
+	for (unsigned id = 0; id < maximumReducedTextures; ++id)
+		state.reducedRecords.insert(id + 100);
+	state.ServiceTransaction();
+	Require(!state.transaction && state.cancelled == 1 && !Memory::Get().reservationCalls &&
+				state.diagnostics.lastBlock == Block::ReducedLimit,
+		"Changed reduced capacity was not revalidated before the first transfer");
+}
+
+void CheckLookaheadPriority()
+{
+	Engine engine;
+	for (const unsigned target : { 0u, 1u }) {
+		for (const unsigned priority : { 1u, 2u, 3u }) {
+			auto state = MakeState(engine, 2, target, 2);
+			state.transaction->payload.request.queuedBehindUpload = true;
+			state.restorations.Observe({ priority, 1, 1, 0, 99 }, clockNow);
+			state.ServiceTransaction();
+			Require((state.cancelled == 1) == (priority > 1) &&
+						(state.transaction.has_value() == (priority == 1)),
+				"Prepared optional work ignored a newly known required restore or churned at equal priority");
+			if (priority > 1)
+				Require(!Memory::Get().reservationCalls && !globals::d3d::context->fences,
+					"Yielded private preparation issued graphics work or repeated admission");
+		}
+	}
+	auto reduction = MakeState(engine, 0, 1, 2);
+	reduction.transaction->payload.request.queuedBehindUpload = true;
+	reduction.restorations.Observe({ 1, 1, 1, 0, 99 }, clockNow);
+	reduction.ServiceTransaction();
+	Require(!reduction.transaction && reduction.cancelled == 1 && !Memory::Get().reservationCalls,
+		"A prepared reduction bypassed a known restoration");
+	auto state = MakeState(engine, 2, 0, 0);
+	state.transaction->payload.request.queuedBehindUpload = true;
+	state.restorations.Observe({ 2, 64, 1, 0, 99 }, clockNow);
+	state.ServiceTransaction();
+	Require(state.transaction && !state.cancelled, "Required look-ahead work churned behind another required restore");
+	state.restorations.Observe({ 3, 1, 1, 0, 100 }, clockNow);
+	state.ServiceTransaction();
+	Require(state.transaction && !state.cancelled, "A priority change discarded an already started transfer");
+	state = MakeState(engine, 2, 0, 0);
+	state.transaction->payload.request.queuedBehindUpload = true;
+	state.restorations.Observe({ 3, 1, 1, 0, 99 }, clockNow);
+	state.ServiceTransaction();
+	Require(!state.transaction && state.cancelled == 1, "A private required preparation bypassed a known preview restore");
+	state = MakeState(engine, 2, 0, 0);
+	state.records.at(42).previewProtected = true;
+	state.transaction->payload.request.queuedBehindUpload = true;
+	state.restorations.Observe({ 3, 64, 1, 0, 99 }, clockNow);
+	state.ServiceTransaction();
+	Require(state.transaction && !state.cancelled, "An equal-priority preview preparation churned at handoff");
 }
 
 int main()
@@ -690,6 +821,8 @@ int main()
 		CheckPreparedCancellation();
 		CheckPreparedDemandFreshness();
 		CheckPreparedResults();
+		CheckPreparationPipeline();
+		CheckLookaheadPriority();
 		std::cout << "PASS: transaction demand reuse, required/optional admission, freshness, revalidation and failure paths\n";
 		return 0;
 	} catch (const std::exception& error) {

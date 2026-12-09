@@ -5,6 +5,7 @@
 #include <DirectXTex.h>
 #include <cstdint>
 #include <d3d11.h>
+#include <optional>
 #include <span>
 #include <wrl/client.h>
 
@@ -26,9 +27,16 @@ namespace StreamingTextures
 		std::uint32_t engineWidth = 0, std::uint32_t engineHeight = 0, std::uint32_t engineMips = 0);
 	bool Suitable(const D3D11_TEXTURE2D_DESC& texture, const D3D11_SHADER_RESOURCE_VIEW_DESC& view);
 	std::uint64_t LogicalBytes(const D3D11_TEXTURE2D_DESC& full, std::uint32_t drop);
-	bool MatchesDDS(const DirectX::ScratchImage& image, const D3D11_TEXTURE2D_DESC& full);
+	bool MatchesDDS(const DirectX::ScratchImage& image, const D3D11_TEXTURE2D_DESC& full, std::uint32_t firstMip = 0);
 	/** Validate a bounded DDS header and source length before discarding resident top mips. */
 	bool MatchesDDSHeader(std::span<const std::uint8_t> header, std::uint64_t fileBytes, const D3D11_TEXTURE2D_DESC& full);
+	struct DDSRange
+	{
+		std::uint64_t offset = 0, bytes = 0;
+	};
+	/** Validate the full source before selecting a tightly packed BC mip range. */
+	std::optional<DDSRange> DDSRangeForMips(std::span<const std::uint8_t> header, std::uint64_t fileBytes,
+		const D3D11_TEXTURE2D_DESC& full, std::uint32_t firstMip, std::uint32_t endMip);
 
 	/** Keep available engine dimensions consistent with the current GPU resource. */
 	template <class Texture>
@@ -54,7 +62,7 @@ namespace StreamingTextures
 		bool submitted = false;
 		HRESULT Begin(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& full, D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc, std::uint32_t skip);
 		/** Upload at most the byte budget, without modifying context bindings. */
-		HRESULT Advance(ID3D11DeviceContext* context, const DirectX::ScratchImage& source, std::uint64_t bytes);
+		HRESULT Advance(ID3D11DeviceContext* context, const DirectX::ScratchImage& source, std::uint64_t bytes, std::uint32_t sourceFirstMip = 0);
 		/** Allocate a smaller replacement for compatible lower mips already resident on this device. */
 		HRESULT BeginCopy(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& full, D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc,
 			std::uint32_t skip, ID3D11Resource* source, std::uint32_t sourceDrop);
@@ -62,7 +70,7 @@ namespace StreamingTextures
 		HRESULT AdvanceCopy(ID3D11DeviceContext* context, std::uint64_t bytes);
 
 	private:
-		HRESULT Transfer(ID3D11DeviceContext* context, const DirectX::ScratchImage* source, std::uint64_t bytes);
+		HRESULT Transfer(ID3D11DeviceContext* context, const DirectX::ScratchImage* source, std::uint64_t bytes, std::uint32_t sourceFirstMip = 0);
 	};
 	/** Require a multithreaded device and native concurrent object creation. */
 	bool SupportsConcurrentCreation(ID3D11Device* device);

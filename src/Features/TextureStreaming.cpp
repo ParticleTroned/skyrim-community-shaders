@@ -11,6 +11,7 @@
 #include "TextureStreaming/Preview.h"
 #include "TextureStreaming/RestorationCache.h"
 #include "TextureStreaming/RestorationPriority.h"
+#include "TextureStreaming/RestorationQueue.h"
 #include "TextureStreaming/Settings.h"
 #include "TextureStreaming/TextureData.h"
 #include "TextureStreaming/WorkSchedule.h"
@@ -34,6 +35,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -261,7 +263,7 @@ namespace
 		ComPtr<ID3D11Resource> copySource;
 		D3D11_SHADER_RESOURCE_VIEW_DESC view{};
 		std::uint32_t sourceDrop = 0;
-		bool sourceValidated = false;
+		bool sourceValidated = false, queuedBehindUpload = false;
 #ifdef TRACY_SUPPORT
 		std::uint64_t traceId = 0, traceWaitingSince = 0;
 		std::optional<std::uint64_t> traceRequiredSince, traceEligibleSince;
@@ -277,6 +279,7 @@ namespace
 		StreamingTextures::TexturePixels image;
 		StreamingTextures::Upload preparedUpload;
 		ComPtr<ID3D11Query> preparedRetirement;
+		std::uint32_t imageFirstMip = 0;
 		std::uint64_t headerHash = 0, fileBytes = 0;
 		std::string error;
 
@@ -298,7 +301,7 @@ namespace
 		const auto waiting = request.traceWaitingSince && now >= request.traceWaitingSince ? now - request.traceWaitingSince : 0;
 		std::array<char, 2048> buffer;
 		const auto message = std::snprintf(buffer.data(), buffer.size(),
-			"TextureStreaming::Request id=%llu serial=%llu epoch=%llu phase=%.*s kind=%s residentDrop=%u drop=%u priority=%u demandObserved=%u demandedDrop=%u allowedDrop=%u admissionObserved=%u required=%u fullBytes=%llu requestedBytes=%llu cacheGeneration=%llu waitObserved=%u waitMs=%llu requiredWaitObserved=%u requiredWaitMs=%llu eligibleWaitObserved=%u eligibleWaitMs=%llu resultKnown=%u cacheHit=%u completedReadBytes=%llu fileBytes=%llu pixelBytes=%llu error=%.*s path=%.*s",
+			"TextureStreaming::Request id=%llu serial=%llu epoch=%llu phase=%.*s kind=%s residentDrop=%u drop=%u priority=%u demandObserved=%u demandedDrop=%u allowedDrop=%u admissionObserved=%u required=%u fullBytes=%llu requestedBytes=%llu cacheGeneration=%llu waitObserved=%u waitMs=%llu requiredWaitObserved=%u requiredWaitMs=%llu eligibleWaitObserved=%u eligibleWaitMs=%llu resultKnown=%u cacheHit=%u completedReadBytes=%llu fileBytes=%llu payloadFirstMip=%u pixelBytes=%llu error=%.*s path=%.*s",
 			static_cast<unsigned long long>(request.traceId), static_cast<unsigned long long>(request.serial), static_cast<unsigned long long>(request.epoch),
 			static_cast<int>(std::min<std::size_t>(phase.size(), 64)), phase.empty() ? "" : phase.data(), request.kind == ReadKind::Restore ? "restore" : "validate",
 			request.traceResidentDrop, request.drop, request.tracePriority, static_cast<unsigned>(request.traceDemandedDrop != UINT32_MAX), request.traceDemandedDrop, request.traceAllowedDrop,
@@ -309,6 +312,7 @@ namespace
 			static_cast<unsigned>(request.traceEligibleSince.has_value()), static_cast<unsigned long long>(request.traceEligibleSince && now >= *request.traceEligibleSince ? now - *request.traceEligibleSince : 0),
 			static_cast<unsigned>(result != nullptr), static_cast<unsigned>(result && result->cacheHit),
 			static_cast<unsigned long long>(result ? result->sourceBytesRead : 0), static_cast<unsigned long long>(result ? result->traceFileBytes : 0),
+			result && result->image ? result->imageFirstMip : UINT32_MAX,
 			static_cast<unsigned long long>(result && result->image ? result->image->GetPixelsSize() : 0),
 			result ? static_cast<int>(std::min<std::size_t>(result->error.size(), 256)) : 0, result ? result->error.c_str() : "",
 			static_cast<int>(std::min<std::size_t>(request.path.size(), 260)), request.path.c_str());
@@ -360,18 +364,27 @@ namespace
 		ReadResult result;
 		result.request = std::move(request);
 		try {
+			if (result.request.kind == ReadKind::Restore &&
+				(result.request.drop >= result.request.full.MipLevels || result.request.drop > Policy::MaximumDrop))
+				throw std::runtime_error("DDS restoration mip range is invalid");
 			const auto memory = CheckReaderMemory(cache);
+			StreamingTextures::RestorationCache::Payload cached;
 			if (result.request.kind == ReadKind::Restore && memory.cacheHealthy) {
-				{
 #ifdef TRACY_SUPPORT
-					ZoneScopedN("TextureStreaming::CacheLookup");
+				ZoneScopedN("TextureStreaming::CacheLookup");
 #endif
-					result.image = cache.Find(result.request.serial, result.request.path, result.request.full, result.request.cacheGeneration);
+				cached = cache.FindPayload(result.request.serial, result.request.path, result.request.full, result.request.cacheGeneration, result.request.drop);
 #ifdef TRACY_SUPPORT
-					ZoneValue(result.image ? result.image->GetPixelsSize() : 0);
+				ZoneValue(cached.image ? cached.image->GetPixelsSize() : 0);
 #endif
-				}
-				if (result.image) {
+				if (cached.image && cached.firstMip <= result.request.drop) {
+					result.image = std::move(cached.image);
+					result.imageFirstMip = cached.firstMip;
+					result.headerHash = cached.headerHash;
+					result.fileBytes = cached.fileBytes;
+#ifdef TRACY_SUPPORT
+					result.traceFileBytes = cached.fileBytes;
+#endif
 #if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 					result.cacheHit = true;
 #endif
@@ -399,119 +412,129 @@ namespace
 #ifdef TRACY_SUPPORT
 			result.traceFileBytes = size;
 #endif
+			if (cached.image && cached.fileBytes != size) {
+				cache.Invalidate(result.request.serial, result.request.cacheGeneration);
+				cached = {};
+			}
 			if (size < 128 || size > Policy::MaximumPayloadBytes)
 				throw std::runtime_error("DDS payload exceeds the bounded reader contract");
-			if (result.request.kind == ReadKind::ValidateSource) {
-				std::array<std::uint8_t, 148> header{};
-				const auto count = std::min<std::size_t>(size, header.size());
-				bool success;
-				{
-#ifdef TRACY_SUPPORT
-					ZoneScopedN("TextureStreaming::ReadHeader");
-					ZoneValue(count);
-#endif
-					success = stream.read(header.data(), static_cast<std::uint32_t>(count));
-#ifdef TRACY_SUPPORT
-					const std::string_view outcome = success ? "complete" : "failed; delivered byte count unavailable";
-					ZoneText(outcome.data(), outcome.size());
-#endif
-				}
-				if (!success)
-					throw std::runtime_error("DDS source header read was incomplete");
-#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
-				result.sourceBytesRead = count;
-#endif
-#ifdef TRACY_SUPPORT
-				StreamingTextures::TracyDiagnostics::SourceRead(count);
-#endif
-#ifdef DEVBENCH_BRIDGE_ENABLED
-				asset.Bytes(count);
-				asset.Result(true);
-#endif
-				result.headerHash = StreamingTextures::HeaderHash(std::span(header.data(), count));
-				result.fileBytes = size;
-				if (!StreamingTextures::MatchesDDSHeader(std::span(header.data(), count), size, result.request.full))
-					throw std::runtime_error("DDS source header no longer matches the original texture contract");
-				return result;
-			}
-			if (memory.availableCommit < Policy::SystemMemoryReserveBytes + 2 * size)
-				throw std::runtime_error("Insufficient system commit headroom for DDS restoration");
-			auto bytes = [&] {
-#ifdef TRACY_SUPPORT
-				ZoneScopedN("TextureStreaming::AllocateReadBuffer");
-				ZoneValue(size);
-#endif
-				return std::vector<std::uint8_t>(size);
-			}();
-#ifdef TRACY_SUPPORT
-			StreamingTextures::TracyDiagnostics::PayloadAllocation bufferMemory(bytes.capacity(), StreamingTextures::TracyDiagnostics::PayloadKind::ReadBuffer);
-#endif
+			std::array<std::uint8_t, 148> header{};
+			const auto headerBytes = std::min<std::size_t>(size, header.size());
 			{
 #ifdef TRACY_SUPPORT
-				ZoneScopedN("TextureStreaming::ReadPayload");
-				ZoneValue(size);
+				ZoneScopedN("TextureStreaming::ReadHeader");
+				ZoneValue(headerBytes);
 #endif
-#ifdef DEVBENCH_BRIDGE_ENABLED
-				CSX::Diagnostics::Stutters::AssetScope read(CSX::Diagnostics::Stutters::AssetKind::Texture, {}, "TextureStreaming::ReadPayload");
-#endif
-				const bool success = stream.read(bytes.data(), size);
-#ifdef TRACY_SUPPORT
-				const std::string_view outcome = success ? "complete" : "failed; delivered byte count unavailable";
-				ZoneText(outcome.data(), outcome.size());
-#endif
-#ifdef DEVBENCH_BRIDGE_ENABLED
-				read.Result(success);
-				if (success)
-					read.Bytes(size);
-#endif
-				if (!success)
-					throw std::runtime_error("DDS source read was incomplete");
+				if (!stream.read(header.data(), static_cast<std::uint32_t>(headerBytes)))
+					throw std::runtime_error("DDS source header read was incomplete");
 			}
 #if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
-			result.sourceBytesRead = size;
+			result.sourceBytesRead = headerBytes;
 #endif
 #ifdef TRACY_SUPPORT
-			StreamingTextures::TracyDiagnostics::SourceRead(size);
+			StreamingTextures::TracyDiagnostics::SourceRead(headerBytes);
 #endif
+			const std::span<const std::uint8_t> headerSpan(header.data(), headerBytes);
+			result.headerHash = StreamingTextures::HeaderHash(headerSpan);
+			result.fileBytes = size;
+			// Observed source changes invalidate retained tails even if this upgrade fails.
+			if (cached.image && cached.headerHash != result.headerHash) {
+				cache.Invalidate(result.request.serial, result.request.cacheGeneration);
+				cached = {};
+			}
+			if (result.request.kind == ReadKind::ValidateSource) {
+				if (!StreamingTextures::MatchesDDSHeader(headerSpan, size, result.request.full))
+					throw std::runtime_error("DDS source header no longer matches the original texture contract");
 #ifdef DEVBENCH_BRIDGE_ENABLED
-			asset.Bytes(size);
+				asset.Bytes(headerBytes);
+				asset.Result(true);
 #endif
-			if (!StreamingTextures::MatchesDDSHeader(bytes, size, result.request.full))
-				throw std::runtime_error("DDS source no longer matches the original texture contract");
+				return result;
+			}
+			const auto endMip = cached.image ? cached.firstMip : result.request.full.MipLevels;
+			const auto range = StreamingTextures::DDSRangeForMips(headerSpan, size, result.request.full, result.request.drop, endMip);
+			if (!range)
+				throw std::runtime_error("DDS source no longer matches the restoration range contract");
+			const auto pixelBytes = StreamingTextures::LogicalBytes(result.request.full, result.request.drop);
+			if (!pixelBytes || memory.availableCommit < Policy::SystemMemoryReserveBytes + pixelBytes)
+				throw std::runtime_error("Insufficient system commit headroom for DDS restoration");
 #ifdef TRACY_SUPPORT
 			auto image = std::make_shared<StreamingTextures::TracyDiagnostics::Pixels>();
 #else
 			auto image = std::make_shared<DirectX::ScratchImage>();
 #endif
-			HRESULT hr;
 			{
 #ifdef TRACY_SUPPORT
-				ZoneScopedN("TextureStreaming::LoadDDS");
-				ZoneValue(bytes.size());
+				ZoneScopedN("TextureStreaming::AllocateMipPayload");
+				ZoneValue(pixelBytes);
 #endif
-#ifdef DEVBENCH_BRIDGE_ENABLED
-				CSX::Diagnostics::Stutters::AssetScope decode(CSX::Diagnostics::Stutters::AssetKind::Texture, {}, "TextureStreaming::DecodeDDS");
-				decode.Bytes(bytes.size());
-#endif
-				hr = DirectX::LoadFromDDSMemory(bytes.data(), bytes.size(), DirectX::DDS_FLAGS_NONE, nullptr, *image);
-#ifdef DEVBENCH_BRIDGE_ENABLED
-				decode.Result(SUCCEEDED(hr), hr);
-#endif
+				const auto& full = result.request.full;
+				if (FAILED(image->Initialize2D(full.Format, full.Width >> result.request.drop, full.Height >> result.request.drop, 1, full.MipLevels - result.request.drop)) ||
+					image->GetPixelsSize() != pixelBytes)
+					throw std::runtime_error("DDS restoration payload allocation failed");
 			}
 #ifdef TRACY_SUPPORT
 			image->Track();
 #endif
-			if (FAILED(hr) || !StreamingTextures::MatchesDDS(*image, result.request.full))
+			// Legacy DDS probes include payload bytes that must not require a backward seek.
+			const auto prefixBytes = range->offset < headerBytes ? std::min<std::uint64_t>(range->bytes, headerBytes - range->offset) : 0;
+			const auto readBytes = range->bytes - prefixBytes;
+			{
+#ifdef TRACY_SUPPORT
+				ZoneScopedN("TextureStreaming::ReadPayload");
+				ZoneValue(readBytes);
+#endif
+				if (prefixBytes)
+					std::memcpy(image->GetPixels(), header.data() + range->offset, static_cast<std::size_t>(prefixBytes));
+				if (readBytes) {
+					const auto readOffset = range->offset + prefixBytes;
+					const auto position = stream.tell();
+					if (readOffset < position)
+						throw std::runtime_error("DDS mip range precedes the buffered source prefix");
+					if (readOffset > position)
+						stream.seek(static_cast<std::int32_t>(readOffset - position));
+					if (stream.tell() != readOffset)
+						throw std::runtime_error("DDS mip-range seek was incomplete");
+					if (!stream.read(image->GetPixels() + prefixBytes, static_cast<std::uint32_t>(readBytes)))
+						throw std::runtime_error("DDS mip-range payload read was incomplete");
+				}
+			}
+#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
+			result.sourceBytesRead += readBytes;
+#endif
+#ifdef TRACY_SUPPORT
+			StreamingTextures::TracyDiagnostics::SourceRead(readBytes);
+#endif
+			if (cached.image) {
+#ifdef TRACY_SUPPORT
+				ZoneScopedN("TextureStreaming::CopyCachedMips");
+#endif
+				for (auto mip = cached.firstMip; mip < result.request.full.MipLevels; ++mip) {
+					const auto* from = cached.image->GetImage(mip - cached.firstMip, 0, 0);
+					const auto* to = image->GetImage(mip - result.request.drop, 0, 0);
+					if (!from || !to || from->width != to->width || from->height != to->height || from->rowPitch != to->rowPitch || from->slicePitch != to->slicePitch)
+						throw std::runtime_error("Cached DDS tail no longer matches the restoration range");
+					std::memcpy(to->pixels, from->pixels, from->slicePitch);
+				}
+			}
+			if (!StreamingTextures::MatchesDDS(*image, result.request.full, result.request.drop))
 				throw std::runtime_error("DDS mip chain is invalid or incomplete");
 			result.image = std::move(image);
+			result.imageFirstMip = result.request.drop;
+#ifdef TRACY_SUPPORT
+			if (cached.image)
+				TraceRequest(result.request, "cache_upgrade", &result);
+#endif
 #ifdef DEVBENCH_BRIDGE_ENABLED
+			asset.Bytes(result.sourceBytesRead);
 			asset.Result(true);
 #endif
 			if (memory.cacheHealthy) {
 #ifdef TRACY_SUPPORT
 				ZoneScopedN("TextureStreaming::CacheStore");
 #endif
-				cache.Store(result.request.serial, result.request.path, result.request.full, result.image, result.request.cacheGeneration);
+				cache.Store(result.request.serial, result.request.path, result.request.full, result.image, result.request.cacheGeneration,
+					result.imageFirstMip, result.headerHash, result.fileBytes);
 			}
 		} catch (const std::exception& error) {
 			result.image.reset();
@@ -756,6 +779,8 @@ struct TextureStreaming::State
 	std::optional<Transaction> transaction;
 	std::array<std::optional<Transaction>, StreamingTextures::MaximumPendingRetirements> retirements;
 	Reader reader;
+	std::uint64_t readingSerial = 0;
+	StreamingTextures::RestorationQueue<maximumReducedTextures> restorations;
 	std::optional<bool> concurrentCreation;
 #ifdef TRACY_SUPPORT
 	std::optional<std::uint64_t> traceConnection;
@@ -825,7 +850,10 @@ struct TextureStreaming::State
 	bool ReductionRequested() const noexcept;
 	StreamingTextures::InventoryWork InventoryMode() const;
 	void UpdateConfigurationDetail();
+	std::optional<StreamingTextures::RestorationPriority> EvaluateCandidate(std::uint64_t id, Record& record, Selection selection);
 	void Select(Deadline deadline, Selection selection);
+	void ServicePreparation();
+	void ServiceUpload();
 	void ServiceTransaction();
 	void CancelTransaction();
 	bool HasRetirements() const;
@@ -1388,9 +1416,117 @@ bool TextureStreaming::State::ReductionRequested() const noexcept
 	return enabled && (modes.continuous || (modes.onPressure && pressure.conserving));
 }
 
+std::optional<StreamingTextures::RestorationPriority> TextureStreaming::State::EvaluateCandidate(std::uint64_t id, Record& record, Selection selection)
+{
+	const auto now = GetTickCount64();
+	if (selection == Selection::Preview && !record.previewProtected)
+		return std::nullopt;
+	if (id == readingSerial || (transaction && transaction->payload.request.serial == id) || IsRetiring(id))
+		return std::nullopt;
+	if (record.source->rendererTexture != record.engine || REX::W32::AsReal(record.engine->texture) != record.current || REX::W32::AsReal(record.engine->resourceView) != record.currentView || record.engine->UAV) {
+		Defer(Block::SourceChanged, record);
+		return std::nullopt;
+	}
+	if (record.loadLifetime && !completeScan && enabled && !record.previewProtected)
+		return std::nullopt;
+	const auto demanded = Demand(record);
+	const auto target = Target(record, demanded);
+#ifdef TRACY_SUPPORT
+	bool traceEligible = false;
+	const SKSE::stl::scope_exit traceDetail([&] { TraceDetail(record, id, demanded, traceEligible); });
+#endif
+	if (record.sourceValidated && record.headerHash && record.rememberedDrop != record.distanceDrop && completeScan && record.consumers.verified == completeScan &&
+		!record.consumers.committed.empty() && !record.protectedConsumer) {
+		StreamingTextures::Origin origin;
+		if (StreamingTextures::ReadOrigin(record.current, origin) && !origin.protectedConsumer) {
+			StreamingTextures::LoadHooks::Remember(record.path, { record.full, record.distanceDrop, origin.requiredCategories, record.headerHash, record.fileBytes });
+			record.rememberedDrop = record.distanceDrop;
+		}
+	}
+	if (record.desired != target) {
+		record.desired = target;
+		record.stableSince = now;
+	}
+	if (record.drop == target) {
+		record.restorationWaitingSince = 0;
+		return std::nullopt;
+	}
+	if (target < record.drop) {
+		if (!record.restorationWaitingSince)
+			record.restorationWaitingSince = now;
+	} else {
+		record.restorationWaitingSince = 0;
+	}
+	if (now < record.retryAfter) {
+		Defer(Block::RetryBackoff, record);
+		return std::nullopt;
+	}
+	const bool refill = target < record.drop;
+	const bool required = demanded < record.drop;
+	if (!refill)
+		++diagnostics.shrinkCandidates;
+	else if (required)
+		++diagnostics.requiredRestoreCandidates;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (record.terrainConsumer) {
+		terrainInventoryDiagnostics.shrinkCandidates += !refill;
+		terrainInventoryDiagnostics.requiredRestoreCandidates += refill && required;
+	}
+#endif
+	if (refill && memory.priorityWork) {
+		Defer(Block::PriorityWork, record);
+		return std::nullopt;
+	}
+	if (!refill && (!completeScan || !frontier.empty() || now - record.stableSince < Policy::StableDemandMs)) {
+		Defer(!completeScan || !frontier.empty() ? Block::InventoryIncomplete : Block::DemandSettling, record);
+		return std::nullopt;
+	}
+	if (!record.drop) {
+		const auto pending = transaction ? records.find(transaction->payload.request.serial) : records.end();
+		const bool reducing = pending != records.end() && !pending->second.drop &&
+		                      transaction->payload.request.kind == ReadKind::ValidateSource;
+		if (reducedRecords.size() + reducing >= maximumReducedTextures) {
+			Defer(Block::ReducedLimit, record);
+			return std::nullopt;
+		}
+	}
+	if (!Memory::StreamingFits(memory.local.Budget, memory.local.CurrentUsage, memory.pendingBytes,
+			record.bytes[target], refill, required, memory.priorityWork, memory.recoveryDemandBytes, options.reserveMiB * Policy::MiB)) {
+		const bool softDemandBlocked = memory.recoveryDemandBytes && Memory::StreamingFits(memory.local.Budget,
+																		 memory.local.CurrentUsage, memory.pendingBytes, record.bytes[target], refill, required, memory.priorityWork, 0, options.reserveMiB * Policy::MiB);
+		Defer(softDemandBlocked ? Block::RecoveryHeadroom : Block::ReplacementHeadroom, record);
+		// Discovery must not turn transient in-flight overlap into a retry cooldown.
+		if (!reading && !transaction) {
+			record.retryAfter = now + 1000;
+			++admissionDeferrals;
+		}
+		return std::nullopt;
+	}
+	const auto saving = record.bytes[record.drop] - std::min(record.bytes[record.drop], record.bytes[target]);
+#ifdef TRACY_SUPPORT
+	traceEligible = true;
+#endif
+	const StreamingTextures::RestorationPriority priority{ StreamingTextures::RestorationPriority::Kind(refill, required, record.previewProtected),
+		record.restorationUrgency, record.restorationWaitingSince, saving, id };
+	return priority;
+}
+
 void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 {
-	if (reading || transaction || RetirementBackpressure() || !memory.Fresh(GetTickCount64())) {
+	unsigned visits = 0;
+#ifdef TRACY_SUPPORT
+	ZoneScopedN("TextureStreaming::Select");
+	const bool selectionBusy = reading || transaction.has_value();
+	const SKSE::stl::scope_exit traceSelection([&] {
+		TracyPlot("TextureStreaming::SelectionVisits", static_cast<std::int64_t>(visits));
+		TracyPlot("TextureStreaming::KnownRestores", static_cast<std::int64_t>(restorations.Size()));
+		TracyPlot("TextureStreaming::SelectionBusy", static_cast<std::int64_t>(selectionBusy));
+	});
+#endif
+	if (std::chrono::steady_clock::now() >= deadline)
+		return;
+	restorations.Begin(epoch);
+	if (((reading && selection != Selection::Reduced) || (transaction && selection == Selection::Preview)) || RetirementBackpressure() || !memory.Fresh(GetTickCount64())) {
 		diagnostics.Defer(reading ? Block::ReaderPending : transaction          ? (transaction->published ? Block::RetirementPending : Block::UploadPending) :
 													   RetirementBackpressure() ? Block::RetirementPending :
 																				  Block::StaleBudget);
@@ -1400,104 +1536,36 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 	bool selectedRefill = false;
 	StreamingTextures::RestorationPriority selectedPriority;
 	const auto now = GetTickCount64();
+
 	const auto consider = [&](std::uint64_t id, Record& record) {
-		if (selection == Selection::Preview && !record.previewProtected)
-			return;
-		if (IsRetiring(id))
-			return;
-		if (record.source->rendererTexture != record.engine || REX::W32::AsReal(record.engine->texture) != record.current) {
-			Defer(Block::SourceChanged, record);
-			return;
-		}
-		if (record.loadLifetime && !completeScan && enabled && !record.previewProtected)
-			return;
-		const auto demanded = Demand(record);
-		const auto target = Target(record, demanded);
-#ifdef TRACY_SUPPORT
-		bool traceEligible = false;
-		const SKSE::stl::scope_exit traceDetail([&] { TraceDetail(record, id, demanded, traceEligible); });
-#endif
-		if (record.sourceValidated && record.headerHash && record.rememberedDrop != record.distanceDrop && completeScan && record.consumers.verified == completeScan &&
-			!record.consumers.committed.empty() && !record.protectedConsumer) {
-			StreamingTextures::Origin origin;
-			if (StreamingTextures::ReadOrigin(record.current, origin) && !origin.protectedConsumer) {
-				StreamingTextures::LoadHooks::Remember(record.path, { record.full, record.distanceDrop, origin.requiredCategories, record.headerHash, record.fileBytes });
-				record.rememberedDrop = record.distanceDrop;
+		++visits;
+		if (const auto priority = EvaluateCandidate(id, record, selection)) {
+			restorations.Observe(*priority, now);
+			if (!selected || priority->BetterThan(selectedPriority, now)) {
+				selected = id;
+				selectedRefill = priority->kind != 0;
+				selectedPriority = *priority;
 			}
-		}
-		if (record.desired != target) {
-			record.desired = target;
-			record.stableSince = now;
-		}
-		if (record.drop == target) {
-			record.restorationWaitingSince = 0;
-			return;
-		}
-		if (target < record.drop) {
-			if (!record.restorationWaitingSince)
-				record.restorationWaitingSince = now;
 		} else {
-			record.restorationWaitingSince = 0;
-		}
-		if (now < record.retryAfter) {
-			Defer(Block::RetryBackoff, record);
-			return;
-		}
-		const bool refill = target < record.drop;
-		const bool required = demanded < record.drop;
-		if (!refill)
-			++diagnostics.shrinkCandidates;
-		else if (required)
-			++diagnostics.requiredRestoreCandidates;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		if (record.terrainConsumer) {
-			terrainInventoryDiagnostics.shrinkCandidates += !refill;
-			terrainInventoryDiagnostics.requiredRestoreCandidates += refill && required;
-		}
-#endif
-		if (refill && memory.priorityWork) {
-			Defer(Block::PriorityWork, record);
-			return;
-		}
-		if (!refill && (!completeScan || !frontier.empty() || now - record.stableSince < Policy::StableDemandMs)) {
-			Defer(!completeScan || !frontier.empty() ? Block::InventoryIncomplete : Block::DemandSettling, record);
-			return;
-		}
-		if (!record.drop && reducedRecords.size() >= maximumReducedTextures) {
-			Defer(Block::ReducedLimit, record);
-			return;
-		}
-		if (!Memory::StreamingFits(memory.local.Budget, memory.local.CurrentUsage, memory.pendingBytes,
-				record.bytes[target], refill, required, memory.priorityWork, memory.recoveryDemandBytes, options.reserveMiB * Policy::MiB)) {
-			const bool softDemandBlocked = memory.recoveryDemandBytes && Memory::StreamingFits(memory.local.Budget,
-																			 memory.local.CurrentUsage, memory.pendingBytes, record.bytes[target], refill, required, memory.priorityWork, 0, options.reserveMiB * Policy::MiB);
-			Defer(softDemandBlocked ? Block::RecoveryHeadroom : Block::ReplacementHeadroom, record);
-			record.retryAfter = now + 1000;
-			++admissionDeferrals;
-			return;
-		}
-		const auto saving = record.bytes[record.drop] - std::min(record.bytes[record.drop], record.bytes[target]);
-#ifdef TRACY_SUPPORT
-		traceEligible = true;
-#endif
-		const StreamingTextures::RestorationPriority priority{ refill ? (record.previewProtected ? 3u : required ? 2u :
-																												   1u) :
-																		0u,
-			record.restorationUrgency, record.restorationWaitingSince, saving, id };
-		if (!selected || priority.BetterThan(selectedPriority, now)) {
-			selected = id;
-			selectedRefill = refill;
-			selectedPriority = priority;
+			restorations.Forget(id);
 		}
 	};
+	if (!reading && selection != Selection::Full) {
+		if (const auto candidate = restorations.Best(now)) {
+			if (auto found = records.find(candidate->serial); found != records.end())
+				consider(found->first, found->second);
+			else
+				restorations.Forget(candidate->serial);
+		}
+	}
 	// Service the bounded reduced set first so refill demand cannot queue behind the full inventory.
 	auto reduced = reducedRecords.find(reducedCursor);
 	if (reduced == reducedRecords.end())
 		reduced = reducedRecords.begin();
-	for (unsigned count = 0; selection != Selection::Full && reduced != reducedRecords.end() && count < 64 && std::chrono::steady_clock::now() < deadline; ++count) {
+	for (unsigned count = 0; selection != Selection::Full && reduced != reducedRecords.end() && count < 64 && visits < 64 && std::chrono::steady_clock::now() < deadline; ++count) {
 		const auto id = *reduced++;
 		reducedCursor = reduced == reducedRecords.end() ? 0 : *reduced;
-		if (auto entry = records.find(id); entry != records.end())
+		if (auto entry = records.find(id); entry != records.end() && !restorations.Observed(id))
 			consider(id, entry->second);
 	}
 	auto entry = records.find(selectionCursor);
@@ -1517,10 +1585,26 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 	if (selection == Selection::Full && learning && entry == records.end())
 		learningRemaining = 0;
 
+	if (reading)
+		return;
+	if (selection == Selection::Full && restorations.Size())
+		return;
+	if (selection != Selection::Full) {
+		if (const auto candidate = restorations.Best(now)) {
+			// Cached priorities never authorize dispatch without this pass's validation.
+			if (!restorations.Observed(candidate->serial))
+				return;
+			selected = candidate->serial;
+			selectedRefill = true;
+			selectedPriority = *candidate;
+		}
+	}
 	if (!selected)
 		return;
+	restorations.Forget(selected);
 	auto& record = records.at(selected);
 	ReadRequest request{ selected, epoch, record.path, record.full, record.desired, selectedRefill ? ReadKind::Restore : ReadKind::ValidateSource };
+	request.queuedBehindUpload = transaction.has_value();
 #ifdef TRACY_SUPPORT
 	request.traceId = TracyIsConnected ? StreamingTextures::TracyDiagnostics::NextRequest() : 0;
 	request.traceResidentDrop = record.drop;
@@ -1536,6 +1620,7 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 #endif
 	if (!concurrentCreation.has_value())
 		concurrentCreation = StreamingTextures::SupportsConcurrentCreation(globals::d3d::device);
+	request.sourceValidated = !selectedRefill && record.sourceValidated;
 	if (*concurrentCreation) {
 		const auto demanded = Demand(record);
 		if (request.drop > Target(record, demanded))
@@ -1551,7 +1636,6 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 		request.device = globals::d3d::device;
 		request.view = record.view;
 		request.sourceDrop = record.drop;
-		request.sourceValidated = !selectedRefill && record.sourceValidated;
 		if (!selectedRefill)
 			request.copySource = record.current;
 #ifdef TRACY_SUPPORT
@@ -1562,7 +1646,7 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 		TraceRequest(request, "admitted");
 #endif
 	}
-	if (!request.device && !selectedRefill && record.sourceValidated) {
+	if (!transaction && !request.device && !selectedRefill && record.sourceValidated) {
 #ifdef TRACY_SUPPORT
 		TraceRequest(request, "queued_gpu_copy");
 #endif
@@ -1573,6 +1657,7 @@ void TextureStreaming::State::Select(Deadline deadline, Selection selection)
 		try {
 			reader.Start(std::move(request));
 			reading = true;
+			readingSerial = selected;
 			detail = selectedRefill ? "Preparing restoration mips or using RAM cache" : "Preparing a resident-mip reduction";
 		} catch (const std::exception& error) {
 			record.retryAfter = GetTickCount64() + 10000;
@@ -1831,17 +1916,12 @@ void TextureStreaming::State::CancelTransaction()
 	}
 }
 
-void TextureStreaming::State::ServiceTransaction()
+void TextureStreaming::State::ServicePreparation()
 {
-#ifdef TRACY_SUPPORT
-	ZoneScopedN("TextureStreaming::ServiceTransaction");
-#endif
-	ServiceRetirements();
-	if (RetirementBackpressure())
-		return;
-	if (reading) {
+	if (!transaction && reading) {
 		if (auto result = reader.Poll()) {
 			reading = false;
+			readingSerial = 0;
 #ifdef TRACY_SUPPORT
 			if (TracyIsConnected && !result->request.traceId) {
 				result->request.traceId = StreamingTextures::TracyDiagnostics::NextRequest();
@@ -1880,10 +1960,15 @@ void TextureStreaming::State::ServiceTransaction()
 			}
 		}
 	}
+}
+
+void TextureStreaming::State::ServiceUpload()
+{
 	if (!transaction)
 		return;
 	auto& work = *transaction;
 #ifdef TRACY_SUPPORT
+	ZoneScopedN("TextureStreaming::ServiceUpload");
 	ZoneValue(work.payload.request.traceId);
 #endif
 	auto* context = globals::d3d::context;
@@ -1924,6 +2009,11 @@ void TextureStreaming::State::ServiceTransaction()
 	work.payload.request.traceRequiredSince = record.traceDetail.requiredSince;
 	work.payload.request.traceEligibleSince = record.traceDetail.eligibleSince;
 #endif
+	if (!record.drop && target && reducedRecords.size() >= maximumReducedTextures) {
+		diagnostics.Defer(Block::ReducedLimit);
+		CancelTransaction();
+		return;
+	}
 	if (target > allowed) {
 #ifdef TRACY_SUPPORT
 		TraceGate(work, StreamingTextures::TracyDiagnostics::Gate::DemandRejected, E_ABORT);
@@ -1931,6 +2021,17 @@ void TextureStreaming::State::ServiceTransaction()
 #endif
 		CancelTransaction();
 		return;
+	}
+	if (!work.resourcesReady && work.payload.request.queuedBehindUpload) {
+		const auto priority = StreamingTextures::RestorationPriority::Kind(target < record.drop, demanded < record.drop, record.previewProtected);
+		if (const auto waiting = restorations.Best(GetTickCount64()); waiting && waiting->kind > priority) {
+#ifdef TRACY_SUPPORT
+			TraceRequest(work.payload.request, "lookahead_priority_yield", &work.payload);
+#endif
+			// Only private preparations may yield; submitted work retains its retirement path.
+			CancelTransaction();
+			return;
+		}
 	}
 	if (!work.reservation) {
 		const bool refill = target < record.drop;
@@ -1991,7 +2092,7 @@ void TextureStreaming::State::ServiceTransaction()
 			return work.upload.AdvanceCopy(context, uploadBytesPerFrame);
 		}
 		CS_GPU_PASS("TextureStreaming::Restore");
-		return work.payload.image ? work.upload.Advance(context, *work.payload.image, uploadBytesPerFrame) : E_UNEXPECTED;
+		return work.payload.image ? work.upload.Advance(context, *work.payload.image, uploadBytesPerFrame, work.payload.imageFirstMip) : E_UNEXPECTED;
 	}();
 #ifdef TRACY_SUPPORT
 	if (work.upload.submitted && !work.traceProgress.submitted) {
@@ -2023,6 +2124,26 @@ void TextureStreaming::State::ServiceTransaction()
 #endif
 		// Keep the full-detail source when a new inventory prevents safe reduction publication.
 		CancelTransaction();
+	}
+}
+
+void TextureStreaming::State::ServiceTransaction()
+{
+#ifdef TRACY_SUPPORT
+	ZoneScopedN("TextureStreaming::ServiceTransaction");
+	TracyPlot("TextureStreaming::PreparationPending", static_cast<std::int64_t>(reading));
+	TracyPlot("TextureStreaming::PreparationOverlapsUpload", static_cast<std::int64_t>(reading && transaction.has_value()));
+#endif
+	ServiceRetirements();
+	for (unsigned handoff = 0; handoff < 2 && !RetirementBackpressure(); ++handoff) {
+		ServicePreparation();
+		if (!transaction)
+			return;
+		const bool pollOnly = transaction->upload.submitted;
+		ServiceUpload();
+		// Only a fence poll leaves the entire native-frame transfer allowance unused.
+		if (transaction || !pollOnly)
+			return;
 	}
 }
 

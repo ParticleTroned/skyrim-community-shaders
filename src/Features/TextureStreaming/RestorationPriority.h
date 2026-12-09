@@ -14,6 +14,16 @@ namespace StreamingTextures
 		std::uint64_t waitingSince = 0, saving = 0, serial = 0;
 		static constexpr std::uint64_t maximumWaitMilliseconds = 5000;
 
+		/** Classify live demand for selection and unsubmitted preparation handoff. */
+		[[nodiscard]] static unsigned Kind(bool refill, bool required, bool previewProtected) noexcept
+		{
+			if (!refill)
+				return 0;
+			if (previewProtected)
+				return 3;
+			return required ? 2u : 1u;
+		}
+
 		[[nodiscard]] bool BetterThan(const RestorationPriority& other, std::uint64_t now) const noexcept
 		{
 			if (kind != other.kind)

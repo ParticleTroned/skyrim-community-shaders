@@ -22,6 +22,12 @@ namespace StreamingTextures
 	class RestorationCache
 	{
 	public:
+		struct Payload
+		{
+			TexturePixels image;
+			std::uint32_t firstMip = 0;
+			std::uint64_t headerHash = 0, fileBytes = 0;
+		};
 		struct Snapshot
 		{
 			std::uint64_t limitBytes = 0, bytes = 0, entries = 0, generation = 1;
@@ -49,9 +55,19 @@ namespace StreamingTextures
 		/** Returns shared immutable pixels without duplicating an active upload's memory. */
 		TexturePixels Find(std::uint64_t serial, std::string_view path, const D3D11_TEXTURE2D_DESC& full, std::uint64_t generation)
 		{
+			auto payload = FindPayload(serial, path, full, generation, 0);
+			return payload.firstMip == 0 ? std::move(payload.image) : TexturePixels{};
+		}
+
+		/** Return a valid tail for either a hit or an upgrade that reuses its lower mips. */
+		Payload FindPayload(std::uint64_t serial, std::string_view path, const D3D11_TEXTURE2D_DESC& full,
+			std::uint64_t generation, std::uint32_t requestedMip)
+		{
 			std::scoped_lock lock(mutex);
 			const auto found = index.find(serial);
-			if (generation != status.generation || found == index.end() || found->second->path != path || !MatchesDDS(*found->second->pixels, full)) {
+			if (requestedMip >= full.MipLevels || requestedMip > TextureStreamingPolicy::MaximumDrop ||
+				generation != status.generation || found == index.end() || found->second->path != path ||
+				!MatchesDDS(*found->second->pixels, full, found->second->firstMip)) {
 #if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 				++status.misses;
 #endif
@@ -61,34 +77,46 @@ namespace StreamingTextures
 				return {};
 			}
 #if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
-			++status.hits;
+			if (found->second->firstMip <= requestedMip)
+				++status.hits;
+			else
+				++status.misses;
 #endif
 #ifdef TRACY_SUPPORT
 			TraceStatus();
 #endif
 			entries.splice(entries.begin(), entries, found->second);
-			return found->second->pixels;
+			const auto& entry = *found->second;
+			return { entry.pixels, entry.firstMip, entry.headerHash, entry.fileBytes };
 		}
 
 		/** Stale worker generations cannot repopulate a cleared cache. */
-		bool Store(std::uint64_t serial, std::string_view path, const D3D11_TEXTURE2D_DESC& full, TexturePixels pixels, std::uint64_t generation)
+		bool Store(std::uint64_t serial, std::string_view path, const D3D11_TEXTURE2D_DESC& full, TexturePixels pixels, std::uint64_t generation,
+			std::uint32_t firstMip = 0, std::uint64_t headerHash = 0, std::uint64_t fileBytes = 0)
 		{
-			if (!serial || path.empty() || path.size() > 260 || !pixels || !MatchesDDS(*pixels, full))
+			if (!serial || path.empty() || path.size() > 260 || !pixels || !MatchesDDS(*pixels, full, firstMip))
 				return false;
 			const auto bytes = pixels->GetPixelsSize();
 			std::scoped_lock lock(mutex);
 			if (generation != status.generation || !bytes || bytes > status.limitBytes)
 				return false;
 			try {
-				if (const auto found = index.find(serial); found != index.end())
+				if (const auto found = index.find(serial); found != index.end()) {
+					if (found->second->path == path && found->second->firstMip <= firstMip &&
+						found->second->headerHash == headerHash && found->second->fileBytes == fileBytes &&
+						MatchesDDS(*found->second->pixels, full, found->second->firstMip)) {
+						entries.splice(entries.begin(), entries, found->second);
+						return true;
+					}
 					Erase(found->second);
+				}
 				while (!entries.empty() && (status.bytes > status.limitBytes - bytes || entries.size() >= maximumEntries)) {
 #if defined(DEVBENCH_BRIDGE_ENABLED) || defined(TRACY_SUPPORT)
 					++status.evictions;
 #endif
 					Erase(std::prev(entries.end()));
 				}
-				entries.push_front({ serial, std::string(path), std::move(pixels) });
+				entries.push_front({ serial, std::string(path), std::move(pixels), firstMip, headerHash, fileBytes });
 				try {
 					index.emplace(serial, entries.begin());
 				} catch (...) {
@@ -109,6 +137,19 @@ namespace StreamingTextures
 			}
 		}
 
+		/** Discard a changed source without affecting newer generations or pinned owners. */
+		void Invalidate(std::uint64_t serial, std::uint64_t generation)
+		{
+			std::scoped_lock lock(mutex);
+			if (generation != status.generation)
+				return;
+			if (const auto found = index.find(serial); found != index.end())
+				Erase(found->second);
+#ifdef TRACY_SUPPORT
+			TraceStatus();
+#endif
+		}
+
 		/** Invalidate in-flight stores while releasing retained CPU pixels. */
 		void Clear(bool onlyIfPopulated = false)
 		{
@@ -124,6 +165,8 @@ namespace StreamingTextures
 			std::uint64_t serial;
 			std::string path;
 			TexturePixels pixels;
+			std::uint32_t firstMip;
+			std::uint64_t headerHash, fileBytes;
 		};
 		using Entries = std::list<Entry>;
 		static constexpr std::size_t maximumEntries = 1024;

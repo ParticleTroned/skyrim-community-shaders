@@ -13,9 +13,9 @@ namespace StreamingReaderFixture
 	using Microsoft::WRL::ComPtr;
 	namespace Policy = TextureStreamingPolicy;
 	std::vector<std::uint8_t> file;
-	std::uint64_t bytesRead = 0;
+	std::uint64_t bytesRead = 0, backwardSeeks = 0;
 	std::atomic_uint64_t physical{ 4 * Policy::RestorationCacheBytes }, commit{ 4 * Policy::RestorationCacheBytes };
-	bool available = true, completeRead = true, memoryAvailable = true;
+	bool available = true, completeRead = true, memoryAvailable = true, allowSeek = true, failPayloadRead = false;
 	BOOL FixtureMemoryStatusEx(MEMORYSTATUSEX* value)
 	{
 		value->ullAvailPhys = physical;
@@ -31,17 +31,30 @@ namespace StreamingReaderFixture
 				std::uint64_t totalSize;
 			};
 			std::unique_ptr<Size> stream;
+			std::size_t position = 0;
 			explicit BSResourceNiBinaryStream(const std::string&)
 			{
 				if (available)
 					stream = std::make_unique<Size>(Size{ file.size() });
 			}
 			bool good() const { return stream != nullptr; }
+			std::uint32_t tell() const { return static_cast<std::uint32_t>(position); }
+			void seek(std::int32_t offset)
+			{
+				if (offset < 0) {
+					++backwardSeeks;
+					return;
+				}
+				const auto next = static_cast<std::int64_t>(position) + offset;
+				if (allowSeek && next >= 0 && static_cast<std::uint64_t>(next) <= file.size())
+					position = static_cast<std::size_t>(next);
+			}
 			bool read(void* output, std::size_t size)
 			{
-				if (!completeRead || size > file.size())
+				if (!completeRead || (failPayloadRead && position >= 148) || position > file.size() || size > file.size() - position)
 					return false;
-				std::memcpy(output, file.data(), size);
+				std::memcpy(output, file.data() + position, size);
+				position += size;
 				bytesRead += size;
 				return true;
 			}
@@ -59,7 +72,10 @@ namespace StreamingReaderFixture
 	{
 		auto pixels = std::make_shared<DirectX::ScratchImage>();
 		Check(pixels->Initialize2D(format, 1024, 1024, 1, 11));
-		std::memset(pixels->GetPixels(), 37, pixels->GetPixelsSize());
+		for (std::size_t mip = 0; mip < pixels->GetImageCount(); ++mip) {
+			const auto& image = pixels->GetImages()[mip];
+			for (std::size_t byte = 0; byte < image.slicePitch; ++byte) image.pixels[byte] = static_cast<std::uint8_t>(37 + mip * 17 + byte * 3);
+		}
 		return pixels;
 	}
 }
@@ -89,18 +105,22 @@ void CheckStreamingReader(ID3D11Device* device)
 	Require(result.error.empty() && !result.image && bytesRead == 148,
 		"A shrink read pixels instead of validating only the DDS header");
 	request.kind = ReadKind::Restore;
+	request.drop = 0;
 	result = ReadDDS(CloneRequest(request), cache);
 	CheckReadDiagnostics(result, file.size(), false);
 	Require(result.error.empty() && result.image &&
 				cache.GetStatus().bytes == pixels->GetPixelsSize(),
 		"First restoration failed to populate bounded immutable pixels");
 	const auto retained = result.image;
+	const auto sourceHeaderHash = result.headerHash;
 	const auto readsBeforeHit = bytesRead;
 	available = false;
 	result = ReadDDS(CloneRequest(request), cache);
 	CheckReadDiagnostics(result, 0, true);
 	Require(result.error.empty() && result.image == retained && bytesRead == readsBeforeHit,
 		"A cache hit reopened the source or duplicated pixels");
+	Require(result.headerHash == sourceHeaderHash && result.fileBytes == original.size(),
+		"A cache hit lost its validated source fingerprint or file length");
 	request.serial++;
 	result = ReadDDS(CloneRequest(request), cache);
 	Require(!result.error.empty() && !result.image, "A new resource serial reused stale restoration pixels");
@@ -135,6 +155,14 @@ void CheckStreamingReader(ID3D11Device* device)
 	Require(pinned->GetPixels()[0] == 37 && !limited.GetStatus().bytes &&
 				!limited.Store(4, "d", full, pixels, generation),
 		"Eviction corrupted an active upload or stale work repopulated a cleared cache");
+	const auto nextGeneration = limited.GetStatus().generation;
+	Require(limited.Store(1, "a", full, pixels, nextGeneration), "Cache rejected its new generation");
+	limited.Invalidate(1, generation);
+	Require(limited.Find(1, "a", full, nextGeneration) == pixels, "Stale invalidation erased a newer generation's pixels");
+	limited.Invalidate(1, nextGeneration);
+	limited.Invalidate(1, nextGeneration);
+	Require(!limited.GetStatus().bytes && !limited.GetStatus().entries && pinned->GetPixels()[0] == 37,
+		"Targeted or repeated invalidation corrupted cache accounting or a pinned owner");
 	RestorationCache tooSmall(pixels->GetPixelsSize() - 1);
 	Require(!tooSmall.Store(1, "a", full, pixels, tooSmall.GetStatus().generation) && !tooSmall.GetStatus().bytes,
 		"An oversized entry bypassed the cache limit");
@@ -163,6 +191,120 @@ void CheckStreamingReader(ID3D11Device* device)
 		Require(MatchesDDSHeader({ header, 148 }, blob.GetBufferSize(), descriptor), "A legacy or DX10 DDS header was rejected");
 		Require(!MatchesDDSHeader({ header, 127 }, blob.GetBufferSize(), descriptor), "An incomplete DDS header was accepted");
 	}
+	for (const auto format : { DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB }) {
+		const auto source = Pixels(format);
+		Check(DirectX::SaveToDDSMemory(source->GetImages(), source->GetImageCount(), source->GetMetadata(), DirectX::DDS_FLAGS_NONE, blob));
+		const auto* data = static_cast<const std::uint8_t*>(blob.GetBufferPointer());
+		file.assign(data, data + blob.GetBufferSize());
+		const auto payloadOffset = file.size() - source->GetPixelsSize();
+		Require(payloadOffset == (format == DXGI_FORMAT_BC1_UNORM ? 128 : 148), "DDS fixture has an unexpected payload boundary");
+		RestorationCache ranges;
+		auto rangeRequest = CloneRequest(request);
+		rangeRequest.kind = ReadKind::Restore;
+		rangeRequest.full.Format = format;
+		rangeRequest.cacheGeneration = ranges.GetStatus().generation;
+		std::uint32_t previousMip = rangeRequest.full.MipLevels;
+		TexturePixels firstTail;
+		std::uint64_t firstHeaderHash = 0;
+		for (const auto firstMip : { 2u, 1u, 0u }) {
+			rangeRequest.drop = firstMip;
+			const auto before = bytesRead;
+			auto partial = ReadDDS(CloneRequest(rangeRequest), ranges);
+			const auto expected = LogicalBytes(rangeRequest.full, firstMip) - LogicalBytes(rangeRequest.full, previousMip);
+			const auto retainedPrefix = firstMip == 0 ? 148 - payloadOffset : 0;
+			Require(partial.error.empty() && partial.image && partial.imageFirstMip == firstMip && bytesRead - before == 148 + expected - retainedPrefix,
+				"A mip upgrade reread the cached suffix or omitted missing data");
+			Require(partial.headerHash == HeaderHash(std::span(file.data(), 148)), "Range reading changed the shared source fingerprint");
+			for (auto mip = firstMip; mip < rangeRequest.full.MipLevels; ++mip) {
+				const auto* from = source->GetImage(mip, 0, 0);
+				const auto* to = partial.image->GetImage(mip - firstMip, 0, 0);
+				Require(from && to && from->slicePitch == to->slicePitch && std::memcmp(from->pixels, to->pixels, from->slicePitch) == 0,
+					"Partial or upgraded DDS pixels differ from the original mip chain");
+			}
+			if (firstMip == 2) {
+				firstTail = partial.image;
+				firstHeaderHash = partial.headerHash;
+			}
+			available = false;
+			const auto beforeHit = bytesRead;
+			auto hit = ReadDDS(CloneRequest(rangeRequest), ranges);
+			Require(hit.error.empty() && hit.image == partial.image && bytesRead == beforeHit, "A partial cache hit reopened its source");
+			available = true;
+			previousMip = firstMip;
+		}
+		Require(ranges.Store(rangeRequest.serial, rangeRequest.path, rangeRequest.full, firstTail, rangeRequest.cacheGeneration,
+					2, firstHeaderHash, file.size()) &&
+					ranges.GetStatus().bytes == LogicalBytes(rangeRequest.full, 0),
+			"A smaller store discarded a cache entry's already restored higher mips");
+		const std::span<const std::uint8_t> header(file.data(), 148);
+		Require(!DDSRangeForMips(header, file.size(), rangeRequest.full, 2, 1) &&
+					!DDSRangeForMips(header, file.size(), rangeRequest.full, 0, UINT32_MAX) &&
+					!DDSRangeForMips(header, file.size() / 2, rangeRequest.full, 1, 2),
+			"Invalid or truncated DDS mip ranges bypassed source validation");
+		ranges.Clear();
+		rangeRequest.cacheGeneration = ranges.GetStatus().generation;
+		rangeRequest.drop = 2;
+		allowSeek = false;
+		auto rejected = ReadDDS(CloneRequest(rangeRequest), ranges);
+		Require(!rejected.error.empty() && !rejected.image && !ranges.GetStatus().entries, "An unsuccessful resource seek was accepted");
+		allowSeek = true;
+		failPayloadRead = true;
+		rejected = ReadDDS(CloneRequest(rangeRequest), ranges);
+		Require(!rejected.error.empty() && !rejected.image && !ranges.GetStatus().entries, "An incomplete payload populated the restoration cache");
+		failPayloadRead = false;
+		Require(ReadDDS(CloneRequest(rangeRequest), ranges).error.empty(), "A valid retry failed after a resource read error");
+		ranges.Clear();
+		rangeRequest.cacheGeneration = ranges.GetStatus().generation;
+		rangeRequest.drop = 0;
+		allowSeek = false;
+		const auto beforeFull = bytesRead;
+		auto fullRead = ReadDDS(CloneRequest(rangeRequest), ranges);
+		Require(fullRead.error.empty() && fullRead.image && !fullRead.imageFirstMip &&
+					bytesRead - beforeFull == file.size() && fullRead.image->GetPixelsSize() == source->GetPixelsSize() &&
+					std::memcmp(fullRead.image->GetPixels(), source->GetPixels(), source->GetPixelsSize()) == 0,
+			"A cold full-detail read required seeking, duplicated bytes or changed pixels");
+		allowSeek = true;
+		enum class SourceChange
+		{
+			Header,
+			Size,
+			InvalidHeader,
+			None
+		};
+		for (const auto change : { SourceChange::Header, SourceChange::Size, SourceChange::InvalidHeader, SourceChange::None }) {
+			ranges.Clear();
+			rangeRequest.cacheGeneration = ranges.GetStatus().generation;
+			file.assign(data, data + blob.GetBufferSize());
+			rangeRequest.drop = 2;
+			const auto tail = ReadDDS(CloneRequest(rangeRequest), ranges);
+			Require(tail.error.empty() && tail.image && ranges.Store(rangeRequest.serial + 1, "unrelated", rangeRequest.full, tail.image, rangeRequest.cacheGeneration, 2, tail.headerHash, tail.fileBytes),
+				"Source-change fixture failed to retain two independent tails");
+			if (change == SourceChange::Header)
+				file[32] ^= 1;
+			else if (change == SourceChange::Size) {
+				file.push_back(0);
+				completeRead = false;
+			} else if (change == SourceChange::InvalidHeader)
+				file[0] ^= 1;
+			failPayloadRead = true;
+			rangeRequest.drop = 0;
+			Require(!ReadDDS(CloneRequest(rangeRequest), ranges).error.empty(), "An incomplete or changed source upgrade unexpectedly succeeded");
+			completeRead = true;
+			failPayloadRead = false;
+			available = false;
+			rangeRequest.drop = 2;
+			const auto retry = ReadDDS(CloneRequest(rangeRequest), ranges);
+			Require(change == SourceChange::None ? retry.error.empty() && retry.image == tail.image : !retry.error.empty() && !retry.image,
+				"A changed source retained stale pixels or a transient error discarded a valid tail");
+			Require(ranges.GetStatus().entries == (change == SourceChange::None ? 2 : 1) &&
+						ranges.FindPayload(rangeRequest.serial + 1, "unrelated", rangeRequest.full, rangeRequest.cacheGeneration, 2).image == tail.image &&
+						tail.image->GetPixels()[0] == source->GetImage(2, 0, 0)->pixels[0],
+				"Source invalidation removed an unrelated entry or corrupted pinned pixels");
+			available = true;
+		}
+	}
+	Require(!backwardSeeks, "DDS range reading attempted a backward resource seek");
+
 	file = original;
 	Reader reader;
 	request.kind = ReadKind::Restore;
@@ -177,21 +319,68 @@ void CheckStreamingReader(ID3D11Device* device)
 	view.Format = full.Format;
 	view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 	view.Texture2D.MipLevels = full.MipLevels;
+	{
+		RestorationCache retryCache;
+		auto failedPreparation = CloneRequest(request);
+		failedPreparation.drop = 2;
+		failedPreparation.cacheGeneration = retryCache.GetStatus().generation;
+		failedPreparation.device = device;
+		failedPreparation.view = view;
+		failedPreparation.view.Format = DXGI_FORMAT_BC7_UNORM;
+		failedPreparation.preparationReservation = Memory::Get().Reserve(Memory::Owner::Streaming, device, LogicalBytes(full, 2));
+		auto rejected = PrepareRequest(std::move(failedPreparation), retryCache);
+		Require(!rejected.error.empty() && rejected.image && !rejected.preparedUpload.texture && retryCache.GetStatus().entries == 1,
+			"Failed GPU preparation did not retain only its validated CPU payload");
+		const auto retryPixels = rejected.image;
+		rejected = {};
+		auto retry = CloneRequest(request);
+		retry.drop = 2;
+		retry.cacheGeneration = retryCache.GetStatus().generation;
+		retry.device = device;
+		retry.view = view;
+		retry.preparationReservation = Memory::Get().Reserve(Memory::Owner::Streaming, device, LogicalBytes(full, 2));
+		available = false;
+		const auto beforeRetry = bytesRead;
+		auto recovered = PrepareRequest(std::move(retry), retryCache);
+		Require(recovered.error.empty() && recovered.image == retryPixels && recovered.imageFirstMip == 2 && bytesRead == beforeRetry &&
+					recovered.headerHash == sourceHeaderHash && recovered.fileBytes == original.size() &&
+					recovered.preparedUpload.texture && recovered.preparedUpload.view && recovered.preparedUpload.fence &&
+					recovered.preparedRetirement && !recovered.preparedUpload.submitted,
+			"A cache retry after failed worker creation lost source identity, reread data or failed preparation");
+		available = true;
+	}
+	Require(!Memory::Get().Sample(device).pendingBytes, "Failed preparation or its cache retry leaked a reservation");
+	reader.ClearCache();
+	auto activeReservation = Memory::Get().Reserve(Memory::Owner::Streaming, device, LogicalBytes(full, 0));
 	auto preparation = CloneRequest(request);
+	preparation.drop = 2;
 	preparation.device = device;
 	preparation.view = view;
-	preparation.preparationReservation = Memory::Get().Reserve(Memory::Owner::Streaming, device, LogicalBytes(full, request.drop));
+	preparation.preparationReservation = Memory::Get().Reserve(Memory::Owner::Streaming, device, LogicalBytes(full, preparation.drop));
 	reader.Start(std::move(preparation));
+	bool duplicateRejected = false;
+	try {
+		reader.Start(CloneRequest(request));
+	} catch (const std::logic_error&) {
+		duplicateRejected = true;
+	}
+	Require(duplicateRejected, "A second look-ahead request replaced pending preparation");
 	std::optional<ReadResult> prepared;
 	const auto preparationDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	while (!(prepared = reader.Poll()) && std::chrono::steady_clock::now() < preparationDeadline)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	Require(prepared && prepared->error.empty() && prepared->image && prepared->preparedUpload.texture &&
 				prepared->preparedUpload.view && prepared->preparedUpload.fence && prepared->preparedRetirement &&
-				prepared->request.preparationReservation && !prepared->preparedUpload.submitted,
+				prepared->request.preparationReservation && prepared->imageFirstMip == 2 &&
+				prepared->preparedUpload.desc.Width == (full.Width >> 2) && !prepared->preparedUpload.submitted,
 		"Combined preparation failed to return pixels, private resources and their reservation together");
+	Require(Memory::Get().Sample(device).pendingBytes == activeReservation.Bytes() + prepared->request.preparationReservation.Bytes(),
+		"Overlapped preparation did not account for both live reservations");
 	Require(!SupportsConcurrentCreation(nullptr), "A missing device allowed worker creation");
 	prepared.reset();
+	Require(Memory::Get().Sample(device).pendingBytes == activeReservation.Bytes(),
+		"Discarding look-ahead preparation released another job's reservation");
+	activeReservation.Reset();
 	Require(!Memory::Get().Sample(device).pendingBytes, "Discarding unsubmitted preparation leaked its reservation");
 
 	physical = 0;

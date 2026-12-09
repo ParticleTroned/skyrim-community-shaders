@@ -20,7 +20,7 @@ void Require(bool condition, const char* message)
 		throw std::runtime_error(message);
 }
 
-void CheckMipChain(ID3D11Device* device, ID3D11DeviceContext* context, DXGI_FORMAT format, UINT drop, UINT width = 1024, UINT height = 1024, UINT mipLevels = 11, bool gpuCopy = false, UINT sourceDrop = 0)
+void CheckMipChain(ID3D11Device* device, ID3D11DeviceContext* context, DXGI_FORMAT format, UINT drop, UINT width = 1024, UINT height = 1024, UINT mipLevels = 11, bool gpuCopy = false, UINT sourceDrop = 0, UINT payloadFirstMip = 0)
 {
 	DirectX::ScratchImage source;
 	Check(source.Initialize2D(format, width, height, 1, mipLevels));
@@ -35,6 +35,18 @@ void CheckMipChain(ID3D11Device* device, ID3D11DeviceContext* context, DXGI_FORM
 	view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
 	view.Texture2D.MipLevels = full.MipLevels;
 	Require(StreamingTextures::MatchesDDS(source, full), "DDS metadata rejected an exact original chain");
+	DirectX::ScratchImage tail;
+	const DirectX::ScratchImage* payload = &source;
+	if (payloadFirstMip) {
+		Check(tail.Initialize2D(format, width >> payloadFirstMip, height >> payloadFirstMip, 1, mipLevels - payloadFirstMip));
+		for (UINT mip = payloadFirstMip; mip < mipLevels; ++mip) {
+			const auto* from = source.GetImage(mip, 0, 0);
+			const auto* to = tail.GetImage(mip - payloadFirstMip, 0, 0);
+			std::memcpy(to->pixels, from->pixels, from->slicePitch);
+		}
+		payload = &tail;
+	}
+
 	StreamingTextures::Upload upload;
 	ComPtr<ID3D11Texture2D> resident;
 	ComPtr<ID3D11ShaderResourceView> residentView;
@@ -76,7 +88,7 @@ void CheckMipChain(ID3D11Device* device, ID3D11DeviceContext* context, DXGI_FORM
 	unsigned steps = 0;
 	HRESULT status = S_FALSE;
 	while (status == S_FALSE && std::chrono::steady_clock::now() < deadline) {
-		status = gpuCopy ? upload.AdvanceCopy(context, 16 * 1024) : upload.Advance(context, source, 16 * 1024);
+		status = gpuCopy ? upload.AdvanceCopy(context, 16 * 1024) : upload.Advance(context, *payload, 16 * 1024, payloadFirstMip);
 		++steps;
 		context->Flush();
 		if (upload.submitted)
@@ -214,6 +226,8 @@ int main()
 			Require(!StreamingTextures::MatchesDDSHeader(header, TextureStreamingPolicy::MaximumPayloadBytes + 1, full), "Unbounded DDS file was admitted");
 		}
 
+		CheckMipChain(device.Get(), context.Get(), DXGI_FORMAT_BC1_UNORM, 1, 1024, 1024, 11, false, 0, 1);
+		CheckMipChain(device.Get(), context.Get(), DXGI_FORMAT_BC7_UNORM_SRGB, 2, 1024, 1024, 11, false, 0, 2);
 		CheckStreamingReader(device.Get());
 		CheckStreamingInventory(device.Get());
 		CheckStreamingPublication(device.Get(), context.Get());

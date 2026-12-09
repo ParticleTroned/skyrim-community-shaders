@@ -16,6 +16,19 @@ namespace StreamingTextures
 			return m.dimension == DirectX::TEX_DIMENSION_TEXTURE2D && m.width == full.Width && m.height == full.Height &&
 			       m.arraySize == 1 && m.depth == 1 && !m.IsCubemap() && m.mipLevels == full.MipLevels && m.format == full.Format;
 		}
+		std::optional<DDSRange> ValidatedDDSLayout(std::span<const std::uint8_t> header, std::uint64_t fileBytes, const D3D11_TEXTURE2D_DESC& full)
+		{
+			DirectX::TexMetadata metadata{};
+			DirectX::DDSMetaData format{};
+			if (header.size() < 128 || fileBytes > TextureStreamingPolicy::MaximumPayloadBytes ||
+				FAILED(DirectX::GetMetadataFromDDSMemoryEx(header.data(), header.size(), DirectX::DDS_FLAGS_NONE, metadata, &format)) ||
+				!MatchesMetadata(metadata, full))
+				return std::nullopt;
+			DDSRange layout{ format.IsDX10() ? 148ull : 128ull, LogicalBytes(full, 0) };
+			if (!layout.bytes || fileBytes < layout.offset + layout.bytes)
+				return std::nullopt;
+			return layout;
+		}
 		std::mutex originMutex;
 		constexpr GUID originKey{ 0x4279e6ab, 0xd2ee, 0x4642, { 0x85, 0x2a, 0x2d, 0xa5, 0xea, 0x4f, 0x65, 0x26 } };
 	}
@@ -85,7 +98,7 @@ namespace StreamingTextures
 	}
 	std::uint64_t LogicalBytes(const D3D11_TEXTURE2D_DESC& full, std::uint32_t drop)
 	{
-		if (drop >= full.MipLevels)
+		if (!full.Width || !full.Height || full.MipLevels > static_cast<UINT>(std::bit_width(std::max(full.Width, full.Height))) || drop >= full.MipLevels)
 			return 0;
 		std::uint64_t bytes = 0;
 		for (auto mip = drop; mip < full.MipLevels; ++mip) {
@@ -97,20 +110,34 @@ namespace StreamingTextures
 		}
 		return bytes;
 	}
-	bool MatchesDDS(const DirectX::ScratchImage& source, const D3D11_TEXTURE2D_DESC& full)
+	bool MatchesDDS(const DirectX::ScratchImage& source, const D3D11_TEXTURE2D_DESC& full, std::uint32_t firstMip)
 	{
-		return MatchesMetadata(source.GetMetadata(), full) && source.GetPixelsSize() == LogicalBytes(full, 0);
+		if (firstMip >= full.MipLevels || firstMip > TextureStreamingPolicy::MaximumDrop)
+			return false;
+		auto tail = full;
+		tail.Width >>= firstMip;
+		tail.Height >>= firstMip;
+		tail.MipLevels -= firstMip;
+		return MatchesMetadata(source.GetMetadata(), tail) && source.GetPixelsSize() == LogicalBytes(full, firstMip);
 	}
 	bool MatchesDDSHeader(std::span<const std::uint8_t> header, std::uint64_t fileBytes, const D3D11_TEXTURE2D_DESC& full)
 	{
-		DirectX::TexMetadata m{};
-		DirectX::DDSMetaData pixelFormat{};
-		if (header.size() < 128 || fileBytes > TextureStreamingPolicy::MaximumPayloadBytes ||
-			FAILED(DirectX::GetMetadataFromDDSMemoryEx(header.data(), header.size(), DirectX::DDS_FLAGS_NONE, m, &pixelFormat)))
-			return false;
-		const auto headerBytes = pixelFormat.IsDX10() ? 148u : 128u;
-		const auto pixels = LogicalBytes(full, 0);
-		return pixels && fileBytes >= headerBytes + pixels && MatchesMetadata(m, full);
+		return ValidatedDDSLayout(header, fileBytes, full).has_value();
+	}
+	std::optional<DDSRange> DDSRangeForMips(std::span<const std::uint8_t> header, std::uint64_t fileBytes,
+		const D3D11_TEXTURE2D_DESC& full, std::uint32_t firstMip, std::uint32_t endMip)
+	{
+		if (firstMip >= endMip || endMip > full.MipLevels || !DirectX::IsCompressed(full.Format))
+			return std::nullopt;
+		const auto layout = ValidatedDDSLayout(header, fileBytes, full);
+		if (!layout)
+			return std::nullopt;
+		const auto firstBytes = firstMip ? LogicalBytes(full, firstMip) : layout->bytes;
+		DDSRange range{ layout->offset + layout->bytes - firstBytes,
+			firstBytes - LogicalBytes(full, endMip) };
+		if (!range.bytes || range.offset > fileBytes || range.bytes > fileBytes - range.offset)
+			return std::nullopt;
+		return range;
 	}
 	HRESULT Upload::Begin(ID3D11Device* device, const D3D11_TEXTURE2D_DESC& full, D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc, std::uint32_t skip)
 	{
@@ -205,11 +232,11 @@ namespace StreamingTextures
 			Util::SetResourceName(retirement.Get(), "TextureStreaming::RetirementFence");
 		return hr;
 	}
-	HRESULT Upload::Advance(ID3D11DeviceContext* context, const DirectX::ScratchImage& source, std::uint64_t bytes)
+	HRESULT Upload::Advance(ID3D11DeviceContext* context, const DirectX::ScratchImage& source, std::uint64_t bytes, std::uint32_t sourceFirstMip)
 	{
-		if (copySource)
+		if (copySource || sourceFirstMip > drop)
 			return E_INVALIDARG;
-		return Transfer(context, &source, bytes);
+		return Transfer(context, &source, bytes, sourceFirstMip);
 	}
 	HRESULT Upload::AdvanceCopy(ID3D11DeviceContext* context, std::uint64_t bytes)
 	{
@@ -217,7 +244,7 @@ namespace StreamingTextures
 			return E_INVALIDARG;
 		return Transfer(context, nullptr, bytes);
 	}
-	HRESULT Upload::Transfer(ID3D11DeviceContext* context, const DirectX::ScratchImage* source, std::uint64_t bytes)
+	HRESULT Upload::Transfer(ID3D11DeviceContext* context, const DirectX::ScratchImage* source, std::uint64_t bytes, std::uint32_t sourceFirstMip)
 	{
 #ifdef TRACY_SUPPORT
 		ZoneScopedN("TextureStreaming::Transfer");
@@ -242,7 +269,7 @@ namespace StreamingTextures
 			if (copySource) {
 				context->CopySubresourceRegion(texture.Get(), mip, 0, row * 4, 0, copySource.Get(), mip + drop - copySourceDrop, region);
 			} else {
-				const auto* image = source->GetImage(mip + drop, 0, 0);
+				const auto* image = source->GetImage(mip + drop - sourceFirstMip, 0, 0);
 				if (!image || image->width != width || image->height != height || image->rowPitch != rowPitch || image->slicePitch != slicePitch)
 					return E_INVALIDARG;
 				context->UpdateSubresource(texture.Get(), mip, region, image->pixels + row * rowPitch, static_cast<UINT>(rowPitch), 0);

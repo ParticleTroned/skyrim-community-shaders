@@ -38,6 +38,8 @@ public:
 	/** @brief Capture attached groups at visibility, reusing records from unchanged groups. */
 	bool CaptureVisible(RE::BSMultiStreamInstanceTriShape* shape, bool nativeVisible);
 	/** @brief Queue one compatible representative, retaining native fallback for every member. */
+	/** @brief Queue complete direct-child groups and preserve native traversal for every other child. */
+	bool QueueRoot(RE::NiNode*, RE::NiCullingProcess*, int32_t);
 	bool QueueVisible(RE::BSMultiStreamInstanceTriShape*, RE::NiCullingProcess*, int32_t);
 	using RenderPass = void (*)(RE::BSRenderPass*, uint32_t, bool, uint32_t);
 	/** @brief Preserve shared vertex constants while expanding failed representatives through native passes. */

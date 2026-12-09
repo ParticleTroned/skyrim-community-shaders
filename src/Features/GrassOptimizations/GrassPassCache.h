@@ -43,6 +43,13 @@ namespace GrassPassCache
 				mainOutcome = outcome;
 		}
 
+		/** @brief Suppress repeated native groups only after this exact pass owns coverage. */
+		bool LastWasBatched(const Key& key) const noexcept
+		{
+			return mainOutcome == Outcome::Batched && last < entries.size() &&
+			       entries[last].key == key && entries[last].outcome == Outcome::Batched;
+		}
+
 		/** @brief Admit each exact pass once; the returned pointer lasts until the next Acquire or Clear. */
 		std::pair<Outcome*, bool> Acquire(const Key& key)
 		{

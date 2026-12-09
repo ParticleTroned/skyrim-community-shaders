@@ -185,6 +185,23 @@ namespace
 			Require(cache.MainOutcome() == first, "Depth and colour must not change the first main-view route");
 		}
 	}
+	void CheckRepeatedBatchShortcut()
+	{
+		Cache cache;
+		const Key key{ 1, 2, 3, 4 }, other{ 1, 2, 3, 5 };
+		Require(!cache.LastWasBatched(key), "An empty cache cannot suppress native draws");
+		auto [outcome, first] = cache.Acquire(key);
+		*outcome = Outcome::Batched;
+		Require(!cache.LastWasBatched(key), "A secondary pass cannot claim main coverage");
+		cache.CommitMain(Outcome::Batched);
+		Require(cache.LastWasBatched(key) && !cache.LastWasBatched(other), "The shortcut must match the complete pass key");
+		cache.Acquire(other);
+		Require(!cache.LastWasBatched(key) && !cache.LastWasBatched(other), "A new native pass invalidates the last-pass shortcut");
+		cache.Acquire(key);
+		Require(cache.LastWasBatched(key), "Returning to the completed pass must recover its decision");
+		cache.Clear();
+		Require(!cache.LastWasBatched(key), "A new frame must reconsider coverage");
+	}
 
 }
 
@@ -197,6 +214,7 @@ int main()
 		CheckAllocationFailure();
 		CheckPopulatedAllocationFailure();
 		CheckMainOwnership();
+		CheckRepeatedBatchShortcut();
 		std::cout << "Grass pass isolation, fade history, fallback, growth, frame reset and zero warm allocations passed\n";
 		return 0;
 	} catch (const std::exception& error) {

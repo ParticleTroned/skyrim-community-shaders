@@ -820,6 +820,21 @@ namespace
 		}
 		return result;
 	}
+	struct RootVisibleHook
+	{
+		static inline std::atomic<RE::NiNode*> root{ nullptr };
+		static void thunk(RE::NiNode* node, RE::NiCullingProcess* process, int32_t index)
+		{
+			auto& feature = globals::features::grassOptimizations;
+			if (node == root.load(std::memory_order_relaxed) && process && feature.loaded &&
+				feature.IsRootTraversalEnabled() && feature.GetRenderer().IsRenderingAvailable()) {
+				if (feature.GetRenderer().QueueRoot(node, process, index))
+					return;
+			}
+			original(node, process, index);
+		}
+		static inline REL::Relocation<decltype(thunk)> original;
+	};
 	struct VisibleHook
 	{
 		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::NiCullingProcess* process, int32_t index)
@@ -1606,6 +1621,94 @@ bool GrassBucketRenderer::Impl::MatchesQueuedSources(const Bucket& bucket) const
 	       std::all_of(bucket.sources.begin() + 1, bucket.sources.end(), [&](const Source& source) { return QueuedFor(*source.lifetime, frame) == queued; });
 }
 
+bool GrassBucketRenderer::QueueRoot(RE::NiNode* root, RE::NiCullingProcess* process, int32_t index)
+{
+	if (!root || !process || process->camera != RE::Main::WorldRootCamera() ||
+		process->doCustomCullPlanes || process->updateAccumulateFlag ||
+		root->GetFlags().any(RE::NiAVObject::Flag::kPreProcessedNode) ||
+		(std::bit_cast<uint32_t>(root->worldBound.radius) == 0 && !root->GetFlags().any(RE::NiAVObject::Flag::kAlwaysDraw)))
+		return false;
+	struct Candidate
+	{
+		std::shared_ptr<QueueGroup> owner;
+		RE::BSMultiStreamInstanceTriShape* representative = nullptr;
+		uint32_t members = 0;
+		bool valid = true;
+	};
+	std::vector<RE::NiPointer<RE::NiAVObject>> children;
+	std::vector<uint8_t> suppressed;
+	try {
+		ankerl::unordered_dense::map<QueueGroup*, Candidate> candidates;
+		ankerl::unordered_dense::set<RE::BSMultiStreamInstanceTriShape*> seen;
+		const GrassRuntime::GroupReadLock groupsLock;
+		const auto& liveChildren = root->GetChildren();
+		if (liveChildren.size() > GrassPolicy::kMaxFrameSources)
+			return false;
+		children.assign(liveChildren.begin(), liveChildren.end());
+		suppressed.resize(children.size());
+		for (const auto& child : children)
+			if (child && child->GetRTTI() == REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSMultiStreamInstanceTriShape }.get())
+				GrassPlacement::ObserveGroups(static_cast<RE::BSMultiStreamInstanceTriShape*>(child.get()));
+		const auto now = globals::state->frameCountAtomic.load(std::memory_order_relaxed);
+		const bool batching = globals::features::grassOptimizations.IsCrossCellBatchingEnabled();
+		{
+			std::shared_lock lock(impl->captureMutex);
+			for (const auto& child : children) {
+				if (!child || child->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSMultiStreamInstanceTriShape }.get())
+					continue;
+				auto* shape = static_cast<RE::BSMultiStreamInstanceTriShape*>(child.get());
+				const auto found = impl->residents.find(shape);
+				if (found == impl->residents.end() || !found->second.queue)
+					continue;
+				const auto& source = found->second;
+				auto& candidate = candidates[source.queue.get()];
+				candidate.owner = source.queue;
+				candidate.representative = shape;
+				++candidate.members;
+				candidate.valid &= seen.insert(shape).second && !shape->GetAppCulled() &&
+				                   !shape->GetFlags().any(RE::NiAVObject::Flag::kPreProcessedNode) &&
+				                   (shape->worldBound.radius > 0 || shape->GetFlags().any(RE::NiAVObject::Flag::kAlwaysDraw)) &&
+				                   source.queue->compatible.load(std::memory_order_relaxed) && source.queue->batching == batching &&
+				                   source.lifetime->alive.load(std::memory_order_acquire) &&
+				                   source.generation == source.lifetime->generation.load(std::memory_order_acquire);
+			}
+			// Resident removal shares this mutex, including members outside this root.
+			for (auto& [queue, candidate] : candidates)
+				candidate.valid &= candidate.members == queue->members.size();
+		}
+		bool queuedAny = false;
+		for (const auto& [queue, candidate] : candidates) {
+			// A partial root or a changed member retains native traversal for the entire queue.
+			if (candidate.valid) {
+				queuedAny |= QueueVisible(candidate.representative, process, index);
+			}
+		}
+		if (!queuedAny)
+			return false;
+		std::shared_lock lock(impl->captureMutex);
+		for (size_t childIndex = 0; childIndex < children.size(); ++childIndex) {
+			const auto* child = children[childIndex].get();
+			if (!child || child->GetRTTI() != REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSMultiStreamInstanceTriShape }.get())
+				continue;
+			auto* shape = static_cast<RE::BSMultiStreamInstanceTriShape*>(children[childIndex].get());
+			if (impl->QueuedFor(shape, now)) {
+				suppressed[childIndex] = true;
+				const auto identity = impl->identities.find(shape);
+				if (identity != impl->identities.end())
+					identity->second.first->observedFrame.store(now, std::memory_order_relaxed);
+			}
+		}
+	} catch (const std::exception& error) {
+		logger::warn("Grass root queue unavailable; retaining native traversal: {}", error.what());
+		return false;
+	}
+	// Native visibility may acquire the engine group lock; retain owners across that boundary.
+	for (size_t child = 0; child < children.size(); ++child)
+		if (children[child] && !suppressed[child])
+			children[child]->Cull(process, index);
+	return true;
+}
+
 bool GrassBucketRenderer::QueueVisible(RE::BSMultiStreamInstanceTriShape* shape, RE::NiCullingProcess* process, int32_t index)
 {
 	if (!shape || !process)
@@ -2085,6 +2188,8 @@ void GrassBucketRenderer::ClearShaderCache()
 
 void GrassBucketRenderer::EndFrame()
 {
+	const auto* manager = RE::BGSGrassManager::GetSingleton();
+	RootVisibleHook::root.store(manager ? manager->grassNode.get() : nullptr, std::memory_order_relaxed);
 	impl->deferredGeometry = {};
 	CaptureAttached();
 	std::vector<std::shared_ptr<const QueuedGroup>> retired;
@@ -4328,6 +4433,13 @@ void GrassBucketRenderer::DrawGroup(RE::BSGraphics::Renderer* renderer, RE::BSGr
 {
 	auto& self = *globals::features::grassOptimizations.GetRenderer().impl;
 	Bucket* mainBucket = nullptr;
+	if (self.frameSettings.RootTraversal && self.currentDrawObserved && self.currentMainPass &&
+		self.HasActiveDrawContext() && self.currentAdmission.bucket < self.buckets.size()) {
+		const PassKey key{ self.currentPass, globals::state->modifiedVertexDescriptor,
+			globals::state->modifiedPixelDescriptor, globals::state->permutationData.ExtraShaderDescriptor };
+		if (self.buckets[self.currentAdmission.bucket].outcomes.LastWasBatched(key) && self.MainDepthBound())
+			return;
+	}
 	try {
 		bool mainPass = false;
 		if (self.HasActiveDrawContext()) {
@@ -4407,6 +4519,8 @@ void GrassBucketRenderer::InstallHooks()
 	}
 	originalDraw = SKSE::GetTrampoline().write_call<5>(callsite, DrawGroup);
 	REL::Relocation<uintptr_t> table{ RE::VTABLE_BSMultiStreamInstanceTriShape[0] };
+	REL::Relocation<uintptr_t> nodeTable{ RE::VTABLE_NiNode[0] };
+	RootVisibleHook::original = nodeTable.write_vfunc(REL::Relocate(0x34, 0x34, 0x35), RootVisibleHook::thunk);
 	VisibleHook::original = table.write_vfunc(REL::Relocate(0x34, 0x34, 0x35), VisibleHook::thunk);
 	AddedGroupHook::original = table.write_vfunc(REL::Relocate(0x3C, 0x3C, 0x3D), AddedGroupHook::thunk);
 	RemovedGroupHook::original = table.write_vfunc(REL::Relocate(0x3D, 0x3D, 0x3E), RemovedGroupHook::thunk);

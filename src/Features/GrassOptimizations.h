@@ -48,6 +48,7 @@ struct GrassOptimizations : Feature
 	void SetEnabled(bool enabled);
 	bool IsEnabled() const;
 	bool IsCrossCellBatchingEnabled() const;
+	bool IsRootTraversalEnabled() const;
 	bool IsHookInstalled() const;
 	GrassPolicy::Settings GetSettings() const;
 	/** @brief Validate a complete settings transaction before publishing it. */

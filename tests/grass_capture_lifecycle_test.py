@@ -438,6 +438,186 @@ int main() {
             result = self.compile_and_run(driver, devbench)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+
+    def test_root_traversal_admission_and_exception_boundary(self):
+        source = (ROOT / "src/Features/GrassOptimizations/GrassBucketRenderer.cpp").read_text(encoding="utf-8")
+        method = block(source, "bool GrassBucketRenderer::QueueRoot(")
+        hook = block(source, "struct RootVisibleHook") + ";"
+        driver = r'''
+#include "Features/GrassOptimizations/GrassPolicy.h"
+#include <ankerl/unordered_dense.h>
+#include <atomic>
+#include <bit>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <shared_mutex>
+#include <stdexcept>
+#include <type_traits>
+#include <vector>
+void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+unsigned groupLocks = 0, warnings = 0, nativeRoots = 0;
+bool failPreparation = false;
+namespace logger { template<class... T> void warn(T&&...) { ++warnings; } }
+namespace RE {
+    struct NiRTTI {};
+    inline NiRTTI shapeRTTI;
+    inline const NiRTTI* NiRTTI_BSMultiStreamInstanceTriShape = &shapeRTTI;
+    template<class T> using NiPointer = std::shared_ptr<T>;
+    struct NiCullingProcess { void* camera = nullptr; bool doCustomCullPlanes = false, updateAccumulateFlag = false; };
+    struct Main { static void* WorldRootCamera() { static int camera; return &camera; } };
+    struct NiAVObject {
+        enum class Flag { kPreProcessedNode = 1, kAlwaysDraw = 2 };
+        struct Flags { unsigned value = 0; bool any(Flag flag) const { return (value & unsigned(flag)) != 0; } } flags;
+        struct Bound { float radius = 1; } worldBound;
+        unsigned calls = 0;
+        bool throwCull = false, appCulled = false;
+        virtual ~NiAVObject() = default;
+        virtual const NiRTTI* GetRTTI() const { return nullptr; }
+        const auto& GetFlags() const { return flags; }
+        bool GetAppCulled() const { return appCulled; }
+        void Cull(NiCullingProcess*, int32_t index) {
+            Require(!groupLocks && index == 7, "Native traversal retained the group lock or changed its index");
+            ++calls;
+            if (throwCull) throw std::runtime_error("Native child failed");
+        }
+    };
+    struct BSMultiStreamInstanceTriShape : NiAVObject { const NiRTTI* GetRTTI() const override { return &shapeRTTI; } };
+    struct NiNode : NiAVObject {
+        std::vector<NiPointer<NiAVObject>> children;
+        const auto& GetChildren() const { return children; }
+    };
+    struct BGSGrassManager {
+        NiPointer<NiNode> grassNode;
+        static BGSGrassManager* GetSingleton() { static BGSGrassManager manager; return &manager; }
+    };
+}
+namespace REL {
+    template<class T> struct Relocation {
+        using Value = std::conditional_t<std::is_function_v<T>, std::add_pointer_t<T>, T>;
+        Value value = nullptr;
+        Relocation() = default;
+        Relocation(Value v) : value(v) {}
+        auto get() const { return value; }
+        template<class... A> auto operator()(A... args) const { return value(args...); }
+        Relocation& operator=(Value v) { value = v; return *this; }
+    };
+}
+namespace GrassRuntime { struct GroupReadLock { GroupReadLock() { ++groupLocks; } ~GroupReadLock() { --groupLocks; } }; }
+namespace GrassPlacement { void ObserveGroups(RE::BSMultiStreamInstanceTriShape*) { if (failPreparation) throw std::bad_alloc(); } }
+struct Lifetime { std::atomic_bool alive{true}; std::atomic_uint64_t generation{0}; std::atomic_uint32_t observedFrame{0}; };
+unsigned captureReaders = 0;
+struct CaptureMutex : std::shared_mutex {
+    void lock_shared() { std::shared_mutex::lock_shared(); ++captureReaders; }
+    void unlock_shared() { --captureReaders; std::shared_mutex::unlock_shared(); }
+};
+struct QueueMembers : std::vector<RE::BSMultiStreamInstanceTriShape*> {
+    using std::vector<RE::BSMultiStreamInstanceTriShape*>::operator=;
+    size_t size() const {
+        Require(captureReaders != 0, "Root queue membership was read without the capture lock");
+        return std::vector<RE::BSMultiStreamInstanceTriShape*>::size();
+    }
+};
+struct QueueGroup { std::atomic_bool compatible{true}; bool batching = true; QueueMembers members; };
+struct Source { std::shared_ptr<QueueGroup> queue; std::shared_ptr<Lifetime> lifetime = std::make_shared<Lifetime>(); uint64_t generation = 0; };
+struct GrassBucketRenderer {
+    struct Impl {
+        CaptureMutex captureMutex;
+        std::map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
+        std::map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, int>> identities;
+        std::set<RE::BSMultiStreamInstanceTriShape*> queued;
+        bool QueuedFor(RE::BSMultiStreamInstanceTriShape* shape, uint32_t) { return queued.contains(shape); }
+    };
+    std::unique_ptr<Impl> impl = std::make_unique<Impl>();
+    unsigned queueCalls = 0;
+    bool IsRenderingAvailable() const { return true; }
+    bool QueueRoot(RE::NiNode*, RE::NiCullingProcess*, int32_t);
+    bool QueueVisible(RE::BSMultiStreamInstanceTriShape* shape, RE::NiCullingProcess*, int32_t) {
+        ++queueCalls;
+        for (auto* member : impl->residents.at(shape).queue->members) impl->queued.insert(member);
+        return true;
+    }
+};
+namespace globals {
+    struct State { std::atomic_uint32_t frameCountAtomic{1}; } storage;
+    State* state = &storage;
+    namespace features {
+        struct Feature {
+            bool loaded = true, rootEnabled = true;
+            GrassBucketRenderer renderer;
+            bool IsRootTraversalEnabled() const { return rootEnabled; }
+            bool IsCrossCellBatchingEnabled() const { return true; }
+            auto& GetRenderer() { return renderer; }
+        } grassOptimizations;
+    }
+}
+METHOD
+HOOK
+void NativeRoot(RE::NiNode* root, RE::NiCullingProcess* process, int32_t index) {
+    ++nativeRoots;
+    for (const auto& child : root->children) if (child) child->Cull(process, index);
+}
+int main() {
+    auto root = std::make_shared<RE::NiNode>();
+    auto first = std::make_shared<RE::BSMultiStreamInstanceTriShape>();
+    auto second = std::make_shared<RE::BSMultiStreamInstanceTriShape>();
+    auto native = std::make_shared<RE::NiAVObject>();
+    auto failing = std::make_shared<RE::NiAVObject>();
+    auto tail = std::make_shared<RE::NiAVObject>();
+    root->children = {first, second, native, failing, tail};
+    RE::BGSGrassManager::GetSingleton()->grassNode = root;
+    RootVisibleHook::UpdateRoot();
+    RootVisibleHook::original = NativeRoot;
+    RE::NiCullingProcess process;
+    process.camera = RE::Main::WorldRootCamera();
+    auto& feature = globals::features::grassOptimizations;
+    auto& renderer = feature.renderer;
+    auto queue = std::make_shared<QueueGroup>();
+    queue->members = {first.get(), second.get()};
+    for (auto* shape : queue->members) {
+        auto& source = renderer.impl->residents[shape]; source.queue = queue;
+        renderer.impl->identities[shape] = {source.lifetime, 0};
+    }
+    const auto reset = [&] {
+        renderer.impl->queued.clear(); renderer.queueCalls = nativeRoots = warnings = 0;
+        for (const auto& child : root->children) child->calls = 0;
+    };
+    RootVisibleHook::thunk(root.get(), &process, 7);
+    Require(renderer.queueCalls == 1 && nativeRoots == 0 && first->calls == 0 && second->calls == 0 && native->calls == 1,
+        "Complete group did not suppress exactly its native members");
+    for (unsigned condition = 0; condition < 5; ++condition) {
+        reset();
+        feature.rootEnabled = condition != 0;
+        process.doCustomCullPlanes = condition == 1;
+        process.updateAccumulateFlag = condition == 2;
+        first->appCulled = condition == 3;
+        renderer.impl->residents.at(first.get()).lifetime->alive = condition != 4;
+        RootVisibleHook::thunk(root.get(), &process, 7);
+        Require(renderer.queueCalls == 0 && nativeRoots == 1 && first->calls == 1 && native->calls == 1,
+            "Unsafe or disabled root traversal did not retain native behavior");
+    }
+    feature.rootEnabled = true; process.doCustomCullPlanes = process.updateAccumulateFlag = first->appCulled = false;
+    renderer.impl->residents.at(first.get()).lifetime->alive = true;
+    reset(); queue->members.push_back(nullptr);
+    RootVisibleHook::thunk(root.get(), &process, 7);
+    Require(!renderer.queueCalls && nativeRoots == 1, "Partial group was admitted");
+    queue->members.pop_back();
+    reset(); failPreparation = true;
+    RootVisibleHook::thunk(root.get(), &process, 7);
+    Require(nativeRoots == 1 && native->calls == 1 && warnings == 1 && !groupLocks,
+        "Preparation failure did not release locks and fall back exactly once");
+    reset(); failPreparation = false; failing->throwCull = true;
+    bool threw = false;
+    try { RootVisibleHook::thunk(root.get(), &process, 7); } catch (const std::runtime_error&) { threw = true; }
+    Require(threw && nativeRoots == 0 && native->calls == 1 && failing->calls == 1 && tail->calls == 0 && warnings == 0,
+        "Native exception was swallowed or replayed already visited children");
+}
+'''.replace("METHOD", method).replace("HOOK", hook)
+        result = self.compile_and_run(driver, False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def compile_and_run(self, driver, devbench):
         compiler = os.environ.get("CXX") or shutil.which("cl")
         self.assertIsNotNone(compiler, "Run in the MSVC developer environment")

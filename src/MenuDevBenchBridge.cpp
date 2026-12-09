@@ -1820,6 +1820,7 @@ namespace MenuDevBenchBridge
 			grassProperties["RetainTextureClassifications"] = { { "type", "boolean" }, { "default", grassDefaults.RetainTextureClassifications }, { "description", "Reuse grass atlas classifications while their resident group is retained." } };
 			grassProperties["ShareCullViewConstants"] = { { "type", "boolean" }, { "default", grassDefaults.ShareCullViewConstants }, { "description", "Reuse identical camera and frustum values across grass batches." } };
 			grassProperties["SmallBucketPreflight"] = { { "type", "boolean" }, { "default", grassDefaults.SmallBucketPreflight }, { "description", "Skip GPU culling when conservative CPU bounds reject every chunk of a small batch." } };
+			grassProperties["RootTraversal"] = { { "type", "boolean" }, { "default", grassDefaults.RootTraversal }, { "description", "Use complete resident grass groups at the main-view root; retain native traversal for unknown or changed children." } };
 			grassProperties["FarLODOptimization"] = { { "type", "boolean" }, { "default", grassDefaults.FarLODOptimization } };
 			grassProperties["ProportionalDensityFade"] = { { "type", "boolean" }, { "default", grassDefaults.ProportionalDensityFade } };
 			grassProperties["FarLODMinPixelSize"] = { { "type", "number" }, { "minimum", 0 }, { "maximum", 64 }, { "default", grassDefaults.FarLODMinPixelSize } };

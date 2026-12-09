@@ -9,9 +9,9 @@ void RunGrassSourceIndices(bool compact = false)
 	ComPtr<ID3D11VertexShader> shader;
 	Check(device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, shader.GetAddressOf()));
 	Util::SetResourceName(shader.Get(), "GrassTest::SourceIndexVS");
-	const std::array<D3D11_SO_DECLARATION_ENTRY, 4> declaration{ { { 0, "TEXCOORD", 0, 0, 4, 0 }, { 0, "TEXCOORD", 1, 0, 4, 0 },
-		{ 0, "TEXCOORD", 2, 0, 4, 0 }, { 0, "TEXCOORD", 3, 0, 4, 0 } } };
-	const UINT outputStride = 16 * sizeof(float);
+	const std::array<D3D11_SO_DECLARATION_ENTRY, 5> declaration{ { { 0, "TEXCOORD", 0, 0, 4, 0 }, { 0, "TEXCOORD", 1, 0, 4, 0 },
+		{ 0, "TEXCOORD", 2, 0, 4, 0 }, { 0, "TEXCOORD", 3, 0, 4, 0 }, { 0, "TEXCOORD", 4, 0, 4, 0 } } };
+	const UINT outputStride = 20 * sizeof(float);
 	ComPtr<ID3D11GeometryShader> stream;
 	Check(device->CreateGeometryShaderWithStreamOutput(code->GetBufferPointer(), code->GetBufferSize(),
 		declaration.data(), UINT(declaration.size()), &outputStride, 1, D3D11_SO_NO_RASTERIZED_STREAM, nullptr, stream.GetAddressOf()));
@@ -89,41 +89,82 @@ void RunGrassSourceIndices(bool compact = false)
 	context->VSSetShader(shader.Get(), nullptr, 0);
 	context->GSSetShader(stream.Get(), nullptr, 0);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
-	for (bool indexed : { false, true }) {
-		params.SetVariable("GrassBatchEnabled", indexed ? (compact ? 5u : 1u) : 0u);
-		context->UpdateSubresource(params.buffer.Get(), 0, nullptr, params.bytes.data(), 0, 0);
-		auto* constants = params.buffer.Get();
-		context->VSSetConstantBuffers(params.slot, 1, &constants);
-		auto* resource = indexed ? srv.Get() : nullptr;
-		context->VSSetShaderResources(3, 1, &resource);
-		std::array<D3D11_INPUT_ELEMENT_DESC, 4> elements{};
-		for (UINT i = 0; i < elements.size(); ++i)
-			elements[i] = { "TEXCOORD", 4 + i, indexed ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT,
-				1, indexed ? 0u : i * 8, D3D11_INPUT_PER_INSTANCE_DATA, 1 };
-		ComPtr<ID3D11InputLayout> layout;
-		Check(device->CreateInputLayout(elements.data(), UINT(elements.size()), code->GetBufferPointer(), code->GetBufferSize(), layout.GetAddressOf()));
-		Util::SetResourceName(layout.Get(), "GrassTest::SourceIndexLayout");
-		context->IASetInputLayout(layout.Get());
-		auto* input = indexed ? compacted.Get() : fallback.Get();
-		const UINT stride = indexed ? sizeof(float) : sizeof(Record), offset = 0;
-		context->IASetVertexBuffers(1, 1, &input, &stride, &offset);
-		auto* target = output.Get();
-		context->SOSetTargets(1, &target, &offset);
-		context->DrawInstanced(1, UINT(indices.size()), 0, 0);
-		target = nullptr;
-		context->SOSetTargets(1, &target, &offset);
-		context->CopyResource(staging.Get(), output.Get());
-		D3D11_MAPPED_SUBRESOURCE mapped{};
-		Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
-		const auto* actual = static_cast<const uint32_t*>(mapped.pData);
-		bool matches = true;
-		for (size_t i = 0; i < indices.size(); ++i)
-			for (size_t component = 0; component < 16; ++component)
-				if (compact && indexed && component >= 4 && component <= 12)
-					matches &= std::abs(std::bit_cast<float>(actual[i * 16 + component]) - DirectX::PackedVector::XMConvertHalfToFloat(native[i][component])) < .00051f;
-				else
-					matches &= actual[i * 16 + component] == std::bit_cast<uint32_t>(DirectX::PackedVector::XMConvertHalfToFloat(native[i][component]));
-		context->Unmap(staging.Get(), 0);
-		Require(matches, indexed ? "Source-index IA/VS path changed native half values" : "Native IA fallback changed half values");
-	}
+	for (bool packedExtras : { false, true })
+		for (bool indexed : { false, true }) {
+			std::vector<uint32_t> extras((indices.size() + 1) * (packedExtras ? 3 : 4), 0xdeadbeef);
+			std::array<std::array<uint32_t, 4>, indices.size()> expectedExtras{};
+			for (size_t i = 0; i < indices.size(); ++i) {
+				const uint32_t slice = i == indices.size() - 1 ? 0x1ffffu : uint32_t(i * 10000);
+				const float magnitude = float(i) / float(indices.size() - 1);
+				const float fade = (i & 1) ? -magnitude : magnitude;
+				const uint32_t quantized = uint32_t(std::round(magnitude * 16383.f));
+				const auto wind = std::array{ std::bit_cast<uint32_t>(float(i) * -.3125f), std::bit_cast<uint32_t>(float(i) * .78125f) };
+				const size_t offset = (i + 1) * (packedExtras ? 3 : 4);
+				if (packedExtras) {
+					extras[offset] = slice | (quantized << 17) | (std::bit_cast<uint32_t>(fade) & 0x80000000u);
+					extras[offset + 1] = wind[0];
+					extras[offset + 2] = wind[1];
+				} else {
+					extras[offset] = slice;
+					extras[offset + 1] = std::bit_cast<uint32_t>(fade);
+					extras[offset + 2] = wind[0];
+					extras[offset + 3] = wind[1];
+				}
+				expectedExtras[i] = { slice, std::bit_cast<uint32_t>(fade), wind[0], wind[1] };
+			}
+			auto extraBuffer = makeBuffer(UINT(extras.size() * 4), D3D11_BIND_SHADER_RESOURCE, extras.data(), true, "GrassTest::ExtraInput");
+			auto extraView = view;
+			extraView.BufferEx.NumElements = UINT(extras.size());
+			ComPtr<ID3D11ShaderResourceView> extraSRV;
+			Check(device->CreateShaderResourceView(extraBuffer.Get(), &extraView, extraSRV.GetAddressOf()));
+			Util::SetResourceName(extraSRV.Get(), "GrassTest::ExtraInput SRV");
+			auto* extraResource = indexed ? extraSRV.Get() : nullptr;
+			context->VSSetShaderResources(2, 1, &extraResource);
+			params.SetVariable("GrassBatchBase", 1u);
+			params.SetVariable("GrassBatchEnabled", indexed ? (compact ? 5u : 1u) | (packedExtras ? 8u : 0u) : 0u);
+			context->UpdateSubresource(params.buffer.Get(), 0, nullptr, params.bytes.data(), 0, 0);
+			auto* constants = params.buffer.Get();
+			context->VSSetConstantBuffers(params.slot, 1, &constants);
+			auto* resource = indexed ? srv.Get() : nullptr;
+			context->VSSetShaderResources(3, 1, &resource);
+			std::array<D3D11_INPUT_ELEMENT_DESC, 4> elements{};
+			for (UINT i = 0; i < elements.size(); ++i)
+				elements[i] = { "TEXCOORD", 4 + i, indexed ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT,
+					1, indexed ? 0u : i * 8, D3D11_INPUT_PER_INSTANCE_DATA, 1 };
+			ComPtr<ID3D11InputLayout> layout;
+			Check(device->CreateInputLayout(elements.data(), UINT(elements.size()), code->GetBufferPointer(), code->GetBufferSize(), layout.GetAddressOf()));
+			Util::SetResourceName(layout.Get(), "GrassTest::SourceIndexLayout");
+			context->IASetInputLayout(layout.Get());
+			auto* input = indexed ? compacted.Get() : fallback.Get();
+			const UINT stride = indexed ? sizeof(float) : sizeof(Record), offset = 0;
+			context->IASetVertexBuffers(1, 1, &input, &stride, &offset);
+			auto* target = output.Get();
+			context->SOSetTargets(1, &target, &offset);
+			context->DrawInstanced(1, UINT(indices.size()), 0, 0);
+			target = nullptr;
+			context->SOSetTargets(1, &target, &offset);
+			context->CopyResource(staging.Get(), output.Get());
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+			const auto* actual = static_cast<const uint32_t*>(mapped.pData);
+			bool matches = true;
+			for (size_t i = 0; i < indices.size(); ++i)
+				for (size_t component = 0; component < 16; ++component)
+					if (compact && indexed && component >= 4 && component <= 12)
+						matches &= std::abs(std::bit_cast<float>(actual[i * 20 + component]) - DirectX::PackedVector::XMConvertHalfToFloat(native[i][component])) < .00051f;
+					else
+						matches &= actual[i * 20 + component] == std::bit_cast<uint32_t>(DirectX::PackedVector::XMConvertHalfToFloat(native[i][component]));
+			for (size_t i = 0; i < indices.size(); ++i)
+				for (size_t component = 0; component < 4; ++component) {
+					const auto value = actual[i * 20 + 16 + component];
+					if (!indexed)
+						matches &= value == 0;
+					else if (component == 1 && packedExtras)
+						matches &= std::abs(std::bit_cast<float>(value) - std::bit_cast<float>(expectedExtras[i][component])) <= 1.f / 32766.f;
+					else
+						matches &= value == expectedExtras[i][component];
+				}
+			context->Unmap(staging.Get(), 0);
+			Require(matches, indexed ? "Source-index IA/VS path changed native half values" : "Native IA fallback changed half values");
+		}
 }

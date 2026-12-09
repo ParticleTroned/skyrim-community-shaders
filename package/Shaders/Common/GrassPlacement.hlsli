@@ -21,7 +21,7 @@ float2 GetGrassPlacementOffsets(uint instanceID, out float3 batchOffset)
 	[branch] if (GrassBatchEnabled)
 	{
 		// Native draws may bind textures at these slots, so keep both buffer reads guarded.
-		GrassInstanceSlice slice = GrassInstanceSlices[GrassInstanceExtras[GrassBatchBase + instanceID].sliceIndex];
+		GrassInstanceSlice slice = GrassInstanceSlices[GrassLoadedExtra.sliceIndex];
 		// The current translation is already part of the batch origin.
 		offsets = float2(0, slice.previousPlacementDelta);
 		batchOffset = slice.originFade.xyz - GrassBatchOrigin.xyz;

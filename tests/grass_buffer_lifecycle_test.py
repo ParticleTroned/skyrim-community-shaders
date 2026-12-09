@@ -117,6 +117,7 @@ struct CullResult { uint32_t capacity = 0, slots = 0; };
 struct CullBuffers {
     std::unique_ptr<Buffer> output, extras, arguments;
     uint32_t capacity = 0, argumentCapacity = 0;
+    bool packed = false;
     GrassPolicy::CullCapacityRetention retention;
 };
 struct Bucket {
@@ -167,6 +168,7 @@ struct GrassBucketRenderer { struct Impl {
     bool MakeRecordRoom(uint64_t);
     bool EnsureResult(Bucket&, uint32_t, uint32_t);
     GrassPolicy::Settings frameSettings;
+    bool framePackedSurvivors = false;
     void PrepareRecordPool(uint32_t&);
     void BeginRecordTransfer(uint32_t);
     void AdvanceRecordTransfer(uint32_t&);

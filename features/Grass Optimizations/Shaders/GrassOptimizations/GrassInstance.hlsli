@@ -8,6 +8,46 @@ struct GrassInstanceExtra
 	float2 wind;
 };
 
+static const uint GrassSliceMask = 0x1FFFFu;
+static const uint GrassFadeMaximum = 0x3FFFu;
+
+float QuantizeGrassFade(float fade)
+{
+	return round(saturate(fade) * GrassFadeMaximum) / GrassFadeMaximum;
+}
+
+GrassInstanceExtra LoadGrassExtra(ByteAddressBuffer records, uint index, bool packed)
+{
+	GrassInstanceExtra extra;
+	[branch] if (packed)
+	{
+		uint3 data = records.Load3(index * 12);
+		extra.sliceIndex = data.x & GrassSliceMask;
+		float fade = float((data.x >> 17) & GrassFadeMaximum) / GrassFadeMaximum;
+		extra.fade = asfloat(asuint(fade) | (data.x & 0x80000000u));
+		extra.wind = asfloat(data.yz);
+	}
+	else
+	{
+		uint4 data = records.Load4(index * 16);
+		extra.sliceIndex = data.x;
+		extra.fade = asfloat(data.y);
+		extra.wind = asfloat(data.zw);
+	}
+	return extra;
+}
+
+void StoreGrassExtra(RWByteAddressBuffer records, uint index, GrassInstanceExtra extra, bool packed)
+{
+	[branch] if (packed)
+	{
+		uint fade = uint(round(saturate(abs(extra.fade)) * GrassFadeMaximum));
+		uint flags = extra.sliceIndex | (fade << 17) | (asuint(extra.fade) & 0x80000000u);
+		records.Store3(index * 12, uint3(flags, asuint(extra.wind)));
+	}
+	else records.Store4(index * 16, uint4(extra.sliceIndex, asuint(extra.fade), asuint(extra.wind)));
+}
+
 struct GrassInstanceSlice
 {
 	uint first, count, end;

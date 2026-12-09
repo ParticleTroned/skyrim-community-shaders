@@ -34,7 +34,7 @@ namespace GrassCollision
 		{
 			uint2 cell = (uint2(origin + int2(x, y)) + TEXTURE_SIZE) % TEXTURE_SIZE;
 			float4 state = field.Load(int3(cell, 0));
-			[branch] if (state.w <= 0 || !all(isfinite(state))) continue;
+			[branch] if (state.w <= 0 || !all(isfinite(state)) || all(state.xyz == 0)) continue;
 			float2 bounds = motion.Load(int3(cell, 0)).zw;
 			float2 weight = lerp(1 - fraction, fraction, float2(x, y));
 			// Reject unrelated heights before filtering, so adjacent floors cannot invent a contact.

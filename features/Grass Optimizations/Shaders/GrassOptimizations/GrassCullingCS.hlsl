@@ -24,7 +24,7 @@ ByteAddressBuffer Records : register(t0);
 StructuredBuffer<GrassInstanceSlice> Slices : register(t1);
 Texture2D<float> DepthPyramid : register(t2);
 RWByteAddressBuffer Compacted : register(u0);
-RWStructuredBuffer<GrassInstanceExtra> Extras : register(u1);
+RWByteAddressBuffer Extras : register(u1);
 RWByteAddressBuffer Arguments : register(u2);
 #ifdef GRASS_DIAGNOSTICS
 RWByteAddressBuffer Counters : register(u3);
@@ -321,6 +321,8 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 				distanceFade = 1;
 			fade *= distanceFade * saturate((maximumDistance - distance) / max(maximumDistance * (1 - GrassParameter(EdgeFadeStart)), 1e-4));
 		}
+		if (GrassParameter(CullingPadding) & 1u)
+			fade = QuantizeGrassFade(fade);
 		if (valid && fade <= GrassParameter(InvisibleFadeCull)) {
 			Count(9);
 			continue;
@@ -435,6 +437,6 @@ groupshared uint BinOffsets[3 * EYES];
 		uint output = GrassOutputBase + bin * GrassParameter(Capacity) + BinOffsets[bin] + localSlots[eye];
 		// Source indices fit exactly in the float input-assembler stream.
 		Compacted.Store(output * 4, asuint(float(GrassRecordBase + sourceRecord * GrassRecordStep)));
-		Extras[output] = extras[eye];
+		StoreGrassExtra(Extras, output, extras[eye], (GrassParameter(CullingPadding) & 1u) != 0);
 	}
 }

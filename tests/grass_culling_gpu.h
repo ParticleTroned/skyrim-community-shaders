@@ -69,7 +69,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 	auto table = makeBuffer(sizeof(slices), D3D11_BIND_SHADER_RESOURCE, sizeof(Slice), D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, slices.data(), "GrassTest::Slices");
 	std::vector<uint32_t> sentinel(capacity * eyes * 3, 0xdeadbeef);
 	auto output = makeBuffer(UINT(sentinel.size() * sizeof(uint32_t)), D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, sentinel.data(), "GrassTest::Output");
-	auto extras = makeBuffer(capacity * eyes * 3 * extraBytes, D3D11_BIND_UNORDERED_ACCESS, extraBytes, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, nullptr, "GrassTest::Extras");
+	auto extras = makeBuffer(capacity * eyes * 3 * extraBytes, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, nullptr, "GrassTest::Extras");
 	std::array<uint32_t, 48> initialArguments;
 	initialArguments.fill(0xdeadbeef);
 	auto args = makeBuffer(sizeof(initialArguments), D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, initialArguments.data(), "GrassTest::Args");
@@ -92,9 +92,9 @@ void RunCullingShader(bool vr, bool reversed = false)
 			buffers[i]->GetDesc(&desc);
 			D3D11_UNORDERED_ACCESS_VIEW_DESC view{};
 			view.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
-			view.Format = i == 1 ? DXGI_FORMAT_UNKNOWN : DXGI_FORMAT_R32_TYPELESS;
-			view.Buffer.NumElements = desc.ByteWidth / (i == 1 ? extraBytes : 4);
-			view.Buffer.Flags = i == 1 ? 0 : D3D11_BUFFER_UAV_FLAG_RAW;
+			view.Format = DXGI_FORMAT_R32_TYPELESS;
+			view.Buffer.NumElements = desc.ByteWidth / 4;
+			view.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
 			Check(device->CreateUnorderedAccessView(buffers[i], &view, views[i].ReleaseAndGetAddressOf()));
 			Util::SetResourceName(views[i].Get(), "GrassTest::Output%u UAV", i);
 		}
@@ -305,131 +305,188 @@ void RunCullingShader(bool vr, bool reversed = false)
 		dispatch(false, false, false, false);
 	}
 	// The production entry preserves mixed record formats across dispatch rows.
-	for (bool compactSecond : { false, true }) {
-		auto batchCode = Compile(L"features/Grass Optimizations/Shaders/GrassOptimizations/GrassCullingBatchCS.hlsl", "cs_5_0", defines);
-		ComPtr<ID3D11ComputeShader> batchShader;
-		Check(device->CreateComputeShader(batchCode->GetBufferPointer(), batchCode->GetBufferSize(), nullptr, batchShader.GetAddressOf()));
-		Util::SetResourceName(batchShader.Get(), "GrassTest::BatchCullCS");
-		ComPtr<ID3D11ShaderReflection> batchReflection;
-		Check(D3DReflect(batchCode->GetBufferPointer(), batchCode->GetBufferSize(), IID_PPV_ARGS(batchReflection.GetAddressOf())));
-		D3D11ShaderTest::ConstantBuffer batchParameters(device.Get(), batchReflection.Get(), "DispatchParameters");
-		batchParameters.SetVariable("BucketCount", 2u);
-		batchParameters.SetVariable("DispatchStartGroup", 0u);
-		batchParameters.SetVariable("DispatchGroupCount", 2u);
-		batchParameters.SetVariable("DispatchRowWidth", 1u);
-		const UINT outputStride = capacity * eyes * 3;
-		D3D11ShaderTest::ConstantBuffer frameParameters(device.Get(), batchReflection.Get(), "CullFrameParameters");
-		Require(frameParameters.bytes.size() == params.bytes.size(), "Shared frame settings changed layout");
-		frameParameters.bytes = params.bytes;
-		std::array<std::array<std::byte, 624>, 2> buckets{};
-		const auto word = [&](size_t offset) { uint32_t value; std::memcpy(&value, params.bytes.data() + offset, 4); return value; };
-		for (UINT bucket = 0; bucket < 2; ++bucket) {
-			auto* out = buckets[bucket].data();
-			const std::array<UINT, 4> offsets{ bucket, bucket * 6, bucket * outputStride, bucket * 192 };
-			std::memcpy(out, offsets.data(), sizeof(offsets));
-			std::memcpy(out + 16, params.bytes.data(), 12);
-			std::memcpy(out + 28, params.bytes.data() + 168, 4);
-			std::memcpy(out + 32, params.bytes.data() + 64, 32);
-			std::memcpy(out + 64, params.bytes.data() + 176, 32);
-			std::memcpy(out + 96, params.bytes.data() + 152, 4);
-			std::memcpy(out + 100, params.bytes.data() + 220, 4);
-			const float threshold = bucket == 1 ? .5f : 0.f;
-			std::memcpy(out + 104, &threshold, 4);
-			const uint32_t flags = word(24) | (word(28) << 1) | (word(224) << 2) | (bucket == 1 && compactSecond ? 8u : 0u);
-			std::memcpy(out + 108, &flags, 4);
-			std::memcpy(out + 112, native.bytes.data(), eyes * 64);
-			std::memcpy(out + 112 + 128, native.bytes.data() + eyes * 128, eyes * 64);
-			const auto wind = GrassPolicy::WindVectorOffset(vr) * 4;
-			std::memcpy(out + 112 + 256, native.bytes.data() + wind, 16);
-			std::memcpy(out + 112 + 272, native.bytes.data() + (vr ? 148 : 84) * 4, 12);
-			std::memcpy(out + 112 + 284, native.bytes.data() + wind + 28, 4);
-			std::memcpy(out + 112 + 288, native.bytes.data() + wind + 44, 4);
-			std::memcpy(out + 112 + 292, native.bytes.data() + wind + 60, 4);
-			std::memcpy(out + 112 + 296, params.bytes.data() + 232, 8);
-			std::memcpy(out + 416 + 196, params.bytes.data() + 156, 4);
-		}
-		auto bucketData = makeBuffer(sizeof(buckets), D3D11_BIND_SHADER_RESOURCE, 624, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, buckets.data(), "GrassTest::Buckets");
-		std::array<Record, 6> pooledRecords{};
-		std::copy(records.begin(), records.end(), pooledRecords.begin());
-		std::copy(records.begin(), records.end(), pooledRecords.begin() + 3);
-		if (compactSecond)
-			for (size_t i = 0; i < records.size(); ++i) {
-				GrassInstancePacking::Record packed;
-				Require(GrassInstancePacking::Pack(records[i].data(), packed), "Culling fixture rotation is not compactable");
-				std::memcpy(reinterpret_cast<std::byte*>(pooledRecords.data()) + 3 * sizeof(Record) + i * sizeof(packed), packed.data(), sizeof(packed));
-			}
-		auto pooledInput = makeBuffer(sizeof(pooledRecords), D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, pooledRecords.data(), "GrassTest::RecordPool");
-		ComPtr<ID3D11ShaderResourceView> pooledSRV, bucketsSRV;
-		auto pooledView = inputView;
-		pooledView.BufferEx.NumElements = sizeof(pooledRecords) / 4;
-		Check(device->CreateShaderResourceView(pooledInput.Get(), &pooledView, pooledSRV.GetAddressOf()));
-		Check(device->CreateShaderResourceView(bucketData.Get(), nullptr, bucketsSRV.GetAddressOf()));
-		Util::SetResourceName(pooledSRV.Get(), "GrassTest::RecordPool SRV");
-		Util::SetResourceName(bucketsSRV.Get(), "GrassTest::Buckets SRV");
-		auto savedOutput = output, savedExtras = extras, savedArgs = args;
-		std::vector<uint32_t> poolSentinels(outputStride * 2, 0xdeadbeef);
-		output = makeBuffer(UINT(poolSentinels.size() * 4), D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, poolSentinels.data(), "GrassTest::PoolOutput");
-		extras = makeBuffer(outputStride * 2 * extraBytes, D3D11_BIND_UNORDERED_ACCESS, extraBytes, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, nullptr, "GrassTest::PoolExtras");
-		args = makeBuffer(384, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, nullptr, "GrassTest::PoolArgs");
-		makeOutputViews();
-		const UINT zero[4]{};
-		context->ClearUnorderedAccessViewUint(views[2].Get(), zero);
-		const std::array<ID3D11ShaderResourceView*, 4> srvs{ pooledSRV.Get(), tableSRV.Get(), depthSRV.Get(), bucketsSRV.Get() };
-		std::array<ID3D11UnorderedAccessView*, 4> uavs{ views[0].Get(), views[1].Get(), views[2].Get(), views[3].Get() };
-		context->CSSetShaderResources(0, 4, srvs.data());
-		context->CSSetUnorderedAccessViews(0, 4, uavs.data(), nullptr);
-		batchParameters.Bind(context.Get());
-		frameParameters.Bind(context.Get());
-		context->CSSetShader(batchShader.Get(), nullptr, 0);
-		context->Dispatch(1, 3, 1);  // Third row must return uniformly before group barriers.
-		uavs.fill(nullptr);
-		context->CSSetUnorderedAccessViews(0, 4, uavs.data(), nullptr);
-		auto batchArgs = read(args.Get()), batchOutput = read(output.Get()), batchExtras = read(extras.Get());
-		for (UINT bucket = 0; bucket < 2; ++bucket)
-			for (UINT eye = 0; eye < eyes; ++eye) {
-				Require(batchArgs[bucket * 48 + eye * 8 + 3] == indexCounts[0] && batchArgs[bucket * 48 + eye * 8 + 4] == (bucket ? 2u : 3u),
-					"Combined dispatch mixed bucket argument ranges");
-				std::array<bool, 3> seen{};
-				for (UINT instance = 0; instance < (bucket ? 2u : 3u); ++instance) {
-					const auto slot = bucket * outputStride + eye * capacity + instance;
-					const float address = std::bit_cast<float>(batchOutput[slot]);
-					const bool compact = bucket == 1 && compactSecond;
-					if (compact)
-						Require(address >= 6 && address < 9 && address == std::floor(address), "Invalid compact source address");
-					const auto index = compact ? 3u + UINT(address - 6) : sourceIndex(batchOutput[slot], pooledRecords.size());
-					Require(index >= bucket * 3 && index < (bucket + 1) * 3, "Combined dispatch read another bucket's records");
-					seen[index - bucket * 3] = true;
-					Require(std::bit_cast<float>(batchExtras[slot * extraWords + 1]) == (index % 3 == 0 ? .125f : .875f), "Combined dispatch mixed instance extras");
-					Require(batchExtras[slot * extraWords] == (index % 3 == 0 ? 1u : 2u), "Combined dispatch mixed absolute slice indices");
+	for (bool compactSecond : { false, true })
+		for (bool shareViews : { false, true })
+			for (bool packedSurvivors : { false, true }) {
+				auto batchDefines = defines;
+				if (shareViews)
+					batchDefines.push_back({ "GRASS_SHARED_CULL_VIEW", "1" });
+				const UINT batchExtraWords = packedSurvivors ? 3u : extraWords;
+				auto batchCode = Compile(L"features/Grass Optimizations/Shaders/GrassOptimizations/GrassCullingBatchCS.hlsl", "cs_5_0", batchDefines);
+				ComPtr<ID3D11ComputeShader> batchShader;
+				Check(device->CreateComputeShader(batchCode->GetBufferPointer(), batchCode->GetBufferSize(), nullptr, batchShader.GetAddressOf()));
+				Util::SetResourceName(batchShader.Get(), "GrassTest::BatchCullCS");
+				ComPtr<ID3D11ShaderReflection> batchReflection;
+				Check(D3DReflect(batchCode->GetBufferPointer(), batchCode->GetBufferSize(), IID_PPV_ARGS(batchReflection.GetAddressOf())));
+				D3D11ShaderTest::ConstantBuffer batchParameters(device.Get(), batchReflection.Get(), "DispatchParameters");
+				batchParameters.SetVariable("BucketCount", 2u);
+				batchParameters.SetVariable("DispatchStartGroup", 0u);
+				batchParameters.SetVariable("DispatchGroupCount", 2u);
+				batchParameters.SetVariable("DispatchRowWidth", 1u);
+				const UINT outputStride = capacity * eyes * 3;
+				D3D11ShaderTest::ConstantBuffer frameParameters(device.Get(), batchReflection.Get(), "CullFrameParameters");
+				Require(frameParameters.bytes.size() == params.bytes.size(), "Shared frame settings changed layout");
+				frameParameters.bytes = params.bytes;
+				const uint32_t packedFlag = packedSurvivors ? 1u : 0u;
+				std::memcpy(frameParameters.bytes.data() + 252, &packedFlag, sizeof(packedFlag));
+				std::array<std::array<std::byte, 624>, 2> buckets{};
+				const auto word = [&](size_t offset) { uint32_t value; std::memcpy(&value, params.bytes.data() + offset, 4); return value; };
+				for (UINT bucket = 0; bucket < 2; ++bucket) {
+					auto* out = buckets[bucket].data();
+					const std::array<UINT, 4> offsets{ bucket, bucket * 6, bucket * outputStride, bucket * 192 };
+					std::memcpy(out, offsets.data(), sizeof(offsets));
+					std::memcpy(out + 16, params.bytes.data(), 12);
+					std::memcpy(out + 28, params.bytes.data() + 168, 4);
+					std::memcpy(out + 32, params.bytes.data() + 64, 32);
+					std::memcpy(out + 64, params.bytes.data() + 176, 32);
+					std::memcpy(out + 96, params.bytes.data() + 152, 4);
+					std::memcpy(out + 100, params.bytes.data() + 220, 4);
+					const float threshold = bucket == 1 ? .5f : 0.f;
+					std::memcpy(out + 104, &threshold, 4);
+					const uint32_t flags = word(24) | (word(28) << 1) | (word(224) << 2) | (bucket == 1 && compactSecond ? 8u : 0u);
+					std::memcpy(out + 108, &flags, 4);
+					std::memcpy(out + 112, native.bytes.data(), eyes * 64);
+					std::memcpy(out + 112 + 128, native.bytes.data() + eyes * 128, eyes * 64);
+					const auto wind = GrassPolicy::WindVectorOffset(vr) * 4;
+					std::memcpy(out + 112 + 256, native.bytes.data() + wind, 16);
+					std::memcpy(out + 112 + 272, native.bytes.data() + (vr ? 148 : 84) * 4, 12);
+					std::memcpy(out + 112 + 284, native.bytes.data() + wind + 28, 4);
+					std::memcpy(out + 112 + 288, native.bytes.data() + wind + 44, 4);
+					std::memcpy(out + 112 + 292, native.bytes.data() + wind + 60, 4);
+					std::memcpy(out + 112 + 296, params.bytes.data() + 232, 8);
+					std::memcpy(out + 416 + 196, params.bytes.data() + 156, 4);
 				}
-				Require((seen[0] == (bucket == 0)) && seen[1] && seen[2] && batchOutput[bucket * outputStride + eye * capacity + (bucket ? 2u : 3u)] == 0xdeadbeef,
-					"Combined dispatch duplicated a source or overwrote its output range");
+				auto bucketData = makeBuffer(sizeof(buckets), D3D11_BIND_SHADER_RESOURCE, 624, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, buckets.data(), "GrassTest::Buckets");
+				struct SharedBucket
+				{
+					std::array<uint32_t, 28> metadata;
+					GrassCullView::Local local;
+				};
+				std::array<SharedBucket, 2> sharedBuckets{};
+				std::array<GrassCullView::Shared, 2> sharedViews{};
+				for (size_t index = 0; index < buckets.size(); ++index) {
+					std::array<float, 76> geometry{};
+					std::array<std::array<float, 4>, 12> planes{};
+					std::memcpy(geometry.data(), buckets[index].data() + 112, sizeof(geometry));
+					std::memcpy(planes.data(), buckets[index].data() + 416, sizeof(planes));
+					GrassCullView::Split(geometry, planes, sharedViews[index], sharedBuckets[index].local);
+					std::memcpy(sharedBuckets[index].metadata.data(), buckets[index].data(), 112);
+					std::memcpy(&sharedBuckets[index].local.valid, buckets[index].data() + 608, 8);
+					sharedBuckets[index].local.viewIndex = UINT(index);
+				}
+				if (shareViews)
+					bucketData = makeBuffer(sizeof(sharedBuckets), D3D11_BIND_SHADER_RESOURCE, sizeof(SharedBucket), D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sharedBuckets.data(), "GrassTest::SharedBuckets");
+				auto sharedViewData = makeBuffer(sizeof(sharedViews), D3D11_BIND_SHADER_RESOURCE, sizeof(GrassCullView::Shared), D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, sharedViews.data(), "GrassTest::SharedViews");
+				ComPtr<ID3D11ShaderResourceView> sharedViewsSRV;
+				Check(device->CreateShaderResourceView(sharedViewData.Get(), nullptr, sharedViewsSRV.GetAddressOf()));
+				Util::SetResourceName(sharedViewsSRV.Get(), "GrassTest::SharedViews SRV");
+				std::array<Record, 6> pooledRecords{};
+				std::copy(records.begin(), records.end(), pooledRecords.begin());
+				std::copy(records.begin(), records.end(), pooledRecords.begin() + 3);
+				if (compactSecond)
+					for (size_t i = 0; i < records.size(); ++i) {
+						GrassInstancePacking::Record packed;
+						Require(GrassInstancePacking::Pack(records[i].data(), packed), "Culling fixture rotation is not compactable");
+						std::memcpy(reinterpret_cast<std::byte*>(pooledRecords.data()) + 3 * sizeof(Record) + i * sizeof(packed), packed.data(), sizeof(packed));
+					}
+				auto pooledInput = makeBuffer(sizeof(pooledRecords), D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, pooledRecords.data(), "GrassTest::RecordPool");
+				ComPtr<ID3D11ShaderResourceView> pooledSRV, bucketsSRV;
+				auto pooledView = inputView;
+				pooledView.BufferEx.NumElements = sizeof(pooledRecords) / 4;
+				Check(device->CreateShaderResourceView(pooledInput.Get(), &pooledView, pooledSRV.GetAddressOf()));
+				Check(device->CreateShaderResourceView(bucketData.Get(), nullptr, bucketsSRV.GetAddressOf()));
+				Util::SetResourceName(pooledSRV.Get(), "GrassTest::RecordPool SRV");
+				Util::SetResourceName(bucketsSRV.Get(), "GrassTest::Buckets SRV");
+				auto savedOutput = output, savedExtras = extras, savedArgs = args;
+				std::vector<uint32_t> poolSentinels(outputStride * 2, 0xdeadbeef);
+				output = makeBuffer(UINT(poolSentinels.size() * 4), D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, poolSentinels.data(), "GrassTest::PoolOutput");
+				extras = makeBuffer(outputStride * 2 * extraBytes, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, nullptr, "GrassTest::PoolExtras");
+				args = makeBuffer(384, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS | D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, nullptr, "GrassTest::PoolArgs");
+				makeOutputViews();
+				const UINT zero[4]{};
+				context->ClearUnorderedAccessViewUint(views[2].Get(), zero);
+				const std::array<ID3D11ShaderResourceView*, 5> srvs{ pooledSRV.Get(), tableSRV.Get(), depthSRV.Get(), bucketsSRV.Get(), shareViews ? sharedViewsSRV.Get() : nullptr };
+				std::array<ID3D11UnorderedAccessView*, 4> uavs{ views[0].Get(), views[1].Get(), views[2].Get(), views[3].Get() };
+				context->CSSetShaderResources(0, UINT(srvs.size()), srvs.data());
+				if (shareViews) {
+					auto decoded = makeBuffer(sizeof(buckets), D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, nullptr, "GrassTest::DecodedViews");
+					D3D11_UNORDERED_ACCESS_VIEW_DESC view{};
+					view.Format = DXGI_FORMAT_R32_TYPELESS;
+					view.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+					view.Buffer.NumElements = sizeof(buckets) / 4;
+					view.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+					ComPtr<ID3D11UnorderedAccessView> decodedUAV;
+					Check(device->CreateUnorderedAccessView(decoded.Get(), &view, decodedUAV.GetAddressOf()));
+					Util::SetResourceName(decodedUAV.Get(), "GrassTest::DecodedViews UAV");
+					const auto decodeCode = Compile(L"package/Shaders/Tests/TestGrassCullView.hlsl", "cs_5_0", {});
+					ComPtr<ID3D11ComputeShader> decodeShader;
+					Check(device->CreateComputeShader(decodeCode->GetBufferPointer(), decodeCode->GetBufferSize(), nullptr, decodeShader.GetAddressOf()));
+					Util::SetResourceName(decodeShader.Get(), "GrassTest::DecodeViewsCS");
+					auto* target = decodedUAV.Get();
+					context->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
+					context->CSSetShader(decodeShader.Get(), nullptr, 0);
+					context->Dispatch(2, 1, 1);
+					target = nullptr;
+					context->CSSetUnorderedAccessViews(0, 1, &target, nullptr);
+					const auto result = read(decoded.Get());
+					Require(result.size() * 4 == sizeof(buckets) && std::memcmp(result.data(), buckets.data(), sizeof(buckets)) == 0,
+						"Shared cull views must reconstruct every descriptor bit exactly");
+				}
+				context->CSSetUnorderedAccessViews(0, 4, uavs.data(), nullptr);
+				batchParameters.Bind(context.Get());
+				frameParameters.Bind(context.Get());
+				context->CSSetShader(batchShader.Get(), nullptr, 0);
+				context->Dispatch(1, 3, 1);  // Third row must return uniformly before group barriers.
+				uavs.fill(nullptr);
+				context->CSSetUnorderedAccessViews(0, 4, uavs.data(), nullptr);
+				auto batchArgs = read(args.Get()), batchOutput = read(output.Get()), batchExtras = read(extras.Get());
+				for (UINT bucket = 0; bucket < 2; ++bucket)
+					for (UINT eye = 0; eye < eyes; ++eye) {
+						Require(batchArgs[bucket * 48 + eye * 8 + 3] == indexCounts[0] && batchArgs[bucket * 48 + eye * 8 + 4] == (bucket ? 2u : 3u),
+							"Combined dispatch mixed bucket argument ranges");
+						std::array<bool, 3> seen{};
+						for (UINT instance = 0; instance < (bucket ? 2u : 3u); ++instance) {
+							const auto slot = bucket * outputStride + eye * capacity + instance;
+							const float address = std::bit_cast<float>(batchOutput[slot]);
+							const bool compact = bucket == 1 && compactSecond;
+							if (compact)
+								Require(address >= 6 && address < 9 && address == std::floor(address), "Invalid compact source address");
+							const auto index = compact ? 3u + UINT(address - 6) : sourceIndex(batchOutput[slot], pooledRecords.size());
+							Require(index >= bucket * 3 && index < (bucket + 1) * 3, "Combined dispatch read another bucket's records");
+							seen[index - bucket * 3] = true;
+							const uint32_t packed = batchExtras[slot * batchExtraWords];
+							const float fade = packedSurvivors ? float((packed >> 17) & 0x3FFFu) / 16383.f : std::bit_cast<float>(batchExtras[slot * batchExtraWords + 1]);
+							Require(std::abs(fade - (index % 3 == 0 ? .125f : .875f)) <= (packedSurvivors ? 1.f / 32766.f : 0), "Combined dispatch mixed instance extras");
+							Require((packedSurvivors ? packed & 0x1FFFFu : packed) == (index % 3 == 0 ? 1u : 2u), "Combined dispatch mixed absolute slice indices");
+						}
+						Require((seen[0] == (bucket == 0)) && seen[1] && seen[2] && batchOutput[bucket * outputStride + eye * capacity + (bucket ? 2u : 3u)] == 0xdeadbeef,
+							"Combined dispatch duplicated a source or overwrote its output range");
+					}
+				// Recover one bucket with the same input table; preserve all other indirect draws.
+				const std::array<uint32_t, 48> clearedArgs{};
+				const D3D11_BOX argumentRegion{ 192, 0, 0, 384, 1, 1 };
+				context->UpdateSubresource(args.Get(), 0, &argumentRegion, clearedArgs.data(), 0, 0);
+				batchParameters.SetVariable("DispatchStartGroup", 1u);
+				batchParameters.SetVariable("DispatchGroupCount", 1u);
+				batchParameters.SetVariable("DisableAlphaRejection", 1u);
+				batchParameters.Bind(context.Get());
+				uavs = { views[0].Get(), views[1].Get(), views[2].Get(), views[3].Get() };
+				context->CSSetUnorderedAccessViews(0, 4, uavs.data(), nullptr);
+				context->Dispatch(1, 1, 1);
+				uavs.fill(nullptr);
+				context->CSSetUnorderedAccessViews(0, 4, uavs.data(), nullptr);
+				const auto recovered = read(args.Get());
+				Require(std::equal(batchArgs.begin(), batchArgs.begin() + 48, recovered.begin()), "Alpha recovery changed another bucket's draw arguments");
+				for (UINT eye = 0; eye < eyes; ++eye)
+					Require(recovered[48 + eye * 8 + 4] == 3, "Alpha recovery did not restore the rejected instance");
+				std::array<ID3D11ShaderResourceView*, 5> empty{};
+				context->CSSetShaderResources(0, UINT(empty.size()), empty.data());
+				output = savedOutput;
+				extras = savedExtras;
+				args = savedArgs;
+				makeOutputViews();
+				native.Bind(context.Get());
 			}
-		// Recover one bucket with the same input table; preserve all other indirect draws.
-		const std::array<uint32_t, 48> clearedArgs{};
-		const D3D11_BOX argumentRegion{ 192, 0, 0, 384, 1, 1 };
-		context->UpdateSubresource(args.Get(), 0, &argumentRegion, clearedArgs.data(), 0, 0);
-		batchParameters.SetVariable("DispatchStartGroup", 1u);
-		batchParameters.SetVariable("DispatchGroupCount", 1u);
-		batchParameters.SetVariable("DisableAlphaRejection", 1u);
-		batchParameters.Bind(context.Get());
-		uavs = { views[0].Get(), views[1].Get(), views[2].Get(), views[3].Get() };
-		context->CSSetUnorderedAccessViews(0, 4, uavs.data(), nullptr);
-		context->Dispatch(1, 1, 1);
-		uavs.fill(nullptr);
-		context->CSSetUnorderedAccessViews(0, 4, uavs.data(), nullptr);
-		const auto recovered = read(args.Get());
-		Require(std::equal(batchArgs.begin(), batchArgs.begin() + 48, recovered.begin()), "Alpha recovery changed another bucket's draw arguments");
-		for (UINT eye = 0; eye < eyes; ++eye)
-			Require(recovered[48 + eye * 8 + 4] == 3, "Alpha recovery did not restore the rejected instance");
-		std::array<ID3D11ShaderResourceView*, 4> empty{};
-		context->CSSetShaderResources(0, 4, empty.data());
-		output = savedOutput;
-		extras = savedExtras;
-		args = savedArgs;
-		makeOutputViews();
-		native.Bind(context.Get());
-	}
 	{
 		auto savedDepth = depthSRV;
 		auto refinedDesc = depthDesc;
@@ -745,7 +802,7 @@ void RunCullingShader(bool vr, bool reversed = false)
 		const auto retainedOutput = output, retainedExtras = extras;
 		const UINT slots = eyes * 3;
 		output = makeBuffer((slots + 1) * 4, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, nullptr, "GrassTest::CandidateOutput");
-		extras = makeBuffer((slots + 1) * extraBytes, D3D11_BIND_UNORDERED_ACCESS, extraBytes, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, nullptr, "GrassTest::CandidateExtras");
+		extras = makeBuffer((slots + 1) * extraBytes, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, nullptr, "GrassTest::CandidateExtras");
 		makeOutputViews();
 		params.SetVariable("Capacity", 1u);
 		params.SetVariable("BandPixels", 0.0f);
@@ -836,8 +893,8 @@ void RunCullingShader(bool vr, bool reversed = false)
 		Util::SetResourceName(inputSRV.Get(), "GrassTest::PolicyInput SRV");
 		output = makeBuffer(population * eyes * 3 * 4, D3D11_BIND_UNORDERED_ACCESS, 0,
 			D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, nullptr, "GrassTest::PolicyOutput");
-		extras = makeBuffer(population * eyes * 3 * extraBytes, D3D11_BIND_UNORDERED_ACCESS, extraBytes,
-			D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, nullptr, "GrassTest::PolicyExtras");
+		extras = makeBuffer(population * eyes * 3 * extraBytes, D3D11_BIND_UNORDERED_ACCESS, 0,
+			D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, nullptr, "GrassTest::PolicyExtras");
 		makeOutputViews();
 		const std::array<Slice, 3> policySlices{ Slice{}, Slice{ 0, population, population, 0, { 0, 0, 0, 1 } }, Slice{} };
 		context->UpdateSubresource(table.Get(), 0, nullptr, policySlices.data(), 0, 0);
@@ -941,8 +998,8 @@ void RunCullingShader(bool vr, bool reversed = false)
 		output = makeBuffer(outputSlots * 4, D3D11_BIND_UNORDERED_ACCESS, 0,
 			D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, nullptr, "GrassTest::BoundaryOutput");
 		std::vector<uint32_t> extraSentinels(outputSlots * extraWords, 0xdeadbeef);
-		extras = makeBuffer(outputSlots * extraBytes, D3D11_BIND_UNORDERED_ACCESS, extraBytes,
-			D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, extraSentinels.data(), "GrassTest::BoundaryExtras");
+		extras = makeBuffer(outputSlots * extraBytes, D3D11_BIND_UNORDERED_ACCESS, 0,
+			D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, extraSentinels.data(), "GrassTest::BoundaryExtras");
 		makeOutputViews();
 		params.SetVariable("Capacity", outputCapacity);
 		params.SetVariable("BandPixels", 0.0f);

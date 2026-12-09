@@ -13,6 +13,10 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+struct RootVisibleHook
+{
+	static void UpdateRoot() {}
+};
 #include <memory>
 #include <optional>
 #include <shared_mutex>

@@ -28,6 +28,7 @@ class GrassLODLifecycleTests(unittest.TestCase):
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+struct RootVisibleHook { static void UpdateRoot() {} };
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -358,6 +359,7 @@ int main() {
 #include <functional>
 #include <future>
 #include <iostream>
+struct RootVisibleHook { static void UpdateRoot() {} };
 #include <memory>
 #include <mutex>
 #include <new>
@@ -696,6 +698,7 @@ int main() {
 #include <atomic>
 #include <cstdlib>
 #include <iostream>
+struct RootVisibleHook { static void UpdateRoot() {} };
 #include <memory>
 #include <new>
 #include <shared_mutex>

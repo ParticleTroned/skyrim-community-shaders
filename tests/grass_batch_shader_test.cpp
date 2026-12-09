@@ -2,6 +2,7 @@
 #	define NOMINMAX
 #endif
 
+#include "Features/GrassOptimizations/GrassCullView.h"
 #include "Features/GrassOptimizations/GrassInstancePacking.h"
 #include "Features/GrassOptimizations/GrassOcclusionPolicy.h"
 #include "Features/GrassOptimizations/GrassPolicy.h"
@@ -166,7 +167,7 @@ namespace
 							}
 							for (const auto& [name, slot] : std::array<std::pair<const char*, UINT>, 5>{ { { "GrassCollision::GrassCollisionPerFrame", 5 }, { "GrassCollision::Deformation", 100 }, { "GrassCollision::PreviousDeformation", 101 }, { "GrassCollision::ContactMotion", 102 }, { "GrassCollision::PreviousContactMotion", 103 } } }) {
 								const auto result = reflection->GetResourceBindingDescByName(name, &binding);
-								if (mode == 2 || (mode == 1 && slot == 5))
+								if ((mode == 2 && (!depth || (slot != 101 && slot != 103))) || (mode == 1 && slot == 5))
 									Require(SUCCEEDED(result) && binding.BindPoint == slot, "Collision resource changed register");
 								else
 									Require(FAILED(result), "Inactive collision backend retained a resource");

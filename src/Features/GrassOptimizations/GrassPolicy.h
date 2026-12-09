@@ -18,6 +18,7 @@ namespace GrassPolicy
 		std::array<float, 2> wind;
 	};
 	static_assert(sizeof(SurvivorExtra) == 16);
+	inline constexpr uint32_t kPackedExtraBytes = 12;
 
 	inline constexpr uint32_t kRecordBytes = 32;
 	inline constexpr uint32_t kSurvivorIndexBytes = sizeof(float);
@@ -34,6 +35,7 @@ namespace GrassPolicy
 	inline constexpr uint64_t kMaxCpuRecordBytes = 128ull * 1024 * 1024;
 	inline constexpr uint64_t kMaxCullResultBytes = 256ull * 1024 * 1024;
 	inline constexpr uint32_t kMaxFrameSlices = 131072;
+	static_assert(kMaxFrameSlices <= (1u << 17));
 	inline constexpr uint64_t kMaxDormantRecordBytes = 16ull * 1024 * 1024;
 	inline constexpr float kMaxCollisionDistance = 20480.0f;
 	inline constexpr float kMinOcclusionTightness = 0.25f;
@@ -253,6 +255,7 @@ namespace GrassPolicy
 		bool SmallBucketPreflight = false;
 		bool RootTraversal = false;
 		bool LazyNativeBuffers = false;
+		bool PackedSurvivors = false;
 		bool CrossCellBatching = true;
 		bool FrustumCulling = true;
 		bool DensityReduction = true;

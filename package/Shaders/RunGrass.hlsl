@@ -200,7 +200,7 @@ float3 GetWindDisplacement(VS_INPUT input, bool previous)
 #	ifdef GRASS_OPTIMIZATIONS
 	[branch] if (GrassBatchEnabled)
 	{
-		float2 wind = GrassInstanceExtras[GrassBatchBase + input.InstanceID].wind;
+		float2 wind = GrassLoadedExtra.wind;
 		float power = WindVector.z * ((previous ? wind.y : wind.x) * (0.5 * (input.Color.w * input.Color.w)));
 		displacement = float3(WindVector.xy, 0) * power;
 	}
@@ -246,7 +246,7 @@ float4 GetMSPosition(VS_INPUT input)
 VS_OUTPUT main(VS_INPUT input)
 {
 #		ifdef GRASS_OPTIMIZATIONS
-	LoadGrassBatchInstance(input.InstanceData1, input.InstanceData2, input.InstanceData3, input.InstanceData4);
+	LoadGrassBatchInstance(input.InstanceID, input.InstanceData1, input.InstanceData2, input.InstanceData3, input.InstanceData4);
 #		endif
 	float3 batchOffset;
 	float2 placement = GetGrassPlacementOffsets(
@@ -257,7 +257,7 @@ VS_OUTPUT main(VS_INPUT input)
 #		endif
 		batchOffset);
 	input.InstanceData1.z += placement.x;
-	VS_OUTPUT vsout;
+	VS_OUTPUT vsout = (VS_OUTPUT)0;
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
 #		if defined(VR)
@@ -335,10 +335,16 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.TexCoord.xy = input.TexCoord.xy;
 	vsout.TexCoord.z = FogNearColor.w;
 
+#		if !defined(RENDER_DEPTH)
 	vsout.ViewSpacePosition = mul(WorldView[eyeIndex], msPosition).xyz;
+#		endif
+#		if !defined(RENDER_DEPTH)
 	vsout.WorldPosition = mul(World[eyeIndex], msPosition);
+#		endif
 
+#		if !defined(RENDER_DEPTH)
 	vsout.PreviousWorldPosition = mul(PreviousWorld[eyeIndex], previousMsPosition);
+#		endif
 #		if defined(VR)
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(projSpacePosition, eyeIndex);
 	vsout.HPosition = VRout.VRPosition;
@@ -346,28 +352,31 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.CullDistance.x = VRout.CullDistance;
 #		endif  // !VR
 
+#		if !defined(RENDER_DEPTH)
 	// FeatureData is bound to the pixel shader only. The runtime toggle is
 	// therefore evaluated there; keep this varying initialized for the enhanced
 	// path and let the basic pixel path ignore it.
 	vsout.VertexNormal.xyz = mul(world3x3, input.Normal.xyz * 2.0 - 1.0);
-#		ifdef GRASS_COLLISION
+#			ifdef GRASS_COLLISION
 	vsout.VertexNormal.xyz = GrassCollision::DeformNormal(vsout.VertexNormal.xyz, collisionAxis, collisionAngle, compressionScale);
-#		endif
+#			endif
 	vsout.VertexNormal.w = input.Color.w;
 	vsout.ClumpNormal = float4(0, 0, 1, 1);
 	[branch] if (Permutation::EnableGrassLightingModel != 0)
 	{
 		float canopyHeight = Permutation::GrassCanopyHeight;
-#		ifdef GRASS_OPTIMIZATIONS
+#			ifdef GRASS_OPTIMIZATIONS
 		if (GrassBatchEnabled)
 			canopyHeight = GrassBatchCanopyHeight;
-#		endif
+#			endif
 		vsout.ClumpNormal.w = canopyHeight < 0 ? 1 : saturate(input.Position.z / max(canopyHeight, 1.0));
 		vsout.ClumpNormal.xyz = mul(world3x3, input.Position.xyz + float3(0, 0, 0.5 * max(abs(canopyHeight), 1.0)));
-#		ifdef GRASS_COLLISION
+#			ifdef GRASS_COLLISION
 		vsout.ClumpNormal.xyz = GrassCollision::DeformNormal(vsout.ClumpNormal.xyz, collisionAxis, collisionAngle, compressionScale);
-#		endif
+#			endif
 	}
+
+#		endif
 
 	return vsout;
 }
@@ -375,7 +384,7 @@ VS_OUTPUT main(VS_INPUT input)
 VS_OUTPUT main(VS_INPUT input)
 {
 #		ifdef GRASS_OPTIMIZATIONS
-	LoadGrassBatchInstance(input.InstanceData1, input.InstanceData2, input.InstanceData3, input.InstanceData4);
+	LoadGrassBatchInstance(input.InstanceID, input.InstanceData1, input.InstanceData2, input.InstanceData3, input.InstanceData4);
 #		endif
 	float3 batchOffset;
 	float2 placement = GetGrassPlacementOffsets(
@@ -386,7 +395,7 @@ VS_OUTPUT main(VS_INPUT input)
 #		endif
 		batchOffset);
 	input.InstanceData1.z += placement.x;
-	VS_OUTPUT vsout;
+	VS_OUTPUT vsout = (VS_OUTPUT)0;
 
 	uint eyeIndex = Stereo::GetEyeIndexVS(
 #		if defined(VR)
@@ -466,20 +475,26 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.TexCoord.xy = input.TexCoord.xy;
 	vsout.TexCoord.z = FogNearColor.w;
 
+#		if !defined(RENDER_DEPTH)
 	vsout.AmbientColor.xyz = input.InstanceData1.www * (AmbientColor.xyz * input.Color.xyz);
 	vsout.AmbientColor.w = ShadowClampValue;
-#		ifdef GRASS_OPTIMIZATIONS
+#			ifdef GRASS_OPTIMIZATIONS
 	// Basic shading leaves this varying unused; far billboards carry authored normals here.
 	if (GrassBatchEnabled & 2u) {
 		vsout.AmbientColor.xyz = mul(GetGrassInstanceRotation(input), input.Normal.xyz * 2.0 - 1.0);
-#			ifdef GRASS_COLLISION
+#				ifdef GRASS_COLLISION
 		vsout.AmbientColor.xyz = GrassCollision::DeformNormal(vsout.AmbientColor.xyz, collisionAxis, collisionAngle, compressionScale);
-#			endif
+#				endif
 	}
-#		endif
+#			endif
 
+#		endif
+#		if !defined(RENDER_DEPTH)
 	vsout.ViewSpacePosition = mul(WorldView[eyeIndex], msPosition).xyz;
+#		endif
+#		if !defined(RENDER_DEPTH)
 	vsout.WorldPosition = mul(World[eyeIndex], msPosition);
+#		endif
 
 #		if defined(VR)
 	Stereo::VR_OUTPUT VRout = Stereo::GetVRVSOutput(projSpacePosition, eyeIndex);
@@ -488,7 +503,9 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.CullDistance.x = VRout.CullDistance;
 #		endif  // !VR
 
+#		if !defined(RENDER_DEPTH)
 	vsout.PreviousWorldPosition = mul(PreviousWorld[eyeIndex], previousMsPosition);
+#		endif
 
 	return vsout;
 }

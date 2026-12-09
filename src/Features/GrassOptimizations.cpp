@@ -8,7 +8,7 @@
 #include <cmath>
 namespace GrassPolicy
 {
-	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings, Enabled, LazyNativeBuffers, RootTraversal, SmallBucketPreflight, ShareCullViewConstants, RetainTextureClassifications, AlternativeRecordPlacement, CrossCellBatching, FrustumCulling,
+	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings, Enabled, PackedSurvivors, LazyNativeBuffers, RootTraversal, SmallBucketPreflight, ShareCullViewConstants, RetainTextureClassifications, AlternativeRecordPlacement, CrossCellBatching, FrustumCulling,
 		DensityReduction, MinPixelSize, FullDetailPixelSize, MinDensity, EnableMeshLOD, EnableMidLOD, EnableFarLOD,
 		MidLODPixelSize, FarLODPixelSize, MeshLODBandPixels, EnableOcclusionCulling, RefineHiZ, OcclusionTightness, OcclusionBias,
 		MeshCostBias, CostBiasStartDistance, InvisibleFadeCull, RenderDistanceOverride, EdgeFadeStart, SimpleShadingPixelSize, CollisionDistance,
@@ -172,6 +172,8 @@ void GrassOptimizations::DrawControls(bool advanced, std::string_view section)
 			Util::AddTooltip("Use complete resident grass groups at the main-view root; retain native traversal for unknown or changed children.", tooltipFlags);
 			changed |= Util::Widgets::Checkbox("Create native grass buffers on demand", &next.LazyNativeBuffers);
 			Util::AddTooltip("Keep new grass instance data on the CPU until a native draw needs it. Existing GPU buffers remain owned normally.", tooltipFlags);
+			changed |= Util::Widgets::Checkbox("Pack grass survivor data", &next.PackedSurvivors);
+			Util::AddTooltip("Reduce survivor storage from 20 to 16 bytes. Fade uses 14-bit precision; native and wind data retain their precision.", tooltipFlags);
 			changed |= Util::Widgets::Checkbox("Combine grass across cells", &next.CrossCellBatching);
 			Util::AddTooltip("Handle grass from several areas together. Can improve performance without changing its density or appearance.", tooltipFlags);
 		}

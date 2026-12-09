@@ -303,6 +303,7 @@ namespace
 	{
 		std::unique_ptr<Buffer> output, extras, arguments;
 		uint32_t capacity = 0, argumentCapacity = 0;
+		bool packed = false;
 		GrassPolicy::CullCapacityRetention retention;
 	};
 	struct CullBucketInput
@@ -913,6 +914,11 @@ namespace
 	struct RootVisibleHook
 	{
 		static inline std::atomic<RE::NiNode*> root{ nullptr };
+		static void UpdateRoot()
+		{
+			const auto* manager = RE::BGSGrassManager::GetSingleton();
+			root.store(manager ? manager->grassNode.get() : nullptr, std::memory_order_relaxed);
+		}
 		static void thunk(RE::NiNode* node, RE::NiCullingProcess* process, int32_t index)
 		{
 			auto& feature = globals::features::grassOptimizations;
@@ -1257,6 +1263,7 @@ struct GrassBucketRenderer::Impl
 	} deferredGeometry;
 	RE::NiPoint3 currentOrigin;
 	GrassPolicy::Settings frameSettings;
+	bool framePackedSurvivors = false;
 	float frameCollisionStrength = GrassCollision::kDefaultCollisionStrength;
 	bool frameCollisionEnabled = false, frameCollisionBasic = false;
 	struct PreparationJob
@@ -2285,8 +2292,7 @@ void GrassBucketRenderer::ClearShaderCache()
 
 void GrassBucketRenderer::EndFrame()
 {
-	const auto* manager = RE::BGSGrassManager::GetSingleton();
-	RootVisibleHook::root.store(manager ? manager->grassNode.get() : nullptr, std::memory_order_relaxed);
+	RootVisibleHook::UpdateRoot();
 	impl->deferredGeometry = {};
 	CaptureAttached();
 	std::vector<std::shared_ptr<const QueuedGroup>> retired;
@@ -3202,25 +3208,27 @@ void GrassBucketRenderer::Impl::PrepareRecordPool(uint32_t& budget)
 void GrassBucketRenderer::Impl::PrepareCullBuffers(uint32_t survivors, uint32_t argumentBytes)
 {
 	auto& buffers = cullBuffers;
-	if (!survivors || survivors > GrassPolicy::kMaxCullResultBytes / GrassPolicy::kSurvivorBytes ||
+	const uint32_t extraBytes = framePackedSurvivors ? GrassPolicy::kPackedExtraBytes : sizeof(GrassPolicy::SurvivorExtra);
+	const uint32_t survivorBytes = GrassPolicy::kSurvivorIndexBytes + extraBytes;
+	if (!survivors || survivors > GrassPolicy::kMaxCullResultBytes / survivorBytes ||
 		!argumentBytes || argumentBytes > GrassPolicy::kMaxFrameSources * kCullArgumentBytes)
 		throw std::length_error("Grass culling allocation dimensions are invalid");
 	uint32_t args = std::max(buffers.argumentCapacity, std::bit_ceil(argumentBytes));
-	if (uint64_t(survivors) * GrassPolicy::kSurvivorBytes + args > GrassPolicy::kMaxCullResultBytes)
+	if (uint64_t(survivors) * survivorBytes + args > GrassPolicy::kMaxCullResultBytes)
 		args = argumentBytes;
 	const uint32_t rounded = std::bit_ceil(survivors);
-	const uint32_t needed = uint64_t(rounded) * GrassPolicy::kSurvivorBytes + args <= GrassPolicy::kMaxCullResultBytes ? rounded : survivors;
-	if (uint64_t(needed) * GrassPolicy::kSurvivorBytes + args > GrassPolicy::kMaxCullResultBytes)
+	const uint32_t needed = uint64_t(rounded) * survivorBytes + args <= GrassPolicy::kMaxCullResultBytes ? rounded : survivors;
+	if (uint64_t(needed) * survivorBytes + args > GrassPolicy::kMaxCullResultBytes)
 		throw std::length_error("Grass culling output exceeds its budget");
 	const auto trim = buffers.retention.Observe({ buffers.capacity, 1 }, { needed, 1 }, frame);
 	uint32_t target = std::max(buffers.capacity, needed);
 	if (trim)
 		target = std::max(needed, trim->instances);
-	if (buffers.output && target == buffers.capacity && args == buffers.argumentCapacity)
+	if (buffers.output && target == buffers.capacity && args == buffers.argumentCapacity && buffers.packed == framePackedSurvivors)
 		return;
-	if (uint64_t(target) * GrassPolicy::kSurvivorBytes + args > GrassPolicy::kMaxCullResultBytes)
+	if (uint64_t(target) * survivorBytes + args > GrassPolicy::kMaxCullResultBytes)
 		target = needed;
-	const uint64_t nextBytes = uint64_t(target) * GrassPolicy::kSurvivorBytes + args;
+	const uint64_t nextBytes = uint64_t(target) * survivorBytes + args;
 	if (nextBytes > GrassPolicy::kMaxCullResultBytes)
 		throw std::length_error("Grass indirect arguments exceed the output budget");
 	// These outputs contain no retained records and are replaced before any draw owns them.
@@ -3231,14 +3239,15 @@ void GrassBucketRenderer::Impl::PrepareCullBuffers(uint32_t survivors, uint32_t 
 	CullBuffers replacement;
 	try {
 		replacement.output = RawBuffer(target * GrassPolicy::kSurvivorIndexBytes, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_UNORDERED_ACCESS, 0, "GrassOptimizations::Compacted");
-		replacement.extras = Structured<GrassPolicy::SurvivorExtra>(target, true, false, "GrassOptimizations::Extras");
+		replacement.extras = RawBuffer(target * extraBytes, D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS, 0, "GrassOptimizations::Extras");
 		replacement.arguments = RawBuffer(args, D3D11_BIND_UNORDERED_ACCESS, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, "GrassOptimizations::IndirectArgs");
 	} catch (const std::exception& error) {
-		if (!buffers.output || buffers.capacity < survivors || buffers.argumentCapacity < argumentBytes)
+		if (!buffers.output || buffers.capacity < survivors || buffers.argumentCapacity < argumentBytes || buffers.packed != framePackedSurvivors)
 			throw;
 		logger::warn("Grass culling buffer shrink deferred: {}", error.what());
 		return;
 	}
+	replacement.packed = framePackedSurvivors;
 	replacement.capacity = target;
 	replacement.argumentCapacity = args;
 	buffers = std::move(replacement);
@@ -3970,6 +3979,8 @@ bool GrassBucketRenderer::Impl::PrepareBucket(Bucket& bucket)
 void GrassBucketRenderer::Impl::UploadCulling()
 {
 	cullingBuckets.clear();
+	framePackedSurvivors = frameSettings.PackedSurvivors && std::ranges::all_of(frameSlices,
+																[](const Slice& slice) { return std::isfinite(slice.originFade[3]) && slice.originFade[3] >= 0 && slice.originFade[3] <= 1; });
 	uint32_t recordBudget = GrassPolicy::kRecordMaintenanceBytes;
 	PrepareRecordPool(recordBudget);
 	if (!recordTransfer)
@@ -4025,6 +4036,7 @@ void GrassBucketRenderer::Impl::UploadCulling()
 		for (uint32_t slot = page * kSlotsPerPage; slot < end; ++slot) {
 			auto& plan = cullingBuckets[slot]->plan;
 			auto& params = plan.params;
+			params.padding = framePackedSurvivors ? 1u : 0u;
 			if (useHiZ) {
 				params.depthWidth = hiZ.Width();
 				params.depthHeight = hiZ.Height();
@@ -4046,7 +4058,7 @@ void GrassBucketRenderer::Impl::UploadCulling()
 				for (uint32_t eye = 0; eye < params.eyes; ++eye) {
 					const auto index = tier * params.eyes + eye;
 					const uint32_t enabled = 1u | (tier == 2 && plan.meshes[tier].farLOD ? 2u : 0u) |
-					                         (cullingBuckets[slot]->RecordStride() == GrassInstancePacking::kStride ? 4u : 0u);
+					                         (cullingBuckets[slot]->RecordStride() == GrassInstancePacking::kStride ? 4u : 0u) | (framePackedSurvivors ? 8u : 0u);
 					const DrawConstants draw{ enabled, eye, plan.outputBase + index * params.capacity, frameSettings.CollisionDistance, params.origin, plan.meshes[tier].canopyHeight };
 					std::memcpy(bytes + kDrawOffset + index * 256, &draw, sizeof(draw));
 				}

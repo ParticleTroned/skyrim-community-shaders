@@ -2,7 +2,11 @@
 
 #include "GrassCullingSimd.h"
 #include "GrassFrustum.h"
+#include "GrassSpatial.h"
+#include <algorithm>
 #include <cstdint>
+#include <new>
+#include <utility>
 #include <vector>
 #include <xmmintrin.h>
 
@@ -196,13 +200,21 @@ namespace GrassCulling
 	{
 	public:
 		using Key = std::array<uint32_t, 7>;
+		/** @brief Report optional ordering failure while the original hierarchy remains usable. */
+		bool SpatialOrderingFailed() const noexcept { return spatialAllocationFailed; }
 
 		template <class GetBounds>
-		void Update(const Key& nextKey, size_t count, GetBounds&& getBounds)
+		void Update(const Key& nextKey, size_t count, GetBounds&& getBounds, size_t* spatialBudget = nullptr)
 		{
-			if (valid && key == nextKey && runCount == count)
+			if (valid && key == nextKey && runCount == count) {
+				TrySpatialOrder(spatialBudget);
 				return;
+			}
 			valid = false;
+			if (runCount != count) {
+				order.clear();
+				spatialAttempted = false;
+			}
 			runCount = count;
 			runs.assign((count + kLanes - 1) / kLanes, {});
 			const size_t blockCount = count >= kMinimumBlockedRuns ? (count + kRunsPerBlock - 1) / kRunsPerBlock : 0;
@@ -211,7 +223,7 @@ namespace GrassCulling
 			double blockSpan = 0;
 			for (size_t index = 0; index < count; ++index) {
 				auto& batch = runs[index / kLanes];
-				batch.Store(index % kLanes, getBounds(index));
+				batch.Store(index % kLanes, getBounds(order.empty() ? index : order[index]));
 				const auto bounds = batch.Load(index % kLanes);
 				total = index ? Union(total, bounds) : bounds;
 				if (blockCount) {
@@ -228,6 +240,7 @@ namespace GrassCulling
 			blocked = blockCount && total.known && blockSpan < .75 * double(blockCount) * Span(total);
 			key = nextKey;
 			valid = true;
+			TrySpatialOrder(spatialBudget);
 		}
 
 		/** @brief Emit ordered accepted/rejected run ranges without allocating during traversal. */
@@ -253,34 +266,110 @@ namespace GrassCulling
 				visit(0, runCount, !parent.rejected);
 				return;
 			}
+			const auto emit = [&](size_t first, size_t end, bool visible) {
+				if (order.empty())
+					visit(first, end, visible);
+				else
+					for (size_t index = first; index < end; ++index)
+						visibility[order[index]] = uint8_t(visible);
+			};
 			const auto visitRuns = [&](size_t first, size_t end, Filter filter) {
 				if (filter.rejected || filter.Complete()) {
-					visit(first, end, !filter.rejected);
+					emit(first, end, !filter.rejected);
 					return;
 				}
 				for (size_t index = first; index < end; index += kLanes) {
 					const auto count = std::min(kLanes, end - index);
 					const auto filters = Classify(runs[index / kLanes], count, query, pixelLimits, filter, false);
 					for (size_t lane = 0; lane < count; ++lane)
-						visit(index + lane, index + lane + 1, !filters[lane].rejected);
+						emit(index + lane, index + lane + 1, !filters[lane].rejected);
 				}
 			};
 			if (!blocked) {
 				visitRuns(0, runCount, parent);
-				return;
-			}
-			const size_t blockCount = (runCount + kRunsPerBlock - 1) / kRunsPerBlock;
-			for (size_t index = 0; index < blockCount; index += kLanes) {
-				const auto count = std::min(kLanes, blockCount - index);
-				const auto filters = Classify(blocks[index / kLanes], count, query, pixelLimits, parent, true);
-				for (size_t lane = 0; lane < count; ++lane) {
-					const size_t first = (index + lane) * kRunsPerBlock;
-					visitRuns(first, std::min(first + kRunsPerBlock, runCount), filters[lane]);
+			} else {
+				const size_t blockCount = (runCount + kRunsPerBlock - 1) / kRunsPerBlock;
+				for (size_t index = 0; index < blockCount; index += kLanes) {
+					const auto count = std::min(kLanes, blockCount - index);
+					const auto filters = Classify(blocks[index / kLanes], count, query, pixelLimits, parent, true);
+					for (size_t lane = 0; lane < count; ++lane) {
+						const size_t first = (index + lane) * kRunsPerBlock;
+						visitRuns(first, std::min(first + kRunsPerBlock, runCount), filters[lane]);
+					}
 				}
 			}
+			// GPU records keep their original order, including contiguous ranges that can share one slice.
+			if (!order.empty())
+				for (size_t first = 0, end; first < runCount; first = end) {
+					end = first + 1;
+					while (end < runCount && visibility[end] == visibility[first])
+						++end;
+					visit(first, end, visibility[first] != 0);
+				}
 		}
 
 	private:
+		void TrySpatialOrder(size_t* budget)
+		{
+			if (spatialAttempted || runCount < kMinimumBlockedRuns || !coarse.known || runCount > UINT32_MAX)
+				return;
+			if (budget && *budget < runCount)
+				return;
+			if (budget)
+				*budget -= runCount;
+			spatialAttempted = true;
+			try {
+				BuildSpatialOrder();
+			} catch (const std::bad_alloc&) {
+				spatialAllocationFailed = true;
+			}
+		}
+
+		void BuildSpatialOrder()
+		{
+			const auto total = coarse.Load(0);
+			std::vector<std::pair<uint32_t, uint32_t>> keys;
+			keys.reserve(runCount);
+			for (size_t index = 0; index < runCount; ++index) {
+				const auto bounds = runs[index / kLanes].Load(index % kLanes);
+				std::array<uint32_t, 2> position;
+				for (size_t axis = 0; axis < position.size(); ++axis) {
+					const double span = double(total.hi[axis]) - total.lo[axis];
+					const double center = (double(bounds.lo[axis]) + bounds.hi[axis]) * .5;
+					position[axis] = span > 0 ? uint32_t(std::clamp((center - total.lo[axis]) / span, 0.0, 1.0) * 65535) : 0;
+				}
+				keys.emplace_back(GrassSpatial::Morton(position[0], position[1]), uint32_t(index));
+			}
+			std::sort(keys.begin(), keys.end());
+			std::vector<Batch> sortedRuns(runs.size()), sortedBlocks(blocks.size());
+			const size_t blockCount = (runCount + kRunsPerBlock - 1) / kRunsPerBlock;
+			double oldSpan = 0, sortedSpan = 0;
+			Bounds block;
+			for (size_t index = 0; index < runCount; ++index) {
+				const auto original = keys[index].second;
+				const auto bounds = runs[original / kLanes].Load(original % kLanes);
+				sortedRuns[index / kLanes].Store(index % kLanes, bounds);
+				block = index % kRunsPerBlock ? Union(block, bounds) : bounds;
+				if ((index + 1) % kRunsPerBlock == 0 || index + 1 == runCount) {
+					const size_t blockIndex = index / kRunsPerBlock;
+					sortedBlocks[blockIndex / kLanes].Store(blockIndex % kLanes, block);
+					sortedSpan += Span(block);
+					oldSpan += Span(blocks[blockIndex / kLanes].Load(blockIndex % kLanes));
+				}
+			}
+			if (sortedSpan >= .75 * std::min(oldSpan, double(blockCount) * Span(total)))
+				return;
+			std::vector<uint32_t> permutation;
+			permutation.reserve(runCount);
+			for (const auto& item : keys)
+				permutation.push_back(item.second);
+			visibility.resize(runCount);
+			order = std::move(permutation);
+			runs = std::move(sortedRuns);
+			blocks = std::move(sortedBlocks);
+			blocked = true;
+		}
+
 		static double Span(const Bounds& bounds)
 		{
 			double result = 0;
@@ -291,8 +380,12 @@ namespace GrassCulling
 		Key key{};
 		size_t runCount = 0;
 		bool valid = false, blocked = false;
+		bool spatialAttempted = false, spatialAllocationFailed = false;
 		Batch coarse;
 		std::vector<Batch> runs, blocks;
+		std::vector<uint32_t> order;
+		// Hierarchies and their scratch storage are owned by the render thread.
+		mutable std::vector<uint8_t> visibility;
 	};
 }
 

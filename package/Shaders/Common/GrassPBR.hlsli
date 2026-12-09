@@ -6,6 +6,9 @@ cbuffer PerMaterial : register(b1)
 	uint PBRFlags : packoffset(c0.x);
 	float3 PBRParams1 : packoffset(c0.y);
 	float4 PBRParams2 : packoffset(c1);
+	float4 PBRParams3 : packoffset(c2);
+	float4 PBRParams4 : packoffset(c3);
+	float4 PBRParams5 : packoffset(c4);
 };
 
 #include "Common/LightingEval.hlsli"
@@ -19,6 +22,10 @@ SamplerState SampSubsurfaceSampler : register(s4);
 Texture2D<float4> TexNormalSampler : register(t2);
 Texture2D<float4> TexRMAOSSampler : register(t3);
 Texture2D<float4> TexSubsurfaceSampler : register(t4);
+SamplerState SampFuzzSampler : register(s5);
+SamplerState SampEmissiveSampler : register(s6);
+Texture2D<float4> TexFuzzSampler : register(t5);
+Texture2D<float4> TexEmissiveSampler : register(t6);
 
 namespace GrassPBR
 {
@@ -94,13 +101,26 @@ namespace GrassPBR
 
 		lobeWeights.diffuse *= MultiBounceAO(material.BaseColor, material.AO);
 	}
+
+	void GetSurfaceLight(out DirectLightingOutput output, DirectContext context, MaterialProperties material,
+		GrassSurface::Surface surface, GrassSurface::Fuzz fuzz, float specularWeight, float backVisibility, bool detail)
+	{
+		GrassSurface::DirectPBR(output, context, material, surface, fuzz, specularWeight, backVisibility, detail);
+		[branch] if ((PBRFlags & PBR::Flags::Subsurface) == 0 && SharedData::foliageLightingSettings.EnableGrassScattering != 0)
+			output.transmission += Foliage::GetUncoveredColor(material) * context.lightColor * context.softShadow *
+		                           GetFoliageTransmission(dot(context.vertexNormal, context.lightDir), dot(context.viewDir, context.lightDir)) *
+		                           BRDF::Diffuse_Lambert() * (1 - surface.specularAlbedo) * GrassSurface::EncodeEnergy((1 - fuzz.weightedAlbedo).xxx, true);
+	}
 }
 
 PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 {
 	PS_OUTPUT psout = (PS_OUTPUT)0;
+	const bool newModel = SharedData::grassLightingSettings.EnableNewLightingModel != 0;
+	float3 faceNormal = float3(0, 0, 1);
+	[branch] if (newModel)
+		faceNormal = GrassSurface::FaceNormal(input.WorldPosition.xyz, SafeNormalizeLighting(-input.WorldPosition.xyz, float3(0, 0, 1)), SafeNormalizeLighting(input.VertexNormal.xyz, float3(0, 0, 1), EPSILON_LENGTH_SQ));
 	float4 baseColor = TexBaseSampler.SampleBias(SampBaseSampler, input.TexCoord.xy, SharedData::MipBias);
-	baseColor.xyz = Color::PBRDiffuse(baseColor.xyz);
 
 #if defined(RENDER_DEPTH)
 	float diffuseAlpha = input.Color.w * baseColor.w;
@@ -116,6 +136,8 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.PS.w = diffuseAlpha;
 	return psout;
 #else
+	baseColor.xyz = Color::PBRDiffuse(baseColor.xyz);
+
 	if (SharedData::ShouldDisableTerrainVertexColors())
 		input.Color.xyz = 1;
 
@@ -127,8 +149,21 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	float3 viewDirection = -normalize(input.WorldPosition.xyz);
 	float3 vertexNormal = normalize(input.VertexNormal.xyz);
-	if (!(Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::GrassSphereNormal) && dot(vertexNormal, viewDirection) < 0.0)
+	[branch] if (newModel)
+	{
+		viewDirection = SafeNormalizeLighting(viewDirection, float3(0, 0, 1), EPSILON_LENGTH_SQ);
+		vertexNormal = SafeNormalizeLighting(vertexNormal, float3(0, 0, 1), EPSILON_LENGTH_SQ);
+	}
+	const bool sphereNormal = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::GrassSphereNormal) != 0;
+	if (!sphereNormal && (newModel ? !frontFace : dot(vertexNormal, viewDirection) < 0.0))
 		vertexNormal = -vertexNormal;
+	float3 clumpNormal = float3(0, 0, 1);
+	float canopyVisibility = 1;
+	[branch] if (newModel)
+	{
+		clumpNormal = SafeNormalizeLighting(input.ClumpNormal.xyz, vertexNormal);
+		canopyVisibility = GrassSurface::CanopyVisibility(input.ClumpNormal.w);
+	}
 
 	const bool pbrDetail = GRASS_DETAILED(true);
 	float3 normal = vertexNormal;
@@ -136,13 +171,18 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	if (pbrDetail) {
 		float4 normalSample = TexNormalSampler.SampleBias(SampNormalSampler, input.TexCoord.xy, SharedData::MipBias);
 		float3x3 tbn = GrassLighting::CalculateTBN(vertexNormal, -input.WorldPosition.xyz, input.TexCoord.xy);
-		normal = normalize(mul(GrassLighting::TransformNormal(normalSample.xyz), tbn));
+		normal = SafeNormalizeLighting(mul(GrassLighting::TransformNormal(normalSample.xyz), tbn), vertexNormal, 0.0);
 		[branch] if ((PBRFlags & GrassPBR::HasRmaosTexture) != 0)
 			rawRMAOS = TexRMAOSSampler.SampleBias(SampRMAOSSampler, input.TexCoord.xy, SharedData::MipBias) *
 		               float4(PBRParams1.x, 1, 1, PBRParams1.y);
 	}
+	[branch] if (newModel)
+	{
+		if (!sphereNormal)
+			normal = GrassSurface::BlendClumpNormal(normal, clumpNormal);
+	}
 	MaterialProperties material = (MaterialProperties)0;
-	material.Roughness = clamp(rawRMAOS.x, PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness);
+	material.Roughness = clamp(rawRMAOS.x * (newModel && !frontFace ? PBRParams4.w : 1), PBR::Constants::MinRoughness, PBR::Constants::MaxRoughness);
 	material.Metallic = saturate(rawRMAOS.y);
 	material.AO = saturate(rawRMAOS.z);
 
@@ -153,12 +193,19 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	material.BaseColor *= 1 - material.Metallic;
 	material.SubsurfaceColor = PBRParams2.xyz;
 	material.Thickness = PBRParams2.w;
+	[branch] if (newModel && (PBRFlags & PBR::Flags::Subsurface) == 0)
+	{
+		material.SubsurfaceColor = 0;
+		material.Thickness = 1;
+	}
 	[branch] if (pbrDetail && (PBRFlags & PBR::Flags::HasFeatureTexture0) != 0)
 	{
 		float4 subsurface = TexSubsurfaceSampler.Sample(SampSubsurfaceSampler, input.TexCoord.xy);
 		material.SubsurfaceColor *= Color::PBRDiffuse(subsurface.xyz);
 		material.Thickness *= subsurface.w;
 	}
+	else if (newModel)
+		material.SubsurfaceColor *= material.BaseColor;
 
 	float3 viewPosition = mul(FrameBuffer::CameraView[eyeIndex], float4(input.WorldPosition.xyz, 1)).xyz;
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition, true, eyeIndex);
@@ -166,7 +213,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float llDirLightMult = (Color::UseLinearLightingColorAdjustments() && !SharedData::linearLightingSettings.isDirLightLinear) ? SharedData::linearLightingSettings.dirLightMult : 1.0f;
 	float3 dirLightColor = Color::DirectionalLight(SharedData::DirLightColor.xyz / max(llDirLightMult, 1e-5), SharedData::linearLightingSettings.isDirLightLinear) * Color::PBRLightingCompensation * llDirLightMult;
 #	if defined(WATER_EFFECTS)
-	dirLightColor *= WaterEffects::ComputeCaustics(SharedData::GetWaterData(input.WorldPosition.xyz), input.WorldPosition.xyz, eyeIndex);
+	dirLightColor *= WaterEffects::ComputeCaustics(SharedData::GetWaterData(input.WorldPosition.xyz, eyeIndex), input.WorldPosition.xyz, eyeIndex);
 #	endif
 
 	float4 shadowColor = TexShadowMaskSampler.Load(int3(input.HPosition.xy, 0));
@@ -210,11 +257,48 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 #	endif
 
+	GrassSurface::Surface grassSurface = (GrassSurface::Surface)0;
+	GrassSurface::Fuzz fuzz = (GrassSurface::Fuzz)0;
+	float specularWeight = 1;
+	float grassNdotV = 1;
+	[branch] if (newModel)
+	{
+		grassNdotV = clamp(abs(dot(normal, viewDirection)), EPSILON_DOT_CLAMP, 1);
+		grassSurface = GrassSurface::CreateSurface(saturate(material.BaseColor), saturate(material.SubsurfaceColor), material.Thickness, PBRParams4.x, true);
+		specularWeight = saturate(frontFace ? PBRParams4.y : PBRParams4.z);
+		if (pbrDetail) {
+			float2 envBRDF = BRDF::EnvBRDF(material.Roughness, grassNdotV);
+			grassSurface.specularAlbedo = specularWeight * saturate(material.F0 * envBRDF.x + envBRDF.y);
+		}
+		float3 fuzzColor = 0;
+		float fuzzWeight = 0;
+		[branch] if (pbrDetail && (PBRFlags & PBR::Flags::Fuzz) != 0)
+		{
+			fuzzColor = PBRParams3.xyz;
+			fuzzWeight = PBRParams3.w;
+			[branch] if ((PBRFlags & PBR::Flags::HasFeatureTexture1) != 0)
+			{
+				float4 fuzzSample = TexFuzzSampler.Sample(SampFuzzSampler, input.TexCoord.xy);
+				fuzzColor *= Color::PBRDiffuse(fuzzSample.xyz);
+				fuzzWeight *= fuzzSample.w;
+			}
+#	if defined(SNOW_COVER)
+			fuzzWeight *= 1 - material.FoliageSnowCoverage;
+#	endif
+		}
+		fuzz = GrassSurface::CreateFuzz(fuzzColor, fuzzWeight, PBRParams5.x, material.Roughness, normal, viewDirection);
+		float visibility = canopyVisibility * (sphereNormal ? 1 : GrassSurface::ClumpVisibility(clumpNormal, SharedData::DirLightDirection.xyz));
+		dirDetailedShadow *= visibility;
+		dirSoftShadow *= visibility;
+	}
+
 	DirectLightingOutput totalLighting = (DirectLightingOutput)0;
 	DirectContext dirContext = CreateDirectLightingContext(normal, normal, vertexNormal, viewDirection, viewDirection,
 		SharedData::DirLightDirection.xyz, SharedData::DirLightDirection.xyz, dirLightColor, dirDetailedShadow, dirSoftShadow);
 	DirectLightingOutput dirOutput;
-	GrassPBR::GetDirectLight(dirOutput, dirContext, material, pbrDetail);
+	[branch] if (newModel)
+		GrassPBR::GetSurfaceLight(dirOutput, dirContext, material, grassSurface, fuzz, specularWeight, GrassSurface::BackVisibility(faceNormal, dirContext.lightDir), pbrDetail);
+	else GrassPBR::GetDirectLight(dirOutput, dirContext, material, pbrDetail);
 	totalLighting.diffuse += dirOutput.diffuse;
 	// The grass G-buffer stores specular in linear irradiance.
 	totalLighting.specular += dirOutput.specular * Color::MoonReflectionMultiplier(true);
@@ -248,10 +332,14 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				if (light.lightFlags & LightLimitFix::LightFlags::Shadow)
 					lightShadow = shadowColor[light.shadowLightIndex];
 				float3 lightDirection = lightVector / max(lightDist, EPSILON_DIVISION);
+				[branch] if (newModel)
+					lightShadow *= canopyVisibility * (sphereNormal ? 1 : GrassSurface::ClumpVisibility(clumpNormal, lightDirection));
 				DirectContext pointContext = CreateDirectLightingContext(normal, normal, vertexNormal, viewDirection, viewDirection,
 					lightDirection, lightDirection, lightColor, lightShadow, lightShadow);
 				DirectLightingOutput pointOutput;
-				GrassPBR::GetDirectLight(pointOutput, pointContext, material, pbrDetail);
+				[branch] if (newModel)
+					GrassPBR::GetSurfaceLight(pointOutput, pointContext, material, grassSurface, fuzz, specularWeight, GrassSurface::BackVisibility(faceNormal, lightDirection), pbrDetail);
+				else GrassPBR::GetDirectLight(pointOutput, pointContext, material, pbrDetail);
 				totalLighting.diffuse += pointOutput.diffuse;
 				totalLighting.specular += pointOutput.specular;
 				totalLighting.transmission += pointOutput.transmission;
@@ -262,12 +350,24 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	IndirectLobeWeights indirectLobes;
 	IndirectContext indirectContext = CreateIndirectLightingContext(normal, vertexNormal, viewDirection);
-	GrassPBR::GetIndirectLobeWeights(indirectLobes, indirectContext, material, pbrDetail);
+	float3 frontTransmission = 0;
+	float3 backTransmission = 0;
+	[branch] if (newModel)
+	{
+		GrassSurface::IndirectPBR(indirectLobes, frontTransmission, backTransmission, material, grassSurface, fuzz, grassNdotV);
+		indirectLobes.diffuse *= canopyVisibility;
+		indirectLobes.specular *= canopyVisibility;
+		frontTransmission *= canopyVisibility;
+		backTransmission *= canopyVisibility;
+	}
+	else GrassPBR::GetIndirectLobeWeights(indirectLobes, indirectContext, material, pbrDetail);
 
-	float3 directColor = totalLighting.diffuse * material.BaseColor + totalLighting.transmission;
+	float3 directColor = totalLighting.diffuse * (newModel ? 1 : material.BaseColor) + totalLighting.transmission;
 	float3 directionalAmbientColor = Color::Ambient(max(0, SharedData::GetAmbient(normal)));
 #	if defined(SKYLIGHTING)
 	float skylightingDiffuse = Skylighting::GetSkylightingDiffuse(skylightingSH, positionMSSkylight, normal, vertexAO);
+	[branch] if (newModel && (PBRFlags & PBR::Flags::Subsurface) != 0)
+		skylightingDiffuse = lerp(1 - material.Thickness, 1, skylightingDiffuse);
 #	endif
 #	if defined(IBL)
 	if (SharedData::iblSettings.EnableIBL) {
@@ -288,6 +388,48 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 		Skylighting::ApplySkylighting(directColor, directionalAmbientColor, outputAlbedo, skylightingDiffuse);
 #	endif
+
+	[branch] if (newModel)
+	{
+		float3 samplePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
+		[unroll] for (uint side = 0; side < 2; ++side)
+		{
+			float3 weight = side == 0 ? frontTransmission : backTransmission;
+			[branch] if (any(weight > 0))
+			{
+				float3 transmissionNormal = side == 0 ? normal : -normal;
+#	if defined(SKYLIGHTING)
+				sh2 probe = skylightingSH;
+				if (side != 0)
+					probe = Skylighting::Sample(samplePosition, transmissionNormal);
+#	endif
+				float3 ambient;
+				directColor += GrassSurface::TransmissionAmbient(weight, transmissionNormal, samplePosition, vertexAO, material.Thickness, ambient
+#	if defined(SKYLIGHTING)
+					,
+					probe
+#	endif
+				);
+				directionalAmbientColor += ambient;
+			}
+		}
+		[branch] if ((PBRFlags & PBR::Flags::HasEmissive) != 0)
+		{
+			float3 glow = Color::Glowmap(TexEmissiveSampler.SampleBias(SampEmissiveSampler, input.TexCoord.xy, SharedData::MipBias).xyz, true);
+			float3 tint = Color::SrgbToLinear(input.Color.xyz);
+			tint = PBR::ApplyVertexAOStrength(tint, SharedData::truePBRSettings.VertexAOStrength);
+			tint = Color::PBRDiffuse(tint);
+			glow = Color::AdjustUtilityColor(glow, SharedData::adaptiveBalanceSettings.appearance.emissiveSaturation, SharedData::adaptiveBalanceSettings.appearance.emissiveGammaOffset);
+			if (ENABLE_BRIGHTNESS_ADJUSTMENTS)
+				glow *= SharedData::linearLightingSettings.emitColorMult;
+			glow *= PBRParams1.z;
+			directColor += glow * tint;
+		}
+		directColor *= Color::PBRLightingScale;
+		directionalAmbientColor *= Color::PBRLightingScale;
+		outputAlbedo *= Color::PBRLightingScale;
+		totalLighting.specular *= Color::PBRLightingScale;
+	}
 
 	float3 outputColor = directColor;
 #	if defined(LIGHT_LIMIT_FIX) && defined(LLFDEBUG)

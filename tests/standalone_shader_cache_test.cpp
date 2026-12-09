@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <functional>
 #include <iostream>
@@ -172,10 +173,16 @@ namespace
 	bool injectSizedError = false;
 	bool injectAllocationFailure = false, injectInvalidBytecode = false;
 	unsigned compilerCalls = 0;
+	const D3D_SHADER_MACRO* lastCompilerMacros = nullptr;
+	ID3DInclude* lastCompilerIncludes = nullptr;
+	UINT lastCompilerFlags = 0;
 	HRESULT CompileForTest(LPCWSTR path, const D3D_SHADER_MACRO* macros, ID3DInclude* include,
 		LPCSTR entry, LPCSTR target, UINT flags, UINT flags2, ID3DBlob** blob, ID3DBlob** errors)
 	{
 		++compilerCalls;
+		lastCompilerMacros = macros;
+		lastCompilerIncludes = include;
+		lastCompilerFlags = flags;
 		if (injectAllocationFailure)
 			return E_OUTOFMEMORY;
 		if (injectInvalidBytecode) {
@@ -195,9 +202,23 @@ namespace Util
 {
 #include "standalone_failures_under_test.h"
 #define D3DCompileFromFile CompileForTest
+#include "standalone_consumer_under_test.h"
 #include "standalone_d3d_under_test.h"
 #undef D3DCompileFromFile
 }
+struct GrassBucketRenderer
+{
+	struct Impl
+	{
+		winrt::com_ptr<ID3DBlob> signature;
+		void CompileSignature();
+	};
+};
+namespace DX
+{
+	void ThrowIfFailed(HRESULT result) { winrt::check_hresult(result); }
+}
+#include "standalone_grass_signature.h"
 namespace
 {
 	void Write(const std::filesystem::path& path, std::string_view text)
@@ -270,6 +291,98 @@ namespace
 		}
 	};
 }
+void VerifyExactBytecodeConsumer(SIE::ShaderCache& cache, ID3D11Device* device)
+{
+	constexpr auto path = L"Data/Shaders/exact-inputs.hlsl";
+	Write(path, "#if defined(VR) || defined(PSHADER) || defined(EXTRA) || defined(D3DCOMPILE_DEBUG)\n#error Unexpected injected macro\n#endif\nfloat4 main() : SV_Target { return 1; }\n");
+	const UINT flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+	globals::state->developer = true;
+	cache.enabled = cache.skipUnchanged = true;
+	cache.held = false;
+	unsigned accepted = 0;
+	bool rejectOnce = false;
+	winrt::com_ptr<ID3DBlob> retained;
+	auto consume = [&](ID3DBlob* blob) -> HRESULT {
+		retained = nullptr;
+		++accepted;
+		if (std::exchange(rejectOnce, false))
+			return E_INVALIDARG;
+		winrt::com_ptr<ID3D11PixelShader> shader;
+		const auto result = device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, shader.put());
+		if (SUCCEEDED(result))
+			retained.copy_from(blob);
+		return result;
+	};
+	auto run = [&](ID3DInclude* includes = nullptr) {
+		return Util::UseCachedShaderBytecode(path, "ps_5_0", flags, includes, consume);
+	};
+	auto before = compilerCalls;
+	assert(SUCCEEDED(run()) && retained && compilerCalls == before + 1);
+	assert(!lastCompilerMacros && !lastCompilerIncludes && lastCompilerFlags == flags);
+	winrt::com_ptr<ID3DBlob> baseline;
+	assert(SUCCEEDED(D3DCompileFromFile(path, nullptr, nullptr, "main", "ps_5_0", flags, 0, baseline.put(), nullptr)));
+	assert(retained->GetBufferSize() == baseline->GetBufferSize());
+	assert(std::memcmp(retained->GetBufferPointer(), baseline->GetBufferPointer(), baseline->GetBufferSize()) == 0);
+	before = compilerCalls;
+	assert(SUCCEEDED(run()) && compilerCalls == before);
+	rejectOnce = true;
+	const auto acceptsBefore = accepted;
+	assert(SUCCEEDED(run()) && compilerCalls == before + 1 && accepted == acceptsBefore + 2);
+	before = compilerCalls;
+	assert(SUCCEEDED(run(D3D_COMPILE_STANDARD_FILE_INCLUDE)) && compilerCalls == before + 1);
+	assert(lastCompilerIncludes == D3D_COMPILE_STANDARD_FILE_INCLUDE && !lastCompilerMacros && lastCompilerFlags == flags);
+	before = compilerCalls;
+	cache.enabled = false;
+	assert(SUCCEEDED(run()) && compilerCalls == before + 1);
+	globals::shaderCache = nullptr;
+	assert(SUCCEEDED(run()) && compilerCalls == before + 2);
+	globals::shaderCache = &cache;
+	injectAllocationFailure = true;
+	assert(run() == E_OUTOFMEMORY);
+	injectAllocationFailure = false;
+	assert(Util::UseCachedShaderBytecode(path, "ps_5_0", flags, nullptr, [](ID3DBlob*) { return E_OUTOFMEMORY; }) == E_OUTOFMEMORY);
+	assert(Util::UseCachedShaderBytecode(path, "ps_5_0", flags, nullptr, [](ID3DBlob*) -> HRESULT { throw std::bad_alloc(); }) == E_OUTOFMEMORY);
+	assert(Util::UseCachedShaderBytecode(nullptr, "ps_5_0", flags, nullptr, consume) == E_INVALIDARG);
+	assert(Util::UseCachedShaderBytecode(path, nullptr, flags, nullptr, consume) == E_INVALIDARG);
+	assert(Util::UseCachedShaderBytecode(path, "ps_5_0", flags, nullptr, {}) == E_INVALIDARG);
+	assert(Util::UseCachedShaderBytecode(path, "ps_5_0", flags, reinterpret_cast<ID3DInclude*>(2), consume) == E_INVALIDARG);
+	cache.enabled = true;
+	Write(path, "float4 main() : SV_Target { return 2; }\n");
+	before = compilerCalls;
+	assert(SUCCEEDED(run()) && compilerCalls == before + 1);
+}
+
+void VerifyGrassSignature()
+{
+	constexpr std::string_view source =
+#include "standalone_grass_source.h"
+		;
+	const auto path = "Data/Shaders/GrassOptimizations/GrassInstanceSignatureVS.hlsl";
+	std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+	Write(path, source);
+	GrassBucketRenderer::Impl grass;
+	auto before = compilerCalls;
+	grass.CompileSignature();
+	assert(grass.signature && compilerCalls == before + 1);
+	grass.signature = nullptr;
+	before = compilerCalls;
+	grass.CompileSignature();
+	assert(grass.signature && compilerCalls == before);
+	std::string changed(source);
+	const auto semantic = changed.find("TEXCOORD7");
+	assert(semantic != std::string::npos);
+	changed.replace(semantic, std::string_view("TEXCOORD7").size(), "COLOR1");
+	Write(path, changed);
+	grass.signature = nullptr;
+	bool rejected = false;
+	try {
+		grass.CompileSignature();
+	} catch (const winrt::hresult_error&) {
+		rejected = true;
+	}
+	assert(rejected && !grass.signature);
+}
+
 int main()
 {
 	IsolatedFiles files;
@@ -477,5 +590,7 @@ int main()
 	assert(!Util::CompileShader(L"Data/Shaders/test.hlsl", defines, "ps_5_0"));
 	std::filesystem::remove("Data/Shaders/test.hlsl");
 	assert(!Util::CompileShader(L"Data/Shaders/test.hlsl", defines, "ps_5_0"));
+	VerifyExactBytecodeConsumer(cache, device.get());
+	VerifyGrassSignature();
 	std::cout << "Standalone shader cache: real compiler/WARP, warm reuse, identities, source/include edits, policies, corruption, atomic replacement and invalidation passed\n";
 }

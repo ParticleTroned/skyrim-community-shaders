@@ -11,14 +11,26 @@
 
 namespace GrassPolicy
 {
+	struct SurvivorExtra
+	{
+		uint32_t sliceIndex;
+		float fade;
+		std::array<float, 2> wind;
+	};
+	static_assert(sizeof(SurvivorExtra) == 16);
+
 	inline constexpr uint32_t kRecordBytes = 32;
 	inline constexpr uint32_t kSurvivorIndexBytes = sizeof(float);
-	inline constexpr uint32_t kSurvivorBytes = kSurvivorIndexBytes + 7 * sizeof(float);
+	inline constexpr uint32_t kSurvivorBytes = kSurvivorIndexBytes + sizeof(SurvivorExtra);
 	inline constexpr uint32_t kMaxBatchInstances = 262144;
 	static_assert(kMaxBatchInstances <= (1u << 24));
 	inline constexpr uint32_t kMaxBatchSlices = 8192;
 	inline constexpr uint32_t kMaxFrameSources = 4096;
 	inline constexpr uint64_t kMaxResidentRecordBytes = 128ull * 1024 * 1024;
+	inline constexpr uint32_t kRecordMaintenanceBytes = 4 * 1024 * 1024;
+	inline constexpr uint32_t kRecordUploadRingBytes = 4 * kRecordMaintenanceBytes;
+	inline constexpr uint32_t kRecordAllocationRetryFrames = 120;
+	inline constexpr uint32_t kRecordPoolTrimFrames = 600;
 	inline constexpr uint64_t kMaxCpuRecordBytes = 128ull * 1024 * 1024;
 	inline constexpr uint64_t kMaxCullResultBytes = 256ull * 1024 * 1024;
 	inline constexpr uint32_t kMaxFrameSlices = 131072;

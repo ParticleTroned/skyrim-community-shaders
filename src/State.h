@@ -459,16 +459,22 @@ public:
 		uint PixelShaderDescriptor;
 		uint ExtraShaderDescriptor;
 		uint ExtraFeatureDescriptor;
+		float GrassCanopyHeight = 0;
+		uint EnableGrassLightingModel = 0;
+		uint grassPadding[2]{};
 
 		bool operator==(const PermutationCB& other) const
 		{
 			return VertexShaderDescriptor == other.VertexShaderDescriptor &&
 			       PixelShaderDescriptor == other.PixelShaderDescriptor &&
 			       ExtraShaderDescriptor == other.ExtraShaderDescriptor &&
-			       ExtraFeatureDescriptor == other.ExtraFeatureDescriptor;
+			       ExtraFeatureDescriptor == other.ExtraFeatureDescriptor &&
+			       GrassCanopyHeight == other.GrassCanopyHeight &&
+			       EnableGrassLightingModel == other.EnableGrassLightingModel;
 		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);
+	static_assert(sizeof(PermutationCB) == 32);
 
 	ConstantBuffer* permutationCB = nullptr;
 

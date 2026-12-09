@@ -20,11 +20,27 @@ class PBRGrassMaterialTests(unittest.TestCase):
         source = (ROOT / "src/TruePBR.cpp").read_text(encoding="utf-8")
         methods = "\n".join(block(source, signature) for signature in (
             "bool TruePBR::IsPBRGrassMaterial(", "void TruePBR::SetupGrassMaterial("))
+        material_source = (ROOT / "src/TruePBR/BSLightingShaderMaterialPBR.cpp").read_text(encoding="utf-8")
+        methods += "\n" + block(material_source, "void BSLightingShaderMaterialPBR::ApplyGrassOverrides(")
         driver = r'''
+#include <algorithm>
+#include <array>
 #include <cassert>
+#include <cmath>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
+#include <string>
+#include <unordered_map>
+#include <limits>
+namespace Util { bool IsFinite(float value) { return std::isfinite(value); } }
+namespace logger { unsigned warnings = 0; template<class... T> void warn(T&&...) { ++warnings; } }
+template<class T, class U> T netimmerse_cast(U* value) { return dynamic_cast<T>(value); }
+enum class PBRFlags { TwoLayer = 1, HairMarschner = 2 };
 namespace RE {
+struct NiExtraData { virtual ~NiExtraData() = default; };
+struct NiFloatsExtraData : NiExtraData { uint32_t size = 0; float* value = nullptr; };
 struct NiSourceTexture {};
 struct BSShaderMaterial { virtual ~BSShaderMaterial() = default; };
 struct BSLightingShaderMaterialBase : BSShaderMaterial {
@@ -39,10 +55,18 @@ struct BSShaderProperty {
 struct BSLightingShaderProperty : BSShaderProperty {
     std::unique_ptr<BSShaderMaterial> owned;
     unsigned internCalls = 0;
+    std::unordered_map<std::string, NiExtraData*> extra;
+    NiExtraData* GetExtraData(const char* name) const { auto it = extra.find(name); return it == extra.end() ? nullptr : it->second; }
     void SetMaterial(BSShaderMaterial*, bool);
 };
 }
 struct BSLightingShaderMaterialPBR : RE::BSLightingShaderMaterialBase {
+    struct Flags { unsigned bits = 0; bool any(PBRFlags a, PBRFlags b) const { return (bits & (unsigned(a) | unsigned(b))) != 0; } } pbrFlags;
+    std::string inputFilePath;
+    std::optional<std::array<float, 4>> grassThinSurfaceOverride;
+    std::optional<float> grassFuzzRoughnessOverride;
+    float subsurfaceBalance = .75f, thinSurfaceSpecularWeight = .5f, thinSurfaceBackSpecularWeight = .5f, thinSurfaceBackRoughnessScale = 1, fuzzRoughness = -1;
+    void ApplyGrassOverrides();
     std::shared_ptr<RE::NiSourceTexture> normalTexture, rmaosTexture, featuresTexture0;
     float roughness = 1, specular = .04f, subsurface = 0;
     struct Registry { std::set<BSLightingShaderMaterialPBR*> members;
@@ -104,6 +128,23 @@ int main() {
     assert(a->roughness == .2f && a->subsurface == .3f && b->subsurface == .7f);
     assert(a->featuresTexture0 == first.featuresTexture0);
     assert(grassA.internCalls == 1 && grassB.internCalls == 1);
+    std::array thin{ -.25f, .8f, 4.f, 2.f };
+    std::array fuzz{ .35f, 0.f };
+    RE::NiFloatsExtraData thinData, fuzzData;
+    thinData.size = 4; thinData.value = thin.data(); fuzzData.size = 2; fuzzData.value = fuzz.data();
+    source.extra = { { "PBRThinSurface", &thinData }, { "PBRFuzz", &fuzzData } };
+    RE::BSLightingShaderProperty authored; authored.material = &native;
+    pbr.SetupGrassMaterial(&source, &authored);
+    auto* adjusted = static_cast<BSLightingShaderMaterialPBR*>(authored.material);
+    assert(adjusted->subsurfaceBalance == 0 && adjusted->thinSurfaceSpecularWeight == .8f);
+    assert(adjusted->thinSurfaceBackSpecularWeight == 1 && adjusted->thinSurfaceBackRoughnessScale == 2);
+    assert(adjusted->fuzzRoughness == .35f && first.fuzzRoughness == -1 && first.subsurfaceBalance == .75f);
+    thin[0] = std::numeric_limits<float>::quiet_NaN(); fuzz[1] = 2;
+    RE::BSLightingShaderProperty malformed; malformed.material = &native;
+    pbr.SetupGrassMaterial(&source, &malformed);
+    auto* rejected = static_cast<BSLightingShaderMaterialPBR*>(malformed.material);
+    assert(!rejected->grassThinSurfaceOverride && !rejected->grassFuzzRoughnessOverride && logger::warnings == 2);
+    source.extra.clear();
     RE::BSLightingShaderMaterialBase emptyNative;
     RE::BSLightingShaderProperty defaults; defaults.material = &emptyNative;
     first.normalTexture.reset(); first.rmaosTexture = globals::game::state.defaultTextureWhite;

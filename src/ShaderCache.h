@@ -181,6 +181,9 @@ namespace ShaderConstants
 		const int32_t PBRFlags = 15;
 		const int32_t PBRParams1 = 16;
 		const int32_t PBRParams2 = 17;
+		const int32_t PBRParams3 = 18;
+		const int32_t PBRParams4 = 19;
+		const int32_t PBRParams5 = 20;
 	};
 
 	struct EffectPS

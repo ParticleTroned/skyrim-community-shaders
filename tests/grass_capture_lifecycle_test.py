@@ -102,6 +102,8 @@ namespace GrassPlacement {
 struct Renderer {
     Records records;
     void RecordModel(RE::BSMultiStreamInstanceTriShape* object, const char* path) { records.emplace_back(object, path); }
+    void QueueCapture(RE::BSMultiStreamInstanceTriShape*) {}
+    void CaptureAttached() {}
 };
 namespace globals::features {
     struct Feature {
@@ -158,19 +160,34 @@ int main() {
         method = block(source, "void GrassBucketRenderer::Impl::ReadNativeSettings(")
         driver = r'''
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
+#include "Features/GrassOptimizations/GrassFadePolicy.h"
 namespace RE {
-    struct Setting { float value; float GetFloat() const { return value; } };
+    unsigned reads = 0, lookups = 0;
+    struct Setting { float value; float GetFloat() const { ++reads; return value; } };
     std::map<std::string, Setting> ini;
     Setting* GetINISetting(const char* key) {
+        ++lookups;
         const auto entry = ini.find(key); return entry == ini.end() ? nullptr : &entry->second;
     }
 }
+namespace globals {
+    struct State { std::atomic_uint32_t frameCountAtomic{UINT32_MAX}; } stateStorage;
+    State* state = &stateStorage;
+}
 struct GrassBucketRenderer { struct Impl {
-    float nativeRenderDistance = 8000, fadeInSeconds = 0;
+    float nativeRenderDistance = 8000;
     bool nativeSettingsReady = false;
+    uint32_t nativeSettingsFrame = 0;
+    RE::Setting* fadeInSetting = nullptr;
+    GrassPolicy::FadePolicy fadePolicy;
     void ReadNativeSettings();
 }; };
 METHOD
@@ -180,14 +197,36 @@ int main() {
     RE::ini["fGrassFadeRange:Grass"].value = 0;
     RE::ini["fGrassFadeInTime:Grass"].value = .25f;
     state.ReadNativeSettings();
-    if (!state.nativeSettingsReady || state.nativeRenderDistance != 40000 || state.fadeInSeconds != .25f) return 1;
-    for (float invalid : {-1.f, INFINITY, NAN, 100001.f}) {
-        for (auto& [key, setting] : RE::ini) setting.value = invalid;
-        state.ReadNativeSettings();
-        if (state.nativeRenderDistance != 8000 || state.fadeInSeconds != 0) return 2;
+    if (!state.nativeSettingsReady || state.nativeRenderDistance != 40000 || state.fadePolicy.Evaluate(.125f) != .5f) return 1;
+    if (RE::lookups != 3 || RE::reads != 3) return 2;
+    RE::ini["fGrassFadeInTime:Grass"].value = 2.f;
+    state.ReadNativeSettings();
+    if (RE::reads != 3 || state.fadePolicy.Evaluate(.125f) != .5f) return 3;
+    ++globals::state->frameCountAtomic;
+    std::mutex captureMutex;
+    {
+        std::vector<std::jthread> workers;
+        for (int i = 0; i < 16; ++i) workers.emplace_back([&] {
+            std::scoped_lock lock(captureMutex);
+            state.ReadNativeSettings();
+            if (state.fadePolicy.Evaluate(.25f) != .125f) std::terminate();
+        });
     }
+    if (RE::lookups != 3 || RE::reads != 4) return 4;
+    for (float invalid : {-1.f, INFINITY, NAN, 100001.f}) {
+        const auto previousDistance = state.nativeRenderDistance;
+        ++globals::state->frameCountAtomic;
+        RE::ini["fGrassFadeInTime:Grass"].value = invalid;
+        state.ReadNativeSettings();
+        if (state.fadePolicy.Evaluate(0.f) != 1.f || state.nativeRenderDistance != previousDistance) return 5;
+        for (auto& [key, setting] : RE::ini) setting.value = invalid;
+        state.nativeSettingsReady = false;
+        state.ReadNativeSettings();
+        if (state.nativeRenderDistance != 8000 || state.fadePolicy.Evaluate(0.f) != 1.f) return 6;
+    }
+    state.nativeSettingsReady = false;
     RE::ini.clear(); state.ReadNativeSettings();
-    if (state.nativeRenderDistance != 8000 || state.fadeInSeconds != 0) return 3;
+    if (state.nativeRenderDistance != 8000 || state.fadePolicy.Evaluate(0.f) != 1.f) return 7;
 }
 '''.replace("METHOD", method)
         result = self.compile_and_run(driver, False)
@@ -317,6 +356,10 @@ struct GrassBucketRenderer {
 namespace globals::features {
     inline struct Renderer {
         std::vector<uint32_t> recorded;
+        std::vector<bool> deferredCaptures;
+        unsigned captureCalls = 0;
+        void QueueCapture(RE::BSMultiStreamInstanceTriShape*, bool deferred = false) { deferredCaptures.push_back(deferred); }
+        void CaptureAttached() { ++captureCalls; }
         void RecordGeneratedGroups(RE::BSMultiStreamInstanceTriShape*, std::span<const uint32_t> indices) {
             recorded.insert(recorded.end(), indices.begin(), indices.end());
         }
@@ -379,10 +422,14 @@ int main() {
         GeneratedHook::original.target = [](auto*, auto&) {};
         GeneratedHook::thunk(&shape, handles);
         Require(globals::features::renderer.recorded.empty(), "No-op generation changed existing grass");
+        Require(globals::features::renderer.deferredCaptures == std::vector<bool>{true, true} &&
+            globals::features::renderer.captureCalls == 0, "Queued generation was captured before native attachment");
         GeneratedHook::original.target = [](auto*, auto& list) { list.push_back(7); list.push_back(9); };
         GeneratedHook::thunk(&shape, handles);
         Require(globals::features::renderer.recorded == std::vector<uint32_t>{7,9},
             "Generation must track only appended groups without rebuilding the existing shape");
+        Require(globals::features::renderer.deferredCaptures == std::vector<bool>{true, true, true, false} &&
+            globals::features::renderer.captureCalls == 1, "Attached generation did not schedule early preparation");
         std::cout << "Streaming reuses unchanged bytes and bounds; no-op generation preserves residency\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }
@@ -403,6 +450,9 @@ int main() {
                        "/I" + str(ROOT / "src"), str(cpp), "/Fe:" + str(executable)]
             if devbench:
                 command.append("/DDEVBENCH_BRIDGE_ENABLED")
+            for dependency in os.environ.get("CSX_DENSE_INCLUDE", "").split(";"):
+                if dependency:
+                    command.append("/I" + dependency)
             result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return subprocess.run([str(executable)], cwd=directory, capture_output=True, text=True, timeout=10)
@@ -418,11 +468,12 @@ int main() {
         methods = methods.replace("selected->members.push_back(source.identity);",
                                   "if (failQueueAppend) throw std::bad_alloc(); selected->members.push_back(source.identity);")
         retirement = block(block(source, "void GrassBucketRenderer::Impl::PrepareFrame("),
-                           "for (auto it = residents.begin();")
+                           "for (size_t index = 0; index < residents.size();")
         persistent = block(runtime, "inline bool MatchesPersistentProperty(")
         driver = r'''
 #include "Features/GrassOptimizations/GrassPolicy.h"
 #include <functional>
+#include <ankerl/unordered_dense.h>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -499,7 +550,7 @@ namespace globals::features {
 struct GrassBucketRenderer {
     struct Impl {
         std::unordered_multimap<size_t, std::weak_ptr<QueueGroup>> queues;
-        std::map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
+        ankerl::unordered_dense::map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
         uint64_t cpuRecordBytes = 0, residentRevision = 0;
         void AssignQueue(Source&);
         void UnassignQueue(Source&);
@@ -634,9 +685,9 @@ int main() {
         capture = block(source, "bool GrassBucketRenderer::CaptureVisible(")
         gate = capture[capture.index("auto& geometry ="):capture.index("auto property =")]
         gate = gate.replace("return GRASS_CAPTURE_REJECT(Geometry);", "return false;")
-        buffers = capture[capture.index("const auto bytes ="):capture.index("const auto data =")]
-        buffers = "\n".join(line for line in buffers.splitlines()
-                            if "ReuseGroupRecords(" not in line and "snapshot.bytes.reset()" not in line)
+        buffers = (capture[capture.index("const auto bytes ="):capture.index("ReuseGroupRecords(snapshot,")] +
+                   capture[capture.index("if (group->vertexBuffer->buffer) {"):capture.index("const auto data =")])
+        buffers = "\n".join(line for line in buffers.splitlines() if "snapshot.bytes.reset()" not in line)
         width_gate = block(buffers, "if (!GrassRuntime::MatchesInstanceBytes(")
         helpers = "\n".join(block(runtime, signature) for signature in (
             "inline bool HasInstanceData(", "inline bool MatchesInstanceBytes("))
@@ -812,7 +863,8 @@ int main() {
         methods = "\n".join(block(source, signature) for signature in (
             "bool CurrentGroups(", "bool GrassBucketRenderer::QueueVisible(",
             "void GrassBucketRenderer::Impl::UnassignQueue(",
-            "std::shared_ptr<const QueuedGroup> GrassBucketRenderer::Impl::QueuedFor("))
+            "const QueuedGroup* GrassBucketRenderer::Impl::QueuedFor(RE::",
+            "const QueuedGroup* GrassBucketRenderer::Impl::QueuedFor(const Lifetime&"))
         queued_types = "\n".join(block(source, signature) + ";" for signature in ("struct QueuedShape", "struct QueuedGroup\n"))
         layout = block(runtime, "struct GroupLayout") + ";\n" + block(runtime, "inline GroupLayout CaptureGroupLayout(")
         driver = r'''
@@ -862,7 +914,8 @@ struct Lifetime {
     std::atomic_bool alive{true};
     std::atomic_uint64_t generation{0};
     std::atomic_uint32_t observedFrame{0};
-    std::weak_ptr<const QueuedGroup> queued;
+    uint64_t queuedEpoch = 0;
+    size_t queuedIndex = 0;
 };
 struct QueueGroup {
     bool batching = true;
@@ -897,10 +950,10 @@ struct GrassBucketRenderer {
         std::map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
         std::map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
         std::vector<std::shared_ptr<const QueuedGroup>> queuedGroups;
-        bool nativeSettingsReady = false;
-        void ReadNativeSettings() { nativeSettingsReady = true; }
+        uint64_t queuedEpoch = 1;
         void UnassignQueue(Source&);
-        std::shared_ptr<const QueuedGroup> QueuedFor(RE::BSMultiStreamInstanceTriShape*, uint32_t) const;
+        const QueuedGroup* QueuedFor(RE::BSMultiStreamInstanceTriShape*, uint32_t) const;
+        const QueuedGroup* QueuedFor(const Lifetime&, uint32_t) const;
         uint64_t residentRevision = 0;
         std::atomic_bool diagnostics{true};
         unsigned cachedSources = 0, nativeVisibilityBypassed = 0, queuedRepresentatives = 0, queueDuplicates = 0;
@@ -958,6 +1011,7 @@ int main() {
             Require(renderer.QueueVisible(&shape, &process, 0) && renderer.captures == 0 && process.appended == 1,
                 "A mid-frame mutation must not duplicate an already suppressed native draw");
             renderer.impl->queuedGroups.clear();
+            ++renderer.impl->queuedEpoch;
             ++globals::state->frameCountAtomic;
             Require(!renderer.QueueVisible(&shape, &process, 0) && renderer.captures == 1,
                 "Changed native groups must attempt recapture and retain native rendering when unavailable");

@@ -21,6 +21,7 @@ public:
 	virtual inline std::string GetShortName() override { return "GrassLighting"; }
 	virtual inline std::string GetFeatureModLink() override { return MakeNexusModURL(MOD_ID); }
 	virtual inline std::string_view GetShaderDefineName() override { return "GRASS_LIGHTING"; }
+	virtual std::string_view GetShaderCacheAbiVersion() override { return "2"; }
 	virtual bool IsCore() const override { return true; };
 	virtual bool HasShaderDefine(RE::BSShader::Type shaderType) override { return shaderType == RE::BSShader::Type::Grass; };
 	virtual std::string_view GetCategory() const override { return FeatureCategories::kFoliage; }
@@ -47,8 +48,16 @@ public:
 		uint EnableWrappedLighting = false;
 		float ComplexGrassThreshold = 0.03f;
 		uint Enabled = true;
+		uint EnableNewLightingModel = false;
+		float PBRWrappedLightingAmount = 0.5f;
+		float SubsurfaceBalance = 1.0f;
+		float CanopyOcclusion = 0.5f;
+		float ClumpShading = 0.5f;
+		uint padding[3]{};
 	};
 	STATIC_ASSERT_ALIGNAS_16(Settings);
+	static_assert(sizeof(Settings) == 64);
+	static_assert(offsetof(Settings, EnableNewLightingModel) == 32 && offsetof(Settings, ClumpShading) == 48);
 
 	Settings settings;
 
@@ -56,6 +65,8 @@ public:
 	static float ClampSpecularStrength(float specularStrength, float fallback);
 	static float ClampSubsurfaceScatteringAmount(float subsurfaceScatteringAmount, float fallback);
 	void SanitizeSettings();
+	/** Encode flat meshes without canopy occlusion while retaining their clump scale. */
+	static float GetCanopyHeight(float centerZ, float radius);
 
 	virtual void DrawSettings() override;
 	virtual bool HasPerformanceSettings() const override { return true; }

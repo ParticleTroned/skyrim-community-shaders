@@ -2281,6 +2281,9 @@ namespace SIE
 			grassPS.insert({ "PBRFlags", grassConstants.PBRFlags });
 			grassPS.insert({ "PBRParams1", grassConstants.PBRParams1 });
 			grassPS.insert({ "PBRParams2", grassConstants.PBRParams2 });
+			grassPS.insert({ "PBRParams3", grassConstants.PBRParams3 });
+			grassPS.insert({ "PBRParams4", grassConstants.PBRParams4 });
+			grassPS.insert({ "PBRParams5", grassConstants.PBRParams5 });
 
 			auto& particleVS = result[static_cast<size_t>(RE::BSShader::Type::Particle)]
 									 [static_cast<size_t>(ShaderClass::Vertex)];
@@ -4478,12 +4481,13 @@ namespace SIE
 		StandaloneCompileKey BuildStandaloneCompileKey(const Util::StandaloneShaderRequest& request)
 		{
 			const auto captured = CaptureGlobalCompileState();
-			const auto inputs = nlohmann::json::array({ "standalone-v1", request.source.lexically_normal().generic_string(),
-														  request.profile, request.entryPoint, request.flags })
-			                        .dump();
+			auto inputs = nlohmann::json::array({ "standalone-v1", request.source.lexically_normal().generic_string(),
+				request.profile, request.entryPoint, request.flags });
+			if (!request.inputContract.empty())
+				inputs.push_back(request.inputContract);
 			const auto packDigest = Util::ContentHash::CombineHashes(
 				Util::ShaderDefines::CompileStateDigest(captured.digest, request.macros),
-				Util::ContentHash::HashString(inputs));
+				Util::ContentHash::HashString(inputs.dump()));
 			const auto hash = packDigest.ToHex();
 			const auto diskPath = std::format(L"Data/ShaderCache/Standalone/{}.cso", std::wstring(hash.begin(), hash.end()));
 			const auto compatibility = CSX::Api::GetShaderCompatibilityRequirementSet(

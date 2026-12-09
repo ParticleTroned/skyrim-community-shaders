@@ -197,10 +197,12 @@ private:
 class Buffer
 {
 public:
-	explicit Buffer(D3D11_BUFFER_DESC const& a_desc, D3D11_SUBRESOURCE_DATA* a_init = nullptr, const char* name = nullptr) :
+	/** @brief Create on an explicit retained device when allocation runs on a worker. */
+	explicit Buffer(D3D11_BUFFER_DESC const& a_desc, D3D11_SUBRESOURCE_DATA* a_init = nullptr, const char* name = nullptr, ID3D11Device* device = nullptr) :
 		desc(a_desc)
 	{
-		auto device = globals::d3d::device;
+		if (!device)
+			device = globals::d3d::device;
 		DX::ThrowIfFailed(device->CreateBuffer(&desc, a_init, resource.put()));
 		if (name) {
 			name_ = name;
@@ -208,16 +210,18 @@ public:
 		}
 	}
 
-	void CreateSRV(D3D11_SHADER_RESOURCE_VIEW_DESC const& a_desc)
+	void CreateSRV(D3D11_SHADER_RESOURCE_VIEW_DESC const& a_desc, ID3D11Device* device = nullptr)
 	{
-		auto device = globals::d3d::device;
+		if (!device)
+			device = globals::d3d::device;
 		DX::ThrowIfFailed(device->CreateShaderResourceView(resource.get(), &a_desc, srv.put()));
 		detail::SetD3DName(srv.get(), name_, " SRV");
 	}
 
-	void CreateUAV(D3D11_UNORDERED_ACCESS_VIEW_DESC const& a_desc)
+	void CreateUAV(D3D11_UNORDERED_ACCESS_VIEW_DESC const& a_desc, ID3D11Device* device = nullptr)
 	{
-		auto device = globals::d3d::device;
+		if (!device)
+			device = globals::d3d::device;
 		DX::ThrowIfFailed(device->CreateUnorderedAccessView(resource.get(), &a_desc, uav.put()));
 		detail::SetD3DName(uav.get(), name_, " UAV");
 	}

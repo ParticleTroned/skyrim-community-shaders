@@ -2,6 +2,7 @@
 
 #include "MaterialRegistry.h"
 #include "TruePBR.h"
+#include <optional>
 
 enum class PBRFlags : uint32_t
 {
@@ -77,6 +78,8 @@ public:
 	static BSLightingShaderMaterialPBR* Make();
 
 	void ApplyTextureSetData(const TruePBR::PBRTextureSetData& textureSetData);
+	/** Preserve authored grass overrides across texture-config reloads. */
+	void ApplyGrassOverrides();
 	void ApplyMaterialObjectData(const TruePBR::PBRMaterialObjectData& materialObjectData);
 	/// Resets all projected-material fields to their default values.
 	/// Called on references that carry no MATO (or no PBR config for their MATO) to
@@ -118,6 +121,13 @@ public:
 
 	RE::NiColor fuzzColor;
 	float fuzzWeight = 0.f;
+	float fuzzRoughness = -1.f;
+	float subsurfaceBalance = 0.75f;
+	float thinSurfaceSpecularWeight = 0.5f;
+	float thinSurfaceBackSpecularWeight = 0.5f;
+	float thinSurfaceBackRoughnessScale = 1.f;
+	std::optional<std::array<float, 4>> grassThinSurfaceOverride;
+	std::optional<float> grassFuzzRoughnessOverride;
 
 	GlintParameters glintParameters;
 

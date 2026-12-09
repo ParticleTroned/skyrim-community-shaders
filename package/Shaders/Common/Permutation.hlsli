@@ -108,6 +108,9 @@ namespace Permutation
 		uint PixelShaderDescriptor;
 		uint ExtraShaderDescriptor;
 		uint ExtraFeatureDescriptor;
+		float GrassCanopyHeight;
+		uint EnableGrassLightingModel;
+		uint2 GrassPadding;
 	};
 
 }

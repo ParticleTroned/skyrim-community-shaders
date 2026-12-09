@@ -39,12 +39,15 @@ def run_fixture(source: str, devbench: bool) -> subprocess.CompletedProcess:
         "void GrassBucketRenderer::Impl::MakeNativeVisible(", "void GrassBucketRenderer::RemoveShape(",
         "void GrassBucketRenderer::Impl::EraseResident(",
         "void GrassBucketRenderer::Impl::UnassignQueue(",
-        "std::shared_ptr<const QueuedGroup> GrassBucketRenderer::Impl::QueuedFor(",
+        "const QueuedGroup* GrassBucketRenderer::Impl::QueuedFor(RE::",
+        "const QueuedGroup* GrassBucketRenderer::Impl::QueuedFor(const Lifetime&",
         "bool GrassBucketRenderer::Impl::MatchesQueuedSources(",
         "void GrassBucketRenderer::Impl::PrepareCulling(", "bool GrassBucketRenderer::Impl::DrawBucket(",
         "bool GrassBucketRenderer::Impl::DrawMainPass(",
         "void GrassBucketRenderer::DrawRenderPass(",
         "void GrassBucketRenderer::FinishGeometry(",
+        "bool GrassBucketRenderer::TryPrepareRetainedGeometry(",
+        "void GrassBucketRenderer::Impl::EnsureNativeGeometry(",
         "void GrassBucketRenderer::EndFrame(",
         "void GrassBucketRenderer::Impl::CopyGeometryConstants(", "void GrassBucketRenderer::Impl::RestoreCurrentGeometry(",
         "bool GrassBucketRenderer::Impl::HasBatchDrawState("))
@@ -283,7 +286,7 @@ void CheckQueuedStreamingFallback() {
             ++f.pass.passEnum;
         }
         Require(f.renderer.impl->submissions == 0, "Native fallback unexpectedly submitted a batch");
-        const auto pinned = otherSource.lifetime->queued.lock();
+        const auto pinned = f.renderer.impl->queuedGroups.at(otherSource.lifetime->queuedIndex);
         Require(pinned && pinned->members.size() == 2, "Queued sources were not retained for paired passes");
         f.renderer.EndFrame();
         Require(f.renderer.impl->queuedGroups.empty(), "Frame-end retained stale native draw owners");
@@ -294,6 +297,133 @@ void CheckQueuedStreamingFallback() {
         [](RE::BSRenderPass*, uint32_t, bool, uint32_t) {
             CheckNativeGroupOwnership(*Fixture::active, false);
         });
+}
+void CheckRetainedSetup() {
+    for (unsigned incompatible = 0; incompatible < 10; ++incompatible) {
+        Fixture f;
+        auto& state = *f.renderer.impl;
+        auto& bucket = state.buckets.front();
+        auto& source = bucket.sources.front();
+        source.texture = std::make_shared<RE::NiSourceTexture>();
+        source.texture->rendererTexture = &f.buffer;
+        state.ready = true;
+        f.Setup();
+        Require(f.nativeSetupCalls == 1 && !state.deferredGeometry.pass,
+            "An unowned batch bypassed its first native setup");
+        f.Draw(); f.Restore();
+        Require(bucket.outcomes.MainOutcome() == Outcome::Batched, "Initial native setup did not establish ownership");
+        const auto calls = f.nativeSetupCalls;
+        ++f.pass.passEnum;
+        if (incompatible == 1) ++source.lifetime->generation;
+        if (incompatible == 2) source.groupsCurrent = false;
+        if (incompatible == 3) f.pass.shaderProperty = f.replacementProperty.get();
+        if (incompatible == 4) state.depthAllowed = false;
+        if (incompatible == 5) state.shaderAllowed = false;
+        if (incompatible == 6) bucket.plan.Retire();
+        if (incompatible == 7) ++globals::state->frameCount;
+        if (incompatible == 8) state.nativeFallbackDepth = 1;
+        state.geometryCPU.fill(77);
+        f.Setup(incompatible == 9 ? 0x10 : 0);
+        if (incompatible) {
+            Require(f.nativeSetupCalls == calls + 1 && !state.deferredGeometry.pass,
+                "An incompatible pass bypassed native setup");
+            continue;
+        }
+        Require(state.deferredGeometry.pass && f.nativeSetupCalls == calls &&
+                state.geometryCPU.front() == 77 && globals::game::shadowState->texture == &f.buffer,
+            "Retained setup repeated native work, copied constants, or lost its texture");
+        f.Draw(); f.Draw();
+        Require(state.submissions == 2 && GrassBucketRenderer::nativeCalls == 0,
+            "Paired retained pass was omitted or duplicated");
+        f.Restore();
+        Require(!state.deferredGeometry.pass, "Finished geometry retained a deferred native pass");
+    }
+    for (unsigned invalidate = 0; invalidate < 3; ++invalidate) {
+        Fixture f;
+        auto& state = *f.renderer.impl;
+        auto& source = state.buckets.front().sources.front();
+        source.texture = std::make_shared<RE::NiSourceTexture>();
+        source.texture->rendererTexture = &f.buffer;
+        state.ready = true;
+        f.Setup(); f.Draw(); f.Restore(); ++f.pass.passEnum;
+        const auto calls = f.nativeSetupCalls;
+        f.Setup();
+        Require(state.deferredGeometry.pass, "Late-fallback test did not enter retained setup");
+        RE::BSShader other{RE::BSShader::Type::Lighting};
+        if (invalidate == 0) globals::state->currentShader = &other;
+        if (invalidate == 1) state.depthAllowed = false;
+        if (invalidate == 2) { state.ClearDrawContext(); state.buckets.front().plan.Retire(); state.buckets.front().outcomes.Clear(); }
+        f.Draw();
+        Require(f.nativeSetupCalls == calls + (invalidate == 0 ? 0u : 1u) &&
+                bool(state.deferredGeometry.pass) == (invalidate == 0) && GrassBucketRenderer::nativeCalls == 1,
+            "Late fallback lost native setup or applied grass constants to a foreign shader");
+        f.Restore();
+    }
+    {
+        Fixture f;
+        auto& state = *f.renderer.impl;
+        auto& source = state.buckets.front().sources.front();
+        source.texture = std::make_shared<RE::NiSourceTexture>();
+        source.texture->rendererTexture = &f.buffer;
+        state.ready = true;
+        f.Setup(); f.Draw(); f.Restore(); ++f.pass.passEnum;
+        f.Setup();
+        Require(state.deferredGeometry.pass != nullptr, "Empty-loop fixture did not bypass setup");
+        f.Restore();
+        Require(!state.deferredGeometry.pass && state.submissions == 2,
+            "An empty native loop lost retained paired-pass coverage");
+    }
+}
+void CheckNestedDeferredSetup() {
+    Fixture f;
+    auto& state = *f.renderer.impl;
+    auto& source = state.buckets.front().sources.front();
+    source.texture = std::make_shared<RE::NiSourceTexture>();
+    source.texture->rendererTexture = &f.buffer;
+    state.ready = true;
+    f.Setup(); f.Draw(); f.Restore(); ++f.pass.passEnum;
+    f.Setup();
+    const auto calls = f.nativeSetupCalls;
+    Require(state.deferredGeometry.pass == &f.pass, "Outer pass did not defer native setup");
+    f.renderer.DrawRenderPass(nullptr, 0, false, 0,
+        [](RE::BSRenderPass*, uint32_t, bool, uint32_t) {
+            auto& current = *Fixture::active;
+            current.Setup(0x10);
+            current.Restore();
+        });
+    Require(state.deferredGeometry.pass == &f.pass && state.deferredGeometry.flags == 0,
+        "Nested geometry replaced the outer deferred native setup");
+    f.Draw();
+    Require(f.nativeSetupCalls == calls + 2 && GrassBucketRenderer::nativeCalls == 1,
+        "Resuming an invalidated outer context failed to recover its native setup");
+    f.Restore();
+}
+void CheckQueueBorrowRetirement() {
+    Fixture f;
+    auto& state = *f.renderer.impl;
+    const auto lifetime = state.buckets.front().sources.front().lifetime;
+    std::shared_ptr<const QueuedGroup> retained;
+    {
+        std::shared_lock lock(state.captureMutex);
+        const auto owners = state.queuedGroups.front().use_count();
+        const auto* borrowed = state.QueuedFor(*lifetime, 1);
+        Require(borrowed && state.queuedGroups.front().use_count() == owners,
+            "A membership-only query changed strong ownership");
+        retained = state.queuedGroups[lifetime->queuedIndex];
+    }
+    f.renderer.EndFrame();
+    {
+        std::shared_lock lock(state.captureMutex);
+        Require(!state.QueuedFor(*lifetime, 1) && retained->members.size() == 1,
+            "Frame retirement invalidated a retained draw or kept a stale borrowed handle");
+    }
+    state.queuedEpoch = UINT64_MAX;
+    f.QueueSources();
+    f.renderer.EndFrame();
+    Require(state.queuedEpoch == 1 && lifetime->queuedEpoch == 0, "Epoch wrap resurrected a stale handle");
+    f.QueueSources();
+    lifetime->queuedIndex = state.queuedGroups.size();
+    Require(!state.QueuedFor(*lifetime, 1), "Out-of-range queue index was accepted");
 }
 void CheckTextureCacheFrameBoundary() {
     Fixture f;
@@ -578,6 +708,9 @@ int main() {
             CheckQueuedStreamingFallback();
             CheckTextureCacheFrameBoundary();
             CheckPreparedStateFlush();
+            CheckRetainedSetup();
+            CheckQueueBorrowRetirement();
+            CheckNestedDeferredSetup();
             for (bool loaded : {false, true}) for (bool enabled : {false, true}) {
                 Fixture f;
                 globals::features::grassOptimizations.loaded = loaded;
@@ -621,7 +754,7 @@ int main() {
                 if (invalid == 0) source.lifetime->alive = false;
                 if (invalid == 1) ++source.lifetime->generation;
                 if (invalid == 2) source.groupsCurrent = false;
-                if (invalid == 3) source.lifetime->queued.reset();
+                if (invalid == 3) source.lifetime->queuedEpoch = 0;
                 if (invalid == 4) source.queue->representative = nullptr;
                 if (invalid == 5) source.queue.reset();
                 if (invalid == 6) ++source.queue->queuedFrame;
@@ -789,8 +922,8 @@ int main() {
                 const auto culls = f.renderer.impl->cullingAttempts;
                 f.pass.passEnum = 2;
                 f.Setup();
-                Require(!f.renderer.impl->geometryCPUValid && f.renderer.impl->cullingPrepared,
-                    "The later pass must start with cached culling and no CPU snapshot");
+                Require(f.renderer.impl->geometryCPUValid && f.renderer.impl->cullingPrepared,
+                    "The later pass must retain recovered geometry and cached culling");
                 const auto calls = f.nativeSetupCalls;
                 f.Draw();
                 Require(f.renderer.impl->submissions == 2 && GrassBucketRenderer::nativeCalls == 0 &&
@@ -1060,6 +1193,9 @@ def compile_fixture(driver: str, devbench: bool = False, include: str | None = N
                    str(cpp), "/Fe:" + str(executable)]
         if devbench:
             command.append("/DDEVBENCH_BRIDGE_ENABLED")
+        for dependency in os.environ.get("CSX_DENSE_INCLUDE", "").split(";"):
+            if dependency:
+                command.append("/I" + dependency)
         if include:
             command.append("/I" + include)
         result = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=60)

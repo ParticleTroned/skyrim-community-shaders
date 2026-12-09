@@ -12,6 +12,9 @@ foreach(
         standalone_compile_key.h
         standalone_cache_under_test.h
         standalone_d3d_under_test.h
+        standalone_consumer_under_test.h
+        standalone_grass_signature.h
+        standalone_grass_source.h
         standalone_failures_under_test.h
 )
     list(APPEND _standalone_cache_headers "${_standalone_cache_dir}/${_header}")
@@ -25,6 +28,9 @@ add_custom_command(
     DEPENDS
         src/ShaderCache.cpp
         src/Utils/D3D.cpp
+        src/Utils/StandaloneShader.cpp
+        src/Features/GrassOptimizations/GrassBucketRenderer.cpp
+        "features/Grass Optimizations/Shaders/GrassOptimizations/GrassInstanceSignatureVS.hlsl"
         src/Utils/FileSystem.cpp
         tests/extract_standalone_shader_cache.cmake
         tests/extract_source_region.cmake
@@ -49,6 +55,7 @@ target_link_libraries(
         nlohmann_json::nlohmann_json
         spdlog::spdlog
         bcrypt.lib
+        windowsapp.lib
 )
 target_compile_definitions(
     standalone_shader_cache_test

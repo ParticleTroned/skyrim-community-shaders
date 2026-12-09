@@ -1668,6 +1668,33 @@ namespace GrassExtensions
 			}
 		}
 
+		static void PrepareDrawState(RE::BSRenderPass* pass)
+		{
+			auto state = globals::state;
+
+			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::GrassSphereNormal);
+			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrass);
+			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrassShading);
+			const auto& lighting = globals::features::grassLighting;
+			state->permutationData.EnableGrassLightingModel = lighting.loaded && lighting.settings.Enabled && lighting.settings.EnableNewLightingModel;
+			state->permutationData.GrassCanopyHeight = 0;
+			if (state->permutationData.EnableGrassLightingModel && pass && pass->geometry) {
+				const auto& bound = pass->geometry->GetModelData().modelBound;
+				state->permutationData.GrassCanopyHeight = GrassLighting::GetCanopyHeight(bound.center.z, bound.radius);
+			}
+
+			if (auto* shaderProperty = pass && pass->geometry ? static_cast<RE::BSShaderProperty*>(pass->geometry->GetGeometryRuntimeData().shaderProperty.get()) : nullptr) {
+				if (globals::features::truePBR.IsPBRGrassMaterial(shaderProperty->material)) {
+					state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrass);
+					if (globals::features::truePBR.IsPBRGrassEnabled())
+						state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrassShading);
+				}
+				if (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting)) {
+					state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::GrassSphereNormal);
+				}
+			}
+		}
+
 		static void thunk(RE::BSShader* shader, RE::BSRenderPass* pass, uint32_t renderFlags)
 		{
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -1680,6 +1707,8 @@ namespace GrassExtensions
 					BuildRenderMapGeometryBoundary(shader, pass, renderFlags, RE::BSShader::Type::Grass));
 			}
 #endif
+			if (globals::features::grassOptimizations.GetRenderer().TryPrepareRetainedGeometry(pass, shader, renderFlags, SetupNativeGeometry, PrepareDrawState))
+				return;
 			// Native setup advances property history before CPU shader constants may be readable.
 			auto* const windProperty = pass ? pass->shaderProperty : nullptr;
 			std::optional<uint32_t> nativeWindTimer;
@@ -1691,22 +1720,7 @@ namespace GrassExtensions
 			if (pass && pass->shaderProperty != windProperty)
 				nativeWindTimer.reset();
 
-			auto state = globals::state;
-
-			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::GrassSphereNormal);
-			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrass);
-			state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrassShading);
-
-			if (auto* shaderProperty = static_cast<RE::BSShaderProperty*>(pass->geometry->GetGeometryRuntimeData().shaderProperty.get())) {
-				if (globals::features::truePBR.IsPBRGrassMaterial(shaderProperty->material)) {
-					state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrass);
-					if (globals::features::truePBR.IsPBRGrassEnabled())
-						state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::PBRGrassShading);
-				}
-				if (shaderProperty->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kEffectLighting)) {
-					state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::GrassSphereNormal);
-				}
-			}
+			PrepareDrawState(pass);
 			globals::features::grassOptimizations.PrepareGeometry(pass, shader, renderFlags, SetupNativeGeometry, nativeWindTimer);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

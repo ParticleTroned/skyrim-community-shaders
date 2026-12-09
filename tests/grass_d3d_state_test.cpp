@@ -188,7 +188,7 @@ namespace
 		c->VSSetConstantBuffers1(2, 1, &geometry, &geometryFirst, &geometryCount);
 		c->VSSetShader(holes ? nullptr : f.vertexShader.Get(), nullptr, 0);
 		c->PSSetShader(holes ? nullptr : f.pixels[0].Get(), nullptr, 0);
-		const std::array<ID3D11ShaderResourceView*, 3> srvs{ f.srvs[0].Get(), holes ? nullptr : f.srvs[1].Get(), f.srvs[2].Get() };
+		const std::array<ID3D11ShaderResourceView*, 5> srvs{ f.srvs[0].Get(), holes ? nullptr : f.srvs[1].Get(), f.srvs[2].Get(), holes ? nullptr : f.srvs[3].Get(), f.srvs[0].Get() };
 		c->VSSetShaderResources(2, UINT(srvs.size()), srvs.data());
 		try {
 			GrassD3D::DrawState restore(c);
@@ -203,7 +203,7 @@ namespace
 			c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_LINELIST);
 			ID3D11Buffer* emptyCB = nullptr;
 			c->VSSetConstantBuffers(9, 1, &emptyCB);
-			const std::array<ID3D11ShaderResourceView*, 2> changedSRVs{ f.srvs[2].Get(), f.srvs[0].Get() };
+			const std::array<ID3D11ShaderResourceView*, 4> changedSRVs{ f.srvs[2].Get(), f.srvs[0].Get(), nullptr, f.srvs[1].Get() };
 			c->VSSetShaderResources(2, UINT(changedSRVs.size()), changedSRVs.data());
 			if (unwind)
 				throw UnwindProbe{};

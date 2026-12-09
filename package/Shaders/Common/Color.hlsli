@@ -393,19 +393,26 @@ namespace Color
 	}
 #	endif
 
-	float3 Glowmap(float3 color)
+	float3 Glowmap(float3 color, bool pbrMaterial)
 	{
-#	if defined(TRUE_PBR)
-		color = ENABLE_LL_COLOR_ADJUSTMENTS ? color : LinearToSrgb(color);
-#	else
-		if (ENABLE_LL_COLOR_ADJUSTMENTS) {
+		if (pbrMaterial)
+			color = PBRDiffuse(color);
+		else if (ENABLE_LL_COLOR_ADJUSTMENTS) {
 			color = CategoryGamma(color, SharedData::linearLightingSettings.glowmapGamma);
 		}
-#	endif
 
 		color = AdjustUtilityColor(color, SharedData::adaptiveBalanceSettings.appearance.glowmapSaturation,
 			SharedData::adaptiveBalanceSettings.appearance.glowmapGammaOffset);
 		return ENABLE_BRIGHTNESS_ADJUSTMENTS ? color * SharedData::linearLightingSettings.glowmapMult : color;
+	}
+
+	float3 Glowmap(float3 color)
+	{
+#	if defined(TRUE_PBR)
+		return Glowmap(color, true);
+#	else
+		return Glowmap(color, false);
+#	endif
 	}
 
 	/// Engine ambient adjustments before selecting vanilla or image-based lighting.

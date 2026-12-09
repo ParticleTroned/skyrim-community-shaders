@@ -82,7 +82,7 @@ namespace GrassCollision
 		// Tangents start at the (-delta, -delta) sample, not the query position.
 		float3 tangentX = float3(2 * delta, delta, hX - h0);
 		float3 tangentY = float3(delta, 2 * delta, hY - h0);
-		float3 crossProd = cross(tangentX, tangentY) * float3(1.0, 1.0, 0.1);
+		float3 crossProd = cross(tangentX, tangentY) * float3(1.0, 1.0, 0.1 / 3.0);
 
 		float lenSq = dot(crossProd, crossProd);
 		return lenSq > 1e-12 ? -crossProd * rsqrt(lenSq) : float3(0, 0, -1);

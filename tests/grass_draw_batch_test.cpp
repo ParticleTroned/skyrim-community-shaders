@@ -1,4 +1,5 @@
 #include "Features/GrassOptimizations/GrassFadeHistory.h"
+#include "Features/GrassOptimizations/GrassFadePolicy.h"
 #include "Features/GrassOptimizations/GrassFrustum.h"
 #include "Features/GrassOptimizations/GrassPolicy.h"
 #include "grass_culling_cost_simd_test.h"
@@ -11,6 +12,42 @@
 #include <vector>
 namespace
 {
+	void CheckFadePolicy()
+	{
+		const auto require = [](bool condition) {
+			if (!condition)
+				throw std::runtime_error("Grass live fade policy failed");
+		};
+		GrassPolicy::FadePolicy policy;
+		GrassPolicy::FadeHistory<int> history;
+		history.Generated(1, 10.f);
+		const auto fade = [&](int group, float now) { return policy.Evaluate(now - history.Start(group)); };
+		require(fade(1, 10.f) == 1.f);
+		policy.Update(.5f);
+		require(fade(1, 10.25f) == .5f);
+		policy.Update(2.f);
+		require(fade(1, 10.25f) == .125f && history.Capture(1) == 10.f);
+		require(fade(2, 10.25f) == 1.f && fade(1, 10.f) == 0.f && fade(1, 9.f) == 0.f);
+		for (float duration : { 0.f, -0.f, -1.f, 100001.f, INFINITY, -INFINITY, NAN }) {
+			policy.Update(duration);
+			require(policy.Evaluate(0.f) == 1.f && fade(2, 10.25f) == 1.f);
+		}
+		for (float duration : { .001f, .3f, 2.f, 100000.f, std::numeric_limits<float>::min(), std::numeric_limits<float>::denorm_min() }) {
+			policy.Update(duration);
+			require(policy.Evaluate(0.f) == 0.f && policy.Evaluate(-duration) == 0.f);
+			require(policy.Evaluate(duration) == 1.f);
+			require(policy.Evaluate(duration * 2.f) == 1.f && fade(2, 10.25f) == 1.f);
+			for (float ratio : { .125f, .5f, .999999f, 1.f }) {
+				const float age = ratio * duration;
+				const float expected = std::clamp(age / duration, 0.f, 1.f);
+				const float actual = policy.Evaluate(age);
+				require(Util::IsFinite(actual) && std::abs(actual - expected) <= std::numeric_limits<float>::epsilon());
+			}
+			policy.Update(duration);
+			require(policy.Evaluate(0.f) == 0.f);
+		}
+	}
+
 	void CheckSpawnFades()
 	{
 		const auto require = [](bool condition) {
@@ -106,6 +143,7 @@ namespace
 int main()
 {
 	try {
+		CheckFadePolicy();
 		CheckSpawnFades();
 		CheckWindHistory();
 		CheckCullingHierarchy();

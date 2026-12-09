@@ -125,6 +125,7 @@ namespace RE {
 }
 bool Finite(const RE::NiPoint3& point) { return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z); }
 RE::BSTriShape* SingleShape(RE::NiNode* node) { return node ? node->shape : nullptr; }
+namespace GrassLighting { float GetCanopyHeight(float center, float radius) { return center + radius; } }
 PRODUCTION_MESH;
 struct LODKey { std::string model = "meshes/grass/authored.nif"; uint32_t tier = 0; };
 struct Blob { const void* GetBufferPointer() const { return this; } size_t GetBufferSize() const { return 1; } } blob;
@@ -152,7 +153,7 @@ struct Context {
         if (*output) (*output)->AddRef();
     }
     void VSSetShaderResources(UINT first, UINT count, ID3D11ShaderResourceView* const* sources) {
-        Require(first == 2 && count == 3, "Unexpected grass vertex resource slots");
+        Require(first == 2 && count == 4, "Unexpected grass vertex resource slots");
         vertexNormalLength = sources[2];
     }
     void IASetPrimitiveTopology(UINT) {}
@@ -170,12 +171,14 @@ namespace SIE::ShaderCache {
     enum class GrassShaderFlags { AlphaTest = 16 };
     UINT GetCharacterCategoryFlag(RE::BSShader::Type) { return 32; }
 }
+struct State { enum class ExtraShaderDescriptors { PBRGrass = 1 }; };
 namespace globals {
-    struct State { UINT modifiedPixelDescriptor = 0; } stateStorage;
+    struct State { UINT modifiedPixelDescriptor = 0; struct { UINT ExtraShaderDescriptor = 0; } permutationData; } stateStorage;
     auto* state = &stateStorage;
     namespace d3d { auto* device = &::device; }
     namespace features {
         struct { bool loaded = false; struct { bool Enabled = false; } settings; } grassLighting;
+        struct { bool loaded = false; } truePBR;
     }
 }
 PRODUCTION_CONSTANTS
@@ -184,6 +187,7 @@ struct GrassBucketRenderer { struct Impl {
     Blob* signature = &blob;
     struct { std::shared_ptr<Buffer> output, arguments, extras; } cullBuffers;
     std::shared_ptr<Buffer> recordPool;
+    std::shared_ptr<Buffer> table = std::make_shared<Buffer>();
     std::shared_ptr<Context> context = std::make_shared<Context>();
     std::array<winrt::com_ptr<Resource>, 2> drawVertexShaders;
     std::array<winrt::com_ptr<Resource>, 8> drawPixelShaders;
@@ -440,6 +444,7 @@ struct GrassBucketRenderer {
         PRODUCTION_LOAD;
         std::vector<std::unique_ptr<LODLoad>> lodLoads;
         std::unique_ptr<BS::thread_pool<>> lodWorker;
+    std::unique_ptr<int> recordWorker, recordTransfer;
         std::unique_ptr<int> preparationWorker, preparationJob;
         std::vector<int> queuedGroups;
         static inline unsigned loads = 0;
@@ -743,7 +748,7 @@ struct Mesh {
 using LODLookup = std::tuple<std::string_view, uint64_t, uintptr_t, uint32_t>;
 PRODUCTION_KEY;
 
-struct Lifetime { std::atomic_bool alive{true}; std::atomic_uint64_t generation{0}; };
+struct Lifetime { std::atomic_bool alive{true}; std::atomic_uint64_t generation{0}; uint64_t queuedEpoch = 0; };
 struct Property {
     int* texture;
     int* GetBaseTexture() const { return texture; }
@@ -762,6 +767,7 @@ struct Plan {
     bool prepared = false, empty = false, alphaDepthWritten = false;
     struct { float alphaThreshold = 0; } params;
     std::array<float, 152> geometry{};
+    void* setupShader = nullptr; void* setupShape = nullptr;
     PRODUCTION_RETIRE
 };
 struct Bucket { Plan plan; };
@@ -788,6 +794,9 @@ struct GrassBucketRenderer {
         void ClearDrawContext() noexcept;
         Mutex captureMutex;
         std::vector<std::shared_ptr<const QueuedGroup>> queuedGroups;
+        uint64_t queuedEpoch = 1;
+        std::map<int, std::pair<std::shared_ptr<Lifetime>, std::string>> identities;
+        int deferredGeometry = 0;
         struct TextureCache {
             uint32_t frameCalls = 0, lastFrame = 0;
             void EndFrame(uint32_t frame) noexcept { ++frameCalls; lastFrame = frame; }
@@ -839,6 +848,7 @@ struct GrassBucketRenderer {
         }
     };
     std::unique_ptr<Impl> impl = std::make_unique<Impl>();
+    void CaptureAttached() {}
     void EndFrame();
 };
 PRODUCTION_METHODS

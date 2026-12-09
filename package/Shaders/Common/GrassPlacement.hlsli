@@ -9,8 +9,9 @@ cbuffer GrassPlacement : register(b10)
 };
 #endif
 
-float2 GetGrassPlacementOffsets(uint instanceID)
+float2 GetGrassPlacementOffsets(uint instanceID, out float3 batchOffset)
 {
+	batchOffset = 0;
 #ifdef ADAPTIVE_BALANCE
 	float2 offsets = GrassPlacementOffsets;
 #else
@@ -18,8 +19,13 @@ float2 GetGrassPlacementOffsets(uint instanceID)
 #endif
 #ifdef GRASS_OPTIMIZATIONS
 	[branch] if (GrassBatchEnabled)
+	{
+		// Native draws may bind textures at these slots, so keep both buffer reads guarded.
+		GrassInstanceSlice slice = GrassInstanceSlices[GrassInstanceExtras[GrassBatchBase + instanceID].sliceIndex];
 		// The current translation is already part of the batch origin.
-		offsets = float2(0, GrassInstanceExtras[GrassBatchBase + instanceID].previousPlacementDelta);
+		offsets = float2(0, slice.previousPlacementDelta);
+		batchOffset = slice.originFade.xyz - GrassBatchOrigin.xyz;
+	}
 #endif
 	return offsets;
 }

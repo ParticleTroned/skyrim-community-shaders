@@ -115,7 +115,7 @@ namespace
 		SnowCoverSettingsCB,
 		WetternessSnowMelt::ShaderData>;
 
-	static_assert(sizeof(GrassLightingSettingsCB) == 32);
+	static_assert(sizeof(GrassLightingSettingsCB) == 64);
 	static_assert(offsetof(GrassLightingSettingsCB, Enabled) == 28);
 	static_assert(sizeof(ExtendedMaterialsSettingsCB) == 32);
 	static_assert(offsetof(ExtendedMaterialsSettingsCB, ParallaxStrength) == 24);

@@ -10,11 +10,14 @@ cbuffer GrassBatch : register(b9)
 	uint GrassBatchBase;
 	float GrassBatchCollisionDistance;
 	float4 GrassBatchOrigin;
+	float GrassBatchCanopyHeight;
+	float3 GrassBatchPadding;
 };
 
 StructuredBuffer<GrassInstanceExtra> GrassInstanceExtras : register(t2);
 ByteAddressBuffer GrassSourceRecords : register(t3);
 StructuredBuffer<float> GrassTextureNormalLength : register(t4);
+StructuredBuffer<GrassInstanceSlice> GrassInstanceSlices : register(t5);
 
 float GetGrassBatchTextureNormalLength()
 {
@@ -35,21 +38,13 @@ void LoadGrassBatchInstance(inout float4 data1, inout float4 data2, inout float4
 
 float GetGrassBatchFade(uint instanceId)
 {
-	return abs(GrassInstanceExtras[GrassBatchBase + instanceId].originFade.w);
+	return abs(GrassInstanceExtras[GrassBatchBase + instanceId].fade);
 }
 
 float GetGrassBatchShading(uint instanceId)
 {
 	// Negative values select cheaper shading; -2 is reserved for far billboards.
-	return (GrassBatchEnabled & 2u) ? -2 : (GrassInstanceExtras[GrassBatchBase + instanceId].originFade.w < 0 ? -1 : 0);
-}
-
-float3 GetGrassBatchOffset(uint instanceId)
-{
-	// Native draws may bind a texture at t2, so the buffer load must remain inside the branch.
-	float3 offset = 0;
-	[branch] if (GrassBatchEnabled) offset = GrassInstanceExtras[GrassBatchBase + instanceId].originFade.xyz - GrassBatchOrigin.xyz;
-	return offset;
+	return (GrassBatchEnabled & 2u) ? -2 : (GrassInstanceExtras[GrassBatchBase + instanceId].fade < 0 ? -1 : 0);
 }
 
 #endif

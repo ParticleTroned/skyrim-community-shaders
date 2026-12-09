@@ -64,6 +64,12 @@ namespace SharedData
 		bool EnableWrappedLighting;
 		float ComplexGrassThreshold;
 		uint Enabled;
+		uint EnableNewLightingModel;
+		float PBRWrappedLightingAmount;
+		float SubsurfaceBalance;
+		float CanopyOcclusion;
+		float ClumpShading;
+		uint3 padding;
 	};
 
 	struct CPMSettings
@@ -715,20 +721,12 @@ namespace SharedData
 		return GetScreenDepth(depth);
 	}
 
-	// Returns water data for the tile containing worldPosition (camera-relative XY).
-	// The .w component (water surface height) is stored in C++ as camera-relative Z of
-	// eye 0 (left eye).  Pass eyeIndex to have .w corrected into the current eye's
-	// camera-relative frame; defaults to 0 (no correction, backwards-compatible).
+	// Position and returned water height use the current eye's camera-relative frame.
+	// The shared 5x5 tile grid and stored heights are centered on eye 0.
 	float4 GetWaterData(float3 worldPosition, uint eyeIndex = 0)
 	{
-		float2 cellF = (((worldPosition.xy + FrameBuffer::CameraPosAdjust[0].xy)) / 4096.0) + 64.0;  // always positive
-		int2 cellInt;
-		float2 cellFrac = modf(cellF, cellInt);
-
-		cellF = worldPosition.xy / float2(4096.0, 4096.0);  // remap to cell scale
-		cellF += 2.5;                                       // 5x5 cell grid
-		cellF -= cellFrac;                                  // align to cell borders
-		cellInt = round(cellF);
+		float2 absolutePosition = worldPosition.xy + FrameBuffer::CameraPosAdjust[eyeIndex].xy;
+		int2 cellInt = (int2)(floor(absolutePosition / 4096.0) - floor(FrameBuffer::CameraPosAdjust[0].xy / 4096.0)) + 2;
 
 		uint waterTile = (uint)clamp(cellInt.x + (cellInt.y * 5), 0, 24);  // remap xy to 0-24
 

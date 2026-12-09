@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GrassPolicy.h"
+#include "GrassSpatial.h"
 #include <functional>
 #include <span>
 #include <stdexcept>
@@ -27,8 +28,15 @@ namespace GrassPreparation
 			const auto& groups = getSource(source).groups;
 			for (size_t index = 0; index < groups.size(); ++index) {
 				const auto& group = groups[index];
+				bool sameRegion = true;
+				if (!runs.empty() && runs.back().source == source && runs.back().count >= GrassSpatial::kMinimumRunInstances &&
+					group.count >= GrassSpatial::kMinimumRunInstances) {
+					const auto& previous = groups[runs.back().lastGroup];
+					const auto lastCell = GrassSpatial::Cell(previous.lo, previous.hi), nextCell = GrassSpatial::Cell(group.lo, group.hi);
+					sameRegion = !lastCell || !nextCell || lastCell == nextCell;
+				}
 				if (!runs.empty() && runs.back().source == source && runs.back().known && group.boundsKnown &&
-					groups[runs.back().firstGroup].birthTime == group.birthTime) {
+					groups[runs.back().firstGroup].birthTime == group.birthTime && sameRegion) {
 					auto& run = runs.back();
 					run.lastGroup = index;
 					run.count += group.count;

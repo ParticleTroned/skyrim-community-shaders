@@ -1,5 +1,6 @@
 #include "GrassLighting.h"
 #include "Menu/SettingsPage.h"
+#include "Utils/Finite.h"
 #include "Utils/UI.h"
 
 #include <algorithm>
@@ -14,7 +15,12 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	BasicGrassBrightness,
 	EnableWrappedLighting,
 	ComplexGrassThreshold,
-	Enabled)
+	Enabled,
+	EnableNewLightingModel,
+	PBRWrappedLightingAmount,
+	SubsurfaceBalance,
+	CanopyOcclusion,
+	ClumpShading)
 
 float GrassLighting::ClampGlossiness(float glossiness, float fallback)
 {
@@ -56,6 +62,20 @@ void GrassLighting::SanitizeSettings()
 		settings.ComplexGrassThreshold = Settings{}.ComplexGrassThreshold;
 	}
 	settings.Enabled = settings.Enabled != 0;
+	settings.BasicGrassBrightness = Util::ClampFinite(settings.BasicGrassBrightness, 0.f, 1.f, Settings{}.BasicGrassBrightness);
+	settings.EnableNewLightingModel = settings.EnableNewLightingModel != 0;
+	settings.PBRWrappedLightingAmount = Util::ClampFinite(settings.PBRWrappedLightingAmount, 0.f, 1.f, 0.5f);
+	settings.SubsurfaceBalance = Util::ClampFinite(settings.SubsurfaceBalance, 0.f, 1.f, 1.f);
+	settings.CanopyOcclusion = Util::ClampFinite(settings.CanopyOcclusion, 0.f, 1.f, 0.5f);
+	settings.ClumpShading = Util::ClampFinite(settings.ClumpShading, 0.f, 1.f, 0.5f);
+}
+
+float GrassLighting::GetCanopyHeight(float centerZ, float radius)
+{
+	if (!Util::IsFinite(centerZ) || !Util::IsFinite(radius) || radius < 0.f)
+		return -1.f;
+	const float height = centerZ > 1.f ? 2.f * centerZ : -std::max(centerZ + radius, 1.f);
+	return Util::IsFinite(height) ? height : -1.f;
 }
 
 bool GrassLighting::DrawEnabledCheckbox()
@@ -150,6 +170,18 @@ void GrassLighting::DrawSettings()
 	}
 
 	if (page.Is("lighting")) {
+		Util::UIntCheckbox("Thin-Surface Grass Lighting", settings.EnableNewLightingModel);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted("Enables canopy and clump shading, thin-surface transmission, and authored PBR grass fuzz and emission. Off preserves the legacy lighting model.");
+		{
+			const auto modelDisabled = Util::DisableGuard(settings.EnableNewLightingModel == 0);
+			Util::Widgets::SliderFloat("PBR Light Wrap", &settings.PBRWrappedLightingAmount, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			Util::Widgets::SliderFloat("Subsurface Balance", &settings.SubsurfaceBalance, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			Util::Widgets::SliderFloat("Canopy Occlusion", &settings.CanopyOcclusion, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			Util::Widgets::SliderFloat("Clump Shading", &settings.ClumpShading, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		}
+		SanitizeSettings();
+		ImGui::Spacing();
 		Util::UIntCheckbox("Wrapped Lighting for Vanilla Grass", settings.EnableWrappedLighting);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text(

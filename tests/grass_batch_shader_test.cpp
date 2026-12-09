@@ -117,7 +117,8 @@ namespace
 			} else if (instruction.starts_with("ld_") &&
 					   (instruction.find(", t2.") != std::string_view::npos ||
 						   instruction.find(", t3.") != std::string_view::npos ||
-						   instruction.find(", t4.") != std::string_view::npos)) {
+						   instruction.find(", t4.") != std::string_view::npos ||
+						   instruction.find(", t5.") != std::string_view::npos)) {
 				++reads;
 				Require(std::find(branches.begin(), branches.end(), Branch::BatchEnabled) != branches.end(),
 					"Batch resource read can execute during native grass rendering");
@@ -178,6 +179,8 @@ namespace
 							Require(binding.BindPoint == 3, "Batch source records changed register");
 							Check(reflection->GetResourceBindingDescByName("GrassTextureNormalLength", &binding));
 							Require(binding.BindPoint == 4, "Grass texture classification changed register");
+							Check(reflection->GetResourceBindingDescByName("GrassInstanceSlices", &binding));
+							Require(binding.BindPoint == 5, "Grass slice table changed register");
 							D3D11_SHADER_VARIABLE_DESC world{}, previous{};
 							ValidateWindLayout(reflection.Get(), "PerGeometry", vr);
 							auto geometry = reflection->GetConstantBufferByName("PerGeometry");

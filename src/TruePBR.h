@@ -105,6 +105,10 @@ public:
 
 		RE::NiColor subsurfaceColor;
 		float subsurfaceOpacity = 0.f;
+		float subsurfaceBalance = 0.75f;
+		float thinSurfaceSpecularWeight = 0.5f;
+		float thinSurfaceBackSpecularWeight = 0.5f;
+		float thinSurfaceBackRoughnessScale = 1.f;
 
 		RE::NiColor coatColor = { 1.f, 1.f, 1.f };
 		float coatStrength = 1.f;
@@ -114,6 +118,7 @@ public:
 
 		RE::NiColor fuzzColor;
 		float fuzzWeight = 0.f;
+		float fuzzRoughness = -1.f;
 
 		GlintParameters glintParameters;
 	};

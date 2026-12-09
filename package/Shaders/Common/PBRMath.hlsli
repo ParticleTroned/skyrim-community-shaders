@@ -58,6 +58,16 @@ namespace PBR
 		static const uint LandTile5HasGlint = (1 << 17);
 	}
 
+	/** @brief Scales maximum-channel vertex occlusion while preserving linear vertex tint. */
+	float3 ApplyVertexAOStrength(float3 vertexColor, float strength)
+	{
+		strength = saturate(strength);
+		float vertexAO = max(max(vertexColor.r, vertexColor.g), vertexColor.b);
+		float scale = lerp(1.0f, vertexAO, strength) / max(vertexAO, EPSILON_DIVISION);
+		// Black has no recoverable tint and represents fully occluded white.
+		return vertexAO > 0.0f ? vertexColor * scale : 1.0f - strength;
+	}
+
 	/// @brief Evaluate GGX microfacet specular BRDF (D * Vis * F)
 	/// @param roughness Perceptual roughness [0,1]
 	/// @param F0 Reflectance at normal incidence

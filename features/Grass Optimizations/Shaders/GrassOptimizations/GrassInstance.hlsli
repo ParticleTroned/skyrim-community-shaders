@@ -3,9 +3,16 @@
 
 struct GrassInstanceExtra
 {
-	float4 originFade;
+	uint sliceIndex;
+	float fade;
 	float2 wind;
+};
+
+struct GrassInstanceSlice
+{
+	uint first, count, end;
 	float previousPlacementDelta;
+	float4 originFade;
 };
 
 float2 UnpackGrassInstance(uint value) { return float2(f16tof32(value), f16tof32(value >> 16)); }

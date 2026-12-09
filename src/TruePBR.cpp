@@ -20,6 +20,7 @@
 #include "Utils/StringUtils.h"
 #include "Utils/UI.h"
 
+#include <RE/N/NiFloatsExtraData.h>
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -42,6 +43,10 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	specularLevel,
 	subsurfaceColor,
 	subsurfaceOpacity,
+	subsurfaceBalance,
+	thinSurfaceSpecularWeight,
+	thinSurfaceBackSpecularWeight,
+	thinSurfaceBackRoughnessScale,
 	coatColor,
 	coatStrength,
 	coatRoughness,
@@ -49,6 +54,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	innerLayerDisplacementOffset,
 	fuzzColor,
 	fuzzWeight,
+	fuzzRoughness,
 	glintParameters);
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -613,6 +619,11 @@ void TruePBR::ReloadTextureSetData()
 			return false;
 		} }, enableVerboseJsonLogging);
 
+	BSLightingShaderMaterialPBR::All.ForEach([](auto* material, const auto& extensions) {
+		if (extensions.textureSetData)
+			material->ApplyTextureSetData(*extensions.textureSetData);
+	});
+
 	BSLightingShaderMaterialPBRLandscape::All.ForEach([](auto* material, const auto& textureSets) {
 		for (uint32_t textureSetIndex = 0; textureSetIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureSetIndex) {
 			if (const auto* textureSetData = textureSets[textureSetIndex]) {
@@ -912,6 +923,29 @@ void TruePBR::SetupGrassMaterial(RE::BSLightingShaderProperty* source, RE::BSLig
 
 	BSLightingShaderMaterialPBR material;
 	material.CopyMembers(source->material);
+	if (!material.pbrFlags.any(PBRFlags::TwoLayer, PBRFlags::HairMarschner)) {
+		const auto readFloats = [&](const char* name, uint32_t count) -> const float* {
+			const auto* extra = source->GetExtraData(name);
+			if (!extra)
+				return nullptr;
+			const auto* values = netimmerse_cast<const RE::NiFloatsExtraData*>(extra);
+			if (!values || values->size != count || !values->value ||
+				!std::all_of(values->value, values->value + count, [](float value) { return Util::IsFinite(value); })) {
+				logger::warn("[TruePBR] {} has invalid {} grass data; expected {} finite floats", material.inputFilePath, name, count);
+				return nullptr;
+			}
+			return values->value;
+		};
+		if (const auto* values = readFloats("PBRThinSurface", 4))
+			material.grassThinSurfaceOverride = std::array{ std::clamp(values[0], 0.f, 1.f), std::clamp(values[1], 0.f, 1.f), std::clamp(values[2], 0.f, 1.f), std::clamp(values[3], 0.f, 3.f) };
+		if (const auto* values = readFloats("PBRFuzz", 2)) {
+			if (values[1] == 0.f || values[1] == 1.f)
+				material.grassFuzzRoughnessOverride = values[0] < 0.f ? -1.f : std::min(values[0], 1.f);
+			else
+				logger::warn("[TruePBR] {} has invalid PBRFuzz texture selector; expected 0 or 1", material.inputFilePath);
+		}
+		material.ApplyGrassOverrides();
+	}
 	const auto* generated = static_cast<const RE::BSLightingShaderMaterialBase*>(grass->material);
 	material.diffuseTexture = generated->diffuseTexture;
 	material.textureClampMode = generated->textureClampMode;
@@ -951,7 +985,10 @@ void TruePBR::SetupGrassShaderMaterial(RE::BSShader* shader, const RE::BSLightin
 		customShader->constantBuffers[1].buffer == nullptr ||
 		customShader->constantTable[constants.PBRFlags] != 0 ||
 		customShader->constantTable[constants.PBRParams1] != 1 ||
-		customShader->constantTable[constants.PBRParams2] != 4) {
+		customShader->constantTable[constants.PBRParams2] != 4 ||
+		customShader->constantTable[constants.PBRParams3] != 8 ||
+		customShader->constantTable[constants.PBRParams4] != 12 ||
+		customShader->constantTable[constants.PBRParams5] != 16) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		if (diagnostics)
 			grassShaderFallbackSetups.fetch_add(1, std::memory_order_relaxed);
@@ -962,24 +999,36 @@ void TruePBR::SetupGrassShaderMaterial(RE::BSShader* shader, const RE::BSLightin
 	const auto& defaults = globals::game::graphicsState->GetRuntimeData();
 	auto* state = globals::game::shadowState;
 	const auto clampMode = static_cast<RE::BSGraphics::TextureAddressMode>(std::clamp(pbr->textureClampMode, 0, 3));
-	const std::array<RE::NiSourceTexture*, 3> textures{
+	const bool newModel = IsPBRGrassEnabled() && globals::features::grassLighting.settings.EnableNewLightingModel != 0;
+	const bool subsurfaceMaterial = pbr->pbrFlags.any(PBRFlags::Subsurface) && !pbr->pbrFlags.any(PBRFlags::TwoLayer, PBRFlags::HairMarschner);
+	const bool fuzzMaterial = newModel && pbr->pbrFlags.any(PBRFlags::Fuzz) && !pbr->pbrFlags.any(PBRFlags::TwoLayer, PBRFlags::HairMarschner);
+	const std::array<RE::NiSourceTexture*, 5> textures{
 		pbr->normalTexture ? pbr->normalTexture.get() : defaults.defaultTextureNormalMap.get(),
 		pbr->rmaosTexture ? pbr->rmaosTexture.get() : defaults.defaultTextureWhite.get(),
-		pbr->featuresTexture0 ? pbr->featuresTexture0.get() : defaults.defaultTextureWhite.get()
+		pbr->featuresTexture0 ? pbr->featuresTexture0.get() : defaults.defaultTextureWhite.get(),
+		fuzzMaterial && pbr->featuresTexture1 ? pbr->featuresTexture1.get() : defaults.defaultTextureWhite.get(),
+		pbr->emissiveTexture ? pbr->emissiveTexture.get() : defaults.defaultTextureBlack.get()
 	};
-	for (size_t index = 0; index < textures.size(); ++index) {
+	for (size_t index = 0; index < (newModel ? textures.size() : 3); ++index) {
 		state->SetPSTexture(index + 2, textures[index] ? textures[index]->rendererTexture : nullptr);
 		state->SetPSTextureAddressMode(index + 2, clampMode);
 		state->SetPSTextureFilterMode(index + 2, RE::BSGraphics::TextureFilterMode::kAnisotropic);
 	}
-	uint32_t flags = pbr->pbrFlags.any(PBRFlags::Subsurface) ? static_cast<uint32_t>(PBRShaderFlags::Subsurface) : 0u;
-	if (pbr->featuresTexture0 && pbr->featuresTexture0 != defaults.defaultTextureWhite)
+	uint32_t flags = subsurfaceMaterial ? static_cast<uint32_t>(PBRShaderFlags::Subsurface) : 0u;
+	if (subsurfaceMaterial && pbr->featuresTexture0 && pbr->featuresTexture0 != defaults.defaultTextureWhite)
 		flags |= static_cast<uint32_t>(PBRShaderFlags::HasFeaturesTexture0);
+	if (fuzzMaterial) {
+		flags |= static_cast<uint32_t>(PBRShaderFlags::Fuzz);
+		if (pbr->featuresTexture1 && pbr->featuresTexture1 != defaults.defaultTextureWhite)
+			flags |= static_cast<uint32_t>(PBRShaderFlags::HasFeaturesTexture1);
+	}
+	if (newModel && pbr->emissiveTexture && pbr->emissiveTexture != defaults.defaultTextureBlack)
+		flags |= static_cast<uint32_t>(PBRShaderFlags::HasEmissive);
 	if (pbr->rmaosTexture)
 		flags |= static_cast<uint32_t>(PBRShaderFlags::GrassHasRmaos);
 	const std::array<float, 3> parameters{
 		Util::ClampFinite(pbr->GetRoughnessScale(), 0.f, 3.f, 1.f),
-		Util::ClampFinite(pbr->GetSpecularLevel(), 0.f, 3.f, 0.04f), 0.f
+		Util::ClampFinite(pbr->GetSpecularLevel(), 0.f, 3.f, 0.04f), 1.f
 	};
 	const auto& color = pbr->GetSubsurfaceColor();
 	const std::array<float, 4> subsurface{
@@ -992,6 +1041,23 @@ void TruePBR::SetupGrassShaderMaterial(RE::BSShader* shader, const RE::BSLightin
 	state->SetPSConstant(flags, RE::BSGraphics::ConstantGroupLevel::PerMaterial, constants.PBRFlags);
 	state->SetPSConstant(parameters, RE::BSGraphics::ConstantGroupLevel::PerMaterial, constants.PBRParams1);
 	state->SetPSConstant(subsurface, RE::BSGraphics::ConstantGroupLevel::PerMaterial, constants.PBRParams2);
+	if (newModel) {
+		std::array<float, 4> fuzz{};
+		if (fuzzMaterial) {
+			const auto& fuzzColor = pbr->GetFuzzColor();
+			fuzz = {
+				Util::ClampFinite(fuzzColor.red, 0.f, 1.f, 0.f),
+				Util::ClampFinite(fuzzColor.green, 0.f, 1.f, 0.f),
+				Util::ClampFinite(fuzzColor.blue, 0.f, 1.f, 0.f),
+				Util::ClampFinite(pbr->GetFuzzWeight(), 0.f, 1.f, 0.f)
+			};
+		}
+		const std::array<float, 4> thinSurface{ pbr->subsurfaceBalance, pbr->thinSurfaceSpecularWeight, pbr->thinSurfaceBackSpecularWeight, pbr->thinSurfaceBackRoughnessScale };
+		const std::array<float, 4> fuzzParameters{ pbr->fuzzRoughness, 0.f, 0.f, 0.f };
+		state->SetPSConstant(fuzz, RE::BSGraphics::ConstantGroupLevel::PerMaterial, constants.PBRParams3);
+		state->SetPSConstant(thinSurface, RE::BSGraphics::ConstantGroupLevel::PerMaterial, constants.PBRParams4);
+		state->SetPSConstant(fuzzParameters, RE::BSGraphics::ConstantGroupLevel::PerMaterial, constants.PBRParams5);
+	}
 	RE::BSGraphics::Renderer::FlushPSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
 	RE::BSGraphics::Renderer::ApplyPSConstantGroup(RE::BSGraphics::ConstantGroupLevel::PerMaterial);
 #ifdef DEVBENCH_BRIDGE_ENABLED

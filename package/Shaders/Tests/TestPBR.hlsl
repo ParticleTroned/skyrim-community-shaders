@@ -2,9 +2,42 @@
 
 // Include production PBR math code (constants, flags, and pure math functions)
 // PBRMath.hlsli contains only pure functions with no game-specific dependencies
-#include "/Shaders/Common/PBRMath.hlsli"
 #include "/Shaders/Common/HairScattering.hlsli"
+#include "/Shaders/Common/PBRMath.hlsli"
 #include "/Test/STF/ShaderTestFramework.hlsli"
+
+/// @tags pbr, vertex-ao, regression
+[numthreads(1, 1, 1)] void TestVertexAOStrengthEndpoints() {
+	ASSERT(IsTrue, all(PBR::ApplyVertexAOStrength(0.0f, 1.0f) == 0.0f));
+	ASSERT(IsTrue, all(PBR::ApplyVertexAOStrength(0.0f, 0.5f) == 0.5f));
+	ASSERT(IsTrue, all(PBR::ApplyVertexAOStrength(0.0f, 0.0f) == 1.0f));
+	ASSERT(IsTrue, all(PBR::ApplyVertexAOStrength(0.0f, -1.0f) == 1.0f));
+	ASSERT(IsTrue, all(PBR::ApplyVertexAOStrength(0.0f, 2.0f) == 0.0f));
+	const float3 color = float3(0.2f, 0.4f, 0.1f);
+	ASSERT(IsTrue, all(abs(PBR::ApplyVertexAOStrength(color, 0.0f) - float3(0.5f, 1.0f, 0.25f)) < 1e-6f));
+	ASSERT(IsTrue, all(abs(PBR::ApplyVertexAOStrength(color, 0.5f) - float3(0.35f, 0.7f, 0.175f)) < 1e-6f));
+	ASSERT(IsTrue, all(abs(PBR::ApplyVertexAOStrength(color, 1.0f) - color) < 1e-6f));
+	const float3 dark = float3(1e-4f, 5e-5f, 0.0f);
+	ASSERT(IsTrue, all(abs(PBR::ApplyVertexAOStrength(dark, 0.0f) - float3(1.0f, 0.5f, 0.0f)) < 1e-6f));
+}
+
+	/// @tags pbr, vertex-ao, regression
+	[numthreads(1, 1, 1)] void TestVertexAOStrengthBoundedSplit()
+{
+	const float3 colors[6] = { float3(0, 0, 0), float3(1e-8, 0, 0), float3(0, 5e-7, 1e-6),
+		float3(1e-4, 5e-5, 0), float3(0.2, 0.4, 0.1), float3(1, 1, 1) };
+	const float strengths[7] = { -1, 0, 0.25, 0.5, 0.75, 1, 2 };
+	for (uint i = 0; i < 6; ++i) {
+		float ao = max(max(colors[i].r, colors[i].g), colors[i].b);
+		float3 tint = ao > 0 ? colors[i] / max(ao, EPSILON_DIVISION) : 1;
+		for (uint j = 0; j < 7; ++j) {
+			float3 expected = tint * lerp(1, ao, saturate(strengths[j]));
+			float3 actual = PBR::ApplyVertexAOStrength(colors[i], strengths[j]);
+			ASSERT(IsTrue, all(isfinite(actual)) && all(actual >= 0) && all(actual <= 1.000001f));
+			ASSERT(IsTrue, all(abs(actual - expected) < 1e-6f));
+		}
+	}
+}
 
 /// @tags pbr, hair, regression
 [numthreads(1, 1, 1)] void TestHairAxialTransmission() {

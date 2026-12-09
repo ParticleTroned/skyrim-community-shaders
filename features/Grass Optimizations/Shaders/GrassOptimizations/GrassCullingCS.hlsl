@@ -20,14 +20,8 @@ cbuffer StereoParameters : register(b1)
 	float4 EyeClipEdge[2];
 };
 #endif
-struct Slice
-{
-	uint first, count, end;
-	float previousPlacementDelta;
-	float4 originFade;
-};
 ByteAddressBuffer Records : register(t0);
-StructuredBuffer<Slice> Slices : register(t1);
+StructuredBuffer<GrassInstanceSlice> Slices : register(t1);
 Texture2D<float> DepthPyramid : register(t2);
 RWByteAddressBuffer Compacted : register(u0);
 RWStructuredBuffer<GrassInstanceExtra> Extras : register(u1);
@@ -196,7 +190,7 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 	uint left = commonSlice < GrassParameter(SliceCount) ? commonSlice : FindSlice(index);
 	if (left >= GrassParameter(SliceCount))
 		return 0;
-	Slice slice = Slices[GrassParameter(SliceOffset) + left];
+	GrassInstanceSlice slice = Slices[GrassParameter(SliceOffset) + left];
 	sourceRecord = slice.first + index - (slice.end - slice.count);
 	float4 instance1, instance2, instance3, instance4;
 	uint nativeSeed;
@@ -218,12 +212,34 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 	valid = valid && isfinite(radius);
 	float pixels = 1e20;
 	float distance = 0;
+	uint activeEyes = EYES;
+#ifdef VR
+	activeEyes = StereoEnabled == 0 ? 1 : EYES;
+#endif
 	if (valid) {
+		distance = rootDistance;
+		bool finiteDistances = isfinite(rootDistance);
+#ifdef VR
+		if (StereoEnabled != 0) {
+			float otherDistance = length(mul(GrassGeometry(World)[1], float4(root, 1)).xyz);
+			distance = min(distance, otherDistance);
+			finiteDistances = finiteDistances && isfinite(otherDistance);
+		}
+#endif
+		// Cost scaling only shortens the base range; leave its floating-point boundary to the exact test.
+		float baseDistance = GrassParameter(RenderDistance);
+		if (finiteDistances && isfinite(baseDistance) && baseDistance > 0 && distance > baseDistance + max(baseDistance * 1e-5, .001)) {
+			CountN(0, activeEyes);
+			CountN(8, activeEyes);
+			return 0;
+		}
 		pixels = 0;
 		[unroll] for (uint eye = 0; eye < EYES; ++eye)
 		{
-			float eyeDistance = length(mul(GrassGeometry(World)[Eye(eye)], float4(root, 1)).xyz);
-			distance = eye == 0 ? eyeDistance : min(distance, eyeDistance);
+#ifdef VR
+			if (StereoEnabled == 0 && eye != 0)
+				continue;
+#endif
 			float4 projectionW = GrassGeometry(WorldViewProj)[Eye(eye)][3];
 			float clipW = dot(projectionW, float4(root, 1));
 			float focal = length(GrassGeometry(WorldViewProj)[Eye(eye)][1].xyz) * GrassParameter(ViewHeight) * .5;
@@ -242,6 +258,11 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 	float costBias = GrassParameter(MeshCostBias) * saturate((distance - GrassParameter(CostBiasStartDistance)) / max(GrassParameter(CostBiasStartDistance), 1e-4));
 	float pixelScale = lerp(1, meshWeight, costBias);
 	float maximumDistance = GrassParameter(RenderDistance) * lerp(1, 1 / max(meshWeight, 1), costBias);
+	if (valid && GrassParameter(RenderDistance) > 0 && distance > maximumDistance) {
+		CountN(0, activeEyes);
+		CountN(8, activeEyes);
+		return 0;
+	}
 	float keep, minimumPixels;
 	bool thin;
 	bool farPolicy = GrassParameter(FarPolicyEnabled) && tier == 2;
@@ -289,13 +310,9 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 		}
 		float fade = slice.originFade.w * densityFade;
 		if (valid && GrassParameter(RenderDistance) > 0) {
-			if (distance > maximumDistance) {
-				Count(8);
-				continue;
-			}
 			float nativeDistance;
 #ifdef VR
-			nativeDistance = length(mul(GrassGeometry(World)[0], float4(root, 1)).xyz);
+			nativeDistance = rootDistance;
 #else
 			nativeDistance = length(mul(GrassGeometry(WorldViewProj)[0], float4(root, 1)).xyz);
 #endif
@@ -342,9 +359,9 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 			windComputed = true;
 		}
 		GrassInstanceExtra extra;
-		extra.originFade = float4(slice.originFade.xyz, simple ? -fade : fade);
+		extra.sliceIndex = GrassParameter(SliceOffset) + left;
+		extra.fade = simple ? -fade : fade;
 		extra.wind = wind;
-		extra.previousPlacementDelta = slice.previousPlacementDelta;
 		extras[eye] = extra;
 		eyeMask |= 1u << eye;
 		Count(4 + tier);
@@ -353,6 +370,8 @@ uint CullInstance(uint index, uint commonSlice, out uint sourceRecord, out uint 
 }
 
 groupshared uint CommonSlice;
+groupshared uint CommonSliceEnd;
+groupshared uint FollowingSlice;
 groupshared uint BinCounts[3 * EYES];
 groupshared uint BinOffsets[3 * EYES];
 
@@ -379,8 +398,16 @@ groupshared uint BinOffsets[3 * EYES];
 #endif
 	if (lane == 0) {
 		CommonSlice = FindSlice(id.x);
-		if (CommonSlice < GrassParameter(SliceCount) && Slices[GrassParameter(SliceOffset) + CommonSlice].end < min(id.x + 64, GrassParameter(InstanceCount)))
-			CommonSlice = GrassParameter(SliceCount);
+		CommonSliceEnd = 0;
+		FollowingSlice = GrassParameter(SliceCount);
+		if (CommonSlice < GrassParameter(SliceCount)) {
+			CommonSliceEnd = Slices[GrassParameter(SliceOffset) + CommonSlice].end;
+			const uint groupEnd = min(id.x + 64, GrassParameter(InstanceCount));
+			const uint next = CommonSlice + 1;
+			// Two adjacent slices cover ordinary unaligned groups without per-lane searches.
+			[branch] if (CommonSliceEnd < groupEnd && next < GrassParameter(SliceCount)) if (Slices[GrassParameter(SliceOffset) + next].end >= groupEnd)
+				FollowingSlice = next;
+		}
 	}
 	if (lane < 3 * EYES)
 		BinCounts[lane] = 0;
@@ -392,7 +419,7 @@ groupshared uint BinOffsets[3 * EYES];
 	uint tier = 0, eyeMask = 0;
 	GrassInstanceExtra extras[EYES];
 	if (id.x < GrassParameter(InstanceCount))
-		eyeMask = CullInstance(id.x, CommonSlice, sourceRecord, tier, extras);
+		eyeMask = CullInstance(id.x, id.x < CommonSliceEnd ? CommonSlice : FollowingSlice, sourceRecord, tier, extras);
 	uint localSlots[EYES];
 	[unroll] for (uint reserveEye = 0; reserveEye < EYES; ++reserveEye) if (eyeMask & (1u << reserveEye))
 		InterlockedAdd(BinCounts[tier * GrassParameter(EyeCount) + reserveEye], 1, localSlots[reserveEye]);

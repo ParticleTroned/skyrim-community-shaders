@@ -168,7 +168,7 @@ struct GrassBucketRenderer {
         void UpdateLODDemand(const GrassPolicy::Settings&) {}
         void RetireCulling() {}
         void PollLODLoads() {}
-        struct { void EndFrame(uint32_t) {} } textureCache;
+        struct { void EndFrame(uint32_t, bool) {} } textureCache;
         void ReuseRecordBuffers(std::vector<Bucket>&) { ++recordReusePasses; }
         void RefreshFades() {
             ++fadeRefreshes;

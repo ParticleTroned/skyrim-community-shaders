@@ -247,6 +247,8 @@ namespace GrassPolicy
 	struct Settings
 	{
 		bool Enabled = true;
+		bool AlternativeRecordPlacement = false;
+		bool RetainTextureClassifications = false;
 		bool CrossCellBatching = true;
 		bool FrustumCulling = true;
 		bool DensityReduction = true;

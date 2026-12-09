@@ -29,6 +29,7 @@ class GrassBufferLifecycleTests(unittest.TestCase):
         fields = source[source.index('\tstruct RecordBuffers\n'):source.index('\n#ifdef DEVBENCH_BRIDGE_ENABLED', source.index('\tstruct RecordBuffers\n'))]
         driver = r'''
 #include "Features/GrassOptimizations/GrassPolicy.h"
+#include "Features/GrassOptimizations/GrassRecordLayout.h"
 #include <iostream>
 #include <cstring>
 #include <functional>
@@ -165,6 +166,7 @@ struct GrassBucketRenderer { struct Impl {
     bool EnsureRecords(Bucket&);
     bool MakeRecordRoom(uint64_t);
     bool EnsureResult(Bucket&, uint32_t, uint32_t);
+    GrassPolicy::Settings frameSettings;
     void PrepareRecordPool(uint32_t&);
     void BeginRecordTransfer(uint32_t);
     void AdvanceRecordTransfer(uint32_t&);
@@ -187,6 +189,21 @@ void Require(bool value, const char* message) { if (!value) throw std::runtime_e
 void ResetProbe() { allocations = failAllocation = 0; Buffer::peakBytes = Buffer::aliveBytes; }
 int main() {
     try {
+        {
+            const std::array<GrassRecordLayout::Range, 2> gaps{{{0, 10}, {20, 6}}};
+            const std::array<uint32_t, 2> sizes{6, 10};
+            const auto first = GrassRecordLayout::Place(gaps, sizes, false);
+            const auto retry = GrassRecordLayout::Place(gaps, sizes, true);
+            Require(first == std::vector<uint32_t>{0, UINT32_MAX} && retry == std::vector<uint32_t>{20, 0},
+                "Alternative placement must use the original gaps before committing addresses");
+            const std::array<uint32_t, 2> fits{10, 6};
+            Require(GrassRecordLayout::Place(gaps, fits, false) == GrassRecordLayout::Place(gaps, fits, true),
+                "A successful first placement must never be replaced");
+            const std::array<uint32_t, 2> impossible{17, 1};
+            Require(GrassRecordLayout::Place(gaps, impossible, false) == GrassRecordLayout::Place(gaps, impossible, true),
+                "An unsuccessful retry must preserve the existing partial placement");
+        }
+
         {
             GrassBucketRenderer::Impl state;
             state.buckets.resize(2);
@@ -428,6 +445,9 @@ int main() {
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }
 '''.replace("PRODUCTION_METHODS", methods).replace("RECORD_FIELDS", fields)
+        self.compile_and_run(driver)
+
+    def compile_and_run(self, driver):
         compiler = os.environ.get("CXX") or shutil.which("cl")
         self.assertIsNotNone(compiler, "Run in the MSVC developer environment")
         with tempfile.TemporaryDirectory(prefix="grass-buffer-lifecycle-") as temporary:
@@ -444,6 +464,52 @@ int main() {
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 result = subprocess.run([str(executable)], cwd=directory, capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+    def test_retained_texture_pressure(self):
+        source = (ROOT / "src/Features/GrassOptimizations/GrassTextureCache.cpp").read_text(encoding="utf-8")
+        methods = "\n".join(block(source, signature) for signature in (
+            "bool GrassTextureCache::MakeRoom(", "void GrassTextureCache::EndFrame("))
+        driver = r'''
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <unordered_map>
+void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+class GrassTextureCache {
+public:
+    struct Entry { uint32_t lastFrame; std::weak_ptr<const void> residentOwner; };
+    static constexpr std::size_t kMaxTextures = 256;
+    std::unordered_map<unsigned, Entry> entries;
+    bool MakeRoom(uint32_t);
+    void EndFrame(uint32_t, bool);
+};
+METHODS
+int main() {
+    GrassTextureCache cache;
+    auto resident = std::make_shared<int>(0);
+    for (unsigned i = 0; i < cache.kMaxTextures; ++i) cache.entries.emplace(i, GrassTextureCache::Entry{100, resident});
+    Require(!cache.MakeRoom(100) && !cache.MakeRoom(101), "Active classifications must not churn at capacity");
+    cache.EndFrame(102, true);
+    Require(cache.entries.size() == cache.kMaxTextures, "Resident classifications were not retained");
+    cache.entries.at(0).lastFrame = 1;
+    Require(cache.MakeRoom(102) && !cache.entries.contains(0), "Idle resident blocked a newly visible atlas");
+    Require(cache.entries.size() == cache.kMaxTextures - 1, "Admission exceeded its eviction budget");
+    cache.entries.emplace(256, GrassTextureCache::Entry{102, resident});
+    cache.entries.at(1).lastFrame = 101;
+    Require(cache.MakeRoom(102) && cache.entries.contains(256) && cache.entries.contains(1), "Evicted the active working set");
+    cache.EndFrame(103, false);
+    Require(cache.entries.size() == 1 && cache.entries.contains(256), "Disabling retention kept idle entries");
+    cache.entries.at(256).lastFrame = 0xFFFFFFFEu;
+    for (unsigned i = 0; i < cache.kMaxTextures - 1; ++i) cache.entries.emplace(i, GrassTextureCache::Entry{0, resident});
+    Require(cache.MakeRoom(1) && !cache.entries.contains(256), "Frame wrap prevented oldest-entry eviction");
+    resident.reset();
+    cache.EndFrame(2, true);
+    Require(cache.entries.empty(), "Expired owners pinned classifications");
+}
+'''.replace("METHODS", methods)
+        self.compile_and_run(driver)
 
 
 if __name__ == "__main__":

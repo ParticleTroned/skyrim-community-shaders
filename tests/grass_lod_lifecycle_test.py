@@ -131,6 +131,7 @@ struct LODKey { std::string model = "meshes/grass/authored.nif"; uint32_t tier =
 struct Blob { const void* GetBufferPointer() const { return this; } size_t GetBufferSize() const { return 1; } } blob;
 struct Buffer { winrt::com_ptr<ID3D11Buffer> resource; winrt::com_ptr<ID3D11ShaderResourceView> srv; };
 struct Bucket {
+    struct Source { std::shared_ptr<int> queue; }; std::vector<Source> sources;
     struct Plan { std::array<Mesh, 3> meshes; std::array<winrt::com_ptr<ID3D11InputLayout>, 3> layouts;
         struct { UINT eyes = 1; } params; UINT slot = 0, outputBase = 137, argsBase = 384; } plan;
     struct Result { UINT capacity = 8; } result;
@@ -185,6 +186,7 @@ PRODUCTION_CONSTANTS
 struct GrassBucketRenderer { struct Impl {
     std::unordered_map<uint64_t, winrt::com_ptr<ID3D11InputLayout>> layouts;
     Blob* signature = &blob;
+    GrassPolicy::Settings frameSettings;
     struct { std::shared_ptr<Buffer> output, arguments, extras; } cullBuffers;
     std::shared_ptr<Buffer> recordPool;
     std::shared_ptr<Buffer> table = std::make_shared<Buffer>();
@@ -198,7 +200,7 @@ struct GrassBucketRenderer { struct Impl {
         uint32_t lastFrame = 0;
         ID3D11ShaderResourceView* lastSource = nullptr;
         Resource classified;
-        ID3D11ShaderResourceView* Get(Context* context, ID3D11ShaderResourceView* source, uint32_t frame) {
+        ID3D11ShaderResourceView* Get(Context* context, ID3D11ShaderResourceView* source, uint32_t frame, std::weak_ptr<const void>) {
             Require(source == context->pixelAtlas && (!source || source->references == 2),
                 "Classification must retain the exact bound atlas view during lookup");
             ++lookups; lastSource = source; lastFrame = frame;
@@ -770,7 +772,8 @@ struct Plan {
     void* setupShader = nullptr; void* setupShape = nullptr;
     PRODUCTION_RETIRE
 };
-struct Bucket { Plan plan; };
+struct Bucket {
+    struct Source { std::shared_ptr<int> queue; }; std::vector<Source> sources; Plan plan; };
 namespace logger {
     unsigned warnings = 0;
     template<class... T> void warn(T&&...) { ++warnings; }
@@ -799,7 +802,7 @@ struct GrassBucketRenderer {
         int deferredGeometry = 0;
         struct TextureCache {
             uint32_t frameCalls = 0, lastFrame = 0;
-            void EndFrame(uint32_t frame) noexcept { ++frameCalls; lastFrame = frame; }
+            void EndFrame(uint32_t frame, bool) noexcept { ++frameCalls; lastFrame = frame; }
         } textureCache;
         std::map<int, Source> residents;
         uint64_t residentRevision = 0, lodRevision = UINT64_MAX;

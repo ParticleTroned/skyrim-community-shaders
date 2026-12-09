@@ -3,23 +3,26 @@
 #include "GpuPass.h"
 #include "Utils/ComputeState.h"
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 
-ID3D11ShaderResourceView* GrassTextureCache::Get(ID3D11DeviceContext1* context, ID3D11ShaderResourceView* source, uint32_t frame)
+ID3D11ShaderResourceView* GrassTextureCache::Get(ID3D11DeviceContext1* context, ID3D11ShaderResourceView* source, uint32_t frame, std::weak_ptr<const void> residentOwner)
 {
 	if (!source)
 		return nullptr;
 	if (auto found = entries.find(source); found != entries.end()) {
 		found->second.lastFrame = frame;
+		found->second.residentOwner = std::move(residentOwner);
 		return found->second.normalLength ? found->second.normalLength->srv.get() : nullptr;
 	}
-	if (failed || entries.size() >= kMaxTextures)
+	if (failed || !MakeRoom(frame))
 		return nullptr;
 	try {
 		auto& entry = entries.try_emplace(source).first->second;
 		entry.source.copy_from(source);
 		entry.lastFrame = frame;
+		entry.residentOwner = std::move(residentOwner);
 		D3D11_SHADER_RESOURCE_VIEW_DESC view{};
 		source->GetDesc(&view);
 		if (view.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D)
@@ -69,9 +72,26 @@ ID3D11ShaderResourceView* GrassTextureCache::Get(ID3D11DeviceContext1* context, 
 	}
 }
 
-void GrassTextureCache::EndFrame(uint32_t frame)
+bool GrassTextureCache::MakeRoom(uint32_t frame)
 {
-	std::erase_if(entries, [frame](const auto& item) { return uint32_t(frame - item.second.lastFrame) > 1; });
+	if (entries.size() < kMaxTextures)
+		return true;
+	const auto oldest = std::ranges::max_element(entries, {}, [frame](const auto& item) {
+		return uint32_t(frame - item.second.lastFrame);
+	});
+	// Keep the active working set; resident ownership must not pin idle entries at capacity.
+	if (uint32_t(frame - oldest->second.lastFrame) <= 1)
+		return false;
+	entries.erase(oldest);
+	return true;
+}
+
+void GrassTextureCache::EndFrame(uint32_t frame, bool retainResidents)
+{
+	std::erase_if(entries, [frame, retainResidents](const auto& item) {
+		return uint32_t(frame - item.second.lastFrame) > 1 &&
+		       (!retainResidents || item.second.residentOwner.expired());
+	});
 }
 
 void GrassTextureCache::Reset()

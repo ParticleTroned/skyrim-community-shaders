@@ -21,6 +21,7 @@
 #include "GrassLODCache.h"
 #include "GrassOcclusionPolicy.h"
 #include "GrassPassCache.h"
+#include "GrassRecordLayout.h"
 #include "GrassRuntime.h"
 #include "GrassTelemetry.h"
 #include "GrassTextureCache.h"
@@ -2042,7 +2043,7 @@ void GrassBucketRenderer::EndFrame()
 	impl->EndBackgroundPreparation(settings, preparationChanged);
 	impl->UpdateLODDemand(settings);
 	impl->PollLODLoads();
-	impl->textureCache.EndFrame(globals::state->frameCount);
+	impl->textureCache.EndFrame(globals::state->frameCount, settings.RetainTextureClassifications);
 	impl->RetireCulling();
 }
 
@@ -2877,19 +2878,20 @@ void GrassBucketRenderer::Impl::PrepareRecordPool(uint32_t& budget)
 		const auto capacity = recordPool->desc.ByteWidth / GrassInstancePacking::kStride;
 		if (end < capacity)
 			gaps.emplace_back(end, capacity - end);
-		missing = false;
+		std::vector<RecordAllocation*> pending;
+		std::vector<uint32_t> sizes;
 		for (auto* collection : { &buckets, &dormantBuckets })
 			for (auto& bucket : *collection)
 				if (bucket.records && bucket.records->base == UINT32_MAX) {
-					auto gap = std::find_if(gaps.begin(), gaps.end(), [&](const auto& range) { return range.second >= bucket.RecordUnits(); });
-					if (gap == gaps.end()) {
-						missing = true;
-						continue;
-					}
-					bucket.records->base = gap->first;
-					gap->first += bucket.RecordUnits();
-					gap->second -= bucket.RecordUnits();
+					pending.push_back(bucket.records.get());
+					sizes.push_back(bucket.RecordUnits());
 				}
+		const auto addresses = GrassRecordLayout::Place(gaps, sizes, frameSettings.AlternativeRecordPlacement);
+		missing = false;
+		for (size_t index = 0; index < pending.size(); ++index) {
+			pending[index]->base = addresses[index];
+			missing |= addresses[index] == UINT32_MAX;
+		}
 	}
 	if (!missing && recordPool->desc.ByteWidth / GrassInstancePacking::kStride <= uint64_t(total) * 4) {
 		recordUnderusedFrame.reset();
@@ -4042,7 +4044,10 @@ void GrassBucketRenderer::Impl::EmitDraws(const Bucket& bucket)
 		// Classify the bound atlas so replacement texture views match pixel sampling.
 		winrt::com_ptr<ID3D11ShaderResourceView> texture;
 		context->PSGetShaderResources(0, 1, texture.put());
-		normalLength = textureCache.Get(context.get(), texture.get(), frame);
+		normalLength = textureCache.Get(context.get(), texture.get(), frame,
+			frameSettings.RetainTextureClassifications && !bucket.sources.empty() ?
+				std::weak_ptr<const void>(bucket.sources.front().queue) :
+				std::weak_ptr<const void>{});
 	}
 	const std::array<ID3D11ShaderResourceView*, 4> sources{ cullBuffers.extras->srv.get(), recordPool->srv.get(), normalLength, table->srv.get() };
 	context->VSSetShaderResources(2, UINT(sources.size()), sources.data());

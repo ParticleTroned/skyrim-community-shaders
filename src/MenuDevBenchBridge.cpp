@@ -1816,6 +1816,8 @@ namespace MenuDevBenchBridge
 			                          " set_grass_optimizations_settings also accepts OcclusionTightness (default 0.9) in grassOptimizations. Applies at the next grass frame without shader recompilation. " + grassTightnessDescription;
 			grassProperties["RefineHiZ"] = { { "type", "boolean" }, { "default", grassDefaults.RefineHiZ },
 				{ "description", "Finer hidden-grass checks; requires EnableOcclusionCulling. Extra depth reads may help obstructed views and cost performance in open areas." } };
+			grassProperties["AlternativeRecordPlacement"] = { { "type", "boolean" }, { "default", grassDefaults.AlternativeRecordPlacement }, { "description", "Try an alternate placement only when the existing placement cannot fit all pending grass." } };
+			grassProperties["RetainTextureClassifications"] = { { "type", "boolean" }, { "default", grassDefaults.RetainTextureClassifications }, { "description", "Reuse grass atlas classifications while their resident group is retained." } };
 			grassProperties["FarLODOptimization"] = { { "type", "boolean" }, { "default", grassDefaults.FarLODOptimization } };
 			grassProperties["ProportionalDensityFade"] = { { "type", "boolean" }, { "default", grassDefaults.ProportionalDensityFade } };
 			grassProperties["FarLODMinPixelSize"] = { { "type", "number" }, { "minimum", 0 }, { "maximum", 64 }, { "default", grassDefaults.FarLODMinPixelSize } };

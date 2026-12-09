@@ -18,6 +18,7 @@ Texture2D<float> UnderwaterMask : register(t0);
 #	if defined(VR)
 Texture2D<float> SceneDepth : register(t1);
 #		if !defined(NO_HMD_STENCIL_MASK)
+#			include "Upscaling/VRStencil.hlsli"
 // Both D24S8 and D32S8 stencil views expose their value in green.
 Texture2D<uint2> StencilTex : register(t2);
 #		endif
@@ -115,7 +116,7 @@ bool IsHiddenStencil(uint2 coord)
 			int2 sampleCoord = int2(coord) + int2(x, y);
 			if (any(sampleCoord < int2(0, 0)) || any(sampleCoord > maxCoord))
 				continue;
-			if (StencilTex.Load(int3(sampleCoord, 0)).g > 0)
+			if (StencilTex.Load(int3(sampleCoord, 0)).g == VRStencil::HiddenArea)
 				hidden = true;
 		}
 	}

@@ -677,10 +677,14 @@ RWBuffer<uint> Output : register(u0);
 			for (float scale : { 1.0f, 2.0f / 3.0f, 0.5f }) {
 				const UINT inputWidth = UINT(width * scale), inputHeight = UINT(height * scale);
 				std::vector<uint8_t> stencilValues(width * height, 255);
+				constexpr std::array<uint8_t, 5> visibleMaterials{ 0, 1, 4, 0x80, 0xFE };
 				for (UINT y = 0; y < inputHeight; ++y)
 					for (UINT x = 0; x < inputWidth; ++x) {
 						const UINT edgeDistance = x < inputWidth / 2 ? x : inputWidth - 1 - x;
-						stencilValues[y * width + x] = y > inputHeight / 2 && edgeDistance < y - inputHeight / 2 ? 255 : 0;
+						// Each upper 2x2 footprint has one visible material tap; the others are hidden.
+						const bool hidden = y < inputHeight / 2 ? (x % 2 != 0 || y % 2 != 0) :
+						                                          y > inputHeight / 2 && edgeDistance < y - inputHeight / 2;
+						stencilValues[y * width + x] = hidden ? 255 : visibleMaterials[(x / 2) % visibleMaterials.size()];
 					}
 				const float sourceDepth = reversed ? 0.75f : 0.25f;
 				auto source = CreateStencilTexture(device.get(), width, height, reversed, stencilValues, sourceDepth);
@@ -722,16 +726,21 @@ RWBuffer<uint> Output : register(u0);
 						D3D11_MAPPED_SUBRESOURCE mapped{};
 						Check(context->Map(readback.get(), 0, D3D11_MAP_READ, 0, &mapped));
 						bool correct = true;
-						for (UINT eye = 0; eye < 2; ++eye) {
-							for (bool hidden : { false, true }) {
-								const UINT x = hidden ? (eye ? width - 2 : 1) : eye * width / 2 + width / 4;
-								const UINT y = hidden ? height - 2 : height / 4;
-								const auto* row = static_cast<const std::byte*>(mapped.pData) + y * mapped.RowPitch;
-								const UINT stencil = reversed ? UINT(reinterpret_cast<const uint64_t*>(row)[x] >> 32) & 255 : reinterpret_cast<const uint32_t*>(row)[x] >> 24;
-								const float depth = reversed ? std::bit_cast<float>(UINT(reinterpret_cast<const uint64_t*>(row)[x])) : float(reinterpret_cast<const uint32_t*>(row)[x] & 0xFFFFFFu) / 0xFFFFFFu;
-								correct &= stencil == (hidden ? 255u : 0u) && std::abs(depth - (hidden ? 0.5f : sourceDepth)) < 1e-6f;
-							}
-						}
+						const auto checkPixel = [&](UINT x, UINT y, bool hidden) {
+							const auto* row = static_cast<const std::byte*>(mapped.pData) + y * mapped.RowPitch;
+							const UINT stencil = reversed ? UINT(reinterpret_cast<const uint64_t*>(row)[x] >> 32) & 255 : reinterpret_cast<const uint32_t*>(row)[x] >> 24;
+							const float depth = reversed ? std::bit_cast<float>(UINT(reinterpret_cast<const uint64_t*>(row)[x])) : float(reinterpret_cast<const uint32_t*>(row)[x] & 0xFFFFFFu) / 0xFFFFFFu;
+							const bool pixelCorrect = stencil == (hidden ? 255u : 0u) && std::abs(depth - (hidden ? 0.5f : sourceDepth)) < 1e-6f;
+							if (!pixelCorrect)
+								std::cerr << "Stencil mismatch: reverse=" << reversed << " scale=" << scale << " jitter=" << jitter.x << ',' << jitter.y << " kernel=" << kernel << " pixel=" << x << ',' << y << " hidden=" << hidden << " stencil=" << stencil << " depth=" << depth << '\n';
+							correct &= pixelCorrect;
+						};
+						for (UINT y : { height / 4, height / 4 + 1 })
+							for (UINT x = 0; x < width - 2; ++x)
+								checkPixel(x, y, false);
+						for (UINT y : { height - 2, height - 1 })
+							for (UINT x : { 0u, 1u, width - 2, width - 1 })
+								checkPixel(x, y, true);
 						context->Unmap(readback.get(), 0);
 						Require(correct, "Depth upscale must preserve hidden stencil/depth and write visible pixels in both eyes");
 						++checked;
@@ -783,6 +792,8 @@ RWBuffer<uint> Output : register(u0);
 		Check(device->CreateTexture2D(&desc, nullptr, depth.put()));
 		Util::SetResourceName(depth.get(), "UnderwaterMaskTest::Depth");
 		std::vector<uint8_t> stencilValues(width * height);
+		for (size_t i = 0; i < stencilValues.size(); ++i)
+			stencilValues[i] = i % 2 ? 4 : 0;
 		// Keep the stencil probe below both sky horizons so ignoring it changes visible fog.
 		constexpr UINT hiddenX = width / 2 + 4, hiddenY = height - 4;
 		stencilValues[hiddenY * width + hiddenX] = 255;

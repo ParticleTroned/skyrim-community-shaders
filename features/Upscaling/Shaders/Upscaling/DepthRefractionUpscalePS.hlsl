@@ -20,6 +20,7 @@ Texture2D<float4> RefractionNormals : register(t0);
 Texture2D<float> DepthTex : register(t1);
 
 #	if defined(VR)
+#		include "Upscaling/VRStencil.hlsli"
 // Both D24S8 and D32S8 stencil views expose their value in green.
 Texture2D<uint2> StencilTex : register(t2);
 #	endif
@@ -82,6 +83,23 @@ int2 GetClampedTexelCoord(float2 uv)
 	return clamp(texelCoord, int2(0, 0), int2(width - 1, height - 1));
 }
 
+#	if defined(VR)
+bool IsHiddenStencilFootprint(float2 uv)
+{
+	// Explicit loads preserve the 2x2 footprint on stencil formats without gather support.
+	int2 maxCoord = int2(SharedData::BufferDim.xy) - 1;
+	int2 origin = int2(floor(uv * SharedData::BufferDim.xy - 0.5));
+	int2 low = clamp(origin, int2(0, 0), maxCoord);
+	int2 high = clamp(origin + 1, int2(0, 0), maxCoord);
+	uint4 samples = uint4(
+		StencilTex.Load(int3(low, 0)).g,
+		StencilTex.Load(int3(high.x, low.y, 0)).g,
+		StencilTex.Load(int3(low.x, high.y, 0)).g,
+		StencilTex.Load(int3(high, 0)).g);
+	return all(samples == VRStencil::HiddenArea);
+}
+#	endif
+
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
@@ -95,13 +113,8 @@ PS_OUTPUT main(PS_INPUT input)
 	uv = FrameBuffer::ClampDynamicResolutionAdjustedScreenPosition(uv, input.TexCoord);
 
 #	if defined(VR)
-	uint4 stencilSamples = StencilTex.GatherGreen(LinearSampler, uv);
-
-	// Choose the minimum stencil value
-	uint minStencil = min(min(stencilSamples.x, stencilSamples.y), min(stencilSamples.z, stencilSamples.w));
-
-	// Only write depth/stencil that is inside the viewable area
-	if (minStencil > 0x00)
+	// Reject only hidden-area pixels; nonzero material flags remain visible.
+	if (IsHiddenStencilFootprint(uv))
 		discard;
 #	endif
 

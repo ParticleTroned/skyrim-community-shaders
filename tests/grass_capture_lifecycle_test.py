@@ -336,6 +336,7 @@ template<> struct Relocation<const RE::NiRTTI*> {
     const RE::NiRTTI* get() const { return value; }
 }; }
 namespace GrassRuntime { struct GroupReadLock { GroupReadLock() {} ~GroupReadLock() {} }; }
+struct CPUBufferScope { explicit CPUBufferScope(RE::BSMultiStreamInstanceTriShape*) {} };
 namespace GrassPlacement {
     void BeforeGroupMutation(RE::BSMultiStreamInstanceTriShape*, uint32_t = UINT32_MAX) {}
     void ObserveGroups(RE::BSMultiStreamInstanceTriShape*) {}
@@ -437,6 +438,65 @@ int main() {
         for devbench in (False, True):
             result = self.compile_and_run(driver, devbench)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_lazy_native_allocation_ownership_and_fallback(self):
+        source = (ROOT / "src/Features/GrassOptimizations/GrassBucketRenderer.cpp").read_text(encoding="utf-8")
+        hook = block(source, "struct CreateInstanceBufferHook") + ";"
+        driver = r'''
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+namespace GrassPolicy { constexpr uint32_t kRecordBytes = 32, kMaxBatchInstances = 262144; }
+namespace RE {
+    namespace BSGraphics { struct VertexBuffer { void* buffer; void* m_data; size_t byteWidth; }; }
+    int failAt = -1, allocations = 0, live = 0;
+    void* malloc(size_t bytes) { if (allocations++ == failAt) return nullptr; ++live; return std::malloc(bytes); }
+    void free(void* pointer) { if (pointer) { --live; std::free(pointer); } }
+}
+namespace REL { template<class T> struct Relocation {
+    T* target = nullptr;
+    template<class... A> auto operator()(A... args) { return target(args...); }
+}; }
+struct CPUBufferScope { static inline bool active = false; };
+HOOK
+void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+RE::BSGraphics::VertexBuffer nativeFallback{};
+unsigned nativeCalls = 0;
+RE::BSGraphics::VertexBuffer* Native(void*, uint32_t, void*, uint64_t) { ++nativeCalls; return &nativeFallback; }
+int main() {
+    CreateInstanceBufferHook::original.target = Native;
+    std::array<unsigned char, 64> bytes{};
+    for (size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<unsigned char>(i);
+    Require(CreateInstanceBufferHook::thunk(nullptr, 64, bytes.data(), 0) == &nativeFallback,
+        "Inactive allocation scopes must keep native behavior");
+    CPUBufferScope::active = true;
+    for (uint32_t count : {0u, 31u, 33u, GrassPolicy::kMaxBatchInstances * 32 + 32})
+        Require(CreateInstanceBufferHook::thunk(nullptr, count, bytes.data(), 0) == &nativeFallback,
+            "Malformed or oversized input must keep native allocation");
+    Require(CreateInstanceBufferHook::thunk(nullptr, 64, nullptr, 0) == &nativeFallback,
+        "Missing source data must keep native allocation");
+    for (int failure : {0, 1, -1}) {
+        RE::failAt = failure; RE::allocations = 0;
+        const auto calls = nativeCalls;
+        auto* buffer = CreateInstanceBufferHook::thunk(nullptr, 64, bytes.data(), 0);
+        if (failure >= 0) {
+            Require(buffer == &nativeFallback && nativeCalls == calls + 1 && RE::live == 0,
+                "Either allocation failure must release partial ownership and call native exactly once");
+        } else {
+            Require(buffer != &nativeFallback && !buffer->buffer && buffer->byteWidth == 64 &&
+                nativeCalls == calls && RE::live == 2 && buffer->m_data != bytes.data() &&
+                std::memcmp(buffer->m_data, bytes.data(), 64) == 0,
+                "CPU-only headers must own an exact independent copy until first native draw");
+            RE::free(buffer->m_data); RE::free(buffer);
+        }
+    }
+    Require(RE::live == 0, "Native ownership must release both allocations");
+}
+'''.replace("HOOK", hook)
+        result = self.compile_and_run(driver, False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
     def test_root_traversal_admission_and_exception_boundary(self):

@@ -820,6 +820,96 @@ namespace
 		}
 		return result;
 	}
+	struct NativeBufferDrawHook
+	{
+		static inline bool allocationFailed = false, deviceLost = false;
+		static inline std::optional<uint32_t> failureFrame;
+		static void Reset() noexcept
+		{
+			allocationFailed = deviceLost = false;
+			failureFrame.reset();
+		}
+		static bool Ensure(RE::BSGraphics::VertexBuffer* native)
+		{
+			if (!native || native->buffer)
+				return true;
+			const auto bytes = uint32_t(native->byteWidth);
+			if (!native->m_data || !bytes)
+				return true;
+			const auto frame = globals::state->frameCount;
+			if (deviceLost || failureFrame == frame)
+				return false;
+			D3D11_BUFFER_DESC desc{};
+			desc.ByteWidth = bytes;
+			desc.Usage = D3D11_USAGE_DEFAULT;
+			desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+			const D3D11_SUBRESOURCE_DATA data{ native->m_data, 0, 0 };
+			winrt::com_ptr<ID3D11Buffer> buffer;
+			const auto status = globals::d3d::device->CreateBuffer(&desc, &data, buffer.put());
+			if (FAILED(status)) {
+				failureFrame = frame;
+				deviceLost = FAILED(globals::d3d::device->GetDeviceRemovedReason());
+				if (!std::exchange(allocationFailed, true))
+					logger::error("Grass native buffer allocation failed ({:08X}); retaining CPU data for recovery", uint32_t(status));
+				return false;
+			}
+			allocationFailed = false;
+			failureFrame.reset();
+			Util::SetResourceName(buffer.get(), "GrassOptimizations::NativeInstances");
+			// Native drawing owns this header; its normal destructor releases both allocations.
+			native->buffer = reinterpret_cast<REX::W32::ID3D11Buffer*>(buffer.detach());
+			return true;
+		}
+		static void thunk(RE::BSGraphics::Renderer* renderer, RE::BSGraphics::TriShape* mesh,
+			uint32_t firstTriangle, uint32_t triangles, uint32_t instances,
+			RE::BSGraphics::VertexDesc descriptor, RE::BSGraphics::VertexBuffer* buffer)
+		{
+			if (Ensure(buffer))
+				original(renderer, mesh, firstTriangle, triangles, instances, descriptor, buffer);
+		}
+		static inline REL::Relocation<decltype(thunk)> original;
+	};
+	class CPUBufferScope
+	{
+	public:
+		explicit CPUBufferScope(RE::BSMultiStreamInstanceTriShape* shape) : previous(active)
+		{
+			auto& feature = globals::features::grassOptimizations;
+			const auto property = shape ? shape->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
+			active = installed.load(std::memory_order_acquire) && feature.loaded && feature.IsLazyNativeBuffersEnabled() &&
+			         feature.GetRenderer().IsRenderingAvailable() && property &&
+			         property->GetRTTI() == REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSGrassShaderProperty }.get();
+		}
+		~CPUBufferScope() { active = previous; }
+		CPUBufferScope(const CPUBufferScope&) = delete;
+		CPUBufferScope& operator=(const CPUBufferScope&) = delete;
+		static inline std::atomic_bool installed{ false };
+		static inline thread_local bool active = false;
+
+	private:
+		bool previous;
+	};
+	struct CreateInstanceBufferHook
+	{
+		static RE::BSGraphics::VertexBuffer* thunk(void* manager, uint32_t bytes, void* data, uint64_t descriptor)
+		{
+			if (!CPUBufferScope::active || !data || !bytes || bytes % GrassPolicy::kRecordBytes ||
+				uint64_t(bytes) > uint64_t(GrassPolicy::kMaxBatchInstances) * GrassPolicy::kRecordBytes)
+				return original(manager, bytes, data, descriptor);
+			auto* native = static_cast<RE::BSGraphics::VertexBuffer*>(RE::malloc(sizeof(RE::BSGraphics::VertexBuffer)));
+			void* copy = native ? RE::malloc(bytes) : nullptr;
+			if (!copy) {
+				RE::free(native);
+				return original(manager, bytes, data, descriptor);
+			}
+			std::memcpy(copy, data, bytes);
+			native->buffer = nullptr;
+			native->m_data = copy;
+			native->byteWidth = bytes;
+			return native;
+		}
+		static inline REL::Relocation<decltype(thunk)> original;
+	};
 	struct RootVisibleHook
 	{
 		static inline std::atomic<RE::NiNode*> root{ nullptr };
@@ -890,6 +980,7 @@ namespace
 	{
 		static uint32_t thunk(RE::BSMultiStreamInstanceTriShape* shape, uint32_t count, uint16_t& data, uint32_t arg, float fade)
 		{
+			const CPUBufferScope cpuBuffers(shape);
 			GrassPlacement::BeforeGroupMutation(shape);
 			globals::features::grassOptimizations.GetRenderer().MarkGroupsChanged(shape);
 			const auto group = original(shape, count, data, arg, fade);
@@ -905,6 +996,7 @@ namespace
 	{
 		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSTArray<uint32_t>& instances)
 		{
+			const CPUBufferScope cpuBuffers(shape);
 			GrassPlacement::BeforeGroupMutation(shape);
 			auto& renderer = globals::features::grassOptimizations.GetRenderer();
 			renderer.QueueCapture(shape, true);
@@ -926,6 +1018,7 @@ namespace
 		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSMultiStreamInstanceTriShape::GroupHeader* header,
 			uint16_t* data, RE::BSTArray<uint32_t>& indices)
 		{
+			const CPUBufferScope cpuBuffers(shape);
 			auto& renderer = globals::features::grassOptimizations.GetRenderer();
 			renderer.QueueCapture(shape, true);
 			func(shape, header, data, indices);
@@ -937,6 +1030,7 @@ namespace
 	{
 		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSStream* stream, RE::BSTArray<uint32_t>& indices)
 		{
+			const CPUBufferScope cpuBuffers(shape);
 			auto& renderer = globals::features::grassOptimizations.GetRenderer();
 			renderer.QueueCapture(shape, true);
 			func(shape, stream, indices);
@@ -959,6 +1053,7 @@ namespace
 	{
 		static uint32_t thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSMultiStreamInstanceTriShape::GroupHeader* header, uint16_t* data)
 		{
+			const CPUBufferScope cpuBuffers(shape);
 			const auto group = func(shape, header, data);
 			auto& renderer = globals::features::grassOptimizations.GetRenderer();
 			renderer.QueueCapture(shape);
@@ -971,6 +1066,7 @@ namespace
 	{
 		static void thunk(RE::BSMultiStreamInstanceTriShape* shape, RE::BSStream* stream)
 		{
+			const CPUBufferScope cpuBuffers(shape);
 			func(shape, stream);
 			auto& renderer = globals::features::grassOptimizations.GetRenderer();
 			renderer.QueueCapture(shape);
@@ -2122,6 +2218,7 @@ void GrassBucketRenderer::Impl::ReadNativeSettings()
 
 void GrassBucketRenderer::SetupResources()
 {
+	NativeBufferDrawHook::Reset();
 	try {
 		// Grass plugins finish applying their INI overrides before the first visibility pass.
 		{
@@ -4518,6 +4615,14 @@ void GrassBucketRenderer::InstallHooks()
 		return;
 	}
 	originalDraw = SKSE::GetTrampoline().write_call<5>(callsite, DrawGroup);
+	const auto nativeBufferHook = Util::InstallDetour(REL::RelocationID(75479, 77265).address(),
+		reinterpret_cast<void**>(&NativeBufferDrawHook::original), reinterpret_cast<void*>(NativeBufferDrawHook::thunk));
+	if (nativeBufferHook.error == NO_ERROR) {
+		REL::Relocation<uintptr_t> resources{ RE::VTABLE_BSShaderResourceManager[0] };
+		CreateInstanceBufferHook::original = resources.write_vfunc(0x1E, CreateInstanceBufferHook::thunk);
+		CPUBufferScope::installed.store(true, std::memory_order_release);
+	} else
+		logger::warn("Grass lazy native buffers unavailable (error {}); retaining eager allocation", nativeBufferHook.error);
 	REL::Relocation<uintptr_t> table{ RE::VTABLE_BSMultiStreamInstanceTriShape[0] };
 	REL::Relocation<uintptr_t> nodeTable{ RE::VTABLE_NiNode[0] };
 	RootVisibleHook::original = nodeTable.write_vfunc(REL::Relocate(0x34, 0x34, 0x35), RootVisibleHook::thunk);

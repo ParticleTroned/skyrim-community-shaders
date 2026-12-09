@@ -1821,6 +1821,7 @@ namespace MenuDevBenchBridge
 			grassProperties["ShareCullViewConstants"] = { { "type", "boolean" }, { "default", grassDefaults.ShareCullViewConstants }, { "description", "Reuse identical camera and frustum values across grass batches." } };
 			grassProperties["SmallBucketPreflight"] = { { "type", "boolean" }, { "default", grassDefaults.SmallBucketPreflight }, { "description", "Skip GPU culling when conservative CPU bounds reject every chunk of a small batch." } };
 			grassProperties["RootTraversal"] = { { "type", "boolean" }, { "default", grassDefaults.RootTraversal }, { "description", "Use complete resident grass groups at the main-view root; retain native traversal for unknown or changed children." } };
+			grassProperties["LazyNativeBuffers"] = { { "type", "boolean" }, { "default", grassDefaults.LazyNativeBuffers }, { "description", "Keep new grass instance data on the CPU until a native draw needs it. Existing GPU buffers remain owned normally." } };
 			grassProperties["FarLODOptimization"] = { { "type", "boolean" }, { "default", grassDefaults.FarLODOptimization } };
 			grassProperties["ProportionalDensityFade"] = { { "type", "boolean" }, { "default", grassDefaults.ProportionalDensityFade } };
 			grassProperties["FarLODMinPixelSize"] = { { "type", "number" }, { "minimum", 0 }, { "maximum", 64 }, { "default", grassDefaults.FarLODMinPixelSize } };

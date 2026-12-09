@@ -252,6 +252,7 @@ namespace GrassPolicy
 		bool ShareCullViewConstants = false;
 		bool SmallBucketPreflight = false;
 		bool RootTraversal = false;
+		bool LazyNativeBuffers = false;
 		bool CrossCellBatching = true;
 		bool FrustumCulling = true;
 		bool DensityReduction = true;

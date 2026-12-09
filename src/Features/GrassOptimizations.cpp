@@ -8,7 +8,7 @@
 #include <cmath>
 namespace GrassPolicy
 {
-	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings, Enabled, RootTraversal, SmallBucketPreflight, ShareCullViewConstants, RetainTextureClassifications, AlternativeRecordPlacement, CrossCellBatching, FrustumCulling,
+	NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Settings, Enabled, LazyNativeBuffers, RootTraversal, SmallBucketPreflight, ShareCullViewConstants, RetainTextureClassifications, AlternativeRecordPlacement, CrossCellBatching, FrustumCulling,
 		DensityReduction, MinPixelSize, FullDetailPixelSize, MinDensity, EnableMeshLOD, EnableMidLOD, EnableFarLOD,
 		MidLODPixelSize, FarLODPixelSize, MeshLODBandPixels, EnableOcclusionCulling, RefineHiZ, OcclusionTightness, OcclusionBias,
 		MeshCostBias, CostBiasStartDistance, InvisibleFadeCull, RenderDistanceOverride, EdgeFadeStart, SimpleShadingPixelSize, CollisionDistance,
@@ -27,6 +27,7 @@ GrassPolicy::Settings GrassOptimizations::GetSettings() const
 bool GrassOptimizations::IsEnabled() const { return queueSettings.load(std::memory_order_acquire) & 1u; }
 bool GrassOptimizations::IsCrossCellBatchingEnabled() const { return queueSettings.load(std::memory_order_acquire) & 2u; }
 bool GrassOptimizations::IsRootTraversalEnabled() const { return (queueSettings.load(std::memory_order_acquire) & 5u) == 5u; }
+bool GrassOptimizations::IsLazyNativeBuffersEnabled() const { return (queueSettings.load(std::memory_order_acquire) & 9u) == 9u; }
 bool GrassOptimizations::IsHookInstalled() const { return renderer->IsHookInstalled(); }
 bool GrassOptimizations::SetSettings(const GrassPolicy::Settings& requested, std::string& error)
 {
@@ -37,7 +38,7 @@ bool GrassOptimizations::SetSettings(const GrassPolicy::Settings& requested, std
 	{
 		std::scoped_lock lock(settingsMutex);
 		settings = requested;
-		queueSettings.store((requested.Enabled ? 1u : 0u) | (requested.CrossCellBatching ? 2u : 0u) | (requested.RootTraversal ? 4u : 0u), std::memory_order_release);
+		queueSettings.store((requested.Enabled ? 1u : 0u) | (requested.CrossCellBatching ? 2u : 0u) | (requested.RootTraversal ? 4u : 0u) | (requested.LazyNativeBuffers ? 8u : 0u), std::memory_order_release);
 	}
 	return true;
 }
@@ -169,6 +170,8 @@ void GrassOptimizations::DrawControls(bool advanced, std::string_view section)
 			Util::AddTooltip("Skip GPU culling when conservative CPU bounds reject every chunk of a small batch.", tooltipFlags);
 			changed |= Util::Widgets::Checkbox("Queue grass at the scene root", &next.RootTraversal);
 			Util::AddTooltip("Use complete resident grass groups at the main-view root; retain native traversal for unknown or changed children.", tooltipFlags);
+			changed |= Util::Widgets::Checkbox("Create native grass buffers on demand", &next.LazyNativeBuffers);
+			Util::AddTooltip("Keep new grass instance data on the CPU until a native draw needs it. Existing GPU buffers remain owned normally.", tooltipFlags);
 			changed |= Util::Widgets::Checkbox("Combine grass across cells", &next.CrossCellBatching);
 			Util::AddTooltip("Handle grass from several areas together. Can improve performance without changing its density or appearance.", tooltipFlags);
 		}

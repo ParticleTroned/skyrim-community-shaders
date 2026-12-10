@@ -1,3 +1,5 @@
+#include "Features/FurShells/TextureFormat.h"
+
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -8,10 +10,23 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
+struct D3D11_SHADER_RESOURCE_VIEW_DESC
+{
+	DXGI_FORMAT Format;
+};
 struct ID3D11ShaderResourceView
-{};
+{
+	DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
+	unsigned descriptions = 0;
+	void GetDesc(D3D11_SHADER_RESOURCE_VIEW_DESC* desc)
+	{
+		++descriptions;
+		desc->Format = format;
+	}
+};
 struct ID3D11VertexShader
 {};
 struct ID3D11PixelShader
@@ -235,6 +250,7 @@ struct FurShells
 	struct PerPass
 	{
 		float Length, ShellCount, Droop, RootThreshold, TipThreshold, RootDarkening, ShellColor, RootTest, Density, TipWeight;
+		float SingleChannel = 0.0f;
 	};
 	PerPass boundPass{};
 	struct View
@@ -335,7 +351,7 @@ namespace
 		void RequireNative()
 		{
 			Require(fur.instanceCount == 0 && fur.bindings == 0 && fur.deferredPasses.empty() && fur.deferredOverlayPasses.empty(), "Rejected geometry scheduled or bound shell draws");
-			Require(fur.textureLookups == 0 && fur.dynamics == 0 && cache.lookups == 0, "Rejected geometry performed shell setup work");
+			Require(fur.textureLookups == 0 && fur.dynamics == 0 && cache.lookups == 0 && fur.testShellView.descriptions == 0, "Rejected geometry performed shell setup work");
 		}
 	};
 
@@ -426,7 +442,7 @@ namespace
 					Require(test.fur.frameBodies.size() == 1, "Body pass was not available for overlays");
 					test.fur.EndPass();
 					test.fur.deferredPasses.clear();
-					test.fur.bindings = test.fur.textureLookups = test.fur.dynamics = test.cache.lookups = 0;
+					test.fur.bindings = test.fur.textureLookups = test.fur.dynamics = test.cache.lookups = test.fur.testShellView.descriptions = 0;
 					RE::BSGeometry overlay;
 					overlay.data.skinInstance = std::make_shared<RE::NiSkinInstance>();
 					if (samePartition)
@@ -500,6 +516,50 @@ namespace
 							}
 	}
 
+	void TestShellFormats()
+	{
+		for (const auto [format, singleChannel] : {
+				 std::pair{ DXGI_FORMAT_BC4_UNORM, true }, std::pair{ DXGI_FORMAT_BC4_SNORM, true },
+				 std::pair{ DXGI_FORMAT_R8_UNORM, true }, std::pair{ DXGI_FORMAT_R16_UNORM, true },
+				 std::pair{ DXGI_FORMAT_BC3_UNORM, false }, std::pair{ DXGI_FORMAT_BC3_UNORM_SRGB, false },
+				 std::pair{ DXGI_FORMAT_BC7_UNORM_SRGB, false }, std::pair{ DXGI_FORMAT_R8G8B8A8_UNORM, false },
+				 std::pair{ DXGI_FORMAT_UNKNOWN, false } })
+			for (bool deferred : { false, true })
+				for (bool replaying : { false, true }) {
+					Fixture test;
+					test.fur.testShellView.format = format;
+					test.fur.settings.HideCoveredFur = deferred;
+					test.fur.settings.ShellColor = 0.75f;
+					test.fur.replaying = replaying;
+					test.geometry.data.skinInstance = std::make_shared<RE::NiSkinInstance>();
+					test.Begin();
+					Require(test.fur.frameBodies.size() == 1, "Shell format must retain the overlay body");
+					const auto& body = test.fur.frameBodies.front();
+					const float expectedColor = singleChannel ? 0.0f : 0.75f;
+					Require(body.perPass.SingleChannel == float(singleChannel) && body.perPass.ShellColor == expectedColor, "Body pass must select the mask channel and preserve legacy shell colour");
+					Require(test.fur.settings.ShellColor == 0.75f, "Mask format must not mutate the global colour setting");
+					if (!deferred || replaying)
+						Require(test.fur.boundPass.SingleChannel == float(singleChannel) && test.fur.boundPass.ShellColor == expectedColor, "Immediate and replayed shells must receive format metadata");
+					Require(test.fur.testShellView.descriptions == 1, "Admitted shells must inspect the bound view format once");
+					test.fur.EndPass();
+					RE::BSGeometry overlay;
+					overlay.data.skinInstance = test.geometry.data.skinInstance;
+					overlay.data.alphaProperty = std::make_shared<RE::NiAlphaProperty>(true, false);
+					test.pass.geometry = &overlay;
+					test.fur.replaying = true;
+					test.Begin();
+					Require(test.fur.overlayPass && test.fur.boundPass.SingleChannel == float(singleChannel) && test.fur.boundPass.ShellColor == 0.0f, "Overlays must retain the body's mask channel and their own colour");
+					Require(test.fur.testShellView.descriptions == 1, "Overlays must reuse the body's format metadata");
+					test.fur.EndPass();
+					test.pass.geometry = &test.geometry;
+					test.fur.shellData.overridden = true;
+					test.fur.shellData.values.ShellColor = 0.5f;
+					test.Begin();
+					Require(test.fur.boundPass.SingleChannel == float(singleChannel) && test.fur.boundPass.ShellColor == (singleChannel ? 0.0f : 0.5f), "Texture overrides must retain format-aware colour selection");
+					Require(test.fur.shellData.values.ShellColor == 0.5f, "Mask format must not mutate the texture colour override");
+				}
+	}
+
 	void TestOneLayerRouting()
 	{
 		for (bool deferred : { false, true })
@@ -539,6 +599,7 @@ int main()
 		TestPassRouting();
 		TestOverlayRouting();
 		TestProjectedBudget();
+		TestShellFormats();
 		TestOneLayerRouting();
 		std::cout << checked << " fur admission, native fallback and overlay routing checks passed\n";
 		return 0;

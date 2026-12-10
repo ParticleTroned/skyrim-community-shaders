@@ -6,6 +6,7 @@
 
 #include <array>
 #include <iostream>
+#include <utility>
 
 namespace
 {
@@ -252,8 +253,10 @@ namespace
 				for (bool deferred : { false, true })
 					for (bool pbr : { false, true })
 						for (const char* material : { "SKINNED", "MODELSPACENORMALS" })
-							for (const char* stage : { "VSHADER", "PSHADER" }) {
+							for (const auto [stage, depth] : { std::pair{ "VSHADER", false }, std::pair{ "PSHADER", false }, std::pair{ "PSHADER", true } }) {
 								std::vector<D3D_SHADER_MACRO> defines{ { stage, "1" }, { "FUR_SHELLS", "1" }, { material, "1" }, { "DO_ALPHA_TEST", "1" } };
+								if (depth)
+									defines.push_back({ "FUR_SHELLS_DEPTH", "1" });
 								if (pbr)
 									defines.push_back({ "TRUE_PBR", "1" });
 								if (vr)
@@ -264,7 +267,7 @@ namespace
 									defines.push_back({ "DEFERRED", "1" });
 								Compile(L"package/Shaders/Lighting.hlsl", defines, stage[0] == 'V' ? "vs_5_0" : "ps_5_0");
 							}
-		std::cout << "64 fur lighting permutations compiled\n";
+		std::cout << "96 fur lighting and depth permutations compiled\n";
 	}
 }
 

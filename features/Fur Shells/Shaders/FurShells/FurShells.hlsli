@@ -38,7 +38,8 @@ namespace FurShells
 		float RootTest;
 		float Density;
 		float TipWeight;
-		float2 Pad;
+		float SingleChannel;
+		float Pad;
 		float4 PreviousShape;
 		Dynamics Current;
 		Dynamics Previous;
@@ -47,6 +48,12 @@ namespace FurShells
 #if defined(PSHADER)
 	Texture2D<float4> TexShell : register(t124);
 	Texture2D<float4> TexDepth : register(t125);
+
+	/** Selects coverage from the shell format, clamping signed single-channel masks to valid coverage. */
+	float GetStrandAlpha(float4 shellSample)
+	{
+		return SingleChannel > 0.0 ? saturate(shellSample.r) : shellSample.a;
+	}
 
 	static const float RootSlopeBias = 0.25;
 	static const float RootTexelAreaMin = 0.25;

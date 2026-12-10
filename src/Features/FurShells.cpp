@@ -3,6 +3,7 @@
 
 #include "Features/Wetterness.h"
 #include "FurShells/AssetScan.h"
+#include "FurShells/TextureFormat.h"
 #include "Globals.h"
 #include "GpuPass.h"
 #include "Hooks.h"
@@ -99,6 +100,7 @@ namespace
 	constexpr size_t MaxDeferredPasses = 8192;
 	constexpr size_t MaxDepthStates = 128;
 	constexpr std::string_view EmptyOverlayPath = "textures\\actors\\character\\overlays\\default.dds";
+	constexpr const char* ShellColorTooltip = "Choose the fur's color source: 0 uses the underlying skin or clothing; 1 uses the fur detail texture. Single-channel fur masks always use the underlying color.";
 
 	/** @brief Form ID of the reference that owns a mesh, found by walking up to the root that carries the reference, or 0. */
 	RE::FormID GetWearer(const RE::NiAVObject* a_object, bool a_actorOnly = false)
@@ -366,7 +368,7 @@ void FurShells::DrawSettings()
 
 	Util::Widgets::SliderFloat("Fur texture color", &settings.ShellColor, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("%s", "Choose the fur's color source: 0 uses the underlying skin or clothing; 1 uses the fur detail texture.");
+		ImGui::TextWrapped("%s", ShellColorTooltip);
 
 	Util::Widgets::SliderFloat("Fade Start", &settings.FadeStart, 0.0f, 8000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
 	Util::AddTooltip("Distance where fur starts losing detail. Lower values save work sooner; higher values keep nearby fur fuller.");
@@ -505,7 +507,7 @@ void FurShells::DrawOverrideSettings()
 
 		edited |= Util::Widgets::SliderFloat("Fur texture color", &values.ShellColor, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextWrapped("%s", "Choose the fur's color source: 0 uses the underlying skin or clothing; 1 uses the fur detail texture.");
+			ImGui::TextWrapped("%s", ShellColorTooltip);
 
 		edited |= Util::Widgets::SliderFloat("Fade Start", &values.FadeStart, 0.0f, 8000.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
 		Util::AddTooltip("Distance where this fur starts losing detail. Lower values save work sooner; higher values keep nearby fur fuller.");
@@ -900,7 +902,11 @@ void FurShells::BeginPass(RE::BSShader* a_shader, RE::BSRenderPass* a_pass)
 
 	const bool defer = !replaying && !deferralClosed && settings.HideCoveredFur && state->inWorld && currentPass.pass == a_pass && deferredPasses.size() < MaxDeferredPasses;
 
-	PerPass perPass{ values.Length, static_cast<float>(shells), values.Droop, values.RootThreshold, values.TipThreshold, values.RootDarkening, values.ShellColor, 0.0f, density, tipWeight };
+	D3D11_SHADER_RESOURCE_VIEW_DESC shellDesc{};
+	shellView->GetDesc(&shellDesc);
+	const bool singleChannel = FurRendering::IsSingleChannelShellFormat(shellDesc.Format);
+	const float shellColor = singleChannel ? 0.0f : values.ShellColor;
+	PerPass perPass{ values.Length, static_cast<float>(shells), values.Droop, values.RootThreshold, values.TipThreshold, values.RootDarkening, shellColor, 0.0f, density, tipWeight, singleChannel ? 1.0f : 0.0f };
 	FillDynamics(perPass, geometry);
 	if (skinInstance && settings.OverlayFur)
 		RecordFrameBody(skinInstance, geometry, perPass, shellView, normalView, defer || replaying);

@@ -188,7 +188,7 @@ private:
 		float RootTest;
 		float Density;
 		float TipWeight;
-		float Pad0 = 0.0f;
+		float SingleChannel = 0.0f;
 		float Pad1 = 0.0f;
 		std::array<float, 4> PreviousShape{};
 		Dynamics Current{};
@@ -196,6 +196,7 @@ private:
 	};
 	static_assert(offsetof(PerPass, Density) == 32);
 	static_assert(offsetof(PerPass, TipWeight) == 36);
+	static_assert(offsetof(PerPass, SingleChannel) == 40);
 	static_assert(offsetof(PerPass, PreviousShape) == 48);
 	static_assert(offsetof(PerPass, Current) == 64);
 	static_assert(offsetof(PerPass, Previous) == 720);

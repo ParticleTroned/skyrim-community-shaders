@@ -19,7 +19,7 @@ namespace FeatureVersions
         {"ExtendedMaterials"sv,    {1,4,1}},
         {"ExtendedTranslucency"sv, {1,0,0}},
         {"FoliageLighting"sv,      {1,0,0}},
-        {"FurShells"sv,            {1,0,2}},
+        {"FurShells"sv,            {1,0,3}},
         {"GrassCollision"sv,       {3,3,0}},
         {"GrassLighting"sv,        {2,0,7}},
         {"GrassOptimizations"sv,   {1,2,0}},

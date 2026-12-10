@@ -1,5 +1,8 @@
 set(_ui_regression_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/ui-regressions")
 set(_ui_regression_headers)
+foreach(name IN ITEMS editor_id_storage editor_id_find editor_id_hooks editor_id_lookup widget_editor_id)
+    list(APPEND _ui_regression_headers "${_ui_regression_dir}/ui_${name}.h")
+endforeach()
 foreach(name IN ITEMS wand_types wand_pose vr_runtime_state vr_trigger_release vr_input_mappings vr_navigation_release vr_scroll_types vr_scroll_refresh vr_scroll_poll vr_cursor_delta vr_scroll vr_input_release escape input_queue input_queue_finish input_queue_push markers editor_serialization editor_persistence editor_settings header_button docked_icon_size docked_header theme_save atomic_write filename blur_initialization blur_lifecycle)
     list(APPEND _ui_regression_headers "${_ui_regression_dir}/ui_${name}.h")
 endforeach()
@@ -9,12 +12,21 @@ add_custom_command(
         "-DOUTPUT_DIRECTORY=${_ui_regression_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_ui_regressions.cmake"
     DEPENDS src/Features/VR/WandPointing.cpp src/Features/VR/Input.cpp src/Menu.cpp
-        src/CSEditor/EditorWindow.cpp src/CSEditor/EditorWindow.h src/Menu/MenuHeaderRenderer.cpp
+        src/CSEditor/EditorWindow.cpp src/CSEditor/EditorWindow.h src/CSEditor/Widget.h src/Menu/MenuHeaderRenderer.cpp
         src/Menu/ThemeManager.cpp src/Menu/BackgroundBlur.cpp src/Utils/FileSystem.cpp src/Utils/VRUtils.cpp
+        src/Utils/Form.cpp src/Utils/EditorIDCache.cpp
         tests/extract_ui_regressions.cmake tests/extract_source_region.cmake
     VERBATIM
 )
 add_custom_target(ui_regression_sources DEPENDS ${_ui_regression_headers})
+add_controller_test(editor_id_cache_test EditorIDCache tests/editor_id_cache_test.cpp)
+add_controller_test(editor_id_lookup_test EditorIDLookup tests/editor_id_lookup_test.cpp)
+foreach(target IN ITEMS editor_id_cache_test editor_id_lookup_test)
+    add_dependencies(${target} ui_regression_sources)
+    target_include_directories(${target} PRIVATE "${_ui_regression_dir}" "${PROJECT_SOURCE_DIR}/src")
+endforeach()
+add_test(NAME EditorIDLookupAE COMMAND editor_id_lookup_test ae)
+set_tests_properties(EditorIDLookupAE PROPERTIES LABELS "ControllerTests")
 add_controller_test(ui_input_regression_test UIInputRegression tests/ui_input_regression_test.cpp)
 add_controller_test(vr_menu_scroll_test VRMenuScroll tests/vr_menu_scroll_test.cpp)
 add_controller_test(ui_persistence_regression_test UIPersistenceRegression tests/ui_persistence_regression_test.cpp)

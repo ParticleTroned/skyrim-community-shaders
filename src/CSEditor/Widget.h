@@ -10,6 +10,7 @@
 
 #include <initializer_list>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace WidgetUI
@@ -58,13 +59,11 @@ public:
 
 	virtual std::string GetEditorID() const
 	{
-		// If using a fallback ID, retry getting the real EditorID
+		// Missing names must not trigger global-map scans on each editor frame.
 		if (isFallbackEditorID && form) {
-			const char* editorID = form->GetFormEditorID();
-			if (editorID && editorID[0] != '\0') {
-				cachedEditorID = editorID;
+			if (auto editorID = Util::GetKnownFormEditorID(form); editorID && !editorID->empty()) {
+				cachedEditorID = std::move(*editorID);
 				isFallbackEditorID = false;
-				return editorID;
 			}
 		}
 		return cachedEditorID;

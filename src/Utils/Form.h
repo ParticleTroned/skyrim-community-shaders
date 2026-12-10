@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <unordered_map>
 
@@ -42,7 +43,11 @@ namespace Util
 		bool initialized = false;
 	};
 
-	/// Get the EditorID for a form, or empty string if not available.
+	/// Return an owned native/captured ID without scanning the global form map.
+	/// An explicit empty capture is a value; nullopt permits compatibility fallback.
+	std::optional<std::string> GetKnownFormEditorID(const RE::TESForm* form);
+
+	/// Get the EditorID, preferring native/captured names over global-map aliases.
 	/// @param index Optional batch-local snapshot for fallback lookups.
 	std::string GetFormEditorID(const RE::TESForm* form, FormEditorIDIndex* index = nullptr);
 

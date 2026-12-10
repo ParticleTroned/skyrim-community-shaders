@@ -2082,6 +2082,7 @@ namespace
 		LightingControl{ "moonCurve", "Moon Colour Curve", "Sky", "Moon Textures", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::moonCurve), 0.0f, 0.0f },
 		LightingControl{ "moonEdgeTrim", "Moon Edge Trim (%)", "Sky", "Moon Textures", "Hides this percentage of each moon texture edge. 0 keeps the full texture. Large values can cut into the artwork; active layers add.", nullptr, FindAppearanceScalar(&Appearance::moonEdgeTrim), 0.0f, 0.0f },
 		LightingControl{ "auroraIntensity", "Aurora Intensity", "Sky", "Auroras", "Brightness of auroras and replacement aurora models. 1 is unchanged; 0 makes them black without changing transparency.", nullptr, FindAppearanceScalar(&Appearance::auroraIntensity), 0.0f, 0.0f },
+		LightingControl{ "auroraSaturation", "Aurora Saturation", "Sky", "Auroras", kSaturationHelp, nullptr, FindAppearanceScalar(&Appearance::auroraSaturation), 0.0f, 0.0f },
 		LightingControl{ "auroraCurve", "Aurora Colour Curve", "Sky", "Auroras", kColourCurveHelp, nullptr, FindAppearanceScalar(&Appearance::auroraCurve), 0.0f, 0.0f },
 		LightingControl{ "cloudBrightnessMult", "Cloud Brightness", "Clouds & Fog", "Clouds", "Brightness of cloud colour. 1 is unchanged; 0 makes clouds black. Use Cloud Opacity to hide them.", &ProfileSettings::cloudBrightnessMult, nullptr, 0.0f, kGlobalSkyBrightnessMax },
 		LightingControl{ "cloudSaturation", "Cloud Saturation", "Clouds & Fog", "Clouds", kSaturationHelp, &ProfileSettings::cloudSaturation, nullptr, 0.0f, kSkySaturationMax },

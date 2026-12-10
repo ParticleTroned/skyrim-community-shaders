@@ -53,7 +53,7 @@ struct AdaptiveBalanceAppearanceSettings
 	float auroraCurve = 1.0f;
 	float moonCurve = 1.0f;
 	float moonEdgeTrim = 0.0f;
-	float padding = 0.0f;
+	float auroraSaturation = 1.0f;
 	float sceneGammaOffset = 0.0f;
 	float ambientGammaOffset = 0.0f;
 	float directionalGammaOffset = 0.0f;
@@ -97,6 +97,7 @@ static_assert(offsetof(AdaptiveBalanceAppearanceSettings, auroraIntensity) == 20
 static_assert(offsetof(AdaptiveBalanceAppearanceSettings, auroraCurve) == 208);
 static_assert(offsetof(AdaptiveBalanceAppearanceSettings, moonCurve) == 212);
 static_assert(offsetof(AdaptiveBalanceAppearanceSettings, moonEdgeTrim) == 216);
+static_assert(offsetof(AdaptiveBalanceAppearanceSettings, auroraSaturation) == 220);
 
 namespace AdaptiveBalanceAppearance
 {
@@ -162,6 +163,7 @@ namespace AdaptiveBalanceAppearance
 		ScalarField{ "moonCurve", "Moon Colour Curve", "Moons", &Settings::moonCurve, 0.1f, 4.0f, 1.0f },
 		ScalarField{ "moonEdgeTrim", "Moon Edge Trim (%)", "Moons", &Settings::moonEdgeTrim, 0.0f, 5.0f, 0.0f },
 		ScalarField{ "auroraIntensity", "Aurora Intensity", "Auroras", &Settings::auroraIntensity, 0.0f, 5.0f, 1.0f },
+		ScalarField{ "auroraSaturation", "Aurora Saturation", "Auroras", &Settings::auroraSaturation, 0.0f, 2.0f, 1.0f },
 		ScalarField{ "auroraCurve", "Aurora Colour Curve", "Auroras", &Settings::auroraCurve, 0.1f, 4.0f, 1.0f },
 		ScalarField{ "skyTopIntensity", "Upper Sky Intensity", "Sky Gradient", &Settings::skyTopIntensity, 0.0f, 5.0f, 1.0f },
 		ScalarField{ "skyMiddleIntensity", "Middle Sky Intensity", "Sky Gradient", &Settings::skyMiddleIntensity, 0.0f, 5.0f, 1.0f },

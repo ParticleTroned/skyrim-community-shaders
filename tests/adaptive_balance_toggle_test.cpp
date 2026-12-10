@@ -1164,9 +1164,11 @@ void CheckAppearanceProfiles()
 	assert(defaultJson == json(defaultJson.get<Settings>()));
 	assert(!defaultJson.contains("moonIntensity"));
 	assert(defaultJson.at("auroraIntensity") == 1.0f && defaultJson.at("auroraCurve") == 1.0f);
+	assert(defaultJson.at("auroraSaturation") == 1.0f);
 	auto legacyJson = defaultJson;
 	legacyJson.erase("auroraIntensity");
 	legacyJson.erase("auroraCurve");
+	legacyJson.erase("auroraSaturation");
 	legacyJson.erase("moonCurve");
 	legacyJson.erase("moonEdgeTrim");
 	assert(json(legacyJson.get<Settings>()) == defaultJson);

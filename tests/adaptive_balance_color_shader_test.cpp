@@ -179,7 +179,7 @@ namespace
 					 std::pair{ "godraySaturation", 192u }, std::pair{ "eyeSpecularBrightness", 196u },
 					 std::pair{ "eyeBrightness", 200u }, std::pair{ "auroraIntensity", 204u },
 					 std::pair{ "auroraCurve", 208u }, std::pair{ "moonCurve", 212u },
-					 std::pair{ "moonEdgeTrim", 216u }, std::pair{ "padding", 220u },
+					 std::pair{ "moonEdgeTrim", 216u }, std::pair{ "auroraSaturation", 220u },
 					 std::pair{ "sceneGammaOffset", 224u }, std::pair{ "linearPointLightSaturation", 240u },
 					 std::pair{ "emissiveSaturation", 280u }, std::pair{ "fogSaturation", 328u },
 					 std::pair{ "volumetricSaturation", 336u }, std::pair{ "nonlinearPointLightSaturation", 340u },
@@ -705,25 +705,55 @@ namespace
 				for (uint32_t scene : { 0u, 1u, 2u })
 					for (bool aurora : { false, true })
 						for (float intensity : { 0.0f, 0.4f, 1.0f, 5.0f })
-							for (float curve : { 0.1f, 1.0f, 2.0f, 4.0f }) {
-								auto appearance = AdaptiveBalanceTest::NeutralAppearance();
-								appearance[51] = intensity;
-								appearance[52] = curve;
-								const bool changed = shaderCase.colorPass && aurora && scene != 0 && (intensity != 1 || curve != 1);
-								const auto result = fixture.DrawAppearance(context, linear, scene | (aurora ? 1u << 23 : 0), 11,
-									appearance, { 1, 1, 1, 1 }, { 1, 1, 1, 1 }, { 1, 1, 1, 1 }, false, authored);
-								auto expected = authored;
-								if (!changed)
-									RequireAppearanceIdentity(result);
-								else
-									for (auto& pixel : expected)
-										for (size_t c = 0; c < 3; ++c) {
-											const float shaped = curve == 1 ? pixel[c] : std::pow(std::max(pixel[c], 0.0f), curve);
-											pixel[c] = intensity == 0 ? 0 : std::clamp(shaped * intensity, -65504.0f, 65504.0f);
+							for (float curve : { 0.1f, 1.0f, 2.0f, 4.0f })
+								for (float saturation : { 0.0f, 0.5f, 1.0f, 2.0f }) {
+									auto appearance = AdaptiveBalanceTest::NeutralAppearance();
+									appearance[51] = intensity;
+									appearance[52] = curve;
+									appearance[55] = saturation;
+									const bool changed = shaderCase.colorPass && aurora && scene != 0 && (intensity != 1 || curve != 1 || saturation != 1);
+									const auto result = fixture.DrawAppearance(context, linear, scene | (aurora ? 1u << 23 : 0), 11,
+										appearance, { 1, 1, 1, 1 }, { 1, 1, 1, 1 }, { 1, 1, 1, 1 }, false, authored);
+									auto expected = authored;
+									if (!changed)
+										RequireAppearanceIdentity(result);
+									else
+										for (auto& pixel : expected) {
+											std::array<double, 3> shaped;
+											const double limit = linear ? 1e30 : std::pow(1e30, 1.0 / 2.2);
+											for (size_t c = 0; c < 3; ++c) {
+												shaped[c] = curve == 1 ? pixel[c] : std::pow(std::max(double(pixel[c]), 0.0), curve);
+												shaped[c] = std::clamp(shaped[c], -limit, limit);
+											}
+											if (saturation != 1) {
+												if (!linear)
+													for (auto& channel : shaped)
+														channel = std::copysign(std::pow(std::abs(channel), 2.2), channel);
+												const double grey = shaped[0] * 0.2125 + shaped[1] * 0.7154 + shaped[2] * 0.0721;
+												for (auto& channel : shaped) {
+													channel = std::max(grey + (channel - grey) * saturation, 0.0);
+													if (!linear)
+														channel = std::pow(channel, 1.0 / 2.2);
+												}
+											}
+											for (size_t c = 0; c < 3; ++c) {
+												pixel[c] = static_cast<float>(std::clamp(shaped[c] * intensity, -65504.0, 65504.0));
+											}
 										}
-								CompareAppearance(result, expected, "Aurora controls changed the wrong draw scope or colour response");
-								checked += unsigned(result.size());
-							}
+									CompareAppearance(result, expected, "Aurora controls changed the wrong draw scope or colour response");
+									if (changed) {
+										for (const auto& pixel : result)
+											if (saturation == 0)
+												Require(Close(pixel[0], pixel[1]) && Close(pixel[1], pixel[2]), "Zero aurora saturation is not monochrome");
+										Require(result[0][0] == 0 && result[0][1] == 0 && result[0][2] == 0, "Aurora saturation lifted black");
+										if (intensity == 1 && curve == 1) {
+											Require(result[5][2] > 1, "Aurora saturation clipped HDR to SDR");
+											if (saturation == 2)
+												Require(Chroma(result[4]) > Chroma(authored[4]), "Aurora saturation did not increase chroma");
+										}
+									}
+									checked += unsigned(result.size());
+								}
 		}
 		return checked;
 	}

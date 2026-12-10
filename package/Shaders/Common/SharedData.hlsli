@@ -365,7 +365,7 @@ namespace SharedData
 		float auroraCurve;
 		float moonCurve;
 		float moonEdgeTrim;
-		float padding;
+		float auroraSaturation;
 		float sceneGammaOffset;
 		float ambientGammaOffset;
 		float directionalGammaOffset;

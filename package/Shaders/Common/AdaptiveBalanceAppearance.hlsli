@@ -38,7 +38,8 @@ namespace AdaptiveBalanceAppearance
 		// SkyObject belongs to the vertex descriptor; pixel draws use the CPU-authored aurora flag.
 		[branch] if (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::IsAurora)
 			color = ApplyColor(color, SharedData::adaptiveBalanceSettings.appearance.auroraIntensity,
-				SharedData::adaptiveBalanceSettings.appearance.auroraCurve, 1.0, 1.0.xxx);
+				SharedData::adaptiveBalanceSettings.appearance.auroraCurve,
+				SharedData::adaptiveBalanceSettings.appearance.auroraSaturation, 1.0.xxx);
 #		endif
 		return color;
 	}

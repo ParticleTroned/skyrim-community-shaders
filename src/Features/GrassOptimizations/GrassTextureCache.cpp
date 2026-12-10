@@ -86,11 +86,11 @@ bool GrassTextureCache::MakeRoom(uint32_t frame)
 	return true;
 }
 
-void GrassTextureCache::EndFrame(uint32_t frame, bool retainResidents)
+void GrassTextureCache::EndFrame(uint32_t frame)
 {
-	std::erase_if(entries, [frame, retainResidents](const auto& item) {
+	std::erase_if(entries, [frame](const auto& item) {
 		return uint32_t(frame - item.second.lastFrame) > 1 &&
-		       (!retainResidents || item.second.residentOwner.expired());
+		       item.second.residentOwner.expired();
 	});
 }
 

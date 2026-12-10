@@ -805,7 +805,7 @@ struct GrassBucketRenderer {
         int deferredGeometry = 0;
         struct TextureCache {
             uint32_t frameCalls = 0, lastFrame = 0;
-            void EndFrame(uint32_t frame, bool) noexcept { ++frameCalls; lastFrame = frame; }
+            void EndFrame(uint32_t frame) noexcept { ++frameCalls; lastFrame = frame; }
         } textureCache;
         std::map<int, Source> residents;
         uint64_t residentRevision = 0, lodRevision = UINT64_MAX;

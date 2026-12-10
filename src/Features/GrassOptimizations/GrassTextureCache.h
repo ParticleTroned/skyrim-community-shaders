@@ -16,7 +16,7 @@ public:
 	/** @brief Return the GPU normal length for this exact texture view, or nullptr on failure. */
 	ID3D11ShaderResourceView* Get(ID3D11DeviceContext1* context, ID3D11ShaderResourceView* source, uint32_t frame, std::weak_ptr<const void> residentOwner = {});
 	/** @brief Retain idle classifications only while the caller still owns their resident group. */
-	void EndFrame(uint32_t frame, bool retainResidents = false);
+	void EndFrame(uint32_t frame);
 	/** @brief Invalidate classification and retry failed resources after a shader-cache reset. */
 	void Reset();
 

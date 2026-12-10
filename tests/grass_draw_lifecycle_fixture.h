@@ -543,7 +543,7 @@ public:
 		struct TextureCache
 		{
 			uint32_t frameCalls = 0, lastFrame = 0;
-			void EndFrame(uint32_t frame, bool) noexcept
+			void EndFrame(uint32_t frame) noexcept
 			{
 				++frameCalls;
 				lastFrame = frame;

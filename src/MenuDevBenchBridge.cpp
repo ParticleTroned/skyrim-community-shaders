@@ -1816,13 +1816,6 @@ namespace MenuDevBenchBridge
 			                          " set_grass_optimizations_settings also accepts OcclusionTightness (default 0.9) in grassOptimizations. Applies at the next grass frame without shader recompilation. " + grassTightnessDescription;
 			grassProperties["RefineHiZ"] = { { "type", "boolean" }, { "default", grassDefaults.RefineHiZ },
 				{ "description", "Finer hidden-grass checks; requires EnableOcclusionCulling. Extra depth reads may help obstructed views and cost performance in open areas." } };
-			grassProperties["AlternativeRecordPlacement"] = { { "type", "boolean" }, { "default", grassDefaults.AlternativeRecordPlacement }, { "description", "Try an alternate placement only when the existing placement cannot fit all pending grass." } };
-			grassProperties["RetainTextureClassifications"] = { { "type", "boolean" }, { "default", grassDefaults.RetainTextureClassifications }, { "description", "Reuse grass atlas classifications while their resident group is retained." } };
-			grassProperties["ShareCullViewConstants"] = { { "type", "boolean" }, { "default", grassDefaults.ShareCullViewConstants }, { "description", "Reuse identical camera and frustum values across grass batches." } };
-			grassProperties["SmallBucketPreflight"] = { { "type", "boolean" }, { "default", grassDefaults.SmallBucketPreflight }, { "description", "Skip GPU culling when conservative CPU bounds reject every chunk of a small batch." } };
-			grassProperties["RootTraversal"] = { { "type", "boolean" }, { "default", grassDefaults.RootTraversal }, { "description", "Use complete resident grass groups at the main-view root; retain native traversal for unknown or changed children." } };
-			grassProperties["LazyNativeBuffers"] = { { "type", "boolean" }, { "default", grassDefaults.LazyNativeBuffers }, { "description", "Keep new grass instance data on the CPU until a native draw needs it. Existing GPU buffers remain owned normally." } };
-			grassProperties["PackedSurvivors"] = { { "type", "boolean" }, { "default", grassDefaults.PackedSurvivors }, { "description", "Reduce survivor storage from 20 to 16 bytes. Fade uses 14-bit precision; native and wind data retain their precision." } };
 			grassProperties["FarLODOptimization"] = { { "type", "boolean" }, { "default", grassDefaults.FarLODOptimization } };
 			grassProperties["ProportionalDensityFade"] = { { "type", "boolean" }, { "default", grassDefaults.ProportionalDensityFade } };
 			grassProperties["FarLODMinPixelSize"] = { { "type", "number" }, { "minimum", 0 }, { "maximum", 64 }, { "default", grassDefaults.FarLODMinPixelSize } };

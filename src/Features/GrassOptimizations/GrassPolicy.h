@@ -249,13 +249,6 @@ namespace GrassPolicy
 	struct Settings
 	{
 		bool Enabled = true;
-		bool AlternativeRecordPlacement = false;
-		bool RetainTextureClassifications = false;
-		bool ShareCullViewConstants = false;
-		bool SmallBucketPreflight = false;
-		bool RootTraversal = false;
-		bool LazyNativeBuffers = false;
-		bool PackedSurvivors = false;
 		bool CrossCellBatching = true;
 		bool FrustumCulling = true;
 		bool DensityReduction = true;

@@ -605,9 +605,9 @@ namespace globals {
     State* state = &storage;
     namespace features {
         struct Feature {
-            bool loaded = true, rootEnabled = true;
+            bool loaded = true, enabled = true;
             GrassBucketRenderer renderer;
-            bool IsRootTraversalEnabled() const { return rootEnabled; }
+            bool IsEnabled() const { return enabled; }
             bool IsCrossCellBatchingEnabled() const { return true; }
             auto& GetRenderer() { return renderer; }
         } grassOptimizations;
@@ -649,7 +649,7 @@ int main() {
         "Complete group did not suppress exactly its native members");
     for (unsigned condition = 0; condition < 5; ++condition) {
         reset();
-        feature.rootEnabled = condition != 0;
+        feature.enabled = condition != 0;
         process.doCustomCullPlanes = condition == 1;
         process.updateAccumulateFlag = condition == 2;
         first->appCulled = condition == 3;
@@ -658,7 +658,7 @@ int main() {
         Require(renderer.queueCalls == 0 && nativeRoots == 1 && first->calls == 1 && native->calls == 1,
             "Unsafe or disabled root traversal did not retain native behavior");
     }
-    feature.rootEnabled = true; process.doCustomCullPlanes = process.updateAccumulateFlag = first->appCulled = false;
+    feature.enabled = true; process.doCustomCullPlanes = process.updateAccumulateFlag = first->appCulled = false;
     renderer.impl->residents.at(first.get()).lifetime->alive = true;
     reset(); queue->members.push_back(nullptr);
     RootVisibleHook::thunk(root.get(), &process, 7);

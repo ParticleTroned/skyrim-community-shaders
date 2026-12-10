@@ -877,7 +877,7 @@ namespace
 		{
 			auto& feature = globals::features::grassOptimizations;
 			const auto property = shape ? shape->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
-			active = installed.load(std::memory_order_acquire) && feature.loaded && feature.IsLazyNativeBuffersEnabled() &&
+			active = installed.load(std::memory_order_acquire) && feature.loaded && feature.IsEnabled() &&
 			         feature.GetRenderer().IsRenderingAvailable() && property &&
 			         property->GetRTTI() == REL::Relocation<const RE::NiRTTI*>{ RE::NiRTTI_BSGrassShaderProperty }.get();
 		}
@@ -923,7 +923,7 @@ namespace
 		{
 			auto& feature = globals::features::grassOptimizations;
 			if (node == root.load(std::memory_order_relaxed) && process && feature.loaded &&
-				feature.IsRootTraversalEnabled() && feature.GetRenderer().IsRenderingAvailable()) {
+				feature.IsEnabled() && feature.GetRenderer().IsRenderingAvailable()) {
 				if (feature.GetRenderer().QueueRoot(node, process, index))
 					return;
 			}
@@ -1178,7 +1178,6 @@ struct GrassBucketRenderer::Impl
 	uint64_t resultBytes = 0;
 	CullBuffers cullBuffers;
 	std::unique_ptr<Buffer> recordPool, cullInputs, sharedCullViews, dispatchParameters, cullFrameParameters;
-	std::vector<CullBucketInput> cullInputCPU;
 	std::vector<SharedCullBucketInput> sharedCullInputCPU;
 	std::vector<GrassCullView::Shared> sharedCullViewCPU;
 	bool recordLayoutDirty = true;
@@ -1228,7 +1227,7 @@ struct GrassBucketRenderer::Impl
 	ankerl::unordered_dense::map<uint64_t, winrt::com_ptr<ID3D11InputLayout>> layouts;
 	winrt::com_ptr<ID3DBlob> signature;
 	winrt::com_ptr<ID3D11DeviceContext1> context;
-	Util::LazyShader<ID3D11ComputeShader> cullShader, sharedCullShader;
+	Util::LazyShader<ID3D11ComputeShader> cullShader;
 	GrassHiZ hiZ;
 	GrassTextureCache textureCache;
 	std::unique_ptr<Buffer> table, disabled;
@@ -1299,7 +1298,7 @@ struct GrassBucketRenderer::Impl
 	std::atomic_uint64_t publishedResultBytes{ 0 };
 	std::atomic_bool telemetryFailed{ false };
 	void PublishTelemetry();
-	Util::LazyShader<ID3D11ComputeShader> diagnosticShader, sharedDiagnosticShader;
+	Util::LazyShader<ID3D11ComputeShader> diagnosticShader;
 	std::unique_ptr<Buffer> gpuCounters;
 	std::array<winrt::com_ptr<ID3D11Buffer>, 4> readbacks;
 	std::array<bool, 4> pendingReadbacks{};
@@ -2239,7 +2238,7 @@ void GrassBucketRenderer::SetupResources()
 		std::array<uint8_t, 64> zeros{};
 		data.pSysMem = zeros.data();
 		impl->disabled = std::make_unique<Buffer>(desc, &data, "GrassOptimizations::NativeParameters");
-		std::vector<std::pair<const char*, const char*>> defines;
+		std::vector<std::pair<const char*, const char*>> defines{ { "GRASS_SHARED_CULL_VIEW", "1" } };
 		if (!impl->cullShader.Get(L"Data\\Shaders\\GrassOptimizations\\GrassCullingBatchCS.hlsl", defines, "cs_5_0", "main", "GrassOptimizations::CullCS"))
 			throw std::runtime_error("Grass culling shader unavailable");
 		impl->hiZ.SetupResources();
@@ -2278,14 +2277,12 @@ void GrassBucketRenderer::ClearShaderCache()
 	for (auto& bucket : impl->dormantBuckets)
 		bucket.plan.Retire();
 	impl->cullShader.Reset();
-	impl->sharedCullShader.Reset();
 	impl->signature = nullptr;
 	impl->layouts.clear();
 	impl->hiZ.Reset();
 	impl->textureCache.Reset();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	impl->diagnosticShader.Reset();
-	impl->sharedDiagnosticShader.Reset();
 #endif
 	impl->failed = false;
 }
@@ -2318,7 +2315,7 @@ void GrassBucketRenderer::EndFrame()
 	impl->EndBackgroundPreparation(settings, preparationChanged);
 	impl->UpdateLODDemand(settings);
 	impl->PollLODLoads();
-	impl->textureCache.EndFrame(globals::state->frameCount, settings.RetainTextureClassifications);
+	impl->textureCache.EndFrame(globals::state->frameCount);
 	impl->RetireCulling();
 }
 
@@ -3161,7 +3158,7 @@ void GrassBucketRenderer::Impl::PrepareRecordPool(uint32_t& budget)
 					pending.push_back(bucket.records.get());
 					sizes.push_back(bucket.RecordUnits());
 				}
-		const auto addresses = GrassRecordLayout::Place(gaps, sizes, frameSettings.AlternativeRecordPlacement);
+		const auto addresses = GrassRecordLayout::Place(gaps, sizes);
 		missing = false;
 		for (size_t index = 0; index < pending.size(); ++index) {
 			pending[index]->base = addresses[index];
@@ -3605,7 +3602,7 @@ void GrassBucketRenderer::Impl::CullSlices(Bucket& bucket, float radius, uint32_
 			query.pixels[eye] = GrassFrustum::PreparePixelProjection(projection, frameHeight);
 		}
 	}
-	if (frameSettings.SmallBucketPreflight && bucket.instances <= 2048 &&
+	if (bucket.instances <= 2048 &&
 		!frameSettings.EnableMeshLOD && !bucket.smallCullingFailed) {
 		try {
 			GrassCulling::Hierarchy::Key key{ std::bit_cast<uint32_t>(radius) };
@@ -3979,8 +3976,8 @@ bool GrassBucketRenderer::Impl::PrepareBucket(Bucket& bucket)
 void GrassBucketRenderer::Impl::UploadCulling()
 {
 	cullingBuckets.clear();
-	framePackedSurvivors = frameSettings.PackedSurvivors && std::ranges::all_of(frameSlices,
-																[](const Slice& slice) { return std::isfinite(slice.originFade[3]) && slice.originFade[3] >= 0 && slice.originFade[3] <= 1; });
+	framePackedSurvivors = std::ranges::all_of(frameSlices,
+		[](const Slice& slice) { return std::isfinite(slice.originFade[3]) && slice.originFade[3] >= 0 && slice.originFade[3] <= 1; });
 	uint32_t recordBudget = GrassPolicy::kRecordMaintenanceBytes;
 	PrepareRecordPool(recordBudget);
 	if (!recordTransfer)
@@ -4065,8 +4062,10 @@ void GrassBucketRenderer::Impl::UploadCulling()
 		}
 	}
 
-	cullInputCPU.clear();
-	cullInputCPU.reserve(slots);
+	sharedCullInputCPU.clear();
+	sharedCullViewCPU.clear();
+	sharedCullInputCPU.reserve(slots);
+	sharedCullViewCPU.reserve(slots);
 	for (const auto* bucket : cullingBuckets) {
 		const auto& plan = bucket->plan;
 		const auto& params = plan.params;
@@ -4088,43 +4087,29 @@ void GrassBucketRenderer::Impl::UploadCulling()
 		input.geometry[74] = params.projectionAsymptote[0];
 		input.geometry[75] = params.projectionAsymptote[1];
 		input.frustum.padding[0] = params.projectionModes;
-		cullInputCPU.push_back(input);
-	}
-	if (frameSettings.ShareCullViewConstants) {
-		sharedCullInputCPU.clear();
-		sharedCullViewCPU.clear();
-		sharedCullInputCPU.reserve(slots);
-		sharedCullViewCPU.reserve(slots);
-		for (const auto& input : cullInputCPU) {
-			SharedCullBucketInput compact{};
-			std::memcpy(compact.metadata.data(), &input, sizeof(compact.metadata));
-			GrassCullView::Shared shared{};
-			GrassCullView::Split(input.geometry, input.frustum.planes, shared, compact.view);
-			compact.view.valid = input.frustum.valid;
-			compact.view.projectionModes = input.frustum.padding[0];
-			// A different view remains exact and costs no more than an unshared descriptor.
-			if (sharedCullViewCPU.empty() || std::memcmp(&shared, &sharedCullViewCPU.front(), sizeof(shared)) != 0) {
-				compact.view.viewIndex = uint32_t(sharedCullViewCPU.size());
-				sharedCullViewCPU.push_back(shared);
-			}
-			sharedCullInputCPU.push_back(compact);
+		SharedCullBucketInput compact{};
+		std::memcpy(compact.metadata.data(), &input, sizeof(compact.metadata));
+		GrassCullView::Shared shared{};
+		GrassCullView::Split(input.geometry, input.frustum.planes, shared, compact.view);
+		compact.view.valid = input.frustum.valid;
+		compact.view.projectionModes = input.frustum.padding[0];
+		// A different view remains exact and costs no more than an unshared descriptor.
+		if (sharedCullViewCPU.empty() || std::memcmp(&shared, &sharedCullViewCPU.front(), sizeof(shared)) != 0) {
+			compact.view.viewIndex = uint32_t(sharedCullViewCPU.size());
+			sharedCullViewCPU.push_back(shared);
 		}
-		if (!cullInputs || cullInputs->desc.StructureByteStride != sizeof(SharedCullBucketInput) || cullInputs->desc.ByteWidth < slots * sizeof(SharedCullBucketInput))
-			cullInputs = Structured<SharedCullBucketInput>(std::bit_ceil(slots), false, true, "GrassOptimizations::CullBuckets");
-		if (!sharedCullViews || sharedCullViews->desc.ByteWidth < sharedCullViewCPU.size() * sizeof(GrassCullView::Shared))
-			sharedCullViews = Structured<GrassCullView::Shared>(std::bit_ceil(uint32_t(sharedCullViewCPU.size())), false, true, "GrassOptimizations::SharedCullViews");
-		Upload(context.get(), *cullInputs, sharedCullInputCPU.data(), sharedCullInputCPU.size() * sizeof(SharedCullBucketInput));
-		Upload(context.get(), *sharedCullViews, sharedCullViewCPU.data(), sharedCullViewCPU.size() * sizeof(GrassCullView::Shared));
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		if (diagnostics.load(std::memory_order_relaxed))
-			++cullingUploadMaps;
-#endif
-	} else {
-		sharedCullViews.reset();
-		if (!cullInputs || cullInputs->desc.StructureByteStride != sizeof(CullBucketInput) || cullInputs->desc.ByteWidth < slots * sizeof(CullBucketInput))
-			cullInputs = Structured<CullBucketInput>(std::bit_ceil(slots), false, true, "GrassOptimizations::CullBuckets");
-		Upload(context.get(), *cullInputs, cullInputCPU.data(), cullInputCPU.size() * sizeof(CullBucketInput));
+		sharedCullInputCPU.push_back(compact);
 	}
+	if (!cullInputs || cullInputs->desc.StructureByteStride != sizeof(SharedCullBucketInput) || cullInputs->desc.ByteWidth < slots * sizeof(SharedCullBucketInput))
+		cullInputs = Structured<SharedCullBucketInput>(std::bit_ceil(slots), false, true, "GrassOptimizations::CullBuckets");
+	if (!sharedCullViews || sharedCullViews->desc.ByteWidth < sharedCullViewCPU.size() * sizeof(GrassCullView::Shared))
+		sharedCullViews = Structured<GrassCullView::Shared>(std::bit_ceil(uint32_t(sharedCullViewCPU.size())), false, true, "GrassOptimizations::SharedCullViews");
+	Upload(context.get(), *cullInputs, sharedCullInputCPU.data(), sharedCullInputCPU.size() * sizeof(SharedCullBucketInput));
+	Upload(context.get(), *sharedCullViews, sharedCullViewCPU.data(), sharedCullViewCPU.size() * sizeof(GrassCullView::Shared));
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (diagnostics.load(std::memory_order_relaxed))
+		++cullingUploadMaps;
+#endif
 	if (!cullFrameParameters)
 		cullFrameParameters = std::make_unique<Buffer>(ConstantBufferDesc(sizeof(Parameters)), nullptr, "GrassOptimizations::CullFrameParameters");
 	Upload(context.get(), *cullFrameParameters, &cullingBuckets.front()->plan.params, sizeof(Parameters));
@@ -4147,18 +4132,14 @@ void GrassBucketRenderer::Impl::UploadCulling()
 
 void GrassBucketRenderer::Impl::RunCulling(const Bucket* recovery)
 {
-	std::vector<std::pair<const char*, const char*>> defines;
-	if (frameSettings.ShareCullViewConstants)
-		defines.emplace_back("GRASS_SHARED_CULL_VIEW", "1");
-	auto& selectedShader = frameSettings.ShareCullViewConstants ? sharedCullShader : cullShader;
-	auto shader = selectedShader.Get(L"Data\\Shaders\\GrassOptimizations\\GrassCullingBatchCS.hlsl", defines, "cs_5_0", "main", "GrassOptimizations::CullCS");
+	std::vector<std::pair<const char*, const char*>> defines{ { "GRASS_SHARED_CULL_VIEW", "1" } };
+	auto shader = cullShader.Get(L"Data\\Shaders\\GrassOptimizations\\GrassCullingBatchCS.hlsl", defines, "cs_5_0", "main", "GrassOptimizations::CullCS");
 	if (!shader)
 		throw std::runtime_error("Grass culling shader unavailable");
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	auto& selectedDiagnostic = frameSettings.ShareCullViewConstants ? sharedDiagnosticShader : diagnosticShader;
 	if (countersActive && diagnostics.load(std::memory_order_relaxed) && gpuCounters) {
 		defines.emplace_back("GRASS_DIAGNOSTICS", "1");
-		if (auto diagnostic = selectedDiagnostic.Get(L"Data\\Shaders\\GrassOptimizations\\GrassCullingBatchCS.hlsl", defines, "cs_5_0", "main", "GrassOptimizations::DiagnosticCullCS"))
+		if (auto diagnostic = diagnosticShader.Get(L"Data\\Shaders\\GrassOptimizations\\GrassCullingBatchCS.hlsl", defines, "cs_5_0", "main", "GrassOptimizations::DiagnosticCullCS"))
 			shader = diagnostic;
 	}
 #endif
@@ -4168,7 +4149,7 @@ void GrassBucketRenderer::Impl::RunCulling(const Bucket* recovery)
 	const std::array<ID3D11UnorderedAccessView*, 3> uavs{ cullBuffers.output->uav.get(), cullBuffers.extras->uav.get(), cullBuffers.arguments->uav.get() };
 	context->CSSetUnorderedAccessViews(0, UINT(uavs.size()), uavs.data(), nullptr);
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	auto counters = shader == selectedDiagnostic.get() ? gpuCounters->uav.get() : nullptr;
+	auto counters = shader == diagnosticShader.get() ? gpuCounters->uav.get() : nullptr;
 	context->CSSetUnorderedAccessViews(3, 1, &counters, nullptr);
 #endif
 	winrt::com_ptr<ID3D11Buffer> stereo;
@@ -4385,7 +4366,7 @@ void GrassBucketRenderer::Impl::EmitDraws(const Bucket& bucket)
 		winrt::com_ptr<ID3D11ShaderResourceView> texture;
 		context->PSGetShaderResources(0, 1, texture.put());
 		normalLength = textureCache.Get(context.get(), texture.get(), frame,
-			frameSettings.RetainTextureClassifications && !bucket.sources.empty() ?
+			!bucket.sources.empty() ?
 				std::weak_ptr<const void>(bucket.sources.front().queue) :
 				std::weak_ptr<const void>{});
 	}
@@ -4542,7 +4523,7 @@ void GrassBucketRenderer::DrawGroup(RE::BSGraphics::Renderer* renderer, RE::BSGr
 {
 	auto& self = *globals::features::grassOptimizations.GetRenderer().impl;
 	Bucket* mainBucket = nullptr;
-	if (self.frameSettings.RootTraversal && self.currentDrawObserved && self.currentMainPass &&
+	if (self.currentDrawObserved && self.currentMainPass &&
 		self.HasActiveDrawContext() && self.currentAdmission.bucket < self.buckets.size()) {
 		const PassKey key{ self.currentPass, globals::state->modifiedVertexDescriptor,
 			globals::state->modifiedPixelDescriptor, globals::state->permutationData.ExtraShaderDescriptor };
@@ -4689,7 +4670,7 @@ void GrassBucketRenderer::Impl::PollCounters()
 			++droppedSamples;
 	}
 	if (diagnostics.load(std::memory_order_relaxed) && !diagnosticShader.get()) {
-		std::vector<std::pair<const char*, const char*>> defines{ { "GRASS_DIAGNOSTICS", "1" } };
+		std::vector<std::pair<const char*, const char*>> defines{ { "GRASS_SHARED_CULL_VIEW", "1" }, { "GRASS_DIAGNOSTICS", "1" } };
 		diagnosticShader.Get(L"Data\\Shaders\\GrassOptimizations\\GrassCullingBatchCS.hlsl", defines, "cs_5_0", "main", "GrassOptimizations::DiagnosticCullCS");
 	}
 	countersActive = diagnostics.load(std::memory_order_relaxed) && diagnosticShader.get();

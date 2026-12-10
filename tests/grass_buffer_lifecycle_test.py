@@ -194,15 +194,14 @@ int main() {
         {
             const std::array<GrassRecordLayout::Range, 2> gaps{{{0, 10}, {20, 6}}};
             const std::array<uint32_t, 2> sizes{6, 10};
-            const auto first = GrassRecordLayout::Place(gaps, sizes, false);
-            const auto retry = GrassRecordLayout::Place(gaps, sizes, true);
-            Require(first == std::vector<uint32_t>{0, UINT32_MAX} && retry == std::vector<uint32_t>{20, 0},
+            const auto retry = GrassRecordLayout::Place(gaps, sizes);
+            Require(retry == std::vector<uint32_t>{20, 0},
                 "Alternative placement must use the original gaps before committing addresses");
             const std::array<uint32_t, 2> fits{10, 6};
-            Require(GrassRecordLayout::Place(gaps, fits, false) == GrassRecordLayout::Place(gaps, fits, true),
+            Require(GrassRecordLayout::Place(gaps, fits) == std::vector<uint32_t>{0, 20},
                 "A successful first placement must never be replaced");
             const std::array<uint32_t, 2> impossible{17, 1};
-            Require(GrassRecordLayout::Place(gaps, impossible, false) == GrassRecordLayout::Place(gaps, impossible, true),
+            Require(GrassRecordLayout::Place(gaps, impossible) == std::vector<uint32_t>{UINT32_MAX, 0},
                 "An unsuccessful retry must preserve the existing partial placement");
         }
 
@@ -485,7 +484,7 @@ public:
     static constexpr std::size_t kMaxTextures = 256;
     std::unordered_map<unsigned, Entry> entries;
     bool MakeRoom(uint32_t);
-    void EndFrame(uint32_t, bool);
+    void EndFrame(uint32_t);
 };
 METHODS
 int main() {
@@ -493,7 +492,7 @@ int main() {
     auto resident = std::make_shared<int>(0);
     for (unsigned i = 0; i < cache.kMaxTextures; ++i) cache.entries.emplace(i, GrassTextureCache::Entry{100, resident});
     Require(!cache.MakeRoom(100) && !cache.MakeRoom(101), "Active classifications must not churn at capacity");
-    cache.EndFrame(102, true);
+    cache.EndFrame(102);
     Require(cache.entries.size() == cache.kMaxTextures, "Resident classifications were not retained");
     cache.entries.at(0).lastFrame = 1;
     Require(cache.MakeRoom(102) && !cache.entries.contains(0), "Idle resident blocked a newly visible atlas");
@@ -501,13 +500,15 @@ int main() {
     cache.entries.emplace(256, GrassTextureCache::Entry{102, resident});
     cache.entries.at(1).lastFrame = 101;
     Require(cache.MakeRoom(102) && cache.entries.contains(256) && cache.entries.contains(1), "Evicted the active working set");
-    cache.EndFrame(103, false);
-    Require(cache.entries.size() == 1 && cache.entries.contains(256), "Disabling retention kept idle entries");
+    resident.reset();
+    cache.EndFrame(103);
+    Require(cache.entries.size() == 1 && cache.entries.contains(256), "Expired owners retained idle entries or evicted an active atlas");
+    resident = std::make_shared<int>(1);
     cache.entries.at(256).lastFrame = 0xFFFFFFFEu;
     for (unsigned i = 0; i < cache.kMaxTextures - 1; ++i) cache.entries.emplace(i, GrassTextureCache::Entry{0, resident});
     Require(cache.MakeRoom(1) && !cache.entries.contains(256), "Frame wrap prevented oldest-entry eviction");
     resident.reset();
-    cache.EndFrame(2, true);
+    cache.EndFrame(2);
     Require(cache.entries.empty(), "Expired owners pinned classifications");
 }
 '''.replace("METHODS", methods)

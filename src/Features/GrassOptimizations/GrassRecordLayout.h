@@ -12,7 +12,7 @@ namespace GrassRecordLayout
 
 	/** Plan new addresses without modifying live allocations or occupied ranges. */
 	inline std::vector<uint32_t> Place(std::span<const Range> freeRanges,
-		std::span<const uint32_t> sizes, bool tryBestFit)
+		std::span<const uint32_t> sizes)
 	{
 		const auto plan = [&](bool bestFit) {
 			std::vector<Range> gaps(freeRanges.begin(), freeRanges.end());
@@ -37,7 +37,7 @@ namespace GrassRecordLayout
 			return addresses;
 		};
 		auto first = plan(false);
-		if (tryBestFit && std::ranges::find(first, UINT32_MAX) != first.end()) {
+		if (std::ranges::find(first, UINT32_MAX) != first.end()) {
 			auto best = plan(true);
 			if (std::ranges::find(best, UINT32_MAX) == best.end())
 				return best;

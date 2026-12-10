@@ -110,7 +110,6 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
     for source, feature in (
         ("GrassCollision/CollisionUpdateCS.hlsl", "GrassCollision"),
         ("GrassOptimizations/GrassCullingCS.hlsl", "GrassOptimizations"),
-        ("GrassOptimizations/GrassCullingBatchCS.hlsl", "GrassOptimizations"),
         ("GrassOptimizations/DetectComplexCS.hlsl", "GrassOptimizations"),
         ("LightLimitFix/ClusterBuildingCS.hlsl", "LightLimitFix"),
         ("LightLimitFix/ClusterCullingCS.hlsl", "LightLimitFix"),
@@ -119,6 +118,7 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
         ("TerrainBlending/DepthBlend.hlsl", "TerrainBlending"),
     ):
         add(source, feature=feature)
+    add("GrassOptimizations/GrassCullingBatchCS.hlsl", [("GRASS_SHARED_CULL_VIEW", "1")], feature="GrassOptimizations")
     add("Utility.hlsl", [("RENDER_DEPTH", ""), ("OFFSET_DEPTH", "")], feature="TerrainBlending", profile="vs_5_0")
     for name, variants in (
         ("DetectCaptureLightingCS.hlsl", [(), (("REFLECTIONS", ""),)]),

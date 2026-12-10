@@ -182,6 +182,9 @@ class ShaderCompileIdentityTests(unittest.TestCase):
         features = {name: True for name in BUILDER.packaged_feature_directories(REPO)}
         for runtime in ("SE", "VR"):
             tasks = standalone.resolve_tasks(runtime, features, runtime + ";test-abi")
+            grass_batch = [task for task in tasks.values() if task["source"] == "GrassOptimizations/GrassCullingBatchCS.hlsl"]
+            self.assertEqual(len(grass_batch), 1)
+            self.assertIn(("GRASS_SHARED_CULL_VIEW", "1"), grass_batch[0]["defines"])
             self.assertGreater(len(tasks), 30)
             self.assertLessEqual(len(tasks), 4096)
             for task in tasks.values():

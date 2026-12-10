@@ -49,6 +49,9 @@ namespace FurShells
 	Texture2D<float4> TexDepth : register(t125);
 
 	static const float RootSlopeBias = 0.25;
+	static const float RootTexelAreaMin = 0.25;
+	static const float RootTexelAreaMax = 4.0;
+	static const float RootTexelConditioningMin = 0.25;
 
 	bool IsRootCovered(float4 rootPosition, uint eyeIndex)
 	{
@@ -60,27 +63,31 @@ namespace FurShells
 			float inverseDepth = rcp(rootPosition.w > 0.0 ? rootPosition.w : 1.0);
 			float2 uv = rootPosition.xy * inverseDepth * float2(0.5, -0.5) + 0.5;
 			float2 texel = uv;
+			float2 scaledDimensions = FrameBuffer::DynamicResolutionParams1.xy * float2(width, height);
+			float2 uvToTexel = scaledDimensions;
 #	if defined(VR)
 			texel.x = (texel.x + eyeIndex) * 0.5;
+			uvToTexel.x *= 0.5;
 #	endif
-			texel *= FrameBuffer::DynamicResolutionParams1.xy * float2(width, height);
-			// Derivatives must precede per-pixel validity branches and eye-boundary clamping.
-			float2 texelDx = ddx(texel);
-			float2 texelDy = ddy(texel);
+			texel *= scaledDimensions;
+			// Per-eye derivatives exclude eye selection, clamping and per-pixel validity branches.
+			float2 texelDx = ddx(uv) * uvToTexel;
+			float2 texelDy = ddy(uv) * uvToTexel;
 			float2 depthSlope = float2(ddx(rootPosition.w), ddy(rootPosition.w));
 			float2 inverseSlope = float2(ddx(inverseDepth), ddy(inverseDepth));
 			float determinant = texelDx.x * texelDy.y - texelDx.y * texelDy.x;
+			float maxStretch = max(dot(texelDx, texelDx), dot(texelDy, texelDy));
 			if (rootPosition.w > 0.0 && all(uv >= 0.0) && all(uv <= 1.0)) {
 				float2 sampleUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(Stereo::ConvertToStereoUV(uv, eyeIndex));
 #	if defined(VR)
 				sampleUV = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(sampleUV, eyeIndex, uint2(width, height), FrameBuffer::DynamicResolutionParams1.xy);
 #	endif
-				uint2 activeDimensions = min(max(uint2(float2(width, height) * FrameBuffer::DynamicResolutionParams1.xy), 1u), uint2(width, height));
+				uint2 activeDimensions = min(max(uint2(scaledDimensions), 1u), uint2(width, height));
 				int3 sampleCoord = int3(sampleUV * float2(width, height), 0);
 				sampleCoord.xy = clamp(sampleCoord.xy, int2(0, 0), int2(activeDimensions) - 1);
 				float rootDepth = rootPosition.w;
 				float slope = abs(depthSlope.x) + abs(depthSlope.y);
-				[flatten] if (determinant > 0.25 && determinant < 4.0)
+				[flatten] if (determinant > RootTexelAreaMin && determinant < RootTexelAreaMax && determinant > RootTexelConditioningMin * maxStretch)
 				{
 					// Reciprocal depth is affine across the projected root triangle, even at grazing angles.
 					float2 gradient = float2(inverseSlope.x * texelDy.y - inverseSlope.y * texelDx.y, inverseSlope.y * texelDx.x - inverseSlope.x * texelDy.x) / determinant;

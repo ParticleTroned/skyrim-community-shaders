@@ -170,6 +170,7 @@ struct DynamicCubemaps
 	ID3D11SamplerState* computeSampler = nullptr;
 	bool captureResourcesReady = true, stageReady = true;
 	unsigned captures = 0;
+	ID3D11ShaderResourceView* capturedScene = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> noopShader;
 	winrt::com_ptr<ID3D11ComputeShader> filterShader, encoderShader;
 	ID3D11ComputeShader* GetComputeShaderSpecularIrradiance() { return stageReady ? (filterShader ? filterShader.get() : noopShader.get()) : nullptr; }
@@ -178,13 +179,14 @@ struct DynamicCubemaps
 	bool SetupCompressionResources(const D3D11_TEXTURE2D_DESC&);
 	bool Irradiance(bool);
 	bool CompressToBC6H(bool);
-	void UpdateCubemap(void (*beforeRead)(void*) = nullptr, void* context = nullptr);
-	bool UpdateCubemapCapture(bool, void (*beforeRead)(void*), void* context)
+	void UpdateCubemap(ID3D11ShaderResourceView* scene, void (*beforeRead)(void*) = nullptr, void* context = nullptr);
+	bool UpdateCubemapCapture(bool, ID3D11ShaderResourceView* scene, void (*beforeRead)(void*), void* context)
 	{
 		if (!stageReady)
 			return false;
 		if (beforeRead)
 			beforeRead(context);
+		capturedScene = scene;
 		++captures;
 		return true;
 	}
@@ -366,23 +368,24 @@ namespace
 		cubemap.nextTask = Task::kCapture;
 		cubemap.nextCadenceTaskFrame = 20;
 		for (unsigned i = 0; i < 19; ++i)
-			cubemap.UpdateCubemap();
+			cubemap.UpdateCubemap(nullptr);
 		Require(calls.sharedBinds == 0 && cubemap.captures == 0, "Cadence-skipped frames still bound or captured");
 		bool materialized = false;
-		cubemap.UpdateCubemap([](void* flag) { *static_cast<bool*>(flag) = true; }, &materialized);
-		Require(calls.sharedBinds == 1 && cubemap.captures == 1 && materialized && cubemap.nextTask == Task::kInferrence, "Due capture did not retain its binding/callback/order");
+		const auto* expectedScene = cubemap.envTexture->srv.get();
+		cubemap.UpdateCubemap(cubemap.envTexture->srv.get(), [](void* flag) { *static_cast<bool*>(flag) = true; }, &materialized);
+		Require(calls.sharedBinds == 1 && cubemap.captures == 1 && materialized && cubemap.capturedScene == expectedScene && cubemap.nextTask == Task::kInferrence, "Due capture did not retain its binding/callback/order");
 		foveation = { false, true };
 		cubemap.nextTask = Task::kCapture2;
-		cubemap.UpdateCubemap();
+		cubemap.UpdateCubemap(nullptr);
 		Require(calls.sharedBinds == 1 && cubemap.nextTask == Task::kCapture, "Hidden reflection task still bound constants");
 		foveation = { true, false };
 		cubemap.MarkCubemapRefreshHighPriority();
-		cubemap.UpdateCubemap();
+		cubemap.UpdateCubemap(nullptr);
 		Require(calls.sharedBinds == 2 && cubemap.nextTask == Task::kInferrence, "Priority refresh was throttled");
 		cubemap.stageReady = false;
 		cubemap.nextTask = Task::kIrradiance;
 		const auto submitted = calls.submissions.size();
-		cubemap.UpdateCubemap();
+		cubemap.UpdateCubemap(nullptr);
 		Require(cubemap.nextTask == Task::kIrradiance && calls.submissions.size() == submitted, "Shader failure advanced or submitted the task");
 		cubemap.stageReady = true;
 		foveation = {};
@@ -390,7 +393,7 @@ namespace
 		cubemap.nextTask = Task::kCapture;
 		for (auto expected : { Task::kInferrence, Task::kIrradiance, Task::kBC6HCompress, Task::kCapture2,
 				 Task::kInferrence2, Task::kIrradiance2, Task::kBC6HCompress2, Task::kCapture }) {
-			cubemap.UpdateCubemap();
+			cubemap.UpdateCubemap(nullptr);
 			Require(cubemap.nextTask == expected, "Cubemap stage order changed");
 		}
 	}

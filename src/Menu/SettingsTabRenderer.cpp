@@ -526,6 +526,17 @@ void SettingsTabRenderer::RenderThemesTab()
 
 	// Static variables for popup state and new theme creation
 	static Util::ConfirmationPopup deleteThemePopup("Delete Theme", "", "Delete", "Cancel");
+	static Util::ConfirmationPopup switchThemePopup;
+	static std::string pendingTheme;
+	static std::string pendingSourceTheme;
+	static int lastThemeFrame = -2;
+	const int frame = ImGui::GetFrameCount();
+	if (lastThemeFrame != frame - 1) {
+		switchThemePopup = {};
+		pendingTheme.clear();
+		pendingSourceTheme.clear();
+	}
+	lastThemeFrame = frame;
 	static std::string pendingDeleteTheme;
 	static bool showCreateThemePopup = false;
 	static MenuUI::ActionFeedback createFeedback;
@@ -586,19 +597,44 @@ void SettingsTabRenderer::RenderThemesTab()
 		}
 	}
 
-	// Theme preset dropdown
-	if (ComboWithFont("##ThemePreset", &currentItem, items.data(), static_cast<int>(items.size()), Menu::FontRole::Body)) {
-		std::string selectedTheme = themes[currentItem].name;
-		if (selectedTheme != currentThemePreset) {
-			if (globals::menu->LoadThemePreset(selectedTheme)) {
-				currentThemePreset = selectedTheme;
-				showUpdateFeedback = false;
-				feedback = {};
-			} else {
-				currentItem = -1;
-				feedback = { "Could not apply the selected theme. Your current appearance is retained.", true };
+	const auto applyTheme = [&](const std::string& selectedTheme) {
+		if (!globals::menu->LoadThemePreset(selectedTheme)) {
+			feedback = { "Could not apply the selected theme. Your current appearance is retained.", true };
+			return false;
+		}
+		currentThemePreset = selectedTheme;
+		currentItem = -1;
+		for (size_t i = 0; i < themes.size(); ++i) {
+			if (themes[i].name == currentThemePreset) {
+				currentItem = static_cast<int>(i);
+				break;
 			}
 		}
+		showUpdateFeedback = false;
+		feedback = {};
+		return true;
+	};
+	const auto requestThemeSwitch = [&](const std::string& selectedTheme) {
+		// A cached display result must never authorize discarding theme edits.
+		globals::menu->RequestThemeDirtyCheck();
+		if (globals::menu->HasUnsavedTheme()) {
+			pendingTheme = selectedTheme;
+			pendingSourceTheme = currentThemePreset;
+			switchThemePopup = Util::ConfirmationPopup("Discard Theme Changes",
+				"Switching themes discards your unsaved theme changes.", "Discard & Switch", "Cancel");
+			switchThemePopup.Request();
+			return false;
+		}
+		return applyTheme(selectedTheme);
+	};
+
+	// Theme preset dropdown
+	const int previousItem = currentItem;
+	if (ComboWithFont("##ThemePreset", &currentItem, items.data(), static_cast<int>(items.size()), Menu::FontRole::Body)) {
+		const std::string selectedTheme = themes[currentItem].name;
+		currentItem = previousItem;
+		if (selectedTheme != currentThemePreset)
+			requestThemeSwitch(selectedTheme);
 	}
 
 	if (ImGui::Button("Refresh")) {
@@ -606,12 +642,11 @@ void SettingsTabRenderer::RenderThemesTab()
 		// Ensure a valid theme is still selected
 		const auto* themeInfo = themeManager->GetThemeInfo(currentThemePreset);
 		if (!themeInfo && !currentThemePreset.empty()) {
-			if (globals::menu->LoadThemePreset("Default")) {
-				currentThemePreset = "Default";
+			const bool switched = requestThemeSwitch("Default");
+			if (switchThemePopup.IsOpen())
+				feedback = { "The selected theme is missing. Your current edits are retained until you confirm switching to Default." };
+			else if (switched)
 				feedback = { "The selected theme is missing. Default has been applied." };
-			} else {
-				feedback = { "The selected theme is missing and Default could not load. Your current appearance is retained.", true };
-			}
 		}
 
 		currentItem = -1;
@@ -889,14 +924,23 @@ void SettingsTabRenderer::RenderThemesTab()
 			auto result = Util::FileHelpers::SafeDelete(target->filePath, "Theme '" + pendingDeleteTheme + "'");
 			if (result.success) {
 				themeManager->RefreshThemes();
-				if (globals::menu->GetSettings().SelectedThemePreset == pendingDeleteTheme &&
-					!globals::menu->LoadThemePreset("Default"))
-					feedback = { "Theme deleted, but Default could not load. Your current appearance is retained.", true };
+				if (globals::menu->GetSettings().SelectedThemePreset == pendingDeleteTheme)
+					requestThemeSwitch("Default");
 			} else {
 				feedback = { result.errorMessage, true };
 			}
 		}
 		pendingDeleteTheme.clear();
+	}
+	if (switchThemePopup.Draw()) {
+		if (globals::menu->GetSettings().SelectedThemePreset == pendingSourceTheme)
+			applyTheme(pendingTheme);
+		else
+			feedback = { "The current theme changed while confirmation was open. Select the theme again.", true };
+	}
+	if (!switchThemePopup.IsOpen()) {
+		pendingTheme.clear();
+		pendingSourceTheme.clear();
 	}
 }
 

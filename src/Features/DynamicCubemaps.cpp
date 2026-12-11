@@ -1107,8 +1107,10 @@ void DynamicCubemaps::SetupResourcesImpl()
 	GetComputeShaderDetectLighting(true);
 	GetComputeShaderUpdate();
 	GetComputeShaderUpdateReflections();
+	GetComputeShaderUpdateFakeReflections();
 	GetComputeShaderInferrence();
 	GetComputeShaderInferrenceReflections();
+	GetComputeShaderInferrenceFakeReflections();
 	GetComputeShaderSpecularIrradiance();
 	GetComputeShaderBC6HEncode();
 

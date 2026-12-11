@@ -32,7 +32,7 @@ following:
 
 `tools/standalone_shader_cache.py` adds helper requests using the existing
 runtime keys, compiler flags and macro serialization. Its inventory covers
-Dynamic Cubemaps, lighting, grass collision/culling, skylighting, terrain,
+Dynamic Cubemaps, lighting, Basic/Advanced grass collision, grass culling, skylighting, terrain,
 subsurface scattering, volumetric shadows, sharpening, deferred composition and shared
 depth/menu helpers. SSGI includes all three resolutions and AO/GI resource
 modes with each runtime's default temporal/adaptive policy. Screen-space
@@ -45,6 +45,7 @@ filtered engine inventory, using the same admission rules as the native
 paraboloid path. The helper inventory also covers grass batch culling and
 the fullscreen, encoding, underwater-mask and VR periphery/submit shaders
 used by upscaling. It excludes DevBench-only variants.
+Both underwater depth-of-field fog-input stages are included for SE/AE and VR.
 
 The builder derives active features from each cache's `Info.ini`, verifies
 source/include content, and puts the additional records in the existing

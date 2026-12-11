@@ -89,6 +89,8 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
             add(source, feature="ReverseZ", profile=profile)
     for source in ("CopyShadowDataCS.hlsl", "Common/DepthPyramidBaseCS.hlsl", "Common/DepthPyramidSPD.hlsl"):
         add(source)
+    for profile in ("vs_5_0", "ps_5_0"):
+        add("UnderwaterFogToDepthOfField.hlsl", profile=profile)
     add("Common/DepthPyramidBaseCS.hlsl", [("BASE_REDUCTION", "4")])
     add("Common/Glints/noisegen.cs.hlsl")
     for source, profile, entry in (
@@ -109,6 +111,7 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
             add("Upscaling/" + source, feature="Upscaling")
     for source, feature in (
         ("GrassCollision/CollisionUpdateCS.hlsl", "GrassCollision"),
+        ("GrassCollision/BasicCollisionUpdateCS.hlsl", "GrassCollision"),
         ("GrassOptimizations/GrassCullingCS.hlsl", "GrassOptimizations"),
         ("GrassOptimizations/DetectComplexCS.hlsl", "GrassOptimizations"),
         ("LightLimitFix/ClusterBuildingCS.hlsl", "LightLimitFix"),

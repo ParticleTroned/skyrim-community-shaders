@@ -98,7 +98,6 @@ namespace CSX::RenderMap
 			return ControlStatus::kCaptureNotFound;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		GetRuntime().RequestGpuTimingDrain();
-		if (globals::profiler) globals::profiler->SetRenderMapCaptureActive(false);
 		if (!GetRuntime().GpuTimingsReady()) return ControlStatus::kDraining;
 #endif
 

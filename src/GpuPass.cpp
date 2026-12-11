@@ -58,8 +58,7 @@ ScopedGpuPass::ScopedGpuPass(std::string_view a_name, const Util::PassTimingHand
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	crashDiagnosticPass = CSX::Diagnostics::GpuCrash::BeginPass(a_name);
 #endif
-	// RenderMap may provide the detail-only timing handle below.
-auto* profiler = globals::profiler;
+	auto* profiler = globals::profiler;
 	auto* state = globals::state;
 	auto timingCapture = a_capture;
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -69,6 +68,11 @@ auto* profiler = globals::profiler;
 		else
 			timingCapture = CSX::RenderMap::GetRuntime().BeginGpuTiming(a_name);
 	}
+#endif
+	if (detailOnly && !timingCapture)
+		return;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	stutterScope.emplace(a_name);
 #endif
 	if (profiler)
 		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, timingCapture) : profiler->BeginPass(a_name, false, timingCapture);

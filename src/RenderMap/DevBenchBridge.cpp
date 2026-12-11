@@ -607,14 +607,28 @@ namespace
 				// These are the latest resolved samples, not per-event timings or capture-aligned data.
 				if (globals::profiler && globals::profiler->IsUserEnabled()) {
 					json timings = json::array();
-					for (const auto& timer : globals::profiler->GetResults(false)) {
-						if (!timer.activeGpu && !timer.activeCpu)
+					for (const auto& timer : globals::profiler->GetResults()) {
+						if (!timer.hasGpu && !timer.hasCpu)
 							continue;
-						json item = { { "name", timer.name }, { "gpuAvailable", timer.activeGpu }, { "cpuAvailable", timer.activeCpu } };
-						if (timer.activeGpu)
-							item["gpuSelfMs"] = timer.gpuTimeMs;
-						if (timer.activeCpu)
-							item["cpuSelfMs"] = timer.cpuTimeMs;
+						json item = {
+							{ "name", timer.name },
+							{ "gpuActiveLatestFrame", timer.activeGpu },
+							{ "cpuActiveLatestFrame", timer.activeCpu },
+						};
+						if (timer.hasGpu) {
+							item["gpuLatestSelfMs"] = timer.gpuTimeMs;
+							item["gpuAverageSelfMs"] = timer.avgMs;
+							item["gpuP95SelfMs"] = timer.p95Ms;
+							item["gpuP99SelfMs"] = timer.p99Ms;
+							item["gpuHistorySamples"] = timer.historyCount;
+						}
+						if (timer.hasCpu) {
+							item["cpuLatestSelfMs"] = timer.cpuTimeMs;
+							item["cpuAverageSelfMs"] = timer.cpuAvgMs;
+							item["cpuP95SelfMs"] = timer.cpuP95Ms;
+							item["cpuP99SelfMs"] = timer.cpuP99Ms;
+							item["cpuHistorySamples"] = timer.cpuHistoryCount;
+						}
 						timings.push_back(std::move(item));
 					}
 					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
@@ -622,7 +636,7 @@ namespace
 					{ "source", "CSX Profiler latest resolved sample at RenderMap stop" },
 					{ "captureAligned", false },
 					{ "profilerFrame", globals::profiler->GetCapturedFrameCount() },
-					{ "semantics", "latest resolved GPU and CPU self-time sample per timer; this sample may predate RenderMap stop" },
+					{ "semantics", "latest sample and retained-history mean/p95/p99 self-time per timer; history may include frames before this RenderMap capture" },
 					{ "timers", std::move(timings) },
 					};
 				} else {

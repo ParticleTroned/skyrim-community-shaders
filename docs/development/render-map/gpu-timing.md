@@ -8,11 +8,11 @@ This extension adds a DevBench-only bridge from the existing CSX profiler into R
 - RenderMap requests the next profiler capture frame when a capture starts and while instrumented pass scopes execute.
 - Spot and omnidirectional native shadow-map generation receive explicit GPU pass scopes. Directional shadow generation already had one.
 - Immediate-context draws and dispatches are sampled at 1/128, with at most eight samples per known CPU frame. A sampled boundary can prime the next profiler frame when the profiler is enabled but not yet capturing. They are aggregated under `RenderMap::SampledDrawDispatch`; they are not individually joined to draw events.
-- At RenderMap stop, the manifest receives `extensions.csx.profilerTimingSnapshot` containing the latest resolved profiler self-time sample for timers active in the last resolved profiler frame.
+- At RenderMap stop, the manifest receives `extensions.csx.profilerTimingSnapshot` containing the latest resolved profiler self-time sample and retained-history mean/p95/p99 for each timer.
 
 ## Important interpretation limits
 
-The timing snapshot is a profiler-history snapshot taken at RenderMap stop. It is explicitly marked `captureAligned: false`: the latest resolved profiler sample may predate the RenderMap stop and is not guaranteed to cover exactly the structural capture window. It must not be treated as per-event timing or summed across nested inclusive regions.
+The timing snapshot is a profiler-history snapshot taken at RenderMap stop. It is explicitly marked `captureAligned: false`: the latest resolved sample may predate RenderMap stop, and the rolling mean/p95/p99 can include profiler frames from before the structural capture window. The `*ActiveLatestFrame` flags and history sample counts must be considered when interpreting intermittent passes. It must not be treated as per-event timing or summed across nested inclusive regions.
 
 The profiler must already be enabled. RenderMap does not silently change the user's profiler-enabled setting. If the profiler is disabled, the manifest reports `availability: unavailable` and `reason: profiler_not_enabled`.
 

@@ -2877,6 +2877,7 @@ if(BUILD_CONTROLLER_TESTS)
 
     include("${PROJECT_SOURCE_DIR}/tests/virtual_function_hook.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/engine_overflow_guards.cmake")
+    include("${PROJECT_SOURCE_DIR}/tests/facegen_copy.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/light_list_search.cmake")
     add_controller_test(
         light_attach_gate_test

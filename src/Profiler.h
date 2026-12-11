@@ -436,7 +436,7 @@ private:
 	static constexpr std::uint32_t kMaximumRenderMapEventTimings = 4800;
 	std::atomic_bool renderMapTimingCapture{ false };
 	std::atomic_bool renderMapTimingDrain{ false };
-	std::atomic_uint32_t pendingRenderMapEventTimings{ 0 };
+	std::atomic<std::uint32_t> pendingRenderMapEventTimings{ 0 };
 	mutable std::mutex renderMapTimingMutex;
 	RenderMapTimingSnapshot renderMapTimingSnapshot;
 	bool renderMapTimingSnapshotAvailable = false;

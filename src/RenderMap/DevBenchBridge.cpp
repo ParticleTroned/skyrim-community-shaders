@@ -596,6 +596,9 @@ namespace
 			if (status != ControlStatus::kSuccess)
 				return ControlFailure(a_args, status);
 			captureId = capture->descriptor.captureId;
+			const auto timingSnapshot = globals::profiler ? globals::profiler->GetRenderMapTimingSnapshot() : nullptr;
+			if (globals::profiler)
+				globals::profiler->SetRenderMapTimingCapture(false);
 
 			std::lock_guard lock(g_artifactMutex);
 			PruneArtifactState(captureId);
@@ -608,9 +611,6 @@ namespace
 				auto artifactContext = context->second;
 				// Profiler histories are sampled independently of RenderMap's QPC event stream.
 				// These are the latest resolved samples, not per-event timings or capture-aligned data.
-				const auto timingSnapshot = globals::profiler ? globals::profiler->GetRenderMapTimingSnapshot() : nullptr;
-				if (globals::profiler)
-					globals::profiler->SetRenderMapTimingCapture(false);
 				if (timingSnapshot) {
 					json timings = json::array();
 					for (const auto& timer : *timingSnapshot) {

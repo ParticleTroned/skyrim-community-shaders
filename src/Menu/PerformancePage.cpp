@@ -19,6 +19,7 @@
 #include "SettingsSerialization.h"
 #include "State.h"
 #include "Utils/FileSystem.h"
+#include "Utils/HardwareProfile.h"
 #include "Utils/RuntimeToggle.h"
 #include "Utils/UI.h"
 #include "WeatherManager.h"
@@ -27,6 +28,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <format>
 #include <stdexcept>
 #include <vector>
 
@@ -297,6 +299,26 @@ namespace MenuUI::PerformancePage
 
 		void DrawPresets()
 		{
+			if (const auto hardware = Util::Hardware::Get()) {
+				SectionHeading("Hardware assessment");
+				ImGui::Text("Rendering recommendation: %s", hardware->inventory.gpu.valid ? Util::Hardware::Name(hardware->rendering) : "Waiting for GPU");
+				Util::AddTooltip("Estimated from the rendering GPU, with a CPU downgrade at tier boundaries. This assessment does not change settings.");
+				if (ImGui::CollapsingHeader("Detected hardware")) {
+					ImGui::TextWrapped("GPU: %s (%s)", hardware->inventory.gpu.name.empty() ? "Unavailable" : hardware->inventory.gpu.name.c_str(), Util::Hardware::Name(hardware->gpu.form));
+					ImGui::TextWrapped("CPU: %s (%s)", hardware->inventory.cpu.name.empty() ? "Unavailable" : hardware->inventory.cpu.name.c_str(), hardware->cpu.matched ? Util::Hardware::Name(hardware->cpu.tier) : "Unclassified");
+					const auto capacity = [](std::uint64_t bytes) {
+						return bytes ? std::format("{:.1f} GiB", static_cast<double>(bytes) / Util::Hardware::GiB) : std::string("Unavailable");
+					};
+					ImGui::Text("Dedicated VRAM: %s", capacity(hardware->inventory.gpu.dedicatedBytes).c_str());
+					Util::AddTooltip("Memory on the rendering GPU. Shared system memory is excluded; capacity does not raise the rendering tier.");
+					ImGui::Text("RAM: %s installed, %s usable", capacity(hardware->inventory.installedRamBytes).c_str(),
+						capacity(hardware->inventory.usableRamBytes).c_str());
+					ImGui::Text("Texture-memory recommendation: %s", Util::Hardware::Name(hardware->textureMemory));
+					Util::AddTooltip("Performance at 12 GiB or less, Balanced above 12 through 16 GiB, and Quality above 16 GiB. Unknown or unconfirmed dedicated memory uses Performance.");
+					DetailNote(hardware->reason.c_str());
+				}
+			}
+
 			std::array choices{
 				Choice{ "performance", "Performance", "Prioritise frame time.", "Click to apply unified Performance switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
 				Choice{ "balanced", "Balanced", "Balance cost and quality.", "Click to apply unified Balanced switches, upscaling and feature-owned presets. Save CSX settings to keep them." },

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Utils/HardwareProfile.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -9,7 +10,7 @@
 
 namespace PerformanceProfiles
 {
-	inline constexpr std::array<std::string_view, 4> Names{ "Performance", "Balanced", "Quality", "MyPerformance" };
+	inline constexpr std::array<std::string_view, 4> Names{ Util::Hardware::TierNames[0], Util::Hardware::TierNames[1], Util::Hardware::TierNames[2], "MyPerformance" };
 
 	/** Bound portable feature documents before passing them to native settings loaders. */
 	inline bool ValidateSettings(const nlohmann::json& value, unsigned depth = 0)

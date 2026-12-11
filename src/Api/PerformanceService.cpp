@@ -12,6 +12,7 @@
 #include "Menu/PerformanceResultsUI.h"
 #include "Menu/PerformanceTuningRenderer.h"
 #include "Profiler.h"
+#include "Utils/HardwareProfile.h"
 
 #include <SKSE/SKSE.h>
 #include <mutex>
@@ -86,6 +87,11 @@ namespace
 		if (const auto mismatch = BuildProvenance::ValidateExpectedBuild(request))
 			return foundation.MakeError(request, "producer_mismatch", "Loaded CSX does not match expectedBuildId.");
 		const auto invoke = [&](const json& command) {
+			if (command.at("action") == "hardware_status") {
+				auto response = foundation.MakeEnvelope(command, true);
+				response["result"] = Util::Hardware::Inspect();
+				return response;
+			}
 			const auto run = [command] { return Execute(command); };
 			auto result = Api::IsRuntimeMainThread() ? run() : Api::RunDevBenchMainThreadTask(SKSE::GetTaskInterface(), run);
 			if (result.contains("error") && !result.contains("accepted"))

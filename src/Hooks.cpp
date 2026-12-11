@@ -18,6 +18,7 @@
 #include "Utils/D3DContextProtection.h"
 #include "Utils/ExternalEmittance.h"
 #include "Utils/GraphicsDriverInfo.h"
+#include "Utils/HardwareProfile.h"
 #include "Utils/NvidiaBindingWorkaround.h"
 #include "Utils/TracyVRFrameTiming.h"
 #include "Utils/VRLoadingMenuClear.h"
@@ -406,8 +407,14 @@ namespace
 				return;
 			}
 
+			if (std::find(std::begin(description.Description), std::end(description.Description), L'\0') == std::end(description.Description)) {
+				logger::info("[GPU] Adapter information unavailable: unterminated adapter name.");
+				return;
+			}
+
 			// UI identity comes from the renderer even when optional backends or logging are disabled.
 			globals::state->SetAdapterDescription(description.Description);
+			Util::Hardware::InitializeGraphics(description);
 			if (!spdlog::should_log(spdlog::level::info))
 				return;
 

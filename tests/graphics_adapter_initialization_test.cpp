@@ -32,7 +32,7 @@ namespace globals
 
 namespace
 {
-	unsigned publicDriverQueries = 0;
+	unsigned publicDriverQueries = 0, hardwareQueries = 0;
 
 	void Require(bool a_condition, const char* a_message)
 	{
@@ -119,6 +119,11 @@ namespace Util
 	}
 }
 
+namespace Util::Hardware
+{
+	void InitializeGraphics(const DXGI_ADAPTER_DESC&) { ++hardwareQueries; }
+}
+
 namespace
 {
 #define ID3D11Device Device
@@ -145,6 +150,8 @@ int main(int a_argc, char** a_argv)
 		wcscpy_s(adapter.description.Description, scenario == "unicode" ? L"GPU \U0001F680" : L"Rendering GPU");
 		if (scenario == "empty")
 			adapter.description.Description[0] = L'\0';
+		if (scenario == "unterminated")
+			std::fill(std::begin(adapter.description.Description), std::end(adapter.description.Description), L'x');
 		adapter.descriptionResult = scenario == "description_failure" ? E_FAIL : S_OK;
 		adapter.driverResult = scenario == "driver_failure" ? E_FAIL : S_OK;
 		DxgiDevice dxgiDevice;
@@ -156,7 +163,7 @@ int main(int a_argc, char** a_argv)
 
 		InitializeGraphicsAdapterInfoOnce(scenario == "null_device" ? nullptr : &device);
 		const bool discoveryFailed = scenario == "null_device" || scenario == "device_failure" ||
-		                             scenario == "adapter_failure" || scenario == "description_failure";
+		                             scenario == "adapter_failure" || scenario == "description_failure" || scenario == "unterminated";
 		if (discoveryFailed) {
 			Require(globals::state->adapterDescription == "previous adapter", "Failed discovery must retain known GPU identity");
 			Require(publicDriverQueries == 0 && adapter.driverQueries == 0, "Failed discovery must not query drivers");
@@ -185,6 +192,7 @@ int main(int a_argc, char** a_argv)
 					adapter.descriptionQueries == descriptionQueries && output.str() == logged,
 			"Repeated initialization must not repeat discovery or diagnostics");
 		Require(dxgiDevice.references == 1 && adapter.references == 1, "Discovery must release borrowed COM references on every path");
+		Require(hardwareQueries == (globals::state->adapterDescription == "previous adapter" ? 0u : 1u), "Hardware capture follows a valid adapter even when info logging is disabled");
 		std::cout << "Graphics adapter initialization passed: " << scenario << '\n';
 		return 0;
 	} catch (const std::exception& a_error) {

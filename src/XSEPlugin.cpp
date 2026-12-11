@@ -35,6 +35,7 @@
 #include "ProfilerDevBenchBridge.h"
 #include "TruePBR.h"
 #include "Utils/EditorIDCache.h"
+#include "Utils/HardwareProfile.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/NvPerf.h"
 #	include "Diagnostics/EngineStutterMonitor.h"
@@ -164,6 +165,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	MenuUI::PerformanceResultsPage::GetStore();
 	logger::info("Loaded {} {}", Plugin::NAME, Plugin::BUILD_LABEL);
 	BuildProvenance::LogRuntimeIdentity();
+	Util::Hardware::InitializeHost();
 	Util::LogSystemMemory("startup");
 	SKSE::Init(a_skse, { .log = false, .trampoline = true, .trampolineSize = kTrampolineCapacity });
 	return Load();

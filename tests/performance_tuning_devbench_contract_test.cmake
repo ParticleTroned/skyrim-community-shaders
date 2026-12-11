@@ -33,6 +33,7 @@ if(_descriptor_error OR NOT _descriptor_type STREQUAL "OBJECT")
 endif()
 
 foreach(_schema_contract IN ITEMS
+    "hardware_status"
     "results_status"
     "refresh_results"
     "load_result"
@@ -92,6 +93,20 @@ foreach(_schema_contract IN ITEMS
         )
     endif()
 endforeach()
+
+string(FIND "${_bridge}" "Util::Hardware::DescriptionSchema()" _hardware_schema)
+if(_hardware_schema EQUAL -1)
+    message(FATAL_ERROR "Hardware inspection must register the shared output schema")
+endif()
+
+string(JSON _hardware_keys GET "${_descriptor}" inputSchema allOf 1 then propertyNames enum)
+string(JSON _hardware_key_count LENGTH "${_hardware_keys}")
+string(JSON _hardware_action_key GET "${_hardware_keys}" 0)
+string(JSON _hardware_build_key GET "${_hardware_keys}" 1)
+if(NOT _hardware_key_count EQUAL 2 OR NOT _hardware_action_key STREQUAL "action" OR
+    NOT _hardware_build_key STREQUAL "expectedBuildId")
+    message(FATAL_ERROR "Hardware inspection must reject mutation parameters")
+endif()
 
 foreach(_rejection_field IN ITEMS errorCode message)
     string(JSON _rejection_type ERROR_VARIABLE _rejection_type_error GET

@@ -350,7 +350,18 @@ Rollback touches only changed choices and reports native restoration failures
 without claiming success. Choice status covers switches, upscaling and named
 presets; it does not assert equality of every custom setting.
 
-Production builds expose `csx.performance` 1.0 through the public registry
+The read-only `hardware_status` action (performance API 1.1, schema 2) returns
+`result.hardware`: cached CPU/GPU identity, desktop/laptop classification,
+RAM/VRAM capacity, policy version and separate rendering/texture-memory
+recommendations. It needs no active measurement or initialized menu and
+never queries drivers or applies presets. The developer performance tool
+exposes the same action and hardware schema. Unknown models and power limits
+remain explicit; recommendations are hardware estimates, not measured FPS.
+Known discrete VRAM is classified independently of desktop/laptop detection;
+unknown or integrated memory is never treated as a dedicated VRAM budget.
+The developer action accepts only `action` and optional `expectedBuildId`.
+
+Production builds expose `csx.performance` 1.1 through the public registry
 in `include/VRAPI/CSserviceapi.h`. `CSperformanceapi.h` defines its bounded
 JSON transport. Requests require `contractMajor: 1`, `clientId`, `commandId`
 and `action`; `expectedBuildId` can pin the loaded producer. Reuse a command

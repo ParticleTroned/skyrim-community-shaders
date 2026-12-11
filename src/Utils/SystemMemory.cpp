@@ -64,14 +64,26 @@ namespace Util
 		};
 	}
 
+	std::optional<std::uint64_t> QueryInstalledPhysicalMemory() noexcept
+	{
+		ULONGLONG installedKiB = 0;
+		if (!::GetPhysicallyInstalledSystemMemory(&installedKiB))
+			return std::nullopt;
+		if (installedKiB == 0 || installedKiB > std::numeric_limits<std::uint64_t>::max() / 1024u) {
+			::SetLastError(ERROR_INVALID_DATA);
+			return std::nullopt;
+		}
+		return installedKiB * 1024u;
+	}
+
 	void LogSystemMemory(std::string_view a_context)
 	{
 		if (!spdlog::should_log(spdlog::level::info))
 			return;
 
-		ULONGLONG installedKiB = 0;
-		if (::GetPhysicallyInstalledSystemMemory(&installedKiB)) {
-			SPDLOG_INFO("[Memory][{}] Installed RAM={} MiB.", a_context, installedKiB / 1024u);
+		const auto installed = QueryInstalledPhysicalMemory();
+		if (installed) {
+			SPDLOG_INFO("[Memory][{}] Installed RAM={} MiB.", a_context, *installed / kMiB);
 		} else {
 			SPDLOG_INFO("[Memory][{}] Installed RAM unavailable: Windows error {}.", a_context, ::GetLastError());
 		}

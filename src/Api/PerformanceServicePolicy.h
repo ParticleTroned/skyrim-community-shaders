@@ -8,12 +8,12 @@
 namespace CSX::Api::PerformancePolicy
 {
 	inline constexpr std::array actions{
-		"status", "start_quick_scan", "start_quick_scan_batch", "start_feature_cost",
+		"status", "hardware_status", "start_quick_scan", "start_quick_scan_batch", "start_feature_cost",
 		"start_feature_costs", "start_upscaling_sweep", "set_feature_enabled", "cancel",
 		"results_status", "refresh_results", "load_result", "export_result", "export_session", "retry_results"
 	};
 
-	inline bool ReadOnly(std::string_view action) { return action == "status" || action == "results_status"; }
+	inline bool ReadOnly(std::string_view action) { return action == "status" || action == "results_status" || action == "hardware_status"; }
 
 	/** Fail before dispatch for unknown actions, mistyped values or out-of-scope fields. */
 	inline const char* Validate(const nlohmann::json& request)

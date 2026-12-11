@@ -13,6 +13,7 @@ namespace
 	PERFORMANCE_INFORMATION performance{};
 	bool performanceAvailable = true;
 	bool installedAvailable = true;
+	ULONGLONG fixtureInstalledKiB = 32ull * 1024ull * 1024ull;
 	bool pagefilesAvailable = true;
 	DWORD pageSize = 4096;
 	std::array<ENUM_PAGE_FILE_INFORMATION, 2> fixturePagefiles{};
@@ -34,7 +35,7 @@ namespace
 			::SetLastError(ERROR_INVALID_DATA);
 			return FALSE;
 		}
-		*a_result = 32ull * 1024ull * 1024ull;
+		*a_result = fixtureInstalledKiB;
 		return TRUE;
 	}
 
@@ -76,6 +77,15 @@ namespace
 int main()
 {
 	try {
+		Require(Util::QueryInstalledPhysicalMemory() == 32ull * 1024ull * 1024ull * 1024ull, "Installed RAM converts KiB to bytes");
+		fixtureInstalledKiB = 0;
+		Require(!Util::QueryInstalledPhysicalMemory() && GetLastError() == ERROR_INVALID_DATA, "Zero RAM is unavailable");
+		fixtureInstalledKiB = std::numeric_limits<ULONGLONG>::max();
+		Require(!Util::QueryInstalledPhysicalMemory() && GetLastError() == ERROR_INVALID_DATA, "Installed RAM conversion cannot overflow");
+		fixtureInstalledKiB = 32ull * 1024ull * 1024ull;
+		installedAvailable = false;
+		Require(!Util::QueryInstalledPhysicalMemory(), "Failed installed RAM query is unavailable");
+		installedAvailable = true;
 		performance.PageSize = 4096;
 		performance.CommitTotal = 12ull * 1024ull * 256ull;
 		performance.CommitLimit = 48ull * 1024ull * 256ull;

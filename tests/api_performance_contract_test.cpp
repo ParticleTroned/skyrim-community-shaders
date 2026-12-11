@@ -21,6 +21,13 @@ int main()
 {
 	const json base{ { "contractMajor", 1 }, { "clientId", "test" }, { "commandId", "1" }, { "action", "status" } };
 	Require(!Api::PerformancePolicy::Validate(base));
+	auto hardware = base;
+	hardware["action"] = "hardware_status";
+	Require(!Api::PerformancePolicy::Validate(hardware));
+	Require(Api::PerformancePolicy::ReadOnly("hardware_status"));
+	hardware["enabled"] = true;
+	Require(Api::PerformancePolicy::Validate(hardware));
+
 	for (const json& invalid : { json{}, json::array(), json{ { "action", "status" } } })
 		Require(Api::PerformancePolicy::Validate(invalid));
 	for (const auto& patch : { json{ { "action", "unknown" } }, json{ { "contractMajor", 1.0 } },

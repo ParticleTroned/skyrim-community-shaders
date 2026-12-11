@@ -6,8 +6,8 @@
 #include "PerformanceFpsVR.h"
 #include "PerformancePage.h"
 #include "PerformanceResultsUI.h"
+#include "Utils/HardwareProfile.h"
 #include <cstring>
-#include <intrin.h>
 #include <set>
 
 #include <algorithm>
@@ -1094,18 +1094,8 @@ namespace
 		if (!g_savedRun.is_null())
 			return true;
 		try {
-			static const std::string processor = [] {
-				int info[4]{};
-				__cpuid(info, static_cast<int>(0x80000000));
-				if (static_cast<unsigned>(info[0]) < 0x80000004)
-					return std::string("Unavailable");
-				char name[49]{};
-				for (int i = 0; i < 3; ++i) {
-					__cpuid(info, static_cast<int>(0x80000002) + i);
-					std::memcpy(name + i * 16, info, 16);
-				}
-				return std::string(name);
-			}();
+			const auto hardware = Util::Hardware::Get();
+			const auto processor = hardware && !hardware->inventory.cpu.name.empty() ? hardware->inventory.cpu.name : std::string("Unavailable");
 			auto* player = RE::PlayerCharacter::GetSingleton();
 			auto* cell = player ? player->GetParentCell() : nullptr;
 			auto* location = player ? player->GetCurrentLocation() : nullptr;

@@ -1,24 +1,14 @@
 #include "ReflexBackend.h"
 #include "NvidiaComIdentity.h"
+#include "Utils/NvidiaApi.h"
 
 #include <array>
 #include <string_view>
 
 namespace
 {
-#include <nvapi_interface.h>
-
-	using QueryInterface = void*(__cdecl*)(unsigned int);
-
-	template <class T>
-	T Resolve(QueryInterface a_query, std::string_view a_name)
-	{
-		for (const auto& entry : nvapi_interface_table) {
-			if (entry.func == a_name)
-				return reinterpret_cast<T>(a_query(entry.id));
-		}
-		return nullptr;
-	}
+	using Util::NvidiaApi::QueryInterface;
+	using Util::NvidiaApi::Resolve;
 
 	constexpr std::array<uint64_t, 4> kRetryDelayMs{ 100, 250, 500, 1000 };
 

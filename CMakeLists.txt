@@ -4514,6 +4514,40 @@ if(BUILD_CONTROLLER_TESTS)
         dlss_provider_reuse_test
         PRIVATE "${_dlss_provider_reuse_test_dir}"
     )
+    add_controller_test(hardware_detection_test HardwareDetection tests/hardware_detection_test.cpp)
+    target_sources(
+        hardware_detection_test
+        PRIVATE
+            src/Utils/HardwareClassification.cpp
+            src/Utils/SystemMemory.cpp
+            src/Utils/NvidiaApi.cpp
+    )
+    target_include_directories(
+        hardware_detection_test
+        PRIVATE "${PROJECT_SOURCE_DIR}/extern/nvapi"
+    )
+    target_link_libraries(
+        hardware_detection_test
+        PRIVATE
+            CommonLibSSE::CommonLibSSE
+            nlohmann_json::nlohmann_json
+            spdlog::spdlog
+    )
+    target_compile_definitions(
+        hardware_detection_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+
+    add_controller_test(hardware_classification_test HardwareClassification tests/hardware_classification_test.cpp)
+    target_sources(
+        hardware_classification_test
+        PRIVATE src/Utils/HardwareClassification.cpp
+    )
+    target_link_libraries(
+        hardware_classification_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+
     add_controller_test(
         system_memory_test
         SystemMemory
@@ -4584,6 +4618,7 @@ if(BUILD_CONTROLLER_TESTS)
             device_failure
             adapter_failure
             description_failure
+            unterminated
             driver_failure
     )
         add_test(
@@ -5210,6 +5245,7 @@ if(BUILD_CONTROLLER_TESTS)
         reflex_backend_test
         PRIVATE
             src/Features/Upscaling/ReflexBackend.cpp
+            src/Utils/NvidiaApi.cpp
             "${_reflex_logging_header}"
     )
     target_include_directories(

@@ -480,18 +480,32 @@ bool Profiler::BeginRenderMapDrawSample(std::uint64_t a_eventSequence) noexcept
 			return false;
 		}
 		if (!BeginPass("RenderMap::SampledDrawDispatch", false)) {
-			eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kQueryUnavailable });
+			try {
+				eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kQueryUnavailable });
+			} catch (...) {
+				renderMapTimingSnapshot.eventTimingsTruncated = true;
+			}
 			return false;
 		}
 		if (activePassUsesGpu.empty() || !activePassUsesGpu.back() || !frameActive || frames[writeFrame].activeTimerStack.empty()) {
 			EndPass(false);
-			eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kQueryUnavailable });
+			try {
+				eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kQueryUnavailable });
+			} catch (...) {
+				renderMapTimingSnapshot.eventTimingsTruncated = true;
+			}
+			return false;
+		}
+		try {
+			eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kPending });
+		} catch (...) {
+			EndPass(false);
+			renderMapTimingSnapshot.eventTimingsTruncated = true;
 			return false;
 		}
 		auto& timer = frames[writeFrame].timers[frames[writeFrame].activeTimerStack.back()];
 		timer.renderMapEventSequence = a_eventSequence;
 		timer.hasRenderMapEventSequence = true;
-		eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kPending });
 		pendingRenderMapEventTimings.fetch_add(1, std::memory_order_acq_rel);
 		return true;
 	} catch (...) { return false; }

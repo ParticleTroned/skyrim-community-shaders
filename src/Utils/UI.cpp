@@ -25,6 +25,7 @@
 #include <dxgi.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <imgui_stdlib.h>
 #include <wrl/client.h>
 
 #include "../Feature.h"
@@ -1550,7 +1551,7 @@ namespace Util
 	{
 		struct ComboSearchState
 		{
-			char buffer[256] = {};
+			std::string buffer;
 			bool needsFocus = true;
 		};
 
@@ -1580,7 +1581,7 @@ namespace Util
 		snprintf(widgetId, sizeof(widgetId), "##%s_search", id);
 
 		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(paddingLeft, ImGui::GetStyle().FramePadding.y));
-		ImGui::InputTextWithHint(widgetId, "Search...", state.buffer, IM_ARRAYSIZE(state.buffer));
+		ImGui::InputTextWithHint(widgetId, "Search...", &state.buffer);
 		ImGui::PopStyleVar();
 
 		ImVec2 iconPos = ImVec2(
@@ -1596,7 +1597,7 @@ namespace Util
 	void ClearComboSearch(const char* id)
 	{
 		auto& state = detail::GetComboSearchStates()[id];
-		state.buffer[0] = '\0';
+		state.buffer.clear();
 		state.needsFocus = true;
 	}
 
@@ -1630,13 +1631,7 @@ namespace Util
 
 		// Draw the input field
 		ImGui::SetNextItemWidth(availableWidth);
-		char buffer[256];
-		strncpy_s(buffer, searchString.c_str(), sizeof(buffer) - 1);
-		buffer[sizeof(buffer) - 1] = '\0';
-
-		if (ImGui::InputTextWithHint("##feature_search", "Search settings and features...", buffer, sizeof(buffer))) {
-			searchString = buffer;
-		}
+		ImGui::InputTextWithHint("##feature_search", "Search settings and features...", &searchString);
 
 		// Draw search icon using the reusable function
 		const ImVec2 inputMin = ImGui::GetItemRectMin();

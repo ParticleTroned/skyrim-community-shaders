@@ -282,28 +282,27 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		coord_with_offset *= SSS_COORD2(0.5, 1.0);
 
 #	if defined(RIGHT)
-		// Right eye: valid UV range is [0.5*DynRes.x, DynRes.x]
-		bool coord_out_of_eye = coord.x < 0.5 * inParameters.DynamicRes.x;
-		bool coord_offset_out_of_eye = coord_with_offset.x < 0.5 * inParameters.DynamicRes.x;
+		// Right eye: valid UV range is [0.5*DynRes.x, DynRes.x).
+		bool coord_out_of_eye = coord.x < 0.5 * inParameters.DynamicRes.x || any(coord >= inParameters.DynamicRes);
+		bool coord_offset_out_of_eye = coord_with_offset.x < 0.5 * inParameters.DynamicRes.x || any(coord_with_offset >= inParameters.DynamicRes);
 #	else
 		// Left eye: valid UV range is [0.0, 0.5*DynRes.x)
-		bool coord_out_of_eye = coord.x >= 0.5 * inParameters.DynamicRes.x;
-		bool coord_offset_out_of_eye = coord_with_offset.x >= 0.5 * inParameters.DynamicRes.x;
+		bool coord_out_of_eye = coord.x >= 0.5 * inParameters.DynamicRes.x || coord.y >= inParameters.DynamicRes.y;
+		bool coord_offset_out_of_eye = coord_with_offset.x >= 0.5 * inParameters.DynamicRes.x || coord_with_offset.y >= inParameters.DynamicRes.y;
 #	endif
 
-		// Clamp cross-eye depth reads to FarDepthValue (1.0) so rays near the SBS center
-		// seam see no occluder at the boundary. Shadow weakens by ~1 pixel at the seam but
-		// stays temporally stable across camera movement.
+		// The eye and active-image boundaries must not expose another eye or stale depth.
+		// Use the runtime far value so these samples remain unoccluded with either depth convention.
 		depths.x = coord_out_of_eye ? inParameters.FarDepthValue : inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0);
 		depths.y = coord_offset_out_of_eye ? inParameters.FarDepthValue : inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord_with_offset, 0);
 
-		// HMD mask: depth==0 is outside the visible lens area. Remap to FarDepthValue so
-		// mask pixels do not cast false shadows.
+		// Hidden-area mesh pixels are at the runtime near depth and must not cast shadows.
 		depths.x = lerp(depths.x, inParameters.FarDepthValue, (float)(depths.x == inParameters.NearDepthValue));  // Stencil area
 		depths.y = lerp(depths.y, inParameters.FarDepthValue, (float)(depths.y == inParameters.NearDepthValue));  // Stencil area
 #else
-		depths.x = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0);
-		depths.y = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord_with_offset, 0);
+		// The border sampler covers the allocation, not the smaller active render area.
+		depths.x = all(coord < inParameters.DynamicRes) ? inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0) : inParameters.FarDepthValue;
+		depths.y = all(coord_with_offset < inParameters.DynamicRes) ? inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord_with_offset, 0) : inParameters.FarDepthValue;
 #endif
 
 		// Depth thresholds (bilinear/shadow thickness) are based on a fractional ratio of the difference between sampled depth and the far clip depth

@@ -70,6 +70,7 @@ namespace
 	std::atomic_bool g_registered{ false };
 	std::mutex g_artifactMutex;
 	std::mutex g_timingLifecycleMutex;
+	std::string g_timingDrainCaptureId;
 	std::unordered_map<std::string, CSX::RenderMap::CaptureArtifactContext> g_artifactContexts;
 	std::unordered_map<std::string, CSX::RenderMap::PreparedCapturePublication> g_artifactBundles;
 
@@ -418,6 +419,15 @@ namespace
 			auto response = Foundation().MakeEnvelope(a_args, true);
 			response["result"] = CSX::RenderMap::SerializeControllerStatus(CSX::RenderMap::GetCaptureController().GetStatus());
 			response["result"]["shaderMetadata"] = BuildShaderMetadataStatus();
+			{
+				std::lock_guard timingLifecycleLock(g_timingLifecycleMutex);
+				response["result"]["gpuTimingDrain"] = {
+					{ "active", !g_timingDrainCaptureId.empty() },
+					{ "captureId", g_timingDrainCaptureId.empty() ? json(nullptr) : json(g_timingDrainCaptureId) },
+					{ "ready", g_timingDrainCaptureId.empty() || !globals::profiler || globals::profiler->IsRenderMapTimingDrained() },
+					{ "pendingEventTimings", globals::profiler ? globals::profiler->GetPendingRenderMapEventTimingCount() : 0 },
+				};
+			}
 			return response;
 		}
 
@@ -549,6 +559,10 @@ namespace
 			}
 			// Serialize controller start/stop with profiler timing enable/disable and snapshot copy.
 			std::lock_guard timingLifecycleLock(g_timingLifecycleMutex);
+			if (!g_timingDrainCaptureId.empty())
+				return Foundation().MakeError(a_args, "gpu_timing_draining",
+					"the previous capture's GPU event timings are still resolving; retry stop with its captureId before starting another capture",
+					"execution", true);
 			CSX::RenderMap::CaptureDescriptor descriptor;
 			CSX::RenderMap::CaptureStartPhase phase = CSX::RenderMap::CaptureStartPhase::kContext;
 			json response;
@@ -579,11 +593,8 @@ namespace
 					"execution", true);
 			if (status != ControlStatus::kSuccess)
 				return ControlFailure(a_args, status);
-			if (globals::profiler) {
+			if (globals::profiler)
 				globals::profiler->SetRenderMapTimingCapture(true);
-				if (globals::profiler->IsUserEnabled())
-					globals::profiler->RequestCapture(Profiler::CaptureMode::Both);
-			}
 			return response;
 		}
 
@@ -598,6 +609,7 @@ namespace
 			bool finalizedActiveCapture = false;
 			Profiler::RenderMapTimingSnapshot timingSnapshot;
 			bool hasTimingSnapshot = false;
+			bool timingDrainPending = false;
 			{
 				std::lock_guard timingLifecycleLock(g_timingLifecycleMutex);
 				const auto status = CSX::RenderMap::GetCaptureController().Stop(captureId, capture, &finalizedActiveCapture);
@@ -605,9 +617,29 @@ namespace
 					return ControlFailure(a_args, status);
 				captureId = capture->descriptor.captureId;
 				if (finalizedActiveCapture && globals::profiler) {
+					g_timingDrainCaptureId = captureId;
 					globals::profiler->SetRenderMapTimingCapture(false);
-					hasTimingSnapshot = globals::profiler->CopyRenderMapTimingSnapshot(timingSnapshot);
 				}
+				if (!g_timingDrainCaptureId.empty() && g_timingDrainCaptureId == captureId) {
+					if (globals::profiler && !globals::profiler->IsRenderMapTimingDrained()) {
+						timingDrainPending = true;
+					} else {
+						hasTimingSnapshot = globals::profiler && globals::profiler->CopyRenderMapTimingSnapshot(timingSnapshot);
+						if (globals::profiler)
+							globals::profiler->FinishRenderMapTimingDrain();
+						g_timingDrainCaptureId.clear();
+					}
+				}
+			}
+			if (timingDrainPending) {
+				auto response = Foundation().MakeEnvelope(a_args, true);
+				response["result"] = {
+					{ "captureId", captureId },
+					{ "state", "gpu-timing-draining" },
+					{ "pendingEventTimings", globals::profiler ? globals::profiler->GetPendingRenderMapEventTimingCount() : 0 },
+					{ "retry", "repeat stop with this captureId after subsequent rendered frames" },
+				};
+				return response;
 			}
 
 			std::lock_guard lock(g_artifactMutex);
@@ -650,10 +682,62 @@ namespace
 						{ "semantics", "latest sample and retained-history mean self-time per timer; history may include frames before this RenderMap capture" },
 						{ "timers", std::move(timings) },
 					};
+					json eventTimings = json::array();
+					for (const auto& eventTiming : timingSnapshot.eventTimings) {
+						json item = {
+							{ "eventSequence", eventTiming.eventSequence },
+							{ "profilerFrame", eventTiming.profilerFrame },
+						};
+						switch (eventTiming.status) {
+						case Profiler::RenderMapEventTimingStatus::kObserved:
+							item["availability"] = "observed";
+							item["gpuMilliseconds"] = eventTiming.gpuMilliseconds;
+							item["semantics"] = "inclusive GPU interval around the native immediate-context draw/dispatch call";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kPending:
+							item["availability"] = "unavailable";
+							item["reason"] = "query-still-pending";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kQueryUnavailable:
+							item["availability"] = "unavailable";
+							item["reason"] = "query-unavailable";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kQueryFailed:
+							item["availability"] = "unavailable";
+							item["reason"] = "query-failed";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kInvalidTimestampOrder:
+							item["availability"] = "unavailable";
+							item["reason"] = "invalid-timestamp-order";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kGpuClockDisjoint:
+							item["availability"] = "unavailable";
+							item["reason"] = "gpu-clock-disjoint";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kInvalidDuration:
+							item["availability"] = "unavailable";
+							item["reason"] = "invalid-duration";
+							break;
+						}
+						eventTimings.push_back(std::move(item));
+					}
+					artifactContext.extensions["csx.renderMapEventGpuTimings"] = {
+						{ "availability", "observed" },
+						{ "alignment", "exact-render-map-event-sequence" },
+						{ "source", "CSX Profiler timestamp-query ring" },
+						{ "sampling", { { "interval", 128 }, { "maximumPerProfilerFrame", 8 }, { "context", "immediate-only" } } },
+						{ "eventCount", eventTimings.size() },
+						{ "truncated", timingSnapshot.eventTimingsTruncated },
+						{ "events", std::move(eventTimings) },
+				};
 				} else {
 					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
 						{ "availability", "unavailable" },
 						{ "reason", "profiler_timing_snapshot_unavailable" },
+					};
+					artifactContext.extensions["csx.renderMapEventGpuTimings"] = {
+						{ "availability", "unavailable" },
+						{ "reason", "gpu_timing_source_unavailable" },
 					};
 				}
 				return CSX::RenderMap::WriteCaptureArtifacts(*capture, artifactContext, GetCurrentProcessId());

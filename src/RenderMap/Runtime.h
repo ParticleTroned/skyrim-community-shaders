@@ -255,7 +255,7 @@ namespace CSX::RenderMap
 		std::vector<GpuTimingResult> TakeGpuTimingResults();
 		std::uint64_t GetGpuTimingDroppedCount() const noexcept;
 	private:
-		struct PendingGpuTiming { std::string name; FrameContext frame; Util::PassTimingHandle handle; bool commandSample{ false }; };
+		using PendingGpuTiming = GpuTimingResult;
 		mutable std::mutex gpuTimingMutex;
 		std::vector<PendingGpuTiming> pendingGpuTimings;
 		bool gpuTimingCaptureActive{ false }, gpuTimingDrainRequested{ false }, gpuCommandTimingEnabled{ false };

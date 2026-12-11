@@ -4105,6 +4105,11 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		dirSoftShadow = max(dirSoftShadow, dirDetailedShadow);
 #	endif
 
+#	if defined(SKYLIGHTING_SHADOW_VIS)
+	// Probe visibility must respect map occlusion without inheriting contact shadows.
+	const float dirMapShadow = dirDetailedShadow;
+#	endif
+
 #	if defined(SCREEN_SPACE_SHADOWS) && defined(DEFERRED)
 	bool applyScreenSpaceShadow = dirLightAngle >= 0.0;
 #		if defined(TREE_ANIM)
@@ -4164,9 +4169,9 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(SKYLIGHTING_SHADOW_VIS)
 	if (useSkylightingShadow)
 #		if defined(DEFERRED)
-		dirSoftShadow = skylightingShadowVisibility;
+		dirSoftShadow = min(skylightingShadowVisibility, dirMapShadow);
 #		else
-		dirSoftShadow = min(dirSoftShadow, skylightingShadowVisibility);
+		dirSoftShadow = min(dirSoftShadow, min(skylightingShadowVisibility, dirMapShadow));
 #		endif
 #	endif
 

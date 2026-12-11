@@ -134,7 +134,7 @@ namespace
 		else if (samplesVSM && !mask)
 			soft = 1.0f;
 		if (usableSky)
-			soft = deferred ? skyVisibility : std::min(soft, skyVisibility);
+			soft = deferred ? std::min(skyVisibility, detailed) : std::min(soft, std::min(skyVisibility, detailed));
 		const Pixel expected{ soft, detailed, samplesVSM ? 1.0f : 0.0f, eligible ? 1.0f : 0.0f };
 		for (size_t channel = 0; channel < actual.size(); ++channel)
 			if (!std::isfinite(actual[channel]) || std::abs(actual[channel] - expected[channel]) > 1e-6f)

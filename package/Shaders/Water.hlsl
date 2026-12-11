@@ -1998,7 +1998,7 @@ PS_OUTPUT main(PS_INPUT input)
 		float LdotN = saturate(dot(lightDirection, normal));
 		uint lightFlags = Color::GetVanillaPointLightFlags(lightIndex);
 		bool isPointLightLinear = (lightFlags & Color::PointLightFlagLinear) != 0;
-		float3 lightColor = (Color::PointLightPreserveHDRIntensity(LightColor[lightIndex].xyz, isPointLightLinear, lightFlags) * Color::VanillaNormalization() * pow(LdotN, FresnelRI.z)) * lightColorMul;
+		float3 lightColor = (Color::PointLightPreserveHDRIntensity(LightColor[lightIndex].xyz, isPointLightLinear, lightFlags) * Color::VanillaNormalization() * (FresnelRI.z > 0.0 ? pow(LdotN, FresnelRI.z) : 1.0)) * lightColorMul;
 		finalColor += lightColor;
 	}
 

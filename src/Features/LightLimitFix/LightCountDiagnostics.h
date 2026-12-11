@@ -11,7 +11,7 @@
 
 namespace LightLimitFixDetail
 {
-	/** On-demand counts of admitted engine point lights, excluding spot and particle lights. */
+	/** On-demand counts of uploaded engine point lights and generated particle lights. */
 	class LightCountDiagnostics
 	{
 	public:
@@ -21,6 +21,7 @@ namespace LightLimitFixDetail
 			std::uint32_t pointLights = 0;
 			std::uint32_t shadowCastingPointLights = 0;
 			std::uint32_t colouredPointLights = 0;
+			std::uint32_t generatedParticleLights = 0;
 
 			/** Classify the submitted CPU colour; shadow and colour categories overlap. */
 			void RecordPoint(bool shadow, float red, float green, float blue)

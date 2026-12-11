@@ -5,7 +5,6 @@
 #include "State.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/GpuCrashDiagnostics.h"
-#	include "RenderMap/Runtime.h"
 #endif
 
 #ifdef TRACY_ENABLE
@@ -21,10 +20,6 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 	stutterScope.emplace(a_name);
 #	endif
 	auto* profiler = globals::profiler;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-	if (profiler && CSX::RenderMap::GetRuntime().IsCapturing())
-		profiler->RequestCapture(Profiler::CaptureMode::Both);
-#endif
 	auto* state = globals::state;
 
 	if (profiler)
@@ -57,10 +52,6 @@ ScopedGpuPass::ScopedGpuPass(std::string_view a_name, const Util::PassTimingHand
 	stutterScope.emplace(a_name);
 #endif
 	auto* profiler = globals::profiler;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-	if (profiler && CSX::RenderMap::GetRuntime().IsCapturing())
-		profiler->RequestCapture(Profiler::CaptureMode::Both);
-#endif
 	auto* state = globals::state;
 
 	if (profiler)

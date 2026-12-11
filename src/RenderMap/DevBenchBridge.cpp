@@ -69,6 +69,7 @@ namespace
 											   kPlannedEventKinds);
 	std::atomic_bool g_registered{ false };
 	std::mutex g_artifactMutex;
+	std::mutex g_timingLifecycleMutex;
 	std::unordered_map<std::string, CSX::RenderMap::CaptureArtifactContext> g_artifactContexts;
 	std::unordered_map<std::string, CSX::RenderMap::PreparedCapturePublication> g_artifactBundles;
 
@@ -314,9 +315,9 @@ namespace
 				{ "gpuTiming", {
 								{ "passScopes", "existing CS_GPU_PASS scopes when CSX Profiler is enabled" },
 								{ "nativeShadowScopes", json::array({ "directional", "spot", "omnidirectional" }) },
-								{ "drawDispatchSampling", { { "context", "immediate-only" }, { "interval", 128 }, { "maximumSamplesPerCpuFrame", 8 }, { "aggregation", "RenderMap::SampledDrawDispatch" } } },
+								{ "drawDispatchSampling", { { "context", "immediate-only" }, { "interval", 128 }, { "maximumSamplesPerProfilerFrame", 8 }, { "aggregation", "RenderMap::SampledDrawDispatch" } } },
 								{ "artifact", "capture-manifest extensions csx.profilerTimingSnapshot" },
-								{ "alignment", "latest resolved profiler sample at stop; not event-aligned" },
+								{ "alignment", "latest resolved profiler frame at stop; not event-aligned" },
 								{ "requiresProfilerEnabled", true },
 								{ "additionalInstrumentationCompiledOut", true },
 							} } },
@@ -546,6 +547,8 @@ namespace
 			} catch (const std::exception& e) {
 				return Foundation().MakeError(a_args, "allocation_failed", e.what(), "execution", true);
 			}
+			// Serialize controller start/stop with profiler timing enable/disable and snapshot copy.
+			std::lock_guard timingLifecycleLock(g_timingLifecycleMutex);
 			CSX::RenderMap::CaptureDescriptor descriptor;
 			CSX::RenderMap::CaptureStartPhase phase = CSX::RenderMap::CaptureStartPhase::kContext;
 			json response;
@@ -592,13 +595,20 @@ namespace
 				captureId = a_args["captureId"].get<std::string>();
 			}
 			std::shared_ptr<const CSX::RenderMap::CompletedCapture> capture;
-			const auto status = CSX::RenderMap::GetCaptureController().Stop(captureId, capture);
-			if (status != ControlStatus::kSuccess)
-				return ControlFailure(a_args, status);
-			captureId = capture->descriptor.captureId;
-			const auto timingSnapshot = globals::profiler ? globals::profiler->GetRenderMapTimingSnapshot() : nullptr;
-			if (globals::profiler)
-				globals::profiler->SetRenderMapTimingCapture(false);
+			bool finalizedActiveCapture = false;
+			Profiler::RenderMapTimingSnapshot timingSnapshot;
+			bool hasTimingSnapshot = false;
+			{
+				std::lock_guard timingLifecycleLock(g_timingLifecycleMutex);
+				const auto status = CSX::RenderMap::GetCaptureController().Stop(captureId, capture, &finalizedActiveCapture);
+				if (status != ControlStatus::kSuccess)
+					return ControlFailure(a_args, status);
+				captureId = capture->descriptor.captureId;
+				if (finalizedActiveCapture && globals::profiler) {
+					globals::profiler->SetRenderMapTimingCapture(false);
+					hasTimingSnapshot = globals::profiler->CopyRenderMapTimingSnapshot(timingSnapshot);
+				}
+			}
 
 			std::lock_guard lock(g_artifactMutex);
 			PruneArtifactState(captureId);
@@ -609,11 +619,10 @@ namespace
 					"execution", false, "captureId");
 			auto response = CSX::RenderMap::WithPreparedCaptureArtifacts(g_artifactBundles, captureId, [&] {
 				auto artifactContext = context->second;
-				// Profiler histories are sampled independently of RenderMap's QPC event stream.
-				// These are the latest resolved samples, not per-event timings or capture-aligned data.
-				if (timingSnapshot) {
+				// Copy the profiler's owner-thread snapshot under its own lock; never inspect live result buffers here.
+				if (hasTimingSnapshot) {
 					json timings = json::array();
-					for (const auto& timer : *timingSnapshot) {
+					for (const auto& timer : timingSnapshot.timers) {
 						json item = {
 							{ "name", timer.name },
 							{ "gpuActiveLatestFrame", timer.gpuActiveLatestFrame },
@@ -622,15 +631,11 @@ namespace
 						if (timer.hasGpu) {
 							item["gpuLatestSelfMs"] = timer.gpuLatestSelfMs;
 							item["gpuAverageSelfMs"] = timer.gpuAverageSelfMs;
-							item["gpuP95SelfMs"] = timer.gpuP95SelfMs;
-							item["gpuP99SelfMs"] = timer.gpuP99SelfMs;
 							item["gpuHistorySamples"] = timer.gpuHistorySamples;
 						}
 						if (timer.hasCpu) {
 							item["cpuLatestSelfMs"] = timer.cpuLatestSelfMs;
 							item["cpuAverageSelfMs"] = timer.cpuAverageSelfMs;
-							item["cpuP95SelfMs"] = timer.cpuP95SelfMs;
-							item["cpuP99SelfMs"] = timer.cpuP99SelfMs;
 							item["cpuHistorySamples"] = timer.cpuHistorySamples;
 						}
 						timings.push_back(std::move(item));
@@ -638,8 +643,11 @@ namespace
 					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
 						{ "availability", "observed" },
 						{ "source", "CSX Profiler owner-thread published snapshot" },
+						{ "profilerFrame", timingSnapshot.profilerFrame },
+						{ "gpuFrameValid", timingSnapshot.gpuFrameValid },
+						{ "cpuFrameValid", timingSnapshot.cpuFrameValid },
 						{ "captureAligned", false },
-						{ "semantics", "latest sample and retained-history mean/p95/p99 self-time per timer; history may include frames before this RenderMap capture" },
+						{ "semantics", "latest sample and retained-history mean self-time per timer; history may include frames before this RenderMap capture" },
 						{ "timers", std::move(timings) },
 					};
 				} else {

@@ -289,14 +289,18 @@ namespace
 		std::shared_ptr<const CompletedCapture> completed;
 		Check(a_controller.Stop("capture-wrong", completed) == ControlStatus::kCaptureNotFound,
 			"wrong capture ID stopped the active capture");
-		Check(a_controller.Stop(descriptor.captureId, completed) == ControlStatus::kSuccess,
+		bool finalizedActiveCapture = false;
+		Check(a_controller.Stop(descriptor.captureId, completed, &finalizedActiveCapture) == ControlStatus::kSuccess,
 			"capture did not stop");
+		Check(finalizedActiveCapture, "active capture stop did not report finalization");
 		Check(completed && completed->snapshot.events.size() == 8,
 			std::format("completed capture event count is {}, expected 8",
 				completed ? completed->snapshot.events.size() : 0));
 		std::shared_ptr<const CompletedCapture> replay;
-		Check(a_controller.Stop(descriptor.captureId, replay) == ControlStatus::kSuccess && replay == completed,
+		bool replayFinalizedActiveCapture = true;
+		Check(a_controller.Stop(descriptor.captureId, replay, &replayFinalizedActiveCapture) == ControlStatus::kSuccess && replay == completed,
 			"completed stop was not idempotent");
+		Check(!replayFinalizedActiveCapture, "completed-capture retrieval claimed to stop an active capture");
 		return completed;
 	}
 
@@ -438,6 +442,26 @@ namespace
 		Check(finalPage["moreAvailable"] == false, "final page incorrectly reports more data");
 	}
 
+	void TestCompletedCaptureRetrievalDoesNotStopActiveCapture()
+	{
+		CaptureController controller(2);
+		const auto completed = MakeCapture(controller);
+		CaptureDescriptor active;
+		Check(controller.Start(Config(), active) == ControlStatus::kSuccess,
+			"second capture did not start after first completed");
+		std::shared_ptr<const CompletedCapture> replay;
+		bool finalizedActiveCapture = true;
+		Check(controller.Stop(completed->descriptor.captureId, replay, &finalizedActiveCapture) == ControlStatus::kSuccess && replay == completed,
+			"retrieval of completed capture failed");
+		Check(!finalizedActiveCapture, "retrieving an older capture claimed to finalize the active capture");
+		const auto status = controller.GetStatus();
+		Check(status.active && status.active->captureId == active.captureId,
+			"retrieving a completed capture stopped a different active capture");
+		std::shared_ptr<const CompletedCapture> stopped;
+		Check(controller.Stop(active.captureId, stopped) == ControlStatus::kSuccess && stopped,
+			"active capture could not be stopped after completed-capture retrieval");
+	}
+
 	void TestStopActiveWithoutCaptureId()
 	{
 		CaptureController controller;
@@ -445,8 +469,10 @@ namespace
 		Check(controller.Start(Config(), descriptor) == ControlStatus::kSuccess,
 			"capture for active-stop test did not start");
 		std::shared_ptr<const CompletedCapture> completed;
-		Check(controller.Stop({}, completed) == ControlStatus::kSuccess,
+		bool finalizedActiveCapture = false;
+		Check(controller.Stop({}, completed, &finalizedActiveCapture) == ControlStatus::kSuccess,
 			"omitted capture ID did not stop the sole active capture");
+		Check(finalizedActiveCapture, "stop without capture ID did not report active finalization");
 		Check(completed && completed->descriptor.captureId == descriptor.captureId,
 			"active-stop returned the wrong capture");
 	}
@@ -1210,6 +1236,7 @@ int main()
 		TestPreparedStartSuccess();
 		TestPreparedRuntimeFailure();
 		TestControllerAndSerialization();
+		TestCompletedCaptureRetrievalDoesNotStopActiveCapture();
 		TestStopActiveWithoutCaptureId();
 		TestCompletedHistoryBound();
 		TestResolvedStageSerialization();

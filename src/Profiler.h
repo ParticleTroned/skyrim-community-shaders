@@ -71,18 +71,22 @@ public:
 		std::string name;
 		float gpuLatestSelfMs = 0.0f;
 		float gpuAverageSelfMs = 0.0f;
-		float gpuP95SelfMs = 0.0f;
-		float gpuP99SelfMs = 0.0f;
 		float cpuLatestSelfMs = 0.0f;
 		float cpuAverageSelfMs = 0.0f;
-		float cpuP95SelfMs = 0.0f;
-		float cpuP99SelfMs = 0.0f;
 		uint32_t gpuHistorySamples = 0;
 		uint32_t cpuHistorySamples = 0;
 		bool hasGpu = false;
 		bool hasCpu = false;
 		bool gpuActiveLatestFrame = false;
 		bool cpuActiveLatestFrame = false;
+	};
+
+	struct RenderMapTimingSnapshot
+	{
+		std::uint32_t profilerFrame = 0;
+		bool gpuFrameValid = false;
+		bool cpuFrameValid = false;
+		std::vector<RenderMapTimerSnapshot> timers;
 	};
 #endif
 
@@ -224,9 +228,11 @@ public:
 	std::vector<ExternalGpuTiming> GetExternalGpuTimings() const;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	/** @brief Enables owner-thread publication of a thread-safe RenderMap timing snapshot. */
-	void SetRenderMapTimingCapture(bool a_enabled) noexcept;
-	/** @brief Immutable latest resolved profiler timing snapshot for DevBench consumers. */
-	std::shared_ptr<const std::vector<RenderMapTimerSnapshot>> GetRenderMapTimingSnapshot() const noexcept;
+	void SetRenderMapTimingCapture(bool a_enabled);
+	/** @brief Copies the latest resolved profiler timing snapshot for DevBench consumers. */
+	bool CopyRenderMapTimingSnapshot(RenderMapTimingSnapshot& a_snapshot) const;
+	/** @brief Begins a bounded sampled draw/dispatch pass in the current profiler frame. */
+	bool BeginRenderMapDrawSample() noexcept;
 #endif
 
 	void SetPerfEventCallbacks(PerfEventCallback beginCb, PerfEventCallback endCb)
@@ -406,7 +412,11 @@ private:
 	std::atomic<uint64_t> gpuCaptureEpoch{ 0 };
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	std::atomic_bool renderMapTimingCapture{ false };
-	std::atomic<std::shared_ptr<const std::vector<RenderMapTimerSnapshot>>> renderMapTimingSnapshot;
+	mutable std::mutex renderMapTimingMutex;
+	RenderMapTimingSnapshot renderMapTimingSnapshot;
+	bool renderMapTimingSnapshotAvailable = false;
+	std::uint32_t renderMapDrawOrdinal = 0;
+	std::uint32_t renderMapDrawSamples = 0;
 #endif
 	uint64_t nextGpuCaptureEpoch = 0;
 	mutable std::mutex externalGpuMutex;

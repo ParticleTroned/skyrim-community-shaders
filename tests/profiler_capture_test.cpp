@@ -668,6 +668,48 @@ namespace
 	}
 }
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	void RenderMapTimingCaptureAndDrawBudget()
+	{
+		Fixture f;
+		Profiler::RenderMapTimingSnapshot snapshot;
+		Check(!f.profiler.CopyRenderMapTimingSnapshot(snapshot), "empty RenderMap capture exposed a stale timing snapshot");
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.Arm(Mode::Both);
+		uint32_t accepted = 0;
+		for (uint32_t draw = 0; draw < 128u * 9u; ++draw) {
+			if (f.profiler.BeginRenderMapDrawSample()) {
+				++accepted;
+				f.profiler.EndPass(false);
+			}
+		}
+		Check(accepted == 8, "draw sampler did not enforce one-in-128 and eight-per-profiler-frame bounds");
+		f.profiler.EndFrame(1);
+		f.Drain(2);
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot), "resolved profiler frame did not publish RenderMap timing snapshot");
+		Check(snapshot.gpuFrameValid && snapshot.cpuFrameValid, "valid profiler frame was marked invalid in RenderMap snapshot");
+		const auto found = std::find_if(snapshot.timers.begin(), snapshot.timers.end(), [](const auto& timer) {
+			return timer.name == "RenderMap::SampledDrawDispatch";
+		});
+		Check(found != snapshot.timers.end(), "sampled draw/dispatch timer missing from snapshot");
+		Check(found->gpuHistorySamples > 0 && found->cpuHistorySamples > 0, "sampled draw/dispatch history counts were not retained");
+		f.profiler.SetUserEnabled(false);
+		Check(!f.profiler.CopyRenderMapTimingSnapshot(snapshot), "disabling profiler retained stale RenderMap timing snapshot");
+		f.profiler.SetUserEnabled(true);
+		f.profiler.EndFrame(10);
+		bool resumed = false;
+		for (uint32_t draw = 0; draw < 128u; ++draw) {
+			if (f.profiler.BeginRenderMapDrawSample()) {
+				resumed = true;
+				f.profiler.EndPass(false);
+				break;
+			}
+		}
+		Check(resumed, "RenderMap profiler capture did not resume after user re-enabled profiling");
+		f.profiler.SetRenderMapTimingCapture(false);
+	}
+#endif
+
 int main()
 {
 	try {
@@ -689,6 +731,9 @@ int main()
 		LateGpuReadinessDoesNotClaimCpuFallback();
 		RefusedGpuFrameStaysClosed();
 		InvalidGpuAndOpenScopeReset();
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		RenderMapTimingCaptureAndDrawBudget();
+#endif
 		std::cout << "Profiler capture regression cases passed\n";
 		return 0;
 	} catch (const std::exception& error) {

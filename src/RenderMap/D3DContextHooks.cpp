@@ -35,32 +35,14 @@ namespace CSX::RenderMap
 		class SampledGpuDrawScope
 		{
 		public:
-			SampledGpuDrawScope(ID3D11DeviceContext* a_context, std::uint64_t a_generation) noexcept
+			explicit SampledGpuDrawScope(ID3D11DeviceContext* a_context, std::uint64_t a_generation) noexcept
 			{
-				if (!a_context || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
-					a_context != globals::d3d::context || !CaptureCurrent(a_generation) ||
-					!globals::profiler || !globals::profiler->IsUserEnabled())
+				// Pointer identity is sufficient: globals::d3d::context is the immediate context.
+				// Avoid an extra COM GetType() call on every sampled candidate draw/dispatch.
+				if (!a_context || a_context != globals::d3d::context || !CaptureCurrent(a_generation) ||
+					!globals::profiler || !globals::profiler->BeginRenderMapDrawSample())
 					return;
-				const auto frame = GetRuntime().GetThreadFrameContext().cpuFrame;
-				if (frame == kUnknownFrame)
-					return;
-				static thread_local std::uint64_t lastFrame = kUnknownFrame;
-				static thread_local std::uint32_t ordinal = 0;
-				static thread_local std::uint32_t accepted = 0;
-				if (frame != lastFrame) {
-					lastFrame = frame;
-					ordinal = 0;
-					accepted = 0;
-				}
-				if ((++ordinal % 128u) != 0 || accepted >= 8u)
-					return;
-				globals::profiler->RequestCapture(Profiler::CaptureMode::Both);
-				if (!globals::profiler->IsEnabled())
-					return;
-				if (globals::profiler->BeginPass("RenderMap::SampledDrawDispatch", false))
-					profiler = globals::profiler;
-				if (profiler)
-					++accepted;
+				profiler = globals::profiler;
 			}
 			~SampledGpuDrawScope()
 			{

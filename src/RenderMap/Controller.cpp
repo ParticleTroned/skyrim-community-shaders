@@ -74,8 +74,11 @@ namespace CSX::RenderMap
 
 	ControlStatus CaptureController::Stop(
 		std::string_view a_captureId,
-		std::shared_ptr<const CompletedCapture>& a_output)
+		std::shared_ptr<const CompletedCapture>& a_output,
+		bool* a_finalizedActiveCapture)
 	{
+		if (a_finalizedActiveCapture)
+			*a_finalizedActiveCapture = false;
 		std::lock_guard lock(mutex);
 		if (!a_captureId.empty()) {
 			for (const auto& capture : completed) {
@@ -109,6 +112,8 @@ namespace CSX::RenderMap
 
 		capture->snapshot = std::move(*snapshot);
 		active.reset();
+		if (a_finalizedActiveCapture)
+			*a_finalizedActiveCapture = true;
 		try {
 			completed.push_back(capture);
 			while (completed.size() > completedHistoryLimit)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DetailMaps/RuleCache.h"
 #include "DetailMapsConfig.h"
 #include "DetailMapsPolicy.h"
 #include <memory>
@@ -80,12 +81,6 @@ private:
 		int priority = 0;
 		size_t file = 0;
 	};
-	struct Entry
-	{
-		RE::BSFixedString name;
-		RE::BSFixedString fallback;
-		int32_t rule = -1;
-	};
 	struct PassState
 	{
 		explicit PassState(ID3D11DeviceContext* context);
@@ -109,7 +104,7 @@ private:
 	std::vector<Set> sets;
 	std::vector<Rule> rules;
 	std::vector<std::string> excludes, ruleErrors;
-	ankerl::unordered_dense::map<RE::NiSourceTexture*, Entry> entries;
+	DetailMapsRules::RuleCache<RE::NiSourceTexture, RE::BSTextureSet, RE::BSFixedString> ruleCache;
 	std::unique_ptr<ConstantBuffer> perDrawCB;
 	winrt::com_ptr<ID3D11SamplerState> detailSampler;
 	std::optional<PassState> passState;
@@ -117,5 +112,6 @@ private:
 	bool hasPerDraw = false;
 	std::string resourceError;
 	uint32_t passCount = 0, lastPassCount = 0;
+	uint32_t matchCount = 0, lastMatchCount = 0;
 	uint32_t pendingShaders = 0, lastPendingShaders = 0;
 };

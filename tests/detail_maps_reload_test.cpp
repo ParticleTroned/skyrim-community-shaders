@@ -1,3 +1,4 @@
+#include "Features/DetailMaps/RuleCache.h"
 #include "Features/DetailMapsPolicy.h"
 
 #include <array>
@@ -30,7 +31,8 @@ struct DetailMaps
 	};
 	std::vector<Set> sets;
 	std::vector<Rule> rules;
-	std::vector<int> excludes, entries;
+	std::vector<int> excludes;
+	DetailMapsRules::RuleCache<int, int, std::string> ruleCache;
 	std::vector<std::string> ruleErrors;
 	std::vector<std::weak_ptr<int>> loadedViews;
 	std::vector<Rule> nextRules{ { 1 }, { 1 }, { 3 }, { std::numeric_limits<uint32_t>::max() } };
@@ -69,13 +71,14 @@ int main()
 			feature.sets = { { "previous", std::make_shared<int>(42) } };
 			const auto previous = std::weak_ptr(feature.sets[0].view);
 			feature.rules = { { 0 } };
-			feature.excludes = feature.entries = { 1 };
+			feature.excludes = { 1 };
+			feature.ruleCache.Find(nullptr, std::string("textures\\stone.dds"), nullptr, nullptr, [](const char*) { return 0; });
 			feature.failure = failure;
 			feature.Reload();
 			if (feature.sets.size() != 1 || feature.sets[0].name != "previous" || previous.expired() ||
 				feature.sets[0].view != previous.lock() || *feature.sets[0].view != 42 ||
 				feature.rules.size() != 1 || feature.rules[0].set != 0 || feature.excludes != std::vector{ 1 } ||
-				feature.activePass || !feature.entries.empty() || feature.ruleErrors.empty())
+				feature.activePass || !feature.ruleCache.Empty() || feature.ruleErrors.empty())
 				throw std::runtime_error("Failed reload discarded valid content or retained stale draw state");
 			for (const auto& view : feature.loadedViews)
 				if (!view.expired())

@@ -23,9 +23,8 @@ namespace
 	constexpr uint32_t PerDrawSlot = DetailMapsPolicy::ConstantSlot;
 	constexpr uint32_t SamplerSlot = DetailMapsPolicy::SamplerSlot;
 	constexpr uint32_t FirstPersonRenderMode = 0x16;
-	constexpr size_t MaxEntries = 8192;
-	constexpr int32_t NoMatch = -1;
-	constexpr int32_t Excluded = -2;
+	using DetailMapsRules::Excluded;
+	using DetailMapsRules::NoMatch;
 	constexpr uint32_t NoSet = std::numeric_limits<uint32_t>::max();
 	constexpr std::string_view SetsPath = "Data\\Shaders\\DetailMaps\\Sets";
 	constexpr std::string_view RulesPath = "Data\\Shaders\\DetailMaps\\Rules";
@@ -153,6 +152,7 @@ void DetailMaps::DrawSettings()
 	ImGui::Text("%s: %zu", "Detail sets", sets.size());
 	ImGui::Text("%s: %zu", "Rules", rules.size());
 	ImGui::Text("%s: %u", "Detail draws last frame", lastPassCount);
+	ImGui::Text("%s: %u", "Rule matches last frame", lastMatchCount);
 	for (const auto& error : ruleErrors)
 		MenuUI::PageNotice(error, MenuUI::NoticeKind::Error);
 }
@@ -190,6 +190,7 @@ void DetailMaps::SetPerformanceCostMeasurementEnabled(bool value)
 	if (!value) {
 		EndPass();
 		passCount = lastPassCount = pendingShaders = lastPendingShaders = 0;
+		matchCount = lastMatchCount = 0;
 	}
 }
 
@@ -335,7 +336,7 @@ void DetailMaps::Reload()
 			if (!referenced[i])
 				sets[i].view = nullptr;
 	}
-	entries.clear();
+	ruleCache.Clear();
 }
 
 int32_t DetailMaps::MatchRule(const char* a_path) const
@@ -363,20 +364,12 @@ int32_t DetailMaps::FindRule(RE::BSRenderPass* a_pass)
 	if (!diffuse)
 		return NoMatch;
 
-	const char* fallback = material->textureSet ? material->textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : "";
-	if (!fallback)
-		fallback = "";
-	auto it = entries.find(diffuse);
-	if (it == entries.end() || it->second.name != diffuse->name || std::strcmp(it->second.fallback.c_str(), fallback) != 0) {
-		int32_t rule = MatchRule(diffuse->name.c_str());
-		if (rule == NoMatch && material->textureSet)
-			rule = MatchRule(fallback);
-		if (entries.size() >= MaxEntries)
-			entries.clear();
-		it = entries.insert_or_assign(diffuse, Entry{ diffuse->name, fallback, std::max(rule, NoMatch) }).first;
-	}
-
-	return it->second.rule;
+	auto* set = material->textureSet.get();
+	const char* fallback = set ? set->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse) : nullptr;
+	return ruleCache.Find(diffuse, diffuse->name, set, fallback, [this](const char* path) {
+		++matchCount;
+		return MatchRule(path);
+	});
 }
 
 bool DetailMaps::ShouldPrecompileShaders() const
@@ -503,13 +496,14 @@ bool DetailMaps::BindPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 
 void DetailMaps::Reset()
 {
-	if (!IsEnabled() && !HasActivePass() && !lastPassCount && !lastPendingShaders && !passCount && !pendingShaders)
+	if (!IsEnabled() && !HasActivePass() && !lastPassCount && !lastPendingShaders && !passCount && !pendingShaders && !matchCount && !lastMatchCount)
 		return;
 	EndPass();
 	lastPassCount = std::exchange(passCount, 0);
+	lastMatchCount = std::exchange(matchCount, 0);
 	lastPendingShaders = std::exchange(pendingShaders, 0);
 	if (globals::state->IsMainOrLoadingMenuOpen())
-		entries.clear();
+		ruleCache.Clear();
 }
 
 void DetailMaps::SetupResources()
@@ -519,7 +513,7 @@ void DetailMaps::SetupResources()
 	sets.clear();
 	rules.clear();
 	excludes.clear();
-	entries.clear();
+	ruleCache.Clear();
 	perDrawCB.reset();
 	detailSampler = nullptr;
 	resourceError.clear();
@@ -565,6 +559,7 @@ json DetailMaps::GetControlSchemas()
 																{ "setCount", { { "type", "integer" }, { "minimum", 0 } } },
 																{ "ruleCount", { { "type", "integer" }, { "minimum", 0 } } },
 																{ "drawsLastFrame", { { "type", "integer" }, { "minimum", 0 } } },
+																{ "ruleMatchesLastFrame", { { "type", "integer" }, { "minimum", 0 } } },
 																{ "pendingShaderDrawsLastFrame", { { "type", "integer" }, { "minimum", 0 } } },
 																{ "errors", { { "type", "array" }, { "items", { { "type", "string" } } } } },
 																{ "resourceError", { { "type", "string" } } }, { "sessionOnly", { { "type", "boolean" } } } } } } } };
@@ -588,6 +583,7 @@ json DetailMaps::Control(const json& args)
 	return { { "loaded", loaded }, { "ready", loaded && perDrawCB && detailSampler && HasContent() && resourceError.empty() },
 		{ "settings", settings }, { "setCount", sets.size() }, { "ruleCount", rules.size() },
 		{ "drawsLastFrame", lastPassCount }, { "pendingShaderDrawsLastFrame", lastPendingShaders },
+		{ "ruleMatchesLastFrame", lastMatchCount },
 		{ "errors", ruleErrors }, { "resourceError", resourceError }, { "sessionOnly", true } };
 }
 #endif

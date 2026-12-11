@@ -4,10 +4,20 @@
 #include <iostream>
 #include <stdexcept>
 
+using json = nlohmann::json;
+struct DetailMaps
+{
+	static json GetControlSchemas();
+};
+#include "detail_maps_schema_under_test.h"
+
 int main()
 {
 	try {
 		using nlohmann::json;
+		const auto counterSchema = DetailMaps::GetControlSchemas().at("status").at("properties").at("ruleMatchesLastFrame");
+		if (counterSchema.at("type") != "integer" || counterSchema.at("minimum") != 0)
+			throw std::runtime_error("DevBench rule-match status schema is missing or invalid");
 		DetailMapsConfig::Settings settings;
 		settings.Enabled = true;
 		settings.Tiling = 3;

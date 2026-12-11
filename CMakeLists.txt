@@ -3747,6 +3747,11 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE CommonLibSSE::CommonLibSSE
     )
     add_controller_test(detail_maps_policy_test DetailMapsPolicy tests/detail_maps_policy_test.cpp)
+    add_controller_test(detail_maps_rule_cache_test DetailMapsRuleCache tests/detail_maps_rule_cache_test.cpp)
+    target_link_libraries(
+        detail_maps_rule_cache_test
+        PRIVATE unordered_dense::unordered_dense
+    )
     target_link_libraries(
         detail_maps_policy_test
         PRIVATE nlohmann_json::nlohmann_json
@@ -3755,6 +3760,10 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(DetailMapsShader PROPERTIES TIMEOUT 0)
     add_controller_test(detail_maps_reload_test DetailMapsReload tests/detail_maps_reload_test.cpp)
     target_link_libraries(detail_maps_reload_test PRIVATE fmt::fmt)
+    target_link_libraries(
+        detail_maps_reload_test
+        PRIVATE unordered_dense::unordered_dense
+    )
     set(_detail_maps_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/detail-maps"
     )
@@ -3762,6 +3771,7 @@ if(BUILD_CONTROLLER_TESTS)
         "${_detail_maps_test_dir}/detail_maps_reload_under_test.h"
         "${_detail_maps_test_dir}/detail_maps_bindings_under_test.h"
         "${_detail_maps_test_dir}/detail_maps_bindings_decl_under_test.h"
+        "${_detail_maps_test_dir}/detail_maps_schema_under_test.h"
     )
     add_custom_command(
         OUTPUT ${_detail_maps_test_headers}
@@ -3783,7 +3793,10 @@ if(BUILD_CONTROLLER_TESTS)
     foreach(
         _detail_target
         IN
-        ITEMS detail_maps_shader_test detail_maps_reload_test
+        ITEMS
+            detail_maps_shader_test
+            detail_maps_reload_test
+            detail_maps_policy_test
     )
         add_dependencies(${_detail_target} detail_maps_test_headers)
         target_include_directories(

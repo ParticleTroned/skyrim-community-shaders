@@ -36,6 +36,7 @@ namespace CSX::RenderMap
 		CaptureSnapshot snapshot;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		std::vector<Runtime::GpuTimingResult> gpuTimings;
+		std::uint64_t gpuTimingDroppedCount{ 0 };
 #endif
 	};
 

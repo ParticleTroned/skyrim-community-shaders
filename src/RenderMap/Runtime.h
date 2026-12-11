@@ -246,19 +246,21 @@ namespace CSX::RenderMap
 	{
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	public:
-		struct GpuTimingResult { std::string name; FrameContext frame; Util::PassTimingSnapshot timing; bool commandSample{ false }; };
+		struct GpuTimingResult { std::string name; FrameContext frame; Util::PassTimingHandle handle; bool commandSample{ false }; };
 		void StartGpuTimingCapture(bool commandTiming, std::uint32_t commandBudget);
 		Util::PassTimingHandle BeginGpuTiming(std::string_view name, bool commandSample = false);
 		void RegisterGpuTiming(std::string_view name, const Util::PassTimingHandle& handle);
 		void RequestGpuTimingDrain() noexcept;
 		bool GpuTimingsReady() const noexcept;
 		std::vector<GpuTimingResult> TakeGpuTimingResults();
+		std::uint64_t GetGpuTimingDroppedCount() const noexcept;
 	private:
 		struct PendingGpuTiming { std::string name; FrameContext frame; Util::PassTimingHandle handle; bool commandSample{ false }; };
 		mutable std::mutex gpuTimingMutex;
 		std::vector<PendingGpuTiming> pendingGpuTimings;
 		bool gpuTimingCaptureActive{ false }, gpuTimingDrainRequested{ false }, gpuCommandTimingEnabled{ false };
 		std::uint32_t gpuCommandTimingBudget{ 0 }, gpuCommandTimingCount{ 0 };
+		std::uint64_t gpuTimingDroppedCount{ 0 };
 		std::uint64_t gpuCommandTimingFrame{ kUnknownFrame };
 	public:
 #endif

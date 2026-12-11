@@ -17,8 +17,7 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 #	ifdef DEVBENCH_BRIDGE_ENABLED
 	crashDiagnosticPass = CSX::Diagnostics::GpuCrash::BeginPass(a_name);
 #	endif
-	if (detailOnly && !a_capture)
-		return;
+	// RenderMap may provide the detail-only timing handle below.
 #	ifdef DEVBENCH_BRIDGE_ENABLED
 	stutterScope.emplace(a_name);
 #	endif
@@ -33,10 +32,12 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 			timingCapture = CSX::RenderMap::GetRuntime().BeginGpuTiming(a_name);
 	}
 #endif
+	if (detailOnly && !timingCapture)
+		return;
 	if (profiler)
 		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, timingCapture) : profiler->BeginPass(a_name, false, timingCapture);
 	else
-		Profiler::MarkCaptureUnavailable(a_capture, "profiler_uninitialized", detailOnly);
+		Profiler::MarkCaptureUnavailable(timingCapture, "profiler_uninitialized", detailOnly);
 
 	if (TracyIsConnected) {
 		cpuZone.emplace(a_sourceLocation, -1, true);
@@ -57,8 +58,7 @@ ScopedGpuPass::ScopedGpuPass(std::string_view a_name, const Util::PassTimingHand
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	crashDiagnosticPass = CSX::Diagnostics::GpuCrash::BeginPass(a_name);
 #endif
-	if (detailOnly && !a_capture)
-		return;
+	// RenderMap may provide the detail-only timing handle below.
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	stutterScope.emplace(a_name);
 #endif
@@ -76,7 +76,7 @@ ScopedGpuPass::ScopedGpuPass(std::string_view a_name, const Util::PassTimingHand
 	if (profiler)
 		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, timingCapture) : profiler->BeginPass(a_name, false, timingCapture);
 	else
-		Profiler::MarkCaptureUnavailable(a_capture, "profiler_uninitialized", detailOnly);
+		Profiler::MarkCaptureUnavailable(timingCapture, "profiler_uninitialized", detailOnly);
 
 #ifdef TRACY_ENABLE
 	if (TracyIsConnected) {

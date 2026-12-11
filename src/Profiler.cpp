@@ -213,6 +213,9 @@ void Profiler::Initialize(ID3D11Device* device, ID3D11DeviceContext* a_context, 
 
 void Profiler::Release()
 {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	renderMapCaptureActive.store(false, std::memory_order_release);
+#endif
 	DetachFrameObserver("device_released");
 	StopRenderTargetCapture();
 	++historyEpoch;

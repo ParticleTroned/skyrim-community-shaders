@@ -603,7 +603,7 @@ namespace CSX::RenderMap
 	void Runtime::StartGpuTimingCapture(bool commandTiming, std::uint32_t commandBudget)
 	{
 		std::scoped_lock lock(gpuTimingMutex);
-		pendingGpuTimings.clear(); gpuTimingCaptureActive = true; gpuTimingDrainRequested = false;
+		pendingGpuTimings.clear(); gpuTimingDroppedCount = 0; gpuTimingCaptureActive = true; gpuTimingDrainRequested = false;
 		gpuCommandTimingEnabled = commandTiming; gpuCommandTimingBudget = std::clamp(commandBudget, 1u, 32u);
 		gpuCommandTimingFrame = kUnknownFrame; gpuCommandTimingCount = 0;
 	}
@@ -612,6 +612,7 @@ namespace CSX::RenderMap
 		try {
 			std::scoped_lock lock(gpuTimingMutex);
 			if (!gpuTimingCaptureActive || gpuTimingDrainRequested || name.empty()) return {};
+			if (pendingGpuTimings.size() >= 8192) { ++gpuTimingDroppedCount; return {}; }
 			const auto frame = collector.GetThreadFrameContext();
 			if (commandSample) {
 				if (!gpuCommandTimingEnabled || frame.cpuFrame == kUnknownFrame) return {};
@@ -627,7 +628,10 @@ namespace CSX::RenderMap
 	void Runtime::RegisterGpuTiming(std::string_view name, const Util::PassTimingHandle& handle)
 	{
 		if (!handle || name.empty()) return;
-		try { std::scoped_lock lock(gpuTimingMutex); if (gpuTimingCaptureActive && !gpuTimingDrainRequested) pendingGpuTimings.push_back({ std::string(name), collector.GetThreadFrameContext(), handle, false }); } catch (...) {}
+		try { std::scoped_lock lock(gpuTimingMutex); if (gpuTimingCaptureActive && !gpuTimingDrainRequested) {
+				if (pendingGpuTimings.size() >= 8192) ++gpuTimingDroppedCount;
+				else pendingGpuTimings.push_back({ std::string(name), collector.GetThreadFrameContext(), handle, false });
+			} } catch (...) {}
 	}
 	void Runtime::RequestGpuTimingDrain() noexcept { std::scoped_lock lock(gpuTimingMutex); gpuTimingDrainRequested = true; }
 	bool Runtime::GpuTimingsReady() const noexcept
@@ -637,9 +641,19 @@ namespace CSX::RenderMap
 	}
 	std::vector<Runtime::GpuTimingResult> Runtime::TakeGpuTimingResults()
 	{
-		std::vector<GpuTimingResult> out; std::scoped_lock lock(gpuTimingMutex); out.reserve(pendingGpuTimings.size());
-		for (const auto& e:pendingGpuTimings) out.push_back({e.name,e.frame,e.handle?e.handle->Read():Util::PassTimingSnapshot{},e.commandSample});
-		pendingGpuTimings.clear(); gpuTimingCaptureActive=false; gpuTimingDrainRequested=false; gpuCommandTimingEnabled=false; gpuCommandTimingBudget=0; return out;
+		std::vector<GpuTimingResult> out;
+		std::scoped_lock lock(gpuTimingMutex);
+		out.swap(pendingGpuTimings);
+		gpuTimingCaptureActive = false;
+		gpuTimingDrainRequested = false;
+		gpuCommandTimingEnabled = false;
+		gpuCommandTimingBudget = 0;
+		return out;
+	}
+	std::uint64_t Runtime::GetGpuTimingDroppedCount() const noexcept
+	{
+		std::scoped_lock lock(gpuTimingMutex);
+		return gpuTimingDroppedCount;
 	}
 #endif
 

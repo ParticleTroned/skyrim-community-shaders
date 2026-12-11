@@ -94,12 +94,12 @@ namespace CSX::RenderMap
 		}
 		if (!active)
 			return ControlStatus::kNotCapturing;
+		if (!a_captureId.empty() && active->captureId != a_captureId)
+			return ControlStatus::kCaptureNotFound;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		GetRuntime().RequestGpuTimingDrain();
 		if (!GetRuntime().GpuTimingsReady()) return ControlStatus::kDraining;
 #endif
-		if (!a_captureId.empty() && active->captureId != a_captureId)
-			return ControlStatus::kCaptureNotFound;
 
 		std::shared_ptr<CompletedCapture> capture;
 		try {
@@ -121,6 +121,7 @@ namespace CSX::RenderMap
 		capture->snapshot = std::move(*snapshot);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		capture->gpuTimings = GetRuntime().TakeGpuTimingResults();
+		capture->gpuTimingDroppedCount = GetRuntime().GetGpuTimingDroppedCount();
 		if (globals::profiler) globals::profiler->SetRenderMapCaptureActive(false);
 #endif
 		active.reset();

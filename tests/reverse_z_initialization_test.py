@@ -70,7 +70,6 @@ class ReverseZInitializationTests(unittest.TestCase):
 #include <string>
 #include <vector>
 #include "Presets/LookProfileState.h"
-DIRTY_MENU
 struct Feature {
     std::string name;
     const std::string& GetName() const { return name; }
@@ -78,6 +77,7 @@ struct Feature {
     static inline std::vector<Feature*> features;
     static const auto& GetFeatureList() { return features; }
 };
+DIRTY_MENU
 SCOPED_METHODS
 int main() {
     Feature vr{"VR"}, reverseZ{"Reverse Z"}, other{"Other"};
@@ -239,6 +239,11 @@ int main() {
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
+struct Feature {
+    std::string GetName() const { return {}; }
+    static std::vector<Feature*> GetFeatureList() { return {}; }
+};
 namespace globals {
 struct State {
     std::unordered_map<std::string, bool> disabled;
@@ -451,6 +456,7 @@ struct Feature {
     bool hidden = false;
     virtual ~Feature() = default;
     virtual std::string GetShortName() { return name; }
+    std::string GetName() { return GetShortName(); }
     std::string GetDisplayName() { return GetShortName(); }
     bool IsHiddenFromUserView() { return hidden; }
     static std::vector<Feature*> GetFeatureList();
@@ -1322,7 +1328,7 @@ using VRRenderTargetRecreateCheckpoint = bool (*)(void*, bool);
 struct Fixture {
     ID3D11Device device;
     ID3D11DeviceContext context;
-    bool engineReady = false, uploadReady = false, active = false;
+    bool engineReady = false, uploadReady = false, active = false, hardwareReady = false;
     bool throwOnPrepare = false, callbackFailed = false, dispatchChanged = false;
     unsigned hookInstallCalls = 0, isolationRegistrations = 0;
     unsigned engineCreates = 0, preparations = 0, setups = 0;
@@ -1359,6 +1365,8 @@ struct State {
     void Setup() {
         Require(!g_renderTargetRecreationMutex.owned && fixture->active,
             "State published before converted target preparation completed");
+        Require(fixture->hardwareReady,
+            "Automatic presets ran before the rendering GPU was assessed");
         published = true;
         ++fixture->setups;
     }
@@ -1392,6 +1400,11 @@ struct ReverseZ {
     }
 } reverseZ;
 }
+}
+void InitializeGraphicsAdapterInfoOnce(ID3D11Device* device) {
+    Require(device == &fixture->device && !g_renderTargetRecreationMutex.owned,
+        "Hardware assessment needs the actual rendering device outside target recreation");
+    fixture->hardwareReady = true;
 }
 TARGET_CREATION_HOOK
 void NativeCreate() {

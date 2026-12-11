@@ -4,8 +4,10 @@
 #include "Features/TextureStreaming/GeometryDemand.h"
 #include "Features/TextureStreaming/MaterialDemandCache.h"
 #include "Features/TextureStreaming/MipDimensions.h"
+#include "Features/TextureStreaming/Presets.h"
 #include "Features/TextureStreaming/Settings.h"
 #include "Features/TextureStreaming/WorkSchedule.h"
+#include "Menu/FeaturePresets.h"
 #include "TruePBR/MaterialRegistry.h"
 #include "Utils/Finite.h"
 #include "asset_load_diagnostics_fixture.h"
@@ -406,6 +408,16 @@ namespace StreamingTextures::Preview
 {
 	void Install() {}
 }
+using json = nlohmann::json;
+namespace Util::Hardware
+{
+	std::shared_ptr<const Assessment> Get() { return {}; }
+	const char* Name(Tier value) noexcept { return TierNames[static_cast<unsigned>(value)].data(); }
+}
+StreamingTextures::QualityPreset AutomaticStreamingPreset()
+{
+	return StreamingTextures::MakePreset("Performance", *PerformancePresets::Hardware(), {});
+}
 namespace MenuUI
 {
 	struct ToggleChoice
@@ -526,12 +538,18 @@ struct TextureStreaming : Feature
 	};
 	std::unique_ptr<State> state = std::make_unique<State>();
 	void Configure(bool enabled, std::uint32_t maximumDrop, std::optional<StreamingTextures::Categories> categories = std::nullopt, std::optional<StreamingTextures::Modes> modes = std::nullopt, std::optional<StreamingTextures::Options> options = std::nullopt);
+	void ConfigureLocked(bool enabled, std::uint32_t maximumDrop, std::optional<StreamingTextures::Categories> categories, std::optional<StreamingTextures::Modes> modes, std::optional<StreamingTextures::Options> options);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	void SetDebugForceStreaming(bool enabled);
 #endif
 	void LoadSettings(nlohmann::json&);
 	void SaveSettings(nlohmann::json&);
 	void RestoreDefaultSettings();
+	nlohmann::json CapturePerformanceCostMeasurementState() const;
+	void RestorePerformanceToggleState(const nlohmann::json&);
+	std::vector<std::string> GetPerformancePresetNames() const;
+	std::string GetPerformancePresetName() const;
+	bool ApplyPerformancePreset(std::string_view);
 	void PostPostLoad();
 	void DrawSettingsEnabledControl();
 	SettingsHeaderStatus GetSettingsHeaderStatus() const;
@@ -540,6 +558,14 @@ struct TextureStreaming : Feature
 	void SetPerformanceCostMeasurementEnabled(bool value);
 	const char* GetPerformanceToggleBlockReason() const;
 };
+namespace MenuUI::FeaturePresets
+{
+	bool Apply(Feature& feature, std::string_view name)
+	{
+		return static_cast<TextureStreaming&>(feature).ApplyPerformancePreset(PerformancePresets::Resolve("TextureStreaming", name, *PerformancePresets::Hardware()));
+	}
+	void Draw(Feature&, const char*, Description) {}
+}
 #define GetModuleHandleW FixtureModuleHandle
 #define LoadDDS FixtureLoadDDS
 #include "streaming_startup_under_test.h"
@@ -1131,7 +1157,7 @@ void CheckStreamingConflict()
 		"Blocked UI bypassed SPS, hid its warning or leaked disabled state");
 	Util::Widgets::clicks.clear();
 	blocked.RestoreDefaultSettings();
-	Require(!blocked.state->enabled && blocked.state->modes == StreamingTextures::Modes{},
+	Require(!blocked.state->enabled && blocked.state->modes == AutomaticStreamingPreset().modes,
 		"Restoring defaults bypassed the conflict or destroyed trigger preferences");
 	simulatedSPSLoaded = false;
 	TextureStreaming native;
@@ -1203,7 +1229,7 @@ void CheckTextureCoverageControls()
 	feature.DrawSettings();
 	Require(!feature.state->options.characterMinimumSize && !feature.state->options.clothingMinimumSize, "Use-global controls did not clear overrides");
 	feature.RestoreDefaultSettings();
-	Require(feature.state->options == Options{}, "Default reset retained custom texture coverage settings");
+	Require(feature.state->options == AutomaticStreamingPreset().options, "Default reset retained custom texture coverage settings");
 }
 
 void CheckWorldObjectCoverage()
@@ -1592,7 +1618,7 @@ int main()
 		loaded.DrawSettings();
 		Require(!loaded.state->categories.emissiveStatics && !Util::disabled, "Unavailable UI changed coverage or leaked ImGui disable state");
 		loaded.RestoreDefaultSettings();
-		Require(loaded.state->enabled && loaded.state->requestedEnabled && loaded.state->modes == Modes{} && loaded.state->maximumDrop == 2 && loaded.state->categories == Categories{}, "Reset did not restore default coverage");
+		Require(loaded.state->enabled && loaded.state->requestedEnabled && loaded.state->modes == AutomaticStreamingPreset().modes && loaded.state->maximumDrop == 6 && loaded.state->categories == AutomaticStreamingPreset().categories, "Reset did not restore default coverage");
 		originHookReady = true;
 		saved.erase("Categories");
 		feature.LoadSettings(saved);
@@ -1612,6 +1638,30 @@ int main()
 		restoredMaster.DrawSettingsEnabledControl();
 		Require(restoredMaster.state->enabled && restoredMaster.state->modes.continuous && restoredMaster.state->maximumDrop == 3,
 			"Re-enabling lost detailed tuning");
+		TextureStreaming presetFeature;
+		auto presetOptions = Options{};
+		presetOptions.maximumSize = 2048;
+		presetOptions.excludedPaths = PathExclusions({ "actors/character/face" });
+		presetFeature.Configure(false, 2, Categories{}, Modes{}, presetOptions);
+		const auto originalPresetSettings = presetFeature.CapturePerformanceCostMeasurementState();
+		Require(presetFeature.ApplyPerformancePreset("Performance") && !presetFeature.state->requestedEnabled &&
+					presetFeature.state->options.maximumSize == 2048 && presetFeature.state->options.excludedPaths == presetOptions.excludedPaths &&
+					presetFeature.GetPerformancePresetName() == "Performance",
+			"Preset changed the master, exclusions or load-time cap");
+		presetFeature.RestorePerformanceToggleState(originalPresetSettings);
+		Require(presetFeature.CapturePerformanceCostMeasurementState() == originalPresetSettings, "Preset rollback lost streaming settings");
+		auto invalidSnapshot = originalPresetSettings;
+		invalidSnapshot["MaximumMipDrop"] = 0;
+		bool restorationRejected = false;
+		try {
+			presetFeature.RestorePerformanceToggleState(invalidSnapshot);
+		} catch (const std::invalid_argument&) {
+			restorationRejected = true;
+		}
+		Require(restorationRejected && presetFeature.CapturePerformanceCostMeasurementState() == originalPresetSettings,
+			"invalid rollback state must report failure and retain the previous streaming configuration");
+		presetFeature.RestoreDefaultSettings();
+		Require(presetFeature.GetPerformancePresetName() == "Performance", "Automatic defaults did not resolve conservative hardware");
 		TextureStreaming mode;
 		Require(mode.state->enabled && mode.state->requestedEnabled && mode.state->modes.onPressure && !mode.state->modes.continuous && !mode.state->ReductionRequested(), "Streaming did not default to pressure-only mode without healthy-budget reductions");
 		nlohmann::json absent = nlohmann::json::object();
@@ -1621,7 +1671,7 @@ int main()
 		mode.LoadSettings(absent);
 		Require(mode.state->enabled && mode.state->modes.continuous, "A saved trigger disabled the default-enabled master switch");
 		mode.RestoreDefaultSettings();
-		Require(mode.state->modes == Modes{ true, false } && !mode.state->ReductionRequested(), "Reset did not restore pressure-only mode without healthy-budget reductions");
+		Require(mode.state->modes == AutomaticStreamingPreset().modes && mode.state->ReductionRequested(), "Reset did not apply automatic continuous streaming");
 		mode.Configure(true, 2, std::nullopt, Modes{ true, false });
 		mode.state->pressure.conserving = true;
 		Require(mode.state->ReductionRequested(), "Default pressure trigger did not activate reductions");
@@ -1687,7 +1737,7 @@ int main()
 		Require(mode.state->options == capacityOptions && mode.state->epoch == revision,
 			"Invalid admission settings partially mutated configuration");
 		mode.RestoreDefaultSettings();
-		Require(mode.state->options == Options{}, "Defaults retained reserve, remembered toggle or size cap");
+		Require(mode.state->options == AutomaticStreamingPreset().options, "Defaults retained reserve, remembered toggle or size cap");
 		mode.Configure(true, 2);
 		const auto restorationRevision = mode.state->epoch;
 		Util::Widgets::clicks = { { "Retry restores when memory frees", false }, { "Urgent detail reserve allowance", false }, { "Adaptive restored detail hold", false } };
@@ -1703,7 +1753,7 @@ int main()
 		auto badModes = saved;
 		badModes["Modes"]["continuous"] = 1;
 		mode.LoadSettings(badModes);
-		Require(mode.state->modes == Modes{}, "Malformed saved modes partially mutated state");
+		Require(mode.state->modes == AutomaticStreamingPreset().modes, "Malformed saved modes partially mutated state");
 		for (const auto& value : { nlohmann::json(nullptr), nlohmann::json::object(), nlohmann::json{ { "onPressure", true }, { "continuous", 1 } },
 				 nlohmann::json{ { "onPressure", true }, { "continuous", false }, { "unknown", true } } }) {
 			bool rejected = false;

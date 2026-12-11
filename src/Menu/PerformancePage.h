@@ -20,6 +20,15 @@ namespace MenuUI::PerformancePage
 	/** Persist the editable profile without reapplying its base during settings load. */
 	void Save(nlohmann::json& a_settings);
 	void Load(const nlohmann::json& a_settings);
+	/** Defer fresh-install defaults until the rendering adapter is known. */
+	void QueueAutomaticDefaults(bool freshSettings);
+	void ApplyStartupDefaults();
+	/** Deselect without restoring settings; applies to the global baseline only. */
+	nlohmann::json ClearSelection();
+	/** Shared availability for feature preset UI and automation. */
+	const char* FeaturePresetBlockReason(Feature* feature);
+	/** Apply or clear a native feature quality selection, including Automatic. */
+	nlohmann::json ApplyFeaturePreset(std::string_view feature, std::string_view preset);
 	/** Shared UI/DevBench operations; failures leave the saved user profile unchanged. */
 	nlohmann::json Apply(std::string_view a_profile);
 	nlohmann::json Capture(std::string_view a_feature);

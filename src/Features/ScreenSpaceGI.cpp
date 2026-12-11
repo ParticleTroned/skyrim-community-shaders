@@ -1,4 +1,5 @@
 #include "ScreenSpaceGI.h"
+#include "Menu/FeaturePresets.h"
 #include "Menu/SettingsPage.h"
 
 #include <DirectXTex.h>
@@ -395,6 +396,7 @@ void ScreenSpaceGI::RestoreDefaultSettings()
 	ApplyPlatformSettingOverrides(settings);
 	ClearScreenSpaceGIProfilerTimersIfDisabled(wasEnabled, settings);
 	recompileFlag = true;
+	MenuUI::FeaturePresets::Apply(*this, "Automatic");
 }
 
 std::vector<std::string> ScreenSpaceGI::GetPerformancePresetNames() const
@@ -461,20 +463,11 @@ void ScreenSpaceGI::DrawSettings()
 		auto presetsAndQualityGuard = Util::DisableGuard(!settings.Enabled);
 
 		if (page.Is("preset")) {
-			const auto preset = GetPerformancePresetName();
-			const int selected = preset == "AO only" ? 0 : preset == "AO + GI" ? 1 :
-			                                           preset == "Reference"   ? 2 :
-			                                                                     3;
-			const MenuUI::Choice choices[] = {
-				{ "ao", "AO only", "Full resolution ambient shadows", "Full resolution with GI disabled." },
-				{ "gi", "AO + GI", "Ambient shadows and bounced light", "Full resolution, 4 slices and 6 steps." },
-				{ "reference", "Reference", "Higher quality, higher cost", "Full resolution with GI and blur, 8 slices and 10 steps." },
-				{ "user", "User", "Start from AO + GI and customise", "Copies AO + GI. Custom settings remain unrestricted." }
-			};
-			const int chosen = MenuUI::ChoiceCards("SSGIPreset", selected, choices);
-			if (chosen >= 0)
-				ApplyPerformancePreset(chosen == 0 ? "AO only" : chosen == 2 ? "Reference" :
-																			   "AO + GI");
+			MenuUI::FeaturePresets::Draw(*this, "SSGIPreset", [](std::string_view name) -> std::string_view {
+				return name == "AO only"   ? "Full-resolution ambient shadows with indirect lighting disabled." :
+				       name == "Reference" ? "Higher-cost reference rendering with 8 slices and 10 steps." :
+				                             "Ambient shadows and indirect lighting with 4 slices and 6 steps.";
+			});
 		}
 		if (page.Is("coverage")) {
 			MenuUI::SectionHeading("Effects and coverage");

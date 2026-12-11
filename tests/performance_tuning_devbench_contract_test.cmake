@@ -34,6 +34,9 @@ endif()
 
 foreach(_schema_contract IN ITEMS
     "hardware_status"
+    "Automatic"
+    "apply_feature_preset"
+    "clear_profile"
     "results_status"
     "refresh_results"
     "load_result"

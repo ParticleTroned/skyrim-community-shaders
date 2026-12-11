@@ -1,6 +1,7 @@
 #include "TextureStreaming.h"
 #include "Features/Upscaling.h"
 #include "Globals.h"
+#include "Menu/FeaturePresets.h"
 #include "Menu/SettingsPage.h"
 #include "State.h"
 #include "TextureStreaming/ConsumerInventory.h"
@@ -9,6 +10,7 @@
 #include "TextureStreaming/GeometryDemand.h"
 #include "TextureStreaming/LoadHooks.h"
 #include "TextureStreaming/MaterialDemandCache.h"
+#include "TextureStreaming/Presets.h"
 #include "TextureStreaming/Preview.h"
 #include "TextureStreaming/RestorationCache.h"
 #include "TextureStreaming/RestorationPriority.h"
@@ -2792,11 +2794,16 @@ void TextureStreaming::State::UpdateConfigurationDetail()
 void TextureStreaming::Configure(bool enabled, std::uint32_t maximumDrop, std::optional<StreamingTextures::Categories> categories,
 	std::optional<StreamingTextures::Modes> modes, std::optional<StreamingTextures::Options> options)
 {
+	std::scoped_lock lock(state->mutex);
+	ConfigureLocked(enabled, maximumDrop, categories, modes, options);
+}
+void TextureStreaming::ConfigureLocked(bool enabled, std::uint32_t maximumDrop, std::optional<StreamingTextures::Categories> categories,
+	std::optional<StreamingTextures::Modes> modes, std::optional<StreamingTextures::Options> options)
+{
 	if (options)
 		StreamingTextures::ValidateOptions(*options);
 	if (maximumDrop < 1 || maximumDrop > Policy::MaximumDrop)
 		throw std::invalid_argument("MaximumMipDrop must be between 1 and 6");
-	std::scoped_lock lock(state->mutex);
 	const auto nextModes = modes.value_or(state->modes);
 	const bool coverageChanged = categories && state->categories != *categories;
 	const bool active = enabled && !state->externalStreamingConflict && state->inventoryFailure.empty();
@@ -2845,23 +2852,20 @@ void TextureStreaming::SetDebugForceStreaming(bool enabled)
 void TextureStreaming::LoadSettings(nlohmann::json& object)
 {
 	try {
-		const auto maximum = StreamingTextures::ParseMaximumMipDrop(object.value("MaximumMipDrop", nlohmann::json(2)));
-		const auto modes = object.contains("Modes") ? StreamingTextures::ParseModes(object.at("Modes")) :
-		                                              StreamingTextures::Modes{};
-		Configure(object.value("Enabled", StreamingTextures::DefaultEnabled), maximum, object.contains("Categories") ? StreamingTextures::ParseCategories(object.at("Categories"), true) : StreamingTextures::Categories{}, modes,
-			object.contains("Options") ? StreamingTextures::ParseOptions(object.at("Options")) : StreamingTextures::Options{});
+		RestorePerformanceToggleState(object);
 	} catch (const std::exception& error) {
 		logger::warn("[TextureStreaming] Invalid saved settings retained previous configuration: {}", error.what());
 	}
 }
 void TextureStreaming::SaveSettings(nlohmann::json& object)
 {
-	std::scoped_lock lock(state->mutex);
-	object = { { "Enabled", state->requestedEnabled }, { "Modes", StreamingTextures::SerializeModes(state->modes) },
-		{ "MaximumMipDrop", state->maximumDrop }, { "Categories", StreamingTextures::SerializeCategories(state->categories) },
-		{ "Options", StreamingTextures::SerializeOptions(state->options) } };
+	object = CapturePerformanceCostMeasurementState();
 }
-void TextureStreaming::RestoreDefaultSettings() { Configure(StreamingTextures::DefaultEnabled, 2, StreamingTextures::Categories{}, StreamingTextures::Modes{}, StreamingTextures::Options{}); }
+void TextureStreaming::RestoreDefaultSettings()
+{
+	Configure(StreamingTextures::DefaultEnabled, 2, StreamingTextures::Categories{}, StreamingTextures::Modes{}, StreamingTextures::Options{});
+	MenuUI::FeaturePresets::Apply(*this, "Automatic");
+}
 nlohmann::json TextureStreaming::GetStatus() const
 {
 	std::scoped_lock lock(state->mutex);
@@ -3061,8 +3065,57 @@ static void DrawTextureCoverageControls(StreamingTextures::Options& options)
 		Util::Text::WrappedWarning("%s", error.c_str());
 }
 
+json TextureStreaming::CapturePerformanceCostMeasurementState() const
+{
+	std::scoped_lock lock(state->mutex);
+	return { { "Enabled", state->requestedEnabled }, { "Modes", StreamingTextures::SerializeModes(state->modes) },
+		{ "MaximumMipDrop", state->maximumDrop }, { "Categories", StreamingTextures::SerializeCategories(state->categories) },
+		{ "Options", StreamingTextures::SerializeOptions(state->options) } };
+}
+void TextureStreaming::RestorePerformanceToggleState(const json& settings)
+{
+	const auto maximum = StreamingTextures::ParseMaximumMipDrop(settings.value("MaximumMipDrop", json(2)));
+	const auto modes = settings.contains("Modes") ? StreamingTextures::ParseModes(settings.at("Modes")) : StreamingTextures::Modes{};
+	Configure(settings.value("Enabled", StreamingTextures::DefaultEnabled), maximum,
+		settings.contains("Categories") ? StreamingTextures::ParseCategories(settings.at("Categories"), true) : StreamingTextures::Categories{}, modes,
+		settings.contains("Options") ? StreamingTextures::ParseOptions(settings.at("Options")) : StreamingTextures::Options{});
+}
+std::vector<std::string> TextureStreaming::GetPerformancePresetNames() const
+{
+	return { "Performance", "Balanced", "Quality" };
+}
+std::string TextureStreaming::GetPerformancePresetName() const
+{
+	const auto hardware = PerformancePresets::Hardware();
+	std::scoped_lock lock(state->mutex);
+	for (const auto name : Util::Hardware::TierNames) {
+		const auto preset = StreamingTextures::MakePreset(name, *hardware, state->options);
+		if (state->options == preset.options && state->categories == preset.categories &&
+			state->modes == preset.modes && state->maximumDrop == preset.maximumDrop)
+			return std::string(name);
+	}
+	return {};
+}
+bool TextureStreaming::ApplyPerformancePreset(std::string_view name)
+{
+	if (std::ranges::find(Util::Hardware::TierNames, name) == Util::Hardware::TierNames.end())
+		return false;
+	const auto hardware = PerformancePresets::Hardware();
+	std::scoped_lock lock(state->mutex);
+	const auto preset = StreamingTextures::MakePreset(name, *hardware, state->options);
+	ConfigureLocked(state->requestedEnabled, preset.maximumDrop, preset.categories, preset.modes, preset.options);
+	return true;
+}
 void TextureStreaming::DrawSettings()
 {
+	MenuUI::SettingsPage page("TextureStreaming", {});
+	if (!page.Is("overview"))
+		return;
+	MenuUI::FeaturePresets::Draw(*this, "TextureStreamingPresets", [](std::string_view name) -> std::string_view {
+		return name == "Performance" ? "Stream all supported texture categories with the deepest distance reduction. Best memory savings." :
+		       name == "Balanced"    ? "Retain more distant detail and protect character and height-map textures." :
+		                               "Keep larger distant textures and protect character, clothing and terrain detail maps.";
+	});
 	bool enabled, conflict;
 	StreamingTextures::Modes modes;
 	int maximum;
@@ -3089,9 +3142,6 @@ void TextureStreaming::DrawSettings()
 			}
 	}
 	const bool available = originHookReady.load() && !conflict && inventoryFailure.empty();
-	MenuUI::SettingsPage page("TextureStreaming", {});
-	if (!page.Is("overview"))
-		return;
 	{
 		const auto settingsAvailabilityGuard = Util::DisableGuard(!available || !enabled);
 		MenuUI::SectionHeading("Texture detail");

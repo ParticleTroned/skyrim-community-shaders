@@ -2,6 +2,7 @@
 #include "Common/WetternessDrying.hlsli"
 #include "GrassLighting.h"
 #include "Menu.h"
+#include "Menu/FeaturePresets.h"
 #include "Menu/SettingsPage.h"
 #include "Profiler.h"
 #include "State.h"
@@ -175,7 +176,7 @@ namespace
 			5.2f,
 			0.26f },
 		{ "Quality",
-			"Full profile: default drop density/lifetimes and maximum wetness and raindrop coverage.",
+			"Higher drop density and longer lifetimes, with wider wetness and raindrop coverage.",
 			1400.0f,
 			10000.0f,
 			3.0f,
@@ -184,7 +185,7 @@ namespace
 			6.0f,
 			0.30f },
 		{ "Hoshipa",
-			"Hoshipa wetness profile. Keeps Quality baseline with custom ripple/drying/reflection tuning.",
+			"Hoshipa appearance, including custom ripples, drying, reflections and a wider raindrop range.",
 			2000.0f,
 			10000.0f,
 			3.0f,
@@ -898,11 +899,6 @@ namespace
 		       IsNearlyEqual(wetterness.legacyWetIndirectSpecularScale, expected.legacyWetIndirectSpecularScale);
 	}
 
-	bool IsWetternessUiPresetActive(const Wetterness& wetterness, const WetternessUiPresetDefinition& preset)
-	{
-		return MatchesWetternessUiPresetState(wetterness, BuildWetternessUiPresetState(preset));
-	}
-
 	constexpr size_t DEFAULT_WETTERNESS_UI_PRESET_INDEX = 1;  // Balanced
 
 	WetternessUiPresetState BuildClimatePresetState(const Wetterness::ClimateSettings& climate)
@@ -1305,6 +1301,17 @@ void Wetterness::DrawPuddleMaskSettings()
 	}
 }
 
+namespace
+{
+	std::string_view WetternessPresetDescription(std::string_view name)
+	{
+		for (const auto& preset : WETTERNESS_UI_PRESETS)
+			if (name == preset.name)
+				return preset.description;
+		return {};
+	}
+}
+
 std::vector<std::string> Wetterness::GetPerformancePresetNames() const
 {
 	std::vector<std::string> names;
@@ -1317,6 +1324,8 @@ std::string Wetterness::GetPerformancePresetName() const
 {
 	for (const auto& preset : WETTERNESS_UI_PRESETS) {
 		const auto expected = BuildWetternessUiPresetState(preset);
+		if (preset.name == std::string_view("Hoshipa") && !MatchesWetternessUiPresetState(*this, expected))
+			continue;
 		if (IsNearlyEqual(settings.RaindropFxRangeWorldUnits, expected.settings.RaindropFxRangeWorldUnits) &&
 			IsNearlyEqual(settings.RaindropGridSize, expected.settings.RaindropGridSize) &&
 			IsNearlyEqual(settings.RaindropInterval, expected.settings.RaindropInterval) &&
@@ -1335,6 +1344,12 @@ bool Wetterness::ApplyPerformancePreset(std::string_view a_name)
 		if (a_name != preset.name)
 			continue;
 		const auto expected = BuildWetternessUiPresetState(preset);
+		if (a_name == "Hoshipa") {
+			ApplyWetternessUiPresetState(*this, expected);
+			InvalidateSanitizedSettingsCache();
+			DetectCurrentPreset();
+			return true;
+		}
 		// Performance choices change effect density and reach without replacing the authored look.
 		settings.RaindropFxRangeWorldUnits = expected.settings.RaindropFxRangeWorldUnits;
 		settings.RaindropGridSize = expected.settings.RaindropGridSize;
@@ -1343,6 +1358,7 @@ bool Wetterness::ApplyPerformancePreset(std::string_view a_name)
 		settings.SplashesLifetime = expected.settings.SplashesLifetime;
 		settings.RippleLifetime = expected.settings.RippleLifetime;
 		wetnessDistanceFadeRange = expected.wetnessDistanceFadeRange;
+		InvalidateSanitizedSettingsCache();
 		DetectCurrentPreset();
 		return true;
 	}
@@ -1449,24 +1465,7 @@ void Wetterness::DrawSettings()
 			}
 		}
 
-		MenuUI::SectionHeading("Quality preset");
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Quick profiles for Wetterness performance/quality balance.");
-		}
-
-		{
-			MenuUI::DetailGrid presets("WetternessPresetButtons", static_cast<int>(WETTERNESS_UI_PRESETS.size()), ImGui::GetFontSize() * 12);
-			for (const auto& preset : WETTERNESS_UI_PRESETS) {
-				presets.Next();
-				const bool active = IsWetternessUiPresetActive(*this, preset);
-				[[maybe_unused]] auto presetStyle = Util::PresetButtonStyle(active);
-				if (ImGui::Button(preset.name, ImVec2(-1.0f, ImGui::GetFrameHeight()))) {
-					ApplyWetternessUiPreset(*this, preset);
-					DetectCurrentPreset();
-				}
-				Util::AddTooltip(preset.description);
-			}
-		}
+		MenuUI::FeaturePresets::Draw(*this, "WetternessPresetButtons", WetternessPresetDescription);
 	}
 	if (page.Is("rain")) {
 		Util::UIntCheckbox("Enable Raindrop Effects", settings.EnableRaindropFx);
@@ -2209,30 +2208,7 @@ void Wetterness::DrawPerformanceSettings(bool a_advanced)
 
 	DrawEnabledCheckbox();
 
-	if (a_advanced)
-		ImGui::TextUnformatted("Wetterness Presets");
-	else
-		ImGui::TextUnformatted("Performance Profiles");
-	if (ImGui::BeginTable("WetternessPerformancePresetButtons", static_cast<int>(WETTERNESS_UI_PRESETS.size()), ImGuiTableFlags_SizingStretchProp)) {
-		for (size_t i = 0; i < WETTERNESS_UI_PRESETS.size(); ++i) {
-			ImGui::TableSetupColumn(WETTERNESS_UI_PRESETS[i].name, ImGuiTableColumnFlags_WidthStretch, 1.0f);
-		}
-
-		ImGui::TableNextRow();
-		for (size_t i = 0; i < WETTERNESS_UI_PRESETS.size(); ++i) {
-			ImGui::TableNextColumn();
-			const auto& preset = WETTERNESS_UI_PRESETS[i];
-			const bool presetActive = GetPerformancePresetName() == preset.name;
-			[[maybe_unused]] auto presetStyle = Util::PresetButtonStyle(presetActive);
-			if (ImGui::Button(preset.name, ImVec2(-1.0f, 0.0f))) {
-				ApplyPerformancePreset(preset.name);
-				sanitizePersistentPresetState();
-				DetectCurrentPreset();
-			}
-		}
-
-		ImGui::EndTable();
-	}
+	MenuUI::FeaturePresets::Draw(*this, "WetternessPerformancePresetButtons", WetternessPresetDescription);
 
 	DrawPuddleMaskSettings();
 
@@ -2993,6 +2969,7 @@ void Wetterness::RestoreDefaultSettings()
 	SanitizeShaderFacingSettings(settings);
 	InvalidateSanitizedSettingsCache();
 	DetectCurrentPreset();
+	MenuUI::FeaturePresets::Apply(*this, "Automatic");
 }
 
 void Wetterness::DrawWeatherAnalysis() const

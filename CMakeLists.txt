@@ -2333,6 +2333,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/extract_performance_profiles.cmake"
         DEPENDS
             src/Menu/PerformancePage.cpp
+            src/Menu/FeaturePresets.cpp
             src/Menu/PerformanceTuningRenderer.cpp
             src/Features/ScreenSpaceGI.cpp
             src/Features/ScreenSpaceGI.h
@@ -2343,6 +2344,7 @@ if(BUILD_CONTROLLER_TESTS)
     target_sources(
         performance_profiles_test
         PRIVATE
+            src/Utils/HardwareClassification.cpp
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"

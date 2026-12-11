@@ -3,6 +3,7 @@
 #include "ExternalSettingsPage.h"
 #include "Feature.h"
 #include "FeatureListRenderer.h"
+#include "FeaturePresets.h"
 #include "Features/Upscaling.h"
 #include "Globals.h"
 #include "Menu.h"
@@ -12,6 +13,7 @@
 #include "Presets/LookPack.h"
 #include "Presets/LookProfileState.h"
 #include "Presets/LookProfiles.h"
+#include "Presets/PerformancePolicy.h"
 #include "ProfileExchange.h"
 #include "SettingsActions.h"
 #include "SettingsPage.h"
@@ -29,7 +31,9 @@
 #include <cmath>
 #include <exception>
 #include <format>
+#include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace MenuUI::PerformancePage
@@ -39,13 +43,16 @@ namespace MenuUI::PerformancePage
 		ProfileExchangeState exchange;
 		using json = nlohmann::json;
 		PerformanceProfiles::UserProfile user;
-		int selectedProfile = 1;
+		int selectedProfile = 4;
+		std::string activeProfile;
+		bool pendingAutomaticDefaults = false;
 		ActionFeedback feedback;
 		json includedFeatureChoices;
 		bool includedFeaturesOpen = false;
 		Feature* editedFeature = nullptr;
 		json editBaseline;
 		json editToggleHistory;
+		json editPresetSelections;
 
 		Feature* FindFeature(std::string_view a_name)
 		{
@@ -89,9 +96,9 @@ namespace MenuUI::PerformancePage
 			return PerformanceTuningRenderer::GetFeatureControlBlockReason(a_feature);
 		}
 
-		const char* MutationBlockReason()
+		const char* MutationBlockReason(bool a_allowFeatureEdit = false)
 		{
-			if (editedFeature)
+			if (editedFeature && !a_allowFeatureEdit)
 				return "Return to MyPerformance before changing profiles.";
 			if (PerformanceTuningRenderer::HasActiveMeasurements())
 				return "Finish the active measurement before changing profiles.";
@@ -144,7 +151,7 @@ namespace MenuUI::PerformancePage
 				return;
 			}
 			a_choices["features"][name] = a_feature->IsPerformanceToggleEnabled();
-			const auto preset = a_feature->GetPerformancePresetName();
+			const auto preset = FeaturePresets::Selected(*a_feature);
 			if (!preset.empty())
 				a_choices["presets"][name] = preset;
 			else if (a_choices.contains("presets"))
@@ -154,7 +161,7 @@ namespace MenuUI::PerformancePage
 		json Resolve(std::string_view a_profile)
 		{
 			if (a_profile != PerformanceProfiles::Names[3] && a_profile != "User defined")
-				return PerformanceProfiles::BuiltIn(a_profile);
+				return PerformanceProfiles::BuiltIn(a_profile, PerformancePresets::Hardware()->rendering);
 			auto choices = user.Resolve();
 			// A feature's saved settings replace its named quality preset.
 			if (choices.contains("presets"))
@@ -238,7 +245,7 @@ namespace MenuUI::PerformancePage
 					auto* feature = FindFeature(name);
 					if (!IsAvailable(feature))
 						continue;
-					if (std::string_view(category) == "features" ? json(feature->IsPerformanceToggleEnabled()) != value : json(feature->GetPerformancePresetName()) != value)
+					if (std::string_view(category) == "features" ? json(feature->IsPerformanceToggleEnabled()) != value : json(FeaturePresets::Selected(*feature)) != value)
 						return false;
 				}
 			}
@@ -264,7 +271,7 @@ namespace MenuUI::PerformancePage
 						return false;
 					}
 					if (std::string_view(category) == "presets") {
-						const auto names = feature->GetPerformancePresetNames();
+						const auto names = FeaturePresets::Names(*feature);
 						if (std::ranges::find(names, value.get<std::string>()) == names.end()) {
 							a_error = "Unsupported feature preset: " + name;
 							return false;
@@ -281,7 +288,7 @@ namespace MenuUI::PerformancePage
 		{
 			const auto name = a_feature->GetShortName();
 			return a_choices.contains("presets") && a_choices["presets"].contains(name) &&
-			       a_feature->GetPerformancePresetName() != a_choices["presets"][name].get<std::string>();
+			       FeaturePresets::Selected(*a_feature) != a_choices["presets"][name].get<std::string>();
 		}
 
 		bool NeedsToggleChange(Feature* a_feature, const json& a_choices)
@@ -320,30 +327,42 @@ namespace MenuUI::PerformancePage
 			}
 
 			std::array choices{
+				Choice{ "automatic", "Automatic", "Choose for this hardware.", "Use the detected rendering tier, VRAM tier and RAM capacity. Applies once; individual feature edits remain available. Click again to deselect and keep current values." },
 				Choice{ "performance", "Performance", "Prioritise frame time.", "Click to apply unified Performance switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
 				Choice{ "balanced", "Balanced", "Balance cost and quality.", "Click to apply unified Balanced switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
 				Choice{ "quality", "Quality", "Prioritise rendering quality.", "Click to apply unified Quality switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
 				Choice{ "user", "MyPerformance", "Your saved performance choices.", "Review a base tier plus selections saved from Tuning, then use Apply MyPerformance below to apply them." }
 			};
+			for (auto& choice : choices)
+				choice.selected = activeProfile == choice.title;
 			if (const auto* reason = MutationBlockReason()) {
-				for (int index = 0; index < 3; ++index) {
-					choices[index].enabled = false;
-					choices[index].tooltip = reason;
+				for (auto& choice : std::span{ choices }.first(4)) {
+					choice.enabled = false;
+					choice.tooltip = reason;
 				}
 			}
-			const char* profileNames[]{ "Performance", "Balanced", "Quality", "MyPerformance" };
-			SettingsSearch::SelectNavigationChoice("Performance preset", selectedProfile, profileNames, 4);
-			const int highlighted = selectedProfile == 3 || Matches(Resolve(PerformanceProfiles::Names[selectedProfile])) ? selectedProfile : -1;
-			const int clicked = ChoiceCards("Performance preset", highlighted, choices);
-			if (clicked == 3) {
-				selectedProfile = clicked;
-				feedback = {};
-			} else if (clicked >= 0) {
-				const auto result = Apply(PerformanceProfiles::Names[clicked]);
-				Report(result);
-				if (result.value("accepted", false))
-					selectedProfile = clicked;
+			const char* profileNames[]{ "Performance", "Balanced", "Quality", "MyPerformance", "Automatic" };
+			SettingsSearch::SelectNavigationChoice("Performance preset", selectedProfile, profileNames, 5);
+			int clicked = ChoiceCards("Performance preset", -1, std::span{ choices }.first(4), nullptr, true);
+			if (ChoiceCards("Custom performance preset", -1, std::span{ choices }.last(1), nullptr, true) >= 0)
+				clicked = 4;
+			if (clicked >= 0) {
+				const std::string_view name = choices[clicked].title;
+				const int profile = static_cast<int>(std::ranges::find(PerformanceProfiles::Names, name) - PerformanceProfiles::Names.begin());
+				if (choices[clicked].selected)
+					Report(ClearSelection());
+				else if (name == "MyPerformance") {
+					selectedProfile = profile;
+					feedback = {};
+				} else {
+					const auto result = Apply(name);
+					Report(result);
+					if (result.value("accepted", false))
+						selectedProfile = profile;
+				}
 			}
+			if (!activeProfile.empty())
+				DetailText("Selected baseline; individual feature settings remain editable. Click the selected preset to keep its values and deselect it.");
 			switch (selectedProfile) {
 			case 3:
 				{
@@ -514,18 +533,93 @@ namespace MenuUI::PerformancePage
 
 	}
 
-	void Save(nlohmann::json& a_settings) { a_settings["Performance Profiles"] = user.Save(); }
+	void QueueAutomaticDefaults(bool freshSettings) { pendingAutomaticDefaults = freshSettings; }
+
+	void ApplyStartupDefaults()
+	{
+		if (!pendingAutomaticDefaults)
+			return;
+		const auto hardware = Util::Hardware::Get();
+		if (!hardware || !hardware->inventory.hostReady || !hardware->inventory.gpu.valid)
+			return;
+		pendingAutomaticDefaults = false;
+		const auto choices = Resolve("Automatic");
+		const auto selections = FeaturePresets::Save();
+		std::vector<Feature*> targets;
+		for (auto* feature : Feature::GetFeatureList())
+			if (IsAvailable(feature) && !feature->GetPerformanceProfileReadOnlyReason() &&
+				(choices["features"].contains(feature->GetShortName()) || choices["presets"].contains(feature->GetShortName())))
+				targets.push_back(feature);
+		auto& upscaling = globals::features::upscaling;
+		if (IsAvailable(&upscaling))
+			targets.push_back(&upscaling);
+		try {
+			const bool applied = PerformanceTuningRenderer::ApplyFeatureSettingsTransaction(targets, [&] {
+				for (auto* feature : targets) {
+					const auto name = feature->GetShortName();
+					if (choices["presets"].contains(name) && !FeaturePresets::Apply(*feature, "Automatic"))
+						return false;
+					if (choices["features"].contains(name)) {
+						const bool enabled = choices["features"][name];
+						feature->SetPerformanceToggleEnabled(enabled);
+						if (feature->IsPerformanceToggleEnabled() != enabled)
+							return false;
+					}
+				}
+				if (IsAvailable(&upscaling)) {
+					json settings;
+					upscaling.SaveSettings(settings);
+					settings.update(choices["upscaling"]);
+					upscaling.LoadSettings(settings);
+				}
+				return true;
+			});
+			if (!applied)
+				throw std::runtime_error("A feature rejected its Automatic preset");
+			for (auto* feature : targets)
+				WeatherVariables::GlobalWeatherRegistry::GetSingleton()->CaptureFeatureUserSettings(feature->GetShortName());
+			WeatherManager::GetSingleton()->NotifyUserSettingsChanged();
+			activeProfile = "Automatic";
+			selectedProfile = 4;
+			if (globals::menu)
+				globals::menu->ResetSettingsDirtyState();
+		} catch (const std::exception& error) {
+			FeaturePresets::Load(selections);
+			logger::error("Automatic startup defaults failed: {}", error.what());
+		}
+	}
+
+	void Save(nlohmann::json& a_settings)
+	{
+		a_settings["Performance Profiles"] = user.Save();
+		a_settings["Performance Selection"] = { { "profile", activeProfile }, { "features", FeaturePresets::Save() } };
+	}
 
 	void Load(const nlohmann::json& a_settings)
 	{
 		editedFeature = nullptr;
 		includedFeatureChoices = nullptr;
-		if (!a_settings.contains("Performance Profiles"))
-			user = {};
-		else if (!user.Load(a_settings["Performance Profiles"])) {
+		editBaseline = editToggleHistory = editPresetSelections = nullptr;
+		PerformanceProfiles::UserProfile candidate;
+		if (a_settings.contains("Performance Profiles") && !candidate.Load(a_settings["Performance Profiles"])) {
 			logger::warn("Performance Profiles: invalid saved selections; retaining the last valid user profile");
-			return;
+		} else {
+			user = std::move(candidate);
 		}
+		try {
+			const auto selection = a_settings.value("Performance Selection", json::object());
+			const auto profile = selection.value("profile", std::string{});
+			if (!profile.empty() && std::ranges::find(PerformanceProfiles::Names, profile) == PerformanceProfiles::Names.end())
+				throw std::invalid_argument("Unknown selected performance preset");
+			FeaturePresets::Load(selection.value("features", json::object()));
+			activeProfile = profile;
+			selectedProfile = profile.empty() ? 4 : static_cast<int>(std::ranges::find(PerformanceProfiles::Names, profile) - PerformanceProfiles::Names.begin());
+		} catch (const std::exception& error) {
+			activeProfile.clear();
+			FeaturePresets::Load(json::object());
+			logger::warn("Performance Selection: invalid metadata ignored; feature settings retained: {}", error.what());
+		}
+
 		for (auto* feature : Feature::GetFeatureList()) {
 			if (!feature->GetPerformanceProfileReadOnlyReason())
 				continue;
@@ -542,7 +636,7 @@ namespace MenuUI::PerformancePage
 
 	nlohmann::json SetBase(std::string_view a_profile)
 	{
-		if (PerformanceProfiles::BuiltIn(a_profile).is_null())
+		if (a_profile == "Automatic" || PerformanceProfiles::BuiltIn(a_profile).is_null())
 			return { { "accepted", false }, { "error", "Unknown base profile." } };
 		if (const auto* reason = PrepareProfileMutation())
 			return { { "accepted", false }, { "error", reason } };
@@ -631,6 +725,54 @@ namespace MenuUI::PerformancePage
 		}
 	}
 
+	nlohmann::json ClearSelection()
+	{
+		if (const auto* reason = PrepareProfileMutation())
+			return { { "accepted", false }, { "error", reason } };
+		activeProfile.clear();
+		globals::menu->RequestSettingsDirtyCheck();
+		return { { "accepted", true }, { "message", "Preset deselected. Current settings retained." } };
+	}
+
+	const char* FeaturePresetBlockReason(Feature* feature)
+	{
+		if (const auto* reason = MutationBlockReason(editedFeature == feature))
+			return reason;
+		return SelectionBlockReason(feature);
+	}
+
+	nlohmann::json ApplyFeaturePreset(std::string_view name, std::string_view preset)
+	{
+		auto* feature = FindFeature(name);
+		if (const auto* reason = FeaturePresetBlockReason(feature))
+			return { { "accepted", false }, { "error", reason } };
+		const auto names = FeaturePresets::Names(*feature);
+		if (names.empty() || (!preset.empty() && std::ranges::find(names, preset) == names.end()))
+			return { { "accepted", false }, { "error", "Unknown feature quality preset." } };
+		if (!globals::menu || !globals::menu->PrepareSettingsMutation())
+			return { { "accepted", false }, { "error", "Could not preserve saved settings." } };
+		if (preset.empty()) {
+			FeaturePresets::Clear(*feature);
+			globals::menu->RequestSettingsDirtyCheck();
+			return { { "accepted", true }, { "selected", "" } };
+		}
+		const auto selections = FeaturePresets::Save();
+		try {
+			const bool accepted = PerformanceTuningRenderer::ApplyFeatureSettingsTransaction({ feature }, [&] { return FeaturePresets::Apply(*feature, preset); }, true);
+			if (!accepted) {
+				FeaturePresets::Load(selections);
+				return { { "accepted", false }, { "error", "Unknown feature quality preset." } };
+			}
+		} catch (const std::exception& error) {
+			FeaturePresets::Load(selections);
+			return { { "accepted", false }, { "error", error.what() } };
+		}
+		WeatherVariables::GlobalWeatherRegistry::GetSingleton()->CaptureFeatureUserSettings(feature->GetShortName());
+		WeatherManager::GetSingleton()->NotifyUserSettingsChanged();
+		globals::menu->RequestSettingsDirtyCheck();
+		return { { "accepted", true }, { "selected", FeaturePresets::Selected(*feature) } };
+	}
+
 	nlohmann::json Apply(std::string_view a_profile)
 	{
 		if (const auto* reason = PrepareProfileMutation())
@@ -649,9 +791,13 @@ namespace MenuUI::PerformancePage
 		bool transactionRestored = true;
 		json previousSettings;
 		const auto previousToggleHistory = PerformanceTuningRenderer::CaptureFeatureToggleHistory();
+		const auto previousPresetSelections = FeaturePresets::Save();
+		const auto previousProfile = activeProfile;
 		try {
 			if (!settings.empty()) {
 				if (!globals::state->CaptureSettingsSnapshot(previousSettings, error) || !globals::state->ApplySettingsSnapshot(settings, error)) {
+					FeaturePresets::Load(previousPresetSelections);
+					activeProfile = previousProfile;
 					PerformanceTuningRenderer::RestoreFeatureToggleHistory(previousToggleHistory);
 					return { { "accepted", false }, { "error", error } };
 				}
@@ -673,7 +819,7 @@ namespace MenuUI::PerformancePage
 				PerformanceTuningRenderer::RestoreFeatureToggleHistory(history);
 				for (auto* feature : targets) {
 					const auto name = feature->GetShortName();
-					if (NeedsPresetChange(feature, choices) && !feature->ApplyPerformancePreset(choices["presets"][name].get<std::string>())) {
+					if (NeedsPresetChange(feature, choices) && !FeaturePresets::Apply(*feature, choices["presets"][name].get<std::string>())) {
 						error = "Feature rejected its preset: " + name;
 						return false;
 					}
@@ -725,10 +871,13 @@ namespace MenuUI::PerformancePage
 				if (!restored)
 					error += "; rollback failed: " + restoreError;
 			}
+			FeaturePresets::Load(previousPresetSelections);
+			activeProfile = previousProfile;
 			PerformanceTuningRenderer::RestoreFeatureToggleHistory(previousToggleHistory);
 			globals::menu->RequestSettingsDirtyCheck();
 			return { { "accepted", false }, { "error", error + (restored ? " Previous feature settings and toggle history were restored." : "") } };
 		}
+		activeProfile = a_profile == "User defined" ? "MyPerformance" : a_profile;
 		globals::menu->RequestSettingsDirtyCheck();
 		return { { "accepted", true }, { "skippedUnavailableFeatures", skipped }, { "message", skipped.empty() ? "Performance profile accepted. Upscaling may finish asynchronously. Save CSX settings to keep it." : "Performance profile accepted for available features. Unloaded or startup-disabled features were skipped. Save CSX settings to keep it." } };
 	}
@@ -740,7 +889,7 @@ namespace MenuUI::PerformancePage
 			const auto choices = Resolve(name);
 			profiles.push_back({ { "name", name }, { "choices", choices }, { "matches", Matches(choices) } });
 		}
-		return { { "userDefined", user.Save() }, { "profiles", profiles } };
+		return { { "userDefined", user.Save() }, { "profiles", profiles }, { "selected", activeProfile }, { "featureSelections", FeaturePresets::Status() } };
 	}
 
 	nlohmann::json IncludedFeaturesStatus()
@@ -837,6 +986,7 @@ namespace MenuUI::PerformancePage
 			}
 			editBaseline = std::move(baseline);
 			editToggleHistory = PerformanceTuningRenderer::CaptureFeatureToggleHistory();
+			editPresetSelections = FeaturePresets::Save();
 			editedFeature = feature;
 			globals::menu->OpenMenu();
 			includedFeaturesOpen = true;
@@ -850,7 +1000,7 @@ namespace MenuUI::PerformancePage
 	nlohmann::json EndFeatureEdit()
 	{
 		editedFeature = nullptr;
-		editBaseline = editToggleHistory = nullptr;
+		editBaseline = editToggleHistory = editPresetSelections = nullptr;
 		includedFeaturesOpen = true;
 		selectedProfile = 3;
 		globals::menu->SelectFeatureMenu(FeatureListRenderer::GetBuiltInPageMenuEntryId("PerformancePresets"));
@@ -898,6 +1048,7 @@ namespace MenuUI::PerformancePage
 			if (!restored)
 				return { { "accepted", false }, { "error", "The opening settings could not be restored." } };
 			PerformanceTuningRenderer::RestoreFeatureToggleHistory(editToggleHistory);
+			FeaturePresets::Load(editPresetSelections);
 			WeatherManager::GetSingleton()->NotifyUserSettingsChanged();
 			WeatherManager::GetSingleton()->RefreshFeatureOverrides();
 			globals::menu->RequestSettingsDirtyCheck();
@@ -922,6 +1073,7 @@ namespace MenuUI::PerformancePage
 			AppendChoices(user.choices, editedFeature);
 			user.settings[editedFeature->GetName()] = std::move(settings);
 			globals::menu->CaptureFeatureMenuSettings(editedFeature->GetName(), user.settings);
+			user.settings.erase("Performance Selection");
 			json lookSettings = json::object();
 			Presets::LookProfiles::Get().SaveSelection(lookSettings);
 			Presets::CopyFeatureProfileState(user.settings, lookSettings, editedFeature->GetShortName());
@@ -1004,7 +1156,7 @@ namespace MenuUI::PerformancePage
 						unavailable.push_back(id);
 						continue;
 					}
-					const auto names = feature->GetPerformancePresetNames();
+					const auto names = FeaturePresets::Names(*feature);
 					if (std::string_view(category) == "presets" && !candidate.settings.contains(feature->GetName()) && std::ranges::find(names, value.get<std::string>()) == names.end())
 						throw std::runtime_error(id + ": unsupported quality preset.");
 				}

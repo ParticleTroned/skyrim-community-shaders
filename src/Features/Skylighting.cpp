@@ -1,4 +1,5 @@
 #include "Skylighting.h"
+#include "Menu/FeaturePresets.h"
 #include "Menu/SettingsPage.h"
 #include "Utils/UI.h"
 
@@ -82,7 +83,7 @@ namespace
 			true },
 		SkylightingPerformancePreset{
 			"Balanced",
-			"Default Skylighting preset, one third of the way from Performance toward Hoshipa.",
+			"Moderate probe resolution and update rate.",
 			1,
 			6,
 			13,
@@ -92,7 +93,7 @@ namespace
 			true },
 		SkylightingPerformancePreset{
 			"Quality",
-			"Higher quality Skylighting preset, two thirds of the way from Performance toward Hoshipa.",
+			"Higher probe resolution with more frequent updates.",
 			kQualityProbeGrid,
 			5,
 			9,
@@ -340,18 +341,12 @@ namespace
 
 	void DrawSkylightingPerformancePresetButtons(Skylighting& a_skylighting, const char* a_tableId)
 	{
-		MenuUI::SectionHeading("Quality preset");
-		std::vector<MenuUI::Choice> choices;
-		int selected = -1;
-		for (size_t index = 0; index < kSkylightingPerformancePresets.size(); ++index) {
-			const auto& preset = kSkylightingPerformancePresets[index];
-			choices.push_back({ preset.Name, preset.Name, preset.Description, preset.Description });
-			if (MatchesSkylightingPerformancePreset(a_skylighting, preset))
-				selected = static_cast<int>(index);
-		}
-		const int choice = MenuUI::ChoiceCards(a_tableId, selected, choices);
-		if (choice >= 0)
-			ApplySkylightingPerformancePreset(a_skylighting, kSkylightingPerformancePresets[choice]);
+		MenuUI::FeaturePresets::Draw(a_skylighting, a_tableId, [](std::string_view name) -> std::string_view {
+			for (const auto& preset : kSkylightingPerformancePresets)
+				if (name == preset.Name)
+					return preset.Description;
+			return {};
+		});
 	}
 
 	void DrawSkylightingUpdatePerformanceSettings(Skylighting& a_skylighting)
@@ -491,6 +486,7 @@ void Skylighting::RestoreDefaultSettings()
 	const uint previousProbeGridQuality = settings.ProbeGridQuality;
 	ApplyPlatformDefaults(settings);
 	ApplySkylightingRuntimeSettingsChange(*this, previousProbeGridQuality);
+	MenuUI::FeaturePresets::Apply(*this, "Automatic");
 }
 
 void Skylighting::ApplyProbeGridQuality()

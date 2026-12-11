@@ -10,6 +10,9 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
 
 using uint = unsigned int;
 struct float2
@@ -210,6 +213,10 @@ struct Wetterness
 	void ResetRuntimeState() const;
 	void ApplyReflectionSettings(ShaderSettings& a_settings) const;
 	void InvalidateSanitizedSettingsCache();
+	void DetectCurrentPreset() {}
+	std::vector<std::string> GetPerformancePresetNames() const;
+	std::string GetPerformancePresetName() const;
+	bool ApplyPerformancePreset(std::string_view name);
 	const Settings& GetSanitizedSettings() const;
 	bool HasPendingDrying() const;
 	void DecayRainHistory(float) const;
@@ -236,6 +243,7 @@ namespace
 	// clang-format on
 }
 #include "wetterness_activity.h"
+#include "wetterness_quality_presets.h"
 #include "wetterness_reset.h"
 #include "wetterness_update.h"
 
@@ -540,15 +548,15 @@ namespace
 			ApplyWetternessUiPreset(wetness, preset);
 			Require(!wetness.settings.EnableWetterness, "Preset enabled a disabled feature");
 			Require(wetness.restrictPuddleSlopes && wetness.preserveWetnessHighlights, "Preset omitted the wetness defaults");
-			Require(IsWetternessUiPresetActive(wetness, preset), "Applied preset does not match itself");
+			Require(MatchesWetternessUiPresetState(wetness, BuildWetternessUiPresetState(preset)), "Applied preset does not match itself");
 			wetness.puddleMaskMode = Wetterness::PuddleMaskMode::Simple;
-			Require(!IsWetternessUiPresetActive(wetness, preset), "Changed puddle mask still matches preset");
+			Require(!MatchesWetternessUiPresetState(wetness, BuildWetternessUiPresetState(preset)), "Changed puddle mask still matches preset");
 			ApplyWetternessUiPreset(wetness, preset);
 			wetness.restrictPuddleSlopes = false;
-			Require(!IsWetternessUiPresetActive(wetness, preset), "Changed slope restriction still matches preset");
+			Require(!MatchesWetternessUiPresetState(wetness, BuildWetternessUiPresetState(preset)), "Changed slope restriction still matches preset");
 			ApplyWetternessUiPreset(wetness, preset);
 			wetness.preserveWetnessHighlights = false;
-			Require(!IsWetternessUiPresetActive(wetness, preset), "Changed wetness preservation still matches preset");
+			Require(!MatchesWetternessUiPresetState(wetness, BuildWetternessUiPresetState(preset)), "Changed wetness preservation still matches preset");
 		}
 		const auto climate = BuildClimatePresetState({ 1, 1.7f, 1.7f, .8f, 2.5f, .25f });
 		ApplyWetternessUiPresetState(wetness, climate);
@@ -564,6 +572,15 @@ namespace
 int main()
 {
 	try {
+		Wetterness quality;
+		quality.settings.EnableWetterness = 0;
+		quality.puddleDryingHours = 99;
+		Require(quality.ApplyPerformancePreset("Performance") && quality.puddleDryingHours == 99 && !quality.settings.EnableWetterness,
+			"hardware quality presets must retain authored appearance and the master switch");
+		Require(quality.ApplyPerformancePreset("Hoshipa") && quality.GetPerformancePresetName() == "Hoshipa" && !quality.settings.EnableWetterness,
+			"Hoshipa must retain its complete authored appearance without enabling the feature");
+		quality.puddleDryingHours = 99;
+		Require(quality.GetPerformancePresetName().empty(), "modified Hoshipa appearance must not remain highlighted");
 		CheckIdleAndRestart();
 		CheckGrassAndClock();
 		CheckTransitionsAndOverrides();

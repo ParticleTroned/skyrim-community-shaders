@@ -1,4 +1,5 @@
 #include "SettingsPage.h"
+#include "ThemePalette.h"
 
 #include "Feature.h"
 #include "Globals.h"
@@ -59,7 +60,7 @@ namespace MenuUI
 		constexpr float sectionDividerTextMix = .25f;
 		constexpr float sectionDividerMinimumAlpha = .65f;
 
-		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int ordinal, bool selected, bool compact = false, ImVec4 groupColor = {});
+		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int ordinal, bool selected, bool compact = false, ImVec4 groupColor = {}, bool preset = false);
 
 		bool IsWorkflowSuccessor(const Section& from, const Section& to)
 		{
@@ -609,7 +610,7 @@ namespace MenuUI
 		return contentVisible && selected == a_section;
 	}
 
-	int ChoiceCards(const char* a_id, int a_selected, std::span<const Choice> a_choices, int* a_doubleClicked)
+	int ChoiceCards(const char* a_id, int a_selected, std::span<const Choice> a_choices, int* a_doubleClicked, bool a_presets)
 	{
 		if (a_doubleClicked)
 			*a_doubleClicked = -1;
@@ -641,7 +642,7 @@ namespace MenuUI
 			const ImVec2 minimum{ origin.x + (index % columns) * (width + gap), origin.y + (index / columns) * (height + gap) };
 			auto guard = Util::DisableGuard(!choice.enabled);
 			const std::string title = choice.toggle ? std::string(choice.selected ? "On: " : "Off: ") + choice.title : choice.title;
-			if (DrawSettingsCard({ choice.id, title.c_str(), choice.description }, minimum, { width, height }, 0, choice.selected || index == a_selected, false, choice.groupColor)) {
+			if (DrawSettingsCard({ choice.id, title.c_str(), choice.description }, minimum, { width, height }, 0, choice.selected || index == a_selected, false, choice.groupColor, a_presets)) {
 				clicked = index;
 				ImGui::GetStateStorage()->SetInt(lastClickId, static_cast<int>(ImGui::GetItemID()));
 			}
@@ -1103,12 +1104,12 @@ namespace MenuUI
 				minimum, maximum, ImGui::GetColorU32(top), ImGui::GetColorU32(bottom));
 		}
 
-		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int a_ordinal, bool selected, bool compact, ImVec4 groupColor)
+		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int a_ordinal, bool selected, bool compact, ImVec4 groupColor, bool preset)
 		{
 			const auto& style = ImGui::GetStyle();
 			const float line = ImGui::GetTextLineHeight();
 			const float width = size.x, height = size.y, y = minimum.y;
-			const auto accent = globals::menu->GetTheme().StatusPalette.InfoColor;
+			const auto accent = preset ? ThemePalette::As<ImVec4>(ThemePalette::Info) : globals::menu->GetTheme().StatusPalette.InfoColor;
 			const auto muted = ImGui::GetColorU32(Util::Color::SecondaryText());
 			auto* draw = ImGui::GetWindowDrawList();
 			const ImVec2 maximum{ minimum.x + width, y + height };

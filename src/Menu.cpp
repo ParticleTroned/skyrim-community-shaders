@@ -32,6 +32,7 @@
 #include "Menu/BackgroundBlur.h"
 #include "Menu/DevBenchViewport.h"
 #include "Menu/FeatureListRenderer.h"
+#include "Menu/FeaturePresets.h"
 #include "Menu/Fonts.h"
 #include "Menu/HomePageRenderer.h"
 #include "Menu/IconLoader.h"
@@ -682,12 +683,18 @@ bool Menu::CopySavedFeatureSettings(const std::string& a_name, json& a_settings)
 
 void Menu::CaptureFeatureMenuSettings(const std::string& a_name, json& a_settings) const
 {
+	const json selections = { { "Performance Selection", { { "features", MenuUI::FeaturePresets::Save() } } } };
+	FeatureSettingsScope::CopyPresetSelection(a_settings, selections, a_name);
 	if (a_name == FeatureSettingsScope::kScreenshot)
 		InputCombo::ComboList::to_json(a_settings["Menu"][FeatureSettingsScope::kScreenshotKey], settings.ScreenshotKey);
 }
 
 void Menu::ApplyFeatureMenuSettings(const std::string& a_name, const json* a_settings)
 {
+	if (a_settings)
+		for (auto* feature : Feature::GetFeatureList())
+			if (feature->GetName() == a_name)
+				MenuUI::FeaturePresets::LoadFeature(*feature, *a_settings);
 	if (a_name != FeatureSettingsScope::kScreenshot)
 		return;
 	auto shortcut = Settings{}.ScreenshotKey;
@@ -714,8 +721,9 @@ void Menu::UpdateDirtySettingsSections(const json& currentSettings)
 		if (!currentSettings.contains(name))
 			dirtySettingsSections.insert(name);
 	}
-	if (!FeatureSettingsScope::MenuSettingsEqual(currentSettings, settingsDirtyBaseline, FeatureSettingsScope::kScreenshot))
-		dirtySettingsSections.emplace(FeatureSettingsScope::kScreenshot);
+	for (auto* feature : Feature::GetFeatureList())
+		if (!FeatureSettingsScope::MenuSettingsEqual(currentSettings, settingsDirtyBaseline, feature->GetName()))
+			dirtySettingsSections.emplace(feature->GetName());
 	if (dirtySettingsSections.contains(FeatureSettingsScope::kReverseZ))
 		dirtySettingsSections.emplace(FeatureSettingsScope::kVR);
 }

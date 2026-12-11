@@ -71,6 +71,172 @@ void TestSsgiPresets()
 	}
 }
 
+void TestAutomaticPresets()
+{
+	using Util::Hardware::Tier;
+	using namespace MenuUI;
+	Util::Hardware::Assessment hardware;
+	hardware.rendering = Tier::Quality;
+	hardware.textureMemory = Tier::Performance;
+	Require(PerformancePresets::Resolve("Skylighting", "Automatic", hardware) == "Quality" &&
+				PerformancePresets::Resolve("TextureStreaming", "Automatic", hardware) == "Performance",
+		"render and memory tiers must remain independent");
+	Require(PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", hardware) == "AO + GI", "Automatic must not choose the diagnostic reference preset");
+	for (const auto tier : { Tier::Performance, Tier::Balanced, Tier::Quality }) {
+		const auto profile = PerformanceProfiles::BuiltIn("Automatic", tier);
+		Require(PerformanceProfiles::ValidateChoices(profile) && profile["features"]["TextureStreaming"] == true &&
+					profile["presets"]["TextureStreaming"] == "Automatic",
+			"Automatic keeps feature tier resolution centralized");
+	}
+	StreamingTextures::Options options;
+	options.maximumSize = 2048;
+	options.excludedPaths = StreamingTextures::PathExclusions({ "textures\\test.dds" });
+	for (auto ram : { 0u, 16u, 32u, 64u }) {
+		hardware.ramClassGiB = ram;
+		for (const auto name : Util::Hardware::TierNames) {
+			const auto preset = StreamingTextures::MakePreset(name, hardware, options);
+			StreamingTextures::ValidateOptions(preset.options);
+			Require(preset.options.maximumReducedTextures == 0 && preset.options.maximumSize == options.maximumSize &&
+						preset.options.excludedPaths == options.excludedPaths,
+				"quality presets retain exclusions and load limits, with automatic admission");
+			Require(preset.modes.continuous && !preset.modes.onPressure, "continuous presets do not need a redundant pressure trigger");
+			Require(preset.options.ramCacheMiB == (ram >= 64 ? 4096u : ram >= 32 ? 2048u :
+																   ram >= 16     ? 1024u :
+																				   512u),
+				"cache capacity follows host RAM");
+			Require(name != "Performance" || preset.categories.Allows(StreamingTextures::KnownCategories), "Performance must enable all validated streaming coverage");
+		}
+	}
+	Feature sky("Skylighting"), streaming("TextureStreaming");
+	Feature::features = { &sky, &streaming };
+	Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+	FeaturePresets::Load(json::object());
+	Require(FeaturePresets::Apply(sky, "Automatic") && FeaturePresets::Selected(sky) == "Automatic" && sky.settings["preset"] == "Quality", "Automatic applies native rendering preset");
+	Require(FeaturePresets::Apply(streaming, "Automatic") && streaming.settings["preset"] == "Performance", "streaming resolves by VRAM");
+	sky.settings["tint"] = 0.3;
+	const auto saved = FeaturePresets::Save();
+	const auto custom = sky.settings;
+	FeaturePresets::Load(saved);
+	Require(sky.settings == custom && FeaturePresets::Selected(sky) == "Automatic", "loading selection metadata must not overwrite manual settings");
+	FeaturePresets::Clear(sky);
+	const auto deselected = FeaturePresets::Save();
+	FeaturePresets::Load(deselected);
+	Require(FeaturePresets::Selected(sky).empty() && sky.settings == custom, "deselection survives reload without changing values");
+	Require(!FeaturePresets::Apply(sky, "Invalid") && sky.settings == custom, "unknown presets fail without changing settings");
+	FeaturePresets::Apply(sky, "Automatic");
+	sky.settings["preset"] = "Custom";
+	Require(FeaturePresets::Selected(sky).empty(), "manual quality edits clear the feature highlight");
+	Require(FeaturePresets::Save()["Skylighting"] == "Automatic" && FeaturePresets::Status()["Skylighting"] == "",
+		"temporary weather or quality overrides must not erase saved selection metadata");
+	FeaturePresets::Load(saved);
+	sky.settings = custom;
+	Require(FeaturePresets::Selected(sky) == "Automatic", "a retained selection resumes matching after an override ends");
+	FeaturePresets::LoadFeature(sky, json{ { "Performance Selection", { { "features", { { "Skylighting", "" } } } } } });
+	Require(FeaturePresets::Selected(sky).empty() && FeaturePresets::Selected(streaming) == "Automatic" && sky.settings == custom,
+		"scoped load restores only its selection without applying a preset");
+	FeaturePresets::LoadFeature(sky, json::object());
+	Require(FeaturePresets::Selected(sky) == "Quality", "legacy feature saves without selection metadata infer their native preset");
+	FeaturePresets::Load(json::object());
+	Util::Hardware::testHardware.reset();
+	Require(FeaturePresets::Apply(sky, "Automatic") && sky.settings["preset"] == "Performance", "missing hardware must fail conservatively");
+	auto& upscaling = globals::features::upscaling;
+	Feature::features.push_back(&upscaling);
+	upscaling.rejectTransition = false;
+	upscaling.compatibilityBlock = nullptr;
+	Require(PerformancePage::Apply("Automatic")["accepted"] && PerformancePage::Status()["selected"] == "Automatic", "global Automatic is selectable");
+	Require(PerformancePage::ApplyFeaturePreset("Skylighting", "Quality")["accepted"] && PerformancePage::Status()["selected"] == "Automatic", "global selection must allow an independent feature preset");
+	sky.settings["tint"] = 0.91;
+	Require(PerformancePage::ClearSelection()["accepted"] && PerformancePage::Status()["selected"] == "" && sky.settings["tint"] == 0.91, "global deselection preserves feature overrides");
+	json savedSelection;
+	PerformancePage::Save(savedSelection);
+	const auto afterManual = sky.settings;
+	PerformancePage::Load(savedSelection);
+	Require(sky.settings == afterManual && PerformancePage::Status()["selected"] == "" && FeaturePresets::Selected(sky) == "Quality", "selection persistence does not reapply presets");
+	const auto restores = sky.restores;
+	Require(!PerformancePage::ApplyFeaturePreset("Skylighting", "Invalid")["accepted"] && sky.restores == restores && sky.settings == afterManual,
+		"invalid preset requests must not capture or restore native resources");
+	Require(PerformancePage::ApplyFeaturePreset("Skylighting", "")["accepted"] && sky.restores == restores && sky.settings == afterManual,
+		"deselection changes only metadata");
+	for (const auto& invalid : { json("bad"), json{ { "profile", 42 } }, json{ { "profile", "Unknown" } },
+			 json{ { "features", { { "Skylighting", "Invalid" } } } }, json{ { "features", { { "Skylighting", false } } } } }) {
+		auto malformed = savedSelection;
+		malformed["Performance Selection"] = invalid;
+		PerformancePage::Load(malformed);
+		Require(sky.settings == afterManual && PerformancePage::Status()["selected"] == "" && FeaturePresets::Save().empty(),
+			"malformed optional metadata must not reject or reset feature settings");
+	}
+	PerformancePage::Load(savedSelection);
+	PerformanceTuningRenderer::busy = true;
+	Require(!PerformancePage::ApplyFeaturePreset("Skylighting", "Performance")["accepted"] && sky.settings == afterManual, "measurements block individual preset mutations");
+	PerformanceTuningRenderer::busy = false;
+	globals::stateStorage.saving = true;
+	Require(!PerformancePage::ApplyFeaturePreset("Skylighting", "Performance")["accepted"] && sky.settings == afterManual, "save/load boundaries block individual preset mutations");
+	globals::stateStorage.saving = false;
+	const auto previousStreaming = streaming.settings;
+	const auto previousSelections = FeaturePresets::Save();
+	upscaling.rejectTransition = true;
+	upscaling.selections["qualityMode"] = 0;
+	Require(!PerformancePage::Apply("Balanced")["accepted"] && streaming.settings == previousStreaming && FeaturePresets::Save() == previousSelections, "late global rejection restores streaming and selection metadata");
+	Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+	sky.settings["enabled"] = false;
+	sky.rejectToggle = true;
+	const auto beforeStartup = sky.settings;
+	const auto beforeStartupSelections = FeaturePresets::Save();
+	const auto beforeStartupUpscaling = upscaling.settings;
+	const auto beforeStartupRestores = sky.restores;
+	PerformancePage::QueueAutomaticDefaults(true);
+	for (unsigned readiness = 0; readiness < 4; ++readiness) {
+		Util::Hardware::testHardware.reset();
+		if (readiness != 0) {
+			auto incomplete = hardware;
+			incomplete.inventory.hostReady = readiness == 2;
+			incomplete.inventory.gpu.valid = readiness == 3;
+			Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(incomplete);
+		}
+		PerformancePage::ApplyStartupDefaults();
+		Require(sky.settings == beforeStartup && upscaling.settings == beforeStartupUpscaling &&
+					FeaturePresets::Save() == beforeStartupSelections && sky.restores == beforeStartupRestores,
+			"incomplete hardware must leave startup pending without settings or resource work");
+	}
+	hardware.inventory.hostReady = hardware.inventory.gpu.valid = true;
+	Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+	sky.rejectToggle = false;
+	PerformancePage::ApplyStartupDefaults();
+	Require(PerformancePage::Status()["selected"] == "Automatic" && sky.settings["preset"] == "Quality" &&
+				upscaling.settings["qualityMode"] == 2 && streaming.settings["preset"] == "Performance",
+		"startup must retain its pending request until the rendering GPU is ready and apply Ultra Quality upscaling");
+	sky.settings = beforeStartup;
+	FeaturePresets::Load(beforeStartupSelections);
+	sky.rejectToggle = true;
+	PerformancePage::QueueAutomaticDefaults(true);
+	PerformancePage::ApplyStartupDefaults();
+	Require(sky.settings == beforeStartup && FeaturePresets::Save() == beforeStartupSelections,
+		"startup must roll back when a feature silently refuses its requested toggle");
+	sky.rejectToggle = false;
+	PerformancePage::QueueAutomaticDefaults(true);
+	PerformancePage::ApplyStartupDefaults();
+	Require(PerformancePage::Status()["selected"] == "Automatic" && sky.settings["preset"] == "Quality" &&
+				streaming.settings["preset"] == "Performance",
+		"fresh defaults wait for the published rendering and VRAM assessment");
+	sky.settings["preset"] = "Custom";
+	upscaling.settings["qualityMode"] = 0;
+	PerformancePage::ApplyStartupDefaults();
+	Require(sky.settings["preset"] == "Custom" && upscaling.settings["qualityMode"] == 0,
+		"resource recreation never reapplies automatic defaults over manual feature or upscaling edits");
+	hardware.inventory.gpu.valid = false;
+	Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+	PerformancePage::QueueAutomaticDefaults(true);
+	PerformancePage::ApplyStartupDefaults();
+	PerformancePage::QueueAutomaticDefaults(false);
+	hardware.inventory.gpu.valid = true;
+	Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+	PerformancePage::ApplyStartupDefaults();
+	Require(sky.settings["preset"] == "Custom" && upscaling.settings["qualityMode"] == 0,
+		"saved settings hydration cancels pending defaults before later graphics readiness");
+	FeaturePresets::Load(json::object());
+	Feature::features.clear();
+}
+
 int main()
 {
 	try {
@@ -145,6 +311,7 @@ int main()
 		Require(!ValidateChoices(json{ { "features", { { "Upscaling", false } } } }), "upscaling cannot bypass its selection boundary as a feature toggle");
 		Require(!ValidateChoices(json{ { "presets", { { "Skylighting", "" } } } }), "empty preset names are rejected");
 		TestProfileApplication();
+		TestAutomaticPresets();
 		TestSsgiPresets();
 		std::cout << "Performance profile policy and unified-tier checks passed\n";
 		return 0;

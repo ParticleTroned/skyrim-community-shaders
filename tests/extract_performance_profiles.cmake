@@ -5,11 +5,13 @@ file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
 file(READ "${PROJECT_ROOT}/src/Menu/PerformancePage.cpp" source)
 extract_between("${source}" "\t\tusing json = nlohmann::json;" "\t\tvoid DrawPresets()" "profile_helpers.h")
+extract_between("${source}" "\tvoid QueueAutomaticDefaults(" "\tvoid Save(nlohmann::json&" "profile_startup.h")
 extract_between("${source}" "\tvoid Save(nlohmann::json&" "\tSettingsFooter FeatureEditFooter()" "profile_actions.h")
 file(READ "${OUTPUT_DIRECTORY}/profile_helpers.h" helpers)
 file(READ "${OUTPUT_DIRECTORY}/profile_actions.h" actions)
+file(READ "${OUTPUT_DIRECTORY}/profile_startup.h" startup)
 file(WRITE "${OUTPUT_DIRECTORY}/performance_profile_actions_under_test.h"
-    "namespace MenuUI::PerformancePage { namespace {\n${helpers}\n}\n${actions}\n}\n")
+    "namespace MenuUI::PerformancePage { namespace {\n${helpers}\n}\n${startup}\n${actions}\n}\n")
 
 file(READ "${PROJECT_ROOT}/src/Menu/PerformanceTuningRenderer.cpp" source)
 extract_between("${source}" "\tbool SetRuntimeFeatureEnabled(" "\tbool StartNextFeatureCostBatchMeasurement(" "performance_feature_toggle_under_test.h")
@@ -27,3 +29,7 @@ file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_fields.h" fields)
 file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_functions.h" functions)
 file(WRITE "${OUTPUT_DIRECTORY}/ssgi_presets_under_test.h"
     "namespace SsgiPresetTest { using uint = unsigned int; using float2 = std::array<float, 2>; namespace REL { struct Module { static inline bool vr = false; static bool IsVR() { return vr; } }; } struct ScreenSpaceGI { static constexpr int kResourceProfileAOOnly = 0, kResourceProfileFullGI = 1; ${fields} bool recompileFlag = false; std::vector<std::string> GetPerformancePresetNames() const; std::string GetPerformancePresetName() const; bool ApplyPerformancePreset(std::string_view); }; ${functions} ${methods} }\n")
+
+file(READ "${PROJECT_ROOT}/src/Menu/FeaturePresets.cpp" preset_source)
+extract_between("${preset_source}" "namespace MenuUI::FeaturePresets" "\n\tvoid Draw(Feature&" "feature_presets_under_test.h")
+file(APPEND "${OUTPUT_DIRECTORY}/feature_presets_under_test.h" "\n}\n")

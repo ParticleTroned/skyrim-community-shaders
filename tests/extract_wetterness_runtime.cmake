@@ -18,3 +18,4 @@ extract_between("${source}" "\tvoid SanitizePersistentUiState(" "\tvoid Sanitize
 extract_between("${source}" "void Wetterness::ResetRuntimeState()" "void Wetterness::DrawEnabledCheckbox()" "wetterness_reset.h")
 extract_between("${source}" "bool Wetterness::HasPendingDrying()" "float Wetterness::GetEffectiveGrassGlossiness" "wetterness_activity.h")
 extract_between("${source}" "Wetterness::PerFrame Wetterness::GetCommonBufferData()" "void Wetterness::LoadSettings" "wetterness_update.h")
+extract_between("${source}" "std::vector<std::string> Wetterness::GetPerformancePresetNames()" "void Wetterness::DrawSettings()" "wetterness_quality_presets.h")

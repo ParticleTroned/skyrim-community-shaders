@@ -16,6 +16,7 @@
 #include "Menu/SettingsNavigation.h"
 #include "Menu/SettingsPage.h"
 #include "Menu/SettingsSearch.h"
+#include "Menu/ThemePalette.h"
 #include "PresetCompatibility.h"
 #include "Presets/SettingsDomains.h"
 #include "Utils/FeatureProfiling.h"
@@ -512,6 +513,11 @@ namespace Presets
 namespace MenuUI::PerformancePage
 {
 	void Save(nlohmann::json& settings) { settings["Performance Profiles"] = { { "retained", true } }; }
+	bool rejectAutomatic = false;
+	nlohmann::json Apply(std::string_view name)
+	{
+		return { { "accepted", name == "Automatic" && !rejectAutomatic }, { "error", "Automatic rejected" } };
+	}
 }
 void ApplyDefaultDisableAtBootSettings(nlohmann::json&) {}
 void ApplyForcedDisableAtBootSettings(nlohmann::json&) {}
@@ -954,6 +960,21 @@ int main()
 			state.frameAnnotations = state.useFrameAnnotations = false;
 		}
 		using MenuUI::ParseNumber;
+		{
+			json saved = { { "Skylighting", { { "quality", 1 } } },
+				{ "Performance Selection", { { "profile", "Automatic" }, { "features", { { "Skylighting", "Automatic" }, { "Wetterness", "Quality" } } } } } };
+			const json current = { { "Skylighting", { { "quality", 2 } } },
+				{ "Performance Selection", { { "profile", "Performance" }, { "features", { { "Skylighting", "" }, { "Wetterness", "Performance" } } } } } };
+			require(!FeatureSettingsScope::MenuSettingsEqual(saved, current, "Skylighting"), "deselection alone marks feature metadata dirty");
+			FeatureSettingsScope::Copy(saved, current, "Skylighting");
+			require(saved["Skylighting"]["quality"] == 2 && saved["Performance Selection"]["profile"] == "Automatic" &&
+						saved["Performance Selection"]["features"]["Wetterness"] == "Quality" &&
+						FeatureSettingsScope::MenuSettingsEqual(saved, current, "Skylighting"),
+				"a feature save owns its explicit deselection and settings, preserving other preset selections");
+			FeatureSettingsScope::Copy(saved, json::object(), "Skylighting");
+			require(!FeatureSettingsScope::PresetSelection(saved, "Skylighting") && saved["Performance Selection"]["features"]["Wetterness"] == "Quality",
+				"legacy feature saves clear only their own stale selection metadata");
+		}
 		{
 			json legacy{ { "CS Editor", { { "legacy", true } } }, { "Untouched", 42 } };
 			require(SettingsMigrations::MigrateEditorSettingsRootLayer(legacy) && legacy["CSX Editor"]["legacy"] == true && !legacy.contains("CS Editor") && legacy["Untouched"] == 42,
@@ -3372,6 +3393,10 @@ int main()
 			require(!state.RestoreDefaultSettings(error) && state.settings == before && state.applies == 2, "failed defaults application restores the previous runtime settings");
 			state.applyFailures = 2;
 			require(!state.RestoreDefaultSettings(error) && error.find("could not be recovered") != error.npos, "a recovery failure is explicitly reported");
+			const auto beforeAutomatic = state.settings;
+			MenuUI::PerformancePage::rejectAutomatic = true;
+			require(!state.RestoreDefaultSettings(error) && state.settings == beforeAutomatic, "rejected Automatic defaults roll back all loaded settings");
+			MenuUI::PerformancePage::rejectAutomatic = false;
 			require(state.RestoreDefaultSettings(error) && error.empty() && state.settings["Menu"]["FirstTimeSetupCompleted"] == true && state.settings["General"] == defaults["General"], "installed defaults apply in memory without reopening onboarding");
 			require(globals::menuStorage.mutationBaseline == before, "restoring defaults before opening the UI preserves the original baseline");
 			require(state.saves == 0 && state.loads == 0 && globals::menuStorage.dirtyChecks > 0, "restoration preserves saved files and requests a check against the existing dirty baseline");

@@ -1009,6 +1009,7 @@ void State::Setup()
 {
 	const uint64_t publicationGeneration =
 		BeginRenderTargetResourcePublication();
+	MenuUI::PerformancePage::ApplyStartupDefaults();
 	SetupResources();
 
 	// Probe typed UAV load support before features set up their resources, so any
@@ -1265,6 +1266,7 @@ bool State::CaptureSettingsSnapshot(json& a_settings, std::string& a_error)
 		SaveToJson(snapshot, false);
 		// A preset must not recursively contain its own saved profile.
 		snapshot.erase("Performance Profiles");
+		snapshot.erase("Performance Selection");
 		a_settings = std::move(snapshot);
 		return true;
 	} catch (const std::exception& error) {
@@ -1361,7 +1363,7 @@ bool State::ApplySettingsSnapshot(const json& a_settings, std::string& a_error)
 			PerformanceTuningRenderer::NotifyFeatureSettingsChanged(targets.front());
 		WeatherManager::GetSingleton()->NotifyUserSettingsChanged();
 		appliedPresetSettings = desired;
-		for (const auto* key : { "Menu", "General", "Advanced", "Replace Original Shaders", "Disable at Boot", "Version", "Performance Profiles" })
+		for (const auto* key : { "Menu", "General", "Advanced", "Replace Original Shaders", "Disable at Boot", "Version", "Performance Profiles", "Performance Selection" })
 			appliedPresetSettings.erase(key);
 		for (auto* feature : Feature::GetFeatureList())
 			if (feature->loaded && feature->HasFeatureSettings())
@@ -1447,6 +1449,9 @@ bool State::RestoreDefaultSettings(std::string& a_error)
 	bool restored = false;
 	try {
 		LoadFromJson(defaults);
+		const auto automatic = MenuUI::PerformancePage::Apply("Automatic");
+		if (!automatic.value("accepted", false))
+			throw std::runtime_error(automatic.value("error", "Automatic defaults failed"));
 		Presets::LookProfiles::Get().OnDefaultsRestored();
 		sceneScope.Finish();
 		restored = true;
@@ -1768,6 +1773,8 @@ void State::Load(
 
 		FeatureIssues::ScanForOrphanedFeatureINIs();
 
+		if (a_applyMode == SettingsApplyMode::StartupHydration)
+			MenuUI::PerformancePage::QueueAutomaticDefaults(profileUserSettings.empty());
 		logger::info("Loading Settings Complete");
 	} catch (const json::exception& e) {
 		logger::warn("General JSON error accessing settings: {}; preserving the source config", e.what());

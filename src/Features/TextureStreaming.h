@@ -23,6 +23,11 @@ struct TextureStreaming : Feature
 	/** Capture world camera and material sampling before later UI passes overwrite renderer state. */
 	void CaptureWorldDemand(float mipBias);
 	void DrawSettings() override;
+	std::vector<std::string> GetPerformancePresetNames() const override;
+	std::string GetPerformancePresetName() const override;
+	bool ApplyPerformancePreset(std::string_view name) override;
+	json CapturePerformanceCostMeasurementState() const override;
+	void RestorePerformanceToggleState(const json& settings) override;
 	SettingsHeaderStatus GetSettingsHeaderStatus() const override;
 	void DrawSettingsEnabledControl() override;
 	bool SupportsPerformanceProfileToggle() const override { return true; }
@@ -44,6 +49,9 @@ struct TextureStreaming : Feature
 	nlohmann::json GetStatus() const;
 
 private:
+	/** Preserve caller-owned options while applying a preset under the settings mutex. */
+	void ConfigureLocked(bool enabled, std::uint32_t maximumDrop, std::optional<StreamingTextures::Categories> categories,
+		std::optional<StreamingTextures::Modes> modes, std::optional<StreamingTextures::Options> options);
 	struct State;
 	std::unique_ptr<State> state;
 };

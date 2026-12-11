@@ -2258,6 +2258,8 @@ struct BSShaderRenderTargets_Create
 		}
 		if (!CanSetupRenderingResources())
 			return false;
+		// Cold target creation precedes the outer renderer-init hook's return.
+		InitializeGraphicsAdapterInfoOnce(globals::d3d::device);
 		globals::state->Setup();
 		return true;
 	}

@@ -1,7 +1,10 @@
 #pragma once
 
+#include "FeatureSettingsScope.h"
+#include "Features/TextureStreaming/Presets.h"
 #include "Menu/PerformanceTuningController.h"
 #include "Presets/LookProfileState.h"
+#include "Presets/PerformancePolicy.h"
 #include "Utils/RuntimeToggle.h"
 #include <algorithm>
 #include <functional>
@@ -17,7 +20,11 @@ struct Feature
 	nlohmann::json settings{ { "enabled", true }, { "preset", "Quality" }, { "tint", 0.75 } };
 	nlohmann::json transient = nlohmann::json::object();
 	static inline std::vector<Feature*> features;
-	explicit Feature(std::string a_name) : name(std::move(a_name)) {}
+	explicit Feature(std::string a_name) : name(std::move(a_name))
+	{
+		if (name == "ScreenSpaceGI")
+			settings["preset"] = "AO + GI";
+	}
 	virtual ~Feature() = default;
 	static const auto& GetFeatureList() { return features; }
 	std::string GetShortName() const { return name; }
@@ -63,8 +70,18 @@ struct Feature
 		}
 		settings = a_settings;
 	}
-	std::vector<std::string> GetPerformancePresetNames() const { return { "Performance", "Balanced", "Quality", "Hoshipa" }; }
-	std::string GetPerformancePresetName() const { return settings["preset"]; }
+	std::vector<std::string> GetPerformancePresetNames() const
+	{
+		if (name == "Upscaling")
+			return {};
+		return name == "ScreenSpaceGI" ? std::vector<std::string>{ "AO only", "AO + GI", "Reference" } : std::vector<std::string>{ "Performance", "Balanced", "Quality", "Hoshipa" };
+	}
+	std::string GetPerformancePresetName() const
+	{
+		const auto names = GetPerformancePresetNames();
+		const auto preset = settings["preset"].get<std::string>();
+		return std::ranges::find(names, preset) == names.end() ? std::string{} : preset;
+	}
 	bool ApplyPerformancePreset(std::string_view a_name)
 	{
 		settings["preset"] = a_name;
@@ -179,6 +196,7 @@ namespace globals
 		std::string selectedPage;
 		int dirtyChecks = 0;
 		void SelectFeatureMenu(const std::string& page) { selectedPage = page; }
+		void ResetSettingsDirtyState() {}
 		void RequestSettingsDirtyCheck() { ++dirtyChecks; }
 		void OpenMenu() {}
 		bool baselineAvailable = true;
@@ -246,6 +264,9 @@ namespace logger
 	template <class... Args>
 	inline void warn(const char*, Args&&...)
 	{}
+	template <class... Args>
+	inline void error(const char*, Args&&...)
+	{}
 }
 #include "performance_feature_toggle_under_test.h"
 inline bool PerformanceTuningRenderer::SetFeatureEnabled(Feature* feature, bool enabled)
@@ -301,6 +322,12 @@ namespace Presets
 		void SaveSelection(nlohmann::json&) {}
 	};
 }
+namespace Util::Hardware
+{
+	inline std::shared_ptr<const Assessment> testHardware = std::make_shared<const Assessment>();
+	std::shared_ptr<const Assessment> Get() { return testHardware; }
+}
+#include "feature_presets_under_test.h"
 #include "performance_profile_actions_under_test.h"
 
 void TestProfileApplication()
@@ -312,9 +339,9 @@ void TestProfileApplication()
 			throw std::runtime_error(a_message);
 	};
 	Feature grass("GrassCollision"), gi("ScreenSpaceGI"), shadows("ScreenSpaceShadows"),
-		sky("Skylighting"), terrain("TerrainBlending"), wet("Wetterness");
+		sky("Skylighting"), terrain("TerrainBlending"), wet("Wetterness"), streaming("TextureStreaming");
 	auto& upscaling = globals::features::upscaling;
-	Feature::features = { &grass, &gi, &shadows, &sky, &terrain, &wet, &upscaling };
+	Feature::features = { &grass, &gi, &shadows, &sky, &terrain, &wet, &streaming, &upscaling };
 	const auto originalGrass = grass.settings;
 	const auto originalSky = sky.settings;
 	json originalProfile, rejectedProfile;

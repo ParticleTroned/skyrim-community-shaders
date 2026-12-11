@@ -28,9 +28,39 @@ namespace FeatureSettingsScope
 		return key == menu->end() ? nullptr : &*key;
 	}
 
+	/** Selection metadata belongs to the feature footer even though it lives outside its settings. */
+	inline const nlohmann::json* PresetSelection(const nlohmann::json& settings, std::string_view name)
+	{
+		const auto selection = settings.find("Performance Selection");
+		if (selection == settings.end() || !selection->is_object())
+			return nullptr;
+		const auto features = selection->find("features");
+		if (features == selection->end() || !features->is_object())
+			return nullptr;
+		const auto value = features->find(name);
+		return value == features->end() ? nullptr : &*value;
+	}
+
+	inline void CopyPresetSelection(nlohmann::json& target, const nlohmann::json& source, std::string_view name)
+	{
+		if (const auto* value = PresetSelection(source, name)) {
+			auto& selection = target["Performance Selection"];
+			if (!selection.is_object())
+				selection = nlohmann::json::object();
+			auto& features = selection["features"];
+			if (!features.is_object())
+				features = nlohmann::json::object();
+			features[std::string(name)] = *value;
+		} else if (auto selection = target.find("Performance Selection"); selection != target.end() && selection->is_object()) {
+			if (auto features = selection->find("features"); features != selection->end() && features->is_object())
+				features->erase(std::string(name));
+		}
+	}
+
 	/** Replace one feature page's persisted values, retaining all other owners' settings. */
 	inline void Copy(nlohmann::json& target, const nlohmann::json& source, std::string_view name)
 	{
+		CopyPresetSelection(target, source, name);
 		if (name == kReverseZ)
 			SettingsMigrations::MigrateReverseZStartup(target);
 		const std::string key(name);
@@ -62,6 +92,10 @@ namespace FeatureSettingsScope
 	/** Compare a feature's values stored outside its own root section. */
 	inline bool MenuSettingsEqual(const nlohmann::json& left, const nlohmann::json& right, std::string_view name)
 	{
+		const auto* presetA = PresetSelection(left, name);
+		const auto* presetB = PresetSelection(right, name);
+		if (presetA && presetB ? *presetA != *presetB : presetA != presetB)
+			return false;
 		if (name != kScreenshot)
 			return true;
 		const auto* a = ScreenshotShortcut(left);

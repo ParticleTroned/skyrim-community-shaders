@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Utils/HardwareProfile.h"
+#include "Presets/PerformancePolicy.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -10,7 +10,7 @@
 
 namespace PerformanceProfiles
 {
-	inline constexpr std::array<std::string_view, 4> Names{ Util::Hardware::TierNames[0], Util::Hardware::TierNames[1], Util::Hardware::TierNames[2], "MyPerformance" };
+	inline constexpr std::array<std::string_view, 5> Names{ Util::Hardware::TierNames[0], Util::Hardware::TierNames[1], Util::Hardware::TierNames[2], "MyPerformance", PerformancePresets::Automatic };
 
 	/** Bound portable feature documents before passing them to native settings loaders. */
 	inline bool ValidateSettings(const nlohmann::json& value, unsigned depth = 0)
@@ -35,7 +35,7 @@ namespace PerformanceProfiles
 	/** Apply the same snapshot envelope limits to captured and imported profiles. */
 	inline bool ValidateSnapshot(const nlohmann::json& settings)
 	{
-		if (!settings.is_object() || settings.size() > 256 || settings.contains("Performance Profiles") || !ValidateSettings(settings))
+		if (!settings.is_object() || settings.size() > 256 || settings.contains("Performance Profiles") || settings.contains("Performance Selection") || !ValidateSettings(settings))
 			return false;
 		for (const auto& [name, value] : settings.items())
 			if (name.empty() || name.size() > 128)
@@ -85,8 +85,11 @@ namespace PerformanceProfiles
 	}
 
 	/** Unified tiers supply switches and upscaling; feature-owned presets supply their quality settings. */
-	inline nlohmann::json BuiltIn(std::string_view a_name)
+	inline nlohmann::json BuiltIn(std::string_view a_name, Util::Hardware::Tier rendering = Util::Hardware::Tier::Performance)
 	{
+		const bool automatic = a_name == "Automatic";
+		if (automatic)
+			a_name = Util::Hardware::TierNames[static_cast<unsigned>(rendering)];
 		if (a_name != Names[0] && a_name != Names[1] && a_name != Names[2])
 			return nullptr;
 		const bool performance = a_name == Names[0];
@@ -95,8 +98,11 @@ namespace PerformanceProfiles
 		return {
 			{ "upscaling", { { "upscaleMethod", 3 }, { "upscaleMethodNoDLSS", 2 }, { "qualityMode", qualityMode },
 							   { "dlssPreset", 1 }, { "fsr4RuntimeEnable", true } } },
-			{ "features", { { "GrassCollision", !performance }, { "ScreenSpaceGI", a_name == Names[2] }, { "ScreenSpaceShadows", true }, { "Skylighting", !performance }, { "TerrainBlending", true }, { "Wetterness", !performance } } },
-			{ "presets", { { "Skylighting", a_name }, { "Wetterness", a_name } } }
+			{ "features", { { "GrassCollision", !performance }, { "ScreenSpaceGI", a_name == Names[2] }, { "ScreenSpaceShadows", true }, { "Skylighting", !performance }, { "TerrainBlending", true }, { "Wetterness", !performance }, { "TextureStreaming", true } } },
+			{ "presets", { { "Skylighting", automatic ? "Automatic" : a_name }, { "Wetterness", automatic ? "Automatic" : a_name },
+							 { "TextureStreaming", automatic ? "Automatic" : a_name },
+							 { "ScreenSpaceGI", automatic ? "Automatic" : performance ? "AO only" :
+																						"AO + GI" } } }
 		};
 	}
 
@@ -123,7 +129,7 @@ namespace PerformanceProfiles
 				a_document.size() != (a_document["version"] == 1 ? 3 : 4) ||
 				(a_document["version"] == 2 && !a_document.contains("settings")) ||
 				!a_document.contains("base") || !a_document["base"].is_string() ||
-				BuiltIn(a_document["base"].get_ref<const std::string&>()).is_null() ||
+				(a_document["base"] == "Automatic" || BuiltIn(a_document["base"].get_ref<const std::string&>()).is_null()) ||
 				!a_document.contains("choices") || !ValidateChoices(a_document["choices"]))
 				return false;
 			const auto candidate = a_document.value("settings", nlohmann::json::object());

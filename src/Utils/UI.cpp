@@ -10,6 +10,7 @@
 #include "Menu/SectionDivider.h"
 #include "Menu/SettingsPage.h"
 #include "Menu/ThemeManager.h"
+#include "Menu/ThemePalette.h"
 #include "PerfUtils.h"
 #include "ShaderCache.h"
 #include "StringUtils.h"
@@ -819,7 +820,7 @@ namespace Util
 
 		ButtonColors BuildPresetButtonColors(bool active)
 		{
-			const ImVec4 accent = Menu::GetSingleton()->GetTheme().StatusPalette.InfoColor;
+			const ImVec4 accent = active ? MenuUI::ThemePalette::As<ImVec4>(MenuUI::ThemePalette::Info) : Menu::GetSingleton()->GetTheme().StatusPalette.InfoColor;
 
 			if (active) {
 				return BuildAccentButtonColors(accent, 0.34f, 0.46f, 0.58f, 0.06f, 0.14f, 0.22f);

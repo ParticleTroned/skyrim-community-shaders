@@ -1,10 +1,10 @@
 #pragma once
 
 #include "Feature.h"
+#include "Utils/TexturePath.h"
 
 #include <array>
 #include <cstddef>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -103,11 +103,6 @@ struct Skin : Feature
 #endif
 
 private:
-	struct TexturePathHash
-	{
-		using is_transparent = void;
-		size_t operator()(std::string_view a_path) const noexcept { return std::hash<std::string_view>{}(a_path); }
-	};
 	struct alignas(16) PerGeometryData
 	{
 		float4 wetness{};
@@ -149,7 +144,7 @@ private:
 	winrt::com_ptr<ID3D11ShaderResourceView> pendingThickness;
 	winrt::com_ptr<ID3D11SamplerState> detailSampler;
 	std::optional<SamplerState> samplerState;
-	std::unordered_map<std::string, ExtraTextures, TexturePathHash, std::equal_to<>> extraTextures;
+	std::unordered_map<std::string, ExtraTextures, Util::TexturePathHash, Util::TexturePathEqual> extraTextures;
 	std::unordered_map<uint32_t, ActorWetness> actorWetness;
 	std::array<winrt::com_ptr<ID3D11ShaderResourceView>, 2> pendingViews;
 	PerGeometryData previousData{};

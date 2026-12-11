@@ -200,7 +200,7 @@ void Skin::Prepass()
 	for (auto& [path, entry] : extraTextures) {
 		if (!entry.pending)
 			continue;
-		const auto resourcePath = Util::ToLowerAscii(path);
+		const auto resourcePath = Util::NormalizeTexturePath(path);
 		entry.views[0] = LoadTexture((resourcePath + "_wet.dds").c_str(), "Skin::Wetness", nullptr, &entry.wetnessIsGrayscale);
 		entry.views[1] = LoadTexture((resourcePath + "_rfaos.dds").c_str(), "Skin::Parameters");
 		entry.pending = false;

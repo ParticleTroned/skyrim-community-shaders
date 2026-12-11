@@ -3661,6 +3661,7 @@ if(BUILD_CONTROLLER_TESTS)
     target_compile_definitions(terrain_blending_d3d_test PRIVATE NOMINMAX)
 
     add_controller_test(skin_wetness_test SkinWetness tests/skin_wetness_test.cpp)
+    add_controller_test(texture_path_test TexturePath tests/texture_path_test.cpp)
     add_controller_test(water_rain_ripples_test WaterRainRipples tests/water_rain_ripples_test.cpp)
     add_test(
         NAME WaterRainRipplesExternalOwner

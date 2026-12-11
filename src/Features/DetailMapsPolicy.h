@@ -15,6 +15,7 @@ namespace DetailMapsPolicy
 	inline constexpr uint32_t TextureSlot = 23;
 	inline constexpr uint32_t ConstantSlot = 9;
 	inline constexpr uint32_t SamplerSlot = 15;
+	inline constexpr size_t MaxSets = 64;
 	inline constexpr size_t MaxPatternLength = 512;
 	inline constexpr size_t MaxPathLength = 4096;
 

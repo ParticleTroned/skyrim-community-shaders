@@ -3,6 +3,7 @@
 #include "Menu/SettingsPage.h"
 #include "Utils/DdsResource.h"
 #include <DirectXTex.h>
+#include <array>
 #include <fmt/ranges.h>
 
 #include "Features/Upscaling.h"
@@ -216,8 +217,8 @@ void DetailMaps::LoadSets()
 			continue;
 		}
 
-		if (image.GetPixelsSize() > 128u * 1024u * 1024u - totalBytes || sets.size() >= 64) {
-			ruleErrors.push_back("Detail Maps content exceeds 64 sets or 128 MiB");
+		if (image.GetPixelsSize() > 128u * 1024u * 1024u - totalBytes || sets.size() >= DetailMapsPolicy::MaxSets) {
+			ruleErrors.push_back(std::format("Detail Maps content exceeds {} sets or 128 MiB", DetailMapsPolicy::MaxSets));
 			break;
 		}
 		Set set{ ToLower(Util::PathToUtf8(path.stem())), nullptr };
@@ -324,6 +325,15 @@ void DetailMaps::Reload()
 		rules = std::move(previousRules);
 		excludes = std::move(previousExcludes);
 		logger::warn("[Detail Maps] Content reload rejected; previous content retained: {}", fmt::join(ruleErrors, "; "));
+	} else {
+		std::array<bool, DetailMapsPolicy::MaxSets> referenced{};
+		for (const auto& rule : rules)
+			if (rule.set < referenced.size())
+				referenced[rule.set] = true;
+		// Keep catalog indices stable; only a successful reload can change resource ownership.
+		for (size_t i = 0; i < sets.size() && i < referenced.size(); ++i)
+			if (!referenced[i])
+				sets[i].view = nullptr;
 	}
 	entries.clear();
 }

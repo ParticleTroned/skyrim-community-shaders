@@ -2090,16 +2090,19 @@ namespace
 	constexpr std::string_view kVRActivationPromptMenuName = "WSActivateRollover";
 
 	constexpr const char* kFoveatedUpscalingMethodAvailabilityText = "VR FOV mask setup is available only with DLSS or FSR.";
-	constexpr const char* kFoveatedUpscalingSetupInstructions = R"(1) Select FOV only, then press Automatic Headset Setup. 100% Outer Coverage fits the view supplied by your headset.
+	constexpr const char* kFoveatedUpscalingSetupInstructions = R"(Automatic setup:
+1) Select FOV only, then press Automatic Headset Setup. 100% Outer Coverage fits the view supplied by your headset.
 2) Turn FOV Mask Visualization on. Yellow-and-black stripes show areas outside the mask.
-3) Lower Outer Coverage until stripes just enter your view, then increase slightly until they disappear. Release after each change; the masks and centre refit automatically.
-4) Check each eye separately, then both eyes open, including edges and corners. If needed, fine-tune each eye's X/Y sliders. Optionally press Calibrate Masks (manual tuning may provide greater savings).
-5) Turn visualization off and check for flicker. Increase coverage slightly if needed. When both eyes look clear, click Mask setup finished, then Save settings.
+3) Lower Outer Coverage until stripes just enter your view, then increase slightly until they disappear. Release after each change; the masks and centre refit automatically. You do not need Calibrate Masks for automatic setup or Outer Coverage changes.
+4) Check each eye separately, then both eyes open, including edges and corners. Turn visualization off and check for flicker. Increase coverage slightly if needed.
+5) Always click Mask setup finished to confirm your checked fit, then Save settings. The button is highlighted yellow while the current fit still needs confirmation.
 
-Manual setup (skip Automatic Headset Setup):
-1) Select FOV only and turn visualization on. Use FOV Only Visible Scale for size, R/L expansion for width, and each eye's X/Y sliders for position. Fit each eye so stripes sit just outside your visible edges and corners, then check both eyes open.
-2) Optional: press Calibrate Masks to refit the centre and cover shared-view gaps. Check both eyes again.
-3) Turn visualization off and check for flicker. Click Mask setup finished, then Save settings.
+Manual adjustments (optional alternative or fine-tuning):
+Manual adjustments may give a closer fit and greater savings than automatic setup alone. Keep the outer edges and corners clear in each eye and with both eyes open.
+1) Select FOV only, turn visualization on and expand Manual adjustments. You can fine-tune the automatic fit or start manually without Automatic Headset Setup.
+2) Use FOV Only Visible Scale for size, Expand FOV Scale R/L for width, and each eye's X/Y sliders for position. Fit each eye so stripes sit just outside your visible edges and corners.
+3) Use Calibrate Masks inside Manual adjustments to refit the centre and cover shared-view gaps after manual changes. It keeps your chosen Outer Coverage percentage. If the VR runtime cannot supply calibration data, finish the fit manually. Check each eye and both eyes together again.
+4) Turn visualization off and check for flicker. Adjust again if needed. Always click Mask setup finished, then Save settings, including after changing a previously confirmed fit.
 
 Optional: select FOV + TAA for further performance savings (not compatible with NR). Adjust centre size; your outer borders stay fixed.)";
 
@@ -19928,15 +19931,7 @@ void Upscaling::DrawFoveatedCalibration()
 	const bool headsetSetup = ImGui::Button("Automatic Headset Setup");
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped("Fits each eye's view supplied by OpenVR and sets Outer Coverage to 100%%. Lower coverage to find your visible boundary. The masks and centre refit automatically; individual eye views may need X/Y fine-tuning. Without a visible-area mesh, the starting fit covers the full eye texture.");
-	bool capture = false;
-	{
-		auto guard = Util::DisableGuard(settings.periphery_taa_enable);
-		capture = ImGui::Button("Calibrate Masks");
-	}
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("Refits a manual FOV-only setup using each eye's outer edges and fills the centre. Press after manual size, R/L expansion or X/Y changes. Outer Coverage already refits automatically, so pressing this again may leave the values unchanged. Keeps your chosen coverage percentage; check both eyes after calibration.");
-	float percent = headsetSetup ? 100.0f : capture ? settings.foveatedAutomaticMaskScaling :
-	                                                  pendingFoveatedMaskScaling.value_or(settings.foveatedAutomaticMaskScaling);
+	float percent = headsetSetup ? 100.0f : pendingFoveatedMaskScaling.value_or(settings.foveatedAutomaticMaskScaling);
 	bool scaleChanged = false;
 	{
 		const bool compatible = FoveatedMaskCalibration::MatchesProfile(settings.foveatedCalibrationReference,
@@ -19953,7 +19948,55 @@ void Upscaling::DrawFoveatedCalibration()
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped(
 			"Scales your saved outer view from 25%% to 100%%. After Automatic Headset Setup, 100%% is the maximum view supplied by OpenVR; your eyes may see less. This is a size control, not the percentage of area saved.\n\n"
-			"Decrease until you just see flicker at the outside (or yellow-and-black stripes with visualization on), then increase slightly until it disappears. Release after each adjustment: the masks and centre refit automatically. Check each eye, then both eyes open. Use Calibrate Masks after manual slider changes.");
+			"Decrease until you just see flicker at the outside (or yellow-and-black stripes with visualization on), then increase slightly until it disappears. Release after each adjustment: the masks and centre refit automatically, without Calibrate Masks. Check each eye, then both eyes open. Click Mask setup finished, then Save settings.");
+	bool capture = false;
+	if (ImGui::CollapsingHeader("Manual adjustments")) {
+		ImGui::TextWrapped("Optional fine-tuning may give a closer fit and greater savings. Use Calibrate Masks after manual changes, then check both eyes and click Mask setup finished.");
+		auto manual = GetFoveatedMaskProfileParams(settings, false);
+		bool manualChanged = Util::Widgets::SliderFloat("FOV Only Visible Scale", &manual.centerScale,
+			FoveatedCommon::kCenterScaleMin, FoveatedCommon::kCenterScaleMax, "%.2f");
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted("Fits the visible headset area. Smaller values cover less; 1.00 covers the full eye image.");
+		manualChanged |= Util::Widgets::SliderFloat("Expand FOV Scale R/L", &manual.centerHorizontalScale, FoveatedCommon::kCenterHorizontalScaleMin, FoveatedCommon::kCenterHorizontalScaleMax, "%.2f");
+		if (auto _tt = Util::HoverTooltipWrapper()) {
+			ImGui::TextUnformatted("Widens the upscaling center mask horizontally.");
+			ImGui::TextUnformatted("1.00 = no extra width; 2.00 = maximum extra width.");
+		}
+
+		auto drawEyeOffsetTooltip = [&](const char* eye, const char* axis, const char* direction) {
+			if (auto _tt = Util::HoverTooltipWrapper()) {
+				ImGui::Text("%s-eye %s mask offset. Shared with FOV + TAA.", eye, axis);
+				ImGui::TextUnformatted(direction);
+			}
+		};
+		manualChanged |= Util::Widgets::SliderFloat("FOV Left Eye Offset X", &manual.leftOffsetX, kFoveatedMaskOffsetAdjustMin, kFoveatedMaskOffsetAdjustMax, "%.3f");
+		drawEyeOffsetTooltip("Left", "horizontal", "+X moves right, -X moves left.");
+		manualChanged |= Util::Widgets::SliderFloat("FOV Right Eye Offset X", &manual.rightOffsetX, kFoveatedMaskOffsetAdjustMin, kFoveatedMaskOffsetAdjustMax, "%.3f");
+		drawEyeOffsetTooltip("Right", "horizontal", "+X moves right, -X moves left.");
+		manualChanged |= Util::Widgets::SliderFloat("FOV Left Eye Offset Y", &manual.leftOffsetY, kFoveatedMaskOffsetAdjustMin, kFoveatedMaskOffsetAdjustMax, "%.3f");
+		drawEyeOffsetTooltip("Left", "vertical", "+Y moves down, -Y moves up.");
+		manualChanged |= Util::Widgets::SliderFloat("FOV Right Eye Offset Y", &manual.rightOffsetY, kFoveatedMaskOffsetAdjustMin, kFoveatedMaskOffsetAdjustMax, "%.3f");
+		drawEyeOffsetTooltip("Right", "vertical", "+Y moves down, -Y moves up.");
+
+		capture = ImGui::Button("Calibrate Masks");
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextWrapped("Refits a manual FOV-only setup using each eye's outer edges and fills the centre. Press after manual size, R/L expansion or X/Y changes. Automatic Headset Setup and Outer Coverage already refit automatically and do not need this step. Keeps your chosen coverage percentage; check both eyes, then click Mask setup finished.");
+		if (manualChanged) {
+			const auto previousSettings = settings;
+			settings.foveatedCenterArea = ClampFoveatedCenterScale(manual.centerScale);
+			settings.foveatedCenterHorizontalScale = ClampFoveatedCenterHorizontalScale(manual.centerHorizontalScale);
+			settings.foveatedLeftEyeMaskOffsetX = ClampFoveatedMaskOffsetAdjustment(manual.leftOffsetX);
+			settings.foveatedLeftEyeMaskOffsetY = ClampFoveatedMaskOffsetAdjustment(manual.leftOffsetY);
+			settings.foveatedRightEyeMaskOffsetX = ClampFoveatedMaskOffsetAdjustment(manual.rightOffsetX);
+			settings.foveatedRightEyeMaskOffsetY = ClampFoveatedMaskOffsetAdjustment(manual.rightOffsetY);
+			if (!HandleNeuralRenderingSettingsTransition(previousSettings, "VR FOV mask geometry")) {
+				settings = previousSettings;
+				foveatedCalibrationWarning = true;
+				foveatedCalibrationMessage = "NR could not switch FOV coverage; previous settings retained.";
+				capture = false;
+			}
+		}
+	}
 	if (headsetSetup || capture || scaleChanged) {
 		pendingFoveatedMaskScaling.reset();
 		const auto previous = settings;
@@ -19976,15 +20019,22 @@ void Upscaling::DrawFoveatedCalibration()
 		}
 	}
 	{
-		auto guard = Util::DisableGuard(FoveatedMaskCalibration::HasFovOnlySetup(settings));
-		if (ImGui::Button("Mask setup finished")) {
+		const bool setupConfirmed = FoveatedMaskCalibration::HasFovOnlySetup(settings);
+		auto guard = Util::DisableGuard(setupConfirmed);
+		const bool finishSetup = [&]() {
+			if (setupConfirmed)
+				return ImGui::Button("Mask setup finished");
+			const auto highlight = Util::StatusButtonStyle(globals::menu->GetTheme().StatusPalette.Warning);
+			return ImGui::Button("Mask setup finished");
+		}();
+		if (finishSetup) {
 			foveatedCalibrationWarning = !ConfirmFoveatedMaskSetup(settings, foveatedCalibrationMessage);
 			if (!foveatedCalibrationWarning)
 				foveatedCalibrationMessage.clear();
 		}
 	}
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("Check each eye separately, then with both eyes open. Confirms this outer fit and unlocks FOV + TAA when NR is off. Available shared-view checks must pass. Changing the outer mask requires confirmation again. Save settings to keep this fit.");
+		ImGui::TextWrapped("Required after either automatic or manual setup: check each eye separately, then with both eyes open, and click to confirm. Yellow means the current fit still needs confirmation. Unlocks FOV + TAA when NR is off; available shared-view checks must pass. Changing the outer mask requires confirmation again. Save settings to keep this fit.");
 	if (!foveatedCalibrationMessage.empty()) {
 		if (foveatedCalibrationWarning)
 			Util::Text::WrappedWarning("%s", foveatedCalibrationMessage.c_str());
@@ -20175,39 +20225,6 @@ void Upscaling::DrawFoveatedSettings()
 		return;
 	}
 
-	Util::Widgets::SliderFloat("FOV Only Visible Scale", &settings.foveatedCenterArea,
-		FoveatedCommon::kCenterScaleMin, FoveatedCommon::kCenterScaleMax, "%.2f");
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextUnformatted("Fits the visible headset area. Smaller values cover less; 1.00 covers the full eye image.");
-	settings.foveatedCenterArea = ClampFoveatedCenterScale(settings.foveatedCenterArea);
-	Util::Widgets::SliderFloat("Expand FOV Scale R/L", &settings.foveatedCenterHorizontalScale, FoveatedCommon::kCenterHorizontalScaleMin, FoveatedCommon::kCenterHorizontalScaleMax, "%.2f");
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextUnformatted("Widens the upscaling center mask horizontally.");
-		ImGui::TextUnformatted("1.00 = no extra width; 2.00 = maximum extra width.");
-	}
-
-	auto drawEyeOffsetTooltip = [&](const char* eye, const char* axis, const char* direction) {
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text("%s-eye %s mask offset. Shared with FOV + TAA.", eye, axis);
-			ImGui::TextUnformatted(direction);
-		}
-	};
-	Util::Widgets::SliderFloat("FOV Left Eye Offset X", &settings.foveatedLeftEyeMaskOffsetX, kFoveatedMaskOffsetAdjustMin, kFoveatedMaskOffsetAdjustMax, "%.3f");
-	drawEyeOffsetTooltip("Left", "horizontal", "+X moves right, -X moves left.");
-	Util::Widgets::SliderFloat("FOV Right Eye Offset X", &settings.foveatedRightEyeMaskOffsetX, kFoveatedMaskOffsetAdjustMin, kFoveatedMaskOffsetAdjustMax, "%.3f");
-	drawEyeOffsetTooltip("Right", "horizontal", "+X moves right, -X moves left.");
-	Util::Widgets::SliderFloat("FOV Left Eye Offset Y", &settings.foveatedLeftEyeMaskOffsetY, kFoveatedMaskOffsetAdjustMin, kFoveatedMaskOffsetAdjustMax, "%.3f");
-	drawEyeOffsetTooltip("Left", "vertical", "+Y moves down, -Y moves up.");
-	Util::Widgets::SliderFloat("FOV Right Eye Offset Y", &settings.foveatedRightEyeMaskOffsetY, kFoveatedMaskOffsetAdjustMin, kFoveatedMaskOffsetAdjustMax, "%.3f");
-	drawEyeOffsetTooltip("Right", "vertical", "+Y moves down, -Y moves up.");
-
-	settings.foveatedCenterHorizontalScale = ClampFoveatedCenterHorizontalScale(settings.foveatedCenterHorizontalScale);
-	settings.foveatedLeftEyeMaskOffsetX = ClampFoveatedMaskOffsetAdjustment(settings.foveatedLeftEyeMaskOffsetX);
-	settings.foveatedLeftEyeMaskOffsetY = ClampFoveatedMaskOffsetAdjustment(settings.foveatedLeftEyeMaskOffsetY);
-	settings.foveatedRightEyeMaskOffsetX = ClampFoveatedMaskOffsetAdjustment(settings.foveatedRightEyeMaskOffsetX);
-	settings.foveatedRightEyeMaskOffsetY = ClampFoveatedMaskOffsetAdjustment(settings.foveatedRightEyeMaskOffsetY);
-	ImGui::Dummy(ImVec2(0.0f, 4.0f));
-	ImGui::Separator();
 	DrawFoveatedBlendSettings();
 	FoveatedMaskCalibration::InheritFovOnlyBoundary(settings);
 

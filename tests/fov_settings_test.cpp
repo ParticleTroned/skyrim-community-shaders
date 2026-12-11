@@ -1,5 +1,6 @@
 #include "Features/FoveatedCommon.h"
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
+#include "Features/Upscaling/FoveatedMaskCalibration.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -38,6 +39,14 @@ struct State
 };
 struct Menu
 {
+	struct Theme
+	{
+		struct Palette
+		{
+			ImVec4 Warning{ 1.0f, 0.8f, 0.0f, 1.0f };
+		} StatusPalette;
+	} theme;
+	const Theme& GetTheme() const { return theme; }
 	int dirty = 0;
 	void RequestSettingsDirtyCheck() { ++dirty; }
 };
@@ -80,6 +89,15 @@ struct Upscaling
 		bool foveatedVendorDispatch = false;
 		bool foveatedBlendCurveEnabled = foveatedBlendCurveEnabledDefault();
 		float foveatedBlendFalloff = foveatedBlendFalloffDefault();
+		float foveatedCenterArea = .8f, foveatedCenterHorizontalScale = 1.0f;
+		float foveatedLeftEyeMaskOffsetX = 0, foveatedLeftEyeMaskOffsetY = 0;
+		float foveatedRightEyeMaskOffsetX = 0, foveatedRightEyeMaskOffsetY = 0;
+		float foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
+		float periphery_taa_center_area = .3f, foveatedAutomaticMaskScaling = 100;
+		bool periphery_taa_enable = false;
+		FoveatedMaskCalibration::Reference foveatedCalibrationReference;
+		FoveatedMaskCalibration::SetupConfirmation foveatedMaskSetup;
+		bool operator==(const Settings&) const = default;
 	} settings;
 	bool loaded = true;
 	struct Profile
@@ -115,6 +133,33 @@ struct Upscaling
 	float GetFoveatedBlendFalloff() const;
 	bool SetFoveatedBlendCurve(bool enabled, float falloff);
 	void DrawFoveatedBlendSettings();
+	void DrawFoveatedCalibration();
+	std::optional<float> pendingFoveatedMaskScaling;
+	std::string foveatedCalibrationMessage;
+	bool foveatedCalibrationWarning = false, allowConfirmation = true;
+	int calibrationCalls = 0, confirmationCalls = 0;
+	FoveatedMaskCalibration::CaptureMode lastCalibration = FoveatedMaskCalibration::CaptureMode::Reuse;
+	bool PrepareFoveatedMaskCalibration(Settings& candidate, FoveatedMaskCalibration::CaptureMode mode, float percent, std::string&)
+	{
+		++calibrationCalls;
+		lastCalibration = mode;
+		candidate.foveatedAutomaticMaskScaling = percent;
+		candidate.foveatedCalibrationReference.version = FoveatedMaskCalibration::kReferenceVersion;
+		candidate.foveatedCalibrationReference.leftToRight = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+		candidate.foveatedCenterArea = percent * .008f;
+		return true;
+	}
+	bool ConfirmFoveatedMaskSetup(Settings& candidate, std::string& error)
+	{
+		++confirmationCalls;
+		if (!allowConfirmation) {
+			error = "Shared-view gap detected.";
+			return false;
+		}
+		candidate.foveatedMaskSetup = FoveatedMaskCalibration::CaptureSetupConfirmation(candidate);
+		return true;
+	}
+	static bool IsNeuralRenderingEnabled(const Settings&) { return false; }
 	int historyResets = 0;
 	void RequestHistoryReset() { ++historyResets; }
 	bool IsSharedFoveatedMaskActive() const;
@@ -139,6 +184,17 @@ namespace globals
 
 namespace Util
 {
+	inline int setupHighlights = 0;
+	struct SetupButtonStyle
+	{
+		explicit SetupButtonStyle(const ImVec4& color)
+		{
+			++setupHighlights;
+			ImGui::PushStyleColor(ImGuiCol_Button, color);
+		}
+		~SetupButtonStyle() { ImGui::PopStyleColor(); }
+	};
+	SetupButtonStyle StatusButtonStyle(const ImVec4& color) { return SetupButtonStyle(color); }
 	struct DisableGuard
 	{
 		explicit DisableGuard(bool disabled) { ImGui::BeginDisabled(disabled); }
@@ -154,6 +210,7 @@ namespace Util
 	namespace Text
 	{
 		void Warning(const char*) {}
+		void WrappedWarning(const char*, const char*) {}
 	}
 }
 void ApplyPlatformSettingOverrides(ScreenSpaceGI::Settings&) {}
@@ -174,6 +231,8 @@ namespace MenuUI
 	}
 }
 
+constexpr float kFoveatedMaskOffsetAdjustMin = FoveatedCommon::kMaskOffsetMin;
+constexpr float kFoveatedMaskOffsetAdjustMax = FoveatedCommon::kMaskOffsetMax;
 #include "fov_under_test.h"
 
 void Require(bool condition, const char* message)
@@ -258,7 +317,7 @@ void TestRejectedTransitions()
 	up.allowNeuralTransition = true;
 }
 
-void Click(const char* label, bool blendControls = false)
+void Click(const char* label, bool blendControls = false, bool setupControls = false, bool manualOpen = false)
 {
 	auto& io = ImGui::GetIO();
 	ImVec2 target{};
@@ -273,11 +332,17 @@ void Click(const char* label, bool blendControls = false)
 		ImGui::SetNextWindowPos({ 0, 0 });
 		ImGui::SetNextWindowSize(io.DisplaySize);
 		ImGui::Begin("FOV", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-		if (blendControls)
+		Util::controlCenters.clear();
+		Util::setupHighlights = 0;
+		if (setupControls) {
+			ImGui::GetStateStorage()->SetInt(ImGui::GetID("Manual adjustments"), manualOpen);
+			globals::features::upscaling.DrawFoveatedCalibration();
+		} else if (blendControls)
 			globals::features::upscaling.DrawFoveatedBlendSettings();
 		else
 			DrawScreenSpaceControls();
-		target = Util::controlCenters.at(ImGui::GetID(label));
+		if (label)
+			target = Util::controlCenters.at(ImGui::GetID(label));
 		ImGui::End();
 		ImGui::Render();
 	}
@@ -332,6 +397,53 @@ void TestUi()
 	Require(up.historyResets == resets + 1, "Checkbox off must reset history");
 	Click("FOV Blend Falloff", true);
 	Require(up.settings.foveatedBlendFalloff == 2.0f, "Disabled slider must preserve saved falloff");
+	up = {};
+	const auto untouched = up.settings;
+	Click(nullptr, false, true);
+	Require(up.settings == untouched && up.neuralTransitions == 0 && Util::setupHighlights == 1,
+		"Collapsed setup must preserve settings and highlight the unconfirmed fit");
+	Require(Util::controlCenters.size() == 3, "Collapsed setup must expose only automatic setup, coverage and confirmation");
+	Click(nullptr, false, true, true);
+	Require(up.settings == untouched && up.neuralTransitions == 0 && up.calibrationCalls == 0,
+		"Opening manual adjustments must not apply or calibrate unchanged settings");
+	Require(Util::controlCenters.size() == 10, "Manual adjustments must expose six sliders and Calibrate Masks");
+	Click("Automatic Headset Setup", false, true);
+	Require(up.calibrationCalls == 1 && up.lastCalibration == FoveatedMaskCalibration::CaptureMode::Headset,
+		"Automatic setup must calibrate once without opening manual adjustments");
+	Click("Outer Coverage", false, true);
+	Require(up.calibrationCalls == 2 && up.lastCalibration == FoveatedMaskCalibration::CaptureMode::Reuse && !up.pendingFoveatedMaskScaling,
+		"Coverage must refit exactly once on release without a manual calibration click");
+	up.allowConfirmation = false;
+	Click("Mask setup finished", false, true);
+	Require(!FoveatedMaskCalibration::HasFovOnlySetup(up.settings) && Util::setupHighlights == 1 && up.foveatedCalibrationWarning,
+		"Rejected confirmation must keep the yellow highlight and show its failure");
+	up.allowConfirmation = true;
+	Click("Mask setup finished", false, true);
+	Require(FoveatedMaskCalibration::HasFovOnlySetup(up.settings) && Util::setupHighlights == 0,
+		"Successful confirmation must remove the highlight");
+	const int confirmations = up.confirmationCalls;
+	Click("Mask setup finished", false, true);
+	Require(up.confirmationCalls == confirmations, "Confirmed fit must disable repeated confirmation");
+	up.settings.foveatedLeftEyeMaskOffsetX = .1f;
+	Click(nullptr, false, true);
+	Require(Util::setupHighlights == 1, "Changing a confirmed fit must restore the highlight even with manual controls collapsed");
+	up.allowNeuralTransition = false;
+	const auto beforeRejectedEdit = up.settings;
+	const int transitions = up.neuralTransitions;
+	Click("FOV Only Visible Scale", false, true, true);
+	Require(up.settings == beforeRejectedEdit && up.neuralTransitions > transitions && up.foveatedCalibrationWarning,
+		"Rejected manual edits must restore all settings and report failure");
+	up.allowNeuralTransition = true;
+	Click("FOV Only Visible Scale", false, true, true);
+	Require(up.settings.foveatedCenterArea != beforeRejectedEdit.foveatedCenterArea,
+		"Manual scale must apply through the existing transition handler");
+	const int calibrations = up.calibrationCalls;
+	Click("Calibrate Masks", false, true, true);
+	Require(up.calibrationCalls == calibrations + 1 && up.lastCalibration == FoveatedMaskCalibration::CaptureMode::Manual,
+		"Manual calibration must remain available inside its expanded section");
+	Click("Mask setup finished", false, true, true);
+	Require(FoveatedMaskCalibration::HasFovOnlySetup(up.settings) && Util::setupHighlights == 0,
+		"Manual setup must finish through the same explicit confirmation");
 	ImGui::DestroyContext();
 }
 

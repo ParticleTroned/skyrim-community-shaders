@@ -15,14 +15,20 @@ def extract(root, output):
                      "Features/ScreenSpaceShadows.cpp", "Features/VR.cpp",
                      "MenuDevBenchBridge.cpp", "State.cpp"]
     }
-    bodies = []
+    upscaling_source = sources["Features/Upscaling.cpp"]
+    bodies = [function(upscaling_source, "\tstruct FoveatedMaskProfileParams") + ";"]
     for name, signatures in {
         "Features/Upscaling.cpp": [
+            "\tfloat ClampFoveatedCenterScale(",
+            "\tfloat ClampFoveatedCenterHorizontalScale(",
+            "\tfloat ClampFoveatedMaskOffsetAdjustment(",
+            "\tFoveatedMaskProfileParams GetFoveatedMaskProfileParams(",
             "bool Upscaling::IsSharedFoveatedMaskActive()",
             "bool Upscaling::SetFoveatedUpscalingEnabled(",
             "float Upscaling::GetFoveatedBlendFalloff()",
             "bool Upscaling::SetFoveatedBlendCurve(",
-            "void Upscaling::DrawFoveatedBlendSettings()"],
+            "void Upscaling::DrawFoveatedBlendSettings()",
+            "void Upscaling::DrawFoveatedCalibration()"],
         "Features/ScreenSpaceGI.cpp": [
             "\tbool IsRuntimeFoveatedActive(",
             "\tfloat GetUpscalingActiveSharedMaskScale()",

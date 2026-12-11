@@ -48,8 +48,8 @@ namespace
 	}
 
 	constexpr std::uint32_t kContractMajor = 1;
-	constexpr std::uint32_t kContractMinor = 24;
-	constexpr std::uint32_t kSchemaRevision = 26;
+	constexpr std::uint32_t kContractMinor = 25;
+	constexpr std::uint32_t kSchemaRevision = 27;
 	using namespace CSX::RenderMap::DevBenchBounds;
 	constexpr auto kPlannedEventKinds =
 		CSX::RenderMap::EventKindBit(CSX::RenderMap::EventKind::kFrameBegin) |
@@ -184,6 +184,9 @@ namespace
 				"atomic-capture-manifest",
 				"explicit-gap-events",
 				"capture-start-shader-compilation-provenance",
+				"asynchronous-profiler-gpu-pass-timing",
+				"bounded-immediate-context-command-timing",
+				"native-local-shadow-timing",
 			},
 			.inputs = {
 				{ "shaderManifest", UnavailableInput() },

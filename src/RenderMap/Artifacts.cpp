@@ -285,7 +285,7 @@ namespace CSX::RenderMap
 				{ "schema", {
 								{ "name", "csx.render-capture-manifest" },
 								{ "major", 1 },
-								{ "minor", 9 },
+								{ "minor", 10 },
 								{ "producerVersion", "collector-v1" },
 							} },
 				{ "captureId", a_capture.descriptor.captureId },

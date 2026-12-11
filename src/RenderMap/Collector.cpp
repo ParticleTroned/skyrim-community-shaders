@@ -1487,8 +1487,11 @@ namespace CSX::RenderMap
 		std::uint64_t a_submissionObservationId,
 		std::uint64_t a_preparedGeometrySetupObservationId,
 		std::uint64_t a_commandRecordingObservationId,
-		bool a_deferredContext) noexcept
+		bool a_deferredContext,
+		std::uint64_t* a_recordedSequence) noexcept
 	{
+		if (a_recordedSequence)
+			*a_recordedSequence = kUnknownFrame;
 		auto session = activeSession.load(std::memory_order_acquire);
 		if (!session)
 			return RecordResult::kInactive;
@@ -1597,6 +1600,8 @@ namespace CSX::RenderMap
 		auto& slot = session->slots[static_cast<std::size_t>(index)];
 		slot.record = record;
 		slot.published.store(true, std::memory_order_release);
+		if (a_recordedSequence)
+			*a_recordedSequence = index;
 		session->recorded.fetch_add(1, std::memory_order_relaxed);
 		releaseFlight();
 		return RecordResult::kRecorded;

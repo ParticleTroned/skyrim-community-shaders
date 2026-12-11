@@ -2679,7 +2679,7 @@ namespace CSX::RenderMap
 		immediateStageObservationRevision.fetch_add(1, std::memory_order_release);
 	}
 
-	void Runtime::RecordDraw(
+	std::uint64_t Runtime::RecordDraw(
 		std::uintptr_t a_context,
 		DrawOperation a_operation,
 		std::uint64_t a_argument0,
@@ -2692,12 +2692,12 @@ namespace CSX::RenderMap
 			transferVersions.Invalidate();
 		}
 		if (!collector.IsCapturing() || a_context == 0) {
-			return;
+			return kUnknownFrame;
 		}
 		if (a_context != immediateContext.load(std::memory_order_acquire)) {
 			const auto context = EnsureContextObservation(a_context);
 			if (context.kind != DeviceContextKind::kDeferred || context.observationId == 0)
-				return;
+				return kUnknownFrame;
 			std::uint64_t commandSequence = 0;
 			std::uint64_t recordingObservationId = 0;
 			std::uint64_t vertexObservationId = 0;
@@ -2708,7 +2708,7 @@ namespace CSX::RenderMap
 				if (found == deferredContexts.end() ||
 					found->second.observationGeneration != context.captureGeneration ||
 					found->second.observationId != context.observationId)
-					return;
+					return kUnknownFrame;
 				auto& state = found->second;
 				commandSequence = ++state.commandSequence;
 				recordingObservationId = state.recordingObservationId;
@@ -2717,7 +2717,7 @@ namespace CSX::RenderMap
 			}
 			if (recordingObservationId == 0) {
 				collector.CountFiltered();
-				return;
+				return kUnknownFrame;
 			}
 			if (!collector.IsExecutionAllowedByGeometryScope()) {
 				collector.CountFiltered();
@@ -2725,7 +2725,7 @@ namespace CSX::RenderMap
 					a_context, context.captureGeneration, context.observationId,
 					recordingObservationId,
 					CommandRecordingIncompleteReason::kEventNotRecorded);
-				return;
+				return kUnknownFrame;
 			}
 #if defined(CSX_RENDER_MAP_TESTING)
 			PauseDeferredPublicationBeforeAppendForTesting();
@@ -2743,11 +2743,11 @@ namespace CSX::RenderMap
 					recordingObservationId,
 					CommandRecordingIncompleteReason::kEventNotRecorded);
 			}
-			return;
+			return kUnknownFrame;
 		}
 		const auto captureGeneration = collector.ActiveGeneration();
 		if (captureGeneration == 0)
-			return;
+			return kUnknownFrame;
 		const auto commandStreamSequence = NextCommandStreamSequence();
 		std::uint64_t preparedGeometrySetupObservationId = 0;
 		if (pendingGeometrySubmission.owner == this) {
@@ -2765,14 +2765,14 @@ namespace CSX::RenderMap
 				pendingVisibilitySubmission = {};
 			}
 			collector.CountFiltered();
-			return;
+			return kUnknownFrame;
 		}
 		if (preparedGeometrySetupObservationId != 0)
 			pendingGeometrySubmission = {};
 		const auto contextObservationId = EnsureImmediateContextObservation(captureGeneration);
 		if (contextObservationId == 0 ||
 			immediateContextObservationGeneration.load(std::memory_order_acquire) != captureGeneration)
-			return;
+			return kUnknownFrame;
 		const auto vertexObservation = EnsureBoundStageObservation(ShaderStage::kVertex, captureGeneration);
 		const auto pixelObservation = EnsureBoundStageObservation(ShaderStage::kPixel, captureGeneration);
 		const auto vertexObservationId = vertexObservation.captureGeneration == captureGeneration ?
@@ -2782,7 +2782,7 @@ namespace CSX::RenderMap
 		                                    pixelObservation.observationId :
 		                                    0;
 		if (collector.ActiveGeneration() != captureGeneration)
-			return;
+			return kUnknownFrame;
 		std::uint64_t submissionObservationId = 0;
 		if (pendingVisibilitySubmission.owner == this &&
 			pendingVisibilitySubmission.generation == captureGeneration &&
@@ -2790,6 +2790,7 @@ namespace CSX::RenderMap
 			submissionObservationId = pendingVisibilitySubmission.observationId;
 			pendingVisibilitySubmission = {};
 		}
+		std::uint64_t recordedSequence = kUnknownFrame;
 		collector.RecordForGeneration(
 			EventKind::kDraw,
 			DrawCallPayload(
@@ -2798,10 +2799,11 @@ namespace CSX::RenderMap
 			contextObservationId, captureGeneration, commandStreamSequence,
 			boundTargetBindingObservationId.load(std::memory_order_acquire),
 			submissionObservationId,
-			preparedGeometrySetupObservationId);
+			preparedGeometrySetupObservationId, 0, false, &recordedSequence);
+		return recordedSequence;
 	}
 
-	void Runtime::RecordDispatch(
+	std::uint64_t Runtime::RecordDispatch(
 		std::uintptr_t a_context,
 		DispatchOperation a_operation,
 		std::uint64_t a_argument0,
@@ -2814,12 +2816,12 @@ namespace CSX::RenderMap
 			transferVersions.Invalidate();
 		}
 		if (!collector.IsCapturing() || a_context == 0) {
-			return;
+			return kUnknownFrame;
 		}
 		if (a_context != immediateContext.load(std::memory_order_acquire)) {
 			const auto context = EnsureContextObservation(a_context);
 			if (context.kind != DeviceContextKind::kDeferred || context.observationId == 0)
-				return;
+				return kUnknownFrame;
 			std::uint64_t commandSequence = 0;
 			std::uint64_t recordingObservationId = 0;
 			std::uint64_t computeObservationId = 0;
@@ -2829,7 +2831,7 @@ namespace CSX::RenderMap
 				if (found == deferredContexts.end() ||
 					found->second.observationGeneration != context.captureGeneration ||
 					found->second.observationId != context.observationId)
-					return;
+					return kUnknownFrame;
 				auto& state = found->second;
 				commandSequence = ++state.commandSequence;
 				recordingObservationId = state.recordingObservationId;
@@ -2837,7 +2839,7 @@ namespace CSX::RenderMap
 			}
 			if (recordingObservationId == 0) {
 				collector.CountFiltered();
-				return;
+				return kUnknownFrame;
 			}
 			if (!collector.IsExecutionAllowedByGeometryScope()) {
 				collector.CountFiltered();
@@ -2845,7 +2847,7 @@ namespace CSX::RenderMap
 					a_context, context.captureGeneration, context.observationId,
 					recordingObservationId,
 					CommandRecordingIncompleteReason::kEventNotRecorded);
-				return;
+				return kUnknownFrame;
 			}
 #if defined(CSX_RENDER_MAP_TESTING)
 			PauseDeferredPublicationBeforeAppendForTesting();
@@ -2863,35 +2865,38 @@ namespace CSX::RenderMap
 					recordingObservationId,
 					CommandRecordingIncompleteReason::kEventNotRecorded);
 			}
-			return;
+			return kUnknownFrame;
 		}
 		const auto captureGeneration = collector.ActiveGeneration();
 		if (captureGeneration == 0)
-			return;
+			return kUnknownFrame;
 		const auto commandStreamSequence = NextCommandStreamSequence();
 		if (!collector.IsExecutionAllowedByGeometryScope()) {
 			collector.CountFiltered();
-			return;
+			return kUnknownFrame;
 		}
 		const auto contextObservationId = EnsureImmediateContextObservation(captureGeneration);
 		if (contextObservationId == 0 ||
 			immediateContextObservationGeneration.load(std::memory_order_acquire) != captureGeneration)
-			return;
+			return kUnknownFrame;
 		const auto computeObservation = EnsureBoundStageObservation(ShaderStage::kCompute, captureGeneration);
 #if defined(CSX_RENDER_MAP_TESTING)
 		PauseImmediateDispatchBeforeAppendForTesting();
 #endif
 		if (collector.ActiveGeneration() != captureGeneration)
-			return;
+			return kUnknownFrame;
 		const auto computeObservationId = computeObservation.captureGeneration == captureGeneration ?
 		                                      computeObservation.observationId :
 		                                      0;
+		std::uint64_t recordedSequence = kUnknownFrame;
 		collector.RecordForGeneration(
 			EventKind::kDispatch,
 			DispatchCallPayload(
 				a_context, a_operation, computeObservationId,
 				a_argument0, a_argument1, a_argument2, a_argument3),
-			contextObservationId, captureGeneration, commandStreamSequence);
+			contextObservationId, captureGeneration, commandStreamSequence,
+			0, 0, 0, 0, false, &recordedSequence);
+		return recordedSequence;
 	}
 
 	Collector::ScopeGuard Runtime::EnterGeometry(const GeometryBoundary& a_boundary) noexcept

@@ -414,14 +414,14 @@ namespace CSX::RenderMap
 			std::uint32_t a_submitFlags,
 			std::uint64_t a_compositorCycle, std::uint64_t a_publicationGeneration,
 			std::uint64_t a_expectedCaptureGeneration, std::uint64_t a_cpuFrame = kUnknownFrame) noexcept;
-		void RecordDraw(
+		std::uint64_t RecordDraw(
 			std::uintptr_t a_context,
 			DrawOperation a_operation,
 			std::uint64_t a_argument0 = 0,
 			std::uint64_t a_argument1 = 0,
 			std::uint64_t a_argument2 = 0,
 			std::uint64_t a_argument3 = 0) noexcept;
-		void RecordDispatch(
+		std::uint64_t RecordDispatch(
 			std::uintptr_t a_context,
 			DispatchOperation a_operation,
 			std::uint64_t a_argument0 = 0,
@@ -519,18 +519,18 @@ namespace CSX::RenderMap
 				});
 			}
 			template <class... Args>
-			decltype(auto) RecordDraw(Args&&... a_arguments) const noexcept
+			std::uint64_t RecordDraw(Args&&... a_arguments) const noexcept
 			{
-				return Publish([&]() noexcept -> decltype(auto) {
-					return owner.RecordDraw(std::forward<Args>(a_arguments)...);
-				});
+				if (generation == 0) return kUnknownFrame;
+				const std::scoped_lock lock(owner.captureLifecycleMutex);
+				return owner.ActiveCaptureGeneration() == generation ? owner.RecordDraw(std::forward<Args>(a_arguments)...) : kUnknownFrame;
 			}
 			template <class... Args>
-			decltype(auto) RecordDispatch(Args&&... a_arguments) const noexcept
+			std::uint64_t RecordDispatch(Args&&... a_arguments) const noexcept
 			{
-				return Publish([&]() noexcept -> decltype(auto) {
-					return owner.RecordDispatch(std::forward<Args>(a_arguments)...);
-				});
+				if (generation == 0) return kUnknownFrame;
+				const std::scoped_lock lock(owner.captureLifecycleMutex);
+				return owner.ActiveCaptureGeneration() == generation ? owner.RecordDispatch(std::forward<Args>(a_arguments)...) : kUnknownFrame;
 			}
 			void BeginTransferOperation(std::uintptr_t a_context, bool a_compute, std::uint32_t a_operation,
 				const std::array<std::uintptr_t, 6>& a_shaders) const noexcept

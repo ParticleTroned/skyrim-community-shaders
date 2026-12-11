@@ -775,7 +775,8 @@ namespace CSX::RenderMap
 			std::uint64_t a_submissionObservationId = 0,
 			std::uint64_t a_preparedGeometrySetupObservationId = 0,
 			std::uint64_t a_commandRecordingObservationId = 0,
-			bool a_deferredContext = false) noexcept;
+			bool a_deferredContext = false,
+			std::uint64_t* a_recordedSequence = nullptr) noexcept;
 		RecordResult RecordForGeneration(
 			EventKind a_kind,
 			const EventPayload& a_payload,

@@ -285,9 +285,9 @@ void Profiler::SetUserEnabled(bool a_enabled)
 	userEnabled.store(a_enabled, std::memory_order_release);
 	if (!a_enabled) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
-		{
+		if (!renderMapTimingCapture.load(std::memory_order_acquire)) {
 			std::scoped_lock timingLock(renderMapTimingMutex);
-			renderMapTimingSnapshot = {};
+			renderMapTimingSnapshot.timers.clear();
 			renderMapTimingSnapshotAvailable = false;
 		}
 #endif
@@ -508,11 +508,15 @@ void Profiler::LatchCaptureRequest()
 	gpuAcquisitionBlocked = false;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	// Keep the existing profiler capture rolling while an explicit RenderMap capture is active.
-	if (renderMapTimingCapture.load(std::memory_order_acquire) && IsUserEnabled())
+	if (renderMapTimingCapture.load(std::memory_order_acquire) || renderMapTimingDrain.load(std::memory_order_acquire))
 		captureRequested.fetch_or(static_cast<std::uint8_t>(CaptureMode::Both), std::memory_order_release);
 #endif
 	const auto requested = captureRequested.exchange(0, std::memory_order_acq_rel);
 	activeCaptureMode = IsUserEnabled() ? static_cast<CaptureMode>(requested) : CaptureMode::None;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (renderMapTimingCapture.load(std::memory_order_acquire))
+		activeCaptureMode = static_cast<CaptureMode>(static_cast<std::uint8_t>(activeCaptureMode) | static_cast<std::uint8_t>(CaptureMode::GPU));
+#endif
 	if (frameObserver && IsUserEnabled() && frameObserver->WantsCapture())
 		activeCaptureMode = CaptureMode::Both;
 	activeCaptureSessionId = IsUserEnabled() && boundedCapture.state == CaptureSessionState::Running &&
@@ -702,7 +706,7 @@ void Profiler::ClearTimersForFeature(const std::string& featureName)
 
 void Profiler::BeginFrame()
 {
-	if (!initialized || !context || frameActive || gpuAcquisitionBlocked || !IsEnabled() || !Captures(CaptureMode::GPU))
+	if (!initialized || !context || frameActive || gpuAcquisitionBlocked || (!IsEnabled() && !renderMapTimingCapture.load(std::memory_order_acquire)) || !Captures(CaptureMode::GPU))
 		return;
 
 	if (!CollectResults()) {
@@ -737,7 +741,7 @@ void Profiler::BeginFrame()
 bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTimingHandle& capture)
 {
 	auto claimedCapture = ClaimCapture(capture, false);
-	if (!initialized || !context || !IsUserEnabled())
+	if (!initialized || !context || (!IsUserEnabled() && !renderMapTimingCapture.load(std::memory_order_acquire)))
 		return false;
 	if (!captureActive.load(std::memory_order_acquire))
 		return false;
@@ -785,6 +789,10 @@ bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTi
 	timer.parentSlot = frame.activeTimerStack.empty() ? -1 : static_cast<int32_t>(frame.activeTimerStack.back());
 	timer.depth = static_cast<uint32_t>(frame.activeTimerStack.size());
 	timer.ended = false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	timer.renderMapEventSequence = 0;
+	timer.hasRenderMapEventSequence = false;
+#endif
 	timer.outermostGpuInRoot = !HasActiveGpuAncestorWithSameRoot(name);
 	timer.outermostCpuInRoot = timer.outermostGpuInRoot && !HasActiveCpuAncestorWithSameRoot(name);
 	context->End(timer.begin.get());
@@ -1417,8 +1425,10 @@ bool Profiler::CollectResults()
 						reasons[i] = "query_failed";
 					else if (tsEnd < tsBegin)
 						reasons[i] = "invalid_timestamp_order";
-					else
+					else {
 						timings[i].inclusiveMs = static_cast<double>(tsEnd - tsBegin) * ticksToMs;
+						reasons[i] = nullptr;
+					}
 				}
 				return true;
 			};
@@ -1448,6 +1458,31 @@ bool Profiler::CollectResults()
 		}
 		for (uint32_t i = 0; i < frame.activeCount; ++i) {
 			auto& timer = frame.timers[i];
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			if (timer.hasRenderMapEventSequence) {
+				const bool eventGpuValid = gpuFrameResolved && failures[i] == nullptr && Util::ProfilerTiming::IsValidSample(intervals[i].inclusiveMs);
+				std::scoped_lock timingLock(renderMapTimingMutex);
+				auto& eventTimings = renderMapTimingSnapshot.eventTimings;
+				const auto found = std::lower_bound(eventTimings.begin(), eventTimings.end(), timer.renderMapEventSequence,
+					[](const auto& a_timing, std::uint64_t a_sequence) { return a_timing.eventSequence < a_sequence; });
+				if (found != eventTimings.end() && found->eventSequence == timer.renderMapEventSequence) {
+					found->profilerFrame = frame.capturedFrame;
+					if (eventGpuValid) {
+						found->status = RenderMapEventTimingStatus::kObserved;
+						found->gpuMilliseconds = static_cast<float>(intervals[i].inclusiveMs);
+					} else if (failures[i] && std::string_view(failures[i]) == "gpu_clock_disjoint") {
+						found->status = RenderMapEventTimingStatus::kGpuClockDisjoint;
+					} else if (failures[i] && std::string_view(failures[i]) == "query_failed") {
+						found->status = RenderMapEventTimingStatus::kQueryFailed;
+					} else if (failures[i] && std::string_view(failures[i]) == "invalid_timestamp_order") {
+						found->status = RenderMapEventTimingStatus::kInvalidTimestampOrder;
+					} else {
+						found->status = RenderMapEventTimingStatus::kInvalidDuration;
+					}
+				}
+				pendingRenderMapEventTimings.fetch_sub(1, std::memory_order_acq_rel);
+			}
+#endif
 			CompleteCapturedGpu(timer, intervals[i].inclusiveMs, selfTimes[i], failures[i]);
 			if (timer.name.empty() || !timer.ended) {
 				gpuCaptureValid = cpuCaptureValid = false;
@@ -1560,7 +1595,7 @@ bool Profiler::CollectResults()
 
 	RebuildResults(&activeTimers);
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	if (renderMapTimingCapture.load(std::memory_order_acquire) && IsUserEnabled()) {
+	if (renderMapTimingCapture.load(std::memory_order_acquire) || renderMapTimingDrain.load(std::memory_order_acquire)) {
 		try {
 			const auto& currentResults = GetResults(false);
 			std::scoped_lock timingLock(renderMapTimingMutex);
@@ -1596,8 +1631,8 @@ bool Profiler::CollectResults()
 			}
 		} catch (...) {
 			std::scoped_lock timingLock(renderMapTimingMutex);
-			renderMapTimingSnapshot = {};
-			renderMapTimingSnapshotAvailable = false;
+			renderMapTimingSnapshot.timers.clear();
+			renderMapTimingSnapshotAvailable = true;
 		}
 	}
 #endif

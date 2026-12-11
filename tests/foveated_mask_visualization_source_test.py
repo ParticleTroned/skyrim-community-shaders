@@ -20,7 +20,7 @@ class PreviewIntegration(unittest.TestCase):
         close = close[:close.index("static std::vector<InputCombo>")]
         self.assertIn("globals::features::upscaling.EndFoveatedMaskVisualization();", close)
         draw = menu[menu.index("void Menu::DrawSettings()"):menu.index("void Menu::DrawGeneralSettings()")]
-        self.assertIn("globals::features::upscaling.EndFoveatedMaskVisualization();", draw[draw.rindex("if (!IsEnabled)"):])
+        self.assertIn("CloseMenu();", draw[draw.rindex("if (!keepOpen)"):])
 
     def test_visualization_is_excluded_from_saved_settings(self):
         fields = section("#define UPSCALING_SETTINGS_JSON_FIELDS(OP)", "void to_json(")

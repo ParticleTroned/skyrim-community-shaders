@@ -1557,6 +1557,8 @@ void EditorWindow::UpdateOpenState()
 	}
 
 	wasOpen = open;
+	if (!open && globals::menu && !globals::menu->IsEnabled)
+		globals::menu->SaveUIPreferences();
 }
 
 void EditorWindow::ReleasePendingPreviewResources()

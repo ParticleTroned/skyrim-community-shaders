@@ -33,6 +33,8 @@ void ABTestingManager::Enable()
 		return;
 	}
 	if (!abTestingEnabled && testInterval > 0) {
+		if (globals::menu && !globals::menu->SaveUIPreferences())
+			return;
 		auto* state = globals::state;
 		auto& performanceOverlay = globals::features::performanceOverlay;
 

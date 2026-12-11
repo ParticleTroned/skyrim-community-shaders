@@ -22,6 +22,7 @@ def dirty_menu_fixture():
 #include <set>
 #include <nlohmann/json.hpp>
 #include "FeatureSettingsScope.h"
+#include "Utils/UIPreferences.h"
 using json = nlohmann::json;
 namespace PerformanceTuningRenderer {
 bool active = false;
@@ -30,6 +31,7 @@ bool HasActiveMeasurements() { return active; }
 struct Menu {
     std::function<json()> capture;
     json settingsDirtyBaseline;
+    json pendingUIPreferences = json::object();
     bool settingsDirtyBaselineInitialized = false;
     bool settingsDirty = false, settingsDirtyCheckRequested = false;
     bool settingsSaveMessageIsError = false, snapshotAvailable = true;

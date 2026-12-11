@@ -35,6 +35,7 @@ class ReverseZSettingsMutationTests(unittest.TestCase):
         driver = r'''
 #include <nlohmann/json.hpp>
 #include "FeatureSettingsScope.h"
+#include "Utils/UIPreferences.h"
 #include <functional>
 #include <iostream>
 #include <stdexcept>
@@ -49,6 +50,7 @@ void Require(bool condition, const char* message) {
 namespace logger { template<class... Args> void warn(Args&&...) {} }
 struct Menu {
     json settingsDirtyBaseline = json::object();
+    json pendingUIPreferences = json::object();
     bool settingsDirtyBaselineInitialized = false, settingsDirty = false;
     std::unordered_set<std::string> dirtySettingsSections;
     bool settingsDirtyCheckRequested = false, settingsSaveMessageIsError = false;

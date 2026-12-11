@@ -458,23 +458,26 @@ void VolumetricShadows::DrawSettings()
 		static float debugRescale = .3f;
 		Util::Widgets::SliderFloat("View Resize", &debugRescale, 0.f, 1.f);
 
-		auto displayRT = [&](const char* a_label, ID3D11Texture2D* a_texture, ID3D11ShaderResourceView* a_srv) {
+		auto displayRT = [&](const char* a_label, ID3D11Texture2D* a_texture, ID3D11ShaderResourceView* a_srv, uint32_t a_mip) {
 			if (!a_srv || !a_texture)
 				return;
 
 			D3D11_TEXTURE2D_DESC desc{};
 			a_texture->GetDesc(&desc);
 
+			const uint32_t width = std::max(desc.Width >> a_mip, 1u);
+			const uint32_t height = std::max(desc.Height >> a_mip, 1u);
 			char label[128];
-			snprintf(label, sizeof(label), "%s (%ux%u)", a_label, desc.Width, desc.Height);
+			snprintf(label, sizeof(label), "%s (%ux%u)", a_label, width, height);
 			if (ImGui::TreeNode(label)) {
+				// Equal preview sizes keep the diagnostic layout independent of mip resolution.
 				ImGui::Image(a_srv, { desc.Width * debugRescale, desc.Height * debugRescale });
 				ImGui::TreePop();
 			}
 		};
 
-		displayRT("VSM Cascade 0", shadowCopyTexture, shadowCopyMip0SRV);
-		displayRT("VSM Cascade 1", shadowCopyTexture, shadowCopyMip1SRV);
+		displayRT("VSM Cascade 0", shadowCopyTexture, shadowCopyMip1SRV, 1);
+		displayRT("VSM Cascade 1", shadowCopyTexture, shadowCopyMip0SRV, 0);
 	}
 }
 

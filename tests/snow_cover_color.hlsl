@@ -213,6 +213,7 @@ ColorOutput FoliageMaterial(float4 position : SV_Position)
 	material.CoatF0 = 0.04;
 	material.AO = 1;
 	material.Roughness = 0.6;
+	material.FuzzRoughness = material.Roughness;
 	material.F0 = 0.04;
 	material.GlintLogMicrofacetDensity = SnowCover::DisabledGlintDensity;
 	float3 normal = float3(0, 0, 1);

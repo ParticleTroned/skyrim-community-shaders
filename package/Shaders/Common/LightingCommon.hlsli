@@ -108,6 +108,7 @@ struct MaterialProperties
 	float3 CoatF0;
 	float3 FuzzColor;
 	float FuzzWeight;
+	float FuzzRoughness;
 #	if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
 	float2 DirectEnvBRDF;
 	float DirectFuzzEnergyLoss;

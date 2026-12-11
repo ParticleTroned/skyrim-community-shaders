@@ -439,6 +439,11 @@ float BSLightingShaderMaterialPBR::GetFuzzWeight() const
 	return fuzzWeight;
 }
 
+float BSLightingShaderMaterialPBR::GetFuzzRoughness() const
+{
+	return Util::IsFinite(fuzzRoughness) && fuzzRoughness >= 0.f ? std::min(fuzzRoughness, 1.f) : -1.f;
+}
+
 const GlintParameters& BSLightingShaderMaterialPBR::GetGlintParameters() const
 {
 	return glintParameters;

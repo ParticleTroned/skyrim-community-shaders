@@ -132,7 +132,12 @@ namespace PBR
 			// Charlie fuzz and transmission retain their own energy model.
 			material.DirectEnvBRDF = BRDF::EnvBRDF(material.Roughness, NdotV);
 			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
-				material.DirectFuzzEnergyLoss = 1 / (material.DirectEnvBRDF.x + material.DirectEnvBRDF.y) - 1;
+			{
+				float2 fuzzBRDF = material.DirectEnvBRDF;
+				[branch] if (material.FuzzRoughness != material.Roughness)
+					fuzzBRDF = BRDF::EnvBRDF(material.FuzzRoughness, NdotV);
+				material.DirectFuzzEnergyLoss = 1 / (fuzzBRDF.x + fuzzBRDF.y) - 1;
+			}
 		}
 #endif
 	}
@@ -190,7 +195,7 @@ namespace PBR
 #if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
 			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
 			{
-				float3 fuzzSpecular = SpecularMicroflakes(material.Roughness, material.FuzzColor, satNdotL, satNdotV, satNdotH, satVdotH) * detailedLightColor * satNdotL;
+				float3 fuzzSpecular = SpecularMicroflakes(material.FuzzRoughness, material.FuzzColor, satNdotL, satNdotV, satNdotH, satVdotH) * detailedLightColor * satNdotL;
 				fuzzSpecular *= 1 + material.FuzzColor * material.DirectFuzzEnergyLoss;
 				lightingOutput.specular = lerp(lightingOutput.specular, fuzzSpecular, material.FuzzWeight);
 			}

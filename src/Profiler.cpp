@@ -287,7 +287,7 @@ void Profiler::SetUserEnabled(bool a_enabled)
 	userEnabled.store(a_enabled, std::memory_order_release);
 	if (!a_enabled) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
-		if (!renderMapTimingCapture.load(std::memory_order_acquire)) {
+		if (!renderMapTimingCapture.load(std::memory_order_acquire) && !renderMapTimingDrain.load(std::memory_order_acquire)) {
 			std::scoped_lock timingLock(renderMapTimingMutex);
 			renderMapTimingSnapshot.timers.clear();
 			renderMapTimingSnapshotAvailable = false;
@@ -440,7 +440,8 @@ void Profiler::SetRenderMapTimingCapture(bool a_enabled)
 		captureRequested.fetch_or(static_cast<std::uint8_t>(CaptureMode::GPU), std::memory_order_release);
 	} else {
 		renderMapTimingCapture.store(false, std::memory_order_release);
-		renderMapTimingDrain.store(pendingRenderMapEventTimings.load(std::memory_order_acquire) != 0, std::memory_order_release);
+		// Keep the snapshot protected from UI-disable cleanup until DevBench copies it, even when no queries remain.
+		renderMapTimingDrain.store(true, std::memory_order_release);
 	}
 }
 

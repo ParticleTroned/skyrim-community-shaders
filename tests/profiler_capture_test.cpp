@@ -673,40 +673,35 @@ namespace
 	{
 		Fixture f;
 		Profiler::RenderMapTimingSnapshot snapshot;
-		Check(!f.profiler.CopyRenderMapTimingSnapshot(snapshot), "empty RenderMap capture exposed a stale timing snapshot");
+		f.profiler.SetUserEnabled(false);
 		f.profiler.SetRenderMapTimingCapture(true);
-		f.Arm(Mode::Both);
+		f.profiler.EndFrame(0);
 		uint32_t accepted = 0;
 		for (uint32_t draw = 0; draw < 128u * 9u; ++draw) {
-			if (f.profiler.BeginRenderMapDrawSample()) {
-				++accepted;
-				f.profiler.EndPass(false);
+			if (f.profiler.ShouldSampleRenderMapDraw()) {
+				const auto sequence = 1000u + draw;
+				if (f.profiler.BeginRenderMapDrawSample(sequence)) {
+					++accepted;
+					f.profiler.EndPass(false);
+				}
 			}
 		}
 		Check(accepted == 8, "draw sampler did not enforce one-in-128 and eight-per-profiler-frame bounds");
 		f.profiler.EndFrame(1);
-		f.Drain(2);
-		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot), "resolved profiler frame did not publish RenderMap timing snapshot");
-		Check(snapshot.gpuFrameValid && snapshot.cpuFrameValid, "valid profiler frame was marked invalid in RenderMap snapshot");
-		const auto found = std::find_if(snapshot.timers.begin(), snapshot.timers.end(), [](const auto& timer) {
-			return timer.name == "RenderMap::SampledDrawDispatch";
-		});
-		Check(found != snapshot.timers.end(), "sampled draw/dispatch timer missing from snapshot");
-		Check(found->gpuHistorySamples > 0 && found->cpuHistorySamples > 0, "sampled draw/dispatch history counts were not retained");
-		f.profiler.SetUserEnabled(false);
-		Check(!f.profiler.CopyRenderMapTimingSnapshot(snapshot), "disabling profiler retained stale RenderMap timing snapshot");
-		f.profiler.SetUserEnabled(true);
-		f.profiler.EndFrame(10);
-		bool resumed = false;
-		for (uint32_t draw = 0; draw < 128u; ++draw) {
-			if (f.profiler.BeginRenderMapDrawSample()) {
-				resumed = true;
-				f.profiler.EndPass(false);
-				break;
-			}
-		}
-		Check(resumed, "RenderMap profiler capture did not resume after user re-enabled profiling");
 		f.profiler.SetRenderMapTimingCapture(false);
+		Check(!f.profiler.IsRenderMapTimingDrained(), "stop did not retain pending event queries for asynchronous resolution");
+		f.Drain(2);
+		Check(f.profiler.IsRenderMapTimingDrained(), "event timing query ring did not drain without a four-frame capture");
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot), "resolved profiler frame did not publish RenderMap timing snapshot");
+		Check(snapshot.gpuFrameValid, "valid profiler frame was marked invalid in RenderMap snapshot");
+		Check(snapshot.eventTimings.size() == 8, "event timing snapshot did not retain each accepted event sequence");
+		for (const auto& event : snapshot.eventTimings) {
+			Check(event.status == Profiler::RenderMapEventTimingStatus::kObserved,
+				"event-aligned GPU timing did not resolve to an observed timestamp");
+			Check(event.eventSequence >= 1000u, "event timing lost its RenderMap event sequence");
+		}
+		Check(!f.profiler.IsUserEnabled(), "RenderMap event timing silently enabled the user's profiler");
+		f.profiler.FinishRenderMapTimingDrain();
 	}
 #endif
 

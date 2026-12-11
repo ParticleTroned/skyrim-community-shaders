@@ -89,6 +89,7 @@ struct ScreenshotFeature
 	uint32_t outstandingSlots = 0;
 	uint32_t desktopCopies = 0;
 	uint32_t fallbacks = 0;
+	uint32_t readbackPolls = 0;
 
 	void ArmCapture(std::string_view sourceKind, uint8_t requiredEyeMask, CaptureOptions options)
 	{
@@ -101,6 +102,7 @@ struct ScreenshotFeature
 	bool IsRuntimeEnabled() const { return enabled; }
 	void RestoreReadbackContextProtectionIfIdle() {}
 	void EnsureScreenshotApi() {}
+	void ProcessPendingReadback() { ++readbackPolls; }
 	void SetBurstDeferral(bool) {}
 	void ShowInGameNotification(std::string_view) {}
 	void ClearActiveCapture(ActiveCapture& capture)
@@ -146,6 +148,12 @@ try {
 	using View = ScreenshotFeature::OutputView;
 	using Options = ScreenshotFeature::CaptureOptions;
 	using CSX::ScreenshotPolicy::RequiredEyeMask;
+	ScreenshotFeature acquired;
+	acquired.OnBeforePresent(nullptr);
+	Require(acquired.readbackPolls == 1, "acquired images must drain without a new source request");
+	acquired.SetEnabled(false);
+	acquired.OnBeforePresent(nullptr);
+	Require(acquired.readbackPolls == 2, "disabling new capture must still drain acquired images");
 	struct EyeCase
 	{
 		View raw;

@@ -285,11 +285,14 @@ private:
 		InvalidDescriptor
 	};
 
+	struct ReadbackRequest;
 	struct ScreenshotWorkerState
 	{
 		std::mutex mutex;
 		std::condition_variable condition;
 		std::queue<PendingScreenshot> queue;
+		std::shared_ptr<ReadbackRequest> readback;
+		std::atomic_bool readbackPending{ false };
 		std::shared_ptr<ScreenshotApi> api;
 		std::size_t outstandingCount = 0;
 		std::atomic_bool notifyAllowed{ true };
@@ -340,6 +343,10 @@ private:
 		uint64_t a_engineFrame,
 		std::optional<uint64_t> a_compositorCycle);
 	void StopWorkerThread();
+	/** Poll a bounded readback slice on the renderer owner; never wait for the GPU. */
+	void ProcessPendingReadback();
+	static std::shared_ptr<ReadbackRequest> ReadScreenshotPlanes(
+		const std::shared_ptr<ScreenshotWorkerState>& a_state, PendingScreenshot& a_screenshot);
 	static void ScreenshotWorkerLoop(std::shared_ptr<ScreenshotWorkerState> a_state);
 	void SourceDeadlineLoop(std::stop_token a_stopToken);
 	void EnsurePreviewCache(ID3D11Texture2D* sourceTexture);

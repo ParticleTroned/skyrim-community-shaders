@@ -1,4 +1,5 @@
 #include "Features/ScreenshotApiPolicy.h"
+#include "Features/ScreenshotReadback.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Features/ScreenshotBurstPolicy.h"
 #	include "Utils/CaptureRetention.h"

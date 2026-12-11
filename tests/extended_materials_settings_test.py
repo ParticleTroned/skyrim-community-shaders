@@ -67,9 +67,22 @@ void Check(bool value, std::source_location where = std::source_location::curren
 int main() {
     static_assert(sizeof(ExtendedMaterials::Settings) == 32);
     static_assert(offsetof(ExtendedMaterials::Settings, ParallaxStrength) == 24);
+    static_assert(offsetof(ExtendedMaterials::Settings, EnableTerrainShadowFix) == 28);
     ExtendedMaterials feature;
     json legacy = { { "EnableTerrain", 1 }, { "EnableShadows", 0 } };
     feature.LoadSettings(legacy);
+    Check(feature.settings.EnableTerrainShadowFix == 0);
+    auto enabled = legacy;
+    enabled["EnableTerrainShadowFix"] = 1;
+    feature.LoadSettings(enabled);
+    Check(feature.settings.EnableTerrainShadowFix == 1);
+    const auto shadowState = feature.CapturePerformanceCostMeasurementState();
+    feature.RestoreDefaultSettings();
+    Check(feature.settings.EnableTerrainShadowFix == 0);
+    feature.RestorePerformanceCostMeasurementState(shadowState);
+    Check(feature.settings.EnableTerrainShadowFix == 1);
+    feature.LoadSettings(legacy);
+    Check(feature.settings.EnableTerrainShadowFix == 0);
     Check(feature.settings.ParallaxStrength == 1.0f && feature.settings.EnableTerrain == 1 && feature.settings.EnableShadows == 0);
     const float inputs[] = { 0, 0.5f, 1, 2, -1, 3,
         std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() };

@@ -16,7 +16,7 @@ namespace FeatureVersions
         {"CloudShadows"sv,         {1,2,1}},
         {"DetailMaps"sv,           {1,0,0}},
         {"DynamicCubemaps"sv,      {2,6,2}},
-        {"ExtendedMaterials"sv,    {1,4,1}},
+        {"ExtendedMaterials"sv,    {1,4,2}},
         {"ExtendedTranslucency"sv, {1,0,0}},
         {"FoliageLighting"sv,      {1,0,0}},
         {"FurShells"sv,            {1,0,3}},

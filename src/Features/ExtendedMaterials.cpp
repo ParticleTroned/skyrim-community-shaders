@@ -12,7 +12,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	EnableHeightBlending,
 	EnableShadows,
 	EnableParallaxWarpingFix,
-	ParallaxStrength)
+	ParallaxStrength,
+	EnableTerrainShadowFix)
 
 void ExtendedMaterials::SanitizeSettings(Settings& a_settings)
 {
@@ -21,6 +22,7 @@ void ExtendedMaterials::SanitizeSettings(Settings& a_settings)
 	a_settings.EnableTerrain = a_settings.EnableTerrain != 0;
 	a_settings.EnableHeightBlending = a_settings.EnableHeightBlending != 0;
 	a_settings.EnableShadows = a_settings.EnableShadows != 0;
+	a_settings.EnableTerrainShadowFix = a_settings.EnableTerrainShadowFix != 0;
 	a_settings.EnableParallaxWarpingFix = a_settings.EnableParallaxWarpingFix != 0;
 	a_settings.ParallaxStrength = Util::ClampFinite(a_settings.ParallaxStrength,
 		kMinParallaxStrength, kMaxParallaxStrength, Settings{}.ParallaxStrength);
@@ -34,6 +36,14 @@ void ExtendedMaterials::DrawParallaxStrength()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::TextUnformatted(
 			"Scale depth on supported meshes and terrain, including TruePBR. 1 keeps authored depth; 0 disables parallax and its shadows but keeps terrain height blending. Higher may stretch textures at shallow angles. Water has its own control.");
+	}
+}
+
+void ExtendedMaterials::DrawTerrainShadowFix()
+{
+	Util::UIntCheckbox("Improved terrain parallax shadows", settings.EnableTerrainShadowFix);
+	if (auto _tt = Util::HoverTooltipWrapper()) {
+		ImGui::TextUnformatted("Correct terrain shadow depth and use up to four sun-shadow samples according to quality. May increase GPU time. Off preserves the single-sample terrain shadows. Requires parallax shadows.");
 	}
 }
 
@@ -104,6 +114,7 @@ void ExtendedMaterials::DrawSettings()
 			ImGui::Text(
 				"On: raised texture details cast soft shadows into their grooves. Off: keeps surface depth without these extra shadows.");
 		}
+		DrawTerrainShadowFix();
 		ImGui::Spacing();
 		ImGui::Spacing();
 	}
@@ -147,6 +158,7 @@ void ExtendedMaterials::DrawPerformanceSettings(bool)
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::TextUnformatted("Controls the additional soft-shadow work performed by parallax materials.");
 	}
+	DrawTerrainShadowFix();
 
 	Util::UIntCheckbox("Enable Parallax Warping Fix", settings.EnableParallaxWarpingFix);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -162,6 +174,7 @@ json ExtendedMaterials::CapturePerformanceSettingsState() const
 		{ "EnableTerrain", settings.EnableTerrain != 0 },
 		{ "EnableHeightBlending", settings.EnableHeightBlending != 0 },
 		{ "EnableShadows", settings.EnableShadows != 0 },
+		{ "EnableTerrainShadowFix", settings.EnableTerrainShadowFix != 0 },
 		{ "EnableParallaxWarpingFix", settings.EnableParallaxWarpingFix != 0 },
 		{ "ParallaxStrength", settings.ParallaxStrength }
 	};
@@ -184,6 +197,7 @@ void ExtendedMaterials::SetPerformanceCostMeasurementEnabled(bool a_enabled)
 		settings.EnableTerrain = defaults.EnableTerrain;
 		settings.EnableHeightBlending = defaults.EnableHeightBlending;
 		settings.EnableShadows = defaults.EnableShadows;
+		settings.EnableTerrainShadowFix = defaults.EnableTerrainShadowFix;
 		settings.EnableParallaxWarpingFix = defaults.EnableParallaxWarpingFix;
 		SanitizeSettings(settings);
 		return;
@@ -194,6 +208,7 @@ void ExtendedMaterials::SetPerformanceCostMeasurementEnabled(bool a_enabled)
 	settings.EnableTerrain = 0;
 	settings.EnableHeightBlending = 0;
 	settings.EnableShadows = 0;
+	settings.EnableTerrainShadowFix = 0;
 	settings.EnableParallaxWarpingFix = 0;
 }
 

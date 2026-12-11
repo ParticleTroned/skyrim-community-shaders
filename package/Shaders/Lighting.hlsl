@@ -2458,8 +2458,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	float parallaxShadowQualityBase = viewPosition.z < ExtendedMaterials::ParallaxCheapDistance ? ExtendedMaterials::ParallaxNearShadowQuality : ExtendedMaterials::ParallaxFarShadowQuality;
 	float parallaxShadowQuality = parallaxDepthEnabled ? GetVRLightingAuxiliaryQuality(parallaxShadowQualityBase, vrAuxDetailWeight) : 0.0;
 	float terrainDirectionalShadowQuality = parallaxShadowQuality;
-#		define COMPUTE_TERRAIN_SHADOW_BASE(OUT_SH0) ExtendedMaterials::ComputeTerrainParallaxShadowBaseHeight(input, uv, terrainShadowMipLevels, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, OUT_SH0)
-#		define EVAL_TERRAIN_DIR_SHADOW(BASE_SH0, DIR_TS) ExtendedMaterials::EvaluateTerrainDirectionalParallaxShadowMultiplier(input, uv, terrainShadowMipLevels, DIR_TS, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, BASE_SH0)
+#		define COMPUTE_TERRAIN_SHADOW_BASE(OUT_CONTEXT) ExtendedMaterials::ComputeTerrainParallaxShadowBaseHeight(input, uv, terrainShadowMipLevels, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, OUT_CONTEXT)
+#		define EVAL_TERRAIN_DIR_SHADOW(CONTEXT, DIR_TS) ExtendedMaterials::EvaluateTerrainDirectionalParallaxShadowMultiplier(input, uv, terrainShadowMipLevels, DIR_TS, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset, CONTEXT)
 #		if defined(LANDSCAPE)
 #			if defined(TRUE_PBR)
 #				define LANDSCAPE_PARALLAX_ENABLED (SharedData::extendedMaterialSettings.EnableParallax)
@@ -2480,6 +2480,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		if defined(EMAT)
 	float mipLevels[6];
 	float terrainShadowMipLevels[6];
+	ExtendedMaterials::TerrainParallaxShadowContext terrainShadowContext = (ExtendedMaterials::TerrainParallaxShadowContext)0;
+	bool terrainShadowBasePrepared = false;
 	float cachedDirectionalTerrainParallaxShadow = 1.0;
 	bool hasCachedDirectionalTerrainParallaxShadow = false;
 	bool hasCachedTerrainShadowBaseHeight = false;
@@ -2781,12 +2783,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			viewPosition.z < ExtendedMaterials::ParallaxCheapDistance &&
 			ExtendedMaterials::TerrainHasAnyDisplacement() &&
 			ExtendedMaterials::TerrainMaxWeightedHeightScale(input, displacementParams) > 0.01;
-		// sh0 feeds point-light terrain shadows (hasTerrainParallaxShadow), not only POM.
-		if ((doTerrainPom || hasTerrainParallaxShadow) && SharedData::extendedMaterialSettings.EnableShadows && terrainDirectionalShadowQuality > 0.0) {
-			hasCachedTerrainShadowBaseHeight = COMPUTE_TERRAIN_SHADOW_BASE(sh0);
+		if (!SharedData::extendedMaterialSettings.EnableTerrainShadowFix &&
+			(doTerrainPom || hasTerrainParallaxShadow) && SharedData::extendedMaterialSettings.EnableShadows && terrainDirectionalShadowQuality > 0.0) {
+			hasCachedTerrainShadowBaseHeight = COMPUTE_TERRAIN_SHADOW_BASE(terrainShadowContext);
+			terrainShadowBasePrepared = true;
 			if (doTerrainPom && hasCachedTerrainShadowBaseHeight) {
 				float3 dirLightDirectionTS = mul(DirLightDirection, tbn).xyz;
-				cachedDirectionalTerrainParallaxShadow = EVAL_TERRAIN_DIR_SHADOW(sh0, dirLightDirectionTS);
+				cachedDirectionalTerrainParallaxShadow = EVAL_TERRAIN_DIR_SHADOW(terrainShadowContext, dirLightDirectionTS);
 				hasCachedDirectionalTerrainParallaxShadow = true;
 			}
 		}
@@ -4071,16 +4074,22 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	if defined(EMAT) && (defined(SKINNED) || !defined(MODELSPACENORMALS))
 	[branch] if (inWorld && SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0)
 	{
+#		if !defined(LANDSCAPE)
 		float3 dirLightDirectionTS = mul(refractedDirLightDirection, tbn).xyz;
+#		endif
 #		if defined(LANDSCAPE)
-		if (LANDSCAPE_PARALLAX_ENABLED && dirLightAngle > 0.0) {
+		if (LANDSCAPE_PARALLAX_ENABLED && dirLightAngle > 0.0 && dirDetailedShadow > 0.0) {
 			if (hasCachedDirectionalTerrainParallaxShadow) {
 				dirDetailedShadow *= cachedDirectionalTerrainParallaxShadow;
 			} else {
-				float sh0;
-				bool hasShadowBase = COMPUTE_TERRAIN_SHADOW_BASE(sh0);
-				if (hasShadowBase)
-					dirDetailedShadow *= EVAL_TERRAIN_DIR_SHADOW(sh0, dirLightDirectionTS);
+				if (!terrainShadowBasePrepared) {
+					hasCachedTerrainShadowBaseHeight = COMPUTE_TERRAIN_SHADOW_BASE(terrainShadowContext);
+					terrainShadowBasePrepared = true;
+				}
+				if (hasCachedTerrainShadowBaseHeight) {
+					float3 dirLightDirectionTS = mul(refractedDirLightDirection, tbn).xyz;
+					dirDetailedShadow *= EVAL_TERRAIN_DIR_SHADOW(terrainShadowContext, dirLightDirectionTS);
+				}
 			}
 		}
 #		elif defined(PARALLAX)
@@ -4460,13 +4469,25 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			shadowComponent != 0.0 &&
 			parallaxShadowQuality > 0.0)
 		{
+#				if !defined(LANDSCAPE) || defined(PARALLAX)
 			float3 lightDirectionTS = normalize(mul(refractedLightDirection, tbn).xyz);
+#				endif
 #				if defined(PARALLAX)
 			[branch] if (SharedData::extendedMaterialSettings.EnableParallax)
 				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, lightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);
 #				elif defined(LANDSCAPE)
 			[branch] if (hasTerrainParallaxShadow)
-				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplierTerrain(input, uv, terrainShadowMipLevels, lightDirectionTS, sh0, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset);
+			{
+				// Cache unsuccessful preparation too, so flat terrain is rejected once.
+				if (!terrainShadowBasePrepared) {
+					hasCachedTerrainShadowBaseHeight = COMPUTE_TERRAIN_SHADOW_BASE(terrainShadowContext);
+					terrainShadowBasePrepared = true;
+				}
+				if (hasCachedTerrainShadowBaseHeight) {
+					float3 lightDirectionTS = normalize(mul(refractedLightDirection, tbn).xyz);
+					parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplierTerrain(input, uv, terrainShadowMipLevels, lightDirectionTS, terrainShadowContext, terrainDirectionalShadowQuality, screenNoise, displacementParams, sharedOffset);
+				}
+			}
 #				elif defined(EMAT_ENVMAP)
 			[branch] if (complexMaterialParallax)
 				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, lightDirectionTS, sh0, TexEnvMaskSampler, SampEnvMaskSampler, 3, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);

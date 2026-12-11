@@ -37,7 +37,7 @@ struct ExtendedMaterials : Feature
 		uint EnableParallaxWarpingFix = 1;
 
 		float ParallaxStrength = 1.0f;
-		uint pad{};
+		uint EnableTerrainShadowFix = 0;
 	};
 	STATIC_ASSERT_ALIGNAS_16(Settings);
 
@@ -66,4 +66,5 @@ struct ExtendedMaterials : Feature
 private:
 	static void SanitizeSettings(Settings& a_settings);
 	void DrawParallaxStrength();
+	void DrawTerrainShadowFix();
 };

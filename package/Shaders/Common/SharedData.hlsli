@@ -81,7 +81,7 @@ namespace SharedData
 		bool EnableShadows;
 		bool EnableParallaxWarpingFix;
 		float ParallaxStrength;
-		uint pad0;
+		bool EnableTerrainShadowFix;
 	};
 
 	struct CubemapCreatorSettings

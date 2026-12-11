@@ -27,7 +27,7 @@ namespace Presets
 			{ "InverseSquareLighting", { "Enabled" } },
 			{ "LODBlending", { "LODTerrainBrightness", "LODObjectBrightness", "LODObjectSnowBrightness", "DisableTerrainVertexColors", "LODTerrainGamma", "LODObjectGamma", "LODObjectSnowGamma", "WaterReflectionStrength" } },
 			{ "SkySync", { "Enabled", "UseAlternateSunPath", "EnableSunLensFlare", "MoonLightSource", "SunPath", "CustomAngle", "SunriseBeginOffset", "SunriseEndOffset", "SunsetBeginOffset", "SunsetEndOffset", "MinShadowElevation", "DimSunlightUnderHorizon", "HorizonFadeHours" } },
-			{ "ExtendedMaterials", { "EnableComplexMaterial", "EnableParallax", "EnableTerrain", "EnableHeightBlending", "EnableShadows", "EnableParallaxWarpingFix", "ParallaxStrength" } },
+			{ "ExtendedMaterials", { "EnableComplexMaterial", "EnableParallax", "EnableTerrain", "EnableHeightBlending", "EnableShadows", "EnableParallaxWarpingFix", "ParallaxStrength", "EnableTerrainShadowFix" } },
 			{ "TerrainShadows", { "EnableTerrainShadow" } },
 			{ "TerrainHelper", { "EnableTerrainHelper" } },
 			{ "TerrainVariation", { "enableLODTerrainTilingFix", "enableMeshSupport" } },

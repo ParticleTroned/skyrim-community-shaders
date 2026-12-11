@@ -865,6 +865,7 @@ namespace
 			{ "terrainVariationMeshEnabled", globals::features::terrainVariation.settings.enableMeshSupport != 0 },
 			{ "terrainVariationMeshActive", globals::features::terrainVariation.IsMeshSupportEnabled() },
 			{ "parallaxStrength", globals::features::extendedMaterials.settings.ParallaxStrength },
+			{ "terrainShadowFixEnabled", globals::features::extendedMaterials.settings.EnableTerrainShadowFix != 0 },
 			{ "extendedMaterialsLoaded", globals::features::extendedMaterials.loaded },
 			{ "pbrGrass", { { "requested", globals::features::truePBR.settings.GrassEnabled != 0 }, { "lightingAvailable", globals::features::truePBR.IsPBRGrassEnabled() }, { "truePbrLoaded", globals::features::truePBR.loaded }, { "truePbrEnabled", globals::features::truePBR.settings.Enabled != 0 }, { "grassLightingLoaded", globals::features::grassLighting.loaded }, { "grassLightingEnabled", globals::features::grassLighting.settings.Enabled != 0 }, { "diagnostics", globals::features::truePBR.GetGrassDiagnostics() } } },
 			{ "truePbrVerboseJsonLogging", globals::features::truePBR.enableVerboseJsonLogging },
@@ -1184,6 +1185,21 @@ namespace
 				return { { "action", action }, { "persisted", false }, { "grassLighting", lighting.CapturePerformanceSettingsState() } };
 			});
 		}
+		if (action == "set_terrain_shadow_fix") {
+			if (!a_args.contains("enabled") || !a_args["enabled"].is_boolean())
+				return { { "ok", false }, { "error", "enabled must be a boolean" } };
+			return RunOnMainThread([enabled = a_args["enabled"].get<bool>()]() -> json {
+				if (!globals::menu || !globals::state)
+					return { { "ok", false }, { "error", "CSX settings are unavailable." } };
+				if (PerformanceTuningRenderer::HasActiveMeasurements())
+					return { { "ok", false }, { "error", "Finish or cancel the performance measurement before changing terrain shadows." } };
+				if (!globals::menu->PrepareSettingsMutation())
+					return { { "ok", false }, { "error", globals::menu->GetSettingsSaveMessage() } };
+				globals::features::extendedMaterials.settings.EnableTerrainShadowFix = enabled;
+				globals::menu->RequestSettingsDirtyCheck();
+				return { { "ok", true }, { "terrainShadowFixEnabled", enabled }, { "saved", false } };
+			});
+		}
 		if (action == "feature_settings") {
 			const auto featureName = a_args.value("feature", std::string{});
 			const auto operation = a_args.value("settingsOperation", std::string{});
@@ -1332,7 +1348,7 @@ namespace
 			return {
 				{ "error", "unknown action" },
 				{ "action", action },
-				{ "supported", json::array({ "configure_grass_lighting", "location_sky_lighting", "apply_visuals_weather", "feature_settings", "status", "search_settings", "reveal_setting", "search_status", "grass_placement", "reset_adaptive_balance_dof", "configure_grass_collision", "grass_telemetry", "set_grass_collision_strength", "open", "open_vr_fov", "set_fov_enabled", "set_fov_blend_curve", "close", "screenshot", "set_path", "set_layout_unlocked", "reset_menu_layout", "set_menu_placement", "set_wand_settings", "texture_stats", "set_depth_culling_settings", "set_depth_culling_legacy_mode", "set_depth_culling_telemetry_enabled", "reset_depth_culling_telemetry", "set_adaptive_balance_enabled", "set_adaptive_balance_visuals", "set_adaptive_balance_dof", "set_foliage_lighting_enabled", "set_terrain_variation_mesh_enabled", "set_pbr_grass_enabled", "set_pbr_grass_diagnostics_enabled", "set_truepbr_verbose_json_logging", "set_dynamic_cubemap_resolution", "request_dynamic_cubemap_refresh", "prepare_coc", "prepare_tuning", "set_motion_adaptive_sharpening", "set_parallax_strength", "set_sky_sync_sunlight", "set_sky_sync_disabled_worldspaces", "set_grass_optimizations_enabled", "set_grass_optimizations_settings", "set_grass_background_preparation_enabled", "set_grass_culling_controls", "set_grass_hiz_enabled", "set_grass_optimizations_diagnostics_enabled", "ui_status", "open_feature", "select_tab", "set_sidebar_visible", "scroll", "restore_defaults", "set_visuals_profile_ui", "set_hide_overview_tabs" }) },
+				{ "supported", json::array({ "set_terrain_shadow_fix", "configure_grass_lighting", "location_sky_lighting", "apply_visuals_weather", "feature_settings", "status", "search_settings", "reveal_setting", "search_status", "grass_placement", "reset_adaptive_balance_dof", "configure_grass_collision", "grass_telemetry", "set_grass_collision_strength", "open", "open_vr_fov", "set_fov_enabled", "set_fov_blend_curve", "close", "screenshot", "set_path", "set_layout_unlocked", "reset_menu_layout", "set_menu_placement", "set_wand_settings", "texture_stats", "set_depth_culling_settings", "set_depth_culling_legacy_mode", "set_depth_culling_telemetry_enabled", "reset_depth_culling_telemetry", "set_adaptive_balance_enabled", "set_adaptive_balance_visuals", "set_adaptive_balance_dof", "set_foliage_lighting_enabled", "set_terrain_variation_mesh_enabled", "set_pbr_grass_enabled", "set_pbr_grass_diagnostics_enabled", "set_truepbr_verbose_json_logging", "set_dynamic_cubemap_resolution", "request_dynamic_cubemap_refresh", "prepare_coc", "prepare_tuning", "set_motion_adaptive_sharpening", "set_parallax_strength", "set_sky_sync_sunlight", "set_sky_sync_disabled_worldspaces", "set_grass_optimizations_enabled", "set_grass_optimizations_settings", "set_grass_background_preparation_enabled", "set_grass_culling_controls", "set_grass_hiz_enabled", "set_grass_optimizations_diagnostics_enabled", "ui_status", "open_feature", "select_tab", "set_sidebar_visible", "scroll", "restore_defaults", "set_visuals_profile_ui", "set_hide_overview_tabs" }) },
 			};
 		}
 		const std::string path = a_args.value("path", std::string());
@@ -2046,6 +2062,9 @@ namespace MenuDevBenchBridge
 			};
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("reset_adaptive_balance_dof");
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("feature_settings");
+			document["inputSchema"]["properties"]["action"]["enum"].push_back("set_terrain_shadow_fix");
+			document["description"] = document["description"].get<std::string>() +
+			                          " set_terrain_shadow_fix requires boolean enabled and stages Extended Materials > Shadows > Improved terrain parallax shadows. Default off preserves single-sample terrain shadows; on corrects depth scaling and uses up to four sun taps according to quality. It does not enable parallax shadows or save settings. status.terrainShadowFixEnabled reports the control.";
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("configure_grass_lighting");
 			document["inputSchema"]["properties"]["grassLighting"] = {
 				{ "type", "object" }, { "additionalProperties", false }, { "minProperties", 1 },

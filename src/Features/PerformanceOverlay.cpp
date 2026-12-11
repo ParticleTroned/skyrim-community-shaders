@@ -258,7 +258,7 @@ void PerformanceOverlay::DrawSettings()
 				Util::Widgets::Checkbox("Show Post-FG Frametime Graph", &this->settings.ShowPostFGFrameTimeGraph);
 				if (ImGui::IsItemHovered()) {
 					if (auto _tt = Util::HoverTooltipWrapper()) {
-						ImGui::Text("Shows timing including generated frames. FSR estimates this assuming two displayed frames per game frame; DLSS reports measured timing.");
+						ImGui::TextUnformatted("Estimates timing assuming two displayed frames per game frame. This is not a measurement of displayed frame timing.");
 					}
 				}
 			} else if (this->settings.ShowFPS) {
@@ -285,9 +285,9 @@ void PerformanceOverlay::DrawSettings()
 			Util::Widgets::SliderFloat("Background Opacity", &this->settings.BackgroundOpacity, 0.0f, 1.0f, "%.2f");
 			Util::Widgets::Checkbox("Show Border", &this->settings.ShowBorder);
 			Util::AddTooltip("Adds an outline around the overlay to separate it from the game view.");
-			Util::Widgets::SliderFloat("Update Interval", &this->settings.UpdateInterval,
+			Util::Widgets::SliderFloat("FPS Smoothing", &this->settings.UpdateInterval,
 				Settings::kMinUpdateInterval, Settings::kMaxUpdateInterval, "%.3f seconds", ImGuiSliderFlags_AlwaysClamp);
-			Util::AddTooltip("How often the displayed numbers refresh. Longer intervals make them steadier; shorter intervals reveal changes sooner.");
+			Util::AddTooltip("The FPS readout updates every frame. Longer smoothing times steady it; shorter times follow changes faster. The Avg readout uses the frame history.");
 			Util::Widgets::SliderInt("Frame History Size", &this->settings.FrameHistorySize,
 				this->settings.kMinFrameHistorySize, this->settings.kMaxFrameHistorySize, "%d", ImGuiSliderFlags_AlwaysClamp);
 
@@ -331,6 +331,8 @@ void PerformanceOverlay::RestoreDefaultSettings()
 	this->state.smoothFrameTimeMs = 0.0f;
 	this->state.postFGSmoothFps = 0.0f;
 	this->state.postFGSmoothFrameTimeMs = 0.0f;
+	this->state.frameSampler.Reset();
+	this->state.graphSampleGate.Reset();
 	this->state.minFrameTime = 1000.0f;
 	this->state.maxFrameTime = 0.0f;
 	this->state.smoothedMinFrameTime = 0.0f;
@@ -354,7 +356,9 @@ void PerformanceOverlay::DataLoaded()
 {
 	// Initialize performance overlay state
 	REX::W32::QueryPerformanceFrequency(&this->state.frequency);
-	REX::W32::QueryPerformanceCounter(&this->state.lastFrameCounter);
+	this->state.overlayTimingFrequency.QuadPart = this->state.frequency;
+	this->state.frameSampler.Reset();
+	this->state.graphSampleGate.Reset();
 	this->state.frameTimeHistory.Resize(this->settings.FrameHistorySize);
 	this->state.postFGFrameTimeHistory.Resize(this->settings.FrameHistorySize);
 }
@@ -681,7 +685,7 @@ void PerformanceOverlay::DrawFPS()
 
 		if (this->state.isFrameGenerationActive) {
 			ImGui::TableNextColumn();
-			ImGui::Text("Post-FG FPS:");
+			ImGui::TextUnformatted("Est. Post-FG FPS:");
 			ImGui::TableNextColumn();
 			ImGui::Text("%.1f (%.2f ms)", this->state.postFGSmoothFps, this->state.postFGSmoothFrameTimeMs);
 		}
@@ -730,18 +734,7 @@ void PerformanceOverlay::DrawFPS()
 
 	// Show Post-FG frametime graph if enabled
 	if (this->settings.ShowPostFGFrameTimeGraph && this->state.isFrameGenerationActive) {
-		// Check if FSR frame generation is active (FSR doesn't provide timing data)
-		bool isFrameGenActive = globals::features::upscaling.IsFrameGenerationActive();
-
-		if (isFrameGenActive) {
-			// Show note that FSR uses calculated data
-			Util::Text::Warning("Post-FG: Calculated timing (2x Pre-FG)");
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text("AMD FSR Frame Generation uses calculated timing data (2x Pre-FG).\nNVIDIA DLSS Frame Generation provides measured timing data.");
-			}
-		}
-
-		// Show post-FG graph for both DLSS and FSR (FSR uses calculated data)
+		Util::Text::Warning("Post-FG: Estimated timing (2x Pre-FG)");
 		this->DrawPostFGFrameTimeGraph();
 	}
 }
@@ -2145,41 +2138,40 @@ void PerformanceOverlay::UpdateSummaryTestData(float smoothedFrameTime, float ot
 
 void PerformanceOverlay::UpdateGraphValues()
 {
-	// Check if Frame Generation is active
-	state.isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
+	if (!globals::state) {
+		state.frameSampler.Reset();
+		state.graphSampleGate.Reset();
+		return;
+	}
+	const auto frame = globals::state->frameCount;
+	if (state.frameSampler.HasFrame(frame))
+		return;
 
-	// Sync frame history buffer size with user settings
-	settings.FrameHistorySize = std::clamp(
-		settings.FrameHistorySize,
-		settings.kMinFrameHistorySize,
-		settings.kMaxFrameHistorySize);
+	state.isFrameGenerationActive = globals::features::upscaling.IsFrameGenerationActive();
+	settings.FrameHistorySize = std::clamp(settings.FrameHistorySize, Settings::kMinFrameHistorySize, Settings::kMaxFrameHistorySize);
+	settings.UpdateInterval = Util::ClampFinite(settings.UpdateInterval, Settings::kMinUpdateInterval, Settings::kMaxUpdateInterval, Settings{}.UpdateInterval);
 	state.frameTimeHistory.Resize(settings.FrameHistorySize);
 	state.postFGFrameTimeHistory.Resize(settings.FrameHistorySize);
 
-	// Calculate counter deltas
-	REX::W32::QueryPerformanceCounter(&state.currentFrameCounter);
-	int64_t elapsedCounter = state.currentFrameCounter - state.lastFrameCounter;
-	state.lastFrameCounter = state.currentFrameCounter;
-
-	// Calculate frametime and fps
-	state.frameTimeMs = Util::CalcFrameTime(elapsedCounter, state.frequency);
+	LARGE_INTEGER counter{};
+	if (!QueryPerformanceCounter(&counter))
+		counter.QuadPart = 0;
+	const bool validSample = state.frameSampler.Update(frame, counter.QuadPart, state.frequency, settings.UpdateInterval);
+	state.frameTimeMs = state.frameSampler.FrameTimeMs();
 	state.fps = Util::CalcFPS(state.frameTimeMs);
+	state.smoothFrameTimeMs = state.frameSampler.SmoothedFrameTimeMs();
+	state.smoothFps = Util::CalcFPS(state.smoothFrameTimeMs);
+	state.postFGFrameTimeMs = state.isFrameGenerationActive ? state.frameTimeMs / Settings::kFrameGenerationMultiplier : 0;
+	state.postFGFps = state.isFrameGenerationActive ? state.fps * Settings::kFrameGenerationMultiplier : 0;
+	state.postFGSmoothFrameTimeMs = state.isFrameGenerationActive ? state.smoothFrameTimeMs / Settings::kFrameGenerationMultiplier : 0;
+	state.postFGSmoothFps = state.isFrameGenerationActive ? state.smoothFps * Settings::kFrameGenerationMultiplier : 0;
 
-	// Calculate smooth values for display using the user-defined update interval
-	// Initialize overlay timing frequency if needed
-	if (state.overlayTimingFrequency.QuadPart == 0) {
-		QueryPerformanceFrequency(&state.overlayTimingFrequency);
-		QueryPerformanceCounter(&state.lastUpdateTime);
-	}
-
-	LARGE_INTEGER now;
-	QueryPerformanceCounter(&now);
-	float deltaTime = (now.QuadPart - state.lastUpdateTime.QuadPart) /
-	                  static_cast<float>(state.overlayTimingFrequency.QuadPart);
-	state.lastUpdateTime = now;
-
-	// Overlay history follows render frames independently of profiler resets.
-	const bool sampleGraph = globals::state && state.graphSampleGate.ShouldSample(globals::state->frameCount, 0);
+	// Warmup excludes reopen/clock gaps from graphs while text resumes on the next valid frame.
+	if (!validSample)
+		state.graphSampleGate.Reset();
+	const bool sampleGraph = state.graphSampleGate.ShouldSample(frame, 0);
+	if (!validSample)
+		return;
 	if (sampleGraph) {
 		const float oldFrameTime = state.frameTimeHistory.GetData()[state.frameTimeHistory.GetHeadIdx()];
 		state.frameTimeHistory.Push(state.frameTimeMs);
@@ -2223,37 +2215,6 @@ void PerformanceOverlay::UpdateGraphValues()
 	state.smoothedMinFrameTime = state.smoothedMinFrameTime + Settings::kSmoothingFactor * (graphMin - state.smoothedMinFrameTime);
 	state.smoothedMaxFrameTime = state.smoothedMaxFrameTime + Settings::kSmoothingFactor * (graphMax - state.smoothedMaxFrameTime);
 
-	if (state.isFrameGenerationActive) {
-		// Get frametime directly from the Frame Generation system
-		float fgDeltaTime = globals::features::upscaling.GetFrameGenerationFrameTime();
-
-		// Check if FSR frame generation is active (FSR doesn't provide timing data)
-		bool isFrameGenActive = globals::features::upscaling.IsFrameGenerationActive();
-		if (fgDeltaTime > 0.0f && !isFrameGenActive) {
-			state.postFGFrameTimeMs = fgDeltaTime * 1000.0f;
-			state.postFGFps = 1000.0f / state.postFGFrameTimeMs;
-		} else {
-			// Fallback if FG time is not available
-			state.postFGFrameTimeMs = state.frameTimeMs / Settings::kFrameGenerationMultiplier;
-			state.postFGFps = state.fps * Settings::kFrameGenerationMultiplier;
-		}
-
-		// Update post-FG smooth values when timer elapses
-		if (state.updateTimer <= 0.0f) {
-			state.postFGSmoothFps = state.postFGFps;
-			state.postFGSmoothFrameTimeMs = state.postFGFrameTimeMs;
-		}
-
-		// Update post-FG frametime history
-		if (sampleGraph)
-			state.postFGFrameTimeHistory.Push(state.postFGFrameTimeMs);
-	}
-
-	// Update smooth values with user-specified interval
-	state.updateTimer += deltaTime;
-	if (state.updateTimer >= settings.UpdateInterval) {
-		state.smoothFps = state.fps;  // Sampling white noise won't give you smoothed noise. This is useless.
-		state.smoothFrameTimeMs = state.frameTimeMs;
-		state.updateTimer = 0.0f;
-	}
+	if (sampleGraph && state.isFrameGenerationActive)
+		state.postFGFrameTimeHistory.Push(state.postFGFrameTimeMs);
 }

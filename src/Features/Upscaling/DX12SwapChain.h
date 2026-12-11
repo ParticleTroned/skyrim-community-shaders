@@ -1,7 +1,7 @@
 #pragma once
 
-#include "NvidiaPipelinePolicy.h"
 #include "AntiLag2.h"
+#include "NvidiaPipelinePolicy.h"
 
 #include <Windows.Foundation.h>
 #include <stdio.h>
@@ -151,8 +151,6 @@ public:
 
 	DXGISwapChainProxy* swapChainProxy = nullptr;
 
-	// Returns the current frame time (in seconds) for accurate FPS calculation when frame generation is active
-	float GetFrameTime() const;
 	/** Runs the optional AMD driver delay immediately before physical input polling. */
 	void UpdateAntiLag2BeforeInput();
 	/** Shares menu/API preferences with the input-thread owner. */

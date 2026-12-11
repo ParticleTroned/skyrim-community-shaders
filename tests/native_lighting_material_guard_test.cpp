@@ -1,4 +1,5 @@
 #define NOMINMAX
+#define CS_GPU_PASS(name) static_cast<void>(name)
 #include <Windows.h>
 
 #include <array>

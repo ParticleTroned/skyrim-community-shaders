@@ -156,6 +156,11 @@ namespace LightLimitFix
 #	endif
 	}
 
+	float GetContactShadowMinSceneDepth()
+	{
+		return max(SharedData::CameraData.y + 1.0, 16.5);
+	}
+
 	float ContactShadows(float3 viewPosition, float2 screenUV, float3 lightPositionWS, float screenNoise, float2 screenDim, bool isParticle, uint eyeIndex)
 	{
 		const float fadeDistance = GetContactShadowFadeDistance(isParticle);
@@ -194,7 +199,7 @@ namespace LightLimitFix
 		uint sampleCount = min(GetContactShadowMaxSamples(isParticle, quality), max(1u, (uint)ceil(rayPixelsLength / 18.0)));
 
 		float2 depthDeltaMult = isParticle ? float2(0.16, 0.04) : float2(0.20, 0.05);
-		float minValidSceneDepth = max(SharedData::CameraData.y + 1.0, 16.5);
+		float minValidSceneDepth = GetContactShadowMinSceneDepth();
 		float contactShadow = 0.0;
 
 		[unroll] for (uint i = 0; i < 6; ++i)

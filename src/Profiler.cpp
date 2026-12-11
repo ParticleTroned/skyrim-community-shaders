@@ -257,6 +257,8 @@ void Profiler::Release()
 	{
 		std::scoped_lock timingLock(renderMapTimingMutex);
 		renderMapTimingCapture.store(false, std::memory_order_release);
+		renderMapTimingDrain.store(false, std::memory_order_release);
+		pendingRenderMapEventTimings.store(0, std::memory_order_release);
 		renderMapTimingSnapshot = {};
 		renderMapTimingSnapshotAvailable = false;
 	}

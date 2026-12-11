@@ -2529,6 +2529,28 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/engine_stutters.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/game_setting_persistence.cmake")
     include("${PROJECT_SOURCE_DIR}/cmake/StateDrawTests.cmake")
+    set(_shared_sun_test_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/shared_sun")
+    set(_shared_sun_test_header
+        "${_shared_sun_test_dir}/shared_sun_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT ${_shared_sun_test_header}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_shared_sun_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_shared_sun.cmake"
+        DEPENDS
+            src/State.cpp
+            tests/extract_source_region.cmake
+            tests/extract_shared_sun.cmake
+        VERBATIM
+    )
+    add_controller_test(shared_sun_test SharedSun tests/shared_sun_test.cpp)
+    target_sources(shared_sun_test PRIVATE ${_shared_sun_test_header})
+    target_include_directories(
+        shared_sun_test
+        PRIVATE "${_shared_sun_test_dir}"
+    )
 
     add_controller_test(alpha_pass_list_test AlphaPassList tests/alpha_pass_list_test.cpp)
     add_controller_test(alpha_sort_test AlphaSort tests/alpha_sort_test.cpp)

@@ -8,7 +8,7 @@ This extension adds a DevBench-only bridge from the existing CSX profiler into R
 - RenderMap requests the next profiler capture frame when a capture starts and while instrumented pass scopes execute.
 - Spot and omnidirectional native shadow-map generation receive explicit GPU pass scopes. Directional shadow generation already had one.
 - Immediate-context draws and dispatches are sampled at 1/128, with at most eight samples per known CPU frame. A sampled boundary can prime the next profiler frame when the profiler is enabled but not yet capturing. They are aggregated under `RenderMap::SampledDrawDispatch`; they are not individually joined to draw events.
-- At RenderMap stop, the manifest receives `extensions.csx.profilerTimingSnapshot` containing the latest resolved profiler self-time sample for each timer.
+- At RenderMap stop, the manifest receives `extensions.csx.profilerTimingSnapshot` containing the latest resolved profiler self-time sample for timers active in the last resolved profiler frame.
 
 ## Important interpretation limits
 

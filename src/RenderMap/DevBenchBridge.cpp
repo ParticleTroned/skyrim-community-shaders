@@ -606,30 +606,30 @@ namespace
 				// Profiler histories are sampled independently of RenderMap's QPC event stream.
 				// These are the latest resolved samples, not per-event timings or capture-aligned data.
 				if (globals::profiler && globals::profiler->IsUserEnabled()) {
-				json timings = json::array();
-				for (const auto& timer : globals::profiler->GetResults(false)) {
-					if (!timer.hasGpu && !timer.hasCpu)
-						continue;
-					json item = { { "name", timer.name }, { "gpuAvailable", timer.hasGpu }, { "cpuAvailable", timer.hasCpu } };
-					if (timer.hasGpu)
-						item["gpuSelfMs"] = timer.gpuTimeMs;
-					if (timer.hasCpu)
-						item["cpuSelfMs"] = timer.cpuTimeMs;
-					timings.push_back(std::move(item));
-				}
-				artifactContext.extensions["csx.profilerTimingSnapshot"] = {
+					json timings = json::array();
+					for (const auto& timer : globals::profiler->GetResults(false)) {
+						if (!timer.activeGpu && !timer.activeCpu)
+							continue;
+						json item = { { "name", timer.name }, { "gpuAvailable", timer.activeGpu }, { "cpuAvailable", timer.activeCpu } };
+						if (timer.activeGpu)
+							item["gpuSelfMs"] = timer.gpuTimeMs;
+						if (timer.activeCpu)
+							item["cpuSelfMs"] = timer.cpuTimeMs;
+						timings.push_back(std::move(item));
+					}
+					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
 					{ "availability", "observed" },
 					{ "source", "CSX Profiler latest resolved sample at RenderMap stop" },
 					{ "captureAligned", false },
 					{ "profilerFrame", globals::profiler->GetCapturedFrameCount() },
 					{ "semantics", "latest resolved GPU and CPU self-time sample per timer; this sample may predate RenderMap stop" },
 					{ "timers", std::move(timings) },
-				};
-			} else {
-				artifactContext.extensions["csx.profilerTimingSnapshot"] = {
+					};
+				} else {
+					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
 					{ "availability", "unavailable" },
 					{ "reason", "profiler_not_enabled" },
-				};
+					};
 				}
 				return CSX::RenderMap::WriteCaptureArtifacts(*capture, artifactContext, GetCurrentProcessId());
 			}, [&](const CSX::RenderMap::CaptureArtifactBundle& a_artifacts) {

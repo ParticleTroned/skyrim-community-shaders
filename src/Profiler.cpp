@@ -1599,7 +1599,7 @@ bool Profiler::CollectResults()
 			const auto& currentResults = GetResults(false);
 			std::scoped_lock timingLock(renderMapTimingMutex);
 			// Recheck both controls under the snapshot lock: a concurrent disable must not republish stale data.
-			if (renderMapTimingCapture.load(std::memory_order_acquire) && IsUserEnabled()) {
+			if (renderMapTimingCapture.load(std::memory_order_acquire) || renderMapTimingDrain.load(std::memory_order_acquire)) {
 				auto& snapshot = renderMapTimingSnapshot;
 				snapshot.profilerFrame = capturedFrameCount;
 				snapshot.gpuFrameValid = gpuCaptureValid && gpuFrameResolved;

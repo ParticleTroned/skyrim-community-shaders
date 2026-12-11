@@ -508,11 +508,7 @@ void Profiler::LatchCaptureRequest()
 {
 	renderTargetFrameUnavailable = false;
 	gpuAcquisitionBlocked = false;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-	// Keep the existing profiler capture rolling while an explicit RenderMap capture is active.
-	if (renderMapTimingCapture.load(std::memory_order_acquire) || renderMapTimingDrain.load(std::memory_order_acquire))
-		captureRequested.fetch_or(static_cast<std::uint8_t>(CaptureMode::Both), std::memory_order_release);
-#endif
+// RenderMap contributes a GPU-only request directly to activeCaptureMode below.
 	const auto requested = captureRequested.exchange(0, std::memory_order_acq_rel);
 	activeCaptureMode = IsUserEnabled() ? static_cast<CaptureMode>(requested) : CaptureMode::None;
 #ifdef DEVBENCH_BRIDGE_ENABLED

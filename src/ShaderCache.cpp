@@ -3738,7 +3738,7 @@ namespace SIE
 			std::lock_guard lockGuardV(vertexShadersMutex);
 			for (auto& shaders : vertexShaders) {
 				for (auto& [id, shader] : shaders) {
-					shader->shader->Release();
+					RetireShader(shader);
 				}
 				shaders.clear();
 				graphicsShaderRevision.fetch_add(1, std::memory_order_release);
@@ -3748,7 +3748,7 @@ namespace SIE
 			std::lock_guard lockGuardP(pixelShadersMutex);
 			for (auto& shaders : pixelShaders) {
 				for (auto& [id, shader] : shaders) {
-					shader->shader->Release();
+					RetireShader(shader);
 				}
 				shaders.clear();
 				graphicsShaderRevision.fetch_add(1, std::memory_order_release);
@@ -3758,7 +3758,7 @@ namespace SIE
 			std::lock_guard lockGuardC(computeShadersMutex);
 			for (auto& shaders : computeShaders) {
 				for (auto& [id, shader] : shaders) {
-					shader->shader->Release();
+					RetireShader(shader);
 				}
 				shaders.clear();
 			}
@@ -3784,20 +3784,17 @@ namespace SIE
 	}
 
 	template <typename ShaderType, typename MutexType>
-	void ReleaseShader(ShaderType& shaders,
-		MutexType& mutex, RE::BSShader::Type type, uint32_t descriptor, std::atomic_uint64_t* revision = nullptr)
+	void ShaderCache::ReleaseShader(ShaderType& shaders,
+		MutexType& mutex, RE::BSShader::Type type, uint32_t descriptor, std::atomic_uint64_t* revision)
 	{
 		std::lock_guard<MutexType> lockGuard(mutex);
 
 		if (static_cast<size_t>(type) < shaders.size()) {
-			auto& shaderMap = shaders[static_cast<size_t>(type)];
-			auto shaderIt = shaderMap.find(descriptor);
-			if (shaderIt != shaderMap.end()) {
-				auto& shaderPtr = shaderIt->second;
-				if (shaderPtr && shaderPtr->shader) {
-					shaderPtr->shader->Release();
-				}
-				shaderMap.erase(shaderIt);
+			auto& typeShaders = shaders[static_cast<size_t>(type)];
+			auto shaderIt = typeShaders.find(descriptor);
+			if (shaderIt != typeShaders.end()) {
+				RetireShader(shaderIt->second);
+				typeShaders.erase(shaderIt);
 				if (revision)
 					revision->fetch_add(1, std::memory_order_release);
 			}
@@ -3962,17 +3959,17 @@ namespace SIE
 			std::scoped_lock lock(vertexShadersMutex, pixelShadersMutex, computeShadersMutex, mapMutex, compilationSet.compilationMutex);
 			compilationSet.ClearTypeLocked(a_type);
 			for (auto& [id, shader] : vertexShaders[static_cast<size_t>(a_type)]) {
-				shader->shader->Release();
+				RetireShader(shader);
 			}
 			vertexShaders[static_cast<size_t>(a_type)].clear();
 			graphicsShaderRevision.fetch_add(1, std::memory_order_release);
 			for (auto& [id, shader] : pixelShaders[static_cast<size_t>(a_type)]) {
-				shader->shader->Release();
+				RetireShader(shader);
 			}
 			pixelShaders[static_cast<size_t>(a_type)].clear();
 			graphicsShaderRevision.fetch_add(1, std::memory_order_release);
 			for (auto& [id, shader] : computeShaders[static_cast<size_t>(a_type)]) {
-				shader->shader->Release();
+				RetireShader(shader);
 			}
 			computeShaders[static_cast<size_t>(a_type)].clear();
 			const std::string_view typeName = magic_enum::enum_name(a_type);
@@ -3996,6 +3993,43 @@ namespace SIE
 	{
 		if (pendingClear.exchange(false, std::memory_order_acq_rel)) {
 			Clear();
+		}
+		DrainRetiredShaders();
+	}
+
+	void ShaderCache::DrainRetiredShaders()
+	{
+		if (!pendingShaderRetirement.load(std::memory_order_acquire))
+			return;
+		decltype(retiredVertexShaders) vertices;
+		decltype(retiredPixelShaders) pixels;
+		decltype(retiredComputeShaders) computes;
+		{
+			std::lock_guard lock(retiredShadersMutex);
+			vertices.swap(retiredVertexShaders);
+			pixels.swap(retiredPixelShaders);
+			computes.swap(retiredComputeShaders);
+			pendingShaderRetirement.store(false, std::memory_order_release);
+		}
+		// State::Reset runs after rendering; workers never touch engine binding state.
+		// D3D retains references to shaders still used by submitted GPU commands.
+		auto* state = globals::state;
+		for (const auto& retired : vertices) {
+			const auto* shader = retired.wrapper.get();
+			if (globals::game::currentVertexShader && *globals::game::currentVertexShader == shader)
+				*globals::game::currentVertexShader = nullptr;
+			if (state && state->techniqueShaderSelection.vertex == shader)
+				state->techniqueShaderSelection.vertex = nullptr;
+		}
+		for (const auto& retired : pixels) {
+			const auto* shader = retired.wrapper.get();
+			if (globals::game::currentPixelShader && *globals::game::currentPixelShader == shader) {
+				*globals::game::currentPixelShader = nullptr;
+				if (state)
+					state->selectedCustomPixelShaderType = RE::BSShader::Type::None;
+			}
+			if (state && state->techniqueShaderSelection.pixel == shader)
+				state->techniqueShaderSelection.pixel = nullptr;
 		}
 	}
 
@@ -5698,55 +5732,52 @@ namespace SIE
 
 	void ShaderCache::SetFileWatcher(bool value)
 	{
-		const bool oldValue = useFileWatcher.exchange(value, std::memory_order_acq_rel);
-		if (value && !oldValue)
+		if (value)
 			StartFileWatcher();
-		else if (!value && oldValue)
+		else
 			StopFileWatcher();
 	}
 
 	void ShaderCache::StartFileWatcher()
 	{
-		logger::info("Starting FileWatcher");
-		if (!fileWatcher) {
-			fileWatcher = new efsw::FileWatcher();
-			listener = new UpdateListener(dependencyTracker.get());
-			// Add a folder to watch, and get the efsw::WatchID
-			// Reporting the files and directories changes to the instance of the listener
-			watchID = fileWatcher->addWatch("Data\\Shaders", listener, true);
-			// Start watching asynchronously the directories
+		std::lock_guard lock(fileWatcherMutex);
+		if (fileWatcher && listener && !listener->HasFailed())
+			return;
+		useFileWatcher.store(false, std::memory_order_release);
+		fileWatcher.reset();
+		listener.reset();
+		try {
+			listener = std::make_unique<UpdateListener>(dependencyTracker.get(), useFileWatcher);
+			fileWatcher = std::make_unique<efsw::FileWatcher>();
+			watchID = fileWatcher->addWatch("Data\\Shaders", listener.get(), true);
+			if (watchID < 0)
+				throw std::runtime_error(std::format("Cannot watch shader directory (efsw error {})", watchID));
+			useFileWatcher.store(true, std::memory_order_release);
+			listener->Start();
 			fileWatcher->watch();
-			std::string pathStr = "";
-			for (auto path : fileWatcher->directories()) {
-				pathStr += std::format("{}; ", path);
-			}
-			logger::debug("ShaderCache watching for changes in {}", pathStr);
-			// Capture listener by value so the thread does not race with StopFileWatcher()
-			// nulling this->listener before the thread has had a chance to start.
-			auto* capturedListener = listener;
-			capturedListener->fileWatcherThread = std::jthread([capturedListener]() {
-				capturedListener->processQueue();
-			});
-		} else {
-			logger::debug("ShaderCache already enabled");
+			logger::info("Shader file watcher started");
+		} catch (const std::exception& e) {
+			useFileWatcher.store(false, std::memory_order_release);
+			fileWatcher.reset();
+			listener.reset();
+			logger::error("Shader file watcher disabled: {}", e.what());
+		} catch (...) {
+			useFileWatcher.store(false, std::memory_order_release);
+			fileWatcher.reset();
+			listener.reset();
+			logger::error("Shader file watcher disabled: unknown startup failure");
 		}
 	}
 
 	void ShaderCache::StopFileWatcher()
 	{
-		logger::info("Stopping FileWatcher");
-		// Set flag first so processQueue()'s loop condition becomes false before we join.
+		std::lock_guard lock(fileWatcherMutex);
 		useFileWatcher.store(false, std::memory_order_release);
-		if (fileWatcher) {
-			fileWatcher->removeWatch(watchID);
-			fileWatcher = nullptr;
-		}
-		if (listener) {
-			// ~jthread() calls request_stop() + join(); processQueue() exits when
-			// UseFileWatcher() returns false (set above).
-			delete listener;
-			listener = nullptr;
-		}
+		if (listener)
+			listener->Stop();
+		// Stop callback production before releasing the listener's queue and mutex.
+		fileWatcher.reset();
+		listener.reset();
 	}
 
 	bool ShaderCache::UpdateShaderModifiedTime(const std::string& a_type, boolean a_forceUpdate)
@@ -6763,7 +6794,7 @@ namespace SIE
 		int priority = 0;
 		const auto type = shader.shaderType.get();
 
-		// Base priority by shader type — Lighting is consistently the slowest
+		// Base priority by shader type â€” Lighting is consistently the slowest
 		// (123KB source, 12s+ compile), followed by Effect (~31KB, up to 12s).
 		switch (type) {
 		case RE::BSShader::Type::Lighting:
@@ -6783,7 +6814,7 @@ namespace SIE
 		if (shaderClass == ShaderClass::Pixel)
 			priority += 200;
 
-		// More active descriptor bits → more #defines → more code paths for the compiler
+		// More active descriptor bits â†’ more #defines â†’ more code paths for the compiler
 		priority += std::popcount(descriptor) * 30;
 
 		// Known heavy Lighting techniques and flags from straggler analysis
@@ -6791,7 +6822,7 @@ namespace SIE
 			const auto technique = ShaderCache::GetLightingTechnique(descriptor);
 
 			// LANDSCAPE techniques (MTLand, MTLandLODBlend) are among the heaviest
-			// due to multi-texture blending codegen — regularly 60-130s compile times
+			// due to multi-texture blending codegen â€” regularly 60-130s compile times
 			if (technique == ShaderCache::LightingShaderTechniques::MTLand ||
 				technique == ShaderCache::LightingShaderTechniques::MTLandLODBlend)
 				priority += 500;
@@ -7500,8 +7531,8 @@ namespace SIE
 			timing.enabled ? fmt::format("Elapsed/Estimated Time: {}/{}", elapsed, estimated) : fmt::format("Elapsed Time: {}", elapsed));
 	}
 
-	UpdateListener::UpdateListener(ShaderFileDependencyTracker* deps_) :
-		deps(deps_) {}
+	UpdateListener::UpdateListener(ShaderFileDependencyTracker* deps_, std::atomic_bool& a_enabled) :
+		deps(deps_), enabled(a_enabled) {}
 
 	void UpdateListener::UpdateCache(const std::filesystem::path& filePath, SIE::ShaderCache* cache, bool& fileDone)
 	{
@@ -7581,62 +7612,107 @@ namespace SIE
 		fileDone = false;
 	}
 
-	void UpdateListener::processQueue()
+	UpdateListener::~UpdateListener()
 	{
-		// File observation is latency-sensitive but not CPU-intensive. Do not inherit
-		// the compiler workers' Idle priority under a High-priority game process.
+		Stop();
+	}
+
+	void UpdateListener::Start()
+	{
+		fileWatcherThread = std::jthread([this](std::stop_token a_stop) {
+			try {
+				processQueue(a_stop);
+			} catch (const std::exception& e) {
+				failed.store(true, std::memory_order_release);
+				enabled.store(false, std::memory_order_release);
+				logger::error("Shader file watcher stopped: {}; toggle it to retry", e.what());
+			} catch (...) {
+				failed.store(true, std::memory_order_release);
+				enabled.store(false, std::memory_order_release);
+				logger::error("Shader file watcher stopped: unknown failure; toggle it to retry");
+			}
+		});
+	}
+
+	void UpdateListener::Stop()
+	{
+		if (fileWatcherThread.joinable()) {
+			fileWatcherThread.request_stop();
+			actionCV.notify_all();
+			fileWatcherThread.join();
+		}
+	}
+
+	void UpdateListener::processQueue(std::stop_token a_stop)
+	{
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-		std::unique_lock lock(actionMutex, std::defer_lock);
-		auto cache = globals::shaderCache;
-		while (cache->UseFileWatcher()) {
-			lock.lock();
-			if (!queue.empty()) {
+		auto* cache = globals::shaderCache;
+		while (!a_stop.stop_requested() && !failed.load(std::memory_order_acquire)) {
+			std::vector<fileAction> batch;
+			{
+				std::unique_lock lock(actionMutex);
+				if (!actionCV.wait(lock, a_stop, [this] { return failed.load(std::memory_order_acquire) || !queue.empty(); }) ||
+					failed.load(std::memory_order_acquire))
+					return;
 				if (IsSaveLoadSafeModeActive()) {
-					lock.unlock();
-					std::this_thread::sleep_for(std::chrono::milliseconds(100));
+					actionCV.wait_for(lock, a_stop, std::chrono::milliseconds(100), [] { return !IsSaveLoadSafeModeActive(); });
 					continue;
 				}
-
-				for (fileAction fAction : queue) {
-					const std::filesystem::path filePath = std::filesystem::path(std::format("{}\\{}", fAction.dir, fAction.filename));
-					bool fileDone = false;
-					switch (fAction.action) {
-					case efsw::Actions::Add:
-						logger::debug("Detected Added path {}", filePath.string());
-						UpdateCache(filePath, cache, fileDone);
-						break;
-					case efsw::Actions::Delete:
-						logger::debug("Detected Deleted path {}", filePath.string());
-						break;
-					case efsw::Actions::Modified:
-						if (!std::filesystem::is_directory(filePath)) {
-							logger::debug("Detected Changed path {}", filePath.string());
-						}
-						UpdateCache(filePath, cache, fileDone);
-						break;
-					case efsw::Actions::Moved:
-						logger::debug("Detected Moved path {}", filePath.string());
-						break;
-					default:
-						logger::error("Filewatcher received invalid action {}", magic_enum::enum_name(fAction.action));
-					}
-					if (fileDone)
-						continue;
-				}
-				queue.clear();
+				batch.swap(queue);
 			}
-			lock.unlock();
-			std::this_thread::sleep_for(std::chrono::milliseconds(100));
+			for (const fileAction& fAction : batch) {
+				if (a_stop.stop_requested())
+					return;
+				const std::filesystem::path filePath = std::filesystem::path(std::format("{}\\{}", fAction.dir, fAction.filename));
+				bool fileDone = false;
+				switch (fAction.action) {
+				case efsw::Actions::Add:
+					logger::debug("Detected Added path {}", filePath.string());
+					UpdateCache(filePath, cache, fileDone);
+					break;
+				case efsw::Actions::Delete:
+					logger::debug("Detected Deleted path {}", filePath.string());
+					break;
+				case efsw::Actions::Modified:
+					if (!std::filesystem::is_directory(filePath)) {
+						logger::debug("Detected Changed path {}", filePath.string());
+					}
+					UpdateCache(filePath, cache, fileDone);
+					break;
+				case efsw::Actions::Moved:
+					logger::debug("Detected Moved path {}", filePath.string());
+					break;
+				default:
+					logger::error("Filewatcher received invalid action {}", magic_enum::enum_name(fAction.action));
+				}
+				if (fileDone)
+					continue;
+			}
 		}
-		queue.clear();
 	}
 
 	void UpdateListener::handleFileAction(efsw::WatchID watchid, const std::string& dir, const std::string& filename, efsw::Action action, std::string oldFilename)
 	{
-		std::lock_guard lock(actionMutex);
-		if (queue.empty() || (queue.back().action != action && queue.back().filename != filename)) {
-			// only add if not a duplicate; esfw is very spammy
-			queue.push_back({ watchid, dir, filename, action, oldFilename });
+		try {
+			std::lock_guard lock(actionMutex);
+			if (failed.load(std::memory_order_acquire))
+				return;
+			if (queue.empty() || queue.back().watchID != watchid || queue.back().dir != dir ||
+				queue.back().action != action || queue.back().filename != filename || queue.back().oldFilename != oldFilename) {
+				// Only identical events can be coalesced without losing a changed path.
+				queue.push_back({ watchid, dir, filename, action, oldFilename });
+				actionCV.notify_one();
+			}
+		} catch (const std::exception& e) {
+			enabled.store(false, std::memory_order_release);
+			if (!failed.exchange(true, std::memory_order_acq_rel))
+				logger::error("Shader file watcher cannot queue changes: {}; toggle it to retry", e.what());
+			actionCV.notify_all();
+		} catch (...) {
+			enabled.store(false, std::memory_order_release);
+			if (!failed.exchange(true, std::memory_order_acq_rel))
+				logger::error("Shader file watcher cannot queue changes: unknown failure; toggle it to retry");
+			actionCV.notify_all();
 		}
 	}
 }

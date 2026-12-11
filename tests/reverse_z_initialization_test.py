@@ -702,7 +702,9 @@ int main() {
     assert(reverse.PublishPreparedTargets());
     assert(reverse.HasShaderDefine(RE::BSShader::Type::Water));
     assert(reverse.depthTargetsConverted && reverse.generation == 1);
-    assert(resource.releases == 2 && cache.compilationSet.generation > before);
+    assert(resource.releases == 0 && cache.compilationSet.generation > before);
+    cache.DrainRetiredShaders();
+    assert(resource.releases == 2);
     assert(cache.shaderMap.empty() && cache.hlslToShaderMap.empty());
     assert(cache.deferredEvictions.empty() && cache.deferredEvictionCount == 0);
     assert(feature.clears == 1 && globals::deferred->clears == 1);

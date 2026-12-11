@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -28,6 +29,7 @@
 #include "Utils/CacheInvalidation.h"
 #include "Utils/CacheRollbackState.h"
 #include "Utils/ContentHash.h"
+#include "Utils/RetiredShader.h"
 #include "Utils/ShaderAllocation.h"
 #include "Utils/ShaderContentReuse.h"
 #include "Utils/ShaderTrackingKeyCache.h"
@@ -1289,6 +1291,30 @@ namespace SIE
 		ShaderMapArray<RE::BSGraphics::PixelShader> pixelShaders;
 		ShaderMapArray<RE::BSGraphics::ComputeShader> computeShaders;
 
+		template <class Owner>
+		void RetireShader(Owner& a_shader)
+		{
+			if (!a_shader)
+				return;
+			std::lock_guard lock(retiredShadersMutex);
+			if constexpr (std::is_same_v<typename Owner::element_type, RE::BSGraphics::VertexShader>)
+				retiredVertexShaders.emplace_back(std::move(a_shader));
+			else if constexpr (std::is_same_v<typename Owner::element_type, RE::BSGraphics::PixelShader>)
+				retiredPixelShaders.emplace_back(std::move(a_shader));
+			else
+				retiredComputeShaders.emplace_back(std::move(a_shader));
+			pendingShaderRetirement.store(true, std::memory_order_release);
+		}
+		void DrainRetiredShaders();
+		template <typename ShaderType, typename MutexType>
+		void ReleaseShader(ShaderType& shaders, MutexType& mutex, RE::BSShader::Type type,
+			uint32_t descriptor, std::atomic_uint64_t* revision = nullptr);
+		std::mutex retiredShadersMutex;
+		std::atomic_bool pendingShaderRetirement{ false };
+		std::vector<Util::RetiredShader<Util::ShaderAllocation::TrailingBytesOwner<RE::BSGraphics::VertexShader>>> retiredVertexShaders;
+		std::vector<Util::RetiredShader<std::unique_ptr<RE::BSGraphics::PixelShader>>> retiredPixelShaders;
+		std::vector<Util::RetiredShader<std::unique_ptr<RE::BSGraphics::ComputeShader>>> retiredComputeShaders;
+
 		std::atomic_bool isEnabled{ true };
 		std::atomic_bool enableRequested{ true };
 		std::atomic_bool pendingDisableAfterVRNativeRestore{ false };
@@ -1340,9 +1366,10 @@ namespace SIE
 		bool deferredManifestFlushPending = false;   // guarded by deferredDiskWritesMutex
 
 		// efsw file watcher
-		efsw::FileWatcher* fileWatcher = nullptr;
-		efsw::WatchID watchID;
-		UpdateListener* listener = nullptr;
+		std::mutex fileWatcherMutex;
+		std::unique_ptr<efsw::FileWatcher> fileWatcher;
+		efsw::WatchID watchID = 0;
+		std::unique_ptr<UpdateListener> listener;
 
 		std::unique_ptr<ShaderFileDependencyTracker> dependencyTracker;
 	};
@@ -1351,7 +1378,11 @@ namespace SIE
 	class UpdateListener : public efsw::FileWatchListener
 	{
 	public:
-		UpdateListener(ShaderFileDependencyTracker* deps);
+		UpdateListener(ShaderFileDependencyTracker* deps, std::atomic_bool& a_enabled);
+		~UpdateListener() override;
+		void Start();
+		void Stop();
+		bool HasFailed() const { return failed.load(std::memory_order_acquire); }
 		/**
 		 * @brief Updates the shader cache for a specific file path and determines whether to clear the cache.
 		 *
@@ -1370,13 +1401,12 @@ namespace SIE
 		 * @return Void. Updates internal state and modifies `clearCache` and `fileDone` by reference.
 		 */
 		void UpdateCache(const std::filesystem::path& filePath, SIE::ShaderCache* cache, bool& retFlag);
-		void processQueue();
+		void processQueue(std::stop_token a_stop);
 		void handleFileAction(efsw::WatchID, const std::string& dir, const std::string& filename, efsw::Action action, std::string) override;
-
-		std::jthread fileWatcherThread;  // dedicated thread for processQueue (not in pool)
 
 	private:
 		ShaderFileDependencyTracker* deps;
+		std::atomic_bool& enabled;
 		struct fileAction
 		{
 			efsw::WatchID watchID;
@@ -1387,5 +1417,8 @@ namespace SIE
 		};
 		std::mutex actionMutex;
 		std::vector<fileAction> queue{};
+		std::condition_variable_any actionCV;
+		std::atomic_bool failed{ false };
+		std::jthread fileWatcherThread;
 	};
 }

@@ -103,6 +103,8 @@ struct State
 };
 struct ShaderCache
 {
+	bool enabled = true;
+	bool IsEnabled() const { return enabled; }
 	bool available = true;
 	unsigned lookups = 0;
 	RE::BSGraphics::ComputeShader replacement;
@@ -389,6 +391,14 @@ int main()
 			f.Run(names[0]);
 			Require(dispatches == 0 && vl.IsDepthDispatchRejected(), "Unavailable replacement infrastructure escaped the depth gate");
 			f.CheckHistory(0);
+		}
+		for (bool reversed : { false, true }) {
+			f.Reset();
+			globals::features::reverseZ.active = reversed;
+			globals::cacheStorage.enabled = false;
+			f.Run(names[0]);
+			Require(dispatches == 1 && !vl.IsDepthDispatchRejected() && globals::cacheStorage.lookups == (reversed ? 1u : 0u),
+				"Disabled cache did not preserve the native or mandatory Reverse Z path");
 		}
 		f.Reset();
 		globals::stateStorage.imageSpaceEnabled = false;

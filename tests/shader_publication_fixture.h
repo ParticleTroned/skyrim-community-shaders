@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Utils/RetiredShader.h"
+
 #include <array>
 #include <atomic>
 #include <barrier>
@@ -16,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -225,6 +228,21 @@ namespace SShaderCache
 }
 struct ShaderCache
 {
+	std::vector<Util::RetiredShader<std::unique_ptr<RE::BSGraphics::VertexShader>>> retiredVertices;
+	std::vector<Util::RetiredShader<std::unique_ptr<RE::BSGraphics::PixelShader>>> retiredPixels;
+	template <class Owner>
+	void RetireShader(Owner& shader)
+	{
+		if constexpr (std::is_same_v<Owner, std::unique_ptr<RE::BSGraphics::VertexShader>>)
+			retiredVertices.emplace_back(std::move(shader));
+		else
+			retiredPixels.emplace_back(std::move(shader));
+	}
+	void DrainRetiredShaders()
+	{
+		retiredVertices.clear();
+		retiredPixels.clear();
+	}
 	~ShaderCache() { ReleaseResources(); }
 	void ReleaseResources()
 	{
@@ -239,6 +257,7 @@ struct ShaderCache
 		release(vertexShaders);
 		release(pixelShaders);
 		release(computeShaders);
+		DrainRetiredShaders();
 	}
 	struct Queue
 	{

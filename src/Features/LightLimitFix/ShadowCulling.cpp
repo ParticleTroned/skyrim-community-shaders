@@ -562,62 +562,85 @@ namespace LightLimitFixDetail::ShadowCulling
 		const bool unavailable = conflict || !available.load();
 		{
 			const auto disabled = Util::DisableGuard(unavailable);
-			MenuUI::SectionHeading("Shadow culling", "Native shadow maps; independent of contact shadows.");
+			MenuUI::SectionHeading("Shadow culling coverage", "Skip selected native shadows to reduce rendering work. Independent of contact shadows.");
 		}
 		if (conflict)
 			Util::Text::WrappedWarning("SPS is active, so CSX native shadow culling is inactive. Disable SPS and restart the game to use CSX native shadow culling.");
 		else if (!failure.empty())
 			MenuUI::PageNotice("Native shadow culling is unavailable.", MenuUI::NoticeKind::Error, failure);
 		const auto disabled = Util::DisableGuard(unavailable);
-		Util::Widgets::Checkbox("Sun shadows", &settings.sun);
-		Util::AddTooltip("Skip tiny distant sun-shadow casters. Both VR eyes and long shadows near the horizon remain protected.");
-		Util::Widgets::SliderFloat("Sun shadow distance", &settings.sunDistanceMeters, MinimumDistanceMeters, MaximumDistanceMeters, "%.0f m");
-		Util::AddTooltip("Minimum distance from the caster's bound. Default: 20 m. The nearest sun cascade and an additional stereo movement margin remain protected.");
-		ImGui::Spacing();
-		Util::Widgets::Checkbox("Torch shadows", &settings.torch);
-		Util::AddTooltip("Skip tiny distant torch/fire shadow casters. Objects close to a light and large projected shadows remain protected.");
-		Util::Widgets::SliderFloat("Torch shadow distance", &settings.torchDistanceMeters, MinimumDistanceMeters, MaximumDistanceMeters, "%.0f m");
-		Util::AddTooltip("Minimum distance from the caster's bound. Default: 15 m. Light magnification and an additional stereo movement margin can retain more shadows.");
-		ImGui::Spacing();
-		Util::Widgets::Checkbox("Skip a light's own flame holder", &settings.skipFlameEnclosure);
-		Util::AddTooltip("Prevent a light's own holder from blocking its light. On by default, indoors and outdoors, independently of distance culling. Placed lights omit only small holders around or beneath their flame. Carried lights also omit rigid meshes belonging to the same actor when their bounding sphere encloses the light; skinned hands and bodies retain their shadows. Disable if a fixture or overlapping held mesh loses a wanted shadow.");
-		Util::Widgets::Checkbox("Carried light near-shadow cutoff", &settings.carriedLightNearCutoff);
-		Util::AddTooltip("Reduce hand and held-item self-shadowing around carried lights. May also remove shadows from very close objects. Placed lights are unaffected.");
-		ImGui::Spacing();
-		Util::Widgets::Checkbox("Distant NPC shadows", &settings.actors);
-		Util::AddTooltip("Omit distant character and creature shadows using one actor-distance rule for their skinned meshes. Shadows return at 90% of the cutoff. Both VR eyes and low sun remain protected; characters and their textures stay visible.");
-		Util::Widgets::SliderFloat("NPC distance", &settings.actorDistanceMeters, MinimumDistanceMeters, MaximumDistanceMeters, "%.0f m");
-		Util::AddTooltip("Distance from the actor position to the nearer VR eye. Default: omit beyond 50 m, restore within 45 m. Independent of mesh size, the world-object movement margin and indoor torch culling.");
 		Util::Widgets::Checkbox("Include movable world-object shadows", &settings.worldObjects);
-		Util::AddTooltip("Apply sun and torch culling to non-skinned world casters, including doors, furniture, clutter and animated meshes. On by default. Off retains the static-object restriction. Distance, current bounds and projected-shadow checks still apply; skinned actors use their own controls.");
+		Util::AddTooltip("Extend sun and point-light culling to doors, furniture, clutter and animated objects. Off limits it to static objects. Skinned characters use the separate character controls.");
 		if (advanced) {
-			ImGui::Spacing();
+			Util::Widgets::Checkbox("Include indoor point-light shadows", &settings.interiorTorches);
+			Util::AddTooltip("Allow world-object and small character-part shadow culling under indoor point lights. Distant-character culling and light self-shadowing controls are independent.");
+		}
+
+		MenuUI::SectionHeading("Sun shadow culling");
+		Util::Widgets::Checkbox("Cull small sun shadows", &settings.sun);
+		Util::AddTooltip("Skip small, distant world-object shadows from the sun. Nearby shadows and long shadows at low sun remain protected. Character shadows use their own controls.");
+		{
+			const auto sunDisabled = Util::DisableGuard(!settings.sun);
+			Util::Widgets::SliderFloat("Sun shadow distance", &settings.sunDistanceMeters, MinimumDistanceMeters, MaximumDistanceMeters, "%.0f m");
+			Util::AddTooltip("Minimum distance from an object's bounds before its sun shadow can be skipped. Lower values allow more culling; the nearest sun cascade and a movement margin remain protected.");
+			if (advanced) {
+				Util::Widgets::SliderScalar("Sun shadow radius limit", ImGuiDataType_Double, &settings.sunRadiusLimit, &MinimumShadowRadius, &MaximumShadowRadius, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+				Util::AddTooltip("Largest projected sun-shadow radius eligible for culling, in game units. Higher values allow more culling; distance and angular limits must also pass.");
+				Util::Widgets::SliderScalar("Sun shadow angular limit", ImGuiDataType_Double, &settings.sunAngularSize, &MinimumAngularSize, &MaximumAngularSize, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+				Util::AddTooltip("Largest shadow-radius / viewing-distance ratio eligible for sun culling. Higher values allow larger visible shadows to be skipped; distance and radius limits still apply.");
+			}
+		}
+
+		MenuUI::SectionHeading("Point-light shadow culling");
+		Util::Widgets::Checkbox("Cull small point-light shadows", &settings.torch);
+		Util::AddTooltip("Skip small, distant world-object shadows from torches, fires and other point lights. Shadows near the light and large projected shadows remain protected.");
+		{
+			const auto pointDisabled = Util::DisableGuard(!settings.torch);
+			Util::Widgets::SliderFloat("Point shadow distance", &settings.torchDistanceMeters, MinimumDistanceMeters, MaximumDistanceMeters, "%.0f m");
+			Util::AddTooltip("Minimum distance from an object's bounds before its point-light shadow can be skipped. Lower values allow more culling; light magnification and a movement margin may retain shadows.");
+			if (advanced) {
+				Util::Widgets::SliderScalar("Point shadow radius limit", ImGuiDataType_Double, &settings.torchRadiusLimit, &MinimumShadowRadius, &MaximumShadowRadius, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+				Util::AddTooltip("Largest projected point-light shadow radius eligible for culling, in game units. Higher values allow more culling; light magnification, distance and angular limits still apply.");
+				Util::Widgets::SliderScalar("Point shadow angular limit", ImGuiDataType_Double, &settings.torchAngularSize, &MinimumAngularSize, &MaximumAngularSize, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+				Util::AddTooltip("Largest shadow-radius / viewing-distance ratio eligible for point-light culling. Higher values allow larger visible shadows to be skipped; distance and radius limits still apply.");
+			}
+		}
+		if (advanced) {
 			Util::Widgets::Checkbox("Near-light shadow fast path", &settings.pointLightFastPath);
-			Util::AddTooltip("Reduce CPU work for shadows that must be kept near a light. Intended to preserve the same shadows and actor return behavior. On by default; toggle to compare performance.");
-			Util::Widgets::SliderScalar("Sun shadow radius limit", ImGuiDataType_Double, &settings.sunRadiusLimit, &MinimumShadowRadius, &MaximumShadowRadius, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
-			Util::AddTooltip("Ordinary sun shadows may be omitted only below this projected radius, plus the distance and angular tests. Higher values can remove more shadows. Default: 150 game units. NPC limits are independent.");
-			Util::Widgets::SliderScalar("Point shadow radius limit", ImGuiDataType_Double, &settings.torchRadiusLimit, &MinimumShadowRadius, &MaximumShadowRadius, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
-			Util::AddTooltip("Ordinary point-light shadows may be omitted only below this projected radius. Light magnification, distance and angular tests still apply. Higher values can remove more shadows. Default: 150; SPS presets may use 205.");
-			Util::Widgets::SliderScalar("Sun shadow angular limit", ImGuiDataType_Double, &settings.sunAngularSize, &MinimumAngularSize, &MaximumAngularSize, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-			Util::AddTooltip("Maximum projected shadow-radius / eye-distance ratio eligible for ordinary sun culling. Higher values can omit larger visible shadows. Default: 0.035.");
-			Util::Widgets::SliderScalar("Point shadow angular limit", ImGuiDataType_Double, &settings.torchAngularSize, &MinimumAngularSize, &MaximumAngularSize, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-			Util::AddTooltip("Maximum projected shadow-radius / eye-distance ratio eligible for ordinary point-light culling. Higher values can omit larger visible shadows. Default: 0.035.");
-			Util::Widgets::Checkbox("Small actor part shadows", &settings.smallActorParts);
-			Util::AddTooltip("Omit tiny skinned actor-part shadows only while drawing shadow maps. Separate cutoff and return distances reduce repeated switching; both eyes, nearby lights and large projected shadows remain protected. On by default.");
+			Util::AddTooltip("Avoid extra CPU checks for shadows that must be kept near a point light. Preserves the same shadows and character return behaviour.");
+		}
+
+		MenuUI::SectionHeading("Light self-shadowing");
+		Util::Widgets::Checkbox("Skip a light's own flame holder", &settings.skipFlameEnclosure);
+		Util::AddTooltip("Stop small flame holders from blocking their own light. Carried lights can also skip enclosing rigid meshes on the same actor; skinned hands and bodies keep their shadows. Independent of distance culling.");
+		Util::Widgets::Checkbox("Carried light near-shadow cutoff", &settings.carriedLightNearCutoff);
+		Util::AddTooltip("Reduce hand and held-item self-shadowing around carried lights. May also remove shadows from very close objects. Placed lights are unaffected; independent of distance culling.");
+
+		MenuUI::SectionHeading("Distant character shadows");
+		Util::Widgets::Checkbox("Cull distant character shadows", &settings.actors);
+		Util::AddTooltip("Skip distant character and creature shadows. Shadows return at 90% of the cutoff distance. Characters remain visible; both VR eyes and low sun remain protected.");
+		{
+			const auto actorsDisabled = Util::DisableGuard(!settings.actors);
+			Util::Widgets::SliderFloat("Character shadow distance", &settings.actorDistanceMeters, MinimumDistanceMeters, MaximumDistanceMeters, "%.0f m");
+			Util::AddTooltip("Skip character shadows beyond this distance from the actor to the nearer VR eye. Lower values allow more culling. Independent of world-object size and indoor point-light settings.");
+		}
+		if (advanced) {
+			MenuUI::SectionHeading("Small character-part shadows");
+			Util::Widgets::Checkbox("Cull small character-part shadows", &settings.smallActorParts);
+			Util::AddTooltip("Skip shadows from tiny skinned character parts using separate size and distance limits. Independent of distant-character culling; nearby lights and large projected shadows remain protected.");
+			const auto partsDisabled = Util::DisableGuard(!settings.smallActorParts);
 			Util::Widgets::SliderFloat("Small part radius", &settings.actorPartRadiusCentimeters, 0, MaximumActorPartRadiusCentimeters, "%.2f cm", ImGuiSliderFlags_AlwaysClamp);
-			Util::AddTooltip("0 disables small actor-part shadow culling. Positive values set the maximum bounding-sphere radius of an eligible part and its projected shadow, not its diameter. Default: about 11.42 cm. Larger values allow more parts to qualify. Distance, both-eye, near-light and projected-size safeguards still apply.");
+			Util::AddTooltip("Largest radius of a part and its projected shadow eligible for culling, in centimetres. Higher values allow more parts to qualify. Any small-part slider at 0 disables this rule.");
 			if (Util::Widgets::SliderFloat("Small part cutoff distance", &settings.actorPartDistanceMeters, 0, MaximumDistanceMeters, "%.2f m", ImGuiSliderFlags_AlwaysClamp) && settings.actorPartDistanceMeters > 0)
 				settings.actorPartReturnDistanceMeters = std::min(settings.actorPartReturnDistanceMeters, settings.actorPartDistanceMeters);
-			Util::AddTooltip("0 disables small actor-part shadow culling without changing the return distance. Positive values start omitting eligible shadows beyond this actor distance, plus the fixed movement margin. Default: 7.14 m before the margin. A positive cutoff below the return distance also lowers the return distance. All three small-part sliders must be positive to enable this rule.");
+			Util::AddTooltip("Start skipping small-part shadows beyond this actor distance, plus the movement margin shown below. Lower values allow more culling. A positive cutoff also limits the return distance; 0 disables this rule.");
 			Util::Widgets::SliderFloat("Small part return distance", &settings.actorPartReturnDistanceMeters, 0, settings.actorPartDistanceMeters > 0 ? settings.actorPartDistanceMeters : MaximumDistanceMeters, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
-			Util::AddTooltip("0 disables small actor-part shadow culling. Positive values restore shadows when the actor returns within this distance, plus the fixed movement margin. Default: 6.426 m before the margin. Equal positive cutoff and return distances remove the return band. All three small-part sliders must be positive to enable this rule.");
+			Util::AddTooltip("Restore small-part shadows inside this actor distance, plus the movement margin shown below. Keep it below the cutoff to avoid repeated switching. 0 disables this rule.");
 			if (settings.ActorPartsEnabled())
 				ImGui::TextWrapped("With movement margin: cutoff %.2f m / return %.2f m. Other shadow safeguards may retain shadows.",
 					settings.actorPartDistanceMeters + EyeDistanceMargin * MetersPerUnit, settings.actorPartReturnDistanceMeters + EyeDistanceMargin * MetersPerUnit);
 			else
 				ImGui::TextWrapped("Small actor-part culling is off. Enable its checkbox and set all three sliders above 0.");
-			Util::Widgets::Checkbox("Indoor torches", &settings.interiorTorches);
-			Util::AddTooltip("Allow ordinary torch and small actor-part shadow culling indoors. Near lights and large projected shadows remain protected. Distant NPC shadows use their independent distance control.");
 		}
 	}
 	nlohmann::json Status(const Settings& settings)

@@ -52,7 +52,6 @@ namespace
 	constexpr uint kContactShadowFlagParticle = 1u << 1;
 	constexpr uint kLightsVisualisationModeMax = 3;
 	constexpr uint kContactShadowQualityMax = 2;
-	constexpr int kContactShadowQualityOptionCount = static_cast<int>(kContactShadowQualityMax) + 1;
 	constexpr uint kContactShadowClusterBudgetMin = 0;
 	constexpr uint kContactShadowClusterBudgetMax = CONTACT_SHADOW_MAX_LIGHTS;
 	constexpr uint kParticleContactShadowBudgetMax = 4;
@@ -1238,53 +1237,7 @@ void LightLimitFix::DrawSettings()
 		}
 
 		if (page.Is("shadows")) {
-			MenuUI::SectionHeading("Contact shadows");
-			bool contactShadows = IsContactShadowsRequested();
-			if (Util::Widgets::Checkbox("Enable Point Light Contact Shadows", &contactShadows))
-				SetContactShadowsEnabled(contactShadows);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text(
-					"Adds small shadows where visible objects meet under nearby lights. Off removes these extra shadows to save rendering work.");
-			}
-
-			{
-				const auto shadowsDisabled = Util::DisableGuard(!contactShadows);
-				Util::Widgets::Checkbox("Interiors Only", &settings.ContactShadowsInteriorsOnly);
-				if (auto _tt = Util::HoverTooltipWrapper()) {
-					ImGui::Text("On: these extra contact shadows appear indoors only. Off: they also appear outdoors.");
-				}
-
-				const char* qualityOptions[] = { "Low", "Medium", "High" };
-				int contactShadowQuality = static_cast<int>(settings.ContactShadowQuality);
-				if (MenuUI::ChoiceSetting("Quality", &contactShadowQuality, qualityOptions, kContactShadowQualityOptionCount)) {
-					settings.ContactShadowQuality = static_cast<uint>(std::clamp(contactShadowQuality, 0, static_cast<int>(kContactShadowQualityMax)));
-				}
-
-				int contactShadowClusterBudget = static_cast<int>(settings.ContactShadowClusterBudget);
-				if (Util::Widgets::SliderInt("Cached Lights per Cluster", &contactShadowClusterBudget, static_cast<int>(kContactShadowClusterBudgetMin), static_cast<int>(kContactShadowClusterBudgetMax))) {
-					settings.ContactShadowClusterBudget = static_cast<uint>(contactShadowClusterBudget);
-				}
-				if (auto _tt = Util::HoverTooltipWrapper()) {
-					ImGui::Text("Maximum lights casting these shadows in each part of the view. Higher values retain more shadows at extra cost; 0 disables this group of shadows.");
-				}
-
-				int strictContactShadowBudget = static_cast<int>(settings.StrictContactShadowBudget);
-				if (Util::Widgets::SliderInt("Strict Light Budget", &strictContactShadowBudget, 0, static_cast<int>(kStrictContactShadowBudgetMax))) {
-					settings.StrictContactShadowBudget = static_cast<uint>(strictContactShadowBudget);
-				}
-
-				Util::Widgets::Checkbox("Enable Particle Contact Shadows", &settings.EnableParticleContactShadows);
-				if (auto _tt = Util::HoverTooltipWrapper()) {
-					ImGui::Text(
-						"Adds cheaper contact shadows for particle lights.\n"
-						"Keep the particle budget low for fire, smoke, and magic-heavy scenes.");
-				}
-
-				int particleContactShadowBudget = static_cast<int>(settings.ParticleContactShadowBudget);
-				if (Util::Widgets::SliderInt("Particle Budget per Cluster", &particleContactShadowBudget, 0, static_cast<int>(kParticleContactShadowBudgetMax))) {
-					settings.ParticleContactShadowBudget = static_cast<uint>(particleContactShadowBudget);
-				}
-			}
+			DrawContactShadowSettings(true);
 			ImGui::Spacing();
 			LightLimitFixDetail::ShadowCulling::DrawSettings(settings.ShadowCulling, true);
 		}
@@ -1399,14 +1352,60 @@ void LightLimitFix::DrawLightCountDiagnostics()
 	Util::AddTooltip("Coloured means RGB channels differ by more than 1% of the brightest channel, including warm candlelight. Shadow-casting counts do not measure shadow-map redraws or geometry cost.");
 }
 
+void LightLimitFix::DrawContactShadowSettings(bool a_advanced)
+{
+	MenuUI::SectionHeading("Point-light contact shadows", "Add fine shadows where visible surfaces meet under nearby point lights. Independent of native shadow culling.");
+	bool contactShadows = IsContactShadowsRequested();
+	if (Util::Widgets::Checkbox("Enable Point Light Contact Shadows", &contactShadows))
+		SetContactShadowsEnabled(contactShadows);
+	Util::AddTooltip("Add fine shadows where visible surfaces meet under nearby point lights. Off saves rendering work without disabling particle contact shadows or native shadows.");
+	if (a_advanced) {
+		const auto pointDisabled = Util::DisableGuard(!contactShadows);
+		int strictContactShadowBudget = static_cast<int>(settings.StrictContactShadowBudget);
+		if (Util::Widgets::SliderInt("Strict Light Budget", &strictContactShadowBudget, 0, static_cast<int>(kStrictContactShadowBudgetMax)))
+			settings.StrictContactShadowBudget = static_cast<uint>(strictContactShadowBudget);
+		Util::AddTooltip("Maximum lights from the game's per-object light list that can add contact shadows. Separate from the cached-light budget. Higher values cost more; 0 disables this group.");
+	}
+
+	MenuUI::SectionHeading("Particle contact shadows");
+	Util::Widgets::Checkbox("Enable Particle Contact Shadows", &settings.EnableParticleContactShadows);
+	Util::AddTooltip("Add contact shadows from particle lights such as fire and magic. Independent of point-light contact shadows; requires nonzero cached-light and particle budgets.");
+	if (a_advanced) {
+		const auto particlesDisabled = Util::DisableGuard(!settings.EnableParticleContactShadows);
+		int particleContactShadowBudget = static_cast<int>(settings.ParticleContactShadowBudget);
+		if (Util::Widgets::SliderInt("Particle Budget per Cluster", &particleContactShadowBudget, 0, static_cast<int>(kParticleContactShadowBudgetMax)))
+			settings.ParticleContactShadowBudget = static_cast<uint>(particleContactShadowBudget);
+		Util::AddTooltip("Maximum particle lights within each region's cached-light budget. Higher values add more shadows at extra cost; 0 disables particle contact shadows.");
+	}
+
+	MenuUI::SectionHeading("Shared contact shadow settings", "These settings apply to both point-light and particle contact shadows.");
+	const auto sharedDisabled = Util::DisableGuard(!contactShadows && !settings.EnableParticleContactShadows);
+	Util::Widgets::Checkbox("Interiors Only", &settings.ContactShadowsInteriorsOnly);
+	Util::AddTooltip("Limit point-light and particle contact shadows to interiors. Off allows them outdoors too.");
+	if (!a_advanced)
+		return;
+
+	static constexpr MenuUI::Choice qualityOptions[] = {
+		{ "Low", "Low", "", "Use fewer samples for contact shadows. Lowest rendering cost, but thin details can be missed." },
+		{ "Medium", "Medium", "", "Use a moderate number of samples for contact shadows. Balances fine detail and rendering cost." },
+		{ "High", "High", "", "Use more samples for contact shadows. Retains finer detail at a higher rendering cost." }
+	};
+	static_assert(std::size(qualityOptions) == kContactShadowQualityMax + 1);
+	int contactShadowQuality = static_cast<int>(settings.ContactShadowQuality);
+	if (MenuUI::ChoiceSetting("Contact shadow quality", &contactShadowQuality, qualityOptions))
+		settings.ContactShadowQuality = static_cast<uint>(std::clamp(contactShadowQuality, 0, static_cast<int>(kContactShadowQualityMax)));
+
+	int contactShadowClusterBudget = static_cast<int>(settings.ContactShadowClusterBudget);
+	if (Util::Widgets::SliderInt("Cached Lights per Cluster", &contactShadowClusterBudget, static_cast<int>(kContactShadowClusterBudgetMin), static_cast<int>(kContactShadowClusterBudgetMax)))
+		settings.ContactShadowClusterBudget = static_cast<uint>(contactShadowClusterBudget);
+	Util::AddTooltip("Maximum contact-shadow lights selected per region of the view, including particle lights. Higher values retain more shadows at extra cost; 0 disables this group.");
+}
+
 void LightLimitFix::DrawPerformanceSettings(bool a_advanced)
 {
 	Util::Widgets::Checkbox("Enable Particle Lights", &settings.EnableParticleLights);
 
-	bool contactShadows = IsContactShadowsRequested();
-	if (Util::Widgets::Checkbox("Enable Point Light Contact Shadows", &contactShadows))
-		SetContactShadowsEnabled(contactShadows);
-	Util::Widgets::Checkbox("Interiors Only", &settings.ContactShadowsInteriorsOnly);
+	DrawContactShadowSettings(a_advanced);
 
 	LightLimitFixDetail::ShadowCulling::DrawSettings(settings.ShadowCulling, a_advanced);
 	if (!a_advanced) {
@@ -1421,29 +1420,6 @@ void LightLimitFix::DrawPerformanceSettings(bool a_advanced)
 	Util::Widgets::SliderInt("Max Particles per Emitter", &settings.MaxParticlesPerEmitter, kMaxParticlesPerEmitterMin, kMaxParticlesPerEmitterMax);
 	Util::Widgets::SliderFloat("Max Particle Distance", &settings.MaxParticleDistance, 1000.0f, kMaxParticleDistanceMax, "%.0f");
 	Util::Widgets::Checkbox("Enable Detection", &settings.EnableParticleLightsDetection);
-
-	MenuUI::SectionHeading("Contact Shadows");
-	const char* qualityOptions[] = { "Low", "Medium", "High" };
-	int contactShadowQuality = static_cast<int>(settings.ContactShadowQuality);
-	if (MenuUI::ChoiceSetting("Contact Shadow Quality", &contactShadowQuality, qualityOptions, kContactShadowQualityOptionCount)) {
-		settings.ContactShadowQuality = static_cast<uint>(std::clamp(contactShadowQuality, 0, static_cast<int>(kContactShadowQualityMax)));
-	}
-
-	int contactShadowClusterBudget = static_cast<int>(settings.ContactShadowClusterBudget);
-	if (Util::Widgets::SliderInt("Cached Lights per Cluster", &contactShadowClusterBudget, static_cast<int>(kContactShadowClusterBudgetMin), static_cast<int>(kContactShadowClusterBudgetMax))) {
-		settings.ContactShadowClusterBudget = static_cast<uint>(contactShadowClusterBudget);
-	}
-
-	int strictContactShadowBudget = static_cast<int>(settings.StrictContactShadowBudget);
-	if (Util::Widgets::SliderInt("Strict Light Budget", &strictContactShadowBudget, 0, static_cast<int>(kStrictContactShadowBudgetMax))) {
-		settings.StrictContactShadowBudget = static_cast<uint>(strictContactShadowBudget);
-	}
-
-	Util::Widgets::Checkbox("Enable Particle Contact Shadows", &settings.EnableParticleContactShadows);
-	int particleContactShadowBudget = static_cast<int>(settings.ParticleContactShadowBudget);
-	if (Util::Widgets::SliderInt("Particle Budget per Cluster", &particleContactShadowBudget, 0, static_cast<int>(kParticleContactShadowBudgetMax))) {
-		settings.ParticleContactShadowBudget = static_cast<uint>(particleContactShadowBudget);
-	}
 }
 
 bool LightLimitFix::IsPerformanceCostMeasurementReady() const

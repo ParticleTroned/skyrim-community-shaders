@@ -31,6 +31,8 @@ struct LightLimitFix : OverlayFeature
 private:
 	Util::RuntimeToggle runtimeToggle{ false };
 	void DrawLightCountDiagnostics();
+	/** Share independent contact-shadow controls between feature and performance pages. */
+	void DrawContactShadowSettings(bool a_advanced);
 	LightLimitFixDetail::LightCountDiagnostics lightCountDiagnostics;
 	static constexpr std::string_view MOD_ID = "99548";
 	eastl::hash_map<RE::BSLight*, RE::NiLight*> effectLightValidationCache;

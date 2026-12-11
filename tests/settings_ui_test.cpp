@@ -561,6 +561,7 @@ struct Upscaling
 {
 	struct Settings
 	{
+		bool neuralRenderingEnabled = false;
 		uint32_t neuralRenderingMode = static_cast<uint32_t>(NeuralRendering::RenderingMode::ReducedResolution);
 		uint32_t neuralRenderingModelResolutionPercent = 100;
 		bool neuralRenderingGuidedReconstruction = true;
@@ -576,6 +577,23 @@ struct Upscaling
 		uint32_t neuralRenderingCentralAreaPercent = 100, neuralRenderingCentralFeatherPixels = 64;
 	};
 };
+namespace NeuralRendering
+{
+	struct Renderer
+	{
+		struct Snapshot
+		{
+			bool outputCommitted = false;
+			unsigned effectiveModelResolutionPercent = 100;
+		};
+		static Renderer& Instance()
+		{
+			static Renderer renderer;
+			return renderer;
+		}
+		Snapshot GetSnapshot() const { return {}; }
+	};
+}
 #include "Features/VR/RenderDocFrameCapture.h"
 #include "settings_model_resolution_under_test.h"
 struct RenderDoc
@@ -640,6 +658,14 @@ bool TrackedShadowScalar(const char* label, ImGuiDataType type, void* value, con
 	shadowControls.at(label).maximum = *maximum;
 	return changed;
 }
+bool TrackedShadowInt(const char* label, int* value, int minimum, int maximum)
+{
+	const bool changed = Util::Widgets::SliderInt(label, value, minimum, maximum);
+	ObserveShadowControl(label);
+	shadowControls.at(label).minimum = minimum;
+	shadowControls.at(label).maximum = maximum;
+	return changed;
+}
 namespace LightLimitFixDetail::ShadowCulling
 {
 	std::atomic_bool available{ true };
@@ -649,6 +675,9 @@ namespace LightLimitFixDetail::ShadowCulling
 }
 struct LLFShadowsFixture
 {
+	using uint = unsigned;
+	static constexpr int kContactShadowQualityMax = 2;
+	static constexpr int kContactShadowClusterBudgetMin = 0, kContactShadowClusterBudgetMax = 8, kStrictContactShadowBudgetMax = 8, kParticleContactShadowBudgetMax = 4;
 	struct
 	{
 		bool ContactShadowsInteriorsOnly = false, EnableParticleContactShadows = false;
@@ -658,11 +687,9 @@ struct LLFShadowsFixture
 	bool contact = true;
 	bool IsContactShadowsRequested() const { return contact; }
 	void SetContactShadowsEnabled(bool value) { contact = value; }
+	void DrawContactShadowSettings(bool a_advanced);
 	void Draw()
 	{
-		using uint = unsigned;
-		constexpr int kContactShadowQualityOptionCount = 3, kContactShadowQualityMax = 2;
-		constexpr int kContactShadowClusterBudgetMin = 0, kContactShadowClusterBudgetMax = 16, kStrictContactShadowBudgetMax = 16, kParticleContactShadowBudgetMax = 16;
 		struct
 		{
 			bool Is(const char*) const { return true; }
@@ -670,6 +697,7 @@ struct LLFShadowsFixture
 #include "settings_llf_shadows_under_test.h"
 	}
 };
+#include "settings_llf_contact_shadows_under_test.h"
 
 struct GrassOptimizations
 {
@@ -2927,6 +2955,46 @@ int main()
 		disabled = false;
 		{
 			using namespace LightLimitFixDetail::ShadowCulling;
+			const auto revealShadowControl = [&](const char* label, const std::function<void()>& draw) {
+				frame(draw);
+				frame([&] {
+					draw();
+					ImGui::SetScrollFromPosY(shadowControls.at(label).center.y - ImGui::GetWindowPos().y, .5f);
+				});
+				frame(draw);
+			};
+			const auto clickShadowControl = [&](const char* label, const std::function<void()>& draw) {
+				revealShadowControl(label, draw);
+				click(shadowControls.at(label).center, draw);
+			};
+			for (const bool advanced : { false, true }) {
+				for (const bool point : { false, true }) {
+					for (const bool particle : { false, true }) {
+						LLFShadowsFixture shadows;
+						shadows.contact = point;
+						shadows.settings.EnableParticleContactShadows = particle;
+						const auto draw = [&] { shadows.DrawContactShadowSettings(advanced); };
+						shadowControls.clear();
+						frame(draw);
+						frame(draw);
+						require(!shadowControls.at("Enable Point Light Contact Shadows").disabled && !shadowControls.at("Enable Particle Contact Shadows").disabled,
+							"Point and particle contact-shadow switches remain independently editable");
+						require(shadowControls.at("Interiors Only").disabled == (!point && !particle), "Either contact-shadow type enables shared coverage");
+						if (advanced) {
+							require(shadowControls.at("Strict Light Budget").disabled == !point && shadowControls.at("Particle Budget per Cluster").disabled == !particle,
+								"Each contact-shadow switch gates only its own light budget");
+							require(shadowControls.at("Cached Lights per Cluster").disabled == (!point && !particle), "Either contact-shadow type enables the shared cached budget");
+						} else {
+							require(!shadowControls.contains("Strict Light Budget") && !shadowControls.contains("Particle Budget per Cluster") && !shadowControls.contains("Cached Lights per Cluster"),
+								"Basic performance controls omit advanced budget sliders");
+						}
+						clickShadowControl("Enable Particle Contact Shadows", draw);
+						require(shadows.settings.EnableParticleContactShadows != particle && shadows.contact == point, "Particle contact shadows can be switched without changing point shadows");
+						clickShadowControl("Enable Point Light Contact Shadows", draw);
+						require(shadows.contact != point && shadows.settings.EnableParticleContactShadows != particle, "Point contact shadows can be switched without changing particle shadows");
+					}
+				}
+			}
 			for (const bool sps : { false, true }) {
 				conflict = sps;
 				available = !sps;
@@ -2937,7 +3005,15 @@ int main()
 					frame(draw);
 					frame(draw);
 					const auto original = shadows.settings.ShadowCulling;
-					for (const char* slider : { "Sun shadow distance", "Torch shadow distance", "NPC distance" }) {
+					const char* previousControl = "Include movable world-object shadows";
+					for (const char* control : { "Cull small sun shadows", "Sun shadow distance", "Sun shadow radius limit", "Sun shadow angular limit",
+							 "Cull small point-light shadows", "Point shadow distance", "Point shadow radius limit", "Point shadow angular limit",
+							 "Skip a light's own flame holder", "Carried light near-shadow cutoff", "Cull distant character shadows", "Character shadow distance",
+							 "Cull small character-part shadows", "Small part radius", "Small part cutoff distance", "Small part return distance" }) {
+						require(shadowControls.at(previousControl).center.y < shadowControls.at(control).center.y, "Related shadow controls remain in contiguous groups");
+						previousControl = control;
+					}
+					for (const char* slider : { "Sun shadow distance", "Point shadow distance", "Character shadow distance" }) {
 						const auto observed = shadowControls.at(slider);
 						require(observed.minimum == 5 && observed.maximum == 300, "Existing shadow distance sliders retain 5..300 metres");
 					}
@@ -2948,29 +3024,43 @@ int main()
 					}
 					const auto radius = shadowControls.at("Small part radius");
 					require(radius.minimum == 0 && radius.maximum == MaximumActorPartRadiusCentimeters, "Actor-part radius uses bounded centimetres with zero/off");
-					for (const char* control : { "Sun shadows", "Torch shadows", "Skip a light's own flame holder", "Carried light near-shadow cutoff", "Include movable world-object shadows", "Near-light shadow fast path", "Sun shadow radius limit", "Point shadow radius limit", "Sun shadow angular limit", "Point shadow angular limit", "Distant NPC shadows", "Small actor part shadows", "Indoor torches", "Sun shadow distance", "Torch shadow distance", "NPC distance", "Small part radius", "Small part cutoff distance", "Small part return distance" }) {
+					for (const char* control : { "Cull small sun shadows", "Cull small point-light shadows", "Skip a light's own flame holder", "Carried light near-shadow cutoff", "Include movable world-object shadows", "Near-light shadow fast path", "Sun shadow radius limit", "Point shadow radius limit", "Sun shadow angular limit", "Point shadow angular limit", "Cull distant character shadows", "Cull small character-part shadows", "Include indoor point-light shadows", "Sun shadow distance", "Point shadow distance", "Character shadow distance", "Small part radius", "Small part cutoff distance", "Small part return distance" }) {
 						const auto observed = shadowControls.at(control);
 						require(observed.disabled == sps, "SPS alone gates native shadow controls independently of contact shadows");
 						require(!sps || observed.alpha < shadowControls.at("Enable Point Light Contact Shadows").alpha, "SPS greys native shadow controls while leaving contact shadows bright");
 						if (sps)
-							click(observed.center, draw);
+							clickShadowControl(control, draw);
 					}
 					require(shadows.settings.ShadowCulling == original, "disabled shadow controls reject clicks and preserve preferences");
-					click(shadowControls.at("Enable Point Light Contact Shadows").center, draw);
+					clickShadowControl("Enable Point Light Contact Shadows", draw);
 					require(shadows.contact != contact, "contact shadows stay editable when SPS is installed");
 					if (!sps) {
-						click(shadowControls.at("Include movable world-object shadows").center, draw);
+						clickShadowControl("Include movable world-object shadows", draw);
 						require(shadows.settings.ShadowCulling.worldObjects != original.worldObjects, "world shadow coverage can be toggled independently");
-						click(shadowControls.at("Near-light shadow fast path").center, draw);
+						clickShadowControl("Near-light shadow fast path", draw);
 						require(shadows.settings.ShadowCulling.pointLightFastPath != original.pointLightFastPath, "point-light fast path can be toggled independently");
-						click(shadowControls.at("Carried light near-shadow cutoff").center, draw);
+						clickShadowControl("Carried light near-shadow cutoff", draw);
 						require(shadows.settings.ShadowCulling.carriedLightNearCutoff != original.carriedLightNearCutoff, "carried cutoff can be toggled independently");
-						click(shadowControls.at("Skip a light's own flame holder").center, draw);
+						clickShadowControl("Skip a light's own flame holder", draw);
 						require(shadows.settings.ShadowCulling.skipFlameEnclosure != original.skipFlameEnclosure, "flame-holder shadows can be toggled independently");
-						click(shadowControls.at("Sun shadows").center, draw);
+						clickShadowControl("Cull small sun shadows", draw);
 						require(shadows.settings.ShadowCulling.sun != original.sun, "native shadow controls remain editable without SPS");
-						click(shadowControls.at("Small actor part shadows").center, draw);
+						require(shadowControls.at("Sun shadow distance").disabled && shadowControls.at("Sun shadow radius limit").disabled && shadowControls.at("Sun shadow angular limit").disabled,
+							"Sun culling toggle greys only its dependent sliders");
+						require(!shadowControls.at("Point shadow distance").disabled && !shadowControls.at("Small part radius").disabled, "Other shadow groups remain editable with sun culling off");
+						clickShadowControl("Cull small point-light shadows", draw);
+						require(shadowControls.at("Point shadow distance").disabled && !shadowControls.at("Include indoor point-light shadows").disabled && !shadowControls.at("Near-light shadow fast path").disabled,
+							"Shared indoor coverage and fast path remain independent of world-object point-light culling");
+						clickShadowControl("Cull distant character shadows", draw);
+						require(shadowControls.at("Character shadow distance").disabled && !shadowControls.at("Small part radius").disabled, "Small parts remain independent of distant-character culling");
+						clickShadowControl("Cull small character-part shadows", draw);
 						require(shadows.settings.ShadowCulling.smallActorParts != original.smallActorParts, "actor-part culling can be toggled independently");
+						require(shadowControls.at("Small part radius").disabled && shadowControls.at("Small part cutoff distance").disabled && shadowControls.at("Small part return distance").disabled,
+							"Small-part toggle greys all of its sliders without losing their values");
+						require(shadows.settings.ShadowCulling.actorPartRadiusCentimeters == original.actorPartRadiusCentimeters &&
+									shadows.settings.ShadowCulling.actorPartDistanceMeters == original.actorPartDistanceMeters &&
+									shadows.settings.ShadowCulling.actorPartReturnDistanceMeters == original.actorPartReturnDistanceMeters,
+							"Disabling small-part culling preserves slider preferences");
 					}
 				}
 			}
@@ -2983,13 +3073,13 @@ int main()
 				noticeShadows.Draw();
 			};
 			frame(drawShadowNotice);
-			const auto shadowPosition = shadowControls.at("Sun shadows").center;
+			const auto shadowPosition = shadowControls.at("Cull small sun shadows").center;
 			available = false;
 			failure = "Shadow resources unavailable. A long failure explanation must stay in the header tooltip rather than moving controls.";
 			frame(drawShadowNotice);
-			require(shadowControls.at("Sun shadows").center.y == shadowPosition.y,
+			require(shadowControls.at("Cull small sun shadows").center.y == shadowPosition.y,
 				"Native shadow failure feedback must not move the controls");
-			require(shadowControls.at("Sun shadows").disabled && !shadowControls.at("Enable Point Light Contact Shadows").disabled,
+			require(shadowControls.at("Cull small sun shadows").disabled && !shadowControls.at("Enable Point Light Contact Shadows").disabled,
 				"Native shadow failure leaves independent contact shadows editable");
 			failure.clear();
 			available = true;
@@ -3001,8 +3091,7 @@ int main()
 				DrawSettings(tuned, true);
 			};
 			const auto enter = [&](const char* label, const char* text) {
-				frame(draw);
-				frame(draw);
+				revealShadowControl(label, draw);
 				const auto bounds = Util::controls.at(std::format("Adjust {}. Double-click the value to enter a number.", label));
 				io.AddKeyEvent(ImGuiMod_Ctrl, true);
 				click({ bounds.Min.x + 30, bounds.Min.y + ImGui::GetFrameHeight() * .5f }, draw);
@@ -3044,6 +3133,8 @@ int main()
 			require(!tuned.ActorPartsEnabled() && tuned.actorPartReturnDistanceMeters == 0, "Zero return slider disables the policy");
 			frame(draw);
 			require(tuned.smallActorParts, "Editing part distances preserves the default-on toggle");
+			frame([] { ImGui::SetScrollY(0); });
+			frame([] {});
 		}
 		bool checked = true;
 		bool checkboxDisabled = false;

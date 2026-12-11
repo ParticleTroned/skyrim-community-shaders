@@ -11,6 +11,7 @@
 #if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 #	include "Diagnostics/GpuCrashDiagnostics.h"
 #	include "Globals.h"
+#	include "Profiler.h"
 #endif
 
 namespace CSX::RenderMap
@@ -29,6 +30,47 @@ namespace CSX::RenderMap
 		{
 			return a_generation != 0 && GetRuntime().IsCapturing(a_generation);
 		}
+
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+		class SampledGpuDrawScope
+		{
+		public:
+			SampledGpuDrawScope(ID3D11DeviceContext* a_context, std::uint64_t a_generation) noexcept
+			{
+				if (!a_context || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE ||
+					a_context != globals::d3d::context || !CaptureCurrent(a_generation) ||
+					!globals::profiler || !globals::profiler->IsEnabled())
+					return;
+				const auto frame = GetRuntime().GetThreadFrameContext().cpuFrame;
+				if (frame == kUnknownFrame)
+					return;
+				static thread_local std::uint64_t lastFrame = kUnknownFrame;
+				static thread_local std::uint32_t ordinal = 0;
+				static thread_local std::uint32_t accepted = 0;
+				if (frame != lastFrame) {
+					lastFrame = frame;
+					ordinal = 0;
+					accepted = 0;
+				}
+				if ((++ordinal % 128u) != 0 || accepted >= 8u)
+					return;
+				globals::profiler->RequestCapture(Profiler::CaptureMode::Both);
+				if (globals::profiler->BeginPass("RenderMap::SampledDrawDispatch", false))
+					profiler = globals::profiler;
+				if (profiler)
+					++accepted;
+			}
+			~SampledGpuDrawScope()
+			{
+				if (profiler)
+					profiler->EndPass(false);
+			}
+			SampledGpuDrawScope(const SampledGpuDrawScope&) = delete;
+			SampledGpuDrawScope& operator=(const SampledGpuDrawScope&) = delete;
+		private:
+			Profiler* profiler{ nullptr };
+		};
+#endif
 
 		// Bootstrap queries require both the retained scope and its accepting session.
 		bool MetadataCurrent(std::uint64_t a_generation, bool a_bootstrap) noexcept
@@ -917,6 +959,15 @@ namespace CSX::RenderMap
 				UINT a_startInstanceLocation)
 			{
 				const auto call = GetRuntime().BeginContextCall();
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawIndexedInstanced, a_indexCountPerInstance, a_instanceCount,
 					a_startIndexLocation, PackSignedAndUnsigned(a_baseVertexLocation, a_startInstanceLocation));
@@ -961,6 +1012,9 @@ namespace CSX::RenderMap
 				UINT a_instanceCount, UINT a_startVertexLocation, UINT a_startInstanceLocation)
 			{
 				const auto call = GetRuntime().BeginContextCall();
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawInstanced, a_vertexCountPerInstance, a_instanceCount,
 					a_startVertexLocation, a_startInstanceLocation);
@@ -976,6 +1030,9 @@ namespace CSX::RenderMap
 			static void thunk(ID3D11DeviceContext* a_context)
 			{
 				const auto call = GetRuntime().BeginContextCall();
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
 				RecordDrawWithEffectiveState(a_context, call.Generation(), DrawOperation::kDrawAuto);
 				call.InvokeNative(func, a_context);
 				ObservePostProcessingState(a_context, false, true, call.Generation());
@@ -989,6 +1046,9 @@ namespace CSX::RenderMap
 				UINT a_alignedByteOffset)
 			{
 				const auto call = GetRuntime().BeginContextCall();
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawIndexedInstancedIndirect,
 					reinterpret_cast<std::uintptr_t>(a_argumentBuffer), a_alignedByteOffset);
@@ -1004,6 +1064,9 @@ namespace CSX::RenderMap
 				UINT a_alignedByteOffset)
 			{
 				const auto call = GetRuntime().BeginContextCall();
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawInstancedIndirect,
 					reinterpret_cast<std::uintptr_t>(a_argumentBuffer), a_alignedByteOffset);
@@ -1043,6 +1106,9 @@ namespace CSX::RenderMap
 				UINT a_threadGroupCountY, UINT a_threadGroupCountZ)
 			{
 				const auto call = GetRuntime().BeginContextCall();
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
 				RecordDispatchWithEffectiveState(a_context, call.Generation(),
 					DispatchOperation::kDispatch, a_threadGroupCountX, a_threadGroupCountY,
 					a_threadGroupCountZ);
@@ -1061,6 +1127,9 @@ namespace CSX::RenderMap
 				UINT a_alignedByteOffset)
 			{
 				const auto call = GetRuntime().BeginContextCall();
+#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
+				const SampledGpuDrawScope gpuSample(a_context, call.Generation());
+#endif
 				RecordDispatchWithEffectiveState(a_context, call.Generation(),
 					DispatchOperation::kDispatchIndirect,
 					reinterpret_cast<std::uintptr_t>(a_argumentBuffer), a_alignedByteOffset);

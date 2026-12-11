@@ -490,7 +490,12 @@ private:
 
 	bool Captures(CaptureMode a_mode) const
 	{
-		return (static_cast<uint8_t>(activeCaptureMode) & static_cast<uint8_t>(a_mode)) != 0;
+		auto active = static_cast<uint8_t>(activeCaptureMode);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		if (IsRenderMapCaptureActive())
+			active |= static_cast<uint8_t>(CaptureMode::Both);
+#endif
+		return (active & static_cast<uint8_t>(a_mode)) != 0;
 	}
 	void LatchCaptureRequest();
 	bool BeginFallbackCpuPass(std::string_view name, bool fireCallbacks);

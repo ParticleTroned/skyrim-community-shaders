@@ -351,8 +351,12 @@ void Profiler::SetRenderMapCaptureActive(bool active)
 {
 	if (!initialized) return;
 	renderMapCaptureActive.store(active, std::memory_order_release);
-	if (active) RequestCapture(CaptureMode::Both);
-	else if (!IsUserEnabled()) {
+	if (active) {
+		// A RenderMap capture can begin mid-frame; allow the first pass to open
+		// the existing timestamp/disjoint query interval immediately.
+		captureActive.store(true, std::memory_order_release);
+		RequestCapture(CaptureMode::Both);
+	} else if (!IsUserEnabled()) {
 		captureRequested.store(false, std::memory_order_release);
 		captureActive.store(false, std::memory_order_release);
 		UpdateGpuCaptureEpoch(false);

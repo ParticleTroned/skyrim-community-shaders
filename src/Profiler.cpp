@@ -435,11 +435,17 @@ void Profiler::LatchCaptureRequest()
 	renderTargetFrameUnavailable = false;
 	gpuAcquisitionBlocked = false;
 	const auto requested = captureRequested.exchange(0, std::memory_order_acq_rel);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	const auto effectiveRequest = static_cast<std::uint8_t>(
+		requested | (IsRenderMapCaptureActive() ? static_cast<std::uint8_t>(CaptureMode::Both) : 0u));
+#else
+	const auto effectiveRequest = requested;
+#endif
 	activeCaptureMode = (IsUserEnabled()
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		|| IsRenderMapCaptureActive()
 #endif
-		) ? static_cast<CaptureMode>(requested) : CaptureMode::None;
+		) ? static_cast<CaptureMode>(effectiveRequest) : CaptureMode::None;
 	if (frameObserver && IsUserEnabled() && frameObserver->WantsCapture())
 		activeCaptureMode = CaptureMode::Both;
 	activeCaptureSessionId = IsUserEnabled() && boundedCapture.state == CaptureSessionState::Running &&

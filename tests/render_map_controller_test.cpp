@@ -964,6 +964,55 @@ namespace
 		std::filesystem::remove_all(root);
 	}
 
+	void TestEventGpuTimingArtifactAlignment()
+	{
+		const auto root = std::filesystem::temp_directory_path() /
+		                  std::format("csx-render-map-event-gpu-timing-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+		CaptureController controller;
+		CaptureDescriptor descriptor;
+		Check(controller.Start(Config(), descriptor) == ControlStatus::kSuccess, "event timing capture did not start");
+		auto& runtime = GetRuntime();
+		runtime.SetImmediateContext(0xC000);
+		const auto sampledSequence = runtime.RecordDraw(0xC000, DrawOperation::kDraw, 3);
+		const auto unsampledSequence = runtime.RecordDraw(0xC000, DrawOperation::kDrawIndexed, 6);
+		Check(sampledSequence != kUnknownFrame && unsampledSequence != kUnknownFrame && sampledSequence != unsampledSequence,
+			"Runtime did not return unique published draw-event sequences");
+		std::shared_ptr<const CompletedCapture> capture;
+		Check(controller.Stop(descriptor.captureId, capture) == ControlStatus::kSuccess && capture,
+			"event timing capture did not stop");
+		auto context = ArtifactContext(root);
+		context.extensions["csx.renderMapEventGpuTimings"] = {
+			{ "availability", "observed" },
+			{ "alignment", "exact-render-map-event-sequence" },
+			{ "truncated", false },
+			{ "events", json::array({
+				{ { "eventSequence", sampledSequence }, { "availability", "observed" }, { "gpuMilliseconds", 0.25f }, { "profilerFrame", 12 } },
+			}) },
+		};
+		const auto bundle = WriteCaptureArtifacts(*capture, context, 42);
+		Check(bundle.success, "event timing artifact write failed");
+		std::ifstream stream(bundle.directory / "events.jsonl");
+		Check(stream.is_open(), "event timing JSONL could not be opened");
+		std::string line;
+		nlohmann::json sampled;
+		nlohmann::json unsampled;
+		while (std::getline(stream, line)) {
+			const auto event = nlohmann::json::parse(line);
+			if (event.value("sequence", std::uint64_t{ 0 }) == sampledSequence)
+				sampled = event;
+			if (event.value("sequence", std::uint64_t{ 0 }) == unsampledSequence)
+				unsampled = event;
+		}
+		Check(sampled["execution"]["gpuTiming"]["availability"] == "observed" &&
+				  sampled["execution"]["gpuTiming"]["eventSequence"] == sampledSequence &&
+				  sampled["execution"]["gpuTiming"]["gpuMilliseconds"] == 0.25f,
+			"sampled GPU duration was not joined to its exact RenderMap draw event");
+		Check(unsampled["execution"]["gpuTiming"]["availability"] == "not-sampled",
+			"unsampled draw was not explicitly distinguished from a missing event");
+		stream.close();
+		std::filesystem::remove_all(root);
+	}
+
 	void TestDurableArtifacts()
 	{
 		const auto testDirectory = std::filesystem::temp_directory_path() /
@@ -1243,6 +1292,7 @@ int main()
 		TestSemanticIdentitySerialization();
 		TestDeferredCommandSerialization();
 		TestPreparedArtifactPublication();
+		TestEventGpuTimingArtifactAlignment();
 		TestDurableArtifacts();
 		TestGapArtifact();
 		return 0;

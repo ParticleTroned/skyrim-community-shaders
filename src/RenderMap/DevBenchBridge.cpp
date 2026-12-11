@@ -49,8 +49,8 @@ namespace
 	}
 
 	constexpr std::uint32_t kContractMajor = 1;
-	constexpr std::uint32_t kContractMinor = 24;
-	constexpr std::uint32_t kSchemaRevision = 26;
+	constexpr std::uint32_t kContractMinor = 25;
+	constexpr std::uint32_t kSchemaRevision = 27;
 	using namespace CSX::RenderMap::DevBenchBounds;
 	constexpr auto kPlannedEventKinds =
 		CSX::RenderMap::EventKindBit(CSX::RenderMap::EventKind::kFrameBegin) |
@@ -314,12 +314,14 @@ namespace
 				{ "eventSchemas", json(CSX::RenderMap::PayloadSchemaNames::kAll) },
 				{ "shaderMetadata", BuildShaderMetadataStatus() },
 				{ "gpuTiming", {
-								{ "passScopes", "existing CS_GPU_PASS scopes when CSX Profiler is enabled" },
+								{ "passScopes", "existing CS_GPU_PASS scopes plus event-specific immediate draw/dispatch intervals" },
 								{ "nativeShadowScopes", json::array({ "directional", "spot", "omnidirectional" }) },
-								{ "drawDispatchSampling", { { "context", "immediate-only" }, { "interval", 128 }, { "maximumSamplesPerProfilerFrame", 8 }, { "aggregation", "RenderMap::SampledDrawDispatch" } } },
-								{ "artifact", "capture-manifest extensions csx.profilerTimingSnapshot" },
-								{ "alignment", "latest resolved profiler frame at stop; not event-aligned" },
-								{ "requiresProfilerEnabled", true },
+								{ "drawDispatchSampling", { { "context", "immediate-only" }, { "interval", 128 }, { "maximumSamplesPerProfilerFrame", 8 }, { "alignment", "exact RenderMap event sequence" }, { "duration", "inclusive GPU interval around native call" } } },
+								{ "artifact", "events.jsonl execution.gpuTiming plus manifest extension csx.renderMapEventGpuTimings; csx.profilerTimingSnapshot is supplementary aggregate history" },
+								{ "alignment", "sampled draw/dispatch timings are event-aligned; other event kinds are not standalone GPU work; aggregate history remains unaligned" },
+								{ "requiresProfilerEnabled", false },
+								{ "minimumCaptureFrames", 0 },
+								{ "queryDrain", "stop may return gpu-timing-draining; retry stop with the same captureId after subsequent rendered frames" },
 								{ "additionalInstrumentationCompiledOut", true },
 							} } },
 				{ "eventKinds", CSX::RenderMap::SerializeEventKindMask(kSelectableEventKinds) },

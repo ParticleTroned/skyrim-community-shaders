@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -37,10 +38,24 @@ namespace logger
 }
 namespace Util
 {
+	struct SpidComponents
+	{
+		uint32_t localFormId = 0;
+		std::string pluginName;
+	};
+	SpidComponents ParseSpid(const std::string&);
 	bool IEquals(const std::string& left, const std::string& right) { return _stricmp(left.c_str(), right.c_str()) == 0; }
 }
+#include "ui_spid_parse.h"
 namespace Util::FileHelpers
 {
+	enum class JsonFileReadResult
+	{
+		Success,
+		NotFound,
+		Error
+	};
+#include "ui_json_read.h"
 	int directWriteAttempts = 0;
 	bool WriteTextFileDirect(const std::filesystem::path&, std::string_view, std::string&)
 	{
@@ -204,6 +219,42 @@ static void CheckEditorScale()
 	editor.SanitizeSettings();
 	Require(editor.settings.editorUIScale == 1.0f, "non-finite editor scale falls back to 100 percent");
 }
+static void CheckInputBoundaries()
+{
+	for (const auto* invalid : { "12junk~Skyrim.esm", "-1~A.esp", "+1", " 1", "1~", "1~A~B", "100000000", "0x", "" })
+		Require(Util::ParseSpid(invalid).localFormId == 0, "malformed IDs must not resolve a partial form");
+	const auto valid = Util::ParseSpid("0X12ab~Skyrim.esm");
+	Require(valid.localFormId == 0x12AB && valid.pluginName == "Skyrim.esm", "valid portable IDs retain their plugin");
+	Require(Util::ParseSpid("FFFFFFFF").localFormId == 0xFFFFFFFF, "bare full-width IDs remain supported");
+	for (const auto* empty : { ".", "..", " - . ", "...", "---" })
+		Require(Util::FileHelpers::SanitizeFileName(empty).empty(), "trimmed dot-only names must be rejected");
+	for (const std::string character : { "\xC3\xA9", "\xE6\xBC\xA2", "\xF0\x9F\x98\x80" }) {
+		for (std::size_t prefix = 251; prefix < 256; ++prefix) {
+			const auto original = std::string(prefix, 'x') + character + "tail";
+			const auto result = Util::FileHelpers::SanitizeFileName(original);
+			const auto expectedSize = prefix + character.size() <= 255 ? 255 : prefix;
+			Require(result == original.substr(0, expectedSize), "truncation preserves a complete UTF-8 prefix");
+		}
+	}
+	const auto directory = std::filesystem::temp_directory_path() / std::format("csx-bounded-read-{}-{}", GetCurrentProcessId(), GetTickCount64());
+	std::filesystem::create_directories(directory);
+	const auto file = directory / "input.json";
+	const auto write = [&](const std::string& bytes) { std::ofstream out(file, std::ios::binary | std::ios::trunc); out << bytes; };
+	json result = { { "retained", true } };
+	std::string error;
+	write("{\"ok\":1}");
+	Require(Util::FileHelpers::ReadJsonFile(file, result, error, 8) == Util::FileHelpers::JsonFileReadResult::Success && result["ok"] == 1, "exact-limit JSON succeeds");
+	const auto previous = result;
+	for (const auto& bytes : { std::string("{\"ok\":1} "), std::string("{broken}"), std::string("{} junk") }) {
+		write(bytes);
+		Require(Util::FileHelpers::ReadJsonFile(file, result, error, 8) == Util::FileHelpers::JsonFileReadResult::Error && result == previous && !error.empty(), "oversize or malformed reads preserve the previous document");
+	}
+	Require(Util::FileHelpers::ReadJsonFile(file, result, error, (std::numeric_limits<std::size_t>::max)()) == Util::FileHelpers::JsonFileReadResult::Error, "overflowing limits fail before allocation");
+	std::filesystem::remove(file);
+	Require(Util::FileHelpers::ReadJsonFile(file, result, error, 8) == Util::FileHelpers::JsonFileReadResult::NotFound && result == previous, "missing input retains prior state");
+	std::filesystem::remove(directory);
+}
+
 int main()
 {
 	try {
@@ -211,6 +262,7 @@ int main()
 		CheckAtomicJsonWrites();
 		CheckMarkers();
 		CheckEditorScale();
+		CheckInputBoundaries();
 		std::cout << "UI persistence regressions passed\n";
 		return 0;
 	} catch (const std::exception& error) {

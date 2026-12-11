@@ -78,6 +78,7 @@ private:
 		bool isSpotlight = false;
 		bool hasPosition = false;
 		RE::NiPoint3 position = {};
+		float sortDistanceSquared = 0.0f;
 
 		bool operator==(const LightInfo& other) const noexcept
 		{

@@ -35,6 +35,7 @@ public:
 private:
 	void MarkSavedState() override { originalSettings = settings; }
 	void LoadFromGameSettings();
+	void RestartStaleSkyEffect(bool recordChanged) const;
 
 	struct Settings
 	{

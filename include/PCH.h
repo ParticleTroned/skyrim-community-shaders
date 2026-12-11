@@ -86,13 +86,18 @@ namespace stl
 	}
 
 	template <class T>
-	long detour_thunk(REL::RelocationID a_relId)
+	long detour_thunk(std::uintptr_t address)
 	{
-		const auto address = a_relId.address();
 		const auto result = Util::InstallDetour(address, reinterpret_cast<PVOID*>(&T::func), reinterpret_cast<PVOID>(T::thunk));
 		if (result.error != NO_ERROR)
 			SKSE::log::error("[Hooks] Detour attach failed at 0x{:X} (error {})", address, result.error);
 		return result.error;
+	}
+
+	template <class T>
+	long detour_thunk(REL::RelocationID a_relId)
+	{
+		return detour_thunk<T>(a_relId.address());
 	}
 
 	template <class T>

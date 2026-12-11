@@ -21,6 +21,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -3118,6 +3119,20 @@ void LightEditor::SortLights()
 	if (filterOption == FilterOption::OtherLights && (sortOption == SortOption::FormID || sortOption == SortOption::EditorID))
 		sortOption = SortOption::None;
 
+	const auto identityLess = [](const LightInfo& a, const LightInfo& b) {
+		if (a.id != b.id)
+			return a.id < b.id;
+		if (a.index != b.index)
+			return a.index < b.index;
+		return std::less<const void*>{}(a.ptr, b.ptr);
+	};
+	const auto sortBy = [&](auto&& compare) {
+		std::ranges::sort(lights, [&](const LightInfo& a, const LightInfo& b) {
+			const int order = compare(a, b);
+			return order ? order < 0 : identityLess(a, b);
+		});
+	};
+
 	switch (sortOption) {
 	case SortOption::Distance:
 		{
@@ -3125,21 +3140,22 @@ void LightEditor::SortLights()
 			if (!player)
 				break;
 			const auto playerPos = player->GetPosition();
-			std::ranges::sort(lights, [&](const LightInfo& a, const LightInfo& b) {
-				if (a.hasPosition != b.hasPosition)
-					return a.hasPosition;
-				return a.position.GetSquaredDistance(playerPos) < b.position.GetSquaredDistance(playerPos);
+			// Measure once per row; invalid and missing positions sort after finite distances.
+			for (auto& light : lights) {
+				const auto distance = light.hasPosition ? light.position.GetSquaredDistance(playerPos) : std::numeric_limits<float>::infinity();
+				light.sortDistanceSquared = std::isfinite(distance) ? distance : std::numeric_limits<float>::infinity();
+			}
+			sortBy([](const LightInfo& a, const LightInfo& b) {
+				return a.sortDistanceSquared < b.sortDistanceSquared ? -1 : (a.sortDistanceSquared > b.sortDistanceSquared ? 1 : 0);
 			});
 			break;
 		}
 	case SortOption::FormID:
-		std::ranges::sort(lights, [](const LightInfo& a, const LightInfo& b) {
-			return std::tie(a.id, a.index) < std::tie(b.id, b.index);
-		});
+		std::ranges::sort(lights, identityLess);
 		break;
 	case SortOption::EditorID:
-		std::ranges::sort(lights, [](const LightInfo& a, const LightInfo& b) {
-			return a.name < b.name;
+		sortBy([](const LightInfo& a, const LightInfo& b) {
+			return a.name.compare(b.name);
 		});
 		break;
 	case SortOption::None:

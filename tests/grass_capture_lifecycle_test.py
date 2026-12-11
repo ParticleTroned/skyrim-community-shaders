@@ -17,7 +17,8 @@ class GrassCaptureLifecycleTests(unittest.TestCase):
     def test_direct_loader_tracks_models_and_retains_failure_fallback(self):
         source = (ROOT / "src/Features/GrassOptimizations/GrassBucketRenderer.cpp").read_text(encoding="utf-8")
         pch = (ROOT / "include/PCH.h").read_text(encoding="utf-8")
-        detour = "template <class T>\n" + block(pch, "long detour_thunk(")
+        detour = "\n".join("template <class T>\n" + block(pch, signature) for signature in (
+            "long detour_thunk(std::uintptr_t", "long detour_thunk(REL::RelocationID"))
         hook = block(source, "struct ModelHook") + ";"
         install = block(source, "void GrassBucketRenderer::InstallHooks(")
         model_setup = install[install.index("const auto modelHookError"):install.rindex("}")]

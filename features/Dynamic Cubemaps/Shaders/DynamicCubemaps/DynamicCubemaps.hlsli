@@ -82,7 +82,7 @@ namespace DynamicCubemaps
 	}
 
 #	if defined(SKYLIGHTING)
-	float3 GetDynamicCubemapSpecularIrradianceInternal(float2 uv, float3 N, float3 VN, float3 V, float roughness, float3 R, sh2 skylighting)
+	float3 GetDynamicCubemapSpecularIrradianceInternal(float2 uv, float3 N, float3 VN, float3 V, float roughness, float3 R, sh2 skylighting, float skylightingFadeOut)
 #	else
 	float3 GetDynamicCubemapSpecularIrradianceInternal(float2 uv, float3 N, float3 VN, float3 V, float roughness, float3 R)
 #	endif
@@ -117,10 +117,10 @@ namespace DynamicCubemaps
 #		if defined(SKYLIGHTING)
 			if (!SharedData::InInterior) {
 				sh2 specularLobe = SphericalHarmonics::FauxSpecularLobe(N, V, roughness);
-				skylightingSpecular = Skylighting::EvaluateSpecular(skylighting, specularLobe);
+				skylightingSpecular = Skylighting::EvaluateSpecular(skylighting, specularLobe, skylightingFadeOut);
 #			if defined(IBL)
 				if (SharedData::iblSettings.EnableIBL && SharedData::iblSettings.DALCMode == 3) {
-					skylightingVisibility = Skylighting::EvaluateVisibility(skylighting);
+					skylightingVisibility = Skylighting::EvaluateVisibility(skylighting, skylightingFadeOut);
 				}
 #			endif
 			} else {
@@ -141,14 +141,14 @@ namespace DynamicCubemaps
 	}
 
 #	if defined(SKYLIGHTING)
-	float3 GetDynamicCubemapSpecularIrradiance(float2 uv, float3 N, float3 VN, float3 V, float roughness, sh2 skylighting)
+	float3 GetDynamicCubemapSpecularIrradiance(float2 uv, float3 N, float3 VN, float3 V, float roughness, sh2 skylighting, float skylightingFadeOut)
 	{
-		return GetDynamicCubemapSpecularIrradianceInternal(uv, N, VN, V, roughness, reflect(-V, N), skylighting);
+		return GetDynamicCubemapSpecularIrradianceInternal(uv, N, VN, V, roughness, reflect(-V, N), skylighting, skylightingFadeOut);
 	}
 
-	float3 GetDynamicCubemapSpecularIrradianceBiased(float2 uv, float3 N, float3 VN, float3 V, float roughness, float3 sampleDirection, sh2 skylighting)
+	float3 GetDynamicCubemapSpecularIrradianceBiased(float2 uv, float3 N, float3 VN, float3 V, float roughness, float3 sampleDirection, sh2 skylighting, float skylightingFadeOut)
 	{
-		return GetDynamicCubemapSpecularIrradianceInternal(uv, N, VN, V, roughness, normalize(sampleDirection), skylighting);
+		return GetDynamicCubemapSpecularIrradianceInternal(uv, N, VN, V, roughness, normalize(sampleDirection), skylighting, skylightingFadeOut);
 	}
 #	else
 	float3 GetDynamicCubemapSpecularIrradiance(float2 uv, float3 N, float3 VN, float3 V, float roughness)
@@ -163,7 +163,7 @@ namespace DynamicCubemaps
 #	endif
 
 #	if defined(SKYLIGHTING)
-	float3 GetDynamicCubemap(float3 N, float3 VN, float3 V, float roughness, float3 F0, sh2 skylighting)
+	float3 GetDynamicCubemap(float3 N, float3 VN, float3 V, float roughness, float3 F0, sh2 skylighting, float skylightingFadeOut)
 #	else
 	float3 GetDynamicCubemap(float3 N, float3 VN, float3 V, float roughness, float3 F0)
 #	endif
@@ -199,10 +199,10 @@ namespace DynamicCubemaps
 #		if defined(SKYLIGHTING)
 		if (!SharedData::InInterior) {
 			sh2 specularLobe = SphericalHarmonics::FauxSpecularLobe(N, V, roughness);
-			skylightingSpecular = Skylighting::EvaluateSpecular(skylighting, specularLobe);
+			skylightingSpecular = Skylighting::EvaluateSpecular(skylighting, specularLobe, skylightingFadeOut);
 #			if defined(IBL)
 			if (SharedData::iblSettings.EnableIBL && SharedData::iblSettings.DALCMode == 3) {
-				skylightingVisibility = Skylighting::EvaluateVisibility(skylighting);
+				skylightingVisibility = Skylighting::EvaluateVisibility(skylighting, skylightingFadeOut);
 			}
 #			endif
 		} else {

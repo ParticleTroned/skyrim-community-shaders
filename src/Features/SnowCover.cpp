@@ -14,6 +14,7 @@
 #include "Utils/Finite.h"
 #include "Utils/Serialize.h"
 #include "Utils/StringUtils.h"
+#include "Utils/TexturePath.h"
 #include "Wetterness/SnowMelt.h"
 #include <DirectXTex.h>
 
@@ -405,10 +406,24 @@ bool SnowCover::LoadTextures()
 {
 	const auto basePath = Util::PathHelpers::GetShadersPath() / "SnowCover";
 	const auto dataPath = Util::PathHelpers::GetDataPath();
+	struct LoadedTexture
+	{
+		std::string path;
+		bool legacyLandscapeColor = false;
+		winrt::com_ptr<ID3D11ShaderResourceView> view;
+	};
+	std::array<LoadedTexture, std::tuple_size_v<decltype(views)>> sharedTextures{};
+	size_t sharedTextureCount = 0;
 	auto load = [&](const std::filesystem::path& path, std::string_view name, Util::HeightMap* heightMap = nullptr, bool legacyLandscapeColor = false) {
 		winrt::com_ptr<ID3D11ShaderResourceView> view;
 		try {
-			const auto resourcePath = path.lexically_relative(dataPath).make_preferred().string();
+			auto resourcePath = path.lexically_relative(dataPath).make_preferred().string();
+			// Height maps require their CPU decode even when a GPU view already exists.
+			if (!heightMap)
+				for (size_t i = 0; i < sharedTextureCount; ++i)
+					if (sharedTextures[i].legacyLandscapeColor == legacyLandscapeColor &&
+						Util::ResourcePathEqual{}(sharedTextures[i].path, resourcePath))
+						return sharedTextures[i].view;
 			DirectX::ScratchImage image;
 			DX::ThrowIfFailed(Util::LoadDDSImageFromResource(resourcePath.c_str(), image));
 			if (legacyLandscapeColor) {
@@ -420,6 +435,10 @@ bool SnowCover::LoadTextures()
 			view = Util::CreateDDSTextureFromImage(globals::d3d::device, image, std::format("SnowCover::{}", name).c_str());
 			if (heightMap && !Util::LoadR8HeightMapFromDDS(image, *heightMap))
 				logger::warn("Snow Cover: CPU altitude queries disabled; {} requires R8_UNORM or BC4_UNORM", path.generic_string());
+			if (!heightMap && sharedTextureCount < sharedTextures.size()) {
+				sharedTextures[sharedTextureCount] = { std::move(resourcePath), legacyLandscapeColor, view };
+				++sharedTextureCount;
+			}
 		} catch (const std::exception& error) {
 			logger::warn("Snow Cover: could not load {}: {}", path.generic_string(), error.what());
 		}

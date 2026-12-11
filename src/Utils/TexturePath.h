@@ -56,13 +56,11 @@ namespace Util
 	};
 
 	/** Compares ASCII case and separators without allocating or changing non-ASCII bytes. */
-	struct TexturePathEqual
+	struct ResourcePathEqual
 	{
 		using is_transparent = void;
 		bool operator()(std::string_view left, std::string_view right) const noexcept
 		{
-			left = TexturePathDetail::Relative(left);
-			right = TexturePathDetail::Relative(right);
 			if (left.size() != right.size())
 				return false;
 			if (left == right)
@@ -71,6 +69,16 @@ namespace Util
 				if (TexturePathDetail::Fold(static_cast<unsigned char>(left[i])) != TexturePathDetail::Fold(static_cast<unsigned char>(right[i])))
 					return false;
 			return true;
+		}
+	};
+
+	/** Compares texture aliases, including optional Data/textures prefixes. */
+	struct TexturePathEqual
+	{
+		using is_transparent = void;
+		bool operator()(std::string_view left, std::string_view right) const noexcept
+		{
+			return ResourcePathEqual{}(TexturePathDetail::Relative(left), TexturePathDetail::Relative(right));
 		}
 	};
 

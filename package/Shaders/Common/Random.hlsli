@@ -253,6 +253,13 @@ namespace Random
 		return frac(seed + idx * float2(0.245122333753, 0.430159709002));
 	}
 
+	/// Returns a whole-texel offset so temporal filters can resolve tiled dither.
+	float2 TemporalTileOffset(uint frame, float tileSize)
+	{
+		// Bound the float conversion to preserve fractional precision in long sessions.
+		return floor(R2Sequence(frame & 4095u) * tileSize);
+	}
+
 	float3 R3Sequence(float idx, float3 seed = 0)
 	{
 		return frac(seed + idx * float3(0.8191725133961, 0.6710436067038, 0.5497004779019));

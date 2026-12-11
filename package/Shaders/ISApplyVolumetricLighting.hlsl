@@ -1,5 +1,6 @@
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
+#include "Common/Random.hlsli"
 #include "Common/ReverseZ.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/VR.hlsli"
@@ -62,12 +63,16 @@ PS_OUTPUT main(PS_INPUT input)
 	float vl = g_IntensityX_TemporalY.x * VLTex.SampleLevel(VLSampler, float3(volumeUV, repartition), 0).x;
 
 	// Dither must repeat within each eye at the active render resolution.
-	static const float kNoiseScale = 1.0 / 8.0;
+	static const float kNoiseTileSize = 8.0;
+	static const float kNoiseScale = 1.0 / kNoiseTileSize;
 	float2 noisePosition = Stereo::EyeStableNoiseCoord(input.Position.xy,
 		SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy);
 #	ifdef VR
 	// UV roundoff must not shift bilinear noise samples off their texel centers.
 	noisePosition = floor(noisePosition) + 0.5;
+#	endif
+	noisePosition += Random::TemporalTileOffset(SharedData::FrameCount, kNoiseTileSize);
+#	ifdef VR
 	// The one-pixel sampling footprint must remain constant across the eye seam.
 	float noiseGrad = 0.03125 * NoiseGradSamplerTex.SampleGrad(NoiseGradSamplerSampler, kNoiseScale * noisePosition,
 													   float2(kNoiseScale, 0), float2(0, kNoiseScale))

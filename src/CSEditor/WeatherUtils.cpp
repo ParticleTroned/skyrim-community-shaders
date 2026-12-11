@@ -3,10 +3,20 @@
 #include "PaletteWindow.h"
 #include "Utils/GameAssetPath.h"
 #include "Utils/UI.h"
+#include "imgui_internal.h"
 
 #include <cassert>
 #include <cmath>
 #include <filesystem>
+
+bool WidgetFactory::IsWidgetFocused(const Widget& widget)
+{
+	const auto* context = ImGui::GetCurrentContext();
+	if (!widget.IsOpen() || !context || !context->NavWindow)
+		return false;
+	const auto* window = ImGui::FindWindowByName(widget.GetWindowTitle().c_str());
+	return window && context->NavWindow->RootWindow == window->RootWindow;
+}
 
 namespace WeatherUtils::TexturePath
 {

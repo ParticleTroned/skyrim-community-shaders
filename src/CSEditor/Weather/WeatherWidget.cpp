@@ -2173,25 +2173,17 @@ std::vector<Widget::SearchResult> WeatherWidget::CollectSearchableSettings() con
 
 ID3D11ShaderResourceView* WeatherWidget::GetCloudTexture(int layerIndex)
 {
-	if (auto it = cloudTextureCache.find(layerIndex); it != cloudTextureCache.end()) {
-		return it->second.get();
-	}
-
-	const auto& texturePath = settings.clouds[layerIndex].texturePath;
-	if (texturePath.empty()) {
+	if (layerIndex < 0 || layerIndex >= TESWeather::kTotalLayers || !globals::d3d::device)
 		return nullptr;
-	}
-
-	std::string resourcePath = WeatherUtils::TexturePath::BuildResourcePath(texturePath);
-	if (resourcePath.empty())
-		return nullptr;
-
-	winrt::com_ptr<ID3D11ShaderResourceView> srv;
-	ImVec2 textureSize;
-
-	if (Util::LoadDDSTextureFromFile(globals::d3d::device, resourcePath.c_str(), srv.put(), textureSize)) {
-		return cloudTextureCache.emplace(layerIndex, std::move(srv)).first->second.get();
-	}
-
-	return nullptr;
+	if (!cloudPreviewCache)
+		cloudPreviewCache = std::make_unique<CSXEditor::CloudPreviewCache<winrt::com_ptr<ID3D11ShaderResourceView>, TESWeather::kTotalLayers>>();
+	const auto* view = cloudPreviewCache->Get(layerIndex, settings.clouds[layerIndex].texturePath, static_cast<std::uint32_t>(ImGui::GetFrameCount()),
+		WeatherUtils::TexturePath::BuildResourcePath, [](const std::string& path) {
+			winrt::com_ptr<ID3D11ShaderResourceView> srv;
+			ImVec2 textureSize;
+			if (!Util::LoadDDSTextureFromFile(globals::d3d::device, path.c_str(), srv.put(), textureSize))
+				srv = nullptr;
+			return srv;
+		});
+	return view ? view->get() : nullptr;
 }

@@ -217,16 +217,16 @@ namespace WidgetFactory
 		}
 	}
 
-	// Draw all open widgets from a container, tracking focus
+	/** Check a live record window's navigation root, independent of the current ImGui window. */
+	bool IsWidgetFocused(const Widget& widget);
+
+	// Draw all open widgets from a container.
 	template <typename Container>
-	void DrawOpenWidgets(Container& widgets, Widget*& lastFocusedWidget)
+	void DrawOpenWidgets(Container& widgets)
 	{
 		for (auto& widget : widgets) {
 			if (widget->IsOpen()) {
 				widget->DrawWidget();
-				if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows)) {
-					lastFocusedWidget = widget.get();
-				}
 			}
 		}
 	}

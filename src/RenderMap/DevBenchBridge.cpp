@@ -308,7 +308,7 @@ namespace
 				{ "minor", kContractMinor },
 				{ "schemaRevision", kSchemaRevision },
 				{ "actions", json::array({ "registry", "status", "start", "stop", "capture_events" }) },
-				{ "gpuTiming", { { "passScopes", "existing CS_GPU_PASS scopes, asynchronous shared profiler timestamps" }, { "drawDispatchSampling", "opt-in immediate-context samples, bounded per frame" }, { "commandSamplingDefault", false }, { "sampleBudgetRange", json::array({1,32}) } } },
+				{ "gpuTiming", { { "passScopes", "existing CS_GPU_PASS scopes, asynchronous shared profiler timestamps" }, { "drawDispatchSampling", "opt-in immediate-context samples, bounded per frame" }, { "commandSamplingDefault", false }, { "sampleBudgetRange", json::array({1,32}) }, { "stopDrain", "stop can return draining while timestamp queries resolve; retry with the same captureId" }, { "maximumTimingRecords", 8192 } } },
 				{ "eventSchemas", json(CSX::RenderMap::PayloadSchemaNames::kAll) },
 				{ "shaderMetadata", BuildShaderMetadataStatus() },
 				{ "eventKinds", CSX::RenderMap::SerializeEventKindMask(kSelectableEventKinds) },

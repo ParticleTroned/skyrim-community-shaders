@@ -985,7 +985,7 @@ namespace
 			{ "availability", "observed" },
 			{ "alignment", "exact-render-map-event-sequence" },
 			{ "truncated", false },
-			{ "events", json::array({
+			{ "events", nlohmann::json::array({
 				{ { "eventSequence", sampledSequence }, { "availability", "observed" }, { "gpuMilliseconds", 0.25f }, { "profilerFrame", 12 } },
 			}) },
 		};

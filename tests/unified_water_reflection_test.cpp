@@ -112,7 +112,12 @@ namespace RE
 		BSWaterShaderMaterial* waterMaterial = nullptr;
 	};
 	template <class T>
-	using BSTArray = std::vector<T>;
+	struct BSTArray : std::vector<T>
+	{
+		using std::vector<T>::vector;
+		using std::vector<T>::operator=;
+		std::uint32_t size() const { return static_cast<std::uint32_t>(std::vector<T>::size()); }
+	};
 	struct BSTriShape;
 	using NiAVObject = BSTriShape;
 	struct BSMultiBoundAABB : NiRefObject
@@ -230,14 +235,18 @@ namespace RE
 	struct TESWaterSystem
 	{
 		std::vector<NiPointer<TESWaterObject>> waterObjects;
-		std::vector<NiPointer<TESWaterReflections>> waterReflections;
-		std::vector<NiPointer<TESWaterNormals>> waterNormals;
+		BSTArray<NiPointer<TESWaterReflections>> waterReflections;
+		BSTArray<NiPointer<TESWaterNormals>> waterNormals;
 		int lock = 0;
 		unsigned addCalls = 0;
 		unsigned enableCalls = 0;
 		bool enabled = false;
 		unsigned creationFlags = 4;
 		bool addFails = false;
+		bool holdTransientEntries = false;
+		bool reuseNormals = false;
+		NiPointer<TESWaterReflections> transientReflection;
+		NiPointer<TESWaterNormals> transientNormals;
 		void Enable()
 		{
 			enabled = true;
@@ -270,9 +279,17 @@ namespace RE
 			NiPointer<TESWaterObject> object{ new TESWaterObject };
 			object->shape = NiPointer<BSTriShape>{ shape };
 			object->reflections = waterReflections.front();
-			object->normals = NiPointer<TESWaterNormals>{ new TESWaterNormals };
-			object->normals->waterMaterial = static_cast<BSWaterShaderMaterial*>(shape->data.shaderProperty->material);
-			waterNormals.push_back(object->normals);
+			if (reuseNormals && !waterNormals.empty()) {
+				object->normals = waterNormals.front();
+			} else {
+				object->normals = NiPointer<TESWaterNormals>{ new TESWaterNormals };
+				object->normals->waterMaterial = static_cast<BSWaterShaderMaterial*>(shape->data.shaderProperty->material);
+				waterNormals.push_back(object->normals);
+			}
+			if (holdTransientEntries) {
+				transientReflection = object->reflections;
+				transientNormals = object->normals;
+			}
 			waterObjects.push_back(object);
 			Enable();
 		}
@@ -389,6 +406,8 @@ struct Scene
 	}
 	~Scene()
 	{
+		system.transientReflection = {};
+		system.transientNormals = {};
 		system.waterObjects.clear();
 		uw.RetireReflectionCapture(true);
 		deferred.clear();
@@ -618,12 +637,98 @@ static void TestUnpublishedMaterialCleanup()
 	assert(scene.system.waterReflections.empty() && deferred.size() == previouslyDeferred + 1);
 }
 
+static void TestTransientTileEntries()
+{
+	for (const unsigned flags : { 4u, 2u, 12u }) {
+		for (const bool failRetention : { false, true }) {
+			for (const bool staleEntries : { false, true }) {
+				for (const bool recovery : { false, true }) {
+					Scene scene;
+					scene.system.creationFlags = flags;
+					scene.system.holdTransientEntries = true;
+					RE::BSWaterShaderProperty::cloneFails = failRetention;
+					const SKSE::stl::scope_exit restore([] { RE::BSWaterShaderProperty::cloneFails = false; });
+					if (staleEntries) {
+						scene.system.waterReflections.emplace_back(new RE::TESWaterReflections);
+						scene.system.waterReflections.back()->flags.value = 2;
+						scene.system.waterReflections.emplace_back();
+						scene.system.waterNormals.emplace_back(new RE::TESWaterNormals);
+						scene.system.waterNormals.emplace_back();
+					}
+
+					if (recovery) {
+						scene.uw.MaintainReflectionCapture();
+						assert(scene.block.children.empty());
+					} else {
+						const auto tile = scene.MakeTile();
+						RE::BSSpinLockGuard guard(scene.system.lock);
+						assert(scene.uw.InitializeWaterMaterial(scene.system, tile.get(), &scene.water, 100));
+					}
+
+					assert(scene.system.addCalls == 1 && scene.system.lock == 0);
+					assert(scene.system.waterObjects.empty() && scene.system.waterNormals.empty());
+					const auto reflection = scene.system.transientReflection.get();
+					const auto normals = scene.system.transientNormals.get();
+					assert(reflection && normals && normals->GetRefCount() == 2);
+					const bool retained = flags == 4u && !failRetention;
+					assert(scene.system.waterReflections.size() == (retained ? 1u : 0u));
+					assert(scene.uw.reflectionCapture.Contains(reflection) == retained);
+					assert(reflection->GetRefCount() == (retained ? 3u : 2u));
+					if (retained) {
+						reflection->requireLiveMaterialOnDestruction = true;
+						assert(liveMaterials.contains(reflection->waterMaterial));
+					}
+					deferred.clear();
+					assert(normals->GetRefCount() == 1);
+					assert(reflection->GetRefCount() == (retained ? 3u : 1u));
+				}
+			}
+		}
+	}
+}
+
+static void TestBorrowedTileEntries()
+{
+	Scene scene;
+	scene.system.waterReflections.emplace_back(new RE::TESWaterReflections);
+	scene.system.waterNormals.emplace_back(new RE::TESWaterNormals);
+	const auto reflection = scene.system.waterReflections.front().get();
+	const auto normals = scene.system.waterNormals.front().get();
+	const auto owner = AddNativeOwner(scene.system, reflection, normals);
+	const auto material = static_cast<RE::BSWaterShaderMaterial*>(owner->shape->data.shaderProperty->material);
+	reflection->waterMaterial = material;
+	normals->waterMaterial = material;
+	scene.system.reuseNormals = true;
+	scene.system.holdTransientEntries = true;
+	const auto tile = scene.MakeTile();
+	const auto reads = RE::BSTriShape::geometryReads;
+	{
+		RE::BSSpinLockGuard guard(scene.system.lock);
+		assert(scene.uw.InitializeWaterMaterial(scene.system, tile.get(), &scene.water, 100));
+	}
+	// One repair visits each shared owner; the third read validates the new tile.
+	assert(RE::BSTriShape::geometryReads == reads + 3);
+	assert(scene.system.waterObjects.size() == 1 && scene.system.waterObjects.front().get() == owner);
+	assert(scene.system.waterReflections.size() == 1 && scene.system.waterReflections.front().get() == reflection);
+	assert(scene.system.waterNormals.size() == 1 && scene.system.waterNormals.front().get() == normals);
+	assert(reflection->GetRefCount() == 3 && normals->GetRefCount() == 3);
+	assert(!scene.uw.reflectionCapture.Contains(reflection) && deferred.empty());
+	assert(reflection->waterMaterial == material && normals->waterMaterial == material);
+	scene.system.transientReflection = {};
+	scene.system.transientNormals = {};
+	scene.system.waterObjects.clear();
+	CheckSharedMaterials(scene.system);
+	assert(scene.system.waterReflections.empty() && scene.system.waterNormals.empty());
+}
+
 int main()
 {
 	TestGeneratedRegistrationGate();
 	UnifiedWater::TESWaterSystem_AddWater::func = NativeAddWater;
 	TestUnpublishedMaterialCleanup();
 	TestSharedMaterialRepair();
+	TestTransientTileEntries();
+	TestBorrowedTileEntries();
 	{
 		Scene scene;
 		auto tile = scene.MakeTile();

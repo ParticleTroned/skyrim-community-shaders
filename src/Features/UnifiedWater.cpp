@@ -198,17 +198,6 @@ void UnifiedWater::TESWaterSystem_AddWater::thunk(RE::TESWaterSystem* waterSyste
 	func(waterSystem, water, waterType, waterHeight, multiBounds, noDisplacement, isProcedural);
 }
 
-void UnifiedWater::DrawSettings()
-{
-	if (Util::Button(T(TKEY("regenerate_flowmap"), "Regenerate Flowmap")) && IsWaterDataReady()) {
-		if (flowmap->RegenerateAndLoadFlowmap())
-			SetFlowmapTex();
-	}
-
-	if (Util::Button(T(TKEY("regenerate_caches"), "Regenerate Caches")) && IsWaterDataReady())
-		waterCache->RegenerateCaches();
-}
-
 void UnifiedWater::DrawOverlay()
 {
 	CacheBuildState build;
@@ -287,6 +276,7 @@ void UnifiedWater::DataLoaded()
 		std::scoped_lock lock(stagedCacheBuildMutex);
 		stagedCacheBuild = {};
 	}
+	shallowSurfaceReady.store(false, std::memory_order_release);
 	auto args = RE::BSModelDB::DBTraits::ArgsType();
 	args.unk8 = false;
 	args.unkA = false;
@@ -356,6 +346,8 @@ void UnifiedWater::DataLoaded()
 	waterDataReady.store(true, std::memory_order_release);
 	if (loadOrderChanged)
 		PersistLoadOrderHash(loadOrderHash);
+
+	PublishShallowSurfaceReadiness();
 
 	if (!MenuOpenCloseEventHandler::Register()) {
 		logger::warn("[Unified Water] MenuOpenCloseEventHandler registration failed");

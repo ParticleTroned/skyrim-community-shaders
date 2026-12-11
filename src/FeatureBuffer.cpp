@@ -103,5 +103,6 @@ std::pair<unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::viewAtmosphere.settings,
 		globals::features::proceduralAurora.GetCommonBufferData(),
 		globals::features::unifiedWater.GetRuntimeData(),
+		globals::features::unifiedWater.GetShallowSettings(),
 		globals::features::snowCover.GetCommonBufferData(a_inWorld));
 }

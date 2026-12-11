@@ -4,10 +4,8 @@
 #include "Profiler.h"
 #include "State.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
-#	include "RenderMap/Runtime.h"
-#endif
-#ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/GpuCrashDiagnostics.h"
+#	include "RenderMap/Runtime.h"
 #endif
 
 #ifdef TRACY_ENABLE

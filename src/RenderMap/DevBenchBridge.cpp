@@ -318,7 +318,7 @@ namespace
 								{ "artifact", "capture-manifest extensions csx.profilerTimingSnapshot" },
 								{ "alignment", "latest resolved profiler sample at stop; not event-aligned" },
 								{ "requiresProfilerEnabled", true },
-								{ "productionCompiledOut", true },
+								{ "additionalInstrumentationCompiledOut", true },
 							} } },
 				{ "eventKinds", CSX::RenderMap::SerializeEventKindMask(kSelectableEventKinds) },
 				{ "plannedEventKinds", CSX::RenderMap::SerializeEventKindMask(kPlannedEventKinds) },
@@ -601,10 +601,11 @@ namespace
 				return Foundation().MakeError(a_args, "capture_provenance_unavailable",
 					"capture-start provenance is not retained; artifacts cannot be reconstructed",
 					"execution", false, "captureId");
-			// Profiler histories are sampled independently of RenderMap's QPC event stream.
-			// These are the latest resolved samples, not per-event timings or capture-aligned data.
-			auto artifactContext = context->second;
-			if (globals::profiler && globals::profiler->IsUserEnabled()) {
+			auto response = CSX::RenderMap::WithPreparedCaptureArtifacts(g_artifactBundles, captureId, [&] {
+				auto artifactContext = context->second;
+				// Profiler histories are sampled independently of RenderMap's QPC event stream.
+				// These are the latest resolved samples, not per-event timings or capture-aligned data.
+				if (globals::profiler && globals::profiler->IsUserEnabled()) {
 				json timings = json::array();
 				for (const auto& timer : globals::profiler->GetResults(false)) {
 					if (!timer.hasGpu && !timer.hasCpu)
@@ -629,8 +630,9 @@ namespace
 					{ "availability", "unavailable" },
 					{ "reason", "profiler_not_enabled" },
 				};
-			}
-			auto response = CSX::RenderMap::WithPreparedCaptureArtifacts(g_artifactBundles, captureId, [&] { return CSX::RenderMap::WriteCaptureArtifacts(*capture, artifactContext, GetCurrentProcessId()); }, [&](const CSX::RenderMap::CaptureArtifactBundle& a_artifacts) {
+				}
+				return CSX::RenderMap::WriteCaptureArtifacts(*capture, artifactContext, GetCurrentProcessId());
+			}, [&](const CSX::RenderMap::CaptureArtifactBundle& a_artifacts) {
 				auto prepared = Foundation().MakeEnvelope(a_args, true);
 				prepared["result"] = CSX::RenderMap::SerializeCaptureSummary(*capture);
 				prepared["result"]["artifacts"] = CSX::RenderMap::SerializeArtifactBundle(a_artifacts);

@@ -7,7 +7,7 @@ This extension adds a DevBench-only bridge from the existing CSX profiler into R
 - Existing `CS_GPU_PASS` scopes continue to use the existing profiler timestamp-query ring.
 - RenderMap requests the next profiler capture frame when a capture starts and while instrumented pass scopes execute.
 - Spot and omnidirectional native shadow-map generation receive explicit GPU pass scopes. Directional shadow generation already had one.
-- Immediate-context draws and dispatches are sampled at 1/128, with at most eight samples per known CPU frame. They are aggregated under `RenderMap::SampledDrawDispatch`; they are not individually joined to draw events.
+- Immediate-context draws and dispatches are sampled at 1/128, with at most eight samples per known CPU frame. A sampled boundary can prime the next profiler frame when the profiler is enabled but not yet capturing. They are aggregated under `RenderMap::SampledDrawDispatch`; they are not individually joined to draw events.
 - At RenderMap stop, the manifest receives `extensions.csx.profilerTimingSnapshot` containing the latest resolved profiler self-time sample for each timer.
 
 ## Important interpretation limits
@@ -20,7 +20,7 @@ The sampled draw/dispatch row is an aggregate of sparse immediate-context sample
 
 ## Production isolation
 
-Every new call site in `GpuPass.cpp`, `FrameAnnotations.cpp` and `D3DContextHooks.cpp` is guarded by `DEVBENCH_BRIDGE_ENABLED`. The DevBench bridge translation unit is already compiled conditionally. The production configuration therefore contains no sampled draw scope, no additional profiler request, and no new shadow pass scope.
+Every new call site in `GpuPass.cpp`, `FrameAnnotations.cpp` and `D3DContextHooks.cpp` is guarded by `DEVBENCH_BRIDGE_ENABLED`. The DevBench bridge translation unit is already compiled conditionally. The production configuration contains none of the new sampled draw scopes, profiler requests or local-shadow pass scopes. The existing directional-shadow profiler scope is unchanged.
 
 ## Validation still required
 

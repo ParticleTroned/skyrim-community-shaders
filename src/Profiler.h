@@ -193,22 +193,28 @@ public:
 	CaptureSessionProgress GetBoundedCaptureProgress() const;
 	/** @brief Owner-thread view; false skips statistics for count/history-only readers. */
 	const std::vector<TimerResult>* GetBoundedCaptureResults(uint64_t a_sessionId, bool includeStatistics = true) const;
-	bool IsEnabled() const { return (IsUserEnabled()
+	bool IsEnabled() const
+	{
 #ifdef DEVBENCH_BRIDGE_ENABLED
-		|| IsRenderMapCaptureActive()
+		return (IsUserEnabled() || IsRenderMapCaptureActive()) && captureActive.load(std::memory_order_acquire);
+#else
+		return IsUserEnabled() && captureActive.load(std::memory_order_acquire);
 #endif
-		) && captureActive.load(std::memory_order_acquire); }
+	}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	void SetRenderMapCaptureActive(bool active);
 	bool IsRenderMapCaptureActive() const { return renderMapCaptureActive.load(std::memory_order_acquire); }
 #endif
 	bool IsInitialized() const { return initialized; }
 	/** @brief Thread-safe token for active GPU capture; zero disables external queries. */
-	uint64_t GetGpuCaptureEpoch() const { return (IsUserEnabled()
+	uint64_t GetGpuCaptureEpoch() const
+	{
 #ifdef DEVBENCH_BRIDGE_ENABLED
-		|| IsRenderMapCaptureActive()
+		return (IsUserEnabled() || IsRenderMapCaptureActive()) ? gpuCaptureEpoch.load(std::memory_order_acquire) : 0;
+#else
+		return IsUserEnabled() ? gpuCaptureEpoch.load(std::memory_order_acquire) : 0;
 #endif
-		) ? gpuCaptureEpoch.load(std::memory_order_acquire) : 0; }
+	}
 	/** @brief Accepts queue-ordered contributions; the next frame publishes their sum outside D3D11 totals. */
 	bool PublishExternalGpuTiming(uint64_t epoch, std::string_view name, uint32_t frameId, float milliseconds);
 	/** @brief Copies external histories so a submission thread cannot invalidate UI samples. */
@@ -490,12 +496,14 @@ private:
 
 	bool Captures(CaptureMode a_mode) const
 	{
-		auto active = static_cast<uint8_t>(activeCaptureMode);
 #ifdef DEVBENCH_BRIDGE_ENABLED
+		auto active = static_cast<uint8_t>(activeCaptureMode);
 		if (IsRenderMapCaptureActive())
 			active |= static_cast<uint8_t>(CaptureMode::Both);
-#endif
 		return (active & static_cast<uint8_t>(a_mode)) != 0;
+#else
+		return (static_cast<uint8_t>(activeCaptureMode) & static_cast<uint8_t>(a_mode)) != 0;
+#endif
 	}
 	void LatchCaptureRequest();
 	bool BeginFallbackCpuPass(std::string_view name, bool fireCallbacks);

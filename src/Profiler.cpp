@@ -442,14 +442,12 @@ void Profiler::LatchCaptureRequest()
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	const auto effectiveRequest = static_cast<std::uint8_t>(
 		requested | (IsRenderMapCaptureActive() ? static_cast<std::uint8_t>(CaptureMode::Both) : 0u));
+	activeCaptureMode = (IsUserEnabled() || IsRenderMapCaptureActive()) ?
+	                        static_cast<CaptureMode>(effectiveRequest) :
+	                        CaptureMode::None;
 #else
-	const auto effectiveRequest = requested;
+	activeCaptureMode = IsUserEnabled() ? static_cast<CaptureMode>(requested) : CaptureMode::None;
 #endif
-	activeCaptureMode = (IsUserEnabled()
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		|| IsRenderMapCaptureActive()
-#endif
-		) ? static_cast<CaptureMode>(effectiveRequest) : CaptureMode::None;
 	if (frameObserver && IsUserEnabled() && frameObserver->WantsCapture())
 		activeCaptureMode = CaptureMode::Both;
 	activeCaptureSessionId = IsUserEnabled() && boundedCapture.state == CaptureSessionState::Running &&

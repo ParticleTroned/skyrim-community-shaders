@@ -960,7 +960,11 @@ void EditorWindow::RenderUI()
 		return;
 	float previousScale = ImGui::GetStyle().FontScaleMain;
 	ImGui::GetStyle().FontScaleMain = settings.editorUIScale;
-	const SKSE::stl::scope_exit restoreScale([previousScale] { ImGui::GetStyle().FontScaleMain = previousScale; });
+	ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase);
+	const SKSE::stl::scope_exit restoreScale([previousScale] {
+		ImGui::GetStyle().FontScaleMain = previousScale;
+		ImGui::PopFont();
+	});
 	const auto* mainViewport = ImGui::GetMainViewport();
 	float menuBottom = mainViewport->WorkPos.y;
 

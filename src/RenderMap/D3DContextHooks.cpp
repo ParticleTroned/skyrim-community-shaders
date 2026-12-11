@@ -431,8 +431,6 @@ namespace CSX::RenderMap
 			Util::PassTimingHandle handle;
 			bool active{ false };
 		};
-#else
-		class ScopedRenderMapCommandTiming { public: explicit ScopedRenderMapCommandTiming(ID3D11DeviceContext*, bool) noexcept {} };
 #endif
 
 		template <class... Args>
@@ -939,7 +937,9 @@ namespace CSX::RenderMap
 				UINT a_instanceCount, UINT a_startIndexLocation, INT a_baseVertexLocation,
 				UINT a_startInstanceLocation)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, false);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawIndexedInstanced, a_indexCountPerInstance, a_instanceCount,
@@ -956,7 +956,9 @@ namespace CSX::RenderMap
 			static void thunk(ID3D11DeviceContext* a_context, UINT a_indexCount,
 				UINT a_startIndexLocation, INT a_baseVertexLocation)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, false);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawIndexed, a_indexCount, a_startIndexLocation,
@@ -971,7 +973,9 @@ namespace CSX::RenderMap
 		{
 			static void thunk(ID3D11DeviceContext* a_context, UINT a_vertexCount, UINT a_startVertexLocation)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, false);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDraw, a_vertexCount, a_startVertexLocation);
@@ -986,7 +990,9 @@ namespace CSX::RenderMap
 			static void thunk(ID3D11DeviceContext* a_context, UINT a_vertexCountPerInstance,
 				UINT a_instanceCount, UINT a_startVertexLocation, UINT a_startInstanceLocation)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, false);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawInstanced, a_vertexCountPerInstance, a_instanceCount,
@@ -1002,7 +1008,9 @@ namespace CSX::RenderMap
 		{
 			static void thunk(ID3D11DeviceContext* a_context)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, false);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDrawWithEffectiveState(a_context, call.Generation(), DrawOperation::kDrawAuto);
 				call.InvokeNative(func, a_context);
@@ -1016,7 +1024,9 @@ namespace CSX::RenderMap
 			static void thunk(ID3D11DeviceContext* a_context, ID3D11Buffer* a_argumentBuffer,
 				UINT a_alignedByteOffset)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, false);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawIndexedInstancedIndirect,
@@ -1032,7 +1042,9 @@ namespace CSX::RenderMap
 			static void thunk(ID3D11DeviceContext* a_context, ID3D11Buffer* a_argumentBuffer,
 				UINT a_alignedByteOffset)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, false);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDrawWithEffectiveState(a_context, call.Generation(),
 					DrawOperation::kDrawInstancedIndirect,
@@ -1072,7 +1084,9 @@ namespace CSX::RenderMap
 			static void thunk(ID3D11DeviceContext* a_context, UINT a_threadGroupCountX,
 				UINT a_threadGroupCountY, UINT a_threadGroupCountZ)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, true);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDispatchWithEffectiveState(a_context, call.Generation(),
 					DispatchOperation::kDispatch, a_threadGroupCountX, a_threadGroupCountY,
@@ -1091,7 +1105,9 @@ namespace CSX::RenderMap
 			static void thunk(ID3D11DeviceContext* a_context, ID3D11Buffer* a_argumentBuffer,
 				UINT a_alignedByteOffset)
 			{
+				#if defined(DEVBENCH_BRIDGE_ENABLED) && !defined(CSX_RENDER_MAP_CONTEXT_TESTING)
 				const ScopedRenderMapCommandTiming gpuTiming(a_context, true);
+#endif
 				const auto call = GetRuntime().BeginContextCall();
 				RecordDispatchWithEffectiveState(a_context, call.Generation(),
 					DispatchOperation::kDispatchIndirect,

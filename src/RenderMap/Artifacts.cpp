@@ -208,6 +208,7 @@ namespace CSX::RenderMap
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			std::string gpuTimingsJsonl;
 			for (const auto& timing : a_capture.gpuTimings) {
+				const auto sample = timing.handle ? timing.handle->Read() : Util::PassTimingSnapshot{};
 				const auto stateName = [](Util::PassTimingState state) {
 					switch (state) {
 					case Util::PassTimingState::Pending: return "pending";
@@ -220,12 +221,12 @@ namespace CSX::RenderMap
 					{ "captureId", a_capture.descriptor.captureId }, { "name", timing.name },
 					{ "frame", timing.frame.cpuFrame == kUnknownFrame ? json(nullptr) : json(timing.frame.cpuFrame) },
 					{ "eye", static_cast<std::uint8_t>(timing.frame.eye) }, { "commandSample", timing.commandSample },
-					{ "cpu", { { "state", stateName(timing.timing.cpuState) }, { "inclusiveMs", timing.timing.cpuState == Util::PassTimingState::Ready ? json(timing.timing.cpuInclusiveMs) : json(nullptr) }, { "selfMs", timing.timing.cpuState == Util::PassTimingState::Ready ? json(timing.timing.cpuSelfMs) : json(nullptr) }, { "reason", timing.timing.cpuReason } } },
-					{ "gpu", { { "state", stateName(timing.timing.gpuState) }, { "inclusiveMs", timing.timing.gpuState == Util::PassTimingState::Ready ? json(timing.timing.gpuInclusiveMs) : json(nullptr) }, { "selfMs", timing.timing.gpuState == Util::PassTimingState::Ready ? json(timing.timing.gpuSelfMs) : json(nullptr) }, { "reason", timing.timing.gpuReason } } }
+					{ "cpu", { { "state", stateName(sample.cpuState) }, { "inclusiveMs", timing.timing.cpuState == Util::PassTimingState::Ready ? json(sample.cpuInclusiveMs) : json(nullptr) }, { "selfMs", timing.timing.cpuState == Util::PassTimingState::Ready ? json(sample.cpuSelfMs) : json(nullptr) }, { "reason", sample.cpuReason } } },
+					{ "gpu", { { "state", stateName(sample.gpuState) }, { "inclusiveMs", timing.timing.gpuState == Util::PassTimingState::Ready ? json(sample.gpuInclusiveMs) : json(nullptr) }, { "selfMs", timing.timing.gpuState == Util::PassTimingState::Ready ? json(sample.gpuSelfMs) : json(nullptr) }, { "reason", sample.gpuReason } } }
 				};
 				gpuTimingsJsonl += row.dump(); gpuTimingsJsonl.push_back('\n');
 			}
-			if (!a_capture.gpuTimings.empty()) {
+			if (!a_capture.gpuTimings.empty() || a_capture.gpuTimingDroppedCount != 0) {
 				const auto timingPath = bundle.directory / "gpu-timings.jsonl";
 				if (!WriteTextFileAtomicNoReplace(timingPath, gpuTimingsJsonl, bundle.error)) return bundle;
 				bundle.gpuTimingsArtifact = DescribeArtifact("gpu-timings-jsonl", timingPath, "application/x-ndjson", true);
@@ -243,6 +244,10 @@ namespace CSX::RenderMap
 			                      json::object();
 			extensions.update({
 				{ "csx.captureWindow", SerializeCaptureWindow(snapshot.window) },
+#ifdef DEVBENCH_BRIDGE_ENABLED
+				{ "csx.gpuTimingObservationCount", a_capture.gpuTimings.size() },
+				{ "csx.gpuTimingDroppedCount", a_capture.gpuTimingDroppedCount },
+#endif
 				{ "csx.processId", a_processId },
 				{ "csx.captureIncompleteReasons", completeness.reasons },
 				{ "csx.sessionGeneration", snapshot.sessionGeneration },
@@ -359,6 +364,9 @@ namespace CSX::RenderMap
 			{ "directory", a_bundle.directory.empty() ? json(nullptr) : json(Util::PathToUtf8(a_bundle.directory)) },
 			{ "events", a_bundle.eventsArtifact.empty() ? json(nullptr) : a_bundle.eventsArtifact },
 			{ "manifest", a_bundle.manifestArtifact.empty() ? json(nullptr) : a_bundle.manifestArtifact },
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			{ "gpuTimings", a_bundle.gpuTimingsArtifact.empty() ? json(nullptr) : a_bundle.gpuTimingsArtifact },
+#endif
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			{ "gpuTimings", a_bundle.gpuTimingsArtifact.empty() ? json(nullptr) : a_bundle.gpuTimingsArtifact },
 #endif

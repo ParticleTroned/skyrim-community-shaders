@@ -2880,6 +2880,8 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/facegen_copy.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/light_list_search.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/editor_focus.cmake")
+    add_controller_test(editor_color_state_test EditorColorState tests/editor_color_state_test.cpp)
+    target_link_libraries(editor_color_state_test PRIVATE imgui::imgui)
     include("${PROJECT_SOURCE_DIR}/tests/editor_time.cmake")
     add_controller_test(
         light_attach_gate_test

@@ -2,35 +2,41 @@
 
 ## Scope
 
-This extension adds a DevBench-only bridge from the existing CSX profiler into RenderMap capture artifacts.
+This DevBench-only extension reuses the CSX Profiler's existing D3D11 timestamp/disjoint-query ring. It does not create a second query system and does not synchronously wait for the GPU.
 
-- Existing `CS_GPU_PASS` scopes continue to use the existing profiler timestamp-query ring.
-- RenderMap requests the initial profiler frame when a capture starts, then keeps capture rolling at the profiler's frame boundary while RenderMap capture remains active. This is a single DevBench-only frame-boundary request rather than an atomic request from every pass scope.
-- Spot and omnidirectional native shadow-map generation receive explicit GPU pass scopes. Directional shadow generation already had one.
-- Immediate-context draws and dispatches are sampled at 1/128, with at most eight accepted samples per profiler GPU frame. The budget is owned and reset by the profiler frame lifecycle, not by RenderMap's thread-local frame context. The sampler asks the profiler to open a valid GPU frame if necessary, then starts a pass only when the profiler confirms that frame is active. They are aggregated under `RenderMap::SampledDrawDispatch`; they are not individually joined to draw events.
-- At RenderMap stop, the manifest receives `extensions.csx.profilerTimingSnapshot` containing the latest resolved profiler self-time sample and retained-history mean for each timer.
+- Existing `CS_GPU_PASS` scopes continue to provide named pass-level timings.
+- Directional, spot and omnidirectional shadow generation retain pass-level scopes.
+- Immediate-context draw and dispatch events are sampled at 1/128, with at most eight accepted samples per profiler GPU frame.
+- The sampled query begins after the RenderMap draw/dispatch event has been published and ends immediately after the native D3D11 call returns. The resulting inclusive GPU interval is joined to the exact event sequence.
+- `events.jsonl` adds `execution.gpuTiming` to draw and dispatch events. Other RenderMap observations have `gpuTiming: null`, because state changes, shader observations and resource bindings are not standalone GPU workloads.
+- Every draw/dispatch event distinguishes an observed sample, an unavailable sample, or an event omitted by the bounded sampling policy. The manifest also contains `extensions.csx.renderMapEventGpuTimings` as an inventory of sampled event sequences and their outcomes.
 
-## Important interpretation limits
+## Sampling and interpretation
 
-The profiler updates a reusable timing snapshot on its owner thread under a DevBench-only mutex; the DevBench request thread copies it under the same mutex. This avoids cross-thread access to live result buffers and avoids per-frame snapshot allocation. The timing snapshot is a profiler-history snapshot taken at RenderMap stop. It is explicitly marked `captureAligned: false`: the latest resolved sample may predate RenderMap stop, and the rolling mean can include profiler frames from before the structural capture window. The snapshot includes profiler frame identity, GPU/CPU frame validity, latest-frame activity flags and history sample counts. It must not be treated as per-event timing or summed across nested inclusive regions.
+The sample budget is owned by the profiler's GPU-frame lifecycle, not by RenderMap's thread-local frame context. The immediate-context identity check avoids a per-draw COM `GetType()` query. Deferred-context recording is excluded: those commands execute later through command-list submission, so timing the recording call would not measure the recorded GPU work.
 
-The profiler must already be enabled. Its timestamp-query ring has three frames of latency, so captures should span at least four frames to have a chance to include a resolved sample. RenderMap does not silently change the user's profiler-enabled setting. If profiling is disabled, or the capture stops before a resolved profiler frame is published, the manifest reports `availability: unavailable` with reason `profiler_timing_snapshot_unavailable`. Disabling profiling clears the current snapshot but does not cancel the RenderMap timing request; if profiling is re-enabled before RenderMap stops, capture resumes at the next profiler frame boundary.
+A reported event duration is the inclusive GPU timestamp interval surrounding that native draw/dispatch call. It is suitable for investigating sampled commands, but it is not a complete ranking of all draw calls: most events are intentionally marked `not-sampled`. Do not sum nested or overlapping pass and event intervals.
 
-The sampled draw/dispatch row is an aggregate of sparse immediate-context samples. It is useful as a signal for whether native draw/dispatch work warrants deeper investigation, not as a ranking of individual draws. Deferred-context command recording is deliberately excluded because GPU execution occurs later through command-list submission.
+**The user's Profiler UI setting is no longer a prerequisite.** RenderMap requests a GPU-only capture from the existing profiler query ring while its capture is active. It does not change the user's profiler-enabled setting and does not enable CPU profiling.
+
+**The structural RenderMap capture no longer needs to span four frames.** Timestamp queries are asynchronous, so stopping a capture can return `state: gpu-timing-draining` with the capture ID and number of unresolved event queries. Continue rendering for subsequent frames, then repeat `stop` with that same `captureId`. The `status` action reports `gpuTimingDrain.ready` and `pendingEventTimings`. A new RenderMap capture is held off until the previous capture's timing drain has been finalized. This avoids a synchronous GPU wait and ensures the trailing sampled events are resolved before the artifact is written.
+
+The older `extensions.csx.profilerTimingSnapshot` is retained as supplementary aggregate history. It remains explicitly `captureAligned: false` and must not be mistaken for the new event-aligned data. The authoritative per-event values are in `events.jsonl` and `extensions.csx.renderMapEventGpuTimings`.
 
 ## Production isolation
 
-Every new call site in `GpuPass.cpp`, `FrameAnnotations.cpp` and `D3DContextHooks.cpp` is guarded by `DEVBENCH_BRIDGE_ENABLED`. The DevBench bridge translation unit is already compiled conditionally. The production configuration contains none of the new sampled draw scopes, profiler requests or local-shadow pass scopes. The existing directional-shadow profiler scope is unchanged.
+All new profiler timing state, frame-latch logic, event sampling and local-shadow scopes are guarded by `DEVBENCH_BRIDGE_ENABLED`. The DevBench bridge translation unit is conditionally compiled. The production configuration contains none of this additional RenderMap timing instrumentation.
 
 ## Validation still required
 
 A Windows DevBench build must verify:
-- FXC-independent C++ compilation and link.
-- Timestamp query resolution on the existing three-frame profiler ring.
-- Query-capacity and disjoint-clock reporting.
-- Sample budget behaviour in mono and VR.
-- Correct stop-time manifest serialization.
-- A production build without `DEVBENCH_BRIDGE_ENABLED`, confirming the new instrumentation is absent.
-- In-game comparison of capture-on versus capture-off CPU/GPU frame time.
+- C++ compilation and linking with the DevBench bridge enabled.
+- Production compilation without `DEVBENCH_BRIDGE_ENABLED`.
+- Timestamp query resolution and disjoint-clock handling on the existing three-frame ring.
+- Event-sequence joins for immediate draw and dispatch calls.
+- Stop/drain/retry behaviour, including a capture shorter than four frames.
+- Query-capacity and timing-vector truncation reporting.
+- Mono and VR sampling behaviour.
+- In-game capture-on/capture-off CPU and GPU overhead.
 
-This extension deliberately reuses the profiler's existing query ownership. It does not create a second D3D11 timestamp-query system or synchronously wait for the GPU.
+The implementation reuses the profiler's existing query ownership. It does not add a second D3D11 timestamp-query system or synchronously wait for the GPU.

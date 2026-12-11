@@ -38,6 +38,8 @@ foreach(_schema_contract IN ITEMS
     "apply_feature_preset"
     "clear_profile"
     "results_status"
+    "Visuals Baseline files apply recognized valid settings"
+    "source baseline document and reason for each ignored setting"
     "refresh_results"
     "load_result"
     "export_result"

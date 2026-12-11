@@ -12,6 +12,7 @@ namespace Presets
 		std::string id;
 		std::filesystem::path sourceRoot;
 		std::map<std::string, Json> scenes, documents;
+		std::map<std::string, Json> ignoredBaselineSettings;
 		std::map<std::string, bool> periodicContexts;
 		std::vector<std::filesystem::path> assets;
 		Json manifest = Json::object();
@@ -36,7 +37,7 @@ namespace Presets
 	bool IsLookFeatureAvailable(std::string_view feature, const Json& schemas);
 	/** Accepts one portable folder name, never a path or Windows device name. */
 	bool IsPackId(std::string_view id);
-	/** Reads upstream Baseline/InteriorOnly documents and reports unavailable capabilities. */
+	/** Reads supported layers, reporting ignored baseline fields and unavailable capabilities. */
 	LookPack ReadLookPack(const std::filesystem::path& root, const std::string& id, const Json& schemas);
 	/** Publishes a new pack only after all files are written; existing packs are never overwritten. */
 	bool WriteLookPack(const std::filesystem::path& root, const LookPack& pack, const Json& schemas, std::string& error);

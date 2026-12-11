@@ -2088,9 +2088,10 @@ void ScreenSpaceGI::DrawSSGI()
 	Util::BindGlobalConstantBuffersForCS(context);
 	context->CSSetSamplers(0, (uint)samplers.size(), samplers.data());
 
+	auto* sceneDepth = Util::GetCurrentSceneDepthSRV();
 	// prefilter depths
 	{
-		srvs.at(0) = Util::GetCurrentSceneDepthSRV();
+		srvs.at(0) = sceneDepth;
 		for (int i = 0; i < 5; ++i)
 			uavs.at(i) = uavWorkingDepth[i].get();
 
@@ -2120,7 +2121,7 @@ void ScreenSpaceGI::DrawSSGI()
 				srvs.at(9) = texGiSpecular[inputAoTexIdx]->srv.get();
 			}
 		}
-		srvs.at(10) = nullptr;
+		srvs.at(10) = runILPath ? sceneDepth : nullptr;
 
 		// AO-only temporal mode does not need radiance or IL history traffic.
 		uavs.at(0) = runILPath ? texRadianceTemp->uav.get() : nullptr;

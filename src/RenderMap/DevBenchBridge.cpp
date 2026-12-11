@@ -576,8 +576,11 @@ namespace
 					"execution", true);
 			if (status != ControlStatus::kSuccess)
 				return ControlFailure(a_args, status);
-			if (globals::profiler && globals::profiler->IsUserEnabled())
-				globals::profiler->RequestCapture(Profiler::CaptureMode::Both);
+			if (globals::profiler) {
+				globals::profiler->SetRenderMapTimingCapture(true);
+				if (globals::profiler->IsUserEnabled())
+					globals::profiler->RequestCapture(Profiler::CaptureMode::Both);
+			}
 			return response;
 		}
 
@@ -605,44 +608,44 @@ namespace
 				auto artifactContext = context->second;
 				// Profiler histories are sampled independently of RenderMap's QPC event stream.
 				// These are the latest resolved samples, not per-event timings or capture-aligned data.
-				if (globals::profiler && globals::profiler->IsUserEnabled()) {
+				const auto timingSnapshot = globals::profiler ? globals::profiler->GetRenderMapTimingSnapshot() : nullptr;
+				if (globals::profiler)
+					globals::profiler->SetRenderMapTimingCapture(false);
+				if (timingSnapshot) {
 					json timings = json::array();
-					for (const auto& timer : globals::profiler->GetResults()) {
-						if (!timer.hasGpu && !timer.hasCpu)
-							continue;
+					for (const auto& timer : *timingSnapshot) {
 						json item = {
 							{ "name", timer.name },
-							{ "gpuActiveLatestFrame", timer.activeGpu },
-							{ "cpuActiveLatestFrame", timer.activeCpu },
+							{ "gpuActiveLatestFrame", timer.gpuActiveLatestFrame },
+							{ "cpuActiveLatestFrame", timer.cpuActiveLatestFrame },
 						};
 						if (timer.hasGpu) {
-							item["gpuLatestSelfMs"] = timer.gpuTimeMs;
-							item["gpuAverageSelfMs"] = timer.avgMs;
-							item["gpuP95SelfMs"] = timer.p95Ms;
-							item["gpuP99SelfMs"] = timer.p99Ms;
-							item["gpuHistorySamples"] = timer.historyCount;
+							item["gpuLatestSelfMs"] = timer.gpuLatestSelfMs;
+							item["gpuAverageSelfMs"] = timer.gpuAverageSelfMs;
+							item["gpuP95SelfMs"] = timer.gpuP95SelfMs;
+							item["gpuP99SelfMs"] = timer.gpuP99SelfMs;
+							item["gpuHistorySamples"] = timer.gpuHistorySamples;
 						}
 						if (timer.hasCpu) {
-							item["cpuLatestSelfMs"] = timer.cpuTimeMs;
-							item["cpuAverageSelfMs"] = timer.cpuAvgMs;
-							item["cpuP95SelfMs"] = timer.cpuP95Ms;
-							item["cpuP99SelfMs"] = timer.cpuP99Ms;
-							item["cpuHistorySamples"] = timer.cpuHistoryCount;
+							item["cpuLatestSelfMs"] = timer.cpuLatestSelfMs;
+							item["cpuAverageSelfMs"] = timer.cpuAverageSelfMs;
+							item["cpuP95SelfMs"] = timer.cpuP95SelfMs;
+							item["cpuP99SelfMs"] = timer.cpuP99SelfMs;
+							item["cpuHistorySamples"] = timer.cpuHistorySamples;
 						}
 						timings.push_back(std::move(item));
 					}
 					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
-					{ "availability", "observed" },
-					{ "source", "CSX Profiler latest resolved sample at RenderMap stop" },
-					{ "captureAligned", false },
-					{ "profilerFrame", globals::profiler->GetCapturedFrameCount() },
-					{ "semantics", "latest sample and retained-history mean/p95/p99 self-time per timer; history may include frames before this RenderMap capture" },
-					{ "timers", std::move(timings) },
+						{ "availability", "observed" },
+						{ "source", "CSX Profiler owner-thread published snapshot" },
+						{ "captureAligned", false },
+						{ "semantics", "latest sample and retained-history mean/p95/p99 self-time per timer; history may include frames before this RenderMap capture" },
+						{ "timers", std::move(timings) },
 					};
 				} else {
 					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
-					{ "availability", "unavailable" },
-					{ "reason", "profiler_not_enabled" },
+						{ "availability", "unavailable" },
+						{ "reason", "profiler_timing_snapshot_unavailable" },
 					};
 				}
 				return CSX::RenderMap::WriteCaptureArtifacts(*capture, artifactContext, GetCurrentProcessId());

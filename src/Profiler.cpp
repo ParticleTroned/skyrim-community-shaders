@@ -409,6 +409,20 @@ std::vector<Profiler::ExternalGpuTiming> Profiler::GetExternalGpuTimings() const
 	return timings;
 }
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+void Profiler::SetRenderMapTimingCapture(bool a_enabled) noexcept
+{
+	renderMapTimingCapture.store(a_enabled, std::memory_order_release);
+	if (a_enabled)
+		renderMapTimingSnapshot.store(nullptr, std::memory_order_release);
+}
+
+std::shared_ptr<const std::vector<Profiler::RenderMapTimerSnapshot>> Profiler::GetRenderMapTimingSnapshot() const noexcept
+{
+	return renderMapTimingSnapshot.load(std::memory_order_acquire);
+}
+#endif
+
 void Profiler::LatchCaptureRequest()
 {
 	renderTargetFrameUnavailable = false;
@@ -1457,6 +1471,39 @@ bool Profiler::CollectResults()
 	}
 
 	RebuildResults(&activeTimers);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (renderMapTimingCapture.load(std::memory_order_acquire) && IsUserEnabled()) {
+		try {
+			const auto& currentResults = GetResults();
+			auto snapshot = std::make_shared<std::vector<RenderMapTimerSnapshot>>();
+			snapshot->reserve(currentResults.size());
+			for (const auto& timer : currentResults) {
+				if (!timer.hasGpu && !timer.hasCpu)
+					continue;
+				snapshot->push_back({
+					.name = timer.name,
+					.gpuLatestSelfMs = timer.gpuTimeMs,
+					.gpuAverageSelfMs = timer.avgMs,
+					.gpuP95SelfMs = timer.p95Ms,
+					.gpuP99SelfMs = timer.p99Ms,
+					.cpuLatestSelfMs = timer.cpuTimeMs,
+					.cpuAverageSelfMs = timer.cpuAvgMs,
+					.cpuP95SelfMs = timer.cpuP95Ms,
+					.cpuP99SelfMs = timer.cpuP99Ms,
+					.gpuHistorySamples = timer.historyCount,
+					.cpuHistorySamples = timer.cpuHistoryCount,
+					.hasGpu = timer.hasGpu,
+					.hasCpu = timer.hasCpu,
+					.gpuActiveLatestFrame = timer.activeGpu,
+					.cpuActiveLatestFrame = timer.activeCpu,
+				});
+			}
+			renderMapTimingSnapshot.store(std::move(snapshot), std::memory_order_release);
+		} catch (...) {
+			renderMapTimingSnapshot.store(nullptr, std::memory_order_release);
+		}
+	}
+#endif
 	if (frameObserver)
 		frameObserver->Resolved(capturedFrameCount, results, cpuCaptureValid, gpuCaptureValid && gpuFrameResolved);
 	return true;

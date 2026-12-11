@@ -65,6 +65,27 @@ public:
 		Util::ProfilerTiming::Statistics GetStatistics() const;
 	};
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	struct RenderMapTimerSnapshot
+	{
+		std::string name;
+		float gpuLatestSelfMs = 0.0f;
+		float gpuAverageSelfMs = 0.0f;
+		float gpuP95SelfMs = 0.0f;
+		float gpuP99SelfMs = 0.0f;
+		float cpuLatestSelfMs = 0.0f;
+		float cpuAverageSelfMs = 0.0f;
+		float cpuP95SelfMs = 0.0f;
+		float cpuP99SelfMs = 0.0f;
+		uint32_t gpuHistorySamples = 0;
+		uint32_t cpuHistorySamples = 0;
+		bool hasGpu = false;
+		bool hasCpu = false;
+		bool gpuActiveLatestFrame = false;
+		bool cpuActiveLatestFrame = false;
+	};
+#endif
+
 	struct TimerResult
 	{
 		std::string name;
@@ -201,6 +222,12 @@ public:
 	bool PublishExternalGpuTiming(uint64_t epoch, std::string_view name, uint32_t frameId, float milliseconds);
 	/** @brief Copies external histories so a submission thread cannot invalidate UI samples. */
 	std::vector<ExternalGpuTiming> GetExternalGpuTimings() const;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	/** @brief Enables owner-thread publication of a thread-safe RenderMap timing snapshot. */
+	void SetRenderMapTimingCapture(bool a_enabled) noexcept;
+	/** @brief Immutable latest resolved profiler timing snapshot for DevBench consumers. */
+	std::shared_ptr<const std::vector<RenderMapTimerSnapshot>> GetRenderMapTimingSnapshot() const noexcept;
+#endif
 
 	void SetPerfEventCallbacks(PerfEventCallback beginCb, PerfEventCallback endCb)
 	{
@@ -377,6 +404,10 @@ private:
 	std::atomic_bool captureActive{ false };
 	CaptureMode activeCaptureMode = CaptureMode::None;
 	std::atomic<uint64_t> gpuCaptureEpoch{ 0 };
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	std::atomic_bool renderMapTimingCapture{ false };
+	std::atomic<std::shared_ptr<const std::vector<RenderMapTimerSnapshot>>> renderMapTimingSnapshot;
+#endif
 	uint64_t nextGpuCaptureEpoch = 0;
 	mutable std::mutex externalGpuMutex;
 	struct PendingExternalGpuTiming

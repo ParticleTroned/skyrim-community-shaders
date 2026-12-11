@@ -201,7 +201,7 @@ public:
 		float2 RcpTexDim;  //
 		float2 FrameDim;
 		float2 RcpFrameDim;  //
-		uint FrameIndex;
+		uint AOOutputResolved;
 
 		uint NumSlices;
 		uint NumSteps;

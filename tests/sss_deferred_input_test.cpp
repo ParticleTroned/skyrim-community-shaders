@@ -90,6 +90,11 @@ namespace
 		DWORD oldProtection = 0;
 		Require(VirtualProtect(memory + info.dwPageSize, info.dwPageSize, PAGE_NOACCESS, &oldProtection) != FALSE, "Control guard protection failed");
 		auto* control = new (memory + info.dwPageSize - sizeof(SSS::DeferredInput::Control)) SSS::DeferredInput::Control{ width, height, 1, 0 };
+		control->aoPower = 1.8f;
+		control->aoFadeStart = 40000.0f;
+		control->aoFadeScale = 0.0001f;
+		control->aoCullDistance = 1500.0f;
+		control->aoResolved = 1;
 
 		desc.Usage = D3D11_USAGE_STAGING;
 		desc.BindFlags = 0;

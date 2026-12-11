@@ -38,7 +38,7 @@ cbuffer SSGICB : register(b1)
 	float2 FrameDim;
 	float2 RcpFrameDim;
 
-	uint FrameIndex;
+	uint AOOutputResolved;
 
 	uint NumSlices;
 	uint NumSteps;
@@ -142,6 +142,11 @@ int2 ClampFramePixelCoord(int2 pxCoord, uint eyeIndex, float2 frameDim, uint2 va
 int2 ClampFramePixelCoord(int2 pxCoord, uint eyeIndex, float2 frameDim)
 {
 	return ClampFramePixelCoord(pxCoord, eyeIndex, frameDim, uint2(frameDim));
+}
+
+int2 ClampHistoryPixelCoord(int2 pxCoord, uint eyeIndex)
+{
+	return ClampFramePixelCoord(pxCoord, eyeIndex, OUT_FRAME_DIM);
 }
 
 #ifdef VR

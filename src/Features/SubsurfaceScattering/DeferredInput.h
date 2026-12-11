@@ -18,12 +18,20 @@ namespace SSS
 			UINT width = 0;
 			UINT height = 0;
 			UINT enabled = 0;
-			UINT padding = 0;
+			float aoPower = 0;
 			Regions regions{};
+			float aoFadeStart = 0;
+			float aoFadeScale = 0;
+			float aoCullDistance = 0;
+			UINT aoResolved = 0;
 
 			bool operator==(const Control&) const = default;
 		};
-		static_assert(sizeof(Control) == 48);
+		static_assert(sizeof(Control) == 64);
+		static_assert(offsetof(Control, aoPower) == 12);
+		static_assert(offsetof(Control, regions) == 16);
+		static_assert(offsetof(Control, aoFadeStart) == 48);
+		static_assert(offsetof(Control, aoResolved) == 60);
 
 		DeferredInput() = default;
 		DeferredInput(const DeferredInput&) = delete;

@@ -7,6 +7,7 @@
 #include "Utils/UI.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	CloudShadows::Settings,
@@ -99,17 +100,39 @@ void CloudShadows::RestoreDefaultSettings()
 	settings = {};
 }
 
+void CloudShadows::ResetRuntimeStateAfterGameLoad()
+{
+	if (copyInitialized || !occlusionNeedsClear)
+		BindOcclusion(nullptr);
+	overrideSky = false;
+	occlusionNeedsClear = true;
+	occlusionChanged = true;
+	copyInitialized = false;
+	occlusionClearedWithoutClouds = false;
+	copyFrameChecker = {};
+	faceFrameCheckers = {};
+}
+
+void CloudShadows::Reset()
+{
+	overrideSky = false;
+	const bool active = settings.Enabled && IsCloudShadowSceneReady();
+	if (!active || active != sceneActive)
+		ResetRuntimeStateAfterGameLoad();
+	sceneActive = active;
+}
+
 void CloudShadows::CheckResourcesSide(int side)
 {
-	static Util::FrameChecker frame_checker[6];
-	if (!frame_checker[side].IsNewFrame())
+	if (side < 0 || side >= static_cast<int>(faceFrameCheckers.size()) || !resourcesReady)
+		return;
+	if (!faceFrameCheckers[side].IsNewFrame())
 		return;
 
-	auto context = globals::d3d::context;
-
-	float black[4] = { 0, 0, 0, 0 };
+	const float black[4]{};
 	CS_GPU_PASS("CloudShadows::ClearCubemapFace");
-	context->ClearRenderTargetView(cubemapCloudOccRTVs[side], black);
+	globals::d3d::context->ClearRenderTargetView(cubemapCloudOccRTVs[side].get(), black);
+	occlusionChanged = true;
 }
 
 void CloudShadows::SkyShaderHacks()
@@ -121,6 +144,8 @@ void CloudShadows::SkyShaderHacks()
 
 	if (overrideSky) {
 		overrideSky = false;
+		if (!PrepareOcclusion())
+			return;
 		auto renderer = globals::game::renderer;
 		auto context = globals::d3d::context;
 
@@ -151,14 +176,15 @@ void CloudShadows::SkyShaderHacks()
 
 		occlusionClearedWithoutClouds = false;
 		CheckResourcesSide(side);
+		occlusionChanged = true;
 
-		rtvs[3] = cubemapCloudOccRTVs[side];
+		rtvs[3] = cubemapCloudOccRTVs[side].get();
 		context->OMSetRenderTargets(4, rtvs, nullptr);
 
 		float blendFactor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 		UINT sampleMask = 0xffffffff;
 
-		context->OMSetBlendState(cloudShadowBlendState, blendFactor, sampleMask);
+		context->OMSetBlendState(cloudShadowBlendState.get(), blendFactor, sampleMask);
 		// This override follows the engine state flush; the next draw must restore its output state.
 		globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
 		globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_ALPHA_BLEND);
@@ -170,10 +196,9 @@ void CloudShadows::SkyShaderHacks()
 
 void CloudShadows::ModifySky(RE::BSRenderPass* Pass)
 {
-	if (!settings.Enabled) {
-		overrideSky = false;
+	overrideSky = false;
+	if (!settings.Enabled || !resourcesReady || !Pass || !Pass->shaderProperty)
 		return;
-	}
 
 	auto shadowState = globals::game::shadowState;
 
@@ -189,107 +214,113 @@ void CloudShadows::ModifySky(RE::BSRenderPass* Pass)
 	}
 }
 
-bool CloudShadows::ClearOcclusionWithoutClouds()
+bool CloudShadows::PrepareOcclusion()
 {
-	auto* sky = globals::game::sky;
-	auto* context = globals::d3d::context;
-	if (!sky || !context || !texCubemapCloudOcc || !texCubemapCloudOcc->resource || !texCubemapCloudOcc->srv ||
-		!std::ranges::all_of(cubemapCloudOccRTVs, [](auto* rtv) { return rtv != nullptr; }))
+	if (!settings.Enabled || !IsCloudShadowSceneReady()) {
+		ResetRuntimeStateAfterGameLoad();
+		return false;
+	}
+	if (!resourcesReady || !globals::d3d::context || !globals::state)
 		return false;
 
-	if (sky->clouds && sky->clouds->numLayers != 0) {
-		occlusionClearedWithoutClouds = false;
-	} else if (!occlusionClearedWithoutClouds) {
-		// Without cloud draws, per-face capture cannot remove the previous weather's occlusion.
+	auto* sky = globals::game::sky;
+	const bool cloudless = !sky->clouds || sky->clouds->numLayers == 0;
+	if (occlusionNeedsClear || (cloudless && !occlusionClearedWithoutClouds)) {
+		// A neutral source prevents uncaptured faces from exposing another scene's sky.
 		CS_GPU_PASS("CloudShadows::ClearCloudlessOcclusion");
 		const float black[4]{};
-		for (auto* rtv : cubemapCloudOccRTVs)
-			context->ClearRenderTargetView(rtv, black);
-		occlusionClearedWithoutClouds = true;
+		for (const auto& rtv : cubemapCloudOccRTVs)
+			globals::d3d::context->ClearRenderTargetView(rtv.get(), black);
+		occlusionNeedsClear = false;
+		occlusionChanged = true;
+		copyInitialized = false;
+		copyFrameChecker = {};
+		faceFrameCheckers = {};
 	}
+	occlusionClearedWithoutClouds = cloudless;
 	return true;
+}
+
+void CloudShadows::BindOcclusion(ID3D11ShaderResourceView* a_view)
+{
+	if (auto* context = globals::d3d::context) {
+		context->PSSetShaderResources(25, 1, &a_view);
+		context->CSSetShaderResources(25, 1, &a_view);
+	}
 }
 
 void CloudShadows::ReflectionsPrepass()
 {
-	if (!settings.Enabled)
+	if (!PrepareOcclusion()) {
+		BindOcclusion(nullptr);
 		return;
-
-	Util::FrameChecker frameChecker;
-	if (frameChecker.IsNewFrame()) {
-		if (!IsCloudShadowSceneReady() || !ClearOcclusionWithoutClouds() ||
-			!texCubemapCloudOccCopy || !texCubemapCloudOccCopy->resource || !texCubemapCloudOccCopy->srv)
-			return;
-
-		auto context = globals::d3d::context;
-
-		{
-			CS_GPU_PASS("CloudShadows::CopyCubemap");
-			context->CopyResource(texCubemapCloudOccCopy->resource.get(), texCubemapCloudOcc->resource.get());
-		}
-
-		ID3D11ShaderResourceView* srv = texCubemapCloudOccCopy->srv.get();
-		context->PSSetShaderResources(25, 1, &srv);
-		context->CSSetShaderResources(25, 1, &srv);
 	}
+
+	const bool newFrame = copyFrameChecker.IsNewFrame();
+	if (occlusionChanged && (!copyInitialized || newFrame)) {
+		CS_GPU_PASS("CloudShadows::CopyCubemap");
+		globals::d3d::context->CopyResource(texCubemapCloudOccCopy->resource.get(), texCubemapCloudOcc->resource.get());
+		copyInitialized = true;
+		occlusionChanged = false;
+	}
+	// Other passes can replace t25 even when the frame snapshot needs no copy.
+	BindOcclusion(copyInitialized ? texCubemapCloudOccCopy->srv.get() : nullptr);
 }
 
 void CloudShadows::EarlyPrepass()
 {
-	if (!settings.Enabled)
-		return;
-
-	if (!IsCloudShadowSceneReady() || !ClearOcclusionWithoutClouds())
-		return;
-
-	auto context = globals::d3d::context;
-
-	ID3D11ShaderResourceView* srv = texCubemapCloudOcc->srv.get();
-	context->PSSetShaderResources(25, 1, &srv);
-	context->CSSetShaderResources(25, 1, &srv);
+	BindOcclusion(PrepareOcclusion() ? texCubemapCloudOcc->srv.get() : nullptr);
 }
 
 void CloudShadows::SetupResources()
 {
-	occlusionClearedWithoutClouds = false;
-	auto renderer = globals::game::renderer;
-	auto device = globals::d3d::device;
-
-	{
-		auto reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS];
-
-		D3D11_TEXTURE2D_DESC texDesc{};
-		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-		D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
-
-		REX::W32::AsReal(reflections.texture)->GetDesc(&texDesc);
-		REX::W32::AsReal(reflections.SRV)->GetDesc(&srvDesc);
-
-		texDesc.Format = srvDesc.Format = DXGI_FORMAT_R8_UNORM;
-
-		texCubemapCloudOcc = new Texture2D(texDesc);
-		texCubemapCloudOcc->CreateSRV(srvDesc);
-
-		for (int i = 0; i < 6; ++i) {
-			REX::W32::AsReal(reflections.cubeSideRTV[i])->GetDesc(&rtvDesc);
-			rtvDesc.Format = texDesc.Format;
-			DX::ThrowIfFailed(device->CreateRenderTargetView(texCubemapCloudOcc->resource.get(), &rtvDesc, cubemapCloudOccRTVs + i));
-		}
-
-		texCubemapCloudOccCopy = new Texture2D(texDesc);
-		texCubemapCloudOccCopy->CreateSRV(srvDesc);
-
-		for (int i = 0; i < 6; ++i) {
-			REX::W32::AsReal(reflections.cubeSideRTV[i])->GetDesc(&rtvDesc);
-			rtvDesc.Format = texDesc.Format;
-			DX::ThrowIfFailed(device->CreateRenderTargetView(texCubemapCloudOccCopy->resource.get(), &rtvDesc, cubemapCloudOccCopyRTVs + i));
-		}
+	resourcesReady = false;
+	ResetRuntimeStateAfterGameLoad();
+	auto* renderer = globals::game::renderer;
+	auto* device = globals::d3d::device;
+	if (!renderer || !device) {
+		logger::error("Cloud Shadows resources unavailable: renderer or device missing");
+		return;
 	}
-	{
-		D3D11_BLEND_DESC blendDesc = {};
-		blendDesc.AlphaToCoverageEnable = false;
-		blendDesc.IndependentBlendEnable = false;
 
+	try {
+		const auto& reflections = renderer->GetRendererData().cubemapRenderTargets[RE::RENDER_TARGET_CUBEMAP::kREFLECTIONS];
+		if (!reflections.texture)
+			throw std::runtime_error("reflection cubemap missing");
+		D3D11_TEXTURE2D_DESC texDesc{};
+		REX::W32::AsReal(reflections.texture)->GetDesc(&texDesc);
+		if (!texDesc.Width || texDesc.Width != texDesc.Height || texDesc.ArraySize != 6 || texDesc.SampleDesc.Count != 1)
+			throw std::runtime_error("invalid reflection cubemap layout");
+		// Cloud projection reads only mip zero; copying unused mips wastes bandwidth.
+		texDesc.Format = DXGI_FORMAT_R8_UNORM;
+		texDesc.MipLevels = 1;
+		texDesc.Usage = D3D11_USAGE_DEFAULT;
+		texDesc.CPUAccessFlags = 0;
+		texDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+		texDesc.MiscFlags = D3D11_RESOURCE_MISC_TEXTURECUBE;
+		auto occlusion = std::make_unique<Texture2D>(texDesc, "CloudShadows::Occlusion");
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = texDesc.Format;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURECUBE;
+		srvDesc.TextureCube.MipLevels = 1;
+		occlusion->CreateSRV(srvDesc);
+
+		std::array<winrt::com_ptr<ID3D11RenderTargetView>, 6> faceViews;
+		for (uint32_t side = 0; side < faceViews.size(); ++side) {
+			D3D11_RENDER_TARGET_VIEW_DESC rtvDesc{};
+			rtvDesc.Format = texDesc.Format;
+			rtvDesc.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+			rtvDesc.Texture2DArray.FirstArraySlice = side;
+			rtvDesc.Texture2DArray.ArraySize = 1;
+			DX::ThrowIfFailed(device->CreateRenderTargetView(occlusion->resource.get(), &rtvDesc, faceViews[side].put()));
+			Util::SetResourceName(faceViews[side].get(), "CloudShadows::Occlusion Face %u RTV", side);
+		}
+
+		texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+		auto copy = std::make_unique<Texture2D>(texDesc, "CloudShadows::OcclusionCopy");
+		copy->CreateSRV(srvDesc);
+
+		D3D11_BLEND_DESC blendDesc{};
 		blendDesc.RenderTarget[0].BlendEnable = true;
 		blendDesc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
 		blendDesc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
@@ -298,9 +329,19 @@ void CloudShadows::SetupResources()
 		blendDesc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
 		blendDesc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
 		blendDesc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+		winrt::com_ptr<ID3D11BlendState> blendState;
+		DX::ThrowIfFailed(device->CreateBlendState(&blendDesc, blendState.put()));
+		Util::SetResourceName(blendState.get(), "CloudShadows::BlendState");
 
-		DX::ThrowIfFailed(device->CreateBlendState(&blendDesc, &cloudShadowBlendState));
-		Util::SetResourceName(cloudShadowBlendState, "CloudShadows::BlendState");
+		texCubemapCloudOcc = std::move(occlusion);
+		texCubemapCloudOccCopy = std::move(copy);
+		cubemapCloudOccRTVs = std::move(faceViews);
+		cloudShadowBlendState = std::move(blendState);
+		resourcesReady = true;
+	} catch (const std::exception& error) {
+		logger::error("Cloud Shadows resource setup failed: {}", error.what());
+	} catch (const winrt::hresult_error& error) {
+		logger::error("Cloud Shadows resource setup failed: HRESULT {:08X}", static_cast<uint32_t>(error.code().value));
 	}
 }
 

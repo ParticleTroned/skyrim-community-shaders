@@ -1,5 +1,10 @@
 #pragma once
 
+#include "Utils/Game.h"
+
+#include <array>
+#include <memory>
+
 struct CloudShadows : Feature
 {
 	struct alignas(16) Settings
@@ -14,7 +19,15 @@ struct CloudShadows : Feature
 private:
 	static constexpr std::string_view MOD_ID = "139185";
 	bool occlusionClearedWithoutClouds = false;
-	bool ClearOcclusionWithoutClouds();
+	bool occlusionNeedsClear = true;
+	bool occlusionChanged = true;
+	bool copyInitialized = false;
+	bool sceneActive = false;
+	bool resourcesReady = false;
+	Util::FrameChecker copyFrameChecker;
+	std::array<Util::FrameChecker, 6> faceFrameCheckers;
+	bool PrepareOcclusion();
+	void BindOcclusion(ID3D11ShaderResourceView* a_view);
 
 public:
 	/** Composes the active Adaptive Balance layer without changing authored settings. */
@@ -41,15 +54,16 @@ public:
 	bool overrideSky = false;
 	void SkyShaderHacks();
 
-	Texture2D* texCubemapCloudOcc = nullptr;
-	Texture2D* texCubemapCloudOccCopy = nullptr;
+	std::unique_ptr<Texture2D> texCubemapCloudOcc;
+	std::unique_ptr<Texture2D> texCubemapCloudOccCopy;
 
-	ID3D11RenderTargetView* cubemapCloudOccRTVs[6] = { nullptr };
-	ID3D11RenderTargetView* cubemapCloudOccCopyRTVs[6] = { nullptr };
-
-	ID3D11BlendState* cloudShadowBlendState = nullptr;
+	std::array<winrt::com_ptr<ID3D11RenderTargetView>, 6> cubemapCloudOccRTVs;
+	winrt::com_ptr<ID3D11BlendState> cloudShadowBlendState;
 
 	virtual void SetupResources() override;
+	void Reset() override;
+	/** Invalidates captures on the render thread; the next use clears old faces. */
+	void ResetRuntimeStateAfterGameLoad();
 
 	virtual void DrawSettings() override;
 	virtual bool HasPerformanceSettings() const override { return true; }

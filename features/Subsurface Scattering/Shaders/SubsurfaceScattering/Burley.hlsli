@@ -123,6 +123,8 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 		float2 rand = float2(Random::pcg3d(seed).xy) / 4294967296.0f;  // to [0, 1)
 
 		rand.x = centerRadiusCDF + rand.x * (1.0f - centerRadiusCDF);
+		// Float rounding can reach one; the inverse distribution would evaluate log(0).
+		rand.x = min(rand.x, asfloat(0x3f7fffff));
 
 		// generate radius & angle for sampling
 		float radius = max(RadiusApprox(d, rand.x), 1e-5f);

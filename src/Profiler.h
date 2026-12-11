@@ -81,12 +81,25 @@ public:
 		bool cpuActiveLatestFrame = false;
 	};
 
+	enum class RenderMapEventTimingStatus : std::uint8_t
+	{
+		kPending, kObserved, kQueryUnavailable, kQueryFailed, kInvalidTimestampOrder, kGpuClockDisjoint, kInvalidDuration,
+	};
+	struct RenderMapEventTimingSnapshot
+	{
+		std::uint64_t eventSequence = 0;
+		std::uint32_t profilerFrame = 0;
+		float gpuMilliseconds = 0.0f;
+		RenderMapEventTimingStatus status = RenderMapEventTimingStatus::kPending;
+	};
 	struct RenderMapTimingSnapshot
 	{
 		std::uint32_t profilerFrame = 0;
 		bool gpuFrameValid = false;
 		bool cpuFrameValid = false;
+		bool eventTimingsTruncated = false;
 		std::vector<RenderMapTimerSnapshot> timers;
+		std::vector<RenderMapEventTimingSnapshot> eventTimings;
 	};
 #endif
 
@@ -231,8 +244,13 @@ public:
 	void SetRenderMapTimingCapture(bool a_enabled);
 	/** @brief Copies the latest resolved profiler timing snapshot for DevBench consumers. */
 	bool CopyRenderMapTimingSnapshot(RenderMapTimingSnapshot& a_snapshot) const;
-	/** @brief Begins a bounded sampled draw/dispatch pass in the current profiler frame. */
-	bool BeginRenderMapDrawSample() noexcept;
+	/** @brief Reserves one-in-128 draw/dispatch sampling in the current profiler frame. */
+	bool ShouldSampleRenderMapDraw() noexcept;
+	/** @brief Begins a GPU interval tied to the exact RenderMap event sequence. */
+	bool BeginRenderMapDrawSample(std::uint64_t a_eventSequence) noexcept;
+	bool IsRenderMapTimingDrained() const noexcept;
+	void FinishRenderMapTimingDrain() noexcept;
+	std::uint32_t GetPendingRenderMapEventTimingCount() const noexcept;
 #endif
 
 	void SetPerfEventCallbacks(PerfEventCallback beginCb, PerfEventCallback endCb)
@@ -353,6 +371,10 @@ private:
 			int32_t parentSlot = -1;
 			uint32_t depth = 0;
 			bool ended = false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			std::uint64_t renderMapEventSequence = 0;
+			bool hasRenderMapEventSequence = false;
+#endif
 			bool outermostGpuInRoot = true;
 			bool outermostCpuInRoot = true;
 			PassTimingHandle capture;
@@ -411,7 +433,10 @@ private:
 	CaptureMode activeCaptureMode = CaptureMode::None;
 	std::atomic<uint64_t> gpuCaptureEpoch{ 0 };
 #ifdef DEVBENCH_BRIDGE_ENABLED
+	static constexpr std::uint32_t kMaximumRenderMapEventTimings = 4800;
 	std::atomic_bool renderMapTimingCapture{ false };
+	std::atomic_bool renderMapTimingDrain{ false };
+	std::atomic_uint32_t pendingRenderMapEventTimings{ 0 };
 	mutable std::mutex renderMapTimingMutex;
 	RenderMapTimingSnapshot renderMapTimingSnapshot;
 	bool renderMapTimingSnapshotAvailable = false;

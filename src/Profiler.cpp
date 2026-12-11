@@ -429,9 +429,17 @@ void Profiler::SetRenderMapTimingCapture(bool a_enabled)
 	std::scoped_lock timingLock(renderMapTimingMutex);
 	if (a_enabled) {
 		renderMapTimingSnapshot = {};
-		renderMapTimingSnapshotAvailable = false;
+		try { renderMapTimingSnapshot.eventTimings.reserve(kMaximumRenderMapEventTimings); }
+		catch (...) { renderMapTimingSnapshot.eventTimingsTruncated = true; }
+		renderMapTimingSnapshotAvailable = true;
+		pendingRenderMapEventTimings.store(0, std::memory_order_release);
+		renderMapTimingDrain.store(false, std::memory_order_release);
+		renderMapTimingCapture.store(true, std::memory_order_release);
+		captureRequested.fetch_or(static_cast<std::uint8_t>(CaptureMode::GPU), std::memory_order_release);
+	} else {
+		renderMapTimingCapture.store(false, std::memory_order_release);
+		renderMapTimingDrain.store(pendingRenderMapEventTimings.load(std::memory_order_acquire) != 0, std::memory_order_release);
 	}
-	renderMapTimingCapture.store(a_enabled, std::memory_order_release);
 }
 
 bool Profiler::CopyRenderMapTimingSnapshot(RenderMapTimingSnapshot& a_snapshot) const
@@ -443,26 +451,55 @@ bool Profiler::CopyRenderMapTimingSnapshot(RenderMapTimingSnapshot& a_snapshot) 
 	return true;
 }
 
-bool Profiler::BeginRenderMapDrawSample() noexcept
+bool Profiler::ShouldSampleRenderMapDraw() noexcept
 {
 	try {
-		if (!initialized || !context || !IsEnabled() || !Captures(CaptureMode::GPU))
+		if (!renderMapTimingCapture.load(std::memory_order_acquire) || !initialized || !context)
 			return false;
-		if (!frameActive)
-			BeginFrame();
-		if (!frameActive)
-			return false;
+		if (!frameActive) BeginFrame();
+		if (!frameActive || !Captures(CaptureMode::GPU)) return false;
 		++renderMapDrawOrdinal;
-		if ((renderMapDrawOrdinal % 128u) != 0u || renderMapDrawSamples >= 8u)
-			return false;
-		if (!BeginPass("RenderMap::SampledDrawDispatch", false))
-			return false;
+		if ((renderMapDrawOrdinal % 128u) != 0u || renderMapDrawSamples >= 8u) return false;
 		++renderMapDrawSamples;
 		return true;
-	} catch (...) {
-		return false;
-	}
+	} catch (...) { return false; }
 }
+
+bool Profiler::BeginRenderMapDrawSample(std::uint64_t a_eventSequence) noexcept
+{
+	try {
+		if (!renderMapTimingCapture.load(std::memory_order_acquire)) return false;
+		std::scoped_lock timingLock(renderMapTimingMutex);
+		if (!renderMapTimingCapture.load(std::memory_order_acquire)) return false;
+		auto& eventTimings = renderMapTimingSnapshot.eventTimings;
+		if (eventTimings.size() >= kMaximumRenderMapEventTimings || eventTimings.capacity() < kMaximumRenderMapEventTimings) {
+			renderMapTimingSnapshot.eventTimingsTruncated = true;
+			return false;
+		}
+		if (!BeginPass("RenderMap::SampledDrawDispatch", false)) {
+			eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kQueryUnavailable });
+			return false;
+		}
+		if (activePassUsesGpu.empty() || !activePassUsesGpu.back() || !frameActive || frames[writeFrame].activeTimerStack.empty()) {
+			EndPass(false);
+			eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kQueryUnavailable });
+			return false;
+		}
+		auto& timer = frames[writeFrame].timers[frames[writeFrame].activeTimerStack.back()];
+		timer.renderMapEventSequence = a_eventSequence;
+		timer.hasRenderMapEventSequence = true;
+		eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kPending });
+		pendingRenderMapEventTimings.fetch_add(1, std::memory_order_acq_rel);
+		return true;
+	} catch (...) { return false; }
+}
+
+bool Profiler::IsRenderMapTimingDrained() const noexcept
+{
+	return !renderMapTimingCapture.load(std::memory_order_acquire) && pendingRenderMapEventTimings.load(std::memory_order_acquire) == 0;
+}
+void Profiler::FinishRenderMapTimingDrain() noexcept { renderMapTimingDrain.store(false, std::memory_order_release); }
+std::uint32_t Profiler::GetPendingRenderMapEventTimingCount() const noexcept { return pendingRenderMapEventTimings.load(std::memory_order_acquire); }
 #endif
 
 void Profiler::LatchCaptureRequest()

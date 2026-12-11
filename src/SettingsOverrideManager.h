@@ -49,8 +49,9 @@ public:
 	}
 
 	/**
-	 * @brief Discovers all override files in the overrides directory
-	 * @return Number of override files discovered
+	 * @brief Discovers overrides in native filename order; later files win within each layer.
+	 * Keeps the previous valid discovery on directory errors or more than 1000 entries.
+	 * @return Number of available overrides, including retained files after failure.
 	 */
 	size_t DiscoverOverrides();
 
@@ -106,7 +107,7 @@ public:
 	void SetOverrideEnabled(const std::string& modName, const std::string& featureName, bool isEnabled);
 
 	/**
-	 * @brief Clears all cached overrides and forces rediscovery
+	 * @brief Refreshes overrides, retaining the previous valid discovery on failure.
 	 */
 	void RefreshOverrides();
 
@@ -201,7 +202,7 @@ public:
 	/**
 	 * @brief Validates and cleans up user override files
 	 * Preserves user customizations when provider overrides change and removes
-	 * files only when their corresponding provider override no longer exists
+	 * files only when a complete discovery confirms their provider no longer exists.
 	 */
 	void CleanupStaleUserOverrides();
 
@@ -275,6 +276,7 @@ private:
 	json pendingLegacyUtilityUserPatch = json::object();
 	bool enabled = true;
 	bool discovered = false;
+	bool discoveryFailed = false;
 
 	static constexpr const char* GLOBAL_SUFFIX = "_Global.json";
 

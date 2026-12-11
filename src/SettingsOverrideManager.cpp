@@ -11,6 +11,7 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <new>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -20,6 +21,29 @@ using namespace SKSE;
 
 namespace
 {
+	struct OverrideDirectoryEntry
+	{
+		std::filesystem::directory_entry entry;
+		std::filesystem::path filename;
+	};
+
+	std::vector<OverrideDirectoryEntry> CollectOverrideEntries(const std::filesystem::path& directory)
+	{
+		std::vector<OverrideDirectoryEntry> entries;
+		if (!std::filesystem::exists(directory))
+			return entries;
+
+		constexpr size_t maxEntries = 1000;
+		for (const auto& entry : std::filesystem::directory_iterator(directory)) {
+			// A truncated directory would choose providers by filesystem enumeration order.
+			if (entries.size() == maxEntries)
+				throw std::runtime_error("Override directory exceeds the 1000-entry limit");
+			entries.push_back({ entry, entry.path().filename() });
+		}
+		std::ranges::sort(entries, {}, &OverrideDirectoryEntry::filename);
+		return entries;
+	}
+
 	void MigrateShadowCullingOverride(json& layer, std::string_view feature)
 	{
 		if (feature.empty() || feature == "Global") {
@@ -130,33 +154,15 @@ size_t SettingsOverrideManager::DiscoverOverrides()
 		return 0;
 	}
 
-	overrides.clear();
-	featureOverrideMap.clear();
-	pendingLegacyUtilityUserSources.clear();
-	pendingLegacyUtilityUserPatch = json::object();
-
-	auto overridesDir = GetOverridesDirectory();
-
-	if (!std::filesystem::exists(overridesDir)) {
-		logger::info("Overrides directory does not exist: {}", overridesDir.string());
-		discovered = true;
-		return 0;
-	}
-
-	logger::info("Discovering override files in: {}", overridesDir.string());
-
-	size_t filesProcessed = 0;
-	size_t filesLoaded = 0;
-	size_t maxFilesToProcess = 1000;  // Prevent processing too many files
-
 	try {
-		for (const auto& entry : std::filesystem::directory_iterator(overridesDir)) {
-			// Safety check to prevent infinite loops or DoS
-			if (filesProcessed >= maxFilesToProcess) {
-				logger::info("Reached maximum file processing limit ({}), stopping discovery", maxFilesToProcess);
-				break;
-			}
-			filesProcessed++;
+		const auto overridesDir = GetOverridesDirectory();
+		logger::info("Discovering override files in: {}", overridesDir.string());
+		const auto entries = CollectOverrideEntries(overridesDir);
+		std::vector<OverrideInfo> nextOverrides;
+		std::unordered_map<std::string, std::vector<size_t>> nextFeatureOverrideMap;
+
+		for (const auto& candidate : entries) {
+			const auto& entry = candidate.entry;
 
 			// Skip if not a regular file or not a JSON file
 			if (!entry.is_regular_file() || entry.path().extension() != ".json") {
@@ -164,7 +170,7 @@ size_t SettingsOverrideManager::DiscoverOverrides()
 			}
 
 			// Check filename length to prevent overly long names
-			std::string filename = entry.path().filename().string();
+			std::string filename = candidate.filename.string();
 			if (filename.length() > MAX_STRING_LENGTH) {
 				logger::info("Skipping override file with overly long name: {}", filename.substr(0, 50) + "...");
 				continue;
@@ -198,61 +204,66 @@ size_t SettingsOverrideManager::DiscoverOverrides()
 			try {
 				auto overrideInfo = LoadOverrideFile(entry.path());
 				if (overrideInfo) {
-					size_t index = overrides.size();
-					overrides.push_back(std::move(*overrideInfo));
-
-					// Map primary and compatibility-routed feature overrides to the
-					// same source record. This keeps one file hash and one enable state.
-					const auto& override = overrides[index];
-					if (!override.isGlobal) {
-						// Validate feature name before mapping
-						if (!override.featureName.empty() && override.featureName.length() <= MAX_STRING_LENGTH) {
-							featureOverrideMap[override.featureName].push_back(index);
-						} else {
-							logger::info("Override has invalid feature name, skipping feature mapping: {}", override.modName);
-						}
-
-						for (const auto& [targetFeature, targetData] : override.routedFeatureData) {
-							if (targetData.empty())
-								continue;
-							if (!targetFeature.empty() && targetFeature.length() <= MAX_STRING_LENGTH) {
-								featureOverrideMap[targetFeature].push_back(index);
-							} else {
-								logger::info("Override has invalid routed feature name, skipping feature mapping: {}", override.modName);
-							}
-						}
-					}
-
-					filesLoaded++;
+					nextOverrides.push_back(std::move(*overrideInfo));
+					const auto& override = nextOverrides.back();
 					logger::info("Loaded override: {} for {}",
 						override.modName,
 						override.isGlobal ? "Global" : override.featureName);
 				} else {
 					// LoadOverrideFile returned nullptr, parse filename to report error
-					auto [modName, featureName] = ParseOverrideFilename(entry.path().filename().string());
+					auto [modName, featureName] = ParseOverrideFilename(filename);
 					if (!modName.empty()) {
 						ReportOverrideFailure(modName, featureName, "File could not be loaded or parsed");
 					}
 				}
+			} catch (const std::bad_alloc&) {
+				throw;
 			} catch (const std::exception& e) {
 				logger::info("Error loading override file {}: {}", entry.path().string(), e.what());
 
 				// Report to Feature Issues
-				auto [modName, featureName] = ParseOverrideFilename(entry.path().filename().string());
+				auto [modName, featureName] = ParseOverrideFilename(filename);
 				if (!modName.empty()) {
 					ReportOverrideFailure(modName, featureName, e.what());
 				}
 				continue;
 			}
 		}
-	} catch (const std::filesystem::filesystem_error& e) {
-		logger::info("Error accessing overrides directory: {}", e.what());
+
+		// Build indices in final filename order so primary and routed layers share one source record.
+		for (size_t index = 0; index < nextOverrides.size(); ++index) {
+			const auto& override = nextOverrides[index];
+			if (override.isGlobal)
+				continue;
+			if (!override.featureName.empty() && override.featureName.length() <= MAX_STRING_LENGTH) {
+				nextFeatureOverrideMap[override.featureName].push_back(index);
+			} else {
+				logger::info("Override has invalid feature name, skipping feature mapping: {}", override.modName);
+			}
+			for (const auto& [targetFeature, targetData] : override.routedFeatureData) {
+				if (targetData.empty())
+					continue;
+				if (!targetFeature.empty() && targetFeature.length() <= MAX_STRING_LENGTH) {
+					nextFeatureOverrideMap[targetFeature].push_back(index);
+				} else {
+					logger::info("Override has invalid routed feature name, skipping feature mapping: {}", override.modName);
+				}
+			}
+		}
+
+		json nextLegacyUtilityUserPatch = json::object();
+		overrides.swap(nextOverrides);
+		featureOverrideMap.swap(nextFeatureOverrideMap);
+		pendingLegacyUtilityUserSources.clear();
+		pendingLegacyUtilityUserPatch.swap(nextLegacyUtilityUserPatch);
+		discovered = true;
+		discoveryFailed = false;
+		logger::info("Discovered {} override files ({} entries processed)", overrides.size(), entries.size());
 	} catch (const std::exception& e) {
-		logger::info("Unexpected error during override discovery: {}", e.what());
+		discoveryFailed = true;
+		logger::warn("Override discovery failed; retaining {} previously discovered files: {}", overrides.size(), e.what());
 	}
 
-	discovered = true;
-	logger::info("Discovered {} override files ({} processed)", filesLoaded, filesProcessed);
 	return overrides.size();
 }
 
@@ -379,7 +390,6 @@ void SettingsOverrideManager::SetOverrideEnabled(const std::string& modName, con
 
 void SettingsOverrideManager::RefreshOverrides()
 {
-	discovered = false;
 	DiscoverOverrides();
 }
 
@@ -1511,7 +1521,7 @@ std::string SettingsOverrideManager::GetCombinedOverrideHash(const std::string& 
 
 void SettingsOverrideManager::CleanupStaleUserOverrides()
 {
-	if (!enabled || !discovered) {
+	if (!enabled || !discovered || discoveryFailed) {
 		return;
 	}
 

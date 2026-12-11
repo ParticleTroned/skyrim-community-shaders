@@ -51,7 +51,66 @@ int main(int argc, char** argv)
 	std::filesystem::create_directories(users);
 	auto& manager = *SettingsOverrideManager::GetSingleton();
 	const std::string adaptive = "AdaptiveBrightness";
-	if (test == "feature-scoped-global-save") {
+	if (test == "override-order") {
+		Write(providers / "zeta_TestFeature.json", { { "value", 9 } });
+		Write(providers / "alpha_TestFeature.json", { { "value", 1 } });
+		Write(providers / "zeta_Global.json", { { "value", 8 } });
+		Write(providers / "alpha_Global.json", { { "value", 2 } });
+		Write(providers / "zeta_OSUtility.json", { { "vlIntensity", 5 } });
+		Write(providers / "alpha_CSUtility.json", { { "vlIntensity", 2 } });
+		Write(providers / "middle_AdaptiveBrightness.json", { { "godrayFinalBrightness", 3 } });
+		Write(providers / "zzdisabled_TestFeature.json", { { "value", 20 }, { "_metadata", { { "enabled", false } } } });
+		Check(manager.DiscoverOverrides() == 8, "Ordered discovery lost a provider");
+		json target = json::object();
+		Check(manager.ApplyGlobalOverrides(target) == 2 && target["value"] == 8, "Global filename precedence changed");
+		Check(manager.ApplyOverrides("TestFeature", target) == 2 && target["value"] == 9, "Feature indices or disabled-provider filtering changed");
+		json routed = json::object();
+		Check(manager.ApplyOverrides(adaptive, routed) == 3 && routed["godrayFinalBrightness"] == 5, "Routed and native sources lost shared filename ordering");
+		const auto hash = manager.GetCombinedOverrideHash("TestFeature");
+		manager.RefreshOverrides();
+		Check(manager.GetCombinedOverrideHash("TestFeature") == hash, "Unchanged discovery changed provider identity");
+		Check(manager.SaveUserOverride("TestFeature", { { "value", 7 } }, target), "Personal override did not save");
+		Write(providers / "alpha_TestFeature.json", { { "value", 10 } });
+		manager.RefreshOverrides();
+		Check(manager.GetCombinedOverrideHash("TestFeature") != hash, "Provider edit did not change tracking identity");
+		manager.CleanupStaleUserOverrides();
+		Check(manager.LoadUserOverride("TestFeature", target) && target["value"] == 7, "New provider ordering discarded personal choices");
+	} else if (test == "override-discovery-boundaries" || test == "override-initial-overflow") {
+		Write(providers / "zeta_TestFeature.json", { { "value", 7 } });
+		// The User subdirectory counts toward the enumeration bound.
+		for (size_t index = 0; index < 998; ++index)
+			Write(providers / (std::to_string(index) + ".txt"), json::object());
+		if (test == "override-initial-overflow") {
+			Write(providers / "overflow.txt", json::object());
+			Check(manager.DiscoverOverrides() == 0 && !manager.HasFeatureOverrides("TestFeature"), "Initial overflow published a partial provider list");
+			std::filesystem::remove(providers / "overflow.txt");
+		}
+		Check(manager.DiscoverOverrides() == 1, "Exactly 1000 entries must be accepted");
+		const auto hash = manager.GetCombinedOverrideHash("TestFeature");
+		Write(providers / "zeta_TestFeature.json", { { "value", 9 } });
+		Write(providers / "overflow.txt", json::object());
+		manager.RefreshOverrides();
+		json target = json::object();
+		Check(manager.ApplyOverrides("TestFeature", target) == 1 && target["value"] == 7, "Overflow changed or disabled the valid provider snapshot");
+		Check(manager.GetCombinedOverrideHash("TestFeature") == hash, "Overflow published incomplete tracking identity");
+		Write(users / "NewFeature.user.json", { { "value", 6 } });
+		manager.CleanupStaleUserOverrides();
+		Check(Read(users / "NewFeature.user.json")["value"] == 6, "Failed discovery must not infer missing providers and clean personal files");
+		std::filesystem::remove(providers / "overflow.txt");
+		manager.RefreshOverrides();
+		Check(manager.ApplyOverrides("TestFeature", target) == 1 && target["value"] == 9, "Discovery failed to recover after overflow");
+
+		const auto retained = Fixture::root / "retained-overrides";
+		std::filesystem::rename(providers, retained);
+		Write(providers, json::object());
+		manager.RefreshOverrides();
+		Check(manager.ApplyOverrides("TestFeature", target) == 1 && target["value"] == 9, "Directory enumeration failure discarded the valid snapshot");
+		std::filesystem::remove(providers);
+		manager.RefreshOverrides();
+		Check(manager.GetOverrides().empty() && !manager.HasFeatureOverrides("TestFeature"), "Removed directory must publish an empty discovery");
+		std::filesystem::rename(retained, providers);
+		Check(manager.DiscoverOverrides() == 1, "Discovery failed to recover after directory restoration");
+	} else if (test == "feature-scoped-global-save") {
 		const auto path = users / "Global.user.json";
 		const json original = { { "Selected", { { "value", 2 } } }, { "Other", { { "value", 3 } } }, { "Unknown", 7 } };
 		const json current = { { "Selected", { { "value", 5 } } }, { "Other", { { "value", 99 } } } };

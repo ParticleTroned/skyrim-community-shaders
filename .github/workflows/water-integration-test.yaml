@@ -1,6 +1,7 @@
 name: Water integration test build
 
 on:
+    workflow_dispatch:
     push:
         branches: [build/os-dev-water-integration-20261211]
 

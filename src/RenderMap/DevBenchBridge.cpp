@@ -308,6 +308,7 @@ namespace
 				{ "minor", kContractMinor },
 				{ "schemaRevision", kSchemaRevision },
 				{ "actions", json::array({ "registry", "status", "start", "stop", "capture_events" }) },
+				{ "gpuTiming", { { "passScopes", "existing CS_GPU_PASS scopes, asynchronous shared profiler timestamps" }, { "drawDispatchSampling", "opt-in immediate-context samples, bounded per frame" }, { "commandSamplingDefault", false }, { "sampleBudgetRange", json::array({1,32}) } } },
 				{ "eventSchemas", json(CSX::RenderMap::PayloadSchemaNames::kAll) },
 				{ "shaderMetadata", BuildShaderMetadataStatus() },
 				{ "eventKinds", CSX::RenderMap::SerializeEventKindMask(kSelectableEventKinds) },
@@ -457,6 +458,10 @@ namespace
 			if (a_args.contains("executionWithinSelectedGeometry") && !a_args["executionWithinSelectedGeometry"].is_boolean())
 				return Foundation().MakeError(a_args, "invalid_field", "executionWithinSelectedGeometry must be a boolean", "validation", false, "executionWithinSelectedGeometry");
 			const auto executionWithinSelectedGeometry = a_args.value("executionWithinSelectedGeometry", false);
+			if (a_args.contains("gpuCommandTiming") && !a_args["gpuCommandTiming"].is_boolean()) return Foundation().MakeError(a_args, "invalid_field", "gpuCommandTiming must be a boolean", "validation", false, "gpuCommandTiming");
+			if (a_args.contains("maxGpuCommandTimingsPerFrame") && (!a_args["maxGpuCommandTimingsPerFrame"].is_number_unsigned() || a_args["maxGpuCommandTimingsPerFrame"].get<std::uint64_t>() < 1 || a_args["maxGpuCommandTimingsPerFrame"].get<std::uint64_t>() > 32)) return Foundation().MakeError(a_args, "invalid_field", "maxGpuCommandTimingsPerFrame must be between 1 and 32", "validation", false, "maxGpuCommandTimingsPerFrame");
+			const auto gpuCommandTiming = a_args.value("gpuCommandTiming", false);
+			const auto maxGpuCommandTimingsPerFrame = a_args.value("maxGpuCommandTimingsPerFrame", 8u);
 			if (a_args.contains("activation") && !a_args["activation"].is_string())
 				return Foundation().MakeError(a_args, "invalid_field", "activation must be a string", "validation", false, "activation");
 			const auto activation = a_args.value("activation", std::string("immediate"));
@@ -502,6 +507,8 @@ namespace
 				.maxMaterialStateObservations = maxMaterialStateObservations,
 				.geometryShaderTypeMask = geometryShaderTypeMask,
 				.executionWithinSelectedGeometry = executionWithinSelectedGeometry,
+				.gpuCommandTiming = gpuCommandTiming,
+				.maxGpuCommandTimingsPerFrame = maxGpuCommandTimingsPerFrame,
 				.requestedEventKindMask = requestedEventKindMask,
 				.latePostProcessingWindow = lateWindow,
 				.activationTarget = static_cast<std::uint32_t>(RE::RENDER_TARGETS::kVR_FRAMEBUFFER),
@@ -566,6 +573,7 @@ namespace
 					"execution", true);
 			if (status != ControlStatus::kSuccess)
 				return ControlFailure(a_args, status);
+			if (globals::profiler) globals::profiler->SetRenderMapCaptureActive(true);
 			return response;
 		}
 

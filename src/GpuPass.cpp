@@ -4,6 +4,9 @@
 #include "Profiler.h"
 #include "State.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
+# include "RenderMap/Runtime.h"
+#endif
+#ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/GpuCrashDiagnostics.h"
 #endif
 
@@ -21,9 +24,17 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 #	endif
 	auto* profiler = globals::profiler;
 	auto* state = globals::state;
-
+	auto timingCapture = a_capture;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (CSX::RenderMap::GetRuntime().IsCapturing()) {
+		if (timingCapture)
+			CSX::RenderMap::GetRuntime().RegisterGpuTiming(a_name, timingCapture);
+		else
+			timingCapture = CSX::RenderMap::GetRuntime().BeginGpuTiming(a_name);
+	}
+#endif
 	if (profiler)
-		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, a_capture) : profiler->BeginPass(a_name, false, a_capture);
+		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, timingCapture) : profiler->BeginPass(a_name, false, timingCapture);
 	else
 		Profiler::MarkCaptureUnavailable(a_capture, "profiler_uninitialized", detailOnly);
 
@@ -53,9 +64,17 @@ ScopedGpuPass::ScopedGpuPass(std::string_view a_name, const Util::PassTimingHand
 #endif
 	auto* profiler = globals::profiler;
 	auto* state = globals::state;
-
+	auto timingCapture = a_capture;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (CSX::RenderMap::GetRuntime().IsCapturing()) {
+		if (timingCapture)
+			CSX::RenderMap::GetRuntime().RegisterGpuTiming(a_name, timingCapture);
+		else
+			timingCapture = CSX::RenderMap::GetRuntime().BeginGpuTiming(a_name);
+	}
+#endif
 	if (profiler)
-		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, a_capture) : profiler->BeginPass(a_name, false, a_capture);
+		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, timingCapture) : profiler->BeginPass(a_name, false, timingCapture);
 	else
 		Profiler::MarkCaptureUnavailable(a_capture, "profiler_uninitialized", detailOnly);
 

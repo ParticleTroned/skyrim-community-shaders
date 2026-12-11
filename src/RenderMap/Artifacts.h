@@ -29,6 +29,9 @@ namespace CSX::RenderMap
 		std::filesystem::path directory;
 		nlohmann::json eventsArtifact;
 		nlohmann::json manifestArtifact;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		nlohmann::json gpuTimingsArtifact;
+#endif
 		std::string error;
 	};
 	/// Reports the loaded runtime family/version; contradictory observed shader identity is rejected.

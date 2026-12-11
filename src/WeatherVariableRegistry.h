@@ -9,6 +9,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -163,6 +164,13 @@ namespace WeatherVariables
 		void EndTransition() override
 		{
 			inTransition = false;
+		}
+
+		/** Reads the captured source and validated destination without changing the live setting. */
+		std::pair<T, T> ResolveTransitionEndpoints(const json& target) const
+		{
+			const T source = inTransition ? transitionStartValue : (valuePtr ? *valuePtr : userSettingsValue);
+			return { source, !target.is_null() && IsValidJsonValue(target) ? target.get<T>() : userSettingsValue };
 		}
 
 		bool IsValidJsonValue(const json& value) const override

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Utils/Finite.h"
+#include "WeatherColorGrading.h"
 
 #include <array>
 #include <cmath>
@@ -10,6 +11,19 @@ template <class Color>
 class WeatherColorAdjustment
 {
 public:
+	/** Publishes a finite replacement while preserving another writer's later edits. */
+	void Set(const void* a_owner, Color& a_color, Color a_adjusted) noexcept
+	{
+		Restore(a_owner, a_color);
+		if (!a_owner || a_color == a_adjusted || !Util::IsFinite(a_adjusted[0]) ||
+			!Util::IsFinite(a_adjusted[1]) || !Util::IsFinite(a_adjusted[2]))
+			return;
+		source = a_color;
+		applied = a_adjusted;
+		owner = a_owner;
+		a_color = applied;
+	}
+
 	/** Removes our last scale only while the same live object still contains our output. */
 	void Restore(const void* a_owner, Color& a_color) noexcept
 	{
@@ -39,27 +53,13 @@ public:
 	void ApplyGrade(const void* a_owner, Color& a_color, float a_scale, float a_curve, const std::array<float, 3>& a_tint) noexcept
 	{
 		Restore(a_owner, a_color);
-		const float scale = Util::ClampFinite(a_scale, 0.0f, 5.0f, 1.0f);
-		const float curve = Util::ClampFinite(a_curve, 0.1f, 4.0f, 1.0f);
-		if (!a_owner || (scale == 1.0f && curve == 1.0f && a_tint == std::array{ 1.0f, 1.0f, 1.0f }))
+		if (!a_owner || (a_scale == 1.0f && a_curve == 1.0f && a_tint == std::array{ 1.0f, 1.0f, 1.0f }))
 			return;
-		auto adjusted = a_color;
-		for (std::size_t i = 0; i < 3; ++i) {
-			const float tint = Util::ClampFinite(a_tint[i], 0.0f, 2.0f, 1.0f);
-			if (scale == 0.0f || tint == 0.0f)
-				adjusted[i] = 0.0f;
-			else {
-				if (curve != 1.0f)
-					adjusted[i] = std::pow(std::max(adjusted[i], 0.0f), curve);
-				adjusted[i] *= scale * tint;
-			}
-			if (!std::isfinite(adjusted[i]))
-				return;
-		}
-		source = a_color;
-		applied = adjusted;
-		owner = a_owner;
-		a_color = adjusted;
+		const auto grade = WeatherColorGrading::Sanitize({ a_scale, a_curve, a_tint });
+		if (grade == WeatherColorGrading::Grade{})
+			return;
+		if (const auto adjusted = WeatherColorGrading::Apply(a_color, grade))
+			Set(a_owner, a_color, *adjusted);
 	}
 
 private:

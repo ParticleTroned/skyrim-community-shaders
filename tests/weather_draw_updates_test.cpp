@@ -114,6 +114,7 @@ struct Feature
 	bool loaded{ true };
 	std::string GetShortName() const { return "Test"; }
 	void NormalizeWeatherSettings(nlohmann::json&) {}
+	void OnWeatherTransitionUpdated(RE::TESWeather*, RE::TESWeather*, const nlohmann::json&) {}
 	static Feature* FindFeatureByShortName(const std::string&)
 	{
 		static Feature feature;

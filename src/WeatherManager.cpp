@@ -617,6 +617,7 @@ void WeatherManager::ApplyFeatureOverrides(
 
 		if (controlledVariables.empty()) {
 			activeWeatherVariables.erase(featureName);
+			feature->OnWeatherTransitionUpdated(nullptr, nullptr, json{});
 			continue;
 		}
 
@@ -630,11 +631,17 @@ void WeatherManager::ApplyFeatureOverrides(
 		}
 
 		activeWeatherVariables[featureName] = controlledVariables;
-		globalRegistry->UpdateFeatureFromWeathers(
-			featureName, fromWeatherSettings, toWeatherSettings, lerpFactor);
-
-		if (transitionEnding || lerpFactor >= 1.0f)
-			globalRegistry->EndFeatureTransition(featureName);
+		try {
+			globalRegistry->UpdateFeatureFromWeathers(
+				featureName, fromWeatherSettings, toWeatherSettings, lerpFactor);
+			if (transitionEnding || lerpFactor >= 1.0f)
+				globalRegistry->EndFeatureTransition(featureName);
+			feature->OnWeatherTransitionUpdated(lerpFactor < 1.0f ? currentWeathers.lastWeather : nullptr,
+				currentWeathers.currentWeather, toWeatherSettings);
+		} catch (...) {
+			feature->OnWeatherTransitionUpdated(nullptr, nullptr, json{});
+			throw;
+		}
 	}
 
 	std::vector<std::string> orphanedFeatures;
@@ -665,4 +672,6 @@ void WeatherManager::RestoreAllFeatureVariables(const std::string& featureName)
 	// The caller may supply the map key itself; keep it alive while restoring settings.
 	const auto active = activeWeatherVariables.extract(activeIt);
 	RestoreFeatureVariables(active.key(), active.mapped());
+	if (auto* feature = Feature::FindFeatureByShortName(active.key()))
+		feature->OnWeatherTransitionUpdated(nullptr, nullptr, json{});
 }

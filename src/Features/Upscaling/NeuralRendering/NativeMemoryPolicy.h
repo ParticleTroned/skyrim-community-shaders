@@ -39,6 +39,7 @@ namespace NeuralRendering
 		static constexpr std::uint64_t kColdOutputBytesPerPixel = 128, kColdUpscaledOutputBytesPerPixel = 192;
 		static constexpr std::uint64_t kColdColorBytesPerPixel = 32, kColdBlendedColorBytesPerPixel = 64;
 		static constexpr std::uint64_t kColdMaskBytesPerPixel = 16;
+		static constexpr std::size_t kObservationWindow = 3;
 
 		struct Estimate
 		{
@@ -46,21 +47,25 @@ namespace NeuralRendering
 			bool observed = false;
 			std::optional<std::uint64_t> observedProviderGrowth;
 			std::optional<std::uint64_t> scratchBytes;
+			bool calibrated = false;
 		};
 
-		/** Independent lower bounds overlap; adding provider bytes to process growth double counts. */
+		/** Process growth overlaps provider allocations and the separately owned scratch buffer. */
 		struct Observation
 		{
 			std::uint64_t processGrowth = 0;
 			std::optional<std::uint64_t> providerGrowth;
 			std::optional<std::uint64_t> scratchBytes;
+			std::optional<std::uint64_t> providerTotal;
+			bool calibrationSafe = false;
 
 			[[nodiscard]] Observation WithCreation(const Observation& creation) const noexcept
 			{
 				// Missing statistics cannot erase a known lower bound from the other phase.
 				return { Add(processGrowth, creation.processGrowth),
 					providerGrowth || creation.providerGrowth ? std::optional{ Add(providerGrowth.value_or(0), creation.providerGrowth.value_or(0)) } : std::nullopt,
-					std::max(scratchBytes, creation.scratchBytes) };
+					std::max(scratchBytes, creation.scratchBytes), std::max(providerTotal, creation.providerTotal),
+					calibrationSafe && creation.calibrationSafe };
 			}
 		};
 
@@ -90,7 +95,8 @@ namespace NeuralRendering
 				return std::nullopt;
 			for (const auto& entry : entries_)
 				if (entry.valid && entry.key == key)
-					return Estimate{ std::max(*cold, entry.bytes), entry.growth.processGrowth, true, entry.growth.providerGrowth, entry.growth.scratchBytes };
+					return Estimate{ entry.calibrated ? entry.bytes : std::max(*cold, entry.bytes),
+						entry.growth.processGrowth, true, entry.growth.providerGrowth, entry.growth.scratchBytes, entry.calibrated };
 			return Estimate{ *cold };
 		}
 
@@ -100,8 +106,8 @@ namespace NeuralRendering
 			Observe(key, Observation{ growth });
 		}
 
-		/** Provider and scratch observations can raise admission demand, never lower its cold floor. */
-		void Observe(const NativeMemoryKey& key, const Observation& growth) noexcept
+		/** Only repeated completed startups can replace the heuristic; partial statistics only raise it. */
+		void Observe(const NativeMemoryKey& key, const Observation& growth, bool completed = false) noexcept
 		{
 			if (!ColdAllowance(key))
 				return;
@@ -119,9 +125,26 @@ namespace NeuralRendering
 			if (growth.providerGrowth)
 				selected->growth.providerGrowth = std::max(selected->growth.providerGrowth.value_or(0), *growth.providerGrowth);
 			selected->growth.scratchBytes = std::max(selected->growth.scratchBytes, growth.scratchBytes);
-			const auto lowerBound = std::max({ growth.processGrowth, growth.providerGrowth.value_or(0), growth.scratchBytes.value_or(0) });
-			const auto margin = std::max(kObservationMargin, lowerBound / 4);
-			selected->bytes = std::max(selected->bytes, Add(lowerBound, margin));
+			const auto lowerBound = std::max(growth.processGrowth, Add(growth.providerGrowth.value_or(0), growth.scratchBytes.value_or(0)));
+			const auto observedBytes = WithMargin(lowerBound);
+			if (observedBytes > selected->bytes) {
+				selected->bytes = observedBytes;
+				selected->recent.fill(observedBytes);
+				selected->observations = 0;
+			}
+			if (completed && growth.calibrationSafe && growth.providerTotal && *growth.providerTotal && growth.scratchBytes) {
+				// Provider totals cover shared models; externally supplied scratch still needs an allowance.
+				const auto bound = std::max(lowerBound, Add(*growth.providerTotal, *growth.scratchBytes));
+				selected->recent[selected->nextObservation] = std::max(kColdFixedBytes, WithMargin(bound));
+				selected->nextObservation = (selected->nextObservation + 1) % kObservationWindow;
+				selected->observations = std::min(kObservationWindow, selected->observations + 1);
+				if (selected->observations == kObservationWindow) {
+					selected->calibrated = true;
+					const auto known = Add(selected->growth.providerGrowth.value_or(0), selected->growth.scratchBytes.value_or(0));
+					selected->bytes = std::max(*std::max_element(selected->recent.begin(), selected->recent.end()),
+						WithMargin(known));
+				}
+			}
 		}
 
 	private:
@@ -129,12 +152,19 @@ namespace NeuralRendering
 		{
 			return right > UINT64_MAX - left ? UINT64_MAX : left + right;
 		}
+		static constexpr std::uint64_t WithMargin(std::uint64_t bytes) noexcept
+		{
+			return Add(bytes, std::max(kObservationMargin, bytes / 4));
+		}
 		struct Entry
 		{
 			NativeMemoryKey key{};
 			std::uint64_t bytes = 0;
 			Observation growth{};
 			bool valid = false;
+			bool calibrated = false;
+			std::array<std::uint64_t, kObservationWindow> recent{};
+			std::size_t observations = 0, nextObservation = 0;
 		};
 		std::array<Entry, kCapacity> entries_{};
 		std::size_t next_ = 0;
@@ -149,6 +179,8 @@ namespace NeuralRendering
 		std::uint64_t fence = 0, issued = 0;
 		std::uint64_t reservedBytes = 0;
 		bool active = false, valid = false, evaluated = false;
+		bool calibrationSafe = false;
+		std::uint64_t budget = 0, lastUsage = 0;
 		std::optional<std::uint64_t> providerBaseline;
 		std::uint32_t providerResidentMask = 0;
 
@@ -156,6 +188,9 @@ namespace NeuralRendering
 			std::uint64_t now, bool evaluation) noexcept
 		{
 			*this = { .key = value, .slot = index, .startedMs = now, .baseline = sample.usageBytes, .peak = sample.usageBytes, .active = true, .valid = sample.IsFresh(now) && !sample.simulated, .evaluated = evaluation };
+			calibrationSafe = valid;
+			budget = sample.budgetBytes;
+			lastUsage = sample.usageBytes;
 		}
 
 		void Sample(MemoryBudgetSample sample, std::uint64_t now) noexcept
@@ -164,6 +199,8 @@ namespace NeuralRendering
 				return;
 			valid &= sample.IsFresh(now) && !sample.simulated && now >= startedMs &&
 			         now - startedMs <= NativeMemoryPolicy::kMaximumObservationMs;
+			calibrationSafe &= valid && sample.budgetBytes == budget && sample.usageBytes >= lastUsage;
+			lastUsage = sample.usageBytes;
 			if (valid)
 				peak = std::max(peak, sample.usageBytes);
 		}
@@ -180,7 +217,8 @@ namespace NeuralRendering
 			                                    sameOtherFeatures && (residentMask & slotBit) ?
 			                                std::optional{ *provider - *providerBaseline } :
 			                                std::nullopt;
-			return NativeMemoryPolicy::Observation{ peak - baseline, providerGrowth, scratchBytes };
+			return NativeMemoryPolicy::Observation{ peak - baseline, providerGrowth, scratchBytes, provider,
+				calibrationSafe && sameOtherFeatures && providerGrowth.has_value() };
 		}
 
 		[[nodiscard]] bool Completed(const LifetimeFenceSnapshot& current) const noexcept

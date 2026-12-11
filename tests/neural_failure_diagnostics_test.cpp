@@ -333,7 +333,8 @@ int main()
 		lifecycle.pendingMemoryRetirements_ = 3;
 		lifecycle.FlushMemoryRetirementsLocked();
 		Require(messages.size() == 1 && Has("retirement-completed slot_mask=0x3") && Has("cached_provider_allocated_bytes=0") &&
-					Has("stats_callback_result=unknown") && Has("budget_fresh=true"),
+					Has("stats_callback_result=unknown") && Has("budget_fresh=true") &&
+					Has("reserve_bytes=") && Has("available_allocation_bytes="),
 			"Lifecycle logging lost coalescing, zero or unknown values");
 		for (unsigned frame = 0; frame < 10000; ++frame)
 			lifecycle.FlushMemoryRetirementsLocked();
@@ -344,15 +345,15 @@ int main()
 		Require(Has("budget_fresh=false budget_age_ms=501") && Has("native_age_ms=501"), "Cached data was presented as current");
 		const NativeMemoryKey capacity{ .creation = { { 100, 100 }, { 100, 100 } }, .color = { 100, 100 } };
 		lifecycle.LogMemoryLifecycleLocked("native-created", 1, spdlog::level::info, &capacity);
-		Require(Has("observed=false, process_growth_bytes=unknown, provider_growth_bytes=unknown, scratch_requested_bytes=unknown"),
+		Require(Has("observed=false, calibrated=false, process_growth_bytes=unknown, provider_growth_bytes=unknown, scratch_requested_bytes=unknown"),
 			"Unobserved native capacity was presented as measured zero");
 		lifecycle.nativeMemory_.Observe(capacity, 0);
 		lifecycle.LogMemoryLifecycleLocked("native-created", 1, spdlog::level::info, &capacity);
-		Require(Has("observed=true, process_growth_bytes=0, provider_growth_bytes=unknown, scratch_requested_bytes=unknown"),
+		Require(Has("observed=true, calibrated=false, process_growth_bytes=0, provider_growth_bytes=unknown, scratch_requested_bytes=unknown"),
 			"Process-only observations invented provider or scratch bytes");
 		lifecycle.nativeMemory_.Observe(capacity, NativeMemoryPolicy::Observation{ 0, 0, 0 });
 		lifecycle.LogMemoryLifecycleLocked("native-created", 1, spdlog::level::info, &capacity);
-		Require(Has("observed=true, process_growth_bytes=0, provider_growth_bytes=0, scratch_requested_bytes=0"),
+		Require(Has("observed=true, calibrated=false, process_growth_bytes=0, provider_growth_bytes=0, scratch_requested_bytes=0"),
 			"Known zero provider or scratch observations became unknown");
 		messages.clear();
 		observedAt = 1000;

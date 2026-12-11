@@ -47,6 +47,9 @@ class NativeStartupContracts(unittest.TestCase):
         self.assertLess(poll.index("nativeStartup_.Completed(fences)"), poll.index("slot.nativeReady = true"))
         self.assertIn("RemainingReservation(memoryReservation_.Bytes(), fences, sample", poll)
         self.assertLess(poll.index("RemainingReservation("), poll.index("nativeStartup_ = {}"))
+        self.assertLess(poll.index("if (!nativeStartup_.Completed(fences))"), poll.index("nativeMemory_.Observe("))
+        self.assertIn("nativeMemory_.Observe(nativeStartup_.key, *growth, nativeStartup_.evaluated)", poll)
+        self.assertIn("creationGrowth.has_value()", poll)
         maintenance = function(RENDERER, "void Renderer::ServiceBackendMaintenance(")
         self.assertIn("PollNativeStartupLocked()", maintenance)
         self.assertIn("NativeMemoryPolicy::kIdleReservationMs", maintenance)
@@ -82,6 +85,14 @@ class NativeStartupContracts(unittest.TestCase):
         header = (NR / "Renderer.h").read_text()
         block = header[:header.index("NativeStartupObservation nativeStartup")]
         self.assertGreater(block.rfind("#ifdef DEVBENCH_BRIDGE_ENABLED"), block.rfind("#endif"))
+
+    def test_cold_backend_discards_warm_calibration(self):
+        teardown = function(RENDERER, "bool Renderer::State::TeardownBackendLocked(")
+        release = teardown.split("if (!retainBackend) {", 1)[1].split("\n\t\t}", 1)[0]
+        self.assertIn("nativeMemory_ = {}", release)
+        self.assertLess(teardown.index("runtime.Shutdown("), teardown.index("nativeMemory_ = {}"))
+        device = function(RENDERER, "MemoryBudgetSample Renderer::State::SampleMemoryBudgetLocked(")
+        self.assertIn("memoryResolution_.ResetRestorationRetry()", device)
 
 
 if __name__ == "__main__":

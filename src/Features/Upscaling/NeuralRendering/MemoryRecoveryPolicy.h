@@ -71,14 +71,39 @@ namespace NeuralRendering
 		}
 	};
 
+	/** Shared NR reserve; current usage includes resources still awaiting GPU retirement. */
+	struct MemoryHeadroomPolicy
+	{
+		static constexpr std::uint64_t kMiB = 1024ull * 1024;
+		static constexpr std::uint64_t kMinimumReserve = 512 * kMiB;
+		static constexpr std::uint64_t kMaximumReserve = 1536 * kMiB;
+		static constexpr std::uint64_t kConservationMargin = 512 * kMiB;
+		static constexpr std::uint64_t kRecoveryMargin = 1024 * kMiB;
+
+		[[nodiscard]] static constexpr std::uint64_t Reserve(std::uint64_t budget) noexcept
+		{
+			return std::clamp(budget / 20, kMinimumReserve, kMaximumReserve);
+		}
+
+		[[nodiscard]] static std::uint64_t Capacity(const MemoryBudgetSample& sample, std::uint64_t pending = 0) noexcept
+		{
+			const auto reserve = Reserve(sample.budgetBytes);
+			const auto room = sample.Headroom() > reserve ? sample.Headroom() - reserve : 0;
+			return room > pending ? room - pending : 0;
+		}
+
+		[[nodiscard]] static bool Fits(const MemoryBudgetSample& sample, std::uint64_t additional,
+			std::uint64_t pending = 0) noexcept
+		{
+			return sample.Headroom() >= Reserve(sample.budgetBytes) &&
+			       pending <= sample.Headroom() - Reserve(sample.budgetBytes) && additional <= Capacity(sample, pending);
+		}
+	};
+
 	/** Session-only admission; retirement and sustained active health complete recovery. */
 	struct MemoryRecoveryPolicy
 	{
-		static constexpr std::uint64_t kMiB = 1024ull * 1024;
-		static constexpr std::uint64_t kMinimumHeadroom = 512 * kMiB;
-		static constexpr double kSuspendBudgetRatio = 0.875;
-		static constexpr std::uint64_t kResumeBudgetPercent = 85;
-		static constexpr double kResumeBudgetRatio = static_cast<double>(kResumeBudgetPercent) / 100;
+		static constexpr std::uint64_t kMiB = MemoryHeadroomPolicy::kMiB;
 		static constexpr std::uint64_t kSampleIntervalMs = 250;
 		static constexpr std::uint64_t kMinimumOffMs = 5000;
 		static constexpr std::uint64_t kStableHeadroomMs = 3000;
@@ -254,10 +279,7 @@ namespace NeuralRendering
 				Suspend(nowMs);
 				return false;
 			}
-			const auto totalAdditional = Add(additionalBytes, otherPendingBytes);
-			if (current.valid && (current.Headroom() <= kMinimumHeadroom ||
-									 totalAdditional > current.Headroom() - kMinimumHeadroom ||
-									 (static_cast<double>(current.usageBytes) + static_cast<double>(totalAdditional)) / static_cast<double>(current.budgetBytes) >= kSuspendBudgetRatio)) {
+			if (current.valid && !MemoryHeadroomPolicy::Fits(current, additionalBytes, otherPendingBytes)) {
 				Suspend(nowMs);
 				return false;
 			}
@@ -298,6 +320,8 @@ namespace NeuralRendering
 				failedAdmissionCapacityBytes = 0;
 				failedAdmissionBarrier = false;
 				attemptObserved = false;
+				// Settled operation retires stale startup estimates; future allocations are reprojected.
+				knownRecoveryFloorBytes = observedRecoveryDemandBytes = 0;
 			}
 		}
 
@@ -326,15 +350,6 @@ namespace NeuralRendering
 			return right > UINT64_MAX - left ? UINT64_MAX : left + right;
 		}
 
-		[[nodiscard]] static std::uint64_t RecoveryCapacity(const MemoryBudgetSample& current, std::uint64_t pending) noexcept
-		{
-			const auto ratioLimit = current.budgetBytes / 100 * kResumeBudgetPercent + current.budgetBytes % 100 * kResumeBudgetPercent / 100;
-			const auto ratioRoom = ratioLimit > current.usageBytes ? ratioLimit - current.usageBytes : 0;
-			const auto absoluteRoom = current.Headroom() > kMinimumHeadroom ? current.Headroom() - kMinimumHeadroom : 0;
-			const auto room = std::min(ratioRoom, absoluteRoom);
-			return room > pending ? room - pending : 0;
-		}
-
 		void BeginAttempt(std::uint64_t nowMs, bool recovery) noexcept
 		{
 			attemptObserved = true;
@@ -342,7 +357,7 @@ namespace NeuralRendering
 			attemptStartedMs = nowMs;
 			attemptBaselineBytes = attemptPeakBytes = sample.usageBytes;
 			attemptBudgetBytes = sample.budgetBytes;
-			attemptCapacityBytes = RecoveryCapacity(sample, pendingBytes);
+			attemptCapacityBytes = MemoryHeadroomPolicy::Capacity(sample, pendingBytes);
 			attemptKnownBytes = requiredBytes;
 			knownRecoveryFloorBytes = std::max(knownRecoveryFloorBytes, requiredBytes);
 		}
@@ -388,10 +403,9 @@ namespace NeuralRendering
 			if (sample.valid)
 				AgeDemand(nowMs);
 			admissionDemandBytes = std::max({ requiredBytes, observedRecoveryDemandBytes, knownRecoveryFloorBytes });
-			const auto capacity = RecoveryCapacity(sample, pendingBytes);
-			if (!sample.valid || sample.Headroom() <= kMinimumHeadroom || pendingBytes > sample.Headroom() - kMinimumHeadroom ||
-				(static_cast<double>(sample.usageBytes) + static_cast<double>(pendingBytes)) / static_cast<double>(sample.budgetBytes) > kResumeBudgetRatio ||
-				admissionDemandBytes > capacity || (failedAdmissionBarrier && capacity <= failedAdmissionCapacityBytes)) {
+			const auto capacity = MemoryHeadroomPolicy::Capacity(sample, pendingBytes);
+			if (!sample.valid || !MemoryHeadroomPolicy::Fits(sample, admissionDemandBytes, pendingBytes) ||
+				(failedAdmissionBarrier && capacity <= failedAdmissionCapacityBytes)) {
 				ClearHealthyWindow();
 				return false;
 			}

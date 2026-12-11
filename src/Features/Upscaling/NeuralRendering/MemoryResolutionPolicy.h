@@ -13,9 +13,9 @@ namespace NeuralRendering
 	{
 		static constexpr std::uint32_t kStepPercent = 10;
 		static constexpr std::uint64_t kWaitingStepMs = 5000;
-		static constexpr std::uint64_t kRestoreWindowMs = 30000;
-		static constexpr double kRestoreBudgetRatio = 0.70;
-		static constexpr std::uint64_t kRestoreHeadroom = 2048 * MemoryRecoveryPolicy::kMiB;
+		static constexpr std::uint64_t kRestoreWindowMs = 5000;
+		static constexpr std::uint64_t kRejectedRetryMs = 30000;
+		static constexpr std::uint64_t kRetryImprovementBytes = 128 * MemoryRecoveryPolicy::kMiB;
 
 		bool enabled = false;
 		std::uint32_t ceilingPercent = kMaximumModelResolutionPercent;
@@ -24,6 +24,8 @@ namespace NeuralRendering
 		bool retired = false, healthyWindow = false;
 		std::uint64_t lastReductionMs = 0, healthySinceMs = 0;
 		std::uint64_t lastHealthySampleMs = 0, lastSuccessMs = 0;
+		std::uint64_t rejectedAtMs = 0, rejectedCapacityBytes = 0;
+		bool restorationDeferred = false;
 
 		/** An explicit preference change starts a fresh adaptive episode. */
 		void SetEnabled(bool value) noexcept
@@ -35,6 +37,14 @@ namespace NeuralRendering
 			ceilingPercent = kMaximumModelResolutionPercent;
 			retired = false;
 			lastReductionMs = 0;
+			ResetRestorationRetry();
+		}
+
+		/** A new preference or device invalidates rejected-allocation evidence. */
+		void ResetRestorationRetry() noexcept
+		{
+			restorationDeferred = false;
+			rejectedAtMs = rejectedCapacityBytes = 0;
 			ClearHealthyWindow();
 		}
 
@@ -89,10 +99,13 @@ namespace NeuralRendering
 		[[nodiscard]] bool ObserveSuccess(std::uint32_t requested, const MemoryBudgetSample& sample,
 			std::uint64_t nowMs, std::uint64_t pendingBytes, bool conserving, bool ready) noexcept
 		{
+			const auto capacity = MemoryHeadroomPolicy::Capacity(sample, pendingBytes);
+			const bool improved = capacity > rejectedCapacityBytes && capacity - rejectedCapacityBytes >= kRetryImprovementBytes;
+			const bool retryBlocked = restorationDeferred && (nowMs < rejectedAtMs ||
+																 (!improved && nowMs - rejectedAtMs < kRejectedRetryMs));
 			if (!enabled || !IsValidModelResolutionPercent(requested) || EffectivePercent(requested) >= requested ||
-				!ready || conserving || pendingBytes != 0 || !sample.IsFresh(nowMs) ||
-				sample.Headroom() < kRestoreHeadroom ||
-				static_cast<double>(sample.usageBytes) / static_cast<double>(sample.budgetBytes) > kRestoreBudgetRatio) {
+				!ready || conserving || retryBlocked || !sample.IsFresh(nowMs) ||
+				capacity < MemoryHeadroomPolicy::kRecoveryMargin) {
 				ClearHealthyWindow();
 				return false;
 			}
@@ -108,8 +121,18 @@ namespace NeuralRendering
 				return false;
 			ceilingPercent = std::min(requested, ceilingPercent + kStepPercent);
 			++restorations;
+			restorationDeferred = false;
 			ClearHealthyWindow();
 			return true;
+		}
+
+		/** Failed peak admission backs off unless usable capacity materially improves. */
+		void DeferRestoration(const MemoryBudgetSample& sample, std::uint64_t nowMs, std::uint64_t pendingBytes) noexcept
+		{
+			restorationDeferred = true;
+			rejectedAtMs = nowMs;
+			rejectedCapacityBytes = MemoryHeadroomPolicy::Capacity(sample, pendingBytes);
+			ClearHealthyWindow();
 		}
 
 		/** Rejected growth retains working NR and requires a new healthy restoration window. */

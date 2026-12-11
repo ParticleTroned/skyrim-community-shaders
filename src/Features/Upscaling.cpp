@@ -18955,6 +18955,11 @@ namespace
 			NeuralRendering::kMinimumModelResolutionPercent, NeuralRendering::kMaximumModelResolutionPercent, "%d%%");
 		if (auto tooltip = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted("Set NR resolution in any mode, independently of scene resolution, upscaling and strength. Lower may soften detail; 100% keeps original NR resolution. Applies on release.");
+		if (settings.neuralRenderingEnabled && settings.neuralRenderingPressureResolutionEnabled) {
+			const auto status = NeuralRendering::Renderer::Instance().GetSnapshot();
+			if (status.outputCommitted && status.effectiveModelResolutionPercent < settings.neuralRenderingModelResolutionPercent)
+				ImGui::TextDisabled("Memory limited: NR at %u%% (requested %u%%)", status.effectiveModelResolutionPercent, settings.neuralRenderingModelResolutionPercent);
+		}
 		DrawNeuralIntegerSetting("Peripheral compression", settings.neuralRenderingPeripheralCompressionPercent,
 			0, NeuralRendering::kMaximumPeripheralCompressionPercent, "%d%%");
 		if (auto tooltip = Util::HoverTooltipWrapper())

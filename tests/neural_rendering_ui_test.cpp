@@ -799,6 +799,13 @@ int main()
 			expectHeader("Initialized");
 			renderer.snapshot.outputCommitted = true;
 			expectHeader("Evaluated");
+			renderer.snapshot.pressureResolutionEnabled = true;
+			renderer.snapshot.effectiveModelResolutionPercent = 60;
+			expectHeader("Memory limited", true);
+			require(feature.GetSettingsHeaderStatus().message.find("60%") != std::string::npos,
+				"Memory-limited header concealed the effective NR resolution");
+			renderer.snapshot.effectiveModelResolutionPercent = 100;
+			expectHeader("Evaluated");
 			renderer.snapshot.memoryRecovery.phase = NeuralRendering::MemoryRecoveryPhase::Probation;
 			expectHeader("Evaluated");
 			for (const auto phase : { NeuralRendering::MemoryRecoveryPhase::Retiring, NeuralRendering::MemoryRecoveryPhase::Waiting,

@@ -40,7 +40,7 @@ namespace
 {
 	constexpr auto mib = MemoryRecoveryPolicy::kMiB;
 	constexpr MemoryBudgetSample healthy{ 16000 * mib, 12000 * mib, true };
-	constexpr MemoryBudgetSample high{ 16000 * mib, 14000 * mib, true };
+	constexpr MemoryBudgetSample high{ 16000 * mib, 15300 * mib, true };
 
 	void Require(bool condition, const char* message)
 	{
@@ -81,7 +81,7 @@ namespace
 			PhaseCase{ MemoryRecoveryPhase::Retiring, true, 0 },
 			PhaseCase{ MemoryRecoveryPhase::Rebuilding, true, 0 },
 			PhaseCase{ MemoryRecoveryPhase::Waiting, false, recoveryDemand },
-			PhaseCase{ MemoryRecoveryPhase::Probation, false, MemoryRecoveryPolicy::kMinimumHeadroom }
+			PhaseCase{ MemoryRecoveryPhase::Probation, false, MemoryHeadroomPolicy::kMinimumReserve }
 		};
 		auto& budget = Util::GpuMemoryBudget::Get();
 		for (const auto& expected : cases) {
@@ -119,10 +119,10 @@ namespace
 		sample.sampledAtMs = 1000;
 		policy.Update(sample, 0, false, 1000);
 		Require(!policy.active, "Healthy NR entered conservation");
-		policy.Update(sample, 800 * mib, false, 1000);
-		Require(policy.active && policy.entries == 1, "Projected 80 percent usage did not trigger conservation");
+		policy.Update(sample, 2800 * mib, false, 1000);
+		Require(policy.active && policy.entries == 1, "Projected reserve margin did not trigger conservation");
 		MemoryRecoveryPolicy recovery;
-		Require(recovery.Admit(sample, 800 * mib, 1000), "Conservation threshold also suspended NR");
+		Require(recovery.Admit(sample, 2800 * mib, 1000), "Conservation threshold also suspended NR");
 		for (std::uint64_t now = 1000; now < 6000; now += 250) {
 			sample.sampledAtMs = now;
 			policy.Update(sample, 0, false, now);
@@ -199,7 +199,7 @@ namespace
 		policy.Update(sample, 0, false, 12250);
 		Require(!policy.healthyWindow, "Future sample retained a healthy window");
 		sample.sampledAtMs = 12250;
-		sample.usageBytes = 12400 * mib;
+		sample.usageBytes = 14500 * mib;
 		policy.Update(sample, 0, false, 12250);
 		Require(policy.active && !policy.healthyWindow, "Usage above exit threshold counted as healthy");
 		MemoryConservationPolicy largeEstimate;
@@ -260,6 +260,38 @@ namespace
 			"Probation did not complete exactly once or reset backoff prematurely");
 	}
 
+	void TestBoundedReserveAndRecordedTransition()
+	{
+		Require(MemoryHeadroomPolicy::Reserve(8ull * 1024 * mib) == 512 * mib &&
+					MemoryHeadroomPolicy::Reserve(12ull * 1024 * mib) == 12ull * 1024 * mib / 20 &&
+					MemoryHeadroomPolicy::Reserve(32ull * 1024 * mib) == 1536 * mib &&
+					MemoryHeadroomPolicy::Reserve(UINT64_MAX) == 1536 * mib,
+			"Reserve scaling or bounds failed");
+		MemoryRecoveryPolicy policy;
+		const MemoryBudgetSample exterior{ 31929946112, 29135245312, true, 0, false, 1000 };
+		Require(policy.Admit(exterior, 0, 1000) && policy.suspensions == 0,
+			"Recorded exterior suspended resident NR despite 2.6 GiB headroom");
+		const MemoryBudgetSample rebuild{ 31566745600, 24014290944, true, 0, false, 1250 };
+		Require(policy.Admit(rebuild, 4270083808, 1250), "Recorded full-resolution estimate cannot fit the bounded reserve");
+		Require(!MemoryHeadroomPolicy::Fits(rebuild, 4270083808, 2048 * mib),
+			"Another owner's pending allocation was spent twice");
+		for (auto budget : { 8192ull * mib, 12288ull * mib, 32768ull * mib }) {
+			const auto reserve = MemoryHeadroomPolicy::Reserve(budget);
+			MemoryBudgetSample sample{ budget, budget - reserve - 256 * mib, true, 0, false, 1500 };
+			Require(MemoryHeadroomPolicy::Fits(sample, 256 * mib) && !MemoryHeadroomPolicy::Fits(sample, 256 * mib + 1),
+				"Allocation crossed the remaining reserve");
+			sample.budgetBytes -= 257 * mib;
+			MemoryRecoveryPolicy shrinking;
+			Require(!shrinking.Admit(sample, 256 * mib, 1500), "A reduced live budget retained old admission capacity");
+		}
+		MemoryConservationPolicy conservation;
+		conservation.Update(exterior, 0, false, 1000);
+		Require(!conservation.active, "Recorded exterior triggered percentage-only conservation");
+		policy = {};
+		Require(!policy.Admit({ 8192 * mib, 8000 * mib, true, 0, false, 1750 }, 0, 1750),
+			"Unsafe absolute headroom no longer suspends NR");
+	}
+
 	std::uint64_t StartRecovery(MemoryRecoveryPolicy& policy, std::uint64_t start = 1000, std::uint64_t bytes = 256 * mib)
 	{
 		policy.Suspend(start);
@@ -317,10 +349,10 @@ namespace
 		Require(!Observe(policy, { 0, 0, true }, 0, 1003), "Zero budget admitted rebuilding");
 		Require(!Observe(policy, { 2048 * mib, 1536 * mib, true }, 0, 1004), "Recovery admitted the exact suspension headroom boundary");
 		policy = {};
-		Require(!Observe(policy, { 16000 * mib, 13500 * mib, true }, 1000 * mib, 2000), "Projected native growth crossed the pressure limit");
+		Require(!Observe(policy, { 16000 * mib, 14500 * mib, true }, 1000 * mib, 2000), "Projected native growth crossed the pressure limit");
 		policy.Retired(2000);
 		for (std::uint64_t now = 2000; now <= 10000; now += 250)
-			Require(!Observe(policy, { 16000 * mib, 13300 * mib, true }, 1000 * mib, now), "Recovery ignored projected growth");
+			Require(!Observe(policy, { 16000 * mib, 14300 * mib, true }, 1000 * mib, now), "Recovery ignored projected growth");
 		policy = {};
 		Require(Observe(policy, healthy, 256 * mib, 10001), "Explicit reset did not restore admission");
 	}
@@ -333,7 +365,7 @@ namespace
 		Require(!Observe(policy, high, 0, admittedAt + 250), "Delayed native growth was admitted");
 		Require(policy.phase == MemoryRecoveryPhase::Retiring && policy.rapidRelapses == 1 && policy.resumes == 0,
 			"Rapid relapse was counted as successful recovery");
-		Require(policy.observedRecoveryDemandBytes >= 2128 * mib && policy.knownRecoveryFloorBytes == 256 * mib,
+		Require(policy.observedRecoveryDemandBytes >= 3428 * mib && policy.knownRecoveryFloorBytes == 256 * mib,
 			"Process-wide recovery demand was not learned separately from the known allocation floor");
 		policy.Retired(admittedAt + 500);
 		for (auto now = admittedAt + 500; now <= 60000; now += 250)
@@ -376,6 +408,8 @@ namespace
 		Require(policy.retryLevel == 1, "Retry history cleared before continuous active health");
 		SuccessfulFrames(policy, healthy, admittedAt + 80000, admittedAt + 80000);
 		Require(policy.retryLevel == 0, "Continuous active health did not reset retry history");
+		Require(policy.knownRecoveryFloorBytes == 0 && policy.observedRecoveryDemandBytes == 0,
+			"Settled operation retained an obsolete startup estimate after calibration");
 		policy.Suspend(admittedAt + 80250);
 		policy.Retired(admittedAt + 80500);
 		Require(policy.retryAfterMs == admittedAt + 85500, "A healthy separate pressure episode retained old backoff");
@@ -430,7 +464,7 @@ namespace
 		for (auto now = policy.retryAfterMs; now <= policy.retryAfterMs + 4000; now += 250) {
 			sample = healthy;
 			sample.sampledAtMs = now;
-			Require(!policy.Admit(sample, 256 * mib, now, 1400 * mib), "Recovery consumed pending render-scale headroom");
+			Require(!policy.Admit(sample, 256 * mib, now, 3000 * mib), "Recovery consumed pending render-scale headroom");
 		}
 		sample.sampledAtMs += 250;
 		Require(!policy.Admit(sample, std::numeric_limits<std::uint64_t>::max(), sample.sampledAtMs,
@@ -480,7 +514,7 @@ namespace
 		Require(!Observe(policy, high, 0, coldAdmittedAt + 5250), "Late cold-start growth did not suspend recovery");
 		policy.Retired(coldAdmittedAt + 5500);
 		const auto cold = policy;
-		Require(cold.observedRecoveryDemandBytes == 2128 * mib && cold.knownRecoveryFloorBytes == 256 * mib &&
+		Require(cold.observedRecoveryDemandBytes == 3428 * mib && cold.knownRecoveryFloorBytes == 256 * mib &&
 					cold.failedAdmissionBarrier,
 			"Cold demand evidence was not established");
 
@@ -648,7 +682,7 @@ namespace
 	{
 		auto sample = healthy;
 		sample.sampledAtMs = 1000;
-		constexpr auto oldOutputBytes = 400 * mib, replacementBytes = 512 * mib, outstanding = 1500 * mib;
+		constexpr auto oldOutputBytes = 400 * mib, replacementBytes = 512 * mib, outstanding = 2900 * mib;
 		MemoryRecoveryPolicy policy;
 		auto deltaPreview = policy;
 		Require(deltaPreview.CanAllocateOutput(sample, replacementBytes - oldOutputBytes, 1000, outstanding),
@@ -725,6 +759,7 @@ namespace
 int main()
 {
 	try {
+		TestBoundedReserveAndRecordedTransition();
 		TestSharedMemoryRecoveryPublication();
 		TestConservationHysteresis();
 		TestConservationNeedsFreshHeadroom();

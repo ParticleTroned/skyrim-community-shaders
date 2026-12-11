@@ -839,7 +839,7 @@ namespace NeuralRendering
 			budget.SetOwnerWork(Util::GpuMemoryBudget::Owner::NeuralRendering,
 				phase == MemoryRecoveryPhase::Retiring || phase == MemoryRecoveryPhase::Rebuilding || nativeStartup_.active || nativeStartupMask_ != 0,
 				phase == MemoryRecoveryPhase::Waiting   ? memoryRecovery_.admissionDemandBytes :
-				phase == MemoryRecoveryPhase::Probation ? MemoryRecoveryPolicy::kMinimumHeadroom :
+				phase == MemoryRecoveryPhase::Probation ? MemoryHeadroomPolicy::Reserve(memoryRecovery_.sample.budgetBytes) :
 														  0);
 		}
 		void FinishMemoryAdmissionLocked()
@@ -2048,6 +2048,8 @@ namespace NeuralRendering
 		colorPipeline_.Reset();
 		modelResolution_.Reset();
 		if (!retainBackend) {
+			// Warm measurements cannot authorize allocations after the provider loses its caches.
+			nativeMemory_ = {};
 			device_.Reset();
 			context_.Reset();
 		}
@@ -2312,7 +2314,7 @@ namespace NeuralRendering
 			resolutionLatches_ = {};
 			successfulResolutionPercents_ = {};
 			restorationPreviousPercent_ = 0;
-			memoryResolution_.ClearHealthyWindow();
+			memoryResolution_.ResetRestorationRetry();
 			nextResolutionProjectionMs_ = 0;
 		}
 		const bool enabling = first.pressureResolutionEnabled && !memoryResolution_.enabled;
@@ -2707,8 +2709,10 @@ namespace NeuralRendering
 				creationGrowth = growth;
 			else if (growth && creationGrowth)
 				growth = growth->WithCreation(*creationGrowth);
-			if (growth)
-				nativeMemory_.Observe(nativeStartup_.key, *growth);
+			if (growth) {
+				growth->calibrationSafe &= !(nativeStartup_.providerResidentMask & FeatureSlotBit(nativeStartup_.slot)) || creationGrowth.has_value();
+				nativeMemory_.Observe(nativeStartup_.key, *growth, nativeStartup_.evaluated);
+			}
 		}
 		if (nativeStartup_.evaluated) {
 			slot.nativeReady = true;
@@ -2752,10 +2756,11 @@ namespace NeuralRendering
 			for (auto bytes : native.scratchBytes)
 				scratch = Util::GpuMemoryBudget::Add(scratch, bytes);
 			spdlog::log(level,
-				"[DLSSNR][Memory] event={} slot_mask=0x{:X} phase={} requested_percent={} effective_percent={} ceiling_percent={} usage_bytes={} budget_bytes={} budget_fresh={} budget_age_ms={} last_admission_additional_bytes={} last_admission_other_pending_bytes={} last_admission_recovery_demand_bytes={} cached_native_valid={} cached_native_mask=0x{:X} native_age_ms={} cached_provider_allocated_bytes={} cached_scratch_requested_bytes={} stats_query_result={} stats_callback_result={} stats_size_result={} stats_threw={} stats_query_cpu_us={}",
+				"[DLSSNR][Memory] event={} slot_mask=0x{:X} phase={} requested_percent={} effective_percent={} ceiling_percent={} usage_bytes={} budget_bytes={} reserve_bytes={} available_allocation_bytes={} budget_fresh={} budget_age_ms={} last_admission_additional_bytes={} last_admission_other_pending_bytes={} last_admission_recovery_demand_bytes={} cached_native_valid={} cached_native_mask=0x{:X} native_age_ms={} cached_provider_allocated_bytes={} cached_scratch_requested_bytes={} stats_query_result={} stats_callback_result={} stats_size_result={} stats_threw={} stats_query_cpu_us={}",
 				event, slots, ToString(memoryRecovery_.phase), snapshot_.requestedModelResolutionPercent,
 				snapshot_.effectiveModelResolutionPercent, memoryResolution_.ceilingPercent, memorySample_.usageBytes,
-				memorySample_.budgetBytes, memorySample_.IsFresh(now),
+				memorySample_.budgetBytes, MemoryHeadroomPolicy::Reserve(memorySample_.budgetBytes),
+				MemoryHeadroomPolicy::Capacity(memorySample_, memoryRecovery_.pendingBytes), memorySample_.IsFresh(now),
 				memorySample_.valid && now >= memorySample_.sampledAtMs ? std::to_string(now - memorySample_.sampledAtMs) : "unknown",
 				memoryRecovery_.requiredBytes, memoryRecovery_.pendingBytes, memoryRecovery_.admissionDemandBytes,
 				native.valid, native.residentMask, native.valid && now >= native.sampledAtMs ? std::to_string(now - native.sampledAtMs) : "unknown",
@@ -2767,10 +2772,10 @@ namespace NeuralRendering
 			if (key) {
 				const auto estimate = nativeMemory_.Project(*key);
 				spdlog::log(level,
-					"[DLSSNR][Memory] native-capacity: slot_mask=0x{:X}, network={}, guide={}x{}, output={}x{}, color={}x{}, upscaling={}, allowance_bytes={}, observed={}, process_growth_bytes={}, provider_growth_bytes={}, scratch_requested_bytes={}",
+					"[DLSSNR][Memory] native-capacity: slot_mask=0x{:X}, network={}, guide={}x{}, output={}x{}, color={}x{}, upscaling={}, allowance_bytes={}, observed={}, calibrated={}, process_growth_bytes={}, provider_growth_bytes={}, scratch_requested_bytes={}",
 					slots, key->network, key->creation.input.width, key->creation.input.height,
 					key->creation.output.width, key->creation.output.height, key->color.width, key->color.height, key->upscaling,
-					estimate ? std::to_string(estimate->bytes) : "unknown", estimate && estimate->observed,
+					estimate ? std::to_string(estimate->bytes) : "unknown", estimate && estimate->observed, estimate && estimate->calibrated,
 					estimate && estimate->observed ? std::to_string(estimate->observedProcessGrowth) : "unknown",
 					estimate && estimate->observedProviderGrowth ? std::to_string(*estimate->observedProviderGrowth) : "unknown",
 					estimate && estimate->scratchBytes ? std::to_string(*estimate->scratchBytes) : "unknown");
@@ -2795,7 +2800,7 @@ namespace NeuralRendering
 			nativeMemorySnapshot_ = {};
 			memoryRecovery_.InvalidateCapacityLearning();
 			memoryCapacityKeys_ = {};
-			memoryResolution_.ClearHealthyWindow();
+			memoryResolution_.ResetRestorationRetry();
 			memorySampleDevice_ = a_device;
 			memorySample_ = {};
 			nextMemorySampleMs_ = 0;
@@ -2948,15 +2953,7 @@ namespace NeuralRendering
 			*additionalBytes && memoryRecovery_.phase != MemoryRecoveryPhase::Waiting);
 		nowMs = GetTickCount64();
 		const bool wasConserving = memoryConservation_.active;
-		const auto pendingBytes = Util::GpuMemoryBudget::Get().PendingBytes(Util::GpuMemoryBudget::Owner::NeuralRendering);
-		if (resolutionRestoration_.active && !resolutionRestoration_.admitted) {
-			auto preview = memoryRecovery_;
-			if (!sample.IsFresh(nowMs) || !preview.Admit(sample, *additionalBytes, nowMs, pendingBytes)) {
-				resolutionRestoration_.rejected = true;
-				return false;
-			}
-			resolutionRestoration_.admitted = true;
-		}
+		auto pendingBytes = Util::GpuMemoryBudget::Get().PendingBytes(Util::GpuMemoryBudget::Owner::NeuralRendering);
 		memoryConservation_.Update(sample, Util::GpuMemoryBudget::Add(*additionalBytes, pendingBytes), memoryRecovery_.phase != MemoryRecoveryPhase::Ready, nowMs);
 		if (wasConserving != memoryConservation_.active) {
 			logger::info("[DLSSNR][Memory] {}", memoryConservation_.active ?
@@ -2975,8 +2972,18 @@ namespace NeuralRendering
 			*additionalBytes = Util::GpuMemoryBudget::Add(*additionalBytes, a_additionalBytes);
 			nowMs = GetTickCount64();
 			sample = SampleMemoryBudgetLocked(first.device, nowMs, true);
+			pendingBytes = Util::GpuMemoryBudget::Get().PendingBytes(Util::GpuMemoryBudget::Owner::NeuralRendering);
 		}
 		nowMs = GetTickCount64();
+		if (resolutionRestoration_.active && !resolutionRestoration_.admitted) {
+			auto preview = memoryRecovery_;
+			if (!sample.IsFresh(nowMs) || !preview.Admit(sample, *additionalBytes, nowMs, pendingBytes)) {
+				resolutionRestoration_.rejected = true;
+				memoryResolution_.DeferRestoration(sample, nowMs, pendingBytes);
+				return false;
+			}
+			resolutionRestoration_.admitted = true;
+		}
 		const auto previous = memoryRecovery_.phase;
 		bool capacityChanged = false;
 		for (std::size_t index = 0; index < a_args.size(); ++index) {

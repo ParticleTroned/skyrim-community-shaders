@@ -870,6 +870,9 @@ Feature::SettingsHeaderStatus NeuralRenderingFeature::GetSettingsHeaderStatus() 
 	case NeuralRendering::RuntimeStatus::Ready:
 		return { "DLL checked", false, runtimeInfo };
 	case NeuralRendering::RuntimeStatus::Initialized:
+		if (status.outputCommitted && status.pressureResolutionEnabled &&
+			status.effectiveModelResolutionPercent < upscaling.settings.neuralRenderingModelResolutionPercent)
+			return { "Memory limited", true, runtimeInfo };
 		return { status.outputCommitted ? "Evaluated" : "Initialized", false, runtimeInfo };
 	default:
 		return { "Unavailable", true, status.detail.empty() ? "Neural Rendering could not initialize or evaluate. Check CSX.log for the failure reason." : status.detail };

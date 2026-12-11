@@ -10,10 +10,6 @@ namespace NeuralRendering
 	/** Reclaims optional capacity before full NR suspension, without changing image quality. */
 	struct MemoryConservationPolicy
 	{
-		static constexpr double kEnterBudgetRatio = 0.80;
-		static constexpr double kExitBudgetRatio = 0.75;
-		static constexpr std::uint64_t kEnterHeadroom = 1024 * MemoryRecoveryPolicy::kMiB;
-		static constexpr std::uint64_t kExitHeadroom = 1536 * MemoryRecoveryPolicy::kMiB;
 		static constexpr std::uint64_t kStableHeadroomMs = 5000;
 		static constexpr std::uint64_t kReclaimIntervalMs = 2000;
 		static constexpr std::uint64_t kMinimumTrimBytes = 32 * MemoryRecoveryPolicy::kMiB;
@@ -51,12 +47,10 @@ namespace NeuralRendering
 			bool recovering, std::uint64_t nowMs) noexcept
 		{
 			const bool fresh = sample.IsFresh(nowMs);
-			const double projectedRatio = fresh ?
-			                                  (static_cast<double>(sample.usageBytes) + static_cast<double>(additionalBytes)) / static_cast<double>(sample.budgetBytes) :
-			                                  0.0;
 			const auto headroom = sample.Headroom();
 			const auto projectedHeadroom = headroom > additionalBytes ? headroom - additionalBytes : 0;
-			if (recovering || (fresh && (projectedRatio >= kEnterBudgetRatio || projectedHeadroom <= kEnterHeadroom))) {
+			const auto reserve = MemoryHeadroomPolicy::Reserve(sample.budgetBytes);
+			if (recovering || (fresh && projectedHeadroom <= reserve + MemoryHeadroomPolicy::kConservationMargin)) {
 				if (!active) {
 					active = true;
 					++entries;
@@ -67,7 +61,7 @@ namespace NeuralRendering
 			}
 			if (!active)
 				return;
-			if (!fresh || projectedRatio > kExitBudgetRatio || projectedHeadroom < kExitHeadroom) {
+			if (!fresh || projectedHeadroom < reserve + MemoryHeadroomPolicy::kRecoveryMargin) {
 				ClearHealthyWindow();
 				return;
 			}

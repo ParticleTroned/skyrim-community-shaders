@@ -133,10 +133,10 @@ namespace
 		policy.Observe(key, NativeMemoryPolicy::Observation{ cold, providerGrowth, cold / 2 });
 		const auto learned = policy.Project(key);
 		Require(learned->observedProviderGrowth == providerGrowth && learned->scratchBytes == cold / 2 &&
-					learned->bytes == providerGrowth + providerGrowth / 4,
-			"Provider growth was ignored or double counted with process/scratch bytes");
+					learned->bytes == (providerGrowth + cold / 2) + (providerGrowth + cold / 2) / 4,
+			"External scratch was omitted or provider growth was added to the overlapping process observation");
 		MemoryRecoveryPolicy coldAdmission, learnedAdmission;
-		const auto budget = Sample(12 * 1024 * NativeMemoryPolicy::kMiB, 1000);
+		const auto budget = Sample(14 * 1024 * NativeMemoryPolicy::kMiB, 1000);
 		Require(coldAdmission.Admit(budget, cold, 1000) && !learnedAdmission.Admit(budget, learned->bytes, 1000) &&
 					learnedAdmission.phase == MemoryRecoveryPhase::Retiring,
 			"Observed native demand did not prevent an unsafe replacement allocation");
@@ -208,12 +208,55 @@ namespace
 		policy.SetEnabled(false);
 		Require(policy.EffectivePercent(90) == 90, "Selected resolution was not restored when adaptation was disabled");
 	}
+
+	void CheckCalibration()
+	{
+		constexpr auto mib = NativeMemoryPolicy::kMiB;
+		NativeMemoryPolicy policy;
+		const NativeMemoryKey key{ .creation = { { 2048, 2048 }, { 2048, 2048 } }, .color = { 2048, 2048 } };
+		const auto cold = policy.Project(key)->bytes;
+		NativeMemoryPolicy::Observation measured{ 600 * mib, 400 * mib, 64 * mib, 700 * mib, true };
+		for (unsigned i = 0; i < 2; ++i) {
+			policy.Observe(key, measured, true);
+			Require(!policy.Project(key)->calibrated && policy.Project(key)->bytes >= cold, "A single startup replaced the cold estimate");
+		}
+		policy.Observe(key, measured, true);
+		Require(policy.Project(key)->calibrated && policy.Project(key)->bytes == 955 * mib && policy.Project(key)->bytes < cold,
+			"Repeated complete startup evidence did not calibrate below the heuristic");
+		auto noisy = measured;
+		noisy.processGrowth = 4096 * mib;
+		policy.Observe(key, noisy, true);
+		Require(policy.Project(key)->bytes >= 5120 * mib, "A larger observed peak was ignored");
+		for (unsigned i = 0; i < 3; ++i) policy.Observe(key, measured, true);
+		Require(policy.Project(key)->bytes == 955 * mib, "An unrelated scene allocation pinned the estimate forever");
+		policy.Observe(key, NativeMemoryPolicy::Observation{ 0, std::nullopt, 1024 * mib });
+		for (unsigned i = 0; i < 3; ++i)
+			policy.Observe(key, measured, true);
+		Require(policy.Project(key)->bytes >= 1780 * mib, "Process-noise aging discarded a known native scratch requirement");
+		NativeMemoryPolicy partial;
+		for (unsigned i = 0; i < 6; ++i) partial.Observe(key, measured, false);
+		Require(!partial.Project(key)->calibrated && partial.Project(key)->bytes >= cold, "Creation without evaluation calibrated demand");
+		measured.calibrationSafe = false;
+		for (unsigned i = 0; i < 6; ++i) partial.Observe(key, measured, true);
+		Require(!partial.Project(key)->calibrated, "Confounded startup observations calibrated demand");
+		NativeStartupObservation startup;
+		startup.Begin(key, 0, Sample(1024 * mib, 0), 0, true);
+		startup.providerBaseline = 100 * mib;
+		startup.Sample(Sample(1023 * mib, 1), 1);
+		Require(!startup.Growth(700 * mib, 1, 64 * mib)->calibrationSafe, "Concurrent memory release permitted downward calibration");
+		auto unknown = measured;
+		unknown.calibrationSafe = true;
+		unknown.providerTotal.reset();
+		for (unsigned i = 0; i < 6; ++i) partial.Observe(key, unknown, true);
+		Require(!partial.Project(key)->calibrated, "Missing provider statistics calibrated demand");
+	}
 }
 
 int main()
 {
 	try {
 		CheckDemand();
+		CheckCalibration();
 		CheckStartup();
 		CheckProviderDemand();
 		CheckResolution();

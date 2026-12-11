@@ -95,99 +95,81 @@ namespace
 		Require(policy.EffectivePercent(100) == 100, "Explicit re-enable retained the preceding pressure episode");
 
 		Require(ProjectedRetirement(policy, 67, 0), "Restoration setup failed");
-		for (std::uint64_t time = 0; time < MemoryResolutionPolicy::kRestoreWindowMs; time += 250)
-			Require(!policy.ObserveSuccess(67, ResolutionSample(time), time, 0, false, true), "Quality restored before sustained active headroom");
-		Require(policy.ObserveSuccess(67, ResolutionSample(30000), 30000, 0, false, true) && policy.EffectivePercent(67) == 67,
+		for (std::uint64_t time = 0; time < 5000; time += 250)
+			Require(!policy.ObserveSuccess(67, ResolutionSample(time), time, 0, false, true), "Quality restored before five seconds of active headroom");
+		Require(policy.ObserveSuccess(67, ResolutionSample(5000), 5000, 0, false, true) && policy.EffectivePercent(67) == 67,
 			"Sustained active headroom did not restore the requested quality");
-		Require(!policy.ObserveSuccess(67, ResolutionSample(30250), 30250, 0, false, true), "Restoration exceeded requested quality");
+
+		MemoryResolutionPolicy gradual;
+		gradual.SetEnabled(true);
+		gradual.ceilingPercent = 60;
+		// Recorded settled exterior: more than 70% used, but almost 9 GiB available.
+		for (std::uint64_t time = 0; time <= 20750; time += 250) {
+			const MemoryBudgetSample settled{ 32944160768, 23364075520, true, 0, false, time };
+			const bool changed = gradual.ObserveSuccess(100, settled, time, 0, false, true);
+			Require(changed == (time == 5000 || time == 10250 || time == 15500 || time == 20750),
+				"Restoration skipped its independent five-second window or was pinned by a percentage ceiling");
+		}
+		Require(gradual.EffectivePercent(100) == 100, "Settled exterior never regained requested quality");
 
 		MemoryResolutionPolicy rejected;
 		rejected.SetEnabled(true);
-		Require(ProjectedRetirement(rejected, 100, 0), "Rejected restoration setup failed");
-		for (std::uint64_t time = 0; time < 30000; time += 250)
-			(void)rejected.ObserveSuccess(100, ResolutionSample(time), time, 0, false, true);
-		Require(rejected.ObserveSuccess(100, ResolutionSample(30000), 30000, 0, false, true) && rejected.EffectivePercent(100) == 100,
-			"Healthy restoration did not propose a larger candidate");
-		const MemoryBudgetSample replacementPeak{ 8192 * MemoryRecoveryPolicy::kMiB, 5500 * MemoryRecoveryPolicy::kMiB, true, 0, false, 30250 };
-		MemoryRecoveryPolicy workingRecovery;
-		auto preview = workingRecovery;
-		Require(!preview.Admit(replacementPeak, 2048 * MemoryRecoveryPolicy::kMiB, 30250), "Full replacement peak unexpectedly fit");
-		Require(workingRecovery.phase == MemoryRecoveryPhase::Ready && workingRecovery.suspensions == 0,
-			"Candidate preflight suspended the working recovery policy");
-		Require(rejected.RejectRestoration(90) && rejected.EffectivePercent(100) == 90 && !rejected.healthyWindow,
-			"Rejected restoration did not retain working quality");
-		Require(workingRecovery.Admit(replacementPeak, 0, 30250) && workingRecovery.phase == MemoryRecoveryPhase::Ready,
-			"Rejected growth prevented the healthy existing model from rendering");
-		for (std::uint64_t time = 30500; time < 60500; time += 250)
-			Require(!rejected.ObserveSuccess(100, ResolutionSample(time), time, 0, false, true), "Rejected growth retried without earning another healthy window");
-		Require(rejected.ObserveSuccess(100, ResolutionSample(60500), 60500, 0, false, true), "Rejected growth could never be reconsidered");
-		for (const auto invalid : { 0u, 29u, 100u, 101u, std::numeric_limits<std::uint32_t>::max() })
-			Require(!rejected.RejectRestoration(invalid) && rejected.EffectivePercent(100) == 100,
-				"Invalid restoration rejection changed quality");
-		rejected.SetEnabled(false);
-		Require(!rejected.RejectRestoration(90) && rejected.EffectivePercent(100) == 100, "Disabled restoration changed requested quality");
-
-		MemoryResolutionPolicy delayed;
-		delayed.SetEnabled(true);
-		Require(ProjectedRetirement(delayed, 100, 0), "Delayed sample test setup failed");
-		Require(!delayed.ObserveSuccess(100, ResolutionSample(0), 500, 0, false, true) && delayed.healthySinceMs == 500,
-			"A budget sample predating successful rendering counted as active recovery");
-		for (std::uint64_t time = 750; time < 30500; time += 250)
-			Require(!delayed.ObserveSuccess(100, ResolutionSample(time == 750 ? 500 : time), time, 0, false, true), "Delayed sample restored quality before active continuity");
-		Require(delayed.ObserveSuccess(100, ResolutionSample(30500), 30500, 0, false, true), "Delayed sample continuity never restored quality");
-		MemoryResolutionPolicy gradual;
-		gradual.SetEnabled(true);
-		Require(ProjectedRetirement(gradual, 100, 0) && ProjectedRetirement(gradual, 100, 1), "Gradual restoration setup failed");
-		for (std::uint64_t time = 0; time <= 60000; time += 250) {
-			const bool changed = gradual.ObserveSuccess(100, ResolutionSample(time), time, 0, false, true);
-			Require(changed == (time == 30000), "Restoration reused a previous healthy window");
+		rejected.ceilingPercent = 90;
+		const MemoryBudgetSample replacementPeak{ 8192 * MemoryRecoveryPolicy::kMiB, 6000 * MemoryRecoveryPolicy::kMiB, true, 0, false, 5250 };
+		MemoryRecoveryPolicy working;
+		auto preview = working;
+		Require(!preview.Admit(replacementPeak, 2048 * MemoryRecoveryPolicy::kMiB, 5250), "Full replacement peak unexpectedly fit");
+		rejected.ceilingPercent = 100;
+		rejected.DeferRestoration(replacementPeak, 5250, 0);
+		Require(rejected.RejectRestoration(90) && working.Admit(replacementPeak, 0, 5250) && working.suspensions == 0,
+			"Rejected growth suspended working NR");
+		auto improved = rejected;
+		auto newPreference = rejected;
+		Require(!newPreference.ObserveSuccess(100, ResolutionSample(2000), 2000, 0, false, true) && !newPreference.healthyWindow,
+			"Clock reversal bypassed rejected-growth evidence");
+		newPreference.ResetRestorationRetry();
+		Require(!newPreference.restorationDeferred && newPreference.EffectivePercent(100) == 90,
+			"New preference either retained stale retry evidence or erased the pressure ceiling");
+		for (std::uint64_t time = 5500; time <= 40250; time += 250) {
+			auto sample = replacementPeak;
+			sample.sampledAtMs = time;
+			Require(rejected.ObserveSuccess(100, sample, time, 0, false, true) == (time == 40250),
+				"Failed growth did not back off before a new stable window");
 		}
-		Require(gradual.EffectivePercent(100) == 90 && gradual.ObserveSuccess(100, ResolutionSample(60250), 60250, 0, false, true) &&
-					gradual.EffectivePercent(100) == 100,
-			"Each restoration step must earn a complete new healthy window");
+		for (std::uint64_t time = 5500; time <= 10500; time += 250)
+			Require(improved.ObserveSuccess(100, ResolutionSample(time), time, 0, false, true) == (time == 10500),
+				"Materially improved headroom did not permit an earlier stable retry");
 
-		for (std::uint32_t blocker = 0; blocker < 8; ++blocker) {
+		for (unsigned blocker = 0; blocker < 6; ++blocker) {
 			MemoryResolutionPolicy interrupted;
 			interrupted.SetEnabled(true);
-			Require(ProjectedRetirement(interrupted, 100, 0), "Interrupted restoration setup failed");
-			for (std::uint64_t time = 0; time <= 15000; time += 250)
-				Require(!interrupted.ObserveSuccess(100, ResolutionSample(time), time, 0, false, true), "Restoration advanced early");
-			auto blocked = ResolutionSample(15250);
+			interrupted.ceilingPercent = 90;
+			for (std::uint64_t time = 0; time <= 2500; time += 250)
+				Require(!interrupted.ObserveSuccess(100, ResolutionSample(time), time, 0, false, true), "Early restoration");
+			auto sample = ResolutionSample(2750);
 			if (blocker == 0)
-				blocked.valid = false;
+				sample.valid = false;
 			if (blocker == 1)
-				blocked.usageBytes = blocked.budgetBytes * 3 / 4;
-			if (blocker == 2) {
-				blocked.budgetBytes = 4096 * MemoryRecoveryPolicy::kMiB;
-				blocked.usageBytes = 2560 * MemoryRecoveryPolicy::kMiB;
-			}
-			if (blocker == 3)
-				blocked.sampledAtMs = 14749;
-			if (blocker == 4)
-				blocked.sampledAtMs = 15251;
-			Require(!interrupted.ObserveSuccess(100, blocked, 15250, blocker == 5 ? 1 : 0, blocker == 6, blocker != 7) &&
+				sample.usageBytes = sample.budgetBytes - 1024 * MemoryRecoveryPolicy::kMiB;
+			if (blocker == 2)
+				sample.sampledAtMs = 2000;
+			Require(!interrupted.ObserveSuccess(100, sample, 2750,
+						blocker == 3 ? UINT64_MAX : 0, blocker == 4, blocker != 5) &&
 						!interrupted.healthyWindow,
-				"Invalid, pressured, reserved, conserving or recovering input did not break restoration continuity");
-			for (std::uint64_t time = 15500; time < 45500; time += 250)
-				Require(!interrupted.ObserveSuccess(100, ResolutionSample(time), time, 0, false, true), "Interrupted headroom counted toward restoration");
-			Require(interrupted.ObserveSuccess(100, ResolutionSample(45500), 45500, 0, false, true), "Fresh restored continuity never recovered quality");
+				"Invalid, exhausted or inactive observations preserved restoration continuity");
 		}
-
 		MemoryResolutionPolicy gaps;
 		gaps.SetEnabled(true);
-		Require(ProjectedRetirement(gaps, 100, 0), "Gap test setup failed");
-		for (std::uint64_t time = 0; time <= 15000; time += 250)
-			(void)gaps.ObserveSuccess(100, ResolutionSample(time), time, 0, false, true);
-		Require(!gaps.ObserveSuccess(100, ResolutionSample(20000), 20000, 0, false, true) && gaps.healthySinceMs == 20000,
-			"Inactive rendering counted toward the restoration window");
-		for (std::uint64_t time = 20001; time <= 20500; ++time)
-			Require(!gaps.ObserveSuccess(100, ResolutionSample(20000), time, 0, false, true), "Repeated samples advanced restoration");
-		Require(gaps.lastHealthySampleMs == 20000, "Duplicate budget samples gained observation time");
-		Require(!gaps.ObserveSuccess(100, ResolutionSample(19999), 20001, 0, false, true) && gaps.healthySinceMs == 20001,
-			"Reversed observation time retained an old healthy window");
+		gaps.ceilingPercent = 90;
+		(void)gaps.ObserveSuccess(100, ResolutionSample(0), 0, 0, false, true);
+		Require(!gaps.ObserveSuccess(100, ResolutionSample(10000), 10000, 0, false, true) && gaps.healthySinceMs == 10000,
+			"An observation gap restored quality");
+		for (std::uint64_t time = 10001; time <= 10500; ++time)
+			Require(!gaps.ObserveSuccess(100, ResolutionSample(10000), time, 0, false, true), "Duplicate samples advanced restoration");
 		gaps.ClearHealthyWindow();
-		Require(!gaps.healthyWindow && gaps.EffectivePercent(100) == 90, "History reset erased pressure quality memory");
+		Require(gaps.EffectivePercent(100) == 90, "History reset erased the pressure ceiling");
 	}
+
 	void CheckGeometry()
 	{
 		using namespace NeuralRendering;

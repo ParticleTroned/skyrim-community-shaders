@@ -371,7 +371,7 @@ namespace WeatherUtils
 		bool ExistsOnDisk(std::string_view path);
 
 		// Build a validated BSA-style resource path ("Textures\\<path>" with .dds appended if missing).
-		// Returns an empty string for absolute, rooted, or traversing paths.
+		// Returns an empty string for rooted, traversing, reserved, invalid or overlong paths.
 		std::string BuildResourcePath(std::string_view path);
 	}
 

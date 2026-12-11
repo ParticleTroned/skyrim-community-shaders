@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Utils/StringUtils.h"
+#include "Utils/TexturePath.h"
 
 #include <algorithm>
 #include <string>
@@ -12,12 +12,11 @@ namespace TerrainVariationPolicy
 	/** @brief Normalizes game texture names to case-insensitive, texture-relative paths. */
 	inline std::string CanonicaliseTexturePath(std::string_view a_path)
 	{
-		auto canonical = Util::ToLowerAscii(a_path);
-		std::replace(canonical.begin(), canonical.end(), '\\', '/');
-		if (canonical.starts_with("data/"))
-			canonical.erase(0, 5);
-		if (canonical.starts_with("textures/"))
-			canonical.erase(0, 9);
+		std::string canonical(Util::TexturePathDetail::Relative(a_path));
+		std::ranges::transform(canonical, canonical.begin(), [](unsigned char c) {
+			const auto folded = Util::TexturePathDetail::Fold(c);
+			return folded == '\\' ? '/' : static_cast<char>(folded);
+		});
 		return canonical;
 	}
 

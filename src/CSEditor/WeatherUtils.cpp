@@ -1,6 +1,7 @@
 #include "WeatherUtils.h"
 #include "EditorWindow.h"
 #include "PaletteWindow.h"
+#include "Utils/GameAssetPath.h"
 #include "Utils/UI.h"
 
 #include <cassert>
@@ -13,8 +14,7 @@ namespace WeatherUtils::TexturePath
 	{
 		std::string result(path);
 		std::transform(result.begin(), result.end(), result.begin(),
-			[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-		std::replace(result.begin(), result.end(), '/', '\\');
+			[](unsigned char c) { return static_cast<char>(Util::TexturePathDetail::Fold(c)); });
 		return result;
 	}
 
@@ -63,7 +63,7 @@ namespace WeatherUtils::TexturePath
 
 		std::string resourcePath(kResourcePrefix);
 		resourcePath += relative;
-		return resourcePath;
+		return Util::IsValidTexturePath(resourcePath) ? resourcePath : std::string{};
 	}
 }
 

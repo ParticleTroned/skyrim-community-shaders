@@ -1,5 +1,6 @@
 #include "FurShells.h"
 #include "Menu/SettingsPage.h"
+#include "Utils/GameAssetPath.h"
 
 #include "Features/Wetterness.h"
 #include "FurShells/AssetScan.h"
@@ -276,9 +277,7 @@ namespace
 
 	bool IsSafeTexturePath(std::string_view a_path)
 	{
-		return a_path.starts_with("textures\\") && a_path.ends_with(".dds") && a_path.size() <= 1024 &&
-		       a_path.find("..") == std::string_view::npos && a_path.find(':') == std::string_view::npos &&
-		       a_path.find('\0') == std::string_view::npos && a_path.find("\\\\") == std::string_view::npos;
+		return Util::IsValidTexturePath(a_path) && a_path.find("..") == std::string_view::npos;
 	}
 
 	RE::NiSourceTexturePtr LoadShell(const std::string& a_path, bool& a_exists, std::string& a_shellPath)

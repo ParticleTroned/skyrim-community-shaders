@@ -3693,6 +3693,30 @@ if(BUILD_CONTROLLER_TESTS)
 
     add_controller_test(skin_wetness_test SkinWetness tests/skin_wetness_test.cpp)
     add_controller_test(texture_path_test TexturePath tests/texture_path_test.cpp)
+    set(_game_asset_path_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/game_asset_path"
+    )
+    set(_game_asset_path_test_header
+        "${_game_asset_path_test_dir}/weather_texture_path_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT ${_game_asset_path_test_header}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_game_asset_path_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_game_asset_path.cmake"
+        DEPENDS
+            src/CSEditor/WeatherUtils.cpp
+            tests/extract_source_region.cmake
+            tests/extract_game_asset_path.cmake
+        VERBATIM
+    )
+    add_controller_test(game_asset_path_test GameAssetPath tests/game_asset_path_test.cpp)
+    target_sources(game_asset_path_test PRIVATE ${_game_asset_path_test_header})
+    target_include_directories(
+        game_asset_path_test
+        PRIVATE "${_game_asset_path_test_dir}"
+    )
     add_controller_test(water_rain_ripples_test WaterRainRipples tests/water_rain_ripples_test.cpp)
     add_test(
         NAME WaterRainRipplesExternalOwner

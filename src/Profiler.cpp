@@ -272,7 +272,11 @@ void Profiler::Release()
 void Profiler::SetUserEnabled(bool a_enabled)
 {
 	userEnabled.store(a_enabled, std::memory_order_release);
-	if (!a_enabled) {
+	if (!a_enabled
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		&& !IsRenderMapCaptureActive()
+#endif
+	) {
 		DetachFrameObserver("profiling_disabled", false);
 		StopRenderTargetCapture();
 		UpdateGpuCaptureEpoch(false);
@@ -339,9 +343,27 @@ uint32_t Profiler::GetRenderTargetQueryCount() const
 	return count;
 }
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+void Profiler::SetRenderMapCaptureActive(bool active)
+{
+	if (!initialized) return;
+	renderMapCaptureActive.store(active, std::memory_order_release);
+	if (active) RequestCapture(CaptureMode::Both);
+	else if (!IsUserEnabled()) {
+		captureRequested.store(false, std::memory_order_release);
+		captureActive.store(false, std::memory_order_release);
+		UpdateGpuCaptureEpoch(false);
+	}
+}
+#endif
+
 void Profiler::RequestCapture(CaptureMode a_mode)
 {
-	if (!IsUserEnabled())
+	if (!IsUserEnabled()
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		&& !IsRenderMapCaptureActive()
+#endif
+	)
 		return;
 
 	const auto sources = static_cast<uint8_t>(a_mode);
@@ -410,7 +432,11 @@ void Profiler::LatchCaptureRequest()
 	renderTargetFrameUnavailable = false;
 	gpuAcquisitionBlocked = false;
 	const auto requested = captureRequested.exchange(0, std::memory_order_acq_rel);
-	activeCaptureMode = IsUserEnabled() ? static_cast<CaptureMode>(requested) : CaptureMode::None;
+	activeCaptureMode = (IsUserEnabled()
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		|| IsRenderMapCaptureActive()
+#endif
+		) ? static_cast<CaptureMode>(requested) : CaptureMode::None;
 	if (frameObserver && IsUserEnabled() && frameObserver->WantsCapture())
 		activeCaptureMode = CaptureMode::Both;
 	activeCaptureSessionId = IsUserEnabled() && boundedCapture.state == CaptureSessionState::Running &&
@@ -631,7 +657,11 @@ void Profiler::BeginFrame()
 bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTimingHandle& capture)
 {
 	auto claimedCapture = ClaimCapture(capture, false);
-	if (!initialized || !context || !IsUserEnabled())
+	if (!initialized || !context || (!IsUserEnabled()
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		&& !IsRenderMapCaptureActive()
+#endif
+		))
 		return false;
 	if (!captureActive.load(std::memory_order_acquire))
 		return false;
@@ -757,7 +787,11 @@ Profiler::PassTimingHandle Profiler::ClaimCapture(const PassTimingHandle& captur
 		claimed = accepted = true;
 		result.detailOnly = detailOnly;
 		const char* unavailable = !initialized || !context                       ? "profiler_uninitialized" :
-		                          !IsUserEnabled()                               ? "profiler_disabled" :
+		                          (!IsUserEnabled()
+#ifdef DEVBENCH_BRIDGE_ENABLED
+													&& !IsRenderMapCaptureActive()
+#endif
+													) ? "profiler_disabled" :
 		                          !captureActive.load(std::memory_order_acquire) ? "capture_inactive" :
 		                                                                           nullptr;
 		result.cpuReason = unavailable ? unavailable : Captures(CaptureMode::CPU) ? "scope_pending" :

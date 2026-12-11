@@ -599,6 +599,50 @@ namespace CSX::RenderMap
 		return value;
 	}
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	void Runtime::StartGpuTimingCapture(bool commandTiming, std::uint32_t commandBudget)
+	{
+		std::scoped_lock lock(gpuTimingMutex);
+		pendingGpuTimings.clear(); gpuTimingCaptureActive = true; gpuTimingDrainRequested = false;
+		gpuCommandTimingEnabled = commandTiming; gpuCommandTimingBudget = std::clamp(commandBudget, 1u, 32u);
+		gpuCommandTimingFrame = kUnknownFrame; gpuCommandTimingCount = 0;
+	}
+	Util::PassTimingHandle Runtime::BeginGpuTiming(std::string_view name, bool commandSample)
+	{
+		try {
+			std::scoped_lock lock(gpuTimingMutex);
+			if (!gpuTimingCaptureActive || gpuTimingDrainRequested || name.empty()) return {};
+			const auto frame = collector.GetThreadFrameContext();
+			if (commandSample) {
+				if (!gpuCommandTimingEnabled || frame.cpuFrame == kUnknownFrame) return {};
+				if (gpuCommandTimingFrame != frame.cpuFrame) { gpuCommandTimingFrame = frame.cpuFrame; gpuCommandTimingCount = 0; }
+				if (gpuCommandTimingCount >= gpuCommandTimingBudget) return {};
+				++gpuCommandTimingCount;
+			}
+			auto handle = std::make_shared<Util::PassTimingCapture>();
+			pendingGpuTimings.push_back({ std::string(name), frame, handle, commandSample });
+			return handle;
+		} catch (...) { return {}; }
+	}
+	void Runtime::RegisterGpuTiming(std::string_view name, const Util::PassTimingHandle& handle)
+	{
+		if (!handle || name.empty()) return;
+		try { std::scoped_lock lock(gpuTimingMutex); if (gpuTimingCaptureActive && !gpuTimingDrainRequested) pendingGpuTimings.push_back({ std::string(name), collector.GetThreadFrameContext(), handle, false }); } catch (...) {}
+	}
+	void Runtime::RequestGpuTimingDrain() noexcept { std::scoped_lock lock(gpuTimingMutex); gpuTimingDrainRequested = true; }
+	bool Runtime::GpuTimingsReady() const noexcept
+	{
+		std::scoped_lock lock(gpuTimingMutex);
+		return std::all_of(pendingGpuTimings.begin(), pendingGpuTimings.end(), [](const auto& e) { const auto s=e.handle?e.handle->Read():Util::PassTimingSnapshot{}; return s.cpuState!=Util::PassTimingState::Pending && s.gpuState!=Util::PassTimingState::Pending; });
+	}
+	std::vector<Runtime::GpuTimingResult> Runtime::TakeGpuTimingResults()
+	{
+		std::vector<GpuTimingResult> out; std::scoped_lock lock(gpuTimingMutex); out.reserve(pendingGpuTimings.size());
+		for (const auto& e:pendingGpuTimings) out.push_back({e.name,e.frame,e.handle?e.handle->Read():Util::PassTimingSnapshot{},e.commandSample});
+		pendingGpuTimings.clear(); gpuTimingCaptureActive=false; gpuTimingDrainRequested=false; gpuCommandTimingEnabled=false; gpuCommandTimingBudget=0; return out;
+	}
+#endif
+
 	StartResult Runtime::StartCapture(const CollectorConfig& a_config)
 	{
 		std::scoped_lock lifecycleLock(captureLifecycleMutex);

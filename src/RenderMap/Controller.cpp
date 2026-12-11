@@ -1,4 +1,8 @@
 #include "RenderMap/Controller.h"
+#ifdef DEVBENCH_BRIDGE_ENABLED
+# include "Globals.h"
+# include "Profiler.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -67,6 +71,9 @@ namespace CSX::RenderMap
 			active.reset();
 			return ControlStatus::kAllocationFailed;
 		case StartResult::kStarted:
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			GetRuntime().StartGpuTimingCapture(a_config.gpuCommandTiming, a_config.maxGpuCommandTimingsPerFrame);
+#endif
 			break;
 		}
 		return ControlStatus::kSuccess;
@@ -87,6 +94,10 @@ namespace CSX::RenderMap
 		}
 		if (!active)
 			return ControlStatus::kNotCapturing;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		GetRuntime().RequestGpuTimingDrain();
+		if (!GetRuntime().GpuTimingsReady()) return ControlStatus::kDraining;
+#endif
 		if (!a_captureId.empty() && active->captureId != a_captureId)
 			return ControlStatus::kCaptureNotFound;
 
@@ -108,6 +119,10 @@ namespace CSX::RenderMap
 			return GetRuntime().IsCaptureDraining() ? ControlStatus::kDraining : ControlStatus::kNotCapturing;
 
 		capture->snapshot = std::move(*snapshot);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		capture->gpuTimings = GetRuntime().TakeGpuTimingResults();
+		if (globals::profiler) globals::profiler->SetRenderMapCaptureActive(false);
+#endif
 		active.reset();
 		try {
 			completed.push_back(capture);

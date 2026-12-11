@@ -193,10 +193,22 @@ public:
 	CaptureSessionProgress GetBoundedCaptureProgress() const;
 	/** @brief Owner-thread view; false skips statistics for count/history-only readers. */
 	const std::vector<TimerResult>* GetBoundedCaptureResults(uint64_t a_sessionId, bool includeStatistics = true) const;
-	bool IsEnabled() const { return IsUserEnabled() && captureActive.load(std::memory_order_acquire); }
+	bool IsEnabled() const { return (IsUserEnabled()
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		|| IsRenderMapCaptureActive()
+#endif
+		) && captureActive.load(std::memory_order_acquire); }
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	void SetRenderMapCaptureActive(bool active);
+	bool IsRenderMapCaptureActive() const { return renderMapCaptureActive.load(std::memory_order_acquire); }
+#endif
 	bool IsInitialized() const { return initialized; }
 	/** @brief Thread-safe token for active GPU capture; zero disables external queries. */
-	uint64_t GetGpuCaptureEpoch() const { return IsUserEnabled() ? gpuCaptureEpoch.load(std::memory_order_acquire) : 0; }
+	uint64_t GetGpuCaptureEpoch() const { return (IsUserEnabled()
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		|| IsRenderMapCaptureActive()
+#endif
+		) ? gpuCaptureEpoch.load(std::memory_order_acquire) : 0; }
 	/** @brief Accepts queue-ordered contributions; the next frame publishes their sum outside D3D11 totals. */
 	bool PublishExternalGpuTiming(uint64_t epoch, std::string_view name, uint32_t frameId, float milliseconds);
 	/** @brief Copies external histories so a submission thread cannot invalidate UI samples. */
@@ -373,6 +385,9 @@ private:
 	bool observerCpuIncomplete = false;
 	bool frameActive = false;
 	std::atomic_bool userEnabled{ false };
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	std::atomic_bool renderMapCaptureActive{ false };
+#endif
 	std::atomic<uint8_t> captureRequested{ 0 };
 	std::atomic_bool captureActive{ false };
 	CaptureMode activeCaptureMode = CaptureMode::None;

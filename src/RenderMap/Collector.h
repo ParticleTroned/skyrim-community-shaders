@@ -215,6 +215,10 @@ namespace CSX::RenderMap
 		std::uint32_t maxMaterialStateObservations{ 4096 };
 		std::uint64_t geometryShaderTypeMask{ (std::numeric_limits<std::uint64_t>::max)() };
 		bool executionWithinSelectedGeometry{ false };
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		bool gpuCommandTiming{ false };
+		std::uint32_t maxGpuCommandTimingsPerFrame{ 8 };
+#endif
 		EventKindMask requestedEventKindMask{ kAllEventKindsMask };
 		EventKindMask eventKindMask{ kAllEventKindsMask };
 		bool latePostProcessingWindow{ false };

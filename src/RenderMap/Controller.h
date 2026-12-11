@@ -34,6 +34,9 @@ namespace CSX::RenderMap
 	{
 		CaptureDescriptor descriptor;
 		CaptureSnapshot snapshot;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		std::vector<Runtime::GpuTimingResult> gpuTimings;
+#endif
 	};
 
 	struct ControllerSnapshot

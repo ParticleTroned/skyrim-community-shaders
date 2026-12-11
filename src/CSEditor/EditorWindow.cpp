@@ -98,7 +98,7 @@ bool IconButton(const char* label, bool filled, const char* iconType)
 	ImVec2 buttonSize(ImGui::GetFrameHeight(), ImGui::GetFrameHeight());
 	ImVec2 cursorPos = ImGui::GetCursorScreenPos();
 
-	bool result = ImGui::InvisibleButton(label, buttonSize);
+	bool result = ImGui::InvisibleButton(label, buttonSize, ImGuiButtonFlags_EnableNav);
 
 	bool hovered = ImGui::IsItemHovered();
 	bool active = ImGui::IsItemActive();

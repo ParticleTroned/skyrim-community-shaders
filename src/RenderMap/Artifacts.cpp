@@ -184,6 +184,8 @@ namespace CSX::RenderMap
 				}
 			}
 			const bool eventGpuTimingTruncated = timingExtension.is_object() && timingExtension.value("truncated", false);
+			const bool eventGpuTimingAvailable = timingExtension.is_object() &&
+				timingExtension.value("availability", std::string("unavailable")) == "observed";
 			std::set<std::string> eventKinds;
 			std::string eventsJsonl;
 			for (const auto& event : a_capture.snapshot.events) {
@@ -195,8 +197,10 @@ namespace CSX::RenderMap
 						serialized["execution"]["gpuTiming"] = timing->second;
 					} else {
 						serialized["execution"]["gpuTiming"] = {
-							{ "availability", "not-sampled" },
-							{ "reason", eventGpuTimingTruncated ? "event-timing-capacity" : "bounded-sampling-policy" },
+							{ "availability", eventGpuTimingAvailable ? "not-sampled" : "unavailable" },
+							{ "reason", !eventGpuTimingAvailable ? "gpu-timing-source-unavailable" :
+								(eventGpuTimingTruncated ? "event-timing-capacity" : "bounded-sampling-policy") },
+							{ "eventSequence", event.sequence },
 							{ "alignment", "exact-render-map-event-sequence" },
 						};
 					}

@@ -42,9 +42,10 @@ cbuffer PerGeometry : register(b2)
 	float4 BlurOffsets[16] : packoffset(c7);
 };
 
-float3 GetTonemapFactorReinhard(float3 luminance)
+/// Scale nonnegative scene color without dividing by its luminance at black.
+float GetReinhardColorScale(float luminance)
 {
-	return (luminance * (luminance * Param.y + 1)) / (luminance + 1);
+	return (luminance * Param.y + 1) / (luminance + 1);
 }
 
 float3 GetTonemapFactorHejlBurgessDawson(float3 luminance)
@@ -217,8 +218,7 @@ PS_OUTPUT main(PS_INPUT input)
 	else
 	{
 		float maxCol = Color::RGBToLuminance(inputColor);
-		float mappedMax = GetTonemapFactorReinhard(maxCol).x;
-		float3 compressedHuePreserving = inputColor * mappedMax / max(maxCol, EPSILON_DIVISION);
+		float3 compressedHuePreserving = inputColor * GetReinhardColorScale(maxCol);
 		blendedColor = DisplayMapping::ApplyBloom(compressedHuePreserving, vanillaBloomColor, bloomColor, Param.x, bloomBlendWeight);
 	}
 

@@ -193,6 +193,8 @@ public:
 		SettingsApplyMode a_applyMode = SettingsApplyMode::Runtime);
 	/** Saves the requested scope, preserving other sections; false if any persistence layer fails. */
 	bool Save(ConfigMode a_configMode = ConfigMode::USER, Feature* a_feature = nullptr);
+	/** Atomically saves only setup completion and its two shortcuts, retaining other disk values. */
+	bool SaveFirstTimeSetupSettings(const nlohmann::json& a_values, std::string& a_error);
 	/** Applies installed defaults in memory, preserving saved files and the dirty baseline. */
 	bool RestoreDefaultSettings(std::string& a_error);
 	/** Capture all CSX settings, retaining saved sections for unavailable features. */

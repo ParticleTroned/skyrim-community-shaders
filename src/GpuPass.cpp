@@ -16,7 +16,6 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 {
 #	ifdef DEVBENCH_BRIDGE_ENABLED
 	crashDiagnosticPass = CSX::Diagnostics::GpuCrash::BeginPass(a_name);
-	stutterScope.emplace(a_name);
 	auto timingCapture = a_capture;
 	if (CSX::RenderMap::GetRuntime().IsCapturing()) {
 		if (timingCapture)
@@ -26,6 +25,7 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 	}
 	if (detailOnly && !timingCapture)
 		return;
+	stutterScope.emplace(a_name);
 	auto* profiler = globals::profiler;
 	if (profiler)
 		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, timingCapture) : profiler->BeginPass(a_name, false, timingCapture);

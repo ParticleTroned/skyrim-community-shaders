@@ -250,6 +250,10 @@ void Profiler::Release()
 	slotRefusals = 0;
 	frameActive = false;
 	initialized = false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	renderMapTimingCapture.store(false, std::memory_order_release);
+	renderMapTimingSnapshot.store(nullptr, std::memory_order_release);
+#endif
 	context = nullptr;
 	// Preserve userEnabled; Initialize() reuses it after device recreation.
 	captureRequested.store(false, std::memory_order_release);

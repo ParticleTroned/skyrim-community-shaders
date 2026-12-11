@@ -12,7 +12,7 @@ This extension adds a DevBench-only bridge from the existing CSX profiler into R
 
 ## Important interpretation limits
 
-The timing snapshot is a profiler-history snapshot taken at RenderMap stop. It is explicitly marked `captureAligned: false`: the latest resolved sample may predate RenderMap stop, and the rolling mean/p95/p99 can include profiler frames from before the structural capture window. The `*ActiveLatestFrame` flags and history sample counts must be considered when interpreting intermittent passes. It must not be treated as per-event timing or summed across nested inclusive regions.
+The profiler publishes an immutable value-only timing snapshot from its owner thread; the DevBench request thread reads that snapshot atomically. The timing snapshot is a profiler-history snapshot taken at RenderMap stop. It is explicitly marked `captureAligned: false`: the latest resolved sample may predate RenderMap stop, and the rolling mean/p95/p99 can include profiler frames from before the structural capture window. The `*ActiveLatestFrame` flags and history sample counts must be considered when interpreting intermittent passes. It must not be treated as per-event timing or summed across nested inclusive regions.
 
 The profiler must already be enabled. RenderMap does not silently change the user's profiler-enabled setting. If the profiler is disabled, the manifest reports `availability: unavailable` and `reason: profiler_not_enabled`.
 

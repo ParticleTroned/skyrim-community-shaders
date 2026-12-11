@@ -1820,6 +1820,10 @@ namespace CSX::RenderMap
 			{ "maxMaterialStateObservations", a_config.maxMaterialStateObservations },
 			{ "geometryShaderTypes", SerializeGeometryShaderTypeMask(a_config.geometryShaderTypeMask) },
 			{ "executionWithinSelectedGeometry", a_config.executionWithinSelectedGeometry },
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			{ "gpuCommandTiming", a_config.gpuCommandTiming },
+			{ "maxGpuCommandTimingsPerFrame", a_config.maxGpuCommandTimingsPerFrame },
+#endif
 			{ "activation", {
 								{ "mode", a_config.latePostProcessingWindow ? "main-post-processing-to-accepted-eyes" : "immediate" },
 								{ "target", a_config.latePostProcessingWindow ? json(a_config.activationTarget) : json(nullptr) },

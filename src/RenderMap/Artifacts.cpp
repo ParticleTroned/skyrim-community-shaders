@@ -221,8 +221,8 @@ namespace CSX::RenderMap
 					{ "captureId", a_capture.descriptor.captureId }, { "name", timing.name },
 					{ "frame", timing.frame.cpuFrame == kUnknownFrame ? json(nullptr) : json(timing.frame.cpuFrame) },
 					{ "eye", static_cast<std::uint8_t>(timing.frame.eye) }, { "commandSample", timing.commandSample },
-					{ "cpu", { { "state", stateName(sample.cpuState) }, { "inclusiveMs", sample.cpuState == Util::PassTimingState::Ready ? json(sample.cpuInclusiveMs) : json(nullptr) }, { "selfMs", timing.timing.cpuState == Util::PassTimingState::Ready ? json(sample.cpuSelfMs) : json(nullptr) }, { "reason", sample.cpuReason } } },
-					{ "gpu", { { "state", stateName(sample.gpuState) }, { "inclusiveMs", sample.gpuState == Util::PassTimingState::Ready ? json(sample.gpuInclusiveMs) : json(nullptr) }, { "selfMs", timing.timing.gpuState == Util::PassTimingState::Ready ? json(sample.gpuSelfMs) : json(nullptr) }, { "reason", sample.gpuReason } } }
+					{ "cpu", { { "state", stateName(sample.cpuState) }, { "inclusiveMs", sample.cpuState == Util::PassTimingState::Ready ? json(sample.cpuInclusiveMs) : json(nullptr) }, { "selfMs", sample.cpuState == Util::PassTimingState::Ready ? json(sample.cpuSelfMs) : json(nullptr) }, { "reason", sample.cpuReason } } },
+					{ "gpu", { { "state", stateName(sample.gpuState) }, { "inclusiveMs", sample.gpuState == Util::PassTimingState::Ready ? json(sample.gpuInclusiveMs) : json(nullptr) }, { "selfMs", sample.gpuState == Util::PassTimingState::Ready ? json(sample.gpuSelfMs) : json(nullptr) }, { "reason", sample.gpuReason } } }
 				};
 				gpuTimingsJsonl += row.dump(); gpuTimingsJsonl.push_back('\n');
 			}

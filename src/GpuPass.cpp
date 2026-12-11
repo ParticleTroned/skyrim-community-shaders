@@ -18,9 +18,6 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 	crashDiagnosticPass = CSX::Diagnostics::GpuCrash::BeginPass(a_name);
 #	endif
 	// RenderMap may provide the detail-only timing handle below.
-#	ifdef DEVBENCH_BRIDGE_ENABLED
-	stutterScope.emplace(a_name);
-#	endif
 	auto* profiler = globals::profiler;
 	auto* state = globals::state;
 	auto timingCapture = a_capture;
@@ -34,6 +31,9 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 #endif
 	if (detailOnly && !timingCapture)
 		return;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	stutterScope.emplace(a_name);
+#endif
 	if (profiler)
 		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, timingCapture) : profiler->BeginPass(a_name, false, timingCapture);
 	else
@@ -59,10 +59,7 @@ ScopedGpuPass::ScopedGpuPass(std::string_view a_name, const Util::PassTimingHand
 	crashDiagnosticPass = CSX::Diagnostics::GpuCrash::BeginPass(a_name);
 #endif
 	// RenderMap may provide the detail-only timing handle below.
-#ifdef DEVBENCH_BRIDGE_ENABLED
-	stutterScope.emplace(a_name);
-#endif
-	auto* profiler = globals::profiler;
+auto* profiler = globals::profiler;
 	auto* state = globals::state;
 	auto timingCapture = a_capture;
 #ifdef DEVBENCH_BRIDGE_ENABLED

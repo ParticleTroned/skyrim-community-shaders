@@ -12,3 +12,9 @@ if(_begin LESS 0)
 endif()
 string(SUBSTRING "${_source}" ${_begin} -1 _method)
 file(WRITE "${OUTPUT_DIRECTORY}/linear_geometry_upload.h" "${_method}")
+file(READ "${PROJECT_ROOT}/src/State.cpp" _state)
+extract_between("${_state}" "void State::UpdateProjectedTexturePermutation("
+    "\nvoid State::UpdateSkyShaderPermutation(" projected_texture_permutation.h)
+file(READ "${PROJECT_ROOT}/src/State.h" _state_header)
+extract_between("${_state_header}" "enum class ExtraFeatureDescriptors"
+    "\n\tbool inWorld" projected_texture_flags.h)

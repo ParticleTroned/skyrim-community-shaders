@@ -131,6 +131,27 @@ float GetVisibilityFunctionSmithJointApprox(float roughness, float NdotV, float 
 	return vis > 0 ? (0.5 / vis) : 0;
 }
 
+uint HorizonBitmask(float2 angleRange)
+{
+	uint firstBit = (uint)round(saturate(angleRange.x) * 32.0);
+	uint bitCount = min((uint)round(saturate(angleRange.y - angleRange.x) * 32.0), 32u - firstBit);
+	// Keep both shifts in range even when the interval is empty or full.
+	uint mask = (0xFFFFFFFFu >> ((32u - bitCount) & 31u)) << (firstBit & 31u);
+	return bitCount > 0u ? mask : 0u;
+}
+
+float ACosClamped(float x)
+{
+	return FastMath::ACos(clamp(x, -1.0, 1.0));
+}
+
+float HorizonCosBack(float3 sampleDelta, float3 viewVec, float thickness)
+{
+	// Subtract vectors before squaring to avoid cancellation near the offset.
+	float3 back = sampleDelta - viewVec * thickness;
+	return dot(back, viewVec) * rsqrt(max(dot(back, back), EPSILON_LENGTH_SQ));
+}
+
 void CalculateGI(
 	uint2 dtid, float2 uv, float viewspaceZ, float3 viewspaceNormal,
 	out float o_ao, out sh2 o_currY, out float2 o_currCoCg, out float4 o_currGIAOSpecular)
@@ -324,41 +345,33 @@ void CalculateGI(
 				}
 #endif
 				float3 sampleDelta = samplePos - pixCenterPos;
-				float3 sampleHorizonVec = normalize(sampleDelta);
-
-				// Back-side horizon vector for the surface-thickness offset.
-				float3 sampleBackHorizonVec = normalize(sampleDelta - viewVec * Thickness);
-
-				float angleFront = FastMath::ACos(dot(sampleHorizonVec, viewVec));  // either clamp or use float version for whatever reason
-				float angleBack = FastMath::ACos(dot(sampleBackHorizonVec, viewVec));
+				float rcpDist = rsqrt(max(dot(sampleDelta, sampleDelta), EPSILON_LENGTH_SQ));
+				float angleFront = ACosClamped(dot(sampleDelta, viewVec) * rcpDist);
+				float angleBack = ACosClamped(HorizonCosBack(sampleDelta, viewVec, Thickness));
 				float2 angleRange = -sideSign * (sideSign == -1 ? float2(angleFront, angleBack) : float2(angleBack, angleFront));
 				// The math: https://www.desmos.com/calculator/je4y5ved2j
 				// Using smoothstep for cos: https://discord.com/channels/586242553746030596/586245736413528082/1102228968247144570
 				angleRange = smoothstep(0, 1, (angleRange + n) * Math::INV_PI + .5);
 
-				uint2 bitsRange = uint2(round(angleRange.x * 32u), round((angleRange.y - angleRange.x) * 32u));
-				uint maskedBits = s < AORadius ? ((1 << bitsRange.y) - 1) << bitsRange.x : 0;
+				uint maskedBits = s < AORadius ? HorizonBitmask(angleRange) : 0;
 
 #ifdef GI
-				// Back-side horizon vector for GI-radius sampling depth (~300 units).
-				float3 sampleBackHorizonVecGI = normalize(sampleDelta - viewVec * 300);
-				float angleBackGI = FastMath::ACos(dot(sampleBackHorizonVecGI, viewVec));
+				// Back-side horizon for GI-radius sampling depth (~300 units).
+				float angleBackGI = ACosClamped(HorizonCosBack(sampleDelta, viewVec, 300));
 				float2 angleRangeGI = -sideSign * (sideSign == -1 ? float2(angleFront, angleBackGI) : float2(angleBackGI, angleFront));
 
 #	ifdef GI_SPECULAR
-				float coneHalfAngles = max(5e-2, specularLobeHalfAngle(roughness));  // not too small
+				float coneHalfAngles = max(5e-2, specularLobeHalfAngle(roughness));
 				float2 angleRangeSpecular = clamp((angleRangeGI + nDom) * 0.5 / coneHalfAngles, -1, 1) * 0.5 + 0.5;
 
-				uint2 bitsRangeGISpecular = uint2(round(angleRangeSpecular.x * 32u), round((angleRangeSpecular.y - angleRangeSpecular.x) * 32u));
-				uint maskedBitsGISpecular = s < GIRadius ? ((1 << bitsRangeGISpecular.y) - 1) << bitsRangeGISpecular.x : 0;
+				uint maskedBitsGISpecular = s < GIRadius ? HorizonBitmask(angleRangeSpecular) : 0;
 #	endif
 
 				// The math: https://www.desmos.com/calculator/je4y5ved2j
 				// Using smoothstep for cos: https://discord.com/channels/586242553746030596/586245736413528082/1102228968247144570
 				angleRangeGI = smoothstep(0, 1, (angleRangeGI + n) * Math::INV_PI + .5);
 
-				uint2 bitsRangeGI = uint2(round(angleRangeGI.x * 32u), round((angleRangeGI.y - angleRangeGI.x) * 32u));
-				uint maskedBitsGI = s < GIRadius ? ((1 << bitsRangeGI.y) - 1) << bitsRangeGI.x : 0;
+				uint maskedBitsGI = s < GIRadius ? HorizonBitmask(angleRangeGI) : 0;
 
 				uint validBits = maskedBitsGI & ~bitmaskGI;
 				bool checkGI = validBits;
@@ -379,12 +392,12 @@ void CalculateGI(
 #	endif
 					if (dot(samplePos, normalSample) > 0)
 						normalSample = -normalSample;
+					float3 sampleHorizonVec = sampleDelta * rcpDist;
 					float frontBackMult = -dot(normalSample, sampleHorizonVec);
 					frontBackMult = frontBackMult < 0 ? 0.0 : frontBackMult;  // backface
 
 					if (frontBackMult > 0.f) {
 						float3 sampleHorizonVecWS = normalize(mul(FrameBuffer::CameraViewInverse[eyeIndex], half4(sampleHorizonVec, 0)).xyz);
-
 						float3 sampleRadiance;
 #	ifdef CENTER_FULL_PASS
 						sampleRadiance = Color::RadianceToLinear(srcSceneColor.SampleLevel(samplerPointClamp, sampleUV * frameScale, 0).rgb * GIStrength);
@@ -393,8 +406,8 @@ void CalculateGI(
 #	endif
 						sampleRadiance *= frontBackMult * giBoost * countbits(validBits) * 0.03125;
 						sampleRadiance = max(sampleRadiance, 0);
-						float3 sampleRadianceYCoCg = Color::RGBToYCoCg(sampleRadiance);
 
+						float3 sampleRadianceYCoCg = Color::RGBToYCoCg(sampleRadiance);
 						radianceY += sampleRadianceYCoCg.r * SphericalHarmonics::Evaluate(sampleHorizonVecWS);
 						radianceCoCg += sampleRadianceYCoCg.gb;
 
@@ -416,6 +429,9 @@ void CalculateGI(
 				bitmask |= maskedBits;
 #ifdef GI
 				bitmaskGI |= maskedBitsGI;
+#	ifdef GI_SPECULAR
+				bitmaskGISpecular |= maskedBitsGISpecular;
+#	endif
 #endif
 			}
 		}

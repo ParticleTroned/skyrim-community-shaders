@@ -10,8 +10,10 @@ struct StochasticOffsets
 };
 static float fixtureHeight = 0.25;
 static float fixtureSlope = 0.0;
+static uint fixtureHeightSamples = 0;
 float StochasticHeightChannel(Texture2D<float4> tex, SamplerState samp, float2 uv, float mip, uint channel, StochasticOffsets offsets)
 {
+	fixtureHeightSamples++;
 	return fixtureHeight + fixtureSlope * uv.x;
 }
 namespace SharedData
@@ -64,13 +66,13 @@ float2 SampleParallaxFixture(float strength, float materialScale, float3 view, f
 	ASSERT(IsTrue, all(abs(left + right) < 1e-5));
 }
 
-float SampleParallaxShadowFixture(float strength)
+float SampleParallaxShadowFixture(float strength, float shadowFade = 1.0)
 {
 	SharedData::extendedMaterialSettings.ParallaxStrength = strength;
 	DisplacementParams params = { 1.0, 0.0, 1.0, 0.0 };
 	StochasticOffsets offsets = { 0.0 };
 	return ExtendedMaterials::GetParallaxSoftShadowMultiplier(float2(0.5, 0.5), 0.0,
-		float3(0.6, 0.0, 0.8), 0.25, fixtureTexture, fixtureSampler, 0, 1.0, 0.0, params, true, offsets);
+		float3(0.6, 0.0, 0.8), 0.25, fixtureTexture, fixtureSampler, 0, 1.0, 0.0, params, true, offsets, shadowFade);
 }
 
 /// @tags parallax, materials, shadows

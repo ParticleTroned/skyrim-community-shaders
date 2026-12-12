@@ -35,6 +35,17 @@ namespace ExtendedMaterials
 	static const float ParallaxFarShadowQuality = 0.5;
 	static const float TerrainParallaxShadowMaxMipLevel = 2.0;
 
+	float GetParallaxDistanceBlend(float distance)
+	{
+		float fadeEnd = 2.0 * ParallaxCheapDistance;
+		return smoothstep(ParallaxCheapDistance * ParallaxCheapDistance, fadeEnd * fadeEnd, distance * distance);
+	}
+
+	float GetVRParallaxShadowFade(float distance, bool interlayer)
+	{
+		return interlayer ? 1.0 : 1.0 - GetParallaxDistanceBlend(distance);
+	}
+
 	// Coarse height-map mip for POM march. Distance bias is applied and floored.
 	// Grazing bias is omitted — it creates discontinuous hits.
 	inline float ComputeParallaxMarchMip(float baseMip, float viewDist)

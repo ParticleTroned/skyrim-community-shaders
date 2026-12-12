@@ -32,8 +32,7 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 #else
 	viewDirTS.xy /= viewDirTS.z * 0.7 + 0.3 + params.FlattenAmount;
 #endif
-	float distSq = dot(distance, distance);
-	float nearBlendToFar = smoothstep(1024.0 * 1024.0, 2048.0 * 2048.0, distSq);
+	float nearBlendToFar = GetParallaxDistanceBlend(distance);
 
 #if defined(LANDSCAPE)
 	float blendFactor = SharedData::extendedMaterialSettings.EnableHeightBlending ? sqrt(saturate(1 - nearBlendToFar)) : 0;
@@ -202,10 +201,10 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 
 #if !defined(LANDSCAPE)
 // https://advances.realtimerendering.com/s2006/Tatarchuk-POM.pdf
-float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, float sh0, Texture2D<float4> tex, SamplerState texSampler, uint channel, float quality, float noise, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset)
+float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, float sh0, Texture2D<float4> tex, SamplerState texSampler, uint channel, float quality, float noise, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset, float shadowFade = 1.0)
 {
 	float result = 1.0;
-	[branch] if (quality > 0.0 && SharedData::extendedMaterialSettings.ParallaxStrength > 0.0)
+	[branch] if (shadowFade > 0.0 && quality > 0.0 && SharedData::extendedMaterialSettings.ParallaxStrength > 0.0)
 	{
 		sh0 = AdjustDisplacementNormalized(sh0, params);
 		uint tapCount = ParallaxShadowTapCount(quality);
@@ -220,7 +219,7 @@ float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, f
 			sh.z = AdjustDisplacementNormalized(SampleMeshParallaxHeight(tex, texSampler, coords + rayDir * multipliers.z, mipLevel, channel, applyMeshTV, meshOffset), params);
 		if (quality > 0.75)
 			sh.w = AdjustDisplacementNormalized(SampleMeshParallaxHeight(tex, texSampler, coords + rayDir * multipliers.w, mipLevel, channel, applyMeshTV, meshOffset), params);
-		result = 1.0 - saturate(dot(max(0, sh - sh0), shadowStrength));
+		result = lerp(1.0, 1.0 - saturate(dot(max(0, sh - sh0), shadowStrength)), shadowFade);
 	}
 	return result;
 }

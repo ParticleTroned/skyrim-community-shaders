@@ -3907,6 +3907,7 @@ if(BUILD_CONTROLLER_TESTS)
             PRIVATE "${_detail_maps_test_dir}"
         )
     endforeach()
+    add_d3d_shader_test(water_light_shader_test WaterLightShader tests/water_light_shader_test.cpp)
     add_d3d_shader_test(water_history_shader_test WaterHistoryShader tests/water_history_shader_test.cpp)
     target_sources(
         water_history_shader_test

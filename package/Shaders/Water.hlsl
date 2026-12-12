@@ -430,8 +430,9 @@ cbuffer PerGeometry : register(b2)
 	float4x4 TextureProj[2] : packoffset(c0);
 	float4 ReflectPlane[2] : packoffset(c8);
 	float4 ProjData : packoffset(c10);
-	float4 LightPos[8] : packoffset(c11);
-	float4 LightColor[8] : packoffset(c19);
+	// The native VR buffer reserves c11 for the light count before the two arrays.
+	float4 LightPos[8] : packoffset(c12);
+	float4 LightColor[8] : packoffset(c20);
 #		endif  //VR
 }
 

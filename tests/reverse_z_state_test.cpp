@@ -1135,7 +1135,8 @@ namespace
 					ID3D11DeviceContext_RSSetViewports::thunk(context, 1, &requested);
 					auto expected = requested;
 					if (vr && target < RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS) {
-						expected.MaxDepth = scene.MaxDepth - nativeViewportLayerRanks[mode] * (4.0f / 16777215.0f);
+						const float inset = (nativeViewportLayerRanks[mode] * 4.0f + (nativeViewportLayerRanks[mode] ? 3.0f : 0.0f)) / 16777215.0f;
+						expected.MaxDepth = scene.MaxDepth - inset;
 						expected.MinDepth += (.000030f - nativeViewportBiases[mode]) * 8.0f;
 					}
 					D3D11_VIEWPORT actual{};
@@ -1344,7 +1345,7 @@ namespace
 			D3D11_VIEWPORT actual{}, expected = requested;
 			UINT count = 1;
 			if (corrected) {
-				expected.MaxDepth = scene.MaxDepth - 16.0f / 16777215.0f;
+				expected.MaxDepth = scene.MaxDepth - 19.0f / 16777215.0f;
 				expected.MinDepth = (.000030f - nativeViewportBiases[6]) * 8.0f;
 			}
 			context->RSGetViewports(&count, &actual);
@@ -1585,6 +1586,22 @@ namespace
 		setDepth(.9717364311218262f / scene.MaxDepth);
 		context->OMSetDepthStencilState(read.get(), 0);
 		Require(visibleSamples() == 4, "Blood decal lost depth separation from the blended road");
+
+		// Projection rounding must not erase the overlay margin or admit a genuinely hidden surface.
+		context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, 1, 0);
+		setMode(0);
+		setDepth(.996615485f);
+		context->OMSetDepthStencilState(write.get(), 0);
+		Require(visibleSamples() == 4, "Wall depth control failed");
+		setMode(6);
+		context->OMSetDepthStencilState(read.get(), 0);
+		constexpr float overlayDepth = .996617199f;
+		for (float depth : { std::nextafter(overlayDepth, 0.0f), overlayDepth, std::nextafter(overlayDepth, 1.0f) }) {
+			setDepth(depth);
+			Require(visibleSamples() == 4, "Wall overlay lost coverage to depth rounding");
+		}
+		setDepth(overlayDepth + 8.0f / 16777215.0f);
+		Require(visibleSamples() == 0, "Overlay rounding margin admitted a hidden surface");
 
 		for (float depth : { .9999f, .99999f }) {
 			for (uint32_t baseMode = 0; baseMode < nativeViewportBiases.size(); ++baseMode) {

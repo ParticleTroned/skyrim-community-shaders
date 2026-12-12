@@ -221,12 +221,14 @@ namespace
 			if (standardScene && layerBias < bias && std::find(biases.begin(), layer, layerBias) == layer)
 				++layerRank;
 		}
-		// Near-relative spacing alone vanishes at distance; four D24 steps cover independent projection rounding.
+		// Near-relative spacing vanishes at distance; reserve D24 steps for layer order and projection rounding.
 		constexpr float standardHeadroomScale = 8.0f;
 		constexpr float standardLayerDepthStep = 4.0f / 16777215.0f;
+		constexpr float standardOverlayRoundingMargin = 3.0f / 16777215.0f;
 		const float scale = standardScene && maximumBias * standardHeadroomScale <= (range.y - range.x) * 0.5f ? standardHeadroomScale : 1.0f;
 		// Stay within the native bias and preserve its viewport if float rounding collapses the corrected interval.
-		const float farDepthInset = standardScene ? std::min(bias, layerRank * standardLayerDepthStep) : 0.0f;
+		const float roundingMargin = scale > 1.0f && layerRank > 0 ? standardOverlayRoundingMargin : 0.0f;
+		const float farDepthInset = standardScene ? std::min(bias, layerRank * standardLayerDepthStep + roundingMargin) : 0.0f;
 		const float headroom = (maximumBias - bias) * scale;
 		if (standardScene && range.x + headroom >= range.y - farDepthInset)
 			return std::nullopt;

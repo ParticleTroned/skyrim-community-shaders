@@ -1135,9 +1135,9 @@ namespace
 					ID3D11DeviceContext_RSSetViewports::thunk(context, 1, &requested);
 					auto expected = requested;
 					if (vr && target < RE::RENDER_TARGETS_DEPTHSTENCIL::kSHADOWMAPS) {
-						const float inset = (nativeViewportLayerRanks[mode] * 4.0f + (nativeViewportLayerRanks[mode] ? 3.0f : 0.0f)) / 16777215.0f;
+						const float inset = (nativeViewportLayerRanks[mode] * 4.0f + (nativeViewportLayerRanks[mode] ? 1.0f : 0.0f)) / 16777215.0f;
 						expected.MaxDepth = scene.MaxDepth - inset;
-						expected.MinDepth += (.000030f - nativeViewportBiases[mode]) * 8.0f;
+						expected.MinDepth += (.000030f - nativeViewportBiases[mode]) * 32.0f;
 					}
 					D3D11_VIEWPORT actual{};
 					UINT count = 1;
@@ -1154,7 +1154,21 @@ namespace
 			}
 		}
 		publishedDepthStencilTarget = RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN;
-		for (const auto range : { std::array{ 0.0f, .0004f }, std::array{ .9999f, 1.0f } }) {
+		const float smallReserveRange = .000030f * 8.0f * 2.0f;
+		const float largeReserveRange = .000030f * 32.0f * 2.0f;
+		const std::array constrainedRanges{
+			std::array{ 0.0f, .0004f, 1.0f, 0.0f },
+			std::array{ .9999f, 1.0f, 1.0f, 0.0f },
+			std::array{ 0.0f, .001f, 8.0f, 3.0f },
+			std::array{ .9985f, .9995f, 8.0f, 3.0f },
+			std::array{ 0.0f, std::nextafter(smallReserveRange, 0.0f), 1.0f, 0.0f },
+			std::array{ 0.0f, smallReserveRange, 8.0f, 3.0f },
+			std::array{ 0.0f, std::nextafter(smallReserveRange, 1.0f), 8.0f, 3.0f },
+			std::array{ 0.0f, std::nextafter(largeReserveRange, 0.0f), 8.0f, 3.0f },
+			std::array{ 0.0f, largeReserveRange, 32.0f, 1.0f },
+			std::array{ 0.0f, std::nextafter(largeReserveRange, 1.0f), 32.0f, 1.0f }
+		};
+		for (const auto& range : constrainedRanges) {
 			for (auto& eye : shadow.eyes)
 				eye.viewDepthRange = { range[0], range[1] };
 			for (uint32_t mode = 0; mode < nativeViewportBiases.size(); ++mode) {
@@ -1163,12 +1177,14 @@ namespace
 				requested.MaxDepth = range[1] - nativeViewportBiases[mode];
 				shadow.data.viewPort = requested;
 				shadow.data.rasterStateDepthBiasMode = mode;
+				const RejectHeapAllocations rejectAllocations;
 				ID3D11DeviceContext_RSSetViewports::thunk(context, 1, &requested);
 				D3D11_VIEWPORT actual{};
 				UINT count = 1;
 				context->RSGetViewports(&count, &actual);
-				Require(actual.MinDepth == range[0] + (.000030f - nativeViewportBiases[mode]) &&
-							actual.MaxDepth == range[1] - nativeViewportLayerRanks[mode] * (4.0f / 16777215.0f),
+				const float inset = (nativeViewportLayerRanks[mode] * 4.0f + (nativeViewportLayerRanks[mode] ? range[3] : 0.0f)) / 16777215.0f;
+				Require(actual.MinDepth == range[0] + (.000030f - nativeViewportBiases[mode]) * range[2] &&
+							actual.MaxDepth == range[1] - inset,
 					"Constrained depth range did not retain bounded native layer spacing");
 				Require(actual.MinDepth < actual.MaxDepth, "Constrained depth range collapsed after layer correction");
 			}
@@ -1345,8 +1361,8 @@ namespace
 			D3D11_VIEWPORT actual{}, expected = requested;
 			UINT count = 1;
 			if (corrected) {
-				expected.MaxDepth = scene.MaxDepth - 19.0f / 16777215.0f;
-				expected.MinDepth = (.000030f - nativeViewportBiases[6]) * 8.0f;
+				expected.MaxDepth = scene.MaxDepth - 17.0f / 16777215.0f;
+				expected.MinDepth = (.000030f - nativeViewportBiases[6]) * 32.0f;
 			}
 			context->RSGetViewports(&count, &actual);
 			Require(count == 1 && std::memcmp(&actual, &expected, sizeof(actual)) == 0, "Bound depth target lost its viewport domain");
@@ -1587,6 +1603,36 @@ namespace
 		context->OMSetDepthStencilState(read.get(), 0);
 		Require(visibleSamples() == 4, "Blood decal lost depth separation from the blended road");
 
+		// Small mesh offsets need coverage without overriding nearer occluders, even with independent rounding.
+		struct OverlayDepthSample
+		{
+			float surface, overlay;
+			bool visible;
+		};
+		const std::array overlayDepthSamples{
+			OverlayDepthSample{ .9962601066f, .9962629080f, true },
+			OverlayDepthSample{ .9962170720f, .9962195754f, true },
+			OverlayDepthSample{ .9960604310f, .9960628748f, true },
+			OverlayDepthSample{ .9957059622f, .9957078099f, true },
+			OverlayDepthSample{ .9958859682f, .9960204363f, false },
+			OverlayDepthSample{ .9955089092f, .9956541657f, false }
+		};
+		for (const auto& sample : overlayDepthSamples) {
+			context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, 1, 0);
+			setMode(0);
+			setDepth(sample.surface);
+			context->OMSetDepthStencilState(write.get(), 0);
+			Require(visibleSamples() == 4, "Close wall depth control failed");
+			context->OMSetDepthStencilState(equal.get(), 0);
+			Require(visibleSamples() == 4, "Close wall lost equal-depth shading");
+			setMode(6);
+			context->OMSetDepthStencilState(read.get(), 0);
+			for (float depth : { std::nextafter(sample.overlay, 0.0f), sample.overlay, std::nextafter(sample.overlay, 1.0f) }) {
+				setDepth(depth);
+				Require(visibleSamples() == (sample.visible ? 4 : 0), "Close wall overlay violated visible or occluded depth ordering");
+			}
+		}
+
 		// Projection rounding must not erase the overlay margin or admit a genuinely hidden surface.
 		context->ClearDepthStencilView(view, D3D11_CLEAR_DEPTH, 1, 0);
 		setMode(0);
@@ -1600,7 +1646,7 @@ namespace
 			setDepth(depth);
 			Require(visibleSamples() == 4, "Wall overlay lost coverage to depth rounding");
 		}
-		setDepth(overlayDepth + 8.0f / 16777215.0f);
+		setDepth(.996622f);
 		Require(visibleSamples() == 0, "Overlay rounding margin admitted a hidden surface");
 
 		for (float depth : { .9999f, .99999f }) {

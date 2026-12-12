@@ -221,13 +221,22 @@ namespace
 			if (standardScene && layerBias < bias && std::find(biases.begin(), layer, layerBias) == layer)
 				++layerRank;
 		}
-		// Near-relative spacing vanishes at distance; reserve D24 steps for layer order and projection rounding.
-		constexpr float standardHeadroomScale = 8.0f;
+		// Near-relative spacing covers small overlay mesh offsets; a bounded D24 reserve preserves distant layer order.
+		constexpr float standardHeadroomScale = 32.0f;
+		constexpr float constrainedHeadroomScale = 8.0f;
 		constexpr float standardLayerDepthStep = 4.0f / 16777215.0f;
-		constexpr float standardOverlayRoundingMargin = 3.0f / 16777215.0f;
-		const float scale = standardScene && maximumBias * standardHeadroomScale <= (range.y - range.x) * 0.5f ? standardHeadroomScale : 1.0f;
-		// Stay within the native bias and preserve its viewport if float rounding collapses the corrected interval.
-		const float roundingMargin = scale > 1.0f && layerRank > 0 ? standardOverlayRoundingMargin : 0.0f;
+		constexpr float standardOverlayRoundingMargin = 1.0f / 16777215.0f;
+		constexpr float constrainedOverlayRoundingMargin = 3.0f / 16777215.0f;
+		const float availableHeadroom = (range.y - range.x) * 0.5f;
+		const bool expandedHeadroom = standardScene && maximumBias * standardHeadroomScale <= availableHeadroom;
+		// Narrow intervals retain smaller layer reserves when the expanded reserve would consume more than half the range.
+		const float scale = expandedHeadroom                                                             ? standardHeadroomScale :
+		                    standardScene && maximumBias * constrainedHeadroomScale <= availableHeadroom ? constrainedHeadroomScale :
+		                                                                                                   1.0f;
+		const float roundingMargin = scale > 1.0f && layerRank > 0 ?
+		                                 (expandedHeadroom ? standardOverlayRoundingMargin : constrainedOverlayRoundingMargin) :
+		                                 0.0f;
+		// Bound far separation by the native bias and reject intervals that collapse after float rounding.
 		const float farDepthInset = standardScene ? std::min(bias, layerRank * standardLayerDepthStep + roundingMargin) : 0.0f;
 		const float headroom = (maximumBias - bias) * scale;
 		if (standardScene && range.x + headroom >= range.y - farDepthInset)

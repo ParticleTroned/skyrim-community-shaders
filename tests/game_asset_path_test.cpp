@@ -67,8 +67,10 @@ try {
 	for (std::string_view path : { "Data/Textures/Landscape/Snow.dds", "Textures/Landscape/Snow.dds",
 			 "Data/Landscape/Snow.dds", "landscape/snow.dds" })
 		Require(TerrainVariationPolicy::CanonicaliseTexturePath(path) == "landscape/snow.dds", "Terrain texture aliases changed");
+	const TerrainVariationPolicy::TexturePathSet landscapePaths{ "landscape/snow.dds" };
+	const TerrainVariationPolicy::TexturePathSet landscapeFileNames{ "snow.dds" };
 	for (std::string_view path : { "/landscape/snow.dds", "landscape/../snow.dds", "landscape//snow.dds" })
-		Require(!TerrainVariationPolicy::IsLandscapeDiffusePath(TerrainVariationPolicy::CanonicaliseTexturePath(path), {}, false),
+		Require(!TerrainVariationPolicy::IsLandscapeDiffusePath(TerrainVariationPolicy::CanonicaliseTexturePath(path), landscapePaths, landscapeFileNames),
 			"Terrain normalization hid a rejected segment");
 	std::cout << "Texture validation, editor boundaries, resource lookup and terrain aliases passed\n";
 } catch (const std::exception& error) {

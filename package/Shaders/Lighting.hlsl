@@ -2651,7 +2651,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	{
 		PBRParallax = parallaxDepthEnabled;
 #				if defined(VR)
-		// Both light paths follow the displacement range while interlayer shadows retain full strength.
+		// Size-based retention is applied per light; interlayer shadows retain full strength.
 		pbrParallaxShadowFade = ExtendedMaterials::GetVRParallaxShadowFade(viewPosition.z, (PBRFlags & PBR::Flags::InterlayerParallax) != 0);
 #				endif
 		[branch] if ((PBRFlags & PBR::Flags::InterlayerParallax) != 0)
@@ -4134,6 +4134,10 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(EMAT) && (defined(SKINNED) || !defined(MODELSPACENORMALS))
+#		if defined(VR) && defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE) && !defined(FACEGEN) && !defined(PARALLAX) && !defined(EMAT_ENVMAP)
+	float shadowDistanceFade = inWorld && SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0 && PBRParallax ? pbrParallaxShadowFade : 1.0;
+	ExtendedMaterials::VRParallaxShadowContext pbrParallaxShadowContext = ExtendedMaterials::PrepareVRParallaxShadowContext(shadowDistanceFade, displacementParams, uvOriginal_ddx, uvOriginal_ddy);
+#		endif
 	[branch] if (inWorld && SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0)
 	{
 #		if !defined(LANDSCAPE)
@@ -4162,7 +4166,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			dirDetailedShadow *= ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, TexEnvMaskSampler, SampEnvMaskSampler, 3, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);
 #		elif defined(TRUE_PBR) && !defined(LODLANDSCAPE) && !defined(FACEGEN)
 		[branch] if (PBRParallax)
-			dirDetailedShadow *= ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset, pbrParallaxShadowFade);
+		{
+			float shadowFade = pbrParallaxShadowFade;
+#			if defined(VR)
+			shadowFade = ExtendedMaterials::GetVRParallaxShadowSizeFade(pbrParallaxShadowContext, dirLightDirectionTS);
+#			endif
+			dirDetailedShadow *= ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, dirLightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset, shadowFade);
+		}
 #		endif  // LANDSCAPE
 	}
 #	endif  // defined(EMAT) && (defined(SKINNED) || !defined(MODELSPACENORMALS))
@@ -4560,7 +4570,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, lightDirectionTS, sh0, TexEnvMaskSampler, SampEnvMaskSampler, 3, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset);
 #				elif defined(TRUE_PBR) && !defined(LODLANDSCAPE) && !defined(FACEGEN)
 			[branch] if (PBRParallax)
-				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, lightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset, pbrParallaxShadowFade);
+			{
+				float shadowFade = pbrParallaxShadowFade;
+#					if defined(VR)
+				shadowFade = ExtendedMaterials::GetVRParallaxShadowSizeFade(pbrParallaxShadowContext, lightDirectionTS);
+#					endif
+				parallaxShadow = ExtendedMaterials::GetParallaxSoftShadowMultiplier(uv, mipLevel, lightDirectionTS, sh0, TexParallaxSampler, SampParallaxSampler, 0, parallaxShadowQuality, screenNoise, displacementParams, applyMeshTV, meshOffset, shadowFade);
+			}
 #				endif
 		}
 #			endif  // defined(EMAT) && (defined(SKINNED) || !defined(MODELSPACENORMALS))

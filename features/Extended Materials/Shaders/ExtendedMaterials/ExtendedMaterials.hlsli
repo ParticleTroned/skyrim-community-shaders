@@ -8,6 +8,8 @@
 #ifndef EXTENDED_MATERIALS_HLSLI
 #define EXTENDED_MATERIALS_HLSLI
 
+#include "Common/UVGradients.hlsli"
+
 #if defined(TERRAIN_VARIATION)
 #	include "TerrainVariation/TerrainVariation.hlsli"
 #else
@@ -34,6 +36,9 @@ namespace ExtendedMaterials
 	static const float ParallaxNearShadowQuality = 1.0;
 	static const float ParallaxFarShadowQuality = 0.5;
 	static const float TerrainParallaxShadowMaxMipLevel = 2.0;
+	static const float ParallaxShadowRayScale = 0.1;
+	static const float ParallaxShadowFadeStartPixels = 1.0;
+	static const float ParallaxShadowFadeEndPixels = 3.0;
 
 	float GetParallaxDistanceBlend(float distance)
 	{
@@ -44,6 +49,46 @@ namespace ExtendedMaterials
 	float GetVRParallaxShadowFade(float distance, bool interlayer)
 	{
 		return interlayer ? 1.0 : 1.0 - GetParallaxDistanceBlend(distance);
+	}
+
+	struct VRParallaxShadowContext
+	{
+		float DistanceFade;
+		float4 RayToScreen;
+		bool HasScreenTransform;
+	};
+
+	/// Prepare the light-independent size estimate once per pixel, outside light loops.
+	/// Undisplaced UV derivatives must be evaluated before divergent control flow.
+	VRParallaxShadowContext PrepareVRParallaxShadowContext(float distanceFade, DisplacementParams params, float2 uvDx, float2 uvDy)
+	{
+		VRParallaxShadowContext context = (VRParallaxShadowContext)0;
+		context.DistanceFade = distanceFade;
+		[branch] if (distanceFade < 1.0)
+		{
+			UVGradients::Basis basis = UVGradients::GetBasis(uvDx, uvDy);
+			if (basis.Stable) {
+				float scale = ParallaxShadowRayScale * params.HeightScale * SharedData::extendedMaterialSettings.ParallaxStrength / basis.Scale / basis.Determinant;
+				context.RayToScreen = float4(basis.Dy.y, -basis.Dy.x, -basis.Dx.y, basis.Dx.x) * scale;
+				context.HasScreenTransform = all(isfinite(context.RayToScreen));
+			}
+		}
+		return context;
+	}
+
+	/// Retain distant self-shadows whose maximum ray reach spans multiple render pixels.
+	float GetVRParallaxShadowSizeFade(VRParallaxShadowContext context, float3 lightDirectionTS)
+	{
+		// An unreliable size estimate must not erase a potentially large self-shadow.
+		float result = 1.0;
+		[branch] if (context.HasScreenTransform)
+		{
+			float2 screenRay = float2(dot(context.RayToScreen.xy, lightDirectionTS.xy), dot(context.RayToScreen.zw, lightDirectionTS.xy));
+			float reachPixels = length(screenRay);
+			if (isfinite(reachPixels))
+				result = max(context.DistanceFade, smoothstep(ParallaxShadowFadeStartPixels, ParallaxShadowFadeEndPixels, reachPixels));
+		}
+		return result;
 	}
 
 	// Coarse height-map mip for POM march. Distance bias is applied and floored.

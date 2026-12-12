@@ -1,4 +1,6 @@
 #define EPSILON_DIVISION 1e-5
+#include "../package/Shaders/Common/UVGradients.hlsli"
+
 #include "../package/Shaders/Common/ProjectedMaterial.hlsli"
 #include "../package/Shaders/Common/Triplanar.hlsli"
 

@@ -209,7 +209,7 @@ float GetParallaxSoftShadowMultiplier(float2 coords, float mipLevel, float3 L, f
 		sh0 = AdjustDisplacementNormalized(sh0, params);
 		uint tapCount = ParallaxShadowTapCount(quality);
 		float shadowStrength = ShadowIntensity * (4.0 / tapCount);
-		float2 rayDir = L.xy * 0.1 * params.HeightScale * SharedData::extendedMaterialSettings.ParallaxStrength;
+		float2 rayDir = L.xy * ParallaxShadowRayScale * params.HeightScale * SharedData::extendedMaterialSettings.ParallaxStrength;
 		float4 multipliers = rcp((float4(1, 2, 3, 4) + noise));
 		float4 sh = sh0.xxxx;
 		sh.x = AdjustDisplacementNormalized(SampleMeshParallaxHeight(tex, texSampler, coords + rayDir * multipliers.x, mipLevel, channel, applyMeshTV, meshOffset), params);

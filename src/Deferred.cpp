@@ -805,8 +805,8 @@ void Deferred::DeferredPasses()
 			dynamicCubemaps.loaded && skylighting.IsRuntimeActive() && skylighting.texProbeArray ? skylighting.texProbeArray->srv.get() : nullptr,
 			REX::W32::AsReal(masks2.SRV),
 			ssgi_ao,
-			ssgi_hq_spec ? nullptr : ssgi_y,
-			ssgi_hq_spec ? nullptr : ssgi_cocg,
+			ssgi_y,
+			ssgi_cocg,
 			ssgi_hq_spec ? ssgi_gi_spec : nullptr,
 			ibl.IsRuntimeEnabled() && ibl.dynamicIBLValid && ibl.envIBLTexture ? ibl.envIBLTexture->srv.get() : nullptr,
 			ibl.IsRuntimeEnabled() && ibl.dynamicIBLValid && ibl.skyIBLTexture ? ibl.skyIBLTexture->srv.get() : nullptr,
@@ -1000,7 +1000,7 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 	return GetComputeMainComposite(true);
 }
 
-static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bool interior)
+static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bool interior, bool ssgiSpecular)
 {
 	std::vector<std::pair<const char*, const char*>> defines;
 	if (interior)
@@ -1013,6 +1013,8 @@ static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bo
 		defines.push_back({ "SSGI", nullptr });
 		if (!globals::features::screenSpaceGI.HasGIResources())
 			defines.push_back({ "SSGI_AO_ONLY", nullptr });
+		if (ssgiSpecular)
+			defines.push_back({ "SSGI_SPECULAR", nullptr });
 	}
 	if (globals::features::ibl.loaded)
 		defines.push_back({ "IBL", nullptr });
@@ -1025,9 +1027,16 @@ static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bo
 
 ID3D11ComputeShader* Deferred::GetComputeMainComposite(bool interior)
 {
+	const auto& ssgi = globals::features::screenSpaceGI;
+	const bool ssgiSpecular = ssgi.loaded && ssgi.settings.Enabled && ssgi.IsSpecularGIActive();
+	if (ssgiSpecular != mainCompositeSsgiSpecular) {
+		mainCompositeSsgiSpecular = ssgiSpecular;
+		mainCompositeCS.Reset();
+		mainCompositeInteriorCS.Reset();
+	}
 	auto& general = interior ? mainCompositeInteriorCS : mainCompositeCS;
 	if (!general && !general.HasFailed()) {
-		general.Get(L"Data\\Shaders\\DeferredCompositeCS.hlsl", BuildCompositeDefines(interior), "cs_5_0", "main",
+		general.Get(L"Data\\Shaders\\DeferredCompositeCS.hlsl", BuildCompositeDefines(interior, ssgiSpecular), "cs_5_0", "main",
 			interior ? "Deferred::MainCompositeInteriorCS" : "Deferred::MainCompositeCS");
 	}
 	return general.get();

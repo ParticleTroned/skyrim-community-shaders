@@ -58,6 +58,7 @@ public:
 
 	Util::LazyShader<ID3D11ComputeShader> mainCompositeCS;
 	Util::LazyShader<ID3D11ComputeShader> mainCompositeInteriorCS;
+	bool mainCompositeSsgiSpecular = false;
 
 	struct alignas(16) DirectionalShadowLightData
 	{

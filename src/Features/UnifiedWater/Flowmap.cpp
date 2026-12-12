@@ -1,5 +1,7 @@
 #include "Flowmap.h"
 
+#include "CellBounds.h"
+
 #include "Utils/D3DContextProtection.h"
 #include "Utils/RendererContextAccess.h"
 #include "Utils/ResourceName.h"
@@ -140,7 +142,7 @@ bool Flowmap::LoadFlowmap(const std::filesystem::path& file)
 			return false;
 		}
 	}
-	constexpr int32_t maxCellCount = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / 64;
+	constexpr int32_t maxCellCount = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / UnifiedWaterBounds::FlowTilePixels;
 	if (dimensions[0] <= 0 || dimensions[1] <= 0 || dimensions[0] > maxCellCount || dimensions[1] > maxCellCount) {
 		logger::error("[Unified Water] [Flowmap] Unsupported dimensions in '{}'", file.string());
 		return false;
@@ -238,11 +240,22 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 		return false;
 	}
 
-	int32_t worldMinX, worldMinY, worldMaxX, worldMaxY;
-	Util::WorldToCell(tamriel->minimumCoords, worldMinX, worldMinY);
-	Util::WorldToCell(tamriel->maximumCoords, worldMaxX, worldMaxY);
-	worldMaxX -= 1;
-	worldMaxY -= 1;
+	UnifiedWaterBounds::CellBounds bounds;
+	if (!UnifiedWaterBounds::TryCellBounds(tamriel->minimumCoords.x, tamriel->minimumCoords.y,
+			tamriel->maximumCoords.x, tamriel->maximumCoords.y, bounds)) {
+		logger::error("[Unified Water] [Flowmap] Invalid Tamriel coordinates; retaining the previous map");
+		return false;
+	}
+	bool clamped = false;
+	if (!UnifiedWaterBounds::ClampFlowScanBounds(bounds, clamped)) {
+		logger::error("[Unified Water] [Flowmap] Tamriel bounds have no supported flow cells; retaining the previous map");
+		return false;
+	}
+	if (clamped)
+		logger::warn("[Unified Water] [Flowmap] Tamriel flow scan clamped to ({}, {}) through ({}, {}) exclusive; source tiles outside this range are ignored",
+			bounds.minX, bounds.minY, bounds.maxX, bounds.maxY);
+	const auto [worldMinX, worldMinY, worldMaxX, worldMaxY] = bounds;
+	constexpr int32_t maxMapCells = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / UnifiedWaterBounds::FlowTilePixels;
 
 	struct FlowCell
 	{
@@ -297,6 +310,19 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 					conv = std::move(src);
 				}
 
+				const auto& converted = conv.GetMetadata();
+				if (converted.width != UnifiedWaterBounds::FlowTilePixels || converted.height != UnifiedWaterBounds::FlowTilePixels ||
+					converted.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || converted.arraySize != 1 || converted.mipLevels < 6) {
+					logger::warn("[Unified Water] [Flowmap] Flow texture at {},{} has unsupported dimensions", x, y);
+					continue;
+				}
+				int32_t candidateWidth, candidateHeight;
+				if (!UnifiedWaterBounds::TryExtent(std::min(mapMinX, x), std::max(mapMaxX, x), maxMapCells, candidateWidth) ||
+					!UnifiedWaterBounds::TryExtent(std::min(mapMinY, y), std::max(mapMaxY, y), maxMapCells, candidateHeight)) {
+					logger::error("[Unified Water] [Flowmap] Source coverage exceeds the D3D11 atlas limit; retaining the previous map");
+					return false;
+				}
+
 				winrt::com_ptr<ID3D11Resource> res;
 				hr = DirectX::CreateTexture(dvc, conv.GetImages(), conv.GetImageCount(), conv.GetMetadata(), res.put());
 				if (FAILED(hr) || !res) {
@@ -333,16 +359,20 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 		return false;
 	}
 
-	const auto width = mapMaxX - mapMinX + 1;
-	const auto height = mapMaxY - mapMinY + 1;
+	int32_t width, height;
+	if (!UnifiedWaterBounds::TryExtent(mapMinX, mapMaxX, maxMapCells, width) ||
+		!UnifiedWaterBounds::TryExtent(mapMinY, mapMaxY, maxMapCells, height)) {
+		logger::error("[Unified Water] [Flowmap] Invalid populated atlas extent");
+		return false;
+	}
 	const auto offsetX = -mapMinX;
 	const auto offsetY = -mapMinY;
 
 	logger::debug("[Unified Water] [Flowmap] Loaded {} flow textures, creating a {}x{} flow map...", cells.size(), width, height);
 
 	D3D11_TEXTURE2D_DESC desc{};
-	desc.Width = width * 64;
-	desc.Height = height * 64;
+	desc.Width = width * UnifiedWaterBounds::FlowTilePixels;
+	desc.Height = height * UnifiedWaterBounds::FlowTilePixels;
 	desc.MipLevels = 6;
 	desc.ArraySize = 1;
 	desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;

@@ -6132,6 +6132,7 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE nlohmann_json::nlohmann_json
     )
 
+    add_controller_test(unified_water_bounds_test UnifiedWaterBounds tests/unified_water_bounds_test.cpp)
     set(_flowmap_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/unified-water-flowmap"
     )

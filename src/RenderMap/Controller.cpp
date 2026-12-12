@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <format>
+#include <type_traits>
 
 namespace CSX::RenderMap
 {
@@ -97,6 +98,12 @@ namespace CSX::RenderMap
 		try {
 			capture = std::make_shared<CompletedCapture>();
 			capture->descriptor = *active;
+#ifdef CSX_RENDER_MAP_CONTROLLER_TESTING
+			if (historyAdmissionTestHook)
+				historyAdmissionTestHook();
+#endif
+			// Reserve retained ownership before the runtime can finish irreversibly.
+			completed.push_back(capture);
 		} catch (...) {
 			return ControlStatus::kAllocationFailed;
 		}
@@ -105,23 +112,21 @@ namespace CSX::RenderMap
 		try {
 			snapshot = GetRuntime().StopCapture();
 		} catch (...) {
+			completed.pop_back();
 			return ControlStatus::kAllocationFailed;
 		}
-		if (!snapshot)
+		if (!snapshot) {
+			completed.pop_back();
 			return GetRuntime().IsCaptureDraining() ? ControlStatus::kDraining : ControlStatus::kNotCapturing;
+		}
 
+		static_assert(std::is_nothrow_move_constructible_v<CaptureSnapshot> && std::is_nothrow_move_assignable_v<CaptureSnapshot>);
 		capture->snapshot = std::move(*snapshot);
 		active.reset();
 		if (a_finalizedActiveCapture)
 			*a_finalizedActiveCapture = true;
-		try {
-			completed.push_back(capture);
-			while (completed.size() > completedHistoryLimit)
-				completed.pop_front();
-		} catch (...) {
-			// The caller still receives the completed capture. Retained-history
-			// pressure must not split controller/runtime state after finalization.
-		}
+		while (completed.size() > completedHistoryLimit)
+			completed.pop_front();
 		a_output = std::move(capture);
 		return ControlStatus::kSuccess;
 	}

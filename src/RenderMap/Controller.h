@@ -56,8 +56,17 @@ namespace CSX::RenderMap
 			bool* a_finalizedActiveCapture = nullptr);
 		ControllerSnapshot GetStatus() const;
 		std::shared_ptr<const CompletedCapture> GetCompleted(std::string_view a_captureId) const;
+#ifdef CSX_RENDER_MAP_CONTROLLER_TESTING
+		static void SetHistoryAdmissionTestHook(void (*a_hook)()) noexcept
+		{
+			historyAdmissionTestHook = a_hook;
+		}
+#endif
 
 	private:
+#ifdef CSX_RENDER_MAP_CONTROLLER_TESTING
+		inline static thread_local void (*historyAdmissionTestHook)() = nullptr;
+#endif
 		mutable std::mutex mutex;
 		std::optional<CaptureDescriptor> active;
 		std::deque<std::shared_ptr<const CompletedCapture>> completed;

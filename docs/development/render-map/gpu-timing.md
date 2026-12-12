@@ -29,6 +29,11 @@ An initial stop without `captureId` remains bound to its original capture
 across retries. A separate stop request can also use the reported capture
 ID. The pending response is not cached as a completed success.
 
+Completed-history storage is admitted before the controller finalizes a
+capture. If that allocation fails, `stop` returns retryable
+`allocation_failed` while the capture remains active. Retry the same
+request; prior completed captures remain retained.
+
 The `status` action reports `gpuTimingDrain.ready` and
 `pendingEventTimings`. A new capture is held off until the previous
 capture's timing snapshot has been retained. That snapshot stays with its
@@ -39,6 +44,11 @@ partial earlier write can therefore still prevent a later write.
 Clearing profiler history marks discarded event queries unavailable and
 releases their pending count, so they cannot strand the drain. Successful
 query completion publishes the full snapshot before reporting it drained.
+If aggregate-result allocation fails after queries are consumed, the
+resolved event timings remain available. The aggregate snapshot identifies
+the current frame with invalid CPU/GPU flags and no aggregate timers,
+then releases its pending count. A failure before query consumption leaves
+the frame pending for a later polling attempt.
 These transitions avoid a synchronous GPU wait while retaining the
 trailing sampled events and their availability status for artifact export.
 

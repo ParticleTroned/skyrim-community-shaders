@@ -44,11 +44,11 @@ class RenderMapGpuTimingBridgeTests(unittest.TestCase):
             includes = [ROOT / "src", Path(os.environ["CSX_JSON_INCLUDE"])]
             if Path(compiler).name.lower() in ("cl", "cl.exe"):
                 command = [compiler, "/nologo", "/std:c++latest", "/EHsc", "/O2", "/W4",
-                           "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN",
+                           "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/DCSX_RENDER_MAP_CONTROLLER_TESTING",
                            *(f"/I{path}" for path in includes), str(cpp),
                            *(str(source) for source in sources), f"/Fe:{executable}"]
             else:
-                command = [compiler, "-std=c++23", "-O2", "-Wall", "-Wextra", "-pthread",
+                command = [compiler, "-std=c++23", "-O2", "-Wall", "-Wextra", "-pthread", "-DCSX_RENDER_MAP_CONTROLLER_TESTING",
                            *(f"-I{path}" for path in includes), str(cpp),
                            *(str(source) for source in sources), "-o", str(executable)]
             compiled = subprocess.run(command, cwd=directory, capture_output=True, text=True, timeout=120)

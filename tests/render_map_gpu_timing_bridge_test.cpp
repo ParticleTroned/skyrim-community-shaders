@@ -308,6 +308,60 @@ void TestImplicitRetryAfterAnotherCommandPublishes()
 	}
 }
 
+void FailHistoryAdmission()
+{
+	CSX::RenderMap::CaptureController::SetHistoryAdmissionTestHook(nullptr);
+	throw std::bad_alloc();
+}
+
+void TestHistoryAdmissionFailurePreservesRetry()
+{
+	using namespace CSX::RenderMap;
+	for (const bool explicitId : { true, false }) {
+		const auto previous = GetCaptureController().GetStatus().completedCaptureIds;
+		Check(!previous.empty(), "history failure needs a retained capture to verify preservation");
+		Profiler profiler;
+		const auto id = StartCapture(profiler);
+		auto request = StopRequest(id, "history-admission");
+		if (!explicitId)
+			request.erase("captureId");
+		profiler.pending = 2;
+		CaptureController::SetHistoryAdmissionTestHook(FailHistoryAdmission);
+		const auto failed = Foundation().Dispatch(request, BuildResult);
+		Check(!failed.at("ok") && failed.at("error").at("code") == "allocation_failed" &&
+				  failed.at("error").at("retryable"),
+			"history allocation failure was not retryable");
+		const auto active = GetCaptureController().GetStatus();
+		Check(active.active && active.active->captureId == id && active.accepting && GetRuntime().IsCapturing(),
+			"history allocation failure finalized the capture before retaining it");
+		Check(active.completedCaptureIds == previous && !GetCaptureController().GetCompleted(id),
+			"failed history admission evicted a completed capture or exposed an unfinished one");
+		Check(profiler.enabled && profiler.copies == 0 && profiler.finishes == 0 && g_timingDrainCaptureId.empty(),
+			"failed controller stop changed GPU timing ownership");
+
+		const auto pending = Foundation().Dispatch(request, BuildResult);
+		Check(!pending.at("ok") && pending.at("error").at("code") == "gpu_timing_draining",
+			"identical stop retry did not proceed to GPU draining");
+		const auto retained = GetCaptureController().GetCompleted(id);
+		Check(retained && g_timingDrainCaptureId == id, "GPU drain has no retained completed capture");
+		CheckTiming(Foundation().Dispatch(StopRequest(previous.back(), "prune-during-drain"), BuildResult));
+		Check(g_artifactContexts.contains(id), "an unrelated stop pruned the draining capture's artifact state");
+		profiler.pending = 0;
+		g_failResponse = true;
+		Check(!Foundation().Dispatch(request, BuildResult).at("ok"), "response fault did not occur");
+		Check(g_timingDrainCaptureId.empty() && GetCaptureController().GetCompleted(id) == retained,
+			"drain finalization lost controller ownership before response retry");
+		Profiler nextProfiler;
+		const auto nextId = StartCapture(nextProfiler);
+		CheckTiming(Foundation().Dispatch(request, BuildResult));
+		Check(nextProfiler.enabled && nextProfiler.copies == 0 && nextProfiler.finishes == 0,
+			"recovered history-admission retry modified a newer active capture");
+		CheckTiming(Foundation().Dispatch(StopRequest(nextId, "new-after-history-failure"), BuildResult));
+		Check(GetCaptureController().GetStatus().completedCaptureIds.size() <= 4,
+			"history-admission retry exceeded the completed-capture limit");
+	}
+}
+
 int main()
 {
 	try {
@@ -317,6 +371,7 @@ int main()
 		TestCompletedReplayPreservesNextCapture();
 		TestUnavailableSource();
 		TestImplicitRetryAfterAnotherCommandPublishes();
+		TestHistoryAdmissionFailurePreservesRetry();
 		std::cout << "RenderMap GPU timing stop retry and retention checks passed\n";
 	} catch (const std::exception& e) {
 		std::cerr << e.what() << '\n';

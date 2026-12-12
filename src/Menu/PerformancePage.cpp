@@ -363,20 +363,24 @@ namespace MenuUI::PerformancePage
 		{
 			if (const auto hardware = Util::Hardware::Get()) {
 				SectionHeading("Hardware assessment");
-				ImGui::Text("Rendering recommendation: %s", hardware->inventory.gpu.valid ? Util::Hardware::Name(hardware->rendering) : "Waiting for GPU");
-				Util::AddTooltip("Estimated from the rendering GPU, with a CPU downgrade at tier boundaries. This assessment does not change settings.");
+				ImGui::Text("Rendering recommendation: %s%s", hardware->inventory.gpu.valid ? Util::Hardware::Name(hardware->rendering) : "Waiting for GPU",
+					hardware->gpu.IsEstimated() ? " (Estimated)" : "");
+				Util::AddTooltip("Uses the exact GPU rating when known. Other GPUs use an estimated model-variant or dedicated-VRAM tier: below 12 GiB Performance, 12 through 20 GiB Balanced, above 20 GiB Quality. CPU downgrades apply at known tier boundaries. This assessment does not change saved settings.");
 				if (ImGui::CollapsingHeader("Detected hardware")) {
 					ImGui::TextWrapped("GPU: %s (%s)", hardware->inventory.gpu.name.empty() ? "Unavailable" : hardware->inventory.gpu.name.c_str(), Util::Hardware::Name(hardware->gpu.form));
+					ImGui::Text("Rating basis: %s", Util::Hardware::Name(hardware->gpu.basis));
 					ImGui::TextWrapped("CPU: %s (%s)", hardware->inventory.cpu.name.empty() ? "Unavailable" : hardware->inventory.cpu.name.c_str(), hardware->cpu.matched ? Util::Hardware::Name(hardware->cpu.tier) : "Unclassified");
 					const auto capacity = [](std::uint64_t bytes) {
 						return bytes ? std::format("{:.1f} GiB", static_cast<double>(bytes) / Util::Hardware::GiB) : std::string("Unavailable");
 					};
-					ImGui::Text("Dedicated VRAM: %s", capacity(hardware->inventory.gpu.dedicatedBytes).c_str());
-					Util::AddTooltip("Memory on the rendering GPU. Shared system memory is excluded; capacity does not raise the rendering tier.");
+					const auto unifiedMemory = hardware->inventory.gpu.unifiedMemory;
+					ImGui::Text("%s: %s", unifiedMemory.value_or(false) ? "GPU memory reservation" : "Dedicated VRAM", capacity(hardware->inventory.gpu.dedicatedBytes).c_str());
+					Util::AddTooltip("Driver-reported dedicated capacity. On unified-memory GPUs this may be reserved system RAM, which cannot promote the VRAM-based recommendation. Exact model ratings take precedence.");
+					ImGui::Text("GPU memory architecture: %s", unifiedMemory ? (*unifiedMemory ? "Unified" : "Separate") : "Unconfirmed");
 					ImGui::Text("RAM: %s installed, %s usable", capacity(hardware->inventory.installedRamBytes).c_str(),
 						capacity(hardware->inventory.usableRamBytes).c_str());
 					ImGui::Text("Texture-memory recommendation: %s", Util::Hardware::Name(hardware->textureMemory));
-					Util::AddTooltip("Performance at 12 GiB or less, Balanced above 12 through 16 GiB, and Quality above 16 GiB. Unknown or unconfirmed dedicated memory uses Performance.");
+					Util::AddTooltip("Performance at 12 GiB or less, Balanced above 12 through 16 GiB, and Quality above 16 GiB. Missing VRAM or integrated/shared memory uses Performance.");
 					DetailNote(hardware->reason.c_str());
 				}
 			}

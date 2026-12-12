@@ -2,6 +2,7 @@
 
 #include "Utils/NvidiaApi.h"
 #include <Windows.h>
+#include <d3d11.h>
 #include <dxgi.h>
 #include <iostream>
 #include <latch>
@@ -92,6 +93,21 @@ namespace Util
 {
 	std::uint32_t GetPerformanceCoreCount() { return 4; }
 }
+struct HardwareDevice
+{
+	unsigned queries = 0;
+	HRESULT result = S_OK;
+	bool unifiedMemory = false;
+	HRESULT CheckFeatureSupport(D3D11_FEATURE feature, void* data, UINT size)
+	{
+		Require(feature == D3D11_FEATURE_D3D11_OPTIONS2 && size == sizeof(D3D11_FEATURE_DATA_D3D11_OPTIONS2),
+			"query the documented memory-architecture capability");
+		++queries;
+		static_cast<D3D11_FEATURE_DATA_D3D11_OPTIONS2*>(data)->UnifiedMemoryArchitecture = unifiedMemory;
+		return result;
+	}
+};
+#define ID3D11Device HardwareDevice
 #define LoadLibraryExW Load
 #define GetProcAddress Address
 #define FreeLibrary Free
@@ -99,11 +115,22 @@ namespace Util
 #undef LoadLibraryExW
 #undef GetProcAddress
 #undef FreeLibrary
+#undef ID3D11Device
 
 int main()
 {
 	using namespace Util::Hardware;
 	try {
+		HardwareDevice device;
+		Require(!ReadUnifiedMemory(nullptr).has_value(), "missing renderer leaves memory architecture unknown");
+		Require(ReadUnifiedMemory(&device) == false, "successful non-UMA query confirms separate memory");
+		device.unifiedMemory = true;
+		Require(ReadUnifiedMemory(&device) == true, "successful UMA query identifies shared memory reservations");
+		device.result = E_INVALIDARG;
+		Require(!ReadUnifiedMemory(&device).has_value(), "unsupported driver capability must remain unknown despite output bytes");
+		device.result = S_OK;
+		device.unifiedMemory = false;
+		device.queries = 0;
 		Require(!Get() && !Inspect()["hardware"]["ready"].get<bool>(), "inspection cannot initialize hardware");
 		Require(ReadNvidiaForm({ 42, 7 }) == Form::Laptop && typeQueries == 1, "match the complete renderer LUID");
 		Require(starts == 1 && stops == 1 && loads == frees, "balance NVAPI and module ownership");
@@ -143,13 +170,13 @@ int main()
 		DXGI_ADAPTER_DESC malformed{};
 		malformed.VendorId = 0x10DE;
 		const auto previousLoads = loads;
-		InitializeGraphics(malformed);
+		InitializeGraphics(malformed, &device);
 		std::fill(std::begin(malformed.Description), std::end(malformed.Description), L'x');
-		InitializeGraphics(malformed);
+		InitializeGraphics(malformed, &device);
 		malformed.Description[0] = static_cast<wchar_t>(0xD800);
 		malformed.Description[1] = L'\0';
-		InitializeGraphics(malformed);
-		Require(Get() == host && loads == previousLoads, "invalid identity never queries drivers or consumes graphics capture");
+		InitializeGraphics(malformed, &device);
+		Require(Get() == host && loads == previousLoads && device.queries == 0, "invalid identity never queries drivers or consumes graphics capture");
 		std::atomic<bool> invalid = false;
 		std::latch readerStarted{ 1 };
 		std::jthread reader([&](std::stop_token stop) {
@@ -168,15 +195,18 @@ int main()
 		wcscpy_s(adapter.Description, L"AMD Radeon RX 7900 XTX");
 		adapter.VendorId = 0x1002;
 		adapter.DedicatedVideoMemory = 24 * GiB;
-		InitializeGraphics(adapter);
+		InitializeGraphics(adapter, &device);
 		reader.request_stop();
 		reader.join();
 		const auto completed = Get();
-		Require(!invalid && completed && completed->inventory.gpu.valid && completed->textureMemory == Tier::Quality,
+		Require(!invalid && completed && completed->inventory.gpu.valid && completed->textureMemory == Tier::Quality &&
+					completed->inventory.gpu.unifiedMemory == false && device.queries == 1,
 			"publish complete immutable host/graphics assessment to concurrent readers");
 		InitializeHost();
-		InitializeGraphics({});
+		InitializeGraphics(adapter, &device);
+		InitializeGraphics({}, &device);
 		Require(Get() == completed && !Inspect()["hardware"]["recommendation"]["settingsApplied"].get<bool>(), "repeated initialization and inspection do not recapture or apply settings");
+		Require(device.queries == 1, "memory architecture is queried only once per renderer assessment");
 		std::cout << "Hardware detection checks passed\n";
 		return 0;
 	} catch (const std::exception& e) {

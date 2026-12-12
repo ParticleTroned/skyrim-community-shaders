@@ -25,7 +25,7 @@ namespace PerformancePresets
 		return preset;
 	}
 
-	/** Resolve quality without promoting a GPU from its memory capacity. */
+	/** Resolve feature presets from the published rendering and memory assessments. */
 	inline std::string_view Resolve(std::string_view feature, std::string_view preset, const Util::Hardware::Assessment& hardware, bool isVR)
 	{
 		if (preset == Automatic)

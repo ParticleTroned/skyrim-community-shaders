@@ -4,14 +4,16 @@
 #include <cstdint>
 #include <memory>
 #include <nlohmann/json_fwd.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 
 struct DXGI_ADAPTER_DESC;
+struct ID3D11Device;
 
 namespace Util::Hardware
 {
-	inline constexpr std::uint32_t PolicyVersion = 2;
+	inline constexpr std::uint32_t PolicyVersion = 3;
 	inline constexpr std::uint64_t GiB = 1024ull * 1024 * 1024;
 
 	inline constexpr std::array<std::string_view, 3> TierNames{ "Performance", "Balanced", "Quality" };
@@ -29,6 +31,17 @@ namespace Util::Hardware
 		Laptop,
 		Integrated
 	};
+	enum class RatingBasis
+	{
+		Unclassified,
+		ExactModel,
+		KnownVariant,
+		FamilyMemory,
+		DedicatedMemory
+	};
+	inline constexpr std::array<std::string_view, 5> RatingBasisNames{
+		"Unclassified", "Exact model", "Known model variant", "Family and VRAM", "Dedicated VRAM"
+	};
 
 	struct Gpu
 	{
@@ -37,6 +50,7 @@ namespace Util::Hardware
 		std::uint32_t vendor = 0, device = 0, subsystem = 0, revision = 0;
 		std::uint64_t dedicatedBytes = 0;
 		Form form = Form::Unknown;
+		std::optional<bool> unifiedMemory;
 	};
 	struct Cpu
 	{
@@ -57,6 +71,9 @@ namespace Util::Hardware
 		Form form = Form::Unknown;
 		bool matched = false;
 		bool lowerBoundary = false;
+		RatingBasis basis = RatingBasis::Unclassified;
+		/** Estimates never claim an exact catalog match. */
+		bool IsEstimated() const noexcept { return basis != RatingBasis::Unclassified && basis != RatingBasis::ExactModel; }
 	};
 	struct Assessment
 	{
@@ -70,7 +87,9 @@ namespace Util::Hardware
 
 	[[nodiscard]] const char* Name(Tier value) noexcept;
 	[[nodiscard]] const char* Name(Form value) noexcept;
-	/** Pure, versioned policy; unknown hardware never gains a tier from its name or memory size. */
+	/** Shared UI and inspection label for the evidence behind a rating. */
+	[[nodiscard]] const char* Name(RatingBasis value) noexcept;
+	/** Offline policy: exact models take precedence over known variants and dedicated-memory estimates. */
 	[[nodiscard]] Assessment Classify(const Inventory& inventory);
 	/** Portable inspection data; includes no adapter LUID, machine identity or live-memory samples. */
 	[[nodiscard]] nlohmann::json Describe(const Assessment& assessment);
@@ -82,6 +101,6 @@ namespace Util::Hardware
 	[[nodiscard]] std::shared_ptr<const Assessment> Get();
 	/** Capture CPU and RAM during plugin startup, after static initialization. */
 	void InitializeHost();
-	/** Complete the assessment with the actual D3D renderer adapter, independent of logging. */
-	void InitializeGraphics(const DXGI_ADAPTER_DESC& adapter);
+	/** Capture the renderer adapter and memory architecture once; unsupported capability queries remain unknown. */
+	void InitializeGraphics(const DXGI_ADAPTER_DESC& adapter, ID3D11Device* device = nullptr);
 }

@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <d3d11.h>
 #include <dxgi.h>
 #include <intrin.h>
 #include <mutex>
@@ -19,6 +20,14 @@ namespace Util::Hardware
 	{
 		std::atomic<std::shared_ptr<const Assessment>> published;
 		std::once_flag hostOnce, graphicsOnce;
+
+		std::optional<bool> ReadUnifiedMemory(ID3D11Device* device)
+		{
+			D3D11_FEATURE_DATA_D3D11_OPTIONS2 options{};
+			if (!device || FAILED(device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS2, &options, sizeof(options))))
+				return std::nullopt;
+			return options.UnifiedMemoryArchitecture != FALSE;
+		}
 
 		std::string ReadName(const wchar_t* name, std::size_t capacity)
 		{
@@ -155,7 +164,7 @@ namespace Util::Hardware
 			}
 		});
 	}
-	void InitializeGraphics(const DXGI_ADAPTER_DESC& adapter)
+	void InitializeGraphics(const DXGI_ADAPTER_DESC& adapter, ID3D11Device* device)
 	{
 		InitializeHost();
 		try {
@@ -173,6 +182,7 @@ namespace Util::Hardware
 				gpu.subsystem = adapter.SubSysId;
 				gpu.revision = adapter.Revision;
 				gpu.dedicatedBytes = adapter.DedicatedVideoMemory;
+				gpu.unifiedMemory = ReadUnifiedMemory(device);
 				gpu.valid = true;
 				if (gpu.vendor == 0x10DE)
 					gpu.form = ReadNvidiaForm(adapter.AdapterLuid);

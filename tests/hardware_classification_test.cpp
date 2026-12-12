@@ -24,6 +24,140 @@ namespace
 		i.usableRamBytes = 32 * GiB - GiB / 4;
 		return i;
 	}
+	void CheckEstimatedGpuRatings()
+	{
+		const struct
+		{
+			const char* name;
+			unsigned vendor;
+			Form form;
+			RatingBasis basis;
+		} unknowns[]{
+			{ "NVIDIA GeForce RTX 6090", 0x10DE, Form::Desktop, RatingBasis::FamilyMemory },
+			{ "AMD Radeon RX 10080", 0x1002, Form::Unknown, RatingBasis::FamilyMemory },
+			{ "Intel Arc C999 Graphics", 0x8086, Form::Unknown, RatingBasis::FamilyMemory },
+			{ "AMD RDNA 99 GPU", 0x1002, Form::Unknown, RatingBasis::DedicatedMemory },
+			{ "Future discrete GPU", 0x1234, Form::Unknown, RatingBasis::DedicatedMemory }
+		};
+		for (const auto& entry : unknowns) {
+			for (const auto& [bytes, tier] : { std::pair{ 8 * GiB, Tier::Performance }, { 12 * GiB - 1, Tier::Performance },
+					 { 12 * GiB, Tier::Balanced }, { 16 * GiB, Tier::Balanced }, { 20 * GiB, Tier::Balanced },
+					 { 20 * GiB + 1, Tier::Quality }, { 24 * GiB, Tier::Quality } }) {
+				auto i = Machine();
+				i.gpu = { true, entry.name, entry.vendor, 1, 0, 0, bytes, entry.form };
+				const auto a = Classify(i);
+				Require(!a.gpu.matched && a.gpu.IsEstimated() && a.gpu.basis == entry.basis && a.rendering == tier && a.memoryKnown,
+					"unrecognized chips use the explicit VRAM bands and report estimated evidence");
+				const auto described = Describe(a);
+				Require(described["gpu"]["rating"]["estimated"] == true && described["gpu"]["rating"]["basis"] == Name(entry.basis),
+					"inspection exposes the estimate and its basis");
+				i.gpu.name = "NVIDIA GeForce RTX 3090";
+				i.gpu.vendor = 0x10DE;
+				i.gpu.form = Form::Desktop;
+				const auto known = Classify(i);
+				Require(known.gpu.matched && !known.gpu.IsEstimated() && known.rendering == Tier::Balanced && known.textureMemory == a.textureMemory,
+					"exact ratings stay authoritative and equal VRAM gets equal texture guidance");
+			}
+			auto i = Machine();
+			i.gpu = { true, entry.name, entry.vendor, 1, 0, 0, 0, entry.form };
+			Require(Classify(i).rendering == Tier::Performance && !Classify(i).memoryKnown && !Classify(i).gpu.IsEstimated(),
+				"missing capacity cannot establish a memory estimate");
+		}
+		auto i = Machine();
+		i.gpu.name = "NVIDIA GeForce RTX 3080 Custom";
+		auto a = Classify(i);
+		Require(a.gpu.IsEstimated() && a.gpu.basis == RatingBasis::KnownVariant && a.rendering == Tier::Balanced,
+			"an unfamiliar variant inherits the known 12 GiB variant's rating");
+		for (const auto bytes : { 10 * GiB, 24 * GiB }) {
+			i.gpu.dedicatedBytes = bytes;
+			Require(Classify(i).rendering == Tier::Performance, "more memory alone cannot promote a known chip without a matching catalog variant");
+		}
+		i.gpu.name = "NVIDIA GeForce RTX 5090 Custom Laptop GPU";
+		i.gpu.form = Form::Unknown;
+		Require(Classify(i).rendering == Tier::Balanced && Classify(i).gpu.form == Form::Laptop && Classify(i).gpu.IsEstimated(),
+			"an unfamiliar laptop variant uses the laptop rating despite large VRAM");
+		i.gpu.name = "NVIDIA GeForce RTX 50900";
+		i.gpu.form = Form::Desktop;
+		i.gpu.dedicatedBytes = 12 * GiB;
+		Require(Classify(i).rendering == Tier::Balanced && Classify(i).gpu.basis == RatingBasis::FamilyMemory,
+			"a longer model number cannot inherit a known chip by prefix");
+		for (const auto& entry : { Gpu{ true, "AMD Radeon 990M Graphics", 0x1002, 1, 0, 0, 64 * GiB },
+				 Gpu{ true, "Intel Arc 999V Graphics", 0x8086, 1, 0, 0, 64 * GiB },
+				 Gpu{ true, "Intel Graphics", 0x8086, 1, 0, 0, 64 * GiB },
+				 Gpu{ true, "Future GPU", 0x1234, 1, 0, 0, 64 * GiB, Form::Integrated },
+				 Gpu{ true, "NVIDIA GeForce RTX 5090", 0x1002, 1, 0, 0, 64 * GiB } }) {
+			i.gpu = entry;
+			Require(Classify(i).rendering == Tier::Performance && !Classify(i).memoryKnown,
+				"integrated memory and conflicting vendor evidence cannot promote an estimate");
+		}
+	}
+	void CheckVariantEvidence()
+	{
+		auto i = Machine();
+		i.gpu = { true, "AMD Radeon RX 9070M OC", 0x1002, 1, 0, 0, 24 * GiB };
+		auto a = Classify(i);
+		Require(a.gpu.IsEstimated() && a.gpu.form == Form::Laptop && a.rendering == Tier::Performance,
+			"an unfamiliar mobile variant cannot inherit a desktop-only model rating");
+		i.gpu = { true, "NVIDIA GeForce RTX 5090 Laptop GPU OC", 0x10DE, 1, 0, 0, 24 * GiB, Form::Desktop };
+		Require(Classify(i).rendering == Tier::Performance && !Classify(i).memoryKnown,
+			"a trailing board label cannot hide conflicting mobile evidence");
+		i.gpu.form = Form::Unknown;
+		Require(Classify(i).rendering == Tier::Balanced && Classify(i).gpu.form == Form::Laptop && Classify(i).gpu.IsEstimated(),
+			"a mobile marker before a board label still selects the laptop rating");
+		for (const auto name : { "NVIDIA GeForce RTX 3080 12GB Custom", "NVIDIA GeForce RTX 3080 LHR Custom" }) {
+			i.gpu = { true, name, 0x10DE, 1, 0, 0, 10 * GiB, Form::Desktop };
+			Require(Classify(i).rendering == Tier::Performance, "a variant suffix cannot override detected VRAM evidence");
+			i.gpu.dedicatedBytes = 12 * GiB;
+			Require(Classify(i).rendering == Tier::Balanced && Classify(i).gpu.IsEstimated(),
+				"memory and LHR suffixes resolve to the same matching-VRAM catalog variant");
+		}
+		for (const auto name : { "AMD Radeon RX 9070S OC", "AMD Radeon RX 9070M XT", "AMD Radeon RX 9070MXT OC" }) {
+			i.gpu = { true, name, 0x1002, 1, 0, 0, 24 * GiB };
+			Require(Classify(i).gpu.form == Form::Laptop && Classify(i).rendering == Tier::Performance,
+				"mobile chip suffixes remain mobile with board and XT labels");
+		}
+		for (const auto name : { "AMD Radeon RX 9070SUPER", "AMD Radeon RX 9070Mercury" }) {
+			i.gpu.name = name;
+			Require(Classify(i).gpu.form == Form::Desktop && Classify(i).rendering == Tier::Balanced,
+				"alphabetic board labels do not invent mobile evidence");
+		}
+	}
+	void CheckMemoryArchitecture()
+	{
+		auto i = Machine();
+		for (const auto& entry : { Gpu{ true, "Future GPU", 0x1234, 1, 0, 0, 64 * GiB },
+				 Gpu{ true, "AMD Radeon RX 10080", 0x1002, 1, 0, 0, 64 * GiB },
+				 Gpu{ true, "Intel Arc C999 Graphics", 0x8086, 1, 0, 0, 64 * GiB },
+				 Gpu{ true, "NVIDIA GeForce RTX 6090", 0x10DE, 1, 0, 0, 64 * GiB } }) {
+			i.gpu = entry;
+			i.gpu.unifiedMemory = true;
+			const auto a = Classify(i);
+			Require(a.rendering == Tier::Performance && !a.memoryKnown && a.textureMemory == Tier::Performance,
+				"renderer-confirmed UMA reservations cannot promote unknown GPUs");
+			Require(Describe(a)["gpu"]["unifiedMemory"] == true, "inspection reports confirmed UMA");
+			i.gpu.unifiedMemory = false;
+			Require(Classify(i).rendering == Tier::Quality && Classify(i).memoryKnown,
+				"confirmed separate VRAM uses the requested fallback bands");
+			Require(Describe(Classify(i))["gpu"]["unifiedMemory"] == false, "confirmed separate memory is distinct from unknown");
+			i.gpu.unifiedMemory.reset();
+			Require(Describe(Classify(i))["gpu"]["unifiedMemory"].is_null(), "unavailable capability is explicitly unknown");
+		}
+		for (const auto& entry : { Gpu{ true, "AMD Radeon 990M Graphics", 0x1002, 1, 0, 0, 24 * GiB },
+				 Gpu{ true, "Intel Arc 999V Graphics", 0x8086, 1, 0, 0, 24 * GiB } }) {
+			i.gpu = entry;
+			i.gpu.unifiedMemory = false;
+			Require(Classify(i).rendering == Tier::Quality && Classify(i).memoryKnown,
+				"actual separate memory takes precedence over speculative unknown-name heuristics");
+		}
+		i = Machine();
+		i.gpu.unifiedMemory = true;
+		Require(Classify(i).rendering == Tier::Performance && !Classify(i).memoryKnown,
+			"conflicting exact discrete identity and UMA cannot establish a higher tier");
+		i.gpu = { true, "AMD Radeon 8060S Graphics", 0x1002, 1, 0, 0, 64 * GiB };
+		i.gpu.unifiedMemory = true;
+		Require(Classify(i).gpu.matched && Classify(i).gpu.form == Form::Integrated && !Classify(i).memoryKnown,
+			"known integrated models retain their catalog rating independently of reserved capacity");
+	}
 	void CheckBalancedGpuBoundaries()
 	{
 		const struct
@@ -97,6 +231,9 @@ int main()
 {
 	try {
 		CheckBalancedGpuBoundaries();
+		CheckEstimatedGpuRatings();
+		CheckVariantEvidence();
+		CheckMemoryArchitecture();
 		auto i = Machine();
 		auto a = Classify(i);
 		Require(a.rendering == Tier::Balanced && a.gpu.matched && a.cpu.tier == Tier::Quality,
@@ -142,10 +279,13 @@ int main()
 		i.gpu.form = Form::Laptop;
 		Require(!Classify(i).gpu.matched, "desktop AMD entry cannot match confirmed laptop form");
 		i = Machine();
-		for (const auto name : { "NVIDIA GeForce RTX 6090", "NVIDIA GeForce RTX 5090 SUPER", "NVIDIA GeForce RTX 50900" }) {
+		for (const auto name : { "NVIDIA GeForce RTX 6090", "NVIDIA GeForce RTX 50900" }) {
 			i.gpu.name = name;
-			Require(!Classify(i).gpu.matched && Classify(i).rendering == Tier::Performance, "unknown generations and suffixes never inherit a higher model tier");
+			Require(!Classify(i).gpu.matched && Classify(i).rendering == Tier::Balanced && Classify(i).gpu.IsEstimated(), "unknown generations use the 12 GiB memory estimate");
 		}
+		i.gpu.name = "NVIDIA GeForce RTX 5090 SUPER";
+		Require(!Classify(i).gpu.matched && Classify(i).rendering == Tier::Quality && Classify(i).gpu.basis == RatingBasis::KnownVariant,
+			"unfamiliar suffixes inherit a known model conservatively and remain estimated");
 		i.gpu.name = "NVIDIA GeForce RTX\xE2\x84\xA2 4090";
 		Require(Classify(i).gpu.tier == Tier::Quality, "registered branding markers are harmless");
 		i.gpu.name = std::string(257, 'x');
@@ -154,9 +294,9 @@ int main()
 		i.gpu.name = "NVIDIA GeForce RTX 4090";
 		i.gpu.form = Form::Unknown;
 		i.gpu.dedicatedBytes = 24 * GiB;
-		Require(!Classify(i).gpu.matched && Classify(i).rendering == Tier::Performance &&
+		Require(!Classify(i).gpu.matched && Classify(i).rendering == Tier::Balanced && Classify(i).gpu.IsEstimated() &&
 					Classify(i).memoryKnown && Classify(i).textureMemory == Tier::Quality,
-			"known discrete VRAM stays independent of unavailable desktop/mobile identification");
+			"ambiguous desktop/mobile identity uses the lower known model rating and retains separate VRAM guidance");
 		i = Machine();
 		for (const auto name : { "NVIDIA GeForce RTX 5090@Laptop GPU", "NVIDIA GeForce RTX 50/90", "NVIDIA GeForce RTX 5090?" }) {
 			i.gpu.name = name;
@@ -230,6 +370,10 @@ int main()
 		const auto schema = DescriptionSchema();
 		for (const auto& [key, value] : json.items())
 			Require(schema["properties"].contains(key), "shared schema describes every assessment section");
+		for (const auto& [key, value] : json["gpu"]["rating"].items())
+			Require(schema["properties"]["gpu"]["properties"]["rating"]["properties"].contains(key), "shared schema describes rating confidence and evidence");
+		for (const auto& [key, value] : json["gpu"].items())
+			Require(schema["properties"]["gpu"]["properties"].contains(key), "shared schema describes every GPU field including memory architecture");
 		for (const auto& entry : HardwareCoverage::gpus) {
 			i = Machine();
 			i.gpu = { true, entry.name, entry.vendor, 1, 0, 0, 24 * GiB, entry.form };

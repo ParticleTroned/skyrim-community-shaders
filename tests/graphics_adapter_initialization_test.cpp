@@ -33,6 +33,7 @@ namespace globals
 namespace
 {
 	unsigned publicDriverQueries = 0, hardwareQueries = 0;
+	void* hardwareDevice = nullptr;
 
 	void Require(bool a_condition, const char* a_message)
 	{
@@ -121,7 +122,11 @@ namespace Util
 
 namespace Util::Hardware
 {
-	void InitializeGraphics(const DXGI_ADAPTER_DESC&) { ++hardwareQueries; }
+	void InitializeGraphics(const DXGI_ADAPTER_DESC&, Device* device)
+	{
+		++hardwareQueries;
+		hardwareDevice = device;
+	}
 }
 
 namespace
@@ -193,6 +198,7 @@ int main(int a_argc, char** a_argv)
 			"Repeated initialization must not repeat discovery or diagnostics");
 		Require(dxgiDevice.references == 1 && adapter.references == 1, "Discovery must release borrowed COM references on every path");
 		Require(hardwareQueries == (globals::state->adapterDescription == "previous adapter" ? 0u : 1u), "Hardware capture follows a valid adapter even when info logging is disabled");
+		Require(hardwareDevice == (hardwareQueries ? &device : nullptr), "Memory architecture must be queried from the actual rendering device");
 		std::cout << "Graphics adapter initialization passed: " << scenario << '\n';
 		return 0;
 	} catch (const std::exception& a_error) {

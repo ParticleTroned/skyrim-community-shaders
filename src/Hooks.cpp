@@ -418,7 +418,7 @@ namespace
 
 			// UI identity comes from the renderer even when optional backends or logging are disabled.
 			globals::state->SetAdapterDescription(description.Description);
-			Util::Hardware::InitializeGraphics(description);
+			Util::Hardware::InitializeGraphics(description, a_device);
 			if (!spdlog::should_log(spdlog::level::info))
 				return;
 

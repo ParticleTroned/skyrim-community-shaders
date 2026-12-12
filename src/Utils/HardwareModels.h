@@ -12,7 +12,7 @@ namespace Util::Hardware::Models
 		bool boundary = false;
 	};
 
-	// Exact model keys keep unknown variants from inheriting a stronger rating.
+	// Exact model ratings take precedence over estimated variants and memory fallbacks.
 	// UL medians: https://benchmarks.ul.com/compare/best-gpus (2026-12-12).
 	// Balanced starts near 4600 Steel Nomad; its CPU-sensitive boundary extends through 5400.
 	// Laptop medians set mobile ratings; unknown power limits do not add another downgrade.

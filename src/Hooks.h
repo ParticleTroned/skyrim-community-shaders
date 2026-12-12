@@ -30,6 +30,8 @@ namespace Hooks
 	void DrawRenderPassImmediately(RE::BSRenderPass* pass, uint32_t technique, bool alphaTest, uint32_t renderFlags);
 	void Install();
 	void InstallEarlyHooks();
+	/** Called after feature startup to cover menu uploads only when their existing hook is absent. */
+	void InstallMenuSharedDataFallback();
 	/** Installs AMD's optional pre-input callback only on supported SE/AE runtimes. */
 	bool InstallAntiLag2BeforeInputPoll();
 	std::shared_mutex& GetRenderTargetRecreationMutex();

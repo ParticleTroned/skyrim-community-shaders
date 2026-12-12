@@ -23111,7 +23111,8 @@ void Upscaling::PostPostLoad()
 	}
 
 	bool isGOG = !GetModuleHandle(L"steam_api64.dll");
-	stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084));
+	menuInterfaceHookInstalled =
+		stl::detour_thunk<MenuManagerDrawInterfaceStartHook>(REL::RelocationID(79947, 82084)) == NO_ERROR;
 
 	// Calculates resolution and jitter
 	stl::write_thunk_call<Main_UpdateJitter>(REL::RelocationID(75460, 77245).address() + REL::Relocate(0xE5, isGOG ? 0x133 : 0xE2, 0x104));

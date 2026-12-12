@@ -1091,6 +1091,9 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 #	endif
 
 #	include "Common/LightingMeshSampling.hlsli"
+#	if defined(VR) && (defined(LODOBJECTS) || defined(LODOBJECTSHD))
+#		include "Common/LodObjectSampling.hlsli"
+#	endif
 
 #	if defined(EXTENDED_TRANSLUCENCY) && !(defined(LOD) || defined(SKIN) || defined(HAIR) || defined(EYE) || defined(TREE_ANIM) || defined(LODOBJECTSHD) || defined(LODOBJECTS) || defined(DEPTH_WRITE_DECALS))
 #		include "ExtendedTranslucency/ExtendedTranslucency.hlsli"
@@ -2869,14 +2872,22 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 #	else  // Non-landscape code
 	float4 rawBaseColor;
+#		if defined(VR) && (defined(LODOBJECTS) || defined(LODOBJECTSHD))
+	rawBaseColor = LodObjectSampling::SampleColor(TexColorSampler, SampColorSampler, diffuseUv, SharedData::MipBias);
+#		else
 	MESH_TV_COLOR_BIAS(rawBaseColor, TexColorSampler, SampColorSampler, diffuseUv);
+#		endif
 #		if defined(FUR_SHELLS)
 	if (input.FurShell > 0.0)
 		rawBaseColor.rgb = lerp(rawBaseColor.rgb, furSample.rgb, FurShells::ShellColor);
 #		endif
 	baseColor = float4(Color::Diffuse(rawBaseColor.rgb), rawBaseColor.a);
 	float4 normalColor;
+#		if defined(VR) && (defined(LODOBJECTS) || defined(LODOBJECTSHD))
+	normalColor = LodObjectSampling::SampleNormal(TexNormalSampler, SampNormalSampler, uv, SharedData::MipBias);
+#		else
 	MESH_TV_NORMAL_BIAS(normalColor, TexNormalSampler, SampNormalSampler, uv);
+#		endif
 	normal = normalColor;
 #		if defined(TRUE_PBR)
 	MESH_TV_DATA_BIAS(rawRMAOS, TexRMAOSSampler, SampRMAOSSampler, diffuseUv);

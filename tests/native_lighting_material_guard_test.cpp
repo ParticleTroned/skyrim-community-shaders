@@ -345,6 +345,17 @@ bool DrawExceptionReachesCaller(decltype(Hooks::DrawRenderPassImmediately)* entr
 
 int main()
 {
+	using enum SIE::ShaderCache::LightingShaderTechniques;
+	for (const auto objectTechnique : { None, TreeAnim, LODObjects, LODObjectHD }) {
+		Check(PBRMaterialMatchesTechnique(objectTechnique, false), "Object PBR technique must accept the object layout");
+		Check(!PBRMaterialMatchesTechnique(objectTechnique, true), "Object PBR technique must reject the landscape layout");
+	}
+	for (const auto landscapeTechnique : { MTLand, MTLandLODBlend }) {
+		Check(PBRMaterialMatchesTechnique(landscapeTechnique, true), "Landscape PBR technique must accept the landscape layout");
+		Check(!PBRMaterialMatchesTechnique(landscapeTechnique, false), "Landscape PBR technique must reject the object layout");
+	}
+	Check(PBRMaterialMatchesTechnique(LODLand, true) && PBRMaterialMatchesTechnique(LODLand, false),
+		"Native landscape LOD must retain its existing material admission");
 	Hooks::BSBatchRenderer_RenderPassImmediately1::func.callback = NativeDraw;
 	Hooks::BSBatchRenderer_RenderPassImmediately2::func.callback = NativeDraw;
 	Hooks::BSBatchRenderer_RenderPassImmediately3::func.callback = NativeDraw;

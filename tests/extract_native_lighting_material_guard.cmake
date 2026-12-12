@@ -56,6 +56,12 @@ file(
     "${_custom_setup}"
 )
 extract_between(
+    "${_pbr}" "static bool IsPBRObjectTechnique("
+    "struct BSLightingShaderProperty_GetRenderPasses" _material_techniques
+)
+file(APPEND "${OUTPUT_DIRECTORY}/native_lighting_material_pbr_under_test.h"
+    "${_material_techniques}")
+extract_between(
     "${_pbr}" "bool TruePBR::BSLightingShader_SetupMaterial("
     "auto shadowState = globals::game::shadowState;" _setup_admission
 )

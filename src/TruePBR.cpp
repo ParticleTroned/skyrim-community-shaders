@@ -1193,6 +1193,24 @@ bool TruePBR::IsPBRLandscapeGeometry(RE::BSGeometry* geometry) const
 	return TryGetRegisteredPBRLandscapeMaterial(property, geometry) != nullptr;
 }
 
+/** @brief Identify techniques that consume the object PBR material layout. */
+static bool IsPBRObjectTechnique(SIE::ShaderCache::LightingShaderTechniques a_technique)
+{
+	using enum SIE::ShaderCache::LightingShaderTechniques;
+	return a_technique == None || a_technique == TreeAnim || a_technique == LODObjects || a_technique == LODObjectHD;
+}
+
+/** @brief Match material ownership to the casts used by the lighting technique. */
+static bool PBRMaterialMatchesTechnique(SIE::ShaderCache::LightingShaderTechniques a_technique, bool landscapeMaterial)
+{
+	using enum SIE::ShaderCache::LightingShaderTechniques;
+	if (a_technique == MTLand || a_technique == MTLandLODBlend)
+		return landscapeMaterial;
+	if (IsPBRObjectTechnique(a_technique))
+		return !landscapeMaterial;
+	return true;
+}
+
 struct BSLightingShaderProperty_GetRenderPasses
 {
 	static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, std::uint32_t renderFlags, RE::BSShaderAccumulator* accumulator)
@@ -1233,7 +1251,7 @@ struct BSLightingShaderProperty_GetRenderPasses
 				auto lightingFlags = lightingTechnique & ~(~0u << 24);
 				auto lightingType = SIE::ShaderCache::GetLightingPassTechnique(currentPass->passEnum);
 				lightingFlags &= ~0b111000u;
-				if (isPbr) {
+				if (isPbr && PBRMaterialMatchesTechnique(lightingType, pbrLandscapeMaterial != nullptr)) {
 					lightingFlags |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::TruePbr);
 					lightingFlags &= ~static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Specular);
 					if (pbrLandscapeMaterial != nullptr) {
@@ -1317,7 +1335,7 @@ bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::B
 		const auto& lightingPSConstants = ShaderConstants::LightingPS::Get();
 		auto lightingFlags = shader->currentRawTechnique & ~(~0u << 24);
 		auto lightingType = SIE::ShaderCache::GetLightingTechnique(shader->currentRawTechnique);
-		const bool isObjectTechnique = lightingType == None || lightingType == TreeAnim || lightingType == LODObjects || lightingType == LODObjectHD;
+		const bool isObjectTechnique = IsPBRObjectTechnique(lightingType);
 
 		auto shadowState = globals::game::shadowState;
 		auto renderer = globals::game::renderer;

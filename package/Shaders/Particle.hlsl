@@ -299,6 +299,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	baseColor.xyz = Color::Diffuse(baseColor.xyz);
 
+#	if defined(ENVCUBE)
 	float3 propertyColor = 0.0;
 
 	float2 uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(input.Position.xy * SharedData::BufferDim.zw);
@@ -315,10 +316,10 @@ PS_OUTPUT main(PS_INPUT input)
 		dirWorldShadow = ShadowSampling::GetWorldShadow(positionWS.xyz, FrameBuffer::CameraPosAdjust[eyeIndex].xyz, eyeIndex);
 	float dirSoftShadow = 1.0;
 	float dirDetailedShadow = 1.0;
-#	if defined(VOLUMETRIC_SHADOWS)
+#		if defined(VOLUMETRIC_SHADOWS)
 	if (ShadowSampling::HasDirectionalShadows())
 		dirSoftShadow = ShadowSampling::GetLightingShadow(positionWS.xyz, eyeIndex, dirDetailedShadow);
-#	endif
+#		endif
 	float3 dirLightColor;
 	if (Color::IsSceneColorDraw() && SharedData::adaptiveBalanceSettings.appearance.directionalCurve != 1.0) {
 		dirLightColor = Color::DirectionalLight(SharedData::DirLightColor.xyz / max(llDirLightMult, 1e-5),
@@ -339,7 +340,7 @@ PS_OUTPUT main(PS_INPUT input)
 	propertyColor += dirLightColor;
 	propertyColor += ambientColor;
 
-#	if defined(LIGHT_LIMIT_FIX)
+#		if defined(LIGHT_LIMIT_FIX)
 	uint lightCount = 0;
 	{
 		float3 viewPosition = FrameBuffer::WorldToView(positionWS.xyz, true, eyeIndex);
@@ -360,12 +361,12 @@ PS_OUTPUT main(PS_INPUT input)
 				float3 lightDirection = light.positionWS[eyeIndex].xyz - positionWS.xyz;
 				float lightDist = length(lightDirection);
 
-#		if defined(ISL)
+#			if defined(ISL)
 				float intensityMultiplier = InverseSquareLighting::GetAttenuation(lightDist, light);
-#		else
+#			else
 				float intensityFactor = saturate(lightDist / light.radius);
 				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
-#		endif
+#			endif
 
 				if (intensityMultiplier == 0.0)
 					continue;
@@ -378,8 +379,11 @@ PS_OUTPUT main(PS_INPUT input)
 			}
 		}
 	}
-#	endif
+#		endif
 
+#	else
+	float3 propertyColor = ColorScale;
+#	endif
 	psout.Color.xyz = propertyColor * baseColor.xyz;
 	psout.Color.xyz = AdaptiveBalanceAppearance::ApplyColor(psout.Color.xyz,
 		SharedData::adaptiveBalanceSettings.appearance.particleIntensity, 1.0, 1.0, 1.0.xxx);

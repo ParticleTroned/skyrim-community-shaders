@@ -3,6 +3,7 @@
 #include "Feature.h"
 #include "Globals.h"
 #include "LookScenes.h"
+#include "SceneNumericRanges.h"
 #include "SceneSettingsManager.h"
 #include "State.h"
 #include "Utils/Form.h"
@@ -289,9 +290,9 @@ namespace Presets::LookSceneRuntime
 	}
 	void Use(const LookPack* pack)
 	{
-		Restore();
-		fieldAddresses.clear();
-		layers.clear();
+		std::map<std::string, Json> preparedLayers;
+		std::map<std::string, bool> preparedContexts;
+		auto preparedManifest = pack ? pack->manifest : Json::object();
 		const auto contextKey = [](const std::string& key) {
 			if (!key.starts_with("Weather/") && !key.starts_with("Locations/"))
 				return key;
@@ -302,16 +303,24 @@ namespace Presets::LookSceneRuntime
 		};
 		if (pack)
 			for (const auto& [key, values] : pack->scenes)
-				if (!layers.emplace(contextKey(key), values).second)
+				if (!preparedLayers.emplace(contextKey(key), values).second)
 					throw std::runtime_error("Duplicate scene context: " + key);
-		manifest = pack ? pack->manifest : Json::object();
-		periodicContexts.clear();
+		bool adjusted = false;
+		for (auto& [key, values] : preparedLayers) adjusted |= SceneNumericRanges::NormalizeLayer(values);
 		if (pack)
-			for (const auto& [key, enabled] : pack->periodicContexts) periodicContexts.emplace(contextKey(key), enabled);
+			for (const auto& [key, enabled] : pack->periodicContexts) preparedContexts.emplace(contextKey(key), enabled);
+		Restore();
+		fieldAddresses.clear();
+		layers = std::move(preparedLayers);
+		manifest = std::move(preparedManifest);
+		periodicContexts = std::move(preparedContexts);
 		ResetResolution();
+		if (adjusted)
+			logger::warn("Scene preset values were limited to supported control ranges; authored files are unchanged");
 	}
 	void SetLocationOverrides(std::map<std::string, Json> overrides)
 	{
+		for (auto& [key, values] : overrides) SceneNumericRanges::NormalizeLayer(values);
 		if (locationOverrides != overrides) {
 			locationOverrides = std::move(overrides);
 			locationOverridesChanged = true;

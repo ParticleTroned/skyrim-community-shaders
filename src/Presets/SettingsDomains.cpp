@@ -327,7 +327,7 @@ namespace Presets
 		if (path.starts_with("/AdaptiveBrightness/locationOverrides/") && path.ends_with("/skyLighting") &&
 			!LocationSkyLighting::Validate(patch, error))
 			return false;
-		if (std::count(path.begin(), path.end(), '/') > 64) {
+		if (std::count(path.begin(), path.end(), '/') > MaxSettingsDepth) {
 			error = "Settings are nested too deeply";
 			return false;
 		}

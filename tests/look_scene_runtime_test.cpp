@@ -1,9 +1,11 @@
 #include "Presets/LocationSkyLighting.h"
 #include "Presets/LookSceneRuntime.h"
 #include "Presets/LookScenes.h"
+#include "Presets/SceneNumericRanges.h"
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -16,7 +18,11 @@ using Presets::Json;
 namespace RE
 {
 	struct Form
-	{};
+	{
+		std::string key = "0x1~Test.esm";
+	};
+	inline Form world{ "0x10~Test.esm" }, location{ "0x2~Test.esm" };
+	inline bool locationContext = false;
 	struct PlayerCharacter
 	{
 		static PlayerCharacter* GetSingleton()
@@ -29,8 +35,8 @@ namespace RE
 			static Form cell;
 			return &cell;
 		}
-		Form* GetWorldspace() { return nullptr; }
-		Form* GetCurrentLocation() { return nullptr; }
+		Form* GetWorldspace() { return locationContext ? &world : nullptr; }
+		Form* GetCurrentLocation() { return locationContext ? &location : nullptr; }
 	};
 }
 namespace globals
@@ -75,10 +81,12 @@ namespace Util
 {
 	inline bool interior = false;
 	bool IsInterior() { return interior; }
-	std::string GetFormFileKey(const RE::Form*) { return "0x1~Test.esm"; }
+	std::string GetFormFileKey(const RE::Form* form) { return form->key; }
 	template <class Visitor>
-	void VisitLocationLayers(RE::Form*, RE::Form*, RE::Form* cell, Visitor visit)
+	void VisitLocationLayers(RE::Form*, RE::Form* location, RE::Form* cell, Visitor visit)
 	{
+		if (location)
+			visit(location);
 		visit(cell);
 	}
 }
@@ -109,12 +117,12 @@ struct SceneSettingsManager
 		return &manager;
 	}
 	bool IsFeaturePaused(const std::string&) const { return paused; }
-	Json ExportLookLayer() const { return Util::interior && !paused ? Json{ { "Skylighting", { { "MinDiffuseVisibility", 2.f } } } } : Json::object(); }
+	Json ExportLookLayer() const { return Util::interior && !paused ? Json{ { "Skylighting", { { "MinDiffuseVisibility", .2f } } } } : Json::object(); }
 };
 struct Feature
 {
 	static std::vector<std::string> GetLoadedFeatureNames() { return { "Skin", "SubsurfaceScattering", "GrassLighting", "TerrainHelper" }; }
-	Json settings = { { "MinDiffuseVisibility", 1.f } };
+	Json settings = { { "MinDiffuseVisibility", .1f } };
 	std::string name;
 	unsigned loads = 0, saves = 0;
 	std::set<unsigned> failLoads;
@@ -138,7 +146,7 @@ struct Feature
 	{
 		value = settings;
 		if (Util::interior && name == "Skylighting")
-			value["MinDiffuseVisibility"] = 1.f;
+			value["MinDiffuseVisibility"] = .1f;
 		Presets::LookSceneRuntime::OverlayBase(name, value);
 	}
 	void LoadSettings(Json& value)
@@ -156,6 +164,7 @@ namespace logger
 	template <class... Args>
 	void error(Args&&...)
 	{}
+	inline void warn(const char*) {}
 }
 #include "look_scene_runtime_under_test.h"
 void Require(bool value, const char* message)
@@ -171,7 +180,7 @@ void CheckPreparationGates()
 	using namespace Presets::LookSceneRuntime;
 	auto* feature = Feature::FindFeatureByShortName("Skylighting");
 	Presets::LookPack pack;
-	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", 3.f } } } };
+	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", .3f } } } };
 	SceneSettingsManager::GetSingleton()->paused = true;
 	Use(&pack);
 	++globals::state->frameCount;
@@ -193,7 +202,7 @@ void CheckPreparationGates()
 	lastTick = std::chrono::steady_clock::now();
 	++globals::state->frameCount;
 	Update();
-	Require(previousFields.at("Skylighting").flattened && feature->settings["MinDiffuseVisibility"] == 3.f,
+	Require(previousFields.at("Skylighting").flattened && feature->settings["MinDiffuseVisibility"] == .3f,
 		"Eligible cached features must prepare and apply their retained values");
 	Use(nullptr);
 }
@@ -203,13 +212,13 @@ void CheckPreparedFields()
 	using namespace Presets::LookSceneRuntime;
 	Util::interior = false;
 	auto* feature = Feature::FindFeatureByShortName("Skylighting");
-	const Json authored = { { "MinDiffuseVisibility", 1.f }, { "a/b", { { "~value", 2.f } } },
+	const Json authored = { { "MinDiffuseVisibility", .1f }, { "a/b", { { "~value", 2.f } } },
 		{ "vector", Json::array({ 3.f, 4.f }) }, { "untouched", true } };
 	feature->settings = authored;
 	Presets::LookPack pack;
-	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", 3.f },
+	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", .3f },
 														  { "a/b", { { "~value", 6.f } } }, { "vector", Json::array({ 7.f, 8.f }) } } } };
-	pack.scenes["TimeOfDay/Night"] = { { "Skylighting", { { "MinDiffuseVisibility", 5.f } } } };
+	pack.scenes["TimeOfDay/Night"] = { { "Skylighting", { { "MinDiffuseVisibility", .5f } } } };
 	Use(&pack);
 	++globals::state->frameCount;
 	Update();
@@ -249,7 +258,7 @@ void CheckPreparedFields()
 	lastTick = {};
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 5.f && feature->settings["vector"] == authored["vector"] && !Controls("Skylighting", "vector"),
+	Require(feature->settings["MinDiffuseVisibility"] == .5f && feature->settings["vector"] == authored["vector"] && !Controls("Skylighting", "vector"),
 		"Context changes must replace prepared fields and release absent paths");
 	Use(nullptr);
 	Require(fieldAddresses.empty() && feature->settings["a/b"] == authored["a/b"], "Profile replacement must restore values before clearing parsed paths");
@@ -258,17 +267,17 @@ void CheckPreparedFields()
 	auto* water = Feature::FindFeatureByShortName("Water");
 	water->settings = { { "Value", 10.f } };
 	pack.scenes.clear();
-	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", 3.f } } }, { "Water", { { "Value", 20.f } } } };
+	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", .3f } } }, { "Water", { { "Value", 20.f } } } };
 	Use(&pack);
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 3.f && water->settings["Value"] == 20.f, "Multi-feature prepared application failed");
+	Require(feature->settings["MinDiffuseVisibility"] == .3f && water->settings["Value"] == 20.f, "Multi-feature prepared application failed");
 	WeatherManager::GetSingleton()->active = false;
-	feature->settings["MinDiffuseVisibility"] = 7.f;
+	feature->settings["MinDiffuseVisibility"] = .7f;
 	lastTick = std::chrono::steady_clock::now();
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 7.f, "Features without active weather variables must retain the cached-apply gate");
+	Require(feature->settings["MinDiffuseVisibility"] == .7f, "Features without active weather variables must retain the cached-apply gate");
 	WeatherManager::GetSingleton()->active = true;
 	water->settings["Value"] = 50.f;
 	water->throwNext = true;
@@ -363,66 +372,77 @@ try {
 		"Interior settings offer Advanced Skin beside diffusion while excluding exterior-only features");
 	auto* feature = Feature::FindFeatureByShortName("Skylighting");
 	Presets::LookPack pack;
-	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", 3.f } } } };
+	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", .3f } } } };
 	Use(&pack);
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 3.f, "native period applies");
+	Require(feature->settings["MinDiffuseVisibility"] == .3f, "native period applies");
+	const auto activeLayers = layers;
+	auto invalid = pack;
+	invalid.scenes["TimeOfDay/Day"] = { { "CloudShadows", { { "Opacity", std::numeric_limits<double>::quiet_NaN() } } } };
+	bool rejected = false;
+	try {
+		Use(&invalid);
+	} catch (const std::invalid_argument&) {
+		rejected = true;
+	}
+	Require(rejected && layers == activeLayers && feature->settings["MinDiffuseVisibility"] == .3f,
+		"Invalid endpoints must retain the active pack and applied values");
 	Json exported;
 	feature->SaveBaseSettings(exported);
-	Require(exported["MinDiffuseVisibility"] == 1.f, "exports exclude transient period value");
+	Require(exported["MinDiffuseVisibility"] == .1f, "exports exclude transient period value");
 	Suspend();
 	Suspend();
-	Require(feature->settings["MinDiffuseVisibility"] == 1.f, "transaction restores authored settings");
+	Require(feature->settings["MinDiffuseVisibility"] == .1f, "transaction restores authored settings");
 	Resume();
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 1.f, "nested transaction remains suspended");
+	Require(feature->settings["MinDiffuseVisibility"] == .1f, "nested transaction remains suspended");
 	Resume();
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 3.f, "scene ownership resumes");
+	Require(feature->settings["MinDiffuseVisibility"] == .3f, "scene ownership resumes");
 	Suspend();
 	SceneSettingsManager::GetSingleton()->paused = true;
 	Resume();
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 1.f && !Controls("Skylighting"), "pause releases scene controls");
+	Require(feature->settings["MinDiffuseVisibility"] == .1f && !Controls("Skylighting"), "pause releases scene controls");
 	Suspend();
 	SceneSettingsManager::GetSingleton()->paused = false;
 	Resume();
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 3.f, "scene controls resume after pause");
+	Require(feature->settings["MinDiffuseVisibility"] == .3f, "scene controls resume after pause");
 	globals::state->isMapMenuOpen = true;
-	feature->settings["MinDiffuseVisibility"] = 7.f;
+	feature->settings["MinDiffuseVisibility"] = .7f;
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 7.f, "map freezes context evaluation");
+	Require(feature->settings["MinDiffuseVisibility"] == .7f, "map freezes context evaluation");
 	globals::state->isMapMenuOpen = false;
 	++globals::state->frameCount;
 	Update();
-	Require(feature->settings["MinDiffuseVisibility"] == 3.f, "cached scene reasserts after weather writes");
+	Require(feature->settings["MinDiffuseVisibility"] == .3f, "cached scene reasserts after weather writes");
 	Use(nullptr);
-	Require(feature->settings["MinDiffuseVisibility"] == 1.f, "clearing profile restores base");
+	Require(feature->settings["MinDiffuseVisibility"] == .1f, "clearing profile restores base");
 	feature->throwNext = true;
 	Use(&pack);
 	++globals::state->frameCount;
 	Update();
-	Require(!Error().empty() && feature->settings["MinDiffuseVisibility"] == 1.f, "partial apply failure rolls back and reports");
+	Require(!Error().empty() && feature->settings["MinDiffuseVisibility"] == .1f, "partial apply failure rolls back and reports");
 	Use(nullptr);
 	Require(Error().empty(), "new profile clears failed scene state");
 	Util::interior = true;
-	feature->settings["MinDiffuseVisibility"] = 2.f;
+	feature->settings["MinDiffuseVisibility"] = .2f;
 	pack.scenes.clear();
-	pack.scenes["Locations/0x1~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", 4.f } } } };
+	pack.scenes["Locations/0x1~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", .4f } } } };
 	Use(&pack);
 	++globals::state->frameCount;
 	Update();
 	feature->SaveBaseSettings(exported);
-	Require(feature->settings["MinDiffuseVisibility"] == 4.f && exported["MinDiffuseVisibility"] == 1.f, "indoor place rules keep exterior authoring separate");
+	Require(feature->settings["MinDiffuseVisibility"] == .4f && exported["MinDiffuseVisibility"] == .1f, "indoor place rules keep exterior authoring separate");
 	Use(nullptr);
-	Require(feature->settings["MinDiffuseVisibility"] == 2.f, "clearing place restores interior layer");
+	Require(feature->settings["MinDiffuseVisibility"] == .2f, "clearing place restores interior layer");
 	CheckPreparedFields();
 	CheckPreparationGates();
 	LookSceneApplyTests::Run();

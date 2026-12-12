@@ -1,4 +1,5 @@
 #include "LookScenes.h"
+#include "SceneNumericRanges.h"
 #include "Utils/JsonCleanup.h"
 #include "Utils/StringUtils.h"
 #include <charconv>
@@ -172,6 +173,12 @@ namespace Presets
 			const auto* fallback = FindSceneFlatLeaf(base, path);
 			if (!fallback)
 				continue;
+			Json normalizedFallback;
+			if ((!one.contains(path) || !two.contains(path)) && fallback->is_number()) {
+				normalizedFallback = *fallback;
+				SceneNumericRanges::Normalize(path, normalizedFallback);
+				fallback = &normalizedFallback;
+			}
 			const auto& a = one.contains(path) ? one[path] : *fallback;
 			const auto& b = two.contains(path) ? two[path] : *fallback;
 			if (a.is_number() && b.is_number() && (a.is_number_float() || b.is_number_float()))

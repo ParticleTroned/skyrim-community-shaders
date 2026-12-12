@@ -34,11 +34,6 @@ namespace Presets
 				pack.unavailable.push_back(message);
 		}
 
-		std::filesystem::path Utf8Path(const std::string& value)
-		{
-			return std::filesystem::path(std::u8string(value.begin(), value.end()));
-		}
-
 		std::string DocumentKey(const std::filesystem::path& path)
 		{
 			const auto value = path.generic_u8string();
@@ -293,7 +288,7 @@ namespace Presets
 				entries.push_back(entry.path());
 			}
 			std::sort(entries.begin(), entries.end());
-			auto manifest = folder / Utf8Path(id + ".json");
+			auto manifest = folder / Util::PathFromUtf8(id + ".json");
 			if (!std::filesystem::exists(manifest))
 				manifest = folder / "preset.json";
 			if (std::filesystem::exists(manifest)) {
@@ -407,9 +402,9 @@ namespace Presets
 		LookPack pack;
 		pack.id = id;
 		try {
-			if (!IsPackId(id) || !Util::IsPathWithinDirectory(root, root / Utf8Path(id)))
+			if (!IsPackId(id) || !Util::IsPathWithinDirectory(root, root / Util::PathFromUtf8(id)))
 				throw std::runtime_error("Invalid preset folder");
-			return ReadPackFolder(root / Utf8Path(id), id, schemas);
+			return ReadPackFolder(root / Util::PathFromUtf8(id), id, schemas);
 		} catch (const std::exception& error) {
 			pack.errors.push_back(error.what());
 		}
@@ -427,12 +422,12 @@ namespace Presets
 			if (!root.is_absolute())
 				throw std::runtime_error("Choose an absolute export folder");
 			std::filesystem::create_directories(root);
-			const auto destination = root / Utf8Path(pack.id);
+			const auto destination = root / Util::PathFromUtf8(pack.id);
 			if (!Util::IsPathWithinDirectory(root, destination))
 				throw std::runtime_error("Profile destination could not be verified inside the selected folder.\nDestination: " + Util::PathToUtf8(destination) + "\nFolder: " + Util::PathToUtf8(root));
 			if (std::filesystem::exists(destination))
 				throw std::runtime_error("That Look already exists; choose a new name");
-			staging = root / Utf8Path("." + pack.id + ".exporting");
+			staging = root / Util::PathFromUtf8("." + pack.id + ".exporting");
 			if (!std::filesystem::create_directory(staging))
 				throw std::runtime_error("An unfinished export exists; choose a different name");
 			auto manifest = pack.manifest;
@@ -443,7 +438,7 @@ namespace Presets
 			for (const auto& feature : manifest.value("requiredFeatures", Json::array())) required.insert(feature.get<std::string>());
 			manifest["requiredFeatures"] = Json::array();
 			const auto writeLayer = [&](const std::string& name, const Json& layer) {
-				const auto layerPath = staging / Utf8Path(name);
+				const auto layerPath = staging / Util::PathFromUtf8(name);
 				if (!Util::IsPathWithinDirectory(staging, layerPath))
 					throw std::runtime_error("Invalid profile layer path");
 				for (const auto& [feature, values] : layer.items()) {
@@ -458,7 +453,7 @@ namespace Presets
 					std::filesystem::create_directories(layerPath);
 					Json output = Json::object();
 					for (const auto& [relative, original] : pack.documents) {
-						const auto path = Utf8Path(relative);
+						const auto path = Util::PathFromUtf8(relative);
 						const auto originalFeature = DocumentFeature(original, path);
 						if (DocumentKey(path.parent_path()) != name || originalFeature != feature)
 							continue;
@@ -473,7 +468,7 @@ namespace Presets
 					Overlay(output, values);
 					if (name != "Baseline")
 						output["_feature"] = feature;
-					if (!SettingsSerialization::WriteFileAtomic(layerPath / Utf8Path(feature + ".json"), output, error))
+					if (!SettingsSerialization::WriteFileAtomic(layerPath / Util::PathFromUtf8(feature + ".json"), output, error))
 						throw std::runtime_error(error);
 					required.insert(feature);
 				}
@@ -494,7 +489,7 @@ namespace Presets
 			}
 
 			for (const auto& [relative, original] : pack.documents) {
-				auto path = Utf8Path(relative);
+				auto path = Util::PathFromUtf8(relative);
 				const auto parent = DocumentKey(path.parent_path());
 				const auto feature = DocumentFeature(original, path);
 				const bool emitted = (parent == "Baseline" && pack.baseline.contains(feature)) ||
@@ -512,7 +507,7 @@ namespace Presets
 					const auto stem = Util::PathToUtf8(path.stem());
 					unsigned suffix = 0;
 					do {
-						path = path.parent_path() / Utf8Path("disabled-" + std::to_string(++suffix) + "_" + stem + ".json");
+						path = path.parent_path() / Util::PathFromUtf8("disabled-" + std::to_string(++suffix) + "_" + stem + ".json");
 					} while (std::filesystem::exists(staging / path));
 				}
 				std::filesystem::create_directories((staging / path).parent_path());
@@ -521,7 +516,7 @@ namespace Presets
 			}
 
 			for (const auto& feature : required) manifest["requiredFeatures"].push_back(feature);
-			if (!SettingsSerialization::WriteFileAtomic(staging / Utf8Path(pack.id + ".json"), manifest, error))
+			if (!SettingsSerialization::WriteFileAtomic(staging / Util::PathFromUtf8(pack.id + ".json"), manifest, error))
 				throw std::runtime_error(error);
 			const auto verified = ReadPackFolder(staging, pack.id, schemas);
 			if (!verified.IsCompatible())

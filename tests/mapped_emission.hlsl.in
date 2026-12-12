@@ -27,7 +27,8 @@ float3 ReferenceEmission(float3 emission, float3 glow, float3 vertexColor, uint 
 #if defined(TRUE_PBR)
 	vertexTint = Color::SrgbToLinear(vertexColor);
 	float vertexAO = max(max(vertexTint.r, vertexTint.g), vertexTint.b);
-	vertexTint = vertexAO == 0.0 ? 1.0 : vertexTint * lerp(1 / max(vertexAO, 1e-4), 1, SharedData::truePBRSettings.VertexAOStrength);
+	vertexTint = vertexAO > 0.0 ? vertexTint / max(vertexAO, EPSILON_DIVISION) : 1.0;
+	vertexTint *= lerp(1.0, vertexAO, saturate(SharedData::truePBRSettings.VertexAOStrength));
 #endif
 	if (Color::UseLinearLightingColorAdjustments())
 		return emission * glow * vertexTint;

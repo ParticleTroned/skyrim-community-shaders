@@ -19,7 +19,28 @@ A reported event duration is the inclusive GPU timestamp interval surrounding th
 
 **The user's Profiler UI setting is no longer a prerequisite.** RenderMap requests a GPU-only capture from the existing profiler query ring while its capture is active. It does not change the user's profiler-enabled setting and does not enable CPU profiling.
 
-**The structural RenderMap capture no longer needs to span four frames.** Timestamp queries are asynchronous, so stopping a capture can return `state: gpu-timing-draining` with the capture ID and number of unresolved event queries. Continue rendering for subsequent frames, then repeat `stop` with that same `captureId`. The `status` action reports `gpuTimingDrain.ready` and `pendingEventTimings`. A new RenderMap capture is held off until the previous capture's timing drain has been finalized. This avoids a synchronous GPU wait and ensures the trailing sampled events are resolved before the artifact is written.
+**The structural RenderMap capture does not need to span four frames.**
+Timestamp queries are asynchronous, so `stop` can return `ok: false` with
+`error.code: gpu_timing_draining` and `error.retryable: true`.
+`error.details` includes the `captureId`, `state: gpu-timing-draining` and
+the number of unresolved `pendingEventTimings`. Continue rendering, then
+retry the identical stop request, including its `clientId` and `commandId`.
+An initial stop without `captureId` remains bound to its original capture
+across retries. A separate stop request can also use the reported capture
+ID. The pending response is not cached as a completed success.
+
+The `status` action reports `gpuTimingDrain.ready` and
+`pendingEventTimings`. A new capture is held off until the previous
+capture's timing snapshot has been retained. That snapshot stays with its
+capture across concurrent stop requests and artifact-publication failures.
+Artifact write failures return a retryable `artifact_write_failed` error
+and retain that snapshot. Existing artifact files are never replaced; a
+partial earlier write can therefore still prevent a later write.
+Clearing profiler history marks discarded event queries unavailable and
+releases their pending count, so they cannot strand the drain. Successful
+query completion publishes the full snapshot before reporting it drained.
+These transitions avoid a synchronous GPU wait while retaining the
+trailing sampled events and their availability status for artifact export.
 
 The older `extensions.csx.profilerTimingSnapshot` is retained as supplementary aggregate history. It remains explicitly `captureAligned: false` and must not be mistaken for the new event-aligned data. The authoritative per-event values are in `events.jsonl` and `extensions.csx.renderMapEventGpuTimings`.
 

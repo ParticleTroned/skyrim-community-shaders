@@ -111,8 +111,8 @@ void SkySync::DrawWorldspaceSettings()
 {
 	static std::array<char, MaxWorldspaceEditorIDLength + 1> editorID{};
 	static bool invalidList = false;
+	auto worldspaces = GetDisabledWorldspaces();
 	auto addWorldspace = [&](const char* a_editorID) {
-		auto worldspaces = settings.DisabledWorldspaces;
 		if (std::ranges::none_of(worldspaces, [&](const auto& entry) { return _stricmp(entry.c_str(), a_editorID) == 0; }))
 			worldspaces.emplace_back(a_editorID);
 		invalidList = !SetDisabledWorldspaces(worldspaces);
@@ -136,22 +136,27 @@ void SkySync::DrawWorldspaceSettings()
 	std::optional<size_t> removeIndex;
 	if (ImGui::BeginTable("DisabledWorldspaces", 2, ImGuiTableFlags_SizingStretchProp)) {
 		const SKSE::stl::scope_exit endTable([] { ImGui::EndTable(); });
-		for (size_t i = 0; i < settings.DisabledWorldspaces.size(); ++i) {
+		for (size_t i = 0; i < worldspaces.size(); ++i) {
 			ImGui::PushID(static_cast<int>(i));
 			const SKSE::stl::scope_exit popID([] { ImGui::PopID(); });
 			ImGui::TableNextRow();
 			ImGui::TableNextColumn();
-			ImGui::TextUnformatted(settings.DisabledWorldspaces[i].c_str());
+			ImGui::TextUnformatted(worldspaces[i].c_str());
 			ImGui::TableNextColumn();
 			if (ImGui::Button("Remove"))
 				removeIndex = i;
 		}
 	}
 	if (removeIndex) {
-		auto worldspaces = settings.DisabledWorldspaces;
 		worldspaces.erase(worldspaces.begin() + *removeIndex);
 		invalidList = !SetDisabledWorldspaces(worldspaces);
 	}
+}
+
+std::vector<std::string> SkySync::GetDisabledWorldspaces() const
+{
+	const std::scoped_lock lock(worldspaceListMutex);
+	return settings.DisabledWorldspaces;
 }
 
 bool SkySync::SetDisabledWorldspaces(const json& a_worldspaces)
@@ -170,9 +175,10 @@ bool SkySync::SetDisabledWorldspaces(const json& a_worldspaces)
 		if (std::ranges::none_of(worldspaces, [&](const auto& entry) { return _stricmp(entry.c_str(), editorID.c_str()) == 0; }))
 			worldspaces.push_back(editorID);
 	}
+	const std::scoped_lock lock(worldspaceListMutex);
 	if (worldspaces != settings.DisabledWorldspaces) {
 		settings.DisabledWorldspaces = std::move(worldspaces);
-		worldspaceCacheValid = false;
+		worldspaceListChanged.store(true, std::memory_order_release);
 	}
 	return true;
 }
@@ -180,8 +186,9 @@ bool SkySync::SetDisabledWorldspaces(const json& a_worldspaces)
 #ifdef DEVBENCH_BRIDGE_ENABLED
 json SkySync::GetWorldspaceStatus() const
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	return { { "disabledWorldspaces", settings.DisabledWorldspaces }, { "lastWorldspaceEditorID", cachedWorldspaceEditorID },
-		{ "lastWorldspaceDisabled", worldspaceDisabled }, { "updatePending", !worldspaceCacheValid } };
+		{ "lastWorldspaceDisabled", worldspaceDisabled }, { "updatePending", !worldspaceCacheValid || worldspaceListChanged.load(std::memory_order_acquire) } };
 }
 #endif
 
@@ -195,37 +202,47 @@ RE::TESWorldSpace* SkySync::GetCurrentWorldspace()
 void SkySync::UpdateWorldspace()
 {
 	if (!loaded || !settings.Enabled) {
-		worldspaceCacheValid = false;
+		worldspaceListChanged.store(true, std::memory_order_release);
 		return;
 	}
 	const auto worldspace = GetCurrentWorldspace();
-	if (worldspaceCacheValid && worldspace == cachedWorldspace)
+	if (!worldspaceListChanged.load(std::memory_order_acquire) && worldspaceCacheValid && worldspace == cachedWorldspace)
 		return;
 	const char* editorID = worldspace ? worldspace->GetFormEditorID() : nullptr;
-	const bool disabled = editorID && std::ranges::any_of(settings.DisabledWorldspaces, [&](const auto& entry) { return _stricmp(entry.c_str(), editorID) == 0; });
-	if (worldspace != cachedWorldspace || disabled != worldspaceDisabled) {
+	bool resetRuntime = false;
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		// Consume invalidation with the list snapshot so status cannot observe an unfinished update.
+		worldspaceListChanged.store(false, std::memory_order_relaxed);
+		const bool disabled = editorID && std::ranges::any_of(settings.DisabledWorldspaces, [&](const auto& entry) { return _stricmp(entry.c_str(), editorID) == 0; });
+		resetRuntime = worldspace != cachedWorldspace || disabled != worldspaceDisabled;
+		cachedWorldspace = worldspace;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		cachedWorldspaceEditorID = editorID ? editorID : "";
+#endif
+		worldspaceDisabled = disabled;
+		worldspaceCacheValid = true;
+	}
+	if (resetRuntime) {
 		ResetRuntimeState();
 		currentCell = nullptr;
 		currentSkyRotation = D3D11_FLOAT32_MAX;
 	}
-	cachedWorldspace = worldspace;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-	cachedWorldspaceEditorID = editorID ? editorID : "";
-#endif
-	worldspaceDisabled = disabled;
-	worldspaceCacheValid = true;
 }
 
 void SkySync::LoadSettings(json& o_json)
 {
-	const auto previousWorldspaces = settings.DisabledWorldspaces;
-	settings = o_json;
-	// Validate the list before converting it so settings cannot allocate an unbounded vector.
-	if (const auto worldspaces = o_json.find("DisabledWorldspaces"); worldspaces != o_json.end() && !SetDisabledWorldspaces(*worldspaces)) {
-		settings.DisabledWorldspaces = previousWorldspaces;
-		logger::warn("[Sky Sync] Invalid DisabledWorldspaces; retaining the previous list");
+	Settings nextSettings = o_json;
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		if (o_json.contains("DisabledWorldspaces"))
+			nextSettings.DisabledWorldspaces = settings.DisabledWorldspaces;
+		settings = std::move(nextSettings);
 	}
-	worldspaceCacheValid = false;
+	// Validate the list before conversion; an invalid replacement keeps the current list.
+	if (const auto worldspaces = o_json.find("DisabledWorldspaces"); worldspaces != o_json.end() && !SetDisabledWorldspaces(*worldspaces))
+		logger::warn("[Sky Sync] Invalid DisabledWorldspaces; retaining the previous list");
+	worldspaceListChanged.store(true, std::memory_order_release);
 	const Settings defaults{};
 	settings.MoonLightSource = std::clamp(settings.MoonLightSource, static_cast<int32_t>(MoonLightSource::Brightest), static_cast<int32_t>(MoonLightSource::Secunda));
 	settings.SunPath = std::clamp(settings.SunPath, static_cast<int32_t>(SunPath::Southern), static_cast<int32_t>(SunPath::Custom));
@@ -244,14 +261,18 @@ void SkySync::LoadSettings(json& o_json)
 
 void SkySync::SaveSettings(json& o_json)
 {
+	const std::scoped_lock lock(worldspaceListMutex);
 	o_json = settings;
 	o_json["DisabledWorldspaces"] = settings.DisabledWorldspaces;
 }
 
 void SkySync::RestoreDefaultSettings()
 {
-	settings = {};
-	worldspaceCacheValid = false;
+	{
+		const std::scoped_lock lock(worldspaceListMutex);
+		settings = {};
+	}
+	worldspaceListChanged.store(true, std::memory_order_release);
 	ResetRuntimeState();
 	SetSunAngle();
 }

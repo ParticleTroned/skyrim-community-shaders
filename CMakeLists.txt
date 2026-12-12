@@ -3489,6 +3489,43 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE "${_sky_fade_window_test_dir}"
     )
 
+    set(_sky_worldspace_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/sky-worldspace-test"
+    )
+    add_custom_command(
+        OUTPUT
+            "${_sky_worldspace_test_dir}/sky_worldspace_list.h"
+            "${_sky_worldspace_test_dir}/sky_worldspace_update.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_sky_worldspace_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_sky_worldspace.cmake"
+        DEPENDS
+            src/Features/SkySync.cpp
+            tests/extract_sky_worldspace.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(sky_worldspace_test SkyWorldspace tests/sky_worldspace_test.cpp)
+    target_sources(
+        sky_worldspace_test
+        PRIVATE
+            "${_sky_worldspace_test_dir}/sky_worldspace_list.h"
+            "${_sky_worldspace_test_dir}/sky_worldspace_update.h"
+    )
+    target_include_directories(
+        sky_worldspace_test
+        PRIVATE "${_sky_worldspace_test_dir}"
+    )
+    target_compile_definitions(
+        sky_worldspace_test
+        PRIVATE DEVBENCH_BRIDGE_ENABLED
+    )
+    target_link_libraries(
+        sky_worldspace_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+
     add_controller_test(
         pbr_material_registry_test
         PBRMaterialRegistry

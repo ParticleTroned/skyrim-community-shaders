@@ -6,6 +6,8 @@
 #include "RE/N/NiSmartPointer.h"
 #include "WeatherColorAdjustment.h"
 
+#include <atomic>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -224,6 +226,8 @@ private:
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	std::string cachedWorldspaceEditorID;
 #endif
+	mutable std::mutex worldspaceListMutex;
+	std::atomic<bool> worldspaceListChanged{ true };
 	bool worldspaceCacheValid = false;
 	bool worldspaceDisabled = false;
 	float sunAngle = 90.0f;
@@ -245,6 +249,7 @@ private:
 
 	void DisableOnConflict(std::string_view conflictName);
 	void DrawWorldspaceSettings();
+	std::vector<std::string> GetDisabledWorldspaces() const;
 	void UpdateWorldspace();
 	static RE::TESWorldSpace* GetCurrentWorldspace();
 	void ResetRuntimeState();

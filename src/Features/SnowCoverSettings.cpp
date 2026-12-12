@@ -255,8 +255,8 @@ void SnowCover::DrawSeasonSettings(json& config)
 void SnowCover::DrawMaterialSettings(json& config)
 {
 	MenuUI::SectionHeading("Snow textures");
-	Toggle("Use landscape snow color", config, "UseLandscapeSnowColor");
-	Util::AddTooltip("Follows the installed main and alternate snow texture sets, including custom texture paths, seasonal swaps and PBR snow. Uses the standard landscape snow textures when those records are unavailable. Keeps the configured snow detail, shine and tints. Missing or unsupported textures keep the configured color. Save Snow Cover to retain this option.");
+	Toggle("Match landscape snow color", config, "UseLandscapeSnowColor");
+	Util::AddTooltip("Matches installed main and alternate snow textures, including seasonal swaps, across terrain and snow coatings. Corrects legacy snow colors inside PBR terrain. Keeps configured detail, shine and tints. Missing or unsupported textures keep configured color. Off uses configured color. Save Snow Cover to retain this option.");
 	Texture("Main texture", config, "MainTexture", editingTexture);
 	Util::AddTooltip("Main snow surface supplied by your texture mod. Enter its path below Data without the .dds ending. Landscape snow color overrides its color when available, while keeping its normal and material maps. Save Snow Cover after changing the path.");
 	Texture("Alternative texture", config, "AltTexture", editingTexture);

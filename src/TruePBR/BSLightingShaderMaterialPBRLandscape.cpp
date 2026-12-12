@@ -61,6 +61,7 @@ void BSLightingShaderMaterialPBRLandscape::CopyMembers(RE::BSShaderMaterial* tha
 	terrainTexOffsetY = pbrThat->terrainTexOffsetY;
 	terrainTexFade = pbrThat->terrainTexFade;
 	glintParameters = pbrThat->glintParameters;
+	snowColorPaths = pbrThat->snowColorPaths;
 
 	All.Copy(this, pbrThat);
 }
@@ -86,6 +87,7 @@ void BSLightingShaderMaterialPBRLandscape::ClearTextures()
 	for (auto& texture : landscapeRMAOSTextures) {
 		texture.reset();
 	}
+	snowColorPaths = {};
 	terrainOverlayTexture.reset();
 	terrainNoiseTexture.reset();
 }

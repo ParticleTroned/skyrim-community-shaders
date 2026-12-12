@@ -44,7 +44,7 @@ namespace FeatureVersions
         {"Skin"sv,                 {0,2,0}},
         {"SkySync"sv,              {1,5,1}},
         {"Skylighting"sv,          {1,5,3}},
-        {"SnowCover"sv,            {1,6,0}},
+        {"SnowCover"sv,            {1,7,0}},
         {"SubsurfaceScattering"sv, {3,1,9}},
         {"TerrainBlending"sv,      {1,2,0}},
         {"TerrainHelper"sv,        {1,0,1}},

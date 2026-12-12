@@ -1,4 +1,5 @@
 #include "Features/SnowCover/ColorSource.h"
+#include "Features/SnowCover/SourceColorPolicy.h"
 
 #include <array>
 #include <stdexcept>
@@ -29,6 +30,13 @@ int main()
 {
 	using namespace SnowCoverColorSource;
 	using Detail::Candidate;
+	const std::array<std::string, 2> keys{ "main", "alternate" };
+	Require(SnowSourceColor::MatchesLegacy(std::string("main"), keys, 1u), "Loaded main source must match");
+	Require(SnowSourceColor::MatchesLegacy(std::string("alternate"), keys, 2u), "Loaded alternate source must match independently");
+	Require(!SnowSourceColor::MatchesLegacy(std::string("main"), keys, 5u), "PBR source must not receive legacy conversion");
+	Require(!SnowSourceColor::MatchesLegacy(std::string("main"), keys, 2u), "Failed main source must not borrow alternate availability");
+	Require(!SnowSourceColor::MatchesLegacy(std::string("old-season"), keys, 3u), "Stale material paths must not follow replaced records");
+	Require(!SnowSourceColor::MatchesLegacy(std::string(), keys, 3u), "Unavailable material paths must not match");
 	const std::array remapped{
 		Candidate{ "LandscapeSnow01", "textures/custom/overhaul/blue-snow.dds", true },
 		Candidate{ "SNOW02", "textures/custom/overhaul/ice.dds", true },

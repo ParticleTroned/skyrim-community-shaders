@@ -3,6 +3,7 @@
 #include "Buffer.h"
 #include "Feature.h"
 #include "SnowCover/Config.h"
+#include "SnowCover/SourceColorPolicy.h"
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/HeightMap.h"
@@ -223,7 +224,10 @@ public:
 	std::filesystem::path mapTexture;
 	std::filesystem::path mainTexture;
 	std::filesystem::path alternateTexture;
-	bool useLandscapeSnowColor = false;
+	bool useLandscapeSnowColor = true;
+	/** Match loaded legacy sources after the caller checks matching is active. Render thread only. */
+	bool MatchesLegacySnowSource(const RE::BSFixedString& normalizedPath) const;
+	std::array<RE::BSFixedString, 2> landscapeSnowColorKeys{};
 	std::array<std::string, 2> landscapeSnowColorPaths{};
 
 	float snowingSpeed = 1.0f;
@@ -281,7 +285,7 @@ public:
 		draw();
 	}
 	bool IsActive() const { return loaded && active.load(std::memory_order_relaxed) && texturesLoaded && wsettings.EnableSnowCover; }
-	std::string_view GetShaderCacheAbiVersion() override { return "6"; }
+	std::string_view GetShaderCacheAbiVersion() override { return "7"; }
 	bool SupportsPerformanceCostMeasurement() const override { return true; }
 	bool IsPerformanceCostMeasurementEnabled() const override { return settings.Enable != 0; }
 	void SetPerformanceCostMeasurementEnabled(bool value) override { settings.Enable = value; }

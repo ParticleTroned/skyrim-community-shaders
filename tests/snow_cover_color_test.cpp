@@ -1,4 +1,5 @@
 #define NOMINMAX
+#include "Features/SnowCover/SourceColorPolicy.h"
 #include "Features/Wetterness/SnowMeltHistory.h"
 #include "ShaderPackageIncludes.h"
 #include "d3d11_shader_test.h"
@@ -431,6 +432,7 @@ namespace
 {
 #include "snow_cover_footprint_gpu.h"
 #include "snow_cover_material_gpu.h"
+#include "snow_source_terrain_gpu.h"
 }
 
 int main()
@@ -446,6 +448,10 @@ int main()
 		ComPtr<ID3D11VertexShader> vertex;
 		Check(device->CreateVertexShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, vertex.GetAddressOf()));
 		Util::SetResourceName(vertex.Get(), "SnowColorTest::VS");
+		size_t terrainCount = 0;
+		for (bool vr : { false, true })
+			terrainCount += CheckSnowSourceTerrain(device.Get(), context.Get(), vertex.Get(), vr);
+		std::cout << "Snow source terrain: " << terrainCount << " production layer and coating comparisons passed on WARP\n";
 		for (bool vr : { false, true })
 			for (unsigned mode = 0; mode < 3; ++mode)
 				CheckGrassFireReuse(device.Get(), context.Get(), vertex.Get(), vr, mode);

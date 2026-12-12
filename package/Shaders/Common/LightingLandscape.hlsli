@@ -5,6 +5,13 @@
 #ifndef __LIGHTING_LANDSCAPE_HLSLI__
 #define __LIGHTING_LANDSCAPE_HLSLI__
 
+#if defined(SNOW_COVER) && defined(TRUE_PBR)
+#	include "Common/SnowSourceColor.hlsli"
+#	define LEGACY_LANDSCAPE_COLOR(COLOR, TILE) SnowSourceColor::LegacyToPBRMaterial(COLOR, (PBRFlags & (1u << (SnowSourceColor::MaterialFlagShift + TILE))) != 0)
+#else
+#	define LEGACY_LANDSCAPE_COLOR(COLOR, TILE) Color::SrgbToLinear(COLOR / Color::PBRLightingScale)
+#endif
+
 #if defined(LANDSCAPE)
 
 #	if !defined(__PERMUTATION_DEPENDENCY_HLSL__)
@@ -34,7 +41,7 @@ namespace LandscapeLayers
 				float3 landColorRGB = landColor.rgb;                                                                                                               \
 				[branch] if (!LandscapeLayers::PbrTileUsesFullPBR(TILE))                                                                                           \
 				{                                                                                                                                                  \
-					landColorRGB = Color::SrgbToLinear(landColorRGB / Color::PBRLightingScale);                                                                    \
+					landColorRGB = LEGACY_LANDSCAPE_COLOR(landColorRGB, TILE);                                                                                     \
 				}                                                                                                                                                  \
 				float landAlpha = landColor.a;                                                                                                                     \
 				float4 landNormal = SampleTerrainNormal(NORM_TEX, NORM_SAMP, uv, sharedOffset);                                                                    \
@@ -51,7 +58,7 @@ namespace LandscapeLayers
 				}                                                                                                                                                  \
 				else                                                                                                                                               \
 				{                                                                                                                                                  \
-					landRMAOS = float4(1 - landNormalAlpha, 0, 1, 0);                                                                                             \
+					landRMAOS = float4(1 - landNormalAlpha, 0, 1, 0);                                                                                              \
 				}                                                                                                                                                  \
 				blendedRMAOS += landRMAOS * weight;                                                                                                                \
 				blendedRGB += landColorRGB * weight;                                                                                                               \

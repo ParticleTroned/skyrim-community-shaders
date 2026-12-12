@@ -423,7 +423,9 @@ public:
 		THLandHasDisplacement = 1 << 9,
 		TVMeshVariation = 1 << 10,
 		IsMoon = 1 << 11,
-		ProjectedTextureIsSRGB = 1 << 12
+		ProjectedTextureIsSRGB = 1 << 12,
+		SnowSourceSeam0 = 1u << 13,
+		SnowSourceSeam1 = 1u << 14
 	};
 
 	bool inWorld = false;

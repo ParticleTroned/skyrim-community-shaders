@@ -1,4 +1,6 @@
 #include "TerrainSeams.h"
+#include "SnowCover.h"
+#include "Utils/TexturePath.h"
 
 #include "Globals.h"
 #include "ShaderCache.h"
@@ -150,7 +152,13 @@ void TerrainSeams::Bind(RE::BSGeometry* a_geometry)
 		}
 	}
 
-	binding.emplace(globals::d3d::context, views);
+	uint32_t snowFlags = 0;
+	const auto& snow = globals::features::snowCover;
+	if (resources && snow.useLandscapeSnowColor && snow.IsActive())
+		for (uint32_t extra = 0; extra < MaxExtraLayers; ++extra)
+			if (snow.MatchesLegacySnowSource(resources->snowColorPaths[extra]))
+				snowFlags |= 1u << (SnowSourceColor::SeamFlagShift + extra);
+	binding.emplace(globals::d3d::context, views, snowFlags);
 }
 
 void TerrainSeams::Heal(const QuadKey& a_key, const Quad& a_quad, Healed& a_out) const
@@ -403,6 +411,12 @@ std::shared_ptr<TerrainSeams::Resources> TerrainSeams::CreateResources(const Hea
 			static_assert(MaxExtraLayers == 2, "IsSnow and SpecPower hold one component per borrowed layer");
 			(extra == 0 ? data.IsSnow.x : data.IsSnow.y) = landTexture->shaderTextureIndex != 0 ? 1.0f : 0.0f;
 			(extra == 0 ? data.SpecPower.x : data.SpecPower.y) = static_cast<float>(static_cast<uint8_t>(landTexture->specularExponent));
+		}
+
+		if (a_healed.pbr && layer[0] && layer[0] != defaults.defaultTextureBlack &&
+			(data.Flags & (FlagPbr << extra)) == 0 && globals::features::snowCover.loaded) {
+			const char* path = textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse);
+			resources->snowColorPaths[extra] = path && *path ? Util::NormalizeTexturePath(path) : "";
 		}
 
 		if (layer[0] == nullptr)
@@ -702,8 +716,13 @@ TerrainSeams& TerrainSeams::GetInstance()
 	return instance;
 }
 
-TerrainSeams::Binding::Binding(ID3D11DeviceContext* a_context, const std::array<ID3D11ShaderResourceView*, NumPSTextures>& views)
+TerrainSeams::Binding::Binding(ID3D11DeviceContext* a_context, const std::array<ID3D11ShaderResourceView*, NumPSTextures>& views, uint32_t snowFlags)
 {
+	static_assert(SnowSourceColor::SeamFlagMask == (static_cast<uint32_t>(State::ExtraFeatureDescriptors::SnowSourceSeam0) | static_cast<uint32_t>(State::ExtraFeatureDescriptors::SnowSourceSeam1)));
+	static_assert((SnowSourceColor::SeamFlagMask & static_cast<uint32_t>(State::ExtraFeatureDescriptors::ProjectedTextureIsSRGB)) == 0);
+	auto& flags = globals::state->permutationData.ExtraFeatureDescriptor;
+	previousSnowFlags = flags & SnowSourceColor::SeamFlagMask;
+	flags = (flags & ~SnowSourceColor::SeamFlagMask) | snowFlags;
 	context.copy_from(a_context);
 	std::array<ID3D11ShaderResourceView*, NumPSTextures> old{};
 	context->PSGetShaderResources(FirstPSTexture, NumPSTextures, old.data());
@@ -714,6 +733,8 @@ TerrainSeams::Binding::Binding(ID3D11DeviceContext* a_context, const std::array<
 
 TerrainSeams::Binding::~Binding()
 {
+	auto& flags = globals::state->permutationData.ExtraFeatureDescriptor;
+	flags = (flags & ~SnowSourceColor::SeamFlagMask) | previousSnowFlags;
 	std::array<ID3D11ShaderResourceView*, NumPSTextures> views{};
 	for (size_t i = 0; i < views.size(); ++i)
 		views[i] = previous[i].get();

@@ -75,6 +75,8 @@ public:
 	std::array<float, NumTiles> specularLevels;
 
 	std::array<GlintParameters, NumTiles> glintParameters;
+	// Retain the loaded texture identity across seasonal record changes.
+	std::array<RE::BSFixedString, NumTiles> snowColorPaths;
 };
 static_assert(offsetof(BSLightingShaderMaterialPBRLandscape, terrainOverlayTexture) == offsetof(RE::BSLightingShaderMaterialLandscape, terrainOverlayTexture));
 static_assert(offsetof(BSLightingShaderMaterialPBRLandscape, terrainNoiseTexture) == offsetof(RE::BSLightingShaderMaterialLandscape, terrainNoiseTexture));

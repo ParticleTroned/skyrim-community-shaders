@@ -238,7 +238,7 @@ void SnowCover::ResetWorldConfig()
 	mapTexture.clear();
 	mainTexture.clear();
 	alternateTexture.clear();
-	useLandscapeSnowColor = false;
+	useLandscapeSnowColor = true;
 }
 
 void SnowCover::UpdateMapTransform()
@@ -448,6 +448,7 @@ bool SnowCover::LoadTextures()
 	constexpr std::array names{ "SnowAlbedo", "SnowNormal", "SnowRmaos", "IceAlbedo", "IceNormal", "IceRmaos" };
 	wsettings.LandscapeSnowColorMask = 0;
 	landscapeSnowColorPaths = {};
+	landscapeSnowColorKeys = {};
 	views[0] = nullptr;
 	views[suffixes.size()] = nullptr;
 	if (useLandscapeSnowColor) {
@@ -460,9 +461,12 @@ bool SnowCover::LoadTextures()
 				try {
 					const auto path = Util::JoinRelativePath(dataPath, sources[i].path);
 					if (auto color = load(path, names[index], nullptr, !sources[i].pbr)) {
+						auto sourcePath = sources[i].path.generic_string();
+						RE::BSFixedString sourceKey(Util::NormalizeTexturePath(sourcePath));
+						landscapeSnowColorPaths[i] = std::move(sourcePath);
+						landscapeSnowColorKeys[i] = std::move(sourceKey);
 						views[index] = std::move(color);
 						wsettings.LandscapeSnowColorMask |= (1u << i) | (sources[i].pbr ? 4u << i : 0u);
-						landscapeSnowColorPaths[i] = sources[i].path.generic_string();
 					}
 				} catch (const std::exception& error) {
 					logger::warn("Snow Cover: invalid landscape snow color path {}: {}", sources[i].path.generic_string(), error.what());
@@ -519,6 +523,7 @@ void SnowCover::ReleaseTextures()
 	texturesLoaded = false;
 	wsettings.LandscapeSnowColorMask = 0;
 	landscapeSnowColorPaths = {};
+	landscapeSnowColorKeys = {};
 	ID3D11ShaderResourceView* empty[std::tuple_size_v<decltype(views)>]{};
 	if (globals::d3d::context)
 		globals::d3d::context->PSSetShaderResources(FIRST_SRV_SLOT, static_cast<uint32_t>(views.size()), empty);
@@ -658,6 +663,11 @@ void SnowCover::Prepass()
 			srvs[i] = views[i].get();
 		globals::d3d::context->PSSetShaderResources(FIRST_SRV_SLOT, (uint)views.size(), srvs);
 	}
+}
+
+bool SnowCover::MatchesLegacySnowSource(const RE::BSFixedString& normalizedPath) const
+{
+	return SnowSourceColor::MatchesLegacy(normalizedPath, landscapeSnowColorKeys, wsettings.LandscapeSnowColorMask);
 }
 
 void SnowCover::LoadSettings(json& o_json)

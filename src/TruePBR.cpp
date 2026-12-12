@@ -1,5 +1,7 @@
 #include "TruePBR.h"
+#include "Features/SnowCover.h"
 #include "Menu/SettingsPage.h"
+#include "Utils/TexturePath.h"
 
 #include "TruePBR/BSLightingShaderMaterialPBR.h"
 #include "TruePBR/BSLightingShaderMaterialPBRLandscape.h"
@@ -1400,7 +1402,11 @@ bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::B
 
 			{
 				uint32_t flags = 0;
+				const auto& snow = globals::features::snowCover;
+				const bool sourceColors = snow.useLandscapeSnowColor && snow.IsActive();
 				for (uint32_t textureIndex = 0; textureIndex < BSLightingShaderMaterialPBRLandscape::NumTiles; ++textureIndex) {
+					if (sourceColors && !pbrMaterial->isPbr[textureIndex] && snow.MatchesLegacySnowSource(pbrMaterial->snowColorPaths[textureIndex]))
+						flags |= 1u << (SnowSourceColor::MaterialFlagShift + textureIndex);
 					if (pbrMaterial->isPbr[textureIndex]) {
 						flags |= (1 << textureIndex);
 						if (pbrMaterial->landscapeDisplacementTextures[textureIndex] != nullptr && pbrMaterial->landscapeDisplacementTextures[textureIndex] != graphicsState->GetRuntimeData().defaultTextureBlack) {
@@ -1689,9 +1695,10 @@ void SetupPBRLandscapeTextureParameters(BSLightingShaderMaterialPBRLandscape& ma
 
 void SetupLandscapeTexture(BSLightingShaderMaterialPBRLandscape& material, RE::TESLandTexture& landTexture, uint32_t textureIndex, std::array<TruePBR::PBRTextureSetData*, BSLightingShaderMaterialPBRLandscape::NumTiles>& textureSets)
 {
-	if (textureIndex >= 6) {
+	if (textureIndex >= BSLightingShaderMaterialPBRLandscape::NumTiles) {
 		return;
 	}
+	material.snowColorPaths[textureIndex] = {};
 
 	auto textureSet = Util::GetSeasonalSwap(landTexture.textureSet);
 	if (textureSet == nullptr) {
@@ -1713,6 +1720,11 @@ void SetupLandscapeTexture(BSLightingShaderMaterialPBRLandscape& material, RE::T
 		SetupPBRLandscapeTextureParameters(material, *textureSetData, textureIndex);
 	}
 	material.isPbr[textureIndex] = isPbr;
+	if (!isPbr && globals::features::snowCover.loaded && material.landscapeBaseColorTextures[textureIndex] &&
+		material.landscapeBaseColorTextures[textureIndex] != globals::game::graphicsState->GetRuntimeData().defaultTextureBlack) {
+		const char* path = textureSet->GetTexturePath(RE::BSTextureSet::Texture::kDiffuse);
+		material.snowColorPaths[textureIndex] = path && *path ? Util::NormalizeTexturePath(path) : "";
+	}
 
 	if (material.landscapeBaseColorTextures[textureIndex] != nullptr) {
 		material.numLandscapeTextures = std::max(material.numLandscapeTextures, textureIndex + 1);

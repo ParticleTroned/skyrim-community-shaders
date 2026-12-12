@@ -78,6 +78,7 @@ public:
 		winrt::com_ptr<ID3D11ShaderResourceView> weights;
 		winrt::com_ptr<ID3D11ShaderResourceView> data;
 		std::array<std::array<RE::NiSourceTexturePtr, TexturesPerExtra>, MaxExtraLayers> extras;
+		std::array<RE::BSFixedString, MaxExtraLayers> snowColorPaths;
 	};
 
 	struct Quad
@@ -112,12 +113,13 @@ public:
 private:
 	struct Binding
 	{
-		Binding(ID3D11DeviceContext* context, const std::array<ID3D11ShaderResourceView*, NumPSTextures>& views);
+		Binding(ID3D11DeviceContext* context, const std::array<ID3D11ShaderResourceView*, NumPSTextures>& views, uint32_t snowFlags);
 		~Binding();
 		Binding(const Binding&) = delete;
 		Binding& operator=(const Binding&) = delete;
 		winrt::com_ptr<ID3D11DeviceContext> context;
 		std::array<winrt::com_ptr<ID3D11ShaderResourceView>, NumPSTextures> previous;
+		uint32_t previousSnowFlags = 0;
 	};
 	void Clear();
 	void Reset();

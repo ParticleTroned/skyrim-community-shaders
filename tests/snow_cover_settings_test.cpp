@@ -34,7 +34,7 @@ namespace
 			{ "ObjectFadeStart", 6144.0f }, { "ObjectFadeEnd", 9192.0f } };
 		result.update(json::parse(input));
 		result["EnableSnowCover"] = result.value("EnableSnowCover", true);
-		result["UseLandscapeSnowColor"] = result.value("UseLandscapeSnowColor", false);
+		result["UseLandscapeSnowColor"] = result.value("UseLandscapeSnowColor", true);
 		return result;
 	}
 
@@ -48,8 +48,11 @@ namespace
 
 int main()
 try {
+	Require(SnowConfig::Schemas().at("world").at("properties").at("UseLandscapeSnowColor").at("default") == true, "Snow source matching must default on");
 	const auto base = World("Tamriel");
 	const auto other = World("WhiterunWorld");
+	const auto disabledMatch = Overrides::Load({ { "Global", { { "UseLandscapeSnowColor", false } } } });
+	Require(disabledMatch.Resolve(base, "Tamriel").at("UseLandscapeSnowColor") == false, "Explicitly saved off must survive the new default");
 	const auto legacy = Overrides::Load({ { "Enable", 1 }, { "SnowHeightOffset", -500.0f } });
 	for (const auto* name : { "Tamriel", "WhiterunWorld", "MarkarthWorld", "RiftenWorld", "WindhelmWorld", "SolitudeWorld" }) {
 		const auto installed = World(name);

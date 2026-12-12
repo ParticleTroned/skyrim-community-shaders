@@ -71,6 +71,13 @@ namespace LandscapeSeams
 	}
 }
 
+#if defined(SNOW_COVER) && defined(TRUE_PBR)
+#	include "Common/SnowSourceColor.hlsli"
+#	define LEGACY_SEAM_COLOR(COLOR, INDEX) SnowSourceColor::LegacyToPBRMaterial(COLOR, (Permutation::ExtraFeatureDescriptor & (1u << (SnowSourceColor::SeamFlagShift + INDEX))) != 0)
+#else
+#	define LEGACY_SEAM_COLOR(COLOR, INDEX) Color::SrgbToLinear(COLOR / Color::PBRLightingScale)
+#endif
+
 #if defined(TRUE_PBR)
 #	define LANDSCAPE_SEAMS_BLEND_EXTRA(INDEX, COLOR_TEX, NORM_TEX, RMAOS_TEX, WEIGHT)                                                                                                                 \
 		[branch] if ((WEIGHT) > 0.01)                                                                                                                                                                  \
@@ -80,7 +87,7 @@ namespace LandscapeSeams
 			float3 landColorRGB = landColor.rgb;                                                                                                                                                       \
 			[branch] if (!LandscapeSeams::HasFlag(LandscapeSeams::FlagPbr, INDEX))                                                                                                                     \
 			{                                                                                                                                                                                          \
-				landColorRGB = Color::SrgbToLinear(landColorRGB / Color::PBRLightingScale);                                                                                                            \
+				landColorRGB = LEGACY_SEAM_COLOR(landColorRGB, INDEX);                                                                                                                                 \
 			}                                                                                                                                                                                          \
 			float landAlpha = landColor.a;                                                                                                                                                             \
 			float4 landNormal = SampleTerrainNormal(NORM_TEX, SampColorSampler, uv, sharedOffset);                                                                                                     \

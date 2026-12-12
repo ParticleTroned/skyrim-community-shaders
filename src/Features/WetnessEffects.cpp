@@ -655,6 +655,15 @@ static float linearstep(float edge0, float edge1, float x)
 	return std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
 }
 
+/** @brief Share the authored incoming precipitation fade between particles and surface wetting. */
+static float IncomingRainWeight(const RE::TESWeather* weather, float weatherPct)
+{
+	if (!weather || !std::isfinite(weatherPct))
+		return 0.0f;
+	const float fadeIn = static_cast<std::uint8_t>(weather->data.precipitationBeginFadeIn) * (1.0f / 255.0f);
+	return linearstep(fadeIn, 1.0f, weatherPct);
+}
+
 float WetnessEffects::GetRainIntensity(RE::NiPointer<RE::BSGeometry> precipObject, RE::TESWeather* weather)
 {
 	if (!precipObject || !weather || !weather->precipitationData) {
@@ -680,18 +689,7 @@ WetnessEffects::WeatherWetnessResult WetnessEffects::CalculateWeatherWetness(RE:
 	}
 
 	if (isCurrentWeather) {
-		// Current weather uses fade-in logic
-		float fadeValue = weather->data.precipitationBeginFadeIn;
-		float fadeNormalized = fadeValue / 255.0f;
-		float fadeThreshold = 255.0f * (1.0f - fadeNormalized);
-		float weatherProgress = weatherPct * 255.0f;
-
-		if (fadeNormalized == 0.0f) {
-			// No fade-in period, use immediate wetness
-			result.wetness = (weatherPct > 0.1f) ? 1.0f : 0.0f;
-		} else {
-			result.wetness = linearstep(fadeThreshold, 255.0f, weatherProgress);
-		}
+		result.wetness = IncomingRainWeight(weather, weatherPct);
 		result.puddleWetness = pow(result.wetness, 2.0f);
 	} else {
 		// Last weather uses fade-out logic
@@ -821,8 +819,7 @@ WetnessEffects::PerFrame WetnessEffects::GetCommonBufferData() const
 					// from the threshold to full intensity.
 					float currentWeight = 0.0f;
 					if (sky->currentWeather && sky->currentWeather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy)) {
-						float fadeInThreshold = sky->currentWeather->data.precipitationBeginFadeIn * (1.0f / 255.0f);
-						currentWeight = linearstep(fadeInThreshold, 1.0f, sky->currentWeatherPct);
+						currentWeight = IncomingRainWeight(sky->currentWeather, sky->currentWeatherPct);
 					}
 
 					float lastWeight = 0.0f;

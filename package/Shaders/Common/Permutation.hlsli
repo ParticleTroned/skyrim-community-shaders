@@ -111,7 +111,8 @@ namespace Permutation
 		uint ExtraFeatureDescriptor;
 		float GrassCanopyHeight;
 		uint EnableGrassLightingModel;
-		uint2 GrassPadding;
+		uint TerrainHistoryReset;
+		uint GrassPadding;
 	};
 
 }

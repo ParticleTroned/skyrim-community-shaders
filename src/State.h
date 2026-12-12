@@ -490,7 +490,8 @@ public:
 		uint ExtraFeatureDescriptor;
 		float GrassCanopyHeight = 0;
 		uint EnableGrassLightingModel = 0;
-		uint grassPadding[2]{};
+		uint TerrainHistoryReset = 0;
+		uint grassPadding = 0;
 
 		bool operator==(const PermutationCB& other) const
 		{
@@ -499,11 +500,13 @@ public:
 			       ExtraShaderDescriptor == other.ExtraShaderDescriptor &&
 			       ExtraFeatureDescriptor == other.ExtraFeatureDescriptor &&
 			       GrassCanopyHeight == other.GrassCanopyHeight &&
-			       EnableGrassLightingModel == other.EnableGrassLightingModel;
+			       EnableGrassLightingModel == other.EnableGrassLightingModel &&
+			       TerrainHistoryReset == other.TerrainHistoryReset;
 		}
 	};
 	STATIC_ASSERT_ALIGNAS_16(PermutationCB);
 	static_assert(sizeof(PermutationCB) == 32);
+	static_assert(offsetof(PermutationCB, TerrainHistoryReset) == 24);
 
 	ConstantBuffer* permutationCB = nullptr;
 

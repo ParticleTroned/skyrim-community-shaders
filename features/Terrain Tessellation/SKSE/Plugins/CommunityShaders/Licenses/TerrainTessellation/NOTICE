@@ -1,0 +1,10 @@
+Terrain Tessellation uses the surface interpolation, rise limiter and native
+decal collector identities documented by hakasapl's SmoothTerrain:
+https://github.com/hakasapl/SmoothTerrain
+Source revision: a19950eaac1c461b720c324b5b9b513bc1c0c35b
+Original author in the source repository: hakasapl
+
+SmoothTerrain is licensed under GNU GPL version 3. The GPL text is included
+in CommunityShaders/Licenses/COPYING. Adaptations in CSX
+implement GPU quad tessellation and retain native terrain beneath collected
+decals; they do not replace the engine's CPU terrain mesh or collision.

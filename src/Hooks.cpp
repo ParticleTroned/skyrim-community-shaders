@@ -12,6 +12,7 @@
 #include "EngineFixes/VRRigidMotionHistory.h"
 #include "EngineFixes/VRShadowBatch.h"
 #include "Features/TerrainSeams.h"
+#include "Features/TerrainTessellation.h"
 
 #include "Utils/CharacterCategoryAuthoring.h"
 
@@ -2894,8 +2895,10 @@ namespace Hooks
 			// setup material for PBR
 			auto& truePBR = globals::features::truePBR;
 			const bool pbrResult = truePBR.loaded && truePBR.TESObjectLAND_SetupMaterial(land);
-			if (vanillaResult || pbrResult)
+			if (vanillaResult || pbrResult) {
 				TerrainSeams::GetInstance().TESObjectLAND_SetupMaterial(land);
+				globals::features::terrainTessellation.CaptureLand(land);
+			}
 			return vanillaResult || pbrResult;
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

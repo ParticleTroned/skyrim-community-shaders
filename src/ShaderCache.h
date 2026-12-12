@@ -787,6 +787,8 @@ namespace SIE
 			uint32_t descriptor, std::optional<uint64_t> a_taskGeneration = std::nullopt);
 
 		static std::string GetDefinesString(const RE::BSShader& shader, uint32_t descriptor);
+		/** @brief Copy the descriptor macros for another stage sharing the engine shader contract. */
+		static std::vector<std::pair<std::string, std::string>> GetDescriptorDefines(const RE::BSShader& shader, uint32_t descriptor);
 
 		uint64_t GetCachedHitTasks();
 		uint64_t GetCompletedTasks();

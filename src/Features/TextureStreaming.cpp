@@ -3114,7 +3114,7 @@ void TextureStreaming::DrawSettings()
 	MenuUI::FeaturePresets::Draw(*this, "TextureStreamingPresets", [](std::string_view name) -> std::string_view {
 		return name == "Performance" ? "Stream all supported texture categories with the deepest distance reduction. Best memory savings." :
 		       name == "Balanced"    ? "Retain more distant detail and protect character and height-map textures." :
-		                               "Keep larger distant textures and protect character, clothing and terrain detail maps.";
+		                               "Stream only under memory pressure. Keep larger textures and protect character, clothing and terrain detail maps.";
 	});
 	bool enabled, conflict;
 	StreamingTextures::Modes modes;

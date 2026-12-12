@@ -22,7 +22,7 @@ namespace MenuUI::FeaturePresets
 	void LoadFeature(Feature& feature, const nlohmann::json& settings);
 	/** Live indicators may differ from saved selections under weather overrides or manual tuning. */
 	nlohmann::json Status();
-	/** Shared, toggleable quality cards with the standard selected-preset colour. */
+	/** Native quality cards highlight the resolved preset; Automatic belongs to the Performance page. */
 	using Description = std::string_view (*)(std::string_view);
 	void Draw(Feature& feature, const char* id, Description description = nullptr);
 }

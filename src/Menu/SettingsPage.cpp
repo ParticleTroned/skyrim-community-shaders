@@ -622,11 +622,18 @@ namespace MenuUI
 		const float available = std::max(1.0f, ImGui::GetContentRegionAvail().x);
 		const int count = static_cast<int>(a_choices.size());
 		float minimumWidth = line * 8;
+		int maximumColumns = 0, groupSize = 0;
 		for (const auto& choice : a_choices) {
+			if (choice.startNewRow) {
+				maximumColumns = std::max(maximumColumns, groupSize);
+				groupSize = 0;
+			}
+			++groupSize;
 			const auto title = choice.toggle ? std::string("Off: ") + choice.title : std::string(choice.title);
 			minimumWidth = std::max(minimumWidth, ImGui::GetFont()->CalcTextSizeA(line * cardTitleScale, FLT_MAX, 0, title.c_str()).x + line * 1.5f);
 		}
-		const int columns = std::clamp(static_cast<int>((available + line * .65f) / (minimumWidth + line * .65f)), 1, count);
+		maximumColumns = std::max(maximumColumns, groupSize);
+		const int columns = std::clamp(static_cast<int>((available + line * .65f) / (minimumWidth + line * .65f)), 1, maximumColumns);
 		const float gap = line * .65f;
 		const float width = (available - (columns - 1) * gap) / columns;
 		float height = line * 3.2f;
@@ -637,9 +644,13 @@ namespace MenuUI
 		const auto origin = ImGui::GetCursorScreenPos();
 		int clicked = -1;
 		const auto lastClickId = ImGui::GetID("##LastChoiceClick");
+		int cell = 0;
 		for (int index = 0; index < count; ++index) {
 			const auto& choice = a_choices[index];
-			const ImVec2 minimum{ origin.x + (index % columns) * (width + gap), origin.y + (index / columns) * (height + gap) };
+			if (choice.startNewRow && cell % columns != 0)
+				cell += columns - cell % columns;
+			const ImVec2 minimum{ origin.x + (cell % columns) * (width + gap), origin.y + (cell / columns) * (height + gap) };
+			++cell;
 			auto guard = Util::DisableGuard(!choice.enabled);
 			const std::string title = choice.toggle ? std::string(choice.selected ? "On: " : "Off: ") + choice.title : choice.title;
 			if (DrawSettingsCard({ choice.id, title.c_str(), choice.description }, minimum, { width, height }, 0, choice.selected || index == a_selected, false, choice.groupColor, a_presets)) {
@@ -651,7 +662,7 @@ namespace MenuUI
 				*a_doubleClicked = index;
 			Util::AddTooltip(choice.tooltip, ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled);
 		}
-		const int rows = (count + columns - 1) / columns;
+		const int rows = (cell + columns - 1) / columns;
 		ImGui::SetCursorScreenPos({ origin.x, origin.y + rows * height + (rows - 1) * gap });
 		ImGui::Dummy({ available, line * .25f });
 		return clicked;

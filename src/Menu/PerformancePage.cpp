@@ -161,8 +161,8 @@ namespace MenuUI::PerformancePage
 		json Resolve(std::string_view a_profile)
 		{
 			if (a_profile != PerformanceProfiles::Names[3] && a_profile != "User defined")
-				return PerformanceProfiles::BuiltIn(a_profile, PerformancePresets::Hardware()->rendering);
-			auto choices = user.Resolve();
+				return PerformanceProfiles::BuiltIn(a_profile, REL::Module::IsVR(), PerformancePresets::Hardware()->rendering);
+			auto choices = user.Resolve(REL::Module::IsVR());
 			// A feature's saved settings replace its named quality preset.
 			if (choices.contains("presets"))
 				for (auto* feature : Feature::GetFeatureList())
@@ -181,7 +181,7 @@ namespace MenuUI::PerformancePage
 		json MakeIncludedFeatureChoices(bool a_current)
 		{
 			auto selections = json::object();
-			const auto resolved = user.Resolve();
+			const auto resolved = user.Resolve(REL::Module::IsVR());
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (!IsAvailable(feature) || !IsSelectable(feature))
 					continue;
@@ -333,6 +333,7 @@ namespace MenuUI::PerformancePage
 				Choice{ "quality", "Quality", "Prioritise rendering quality.", "Click to apply unified Quality switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
 				Choice{ "user", "MyPerformance", "Your saved performance choices.", "Review a base tier plus selections saved from Tuning, then use Apply MyPerformance below to apply them." }
 			};
+			choices.back().startNewRow = true;
 			for (auto& choice : choices)
 				choice.selected = activeProfile == choice.title;
 			if (const auto* reason = MutationBlockReason()) {
@@ -343,9 +344,7 @@ namespace MenuUI::PerformancePage
 			}
 			const char* profileNames[]{ "Performance", "Balanced", "Quality", "MyPerformance", "Automatic" };
 			SettingsSearch::SelectNavigationChoice("Performance preset", selectedProfile, profileNames, 5);
-			int clicked = ChoiceCards("Performance preset", -1, std::span{ choices }.first(4), nullptr, true);
-			if (ChoiceCards("Custom performance preset", -1, std::span{ choices }.last(1), nullptr, true) >= 0)
-				clicked = 4;
+			const int clicked = ChoiceCards("Performance preset", -1, choices, nullptr, true);
 			if (clicked >= 0) {
 				const std::string_view name = choices[clicked].title;
 				const int profile = static_cast<int>(std::ranges::find(PerformanceProfiles::Names, name) - PerformanceProfiles::Names.begin());
@@ -636,7 +635,7 @@ namespace MenuUI::PerformancePage
 
 	nlohmann::json SetBase(std::string_view a_profile)
 	{
-		if (a_profile == "Automatic" || PerformanceProfiles::BuiltIn(a_profile).is_null())
+		if (a_profile == "Automatic" || PerformanceProfiles::BuiltIn(a_profile, REL::Module::IsVR()).is_null())
 			return { { "accepted", false }, { "error", "Unknown base profile." } };
 		if (const auto* reason = PrepareProfileMutation())
 			return { { "accepted", false }, { "error", reason } };
@@ -948,12 +947,12 @@ namespace MenuUI::PerformancePage
 				candidate["features"][name] = enabled;
 				continue;
 			}
-			auto upscaling = user.Resolve().at("upscaling");
+			auto upscaling = user.Resolve(REL::Module::IsVR()).at("upscaling");
 			if (!enabled.get<bool>()) {
 				upscaling["upscaleMethod"] = 0;
 				upscaling["upscaleMethodNoDLSS"] = 0;
 			} else if (Upscaling::ResolvePerformanceCostMeasurementMethod(upscaling.at("upscaleMethod"), upscaling.at("upscaleMethodNoDLSS")) == Upscaling::UpscaleMethod::kNONE) {
-				upscaling = CurrentUpscalingMethod() != Upscaling::UpscaleMethod::kNONE ? CaptureUpscaling() : PerformanceProfiles::BuiltIn(user.base).at("upscaling");
+				upscaling = CurrentUpscalingMethod() != Upscaling::UpscaleMethod::kNONE ? CaptureUpscaling() : PerformanceProfiles::BuiltIn(user.base, REL::Module::IsVR()).at("upscaling");
 			}
 			candidate["upscaling"] = std::move(upscaling);
 		}

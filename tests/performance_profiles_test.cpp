@@ -22,7 +22,7 @@ void TestSsgiPresets()
 {
 	using namespace SsgiPresetTest;
 	for (bool vr : { false, true }) {
-		REL::Module::vr = vr;
+		SsgiPresetTest::REL::Module::vr = vr;
 		ScreenSpaceGI feature;
 		feature.settings.Enabled = false;
 		Require(feature.GetPerformancePresetNames() == std::vector<std::string>{ "AO only", "AO + GI", "Reference" },
@@ -78,19 +78,43 @@ void TestAutomaticPresets()
 	Util::Hardware::Assessment hardware;
 	hardware.rendering = Tier::Quality;
 	hardware.textureMemory = Tier::Performance;
-	Require(PerformancePresets::Resolve("Skylighting", "Automatic", hardware) == "Quality" &&
-				PerformancePresets::Resolve("TextureStreaming", "Automatic", hardware) == "Performance",
+	Require(PerformancePresets::Resolve("Skylighting", "Automatic", hardware, false) == "Quality" &&
+				PerformancePresets::Resolve("TextureStreaming", "Automatic", hardware, false) == "Performance",
 		"render and memory tiers must remain independent");
-	Require(PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", hardware) == "AO + GI", "Automatic must not choose the diagnostic reference preset");
+	Require(PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", hardware, false) == "AO + GI", "Automatic must not choose the diagnostic reference preset");
 	for (const auto tier : { Tier::Performance, Tier::Balanced, Tier::Quality }) {
-		const auto profile = PerformanceProfiles::BuiltIn("Automatic", tier);
+		const auto profile = PerformanceProfiles::BuiltIn("Automatic", false, tier);
 		Require(PerformanceProfiles::ValidateChoices(profile) && profile["features"]["TextureStreaming"] == true &&
 					profile["presets"]["TextureStreaming"] == "Automatic",
 			"Automatic keeps feature tier resolution centralized");
+		for (const bool vr : { false, true }) {
+			auto assessed = hardware;
+			assessed.rendering = tier;
+			const auto native = PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", assessed, vr);
+			const auto manual = PerformanceProfiles::BuiltIn(Util::Hardware::Name(tier), vr, tier);
+			Require(manual["presets"]["ScreenSpaceGI"].get<std::string>() == native, "manual tiers and Automatic share the runtime-specific SSGI policy");
+			SsgiPresetTest::REL::Module::vr = vr;
+			SsgiPresetTest::ScreenSpaceGI gi;
+			Require(gi.ApplyPerformancePreset(native), "resolved SSGI preset must be supported by the native feature");
+			Require(gi.settings.ResolutionMode == 0 && gi.settings.EnableGI == (!vr && tier != Tier::Performance) &&
+						gi.settings.ResourceProfile == (vr || tier == Tier::Performance ? gi.kResourceProfileAOOnly : gi.kResourceProfileFullGI),
+				"VR tiers select full-resolution AO and AO-only resources; flat tiers retain their GI policy");
+		}
 	}
+	PerformanceProfiles::UserProfile vrUser;
+	vrUser.base = "Quality";
+	Require(vrUser.Resolve(true)["presets"]["ScreenSpaceGI"] == "AO only", "a personal VR profile inherits the safe Quality base");
+	vrUser.choices["presets"]["ScreenSpaceGI"] = "AO + GI";
+	Require(vrUser.Resolve(true)["presets"]["ScreenSpaceGI"] == "AO + GI", "explicit feature choices remain independent of the base");
 	StreamingTextures::Options options;
 	options.maximumSize = 2048;
 	options.excludedPaths = StreamingTextures::PathExclusions({ "textures\\test.dds" });
+	auto qualityWith16GiB = hardware;
+	qualityWith16GiB.textureMemory = Tier::Balanced;
+	const auto balancedStreaming = StreamingTextures::MakePreset(
+		PerformancePresets::Resolve("TextureStreaming", "Automatic", qualityWith16GiB, false), qualityWith16GiB, options);
+	Require(balancedStreaming.modes.continuous && !balancedStreaming.modes.onPressure && balancedStreaming.options.minimumSize == 512,
+		"a Quality rendering GPU with Balanced VRAM keeps continuous streaming and Balanced texture sizes");
 	for (auto ram : { 0u, 16u, 32u, 64u }) {
 		hardware.ramClassGiB = ram;
 		for (const auto name : Util::Hardware::TierNames) {
@@ -99,7 +123,8 @@ void TestAutomaticPresets()
 			Require(preset.options.maximumReducedTextures == 0 && preset.options.maximumSize == options.maximumSize &&
 						preset.options.excludedPaths == options.excludedPaths,
 				"quality presets retain exclusions and load limits, with automatic admission");
-			Require(preset.modes.continuous && !preset.modes.onPressure, "continuous presets do not need a redundant pressure trigger");
+			Require(preset.modes.continuous == (name != "Quality") && preset.modes.onPressure == (name == "Quality"),
+				"Quality streams under pressure only; Performance and Balanced stream continuously");
 			Require(preset.options.ramCacheMiB == (ram >= 64 ? 4096u : ram >= 32 ? 2048u :
 																   ram >= 16     ? 1024u :
 																				   512u),
@@ -113,6 +138,29 @@ void TestAutomaticPresets()
 	FeaturePresets::Load(json::object());
 	Require(FeaturePresets::Apply(sky, "Automatic") && FeaturePresets::Selected(sky) == "Automatic" && sky.settings["preset"] == "Quality", "Automatic applies native rendering preset");
 	Require(FeaturePresets::Apply(streaming, "Automatic") && streaming.settings["preset"] == "Performance", "streaming resolves by VRAM");
+	const auto automaticSettings = sky.settings;
+	const auto readsBeforeDraw = sky.presetReads;
+	FeaturePresets::Draw(sky, "Native preset test");
+	Require(presetStyle && presetCards.size() == sky.GetPerformancePresetNames().size() &&
+				std::ranges::none_of(presetCards, [](const auto& card) { return card.name == "Automatic"; }) &&
+				presetCards[2].name == "Quality" && presetCards[2].selected && sky.presetReads == readsBeforeDraw + 1,
+		"Automatic highlights the native card with standard preset styling and only one native match calculation");
+	presetClick = 2;
+	FeaturePresets::Draw(sky, "Native preset test");
+	Require(FeaturePresets::Selected(sky).empty() && sky.settings == automaticSettings,
+		"clicking the resolved Automatic card deselects without changing settings");
+	presetClick = 0;
+	FeaturePresets::Draw(sky, "Native preset test");
+	Require(FeaturePresets::Selected(sky) == "Performance", "native cards still apply explicit feature presets");
+	PerformanceTuningRenderer::busy = true;
+	presetClick = 2;
+	FeaturePresets::Draw(sky, "Native preset test");
+	Require(std::ranges::none_of(presetCards, [](const auto& card) { return card.enabled; }) &&
+				FeaturePresets::Selected(sky) == "Performance",
+		"measurement ownership blocks native preset cards");
+	PerformanceTuningRenderer::busy = false;
+	presetClick = -1;
+	Require(FeaturePresets::Apply(sky, "Automatic"), "Automatic can restore its native preset after a manual selection");
 	sky.settings["tint"] = 0.3;
 	const auto saved = FeaturePresets::Save();
 	const auto custom = sky.settings;
@@ -235,6 +283,24 @@ void TestAutomaticPresets()
 		"saved settings hydration cancels pending defaults before later graphics readiness");
 	FeaturePresets::Load(json::object());
 	Feature::features.clear();
+	REL::Module::vr = true;
+	upscaling.rejectTransition = false;
+	Feature gi("ScreenSpaceGI");
+	Feature::features = { &gi };
+	hardware.rendering = hardware.textureMemory = Tier::Quality;
+	Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+	Require(PerformancePage::Apply("Quality")["accepted"] && gi.settings["preset"] == "AO only" && gi.settings["enabled"],
+		"global Quality applies the VR AO-only preset and enables the feature");
+	gi.settings["preset"] = "AO + GI";
+	Require(PerformancePage::Apply("Automatic")["accepted"] && gi.settings["preset"] == "AO only",
+		"global Automatic resolves VR Quality to AO only");
+	gi.settings["preset"] = "AO + GI";
+	PerformancePage::QueueAutomaticDefaults(true);
+	PerformancePage::ApplyStartupDefaults();
+	Require(gi.settings["preset"] == "AO only", "fresh Automatic startup defaults retain the VR AO-only resource contract");
+	FeaturePresets::Load(json::object());
+	Feature::features.clear();
+	REL::Module::vr = false;
 }
 
 int main()
@@ -252,7 +318,7 @@ int main()
 				"Every bundled preset enables puddle slopes and wetness preservation");
 		}
 		for (const auto name : { "Performance", "Balanced", "Quality" }) {
-			const auto choices = BuiltIn(name);
+			const auto choices = BuiltIn(name, false);
 			Require(ValidateChoices(choices), "built-in profile contains only allowed choices");
 			std::ifstream input(root / "MGO-Presets" / (std::string("CSX Unified- ") + name + " - Press END on PC to Customize") /
 								"SKSE/Plugins/CommunityShaders/SettingsUser.json");
@@ -273,7 +339,7 @@ int main()
 		}
 		UserProfile user;
 		user.choices = { { "features", { { "ScreenSpaceGI", false } } }, { "presets", { { "Skylighting", "Hoshipa" } } } };
-		const auto resolved = user.Resolve();
+		const auto resolved = user.Resolve(false);
 		Require(resolved["features"]["ScreenSpaceGI"] == false, "false selections survive base composition");
 		Require(resolved["presets"]["Skylighting"] == "Hoshipa", "named feature preset replaces the base selection");
 		Require(resolved["presets"]["Wetterness"] == "Balanced", "unmodified selections inherit the base");

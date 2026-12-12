@@ -21,15 +21,19 @@ file(APPEND "${OUTPUT_DIRECTORY}/performance_feature_toggle_under_test.h" "\n${f
 
 file(READ "${PROJECT_ROOT}/src/Features/ScreenSpaceGI.h" ssgi_header)
 file(READ "${PROJECT_ROOT}/src/Features/ScreenSpaceGI.cpp" ssgi_source)
-extract_between("${ssgi_header}" "\tstruct Settings" "\n\tint activeResourceProfile" "ssgi_preset_fields.h")
+extract_between("${ssgi_header}" "\tstatic constexpr int kResourceProfileFullGI" "\n\tint activeResourceProfile" "ssgi_preset_fields.h")
 extract_between("${ssgi_source}" "\tvoid DisableGIEffects(" "\tvoid ClampSampleCounts(" "ssgi_preset_functions.h")
 extract_between("${ssgi_source}" "std::vector<std::string> ScreenSpaceGI::GetPerformancePresetNames()" "void ScreenSpaceGI::DrawSettings()" "ssgi_preset_methods.h")
 file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_methods.h" methods)
 file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_fields.h" fields)
 file(READ "${OUTPUT_DIRECTORY}/ssgi_preset_functions.h" functions)
 file(WRITE "${OUTPUT_DIRECTORY}/ssgi_presets_under_test.h"
-    "namespace SsgiPresetTest { using uint = unsigned int; using float2 = std::array<float, 2>; namespace REL { struct Module { static inline bool vr = false; static bool IsVR() { return vr; } }; } struct ScreenSpaceGI { static constexpr int kResourceProfileAOOnly = 0, kResourceProfileFullGI = 1; ${fields} bool recompileFlag = false; std::vector<std::string> GetPerformancePresetNames() const; std::string GetPerformancePresetName() const; bool ApplyPerformancePreset(std::string_view); }; ${functions} ${methods} }\n")
+    "namespace SsgiPresetTest { using uint = unsigned int; using float2 = std::array<float, 2>; namespace REL { struct Module { static inline bool vr = false; static bool IsVR() { return vr; } }; } struct ScreenSpaceGI { ${fields} bool recompileFlag = false; std::vector<std::string> GetPerformancePresetNames() const; std::string GetPerformancePresetName() const; bool ApplyPerformancePreset(std::string_view); }; ${functions} ${methods} }\n")
 
 file(READ "${PROJECT_ROOT}/src/Menu/FeaturePresets.cpp" preset_source)
-extract_between("${preset_source}" "namespace MenuUI::FeaturePresets" "\n\tvoid Draw(Feature&" "feature_presets_under_test.h")
-file(APPEND "${OUTPUT_DIRECTORY}/feature_presets_under_test.h" "\n}\n")
+string(FIND "${preset_source}" "namespace MenuUI::FeaturePresets" preset_start)
+if(preset_start LESS 0)
+    message(FATAL_ERROR "Feature preset implementation is missing")
+endif()
+string(SUBSTRING "${preset_source}" ${preset_start} -1 preset_body)
+file(WRITE "${OUTPUT_DIRECTORY}/feature_presets_under_test.h" "${preset_body}")

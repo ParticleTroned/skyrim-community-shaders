@@ -85,7 +85,7 @@ namespace PerformanceProfiles
 	}
 
 	/** Unified tiers supply switches and upscaling; feature-owned presets supply their quality settings. */
-	inline nlohmann::json BuiltIn(std::string_view a_name, Util::Hardware::Tier rendering = Util::Hardware::Tier::Performance)
+	inline nlohmann::json BuiltIn(std::string_view a_name, bool isVR, Util::Hardware::Tier rendering = Util::Hardware::Tier::Performance)
 	{
 		const bool automatic = a_name == "Automatic";
 		if (automatic)
@@ -101,8 +101,7 @@ namespace PerformanceProfiles
 			{ "features", { { "GrassCollision", !performance }, { "ScreenSpaceGI", a_name == Names[2] }, { "ScreenSpaceShadows", true }, { "Skylighting", !performance }, { "TerrainBlending", true }, { "Wetterness", !performance }, { "TextureStreaming", true } } },
 			{ "presets", { { "Skylighting", automatic ? "Automatic" : a_name }, { "Wetterness", automatic ? "Automatic" : a_name },
 							 { "TextureStreaming", automatic ? "Automatic" : a_name },
-							 { "ScreenSpaceGI", automatic ? "Automatic" : performance ? "AO only" :
-																						"AO + GI" } } }
+							 { "ScreenSpaceGI", automatic ? "Automatic" : PerformancePresets::ScreenSpacePreset(a_name, isVR) } } }
 		};
 	}
 
@@ -113,9 +112,9 @@ namespace PerformanceProfiles
 		nlohmann::json settings = nlohmann::json::object();
 
 		/** Resolve the base afresh, then replace only explicitly saved selections. */
-		nlohmann::json Resolve() const
+		nlohmann::json Resolve(bool isVR) const
 		{
-			auto result = BuiltIn(base);
+			auto result = BuiltIn(base, isVR);
 			for (const auto& [category, values] : choices.items())
 				for (const auto& [key, value] : values.items())
 					result[category][key] = value;
@@ -129,7 +128,7 @@ namespace PerformanceProfiles
 				a_document.size() != (a_document["version"] == 1 ? 3 : 4) ||
 				(a_document["version"] == 2 && !a_document.contains("settings")) ||
 				!a_document.contains("base") || !a_document["base"].is_string() ||
-				(a_document["base"] == "Automatic" || BuiltIn(a_document["base"].get_ref<const std::string&>()).is_null()) ||
+				(a_document["base"] == "Automatic" || BuiltIn(a_document["base"].get_ref<const std::string&>(), false).is_null()) ||
 				!a_document.contains("choices") || !ValidateChoices(a_document["choices"]))
 				return false;
 			const auto candidate = a_document.value("settings", nlohmann::json::object());

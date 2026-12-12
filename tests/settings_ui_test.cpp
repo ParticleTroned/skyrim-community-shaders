@@ -1594,6 +1594,34 @@ int main()
 		key(ImGuiKey_Enter, drawChoices);
 		require(selectedChoice == 2, "keyboard navigation skips the disabled choice and Enter selects a card");
 		std::array independentSelections{ true, false };
+		for (const float panelWidth : { 230.0f, 550.0f, 1100.0f }) {
+			int selected = -1;
+			const auto drawPresetRows = [&] {
+				ImGui::BeginChild("PresetRows", { panelWidth, 650 });
+				std::array choices{
+					MenuUI::Choice{ "automatic", "Automatic", "Choose for this hardware.", "Automatic row" },
+					MenuUI::Choice{ "performance", "Performance", "Prioritise frame time.", "Performance row" },
+					MenuUI::Choice{ "balanced", "Balanced", "Balance cost and quality.", "Balanced row" },
+					MenuUI::Choice{ "quality", "Quality", "Prioritise rendering quality.", "Quality row" },
+					MenuUI::Choice{ "user", "MyPerformance", "Your saved performance choices.", "Custom row" }
+				};
+				choices.back().startNewRow = true;
+				const int clicked = MenuUI::ChoiceCards("Preset rows", selected, choices, nullptr, true);
+				if (clicked >= 0)
+					selected = clicked;
+				ImGui::EndChild();
+			};
+			frame(drawPresetRows);
+			frame(drawPresetRows);
+			const auto automatic = Util::controls.at("Automatic row");
+			const auto quality = Util::controls.at("Quality row");
+			const auto custom = Util::controls.at("Custom row");
+			require(std::abs(custom.GetSize().x - automatic.GetSize().x) < .01f && std::abs(custom.GetSize().y - automatic.GetSize().y) < .01f &&
+						custom.Min.x == automatic.Min.x && custom.Min.y > quality.Max.y,
+				"custom preset starts a separate row with the same card size at every panel width");
+			click(custom.GetCenter(), drawPresetRows);
+			require(selected == 4, "explicit row breaks preserve the original choice index");
+		}
 		int openedFeature = -1;
 		const auto drawIndependentChoices = [&] {
 			const MenuUI::Choice choices[]{

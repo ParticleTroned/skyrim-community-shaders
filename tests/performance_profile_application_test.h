@@ -2,13 +2,26 @@
 
 #include "FeatureSettingsScope.h"
 #include "Features/TextureStreaming/Presets.h"
+#include "Menu/FeaturePresets.h"
+#include "Menu/PerformancePage.h"
 #include "Menu/PerformanceTuningController.h"
+#include "Menu/SettingsPage.h"
 #include "Presets/LookProfileState.h"
 #include "Presets/PerformancePolicy.h"
 #include "Utils/RuntimeToggle.h"
 #include <algorithm>
+#include <format>
 #include <functional>
 #include <map>
+
+namespace REL
+{
+	struct Module
+	{
+		static inline bool vr = false;
+		static bool IsVR() { return vr; }
+	};
+}
 
 struct Feature
 {
@@ -16,6 +29,7 @@ struct Feature
 	bool loaded = true, sceneOwned = false, rejectToggle = false, measurable = true, profileToggle = true, presetEnables = false;
 	bool inMenu = true;
 	int loadFailures = 0, restoreFailures = 0, restores = 0, toggleFailures = 0;
+	mutable unsigned presetReads = 0;
 	const char* profileReadOnlyReason = nullptr;
 	nlohmann::json settings{ { "enabled", true }, { "preset", "Quality" }, { "tint", 0.75 } };
 	nlohmann::json transient = nlohmann::json::object();
@@ -78,6 +92,7 @@ struct Feature
 	}
 	std::string GetPerformancePresetName() const
 	{
+		++presetReads;
 		const auto names = GetPerformancePresetNames();
 		const auto preset = settings["preset"].get<std::string>();
 		return std::ranges::find(names, preset) == names.end() ? std::string{} : preset;
@@ -276,13 +291,28 @@ inline bool PerformanceTuningRenderer::SetFeatureEnabled(Feature* feature, bool 
 
 namespace MenuUI
 {
+	struct PresetCard
+	{
+		std::string name;
+		bool enabled, selected;
+	};
+	inline std::vector<PresetCard> presetCards;
+	inline int presetClick = -1;
+	inline bool presetStyle = false;
+	inline std::string presetNotice;
+	void SectionHeading(const char*, const char*) {}
+	void PageNotice(std::string_view text, NoticeKind, std::string_view) { presetNotice = text; }
+	int ChoiceCards(const char*, int, std::span<const Choice> choices, int*, bool presets)
+	{
+		presetStyle = presets;
+		presetCards.clear();
+		for (const auto& choice : choices)
+			presetCards.push_back({ choice.title, choice.enabled, choice.selected });
+		return presetClick >= 0 && static_cast<std::size_t>(presetClick) < choices.size() && choices[presetClick].enabled ? presetClick : -1;
+	}
+
 	inline const char* GetFeatureSettingsActionBlockReason(Feature* feature) { return PerformanceTuningRenderer::busy ? "busy" : feature ? nullptr :
 		                                                                                                                                   "unavailable"; }
-	struct ActionFeedback
-	{
-		bool error = false;
-		std::string message;
-	};
 }
 struct FeatureListRenderer
 {

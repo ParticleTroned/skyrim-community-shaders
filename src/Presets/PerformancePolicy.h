@@ -15,18 +15,22 @@ namespace PerformancePresets
 
 	inline constexpr std::string_view Automatic = "Automatic";
 
+	/** VR quality tiers keep the AO-only resource contract; explicit GI presets stay available. */
+	inline std::string_view ScreenSpacePreset(std::string_view preset, bool isVR)
+	{
+		if (preset == "Performance")
+			return "AO only";
+		if (preset == "Balanced" || preset == "Quality")
+			return isVR ? "AO only" : "AO + GI";
+		return preset;
+	}
+
 	/** Resolve quality without promoting a GPU from its memory capacity. */
-	inline std::string_view Resolve(std::string_view feature, std::string_view preset, const Util::Hardware::Assessment& hardware)
+	inline std::string_view Resolve(std::string_view feature, std::string_view preset, const Util::Hardware::Assessment& hardware, bool isVR)
 	{
 		if (preset == Automatic)
 			preset = Util::Hardware::Name(feature == "TextureStreaming" ? hardware.textureMemory : hardware.rendering);
-		if (feature == "ScreenSpaceGI") {
-			if (preset == "Performance")
-				return "AO only";
-			if (preset == "Balanced" || preset == "Quality")
-				return "AO + GI";
-		}
-		return preset;
+		return feature == "ScreenSpaceGI" ? ScreenSpacePreset(preset, isVR) : preset;
 	}
 
 	/** Cache capacity follows usable host memory, including for manually selected tiers. */

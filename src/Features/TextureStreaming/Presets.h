@@ -22,6 +22,7 @@ namespace StreamingTextures
 		if (std::ranges::find(Util::Hardware::TierNames, name) == Util::Hardware::TierNames.end())
 			throw std::invalid_argument("Unknown streaming quality preset");
 		QualityPreset result;
+		result.modes = { name == "Quality", name != "Quality" };
 		result.options.excludedPaths = current.excludedPaths;
 		result.options.maximumSize = current.maximumSize;
 		result.options.ramCacheMiB = PerformancePresets::RestorationCacheMiB(hardware);

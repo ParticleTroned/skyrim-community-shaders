@@ -5,6 +5,7 @@
 #include "Menu/PerformancePage.h"
 #include "Menu/SettingsPage.h"
 #include "Presets/PerformancePolicy.h"
+#include <REL/Module.h>
 #include <algorithm>
 #include <format>
 #include <map>
@@ -16,6 +17,21 @@ namespace MenuUI::FeaturePresets
 	{
 		// Accessed by the same serialized settings/UI owner as native feature presets.
 		std::map<std::string, std::string, std::less<>> selections;
+
+		std::string SelectedPreset(Feature& feature, bool native)
+		{
+			const auto name = feature.GetShortName();
+			const auto found = selections.find(name);
+			if (found != selections.end() && found->second.empty())
+				return {};
+			const auto current = feature.GetPerformancePresetName();
+			if (found == selections.end())
+				return current;
+			const auto expected = found->second == PerformancePresets::Automatic ?
+			                          PerformancePresets::Resolve(name, found->second, *PerformancePresets::Hardware(), REL::Module::IsVR()) :
+			                          std::string_view(found->second);
+			return current == expected ? (native ? current : found->second) : std::string{};
+		}
 	}
 
 	std::vector<std::string> Names(const Feature& feature)
@@ -32,7 +48,7 @@ namespace MenuUI::FeaturePresets
 		if (std::ranges::find(names, name) == names.end())
 			return false;
 		const auto hardware = PerformancePresets::Hardware();
-		if (!feature.ApplyPerformancePreset(PerformancePresets::Resolve(feature.GetShortName(), name, *hardware)))
+		if (!feature.ApplyPerformancePreset(PerformancePresets::Resolve(feature.GetShortName(), name, *hardware, REL::Module::IsVR())))
 			return false;
 		selections[feature.GetShortName()] = name;
 		return true;
@@ -40,13 +56,7 @@ namespace MenuUI::FeaturePresets
 
 	std::string Selected(Feature& feature)
 	{
-		const auto found = selections.find(feature.GetShortName());
-		if (found == selections.end())
-			return feature.GetPerformancePresetName();
-		if (found->second.empty())
-			return {};
-		const auto hardware = PerformancePresets::Hardware();
-		return feature.GetPerformancePresetName() == PerformancePresets::Resolve(feature.GetShortName(), found->second, *hardware) ? found->second : std::string{};
+		return SelectedPreset(feature, false);
 	}
 
 	void Clear(Feature& feature) { selections[feature.GetShortName()].clear(); }
@@ -103,14 +113,11 @@ namespace MenuUI::FeaturePresets
 
 	void Draw(Feature& feature, const char* id, Description description)
 	{
-		const auto names = Names(feature);
+		const auto names = feature.GetPerformancePresetNames();
 		if (names.empty())
 			return;
 		SectionHeading("Quality preset");
-		const auto selected = Selected(feature);
-		const auto hardware = PerformancePresets::Hardware();
-		const auto automatic = std::format("{} for this hardware.",
-			PerformancePresets::Resolve(feature.GetShortName(), PerformancePresets::Automatic, *hardware));
+		const auto selected = SelectedPreset(feature, true);
 		const auto* reason = PerformancePage::FeaturePresetBlockReason(&feature);
 		struct CardText
 		{
@@ -119,8 +126,7 @@ namespace MenuUI::FeaturePresets
 		std::vector<CardText> text;
 		text.reserve(names.size());
 		for (const auto& name : names) {
-			const std::string detail = name == PerformancePresets::Automatic ? automatic :
-			                                                                   std::string(description ? description(name) : "Apply this quality preset.");
+			const std::string detail(description ? description(name) : "Apply this quality preset.");
 			text.push_back({ detail, std::format("{} Applies once; individual settings remain editable. Click again to deselect and keep its values.", detail) });
 		}
 		std::vector<Choice> choices;

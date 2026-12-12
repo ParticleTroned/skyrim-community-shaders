@@ -70,6 +70,7 @@ namespace MenuUI
 		bool selected = false;
 		ImVec4 groupColor{};
 		bool toggle = false;
+		bool startNewRow = false;  // Retains the shared card size when separating groups.
 	};
 
 	/** Returns the clicked choice index, or -1. Narrow panels stack the cards. */

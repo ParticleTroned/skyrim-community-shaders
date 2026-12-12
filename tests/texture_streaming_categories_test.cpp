@@ -562,7 +562,7 @@ namespace MenuUI::FeaturePresets
 {
 	bool Apply(Feature& feature, std::string_view name)
 	{
-		return static_cast<TextureStreaming&>(feature).ApplyPerformancePreset(PerformancePresets::Resolve("TextureStreaming", name, *PerformancePresets::Hardware()));
+		return static_cast<TextureStreaming&>(feature).ApplyPerformancePreset(PerformancePresets::Resolve("TextureStreaming", name, *PerformancePresets::Hardware(), false));
 	}
 	void Draw(Feature&, const char*, Description) {}
 }

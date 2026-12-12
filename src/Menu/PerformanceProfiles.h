@@ -1,16 +1,23 @@
 #pragma once
 
 #include "Presets/PerformancePolicy.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace PerformanceProfiles
 {
 	inline constexpr std::array<std::string_view, 5> Names{ Util::Hardware::TierNames[0], Util::Hardware::TierNames[1], Util::Hardware::TierNames[2], "MyPerformance", PerformancePresets::Automatic };
+	/** A saved profile inherits exactly one concrete tier, without resolving hardware. */
+	inline bool IsBaseTier(std::string_view name)
+	{
+		return std::ranges::find(Util::Hardware::TierNames, name) != Util::Hardware::TierNames.end();
+	}
 
 	/** Bound portable feature documents before passing them to native settings loaders. */
 	inline bool ValidateSettings(const nlohmann::json& value, unsigned depth = 0)
@@ -90,7 +97,7 @@ namespace PerformanceProfiles
 		const bool automatic = a_name == "Automatic";
 		if (automatic)
 			a_name = Util::Hardware::TierNames[static_cast<unsigned>(rendering)];
-		if (a_name != Names[0] && a_name != Names[1] && a_name != Names[2])
+		if (!IsBaseTier(a_name))
 			return nullptr;
 		const bool performance = a_name == Names[0];
 		const unsigned qualityMode = performance ? 4 : a_name == Names[1] ? 3 :
@@ -120,23 +127,31 @@ namespace PerformanceProfiles
 					result[category][key] = value;
 			return result;
 		}
-		/** Reject an invalid document atomically, retaining the last valid profile. */
-		bool Load(const nlohmann::json& a_document)
+		/** Check supported formats without copying snapshots or resolving a base preset. */
+		static bool Validate(const nlohmann::json& a_document)
 		{
 			if (!a_document.is_object() || !a_document.contains("version") ||
 				!a_document["version"].is_number_integer() || (a_document["version"] != 1 && a_document["version"] != 2) ||
 				a_document.size() != (a_document["version"] == 1 ? 3 : 4) ||
 				(a_document["version"] == 2 && !a_document.contains("settings")) ||
 				!a_document.contains("base") || !a_document["base"].is_string() ||
-				(a_document["base"] == "Automatic" || BuiltIn(a_document["base"].get_ref<const std::string&>(), false).is_null()) ||
+				!IsBaseTier(a_document["base"].get_ref<const std::string&>()) ||
 				!a_document.contains("choices") || !ValidateChoices(a_document["choices"]))
 				return false;
-			const auto candidate = a_document.value("settings", nlohmann::json::object());
-			if (!ValidateSnapshot(candidate))
+			const auto snapshot = a_document.find("settings");
+			return snapshot == a_document.end() || ValidateSnapshot(*snapshot);
+		}
+		/** Reject an invalid document atomically, retaining the last valid profile. */
+		bool Load(const nlohmann::json& a_document)
+		{
+			if (!Validate(a_document))
 				return false;
-			base = a_document["base"].get<std::string>();
-			choices = a_document["choices"];
-			settings = candidate;
+			UserProfile candidate;
+			candidate.base = a_document["base"].get<std::string>();
+			candidate.choices = a_document["choices"];
+			if (const auto snapshot = a_document.find("settings"); snapshot != a_document.end())
+				candidate.settings = *snapshot;
+			*this = std::move(candidate);
 			return true;
 		}
 		nlohmann::json Save() const { return { { "version", 2 }, { "base", base }, { "choices", choices }, { "settings", settings } }; }

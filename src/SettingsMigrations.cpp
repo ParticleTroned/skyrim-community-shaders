@@ -10,6 +10,25 @@
 #include <utility>
 #include <vector>
 
+bool SettingsMigrations::PrepareUserSettingsLayer(nlohmann::json& a_layer, std::string& a_error)
+{
+	a_error.clear();
+	if (!a_layer.is_object()) {
+		a_error = "Settings must be a JSON object.";
+		return false;
+	}
+	try {
+		auto converted = a_layer;
+		MigrateEditorSettingsRootLayer(converted);
+		MigrateAdaptiveBalanceRootLayer(converted, true);
+		a_layer.swap(converted);
+		return true;
+	} catch (const std::exception& failure) {
+		a_error = failure.what();
+		return false;
+	}
+}
+
 bool SettingsMigrations::MatchesJsonSchema(const nlohmann::json& a_value, const nlohmann::json& a_schema)
 {
 	if (a_schema.is_number())

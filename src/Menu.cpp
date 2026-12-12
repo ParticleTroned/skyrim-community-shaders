@@ -653,6 +653,12 @@ void Menu::ClearSettingsSaveResult()
 	settingsSaveMessageIsError = false;
 }
 
+void Menu::AcceptSavedProfileMetadata(const json& a_settings)
+{
+	if (settingsDirtyBaselineInitialized && a_settings.contains("Presets"))
+		settingsDirtyBaseline["Presets"] = a_settings.at("Presets");
+}
+
 void Menu::AcceptCurrentFeatureSettingsAsClean(const std::string& a_featureSettingsName)
 {
 	if (a_featureSettingsName.empty() || !EnsureSettingsDirtyBaseline())

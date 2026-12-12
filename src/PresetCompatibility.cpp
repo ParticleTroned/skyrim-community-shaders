@@ -1,4 +1,7 @@
 #include "PresetCompatibility.h"
+#include "Menu/PerformanceProfiles.h"
+#include "Presets/LookProfileState.h"
+#include "SettingsMigrations.h"
 
 #include <nlohmann/json.hpp>
 
@@ -38,11 +41,16 @@ namespace
 
 	std::optional<Version> ParseVersion(std::string_view a_value, bool a_requireRuntime)
 	{
-		if (a_value.starts_with("CSX "))
+		if (a_value.starts_with("CSX ")) {
+			if (!a_requireRuntime)
+				return std::nullopt;
 			a_value.remove_prefix(4);
+		}
 
 		std::string_view runtime;
 		if (const auto separator = a_value.find('-'); separator != std::string_view::npos) {
+			if (!a_requireRuntime)
+				return std::nullopt;
 			runtime = a_value.substr(separator + 1);
 			a_value = a_value.substr(0, separator);
 		}
@@ -65,28 +73,32 @@ namespace
 		return Version{ *major, *minor, std::string(runtime) };
 	}
 
-	bool IsCompatibleLegacyPreset(const PresetCompatibility::Evaluation& a_evaluation, const Version& a_current)
+	std::string ValidateSettingsFormat(const nlohmann::json& settings)
 	{
-		// Older bundled presets use current loaders and defaults for added optional fields.
-		if (a_current.major != 3 || (a_current.minor != 20 && a_current.minor != 21) || a_current.runtime != "VR")
-			return false;
-		if (a_evaluation.presetId != "csx-unified-performance" &&
-			a_evaluation.presetId != "csx-unified-balanced" &&
-			a_evaluation.presetId != "csx-unified-quality") {
-			return a_current.minor == 21 && a_evaluation.settingsContractRevision == 34 &&
-			       a_evaluation.minimumVersion == "3.21" && a_evaluation.maximumVersionExclusive == "3.22" &&
-			       (a_evaluation.presetId == "csx-amd-performance" || a_evaluation.presetId == "csx-amd-balanced" ||
-					   a_evaluation.presetId == "csx-amd-quality" || a_evaluation.presetId == "csx-nvidia-performance" ||
-					   a_evaluation.presetId == "csx-nvidia-balanced" || a_evaluation.presetId == "csx-nvidia-quality" ||
-					   a_evaluation.presetId == "csx-nvidia-hoshipa-vr-stabilizer");
+		if (!settings.is_object())
+			return "Settings must be a JSON object.";
+		if (const auto version = settings.find("Version"); version != settings.end() && !version->is_string())
+			return "Settings Version must be a string.";
+		const std::string_view objectSections[]{ "Menu", "General", "Advanced", "Disable at Boot", "Replace Original Shaders",
+			"Performance Selection", "Upscaling", "VR", "Reverse Z", SettingsMigrations::kEditorSettingsName,
+			SettingsMigrations::kLegacyEditorSettingsName, SettingsMigrations::kAdaptiveBalanceSettingsName,
+			SettingsMigrations::kLegacyAdaptiveBalanceSettingsName, SettingsMigrations::kLegacyAdaptiveBrightnessSettingsName,
+			SettingsMigrations::kCSUtilitySettingsName, SettingsMigrations::kOSUtilitySettingsName };
+		for (const auto section : objectSections) {
+			const auto value = settings.find(section);
+			if (value == settings.end() || value->is_object())
+				continue;
+			// The editor has no serialized settings; shipped presets contain null.
+			if (value->is_null() && (section == SettingsMigrations::kEditorSettingsName || section == SettingsMigrations::kLegacyEditorSettingsName))
+				continue;
+			return std::format("Settings section '{}' must be an object before it can be loaded or converted.", section);
 		}
-		return ((a_evaluation.settingsContractRevision == 5 || a_evaluation.settingsContractRevision == 8) &&
-				   a_evaluation.minimumVersion == "3.19" && a_evaluation.maximumVersionExclusive == "3.20") ||
-		       ((a_evaluation.settingsContractRevision >= 8 && a_evaluation.settingsContractRevision <= 15) &&
-				   a_evaluation.minimumVersion == "3.20" && a_evaluation.maximumVersionExclusive == "3.21") ||
-		       (a_current.minor == 21 && (a_evaluation.settingsContractRevision >= 15 && a_evaluation.settingsContractRevision <= 39) &&
-				   a_evaluation.minimumVersion == "3.21" &&
-				   a_evaluation.maximumVersionExclusive == "3.22");
+		std::string error;
+		if (!Presets::ValidateSavedLookSchema(settings, error))
+			return error;
+		if (const auto profile = settings.find("Performance Profiles"); profile != settings.end() && !PerformanceProfiles::UserProfile::Validate(*profile))
+			return "The saved performance profile format is invalid or unsupported.";
+		return {};
 	}
 
 	bool IsSha256(std::string_view a_value)
@@ -101,12 +113,12 @@ namespace
 	}
 
 	PresetCompatibility::Evaluation Reject(
-		PresetCompatibility::Evaluation a_evaluation,
+		PresetCompatibility::Evaluation&& a_evaluation,
 		std::string a_message)
 	{
 		a_evaluation.disposition = PresetCompatibility::Disposition::kRejected;
 		a_evaluation.message = std::move(a_message);
-		return a_evaluation;
+		return std::move(a_evaluation);
 	}
 }
 
@@ -116,10 +128,26 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 {
 	Evaluation evaluation;
 	evaluation.currentVersion = std::string(a_currentVersionLabel);
+	if (const auto error = ValidateSettingsFormat(a_settings); !error.empty())
+		return Reject(std::move(evaluation), error);
+	if (const auto format = a_settings.find(kUserFormatKey); format != a_settings.end()) {
+		const auto current = ParseVersion(a_currentVersionLabel, true);
+		if (!format->is_object() || !format->contains("version") || !(*format)["version"].is_number_unsigned() ||
+			(*format)["version"].get<std::uint64_t>() != kUserFormatVersion ||
+			!format->contains("settingsRevision") || !(*format)["settingsRevision"].is_number_unsigned() ||
+			(*format)["settingsRevision"].get<std::uint64_t>() == 0 ||
+			(*format)["settingsRevision"].get<std::uint64_t>() > kSettingsContractRevision ||
+			!current || format->value("runtime", nlohmann::json{}) != current->runtime)
+			return Reject(std::move(evaluation), "Saved settings format or runtime is not supported by this build.");
+		evaluation.settingsContractRevision = (*format)["settingsRevision"].get<std::uint32_t>();
+		evaluation.targetRuntime = current->runtime;
+	}
 
 	const auto contractIt = a_settings.find(kSettingsKey);
 	if (contractIt == a_settings.end()) {
-		evaluation.message = "Settings file has no preset compatibility marker; accepted as a legacy or user-authored configuration.";
+		evaluation.message = a_settings.contains(kUserFormatKey) ?
+		                         "User-owned settings accepted; source preset metadata is retained only as provenance." :
+		                         "Settings file has no preset compatibility marker; accepted as a legacy or user-authored configuration.";
 		return evaluation;
 	}
 	if (!contractIt->is_object())
@@ -201,44 +229,49 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 				current->runtime));
 	}
 
-	const bool compatibleLegacyPreset = IsCompatibleLegacyPreset(evaluation, *current);
-	if (evaluation.settingsContractRevision != kSettingsContractRevision && !compatibleLegacyPreset) {
+	if (evaluation.settingsContractRevision == 0 || evaluation.settingsContractRevision > kSettingsContractRevision) {
 		return Reject(
 			std::move(evaluation),
 			std::format(
-				"Preset settings contract revision {} is not supported by this build (supported: {}).",
+				"Preset settings contract revision {} is invalid or newer than this build supports (latest: {}).",
 				evaluation.settingsContractRevision,
 				kSettingsContractRevision));
 	}
 
 	const Version currentWithoutRuntime{ current->major, current->minor, {} };
-	if ((currentWithoutRuntime < *minimum || currentWithoutRuntime >= *maximum) &&
-		!compatibleLegacyPreset) {
+	if (currentWithoutRuntime < *minimum) {
 		return Reject(
 			std::move(evaluation),
 			std::format(
-				"Preset {} {} requires CSX {} >= {} and < {}; loaded build is {}.",
+				"Preset {} {} requires at least CSX {} {}; loaded build is {}.",
 				evaluation.presetId,
 				evaluation.presetVersion,
 				evaluation.targetRuntime,
 				evaluation.minimumVersion,
-				evaluation.maximumVersionExclusive,
 				evaluation.currentVersion));
 	}
 
 	evaluation.disposition = Disposition::kCompatible;
 	evaluation.message = std::format(
-		"Preset {} {} is compatible with {}.",
+		"Preset {} {} has a supported settings format for {}; older revisions use the existing settings conversions.",
 		evaluation.presetId,
 		evaluation.presetVersion,
 		evaluation.currentVersion);
 	return evaluation;
 }
 
+bool PresetCompatibility::NeedsUserMigration(const nlohmann::json& settings)
+{
+	const auto format = settings.find(kUserFormatKey);
+	return settings.contains(kSettingsKey) || format == settings.end() || !format->is_object() ||
+	       format->value("version", nlohmann::json{}) != kUserFormatVersion ||
+	       format->value("settingsRevision", nlohmann::json{}) != kSettingsContractRevision;
+}
+
 bool PresetCompatibility::PrepareUserSave(
 	nlohmann::json& a_settings,
 	std::string_view a_currentVersionLabel,
-	bool a_fullSave,
+	bool a_migrate,
 	std::string& o_error)
 {
 	o_error.clear();
@@ -251,10 +284,17 @@ bool PresetCompatibility::PrepareUserSave(
 		o_error = evaluation.message;
 		return false;
 	}
-	if (a_fullSave) {
-		// A full save belongs to the user; a distributed preset's version gate
-		// must not keep restricting a configuration serialized by this build.
+	if (a_migrate) {
+		const auto current = ParseVersion(a_currentVersionLabel, true);
+		if (!current) {
+			o_error = "This CSX build has an unrecognized version label.";
+			return false;
+		}
+		if (const auto source = a_settings.find(kSettingsKey); source != a_settings.end())
+			a_settings[std::string(kSourcePresetKey)] = *source;
 		a_settings.erase(std::string(kSettingsKey));
+		a_settings[std::string(kUserFormatKey)] = { { "version", kUserFormatVersion },
+			{ "settingsRevision", kSettingsContractRevision }, { "runtime", current->runtime } };
 		a_settings["Version"] = a_currentVersionLabel;
 	}
 	return true;

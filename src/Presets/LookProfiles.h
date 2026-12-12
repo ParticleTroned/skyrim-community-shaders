@@ -19,6 +19,14 @@ namespace Presets
 		void SaveSelection(Json& settings) const;
 		/** Converts appearance to edits relative to the active pack without changing other fields. */
 		bool PrepareSave(Json& settings, std::string& error, Feature* feature = nullptr) const;
+		/** Retains the loaded saved state so migration never captures unrelated pending edits. */
+		void StageLegacySettings(const Json& source, const Json& effective);
+		/** Keeps the migration baseline synchronized with this session's narrow preference saves. */
+		void AcceptLegacySettingsPatch(const Json& previous, const Json& saved);
+		/** Seeds the first legacy save from its saved state, rejecting a replaced source file. */
+		bool PrepareLegacySave(Json& settings, std::string& error) const;
+		/** Adopts successfully written profile metadata without reloading any feature values. */
+		bool AcceptSavedSettings(const Json& settings, std::string& error);
 		bool IsManaged() const { return managed; }
 		/** Explicit default restoration clears pack ownership while retaining the new save contract. */
 		void OnDefaultsRestored();
@@ -54,6 +62,8 @@ namespace Presets
 		Json Schemas() const;
 		bool Apply(const Json& candidate, std::string& error);
 		Json Appearance(const Json& values) const;
+		Json DocumentAppearance(const Json& settings) const;
+		void PreparePersonalSettings(Json& settings, Feature* onlyFeature) const;
 		Json BuildBase(const std::vector<LookPack>& packs) const;
 		bool Change(const std::vector<LookPack>& packs, bool resetEdits, std::string& error);
 		Json factory = Json::object();
@@ -61,6 +71,8 @@ namespace Presets
 		Json activeBase = Json::object();
 		std::vector<LookPack> selected;
 		Json savedSelection = Json::object();
+		Json legacySource;
+		Json legacySavedSettings;
 		bool managed = false;
 		bool ready = false;
 		std::string loadError;

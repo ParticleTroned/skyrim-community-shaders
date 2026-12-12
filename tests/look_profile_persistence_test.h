@@ -92,6 +92,8 @@ struct SceneSettingsManager
 	}
 	Json ExportLookLayer() const { return state.layer; }
 	Json SerializeLookEdits() const { return state.edits; }
+	Json savedEdits = Json::array();
+	Json ReadSavedLookEdits() const { return savedEdits; }
 	void UpdateBaseSettings(const std::string&, const Json&) {}
 	void LoadLookEdits(const Json& edits, const Json&) { state.edits = edits; }
 };
@@ -214,6 +216,93 @@ namespace logger
 }
 
 #include "look_profiles_under_test.h"
+
+void TestLegacyProfileMigration()
+{
+	auto* feature = Feature::GetFeatureList().front();
+	auto* scenes = SceneSettingsManager::GetSingleton();
+	const auto originalSettings = feature->settings;
+	const auto originalScenes = scenes->state;
+	Presets::LookProfiles profile;
+	profile.CaptureFactorySettings();
+	const Json source{ { "Skylighting", feature->settings }, { "Other", { { "enabled", false }, { "quality", 2 } } },
+		{ "Unavailable", { { "custom", 0 } } } };
+	profile.Load(Json::object(), source);
+	profile.StageLegacySettings(source, source);
+	auto preferenceSave = source;
+	preferenceSave["Menu"] = { { "FirstTimeSetupCompleted", true } };
+	profile.AcceptLegacySettingsPatch(source, preferenceSave);
+	auto preferenceDraft = preferenceSave;
+	std::string error;
+	Require(profile.PrepareLegacySave(preferenceDraft, error) && preferenceDraft["Menu"]["FirstTimeSetupCompleted"] == true,
+		"narrow startup preference saves remain in the legacy migration baseline");
+	profile.StageLegacySettings(source, source);
+	const auto beforeDiffuse = feature->settings;
+	feature->settings["MinDiffuseVisibility"] = .75f;
+	profile.RecordUserEdits("Skylighting", beforeDiffuse, feature->settings);
+	feature->settings["MinDiffuseVisibility"] = .87f;
+	auto beforeManual = feature->settings;
+	beforeManual["MinSpecularVisibility"] = .9f;
+	profile.RecordUserEdits("Skylighting", beforeManual, feature->settings);
+	globals::state->pbrMetalReflectionScale = .2f;
+	scenes->savedEdits = Json::array({ Json{ { "feature", "Other" }, { "setting", "value" }, { "value", .4 }, { "paused", true } } });
+	scenes->state.edits = Json::array({ Json{ { "feature", "Other" }, { "setting", "value" }, { "value", .9 }, { "paused", false } } });
+	auto changed = source;
+	changed["Other"]["quality"] = 3;
+	Require(!profile.PrepareLegacySave(changed, error) && changed["Other"]["quality"] == 3,
+		"migration cannot overwrite a source replaced after loading");
+	changed["Presets"] = { { "csxLookSchema", 2 } };
+	Require(!profile.PrepareLegacySave(changed, error) && changed["Presets"]["csxLookSchema"] == 2,
+		"an externally installed profile schema cannot bypass legacy source protection");
+	auto saved = source;
+	Require(profile.PrepareLegacySave(saved, error), "legacy saved baseline prepares");
+	saved["Skylighting"] = feature->settings;
+	Require(profile.PrepareSave(saved, error, feature), "first feature save creates the current profile layout");
+	Require(saved["Presets"]["csxLookSchema"] == 1 && saved["Presets"]["activePackId"] == "" &&
+				saved["Other"] == source["Other"] && saved["Unavailable"] == source["Unavailable"] && !saved.contains("Advanced"),
+		"migration preserves unrelated saved values and does not capture an unsaved core edit");
+	Require(saved["Presets"]["csxInteriorEdits"] == scenes->savedEdits,
+		"a feature save migrates other features' saved interior entries without their unsaved edits");
+	Require(saved["Presets"]["csxProfiles"][""]["manualEdits"]["Skylighting"]["MinSpecularVisibility"] == feature->settings["MinSpecularVisibility"],
+		"a legacy manual choice equal to its baseline retains explicit ownership");
+	Require(saved["Presets"]["csxProfiles"][""]["manualEdits"]["Skylighting"]["MinDiffuseVisibility"] == .87f,
+		"migration refreshes owned values changed through another settings path");
+	Require(!profile.IsManaged(), "preparing migration cannot commit runtime ownership before the file write");
+	Require(profile.AcceptSavedSettings(saved, error) && profile.IsManaged() && scenes->state.edits[0]["value"] == .9,
+		"successful save adopts metadata without changing pending scene edits");
+	const auto firstSave = saved;
+	Require(profile.PrepareSave(saved, error, feature) && saved == firstSave, "second feature save is stable");
+	for (Feature* owner : { feature, static_cast<Feature*>(nullptr) }) {
+		auto future = saved;
+		future["Presets"]["csxLookSchema"] = 2;
+		const auto originalFuture = future;
+		Require(!profile.PrepareSave(future, error, owner) && future == originalFuture,
+			"feature and global saves protect a newer profile installed after loading");
+	}
+	feature->settings = originalSettings;
+	globals::state->pbrMetalReflectionScale = 1.f;
+	Presets::LookProfiles restored;
+	restored.CaptureFactorySettings();
+	restored.Load(Json::object(), saved);
+	Require(restored.GetLoadError().empty() && feature->settings["MinDiffuseVisibility"] == .87f &&
+				globals::state->pbrMetalReflectionScale == 1.f && scenes->state.edits == scenes->savedEdits,
+		"reloading migration restores the saved feature and saved scenes, not unrelated unsaved values");
+	feature->settings = originalSettings;
+	scenes->state = originalScenes;
+	scenes->savedEdits = Json::array();
+	feature->loaded = false;
+	Presets::LookProfiles unavailable;
+	unavailable.CaptureFactorySettings();
+	auto unavailableSource = source;
+	unavailableSource["Skylighting"]["MinDiffuseVisibility"] = "retained unavailable schema";
+	unavailable.Load(Json::object(), unavailableSource);
+	unavailable.StageLegacySettings(unavailableSource, unavailableSource);
+	auto unavailableSave = unavailableSource;
+	Require(unavailable.PrepareSave(unavailableSave, error) && unavailableSave["Skylighting"] == unavailableSource["Skylighting"] &&
+				!unavailableSave["Presets"]["csxProfiles"][""]["edits"].contains("Skylighting"),
+		"unavailable settings remain opaque until their native loader can validate or migrate them");
+	feature->loaded = true;
+}
 
 void TestProfilePersistence(const std::filesystem::path& root)
 {

@@ -180,6 +180,8 @@ namespace SettingsMigrations
 	bool MigrateAdaptiveBalanceRootLayer(
 		nlohmann::json& a_layer,
 		bool a_forceLegacyWaterAppearance = false);
+	/** Converts a user source atomically; rejected values retain the entire original layer. */
+	bool PrepareUserSettingsLayer(nlohmann::json& a_layer, std::string& a_error);
 
 	// Marks explicit profile water values in one source layer before it is merged.
 	// The marker is consumed during Adaptive Balance's legacy migration and is not

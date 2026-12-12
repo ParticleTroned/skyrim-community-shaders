@@ -460,6 +460,7 @@ try {
 	document["profile"]["choices"] = { { "appearance", { { "brightness", 2 } } } };
 	Require(!ReadExport(document, imported) && imported.Save() == previous, "performance exchange rejects visual settings atomically");
 	TestProfilePersistence(root);
+	TestLegacyProfileMigration();
 	LookSceneJsonTests::Run();
 	std::cout << "Visuals pack, ownership, scene and exchange tests passed\n";
 	return 0;

@@ -51,7 +51,25 @@ int main(int argc, char** argv)
 	std::filesystem::create_directories(users);
 	auto& manager = *SettingsOverrideManager::GetSingleton();
 	const std::string adaptive = "AdaptiveBrightness";
-	if (test == "automatic-default-eligibility") {
+	if (test == "user-layer-conversion") {
+		const json editor = { { "enabled", false }, { "unknown", nullptr } };
+		const json upscaling = { { "upscaleMethod", 2 }, { "qualityMode", 1 } };
+		const json extension = { false, 0, nullptr };
+		json layer = { { "CS Editor", editor }, { "CS Utility", Legacy() },
+			{ "Upscaling", upscaling }, { "Unknown extension", extension } };
+		std::string error = "stale error";
+		Check(SettingsMigrations::PrepareUserSettingsLayer(layer, error) && error.empty(), "Supported user conversions failed");
+		Check(!layer.contains("CS Editor") && layer.at("CSX Editor") == editor, "Editor conversion lost saved values");
+		Check(!layer.contains("CS Utility") && layer.at("Visuals").at("depthOfField") == Legacy(), "User conversion lost legacy visual settings");
+		Check(layer.at("Upscaling") == upscaling && layer.at("Unknown extension") == extension, "User conversion changed unrelated choices");
+		const auto converted = layer;
+		Check(SettingsMigrations::PrepareUserSettingsLayer(layer, error) && layer == converted, "User conversion is not idempotent");
+		for (const auto& invalid : { json(nullptr), json(false), json::array() }) {
+			layer = invalid;
+			Check(!SettingsMigrations::PrepareUserSettingsLayer(layer, error) && !error.empty() && layer == invalid,
+				"Rejected source changed during user conversion");
+		}
+	} else if (test == "automatic-default-eligibility") {
 		Check(manager.DiscoverOverrides() == 0 && !manager.HasDiscoveryFailed(), "Empty discovery must allow fresh hardware defaults");
 		for (const auto& source : { json::object(), json(42), json{ { "value", 7 } },
 				 json{ { "value", 7 }, { "_metadata", { { "enabled", false } } } } }) {

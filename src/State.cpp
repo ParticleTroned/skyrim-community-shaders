@@ -1497,6 +1497,7 @@ void State::Load(
 	Presets::LookProfiles::Get().CaptureFactorySettings();
 	json settings = json::object();
 	json profileUserSettings = json::object();
+	json originalUserSettings;
 	bool errorDetected = false;
 	auto settingsUserReadResult = Util::FileHelpers::JsonFileReadResult::Error;
 	bool presetOverridesApplied = false;
@@ -1588,6 +1589,7 @@ void State::Load(
 		json userSettings;
 		settingsUserReadResult = tryLoadConfig(configPath, userSettings);
 		if (settingsUserReadResult == Util::FileHelpers::JsonFileReadResult::Success) {
+			originalUserSettings = userSettings;
 			auto presetCompatibility = PresetCompatibility::Evaluate(userSettings, Plugin::VERSION_LABEL);
 			PresetCompatibility::Publish(presetCompatibility);
 			if (!presetCompatibility.ShouldApply()) {
@@ -1598,7 +1600,6 @@ void State::Load(
 			} else {
 				if (presetCompatibility.disposition == PresetCompatibility::Disposition::kCompatible)
 					logger::info("Accepted marked preset: {}", presetCompatibility.message);
-				canonicalizeConfig(configPath, userSettings);
 				const auto adaptiveBalanceIt = userSettings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
 				const bool userDefinedAdaptiveBalance =
 					(adaptiveBalanceIt != userSettings.end() && adaptiveBalanceIt->is_object()) ||
@@ -1606,34 +1607,41 @@ void State::Load(
 						const auto legacy = userSettings.find(name.data());
 						return legacy != userSettings.end() && legacy->is_object();
 					});
-				SettingsMigrations::MigrateEditorSettingsRootLayer(userSettings);
-				SettingsMigrations::MigrateAdaptiveBalanceRootLayer(userSettings, true);
-				if (const auto sourceAdaptiveIt = userSettings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
-					sourceAdaptiveIt != userSettings.end() && SettingsMigrations::HasForcedLegacyWaterAppearance(*sourceAdaptiveIt)) {
-					if (auto targetAdaptiveIt = settings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
-						targetAdaptiveIt != settings.end())
-						SettingsMigrations::ClearExplicitAdaptiveBalanceWaterProfiles(*targetAdaptiveIt);
-				}
-				if (auto adaptiveIt = userSettings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
-					adaptiveIt != userSettings.end())
-					SettingsMigrations::MarkExplicitAdaptiveBalanceWaterProfiles(*adaptiveIt);
-				profileUserSettings = userSettings;
-				for (const auto& [key, value] : userSettings.items()) {
-					if (Util::Settings::OverlayCoreSettings(settings, key, value))
-						continue;
-					auto existingIt = settings.find(key);
-					if (!userDefinedAdaptiveBalance &&
-						key == SettingsMigrations::kAdaptiveBalanceSettingsName &&
-						existingIt != settings.end() && existingIt->is_object() && value.is_object()) {
-						// Migration can synthesize a partial destination section in an
-						// otherwise-CSUtility-only user file. Overlay that patch so it does
-						// not replace richer Adaptive Balance defaults from Settings.json.
-						existingIt->merge_patch(value);
-					} else {
-						settings[key] = value;
+				std::string conversionError;
+				if (!SettingsMigrations::PrepareUserSettingsLayer(userSettings, conversionError)) {
+					presetCompatibility.disposition = PresetCompatibility::Disposition::kRejected;
+					presetCompatibility.message = "Settings conversion failed: " + conversionError;
+					PresetCompatibility::Publish(presetCompatibility);
+					logger::error("Rejected user settings without modifying {}: {}", configPath.string(), presetCompatibility.message);
+				} else {
+					if (!PresetCompatibility::NeedsUserMigration(originalUserSettings))
+						canonicalizeConfig(configPath, originalUserSettings);
+					if (const auto sourceAdaptiveIt = userSettings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
+						sourceAdaptiveIt != userSettings.end() && SettingsMigrations::HasForcedLegacyWaterAppearance(*sourceAdaptiveIt)) {
+						if (auto targetAdaptiveIt = settings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
+							targetAdaptiveIt != settings.end())
+							SettingsMigrations::ClearExplicitAdaptiveBalanceWaterProfiles(*targetAdaptiveIt);
 					}
+					if (auto adaptiveIt = userSettings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
+						adaptiveIt != userSettings.end())
+						SettingsMigrations::MarkExplicitAdaptiveBalanceWaterProfiles(*adaptiveIt);
+					profileUserSettings = userSettings;
+					for (const auto& [key, value] : userSettings.items()) {
+						if (Util::Settings::OverlayCoreSettings(settings, key, value))
+							continue;
+						auto existingIt = settings.find(key);
+						if (!userDefinedAdaptiveBalance &&
+							key == SettingsMigrations::kAdaptiveBalanceSettingsName &&
+							existingIt != settings.end() && existingIt->is_object() && value.is_object()) {
+							// Legacy utility-only sources produce a partial visual patch;
+							// overlay it to retain richer defaults from Settings.json.
+							existingIt->merge_patch(value);
+						} else {
+							settings[key] = value;
+						}
+					}
+					logger::info("Applied user settings from: {}", configPath.string());
 				}
-				logger::info("Applied user settings from: {}", configPath.string());
 			}
 		} else if (settingsUserReadResult == Util::FileHelpers::JsonFileReadResult::NotFound) {
 			PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
@@ -1780,6 +1788,12 @@ void State::Load(
 		WeatherManager::GetSingleton()->NotifyUserSettingsChanged();
 
 		Presets::LookProfiles::Get().Load(profileDefaults, profileUserSettings);
+		if (originalUserSettings.is_object() && PresetCompatibility::GetPublished().ShouldApply() &&
+			!Presets::LookProfiles::Get().IsManaged()) {
+			auto savedBaseline = originalUserSettings;
+			SaveToJson(savedBaseline, false);
+			Presets::LookProfiles::Get().StageLegacySettings(originalUserSettings, savedBaseline);
+		}
 		const auto currentVersion = std::string{ Plugin::VERSION_LABEL };
 		const auto versionIt = settings.find("Version");
 		if (versionIt == settings.end() || !versionIt->is_string() || versionIt->get<std::string>() != currentVersion) {
@@ -2054,6 +2068,7 @@ bool State::SaveSettingsPatch(const json& a_patch, std::string& a_error)
 			return false;
 		if (!PresetCompatibility::PrepareUserSave(saved, Plugin::VERSION_LABEL, false, a_error))
 			return false;
+		const auto previous = saved;
 		bool changed = false;
 		for (const auto& [section, values] : a_patch.items()) {
 			if (saved.contains(section) && !saved.at(section).is_object()) {
@@ -2068,7 +2083,12 @@ bool State::SaveSettingsPatch(const json& a_patch, std::string& a_error)
 				}
 			}
 		}
-		return !changed || SettingsSerialization::WriteFileAtomic(configPath, saved, a_error);
+		if (!changed)
+			return true;
+		if (!SettingsSerialization::WriteFileAtomic(configPath, saved, a_error))
+			return false;
+		Presets::LookProfiles::Get().AcceptLegacySettingsPatch(previous, saved);
+		return true;
 	} catch (const std::exception& error) {
 		a_error = error.what();
 	} catch (...) {
@@ -2109,9 +2129,7 @@ bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 	const auto readResult = Util::FileHelpers::ReadJsonFile(configPath, existingSettings, readError);
 	if (readResult == Util::FileHelpers::JsonFileReadResult::Success) {
 		if (existingSettings.is_object()) {
-			settings = std::move(existingSettings);
-			if (!a_feature)
-				SettingsMigrations::MigrateEditorSettingsRootLayer(settings);
+			settings = existingSettings;
 		} else {
 			return reportFailure(
 				std::format("Refusing to overwrite config which is not a JSON object: {}", configPath.string()),
@@ -2126,6 +2144,22 @@ bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 	}
 
 	try {
+		if (a_configMode == ConfigMode::USER &&
+			!PresetCompatibility::PrepareUserSave(settings, Plugin::VERSION_LABEL, false, readError))
+			return reportFailure(readError, "Settings were not saved: " + readError);
+		json upgradedPerformance;
+		if (a_configMode == ConfigMode::USER && settings.contains("Performance Profiles") && settings["Performance Profiles"]["version"] == 1) {
+			PerformanceProfiles::UserProfile savedPerformance;
+			if (!savedPerformance.Load(settings.at("Performance Profiles")))
+				throw std::invalid_argument("The saved performance profile format is invalid or unsupported.");
+			upgradedPerformance = savedPerformance.Save();
+		}
+		if (a_configMode == ConfigMode::USER && !Presets::LookProfiles::Get().PrepareLegacySave(settings, readError))
+			return reportFailure(readError, readError);
+		SettingsMigrations::MigrateEditorSettingsRootLayer(settings);
+		SettingsMigrations::MigrateAdaptiveBalanceRootLayer(settings);
+		if (upgradedPerformance.is_object() && settings.at("Performance Profiles").value("version", json{}) == 1)
+			settings["Performance Profiles"] = std::move(upgradedPerformance);
 		if (a_feature) {
 			if (FeatureSettingsScope::Includes(a_feature->GetName(), FeatureSettingsScope::kReverseZ))
 				SettingsMigrations::MigrateReverseZStartup(settings);
@@ -2155,14 +2189,18 @@ bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 	std::string writeError;
 	try {
 		if (a_configMode == ConfigMode::USER &&
-			!PresetCompatibility::PrepareUserSave(settings, Plugin::VERSION_LABEL, !a_feature, writeError))
+			!PresetCompatibility::PrepareUserSave(settings, Plugin::VERSION_LABEL, true, writeError))
 			return reportFailure(writeError, "Settings were not saved: " + writeError);
 		if (a_configMode == ConfigMode::USER && !Presets::LookProfiles::Get().PrepareSave(settings, writeError, a_feature))
 			return reportFailure(writeError, writeError);
 	} catch (const std::exception& error) {
 		return reportFailure(error.what(), "Settings were not saved because the Visuals profile could not be collected.");
 	}
-	if (!SettingsSerialization::WriteFileAtomic(configPath, settings, writeError)) {
+	const bool migrating = a_configMode == ConfigMode::USER && readResult == Util::FileHelpers::JsonFileReadResult::Success &&
+	                       PresetCompatibility::NeedsUserMigration(existingSettings);
+	const bool written = migrating ? SettingsSerialization::WriteMigratedFileAtomic(configPath, existingSettings, settings, writeError) :
+	                                 SettingsSerialization::WriteFileAtomic(configPath, settings, writeError);
+	if (!written) {
 		return reportFailure(
 			std::format("Failed to save settings to {}: {}", configPath.string(), writeError),
 			std::format("Settings were not saved to {}: {}", configName, writeError));
@@ -2170,6 +2208,11 @@ bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 
 	if (a_configMode == ConfigMode::USER) {
 		PresetCompatibility::Publish(PresetCompatibility::Evaluate(settings, Plugin::VERSION_LABEL));
+		const bool adoptingProfile = !Presets::LookProfiles::Get().IsManaged();
+		if (!Presets::LookProfiles::Get().AcceptSavedSettings(settings, writeError))
+			return reportFailure(writeError, "Settings were written, but their profile metadata could not be adopted. Reload settings: " + writeError);
+		if (adoptingProfile && globals::menu)
+			globals::menu->AcceptSavedProfileMetadata(settings);
 		std::vector<std::string> postSaveFailures;
 		for (auto* feature : Feature::GetFeatureList()) {
 			if (!feature->loaded || (a_feature && !FeatureSettingsScope::Includes(a_feature->GetName(), feature->GetName())))

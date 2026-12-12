@@ -166,6 +166,18 @@ namespace Presets
 		return base;
 	}
 
+	Json LookProfiles::DocumentAppearance(const Json& settings) const
+	{
+		Json values = Json::object();
+		if (settings.contains("Advanced"))
+			values["Advanced"] = settings.at("Advanced");
+		for (auto* feature : Feature::GetFeatureList())
+			if (feature->loaded && HasProfileSettings(feature->GetShortName()))
+				if (const auto found = settings.find(feature->GetName()); found != settings.end() && found->is_object())
+					values[feature->GetShortName()] = *found;
+		return Appearance(values);
+	}
+
 	bool LookProfiles::ControlsFeatureSwitch(std::string_view feature) const
 	{
 		if (selected.empty())
@@ -197,7 +209,7 @@ namespace Presets
 
 	void LookProfiles::RecordUserEdits(const std::string& feature, const Json& before, const Json& after)
 	{
-		if (!managed || !ready || !loadError.empty())
+		if (!ready || !loadError.empty())
 			return;
 		auto edits = SelectDomain(feature, Difference(after, before), SettingsDomain::Appearance);
 		if (edits.empty())
@@ -230,6 +242,7 @@ namespace Presets
 	void LookProfiles::Load(const Json& installedDefaults, const Json& userSettings)
 	{
 		ready = false;
+		legacySource = legacySavedSettings = nullptr;
 		loadError.clear();
 		savedSelection = userSettings.value("Presets", Json::object());
 		if (!savedSelection.is_object())
@@ -360,31 +373,111 @@ namespace Presets
 		settings["Presets"] = std::move(state);
 	}
 
+	void LookProfiles::StageLegacySettings(const Json& source, const Json& effective)
+	{
+		if (!managed && loadError.empty()) {
+			legacySource = source;
+			legacySavedSettings = effective;
+		}
+	}
+
+	bool LookProfiles::PrepareLegacySave(Json& settings, std::string& error) const
+	{
+		if (!ValidateSavedLookSchema(settings, error))
+			return false;
+		if (managed || !legacySavedSettings.is_object())
+			return true;
+		if (settings != legacySource) {
+			error = "Legacy settings changed since loading. Reload settings before converting them.";
+			return false;
+		}
+		settings = legacySavedSettings;
+		return true;
+	}
+
+	void LookProfiles::AcceptLegacySettingsPatch(const Json& previous, const Json& saved)
+	{
+		if (managed || !legacySavedSettings.is_object() || legacySource != previous)
+			return;
+		auto next = legacySavedSettings;
+		Overlay(next, Difference(saved, previous));
+		legacySource = saved;
+		legacySavedSettings = std::move(next);
+	}
+
+	bool LookProfiles::AcceptSavedSettings(const Json& settings, std::string& error)
+	{
+		if (managed)
+			return true;
+		try {
+			auto next = settings.at("Presets");
+			const auto baseline = legacySavedSettings.is_object() ? DocumentAppearance(legacySavedSettings) : activeBase;
+			const auto pending = savedSelection.value("csxProfiles", Json::object()).value("", Json::object()).value("manualEdits", Json::object());
+			Overlay(next["csxProfiles"][""]["manualEdits"], pending);
+			const auto current = Appearance(Capture());
+			Overlay(next["csxProfiles"][""]["manualEdits"], Difference(current, baseline));
+			RefreshOwnedValues(next["csxProfiles"][""]["manualEdits"], current);
+			SceneSettingsManager::GetSingleton()->UseLookPersistence(true);
+			savedSelection = std::move(next);
+			managed = true;
+			legacySource = legacySavedSettings = nullptr;
+			return true;
+		} catch (const std::exception& failure) {
+			error = failure.what();
+			return false;
+		}
+	}
+
 	bool LookProfiles::PrepareSave(Json& settings, std::string& error, Feature* onlyFeature) const
 	{
-		if (!managed)
-			return true;
+		if (!ValidateSavedLookSchema(settings, error))
+			return false;
 		if (!loadError.empty()) {
 			error = "The saved Look is unavailable. Select or clear it before saving: " + loadError;
 			return false;
+		}
+		if (!managed) {
+			auto state = settings.value("Presets", Json::object());
+			if (!state.is_object() || !state.value("activePackId", std::string{}).empty()) {
+				error = "The saved profile changed. Reload settings before converting them.";
+				return false;
+			}
+			auto* scenes = SceneSettingsManager::GetSingleton();
+			auto interior = scenes->ReadSavedLookEdits();
+			const auto currentInterior = scenes->SerializeLookEdits();
+			for (auto* feature : Feature::GetFeatureList())
+				if (feature->loaded && (!onlyFeature || feature == onlyFeature))
+					CopyFeatureInteriorEdits(interior, currentInterior, feature->GetShortName());
+			const auto schemas = Schemas();
+			for (const auto& entry : interior) {
+				const auto name = entry.at("feature").get<std::string>();
+				const auto key = entry.at("setting").get<std::string>();
+				if (name.empty() || key.empty() || (schemas.contains(name) && !schemas[name].empty() && !ValidatePatch(Json{ { key, entry.at("value") } }, schemas[name], error, "/" + name)))
+					throw std::runtime_error("Invalid legacy interior settings: " + error);
+			}
+			state["csxLookSchema"] = 1;
+			state["baselinePackIds"] = Json::array();
+			state["activePackId"] = "";
+			state["csxInteriorEdits"] = interior;
+			const auto appearance = DocumentAppearance(settings);
+			StoreProfileEdits(state, "", appearance, activeBase, interior);
+			const auto baseline = legacySavedSettings.is_object() ? DocumentAppearance(legacySavedSettings) : activeBase;
+			Overlay(state["csxProfiles"][""]["manualEdits"], Difference(appearance, baseline));
+			const auto pending = savedSelection.value("csxProfiles", Json::object()).value("", Json::object()).value("manualEdits", Json::object());
+			for (const auto& [name, edits] : pending.items())
+				if (!onlyFeature || name == onlyFeature->GetShortName())
+					Overlay(state["csxProfiles"][""]["manualEdits"][name], edits);
+			RefreshOwnedValues(state["csxProfiles"][""]["manualEdits"], appearance);
+			settings["Presets"] = std::move(state);
+			PreparePersonalSettings(settings, nullptr);
+			return true;
 		}
 		const auto previousState = settings.value("Presets", Json::object());
 		if (onlyFeature && previousState.value("baselinePackIds", Json::array()) != (selected.empty() ? Json::array() : Json::array({ ActiveId() }))) {
 			error = "Save CSX settings first to keep the selected Visuals profile.";
 			return false;
 		}
-		for (auto* feature : Feature::GetFeatureList()) {
-			const auto name = feature->GetShortName();
-			const auto key = feature->GetName();
-			if ((onlyFeature && feature != onlyFeature) || !feature->loaded || !activeBase.contains(name) || !settings.contains(key))
-				continue;
-			auto& values = settings[key];
-			values = PersonalSettings(name, values, activeBase[name]);
-		}
-		if (!onlyFeature && settings.contains("Advanced")) {
-			auto& values = settings["Advanced"];
-			values = PersonalSettings("Advanced", values, activeBase.at("Advanced"));
-		}
+		PreparePersonalSettings(settings, onlyFeature);
 		if (!onlyFeature)
 			SaveSelection(settings);
 		else {
@@ -393,6 +486,18 @@ namespace Presets
 			CopyFeatureProfileState(settings, current, onlyFeature->GetShortName());
 		}
 		return true;
+	}
+
+	void LookProfiles::PreparePersonalSettings(Json& settings, Feature* onlyFeature) const
+	{
+		for (auto* feature : Feature::GetFeatureList()) {
+			const auto name = feature->GetShortName();
+			const auto key = feature->GetName();
+			if ((!onlyFeature || feature == onlyFeature) && feature->loaded && activeBase.contains(name) && settings.contains(key))
+				settings[key] = PersonalSettings(name, settings[key], activeBase[name]);
+		}
+		if (!onlyFeature && settings.contains("Advanced") && activeBase.contains("Advanced"))
+			settings["Advanced"] = PersonalSettings("Advanced", settings["Advanced"], activeBase["Advanced"]);
 	}
 
 	bool LookProfiles::Apply(const Json& candidate, std::string& error)

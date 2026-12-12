@@ -9,6 +9,9 @@
 namespace PresetCompatibility
 {
 	inline constexpr std::string_view kSettingsKey = "Preset Compatibility";
+	inline constexpr std::string_view kUserFormatKey = "Settings Format";
+	inline constexpr std::string_view kSourcePresetKey = "Preset Source";
+	inline constexpr std::uint32_t kUserFormatVersion = 1;
 	inline constexpr std::uint32_t kContractVersion = 1;
 	inline constexpr std::uint32_t kSettingsContractRevision = 40;
 
@@ -36,11 +39,13 @@ namespace PresetCompatibility
 		bool ShouldApply() const noexcept { return disposition != Disposition::kRejected; }
 	};
 
-	/** Evaluates optional preset metadata without modifying the settings document. */
+	/** Validates readable settings formats and runtime requirements without mutating data or applying a preset-ID whitelist. */
 	Evaluation Evaluate(const nlohmann::json& a_settings, std::string_view a_currentVersionLabel);
 
-	/** Validate the saved document and retire preset-only metadata on a full user save. */
-	bool PrepareUserSave(nlohmann::json& a_settings, std::string_view a_currentVersionLabel, bool a_fullSave, std::string& o_error);
+	/** Whether an explicit settings save needs a format upgrade and an original-file backup. */
+	bool NeedsUserMigration(const nlohmann::json& settings);
+	/** Validate saves; explicit feature/global saves record the current format and source provenance. */
+	bool PrepareUserSave(nlohmann::json& a_settings, std::string_view a_currentVersionLabel, bool a_migrate, std::string& o_error);
 
 	/** Publishes the last SettingsUser compatibility decision for diagnostics. */
 	void Publish(Evaluation a_evaluation);

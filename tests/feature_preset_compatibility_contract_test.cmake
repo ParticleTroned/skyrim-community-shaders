@@ -128,14 +128,16 @@ if(NOT _paths_type STREQUAL "array" OR NOT _paths_count EQUAL 64 OR NOT _paths_d
 endif()
 
 string(FIND "${_state}" "PresetCompatibility::Evaluate(userSettings" _evaluation_position)
-string(FIND "${_state}" "canonicalizeConfig(configPath, userSettings)" _canonicalize_position)
+string(FIND "${_state}" "canonicalizeConfig(configPath, originalUserSettings)" _canonicalize_position)
 string(FIND "${_state}" "if (!presetCompatibility.ShouldApply())" _reject_position)
+string(FIND "${_state}" "if (!SettingsMigrations::PrepareUserSettingsLayer(userSettings, conversionError))" _conversion_position)
 string(FIND "${_state}" "Refusing to overwrite rejected user settings" _save_guard_position)
 if(_evaluation_position EQUAL -1 OR
-   _canonicalize_position LESS _evaluation_position OR
+   _conversion_position LESS _reject_position OR
+   _canonicalize_position LESS _conversion_position OR
    _reject_position LESS _evaluation_position OR
    _save_guard_position EQUAL -1)
-    message(FATAL_ERROR "Preset compatibility must gate canonicalization, merge, and save")
+    message(FATAL_ERROR "Preset compatibility and conversion must gate canonicalization, merge, and save")
 endif()
 
 message(STATUS "Feature preset compatibility and DevBench contract is coherent")

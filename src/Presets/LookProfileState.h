@@ -9,6 +9,16 @@
 
 namespace Presets
 {
+	/** Reject unsupported saved schemas before a snapshot can replace their metadata. */
+	inline bool ValidateSavedLookSchema(const Json& settings, std::string& error)
+	{
+		const auto state = settings.find("Presets");
+		if (state == settings.end() || (state->is_object() && (!state->contains("csxLookSchema") || state->at("csxLookSchema") == 1)))
+			return true;
+		error = "The saved Visuals profile format is invalid or unsupported. Reload compatible settings before saving.";
+		return false;
+	}
+
 	/** Keep explicit ownership while recording the latest value from every supported path. */
 	inline void RefreshOwnedValues(Json& owned, const Json& current)
 	{
@@ -86,6 +96,17 @@ namespace Presets
 		personal["interior"] = InteriorEditsForDomain(interior, true);
 	}
 
+	/** Replaces one feature's interior entries while retaining other saved owners. */
+	inline void CopyFeatureInteriorEdits(Json& result, const Json& current, const std::string& feature)
+	{
+		if (!result.is_array())
+			result = Json::array();
+		std::erase_if(result.get_ref<Json::array_t&>(), [&](const Json& entry) { return entry.value("feature", "") == feature; });
+		for (const auto& entry : current)
+			if (entry.value("feature", "") == feature)
+				result.push_back(entry);
+	}
+
 	/** Copies one feature's personal profile state without accepting another feature's edits. */
 	inline void CopyFeatureProfileState(Json& target, const Json& source, const std::string& feature)
 	{
@@ -117,15 +138,7 @@ namespace Presets
 			saved["manualEdits"][feature] = manual[feature];
 		else
 			saved["manualEdits"].erase(feature);
-		const auto copyInterior = [&](Json& result, const Json& current) {
-			if (!result.is_array())
-				result = Json::array();
-			std::erase_if(result.get_ref<Json::array_t&>(), [&](const Json& entry) { return entry.value("feature", "") == feature; });
-			for (const auto& entry : current)
-				if (entry.value("feature", "") == feature)
-					result.push_back(entry);
-		};
-		copyInterior(saved["interior"], personal.value("interior", Json::array()));
-		copyInterior(destination["csxInteriorEdits"], origin.value("csxInteriorEdits", Json::array()));
+		CopyFeatureInteriorEdits(saved["interior"], personal.value("interior", Json::array()), feature);
+		CopyFeatureInteriorEdits(destination["csxInteriorEdits"], origin.value("csxInteriorEdits", Json::array()), feature);
 	}
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Presets/LookProfileState.h"
+
 namespace FeatureSettingsSaveTest
 {
 	using json = nlohmann::json;
@@ -38,6 +40,9 @@ namespace FeatureSettingsSaveTest
 				return instance;
 			}
 			bool IsManaged() const { return false; }
+			bool PrepareLegacySave(json& settings, std::string& error) const { return ::Presets::ValidateSavedLookSchema(settings, error); }
+			void AcceptLegacySettingsPatch(const json&, const json&) {}
+			bool AcceptSavedSettings(const json&, std::string&) { return true; }
 			bool PrepareSave(json&, std::string& error, Feature*)
 			{
 				if (throwOnSave)
@@ -58,6 +63,7 @@ namespace FeatureSettingsSaveTest
 			bool PrepareSettingsMutation() { return true; }
 			void ReportSettingsSaveResult(bool, std::string value) { message = std::move(value); }
 			void AcceptCurrentFeatureSettingsAsClean(const std::string& name) { accepted = name; }
+			void AcceptSavedProfileMetadata(const json&) {}
 			void CaptureFeatureMenuSettings(const std::string&, json&) const {}
 			void ResetSettingsDirtyState() { ++resets; }
 		} storage;
@@ -125,12 +131,23 @@ namespace FeatureSettingsSaveTest
 			Util::FileHelpers::file = value;
 			return true;
 		}
+		int backups = 0;
+		bool WriteMigratedFileAtomic(const std::filesystem::path& path, const json& original, const json& value, std::string& error)
+		{
+			if (original != Util::FileHelpers::file) {
+				error = "Source changed";
+				return false;
+			}
+			++backups;
+			return WriteFileAtomic(path, value, error);
+		}
 	}
 	Feature* overrideFeature = nullptr;
 	bool overrideFailure = false;
 	std::string globalSection;
 	namespace SettingsMigrations
 	{
+		bool MigrateAdaptiveBalanceRootLayer(json&) { return false; }
 		using ::SettingsMigrations::MigrateEditorSettingsRootLayer;
 		using ::SettingsMigrations::MigrateReverseZStartup;
 		constexpr std::string_view kAdaptiveBalanceFeatureName = "AdaptiveBrightness";
@@ -293,6 +310,26 @@ namespace FeatureSettingsSaveTest
 	void Run(auto require)
 	{
 		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
+		{
+			State sourceGuard;
+			Feature upscaling{ "Upscaling", true, 0, { { "upscaleMethod", 2 }, { "qualityMode", 1 } } };
+			Feature::features = { &upscaling };
+			for (const auto& malformed : { json(false), json::array({ 1, 2 }) }) {
+				for (auto* owner : { &upscaling, static_cast<Feature*>(nullptr) }) {
+					Util::FileHelpers::file = { { "Settings Format", { { "version", 1u },
+																		 { "settingsRevision", PresetCompatibility::kSettingsContractRevision }, { "runtime", "VR" } } },
+						{ "Upscaling", malformed } };
+					const auto source = Util::FileHelpers::file;
+					const auto writes = SettingsSerialization::writes;
+					const auto backups = SettingsSerialization::backups;
+					const auto resets = globals::menu->resets;
+					require(!sourceGuard.Save(State::ConfigMode::USER, owner) && Util::FileHelpers::file == source &&
+								SettingsSerialization::writes == writes && SettingsSerialization::backups == backups &&
+								globals::menu->resets == resets && upscaling.notified == 0,
+						"source validation must precede snapshots that would replace an invalid settings section");
+				}
+			}
+		}
 		Feature selected{ "Selected", true, 0, { { "value", 2 } } };
 		Feature other{ "Other", true, 0, { { "value", 99 } } };
 		Feature::features = { &selected, &other };
@@ -326,32 +363,62 @@ namespace FeatureSettingsSaveTest
 		require(!state.Save(State::ConfigMode::USER, &selected) && SettingsSerialization::writes == writes, "save/load activity blocks scoped persistence");
 		state.blocked = false;
 		const json marker = {
-			{ "contractVersion", 1u }, { "presetId", "csx-unified-balanced" }, { "presetVersion", "d2026.10.15.1" },
-			{ "target", { { "runtime", "VR" }, { "minimumVersion", "3.20" }, { "maximumVersionExclusive", "3.21" } } },
-			{ "settingsContract", { { "revision", 14u }, { "sourceTreeSha256", std::string(64, 'A') } } }
+			{ "contractVersion", 1u }, { "presetId", "custom-older-modlist" }, { "presetVersion", "d2026.10.15.1" },
+			{ "target", { { "runtime", "VR" }, { "minimumVersion", "3.18" }, { "maximumVersionExclusive", "3.19" } } },
+			{ "settingsContract", { { "revision", 6u }, { "sourceTreeSha256", std::string(64, 'A') } } }
 		};
 		Util::FileHelpers::file["Preset Compatibility"] = marker;
 		Util::FileHelpers::file["Version"] = "CSX 3.20.1-VR";
+		Util::FileHelpers::file["Upscaling"] = { { "upscaleMethod", 2 }, { "upscaleMethodNoDLSS", 2 }, { "qualityMode", 1 } };
+		Util::FileHelpers::file["Performance Profiles"] = { { "version", 1 }, { "base", "Quality" },
+			{ "choices", { { "upscaling", { { "upscaleMethod", 2 }, { "qualityMode", 1 } } } } } };
 		PresetCompatibility::Publish(PresetCompatibility::Evaluate(Util::FileHelpers::file, Plugin::VERSION_LABEL));
-		require(state.Save(State::ConfigMode::USER, &selected) && Util::FileHelpers::file["Preset Compatibility"] == marker &&
-					Util::FileHelpers::file["Version"] == "CSX 3.20.1-VR",
-			"scoped saves preserve an older document's compatibility metadata");
 		const auto beforeMigration = Util::FileHelpers::file;
 		const int resetsBeforeMigration = globals::menu->resets;
 		const int writesBeforePreparation = SettingsSerialization::writes;
 		for (bool* failure : { &Presets::LookProfiles::Get().rejectSave, &Presets::LookProfiles::Get().throwOnSave }) {
 			*failure = true;
-			require(!state.Save() && Util::FileHelpers::file == beforeMigration &&
+			require(!state.Save(State::ConfigMode::USER, &selected) && Util::FileHelpers::file == beforeMigration &&
 						SettingsSerialization::writes == writesBeforePreparation && globals::menu->resets == resetsBeforeMigration &&
-						PresetCompatibility::GetPublished().settingsContractRevision == 14,
+						PresetCompatibility::GetPublished().settingsContractRevision == 6,
 				"failed Visuals preparation preserves the legacy file, identity and dirty state");
 			*failure = false;
 		}
 		SettingsSerialization::fail = true;
-		require(!state.Save() && Util::FileHelpers::file == beforeMigration &&
-					PresetCompatibility::GetPublished().settingsContractRevision == 14,
+		require(!state.Save(State::ConfigMode::USER, &selected) && Util::FileHelpers::file == beforeMigration &&
+					PresetCompatibility::GetPublished().settingsContractRevision == 6,
 			"failed migration writes preserve the old profile and its loaded identity");
 		SettingsSerialization::fail = false;
+		require(state.Save(State::ConfigMode::USER, &selected) && !Util::FileHelpers::file.contains("Preset Compatibility") &&
+					Util::FileHelpers::file["Preset Source"] == marker && Util::FileHelpers::file["Version"].get<std::string>() == Plugin::VERSION_LABEL &&
+					Util::FileHelpers::file["Settings Format"]["settingsRevision"] == PresetCompatibility::kSettingsContractRevision &&
+					Util::FileHelpers::file["Other"] == beforeMigration["Other"] && globals::menu->resets == resetsBeforeMigration,
+			"first feature save upgrades legacy MGO metadata without saving another feature's edits");
+		require(Util::FileHelpers::file["Upscaling"] == beforeMigration["Upscaling"] &&
+					Util::FileHelpers::file["Performance Profiles"]["version"] == 2 &&
+					Util::FileHelpers::file["Performance Profiles"]["choices"] == beforeMigration["Performance Profiles"]["choices"],
+			"migration upgrades the saved performance format while retaining explicit FSR and Ultra Quality choices");
+		const auto converted = Util::FileHelpers::file;
+		for (Feature* owner : { &selected, static_cast<Feature*>(nullptr) }) {
+			Util::FileHelpers::file["Performance Profiles"]["version"] = 3;
+			const auto futureProfile = Util::FileHelpers::file;
+			const int writesBeforeFutureProfile = SettingsSerialization::writes;
+			require(!state.Save(State::ConfigMode::USER, owner) && Util::FileHelpers::file == futureProfile &&
+						SettingsSerialization::writes == writesBeforeFutureProfile,
+				"future performance formats cannot be downgraded by feature or global saves");
+			Util::FileHelpers::file = converted;
+		}
+		const auto backupsAfterMigration = SettingsSerialization::backups;
+		for (Feature* owner : { &selected, static_cast<Feature*>(nullptr) }) {
+			Util::FileHelpers::file["Presets"] = { { "csxLookSchema", 2 } };
+			const auto futureLook = Util::FileHelpers::file;
+			require(!state.Save(State::ConfigMode::USER, owner) && Util::FileHelpers::file == futureLook,
+				"source schema validation precedes full snapshots and partial profile updates");
+			Util::FileHelpers::file = converted;
+		}
+		require(state.Save(State::ConfigMode::USER, &selected) && Util::FileHelpers::file == converted &&
+					SettingsSerialization::backups == backupsAfterMigration,
+			"repeated feature saves do not repeat migration or backup");
 		overrideFailure = true;
 		require(!state.Save() && !Util::FileHelpers::file.contains("Preset Compatibility") &&
 					PresetCompatibility::GetPublished().disposition == PresetCompatibility::Disposition::kUnmarked &&

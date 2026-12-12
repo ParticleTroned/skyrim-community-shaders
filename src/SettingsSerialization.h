@@ -27,6 +27,10 @@ namespace SettingsSerialization
 		const nlohmann::json& a_settings,
 		std::string& o_errorMessage);
 
+	/** Preserve original bytes without replacing an earlier backup; reject changed sources and non-atomic writes. */
+	bool WriteMigratedFileAtomic(const std::filesystem::path& path, const nlohmann::json& original,
+		const nlohmann::json& migrated, std::string& error);
+
 	/**
 	 * Rewrites a valid settings file only when its current text is not canonical.
 	 * The supplied parsed JSON is serialized directly so unknown settings survive.

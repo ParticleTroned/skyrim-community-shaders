@@ -462,22 +462,31 @@ int main()
 		}
 		UserProfile user;
 		user.choices = { { "features", { { "ScreenSpaceGI", false } } }, { "presets", { { "Skylighting", "Hoshipa" } } } };
+		user.settings = { { "Skylighting", { { "enabled", false }, { "value", 0 }, { "extension", nullptr } } } };
 		const auto resolved = user.Resolve(false);
 		Require(resolved["features"]["ScreenSpaceGI"] == false, "false selections survive base composition");
 		Require(resolved["presets"]["Skylighting"] == "Hoshipa", "named feature preset replaces the base selection");
 		Require(resolved["presets"]["Wetterness"] == "Balanced", "unmodified selections inherit the base");
 		UserProfile loaded;
-		Require(loaded.Load(user.Save()) && loaded.Save() == user.Save(), "saved user profile round-trips");
+		Require(UserProfile::Validate(user.Save()) && loaded.Load(user.Save()) && loaded.Save() == user.Save(), "saved user profile round-trips");
 		auto legacy = user.Save();
 		legacy["version"] = 1;
 		legacy.erase("settings");
-		Require(loaded.Load(legacy) && loaded.settings.empty() && loaded.choices == user.choices,
+		Require(UserProfile::Validate(legacy) && loaded.Load(legacy) && loaded.settings.empty() && loaded.choices == user.choices,
 			"version one profiles remain readable without a settings snapshot");
 		const auto previous = loaded.Save();
 		auto missingSnapshot = previous;
 		missingSnapshot.erase("settings");
 		missingSnapshot["unknown"] = json::object();
-		Require(!loaded.Load(missingSnapshot) && loaded.Save() == previous, "version two requires its settings field, not an arbitrary fourth field");
+		Require(!UserProfile::Validate(missingSnapshot) && !loaded.Load(missingSnapshot) && loaded.Save() == previous, "version two requires its settings field, not an arbitrary fourth field");
+		for (const auto& patch : { json{ { "version", 3 } }, json{ { "settings", nullptr } },
+				 json{ { "settings", json::array() } }, json{ { "base", "Automatic" } } }) {
+			auto invalid = previous;
+			invalid.update(patch);
+			const auto original = invalid;
+			Require(!UserProfile::Validate(invalid) && !loaded.Load(invalid) && invalid == original && loaded.Save() == previous,
+				"validation and loading reject unsupported profiles without changing source or active state");
+		}
 		Require(!ValidateSettings(json{ { std::string("bad\0key", 7), true } }), "embedded nulls in setting names are rejected");
 		for (const auto& invalid : {
 				 json{ { "appearance", { { "brightness", 2 } } } },
@@ -491,7 +500,7 @@ int main()
 			Require(!ValidateChoices(invalid), "visual, unchecked or incorrectly typed settings are rejected");
 			auto document = previous;
 			document["choices"] = invalid;
-			Require(!loaded.Load(document) && loaded.Save() == previous, "invalid input preserves the last valid profile");
+			Require(!UserProfile::Validate(document) && !loaded.Load(document) && loaded.Save() == previous, "invalid input preserves the last valid profile");
 		}
 		auto recursive = previous;
 		recursive["base"] = "User defined";

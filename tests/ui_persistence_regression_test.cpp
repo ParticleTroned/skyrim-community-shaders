@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <windows.h>
 
@@ -66,6 +67,13 @@ namespace Util::FileHelpers
 #include "ui_atomic_write.h"
 #include "ui_filename.h"
 }
+#include "ui_unique_json.h"
+namespace SettingsSerialization
+{
+	std::string Serialize(const json& values) { return values.dump(1); }
+	bool WriteMigratedFileAtomic(const std::filesystem::path&, const json&, const json&, std::string&);
+}
+#include "ui_settings_migration.h"
 struct ThemeManager
 {
 	std::filesystem::path directory;
@@ -171,6 +179,50 @@ static void CheckAtomicJsonWrites()
 	std::filesystem::remove_all(root);
 }
 
+static void CheckSettingsMigration()
+{
+	const auto root = std::filesystem::temp_directory_path() / std::format("csx-migration-{}-{}", GetCurrentProcessId(), GetTickCount64());
+	Require(std::filesystem::create_directories(root), "migration owns a fresh test directory");
+	const auto path = root / "SettingsUser.json";
+	const auto backup = root / "SettingsUser.json.legacy.bak";
+	const std::string original = "{\r\n  \"enabled\": false, \"unknown\": [0, null]\r\n}\r\n";
+	std::ofstream(path, std::ios::binary) << original;
+	const auto source = json::parse(original);
+	const json converted{ { "enabled", false }, { "unknown", { 0, nullptr } }, { "format", 1 } };
+	std::string error;
+	Require(SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_READONLY), "make migration replacement fail");
+	const bool failedWrite = SettingsSerialization::WriteMigratedFileAtomic(path, source, converted, error);
+	SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+	Require(!failedWrite && Bytes(path) == original && Bytes(backup) == original,
+		"failed migration preserves source bytes and a verified backup without a direct-write fallback");
+	Require(SettingsSerialization::WriteMigratedFileAtomic(path, source, converted, error) && json::parse(Bytes(path)) == converted,
+		"migration retries using the identical verified backup");
+	Require(Bytes(backup) == original && !std::filesystem::exists(root / "SettingsUser.json.legacy.1.bak"),
+		"retry neither replaces nor duplicates the original backup");
+	Require(!SettingsSerialization::WriteMigratedFileAtomic(path, source, converted, error) && json::parse(Bytes(path)) == converted,
+		"a source changed since preparation cannot be overwritten");
+	std::ofstream(path, std::ios::binary | std::ios::trunc) << "{\"enabled\": true}";
+	Require(SettingsSerialization::WriteMigratedFileAtomic(path, json{ { "enabled", true } }, converted, error) &&
+				Bytes(backup) == original && Bytes(root / "SettingsUser.json.legacy.1.bak") == "{\"enabled\": true}",
+		"a different legacy source receives a new backup without replacing the prior one");
+	const std::string duplicate = "{\"enabled\": true, \"enabled\": false}";
+	std::ofstream(path, std::ios::binary | std::ios::trunc) << duplicate;
+	Require(!SettingsSerialization::WriteMigratedFileAtomic(path, json::parse(duplicate), converted, error) && Bytes(path) == duplicate,
+		"ambiguous duplicate keys are retained instead of collapsed by migration");
+	const auto chunked = std::string("{\"enabled\":false,\"unknown\":[0,null]}") + std::string(8192, ' ');
+	std::ofstream(path, std::ios::binary | std::ios::trunc) << chunked;
+	Require(SettingsSerialization::WriteMigratedFileAtomic(path, source, converted, error) &&
+				Bytes(root / "SettingsUser.json.legacy.2.bak") == chunked,
+		"bounded reads preserve exact source bytes across multiple chunks");
+	const auto oversized = std::string("{}") + std::string(16 * 1024 * 1024 - 1, ' ');
+	std::ofstream(path, std::ios::binary | std::ios::trunc) << oversized;
+	Require(!SettingsSerialization::WriteMigratedFileAtomic(path, json::object(), converted, error) && Bytes(path) == oversized &&
+				!std::filesystem::exists(root / "SettingsUser.json.legacy.3.bak"),
+		"the byte limit rejects growth before backing up or replacing settings");
+	Require(Util::FileHelpers::directWriteAttempts == 0, "migration always requires atomic replacement");
+	std::filesystem::remove_all(root);
+}
+
 static void CheckMarkers()
 {
 	EditorWindow editor;
@@ -260,6 +312,7 @@ int main()
 	try {
 		CheckThemes();
 		CheckAtomicJsonWrites();
+		CheckSettingsMigration();
 		CheckMarkers();
 		CheckEditorScale();
 		CheckInputBoundaries();

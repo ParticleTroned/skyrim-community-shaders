@@ -143,6 +143,8 @@ public:
 	bool PrepareSettingsMutation() { return EnsureSettingsDirtyBaseline(); }
 	void ResetSettingsDirtyState();
 	void AcceptCurrentFeatureSettingsAsClean(const std::string& a_featureSettingsName);
+	/** Accepts persisted format metadata while retaining unrelated unsaved feature values. */
+	void AcceptSavedProfileMetadata(const nlohmann::json& a_settings);
 	/** Persists setup before completing it, preserving unrelated edits and their saved baseline. */
 	bool SaveFirstTimeSetup();
 	/** Copies saved feature values and owned Menu fields in their root-settings shape. */

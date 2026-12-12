@@ -51,6 +51,8 @@ public:
 	/** Moves personal interior persistence into SettingsUser while a Look owns settings. */
 	void UseLookPersistence(bool enabled);
 	json SerializeLookEdits() const;
+	/** Reads legacy saved interior entries without accepting current unsaved edits. */
+	json ReadSavedLookEdits() const;
 	void LoadLookEdits(const json& edits, const json& schemas);
 	void ClearLookEditsUnder(const json& layer);
 

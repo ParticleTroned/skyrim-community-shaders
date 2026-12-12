@@ -229,6 +229,27 @@ json SceneSettingsManager::SerializeLookEdits() const
 	return values;
 }
 
+json SceneSettingsManager::ReadSavedLookEdits() const
+{
+	json values = json::array();
+	std::string error;
+	const auto result = Util::FileHelpers::ReadJsonFile(GetSettingsFilePath(SceneType::InteriorOnly), values, error, 4 * 1024 * 1024);
+	if (result == Util::FileHelpers::JsonFileReadResult::Error)
+		throw std::runtime_error("Could not migrate saved interior settings: " + error);
+	if (!values.is_array() || values.size() > 4096)
+		throw std::runtime_error("Invalid saved interior settings.");
+	for (auto& entry : values) {
+		if (!entry.is_object() || !entry.contains("feature") || !entry["feature"].is_string() ||
+			!entry.contains("setting") || !entry["setting"].is_string() || !entry.contains("value"))
+			throw std::runtime_error("Invalid saved interior entry.");
+		if (!entry.contains("paused"))
+			entry["paused"] = false;
+		if (!entry["paused"].is_boolean())
+			throw std::runtime_error("Invalid saved interior pause state.");
+	}
+	return values;
+}
+
 void SceneSettingsManager::LoadLookEdits(const json& edits, const json& schemas)
 {
 	if (!edits.is_array() || edits.size() > 4096)

@@ -95,23 +95,53 @@ namespace ShadowSampling
 		float3 endPosition = positionWS + viewDirection * viewRayLength;
 #	endif
 
+#	if !defined(WATER)
 		float totalRayLength = distance(endPosition, startPosition);
 
 		const float stepSize = 32.0;
 		uint sampleCount = clamp(uint(totalRayLength / stepSize + 0.5), 1, 4);
+#	else
+		const uint sampleCount = 4;
+#	endif
 		float rcpSampleCount = rcp(sampleCount);
 
 		float noise = Random::InterleavedGradientNoise(Stereo::EyeStableNoiseCoord(screenPosition, SharedData::BufferDim.xy), SharedData::FrameCount);
 
+#	if defined(WATER)
+		const bool worldShadows = !(SharedData::InInterior || SharedData::HideSky || SharedData::InMapMenu);
+		// A short water ray reuses midpoint cloud and terrain values at every height.
+		float cloudShadow = 1.0;
+#		if defined(CLOUD_SHADOWS)
+		if (worldShadows)
+			cloudShadow = CloudShadows::GetCloudShadowMult((startPosition + endPosition) * 0.5, LinearSampler);
+#		endif
+#		if defined(TERRAIN_SHADOWS)
+		TerrainShadows::ShadowColumn terrainColumn = (TerrainShadows::ShadowColumn)0;
+		terrainColumn.lit = true;
+		if (worldShadows)
+			terrainColumn = TerrainShadows::GetShadowColumn((startPosition.xy + endPosition.xy) * 0.5 + FrameBuffer::CameraPosAdjust[eyeIndex].xy, LinearSampler);
+#		endif
+#	endif
 		float worldShadow = 0.0;
 		for (uint i = 0; i < sampleCount; i++) {
 			float t = (float(i) + noise) * rcpSampleCount;
 			float3 sampledPositionWS = lerp(endPosition, startPosition, t);
+#	if !defined(WATER)
 			float worldShadowSample = GetWorldShadow(sampledPositionWS, FrameBuffer::CameraPosAdjust[eyeIndex].xyz, eyeIndex);
+#	else
+			float worldShadowSample = 1.0;
+#		if defined(TERRAIN_SHADOWS)
+			worldShadowSample = TerrainShadows::GetColumnShadow(terrainColumn, sampledPositionWS.z + FrameBuffer::CameraPosAdjust[eyeIndex].z);
+#		endif
+#	endif
 			surfaceShadow = worldShadowSample;
 			worldShadow += worldShadowSample;
 		}
 
+#	if defined(WATER)
+		worldShadow *= cloudShadow;
+		surfaceShadow *= cloudShadow;
+#	endif
 		if (worldShadow == 0.0 && surfaceShadow == 0.0)
 			return 0.0;
 

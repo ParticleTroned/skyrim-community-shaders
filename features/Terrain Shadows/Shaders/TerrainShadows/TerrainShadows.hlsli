@@ -23,6 +23,44 @@ namespace TerrainShadows
 		return float2(GetTerrainZ(norm_z.x), GetTerrainZ(norm_z.y));
 	}
 
+#if defined(WATER) && defined(VOLUMETRIC_SHADOWS)
+	/** @brief Retain one sampled terrain column for several receiver heights. */
+	struct ShadowColumn
+	{
+		bool lit;
+		float2 shadowHeight;
+		float lowerHeight;
+		float transitionHeight;
+	};
+	/** @brief Sample the column once, preserving the existing height transition. */
+	ShadowColumn GetShadowColumn(float2 worldXY, SamplerState samp)
+	{
+		ShadowColumn column = (ShadowColumn)0;
+		column.lit = true;
+		if (!SharedData::terraOccSettings.EnableTerrainShadow)
+			return column;
+		float2 uv = GetTerrainShadowUV(worldXY);
+		column.lit = any(uv < 0.0) || any(uv > 1.0);
+		if (column.lit)
+			return column;
+		column.shadowHeight = GetTerrainZ(ShadowHeightTexture.SampleLevel(samp, uv, 0));
+		float zBlur = min(SharedData::terraOccSettings.ZBlur, SelfShadowBias);
+		column.lowerHeight = column.shadowHeight.y - zBlur;
+		column.transitionHeight = column.shadowHeight.x + zBlur - column.lowerHeight;
+		return column;
+	}
+	/** @brief Evaluate visibility at a receiver height within a sampled column. */
+	float GetColumnShadow(ShadowColumn column, float worldZ)
+	{
+		if (column.lit)
+			return 1.0;
+		if (column.transitionHeight <= 0.0)
+			return worldZ >= column.shadowHeight.x ? 1.0 : 0.0;
+		return saturate((worldZ - column.lowerHeight) / column.transitionHeight);
+	}
+#endif
+
+	// Single-point callers keep the direct path to avoid struct overhead without FXC optimization.
 	float GetTerrainShadow(const float3 worldPos, SamplerState samp)
 	{
 		if (!SharedData::terraOccSettings.EnableTerrainShadow)

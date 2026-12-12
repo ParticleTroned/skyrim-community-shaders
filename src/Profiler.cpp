@@ -405,6 +405,20 @@ std::vector<Profiler::ExternalGpuTiming> Profiler::GetExternalGpuTimings() const
 	return timings;
 }
 
+std::vector<Profiler::ExternalGpuSample> Profiler::GetExternalGpuSamples() const
+{
+	std::scoped_lock lock(externalGpuMutex);
+	std::vector<ExternalGpuSample> samples;
+	samples.reserve(externalGpuTimings.size());
+	const auto epoch = GetGpuCaptureEpoch();
+	if (!epoch)
+		return samples;
+	for (const auto& timing : externalGpuTimings)
+		if (timing.published.history.count)
+			samples.push_back({ timing.published.name, epoch, timing.published.frameId, timing.published.history.lastMs });
+	return samples;
+}
+
 void Profiler::LatchCaptureRequest()
 {
 	renderTargetFrameUnavailable = false;
@@ -1143,6 +1157,12 @@ void Profiler::CompleteFlatPresent(HRESULT a_result)
 	const bool accepted = timing.supported && IsUserEnabled() && a_result == S_OK &&
 	                      timing.pendingEpoch == timing.history.epoch;
 	const auto id = timing.history.Complete(timing.pending, timing.presentStartMs, accepted);
+	if (frameObserver) {
+		if (id)
+			frameObserver->FlatTiming(timing.history.samples.back(), timing.history.epoch, true, false);
+		else
+			frameObserver->FlatTiming(timing.pending, timing.history.epoch, false, false);
+	}
 	if (timing.hasQuerySlot)
 		frames[timing.pendingSlot].flatPresentId = id;
 	timing.presentPending = false;
@@ -1426,6 +1446,12 @@ bool Profiler::CollectResults()
 
 	if (flatTiming && frame.flatPresentId != 0) {
 		flatTiming->history.Resolve(frame.flatPresentId, flatGpuMs);
+		if (frameObserver) {
+			const auto& samples = flatTiming->history.samples;
+			const auto found = std::ranges::find(samples, frame.flatPresentId, &Util::FlatFrameTiming::Sample::presentId);
+			if (found != samples.end())
+				frameObserver->FlatTiming(*found, flatTiming->history.epoch, true, true);
+		}
 		frame.flatPresentId = 0;
 	}
 	frame.cpuTimers.clear();

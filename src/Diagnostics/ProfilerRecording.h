@@ -14,24 +14,44 @@
 
 namespace CSX::ProfilerRecording
 {
-	inline constexpr double kMaximumMarginMs = 5.0;
+	inline constexpr double kMinimumThresholdMs = 0.1;
+	inline constexpr double kMaximumThresholdMs = 100.0;
+	inline constexpr double kDefaultJumpMs = 3.0;
+	inline constexpr double kDefaultCapMs = 11.6;
+	struct JumpObservation;
+	/** Serialize an unavailable baseline or comparison as null. */
+	nlohmann::json DetectionJson(const JumpObservation& observation);
 	struct FrameContext
 	{
 		uint32_t frame = 0, cell = 0;
 		int64_t qpc = 0;
+		uint64_t nativeIndexGaps = 0, nativeUnavailableFrames = 0, engineEligibilityUnknown = 0, worldDetailSkipped = 0;
 		double intervalMs = 0;
-		bool loading = false, paused = false, menuOpen = false, compiling = false, nativeOverrun = false;
+		bool loading = false, paused = false, menuOpen = false, compiling = false, nativeOverrun = false, engineOverrun = false, flatExpected = false;
 		std::array<float, 3> position{};
 		// Native timing observations retain their own identities; mirror frames are not HMD frames.
 		nlohmann::json native = nullptr;
+		nlohmann::json engine = nullptr;
 		nlohmann::json externalGpu = nullptr;
 	};
 
 	struct Settings
 	{
-		double budgetMs = 1000.0 / 90.0;
-		double marginMs = 0.5;
-		bool detectWithinBudgetJumps = false;
+		double cpuJumpMs = kDefaultJumpMs;
+		double gpuJumpMs = kDefaultJumpMs;
+		bool enableCaps = false;
+		double cpuCapMs = kDefaultCapMs;
+		double gpuCapMs = kDefaultCapMs;
+		bool advanced = false;
+		bool worldDetail = false;
+		double frameCpuJumpMs = kDefaultJumpMs, frameGpuJumpMs = kDefaultJumpMs;
+		double engineCpuJumpMs = kDefaultJumpMs, csxCpuJumpMs = kDefaultJumpMs, csxGpuJumpMs = kDefaultJumpMs;
+		double FrameCpuJump() const { return advanced ? frameCpuJumpMs : cpuJumpMs; }
+		double FrameGpuJump() const { return advanced ? frameGpuJumpMs : gpuJumpMs; }
+		double EngineCpuJump() const { return advanced ? engineCpuJumpMs : cpuJumpMs; }
+		double CsxCpuJump() const { return advanced ? csxCpuJumpMs : cpuJumpMs; }
+		double CsxGpuJump() const { return advanced ? csxGpuJumpMs : gpuJumpMs; }
+		bool operator==(const Settings&) const = default;
 	};
 
 	/** Explicitly started, bounded incident journal using the existing profiler publications. */
@@ -47,6 +67,7 @@ namespace CSX::ProfilerRecording
 		void Boundary(uint32_t frame) noexcept override;
 		void Cpu(uint32_t frame, const std::vector<Profiler::TimerResult>& timers, bool complete) noexcept override;
 		void Resolved(uint32_t frame, const std::vector<Profiler::TimerResult>& timers, bool cpuComplete, bool gpuComplete) noexcept override;
+		void FlatTiming(const Util::FlatFrameTiming::Sample& sample, uint64_t epoch, bool accepted, bool update) noexcept override;
 		void Stop(const char* reason) noexcept override;
 		/** Stops and joins the writer before engine/DLL teardown; does not access graphics state. */
 		void Shutdown() noexcept;
@@ -63,13 +84,17 @@ namespace CSX::ProfilerRecording
 		{
 			Boundary,
 			Cpu,
-			Resolved
+			Resolved,
+			Flat
 		};
 		struct Packet
 		{
 			Kind kind = Kind::Boundary;
 			uint32_t frame = 0;
 			FrameContext context;
+			Util::FlatFrameTiming::Sample flat;
+			uint64_t flatEpoch = 0;
+			bool flatAccepted = false, flatUpdate = false;
 			std::vector<Pass> passes;
 			bool cpuComplete = false, gpuComplete = false;
 		};
@@ -80,8 +105,9 @@ namespace CSX::ProfilerRecording
 		void Write(const Json& record);
 
 		std::atomic_bool recording{ false }, done{ true }, accepting{ false }, stopRequested{ false }, journalFinalized{ false };
-		std::atomic<uint64_t> dropped{ 0 }, frames{ 0 }, incidents{ 0 }, bytes{ 0 };
-		std::atomic<uint64_t> incompleteCpu{ 0 }, incompleteGpu{ 0 };
+		std::atomic<uint64_t> dropped{ 0 }, unmatchedTimings{ 0 }, frames{ 0 }, incidents{ 0 }, bytes{ 0 };
+		std::atomic<uint64_t> incompleteCpu{ 0 }, incompleteGpu{ 0 }, incompleteFlatCpu{ 0 }, incompleteFlatGpu{ 0 };
+		std::atomic<uint64_t> nativeIndexGaps{ 0 }, nativeUnavailableFrames{ 0 }, engineEligibilityUnknown{ 0 };
 		mutable std::mutex mutex;
 		std::mutex lifecycleMutex;
 		std::condition_variable_any wake;

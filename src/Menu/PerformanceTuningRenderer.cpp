@@ -37,6 +37,7 @@
 #include "Menu/PerformanceQuickScan.h"
 #include "Menu/PerformanceTuningController.h"
 #include "Menu/PerformanceTuningStatistics.h"
+#include "Menu/ProfilerRecordingUI.h"
 #include "Menu/ProfilingRenderer.h"
 #include "Profiler.h"
 #include "SceneSettingsManager.h"
@@ -495,7 +496,7 @@ namespace
 	UpscalingCostSweepReadiness CaptureUpscalingCostSweepReadiness(double currentTime)
 	{
 		return {
-			.idle = !PerformanceTuningRenderer::HasActiveMeasurements(),
+			.idle = !PerformanceTuningRenderer::HasActiveMeasurements() && !MenuUI::ProfilerRecordingUI::HasPendingStart(),
 			.vr = globals::game::isVR,
 			.inGame = globals::state &&
 			          !globals::state->isMainMenuOpen &&
@@ -1048,7 +1049,7 @@ namespace
 
 	const char* GetFeatureCostStartError(double currentTime)
 	{
-		if (PerformanceTuningRenderer::HasActiveMeasurements())
+		if (PerformanceTuningRenderer::HasActiveMeasurements() || MenuUI::ProfilerRecordingUI::HasPendingStart())
 			return "measurement_busy";
 		if (MenuUI::PerformanceResultsPage::GetStore().Busy())
 			return "results_busy";
@@ -3355,7 +3356,7 @@ namespace
 		RenderMeasurementStatus(g_quickScan.controller.Active());
 		MenuUI::SectionHeading("Quick scan", "Instrumented CPU/GPU self times, not on/off savings. Existing on/off comparisons are unchanged. Keep the scene still. The menu closes; CSX waits three seconds, then captures 300 frames for all instrumented features.");
 		{
-			auto disabled = Util::DisableGuard(PerformanceTuningRenderer::HasActiveMeasurements() || MenuUI::PerformanceResultsPage::GetStore().Busy());
+			auto disabled = Util::DisableGuard(PerformanceTuningRenderer::HasActiveMeasurements() || MenuUI::ProfilerRecordingUI::HasPendingStart() || MenuUI::PerformanceResultsPage::GetStore().Busy());
 			static bool recordFpsVR = false;
 			if (globals::game::isVR) {
 				ImGui::Checkbox("Include fpsVR when running", &recordFpsVR);
@@ -3469,6 +3470,7 @@ void PerformanceTuningRenderer::Render()
 			MenuUI::PerformanceResultsPage::Draw();
 			break;
 		}
+		ABTestingManager::GetSingleton()->DrawSettingsUI();
 	});
 }
 
@@ -3917,10 +3919,20 @@ bool PerformanceTuningRenderer::HasActiveMeasurements()
 {
 	if (globals::profiler && globals::profiler->HasFrameObserver())
 		return true;
+	return HasExclusiveMeasurement();
+}
+
+bool PerformanceTuningRenderer::HasExclusiveMeasurement()
+{
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	if (ABComparisonRunner::Get().IsRunning())
 		return true;
 #endif
+	return HasClosedMenuMeasurement();
+}
+
+bool PerformanceTuningRenderer::HasClosedMenuMeasurement()
+{
 	return g_quickScan.controller.Active() || IsAnyFeatureCostMeasurementActive() || IsUpscalingCostSweepRunning() || g_featureCostBatch.active;
 }
 

@@ -209,6 +209,10 @@ namespace
 		Check(f.profiler.GetExternalGpuTimings().empty(), "unfinished stereo frame entered the displayed history");
 		Check(f.profiler.PublishExternalGpuTiming(epoch, "NeuralRendering::Inference", 11, 0), "measured zero was dropped");
 		auto snapshot = f.profiler.GetExternalGpuTimings();
+		const auto samples = f.profiler.GetExternalGpuSamples();
+		Check(samples.size() == 1 && samples[0].name == "NeuralRendering::Inference" && samples[0].captureEpoch == epoch &&
+				  samples[0].frameId == 10 && samples[0].milliseconds == 4.0f,
+			"latest external sample lost its value, source frame or epoch");
 		Check(snapshot.size() == 1 && snapshot[0].history.count == 1, "two eyes produced two frame samples");
 		Near(snapshot[0].history.lastMs, 4, "per-frame inference did not sum both eyes");
 		Check(!f.profiler.PublishExternalGpuTiming(epoch, "NeuralRendering::Inference", 9, 3), "older completion replaced a later frame");

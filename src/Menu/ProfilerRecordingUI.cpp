@@ -1,10 +1,16 @@
 #include "ProfilerRecordingUI.h"
 #include "BuildProvenance.h"
+#include "Diagnostics/EngineUpdateSampler.h"
+#include "Diagnostics/FrameTimeJump.h"
+#include "Diagnostics/PresentationAnomaly.h"
 #include "Diagnostics/ProfilerRecording.h"
+#include "Diagnostics/WorldDetail.h"
+#include "Features/PerformanceOverlay/ABTesting/ABTesting.h"
 #include "Globals.h"
 #include "Menu.h"
 #include "PerformanceResults.h"
 #include "PerformanceTuningRenderer.h"
+#include "ProfilerRecordingIntent.h"
 #include "SettingsPage.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -22,13 +28,15 @@ namespace MenuUI::ProfilerRecordingUI
 	namespace
 	{
 		using Json = nlohmann::json;
+		RecordingIntent recordingIntent;
+
 		struct Session
 		{
 			CSX::ProfilerRecording::Recorder recorder;
 			int64_t frequency = 0, previous = 0;
-			double targetFps = globals::game::isVR ? 90.0 : 60.0, marginMs = 0.5;
-			bool detectWithinBudgetJumps = false;
+			CSX::ProfilerRecording::Settings settings;
 			std::string error;
+			std::string previousPath;
 			~Session()
 			{
 				if (globals::profiler && globals::profiler->IsFrameObserver(&recorder))
@@ -36,11 +44,18 @@ namespace MenuUI::ProfilerRecordingUI
 			}
 #ifdef ENABLE_SKYRIM_VR
 			Util::VRFrameTiming::Cursor cursor;
+			CSX::ProfilerRecording::FrameTimeJump nativeCpuJump, nativeGpuJump, engineCpuJump;
+			CSX::ProfilerRecording::PresentationAnomaly nativeMispresentation;
+			CSX::ProfilerRecording::EngineEligibility engineEligibility;
+			uint64_t engineLost = 0, engineEligibilityUnknown = 0, nativeIndexGaps = 0, nativeUnavailableFrames = 0;
+			uint64_t nativeEpoch = 0;
+			uint32_t nativeLastFrame = 0;
 #endif
-			CSX::ProfilerRecording::FrameContext Context(uint32_t frame)
+			CSX::ProfilerRecording::FrameContext Context(uint32_t frame, [[maybe_unused]] const CSX::ProfilerRecording::Settings& recordingSettings)
 			{
 				CSX::ProfilerRecording::FrameContext result;
 				result.frame = frame;
+				result.flatExpected = !globals::game::isVR;
 				LARGE_INTEGER now{};
 				if (!QueryPerformanceCounter(&now))
 					throw std::runtime_error("Frame recording clock unavailable");
@@ -55,10 +70,11 @@ namespace MenuUI::ProfilerRecordingUI
 				result.compiling = globals::shaderCache && globals::shaderCache->IsCompiling();
 				result.menuOpen = globals::menu && globals::menu->IsMenuSessionOpen();
 				result.externalGpu = Json::array();
-				for (const auto& timing : globals::profiler->GetExternalGpuTimings()) {
+				result.worldDetailSkipped = CSX::ProfilerRecording::WorldDetail::skippedScopes.load(std::memory_order_relaxed);
+				for (const auto& timing : globals::profiler->GetExternalGpuSamples()) {
 					result.externalGpu.push_back({ { "pass", timing.name }, { "frame", timing.frameId },
-						{ "captureEpoch", globals::profiler->GetGpuCaptureEpoch() },
-						{ "gpuMs", timing.history.lastMs }, { "includedInPassTotals", false } });
+						{ "captureEpoch", timing.captureEpoch },
+						{ "gpuMs", timing.milliseconds }, { "includedInPassTotals", false } });
 				}
 				if (const auto* player = RE::PlayerCharacter::GetSingleton()) {
 					const auto position = player->GetPosition();
@@ -71,22 +87,81 @@ namespace MenuUI::ProfilerRecordingUI
 					bool fault = false;
 					auto* compositor = Util::OpenVRFrameTiming::TryResolveCompositor(&fault);
 					std::array<vr::Compositor_FrameTiming, Util::VRFrameTiming::kMaxCatchUpFrames + Util::VRFrameTiming::kCompletionLagFrames> history{};
-					const auto count = Util::VRFrameTiming::ReadRecentHistory(std::span<vr::Compositor_FrameTiming>(history), cursor.lastFrameIndex, [&](auto& timing, uint32_t ago) {
+					const auto count = compositor ? Util::VRFrameTiming::ReadRecentHistory(std::span<vr::Compositor_FrameTiming>(history), cursor.lastFrameIndex, [&](auto& timing, uint32_t ago) {
 						return Util::OpenVRFrameTiming::TryGetFrameTiming(compositor, &timing, &fault, ago);
-					});
+					}) :
+					                                0;
+					if (!count)
+						++nativeUnavailableFrames;
+					const bool eligible = !result.loading && !result.paused && !result.menuOpen;
+					if (!count || !eligible) {
+						nativeCpuJump.Reset();
+						nativeGpuJump.Reset();
+						nativeMispresentation.Reset();
+					}
 					Json observations = Json::array();
 					cursor.Consume(std::span<const vr::Compositor_FrameTiming>(history.data(), count), [&](const auto& timing) {
 						const auto sample = Util::VRFrameTiming::Decode(timing);
-						const bool overrun = (sample.hasFrame && sample.frameMs > 1000.0 / targetFps + marginMs) || timing.m_nNumDroppedFrames || timing.m_nNumMisPresented;
+						if (nativeEpoch == cursor.epoch && nativeLastFrame && sample.frameIndex > nativeLastFrame && sample.frameIndex - nativeLastFrame > 1)
+							nativeIndexGaps += sample.frameIndex - nativeLastFrame - 1;
+						if (nativeEpoch != cursor.epoch || (nativeLastFrame && sample.frameIndex - nativeLastFrame != 1)) {
+							nativeCpuJump.Reset();
+							nativeGpuJump.Reset();
+							nativeMispresentation.Reset();
+						}
+						nativeEpoch = cursor.epoch;
+						nativeLastFrame = sample.frameIndex;
+						const auto cpu = nativeCpuJump.Observe(sample.cpuMs, sample.hasCpu, eligible, recordingSettings.FrameCpuJump(), recordingSettings.enableCaps, recordingSettings.cpuCapMs);
+						const auto gpu = nativeGpuJump.Observe(sample.gpuMs, sample.hasGpu, eligible, recordingSettings.FrameGpuJump(), recordingSettings.enableCaps, recordingSettings.gpuCapMs);
+						const auto mispresentation = nativeMispresentation.Observe(timing.m_nNumMisPresented, eligible);
+						const bool overrun = cpu.jump.value_or(false) || gpu.jump.value_or(false) || cpu.capExceeded.value_or(false) ||
+						                     gpu.capExceeded.value_or(false) || timing.m_nNumDroppedFrames || mispresentation.jump.value_or(false);
 						result.nativeOverrun |= overrun;
 						observations.push_back({ { "frame", sample.frameIndex }, { "systemTime", sample.systemTime },
 							{ "intervalMs", sample.hasFrame ? Json(sample.frameMs) : Json(nullptr) },
 							{ "cpuMs", sample.hasCpu ? Json(sample.cpuMs) : Json(nullptr) }, { "gpuMs", sample.hasGpu ? Json(sample.gpuMs) : Json(nullptr) },
-							{ "overrun", overrun }, { "presents", timing.m_nNumFramePresents }, { "misPresented", timing.m_nNumMisPresented },
+							{ "overrun", overrun }, { "cpuDetection", CSX::ProfilerRecording::DetectionJson(cpu) }, { "gpuDetection", CSX::ProfilerRecording::DetectionJson(gpu) },
+							{ "presents", timing.m_nNumFramePresents }, { "misPresented", timing.m_nNumMisPresented },
+							{ "misPresentedBaseline", mispresentation.baselineMs ? Json(*mispresentation.baselineMs) : Json(nullptr) },
+							{ "misPresentedBaselineSamples", mispresentation.baselineSamples },
+							{ "misPresentedIncrease", mispresentation.increaseMs ? Json(*mispresentation.increaseMs) : Json(nullptr) },
+							{ "misPresentedJump", mispresentation.jump ? Json(*mispresentation.jump) : Json(nullptr) },
 							{ "dropped", timing.m_nNumDroppedFrames }, { "reprojectionFlags", timing.m_nReprojectionFlags } });
 					});
 					result.native = { { "source", "OpenVR completed timing history" }, { "epoch", cursor.epoch },
-						{ "available", !fault && count != 0 }, { "frames", std::move(observations) }, { "engineFrameMapping", "unmatched" } };
+						{ "available", !fault && count != 0 }, { "fault", fault }, { "unavailableFrames", nativeUnavailableFrames },
+						{ "frameIndexGaps", nativeIndexGaps }, { "eligibilityBasis", "arrival frame context" },
+						{ "frames", std::move(observations) }, { "engineFrameMapping", "unmatched" } };
+					auto& sampler = CSX::ProfilerRecording::GetEngineUpdateSampler();
+					std::array<CSX::ProfilerRecording::EngineUpdateSample, CSX::ProfilerRecording::EngineUpdateSampler::kCapacity> updates{};
+					engineEligibility.Observe(result.qpc, eligible);
+					const auto updateCount = sampler.Drain(updates, result.qpc);
+					const auto lost = sampler.Lost();
+					if (lost != engineLost)
+						engineCpuJump.Reset();
+					engineLost = lost;
+					Json engineUpdates = Json::array();
+					for (size_t i = 0; i < updateCount; ++i) {
+						const auto& update = updates[i];
+						const auto duration = static_cast<double>(update.end - update.start) * 1000.0 / static_cast<double>(frequency);
+						const auto updateEligible = engineEligibility.Eligible(update.start, update.end);
+						if (!updateEligible)
+							++engineEligibilityUnknown;
+						const auto detection = engineCpuJump.Observe(duration, true, updateEligible.value_or(false), recordingSettings.EngineCpuJump(), recordingSettings.enableCaps, recordingSettings.cpuCapMs);
+						const bool triggered = detection.jump.value_or(false) || detection.capExceeded.value_or(false);
+						result.engineOverrun |= triggered;
+						engineUpdates.push_back({ { "startQpc", update.start }, { "endQpc", update.end }, { "startFrame", update.startFrame },
+							{ "endFrame", update.endFrame }, { "threadId", update.thread }, { "elapsedMs", duration },
+							{ "eligible", updateEligible ? Json(*updateEligible) : Json(nullptr) }, { "detection", CSX::ProfilerRecording::DetectionJson(detection) }, { "triggered", triggered } });
+					}
+					if (!eligible)
+						engineCpuJump.Reset();
+					result.nativeIndexGaps = nativeIndexGaps;
+					result.nativeUnavailableFrames = nativeUnavailableFrames;
+					result.engineEligibilityUnknown = engineEligibilityUnknown;
+					result.engine = { { "source", "main update elapsed time including waits" }, { "engineFrameMapping", "interval only" },
+						{ "eligibilityBasis", "frame-context snapshots spanning the update" }, { "eligibilityUnknown", engineEligibilityUnknown },
+						{ "lostUpdates", lost }, { "updates", std::move(engineUpdates) } };
 				}
 #endif
 				if (globals::game::quitGame.load(std::memory_order_relaxed))
@@ -103,7 +178,13 @@ namespace MenuUI::ProfilerRecordingUI
 
 	void Shutdown()
 	{
+		recordingIntent.Cancel();
 		Get().recorder.Shutdown();
+	}
+
+	bool HasPendingStart() noexcept
+	{
+		return recordingIntent.Pending();
 	}
 
 	Json Action(const Json& args)
@@ -111,42 +192,51 @@ namespace MenuUI::ProfilerRecordingUI
 		if (!args.is_object())
 			return { { "error", "Arguments must be an object" } };
 		for (const auto& [key, value] : args.items()) {
-			if (key == "enabled" || key == "detectWithinBudgetJumps") {
+			if (key == "enabled" || key == "enableCaps" || key == "advanced" || key == "worldDetail") {
 				if (!value.is_boolean())
 					return { { "error", key + " must be boolean" } };
-			} else if (key == "targetFps" || key == "marginMs") {
+			} else if (key == "cpuJumpMs" || key == "gpuJumpMs" || key == "cpuCapMs" || key == "gpuCapMs" || key == "frameCpuJumpMs" || key == "frameGpuJumpMs" ||
+					   key == "engineCpuJumpMs" || key == "csxCpuJumpMs" || key == "csxGpuJumpMs") {
 				if (!value.is_number() || !std::isfinite(value.get<double>()) ||
-					value.get<double>() < (key == "targetFps" ? 10.0 : 0.0) || value.get<double>() > (key == "targetFps" ? 500.0 : 5.0))
-					return { { "error", "targetFps must be 10..500 and marginMs 0..5" } };
+					value.get<double>() < CSX::ProfilerRecording::kMinimumThresholdMs || value.get<double>() > CSX::ProfilerRecording::kMaximumThresholdMs)
+					return { { "error", "Jump and cap values must be 0.1..100 ms" } };
 			} else if (key != "expectedBuildId")
 				return { { "error", "Unknown recording argument: " + key } };
 		}
 		auto& session = Get();
-		if (!session.recorder.Finished() &&
-			(args.value("targetFps", session.targetFps) != session.targetFps || args.value("marginMs", session.marginMs) != session.marginMs ||
-				args.value("detectWithinBudgetJumps", session.detectWithinBudgetJumps) != session.detectWithinBudgetJumps))
+		auto requested = session.settings;
+		requested.cpuJumpMs = args.value("cpuJumpMs", requested.cpuJumpMs);
+		requested.gpuJumpMs = args.value("gpuJumpMs", requested.gpuJumpMs);
+		requested.enableCaps = args.value("enableCaps", requested.enableCaps);
+		requested.cpuCapMs = args.value("cpuCapMs", requested.cpuCapMs);
+		requested.gpuCapMs = args.value("gpuCapMs", requested.gpuCapMs);
+		requested.advanced = args.value("advanced", requested.advanced);
+		requested.worldDetail = args.value("worldDetail", requested.worldDetail);
+		requested.frameCpuJumpMs = args.value("frameCpuJumpMs", requested.frameCpuJumpMs);
+		requested.frameGpuJumpMs = args.value("frameGpuJumpMs", requested.frameGpuJumpMs);
+		requested.engineCpuJumpMs = args.value("engineCpuJumpMs", requested.engineCpuJumpMs);
+		requested.csxCpuJumpMs = args.value("csxCpuJumpMs", requested.csxCpuJumpMs);
+		requested.csxGpuJumpMs = args.value("csxGpuJumpMs", requested.csxGpuJumpMs);
+		if (!session.recorder.Finished() && requested != session.settings)
 			return { { "error", "Stop recording before changing its thresholds" } };
+		if (session.recorder.Finished())
+			session.settings = requested;
+		if (args.contains("enabled"))
+			recordingIntent.Cancel();
 		if (args.contains("enabled") && !args.at("enabled").get<bool>())
 			session.recorder.Stop("requested");
 		else if (args.value("enabled", false) && !session.recorder.WantsCapture()) {
 			if (globals::game::quitGame.load(std::memory_order_acquire))
 				return { { "error", "Game shutdown is in progress" } };
-			if (!globals::state || !globals::state->IsDeveloperMode())
-				return { { "error", "Enable Debug logging to start a recording" } };
 			auto* profiler = globals::profiler;
 			if (profiler && profiler->IsFrameObserver(&session.recorder) && session.recorder.Finished())
 				profiler->SetFrameObserver(nullptr);
 			if (!profiler || !profiler->IsInitialized())
 				return { { "error", "Profiler is unavailable" } };
 			if (!session.recorder.Finished() || PerformanceTuningRenderer::HasActiveMeasurements() ||
-				profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running)
+				ABTestingManager::GetSingleton()->IsEnabled() || profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running)
 				return { { "error", "Another measurement is active or this recording is finalizing" } };
-			session.targetFps = args.value("targetFps", session.targetFps);
-			session.marginMs = args.value("marginMs", session.marginMs);
-			session.detectWithinBudgetJumps = args.value("detectWithinBudgetJumps", session.detectWithinBudgetJumps);
-			if (!std::isfinite(session.targetFps) || session.targetFps < 10 || session.targetFps > 500 ||
-				!std::isfinite(session.marginMs) || session.marginMs < 0 || session.marginMs > 5)
-				return { { "error", "targetFps must be 10..500 and marginMs 0..5" } };
+
 			LARGE_INTEGER frequency{};
 			if (!QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0)
 				return { { "error", "Recording clock unavailable" } };
@@ -154,19 +244,49 @@ namespace MenuUI::ProfilerRecordingUI
 			session.previous = 0;
 #ifdef ENABLE_SKYRIM_VR
 			session.cursor.Reset();
+			session.nativeCpuJump.Reset();
+			session.nativeGpuJump.Reset();
+			session.nativeMispresentation.Reset();
+			session.engineCpuJump.Reset();
+			session.engineEligibility.Reset();
+			session.engineLost = session.engineEligibilityUnknown = session.nativeIndexGaps = session.nativeUnavailableFrames = 0;
+			session.nativeEpoch = 0;
+			session.nativeLastFrame = 0;
 #endif
+			const auto previous = session.recorder.Status().value("path", std::string{});
+			if (!previous.empty())
+				session.previousPath = previous;
 			const auto path = Util::PathHelpers::GetLogPath().parent_path() / ("CSX-ProfilerIncidents-" + PerformanceResults::NewId() + ".jsonl");
 			Json header{ { "producer", BuildProvenance::GetProducer() }, { "qpcFrequency", session.frequency },
-				{ "vr", globals::game::isVR }, { "targetFps", session.targetFps }, { "started", PerformanceResults::Timestamp() } };
-			if (session.recorder.Start(path, { 1000.0 / session.targetFps, session.marginMs, session.detectWithinBudgetJumps }, std::move(header), [&session](uint32_t frame) { return session.Context(frame); }, [] { Util::SetCurrentThreadCooperativeBackgroundPriority(); })) {
-				if (!profiler->SetFrameObserver(&session.recorder, true))
+				{ "vr", globals::game::isVR }, { "started", PerformanceResults::Timestamp() } };
+			CSX::ProfilerRecording::GetEngineUpdateSampler().Start(globals::game::isVR);
+			if (session.recorder.Start(path, session.settings, std::move(header), [&session, recordingSettings = session.settings](uint32_t frame) { return session.Context(frame, recordingSettings); }, [] { Util::SetCurrentThreadCooperativeBackgroundPriority(); })) {
+				if (!profiler->SetFrameObserver(&session.recorder, true)) {
 					session.recorder.Stop("profiler_admission_failed");
+					return { { "error", "Profiler could not admit the recording" } };
+				}
+			} else {
+				CSX::ProfilerRecording::GetEngineUpdateSampler().Stop();
+				const auto status = session.recorder.Status();
+				return { { "error", status["failure"].is_string() ? status["failure"].get<std::string>() : "Could not start recording" } };
 			}
 		}
 		auto result = session.recorder.Status();
-		result["targetFps"] = session.targetFps;
-		result["marginMs"] = session.marginMs;
-		result["detectWithinBudgetJumps"] = session.detectWithinBudgetJumps;
+		result["pendingStart"] = recordingIntent.Pending();
+		result["restartAfterSettingsChange"] = recordingIntent.Restarting();
+		result["previousPath"] = session.previousPath;
+		result["cpuJumpMs"] = session.settings.cpuJumpMs;
+		result["gpuJumpMs"] = session.settings.gpuJumpMs;
+		result["enableCaps"] = session.settings.enableCaps;
+		result["cpuCapMs"] = session.settings.cpuCapMs;
+		result["gpuCapMs"] = session.settings.gpuCapMs;
+		result["advanced"] = session.settings.advanced;
+		result["worldDetail"] = session.settings.worldDetail;
+		result["frameCpuJumpMs"] = session.settings.frameCpuJumpMs;
+		result["frameGpuJumpMs"] = session.settings.frameGpuJumpMs;
+		result["engineCpuJumpMs"] = session.settings.engineCpuJumpMs;
+		result["csxCpuJumpMs"] = session.settings.csxCpuJumpMs;
+		result["csxGpuJumpMs"] = session.settings.csxGpuJumpMs;
 		return result;
 	} catch (const std::exception& error) {
 		return { { "error", error.what() } };
@@ -174,57 +294,119 @@ namespace MenuUI::ProfilerRecordingUI
 		return { { "error", "Cannot change profiler recording state" } };
 	}
 
-	void DrawEnabledControl()
+	void Update()
 	{
-		if (!globals::state || !globals::state->IsDeveloperMode())
+		if (!recordingIntent.Pending() || !globals::menu)
 			return;
 		auto& session = Get();
-		bool recording = session.recorder.WantsCapture();
+		if (!recordingIntent.Ready(globals::menu->IsMenuSessionOpen(), session.recorder.Finished()))
+			return;
+		if (recordingIntent.Restarting()) {
+			const auto status = session.recorder.Status();
+			if (!status["failure"].is_null() || !status.value("finalized", false)) {
+				session.error = status["failure"].is_string() ? "Previous recording failed: " + status["failure"].get<std::string>() :
+				                                                "Previous recording did not finalize; a new recording was not started.";
+				logger::error("{}", session.error);
+				recordingIntent.Cancel();
+				return;
+			}
+		}
+		recordingIntent.Cancel();
+		const auto result = Action({ { "enabled", true } });
+		session.error = result.value("error", std::string{});
+		if (!session.error.empty())
+			logger::error("Stutter recording could not start: {}", session.error);
+	}
+
+	void DrawEnabledControl()
+	{
+		auto& session = Get();
+		bool recording = session.recorder.WantsCapture() || recordingIntent.Pending();
 		const bool busy = !session.recorder.Finished();
 		const bool available = globals::profiler && globals::profiler->IsInitialized();
-		auto disabled = Util::DisableGuard(!recording && (!available || busy || PerformanceTuningRenderer::HasActiveMeasurements()));
-		if (Util::Widgets::Checkbox("Enabled", &recording)) {
-			const auto result = Action({ { "enabled", recording } });
-			session.error = result.value("error", std::string{});
+		const bool boundedCapture = available && globals::profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running;
+		auto disabled = Util::DisableGuard(!recording && (!available || busy || boundedCapture || PerformanceTuningRenderer::HasActiveMeasurements() || ABTestingManager::GetSingleton()->IsEnabled()));
+		if (Util::Widgets::Checkbox("Record stutters", &recording)) {
+			if (recording) {
+				recordingIntent.Arm();
+				session.error.clear();
+			} else {
+				const auto result = Action({ { "enabled", false } });
+				session.error = result.value("error", std::string{});
+			}
 		}
-		Util::AddTooltip("Record stutters and CPU/GPU pass timings during a walk. Temporarily enables profiling if needed, then restores its previous state after stopping. Switching to Info logging keeps recording active.", ImGuiHoveredFlags_AllowWhenDisabled);
+		Util::AddTooltip("Enable recording, adjust the thresholds, then close the menu to start. Reopening the menu pauses detection; changing settings finishes the current file and starts a new one when the menu closes. Earlier files are kept. A/B testing under Performance Tuning is separate; stop it before recording. Profiling adds measurement overhead. In VR, dropped frames trigger immediately. Mispresentations trigger when their count exceeds the recent median by more than 0.5, after 10 valid observations.");
 	}
 
 	void Draw()
 	{
-		if (!globals::state || !globals::state->IsDeveloperMode())
-			return;
 		auto& session = Get();
+		SectionHeading("Stutter recording", "Record timing jumps and associated CSX pass timings during a manual walk. Close the menu before walking. This is separate from A/B testing.");
+		DrawEnabledControl();
 		const bool recording = session.recorder.WantsCapture();
 		const bool busy = !session.recorder.Finished();
-		SectionHeading("Stutter recording", "Record a manual walk with frame-matched CPU/GPU pass timings. Close the menu before walking. Settings and recording remain active when switching to Info logging.");
 		{
-			auto disabled = Util::DisableGuard(busy);
-			ImGui::InputDouble("Stutter target FPS", &session.targetFps, 1, 10, "%.1f");
-			float thresholdMs = static_cast<float>(session.marginMs);
-			if (Util::Widgets::SliderFloat("Detection threshold (ms)", &thresholdMs, 0, static_cast<float>(CSX::ProfilerRecording::kMaximumMarginMs), "%.2f ms", ImGuiSliderFlags_AlwaysClamp))
-				session.marginMs = thresholdMs;
-			Util::AddTooltip("Minimum extra frame time that triggers a recording. Lower values catch smaller stutters; 0 ms includes ordinary timing jitter. Stop recording to change settings.");
-			ImGui::TextWrapped("Lower values detect smaller stutters.");
-			if (std::isfinite(session.targetFps) && session.targetFps >= 10 && session.targetFps <= 500)
-				ImGui::TextWrapped("At %.1f FPS: record frames above %.2f ms (%.2f ms budget + %.2f ms threshold).", session.targetFps, 1000.0 / session.targetFps + session.marginMs, 1000.0 / session.targetFps, session.marginMs);
-			Util::Widgets::Checkbox("Detect jumps within frame budget", &session.detectWithinBudgetJumps);
-			Util::AddTooltip("Also records frame-time increases above the recent median by the same threshold, even within the FPS budget. Learns from at least 10 frames and adapts over up to 60 frames.");
-			if (session.detectWithinBudgetJumps)
-				ImGui::TextWrapped("Within budget: also record jumps more than %.2f ms above recent typical frame time.", session.marginMs);
+			const auto previousSettings = session.settings;
+			Util::Widgets::Checkbox("Detailed world rendering", &session.settings.worldDetail);
+			Util::AddTooltip("Record extra engine world, effects, cubemap and shadow-mask sections. This adds profiling overhead; a per-frame limit bounds extra timing queries. Scopes on other threads or over budget are skipped and counted. These queries share profiler capacity, so saturation can leave pass timings incomplete. Existing recordings cannot be expanded retroactively.");
+			const auto slider = [](const char* label, double& value, const char* tooltip) {
+				float display = static_cast<float>(value);
+				if (Util::Widgets::SliderFloat(label, &display, static_cast<float>(CSX::ProfilerRecording::kMinimumThresholdMs), static_cast<float>(CSX::ProfilerRecording::kMaximumThresholdMs), "%.2f ms", ImGuiSliderFlags_AlwaysClamp))
+					value = display;
+				Util::AddTooltip(tooltip);
+			};
+			Util::Widgets::Checkbox("Advanced jump thresholds", &session.settings.advanced);
+			Util::AddTooltip("Set separate jump thresholds for each timing source instead of shared CPU and GPU thresholds. Each source uses its own recent baseline and needs at least 10 valid samples.");
+			if (session.settings.advanced) {
+				slider(globals::game::isVR ? "OpenVR CPU jump (ms)" : "Present CPU jump (ms)", session.settings.frameCpuJumpMs, "Record when this CPU timing increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
+				slider(globals::game::isVR ? "OpenVR GPU jump (ms)" : "Present GPU jump (ms)", session.settings.frameGpuJumpMs, "Record when this GPU timing increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
+				if (globals::game::isVR)
+					slider("Engine update CPU jump (ms)", session.settings.engineCpuJumpMs, "Record when the main engine update's elapsed time, including waits, increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
+				slider("CSX CPU pass jump (ms)", session.settings.csxCpuJumpMs, "Record when the total CPU time in instrumented CSX passes increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
+				slider("CSX GPU pass jump (ms)", session.settings.csxGpuJumpMs, "Record when the total GPU time in instrumented CSX passes increases above its recent baseline by more than this amount. At least 10 valid samples are needed.");
+			} else {
+				slider("CPU jump (ms)", session.settings.cpuJumpMs, "Record when a CPU timing increases above its recent baseline by more than this amount. Each source has its own baseline and needs at least 10 valid samples.");
+				slider("GPU jump (ms)", session.settings.gpuJumpMs, "Record when a GPU timing increases above its recent baseline by more than this amount. Each source has its own baseline and needs at least 10 valid samples.");
+			}
+			Util::Widgets::Checkbox("Enable absolute CPU/GPU caps", &session.settings.enableCaps);
+			Util::AddTooltip("Also record CPU or GPU timings above their fixed caps, including while the baseline is warming up.");
+			{
+				auto capsDisabled = Util::DisableGuard(!session.settings.enableCaps);
+				slider("CPU cap (ms)", session.settings.cpuCapMs, "Record when a CPU timing exceeds this fixed limit, including during baseline warm-up. Enable absolute CPU/GPU caps to use it.");
+				slider("GPU cap (ms)", session.settings.gpuCapMs, "Record when a GPU timing exceeds this fixed limit, including during baseline warm-up. Enable absolute CPU/GPU caps to use it.");
+			}
+			if (session.settings != previousSettings && recording) {
+				session.recorder.Stop("settings_changed");
+				recordingIntent.RestartAfterSettingsChange();
+			}
 		}
-		ImGui::TextWrapped("Use Enabled above to record. Active profiling adds measurement overhead.");
+		if (recordingIntent.Pending())
+			ImGui::TextUnformatted(busy ? "Armed: finishing the previous recording; starts after the menu closes." : "Armed: recording starts when the menu closes.");
 		if (!session.error.empty())
 			ImGui::TextWrapped("%s", session.error.c_str());
 		const auto status = session.recorder.Status();
 		if (!status["failure"].is_null())
 			ImGui::TextWrapped("Recording error: %s", status["failure"].get_ref<const std::string&>().c_str());
 		if (!status["path"].get_ref<const std::string&>().empty()) {
-			ImGui::Text("%s | %llu frames | %llu incidents | %llu dropped packets", recording ? "Recording" : busy ? "Finalizing" :
-																													 "Stopped",
+			ImGui::Text("%s | %llu frames | %llu incidents | %llu dropped packets", recording ? "Recording" : busy                  ? "Finalizing" :
+																										  recordingIntent.Pending() ? "Armed" :
+																																	  "Stopped",
 				static_cast<unsigned long long>(status["frames"].get<uint64_t>()), static_cast<unsigned long long>(status["incidents"].get<uint64_t>()), static_cast<unsigned long long>(status["droppedPackets"].get<uint64_t>()));
+			if (globals::game::isVR && status["engineUpdateLost"].get<uint64_t>() != 0)
+				ImGui::Text("%llu engine updates dropped", static_cast<unsigned long long>(status["engineUpdateLost"].get<uint64_t>()));
+			if (status["worldDetailSkippedScopes"].get<uint64_t>() != 0)
+				ImGui::Text("%llu world detail scopes skipped", static_cast<unsigned long long>(status["worldDetailSkippedScopes"].get<uint64_t>()));
+			if (status["unmatchedTimingPackets"].get<uint64_t>() != 0)
+				ImGui::Text("%llu timing packets without frame context", static_cast<unsigned long long>(status["unmatchedTimingPackets"].get<uint64_t>()));
+			if (session.settings.worldDetail && !status["worldDetailEffectsHookAvailable"].get<bool>())
+				ImGui::TextUnformatted("Effects detail hook unavailable; other world sections remain available.");
+			if (session.settings.worldDetail && (status["incompleteCpuFrames"].get<uint64_t>() != 0 || status["incompleteGpuFrames"].get<uint64_t>() != 0))
+				ImGui::Text("Incomplete pass frames: CPU %llu, GPU %llu",
+					static_cast<unsigned long long>(status["incompleteCpuFrames"].get<uint64_t>()), static_cast<unsigned long long>(status["incompleteGpuFrames"].get<uint64_t>()));
 			ImGui::TextWrapped("%s", status["path"].get_ref<const std::string&>().c_str());
 		}
+		if (!session.previousPath.empty())
+			ImGui::TextWrapped("Previous recording: %s", session.previousPath.c_str());
 	}
 
 }

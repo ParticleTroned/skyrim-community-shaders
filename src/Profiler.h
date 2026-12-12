@@ -133,6 +133,14 @@ public:
 		uint32_t frameId = 0;
 	};
 
+	struct ExternalGpuSample
+	{
+		std::string name;
+		uint64_t captureEpoch = 0;
+		uint32_t frameId = 0;
+		float milliseconds = 0;
+	};
+
 	enum class CaptureSessionState : uint32_t
 	{
 		None = 0,
@@ -163,6 +171,8 @@ public:
 		virtual void Boundary(uint32_t frame) noexcept = 0;
 		virtual void Cpu(uint32_t frame, const std::vector<TimerResult>& timers, bool complete) noexcept = 0;
 		virtual void Resolved(uint32_t frame, const std::vector<TimerResult>& timers, bool cpuComplete, bool gpuComplete) noexcept = 0;
+		/** Flat Present samples can be updated later when their GPU query resolves. */
+		virtual void FlatTiming(const Util::FlatFrameTiming::Sample&, uint64_t, bool, bool) noexcept {}
 		virtual void Stop(const char* reason) noexcept = 0;
 	};
 	/** Attaches one continuous owner; optional profiling activation is restored on detach. */
@@ -201,6 +211,8 @@ public:
 	bool PublishExternalGpuTiming(uint64_t epoch, std::string_view name, uint32_t frameId, float milliseconds);
 	/** @brief Copies external histories so a submission thread cannot invalidate UI samples. */
 	std::vector<ExternalGpuTiming> GetExternalGpuTimings() const;
+	/** @brief Copies latest published values and their capture epoch without copying histories. */
+	std::vector<ExternalGpuSample> GetExternalGpuSamples() const;
 
 	void SetPerfEventCallbacks(PerfEventCallback beginCb, PerfEventCallback endCb)
 	{

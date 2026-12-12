@@ -1,5 +1,7 @@
 #include "Diagnostics/ProfilerRecording.h"
-#include "Utils/Statistics.h"
+#include "Diagnostics/EngineUpdateSampler.h"
+#include "Diagnostics/FrameTimeJump.h"
+#include "Diagnostics/WorldDetail.h"
 
 #include <algorithm>
 #include <chrono>
@@ -12,7 +14,6 @@ namespace CSX::ProfilerRecording
 	namespace
 	{
 		constexpr size_t kMaximumQueue = 1024, kPendingFrames = 64, kPreFrames = 120, kPostFrames = 60;
-		constexpr size_t kBaselineFrames = 60, kMinimumBaselineSamples = 10;
 		constexpr uint64_t kMaximumBytes = 256 * 1024 * 1024;
 		using Json = nlohmann::json;
 		Json Value(double value, bool valid) { return valid && std::isfinite(value) ? Json(value) : Json(nullptr); }
@@ -29,6 +30,9 @@ namespace CSX::ProfilerRecording
 			FrameContext context;
 			Json cpu = Json::object(), gpu = Json::object();
 			bool cpuReceived = false, resolved = false, cpuComplete = false, gpuComplete = false;
+			Util::FlatFrameTiming::Sample flat;
+			uint64_t flatEpoch = 0;
+			bool flatReceived = false, flatAccepted = false;
 		};
 		Json Deltas(const Frame& frame, const std::deque<Json>& baseline)
 		{
@@ -47,7 +51,7 @@ namespace CSX::ProfilerRecording
 							++count;
 						}
 					}
-					if (count >= kMinimumBaselineSamples)
+					if (count >= kJumpBaselineMinimum)
 						result.push_back({ { "pass", name }, { "domain", domain }, { "ms", value },
 							{ "baselineMs", sum / count }, { "deltaMs", value.get<double>() - sum / count }, { "baselineSamples", count } });
 				}
@@ -55,6 +59,14 @@ namespace CSX::ProfilerRecording
 			std::sort(result.begin(), result.end(), [](const auto& left, const auto& right) { return left.at("deltaMs").template get<double>() > right.at("deltaMs").template get<double>(); });
 			return result;
 		}
+	}
+
+	nlohmann::json DetectionJson(const JumpObservation& observation)
+	{
+		return { { "baselineMs", observation.baselineMs ? Json(*observation.baselineMs) : Json(nullptr) },
+			{ "increaseMs", observation.increaseMs ? Json(*observation.increaseMs) : Json(nullptr) },
+			{ "baselineSamples", observation.baselineSamples }, { "jump", observation.jump ? Json(*observation.jump) : Json(nullptr) },
+			{ "capExceeded", observation.capExceeded ? Json(*observation.capExceeded) : Json(nullptr) } };
 	}
 
 	Recorder::~Recorder()
@@ -75,8 +87,10 @@ namespace CSX::ProfilerRecording
 	bool Recorder::Start(const std::filesystem::path& destination, Settings options, Json header, ContextReader reader, std::function<void()> initializer)
 	{
 		std::lock_guard lifecycleLock(lifecycleMutex);
-		if (!Finished() || !reader || !std::isfinite(options.budgetMs) || options.budgetMs < 2 || options.budgetMs > 100 ||
-			!std::isfinite(options.marginMs) || options.marginMs < 0 || options.marginMs > kMaximumMarginMs)
+		const auto validThreshold = [](double value) { return std::isfinite(value) && value >= kMinimumThresholdMs && value <= kMaximumThresholdMs; };
+		if (!Finished() || !reader || !validThreshold(options.cpuJumpMs) || !validThreshold(options.gpuJumpMs) ||
+			!validThreshold(options.cpuCapMs) || !validThreshold(options.gpuCapMs) || !validThreshold(options.frameCpuJumpMs) || !validThreshold(options.frameGpuJumpMs) ||
+			!validThreshold(options.engineCpuJumpMs) || !validThreshold(options.csxCpuJumpMs) || !validThreshold(options.csxGpuJumpMs))
 			return false;
 		if (worker.joinable())
 			worker.join();
@@ -89,8 +103,9 @@ namespace CSX::ProfilerRecording
 		}
 		try {
 			journalFinalized = false;
-			incompleteCpu = incompleteGpu = 0;
-			dropped = frames = incidents = bytes = 0;
+			incompleteCpu = incompleteGpu = incompleteFlatCpu = incompleteFlatGpu = 0;
+			nativeIndexGaps = nativeUnavailableFrames = engineEligibilityUnknown = 0;
+			dropped = unmatchedTimings = frames = incidents = bytes = 0;
 			output.clear();
 			output.exceptions(std::ios::failbit | std::ios::badbit);
 			output.open(destination, std::ios::out | std::ios::binary | std::ios::noreplace);
@@ -101,6 +116,7 @@ namespace CSX::ProfilerRecording
 			done = false;
 			recording = true;
 			accepting = true;
+			WorldDetail::Start(settings.worldDetail);
 			worker = std::jthread([this, header = std::move(header)](std::stop_token stop) mutable { Run(stop, std::move(header)); });
 			return true;
 		} catch (const std::exception& error) {
@@ -116,6 +132,8 @@ namespace CSX::ProfilerRecording
 
 	void Recorder::Fail(const char* reason) noexcept
 	{
+		WorldDetail::enabled.store(false, std::memory_order_release);
+		GetEngineUpdateSampler().Stop();
 		recording = false;
 		stopRequested = true;
 		std::lock_guard lock(mutex);
@@ -125,6 +143,8 @@ namespace CSX::ProfilerRecording
 
 	void Recorder::Stop(const char* reason) noexcept
 	{
+		WorldDetail::enabled.store(false, std::memory_order_release);
+		GetEngineUpdateSampler().Stop();
 		recording = false;
 		if (!stopRequested.exchange(true)) {
 			std::lock_guard lock(mutex);
@@ -158,10 +178,15 @@ namespace CSX::ProfilerRecording
 	{
 		if (!WantsCapture())
 			return;
+		if (WorldDetail::enabled.load(std::memory_order_acquire))
+			WorldDetail::BindOwner();
 		try {
 			Packet packet;
 			packet.frame = frame;
 			packet.context = contextReader(frame);
+			nativeIndexGaps.store(packet.context.nativeIndexGaps, std::memory_order_relaxed);
+			nativeUnavailableFrames.store(packet.context.nativeUnavailableFrames, std::memory_order_relaxed);
+			engineEligibilityUnknown.store(packet.context.engineEligibilityUnknown, std::memory_order_relaxed);
 			packet.context.frame = frame;
 			Submit(std::move(packet));
 		} catch (const std::exception& error) {
@@ -211,6 +236,18 @@ namespace CSX::ProfilerRecording
 		SubmitTimers(Kind::Resolved, frame, timers, cpu, gpu);
 	}
 
+	void Recorder::FlatTiming(const Util::FlatFrameTiming::Sample& sample, uint64_t epoch, bool accepted, bool update) noexcept
+	{
+		Packet packet;
+		packet.kind = Kind::Flat;
+		packet.frame = sample.frame;
+		packet.flat = sample;
+		packet.flatEpoch = epoch;
+		packet.flatAccepted = accepted;
+		packet.flatUpdate = update;
+		Submit(std::move(packet));
+	}
+
 	void Recorder::Write(const Json& record)
 	{
 		const auto line = record.dump(-1, ' ', false, Json::error_handler_t::replace) + '\n';
@@ -225,15 +262,27 @@ namespace CSX::ProfilerRecording
 		try {
 			if (initializeWorker)
 				initializeWorker();
-			header.update({ { "kind", "start" }, { "schema", "csx-profiler-incidents-v1" },
-				{ "budgetMs", settings.budgetMs }, { "marginMs", settings.marginMs }, { "maximumBytes", kMaximumBytes },
-				{ "detectWithinBudgetJumps", settings.detectWithinBudgetJumps },
-				{ "intervalBaseline", "Median of up to 60 preceding eligible within-budget frames; requires 10 samples. A within-budget jump must exceed this median by marginMs. The baseline adapts to sustained changes." },
-				{ "semantics", "Engine frame-boundary interval and instrumented D3D11 GPU/CPU pass self times. CPU includes waits. Native timing observations have independent frame IDs; no exact engine/HMD mapping is inferred. externalGpu retains latest published NR queue samples with their source IDs; snapshots can repeat or miss intermediate samples and overlap D3D11 work, so are excluded from totals and pass deltas. Pass deltas are correlations, not proof of root cause." } });
+			header.update({ { "kind", "start" }, { "schema", "csx-profiler-incidents-v3" },
+				{ "cpuJumpMs", settings.cpuJumpMs }, { "gpuJumpMs", settings.gpuJumpMs }, { "enableCaps", settings.enableCaps },
+				{ "cpuCapMs", settings.cpuCapMs }, { "gpuCapMs", settings.gpuCapMs }, { "advanced", settings.advanced }, { "worldDetail", settings.worldDetail },
+				{ "frameCpuJumpMs", settings.FrameCpuJump() }, { "frameGpuJumpMs", settings.FrameGpuJump() },
+				{ "engineCpuJumpMs", settings.EngineCpuJump() }, { "csxCpuJumpMs", settings.CsxCpuJump() }, { "csxGpuJumpMs", settings.CsxGpuJump() }, { "maximumBytes", kMaximumBytes },
+				{ "jumpBaseline", "Median of up to 60 preceding valid eligible samples per source and domain; at least 10 required. Includes detected samples and adapts to sustained changes." },
+				{ "passDeltaBaseline", "Mean of available values in up to 60 preceding eligible frames, including detected frames. CPU and GPU validity are independent; at least 10 valid values per pass are required. Pass deltas describe the recorded engine frame and are correlations, not proof of cause; VR sources are not exactly frame-matched." },
+				{ "mispresentationPolicy", "After 10 eligible observations, trigger when mispresentations increase by more than 0.5 above the median of up to 60 preceding observations; dropped frames trigger independently. Baseline adapts and resets on eligibility, timing gaps or unavailable history." },
+				{ "worldDetailPolicy", "Optional coarse engine scopes only on the profiler frame-boundary thread, limited to 16 per engine frame. Scopes before the first boundary, on other threads or over budget are skipped; the count is cumulative. Scope names describe hook boundaries, not exclusive feature costs; other world work remains in SharedScene::World." },
+				{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
+				{ "worldDetailScopes", { { "WorldDetail::InitialBatches", "Engine batch call at the start of world rendering" },
+										   { "WorldDetail::BlendedDecals", "Engine blended-decals call" }, { "WorldDetail::Effects", "Engine accumulator effects call" },
+										   { "WorldDetail::CubemapCapture", "Engine cubemap camera render call, including captures outside the world scope" },
+										   { "WorldDetail::ShadowMasks", "Engine shadow-mask render call" },
+										   { "SharedScene::World", "World render self time not covered by an instrumented nested scope" } } },
+				{ "semantics", "Engine frame-boundary interval and instrumented D3D11 GPU/CPU pass self times. CPU includes waits. OpenVR and VR engine-update intervals have independent identities; no exact engine/HMD mapping is inferred. Flat Present CPU excludes the Present call; flat GPU covers the D3D11 timestamp interval. externalGpu retains latest published NR queue samples with their source IDs; snapshots can repeat or miss intermediate samples and overlap D3D11 work, so are excluded from totals and pass deltas. Pass deltas are correlations, not proof of root cause." } });
 			Write(header);
 			std::deque<Frame> pending;
 			std::deque<Json> history, baseline;
-			std::deque<double> intervals;
+			FrameTimeJump cpuJump, gpuJump, flatCpuJump, flatGpuJump;
+			uint64_t lastFlatEpoch = 0;
 			uint64_t ordinal = 0, lastWritten = 0;
 			size_t tail = 0;
 			auto finish = std::chrono::steady_clock::time_point::max();
@@ -252,30 +301,57 @@ namespace CSX::ProfilerRecording
 				for (const auto& value : frame.gpu)
 					if (value.is_number())
 						gpu += value.get<double>();
-				const bool engineOverrun = eligible && ((intervalValid && frame.context.intervalMs > settings.budgetMs + settings.marginMs) ||
-														   (frame.cpuComplete && cpu > settings.budgetMs + settings.marginMs) || (frame.gpuComplete && gpu > settings.budgetMs + settings.marginMs));
-				const bool overrun = engineOverrun || (eligible && frame.context.nativeOverrun);
-				const bool hasIntervalBaseline = settings.detectWithinBudgetJumps && intervals.size() >= kMinimumBaselineSamples;
-				const double intervalBaseline = hasIntervalBaseline ? Util::Median(std::vector<double>(intervals.begin(), intervals.end())) : 0;
-				const bool withinBudgetJump = settings.detectWithinBudgetJumps && eligible && intervalValid && hasIntervalBaseline &&
-				                              frame.context.intervalMs <= settings.budgetMs && frame.context.intervalMs > intervalBaseline + settings.marginMs;
-				const bool detected = overrun || withinBudgetJump;
+				const auto cpuObservation = cpuJump.Observe(cpu, frame.cpuReceived && frame.cpuComplete, eligible, settings.CsxCpuJump(), settings.enableCaps, settings.cpuCapMs);
+				const auto gpuObservation = gpuJump.Observe(gpu, frame.resolved && frame.gpuComplete, eligible, settings.CsxGpuJump(), settings.enableCaps, settings.gpuCapMs);
+				if (frame.context.flatExpected && (!frame.flatReceived || !frame.flatAccepted || (lastFlatEpoch && lastFlatEpoch != frame.flatEpoch))) {
+					flatCpuJump.Reset();
+					flatGpuJump.Reset();
+				}
+				if (frame.flatReceived)
+					lastFlatEpoch = frame.flatEpoch;
+				const bool flatCpuValid = frame.context.flatExpected && frame.flatReceived && frame.flatAccepted && frame.flat.hasCpu;
+				const bool flatGpuValid = frame.context.flatExpected && frame.flatReceived && frame.flatAccepted && frame.flat.resolved && frame.flat.hasGpu;
+				if (frame.context.flatExpected && !flatCpuValid)
+					++incompleteFlatCpu;
+				if (frame.context.flatExpected && !flatGpuValid)
+					++incompleteFlatGpu;
+				const auto flatCpu = flatCpuJump.Observe(frame.flat.cpuMs, flatCpuValid, eligible, settings.FrameCpuJump(), settings.enableCaps, settings.cpuCapMs);
+				const auto flatGpu = flatGpuJump.Observe(frame.flat.gpuMs, flatGpuValid, eligible, settings.FrameGpuJump(), settings.enableCaps, settings.gpuCapMs);
+				const bool engineOverrun = cpuObservation.jump.value_or(false) || gpuObservation.jump.value_or(false) ||
+				                           cpuObservation.capExceeded.value_or(false) || gpuObservation.capExceeded.value_or(false);
+				const bool flatOverrun = flatCpu.jump.value_or(false) || flatGpu.jump.value_or(false) || flatCpu.capExceeded.value_or(false) || flatGpu.capExceeded.value_or(false);
+				const bool overrun = engineOverrun || flatOverrun || (eligible && frame.context.nativeOverrun) || frame.context.engineOverrun;
+				const bool detected = overrun;
 				Json record{ { "kind", "frame" }, { "ordinal", frame.ordinal }, { "engineFrame", frame.context.frame }, { "qpc", frame.context.qpc },
 					{ "intervalMs", Value(frame.context.intervalMs, intervalValid) }, { "eligible", eligible }, { "overrun", overrun },
-					{ "detected", detected }, { "withinBudgetJump", withinBudgetJump },
-					{ "intervalBaselineMs", Value(intervalBaseline, hasIntervalBaseline) },
-					{ "intervalIncreaseMs", Value(frame.context.intervalMs - intervalBaseline, intervalValid && hasIntervalBaseline) },
-					{ "engineOverrun", engineOverrun }, { "nativeOverrun", frame.context.nativeOverrun },
+					{ "detected", detected },
+					{ "cpuBaselineMs", cpuObservation.baselineMs ? Json(*cpuObservation.baselineMs) : Json(nullptr) },
+					{ "gpuBaselineMs", gpuObservation.baselineMs ? Json(*gpuObservation.baselineMs) : Json(nullptr) },
+					{ "cpuIncreaseMs", cpuObservation.increaseMs ? Json(*cpuObservation.increaseMs) : Json(nullptr) },
+					{ "gpuIncreaseMs", gpuObservation.increaseMs ? Json(*gpuObservation.increaseMs) : Json(nullptr) },
+					{ "cpuBaselineSamples", cpuObservation.baselineSamples }, { "gpuBaselineSamples", gpuObservation.baselineSamples },
+					{ "cpuJump", cpuObservation.jump ? Json(*cpuObservation.jump) : Json(nullptr) }, { "gpuJump", gpuObservation.jump ? Json(*gpuObservation.jump) : Json(nullptr) },
+					{ "cpuCapExceeded", cpuObservation.capExceeded ? Json(*cpuObservation.capExceeded) : Json(nullptr) },
+					{ "gpuCapExceeded", gpuObservation.capExceeded ? Json(*gpuObservation.capExceeded) : Json(nullptr) },
+					{ "engineOverrun", engineOverrun }, { "nativeOverrun", frame.context.nativeOverrun }, { "engineUpdateOverrun", frame.context.engineOverrun },
 					{ "cpuComplete", frame.cpuReceived && frame.cpuComplete }, { "gpuComplete", frame.resolved && frame.gpuComplete },
 					{ "cpuSelfMs", Value(cpu, frame.cpuReceived && frame.cpuComplete) }, { "gpuSelfMs", Value(gpu, frame.resolved && frame.gpuComplete) },
 					{ "cpu", frame.cpu }, { "gpu", frame.gpu }, { "cell", frame.context.cell }, { "position", frame.context.position },
 					{ "loading", frame.context.loading }, { "paused", frame.context.paused }, { "menuOpen", frame.context.menuOpen },
-					{ "shaderCompiling", frame.context.compiling }, { "native", frame.context.native }, { "externalGpu", frame.context.externalGpu } };
+					{ "shaderCompiling", frame.context.compiling }, { "native", frame.context.native }, { "engineUpdate", frame.context.engine }, { "externalGpu", frame.context.externalGpu } };
+				record["worldDetailSkippedScopes"] = frame.context.worldDetailSkipped;
+				if (frame.context.flatExpected) {
+					record["flat"] = { { "source", "accepted D3D11 Present interval" }, { "received", frame.flatReceived }, { "accepted", frame.flatAccepted },
+						{ "epoch", frame.flatReceived ? Json(frame.flatEpoch) : Json(nullptr) }, { "presentId", frame.flatAccepted ? Json(frame.flat.presentId) : Json(nullptr) },
+						{ "cpuMs", Value(frame.flat.cpuMs, flatCpuValid) }, { "gpuMs", Value(frame.flat.gpuMs, flatGpuValid) },
+						{ "cpuDetection", DetectionJson(flatCpu) }, { "gpuDetection", DetectionJson(flatGpu) }, { "overrun", flatOverrun } };
+				}
 				if (detected) {
 					if (!tail)
 						++incidents;
 					record["incident"] = incidents.load();
-					record["passDeltas"] = engineOverrun || withinBudgetJump ? Deltas(frame, baseline) : Json::array();
+					record["passDeltas"] = Deltas(frame, baseline);
+					record["passDeltaContext"] = "recorded engine frame; OpenVR and engine-update observations have independent identities";
 					for (const auto& previous : history) {
 						if (previous.at("ordinal").get<uint64_t>() > lastWritten) {
 							Write(previous);
@@ -289,20 +365,14 @@ namespace CSX::ProfilerRecording
 					lastWritten = frame.ordinal;
 					--tail;
 				}
-				if (eligible && !detected && frame.cpuComplete && frame.gpuComplete) {
-					baseline.push_back({ { "cpu", frame.cpu }, { "gpu", frame.gpu } });
-					if (baseline.size() > kBaselineFrames)
+				if (eligible) {
+					baseline.push_back({ { "cpu", frame.cpuReceived && frame.cpuComplete ? frame.cpu : Json::object() },
+						{ "gpu", frame.resolved && frame.gpuComplete ? frame.gpu : Json::object() } });
+					if (baseline.size() > kJumpBaselineFrames)
 						baseline.pop_front();
 				}
-				if (settings.detectWithinBudgetJumps && eligible && intervalValid && frame.context.intervalMs <= settings.budgetMs) {
-					intervals.push_back(frame.context.intervalMs);
-					if (intervals.size() > kBaselineFrames)
-						intervals.pop_front();
-				}
-				if (!eligible) {
+				if (!eligible)
 					baseline.clear();
-					intervals.clear();
-				}
 				history.push_back(std::move(record));
 				if (history.size() > kPreFrames)
 					history.pop_front();
@@ -325,19 +395,29 @@ namespace CSX::ProfilerRecording
 						pending.push_back({ .ordinal = ++ordinal, .context = std::move(packet.context) });
 					} else {
 						const auto found = std::find_if(pending.begin(), pending.end(), [&](const auto& frame) { return frame.context.frame == packet.frame; });
-						if (found == pending.end())
+						if (found == pending.end()) {
+							++unmatchedTimings;
 							continue;
+						}
 						if (packet.kind == Kind::Cpu) {
 							found->cpuReceived = true;
 							found->cpuComplete = packet.cpuComplete;
 							for (const auto& pass : packet.passes) found->cpu[pass.name] = Value(pass.cpu, pass.hasCpu);
+						} else if (packet.kind == Kind::Flat) {
+							if ((!packet.flatUpdate && !found->flatReceived) || (packet.flatUpdate && found->flatReceived && found->flatAccepted && packet.flatAccepted &&
+																					found->flatEpoch == packet.flatEpoch && found->flat.presentId == packet.flat.presentId)) {
+								found->flat = packet.flat;
+								found->flatEpoch = packet.flatEpoch;
+								found->flatAccepted = packet.flatAccepted;
+								found->flatReceived = true;
+							}
 						} else {
 							found->resolved = true;
 							found->gpuComplete = packet.gpuComplete;
 							for (const auto& pass : packet.passes) found->gpu[pass.name] = Value(pass.gpu, pass.hasGpu);
 						}
 					}
-					while (!pending.empty() && ((pending.front().resolved && pending.front().cpuReceived) || pending.size() > kPendingFrames)) {
+					while (!pending.empty() && ((pending.front().resolved && pending.front().cpuReceived && (!pending.front().context.flatExpected || (pending.front().flatReceived && (!pending.front().flatAccepted || pending.front().flat.resolved)))) || pending.size() > kPendingFrames)) {
 						emit(std::move(pending.front()));
 						pending.pop_front();
 					}
@@ -346,9 +426,23 @@ namespace CSX::ProfilerRecording
 					break;
 			}
 			for (auto& frame : pending) emit(std::move(frame));
+			std::array<EngineUpdateSample, EngineUpdateSampler::kCapacity> remainingUpdates{};
+			const auto unclassifiedUpdates = GetEngineUpdateSampler().DrainFinal(remainingUpdates);
+			for (size_t i = 0; i < unclassifiedUpdates; ++i) {
+				const auto& update = remainingUpdates[i];
+				Write({ { "kind", "engine_update_unclassified" }, { "reason", "recording_stopped_before_context" },
+					{ "startQpc", update.start }, { "endQpc", update.end }, { "startFrame", update.startFrame },
+					{ "endFrame", update.endFrame }, { "threadId", update.thread } });
+			}
 			Write({ { "kind", "stop" }, { "frames", frames.load() }, { "incidents", incidents.load() },
 				{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
-				{ "droppedPackets", dropped.load() }, { "reason", Status().at("finishReason") }, { "failure", Status().at("failure") } });
+				{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
+				{ "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },
+				{ "nativeUnavailableFrames", nativeUnavailableFrames.load() },
+				{ "worldDetailSkippedScopes", WorldDetail::skippedScopes.load(std::memory_order_relaxed) },
+				{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
+				{ "engineEligibilityUnknown", engineEligibilityUnknown.load() }, { "engineUpdateLost", GetEngineUpdateSampler().Lost() },
+				{ "engineUpdateUndrained", unclassifiedUpdates }, { "reason", Status().at("finishReason") }, { "failure", Status().at("failure") } });
 			output.flush();
 			output.close();
 			journalFinalized = true;
@@ -374,8 +468,13 @@ namespace CSX::ProfilerRecording
 	{
 		std::lock_guard lock(mutex);
 		return { { "recording", WantsCapture() }, { "workerDone", Finished() }, { "finalized", journalFinalized.load() }, { "path", path.string() },
-			{ "frames", frames.load() }, { "incidents", incidents.load() }, { "bytes", bytes.load() }, { "droppedPackets", dropped.load() },
+			{ "frames", frames.load() }, { "incidents", incidents.load() }, { "bytes", bytes.load() }, { "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() },
 			{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
-			{ "failure", failure[0] ? Json(failure.data()) : Json(nullptr) }, { "finishReason", finishReason.data() } };
+			{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
+			{ "engineUpdateLost", GetEngineUpdateSampler().Lost() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },
+			{ "nativeUnavailableFrames", nativeUnavailableFrames.load() },
+			{ "worldDetailSkippedScopes", WorldDetail::skippedScopes.load(std::memory_order_relaxed) },
+			{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
+			{ "engineEligibilityUnknown", engineEligibilityUnknown.load() }, { "failure", failure[0] ? Json(failure.data()) : Json(nullptr) }, { "finishReason", finishReason.data() } };
 	}
 }

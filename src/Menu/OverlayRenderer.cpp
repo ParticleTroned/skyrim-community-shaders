@@ -6,6 +6,7 @@
 #include "HomePageRenderer.h"
 #include "OverlayPolicy.h"
 #include "PerformanceTuningRenderer.h"
+#include "ProfilerRecordingUI.h"
 #include "ThemeManager.h"
 
 #include <dxgi.h>
@@ -453,6 +454,7 @@ void OverlayRenderer::RenderOverlay(
 	editorWindow->AdvanceLightEditorDeferredWork();
 	editorWindow->UpdateOpenState();
 	editorWindow->ReleasePendingPreviewResources();
+	MenuUI::ProfilerRecordingUI::Update();
 
 	auto drawableOverlays = CollectDrawableFeatureOverlays(menu);
 	auto& io = ImGui::GetIO();

@@ -1,4 +1,5 @@
 #include "Hooks.h"
+#include "Diagnostics/EngineUpdateSampler.h"
 #include "Features/ReverseZ.h"
 #include "Features/Skin.h"
 #if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
@@ -948,12 +949,17 @@ namespace
 
 	bool IsVRControllerInputDevice(RE::INPUT_DEVICES::INPUT_DEVICE a_device)
 	{
+#ifdef ENABLE_SKYRIM_VR
 		return a_device == RE::INPUT_DEVICES::INPUT_DEVICE::kVivePrimary ||
 		       a_device == RE::INPUT_DEVICES::INPUT_DEVICE::kViveSecondary ||
 		       a_device == RE::INPUT_DEVICES::INPUT_DEVICE::kOculusPrimary ||
 		       a_device == RE::INPUT_DEVICES::INPUT_DEVICE::kOculusSecondary ||
 		       a_device == RE::INPUT_DEVICES::INPUT_DEVICE::kWMRPrimary ||
 		       a_device == RE::INPUT_DEVICES::INPUT_DEVICE::kWMRSecondary;
+#else
+		(void)a_device;
+		return false;
+#endif
 	}
 
 	enum class MenuInputBlockDecision
@@ -3301,6 +3307,35 @@ namespace Hooks
 
 	struct Main_Update
 	{
+		// Keep timing storage and clock calls out of the inactive update path.
+		__declspec(noinline) static void RecordUpdate(RE::Main* a_this, float a2, uint64_t generation)
+		{
+			CSX::ProfilerRecording::EngineUpdateSampler::Token token{ generation };
+			LARGE_INTEGER start{};
+			if (QueryPerformanceCounter(&start)) {
+				token.start = start.QuadPart;
+				token.frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
+				token.thread = GetCurrentThreadId();
+			}
+			func(a_this, a2);
+			if (token.start) {
+				LARGE_INTEGER end{};
+				if (QueryPerformanceCounter(&end))
+					CSX::ProfilerRecording::GetEngineUpdateSampler().Complete(token, end.QuadPart, globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0);
+			}
+		}
+
+		static void InvokeUpdate(RE::Main* a_this, float a2)
+		{
+#ifdef ENABLE_SKYRIM_VR
+			if (const auto generation = CSX::ProfilerRecording::GetEngineUpdateSampler().Generation()) {
+				RecordUpdate(a_this, a2, generation);
+				return;
+			}
+#endif
+			func(a_this, a2);
+		}
+
 		static void thunk(RE::Main* a_this, float a2)
 		{
 			Util::UpdateVanityCameraSuppression();
@@ -3318,13 +3353,13 @@ namespace Hooks
 				std::optional<tracy::D3D11ZoneScope> gpuZone;
 				if (auto* state = globals::state; isVR && state && state->tracyCtx)
 					gpuZone.emplace(state->tracyCtx, &gpuSource, true);
-				func(a_this, a2);
+				InvokeUpdate(a_this, a2);
 			}
 			FrameMark;
 			if (isVR)
 				Util::TracyVRFrameTiming::Record(globals::state ? globals::state->frameCount : 0);
 #else
-			func(a_this, a2);
+			InvokeUpdate(a_this, a2);
 #endif
 			globals::features::upscaling.UpdateNeuralCombatState();
 		}

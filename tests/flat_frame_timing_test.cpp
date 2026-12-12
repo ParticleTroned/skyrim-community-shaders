@@ -42,6 +42,49 @@ namespace
 		}
 	};
 
+	struct FlatObserver final : Profiler::FrameObserver
+	{
+		struct Entry
+		{
+			Util::FlatFrameTiming::Sample sample;
+			uint64_t epoch;
+			bool accepted;
+		};
+		std::vector<Entry> entries;
+		bool WantsCapture() const noexcept override { return true; }
+		bool Finished() const noexcept override { return false; }
+		void Boundary(uint32_t) noexcept override {}
+		void Cpu(uint32_t, const std::vector<Profiler::TimerResult>&, bool) noexcept override {}
+		void Resolved(uint32_t, const std::vector<Profiler::TimerResult>&, bool, bool) noexcept override {}
+		void FlatTiming(const Util::FlatFrameTiming::Sample& sample, uint64_t epoch, bool accepted, bool) noexcept override { entries.push_back({ sample, epoch, accepted }); }
+		void Stop(const char*) noexcept override {}
+	};
+
+	void ObserverAssociation()
+	{
+		Fixture f;
+		FlatObserver observer;
+		Check(f.profiler.SetFrameObserver(&observer), "flat observer admission failed");
+		for (uint32_t frame = 0; frame < 20; ++frame) {
+			profilerTestClock += 4;
+			f.context.clock += 6;
+			f.Present(frame);
+		}
+		bool associated = false;
+		for (const auto& entry : observer.entries) {
+			if (!entry.accepted || !entry.sample.resolved || !entry.sample.hasGpu)
+				continue;
+			for (const auto& prior : observer.entries)
+				if (prior.accepted && prior.epoch == entry.epoch && prior.sample.frame == entry.sample.frame &&
+					prior.sample.presentId == entry.sample.presentId && prior.sample.hasCpu && !prior.sample.resolved)
+					associated = true;
+		}
+		Check(associated, "delayed flat GPU sample lost its original CPU and Present identity");
+		f.Present(20, E_FAIL);
+		Check(!observer.entries.back().accepted && observer.entries.back().sample.frame == 20, "failed Present was not reported unavailable");
+		f.profiler.SetFrameObserver(nullptr);
+	}
+
 	void RuntimeIsolation()
 	{
 		Fixture vr(false);
@@ -292,6 +335,7 @@ namespace
 int main()
 {
 	try {
+		ObserverAssociation();
 		RuntimeIsolation();
 		WholeFrameBoundaries();
 		PendingAndFailure();

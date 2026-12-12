@@ -2,6 +2,12 @@
 
 namespace OverlayPolicy
 {
+	[[nodiscard]] constexpr bool ShouldUseClosedMenuStatusOverlay(
+		bool a_menuSessionOpen, bool a_tuningMeasurementActive) noexcept
+	{
+		return !a_menuSessionOpen && a_tuningMeasurementActive;
+	}
+
 	struct ShaderCompilationStatusAdmission
 	{
 		bool hasRenderedWorldFrame = false;

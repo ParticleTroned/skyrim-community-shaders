@@ -3,10 +3,14 @@
 
 namespace MenuUI::ProfilerRecordingUI
 {
-	/** Debug visibility is independent of the session's recording state. */
+	/** Draw the recording controls and status. */
 	void Draw();
-	/** Standard header switch; enables profiling only for the lifetime of this recording. */
+	/** Enable profiling for the lifetime of this recording when needed. */
 	void DrawEnabledControl();
+	/** Start an armed UI recording after the menu closes and any previous writer drains. */
+	void Update();
+	/** True while a UI-requested recording is waiting for its start boundary. */
+	bool HasPendingStart() noexcept;
 	/** Shared owner-thread controls for the production UI and optional DevBench adapter. */
 	nlohmann::json Action(const nlohmann::json& arguments);
 	/** Finalizes the writer before normal game shutdown, without changing profiler owner state. */

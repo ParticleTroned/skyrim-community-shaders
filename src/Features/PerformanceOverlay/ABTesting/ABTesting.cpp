@@ -2,6 +2,7 @@
 #include "Features/PerformanceOverlay.h"
 #include "Menu.h"
 #include "Menu/PerformanceTuningRenderer.h"
+#include "Menu/ProfilerRecordingUI.h"
 #include "Menu/SettingsPage.h"
 #include "Menu/ThemeManager.h"
 #include "State.h"
@@ -28,7 +29,7 @@ void ABTestingManager::SetTestInterval(uint32_t interval)
 
 void ABTestingManager::Enable()
 {
-	if (PerformanceTuningRenderer::HasActiveMeasurements()) {
+	if (PerformanceTuningRenderer::HasActiveMeasurements() || MenuUI::ProfilerRecordingUI::HasPendingStart()) {
 		logger::warn("A/B testing refused while another measurement owns settings");
 		return;
 	}
@@ -156,7 +157,7 @@ void ABTestingManager::DrawSettingsUI()
 {
 	auto& performanceOverlay = globals::features::performanceOverlay;
 
-	MenuUI::SectionHeading("A/B Testing", "Compares the saved USER configuration against the current TEST configuration by switching variants at a fixed interval.");
+	MenuUI::SectionHeading("A/B Testing", "Compare two CSX configurations, including loaded feature and shader settings, by switching between them and collecting performance results. This is separate from stutter recording.");
 	ImGui::Spacing();
 
 	if (abTestingEnabled) {
@@ -176,22 +177,25 @@ void ABTestingManager::DrawSettingsUI()
 	const float availableWidth = std::max(0.0f, ImGui::GetContentRegionAvail().x);
 	const float minSliderWidth = std::min(160.0f, availableWidth);
 	ImGui::SetNextItemWidth(std::clamp(availableWidth * 0.55f, minSliderWidth, availableWidth));
-	int interval = static_cast<int>(testInterval);
-	if (Util::Widgets::SliderInt("A/B Test Interval", &interval, 0, static_cast<int>(kMaxTestInterval))) {
-		bool overlayWasEnabled = performanceOverlay.settings.ShowInOverlay;
-		SetTestInterval(static_cast<uint32_t>(std::max(interval, 0)));
-		if (testInterval > 0 && !abTestingEnabled) {
-			Enable();
-		} else {
-			logger::info("Setting new A/B test interval {}.", testInterval);
+	const bool measurementActive = !abTestingEnabled && (PerformanceTuningRenderer::HasActiveMeasurements() || MenuUI::ProfilerRecordingUI::HasPendingStart());
+	{
+		auto disabled = Util::DisableGuard(measurementActive);
+		int interval = static_cast<int>(testInterval);
+		if (Util::Widgets::SliderInt("A/B Test Interval", &interval, 0, static_cast<int>(kMaxTestInterval))) {
+			bool overlayWasEnabled = performanceOverlay.settings.ShowInOverlay;
+			SetTestInterval(static_cast<uint32_t>(std::max(interval, 0)));
+			if (testInterval > 0 && !abTestingEnabled) {
+				Enable();
+			} else {
+				logger::info("Setting new A/B test interval {}.", testInterval);
+			}
+			performanceOverlay.settings.ShowInOverlay = overlayWasEnabled;
 		}
-		performanceOverlay.settings.ShowInOverlay = overlayWasEnabled;
 	}
 
-	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text(
-			"Compare saved USER settings (A) with current TEST settings (B) at a fixed interval.\n1) Configure TEST settings, then enable A/B testing.\n2) The first B interval is unmeasured warm-up; measurement starts with A.\nSet 0 to stop and restore TEST settings.");
-	}
+	Util::AddTooltip(measurementActive ?
+						 "Stop the active measurement, including stutter recording, before starting A/B testing." :
+						 "Compare CSX settings, including settings for loaded features and shaders. First save configuration A using Save settings, then change the CSX controls you want to test without saving; those current values become B. Set an interval above 0 seconds to start. CSX alternates between A and B; the first B interval is warm-up and transition frames are excluded. View results and setting differences in the performance overlay. Set the interval to 0 to stop and restore B. Settings that require a restart cannot be compared live. This does not record stutters.");
 }
 
 const char* ABTestingManager::GetVariantLabel() const

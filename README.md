@@ -14,35 +14,81 @@ This fork inherits the original GPL-3.0-or-later license with the Modding Except
 
 ## Repeatable performance scans
 
-For a manual walk, enable **Debug** logging and open **Dev Tools > Stutter
-recording**. The standard **Enabled** switch in the header starts and stops
-recording, temporarily enabling profiling if needed and restoring it after
-the final drain. Set the intended application FPS; use the reduced FPS target if
-deliberately running at half rate. **Detection threshold (ms)** directly sets
-the minimum extra frame time, from 0 to 5 ms (default 0.5 ms). Lower values
-detect smaller stutters and more ordinary timing jitter. At 90 FPS, a 0.5 ms
-threshold records frames above 11.61 ms: the 11.11 ms budget plus 0.5 ms.
+For a manual walk, open **Dev Tools > Stutters > Stutter recording**.
+Set **CPU jump (ms)** and **GPU jump (ms)** independently (0.1–100 ms;
+default 3 ms). Each valid CPU and GPU timing is compared with its own
+recent baseline for the same source. A jump triggers when the timing exceeds
+the median of up to 60 preceding valid eligible observations by more than
+the chosen amount. Detection needs at least 10 observations per baseline;
+sustained changes gradually become the new baseline. **Advanced jump
+thresholds** replaces the two shared controls with independent per-source
+limits: OpenVR CPU/GPU and engine-update CPU in VR, Present-based CPU/GPU
+in SE/AE, and CSX CPU/GPU passes on all runtimes. All default to 3 ms.
 
-**Detect jumps within frame budget** additionally records increases over
-the median of up to 60 preceding within-budget frames, using the same
-threshold after at least 10 eligible samples. This baseline adapts to sustained
-changes. Stop recording before adjusting settings. Recording continues with
-the menu closed. Switching logging to Info hides the section but retains
-all settings and the recording state; return to Debug to stop it. Recording
-starts off in each game session. This section uses the shared Dev Tools
-overview and respects **Hide Overview Tabs**.
+Optionally enable **absolute CPU/GPU caps** to record timings above separate
+fixed limits, including during baseline warm-up. Caps default to 11.6 ms
+when enabled. In VR, completed OpenVR CPU and GPU timings and CSX instrumented
+pass totals have separate baselines. Dropped OpenVR frames trigger immediately.
+Mispresentations trigger only when their count increases by more than 0.5
+above its recent median after 10 eligible observations. A persistent nonzero
+count alone does not repeatedly trigger; raw counts remain in saved frames. The OpenVR CPU value is render/submission CPU plus compositor
+render CPU time; its GPU value is total render GPU time. Observations have
+independent frame identities and can be missed if history catch-up is
+insufficient. OpenVR eligibility uses the frame context when the sample
+arrives; observed gaps in OpenVR frame IDs and unavailable history reads are
+counted. Pass totals do not necessarily cover the entire CPU or GPU
+frame, and CPU pass times include waits. VR engine update records elapsed wall
+time of the main update call, including waits; it can overlap rendering and
+is not the total CPU time of every game thread. Completed updates are recorded
+with start/end timestamps and frame IDs; their arrival frame is not an exact
+mapping. Frame-context snapshots classify update intervals, and intervals with
+unknown eligibility do not trigger. Completed updates awaiting context when
+recording stops are saved separately as unclassified intervals. Update loss,
+unknown eligibility and unclassified counts are reported. In SE/AE, Present CPU
+covers the measured thread between accepted Present boundaries, excluding the
+Present call itself; Present GPU covers the D3D11 timestamp interval. Failed,
+unsupported or missing measurements remain unavailable rather than becoming
+zero. The DX12 frame-generation Present path is unsupported.
+
+Stop A/B testing before recording. Enable **Record stutters**, adjust the
+thresholds, then close the menu to start. Reopening the menu pauses detection.
+Changing a threshold finalizes the current recording and starts a new file
+with fresh baselines after the menu closes. Previous files are preserved.
+Recording temporarily enables profiling if needed and restores it after the
+final drain. Recording is available at Info logging, starts off in each game
+session, and respects **Hide Overview Tabs**.
 
 The recorder saves `CSX-ProfilerIncidents-*.jsonl` in the SKSE log folder.
 Incident windows retain engine-frame CPU/GPU pass self times, nearby frames,
-location, loading/compilation context, and increases over preceding healthy
-frames. Loading, paused, and open CSX menu frames do not trigger incidents.
+location, loading/compilation context, and pass increases for every trigger
+source. Pass comparisons use available values in up to 60 preceding eligible
+frames, including detected frames, with at least 10 valid values per pass.
+Missing CPU or GPU data does not invalidate the other domain's comparison. Up to 120 preceding and 60
+following frames are retained around incidents; adjacent incidents are grouped.
+Loading, paused, and open CSX menu frames do not trigger incidents, except
+that a previously eligible engine update can be reported when its result
+arrives later.
 Completed OpenVR observations retain their own frame identities;
 they are not assumed to match a particular engine frame. Missing timings and
-dropped packets remain explicit. A pass increase is evidence of correlation,
-not proof of the underlying cause. Recording uses the production profiler
+dropped packets remain explicit. Timing packets that outlive their bounded
+frame context are counted as unmatched, separately from queue drops. Jump records contain the prior baseline,
+increase, sample count, and trigger domain; unavailable comparisons are `null`.
+A pass increase is evidence of correlation, not proof of the underlying cause. Recording uses the production profiler
 without requiring DevBench or Tracy, but active profiling has measurement
 overhead. Latest NR queue GPU timings are retained separately from pass totals.
-Disabled recording requests no captures and starts no worker.
+**Detailed world rendering** adds optional coarse timings for initial batches,
+blended decals, effects, cubemap captures and shadow masks. These are engine
+hook boundaries, not exclusive material or feature costs; they can contain
+nested CSX passes. Untimed world work remains in `SharedScene::World`.
+The recorder admits up to 16 scopes per engine frame on the profiler owner
+thread. Skipped scopes, missing effects-hook coverage and incomplete timings
+are reported. Detail scopes share the pass query capacity and add recording
+overhead. Earlier files cannot acquire a breakdown that was never recorded.
+
+With recording and profiling off, the recorder makes no clock reads, timing
+queries, allocations, locks or file writes and starts no worker. Small flag
+checks and hook dispatches remain; this is not a claim of literally zero CPU
+instructions or measured frame-time equivalence.
 Stop allows a short asynchronous drain; check the displayed completion/error
 state. Recording stops with an explicit error at the 256 MiB file limit.
 

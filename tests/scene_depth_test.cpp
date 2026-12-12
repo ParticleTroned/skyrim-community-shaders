@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 
+#include "Diagnostics/WorldDetail.h"
 #include "Features/Upscaling/NeuralRendering/CharacterSettings.h"
 #include "Features/Upscaling/NeuralRendering/PipelinePolicy.h"
 
@@ -574,6 +575,21 @@ void TestCharacterOccupancyAdmission()
 	}
 }
 
+void TestWorldDetailPreservesRenderCalls()
+{
+	Fixture f;
+	unsigned batches = 0, decals = 0;
+	Deferred::Hooks::Main_RenderWorld_Start::func = [&](auto...) { ++batches; };
+	Deferred::Hooks::Main_RenderWorld_BlendedDecals::func = [&](auto...) { ++decals; };
+	CSX::ProfilerRecording::WorldDetail::Start(true);
+	CSX::ProfilerRecording::WorldDetail::BindOwner();
+	f.Start();
+	f.Decals();
+	CSX::ProfilerRecording::WorldDetail::enabled.store(false);
+	Check(batches == 1 && decals == 1, "world detail changed engine render-call routing");
+	Check(f.context.copies == 1 && f.deferred.IsSceneDepthFinal(), "world detail disrupted scene depth publication");
+}
+
 int main()
 {
 	try {
@@ -586,6 +602,7 @@ int main()
 		TestUnavailableResources();
 		TestCharacterCaptureOrderingAndAdmission();
 		TestCharacterOccupancyAdmission();
+		TestWorldDetailPreservesRenderCalls();
 		std::cout << "Scene depth: source selection, pixel publication, invalidation, fallback ordering, restoration and missing resources passed\n";
 		return 0;
 	} catch (const std::exception& error) {

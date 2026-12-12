@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 
+#include "Diagnostics/WorldDetail.h"
 #include "Features/LightLimitFix/ShadowCulling.h"
 #include "Features/LightLimitFix/ShadowCullingDrawScope.h"
 #include "Features/TerrainBlending.h"
@@ -355,7 +356,13 @@ namespace FrameAnnotations
 			if (annotate)
 				globals::state->BeginPerfEvent("Shadowmasks");
 
-			func(a1);
+			if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread() &&
+				CSX::ProfilerRecording::WorldDetail::Admit(globals::state->frameCount)) {
+				CS_GPU_PASS("WorldDetail::ShadowMasks");
+				func(a1);
+			} else {
+				func(a1);
+			}
 
 			if (annotate)
 				globals::state->EndPerfEvent();
@@ -465,11 +472,29 @@ namespace FrameAnnotations
 	{
 		static void thunk(void* accumulator, uint32_t renderFlags)
 		{
-			globals::state->BeginPerfEvent("Effects");
+			if (CSX::ProfilerRecording::WorldDetail::enabled.load(std::memory_order_acquire) || globals::state->frameAnnotations)
+				InstrumentEffects(accumulator, renderFlags);
+			else
+				func(accumulator, renderFlags);
+		}
 
-			func(accumulator, renderFlags);
+		// Keep the inactive hook a leaf dispatch without scope storage or TLS access.
+		__declspec(noinline) static void InstrumentEffects(void* accumulator, uint32_t renderFlags)
+		{
+			const bool annotate = globals::state->AnnotateDraws();
+			if (annotate)
+				globals::state->BeginPerfEvent("Effects");
 
-			globals::state->EndPerfEvent();
+			if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread() && globals::state->inWorld &&
+				CSX::ProfilerRecording::WorldDetail::Admit(globals::state->frameCount)) {
+				CS_GPU_PASS("WorldDetail::Effects");
+				func(accumulator, renderFlags);
+			} else {
+				func(accumulator, renderFlags);
+			}
+
+			if (annotate)
+				globals::state->EndPerfEvent();
 		};
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
@@ -569,6 +594,9 @@ namespace FrameAnnotations
 		stl::write_vfunc<0xA, BSShadowParabolicLight_RenderShadowmaps>(
 			RE::VTABLE_BSShadowParabolicLight[0]);
 		stl::detour_thunk<Main_RenderWaterEffects>(REL::RelocationID(35561, 36560));
+		CSX::ProfilerRecording::WorldDetail::effectsHookAvailable.store(
+			stl::detour_thunk<BSShaderAccumulator_RenderEffects>(REL::RelocationID(99940, 106585)) == NO_ERROR,
+			std::memory_order_relaxed);
 
 		if (!globals::state->frameAnnotations)
 			return;
@@ -1228,7 +1256,6 @@ namespace FrameAnnotations
 		if (!globals::game::isVR)
 			stl::detour_thunk<BSShaderAccumulator_RenderBatches>(REL::RelocationID(99963, 106609));
 		stl::detour_thunk<BSShaderAccumulator_RenderPersistentPassList>(REL::RelocationID(100840, 107630));
-		stl::detour_thunk<BSShaderAccumulator_RenderEffects>(REL::RelocationID(99940, 106585));
 	}
 
 	void OnDataLoaded()

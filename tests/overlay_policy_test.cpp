@@ -6,6 +6,11 @@
 
 namespace
 {
+	static_assert(!OverlayPolicy::ShouldUseClosedMenuStatusOverlay(false, false));
+	static_assert(!OverlayPolicy::ShouldUseClosedMenuStatusOverlay(true, false));
+	static_assert(!OverlayPolicy::ShouldUseClosedMenuStatusOverlay(true, true));
+	static_assert(OverlayPolicy::ShouldUseClosedMenuStatusOverlay(false, true));
+
 	constexpr bool CoversShaderCompilationStatusAdmission()
 	{
 		for (std::uint32_t bits = 0; bits < (1u << 3); ++bits) {
@@ -103,7 +108,7 @@ namespace
 		       SelectPayloadKind(true, false) == PayloadKind::TextureWithPose &&
 		       SelectPayloadKind(false, true) == PayloadKind::TextureWithDepth &&
 		       SelectPayloadKind(true, true) ==
-				       PayloadKind::TextureWithPoseAndDepth;
+		           PayloadKind::TextureWithPoseAndDepth;
 	}
 
 	constexpr bool CoversOpenVRPublicationLease()

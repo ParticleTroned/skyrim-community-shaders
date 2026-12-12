@@ -1539,7 +1539,7 @@ void Menu::UpdateIdleCameraSuppression()
 
 bool Menu::HasClosedMenuOverlay() const
 {
-	return PerformanceTuningRenderer::HasActiveMeasurements();
+	return PerformanceTuningRenderer::HasClosedMenuMeasurement();
 }
 
 bool Menu::SetUIPreferences(const json& a_patch)
@@ -1654,7 +1654,7 @@ void Menu::OpenMenu(bool a_cancelUserMeasurement)
 {
 	if (a_cancelUserMeasurement)
 		PerformanceTuningRenderer::CancelUserMeasurements();
-	if (IsEnabled || HasClosedMenuOverlay())
+	if (IsEnabled || PerformanceTuningRenderer::HasExclusiveMeasurement())
 		return;
 
 	IsEnabled = true;
@@ -1851,7 +1851,7 @@ void Menu::ProcessInputEventQueue()
 					{ settings.ShaderBlockNextKey, [this, shaderCache]() { if (settings.EnableShaderBlocking) shaderCache->IterateShaderBlock(false); } },
 					{ settings.OverlayToggleKey, []() { Menu::GetSingleton()->overlayVisible = !Menu::GetSingleton()->overlayVisible; } },
 					{ settings.CSEditorToggleKey, []() {
-						 if (Menu::GetSingleton()->HasClosedMenuOverlay())
+						 if (PerformanceTuningRenderer::HasExclusiveMeasurement())
 							 return;
 						 auto* ew = EditorWindow::GetSingleton();
 						 if (!ew)

@@ -51,6 +51,10 @@ public:
 	/** Starts the closed-menu phase after the settings window has closed. */
 	static void NotifyMenuClosed();
 	static bool HasActiveMeasurements();
+	/** True only for tuning measurements that present a closed-menu progress overlay. */
+	static bool HasClosedMenuMeasurement();
+	/** True when a tuning or externally owned comparison keeps the menu closed. */
+	static bool HasExclusiveMeasurement();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	/** @brief Captures existing feature settings to invalidate externally changed comparisons. */
 	static nlohmann::json CaptureComparisonSettings();

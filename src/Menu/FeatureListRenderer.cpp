@@ -2,7 +2,6 @@
 #include "Menu/AdvancedSettingsRenderer.h"
 #include "Menu/Layout.h"
 #include "Menu/MenuHeaderRenderer.h"
-#include "Menu/ProfilerRecordingUI.h"
 #include "Menu/SettingsActions.h"
 #include "Menu/SettingsNavigation.h"
 #include "Menu/SettingsPage.h"
@@ -746,7 +745,7 @@ void FeatureListRenderer::RenderPerformancePage(const char* a_page, const std::f
 {
 	const auto current = a_section ? std::string_view(a_section) : MenuUI::SettingsNavigation::PerformanceSection(a_page);
 	const MenuUI::FeatureScope builtinScope(nullptr);
-	MenuUI::SettingsPage page(a_page, { { "presets", "Presets", "Choose Automatic, Performance, Balanced, Quality or MyPerformance.", "Shared performance choices" }, { "streaming", "Texture Streaming", "Control texture detail and graphics-memory use.", "Texture detail, coverage and streaming activity" }, { "timings", "Profiling", "Inspect live CPU and GPU timings for the active scene.", "Live CPU and GPU timings" }, { "tuning", "Performance Tuning", "Scan feature timings or measure individual on/off savings.", "Feature costs and comparisons" }, { "overlay", "Performance Overlay", "Choose in-game counters, graphs, and their appearance.", "Counters, graphs and appearance" } }, "Performance", "Choose presets, manage texture streaming, inspect timings, compare feature costs, or configure the overlay.", [current = std::string(current)](std::string_view section) { return section == current || !PerformanceTuningRenderer::HasActiveMeasurements(); }, a_section ? a_section : "");
+	MenuUI::SettingsPage page(a_page, { { "presets", "Presets", "Choose Automatic, Performance, Balanced, Quality or MyPerformance.", "Shared performance choices" }, { "streaming", "Texture Streaming", "Control texture detail and graphics-memory use.", "Texture detail, coverage and streaming activity" }, { "timings", "Profiling", "Inspect live CPU and GPU timings for the active scene.", "Live CPU and GPU timings" }, { "tuning", "Performance Tuning", "Scan feature timings, measure on/off savings, or compare configurations with A/B testing.", "Feature costs and A/B comparisons" }, { "overlay", "Performance Overlay", "Choose in-game counters, graphs, and their appearance.", "Counters, graphs and appearance" } }, "Performance", "Choose presets, manage texture streaming, inspect timings, compare feature costs, or configure the overlay.", [current = std::string(current)](std::string_view section) { return section == current || !PerformanceTuningRenderer::HasActiveMeasurements(); }, a_section ? a_section : "");
 	if (page.Is(current)) {
 		a_draw();
 		return;
@@ -1261,9 +1260,7 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(const BuiltInMenu& menu)
 			const float inset = MenuUI::SettingsPage::OverviewTextInset(pageId, ImGui::GetContentRegionAvail().x);
 			ImGui::Indent(inset);
 			const SKSE::stl::scope_exit restoreIndent([inset] { ImGui::Unindent(inset); });
-			const bool stutterRecording = menu.name == "Dev Tools" && globals::state->IsDeveloperMode() &&
-			                              MenuUI::SettingsPage::Selected("DevTools") == "stutters";
-			if (menu.name == "Profiling" || stutterRecording) {
+			if (menu.name == "Profiling") {
 				const float font = ImGui::GetFontSize();
 				const float available = ImGui::GetContentRegionAvail().x;
 				const float toggleSize = Util::Widgets::CheckboxSize();
@@ -1285,10 +1282,7 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(const BuiltInMenu& menu)
 				{
 					ImGui::PushFont(controlFont, controlFontBaseSize);
 					const SKSE::stl::scope_exit restoreFont([] { ImGui::PopFont(); });
-					if (stutterRecording)
-						MenuUI::ProfilerRecordingUI::DrawEnabledControl();
-					else
-						ProfilingRenderer::RenderEnabledControl();
+					ProfilingRenderer::RenderEnabledControl();
 				}
 				if (!stacked)
 					ImGui::SetCursorScreenPos(afterTitle);

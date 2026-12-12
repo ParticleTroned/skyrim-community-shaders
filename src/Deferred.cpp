@@ -13,6 +13,7 @@
 
 #include <DDSTextureLoader.h>
 
+#include "Diagnostics/WorldDetail.h"
 #include "GpuPass.h"
 #include "ShaderCache.h"
 #include "State.h"
@@ -1094,7 +1095,13 @@ void Deferred::Hooks::Main_RenderWorld_Start::thunk(RE::BSBatchRenderer* This, u
 		globals::deferred->StartDeferred();
 	}
 
-	func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);  // RenderBatches
+	if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread() && globals::state->inWorld &&
+		CSX::ProfilerRecording::WorldDetail::Admit(globals::state->frameCount)) {
+		CS_GPU_PASS("WorldDetail::InitialBatches");
+		func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);
+	} else {
+		func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);
+	}
 };
 
 void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumulator* This, uint32_t RenderFlags)
@@ -1160,7 +1167,13 @@ void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumula
 
 	// Deferred blended decals
 
-	func(This, RenderFlags);
+	if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread() && globals::state->inWorld &&
+		CSX::ProfilerRecording::WorldDetail::Admit(globals::state->frameCount)) {
+		CS_GPU_PASS("WorldDetail::BlendedDecals");
+		func(This, RenderFlags);
+	} else {
+		func(This, RenderFlags);
+	}
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	const bool hadDeferredPass = deferred->deferredPass;
@@ -1189,7 +1202,13 @@ void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camer
 
 	deferred->ReflectionsPrepasses();
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
-	func(camera, a2, a3, a4, a5);
+	if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread() &&
+		CSX::ProfilerRecording::WorldDetail::Admit(state->frameCount)) {
+		CS_GPU_PASS("WorldDetail::CubemapCapture");
+		func(camera, a2, a3, a4, a5);
+	} else {
+		func(camera, a2, a3, a4, a5);
+	}
 	state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
 }
 

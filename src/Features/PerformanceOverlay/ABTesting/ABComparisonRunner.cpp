@@ -10,6 +10,7 @@
 #	include "Menu/PerformanceTuningRenderer.h"
 #	include "Menu/PerformanceResultsUI.h"
 #	include "Menu/ProfilingRenderer.h"
+#	include "Menu/ProfilerRecordingUI.h"
 #	include "ShaderCache.h"
 #	include "State.h"
 #	include "Utils/VanityCamera.h"
@@ -166,7 +167,7 @@ struct ABComparisonRunner::Impl
 	{
 		RequireEnvironment();
 		Require(!mustRestore || restored || superseded, "previous restoration failed; cancel_comparison retries it");
-		Require(!Active() && !PerformanceTuningRenderer::HasActiveMeasurements() && !ABTestingManager::GetSingleton()->IsEnabled(), "another measurement is active");
+		Require(!Active() && !PerformanceTuningRenderer::HasActiveMeasurements() && !MenuUI::ProfilerRecordingUI::HasPendingStart() && !ABTestingManager::GetSingleton()->IsEnabled(), "another measurement is active");
 		Require(globals::profiler->GetBoundedCaptureProgress().state != Profiler::CaptureSessionState::Running, "bounded profiler capture is active");
 		const auto preset = request.at("preset").get<std::string>();
 		const auto found = presets.find(preset);

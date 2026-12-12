@@ -151,7 +151,8 @@ namespace
 
 	bool IsClosedMenuStatusOverlayActive()
 	{
-		return globals::menu && globals::menu->HasClosedMenuOverlay();
+		return globals::menu && OverlayPolicy::ShouldUseClosedMenuStatusOverlay(
+									globals::menu->IsMenuSessionOpen(), globals::menu->HasClosedMenuOverlay());
 	}
 
 	void ScaleOverlayTransform(vr::HmdMatrix34_t& transform, float width, float height)

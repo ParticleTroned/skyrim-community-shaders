@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <format>
+#include <type_traits>
 
 namespace CSX::RenderMap
 {
@@ -74,8 +75,11 @@ namespace CSX::RenderMap
 
 	ControlStatus CaptureController::Stop(
 		std::string_view a_captureId,
-		std::shared_ptr<const CompletedCapture>& a_output)
+		std::shared_ptr<const CompletedCapture>& a_output,
+		bool* a_finalizedActiveCapture)
 	{
+		if (a_finalizedActiveCapture)
+			*a_finalizedActiveCapture = false;
 		std::lock_guard lock(mutex);
 		if (!a_captureId.empty()) {
 			for (const auto& capture : completed) {
@@ -94,6 +98,12 @@ namespace CSX::RenderMap
 		try {
 			capture = std::make_shared<CompletedCapture>();
 			capture->descriptor = *active;
+#ifdef CSX_RENDER_MAP_CONTROLLER_TESTING
+			if (historyAdmissionTestHook)
+				historyAdmissionTestHook();
+#endif
+			// Reserve retained ownership before the runtime can finish irreversibly.
+			completed.push_back(capture);
 		} catch (...) {
 			return ControlStatus::kAllocationFailed;
 		}
@@ -102,21 +112,21 @@ namespace CSX::RenderMap
 		try {
 			snapshot = GetRuntime().StopCapture();
 		} catch (...) {
+			completed.pop_back();
 			return ControlStatus::kAllocationFailed;
 		}
-		if (!snapshot)
+		if (!snapshot) {
+			completed.pop_back();
 			return GetRuntime().IsCaptureDraining() ? ControlStatus::kDraining : ControlStatus::kNotCapturing;
+		}
 
+		static_assert(std::is_nothrow_move_constructible_v<CaptureSnapshot> && std::is_nothrow_move_assignable_v<CaptureSnapshot>);
 		capture->snapshot = std::move(*snapshot);
 		active.reset();
-		try {
-			completed.push_back(capture);
-			while (completed.size() > completedHistoryLimit)
-				completed.pop_front();
-		} catch (...) {
-			// The caller still receives the completed capture. Retained-history
-			// pressure must not split controller/runtime state after finalization.
-		}
+		if (a_finalizedActiveCapture)
+			*a_finalizedActiveCapture = true;
+		while (completed.size() > completedHistoryLimit)
+			completed.pop_front();
 		a_output = std::move(capture);
 		return ControlStatus::kSuccess;
 	}

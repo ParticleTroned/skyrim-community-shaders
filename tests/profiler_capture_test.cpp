@@ -5,6 +5,32 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#ifdef DEVBENCH_BRIDGE_ENABLED
+#	include <cstdlib>
+#	include <new>
+#	include <thread>
+
+namespace
+{
+	thread_local std::ptrdiff_t failProfilerAllocationAfter = -1;
+	thread_local std::size_t profilerAllocationCount = 0;
+	thread_local bool profilerAllocationFailed = false;
+}
+
+void* operator new(std::size_t size)
+{
+	++profilerAllocationCount;
+	if (failProfilerAllocationAfter >= 0 && failProfilerAllocationAfter-- == 0) {
+		profilerAllocationFailed = true;
+		throw std::bad_alloc{};
+	}
+	if (auto* memory = std::malloc(size ? size : 1))
+		return memory;
+	throw std::bad_alloc{};
+}
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+#endif
 
 namespace Util
 {
@@ -388,8 +414,12 @@ namespace
 		Fixture f;
 		f.Arm(Mode::Both);
 		Check(f.profiler.BeginPass("Root::Outer", false), "GPU root refused");
-		for (uint32_t index = 1; index < Profiler::kMaxTimers; ++index)
+		for (uint32_t index = 1; index < Profiler::kMaxTimers; ++index) {
 			Pass(f.profiler, "Root::Repeated");
+			// Adjacent scopes share a boundary tick, keeping even the larger ring below the duration limit.
+			--profilerTestClock;
+			--f.context.clock;
+		}
 		Pass(f.profiler, "Child::Overflow");
 		f.profiler.EndPass(false);
 		f.profiler.EndFrame(1);
@@ -668,6 +698,263 @@ namespace
 	}
 }
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+bool BeginRenderMapSample(Profiler& profiler, std::uint64_t sequence)
+{
+	for (std::uint32_t draw = 0; draw < 128; ++draw)
+		if (profiler.ShouldSampleRenderMapDraw())
+			return profiler.BeginRenderMapDrawSample(sequence);
+	return false;
+}
+
+void RenderMapTimingResetAndDisable()
+{
+	for (bool stopBeforeReset : { false, true }) {
+		Fixture f;
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(0);
+		Check(BeginRenderMapSample(f.profiler, 100), "reset case did not admit its sample");
+		f.profiler.EndPass(false);
+		f.profiler.EndFrame(1);
+		f.context.pending = true;
+		Check(f.profiler.GetPendingRenderMapEventTimingCount() == 1, "sample was not tracked before reset");
+		if (stopBeforeReset)
+			f.profiler.SetRenderMapTimingCapture(false);
+		f.profiler.SetUserEnabled(false);
+		f.profiler.ClearTimers();
+		Check(f.profiler.GetPendingRenderMapEventTimingCount() == 0, "history reset stranded discarded sample queries");
+		if (!stopBeforeReset)
+			f.profiler.SetRenderMapTimingCapture(false);
+		Check(f.profiler.IsRenderMapTimingDrained(), "reset capture did not complete its drain");
+		Profiler::RenderMapTimingSnapshot snapshot;
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot) && snapshot.eventTimings.size() == 1,
+			"reset lost the discarded sample's event identity");
+		Check(snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kQueryUnavailable,
+			"discarded timing still claims a pending or observed query");
+		f.profiler.FinishRenderMapTimingDrain();
+		f.context.pending = false;
+		f.Drain(2);
+		Check(f.profiler.GetPendingRenderMapEventTimingCount() == 0, "reset sample count was decremented twice");
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(10);
+		Check(BeginRenderMapSample(f.profiler, 200), "history reset prevented the next capture");
+		f.profiler.EndPass(false);
+		f.profiler.EndFrame(11);
+		f.profiler.SetRenderMapTimingCapture(false);
+		f.Drain(12);
+		Check(f.profiler.IsRenderMapTimingDrained(), "replacement capture failed to drain");
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot) && snapshot.eventTimings.size() == 1 &&
+				  snapshot.eventTimings.front().eventSequence == 200 &&
+				  snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kObserved,
+			"replacement capture inherited stale timing state");
+		f.profiler.FinishRenderMapTimingDrain();
+	}
+
+	for (bool clearOpenScope : { false, true }) {
+		Fixture f;
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(0);
+		Check(BeginRenderMapSample(f.profiler, 300), "open-scope case did not admit its sample");
+		if (clearOpenScope) {
+			f.profiler.EndPass(false);
+			f.profiler.EndFrame(1);
+			Check(BeginRenderMapSample(f.profiler, 400), "second frame did not admit its open sample");
+		}
+		f.profiler.SetUserEnabled(false);
+		if (clearOpenScope)
+			f.profiler.ClearTimers();
+		Check(f.profiler.GetPendingRenderMapEventTimingCount() == 1, "reset did not retain only the open frame's sample");
+		f.profiler.SetRenderMapTimingCapture(false);
+		Check(!f.profiler.IsRenderMapTimingDrained(), "an open sample was reported drained");
+		f.profiler.EndPass(false);
+		f.profiler.EndFrame(2);
+		f.Drain(3);
+		Check(f.profiler.IsRenderMapTimingDrained(), "UI disable stranded an open sample");
+		Profiler::RenderMapTimingSnapshot snapshot;
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot) && snapshot.eventTimings.size() == (clearOpenScope ? 2 : 1),
+			"UI disable lost the open sample");
+		if (clearOpenScope)
+			Check(snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kQueryUnavailable,
+				"reset did not retire the earlier frame's sample");
+		Check(snapshot.eventTimings.back().status == (clearOpenScope ?
+															 Profiler::RenderMapEventTimingStatus::kInvalidDuration :
+															 Profiler::RenderMapEventTimingStatus::kObserved),
+			"open sample did not resolve with the expected availability");
+		f.profiler.FinishRenderMapTimingDrain();
+	}
+}
+
+void RenderMapTimingDrainPublishesCompleteSnapshot()
+{
+	for (std::uint32_t iteration = 0; iteration < 16; ++iteration) {
+		Fixture f;
+		f.profiler.SetUserEnabled(false);
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(0);
+		Check(BeginRenderMapSample(f.profiler, 100), "publication case did not admit its sample");
+		f.profiler.EndPass(false);
+		for (std::uint32_t timer = 0; timer < 128; ++timer)
+			Pass(f.profiler, "Publication::" + std::to_string(timer));
+		f.profiler.EndFrame(1);
+		f.profiler.SetRenderMapTimingCapture(false);
+		std::atomic_bool readerReady{ false };
+		bool copied = false;
+		Profiler::RenderMapTimingSnapshot snapshot;
+		std::jthread reader([&](std::stop_token stop) {
+			readerReady.store(true, std::memory_order_release);
+			while (!stop.stop_requested() && !f.profiler.IsRenderMapTimingDrained())
+				std::this_thread::yield();
+			if (f.profiler.IsRenderMapTimingDrained()) {
+				copied = f.profiler.CopyRenderMapTimingSnapshot(snapshot);
+				f.profiler.FinishRenderMapTimingDrain();
+			}
+		});
+		while (!readerReady.load(std::memory_order_acquire))
+			std::this_thread::yield();
+		f.Drain(2);
+		reader.request_stop();
+		reader.join();
+		Check(copied && snapshot.profilerFrame == 1 && snapshot.gpuFrameValid && snapshot.timers.size() == 129,
+			"drained reader observed an incomplete timing snapshot header");
+		Check(snapshot.eventTimings.size() == 1 &&
+				  snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kObserved,
+			"drained reader observed incomplete event results");
+	}
+}
+
+std::size_t RunRenderMapTimingAllocationFailure(std::ptrdiff_t failAfter, bool bounded,
+	std::uint32_t& invalidPublications, std::uint32_t& retriedFrames)
+{
+	Fixture f;
+	const std::string aggregateName = "Allocation::Aggregate" + std::string(128, 'a');
+	const std::string cpuName = "Allocation::Cpu" + std::string(96, 'c');
+	f.profiler.SetRenderMapTimingCapture(true);
+	f.profiler.RequestCapture(Mode::Both);
+	f.profiler.EndFrame(0);
+	Pass(f.profiler, "Short::Initial");
+	Check(BeginRenderMapSample(f.profiler, 100), "allocation case did not admit its initial sample");
+	f.profiler.EndPass(false);
+	Pass(f.profiler, aggregateName);
+	Check(f.profiler.BeginCpuPass(cpuName), "allocation case did not admit its initial CPU scope");
+	f.profiler.EndCpuPass();
+	f.profiler.EndFrame(1);
+	f.Drain(2);
+	Profiler::RenderMapTimingSnapshot snapshot;
+	Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot) && snapshot.profilerFrame == 1 && snapshot.gpuFrameValid,
+		"allocation case did not publish its preceding valid snapshot");
+	// Retain the old snapshot while changing string capacities in the next publication.
+	f.profiler.ClearTimersForFeature("Short");
+	std::uint64_t session = 0;
+	if (bounded)
+		Check(f.profiler.StartBoundedCapture(1, false, session), "allocation case did not start its bounded capture");
+	else
+		f.profiler.RequestCapture(Mode::Both);
+	f.profiler.EndFrame(10);
+	Check(BeginRenderMapSample(f.profiler, 200), "allocation case did not admit its final sample");
+	f.profiler.EndPass(false);
+	Pass(f.profiler, aggregateName);
+	Check(f.profiler.BeginCpuPass(cpuName), "allocation case did not admit its final CPU scope");
+	f.profiler.EndCpuPass();
+	f.profiler.EndFrame(11);
+	f.profiler.SetRenderMapTimingCapture(false);
+	profilerAllocationCount = 0;
+	profilerAllocationFailed = false;
+	failProfilerAllocationAfter = failAfter;
+	try {
+		f.Drain(12);
+	} catch (const std::bad_alloc&) {
+	}
+	failProfilerAllocationAfter = -1;
+	const auto allocations = profilerAllocationCount;
+	Check(failAfter < 0 || profilerAllocationFailed, "requested profiler allocation failure was not exercised");
+	if (!f.profiler.IsRenderMapTimingDrained()) {
+		++retriedFrames;
+		f.Drain(20);
+	}
+	Check(f.profiler.IsRenderMapTimingDrained() && f.profiler.GetPendingRenderMapEventTimingCount() == 0,
+		"allocation failure stranded the consumed frame's event timings");
+	Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot) && snapshot.profilerFrame == 11,
+		"allocation failure exposed the preceding snapshot as current");
+	Check(snapshot.eventTimings.size() == 2 &&
+			  snapshot.eventTimings.back().eventSequence == 200 &&
+			  std::all_of(snapshot.eventTimings.begin(), snapshot.eventTimings.end(), [](const auto& event) {
+				  return event.status == Profiler::RenderMapEventTimingStatus::kObserved;
+			  }),
+		"allocation failure lost resolved samples or retired pending event data");
+	if (snapshot.timers.empty()) {
+		++invalidPublications;
+		Check(!snapshot.gpuFrameValid && !snapshot.cpuFrameValid,
+			"failed aggregate publication retained valid header flags");
+	}
+	f.Drain(30);
+	Check(f.profiler.GetPendingRenderMapEventTimingCount() == 0, "allocation recovery retired the same queries twice");
+	f.profiler.FinishRenderMapTimingDrain();
+	if (bounded)
+		f.profiler.CancelBoundedCapture(session);
+	f.profiler.SetRenderMapTimingCapture(true);
+	f.profiler.EndFrame(40);
+	Check(BeginRenderMapSample(f.profiler, 300), "allocation failure prevented a subsequent capture");
+	f.profiler.EndPass(false);
+	f.profiler.EndFrame(41);
+	f.profiler.SetRenderMapTimingCapture(false);
+	f.Drain(42);
+	Check(f.profiler.IsRenderMapTimingDrained() && f.profiler.CopyRenderMapTimingSnapshot(snapshot) &&
+			  snapshot.eventTimings.size() == 1 && snapshot.eventTimings.front().eventSequence == 300 &&
+			  snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kObserved,
+		"subsequent capture inherited allocation-failure timing state");
+	f.profiler.FinishRenderMapTimingDrain();
+	return allocations;
+}
+
+void RenderMapTimingAllocationFailureRetirement()
+{
+	std::uint32_t invalidPublications = 0;
+	std::uint32_t retriedFrames = 0;
+	for (bool bounded : { false, true }) {
+		const auto allocations = RunRenderMapTimingAllocationFailure(-1, bounded, invalidPublications, retriedFrames);
+		for (std::size_t allocation = 0; allocation < allocations; ++allocation)
+			RunRenderMapTimingAllocationFailure(static_cast<std::ptrdiff_t>(allocation), bounded, invalidPublications, retriedFrames);
+	}
+	Check(invalidPublications != 0, "allocation sweep did not exercise failed aggregate publication");
+	Check(retriedFrames != 0, "allocation sweep did not exercise in-flight frame retry");
+}
+
+	void RenderMapTimingCaptureAndDrawBudget()
+	{
+		Fixture f;
+		Profiler::RenderMapTimingSnapshot snapshot;
+		f.profiler.SetUserEnabled(false);
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(0);
+		uint32_t accepted = 0;
+		for (uint32_t draw = 0; draw < 128u * 9u; ++draw) {
+			if (f.profiler.ShouldSampleRenderMapDraw()) {
+				const auto sequence = 1000u + draw;
+				if (f.profiler.BeginRenderMapDrawSample(sequence)) {
+					++accepted;
+					f.profiler.EndPass(false);
+				}
+			}
+		}
+		Check(accepted == 8, "draw sampler did not enforce one-in-128 and eight-per-profiler-frame bounds");
+		f.profiler.EndFrame(1);
+		f.profiler.SetRenderMapTimingCapture(false);
+		Check(!f.profiler.IsRenderMapTimingDrained(), "stop did not retain pending event queries for asynchronous resolution");
+		f.Drain(2);
+		Check(f.profiler.IsRenderMapTimingDrained(), "event timing query ring did not drain without a four-frame capture");
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot), "resolved profiler frame did not publish RenderMap timing snapshot");
+		Check(snapshot.gpuFrameValid, "valid profiler frame was marked invalid in RenderMap snapshot");
+		Check(snapshot.eventTimings.size() == 8, "event timing snapshot did not retain each accepted event sequence");
+		for (const auto& event : snapshot.eventTimings) {
+			Check(event.status == Profiler::RenderMapEventTimingStatus::kObserved,
+				"event-aligned GPU timing did not resolve to an observed timestamp");
+			Check(event.eventSequence >= 1000u, "event timing lost its RenderMap event sequence");
+		}
+		Check(!f.profiler.IsUserEnabled(), "RenderMap event timing silently enabled the user's profiler");
+		f.profiler.FinishRenderMapTimingDrain();
+	}
+#endif
+
 int main()
 {
 	try {
@@ -689,6 +976,12 @@ int main()
 		LateGpuReadinessDoesNotClaimCpuFallback();
 		RefusedGpuFrameStaysClosed();
 		InvalidGpuAndOpenScopeReset();
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		RenderMapTimingResetAndDisable();
+		RenderMapTimingDrainPublishesCompleteSnapshot();
+		RenderMapTimingAllocationFailureRetirement();
+		RenderMapTimingCaptureAndDrawBudget();
+#endif
 		std::cout << "Profiler capture regression cases passed\n";
 		return 0;
 	} catch (const std::exception& error) {

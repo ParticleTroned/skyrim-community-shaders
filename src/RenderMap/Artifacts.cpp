@@ -12,6 +12,7 @@
 #include <format>
 #include <fstream>
 #include <set>
+#include <unordered_map>
 #include <stdexcept>
 
 namespace CSX::RenderMap
@@ -172,11 +173,40 @@ namespace CSX::RenderMap
 			if (a_context.outputRoot.empty())
 				throw std::runtime_error("render-map artifact root is unavailable");
 
+			std::unordered_map<std::uint64_t, json> eventGpuTimings;
+			const auto timingExtension = a_context.extensions.is_object() ?
+				a_context.extensions.value("csx.renderMapEventGpuTimings", json::object()) : json::object();
+			if (timingExtension.is_object() && timingExtension.value("events", json::array()).is_array()) {
+				for (const auto& timing : timingExtension.value("events", json::array())) {
+					if (!timing.is_object() || !timing.contains("eventSequence") || !timing["eventSequence"].is_number_unsigned())
+						continue;
+					eventGpuTimings.insert_or_assign(timing["eventSequence"].get<std::uint64_t>(), timing);
+				}
+			}
+			const bool eventGpuTimingTruncated = timingExtension.is_object() && timingExtension.value("truncated", false);
+			const bool eventGpuTimingAvailable = timingExtension.is_object() &&
+				timingExtension.value("availability", std::string("unavailable")) == "observed";
 			std::set<std::string> eventKinds;
 			std::string eventsJsonl;
 			for (const auto& event : a_capture.snapshot.events) {
 				auto serialized = SerializeEvent(
 					event, a_capture.descriptor.captureId, a_processId, &a_capture.snapshot);
+				if (event.kind == EventKind::kDraw || event.kind == EventKind::kDispatch) {
+					const auto timing = eventGpuTimings.find(event.sequence);
+					if (timing != eventGpuTimings.end()) {
+						serialized["execution"]["gpuTiming"] = timing->second;
+					} else {
+						serialized["execution"]["gpuTiming"] = {
+							{ "availability", eventGpuTimingAvailable ? "not-sampled" : "unavailable" },
+							{ "reason", !eventGpuTimingAvailable ? "gpu-timing-source-unavailable" :
+								(eventGpuTimingTruncated ? "event-timing-capacity" : "bounded-sampling-policy") },
+							{ "eventSequence", event.sequence },
+							{ "alignment", "exact-render-map-event-sequence" },
+						};
+					}
+				} else {
+					serialized["execution"]["gpuTiming"] = nullptr;
+				}
 				eventKinds.insert(serialized["type"].get<std::string>());
 				eventsJsonl += serialized.dump();
 				eventsJsonl.push_back('\n');

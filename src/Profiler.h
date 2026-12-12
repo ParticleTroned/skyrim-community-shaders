@@ -65,6 +65,44 @@ public:
 		Util::ProfilerTiming::Statistics GetStatistics() const;
 	};
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	struct RenderMapTimerSnapshot
+	{
+		std::string name;
+		float gpuLatestSelfMs = 0.0f;
+		float gpuAverageSelfMs = 0.0f;
+		float cpuLatestSelfMs = 0.0f;
+		float cpuAverageSelfMs = 0.0f;
+		uint32_t gpuHistorySamples = 0;
+		uint32_t cpuHistorySamples = 0;
+		bool hasGpu = false;
+		bool hasCpu = false;
+		bool gpuActiveLatestFrame = false;
+		bool cpuActiveLatestFrame = false;
+	};
+
+	enum class RenderMapEventTimingStatus : std::uint8_t
+	{
+		kPending, kObserved, kQueryUnavailable, kQueryFailed, kInvalidTimestampOrder, kGpuClockDisjoint, kInvalidDuration,
+	};
+	struct RenderMapEventTimingSnapshot
+	{
+		std::uint64_t eventSequence = 0;
+		std::uint32_t profilerFrame = 0;
+		float gpuMilliseconds = 0.0f;
+		RenderMapEventTimingStatus status = RenderMapEventTimingStatus::kPending;
+	};
+	struct RenderMapTimingSnapshot
+	{
+		std::uint32_t profilerFrame = 0;
+		bool gpuFrameValid = false;
+		bool cpuFrameValid = false;
+		bool eventTimingsTruncated = false;
+		std::vector<RenderMapTimerSnapshot> timers;
+		std::vector<RenderMapEventTimingSnapshot> eventTimings;
+	};
+#endif
+
 	struct TimerResult
 	{
 		std::string name;
@@ -201,6 +239,19 @@ public:
 	bool PublishExternalGpuTiming(uint64_t epoch, std::string_view name, uint32_t frameId, float milliseconds);
 	/** @brief Copies external histories so a submission thread cannot invalidate UI samples. */
 	std::vector<ExternalGpuTiming> GetExternalGpuTimings() const;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	/** @brief Enables owner-thread publication of a thread-safe RenderMap timing snapshot. */
+	void SetRenderMapTimingCapture(bool a_enabled);
+	/** @brief Copies the latest resolved profiler timing snapshot for DevBench consumers. */
+	bool CopyRenderMapTimingSnapshot(RenderMapTimingSnapshot& a_snapshot) const;
+	/** @brief Reserves one-in-128 draw/dispatch sampling in the current profiler frame. */
+	bool ShouldSampleRenderMapDraw() noexcept;
+	/** @brief Begins a GPU interval tied to the exact RenderMap event sequence. */
+	bool BeginRenderMapDrawSample(std::uint64_t a_eventSequence) noexcept;
+	bool IsRenderMapTimingDrained() const noexcept;
+	void FinishRenderMapTimingDrain() noexcept;
+	std::uint32_t GetPendingRenderMapEventTimingCount() const noexcept;
+#endif
 
 	void SetPerfEventCallbacks(PerfEventCallback beginCb, PerfEventCallback endCb)
 	{
@@ -320,6 +371,10 @@ private:
 			int32_t parentSlot = -1;
 			uint32_t depth = 0;
 			bool ended = false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			std::uint64_t renderMapEventSequence = 0;
+			bool hasRenderMapEventSequence = false;
+#endif
 			bool outermostGpuInRoot = true;
 			bool outermostCpuInRoot = true;
 			PassTimingHandle capture;
@@ -331,6 +386,9 @@ private:
 		std::vector<uint32_t> activeDetailStack;
 		uint32_t activeCount = 0;
 		uint32_t detailCount = 0;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		std::uint32_t pendingRenderMapEventTimings = 0;
+#endif
 		uint32_t capturedFrame = 0;
 		uint64_t captureSessionId = 0;
 		bool capturedCpu = false;
@@ -377,6 +435,28 @@ private:
 	std::atomic_bool captureActive{ false };
 	CaptureMode activeCaptureMode = CaptureMode::None;
 	std::atomic<uint64_t> gpuCaptureEpoch{ 0 };
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	bool IsRenderMapTimingCaptureActive() const noexcept
+	{
+		return renderMapTimingCapture.load(std::memory_order_acquire);
+	}
+	void DiscardRenderMapFrameTimings(FrameQueries& frame);
+	void RetireFailedRenderMapFrameTimings(FrameQueries& frame) noexcept;
+	static constexpr std::uint32_t kMaximumRenderMapEventTimings = 4800;
+	std::atomic_bool renderMapTimingCapture{ false };
+	std::atomic_bool renderMapTimingDrain{ false };
+	std::atomic<std::uint32_t> pendingRenderMapEventTimings{ 0 };
+	mutable std::mutex renderMapTimingMutex;
+	RenderMapTimingSnapshot renderMapTimingSnapshot;
+	bool renderMapTimingSnapshotAvailable = false;
+	std::uint32_t renderMapDrawOrdinal = 0;
+	std::uint32_t renderMapDrawSamples = 0;
+#else
+	static constexpr bool IsRenderMapTimingCaptureActive() noexcept
+	{
+		return false;
+	}
+#endif
 	uint64_t nextGpuCaptureEpoch = 0;
 	mutable std::mutex externalGpuMutex;
 	struct PendingExternalGpuTiming

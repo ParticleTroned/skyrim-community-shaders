@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -50,6 +51,57 @@ namespace
 		Check(!runtime.EnterRenderPass({ .renderPass = 1 }).IsActive(), "inactive render pass entered");
 		Check(!runtime.EnterTechnique({ .shader = 2 }).IsActive(), "inactive technique entered");
 		Check(!runtime.EnterGeometry({ .geometry = 3 }).IsActive(), "inactive geometry entered");
+	}
+
+	void TestGpuTimingAdmissionRetainsCaptureGeneration()
+	{
+		Runtime runtime;
+		std::uint32_t admitted = 0;
+		const auto beginSample = [&]() noexcept {
+			++admitted;
+			return true;
+		};
+		Check(!runtime.ForCapture(0).BeginGpuTiming(beginSample), "inactive GPU sample was admitted");
+		Check(runtime.StartCapture(Config()) == StartResult::kStarted, "GPU timing capture did not start");
+		const auto first = runtime.ForCapture(runtime.ActiveCaptureGeneration());
+		Check(first.BeginGpuTiming(beginSample) && admitted == 1, "current GPU sample was rejected");
+		Check(runtime.StopCapture().has_value(), "GPU timing capture did not stop");
+		Check(!first.BeginGpuTiming(beginSample) && admitted == 1, "stopped GPU sample was admitted");
+		Check(runtime.StartCapture(Config()) == StartResult::kStarted, "GPU timing successor did not start");
+		Check(!first.BeginGpuTiming(beginSample) && admitted == 1, "stale GPU sample entered the successor");
+		const auto current = runtime.ForCapture(runtime.ActiveCaptureGeneration());
+		Check(current.BeginGpuTiming(beginSample) && admitted == 2, "successor GPU sample was rejected");
+		Check(!current.BeginGpuTiming([]() noexcept { return false; }), "failed GPU sample admission was lost");
+		Check(runtime.StopCapture().has_value(), "GPU timing successor did not stop");
+	}
+
+	void TestGpuTimingAdmissionSerializesWithStop()
+	{
+		Runtime runtime;
+		Check(runtime.StartCapture(Config()) == StartResult::kStarted, "GPU timing race capture did not start");
+		const auto capture = runtime.ForCapture(runtime.ActiveCaptureGeneration());
+		std::promise<void> admissionEntered;
+		std::promise<void> finishAdmission;
+		auto finish = finishAdmission.get_future();
+		auto sample = std::async(std::launch::async, [&] {
+			return capture.BeginGpuTiming([&]() noexcept {
+				admissionEntered.set_value();
+				finish.wait();
+				return true;
+			});
+		});
+		admissionEntered.get_future().wait();
+		std::promise<void> stopEntered;
+		auto stop = std::async(std::launch::async, [&] {
+			stopEntered.set_value();
+			return runtime.StopCapture();
+		});
+		stopEntered.get_future().wait();
+		const bool serialized = stop.wait_for(std::chrono::milliseconds(20)) == std::future_status::timeout;
+		finishAdmission.set_value();
+		Check(sample.get(), "current GPU timing admission failed during stop");
+		Check(stop.get().has_value(), "GPU timing race capture did not stop");
+		Check(serialized, "capture stopped before GPU sample admission completed");
 	}
 
 	void TestNestedBoundaries()
@@ -3432,6 +3484,8 @@ int main()
 		TestContextCallEntryGeneration();
 		TestPostProcessingContextCallGeneration();
 		TestInactiveRuntime();
+		TestGpuTimingAdmissionRetainsCaptureGeneration();
+		TestGpuTimingAdmissionSerializesWithStop();
 		TestNestedBoundaries();
 		TestShaderIdentityGenerations();
 		TestCpuFrameUpdatePreservesEyeContext();

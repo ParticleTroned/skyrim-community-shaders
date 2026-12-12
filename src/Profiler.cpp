@@ -106,6 +106,9 @@ const std::vector<Profiler::TimerResult>& Profiler::GetImmediateCpuResults(bool 
 
 void Profiler::ResetFrameState(FrameQueries& frame)
 {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	DiscardRenderMapFrameTimings(frame);
+#endif
 	if (frame.renderTargets.tracked || !frame.renderTargets.spans.empty())
 		RenderTargetStats::ResetFrame(frame.renderTargets);
 	CancelFrameCaptures(frame, "capture_reset");
@@ -204,6 +207,9 @@ void Profiler::Initialize(ID3D11Device* device, ID3D11DeviceContext* a_context, 
 	boundedCaptureTimerIndex.clear();
 	boundedCaptureResults.clear();
 	activePassUsesGpu.clear();
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	activePassUsesGpu.reserve(kMaxTimers);
+#endif
 	activeCaptureMode = CaptureMode::None;
 	activeCaptureSessionId = 0;
 	gpuAcquisitionBlocked = false;
@@ -231,6 +237,9 @@ void Profiler::Release()
 		frame.cpuTimers.clear();
 		frame.activeCount = 0;
 		frame.detailCount = 0;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		frame.pendingRenderMapEventTimings = 0;
+#endif
 		frame.inFlight = false;
 	}
 	results.clear();
@@ -250,6 +259,16 @@ void Profiler::Release()
 	slotRefusals = 0;
 	frameActive = false;
 	initialized = false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	{
+		std::scoped_lock timingLock(renderMapTimingMutex);
+		renderMapTimingCapture.store(false, std::memory_order_release);
+		renderMapTimingDrain.store(false, std::memory_order_release);
+		pendingRenderMapEventTimings.store(0, std::memory_order_release);
+		renderMapTimingSnapshot = {};
+		renderMapTimingSnapshotAvailable = false;
+	}
+#endif
 	context = nullptr;
 	// Preserve userEnabled; Initialize() reuses it after device recreation.
 	captureRequested.store(false, std::memory_order_release);
@@ -273,6 +292,15 @@ void Profiler::SetUserEnabled(bool a_enabled)
 {
 	userEnabled.store(a_enabled, std::memory_order_release);
 	if (!a_enabled) {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		if (!renderMapTimingCapture.load(std::memory_order_acquire) && !renderMapTimingDrain.load(std::memory_order_acquire)) {
+			std::scoped_lock timingLock(renderMapTimingMutex);
+			if (!renderMapTimingCapture.load(std::memory_order_acquire) && !renderMapTimingDrain.load(std::memory_order_acquire)) {
+				renderMapTimingSnapshot.timers.clear();
+				renderMapTimingSnapshotAvailable = false;
+			}
+		}
+#endif
 		DetachFrameObserver("profiling_disabled", false);
 		StopRenderTargetCapture();
 		UpdateGpuCaptureEpoch(false);
@@ -405,12 +433,146 @@ std::vector<Profiler::ExternalGpuTiming> Profiler::GetExternalGpuTimings() const
 	return timings;
 }
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+void Profiler::DiscardRenderMapFrameTimings(FrameQueries& frame)
+{
+	if (frame.pendingRenderMapEventTimings == 0)
+		return;
+	std::scoped_lock timingLock(renderMapTimingMutex);
+	for (auto& timer : std::span(frame.timers).first(frame.activeCount)) {
+		if (!timer.hasRenderMapEventSequence)
+			continue;
+		auto& eventTimings = renderMapTimingSnapshot.eventTimings;
+		const auto found = std::lower_bound(eventTimings.begin(), eventTimings.end(), timer.renderMapEventSequence,
+			[](const auto& a_timing, std::uint64_t a_sequence) { return a_timing.eventSequence < a_sequence; });
+		if (found != eventTimings.end() && found->eventSequence == timer.renderMapEventSequence) {
+			found->profilerFrame = frame.capturedFrame;
+			found->status = RenderMapEventTimingStatus::kQueryUnavailable;
+		}
+		timer.hasRenderMapEventSequence = false;
+	}
+	pendingRenderMapEventTimings.fetch_sub(std::exchange(frame.pendingRenderMapEventTimings, 0u), std::memory_order_acq_rel);
+}
+
+void Profiler::RetireFailedRenderMapFrameTimings(FrameQueries& frame) noexcept
+{
+	std::scoped_lock timingLock(renderMapTimingMutex);
+	if (renderMapTimingCapture.load(std::memory_order_acquire) || renderMapTimingDrain.load(std::memory_order_acquire)) {
+		renderMapTimingSnapshot.profilerFrame = frame.capturedFrame;
+		renderMapTimingSnapshot.gpuFrameValid = false;
+		renderMapTimingSnapshot.cpuFrameValid = false;
+		renderMapTimingSnapshot.timers.clear();
+		renderMapTimingSnapshotAvailable = true;
+	}
+	if (frame.pendingRenderMapEventTimings != 0)
+		pendingRenderMapEventTimings.fetch_sub(std::exchange(frame.pendingRenderMapEventTimings, 0u), std::memory_order_acq_rel);
+}
+
+void Profiler::SetRenderMapTimingCapture(bool a_enabled)
+{
+	std::scoped_lock timingLock(renderMapTimingMutex);
+	if (a_enabled) {
+		renderMapTimingSnapshot = {};
+		try { renderMapTimingSnapshot.eventTimings.reserve(kMaximumRenderMapEventTimings); }
+		catch (...) { renderMapTimingSnapshot.eventTimingsTruncated = true; }
+		renderMapTimingSnapshotAvailable = true;
+		pendingRenderMapEventTimings.store(0, std::memory_order_release);
+		renderMapTimingDrain.store(false, std::memory_order_release);
+		renderMapTimingCapture.store(true, std::memory_order_release);
+		captureRequested.fetch_or(static_cast<std::uint8_t>(CaptureMode::GPU), std::memory_order_release);
+	} else {
+		renderMapTimingCapture.store(false, std::memory_order_release);
+		// Keep the snapshot protected from UI-disable cleanup until DevBench copies it, even when no queries remain.
+		renderMapTimingDrain.store(true, std::memory_order_release);
+	}
+}
+
+bool Profiler::CopyRenderMapTimingSnapshot(RenderMapTimingSnapshot& a_snapshot) const
+{
+	std::scoped_lock timingLock(renderMapTimingMutex);
+	if (!renderMapTimingSnapshotAvailable)
+		return false;
+	a_snapshot = renderMapTimingSnapshot;
+	return true;
+}
+
+bool Profiler::ShouldSampleRenderMapDraw() noexcept
+{
+	try {
+		if (!renderMapTimingCapture.load(std::memory_order_acquire) || !initialized || !context)
+			return false;
+		if (!frameActive) BeginFrame();
+		if (!frameActive || !Captures(CaptureMode::GPU)) return false;
+		++renderMapDrawOrdinal;
+		if ((renderMapDrawOrdinal % 128u) != 0u || renderMapDrawSamples >= 8u) return false;
+		++renderMapDrawSamples;
+		return true;
+	} catch (...) { return false; }
+}
+
+bool Profiler::BeginRenderMapDrawSample(std::uint64_t a_eventSequence) noexcept
+{
+	try {
+		if (!renderMapTimingCapture.load(std::memory_order_acquire)) return false;
+		std::scoped_lock timingLock(renderMapTimingMutex);
+		if (!renderMapTimingCapture.load(std::memory_order_acquire)) return false;
+		auto& eventTimings = renderMapTimingSnapshot.eventTimings;
+		if (eventTimings.size() >= kMaximumRenderMapEventTimings || eventTimings.capacity() < kMaximumRenderMapEventTimings) {
+			renderMapTimingSnapshot.eventTimingsTruncated = true;
+			return false;
+		}
+		if (!BeginPass("RenderMap::SampledDrawDispatch", false)) {
+			try {
+				eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kQueryUnavailable });
+			} catch (...) {
+				renderMapTimingSnapshot.eventTimingsTruncated = true;
+			}
+			return false;
+		}
+		if (activePassUsesGpu.empty() || !activePassUsesGpu.back() || !frameActive || frames[writeFrame].activeTimerStack.empty()) {
+			EndPass(false);
+			try {
+				eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kQueryUnavailable });
+			} catch (...) {
+				renderMapTimingSnapshot.eventTimingsTruncated = true;
+			}
+			return false;
+		}
+		try {
+			eventTimings.push_back({ .eventSequence = a_eventSequence, .status = RenderMapEventTimingStatus::kPending });
+		} catch (...) {
+			EndPass(false);
+			renderMapTimingSnapshot.eventTimingsTruncated = true;
+			return false;
+		}
+		auto& timer = frames[writeFrame].timers[frames[writeFrame].activeTimerStack.back()];
+		timer.renderMapEventSequence = a_eventSequence;
+		timer.hasRenderMapEventSequence = true;
+		++frames[writeFrame].pendingRenderMapEventTimings;
+		pendingRenderMapEventTimings.fetch_add(1, std::memory_order_acq_rel);
+		return true;
+	} catch (...) { return false; }
+}
+
+bool Profiler::IsRenderMapTimingDrained() const noexcept
+{
+	return !renderMapTimingCapture.load(std::memory_order_acquire) && pendingRenderMapEventTimings.load(std::memory_order_acquire) == 0;
+}
+void Profiler::FinishRenderMapTimingDrain() noexcept { renderMapTimingDrain.store(false, std::memory_order_release); }
+std::uint32_t Profiler::GetPendingRenderMapEventTimingCount() const noexcept { return pendingRenderMapEventTimings.load(std::memory_order_acquire); }
+#endif
+
 void Profiler::LatchCaptureRequest()
 {
 	renderTargetFrameUnavailable = false;
 	gpuAcquisitionBlocked = false;
+// RenderMap contributes a GPU-only request directly to activeCaptureMode below.
 	const auto requested = captureRequested.exchange(0, std::memory_order_acq_rel);
 	activeCaptureMode = IsUserEnabled() ? static_cast<CaptureMode>(requested) : CaptureMode::None;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (renderMapTimingCapture.load(std::memory_order_acquire))
+		activeCaptureMode = static_cast<CaptureMode>(static_cast<std::uint8_t>(activeCaptureMode) | static_cast<std::uint8_t>(CaptureMode::GPU));
+#endif
 	if (frameObserver && IsUserEnabled() && frameObserver->WantsCapture())
 		activeCaptureMode = CaptureMode::Both;
 	activeCaptureSessionId = IsUserEnabled() && boundedCapture.state == CaptureSessionState::Running &&
@@ -600,7 +762,7 @@ void Profiler::ClearTimersForFeature(const std::string& featureName)
 
 void Profiler::BeginFrame()
 {
-	if (!initialized || !context || frameActive || gpuAcquisitionBlocked || !IsEnabled() || !Captures(CaptureMode::GPU))
+	if (!initialized || !context || frameActive || gpuAcquisitionBlocked || (!IsEnabled() && !IsRenderMapTimingCaptureActive()) || !Captures(CaptureMode::GPU))
 		return;
 
 	if (!CollectResults()) {
@@ -622,6 +784,10 @@ void Profiler::BeginFrame()
 		boundedCapture.submittedFrames++;
 	}
 	frameActive = true;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	renderMapDrawOrdinal = 0;
+	renderMapDrawSamples = 0;
+#endif
 	frame.renderTargets.tracked = renderTargetCaptureActive;
 	frame.renderTargets.failed = renderTargetFrameUnavailable;
 	acquiredSlotsThisFrame = 0;
@@ -631,7 +797,7 @@ void Profiler::BeginFrame()
 bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTimingHandle& capture)
 {
 	auto claimedCapture = ClaimCapture(capture, false);
-	if (!initialized || !context || !IsUserEnabled())
+	if (!initialized || !context || (!IsUserEnabled() && !IsRenderMapTimingCaptureActive()))
 		return false;
 	if (!captureActive.load(std::memory_order_acquire))
 		return false;
@@ -679,6 +845,10 @@ bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTi
 	timer.parentSlot = frame.activeTimerStack.empty() ? -1 : static_cast<int32_t>(frame.activeTimerStack.back());
 	timer.depth = static_cast<uint32_t>(frame.activeTimerStack.size());
 	timer.ended = false;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	timer.renderMapEventSequence = 0;
+	timer.hasRenderMapEventSequence = false;
+#endif
 	timer.outermostGpuInRoot = !HasActiveGpuAncestorWithSameRoot(name);
 	timer.outermostCpuInRoot = timer.outermostGpuInRoot && !HasActiveCpuAncestorWithSameRoot(name);
 	context->End(timer.begin.get());
@@ -1257,6 +1427,20 @@ bool Profiler::CollectResults()
 	if (!HasPendingFrameData(frame))
 		return true;
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	struct RenderMapTimingRetirement
+	{
+		Profiler& owner;
+		FrameQueries& frame;
+		~RenderMapTimingRetirement() noexcept
+		{
+			// In-flight frames can retry; consumed frames must retire even when aggregate allocation fails.
+			if (!frame.inFlight && frame.pendingRenderMapEventTimings != 0)
+				owner.RetireFailedRenderMapFrameTimings(frame);
+		}
+	} timingRetirement{ *this, frame };
+#endif
+
 	D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjointData{};
 	std::unordered_map<std::string, ActiveTimerData> activeTimers;
 	float activeTotalMs = 0.0f;
@@ -1311,8 +1495,10 @@ bool Profiler::CollectResults()
 						reasons[i] = "query_failed";
 					else if (tsEnd < tsBegin)
 						reasons[i] = "invalid_timestamp_order";
-					else
+					else {
 						timings[i].inclusiveMs = static_cast<double>(tsEnd - tsBegin) * ticksToMs;
+						reasons[i] = nullptr;
+					}
 				}
 				return true;
 			};
@@ -1342,6 +1528,30 @@ bool Profiler::CollectResults()
 		}
 		for (uint32_t i = 0; i < frame.activeCount; ++i) {
 			auto& timer = frame.timers[i];
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			if (timer.hasRenderMapEventSequence) {
+				const bool eventGpuValid = gpuFrameResolved && failures[i] == nullptr && Util::ProfilerTiming::IsValidSample(intervals[i].inclusiveMs);
+				std::scoped_lock timingLock(renderMapTimingMutex);
+				auto& eventTimings = renderMapTimingSnapshot.eventTimings;
+				const auto found = std::lower_bound(eventTimings.begin(), eventTimings.end(), timer.renderMapEventSequence,
+					[](const auto& a_timing, std::uint64_t a_sequence) { return a_timing.eventSequence < a_sequence; });
+				if (found != eventTimings.end() && found->eventSequence == timer.renderMapEventSequence) {
+					found->profilerFrame = frame.capturedFrame;
+					if (eventGpuValid) {
+						found->status = RenderMapEventTimingStatus::kObserved;
+						found->gpuMilliseconds = static_cast<float>(intervals[i].inclusiveMs);
+					} else if (failures[i] && std::string_view(failures[i]) == "gpu_clock_disjoint") {
+						found->status = RenderMapEventTimingStatus::kGpuClockDisjoint;
+					} else if (failures[i] && std::string_view(failures[i]) == "query_failed") {
+						found->status = RenderMapEventTimingStatus::kQueryFailed;
+					} else if (failures[i] && std::string_view(failures[i]) == "invalid_timestamp_order") {
+						found->status = RenderMapEventTimingStatus::kInvalidTimestampOrder;
+					} else {
+						found->status = RenderMapEventTimingStatus::kInvalidDuration;
+					}
+				}
+			}
+#endif
 			CompleteCapturedGpu(timer, intervals[i].inclusiveMs, selfTimes[i], failures[i]);
 			if (timer.name.empty() || !timer.ended) {
 				gpuCaptureValid = cpuCaptureValid = false;
@@ -1453,6 +1663,49 @@ bool Profiler::CollectResults()
 	}
 
 	RebuildResults(&activeTimers);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (renderMapTimingCapture.load(std::memory_order_acquire) || renderMapTimingDrain.load(std::memory_order_acquire)) {
+		try {
+			const auto& currentResults = GetResults(false);
+			std::scoped_lock timingLock(renderMapTimingMutex);
+			// Recheck both controls under the snapshot lock: a concurrent disable must not republish stale data.
+			if (renderMapTimingCapture.load(std::memory_order_acquire) || renderMapTimingDrain.load(std::memory_order_acquire)) {
+				auto& snapshot = renderMapTimingSnapshot;
+				snapshot.profilerFrame = capturedFrameCount;
+				snapshot.gpuFrameValid = gpuCaptureValid && gpuFrameResolved;
+				snapshot.cpuFrameValid = cpuCaptureValid;
+				snapshot.timers.resize(currentResults.size());
+				for (std::size_t index = 0; index < currentResults.size(); ++index) {
+					const auto& timer = currentResults[index];
+					auto& output = snapshot.timers[index];
+					output.name = timer.name;
+					output.hasGpu = timer.hasGpu;
+					output.hasCpu = timer.hasCpu;
+					output.gpuActiveLatestFrame = timer.activeGpu;
+					output.cpuActiveLatestFrame = timer.activeCpu;
+					output.gpuLatestSelfMs = timer.gpuTimeMs;
+					output.cpuLatestSelfMs = timer.cpuTimeMs;
+					output.gpuHistorySamples = timer.historyCount;
+					output.cpuHistorySamples = timer.cpuHistoryCount;
+					float gpuSum = 0.0f;
+					for (std::uint32_t sample = 0; sample < timer.historyCount; ++sample)
+						gpuSum += timer.GetHistorySample(sample);
+					output.gpuAverageSelfMs = timer.historyCount ? gpuSum / static_cast<float>(timer.historyCount) : 0.0f;
+					float cpuSum = 0.0f;
+					for (std::uint32_t sample = 0; sample < timer.cpuHistoryCount; ++sample)
+						cpuSum += timer.GetCpuHistorySample(sample);
+					output.cpuAverageSelfMs = timer.cpuHistoryCount ? cpuSum / static_cast<float>(timer.cpuHistoryCount) : 0.0f;
+				}
+				renderMapTimingSnapshotAvailable = true;
+			}
+		} catch (...) {
+			RetireFailedRenderMapFrameTimings(frame);
+		}
+	}
+	// A drained consumer must observe both the event results and their snapshot header.
+	if (frame.pendingRenderMapEventTimings != 0)
+		pendingRenderMapEventTimings.fetch_sub(std::exchange(frame.pendingRenderMapEventTimings, 0u), std::memory_order_acq_rel);
+#endif
 	if (frameObserver)
 		frameObserver->Resolved(capturedFrameCount, results, cpuCaptureValid, gpuCaptureValid && gpuFrameResolved);
 	return true;

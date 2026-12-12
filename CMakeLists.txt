@@ -4069,6 +4069,20 @@ if(BUILD_CONTROLLER_TESTS)
                 "CXX=${CMAKE_CXX_COMPILER};CSX_JSON_INCLUDE=$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>"
     )
     add_test(
+        NAME RenderMapGpuTimingBridge
+        COMMAND
+            ${_settings_test_launcher} "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/render_map_gpu_timing_bridge_test.py"
+    )
+    set_tests_properties(
+        RenderMapGpuTimingBridge
+        PROPERTIES
+            LABELS "ControllerTests"
+            TIMEOUT 180
+            ENVIRONMENT
+                "CXX=${CMAKE_CXX_COMPILER};CSX_JSON_INCLUDE=$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>"
+    )
+    add_test(
         NAME FeatureVersionRegistry
         COMMAND
             "${Python3_EXECUTABLE}"

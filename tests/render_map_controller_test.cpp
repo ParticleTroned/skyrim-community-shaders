@@ -289,14 +289,18 @@ namespace
 		std::shared_ptr<const CompletedCapture> completed;
 		Check(a_controller.Stop("capture-wrong", completed) == ControlStatus::kCaptureNotFound,
 			"wrong capture ID stopped the active capture");
-		Check(a_controller.Stop(descriptor.captureId, completed) == ControlStatus::kSuccess,
+		bool finalizedActiveCapture = false;
+		Check(a_controller.Stop(descriptor.captureId, completed, &finalizedActiveCapture) == ControlStatus::kSuccess,
 			"capture did not stop");
+		Check(finalizedActiveCapture, "active capture stop did not report finalization");
 		Check(completed && completed->snapshot.events.size() == 8,
 			std::format("completed capture event count is {}, expected 8",
 				completed ? completed->snapshot.events.size() : 0));
 		std::shared_ptr<const CompletedCapture> replay;
-		Check(a_controller.Stop(descriptor.captureId, replay) == ControlStatus::kSuccess && replay == completed,
+		bool replayFinalizedActiveCapture = true;
+		Check(a_controller.Stop(descriptor.captureId, replay, &replayFinalizedActiveCapture) == ControlStatus::kSuccess && replay == completed,
 			"completed stop was not idempotent");
+		Check(!replayFinalizedActiveCapture, "completed-capture retrieval claimed to stop an active capture");
 		return completed;
 	}
 
@@ -438,6 +442,26 @@ namespace
 		Check(finalPage["moreAvailable"] == false, "final page incorrectly reports more data");
 	}
 
+	void TestCompletedCaptureRetrievalDoesNotStopActiveCapture()
+	{
+		CaptureController controller(2);
+		const auto completed = MakeCapture(controller);
+		CaptureDescriptor active;
+		Check(controller.Start(Config(), active) == ControlStatus::kSuccess,
+			"second capture did not start after first completed");
+		std::shared_ptr<const CompletedCapture> replay;
+		bool finalizedActiveCapture = true;
+		Check(controller.Stop(completed->descriptor.captureId, replay, &finalizedActiveCapture) == ControlStatus::kSuccess && replay == completed,
+			"retrieval of completed capture failed");
+		Check(!finalizedActiveCapture, "retrieving an older capture claimed to finalize the active capture");
+		const auto status = controller.GetStatus();
+		Check(status.active && status.active->captureId == active.captureId,
+			"retrieving a completed capture stopped a different active capture");
+		std::shared_ptr<const CompletedCapture> stopped;
+		Check(controller.Stop(active.captureId, stopped) == ControlStatus::kSuccess && stopped,
+			"active capture could not be stopped after completed-capture retrieval");
+	}
+
 	void TestStopActiveWithoutCaptureId()
 	{
 		CaptureController controller;
@@ -445,8 +469,10 @@ namespace
 		Check(controller.Start(Config(), descriptor) == ControlStatus::kSuccess,
 			"capture for active-stop test did not start");
 		std::shared_ptr<const CompletedCapture> completed;
-		Check(controller.Stop({}, completed) == ControlStatus::kSuccess,
+		bool finalizedActiveCapture = false;
+		Check(controller.Stop({}, completed, &finalizedActiveCapture) == ControlStatus::kSuccess,
 			"omitted capture ID did not stop the sole active capture");
+		Check(finalizedActiveCapture, "stop without capture ID did not report active finalization");
 		Check(completed && completed->descriptor.captureId == descriptor.captureId,
 			"active-stop returned the wrong capture");
 	}
@@ -693,7 +719,7 @@ namespace
 		const auto& observedGeometry = page["events"][1];
 		const auto& material = page["events"][2];
 		const auto& setup = page["events"][3];
-		Check(object["schema"]["minor"] == 19 && object["payload"]["schema"] == "scene-object-observation-v1",
+		Check(object["schema"]["minor"] == 20 && object["payload"]["schema"] == "scene-object-observation-v1",
 			"scene-object declaration schema is wrong");
 		Check(observedGeometry["payload"]["schema"] == "geometry-observation-v1" &&
 				  observedGeometry["payload"]["sceneObjectObservationId"] == object["payload"]["sceneObjectObservationId"],
@@ -935,6 +961,55 @@ namespace
 				  readBytes(foreignDirectory / "events.jsonl") == "unrelated-existing-file" &&
 				  !std::filesystem::exists(foreignDirectory / "capture-manifest.json"),
 			"prepared publication accepted or replaced an unrelated existing file");
+		std::filesystem::remove_all(root);
+	}
+
+	void TestEventGpuTimingArtifactAlignment()
+	{
+		const auto root = std::filesystem::temp_directory_path() /
+		                  std::format("csx-render-map-event-gpu-timing-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+		CaptureController controller;
+		CaptureDescriptor descriptor;
+		Check(controller.Start(Config(), descriptor) == ControlStatus::kSuccess, "event timing capture did not start");
+		auto& runtime = GetRuntime();
+		runtime.SetImmediateContext(0xC000);
+		const auto sampledSequence = runtime.RecordDraw(0xC000, DrawOperation::kDraw, 3);
+		const auto unsampledSequence = runtime.RecordDraw(0xC000, DrawOperation::kDrawIndexed, 6);
+		Check(sampledSequence != kUnknownFrame && unsampledSequence != kUnknownFrame && sampledSequence != unsampledSequence,
+			"Runtime did not return unique published draw-event sequences");
+		std::shared_ptr<const CompletedCapture> capture;
+		Check(controller.Stop(descriptor.captureId, capture) == ControlStatus::kSuccess && capture,
+			"event timing capture did not stop");
+		auto context = ArtifactContext(root);
+		context.extensions["csx.renderMapEventGpuTimings"] = {
+			{ "availability", "observed" },
+			{ "alignment", "exact-render-map-event-sequence" },
+			{ "truncated", false },
+			{ "events", nlohmann::json::array({
+				{ { "eventSequence", sampledSequence }, { "availability", "observed" }, { "gpuMilliseconds", 0.25f }, { "profilerFrame", 12 } },
+			}) },
+		};
+		const auto bundle = WriteCaptureArtifacts(*capture, context, 42);
+		Check(bundle.success, "event timing artifact write failed");
+		std::ifstream stream(bundle.directory / "events.jsonl");
+		Check(stream.is_open(), "event timing JSONL could not be opened");
+		std::string line;
+		nlohmann::json sampled;
+		nlohmann::json unsampled;
+		while (std::getline(stream, line)) {
+			const auto event = nlohmann::json::parse(line);
+			if (event.value("sequence", std::uint64_t{ 0 }) == sampledSequence)
+				sampled = event;
+			if (event.value("sequence", std::uint64_t{ 0 }) == unsampledSequence)
+				unsampled = event;
+		}
+		Check(sampled["execution"]["gpuTiming"]["availability"] == "observed" &&
+				  sampled["execution"]["gpuTiming"]["eventSequence"] == sampledSequence &&
+				  sampled["execution"]["gpuTiming"]["gpuMilliseconds"] == 0.25f,
+			"sampled GPU duration was not joined to its exact RenderMap draw event");
+		Check(unsampled["execution"]["gpuTiming"]["availability"] == "not-sampled",
+			"unsampled draw was not explicitly distinguished from a missing event");
+		stream.close();
 		std::filesystem::remove_all(root);
 	}
 
@@ -1210,12 +1285,14 @@ int main()
 		TestPreparedStartSuccess();
 		TestPreparedRuntimeFailure();
 		TestControllerAndSerialization();
+		TestCompletedCaptureRetrievalDoesNotStopActiveCapture();
 		TestStopActiveWithoutCaptureId();
 		TestCompletedHistoryBound();
 		TestResolvedStageSerialization();
 		TestSemanticIdentitySerialization();
 		TestDeferredCommandSerialization();
 		TestPreparedArtifactPublication();
+		TestEventGpuTimingArtifactAlignment();
 		TestDurableArtifacts();
 		TestGapArtifact();
 		return 0;

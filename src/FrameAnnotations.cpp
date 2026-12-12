@@ -275,6 +275,9 @@ namespace FrameAnnotations
 			const Util::ScopedFlag carriedScope{ globals::state->permutationData.ExtraShaderDescriptor,
 				static_cast<uint32_t>(State::ExtraShaderDescriptors::CarriedShadowLight), false };
 			const LightLimitFixDetail::ShadowCulling::DrawScope shadowScope{ light };
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			CS_GPU_PASS("SharedScene::SpotShadows");
+#endif
 			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("Spot Light Shadowmaps");
@@ -296,6 +299,9 @@ namespace FrameAnnotations
 				static_cast<uint32_t>(State::ExtraShaderDescriptors::CarriedShadowLight),
 				LightLimitFixDetail::ShadowCulling::UseCarriedLightNearCutoff(light) };
 			const LightLimitFixDetail::ShadowCulling::DrawScope shadowScope{ light };
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			CS_GPU_PASS("SharedScene::OmnidirectionalShadows");
+#endif
 			const bool annotate = globals::state->AnnotateDraws();
 			if (annotate)
 				globals::state->BeginPerfEvent("Omnidirectional Light Shadowmaps");

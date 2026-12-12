@@ -5,6 +5,7 @@
 #	include "Api/ServiceFoundation.h"
 #	include "BuildProvenance.h"
 #	include "Globals.h"
+#	include "Profiler.h"
 #	include "RenderMap/Artifacts.h"
 #	include "RenderMap/CaptureStart.h"
 #	include "RenderMap/CapturePublication.h"
@@ -30,6 +31,7 @@
 #	include <string>
 #	include <unordered_map>
 #	include <unordered_set>
+#	include <utility>
 
 namespace
 {
@@ -48,8 +50,8 @@ namespace
 	}
 
 	constexpr std::uint32_t kContractMajor = 1;
-	constexpr std::uint32_t kContractMinor = 24;
-	constexpr std::uint32_t kSchemaRevision = 26;
+	constexpr std::uint32_t kContractMinor = 25;
+	constexpr std::uint32_t kSchemaRevision = 27;
 	using namespace CSX::RenderMap::DevBenchBounds;
 	constexpr auto kPlannedEventKinds =
 		CSX::RenderMap::EventKindBit(CSX::RenderMap::EventKind::kFrameBegin) |
@@ -68,7 +70,15 @@ namespace
 											   kPlannedEventKinds);
 	std::atomic_bool g_registered{ false };
 	std::mutex g_artifactMutex;
-	std::unordered_map<std::string, CSX::RenderMap::CaptureArtifactContext> g_artifactContexts;
+	std::mutex g_timingLifecycleMutex;
+	std::string g_timingDrainCaptureId;
+	struct CaptureArtifactState
+	{
+		CSX::RenderMap::CaptureArtifactContext context;
+		std::optional<Profiler::RenderMapTimingSnapshot> timingSnapshot;
+		std::optional<std::pair<std::string, std::string>> implicitStopCommand;
+	};
+	std::unordered_map<std::string, CaptureArtifactState> g_artifactContexts;
 	std::unordered_map<std::string, CSX::RenderMap::PreparedCapturePublication> g_artifactBundles;
 
 	CSX::Api::ServiceFoundation& Foundation()
@@ -310,6 +320,17 @@ namespace
 				{ "actions", json::array({ "registry", "status", "start", "stop", "capture_events" }) },
 				{ "eventSchemas", json(CSX::RenderMap::PayloadSchemaNames::kAll) },
 				{ "shaderMetadata", BuildShaderMetadataStatus() },
+				{ "gpuTiming", {
+								{ "passScopes", "existing CS_GPU_PASS scopes plus event-specific immediate draw/dispatch intervals" },
+								{ "nativeShadowScopes", json::array({ "directional", "spot", "omnidirectional" }) },
+								{ "drawDispatchSampling", { { "context", "immediate-only" }, { "interval", 128 }, { "maximumSamplesPerProfilerFrame", 8 }, { "alignment", "exact RenderMap event sequence" }, { "duration", "inclusive GPU interval around native call" } } },
+								{ "artifact", "events.jsonl execution.gpuTiming plus manifest extension csx.renderMapEventGpuTimings; csx.profilerTimingSnapshot is supplementary aggregate history" },
+								{ "alignment", "sampled draw/dispatch timings are event-aligned; other event kinds are not standalone GPU work; aggregate history remains unaligned" },
+								{ "requiresProfilerEnabled", false },
+								{ "minimumCaptureFrames", 0 },
+								{ "queryDrain", "stop may return the retryable gpu_timing_draining error; retry the identical stop request after subsequent rendered frames" },
+								{ "additionalInstrumentationCompiledOut", true },
+							} } },
 				{ "eventKinds", CSX::RenderMap::SerializeEventKindMask(kSelectableEventKinds) },
 				{ "plannedEventKinds", CSX::RenderMap::SerializeEventKindMask(kPlannedEventKinds) },
 				{ "eventSelection", {
@@ -407,6 +428,15 @@ namespace
 			auto response = Foundation().MakeEnvelope(a_args, true);
 			response["result"] = CSX::RenderMap::SerializeControllerStatus(CSX::RenderMap::GetCaptureController().GetStatus());
 			response["result"]["shaderMetadata"] = BuildShaderMetadataStatus();
+			{
+				std::lock_guard timingLifecycleLock(g_timingLifecycleMutex);
+				response["result"]["gpuTimingDrain"] = {
+					{ "active", !g_timingDrainCaptureId.empty() },
+					{ "captureId", g_timingDrainCaptureId.empty() ? json(nullptr) : json(g_timingDrainCaptureId) },
+					{ "ready", g_timingDrainCaptureId.empty() || !globals::profiler || globals::profiler->IsRenderMapTimingDrained() },
+					{ "pendingEventTimings", globals::profiler ? globals::profiler->GetPendingRenderMapEventTimingCount() : 0 },
+				};
+			}
 			return response;
 		}
 
@@ -536,6 +566,12 @@ namespace
 			} catch (const std::exception& e) {
 				return Foundation().MakeError(a_args, "allocation_failed", e.what(), "execution", true);
 			}
+			// Serialize controller start/stop with profiler timing enable/disable and snapshot copy.
+			std::lock_guard timingLifecycleLock(g_timingLifecycleMutex);
+			if (!g_timingDrainCaptureId.empty())
+				return Foundation().MakeError(a_args, "gpu_timing_draining",
+					"the previous capture's GPU event timings are still resolving; retry stop with its captureId before starting another capture",
+					"execution", true);
 			CSX::RenderMap::CaptureDescriptor descriptor;
 			CSX::RenderMap::CaptureStartPhase phase = CSX::RenderMap::CaptureStartPhase::kContext;
 			json response;
@@ -545,7 +581,7 @@ namespace
 				status = CSX::RenderMap::StartPreparedCapture(
 					CSX::RenderMap::GetCaptureController(), config, descriptor, phase,
 					[&](const auto& a_capture) {
-						g_artifactContexts.insert_or_assign(a_capture.captureId, std::move(artifactContext));
+						g_artifactContexts.insert_or_assign(a_capture.captureId, CaptureArtifactState{ .context = std::move(artifactContext) });
 					},
 					[&](const auto& a_capture) {
 						response = Foundation().MakeEnvelope(a_args, true);
@@ -566,6 +602,8 @@ namespace
 					"execution", true);
 			if (status != ControlStatus::kSuccess)
 				return ControlFailure(a_args, status);
+			if (globals::profiler)
+				globals::profiler->SetRenderMapTimingCapture(true);
 			return response;
 		}
 
@@ -577,29 +615,199 @@ namespace
 				captureId = a_args["captureId"].get<std::string>();
 			}
 			std::shared_ptr<const CSX::RenderMap::CompletedCapture> capture;
-			const auto status = CSX::RenderMap::GetCaptureController().Stop(captureId, capture);
-			if (status != ControlStatus::kSuccess)
-				return ControlFailure(a_args, status);
-			captureId = capture->descriptor.captureId;
+			bool finalizedActiveCapture = false;
+			bool timingDrainPending = false;
+			std::uint64_t pendingEventTimings = 0;
+			{
+				std::lock_guard timingLifecycleLock(g_timingLifecycleMutex);
+				if (captureId.empty()) {
+					const auto& clientId = a_args.at("clientId").get_ref<const std::string&>();
+					const auto& commandId = a_args.at("commandId").get_ref<const std::string&>();
+					std::lock_guard lock(g_artifactMutex);
+					for (const auto& [id, state] : g_artifactContexts) {
+						if (state.implicitStopCommand && state.implicitStopCommand->first == clientId &&
+							state.implicitStopCommand->second == commandId) {
+							captureId = id;
+							break;
+						}
+					}
+					if (captureId.empty()) {
+						const auto current = CSX::RenderMap::GetCaptureController().GetStatus();
+						if (current.active) {
+							captureId = current.active->captureId;
+							const auto context = g_artifactContexts.find(captureId);
+							if (context == g_artifactContexts.end())
+								return Foundation().MakeError(a_args, "capture_provenance_unavailable",
+									"capture-start provenance is not retained; artifacts cannot be reconstructed",
+									"execution", false, "captureId");
+							if (context->second.implicitStopCommand)
+								return ControlFailure(a_args, ControlStatus::kBusy);
+							// Bind the command before finalization so retries cannot stop a later capture.
+							context->second.implicitStopCommand.emplace(clientId, commandId);
+						}
+					}
+				}
+				// Finalization must not depend on allocating the drain identity.
+				auto timingDrainCaptureId = captureId;
+				const auto status = CSX::RenderMap::GetCaptureController().Stop(captureId, capture, &finalizedActiveCapture);
+				if (status != ControlStatus::kSuccess)
+					return ControlFailure(a_args, status);
+				if (finalizedActiveCapture && globals::profiler) {
+					g_timingDrainCaptureId = std::move(timingDrainCaptureId);
+					globals::profiler->SetRenderMapTimingCapture(false);
+				}
+				if (!g_timingDrainCaptureId.empty() && g_timingDrainCaptureId == captureId) {
+					if (globals::profiler && !globals::profiler->IsRenderMapTimingDrained()) {
+						timingDrainPending = true;
+						pendingEventTimings = globals::profiler->GetPendingRenderMapEventTimingCount();
+					} else {
+						std::lock_guard lock(g_artifactMutex);
+						if (auto context = g_artifactContexts.find(captureId); context != g_artifactContexts.end()) {
+							Profiler::RenderMapTimingSnapshot timingSnapshot;
+							if (globals::profiler && globals::profiler->CopyRenderMapTimingSnapshot(timingSnapshot))
+								context->second.timingSnapshot = std::move(timingSnapshot);
+						}
+						if (globals::profiler)
+							globals::profiler->FinishRenderMapTimingDrain();
+						g_timingDrainCaptureId.clear();
+					}
+				}
+			}
+			if (timingDrainPending) {
+				auto response = Foundation().MakeError(a_args, "gpu_timing_draining",
+					"GPU event timings are still resolving; retry the identical stop request after subsequent rendered frames",
+					"execution", true, "captureId");
+				response["error"]["details"] = {
+					{ "captureId", captureId },
+					{ "state", "gpu-timing-draining" },
+					{ "pendingEventTimings", pendingEventTimings },
+				};
+				return response;
+			}
 
 			std::lock_guard lock(g_artifactMutex);
 			PruneArtifactState(captureId);
-			const auto context = g_artifactContexts.find(captureId);
+			auto context = g_artifactContexts.find(captureId);
 			if (!g_artifactBundles.contains(captureId) && context == g_artifactContexts.end())
 				return Foundation().MakeError(a_args, "capture_provenance_unavailable",
 					"capture-start provenance is not retained; artifacts cannot be reconstructed",
 					"execution", false, "captureId");
-			auto response = CSX::RenderMap::WithPreparedCaptureArtifacts(g_artifactBundles, captureId, [&] { return CSX::RenderMap::WriteCaptureArtifacts(*capture, context->second, GetCurrentProcessId()); }, [&](const CSX::RenderMap::CaptureArtifactBundle& a_artifacts) {
+			auto response = CSX::RenderMap::WithPreparedCaptureArtifacts(g_artifactBundles, captureId, [&] {
+				auto artifactContext = context->second.context;
+				// Retain timings with their capture so concurrent stops and failed publication can retry.
+				if (context->second.timingSnapshot) {
+					const auto& timingSnapshot = *context->second.timingSnapshot;
+					json timings = json::array();
+					for (const auto& timer : timingSnapshot.timers) {
+						json item = {
+							{ "name", timer.name },
+							{ "gpuActiveLatestFrame", timer.gpuActiveLatestFrame },
+							{ "cpuActiveLatestFrame", timer.cpuActiveLatestFrame },
+						};
+						if (timer.hasGpu) {
+							item["gpuLatestSelfMs"] = timer.gpuLatestSelfMs;
+							item["gpuAverageSelfMs"] = timer.gpuAverageSelfMs;
+							item["gpuHistorySamples"] = timer.gpuHistorySamples;
+						}
+						if (timer.hasCpu) {
+							item["cpuLatestSelfMs"] = timer.cpuLatestSelfMs;
+							item["cpuAverageSelfMs"] = timer.cpuAverageSelfMs;
+							item["cpuHistorySamples"] = timer.cpuHistorySamples;
+						}
+						timings.push_back(std::move(item));
+					}
+					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
+						{ "availability", "observed" },
+						{ "source", "CSX Profiler owner-thread published snapshot" },
+						{ "profilerFrame", timingSnapshot.profilerFrame },
+						{ "gpuFrameValid", timingSnapshot.gpuFrameValid },
+						{ "cpuFrameValid", timingSnapshot.cpuFrameValid },
+						{ "captureAligned", false },
+						{ "semantics", "latest sample and retained-history mean self-time per timer; history may include frames before this RenderMap capture" },
+						{ "timers", std::move(timings) },
+					};
+					json eventTimings = json::array();
+					for (const auto& eventTiming : timingSnapshot.eventTimings) {
+						json item = {
+							{ "eventSequence", eventTiming.eventSequence },
+							{ "profilerFrame", eventTiming.profilerFrame },
+						};
+						switch (eventTiming.status) {
+						case Profiler::RenderMapEventTimingStatus::kObserved:
+							item["availability"] = "observed";
+							item["gpuMilliseconds"] = eventTiming.gpuMilliseconds;
+							item["semantics"] = "inclusive GPU interval around the native immediate-context draw/dispatch call";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kPending:
+							item["availability"] = "unavailable";
+							item["reason"] = "query-still-pending";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kQueryUnavailable:
+							item["availability"] = "unavailable";
+							item["reason"] = "query-unavailable";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kQueryFailed:
+							item["availability"] = "unavailable";
+							item["reason"] = "query-failed";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kInvalidTimestampOrder:
+							item["availability"] = "unavailable";
+							item["reason"] = "invalid-timestamp-order";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kGpuClockDisjoint:
+							item["availability"] = "unavailable";
+							item["reason"] = "gpu-clock-disjoint";
+							break;
+						case Profiler::RenderMapEventTimingStatus::kInvalidDuration:
+							item["availability"] = "unavailable";
+							item["reason"] = "invalid-duration";
+							break;
+						}
+						eventTimings.push_back(std::move(item));
+					}
+					artifactContext.extensions["csx.renderMapEventGpuTimings"] = {
+						{ "availability", "observed" },
+						{ "alignment", "exact-render-map-event-sequence" },
+						{ "source", "CSX Profiler timestamp-query ring" },
+						{ "sampling", { { "interval", 128 }, { "maximumPerProfilerFrame", 8 }, { "context", "immediate-only" } } },
+						{ "eventCount", eventTimings.size() },
+						{ "truncated", timingSnapshot.eventTimingsTruncated },
+						{ "events", std::move(eventTimings) },
+				};
+				} else {
+					artifactContext.extensions["csx.profilerTimingSnapshot"] = {
+						{ "availability", "unavailable" },
+						{ "reason", "profiler_timing_snapshot_unavailable" },
+					};
+					artifactContext.extensions["csx.renderMapEventGpuTimings"] = {
+						{ "availability", "unavailable" },
+						{ "reason", "gpu_timing_source_unavailable" },
+					};
+				}
+				return CSX::RenderMap::WriteCaptureArtifacts(*capture, artifactContext, GetCurrentProcessId());
+			}, [&](const CSX::RenderMap::CaptureArtifactBundle& a_artifacts) {
+				if (!a_artifacts.success) {
+					auto failed = Foundation().MakeError(a_args, "artifact_write_failed",
+						a_artifacts.error, "execution", true, "captureId");
+					failed["error"]["details"] = {
+						{ "captureId", captureId },
+						{ "artifacts", CSX::RenderMap::SerializeArtifactBundle(a_artifacts) },
+					};
+					return failed;
+				}
 				auto prepared = Foundation().MakeEnvelope(a_args, true);
 				prepared["result"] = CSX::RenderMap::SerializeCaptureSummary(*capture);
 				prepared["result"]["artifacts"] = CSX::RenderMap::SerializeArtifactBundle(a_artifacts);
-				if (!a_artifacts.success)
-					prepared["result"]["warnings"] = json::array({ {
-						{ "code", "artifact_write_failed" },
-						{ "message", a_artifacts.error },
-					} });
 				return prepared; });
-			g_artifactContexts.erase(captureId);
+			if (response.value("ok", false)) {
+				// Another command may publish first; retain implicit retry ownership with the capture history.
+				if (context != g_artifactContexts.end() && context->second.implicitStopCommand)
+					context->second.timingSnapshot.reset();
+				else
+					g_artifactContexts.erase(captureId);
+			} else {
+				g_artifactBundles.erase(captureId);
+			}
 			return response;
 		}
 
@@ -665,11 +873,11 @@ namespace CSX::RenderMap::DevBenchBridge
 			return;
 		}
 		const char* descriptor = R"({
-			"description":"Versioned, explicitly bounded CSX render-map diagnostic capture. Capture is off by default; start retains runtime provenance and its response before hook activation. Status/manifest captureWindow.activationBoundary report armed input-validation attempts, independent target/frame/publication rejection counts and nullable last inputs; post-deadline calls are excluded and zero attempts does not prove hook absence. Registry/status expose independent persistent shader limits and diagnostic failureCount; post-success shader observations cannot change native results. Stop requires the original capture-start provenance; events are read only after stop. The VR-only main_post_processing selector arms with a bounded wait, bootstraps queried native state at the original kMAIN-to-kVR_FRAMEBUFFER boundary and retains dependent late events through a same-frame accepted-eye pair with matching cycle/publication. The activation target is the native destination, not the kMAIN source texture. Earlier history is explicitly unobserved. Main_PostProcessing observations retain native bindings, raster state, candidate command epochs and accepted eye publication; these do not prove pixel transfers.",
+			"description":"Versioned, explicitly bounded CSX render-map diagnostic capture. Capture is off by default; start retains runtime provenance and its response before hook activation. Status/manifest captureWindow.activationBoundary report armed input-validation attempts, independent target/frame/publication rejection counts and nullable last inputs; post-deadline calls are excluded and zero attempts does not prove hook absence. Registry/status expose independent persistent shader limits and diagnostic failureCount; post-success shader observations cannot change native results. Stop requires the original capture-start provenance; while GPU queries resolve it returns retryable gpu_timing_draining with captureId and pendingEventTimings in error.details. The identical stop request may be retried after subsequent rendered frames, including when captureId was omitted. Artifact publication failures return retryable artifact_write_failed and retain capture timing data; existing files are never replaced and a partial-output conflict can prevent later publication. Events are read only after stop. The VR-only main_post_processing selector arms with a bounded wait, bootstraps queried native state at the original kMAIN-to-kVR_FRAMEBUFFER boundary and retains dependent late events through a same-frame accepted-eye pair with matching cycle/publication. The activation target is the native destination, not the kMAIN source texture. Earlier history is explicitly unobserved. Main_PostProcessing observations retain native bindings, raster state, candidate command epochs and accepted eye publication; these do not prove pixel transfers.",
 			"inputSchema":{"type":"object","required":["contractMajor","clientId","commandId","action"],"properties":{
 				"contractMajor":{"type":"integer","const":1},"clientId":{"type":"string","minLength":1,"maxLength":128},
 				"commandId":{"type":"string","minLength":1,"maxLength":128},"expectedBuildId":{"type":"string"},
-				"action":{"type":"string","enum":["registry","status","start","stop","capture_events"],"description":"registry/status include shaderMetadata identity/alias/dump limits, failureCount and includedInCaptureMaxBytes=false. start rejects inconsistent runtime provenance before activation; stop reports capture_provenance_unavailable when start-time context is missing."},
+				"action":{"type":"string","enum":["registry","status","start","stop","capture_events"],"description":"registry/status include shaderMetadata identity/alias/dump limits, failureCount and includedInCaptureMaxBytes=false. start rejects inconsistent runtime provenance before activation; stop reports capture_provenance_unavailable when start-time context is missing, or retryable gpu_timing_draining while GPU queries resolve. Repeat the identical stop request to retrieve artifacts after the drain completes; omitted captureId is bound to the original capture within the completed-capture history. artifact_write_failed preserves capture timing data for retries; partial-output conflicts remain failures because existing files are never replaced."},
 				"captureId":{"type":"string","minLength":1},
 				"eventKinds":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string"}},
 				"geometryShaderTypes":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"integer","minimum":0,"maximum":63}},

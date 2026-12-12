@@ -266,6 +266,7 @@ namespace globals
 		using namespace game;
 		RefreshTES();
 		sky = RE::Sky::GetSingleton();
+		calendar = RE::Calendar::GetSingleton();
 		utilityShader = RE::BSUtilityShader::GetSingleton();
 		waterSystem = RE::TESWaterSystem::GetSingleton();
 		bEnableVolumetricLighting = reinterpret_cast<bool*>(REL::RelocationID(527940, 414913).address());

@@ -441,6 +441,7 @@ private:
 		return renderMapTimingCapture.load(std::memory_order_acquire);
 	}
 	void DiscardRenderMapFrameTimings(FrameQueries& frame);
+	void RetireFailedRenderMapFrameTimings(FrameQueries& frame) noexcept;
 	static constexpr std::uint32_t kMaximumRenderMapEventTimings = 4800;
 	std::atomic_bool renderMapTimingCapture{ false };
 	std::atomic_bool renderMapTimingDrain{ false };

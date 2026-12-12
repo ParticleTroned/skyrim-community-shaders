@@ -454,6 +454,20 @@ void Profiler::DiscardRenderMapFrameTimings(FrameQueries& frame)
 	pendingRenderMapEventTimings.fetch_sub(std::exchange(frame.pendingRenderMapEventTimings, 0u), std::memory_order_acq_rel);
 }
 
+void Profiler::RetireFailedRenderMapFrameTimings(FrameQueries& frame) noexcept
+{
+	std::scoped_lock timingLock(renderMapTimingMutex);
+	if (renderMapTimingCapture.load(std::memory_order_acquire) || renderMapTimingDrain.load(std::memory_order_acquire)) {
+		renderMapTimingSnapshot.profilerFrame = frame.capturedFrame;
+		renderMapTimingSnapshot.gpuFrameValid = false;
+		renderMapTimingSnapshot.cpuFrameValid = false;
+		renderMapTimingSnapshot.timers.clear();
+		renderMapTimingSnapshotAvailable = true;
+	}
+	if (frame.pendingRenderMapEventTimings != 0)
+		pendingRenderMapEventTimings.fetch_sub(std::exchange(frame.pendingRenderMapEventTimings, 0u), std::memory_order_acq_rel);
+}
+
 void Profiler::SetRenderMapTimingCapture(bool a_enabled)
 {
 	std::scoped_lock timingLock(renderMapTimingMutex);
@@ -1413,6 +1427,20 @@ bool Profiler::CollectResults()
 	if (!HasPendingFrameData(frame))
 		return true;
 
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	struct RenderMapTimingRetirement
+	{
+		Profiler& owner;
+		FrameQueries& frame;
+		~RenderMapTimingRetirement() noexcept
+		{
+			// In-flight frames can retry; consumed frames must retire even when aggregate allocation fails.
+			if (!frame.inFlight && frame.pendingRenderMapEventTimings != 0)
+				owner.RetireFailedRenderMapFrameTimings(frame);
+		}
+	} timingRetirement{ *this, frame };
+#endif
+
 	D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjointData{};
 	std::unordered_map<std::string, ActiveTimerData> activeTimers;
 	float activeTotalMs = 0.0f;
@@ -1671,9 +1699,7 @@ bool Profiler::CollectResults()
 				renderMapTimingSnapshotAvailable = true;
 			}
 		} catch (...) {
-			std::scoped_lock timingLock(renderMapTimingMutex);
-			renderMapTimingSnapshot.timers.clear();
-			renderMapTimingSnapshotAvailable = true;
+			RetireFailedRenderMapFrameTimings(frame);
 		}
 	}
 	// A drained consumer must observe both the event results and their snapshot header.

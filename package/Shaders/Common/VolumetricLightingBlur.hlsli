@@ -18,8 +18,9 @@ groupshared float depth[TG_DIM];
 
 namespace VolumetricLightingBlur
 {
-	static const int TapOffsets[5] = { -12, -6, 0, 6, 12 };
-	static const float TapWeights[5] = { 0.178400, 0.210431, 0.222338, 0.210431, 0.178400 };
+	// Equal total weights across residues modulo four cancel the strongest Bayer levels.
+	static const int TapOffsets[5] = { -10, -5, 0, 5, 10 };
+	static const float TapWeights[5] = { 0.125, 0.25, 0.25, 0.25, 0.125 };
 
 	float GetLinearDepth(float deviceDepth)
 	{

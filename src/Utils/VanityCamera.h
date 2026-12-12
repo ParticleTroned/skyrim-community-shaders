@@ -11,10 +11,12 @@ namespace Util
 	/**
 	 * @brief Keeps Skyrim's automatic idle camera suppressed while at least one lease is active.
 	 *
-	 * Requests are thread-safe. The first confirmed lease saves the delay and the
-	 * final lease restores it and starts a fresh idle interval.
+	 * Requests are thread-safe. The final lease restores the latest external delay
+	 * and starts a fresh idle interval. An active automatic orbit returns to its
+	 * saved camera state; other camera modes are unchanged.
 	 * Camera updates run in the main update hook without changing camera
 	 * permission. Repeated requests are idempotent and never submit a task.
+	 * Native camera callbacks run without the lease mutex held.
 	 */
 	class VanityCameraSuppressionLease
 	{

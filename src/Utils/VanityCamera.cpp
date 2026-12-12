@@ -31,7 +31,50 @@ namespace
 		return setting;
 	}
 
-	void RestoreIdleCamera(RE::Setting* setting, RE::PlayerCamera* camera)
+	bool RestoreAutomaticVanityCameraState(RE::PlayerCamera& camera, auto& runtime)
+	{
+		const auto vanityState = camera.currentState;
+		auto& returnStates = runtime.tempReturnStates;
+		RE::BSTSmartPointer<RE::TESCameraState> previousState{
+			returnStates.empty() ? runtime.cameraStates[RE::CameraState::kFirstPerson].get() : returnStates.back()
+		};
+		if (!previousState || previousState->id == RE::CameraState::kAutoVanity)
+			return false;
+
+		const bool hasReturnState = !returnStates.empty();
+		if (hasReturnState) {
+			returnStates.pop_back();
+			// The raw-pointer stack owns a reference; keep the state alive through SetState.
+			previousState->DecRef();
+		}
+		const auto remainingCount = returnStates.size();
+		const auto* remainingTop = returnStates.empty() ? nullptr : returnStates.back();
+		camera.SetState(previousState.get());
+		if (camera.currentState && camera.currentState->id != RE::CameraState::kAutoVanity)
+			return true;
+		// Camera callbacks may redirect the transition or replace the return stack.
+		if (hasReturnState && camera.currentState.get() == vanityState.get() &&
+			returnStates.size() == remainingCount && (returnStates.empty() || returnStates.back() == remainingTop)) {
+			returnStates.push_back(previousState.get());
+			previousState->IncRef();
+		}
+		return false;
+	}
+
+	bool StopAutomaticVanityCamera(RE::PlayerCamera& camera)
+	{
+		if (!camera.currentState)
+			return false;
+		if (camera.currentState->id != RE::CameraState::kAutoVanity)
+			return true;
+		if (REL::Module::IsVR()) {
+			auto* runtime = camera.GetVRRuntimeData();
+			return runtime && RestoreAutomaticVanityCameraState(camera, *runtime);
+		}
+		return RestoreAutomaticVanityCameraState(camera, camera.GetRuntimeData());
+	}
+
+	void RestoreIdleCamera(RE::Setting* setting, RE::PlayerCamera* camera, bool suppressionRequested)
 	{
 		if (!g_vanityCameraDelaySetting)
 			return;
@@ -41,41 +84,45 @@ namespace
 		const float currentDelay = setting ? setting->GetFloat() : g_savedVanityCameraDelay;
 		const float delay = std::isfinite(currentDelay) && currentDelay >= 0.0f ? currentDelay : g_savedVanityCameraDelay;
 		if (camera && camera == g_suppressedCamera)
-			camera->GetRuntimeData2().idleTimer = delay;
-		if (setting || g_suppressedCamera || !g_vanityCameraSuppressionCount)
+			camera->GetRuntimeData2().idleTimer = 0.0f;
+		if (setting || g_suppressedCamera || !suppressionRequested)
 			logger::info("Automatic vanity camera suppression released (delay: {})", delay);
 		// A live request retains the original delay across temporary lookup failure.
-		if (setting || !g_vanityCameraSuppressionCount)
+		if (setting || !suppressionRequested)
 			g_vanityCameraDelaySetting = nullptr;
 		g_suppressedCamera = nullptr;
 	}
 
-	Status RefreshIdleCameraOnGameThread()
+	Status RefreshIdleCameraOnGameThread(bool suppressionRequested)
 	{
-		if (!g_vanityCameraSuppressionCount && !g_vanityCameraDelaySetting)
+		if (!suppressionRequested && !g_vanityCameraDelaySetting)
 			return Status::Idle;
 		auto* setting = FindVanityCameraDelaySetting();
 		auto* camera = RE::PlayerCamera::GetSingleton();
-		if (!g_vanityCameraSuppressionCount) {
-			RestoreIdleCamera(setting, camera);
+		if (!suppressionRequested) {
+			RestoreIdleCamera(setting, camera, suppressionRequested);
 			return Status::Idle;
 		}
 		if (!setting || !camera || !std::isfinite(setting->GetFloat()) || setting->GetFloat() < 0.0f) {
-			RestoreIdleCamera(setting, camera);
+			RestoreIdleCamera(setting, camera, suppressionRequested);
 			return Status::Unavailable;
 		}
 		if (setting != g_vanityCameraDelaySetting)
-			RestoreIdleCamera(setting, camera);
-		if (!g_vanityCameraDelaySetting) {
+			RestoreIdleCamera(setting, camera, suppressionRequested);
+		const bool acquiring = !g_vanityCameraDelaySetting;
+		if (acquiring || setting->GetFloat() != kSuppressedVanityCameraDelaySeconds) {
 			g_vanityCameraDelaySetting = setting;
+			// Preserve newer user/mod settings while preventing a short delay from restarting the orbit.
 			g_savedVanityCameraDelay = setting->GetFloat();
 			setting->data.f = kSuppressedVanityCameraDelaySeconds;
-			logger::info("Automatic vanity camera suppressed (saved delay: {})", g_savedVanityCameraDelay);
+			if (acquiring)
+				logger::info("Automatic vanity camera suppressed (saved delay: {})", g_savedVanityCameraDelay);
 		}
 		g_suppressedCamera = camera;
-		// The camera can already have a nearly expired countdown when the menu opens.
-		camera->GetRuntimeData2().idleTimer = kSuppressedVanityCameraDelaySeconds;
-		return Status::Active;
+		const bool stopped = StopAutomaticVanityCamera(*camera);
+		// Skyrim accumulates idle time upward, even while our menu consumes input.
+		camera->GetRuntimeData2().idleTimer = 0.0f;
+		return stopped ? Status::Active : Status::Unavailable;
 	}
 }
 
@@ -85,11 +132,21 @@ namespace Util
 	{
 		if (!g_suppressionWorkPending.load(std::memory_order_acquire))
 			return;
-		// Serialize confirmation and cancellation so a new request cannot lose its wakeup.
-		std::lock_guard lock(g_suppressionMutex);
-		g_suppressionStatus = RefreshIdleCameraOnGameThread();
-		g_confirmedRevision = g_requestRevision;
-		g_suppressionWorkPending.store(g_vanityCameraSuppressionCount != 0, std::memory_order_release);
+		bool suppressionRequested;
+		std::uint64_t revision;
+		{
+			std::lock_guard lock(g_suppressionMutex);
+			suppressionRequested = g_vanityCameraSuppressionCount != 0;
+			revision = g_requestRevision;
+		}
+		// Native camera callbacks may request, release or inspect leases synchronously.
+		const auto status = RefreshIdleCameraOnGameThread(suppressionRequested);
+		{
+			std::lock_guard lock(g_suppressionMutex);
+			g_suppressionStatus = status;
+			g_confirmedRevision = revision;
+			g_suppressionWorkPending.store(g_vanityCameraSuppressionCount != 0 || g_vanityCameraDelaySetting, std::memory_order_release);
+		}
 	}
 
 	VanityCameraSuppressionLease::~VanityCameraSuppressionLease()

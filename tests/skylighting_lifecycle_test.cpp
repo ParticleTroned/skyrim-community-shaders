@@ -1,3 +1,4 @@
+#include "Diagnostics/SkylightingSchedule.h"
 #include "Utils/RuntimeToggle.h"
 
 #include "commonlib_d3d_bridge_fake.h"
@@ -342,7 +343,7 @@ struct Skylighting
 	bool HasProbeUpdateResources() const;
 	float3 GetProbeCellSize() const;
 	float3 GetProbeCell(float3 a_eyePosition) const;
-	bool PrepareOcclusionCapture();
+	bool PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSchedule* detail = nullptr);
 	SkylightingCB GetCommonBufferData(bool inWorld);
 	void Prepass();
 	void SetupRenderTargetResources();
@@ -478,6 +479,44 @@ struct Fixture
 	}
 	void Publish(bool inWorld = true) { published = feature.GetCommonBufferData(inWorld); }
 };
+void CheckScheduleReasons()
+{
+	Fixture f;
+	f.Ready();
+	f.feature.forcedFullUpdateFrames = 0;
+	f.feature.prevCellID = f.feature.GetProbeCell({ Util::eye.x, Util::eye.y, Util::eye.z });
+	f.feature.lastProbeUpdateFrame = f.state.frameCount;
+	f.feature.occlusionScheduleCount = 0;
+	const auto initialFrame = f.state.frameCount;
+	CSX::ProfilerRecording::SkylightingSchedule detail;
+	Require(!f.feature.PrepareOcclusionCapture(&detail) && std::string(detail.decision) == "already_visited" && !detail.conditionsAvailable,
+		"duplicate scheduling must not invent conditions");
+	++f.state.frameCount;
+	detail = {};
+	Require(!f.feature.PrepareOcclusionCapture(&detail) && std::string(detail.decision) == "occlusion_cadence_not_due" && !detail.occlusionCadenceDue,
+		"occlusion cadence skip not identified");
+	f.state.frameCount = initialFrame + 3;
+	detail = {};
+	Require(!f.feature.PrepareOcclusionCapture(&detail) && std::string(detail.decision) == "probe_cadence_not_due" && detail.occlusionCadenceDue && !detail.probeCadenceDue,
+		"probe cadence skip not identified");
+	f.state.frameCount = initialFrame + 6;
+	detail = {};
+	Require(f.feature.PrepareOcclusionCapture(&detail) && std::string(detail.decision) == "selected" && detail.probeCadenceDue && !detail.cellMoved && !detail.refreshRequested,
+		"normal cadence capture not identified");
+	++f.state.frameCount;
+	Util::eye.x += f.feature.GetProbeCellSize().x * 2;
+	f.feature.needsOcclusionRefresh = true;
+	f.feature.forcedFullUpdateFrames = 2;
+	detail = {};
+	Require(f.feature.PrepareOcclusionCapture(&detail) && detail.cellMoved && detail.refreshRequested && detail.recoveryFrames == 2 && !detail.occlusionCadenceDue,
+		"overlapping movement, refresh and recovery reasons lost");
+	++f.state.frameCount;
+	f.feature.needsOcclusionRefresh = false;
+	f.feature.occlusionScheduleCount = Skylighting::kZenithCaptureInterval - 1;
+	detail = {};
+	Require(f.feature.PrepareOcclusionCapture(&detail) && detail.zenith, "zenith selection was not recorded");
+}
+
 void CheckOcclusionCutoff()
 {
 	Fixture f;
@@ -1437,6 +1476,7 @@ try {
 		}
 		++scenarios;
 	}
+	CheckScheduleReasons();
 	scenarios += CheckCadenceMatrix();
 	scenarios += CheckMovementInitialization();
 	scenarios += CheckMovementOverlapBoundary();

@@ -1,7 +1,11 @@
+#include "Diagnostics/CubemapDetailJson.h"
+#include "Diagnostics/EngineCpuAccountingJson.h"
 #include "Diagnostics/EngineUpdateSampler.h"
 #include "Diagnostics/FrameTimeJump.h"
 #include "Diagnostics/PresentationAnomaly.h"
 #include "Diagnostics/ProfilerRecording.h"
+#include "Diagnostics/ProfilerReport.h"
+#include "Diagnostics/SkylightingDetailJson.h"
 #include "Diagnostics/WorldDetail.h"
 
 #include <chrono>
@@ -68,12 +72,141 @@ namespace
 		Check(recorder.Status()["failure"].is_null(), "recording failed");
 		Check(recorder.Status()["finalized"] == true, "journal was not flushed");
 	}
+	void HtmlLifecycle(const std::filesystem::path& directory)
+	{
+		const auto destination = directory / "report.jsonl";
+		const auto report = directory / "report.html";
+		Recorder recorder;
+		const auto reader = [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; };
+		bool wrote = false;
+		const auto writer = [&](const std::filesystem::path& path, std::string_view contents) {
+			auto journalPath = path;
+			journalPath.replace_extension(".jsonl");
+			std::ifstream journal(journalPath);
+			const std::string bytes{ std::istreambuf_iterator<char>(journal), {} };
+			Check(bytes.find("\"kind\":\"stop\"") != std::string::npos, "HTML generated before journal finalization");
+			std::ofstream output(path, std::ios::binary | std::ios::noreplace);
+			output << contents;
+			output.flush();
+			if (!output)
+				throw std::runtime_error("Report destination exists or cannot be written");
+			wrote = true;
+		};
+		Check(recorder.Start(destination, {}, { { "qpcFrequency", 10000 } }, reader, {}, writer), "HTML recording start failed");
+		Check(recorder.Status()["reportState"] == "pending" && recorder.Status()["htmlReport"] == "", "report exposed before completion");
+		Finish(recorder);
+		Check(wrote && recorder.Status()["reportState"] == "ready" && std::filesystem::exists(report), "report not published");
+		Check(recorder.Status()["reportError"].is_null(), "successful report has an error");
+		const auto size = std::filesystem::file_size(report);
+		const auto second = directory / "next.jsonl";
+		const auto collision = directory / "next.html";
+		{
+			std::ofstream existing(collision);
+			existing << "preserved";
+		}
+		Check(recorder.Start(second, {}, { { "qpcFrequency", 10000 } }, reader, {}, writer), "second HTML recording start failed");
+		Finish(recorder);
+		Check(recorder.Status()["reportState"] == "failed" && !recorder.Status()["reportError"].is_null() && recorder.Status()["htmlReport"] == "", "HTML failure was not isolated");
+		Check(std::filesystem::file_size(collision) == 9 && std::filesystem::file_size(report) == size, "HTML report overwritten");
+		Check(recorder.Status()["finalized"] == true && recorder.Status()["failure"].is_null(), "HTML failure invalidated JSONL");
+		for (const auto& file : { destination, report, second, collision }) std::filesystem::remove(file);
+	}
+	void CubemapMetadataPolicy()
+	{
+		namespace Detail = CSX::ProfilerRecording::CubemapDetail;
+		namespace World = CSX::ProfilerRecording::WorldDetail;
+		World::Start(false);
+		Check(!Detail::Begin(321), "disabled cubemap capture allocated metadata");
+		World::Start(true);
+		World::BindOwner();
+		auto capture = Detail::Begin(321);
+		Check(capture && capture->frame == 321 && capture->ordinal == 0, "cubemap capture identity missing");
+		capture->requestedFaceMask = 0x85;
+		capture->sceneRootCount = 10;
+		capture->Observe(3, 0);
+		capture->Observe(6, 4);
+		capture->Observe(100);
+		std::thread other([&] { capture->Observe(3); });
+		other.join();
+		std::array<char, 4> shortened{};
+		Check(Detail::CopyText(shortened, "abcdef") && std::string(shortened.data()) == "abc", "name truncation was not bounded");
+		const auto frame = Detail::Take(321);
+		const auto json = Detail::ToJson(frame, 321);
+		const auto& saved = json["captures"][0];
+		Check(saved["requestedFaces"] == Json::array({ "+X", "+Y" }) && saved["unknownFaceMaskBits"] == 128, "requested face mask was misinterpreted");
+		Check(saved["sceneRoots"].size() == 8 && saved["sceneRootsOmitted"] == 2, "root truncation was hidden");
+		Check(saved["drawObservations"] == 3 && saved["shaderObservations"]["Water"] == 1 && saved["shaderObservations"]["Unknown"] == 1, "shader observation coverage or thread isolation failed");
+		Check(saved["faceWork"]["observedFaceMask"] == 17 && saved["faceWork"]["observedFaceCount"] == 2 &&
+				  saved["faceWork"]["unmappedFaceObservations"] == 1,
+			"observed faces were confused with requested faces");
+		Check(saved["caller"].is_null() && saved["timing"]["gpu"]["inclusiveMs"].is_null(), "unavailable caller or GPU timing was invented");
+		Check(Detail::Take(321).count == 0, "cubemap metadata was published twice");
+		Check(Detail::ToJson(frame, 322)["captures"].empty(), "cubemap metadata attached to another frame");
+		for (unsigned i = 0; i < Detail::kMaximumCaptures + 2; ++i)
+			Check(static_cast<bool>(Detail::Begin(322)) == (i < Detail::kMaximumCaptures), "cubemap metadata limit failed");
+		const auto bounded = Detail::Take(322);
+		Check(bounded.count == Detail::kMaximumCaptures && bounded.omitted == 2, "omitted captures were not reported");
+		Detail::Begin(323);
+		World::Start(true);
+		World::BindOwner();
+		Check(Detail::Take(323).count == 0, "new session inherited cubemap records");
+		World::enabled.store(false);
+	}
 	std::vector<Json> Read(const std::filesystem::path& path)
 	{
 		std::ifstream file(path);
 		std::vector<Json> result;
 		for (std::string line; std::getline(file, line);) result.push_back(Json::parse(line));
 		return result;
+	}
+	void CubemapJournal(const std::filesystem::path& path)
+	{
+		Recorder recorder;
+		CSX::ProfilerRecording::Settings settings;
+		settings.worldDetail = true;
+		Check(recorder.Start(path, settings, Json::object(), [](uint32_t) {
+			CSX::ProfilerRecording::FrameContext context;
+			context.nativeOverrun = true;
+			return context;
+		}),
+			"cubemap journal did not start");
+		recorder.Boundary(0);
+		auto capture = CSX::ProfilerRecording::CubemapDetail::Begin(1);
+		Check(static_cast<bool>(capture), "journal did not establish the metadata owner");
+		capture->requestedFaceMask = 63;
+		capture->Observe(6);
+		auto sky = CSX::ProfilerRecording::SkylightingDetail::Begin(1);
+		sky->schedule.decision = "selected";
+		sky->schedule.conditionsAvailable = true;
+		sky->schedule.cellMoved = true;
+		sky->schedule.zenith = false;
+		sky->schedule.corner = 2;
+		sky->Observe(6);
+		sky->entered[CSX::ProfilerRecording::SkylightingDetail::ProjectionSetup] = true;
+		recorder.Boundary(1);
+		recorder.Cpu(1, {}, true);
+		recorder.Resolved(1, {}, true, true);
+		Finish(recorder);
+		const auto rows = Read(path);
+		Check(rows.front()["cubemapDetail"]["maximumCapturesPerFrame"] == 8, "cubemap journal contract missing");
+		bool found = false;
+		for (const auto& row : rows) {
+			if (row.value("kind", "") != "frame" || row["engineFrame"] != 1)
+				continue;
+			found = true;
+			Check(row["cubemapDetail"]["captures"].size() == 1 && row["cubemapDetail"]["captures"][0]["requestedFaces"].size() == 6,
+				"frame publication lost cubemap invocation metadata");
+			const auto& skySaved = row["skylightingDetail"]["captures"][0];
+			Check(skySaved["conditions"]["cellMoved"] == true && skySaved["captureKind"] == "directional_sky" && skySaved["corner"] == 2 &&
+					  skySaved["maskWork"]["shaderObservations"]["Lighting"] == 1,
+				"journal lost Skylighting scheduling or mask work");
+			Check(skySaved["stages"]["Skylighting::ProjectionSetup"]["cpu"]["reason"] == "scope_budget_exhausted" &&
+					  skySaved["stages"]["Skylighting::Restoration"]["cpu"]["reason"] == "not_entered",
+				"missing stage reasons were conflated");
+			Check(row["cubemapDetail"]["captures"][0]["shaderObservations"]["Lighting"] == 1,
+				"journal lost cubemap shader observations");
+		}
+		Check(found, "cubemap incident frame was not saved");
 	}
 	std::string ReadBytes(const std::filesystem::path& path)
 	{
@@ -87,7 +220,7 @@ namespace
 		Check(!recorder.Start(path, { std::numeric_limits<double>::quiet_NaN(), 0.5 }, {}, [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; }), "invalid CPU threshold accepted");
 		Check(!recorder.Start(path, { 10, std::numeric_limits<double>::infinity() }, {}, [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; }), "invalid GPU threshold accepted");
 		Check(!std::filesystem::exists(path), "invalid start touched disk");
-		Check(recorder.Start(path, { 2, 5, true, 2, 5 }, Json::object(), [](uint32_t frame) {
+		Check(recorder.Start(path, { 2, 5, true, 2, 5 }, { { "qpcFrequency", 10000 }, { "vr", false } }, [](uint32_t frame) {
 			CSX::ProfilerRecording::FrameContext context;
 			context.frame = frame;
 			context.qpc = frame * 100;
@@ -149,6 +282,12 @@ namespace
 			}
 		}
 		Check(found && invalid && native && missing && macro, "incident context or incomplete evidence missing");
+		std::ifstream saved(path, std::ios::binary);
+		const auto report = CSX::ProfilerRecording::Report::Read(saved);
+		Check(report.incidents.size() == 1 && report.incidents[0].worst[1]->frame == 20 && report.incidents[0].worst[1]->increase == 4,
+			"HTML aggregation does not match the producer journal");
+		Check(CSX::ProfilerRecording::Report::Html(report).find("Example::Pass") != std::string::npos, "producer pass absent from HTML");
+		saved.close();
 		const auto original = ReadBytes(path);
 		Check(!recorder.Start(path, {}, Json::object(), [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; }), "journal was overwritten");
 		Check(recorder.Status()["finalized"] == false && !recorder.Status()["failure"].is_null(), "failed restart retained a successful completion state");
@@ -262,6 +401,37 @@ namespace
 		Check(!capped.jump && capped.capExceeded == true && capped.baselineSamples == 0, "cap did not operate during warm-up");
 	}
 
+	void EngineCpuAccounting()
+	{
+		using namespace CSX::ProfilerRecording;
+		EngineUpdateSample sample{ 100, 120, 4, 5, 12 };
+		Check(EngineCpuAccountingJson(sample, 1000)["state"] == "disabled", "inactive accounting invented CPU data");
+		sample.cpuStart = { 10000, 20000, 100, 0, 0, true, true, true };
+		sample.cpuEnd = { 20000, 60000, 1000, 0, 0, true, true, true };
+		auto json = EngineCpuAccountingJson(sample, 1000);
+		Check(json["accountedCpuMs"] == 5 && json["offCpuEstimateMs"] == 15 && json["executionCycles"] == 900, "CPU accounting delta or off-CPU estimate incorrect");
+		sample.cpuEnd.user100ns = 300000;
+		json = EngineCpuAccountingJson(sample, 1000);
+		Check(json["offCpuEstimateMs"].is_null() && json["offCpuEstimateReason"] == "cpu_exceeds_elapsed", "coarse over-accounting became a negative wait");
+		sample.cpuEnd = sample.cpuStart;
+		++sample.cpuEnd.cycles;
+		json = EngineCpuAccountingJson(sample, 1000);
+		Check(json["offCpuEstimateMs"].is_null() && json["offCpuEstimateReason"] == "cpu_accounting_below_resolution", "sub-resolution execution became all wait");
+		sample.cpuEnd.user100ns = 1;
+		json = EngineCpuAccountingJson(sample, 1000);
+		Check(json["timesReason"] == "counter_regressed" && json["accountedCpuMs"].is_null(), "CPU counter regression wrapped");
+		sample.cpuEnd = sample.cpuStart;
+		sample.cpuEnd.timesValid = false;
+		sample.cpuEnd.timesError = 5;
+		json = EngineCpuAccountingJson(sample, 1000);
+		Check(json["readErrors"]["endTimes"] == 5 && json["offCpuEstimateMs"].is_null(), "accounting API error was hidden");
+		sample.cpuEnd = sample.cpuStart;
+		--sample.cpuEnd.cycles;
+		json = EngineCpuAccountingJson(sample, 1000);
+		Check(json["cyclesReason"] == "counter_regressed" && json["executionCycles"].is_null() && json["offCpuEstimateMs"].is_null(), "cycle regression was converted into execution");
+		sample.cpuEnd = sample.cpuStart;
+		Check(EngineCpuAccountingJson(sample, 0)["offCpuEstimateReason"] == "elapsed_unavailable", "missing clock frequency produced an estimate");
+	}
 	void EngineSampler()
 	{
 		using namespace CSX::ProfilerRecording;
@@ -298,6 +468,16 @@ namespace
 		sampler.Start();
 		sampler.Complete(token, 125, 5);
 		Check(sampler.Drain(result) == 0 && sampler.Lost() == 0, "stale engine update crossed recording generations");
+		sampler.Start(true, true);
+		const auto detailedGeneration = sampler.Generation();
+		Check(sampler.WantsCpuAccounting(detailedGeneration) && !sampler.WantsCpuAccounting(generation), "CPU accounting crossed generations");
+		token = { detailedGeneration, 100, 4, 12, { 10, 20, 30, 0, 0, true, true, true } };
+		sampler.Complete(token, 125, 5, { 15, 25, 50, 0, 0, true, true, true });
+		Check(sampler.Drain(result) == 1 && result[0].cpuStart.cycles == 30 && result[0].cpuEnd.cycles == 50, "CPU accounting was lost by the sampler");
+		sampler.Stop();
+		Check(!sampler.WantsCpuAccounting(detailedGeneration), "stopping retained detailed accounting permission");
+		sampler.Start();
+		Check(!sampler.WantsCpuAccounting(sampler.Generation()), "ordinary recording enabled detailed CPU accounting");
 		sampler.Stop();
 	}
 
@@ -369,7 +549,7 @@ namespace
 			sample.frame = frame;
 			sample.presentId = frame + 100;
 			sample.hasCpu = true;
-			sample.cpuMs = frame == 12 ? 9 : 4;
+			sample.cpuMs = frame == 12 ? 9.0f : 4.0f;
 			sample.resolved = false;
 			if (frame == 12) {
 				auto stale = sample;
@@ -380,7 +560,7 @@ namespace
 			recorder.FlatTiming(sample, 2, frame != 14, false);
 			if (frame != 14) {
 				sample.resolved = sample.hasGpu = true;
-				sample.gpuMs = frame == 13 ? 12 : 6;
+				sample.gpuMs = frame == 13 ? 12.0f : 6.0f;
 				if (frame == 12) {
 					auto stale = sample;
 					++stale.presentId;
@@ -433,13 +613,13 @@ namespace
 		timer.name = "Example::Pass";
 		timer.hasCpu = timer.hasGpu = true;
 		for (uint32_t frame = 1; frame <= 82; ++frame) {
-			timer.cpuTimeMs = frame == 11 ? 4 : frame == 13            ? 9 :
-			                                frame == 14 || frame == 15 ? 10 :
-			                                frame >= 18                ? 5 :
-			                                                             1;
-			timer.gpuTimeMs = frame == 12 ? 6 : frame == 15 ? 11 :
-			                                frame >= 18     ? 6 :
-			                                                  2;
+			timer.cpuTimeMs = frame == 11 ? 4.0f : frame == 13            ? 9.0f :
+			                                   frame == 14 || frame == 15 ? 10.0f :
+			                                   frame >= 18                ? 5.0f :
+			                                                                1.0f;
+			timer.gpuTimeMs = frame == 12 ? 6.0f : frame == 15 ? 11.0f :
+			                                   frame >= 18     ? 6.0f :
+			                                                     2.0f;
 			recorder.Boundary(frame);
 			recorder.Cpu(frame, { timer }, frame != 15);
 			recorder.Resolved(frame, { timer }, true, frame != 15);
@@ -496,8 +676,8 @@ namespace
 		timer.name = "Example::Pass";
 		timer.hasCpu = timer.hasGpu = true;
 		for (uint32_t frame = 1; frame <= 81; ++frame) {
-			timer.cpuTimeMs = frame <= 10 ? 1 : frame == 81 ? 11 :
-			                                                  5;
+			timer.cpuTimeMs = frame <= 10 ? 1.0f : frame == 81 ? 11.0f :
+			                                                     5.0f;
 			timer.gpuTimeMs = 1;
 			recorder.Boundary(frame);
 			recorder.Cpu(frame, { timer }, true);
@@ -537,7 +717,7 @@ namespace
 		pass.name = "Example::Pass";
 		pass.hasCpu = pass.hasGpu = true;
 		for (uint32_t frame = 1; frame <= 12; ++frame) {
-			pass.cpuTimeMs = pass.gpuTimeMs = frame == 12 ? 2 : 1;
+			pass.cpuTimeMs = pass.gpuTimeMs = frame == 12 ? 2.0f : 1.0f;
 			recorder.Boundary(frame);
 			recorder.Cpu(frame, { pass }, cpuValid);
 			recorder.Resolved(frame, { pass }, cpuValid, !cpuValid);
@@ -563,7 +743,10 @@ int main()
 	try {
 		const auto directory = std::filesystem::temp_directory_path() / ("csx-profiler-recording-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 		PresentationAndDetailPolicy();
+		CubemapMetadataPolicy();
 		std::filesystem::create_directory(directory);
+		HtmlLifecycle(directory);
+		CubemapJournal(directory / "cubemap.jsonl");
 		Journal(directory / "incidents.jsonl");
 		RecordingSegments(directory / "first.jsonl", directory / "second.jsonl");
 		MissingAndInvalid(directory / "invalid.jsonl");
@@ -571,6 +754,7 @@ int main()
 		SaturationAndShutdown(directory / "saturated.jsonl");
 		JumpBaseline();
 		EngineSampler();
+		EngineCpuAccounting();
 		FinalEngineUpdates(directory / "engine-final.jsonl");
 		DelayedEngineIncident(directory / "engine.jsonl");
 		FlatJumps(directory / "flat.jsonl");
@@ -579,6 +763,7 @@ int main()
 		IndependentPassEvidence(directory / "cpu-only.jsonl", true);
 		IndependentPassEvidence(directory / "gpu-only.jsonl", false);
 		std::filesystem::remove(directory / "incidents.jsonl");
+		std::filesystem::remove(directory / "cubemap.jsonl");
 		std::filesystem::remove(directory / "first.jsonl");
 		std::filesystem::remove(directory / "second.jsonl");
 		std::filesystem::remove(directory / "invalid.jsonl");

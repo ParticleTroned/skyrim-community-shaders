@@ -1,5 +1,6 @@
 #include "Hooks.h"
 #include "Diagnostics/EngineUpdateSampler.h"
+#include "Diagnostics/ThreadCpuSnapshotRuntime.h"
 #include "Features/ReverseZ.h"
 #include "Features/Skin.h"
 #if defined(DEVBENCH_BRIDGE_ENABLED) && defined(NVPERF_ENABLED)
@@ -3316,12 +3317,15 @@ namespace Hooks
 				token.start = start.QuadPart;
 				token.frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0;
 				token.thread = GetCurrentThreadId();
+				if (CSX::ProfilerRecording::GetEngineUpdateSampler().WantsCpuAccounting(generation))
+					token.cpu = CSX::ProfilerRecording::ReadThreadCpuSnapshot();
 			}
 			func(a_this, a2);
 			if (token.start) {
+				const auto cpuEnd = token.cpu.requested ? CSX::ProfilerRecording::ReadThreadCpuSnapshot() : CSX::ProfilerRecording::ThreadCpuSnapshot{};
 				LARGE_INTEGER end{};
 				if (QueryPerformanceCounter(&end))
-					CSX::ProfilerRecording::GetEngineUpdateSampler().Complete(token, end.QuadPart, globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0);
+					CSX::ProfilerRecording::GetEngineUpdateSampler().Complete(token, end.QuadPart, globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0, cpuEnd);
 			}
 		}
 

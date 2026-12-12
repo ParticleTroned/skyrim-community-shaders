@@ -1,6 +1,7 @@
 #include "PerformanceResultsCharts.h"
 #include "PerformanceResults.h"
 #include "PerformanceResultsFormatting.h"
+#include "ReportDocument.h"
 
 #include <algorithm>
 #include <array>
@@ -134,10 +135,7 @@ namespace PerformanceResults::Charts
 		{
 			const auto mean = row.at("value").get<double>();
 			const auto zero = axis.Position(0), position = axis.Position(mean);
-			std::string text = "<svg class=\"bar-chart\" viewBox=\"0 0 1000 28\" preserveAspectRatio=\"none\" role=\"img\" aria-label=\"" + Escape("Mean " + Display(mean) + " ms; median " + Display(row.value("median", Json(nullptr)))) + "\">";
-			text += "<line class=\"zero\" x1=\"" + Number(zero) + "\" x2=\"" + Number(zero) + "\" y1=\"0\" y2=\"28\"/>";
-			text += "<rect class=\"mean-bar\" x=\"" + Number(std::min(zero, position)) + "\" y=\"7\" width=\"" + Number(std::abs(position - zero)) + "\" height=\"14\"/>";
-			text += "<circle class=\"mean-dot\" cx=\"" + Number(position) + "\" cy=\"14\" r=\"3\"/>";
+			std::string text = MenuUI::ReportDocument::BarStart(zero, position, "Mean " + Display(mean) + " ms; median " + Display(row.value("median", Json(nullptr))));
 			if (const auto se = row.value("standardError", Json(nullptr)); se.is_number()) {
 				const auto halfWidth = se.get<double>() / axis.scale / (axis.high - axis.low) * 1000.0;
 				text += "<path class=\"se-whisker\" d=\"M " + Number(position - halfWidth) + " 14 H " + Number(position + halfWidth) + " M " + Number(position - halfWidth) + " 3 V 25 M " + Number(position + halfWidth) + " 3 V 25\"/>";
@@ -233,12 +231,7 @@ namespace PerformanceResults::Charts
 		return text + "<p data-empty hidden>No complete CPU/GPU summary is available for the selected run. Its status and details follow below.</p></section>";
 	}
 
-	std::string_view Style()
-	{
-		return R"css(
-[hidden]{display:none!important}.run-key{display:flex;flex-wrap:wrap;gap:10px 24px;margin:16px 0}.run-key a{color:var(--series)}.chart-controls{display:flex;flex-wrap:wrap;gap:20px;padding:16px 0}.chart-controls label{max-width:100%;min-width:0;display:flex;align-items:center;gap:10px}select{max-width:100%;min-width:0;font:inherit;padding:9px;border:1px solid var(--line);border-radius:6px;background:var(--control);color:inherit}.feature-chart{border:1px solid var(--line);border-radius:10px;margin:12px 0;padding:16px}.feature-chart h4{overflow-wrap:anywhere;margin:0 0 12px;font-size:17px}.metric-pair{display:grid;grid-template-columns:1fr 1fr;gap:24px}.metric-chart h5{margin:0 0 12px;color:var(--muted);font-size:13px}.chart-series{display:grid;grid-template-columns:90px minmax(70px,1fr) minmax(130px,1fr);gap:10px;align-items:center;margin:10px 0;--series:var(--series-0)}.color-1{--series:var(--series-1)}.color-2{--series:var(--series-2)}.color-3{--series:var(--series-3)}.color-4{--series:var(--series-4)}.color-5{--series:var(--series-5)}.bar-chart{width:100%;height:30px;overflow:visible;background:var(--background)}.zero{vector-effect:non-scaling-stroke;stroke:var(--muted);stroke-width:1;stroke-dasharray:3}.mean-bar,.mean-dot{fill:var(--series)}.se-whisker{vector-effect:non-scaling-stroke;fill:none;stroke:var(--text);stroke-width:2}.median-halo{stroke:var(--background);stroke-width:7;vector-effect:non-scaling-stroke}.median-marker{vector-effect:non-scaling-stroke;stroke:var(--median);stroke-width:3}.median-label{color:var(--median)}.chart-value{font-variant-numeric:tabular-nums;font-size:13px}.chart-value small{font-size:11px}.comparison-notice{border-left:3px solid var(--warning);padding:8px 14px;background:var(--control)}@media(max-width:1050px){.metric-pair{grid-template-columns:1fr}}@media(max-width:550px){.chart-series{grid-template-columns:76px 1fr}.chart-value{grid-column:2}.chart-controls label{align-items:flex-start;flex-direction:column}}@media print{.chart-controls{display:none}.feature-chart{break-inside:avoid}.median-label{color:#8a5900}}
-)css";
-	}
+	std::string_view Style() { return MenuUI::ReportDocument::ChartStyle(); }
 
 	std::string_view Script()
 	{

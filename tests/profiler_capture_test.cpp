@@ -1,3 +1,4 @@
+#include "Diagnostics/CubemapDetail.h"
 #include "Profiler.h"
 #include "Utils/ResourceName.h"
 
@@ -5,6 +6,7 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace Util
 {
@@ -60,6 +62,91 @@ namespace
 				profiler.EndFrame(frame);
 		}
 	};
+
+	void CubemapDrawObservations()
+	{
+		namespace Detail = CSX::ProfilerRecording::CubemapDetail;
+		namespace World = CSX::ProfilerRecording::WorldDetail;
+		Fixture f;
+		Check(!f.profiler.HasDrawObservers(), "inactive profiler enabled draw observations");
+		World::Start(true);
+		World::BindOwner();
+		f.Arm(Mode::Both);
+		auto first = Detail::Begin(1);
+		auto second = Detail::Begin(1);
+		first->scopeAdmitted = second->scopeAdmitted = true;
+		Check(f.profiler.SetDrawObserver(first.get()) == nullptr && f.profiler.HasDrawObservers(), "cubemap draw gate was not armed");
+		Check(f.profiler.BeginPass("WorldDetail::CubemapCapture", false, first->timing), "first cubemap timer refused");
+		f.profiler.ObserveDraw(6, 0, 0, false, 5);
+		f.profiler.ObserveDraw(3, 0, 0, true);
+		std::thread other([&] { f.profiler.ObserveDraw(3, 0, 0); });
+		other.join();
+		auto* previous = f.profiler.SetDrawObserver(second.get());
+		Check(previous == first.get(), "nested cubemap lost its parent observer");
+		Check(f.profiler.BeginPass("WorldDetail::CubemapCapture", false, second->timing), "second cubemap timer refused");
+		f.profiler.ObserveDraw(3, 0, 0);
+		f.profiler.EndPass(false);
+		f.profiler.SetDrawObserver(previous);
+		f.profiler.ObserveDraw(1, 0, 0);
+		f.profiler.EndPass(false);
+		f.profiler.SetDrawObserver(nullptr);
+		Check(first->faceObservations[5] == 1 && first->unmappedFaceObservations == 1 && second->unmappedFaceObservations == 1,
+			"face work crossed nested captures or counted compute/foreign-thread work");
+		Check(!f.profiler.HasDrawObservers() && f.profiler.GetRenderTargetQueryCount() == 0, "cubemap observation retained a draw gate or allocated target queries");
+		f.profiler.EndFrame(1);
+		f.Drain(2);
+		const auto firstTiming = first->timing->Read(), secondTiming = second->timing->Read();
+		Check(firstTiming.capturedFrame == 1 && secondTiming.capturedFrame == 1 && firstTiming.captureId != secondTiming.captureId,
+			"individual cubemap timing identities were merged or assigned the wrong frame");
+		Check(firstTiming.cpuState == Util::PassTimingState::Ready && firstTiming.gpuState == Util::PassTimingState::Ready &&
+				  secondTiming.gpuState == Util::PassTimingState::Ready,
+			"cubemap CPU/GPU timings did not resolve");
+		Check(first->shaderObservations[6] == 1 && first->shaderObservations[1] == 1 && first->shaderObservations[3] == 0 && second->shaderObservations[3] == 1,
+			"nested, compute or foreign-thread observations contaminated a cubemap");
+		Check(Detail::Take(1).count == 2, "nested captures were not retained independently");
+		f.profiler.RequestRenderTargetCapture(true);
+		f.profiler.EndFrame(10);
+		f.profiler.SetDrawObserver(first.get());
+		f.profiler.SetDrawObserver(nullptr);
+		Check(f.profiler.HasDrawObservers() && f.profiler.IsRenderTargetCaptureActive(), "restoring cubemap observer disabled target profiling");
+		f.profiler.RequestRenderTargetCapture(false);
+		Check(!f.profiler.HasDrawObservers(), "target profiling retained the shared draw gate after stop");
+		World::enabled.store(false);
+	}
+
+	void DrawObserverLifetime()
+	{
+		using namespace CSX::ProfilerRecording;
+		Fixture f;
+		WorldDetail::Start(true);
+		WorldDetail::BindOwner();
+		f.Arm(Mode::Both);
+		auto outer = CubemapDetail::Begin(1);
+		auto inner = CubemapDetail::Begin(1);
+		{
+			const Profiler::ScopedDrawObserver observe(&f.profiler, outer.get());
+			try {
+				const Profiler::ScopedDrawObserver nested(&f.profiler, inner.get());
+				f.profiler.ObserveDraw(3, 0, 0);
+				throw std::runtime_error("test unwind");
+			} catch (const std::runtime_error&) {}
+			f.profiler.ObserveDraw(6, 0, 0);
+			{
+				const Profiler::ScopedDrawObserver omitted(&f.profiler, nullptr);
+				f.profiler.ObserveDraw(1, 0, 0);
+			}
+			Check(outer->shaderObservations[6] == 1 && outer->shaderObservations[1] == 0 && inner->shaderObservations[3] == 1,
+				"unwinding or omitted nested work contaminated parent observations");
+			f.profiler.SetUserEnabled(false);
+			Check(!f.profiler.HasDrawObservers(), "disabling profiling left the draw gate open during an active scope");
+			f.profiler.EndFrame(1);
+			f.profiler.ObserveDraw(6, 0, 0);
+			Check(!f.profiler.HasDrawObservers() && outer->shaderObservations[6] == 1,
+				"frame latching re-enabled a disabled observer");
+		}
+		Check(!f.profiler.HasDrawObservers(), "observer restoration re-enabled disabled profiling");
+		WorldDetail::enabled.store(false);
+	}
 
 	struct RecordingObserver final : Profiler::FrameObserver
 	{
@@ -675,6 +762,8 @@ namespace
 int main()
 {
 	try {
+		CubemapDrawObservations();
+		DrawObserverLifetime();
 		ExternalGpuCaptureIsolation();
 		BackgroundRecording();
 		RecordingQualityAndOwnership();

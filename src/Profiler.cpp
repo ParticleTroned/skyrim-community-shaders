@@ -215,6 +215,7 @@ void Profiler::Release()
 {
 	DetachFrameObserver("device_released");
 	StopRenderTargetCapture();
+	drawObservationActive.store(false, std::memory_order_relaxed);
 	++historyEpoch;
 	UpdateGpuCaptureEpoch(false, true);
 	if (flatTiming && frameActive && context)
@@ -275,6 +276,7 @@ void Profiler::SetUserEnabled(bool a_enabled)
 	if (!a_enabled) {
 		DetachFrameObserver("profiling_disabled", false);
 		StopRenderTargetCapture();
+		drawObservationActive.store(false, std::memory_order_relaxed);
 		UpdateGpuCaptureEpoch(false);
 		if (flatTiming) {
 			flatTiming->history.Reset();
@@ -298,6 +300,7 @@ void Profiler::StopRenderTargetCapture()
 		return;
 	renderTargetCaptureRetained = false;
 	renderTargetCaptureActive = false;
+	UpdateDrawObservationGate();
 	for (auto& frame : frames)
 		frame.renderTargets = {};
 	renderTargetStats.Clear();
@@ -312,6 +315,30 @@ void Profiler::RequestRenderTargetCapture(bool requested)
 	renderTargetCaptureRequested = true;
 	renderTargetCaptureRetained = true;
 	RequestCapture(CaptureMode::GPU);
+}
+
+void Profiler::UpdateDrawObservationGate() noexcept
+{
+	const bool active = initialized && IsEnabled() && (renderTargetCaptureActive || drawObserver != nullptr);
+	drawObserverOwner.store(active ? &drawObserverThreadTag : nullptr, std::memory_order_release);
+	drawObservationActive.store(active, std::memory_order_relaxed);
+}
+
+Profiler::DrawObserver* Profiler::SetDrawObserver(DrawObserver* observer) noexcept
+{
+	auto* previous = std::exchange(drawObserver, observer);
+	UpdateDrawObservationGate();
+	return previous;
+}
+
+void Profiler::ObserveDraw(uint32_t shaderType, uint32_t depthStencil, uint32_t renderTarget, bool isCompute, uint32_t cubeFace)
+{
+	if (!HasDrawObservers() || drawObserverOwner.load(std::memory_order_acquire) != &drawObserverThreadTag)
+		return;
+	if (!isCompute && drawObserver)
+		drawObserver->Observe(shaderType, cubeFace);
+	if (renderTargetCaptureActive)
+		CountRenderTargetDraw(depthStencil, renderTarget);
 }
 
 void Profiler::CountRenderTargetDraw(uint32_t depthStencil, uint32_t renderTarget)
@@ -436,6 +463,7 @@ void Profiler::LatchCaptureRequest()
 	captureActive.store(activeCaptureMode != CaptureMode::None, std::memory_order_release);
 	UpdateGpuCaptureEpoch(Captures(CaptureMode::GPU));
 	renderTargetCaptureActive = renderTargetCaptureRequested && Captures(CaptureMode::GPU);
+	UpdateDrawObservationGate();
 	renderTargetCaptureRequested = false;
 }
 

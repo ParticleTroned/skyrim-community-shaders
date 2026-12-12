@@ -10,6 +10,7 @@ namespace CSX::ProfilerRecording::WorldDetail
 	inline std::atomic_bool effectsHookAvailable{ false };
 	inline std::atomic_uint64_t skippedScopes{ 0 };
 	inline std::atomic<const void*> ownerThread{ nullptr };
+	inline std::atomic_uint64_t generation{ 0 };
 	inline thread_local unsigned char threadTag;
 	struct Budget
 	{
@@ -24,6 +25,7 @@ namespace CSX::ProfilerRecording::WorldDetail
 	{
 		skippedScopes.store(0, std::memory_order_relaxed);
 		ownerThread.store(nullptr, std::memory_order_relaxed);
+		generation.fetch_add(1, std::memory_order_relaxed);
 		enabled.store(requested, std::memory_order_release);
 	}
 

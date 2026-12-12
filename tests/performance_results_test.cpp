@@ -734,7 +734,7 @@ try {
 		store.Export(record["id"], "", "html");
 		Wait(store);
 		Require(store.Snapshot().message == "Export cancelled.", "picker cancellation mishandled");
-		std::ifstream session(root / "CSX-Performance.log");
+		std::ifstream session(root / "CSX" / "Tuning" / "CSX-Performance.log");
 		std::string bytes((std::istreambuf_iterator<char>(session)), {});
 		Require(bytes.find("cancelled") == std::string::npos, "session log not reset");
 		const auto oldId = store.Snapshot().history->at(0).at("id").get<std::string>();

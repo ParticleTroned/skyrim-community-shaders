@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Diagnostics/CubemapDetail.h"
+#include "Diagnostics/SkylightingDetail.h"
 #include "Profiler.h"
 #include <array>
 #include <atomic>
@@ -10,6 +12,7 @@
 #include <functional>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <string_view>
 #include <thread>
 
 namespace CSX::ProfilerRecording
@@ -33,6 +36,8 @@ namespace CSX::ProfilerRecording
 		nlohmann::json native = nullptr;
 		nlohmann::json engine = nullptr;
 		nlohmann::json externalGpu = nullptr;
+		CubemapDetail::Frame cubemap;
+		SkylightingDetail::Frame skylighting;
 	};
 
 	struct Settings
@@ -60,8 +65,9 @@ namespace CSX::ProfilerRecording
 	public:
 		using Json = nlohmann::json;
 		using ContextReader = std::function<FrameContext(uint32_t)>;
+		using ReportWriter = std::function<void(const std::filesystem::path&, std::string_view)>;
 		~Recorder() override;
-		bool Start(const std::filesystem::path& path, Settings settings, Json header, ContextReader reader, std::function<void()> initializeWorker = {});
+		bool Start(const std::filesystem::path& path, Settings settings, Json header, ContextReader reader, std::function<void()> initializeWorker = {}, ReportWriter writeReport = {});
 		bool WantsCapture() const noexcept override { return recording.load(std::memory_order_acquire); }
 		bool Finished() const noexcept override { return done.load(std::memory_order_acquire); }
 		void Boundary(uint32_t frame) noexcept override;
@@ -101,6 +107,7 @@ namespace CSX::ProfilerRecording
 		void Submit(Packet packet) noexcept;
 		void SubmitTimers(Kind kind, uint32_t frame, const std::vector<Profiler::TimerResult>& timers, bool cpu, bool gpu) noexcept;
 		void Run(std::stop_token stop, Json header) noexcept;
+		void GenerateReport(std::stop_token stop) noexcept;
 		void Fail(const char* reason) noexcept;
 		void Write(const Json& record);
 
@@ -113,10 +120,14 @@ namespace CSX::ProfilerRecording
 		std::condition_variable_any wake;
 		std::deque<Packet> queue;
 		std::array<char, 256> failure{}, finishReason{};
+		std::array<char, 256> reportError{};
+		const char* reportState = "not_requested";
 		std::filesystem::path path;
+		std::filesystem::path reportPath;
 		Settings settings;
 		ContextReader contextReader;
 		std::function<void()> initializeWorker;
+		ReportWriter reportWriter;
 		std::ofstream output;
 		std::jthread worker;
 	};

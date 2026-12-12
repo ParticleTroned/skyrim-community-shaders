@@ -1,4 +1,5 @@
 #include "Skylighting.h"
+#include "Diagnostics/SkylightingDetailRuntime.h"
 #include "Menu/FeaturePresets.h"
 #include "Menu/SettingsPage.h"
 #include "Utils/UI.h"
@@ -1141,9 +1142,11 @@ std::optional<float> Skylighting::GetOcclusionCullBelowZ() const
 	return std::isfinite(cutoff) ? std::optional<float>{ cutoff } : std::nullopt;
 }
 
-bool Skylighting::PrepareOcclusionCapture()
+bool Skylighting::PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSchedule* detail)
 {
 	const auto* state = globals::state;
+	if (detail)
+		detail->decision = state ? "already_visited" : "state_unavailable";
 	if (!state || lastOcclusionRenderFrame == state->frameCount || lastOcclusionScheduleFrame == state->frameCount)
 		return false;
 
@@ -1151,6 +1154,18 @@ bool Skylighting::PrepareOcclusionCapture()
 	const auto cell = GetProbeCell({ eyePosition.x, eyePosition.y, eyePosition.z });
 	const bool cellMoved = cell.x != prevCellID.x || cell.y != prevCellID.y || cell.z != prevCellID.z;
 	const bool recovery = needsOcclusionRefresh || forcedFullUpdateFrames > 0 || cellMoved;
+	if (detail) {
+		detail->conditionsAvailable = true;
+		detail->cellMoved = cellMoved;
+		detail->refreshRequested = needsOcclusionRefresh;
+		detail->recoveryFrames = forcedFullUpdateFrames;
+		detail->occlusionInterval = GetOcclusionUpdateInterval(settings);
+		detail->probeInterval = GetProbeUpdateInterval(settings);
+		detail->occlusionCadenceDue = IsUpdateDue(state->frameCount, lastOcclusionScheduleFrame, detail->occlusionInterval);
+		detail->probeCadenceDue = IsUpdateDue(state->frameCount, lastProbeUpdateFrame, detail->probeInterval);
+		detail->incremental = UsesIncrementalProbeSlices(settings, probeArrayDims[2]);
+		detail->decision = "occlusion_cadence_not_due";
+	}
 	if (!recovery && !IsUpdateDue(state->frameCount, lastOcclusionScheduleFrame, GetOcclusionUpdateInterval(settings)))
 		return false;
 
@@ -1158,12 +1173,19 @@ bool Skylighting::PrepareOcclusionCapture()
 	lastOcclusionScheduleFrame = state->frameCount;
 	occlusionScheduleCount = (occlusionScheduleCount + 1u) % kZenithCaptureInterval;
 	zenithFrame = !needsOcclusionRefresh && occlusionScheduleCount == 0;
+	if (detail)
+		detail->decision = "probe_cadence_not_due";
 	if (!recovery && !zenithFrame && !UsesIncrementalProbeSlices(settings, probeArrayDims[2]) &&
 		!IsUpdateDue(state->frameCount, lastProbeUpdateFrame, GetProbeUpdateInterval(settings)))
 		return false;
 
 	occlusionCaptureCorner = nextOcclusionCorner;
 	++frameCount;
+	if (detail) {
+		detail->decision = "selected";
+		detail->zenith = zenithFrame;
+		detail->corner = occlusionCaptureCorner;
+	}
 	return true;
 }
 
@@ -1636,7 +1658,47 @@ void Skylighting::SetViewFrustumVR::thunk(RE::NiCamera* a_camera, RE::NiFrustum*
 	func(a_camera, a_frustum, a_eyeIndex);
 }
 
+float3 Skylighting::GetOcclusionDirection()
+{
+	float3 PrecipitationShaderDirectionF{ 0.0f, 0.0f, -1.0f };
+	if (!zenithFrame) {
+		float2 vPoint;
+		constexpr float rcpRandMax = 1.f / RAND_MAX;
+		static int randSeed = std::rand();
+		static uint randFrameCount = 0;
+
+		// r2 sequence
+		vPoint = float2(randSeed * rcpRandMax) + (float)randFrameCount * float2(0.245122333753f, 0.430159709002f);
+		vPoint.x -= static_cast<unsigned long long>(vPoint.x);
+		vPoint.y -= static_cast<unsigned long long>(vPoint.y);
+
+		randFrameCount++;
+		if (randFrameCount == 1000) {
+			randFrameCount = 0;
+			randSeed = std::rand();
+		}
+
+		// disc transformation
+		vPoint.x = sqrt(vPoint.x) * sin(settings.MaxZenith);
+		vPoint.y *= 6.28318530718f;
+
+		vPoint = { vPoint.x * cos(vPoint.y), vPoint.x * sin(vPoint.y) };
+		PrecipitationShaderDirectionF = -float3{ vPoint.x, vPoint.y, sqrt(std::max(0.0f, 1.0f - vPoint.LengthSquared())) };
+		PrecipitationShaderDirectionF.Normalize();
+	}
+	return PrecipitationShaderDirectionF;
+}
+
 void Skylighting::RenderOcclusion()
+{
+	if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread())
+		RenderOcclusionImpl<true>();
+	else
+		RenderOcclusionImpl<false>();
+}
+
+template <bool detailed>
+__declspec(noinline) void Skylighting::RenderOcclusionImpl()
 {
 	ZoneScopedS(8);
 
@@ -1683,14 +1745,22 @@ void Skylighting::RenderOcclusion()
 		return;
 
 	{
-		CS_GPU_PASS("Skylighting::SkylightingMask");
+		namespace Detail = CSX::ProfilerRecording::SkylightingDetail;
+		std::shared_ptr<Detail::Capture> detail;
+		if constexpr (detailed)
+			if (globals::state)
+				detail = Detail::Begin(globals::state->frameCount);
+		CS_GPU_PASS_CAPTURE("Skylighting::SkylightingMask", Detail::Existing(detail, Detail::Total));
 
 		if (HasPendingReset())
-			EarlyPrepass();
-		if (HasPendingReset())
+			Detail::Run<Detail::Reset, detailed>(detail, [&] { EarlyPrepass(); });
+		if (HasPendingReset()) {
+			if (detail)
+				detail->schedule.decision = "reset_pending";
 			return;
+		}
 
-		if (!PrepareOcclusionCapture())
+		if (!PrepareOcclusionCapture(detail ? &detail->schedule : nullptr))
 			return;
 
 		auto& precipitation = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
@@ -1708,16 +1778,18 @@ void Skylighting::RenderOcclusion()
 		bool projectionChanged = false;
 
 		const SKSE::stl::scope_exit restoreEngineState([&]() noexcept {
-			inOcclusion = originalOcclusionState;
-			occlusionCullBelowZ = originalCullBelowZ;
-			PrecipitationShaderCubeSize = originalPrecipitationShaderCubeSize;
-			precip->lastCubeSize = originaLastCubeSize;
-			PrecipitationShaderDirection = originalParticleShaderDirection;
-			precipitation = precipitationCopy;
-			if (projectionChanged) {
-				ZoneScopedN("Skylighting - Restore Projection");
-				_computeProjection(precip, occlusionCamera);
-			}
+			Detail::Run<Detail::Restoration, detailed>(detail, [&] {
+				inOcclusion = originalOcclusionState;
+				occlusionCullBelowZ = originalCullBelowZ;
+				PrecipitationShaderCubeSize = originalPrecipitationShaderCubeSize;
+				precip->lastCubeSize = originaLastCubeSize;
+				PrecipitationShaderDirection = originalParticleShaderDirection;
+				precipitation = precipitationCopy;
+				if (projectionChanged) {
+					ZoneScopedN("Skylighting - Restore Projection");
+					_computeProjection(precip, occlusionCamera);
+				}
+			});
 		});
 
 		auto* captureTarget = zenithFrame ? texZenithOcclusion : texOcclusion;
@@ -1734,46 +1806,27 @@ void Skylighting::RenderOcclusion()
 		PrecipitationShaderCubeSize = zenithFrame ? kZenithOcclusionExtent : ClampProbeFieldSize(settings.ProbeFieldSize);
 		precip->lastCubeSize = PrecipitationShaderCubeSize;
 
-		float3 PrecipitationShaderDirectionF{ 0.0f, 0.0f, -1.0f };
-		if (!zenithFrame) {
-			float2 vPoint;
-			constexpr float rcpRandMax = 1.f / RAND_MAX;
-			static int randSeed = std::rand();
-			static uint randFrameCount = 0;
-
-			// r2 sequence
-			vPoint = float2(randSeed * rcpRandMax) + (float)randFrameCount * float2(0.245122333753f, 0.430159709002f);
-			vPoint.x -= static_cast<unsigned long long>(vPoint.x);
-			vPoint.y -= static_cast<unsigned long long>(vPoint.y);
-
-			randFrameCount++;
-			if (randFrameCount == 1000) {
-				randFrameCount = 0;
-				randSeed = std::rand();
-			}
-
-			// disc transformation
-			vPoint.x = sqrt(vPoint.x) * sin(settings.MaxZenith);
-			vPoint.y *= 6.28318530718f;
-
-			vPoint = { vPoint.x * cos(vPoint.y), vPoint.x * sin(vPoint.y) };
-			PrecipitationShaderDirectionF = -float3{ vPoint.x, vPoint.y, sqrt(std::max(0.0f, 1.0f - vPoint.LengthSquared())) };
-			PrecipitationShaderDirectionF.Normalize();
-		}
+		const auto PrecipitationShaderDirectionF = GetOcclusionDirection();
 
 		PrecipitationShaderDirection = { PrecipitationShaderDirectionF.x, PrecipitationShaderDirectionF.y, PrecipitationShaderDirectionF.z };
 
 		{
 			ZoneScopedN("Skylighting - Setup Projection");
 			projectionChanged = true;
-			_computeProjection(precip, occlusionCamera);
-			precip->SetupMask();
+			Detail::Run<Detail::ProjectionSetup, detailed>(detail, [&] { _computeProjection(precip, occlusionCamera); });
+			Detail::Run<Detail::MaskSetup, detailed>(detail, [&] { precip->SetupMask(); });
 		}
 
 		RainEmitterProjectionCapture rainCapture{};
 		{
-			CS_GPU_PASS("Skylighting::OcclusionMask");
-			precip->RenderMask(reinterpret_cast<RE::BSParticleShaderRainEmitter*>(&rainCapture));
+			CS_GPU_PASS_CAPTURE("Skylighting::OcclusionMask", Detail::Existing(detail, Detail::MaskRender));
+			const auto renderMask = [&] { precip->RenderMask(reinterpret_cast<RE::BSParticleShaderRainEmitter*>(&rainCapture)); };
+			if constexpr (detailed) {
+				const Profiler::ScopedDrawObserver observe(globals::profiler, detail.get());
+				renderMask();
+			} else {
+				renderMask();
+			}
 		}
 		const auto& projection = reinterpret_cast<RE::BSParticleShaderRainEmitter*>(&rainCapture)->occlusionProjection;
 		if (zenithFrame) {
@@ -1788,6 +1841,8 @@ void Skylighting::RenderOcclusion()
 			OcclusionTransform = projection;
 		}
 		lastOcclusionRenderFrame = globals::state->frameCount;
+		if (detail)
+			detail->completed = true;
 	}
 }
 

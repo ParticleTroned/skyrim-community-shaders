@@ -191,6 +191,36 @@ public:
 	void RequestRenderTargetCapture(bool requested);
 	/** Allocation-free draw-path gate; target intervals are independent of pass totals. */
 	bool IsRenderTargetCaptureActive() const { return renderTargetCaptureActive; }
+	/** Owner-thread observations at the existing State::Draw boundary, not hardware draw counts. */
+	struct DrawObserver
+	{
+		virtual ~DrawObserver() = default;
+		virtual void Observe(uint32_t shaderType, uint32_t cubeFace) noexcept = 0;
+	};
+	/** Share one inactive draw-path gate with render-target profiling. */
+	bool HasDrawObservers() const { return drawObservationActive.load(std::memory_order_relaxed); }
+	/** Scoped owner-thread callers restore the returned observer before destroying it. */
+	DrawObserver* SetDrawObserver(DrawObserver* observer) noexcept;
+	/** Restore nested observation ownership even when the instrumented engine call exits early. */
+	class ScopedDrawObserver
+	{
+	public:
+		ScopedDrawObserver(Profiler* owner, DrawObserver* observer) noexcept :
+			owner(owner), previous(owner ? owner->SetDrawObserver(observer) : nullptr) {}
+		~ScopedDrawObserver()
+		{
+			if (owner)
+				owner->SetDrawObserver(previous);
+		}
+		ScopedDrawObserver(const ScopedDrawObserver&) = delete;
+		ScopedDrawObserver& operator=(const ScopedDrawObserver&) = delete;
+
+	private:
+		Profiler* owner;
+		DrawObserver* previous;
+	};
+	/** Fan an existing draw boundary out to active observers; compute calls do not count as shader draws. */
+	void ObserveDraw(uint32_t shaderType, uint32_t depthStencil, uint32_t renderTarget, bool isCompute = false, uint32_t cubeFace = UINT32_MAX);
 	/** Record one engine draw using the active profiler frame's shared GPU clock. */
 	void CountRenderTargetDraw(uint32_t depthStencil, uint32_t renderTarget);
 	/** Owner-thread published view, sharing the existing frame clock but no pass slots. */
@@ -355,6 +385,11 @@ private:
 	RenderTargetStats renderTargetStats;
 	bool renderTargetCaptureRequested = false;
 	bool renderTargetCaptureActive = false;
+	std::atomic_bool drawObservationActive{ false };
+	std::atomic<const void*> drawObserverOwner{ nullptr };
+	inline static thread_local unsigned char drawObserverThreadTag;
+	DrawObserver* drawObserver = nullptr;
+	void UpdateDrawObservationGate() noexcept;
 	bool renderTargetCaptureRetained = false;
 	bool renderTargetFrameUnavailable = false;
 	void StopRenderTargetCapture();

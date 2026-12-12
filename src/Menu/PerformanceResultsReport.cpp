@@ -2,7 +2,7 @@
 #include "PerformanceResultsCharts.h"
 #include "PerformanceResultsFormatting.h"
 #include "PerformanceTuningStatistics.h"
-#include "ThemePalette.h"
+#include "ReportDocument.h"
 #include "Utils/Statistics.h"
 
 #include <algorithm>
@@ -19,46 +19,6 @@ namespace PerformanceResults
 	using namespace ReportFormatting;
 	namespace
 	{
-		using ThemeColor = MenuUI::ThemePalette::Color;
-		namespace Palette = MenuUI::ThemePalette;
-		ThemeColor ThemeValue(const Json& theme, const char* section, const char* key, ThemeColor fallback)
-		{
-			if (!theme.is_object() || !theme.contains(section) || !theme.at(section).is_object() || !theme.at(section).contains(key))
-				return fallback;
-			const auto& channels = theme.at(section).at(key);
-			if (!channels.is_array() || channels.size() != 4 || std::ranges::any_of(channels, [](const Json& value) {
-					return !value.is_number() || !std::isfinite(value.get<double>()) || value < 0 || value > 1;
-				}))
-				return fallback;
-			return { channels[0].get<float>(), channels[1].get<float>(), channels[2].get<float>(), channels[3].get<float>() };
-		}
-		std::string CssColor(ThemeColor color)
-		{
-			return "rgb(" + std::to_string(std::lround(color.r * 255)) + "," + std::to_string(std::lround(color.g * 255)) + "," + std::to_string(std::lround(color.b * 255)) + ")";
-		}
-		std::string ThemeStyle(const Json& record)
-		{
-			const auto presentation = record.value("presentation", Json::object());
-			const auto theme = presentation.is_object() ? presentation.value("theme", Json::object()) : Json::object();
-			const auto base = ThemeValue(theme, "Palette", "Background", Palette::Background);
-			const auto background = ThemeValue(theme, "Colors", "WindowBg", base);
-			const auto control = ThemeValue(theme, "Colors", "FrameBg", ThemeValue(theme, "Palette", "FrameBorder", Palette::FrameBorder));
-			const auto text = ThemeValue(theme, "Colors", "Text", ThemeValue(theme, "Palette", "Text", Palette::Text));
-			const auto accent = ThemeValue(theme, "Colors", "TextLink", ThemeValue(theme, "StatusPalette", "InfoColor", Palette::Info));
-			const auto warning = ThemeValue(theme, "StatusPalette", "Warning", Palette::Warning);
-			std::string css = ":root{color-scheme:" + std::string(background.r * .2126 + background.g * .7152 + background.b * .0722 > .5 ? "light;" : "dark;");
-			for (const auto& [name, color] : std::vector<std::pair<const char*, ThemeColor>>{
-					 { "background", background }, { "text", text }, { "panel", ThemeValue(theme, "Colors", "ChildBg", background) },
-					 { "control", control }, { "hover", ThemeValue(theme, "Colors", "HeaderHovered", control) },
-					 { "line", ThemeValue(theme, "Colors", "TableBorderLight", ThemeValue(theme, "Palette", "Separator", Palette::Separator)) },
-					 { "muted", ThemeValue(theme, "Colors", "TextDisabled", ThemeValue(theme, "StatusPalette", "Disable", Palette::Disable)) },
-					 { "accent", accent }, { "warning", warning }, { "median", warning },
-					 { "series-0", accent }, { "series-1", ThemeValue(theme, "StatusPalette", "RestartNeeded", Palette::RestartNeeded) },
-					 { "series-2", ThemeValue(theme, "StatusPalette", "SuccessColor", Palette::Success) }, { "series-3", ThemeValue(theme, "Palette", "ResizeGrip", Palette::ResizeGrip) },
-					 { "series-4", ThemeValue(theme, "StatusPalette", "Error", Palette::Error) }, { "series-5", text } })
-				css += "--" + std::string(name) + ":" + CssColor(color) + ";";
-			return css + "}";
-		}
 		Json WholeFrameStatistics(const Json& record, const char* metric)
 		{
 			const auto scans = record.value("fpsVR", Json::object()).value("scans", Json::array());
@@ -201,14 +161,11 @@ namespace PerformanceResults
 				}
 			summaries.push_back(std::move(rows));
 		}
-		std::string text = R"html(<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CSX performance report</title><style>
-:root{color-scheme:dark;font:15px system-ui;}body{margin:0;background:var(--background);color:var(--text)}main{max-width:1440px;margin:auto;padding:32px 24px}header{padding:20px 0 28px}h1{font-size:36px;margin:8px 0}h2{margin:0 0 12px}h3{margin-top:28px}p{line-height:1.6}a{color:var(--accent)}small,.muted{color:var(--muted)}.eyebrow{text-transform:uppercase;letter-spacing:.15em;color:var(--accent)}.run{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;margin:24px 0;scroll-margin-top:16px}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:12px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}tbody tr:hover{background:var(--hover)}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:550px;overflow:auto;font-size:12px}details{margin:16px 0;padding:14px;background:var(--control);border:1px solid var(--line);border-radius:8px}summary{cursor:pointer;color:var(--accent);font-weight:600}.metadata{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.metadata details{margin:0}meter{display:block;width:100%;min-width:70px;height:8px;margin-top:5px;accent-color:var(--accent)}@media(max-width:700px){main{padding:16px 10px}.run{padding:14px}h1{font-size:28px}}@media print{body{background:white;color:black}.run{break-inside:avoid}details{background:white}a{color:#705000}}
-</style></head><body><main><header><div class="eyebrow">Community Shaders Expanded</div><h1>Performance report</h1><p class="muted">Compare recorded costs, check whole-frame timings, and inspect the settings behind every run.</p></header>)html";
 		const Json* themeRun = &records.front();
 		for (const auto& record : records)
 			if (record.value("presentation", Json::object()).is_object() && record.value("presentation", Json::object()).contains("theme"))
 				themeRun = &record;
-		text.insert(text.find("</style>"), ThemeStyle(*themeRun) + std::string(Charts::Style()));
+		std::string text = MenuUI::ReportDocument::Begin("Performance report", "Compare recorded costs, check whole-frame timings, and inspect the settings behind every run.", *themeRun, Charts::Style());
 		text += Charts::Overview(records, summaries);
 		text += SessionOverview(records, summaries);
 		if (const auto experiments = ExperimentTable(records, summaries); !experiments.empty())

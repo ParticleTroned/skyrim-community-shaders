@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Diagnostics/ThreadCpuSnapshot.h"
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -14,6 +15,7 @@ namespace CSX::ProfilerRecording
 	{
 		std::int64_t start = 0, end = 0;
 		std::uint32_t startFrame = 0, endFrame = 0, thread = 0;
+		ThreadCpuSnapshot cpuStart, cpuEnd;
 	};
 
 	/** Classifies an interval using bounded, observed frame-context transitions. */
@@ -72,20 +74,23 @@ namespace CSX::ProfilerRecording
 			std::uint64_t generation = 0;
 			std::int64_t start = 0;
 			std::uint32_t frame = 0, thread = 0;
+			ThreadCpuSnapshot cpu;
 		};
 		static constexpr std::size_t kCapacity = 256;
-		void Start(bool enabled = true)
+		void Start(bool enabled = true, bool detailed = false)
 		{
 			std::lock_guard lock(mutex);
 			head = size = 0;
 			if (++generation == 0)
 				++generation;
 			losses.store(static_cast<std::uint64_t>(generation) << 32, std::memory_order_release);
+			accountingGeneration.store(enabled && detailed ? generation : 0, std::memory_order_release);
 			active.store(enabled ? generation : 0, std::memory_order_release);
 		}
 		void Stop() noexcept { active.store(0, std::memory_order_release); }
 		std::uint64_t Generation() const noexcept { return active.load(std::memory_order_acquire); }
-		void Complete(Token token, std::int64_t end, std::uint32_t frame) noexcept
+		bool WantsCpuAccounting(uint64_t tokenGeneration) const noexcept { return tokenGeneration && tokenGeneration == Generation() && accountingGeneration.load(std::memory_order_acquire) == tokenGeneration; }
+		void Complete(Token token, std::int64_t end, std::uint32_t frame, ThreadCpuSnapshot cpuEnd = {}) noexcept
 		{
 			if (!token.generation || token.generation != Generation() || token.start <= 0 || end <= token.start)
 				return;
@@ -101,7 +106,7 @@ namespace CSX::ProfilerRecording
 					RecordLoss(token.generation);
 					return;
 				}
-				items[(head + size++) % kCapacity] = { token.start, end, token.frame, frame, token.thread };
+				items[(head + size++) % kCapacity] = { token.start, end, token.frame, frame, token.thread, token.cpu, cpuEnd };
 			} catch (...) {
 				RecordLoss(token.generation);
 			}
@@ -151,7 +156,7 @@ namespace CSX::ProfilerRecording
 		std::array<EngineUpdateSample, kCapacity> items{};
 		std::size_t head = 0, size = 0;
 		std::uint32_t generation = 0;
-		std::atomic<std::uint64_t> active{ 0 }, losses{ 0 };
+		std::atomic<std::uint64_t> active{ 0 }, losses{ 0 }, accountingGeneration{ 0 };
 	};
 
 	// Constant initialization keeps the disabled main-update hook free of lazy-init guards.

@@ -1,5 +1,6 @@
 #include "ProfilerRecordingUI.h"
 #include "BuildProvenance.h"
+#include "Diagnostics/EngineCpuAccountingJson.h"
 #include "Diagnostics/EngineUpdateSampler.h"
 #include "Diagnostics/FrameTimeJump.h"
 #include "Diagnostics/PresentationAnomaly.h"
@@ -11,11 +12,14 @@
 #include "PerformanceResults.h"
 #include "PerformanceTuningRenderer.h"
 #include "ProfilerRecordingIntent.h"
+#include "ReportTheme.h"
 #include "SettingsPage.h"
 #include "ShaderCache.h"
 #include "State.h"
 #include "Utils/FileSystem.h"
 #include "Utils/OpenVRFrameTiming.h"
+#include "Utils/ReportPaths.h"
+#include "Utils/StringUtils.h"
 #include "Utils/UI.h"
 #include "Utils/VRFrameTiming.h"
 #include "Utils/WinApi.h"
@@ -36,7 +40,7 @@ namespace MenuUI::ProfilerRecordingUI
 			int64_t frequency = 0, previous = 0;
 			CSX::ProfilerRecording::Settings settings;
 			std::string error;
-			std::string previousPath;
+			std::string previousPath, previousReport;
 			~Session()
 			{
 				if (globals::profiler && globals::profiler->IsFrameObserver(&recorder))
@@ -152,6 +156,7 @@ namespace MenuUI::ProfilerRecordingUI
 						result.engineOverrun |= triggered;
 						engineUpdates.push_back({ { "startQpc", update.start }, { "endQpc", update.end }, { "startFrame", update.startFrame },
 							{ "endFrame", update.endFrame }, { "threadId", update.thread }, { "elapsedMs", duration },
+							{ "cpuAccounting", CSX::ProfilerRecording::EngineCpuAccountingJson(update, frequency) },
 							{ "eligible", updateEligible ? Json(*updateEligible) : Json(nullptr) }, { "detection", CSX::ProfilerRecording::DetectionJson(detection) }, { "triggered", triggered } });
 					}
 					if (!eligible)
@@ -192,7 +197,7 @@ namespace MenuUI::ProfilerRecordingUI
 		if (!args.is_object())
 			return { { "error", "Arguments must be an object" } };
 		for (const auto& [key, value] : args.items()) {
-			if (key == "enabled" || key == "enableCaps" || key == "advanced" || key == "worldDetail") {
+			if (key == "enabled" || key == "enableCaps" || key == "advanced" || key == "worldDetail" || key == "openReport" || key == "openFolder") {
 				if (!value.is_boolean())
 					return { { "error", key + " must be boolean" } };
 			} else if (key == "cpuJumpMs" || key == "gpuJumpMs" || key == "cpuCapMs" || key == "gpuCapMs" || key == "frameCpuJumpMs" || key == "frameGpuJumpMs" ||
@@ -253,14 +258,24 @@ namespace MenuUI::ProfilerRecordingUI
 			session.nativeEpoch = 0;
 			session.nativeLastFrame = 0;
 #endif
-			const auto previous = session.recorder.Status().value("path", std::string{});
+			const auto previousStatus = session.recorder.Status();
+			const auto previous = previousStatus.value("path", std::string{});
+			if (previousStatus["reportState"] == "ready")
+				session.previousReport = previousStatus["htmlReport"].get<std::string>();
 			if (!previous.empty())
 				session.previousPath = previous;
-			const auto path = Util::PathHelpers::GetLogPath().parent_path() / ("CSX-ProfilerIncidents-" + PerformanceResults::NewId() + ".jsonl");
+			const auto folder = Util::ReportDirectory(Util::PathHelpers::GetLogPath().parent_path(), Util::ReportKind::Stutter);
+			if (!folder.is_absolute())
+				return { { "error", "The SKSE log folder is unavailable." } };
+			std::filesystem::create_directories(folder);
+			const auto path = folder / ("CSX-ProfilerIncidents-" + PerformanceResults::NewId() + ".jsonl");
 			Json header{ { "producer", BuildProvenance::GetProducer() }, { "qpcFrequency", session.frequency },
-				{ "vr", globals::game::isVR }, { "started", PerformanceResults::Timestamp() } };
-			CSX::ProfilerRecording::GetEngineUpdateSampler().Start(globals::game::isVR);
-			if (session.recorder.Start(path, session.settings, std::move(header), [&session, recordingSettings = session.settings](uint32_t frame) { return session.Context(frame, recordingSettings); }, [] { Util::SetCurrentThreadCooperativeBackgroundPriority(); })) {
+				{ "vr", globals::game::isVR }, { "started", PerformanceResults::Timestamp() }, { "presentation", CaptureReportPresentation(*globals::menu) } };
+			CSX::ProfilerRecording::GetEngineUpdateSampler().Start(globals::game::isVR, session.settings.worldDetail);
+			if (session.recorder.Start(path, session.settings, std::move(header), [&session, recordingSettings = session.settings](uint32_t frame) { return session.Context(frame, recordingSettings); }, [] { Util::SetCurrentThreadCooperativeBackgroundPriority(); }, [](const auto& destination, std::string_view contents) {
+					std::string error;
+					if (!Util::FileHelpers::WriteTextFileAtomic(destination, contents, error, false, false))
+						throw std::runtime_error(error); })) {
 				if (!profiler->SetFrameObserver(&session.recorder, true)) {
 					session.recorder.Stop("profiler_admission_failed");
 					return { { "error", "Profiler could not admit the recording" } };
@@ -272,9 +287,28 @@ namespace MenuUI::ProfilerRecordingUI
 			}
 		}
 		auto result = session.recorder.Status();
+		if (args.value("openReport", false) || args.value("openFolder", false)) {
+			const auto folder = Util::ReportDirectory(Util::PathHelpers::GetLogPath().parent_path(), Util::ReportKind::Stutter);
+			if (!folder.is_absolute())
+				return { { "error", "The SKSE log folder is unavailable." } };
+			std::string error;
+			if (args.value("openReport", false)) {
+				const auto report = result["reportState"] == "ready" ? result["htmlReport"].get<std::string>() : session.previousReport;
+				if (report.empty())
+					return { { "error", "No finalized HTML report is available yet." } };
+				if (!Util::OpenInShell(Util::PathFromUtf8(report), error))
+					return { { "error", error } };
+			}
+			if (args.value("openFolder", false)) {
+				std::filesystem::create_directories(folder);
+				if (!Util::OpenInShell(folder, error))
+					return { { "error", error } };
+			}
+		}
 		result["pendingStart"] = recordingIntent.Pending();
 		result["restartAfterSettingsChange"] = recordingIntent.Restarting();
 		result["previousPath"] = session.previousPath;
+		result["previousHtmlReport"] = session.previousReport;
 		result["cpuJumpMs"] = session.settings.cpuJumpMs;
 		result["gpuJumpMs"] = session.settings.gpuJumpMs;
 		result["enableCaps"] = session.settings.enableCaps;
@@ -348,7 +382,7 @@ namespace MenuUI::ProfilerRecordingUI
 		{
 			const auto previousSettings = session.settings;
 			Util::Widgets::Checkbox("Detailed world rendering", &session.settings.worldDetail);
-			Util::AddTooltip("Record extra engine world, effects, cubemap and shadow-mask sections. This adds profiling overhead; a per-frame limit bounds extra timing queries. Scopes on other threads or over budget are skipped and counted. These queries share profiler capacity, so saturation can leave pass timings incomplete. Existing recordings cannot be expanded retroactively.");
+			Util::AddTooltip("Record extra engine world, effects, cubemap and shadow-mask sections. Cubemap records include each capture's timing, requested faces, faces with observed work, caller module/offset, input scene roots and observed shader categories. Skylighting records scheduler conditions (movement, refresh, recovery and cadence), projection setup, mask setup/render and restoration timings, plus mask shader observations. In VR, detailed mode also records main-update thread CPU accounting and execution cycles. Off-CPU time is a coarse estimate, not a blocking-wait diagnosis; inconsistent or unavailable accounting is flagged. This identifies engine capture work separately from the Dynamic Cubemaps feature; it does not prove which material requested it. Shader counts are observations, not GPU timings or a complete object list. This adds profiling overhead; per-frame limits bound timing queries and metadata. Skipped scopes, omitted captures and allocation failures are recorded. These queries share profiler capacity, so saturation can leave timings incomplete. Existing recordings cannot be expanded retroactively.");
 			const auto slider = [](const char* label, double& value, const char* tooltip) {
 				float display = static_cast<float>(value);
 				if (Util::Widgets::SliderFloat(label, &display, static_cast<float>(CSX::ProfilerRecording::kMinimumThresholdMs), static_cast<float>(CSX::ProfilerRecording::kMaximumThresholdMs), "%.2f ms", ImGuiSliderFlags_AlwaysClamp))
@@ -407,6 +441,24 @@ namespace MenuUI::ProfilerRecordingUI
 		}
 		if (!session.previousPath.empty())
 			ImGui::TextWrapped("Previous recording: %s", session.previousPath.c_str());
+		if (status["reportState"] == "generating")
+			ImGui::TextUnformatted("Building HTML report...");
+		if (!status["reportError"].is_null())
+			ImGui::TextWrapped("HTML report error: %s", status["reportError"].get_ref<const std::string&>().c_str());
+		const auto open = [&](const char* action) {
+			const auto result = Action({ { action, true } });
+			session.error = result.value("error", std::string{});
+		};
+		{
+			const auto unavailable = Util::DisableGuard(status["reportState"] != "ready" && session.previousReport.empty());
+			if (ImGui::Button(status["reportState"] == "ready" ? "Open HTML report" : "Open previous HTML report"))
+				open("openReport");
+			Util::AddTooltip("Opens the latest completed stutter report in your browser: timing timelines, CPU/GPU baseline comparisons, pass increases and detailed capture data. Generated after recording stops. JSONL and HTML are saved together under SKSE/CSX/Stutter with unique names; previous results are preserved.");
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Open recordings folder"))
+			open("openFolder");
+		Util::AddTooltip("Opens SKSE/CSX/Stutter, containing the JSONL exports and matching HTML reports from all recordings.");
 	}
 
 }

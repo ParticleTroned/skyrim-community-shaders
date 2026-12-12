@@ -1,7 +1,12 @@
 #include "Diagnostics/ProfilerRecording.h"
+#include "Diagnostics/CubemapDetailJson.h"
+#include "Diagnostics/EngineCpuAccountingJson.h"
 #include "Diagnostics/EngineUpdateSampler.h"
 #include "Diagnostics/FrameTimeJump.h"
+#include "Diagnostics/ProfilerReport.h"
+#include "Diagnostics/SkylightingDetailJson.h"
 #include "Diagnostics/WorldDetail.h"
+#include "Utils/StringUtils.h"
 
 #include <algorithm>
 #include <chrono>
@@ -84,7 +89,7 @@ namespace CSX::ProfilerRecording
 			worker.join();
 	}
 
-	bool Recorder::Start(const std::filesystem::path& destination, Settings options, Json header, ContextReader reader, std::function<void()> initializer)
+	bool Recorder::Start(const std::filesystem::path& destination, Settings options, Json header, ContextReader reader, std::function<void()> initializer, ReportWriter writeReport)
 	{
 		std::lock_guard lifecycleLock(lifecycleMutex);
 		const auto validThreshold = [](double value) { return std::isfinite(value) && value >= kMinimumThresholdMs && value <= kMaximumThresholdMs; };
@@ -100,8 +105,12 @@ namespace CSX::ProfilerRecording
 			finishReason.fill(0);
 			queue.clear();
 			path = destination;
+			reportPath.clear();
+			reportError.fill(0);
+			reportState = writeReport ? "pending" : "not_requested";
 		}
 		try {
+			reportWriter = std::move(writeReport);
 			journalFinalized = false;
 			incompleteCpu = incompleteGpu = incompleteFlatCpu = incompleteFlatGpu = 0;
 			nativeIndexGaps = nativeUnavailableFrames = engineEligibilityUnknown = 0;
@@ -125,6 +134,7 @@ namespace CSX::ProfilerRecording
 			output.exceptions(std::ios::goodbit);
 			if (output.is_open())
 				output.close();
+			GenerateReport({});
 			done = true;
 			return false;
 		}
@@ -184,6 +194,10 @@ namespace CSX::ProfilerRecording
 			Packet packet;
 			packet.frame = frame;
 			packet.context = contextReader(frame);
+			if (settings.worldDetail) {
+				packet.context.cubemap = CubemapDetail::Take(frame);
+				packet.context.skylighting = SkylightingDetail::Take(frame);
+			}
 			nativeIndexGaps.store(packet.context.nativeIndexGaps, std::memory_order_relaxed);
 			nativeUnavailableFrames.store(packet.context.nativeUnavailableFrames, std::memory_order_relaxed);
 			engineEligibilityUnknown.store(packet.context.engineEligibilityUnknown, std::memory_order_relaxed);
@@ -265,11 +279,15 @@ namespace CSX::ProfilerRecording
 			header.update({ { "kind", "start" }, { "schema", "csx-profiler-incidents-v3" },
 				{ "cpuJumpMs", settings.cpuJumpMs }, { "gpuJumpMs", settings.gpuJumpMs }, { "enableCaps", settings.enableCaps },
 				{ "cpuCapMs", settings.cpuCapMs }, { "gpuCapMs", settings.gpuCapMs }, { "advanced", settings.advanced }, { "worldDetail", settings.worldDetail },
+				{ "cubemapDetail", { { "version", 2 }, { "maximumCapturesPerFrame", CubemapDetail::kMaximumCaptures },
+									   { "maximumSceneRootsPerCapture", CubemapDetail::kMaximumSceneRoots }, { "coverage", CubemapDetail::kCoverage } } },
 				{ "frameCpuJumpMs", settings.FrameCpuJump() }, { "frameGpuJumpMs", settings.FrameGpuJump() },
 				{ "engineCpuJumpMs", settings.EngineCpuJump() }, { "csxCpuJumpMs", settings.CsxCpuJump() }, { "csxGpuJumpMs", settings.CsxGpuJump() }, { "maximumBytes", kMaximumBytes },
 				{ "jumpBaseline", "Median of up to 60 preceding valid eligible samples per source and domain; at least 10 required. Includes detected samples and adapts to sustained changes." },
 				{ "passDeltaBaseline", "Mean of available values in up to 60 preceding eligible frames, including detected frames. CPU and GPU validity are independent; at least 10 valid values per pass are required. Pass deltas describe the recorded engine frame and are correlations, not proof of cause; VR sources are not exactly frame-matched." },
 				{ "mispresentationPolicy", "After 10 eligible observations, trigger when mispresentations increase by more than 0.5 above the median of up to 60 preceding observations; dropped frames trigger independently. Baseline adapts and resets on eligibility, timing gaps or unavailable history." },
+				{ "skylightingDetail", { { "version", 1 }, { "maximumCapturesPerFrame", SkylightingDetail::kMaximumCaptures }, { "coverage", SkylightingDetail::kCoverage } } },
+				{ "engineCpuAccounting", { { "version", 1 }, { "enabled", settings.worldDetail && header.value("vr", false) }, { "coverage", kEngineCpuAccountingCoverage } } },
 				{ "worldDetailPolicy", "Optional coarse engine scopes only on the profiler frame-boundary thread, limited to 16 per engine frame. Scopes before the first boundary, on other threads or over budget are skipped; the count is cumulative. Scope names describe hook boundaries, not exclusive feature costs; other world work remains in SharedScene::World." },
 				{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
 				{ "worldDetailScopes", { { "WorldDetail::InitialBatches", "Engine batch call at the start of world rendering" },
@@ -340,6 +358,10 @@ namespace CSX::ProfilerRecording
 					{ "loading", frame.context.loading }, { "paused", frame.context.paused }, { "menuOpen", frame.context.menuOpen },
 					{ "shaderCompiling", frame.context.compiling }, { "native", frame.context.native }, { "engineUpdate", frame.context.engine }, { "externalGpu", frame.context.externalGpu } };
 				record["worldDetailSkippedScopes"] = frame.context.worldDetailSkipped;
+				if (settings.worldDetail) {
+					record["cubemapDetail"] = CubemapDetail::ToJson(frame.context.cubemap, frame.context.frame);
+					record["skylightingDetail"] = SkylightingDetail::ToJson(frame.context.skylighting, frame.context.frame);
+				}
 				if (frame.context.flatExpected) {
 					record["flat"] = { { "source", "accepted D3D11 Present interval" }, { "received", frame.flatReceived }, { "accepted", frame.flatAccepted },
 						{ "epoch", frame.flatReceived ? Json(frame.flatEpoch) : Json(nullptr) }, { "presentId", frame.flatAccepted ? Json(frame.flat.presentId) : Json(nullptr) },
@@ -432,7 +454,7 @@ namespace CSX::ProfilerRecording
 				const auto& update = remainingUpdates[i];
 				Write({ { "kind", "engine_update_unclassified" }, { "reason", "recording_stopped_before_context" },
 					{ "startQpc", update.start }, { "endQpc", update.end }, { "startFrame", update.startFrame },
-					{ "endFrame", update.endFrame }, { "threadId", update.thread } });
+					{ "endFrame", update.endFrame }, { "threadId", update.thread }, { "cpuAccounting", EngineCpuAccountingJson(update, header.value("qpcFrequency", int64_t{ 0 })) } });
 			}
 			Write({ { "kind", "stop" }, { "frames", frames.load() }, { "incidents", incidents.load() },
 				{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
@@ -461,13 +483,52 @@ namespace CSX::ProfilerRecording
 			dropped += queue.size();
 			queue.clear();
 		}
+		GenerateReport(stop);
 		done.store(true, std::memory_order_release);
+	}
+
+	void Recorder::GenerateReport(std::stop_token stop) noexcept
+	{
+		if (!reportWriter)
+			return;
+		try {
+			if (!journalFinalized.load())
+				throw std::runtime_error("JSONL could not be finalized; HTML was not generated.");
+			if (stop.stop_requested())
+				throw std::runtime_error("HTML generation cancelled during shutdown; JSONL remains available.");
+			{
+				std::lock_guard lock(mutex);
+				reportState = "generating";
+			}
+			std::ifstream input(path, std::ios::binary);
+			if (!input)
+				throw std::runtime_error("Cannot read the finalized JSONL for HTML generation.");
+			const auto model = Report::Read(input, stop);
+			const auto html = Report::Html(model, stop);
+			if (stop.stop_requested())
+				throw std::runtime_error("HTML generation cancelled during shutdown; JSONL remains available.");
+			auto destination = path;
+			destination.replace_extension(".html");
+			reportWriter(destination, html);
+			std::lock_guard lock(mutex);
+			reportPath = std::move(destination);
+			reportState = "ready";
+		} catch (const std::exception& error) {
+			std::lock_guard lock(mutex);
+			Copy(reportError, error.what());
+			reportState = "failed";
+		} catch (...) {
+			std::lock_guard lock(mutex);
+			Copy(reportError, "Unknown HTML generation failure; JSONL remains available.");
+			reportState = "failed";
+		}
 	}
 
 	Recorder::Json Recorder::Status() const
 	{
 		std::lock_guard lock(mutex);
-		return { { "recording", WantsCapture() }, { "workerDone", Finished() }, { "finalized", journalFinalized.load() }, { "path", path.string() },
+		return { { "recording", WantsCapture() }, { "workerDone", Finished() }, { "finalized", journalFinalized.load() }, { "path", Util::PathToUtf8(path) },
+			{ "reportState", reportState }, { "htmlReport", Util::PathToUtf8(reportPath) }, { "reportError", reportError[0] ? Json(reportError.data()) : Json(nullptr) },
 			{ "frames", frames.load() }, { "incidents", incidents.load() }, { "bytes", bytes.load() }, { "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() },
 			{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
 			{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },

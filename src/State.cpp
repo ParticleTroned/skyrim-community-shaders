@@ -619,11 +619,14 @@ void State::Draw(bool isCompute)
 			}
 		}
 
-		if (currentShader && globals::profiler->IsRenderTargetCaptureActive()) {
+		if (currentShader && globals::profiler->HasDrawObservers()) {
 			if (auto* shadowState = globals::game::shadowState) {
 				const uint32_t depthStencil = globals::game::isVR ? shadowState->GetVRRuntimeData().depthStencil : shadowState->GetRuntimeData().depthStencil;
 				const uint32_t renderTarget = static_cast<uint32_t>(globals::game::isVR ? shadowState->GetVRRuntimeData().renderTargets[0] : shadowState->GetRuntimeData().renderTargets[0]);
-				globals::profiler->CountRenderTargetDraw(depthStencil, renderTarget);
+				const auto cubeTarget = globals::game::isVR ? shadowState->GetVRRuntimeData().cubeMapRenderTarget : shadowState->GetRuntimeData().cubeMapRenderTarget;
+				const auto cubeView = globals::game::isVR ? shadowState->GetVRRuntimeData().cubeMapRenderTargetView : shadowState->GetRuntimeData().cubeMapRenderTargetView;
+				const uint32_t cubeFace = cubeTarget < RE::RENDER_TARGETS_CUBEMAP::kTOTAL && cubeView < 6 ? cubeView : UINT32_MAX;
+				globals::profiler->ObserveDraw(static_cast<uint32_t>(currentShader->shaderType.get()), depthStencil, renderTarget, isCompute, cubeFace);
 			}
 		}
 

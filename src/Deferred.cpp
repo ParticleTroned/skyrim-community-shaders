@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <intrin.h>
 #include <stdexcept>
 #include <type_traits>
 #include <wrl/client.h>
@@ -13,6 +14,7 @@
 
 #include <DDSTextureLoader.h>
 
+#include "Diagnostics/CubemapDetailRuntime.h"
 #include "Diagnostics/WorldDetail.h"
 #include "GpuPass.h"
 #include "ShaderCache.h"
@@ -34,6 +36,35 @@
 #include "Hooks.h"
 #include "Utils/D3D.h"
 #include "Utils/ResourceName.h"
+
+namespace
+{
+	// Keep metadata storage and loader queries behind the enabled owner-thread gate.
+	__declspec(noinline) void RecordEngineCubemap(RE::NiAVObject* camera, int a2, bool a3, bool a4, bool a5, const void* returnAddress)
+	{
+		const auto* state = globals::state;
+		const auto& func = Deferred::Hooks::BSCubeMapCamera_RenderCubemap::func;
+		const bool scopeAdmitted = CSX::ProfilerRecording::WorldDetail::Admit(state->frameCount);
+		auto capture = CSX::ProfilerRecording::CubemapDetail::Begin(state->frameCount);
+		if (capture) {
+			capture->scopeAdmitted = scopeAdmitted;
+			capture->requestedFaceMask = static_cast<uint32_t>(a2);
+			capture->silhouette = a3;
+			capture->clearScenes = a4;
+			capture->argument4 = a5;
+			capture->inWorld = state->inWorld;
+			CSX::ProfilerRecording::CubemapDetail::ReadCaller(*capture, returnAddress);
+			CSX::ProfilerRecording::CubemapDetail::ReadCamera(*capture, camera);
+		}
+		const Profiler::ScopedDrawObserver observe(globals::profiler, capture.get());
+		if (scopeAdmitted) {
+			CS_GPU_PASS_CAPTURE("WorldDetail::CubemapCapture", capture ? capture->timing : Util::PassTimingHandle{});
+			func(camera, a2, a3, a4, a5);
+		} else {
+			func(camera, a2, a3, a4, a5);
+		}
+	}
+}
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 namespace
@@ -1201,15 +1232,17 @@ void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camer
 	auto state = globals::state;
 
 	deferred->ReflectionsPrepasses();
+	const auto reflectionBit = static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
+	const auto previousReflectionBit = state->permutationData.ExtraShaderDescriptor & reflectionBit;
 	state->permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
-	if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread() &&
-		CSX::ProfilerRecording::WorldDetail::Admit(state->frameCount)) {
-		CS_GPU_PASS("WorldDetail::CubemapCapture");
-		func(camera, a2, a3, a4, a5);
+	const SKSE::stl::scope_exit restoreReflection([&]() noexcept {
+		state->permutationData.ExtraShaderDescriptor = (state->permutationData.ExtraShaderDescriptor & ~reflectionBit) | previousReflectionBit;
+	});
+	if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread()) {
+		RecordEngineCubemap(camera, a2, a3, a4, a5, _ReturnAddress());
 	} else {
 		func(camera, a2, a3, a4, a5);
 	}
-	state->permutationData.ExtraShaderDescriptor &= ~static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
 }
 
 void Deferred::Hooks::Main_RenderFirstPersonView::thunk(bool a1, bool a2)

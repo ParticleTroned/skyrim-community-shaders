@@ -3,6 +3,7 @@
 #include "PerformanceQuickScan.h"
 #include "PerformanceResultsFormatting.h"
 #include "PerformanceTuningStatistics.h"
+#include "Utils/ReportPaths.h"
 #include "Utils/Statistics.h"
 #include "Utils/StringUtils.h"
 
@@ -441,7 +442,7 @@ namespace PerformanceResults
 	}
 
 	Store::Store(std::filesystem::path logDirectory, Writer write, FolderPicker pick) :
-		folder(logDirectory / "CSX" / "Performance"), logPath(logDirectory / "CSX-Performance.log"), writer(std::move(write)), picker(std::move(pick))
+		folder(Util::ReportDirectory(logDirectory, Util::ReportKind::Tuning)), logPath(folder / "CSX-Performance.log"), writer(std::move(write)), picker(std::move(pick))
 	{
 		jobs.push_back([this] {
 			if (!folder.is_absolute())

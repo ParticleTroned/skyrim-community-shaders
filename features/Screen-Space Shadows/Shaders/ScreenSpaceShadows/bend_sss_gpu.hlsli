@@ -24,6 +24,7 @@
 //--------------------------------------------------------------
 
 #include "Common/FoveatedMask.hlsli"
+#include "ScreenSpaceShadows/ShadowRayOwnership.hlsli"
 
 // The main shadow generation function is WriteScreenSpaceShadow(), it will read a depth texture, and write to a shadow texture
 // This code is setup to target DX12 DXC shader compiler, but has also been tested on PS5 with appropriate API remapping.
@@ -158,7 +159,7 @@ void WriteScreenSpaceShadow(struct DispatchParameters inParameters, int3 inGroup
 
 // Gets the start pixel coordinates for the pixels in the wavefront
 // Also returns the delta to get to the next pixel after WAVE_COUNT pixels along the ray
-static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGroupID, uint inGroupThreadID, out SSS_COORD2 outDeltaXY, out SSS_COORD2 outPixelXY, out SSS_COORD outPixelDistance, out bool outMajorAxisX)
+static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGroupID, uint inGroupThreadID, out SSS_COORD2 outDeltaXY, out SSS_COORD2 outPixelXY, out SSS_COORD outPixelDistance, out bool outMajorAxisX, out int2 outOwnedTexel, out bool outOwnsTexel)
 {
 	int2 xy = inGroupID.yz * WAVE_SIZE + inParameters.WaveOffset.xy;
 
@@ -203,10 +204,39 @@ static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	SSS_COORD2 pixel_xy = lerp(start_xy, end_xy, thread_step / (SSS_COORD)WAVE_SIZE);
 	SSS_COORD pixel_distance = major_axis_start - thread_step + ma_light_frac;
 
+	int2 owned_offset;
+	outOwnsTexel = BendShadow::FindOwnedTexel(xy, light_xy_fraction, x_axis_major, thread_step,
+		pixel_distance, major_axis_start + ma_light_frac, owned_offset);
+	outOwnedTexel = (int2)floor(inParameters.LightCoordinate.xy) + owned_offset;
+
 	outPixelXY = pixel_xy;
 	outPixelDistance = pixel_distance;
 	outDeltaXY = xy_delta;
 	outMajorAxisX = x_axis_major;
+}
+
+/** @brief Samples an eye-local texel without exposing another eye or inactive depth. */
+static half SampleShadowDepth(DispatchParameters inParameters, SSS_COORD2 texelXY)
+{
+#if USE_HALF_PIXEL_OFFSET
+	texelXY += 0.5;
+#endif
+	SSS_COORD2 coord = texelXY * inParameters.InvDepthTextureSize * inParameters.DynamicRes;
+	if (!all(coord >= 0) || !all(coord < inParameters.DynamicRes))
+		return inParameters.FarDepthValue;
+
+#if defined(VR)
+	coord.x *= 0.5;
+#	if defined(RIGHT)
+	coord.x += 0.5 * inParameters.DynamicRes.x;
+#	endif
+#endif
+	half depth = inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0);
+#if defined(VR)
+	// Hidden-area mesh depth must not become a shadow caster with either depth convention.
+	depth = depth == inParameters.NearDepthValue ? inParameters.FarDepthValue : depth;
+#endif
+	return depth;
 }
 
 // Number of bilinear sample reads performed per-thread
@@ -227,12 +257,14 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	SSS_COORD pixel_distance;
 	bool x_axis_major;  // major axis is x axis? abs(xy_delta.x) > abs(xy_delta.y).
 
-	ComputeWavefrontExtents(inParameters, (int3)inGroupID, inGroupThreadID.x, xy_delta, pixel_xy, pixel_distance, x_axis_major);
+	int2 owned_texel;
+	bool owns_texel;
+	ComputeWavefrontExtents(inParameters, (int3)inGroupID, inGroupThreadID.x, xy_delta, pixel_xy, pixel_distance, x_axis_major, owned_texel, owns_texel);
 
 	// Read in the depth values
-	half sampling_depth[READ_COUNT];
+	half first_sample_depth = inParameters.FarDepthValue;
+	int2 first_sample_texel = (int2)floor(pixel_xy);
 	half shadowing_depth[READ_COUNT];
-	half depth_thickness_scale[READ_COUNT];
 	SSS_COORD sample_distance[READ_COUNT];
 
 	const SSS_COORD direction = -inParameters.LightCoordinate.w;
@@ -243,11 +275,7 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	bool skip_pixel = false;
 	float foveatedShadowWeight = 1.0;
 
-#if defined(RIGHT)
-	pixel_xy.x += 1.0 / inParameters.InvDepthTextureSize.x;
-#endif
-
-	SSS_COORD2 write_xy = floor(pixel_xy);
+	static const half kDepthThicknessFloor = 1e-4h;
 
 	[unroll] for (i = 0; i < READ_COUNT; i++)
 	{
@@ -263,61 +291,23 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 		half2 depths;
 		SSS_COORD bilinear = frac(minor_axis) - 0.5;
 
-#if USE_HALF_PIXEL_OFFSET
-		read_xy += 0.5;
-#endif
-
 		SSS_COORD bias = bilinear > 0 ? 1 : -1;
 		SSS_COORD2 offset_xy = SSS_COORD2(x_axis_major ? 0 : bias, x_axis_major ? bias : 0);
 
-		// HLSL enforces that a pixel offset is a compile-time constant, which isn't strictly required (and can sometimes be a bit faster)
-		// So this fallback will use a manual uv offset instead
-		// Apply DynamicRes after offset_xy addition so the bilinear neighbour samples exactly 1 texel away.
-		SSS_COORD2 coord = read_xy * inParameters.InvDepthTextureSize * inParameters.DynamicRes;
-		SSS_COORD2 coord_with_offset = (read_xy + offset_xy) * inParameters.InvDepthTextureSize * inParameters.DynamicRes;
+		depths.x = SampleShadowDepth(inParameters, read_xy);
+		depths.y = SampleShadowDepth(inParameters, read_xy + offset_xy);
 
-#if defined(VR)
-		// VR side-by-side: halve x to map stereo pixel coords to texture UV.
-		coord *= SSS_COORD2(0.5, 1.0);
-		coord_with_offset *= SSS_COORD2(0.5, 1.0);
-
-#	if defined(RIGHT)
-		// Right eye: valid UV range is [0.5*DynRes.x, DynRes.x).
-		bool coord_out_of_eye = coord.x < 0.5 * inParameters.DynamicRes.x || any(coord >= inParameters.DynamicRes);
-		bool coord_offset_out_of_eye = coord_with_offset.x < 0.5 * inParameters.DynamicRes.x || any(coord_with_offset >= inParameters.DynamicRes);
-#	else
-		// Left eye: valid UV range is [0.0, 0.5*DynRes.x)
-		bool coord_out_of_eye = coord.x >= 0.5 * inParameters.DynamicRes.x || coord.y >= inParameters.DynamicRes.y;
-		bool coord_offset_out_of_eye = coord_with_offset.x >= 0.5 * inParameters.DynamicRes.x || coord_with_offset.y >= inParameters.DynamicRes.y;
-#	endif
-
-		// The eye and active-image boundaries must not expose another eye or stale depth.
-		// Use the runtime far value so these samples remain unoccluded with either depth convention.
-		depths.x = coord_out_of_eye ? inParameters.FarDepthValue : inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0);
-		depths.y = coord_offset_out_of_eye ? inParameters.FarDepthValue : inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord_with_offset, 0);
-
-		// Hidden-area mesh pixels are at the runtime near depth and must not cast shadows.
-		depths.x = lerp(depths.x, inParameters.FarDepthValue, (float)(depths.x == inParameters.NearDepthValue));  // Stencil area
-		depths.y = lerp(depths.y, inParameters.FarDepthValue, (float)(depths.y == inParameters.NearDepthValue));  // Stencil area
-#else
-		// The border sampler covers the allocation, not the smaller active render area.
-		depths.x = all(coord < inParameters.DynamicRes) ? inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord, 0) : inParameters.FarDepthValue;
-		depths.y = all(coord_with_offset < inParameters.DynamicRes) ? inParameters.DepthTexture.SampleLevel(inParameters.PointBorderSampler, coord_with_offset, 0) : inParameters.FarDepthValue;
-#endif
-
-		// Depth thresholds (bilinear/shadow thickness) are based on a fractional ratio of the difference between sampled depth and the far clip depth
-		static const half kDepthThicknessFloor = 1e-4h;  // Prevents division by zero in depth_scale when depth is at the far clip plane
-		depth_thickness_scale[i] = max(abs(inParameters.FarDepthValue - depths.x), kDepthThicknessFloor);
+		half depth_thickness_scale = max(abs(inParameters.FarDepthValue - depths.x), kDepthThicknessFloor);
 
 		// If depth variance is more than a specific threshold, then just use point filtering
-		bool use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale[i] * inParameters.BilinearThreshold;
+		bool use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale * inParameters.BilinearThreshold;
 
 		// Store for debug output when inParameters.DebugOutputEdgeMask is true
 		if (i == 0)
 			is_edge = use_point_filter;
 
-		// The pixel starts sampling at this depth
-		sampling_depth[i] = depths.x;
+		if (i == 0)
+			first_sample_depth = depths.x;
 
 		half edge_depth = inParameters.IgnoreEdgePixels ? edge_skip : depths.x;
 		// Any sample in this wavefront is possibly interpolated towards the bilinear sample
@@ -354,24 +344,22 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	// Sync wavefronts now groupshared DepthData is written
 	GroupMemoryBarrierWithGroupSync();
 
+	// All lanes must publish their ray samples before any owner or eye rejection.
+	if (!owns_texel)
+		return;
+
+	int2 eyeSize = (int2)round(1.0 / inParameters.InvDepthTextureSize);
+	if (any(owned_texel < 0) || any(owned_texel >= eyeSize))
+		return;
+
+	int2 write_xy = owned_texel;
+#if defined(VR) && defined(RIGHT)
+	write_xy.x += eyeSize.x;
+#endif
+
 #if defined(VR)
-	// Enforce strict per-eye write bounds to prevent cross-eye seam leakage.
-	int eyeWidth = (int)round(1.0 / inParameters.InvDepthTextureSize.x);
-	int writeX = (int)write_xy.x;
-
-#	if defined(RIGHT)
-	if (writeX < eyeWidth || writeX >= eyeWidth * 2)
-		return;
-#	else
-	if (writeX < 0 || writeX >= eyeWidth)
-		return;
-#	endif
-
 	if (inParameters.FoveatedEnabled) {
-		float2 eyeWriteXY = write_xy;
-#	if defined(RIGHT)
-		eyeWriteXY.x -= eyeWidth;
-#	endif
+		float2 eyeWriteXY = owned_texel;
 		const float2 eyeUV = saturate((eyeWriteXY + 0.5) * inParameters.InvDepthTextureSize);
 		foveatedShadowWeight = FoveatedComputeCenterBlendWeight(
 			eyeUV,
@@ -384,10 +372,15 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	}
 #endif
 
-	half start_depth = sampling_depth[0];
+	half start_depth = first_sample_depth;
+	// Reuse only the identical texel; rounding can assign a neighboring receiver.
+	[branch] if (any(owned_texel != first_sample_texel))
+		start_depth = SampleShadowDepth(inParameters, owned_texel);
 
 	if (start_depth == 0.0 || start_depth == 1.0)
 		return;
+
+	half depth_thickness_scale = max(abs(inParameters.FarDepthValue - start_depth), kDepthThicknessFloor);
 
 	float cullFade = 1.0;
 	if (inParameters.VRCullDistance > 0.0) {
@@ -420,9 +413,9 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	// All values in the LDS sample list are scaled by 1.0 / sample_distance, such that all light directions become parallel.
 	// The multiply by sample_distance[0] here is to compensate for the projection divide in the data.
 	// The 1.0 / inParameters.SurfaceThickness is to adjust user selected thickness. So a 0.5% thickness will scale depth values from [0,1] to [0,200]. The shadow window is always 1 wide.
-	// 1.0 / depth_thickness_scale[0] is because SurfaceThickness is percentage of remaining depth between the sample and the far clip - not a percentage of the full depth range.
+	// 1.0 / depth_thickness_scale is because SurfaceThickness is percentage of remaining depth between the sample and the far clip - not a percentage of the full depth range.
 	// The min() function is to make sure the window is a minimum width when very close to the light. The +direction term will bias the result so the pixel at the very center of the light is either fully lit or shadowed
-	SSS_COORD depth_scale = min(sample_distance[0] + direction, 1.0 / inParameters.SurfaceThickness) * sample_distance[0] / depth_thickness_scale[0];
+	SSS_COORD depth_scale = min(sample_distance[0] + direction, 1.0 / inParameters.SurfaceThickness) * sample_distance[0] / depth_thickness_scale;
 
 	start_depth = start_depth * depth_scale - z_sign;
 

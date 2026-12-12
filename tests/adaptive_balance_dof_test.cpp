@@ -18,11 +18,11 @@
 namespace REX
 {
 	template <class Enum, class Storage>
-	struct EnumSet
+	struct TEnumSet
 	{
 		Storage value{};
-		EnumSet() = default;
-		EnumSet(Enum a_value) : value(static_cast<Storage>(a_value)) {}
+		TEnumSet() = default;
+		TEnumSet(Enum a_value) : value(static_cast<Storage>(a_value)) {}
 		Storage underlying() const { return value; }
 	};
 }

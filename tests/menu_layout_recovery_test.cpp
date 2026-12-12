@@ -127,6 +127,7 @@ struct Menu
 	std::unordered_set<uint32_t> _comboFiredKeys;
 	void EnsureSettingsDirtyBaseline() { baseline = true; }
 	void RequestSettingsDirtyCheck() { dirty = true; }
+	void RequestThemeDirtyCheck() { dirty = true; }
 	void OpenMenu(bool cancel)
 	{
 		open = true;

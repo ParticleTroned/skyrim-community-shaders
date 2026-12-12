@@ -1112,7 +1112,7 @@ RWBuffer<float4> Output : register(u0);
     start.z = 1 - start.z;
     direction.z = -direction.z;
 #endif
-    Output[id.x] = GetReflectionColor(direction, start, eye, uint2(8, 8)
+    Output[id.x] = GetReflectionColor(direction, start, eye, uint2(8, 8), uint2(8, 8)
 #ifdef VR
         , 64, 6, 1
 #endif

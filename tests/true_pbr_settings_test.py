@@ -56,6 +56,7 @@ class TruePBRSettingsTests(unittest.TestCase):
         ))
         driver = r'''
 #include <nlohmann/json.hpp>
+#include "SettingsMigrations.h"
 #include "Features/Upscaling/NeuralRendering/ConfigurationSerialization.h"
 #include "Utils/Finite.h"
 #include <cstdint>

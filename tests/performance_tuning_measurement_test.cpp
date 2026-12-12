@@ -2,6 +2,7 @@
 #include "Menu/PerformanceTuningStatistics.h"
 #include "Utils/FlatFrameTiming.h"
 #include "Utils/VRFrameTiming.h"
+#include "Utils/VanityCamera.h"
 
 #include <array>
 #include <chrono>
@@ -43,6 +44,13 @@ struct Feature
 };
 
 double g_costMeasurementRestartAllowedTime = 0.0;
+Util::VanityCameraSuppressionLease::~VanityCameraSuppressionLease() = default;
+Util::VanityCameraSuppressionLease::Status Util::VanityCameraSuppressionLease::GetStatus() const
+{
+	return Status::Active;
+}
+// Measurement cases begin after camera admission; lease ownership is tested separately.
+Util::VanityCameraSuppressionLease g_featureCostVanityCameraSuppression;
 #include "performance_tuning_measurement_under_test.h"
 #include "vr_live_sampler_under_test.h"
 

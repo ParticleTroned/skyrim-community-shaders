@@ -34,6 +34,7 @@ class ReverseZSettingsMutationTests(unittest.TestCase):
         ))
         driver = r'''
 #include <nlohmann/json.hpp>
+#include <array>
 #include "FeatureSettingsScope.h"
 #include "Utils/UIPreferences.h"
 #include <functional>
@@ -48,6 +49,14 @@ void Require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 namespace logger { template<class... Args> void warn(Args&&...) {} }
+struct Feature {
+    std::string name;
+    const std::string& GetName() const { return name; }
+    static auto GetFeatureList() {
+        static Feature vr{"VR"}, reverseZ{"Reverse Z"}, unrelated{"Unrelated"};
+        return std::array{&vr, &reverseZ, &unrelated};
+    }
+};
 struct Menu {
     json settingsDirtyBaseline = json::object();
     json pendingUIPreferences = json::object();

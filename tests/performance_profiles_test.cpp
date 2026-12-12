@@ -120,7 +120,7 @@ void TestAutomaticPresets()
 	vrUser.choices["presets"]["ScreenSpaceGI"] = "AO + GI";
 	Require(vrUser.Resolve(true)["presets"]["ScreenSpaceGI"] == "AO + GI", "explicit feature choices remain independent of the base");
 	StreamingTextures::Options options;
-	options.maximumSize = 2048;
+	options.maximumSize = 1024;
 	options.excludedPaths = StreamingTextures::PathExclusions({ "textures\\test.dds" });
 	auto qualityWith16GiB = hardware;
 	qualityWith16GiB.textureMemory = Tier::Balanced;
@@ -133,9 +133,12 @@ void TestAutomaticPresets()
 		for (const auto name : Util::Hardware::TierNames) {
 			const auto preset = StreamingTextures::MakePreset(name, hardware, options);
 			StreamingTextures::ValidateOptions(preset.options);
-			Require(preset.options.maximumReducedTextures == 0 && preset.options.maximumSize == options.maximumSize &&
+			Require(preset.options.maximumReducedTextures == 0 && preset.options.maximumSize == 0 &&
 						preset.options.excludedPaths == options.excludedPaths,
-				"quality presets retain exclusions and load limits, with automatic admission");
+				"quality presets clear a prior size cap and retain exclusions, with automatic admission");
+			Require(TextureStreamingPolicy::DesiredDrop(4096, 13, 4096.0, preset.maximumDrop, preset.options.minimumSize) == 0 &&
+						TextureStreamingPolicy::CappedDrop(4096, 4096, 13, preset.options.maximumSize) == 0,
+				"preset distance and cap policies must allow original detail when needed up close");
 			Require(preset.modes.continuous == (name != "Quality") && preset.modes.onPressure == (name == "Quality"),
 				"Quality streams under pressure only; Performance and Balanced stream continuously");
 			Require(preset.options.ramCacheMiB == (ram >= 64 ? 4096u : ram >= 32 ? 2048u :
@@ -143,6 +146,15 @@ void TestAutomaticPresets()
 																				   512u),
 				"cache capacity follows host RAM");
 			Require(name != "Performance" || preset.categories.Allows(StreamingTextures::KnownCategories), "Performance must enable all validated streaming coverage");
+			const auto distantDrop = [&](std::uint32_t category) {
+				return preset.categories.Allows(category) ? TextureStreamingPolicy::DesiredDrop(4096, 13, 1.0, preset.maximumDrop,
+																StreamingTextures::MinimumSizeForCategories(preset.options, category)) :
+				                                            0u;
+			};
+			Require(distantDrop(0) == (name == "Quality" ? 2u : 3u) &&
+						distantDrop(StreamingTextures::Characters) == (name == "Performance" ? 2u : 0u) &&
+						distantDrop(StreamingTextures::Clothing) == (name == "Quality" ? 0u : 2u),
+				"distance streaming retains 512 world detail and 1K actor detail, with Quality and protected categories unchanged");
 		}
 	}
 	Feature sky("Skylighting"), streaming("TextureStreaming");

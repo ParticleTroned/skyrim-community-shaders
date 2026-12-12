@@ -16,7 +16,7 @@ namespace StreamingTextures
 		unsigned maximumDrop = 6;
 	};
 
-	/** Quality presets leave exclusions, the master switch and load-time size limits alone. */
+	/** Distance-focused presets allow original close-up detail and preserve exclusions and the master switch. */
 	inline QualityPreset MakePreset(std::string_view name, const Util::Hardware::Assessment& hardware, const Options& current)
 	{
 		if (std::ranges::find(Util::Hardware::TierNames, name) == Util::Hardware::TierNames.end())
@@ -24,13 +24,14 @@ namespace StreamingTextures
 		QualityPreset result;
 		result.modes = { name == "Quality", name != "Quality" };
 		result.options.excludedPaths = current.excludedPaths;
-		result.options.maximumSize = current.maximumSize;
+		result.options.maximumSize = 0;
 		result.options.ramCacheMiB = PerformancePresets::RestorationCacheMiB(hardware);
 		result.options.maximumReducedTextures = 0;
 		result.options.reserveMiB = name == "Performance" ? 1024 : name == "Balanced" ? 1536 :
 		                                                                                2048;
-		result.options.minimumSize = name == "Performance" ? 256 : name == "Balanced" ? 512 :
-		                                                                                1024;
+		result.options.minimumSize = name == "Quality" ? 1024 : 512;
+		result.options.characterMinimumSize = name == "Performance" ? 1024 : 0;
+		result.options.clothingMinimumSize = name != "Quality" ? 1024 : 0;
 		result.maximumDrop = name == "Performance" ? 6 : name == "Balanced" ? 4 :
 		                                                                      3;
 		result.categories.worldObjects = true;

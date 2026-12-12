@@ -1645,9 +1645,23 @@ int main()
 		presetFeature.Configure(false, 2, Categories{}, Modes{}, presetOptions);
 		const auto originalPresetSettings = presetFeature.CapturePerformanceCostMeasurementState();
 		Require(presetFeature.ApplyPerformancePreset("Performance") && !presetFeature.state->requestedEnabled &&
-					presetFeature.state->options.maximumSize == 2048 && presetFeature.state->options.excludedPaths == presetOptions.excludedPaths &&
+					presetFeature.state->options.maximumSize == 0 && presetFeature.state->options.excludedPaths == presetOptions.excludedPaths &&
 					presetFeature.GetPerformancePresetName() == "Performance",
-			"Preset changed the master, exclusions or load-time cap");
+			"Preset must clear the size cap while preserving the master and exclusions");
+		auto manualCap = presetFeature.state->options;
+		manualCap.maximumSize = 1024;
+		presetFeature.Configure(false, presetFeature.state->maximumDrop, std::nullopt, std::nullopt, manualCap);
+		Require(presetFeature.GetPerformancePresetName().empty(), "A manual size cap must clear the preset highlight");
+		json savedManualCap;
+		presetFeature.SaveSettings(savedManualCap);
+		TextureStreaming restoredManualCap;
+		restoredManualCap.LoadSettings(savedManualCap);
+		Require(restoredManualCap.CapturePerformanceCostMeasurementState() == savedManualCap && restoredManualCap.GetPerformancePresetName().empty(),
+			"Loading saved manual settings must retain the size cap without selecting a built-in preset");
+		const auto cappedEpoch = presetFeature.state->epoch;
+		Require(presetFeature.ApplyPerformancePreset("Performance") && presetFeature.state->options.maximumSize == 0 &&
+					presetFeature.state->epoch > cappedEpoch && presetFeature.GetPerformancePresetName() == "Performance",
+			"Reapplying a preset must clear a manual cap and invalidate work admitted under it");
 		presetFeature.RestorePerformanceToggleState(originalPresetSettings);
 		Require(presetFeature.CapturePerformanceCostMeasurementState() == originalPresetSettings, "Preset rollback lost streaming settings");
 		auto invalidSnapshot = originalPresetSettings;

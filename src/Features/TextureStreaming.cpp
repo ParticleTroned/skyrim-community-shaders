@@ -3028,11 +3028,11 @@ static void DrawTextureCoverageControls(StreamingTextures::Options& options)
 	int characterMinimum = selection(options.characterMinimumSize);
 	if (Util::Widgets::Combo("Character minimum distance size", &characterMinimum, labels))
 		options.characterMinimumSize = sizeFor(characterMinimum);
-	Util::AddTooltip("Keep the longer side of distant NPC body, face and hair textures at least this large. Same as main minimum follows Minimum distance size above. Requires Characters. Maximum size takes priority.");
+	Util::AddTooltip("Distance minimum for NPC body, face and hair textures, measured on the longest side. Same as main minimum follows Minimum distance size above. Requires Characters. Maximum size takes priority.");
 	int clothingMinimum = selection(options.clothingMinimumSize);
 	if (Util::Widgets::Combo("Clothing and armor minimum distance size", &clothingMinimum, labels))
 		options.clothingMinimumSize = sizeFor(clothingMinimum);
-	Util::AddTooltip("Keep the longer side of distant NPC clothing and armor textures at least this large. Same as main minimum follows Minimum distance size above. Requires Clothing and armor. Maximum size takes priority.");
+	Util::AddTooltip("Distance minimum for NPC clothing and armor textures, measured on the longest side. Same as main minimum follows Minimum distance size above. Requires Clothing and armor. Maximum size takes priority.");
 
 	static std::array<char, StreamingTextures::PathExclusions::MaximumTextLength + 1> draft{};
 	static StreamingTextures::PathExclusions applied;
@@ -3112,9 +3112,9 @@ void TextureStreaming::DrawSettings()
 	if (!page.Is("overview"))
 		return;
 	MenuUI::FeaturePresets::Draw(*this, "TextureStreamingPresets", [](std::string_view name) -> std::string_view {
-		return name == "Performance" ? "Stream all supported texture categories with the deepest distance reduction. Best memory savings." :
-		       name == "Balanced"    ? "Retain more distant detail and protect character and height-map textures." :
-		                               "Stream only under memory pressure. Keep larger textures and protect character, clothing and terrain detail maps.";
+		return name == "Performance" ? "Always stream all supported categories. Distance minimums: 512 for world textures, 1K for characters and clothing. Resets Maximum size to Unlimited." :
+		       name == "Balanced"    ? "Always stream with a 512 world minimum and 1K clothing minimum. Protects characters and parallax surfaces. Resets Maximum size to Unlimited." :
+		                               "Stream only under memory pressure with a 1K distance minimum. Protects characters, clothing, parallax and terrain detail maps. Resets Maximum size to Unlimited.";
 	});
 	bool enabled, conflict;
 	StreamingTextures::Modes modes;
@@ -3185,7 +3185,7 @@ void TextureStreaming::DrawSettings()
 				"2K\0"
 				"4K\0"))
 			options.minimumSize = minimumSizes[selectedMinimum];
-		Util::AddTooltip("Keep the longest texture dimension at or above this size when distance streaming. Higher values preserve detail but save less VRAM. Character and clothing controls can override it; shared textures keep the larger minimum. Maximum size takes priority.");
+		Util::AddTooltip("Minimum longest-side size for distant textures. Higher values preserve detail but save less VRAM. Nearby detail restores as memory allows. Character and clothing controls can override this; shared textures keep the larger minimum. Maximum size takes priority.");
 		const auto& sizes = Policy::MaximumSizeChoices;
 		int selectedSize = static_cast<int>(std::find(sizes.begin(), sizes.end(), options.maximumSize) - sizes.begin());
 		if (Util::Widgets::Combo("Maximum size", &selectedSize,
@@ -3197,10 +3197,10 @@ void TextureStreaming::DrawSettings()
 				"4K\0"
 				"8K\0"))
 			options.maximumSize = sizes[selectedSize];
-		Util::AddTooltip("Limit the longest texture dimension even up close; lower values reduce detail. Compressed textures may stay larger to preserve valid block dimensions. Overrides distance minimums. Unlimited removes this cap but still allows distance streaming. Protected textures stay full size.");
+		Util::AddTooltip("Unlimited allows original detail up close while distance streaming still works. Fixed values cap the longest side of eligible textures even nearby and override distance minimums. Some compressed textures may remain larger. Built-in streaming presets reset this to Unlimited.");
 		Util::Widgets::SliderInt("Maximum mip levels removed", &maximum, 1, Policy::MaximumDrop, "%d", ImGuiSliderFlags_AlwaysClamp);
 		maximum = std::clamp(maximum, 1, static_cast<int>(Policy::MaximumDrop));
-		Util::AddTooltip("Remove up to this many mip levels during distance streaming. Each level halves texture width and height. Higher values can save more VRAM. Maximum size can reduce further.");
+		Util::AddTooltip("Remove up to this many mip levels as textures become distant. Each level halves texture width and height. Actual reduction follows visible detail needs and distance minimums; Maximum size can reduce further.");
 		if (modes != previousModes || options != previousOptions || maximum != previousMaximum)
 			Configure(enabled, maximum, std::nullopt, modes, options);
 	}

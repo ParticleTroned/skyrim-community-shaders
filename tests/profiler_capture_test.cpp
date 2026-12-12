@@ -5,6 +5,9 @@
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
+#ifdef DEVBENCH_BRIDGE_ENABLED
+#	include <thread>
+#endif
 
 namespace Util
 {
@@ -388,8 +391,12 @@ namespace
 		Fixture f;
 		f.Arm(Mode::Both);
 		Check(f.profiler.BeginPass("Root::Outer", false), "GPU root refused");
-		for (uint32_t index = 1; index < Profiler::kMaxTimers; ++index)
+		for (uint32_t index = 1; index < Profiler::kMaxTimers; ++index) {
 			Pass(f.profiler, "Root::Repeated");
+			// Adjacent scopes share a boundary tick, keeping even the larger ring below the duration limit.
+			--profilerTestClock;
+			--f.context.clock;
+		}
 		Pass(f.profiler, "Child::Overflow");
 		f.profiler.EndPass(false);
 		f.profiler.EndFrame(1);
@@ -669,6 +676,129 @@ namespace
 }
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
+bool BeginRenderMapSample(Profiler& profiler, std::uint64_t sequence)
+{
+	for (std::uint32_t draw = 0; draw < 128; ++draw)
+		if (profiler.ShouldSampleRenderMapDraw())
+			return profiler.BeginRenderMapDrawSample(sequence);
+	return false;
+}
+
+void RenderMapTimingResetAndDisable()
+{
+	for (bool stopBeforeReset : { false, true }) {
+		Fixture f;
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(0);
+		Check(BeginRenderMapSample(f.profiler, 100), "reset case did not admit its sample");
+		f.profiler.EndPass(false);
+		f.profiler.EndFrame(1);
+		f.context.pending = true;
+		Check(f.profiler.GetPendingRenderMapEventTimingCount() == 1, "sample was not tracked before reset");
+		if (stopBeforeReset)
+			f.profiler.SetRenderMapTimingCapture(false);
+		f.profiler.SetUserEnabled(false);
+		f.profiler.ClearTimers();
+		Check(f.profiler.GetPendingRenderMapEventTimingCount() == 0, "history reset stranded discarded sample queries");
+		if (!stopBeforeReset)
+			f.profiler.SetRenderMapTimingCapture(false);
+		Check(f.profiler.IsRenderMapTimingDrained(), "reset capture did not complete its drain");
+		Profiler::RenderMapTimingSnapshot snapshot;
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot) && snapshot.eventTimings.size() == 1,
+			"reset lost the discarded sample's event identity");
+		Check(snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kQueryUnavailable,
+			"discarded timing still claims a pending or observed query");
+		f.profiler.FinishRenderMapTimingDrain();
+		f.context.pending = false;
+		f.Drain(2);
+		Check(f.profiler.GetPendingRenderMapEventTimingCount() == 0, "reset sample count was decremented twice");
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(10);
+		Check(BeginRenderMapSample(f.profiler, 200), "history reset prevented the next capture");
+		f.profiler.EndPass(false);
+		f.profiler.EndFrame(11);
+		f.profiler.SetRenderMapTimingCapture(false);
+		f.Drain(12);
+		Check(f.profiler.IsRenderMapTimingDrained(), "replacement capture failed to drain");
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot) && snapshot.eventTimings.size() == 1 &&
+				  snapshot.eventTimings.front().eventSequence == 200 &&
+				  snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kObserved,
+			"replacement capture inherited stale timing state");
+		f.profiler.FinishRenderMapTimingDrain();
+	}
+
+	for (bool clearOpenScope : { false, true }) {
+		Fixture f;
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(0);
+		Check(BeginRenderMapSample(f.profiler, 300), "open-scope case did not admit its sample");
+		if (clearOpenScope) {
+			f.profiler.EndPass(false);
+			f.profiler.EndFrame(1);
+			Check(BeginRenderMapSample(f.profiler, 400), "second frame did not admit its open sample");
+		}
+		f.profiler.SetUserEnabled(false);
+		if (clearOpenScope)
+			f.profiler.ClearTimers();
+		Check(f.profiler.GetPendingRenderMapEventTimingCount() == 1, "reset did not retain only the open frame's sample");
+		f.profiler.SetRenderMapTimingCapture(false);
+		Check(!f.profiler.IsRenderMapTimingDrained(), "an open sample was reported drained");
+		f.profiler.EndPass(false);
+		f.profiler.EndFrame(2);
+		f.Drain(3);
+		Check(f.profiler.IsRenderMapTimingDrained(), "UI disable stranded an open sample");
+		Profiler::RenderMapTimingSnapshot snapshot;
+		Check(f.profiler.CopyRenderMapTimingSnapshot(snapshot) && snapshot.eventTimings.size() == (clearOpenScope ? 2 : 1),
+			"UI disable lost the open sample");
+		if (clearOpenScope)
+			Check(snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kQueryUnavailable,
+				"reset did not retire the earlier frame's sample");
+		Check(snapshot.eventTimings.back().status == (clearOpenScope ?
+															 Profiler::RenderMapEventTimingStatus::kInvalidDuration :
+															 Profiler::RenderMapEventTimingStatus::kObserved),
+			"open sample did not resolve with the expected availability");
+		f.profiler.FinishRenderMapTimingDrain();
+	}
+}
+
+void RenderMapTimingDrainPublishesCompleteSnapshot()
+{
+	for (std::uint32_t iteration = 0; iteration < 16; ++iteration) {
+		Fixture f;
+		f.profiler.SetUserEnabled(false);
+		f.profiler.SetRenderMapTimingCapture(true);
+		f.profiler.EndFrame(0);
+		Check(BeginRenderMapSample(f.profiler, 100), "publication case did not admit its sample");
+		f.profiler.EndPass(false);
+		for (std::uint32_t timer = 0; timer < 128; ++timer)
+			Pass(f.profiler, "Publication::" + std::to_string(timer));
+		f.profiler.EndFrame(1);
+		f.profiler.SetRenderMapTimingCapture(false);
+		std::atomic_bool readerReady{ false };
+		bool copied = false;
+		Profiler::RenderMapTimingSnapshot snapshot;
+		std::jthread reader([&](std::stop_token stop) {
+			readerReady.store(true, std::memory_order_release);
+			while (!stop.stop_requested() && !f.profiler.IsRenderMapTimingDrained())
+				std::this_thread::yield();
+			if (f.profiler.IsRenderMapTimingDrained()) {
+				copied = f.profiler.CopyRenderMapTimingSnapshot(snapshot);
+				f.profiler.FinishRenderMapTimingDrain();
+			}
+		});
+		while (!readerReady.load(std::memory_order_acquire))
+			std::this_thread::yield();
+		f.Drain(2);
+		reader.request_stop();
+		reader.join();
+		Check(copied && snapshot.profilerFrame == 1 && snapshot.gpuFrameValid && snapshot.timers.size() == 129,
+			"drained reader observed an incomplete timing snapshot header");
+		Check(snapshot.eventTimings.size() == 1 &&
+				  snapshot.eventTimings.front().status == Profiler::RenderMapEventTimingStatus::kObserved,
+			"drained reader observed incomplete event results");
+	}
+}
+
 	void RenderMapTimingCaptureAndDrawBudget()
 	{
 		Fixture f;
@@ -727,6 +857,8 @@ int main()
 		RefusedGpuFrameStaysClosed();
 		InvalidGpuAndOpenScopeReset();
 #ifdef DEVBENCH_BRIDGE_ENABLED
+		RenderMapTimingResetAndDisable();
+		RenderMapTimingDrainPublishesCompleteSnapshot();
 		RenderMapTimingCaptureAndDrawBudget();
 #endif
 		std::cout << "Profiler capture regression cases passed\n";

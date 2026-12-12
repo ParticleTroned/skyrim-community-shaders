@@ -386,6 +386,9 @@ private:
 		std::vector<uint32_t> activeDetailStack;
 		uint32_t activeCount = 0;
 		uint32_t detailCount = 0;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		std::uint32_t pendingRenderMapEventTimings = 0;
+#endif
 		uint32_t capturedFrame = 0;
 		uint64_t captureSessionId = 0;
 		bool capturedCpu = false;
@@ -433,6 +436,11 @@ private:
 	CaptureMode activeCaptureMode = CaptureMode::None;
 	std::atomic<uint64_t> gpuCaptureEpoch{ 0 };
 #ifdef DEVBENCH_BRIDGE_ENABLED
+	bool IsRenderMapTimingCaptureActive() const noexcept
+	{
+		return renderMapTimingCapture.load(std::memory_order_acquire);
+	}
+	void DiscardRenderMapFrameTimings(FrameQueries& frame);
 	static constexpr std::uint32_t kMaximumRenderMapEventTimings = 4800;
 	std::atomic_bool renderMapTimingCapture{ false };
 	std::atomic_bool renderMapTimingDrain{ false };
@@ -442,6 +450,11 @@ private:
 	bool renderMapTimingSnapshotAvailable = false;
 	std::uint32_t renderMapDrawOrdinal = 0;
 	std::uint32_t renderMapDrawSamples = 0;
+#else
+	static constexpr bool IsRenderMapTimingCaptureActive() noexcept
+	{
+		return false;
+	}
 #endif
 	uint64_t nextGpuCaptureEpoch = 0;
 	mutable std::mutex externalGpuMutex;

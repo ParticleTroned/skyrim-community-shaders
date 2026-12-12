@@ -100,25 +100,6 @@ float2 SpatioTemporalNoise(uint2 pixCoord, uint temporalIndex)  // without TAA, 
 	return srcNoise.Load(uint3(noiseCoord, 0));
 }
 
-// [Walter et al. 2007, "Microfacet models for refraction through rough surfaces"]
-float GetNormalDistributionFunctionGGX(float roughness, float NdotH)
-{
-	float a = roughness * roughness;
-	float a2 = a * a;
-	float d = max((NdotH * a2 - NdotH) * NdotH + 1, 1e-5);
-	return a2 / (Math::PI * d * d);
-}
-
-// [Heitz 2014, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs"]
-float GetVisibilityFunctionSmithJointApprox(float roughness, float NdotV, float NdotL)
-{
-	float a = roughness * roughness;
-	float visSmithV = NdotL * (NdotV * (1 - a) + a);
-	float visSmithL = NdotV * (NdotL * (1 - a) + a);
-	float vis = visSmithV + visSmithL;
-	return vis > 0 ? (0.5 / vis) : 0;
-}
-
 uint HorizonBitmask(float2 angleRange)
 {
 	uint firstBit = (uint)round(saturate(angleRange.x) * 32.0);
@@ -190,9 +171,6 @@ void CalculateGI(
 
 	const float3 pixCenterPos = ScreenToViewPosition(normalizedScreenPos, viewspaceZ, eyeIndex);
 	const float3 viewVec = normalize(-pixCenterPos);
-#ifdef GI_SPECULAR
-	const float NoV = clamp(dot(viewVec, viewspaceNormal), 1e-5, 1);
-#endif
 
 #ifdef ADAPTIVE_SAMPLING
 	{
@@ -370,7 +348,7 @@ void CalculateGI(
 #	endif
 
 				if (checkGI) {
-					float giBoost = 4.0 * Math::PI * (1 + GIDistanceCompensation * smoothstep(0, GICompensationMaxDist, s * EffectRadius));
+					float giBoost = 1 + GIDistanceCompensation * smoothstep(0, GICompensationMaxDist, s * EffectRadius);
 
 					// IL
 #	ifdef CENTER_FULL_PASS
@@ -392,23 +370,16 @@ void CalculateGI(
 #	else
 						sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb;
 #	endif
-						sampleRadiance *= frontBackMult * giBoost * countbits(validBits) * 0.03125;
-						sampleRadiance = max(sampleRadiance, 0);
+						sampleRadiance *= frontBackMult * giBoost;
+						float3 diffuseRadiance = max(sampleRadiance * (4.0 * Math::PI * 0.03125) * countbits(validBits), 0);
 
-						float3 sampleRadianceYCoCg = Color::RGBToYCoCg(sampleRadiance);
+						float3 sampleRadianceYCoCg = Color::RGBToYCoCg(diffuseRadiance);
 						radianceY += sampleRadianceYCoCg.r * SphericalHarmonics::Evaluate(sampleHorizonVecWS);
 						radianceCoCg += sampleRadianceYCoCg.gb;
 
 #	ifdef GI_SPECULAR
-						// thank u Olivier!
-						float NoH = clamp(dot(viewspaceNormal, normalize(viewVec + sampleHorizonVec)), 1e-2, 1);
-						float NoL = clamp(dot(viewspaceNormal, sampleHorizonVec), 1e-2, 1);
-
-						float3 specularRadiance = sampleRadiance * countbits(overlappedBitsSpecular) * 0.03125;
-						specularRadiance *= GetNormalDistributionFunctionGGX(roughness, NoH) * GetVisibilityFunctionSmithJointApprox(roughness, NoV, NoL);
-						specularRadiance = max(0, specularRadiance);
-
-						radianceSpecular += specularRadiance;
+						// Lobe coverage normalizes specular once; composite reflectance supplies the BRDF.
+						radianceSpecular += max(sampleRadiance * countbits(overlappedBitsSpecular) * 0.03125, 0);
 #	endif
 					}
 				}

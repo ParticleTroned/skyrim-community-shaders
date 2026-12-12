@@ -79,6 +79,11 @@ namespace Util
 		HRESULT& a_result,
 		ShaderCompileTiming* a_timing = nullptr);
 
+	/** Validate and prepare reusable disk bytecode without a device shader object. Requires active cache reuse; queued disk writes may still be pending. */
+	bool PrecacheShader(const wchar_t* path,
+		const std::vector<std::pair<const char*, const char*>>& defines,
+		const char* profile, const char* entry = "main");
+
 	/** Permit standalone retries without retaining failures from pre-reset attempts. */
 	void ClearShaderCompileFailures();
 }

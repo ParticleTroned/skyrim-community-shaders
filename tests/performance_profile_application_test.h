@@ -26,6 +26,7 @@ namespace REL
 struct Feature
 {
 	std::string name;
+	std::string automaticPresetOverride;
 	bool loaded = true, sceneOwned = false, rejectToggle = false, measurable = true, profileToggle = true, presetEnables = false;
 	bool inMenu = true;
 	int loadFailures = 0, restoreFailures = 0, restores = 0, toggleFailures = 0;
@@ -97,6 +98,7 @@ struct Feature
 		const auto preset = settings["preset"].get<std::string>();
 		return std::ranges::find(names, preset) == names.end() ? std::string{} : preset;
 	}
+	std::string_view ResolveAutomaticPerformancePreset(std::string_view a_name) const { return automaticPresetOverride.empty() ? a_name : std::string_view(automaticPresetOverride); }
 	bool ApplyPerformancePreset(std::string_view a_name)
 	{
 		settings["preset"] = a_name;

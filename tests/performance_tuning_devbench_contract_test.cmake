@@ -492,4 +492,20 @@ assert_performance_feature_contract(
     "bool UIntCheckbox(const char* a_label, unsigned int& a_value)"
 )
 
+foreach(_ssgi_contract IN ITEMS
+    "ssgi_resources"
+    "SetGIResourcesRequested"
+    "SetGIEnabled"
+    "requestedResources"
+    "activeResources"
+    "restartRequired"
+    "giReady"
+    "ApplyFeatureSettingsTransaction"
+)
+    string(FIND "${_bridge}" "${_ssgi_contract}" _ssgi_position)
+    if(_ssgi_position EQUAL -1)
+        message(FATAL_ERROR "SSGI resource contract is missing: ${_ssgi_contract}")
+    endif()
+endforeach()
+
 message(STATUS "Performance-tuning DevBench contract is coherent")

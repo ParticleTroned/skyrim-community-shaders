@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from itertools import product
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
@@ -193,6 +194,52 @@ class ShaderCompileIdentityTests(unittest.TestCase):
         disabled = standalone.release_requests("SE", {})
         self.assertFalse(any(task["source"].startswith("DynamicCubemaps/") for task in disabled))
         self.assertFalse(any(task["source"].startswith("ScreenSpaceGI/") for task in disabled))
+
+    def test_ssgi_cache_covers_runtime_shader_requests(self) -> None:
+        source = (REPO / "src/Features/ScreenSpaceGI.cpp").read_text(encoding="utf-8")
+        source = source.split("bool ScreenSpaceGI::CompileComputeShaders(", 1)[1].split("const auto compileShader", 1)[0]
+        # Read the actual compile descriptors, including defaulted flags, so a
+        # runtime pass or macro change cannot silently escape the packaged cache.
+        lines = [line for line in source.splitlines() if "{ &" in line and "optionalShaderInfos" not in line]
+        defaults = [value == "true" for value in re.findall(r'bool include\w+Defines = (true|false);', source)]
+        self.assertEqual(len(defaults), 4, "Update cache coverage for new runtime descriptor flags")
+        recipes = []
+        for line in lines:
+            match = re.search(r'\{\s*&\w+,\s*"([^"]+)",\s*(\{(?:[^{}]|\{[^{}]*\})*\})([^}]*)}', line)
+            self.assertIsNotNone(match, line)
+            filename, defines, flags = match.groups()
+            macros = re.findall(r'"([^"]+)"\s*,\s*"([^"]*)"', defines)
+            values = [token.strip() for token in flags.split(",") if token.strip()]
+            self.assertTrue(all(value in {"true", "false"} for value in values), line)
+            flags = defaults.copy()
+            flags[:len(values)] = [value == "true" for value in values]
+            recipes.append((filename, macros, flags))
+        self.assertGreater(len(recipes), 20)
+        for runtime in ("SE", "VR"):
+            inventory = {(task["source"], standalone.serialize_defines(task["defines"]))
+                         for task in standalone.release_requests(runtime, {"ScreenSpaceGI": True})}
+            for resolution, temporal, adaptive, gi in product((None, "HALF_RES", "QUARTER_RES"), (False, True), (False, True), (False, True)):
+                for filename, macros, flags in recipes:
+                    if runtime == "SE" and ("FRAMEBUFFER", "") in macros:
+                        continue
+                    defines = list(macros) + [("COMPUTESHADER", ""), ("WINPC", ""), ("DX11", "")]
+                    if runtime == "VR":
+                        defines.append(("VR", ""))
+                    for enabled, flag, macro in zip((resolution is not None, temporal, gi, adaptive), flags,
+                                                   (resolution, "TEMPORAL_DENOISER", "GI", "ADAPTIVE_SAMPLING")):
+                        if enabled and flag:
+                            defines.append((macro, ""))
+                    expected = ("ScreenSpaceGI/" + filename, standalone.serialize_defines(defines))
+                    self.assertIn(expected, inventory, (runtime, resolution, temporal, adaptive, gi))
+            for ao_only, interior in product((False, True), (False, True)):
+                macros = [("SSGI", ""), ("COMPUTESHADER", ""), ("WINPC", ""), ("DX11", "")]
+                if runtime == "VR":
+                    macros += [("VR", ""), ("FRAMEBUFFER", "")]
+                if ao_only:
+                    macros.append(("SSGI_AO_ONLY", ""))
+                if interior:
+                    macros.append(("INTERIOR", ""))
+                self.assertIn(("DeferredCompositeCS.hlsl", standalone.serialize_defines(macros)), inventory)
 
     def test_standalone_depth_conventions_have_disjoint_cache_keys(self) -> None:
         for runtime in ("SE", "VR"):

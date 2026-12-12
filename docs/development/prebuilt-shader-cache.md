@@ -35,7 +35,22 @@ runtime keys, compiler flags and macro serialization. Its inventory covers
 Dynamic Cubemaps, lighting, Basic/Advanced grass collision, grass culling, skylighting, terrain,
 subsurface scattering, volumetric shadows, sharpening, deferred composition and shared
 depth/menu helpers. SSGI includes all three resolutions and AO/GI resource
-modes with each runtime's default temporal/adaptive policy. Screen-space
+modes with temporal denoising and adaptive sampling both on and off in SE/AE
+and VR. The cache holds both families regardless of the runtime's active GPU
+resource profile; it does not allocate GI textures. VR defaults to AO-only
+resources and SE/AE to full AO+GI resources. Resource changes take effect after
+saving settings and restarting, including across render-target rebuilds. AO
+effect presets retain the resource choice; Automatic respects an explicit
+AO-only choice. Explicit GI presets request full resources. Matching cached
+variants avoid HLSL compilation, but still require shader object creation.
+The initial in-game resource setup also prepares this bounded AO/GI inventory
+and both interior/exterior compositors in the disk cache, without creating
+inactive GPU shader objects or GI textures. This can lengthen the first startup
+without a compatible prebuilt cache. It runs once per session, not on resource
+rebuilds or ordinary settings edits. Disabled cache reuse and experimental variants retain on-demand compilation.
+Startup preparation skips disabled reuse, validates bytecode stage/model without
+creating device shader objects, and retains the existing asynchronous persistence
+policy. A write failure still leaves the normal compile-on-miss fallback. Screen-space
 shadow coverage includes VR per-eye sample counts 1–128 and desktop counts
 8–256 in steps of eight. Custom settings outside this inventory, experimental
 SSGI variants, custom defines and developer shaders compile on demand.

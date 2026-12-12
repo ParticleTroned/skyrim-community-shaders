@@ -152,6 +152,8 @@ public:
 	virtual std::vector<std::string> GetPerformancePresetNames() const { return {}; }
 	virtual std::string GetPerformancePresetName() const { return {}; }
 	virtual bool ApplyPerformancePreset(std::string_view) { return false; }
+	/** Constrain an automatic selection to the feature's explicit resource preferences. */
+	virtual std::string_view ResolveAutomaticPerformancePreset(std::string_view name) const { return name; }
 	virtual bool HasPerformanceSettings() const { return false; }
 	virtual void DrawPerformanceSettings(bool a_advanced) { (void)a_advanced; }
 	virtual json CapturePerformanceSettingsState() const { return CapturePerformanceCostMeasurementState(); }

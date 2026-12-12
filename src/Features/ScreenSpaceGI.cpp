@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <d3d11_1.h>
+#include <set>
 #include <tuple>
 
 #include "Deferred.h"
@@ -21,6 +22,7 @@
 #include "Util.h"
 #include "Utils/D3D.h"
 #include "Utils/RenderExtent.h"
+#include "Utils/ShaderDefines.h"
 #include "Utils/UI.h"
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -231,7 +233,6 @@ namespace
 		a_settings.AOPower = 1.8f;
 		a_settings.EnableBlur = false;
 		a_settings.EnableTemporalDenoiser = false;
-		a_settings.ResourceProfile = ScreenSpaceGI::kResourceProfileAOOnly;
 		DisableGIEffects(a_settings);
 	}
 
@@ -259,7 +260,6 @@ namespace
 		       a_settings.ResolutionMode == 0 &&
 		       a_settings.NumSlices == 3 &&
 		       a_settings.NumSteps == 6 &&
-		       a_settings.ResourceProfile == ScreenSpaceGI::kResourceProfileAOOnly &&
 		       !a_settings.EnableGI &&
 		       !a_settings.EnableExperimentalSpecularGI &&
 		       !a_settings.EnableBlur &&
@@ -427,6 +427,50 @@ bool ScreenSpaceGI::ApplyPerformancePreset(std::string_view a_name)
 	return true;
 }
 
+std::string_view ScreenSpaceGI::ResolveAutomaticPerformancePreset(std::string_view a_name) const
+{
+	return settings.ResourceProfile == kResourceProfileAOOnly ? "AO only" : a_name;
+}
+
+void ScreenSpaceGI::SetGIEnabled(bool a_enabled)
+{
+	const bool previousGI = IsGIActive();
+	const bool previousSpecularGI = IsSpecularGIActive();
+	if (a_enabled) {
+		settings.ResourceProfile = kResourceProfileFullGI;
+		settings.EnableGI = true;
+	} else {
+		DisableGIEffects(settings);
+	}
+	recompileFlag |= previousGI != IsGIActive() || previousSpecularGI != IsSpecularGIActive();
+}
+
+void ScreenSpaceGI::SetGIResourcesRequested(bool a_enabled)
+{
+	settings.ResourceProfile = a_enabled ? kResourceProfileFullGI : kResourceProfileAOOnly;
+	if (!a_enabled)
+		SetGIEnabled(false);
+}
+
+void ScreenSpaceGI::DrawResourceSettings()
+{
+	bool keepGIResources = settings.ResourceProfile == kResourceProfileFullGI;
+	if (Util::Widgets::Checkbox("Keep bounced lighting ready", &keepGIResources))
+		SetGIResourcesRequested(keepGIResources);
+	Util::AddTooltip("Keeps GI resources available while using AO only. Off disables GI and saves VRAM after you save settings and restart. Automatic preserves this choice.");
+}
+
+void ScreenSpaceGI::DrawResourceStatus() const
+{
+	if (!resourceProfileLatched)
+		return;
+	ImGui::Text("Active resources: %s", HasGIResources() ? "AO + GI" : "AO only");
+	if (IsResourceProfileRestartPending())
+		Util::Text::Warning(settings.ResourceProfile == kResourceProfileFullGI ?
+								"AO + GI resources requested. Save settings and restart to make GI available." :
+								"AO-only resources requested. Save settings and restart to release GI memory.");
+}
+
 void ScreenSpaceGI::DrawSettings()
 {
 	ApplyPlatformSettingOverrides(settings);
@@ -469,30 +513,20 @@ void ScreenSpaceGI::DrawSettings()
 				       name == "Reference" ? "Higher-cost reference rendering with 8 slices and 10 steps." :
 				                             "Ambient shadows and indirect lighting with 4 slices and 6 steps.";
 			});
+			DrawResourceStatus();
 		}
 		if (page.Is("coverage")) {
 			MenuUI::SectionHeading("Effects and coverage");
 
-			const int previousResourceProfile = settings.ResourceProfile;
 			{
 				MenuUI::DetailGrid controls("SSGIEffectsResources");
 				controls.Next();
 				bool enableGI = settings.EnableGI;
-				if (Util::Widgets::Checkbox("Enable indirect lighting", &enableGI)) {
-					if (enableGI) {
-						settings.ResourceProfile = kResourceProfileFullGI;
-						settings.EnableGI = true;
-					} else {
-						DisableGIEffects(settings);
-					}
-					recompileFlag = true;
-				}
-				Util::AddTooltip("Adds bounced light to ambient shadows. Turning it off keeps ambient shadows enabled.");
+				if (Util::Widgets::Checkbox("Enable indirect lighting", &enableGI))
+					SetGIEnabled(enableGI);
+				Util::AddTooltip("Adds bounced light to ambient shadows. With AO-only resources, save settings and restart to enable it. Turning it off keeps AO and the current resources.");
 				controls.Next();
-				bool keepGIResources = settings.ResourceProfile == kResourceProfileFullGI;
-				if (Util::Widgets::Checkbox("Keep bounced lighting ready", &keepGIResources))
-					settings.ResourceProfile = keepGIResources ? kResourceProfileFullGI : kResourceProfileAOOnly;
-				Util::AddTooltip("Reserves graphics memory so bounced lighting can be switched on later. Off disables bounced lighting. Save and restart to change this memory reservation.");
+				DrawResourceSettings();
 				controls.Next();
 				Util::Widgets::Checkbox("AO Interiors Only", &settings.AOInteriorsOnly);
 				Util::AddTooltip("On: soft shadows in corners and creases appear indoors only. Off: they also appear outdoors.");
@@ -509,17 +543,7 @@ void ScreenSpaceGI::DrawSettings()
 					ImGui::Text("Uses more accurate reflections of bounced light. Off uses the normal reflection treatment. Experimental: may look grainy unless quality is raised, at extra cost.");
 			}
 
-			settings.ResourceProfile = ClampResourceProfile(settings.ResourceProfile);
-			if (settings.ResourceProfile != previousResourceProfile) {
-				if (settings.ResourceProfile == kResourceProfileAOOnly)
-					DisableGIEffects(settings);
-				recompileFlag = true;
-			}
-			if (settings.EnableGI && !HasGIResources())
-				Util::Text::Warning("Full GI resources are not allocated. Restart required to allocate resources and compile GI shaders.");
-			if (IsResourceProfileRestartPending()) {
-				Util::Text::Warning("Resource profile changes require restart to allocate/free VRAM and recompile SSGI shaders.");
-			}
+			DrawResourceStatus();
 		}
 		if (page.Is("quality")) {
 			MenuUI::SectionHeading("Resolution and samples");
@@ -815,10 +839,7 @@ void ScreenSpaceGI::DrawFoveationSettings()
 	SyncResolvedSharedMaskScale(settings);
 	if (settings.EnableFoveated && featureRuntimeActive && IsRuntimeFoveatedActive(settings))
 		ImGui::TextUnformatted("SSGI FOV active");
-	if (settings.EnableGI && !HasGIResources())
-		Util::Text::Warning("Full GI resources are not allocated. Restart required to allocate resources and compile GI shaders.");
-	if (IsResourceProfileRestartPending())
-		Util::Text::Warning("Resource profile changes require restart to allocate/free VRAM and recompile SSGI shaders.");
+	DrawResourceStatus();
 }
 
 void ScreenSpaceGI::DrawPerformanceSettings(bool a_advanced)
@@ -834,22 +855,10 @@ void ScreenSpaceGI::DrawPerformanceSettings(bool a_advanced)
 
 	DrawOCUEffectFoveationSettings();
 
-	const int previousResourceProfile = settings.ResourceProfile;
 	{
 		auto guard = Util::DisableGuard(!settings.Enabled);
-		if (Util::Widgets::RadioButton("AO-only Resources", settings.ResourceProfile == kResourceProfileAOOnly)) {
-			settings.ResourceProfile = kResourceProfileAOOnly;
-		}
+		DrawResourceSettings();
 	}
-
-	settings.ResourceProfile = ClampResourceProfile(settings.ResourceProfile);
-	if (settings.ResourceProfile != previousResourceProfile) {
-		if (settings.ResourceProfile == kResourceProfileAOOnly)
-			DisableGIEffects(settings);
-		recompileFlag = true;
-	}
-	if (settings.ResourceProfile == kResourceProfileAOOnly)
-		settings.EnableGI = false;
 
 	{
 		auto guard = Util::DisableGuard(!settings.Enabled);
@@ -882,9 +891,7 @@ void ScreenSpaceGI::DrawPerformanceSettings(bool a_advanced)
 			settings.NumSteps = static_cast<uint>(std::clamp(numSteps, kNumStepsMin, kNumStepsMax));
 	}
 
-	if (IsResourceProfileRestartPending()) {
-		Util::Text::Warning("Resource profile changes require restart to allocate/free VRAM and recompile SSGI shaders.");
-	}
+	DrawResourceStatus();
 }
 
 bool ScreenSpaceGI::IsPerformanceCostMeasurementReady() const
@@ -906,14 +913,9 @@ void ScreenSpaceGI::SetPerformanceCostMeasurementEnabled(bool a_enabled)
 
 	Settings defaults{};
 	defaults.Enabled = true;
-	runtimeToggle.ReplaceSettings(settings, defaults, &Settings::Enabled);
-	settings.ResolutionMode = ClampResolutionMode(settings.ResolutionMode);
-	settings.ResourceProfile = ClampResourceProfile(settings.ResourceProfile);
-	settings.VRCullDistance = ClampVRCullDistance(settings.VRCullDistance);
-	if (!REL::Module::IsVR())
-		ResetVRSpecificSettings(settings);
-	else
-		SyncResolvedSharedMaskScale(settings);
+	defaults.ResourceProfile = settings.ResourceProfile;
+	json restored = defaults;
+	LoadSettings(restored);
 }
 
 json ScreenSpaceGI::CapturePerformanceCostMeasurementState() const
@@ -928,24 +930,15 @@ void ScreenSpaceGI::RestorePerformanceCostMeasurementState(const json& a_state)
 	if (!a_state.is_object())
 		return;
 
-	const bool wasEnabled = settings.Enabled;
-	runtimeToggle.ReplaceSettings(settings, a_state.get<Settings>(), &Settings::Enabled);
-	ClampSampleCounts(settings);
-	settings.ResolutionMode = ClampResolutionMode(settings.ResolutionMode);
-	settings.ResourceProfile = ClampResourceProfile(settings.ResourceProfile);
-	settings.VRCullDistance = ClampVRCullDistance(settings.VRCullDistance);
-	if (!REL::Module::IsVR())
-		ResetVRSpecificSettings(settings);
-	else
-		SyncResolvedSharedMaskScale(settings);
-	ClearScreenSpaceGIProfilerTimersIfDisabled(wasEnabled, settings);
+	auto restored = a_state;
+	LoadSettings(restored);
 }
 
 void ScreenSpaceGI::LoadSettings(json& o_json)
 {
 	const auto previous = settings;
 	const auto shaderConfiguration = [this] {
-		return std::tuple{ settings.EnableGI, settings.EnableExperimentalSpecularGI,
+		return std::tuple{ IsGIActive(), IsSpecularGIActive(),
 			settings.ResolutionMode, settings.EnableTemporalDenoiser, settings.EnableAdaptiveSampling,
 			settings.ExperimentalOCUEffectFoveation, HasGIResources() };
 	};
@@ -1040,7 +1033,8 @@ void ScreenSpaceGI::SetupResources()
 
 	ApplyPlatformSettingOverrides(settings);
 	const int previousActiveResourceProfile = activeResourceProfile;
-	activeResourceProfile = ClampResourceProfile(settings.ResourceProfile);
+	const bool prepareCache = !resourceProfileLatched && globals::shaderCache->IsDiskCacheActive() && globals::shaderCache->IsSkipUnchangedShaders();
+	LatchResourceProfile();
 	const bool allocateGIResources = HasGIResources();
 	if (previousActiveResourceProfile != activeResourceProfile)
 		recompileFlag = true;
@@ -1339,8 +1333,8 @@ void ScreenSpaceGI::SetupResources()
 		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, pointClampSampler.put()));
 	}
 
-	if (recompileFlag || !ShadersOK())
-		CompileComputeShaders();
+	if (prepareCache || recompileFlag || !ShadersOK())
+		CompileComputeShaders(nullptr, prepareCache);
 }
 
 void ScreenSpaceGI::SetupRenderTargetResources()
@@ -1385,7 +1379,7 @@ void ScreenSpaceGI::ClearShaderCache()
 	CompileComputeShaders();
 }
 
-bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing)
+bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing, bool a_prepareCache)
 {
 	struct ShaderCompileInfo
 	{
@@ -1417,12 +1411,13 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing)
 		shaderInfos.push_back({ &stereoSyncAOOnlyCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, false });
 		shaderInfos.push_back({ &centerStereoSyncAOOnlyCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" }, { "CENTER_DISPATCH", "" } }, false, false, false });
 	}
-	if (HasGIResources()) {
+	const auto aoShaderCount = shaderInfos.size();
+	if (HasGIResources() || a_prepareCache) {
 		shaderInfos.push_back({ &prefilterNormalCompute, "prefilterNormal.cs.hlsl", { { "GI", "" } }, true, false, false });
 		shaderInfos.push_back({ &prefilterRadianceCompute, "prefilterRadiance.cs.hlsl", {} });
 		shaderInfos.push_back({ &radianceDisoccCompute, "radianceDisocc.cs.hlsl", {} });
 		shaderInfos.push_back({ &giCompute, "gi.cs.hlsl", {}, true, true, true, true });
-		if (REL::Module::IsVR() && settings.ExperimentalOCUEffectFoveation)
+		if (HasGIResources() && REL::Module::IsVR() && settings.ExperimentalOCUEffectFoveation)
 			optionalShaderInfos.push_back({ &giOCUEffectCompute, "giOCUEffect.cs.hlsl", {}, true, true, true, true });
 		shaderInfos.push_back({ &centerGIMaskedCompute, "gi.cs.hlsl", { { "CENTER_FULL_PASS", "" } }, false, false, true, true });
 		shaderInfos.push_back({ &blurCompute, "blur.cs.hlsl", {} });
@@ -1435,32 +1430,56 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing)
 		shaderInfos.push_back({ &upsampleCompute, "upsample.cs.hlsl", {} });
 		shaderInfos.push_back({ &centerBlendCompute, "centerBlend.cs.hlsl", {}, false, false });
 	}
-	const auto compileShader = [&](ShaderCompileInfo& info) {
+	const auto buildDefines = [](const ShaderCompileInfo& info, int resolution, bool temporal, bool adaptive, bool gi, bool specular) {
+		auto defines = info.defines;
 		if (REL::Module::IsVR())
-			info.defines.push_back({ "VR", "" });
-		if (info.includeResolutionDefines) {
-			if (settings.ResolutionMode == 1)
-				info.defines.push_back({ "HALF_RES", "" });
-			if (settings.ResolutionMode == 2)
-				info.defines.push_back({ "QUARTER_RES", "" });
-		}
-		if (info.includeTemporalDefines && settings.EnableTemporalDenoiser)
-			info.defines.push_back({ "TEMPORAL_DENOISER", "" });
-		if (info.includeGIDefines && settings.EnableGI)
-			info.defines.push_back({ "GI", "" });
-		if (info.includeGIDefines && settings.EnableExperimentalSpecularGI)
-			info.defines.push_back({ "GI_SPECULAR", "" });
-		if (info.includeAdaptiveSamplingDefines && settings.EnableAdaptiveSampling)
-			info.defines.push_back({ "ADAPTIVE_SAMPLING", "" });
-		auto path = std::filesystem::path("Data\\Shaders\\ScreenSpaceGI") / info.filename;
+			defines.push_back({ "VR", "" });
+		if (info.includeResolutionDefines && (resolution == 1 || resolution == 2))
+			defines.push_back({ resolution == 1 ? "HALF_RES" : "QUARTER_RES", "" });
+		if (info.includeTemporalDefines && temporal)
+			defines.push_back({ "TEMPORAL_DENOISER", "" });
+		if (info.includeGIDefines && gi)
+			defines.push_back({ "GI", "" });
+		if (info.includeGIDefines && specular)
+			defines.push_back({ "GI_SPECULAR", "" });
+		if (info.includeAdaptiveSamplingDefines && adaptive)
+			defines.push_back({ "ADAPTIVE_SAMPLING", "" });
+		return defines;
+	};
+	if (a_prepareCache && globals::shaderCache->IsDiskCacheActive() && globals::shaderCache->IsSkipUnchangedShaders()) {
+		std::set<std::pair<std::string_view, std::string>> prepared;
+		unsigned failures = 0;
+		for (int resolution = 0; resolution < 3; ++resolution)
+			for (bool temporal : { false, true })
+				for (bool adaptive : { false, true })
+					for (bool gi : { false, true })
+						for (const auto& info : shaderInfos) {
+							const auto defines = buildDefines(info, resolution, temporal, adaptive, gi, false);
+							std::vector<D3D_SHADER_MACRO> macros;
+							for (const auto& [name, value] : defines)
+								macros.push_back({ name, value });
+							if (!prepared.emplace(info.filename, Util::ShaderDefines::Serialize(macros)).second)
+								continue;
+							const auto path = std::filesystem::path("Data/Shaders/ScreenSpaceGI") / info.filename;
+							if (!Util::PrecacheShader(path.c_str(), defines, "cs_5_0"))
+								++failures;
+						}
+		if (failures)
+			logger::warn("SSGI startup shader cache: {} variants unavailable; matching requests will retry on demand", failures);
+		else
+			logger::info("SSGI startup shader cache: prepared {} AO/GI variants; disk writes may still be pending", prepared.size());
+	}
+	if (a_prepareCache && !recompileFlag && RequiredShadersOK())
+		return true;
+	if (!HasGIResources())
+		shaderInfos.resize(aoShaderCount);
+	const auto compileShader = [&](const ShaderCompileInfo& info) {
+		const auto defines = buildDefines(info, settings.ResolutionMode, settings.EnableTemporalDenoiser,
+			settings.EnableAdaptiveSampling, IsGIActive(), IsSpecularGIActive());
+		const auto path = std::filesystem::path("Data/Shaders/ScreenSpaceGI") / info.filename;
 		winrt::com_ptr<ID3D11ComputeShader> shader;
 		shader.attach(reinterpret_cast<ID3D11ComputeShader*>(
-			Util::CompileShader(
-				path.c_str(),
-				info.defines,
-				"cs_5_0",
-				"main",
-				a_timing)));
+			Util::CompileShader(path.c_str(), defines, "cs_5_0", "main", a_timing)));
 		return shader;
 	};
 

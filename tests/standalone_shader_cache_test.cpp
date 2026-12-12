@@ -211,7 +211,7 @@ namespace SIE
 namespace
 {
 	bool injectSizedError = false;
-	bool injectAllocationFailure = false, injectInvalidBytecode = false;
+	bool injectAllocationFailure = false, injectInvalidBytecode = false, injectWrongStage = false;
 	unsigned compilerCalls = 0;
 	const D3D_SHADER_MACRO* lastCompilerMacros = nullptr;
 	ID3DInclude* lastCompilerIncludes = nullptr;
@@ -229,6 +229,10 @@ namespace
 			assert(SUCCEEDED(D3DCreateBlob(4, blob)));
 			std::memset((*blob)->GetBufferPointer(), 0, 4);
 			return S_OK;
+		}
+		if (injectWrongStage) {
+			constexpr auto compute = "[numthreads(1,1,1)] void main() {}";
+			return D3DCompile(compute, std::strlen(compute), "wrong-stage", nullptr, nullptr, "main", "cs_5_0", flags, 0, blob, errors);
 		}
 		if (!injectSizedError)
 			return D3DCompileFromFile(path, macros, include, entry, target, flags, flags2, blob, errors);
@@ -716,6 +720,39 @@ int main()
 	assert(!Util::CompileShader(L"Data/Shaders/test.hlsl", defines, "ps_5_0"));
 	std::filesystem::remove("Data/Shaders/test.hlsl");
 	assert(!Util::CompileShader(L"Data/Shaders/test.hlsl", defines, "ps_5_0"));
+	Write("Data/Shaders/precache.hlsl", "float4 main() : SV_Target { return 1; }");
+	const auto beforePrecache = compilerCalls;
+	assert(Util::PrecacheShader(L"Data/Shaders/precache.hlsl", defines, "ps_5_0"));
+	assert(compilerCalls == beforePrecache + 1);
+	assert(Util::PrecacheShader(L"Data/Shaders/precache.hlsl", defines, "ps_5_0"));
+	assert(compilerCalls == beforePrecache + 1);
+	winrt::com_ptr<ID3D11DeviceChild> fromPrecache;
+	fromPrecache.attach(Util::CompileShader(L"Data/Shaders/precache.hlsl", defines, "ps_5_0"));
+	assert(fromPrecache && compilerCalls == beforePrecache + 1);
+	assert(!Util::PrecacheShader(nullptr, defines, "ps_5_0"));
+	assert(!Util::PrecacheShader(L"Data/Shaders/missing.hlsl", defines, "ps_5_0"));
+	for (auto* policy : { &cache.enabled, &cache.held, &cache.skipUnchanged }) {
+		const bool previous = *policy;
+		*policy = !previous;
+		const auto callsBeforePolicy = compilerCalls;
+		assert(!Util::PrecacheShader(L"Data/Shaders/precache.hlsl", defines, "ps_5_0"));
+		assert(compilerCalls == callsBeforePolicy);
+		*policy = previous;
+	}
+	// Force the direct-compile boundary, then reject corrupt or wrong-stage bytes without persisting them.
+	const auto previousCompilerIdentity = BuildProvenance::compilerIdentity;
+	BuildProvenance::compilerIdentity.clear();
+	Write("Data/Shaders/precache-invalid.hlsl", "float4 main() : SV_Target { return 2; }");
+	const auto writesBeforeInvalid = SIE::writes;
+	injectInvalidBytecode = true;
+	assert(!Util::PrecacheShader(L"Data/Shaders/precache-invalid.hlsl", defines, "ps_5_0"));
+	injectInvalidBytecode = false;
+	injectWrongStage = true;
+	assert(!Util::PrecacheShader(L"Data/Shaders/precache-invalid.hlsl", defines, "ps_5_0"));
+	injectWrongStage = false;
+	assert(SIE::writes == writesBeforeInvalid);
+	assert(Util::PrecacheShader(L"Data/Shaders/precache-invalid.hlsl", defines, "ps_5_0"));
+	BuildProvenance::compilerIdentity = previousCompilerIdentity;
 	VerifyExactBytecodeConsumer(cache, device.get());
 	VerifyGrassSignature();
 	std::cout << "Standalone shader cache: real compiler/WARP, warm reuse, identities, source/include edits, policies, corruption, atomic replacement and invalidation passed\n";

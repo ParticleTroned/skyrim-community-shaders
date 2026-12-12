@@ -4,6 +4,7 @@
 
 #include "Buffer.h"
 #include "OCUEffectFoveationClient.h"
+#include <algorithm>
 
 namespace Util
 {
@@ -55,6 +56,12 @@ public:
 	std::vector<std::string> GetPerformancePresetNames() const override;
 	std::string GetPerformancePresetName() const override;
 	bool ApplyPerformancePreset(std::string_view a_name) override;
+	std::string_view ResolveAutomaticPerformancePreset(std::string_view a_name) const override;
+	/** Stage effects and next-start resources; current allocations remain fixed. */
+	void SetGIEnabled(bool a_enabled);
+	void SetGIResourcesRequested(bool a_enabled);
+	void DrawResourceSettings();
+	void DrawResourceStatus() const;
 	virtual json CapturePerformanceSettingsState() const override;
 	virtual bool SupportsPerformanceCostMeasurement() const override { return true; }
 	/** Reports staged changes before the next render pass applies them. */
@@ -83,7 +90,7 @@ public:
 	virtual void SetupResources() override;
 	virtual void SetupRenderTargetResources() override;
 	virtual void ClearShaderCache() override;
-	bool CompileComputeShaders(Util::ShaderCompileTiming* a_timing = nullptr);
+	bool CompileComputeShaders(Util::ShaderCompileTiming* a_timing = nullptr, bool a_prepareCache = false);
 	bool RequiredShadersOK() const;
 	bool ShadersOK();
 	/** @brief Compiles the currently admitted SSGI permutation set before relatch. */
@@ -177,9 +184,19 @@ public:
 	} settings;
 
 	int activeResourceProfile = REL::Module::IsVR() ? kResourceProfileAOOnly : kResourceProfileFullGI;
+	bool resourceProfileLatched = false;
+
+	/** Latch once after startup presets; target/device rebuilds keep this session's allocation policy. */
+	void LatchResourceProfile()
+	{
+		if (!resourceProfileLatched) {
+			activeResourceProfile = std::clamp(settings.ResourceProfile, kResourceProfileFullGI, kResourceProfileAOOnly);
+			resourceProfileLatched = true;
+		}
+	}
 
 	bool HasGIResources() const { return activeResourceProfile == kResourceProfileFullGI; }
-	bool IsResourceProfileRestartPending() const { return settings.ResourceProfile != activeResourceProfile; }
+	bool IsResourceProfileRestartPending() const { return resourceProfileLatched && settings.ResourceProfile != activeResourceProfile; }
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	const char* GetPerformanceComparisonBlockReason(const json& target) const override
 	{

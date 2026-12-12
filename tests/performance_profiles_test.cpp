@@ -37,6 +37,19 @@ void TestSsgiPresets()
 				"native profile presets preserve enabled state");
 			feature.settings.Enabled = false;
 		}
+		feature.settings.ResourceProfile = feature.kResourceProfileFullGI;
+		feature.ApplyPerformancePreset("AO only");
+		Require(feature.settings.ResourceProfile == feature.kResourceProfileFullGI && feature.GetPerformancePresetName() == "AO only",
+			"AO effect presets retain full resources and remain selected");
+		feature.settings.ResourceProfile = feature.kResourceProfileAOOnly;
+		Require(feature.ResolveAutomaticPerformancePreset("AO + GI") == "AO only",
+			"Automatic respects an explicit AO-only resource choice");
+		feature.ApplyPerformancePreset(feature.ResolveAutomaticPerformancePreset("AO + GI"));
+		Require(!feature.settings.EnableGI && feature.settings.ResourceProfile == feature.kResourceProfileAOOnly,
+			"Automatic cannot re-enable GI resources");
+		feature.ApplyPerformancePreset("AO + GI");
+		Require(feature.settings.EnableGI && feature.settings.ResourceProfile == feature.kResourceProfileFullGI,
+			"explicit GI presets request full resources");
 		feature.recompileFlag = false;
 		const auto before = feature.GetPerformancePresetName();
 		Require(!feature.ApplyPerformancePreset("Unknown") && feature.GetPerformancePresetName() == before && !feature.recompileFlag,
@@ -97,8 +110,8 @@ void TestAutomaticPresets()
 			SsgiPresetTest::ScreenSpaceGI gi;
 			Require(gi.ApplyPerformancePreset(native), "resolved SSGI preset must be supported by the native feature");
 			Require(gi.settings.ResolutionMode == 0 && gi.settings.EnableGI == (!vr && tier != Tier::Performance) &&
-						gi.settings.ResourceProfile == (vr || tier == Tier::Performance ? gi.kResourceProfileAOOnly : gi.kResourceProfileFullGI),
-				"VR tiers select full-resolution AO and AO-only resources; flat tiers retain their GI policy");
+						gi.settings.ResourceProfile == (vr ? gi.kResourceProfileAOOnly : gi.kResourceProfileFullGI),
+				"VR tiers select full-resolution AO; effect presets retain platform resource defaults");
 		}
 	}
 	PerformanceProfiles::UserProfile vrUser;
@@ -138,6 +151,13 @@ void TestAutomaticPresets()
 	FeaturePresets::Load(json::object());
 	Require(FeaturePresets::Apply(sky, "Automatic") && FeaturePresets::Selected(sky) == "Automatic" && sky.settings["preset"] == "Quality", "Automatic applies native rendering preset");
 	Require(FeaturePresets::Apply(streaming, "Automatic") && streaming.settings["preset"] == "Performance", "streaming resolves by VRAM");
+	Feature constrained("ScreenSpaceGI");
+	constrained.automaticPresetOverride = "AO only";
+	Require(FeaturePresets::Apply(constrained, "Automatic") && constrained.settings["preset"] == "AO only" &&
+				FeaturePresets::Selected(constrained) == "Automatic",
+		"automatic application and selection use the same feature resource constraint");
+	Require(FeaturePresets::Apply(constrained, "AO + GI") && constrained.settings["preset"] == "AO + GI",
+		"explicit native presets remain available despite an automatic resource constraint");
 	const auto automaticSettings = sky.settings;
 	const auto readsBeforeDraw = sky.presetReads;
 	FeaturePresets::Draw(sky, "Native preset test");

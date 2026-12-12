@@ -205,8 +205,15 @@ void Deferred::BindDiffuseInput(const SSS::DeferredInput::Control& a_input)
 	globals::d3d::context->CSSetConstantBuffers(0, 1, &buffer);
 }
 
+static void PrecacheCompositeShaders();
+
 void Deferred::SetupResources()
 {
+	static bool initialCachePrepared = false;
+	if (!initialCachePrepared) {
+		initialCachePrepared = true;
+		PrecacheCompositeShaders();
+	}
 	finalSceneDepthFrame.reset();
 	auto renderer = globals::game::renderer;
 	static ID3D11Device* shaderDevice = nullptr;
@@ -1000,7 +1007,7 @@ ID3D11ComputeShader* Deferred::GetComputeMainCompositeInterior()
 	return GetComputeMainComposite(true);
 }
 
-static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bool interior, bool ssgiSpecular)
+static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bool interior, bool ssgiSpecular, bool aoOnly)
 {
 	std::vector<std::pair<const char*, const char*>> defines;
 	if (interior)
@@ -1011,7 +1018,7 @@ static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bo
 		defines.push_back({ "SKYLIGHTING", nullptr });
 	if (globals::features::screenSpaceGI.loaded) {
 		defines.push_back({ "SSGI", nullptr });
-		if (!globals::features::screenSpaceGI.HasGIResources())
+		if (aoOnly)
 			defines.push_back({ "SSGI_AO_ONLY", nullptr });
 		if (ssgiSpecular)
 			defines.push_back({ "SSGI_SPECULAR", nullptr });
@@ -1025,6 +1032,16 @@ static std::vector<std::pair<const char*, const char*>> BuildCompositeDefines(bo
 	return defines;
 }
 
+static void PrecacheCompositeShaders()
+{
+	if (!globals::features::screenSpaceGI.loaded || !globals::shaderCache->IsDiskCacheActive() || !globals::shaderCache->IsSkipUnchangedShaders())
+		return;
+	for (bool interior : { false, true })
+		for (bool aoOnly : { false, true })
+			if (!Util::PrecacheShader(L"Data\\Shaders\\DeferredCompositeCS.hlsl", BuildCompositeDefines(interior, false, aoOnly), "cs_5_0"))
+				logger::warn("Deferred startup cache unavailable for interior={}, AO-only={}; runtime requests will retry", interior, aoOnly);
+}
+
 ID3D11ComputeShader* Deferred::GetComputeMainComposite(bool interior)
 {
 	const auto& ssgi = globals::features::screenSpaceGI;
@@ -1036,7 +1053,7 @@ ID3D11ComputeShader* Deferred::GetComputeMainComposite(bool interior)
 	}
 	auto& general = interior ? mainCompositeInteriorCS : mainCompositeCS;
 	if (!general && !general.HasFailed()) {
-		general.Get(L"Data\\Shaders\\DeferredCompositeCS.hlsl", BuildCompositeDefines(interior, ssgiSpecular), "cs_5_0", "main",
+		general.Get(L"Data\\Shaders\\DeferredCompositeCS.hlsl", BuildCompositeDefines(interior, ssgiSpecular, !ssgi.HasGIResources()), "cs_5_0", "main",
 			interior ? "Deferred::MainCompositeInteriorCS" : "Deferred::MainCompositeCS");
 	}
 	return general.get();

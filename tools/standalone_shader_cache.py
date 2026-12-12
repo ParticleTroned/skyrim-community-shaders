@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
-from itertools import groupby
+from itertools import groupby, product
 from pathlib import Path, PurePosixPath
 
 from shader_bytecode import validate_dxbc
@@ -168,40 +168,44 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
             for right in (False, True) if runtime == "VR" else (False,):
                 macros = [*depth, ("SAMPLE_COUNT", str(count))] + ([("RIGHT", "")] if right else [])
                 add("ScreenSpaceShadows/RaymarchCS.hlsl", macros, feature="ScreenSpaceShadows")
-    # Mirror the default temporal/adaptive policy while covering all resolutions
-    # and both AO-only/GI resource modes. Experimental specular/OCU remains on demand.
-    for resolution in (None, "HALF_RES", "QUARTER_RES"):
-        for gi in (False, True):
-            specs = [
-                ("prefilterDepths.cs.hlsl", [("LINEAR_FILTER", "")], True, True, True, False),
-                ("prefilterNormal.cs.hlsl", [], True, True, True, False),
-                ("radianceDisocc.cs.hlsl", [], True, True, gi, False),
-                ("gi.cs.hlsl", [], True, True, gi, True),
-                ("gi.cs.hlsl", [("CENTER_FULL_PASS", "")], False, False, gi, True),
-                ("upsample.cs.hlsl", [], True, gi, gi, False),
-                ("centerBlend.cs.hlsl", [], False, False, gi, False),
-            ]
-            if gi:
-                specs.extend((name, [], True, True, True, False) for name in ("prefilterRadiance.cs.hlsl", "blur.cs.hlsl"))
+    # Cover native AO/GI presets and ordinary quality controls independently of
+    # allocated resources. Experimental specular/OCU variants remain on demand.
+    for resolution, temporal, adaptive, gi in product(
+            (None, "HALF_RES", "QUARTER_RES"), (False, True), (False, True), (False, True)):
+        specs = [
+            ("prefilterDepths.cs.hlsl", [("LINEAR_FILTER", "")], True, True, True, False),
+            ("prefilterNormal.cs.hlsl", [], True, False, False, False),
+            ("prefilterNormal.cs.hlsl", [("GI", "")], True, False, False, False),
+            ("prefilterRadiance.cs.hlsl", [], True, True, True, False),
+            ("blur.cs.hlsl", [], True, True, True, False),
+        ]
+        for gi_variant in (False, True):
+            specs.extend([
+                ("radianceDisocc.cs.hlsl", [], True, True, gi_variant, False),
+                ("gi.cs.hlsl", [], True, True, gi_variant, True),
+                ("gi.cs.hlsl", [("CENTER_FULL_PASS", "")], False, False, gi_variant, True),
+                ("upsample.cs.hlsl", [], True, gi_variant, gi_variant, False),
+                ("centerBlend.cs.hlsl", [], False, False, gi_variant, False),
+            ])
             if runtime == "VR":
-                gi_macro = [("GI", "")] if gi else []
+                gi_macro = [("GI", "")] if gi_variant else []
                 specs.extend([
                     ("gi.cs.hlsl", [*gi_macro, ("STEREO_EYE0_ONLY", ""), ("FRAMEBUFFER", "")], True, True, False, True),
                     ("reproject.cs.hlsl", [*gi_macro, ("FRAMEBUFFER", "")], True, False, False, False),
-                    ("stereoSync.cs.hlsl", [("FRAMEBUFFER", "")], True, False, gi, False),
-                    ("stereoSync.cs.hlsl", [("FRAMEBUFFER", ""), ("CENTER_DISPATCH", "")], False, False, gi, False),
+                    ("stereoSync.cs.hlsl", [("FRAMEBUFFER", "")], True, False, gi_variant, False),
+                    ("stereoSync.cs.hlsl", [("FRAMEBUFFER", ""), ("CENTER_DISPATCH", "")], False, False, gi_variant, False),
                 ])
-            for name, macros, use_resolution, temporal, use_gi, adaptive in specs:
-                macros = list(macros)
-                if use_resolution and resolution:
-                    macros.append((resolution, ""))
-                if temporal and runtime == "SE":
-                    macros.append(("TEMPORAL_DENOISER", ""))
-                if use_gi and gi:
-                    macros.append(("GI", ""))
-                if adaptive:
-                    macros.append(("ADAPTIVE_SAMPLING", ""))
-                add("ScreenSpaceGI/" + name, macros, feature="ScreenSpaceGI")
+        for name, macros, use_resolution, use_temporal, use_gi, use_adaptive in specs:
+            macros = list(macros)
+            if use_resolution and resolution:
+                macros.append((resolution, ""))
+            if use_temporal and temporal:
+                macros.append(("TEMPORAL_DENOISER", ""))
+            if use_gi and gi:
+                macros.append(("GI", ""))
+            if use_adaptive and adaptive:
+                macros.append(("ADAPTIVE_SAMPLING", ""))
+            add("ScreenSpaceGI/" + name, macros, feature="ScreenSpaceGI")
     return requests
 
 

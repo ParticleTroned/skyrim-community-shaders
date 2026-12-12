@@ -18,6 +18,14 @@ namespace MenuUI::FeaturePresets
 		// Accessed by the same serialized settings/UI owner as native feature presets.
 		std::map<std::string, std::string, std::less<>> selections;
 
+		std::string_view Resolve(Feature& feature, std::string_view name)
+		{
+			if (name != PerformancePresets::Automatic)
+				return name;
+			const auto resolved = PerformancePresets::Resolve(feature.GetShortName(), name, *PerformancePresets::Hardware(), REL::Module::IsVR());
+			return feature.ResolveAutomaticPerformancePreset(resolved);
+		}
+
 		std::string SelectedPreset(Feature& feature, bool native)
 		{
 			const auto name = feature.GetShortName();
@@ -27,9 +35,7 @@ namespace MenuUI::FeaturePresets
 			const auto current = feature.GetPerformancePresetName();
 			if (found == selections.end())
 				return current;
-			const auto expected = found->second == PerformancePresets::Automatic ?
-			                          PerformancePresets::Resolve(name, found->second, *PerformancePresets::Hardware(), REL::Module::IsVR()) :
-			                          std::string_view(found->second);
+			const auto expected = Resolve(feature, found->second);
 			return current == expected ? (native ? current : found->second) : std::string{};
 		}
 	}
@@ -47,8 +53,7 @@ namespace MenuUI::FeaturePresets
 		const auto names = Names(feature);
 		if (std::ranges::find(names, name) == names.end())
 			return false;
-		const auto hardware = PerformancePresets::Hardware();
-		if (!feature.ApplyPerformancePreset(PerformancePresets::Resolve(feature.GetShortName(), name, *hardware, REL::Module::IsVR())))
+		if (!feature.ApplyPerformancePreset(Resolve(feature, name)))
 			return false;
 		selections[feature.GetShortName()] = name;
 		return true;

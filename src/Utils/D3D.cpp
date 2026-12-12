@@ -260,13 +260,13 @@ namespace Util
 		return CompileShader(FilePath, Defines, ProgramType, Program, result, a_timing);
 	}
 
-	ID3D11DeviceChild* CompileShader(
+	static ID3D11DeviceChild* CompileShaderImpl(
 		const wchar_t* FilePath,
 		const std::vector<std::pair<const char*, const char*>>& Defines,
 		const char* ProgramType,
 		const char* Program,
 		HRESULT& a_result,
-		ShaderCompileTiming* a_timing)
+		ShaderCompileTiming* a_timing, bool a_cacheOnly)
 	{
 		a_result = E_INVALIDARG;
 		const auto queryQpc = []() noexcept {
@@ -433,6 +433,24 @@ namespace Util
 		HRESULT hr = S_OK;
 		winrt::com_ptr<ID3D11DeviceChild> regShader;
 		auto createShader = [&](ID3DBlob* blob) {
+			if (a_cacheOnly) {
+				winrt::com_ptr<ID3D11ShaderReflection> reflection;
+				a_result = D3DReflect(blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(reflection.put()));
+				D3D11_SHADER_DESC desc{};
+				if (FAILED(a_result) || FAILED(a_result = reflection->GetDesc(&desc)))
+					return false;
+				const auto stage = !_stricmp(ProgramType, "ps_5_0") ? D3D11_SHVER_PIXEL_SHADER :
+				                   !_stricmp(ProgramType, "vs_5_0") ? D3D11_SHVER_VERTEX_SHADER :
+				                   !_stricmp(ProgramType, "hs_5_0") ? D3D11_SHVER_HULL_SHADER :
+				                   !_stricmp(ProgramType, "ds_5_0") ? D3D11_SHVER_DOMAIN_SHADER :
+				                                                      D3D11_SHVER_COMPUTE_SHADER;
+				a_result = D3D11_SHVER_GET_TYPE(desc.Version) == static_cast<UINT>(stage) &&
+				                   D3D11_SHVER_GET_MAJOR(desc.Version) == unsigned(ProgramType[3] - '0') &&
+				                   D3D11_SHVER_GET_MINOR(desc.Version) == unsigned(ProgramType[5] - '0') ?
+				               S_OK :
+				               E_INVALIDARG;
+				return SUCCEEDED(a_result);
+			}
 			regShader = nullptr;
 			const uint64_t objectCreationBegin = a_timing ? queryQpc() : 0;
 			if (!_stricmp(ProgramType, "ps_5_0")) {
@@ -484,9 +502,35 @@ namespace Util
 			return nullptr;
 		}
 
-		nameCompiledShader(regShader.get());
+		if (regShader)
+			nameCompiledShader(regShader.get());
 		a_result = S_OK;
 		return regShader.detach();
+	}
+
+	ID3D11DeviceChild* CompileShader(
+		const wchar_t* FilePath,
+		const std::vector<std::pair<const char*, const char*>>& Defines,
+		const char* ProgramType, const char* Program, HRESULT& a_result,
+		ShaderCompileTiming* a_timing)
+	{
+		return CompileShaderImpl(FilePath, Defines, ProgramType, Program, a_result, a_timing, false);
+	}
+
+	bool PrecacheShader(const wchar_t* path,
+		const std::vector<std::pair<const char*, const char*>>& defines,
+		const char* profile, const char* entry)
+	{
+		if (!globals::shaderCache || !globals::shaderCache->IsDiskCacheActive() || !globals::shaderCache->IsSkipUnchangedShaders())
+			return false;
+		HRESULT result;
+		try {
+			CompileShaderImpl(path, defines, profile, entry, result, nullptr, true);
+		} catch (const std::exception& error) {
+			logger::warn("Shader cache preparation failed; retaining runtime compilation fallback: {}", error.what());
+			return false;
+		}
+		return SUCCEEDED(result);
 	}
 
 	// RAII wrapper for D3D mapped resources

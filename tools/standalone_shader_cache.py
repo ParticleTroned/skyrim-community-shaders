@@ -13,6 +13,8 @@ from shader_bytecode import validate_dxbc
 
 
 RELEASE_FLAGS = 34818  # Strictness, optimization level 3, skip validation.
+EXACT_INPUT_FLAGS = 34816  # Strictness and optimization level 3.
+WARNINGS_AS_ERRORS = 262144
 STAGES = {"cs_5_0": ("COMPUTESHADER", ".cso"), "ps_5_0": ("PSHADER", ".pso"), "vs_5_0": ("VSHADER", ".vso"), "gs_5_0": ("GEOMETRYSHADER", ".gso")}
 
 
@@ -50,10 +52,13 @@ def compile_digest(request: dict, global_state: str) -> int:
     """Match BuildStandaloneCompileKey without changing existing runtime keys."""
     from hlslkit.shader_digest import combine_hashes, hash_string
 
-    inputs = json.dumps([
+    inputs = [
         "standalone-v1", "Data/Shaders/" + request["source"],
-        request["profile"], request["entry"], RELEASE_FLAGS,
-    ], ensure_ascii=False, separators=(",", ":"))
+        request["profile"], request["entry"], request.get("flags", RELEASE_FLAGS),
+    ]
+    if request.get("input_contract"):
+        inputs.append(request["input_contract"])
+    inputs = json.dumps(inputs, ensure_ascii=False, separators=(",", ":"))
     macros = combine_hashes(hash_string(global_state), hash_string(serialize_defines(request["defines"])))
     return combine_hashes(macros, hash_string(inputs))
 
@@ -80,6 +85,11 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
             macros.append(("REVERSE_Z", "1"))
         requests.append({"source": validate_source(source), "profile": profile, "entry": entry, "defines": macros})
 
+    def add_exact(source, profile, flags, input_contract, *, feature):
+        if features.get(feature, False):
+            requests.append({"source": validate_source(source), "profile": profile, "entry": "main",
+                             "defines": [], "flags": flags, "input_contract": input_contract})
+
     if runtime == "VR":
         for source, profile in (
             ("ReverseZ/OccluderDepthDownscalePS.hlsl", "ps_5_0"),
@@ -87,6 +97,12 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
             ("ReverseZ/HiddenAreaMeshVS.hlsl", "vs_5_0"),
         ):
             add(source, feature="ReverseZ", profile=profile)
+        for source, profile in (("VR/InSceneOverlay.vs.hlsl", "vs_5_0"),
+                                ("VR/InSceneOverlay.ps.hlsl", "ps_5_0")):
+            add_exact(source, profile, EXACT_INPUT_FLAGS, "ExactShaderInputs.v1:standard", feature="VR")
+        add("Upscaling/VRMenuLayerCompositePS.hlsl", feature="Upscaling", profile="ps_5_0")
+    add_exact("GrassOptimizations/GrassInstanceSignatureVS.hlsl", "vs_5_0",
+              EXACT_INPUT_FLAGS | WARNINGS_AS_ERRORS, "ExactShaderInputs.v1:none", feature="GrassOptimizations")
     for source in ("CopyShadowDataCS.hlsl", "Common/DepthPyramidBaseCS.hlsl", "Common/DepthPyramidSPD.hlsl"):
         add(source)
     for profile in ("vs_5_0", "ps_5_0"):
@@ -218,7 +234,7 @@ def resolve_tasks(runtime: str, features: dict[str, bool], global_state: str, *,
         relative = f"Standalone/{to_hex(digest)}.cso"
         if relative in result:
             previous = result[relative]
-            if any(previous[key] != request[key] for key in ("source", "profile", "entry")) or serialize_defines(previous["defines"]) != serialize_defines(request["defines"]):
+            if any(previous.get(key) != request.get(key) for key in ("source", "profile", "entry", "flags", "input_contract")) or serialize_defines(previous["defines"]) != serialize_defines(request["defines"]):
                 raise ValueError(f"standalone cache key collision: {relative}")
             continue
         result[relative] = {**request, "compile_digest": digest}
@@ -238,7 +254,15 @@ def compile_tasks(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fx
     def compile_default(item):
         relative, request = item
         destination = cache_dir / relative
-        command = [fxc, "/nologo", "/T", request["profile"], "/E", request["entry"], "/O3", "/Ges", "/Vd", "/I", str(shader_root), "/Fo", str(destination)]
+        flags = request.get("flags", RELEASE_FLAGS)
+        if flags not in (RELEASE_FLAGS, EXACT_INPUT_FLAGS, EXACT_INPUT_FLAGS | WARNINGS_AS_ERRORS):
+            raise ValueError(f"unsupported standalone compiler flags: {flags}")
+        command = [fxc, "/nologo", "/T", request["profile"], "/E", request["entry"], "/O3", "/Ges"]
+        if flags & 2:
+            command.append("/Vd")
+        if flags & WARNINGS_AS_ERRORS:
+            command.append("/WX")
+        command.extend(("/I", str(shader_root), "/Fo", str(destination)))
         for name, value in request["defines"]:
             command.extend(("/D", name if value is None else name + "=" + (value or " ")))
         command.append(str(shader_root / request["source"]))

@@ -109,11 +109,12 @@ The default `shipped` release profile:
 -   compiles release bytecode using the runtime's family policy, without
     developer/debug defines.
 
-Engine Lighting pixel shaders use FXC `/Od`, `/Ges` and `/Vd` under the
-default production configuration in SE/AE and VR. The driver still optimizes
-the resulting bytecode. Other families and standalone helpers retain their
-existing flags. Developer/RenderDoc, partial-precision and avoid-flow-control
-overrides retain their existing runtime policies.
+Engine shaders use FXC `/Ges` and `/Vd` under the default production
+configuration in SE/AE and VR. Lighting pixel shaders use `/Od`; other engine
+stages use `/O3`. The driver still optimizes the resulting bytecode.
+Standalone helpers retain their own runtime flags. Developer/RenderDoc,
+partial-precision and avoid-flow-control overrides retain their existing
+runtime policies.
 
 The compiler adapter selects this policy on the first invocation. The
 manifest includes its `opt=skip;` tag before the macro digest, so old `/O3`
@@ -224,9 +225,11 @@ Both bundled profiles apply `PBR_GRASS=1` and the empty
 values must match the native factory: empty `PBR_GRASS` is a different cache
 identity from `PBR_GRASS=1`, even when both enable the same conditional code.
 The SE release build then adds the small, reviewed
-`CROSS_MODLIST_SHADER_VARIANTS` overlay. It contains known SE-only RunGrass
-permutations which a single clean modlist may not exercise; it is never applied
-to VR or named profiles.
+`CROSS_MODLIST_SHADER_VARIANTS` overlay. It contains RunGrass permutations
+observed on SE which a single clean modlist may not exercise; the overlay
+itself is not applied to VR or named profiles.
+The VR inventory separately includes observed grass, utility, lighting and
+volumetric-compute requests that were absent from the earlier capture.
 
 The compiler-identity tests also compare generated SE macro tasks with
 preserved runtime requests and verify that non-shipped conditional includes
@@ -237,8 +240,10 @@ the separate developer cache, so release-cache reuse must be tested at Info
 level or above.
 
 The shipped cache covers the declared `Util::CompileShader` helper inventory
-above. Other feature-specific requests and direct `D3DCompile*` paths remain
-outside that inventory.
+above, the grass instance signature, and the VR in-scene overlay shaders.
+The latter use their native compiler flags and exact-input contracts. Other
+feature-specific requests and direct `D3DCompile*` paths remain outside that
+inventory.
 `Util::CompileShader` persists successful runtime compilations for later
 reuse, using the existing optimized/developer managed lanes or the loose
 cache when no managed layout is installed. Its identity includes the source

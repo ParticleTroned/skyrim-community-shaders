@@ -1,4 +1,4 @@
-"""Run pinned hlslkit with runtime macro and Lighting optimization policies."""
+"""Run pinned hlslkit with the runtime's production compiler policies."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ _validate_shader_inputs = compiler.validate_shader_inputs
 _compile_signature = inspect.signature(_compile_shader)
 
 
-def compile_lighting(values):
+def compile_runtime(values, *, skip_optimization):
     """Use runtime flags while retaining hlslkit diagnostics and cancellation ownership."""
     result = {"file": values["shader_file"], "entry": values["entry"], "type": values["shader_type"],
               "log": "", "success": False, "cmd": [], "duration_seconds": 0.0}
@@ -33,11 +33,15 @@ def compile_lighting(values):
         return {**result, "log": f"Shader file not found: {source}"}
     descriptor = values["entry"].rsplit(":", 1)[-1]
     if not 1 <= len(descriptor) <= 8 or any(character not in "0123456789ABCDEF" for character in descriptor):
-        return {**result, "log": f"Invalid Lighting cache descriptor: {descriptor}"}
-    destination = Path(values["output_dir"]).resolve() / source.stem / (descriptor + ".pso")
+        return {**result, "log": f"Invalid shader cache descriptor: {descriptor}"}
+    stages = {"PSHADER": ("ps_5_0", ".pso"), "VSHADER": ("vs_5_0", ".vso"), "CSHADER": ("cs_5_0", ".cso")}
+    stage = stages.get(values["shader_type"].upper())
+    if stage is None:
+        return {**result, "log": f"Unsupported shader type: {values['shader_type']}"}
+    destination = Path(values["output_dir"]).resolve() / source.stem / (descriptor + stage[1])
     destination.parent.mkdir(parents=True, exist_ok=True)
-    command = [values["fxc_path"], "/T", "ps_5_0", "/E", "main", "/Fo", str(destination),
-               "/Od", "/Ges", "/Vd", str(source)]
+    command = [values["fxc_path"], "/T", stage[0], "/E", "main", "/Fo", str(destination),
+               "/Od" if skip_optimization else "/O3", "/Ges", "/Vd", str(source)]
     for define in values["defines"]:
         command.extend(("/D", define))
     include_dirs = ([str(shader_dir.resolve())] if shader_dir.is_dir() else [])
@@ -74,8 +78,12 @@ def compile_lighting(values):
                 compiler.running_processes.discard(process)
     result["duration_seconds"] = time.perf_counter() - started
     if values["debug"]:
-        logging.debug("Lighting compilation success=%s: %s", result["success"], result["log"])
+        logging.debug("Shader compilation success=%s: %s", result["success"], result["log"])
     return result
+
+
+def compile_lighting(values):
+    return compile_runtime(values, skip_optimization=True)
 
 
 def validate_shader_inputs(fxc_path, shader_file, output_dir, defines, shader_dir):
@@ -91,13 +99,13 @@ def compile_shader(fxc_path, shader_file, shader_type, entry, defines, *args, **
     bound.apply_defaults()
     values = bound.arguments
     names = {value.partition("=")[0] for value in defines}
-    if (values["optimization_level"] == "3" and not values["strip_debug_defines"] and skips_optimization(
-        shader_file, shader_type,
-        debug_compile=bool(names & {"D3DCOMPILE_DEBUG", "D3DCOMPILE_SKIP_OPTIMIZATION"}),
-        partial_precision=values["force_partial_precision"] or "D3DCOMPILE_PARTIAL_PRECISION" in names,
-        avoid_flow_control="D3DCOMPILE_AVOID_FLOW_CONTROL" in names,
-    )):
-        return compile_lighting(values)
+    debug_compile = bool(names & {"D3DCOMPILE_DEBUG", "D3DCOMPILE_SKIP_OPTIMIZATION"})
+    partial_precision = values["force_partial_precision"] or "D3DCOMPILE_PARTIAL_PRECISION" in names
+    avoid_flow_control = "D3DCOMPILE_AVOID_FLOW_CONTROL" in names
+    if values["optimization_level"] == "3" and not values["strip_debug_defines"] and not (debug_compile or partial_precision or avoid_flow_control):
+        if skips_optimization(shader_file, shader_type):
+            return compile_lighting(values)
+        return compile_runtime(values, skip_optimization=False)
     return _compile_shader(*bound.args, **bound.kwargs)
 
 

@@ -1,7 +1,7 @@
 captured_shader_variants: 6379
 # Inventory includes normalized Lighting keys and explicit feature variants.
 # Captured requests combine 3631 historical and 2748 current VR trace entries.
-normalized_shader_variants: 3268
+normalized_shader_variants: 3280
 common_defines:
     - D3DCOMPILE_DEBUG
     - D3DCOMPILE_SKIP_OPTIMIZATION
@@ -12222,6 +12222,52 @@ shaders:
               entries:
                   - entry: ImageSpace:Vertex:61
                     defines: *id001
+    - file: ISVolumetricLightingRaymarchCS.hlsl
+      configs:
+          CSHADER:
+              common_defines: &vr_volumetric_compute
+                  - CLOUD_SHADOWS
+                  - ADAPTIVE_BALANCE
+                  - DYNAMIC_CUBEMAPS
+                  - ENABLESSR
+                  - IBL
+                  - ISL
+                  - LIGHT_LIMIT_FIX
+                  - LOD_BLENDING
+                  - CSHADER
+                  - SCREEN_SPACE_SHADOWS
+                  - SKYLIGHTING
+                  - SSS
+                  - TERRAIN_BLENDING
+                  - TERRAIN_SHADOWS
+                  - UNIFIED_WATER
+                  - VOLUMETRIC_SHADOWS
+                  - VR
+                  - WATER_EFFECTS
+              entries:
+                  - entry: ImageSpace:Compute:100
+                    defines: []
+    - file: ISVolumetricLightingGenerateCS.hlsl
+      configs:
+          CSHADER:
+              common_defines: *vr_volumetric_compute
+              entries:
+                  - entry: ImageSpace:Compute:101
+                    defines: []
+    - file: ISVolumetricLightingBlurHCS.hlsl
+      configs:
+          CSHADER:
+              common_defines: *vr_volumetric_compute
+              entries:
+                  - entry: ImageSpace:Compute:6D
+                    defines: []
+    - file: ISVolumetricLightingBlurVCS.hlsl
+      configs:
+          CSHADER:
+              common_defines: *vr_volumetric_compute
+              entries:
+                  - entry: ImageSpace:Compute:6E
+                    defines: []
     - file: ISWaterBlend.hlsl
       configs:
           PSHADER:
@@ -12281,6 +12327,10 @@ shaders:
                         - DEFERRED
                         - EYE
                         - SKINNED
+                  - entry: Lighting:Pixel:10000011
+                    defines:
+                        - DEFERRED
+                        - EYE
                   - entry: Lighting:Pixel:1000003
                     defines:
                         - ENVMAP
@@ -14552,6 +14602,19 @@ shaders:
                     defines: *id015
                   - entry: Grass:Pixel:10008
                     defines: *id016
+                  - entry: Grass:Pixel:200
+                    defines:
+                        - CHARACTER_CATEGORY
+                  - entry: Grass:Pixel:10200
+                    defines:
+                        - CHARACTER_CATEGORY
+                        - DO_ALPHA_TEST
+                  - entry: Grass:Pixel:10006
+                    defines:
+                        - DO_ALPHA_TEST
+                  - entry: Grass:Pixel:10005
+                    defines:
+                        - DO_ALPHA_TEST
                   - entry: Grass:Pixel:7
                     defines: *id001
                   - entry: Grass:Pixel:8
@@ -15852,6 +15915,27 @@ shaders:
                   - VR
                   - VSHADER
               entries:
+                  - entry: Utility:Vertex:4002083
+                    defines:
+                        - ALPHA_TEST
+                        - RENDER_DEPTH
+                        - TEXTURE
+                        - TREE_ANIM
+                        - VC
+                  - entry: Utility:Vertex:C086
+                    defines:
+                        - ALPHA_TEST
+                        - RENDER_SHADOWMAP
+                        - RENDER_SHADOWMAP_CLAMPED
+                        - SKINNED
+                        - TEXTURE
+                  - entry: Utility:Vertex:14086
+                    defines:
+                        - ALPHA_TEST
+                        - RENDER_SHADOWMAP
+                        - RENDER_SHADOWMAP_PB
+                        - SKINNED
+                        - TEXTURE
                   - entry: Utility:Vertex:10000003
                     defines: *id526
                   - entry: Utility:Vertex:1000002

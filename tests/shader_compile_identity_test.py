@@ -93,7 +93,6 @@ class ShaderCompileIdentityTests(unittest.TestCase):
         with mock.patch.object(compiler_adapter, "_compile_shader", return_value="unchanged") as original, \
              mock.patch.object(compiler_adapter, "compile_lighting", side_effect=AssertionError("unexpected policy")):
             for source, stage, defines, options in (
-                ("Effect.hlsl", "PSHADER", [], {}), ("Lighting.hlsl", "VSHADER", [], {}),
                 ("Lighting.hlsl", "PSHADER", ["D3DCOMPILE_DEBUG="], {}),
                 ("Lighting.hlsl", "PSHADER", ["D3DCOMPILE_SKIP_OPTIMIZATION="], {}),
                 ("Lighting.hlsl", "PSHADER", ["D3DCOMPILE_AVOID_FLOW_CONTROL="], {}),
@@ -104,13 +103,35 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                 result = compiler_adapter.compile_shader("fxc", source, stage, "main:A", defines,
                     "output", "shaders", **{"optimization_level": "3", **options})
                 self.assertEqual(result, "unchanged")
-            self.assertEqual(original.call_count, 8)
+            self.assertEqual(original.call_count, 6)
         with mock.patch.object(compiler_adapter.compiler.stop_event, "is_set", return_value=True), \
              mock.patch.object(compiler_adapter.subprocess, "Popen", side_effect=AssertionError("cancelled launch")):
             result = compiler_adapter.compile_shader("fxc", "Lighting.hlsl", "PSHADER", "main:A", [],
                 "output", "shaders", optimization_level="3")
             self.assertFalse(result["success"])
             self.assertEqual(result["log"], "Compilation aborted.")
+
+    def test_optimized_engine_shaders_use_runtime_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for source in ("Effect.hlsl", "Utility.hlsl", "Imagespace.hlsl"):
+                (root / source).write_text("mock source", encoding="utf-8")
+            process = mock.Mock(returncode=0)
+            process.poll.return_value = 0
+            process.communicate.return_value = ("", "")
+            with mock.patch.object(compiler_adapter.compiler.stop_event, "is_set", return_value=False), \
+                 mock.patch.object(compiler_adapter, "_validate_shader_inputs", return_value=None), \
+                 mock.patch.object(compiler_adapter.subprocess, "Popen", return_value=process) as launch:
+                for source, stage, model, extension in (("Effect.hlsl", "PSHADER", "ps_5_0", ".pso"),
+                        ("Utility.hlsl", "VSHADER", "vs_5_0", ".vso"),
+                        ("Imagespace.hlsl", "CSHADER", "cs_5_0", ".cso")):
+                    result = compiler_adapter.compile_shader("fxc", source, stage, "main:A", ["VR="],
+                        str(root), str(root), optimization_level="3")
+                    self.assertTrue(result["success"])
+                    command = launch.call_args.args[0]
+                    self.assertTrue({"/O3", "/Ges", "/Vd", "VR= "} <= set(command))
+                    self.assertEqual(command[command.index("/T") + 1], model)
+                    self.assertEqual(Path(command[command.index("/Fo") + 1]).suffix, extension)
 
     def test_lighting_policy_invalidates_only_matching_loose_and_pack_records(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -190,7 +211,10 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             self.assertLessEqual(len(tasks), 4096)
             for task in tasks.values():
                 self.assertTrue(any((root / task["source"]).is_file() for root in roots), task["source"])
-                self.assertEqual(any(name == "VR" for name, _ in task["defines"]), runtime == "VR")
+                if task.get("input_contract"):
+                    self.assertEqual(task["defines"], [])
+                else:
+                    self.assertEqual(any(name == "VR" for name, _ in task["defines"]), runtime == "VR")
         disabled = standalone.release_requests("SE", {})
         self.assertFalse(any(task["source"].startswith("DynamicCubemaps/") for task in disabled))
         self.assertFalse(any(task["source"].startswith("ScreenSpaceGI/") for task in disabled))

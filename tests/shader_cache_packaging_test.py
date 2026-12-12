@@ -1362,5 +1362,79 @@ class LightingDetailMapWorkloadTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "conflicts with"):
             BUILDER.append_declared_shader_variants(config, BUILDER.SHARED_SHADER_VARIANTS)
 
+class ObservedVRShaderCoverageTests(unittest.TestCase):
+    def test_vr_inventory_contains_observed_engine_requests(self) -> None:
+        import yaml
+
+        config = yaml.safe_load((REPO / ".github/configs/shader-validation-vr.yaml").read_text(encoding="utf-8"))
+        shaders = {item["file"]: item["configs"] for item in config["shaders"]}
+        expected = {
+            "Grass:Pixel:200": {"CHARACTER_CATEGORY"},
+            "Grass:Pixel:10200": {"CHARACTER_CATEGORY", "DO_ALPHA_TEST"},
+            "Grass:Pixel:10005": {"DO_ALPHA_TEST"},
+            "Grass:Pixel:10006": {"DO_ALPHA_TEST"},
+        }
+        entries = {item["entry"]: set(item["defines"]) for item in shaders["RunGrass.hlsl"]["PSHADER"]["entries"]}
+        for key, defines in expected.items():
+            self.assertEqual(entries[key], defines)
+        for name in ("4002083", "C086", "14086"):
+            self.assertIn("Utility:Vertex:" + name, {item["entry"] for item in shaders["Utility.hlsl"]["VSHADER"]["entries"]})
+        self.assertIn("Lighting:Pixel:10000011", {item["entry"] for item in shaders["Lighting.hlsl"]["PSHADER"]["entries"]})
+        for source, descriptor in (("Raymarch", "100"), ("Generate", "101"), ("BlurH", "6D"), ("BlurV", "6E")):
+            stage = shaders[f"ISVolumetricLighting{source}CS.hlsl"]["CSHADER"]
+            self.assertIn("CSHADER", stage["common_defines"])
+            self.assertEqual(stage["entries"], [{"entry": "ImageSpace:Compute:" + descriptor, "defines": []}])
+
+    def test_exact_input_helpers_retain_native_contract_and_flags(self) -> None:
+        from hlslkit.shader_digest import combine_hashes, hash_string
+        import standalone_shader_cache as helpers
+
+        requests = helpers.release_requests("VR", {"VR": True, "Upscaling": True, "GrassOptimizations": True})
+        by_source = {item["source"]: item for item in requests if item["source"] in {
+            "VR/InSceneOverlay.vs.hlsl", "VR/InSceneOverlay.ps.hlsl",
+            "GrassOptimizations/GrassInstanceSignatureVS.hlsl", "Upscaling/VRMenuLayerCompositePS.hlsl"}}
+        self.assertEqual(len(by_source), 4)
+        for source, request in by_source.items():
+            if source.startswith("Upscaling/"):
+                self.assertIn(("VR", ""), request["defines"])
+                self.assertNotIn("input_contract", request)
+                continue
+            flags = helpers.EXACT_INPUT_FLAGS | (helpers.WARNINGS_AS_ERRORS if source.startswith("Grass") else 0)
+            contract = "ExactShaderInputs.v1:none" if source.startswith("Grass") else "ExactShaderInputs.v1:standard"
+            self.assertEqual((request["flags"], request["input_contract"], request["defines"]), (flags, contract, []))
+            inputs = json.dumps(["standalone-v1", "Data/Shaders/" + source, request["profile"], "main", flags, contract], separators=(",", ":"))
+            expected = combine_hashes(combine_hashes(hash_string("VR;"), hash_string("")), hash_string(inputs))
+            self.assertEqual(helpers.compile_digest(request, "VR;"), expected)
+        se = helpers.release_requests("SE", {"VR": True, "Upscaling": True, "GrassOptimizations": True})
+        self.assertFalse(any(item["source"].startswith("VR/InSceneOverlay") for item in se))
+
+    def test_exact_input_fxc_flags_are_not_silently_changed(self) -> None:
+        import standalone_shader_cache as helpers
+
+        requests = helpers.release_requests("VR", {"VR": True, "GrassOptimizations": True})
+        selected = [item for item in requests if item.get("input_contract")]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for item in selected:
+                path = root / item["source"]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("// fixture", encoding="utf-8")
+            calls = []
+
+            def compile_fake(command, **kwargs):
+                calls.append(command)
+                Path(command[command.index("/Fo") + 1]).write_bytes(make_dxbc(1 if command[command.index("/T") + 1] == "vs_5_0" else 0))
+                return type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+            tasks = {f"Standalone/{index}.cso": item for index, item in enumerate(selected)}
+            with mock.patch.object(helpers.subprocess, "run", side_effect=compile_fake):
+                helpers.compile_tasks(tasks, root, root, "fxc", 1)
+            self.assertEqual(len(calls), 3)
+            for command in calls:
+                self.assertNotIn("/Vd", command)
+                self.assertNotIn("/D", command)
+                self.assertEqual("/WX" in command, "GrassInstanceSignatureVS.hlsl" in command[-1])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@
 #include "Profiler.h"
 #include "State.h"
 #include "Utils/Game.h"
+#include "Utils/PrecipitationFade.h"
 #include "Utils/UI.h"
 #include "Utils/WaterRainRipples.h"
 #include "WeatherPicker.h"
@@ -249,12 +250,15 @@ namespace
 		return CLEAR_DAY_DELTA_PER_SECOND;
 	}
 
-	void GetDepthDeltaRates(RE::TESWeather* weather, float rainIntensity, float& wetnessDeltaPerSecond, float& puddleDeltaPerSecond)
+	void GetDepthDeltaRates(RE::TESWeather* weather, float rainIntensity, float weatherWeight, float rainWeight,
+		float& wetnessDeltaPerSecond, float& puddleDeltaPerSecond)
 	{
 		float deltaPerSecond = GetWeatherDepthDeltaPerSecond(weather);
 		const bool snowing = weather && weather->precipitationData && weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kSnow);
 		if (deltaPerSecond > 0.0f) {
-			deltaPerSecond *= std::clamp(rainIntensity, 0.0f, 1.0f);
+			deltaPerSecond *= std::clamp(rainIntensity, 0.0f, 1.0f) * rainWeight;
+		} else {
+			deltaPerSecond *= weatherWeight;
 		}
 
 		wetnessDeltaPerSecond = deltaPerSecond * WETNESS_SCALE;
@@ -265,9 +269,12 @@ namespace
 		}
 	}
 
-	bool IsRainyWeather(const RE::TESWeather* weather)
+	float GetWeatherRainWeight(const RE::TESWeather* weather, float progress, bool incoming)
 	{
-		return weather && weather->precipitationData && weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy);
+		if (!weather || !weather->precipitationData || !weather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy))
+			return 0.0f;
+		return incoming ? Util::PrecipitationFade::Incoming(weather->data.precipitationBeginFadeIn, progress, REL::Module::IsAE()) :
+		                  Util::PrecipitationFade::Outgoing(weather->data.precipitationEndFadeOut, progress, REL::Module::IsAE());
 	}
 
 	float ClampDryingHours(float hours, float fallback = DRYING_HOURS_MAX)
@@ -2144,9 +2151,8 @@ bool Wetterness::IsRuntimeProcessingActive() const
 
 	if (const auto* sky = globals::game::sky) {
 		// Weather history advances indoors and through outgoing rain transitions too.
-		const float currentWeight = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
-		return (currentWeight > 0.0f && GetWeatherRainIntensity(sky->currentWeather) > 0.0f) ||
-		       (currentWeight < 1.0f && GetWeatherRainIntensity(sky->lastWeather) > 0.0f);
+		return (GetWeatherRainWeight(sky->currentWeather, sky->currentWeatherPct, true) > 0.0f && GetWeatherRainIntensity(sky->currentWeather) > 0.0f) ||
+		       (GetWeatherRainWeight(sky->lastWeather, sky->currentWeatherPct, false) > 0.0f && GetWeatherRainIntensity(sky->lastWeather) > 0.0f);
 	}
 
 	return false;
@@ -2155,7 +2161,7 @@ bool Wetterness::IsRuntimeProcessingActive() const
 float4 Wetterness::GetDryingHours(float precipitationWeight) const
 {
 	const auto* sky = globals::game::sky;
-	const float currentWeight = sky ? std::clamp(sky->currentWeatherPct, 0.0f, 1.0f) : 1.0f;
+	const float currentWeight = sky ? Util::PrecipitationFade::WeatherWeight(sky->currentWeatherPct) : 1.0f;
 	const auto hours = enableWeatherDrivenDryingModel ?
 	                       GetWeatherDrivenDryingHours(sky ? sky->currentWeather : nullptr, sky ? sky->lastWeather : nullptr,
 							   currentWeight, 1.0f - currentWeight, precipitationWeight) :
@@ -2361,24 +2367,27 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 	data.PuddleWetness = 0.0f;
 	float currentWeight = 1.0f;
 	float lastWeight = 0.0f;
+	float currentRainWeight = 0.0f;
+	float lastRainWeight = 0.0f;
 	float currentRainingFX = 0.0f;
 	float lastRainingFX = 0.0f;
 	float currentRainingAccum = 0.0f;
 	float lastRainingAccum = 0.0f;
+	float blendedRainingAccum = 0.0f;
 	const bool isInterior = Util::IsInterior();
 	RE::TESWeather* currentWeather = nullptr;
 	RE::TESWeather* lastWeather = nullptr;
 	bool fullSkyMode = false;
-	bool engineRaining = false;
 	bool hasValidOcclusionProjection = false;
 
 	if (auto sky = globals::game::sky) {
 		currentWeather = sky->currentWeather;
 		lastWeather = sky->lastWeather;
-		currentWeight = std::clamp(sky->currentWeatherPct, 0.0f, 1.0f);
+		currentWeight = Util::PrecipitationFade::WeatherWeight(sky->currentWeatherPct);
 		lastWeight = 1.0f - currentWeight;
+		currentRainWeight = GetWeatherRainWeight(currentWeather, sky->currentWeatherPct, true);
+		lastRainWeight = GetWeatherRainWeight(lastWeather, sky->currentWeatherPct, false);
 		fullSkyMode = sky->mode.get() == RE::Sky::Mode::kFull;
-		engineRaining = fullSkyMode && sky->IsRaining();
 		if (fullSkyMode && sky->currentClimate) {
 			const auto& timing = sky->currentClimate->timing;
 			data.NightFactor = WetternessLightingPolicy::NightFactor(sky->currentGameHour,
@@ -2389,10 +2398,11 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 		// Wetness accumulation uses weather-level precipitation data, independent of active precipitation geometry.
 		currentRainingAccum = GetWeatherRainIntensity(currentWeather);
 		lastRainingAccum = GetWeatherRainIntensity(lastWeather);
+		blendedRainingAccum = std::clamp(currentRainingAccum * currentRainWeight + lastRainingAccum * lastRainWeight, 0.0f, 1.0f);
 
 		if (fullSkyMode) {
 			const bool needsOcclusionProjection =
-				engineRaining ||
+				blendedRainingAccum > 0.0f ||
 				runtimeState.wasRainingLastFrame ||
 				runtimeState.postRainEventWeight > RUNTIME_DRY_EPSILON ||
 				runtimeState.puddleDepth > RUNTIME_DRY_EPSILON ||
@@ -2413,10 +2423,10 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 			if (auto precip = sky->precip) {
 				RE::BSParticleShaderRainEmitter* currentRainEmitter = nullptr;
 				RE::BSParticleShaderRainEmitter* lastRainEmitter = nullptr;
-				if (precip->currentPrecip) {
+				if (currentRainWeight > 0.0f && currentRainingAccum > 0.0f && precip->currentPrecip) {
 					currentRainEmitter = Util::GetRainEmitterFromPrecipGeometry(precip->currentPrecip.get());
 				}
-				if (precip->lastPrecip) {
+				if (lastRainWeight > 0.0f && lastRainingAccum > 0.0f && precip->lastPrecip) {
 					lastRainEmitter = Util::GetRainEmitterFromPrecipGeometry(precip->lastPrecip.get());
 				}
 
@@ -2430,40 +2440,26 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 				}
 
 				if (currentRainEmitter && currentWeather) {
-					currentRainingFX = GetWeatherRainIntensity(currentWeather);
+					currentRainingFX = currentRainingAccum;
 				}
 				if (lastRainEmitter && lastWeather) {
-					lastRainingFX = GetWeatherRainIntensity(lastWeather);
+					lastRainingFX = lastRainingAccum;
 				}
 			}
 		}
 	}
 
-	const float currentRainWeight = IsRainyWeather(currentWeather) ? currentWeight : 0.0f;
-	const float lastRainWeight = IsRainyWeather(lastWeather) ? lastWeight : 0.0f;
-	// Keep rain-driven visuals transition-aware: if either current or last weather is rainy,
-	// blend both contributions so rain fades out/in over the handoff instead of hard-dropping.
+	// Rain effects and accumulation share the precipitation interval, not the broader weather blend.
 	const float weatherRainTransitionWeight = std::clamp(currentRainWeight + lastRainWeight, 0.0f, 1.0f);
-	// Prevent long raindrop linger near transition end by requiring both:
-	// - active precipitation FX intensity
-	// - weather-level rain state
-	const float currentRainingVisual = std::min(currentRainingFX, currentRainingAccum);
-	const float lastRainingVisual = std::min(lastRainingFX, lastRainingAccum);
-	const float blendedRainingAccum = std::clamp(currentRainingAccum * currentWeight + lastRainingAccum * lastWeight, 0.0f, 1.0f);
-	const float blendedRainingVisualWeighted = std::clamp(currentRainingVisual * currentRainWeight + lastRainingVisual * lastRainWeight, 0.0f, 1.0f);
-	const float blendedRainingVisual = blendedRainingVisualWeighted;
+	// Geometry gates visible drops, while the weather timeline remains independent of loaded emitters.
+	const float blendedRainingVisual = std::clamp(currentRainingFX * currentRainWeight + lastRainingFX * lastRainWeight, 0.0f, 1.0f);
 	const float raindropTransitionFalloff = std::clamp(settings.RaindropTransitionFalloff, 0.5f, 6.0f);
 	const float blendedRainingVisualShaped = std::pow(std::clamp(blendedRainingVisual, 0.0f, 1.0f), raindropTransitionFalloff);
 	const float blendedRainingVisualSnapped = (weatherRainTransitionWeight > 0.005f && blendedRainingVisualShaped >= 0.0025f) ? blendedRainingVisualShaped : 0.0f;
 	const float wetFilmTransitionFalloff = std::min(raindropTransitionFalloff, 1.0f);
 	const float blendedWetFilmRainingVisualShaped = std::pow(std::clamp(blendedRainingVisual, 0.0f, 1.0f), wetFilmTransitionFalloff);
 	const float blendedWetFilmRainingVisualSnapped = (weatherRainTransitionWeight > 0.005f && blendedWetFilmRainingVisualShaped >= 0.0025f) ? blendedWetFilmRainingVisualShaped : 0.0f;
-	const bool hasPrecipitationFxSignal = (currentRainingFX > 0.0f) || (lastRainingFX > 0.0f);
-	const bool rainingByWeatherMetadata =
-		(engineRaining && blendedRainingAccum > 0.0f) ||
-		((weatherRainTransitionWeight > 0.01f) && (blendedRainingAccum > 0.01f));
-	const bool rainingNow = (blendedRainingVisualSnapped > 0.0f) || rainingByWeatherMetadata;
-	const float rainExposureSource = hasPrecipitationFxSignal ? blendedRainingVisualWeighted : blendedRainingAccum;
+	const bool rainingNow = blendedRainingAccum > 0.0f;
 	const auto getEffectiveDryingHours = [&](float rainEventWeight) {
 		const auto hours = GetDryingHours(rainEventWeight);
 		return EffectiveDryingHours{ hours.x, hours.y, hours.z, hours.w };
@@ -2475,11 +2471,11 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 		float puddleCurrentRate = 0.0f;
 		float wetnessLastRate = 0.0f;
 		float puddleLastRate = 0.0f;
-		GetDepthDeltaRates(currentWeather, currentRainingAccum, wetnessCurrentRate, puddleCurrentRate);
-		GetDepthDeltaRates(lastWeather, lastRainingAccum, wetnessLastRate, puddleLastRate);
+		GetDepthDeltaRates(currentWeather, currentRainingAccum, currentWeight, currentRainWeight, wetnessCurrentRate, puddleCurrentRate);
+		GetDepthDeltaRates(lastWeather, lastRainingAccum, lastWeight, lastRainWeight, wetnessLastRate, puddleLastRate);
 
-		float blendedWetnessRate = wetnessCurrentRate * currentWeight + wetnessLastRate * lastWeight;
-		float blendedPuddleRate = puddleCurrentRate * currentWeight + puddleLastRate * lastWeight;
+		float blendedWetnessRate = wetnessCurrentRate + wetnessLastRate;
+		float blendedPuddleRate = puddleCurrentRate + puddleLastRate;
 		const float transitionSpeed = std::clamp(settings.WeatherTransitionSpeed, MIN_TRANSITION_SPEED, MAX_TRANSITION_SPEED);
 		// Keep calendar/frame timeline progression authoritative (including wait/sleep),
 		// while transition speed only scales response rates.
@@ -2498,7 +2494,7 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 
 		// Track rain-event memory (duration-weighted intensity) for post-rain persistence.
 		if (rainingNow) {
-			runtimeState.rainEventExposure += rainExposureSource * timelineDeltaSeconds;
+			runtimeState.rainEventExposure += blendedRainingAccum * timelineDeltaSeconds;
 			runtimeState.rainEventExposure = std::min(runtimeState.rainEventExposure, RAIN_EVENT_REFERENCE_SECONDS * 4.0f);
 			runtimeState.rainEventWeight = std::clamp(runtimeState.rainEventExposure / RAIN_EVENT_REFERENCE_SECONDS, 0.0f, 1.0f);
 			runtimeState.postRainEventWeight = runtimeState.rainEventWeight;
@@ -2644,8 +2640,7 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 
 	const Settings& sanitizedSettings = GetSanitizedSettings();
 	data.settings = MakeShaderSettings(sanitizedSettings);
-	// Raindrops should stop when rain weather transition is complete (weight reaches zero),
-	// not immediately when current weather pointer flips.
+	// A weather object or emitter may remain present after its precipitation has faded out.
 	if (weatherRainTransitionWeight <= 0.005f || isInterior) {
 		data.settings.EnableRaindropFx = 0u;
 	}

@@ -1,5 +1,6 @@
 #include "../package/Shaders/Common/WetternessDrying.hlsli"
 #include "Features/WetternessLightingPolicy.h"
+#include "Utils/PrecipitationFade.h"
 #include "commonlib_d3d_bridge_fake.h"
 
 #include <array>
@@ -50,6 +51,14 @@ unsigned weatherUpdates = 0;
 
 struct ID3D11ShaderResourceView
 {};
+namespace REL
+{
+	struct Module
+	{
+		static inline bool isAE = false;
+		static bool IsAE() { return isAE; }
+	};
+}
 namespace RE
 {
 	template <class T>
@@ -84,6 +93,8 @@ namespace RE
 		struct
 		{
 			Value<WeatherDataFlag> flags;
+			std::uint8_t precipitationBeginFadeIn = 0;
+			std::uint8_t precipitationEndFadeOut = 255;
 		} data;
 		BGSShaderParticleGeometryData* precipitationData = nullptr;
 	};
@@ -451,6 +462,201 @@ namespace
 		Require(data.settings.MaxShoreWetness == 0 && !f.wetness.IsRuntimeProcessingActive(), "Unloaded feature retained effects");
 	}
 
+	void CheckPrecipitationFadeBoundaries()
+	{
+		using namespace Util::PrecipitationFade;
+		for (bool isAE : { false, true }) {
+			for (unsigned value = 0; value <= 255; ++value) {
+				const auto fade = static_cast<std::uint8_t>(value);
+				const float start = Threshold(fade, false, isAE);
+				const float end = Threshold(fade, true, isAE);
+				Require(start >= 0 && start < 1 && end > 0 && end <= 1, "Native fade margins became degenerate");
+				Require(Incoming(fade, start, isAE) == 0 && Outgoing(fade, end, isAE) == 0, "Rain crossed its authored boundary");
+				Require(Incoming(fade, 1, isAE) == 1 && Outgoing(fade, 0, isAE) == 1, "Completed/current or initial/outgoing rain lost full intensity");
+				float previousIncoming = 0, previousOutgoing = 1;
+				for (float progress : { -std::numeric_limits<float>::max(), -1.0f, 0.0f, 0.25f, 0.5f, 0.75f, 1.0f, 2.0f, std::numeric_limits<float>::max() }) {
+					const float incoming = Incoming(fade, progress, isAE);
+					const float outgoing = Outgoing(fade, progress, isAE);
+					Require(incoming >= previousIncoming && incoming <= 1 && outgoing <= previousOutgoing && outgoing >= 0,
+						"Precipitation weights are unbounded or nonmonotonic");
+					previousIncoming = incoming;
+					previousOutgoing = outgoing;
+				}
+				for (float invalid : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() })
+					Require(Incoming(fade, invalid, isAE) == 0 && Outgoing(fade, invalid, isAE) == 0, "Invalid progress produced rain");
+			}
+			Require(Incoming(255, 0.9995f, isAE) > 0 && Outgoing(0, 0.0005f, isAE) > 0,
+				"Native rain endpoint margins were lost");
+		}
+		Require(std::bit_cast<std::uint32_t>(Threshold(5, false, false)) == 0x3CA07782U &&
+					std::bit_cast<std::uint32_t>(Threshold(5, false, true)) == 0x3CA07783U,
+			"AE and SE/VR fade conversion lost their native rounding");
+	}
+
+	void CheckAuthoredIncomingRain()
+	{
+		for (bool emitterPresent : { false, true }) {
+			Fixture f;
+			f.Rain();
+			f.precip.currentPrecip.emitter = emitterPresent ? &f.emitter : nullptr;
+			f.rainy.data.precipitationBeginFadeIn = 204;
+			f.sky.currentWeatherPct = 0.75f;
+			f.wetness.settings.RaindropTransitionFalloff = 1;
+			f.wetness.settings.WeatherTransitionSpeed = 1;
+			f.Step();
+			auto data = f.Step(3600);
+			Require(!f.wetness.IsRuntimeProcessingActive() && weatherUpdates == 0 && !data.settings.EnableWetterness,
+				"Rain activated before the authored start");
+			// Pending snowmelt keeps the full update path active even with no rain history.
+			WetternessSnowMelt::active = true;
+			data = f.Step(60);
+			Require(data.Raining == 0 && data.Wetness == 0 && data.PuddleWetness == 0 && data.GrassWetnessPhase == 0 &&
+						f.wetness.runtimeState.rainEventExposure == 0 && !data.settings.EnableRaindropFx,
+				"An emitter or engine rain flag bypassed the authored start");
+			WetternessSnowMelt::active = false;
+			f.sky.currentWeatherPct = 0.9f;
+			data = f.Step(60);
+			Require(std::abs(f.wetness.runtimeState.wetnessDepth - 0.028406f) < 0.00001f &&
+						std::abs(f.wetness.runtimeState.rainEventExposure - 30.1195f) < 0.001f,
+				"Incoming accumulation/history used a weather weight or applied the fade twice");
+			Require(data.GrassWetnessPhase == 1 && (emitterPresent ? (data.Raining > 0.501f && data.Raining < 0.503f) : data.Raining == 0),
+				"Incoming rain lost emitter-independent accumulation or visual gating");
+		}
+	}
+
+	void CheckAuthoredOutgoingRain()
+	{
+		Fixture f;
+		f.Rain();
+		f.Step();
+		f.Step(3600);
+		f.sky.currentWeather = &f.clear;
+		f.sky.lastWeather = &f.rainy;
+		f.sky.currentWeatherPct = 0.1f;
+		f.rainy.data.precipitationEndFadeOut = 51;
+		f.precip.currentPrecip.emitter = nullptr;
+		f.precip.lastPrecip.emitter = &f.emitter;
+		f.wetness.settings.RaindropTransitionFalloff = 1;
+		auto data = f.Step(60);
+		Require(data.Raining > 0.501f && data.Raining < 0.503f, "Outgoing rain did not use its authored fade");
+		const float depth = f.wetness.runtimeState.puddleDepth;
+		const float exposure = f.wetness.runtimeState.rainEventExposure;
+		f.sky.currentWeatherPct = 0.5f;
+		f.Step();
+		data = f.Step(60);
+		Require(data.Raining == 0 && !data.settings.EnableRaindropFx && !f.wetness.runtimeState.wasRainingLastFrame &&
+					f.wetness.runtimeState.rainEventExposure < exposure && f.wetness.runtimeState.postRainElapsedSeconds > 0,
+			"Stale outgoing geometry or engine rain delayed the start of drying");
+		Require(data.Wetness > 0 && data.PuddleWetness > 0 && f.wetness.runtimeState.puddleDepth <= depth &&
+					data.GrassWetnessPhase > 0 && data.GrassWetnessPhase < 1,
+			"Stopping outgoing rain erased persistent wetness or grass drying");
+		for (float invalid : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() }) {
+			f.sky.currentWeatherPct = invalid;
+			data = f.Step();
+			Require(data.Raining == 0 && std::isfinite(data.Wetness) && std::isfinite(data.PuddleWetness) && std::isfinite(data.GrassWetnessPhase),
+				"Invalid transition progress poisoned retained wetness");
+		}
+	}
+
+	void CheckRainToRainTransition()
+	{
+		Fixture f;
+		f.Rain();
+		RE::BGSShaderParticleGeometryData lastParticles;
+		lastParticles.density = 1.5f;
+		auto lastRain = f.rainy;
+		lastRain.precipitationData = &lastParticles;
+		f.sky.lastWeather = &lastRain;
+		f.sky.currentWeatherPct = 0.5f;
+		f.precip.lastPrecip.emitter = &f.emitter;
+		f.wetness.settings.RaindropTransitionFalloff = 1;
+		f.wetness.settings.WeatherTransitionSpeed = 1;
+		f.Step();
+		auto data = f.Step(60);
+		Require(data.Raining == 0.75f && std::abs(data.Wetness - 0.05f) < 0.00001f &&
+					std::abs(data.PuddleWetness - 0.025f) < 0.00001f && f.wetness.runtimeState.rainEventExposure == 45,
+			"Rain-to-rain handoff double-weighted or dropped a precipitation contribution");
+		f.rainy.data.precipitationBeginFadeIn = 204;
+		lastRain.data.precipitationEndFadeOut = 51;
+		data = f.Step(60);
+		Require(data.Raining == 0 && !f.wetness.runtimeState.wasRainingLastFrame,
+			"Rain flags bridged an authored gap between precipitation systems");
+		f.wetness.ResetRuntimeState();
+		f.sky.currentWeatherPct = 0.1f;
+		f.precip.lastPrecip.emitter = nullptr;
+		f.Step();
+		data = f.Step(60);
+		Require(data.Raining == 0 && data.Wetness > 0 && std::abs(f.wetness.runtimeState.rainEventExposure - 15.0598f) < 0.001f,
+			"An inactive incoming emitter suppressed outgoing metadata history");
+		f.sky.currentWeather = f.sky.lastWeather = nullptr;
+		data = f.Step();
+		Require(data.Raining == 0 && std::isfinite(data.Wetness) && std::isfinite(data.PuddleWetness),
+			"Missing weather invalidated retained wetness");
+	}
+
+	void CheckRainSimulationIsolation()
+	{
+		bool historyIndependent = true;
+		for (unsigned emitters = 0; emitters < 4; ++emitters) {
+			Fixture f;
+			f.Rain();
+			auto lastRain = f.rainy;
+			f.sky.lastWeather = &lastRain;
+			f.sky.currentWeatherPct = 0.5f;
+			f.precip.currentPrecip.emitter = (emitters & 1) ? &f.emitter : nullptr;
+			f.precip.lastPrecip.emitter = (emitters & 2) ? &f.emitter : nullptr;
+			f.Step();
+			f.Step(60);
+			historyIndependent &= std::abs(f.wetness.runtimeState.rainEventExposure - 60.0f) < 0.0001f;
+		}
+
+		bool weakRainConsistent = true;
+		for (bool interior : { false, true }) {
+			for (bool engineFlag : { false, true }) {
+				Fixture f;
+				f.Rain();
+				f.particles.density = 0.015f;
+				f.precip.currentPrecip.emitter = nullptr;
+				f.sky.raining = engineFlag;
+				Util::interior = interior;
+				f.sky.mode.value = interior ? RE::Sky::Mode::kInterior : RE::Sky::Mode::kFull;
+				f.Step();
+				f.Step(60);
+				weakRainConsistent &= f.wetness.runtimeState.wasRainingLastFrame &&
+				                      f.wetness.runtimeState.wetnessDepth > 0 &&
+				                      std::abs(f.wetness.runtimeState.rainEventExposure - 0.3f) < 0.0001f;
+			}
+		}
+
+		Fixture f;
+		f.Rain();
+		auto lastRain = f.rainy;
+		RE::BSParticleShaderRainEmitter lastEmitter;
+		f.emitter.occlusionProjection.data[0] = 111;
+		lastEmitter.occlusionProjection.data[0] = 222;
+		f.rainy.data.precipitationBeginFadeIn = 204;
+		f.sky.lastWeather = &lastRain;
+		f.sky.currentWeatherPct = 0.5f;
+		f.precip.lastPrecip.emitter = &lastEmitter;
+		f.Step();
+		auto data = f.Step(60);
+		const bool activeProjectionSelected = data.OcclusionViewProj.data[0] == 222;
+		f.sky.currentWeather = &f.clear;
+		f.sky.currentWeatherPct = 1;
+		for (unsigned frame = 0; frame < 8; ++frame)
+			data = f.Step();
+		const bool staleProjectionExpired = (data.PackedRainReflectionControl & (1u << 30)) == 0;
+
+		if (!historyIndependent)
+			std::cerr << "Rain history changed with partial emitter availability\n";
+		if (!weakRainConsistent)
+			std::cerr << "Weak rain simulation depended on interior/engine state\n";
+		if (!activeProjectionSelected || !staleProjectionExpired)
+			std::cerr << "Inactive precipitation selected or refreshed the occlusion projection\n";
+		Require(historyIndependent && weakRainConsistent && activeProjectionSelected && staleProjectionExpired,
+			"Rain simulation isolation failed");
+	}
+
 	void CheckPuddleSlopeToggle()
 	{
 		Fixture f;
@@ -585,6 +791,15 @@ int main()
 		CheckGrassAndClock();
 		CheckTransitionsAndOverrides();
 		CheckRainMetadata();
+		CheckPrecipitationFadeBoundaries();
+		for (bool isAE : { false, true }) {
+			REL::Module::isAE = isAE;
+			CheckAuthoredIncomingRain();
+			CheckAuthoredOutgoingRain();
+			CheckRainToRainTransition();
+			CheckRainSimulationIsolation();
+		}
+		REL::Module::isAE = false;
 		CheckPuddleSlopeToggle();
 		CheckRainFilmControls();
 		CheckSnowMeltLifecycle();

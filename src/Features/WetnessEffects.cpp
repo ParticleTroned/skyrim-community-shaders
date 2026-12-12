@@ -3,6 +3,7 @@
 #include "Menu/SettingsPage.h"
 #include "State.h"
 #include "Utils/Game.h"
+#include "Utils/PrecipitationFade.h"
 #include "Utils/UI.h"
 #include "Utils/WaterRainRipples.h"
 #include "WeatherPicker.h"
@@ -658,10 +659,9 @@ static float linearstep(float edge0, float edge1, float x)
 /** @brief Share the authored incoming precipitation fade between particles and surface wetting. */
 static float IncomingRainWeight(const RE::TESWeather* weather, float weatherPct)
 {
-	if (!weather || !std::isfinite(weatherPct))
+	if (!weather)
 		return 0.0f;
-	const float fadeIn = static_cast<std::uint8_t>(weather->data.precipitationBeginFadeIn) * (1.0f / 255.0f);
-	return linearstep(fadeIn, 1.0f, weatherPct);
+	return Util::PrecipitationFade::Incoming(weather->data.precipitationBeginFadeIn, weatherPct, REL::Module::IsAE());
 }
 
 float WetnessEffects::GetRainIntensity(RE::NiPointer<RE::BSGeometry> precipObject, RE::TESWeather* weather)
@@ -824,8 +824,7 @@ WetnessEffects::PerFrame WetnessEffects::GetCommonBufferData() const
 
 					float lastWeight = 0.0f;
 					if (sky->lastWeather && sky->lastWeather->data.flags.any(RE::TESWeather::WeatherDataFlag::kRainy)) {
-						float fadeOutThreshold = sky->lastWeather->data.precipitationEndFadeOut * (1.0f / 255.0f);
-						lastWeight = 1.0f - linearstep(0.0f, fadeOutThreshold, sky->currentWeatherPct);
+						lastWeight = Util::PrecipitationFade::Outgoing(sky->lastWeather->data.precipitationEndFadeOut, sky->currentWeatherPct, REL::Module::IsAE());
 					}
 
 					data.Raining = (currentRaining * currentWeight) + (lastRaining * lastWeight);

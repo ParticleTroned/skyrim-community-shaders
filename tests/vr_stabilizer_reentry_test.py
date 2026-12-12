@@ -644,7 +644,7 @@ void CheckRenderDocRecovery() {
         renderDoc.renderDocModule = (flags & 2) != 0;
         injectedRenderDoc = (flags & 4) != 0;
         renderDoc.upscalingCompatible = (flags & 8) != 0;
-        const bool allowed = (flags & 7) == 0 || renderDoc.upscalingCompatible;
+        const bool allowed = (flags & 6) == 0 || renderDoc.upscalingCompatible;
         Require(u.IsVRFpsStabilizerSyncActive() == allowed,
             "Stabilizer ignored RenderDoc compatibility");
         if (route == 0) {
@@ -753,6 +753,82 @@ int main() {
 
 
 class VRStabilizerReentryTests(unittest.TestCase):
+    def test_renderdoc_preference_does_not_change_live_upscaling(self):
+        source = (ROOT / "src/Features/Upscaling.cpp").read_text(encoding="utf-8")
+        renderdoc = (ROOT / "src/Features/RenderDoc.h").read_text(encoding="utf-8")
+        driver = r'''
+#include <cstdint>
+#include <iostream>
+bool isVR = true;
+namespace REL { struct Module { static bool IsVR() { return isVR; } }; }
+namespace globals::features { struct RenderDoc {
+    bool enableRenderDocCapture = false, renderDocModule = false, upscalingCompatible = false;
+    BLOCK_POLICY
+    COMPATIBILITY
+} renderDoc; }
+bool injected = false;
+bool IsRenderDocDllLoaded(bool) { return injected; }
+BLOCK_CHECK
+bool IsOpenCompositeUpscalingBlocked(bool = false) { return false; }
+bool g_vrNativeRenderTargetRecreateOverrideActive = false;
+struct Upscaling {
+    enum class UpscaleMethod { kNONE, kDLSS, kFSR, kTAA };
+    struct { bool featureDLSS = true; } streamline;
+    struct { int upscaleMethod = 1, upscaleMethodNoDLSS = 0; } settings;
+    struct Boot { bool valid = true, active = true, renderScaleEnabled = true, perfModeEnabled = true;
+        unsigned renderEyeWidth = 100, renderEyeHeight = 100;
+        UpscaleMethod method = UpscaleMethod::kDLSS; unsigned qualityMode = 1; };
+    struct { Boot boot; const Boot& GetBootSnapshot() const { return boot; } } perfMode;
+    struct { bool IsFrameGenerationRuntimeReady() const { return true; } } fidelityFX;
+    bool IsSubmitStageDeviceLost() const { return false; }
+    bool IsRenderScaleMethodEligible(UpscaleMethod method) const { return method == UpscaleMethod::kDLSS; }
+    bool IsRenderScaleQualityMode(unsigned quality) const { return quality != 0; }
+    UpscaleMethod GetUpscaleMethod() const;
+    bool IsVRRenderScaleModeLatched() const;
+    bool SupportsPerformanceCostMeasurement() const;
+    bool HasFrameGenModule() const;
+};
+METHODS
+int main() {
+    Upscaling upscaling;
+    for (unsigned flags = 0; flags != 16; ++flags) for (unsigned runtime = 0; runtime != 2; ++runtime) {
+        auto& capture = globals::features::renderDoc;
+        isVR = runtime != 0;
+        capture.enableRenderDocCapture = (flags & 1) != 0;
+        capture.renderDocModule = (flags & 2) != 0;
+        injected = (flags & 4) != 0;
+        capture.upscalingCompatible = (flags & 8) != 0;
+        const bool loaded = capture.renderDocModule || injected;
+        const bool allowed = !loaded || capture.upscalingCompatible;
+        for (auto method : { Upscaling::UpscaleMethod::kDLSS, Upscaling::UpscaleMethod::kFSR, Upscaling::UpscaleMethod::kTAA }) {
+            upscaling.settings.upscaleMethod = static_cast<int>(method);
+            const auto expected = allowed ? method : Upscaling::UpscaleMethod::kNONE;
+            if (upscaling.GetUpscaleMethod() != expected) {
+                std::cerr << "Upscaler changed: flags=" << flags << " runtime=" << runtime << '\n';
+                return 1;
+            }
+        }
+        if (upscaling.IsVRRenderScaleModeLatched() != (allowed && isVR) ||
+            upscaling.SupportsPerformanceCostMeasurement() == loaded ||
+            upscaling.HasFrameGenModule() == loaded) {
+            std::cerr << "Latch or availability changed: flags=" << flags << " runtime=" << runtime << '\n';
+            return 1;
+        }
+    }
+}
+'''
+        methods = "\n".join(definition(source, signature) for signature in (
+            "Upscaling::UpscaleMethod Upscaling::GetUpscaleMethod()",
+            "bool Upscaling::IsVRRenderScaleModeLatched()",
+            "bool Upscaling::SupportsPerformanceCostMeasurement()",
+            "bool Upscaling::HasFrameGenModule()"))
+        driver = (driver.replace("BLOCK_POLICY", definition(renderdoc, "bool ShouldBlockUpscaling()"))
+                  .replace("COMPATIBILITY", definition(renderdoc, "bool IsUpscalingCompatible()"))
+                  .replace("BLOCK_CHECK", definition(source, "bool IsRenderDocUpscalingBlocked("))
+                  .replace("METHODS", methods))
+        result = compile_fixture(driver)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_recreation_and_post_load_recovery_queries(self):
         source = (ROOT / "src/Features/Upscaling.cpp").read_text(encoding="utf-8")
         for devbench in (False, True):

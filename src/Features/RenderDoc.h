@@ -41,8 +41,8 @@ public:
 
 	// Core RenderDoc functionality
 	bool IsAvailable() const { return renderDocApi != nullptr; }
-	/** Allows VR upscaling only after vendor passthrough and the creation bridge succeed. */
-	bool ShouldBlockUpscaling() const { return (enableRenderDocCapture || renderDocModule) && !upscalingCompatible; }
+	/** Blocks a loaded capture DLL until its VR upscaling compatibility is verified. */
+	bool ShouldBlockUpscaling() const { return renderDocModule && !upscalingCompatible; }
 	bool IsUpscalingCompatible() const { return upscalingCompatible; }
 	bool HasVendorPassthrough() const { return vendorPassthrough; }
 	bool HasSafeStateRestoration() const { return safeStateRestoration; }

@@ -1923,8 +1923,6 @@ namespace
 		const auto& renderDoc = globals::features::renderDoc;
 		if (renderDoc.IsAvailable())
 			return "RenderDoc VR compatibility requirements are not satisfied";
-		if (renderDoc.enableRenderDocCapture)
-			return "RenderDoc capture is enabled";
 		return "renderdoc.dll is loaded";
 	}
 	constexpr uint32_t kVRSaveLoadTransitionTailFrames = 30;
@@ -23590,7 +23588,7 @@ const char* Upscaling::GetUpscalingSelectionBlockReason() const
 
 bool Upscaling::SupportsPerformanceCostMeasurement() const
 {
-	return !IsOpenCompositeUpscalingBlocked(true) && !globals::features::renderDoc.enableRenderDocCapture && !IsRenderDocDllLoaded(true);
+	return !IsOpenCompositeUpscalingBlocked(true) && !globals::features::renderDoc.renderDocModule && !IsRenderDocDllLoaded(true);
 }
 
 bool Upscaling::IsPerformanceCostMeasurementEnabled() const
@@ -68456,7 +68454,7 @@ bool Upscaling::PostBackendDevice()
 // Module availability methods
 bool Upscaling::HasFrameGenModule() const
 {
-	if (globals::features::renderDoc.enableRenderDocCapture || IsRenderDocDllLoaded(false))
+	if (globals::features::renderDoc.renderDocModule || IsRenderDocDllLoaded(false))
 		return false;
 
 	return fidelityFX.IsFrameGenerationRuntimeReady();

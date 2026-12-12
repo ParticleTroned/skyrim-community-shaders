@@ -1492,11 +1492,14 @@ void State::Load(
 	bool a_allowReload,
 	SettingsApplyMode a_applyMode)
 {
+	MenuUI::PerformancePage::QueueAutomaticDefaults(false);
 	SceneSettingsManager::BaseSettingsScope sceneScope;
 	Presets::LookProfiles::Get().CaptureFactorySettings();
 	json settings = json::object();
 	json profileUserSettings = json::object();
 	bool errorDetected = false;
+	auto settingsUserReadResult = Util::FileHelpers::JsonFileReadResult::Error;
+	bool presetOverridesApplied = false;
 
 	const auto configPath = GetConfigPath(a_configMode);
 	const auto configFolderPath = configPath.parent_path();
@@ -1583,8 +1586,8 @@ void State::Load(
 	// Step 2: Apply user settings on top of defaults.
 	if (a_configMode == ConfigMode::USER) {
 		json userSettings;
-		const auto userResult = tryLoadConfig(configPath, userSettings);
-		if (userResult == Util::FileHelpers::JsonFileReadResult::Success) {
+		settingsUserReadResult = tryLoadConfig(configPath, userSettings);
+		if (settingsUserReadResult == Util::FileHelpers::JsonFileReadResult::Success) {
 			auto presetCompatibility = PresetCompatibility::Evaluate(userSettings, Plugin::VERSION_LABEL);
 			PresetCompatibility::Publish(presetCompatibility);
 			if (!presetCompatibility.ShouldApply()) {
@@ -1632,7 +1635,7 @@ void State::Load(
 				}
 				logger::info("Applied user settings from: {}", configPath.string());
 			}
-		} else if (userResult == Util::FileHelpers::JsonFileReadResult::NotFound) {
+		} else if (settingsUserReadResult == Util::FileHelpers::JsonFileReadResult::NotFound) {
 			PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
 			logger::info("No user config file found at: {}", configPath.string());
 		} else {
@@ -1664,11 +1667,13 @@ void State::Load(
 		// Apply global overrides to main settings
 		size_t globalOverrides = overrideManager->ApplyGlobalOverrides(settings);
 		if (globalOverrides > 0) {
+			presetOverridesApplied = true;
 			logger::info("Applied {} global override(s)", globalOverrides);
 		}
 
 		// Apply global user overrides on top (if any)
 		if (overrideManager->LoadUserOverride("Global", settings)) {
+			presetOverridesApplied = true;
 			logger::info("Applied global user override customizations");
 		}
 	}
@@ -1730,12 +1735,14 @@ void State::Load(
 						// Apply overrides
 						size_t appliedOverrides = overrideManager->ApplyOverrides(featureName, featureJson);
 						if (appliedOverrides > 0) {
+							presetOverridesApplied = true;
 							logger::info("Applied {} override(s) to {}", appliedOverrides, feature->GetName());
 						}
 
 						// Apply user override customizations on top (if any)
 						if (!profileUserSettings.value("Presets", json::object()).contains("csxLookSchema") &&
 							overrideManager->LoadUserOverride(featureName, featureJson)) {
+							presetOverridesApplied = true;
 							logger::info("Applied user override customizations to {}", feature->GetName());
 						}
 
@@ -1784,8 +1791,15 @@ void State::Load(
 
 		FeatureIssues::ScanForOrphanedFeatureINIs();
 
-		if (a_applyMode == SettingsApplyMode::StartupHydration)
-			MenuUI::PerformancePage::QueueAutomaticDefaults(profileUserSettings.empty());
+		// The game-facing path includes the winning MO2 provider, regardless of its physical mod folder.
+		if (a_applyMode == SettingsApplyMode::StartupHydration && a_configMode == ConfigMode::USER) {
+			const bool missingSettingsUser = settingsUserReadResult == Util::FileHelpers::JsonFileReadResult::NotFound;
+			const bool sourceLoadFailed = defaultResult == Util::FileHelpers::JsonFileReadResult::Error || overrideManager->HasDiscoveryFailed();
+			const bool applyDefaults = missingSettingsUser && !sourceLoadFailed && !presetOverridesApplied;
+			MenuUI::PerformancePage::QueueAutomaticDefaults(applyDefaults);
+			logger::info("Automatic startup defaults {}: SettingsUser path='{}', confirmed missing={}, source load failed={}, preset overrides applied={}",
+				applyDefaults ? "queued" : "skipped", configPath.string(), missingSettingsUser, sourceLoadFailed, presetOverridesApplied);
+		}
 		logger::info("Loading Settings Complete");
 	} catch (const json::exception& e) {
 		logger::warn("General JSON error accessing settings: {}; preserving the source config", e.what());

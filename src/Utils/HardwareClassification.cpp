@@ -1,4 +1,4 @@
-#include "HardwareProfile.h"
+#include "HardwareModels.h"
 #include "StringUtils.h"
 
 #include <algorithm>
@@ -10,113 +10,24 @@ namespace Util::Hardware
 	namespace
 	{
 		constexpr std::size_t MaximumModelNameBytes = 256;
+		constexpr std::uint32_t NvidiaRtx3080TwelveGiBDevice = 0x220A;
 
-		struct Model
-		{
-			std::string_view name;
-			Tier tier;
-			Form form;
-			bool boundary = false;
-		};
-		// GPU bands follow UL Steel Nomad medians and CSX desktop anchors.
-		// Mobile parts never inherit desktop entries or gain compute tiers from VRAM.
-		constexpr Model nvidia[]{
-			{ "5090", Tier::Quality, Form::Desktop },
-			{ "5080", Tier::Quality, Form::Desktop, true },
-			{ "4090", Tier::Quality, Form::Desktop, true },
-			{ "4080super", Tier::Balanced, Form::Desktop }, { "4080", Tier::Balanced, Form::Desktop },
-			{ "5070ti", Tier::Balanced, Form::Desktop }, { "5070", Tier::Balanced, Form::Desktop, true },
-			{ "4070tisuper", Tier::Balanced, Form::Desktop }, { "4070ti", Tier::Balanced, Form::Desktop, true },
-			{ "3090ti", Tier::Balanced, Form::Desktop }, { "3090", Tier::Balanced, Form::Desktop, true },
-			{ "3080ti", Tier::Balanced, Form::Desktop, true },
-			{ "3080", Tier::Performance, Form::Desktop }, { "3070ti", Tier::Performance, Form::Desktop },
-			{ "3070", Tier::Performance, Form::Desktop }, { "3060ti", Tier::Performance, Form::Desktop },
-			{ "3060", Tier::Performance, Form::Desktop }, { "3050", Tier::Performance, Form::Desktop },
-			{ "4070super", Tier::Performance, Form::Desktop }, { "4070", Tier::Performance, Form::Desktop },
-			{ "4060ti", Tier::Performance, Form::Desktop }, { "4060", Tier::Performance, Form::Desktop },
-			{ "5060ti", Tier::Performance, Form::Desktop }, { "5060", Tier::Performance, Form::Desktop },
-			{ "5050", Tier::Performance, Form::Desktop },
-			{ "5090", Tier::Balanced, Form::Laptop, true },
-			// Unknown configured power warrants the lower class for boundary mobile models.
-			{ "5080", Tier::Performance, Form::Laptop }, { "5070ti", Tier::Performance, Form::Laptop },
-			{ "5070", Tier::Performance, Form::Laptop }, { "5060", Tier::Performance, Form::Laptop },
-			{ "5050", Tier::Performance, Form::Laptop }, { "4090", Tier::Performance, Form::Laptop },
-			{ "4080", Tier::Performance, Form::Laptop }, { "4070", Tier::Performance, Form::Laptop },
-			{ "4060", Tier::Performance, Form::Laptop }, { "4050", Tier::Performance, Form::Laptop },
-			{ "3080ti", Tier::Performance, Form::Laptop }, { "3080", Tier::Performance, Form::Laptop },
-			{ "3070ti", Tier::Performance, Form::Laptop }, { "3070", Tier::Performance, Form::Laptop },
-			{ "3060", Tier::Performance, Form::Laptop }, { "3050ti", Tier::Performance, Form::Laptop },
-			{ "3050", Tier::Performance, Form::Laptop }
-		};
-		constexpr Model amdGpu[]{
-			{ "9070xt", Tier::Balanced, Form::Desktop }, { "9070", Tier::Balanced, Form::Desktop },
-			{ "9070gre", Tier::Balanced, Form::Desktop, true },
-			{ "7900xtx", Tier::Balanced, Form::Desktop }, { "7900xt", Tier::Balanced, Form::Desktop },
-			{ "7900gre", Tier::Performance, Form::Desktop }, { "7800xt", Tier::Performance, Form::Desktop },
-			{ "7700xt", Tier::Performance, Form::Desktop }, { "7600xt", Tier::Performance, Form::Desktop },
-			{ "7600", Tier::Performance, Form::Desktop }, { "9060xt", Tier::Performance, Form::Desktop },
-			{ "9060", Tier::Performance, Form::Desktop }, { "6950xt", Tier::Performance, Form::Desktop },
-			{ "6900xt", Tier::Performance, Form::Desktop }, { "6800xt", Tier::Performance, Form::Desktop },
-			{ "6800", Tier::Performance, Form::Desktop }, { "6750xt", Tier::Performance, Form::Desktop },
-			{ "6700xt", Tier::Performance, Form::Desktop }, { "6700", Tier::Performance, Form::Desktop },
-			{ "6650xt", Tier::Performance, Form::Desktop }, { "6600xt", Tier::Performance, Form::Desktop },
-			{ "6600", Tier::Performance, Form::Desktop }, { "6500xt", Tier::Performance, Form::Desktop },
-			{ "6400", Tier::Performance, Form::Desktop },
-			{ "7900m", Tier::Performance, Form::Laptop }, { "7800m", Tier::Performance, Form::Laptop },
-			{ "7600mxt", Tier::Performance, Form::Laptop }, { "7600m", Tier::Performance, Form::Laptop },
-			{ "7700s", Tier::Performance, Form::Laptop }, { "7600s", Tier::Performance, Form::Laptop },
-			{ "6850mxt", Tier::Performance, Form::Laptop }, { "6800m", Tier::Performance, Form::Laptop },
-			{ "6700m", Tier::Performance, Form::Laptop }, { "6600m", Tier::Performance, Form::Laptop },
-			{ "6800s", Tier::Performance, Form::Laptop }, { "6700s", Tier::Performance, Form::Laptop },
-			{ "6600s", Tier::Performance, Form::Laptop }, { "6500m", Tier::Performance, Form::Laptop }
-		};
-		constexpr Model amdCpu[]{
-			{ "77800x3d", Tier::Quality, Form::Desktop }, { "97950x3d", Tier::Quality, Form::Desktop },
-			{ "79800x3d", Tier::Quality, Form::Desktop },
-			{ "99950x3d", Tier::Quality, Form::Desktop }, { "99900x3d", Tier::Quality, Form::Desktop },
-			{ "75800x3d", Tier::Balanced, Form::Desktop }, { "75700x3d", Tier::Balanced, Form::Desktop },
-			{ "57600x3d", Tier::Balanced, Form::Desktop }, { "97900x3d", Tier::Balanced, Form::Desktop },
-			{ "57600", Tier::Balanced, Form::Desktop }, { "57600x", Tier::Balanced, Form::Desktop },
-			{ "77700", Tier::Balanced, Form::Desktop }, { "77700x", Tier::Balanced, Form::Desktop },
-			{ "97900", Tier::Balanced, Form::Desktop }, { "97900x", Tier::Balanced, Form::Desktop },
-			{ "97950x", Tier::Balanced, Form::Desktop }, { "59600x", Tier::Balanced, Form::Desktop },
-			{ "79700x", Tier::Balanced, Form::Desktop }, { "99900x", Tier::Balanced, Form::Desktop },
-			{ "99950x", Tier::Balanced, Form::Desktop },
-			{ "55600", Tier::Performance, Form::Desktop }, { "55600x", Tier::Performance, Form::Desktop },
-			{ "75700x", Tier::Performance, Form::Desktop }, { "75800x", Tier::Performance, Form::Desktop },
-			{ "95900x", Tier::Performance, Form::Desktop }, { "95950x", Tier::Performance, Form::Desktop },
-			{ "99955hx3d", Tier::Quality, Form::Laptop }, { "99955hx", Tier::Balanced, Form::Laptop },
-			{ "97945hx3d", Tier::Balanced, Form::Laptop }, { "97945hx", Tier::Balanced, Form::Laptop },
-			{ "97940hs", Tier::Balanced, Form::Laptop }, { "77840hs", Tier::Balanced, Form::Laptop },
-			{ "78845hs", Tier::Balanced, Form::Laptop }
-		};
-		constexpr Model intelCpu[]{
-			{ "i914900k", Tier::Quality, Form::Desktop }, { "i914900kf", Tier::Quality, Form::Desktop },
-			{ "i914900ks", Tier::Quality, Form::Desktop }, { "i913900k", Tier::Quality, Form::Desktop },
-			{ "i913900kf", Tier::Quality, Form::Desktop }, { "i913900ks", Tier::Quality, Form::Desktop },
-			{ "i714700k", Tier::Quality, Form::Desktop }, { "i714700kf", Tier::Quality, Form::Desktop },
-			{ "i713700k", Tier::Quality, Form::Desktop }, { "i713700kf", Tier::Quality, Form::Desktop },
-			{ "i514600k", Tier::Balanced, Form::Desktop }, { "i514600kf", Tier::Balanced, Form::Desktop },
-			{ "i513600k", Tier::Balanced, Form::Desktop }, { "i513600kf", Tier::Balanced, Form::Desktop },
-			{ "i712700k", Tier::Balanced, Form::Desktop }, { "i712700kf", Tier::Balanced, Form::Desktop },
-			{ "i712700", Tier::Balanced, Form::Desktop }, { "i712700f", Tier::Balanced, Form::Desktop },
-			{ "i512600k", Tier::Balanced, Form::Desktop }, { "i512600kf", Tier::Balanced, Form::Desktop },
-			{ "i912900k", Tier::Balanced, Form::Desktop }, { "i912900kf", Tier::Balanced, Form::Desktop },
-			{ "ultra9285k", Tier::Balanced, Form::Desktop }, { "ultra7265k", Tier::Balanced, Form::Desktop },
-			{ "ultra7265kf", Tier::Balanced, Form::Desktop }, { "ultra5245k", Tier::Balanced, Form::Desktop },
-			{ "i512400", Tier::Performance, Form::Desktop }, { "i512400f", Tier::Performance, Form::Desktop },
-			{ "i913980hx", Tier::Balanced, Form::Laptop }, { "i914900hx", Tier::Balanced, Form::Laptop },
-			{ "i913900hx", Tier::Balanced, Form::Laptop }, { "i714700hx", Tier::Balanced, Form::Laptop },
-			{ "ultra9285hx", Tier::Balanced, Form::Laptop }, { "ultra9275hx", Tier::Balanced, Form::Laptop }
-		};
+		using namespace Models;
 
-		std::string Normalize(std::string_view name)
+		std::string Normalize(std::string_view name, bool cpuBrand = false)
 		{
 			if (name.size() > MaximumModelNameBytes || name.find('\0') != name.npos)
 				return {};
 			std::string result;
 			result.reserve(name.size());
 			for (std::size_t i = 0; i < name.size(); ++i) {
+				// Intel places this designation before or after the model in different brands.
+				if (cpuBrand && (i == 0 || name[i - 1] == ' ' || name[i - 1] == '\t') &&
+					IEndsWithAsciiInsensitive(name.substr(i, 9), "processor") &&
+					(i + 9 == name.size() || name[i + 9] == ' ' || name[i + 9] == '\t')) {
+					i += 8;
+					continue;
+				}
 				if (IEndsWithAsciiInsensitive(name.substr(i, 3), "(R)")) {
 					i += 2;
 					continue;
@@ -136,7 +47,8 @@ namespace Util::Hardware
 				const char ch = name[i];
 				if (ch >= 'A' && ch <= 'Z')
 					result += static_cast<char>(ch + ('a' - 'A'));
-				else if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'))
+				else if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') ||
+						 ch == '(' || ch == ')' || ch == '+' || ch == '\'')
 					result += ch;
 				else if (ch != ' ' && ch != '\t' && ch != '-')
 					return {};
@@ -170,26 +82,48 @@ namespace Util::Hardware
 			Rating performance;
 			bool discrete = false;
 		};
+		template <std::size_t N>
+		GpuRating RateGpuModel(std::string_view name, const Model (&models)[N], Form form, bool requireForm = false)
+		{
+			const auto known = Match(name, models);
+			// Ambiguous desktop/mobile brands can still identify dedicated memory.
+			if (form == Form::Unknown && requireForm)
+				return { {}, known.matched && known.form != Form::Integrated };
+			const auto rating = Match(name, models, form);
+			if (!rating.matched && known.matched)
+				return {};
+			return { rating, rating.form == Form::Desktop || rating.form == Form::Laptop };
+		}
 		GpuRating RateGpu(const Gpu& gpu)
 		{
-			if (!gpu.valid || gpu.form == Form::Integrated)
+			if (!gpu.valid)
 				return { { .form = gpu.form } };
 			const auto normalized = Normalize(gpu.name);
 			std::string_view name = normalized;
-			if (gpu.vendor == 0x10DE && (Prefix(name, "nvidiageforcertx") || Prefix(name, "nvidiartx"))) {
-				const bool mobileName = Suffix(name, "laptopgpu") || Suffix(name, "notebook") || Suffix(name, "mobile");
-				if (mobileName && gpu.form == Form::Desktop)
+			if (gpu.vendor == 0x10DE && Prefix(name, "nvidia")) {
+				Prefix(name, "geforce");
+				Prefix(name, "rtx");
+				const bool mobileName = Suffix(name, "laptopgpu") || Suffix(name, "(notebook)") ||
+				                        Suffix(name, "(notebookrefresh)") || Suffix(name, "notebook") || Suffix(name, "mobile") ||
+				                        Suffix(name, "withmaxqdesign");
+				if (mobileName && gpu.form != Form::Unknown && gpu.form != Form::Laptop)
 					return {};
 				const auto form = mobileName ? Form::Laptop : gpu.form;
-				// Desktop/mobile uncertainty changes compute guidance, not known discrete VRAM.
-				if (form == Form::Unknown)
-					return { {}, Match(name, nvidia).matched };
-				return { Match(name, nvidia, form), form == Form::Desktop || form == Form::Laptop };
+				// These 10/12 GiB models share a DXGI brand; the PCI ID distinguishes the faster chip.
+				if ((name == "3080" || name == "3080lhr") && gpu.device == NvidiaRtx3080TwelveGiBDevice)
+					name = "308012gb";
+				return RateGpuModel(name, nvidia, form, true);
 			}
-			if (gpu.vendor == 0x1002 && Prefix(name, "amdradeonrx")) {
+			if (gpu.vendor == 0x1002 && Prefix(name, "amd")) {
+				Prefix(name, "radeon");
+				Prefix(name, "rx");
 				Suffix(name, "graphics");
-				const auto rating = Match(name, amdGpu, gpu.form);
-				return { rating, rating.form == Form::Desktop || rating.form == Form::Laptop };
+				return RateGpuModel(name, amdGpu, gpu.form);
+			}
+			if (gpu.vendor == 0x8086 && Prefix(name, "intel")) {
+				if (!Match(name, intelGpu).matched)
+					Suffix(name, "graphics");
+				return RateGpuModel(name, intelGpu, gpu.form);
 			}
 			return { { .form = gpu.form }, gpu.form == Form::Desktop || gpu.form == Form::Laptop };
 		}
@@ -226,12 +160,23 @@ namespace Util::Hardware
 			if (!StripCpuClock(brand))
 				return {};
 			if (cpu.vendor == "AuthenticAMD") {
-				for (const auto suffix : { " w/ Radeon 780M Graphics", " with Radeon 780M Graphics",
-						 " w/ Radeon Graphics", " with Radeon Graphics" }) {
-					if (IEndsWithAsciiInsensitive(brand, suffix)) {
-						brand.remove_suffix(std::string_view(suffix).size());
-						break;
+				for (const std::string_view graphics : { "Graphics", "780M Graphics", "890M Graphics", "880M Graphics",
+						 "8060S Graphics", "8050S Graphics", "680M Graphics", "660M Graphics", "760M Graphics", "740M Graphics" }) {
+					if (!IEndsWithAsciiInsensitive(brand, graphics))
+						continue;
+					const auto prefixEnd = brand.substr(0, brand.size() - graphics.size());
+					for (const std::string_view prefix : { " w/ Radeon ", " with Radeon " }) {
+						if (IEndsWithAsciiInsensitive(prefixEnd, prefix)) {
+							brand = prefixEnd.substr(0, prefixEnd.size() - prefix.size());
+							break;
+						}
 					}
+				}
+			}
+			for (const auto suffix : { " Dual Edition Desktop Processor", " Extreme Edition Processor", " X-series Processor" }) {
+				if (IEndsWithAsciiInsensitive(brand, suffix)) {
+					brand.remove_suffix(std::string_view(suffix).size());
+					break;
 				}
 			}
 			// The explicit core-count suffix must not consume numeric model digits.
@@ -244,11 +189,12 @@ namespace Util::Hardware
 						[](char c) { return c >= '0' && c <= '9'; }))
 					brand = brand.substr(0, separator);
 			}
-			const auto normalized = Normalize(brand);
+			const auto normalized = Normalize(brand, true);
 			std::string_view name = normalized;
 			Suffix(name, "processor");
 			Suffix(name, "cpu");
-			if (cpu.vendor == "AuthenticAMD" && Prefix(name, "amdryzen")) {
+			if (cpu.vendor == "AuthenticAMD" && Prefix(name, "amd")) {
+				Prefix(name, "ryzen");
 				return Match(name, amdCpu);
 			}
 			if (cpu.vendor == "GenuineIntel") {
@@ -256,8 +202,10 @@ namespace Util::Hardware
 				if (generation != name.npos && generation > 0 && generation <= 2 &&
 					std::all_of(name.begin(), name.begin() + generation, [](char c) { return c >= '0' && c <= '9'; }))
 					name.remove_prefix(generation + 5);
-				if (Prefix(name, "intelcore"))
+				if (Prefix(name, "intel")) {
+					Prefix(name, "core");
 					return Match(name, intelCpu);
+				}
 			}
 			return {};
 		}

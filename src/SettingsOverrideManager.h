@@ -139,6 +139,9 @@ public:
 	 */
 	bool IsEnabled() const { return enabled; }
 
+	/** True when enabled discovery could not inspect all potential override sources. */
+	bool HasDiscoveryFailed() const { return enabled && discoveryFailed; }
+
 	/**
 	 * @brief Enables or disables the entire override system
 	 */

@@ -20,7 +20,7 @@ namespace MenuUI::PerformancePage
 	/** Persist the editable profile without reapplying its base during settings load. */
 	void Save(nlohmann::json& a_settings);
 	void Load(const nlohmann::json& a_settings);
-	/** Defer fresh-install defaults until the rendering adapter is known. */
+	/** Queue only a confirmed clean install; settings loads cancel pending defaults. */
 	void QueueAutomaticDefaults(bool freshSettings);
 	void ApplyStartupDefaults();
 	/** Deselect without restoring settings; applies to the global baseline only. */

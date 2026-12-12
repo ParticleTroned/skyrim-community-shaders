@@ -11,7 +11,7 @@ struct DXGI_ADAPTER_DESC;
 
 namespace Util::Hardware
 {
-	inline constexpr std::uint32_t PolicyVersion = 1;
+	inline constexpr std::uint32_t PolicyVersion = 2;
 	inline constexpr std::uint64_t GiB = 1024ull * 1024 * 1024;
 
 	inline constexpr std::array<std::string_view, 3> TierNames{ "Performance", "Balanced", "Quality" };

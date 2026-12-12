@@ -1,4 +1,5 @@
 #include "Utils/HardwareProfile.h"
+#include "hardware_model_coverage.h"
 #include <iostream>
 #include <limits>
 #include <nlohmann/json.hpp>
@@ -23,10 +24,79 @@ namespace
 		i.usableRamBytes = 32 * GiB - GiB / 4;
 		return i;
 	}
+	void CheckBalancedGpuBoundaries()
+	{
+		const struct
+		{
+			const char* name;
+			unsigned int vendor;
+			Form form;
+		} boundaryGpus[]{
+			{ "NVIDIA GeForce RTX 4090 Laptop GPU", 0x10DE, Form::Laptop },
+			{ "NVIDIA GeForce RTX 5080 Laptop GPU", 0x10DE, Form::Laptop },
+			{ "NVIDIA GeForce RTX 4070 SUPER", 0x10DE, Form::Desktop },
+			{ "NVIDIA GeForce RTX 3080 12 GB", 0x10DE, Form::Desktop },
+			{ "NVIDIA Quadro RTX A6000", 0x10DE, Form::Desktop },
+			{ "NVIDIA RTX A6000", 0x10DE, Form::Desktop },
+			{ "AMD Radeon RX 7900 GRE", 0x1002, Form::Desktop }
+		};
+		for (const auto& entry : boundaryGpus) {
+			auto i = Machine();
+			i.gpu = { true, entry.name, entry.vendor, 1, 0, 0, 16 * GiB, entry.form };
+			i.cpu = entry.form == Form::Laptop ? Cpu{ "Intel(R) Core(TM) i9-13900HX", "GenuineIntel" } :
+			                                     Cpu{ "AMD Ryzen 7 5800X3D 8-Core Processor", "AuthenticAMD" };
+			auto a = Classify(i);
+			Require(a.gpu.matched && a.gpu.tier == Tier::Balanced && a.gpu.lowerBoundary &&
+						a.cpu.tier == Tier::Balanced && a.rendering == Tier::Balanced && !a.cpuDowngrade,
+				"lower Balanced GPU paired with a Balanced CPU remains Balanced");
+			Require(a.textureMemory == Tier::Balanced, "16 GiB texture guidance remains independent");
+			i.cpu = entry.form == Form::Laptop ? Cpu{ "AMD Ryzen 9 9955HX3D", "AuthenticAMD" } : Machine().cpu;
+			Require(Classify(i).rendering == Tier::Balanced, "Quality CPU cannot promote a Balanced GPU");
+			i.cpu = { "Intel Core i7-11800H", "GenuineIntel" };
+			a = Classify(i);
+			Require(a.cpu.matched && a.cpu.tier == Tier::Performance && a.rendering == Tier::Performance && a.cpuDowngrade,
+				"weak CPU lowers a boundary GPU to Performance");
+			i.cpu.name = "Unrated CPU";
+			Require(Classify(i).rendering == Tier::Performance && Classify(i).cpuDowngrade, "unknown CPU retains conservative boundary behavior");
+		}
+		auto i = Machine();
+		i.cpu = { "Intel(R) Core(TM) i9-13900HX", "GenuineIntel" };
+		i.gpu.name = "NVIDIA GeForce RTX 4090 Laptop GPU";
+		i.gpu.form = Form::Unknown;
+		Require(Classify(i).rendering == Tier::Balanced, "4090 Laptop plus 13900HX works without a driver form query");
+		i.gpu.name = "NVIDIA GeForce RTX 4090";
+		i.gpu.form = Form::Laptop;
+		Require(Classify(i).rendering == Tier::Balanced, "driver-confirmed laptop identity works without a laptop suffix");
+		i.gpu.form = Form::Unknown;
+		Require(!Classify(i).gpu.matched, "laptop CPU cannot establish GPU form for an ambiguous brand");
+		i.gpu = { true, "NVIDIA GeForce RTX 5090 Laptop GPU", 0x10DE, 1, 0, 0, 24 * GiB, Form::Laptop };
+		i.cpu.name = "Intel Core i7-11800H";
+		Require(Classify(i).rendering == Tier::Balanced && !Classify(i).cpuDowngrade && !Classify(i).gpu.lowerBoundary,
+			"5090 Laptop is above the lower Balanced band and does not receive a blanket mobile penalty");
+		for (const auto name : { "NVIDIA GeForce RTX 4080 Laptop GPU", "NVIDIA GeForce RTX 5070 Ti Laptop GPU" }) {
+			i.gpu.name = name;
+			i.cpu = { "AMD Ryzen 9 9955HX3D", "AuthenticAMD" };
+			Require(Classify(i).gpu.matched && Classify(i).rendering == Tier::Performance,
+				"slower mobile GPUs remain Performance even with a Quality CPU");
+		}
+		i = Machine();
+		i.gpu = { true, "NVIDIA GeForce RTX 3080", 0x10DE, 0x220A, 0, 0, 12 * GiB, Form::Desktop };
+		Require(Classify(i).rendering == Tier::Balanced && Classify(i).textureMemory == Tier::Performance,
+			"3080 12 GiB PCI identity selects its compute tier independently of the shared driver name and memory tier");
+		for (const auto device : { 0x2206u, 0x2216u, 0u }) {
+			i.gpu.device = device;
+			i.gpu.dedicatedBytes = 24 * GiB;
+			Require(Classify(i).rendering == Tier::Performance, "3080 memory capacity cannot substitute for the faster chip's identity");
+		}
+		i.gpu.device = 0x220A;
+		i.gpu.form = Form::Laptop;
+		Require(!Classify(i).gpu.matched, "desktop variant PCI identity cannot promote a conflicting laptop identity");
+	}
 }
 int main()
 {
 	try {
+		CheckBalancedGpuBoundaries();
 		auto i = Machine();
 		auto a = Classify(i);
 		Require(a.rendering == Tier::Balanced && a.gpu.matched && a.cpu.tier == Tier::Quality,
@@ -60,7 +130,7 @@ int main()
 		i.gpu.form = Form::Laptop;
 		Require(Classify(i).rendering == Tier::Balanced, "driver-confirmed mobile GPU uses mobile table without a name suffix");
 		i.gpu.name = "NVIDIA GeForce RTX 5080 Laptop GPU";
-		Require(Classify(i).rendering == Tier::Performance, "uncertain mobile power uses conservative boundary rating");
+		Require(Classify(i).rendering == Tier::Balanced, "5080 Laptop uses its benchmark-based mobile rating");
 		i = Machine();
 		i.gpu.vendor = 0x1002;
 		i.gpu.form = Form::Unknown;
@@ -160,6 +230,59 @@ int main()
 		const auto schema = DescriptionSchema();
 		for (const auto& [key, value] : json.items())
 			Require(schema["properties"].contains(key), "shared schema describes every assessment section");
+		for (const auto& entry : HardwareCoverage::gpus) {
+			i = Machine();
+			i.gpu = { true, entry.name, entry.vendor, 1, 0, 0, 24 * GiB, entry.form };
+			a = Classify(i);
+			if (!a.gpu.matched || a.gpu.tier != entry.tier || a.gpu.form != entry.form)
+				throw std::runtime_error(std::string("GPU catalog label: ") + entry.name);
+			Require(a.memoryKnown == (entry.form != Form::Integrated), "catalog iGPUs never supply discrete VRAM guidance");
+			i.gpu.form = Form::Unknown;
+			a = Classify(i);
+			if (entry.vendor != 0x10DE) {
+				Require(a.gpu.matched && a.gpu.form == entry.form && a.gpu.tier == entry.tier,
+					"unambiguous AMD/Intel models classify without NVIDIA driver APIs");
+				Require(a.memoryKnown == (entry.form != Form::Integrated), "unconfirmed iGPUs cannot inflate texture memory tier");
+			}
+		}
+		for (const auto& entry : HardwareCoverage::cpus) {
+			i = Machine();
+			i.cpu.name = entry.name;
+			i.cpu.vendor = entry.vendor;
+			a = Classify(i);
+			if (!a.cpu.matched || a.cpu.tier != entry.tier || a.cpu.form != entry.form)
+				throw std::runtime_error(std::string("CPU catalog label: ") + entry.name);
+		}
+		i = Machine();
+		i.cpu = { "Intel(R) Core(TM) i9-13900HX", "GenuineIntel" };
+		Require(Classify(i).cpu.matched && Classify(i).cpu.tier == Tier::Balanced && Classify(i).cpu.form == Form::Laptop,
+			"13900HX CPUID brand is a matched Balanced laptop CPU");
+		i.cpu.name = "Intel(R) Core(TM) Ultra 9 Processor 285HX";
+		Require(Classify(i).cpu.matched && Classify(i).cpu.form == Form::Laptop, "middle Processor designation is normalized");
+		i.cpu = { "AMD Ryzen AI 9 HX 370 w/ Radeon 890M Graphics", "AuthenticAMD" };
+		Require(Classify(i).cpu.matched && Classify(i).cpu.tier == Tier::Balanced, "AI mobile CPU graphics suffix");
+		i.cpu.name = "AMD Ryzen AI Max+ 395";
+		Require(Classify(i).cpu.matched && Classify(i).cpu.form == Form::Laptop, "plus is a significant model character");
+		i.cpu.name = "AMD Ryzen AI Max 395";
+		Require(!Classify(i).cpu.matched, "unknown AI variants cannot inherit a plus model");
+		i.cpu.name = "AMD Ryzen 9 9950X3D2 16-Core Processor";
+		Require(Classify(i).cpu.tier == Tier::Quality, "extended X3D CPUID model matches its catalog label");
+		i = Machine();
+		i.gpu.name = "NVIDIA GeForce RTX 5090 (notebook)";
+		i.gpu.form = Form::Unknown;
+		Require(Classify(i).gpu.tier == Tier::Balanced && Classify(i).gpu.form == Form::Laptop,
+			"benchmark notebook identity cannot select desktop Quality");
+		i.gpu.name = "NVIDIA GeForce RTX 2080 with Max-Q Design";
+		Require(Classify(i).gpu.matched && Classify(i).gpu.form == Form::Laptop, "Max-Q is mobile evidence");
+		i.gpu.name = "NVIDIA GeForce RTX 50(90)";
+		i.gpu.form = Form::Desktop;
+		Require(!Classify(i).gpu.matched, "preserved punctuation cannot join model digits");
+		i.gpu = { true, "Intel(R) Arc(TM) B580 Graphics", 0x8086, 1, 0, 0, 12 * GiB };
+		Require(Classify(i).gpu.matched && Classify(i).memoryKnown, "Intel discrete driver brand");
+		i.gpu = { true, "AMD Radeon 8060S Graphics", 0x1002, 1, 0, 0, 64 * GiB };
+		Require(Classify(i).gpu.matched && !Classify(i).memoryKnown, "large unified RAM is not dedicated VRAM");
+		i.gpu.form = Form::Desktop;
+		Require(!Classify(i).gpu.matched && !Classify(i).memoryKnown, "conflicting integrated identity fails conservatively");
 		std::cout << "Hardware classification checks passed\n";
 		return 0;
 	} catch (const std::exception& e) {

@@ -65,6 +65,9 @@ class DepthOfFieldMigrationTests(unittest.TestCase):
     def test_override_order_routing_and_personal_precedence(self):
         self.check_case("override-order")
 
+    def test_automatic_defaults_distinguish_empty_discovery_from_failure(self):
+        self.check_case("automatic-default-eligibility")
+
     def test_override_discovery_bounds_failure_and_recovery(self):
         self.check_case("override-discovery-boundaries")
 

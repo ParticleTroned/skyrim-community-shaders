@@ -113,7 +113,10 @@ namespace MenuUI::PerformancePage
 		{
 			if (const auto* reason = MutationBlockReason())
 				return reason;
-			return globals::menu->PrepareSettingsMutation() ? nullptr : "Could not preserve saved settings.";
+			if (!globals::menu->PrepareSettingsMutation())
+				return "Could not preserve saved settings.";
+			pendingAutomaticDefaults = false;
+			return nullptr;
 		}
 
 		Upscaling::UpscaleMethod CurrentUpscalingMethod()
@@ -327,7 +330,7 @@ namespace MenuUI::PerformancePage
 			}
 
 			std::array choices{
-				Choice{ "automatic", "Automatic", "Choose for this hardware.", "Use the detected rendering tier, VRAM tier and RAM capacity. Applies once; individual feature edits remain available. Click again to deselect and keep current values." },
+				Choice{ "automatic", "Automatic", "Choose for this hardware.", "Click to apply hardware-based presets once, replacing current performance choices. Saved settings are kept on startup. Click again to deselect and keep current values." },
 				Choice{ "performance", "Performance", "Prioritise frame time.", "Click to apply unified Performance switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
 				Choice{ "balanced", "Balanced", "Balance cost and quality.", "Click to apply unified Balanced switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
 				Choice{ "quality", "Quality", "Prioritise rendering quality.", "Click to apply unified Quality switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
@@ -596,6 +599,7 @@ namespace MenuUI::PerformancePage
 
 	void Load(const nlohmann::json& a_settings)
 	{
+		pendingAutomaticDefaults = false;
 		editedFeature = nullptr;
 		includedFeatureChoices = nullptr;
 		editBaseline = editToggleHistory = editPresetSelections = nullptr;
@@ -750,6 +754,7 @@ namespace MenuUI::PerformancePage
 			return { { "accepted", false }, { "error", "Unknown feature quality preset." } };
 		if (!globals::menu || !globals::menu->PrepareSettingsMutation())
 			return { { "accepted", false }, { "error", "Could not preserve saved settings." } };
+		pendingAutomaticDefaults = false;
 		if (preset.empty()) {
 			FeaturePresets::Clear(*feature);
 			globals::menu->RequestSettingsDirtyCheck();

@@ -18,6 +18,92 @@ namespace
 	}
 }
 
+void TestSavedSettingsSurviveAutomaticDetection()
+{
+	using namespace MenuUI;
+	using Util::Hardware::Tier;
+	Feature sky("Skylighting"), streaming("TextureStreaming"), wet("Wetterness"), gi("ScreenSpaceGI"), shadows("ScreenSpaceShadows");
+	auto& upscaling = globals::features::upscaling;
+	Feature::features = { &sky, &streaming, &wet, &gi, &shadows, &upscaling };
+	globals::stateStorage.disabled = { { "Wetterness", true } };
+	upscaling.rejectTransition = false;
+	upscaling.compatibilityBlock = nullptr;
+	upscaling.desired = {};
+	upscaling.currentMethod = Upscaling::UpscaleMethod::kDLSS;
+	const json bootFlags = globals::stateStorage.disabled;
+	Util::Hardware::Assessment hardware;
+	hardware.inventory.hostReady = true;
+	hardware.rendering = Tier::Balanced;
+	hardware.textureMemory = Tier::Performance;
+	for (const bool streamingEnabled : { false, true }) {
+		for (const auto selection : { "", "Quality", "Automatic", "MyPerformance", "invalid" }) {
+			sky.settings = { { "enabled", false }, { "preset", "Quality" }, { "tint", 0.81 }, { "ProbeGridQuality", 2 } };
+			streaming.settings = { { "enabled", streamingEnabled }, { "preset", "Custom" }, { "maximumMipDrop", 1 },
+				{ "modes", { { "continuous", false }, { "onPressure", true } } },
+				{ "options", { { "minimumSize", 2048 }, { "ramCacheMiB", 3072 } } } };
+			wet.settings = { { "enabled", false }, { "preset", "Hoshipa" }, { "customDetail", 0.33 } };
+			gi.settings = { { "enabled", true }, { "preset", streamingEnabled ? "AO + GI" : "AO only" },
+				{ "fullResolution", true }, { "ResourceProfile", streamingEnabled ? 0 : 1 } };
+			shadows.settings = { { "enabled", false }, { "preset", "Quality" } };
+			upscaling.currentMethod = streamingEnabled ? Upscaling::UpscaleMethod::kDLSS : Upscaling::UpscaleMethod::kNONE;
+			upscaling.selections = { { "upscaleMethod", streamingEnabled ? 3 : 0 }, { "upscaleMethodNoDLSS", streamingEnabled ? 2 : 0 }, { "qualityMode", 2 },
+				{ "dlssPreset", 5 }, { "fsr4RuntimeEnable", false } };
+			upscaling.settings = upscaling.selections;
+			auto saved = json::object();
+			for (auto* feature : Feature::features)
+				saved[feature->GetName()] = feature->settings;
+			saved["Disable at Boot"] = bootFlags;
+			if (std::string_view(selection) == "invalid")
+				saved["Performance Selection"] = 42;
+			else if (std::string_view(selection) != "")
+				saved["Performance Selection"] = { { "profile", selection },
+					{ "features", { { "Skylighting", "Quality" }, { "TextureStreaming", "" } } } };
+			if (std::string_view(selection) == "MyPerformance")
+				saved["Performance Profiles"] = { { "version", 1 }, { "base", "Quality" },
+					{ "choices", { { "features", { { "TextureStreaming", streamingEnabled } } } } } };
+			const auto original = saved;
+			hardware.inventory.gpu.valid = false;
+			Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+			PerformancePage::QueueAutomaticDefaults(true);
+			PerformancePage::ApplyStartupDefaults();
+			PerformancePage::Load(saved);
+			hardware.inventory.gpu.valid = true;
+			for (const auto tier : { Tier::Performance, Tier::Balanced, Tier::Quality }) {
+				hardware.rendering = hardware.textureMemory = tier;
+				Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+				PerformancePage::ApplyStartupDefaults();
+				PerformancePage::ApplyStartupDefaults();
+				for (auto* feature : Feature::features)
+					Require(feature->settings == original.at(feature->GetName()), "saved feature switches and every custom value must survive hardware reassessment");
+				Require(saved == original && json(globals::stateStorage.disabled) == bootFlags && upscaling.selections == upscaling.settings,
+					"legacy, named, custom and Automatic metadata cannot rewrite source, boot flags or upscaling choices");
+			}
+		}
+	}
+	hardware.rendering = Tier::Balanced;
+	hardware.textureMemory = Tier::Performance;
+	Util::Hardware::testHardware = std::make_shared<const Util::Hardware::Assessment>(hardware);
+	const auto beforeEmpty = streaming.settings;
+	PerformancePage::QueueAutomaticDefaults(true);
+	PerformancePage::Load(json::object());
+	PerformancePage::ApplyStartupDefaults();
+	Require(streaming.settings == beforeEmpty, "an empty loaded document cancels older startup work without becoming a fresh install");
+	PerformancePage::QueueAutomaticDefaults(true);
+	Require(PerformancePage::ApplyFeaturePreset("Skylighting", "Quality")["accepted"], "manual feature selection is accepted");
+	PerformancePage::ApplyStartupDefaults();
+	Require(sky.settings["preset"] == "Quality" && streaming.settings == beforeEmpty, "manual feature choice cancels pending startup presets");
+	PerformancePage::QueueAutomaticDefaults(true);
+	Require(PerformancePage::Apply("Quality")["accepted"], "manual global Quality is accepted");
+	PerformancePage::ApplyStartupDefaults();
+	Require(sky.settings["preset"] == "Quality" && PerformancePage::Status()["selected"] == "Quality", "manual global Quality cannot be overwritten by queued Balanced defaults");
+	Require(PerformancePage::Apply("Automatic")["accepted"] && sky.settings["preset"] == "Balanced" &&
+				streaming.settings["enabled"] == true && streaming.settings["preset"] == "Performance" && upscaling.selections["qualityMode"] == 3,
+		"explicit Automatic still replaces saved choices using rendering and memory tiers");
+	PerformancePage::Load(json::object());
+	globals::stateStorage.disabled.clear();
+	Feature::features.clear();
+}
+
 void TestSsgiPresets()
 {
 	using namespace SsgiPresetTest;
@@ -410,6 +496,11 @@ int main()
 		Require(!ValidateChoices(json{ { "presets", { { "Skylighting", "" } } } }), "empty preset names are rejected");
 		TestProfileApplication();
 		TestAutomaticPresets();
+		for (const bool vr : { false, true }) {
+			REL::Module::vr = vr;
+			TestSavedSettingsSurviveAutomaticDetection();
+		}
+		REL::Module::vr = false;
 		TestSsgiPresets();
 		std::cout << "Performance profile policy and unified-tier checks passed\n";
 		return 0;

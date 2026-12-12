@@ -51,7 +51,29 @@ int main(int argc, char** argv)
 	std::filesystem::create_directories(users);
 	auto& manager = *SettingsOverrideManager::GetSingleton();
 	const std::string adaptive = "AdaptiveBrightness";
-	if (test == "override-order") {
+	if (test == "automatic-default-eligibility") {
+		Check(manager.DiscoverOverrides() == 0 && !manager.HasDiscoveryFailed(), "Empty discovery must allow fresh hardware defaults");
+		for (const auto& source : { json::object(), json(42), json{ { "value", 7 } },
+				 json{ { "value", 7 }, { "_metadata", { { "enabled", false } } } } }) {
+			Write(providers / "author_UnavailableFeature.json", source);
+			manager.DiscoverOverrides();
+			json settings = json::object();
+			Check(manager.ApplyOverrides("OtherFeature", settings) == 0 && !manager.HasDiscoveryFailed(),
+				"Unapplied files alone must not block automatic defaults as a discovery failure");
+		}
+		std::filesystem::remove(providers / "author_UnavailableFeature.json");
+		Check(manager.DiscoverOverrides() == 0 && !manager.HasDiscoveryFailed(), "Removing the last source restores the empty snapshot");
+		const auto retained = Fixture::root / "retained-overrides";
+		std::filesystem::rename(providers, retained);
+		Write(providers, json::object());
+		Check(manager.DiscoverOverrides() == 0 && manager.HasDiscoveryFailed(), "Failed discovery cannot reuse an empty snapshot as clean-install evidence");
+		manager.SetEnabled(false);
+		Check(!manager.HasDiscoveryFailed(), "Explicitly disabling overrides removes their load blocker");
+		manager.SetEnabled(true);
+		std::filesystem::remove(providers);
+		std::filesystem::rename(retained, providers);
+		Check(manager.DiscoverOverrides() == 0 && !manager.HasDiscoveryFailed(), "Successful rediscovery restores clean-install eligibility");
+	} else if (test == "override-order") {
 		Write(providers / "zeta_TestFeature.json", { { "value", 9 } });
 		Write(providers / "alpha_TestFeature.json", { { "value", 1 } });
 		Write(providers / "zeta_Global.json", { { "value", 8 } });
@@ -83,6 +105,7 @@ int main(int argc, char** argv)
 		if (test == "override-initial-overflow") {
 			Write(providers / "overflow.txt", json::object());
 			Check(manager.DiscoverOverrides() == 0 && !manager.HasFeatureOverrides("TestFeature"), "Initial overflow published a partial provider list");
+			Check(manager.HasDiscoveryFailed(), "Initial overflow cannot queue automatic defaults");
 			std::filesystem::remove(providers / "overflow.txt");
 		}
 		Check(manager.DiscoverOverrides() == 1, "Exactly 1000 entries must be accepted");

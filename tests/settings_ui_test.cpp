@@ -144,6 +144,13 @@ namespace globals
 		bool mutationAllowed = true;
 		std::optional<nlohmann::json> mutationBaseline;
 		bool PrepareSettingsMutation();
+		bool SetUIPreferences(const nlohmann::json& patch)
+		{
+			if (!mutationAllowed)
+				return false;
+			settings.SkipConstraintWarning = patch.at("Menu").at("SkipConstraintWarning").get<bool>();
+			return true;
+		}
 		bool IsSettingsSaveMessageError() const { return messageError; }
 		const std::string& GetSettingsSaveMessage() const { return message; }
 		bool HasUnsavedSettings() const { return dirty; }

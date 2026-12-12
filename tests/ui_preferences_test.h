@@ -14,7 +14,7 @@ namespace UIPreferencesTest
 		json settingsDirtyBaseline = json::object();
 		bool settingsDirtyBaselineInitialized = false;
 		bool open = true;
-		bool error = false;
+		bool messageError = false;
 		int dirtyRequests = 0;
 		std::string message;
 		bool SetUIPreferences(const json&);
@@ -23,7 +23,7 @@ namespace UIPreferencesTest
 		void RequestSettingsDirtyCheck() { ++dirtyRequests; }
 		void ReportSettingsSaveResult(bool success, std::string text)
 		{
-			error = !success;
+			messageError = !success;
 			message = std::move(text);
 		}
 	};
@@ -105,10 +105,10 @@ namespace UIPreferencesTest
 		PerformanceTuningRenderer::active = false;
 		globals::features::performanceOverlay.settings.ShowInOverlay = false;
 		state.fail = true;
-		require(!menu.SaveUIPreferences() && !menu.pendingUIPreferences.empty() && menu.error && menu.settingsDirtyBaseline == baseline,
+		require(!menu.SaveUIPreferences() && !menu.pendingUIPreferences.empty() && menu.messageError && menu.settingsDirtyBaseline == baseline,
 			"failed transaction retains pending intent and the saved baseline");
 		state.fail = false;
-		require(menu.SaveUIPreferences() && menu.pendingUIPreferences.empty() && !menu.error,
+		require(menu.SaveUIPreferences() && menu.pendingUIPreferences.empty() && !menu.messageError,
 			"successful retry clears only the pending preference patch");
 		require(state.saved["Performance Overlay"]["ShowInOverlay"] == false && !globals::features::performanceOverlay.settings.ShowInOverlay,
 			"restored measurement state saves the explicit user intent");
@@ -128,7 +128,7 @@ namespace UIPreferencesTest
 		globals::features::performanceOverlay.settings.ShowInOverlay = true;
 		require(menu.SetUIPreferences(hide) && state.writes == writes + 1, "closed-session explicit changes persist immediately");
 		PerformanceTuningRenderer::active = true;
-		require(!menu.SetUIPreferences(flags) && menu.error && menu.pendingUIPreferences.empty(), "measurements reject edits before queueing");
+		require(!menu.SetUIPreferences(flags) && menu.messageError && menu.pendingUIPreferences.empty(), "measurements reject edits before queueing");
 		PerformanceTuningRenderer::active = false;
 		state.blocked = true;
 		require(!menu.SetUIPreferences(flags), "persistent mutation guard rejects preference edits");

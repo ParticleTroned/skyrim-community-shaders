@@ -24,7 +24,6 @@ struct CaptureLightingState
 RWStructuredBuffer<CaptureLightingState> LightingState : register(u3);
 Texture2D<float> DepthTexture : register(t0);
 Texture2D<float4> ColorTexture : register(t1);
-SamplerState LinearSampler : register(s0);
 
 cbuffer UpdateData : register(b0)
 {
@@ -72,29 +71,6 @@ float GetFrameEdgeMask(float2 uv)
 	return smoothstep(0.015, 0.14, min(edgeDistance.x, edgeDistance.y));
 }
 
-/** Requires a geometry-only depth footprint inside the selected eye's active image. */
-bool IsCaptureDepthFootprintValid(float2 sampleUV, uint eyeIndex)
-{
-	uint width, height;
-	DepthTexture.GetDimensions(width, height);
-	float2 dimensions = float2(width, height);
-	float2 minUV = Stereo::ConvertToStereoUV(float2(0.0, 0.0), eyeIndex);
-	float2 maxUV = Stereo::ConvertToStereoUV(FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(float2(1.0, 1.0), 0), eyeIndex);
-	if (any(dimensions == 0.0) || !all(isfinite(sampleUV)) || !all(isfinite(maxUV)))
-		return false;
-
-	maxUV = min(maxUV, Stereo::ConvertToStereoUV(float2(1.0, 1.0), eyeIndex));
-	float2 minPixel = ceil(minUV * dimensions);
-	float2 maxPixel = floor(maxUV * dimensions) - 1.0;
-	float2 samplePixel = sampleUV * dimensions;
-	// A full-texel inset keeps the gather inside the active eye even with sampler coordinate rounding.
-	if (any(samplePixel < minPixel + 1.0) || any(samplePixel > maxPixel))
-		return false;
-
-	float4 depths = DepthTexture.GatherRed(LinearSampler, sampleUV);
-	return all(isfinite(depths)) && all(depths >= 0.0) && all(depths <= 1.0) && (DepthOrder::Reversed ? all(depths > 0.0) : all(depths < 1.0));
-}
-
 bool SampleCaptureEye(float3 direction, uint eyeIndex, out float3 position, out float3 color, out float2 uv, out float weight)
 {
 	position = 0.0;
@@ -120,12 +96,30 @@ bool SampleCaptureEye(float3 direction, uint eyeIndex, out float3 position, out 
 #else
 	bool excludeSky = true;
 #endif
-	[branch] if (excludeSky)
-	{
-		if (!IsCaptureDepthFootprintValid(sampleUV, eyeIndex))
-			return false;
-	}
-	float depth = DepthTexture.SampleLevel(LinearSampler, sampleUV, 0);
+	uint width, height, colorWidth, colorHeight;
+	DepthTexture.GetDimensions(width, height);
+	ColorTexture.GetDimensions(colorWidth, colorHeight);
+	if (width == 0 || height == 0 || width != colorWidth || height != colorHeight)
+		return false;
+	float2 dimensions = float2(width, height);
+	float2 minUV = Stereo::ConvertToStereoUV(float2(0, 0), eyeIndex);
+	float2 maxUV = Stereo::ConvertToStereoUV(FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(float2(1, 1), 0), eyeIndex);
+	if (!all(isfinite(sampleUV)) || !all(isfinite(maxUV)))
+		return false;
+	maxUV = min(maxUV, Stereo::ConvertToStereoUV(float2(1, 1), eyeIndex));
+	if (any(maxUV <= minUV))
+		return false;
+	int2 minPixel = int2(ceil(minUV * dimensions));
+	int2 maxPixel = int2(floor(maxUV * dimensions)) - 1;
+	if (any(maxPixel < minPixel))
+		return false;
+	int2 samplePixel = clamp(int2(floor(sampleUV * dimensions)), minPixel, maxPixel);
+	float depth = DepthTexture.Load(int3(samplePixel, 0));
+	if (!isfinite(depth) || depth < 0 || depth > 1 || (excludeSky && (DepthOrder::Reversed ? depth <= 0 : depth >= 1)))
+		return false;
+	// Reconstruct from the selected texel's center, keeping colour and depth on one surface.
+	float2 selectedSampleUV = (float2(samplePixel) + 0.5) / dimensions;
+	uv = FrameBuffer::GetDynamicResolutionUnadjustedScreenPosition(Stereo::ConvertFromStereoUV(selectedSampleUV, eyeIndex));
 	float nearValidity = smoothstep(0.75, 2.75, SharedData::GetScreenDepth(depth));
 	if (!isfinite(depth) || nearValidity <= 1e-3)
 		return false;
@@ -142,7 +136,7 @@ bool SampleCaptureEye(float3 direction, uint eyeIndex, out float3 position, out 
 	// Reconstruct with unscaled eye UVs; only the texture lookup uses render scale.
 	float4 positionCS = mul(FrameBuffer::CameraViewProjInverse[eyeIndex], float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), depth, 1.0));
 	position = positionCS.xyz / positionCS.w * 0.001;
-	color = ColorTexture.SampleLevel(LinearSampler, sampleUV, 0).rgb;
+	color = ColorTexture.Load(int3(samplePixel, 0)).rgb;
 	return all(isfinite(position)) && all(isfinite(color));
 }
 

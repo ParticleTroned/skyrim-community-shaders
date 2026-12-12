@@ -551,11 +551,9 @@ bool DynamicCubemaps::UpdateCubemapCapture(bool a_reflections, ID3D11ShaderResou
 		ID3D11UnorderedAccessView* uavs[4]{};
 		ID3D11ShaderResourceView* srvs[2]{};
 		ID3D11Buffer* buffer = nullptr;
-		ID3D11SamplerState* sampler = nullptr;
 		context->CSSetUnorderedAccessViews(0, 4, uavs, nullptr);
 		context->CSSetShaderResources(0, 2, srvs);
 		context->CSSetConstantBuffers(0, 1, &buffer);
-		context->CSSetSamplers(0, 1, &sampler);
 		context->CSSetShader(nullptr, nullptr, 0);
 	});
 
@@ -573,7 +571,6 @@ bool DynamicCubemaps::UpdateCubemapCapture(bool a_reflections, ID3D11ShaderResou
 	context->CSSetShaderResources(0, 2, srvs);
 	context->CSSetUnorderedAccessViews(0, 4, uavs, nullptr);
 	context->CSSetConstantBuffers(0, 1, &buffer);
-	context->CSSetSamplers(0, 1, &computeSampler);
 
 	context->CSSetShader(detector, nullptr, 0);
 	{

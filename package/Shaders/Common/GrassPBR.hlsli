@@ -200,8 +200,8 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	}
 	[branch] if (pbrDetail && (PBRFlags & PBR::Flags::HasFeatureTexture0) != 0)
 	{
-		float4 subsurface = TexSubsurfaceSampler.Sample(SampSubsurfaceSampler, input.TexCoord.xy);
-		material.SubsurfaceColor *= Color::PBRDiffuse(subsurface.xyz);
+		float4 subsurface = TexSubsurfaceSampler.SampleBias(SampSubsurfaceSampler, input.TexCoord.xy, SharedData::MipBias);
+		material.SubsurfaceColor *= Color::PBRDiffuse(subsurface.xyz) * (SharedData::grassLightingSettings.OverrideComplexGrassSettings ? SharedData::grassLightingSettings.BasicGrassBrightness : 1.0);
 		material.Thickness *= subsurface.w;
 	}
 	else if (newModel)
@@ -278,7 +278,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			fuzzWeight = PBRParams3.w;
 			[branch] if ((PBRFlags & PBR::Flags::HasFeatureTexture1) != 0)
 			{
-				float4 fuzzSample = TexFuzzSampler.Sample(SampFuzzSampler, input.TexCoord.xy);
+				float4 fuzzSample = TexFuzzSampler.SampleBias(SampFuzzSampler, input.TexCoord.xy, SharedData::MipBias);
 				fuzzColor *= Color::PBRDiffuse(fuzzSample.xyz);
 				fuzzWeight *= fuzzSample.w;
 			}
@@ -287,7 +287,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 		}
 		fuzz = GrassSurface::CreateFuzz(fuzzColor, fuzzWeight, PBRParams5.x, material.Roughness, normal, viewDirection);
-		float visibility = canopyVisibility * (sphereNormal ? 1 : GrassSurface::ClumpVisibility(clumpNormal, SharedData::DirLightDirection.xyz));
+		float visibility = Color::IrradianceToGamma(canopyVisibility * (sphereNormal ? 1 : GrassSurface::ClumpVisibility(clumpNormal, SharedData::DirLightDirection.xyz)));
 		dirDetailedShadow *= visibility;
 		dirSoftShadow *= visibility;
 	}
@@ -333,7 +333,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 					lightShadow = shadowColor[light.shadowLightIndex];
 				float3 lightDirection = lightVector / max(lightDist, EPSILON_DIVISION);
 				[branch] if (newModel)
-					lightShadow *= canopyVisibility * (sphereNormal ? 1 : GrassSurface::ClumpVisibility(clumpNormal, lightDirection));
+					lightShadow *= Color::IrradianceToGamma(canopyVisibility * (sphereNormal ? 1 : GrassSurface::ClumpVisibility(clumpNormal, lightDirection)));
 				DirectContext pointContext = CreateDirectLightingContext(normal, normal, vertexNormal, viewDirection, viewDirection,
 					lightDirection, lightDirection, lightColor, lightShadow, lightShadow);
 				DirectLightingOutput pointOutput;
@@ -355,10 +355,11 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	[branch] if (newModel)
 	{
 		GrassSurface::IndirectPBR(indirectLobes, frontTransmission, backTransmission, material, grassSurface, fuzz, grassNdotV);
-		indirectLobes.diffuse *= canopyVisibility;
-		indirectLobes.specular *= canopyVisibility;
-		frontTransmission *= canopyVisibility;
-		backTransmission *= canopyVisibility;
+		float indirectVisibility = Color::IrradianceToGamma(canopyVisibility);
+		indirectLobes.diffuse *= indirectVisibility;
+		indirectLobes.specular *= indirectVisibility;
+		frontTransmission *= indirectVisibility;
+		backTransmission *= indirectVisibility;
 	}
 	else GrassPBR::GetIndirectLobeWeights(indirectLobes, indirectContext, material, pbrDetail);
 

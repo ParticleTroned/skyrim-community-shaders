@@ -1010,7 +1010,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		if (!sphereNormal)
 			normal = GrassSurface::BlendClumpNormal(normal, clumpNormal);
 		specularNormal = GrassSurface::ViewNormal(normal, viewDirection);
-		dirClumpVisibility = canopyVisibility * (useClumpOcclusion ? GrassSurface::ClumpVisibility(clumpNormal, SharedData::DirLightDirection.xyz) : 1);
+		dirClumpVisibility = Color::IrradianceToGamma(canopyVisibility * (useClumpOcclusion ? GrassSurface::ClumpVisibility(clumpNormal, SharedData::DirLightDirection.xyz) : 1));
 	}
 
 	if (!complex || SharedData::grassLightingSettings.OverrideComplexGrassSettings)
@@ -1165,7 +1165,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 				float3 normalizedLightDirection = SafeNormalizeLighting(lightDirection, normal);
 				[branch] if (newModel)
-					lightShadow *= canopyVisibility * (useClumpOcclusion ? GrassSurface::ClumpVisibility(clumpNormal, normalizedLightDirection) : 1);
+					lightShadow *= Color::IrradianceToGamma(canopyVisibility * (useClumpOcclusion ? GrassSurface::ClumpVisibility(clumpNormal, normalizedLightDirection) : 1));
 
 				lightColor *= lightShadow;
 
@@ -1217,7 +1217,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	directionalAmbientColor = Color::ApplyAmbientBalance(directionalAmbientColor);
 	[branch] if (newModel)
 	{
-		albedo = surface.reflection * canopyVisibility;
+		albedo = surface.reflection * Color::IrradianceToGamma(canopyVisibility);
 		diffuseColor += directionalAmbientColor * albedo + subsurfaceColor;
 	}
 	else
@@ -1243,7 +1243,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float3 samplePosition = input.WorldPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
 		[unroll] for (uint side = 0; side < 2; ++side)
 		{
-			float3 weight = (side == 0 ? surface.frontTransmission : surface.backTransmission) * canopyVisibility;
+			float3 weight = (side == 0 ? surface.frontTransmission : surface.backTransmission) * Color::IrradianceToGamma(canopyVisibility);
 			[branch] if (any(weight > 0))
 			{
 				float3 transmissionNormal = side == 0 ? normal : -normal;

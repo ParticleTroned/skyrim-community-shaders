@@ -1089,12 +1089,12 @@ namespace
 	// Material CRC excludes normal texture names. Keep their hash out of the live
 	// texture slots so BLEND_NORMALS retains the textures needed for scrolling.
 	thread_local uint32_t t_waterNormalTextureHash = 0;
-	thread_local bool t_hasWaterNormalTextureHash = false;
+	thread_local const RE::BSWaterShaderMaterial* t_pendingHashMaterial = nullptr;
 }
 
 void UnifiedWater::TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams::thunk(RE::TESWaterForm* form, RE::BSWaterShaderMaterial* material)
 {
-	t_hasWaterNormalTextureHash = false;
+	t_pendingHashMaterial = nullptr;
 	t_waterNormalTextureHash = 0;
 
 	func(form, material);
@@ -1112,14 +1112,14 @@ void UnifiedWater::TESWaterSystem_InitializeWater_SetWaterShaderMaterialParams::
 	addStrToHash(form->noiseTextures[2].textureName.c_str());
 	addStrToHash(form->noiseTextures[3].textureName.c_str());
 	t_waterNormalTextureHash = hash;
-	t_hasWaterNormalTextureHash = true;
+	t_pendingHashMaterial = material;
 }
 
 int32_t UnifiedWater::BSWaterShaderMaterial_ComputeCRC32::thunk(RE::BSWaterShaderMaterial* material, uint32_t srcHash)
 {
-	if (t_hasWaterNormalTextureHash) {
+	if (material && t_pendingHashMaterial == material) {
 		srcHash ^= t_waterNormalTextureHash + (srcHash << 6) + (srcHash >> 2);
-		t_hasWaterNormalTextureHash = false;
+		t_pendingHashMaterial = nullptr;
 		t_waterNormalTextureHash = 0;
 	}
 

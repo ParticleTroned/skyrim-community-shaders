@@ -193,7 +193,7 @@ namespace Presets
 					for (const auto& [path, value] : fields.items()) {
 						if (path.empty() || value.is_null())
 							continue;
-						const bool rebuild = feature == "VolumetricLighting" || feature == "TerrainVariation" ||
+						const bool rebuild = feature == "VolumetricLighting" || feature == "TerrainVariation" || feature == "Upscaling" || feature == "NeuralRendering" ||
 						                     (feature == "ScreenSpaceGI" && (path == "/EnableGI" || path == "/EnableExperimentalSpecularGI")) ||
 						                     (feature == "ImageBasedLighting" && (path == "/DisableInWorldMap" || path == "/DisableInLoadingScreen")) ||
 						                     (feature == "AdaptiveBrightness" && path.starts_with("/locationOverrides"));
@@ -381,6 +381,54 @@ namespace Presets
 			if (const auto extension = pack.manifest.find("csx"); extension != pack.manifest.end()) {
 				if (!extension->is_object() || extension->value("lookSchema", 1) != 1)
 					throw std::runtime_error("Unsupported CSX Look schema");
+				if (extension->contains("featureSwitches")) {
+					const auto& switches = extension->at("featureSwitches");
+					if (!switches.is_object() || switches.size() > 256)
+						throw std::runtime_error("Invalid Visuals feature switches");
+					for (const auto& [feature, enabled] : switches.items()) {
+						if (!IsPackId(feature) || !enabled.is_boolean())
+							throw std::runtime_error("Invalid Visuals feature switch: " + feature);
+						if (!IsLookFeatureAvailable(feature, schemas))
+							RequireFeature(pack, feature);
+						else if (!HasVisualFeatureSwitch(feature))
+							pack.unavailable.push_back("Visuals feature switch is unsupported: " + feature);
+					}
+					pack.featureSwitches = switches;
+				}
+				if (extension->contains("compositeFeatures")) {
+					const auto& features = extension->at("compositeFeatures");
+					if (!features.is_array() || features.size() > 3)
+						throw std::runtime_error("Invalid Visuals composite features");
+					std::set<std::string> seen;
+					for (const auto& value : features) {
+						if (!value.is_string())
+							throw std::runtime_error("Invalid Visuals composite feature");
+						const auto name = value.get<std::string>();
+						if ((name != "ExtendedMaterials" && name != "VolumetricLighting" && name != "LightLimitFix") || !seen.insert(name).second)
+							throw std::runtime_error("Unsupported Visuals composite feature: " + name);
+						if (!IsLookFeatureAvailable(name, schemas))
+							RequireFeature(pack, name);
+						else if (!pack.baseline.contains(name))
+							throw std::runtime_error("Composite feature has no visual settings: " + name);
+					}
+					pack.compositeFeatures = features;
+				}
+				if (extension->contains("sceneOverrides")) {
+					const auto& overrides = extension->at("sceneOverrides");
+					if (!overrides.is_object() || overrides.size() > 256)
+						throw std::runtime_error("Invalid Visuals scene overrides");
+					for (const auto& [name, values] : overrides.items()) {
+						if (!IsLookFeatureAvailable(name, schemas)) {
+							RequireFeature(pack, name);
+							continue;
+						}
+						std::string error;
+						if (!values.is_object() || !ValidatePatch(values, schemas.at(name), error, "/" + name) ||
+							SelectDomain(name, values, SettingsDomain::Appearance) != values)
+							throw std::runtime_error("Invalid Visuals scene override for " + name + ": " + error);
+					}
+					pack.sceneOverrides = overrides;
+				}
 				if (extension->contains("core")) {
 					std::string error;
 					if (!ValidatePatch(extension->at("core"), schemas.at("Advanced"), error))
@@ -389,7 +437,7 @@ namespace Presets
 				}
 			}
 			std::erase_if(pack.scenes, [](const auto& item) { return item.second.empty(); });
-			if (pack.IsCompatible() && pack.baseline.empty() && pack.interior.empty() && pack.scenes.empty())
+			if (pack.IsCompatible() && pack.baseline.empty() && pack.interior.empty() && pack.scenes.empty() && pack.featureSwitches.empty())
 				pack.errors.push_back("This folder has no supported Visuals settings.");
 		} catch (const std::exception& error) {
 			pack.errors.push_back(error.what());
@@ -434,6 +482,18 @@ namespace Presets
 			manifest["name"] = pack.id;
 			manifest["type"] = pack.scenes.empty() && pack.interior.empty() ? "Baseline" : "CS";
 			manifest["csx"]["lookSchema"] = 1;
+			if (pack.featureSwitches.empty())
+				manifest["csx"].erase("featureSwitches");
+			else
+				manifest["csx"]["featureSwitches"] = pack.featureSwitches;
+			if (pack.compositeFeatures.empty())
+				manifest["csx"].erase("compositeFeatures");
+			else
+				manifest["csx"]["compositeFeatures"] = pack.compositeFeatures;
+			if (pack.sceneOverrides.empty())
+				manifest["csx"].erase("sceneOverrides");
+			else
+				manifest["csx"]["sceneOverrides"] = pack.sceneOverrides;
 			std::set<std::string> required;
 			for (const auto& feature : manifest.value("requiredFeatures", Json::array())) required.insert(feature.get<std::string>());
 			manifest["requiredFeatures"] = Json::array();

@@ -3,6 +3,7 @@
 #include "Feature.h"
 #include "Globals.h"
 #include "Menu.h"
+#include "Presets/LookProfiles.h"
 #include "Presets/LookSceneRuntime.h"
 #include "Presets/SceneNumericRanges.h"
 #include "Presets/SettingsDomains.h"
@@ -209,6 +210,14 @@ void SceneSettingsManager::OverlayBaseSettings(const std::string& feature, json&
 		for (const auto& [key, value] : base->second.items())
 			if (!weatherVariables.contains(key))
 				values[key] = value;
+}
+
+void SceneSettingsManager::UpdateBaseSettings(const std::string& feature, const json& edits)
+{
+	if (auto base = savedExteriorSettings.find(feature); base != savedExteriorSettings.end())
+		for (auto& [key, value] : base->second.items())
+			if (const auto edit = edits.find(key); edit != edits.end())
+				Presets::Overlay(value, *edit);
 }
 
 json SceneSettingsManager::SerializeLookEdits() const
@@ -677,6 +686,7 @@ void SceneSettingsManager::SaveExteriorSettings(SceneType type)
 void SceneSettingsManager::ApplySettings(SceneType type)
 {
 	std::map<std::string, json> candidate;
+	std::map<std::string, json> personal;
 	for (const auto source : ApplicationOrder()) {
 		for (const auto& entry : GetEntries(type)) {
 			if (entry.source != source || !IsEntryActive(entry))
@@ -692,8 +702,17 @@ void SceneSettingsManager::ApplySettings(SceneType type)
 				continue;
 			json layer{ { entry.featureShortName, { { entry.settingKey, entry.value } } } };
 			Presets::SceneNumericRanges::NormalizeLayer(layer);
-			const auto& patch = layer.at(entry.featureShortName);
+			auto patch = layer.at(entry.featureShortName);
 			if (entry.source == EntrySource::LookPack) {
+				auto [owned, first] = personal.try_emplace(entry.featureShortName);
+				if (first) {
+					json base;
+					feature->SaveBaseSettings(base);
+					owned->second = Presets::LookProfiles::Get().PersonalAppearance(entry.featureShortName, base);
+				}
+				Presets::RemoveCovered(patch, owned->second);
+				if (patch.empty())
+					continue;
 				auto appearance = Presets::SelectDomain(entry.featureShortName, settings, Presets::SettingsDomain::Appearance);
 				Presets::Overlay(appearance, patch);
 				settings = Presets::ReplaceAppearance(entry.featureShortName, settings, appearance);

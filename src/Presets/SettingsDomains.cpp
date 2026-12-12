@@ -21,11 +21,14 @@ namespace Presets
 			{ "CloudShadows", { "Enabled", "Opacity" } },
 			{ "FoliageLighting", { "EnableFoliageScattering", "EnableFoliageAmbientBoost", "EnableFoliageAmbientFlip", "FoliageAmbientAmount", "EnableGrassScattering" } },
 			{ "GrassLighting", { "Glossiness", "SpecularStrength", "SubsurfaceScatteringAmount", "OverrideComplexGrassSettings", "BasicGrassBrightness", "EnableWrappedLighting", "ComplexGrassThreshold", "Enabled" } },
+			{ "GrassCollision", { "EnableGrassCollision", "EnableAdvancedGrassCollision", "TrackRagdolls", "CollisionStrength", "CollisionRadiusScale", "GrassInteractionRadius", "CollisionImpactStrength", "SpringStrength", "Damping", "MaximumBend", "MaximumCompression", "CompressionHeight", "MaximumCompressibleGrassHeight", "CompressionRecovery" } },
 			{ "LinearLighting", { "enableLinearLighting", "DisableInInteriors", "DisableInExteriors", "lightGamma", "colorGamma", "emitColorGamma", "glowmapGamma", "ambientGamma", "fogGamma", "fogAlphaGamma", "effectGamma", "effectAlphaGamma", "skyGamma", "waterGamma", "vlGamma", "ambientMult", "vanillaDiffuseColorMult", "emitColorMult", "glowmapMult", "effectLightingMult", "membraneEffectMult", "bloodEffectMult", "projectedEffectMult", "deferredEffectMult", "otherEffectMult" } },
 			{ "ExtendedTranslucency", { "Enabled", "AlphaMode", "AlphaReduction", "AlphaSoftness", "AlphaStrength", "SkinnedOnly" } },
 			{ "InteriorSun", { "Enabled", "ForceDoubleSidedRendering", "ForceSingleShadowCascade", "InteriorShadowDistance" } },
 			{ "InverseSquareLighting", { "Enabled" } },
-			{ "LODBlending", { "LODTerrainBrightness", "LODObjectBrightness", "LODObjectSnowBrightness", "DisableTerrainVertexColors", "LODTerrainGamma", "LODObjectGamma", "LODObjectSnowGamma", "WaterReflectionStrength" } },
+			{ "LODBlending", { "Enabled", "EnableWaterReflectionStrength", "LODTerrainBrightness", "LODObjectBrightness", "LODObjectSnowBrightness", "DisableTerrainVertexColors", "LODTerrainGamma", "LODObjectGamma", "LODObjectSnowGamma", "WaterReflectionStrength" } },
+			{ "NeuralRendering", { "colour", "rendering" } },
+			{ "Upscaling", { "sharpnessFSR", "sharpnessDLSS", "dlssSharpener", "motionAdaptiveRCAS", "motionSharpnessAdjustment", "motionSharpnessThreshold", "motionSharpnessCap" } },
 			{ "SkySync", { "Enabled", "UseAlternateSunPath", "EnableSunLensFlare", "MoonLightSource", "SunPath", "CustomAngle", "SunriseBeginOffset", "SunriseEndOffset", "SunsetBeginOffset", "SunsetEndOffset", "MinShadowElevation", "DimSunlightUnderHorizon", "HorizonFadeHours" } },
 			{ "ExtendedMaterials", { "EnableComplexMaterial", "EnableParallax", "EnableTerrain", "EnableHeightBlending", "EnableShadows", "EnableParallaxWarpingFix", "ParallaxStrength", "EnableTerrainShadowFix" } },
 			{ "TerrainShadows", { "EnableTerrainShadow" } },
@@ -35,16 +38,17 @@ namespace Presets
 			{ "DynamicCubemaps", { "EnabledSSR", "EnabledCreator", "CubemapResolution" } },
 			{ "TerrainBlending", { "Enabled", "TerrainCullDistance", "BlendStrength", "LandscapeSeams" } },
 			{ "VolumetricLighting", { "ExteriorEnabled", "DisableWeatherInteractionDuringRain", "ExteriorQuality", "ExteriorCustomSize", "InteriorEnabled", "InteriorQuality", "InteriorCustomSize" } },
+			{ "UnifiedWater", { "UseOpenShadersDepthBehaviour", "WaterTintColor", "WaterTintStrength", "ShallowFallbackStrength", "DeepConnectionProbeReachUnits", "DeepContextDepthUnits", "DeepContextTransitionUnits", "ShoreContactMinFadePixels", "ShoreDepthBlendRangeUnits", "ShallowSurfaceDepthRangeUnits", "ShallowFallbackMaxDistance" } },
 			{ "FurShells", { "Enabled", "ShellCount", "Length", "BodyLength", "Droop", "RootThreshold", "TipThreshold", "RootDarkening", "ShellColor", "FadeStart", "FadeEnd", "HideCoveredFur", "OverlayFur", "MinFurPixels", "EnableWind", "WindStrength", "EnableWetFur", "WetStrength", "EnableTouch", "TouchStrength", "EnableDentRecovery", "FitHandCapsules", "PreciseContactSelection", "EnableHeldObjects", "ContactLimit", "ContactRange", "EnableInertia", "InertiaStrength", "InertiaPreset", "InertiaFrequency", "InertiaGain", "InertiaLengthExponent", "InertiaDroopExponent", "InertiaMaxBend", "ShowTouchEdges", "DistanceShellBudget" } },
 			{ "WetnessEffects", { "EnableWetnessEffects", "MaxRainWetness", "MaxPuddleWetness", "MaxShoreWetness", "ShoreRange", "PuddleRadius", "PuddleMaxAngle", "PuddleMinWetness", "MinRainWetness", "SkinWetness", "WeatherTransitionSpeed", "EnableRaindropFx", "EnableSplashes", "EnableRipples", "EnableVanillaRipples", "RaindropFxRange", "RaindropGridSize", "RaindropInterval", "RaindropChance", "SplashesLifetime", "SplashesStrength", "SplashesMinRadius", "SplashesMaxRadius", "RippleStrength", "RippleRadius", "RippleBreadth", "RippleLifetime" } },
-			{ "Wetterness", { "EnableWetterness", "MaxRainWetness", "MaxPuddleWetness", "MaxShoreWetness", "ShoreRange", "PuddleRadiusWorldUnits", "PuddleMaxAngle", "PuddleMinWetness", "MinRainWetness", "SkinWetness", "WeatherTransitionSpeed", "StoneDryingMultiplier", "DirtDryingMultiplier", "GrassDryingMultiplier", "EnableRaindropFx", "EnableSplashes", "EnableRipples", "EnableVanillaRipples", "EnableModernWetReflection", "EnableLegacyWetReflection", "RaindropFxRangeWorldUnits", "RaindropGridSize", "RaindropInterval", "RaindropChance", "SplashesLifetime", "SplashesStrength", "SplashesMinRadius", "SplashesMaxRadius", "RippleStrength", "RippleRadius", "RippleBreadth", "RippleLifetime", "PostRainPuddleWaterStrength", "RaindropTransitionFalloff", "WetDarkeningStrength", "WetHighlightReduction", "EnableForwardReflectionBias", "EnableVanillaReflectionCompensation", "WetFilmSpecularFloorScale", "RainContactWetnessScale", "ModernWetIndirectSpecularScale", "LegacyWetIndirectSpecularScale", "PuddleDryingHours", "PuddleLayout", "RainReflectionBalance", "PuddleSkyReflectionScale", "PostRainWaterClarity", "ShorePersistentDarkeningStrength", "WetnessDistanceFadeRange", "RainGrassGlossiness", "RainGrassSpecularStrength", "RainGrassDarkening", "PuddleMaskMode", "RestrictPuddleSlopes", "PreserveWetnessHighlights", "EnableWeatherDrivenDryingModel" } },
+			{ "Wetterness", { "EnableWetterness", "MaxRainWetness", "MaxPuddleWetness", "MaxShoreWetness", "ShoreRange", "PuddleRadiusWorldUnits", "PuddleMaxAngle", "PuddleMinWetness", "MinRainWetness", "SkinWetness", "WeatherTransitionSpeed", "StoneDryingMultiplier", "DirtDryingMultiplier", "GrassDryingMultiplier", "EnableRaindropFx", "EnableSplashes", "EnableRipples", "EnableVanillaRipples", "EnableModernWetReflection", "EnableLegacyWetReflection", "RaindropFxRangeWorldUnits", "RaindropGridSize", "RaindropInterval", "RaindropChance", "SplashesLifetime", "SplashesStrength", "SplashesMinRadius", "SplashesMaxRadius", "RippleStrength", "RippleRadius", "RippleBreadth", "RippleLifetime", "PostRainPuddleWaterStrength", "RaindropTransitionFalloff", "WetDarkeningStrength", "WetHighlightReduction", "EnableForwardReflectionBias", "EnableVanillaReflectionCompensation", "WetFilmSpecularFloorScale", "RainContactWetnessScale", "ModernWetIndirectSpecularScale", "LegacyWetIndirectSpecularScale", "PuddleDryingHours", "PuddleLayout", "RainReflectionBalance", "PuddleSkyReflectionScale", "PostRainWaterClarity", "ShorePersistentDarkeningStrength", "WetnessDistanceFadeRange", "WetternessFadeRange", "RainGrassGlossiness", "RainGrassSpecularStrength", "RainGrassDarkening", "PuddleMaskMode", "RestrictPuddleSlopes", "PreserveWetnessHighlights", "EnableWeatherDrivenDryingModel" } },
 			{ "SnowCover", { "Enable", "EnableExpensiveFoliage", "AffectHavok", "AffectFloraTint", "SnowHeightOffset", "RooftopSnow", "RooftopHeight", "RooftopExposure", "EnableGlints", "EnableRooftops", "EnableFoliageTint", "EnableBoundsCulling", "FireMeltEnabled", "FireMeltRadiusScale", "FireMeltStrength", "MeltWetnessEnabled" } },
 			{ "ImageBasedLighting", { "EnableIBL", "PreserveFogLuminance", "UseStaticIBL", "DALCAmount", "EnvIBLScale", "SkyIBLScale", "EnvIBLSaturation", "SkyIBLSaturation", "FogAmount", "DALCMode", "DisableInInteriors", "DisableInWorldMap", "DisableInLoadingScreen", "CaptureWeatherBaselineOnSliderChange" } },
 			{ "ScreenSpaceGI", { "Enabled", "EnableGI", "EnableExperimentalSpecularGI", "EnableVanillaSSAO", "AOInteriorsOnly", "ILInteriorsOnly", "NumSlices", "NumSteps", "EnableAdaptiveSampling", "ResolutionMode", "ResourceProfile", "VRCullDistance", "EnableFoveated", "ExperimentalOCUEffectFoveation", "EnableStereoSync", "UseStereoReproject", "MinScreenRadius", "AORadius", "GIRadius", "Thickness", "DepthFadeRange", "GISaturation", "GIDistanceCompensation", "AOPower", "GIStrength", "EnableTemporalDenoiser", "EnableBlur", "DepthDisocclusion", "NormalDisocclusion", "MaxAccumFrames", "BlurRadius", "DistanceNormalisation" } },
 			{ "ScreenSpaceShadows", { "Enable", "SampleCount", "VRBaseSamplesAtReference", "VRCullDistance", "EnableFoveated", "SurfaceThickness", "BilinearThreshold", "ShadowContrast" } },
 			{ "Skylighting", { "MaxZenith", "MinDiffuseVisibility", "MinSpecularVisibility", "ProbeFieldSize", "ProbeGridQuality", "EnableSkylighting", "EnableIncrementalProbeUpdates", "StableSliceCount", "EnableReducedUpdateFrequency", "OcclusionUpdateInterval", "ProbeUpdateInterval", "IncludeMarkedRoofOccluders" } },
 			{ "DetailMaps", { "Enabled", "Tiling", "AlbedoStrength", "NormalStrength", "RoughnessStrength", "FadeStart", "FadeEnd" } },
-			{ "LightLimitFix", { "ParticleLightsSaturation", "ParticleBrightness", "ParticleRadius", "BillboardBrightness", "BillboardRadius", "JsonPlacedLightIntensity", "EnableContactShadows", "ContactShadowsInteriorsOnly", "EnableParticleContactShadows" } },
+			{ "LightLimitFix", { "UseParticleLights087LegacyMode", "JsonPlacedLightsInteriorsOnly", "JsonPlacedLightsPortalStrictOnly", "EnableParticleLights", "ParticleLightsSaturation", "ParticleBrightness", "ParticleRadius", "BillboardBrightness", "BillboardRadius", "JsonPlacedLightIntensity", "EnableContactShadows", "ContactShadowsInteriorsOnly", "EnableParticleContactShadows" } },
 			{ "Advanced", { "Refraction Scale", "PBR Metal Reflection Scale", "PBR Metal Highlight Scale" } },
 		};
 
@@ -170,13 +174,27 @@ namespace Presets
 		return profileKeys.contains(feature);
 	}
 
+	bool HasVisualFeatureSwitch(std::string_view feature)
+	{
+		return OneOf(feature, { "AdaptiveBrightness", "CloudShadows", "DetailMaps", "ExtendedTranslucency", "FoliageLighting", "GrassCollision", "NeuralRendering",
+								  "FurShells", "GrassLighting", "HairSpecular", "ImageBasedLighting", "InteriorSun", "InverseSquareLighting",
+								  "LinearLighting", "LODBlending", "ScreenSpaceGI", "ScreenSpaceShadows", "Skin", "Skylighting", "SkySync",
+								  "SnowCover", "SubsurfaceScattering", "TerrainBlending", "TerrainHelper", "TerrainShadows", "VolumetricShadows", "WetnessEffects", "Wetterness" });
+	}
+
+	bool IsFeatureSwitchSetting(std::string_view key)
+	{
+		return OneOf(key, { "Enabled", "Enable", "enabled", "EnableSkin", "EnableGrassCollision",
+							  "EnableWetterness", "EnableWetnessEffects", "EnableSkylighting", "EnableSubsurfaceScattering", "EnableTerrainHelper", "EnableTerrainShadow", "EnableIBL" });
+	}
+
 	SettingsDomain Classify(std::string_view feature, std::string_view path)
 	{
 		const auto key = Root(path);
 		const auto found = profileKeys.find(feature);
 		if (found == profileKeys.end() || !found->second.contains(key))
 			return SettingsDomain::Local;
-		if (OneOf(key, { "Enabled", "Enable", "enabled", "EnableWetterness", "EnableWetnessEffects", "EnableSkylighting", "EnableSubsurfaceScattering", "EnableTerrainHelper", "EnableTerrainShadow", "EnableIBL" }))
+		if (IsFeatureSwitchSetting(key))
 			return SettingsDomain::Performance;
 		if (feature == "InteriorSun" && key == "ForceSingleShadowCascade")
 			return SettingsDomain::Performance;
@@ -188,9 +206,25 @@ namespace Presets
 			return SettingsDomain::Appearance;
 		}
 		if (feature == "Skin")
-			return key == "EnableSkin" ? SettingsDomain::Performance : SettingsDomain::Appearance;
+			return SettingsDomain::Appearance;
 		if (feature == "SubsurfaceScattering")
 			return key == "BurleySamples" ? SettingsDomain::Performance : SettingsDomain::Appearance;
+		if (feature == "NeuralRendering") {
+			if (key == "rendering") {
+				auto field = path;
+				if (field.starts_with('/'))
+					field.remove_prefix(1);
+				field = field.starts_with("rendering/") ? field.substr(std::string_view("rendering/").size()) : std::string_view{};
+				return OneOf(field, { "neuralRenderingPreset", "neuralRenderingIntensity", "neuralRenderingLocalTone", "neuralRenderingLocalStructure", "neuralRenderingSkinStructure", "neuralRenderingStyle", "neuralRenderingNetwork" }) ? SettingsDomain::Appearance : SettingsDomain::Local;
+			}
+			return SettingsDomain::Appearance;
+		}
+		if (feature == "Upscaling")
+			return SettingsDomain::Appearance;
+		if (feature == "GrassCollision")
+			return SettingsDomain::Appearance;
+		if (feature == "UnifiedWater")
+			return SettingsDomain::Appearance;
 		if (OneOf(feature, { "HairSpecular", "CloudShadows", "FoliageLighting", "GrassLighting", "LinearLighting",
 							   "ExtendedTranslucency", "InteriorSun", "InverseSquareLighting", "LODBlending", "SkySync",
 							   "ExtendedMaterials", "TerrainShadows", "TerrainHelper", "TerrainVariation", "VolumetricShadows" }))
@@ -207,7 +241,7 @@ namespace Presets
 			return SettingsDomain::Appearance;
 		}
 		if (feature == "LightLimitFix") {
-			if (OneOf(key, { "ParticleLightsSaturation", "ParticleBrightness", "ParticleRadius", "BillboardBrightness", "BillboardRadius",
+			if (OneOf(key, { "UseParticleLights087LegacyMode", "JsonPlacedLightsInteriorsOnly", "JsonPlacedLightsPortalStrictOnly", "EnableParticleLights", "ParticleLightsSaturation", "ParticleBrightness", "ParticleRadius", "BillboardBrightness", "BillboardRadius",
 							   "JsonPlacedLightIntensity", "EnableContactShadows", "ContactShadowsInteriorsOnly", "EnableParticleContactShadows" }))
 				return SettingsDomain::Appearance;
 			return SettingsDomain::Local;

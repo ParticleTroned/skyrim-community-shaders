@@ -17,6 +17,9 @@ namespace Presets
 		std::vector<std::filesystem::path> assets;
 		Json manifest = Json::object();
 		Json baseline = Json::object();
+		Json featureSwitches = Json::object();
+		Json compositeFeatures = Json::array();
+		Json sceneOverrides = Json::object();
 		Json interior = Json::object();
 		std::vector<std::string> errors;
 		std::vector<std::string> unavailable;

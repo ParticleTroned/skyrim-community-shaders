@@ -4393,7 +4393,10 @@ def build_entries(source_dir: Path) -> list[dict[str, object]]:
                         for name, fields in re.findall(r'\{ "([^"\n]+)", \{([^}]+)\}', profile_text)}
         if not profile_keys:
             raise ValueError("No CSX profile ownership declarations found")
-        features = {name: feature for name, feature in features.items() if feature["short"] in profile_keys}
+        # These appearance settings use baseline-only application paths;
+        # scene rules must not reload render-scale or neural configuration.
+        features = {name: feature for name, feature in features.items()
+                    if feature["short"] in profile_keys and feature["short"] not in {"Upscaling", "NeuralRendering"}}
     settings_components = collect_settings_components(features, src_paths)
     serialized_components = collect_serialized_settings_components(features, src_paths)
     feature_members = collect_feature_member_fields([p for p in src_paths if p.suffix == ".h"], features)

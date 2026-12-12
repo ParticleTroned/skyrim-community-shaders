@@ -1,9 +1,12 @@
 #include "LookProfiles.h"
 #include "LookProfileState.h"
 #include "LookSceneRuntime.h"
+#include "UpscalingAppearance.h"
 
 #include "Feature.h"
 #include "Features/AdaptiveBrightness.h"
+#include "Features/ScreenSpaceGI.h"
+#include "Features/Upscaling.h"
 #include "Globals.h"
 #include "Menu.h"
 #include "Menu/PerformanceTuningRenderer.h"
@@ -43,19 +46,21 @@ namespace Presets
 		{
 			if (!personal.is_object())
 				throw std::runtime_error("Invalid personal Visuals profile");
-			const auto edits = personal.value("edits", Json::object());
-			if (!edits.is_object())
-				throw std::runtime_error("Invalid personal Visuals edits");
 			Json result = Json::object();
-			for (const auto& [feature, values] : edits.items()) {
-				if (!values.is_object())
-					throw std::runtime_error("Invalid personal edits for " + feature);
-				if (!schemas.contains(feature) || schemas.at(feature).empty())
-					continue;
-				std::string error;
-				if (!ValidatePatch(values, schemas.at(feature), error, "/" + feature))
-					throw std::runtime_error(error);
-				result[feature] = SelectDomain(feature, values, SettingsDomain::Appearance);
+			for (const auto* key : { "edits", "manualEdits" }) {
+				const auto edits = personal.value(key, Json::object());
+				if (!edits.is_object())
+					throw std::runtime_error("Invalid personal Visuals edits");
+				for (const auto& [feature, values] : edits.items()) {
+					if (!values.is_object())
+						throw std::runtime_error("Invalid personal edits for " + feature);
+					if (!schemas.contains(feature) || schemas.at(feature).empty())
+						continue;
+					std::string error;
+					if (!ValidatePatch(values, schemas.at(feature), error, "/" + feature))
+						throw std::runtime_error(error);
+					Overlay(result[feature], SelectDomain(feature, values, SettingsDomain::Appearance));
+				}
 			}
 			return result;
 		}
@@ -68,6 +73,16 @@ namespace Presets
 			} catch (const std::exception& failure) {
 				error += "\nCould not restore profile ownership: " + std::string(failure.what());
 			}
+		}
+
+		void RemoveSceneOverrides(Json& layer, const Json& overrides)
+		{
+			for (const auto& [feature, values] : overrides.items())
+				if (layer.contains(feature)) {
+					RemoveCovered(layer[feature], values);
+					if (layer[feature].empty())
+						layer.erase(feature);
+				}
 		}
 	}
 
@@ -87,6 +102,10 @@ namespace Presets
 		for (auto* feature : Feature::GetFeatureList()) {
 			if (!HasProfileSettings(feature->GetShortName()))
 				continue;
+			if (feature->GetShortName() == "Upscaling") {
+				factory["Upscaling"] = CaptureUpscalingAppearance(globals::features::upscaling.settings);
+				continue;
+			}
 			Json values;
 			feature->SaveSettings(values);
 			if (values.is_object())
@@ -101,6 +120,10 @@ namespace Presets
 			if (!feature->loaded || !HasProfileSettings(feature->GetShortName()))
 				continue;
 			const auto name = feature->GetShortName();
+			if (name == "Upscaling") {
+				values[name] = CaptureUpscalingAppearance(globals::features::upscaling.settings);
+				continue;
+			}
 			Json settings;
 			feature->SaveBaseSettings(settings);
 			if (settings.is_object())
@@ -143,6 +166,67 @@ namespace Presets
 		return base;
 	}
 
+	bool LookProfiles::ControlsFeatureSwitch(std::string_view feature) const
+	{
+		if (selected.empty())
+			return false;
+		const auto name = std::string(feature);
+		return selected.front().featureSwitches.contains(name) ||
+		       std::ranges::find(selected.front().compositeFeatures, Json(name)) != selected.front().compositeFeatures.end();
+	}
+
+	Json LookProfiles::VisualFeatureOverrides() const
+	{
+		Json result = Json::array();
+		if (!selected.empty())
+			for (auto* feature : Feature::GetFeatureList()) {
+				const auto name = feature->GetShortName();
+				if (feature->loaded && selected.front().featureSwitches.contains(name) &&
+					feature->IsPerformanceToggleEnabled() != selected.front().featureSwitches[name].get<bool>())
+					result.push_back(name);
+			}
+		return result;
+	}
+
+	bool LookProfiles::IndirectLightingRestartPending() const
+	{
+		const auto& gi = globals::features::screenSpaceGI;
+		return !selected.empty() && selected.front().baseline.contains("ScreenSpaceGI") && gi.loaded &&
+		       (gi.settings.EnableGI || gi.settings.EnableExperimentalSpecularGI) && gi.IsResourceProfileRestartPending();
+	}
+
+	void LookProfiles::RecordUserEdits(const std::string& feature, const Json& before, const Json& after)
+	{
+		if (!managed || !ready || !loadError.empty())
+			return;
+		auto edits = SelectDomain(feature, Difference(after, before), SettingsDomain::Appearance);
+		if (edits.empty())
+			return;
+		Overlay(savedSelection["csxProfiles"][ActiveId()]["manualEdits"][feature], edits);
+		SceneSettingsManager::GetSingleton()->UpdateBaseSettings(feature, edits);
+		LookSceneRuntime::UpdateBaseSettings(feature, edits);
+	}
+
+	Json LookProfiles::PersonalAppearance(const std::string& feature, const Json& values) const
+	{
+		if (!managed || !activeBase.contains(feature))
+			return Json::object();
+		auto edits = Difference(SelectDomain(feature, values, SettingsDomain::Appearance), activeBase.at(feature));
+		const auto profiles = savedSelection.find("csxProfiles");
+		if (profiles != savedSelection.end() && profiles->is_object()) {
+			const auto personal = profiles->find(ActiveId());
+			if (personal != profiles->end() && personal->is_object()) {
+				const auto explicitEdits = personal->find("manualEdits");
+				if (explicitEdits != personal->end() && explicitEdits->is_object()) {
+					const auto owned = explicitEdits->find(feature);
+					if (owned != explicitEdits->end())
+						Overlay(edits, *owned);
+				}
+			}
+		}
+		return edits;
+	}
+
 	void LookProfiles::Load(const Json& installedDefaults, const Json& userSettings)
 	{
 		ready = false;
@@ -155,6 +239,8 @@ namespace Presets
 		SceneSettingsManager::BaseSettingsScope scope;
 		const auto previousScenes = scenes->CaptureLookState();
 		const auto previous = Capture();
+		const auto previousSelection = selected;
+		const auto previousBase = activeBase;
 		try {
 			auto defaults = installedDefaults;
 			auto* overrides = SettingsOverrideManager::GetSingleton();
@@ -192,6 +278,8 @@ namespace Presets
 					throw std::runtime_error("Interior selection must belong to the selected Look");
 				if (!packs.empty())
 					interior = packs.front().interior;
+				if (!packs.empty())
+					RemoveSceneOverrides(interior, packs.front().sceneOverrides);
 				// Parse every saved entry before changing feature values or pack ownership.
 				scenes->LoadLookEdits(savedSelection.value("csxInteriorEdits", Json::array()), schemas);
 			}
@@ -230,11 +318,13 @@ namespace Presets
 			scenes->UseLookPersistence(managed);
 			scenes->SetLookLayer(interior, packs.empty() ? "" : packs.front().id);
 			LookSceneRuntime::Use(packs.empty() ? nullptr : &packs.front());
-			scope.Finish();
 			selected = std::move(packs);
 			activeBase = std::move(newBase);
+			scope.Finish();
 		} catch (const std::exception& error) {
 			loadError = error.what();
+			selected = previousSelection;
+			activeBase = previousBase;
 			RestoreProfileState(previousScenes, selected, loadError);
 			std::string rollback;
 			if (!Apply(previous, rollback))
@@ -316,7 +406,16 @@ namespace Presets
 					continue;
 				touched.push_back(feature);
 				auto settings = candidate[name];
-				feature->LoadSettings(settings);
+				if (name == "Upscaling")
+					ApplyUpscalingAppearance(globals::features::upscaling.settings, settings, Upscaling::kDLSSSharpenerModeMaxIndex);
+				else
+					feature->LoadSettings(settings);
+				if (name == "NeuralRendering") {
+					Json applied;
+					feature->SaveSettings(applied);
+					if (SelectDomain(name, applied, SettingsDomain::Appearance) != SelectDomain(name, settings, SettingsDomain::Appearance))
+						throw std::runtime_error("Neural Rendering rejected visual settings.");
+				}
 				WeatherVariables::GlobalWeatherRegistry::GetSingleton()->CaptureFeatureUserSettings(name);
 				PerformanceTuningRenderer::NotifyFeatureSettingsChanged(feature);
 			}
@@ -330,7 +429,16 @@ namespace Presets
 				auto* feature = *it;
 				try {
 					auto old = before.at(feature->GetShortName());
-					feature->LoadSettings(old);
+					if (feature->GetShortName() == "Upscaling")
+						ApplyUpscalingAppearance(globals::features::upscaling.settings, old, Upscaling::kDLSSSharpenerModeMaxIndex);
+					else
+						feature->LoadSettings(old);
+					if (feature->GetShortName() == "NeuralRendering") {
+						Json restored;
+						feature->SaveSettings(restored);
+						if (SelectDomain("NeuralRendering", restored, SettingsDomain::Appearance) != SelectDomain("NeuralRendering", old, SettingsDomain::Appearance))
+							throw std::runtime_error("Neural Rendering rejected rollback.");
+					}
 					WeatherVariables::GlobalWeatherRegistry::GetSingleton()->CaptureFeatureUserSettings(feature->GetShortName());
 					PerformanceTuningRenderer::NotifyFeatureSettingsChanged(feature);
 				} catch (const std::exception& rollback) {
@@ -367,9 +475,36 @@ namespace Presets
 		auto nextSelection = packs;
 		SceneSettingsManager::BaseSettingsScope scope;
 		const auto current = Capture();
+		const auto previousToggleHistory = PerformanceTuningRenderer::CaptureFeatureToggleHistory();
+		const auto previousSelection = selected;
+		const auto previousBase = activeBase;
+		const auto previousSavedSelection = savedSelection;
+		const bool previouslyManaged = managed;
 		auto* scenes = SceneSettingsManager::GetSingleton();
 		const auto previousScenes = scenes->CaptureLookState();
 		try {
+			std::vector<Feature*> switches;
+			if (!packs.empty()) {
+				for (const auto& [name, enabled] : packs.front().featureSwitches.items()) {
+					Feature* target = nullptr;
+					for (auto* feature : Feature::GetFeatureList())
+						if (feature->GetShortName() == name) {
+							target = feature;
+							break;
+						}
+					if (!target || !target->loaded)
+						throw std::runtime_error("Visuals feature switch is unavailable: " + name);
+					if (target->IsPerformanceToggleEnabled() != enabled.get<bool>()) {
+						if (!target->SupportsPerformanceProfileToggle())
+							throw std::runtime_error("Visuals feature switch is unavailable: " + name);
+						if (name == "NeuralRendering" && enabled.get<bool>() && !globals::features::upscaling.IsNeuralRenderingUpscalingAvailable())
+							throw std::runtime_error("Neural Rendering requires a compatible active upscaling profile before this Visuals profile can be applied.");
+						if (const auto* reason = PerformanceTuningRenderer::GetFeatureControlBlockReason(target))
+							throw std::runtime_error(name + ": " + reason);
+						switches.push_back(target);
+					}
+				}
+			}
 			auto nextState = savedSelection;
 			auto& profiles = nextState["csxProfiles"];
 			if (!profiles.is_object())
@@ -382,31 +517,61 @@ namespace Presets
 				profiles.erase(newId);
 			const auto personal = profiles.value(newId, Json::object());
 			auto base = BuildBase(packs);
-			auto look = base;
+			auto look = packs.empty() ? base : packs.front().baseline;
 			const auto edits = AvailableEdits(personal, Schemas());
 			Overlay(look, Appearance(edits));
-			auto candidate = current;
-			for (const auto& [feature, appearance] : look.items())
-				if (candidate.contains(feature))
-					candidate[feature] = ReplaceAppearance(feature, candidate[feature], appearance);
+			if (!switches.empty() && !PerformanceTuningRenderer::ApplyFeatureSettingsTransaction(switches, [&] {
+					for (auto* feature : switches) {
+						if (!PerformanceTuningRenderer::SetFeatureEnabled(feature, packs.front().featureSwitches.at(feature->GetShortName()).get<bool>())) {
+							error = feature->GetShortName() + ": ";
+							if (const auto* reason = PerformanceTuningRenderer::GetFeatureToggleFailureReason(feature))
+								error += reason;
+							else
+								error += "visual feature switch could not be applied";
+							return false;
+						}
+					}
+					return true;
+				}))
+				throw std::runtime_error(error);
+			auto candidate = switches.empty() ? current : Capture();
+			for (const auto& [feature, appearance] : look.items()) {
+				if (!candidate.contains(feature))
+					continue;
+				auto merged = SelectDomain(feature, candidate[feature], SettingsDomain::Appearance);
+				Overlay(merged, appearance);
+				candidate[feature] = ReplaceAppearance(feature, candidate[feature], merged);
+			}
+			if (!packs.empty() && packs.front().baseline.contains("ScreenSpaceGI") && candidate.contains("ScreenSpaceGI")) {
+				const auto& authored = candidate.at("ScreenSpaceGI");
+				if (authored.value("EnableGI", false) || authored.value("EnableExperimentalSpecularGI", false))
+					candidate["ScreenSpaceGI"]["ResourceProfile"] = ScreenSpaceGI::kResourceProfileFullGI;
+			}
 			if (!Apply(candidate, error))
 				throw std::runtime_error(error);
 			scenes->LoadLookEdits(ReplaceInteriorAppearance(scenes->SerializeLookEdits(), personal.value("interior", Json::array())), Schemas());
 			scenes->UseLookPersistence(true);
 			Json interior = Json::object();
 			for (const auto& pack : packs) Overlay(interior, pack.interior);
+			if (!packs.empty())
+				RemoveSceneOverrides(interior, packs.front().sceneOverrides);
 			scenes->SetLookLayer(interior, packs.empty() ? "" : packs.back().id);
 			LookSceneRuntime::Use(packs.empty() ? nullptr : &packs.front());
-			scope.Finish();
 			savedSelection = std::move(nextState);
 			selected = std::move(nextSelection);
 			managed = true;
 			activeBase = std::move(base);
+			scope.Finish();
 			loadError.clear();
 			globals::menu->RequestSettingsDirtyCheck();
 			return true;
 		} catch (const std::exception& failure) {
 			error = failure.what();
+			selected = previousSelection;
+			activeBase = previousBase;
+			savedSelection = previousSavedSelection;
+			managed = previouslyManaged;
+			PerformanceTuningRenderer::RestoreFeatureToggleHistory(previousToggleHistory);
 			const auto originalError = error;
 			RestoreProfileState(previousScenes, selected, error);
 			if (error != originalError) {
@@ -430,7 +595,7 @@ namespace Presets
 		}
 	}
 
-	bool LookProfiles::Select(const std::string& id, std::string& error)
+	bool LookProfiles::Select(const std::string& id, std::string& error, bool resetEdits)
 	{
 		try {
 			auto pack = ReadLookPack(RootPath(), id, Schemas());
@@ -438,7 +603,7 @@ namespace Presets
 				error = pack.CompatibilityDetails();
 				return false;
 			}
-			return Change({ pack }, false, error);
+			return Change({ pack }, resetEdits, error);
 		} catch (const std::exception& failure) {
 			error = failure.what();
 			return false;
@@ -486,6 +651,8 @@ namespace Presets
 	Json LookProfiles::Inspect()
 	{
 		Json result = { { "active", ActiveName() }, { "managed", managed }, { "loadError", loadError }, { "packs", Json::array() } };
+		result["visualFeatureOverrides"] = VisualFeatureOverrides();
+		result["indirectLightingRestartPending"] = IndirectLightingRestartPending();
 		try {
 			const auto schemas = Schemas();
 			const auto root = RootPath();
@@ -543,7 +710,21 @@ namespace Presets
 					if (selected.front().manifest.contains(key))
 						pack.manifest[key] = selected.front().manifest[key];
 			}
-			pack.baseline = Appearance(Capture());
+			const auto captured = Capture();
+			pack.baseline = Appearance(captured);
+			for (const auto& [feature, values] : captured.items()) {
+				auto personal = PersonalAppearance(feature, values);
+				if (!personal.empty())
+					Overlay(pack.sceneOverrides[feature], personal);
+			}
+			pack.featureSwitches = Json::object();
+			pack.compositeFeatures = Json::array();
+			for (auto* feature : Feature::GetFeatureList())
+				if (feature->loaded && HasVisualFeatureSwitch(feature->GetShortName()))
+					pack.featureSwitches[feature->GetShortName()] = feature->IsPerformanceToggleEnabled();
+			for (const auto* name : { "ExtendedMaterials", "VolumetricLighting", "LightLimitFix" })
+				if (pack.baseline.contains(name))
+					pack.compositeFeatures.push_back(name);
 			pack.interior = SceneSettingsManager::GetSingleton()->ExportLookLayer();
 			return WriteLookPack(folder.empty() ? RootPath() : folder, pack, Schemas(), error);
 		} catch (const std::exception& failure) {
@@ -574,6 +755,8 @@ namespace Presets
 					SceneSettingsManager::BaseSettingsScope scope;
 					if (!selected.empty())
 						pack = selected.front();
+					pack.featureSwitches = Json::object();
+					pack.compositeFeatures = Json::array();
 					pack.baseline = Appearance(Capture());
 					pack.interior = SceneSettingsManager::GetSingleton()->ExportLookLayer();
 					if (!globals::features::adaptiveBrightness.ReadLegacyVisuals(source, converted, error))
@@ -589,11 +772,11 @@ namespace Presets
 			}
 			const auto installedPath = RootPath() / std::filesystem::path(std::u8string(id.begin(), id.end()));
 			if (packSource && pack.id == id && !pack.sourceRoot.empty() && std::filesystem::exists(installedPath) && std::filesystem::equivalent(pack.sourceRoot, installedPath))
-				return Select(id, error);
+				return Select(id, error, true);
 			pack.id = id;
 			if (!WriteLookPack(RootPath(), pack, Schemas(), error))
 				return false;
-			return Select(id, error);
+			return Select(id, error, true);
 		} catch (const std::exception& failure) {
 			error = failure.what();
 			return false;

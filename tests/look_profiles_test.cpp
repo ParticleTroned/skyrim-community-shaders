@@ -40,7 +40,7 @@ void CheckBaselineCompatibility(const std::filesystem::path& root)
 {
 	const Json foreign{ { "EnableLocalShadows", true }, { "LocalShadowFilterScale", 1.0 },
 		{ "LocalShadowResolution", 0 }, { "LocalShadowSamples", 8 }, { "LocalShadowSlots", 16 } };
-	const Json supported{ { "ParticleBrightness", 1.5 }, { "EnableContactShadows", true } };
+	const Json supported{ { "ParticleBrightness", 1.5 }, { "EnableContactShadows", true }, { "EnableParticleLights", false } };
 	const Json schemas{ { "LightLimitFix", { { "ParticleBrightness", 1.0 }, { "EnableContactShadows", false },
 											   { "EnableParticleLights", true }, { "Nested", Json::object() } } },
 		{ "Skylighting", { { "MinDiffuseVisibility", 1.0 } } } };
@@ -114,6 +114,15 @@ void CheckBaselineCompatibility(const std::filesystem::path& root)
 
 void CheckPartialBaselines(const std::filesystem::path& root)
 {
+	Save(root / "Switch-only" / "Switch-only.json", { { "csx", { { "featureSwitches", { { "Skylighting", true } } } } } });
+	Require(ReadLookPack(root, "Switch-only", { { "Skylighting", { { "EnableSkylighting", false } } } }).IsCompatible(),
+		"a visual profile containing only an explicit feature switch must be importable");
+	Require(Classify("LightLimitFix", "/EnableParticleLights") == SettingsDomain::Appearance &&
+				Classify("LightLimitFix", "/UseParticleLights087LegacyMode") == SettingsDomain::Appearance &&
+				Classify("LightLimitFix", "/JsonPlacedLightsInteriorsOnly") == SettingsDomain::Appearance &&
+				Classify("LightLimitFix", "/JsonPlacedLightsPortalStrictOnly") == SettingsDomain::Appearance &&
+				Classify("LODBlending", "/EnableWaterReflectionStrength") == SettingsDomain::Appearance,
+		"visual effect switches must accompany the appearance they enable");
 	Json schema = Json::object();
 	schema["AdaptiveBrightness"] = {
 		{ "enabled", true },
@@ -202,6 +211,47 @@ try {
 	CheckBaselineCompatibility(root);
 	CheckPartialBaselines(root);
 	{
+		Upscaling::Settings settings;
+		const auto original = CaptureUpscalingAppearance(settings);
+		auto appearance = original;
+		appearance["sharpnessDLSS"] = 2.0;
+		appearance["motionSharpnessThreshold"] = 128.0;
+		appearance["dlssSharpener"] = 2;
+		ApplyUpscalingAppearance(settings, appearance, Upscaling::kDLSSSharpenerModeMaxIndex);
+		Require(settings.sharpnessDLSS == 1.0f && settings.motionSharpnessThreshold == 64.0f && settings.dlssSharpener == 2 && settings.renderScaleMode == 7,
+			"upscaling visual profiles clamp sharpening without loading render-scale settings");
+		auto invalid = CaptureUpscalingAppearance(settings);
+		invalid["motionAdaptiveRCAS"] = "invalid";
+		try {
+			ApplyUpscalingAppearance(settings, invalid, Upscaling::kDLSSSharpenerModeMaxIndex);
+			Require(false, "invalid sharpening settings must be rejected");
+		} catch (const std::exception&) {
+			Require(settings.sharpnessDLSS == 1.0f && settings.motionSharpnessThreshold == 64.0f,
+				"invalid sharpening settings must not partially apply");
+		}
+	}
+	Require(Classify("Wetterness", "/WetternessFadeRange") == SettingsDomain::Performance,
+		"Wetterness's serialized fade distance belongs to performance settings");
+	{
+		const Json water = { { "UseOptimisedMeshes", true }, { "WaterTintStrength", .5 }, { "ShoreDepthBlendRangeUnits", 10.0 } };
+		const auto appearance = SelectDomain("UnifiedWater", water, SettingsDomain::Appearance);
+		Require(appearance.contains("WaterTintStrength") && appearance.contains("ShoreDepthBlendRangeUnits") && !appearance.contains("UseOptimisedMeshes"),
+			"water appearance is shared while mesh optimization stays local");
+		const Json grass = { { "EnableGrassCollision", true }, { "CollisionStrength", .6 }, { "MaximumBend", 45.0 } };
+		const auto bending = SelectDomain("GrassCollision", grass, SettingsDomain::Appearance);
+		Require(bending.contains("CollisionStrength") && bending.contains("MaximumBend") && !bending.contains("EnableGrassCollision") && HasVisualFeatureSwitch("GrassCollision"),
+			"grass bending exports appearance and its switch separately");
+	}
+	{
+		const Json settings = { { "schemaVersion", 1 }, { "rendering", { { "backend", "local" }, { "neuralRenderingIntensity", .4 } } }, { "colour", { { "strength", .5 } } } };
+		const auto appearance = SelectDomain("NeuralRendering", settings, SettingsDomain::Appearance);
+		Require(appearance == Json{ { "colour", { { "strength", .5 } } }, { "rendering", { { "neuralRenderingIntensity", .4 } } } },
+			"neural appearance exports without local rendering configuration");
+		const auto changed = ReplaceAppearance("NeuralRendering", settings, Json{ { "colour", { { "strength", .8 } } }, { "rendering", { { "neuralRenderingIntensity", .7 } } } });
+		Require(changed["rendering"]["backend"] == "local" && changed["rendering"]["neuralRenderingIntensity"] == .7 && changed["schemaVersion"] == 1 && changed["colour"]["strength"] == .8,
+			"neural appearance import preserves the rendering route and schema");
+	}
+	{
 		const Json settings{ { "imageSpaceTint", { { "enabled", true }, { "amount", 0.5 }, { "color", { 0.5, 0.6, 0.4 } } } } };
 		const Json tintSchemas{ { "AdaptiveBrightness", settings } };
 		LookPack tintPack;
@@ -226,10 +276,14 @@ try {
 		LookPack skinPack;
 		skinPack.id = "Skin-look";
 		skinPack.baseline["Skin"] = appearance;
+		skinPack.featureSwitches["Skin"] = true;
 		std::string error;
 		Require(WriteLookPack(root, skinPack, skinSchemas, error), "Advanced Skin pack exports");
 		const auto restored = ReadLookPack(root, skinPack.id, skinSchemas);
-		Require(restored.IsCompatible() && restored.baseline["Skin"] == appearance, "Advanced Skin pack round trip preserves wetness and lighting");
+		Require(restored.IsCompatible() && restored.baseline["Skin"] == appearance && restored.featureSwitches["Skin"] == true,
+			"Advanced Skin pack round trip preserves appearance and enabled state");
+		Save(root / "Bad-switch" / "preset.json", { { "csx", { { "featureSwitches", { { "Skin", "yes" } } } } } });
+		Require(!ReadLookPack(root, "Bad-switch", skinSchemas).IsCompatible(), "invalid feature switches reject the profile");
 	}
 	const Json schemas = { { "Advanced", { { "Refraction Scale", 1.f } } }, { "Skylighting", { { "EnableSkylighting", true }, { "ProbeGridQuality", 2 }, { "MinDiffuseVisibility", .3f }, { "MinSpecularVisibility", .4f } } } };
 	Save(root / "Example" / "preset.json", { { "name", "Example" }, { "type", "CS" }, { "description", "Shared profile" } });

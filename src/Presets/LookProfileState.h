@@ -9,6 +9,17 @@
 
 namespace Presets
 {
+	/** Keep explicit ownership while recording the latest value from every supported path. */
+	inline void RefreshOwnedValues(Json& owned, const Json& current)
+	{
+		if (owned.is_object() && current.is_object()) {
+			for (auto& [key, value] : owned.items())
+				if (const auto found = current.find(key); found != current.end())
+					RefreshOwnedValues(value, *found);
+		} else if (!current.is_null())
+			owned = current;
+	}
+
 	/** Filters interior entries without changing their pause state or silently accepting duplicate keys. */
 	inline Json InteriorEditsForDomain(const Json& entries, bool appearance)
 	{
@@ -63,6 +74,9 @@ namespace Presets
 		if (!edits.is_object())
 			edits = Json::object();
 		for (const auto& [feature, values] : appearance.items()) {
+			if (auto manual = personal.find("manualEdits"); manual != personal.end() && manual->is_object())
+				if (auto owned = manual->find(feature); owned != manual->end())
+					RefreshOwnedValues(*owned, values);
 			const auto delta = Difference(values, baseline.value(feature, Json::object()));
 			if (delta.empty())
 				edits.erase(feature);
@@ -96,6 +110,13 @@ namespace Presets
 			saved["edits"][feature] = edits[feature];
 		else
 			saved["edits"].erase(feature);
+		const auto manual = personal.value("manualEdits", Json::object());
+		if (!saved["manualEdits"].is_object())
+			saved["manualEdits"] = Json::object();
+		if (manual.contains(feature))
+			saved["manualEdits"][feature] = manual[feature];
+		else
+			saved["manualEdits"].erase(feature);
 		const auto copyInterior = [&](Json& result, const Json& current) {
 			if (!result.is_array())
 				result = Json::array();

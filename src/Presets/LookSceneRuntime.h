@@ -14,6 +14,8 @@ namespace Presets::LookSceneRuntime
 	/** Restores authored values for nested settings transactions. */
 	void Suspend();
 	void Resume();
+	/** Commits explicit appearance edits to cached base values before resolving scenes again. */
+	void UpdateBaseSettings(const std::string& feature, const Json& edits);
 	/** Evaluates cached scene rules after native weather settings, without filesystem access. */
 	void Update();
 	/** Removes transient scene values from saves, exports and performance snapshots. */

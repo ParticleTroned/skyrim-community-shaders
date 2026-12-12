@@ -786,7 +786,9 @@ int main()
 		Require(quality.ApplyPerformancePreset("Hoshipa") && quality.GetPerformancePresetName() == "Hoshipa" && !quality.settings.EnableWetterness,
 			"Hoshipa must retain its complete authored appearance without enabling the feature");
 		quality.puddleDryingHours = 99;
-		Require(quality.GetPerformancePresetName().empty(), "modified Hoshipa appearance must not remain highlighted");
+		Require(quality.GetPerformancePresetName() == "Hoshipa", "appearance edits must not clear the performance preset");
+		quality.settings.RaindropGridSize += 1;
+		Require(quality.GetPerformancePresetName().empty(), "performance edits must clear the performance preset");
 		CheckIdleAndRestart();
 		CheckGrassAndClock();
 		CheckTransitionsAndOverrides();

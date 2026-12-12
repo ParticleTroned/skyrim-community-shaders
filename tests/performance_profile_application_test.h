@@ -102,10 +102,42 @@ struct Feature
 	bool ApplyPerformancePreset(std::string_view a_name)
 	{
 		settings["preset"] = a_name;
+		if (name == "ScreenSpaceGI" && settings.contains("AOPower")) {
+			settings["AOPower"] = 1.8;
+			settings["EnableGI"] = a_name != "AO only";
+			settings["NumSlices"] = 3;
+		}
 		if (presetEnables)
 			settings["enabled"] = true;
 		return true;
 	}
+};
+
+struct SceneSettingsManager
+{
+	struct BaseSettingsScope
+	{
+		static inline bool failNextFinish = false;
+		std::vector<std::pair<Feature*, bool>> states;
+		BaseSettingsScope()
+		{
+			for (auto* feature : Feature::features) {
+				states.emplace_back(feature, feature->sceneOwned);
+				feature->sceneOwned = false;
+			}
+		}
+		void Finish()
+		{
+			if (failNextFinish) {
+				failNextFinish = false;
+				throw std::runtime_error("scene restoration failed");
+			}
+			for (const auto& [feature, state] : states)
+				feature->sceneOwned = state;
+			states.clear();
+		}
+		~BaseSettingsScope() { Finish(); }
+	};
 };
 
 struct Upscaling : Feature
@@ -139,7 +171,7 @@ struct Upscaling : Feature
 	nlohmann::json selections{ { "upscaleMethod", 3 }, { "upscaleMethodNoDLSS", 2 },
 		{ "qualityMode", 2 }, { "dlssPreset", 1 }, { "fsr4RuntimeEnable", false } };
 	UpscaleMethod currentMethod = UpscaleMethod::kDLSS;
-	bool rejectTransition = true, dlssAvailable = true, renderScalePreference = true;
+	bool rejectTransition = true, throwTransition = false, dlssAvailable = true, renderScalePreference = true;
 	const char* compatibilityBlock = nullptr;
 	int transitions = 0;
 	Upscaling() : Feature("Upscaling") {}
@@ -147,12 +179,19 @@ struct Upscaling : Feature
 	Desired GetPendingVRRenderScaleDesiredProfile() const { return desired; }
 	UpscaleMethod GetUpscaleMethod() const { return currentMethod; }
 	bool GetVRRenderScaleModePreference() const { return renderScalePreference; }
+	bool nrProfileAllowed = true;
+	bool nrVisualCompatible = true;
+	bool IsNeuralRenderingUpscalingProfileAllowed(UpscaleMethod, uint32_t, bool) const { return nrProfileAllowed; }
+	int GetNeuralRenderingMode() const { return 0; }
+	const char* GetNeuralRenderingUpscalingProfileBlocker(int, UpscaleMethod, uint32_t, bool) const { return nrVisualCompatible ? nullptr : "incompatible"; }
 	nlohmann::json CapturePerformanceCostMeasurementState() const override { return selections; }
 	static UpscaleMethod ResolvePerformanceCostMeasurementMethod(uint32_t a_primary, uint32_t a_fallback);
 	Result ApplyCSMenuUpscalingTransition(UpscaleMethod a_method, bool a_renderScale, uint32_t a_quality,
 		uint32_t a_preset, const char*, VRUpscalingTransitionOrigin, uint64_t, bool a_fsr4)
 	{
 		++transitions;
+		if (throwTransition)
+			throw std::runtime_error("upscaling transition failed");
 		if (rejectTransition)
 			return { UpscalingTransitionApplyDisposition::Rejected };
 		if (a_renderScale != renderScalePreference)
@@ -191,7 +230,7 @@ namespace globals
 				disabled = settings["Disable at Boot"].get<decltype(disabled)>();
 			for (auto* feature : Feature::features)
 				if (settings.contains(feature->name))
-					feature->settings = settings[feature->name];
+					Presets::Overlay(feature->settings, settings[feature->name]);
 			for (const auto& [key, value] : settings.items())
 				if (globalSettings.contains(key))
 					globalSettings[key] = value;
@@ -346,12 +385,14 @@ namespace Presets
 {
 	struct LookProfiles
 	{
+		std::map<std::string, bool> switches;
 		static LookProfiles& Get()
 		{
 			static LookProfiles profiles;
 			return profiles;
 		}
 		void SaveSelection(nlohmann::json&) {}
+		bool ControlsFeatureSwitch(std::string_view name) const { return switches.contains(std::string(name)); }
 	};
 }
 namespace Util::Hardware
@@ -446,14 +487,16 @@ void TestProfileApplication()
 	require(!grass.IsPerformanceToggleEnabled() && PerformanceTuningRenderer::configurations.at(grass.name)->enabledState == history->enabledState,
 		"rollback preserves existing enabled-state history");
 	require(PerformanceTuningRenderer::SetFeatureEnabled(&grass, true), "the prior reversible switch still works after rejection");
-	const auto beforeBlocked = upscaling.transitions;
+	auto beforeBlocked = upscaling.transitions;
 	upscaling.sceneOwned = true;
 	json saved;
 	Save(saved);
-	require(!Apply("Balanced")["accepted"] && !Capture("Upscaling")["accepted"], "scene ownership blocks upscaling apply and capture");
+	require(!Apply("Balanced")["accepted"] && !Capture("Upscaling")["accepted"], "native rejection and scene ownership block upscaling apply and capture");
 	json after;
 	Save(after);
-	require(saved == after && upscaling.transitions == beforeBlocked, "scene rejection changes neither the user profile nor the runtime");
+	require(saved == after && upscaling.transitions == beforeBlocked + 1 && upscaling.sceneOwned,
+		"a rejected profile restores scene ownership and leaves the user profile unchanged");
+	beforeBlocked = upscaling.transitions;
 	upscaling.sceneOwned = false;
 	upscaling.compatibilityBlock = "incompatible capture library";
 	require(!Apply("Balanced")["accepted"], "native upscaling compatibility blocks profiles before feature mutation");
@@ -671,8 +714,8 @@ void TestProfileApplication()
 	require(BeginFeatureEdit(grass.name)["accepted"] && EditedFeature() == &grass, "double-click route opens the requested native editor");
 	grass.settings["tint"] = 0.33;
 	grass.transient["tint"] = 0.99;
-	require(ApplyFeatureEdit()["accepted"] && user.settings[grass.name]["tint"] == 0.33 && globals::state->saves == savesBefore + 1,
-		"Apply captures authored settings without baking transient weather values, and also persists normal settings");
+	require(ApplyFeatureEdit()["accepted"] && !user.settings.contains(grass.name) && globals::state->saves == savesBefore + 1,
+		"Apply excludes unclassified appearance values and persists normal settings");
 	grass.transient.clear();
 	require(EndFeatureEdit()["accepted"] && !EditedFeature() && grass.settings["tint"] == 0.33 &&
 				globals::menu->selectedPage == "builtin:PerformancePresets",
@@ -692,18 +735,24 @@ void TestProfileApplication()
 	grass.settings["tint"] = 0.42;
 	require(EndFeatureEdit()["accepted"] && grass.settings["tint"] == 0.42,
 		"Back also retains unapplied live edits as requested");
-	require(CaptureCurrentSettings()["accepted"] && user.settings[grass.name]["tint"] == 0.42 &&
-				user.settings.contains("Menu") && user.settings.contains("General") && user.settings.contains("Unavailable feature") &&
-				user.settings.contains(unsupported.name) && user.settings.contains(reverseZ.name),
-		"copy ALL includes global, unsupported, restart-only and retained unavailable settings");
+	sky.settings["ProbeGridQuality"] = 2;
+	sky.settings["MinDiffuseVisibility"] = .37;
+	require(CaptureCurrentSettings()["accepted"] && user.settings[sky.name]["ProbeGridQuality"] == 2 &&
+				!user.settings[sky.name].contains("MinDiffuseVisibility") && !user.settings.contains("Menu") &&
+				!user.settings.contains("General") && !user.settings.contains("Unavailable feature") &&
+				!user.settings.contains(unsupported.name) && !user.settings.contains(reverseZ.name),
+		"performance capture excludes appearance, unrelated sections and unreviewed features");
 	const auto allSettingsProfile = user.Save();
 	grass.settings["tint"] = 0.66;
 	globals::state->globalSettings["Menu"]["zoom"] = 2;
-	require(Apply("MyPerformance")["accepted"] && grass.settings["tint"] == 0.42 && globals::state->globalSettings["Menu"]["zoom"] == 1.25,
-		"applying a full preset restores arbitrary feature tuning and global settings");
+	sky.settings["ProbeGridQuality"] = 1;
+	sky.settings["MinDiffuseVisibility"] = .72;
+	require(Apply("MyPerformance")["accepted"] && grass.settings["tint"] == 0.66 && globals::state->globalSettings["Menu"]["zoom"] == 2 &&
+				sky.settings["ProbeGridQuality"] == 2 && sky.settings["MinDiffuseVisibility"] == .72,
+		"applying MyPerformance restores performance settings without replacing appearance or global settings");
 	sky.sceneOwned = true;
 	grass.settings["tint"] = 0.88;
-	require(Apply("MyPerformance")["accepted"] && grass.settings["tint"] == 0.42,
+	require(Apply("MyPerformance")["accepted"] && grass.settings["tint"] == 0.88,
 		"an unchanged scene-owned choice must not reject unrelated saved settings");
 	const auto untouchedRestores = sky.restores;
 	user.choices["upscaling"]["qualityMode"] = 4;
@@ -714,9 +763,9 @@ void TestProfileApplication()
 	upscaling.rejectTransition = false;
 	Load({ { "Performance Profiles", allSettingsProfile } });
 	sky.sceneOwned = false;
-	user.settings[sky.name]["preset"] = "Custom";
+	user.settings[sky.name]["ProbeGridQuality"] = 1;
 	user.choices["presets"][sky.name] = "Obsolete preset";
-	require(Apply("MyPerformance")["accepted"] && sky.settings["preset"] == "Custom" && Status()["profiles"][3]["matches"],
+	require(Apply("MyPerformance")["accepted"] && sky.settings["ProbeGridQuality"] == 1 && Status()["profiles"][3]["matches"],
 		"custom settings supersede stale named presets in both application and status");
 	sky.settings["enabled"] = !sky.IsPerformanceToggleEnabled();
 	require(!Status()["profiles"][3]["matches"], "status still detects a real changed performance choice");
@@ -725,24 +774,23 @@ void TestProfileApplication()
 	const auto beforeBlockedApply = grass.settings;
 	user.choices["features"][sky.name] = !sky.IsPerformanceToggleEnabled();
 	sky.sceneOwned = true;
-	require(!Apply("MyPerformance")["accepted"] && grass.settings == beforeBlockedApply,
-		"a real scene-owned change still rejects the profile and restores other settings");
+	require(Apply("MyPerformance")["accepted"] && sky.sceneOwned && grass.settings == beforeBlockedApply,
+		"performance choices apply with scene settings suspended and then restore scene ownership");
 	sky.sceneOwned = false;
 	Load({ { "Performance Profiles", allSettingsProfile } });
 	user.settings["Disable at Boot"][sky.name] = true;
 	user.settings[sky.name]["enabled"] = true;
 	user.choices["features"][sky.name] = false;
 	const auto disabledByPreset = Apply("MyPerformance");
-	require(disabledByPreset["accepted"] && globals::state->disabled[sky.name] && sky.IsPerformanceToggleEnabled() &&
-				std::ranges::find(disabledByPreset["skippedUnavailableFeatures"], json(sky.name)) != disabledByPreset["skippedUnavailableFeatures"].end(),
-		"snapshot startup switches must be honored before applying feature selections");
+	require(disabledByPreset["accepted"] && !globals::state->disabled[sky.name] && !sky.IsPerformanceToggleEnabled(),
+		"legacy snapshots cannot replace startup switches");
 	Load({ { "Performance Profiles", allSettingsProfile } });
 	user.settings[sky.name]["enabled"] = true;
 	user.choices["features"][sky.name] = false;
 	const auto enabledByPreset = Apply("MyPerformance");
 	require(enabledByPreset["accepted"] && !globals::state->IsFeatureDisabled(sky.name) && !sky.IsPerformanceToggleEnabled() &&
 				std::ranges::find(enabledByPreset["skippedUnavailableFeatures"], json(sky.name)) == enabledByPreset["skippedUnavailableFeatures"].end(),
-		"loaded features made available by a snapshot must receive their explicit saved choices");
+		"available features receive their explicit saved choices");
 	Load({ { "Performance Profiles", allSettingsProfile } });
 	PerformanceProfiles::UserProfile exchanged;
 	require(PerformanceProfiles::ReadExport(PerformanceProfiles::MakeExport(user, "test"), exchanged) && exchanged.Save() == allSettingsProfile,
@@ -751,5 +799,75 @@ void TestProfileApplication()
 	require(!CaptureCurrentSettings()["accepted"] && user.Save() == allSettingsProfile,
 		"failed full capture save does not replace the prior profile");
 	globals::state->saveSucceeds = true;
+	Load(json::object());
+	auto& look = Presets::LookProfiles::Get();
+	look.switches["Wetterness"] = true;
+	look.switches["Skylighting"] = true;
+	wet.loaded = true;
+	wet.settings["enabled"] = true;
+	require(Apply("Performance")["accepted"] && wet.IsPerformanceToggleEnabled(),
+		"performance baseline cannot disable a visual profile feature");
+	wet.settings["enabled"] = false;
+	require(Apply("Quality")["accepted"] && !wet.IsPerformanceToggleEnabled(),
+		"a later performance baseline cannot reverse a manual feature choice");
+	QueueAutomaticDefaults(true);
+	ApplyStartupDefaults();
+	require(!wet.IsPerformanceToggleEnabled(), "automatic defaults preserve the user's visual feature choice");
+	sky.settings["enabled"] = true;
+	sky.settings["MinDiffuseVisibility"] = .71;
+	sky.settings["ProbeGridQuality"] = 1;
+	user.settings[sky.name] = { { "enabled", false }, { "MinDiffuseVisibility", .19 }, { "ProbeGridQuality", 2 } };
+	user.choices["features"][sky.name] = false;
+	require(Apply("MyPerformance")["accepted"] && sky.IsPerformanceToggleEnabled() &&
+				sky.settings["MinDiffuseVisibility"] == .71 && sky.settings["ProbeGridQuality"] == 2,
+		"legacy snapshots apply reviewed quality while retaining visual switches and appearance");
+	upscaling.nrProfileAllowed = false;
+	const auto transitionsBeforeNr = upscaling.transitions;
+	upscaling.selections["qualityMode"] = 0;
+	const auto nrResult = Apply("Balanced");
+	require(nrResult["accepted"] && upscaling.transitions == transitionsBeforeNr &&
+				std::ranges::find(nrResult["skippedUnavailableFeatures"], json("Upscaling: required by Neural Rendering")) != nrResult["skippedUnavailableFeatures"].end(),
+		"a conflicting upscaling choice is skipped while compatible performance choices apply");
+	upscaling.nrProfileAllowed = true;
+	Feature neural("NeuralRendering");
+	Feature::features.push_back(&neural);
+	look.switches["NeuralRendering"] = true;
+	upscaling.nrVisualCompatible = false;
+	const auto startupProfile = upscaling.settings;
+	QueueAutomaticDefaults(true);
+	ApplyStartupDefaults();
+	require(upscaling.settings == startupProfile && neural.IsPerformanceToggleEnabled(),
+		"startup hardware detection preserves the upscaler required by a saved visual NR choice");
+	upscaling.nrVisualCompatible = true;
+	neural.measurable = false;
+	neural.profileToggle = false;
+	user.choices["features"][neural.name] = false;
+	require(Apply("MyPerformance")["accepted"] && neural.IsPerformanceToggleEnabled(),
+		"a visually owned switch must be skipped before checking performance toggle availability");
+	user.choices["features"].erase(neural.name);
+	neural.measurable = true;
+	neural.profileToggle = true;
+	sky.settings["preset"] = "Performance";
+	const auto beforeSceneFailure = sky.settings;
+	const auto transitionsBeforeSceneFailure = upscaling.transitions;
+	SceneSettingsManager::BaseSettingsScope::failNextFinish = true;
+	const auto sceneFailure = Apply("Quality");
+	require(!sceneFailure["accepted"] && sky.settings == beforeSceneFailure && upscaling.transitions == transitionsBeforeSceneFailure,
+		"scene restoration failure rolls back settings before an upscaling transition is queued");
+	sky.sceneOwned = true;
+	upscaling.throwTransition = true;
+	const auto transitionFailure = Apply("Quality");
+	require(!transitionFailure["accepted"] && sky.settings == beforeSceneFailure && sky.sceneOwned,
+		"an upscaling exception restores feature settings and scene ownership");
+	upscaling.throwTransition = false;
+	sky.sceneOwned = false;
+	look.switches.clear();
+	gi.settings["AOPower"] = .65;
+	gi.settings["EnableGI"] = true;
+	gi.settings["NumSlices"] = 8;
+	gi.settings["ResourceProfile"] = 0;
+	require(MenuUI::FeaturePresets::Apply(gi, "AO only") && gi.settings["AOPower"] == .65 &&
+				gi.settings["EnableGI"] == true && gi.settings["NumSlices"] == 3 && gi.settings["ResourceProfile"] == 0,
+		"feature performance presets retain authored appearance and resources required by GI");
 	Feature::features.clear();
 }

@@ -25,7 +25,7 @@ namespace Presets
 		/** Inspects installed packs without applying them. */
 		Json Inspect();
 		/** Selects one Look and restores its personal appearance edits. */
-		bool Select(const std::string& id, std::string& error);
+		bool Select(const std::string& id, std::string& error, bool resetEdits = false);
 		/** Returns to installed appearance and its saved personal edits. */
 		bool Clear(std::string& error);
 		/** Exports authored appearance and scene rules as a new upstream-shaped pack. */
@@ -39,6 +39,14 @@ namespace Presets
 		const std::string& GetLoadError() const { return loadError; }
 		std::string ActiveName() const;
 		std::string ActiveId() const { return selected.empty() ? std::string{} : selected.front().id; }
+		/** Whether the selected visual profile owns this feature switch. */
+		bool ControlsFeatureSwitch(std::string_view feature) const;
+		Json VisualFeatureOverrides() const;
+		bool IndirectLightingRestartPending() const;
+		/** Records explicit user edits so scene layers cannot replace them. */
+		void RecordUserEdits(const std::string& feature, const Json& before, const Json& after);
+		/** Returns appearance values explicitly or individually changed from the active baseline. */
+		Json PersonalAppearance(const std::string& feature, const Json& values) const;
 		static std::filesystem::path RootPath();
 
 	private:

@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <unordered_set>
 using Presets::Json;
+using json = Json;
 namespace RE
 {
 	struct Form
@@ -110,6 +111,8 @@ struct WeatherManager
 struct SceneSettingsManager
 {
 	static std::vector<std::string> GetInteriorRelevantFeatureNames();
+	std::map<std::string, Json> savedExteriorSettings;
+	void UpdateBaseSettings(const std::string& feature, const Json& edits);
 	bool paused = false;
 	static SceneSettingsManager* GetSingleton()
 	{
@@ -165,6 +168,19 @@ namespace logger
 	void error(Args&&...)
 	{}
 	inline void warn(const char*) {}
+}
+namespace Presets
+{
+	struct LookProfiles
+	{
+		Json personal = Json::object();
+		static LookProfiles& Get()
+		{
+			static LookProfiles value;
+			return value;
+		}
+		Json PersonalAppearance(const std::string& feature, const Json&) const { return personal.value(feature, Json::object()); }
+	};
 }
 #include "look_scene_runtime_under_test.h"
 void Require(bool value, const char* message)
@@ -365,6 +381,51 @@ void CheckLocationSkyLighting()
 	WeatherManager::GetSingleton()->active = true;
 }
 
+void CheckPersonalAppearancePriority()
+{
+	using namespace Presets::LookSceneRuntime;
+	auto* feature = Feature::FindFeatureByShortName("Skylighting");
+	feature->settings = { { "MinDiffuseVisibility", .8f }, { "MinSpecularVisibility", .4f } };
+	Presets::LookPack pack;
+	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", .1f }, { "MinSpecularVisibility", .2f } } } };
+	Presets::LookProfiles::Get().personal = { { "Skylighting", { { "MinDiffuseVisibility", .8f } } } };
+	Use(&pack);
+	++globals::state->frameCount;
+	Update();
+	Require(feature->settings["MinDiffuseVisibility"] == .8f && feature->settings["MinSpecularVisibility"] == .2f,
+		"personal appearance must override matching scene fields while unrelated scene fields still apply");
+	feature->settings["MinSpecularVisibility"] = .65f;
+	Presets::LookProfiles::Get().personal["Skylighting"]["MinSpecularVisibility"] = .65f;
+	UpdateBaseSettings("Skylighting", { { "MinSpecularVisibility", .65f } });
+	++globals::state->frameCount;
+	Update();
+	Require(feature->settings["MinSpecularVisibility"] == .65f,
+		"editing an actively overridden field must retain the edit instead of restoring its former base");
+	Presets::LookProfiles::Get().personal = Json::object();
+	Use(nullptr);
+	Require(feature->settings["MinSpecularVisibility"] == .65f,
+		"removing scene rules must retain the last explicit edit");
+	auto* scene = SceneSettingsManager::GetSingleton();
+	scene->savedExteriorSettings["Skylighting"] = { { "nested", { { "first", .1f }, { "second", .2f } } } };
+	scene->UpdateBaseSettings("Skylighting", { { "nested", { { "first", .9f } } }, { "unowned", .5f } });
+	Require(scene->savedExteriorSettings["Skylighting"] == Json{ { "nested", { { "first", .9f }, { "second", .2f } } } },
+		"interior restoration retains edited base fields without claiming unrelated settings");
+	scene->savedExteriorSettings.clear();
+	feature->settings = { { "MinDiffuseVisibility", .8f }, { "MinSpecularVisibility", .4f } };
+	pack.sceneOverrides = { { "Skylighting", { { "MinDiffuseVisibility", .8f } } } };
+	Use(&pack);
+	++globals::state->frameCount;
+	Update();
+	Require(feature->settings["MinDiffuseVisibility"] == .8f && feature->settings["MinSpecularVisibility"] == .2f,
+		"exported author overrides must remain above inherited scene fields");
+	Util::interior = true;
+	Use(nullptr);
+	Require(feature->settings["MinDiffuseVisibility"] == .8f,
+		"removing time or weather rules must not restore a suppressed interior override");
+	Util::interior = false;
+	Use(nullptr);
+}
+
 int main()
 try {
 	using namespace Presets::LookSceneRuntime;
@@ -444,6 +505,7 @@ try {
 	Use(nullptr);
 	Require(feature->settings["MinDiffuseVisibility"] == .2f, "clearing place restores interior layer");
 	CheckPreparedFields();
+	CheckPersonalAppearancePriority();
 	CheckPreparationGates();
 	LookSceneApplyTests::Run();
 	CheckLocationSkyLighting();

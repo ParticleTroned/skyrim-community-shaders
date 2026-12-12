@@ -16,6 +16,10 @@ namespace Presets
 	};
 	/** Limits profile snapshots to reviewed feature serializers. */
 	bool HasProfileSettings(std::string_view feature);
+	/** Features whose runtime master switch represents a visual effect. */
+	bool HasVisualFeatureSwitch(std::string_view feature);
+	/** Serialized master switches shared by domain selection and visual ownership protection. */
+	bool IsFeatureSwitchSetting(std::string_view key);
 
 	/** Classifies a serialized setting path; unreviewed features remain local. */
 	SettingsDomain Classify(std::string_view feature, std::string_view path);

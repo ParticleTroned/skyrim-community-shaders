@@ -46,6 +46,8 @@ public:
 	json ExportLookLayer() const;
 	/** Substitutes cached exterior values in a serialized snapshot, leaving active weather ownership to its serializer. */
 	void OverlayBaseSettings(const std::string& feature, json& values, const std::set<std::string>& weatherVariables) const;
+	/** Keeps explicit base edits when an active interior layer is later removed. */
+	void UpdateBaseSettings(const std::string& feature, const json& edits);
 	/** Moves personal interior persistence into SettingsUser while a Look owns settings. */
 	void UseLookPersistence(bool enabled);
 	json SerializeLookEdits() const;

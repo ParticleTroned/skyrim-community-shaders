@@ -2,6 +2,7 @@
 
 #include "Feature.h"
 #include "Globals.h"
+#include "LookProfiles.h"
 #include "LookScenes.h"
 #include "SceneNumericRanges.h"
 #include "SceneSettingsManager.h"
@@ -40,6 +41,7 @@ namespace Presets::LookSceneRuntime
 		using PreparedFields = std::map<std::string, PreparedFeature>;
 		std::map<std::string, Json> layers;
 		std::map<std::string, Json> locationOverrides;
+		Json packSceneOverrides = Json::object();
 		bool locationOverridesChanged = false;
 		std::map<std::string, bool> periodicContexts;
 		std::optional<LookSceneContext> lastContext;
@@ -69,6 +71,13 @@ namespace Presets::LookSceneRuntime
 			return fields;
 		}
 
+		void RemoveProtectedAppearance(const std::string& feature, Json& values, const Json& base)
+		{
+			if (packSceneOverrides.contains(feature))
+				RemoveCovered(values, packSceneOverrides.at(feature));
+			RemoveCovered(values, LookProfiles::Get().PersonalAppearance(feature, base));
+		}
+
 		void Restore()
 		{
 			const auto interior = Util::IsInterior() ? SceneSettingsManager::GetSingleton()->ExportLookLayer() : Json::object();
@@ -79,8 +88,11 @@ namespace Presets::LookSceneRuntime
 				Json settings;
 				feature->SaveSettings(settings);
 				for (const auto& [path, value] : fields.items()) settings[fieldAddresses.at(path)] = value;
-				if (interior.contains(name) && !SceneSettingsManager::GetSingleton()->IsFeaturePaused(name))
-					OverlayScene(settings, interior[name]);
+				if (interior.contains(name) && !SceneSettingsManager::GetSingleton()->IsFeaturePaused(name)) {
+					auto layer = interior.at(name);
+					RemoveProtectedAppearance(name, layer, settings);
+					OverlayScene(settings, layer);
+				}
 				feature->LoadSettings(settings);
 			}
 			saved = Json::object();
@@ -288,10 +300,24 @@ namespace Presets::LookSceneRuntime
 		lastContext.reset();
 		cachedBase = Json::object();
 	}
+	void UpdateBaseSettings(const std::string& feature, const Json& edits)
+	{
+		if (auto owned = saved.find(feature); owned != saved.end()) {
+			Json base = Json::object();
+			OverlayBase(feature, base);
+			Overlay(base, edits);
+			for (auto& [path, value] : owned->items())
+				value = base.at(fieldAddresses.at(path));
+		}
+		lastContext.reset();
+		lastTick = {};
+		lastFrame = ~uint32_t{ 0 };
+	}
 	void Use(const LookPack* pack)
 	{
 		std::map<std::string, Json> preparedLayers;
 		std::map<std::string, bool> preparedContexts;
+		auto preparedOverrides = pack ? pack->sceneOverrides : Json::object();
 		auto preparedManifest = pack ? pack->manifest : Json::object();
 		const auto contextKey = [](const std::string& key) {
 			if (!key.starts_with("Weather/") && !key.starts_with("Locations/"))
@@ -312,6 +338,7 @@ namespace Presets::LookSceneRuntime
 		Restore();
 		fieldAddresses.clear();
 		layers = std::move(preparedLayers);
+		packSceneOverrides = std::move(preparedOverrides);
 		manifest = std::move(preparedManifest);
 		periodicContexts = std::move(preparedContexts);
 		ResetResolution();
@@ -383,8 +410,13 @@ namespace Presets::LookSceneRuntime
 					feature->SaveBaseSettings(base[name]);
 			}
 			authoredBase = base;
-			if (context.interior)
-				OverlayScene(base, SceneSettingsManager::GetSingleton()->ExportLookLayer());
+			if (context.interior) {
+				auto interior = SceneSettingsManager::GetSingleton()->ExportLookLayer();
+				for (auto& [name, values] : interior.items())
+					if (base.contains(name))
+						RemoveProtectedAppearance(name, values, base.at(name));
+				OverlayScene(base, interior);
+			}
 			auto globalContext = context;
 			globalContext.locations.clear();
 			auto resolved = ResolveLookScenes(layers, globalContext, base, periodicContexts);
@@ -404,6 +436,10 @@ namespace Presets::LookSceneRuntime
 				locations = BlendSceneLayers(locationBase, transitionFrom, locations, std::lerp(progress, smooth, manifest.value("transitionEase", 1.f)));
 			}
 			OverlayScene(resolved, locations);
+			for (auto& [name, values] : resolved.items()) {
+				if (authoredBase.contains(name))
+					RemoveProtectedAppearance(name, values, authoredBase.at(name));
+			}
 			auto fields = PrepareFields(std::move(resolved));
 			Apply(base, fields);
 			previousLocations = std::move(locations);

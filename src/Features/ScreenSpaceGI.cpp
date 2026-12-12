@@ -260,11 +260,8 @@ namespace
 		       a_settings.ResolutionMode == 0 &&
 		       a_settings.NumSlices == 3 &&
 		       a_settings.NumSteps == 6 &&
-		       !a_settings.EnableGI &&
-		       !a_settings.EnableExperimentalSpecularGI &&
 		       !a_settings.EnableBlur &&
 		       !a_settings.EnableTemporalDenoiser &&
-		       ApproximatelyEqual(a_settings.AOPower, 1.8f) &&
 		       (!a_isVR || ApproximatelyEqual(a_settings.VRCullDistance, 1500.0f));
 	}
 
@@ -274,12 +271,8 @@ namespace
 		       a_settings.ResolutionMode == 0 &&
 		       a_settings.NumSlices == 4 &&
 		       a_settings.NumSteps == 6 &&
-		       a_settings.ResourceProfile == ScreenSpaceGI::kResourceProfileFullGI &&
-		       a_settings.EnableGI &&
-		       !a_settings.EnableExperimentalSpecularGI &&
 		       a_settings.EnableBlur &&
 		       !a_settings.EnableTemporalDenoiser &&
-		       ApproximatelyEqual(a_settings.AOPower, 1.8f) &&
 		       (!a_isVR || ApproximatelyEqual(a_settings.VRCullDistance, 1500.0f));
 	}
 
@@ -509,9 +502,9 @@ void ScreenSpaceGI::DrawSettings()
 
 		if (page.Is("preset")) {
 			MenuUI::FeaturePresets::Draw(*this, "SSGIPreset", [](std::string_view name) -> std::string_view {
-				return name == "AO only"   ? "Full-resolution ambient shadows with indirect lighting disabled." :
-				       name == "Reference" ? "Higher-cost reference rendering with 8 slices and 10 steps." :
-				                             "Ambient shadows and indirect lighting with 4 slices and 6 steps.";
+				return name == "AO only"   ? "Full-resolution sampling with 3 slices and 6 steps; existing lighting choices are retained." :
+				       name == "Reference" ? "Higher-cost reference sampling with 8 slices and 10 steps; existing lighting choices are retained." :
+				                             "Sampling with 4 slices and 6 steps; existing lighting choices are retained.";
 			});
 			DrawResourceStatus();
 		}

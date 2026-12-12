@@ -4,7 +4,9 @@
 #include "FeatureSettingsScope.h"
 #include "Menu/PerformancePage.h"
 #include "Menu/SettingsPage.h"
+#include "Presets/LookProfiles.h"
 #include "Presets/PerformancePolicy.h"
+#include "Presets/SettingsDomains.h"
 #include <REL/Module.h>
 #include <algorithm>
 #include <format>
@@ -53,8 +55,29 @@ namespace MenuUI::FeaturePresets
 		const auto names = Names(feature);
 		if (std::ranges::find(names, name) == names.end())
 			return false;
+		const auto featureName = feature.GetShortName();
+		const bool preserveSwitch = Presets::LookProfiles::Get().ControlsFeatureSwitch(featureName);
+		const bool wasEnabled = preserveSwitch && feature.IsPerformanceToggleEnabled();
+		nlohmann::json before;
+		if (Presets::HasProfileSettings(featureName))
+			feature.SaveSettings(before);
 		if (!feature.ApplyPerformancePreset(Resolve(feature, name)))
 			return false;
+		if (preserveSwitch && feature.IsPerformanceToggleEnabled() != wasEnabled) {
+			feature.SetPerformanceToggleEnabled(wasEnabled);
+			if (feature.IsPerformanceToggleEnabled() != wasEnabled)
+				return false;
+		}
+		if (before.is_object()) {
+			nlohmann::json after;
+			feature.SaveSettings(after);
+			const auto appearance = Presets::SelectDomain(featureName, before, Presets::SettingsDomain::Appearance);
+			auto retained = Presets::ReplaceAppearance(featureName, after, appearance);
+			if (featureName == "ScreenSpaceGI" && (before.value("EnableGI", false) || before.value("EnableExperimentalSpecularGI", false)) && before.contains("ResourceProfile"))
+				retained["ResourceProfile"] = before["ResourceProfile"];
+			if (retained != after)
+				feature.LoadSettings(retained);
+		}
 		selections[feature.GetShortName()] = name;
 		return true;
 	}

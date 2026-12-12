@@ -3325,6 +3325,8 @@ void PerformanceTuningRenderer::RenderFeatureEnabledControl(Feature* a_feature, 
 		auto guard = Util::DisableGuard(!a_feature->loaded || !supported || reason || busy);
 		if (Util::Widgets::Checkbox("Enabled", &enabled)) {
 			const bool applied = SetRuntimeFeatureEnabled(a_feature, enabled);
+			if (applied)
+				MenuUI::PerformancePage::QueueAutomaticDefaults(false);
 			g_featureCostUiMessage = applied ? "" : GetFeatureToggleFailureReason(a_feature);
 		}
 	}
@@ -3514,6 +3516,8 @@ namespace
 				ImGui::BeginDisabled(busy || blockReason != nullptr);
 				if (Util::Widgets::Checkbox("##Enabled", &enabled)) {
 					const bool applied = SetRuntimeFeatureEnabled(feature, enabled);
+					if (applied)
+						MenuUI::PerformancePage::QueueAutomaticDefaults(false);
 					g_featureCostUiMessage = applied ? "" : PerformanceTuningRenderer::GetFeatureToggleFailureReason(feature);
 				}
 				ImGui::EndDisabled();
@@ -4059,8 +4063,10 @@ nlohmann::json PerformanceTuningRenderer::SetApiFeatureEnabled(std::string_view 
 		response["errorCode"] = "feature_toggle_failed";
 		if (const auto* reason = GetFeatureToggleFailureReason(feature))
 			response["message"] = reason;
-	} else
+	} else {
+		MenuUI::PerformancePage::QueueAutomaticDefaults(false);
 		response["accepted"] = true;
+	}
 	response["status"] = BuildMeasurementStatus(0, 128);
 	return response;
 }

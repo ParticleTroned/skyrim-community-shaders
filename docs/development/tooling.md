@@ -329,26 +329,39 @@ The developer bridge's `communityshaders.performance` profile controls
 include `edit_profile_feature`, `apply_profile_feature`,
 `restore_profile_feature`, and `close_profile_feature`. Editing uses the
 native feature UI and changes the running game. Apply stores that feature's
-values in MyPerformance and saves normal CSX settings; Back retains live
-changes. Restore returns to the settings captured when the editor opened
+reviewed performance values in MyPerformance and saves normal CSX settings;
+Back retains live changes. Restore returns to the settings captured when the editor opened
 without writing files. `included_features.editingFeature` identifies the
 open editor.
 
-`capture_current_profile_settings` copies all current CSX settings into
-MyPerformance, including global settings and retained unavailable feature
-sections, and saves normal settings. The profile excludes its own container
-to prevent recursive snapshots. Version 2 profile exchange includes these
-settings; version 1 selection-only files remain readable. Applying saved
-settings uses native loaders and retains restart requirements. A saved
-feature section supersedes its named quality preset in application and
-choice status. Applying a replacement discards that feature's earlier
-toggle configuration so enabling it cannot restore superseded settings.
-Unchanged choices do not require ownership of a temporarily blocked
-control; actual changes still honor its native and scene ownership guards.
-Feature availability is checked again after applying saved startup switches.
-Rollback touches only changed choices and reports native restoration failures
-without claiming success. Choice status covers switches, upscaling and named
-presets; it does not assert equality of every custom setting.
+`capture_current_profile_settings` saves reviewed performance settings and
+feature choices to MyPerformance and saves normal CSX settings. Visual and
+unreviewed settings do not enter new performance snapshots. Version 1 and 2
+profiles remain readable; legacy non-performance data stays in stored
+profiles but is excluded when applying or exporting them. A saved feature
+section supersedes its named quality preset. Visual profiles export reviewed
+appearance fields and supported feature switches. Their switches and later
+manual changes take priority over Automatic and other performance presets;
+performance quality settings remain independent. Imported legacy Visuals
+profiles without switches leave feature switches unchanged. `visuals_status`
+reports `visualFeatureOverrides` when a current switch differs from the
+authored value. Performance profile application suspends scene settings and
+restores them afterward; runtime capability guards remain active. Failed
+transactions report restoration errors. Choice status covers
+switches, upscaling and named presets; it does not assert equality of every
+custom setting.
+
+A visual pack may contain only `csx.featureSwitches`; omitted features keep
+their current switches. Particle-light appearance and placed-light scope,
+and the LOD water-reflection switch, travel with visual settings. Explicit
+edits to active scene fields update the cached base as well as personal
+ownership, so later scene changes and restoration retain the edited value.
+
+If Neural Rendering is enabled and a performance preset requests an
+incompatible upscaling profile, the current upscaler remains selected and the
+result reports the skipped choice. A Visuals profile that requests indirect
+lighting may require a restart for Screen Space GI resources; `visuals_status`
+reports `indirectLightingRestartPending` until the resource change takes effect.
 
 The read-only `hardware_status` action (performance API 1.1, schema 2) returns
 `result.hardware`: cached CPU/GPU identity, desktop/laptop classification,

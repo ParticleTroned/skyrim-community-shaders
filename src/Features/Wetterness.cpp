@@ -1312,6 +1312,8 @@ namespace
 {
 	std::string_view WetternessPresetDescription(std::string_view name)
 	{
+		if (name == "Hoshipa")
+			return "Hoshipa's rain effect range and density; existing appearance choices are retained.";
 		for (const auto& preset : WETTERNESS_UI_PRESETS)
 			if (name == preset.name)
 				return preset.description;
@@ -1331,8 +1333,6 @@ std::string Wetterness::GetPerformancePresetName() const
 {
 	for (const auto& preset : WETTERNESS_UI_PRESETS) {
 		const auto expected = BuildWetternessUiPresetState(preset);
-		if (preset.name == std::string_view("Hoshipa") && !MatchesWetternessUiPresetState(*this, expected))
-			continue;
 		if (IsNearlyEqual(settings.RaindropFxRangeWorldUnits, expected.settings.RaindropFxRangeWorldUnits) &&
 			IsNearlyEqual(settings.RaindropGridSize, expected.settings.RaindropGridSize) &&
 			IsNearlyEqual(settings.RaindropInterval, expected.settings.RaindropInterval) &&

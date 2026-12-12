@@ -2,16 +2,48 @@
 
 #include "Presets/LookProfiles.h"
 #include "Presets/LookSceneRuntime.h"
+#include "Presets/UpscalingAppearance.h"
 #include "Utils/StringUtils.h"
 
 // Only engine services are substituted; profile loading, saving and exchange use production code.
+struct ScreenSpaceGI
+{
+	static constexpr int kResourceProfileFullGI = 0;
+	bool loaded = false;
+	struct
+	{
+		bool EnableGI = false, EnableExperimentalSpecularGI = false;
+	} settings;
+	bool IsResourceProfileRestartPending() const { return false; }
+};
+struct Upscaling
+{
+	static constexpr unsigned kDLSSSharpenerModeMaxIndex = 2;
+	struct Settings
+	{
+		float sharpnessFSR = .5f, sharpnessDLSS = .5f;
+		unsigned dlssSharpener = 0;
+		unsigned renderScaleMode = 7;
+		bool motionAdaptiveRCAS = false;
+		float motionSharpnessAdjustment = 0, motionSharpnessThreshold = 2, motionSharpnessCap = 1;
+	} settings;
+	bool IsNeuralRenderingUpscalingAvailable() const { return true; }
+};
 struct Feature
 {
 	Json settings = { { "EnableSkylighting", true }, { "ProbeGridQuality", 2 }, { "MinDiffuseVisibility", .3f }, { "MinSpecularVisibility", .4f } };
-	bool loaded = true, throwNext = false;
+	bool loaded = true, throwNext = false, restoreVisualOnEnable = false;
 	Json transient = Json::object();
 	std::string GetShortName() const { return "Skylighting"; }
 	std::string GetName() const { return "Skylighting"; }
+	bool SupportsPerformanceProfileToggle() const { return true; }
+	bool IsPerformanceToggleEnabled() const { return settings.at("EnableSkylighting").get<bool>(); }
+	void SetPerformanceToggleEnabled(bool enabled)
+	{
+		settings["EnableSkylighting"] = enabled;
+		if (enabled && restoreVisualOnEnable)
+			settings["MinDiffuseVisibility"] = .11f;
+	}
 	static std::vector<Feature*> GetFeatureList()
 	{
 		static Feature feature;
@@ -60,6 +92,7 @@ struct SceneSettingsManager
 	}
 	Json ExportLookLayer() const { return state.layer; }
 	Json SerializeLookEdits() const { return state.edits; }
+	void UpdateBaseSettings(const std::string&, const Json&) {}
 	void LoadLookEdits(const Json& edits, const Json&) { state.edits = edits; }
 };
 
@@ -67,6 +100,7 @@ namespace Presets::LookSceneRuntime
 {
 	std::map<std::string, Json> testScenes;
 	void Use(const LookPack* pack) { testScenes = pack ? pack->scenes : std::map<std::string, Json>{}; }
+	void UpdateBaseSettings(const std::string&, const Json&) {}
 	const std::string& Error()
 	{
 		static const std::string error;
@@ -89,6 +123,8 @@ namespace globals
 	inline Menu* menu = &menuStorage;
 	namespace features
 	{
+		ScreenSpaceGI screenSpaceGI;
+		Upscaling upscaling;
 		struct AdaptiveBrightness
 		{
 			bool locationOverrideEditProfile = false;
@@ -155,6 +191,20 @@ namespace WeatherVariables
 namespace PerformanceTuningRenderer
 {
 	void NotifyFeatureSettingsChanged(Feature*) {}
+	const char* GetFeatureControlBlockReason(Feature*) { return nullptr; }
+	const char* GetFeatureToggleFailureReason(Feature*) { return nullptr; }
+	bool SetFeatureEnabled(Feature* feature, bool enabled)
+	{
+		feature->SetPerformanceToggleEnabled(enabled);
+		return true;
+	}
+	Json CaptureFeatureToggleHistory() { return Json::object(); }
+	void RestoreFeatureToggleHistory(const Json&) {}
+	template <class Apply>
+	bool ApplyFeatureSettingsTransaction(const std::vector<Feature*>&, Apply apply)
+	{
+		return apply();
+	}
 }
 namespace logger
 {
@@ -174,9 +224,11 @@ void TestProfilePersistence(const std::filesystem::path& root)
 	Presets::LookProfiles profiles;
 	profiles.CaptureFactorySettings();
 	profiles.Load(Json::object(), Json::object());
+	feature->settings["MinSpecularVisibility"] = .65f;
 	std::string error;
 	Require(profiles.Import(root / "Example", "Imported", error), "supported profile imports and selects");
 	Require(profiles.ActiveId() == "Imported" && feature->settings["MinDiffuseVisibility"] == .7f, "import applies authored appearance");
+	Require(feature->settings["MinSpecularVisibility"] == .65f, "partial visual profiles retain unspecified appearance values");
 	const auto authored = ReadLookPack(library, "Imported", { { "Skylighting", factory } });
 	Require(authored.IsCompatible(), "imported profile is independently readable");
 
@@ -223,6 +275,44 @@ void TestProfilePersistence(const std::filesystem::path& root)
 	Require(restored.Export("Exported", error, root), "authored profile exports while a scene overrides the live appearance");
 	const auto exported = ReadLookPack(root, "Exported", { { "Advanced", { { "Refraction Scale", 1.f }, { "PBR Metal Reflection Scale", 1.f }, { "PBR Metal Highlight Scale", 1.f } } }, { "Skylighting", factory } });
 	Require(exported.IsCompatible() && exported.baseline["Skylighting"]["MinDiffuseVisibility"] == .81f, "export uses authored settings rather than temporary scene values");
+	Require(exported.featureSwitches.at("Skylighting") == true, "visual export records the feature switch");
+	Require(exported.sceneOverrides.at("Skylighting")["MinDiffuseVisibility"] == .81f,
+		"visual export preserves personal priority over inherited scene rules");
+	feature->settings["EnableSkylighting"] = false;
+	feature->restoreVisualOnEnable = true;
+	Require(restored.Import(root / "Exported", "SwitchLook", error), "visual switch profile imports");
+	Require(feature->settings["EnableSkylighting"] == true && feature->settings["MinDiffuseVisibility"] == .81f && restored.ControlsFeatureSwitch("Skylighting"),
+		"visual import applies authored settings after restoring an enabled configuration");
+	const auto editedBefore = feature->settings;
+	feature->settings["MinDiffuseVisibility"] = .91f;
+	restored.RecordUserEdits("Skylighting", editedBefore, feature->settings);
+	Require(restored.PersonalAppearance("Skylighting", feature->settings)["MinDiffuseVisibility"] == .91f,
+		"manual appearance edits take priority over scene values");
+	feature->settings["MinDiffuseVisibility"] = .93f;
+	Json manualSaved = { { "Skylighting", feature->settings } };
+	Require(restored.PrepareSave(manualSaved, error), "manual scene overrides save with the profile");
+	Presets::LookProfiles manualReload;
+	manualReload.CaptureFactorySettings();
+	manualReload.Load(Json::object(), manualSaved);
+	Require(feature->settings["MinDiffuseVisibility"] == .93f && manualReload.PersonalAppearance("Skylighting", feature->settings)["MinDiffuseVisibility"] == .93f,
+		"later changes to owned values survive save and reload");
+	const auto editedAgain = feature->settings;
+	feature->settings["MinDiffuseVisibility"] = .81f;
+	restored.RecordUserEdits("Skylighting", editedAgain, feature->settings);
+	Require(restored.PersonalAppearance("Skylighting", feature->settings)["MinDiffuseVisibility"] == .81f,
+		"an explicit value equal to the baseline still overrides scene rules");
+	feature->settings["EnableSkylighting"] = false;
+	Require(restored.ControlsFeatureSwitch("Skylighting") && !feature->IsPerformanceToggleEnabled(), "manual feature changes do not surrender visual ownership");
+	Json manualSwitchSettings = { { "Skylighting", feature->settings } };
+	Require(restored.PrepareSave(manualSwitchSettings, error), "manual visual feature switches save");
+	Presets::LookProfiles switchReload;
+	switchReload.CaptureFactorySettings();
+	switchReload.Load(Json::object(), manualSwitchSettings);
+	Require(switchReload.ControlsFeatureSwitch("Skylighting") && !feature->IsPerformanceToggleEnabled(),
+		"manual feature choices remain effective and protected after reload");
+	Require(restored.Import(library / "SwitchLook", "SwitchLook", error) && feature->IsPerformanceToggleEnabled() && feature->settings["MinDiffuseVisibility"] == .81f,
+		"explicit reimport reapplies visual settings and feature switch");
+	feature->restoreVisualOnEnable = false;
 	Require(exported.scenes == authored.scenes && exported.periodicContexts == authored.periodicContexts, "weather, time and location rules survive import and export");
 	Require(exported.documents.at("Baseline/PostProcessing.json") == authored.documents.at("Baseline/PostProcessing.json"), "unsupported inactive settings survive full import and export");
 	Require(ReadLookPack(library, "Imported", { { "Skylighting", factory } }).baseline == authored.baseline, "personal edits never rewrite the source pack");

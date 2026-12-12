@@ -44,6 +44,7 @@
 #include "Menu/PerformanceTuningRenderer.h"
 #include "Menu/ProfilingRenderer.h"
 #include "Menu/ThemeManager.h"
+#include "Presets/LookProfiles.h"
 #include "SceneSettingsManager.h"
 #include "SettingsOverrideManager.h"
 #include "State.h"
@@ -1339,6 +1340,18 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(Feature* feat)
 		// Render feature header with integrated action buttons
 		json performanceSettingsBefore;
 		feat->SaveSettings(performanceSettingsBefore);
+		const auto recordFeatureEdits = [&] {
+			json after;
+			feat->SaveSettings(after);
+			if (performanceSettingsBefore == after)
+				return;
+			if (!(feat == &globals::features::adaptiveBrightness && MenuUI::SettingsPage::Selected("AdaptiveBrightness") == "presets")) {
+				MenuUI::PerformancePage::QueueAutomaticDefaults(false);
+				Presets::LookProfiles::Get().RecordUserEdits(feat->GetShortName(), performanceSettingsBefore, after);
+			}
+			PerformanceTuningRenderer::NotifyFeatureSettingsChanged(feat);
+			performanceSettingsBefore = std::move(after);
+		};
 		featureInstalled = isLoaded || IsFeatureInstalled(featureName);
 		MenuUI::PageNoticeScope notices;
 		RenderFeatureHeader(feat, isDisabled, isLoaded, sceneControlled);
@@ -1379,6 +1392,8 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(Feature* feat)
 			DrawWeatherOverrideControl(feat);
 		}
 		// Keep save, load and feature defaults together in the fixed footer.
+		// A same-frame save must include explicit ownership, even for an edit equal to the baseline.
+		recordFeatureEdits();
 		if (profileEdit) {
 			externalFooter = MenuUI::PerformancePage::FeatureEditFooter();
 			DrawSettingsFooter(featureName.c_str(), {}, &*externalFooter, feat);
@@ -1390,10 +1405,7 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(Feature* feat)
 		} else {
 			DrawSettingsFooter(featureName.c_str(), [&](float width) { RenderRestoreDefaultsButton(feat, isDisabled || sceneControlled, isLoaded, width); }, nullptr, feat);
 		}
-		json performanceSettingsAfter;
-		feat->SaveSettings(performanceSettingsAfter);
-		if (performanceSettingsBefore != performanceSettingsAfter)
-			PerformanceTuningRenderer::NotifyFeatureSettingsChanged(feat);
+		recordFeatureEdits();
 	}
 	ImGui::EndChild();
 	ImGui::PopStyleColor();

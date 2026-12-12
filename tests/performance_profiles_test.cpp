@@ -156,6 +156,11 @@ void TestSsgiPresets()
 			                                                                  IsReferencePreset;
 			apply(settings);
 			Require(!settings.Enabled && matches(settings, vr), "SSGI preset must match after application and preserve Enabled");
+			settings.EnableGI = !settings.EnableGI;
+			settings.EnableExperimentalSpecularGI = !settings.EnableExperimentalSpecularGI;
+			settings.AOPower = .5f;
+			settings.ResourceProfile = settings.ResourceProfile == ScreenSpaceGI::kResourceProfileFullGI ? ScreenSpaceGI::kResourceProfileAOOnly : ScreenSpaceGI::kResourceProfileFullGI;
+			Require(matches(settings, vr), "appearance and resource dependencies must not invalidate sampling quality");
 			settings.CenterFullResMaskScale = .7f;
 			Require(matches(settings, vr), "Derived shared FOV cache must not invalidate a preset");
 			settings.ExperimentalOCUEffectFoveation = true;

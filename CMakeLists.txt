@@ -2379,6 +2379,7 @@ if(BUILD_CONTROLLER_TESTS)
         performance_profiles_test
         PRIVATE
             src/Utils/HardwareClassification.cpp
+            src/Presets/SettingsDomains.cpp
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"

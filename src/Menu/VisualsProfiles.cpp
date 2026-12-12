@@ -23,7 +23,7 @@ namespace MenuUI
 		const auto refresh = [&] { catalog = profiles.Inspect(); };
 		if (catalog.empty())
 			refresh();
-		SectionHeading("Visuals profile", "One profile controls appearance across features and saved places. Performance choices remain separate. Save settings keeps your selection and personal edits without changing the shared pack. Export includes base appearance, saved places and this pack's scene rules. Separate editor weather and form attachments are not included.");
+		SectionHeading("Visuals profile", "A profile saves visual settings and supported feature switches across CSX. It takes priority over performance presets; your later changes remain editable. Save settings keeps your selection and edits. Export includes base appearance, saved places and this pack's scene rules. Separate editor weather and form attachments are not included.");
 		if (ImGui::Button("Refresh profiles"))
 			refresh();
 		ImGui::SameLine();
@@ -73,6 +73,19 @@ namespace MenuUI
 				if (!feedback.error) { feedback.message = "Visuals profile exported."; refresh(); } });
 		if (!profiles.GetLoadError().empty())
 			PageNotice("Saved Visuals profile unavailable.", NoticeKind::Unavailable, profiles.GetLoadError());
+		if (profiles.IndirectLightingRestartPending())
+			PageNotice("Restart needed for the visual profile's indirect lighting.", NoticeKind::Pending,
+				"Save CSX settings and restart the game to allocate the required Screen Space GI resources.");
+		const auto overrides = profiles.VisualFeatureOverrides();
+		if (!overrides.empty()) {
+			std::string names;
+			for (const auto& feature : overrides) {
+				if (!names.empty())
+					names += ", ";
+				names += feature.get<std::string>();
+			}
+			PageNotice("Your feature choices differ from the visual profile.", NoticeKind::Information, names);
+		}
 		if (catalog.contains("discoveryError"))
 			PageNotice("Could not read the profile library.", NoticeKind::Error, catalog["discoveryError"].get<std::string>());
 		if (!Presets::LookSceneRuntime::Error().empty())

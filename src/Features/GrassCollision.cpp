@@ -1053,11 +1053,10 @@ void GrassCollision::LoadSettings(json& o_json)
 
 void GrassCollision::SaveSettings(json& o_json)
 {
-	auto saved = settings;
 	const Settings defaults;
+	o_json = settings;
 	for (const auto& parameter : parameters)
-		saved.*parameter.member = Util::ClampFinite(saved.*parameter.member, parameter.minimum, parameter.maximum, defaults.*parameter.member);
-	o_json = saved;
+		o_json[parameter.name] = Util::ClampFinite(settings.*parameter.member, parameter.minimum, parameter.maximum, defaults.*parameter.member);
 }
 
 void GrassCollision::RestoreDefaultSettings()

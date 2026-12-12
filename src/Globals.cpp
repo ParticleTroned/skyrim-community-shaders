@@ -41,6 +41,7 @@
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "Features/TerrainShadows.h"
+#include "Features/TerrainTessellation.h"
 #include "Features/TerrainVariation.h"
 #include "Features/UnderwaterDepthOfField.h"
 #include "Features/UnifiedWater.h"
@@ -117,6 +118,7 @@ namespace globals
 		TerrainBlending terrainBlending{};
 		TerrainHelper terrainHelper{};
 		TerrainShadows terrainShadows{};
+		TerrainTessellation terrainTessellation{};
 		UnifiedWater unifiedWater{};
 		VolumetricLighting volumetricLighting{};
 		VolumetricShadows volumetricShadows{};

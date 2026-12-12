@@ -51,7 +51,7 @@ namespace RE
 				void* buffer = nullptr;
 			};
 			std::array<ConstantBuffer, 3> constantBuffers{};
-			std::array<int, 3> constantTable{ 0, 1, 4 };
+			std::array<int, 6> constantTable{ 0, 1, 4, 8, 12, 16 };
 		};
 	}
 	struct BSShader
@@ -200,6 +200,11 @@ namespace globals
 	}
 	namespace features
 	{
+		struct TerrainTessellation
+		{
+			bool required = false;
+			bool RequiresSynchronousShader(RE::BSShader::Type, uint32_t) const { return required; }
+		} terrainTessellation;
 		struct DetailMaps
 		{
 			bool precompile = false;
@@ -450,7 +455,7 @@ namespace NeuralRendering
 }
 unsigned assertions = 0;
 RE::BSGraphics::VertexShader* nativeTechniqueVertex = nullptr;
-bool nativeTechniqueClearPixel = false, nativeTechniqueChangeDescriptors = false;
+bool nativeTechniqueChangeDescriptors = false;
 void Require(bool condition, const std::source_location& location = std::source_location::current())
 {
 	++assertions;
@@ -476,11 +481,12 @@ struct Fixture
 		state.currentShader = &shader;
 		native.shader = reinterpret_cast<ID3D11PixelShader*>(&native);
 		globals::features::terrainBlending = {};
+		globals::features::terrainTessellation = {};
 		globals::features::detailMaps = {};
 		TerrainSeams::GetInstance().enabled = false;
 		globals::features::reverseZ.active = false;
 		nativeTechniqueVertex = nullptr;
-		nativeTechniqueClearPixel = nativeTechniqueChangeDescriptors = false;
+		nativeTechniqueChangeDescriptors = false;
 	}
 	void Bind(uint32_t descriptor)
 	{
@@ -597,7 +603,7 @@ namespace ShaderConstants::GrassPS
 {
 	struct Constants
 	{
-		unsigned PBRFlags = 0, PBRParams1 = 1, PBRParams2 = 2;
+		unsigned PBRFlags = 0, PBRParams1 = 1, PBRParams2 = 2, PBRParams3 = 3, PBRParams4 = 4, PBRParams5 = 5;
 	};
 	Constants Get() { return {}; }
 }
@@ -644,21 +650,25 @@ bool NativeTechnique(RE::BSShader*, uint32_t, uint32_t, bool skipPixel)
 		Hooks::BSShader__BeginTechnique_SetVertexShader::thunk(nullptr, nativeTechniqueVertex);
 	if (nativeTechniqueReady && !skipPixel)
 		Hooks::BSShader__BeginTechnique_SetPixelShader::thunk(nullptr, nativeTechniquePixel);
-	else if (nativeTechniqueReady && nativeTechniqueClearPixel)
-		Hooks::BSShader__BeginTechnique_SetPixelShader::thunk(nullptr, nullptr);
+	else if (nativeTechniqueReady) {
+		// Native depth-only setup clears the stage at a separate, unhooked call site.
+		*globals::game::currentPixelShader = nullptr;
+		globals::d3d::context->PSSetShader(nullptr, nullptr, 0);
+	}
 	if (nativeTechniqueChangeDescriptors) {
 		++globals::state->modifiedVertexDescriptor;
 		++globals::state->modifiedPixelDescriptor;
 	}
 	return nativeTechniqueReady;
 }
-void TestReverseTechniqueSelection()
+void TestNativeTechniqueSelection(RE::BSShader::Type type)
 {
 	constexpr uint32_t descriptor = 0x10001u;
 	for (bool skipPixel : { false, true }) {
-		for (bool clearPixel : { false, true }) {
+		for (bool reverse : { false, true }) {
 			Fixture f;
-			globals::features::reverseZ.active = true;
+			f.shader.shaderType.value = type;
+			globals::features::reverseZ.active = reverse;
 			ID3D11VertexShader nativeVS, customVS;
 			RE::BSGraphics::VertexShader nativeVertex{ &nativeVS }, customVertex{ &customVS };
 			f.cache.vertex = &customVertex;
@@ -666,20 +676,30 @@ void TestReverseTechniqueSelection()
 			nativeTechniqueVertex = &nativeVertex;
 			nativeTechniquePixel = &f.native;
 			nativeTechniqueReady = true;
-			nativeTechniqueClearPixel = clearPixel;
+			f.context.bound = f.native.shader;
 			Hooks::BSShader_BeginTechnique::func = NativeTechnique;
 			for (unsigned repeat = 1; repeat <= 3; ++repeat) {
 				Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, skipPixel));
 				Require(f.cache.vertexLookups == repeat && f.context.vertexBinds == repeat);
 				Require(f.cache.pixelShadersMutex.locks == (skipPixel ? 0u : repeat));
 				Require(f.context.binds == repeat && f.context.vertex == &customVS);
-				Require(*globals::game::currentVertexShader == &customVertex);
-				Require(f.current == (skipPixel ? nullptr : customPixel));
+				Require(*globals::game::currentVertexShader == (reverse ? &customVertex : &nativeVertex));
+				Require(f.current == (skipPixel ? nullptr : (reverse ? customPixel : &f.native)));
 				Require(f.context.bound == (skipPixel ? nullptr : customPixel->shader));
+				Require(f.state.techniqueShaderSelection.vertex == &customVertex);
+				Require(f.state.techniqueShaderSelection.vertexDescriptor == descriptor);
+				Require(f.state.techniqueShaderSelection.pixel == (skipPixel ? nullptr : customPixel));
+				Require(f.state.techniqueShaderSelection.pixelDescriptor == descriptor);
+				Require(f.state.techniqueShaderSelection.pixelCleared == skipPixel);
 			}
+			Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, !skipPixel));
+			Require(f.context.bound == (skipPixel ? customPixel->shader : nullptr));
+			Require(f.state.techniqueShaderSelection.pixel == (skipPixel ? customPixel : nullptr));
+			Require(f.state.techniqueShaderSelection.pixelCleared == !skipPixel);
 		}
 	}
 	Fixture f;
+	f.shader.shaderType.value = type;
 	globals::features::reverseZ.active = true;
 	ID3D11VertexShader nativeVS, customVS;
 	RE::BSGraphics::VertexShader nativeVertex{ &nativeVS }, customVertex{ &customVS };
@@ -697,7 +717,7 @@ void TestReverseTechniqueSelection()
 	Require(!Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, false));
 	nativeTechniqueReady = true;
 	f.cache.vertex = &customVertex;
-	f.cache.pixelShaders[0].clear();
+	f.cache.pixelShaders[f.shader.shaderType.underlying()].clear();
 	f.cache.compilationSucceeds = false;
 	Require(!Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, false));
 	f.cache.Add(f.shader, descriptor);
@@ -707,6 +727,48 @@ void TestReverseTechniqueSelection()
 	Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, false));
 	Require(f.cache.vertexLookups == previousLookups + 2 && f.current == changedPixel);
 	Require(f.context.bound == changedPixel->shader);
+	Require(f.state.techniqueShaderSelection.vertexDescriptor == descriptor + 1);
+	Require(f.state.techniqueShaderSelection.pixel == changedPixel);
+	Require(f.state.techniqueShaderSelection.pixelDescriptor == descriptor + 1);
+}
+void TestFallbackTechniqueSelection(RE::BSShader::Type type)
+{
+	constexpr uint32_t descriptor = 0x10001u;
+	for (bool reverse : { false, true }) {
+		for (bool skipPixel : { false, true }) {
+			Fixture f;
+			f.shader.shaderType.value = type;
+			globals::features::reverseZ.active = reverse;
+			globals::features::terrainTessellation.required = true;
+			ID3D11VertexShader customVS;
+			RE::BSGraphics::VertexShader customVertex{ &customVS };
+			f.cache.vertex = &customVertex;
+			Hooks::BSShader_BeginTechnique::func = NativeTechnique;
+			nativeTechniqueReady = false;
+			f.context.bound = f.native.shader;
+			Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, skipPixel));
+			auto* customPixel = skipPixel ? nullptr : f.cache.pixelShaders[f.shader.shaderType.underlying()].at(descriptor).get();
+			Require(f.cache.compiles == (skipPixel ? 0u : 1u) && f.cache.compilationSet.requests.empty());
+			Require(f.context.vertex == &customVS && f.context.bound == (skipPixel ? nullptr : customPixel->shader));
+			Require(f.state.techniqueShaderSelection.vertex == &customVertex);
+			Require(f.state.techniqueShaderSelection.vertexDescriptor == descriptor);
+			Require(f.state.techniqueShaderSelection.pixel == (skipPixel ? nullptr : customPixel));
+			Require(f.state.techniqueShaderSelection.pixelDescriptor == descriptor);
+			Require(f.state.techniqueShaderSelection.pixelCleared == skipPixel);
+			Require(f.context.vertexBinds == 1 && f.context.binds == 1);
+			if (!skipPixel) {
+				f.cache.compilationSucceeds = false;
+				Require(!Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor + 4, false));
+				Require(f.state.techniqueShaderSelection.pixel == nullptr && !f.state.techniqueShaderSelection.pixelCleared);
+				Require(f.context.vertexBinds == 1 && f.context.binds == 1);
+			}
+			f.cache.vertex = nullptr;
+			Require(!Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, skipPixel));
+			Require(f.state.techniqueShaderSelection.vertex == nullptr && f.state.techniqueShaderSelection.pixel == nullptr);
+			Require(!f.state.techniqueShaderSelection.pixelCleared);
+			Require(f.context.vertexBinds == 1 && f.context.binds == 1);
+		}
+	}
 }
 void TestTechniqueAdmission()
 {
@@ -721,7 +783,8 @@ void TestTechniqueAdmission()
 	Require(f.state.selectedCustomPixelShaderType == RE::BSShader::Type::None);
 	// A new depth-only technique must not inherit the rejected draw-admission state.
 	Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, plain, requested, true));
-	Require(!f.state.deferredPixelShaderMissing && f.context.binds == 0 && f.context.bound == nullptr);
+	Require(!f.state.deferredPixelShaderMissing && f.context.binds == 1 && f.context.bound == nullptr);
+	Require(f.state.techniqueShaderSelection.pixelCleared);
 	Require(f.state.selectedCustomPixelShaderType == RE::BSShader::Type::None);
 	auto* fallback = f.cache.Add(f.shader, plain);
 	Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, plain, requested, false));
@@ -815,10 +878,11 @@ void TestPixelFamilyProof()
 	auto* lighting = f.cache.Add(f.shader, descriptor);
 	Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, false));
 	Require(f.context.bound == lighting->shader && f.state.selectedCustomPixelShaderType == RE::BSShader::Type::Lighting);
-	// Skipping the pixel stage can retain a consuming shader from a different family.
+	// Native depth-only setup must retire the previous family's pixel selection.
 	f.shader.shaderType.value = RE::BSShader::Type::Utility;
 	Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, true));
-	Require(f.context.bound == lighting->shader && f.state.selectedCustomPixelShaderType == RE::BSShader::Type::None);
+	Require(f.context.bound == nullptr && f.state.selectedCustomPixelShaderType == RE::BSShader::Type::None);
+	Require(f.state.techniqueShaderSelection.pixel == nullptr && f.state.techniqueShaderSelection.pixelCleared);
 	auto* utility = f.cache.Add(f.shader, descriptor);
 	Require(Hooks::BSShader_BeginTechnique::thunk(&f.shader, descriptor, descriptor, false));
 	Require(f.context.bound == utility->shader && f.state.selectedCustomPixelShaderType == RE::BSShader::Type::Utility);
@@ -1215,7 +1279,10 @@ int main()
 			TestBoundGrassVariant();
 			TestNullPixelBinding();
 			TestTechniqueAdmission();
-			TestReverseTechniqueSelection();
+			for (auto type : { RE::BSShader::Type::Lighting, RE::BSShader::Type::Utility }) {
+				TestNativeTechniqueSelection(type);
+				TestFallbackTechniqueSelection(type);
+			}
 			TestPixelFamilyProof();
 			TestParaboloidStageCompatibility();
 			TestSeamTechniqueFallback();

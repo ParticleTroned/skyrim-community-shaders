@@ -5,6 +5,7 @@
 #include "Features/GrassLighting.h"
 #include "Features/HorizonFix.h"
 #include "Features/ReverseZ.h"
+#include "Features/TerrainTessellation.h"
 #include "Features/UnifiedWater.h"
 #include "TruePBR.h"
 
@@ -3511,7 +3512,8 @@ namespace SIE
 			return nullptr;
 		}
 
-		if (ShouldUseAsyncCompilation() && (a_lookup != VertexShaderLookup::Draw || !globals::features::reverseZ.IsActive())) {
+		const bool requiredTerrainStage = a_lookup == VertexShaderLookup::Draw && globals::features::terrainTessellation.RequiresSynchronousShader(shader.shaderType.get(), descriptor);
+		if (ShouldUseAsyncCompilation() && !requiredTerrainStage && (a_lookup != VertexShaderLookup::Draw || !globals::features::reverseZ.IsActive())) {
 			compilationSet.Add({ ShaderClass::Vertex, shader, descriptor, precompile });
 		} else {
 			return MakeAndAddVertexShader(shader, descriptor);
@@ -3625,7 +3627,8 @@ namespace SIE
 		if (a_lookup == PixelShaderLookup::Cached)
 			return nullptr;
 		if (!IsSaveLoadSafeModeActive()) {
-			if (ShouldUseAsyncCompilation() && (a_lookup != PixelShaderLookup::Draw || !globals::features::reverseZ.IsActive())) {
+			const bool requiredTerrainStage = a_lookup == PixelShaderLookup::Draw && globals::features::terrainTessellation.RequiresSynchronousShader(shader.shaderType.get(), descriptor);
+			if (ShouldUseAsyncCompilation() && !requiredTerrainStage && (a_lookup != PixelShaderLookup::Draw || !globals::features::reverseZ.IsActive())) {
 				compilationSet.Add({ ShaderClass::Pixel, shader, descriptor, precompile });
 			} else if (auto* compiled = MakeAndAddPixelShader(shader, descriptor)) {
 				return compiled;
@@ -5985,6 +5988,19 @@ namespace SIE
 		SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
 
 		return SIE::SShaderCache::MergeDefinesString(defines, true);
+	}
+
+	std::vector<std::pair<std::string, std::string>> ShaderCache::GetDescriptorDefines(const RE::BSShader& shader, uint32_t descriptor)
+	{
+		std::array<D3D_SHADER_MACRO, 64> defines{};
+		SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
+		std::vector<std::pair<std::string, std::string>> result;
+		for (const auto& define : defines) {
+			if (!define.Name)
+				break;
+			result.emplace_back(define.Name, define.Definition ? define.Definition : "");
+		}
+		return result;
 	}
 
 	uint64_t ShaderCache::GetCachedHitTasks()

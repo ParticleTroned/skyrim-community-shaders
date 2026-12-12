@@ -532,6 +532,14 @@ namespace CSX::RenderMap
 				const std::scoped_lock lock(owner.captureLifecycleMutex);
 				return owner.ActiveCaptureGeneration() == generation ? owner.RecordDispatch(std::forward<Args>(a_arguments)...) : kUnknownFrame;
 			}
+#if defined(DEVBENCH_BRIDGE_ENABLED) || defined(CSX_RENDER_MAP_TESTING)
+			/** Admit a GPU sample atomically with respect to capture start and stop. */
+			template <class Function>
+			bool BeginGpuTiming(Function&& a_begin) const noexcept
+			{
+				return Publish(std::forward<Function>(a_begin));
+			}
+#endif
 			void BeginTransferOperation(std::uintptr_t a_context, bool a_compute, std::uint32_t a_operation,
 				const std::array<std::uintptr_t, 6>& a_shaders) const noexcept
 			{

@@ -141,7 +141,7 @@ def main() -> None:
                 "Separate feature or shader-cache downloads are not required.\n\n"
                 "Production universal SE/AE/VR core, DevBench and Tracy disabled.\n"
                 "The FOMOD offers VR, SE/AE, or no prebuilt cache. Both runtime\n"
-                "caches include standard and Horizon Fix Water variants.\n",
+                "caches include standard and Horizon Fix Water, DOF and reflection variants.\n",
                 encoding="utf-8",
             )
     elif args.action == "build-version":

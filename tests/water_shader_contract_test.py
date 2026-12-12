@@ -36,7 +36,7 @@ class WaterShaderContractTests(unittest.TestCase):
 #include <vector>
 #include <d3dcommon.h>
 namespace RE { struct BSShader {
-    enum class Type { Water, Lighting };
+    enum class Type { Water, Lighting, ImageSpace };
     struct Value {
         Type value;
         Type get() const { return value; }

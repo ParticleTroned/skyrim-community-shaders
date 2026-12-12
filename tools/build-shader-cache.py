@@ -87,6 +87,11 @@ CSX_PLUGIN_VERSION_PATTERN = re.compile(
 HORIZON_FIX_SHORT_NAME = "HorizonFix"
 HORIZON_FIX_CACHE_DIRECTORY = f"{CACHE_DIRECTORY}-HorizonFix"
 HORIZON_FIX_SHADER_FILE = "Water.hlsl"
+HORIZON_FIX_SHADER_FAMILIES = {
+    HORIZON_FIX_SHADER_FILE: ("Water",),
+    "ISDepthOfField.hlsl": ("ISDepthOfField", "ISDepthOfFieldFogged", "ISDepthOfFieldMaskedFogged"),
+    "ISReflectionsRayTracing.hlsl": ("ReflectionsRayTracing",),
+}
 HIDDEN_FEATURE_PATTERN = re.compile(
     r"IsHiddenFromUserView[^\{]*\{\s*return\s+true\s*;",
     re.DOTALL,
@@ -254,6 +259,23 @@ def compatibility_variant_manifest(source_root: Path) -> dict[str, dict[str, Any
     if "default" not in variants or "legacy-horizon-fix" not in variants:
         raise SystemExit("compatibility manifest must define default and legacy-horizon-fix")
     return variants
+
+
+def horizon_shader_defines(variants: dict, define: str) -> dict[str, tuple[str, ...]]:
+    """Require every folded-water consumer in the offline compile contract."""
+    declared = variants["legacy-horizon-fix"]["shaderDefinesBySource"]
+    if set(declared) != set(HORIZON_FIX_SHADER_FAMILIES) or any(
+        values != [define] for values in declared.values()
+    ):
+        raise SystemExit("Horizon compatibility defines do not match its shader consumers")
+    return {source: tuple(values) for source, values in declared.items()}
+
+
+def compatibility_shader_source(relative: str) -> str:
+    """Resolve folded-water imagespace technique directories to their source."""
+    family = relative.split("/", 1)[0]
+    return next((source for source, families in HORIZON_FIX_SHADER_FAMILIES.items()
+                 if family in families), f"{family}.hlsl")
 
 
 def normalize_shader_source(value: str, identity: str) -> str:
@@ -962,7 +984,7 @@ class PackagedCompatibilityInventory:
             for relative, contents in artifacts.items():
                 shared = contents.keys() & default[relative].keys()
                 task = self.standalone_inputs.get(relative)
-                source = task["source"] if task else f"{relative.split('/', 1)[0]}.hlsl"
+                source = task["source"] if task else compatibility_shader_source(relative)
                 changes_defines = bool(self.variants[name].get("shaderDefinesBySource", {}).get(source))
                 if not changes_defines and not shared:
                     raise SystemExit(f"packaged cache compatibility records disagree on content coverage: {name}/{relative}")
@@ -3198,7 +3220,7 @@ def validate_horizon_variant_delta(
     *,
     runtime: str = "SE",
 ) -> None:
-    """Ensure Horizon Fix changes only its state and Water artifacts."""
+    """Allow only folded-water consumer artifacts to differ between variants."""
     expected_horizon_states = dict(standard_feature_states)
     expected_horizon_states[HORIZON_FIX_SHORT_NAME] = True
     if standard_feature_states.get(HORIZON_FIX_SHORT_NAME) is not False:
@@ -3229,16 +3251,16 @@ def validate_horizon_variant_delta(
         for relative_path, standard_path in standard_blobs.items()
         if standard_path.read_bytes() != horizon_blobs[relative_path].read_bytes()
     }
-    water_prefix = f"{Path(HORIZON_FIX_SHADER_FILE).stem}/"
+    allowed_prefixes = tuple(f"{family}/" for families in HORIZON_FIX_SHADER_FAMILIES.values() for family in families)
     unexpected_changes = sorted(
-        path for path in changed_blobs if not path.startswith(water_prefix)
+        path for path in changed_blobs if not path.startswith(allowed_prefixes)
     )
     if unexpected_changes:
         raise SystemExit(
-            "Horizon Fix altered non-Water shader blobs; first: "
+            "Horizon Fix altered unrelated shader blobs; first: "
             + ", ".join(unexpected_changes[:5])
         )
-    if not changed_blobs:
+    if not any(path.startswith("Water/") for path in changed_blobs):
         raise SystemExit("Horizon Fix did not alter any compiled Water shader blobs")
 
     for cache_dir in (standard_cache, horizon_cache):
@@ -3249,7 +3271,7 @@ def validate_horizon_variant_delta(
             )
 
     print(
-        f"{runtime}: Horizon Fix variant changes {len(changed_blobs)} Water blobs and "
+        f"{runtime}: Horizon Fix variant changes {len(changed_blobs)} consumer blobs and "
         "no unrelated shader blobs"
     )
 
@@ -3302,21 +3324,9 @@ def compile_runtime_depth(
                 excluded_features = distribution_profile.excluded_short_names
                 add_cross_modlist = True
             if variant.horizon_fix_enabled:
-                declared_defines = compatibility_variants["legacy-horizon-fix"][
-                    "shaderDefinesBySource"
-                ].get(HORIZON_FIX_SHADER_FILE)
-                if not isinstance(declared_defines, list) or not declared_defines or not all(
-                    isinstance(value, str) and value for value in declared_defines
-                ):
-                    raise SystemExit(
-                        "legacy-horizon-fix compatibility contract must declare "
-                        f"defines for {HORIZON_FIX_SHADER_FILE}"
-                    )
-                if distribution_profile.horizon_fix_define not in declared_defines:
-                    raise SystemExit(
-                        "distribution Horizon define disagrees with the compatibility contract"
-                    )
-                additional_file_defines[HORIZON_FIX_SHADER_FILE] = tuple(declared_defines)
+                additional_file_defines = horizon_shader_defines(
+                    compatibility_variants, distribution_profile.horizon_fix_define
+                )
 
         section_count = write_info_ini(
             cache_dir,

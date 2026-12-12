@@ -1,41 +1,69 @@
 {
-  "schema": "csx.shader.compatibility.variants",
-  "schemaVersion": 1,
-  "variants": [
-    {
-      "id": "default",
-      "registrations": [],
-      "shaderDefinesBySource": {}
-    },
-    {
-      "id": "legacy-horizon-fix",
-      "detection": {
-        "kind": "skse-module",
-        "value": "HorizonFix.dll"
-      },
-      "registrations": [
+    "schema": "csx.shader.compatibility.variants",
+    "schemaVersion": 1,
+    "variants": [
         {
-          "identity": "legacy.horizonfix.water",
-          "owner": "CSX legacy adapter",
-          "displayVersion": "detected",
-          "contractMajor": 1,
-          "currentMinor": 0,
-          "minimumCompatibleMinor": 0,
-          "maximumCompatibleMinor": 0,
-          "resourceFingerprint": "",
-          "scopes": [
-            {
-              "kind": "shader-family",
-              "value": "Water"
+            "id": "default",
+            "registrations": [],
+            "shaderDefinesBySource": {}
+        },
+        {
+            "id": "legacy-horizon-fix",
+            "detection": {
+                "kind": "skse-module",
+                "value": "HorizonFix.dll"
+            },
+            "registrations": [
+                {
+                    "identity": "legacy.horizonfix.water",
+                    "owner": "CSX legacy adapter",
+                    "displayVersion": "detected",
+                    "contractMajor": 1,
+                    "currentMinor": 0,
+                    "minimumCompatibleMinor": 0,
+                    "maximumCompatibleMinor": 0,
+                    "resourceFingerprint": "",
+                    "scopes": [
+                        {
+                            "kind": "shader-family",
+                            "value": "Water"
+                        }
+                    ]
+                },
+                {
+                    "identity": "legacy.horizonfix.imagespace",
+                    "owner": "CSX legacy adapter",
+                    "displayVersion": "detected",
+                    "contractMajor": 1,
+                    "currentMinor": 0,
+                    "minimumCompatibleMinor": 0,
+                    "maximumCompatibleMinor": 0,
+                    "resourceFingerprint": "",
+                    "scopes": [
+                        {
+                            "kind": "shader-family",
+                            "value": "ISDepthOfField"
+                        },
+                        {
+                            "kind": "shader-family",
+                            "value": "ISDepthOfFieldFogged"
+                        },
+                        {
+                            "kind": "shader-family",
+                            "value": "ISDepthOfFieldMaskedFogged"
+                        },
+                        {
+                            "kind": "shader-family",
+                            "value": "ReflectionsRayTracing"
+                        }
+                    ]
+                }
+            ],
+            "shaderDefinesBySource": {
+                "Water.hlsl": ["HORIZON_FIX"],
+                "ISDepthOfField.hlsl": ["HORIZON_FIX"],
+                "ISReflectionsRayTracing.hlsl": ["HORIZON_FIX"]
             }
-          ]
         }
-      ],
-      "shaderDefinesBySource": {
-        "Water.hlsl": [
-          "HORIZON_FIX"
-        ]
-      }
-    }
-  ]
+    ]
 }

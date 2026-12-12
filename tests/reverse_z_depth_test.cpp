@@ -360,7 +360,7 @@ RWBuffer<float> Output : register(u0);
 		std::ifstream waterFile("package/Shaders/Water.hlsl");
 		const std::string water{ std::istreambuf_iterator<char>(waterFile), {} };
 		const auto source = std::string("#include \"Common/ReverseZ.hlsli\"\n#include \"Common/VR.hlsli\"\n") +
-		                    WaterFunction(water, "namespace HorizonFix") +
+		                    std::string("#include \"Common/HorizonFix.hlsli\"\n") +
 		                    "\ncbuffer TestInputs : register(b0) { float4 Samples[32]; float4 DepthBounds; float4 WaterSurface; float4 ReflectPlane[2]; };\n" +
 		                    WaterFunction(water, "bool IsUnifiedWaterRawDepthValid(") +
 		                    WaterFunction(water, "bool TryGetUnifiedWaterScenePosition(") +

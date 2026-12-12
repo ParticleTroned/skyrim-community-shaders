@@ -837,7 +837,7 @@ def format_metadata_summary(feature_metadata):
     built_in_systems = [
         {"name": "Shader-cache management",
          "description": "Built-in compatibility-checked shader packs, background compilation and runtime-specific prebuilt caches.",
-         "key_features": ["Standard and Horizon Fix Water variants", "Uses the CSX core version"]},
+         "key_features": ["Standard and Horizon Fix Water, DOF and reflection variants", "Uses the CSX core version"]},
     ]
     for info in sorted([*feature_metadata, *built_in_systems],
                        key=lambda item: item.get('display_name', item['name']).casefold()):

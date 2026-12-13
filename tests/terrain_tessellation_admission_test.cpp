@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 struct float2
 {
@@ -19,7 +20,21 @@ struct float4
 	float x{}, y{}, z{}, w{};
 };
 struct ID3D11Device
-{};
+{
+	int removedReason = 0;
+	int GetDeviceRemovedReason() const { return removedReason; }
+};
+bool FAILED(int result) { return result < 0; }
+using json = nlohmann::json;
+namespace logger
+{
+	template <class... Args>
+	void info(Args&&...)
+	{}
+	template <class... Args>
+	void error(Args&&...)
+	{}
+}
 struct ID3D11DeviceContext
 {};
 struct ID3D11DeviceContext1
@@ -114,6 +129,13 @@ namespace globals
 	inline ShaderCache* shaderCache = &shaderCacheState;
 	inline State stateValue;
 	inline State* state = &stateValue;
+	namespace d3d
+	{
+		inline ID3D11Device deviceValue;
+		inline ID3D11DeviceContext contextValue;
+		inline ID3D11Device* device = &deviceValue;
+		inline ID3D11DeviceContext* context = &contextValue;
+	}
 	namespace game
 	{
 		inline bool isVR = false;
@@ -164,8 +186,20 @@ struct TerrainTessellationCache
 		float2 modelMinimum{}, modelMaximum{ 2048, 2048 };
 	};
 	std::unordered_map<RE::BSGeometry*, std::shared_ptr<const Quad>> quads;
-	bool enabled = false, failed = false;
-	void Update(bool requested, bool = false) { enabled = requested && !failed; }
+	bool enabled = false, failed = false, deviceRemoved = false;
+	struct Status
+	{
+		bool failed, deviceRemoved;
+	};
+	Status GetStatus() const { return { failed, deviceRemoved }; }
+	void Update(bool requested, bool resetFailure = false)
+	{
+		if (resetFailure && !requested && !deviceRemoved)
+			failed = false;
+		if (!requested && enabled)
+			Clear();
+		enabled = requested && !failed && !deviceRemoved;
+	}
 	bool IsEnabled() const noexcept { return enabled; }
 	void Clear()
 	{
@@ -180,7 +214,8 @@ struct TerrainTessellationCache
 };
 struct TerrainTessellationPipelines
 {
-	void Clear() {}
+	int clears = 0;
+	void Clear() { ++clears; }
 };
 
 struct TerrainTessellation
@@ -198,7 +233,21 @@ struct TerrainTessellation
 	void EndPass();
 	void ResetTemporalHistory() noexcept;
 	bool IsPerformanceCostMeasurementReady() const;
-	void Fail(std::string_view) noexcept;
+	void Fail(std::string_view, bool requiresRestart = false) noexcept;
+	struct RecoveryStatus
+	{
+		bool retryAvailable = false, retryPending = false, restartRequired = false;
+	};
+	RecoveryStatus GetRecoveryStatus() const;
+	bool RequestRetry();
+	void ProcessRetry();
+	json Control(const json& args);
+	void ApplySettingsPatch(const json& patch) { requestedSettings = TerrainTessellationPolicy::Parse(patch, requestedSettings); }
+	json GetStatus() const
+	{
+		const auto status = GetRecoveryStatus();
+		return { { "retryPending", status.retryPending }, { "restartRequired", status.restartRequired } };
+	}
 };
 
 namespace
@@ -208,17 +257,14 @@ namespace
 #include "terrain_tessellation_runtime_under_test.h"
 
 #include "terrain_tessellation_admission_under_test.h"
+#include "terrain_tessellation_control_under_test.h"
+#include "terrain_tessellation_failure_under_test.h"
 #include "terrain_tessellation_history_under_test.h"
 #include "terrain_tessellation_readiness_under_test.h"
+#include "terrain_tessellation_recovery_under_test.h"
 #include "terrain_tessellation_reset_under_test.h"
 
 TerrainTessellation::TerrainTessellation() : runtime(std::make_unique<Runtime>()) {}
-void TerrainTessellation::Fail(std::string_view) noexcept
-{
-	runtime->failed.store(true);
-	runtime->frameEnabled = false;
-	activePass.store(false);
-}
 
 namespace
 {
@@ -242,6 +288,9 @@ namespace
 			globals::shaderCacheState = {};
 			globals::stateValue = {};
 			globals::features::upscaling = {};
+			globals::d3d::deviceValue = {};
+			globals::d3d::device = &globals::d3d::deviceValue;
+			globals::d3d::context = &globals::d3d::contextValue;
 			TerrainTessellationDecals::available = true;
 			TerrainTessellationDecals::protectedGeometry = false;
 			TerrainTessellationDecals::queries = 0;
@@ -249,6 +298,8 @@ namespace
 			RE::PlayerCamera::singleton = &camera;
 			feature.requestedSettings.Enabled = true;
 			feature.runtime->ready.store(true);
+			feature.runtime->setupDevice = globals::d3d::device;
+			feature.runtime->setupContext = globals::d3d::context;
 			feature.runtime->cache.quads[&geometry] = std::make_shared<TerrainTessellationCache::Quad>();
 		}
 		void DrawSmoothed()
@@ -259,11 +310,188 @@ namespace
 			feature.EndPass();
 		}
 	};
+
+	void TestControlTransitions()
+	{
+		using namespace TerrainTessellationPolicy;
+		Settings baseline;
+		baseline.Enabled = true;
+		std::vector<Settings> configurations;
+		for (uint32_t mode : { FixedMode, AdaptiveMode }) {
+			auto base = baseline;
+			base.Mode = mode;
+			for (const auto& [field, schema] : Schema().at("properties").items()) {
+				json values;
+				if (schema.at("type") == "boolean")
+					values = { false, true };
+				else if (schema.contains("enum"))
+					values = schema.at("enum");
+				else if (schema.at("type") == "integer") {
+					values = json::array();
+					for (uint32_t value = schema.at("minimum"); value <= schema.at("maximum").get<uint32_t>(); ++value)
+						values.push_back(value);
+				} else
+					values = { schema.at("minimum"), schema.at("default"), schema.at("maximum") };
+				for (const auto& value : values)
+					configurations.push_back(Parse({ { field, value } }, base));
+			}
+		}
+		for (bool vr : { false, true }) {
+			Fixture fixture;
+			globals::game::isVR = vr;
+			auto& feature = fixture.feature;
+			feature.Reset();
+			const auto shaderClears = feature.runtime->pipelines.clears;
+			for (const auto& configuration : configurations) {
+				for (const auto& settings : { configuration, baseline }) {
+					feature.Control({ { "terrainTessellation", settings } });
+					feature.Reset();
+					const auto& frame = feature.runtime->frame;
+					const auto factor = settings.Mode == FixedMode ? settings.FixedFactor : settings.AdaptiveMaxFactor;
+					const bool enabled = settings.Enabled && settings.Strength > 0 && factor > 1;
+					Require(feature.runtime->frameEnabled == enabled && feature.runtime->stagesRequired.load() == enabled &&
+								!feature.runtime->failed.load() && !feature.GetRecoveryStatus().retryPending,
+						"A valid control transition did not resume without retry");
+					Require(feature.runtime->pipelines.clears == shaderClears, "A slider edit invalidated compiled terrain stages");
+					if (!enabled)
+						continue;
+					Require(frame.quality.x == settings.FixedFactor && frame.quality.y == settings.AdaptiveMaxFactor &&
+								frame.quality.z == settings.AdaptiveErrorPixels && frame.quality.w == settings.Mode &&
+								frame.surface.x == settings.Strength && frame.surface.y == settings.RiseLimit &&
+								frame.surface.z == settings.FadeFraction && frame.playerRange.w == settings.Range,
+						"A control did not reach its matching frame constant");
+					feature.runtime->cache.quads[&fixture.geometry] = std::make_shared<TerrainTessellationCache::Quad>();
+					fixture.DrawSmoothed();
+				}
+			}
+		}
+		globals::game::isVR = false;
+	}
+
+	void TestRecovery()
+	{
+		Fixture fixture;
+		auto& feature = fixture.feature;
+		feature.Reset();
+		fixture.DrawSmoothed();
+		const auto settings = feature.GetSettings();
+		feature.Fail("pixel binding unavailable");
+		Require(!feature.runtime->frameEnabled && !feature.runtime->stagesRequired.load(), "Failure must immediately retain native draws");
+		Require(feature.RequestRetry() && !feature.RequestRetry(), "Only one explicit retry may be pending");
+		Require(feature.runtime->failed.load(), "Queuing recovery must not clear a failure on the caller thread");
+		globals::state->loading = true;
+		feature.Reset();
+		Require(feature.GetRecoveryStatus().retryPending && feature.runtime->failed.load(), "Loading must postpone recovery");
+		globals::state->loading = false;
+		globals::state->safeMode = true;
+		feature.Reset();
+		Require(feature.GetRecoveryStatus().retryPending && feature.runtime->failed.load(), "Save/load safe mode must postpone recovery");
+		globals::state->safeMode = false;
+		globals::state->isMapMenuOpen = true;
+		feature.Reset();
+		Require(feature.GetRecoveryStatus().retryPending && feature.runtime->failed.load(), "The map must postpone recovery");
+		globals::state->isMapMenuOpen = false;
+		globals::shaderCache->compiling = true;
+		feature.Reset();
+		Require(feature.GetRecoveryStatus().retryPending && !feature.runtime->frameEnabled, "Compilation must postpone recovery with native terrain");
+		globals::shaderCache->compiling = false;
+		const auto clears = feature.runtime->pipelines.clears;
+		feature.Reset();
+		Require(!feature.runtime->failed.load() && feature.runtime->failure.empty() && !feature.GetRecoveryStatus().retryPending,
+			"A validated retry must clear the old failure and consume the request");
+		Require(feature.runtime->pipelines.clears == clears + 1 && feature.runtime->admissions.empty(), "Retry must rebuild stages and retire stale admissions");
+		Require(globals::state->permutationData.TerrainHistoryReset == 1, "A regenerated surface must invalidate temporal history");
+		Require(feature.GetSettings() == settings && feature.runtime->frameEnabled && feature.runtime->stagesRequired.load(),
+			"Retry must retain settings and resume ordinary admission");
+		feature.runtime->cache.quads[&fixture.geometry] = std::make_shared<TerrainTessellationCache::Quad>();
+		feature.BeginPass(&fixture.shader, &fixture.pass);
+		Require(feature.activePass.load() && !feature.runtime->admission->previousSmoothed, "The recovered surface must start with native previous-frame geometry");
+		feature.EndPass();
+		Require(!feature.RequestRetry(), "A healthy surface must not accept redundant rebuilds");
+		feature.Fail("persistent mismatch");
+		feature.Reset();
+		Require(feature.runtime->failed.load() && !feature.GetRecoveryStatus().retryPending, "A repeated failure must not create an automatic retry loop");
+		Require(feature.RequestRetry(), "A repeated recoverable failure must remain explicitly retryable");
+	}
+
+	void TestRecoverySafety()
+	{
+		for (int failure = 0; failure < 4; ++failure) {
+			Fixture fixture;
+			auto& feature = fixture.feature;
+			feature.Fail("initial failure");
+			if (failure == 0) {
+				feature.Fail("hook failure", true);
+				Require(feature.runtime->failure == "hook failure", "A permanent failure must supersede a recoverable failure");
+			} else if (failure == 1)
+				feature.runtime->cache.deviceRemoved = true;
+			else if (failure == 2)
+				TerrainTessellationDecals::available = false;
+			else
+				feature.runtime->ready.store(false);
+			Require(feature.GetRecoveryStatus().restartRequired && !feature.RequestRetry(), "Unavailable device or safety resources must require restart");
+		}
+		for (int failure = 0; failure < 3; ++failure) {
+			Fixture fixture;
+			auto& feature = fixture.feature;
+			feature.Fail("retryable failure");
+			Require(feature.RequestRetry(), "A recoverable failure must queue");
+			if (failure == 0)
+				globals::d3d::context = nullptr;
+			else if (failure == 1)
+				globals::d3d::deviceValue.removedReason = -1;
+			else {
+				TerrainTessellationDecals::available = false;
+				globals::state->loading = true;
+			}
+			feature.Reset();
+			const auto status = feature.GetRecoveryStatus();
+			Require(status.restartRequired && !status.retryPending && !feature.runtime->frameEnabled, "Pending recovery must revalidate dependencies and retain native fallback");
+		}
+		Fixture fixture;
+		auto& feature = fixture.feature;
+		feature.runtime->cache.failed = true;
+		Require(feature.RequestRetry(), "A recoverable terrain cache failure must also be retryable");
+		feature.Reset();
+		Require(!feature.runtime->cache.failed && feature.runtime->frameEnabled, "Cache recovery must use the existing reset path");
+	}
+
+	void TestRecoveryControl()
+	{
+		json spec{ { "description", "" } };
+#include "terrain_tessellation_schema_under_test.h"
+		Require(spec["inputSchema"]["properties"]["terrainOperation"]["enum"] == json::array({ "inspect", "retry" }), "The registered schema must expose the recovery action");
+		for (const auto* field : { "retryAvailable", "retryPending", "restartRequired" })
+			Require(terrainStatus[field]["type"] == "boolean", "The registered schema must describe recovery status");
+		Fixture fixture;
+		auto& feature = fixture.feature;
+		feature.Fail("retryable failure");
+		const auto settings = feature.GetSettings();
+		for (const auto& args : { json{ { "terrainOperation", "unknown" } }, json{ { "terrainOperation", 1 } },
+				 json{ { "terrainOperation", "retry" }, { "terrainTessellation", { { "Enabled", false } } } }, json{ { "retry", true } } }) {
+			bool rejected = false;
+			try {
+				feature.Control(args);
+			} catch (const std::exception&) {
+				rejected = true;
+			}
+			Require(rejected && feature.GetSettings() == settings && !feature.GetRecoveryStatus().retryPending, "Invalid recovery controls must not partially apply settings or queue work");
+		}
+		Require(!feature.Control(json::object()).at("retryPending").get<bool>(), "Inspection must not queue recovery");
+		const auto queued = feature.Control({ { "terrainOperation", "retry" } });
+		Require(queued.at("retryPending").get<bool>() && queued.at("sessionOnly").get<bool>(), "The control must report queued recovery without persisting it");
+		Require(feature.Control({ { "terrainOperation", "retry" } }).at("errorCode") == "retry_unavailable", "Duplicate requests must return an explicit rejection");
+		Require(feature.GetSettings() == settings, "Recovery controls must preserve settings");
+	}
 }
 
 int main()
 {
 	try {
+		TestControlTransitions();
+		TestRecovery();
+		TestRecoverySafety();
+		TestRecoveryControl();
 		{
 			Fixture fixture;
 			auto& feature = fixture.feature;

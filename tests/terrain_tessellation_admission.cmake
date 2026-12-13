@@ -6,7 +6,7 @@ add_controller_test(
 target_link_libraries(terrain_tessellation_admission_test PRIVATE nlohmann_json::nlohmann_json)
 set(_terrain_tessellation_admission_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-tessellation-admission")
 set(_terrain_tessellation_admission_headers)
-foreach(_region frame_helpers runtime history reset admission readiness)
+foreach(_region frame_helpers runtime failure recovery control schema history reset admission readiness)
     list(APPEND _terrain_tessellation_admission_headers
         "${_terrain_tessellation_admission_dir}/terrain_tessellation_${_region}_under_test.h"
     )
@@ -19,6 +19,8 @@ add_custom_command(
         "${PROJECT_SOURCE_DIR}/tests/extract_terrain_tessellation_admission.cmake"
     DEPENDS
         src/Features/TerrainTessellation.cpp
+        src/Features/TerrainTessellationControls.cpp
+        src/Api/FeatureDevBenchBridge.cpp
         tests/extract_terrain_tessellation_admission.cmake
         tests/extract_source_region.cmake
     VERBATIM

@@ -2951,6 +2951,7 @@ if(BUILD_CONTROLLER_TESTS)
     add_custom_command(
         OUTPUT
             "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_settings_runtime_under_test.h"
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_ui_under_test.h"
         COMMAND
             "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
             "-DOUTPUT_DIRECTORY=${_terrain_tessellation_settings_runtime_dir}"
@@ -2958,6 +2959,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${PROJECT_SOURCE_DIR}/tests/extract_terrain_tessellation_settings_runtime.cmake"
         DEPENDS
             src/Features/TerrainTessellation.cpp
+            src/Features/TerrainTessellationControls.cpp
             tests/extract_terrain_tessellation_settings_runtime.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -2966,6 +2968,7 @@ if(BUILD_CONTROLLER_TESTS)
         terrain_tessellation_settings_runtime_test
         PRIVATE
             "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_settings_runtime_under_test.h"
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_ui_under_test.h"
     )
     target_include_directories(
         terrain_tessellation_settings_runtime_test
@@ -3867,6 +3870,39 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     )
     target_link_libraries(terrain_tessellation_shader_test PRIVATE dxgi.lib)
+    add_d3d_shader_test(
+        terrain_tessellation_pipeline_test
+        TerrainTessellationPipeline
+        tests/terrain_tessellation_pipeline_test.cpp
+    )
+    set(_terrain_pipeline_header
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-pipeline/terrain_pipeline_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT "${_terrain_pipeline_header}"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-pipeline"
+            -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_tessellation_pipeline.cmake"
+        DEPENDS
+            src/Features/TerrainTessellation/TerrainTessellationPipelines.cpp
+            tests/extract_terrain_tessellation_pipeline.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    target_sources(
+        terrain_tessellation_pipeline_test
+        PRIVATE "${_terrain_pipeline_header}"
+    )
+    target_include_directories(
+        terrain_tessellation_pipeline_test
+        PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-pipeline"
+    )
+    target_compile_definitions(
+        terrain_tessellation_pipeline_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
     include(tests/cubemap_mip_constants.cmake)
 
     add_d3d_shader_test(terrain_blending_d3d_test TerrainBlendingD3D tests/terrain_blending_d3d_test.cpp)

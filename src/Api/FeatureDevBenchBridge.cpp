@@ -475,8 +475,9 @@ namespace
 		for (const auto* field : { "snowCover", "snowWorld", "snowOperation", "snowScope" })
 			if (args.contains(field) && action != "snow_cover")
 				return Foundation().MakeError(args, "invalid_settings", "Snow fields require the snow_cover action", "validation", false, field);
-		if (args.contains("terrainTessellation") && action != "terrain_tessellation")
-			return Foundation().MakeError(args, "invalid_settings", "terrainTessellation requires the terrain_tessellation action", "validation", false, "terrainTessellation");
+		for (const auto* field : { "terrainTessellation", "terrainOperation" })
+			if (args.contains(field) && action != "terrain_tessellation")
+				return Foundation().MakeError(args, "invalid_settings", "Terrain fields require the terrain_tessellation action", "validation", false, field);
 		if (action == "terrain_tessellation") {
 			auto result = OnMain([args] {
 				try {
@@ -839,6 +840,7 @@ namespace CSX::Api::FeatureDevBenchBridge
 			spec["inputSchema"]["properties"]["action"]["enum"].push_back("terrain_tessellation");
 			spec["inputSchema"]["properties"]["terrainTessellation"] = TerrainTessellationPolicy::Schema();
 			spec["inputSchema"]["properties"]["terrainTessellation"]["minProperties"] = 1;
+			spec["inputSchema"]["properties"]["terrainOperation"] = { { "type", "string" }, { "enum", { "inspect", "retry" } } };
 			spec["outputSchema"]["properties"]["result"]["properties"]["terrainTessellation"] = {
 				{ "type", "object" }, { "properties", { { "settings", TerrainTessellationPolicy::Schema() },
 														  { "appliedSettings", TerrainTessellationPolicy::Schema() },
@@ -848,15 +850,17 @@ namespace CSX::Api::FeatureDevBenchBridge
 														  { "warmingShaders", { { "type", "boolean" } } } } }
 			};
 			auto& terrainStatus = spec["outputSchema"]["properties"]["result"]["properties"]["terrainTessellation"]["properties"];
+			for (const auto* flag : { "retryAvailable", "retryPending", "restartRequired" })
+				terrainStatus[flag] = { { "type", "boolean" } };
 			for (const auto* count : { "cachedQuads", "readyQuads", "rejectedQuads", "drawCount", "fallbackCount", "shaderVariants" })
 				terrainStatus[count] = { { "type", "integer" }, { "minimum", 0 } };
-			terrainStatus["fallbackCount"]["description"] = "Renderer failure latches; cache and decal failures have separate status fields.";
+			terrainStatus["fallbackCount"]["description"] = "Renderer failure transitions; explicit retry can recover eligible failures. Cache and decal failures have separate status fields.";
 			terrainStatus["decals"] = { { "type", "object" }, { "properties", { { "installed", { { "type", "boolean" } } }, { "failed", { { "type", "boolean" } } },
 																				  { "trackedDecals", { { "type", "integer" }, { "minimum", 0 } } },
 																				  { "protectedQuads", { { "type", "integer" }, { "minimum", 0 } } },
 																				  { "associations", { { "type", "integer" }, { "minimum", 0 } } } } } };
 			spec["description"] = spec["description"].get<std::string>() +
-			                      " terrain_tessellation inspects Terrain Tessellation on SE, AE and VR. Optional terrainTessellation applies a validated partial settings object atomically at a following render-frame boundary. Enabled controls live use, Mode selects fixed (0) or adaptive (1) quads, FixedFactor selects 1..16 subdivisions, AdaptiveMaxFactor selects 1/2/4/8/16, and AdaptiveErrorPixels sets the projected shape-error target. Range is 0..40960 horizontal game units around the player; 0 allows all loaded full-detail terrain, leaving distant LOD unchanged. FadeFraction defines the smooth outer transition, Strength scales displacement, and RiseLimit bounds the interpolation rise allowance. All controls are session changes without a restart; menu Save persists them. Availability and requested settings do not establish completed rendering or visual correctness.";
+			                      " terrain_tessellation inspects Terrain Tessellation on SE, AE and VR. Optional terrainTessellation applies a validated partial settings object atomically at a following render-frame boundary. Enabled controls live use, Mode selects fixed (0) or adaptive (1) quads, FixedFactor selects 1..16 subdivisions, AdaptiveMaxFactor selects 1/2/4/8/16, and AdaptiveErrorPixels sets the projected shape-error target. Range is 0..40960 horizontal game units around the player; 0 allows all loaded full-detail terrain, leaving distant LOD unchanged. FadeFraction defines the smooth outer transition, Strength scales displacement, and RiseLimit bounds the interpolation rise allowance. Settings are session changes without a restart; menu Save persists them. Optional terrainOperation=retry, without a settings object, queues one rebuild of terrain resources and shader stages after loading and compilation finish. retryPending is acceptance, not completed recovery. Retry execution rechecks device/context identity and device health; restartRequired identifies failures that need a game restart. Availability and requested settings do not establish completed rendering or visual correctness.";
 			spec["inputSchema"]["properties"]["action"]["enum"].push_back("skin");
 			spec["inputSchema"]["properties"]["skin"] = Skin::SettingsSchema();
 			spec["inputSchema"]["properties"]["skinOperation"] = { { "type", "string" }, { "enum", { "inspect", "reload" } } };

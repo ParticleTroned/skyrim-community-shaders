@@ -4,6 +4,7 @@
 #include "GpuPass.h"
 #include "ShaderCache.h"
 #include "State.h"
+#include "TerrainBlending.h"
 #include "TerrainTessellation/TerrainTessellationCache.h"
 #include "TerrainTessellation/TerrainTessellationDecals.h"
 #include "TerrainTessellation/TerrainTessellationDrawState.h"
@@ -84,6 +85,7 @@ struct TerrainTessellation::Runtime
 	bool frameEnabled = false, previousEnabled = false, drawing = false, historyReset = false;
 	uint64_t defineGeneration = 0;
 	std::atomic_bool failed{ false }, clearShaders{ false }, retireResources{ false }, ready{ false }, stagesRequired{ false }, warming{ false };
+	std::atomic_bool retryPending{ false }, restartRequired{ false };
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	std::atomic_uint64_t drawCount{ 0 }, fallbackCount{ 0 }, pipelineCount{ 0 };
 	Settings published;
@@ -170,17 +172,19 @@ void TerrainTessellation::RestorePerformanceToggleState(const json& saved)
 	SetSettings(TerrainTessellationPolicy::Parse(saved));
 }
 
-void TerrainTessellation::Fail(std::string_view reason) noexcept
+void TerrainTessellation::Fail(std::string_view reason, bool requiresRestart) noexcept
 {
 	auto& data = *runtime;
+	const bool escalated = requiresRestart && !data.restartRequired.exchange(true, std::memory_order_acq_rel);
 	const bool firstFailure = !data.failed.exchange(true, std::memory_order_acq_rel);
+	data.retryPending.store(false, std::memory_order_release);
 	if (data.frameEnabled)
 		ResetTemporalHistory();
 	data.frameEnabled = false;
 	data.stagesRequired.store(false, std::memory_order_release);
 	data.clearShaders.store(true, std::memory_order_release);
 	activePass.store(false, std::memory_order_release);
-	if (!firstFailure)
+	if (!firstFailure && !escalated)
 		return;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	data.fallbackCount.fetch_add(1, std::memory_order_relaxed);
@@ -214,7 +218,7 @@ try {
 		if (data.setupDevice != globals::d3d::device || data.setupContext != globals::d3d::context) {
 			data.ready.store(false, std::memory_order_release);
 			data.retireResources.store(true, std::memory_order_release);
-			Fail("The graphics device or context changed. Terrain Tessellation requires a game restart");
+			Fail("The graphics device or context changed. Terrain Tessellation requires a game restart", true);
 		}
 		return;
 	}
@@ -222,16 +226,16 @@ try {
 	data.constants = nullptr;
 	if (!globals::d3d::device || globals::d3d::device->GetFeatureLevel() < D3D_FEATURE_LEVEL_11_0 ||
 		!globals::d3d::context || FAILED(globals::d3d::context->QueryInterface(__uuidof(ID3D11DeviceContext1), data.context.put_void()))) {
-		Fail("D3D11 tessellation or constant-buffer range support is unavailable");
+		Fail("D3D11 tessellation or constant-buffer range support is unavailable", true);
 		return;
 	}
 	D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
 	if (FAILED(globals::d3d::device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof(options))) || !options.ConstantBufferOffsetting) {
-		Fail("The graphics driver cannot preserve terrain constant-buffer ranges");
+		Fail("The graphics driver cannot preserve terrain constant-buffer ranges", true);
 		return;
 	}
 	if (!data.cache.InitializeDevice(globals::d3d::device)) {
-		Fail("Terrain cache device identity could not be established");
+		Fail("Terrain cache device identity could not be established", true);
 		return;
 	}
 	D3D11_BUFFER_DESC description{};
@@ -251,7 +255,7 @@ try {
 		const auto instanced = Util::InstallVirtualFunctionHook(globals::d3d::context, 20,
 			reinterpret_cast<void**>(&Hooks::DrawIndexedInstanced::func), reinterpret_cast<void*>(&Hooks::DrawIndexedInstanced::thunk));
 		if (indexed.error != NO_ERROR || instanced.error != NO_ERROR) {
-			Fail("Unable to install terrain draw hooks");
+			Fail("Unable to install terrain draw hooks", true);
 			return;
 		}
 		installed = true;
@@ -272,7 +276,7 @@ try {
 		return;
 	}
 	if (!TerrainTessellationDecals::Install()) {
-		Fail("Terrain decal protection could not be installed");
+		Fail("Terrain decal protection could not be installed", true);
 		return;
 	}
 	const auto install = []<class Hook>(auto table, size_t slot) {
@@ -284,16 +288,74 @@ try {
 		!install.operator()<Hooks::RestoreGeometry<false>>(RE::VTABLE_BSLightingShader[0], 7) ||
 		!install.operator()<Hooks::SetupGeometry<true>>(RE::VTABLE_BSUtilityShader[0], 6) ||
 		!install.operator()<Hooks::RestoreGeometry<true>>(RE::VTABLE_BSUtilityShader[0], 7))
-		Fail("Unable to install terrain geometry hooks");
+		Fail("Unable to install terrain geometry hooks", true);
 } catch (const std::exception& error) {
-	Fail(error.what());
+	Fail(error.what(), true);
 } catch (...) {
-	Fail("Terrain hook initialization failed");
+	Fail("Terrain hook initialization failed", true);
 }
 
 void TerrainTessellation::ClearShaderCache()
 {
 	runtime->clearShaders.store(true, std::memory_order_release);
+}
+
+TerrainTessellation::RecoveryStatus TerrainTessellation::GetRecoveryStatus() const
+{
+	if (!loaded)
+		return {};
+	const auto& data = *runtime;
+	const auto cache = data.cache.GetStatus();
+	const bool safetyAvailable = TerrainTessellationDecals::IsAvailable();
+	const bool failed = data.failed.load(std::memory_order_acquire) || cache.failed || cache.deviceRemoved || !safetyAvailable;
+	RecoveryStatus status;
+	status.restartRequired = failed && (data.restartRequired.load(std::memory_order_acquire) ||
+										   !data.ready.load(std::memory_order_acquire) || cache.deviceRemoved || !safetyAvailable);
+	status.retryPending = data.retryPending.load(std::memory_order_acquire);
+	status.retryAvailable = failed && !status.restartRequired && !status.retryPending;
+	return status;
+}
+
+bool TerrainTessellation::RequestRetry()
+{
+	if (!GetRecoveryStatus().retryAvailable)
+		return false;
+	bool expected = false;
+	return runtime->retryPending.compare_exchange_strong(expected, true, std::memory_order_acq_rel);
+}
+
+void TerrainTessellation::ProcessRetry()
+{
+	auto& data = *runtime;
+	if (!data.retryPending.load(std::memory_order_acquire))
+		return;
+	if (!loaded || !data.ready.load(std::memory_order_acquire) || GetRecoveryStatus().restartRequired) {
+		data.retryPending.store(false, std::memory_order_release);
+		return;
+	}
+	if (globals::state->IsMainOrLoadingMenuOpen() || globals::state->IsSaveLoadSafeModeActive() ||
+		globals::state->isMapMenuOpen || globals::shaderCache->IsCompiling())
+		return;
+	if (!globals::d3d::device || globals::d3d::device != data.setupDevice ||
+		globals::d3d::context != data.setupContext || FAILED(globals::d3d::device->GetDeviceRemovedReason())) {
+		data.ready.store(false, std::memory_order_release);
+		data.retireResources.store(true, std::memory_order_release);
+		Fail("The graphics device or context is no longer valid. Terrain Tessellation requires a game restart", true);
+		return;
+	}
+	// Retire old admissions and generations before admitting captures for the rebuilt surface.
+	ResetTemporalHistory();
+	data.cache.Update(false, true);
+	data.admissions.clear();
+	data.clearShaders.store(true, std::memory_order_release);
+	data.previousEnabled = false;
+	{
+		const std::lock_guard lock(data.statusMutex);
+		data.failure.clear();
+	}
+	data.failed.store(false, std::memory_order_release);
+	data.retryPending.store(false, std::memory_order_release);
+	logger::info("[Terrain Tessellation] Retrying with rebuilt terrain resources and shader stages");
 }
 
 void TerrainTessellation::Reset()
@@ -314,6 +376,7 @@ try {
 		data.pipelineCount.store(0, std::memory_order_relaxed);
 #endif
 	}
+	ProcessRetry();
 	++data.frameIndex;
 	std::erase_if(data.admissions, [&](const auto& entry) { return entry.second.frame + 1 < data.frameIndex; });
 	const auto settings = GetSettings();
@@ -456,7 +519,12 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 		return false;
 	}
 	try {
-		const auto* pipeline = data.pipelines.Get(*data.shader, selected.vertexDescriptor);
+		const auto depthBinding = globals::features::terrainBlending.GetTerrainDepthBinding();
+		if (depthBinding.shader && data.shader->shaderType.get() != RE::BSShader::Type::Utility) {
+			Fail("A terrain depth shader replacement is active outside a depth pass");
+			return false;
+		}
+		const auto* pipeline = data.pipelines.Get(*data.shader, selected.vertexDescriptor, depthBinding.offsetDepth);
 		if (!pipeline) {
 			Fail(std::format("Unsupported terrain shader pass {} descriptor {:08X}", uint32_t(data.shader->shaderType.get()), selected.vertexDescriptor));
 			return false;
@@ -486,8 +554,9 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 			return false;
 		}
 		TerrainTessellationD3D::DrawState restore(context);
-		if (!restore.IsNative(REX::W32::AsReal(selected.vertex->shader), data.quad->originalIndexBuffer)) {
-			Fail("A terrain pass uses incompatible shader or index bindings");
+		auto* expectedVertex = depthBinding.shader ? depthBinding.shader : REX::W32::AsReal(selected.vertex->shader);
+		if (const auto* reason = restore.NativeFailureReason(expectedVertex, data.quad->originalIndexBuffer)) {
+			Fail(reason);
 			return false;
 		}
 		DrawConstants constants = data.frame;
@@ -553,14 +622,17 @@ bool TerrainTessellation::RequiresSynchronousShader(RE::BSShader::Type type, uin
 
 Feature::SettingsHeaderStatus TerrainTessellation::GetSettingsHeaderStatus() const
 {
+	const auto recovery = GetRecoveryStatus();
+	if (recovery.retryPending && !recovery.restartRequired)
+		return { "Retry queued", false, "Native terrain remains active while loading or shader compilation finishes.", true };
 	if (runtime->failed.load(std::memory_order_acquire)) {
 		const std::lock_guard lock(runtime->statusMutex);
-		return { "Native fallback", true, runtime->failure };
+		return { recovery.restartRequired ? "Restart required" : "Native fallback", true, runtime->failure };
 	}
 	const auto cache = runtime->cache.GetStatus();
 	const auto decals = TerrainTessellationDecals::GetStatus();
 	if (const auto reason = ResourceFailure(cache, decals); !reason.empty())
-		return { "Native fallback", true, std::string(reason) };
+		return { recovery.restartRequired ? "Restart required" : "Native fallback", true, std::string(reason) };
 	if (runtime->warming.load(std::memory_order_relaxed))
 		return { "Preparing shaders", false, "Native terrain remains active until shader compilation finishes.", true };
 	return Feature::GetSettingsHeaderStatus();
@@ -584,11 +656,13 @@ json TerrainTessellation::GetStatus() const
 	const auto cache = data.cache.GetStatus();
 	const auto decals = TerrainTessellationDecals::GetStatus();
 	const auto resourceFailure = ResourceFailure(cache, decals);
+	const auto recovery = GetRecoveryStatus();
 	const std::lock_guard lock(data.statusMutex);
 	return { { "available", loaded && data.ready.load(std::memory_order_acquire) && !data.failed.load(std::memory_order_acquire) && resourceFailure.empty() },
 		{ "appliedSettings", data.published }, { "failure", data.failure.empty() ? std::string(resourceFailure) : data.failure },
 		{ "cachedQuads", cache.cachedQuads }, { "readyQuads", cache.readyQuads }, { "rejectedQuads", cache.rejectedQuads },
 		{ "cacheFailed", cache.failed }, { "deviceRemoved", cache.deviceRemoved },
+		{ "retryAvailable", recovery.retryAvailable }, { "retryPending", recovery.retryPending }, { "restartRequired", recovery.restartRequired },
 		{ "warmingShaders", data.warming.load(std::memory_order_relaxed) },
 		{ "decals", { { "installed", decals.installed }, { "failed", decals.failed }, { "trackedDecals", decals.trackedDecals }, { "protectedQuads", decals.protectedQuads }, { "associations", decals.associations } } },
 		{ "drawCount", data.drawCount.load(std::memory_order_relaxed) }, { "fallbackCount", data.fallbackCount.load(std::memory_order_relaxed) },

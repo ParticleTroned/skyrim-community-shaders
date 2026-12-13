@@ -4,6 +4,24 @@ endif()
 include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 file(READ "${PROJECT_ROOT}/src/Features/TerrainTessellation.cpp" _source)
+file(READ "${PROJECT_ROOT}/src/Features/TerrainTessellationControls.cpp" _controls)
+file(READ "${PROJECT_ROOT}/src/Api/FeatureDevBenchBridge.cpp" _bridge)
+extract_between(
+    "${_bridge}" "spec[\"inputSchema\"][\"properties\"][\"action\"][\"enum\"].push_back(\"terrain_tessellation\");"
+    "spec[\"inputSchema\"][\"properties\"][\"action\"][\"enum\"].push_back(\"skin\");" "terrain_tessellation_schema_under_test.h"
+)
+extract_between(
+    "${_source}" "void TerrainTessellation::Fail("
+    "\nvoid TerrainTessellation::ResetTemporalHistory()" "terrain_tessellation_failure_under_test.h"
+)
+extract_between(
+    "${_source}" "TerrainTessellation::RecoveryStatus TerrainTessellation::GetRecoveryStatus() const"
+    "\nvoid TerrainTessellation::Reset()" "terrain_tessellation_recovery_under_test.h"
+)
+extract_between(
+    "${_controls}" "json TerrainTessellation::Control("
+    "\n#endif" "terrain_tessellation_control_under_test.h"
+)
 extract_between(
     "${_source}" "\tstruct alignas(16) DrawConstants"
     "\n\tstd::string_view ResourceFailure(" "terrain_tessellation_frame_helpers_under_test.h"

@@ -52,10 +52,24 @@ namespace TerrainTessellationD3D
 		{
 			context->DSSetConstantBuffers1(0, BufferCount, vertexBuffers.Data(), vertexFirst.data(), vertexCount.data());
 		}
-		bool IsNative(ID3D11VertexShader* shader, ID3D11Buffer* expectedIndices = nullptr) const noexcept
+		/** Returns the first incompatible native binding, or null when the draw is safe. */
+		const char* NativeFailureReason(ID3D11VertexShader* shader, ID3D11Buffer* expectedIndices = nullptr) const noexcept
 		{
-			return vs.shader.get() == shader && (!expectedIndices || indices.get() == expectedIndices) &&
-			       !hs.shader && !ds.shader && topology == D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST && format == DXGI_FORMAT_R16_UINT && offset == 0;
+			if (vs.shader.get() != shader)
+				return "The terrain vertex shader changed before drawing";
+			if (expectedIndices && indices.get() != expectedIndices)
+				return "The terrain index buffer changed before drawing";
+			if (hs.shader)
+				return "Another hull shader is active on a terrain pass";
+			if (ds.shader)
+				return "Another domain shader is active on a terrain pass";
+			if (topology != D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST)
+				return "A terrain pass does not use a triangle list";
+			if (format != DXGI_FORMAT_R16_UINT)
+				return "A terrain pass does not use 16-bit indices";
+			if (offset != 0)
+				return "A terrain pass uses a nonzero index buffer offset";
+			return nullptr;
 		}
 
 	private:

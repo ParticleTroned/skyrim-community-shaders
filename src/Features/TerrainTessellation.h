@@ -51,6 +51,14 @@ struct TerrainTessellation : Feature
 	void PostPostLoad() override;
 	void Reset() override;
 	void ClearShaderCache() override;
+	struct RecoveryStatus
+	{
+		bool retryAvailable = false, retryPending = false, restartRequired = false;
+	};
+	/** Reports whether a failed surface can be rebuilt without replacing its device or safety hooks. */
+	RecoveryStatus GetRecoveryStatus() const;
+	/** Queues one recovery at a safe render-frame boundary without changing settings. */
+	bool RequestRetry();
 	/** Copies terrain source data after the engine finishes constructing its materials. */
 	void CaptureLand(RE::TESObjectLAND* land);
 	/** Records a candidate landscape pass without changing native D3D bindings. */
@@ -73,7 +81,8 @@ struct TerrainTessellation : Feature
 private:
 	struct Runtime;
 	struct Hooks;
-	void Fail(std::string_view reason) noexcept;
+	void Fail(std::string_view reason, bool requiresRestart = false) noexcept;
+	void ProcessRetry();
 	void ResetTemporalHistory() noexcept;
 	mutable std::mutex settingsMutex;
 	Settings requested;

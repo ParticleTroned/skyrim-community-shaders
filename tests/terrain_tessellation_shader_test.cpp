@@ -264,10 +264,33 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			ranged->DSSetShader(nullptr, nullptr, 0);
 			{
 				TerrainTessellationD3D::DrawState native(ranged.Get());
-				Check(native.IsNative(vs.Get()), "Native draw admission rejected the matching pipeline");
-				Check(native.IsNative(vs.Get(), firstIndices.Get()), "Native draw admission rejected its original index buffer");
-				Check(!native.IsNative(vs.Get(), secondIndices.Get()), "Native draw admission accepted a replaced index buffer");
+				Check(!native.NativeFailureReason(vs.Get()), "Native draw admission rejected the matching pipeline");
+				Check(!native.NativeFailureReason(vs.Get(), firstIndices.Get()), "Native draw admission rejected its original index buffer");
+				const auto* reason = native.NativeFailureReason(vs.Get(), secondIndices.Get());
+				Check(reason && std::string_view(reason) == "The terrain index buffer changed before drawing", "Native draw admission did not identify a replaced index buffer");
 			}
+			const auto verifyRejection = [&](const char* expected) {
+				TerrainTessellationD3D::DrawState native(ranged.Get());
+				const auto* reason = native.NativeFailureReason(vs.Get(), firstIndices.Get());
+				Check(reason && std::string_view(reason) == expected, "Native draw admission reported the wrong binding mismatch");
+			};
+			ranged->VSSetShader(nullptr, nullptr, 0);
+			verifyRejection("The terrain vertex shader changed before drawing");
+			ranged->VSSetShader(vs.Get(), nullptr, 0);
+			ranged->HSSetShader(hs.Get(), nullptr, 0);
+			verifyRejection("Another hull shader is active on a terrain pass");
+			ranged->HSSetShader(nullptr, nullptr, 0);
+			ranged->DSSetShader(ds.Get(), nullptr, 0);
+			verifyRejection("Another domain shader is active on a terrain pass");
+			ranged->DSSetShader(nullptr, nullptr, 0);
+			ranged->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+			verifyRejection("A terrain pass does not use a triangle list");
+			ranged->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+			ranged->IASetIndexBuffer(firstIndices.Get(), DXGI_FORMAT_R32_UINT, 0);
+			verifyRejection("A terrain pass does not use 16-bit indices");
+			ranged->IASetIndexBuffer(firstIndices.Get(), DXGI_FORMAT_R16_UINT, 2);
+			verifyRejection("A terrain pass uses a nonzero index buffer offset");
+			ranged->IASetIndexBuffer(firstIndices.Get(), DXGI_FORMAT_R16_UINT, 0);
 			ranged->HSSetShader(hs.Get(), nullptr, 0);
 			ranged->DSSetShader(ds.Get(), nullptr, 0);
 			ConstantState vertexConstants, domainConstants;
@@ -275,7 +298,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			ranged->DSGetConstantBuffers1(0, ConstantState::Count, domainConstants.buffers.Put(), domainConstants.first.data(), domainConstants.count.data());
 			{
 				TerrainTessellationD3D::DrawState restore(ranged.Get());
-				Check(!restore.IsNative(vs.Get()), "Native draw admission accepted existing tessellation");
+				Check(restore.NativeFailureReason(vs.Get()) != nullptr, "Native draw admission accepted existing tessellation");
 				restore.BindDomainConstants();
 				VerifyDomainConstants(ranged.Get(), vertexConstants);
 				ranged->VSSetShader(nullptr, nullptr, 0);
@@ -358,11 +381,25 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 						"Utility alpha-test coordinates or vertex alpha changed");
 				}
 				Check(eyes[0] && (!vr || eyes[1]), "Native contract test did not draw every eye");
+				for (bool reversed : { false, true }) {
+					const auto depth = CaptureNativeContract(root, parameters, vr, false, false, reversed);
+					const auto offset = CaptureNativeContract(root, parameters, vr, false, true, reversed);
+					Check(depth.size() == offset.size(), "Offset depth changed the tessellated surface");
+					for (size_t i = 0; i < depth.size(); ++i) {
+						Check(depth[i].native == offset[i].native && depth[i].material == offset[i].material,
+							"Offset depth changed terrain geometry or alpha-test inputs");
+						for (size_t component = 0; component < 4; ++component) {
+							const float expected = depth[i].position[component] + (component == 2 ? (reversed ? -5.0f : 5.0f) : 0.0f);
+							Check(std::abs(offset[i].position[component] - expected) < 0.00002f,
+								"Terrain blending offset did not survive the domain or stereo transform");
+						}
+					}
+				}
 			}
 		}
 
 	private:
-		std::vector<ContractVertex> CaptureNativeContract(const std::filesystem::path& root, const Parameters& parameters, bool vr, bool lighting)
+		std::vector<ContractVertex> CaptureNativeContract(const std::filesystem::path& root, const Parameters& parameters, bool vr, bool lighting, bool offsetDepth = false, bool reversed = false)
 		{
 			context->ClearState();
 			auto includes = PackageIncludes::AllFeatures(root);
@@ -371,6 +408,10 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 				defines.push_back({ "VR", "1" });
 			if (lighting)
 				defines.push_back({ "TEST_LIGHTING", "1" });
+			if (offsetDepth)
+				defines.push_back({ "OFFSET_DEPTH", "1" });
+			if (reversed)
+				defines.push_back({ "REVERSE_Z", "1" });
 			defines.push_back({ nullptr, nullptr });
 			const auto compile = [&](const char* entry, const char* profile) {
 				ComPtr<ID3DBlob> code, errors;
@@ -404,6 +445,9 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			std::array<std::array<Vector, 96>, 5> values{};
 			values[1][lighting ? 2 : 0] = { 0.25f, -0.5f, 2, 3 };
 			for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+				const auto cameraProjection = (vr ? 8u : 4u) + eye * 4;
+				values[3][cameraProjection + 2][2] = reversed ? -1.0f : 1.0f;
+				values[3][cameraProjection + 3][2] = 1.0f;
 				const auto current = lighting ? eye * 3 : 1 + eye * 4;
 				values[2][current] = { 1, 0, 0, float(eye * 3 + 1) };
 				values[2][current + 1] = { 0, 1, 0, float(eye) * 2 - 2 };

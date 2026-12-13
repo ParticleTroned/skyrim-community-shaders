@@ -10,6 +10,11 @@
 #include <unordered_set>
 #include <vector>
 
+namespace RE::BSGraphics
+{
+	struct VertexShader;
+}
+
 using std::uint32_t;
 using std::uint64_t;
 

@@ -2,6 +2,7 @@
 
 #include "Diagnostics/CubemapDetail.h"
 #include "Diagnostics/CullingDetail.h"
+#include "Diagnostics/GrassUploadDetail.h"
 #include "Diagnostics/SkylightingDetail.h"
 #include "Profiler.h"
 #include <array>
@@ -40,6 +41,7 @@ namespace CSX::ProfilerRecording
 		CubemapDetail::Frame cubemap;
 		SkylightingDetail::Frame skylighting;
 		std::shared_ptr<const CullingDetail::Frame> culling;
+		std::shared_ptr<const GrassUploadDetail::Frame> grassUploads;
 	};
 
 	struct Settings

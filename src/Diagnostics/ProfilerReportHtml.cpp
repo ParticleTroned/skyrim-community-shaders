@@ -131,6 +131,9 @@ namespace CSX::ProfilerRecording::Report
 				return "<p>" + Value(detail["omitted"]) + " Frame " + Value(detail["frame"]) + "</p>";
 			const auto tableStart = "<div class=\"scroll\"><table><thead><tr><th>Stage</th><th>CPU inclusive</th><th>CPU self</th><th>GPU inclusive</th><th>GPU self</th></tr></thead><tbody>";
 			std::string text = "<details><summary>World details at the largest pass increase — frame " + Value(detail["frame"]) + "</summary><p>Selected by " + Value(detail["pass"]) + ". Inclusive stage timings contain nested work and must not be added to pass self times.</p>";
+			const auto& grass = Field(detail, "grassUploads");
+			if (Flag(Field(grass, "available")))
+				text += "<details><summary>Grass upload work and batch reuse</summary><pre>" + Escape(grass.dump(2)) + "</pre></details>";
 			const auto& culling = Field(detail, "culling");
 			if (Flag(Field(culling, "available")))
 				text += "<details><summary>Culling decisions and capacity</summary><pre>" + Escape(culling.dump(2)) + "</pre></details>";

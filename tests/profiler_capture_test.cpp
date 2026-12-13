@@ -1,5 +1,6 @@
 #include "Diagnostics/CubemapDetail.h"
 #include "Diagnostics/CullingDetail.h"
+#include "Diagnostics/GrassUploadDetail.h"
 #include "Profiler.h"
 #include "Utils/ResourceName.h"
 
@@ -63,6 +64,31 @@ namespace
 				profiler.EndFrame(frame);
 		}
 	};
+
+	void GrassUploadTiming()
+	{
+		namespace Grass = CSX::ProfilerRecording::GrassUploadDetail;
+		Fixture f;
+		f.context.pending = true;
+		f.Arm(Mode::Both);
+		Grass::UploadProbe<true> upload(1, 4096);
+		Check(f.profiler.BeginPass("GrassOptimizations::UploadRecords", false, upload.Timing()), "grass pass refused");
+		upload.Submitted(4096);
+		upload.Finish();
+		f.profiler.EndPass(false);
+		Grass::Publish(1);
+		const auto retained = Grass::Latest();
+		f.profiler.EndFrame(1);
+		Check(retained && retained->uploads[0].timing->Read().cpuState == Util::PassTimingState::Ready &&
+				  retained->uploads[0].timing->Read().gpuState == Util::PassTimingState::Pending,
+			"pending GPU prevented grass CPU timing publication");
+		f.context.pending = false;
+		f.Drain(2);
+		const auto timing = retained->uploads[0].timing->Read();
+		Check(timing.capturedFrame == retained->frame && timing.gpuState == Util::PassTimingState::Ready &&
+				  retained->uploads[0].submittedBytes == 4096 && !Grass::Latest(),
+			"delayed grass GPU timing lost frame identity or disabled its retained evidence");
+	}
 
 	void CubemapDrawObservations()
 	{
@@ -187,11 +213,13 @@ namespace
 		Check(f.context.writes == idleWrites && f.context.reads == idleReads, "disabled recording issued GPU queries");
 		Check(profilerTestClock == idleClock, "disabled recording read the performance clock");
 		Check(!CSX::ProfilerRecording::CullingDetail::Enabled() && !CSX::ProfilerRecording::CullingDetail::Latest(), "Idle profiling must not admit culling diagnostics");
+		Check(!CSX::ProfilerRecording::GrassUploadDetail::Enabled() && !CSX::ProfilerRecording::GrassUploadDetail::Latest(), "Idle profiling must not admit grass diagnostics");
 		Check(f.profiler.SetFrameObserver(&observer), "recording admission failed");
 		uint64_t bounded = 0;
 		Check(!f.profiler.StartBoundedCapture(3, false, bounded), "bounded capture interrupted recording");
 		f.profiler.EndFrame(10);
 		Check(CSX::ProfilerRecording::CullingDetail::Enabled(), "Background recording must admit culling diagnostics without an open profiler table");
+		Check(CSX::ProfilerRecording::GrassUploadDetail::Enabled(), "Background recording must admit grass diagnostics without an open profiler table");
 		for (uint32_t frame = 11; frame <= 13; ++frame) {
 			Pass(f.profiler, "Recorded");
 			f.profiler.EndFrame(frame);
@@ -212,6 +240,7 @@ namespace
 		const auto writes = f.context.writes, reads = f.context.reads;
 		f.Drain(25);
 		Check(f.context.writes == writes && f.context.reads == reads, "stopped recording retained GPU work");
+		Check(!CSX::ProfilerRecording::GrassUploadDetail::Enabled() && !CSX::ProfilerRecording::GrassUploadDetail::Latest(), "Stopped recording retained grass diagnostics");
 		Check(f.profiler.StartBoundedCapture(1, false, bounded), "recording did not release ownership");
 		Check(!f.profiler.SetFrameObserver(&observer), "recording interrupted a bounded capture");
 	}
@@ -374,6 +403,7 @@ namespace
 
 	void InactiveCaptureEvidence()
 	{
+		namespace Grass = CSX::ProfilerRecording::GrassUploadDetail;
 		Fixture f;
 		for (const bool enabled : { false, true }) {
 			f.profiler.SetUserEnabled(enabled);
@@ -388,7 +418,18 @@ namespace
 				"inactive gate lost explicit capture availability");
 			Check(profilerTestClock == clock && f.context.writes == writes && f.context.reads == reads,
 				"inactive evidence sampled clocks or GPU queries");
+			Grass::UploadProbe<true> upload(1, 4096);
+			Check(!Grass::Enabled() && !upload.Timing(), "inactive capture allocated grass timing evidence");
+			Grass::Publish(1);
+			Check(!Grass::Latest(), "inactive capture published grass metadata");
 		}
+		f.Arm(Mode::Both);
+		Check(Grass::Enabled(), "active capture did not admit grass diagnostics");
+		f.profiler.SetUserEnabled(false);
+		Check(!Grass::Enabled() && !Grass::Latest(), "profiler disable failed to revoke grass diagnostics immediately");
+		f.profiler.RequestCapture();
+		f.profiler.EndFrame(2);
+		Check(!Grass::Enabled(), "pending request reactivated disabled grass diagnostics");
 	}
 
 	void QueryAllocationFailure()
@@ -784,6 +825,7 @@ namespace
 int main()
 {
 	try {
+		GrassUploadTiming();
 		CubemapDrawObservations();
 		DrawObserverLifetime();
 		ExternalGpuCaptureIsolation();

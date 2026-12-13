@@ -21,6 +21,8 @@ target_include_directories(
 )
 
 add_controller_test(profiler_recording_test ProfilerRecording tests/profiler_recording_test.cpp)
+add_controller_test(grass_upload_detail_test GrassUploadDetail tests/grass_upload_detail_test.cpp)
+target_link_libraries(grass_upload_detail_test PRIVATE nlohmann_json::nlohmann_json)
 add_controller_test(profiler_recording_intent_test ProfilerRecordingIntent tests/profiler_recording_intent_test.cpp)
 target_sources(profiler_recording_test PRIVATE src/Diagnostics/ProfilerRecording.cpp src/Diagnostics/ProfilerReport.cpp src/Diagnostics/ProfilerReportHtml.cpp)
 target_link_libraries(profiler_recording_test PRIVATE nlohmann_json::nlohmann_json)

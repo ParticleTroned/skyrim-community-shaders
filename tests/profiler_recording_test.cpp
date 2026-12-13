@@ -235,7 +235,16 @@ namespace
 		std::vector<Profiler::TimerResult> timers(1);
 		timers[0].name = "Example::Pass";
 		timers[0].hasCpu = timers[0].hasGpu = true;
+		namespace Grass = CSX::ProfilerRecording::GrassUploadDetail;
+		Grass::SetEnabled(true);
 		for (uint32_t frame = 1; frame <= 30; ++frame) {
+			if (frame == 20) {
+				Grass::UploadProbe<true> upload(frame, 4096);
+				upload.Planned(1024, true);
+				upload.Submitted(1024);
+				upload.Finish();
+				Grass::Publish(frame);
+			}
 			recorder.Boundary(frame);
 			timers[0].cpuTimeMs = frame == 20 || frame == 21 ? 3.0f : 1.0f;
 			recorder.Cpu(frame, timers, frame != 23);
@@ -244,6 +253,7 @@ namespace
 				recorder.Resolved(frame - 1, timers, true, frame - 1 != 23);
 			}
 		}
+		Grass::SetEnabled(false);
 		Finish(recorder);
 		const auto rows = Read(path);
 		Check(rows.front()["kind"] == "start" && rows.back()["kind"] == "stop", "journal boundaries missing");
@@ -256,10 +266,14 @@ namespace
 				continue;
 			const auto frame = row["engineFrame"].get<uint32_t>();
 			if (frame == 20) {
+				Check(row["grassUploads"]["frame"] == frame && row["grassUploads"]["uploads"][0]["submittedBytes"] == 1024,
+					"retained grass upload was lost after capture disabled");
 				Check(row["overrun"] == true && row["cpuCapExceeded"] == true && row["gpuCapExceeded"] == true && row["cpu"]["Example::Pass"] == 3 && row["gpu"]["Example::Pass"] == 6, "CPU/GPU timings mismatched source frames");
 				Check(row["passDeltas"].size() == 2 && row["passDeltas"][0]["domain"] == "gpu" && row["passDeltas"][0]["deltaMs"] == 4, "pass increase baseline was incorrect");
 				found = true;
 			}
+			if (frame != 20)
+				Check(row["grassUploads"]["available"] == false, "grass upload attached to a different frame");
 			if (frame == 21)
 				Check(row["overrun"] == false && row["eligible"] == false && row["cpuCapExceeded"].is_null(), "loading eligibility or threshold evidence was incorrect");
 			if (frame == 22) {

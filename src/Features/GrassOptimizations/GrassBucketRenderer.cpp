@@ -1,4 +1,5 @@
 #include "GrassBucketRenderer.h"
+#include "Diagnostics/GrassUploadDetail.h"
 
 #include "Buffer.h"
 #include "Features/AdaptiveBrightness.h"
@@ -54,6 +55,8 @@
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include <unordered_set>
 #endif
+
+namespace GrassUploadDetail = CSX::ProfilerRecording::GrassUploadDetail;
 
 namespace
 {
@@ -1340,6 +1343,8 @@ struct GrassBucketRenderer::Impl
 	void PrepareFrame();
 	void RefreshFades();
 	void ReuseRecordBuffers(std::vector<Bucket>& previousBuckets);
+	template <bool Detailed>
+	void ReuseRecordBuffersDetailed(std::vector<Bucket>& previousBuckets);
 	bool EnsureResult(Bucket& bucket, uint32_t candidates, uint32_t slots);
 	bool EnsureRecords(Bucket& bucket);
 	bool MakeRecordRoom(uint64_t replacementBytes);
@@ -1379,6 +1384,8 @@ struct GrassBucketRenderer::Impl
 	bool HasBatchDrawState() const;
 	float frameHeight = 0;
 	void UploadRecords(uint32_t budget);
+	template <bool Detailed>
+	void UploadRecordsDetailed(uint32_t budget);
 	void EmitDraws(const Bucket& bucket);
 };
 
@@ -2755,6 +2762,16 @@ void GrassBucketRenderer::Impl::RefreshFades()
 
 void GrassBucketRenderer::Impl::ReuseRecordBuffers(std::vector<Bucket>& previousBuckets)
 {
+	if (GrassUploadDetail::Enabled())
+		ReuseRecordBuffersDetailed<true>(previousBuckets);
+	else
+		ReuseRecordBuffersDetailed<false>(previousBuckets);
+}
+
+template <bool Detailed>
+void GrassBucketRenderer::Impl::ReuseRecordBuffersDetailed(std::vector<Bucket>& previousBuckets)
+{
+	GrassUploadDetail::RebuildProbe<Detailed> probe(frame, buckets.size());
 	std::unordered_multimap<size_t, size_t> previousByRecords;
 	for (size_t i = 0; i < previousBuckets.size(); ++i)
 		if (previousBuckets[i].records)
@@ -2773,6 +2790,7 @@ void GrassBucketRenderer::Impl::ReuseRecordBuffers(std::vector<Bucket>& previous
 			bucket.recordsCapacity = previous.recordsCapacity;
 			bucket.recordsDirty = previous.recordsDirty;
 			bucket.dirtyFirstInstance = previous.dirtyFirstInstance;
+			probe.Record(GrassUploadDetail::Reuse::Exact, bucket.instances, bucket.recordsDirty ? bucket.dirtyFirstInstance : bucket.instances, bucket.RecordStride());
 			residentRecordBytes += bytes;
 			break;
 		}
@@ -2793,9 +2811,13 @@ void GrassBucketRenderer::Impl::ReuseRecordBuffers(std::vector<Bucket>& previous
 			bucket.result = std::move(previous.result);
 			bucket.records = std::move(previous.records);
 			bucket.recordsCapacity = previous.recordsCapacity;
+			probe.Record(GrassUploadDetail::Reuse::Prefix, bucket.instances, bucket.recordsDirty ? bucket.dirtyFirstInstance : bucket.instances, bucket.RecordStride());
 			residentRecordBytes += bytes;
 			break;
 		}
+		if constexpr (Detailed)
+			if (!bucket.records)
+				probe.Record(GrassUploadDetail::Reuse::Unmatched, bucket.instances, 0, GrassPolicy::kRecordBytes);
 	}
 	uint64_t dormantBytes = 0;
 	for (auto& previous : previousBuckets) {
@@ -4179,9 +4201,19 @@ void GrassBucketRenderer::Impl::RunCulling(const Bucket* recovery)
 
 void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 {
+	if (GrassUploadDetail::Enabled())
+		UploadRecordsDetailed<true>(budget);
+	else
+		UploadRecordsDetailed<false>(budget);
+}
+
+template <bool Detailed>
+void GrassBucketRenderer::Impl::UploadRecordsDetailed(uint32_t budget)
+{
 	if (!recordPool || !recordUpload || !budget || buckets.empty())
 		return;
-	CS_GPU_PASS("GrassOptimizations::UploadRecords");
+	GrassUploadDetail::UploadProbe<Detailed> probe(frame, budget);
+	CS_GPU_PASS_CAPTURE("GrassOptimizations::UploadRecords", probe.Timing());
 	struct Copy
 	{
 		ID3D11Buffer* source;
@@ -4200,6 +4232,7 @@ void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 	for (size_t visited = 0; visited < buckets.size() && budget; ++visited) {
 		const auto index = (start + visited) % buckets.size();
 		auto& bucket = buckets[index];
+		probe.Visit();
 		recordUploadCursor = uint32_t((index + 1) % buckets.size());
 		if (!bucket.plan.prepared || bucket.plan.empty || !bucket.records || bucket.records->base == UINT32_MAX)
 			continue;
@@ -4214,6 +4247,7 @@ void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 		if (bucket.dirtyFirstInstance > bucket.instances ||
 			uint64_t(bucket.records->base) * GrassInstancePacking::kStride + uint64_t(bucket.instances) * stride > recordPool->desc.ByteWidth)
 			throw std::length_error("Grass upload exceeds its retained range");
+		probe.Dirty(uint64_t(bucket.instances - bucket.dirtyFirstInstance) * stride);
 		const auto first = bucket.dirtyFirstInstance * stride;
 		const auto bytes = std::min(budget / stride, bucket.instances - bucket.dirtyFirstInstance) * stride;
 		if (!bytes)
@@ -4222,6 +4256,7 @@ void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 		uint32_t offset = 0;
 		for (const auto& source : bucket.sources) {
 			for (const auto& group : source.groups) {
+				probe.Group();
 				const auto groupEnd = offset + group.count * stride;
 				const auto begin = std::max(offset, first);
 				const auto limit = std::min(groupEnd, end);
@@ -4230,12 +4265,14 @@ void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 					const auto destination = bucket.records->base * GrassInstancePacking::kStride + begin;
 					if (stride == GrassPolicy::kRecordBytes && group.buffer) {
 						copies.push_back({ group.buffer.get(), nullptr, begin - offset, destination, count });
+						probe.Planned(count, false);
 					} else {
 						const auto* data = stride == GrassInstancePacking::kStride ?
 						                       reinterpret_cast<const uint8_t*>(group.compact->data()) :
 						                       group.bytes->data();
 						copies.push_back({ recordUpload->resource.get(), data + begin - offset, stagingBytes, destination, count });
 						stagingBytes += count;
+						probe.Planned(count, true);
 					}
 				}
 				offset = groupEnd;
@@ -4255,15 +4292,24 @@ void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 			recordUploadOffset = 0;
 		D3D11_MAPPED_SUBRESOURCE mapped{};
 		const auto mode = recordUploadOffset ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD;
-		DX::ThrowIfFailed(context->Map(recordUpload->resource.get(), 0, mode, 0, &mapped));
-		const SKSE::stl::scope_exit unmap([&]() noexcept { context->Unmap(recordUpload->resource.get(), 0); });
+		probe.Step(GrassUploadDetail::Phase::Map);
+		const auto mapResult = context->Map(recordUpload->resource.get(), 0, mode, 0, &mapped);
+		probe.Mapped(mapResult, mode == D3D11_MAP_WRITE_DISCARD);
+		DX::ThrowIfFailed(mapResult);
+		const SKSE::stl::scope_exit unmap([&]() noexcept {
+			probe.Step(GrassUploadDetail::Phase::Unmap);
+			context->Unmap(recordUpload->resource.get(), 0);
+		});
+		probe.Step(GrassUploadDetail::Phase::CpuCopy);
 		for (auto& copy : copies)
 			if (copy.data) {
 				copy.first += recordUploadOffset;
 				std::memcpy(static_cast<uint8_t*>(mapped.pData) + copy.first, copy.data, copy.bytes);
+				probe.Staged(copy.bytes);
 			}
 		recordUploadOffset += stagingBytes;
 	}
+	probe.Step(GrassUploadDetail::Phase::SubmitCopies);
 	// Adjacent CPU groups share one copy without bridging gaps owned by other allocations.
 	for (size_t index = 0; index < copies.size();) {
 		auto copy = copies[index++];
@@ -4276,11 +4322,15 @@ void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 		}
 		const D3D11_BOX box{ copy.first, 0, 0, copy.first + copy.bytes, 1, 1 };
 		context->CopySubresourceRegion(recordPool->resource.get(), 0, copy.destination, 0, 0, copy.source, 0, &box);
+		probe.Submitted(copy.bytes);
 	}
+	probe.Step(GrassUploadDetail::Phase::Commit);
 	for (const auto& entry : progress) {
 		auto& bucket = *entry.bucket;
 		bucket.dirtyFirstInstance += entry.count;
 		bucket.recordsDirty = bucket.dirtyFirstInstance < bucket.instances;
+		if (!bucket.recordsDirty)
+			probe.BucketCompleted();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		const auto bytes = entry.count * bucket.RecordStride();
 		if (diagnostics.load(std::memory_order_relaxed)) {
@@ -4290,6 +4340,7 @@ void GrassBucketRenderer::Impl::UploadRecords(uint32_t budget)
 		frameWork.uploadedRecordBytes += bytes;
 #endif
 	}
+	probe.Finish();
 }
 
 void GrassBucketRenderer::Impl::DispatchCulling(uint32_t firstGroup, uint32_t groups, bool disableAlpha)

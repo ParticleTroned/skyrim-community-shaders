@@ -23,12 +23,15 @@ class GrassBufferLifecycleTests(unittest.TestCase):
             "void GrassBucketRenderer::Impl::PrepareRecordPool(",
             "void GrassBucketRenderer::Impl::BeginRecordTransfer(",
             "void GrassBucketRenderer::Impl::AdvanceRecordTransfer(",
+            "template <bool Detailed>\nvoid GrassBucketRenderer::Impl::UploadRecordsDetailed(",
             "void GrassBucketRenderer::Impl::UploadRecords(",
             "void GrassBucketRenderer::Impl::PrepareCullBuffers(",
             "void GrassBucketRenderer::Impl::RetireCulling("))
         fields = source[source.index('\tstruct RecordBuffers\n'):source.index('\n#ifdef DEVBENCH_BRIDGE_ENABLED', source.index('\tstruct RecordBuffers\n'))]
         driver = r'''
 #include "Features/GrassOptimizations/GrassPolicy.h"
+#include "Diagnostics/GrassUploadDetail.h"
+namespace GrassUploadDetail = CSX::ProfilerRecording::GrassUploadDetail;
 #include "Features/GrassOptimizations/GrassRecordLayout.h"
 #include <iostream>
 #include <cstring>
@@ -45,6 +48,7 @@ constexpr uint64_t MiB = 1024 * 1024;
 namespace globals { struct State { uint32_t frameCount = 0; }; State storage; State* state = &storage; }
 namespace logger { unsigned warnings = 0; void warn(const char*, const char*) { ++warnings; } }
 #define CS_GPU_PASS(name)
+#define CS_GPU_PASS_CAPTURE(name, handle)
 namespace SKSE::stl { template<class F> struct scope_exit { F f; scope_exit(F fn): f(fn) {} ~scope_exit() { f(); } }; }
 namespace BS {
 std::function<void()> pending;
@@ -137,7 +141,7 @@ struct Context {
     bool failMap = false;
     void GetDevice(ID3D11Device** out) { *out = &deviceStorage; }
     int Map(Buffer* target, UINT, uint32_t mode, UINT, D3D11_MAPPED_SUBRESOURCE* mapped) {
-        if (failMap) return 1;
+        if (failMap) return -1;
         mapModes.push_back(mode);
         if (mode == D3D11_MAP_WRITE_DISCARD) std::fill(target->payload.begin(), target->payload.end(), uint8_t{0});
         mapped->pData = target->payload.data(); return 0;
@@ -173,6 +177,7 @@ struct GrassBucketRenderer { struct Impl {
     void BeginRecordTransfer(uint32_t);
     void AdvanceRecordTransfer(uint32_t&);
     void UploadRecords(uint32_t);
+    template <bool Detailed> void UploadRecordsDetailed(uint32_t);
     void DrainRecords() {
         uint32_t budget = GrassPolicy::kRecordMaintenanceBytes;
         ++frame; PrepareRecordPool(budget);
@@ -346,12 +351,21 @@ int main() {
             }
             Require(state.EnsureRecords(bucket), "Upload reservation failed");
             state.DrainRecords();
+            GrassUploadDetail::SetEnabled(true);
             for (unsigned frame = 0; frame < 5; ++frame) {
+                state.frame = frame;
                 bucket.recordsDirty = true; bucket.dirtyFirstInstance = 0;
                 const auto previous = state.context->copies.size();
                 state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
                 Require(!bucket.recordsDirty && state.context->copies.size() == previous + 1,
                     "Adjacent CPU groups did not coalesce into one copy");
+                GrassUploadDetail::Publish(frame);
+                const auto observation = GrassUploadDetail::Latest();
+                Require(observation && observation->uploadCount == 1, "Upload diagnostics lost frame identity");
+                const auto& upload = observation->uploads[0];
+                Require(upload.completed && upload.stagedBytes == 4 * MiB && upload.submittedBytes == 4 * MiB &&
+                    upload.plannedCopies == 4 && upload.copyCommands == 1 && upload.completedBuckets == 1,
+                    "Upload diagnostics disagree with production copy commands");
                 const auto expected = frame % 4 ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD;
                 Require(state.context->mapModes.back() == expected, "Upload ring reused a live range");
                 for (unsigned group = 0; group < 4; ++group)
@@ -360,7 +374,14 @@ int main() {
             }
             bucket.recordsDirty = true; bucket.dirtyFirstInstance = 0; state.context->failMap = true;
             bool failed = false;
+            ++state.frame;
             try { state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes); } catch (const std::runtime_error&) { failed = true; }
+            GrassUploadDetail::Publish(state.frame);
+            const auto& failure = GrassUploadDetail::Latest()->uploads[0];
+            Require(!failure.completed && failure.submittedBytes == 0 && failure.stagedBytes == 0 &&
+                failure.plannedCpuBytes == 4 * MiB && failure.mapAttempts == 1 && failure.maps == 0 && failure.mapResult == -1 &&
+                failure.interruptedPhase == GrassUploadDetail::Phase::Map, "Failed map reported completed upload or lost failure evidence");
+            GrassUploadDetail::SetEnabled(false);
             Require(failed && bucket.recordsDirty && bucket.dirtyFirstInstance == 0,
                 "Failed staging map published unwritten records");
         }
@@ -379,7 +400,16 @@ int main() {
             compact.sources[0].groups.push_back(packed);
             for (auto& bucket : state.buckets) Require(state.EnsureRecords(bucket), "Fairness reservation failed");
             state.DrainRecords();
+            GrassUploadDetail::SetEnabled(true);
             state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
+            GrassUploadDetail::Publish(state.frame);
+            const auto partial = GrassUploadDetail::Latest();
+            Require(partial->uploads[0].completed && partial->uploads[0].completedBuckets == 0 &&
+                partial->uploads[0].plannedSourceBufferBytes == 4 * MiB && partial->uploads[0].plannedCpuBytes == 0 &&
+                partial->uploads[0].stagedBytes == 0 && partial->uploads[0].mapAttempts == 0 &&
+                partial->uploads[0].submittedBytes == 4 * MiB && partial->uploads[0].dirtyBytes == 8 * MiB,
+                "GPU-source upload reported CPU staging or confused budget completion with bucket completion");
+            GrassUploadDetail::SetEnabled(false);
             Require(raw.recordsDirty && raw.dirtyFirstInstance == raw.instances / 2 && compact.recordsDirty,
                 "Large GPU source was not split at the budget boundary");
             state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);

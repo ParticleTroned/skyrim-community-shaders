@@ -4,6 +4,7 @@
 #include "Diagnostics/EngineCpuAccountingJson.h"
 #include "Diagnostics/EngineUpdateSampler.h"
 #include "Diagnostics/FrameTimeJump.h"
+#include "Diagnostics/GrassUploadDetailJson.h"
 #include "Diagnostics/ProfilerReport.h"
 #include "Diagnostics/SkylightingDetailJson.h"
 #include "Diagnostics/WorldDetail.h"
@@ -195,6 +196,9 @@ namespace CSX::ProfilerRecording
 			Packet packet;
 			packet.frame = frame;
 			packet.context = contextReader(frame);
+			packet.context.grassUploads = GrassUploadDetail::Latest();
+			if (packet.context.grassUploads && packet.context.grassUploads->frame != frame)
+				packet.context.grassUploads.reset();
 			packet.context.culling = CullingDetail::Latest();
 			if (packet.context.culling && packet.context.culling->frame != frame)
 				packet.context.culling.reset();
@@ -363,6 +367,7 @@ namespace CSX::ProfilerRecording
 					{ "shaderCompiling", frame.context.compiling }, { "native", frame.context.native }, { "engineUpdate", frame.context.engine }, { "externalGpu", frame.context.externalGpu } };
 				record["worldDetailSkippedScopes"] = frame.context.worldDetailSkipped;
 				record["culling"] = CullingDetail::ToJson(frame.context.culling);
+				record["grassUploads"] = GrassUploadDetail::ToJson(frame.context.grassUploads);
 				if (settings.worldDetail) {
 					record["cubemapDetail"] = CubemapDetail::ToJson(frame.context.cubemap, frame.context.frame);
 					record["skylightingDetail"] = SkylightingDetail::ToJson(frame.context.skylighting, frame.context.frame);

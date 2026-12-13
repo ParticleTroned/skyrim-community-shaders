@@ -1,5 +1,6 @@
 #include "ProfilingRenderer.h"
 #include "Diagnostics/CullingDetailJson.h"
+#include "Diagnostics/GrassUploadDetailJson.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/NvPerf.h"
 #endif
@@ -1151,6 +1152,17 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle, bo
 	}
 
 	profiler.RequestCapture();
+	if (showTable && ImGui::TreeNode("Grass upload details")) {
+		const SKSE::stl::scope_exit closeDetails([] { ImGui::TreePop(); });
+		const auto snapshot = CSX::ProfilerRecording::GrassUploadDetail::Latest();
+		if (snapshot) {
+			ImGui::Text("Engine frame %u: %u upload observations", snapshot->frame, snapshot->uploadCount);
+			const auto detail = CSX::ProfilerRecording::GrassUploadDetail::ToJson(snapshot).dump(2);
+			ImGui::TextUnformatted(detail.c_str());
+		} else {
+			ImGui::TextUnformatted("Waiting for a captured frame.");
+		}
+	}
 	if (showTable && ImGui::TreeNode("Culling details")) {
 		const auto snapshot = CSX::ProfilerRecording::CullingDetail::Latest();
 		if (snapshot) {

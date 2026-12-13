@@ -2,7 +2,7 @@
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Math.hlsli"
 #include "Common/ReverseZ.hlsli"
-#include "Common/VR.hlsli"
+#include "Common/VRStereoEffects.hlsli"
 
 typedef VS_OUTPUT PS_INPUT;
 
@@ -60,7 +60,6 @@ float3 LinearToLog(float3 linearColor)
 PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
-	uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(input.TexCoord);
 	float2 adjustedScreenPosition = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(input.TexCoord);
 	float waterMask = waterMaskTex.Sample(waterMaskSampler, adjustedScreenPosition).z;
 	if (waterMask < WaterBlend::WaterMaskThreshold) {
@@ -69,18 +68,22 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 sourceColor = sourceTex.Sample(sourceSampler, adjustedScreenPosition).xyz;
 	float2 motion = motionBufferTex.Sample(motionBufferSampler, adjustedScreenPosition).xy;
-	float2 motionScreenPosition = Stereo::ConvertToStereoUV(Stereo::ConvertFromStereoUV(input.TexCoord, eyeIndex) + motion, eyeIndex);
+	// Reject eye-local history before stereo and resolution clamping erase its bounds.
+	bool historyOutOfBounds;
+	float2 motionScreenPosition = Stereo::ApplyVelocityToUV(input.TexCoord, motion, historyOutOfBounds);
 	float2 motionAdjustedScreenPosition =
 		FrameBuffer::GetPreviousDynamicResolutionAdjustedScreenPosition(motionScreenPosition);
+#	ifdef VR
+	// Valid coordinates still need a bilinear footprint confined to the rendered eye.
+	motionAdjustedScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
+		motionAdjustedScreenPosition, Stereo::GetEyeIndexFromTexCoord(input.TexCoord),
+		waterHistoryTex, FrameBuffer::DynamicResolutionParams1.zw);
+#	endif
 	float4 waterHistory =
 		waterHistoryTex.Sample(waterHistorySampler, motionAdjustedScreenPosition).xyzw;
 
 	float3 finalColor = sourceColor;
-	if (
-#	ifndef VR
-		motionScreenPosition.x >= 0 && motionScreenPosition.y >= 0 && motionScreenPosition.x <= 1 &&
-#	endif
-		motionScreenPosition.y <= 1 && waterHistory.w > 0.0 && all(isfinite(waterHistory))) {
+	if (!historyOutOfBounds && all(isfinite(motion)) && waterHistory.w > 0.0 && all(isfinite(waterHistory))) {
 		float historyFactor = 0.95;
 		if (NearFar_Menu_DistanceFactor.z == 0) {
 			float depth = FrameBuffer::ToStandardDepth(depthBufferTex.Sample(depthBufferSampler, adjustedScreenPosition).x);

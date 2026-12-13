@@ -130,13 +130,14 @@ Output main(uint id : SV_VertexID) {
 			Util::SetResourceName(sampler.Get(), "WaterHistoryTest::Sampler");
 		}
 
-		void Draw(Texture& previous, Texture& next, const Pixels& colors, float coverage, float shift, bool alternating, bool menu = false)
+		void Draw(Texture& previous, Texture& next, const Pixels& colors, float coverage, float shift, bool alternating, bool menu = false, float verticalShift = 0)
 		{
 			context->ClearState();
 			Pixels masks{}, velocities{}, depths{};
 			for (UINT x = 0; x < width; ++x) {
 				masks[x][2] = alternating && x % 2 ? 0.0f : 1e-4f + coverage * 9e-4f;
 				velocities[x][0] = shift / width * (vr ? 2.0f : 1.0f);
+				velocities[x][1] = verticalShift;
 				depths[x][0] = reversed ? 0.0f : 1.0f;
 			}
 			const std::array<Texture*, 4> inputs{ &source, &motion, &depth, &mask };
@@ -247,6 +248,107 @@ Output main(uint id : SV_VertexID) {
 		}
 		return cases;
 	}
+
+	unsigned VerifyReprojectionBounds(Fixture& fixture)
+	{
+		Pixels previous, current;
+		previous.fill(Pixel{ 8, 8, 8, 1 });
+		current.fill(Pixel{ .1f, .1f, .1f, 1 });
+		constexpr float clear[4]{};
+		fixture.context->ClearRenderTargetView(fixture.historyB.rtv.Get(), clear);
+		fixture.Draw(fixture.historyB, fixture.historyA, previous, 1, 0, false);
+
+		struct Reprojection
+		{
+			float shift, verticalShift;
+			bool rejectLeft, rejectRight, rejectAll;
+		};
+		const float nan = std::numeric_limits<float>::quiet_NaN();
+		const float infinity = std::numeric_limits<float>::infinity();
+		// Half a pixel reaches the boundary; a quarter pixel remains inside it.
+		const std::array reprojections{
+			Reprojection{ -.75f, 0, true, false, false },
+			Reprojection{ -.5f, 0, true, false, false },
+			Reprojection{ -.25f, 0, false, false, false },
+			Reprojection{ 0, 0, false, false, false },
+			Reprojection{ .25f, 0, false, false, false },
+			Reprojection{ .5f, 0, false, true, false },
+			Reprojection{ .75f, 0, false, true, false },
+			Reprojection{ 0, -.75f, false, false, true },
+			Reprojection{ 0, -.5f, false, false, true },
+			Reprojection{ 0, -.25f, false, false, false },
+			Reprojection{ 0, .25f, false, false, false },
+			Reprojection{ 0, .5f, false, false, true },
+			Reprojection{ 0, .75f, false, false, true },
+			Reprojection{ nan, 0, false, false, true },
+			Reprojection{ infinity, 0, false, false, true },
+			Reprojection{ -infinity, 0, false, false, true },
+			Reprojection{ 0, nan, false, false, true },
+			Reprojection{ 0, infinity, false, false, true },
+			Reprojection{ 0, -infinity, false, false, true }
+		};
+		unsigned cases = 0;
+		const UINT eyeWidth = fixture.vr ? width / 2 : width;
+		for (float previousScale : { 1.0f, .625f }) {
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ 1, 1, previousScale, previousScale });
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1, 1, 1, previousScale });
+			for (bool menu : { false, true }) {
+				for (const auto& reprojection : reprojections) {
+					fixture.Draw(fixture.historyA, fixture.historyB, current, 1, reprojection.shift, false, menu, reprojection.verticalShift);
+					const auto actual = fixture.color.Read(fixture.context);
+					for (UINT x = 0; x < width; ++x) {
+						const UINT eyePixel = x % eyeWidth;
+						const bool reject = reprojection.rejectAll ||
+						                    (reprojection.rejectLeft && eyePixel == 0) ||
+						                    (reprojection.rejectRight && eyePixel == eyeWidth - 1);
+						for (UINT c = 0; c < 3; ++c) {
+							if (reject)
+								Require(std::abs(actual[x][c] - current[x][c]) < 1e-5f, "Out-of-eye water history changed the current frame");
+							else
+								Require(std::isfinite(actual[x][c]) && actual[x][c] > 1 && actual[x][c] < 8.1f, "Valid water history was rejected or corrupted");
+						}
+					}
+					++cases;
+				}
+			}
+		}
+		return cases;
+	}
+
+	unsigned VerifyEyeFootprints(Fixture& fixture)
+	{
+		if (!fixture.vr)
+			return 0;
+		unsigned cases = 0;
+		Pixels current;
+		current.fill(Pixel{ .1f, .1f, .1f, 1 });
+		const std::array eyeColors{ Pixel{ 1, 2, 4, 1 }, Pixel{ 4, 1, 2, 1 } };
+		for (float previousScale : { 1.0f, .75f, .6875f }) {
+			const UINT activeWidth = UINT(width * previousScale);
+			Pixels previous;
+			for (UINT x = 0; x < width; ++x)
+				previous[x] = x < activeWidth ? eyeColors[x < activeWidth / 2 ? 0 : 1] : Pixel{ 32, 32, 32, 1 };
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ 1, 1, 1, 1 });
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1, 1, 1, 1 });
+			constexpr float clear[4]{};
+			fixture.context->ClearRenderTargetView(fixture.historyB.rtv.Get(), clear);
+			fixture.Draw(fixture.historyB, fixture.historyA, previous, 1, 0, false);
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ 1, 1, previousScale, 1 });
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1, 1, 1, previousScale });
+			for (float shift : { -.25f, 0.0f, .25f }) {
+				fixture.Draw(fixture.historyA, fixture.historyB, current, 1, shift, false, true);
+				const auto actual = fixture.color.Read(fixture.context);
+				for (UINT x = 0; x < width; ++x)
+					for (UINT c = 0; c < 3; ++c) {
+						const float expected = .05f * current[x][c] + .95f * eyeColors[x < width / 2 ? 0 : 1][c];
+						Require(std::isfinite(actual[x][c]) && std::abs(actual[x][c] - expected) < .01f * (1 + expected),
+							"Water history sampled another eye or inactive padding");
+					}
+				++cases;
+			}
+		}
+		return cases;
+	}
 }
 
 int wmain(int argc, wchar_t** argv)
@@ -261,6 +363,8 @@ int wmain(int argc, wchar_t** argv)
 			for (bool reversed : { false, true }) {
 				Fixture fixture(device.Get(), context.Get(), vr, reversed, argc > 1 ? argv[1] : L"package/Shaders/ISWaterBlend.hlsl");
 				cases += Verify(fixture);
+				cases += VerifyReprojectionBounds(fixture);
+				cases += VerifyEyeFootprints(fixture);
 			}
 		std::cout << "PASS: " << cases << " production water-history cases (flat/VR, standard/reversed depth, FP16 bilinear history)\n";
 		return 0;

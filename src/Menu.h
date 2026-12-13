@@ -2,6 +2,7 @@
 #pragma once
 
 #include "Feature.h"
+#include "Menu/SurfaceOpacity.h"
 #include "Menu/ThemeManager.h"
 #include "Menu/ThemePalette.h"
 #include "Utils/Input.h"
@@ -322,6 +323,7 @@ public:
 		bool ShowFooter = true;              // whether to show the footer with game version/GPU info
 		float TooltipHoverDelay = 0.5f;      // tooltip hover delay in seconds
 		bool BackgroundBlurEnabled = false;  // enable background blur effect
+		MenuUI::SurfaceOpacity SurfaceOpacity;
 		// Scrollbar opacity settings
 		struct ScrollbarOpacitySettings
 		{

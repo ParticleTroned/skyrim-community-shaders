@@ -39,6 +39,10 @@ using json = nlohmann::json;
  *     "TooltipHoverDelay": 0.5,            // Seconds before tooltip appears
  *     "ShowActionIcons": true,             // Show icons on action buttons
  *
+ *     // Background layers: opacity 0..1; -1 inherits the theme.
+ *     // Header and Content are drawn over Background; text is unaffected.
+ *     "SurfaceOpacity": { "Header": 0.0, "Background": -1.0, "Content": -1.0 },
+ *
  *     // Simple color palette (6 key colors)
  *     "Palette": {
  *       "Background": [0.03, 0.03, 0.03, 0.39],  // Window background RGBA

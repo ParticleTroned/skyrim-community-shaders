@@ -22,7 +22,6 @@ public:
 
 	static void RenderHeader(
 		bool isDocked,
-		bool showLogo,
 		bool canShowIcons,
 		float uiScale,
 		const Menu::UIIcons& uiIcons,
@@ -44,5 +43,5 @@ private:
 	static std::array<ActionIcon, 3> NavigationIcons();
 	static void RenderDockedIcons(const std::vector<ActionIcon>& actionIcons, float uiScale);
 	static void RenderSteamVRDockHandle(ImGuiID dockSpaceId);
-	static void RenderStableHeader(const std::string& title, bool showLogo, const std::vector<ActionIcon>& actionIcons, float uiScale, const Menu::UIIcons& uiIcons, bool showSteamVRDockHandle = false, ImGuiID steamVRDockSpaceId = 0);
+	static void RenderStableHeader(const std::string& title, const std::vector<ActionIcon>& actionIcons, float uiScale, bool showSteamVRDockHandle = false, ImGuiID steamVRDockSpaceId = 0);
 };

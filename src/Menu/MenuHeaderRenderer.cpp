@@ -49,6 +49,14 @@ namespace
 	};
 	HeaderContentAlignment headerContentAlignment;
 
+	void DrawHeaderBacking(ImDrawList* draw, ImVec2 minimum, ImVec2 maximum, float rounding = 0)
+	{
+		const auto& theme = globals::menu->GetTheme();
+		const float opacity = MenuUI::SurfaceOpacity::Resolve(theme.SurfaceOpacity.Header, 0.0f);
+		if (opacity > 0)
+			draw->AddRectFilled(minimum, maximum, ImGui::GetColorU32(Util::Color::WithAlpha(theme.Palette.Background, opacity)), rounding);
+	}
+
 	float GetHeaderIconSize()
 	{
 		return ImGui::GetFontSize() * ThemeManager::Constants::HEADER_BASE_ICON_MULTIPLIER;
@@ -149,7 +157,6 @@ namespace
 
 void MenuHeaderRenderer::RenderHeader(
 	bool isDocked,
-	bool showLogo,
 	bool canShowIcons,
 	float uiScale,
 	const Menu::UIIcons& uiIcons,
@@ -163,21 +170,19 @@ void MenuHeaderRenderer::RenderHeader(
 	}
 
 	std::string title{ Plugin::MENU_TITLE };
-	const std::string brand{ "CSX" };
-	const std::string version = title.substr(4);
 	auto actionIcons = BuildActionIcons(canShowIcons, uiIcons);
 	if (!isDocked || forceStableHeader)
 		actionIcons.push_back({ "HeaderClose", nullptr, nullptr, "Close menu", [] { globals::menu->CloseMenu(); }, ActionIcon::Glyph::Close });
 
 	if (forceStableHeader) {
-		RenderStableHeader(title, showLogo, actionIcons, uiScale, uiIcons);
+		RenderStableHeader(title, actionIcons, uiScale);
 	} else if (isDocked) {
 		const auto navigation = NavigationIcons();
 		actionIcons.insert(actionIcons.begin(), navigation.begin(), navigation.end());
 		// Draw action icons in the title bar area
 		RenderDockedIcons(actionIcons, uiScale);
 	} else {
-		RenderStableHeader(title, showLogo, actionIcons, uiScale, uiIcons, showSteamVRDockHandle, steamVRDockSpaceId);
+		RenderStableHeader(title, actionIcons, uiScale, showSteamVRDockHandle, steamVRDockSpaceId);
 	}
 
 	// Add separators - no separator needed for docked mode since icons are in title bar
@@ -340,14 +345,9 @@ void MenuHeaderRenderer::DrawActionButton(const ActionIcon& icon, ImVec2 minimum
 		color.w *= held || flash ? .34f : .18f;
 		draw->AddRectFilled(minimum, maximum, ImGui::GetColorU32(color));
 	}
-	ImVec4 tint = icon.glyph != ActionIcon::Glyph::Texture ? Util::Color::SecondaryText() : globals::menu->GetTheme().UseMonochromeIcons ? globals::menu->GetTheme().Palette.Text :
-	                                                                                                                                       ImVec4(1, 1, 1, 1);
-	if (dirty)
-		tint = globals::menu->GetTheme().StatusPalette.Warning;
-	if (!hovered && !held && !flash && icon.glyph == ActionIcon::Glyph::Texture)
-		tint.w *= .85f;
+	const ImU32 tint = dirty ? ImGui::GetColorU32(globals::menu->GetTheme().StatusPalette.Warning) : ImGui::GetColorU32(IM_COL32_WHITE);
 	DrawActionIcon(draw, icon, { minimum.x + iconInset, minimum.y + iconInset },
-		{ maximum.x - iconInset, maximum.y - iconInset }, ImGui::GetColorU32(tint));
+		{ maximum.x - iconInset, maximum.y - iconInset }, tint);
 	ImGui::RenderNavCursor(bounds, id);
 	if (clicked) {
 		icon.callback();
@@ -372,6 +372,7 @@ void MenuHeaderRenderer::RenderDockedIcons(const std::vector<ActionIcon>& action
 	const float y = titleBar.Min.y + (titleBarHeight - iconSize) * .5f;
 	ImGui::PushClipRect(titleBar.Min, titleBar.Max, false);
 	const SKSE::stl::scope_exit restoreClip([] { ImGui::PopClipRect(); });
+	DrawHeaderBacking(window->DrawList, { std::max(titleBar.Min.x, x - actionIcons.size() * (iconSize + spacing)), titleBar.Min.y }, { x, titleBar.Max.y });
 	for (auto it = actionIcons.rbegin(); it != actionIcons.rend(); ++it) {
 		x -= iconSize + spacing;
 		DrawActionButton(*it, { x, y }, { x + iconSize, y + iconSize });
@@ -555,7 +556,7 @@ void MenuHeaderRenderer::RenderResizeHandles(float uiScale, ImVec2 minimumSize, 
 		ImVec2(windowPos.x + windowSize.x - bottomRightSize - handleInset, windowPos.y + windowSize.y - bottomRightSize - handleInset), false, bottomRightSize);
 }
 
-void MenuHeaderRenderer::RenderStableHeader(const std::string& title, bool showLogo, const std::vector<ActionIcon>& actionIcons, float uiScale, const Menu::UIIcons& uiIcons, bool showSteamVRDockHandle, ImGuiID steamVRDockSpaceId)
+void MenuHeaderRenderer::RenderStableHeader(const std::string& title, const std::vector<ActionIcon>& actionIcons, float uiScale, bool showSteamVRDockHandle, ImGuiID steamVRDockSpaceId)
 {
 	auto* menu = globals::menu;
 	if (!menu)
@@ -576,30 +577,40 @@ void MenuHeaderRenderer::RenderStableHeader(const std::string& title, bool showL
 		titleFont = ImGui::GetFont();
 	}
 	const float titleFontSize = currentFontSize * textScaleFactor * 1.3f;
-	const std::string_view brand = "CSX";
-	const std::string version = title.starts_with("CSX ") ? title.substr(4) : title;
+	constexpr std::string_view brand = Plugin::DISPLAY_NAME;
 	const float versionSize = currentFontSize * 1.25f;
-	const ImVec2 brandSize = titleFont->CalcTextSizeA(titleFontSize, FLT_MAX, 0, brand.data());
-	const ImVec2 versionTextSize = ImGui::GetFont()->CalcTextSizeA(versionSize, FLT_MAX, 0, version.c_str());
-	const ImVec2 titleSize(brandSize.x + style.ItemSpacing.x + versionTextSize.x, std::max(brandSize.y, versionTextSize.y));
-
-	const float brandBlockHeight = titleFontSize + currentFontSize * 1.05f;
-	const float logoSize = brandBlockHeight;
-	const bool drawLogo = showLogo && uiIcons.logo.texture;
-	const float logoAspectRatio = drawLogo && uiIcons.logo.size.y > 0.0f ? uiIcons.logo.size.x / uiIcons.logo.size.y : 1.0f;
-	const float logoWidth = drawLogo ? logoSize * logoAspectRatio : 0.0f;
+	const ImVec2 versionTextSize = ImGui::GetFont()->CalcTextSizeA(versionSize, FLT_MAX, 0, title.c_str());
+	const float availableWidth = ImGui::GetContentRegionAvail().x;
+	const float wrapWidth = std::max(1.0f, availableWidth - paddingX * 2);
+	struct TitleLine
+	{
+		std::string_view text;
+		float width = 0;
+	};
+	std::array<TitleLine, brand.size()> titleLines{};
+	size_t titleLineCount = 0;
+	float brandWidth = versionTextSize.x;
+	for (const char* start = brand.data(); start < brand.data() + brand.size();) {
+		const char* end = titleFont->CalcWordWrapPosition(titleFontSize, start, brand.data() + brand.size(), wrapWidth);
+		if (end == start)
+			++end;
+		const float width = titleFont->CalcTextSizeA(titleFontSize, FLT_MAX, 0, start, end).x;
+		titleLines[titleLineCount++] = { { start, static_cast<size_t>(end - start) }, width };
+		brandWidth = std::max(brandWidth, width);
+		start = end;
+		while (start < brand.data() + brand.size() && *start == ' ')
+			++start;
+	}
+	const float brandBlockHeight = titleLineCount * titleFontSize + style.ItemInnerSpacing.y + versionTextSize.y;
 	const float iconsWidth = actionIcons.empty() ? 0.0f :
 	                                               (static_cast<float>(actionIcons.size()) * actionIconSize) +
 	                                                   (static_cast<float>(actionIcons.size() - 1) * iconSpacing);
 
-	const float brandRowHeight = std::max({ logoSize, actionIconSize, brandBlockHeight }) + paddingY * 2.0f;
+	const float brandRowHeight = std::max(actionIconSize, brandBlockHeight) + paddingY * 2.0f;
 	const ImVec2 cursorStart = ImGui::GetCursorPos();
 	const ImVec2 screenStart = ImGui::GetCursorScreenPos();
-	const float availableWidth = ImGui::GetContentRegionAvail().x;
-	const float subtitleWidth = ImGui::CalcTextSize("Community Shaders Expanded").x;
 	const auto navigation = NavigationIcons();
 	const float navigationWidth = static_cast<float>(navigation.size()) * actionIconSize + static_cast<float>(navigation.size() - 1) * iconSpacing;
-	const float brandWidth = std::max(titleSize.x, subtitleWidth) + (drawLogo ? logoWidth + style.ItemSpacing.x : 0);
 	const float rightLimit = screenStart.x + availableWidth;
 	const float iconStartX = rightLimit - paddingX - iconsWidth - dockReserve;
 	const float navigationStartX = screenStart.x + paddingX + (showSteamVRDockHandle ? GetSteamVRResizeHandleSize(uiScale) : 0);
@@ -607,42 +618,34 @@ void MenuHeaderRenderer::RenderStableHeader(const std::string& title, bool showL
 	// Keep branding centred; narrow headers put both control groups on the next row.
 	const bool stackedActions = brandStartX < navigationStartX + navigationWidth + style.ItemSpacing.x ||
 	                            brandStartX + brandWidth + style.ItemSpacing.x > iconStartX;
-	const float headerHeight = brandRowHeight + (stackedActions ? actionIconSize + paddingY : 0);
+	const bool separateActionRows = stackedActions && navigationStartX + navigationWidth + style.ItemSpacing.x > iconStartX;
+	const float headerHeight = brandRowHeight + (stackedActions ? (actionIconSize + paddingY) * (separateActionRows ? 2 : 1) : 0);
+	DrawHeaderBacking(ImGui::GetWindowDrawList(), screenStart, { rightLimit, screenStart.y + headerHeight }, style.ChildRounding);
 	const float centerY = screenStart.y + brandRowHeight * .5f;
-	const float actionsY = stackedActions ? screenStart.y + brandRowHeight + actionIconSize * .5f : centerY;
+	const float navigationY = stackedActions ? screenStart.y + brandRowHeight + actionIconSize * .5f : centerY;
+	const float actionsY = navigationY + (separateActionRows ? actionIconSize + paddingY : 0);
 	float navigationX = navigationStartX;
 	for (const auto& icon : navigation) {
-		const ImVec2 minimum{ navigationX, actionsY - actionIconSize * .5f };
+		const ImVec2 minimum{ navigationX, navigationY - actionIconSize * .5f };
 		ImGui::SetCursorScreenPos(minimum);
 		ImGui::ItemSize({ actionIconSize, actionIconSize });
 		const auto disabled = Util::DisableGuard(icon.glyph != ActionIcon::Glyph::Sidebar && PerformanceTuningRenderer::HasActiveMeasurements());
 		DrawActionButton(icon, minimum, { minimum.x + actionIconSize, minimum.y + actionIconSize }, paddingReduction * .5f);
 		navigationX += actionIconSize + iconSpacing;
 	}
-	float titleX = brandStartX;
-
 	ImDrawList* drawList = ImGui::GetWindowDrawList();
-	ImU32 logoTint = IM_COL32_WHITE;
-	if (menu->GetSettings().Theme.UseMonochromeLogo) {
-		logoTint = ImGui::GetColorU32(menu->GetSettings().Theme.Palette.Text);
-	}
-
-	if (drawLogo) {
-		const ImVec2 logoMin(titleX, centerY - logoSize * 0.5f);
-		const ImVec2 logoMax(logoMin.x + logoWidth, logoMin.y + logoSize);
-		drawList->AddImage(uiIcons.logo.texture, logoMin, logoMax, ImVec2(0, 0), ImVec2(1, 1), logoTint);
-		titleX = logoMax.x + style.ItemSpacing.x;
-	}
-
-	const ImU32 textColor = ImGui::GetColorU32(ImGuiCol_Text);
-	const float titleClipMaxX = std::max(titleX, stackedActions ? rightLimit - paddingX : iconStartX - style.ItemSpacing.x);
+	const ImU32 textColor = ImGui::GetColorU32(Util::Color::WithAlpha(menu->GetTheme().StatusPalette.InfoColor, 1.0f));
+	const float centerX = screenStart.x + availableWidth * .5f;
+	const float brandTop = centerY - brandBlockHeight * .5f;
 	drawList->PushClipRect(
-		ImVec2(titleX, screenStart.y),
-		ImVec2(titleClipMaxX, screenStart.y + headerHeight),
+		ImVec2(screenStart.x + paddingX, screenStart.y),
+		ImVec2(rightLimit - paddingX, screenStart.y + brandRowHeight),
 		true);
-	drawList->AddText(titleFont, titleFontSize, ImVec2(titleX, centerY - brandBlockHeight * .5f), textColor, brand.data());
-	drawList->AddText(ImGui::GetFont(), versionSize, ImVec2(titleX + brandSize.x + style.ItemSpacing.x, centerY - brandBlockHeight * .5f + brandSize.y - versionTextSize.y), ImGui::GetColorU32(Util::Color::SecondaryText()), version.c_str());
-	drawList->AddText(ImGui::GetFont(), currentFontSize, { titleX, centerY + brandBlockHeight * .5f - currentFontSize }, ImGui::GetColorU32(Util::Color::SecondaryText()), "Community Shaders Expanded");
+	for (size_t line = 0; line < titleLineCount; ++line) {
+		const auto& text = titleLines[line];
+		drawList->AddText(titleFont, titleFontSize, { centerX - text.width * .5f, brandTop + line * titleFontSize }, textColor, text.text.data(), text.text.data() + text.text.size());
+	}
+	drawList->AddText(ImGui::GetFont(), versionSize, { centerX - versionTextSize.x * .5f, brandTop + brandBlockHeight - versionTextSize.y }, textColor, title.c_str());
 	drawList->PopClipRect();
 
 	if (showSteamVRDockHandle) {

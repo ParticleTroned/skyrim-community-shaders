@@ -1,7 +1,9 @@
 #include "Menu/SettingsActions.h"
+#include "Menu/SurfaceOpacity.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -10,6 +12,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -75,17 +78,25 @@ struct Menu
 	struct Theme
 	{
 		bool UseMonochromeIcons = false;
+		MenuUI::SurfaceOpacity SurfaceOpacity;
 		struct
 		{
 			ImVec4 Text{ 1, 1, 1, 1 };
+			ImVec4 Background{ .12f, .24f, .36f, .4f };
 		} Palette;
 		struct
 		{
 			ImVec4 Warning{ 1, .6f, 0, 1 };
+			ImVec4 InfoColor{ .98f, .73f, .22f, 1 };
 		} StatusPalette;
 	} theme;
 	const Theme& GetTheme() const { return theme; }
 	bool HasUnsavedSettings() const { return false; }
+	enum class FontRole
+	{
+		Body
+	};
+	ImFont* GetFont(FontRole) const { return ImGui::GetFont(); }
 };
 #include "ui_escape.h"
 namespace globals
@@ -175,6 +186,11 @@ namespace Util
 	namespace Color
 	{
 		ImVec4 SecondaryText() { return { .7f, .7f, .7f, 1 }; }
+		ImVec4 WithAlpha(ImVec4 value, float alpha)
+		{
+			value.w = alpha;
+			return value;
+		}
 	}
 	struct DisableGuard
 	{
@@ -193,9 +209,24 @@ struct ThemeManager
 		static constexpr float DOCKED_ICON_SIZE_MULTIPLIER = 1.5f;
 		static constexpr float DOCKED_ICON_SPACING = 8;
 		static constexpr float DOCKED_RIGHT_MARGIN = 45;
+		static constexpr float HEADER_BASE_ICON_MULTIPLIER = 1.85f;
+		static constexpr float HEADER_BASE_TEXT_SCALE = 1.7f;
+		static constexpr float UNDOCKED_ICON_ITEM_SPACING = 6;
+		static constexpr float UNDOCKED_ICON_PADDING_REDUCTION = 4;
 	};
 };
-#include "ui_docked_icon_size.h"
+constexpr float kHeaderActionIconScale = .75f;
+#include "ui_header_backing.h"
+#include "ui_header_right_inset.h"
+#include "ui_header_sizes.h"
+namespace Plugin
+{
+	constexpr std::string_view DISPLAY_NAME = "Community Shaders Expanded (CSX)";
+}
+struct PerformanceTuningRenderer
+{
+	static bool HasActiveMeasurements() { return false; }
+};
 struct MenuHeaderRenderer
 {
 	struct ActionIcon
@@ -204,7 +235,8 @@ struct MenuHeaderRenderer
 		{
 			Texture,
 			Save,
-			Camera
+			Camera,
+			Sidebar
 		};
 		const char* id;
 		const char* flashId;
@@ -217,10 +249,32 @@ struct MenuHeaderRenderer
 	static void DrawActionButton(const ActionIcon&, ImVec2, ImVec2, float = 0);
 	static const char* GetScreenshotBlockReason() { return nullptr; }
 	static void RenderDockedIcons(const std::vector<ActionIcon>&, float);
-	static void DrawActionIcon(ImDrawList*, const ActionIcon&, ImVec2, ImVec2, ImU32) {}
+	static void RenderStableHeader(const std::string&, const std::vector<ActionIcon>&, float, bool = false, ImGuiID = 0);
+	static std::array<ActionIcon, 3> NavigationIcons()
+	{
+		return { ActionIcon{ "Home", nullptr, nullptr, "Home", [] {} },
+			ActionIcon{ "Search", nullptr, nullptr, "Search", [] {} },
+			ActionIcon{ "Sidebar", nullptr, nullptr, "Sidebar", [] {}, ActionIcon::Glyph::Sidebar } };
+	}
+	struct DrawnIcon
+	{
+		ImRect bounds;
+		ImU32 tint;
+	};
+	static inline std::vector<DrawnIcon> drawnIcons;
+	static void DrawActionIcon(ImDrawList*, const ActionIcon&, ImVec2, ImVec2, ImU32 tint)
+	{
+		drawnIcons.push_back({ GImGui->LastItemData.Rect, tint });
+	}
+	static void RenderSteamVRDockHandle(ImGuiID)
+	{
+		ImGui::Dummy({ GetSteamVRDockHandleSize(), GetSteamVRDockHandleSize() });
+		drawnIcons.push_back({ { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() }, IM_COL32_WHITE });
+	}
 };
 #include "ui_docked_header.h"
 #include "ui_header_button.h"
+#include "ui_stable_header.h"
 
 static void CheckPose()
 {
@@ -277,6 +331,80 @@ static void CheckEscape()
 	Require(menu.ConsumeNestedEscape(false, true), "closed popup retains release consumption");
 	ImGui::End();
 	ImGui::Render();
+}
+
+static void CheckStableHeaderLayout()
+{
+	const auto originalDisplay = ImGui::GetIO().DisplaySize;
+	const float originalScale = ImGui::GetStyle().FontScaleMain;
+	ImGui::GetIO().DisplaySize = { 2000, 1600 };
+	const std::vector<MenuHeaderRenderer::ActionIcon> actions{
+		{ "Save", nullptr, nullptr, "Save", [] {} }, { "Load", nullptr, nullptr, "Load", [] {} },
+		{ "Camera", nullptr, nullptr, "Camera", [] {}, MenuHeaderRenderer::ActionIcon::Glyph::Camera },
+		{ "Close", nullptr, nullptr, "Close", [] {} }
+	};
+	for (const float scale : { 1.0f, 1.8f }) {
+		ImGui::GetStyle().FontScaleMain = scale;
+		for (const float width : { 400.0f, 640.0f, 1800.0f }) {
+			for (const bool dockHandle : { false, true }) {
+				for (const float opacity : { 0.0f, 1.0f }) {
+					globals::menu->theme.SurfaceOpacity.Header = opacity;
+					for (int frame = 0; frame < 2; ++frame) {
+						ImGui::NewFrame();
+						ImGui::SetNextWindowPos({ 0, 0 });
+						ImGui::SetNextWindowSize({ width, 1200 });
+						ImGui::Begin("Stable header", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar);
+						const float expectedCenter = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x * .5f;
+						MenuHeaderRenderer::drawnIcons.clear();
+						MenuHeaderRenderer::RenderStableHeader("CSX 3.21.1-VR", actions, 1, dockHandle);
+						const auto& icons = MenuHeaderRenderer::drawnIcons;
+						Require(icons.size() == (dockHandle ? 8 : 7), "every header action remains available");
+						for (size_t i = 0; i < icons.size(); ++i) {
+							Require(icons[i].tint == IM_COL32_WHITE, "enabled header actions stay solid white at every surface opacity");
+							Require(icons[i].bounds.Min.x >= 0 && icons[i].bounds.Max.x <= width, "header actions stay within the window");
+							for (size_t j = 0; j < i; ++j)
+								Require(!icons[i].bounds.Overlaps(icons[j].bounds), "compact header action groups cannot overlap");
+						}
+						const auto gold = ImGui::GetColorU32(globals::menu->theme.StatusPalette.InfoColor);
+						const auto backing = ImGui::GetColorU32(Util::Color::WithAlpha(globals::menu->theme.Palette.Background, 1));
+						const auto& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+						std::vector<ImRect> glyphs;
+						bool hasBacking = false;
+						for (int i = 0; i < vertices.Size; ++i) {
+							hasBacking |= vertices[i].col == backing;
+							if (vertices[i].col != gold || i + 3 >= vertices.Size)
+								continue;
+							ImRect glyph(vertices[i].pos, vertices[i].pos);
+							for (int corner = 1; corner < 4; ++corner)
+								glyph.Add(vertices[++i].pos);
+							glyphs.push_back(glyph);
+						}
+						Require(hasBacking == (opacity > 0), "header backing endpoints affect only the surface");
+						std::sort(glyphs.begin(), glyphs.end(), [](const ImRect& a, const ImRect& b) { return a.Min.y < b.Min.y; });
+						std::vector<ImRect> lines;
+						for (const auto& glyph : glyphs) {
+							if (lines.empty() || glyph.Min.y > lines.back().Max.y)
+								lines.push_back(glyph);
+							else
+								lines.back().Add(glyph);
+						}
+						Require(lines.size() >= 2, "title and version both render in gold");
+						for (const auto& line : lines) {
+							Require(std::abs(line.GetCenter().x - expectedCenter) <= ImGui::GetFontSize() * .15f,
+								"heading lines and version share the header center");
+							for (const auto& icon : icons)
+								Require(!line.Overlaps(icon.bounds), "branding cannot overlap navigation or actions");
+						}
+						ImGui::End();
+						ImGui::Render();
+					}
+				}
+			}
+		}
+	}
+	globals::menu->theme.SurfaceOpacity = {};
+	ImGui::GetStyle().FontScaleMain = originalScale;
+	ImGui::GetIO().DisplaySize = originalDisplay;
 }
 
 static void CheckHeader()
@@ -473,6 +601,7 @@ int main()
 		frameIO.Fonts->Build();
 		CheckEscape();
 		CheckHeader();
+		CheckStableHeaderLayout();
 		frameIO.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 		CheckRealDockedHeader();
 		ImGui::DestroyContext();

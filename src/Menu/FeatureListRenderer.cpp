@@ -796,7 +796,13 @@ void FeatureListRenderer::RenderFeatureList(
 	const std::function<void()>& drawGeneralSettings,
 	const std::function<void()>& drawAdvancedSettings)
 {
-	ImGui::BeginChild("Menus Table", ImVec2(0, -footerHeight));
+	{
+		auto background = ImGui::GetStyleColorVec4(ImGuiCol_ChildBg);
+		background.w = MenuUI::SurfaceOpacity::Resolve(globals::menu->GetTheme().SurfaceOpacity.Content, background.w);
+		ImGui::PushStyleColor(ImGuiCol_ChildBg, background);
+		const SKSE::stl::scope_exit restoreBackground([] { ImGui::PopStyleColor(); });
+		ImGui::BeginChild("Menus Table", ImVec2(0, -footerHeight));
+	}
 	if (auto* feature = MenuUI::PerformancePage::EditedFeature()) {
 		DrawMenuVisitor{ pendingFeatureSelection }(feature);
 		ImGui::EndChild();

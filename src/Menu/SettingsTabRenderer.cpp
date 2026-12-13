@@ -1145,6 +1145,27 @@ void SettingsTabRenderer::RenderStylingTab()
 	ImGui::Text("Effective zoom: %.0f%%", ImGui::GetStyle().FontScaleMain * 100.0f);
 	Util::AddTooltip("Zoom is limited to keep the menu usable on the current display. Zero on the slider means 100%.");
 
+	MenuUI::SectionHeading("Menu transparency");
+	const auto transparency = [&](const char* label, float& opacity, float inherited, const char* help) {
+		float percent = (1.0f - MenuUI::SurfaceOpacity::Resolve(opacity, inherited)) * 100.0f;
+		if (Util::Widgets::SliderFloat(label, &percent, 0.0f, 100.0f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp)) {
+			opacity = 1.0f - percent / 100.0f;
+			globals::menu->RequestThemeDirtyCheck();
+		}
+		Util::AddTooltip(help);
+	};
+	transparency("Header transparency", themeSettings.SurfaceOpacity.Header, 0.0f,
+		"Top header backing, or its button strip when docked. 0% is solid; 100% adds no backing. Text and icons stay clear.");
+	transparency("Background transparency", themeSettings.SurfaceOpacity.Background, themeSettings.Palette.Background.w,
+		"Main menu background. 0% is solid; 100% is transparent. Header and content backing remain separate layers.");
+	transparency("Content transparency", themeSettings.SurfaceOpacity.Content, themeSettings.Palette.Background.w,
+		"Darker navigation and settings area over the menu background. 0% is solid; 100% removes this layer. Controls stay visible.");
+	if (ImGui::Button("Reset transparency")) {
+		themeSettings.SurfaceOpacity = {};
+		globals::menu->RequestThemeDirtyCheck();
+	}
+	Util::AddTooltip("Restore the current theme's background and content opacity, with no extra header backing. Save with Save Theme.");
+
 	MenuUI::SectionHeading("Layout");
 
 	Util::Widgets::SliderFloat2("Window Padding", (float*)&style.WindowPadding, 0.0f, 20.0f, "%.0f");

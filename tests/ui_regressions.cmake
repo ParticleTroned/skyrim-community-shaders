@@ -6,6 +6,9 @@ endforeach()
 foreach(name IN ITEMS wand_types wand_pose vr_runtime_state vr_trigger_release vr_input_mappings vr_navigation_release vr_scroll_types vr_scroll_refresh vr_scroll_poll vr_cursor_delta vr_scroll vr_input_release escape input_queue input_queue_finish input_queue_push markers editor_serialization editor_persistence editor_settings header_button docked_icon_size docked_header theme_save atomic_write filename blur_initialization blur_lifecycle)
     list(APPEND _ui_regression_headers "${_ui_regression_dir}/ui_${name}.h")
 endforeach()
+foreach(name IN ITEMS header_backing header_sizes header_right_inset stable_header)
+    list(APPEND _ui_regression_headers "${_ui_regression_dir}/ui_${name}.h")
+endforeach()
 add_custom_command(
     OUTPUT ${_ui_regression_headers}
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"

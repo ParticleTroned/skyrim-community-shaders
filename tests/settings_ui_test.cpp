@@ -16,6 +16,7 @@
 #include "Menu/SettingsNavigation.h"
 #include "Menu/SettingsPage.h"
 #include "Menu/SettingsSearch.h"
+#include "Menu/SurfaceOpacity.h"
 #include "Menu/ThemePalette.h"
 #include "PresetCompatibility.h"
 #include "Presets/SettingsDomains.h"
@@ -979,6 +980,37 @@ void key(ImGuiKey keyCode, const std::function<void()>& draw)
 int main()
 {
 	try {
+		{
+			using MenuUI::SurfaceOpacity;
+			const auto defaults = json::object().get<SurfaceOpacity>();
+			require(SurfaceOpacity::Resolve(defaults.Header, 0) == 0 &&
+						SurfaceOpacity::Resolve(defaults.Background, .4f) == .4f &&
+						SurfaceOpacity::Resolve(defaults.Content, .4f) == .4f,
+				"old themes preserve each background layer's appearance");
+			auto opacity = defaults;
+			require(opacity.Apply({ { "Header", .75 }, { "Background", 0 }, { "Content", 1 } }), "accept independent transparency endpoints");
+			const json saved = opacity;
+			require(json(saved.get<SurfaceOpacity>()) == saved, "surface opacity survives a theme round trip");
+			require(opacity.Apply({ { "Header", -1 } }) && opacity.Background == 0 && opacity.Content == 1,
+				"partial resets preserve the other layers");
+			const json before = opacity;
+			for (const json invalid : { json{ { "Header", .5 }, { "Content", 2 } }, json{ { "Header", -.5 } },
+					 json{ { "Header", "0.5" } }, json{ { "Unknown", 0 } }, json{ { "Header", nullptr } },
+					 json{ { "Header", std::numeric_limits<double>::quiet_NaN() } },
+					 json{ { "Content", std::numeric_limits<double>::infinity() } }, json::array() }) {
+				require(!opacity.Apply(invalid) && json(opacity) == before, "invalid opacity patches leave every layer unchanged");
+				bool rejected = false;
+				try {
+					(void)invalid.get<SurfaceOpacity>();
+				} catch (const std::invalid_argument&) {
+					rejected = true;
+				}
+				require(rejected, "invalid theme opacity is rejected before publication");
+			}
+			require(SurfaceOpacity::Resolve(std::numeric_limits<float>::quiet_NaN(), .4f) == .4f &&
+						SurfaceOpacity::Resolve(2, 0) == 1 && SurfaceOpacity::Resolve(-1, -2) == 0,
+				"draw-time opacity stays finite and bounded");
+		}
 		{
 			using Action = MenuUI::GlobalSettingsAction;
 			const std::string defaultHelp = MenuUI::GetGlobalSettingsActionHelp(Action::Save);

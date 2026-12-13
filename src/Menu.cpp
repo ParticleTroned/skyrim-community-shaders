@@ -165,6 +165,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShowFooter,
 	TooltipHoverDelay,
 	BackgroundBlurEnabled,
+	SurfaceOpacity,
 	ScrollbarOpacity,
 	Palette,
 	StatusPalette,
@@ -1242,6 +1243,7 @@ void Menu::DrawSettings()
 	}
 
 	bool keepOpen = IsEnabled;
+	ImGui::SetNextWindowBgAlpha(MenuUI::SurfaceOpacity::Resolve(settings.Theme.SurfaceOpacity.Background, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).w));
 	const bool contentsVisible = [&] {
 		// A saved theme minimum must not override the viewport-bounded constraints.
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, minimumWindowSize);
@@ -1261,12 +1263,10 @@ void Menu::DrawSettings()
 		const float uiScale = ImGui::GetStyle().FontScaleMain;
 		// Header action glyphs do not depend on optional icon textures.
 		const bool canShowIcons = settings.Theme.ShowActionIcons;
-		bool showLogo = uiIcons.logo.texture != nullptr;
 
 		// Render header using extracted component
 		MenuHeaderRenderer::RenderHeader(
 			isDocked,
-			showLogo,
 			canShowIcons,
 			uiScale,
 			uiIcons,

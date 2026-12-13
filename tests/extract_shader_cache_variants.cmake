@@ -81,8 +81,13 @@ extract_between(
     "shader_category_prewarm.h"
 )
 extract_between(
+    "${_upscaling}" "\tNeuralRendering::CharacterSettings BuildConfiguredCharacterSettings("
+    "\n\tNeuralRendering::CharacterSettings BuildCharacterSettings("
+    "shader_category_configured.h"
+)
+extract_between(
     "${_upscaling}" "bool Upscaling::NeedsCharacterCategoryShaders() const"
-    "\nbool Upscaling::IsCharacterNeuralRenderingRouteConfigured() const"
+    "\nbool Upscaling::IsCharacterNeuralRenderingRouteRequested() const"
     "shader_category_demand.h"
 )
 

@@ -8,6 +8,7 @@ foreach(
     ITEMS
         shader_category_flag.h
         shader_category_prewarm.h
+        shader_category_configured.h
         shader_category_demand.h
         shader_pbr_lighting_flags.h
         shader_pbr_utility_flags.h
@@ -50,25 +51,17 @@ add_custom_command(
         tests/extract_source_region.cmake
     VERBATIM
 )
-add_controller_test(
-    shader_cache_variants_test
-    ShaderCacheVariants
-    tests/shader_cache_variants_test.cpp
-)
-target_sources(shader_cache_variants_test PRIVATE ${_shader_variants_headers})
-target_include_directories(
-    shader_cache_variants_test
-    PRIVATE "${_shader_variants_dir}"
-)
-target_link_libraries(
-    shader_cache_variants_test
-    PRIVATE unordered_dense::unordered_dense
-)
-target_compile_definitions(
-    shader_cache_variants_test
-    PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
-)
-set_tests_properties(ShaderCacheVariants PROPERTIES TIMEOUT 30)
+foreach(_variant IN ITEMS "" "_devbench")
+    set(_target "shader_cache_variants${_variant}_test")
+    set(_test "ShaderCacheVariants${_variant}")
+    add_controller_test(${_target} ${_test} tests/shader_cache_variants_test.cpp)
+    target_sources(${_target} PRIVATE ${_shader_variants_headers})
+    target_include_directories(${_target} PRIVATE "${_shader_variants_dir}")
+    target_link_libraries(${_target} PRIVATE unordered_dense::unordered_dense nlohmann_json::nlohmann_json)
+    target_compile_definitions(${_target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+    set_tests_properties(${_test} PROPERTIES TIMEOUT 30)
+endforeach()
+target_compile_definitions(shader_cache_variants_devbench_test PRIVATE DEVBENCH_BRIDGE_ENABLED)
 
 set(_category_fallback_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/category-fallback")
 set(_category_fallback_headers)

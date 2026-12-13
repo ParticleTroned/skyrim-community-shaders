@@ -1,9 +1,11 @@
 #include "Features/DetailMapsPolicy.h"
-#include "Features/Upscaling/NeuralRendering/CharacterSettings.h"
+#include "Features/Upscaling/NeuralRendering/CharacterSettingsJson.h"
+#include "Features/Upscaling/NeuralRendering/PipelinePolicy.h"
 #include "ShaderCompilationEstimate.h"
 #include "ShaderCompilationSchedulingPolicy.h"
 #include "Utils/RetiredShader.h"
 #include "Utils/ShaderTrackingKeyCache.h"
+#include "character_settings_fixture.h"
 #include <Windows.h>
 #include <ankerl/unordered_dense.h>
 
@@ -287,23 +289,40 @@ namespace SIE
 
 struct Upscaling
 {
+	struct Settings : TestFixtures::FlatCharacterSettings
+	{
+		bool foveatedPeripheryMaskVisualization = false;
+		bool neuralCharacterCurrentContextEnabled = false;
+		bool neuralCharacterGpuMaskSupportEnabled = false;
+	};
 	bool loaded = true;
-	struct
-	{
-		bool neuralRenderingEnabled = false;
-		bool neuralCharacterRenderingEnabled = false;
-		bool neuralCharacterSceneStrengthsEnabled = false;
-		bool neuralCharacterVisualIsolationEnabled = false;
-	} settings;
+	Settings settings;
+	uint32_t frame = 0;
+	mutable unsigned policyResolutions = 0;
+	mutable NeuralRendering::CharacterCategoryFramePolicy framePolicy;
 	bool NeedsCharacterCategoryShaders() const;
-	NeuralRendering::CharacterSettings GetCharacterNeuralRenderingSettings() const
+	bool IsCharacterNeuralRenderingRouteConfigured() const;
+	enum class UpscaleMethod
 	{
-		NeuralRendering::CharacterSettings policy;
-		policy.enabled = settings.neuralCharacterRenderingEnabled;
-		policy.sceneStrengthsEnabled = settings.neuralCharacterSceneStrengthsEnabled;
-		return policy;
-	}
+		kDLSS,
+		kFSR
+	};
+	bool IsNeuralRenderingRequested() const { return true; }
+	NeuralRendering::RenderingMode GetNeuralRenderingMode() const { return NeuralRendering::RenderingMode::FullResolution; }
+	UpscaleMethod GetRuntimeUpscaleMethod() const { return UpscaleMethod::kDLSS; }
+	bool IsFoveatedVendorDispatchEnabled(UpscaleMethod) const { return false; }
+	bool IsNeuralRenderingFrameGenerationBlocked() const { return false; }
+	NeuralRendering::CharacterSettings GetCharacterNeuralRenderingSettings() const;
 };
+namespace
+{
+#include "shader_category_configured.h"
+}
+NeuralRendering::CharacterSettings Upscaling::GetCharacterNeuralRenderingSettings() const
+{
+	++policyResolutions;
+	return framePolicy.Resolve(frame, BuildConfiguredCharacterSettings(settings));
+}
 #include "shader_category_demand.h"
 
 namespace globals::features
@@ -804,7 +823,15 @@ namespace
 			upscaling.settings.neuralCharacterSceneStrengthsEnabled = (mode & 8) != 0;
 			upscaling.settings.neuralCharacterVisualIsolationEnabled = (mode & 16) != 0;
 			const bool expected = mode == 23 || mode == 27 || mode == 31;
+			NeuralRendering::CharacterSettings priorSettings;
+			priorSettings.enabled = !expected;
+			std::ignore = upscaling.framePolicy.Resolve(upscaling.frame, priorSettings);
 			Require(upscaling.NeedsCharacterCategoryShaders() == expected);
+			Require(upscaling.policyResolutions == 0);
+			Require(upscaling.GetCharacterNeuralRenderingSettings().enabled == !expected);
+			Require(upscaling.IsCharacterNeuralRenderingRouteConfigured() ==
+					(upscaling.loaded && upscaling.settings.neuralRenderingEnabled &&
+						upscaling.settings.neuralCharacterVisualIsolationEnabled && !expected));
 			for (const auto type : { RE::BSShader::Lighting, RE::BSShader::Grass,
 					 RE::BSShader::DistantTree, RE::BSShader::Sky, RE::BSShader::Effect, RE::BSShader::ImageSpace }) {
 				RE::BSShader shader;
@@ -823,6 +850,71 @@ namespace
 					globals::shaderCache = nullptr;
 				}
 			}
+		}
+	}
+
+	void TestCategoryPrewarmNormalization()
+	{
+		Upscaling upscaling;
+		auto& settings = upscaling.settings;
+		settings.neuralRenderingEnabled = true;
+		settings.neuralCharacterSceneStrengthsEnabled = true;
+		settings.neuralCharacterFacesEnabled = true;
+		settings.neuralCharacterSkinEnabled = false;
+		settings.neuralCharacterHairEnabled = false;
+		settings.neuralCharacterArmorEnabled = false;
+		settings.neuralCharacterWeaponsEnabled = false;
+		for (const float strength : { 1.0f, 2.0f, std::numeric_limits<float>::quiet_NaN(),
+				 std::numeric_limits<float>::infinity() }) {
+			settings.neuralCharacterFaceStrength = strength;
+			Require(!upscaling.NeedsCharacterCategoryShaders());
+		}
+		settings.neuralCharacterFaceStrength = 0.5f;
+		Require(upscaling.NeedsCharacterCategoryShaders());
+		settings.neuralCharacterFacesEnabled = false;
+		Require(!upscaling.NeedsCharacterCategoryShaders());
+		settings.neuralCharacterDebugView = UINT32_MAX;
+		settings.neuralCharacterMaskTestMode = UINT32_MAX;
+		Require(!upscaling.NeedsCharacterCategoryShaders());
+		settings.neuralCharacterDebugView = static_cast<uint32_t>(NeuralRendering::CharacterDebugView::CharacterMask);
+		settings.neuralCharacterMaskTestMode = 0;
+		Require(upscaling.NeedsCharacterCategoryShaders() == NeuralRendering::kDevelopmentDiagnostics);
+		Require(upscaling.policyResolutions == 0);
+	}
+
+	void TestGrassPrewarmAfterSettingsLoad()
+	{
+		for (bool background : { false, true }) {
+			Upscaling upscaling;
+			Require(!NeuralRendering::IsCharacterMaskActive(upscaling.GetCharacterNeuralRenderingSettings()));
+			upscaling.settings.neuralRenderingEnabled = true;
+			upscaling.settings.neuralCharacterRenderingEnabled = true;
+			upscaling.settings.neuralCharacterVisualIsolationEnabled = true;
+			RE::BSShader grass;
+			grass.shaderType.value = RE::BSShader::Grass;
+			ShaderCache cache;
+			globals::shaderCache = &cache;
+			cache.backgroundCompilation = background;
+			const auto category = ShaderCache::GetCharacterCategoryFlag(RE::BSShader::Grass);
+			for (const uint32_t descriptor : { 1u, 0x10001u }) {
+				cache.PrewarmDeferredPixelShaders(grass, descriptor, upscaling.NeedsCharacterCategoryShaders(), true);
+				if (!background) {
+					Require(cache.compilationSet.availableTasks.contains({ ShaderClass::Pixel, grass, descriptor }));
+					Require(cache.compilationSet.availableTasks.contains({ ShaderClass::Pixel, grass, descriptor | category }));
+				}
+			}
+			Require(cache.compilationSet.totalTasks == (background ? 0u : 4u));
+			Require(!NeuralRendering::IsCharacterMaskActive(upscaling.GetCharacterNeuralRenderingSettings()));
+			Require(!upscaling.IsCharacterNeuralRenderingRouteConfigured());
+			++upscaling.frame;
+			Require(NeuralRendering::IsCharacterMaskActive(upscaling.GetCharacterNeuralRenderingSettings()));
+			Require(upscaling.IsCharacterNeuralRenderingRouteConfigured());
+			if (!background) {
+				for (const uint32_t descriptor : { 1u, 0x10001u })
+					cache.GetPixelShader(grass, descriptor | category, ShaderCache::PixelShaderLookup::Draw);
+				Require(cache.compilationSet.totalTasks == 4);
+			}
+			globals::shaderCache = nullptr;
 		}
 	}
 
@@ -983,6 +1075,8 @@ int main()
 		TestUntruncatedTypeEpoch();
 		TestCategoryVariantIdentity();
 		TestCategoryPrewarm();
+		TestCategoryPrewarmNormalization();
+		TestGrassPrewarmAfterSettingsLoad();
 		TestPBRBackgroundAdmission();
 		TestPBRDetailPrewarming();
 		std::cout << "Shader cache variant checks passed\n";

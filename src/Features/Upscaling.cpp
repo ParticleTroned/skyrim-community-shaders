@@ -5261,9 +5261,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		};
 	}
 
-	NeuralRendering::CharacterSettings BuildCharacterSettings(
-		const Upscaling::Settings& a_settings,
-		std::uint32_t a_sourceFrame = std::numeric_limits<std::uint32_t>::max()) noexcept
+	NeuralRendering::CharacterSettings BuildConfiguredCharacterSettings(const Upscaling::Settings& a_settings) noexcept
 	{
 		auto policy = NeuralRendering::GetUpscalingCharacterSettings(a_settings);
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -5273,7 +5271,14 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		NeuralRendering::SanitizeCharacterSettings(policy);
 		policy.enabled = policy.enabled && a_settings.neuralRenderingEnabled;
 		policy.sceneStrengthsEnabled = policy.sceneStrengthsEnabled && a_settings.neuralRenderingEnabled;
-		policy = NeuralRendering::ResolveCharacterScopeSettings(policy);
+		return NeuralRendering::ResolveCharacterScopeSettings(policy);
+	}
+
+	NeuralRendering::CharacterSettings BuildCharacterSettings(
+		const Upscaling::Settings& a_settings,
+		std::uint32_t a_sourceFrame = std::numeric_limits<std::uint32_t>::max()) noexcept
+	{
+		const auto policy = BuildConfiguredCharacterSettings(a_settings);
 		const auto frame = a_sourceFrame != std::numeric_limits<std::uint32_t>::max() ?
 		                       a_sourceFrame :
 		                   globals::state ? globals::state->frameCount :
@@ -23481,14 +23486,18 @@ void Upscaling::UpdateVRStartupMainMenuRenderState()
 
 bool Upscaling::NeedsCharacterCategoryShaders() const
 {
+	// Startup settings can change before the frame-frozen render policy advances.
 	return loaded && settings.neuralRenderingEnabled &&
 	       settings.neuralCharacterVisualIsolationEnabled &&
-	       NeuralRendering::IsCharacterMaskActive(GetCharacterNeuralRenderingSettings());
+	       NeuralRendering::IsCharacterMaskActive(BuildConfiguredCharacterSettings(settings));
 }
 
 bool Upscaling::IsCharacterNeuralRenderingRouteConfigured() const
 {
-	return NeedsCharacterCategoryShaders() && IsNeuralRenderingRequested() &&
+	return loaded && settings.neuralRenderingEnabled &&
+	       settings.neuralCharacterVisualIsolationEnabled &&
+	       NeuralRendering::IsCharacterMaskActive(GetCharacterNeuralRenderingSettings()) &&
+	       IsNeuralRenderingRequested() &&
 	       (NeuralRendering::UsesIndependentFinalLdrInputs(GetNeuralRenderingMode(), GetRuntimeUpscaleMethod() == UpscaleMethod::kFSR) ||
 			   (GetRuntimeUpscaleMethod() == UpscaleMethod::kDLSS &&
 				   (GetNeuralRenderingMode() == NeuralRendering::RenderingMode::ReducedResolution || IsFoveatedVendorDispatchEnabled(UpscaleMethod::kDLSS)))) &&

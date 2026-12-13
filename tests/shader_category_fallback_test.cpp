@@ -51,7 +51,7 @@ namespace RE
 				void* buffer = nullptr;
 			};
 			std::array<ConstantBuffer, 3> constantBuffers{};
-			std::array<int, 3> constantTable{ 0, 1, 4 };
+			std::array<int, 6> constantTable{ 0, 1, 4, 8, 12, 16 };
 		};
 	}
 	struct BSShader
@@ -597,7 +597,7 @@ namespace ShaderConstants::GrassPS
 {
 	struct Constants
 	{
-		unsigned PBRFlags = 0, PBRParams1 = 1, PBRParams2 = 2;
+		unsigned PBRFlags = 0, PBRParams1 = 1, PBRParams2 = 2, PBRParams3 = 3, PBRParams4 = 4, PBRParams5 = 5;
 	};
 	Constants Get() { return {}; }
 }

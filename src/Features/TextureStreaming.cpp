@@ -847,7 +847,7 @@ struct TextureStreaming::State
 	StreamingTextures::WorkSchedule workSchedule;
 	std::size_t learningRemaining = 0;
 	std::uint32_t worldStart = 0, lastFrame = UINT32_MAX;
-	bool paused = false, reading = false;
+	bool paused = false, worldLoading = false, resumeDemandPending = false, reading = false;
 	std::unordered_map<std::uint64_t, Record> records;
 	std::unordered_set<std::uint64_t> reducedRecords;
 	std::uint64_t selectionCursor = 0, reducedCursor = 0, pruneCursor = 0;
@@ -1639,7 +1639,7 @@ std::optional<StreamingTextures::RestorationPriority> TextureStreaming::State::E
 		Defer(Block::PriorityWork, record);
 		return std::nullopt;
 	}
-	if (!refill && (!inventoryReady || now - record.stableSince < Policy::StableDemandMs)) {
+	if (!refill && (!inventoryReady || !Policy::ReductionSettled(now, record.stableSince, memory, options.reserveMiB * Policy::MiB, pressure.conserving))) {
 		Defer(!inventoryReady ? Block::InventoryIncomplete : Block::DemandSettling, record);
 		return std::nullopt;
 	}
@@ -2562,9 +2562,10 @@ void TextureStreaming::State::Tick()
 			static_cast<double>(memory.pendingBytes) / Policy::MiB, enabled, blocked);
 	}
 	UpdatePressureDiagnostics(now);
-	const bool lifecycleChanged = start != worldStart || blocked != paused || deviceGeneration != memory.generation;
+	const bool inventoryChanged = start != worldStart || loading != worldLoading || deviceGeneration != memory.generation;
+	const bool lifecycleChanged = inventoryChanged || blocked != paused;
 	// Active work includes pending loads, reduced textures and GPU retirement.
-	if (enabled && !blocked && !lifecycleChanged && workSchedule.mode != StreamingTextures::InventoryWork::Active &&
+	if (enabled && !blocked && !lifecycleChanged && !resumeDemandPending && workSchedule.mode != StreamingTextures::InventoryWork::Active &&
 		frontier.empty() && !learningRemaining && !workSchedule.Due(now) && InventoryMode() == workSchedule.mode)
 		return;
 	Util::RendererOwnership owner(Util::GetRendererContextLock(globals::game::renderer, globals::d3d::context));
@@ -2573,12 +2574,18 @@ void TextureStreaming::State::Tick()
 	const StreamingTextures::MaterialDemandCache::Update cacheScope(materialDemand);
 	AdoptLoads();
 	ScanPreviews();
-	if (paused && !blocked)
+	if (paused && !blocked) {
+		// A recent sample can still describe the pre-relatch render size and bias.
+		demand = {};
+		resumeDemandPending = true;
+		workSchedule.Resume(now);
 		detail = ReductionRequested() ? "Scanning textures for safe detail reductions" : "Monitoring GPU memory pressure";
+	}
 	if (lifecycleChanged) {
 		++epoch;
 		worldStart = start;
 		paused = blocked;
+		worldLoading = loading;
 		if (deviceGeneration && deviceGeneration != memory.generation) {
 #ifdef TRACY_SUPPORT
 			if (transaction)
@@ -2592,9 +2599,12 @@ void TextureStreaming::State::Tick()
 			reader.ClearCache();
 		}
 		deviceGeneration = memory.generation;
-		InvalidateInventory(GetTickCount64());
+		// Render-scale pauses change projected demand, not scene consumer ownership.
+		if (inventoryChanged)
+			InvalidateInventory(GetTickCount64());
 	}
 	if (blocked) {
+		workSchedule.Pause(now);
 		diagnostics.Defer(loading ? Block::WorldLoading : Block::Transition);
 		const bool previewWork = transaction && records.contains(transaction->payload.request.serial) && records.at(transaction->payload.request.serial).previewProtected;
 		if (transition || !previewWork) {
@@ -2613,6 +2623,16 @@ void TextureStreaming::State::Tick()
 	if (workSchedule.Update(inventoryWork, now))
 		InvalidateInventory(now);
 	ServiceTransaction();
+	if (enabled && resumeDemandPending) {
+		if (!demand.Fresh(frame, now)) {
+			workSchedule.Pause(now);
+			diagnostics.Defer(Block::Transition);
+			detail = "Waiting for current world texture demand";
+			return;
+		}
+		workSchedule.Resume(now);
+		resumeDemandPending = false;
+	}
 	const bool activeUploadServiced = transaction.has_value();
 	const bool inventoryDue = !frontier.empty() || workSchedule.Due(now);
 	const bool fullSelection = inventoryWork == StreamingTextures::InventoryWork::Active || learningRemaining;
@@ -2762,8 +2782,8 @@ void TextureStreaming::CaptureWorldDemand(float mipBias)
 	demand = {};
 	const auto now = GetTickCount64();
 	const auto work = state->InventoryMode();
-	if (!state->workSchedule.NeedsDemand(work, now, state->learningRemaining,
-			work != StreamingTextures::InventoryWork::Learning || StreamingTextures::LoadHooks::NeedsLearningRefresh()))
+	if (!state->resumeDemandPending && !state->workSchedule.NeedsDemand(work, now, state->learningRemaining,
+										   work != StreamingTextures::InventoryWork::Learning || StreamingTextures::LoadHooks::NeedsLearningRefresh()))
 		return;
 	const auto& plan = globals::features::upscaling.GetRuntimeResolutionPlan();
 	if (plan.menuContextActive || plan.loadingMenuActive || globals::state->IsSaveLoadSafeModeActive())

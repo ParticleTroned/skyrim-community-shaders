@@ -278,10 +278,33 @@ void CheckConsumerRefreshSafety()
 	Require(!inventory.Ready(4) && !inventory.unverifiedConsumer, "Clearing inventory retained stale readiness");
 }
 
+void CheckPressureSettling()
+{
+	Memory::Snapshot memory;
+	memory.local.Budget = 8192 * P::MiB;
+	memory.local.CurrentUsage = 7680 * P::MiB;
+	memory.result = S_OK;
+	memory.sampledAtMs = 10000;
+	const auto reserve = 1024 * P::MiB;
+	Require(P::ReductionSettled(10000, 10000, memory, reserve, true), "Severe current pressure retained the settling delay");
+	Require(!P::ReductionSettled(10000, 10000, memory, reserve, false), "Inactive pressure accelerated a reduction");
+	Require(!P::ReductionSettled(10000, 10000, memory, 0, true), "Invalid reserve accelerated a reduction");
+	Require(!P::ReductionSettled(9999, 10000, memory, reserve, true), "Clock rollback bypassed settling");
+	Require(!P::ReductionSettled(10501, 10000, memory, reserve, true), "Stale pressure accelerated a reduction");
+	--memory.local.CurrentUsage;
+	Require(!P::ReductionSettled(10000, 10000, memory, reserve, true), "Pressure above the severe boundary bypassed settling");
+	memory.pendingBytes = 1;
+	Require(P::ReductionSettled(10000, 10000, memory, reserve, true), "Pending allocations were omitted from severe pressure");
+	memory.result = E_FAIL;
+	Require(!P::ReductionSettled(10000, 10000, memory, reserve, true), "Failed memory sampling accelerated a reduction");
+	Require(P::ReductionSettled(13000, 10000, memory, reserve, false), "Ordinary settled demand changed its three-second boundary");
+}
+
 int main()
 {
 	try {
 		CheckRestorationPolicies();
+		CheckPressureSettling();
 		CheckTextureCoverageOptions();
 		CheckConsumerOwnership();
 		CheckConsumerBufferReuse();

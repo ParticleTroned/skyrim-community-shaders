@@ -169,6 +169,38 @@ static void CheckWorkLimits()
 	Require(!schedule.DeferUnchangedActive(11000, 10, demand, 1, 1, &root, false), "Stable discovery hid unknown scene changes indefinitely");
 }
 
+static void CheckPausedInventoryTiming()
+{
+	WorkSchedule schedule;
+	schedule.Update(InventoryWork::Active, 1000);
+	schedule.Begin(1000);
+	schedule.Pause(1100);
+	schedule.Pause(2100);
+	schedule.Resume(21100);
+	Require(schedule.running && schedule.startedAtMs == 21000 && schedule.Due(21100),
+		"Repeated pause lost progress or restarted the pause clock");
+	schedule.Complete(21200);
+	Require(schedule.lastDurationMs == 200 && schedule.nextScanMs == 21450,
+		"Render pause counted as inventory work and delayed discovery");
+	schedule.Pause(21300);
+	schedule.Resume(21350);
+	Require(schedule.Due(21350), "An idle resumption retained its discovery delay");
+	schedule.Begin(22000);
+	schedule.Pause(22100);
+	schedule.Resume(22050);
+	schedule.Complete(22100);
+	Require(schedule.lastDurationMs == 50, "Clock rollback underflowed resumed scan timing");
+	schedule.Begin(UINT64_MAX - 1000);
+	schedule.Pause(UINT64_MAX - 900);
+	schedule.Resume(UINT64_MAX - 10);
+	Require(schedule.startedAtMs == UINT64_MAX - 110, "Resume adjustment overflowed its time domain");
+	schedule.Reset(30000);
+	schedule.Begin(30000);
+	schedule.Resume(30100);
+	schedule.Complete(30200);
+	Require(schedule.lastDurationMs == 200, "Reset retained a pause from an earlier inventory");
+}
+
 int main()
 {
 	try {
@@ -176,6 +208,7 @@ int main()
 		CheckUnchangedPriorities();
 		CheckDemandReuse();
 		CheckWorkLimits();
+		CheckPausedInventoryTiming();
 		std::cout << "PASS: indexed ranking oracle, scoped demand reuse, work budgets and bounded stable discovery\n";
 		return 0;
 	} catch (const std::exception& error) {

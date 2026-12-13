@@ -85,6 +85,7 @@ namespace StreamingTextures
 		}
 		void Reset(std::uint64_t now) noexcept
 		{
+			pausedAtMs.reset();
 			learning.valid = false;
 			active.valid = false;
 			running = false;
@@ -93,12 +94,28 @@ namespace StreamingTextures
 			lastDurationMs = 0;
 			nextScanMs = now + (mode == InventoryWork::Learning ? LearningIntervalMs : 0);
 		}
+		/** Retain traversal progress without charging render pauses as inventory work. */
+		void Pause(std::uint64_t now) noexcept
+		{
+			if (!pausedAtMs)
+				pausedAtMs = now;
+		}
+		/** Refresh demand after a pause while preserving verified scene consumers. */
+		void Resume(std::uint64_t now) noexcept
+		{
+			if (running && pausedAtMs)
+				startedAtMs = now >= *pausedAtMs && *pausedAtMs >= startedAtMs ? startedAtMs + (now - *pausedAtMs) : now;
+			pausedAtMs.reset();
+			learning.valid = active.valid = false;
+			nextScanMs = std::min(nextScanMs, now);
+		}
 		[[nodiscard]] bool Due(std::uint64_t now) const noexcept
 		{
 			return mode != InventoryWork::Idle && (running || now < startedAtMs || now >= nextScanMs);
 		}
 		void Begin(std::uint64_t now) noexcept
 		{
+			pausedAtMs.reset();
 			running = true;
 			startedAtMs = now;
 		}
@@ -153,6 +170,7 @@ namespace StreamingTextures
 		}
 
 	private:
+		std::optional<std::uint64_t> pausedAtMs;
 		struct LearningCheckpoint
 		{
 			DemandContext demand;

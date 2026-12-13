@@ -506,6 +506,43 @@ void CheckRescanAndRejectedSources()
 	clockNow = savedClock;
 }
 
+void CheckMovingPressureReductions()
+{
+	using State = TextureStreaming::State;
+	const auto savedClock = clockNow;
+	State state;
+	state.pressure.conserving = true;
+	state.memory.local.CurrentUsage = state.memory.local.Budget - 512 * Policy::MiB;
+	auto& record = state.records[42];
+	for (const auto drop : { 1u, 2u, 3u, 1u, 2u }) {
+		clockNow += 100;
+		record.target = record.demand = drop;
+		const auto candidate = state.EvaluateCandidate(42, record, State::Selection::Full);
+		Require(candidate && record.candidateDrop == drop && record.stableSince == clockNow,
+			"Changing safe mip demand delayed reclamation under severe pressure");
+	}
+	record.consumers.unverifiedConsumer = true;
+	Require(!state.EvaluateCandidate(42, record, State::Selection::Full) && state.diagnostics.lastBlock == Block::InventoryIncomplete,
+		"Pressure bypassed shared-consumer verification");
+	record.consumers.unverifiedConsumer = false;
+	Memory::fits = false;
+	Require(!state.EvaluateCandidate(42, record, State::Selection::Full) && state.diagnostics.lastBlock == Block::ReplacementHeadroom,
+		"Pressure bypassed replacement peak admission");
+	Memory::fits = true;
+	record.admissionRetry = {};
+	state.memory.fresh = false;
+	Require(!state.EvaluateCandidate(42, record, State::Selection::Full) && state.diagnostics.lastBlock == Block::DemandSettling,
+		"Stale memory telemetry authorized accelerated reduction");
+	state.memory.fresh = true;
+	state.memory.local.CurrentUsage--;
+	Require(!state.EvaluateCandidate(42, record, State::Selection::Full) && state.diagnostics.lastBlock == Block::DemandSettling,
+		"Moderate pressure bypassed normal settling");
+	clockNow += Policy::StableDemandMs;
+	Require(state.EvaluateCandidate(42, record, State::Selection::Full).has_value(),
+		"Normal settling failed after pressure eased");
+	clockNow = savedClock;
+}
+
 int main()
 {
 	try {
@@ -516,6 +553,7 @@ int main()
 		CheckRetainedPriorities();
 		CheckExpandedAdmissions();
 		CheckRescanAndRejectedSources();
+		CheckMovingPressureReductions();
 		using State = TextureStreaming::State;
 		using Selection = State::Selection;
 		const auto unlimited = State::Deadline::max();

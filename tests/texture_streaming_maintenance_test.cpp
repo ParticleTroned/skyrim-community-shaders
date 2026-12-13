@@ -114,7 +114,7 @@ struct TextureStreaming
 			Full,
 			Preview
 		};
-		bool enabled = true, reading = false, paused = false, previewActive = false, firstPressureReductionPending = false;
+		bool enabled = true, reading = false, paused = false, worldLoading = false, resumeDemandPending = false, previewActive = false, firstPressureReductionPending = false;
 		struct
 		{
 			bool continuous = false, onPressure = true;
@@ -159,6 +159,7 @@ struct TextureStreaming
 		std::size_t learningRemaining = 0;
 		StreamingTextures::WorkSchedule workSchedule;
 		StreamingTextures::MaterialDemandCache materialDemand;
+		StreamingTextures::DemandContext demand;
 		StreamingTextures::FrameWorkBudget workBudget;
 		Policy::Pressure pressure;
 		Memory::Snapshot memory;
@@ -227,10 +228,15 @@ void Require(bool value, const char* reason)
 	if (!value)
 		throw std::runtime_error(reason);
 }
-void Frame(TextureStreaming::State& state, std::uint64_t advance = 16)
+void Frame(TextureStreaming::State& state, std::uint64_t advance = 16, bool captureDemand = true)
 {
 	clockMs += advance;
 	++globals::state->frameCount;
+	if (captureDemand) {
+		state.demand.eyeCount = 1;
+		state.demand.frame = globals::state->frameCount;
+		state.demand.sampledAtMs = clockMs;
+	}
 	state.Tick();
 }
 int main()
@@ -539,6 +545,52 @@ int main()
 		active.workSchedule.prioritizeInventory = true;
 		active.workSchedule.Reset(clockMs);
 		Require(!active.workSchedule.prioritizeInventory, "Inventory reset retained stale scheduling priority");
+		State relatch;
+		relatch.modes.continuous = true;
+		Frame(relatch);
+		relatch.frontier.push_back(1);
+		relatch.workSchedule.running = true;
+		const auto beforeRelatch = relatch.invalidated;
+		const auto verifiedScan = relatch.completeScan;
+		const auto beforeEpoch = relatch.epoch;
+		globals::features::upscaling.transition = true;
+		relatch.transaction.emplace();
+		Frame(relatch);
+		Require(relatch.paused && !relatch.transaction && relatch.epoch == beforeEpoch + 1 &&
+					relatch.invalidated == beforeRelatch && relatch.completeScan == verifiedScan && relatch.frontier.size() == 1,
+			"Render-only pause discarded consumer ownership or retained stale work");
+		Frame(relatch);
+		Require(relatch.epoch == beforeEpoch + 1 && relatch.invalidated == beforeRelatch,
+			"Continuing relatch repeatedly invalidated streaming");
+		globals::features::upscaling.transition = false;
+		const auto selectionsBeforeResume = relatch.fullSelections;
+		Frame(relatch);
+		Require(!relatch.paused && relatch.epoch == beforeEpoch + 2 && relatch.invalidated == beforeRelatch &&
+					relatch.resumeDemandPending && !relatch.demand.eyeCount && relatch.fullSelections == selectionsBeforeResume,
+			"Relatch completion used a demand sample from before its boundary");
+		const auto servicedBeforeDemand = relatch.serviced;
+		Frame(relatch, 16, false);
+		Require(relatch.resumeDemandPending && relatch.fullSelections == selectionsBeforeResume && relatch.serviced > servicedBeforeDemand,
+			"Missing post-relatch demand admitted selection or stranded GPU retirement");
+		Frame(relatch);
+		Require(!relatch.resumeDemandPending && relatch.invalidated == beforeRelatch &&
+					relatch.completeScan >= verifiedScan && relatch.fullSelectionsAtScan > selectionsBeforeResume,
+			"Fresh post-relatch demand failed to resume validated reduction selection");
+		globals::features::upscaling.transition = true;
+		Frame(relatch);
+		globals::state->loading = true;
+		Frame(relatch);
+		Require(relatch.worldLoading && relatch.invalidated == beforeRelatch + 1 && relatch.frontier.empty() && !relatch.completeScan,
+			"World loading inside a render pause retained the old scene inventory");
+		globals::state->loading = false;
+		Frame(relatch);
+		Require(!relatch.worldLoading && relatch.invalidated == beforeRelatch + 2,
+			"World load completion inside a render pause failed to refresh ownership");
+		globals::state->worldLoadTransitionStartFrame++;
+		Frame(relatch);
+		Require(relatch.invalidated == beforeRelatch + 3,
+			"A world generation change inside a render pause retained the old inventory");
+		globals::features::upscaling.transition = false;
 		std::cout << "PASS: production Tick idle/learning/pressure/cap/restore/preview/transition/device/frame gates and scan cadence\n";
 		return 0;
 	} catch (const std::exception& error) {

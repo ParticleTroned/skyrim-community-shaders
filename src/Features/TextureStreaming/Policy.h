@@ -37,6 +37,16 @@ namespace TextureStreamingPolicy
 	constexpr std::uint64_t HealthyWindowMs = 5000;
 	constexpr std::uint64_t MaximumSampleAgeMs = 500;
 	constexpr std::uint64_t AdmissionRetryMs = 1000, MaximumRestorationHoldMs = 30000;
+	/** Severe observed pressure skips settling, never inventory, demand or allocation checks. */
+	template <class Observation>
+	inline bool ReductionSettled(std::uint64_t now, std::uint64_t stableSince, const Observation& memory,
+		std::uint64_t reserve, bool conserving) noexcept
+	{
+		if (now < stableSince)
+			return false;
+		return now - stableSince >= StableDemandMs || (conserving && reserve && memory.Fresh(now) &&
+														  Util::TextureMemoryPolicy::Headroom(memory.local.Budget, memory.local.CurrentUsage, memory.pendingBytes) <= reserve / 2);
+	}
 	constexpr double UrgentRestoreRatio = 2.0;
 	/** Invalid projected demand must not authorize spending the preferred reserve. */
 	inline bool UrgentRestore(bool required, bool preview, double ratio) noexcept

@@ -4140,7 +4140,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 	[branch] if (inWorld && SharedData::extendedMaterialSettings.EnableShadows && parallaxShadowQuality > 0.0)
 	{
-#		if !defined(LANDSCAPE)
+#		if !defined(LANDSCAPE) && (defined(PARALLAX) || defined(EMAT_ENVMAP))
 		float3 dirLightDirectionTS = mul(refractedDirLightDirection, tbn).xyz;
 #		endif
 #		if defined(LANDSCAPE)
@@ -4167,6 +4167,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		elif defined(TRUE_PBR) && !defined(LODLANDSCAPE) && !defined(FACEGEN)
 		[branch] if (PBRParallax)
 		{
+			float3 dirLightDirectionTS = mul(refractedDirLightDirection, tbn).xyz;
 			float shadowFade = pbrParallaxShadowFade;
 #			if defined(VR)
 			shadowFade = ExtendedMaterials::GetVRParallaxShadowSizeFade(pbrParallaxShadowContext, dirLightDirectionTS);
@@ -4546,7 +4547,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			shadowComponent != 0.0 &&
 			parallaxShadowQuality > 0.0)
 		{
-#				if !defined(LANDSCAPE) || defined(PARALLAX)
+#				if defined(PARALLAX) || (!defined(LANDSCAPE) && defined(EMAT_ENVMAP))
 			float3 lightDirectionTS = normalize(mul(refractedLightDirection, tbn).xyz);
 #				endif
 #				if defined(PARALLAX)
@@ -4571,6 +4572,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #				elif defined(TRUE_PBR) && !defined(LODLANDSCAPE) && !defined(FACEGEN)
 			[branch] if (PBRParallax)
 			{
+				float3 lightDirectionTS = normalize(mul(refractedLightDirection, tbn).xyz);
 				float shadowFade = pbrParallaxShadowFade;
 #					if defined(VR)
 				shadowFade = ExtendedMaterials::GetVRParallaxShadowSizeFade(pbrParallaxShadowContext, lightDirectionTS);

@@ -16,6 +16,8 @@ namespace
 	bool activationPrompt = false;
 	bool presentationTail = false;
 	bool csMenu = false;
+	bool loadingPresentation = false;
+	bool loadingSubmitProtection = false;
 	uint32_t menuQueries = 0;
 	uint32_t tailQueries = 0;
 	uint32_t g_vrMenuSemanticEpochDepth = 0;
@@ -59,6 +61,12 @@ namespace
 	std::atomic_bool g_vrRaceSexMenuOpenFromEvent{ false };
 	bool IsMainMenuContextActive() { return false; }
 	bool IsLoadingMenuContextActive() { return false; }
+	bool IsVRLoadingPresentationContextActive(const globals::State*) { return loadingPresentation; }
+	template <class T>
+	bool IsVRLoadingSubmitProtectionContextActive(const T&, const globals::State*)
+	{
+		return loadingSubmitProtection;
+	}
 	bool IsSkyrimMenuPresentationContextActive(const void*)
 	{
 		++menuQueries;
@@ -91,6 +99,10 @@ namespace logger
 
 struct Upscaling
 {
+	enum class NeuralStereoFallbackReason
+	{
+		SubmitPresentationGate
+	};
 	static constexpr size_t kVRMenuTransactionMaxEpochs = 32;
 #include "vr_menu_transaction_under_test.h"
 	struct Texture
@@ -148,7 +160,53 @@ struct Upscaling
 	void NotifyVRMenuPresentationContextChange(const char*);
 	void ConsumeVRMenuPresentationContextChange(uint32_t);
 	bool SealVRMenuFrameTransaction(uint32_t);
+	bool CanPresentVRMenuCommittedLayer(uint32_t) const;
 	bool CanPresentDesktopLayer(void*);
+	bool CaptureVRMapMenuLayer(uint32_t) { return false; }
+	bool PrepareHeadsetMenuTransaction(uint32_t currentFrame)
+	{
+		const bool vrRenderScaleMode = globals::game::isVR;
+		[[maybe_unused]] NeuralStereoFallbackReason neuralSubmitAdmissionFallbackReason{};
+#include "vr_menu_submit_admission_under_test.h"
+		return true;
+	}
+	bool IsHeadsetMenuLayerReady(uint32_t currentFrame) const
+	{
+		const bool vrRenderScaleMode = globals::game::isVR;
+		const bool presentationRenderTarget = false;
+		const bool menuTextProtectionContext = IsExplicitVRMenuPresentationContextActive();
+#include "vr_menu_headset_readiness_under_test.h"
+		return lateMenuCompositeReady;
+	}
+	bool IsHeadsetMenuLayerRequested(uint32_t currentFrame) const
+	{
+		const bool vrRenderScaleMode = globals::game::isVR;
+		const bool presentationRenderTarget = false;
+		const bool effectiveMenuTextProtectionContext =
+			vrMenuFrameTransaction.frame == currentFrame && vrMenuFrameTransaction.presentationDecisionLatched ?
+				vrMenuFrameTransaction.presentationMenuTextProtectionContext :
+				IsExplicitVRMenuPresentationContextActive();
+#include "vr_menu_headset_request_under_test.h"
+		return submitStageMenuFinalCompositeRequested;
+	}
+	bool BeginHeadsetMenuPresentation(uint32_t currentFrame)
+	{
+		const bool vrRenderScaleMode = globals::game::isVR;
+		const bool menuTextProtectionContext = IsExplicitVRMenuPresentationContextActive();
+		const bool communityShadersMenuOpen = IsCommunityShadersMenuOpen();
+		bool menuPresentationAttempt = false;
+#include "vr_menu_headset_attempt_under_test.h"
+		return menuPresentationAttempt;
+	}
+	bool HasUnconditionalOriginalMenuFallback(uint32_t a_frame) const
+	{
+		const globals::State frameState{ .frameCount = a_frame };
+		const auto* state = &frameState;
+		const bool decision = true;
+		auto suppress = []() { return false; };
+#include "vr_menu_original_fallback_under_test.h"
+		return false;
+	}
 };
 
 #include "vr_map_presentation_context_under_test.h"
@@ -195,6 +253,124 @@ namespace
 		Require(upscaling.CanPresentDesktopLayer(&upscaling), "failed owned frame must retain the complete fallback layer");
 		upscaling.vrMenuCommittedLayerPlanGeneration++;
 		Require(!upscaling.CanPresentDesktopLayer(&upscaling), "fallback layer from another render contract must be rejected");
+	}
+
+	void TestIntermittentDialogueCapture()
+	{
+		Upscaling upscaling;
+		explicitMenu = false;
+		g_vrDialogueMenuOpenFromEvent = true;
+		PublishLayer(upscaling, 80);
+		Require(upscaling.IsHeadsetMenuLayerReady(80) && upscaling.IsHeadsetMenuLayerRequested(80),
+			"fresh dialogue layer was rejected");
+		Require(upscaling.BeginHeadsetMenuPresentation(80), "captured dialogue failed to acquire presentation");
+		Require(!upscaling.HasUnconditionalOriginalMenuFallback(80), "original submit omitted captured dialogue");
+		for (uint32_t frame = 81; frame != 86; ++frame) {
+			upscaling.BeginVRMenuFinalCompositeFrame(frame);
+			if (frame == 82)
+				upscaling.vrMenuFrameTransaction.recognizedOperations = 1;
+			if (frame == 83)
+				upscaling.vrMenuFrameTransaction.menuLayerRequired = true;
+			if (frame == 84)
+				upscaling.vrMenuFrameTransaction.poisoned = true;
+			Require(upscaling.PrepareHeadsetMenuTransaction(frame), "untouched frame blocked the first eye's vendor path");
+			Require(upscaling.vrMenuCommittedLayerValid, "untouched frame destroyed the stored fallback");
+			Require(!upscaling.IsHeadsetMenuLayerReady(frame), "uncaptured dialogue frame admitted a frozen headset layer");
+			Require(!upscaling.IsHeadsetMenuLayerRequested(frame), "native dialogue was overlaid with old subtitles");
+			Require(!upscaling.BeginHeadsetMenuPresentation(frame), "untouched dialogue frame acquired presentation");
+			Require(upscaling.PrepareHeadsetMenuTransaction(frame), "untouched failed transaction blocked the second eye's vendor path");
+			Require(!upscaling.BeginHeadsetMenuPresentation(frame), "peer eye changed the untouched frame's decision");
+			Require(upscaling.HasUnconditionalOriginalMenuFallback(frame), "stored subtitles suppressed untouched native dialogue");
+		}
+		PublishLayer(upscaling, 86);
+		Require(upscaling.vrMenuCommittedLayerFrame == 86 && upscaling.vrMenuCommittedLayerGeneration == 2,
+			"dialogue capture did not resume with fresh content");
+		Require(upscaling.IsHeadsetMenuLayerReady(86) && upscaling.IsHeadsetMenuLayerRequested(86) &&
+					upscaling.BeginHeadsetMenuPresentation(86),
+			"resumed dialogue capture failed to present");
+		g_vrDialogueMenuOpenFromEvent = false;
+		upscaling.NotifyVRMenuPresentationContextChange("dialogue-close-between-eyes");
+		upscaling.BeginVRMenuFinalCompositeFrame(86);
+		Require(upscaling.IsHeadsetMenuLayerReady(86) && upscaling.IsHeadsetMenuLayerRequested(86) &&
+					upscaling.BeginHeadsetMenuPresentation(86),
+			"dialogue close changed the peer eye's layer");
+		upscaling.BeginVRMenuFinalCompositeFrame(87);
+		Require(!upscaling.IsHeadsetMenuLayerReady(87) && !upscaling.IsHeadsetMenuLayerRequested(87),
+			"closed dialogue kept presenting subtitles");
+	}
+
+	void TestOriginalLoadingFallback()
+	{
+		for (const bool loading : { false, true }) {
+			for (const bool protectedSubmit : { false, true }) {
+				Upscaling upscaling;
+				explicitMenu = true;
+				loadingPresentation = loading;
+				loadingSubmitProtection = protectedSubmit;
+				PublishLayer(upscaling, 1000);
+				upscaling.BeginVRMenuFinalCompositeFrame(1001);
+				Require(upscaling.HasUnconditionalOriginalMenuFallback(1001) == (loading || !protectedSubmit),
+					"untouched loading frame bypassed its submit protection or lost its native fade");
+				upscaling.vrMenuFrameTransaction.suppressedOperations = 1;
+				Require(!upscaling.HasUnconditionalOriginalMenuFallback(1001), "original loading fallback omitted owned UI work");
+				upscaling.vrMenuFrameTransaction.poisoned = true;
+				Require(upscaling.HasUnconditionalOriginalMenuFallback(1001), "failed owned loading capture blocked fail-open submit");
+			}
+		}
+		loadingPresentation = loadingSubmitProtection = false;
+	}
+
+	void TestOwnedFailureStereoAdmission()
+	{
+		Upscaling upscaling;
+		explicitMenu = true;
+		PublishLayer(upscaling, 1010);
+		upscaling.BeginVRMenuFinalCompositeFrame(1011);
+		upscaling.vrMenuFrameTransaction.suppressedOperations = 1;
+		upscaling.vrMenuFrameTransaction.poisoned = true;
+		Require(!upscaling.PrepareHeadsetMenuTransaction(1011), "failed owned work entered first-eye vendor presentation");
+		Require(upscaling.vrMenuFrameTransaction.presentationDecisionLatched,
+			"failed owned work did not latch the first eye's decision");
+		Require(!upscaling.PrepareHeadsetMenuTransaction(1011), "failed owned work entered second-eye vendor presentation");
+		globals::state->frameCount = 1011;
+		Require(upscaling.CanPresentDesktopLayer(&upscaling), "failed owned capture discarded its desktop fallback");
+	}
+
+	void TestCommittedLayerValidation()
+	{
+		for (uint32_t failure = 0; failure != 8; ++failure) {
+			Upscaling upscaling;
+			explicitMenu = true;
+			PublishLayer(upscaling, 90);
+			switch (failure) {
+			case 0:
+				globals::game::isVR = false;
+				break;
+			case 1:
+				upscaling.vrMenuFrameTransaction.frame = 89;
+				break;
+			case 2:
+				upscaling.vrMenuCommittedLayerValid = false;
+				break;
+			case 3:
+				upscaling.vrMenuCommittedCompositeLayer.reset();
+				break;
+			case 4:
+				upscaling.vrMenuCommittedCompositeLayer->resource = false;
+				break;
+			case 5:
+				upscaling.vrMenuCommittedCompositeLayer->srv = false;
+				break;
+			case 6:
+				upscaling.vrMenuCommittedLayerOperationCount = 0;
+				break;
+			case 7:
+				++upscaling.activePlanGeneration;
+				break;
+			}
+			Require(!upscaling.CanPresentVRMenuCommittedLayer(90), "invalid committed layer passed shared presentation guard");
+			globals::game::isVR = true;
+		}
 	}
 
 	void TestCloseFrameRecapture()
@@ -574,6 +750,10 @@ namespace
 int main()
 try {
 	TestDesktopLayerAdmission();
+	TestIntermittentDialogueCapture();
+	TestOriginalLoadingFallback();
+	TestOwnedFailureStereoAdmission();
+	TestCommittedLayerValidation();
 	TestCloseFrameRecapture();
 	TestStereoCloseBoundary();
 	TestPublishedMapCloseOverridesCachedOpen();
@@ -590,7 +770,7 @@ try {
 	TestActivationNeuralRequirement();
 	TestCaptureOwnerRevalidation();
 	std::cout << "VR menu layer lifetime: close-frame recapture, stereo close, missing event, reopen, "
-				 "desktop retirement, open-menu fallback, query budget and plan changes passed\n";
+				 "intermittent dialogue capture, desktop retirement, open-menu fallback, query budget and plan changes passed\n";
 	return 0;
 } catch (const std::exception& e) {
 	std::cerr << e.what() << '\n';

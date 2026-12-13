@@ -77,6 +77,31 @@ extract_between(
     "void Upscaling::BeginVRMenuDrawInterface("
     "vr_menu_layer_lifetime_under_test.h"
 )
+extract_between("${_upscaling}"
+    "bool lateMenuCompositeReady ="
+    "\n\tuint64_t submitStageMenuLayerGeneration ="
+    "vr_menu_headset_readiness_under_test.h"
+)
+extract_between("${_upscaling}"
+    "const bool submitStageMenuFinalCompositeRequested ="
+    "\n\t// Resource preparation may retire"
+    "vr_menu_headset_request_under_test.h"
+)
+extract_between("${_upscaling}"
+    "\n\tif (vrRenderScaleMode && vrMenuFrameTransaction.frame == currentFrame) {"
+    "\n\tauto poisonFailedMenuPresentation ="
+    "vr_menu_headset_attempt_under_test.h"
+)
+extract_between("${_upscaling}"
+    "const bool currentMenuTransaction ="
+    "\n\tfloat2 finalOutputSize = perfMode.GetDisplayScreenSize();"
+    "vr_menu_original_fallback_under_test.h"
+)
+extract_between("${_upscaling}"
+    "\n\tBeginVRMenuFinalCompositeFrame(currentFrame);"
+    "\n\tif (IsVRNativeLayoutSubmitProtectedRenderTargetTexture(sourceTexture))"
+    "vr_menu_submit_admission_under_test.h"
+)
 
 # Exercise the exact production admission path before any GPU calls.
 extract_between("${_upscaling}"

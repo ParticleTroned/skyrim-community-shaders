@@ -15144,6 +15144,21 @@ bool Upscaling::SealVRMenuFrameTransaction(uint32_t a_frame)
 	return true;
 }
 
+bool Upscaling::CanPresentVRMenuCommittedLayer(uint32_t a_frame) const
+{
+	// Retained pixels are a fallback for owned work, never an overlay over
+	// untouched native UI, whose text and world-space projection may have changed.
+	return globals::game::isVR &&
+	       vrMenuFrameTransaction.frame == a_frame &&
+	       vrMenuFrameTransaction.OwnsPresentationWork() &&
+	       vrMenuCommittedLayerValid &&
+	       vrMenuCommittedCompositeLayer &&
+	       vrMenuCommittedCompositeLayer->resource &&
+	       vrMenuCommittedCompositeLayer->srv &&
+	       vrMenuCommittedLayerOperationCount != 0 &&
+	       vrMenuCommittedLayerPlanGeneration == GetActiveVRRenderScaleContractGeneration();
+}
+
 void Upscaling::BeginVRMenuDrawInterface()
 {
 	if (!globals::game::isVR)
@@ -16487,20 +16502,14 @@ bool Upscaling::ApplyKnownGameMenuFinalComposite(uint32_t a_eyeIndex, Texture2D&
 		return false;
 	}
 
-	if (!globals::game::isVR ||
+	if (!CanPresentVRMenuCommittedLayer(a_frame) ||
 		a_eyeIndex >= 2 ||
 		!a_eyeWidth ||
 		!a_eyeHeight ||
 		!a_outputTexture.resource ||
 		!a_outputTexture.rtv ||
 		a_outputTexture.desc.Width != a_eyeWidth ||
-		a_outputTexture.desc.Height != a_eyeHeight ||
-		!vrMenuCommittedLayerValid ||
-		!vrMenuCommittedCompositeLayer ||
-		!vrMenuCommittedCompositeLayer->resource ||
-		!vrMenuCommittedCompositeLayer->srv ||
-		vrMenuCommittedLayerOperationCount == 0 ||
-		vrMenuCommittedLayerPlanGeneration != GetActiveVRRenderScaleContractGeneration()) {
+		a_outputTexture.desc.Height != a_eyeHeight) {
 		traceResult("rejected", "base-precondition-failed");
 		return false;
 	}
@@ -50730,19 +50739,9 @@ void Upscaling::PresentVRMenuDesktopMirror(IDXGISwapChain* a_swapChain)
 		return;
 
 	const uint32_t frame = globals::state->frameCount;
-	const uint32_t planGeneration = GetActiveVRRenderScaleContractGeneration();
-	if (!vrMenuCommittedLayerValid ||
-		!vrMenuCommittedCompositeLayer ||
-		!vrMenuCommittedCompositeLayer->resource ||
-		!vrMenuCommittedCompositeLayer->srv ||
-		vrMenuCommittedLayerOperationCount == 0 ||
-		vrMenuCommittedLayerPlanGeneration != planGeneration) {
+	if (!CanPresentVRMenuCommittedLayer(frame)) {
 		return;
 	}
-
-	const bool currentTransaction = vrMenuFrameTransaction.frame == frame;
-	if (!currentTransaction || !vrMenuFrameTransaction.OwnsPresentationWork())
-		return;
 
 	// Replay only owned menu work; untouched frames retain the game's mirror.
 	// A failed owned transaction may retain the last complete layer.
@@ -56656,21 +56655,12 @@ Upscaling::ClassifyVRRenderScaleOriginalSubmitFallback(
 		vrMenuFrameTransaction.OwnsPresentationWork();
 	if (originalMissingOwnedMenuWork)
 		return suppress();
-	// Required/poisoned without owned work means the original draw was untouched.
-	// It remains a valid active-contract fallback even though the optional menu
-	// composition transaction could not start.
-	const bool menuLayerFallbackUnsafe =
-		vrMenuCommittedLayerValid &&
-		(IsVRMenuPresentationContextActive() || IsVRActivationPromptContextActive());
-	// Fast-travel Loading and its close tail own a complete kVR_FRAMEBUFFER with
-	// Skyrim's fade. If CSX did not suppress any separately owned menu work, that
-	// framebuffer is always safer than returning success without calling OpenVR.
-	if (IsVRLoadingPresentationContextActive(state) &&
-		!menuLayerFallbackUnsafe) {
+	// With no owned UI work, Loading's original framebuffer retains Skyrim's fade.
+	if (IsVRLoadingPresentationContextActive(state)) {
 		return decision;
 	}
-	if (!menuLayerFallbackUnsafe &&
-		!IsVRLoadingSubmitProtectionContextActive(*this, state)) {
+	// Stored menu pixels cannot invalidate an untouched original submission.
+	if (!IsVRLoadingSubmitProtectionContextActive(*this, state)) {
 		return decision;
 	}
 
@@ -58247,12 +58237,9 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 	const bool replayLateMenuCompositeReady =
 		neuralSubmitConfigured &&
 		submitStageNeuralStereoState.usedMenuFinalComposite &&
-		vrMenuCommittedLayerValid &&
-		vrMenuCommittedLayerOperationCount != 0 &&
+		CanPresentVRMenuCommittedLayer(currentFrame) &&
 		vrMenuCommittedLayerGeneration ==
-			submitStageNeuralStereoState.menuLayerGeneration &&
-		vrMenuCommittedLayerPlanGeneration ==
-			GetActiveVRRenderScaleContractGeneration();
+			submitStageNeuralStereoState.menuLayerGeneration;
 	const uint64_t replayMenuLayerGeneration =
 		replayLateMenuCompositeReady ? vrMenuCommittedLayerGeneration : 0;
 	const bool replayMenuContinuityAllowed =
@@ -58458,10 +58445,9 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 	if (vrRenderScaleMode &&
 		vrMenuFrameTransaction.frame == currentFrame &&
 		vrMenuFrameTransaction.presentationDecisionLatched) {
-		// The first eye fixes the transaction generation. Producer scopes that
-		// begin afterward feed a later consumer frame and must not invalidate the
-		// second eye; only an explicit transaction fault remains authoritative.
-		if (vrMenuFrameTransaction.poisoned) {
+		// Both eyes retain the first decision; only failures of owned UI work
+		// can block the vendor path after that decision.
+		if (vrMenuFrameTransaction.poisoned && vrMenuFrameTransaction.OwnsPresentationWork()) {
 			neuralSubmitAdmissionFallbackReason =
 				NeuralStereoFallbackReason::SubmitPresentationGate;
 			return false;
@@ -58551,10 +58537,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			 vrMenuFrameTransaction.presentationDecisionLatched) ?
 				vrMenuFrameTransaction.presentationMenuTextProtectionContext :
 				menuTextProtectionContext) &&
-		vrMenuCommittedLayerValid &&
-		vrMenuCommittedLayerOperationCount != 0 &&
-		vrMenuCommittedLayerPlanGeneration ==
-			GetActiveVRRenderScaleContractGeneration();
+		CanPresentVRMenuCommittedLayer(currentFrame);
 	uint64_t submitStageMenuLayerGeneration =
 		lateMenuCompositeReady ? vrMenuCommittedLayerGeneration : 0;
 	const bool menuContinuityAllowed =
@@ -58593,9 +58576,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				vrMenuFrameTransaction.presentationDecisionLatched,
 				vrMenuFrameTransaction.presentationMenuAttempt,
 				vrMenuFrameTransaction.sealed,
-				vrMenuFrameTransaction.OwnsPresentationWork(),
-				vrMenuCommittedLayerValid,
-				menuTextProtectionContext);
+				vrMenuFrameTransaction.OwnsPresentationWork());
 		if (!vrMenuFrameTransaction.presentationDecisionLatched) {
 			vrMenuFrameTransaction.presentationDecisionLatched = true;
 			vrMenuFrameTransaction.presentationMenuAttempt =
@@ -59971,9 +59952,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		vrRenderScaleMode &&
 		!presentationRenderTarget &&
 		effectiveMenuTextProtectionContext &&
-		vrMenuCommittedLayerValid &&
-		vrMenuCommittedLayerOperationCount != 0 &&
-		vrMenuCommittedLayerPlanGeneration == GetActiveVRRenderScaleContractGeneration();
+		CanPresentVRMenuCommittedLayer(currentFrame);
 	// Resource preparation may retire a committed UI layer; it cannot retain NR admission.
 	if (lateMenuCompositeReady != submitStageMenuFinalCompositeRequested)
 		neuralSubmitBaseEligible = false;

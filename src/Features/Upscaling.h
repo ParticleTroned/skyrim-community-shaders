@@ -5125,6 +5125,8 @@ private:
 	void NotifyVRMenuPresentationContextChange(const char* a_reason);
 	void ConsumeVRMenuPresentationContextChange(uint32_t a_frame);
 	bool SealVRMenuFrameTransaction(uint32_t a_frame);
+	/** @brief Allows committed UI replay only when this frame owns captured menu work. */
+	bool CanPresentVRMenuCommittedLayer(uint32_t a_frame) const;
 	bool EnsureVRMenuFullResolutionDepth(uint32_t a_width, uint32_t a_height);
 	bool BeginVRMenuDisplayResolutionPass();
 	void EndVRMenuDisplayResolutionPass();

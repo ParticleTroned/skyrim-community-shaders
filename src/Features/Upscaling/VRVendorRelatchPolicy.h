@@ -952,22 +952,17 @@ namespace VRVendorRelatchPolicy
 		       a_transactionFrame == a_currentFrame;
 	}
 
-	// The first eye's decision is authoritative for its peer. In particular, a
-	// close must not drop the second eye out of the menu path, and an open must
-	// not pull only the second eye into it.
+	// The first eye owns its peer's decision. Menu presence or a stored layer
+	// cannot transfer presentation ownership without work in this frame.
 	[[nodiscard]] constexpr bool ResolveMenuPresentationAttempt(
 		bool a_decisionLatched,
 		bool a_latchedAttempt,
 		bool a_transactionSealed,
-		bool a_transactionOwnsPresentationWork,
-		bool a_committedLayerValid,
-		bool a_menuTextProtectionContext) noexcept
+		bool a_transactionOwnsPresentationWork) noexcept
 	{
 		return a_decisionLatched ?
 		           a_latchedAttempt :
-		           (a_transactionSealed ||
-					   a_transactionOwnsPresentationWork ||
-					   (a_committedLayerValid && a_menuTextProtectionContext));
+		           (a_transactionSealed || a_transactionOwnsPresentationWork);
 	}
 
 	struct BufferedDoorRequestCoalescingAdmission

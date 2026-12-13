@@ -3939,18 +3939,18 @@ namespace
 		// Closing between eyes cannot drop the peer eye out of an established
 		// committed-layer presentation.
 		const bool firstEyeAttempt = ResolveMenuPresentationAttempt(
-			false, false, false, false, true, true);
+			false, false, true, true);
 		const bool secondEyeAfterClose = ResolveMenuPresentationAttempt(
-			true, firstEyeAttempt, false, false, true, false);
+			true, firstEyeAttempt, false, false);
 		// Opening between eyes cannot pull only the peer eye into the menu path.
 		const bool firstEyeNoAttempt = ResolveMenuPresentationAttempt(
-			false, false, false, false, true, false);
+			false, false, false, false);
 		const bool secondEyeAfterOpen = ResolveMenuPresentationAttempt(
-			true, firstEyeNoAttempt, false, false, true, true);
+			true, firstEyeNoAttempt, true, true);
 		return firstEyeAttempt && secondEyeAfterClose &&
 		       !firstEyeNoAttempt && !secondEyeAfterOpen &&
-		       ResolveMenuPresentationAttempt(false, false, true, false, false, false) &&
-		       ResolveMenuPresentationAttempt(false, false, false, true, false, false);
+		       ResolveMenuPresentationAttempt(false, false, true, false) &&
+		       ResolveMenuPresentationAttempt(false, false, false, true);
 	}
 
 	static_assert(CoversWorkGateMasks());

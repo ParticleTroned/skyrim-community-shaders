@@ -369,6 +369,25 @@ namespace
 		}
 	}
 
+	void InactiveCaptureEvidence()
+	{
+		Fixture f;
+		for (const bool enabled : { false, true }) {
+			f.profiler.SetUserEnabled(enabled);
+			const auto capture = std::make_shared<Util::PassTimingCapture>();
+			const auto clock = profilerTestClock;
+			const auto writes = f.context.writes, reads = f.context.reads;
+			Check(!f.profiler.BeginPass("Inactive", false, capture), "inactive capture entered the profiler");
+			const auto sample = capture->Read();
+			Check(sample.cpuState == Util::PassTimingState::Unavailable && sample.gpuState == Util::PassTimingState::Unavailable,
+				"inactive capture retained pending evidence");
+			Check(std::string_view(sample.cpuReason) == (enabled ? "capture_inactive" : "profiler_disabled"),
+				"inactive gate lost explicit capture availability");
+			Check(profilerTestClock == clock && f.context.writes == writes && f.context.reads == reads,
+				"inactive evidence sampled clocks or GPU queries");
+		}
+	}
+
 	void QueryAllocationFailure()
 	{
 		for (const auto mode : { Mode::CPU, Mode::GPU, Mode::Both }) {
@@ -770,6 +789,7 @@ int main()
 		RecordingCpuQuality();
 		RecordingProfilerRestoration();
 		RetainedEvidenceModes();
+		InactiveCaptureEvidence();
 		QueryAllocationFailure();
 		CpuOnlyAndModeSwitch();
 		PendingGpuDoesNotBlockCpu();

@@ -320,6 +320,8 @@ void Profiler::RequestRenderTargetCapture(bool requested)
 void Profiler::UpdateDrawObservationGate() noexcept
 {
 	const bool active = initialized && IsEnabled() && (renderTargetCaptureActive || drawObserver != nullptr);
+	if (!active && !HasDrawObservers())
+		return;
 	drawObserverOwner.store(active ? &drawObserverThreadTag : nullptr, std::memory_order_release);
 	drawObservationActive.store(active, std::memory_order_relaxed);
 }
@@ -672,11 +674,12 @@ void Profiler::BeginFrame()
 
 bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTimingHandle& capture)
 {
+	if (!initialized || !context || !IsEnabled()) {
+		if (capture)
+			ClaimCapture(capture, false);
+		return false;
+	}
 	auto claimedCapture = ClaimCapture(capture, false);
-	if (!initialized || !context || !IsUserEnabled())
-		return false;
-	if (!captureActive.load(std::memory_order_acquire))
-		return false;
 	if (!Captures(CaptureMode::GPU)) {
 		InvalidateCapture(claimedCapture, "gpu_capture_inactive");
 		return BeginFallbackCpuPass(name, fireCallbacks);

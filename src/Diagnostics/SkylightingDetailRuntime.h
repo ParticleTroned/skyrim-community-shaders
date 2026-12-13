@@ -7,7 +7,7 @@ namespace CSX::ProfilerRecording::SkylightingDetail
 {
 	/** Optional subdivision; the engine operation always runs, including when the budget is exhausted. */
 	template <Stage stage, bool detailed, class Function>
-	void Run(const std::shared_ptr<Capture>& capture, Function&& function)
+	void Run(const CaptureHandle<detailed>& capture, Function&& function)
 	{
 		if constexpr (detailed) {
 			if (capture) {

@@ -1142,11 +1142,13 @@ std::optional<float> Skylighting::GetOcclusionCullBelowZ() const
 	return std::isfinite(cutoff) ? std::optional<float>{ cutoff } : std::nullopt;
 }
 
+template <bool detailed>
 bool Skylighting::PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSchedule* detail)
 {
 	const auto* state = globals::state;
-	if (detail)
-		detail->decision = state ? "already_visited" : "state_unavailable";
+	if constexpr (detailed)
+		if (detail)
+			detail->decision = state ? "already_visited" : "state_unavailable";
 	if (!state || lastOcclusionRenderFrame == state->frameCount || lastOcclusionScheduleFrame == state->frameCount)
 		return false;
 
@@ -1154,17 +1156,19 @@ bool Skylighting::PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSch
 	const auto cell = GetProbeCell({ eyePosition.x, eyePosition.y, eyePosition.z });
 	const bool cellMoved = cell.x != prevCellID.x || cell.y != prevCellID.y || cell.z != prevCellID.z;
 	const bool recovery = needsOcclusionRefresh || forcedFullUpdateFrames > 0 || cellMoved;
-	if (detail) {
-		detail->conditionsAvailable = true;
-		detail->cellMoved = cellMoved;
-		detail->refreshRequested = needsOcclusionRefresh;
-		detail->recoveryFrames = forcedFullUpdateFrames;
-		detail->occlusionInterval = GetOcclusionUpdateInterval(settings);
-		detail->probeInterval = GetProbeUpdateInterval(settings);
-		detail->occlusionCadenceDue = IsUpdateDue(state->frameCount, lastOcclusionScheduleFrame, detail->occlusionInterval);
-		detail->probeCadenceDue = IsUpdateDue(state->frameCount, lastProbeUpdateFrame, detail->probeInterval);
-		detail->incremental = UsesIncrementalProbeSlices(settings, probeArrayDims[2]);
-		detail->decision = "occlusion_cadence_not_due";
+	if constexpr (detailed) {
+		if (detail) {
+			detail->conditionsAvailable = true;
+			detail->cellMoved = cellMoved;
+			detail->refreshRequested = needsOcclusionRefresh;
+			detail->recoveryFrames = forcedFullUpdateFrames;
+			detail->occlusionInterval = GetOcclusionUpdateInterval(settings);
+			detail->probeInterval = GetProbeUpdateInterval(settings);
+			detail->occlusionCadenceDue = IsUpdateDue(state->frameCount, lastOcclusionScheduleFrame, detail->occlusionInterval);
+			detail->probeCadenceDue = IsUpdateDue(state->frameCount, lastProbeUpdateFrame, detail->probeInterval);
+			detail->incremental = UsesIncrementalProbeSlices(settings, probeArrayDims[2]);
+			detail->decision = "occlusion_cadence_not_due";
+		}
 	}
 	if (!recovery && !IsUpdateDue(state->frameCount, lastOcclusionScheduleFrame, GetOcclusionUpdateInterval(settings)))
 		return false;
@@ -1173,18 +1177,21 @@ bool Skylighting::PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSch
 	lastOcclusionScheduleFrame = state->frameCount;
 	occlusionScheduleCount = (occlusionScheduleCount + 1u) % kZenithCaptureInterval;
 	zenithFrame = !needsOcclusionRefresh && occlusionScheduleCount == 0;
-	if (detail)
-		detail->decision = "probe_cadence_not_due";
+	if constexpr (detailed)
+		if (detail)
+			detail->decision = "probe_cadence_not_due";
 	if (!recovery && !zenithFrame && !UsesIncrementalProbeSlices(settings, probeArrayDims[2]) &&
 		!IsUpdateDue(state->frameCount, lastProbeUpdateFrame, GetProbeUpdateInterval(settings)))
 		return false;
 
 	occlusionCaptureCorner = nextOcclusionCorner;
 	++frameCount;
-	if (detail) {
-		detail->decision = "selected";
-		detail->zenith = zenithFrame;
-		detail->corner = occlusionCaptureCorner;
+	if constexpr (detailed) {
+		if (detail) {
+			detail->decision = "selected";
+			detail->zenith = zenithFrame;
+			detail->corner = occlusionCaptureCorner;
+		}
 	}
 	return true;
 }
@@ -1746,21 +1753,26 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 
 	{
 		namespace Detail = CSX::ProfilerRecording::SkylightingDetail;
-		std::shared_ptr<Detail::Capture> detail;
+		Detail::CaptureHandle<detailed> detail = nullptr;
 		if constexpr (detailed)
 			if (globals::state)
 				detail = Detail::Begin(globals::state->frameCount);
-		CS_GPU_PASS_CAPTURE("Skylighting::SkylightingMask", Detail::Existing(detail, Detail::Total));
+		CS_GPU_PASS_CAPTURE("Skylighting::SkylightingMask", Detail::Existing<detailed>(detail, Detail::Total));
 
 		if (HasPendingReset())
 			Detail::Run<Detail::Reset, detailed>(detail, [&] { EarlyPrepass(); });
 		if (HasPendingReset()) {
-			if (detail)
-				detail->schedule.decision = "reset_pending";
+			if constexpr (detailed)
+				if (detail)
+					detail->schedule.decision = "reset_pending";
 			return;
 		}
 
-		if (!PrepareOcclusionCapture(detail ? &detail->schedule : nullptr))
+		CSX::ProfilerRecording::SkylightingSchedule* schedule = nullptr;
+		if constexpr (detailed)
+			if (detail)
+				schedule = &detail->schedule;
+		if (!PrepareOcclusionCapture<detailed>(schedule))
 			return;
 
 		auto& precipitation = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
@@ -1819,7 +1831,7 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 
 		RainEmitterProjectionCapture rainCapture{};
 		{
-			CS_GPU_PASS_CAPTURE("Skylighting::OcclusionMask", Detail::Existing(detail, Detail::MaskRender));
+			CS_GPU_PASS_CAPTURE("Skylighting::OcclusionMask", Detail::Existing<detailed>(detail, Detail::MaskRender));
 			const auto renderMask = [&] { precip->RenderMask(reinterpret_cast<RE::BSParticleShaderRainEmitter*>(&rainCapture)); };
 			if constexpr (detailed) {
 				const Profiler::ScopedDrawObserver observe(globals::profiler, detail.get());
@@ -1841,8 +1853,9 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 			OcclusionTransform = projection;
 		}
 		lastOcclusionRenderFrame = globals::state->frameCount;
-		if (detail)
-			detail->completed = true;
+		if constexpr (detailed)
+			if (detail)
+				detail->completed = true;
 	}
 }
 

@@ -98,7 +98,7 @@ namespace CSX::Diagnostics::Stutters
 		if (!capture || !capture->recorder.Enabled())
 			return;
 		const auto epoch = capture->recorder.Epoch();
-		Context context{ .qpc = ReadCounter(), .frame = globals::state ? globals::state->frameCount : 0 };
+		Context context{ .qpc = ReadCounter(), .frame = globals::state ? globals::state->frameCountAtomic.load(std::memory_order_relaxed) : 0 };
 		if (const auto* player = RE::PlayerCharacter::GetSingleton()) {
 			context.playerAvailable = true;
 			const auto position = player->GetPosition();

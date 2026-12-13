@@ -24,6 +24,7 @@
 #include "Utils/VRFrameTiming.h"
 #include "Utils/WinApi.h"
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -40,6 +41,7 @@ namespace MenuUI::ProfilerRecordingUI
 			int64_t frequency = 0, previous = 0;
 			CSX::ProfilerRecording::Settings settings;
 			std::string error;
+			ActionFeedback openFeedback;
 			std::string previousPath, previousReport;
 			~Session()
 			{
@@ -179,6 +181,53 @@ namespace MenuUI::ProfilerRecordingUI
 			static Session session;
 			return session;
 		}
+		std::string OpenRecordingFile(const Json& status, const Session& session, bool report)
+		try {
+			const auto saved = report ? (status["reportState"] == "ready" ? status["htmlReport"].get<std::string>() : session.previousReport) :
+			                            (status["path"].get_ref<const std::string&>().empty() ? session.previousPath : status["path"].get<std::string>());
+			if (report && saved.empty())
+				return "No finalized HTML report is available yet.";
+			auto target = Util::PathFromUtf8(saved);
+			if (!report) {
+				target = saved.empty() ? Util::ReportDirectory(Util::PathHelpers::GetLogPath().parent_path(), Util::ReportKind::Stutter) : target.parent_path();
+			}
+			if (!target.is_absolute())
+				return "The recording file location is unavailable.";
+			if (!report && saved.empty())
+				std::filesystem::create_directories(target);
+			std::string error;
+			Util::OpenInShell(target, error);
+			return error;
+		} catch (const std::exception& failure) {
+			return failure.what();
+		}
+		void DrawRecordingFiles(const Json& status, Session& session)
+		{
+			SectionHeading("Recording files");
+			const auto open = [&](bool report) {
+				auto error = OpenRecordingFile(status, session, report);
+				session.openFeedback = { error, !error.empty() };
+				if (error.empty())
+					session.openFeedback.message = "Open request sent to the desktop. Switch to your browser or File Explorer to view it.";
+			};
+			if (ImGui::Button("Open folder"))
+				open(false);
+			Util::AddTooltip("Opens the recordings folder in desktop File Explorer. JSONL exports and matching HTML reports are saved together under SKSE/CSX/Stutter.");
+			constexpr auto currentReportLabel = "Open session HTML###OpenStutterReport";
+			constexpr auto previousReportLabel = "Open previous HTML###OpenStutterReport";
+			const char* reportLabel = status["reportState"] == "ready" ? currentReportLabel : previousReportLabel;
+			const auto& style = ImGui::GetStyle();
+			const float reportWidth = std::max(ImGui::CalcTextSize(currentReportLabel, nullptr, true).x, ImGui::CalcTextSize(previousReportLabel, nullptr, true).x) + style.FramePadding.x * 2;
+			if (ImGui::GetItemRectSize().x + style.ItemSpacing.x + reportWidth <= ImGui::GetContentRegionAvail().x)
+				ImGui::SameLine();
+			{
+				const auto unavailable = Util::DisableGuard(status["reportState"] != "ready" && session.previousReport.empty());
+				if (ImGui::Button(reportLabel, { reportWidth, 0 }))
+					open(true);
+				Util::AddTooltip("Opens the latest completed stutter report in your desktop browser: timing timelines, CPU/GPU baseline comparisons, pass increases and detailed capture data. Generated after recording stops. Previous results are preserved.");
+			}
+			session.openFeedback.Draw();
+		}
 	}
 
 	void Shutdown()
@@ -288,20 +337,12 @@ namespace MenuUI::ProfilerRecordingUI
 		}
 		auto result = session.recorder.Status();
 		if (args.value("openReport", false) || args.value("openFolder", false)) {
-			const auto folder = Util::ReportDirectory(Util::PathHelpers::GetLogPath().parent_path(), Util::ReportKind::Stutter);
-			if (!folder.is_absolute())
-				return { { "error", "The SKSE log folder is unavailable." } };
-			std::string error;
 			if (args.value("openReport", false)) {
-				const auto report = result["reportState"] == "ready" ? result["htmlReport"].get<std::string>() : session.previousReport;
-				if (report.empty())
-					return { { "error", "No finalized HTML report is available yet." } };
-				if (!Util::OpenInShell(Util::PathFromUtf8(report), error))
+				if (const auto error = OpenRecordingFile(result, session, true); !error.empty())
 					return { { "error", error } };
 			}
 			if (args.value("openFolder", false)) {
-				std::filesystem::create_directories(folder);
-				if (!Util::OpenInShell(folder, error))
+				if (const auto error = OpenRecordingFile(result, session, false); !error.empty())
 					return { { "error", error } };
 			}
 		}
@@ -364,6 +405,7 @@ namespace MenuUI::ProfilerRecordingUI
 			if (recording) {
 				recordingIntent.Arm();
 				session.error.clear();
+				session.openFeedback = {};
 			} else {
 				const auto result = Action({ { "enabled", false } });
 				session.error = result.value("error", std::string{});
@@ -417,7 +459,7 @@ namespace MenuUI::ProfilerRecordingUI
 		if (recordingIntent.Pending())
 			ImGui::TextUnformatted(busy ? "Armed: finishing the previous recording; starts after the menu closes." : "Armed: recording starts when the menu closes.");
 		if (!session.error.empty())
-			ImGui::TextWrapped("%s", session.error.c_str());
+			PageNotice(session.error, NoticeKind::Error);
 		const auto status = session.recorder.Status();
 		if (!status["failure"].is_null())
 			ImGui::TextWrapped("Recording error: %s", status["failure"].get_ref<const std::string&>().c_str());
@@ -445,20 +487,7 @@ namespace MenuUI::ProfilerRecordingUI
 			ImGui::TextUnformatted("Building HTML report...");
 		if (!status["reportError"].is_null())
 			ImGui::TextWrapped("HTML report error: %s", status["reportError"].get_ref<const std::string&>().c_str());
-		const auto open = [&](const char* action) {
-			const auto result = Action({ { action, true } });
-			session.error = result.value("error", std::string{});
-		};
-		{
-			const auto unavailable = Util::DisableGuard(status["reportState"] != "ready" && session.previousReport.empty());
-			if (ImGui::Button(status["reportState"] == "ready" ? "Open HTML report" : "Open previous HTML report"))
-				open("openReport");
-			Util::AddTooltip("Opens the latest completed stutter report in your browser: timing timelines, CPU/GPU baseline comparisons, pass increases and detailed capture data. Generated after recording stops. JSONL and HTML are saved together under SKSE/CSX/Stutter with unique names; previous results are preserved.");
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("Open recordings folder"))
-			open("openFolder");
-		Util::AddTooltip("Opens SKSE/CSX/Stutter, containing the JSONL exports and matching HTML reports from all recordings.");
+		DrawRecordingFiles(status, session);
 	}
 
 }

@@ -21,6 +21,7 @@
 #include "Presets/SettingsDomains.h"
 #include "Utils/FeatureProfiling.h"
 #include "Utils/NumericEntry.h"
+#include "Utils/ReportPaths.h"
 #include "Utils/StringUtils.h"
 #include "Utils/UIPreferences.h"
 #include "Utils/UISmoothing.h"
@@ -892,8 +893,26 @@ bool TrackedPresetButton(const char* label, ImVec2 size = {})
 namespace Util::PathHelpers
 {
 	std::filesystem::path presetTestRoot;
+	int logPathReads = 0;
+	std::filesystem::path GetLogPath()
+	{
+		++logPathReads;
+		return {};
+	}
 	std::filesystem::path GetCommunityShaderPath() { return presetTestRoot; }
 	std::filesystem::path GetOverridesPath() { return presetTestRoot / "Overrides"; }
+}
+namespace RecordingFilesFixture
+{
+	using namespace MenuUI;
+	using Json = nlohmann::json;
+	struct Session
+	{
+		std::string error;
+		ActionFeedback openFeedback;
+		std::string previousPath, previousReport;
+	};
+#include "settings_recording_files_under_test.h"
 }
 #include "settings_results_under_test.h"
 
@@ -1098,6 +1117,29 @@ int main()
 			}
 			shellResult = 33;
 			require(Util::OpenInShell(target, error) && error.empty() && shellTarget == target.native(), "successful shell launch preserves the target and clears stale errors");
+			{
+				using namespace RecordingFilesFixture;
+				const auto folder = std::filesystem::temp_directory_path() / L"CSX reports \u65e5\u672c";
+				const auto journal = folder / "recording.jsonl", html = folder / "recording.html";
+				Json status{ { "path", Util::PathToUtf8(journal) }, { "reportState", "ready" }, { "htmlReport", Util::PathToUtf8(html) } };
+				Session session;
+				require(OpenRecordingFile(status, session, false).empty() && shellTarget == folder.native(), "folder action uses the saved recording location");
+				require(OpenRecordingFile(status, session, true).empty() && shellTarget == html.native() && Util::PathHelpers::logPathReads == 0,
+					"saved report actions work without rediscovering the SKSE folder");
+				status["reportState"] = "generating";
+				const auto callsBeforeUnavailable = shellCalls;
+				require(!OpenRecordingFile(status, session, true).empty() && shellCalls == callsBeforeUnavailable, "unfinished HTML is not opened");
+				session.previousPath = Util::PathToUtf8(journal);
+				session.previousReport = Util::PathToUtf8(html);
+				status["path"] = "";
+				require(OpenRecordingFile(status, session, true).empty() && shellTarget == html.native(), "previous completed HTML remains available during finalization");
+				require(OpenRecordingFile(status, session, false).empty() && shellTarget == folder.native(), "previous recording retains its exact folder");
+				shellResult = 5;
+				require(!OpenRecordingFile(status, session, true).empty(), "shell failures reach recording feedback");
+				shellResult = 33;
+				session = {};
+				require(!OpenRecordingFile(status, session, false).empty() && Util::PathHelpers::logPathReads == 1, "missing initial log folder fails visibly");
+			}
 			const auto accepted = CaptureRequestFeedback({ { "ok", true }, { "result", { { "state", "queued" } } } }, "Requested");
 			require(!accepted.error && accepted.message == "Requested", "accepted capture actions show success");
 			for (const auto& response : nlohmann::json::array({ { { "ok", false }, { "error", { { "message", "Capture is busy" } } } },
@@ -1133,6 +1175,85 @@ int main()
 			});
 		}
 		ImGui::GetStyle().FontScaleMain = 1;
+
+		{
+			using namespace RecordingFilesFixture;
+			const auto folder = std::filesystem::temp_directory_path() / L"CSX reports \u65e5\u672c";
+			const auto html = folder / "recording.html";
+			Json status{ { "path", Util::PathToUtf8(folder / "recording.jsonl") }, { "reportState", "ready" }, { "htmlReport", Util::PathToUtf8(html) } };
+			Session session;
+			session.error = "Previous recording failed";
+			float panelWidth = 650;
+			float contentWidth = 0, labelBoundaryWidth = 0;
+			ImRect folderButton, reportButton;
+			const auto draw = [&] {
+				ImGui::BeginChild("RecordingFiles", { panelWidth, 350 });
+				{
+					MenuUI::PageNoticeScope notices;
+					notices.Reserve();
+					contentWidth = ImGui::GetContentRegionAvail().x;
+					labelBoundaryWidth = ImGui::CalcTextSize("Open folder").x +
+					                     (ImGui::CalcTextSize("Open session HTML").x + ImGui::CalcTextSize("Open previous HTML").x) * .5f +
+					                     ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x;
+					DrawRecordingFiles(status, session);
+					for (const auto& [help, bounds] : Util::controls) {
+						if (help.starts_with("Opens the recordings folder"))
+							folderButton = bounds;
+						if (help.starts_with("Opens the latest completed stutter report"))
+							reportButton = bounds;
+					}
+				}
+				ImGui::EndChild();
+			};
+			const auto initialCalls = shellCalls;
+			for (const float zoom : { 1.0f, 1.8f }) {
+				ImGui::GetStyle().FontScaleMain = zoom;
+				for (const bool narrow : { false, true }) {
+					panelWidth = narrow ? 180 * zoom : 650;
+					frame(draw);
+					frame(draw);
+					require(narrow ? reportButton.Min.y > folderButton.Max.y : reportButton.Min.y == folderButton.Min.y,
+						"recording file buttons stack only when their visible labels do not fit");
+				}
+			}
+			require(shellCalls == initialCalls, "drawing recording file controls never launches a shell action");
+			ImGui::GetStyle().FontScaleMain = 1;
+			panelWidth = 650;
+			frame(draw);
+			click(folderButton.GetCenter(), draw);
+			require(shellCalls == initialCalls + 1 && shellTarget == folder.native() && !session.openFeedback.error && !session.openFeedback.message.empty(),
+				"folder click launches once and retains desktop feedback");
+			require(session.error == "Previous recording failed", "opening a folder must not erase a recording failure");
+			shellResult = 5;
+			click(reportButton.GetCenter(), draw);
+			frame(draw);
+			require(shellCalls == initialCalls + 2 && session.openFeedback.error && session.openFeedback.message.find("shell error 5") != std::string::npos,
+				"report shell failure remains visible after the click frame");
+			require(session.error == "Previous recording failed", "shell failures must not replace recording failures");
+			shellResult = 33;
+			status["reportState"] = "generating";
+			session.previousReport = Util::PathToUtf8(folder / "previous.html");
+			panelWidth = labelBoundaryWidth + panelWidth - contentWidth;
+			frame(draw);
+			frame(draw);
+			const auto reportPosition = reportButton.Min;
+			io.AddMousePosEvent(reportButton.GetCenter().x, reportButton.GetCenter().y);
+			frame(draw);
+			io.AddMouseButtonEvent(0, true);
+			frame(draw);
+			status["reportState"] = "ready";
+			io.AddMouseButtonEvent(0, false);
+			frame(draw);
+			require(shellCalls == initialCalls + 3 && shellTarget == html.native() && !session.openFeedback.error,
+				"report completion during a click preserves the action and opens the finalized report");
+			require(reportButton.Min.x == reportPosition.x && reportButton.Min.y == reportPosition.y,
+				"report completion must not move a pressed button across the wrapping boundary");
+			status["reportState"] = "generating";
+			session.previousReport.clear();
+			frame(draw);
+			click(reportButton.GetCenter(), draw);
+			require(shellCalls == initialCalls + 3, "HTML stays disabled until a finalized report is available");
+		}
 
 		{
 			float dividerPanelWidth = 840, dividerFontSize = 13, scrollOffset = 0;

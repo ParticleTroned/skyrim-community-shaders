@@ -7,6 +7,20 @@
 #	include "Diagnostics/GpuCrashDiagnostics.h"
 #endif
 
+namespace
+{
+	bool BeginProfilerPass(std::string_view name, const Util::PassTimingHandle& capture, bool detailOnly)
+	{
+		auto* profiler = globals::profiler;
+		// Inactive ordinary passes must not enter capture bookkeeping.
+		if (profiler && (profiler->IsEnabled() || capture))
+			return detailOnly ? profiler->BeginDetailPass(name, capture) : profiler->BeginPass(name, false, capture);
+		if (!profiler && capture)
+			Profiler::MarkCaptureUnavailable(capture, "profiler_uninitialized", detailOnly);
+		return false;
+	}
+}
+
 #ifdef TRACY_ENABLE
 ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, std::string_view a_name, const Util::PassTimingHandle& a_capture, bool a_detailOnly) :
 	detailOnly(a_detailOnly)
@@ -19,13 +33,9 @@ ScopedGpuPass::ScopedGpuPass(const tracy::SourceLocationData* a_sourceLocation, 
 #	ifdef DEVBENCH_BRIDGE_ENABLED
 	stutterScope.emplace(a_name);
 #	endif
-	auto* profiler = globals::profiler;
 	auto* state = globals::state;
 
-	if (profiler)
-		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, a_capture) : profiler->BeginPass(a_name, false, a_capture);
-	else
-		Profiler::MarkCaptureUnavailable(a_capture, "profiler_uninitialized", detailOnly);
+	profilerActive = BeginProfilerPass(a_name, a_capture, detailOnly);
 
 	if (TracyIsConnected) {
 		cpuZone.emplace(a_sourceLocation, -1, true);
@@ -51,13 +61,9 @@ ScopedGpuPass::ScopedGpuPass(std::string_view a_name, const Util::PassTimingHand
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	stutterScope.emplace(a_name);
 #endif
-	auto* profiler = globals::profiler;
 	auto* state = globals::state;
 
-	if (profiler)
-		profilerActive = detailOnly ? profiler->BeginDetailPass(a_name, a_capture) : profiler->BeginPass(a_name, false, a_capture);
-	else
-		Profiler::MarkCaptureUnavailable(a_capture, "profiler_uninitialized", detailOnly);
+	profilerActive = BeginProfilerPass(a_name, a_capture, detailOnly);
 
 #ifdef TRACY_ENABLE
 	if (TracyIsConnected) {

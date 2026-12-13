@@ -2050,6 +2050,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${_settings_ui_dir}/settings_advanced_skin_under_test.h"
             "${_settings_ui_dir}/settings_ui_inventory_under_test.h"
             "${_settings_ui_dir}/settings_shell_under_test.h"
+            "${_settings_ui_dir}/settings_recording_files_under_test.h"
             "${_settings_ui_dir}/settings_capture_feedback_under_test.h"
             "${_settings_ui_dir}/settings_constraint_warning_under_test.h"
             "${_settings_ui_dir}/settings_performance_navigation_under_test.h"

@@ -25,6 +25,7 @@ private:
 	std::optional<WorldProbeGrid> worldProbeGrid;
 	std::optional<float> occlusionCullBelowZ;
 	/** @brief Selects a due capture quadrant without consuming pending probe work. */
+	template <bool detailed = false>
 	bool PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSchedule* detail = nullptr);
 	/** Keep capture-direction sequence state shared across recording modes. */
 	float3 GetOcclusionDirection();

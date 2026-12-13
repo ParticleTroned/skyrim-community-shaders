@@ -4,6 +4,7 @@
 #include "Diagnostics/ShaderWork.h"
 #include "Diagnostics/SkylightingSchedule.h"
 #include "Utils/PassTimingCapture.h"
+#include <type_traits>
 
 namespace CSX::ProfilerRecording::SkylightingDetail
 {
@@ -35,14 +36,21 @@ namespace CSX::ProfilerRecording::SkylightingDetail
 	};
 	using Buffer = DetailCaptureBuffer<Capture, kMaximumCaptures>;
 	using Frame = Buffer::Frame;
+	/** The ordinary render specialization owns no diagnostic storage. */
+	template <bool detailed>
+	using CaptureHandle = std::conditional_t<detailed, std::shared_ptr<Capture>, std::nullptr_t>;
 	inline std::shared_ptr<Capture> Begin(uint32_t frame) noexcept { return Buffer::Begin(frame); }
 	inline Frame Take(uint32_t frame) noexcept { return Buffer::Take(frame); }
 	/** Attach metadata to an existing scope without consuming another GPU query. */
-	inline Util::PassTimingHandle Existing(const std::shared_ptr<Capture>& capture, Stage stage) noexcept
+	template <bool detailed>
+	inline Util::PassTimingHandle Existing(const CaptureHandle<detailed>& capture, Stage stage) noexcept
 	{
-		if (!capture)
-			return {};
-		capture->entered[stage] = capture->admitted[stage] = true;
-		return capture->timings[stage];
+		if constexpr (detailed) {
+			if (capture) {
+				capture->entered[stage] = capture->admitted[stage] = true;
+				return capture->timings[stage];
+			}
+		}
+		return {};
 	}
 }

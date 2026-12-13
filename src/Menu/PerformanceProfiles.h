@@ -105,7 +105,7 @@ namespace PerformanceProfiles
 		return {
 			{ "upscaling", { { "upscaleMethod", 3 }, { "upscaleMethodNoDLSS", 2 }, { "qualityMode", qualityMode },
 							   { "dlssPreset", 1 }, { "fsr4RuntimeEnable", true } } },
-			{ "features", { { "GrassCollision", !performance }, { "ScreenSpaceGI", a_name == Names[2] }, { "ScreenSpaceShadows", true }, { "Skylighting", !performance }, { "TerrainBlending", true }, { "Wetterness", !performance }, { "TextureStreaming", true } } },
+			{ "features", { { "GrassCollision", !performance }, { "ScreenSpaceGI", a_name == Names[2] }, { "ScreenSpaceShadows", true }, { "Skylighting", !performance }, { "TerrainBlending", true }, { "Wetterness", !performance }, { "TextureStreaming", false } } },
 			{ "presets", { { "Skylighting", automatic ? "Automatic" : a_name }, { "Wetterness", automatic ? "Automatic" : a_name },
 							 { "TextureStreaming", automatic ? "Automatic" : a_name },
 							 { "ScreenSpaceGI", automatic ? "Automatic" : PerformancePresets::ScreenSpacePreset(a_name, isVR) } } }

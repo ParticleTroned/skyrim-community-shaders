@@ -694,6 +694,7 @@ void CheckRecordDemandValidation()
 {
 	using namespace StreamingTextures;
 	TextureStreaming::State state;
+	state.requestedEnabled = state.enabled = true;
 	state.options.maximumSize = 0;
 	state.demand.eyeCount = 2;
 	state.demand.frame = globals::state->frameCount;
@@ -852,6 +853,7 @@ void CheckActorRecordDemand()
 {
 	using namespace StreamingTextures;
 	TextureStreaming::State state;
+	state.requestedEnabled = state.enabled = true;
 	state.categories.characters = true;
 	state.options.maximumSize = 0;
 	state.options.minimumSize = 1024;
@@ -1162,8 +1164,8 @@ void CheckStreamingConflict()
 	simulatedSPSLoaded = false;
 	TextureStreaming native;
 	native.PostPostLoad();
-	Require(native.loaded && native.state->enabled && native.state->requestedEnabled && !native.state->externalStreamingConflict && originHookReady && hookInstalls == 1,
-		"Removing SPS and restarting did not permit native streaming");
+	Require(native.loaded && !native.state->enabled && !native.state->requestedEnabled && !native.state->externalStreamingConflict && originHookReady && hookInstalls == 1,
+		"Removing SPS and restarting must permit manual streaming without enabling it");
 	native.Configure(true, 2);
 	Require(native.state->enabled && native.state->requestedEnabled, "Enabling the master failed without SPS");
 	native.PostPostLoad();
@@ -1196,6 +1198,7 @@ void CheckTextureCoverageControls()
 {
 	using namespace StreamingTextures;
 	TextureStreaming feature;
+	feature.Configure(true, 2);
 	MenuUI::selected = "overview";
 	auto epoch = feature.state->epoch;
 	Util::Widgets::comboEdits = { { "Character minimum distance size", 3 }, { "Clothing and armor minimum distance size", 2 } };
@@ -1240,6 +1243,7 @@ void CheckWorldObjectCoverage()
 	Require(allowed.Allows(WorldObjects) && !allowed.characters && !allowed.clothing, "Moving-object toggle changed actor consent");
 	Require(ParseCategories(SerializeCategories(allowed)) == allowed, "Moving-object consent did not round-trip");
 	TextureStreaming feature;
+	feature.Configure(true, 2);
 	MenuUI::selected = "overview";
 	Util::Widgets::clicks = { { "Movable and animated objects", true } };
 	const auto epoch = feature.state->epoch;
@@ -1252,6 +1256,7 @@ void CheckWorldObjectCoverage()
 	Require(restored.state->categories.worldObjects, "Saved moving-object consent was lost");
 	Util::Widgets::clicks.clear();
 	TextureStreaming::State state;
+	state.requestedEnabled = state.enabled = true;
 	state.categories.worldObjects = true;
 	state.demand.eyeCount = 2;
 	state.demand.frame = globals::state->frameCount;
@@ -1618,12 +1623,21 @@ int main()
 		loaded.DrawSettings();
 		Require(!loaded.state->categories.emissiveStatics && !Util::disabled, "Unavailable UI changed coverage or leaked ImGui disable state");
 		loaded.RestoreDefaultSettings();
-		Require(loaded.state->enabled && loaded.state->requestedEnabled && loaded.state->modes == AutomaticStreamingPreset().modes && loaded.state->maximumDrop == 6 && loaded.state->categories == AutomaticStreamingPreset().categories, "Reset did not restore default coverage");
+		Require(!loaded.state->enabled && !loaded.state->requestedEnabled && loaded.state->modes == AutomaticStreamingPreset().modes && loaded.state->maximumDrop == 6 && loaded.state->categories == AutomaticStreamingPreset().categories, "Reset must disable streaming while restoring hardware-specific tuning");
 		originHookReady = true;
 		saved.erase("Categories");
 		feature.LoadSettings(saved);
 		Require(feature.state->categories == Categories{}, "Absent saved categories did not use default coverage");
 		TextureStreaming master;
+		Require(!master.state->enabled && !master.state->requestedEnabled, "New streaming instances must default off");
+		for (const bool enabled : { false, true }) {
+			auto explicitChoice = nlohmann::json{ { "Enabled", enabled } };
+			master.LoadSettings(explicitChoice);
+			Require(master.state->enabled == enabled && master.state->requestedEnabled == enabled, "Saved streaming consent must override the default");
+		}
+		auto missingSwitch = nlohmann::json::object();
+		master.LoadSettings(missingSwitch);
+		Require(!master.state->enabled && !master.state->requestedEnabled, "An absent streaming switch must use the off default");
 		master.Configure(true, 3, std::nullopt, Modes{ false, true }, Options{ 2048, false, 1024 });
 		Util::Widgets::clicks = { { "Enabled", false } };
 		master.DrawSettingsEnabledControl();
@@ -1676,16 +1690,23 @@ int main()
 			"invalid rollback state must report failure and retain the previous streaming configuration");
 		presetFeature.RestoreDefaultSettings();
 		Require(presetFeature.GetPerformancePresetName() == "Performance", "Automatic defaults did not resolve conservative hardware");
+		for (const bool enabled : { false, true }) {
+			presetFeature.Configure(enabled, 2);
+			for (const auto name : Util::Hardware::TierNames)
+				Require(presetFeature.ApplyPerformancePreset(name) && presetFeature.GetPerformancePresetName() == name &&
+							presetFeature.state->requestedEnabled == enabled && presetFeature.state->enabled == enabled,
+					"native streaming presets must apply and match independently of the user's master switch");
+		}
 		TextureStreaming mode;
-		Require(mode.state->enabled && mode.state->requestedEnabled && mode.state->modes.onPressure && !mode.state->modes.continuous && !mode.state->ReductionRequested(), "Streaming did not default to pressure-only mode without healthy-budget reductions");
+		Require(!mode.state->enabled && !mode.state->requestedEnabled && mode.state->modes.onPressure && !mode.state->modes.continuous && !mode.state->ReductionRequested(), "Streaming must default off while retaining its pressure trigger");
 		nlohmann::json absent = nlohmann::json::object();
 		mode.LoadSettings(absent);
-		Require(mode.state->enabled && mode.state->modes.onPressure && !mode.state->modes.continuous && !mode.state->ReductionRequested(), "Missing saved settings did not preserve pressure-only defaults");
+		Require(!mode.state->enabled && mode.state->modes.onPressure && !mode.state->modes.continuous && !mode.state->ReductionRequested(), "Missing saved settings must leave streaming off and preserve default triggers");
 		absent["Modes"] = SerializeModes(Modes{ false, true });
 		mode.LoadSettings(absent);
-		Require(mode.state->enabled && mode.state->modes.continuous, "A saved trigger disabled the default-enabled master switch");
+		Require(!mode.state->enabled && mode.state->modes.continuous && !mode.state->ReductionRequested(), "A saved continuous trigger must not enable an unspecified master switch");
 		mode.RestoreDefaultSettings();
-		Require(mode.state->modes == AutomaticStreamingPreset().modes && mode.state->ReductionRequested(), "Reset did not apply automatic continuous streaming");
+		Require(!mode.state->requestedEnabled && mode.state->modes == AutomaticStreamingPreset().modes && !mode.state->ReductionRequested(), "Reset must prepare automatic tuning without enabling streaming");
 		mode.Configure(true, 2, std::nullopt, Modes{ true, false });
 		mode.state->pressure.conserving = true;
 		Require(mode.state->ReductionRequested(), "Default pressure trigger did not activate reductions");

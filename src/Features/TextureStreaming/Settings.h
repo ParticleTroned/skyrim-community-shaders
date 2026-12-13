@@ -12,7 +12,7 @@
 
 namespace StreamingTextures
 {
-	inline constexpr bool DefaultEnabled = true;
+	inline constexpr bool DefaultEnabled = false;
 	/** Persistent residency controls shared by the menu, saved configuration and automation. */
 	struct Options
 	{

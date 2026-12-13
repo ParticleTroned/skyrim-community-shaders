@@ -97,11 +97,92 @@ void TestSavedSettingsSurviveAutomaticDetection()
 	PerformancePage::ApplyStartupDefaults();
 	Require(sky.settings["preset"] == "Quality" && PerformancePage::Status()["selected"] == "Quality", "manual global Quality cannot be overwritten by queued Balanced defaults");
 	Require(PerformancePage::Apply("Automatic")["accepted"] && sky.settings["preset"] == "Balanced" &&
-				streaming.settings["enabled"] == true && streaming.settings["preset"] == "Performance" && upscaling.selections["qualityMode"] == 3,
+				streaming.settings["enabled"] == false && streaming.settings["preset"] == "Performance" && upscaling.selections["qualityMode"] == 3,
 		"explicit Automatic still replaces saved choices using rendering and memory tiers");
 	PerformancePage::Load(json::object());
 	globals::stateStorage.disabled.clear();
 	Feature::features.clear();
+}
+
+void TestDetectedHardwareWithStreamingOff()
+{
+	using namespace MenuUI;
+	using namespace Util::Hardware;
+	struct Machine
+	{
+		Gpu gpu;
+		Cpu cpu;
+		Tier rendering, textures;
+	};
+	const Cpu desktop{ "AMD Ryzen 7 9800X3D 8-Core Processor", "AuthenticAMD" };
+	const Cpu laptop{ "Intel(R) Core(TM) i9-13900HX", "GenuineIntel" };
+	const Machine machines[]{
+		{ { true, "NVIDIA GeForce RTX 4090", 0x10DE, 1, 0, 0, 24 * GiB, Form::Desktop }, desktop, Tier::Quality, Tier::Quality },
+		{ { true, "NVIDIA GeForce RTX 5080", 0x10DE, 1, 0, 0, 16 * GiB, Form::Desktop }, desktop, Tier::Quality, Tier::Balanced },
+		{ { true, "NVIDIA GeForce RTX 3080 Ti", 0x10DE, 1, 0, 0, 12 * GiB, Form::Desktop }, desktop, Tier::Balanced, Tier::Performance },
+		{ { true, "NVIDIA GeForce RTX 4090 Laptop GPU", 0x10DE, 1, 0, 0, 16 * GiB, Form::Laptop }, laptop, Tier::Balanced, Tier::Balanced },
+		{ { true, "NVIDIA GeForce RTX 5090 Laptop GPU", 0x10DE, 1, 0, 0, 24 * GiB, Form::Laptop }, laptop, Tier::Balanced, Tier::Quality },
+		{ { true, "NVIDIA GeForce RTX 4080 Laptop GPU", 0x10DE, 1, 0, 0, 12 * GiB, Form::Laptop }, laptop, Tier::Performance, Tier::Performance },
+		{ { true, "NVIDIA GeForce RTX 4090 Laptop GPU", 0x10DE, 1, 0, 0, 16 * GiB, Form::Laptop }, { "Intel Core i7-11800H", "GenuineIntel" }, Tier::Performance, Tier::Balanced },
+		{ { true, "AMD Radeon RX 7900 XTX", 0x1002, 1, 0, 0, 24 * GiB, Form::Desktop }, desktop, Tier::Balanced, Tier::Quality }
+	};
+	Feature sky("Skylighting"), streaming("TextureStreaming");
+	auto& upscaling = globals::features::upscaling;
+	Feature::features = { &sky, &streaming, &upscaling };
+	globals::stateStorage.disabled.clear();
+	upscaling.rejectTransition = false;
+	upscaling.compatibilityBlock = nullptr;
+	for (const bool vr : { false, true }) {
+		REL::Module::vr = vr;
+		for (const auto& machine : machines) {
+			for (const unsigned ram : { 16u, 32u, 64u, 128u }) {
+				PerformancePage::Load(json::object());
+				PerformanceTuningRenderer::configurations.clear();
+				Inventory inventory{ true, machine.gpu, machine.cpu, ram * GiB, ram * GiB - GiB / 4 };
+				const auto hardware = Classify(inventory);
+				Require(hardware.rendering == machine.rendering && hardware.textureMemory == machine.textures,
+					"real hardware classification must keep rendering and VRAM recommendations independent");
+				testHardware = std::make_shared<const Assessment>(hardware);
+				streaming.settings = { { "enabled", StreamingTextures::DefaultEnabled }, { "preset", "Custom" } };
+				PerformancePage::QueueAutomaticDefaults(true);
+				PerformancePage::ApplyStartupDefaults();
+				Require(PerformancePage::Status()["selected"] == "Automatic" && !streaming.IsPerformanceToggleEnabled() &&
+							streaming.settings["preset"] == Name(machine.textures) && sky.settings["preset"] == Name(machine.rendering) &&
+							upscaling.settings["qualityMode"] == (machine.rendering == Tier::Performance ? 4 : machine.rendering == Tier::Balanced ? 3 :
+																																					 2),
+					"Automatic must apply hardware tiers and upscaling with streaming left off");
+				const auto preset = StreamingTextures::MakePreset(streaming.settings["preset"].get<std::string>(), hardware, {});
+				Require(preset.options.ramCacheMiB == (ram >= 64 ? 4096u : ram >= 32 ? 2048u :
+																					   1024u) &&
+							preset.modes.continuous == (machine.textures != Tier::Quality) && preset.modes.onPressure == (machine.textures == Tier::Quality),
+					"disabled streaming retains the correct RAM cache size and VRAM-based trigger policy");
+				Require(PerformanceTuningRenderer::SetFeatureEnabled(&streaming, true), "manually enabling the assigned streaming preset must succeed");
+				const auto enabledSettings = streaming.settings;
+				PerformancePage::ApplyStartupDefaults();
+				Require(streaming.settings == enabledSettings && streaming.settings["preset"] == Name(machine.textures),
+					"manual opt-in must retain assigned tuning and survive subsequent startup checks");
+			}
+		}
+		for (const auto name : TierNames) {
+			Require(PerformancePage::Apply(name)["accepted"] && !streaming.IsPerformanceToggleEnabled() && streaming.settings["preset"].get<std::string>() == name,
+				"explicit global presets must prepare their own streaming tier while switching it off");
+		}
+		for (const auto version : { 1, 2 }) {
+			for (const bool enabled : { false, true }) {
+				auto profile = json{ { "version", version }, { "base", "Balanced" },
+					{ "choices", { { "features", { { "TextureStreaming", enabled } } }, { "presets", { { "TextureStreaming", "Quality" } } } } } };
+				if (version == 2)
+					profile["settings"] = json::object();
+				PerformancePage::Load({ { "Performance Profiles", profile } });
+				Require(PerformancePage::Apply("MyPerformance")["accepted"] && streaming.IsPerformanceToggleEnabled() == enabled && streaming.settings["preset"] == "Quality",
+					"personal profiles must override the new defaults with their saved streaming switch and preset");
+			}
+		}
+	}
+	PerformancePage::Load(json::object());
+	PerformanceTuningRenderer::configurations.clear();
+	Feature::features.clear();
+	REL::Module::vr = false;
 }
 
 void TestSsgiPresets()
@@ -188,14 +269,16 @@ void TestAutomaticPresets()
 	Require(PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", hardware, false) == "AO + GI", "Automatic must not choose the diagnostic reference preset");
 	for (const auto tier : { Tier::Performance, Tier::Balanced, Tier::Quality }) {
 		const auto profile = PerformanceProfiles::BuiltIn("Automatic", false, tier);
-		Require(PerformanceProfiles::ValidateChoices(profile) && profile["features"]["TextureStreaming"] == true &&
+		Require(PerformanceProfiles::ValidateChoices(profile) && profile["features"]["TextureStreaming"] == false &&
 					profile["presets"]["TextureStreaming"] == "Automatic",
-			"Automatic keeps feature tier resolution centralized");
+			"Automatic leaves streaming off while retaining centralized feature tier resolution");
 		for (const bool vr : { false, true }) {
 			auto assessed = hardware;
 			assessed.rendering = tier;
 			const auto native = PerformancePresets::Resolve("ScreenSpaceGI", "Automatic", assessed, vr);
 			const auto manual = PerformanceProfiles::BuiltIn(Util::Hardware::Name(tier), vr, tier);
+			Require(manual["features"]["TextureStreaming"] == false && manual["presets"]["TextureStreaming"] == Util::Hardware::Name(tier),
+				"manual global presets leave streaming off and retain their class-specific tuning");
 			Require(manual["presets"]["ScreenSpaceGI"].get<std::string>() == native, "manual tiers and Automatic share the runtime-specific SSGI policy");
 			SsgiPresetTest::REL::Module::vr = vr;
 			SsgiPresetTest::ScreenSpaceGI gi;
@@ -374,7 +457,7 @@ void TestAutomaticPresets()
 	sky.rejectToggle = false;
 	PerformancePage::ApplyStartupDefaults();
 	Require(PerformancePage::Status()["selected"] == "Automatic" && sky.settings["preset"] == "Quality" &&
-				upscaling.settings["qualityMode"] == 2 && streaming.settings["preset"] == "Performance",
+				upscaling.settings["qualityMode"] == 2 && streaming.settings["preset"] == "Performance" && streaming.settings["enabled"] == false,
 		"startup must retain its pending request until the rendering GPU is ready and apply Ultra Quality upscaling");
 	sky.settings = beforeStartup;
 	FeaturePresets::Load(beforeStartupSelections);
@@ -387,7 +470,7 @@ void TestAutomaticPresets()
 	PerformancePage::QueueAutomaticDefaults(true);
 	PerformancePage::ApplyStartupDefaults();
 	Require(PerformancePage::Status()["selected"] == "Automatic" && sky.settings["preset"] == "Quality" &&
-				streaming.settings["preset"] == "Performance",
+				streaming.settings["preset"] == "Performance" && streaming.settings["enabled"] == false,
 		"fresh defaults wait for the published rendering and VRAM assessment");
 	sky.settings["preset"] = "Custom";
 	upscaling.settings["qualityMode"] = 0;
@@ -515,6 +598,7 @@ int main()
 			TestSavedSettingsSurviveAutomaticDetection();
 		}
 		REL::Module::vr = false;
+		TestDetectedHardwareWithStreamingOff();
 		TestSsgiPresets();
 		std::cout << "Performance profile policy and unified-tier checks passed\n";
 		return 0;

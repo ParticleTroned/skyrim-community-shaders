@@ -1,5 +1,7 @@
 #pragma once
 
+#include "VRDepthCullingCapacity.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -11,7 +13,7 @@ namespace VRDepthCullingTemporalPolicy
 {
 	inline constexpr double kMinimumCoherentRotationCosine = 0.9999996192282494;  // cos(0.05 degrees)
 	inline constexpr float kMaximumCoherentTranslationSquared = 0.01f;            // 0.1 world units squared
-	inline constexpr std::uint32_t kMaximumObjects = 0x1000u;
+	inline constexpr std::uint32_t kMaximumObjects = VRDepthCullingCapacity::kMaximumObjects;
 	inline constexpr std::size_t kBalancedPromotionBudget = 64;
 
 	struct OBBTransform

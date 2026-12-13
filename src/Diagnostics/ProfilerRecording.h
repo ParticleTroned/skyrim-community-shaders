@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Diagnostics/CubemapDetail.h"
+#include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/SkylightingDetail.h"
 #include "Profiler.h"
 #include <array>
@@ -38,6 +39,7 @@ namespace CSX::ProfilerRecording
 		nlohmann::json externalGpu = nullptr;
 		CubemapDetail::Frame cubemap;
 		SkylightingDetail::Frame skylighting;
+		std::shared_ptr<const CullingDetail::Frame> culling;
 	};
 
 	struct Settings

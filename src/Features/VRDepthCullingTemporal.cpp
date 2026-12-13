@@ -1,4 +1,8 @@
 #include "VRDepthCullingTemporal.h"
+#include "Diagnostics/CullingDetail.h"
+#include "Features/RenderDoc.h"
+#include "GpuPass.h"
+#include "Profiler.h"
 
 #include "Features/ReverseZ.h"
 #include "Globals.h"
@@ -123,6 +127,8 @@ namespace VRDepthCullingTemporal
 
 		void ClearLastRecoveryStatus()
 		{
+			if (!CSX::ProfilerRecording::CullingDetail::Enabled())
+				return;
 			g_lastObjectCount.store(0, std::memory_order_relaxed);
 			g_lastEligibleCount.store(0, std::memory_order_relaxed);
 			g_lastPromotedCount.store(0, std::memory_order_relaxed);
@@ -263,6 +269,92 @@ namespace VRDepthCullingTemporal
 				.count = ReadCullerField<std::uint32_t>(bytes, kObjectCountOffset),
 				.selector = selector
 			};
+		}
+
+		bool ReadDiagnosticBatch(void* culler, SubmissionPolicy::Batch& batch, bool& uploaded) noexcept
+		{
+			__try {
+				batch = ReadBatch(culler);
+				uploaded = culler && ReadCullerField<bool>(static_cast<const std::byte*>(culler), 0xC9);
+				return true;
+			} __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+				return false;
+			}
+		}
+
+		bool ReadDiagnosticItem(const SubmissionPolicy::Batch& batch, std::uint32_t index, std::uint32_t& result, OBBTransform* transform) noexcept
+		{
+			__try {
+				result = reinterpret_cast<const std::uint32_t*>(batch.results)[index];
+				if (transform)
+					*transform = reinterpret_cast<const OBBTransform*>(batch.transforms)[index];
+				return true;
+			} __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+				return false;
+			}
+		}
+
+		// Extra result scans and formatted markers belong exclusively to an active profiler capture.
+		__declspec(noinline) void RecordNativeCulling(void* culler, CSX::ProfilerRecording::CullingDetail::NativeStage stage,
+			bool readable = true, const SubmissionPolicy::Submission& submission = {}) noexcept
+		{
+			namespace Detail = CSX::ProfilerRecording::CullingDetail;
+			if (!globals::state)
+				return;
+			auto* frame = Detail::Current(globals::state->frameCount);
+			if (!frame)
+				return;
+			Profiler::ScopedCpuPass timing(globals::profiler, "VR::CullingDiagnostics");
+			if (frame->nativeCount == frame->native.size()) {
+				++frame->nativeOmitted;
+				return;
+			}
+			Detail::NativeBatch observed;
+			observed.stage = stage;
+			observed.capacity = VRDepthCullingCapacity::GetEffectiveCapacity();
+			observed.balanced = g_mode.load(std::memory_order_relaxed) == Mode::Balanced;
+			observed.sequence = submission.sequence;
+			observed.producerFrame = submission.frame;
+			SubmissionPolicy::Batch batch;
+			const bool batchReadable = ReadDiagnosticBatch(culler, batch, observed.uploaded);
+			observed.producerKnown = batchReadable && submission.produced && submission.frameKnown && submission.batch == batch;
+			observed.culler = batch.culler;
+			observed.results = batch.results;
+			observed.transforms = batch.transforms;
+			observed.count = batch.count;
+			observed.selector = batch.selector;
+			observed.valid = readable && batchReadable && batch.culler && batch.selector <= 1 && batch.count <= kMaximumObjects &&
+			                 (!batch.count || (batch.results && batch.transforms)) && (!observed.capacity || batch.count <= observed.capacity);
+			try {
+				const auto* renderDoc = RenderDoc::GetSingleton();
+				const bool markers = globals::state->PerfMarkersConsumed() && renderDoc && renderDoc->IsFrameCapturing();
+				if (observed.valid && stage != Detail::NativeStage::Submitted) {
+					for (std::uint32_t index = 0; index < batch.count; ++index) {
+						std::uint32_t value{};
+						OBBTransform transform;
+						if (!ReadDiagnosticItem(batch, index, value, markers ? &transform : nullptr)) {
+							observed.valid = false;
+							break;
+						}
+						value ? ++observed.visible : ++observed.hidden;
+						if (markers) {
+							const auto& m = transform.entry;
+							globals::state->SetPerfMarker("NativeCulling frame={} culler={:x} results={:x} stage={} selector={} index={} result={} obb=[{},{},{},{};{},{},{},{};{},{},{},{};{},{},{},{}]",
+								frame->frame, batch.culler, batch.results, Detail::StageName(stage), batch.selector, index, value,
+								m[0][0], m[0][1], m[0][2], m[0][3], m[1][0], m[1][1], m[1][2], m[1][3],
+								m[2][0], m[2][1], m[2][2], m[2][3], m[3][0], m[3][1], m[3][2], m[3][3]);
+						}
+					}
+				}
+				if (markers)
+					globals::state->SetPerfMarker("NativeCulling summary frame={} stage={} count={} capacity={} valid={} hidden={} visible={} sequence={} producerKnown={} producerFrame={} balanced={} uploaded={}",
+						frame->frame, Detail::StageName(stage), observed.count, observed.capacity, observed.valid, observed.hidden, observed.visible,
+						observed.sequence, observed.producerKnown, observed.producerFrame, observed.balanced, observed.uploaded);
+			} catch (const std::exception& error) {
+				observed.valid = false;
+				logger::warn("Native culling diagnostic unavailable: {}", error.what());
+			}
+			Detail::RecordNative(*frame, observed);
 		}
 
 		bool CaptureEyes(RE::NiCamera* a_camera, DepthEvidence& a_evidence)
@@ -460,7 +552,7 @@ namespace VRDepthCullingTemporal
 				return;
 			}
 #ifdef DEVBENCH_BRIDGE_ENABLED
-			const VRDepthCullingTelemetryPolicy::WriterScope telemetryWriter(g_telemetryGate);
+			const VRDepthCullingTelemetryPolicy::WriterScope telemetryWriter(g_telemetryGate, CSX::ProfilerRecording::CullingDetail::Enabled());
 			const bool diagnosticsActive = telemetryWriter.IsActive();
 			bool coherentEarlyExit = false, submissionValidated = false, depthValidated = false;
 			std::uint64_t observedPromotions = 0;
@@ -652,8 +744,10 @@ namespace VRDepthCullingTemporal
 		{
 			g_visibilityHistory.Clear();
 #ifdef DEVBENCH_BRIDGE_ENABLED
-			g_visibilityHistoryEntries.store(0, std::memory_order_relaxed);
-			g_lastVisibilityHistoryRetained.store(0, std::memory_order_relaxed);
+			if (CSX::ProfilerRecording::CullingDetail::Enabled()) {
+				g_visibilityHistoryEntries.store(0, std::memory_order_relaxed);
+				g_lastVisibilityHistoryRetained.store(0, std::memory_order_relaxed);
+			}
 #endif
 		}
 
@@ -662,7 +756,7 @@ namespace VRDepthCullingTemporal
 		{
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			CS_PROFILE_CPU_SCOPE("VR::DepthCullingHistory");
-			const VRDepthCullingTelemetryPolicy::WriterScope telemetryWriter(g_telemetryGate);
+			const VRDepthCullingTelemetryPolicy::WriterScope telemetryWriter(g_telemetryGate, CSX::ProfilerRecording::CullingDetail::Enabled());
 #endif
 			auto* camera = RE::Main::WorldRootCamera();
 			const auto& depth = g_producerDepth;
@@ -775,7 +869,7 @@ namespace VRDepthCullingTemporal
 
 		struct DepthCullingReadback
 		{
-			static bool ReadNative(void* a_culler)
+			static bool ReadNative(void* a_culler, const SubmissionPolicy::Submission& submission = {})
 			{
 #ifdef DEVBENCH_BRIDGE_ENABLED
 				CS_PROFILE_CPU_SCOPE("VR::NativeDepthReadback");
@@ -785,34 +879,45 @@ namespace VRDepthCullingTemporal
 					CheckedNativeDepthReadbackCopy::lastResult = previousResult;
 				});
 				func(a_culler);
-				return SUCCEEDED(CheckedNativeDepthReadbackCopy::lastResult);
+				const bool valid = SUCCEEDED(CheckedNativeDepthReadbackCopy::lastResult);
+				if (CSX::ProfilerRecording::CullingDetail::Enabled())
+					RecordNativeCulling(a_culler, CSX::ProfilerRecording::CullingDetail::NativeStage::Readback, valid, submission);
+				return valid;
 			}
 
 			static void thunk(void* a_culler)
 			{
 				g_pendingReadbackProjection = {};
 				const auto consumed = g_handoff.Consume();
+				bool readSucceeded = false;
+				const auto finishDiagnostics = SKSE::stl::scope_exit([&] {
+					if (CSX::ProfilerRecording::CullingDetail::Enabled())
+						RecordNativeCulling(a_culler, CSX::ProfilerRecording::CullingDetail::NativeStage::Final, readSucceeded, consumed.stamp);
+				});
 				g_depthPrepared = false;
 				if (!g_cullingEnabled.load(std::memory_order_acquire) || g_mode.load(std::memory_order_acquire) != Mode::Balanced) {
 					ClearVisibilityHistory();
-					ReadNative(a_culler);
+					readSucceeded = ReadNative(a_culler, consumed.stamp);
 					return;
 				}
 				const auto cullingEpoch = g_cullingEpoch.load(std::memory_order_acquire);
 				const auto policyEpoch = g_policyEpoch.load(std::memory_order_acquire);
 				const auto projection = CaptureReadbackProjection(cullingEpoch, policyEpoch);
 				const auto batch = ReadBatch(a_culler);
-				if (!ReadNative(a_culler)) {
+				readSucceeded = ReadNative(a_culler, consumed.stamp);
+				if (!readSucceeded) {
 					ClearVisibilityHistory();
 					return;
 				}
 				if (ReadBatch(a_culler) == batch) {
 					RetainNativeVisibility(batch, consumed, projection);
+					if (CSX::ProfilerRecording::CullingDetail::Enabled())
+						RecordNativeCulling(a_culler, CSX::ProfilerRecording::CullingDetail::NativeStage::Retained, true, consumed.stamp);
 					RecoverHighRiskObjects(batch, consumed, projection);
 				} else {
 					ClearVisibilityHistory();
 #ifdef DEVBENCH_BRIDGE_ENABLED
-					const VRDepthCullingTelemetryPolicy::WriterScope telemetryWriter(g_telemetryGate);
+					const VRDepthCullingTelemetryPolicy::WriterScope telemetryWriter(g_telemetryGate, CSX::ProfilerRecording::CullingDetail::Enabled());
 					RecordSubmission(telemetryWriter, Reason::BatchMismatch, consumed.stamp);
 #endif
 				}
@@ -824,8 +929,18 @@ namespace VRDepthCullingTemporal
 
 		struct DepthCullingRender
 		{
+			__declspec(noinline) static void RenderCaptured(RE::BSImagespaceShader* shader, std::uint32_t param)
+			{
+				RecordNativeCulling(shader, CSX::ProfilerRecording::CullingDetail::NativeStage::Submitted);
+				CS_GPU_PASS("VR::NativeDepthCulling");
+				globals::features::reverseZ.RenderOcclusionBounds(shader, param, func.get());
+			}
 			static void RenderNative(RE::BSImagespaceShader* a_shader, std::uint32_t a_param)
 			{
+				if (CSX::ProfilerRecording::CullingDetail::Enabled()) {
+					RenderCaptured(a_shader, a_param);
+					return;
+				}
 				globals::features::reverseZ.RenderOcclusionBounds(a_shader, a_param, func.get());
 			}
 
@@ -1030,7 +1145,7 @@ namespace VRDepthCullingTemporal
 		return {
 			.installed = g_installed.load(std::memory_order_acquire),
 			.cullingEnabled = cullingEnabled,
-			.telemetryEnabled = g_telemetryGate.IsEnabled(),
+			.telemetryEnabled = g_telemetryGate.IsEnabled() && CSX::ProfilerRecording::CullingDetail::Enabled(),
 			.mode = mode,
 			.recoveryChecks = g_recoveryChecks.load(std::memory_order_relaxed),
 			.coherentEarlyExits = g_coherentEarlyExits.load(std::memory_order_relaxed),

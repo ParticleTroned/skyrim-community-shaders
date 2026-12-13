@@ -22,6 +22,12 @@ int main()
 
 	WriterGate gate;
 	{
+		const WriterScope inactive(gate, false);
+		if (inactive.IsActive() || !gate.TryLockForReset())
+			throw std::runtime_error("Inactive profiler acquired telemetry writer ownership");
+		gate.UnlockAfterReset();
+	}
+	{
 		const WriterScope sample(gate);
 		gate.SetEnabled(false);
 		if (!sample.IsActive() || gate.TryLockForReset())

@@ -1915,6 +1915,11 @@ if(BUILD_CONTROLLER_TESTS)
         VERBATIM
     )
     add_controller_test(tooltip_layout_test TooltipLayout tests/tooltip_layout_test.cpp)
+    add_controller_test(culling_detail_test CullingDetail tests/culling_detail_test.cpp)
+    target_link_libraries(
+        culling_detail_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
     add_controller_test(sun_receiver_trace_test SunReceiverTrace tests/sun_receiver_trace_test.cpp)
     target_link_libraries(sun_receiver_trace_test PRIVATE xbyak::xbyak)
     add_controller_test(sun_receiver_policy_test SunReceiverPolicy tests/sun_receiver_policy_test.cpp)
@@ -6149,6 +6154,11 @@ if(BUILD_CONTROLLER_TESTS)
     target_link_libraries(
         menu_depth_of_field_settings_policy_test
         PRIVATE nlohmann_json::nlohmann_json
+    )
+    add_controller_test(
+        vr_depth_culling_capacity_test
+        VRDepthCullingCapacity
+        tests/vr_depth_culling_capacity_test.cpp
     )
     add_controller_test(
         vr_depth_culling_temporal_policy_test

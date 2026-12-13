@@ -24,6 +24,7 @@
 #include "Upscaling.h"
 #include "VR/MenuPositioningPolicy.h"
 #include "VRDepthCullingCacheRefreshPolicy.h"
+#include "VRDepthCullingCapacity.h"
 #include "VRDepthCullingEnablePolicy.h"
 #include "VRDepthCullingSettings.h"
 #include "VRDepthCullingTemporal.h"
@@ -967,6 +968,7 @@ void VR::PostPostLoad()
 	REL::safe_write(REL::RelocationID(0, 0, 69528).address() + REL::Relocate(0, 0, 0xF1) + 0x2, 0x150);
 
 	ApplyDepthCullingMode();
+	VRDepthCullingCapacity::TryInstall();
 	VRDepthCullingTemporal::Install();
 }
 

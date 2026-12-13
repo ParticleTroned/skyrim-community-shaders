@@ -1,4 +1,5 @@
 #include "ProfilingRenderer.h"
+#include "Diagnostics/CullingDetailJson.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/NvPerf.h"
 #endif
@@ -1150,6 +1151,17 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle, bo
 	}
 
 	profiler.RequestCapture();
+	if (showTable && ImGui::TreeNode("Culling details")) {
+		const auto snapshot = CSX::ProfilerRecording::CullingDetail::Latest();
+		if (snapshot) {
+			ImGui::Text("Engine frame %u: %u native culling observations", snapshot->frame, snapshot->nativeCount);
+			const auto detail = CSX::ProfilerRecording::CullingDetail::ToJson(snapshot).dump(2);
+			ImGui::TextUnformatted(detail.c_str());
+		} else {
+			ImGui::TextUnformatted("Waiting for a captured frame.");
+		}
+		ImGui::TreePop();
+	}
 
 	bool cpuMode = (timingMode == TimingMode::CPU);
 	if (showModeToggle) {

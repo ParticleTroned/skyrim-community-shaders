@@ -411,7 +411,7 @@ namespace
 		stamp.produced = false;
 		if (Match(stamp, batch, 10, 4, 6) != Reason::MissingProducer || Match(stamp, {}, 10, 4, 6) != Reason::InvalidBatch)
 			return false;
-		for (auto invalid : { Batch{ 1, 2, 0, 200, 0 }, Batch{ 1, 2, 3, 0, 0 }, Batch{ 1, 2, 3, 4097, 0 }, Batch{ 1, 2, 3, 200, 2 } })
+		for (auto invalid : { Batch{ 1, 2, 0, 200, 0 }, Batch{ 1, 2, 3, 0, 0 }, Batch{ 1, 2, 3, kMaximumObjects + 1, 0 }, Batch{ 1, 2, 3, 200, 2 } })
 			if (IsValid(invalid))
 				return false;
 		// Native viewports retain fractional eye widths at arbitrary dynamic scales.
@@ -546,11 +546,11 @@ namespace
 	bool CoversConsumedRecovery()
 	{
 		using namespace VRDepthCullingSubmissionPolicy;
-		std::array<std::uint32_t, 4098> results{};
+		std::array<std::uint32_t, kMaximumObjects + 2> results{};
 		results.front() = results.back() = 0xDEADBEEF;
 		results[1] = 9;
 		const auto nativeResults = results;
-		const Batch batch{ 1, 2, reinterpret_cast<std::uintptr_t>(&results[1]), 4096, 0 };
+		const Batch batch{ 1, 2, reinterpret_cast<std::uintptr_t>(&results[1]), kMaximumObjects, 0 };
 		CandidateSet<kBalancedPromotionBudget> candidates;
 		for (std::uint32_t index = 0; index < batch.count; ++index)
 			candidates.Add({ index, static_cast<float>(index), true });
@@ -562,7 +562,7 @@ namespace
 			const bool recoverable = reason == Reason::None || reason == Reason::CompatibleResourceChange ||
 			                         reason == Reason::ProjectionChanged || reason == Reason::SceneChanged || reason == Reason::CameraCut;
 			results = nativeResults;
-			const auto promoted = ApplyRecovery(reason, consumed, batch, 4, 6, { &results[1], 4096 }, candidates);
+			const auto promoted = ApplyRecovery(reason, consumed, batch, 4, 6, { &results[1], kMaximumObjects }, candidates);
 			if (CanRecover(reason) != recoverable || promoted != (recoverable ? kBalancedPromotionBudget : 0) ||
 				results.front() != nativeResults.front() || results.back() != nativeResults.back())
 				return false;
@@ -579,12 +579,12 @@ namespace
 		Handoff retry;
 		for (int frame = 0; frame < 100; ++frame) {
 			retry.Publish({ batch, 0, 4, 6, static_cast<std::uint32_t>(frame), true });
-			if (ApplyRecovery(Reason::MissingDepth, retry.Consume(), batch, 4, 6, { &results[1], 4096 }, candidates) || results != nativeResults)
+			if (ApplyRecovery(Reason::MissingDepth, retry.Consume(), batch, 4, 6, { &results[1], kMaximumObjects }, candidates) || results != nativeResults)
 				return false;
 		}
 		auto empty = handoff.Consume();
 		if (Match(empty.stamp, batch, empty.sequence, 4, 6) != Reason::MissingProducer ||
-			ApplyRecovery(Reason::CameraCut, empty, batch, 4, 6, { &results[1], 4096 }, candidates) || results != nativeResults)
+			ApplyRecovery(Reason::CameraCut, empty, batch, 4, 6, { &results[1], kMaximumObjects }, candidates) || results != nativeResults)
 			return false;
 		// Recycled addresses and equal counts still require a new publication in this lifetime.
 		if (Match(consumed.stamp, batch, empty.sequence, 4, 6) != Reason::BatchMismatch)
@@ -592,25 +592,25 @@ namespace
 		handoff.Publish({ batch, 0, 4, 6, 12, true });
 		handoff.Invalidate();
 		empty = handoff.Consume();
-		if (ApplyRecovery(Reason::SceneChanged, empty, batch, 4, 6, { &results[1], 4096 }, candidates) || results != nativeResults)
+		if (ApplyRecovery(Reason::SceneChanged, empty, batch, 4, 6, { &results[1], kMaximumObjects }, candidates) || results != nativeResults)
 			return false;
 		handoff.Publish({ batch, 0, 4, 6, 13, true });
 		consumed = handoff.Consume();
-		if (ApplyRecovery(Reason::CameraCut, consumed, batch, 5, 6, { &results[1], 4096 }, candidates) ||
-			ApplyRecovery(Reason::CameraCut, consumed, batch, 4, 8, { &results[1], 4096 }, candidates) ||
-			ApplyRecovery(Reason::CameraCut, consumed, batch, 4, 6, { &results[2], 4096 }, candidates) ||
-			ApplyRecovery(Reason::CameraCut, consumed, batch, 4, 6, { &results[1], 4095 }, candidates) || results != nativeResults)
+		if (ApplyRecovery(Reason::CameraCut, consumed, batch, 5, 6, { &results[1], kMaximumObjects }, candidates) ||
+			ApplyRecovery(Reason::CameraCut, consumed, batch, 4, 8, { &results[1], kMaximumObjects }, candidates) ||
+			ApplyRecovery(Reason::CameraCut, consumed, batch, 4, 6, { &results[2], kMaximumObjects }, candidates) ||
+			ApplyRecovery(Reason::CameraCut, consumed, batch, 4, 6, { &results[1], kMaximumObjects - 1 }, candidates) || results != nativeResults)
 			return false;
 		CandidateSet<kBalancedPromotionBudget> invalid;
 		invalid.Add({ 1, 1, true });
 		invalid.Add({ batch.count, 2, true });
-		if (ApplyRecovery(Reason::SceneChanged, consumed, batch, 4, 6, { &results[1], 4096 }, invalid) || results != nativeResults)
+		if (ApplyRecovery(Reason::SceneChanged, consumed, batch, 4, 6, { &results[1], kMaximumObjects }, invalid) || results != nativeResults)
 			return false;
 		CandidateSet<kBalancedPromotionBudget> duplicate;
 		duplicate.Add({ 0, 3, true });
 		duplicate.Add({ 1, 2, true });
 		duplicate.Add({ 1, 1, true });
-		return ApplyRecovery(Reason::SceneChanged, consumed, batch, 4, 6, { &results[1], 4096 }, duplicate) == 1 && results[1] == 9 && results[2] == 1;
+		return ApplyRecovery(Reason::SceneChanged, consumed, batch, 4, 6, { &results[1], kMaximumObjects }, duplicate) == 1 && results[1] == 9 && results[2] == 1;
 	}
 
 	constexpr bool CoversMutuallyExclusiveModes()

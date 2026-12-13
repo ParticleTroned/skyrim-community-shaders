@@ -1,4 +1,5 @@
 #include "Profiler.h"
+#include "Diagnostics/CullingDetail.h"
 #include "Utils/ProfilerTiming.h"
 #include "Utils/ResourceName.h"
 
@@ -213,6 +214,7 @@ void Profiler::Initialize(ID3D11Device* device, ID3D11DeviceContext* a_context, 
 
 void Profiler::Release()
 {
+	CSX::ProfilerRecording::CullingDetail::SetEnabled(false);
 	DetachFrameObserver("device_released");
 	StopRenderTargetCapture();
 	drawObservationActive.store(false, std::memory_order_relaxed);
@@ -274,6 +276,7 @@ void Profiler::SetUserEnabled(bool a_enabled)
 {
 	userEnabled.store(a_enabled, std::memory_order_release);
 	if (!a_enabled) {
+		CSX::ProfilerRecording::CullingDetail::SetEnabled(false);
 		DetachFrameObserver("profiling_disabled", false);
 		StopRenderTargetCapture();
 		drawObservationActive.store(false, std::memory_order_relaxed);
@@ -463,6 +466,7 @@ void Profiler::LatchCaptureRequest()
 	if (activeCaptureSessionId != 0)
 		activeCaptureMode = CaptureMode::Both;
 	captureActive.store(activeCaptureMode != CaptureMode::None, std::memory_order_release);
+	CSX::ProfilerRecording::CullingDetail::SetEnabled(activeCaptureMode != CaptureMode::None);
 	UpdateGpuCaptureEpoch(Captures(CaptureMode::GPU));
 	renderTargetCaptureActive = renderTargetCaptureRequested && Captures(CaptureMode::GPU);
 	UpdateDrawObservationGate();
@@ -1039,6 +1043,7 @@ void Profiler::EndCpuPass()
 
 void Profiler::EndFrame(uint32_t a_frameCount)
 {
+	CSX::ProfilerRecording::CullingDetail::Publish(a_frameCount);
 	if (frameObserver) {
 		if (frameObserver->Finished())
 			SetFrameObserver(nullptr);
@@ -1046,6 +1051,7 @@ void Profiler::EndFrame(uint32_t a_frameCount)
 			frameObserver->Boundary(a_frameCount);
 	}
 	if (!initialized || !context) {
+		CSX::ProfilerRecording::CullingDetail::SetEnabled(false);
 		StopRenderTargetCapture();
 		captureRequested.store(false, std::memory_order_release);
 		captureActive.store(false, std::memory_order_release);

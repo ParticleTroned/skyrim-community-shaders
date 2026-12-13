@@ -1,4 +1,5 @@
 #include "Diagnostics/CubemapDetail.h"
+#include "Diagnostics/CullingDetail.h"
 #include "Profiler.h"
 #include "Utils/ResourceName.h"
 
@@ -185,10 +186,12 @@ namespace
 		}
 		Check(f.context.writes == idleWrites && f.context.reads == idleReads, "disabled recording issued GPU queries");
 		Check(profilerTestClock == idleClock, "disabled recording read the performance clock");
+		Check(!CSX::ProfilerRecording::CullingDetail::Enabled() && !CSX::ProfilerRecording::CullingDetail::Latest(), "Idle profiling must not admit culling diagnostics");
 		Check(f.profiler.SetFrameObserver(&observer), "recording admission failed");
 		uint64_t bounded = 0;
 		Check(!f.profiler.StartBoundedCapture(3, false, bounded), "bounded capture interrupted recording");
 		f.profiler.EndFrame(10);
+		Check(CSX::ProfilerRecording::CullingDetail::Enabled(), "Background recording must admit culling diagnostics without an open profiler table");
 		for (uint32_t frame = 11; frame <= 13; ++frame) {
 			Pass(f.profiler, "Recorded");
 			f.profiler.EndFrame(frame);

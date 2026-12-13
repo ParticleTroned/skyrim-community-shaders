@@ -80,7 +80,7 @@ namespace VRDepthCullingTelemetryPolicy
 	class WriterScope
 	{
 	public:
-		explicit WriterScope(WriterGate& a_gate) noexcept : gate(a_gate), active(gate.TryEnter()) {}
+		explicit WriterScope(WriterGate& a_gate, bool requested = true) noexcept : gate(a_gate), active(requested && gate.TryEnter()) {}
 		WriterScope(const WriterScope&) = delete;
 		WriterScope& operator=(const WriterScope&) = delete;
 		~WriterScope()

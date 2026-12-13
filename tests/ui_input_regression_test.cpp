@@ -249,7 +249,7 @@ struct MenuHeaderRenderer
 	static void DrawActionButton(const ActionIcon&, ImVec2, ImVec2, float = 0);
 	static const char* GetScreenshotBlockReason() { return nullptr; }
 	static void RenderDockedIcons(const std::vector<ActionIcon>&, float);
-	static void RenderStableHeader(const std::string&, const std::vector<ActionIcon>&, float, bool = false, ImGuiID = 0);
+	static void RenderStableHeader(const std::vector<ActionIcon>&, float, bool = false, ImGuiID = 0);
 	static std::array<ActionIcon, 3> NavigationIcons()
 	{
 		return { ActionIcon{ "Home", nullptr, nullptr, "Home", [] {} },
@@ -356,7 +356,7 @@ static void CheckStableHeaderLayout()
 						ImGui::Begin("Stable header", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar);
 						const float expectedCenter = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x * .5f;
 						MenuHeaderRenderer::drawnIcons.clear();
-						MenuHeaderRenderer::RenderStableHeader("CSX 3.21.1-VR", actions, 1, dockHandle);
+						MenuHeaderRenderer::RenderStableHeader(actions, 1, dockHandle);
 						const auto& icons = MenuHeaderRenderer::drawnIcons;
 						Require(icons.size() == (dockHandle ? 8 : 7), "every header action remains available");
 						for (size_t i = 0; i < icons.size(); ++i) {
@@ -388,10 +388,15 @@ static void CheckStableHeaderLayout()
 							else
 								lines.back().Add(glyph);
 						}
-						Require(lines.size() >= 2, "title and version both render in gold");
+						Require(!lines.empty(), "title renders in gold");
+						if (width == 1800.0f) {
+							Require(lines.size() == 1, "wide header renders only the title line");
+							Require(std::abs(lines.front().GetCenter().y - icons.front().bounds.GetCenter().y) <= 1.0f,
+								"title lettering is vertically centered with the header buttons");
+						}
 						for (const auto& line : lines) {
 							Require(std::abs(line.GetCenter().x - expectedCenter) <= ImGui::GetFontSize() * .15f,
-								"heading lines and version share the header center");
+								"heading lines share the header center");
 							for (const auto& icon : icons)
 								Require(!line.Overlaps(icon.bounds), "branding cannot overlap navigation or actions");
 						}

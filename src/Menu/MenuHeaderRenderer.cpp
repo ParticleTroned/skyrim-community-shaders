@@ -169,20 +169,19 @@ void MenuHeaderRenderer::RenderHeader(
 		return;
 	}
 
-	std::string title{ Plugin::MENU_TITLE };
 	auto actionIcons = BuildActionIcons(canShowIcons, uiIcons);
 	if (!isDocked || forceStableHeader)
 		actionIcons.push_back({ "HeaderClose", nullptr, nullptr, "Close menu", [] { globals::menu->CloseMenu(); }, ActionIcon::Glyph::Close });
 
 	if (forceStableHeader) {
-		RenderStableHeader(title, actionIcons, uiScale);
+		RenderStableHeader(actionIcons, uiScale);
 	} else if (isDocked) {
 		const auto navigation = NavigationIcons();
 		actionIcons.insert(actionIcons.begin(), navigation.begin(), navigation.end());
 		// Draw action icons in the title bar area
 		RenderDockedIcons(actionIcons, uiScale);
 	} else {
-		RenderStableHeader(title, actionIcons, uiScale, showSteamVRDockHandle, steamVRDockSpaceId);
+		RenderStableHeader(actionIcons, uiScale, showSteamVRDockHandle, steamVRDockSpaceId);
 	}
 
 	// Add separators - no separator needed for docked mode since icons are in title bar
@@ -556,7 +555,7 @@ void MenuHeaderRenderer::RenderResizeHandles(float uiScale, ImVec2 minimumSize, 
 		ImVec2(windowPos.x + windowSize.x - bottomRightSize - handleInset, windowPos.y + windowSize.y - bottomRightSize - handleInset), false, bottomRightSize);
 }
 
-void MenuHeaderRenderer::RenderStableHeader(const std::string& title, const std::vector<ActionIcon>& actionIcons, float uiScale, bool showSteamVRDockHandle, ImGuiID steamVRDockSpaceId)
+void MenuHeaderRenderer::RenderStableHeader(const std::vector<ActionIcon>& actionIcons, float uiScale, bool showSteamVRDockHandle, ImGuiID steamVRDockSpaceId)
 {
 	auto* menu = globals::menu;
 	if (!menu)
@@ -578,8 +577,20 @@ void MenuHeaderRenderer::RenderStableHeader(const std::string& title, const std:
 	}
 	const float titleFontSize = currentFontSize * textScaleFactor * 1.3f;
 	constexpr std::string_view brand = Plugin::DISPLAY_NAME;
-	const float versionSize = currentFontSize * 1.25f;
-	const ImVec2 versionTextSize = ImGui::GetFont()->CalcTextSizeA(versionSize, FLT_MAX, 0, title.c_str());
+	// Center the visible lettering rather than the font's ascent/descent padding.
+	const auto glyphBounds = [&] {
+		auto* font = titleFont->GetFontBaked(titleFontSize);
+		const float scale = titleFontSize / font->Size;
+		ImVec2 bounds{ FLT_MAX, -FLT_MAX };
+		for (const char character : brand) {
+			const auto* glyph = font->FindGlyph(static_cast<ImWchar>(character));
+			if (glyph && glyph->Visible) {
+				bounds.x = std::min(bounds.x, glyph->Y0 * scale);
+				bounds.y = std::max(bounds.y, glyph->Y1 * scale);
+			}
+		}
+		return bounds.y > bounds.x ? bounds : ImVec2{ 0, titleFontSize };
+	}();
 	const float availableWidth = ImGui::GetContentRegionAvail().x;
 	const float wrapWidth = std::max(1.0f, availableWidth - paddingX * 2);
 	struct TitleLine
@@ -589,7 +600,7 @@ void MenuHeaderRenderer::RenderStableHeader(const std::string& title, const std:
 	};
 	std::array<TitleLine, brand.size()> titleLines{};
 	size_t titleLineCount = 0;
-	float brandWidth = versionTextSize.x;
+	float brandWidth = 0;
 	for (const char* start = brand.data(); start < brand.data() + brand.size();) {
 		const char* end = titleFont->CalcWordWrapPosition(titleFontSize, start, brand.data() + brand.size(), wrapWidth);
 		if (end == start)
@@ -601,7 +612,7 @@ void MenuHeaderRenderer::RenderStableHeader(const std::string& title, const std:
 		while (start < brand.data() + brand.size() && *start == ' ')
 			++start;
 	}
-	const float brandBlockHeight = titleLineCount * titleFontSize + style.ItemInnerSpacing.y + versionTextSize.y;
+	const float brandBlockHeight = (titleLineCount - 1) * titleFontSize + glyphBounds.y - glyphBounds.x;
 	const float iconsWidth = actionIcons.empty() ? 0.0f :
 	                                               (static_cast<float>(actionIcons.size()) * actionIconSize) +
 	                                                   (static_cast<float>(actionIcons.size() - 1) * iconSpacing);
@@ -636,7 +647,7 @@ void MenuHeaderRenderer::RenderStableHeader(const std::string& title, const std:
 	ImDrawList* drawList = ImGui::GetWindowDrawList();
 	const ImU32 textColor = ImGui::GetColorU32(Util::Color::WithAlpha(menu->GetTheme().StatusPalette.InfoColor, 1.0f));
 	const float centerX = screenStart.x + availableWidth * .5f;
-	const float brandTop = centerY - brandBlockHeight * .5f;
+	const float brandTop = centerY - brandBlockHeight * .5f - glyphBounds.x;
 	drawList->PushClipRect(
 		ImVec2(screenStart.x + paddingX, screenStart.y),
 		ImVec2(rightLimit - paddingX, screenStart.y + brandRowHeight),
@@ -645,7 +656,6 @@ void MenuHeaderRenderer::RenderStableHeader(const std::string& title, const std:
 		const auto& text = titleLines[line];
 		drawList->AddText(titleFont, titleFontSize, { centerX - text.width * .5f, brandTop + line * titleFontSize }, textColor, text.text.data(), text.text.data() + text.text.size());
 	}
-	drawList->AddText(ImGui::GetFont(), versionSize, { centerX - versionTextSize.x * .5f, brandTop + brandBlockHeight - versionTextSize.y }, textColor, title.c_str());
 	drawList->PopClipRect();
 
 	if (showSteamVRDockHandle) {

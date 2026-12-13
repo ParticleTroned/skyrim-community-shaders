@@ -27,10 +27,15 @@ TerrainControlPoint TerrainVS(VS_INPUT input)
 }
 
 [domain("quad")] VS_OUTPUT TerrainDS(TerrainFactors factors, float2 uv : SV_DomainLocation, const OutputPatch<TerrainControlPoint, 4> patch) {
-	const TerrainControlPoint samplePosition = TerrainInterpolate(patch, uv);
+	TerrainControlPoint samplePosition = TerrainInterpolate(patch, uv);
+	float previousHeight;
+#ifdef NORMALS
+	TerrainDisplace(samplePosition, patch, uv, true, previousHeight);
+#else
+	TerrainDisplace(samplePosition, patch, uv, false, previousHeight);
+#endif
 	VS_INPUT input = (VS_INPUT)0;
 	input.PositionMS = samplePosition.Position;
-	input.PositionMS.z = TerrainHeight(samplePosition.Position.xyz, TerrainPlayerRange, TerrainSurface);
 #ifdef TEXTURE
 	input.TexCoord = samplePosition.TexCoord;
 #endif

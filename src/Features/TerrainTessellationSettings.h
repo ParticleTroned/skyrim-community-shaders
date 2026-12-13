@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TerrainTessellation/TerrainTessellationConstants.h"
 #include "Utils/SettingsValidation.h"
 
 #include <bit>
@@ -15,6 +16,8 @@ namespace TerrainTessellationPolicy
 	inline constexpr float MinimumErrorPixels = 0.125f, MaximumErrorPixels = 64.0f;
 	inline constexpr float MinimumFadeFraction = 0.01f;
 	inline constexpr float MaximumRiseLimit = 128.0f;
+	using TerrainTessellationLimits::MaximumCurvature;
+	using TerrainTessellationLimits::MaximumSmoothingRadius;
 
 	/** @brief A complete validated configuration, published together at a render-frame boundary. */
 	struct Settings
@@ -28,6 +31,10 @@ namespace TerrainTessellationPolicy
 		float FadeFraction = 0.125f;
 		float Strength = 1.0f;
 		float RiseLimit = 3.0f;
+		bool SurfaceNormals = false;
+		float Curvature = 1.0f;
+		float SmoothingRadius = 256.0f;
+		float SmoothingAmount = 0.0f;
 		bool operator==(const Settings&) const = default;
 	};
 
@@ -53,6 +60,12 @@ namespace TerrainTessellationPolicy
 			throw std::invalid_argument("Terrain tessellation Strength must be 0..1");
 		if (!Util::IsFinite(value.RiseLimit) || value.RiseLimit < 0 || value.RiseLimit > MaximumRiseLimit)
 			throw std::invalid_argument("Terrain tessellation RiseLimit must be 0..128 game units");
+		if (!Util::IsFinite(value.Curvature) || value.Curvature < 0 || value.Curvature > MaximumCurvature)
+			throw std::invalid_argument("Terrain tessellation Curvature must be 0..2");
+		if (!Util::IsFinite(value.SmoothingRadius) || value.SmoothingRadius < 0 || value.SmoothingRadius > MaximumSmoothingRadius)
+			throw std::invalid_argument("Terrain tessellation SmoothingRadius must be 0..512 game units");
+		if (!Util::IsFinite(value.SmoothingAmount) || value.SmoothingAmount < 0 || value.SmoothingAmount > 1)
+			throw std::invalid_argument("Terrain tessellation SmoothingAmount must be 0..1");
 	}
 
 	/** @brief Shares finite limits between persisted settings and DevBench control discovery. */
@@ -70,7 +83,11 @@ namespace TerrainTessellationPolicy
 								{ "Range", { { "type", "number" }, { "minimum", 0 }, { "maximum", MaximumRange }, { "default", 1024.0f }, { "description", "Horizontal player-centred range in game units. 0 allows all loaded full-detail terrain; distant LOD remains native. Positive values must be representable as normal 32-bit floats." } } },
 								{ "FadeFraction", { { "type", "number" }, { "minimum", MinimumFadeFraction }, { "maximum", 1 }, { "default", 0.125f }, { "description", "Outer fraction of Range that blends smoothly to native terrain. Ignored when Range is 0." } } },
 								{ "Strength", { { "type", "number" }, { "minimum", 0 }, { "maximum", 1 }, { "default", 1.0f }, { "description", "Smooth displacement amount. 0 retains native terrain height." } } },
-								{ "RiseLimit", { { "type", "number" }, { "minimum", 0 }, { "maximum", MaximumRiseLimit }, { "default", 3.0f }, { "description", "Maximum interpolation rise allowance in game units." } } },
+								{ "RiseLimit", { { "type", "number" }, { "minimum", 0 }, { "maximum", MaximumRiseLimit }, { "default", 3.0f }, { "description", "Maximum interpolation rise allowance around sampled heights, in game units. Broad smoothing can also move those heights; this limit does not cap its displacement." } } },
+								{ "SurfaceNormals", { { "type", "boolean" }, { "default", false }, { "description", "Derive lighting normals from the displaced surface while retaining terrain normal maps. Blends to native lighting at coverage borders; changes shading without changing geometry." } } },
+								{ "Curvature", { { "type", "number" }, { "minimum", 0 }, { "maximum", MaximumCurvature }, { "default", 1.0f }, { "description", "Tangent scale before the rise limiter: 0 gives horizontal endpoint tangents, 1 retains the original interpolation, and 2 doubles tangent slopes before limiting. This does not control subdivision density." } } },
+								{ "SmoothingRadius", { { "type", "number" }, { "minimum", 0 }, { "maximum", MaximumSmoothingRadius }, { "default", 256.0f }, { "description", "Neighbourhood radius for broad terrain smoothing in game units. 0 disables broad smoothing; this is independent of the player-centred tessellation Range." } } },
+								{ "SmoothingAmount", { { "type", "number" }, { "minimum", 0 }, { "maximum", 1 }, { "default", 0.0f }, { "description", "Blend amount for the cached broad-smoothed terrain heights. 0 disables broad smoothing; 1 applies the full smoothed result, limited to 128 game units at the sampled vertices. Terrain collision remains native." } } },
 							} }
 		};
 		return schema;
@@ -80,7 +97,9 @@ namespace TerrainTessellationPolicy
 	{
 		result = { { "Enabled", settings.Enabled }, { "Mode", settings.Mode }, { "FixedFactor", settings.FixedFactor },
 			{ "AdaptiveMaxFactor", settings.AdaptiveMaxFactor }, { "AdaptiveErrorPixels", settings.AdaptiveErrorPixels },
-			{ "Range", settings.Range }, { "FadeFraction", settings.FadeFraction }, { "Strength", settings.Strength }, { "RiseLimit", settings.RiseLimit } };
+			{ "Range", settings.Range }, { "FadeFraction", settings.FadeFraction }, { "Strength", settings.Strength }, { "RiseLimit", settings.RiseLimit },
+			{ "SurfaceNormals", settings.SurfaceNormals }, { "Curvature", settings.Curvature },
+			{ "SmoothingRadius", settings.SmoothingRadius }, { "SmoothingAmount", settings.SmoothingAmount } };
 	}
 
 	/** Returns only edited fields so a UI snapshot cannot replace unrelated concurrent changes. */
@@ -111,6 +130,10 @@ namespace TerrainTessellationPolicy
 		result.FadeFraction = patch.value("FadeFraction", result.FadeFraction);
 		result.Strength = patch.value("Strength", result.Strength);
 		result.RiseLimit = patch.value("RiseLimit", result.RiseLimit);
+		result.SurfaceNormals = patch.value("SurfaceNormals", result.SurfaceNormals);
+		result.Curvature = patch.value("Curvature", result.Curvature);
+		result.SmoothingRadius = patch.value("SmoothingRadius", result.SmoothingRadius);
+		result.SmoothingAmount = patch.value("SmoothingAmount", result.SmoothingAmount);
 		Validate(result);
 		return result;
 	}

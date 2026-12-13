@@ -21,7 +21,7 @@ using HRESULT = int32_t;
 constexpr HRESULT DXGI_ERROR_DEVICE_REMOVED = -2, DXGI_ERROR_DEVICE_RESET = -3, DXGI_ERROR_DEVICE_HUNG = -4;
 constexpr bool SUCCEEDED(HRESULT result) { return result >= 0; }
 constexpr uint32_t D3D11_BIND_VERTEX_BUFFER = 1, D3D11_BIND_INDEX_BUFFER = 2, D3D11_BIND_SHADER_RESOURCE = 4;
-constexpr uint32_t D3D11_USAGE_IMMUTABLE = 1, DXGI_FORMAT_R32_FLOAT = 1;
+constexpr uint32_t D3D11_USAGE_IMMUTABLE = 1, DXGI_FORMAT_R32G32B32A32_FLOAT = 2;
 struct D3D11_BUFFER_DESC
 {
 	uint32_t ByteWidth{}, Usage{}, BindFlags{};
@@ -66,6 +66,9 @@ struct ID3D11Device : Reference
 	std::atomic<HRESULT> result{};
 	std::mutex mutex;
 	std::condition_variable condition;
+	D3D11_TEXTURE2D_DESC uploadedDescription{};
+	uint32_t uploadedPitch{};
+	std::vector<std::byte> uploadedHeights;
 	bool pause{}, entered{};
 	HRESULT CreateBuffer(const D3D11_BUFFER_DESC* descriptor, const D3D11_SUBRESOURCE_DATA*, ID3D11Buffer** output)
 	{
@@ -76,11 +79,15 @@ struct ID3D11Device : Reference
 		(*output)->descriptor = *descriptor;
 		return 0;
 	}
-	HRESULT CreateTexture2D(const D3D11_TEXTURE2D_DESC*, const D3D11_SUBRESOURCE_DATA*, ID3D11Texture2D** output)
+	HRESULT CreateTexture2D(const D3D11_TEXTURE2D_DESC* descriptor, const D3D11_SUBRESOURCE_DATA* data, ID3D11Texture2D** output)
 	{
 		++textures;
 		{
 			std::unique_lock lock(mutex);
+			uploadedDescription = *descriptor;
+			uploadedPitch = data->SysMemPitch;
+			uploadedHeights.resize(static_cast<size_t>(uploadedPitch) * descriptor->Height);
+			std::memcpy(uploadedHeights.data(), data->pSysMem, uploadedHeights.size());
 			const bool waitForResume = pause && !entered;
 			entered = true;
 			condition.notify_all();
@@ -461,6 +468,15 @@ namespace
 		auto neighbor = cache.Find(&fixture.shapes[1]);
 		Require(first && neighbor && first->cell == neighbor->cell, "Four quads must share one height texture");
 		Require(fixture.device.textures == 1 && fixture.device.buffers == 1 && fixture.device.views == 1, "Initial cell must upload once");
+		const auto& description = fixture.device.uploadedDescription;
+		Require(description.Format == DXGI_FORMAT_R32G32B32A32_FLOAT && description.Width == TextureDimension && description.Height == TextureDimension &&
+					description.MipLevels == 1 && description.ArraySize == 1 && description.Usage == D3D11_USAGE_IMMUTABLE && description.BindFlags == D3D11_BIND_SHADER_RESOURCE,
+			"All four smoothing channels must share one immutable RGBA height texture");
+		const auto expectedTexture = BuildHeightTexture(first->cell->heights);
+		Require(fixture.device.uploadedPitch == TextureDimension * sizeof(HeightChannels) && fixture.device.uploadedHeights.size() == sizeof(expectedTexture),
+			"Height upload row pitch must include all smoothing channels");
+		Require(std::memcmp(fixture.device.uploadedHeights.data(), expectedTexture.data(), sizeof(expectedTexture)) == 0,
+			"The cache must upload the full raw and filtered texture including every mirrored apron");
 		const auto refreshes = fixture.shapes[0].refreshes;
 		std::jthread loader([&] { cache.CaptureLand(&fixture.land); });
 		loader.join();

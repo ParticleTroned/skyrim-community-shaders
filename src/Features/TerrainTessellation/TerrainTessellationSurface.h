@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TerrainTessellationConstants.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,7 +19,13 @@ namespace TerrainTessellationSurface
 	inline constexpr uint32_t VertexStride = 40;
 	inline constexpr float Spacing = 128.0f;
 	inline constexpr float QuadSize = 2048.0f;
+	inline constexpr float MaximumSmoothingOffset = 128.0f;
+	using TerrainTessellationLimits::MaximumCurvature;
+	inline constexpr std::array<int, 4> SmoothingRadiusSteps{ 0, 1, 2, 4 };
+	static_assert(SmoothingRadiusSteps.back() * Spacing == TerrainTessellationLimits::MaximumSmoothingRadius);
 	using Heights = std::array<float, CellDimension * CellDimension>;
+	using HeightChannels = std::array<float, SmoothingRadiusSteps.size()>;
+	using HeightTexture = std::array<HeightChannels, TextureDimension * TextureDimension>;
 
 	struct Interval
 	{
@@ -40,19 +48,54 @@ namespace TerrainTessellationSurface
 		return heights[static_cast<size_t>(y) * CellDimension + x];
 	}
 
+	/** Caches discrete tent radii 0/128/256/512; only the completed two-axis filter is limited. */
+	inline HeightTexture BuildHeightTexture(const Heights& heights)
+	{
+		HeightTexture texture{};
+		for (size_t channel = 0; channel < SmoothingRadiusSteps.size(); ++channel) {
+			const int steps = SmoothingRadiusSteps[channel];
+			Heights horizontal{}, filtered{};
+			const Heights* selected = &heights;
+			if (steps != 0) {
+				const double normalization = (steps + 1) * (steps + 1);
+				for (int y = 0; y < static_cast<int>(CellDimension); ++y)
+					for (int x = 0; x < static_cast<int>(CellDimension); ++x) {
+						double sum = 0;
+						for (int offset = -steps; offset <= steps; ++offset)
+							sum += Height(heights, x + offset, y) * static_cast<double>(steps + 1 - std::abs(offset));
+						horizontal[static_cast<size_t>(y) * CellDimension + x] = static_cast<float>(sum / normalization);
+					}
+				for (int y = 0; y < static_cast<int>(CellDimension); ++y)
+					for (int x = 0; x < static_cast<int>(CellDimension); ++x) {
+						double sum = 0;
+						for (int offset = -steps; offset <= steps; ++offset)
+							sum += Height(horizontal, x, y + offset) * static_cast<double>(steps + 1 - std::abs(offset));
+						const auto index = static_cast<size_t>(y) * CellDimension + x;
+						filtered[index] = std::clamp(static_cast<float>(sum / normalization),
+							heights[index] - MaximumSmoothingOffset, heights[index] + MaximumSmoothingOffset);
+					}
+				selected = &filtered;
+			}
+			for (uint32_t y = 0; y < TextureDimension; ++y)
+				for (uint32_t x = 0; x < TextureDimension; ++x)
+					texture[y * TextureDimension + x][channel] = Height(*selected, static_cast<int>(x) - 1, static_cast<int>(y) - 1);
+		}
+		return texture;
+	}
+
 	/** Encloses every limited Hermite curve because limiting moves each tangent toward zero. */
 	inline Interval CurveBounds(Interval a, Interval b, Interval c, Interval d)
 	{
-		const float lowerTangent = std::min(0.0f, (c.minimum - a.maximum) * 0.5f);
-		const float upperTangent = std::max(0.0f, (c.maximum - a.minimum) * 0.5f);
-		const float lowerNext = std::min(0.0f, (d.minimum - b.maximum) * 0.5f);
-		const float upperNext = std::max(0.0f, (d.maximum - b.minimum) * 0.5f);
+		const float lowerTangent = std::min(0.0f, (c.minimum - a.maximum) * (0.5f * MaximumCurvature));
+		const float upperTangent = std::max(0.0f, (c.maximum - a.minimum) * (0.5f * MaximumCurvature));
+		const float lowerNext = std::min(0.0f, (d.minimum - b.maximum) * (0.5f * MaximumCurvature));
+		const float upperNext = std::max(0.0f, (d.maximum - b.minimum) * (0.5f * MaximumCurvature));
 		return { std::min({ b.minimum, c.minimum, b.minimum + lowerTangent / 3, c.minimum - upperNext / 3 }),
 			std::max({ b.maximum, c.maximum, b.maximum + upperTangent / 3, c.maximum - lowerNext / 3 }) };
 	}
 
-	/** Bezier control hulls enclose the continuous surface for any nonnegative rise setting. */
-	inline Interval QuadBounds(const Heights& heights, uint32_t quad)
+	/** Encloses all cached-channel blends, curvature 0..2 and nonnegative rise, including native fades. */
+	inline Interval QuadBounds(const HeightTexture& texture, uint32_t quad)
 	{
 		Interval result{ std::numeric_limits<float>::max(), std::numeric_limits<float>::lowest() };
 		const int firstX = static_cast<int>(quad & 1) * 16;
@@ -63,8 +106,9 @@ namespace TerrainTessellationSurface
 				for (int row = 0; row < 4; ++row) {
 					std::array<Interval, 4> samples{};
 					for (int column = 0; column < 4; ++column) {
-						const float value = Height(heights, x + column - 1, y + row - 1);
-						samples[column] = { value, value };
+						const auto& values = texture[static_cast<size_t>(y + row) * TextureDimension + x + column];
+						const auto [minimum, maximum] = std::minmax_element(values.begin(), values.end());
+						samples[column] = { *minimum, *maximum };
 					}
 					rows[row] = CurveBounds(samples[0], samples[1], samples[2], samples[3]);
 				}

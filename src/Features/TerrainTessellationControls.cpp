@@ -26,6 +26,7 @@ void TerrainTessellation::DrawSettings()
 		MenuUI::AvailabilityNotice("Restart the game before retrying Terrain Tessellation.");
 	MenuUI::SettingsPage page("TerrainTessellation", {
 														 { "quality", "Quality", "Choose fixed or adaptive smoothing and its detail.", "Terrain shape and subdivision", true, true, "Smooth terrain" },
+														 { "surface", "Surface", "Adjust terrain shape and surface lighting.", "Curvature, broad smoothing and normals", true, true, "Shape the surface" },
 														 { "coverage", "Coverage", "Choose how far smoothing extends around the player.", "Range and boundary transition", true, true, "Set the smoothing area" },
 													 });
 	auto settings = GetSettings();
@@ -64,11 +65,22 @@ void TerrainTessellation::DrawSettings()
 			changed |= Util::Widgets::SliderFloat("Adaptive Shape Error", &settings.AdaptiveErrorPixels, MinimumErrorPixels, MaximumErrorPixels, "%.3f px", ImGuiSliderFlags_AlwaysClamp);
 			Util::AddTooltip("Lower values preserve finer terrain shape and request more subdivisions. Both VR eyes use the same terrain geometry.");
 		}
+	} else if (page.Is("surface")) {
 		MenuUI::SectionHeading("Surface shape");
 		changed |= Util::Widgets::SliderFloat("Smoothing Strength", &settings.Strength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 		Util::AddTooltip("Blends from native terrain height at 0 to the smooth surface at 1. Terrain collision is unchanged.");
+		changed |= Util::Widgets::SliderFloat("Curvature", &settings.Curvature, 0.0f, MaximumCurvature, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		Util::AddTooltip("Scales interpolation tangents before the rise limiter. 0 gives horizontal tangents at original terrain vertices, 1 retains the original interpolation, and 2 doubles tangent slopes before limiting. Subdivision density is controlled on the Quality page.");
 		changed |= Util::Widgets::SliderFloat("Maximum Rise", &settings.RiseLimit, 0.0f, MaximumRiseLimit, "%.1f units", ImGuiSliderFlags_AlwaysClamp);
-		Util::AddTooltip("Limits how far smoothing may raise terrain around its original vertices. Smaller values reduce the risk of covering nearby objects.");
+		Util::AddTooltip("Limits interpolation rise around the sampled terrain heights. Broad smoothing can also move those heights; this limit does not cap its displacement.");
+		MenuUI::SectionHeading("Broad smoothing");
+		changed |= Util::Widgets::SliderFloat("Broad Smoothing Amount", &settings.SmoothingAmount, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		Util::AddTooltip("Blends terrain heights toward a broader smoothed shape. 0 disables this smoothing; 1 applies its full effect, limited to 128 units at the sampled vertices. Terrain collision is unchanged.");
+		changed |= Util::Widgets::SliderFloat("Broad Smoothing Radius", &settings.SmoothingRadius, 0.0f, MaximumSmoothingRadius, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+		Util::AddTooltip("Neighbourhood radius used to smooth terrain heights. 0 disables broad smoothing. This controls the size of terrain features being smoothed; the Coverage page controls how far tessellation extends around the player.");
+		MenuUI::SectionHeading("Surface lighting");
+		changed |= Util::Widgets::Checkbox("Surface Normals", &settings.SurfaceNormals);
+		Util::AddTooltip("Derives lighting normals from the displaced surface while retaining terrain normal maps. Blends to native lighting at coverage borders. Changes shading without changing geometry.");
 	} else if (page.Is("coverage")) {
 		MenuUI::SectionHeading("Smoothing coverage");
 		changed |= Util::Widgets::SliderFloat("Tessellation Range", &settings.Range, 0.0f, MaximumRange, "%.0f units", ImGuiSliderFlags_AlwaysClamp);

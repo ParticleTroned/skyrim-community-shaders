@@ -4,10 +4,12 @@
 #include <atomic>
 #include <barrier>
 #include <cstdio>
+#include <functional>
 #include <mutex>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 using json = nlohmann::json;
 
@@ -44,12 +46,15 @@ namespace TestUI
 	std::string_view page = "quality", label;
 	json value;
 	int disabled = 0;
+	std::function<void()> afterEdit;
 	template <class T>
 	bool Edit(const char* name, T* destination)
 	{
 		if (disabled || label != name)
 			return false;
 		*destination = value.get<T>();
+		if (afterEdit)
+			std::exchange(afterEdit, {})();
 		return true;
 	}
 }
@@ -150,8 +155,11 @@ namespace
 		};
 		for (const auto& slider : {
 				 SliderCase{ "quality", "Adaptive Shape Error", "AdaptiveErrorPixels", MinimumErrorPixels, MaximumErrorPixels },
-				 SliderCase{ "quality", "Smoothing Strength", "Strength", 0, 1 },
-				 SliderCase{ "quality", "Maximum Rise", "RiseLimit", 0, MaximumRiseLimit },
+				 SliderCase{ "surface", "Smoothing Strength", "Strength", 0, 1 },
+				 SliderCase{ "surface", "Curvature", "Curvature", 0, MaximumCurvature },
+				 SliderCase{ "surface", "Maximum Rise", "RiseLimit", 0, MaximumRiseLimit },
+				 SliderCase{ "surface", "Broad Smoothing Amount", "SmoothingAmount", 0, 1 },
+				 SliderCase{ "surface", "Broad Smoothing Radius", "SmoothingRadius", 0, MaximumSmoothingRadius },
 				 SliderCase{ "coverage", "Tessellation Range", "Range", 0, MaximumRange },
 				 SliderCase{ "coverage", "Boundary Fade", "FadeFraction", MinimumFadeFraction, 1 } }) {
 			TestUI::page = slider.page;
@@ -162,6 +170,16 @@ namespace
 		edit("Boundary Fade", MinimumFadeFraction, "FadeFraction", 1);
 		edit("Tessellation Range", 1024, "Range", 1024);
 		edit("Boundary Fade", 0.5f, "FadeFraction", 0.5f);
+		TestUI::page = "surface";
+		for (bool enabled : { true, false, true })
+			edit("Surface Normals", enabled, "SurfaceNormals", enabled);
+		feature.ApplySettingsPatch({ { "Curvature", 1 }, { "SmoothingRadius", 256 }, { "SmoothingAmount", 0 } });
+		TestUI::label = "Curvature";
+		TestUI::value = 2;
+		TestUI::afterEdit = [&] { feature.ApplySettingsPatch({ { "SurfaceNormals", false }, { "SmoothingRadius", 384 }, { "SmoothingAmount", 0.75f } }); };
+		feature.DrawSettings();
+		Require(feature.GetSettings().Curvature == 2 && !feature.GetSettings().SurfaceNormals && feature.GetSettings().SmoothingRadius == 384 && feature.GetSettings().SmoothingAmount == 0.75f,
+			"A UI curvature edit must preserve concurrent normal and broad-smoothing changes");
 		json saved;
 		feature.SaveSettings(saved);
 		feature.ValidateSettingsForSave(saved);
@@ -185,7 +203,8 @@ int main()
 		std::jthread rangeWriter([&] {
 			for (int iteration = 0; iteration < Iterations; ++iteration) {
 				phase.arrive_and_wait();
-				feature.ApplySettingsPatch({ { "Range", 2048 + iteration } });
+				feature.ApplySettingsPatch({ { "Range", 2048 + iteration }, { "SurfaceNormals", iteration % 2 != 0 }, { "Curvature", iteration % 3 },
+					{ "SmoothingRadius", 128 * (1 + iteration % 4) }, { "SmoothingAmount", (iteration % 5) * 0.25f } });
 				phase.arrive_and_wait();
 			}
 		});
@@ -202,7 +221,9 @@ int main()
 			phase.arrive_and_wait();
 			phase.arrive_and_wait();
 			const auto settings = feature.GetSettings();
-			preserved &= settings.Range == 2048 + iteration && settings.Enabled && feature.requestedEnabled.load(std::memory_order_acquire);
+			preserved &= settings.Range == 2048 + iteration && settings.Enabled && feature.requestedEnabled.load(std::memory_order_acquire) &&
+			             settings.SurfaceNormals == (iteration % 2 != 0) && settings.Curvature == iteration % 3 &&
+			             settings.SmoothingRadius == 128 * (1 + iteration % 4) && settings.SmoothingAmount == (iteration % 5) * 0.25f;
 		}
 		rangeWriter.join();
 		enabledWriter.join();
@@ -217,6 +238,13 @@ int main()
 		}
 		Require(rejected && feature.GetSettings() == before && feature.requestedEnabled.load(),
 			"Rejected patches must preserve the requested snapshot and loader admission atomically");
+		rejected = false;
+		try {
+			feature.ApplySettingsPatch({ { "SurfaceNormals", !before.SurfaceNormals }, { "Curvature", 1 }, { "SmoothingRadius", 513 } });
+		} catch (const std::invalid_argument&) {
+			rejected = true;
+		}
+		Require(rejected && feature.GetSettings() == before, "Invalid broad-smoothing settings must not partly publish other surface controls");
 		std::puts("Terrain tessellation concurrent settings publication passed");
 		return 0;
 	} catch (const std::exception& error) {

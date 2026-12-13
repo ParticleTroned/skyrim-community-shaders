@@ -26,6 +26,7 @@ public:
 
 	struct Cell
 	{
+		// Native identity checks use unfiltered knots; the immutable SRV holds every smoothing radius.
 		TerrainTessellationSurface::Heights heights{};
 		winrt::com_ptr<ID3D11ShaderResourceView> heightView;
 	};

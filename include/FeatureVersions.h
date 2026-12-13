@@ -49,7 +49,7 @@ namespace FeatureVersions
         {"TerrainBlending"sv,      {1,2,0}},
         {"TerrainHelper"sv,        {1,0,1}},
         {"TerrainShadows"sv,       {1,0,8}},
-        {"TerrainTessellation"sv,  {1,0,0}},
+        {"TerrainTessellation"sv,  {1,1,0}},
         {"TerrainVariation"sv,     {1,2,1}},
         {"TruePBR"sv,              {1,0,5}},
         {"UnifiedWater"sv,         {1,8,0}},

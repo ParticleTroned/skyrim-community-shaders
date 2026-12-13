@@ -17,12 +17,12 @@ struct TerrainTessellation : Feature
 	std::string GetShortName() override { return "TerrainTessellation"; }
 	std::string_view GetCategory() const override { return FeatureCategories::kLandscapeAndTextures; }
 	bool SupportsVR() override { return true; }
-	std::string_view GetShaderCacheAbiVersion() override { return "1"; }
+	std::string_view GetShaderCacheAbiVersion() override { return "2"; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
 		return { "Smooths the shape of loaded landscape with GPU tessellation.",
 			{ "Fixed and adaptive detail can be compared while playing",
-				"Adjustable subdivision, smoothing and player-centred range",
+				"Adjustable curvature, broad smoothing and surface lighting",
 				"Preserves landscape materials and terrain collision" } };
 	}
 

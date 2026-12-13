@@ -23,10 +23,11 @@ TerrainControlPoint TerrainVS(VS_INPUT input)
 }
 
 [domain("quad")] VS_OUTPUT TerrainDS(TerrainFactors factors, float2 uv : SV_DomainLocation, const OutputPatch<TerrainControlPoint, 4> patch) {
-	const TerrainControlPoint samplePosition = TerrainInterpolate(patch, uv);
+	TerrainControlPoint samplePosition = TerrainInterpolate(patch, uv);
+	float previousHeight;
+	TerrainDisplace(samplePosition, patch, uv, true, previousHeight);
 	VS_INPUT input = (VS_INPUT)0;
 	input.Position = samplePosition.Position;
-	input.Position.z = TerrainHeight(samplePosition.Position.xyz, TerrainPlayerRange, TerrainSurface);
 	input.TexCoord0 = samplePosition.TexCoord;
 	input.Normal = samplePosition.Normal;
 	input.Bitangent = samplePosition.Bitangent;
@@ -37,7 +38,6 @@ TerrainControlPoint TerrainVS(VS_INPUT input)
 	input.InstanceID = samplePosition.InstanceID;
 #endif
 	VS_OUTPUT result = TerrainNativeVertex(input);
-	const float previousHeight = TerrainHeight(samplePosition.Position.xyz, TerrainPreviousPlayerRange, TerrainPreviousSurface);
 	const uint eyeIndex = Stereo::GetEyeIndexVS(samplePosition.InstanceID);
 	result.PreviousWorldPosition.xyz += mul(PreviousWorld[eyeIndex], float4(0.0, 0.0, previousHeight - input.Position.z, 0.0));
 	return result;

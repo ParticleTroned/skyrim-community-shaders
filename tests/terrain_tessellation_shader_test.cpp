@@ -17,6 +17,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -28,6 +29,7 @@ namespace
 	using Microsoft::WRL::ComPtr;
 	using Vector = std::array<float, 4>;
 	using Heights = TerrainTessellationSurface::Heights;
+	using HeightTexture = TerrainTessellationSurface::HeightTexture;
 	constexpr uint32_t Columns = 3;
 	constexpr uint32_t Rows = 2;
 	constexpr uint32_t PatchCount = Columns * Rows;
@@ -54,18 +56,21 @@ namespace
 		Vector previousSurface{};
 		Vector bounds{ -2048, -2048, 2048, 2048 };
 		Vector eye{ -100, -100, 256, 0 };
+		Vector shape{ 1, 256, 0, 0 };
+		Vector previousShape{ 1, 256, 0, 0 };
 	};
 
 	struct ContractVertex
 	{
 		Vector position, previous, native, material;
+		Vector tangent, bitangent, normal;
 	};
 
-	float Curve(float a, float b, float c, float d, float t, float rise)
+	float Curve(float a, float b, float c, float d, float t, float rise, float curvature = 1)
 	{
-		const auto tangent = [rise](float previous, float knot, float next) {
+		const auto tangent = [rise, curvature](float previous, float knot, float next) {
 			const float slack = rise * 27.0f / 8.0f;
-			return std::clamp((next - previous) * 0.5f, 3 * std::min(0.0f, knot - previous) - slack,
+			return std::clamp((next - previous) * 0.5f * curvature, 3 * std::min(0.0f, knot - previous) - slack,
 				3 * std::max(0.0f, next - knot) + slack);
 		};
 		const float t2 = t * t;
@@ -87,16 +92,8 @@ namespace
 		return fx + fy <= 1 ? a + fx * (b - a) + fy * (c - a) : d + (1 - fx) * (c - d) + (1 - fy) * (b - d);
 	}
 
-	float SurfaceHeight(const Heights& heights, Vector position, const Parameters& parameters)
+	float SurfaceInfluence(Vector position, const Parameters& parameters)
 	{
-		const float x = (position[0] + 2048) / 128, y = (position[1] + 2048) / 128;
-		const int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
-		std::array<float, 4> rows{};
-		using TerrainTessellationSurface::Height;
-		for (int row = -1; row <= 2; ++row)
-			rows[row + 1] = Curve(Height(heights, ix - 1, iy + row), Height(heights, ix, iy + row),
-				Height(heights, ix + 1, iy + row), Height(heights, ix + 2, iy + row), x - ix, parameters.surface[1] * 0.5f);
-		const float smooth = Curve(rows[0], rows[1], rows[2], rows[3], y - iy, parameters.surface[1] * 0.5f);
 		const auto smoothstep = [](float value) {
 			value = std::clamp(value, 0.0f, 1.0f);
 			return value * value * (3 - 2 * value);
@@ -105,17 +102,96 @@ namespace
 			parameters.bounds[2] - position[0], parameters.bounds[3] - position[1] });
 		float influence = parameters.surface[0] * smoothstep(border / 128);
 		if (parameters.range[3] > 0) {
-			const float distance = std::hypot(position[0] - parameters.range[0], position[1] - parameters.range[1]);
+			const float distance = std::hypot(position[0] + parameters.origin[0] - parameters.range[0], position[1] + parameters.origin[1] - parameters.range[1]);
 			influence *= smoothstep((parameters.range[3] - distance) / std::max(1.0f, parameters.range[3] * parameters.surface[2]));
 		}
+		return influence;
+	}
+
+	float SurfaceHeight(const Heights& heights, Vector position, const Parameters& parameters, const HeightTexture* texture = nullptr)
+	{
+		const float x = (position[0] + 2048) / 128, y = (position[1] + 2048) / 128;
+		const int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
+		std::array<float, 4> rows{};
+		const auto sample = [&](int column, int row) {
+			if (!texture || parameters.shape[1] == 0 || parameters.shape[2] == 0)
+				return TerrainTessellationSurface::Height(heights, column, row);
+			const auto& levels = (*texture)[(row + 1) * 35 + column + 1];
+			const float radius = parameters.shape[1];
+			const size_t first = radius <= 128 ? 0 : (radius <= 256 ? 1 : 2);
+			const float fraction = first == 0 ? radius / 128 : (first == 1 ? (radius - 128) / 128 : (radius - 256) / 256);
+			const float filtered = std::lerp(levels[first], levels[first + 1], fraction);
+			return std::lerp(levels[0], filtered, parameters.shape[2]);
+		};
+		for (int row = -1; row <= 2; ++row)
+			rows[row + 1] = Curve(sample(ix - 1, iy + row), sample(ix, iy + row),
+				sample(ix + 1, iy + row), sample(ix + 2, iy + row), x - ix, parameters.surface[1] * 0.5f, parameters.shape[0]);
+		const float smooth = Curve(rows[0], rows[1], rows[2], rows[3], y - iy, parameters.surface[1] * 0.5f, parameters.shape[0]);
 		const float native = NativeHeight(heights, x, y);
-		return native + (smooth - native) * influence;
+		return native + (smooth - native) * SurfaceInfluence(position, parameters);
+	}
+
+	float Dot3(const Vector& first, const Vector& second)
+	{
+		return first[0] * second[0] + first[1] * second[1] + first[2] * second[2];
+	}
+
+	Vector Normalize3(Vector value)
+	{
+		const float length = std::sqrt(Dot3(value, value));
+		for (size_t i = 0; i < 3; ++i)
+			value[i] /= length;
+		return value;
+	}
+
+	void VerifyNormals(const std::vector<ContractVertex>& vertices, const Heights& heights, const Parameters& parameters, bool mirrored = false, bool checkGradient = true)
+	{
+		const auto texture = TerrainTessellationSurface::BuildHeightTexture(heights);
+		uint32_t checkedGradients = 0;
+		for (const auto& vertex : vertices) {
+			const std::array<const Vector*, 3> basis{ &vertex.tangent, &vertex.bitangent, &vertex.normal };
+			for (size_t axis = 0; axis < basis.size(); ++axis) {
+				for (float value : *basis[axis])
+					Check(std::isfinite(value), "Surface normal basis is not finite");
+				Check(std::abs(Dot3(*basis[axis], *basis[axis]) - 1) < 0.00002f, "Surface normal basis is not normalized");
+				if (SurfaceInfluence(vertex.native, parameters) >= 0.99999f) {
+					const float error = std::abs(Dot3(*basis[axis], *basis[(axis + 1) % basis.size()]));
+					if (error >= 0.00002f)
+						std::cerr << "Normal basis orthogonality error " << error << " at " << vertex.native[0] << ',' << vertex.native[1] << " axis " << axis << '\n';
+					Check(error < 0.00002f, "Surface normal basis is not orthogonal");
+				}
+			}
+			const auto& t = vertex.tangent;
+			const auto& b = vertex.bitangent;
+			const Vector cross{ t[1] * b[2] - t[2] * b[1], t[2] * b[0] - t[0] * b[2], t[0] * b[1] - t[1] * b[0], 0 };
+			Check(Dot3(cross, vertex.normal) * (mirrored ? -1.0f : 1.0f) > 0.0f, "Surface normal basis changed handedness");
+			const float fx = (vertex.native[0] + 2048) / 128 - std::floor((vertex.native[0] + 2048) / 128);
+			const float fy = (vertex.native[1] + 2048) / 128 - std::floor((vertex.native[1] + 2048) / 128);
+			if (!checkGradient || fx < 0.01f || fy < 0.01f || fx > 0.99f || fy > 0.99f ||
+				std::abs(fx - fy) < 0.01f || std::abs(fx + fy - 1) < 0.01f)
+				continue;
+			Vector normal{ 0, 0, 1, 0 };
+			for (size_t axis = 0; axis < 2; ++axis) {
+				auto before = vertex.native, after = vertex.native;
+				before[axis] -= 0.02f;
+				after[axis] += 0.02f;
+				normal[axis] = -(SurfaceHeight(heights, after, parameters, &texture) - SurfaceHeight(heights, before, parameters, &texture)) / 0.04f;
+			}
+			normal = Normalize3(normal);
+			const float influence = SurfaceInfluence(vertex.native, parameters);
+			for (size_t axis = 0; axis < 3; ++axis)
+				normal[axis] = std::lerp(axis == 2 ? 1.0f : 0.0f, normal[axis], influence);
+			normal = Normalize3(normal);
+			Check(Dot3(normal, vertex.normal) > 0.9999f, "Analytic surface normal differs from independent height derivatives");
+			++checkedGradients;
+		}
+		Check(!checkGradient || checkedGradients > 0, "Surface normal test did not exercise interior derivatives");
 	}
 
 	class Renderer
 	{
 	public:
-		Renderer(const std::filesystem::path& root, const Heights& heights, bool hardware)
+		Renderer(const std::filesystem::path& root, const Heights& heights, bool hardware, const std::filesystem::path& reference = {})
 		{
 			ComPtr<IDXGIAdapter1> adapter;
 			if (hardware) {
@@ -137,9 +213,11 @@ namespace
 			Check(result);
 			if (SUCCEEDED(device.As(&messages)))
 				std::cout << "D3D11 debug layer enabled.\n";
-			std::ifstream file(root / "features/Terrain Tessellation/Shaders/TerrainTessellation/Terrain.hlsli", std::ios::binary);
+			std::ifstream file(reference.empty() ? root / "features/Terrain Tessellation/Shaders/TerrainTessellation/Terrain.hlsli" : reference, std::ios::binary);
 			Check(file.good(), "Cannot read production terrain shader");
 			std::string source{ std::istreambuf_iterator<char>{ file }, {} };
+			if (!reference.empty())
+				source += "\n#define TEST_ORIGINAL_SURFACE\n";
 			source += R"(
 StructuredBuffer<float4> Controls : register(t1);
 struct Output { float4 Position : SV_POSITION; };
@@ -152,8 +230,18 @@ TerrainControlPoint TestVS(uint id : SV_VertexID) {
 [domain("quad")]
 Output TestDS(TerrainFactors factors, float2 uv : SV_DomainLocation, const OutputPatch<TerrainControlPoint,4> patch) {
     TerrainControlPoint control = TerrainInterpolate(patch, uv);
+#ifdef TEST_ORIGINAL_SURFACE
+    control.Position.z = TerrainHeight(control.Position.xyz, TerrainPlayerRange, TerrainSurface);
+#else
+    float previousHeight;
+    TerrainDisplace(control, patch, uv, false, previousHeight);
+    if (TerrainEyePosition.w != 0.0) {
+        float4 samples[4] = {0.0.xxxx, 0.0.xxxx, 0.0.xxxx, 0.0.xxxx};
+        control.Position.z = TerrainDeviation(0.0.xxx, 0.5.xx, samples, samples, 10.0, 20.0);
+    }
+#endif
     Output result;
-    result.Position = float4(control.Position.xy, TerrainHeight(control.Position.xyz, TerrainPlayerRange, TerrainSurface), control.InstanceID);
+    result.Position = float4(control.Position.xyz, control.InstanceID);
     return result;
 }
 [maxvertexcount(3)]
@@ -340,14 +428,18 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 
 		void VerifyNativeContracts(const std::filesystem::path& root, const Heights& heights)
 		{
+			const auto texture = TerrainTessellationSurface::BuildHeightTexture(heights);
 			Parameters parameters;
 			parameters.quality = { 4, 8, 0.5f, 1 };
 			parameters.previousSurface = { 0.35f, 2, 0.5f, 1024 };
 			parameters.previousRange = { -32, -80, 0, 150 };
+			parameters.shape = { 1.65f, 192, 0.7f, 1 };
+			parameters.previousShape = { 0.6f, 384, 0.25f, 0 };
 			for (bool vr : { false, true }) {
 				std::cout << "Native Lighting/Utility contracts: " << (vr ? "VR" : "flat") << '\n';
 				const auto lighting = CaptureNativeContract(root, parameters, vr, true);
 				const auto utility = CaptureNativeContract(root, parameters, vr, false);
+				VerifyNormals(lighting, heights, parameters);
 				Check(lighting.size() == utility.size(), "Lighting and Utility tessellation differ");
 				std::array<bool, 2> eyes{};
 				for (size_t i = 0; i < lighting.size(); ++i) {
@@ -357,14 +449,15 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 					eyes[eye] = true;
 					Check(vertex.native == utility[i].native && vertex.position == utility[i].position,
 						"Material and depth passes produced different clip positions");
-					const float currentHeight = SurfaceHeight(heights, vertex.native, parameters);
+					const float currentHeight = SurfaceHeight(heights, vertex.native, parameters, &texture);
 					const Vector expectedPosition{ (vertex.native[0] + eye * 3 + 1) * 0.002f * (vr ? 0.5f : 1.0f) + (vr ? (eye == 0 ? -0.5f : 0.5f) : 0.0f),
 						(vertex.native[1] + eye * 2 - 2) * 0.003f, (currentHeight + 7) * 0.004f, 1 };
 					auto previous = parameters;
 					previous.range = parameters.previousRange;
 					previous.surface = parameters.previousSurface;
+					previous.shape = parameters.previousShape;
 					const Vector expectedPrevious{ vertex.native[0] + eye * 5 + 3, vertex.native[1] + eye * 2 - 4,
-						SurfaceHeight(heights, vertex.native, previous) + 11, 1 };
+						SurfaceHeight(heights, vertex.native, previous, &texture) + 11, 1 };
 					const Vector material{ vertex.native[0] * 0.5f + 0.25f, vertex.native[1] * 0.75f - 0.5f,
 						vertex.native[0] * 0.001f + 0.5f, (vertex.native[0] + 256) * 0.001f };
 					for (size_t component = 0; component < 4; ++component) {
@@ -398,10 +491,72 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			}
 		}
 
-	private:
-		std::vector<ContractVertex> CaptureNativeContract(const std::filesystem::path& root, const Parameters& parameters, bool vr, bool lighting, bool offsetDepth = false, bool reversed = false)
+		void VerifySurfaceNormalTransitions(const std::filesystem::path& root, const Heights& heights)
 		{
-			context->ClearState();
+			Parameters parameters;
+			parameters.quality = { 4, 8, 0.5f, 0 };
+			parameters.shape = { 1.7f, 384, 0.8f, 0 };
+			parameters.previousShape = { 0.25f, 64, 0.4f, 0 };
+			parameters.previousSurface = { 0.5f, 7, 0.25f, 1024 };
+			parameters.range = { -64, -128, 0, 300 };
+			parameters.bounds = { -256, -256, 128, 0 };
+			for (bool vr : { false, true }) {
+				const auto original = CaptureNativeContract(root, parameters, vr, true);
+				parameters.shape[3] = 1;
+				const auto normal = CaptureNativeContract(root, parameters, vr, true);
+				VerifyNormals(normal, heights, parameters);
+				Check(original.size() == normal.size(), "Surface normals changed tessellation density");
+				for (size_t i = 0; i < normal.size(); ++i)
+					Check(original[i].position == normal[i].position && original[i].previous == normal[i].previous && original[i].material == normal[i].material,
+						"Surface normals changed geometry, motion or material coordinates");
+				parameters.shape[3] = 0;
+			}
+			parameters.shape[3] = 1;
+			parameters.range[3] = 0;
+			parameters.bounds = { -2048, -2048, 2048, 2048 };
+			VerifyNormals(CaptureNativeContract(root, parameters, false, true, false, false, true), heights, parameters, true);
+			for (uint32_t basis : { 2u, 3u })
+				VerifyNormals(CaptureNativeContract(root, parameters, false, true, false, false, false, basis), heights, parameters, false, false);
+			parameters.surface[0] = 0.000001f;
+			parameters.shape[3] = 0;
+			const auto boundary = CaptureNativeContract(root, parameters, false, true, false, false, false, 1);
+			parameters.shape[3] = 1;
+			const auto nearBoundary = CaptureNativeContract(root, parameters, false, true, false, false, false, 1);
+			Check(boundary.size() == nearBoundary.size(), "Boundary basis test requires equal sampling");
+			for (size_t i = 0; i < boundary.size(); ++i) {
+				const std::array<Vector, 3> oldBasis{ boundary[i].tangent, boundary[i].bitangent, boundary[i].normal };
+				const std::array<Vector, 3> newBasis{ nearBoundary[i].tangent, nearBoundary[i].bitangent, nearBoundary[i].normal };
+				for (size_t axis = 0; axis < 3; ++axis)
+					for (size_t component = 0; component < 3; ++component)
+						Check(std::abs(oldBasis[axis][component] - newBasis[axis][component]) < 0.00001f,
+							"Surface normals change native tangent directions at the coverage boundary");
+			}
+		}
+
+		void VerifyExtremeNormals(const std::filesystem::path& root, const Heights& heights)
+		{
+			Parameters parameters;
+			parameters.shape = { 2, 512, 1, 1 };
+			parameters.quality[0] = 4;
+			parameters.range = { -128, -128, 0, 400 };
+			VerifyNormals(CaptureNativeContract(root, parameters, false, true, false, false, false, 2), heights, parameters, false, false);
+		}
+
+	private:
+		struct ContractPipeline
+		{
+			ComPtr<ID3D11VertexShader> vertex;
+			ComPtr<ID3D11HullShader> hull;
+			ComPtr<ID3D11DomainShader> domain;
+			ComPtr<ID3D11GeometryShader> geometry;
+		};
+
+		const ContractPipeline& ContractShaders(const std::filesystem::path& root, bool vr, bool lighting, bool offsetDepth, bool reversed, bool mirrored, uint32_t nativeBasis)
+		{
+			const uint32_t key = uint32_t(vr) | (uint32_t(lighting) << 1) | (uint32_t(offsetDepth) << 2) |
+			                     (uint32_t(reversed) << 3) | (uint32_t(mirrored) << 4) | (nativeBasis << 5);
+			if (const auto found = contractPipelines.find(key); found != contractPipelines.end())
+				return found->second;
 			auto includes = PackageIncludes::AllFeatures(root);
 			std::vector<D3D_SHADER_MACRO> defines;
 			if (vr)
@@ -412,6 +567,10 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 				defines.push_back({ "OFFSET_DEPTH", "1" });
 			if (reversed)
 				defines.push_back({ "REVERSE_Z", "1" });
+			if (mirrored)
+				defines.push_back({ "TEST_MIRRORED_TANGENTS", "1" });
+			constexpr std::array<const char*, 4> bases{ "0", "1", "2", "3" };
+			defines.push_back({ "TEST_NATIVE_BASIS", bases.at(nativeBasis) });
 			defines.push_back({ nullptr, nullptr });
 			const auto compile = [&](const char* entry, const char* profile) {
 				ComPtr<ID3DBlob> code, errors;
@@ -437,11 +596,19 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			Util::SetResourceName(domain.Get(), "TerrainTessellationTest::ContractDS");
 			code = compile("CaptureGS", "gs_5_0");
 			const D3D11_SO_DECLARATION_ENTRY layout[]{ { 0, "SV_POSITION", 0, 0, 4, 0 }, { 0, "TEXCOORD", 10, 0, 4, 0 },
-				{ 0, "TEXCOORD", 11, 0, 4, 0 }, { 0, "TEXCOORD", 12, 0, 4, 0 } };
+				{ 0, "TEXCOORD", 11, 0, 4, 0 }, { 0, "TEXCOORD", 12, 0, 4, 0 },
+				{ 0, "TEXCOORD", 13, 0, 4, 0 }, { 0, "TEXCOORD", 14, 0, 4, 0 }, { 0, "TEXCOORD", 15, 0, 4, 0 } };
 			const UINT stride = sizeof(ContractVertex);
-			Check(device->CreateGeometryShaderWithStreamOutput(code->GetBufferPointer(), code->GetBufferSize(), layout, 4,
+			Check(device->CreateGeometryShaderWithStreamOutput(code->GetBufferPointer(), code->GetBufferSize(), layout, static_cast<UINT>(std::size(layout)),
 				&stride, 1, D3D11_SO_NO_RASTERIZED_STREAM, nullptr, &geometry));
 			Util::SetResourceName(geometry.Get(), "TerrainTessellationTest::ContractGS");
+			return contractPipelines.emplace(key, ContractPipeline{ vertex, hull, domain, geometry }).first->second;
+		}
+
+		std::vector<ContractVertex> CaptureNativeContract(const std::filesystem::path& root, const Parameters& parameters, bool vr, bool lighting, bool offsetDepth = false, bool reversed = false, bool mirrored = false, uint32_t nativeBasis = 0)
+		{
+			context->ClearState();
+			const auto& shaders = ContractShaders(root, vr, lighting, offsetDepth, reversed, mirrored, nativeBasis);
 			std::array<std::array<Vector, 96>, 5> values{};
 			values[1][lighting ? 2 : 0] = { 0.25f, -0.5f, 2, 3 };
 			for (uint32_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
@@ -502,10 +669,10 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 			view = field.Get();
 			context->HSSetShaderResources(0, 1, &view);
 			context->DSSetShaderResources(0, 1, &view);
-			context->VSSetShader(vertex.Get(), nullptr, 0);
-			context->HSSetShader(hull.Get(), nullptr, 0);
-			context->DSSetShader(domain.Get(), nullptr, 0);
-			context->GSSetShader(geometry.Get(), nullptr, 0);
+			context->VSSetShader(shaders.vertex.Get(), nullptr, 0);
+			context->HSSetShader(shaders.hull.Get(), nullptr, 0);
+			context->DSSetShader(shaders.domain.Get(), nullptr, 0);
+			context->GSSetShader(shaders.geometry.Get(), nullptr, 0);
 			context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST);
 			buffer = capture.Get();
 			const UINT offset = 0;
@@ -574,17 +741,14 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 
 		void CreateInputs(const Heights& heights)
 		{
-			std::array<float, 35 * 35> apron{};
-			for (int y = 0; y < 35; ++y)
-				for (int x = 0; x < 35; ++x)
-					apron[y * 35 + x] = TerrainTessellationSurface::Height(heights, x - 1, y - 1);
+			const auto apron = TerrainTessellationSurface::BuildHeightTexture(heights);
 			D3D11_TEXTURE2D_DESC textureDesc{};
 			textureDesc.Width = textureDesc.Height = 35;
 			textureDesc.MipLevels = textureDesc.ArraySize = textureDesc.SampleDesc.Count = 1;
-			textureDesc.Format = DXGI_FORMAT_R32_FLOAT;
+			textureDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
 			textureDesc.Usage = D3D11_USAGE_IMMUTABLE;
 			textureDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			const D3D11_SUBRESOURCE_DATA textureData{ apron.data(), 35 * sizeof(float), 0 };
+			const D3D11_SUBRESOURCE_DATA textureData{ apron.data(), 35 * sizeof(apron[0]), 0 };
 			ComPtr<ID3D11Texture2D> texture;
 			Check(device->CreateTexture2D(&textureDesc, &textureData, &texture));
 			Util::SetResourceName(texture.Get(), "TerrainTessellationTest::Heights");
@@ -650,6 +814,7 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 		ComPtr<ID3D11ShaderResourceView> controls, field;
 		ComPtr<ID3D11Buffer> constants, output, readback;
 		ComPtr<ID3D11Query> statistics;
+		std::map<uint32_t, ContractPipeline> contractPipelines;
 	};
 
 	void VerifyEdges(const std::vector<Vector>& vertices)
@@ -684,8 +849,9 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 	void VerifyVertices(const std::vector<Vector>& vertices, const Heights& heights, const Parameters& parameters, bool nativeOnly = false)
 	{
 		Check(!vertices.empty(), "Tessellation emitted no terrain");
+		const auto texture = TerrainTessellationSurface::BuildHeightTexture(heights);
 		for (const auto& vertex : vertices) {
-			const float expected = SurfaceHeight(heights, vertex, parameters);
+			const float expected = SurfaceHeight(heights, vertex, parameters, &texture);
 			Check(std::isfinite(vertex[2]) && std::abs(vertex[2] - expected) <= 0.002f, "Domain height differs from the rise-limited reference");
 		}
 		for (size_t i = 0; i < vertices.size(); i += 3) {
@@ -709,9 +875,21 @@ void TestGS(triangle Output input[3], inout TriangleStream<Output> stream) {
 int main(int argc, char** argv)
 {
 	try {
-		Check(argc <= 3 && (argc != 3 || std::string_view(argv[2]) == "--hardware"), "Expected an optional repository root and --hardware");
-		const bool hardware = argc > 1 && std::string_view(argv[argc - 1]) == "--hardware";
-		const auto root = argc > 1 && std::string_view(argv[1]) != "--hardware" ? std::filesystem::path(argv[1]) : std::filesystem::current_path();
+		std::cout << std::unitbuf;
+		bool hardware = false;
+		auto root = std::filesystem::current_path();
+		std::filesystem::path reference;
+		for (int argument = 1; argument < argc; ++argument) {
+			if (std::string_view(argv[argument]) == "--hardware")
+				hardware = true;
+			else if (std::string_view(argv[argument]) == "--reference") {
+				Check(++argument < argc, "--reference requires an original Terrain.hlsli path");
+				reference = argv[argument];
+			} else {
+				Check(argument == 1, "Expected an optional repository root, --hardware and --reference path");
+				root = argv[argument];
+			}
+		}
 		Heights heights{};
 		for (uint32_t y = 0; y < 33; ++y)
 			for (uint32_t x = 0; x < 33; ++x) {
@@ -721,11 +899,42 @@ int main(int argc, char** argv)
 			}
 		Renderer renderer(root, heights, hardware);
 		Parameters parameters;
+		if (!reference.empty()) {
+			Renderer original(root, heights, hardware, reference);
+			for (float mode : { 0.0f, 1.0f }) {
+				parameters.quality = { 4, 16, 0.5f, mode };
+				for (float range : { 0.0f, 160.0f }) {
+					parameters.range = { -64, -128, 0, range };
+					Check(renderer.Draw(parameters) == original.Draw(parameters), "Disabled shape controls differ from the pinned original GPU surface");
+				}
+			}
+			original.VerifyDebugMessages();
+			std::cout << "Pinned original surface: bit-identical fixed/adaptive controls-off output\n";
+			parameters = {};
+		}
 		for (float factor : { 1.0f, 2.0f, 3.0f, 4.0f, 8.0f, 16.0f }) {
 			std::cout << "Fixed factor " << factor << '\n';
 			parameters.quality[0] = factor;
 			VerifyVertices(renderer.Draw(parameters), heights, parameters);
 		}
+		parameters.quality[0] = 4;
+		const auto originalShape = renderer.Draw(parameters);
+		for (float radius : { 0.0f, 64.0f, 128.0f, 192.0f, 256.0f, 384.0f, 512.0f }) {
+			parameters.shape[1] = radius;
+			Check(renderer.Draw(parameters) == originalShape, "Zero smoothing amount changed the original surface");
+			parameters.shape[2] = 0.7f;
+			const auto smoothed = renderer.Draw(parameters);
+			VerifyVertices(smoothed, heights, parameters);
+			Check(radius == 0 ? smoothed == originalShape : smoothed != originalShape, "Smoothing radius/amount did not control the broad surface");
+			parameters.shape[2] = 0;
+		}
+		for (float curvature : { 0.0f, 2.0f }) {
+			parameters.shape[0] = curvature;
+			const auto curved = renderer.Draw(parameters);
+			VerifyVertices(curved, heights, parameters);
+			Check(curved != originalShape, "Curvature did not alter the interpolated surface");
+		}
+		parameters = {};
 		parameters.quality[3] = 1;
 		std::cout << "Adaptive detail\n";
 		const auto adaptive = renderer.Draw(parameters);
@@ -734,6 +943,10 @@ int main(int argc, char** argv)
 		for (const auto& vertex : adaptive)
 			++counts[static_cast<size_t>(vertex[3])];
 		Check(std::set<uint32_t>(counts.begin(), counts.end()).size() > 1, "Adaptive test did not exercise mixed patch detail");
+		parameters.shape = { 1.7f, 384, 0.8f, 0 };
+		parameters.previousShape = { 0.3f, 64, 0.4f, 0 };
+		parameters.previousSurface = parameters.surface;
+		VerifyVertices(renderer.Draw(parameters), heights, parameters);
 		parameters.range = { -128, -128, 0, 96 };
 		std::cout << "Adaptive range\n";
 		VerifyVertices(renderer.Draw(parameters), heights, parameters);
@@ -771,7 +984,40 @@ int main(int argc, char** argv)
 		}
 		renderer.VerifyDrawState();
 		renderer.VerifyNativeContracts(root, heights);
+		renderer.VerifySurfaceNormalTransitions(root, heights);
+		Parameters outsideInfluence;
+		outsideInfluence.surface[0] = 0;
+		outsideInfluence.previousSurface[0] = 0;
+		outsideInfluence.shape = outsideInfluence.previousShape = { 1, 512, 1, 0 };
+		outsideInfluence.eye[3] = 1;
+		for (const auto& vertex : renderer.Draw(outsideInfluence))
+			Check(vertex[2] == 20, "Adaptive error ignored displaced corners outside the probe influence");
 		renderer.VerifyDebugMessages();
+		Heights quadratic{};
+		for (uint32_t y = 0; y < 33; ++y)
+			for (uint32_t x = 0; x < 33; ++x) {
+				const float modelX = float(x) * 128 - 2048;
+				quadratic[y * 33 + x] = modelX * modelX * 0.0005f;
+			}
+		Renderer quadraticRenderer(root, quadratic, hardware);
+		Parameters quadraticParameters;
+		quadraticParameters.shape = { 1, 512, 1, 0 };
+		quadraticParameters.quality = { 4, 16, 4, 1 };
+		quadraticParameters.surface[3] = 32;
+		quadraticParameters.eye = { -64, -64, 0, 0 };
+		const auto displacedPlane = quadraticRenderer.Draw(quadraticParameters);
+		VerifyVertices(displacedPlane, quadratic, quadraticParameters);
+		Check(displacedPlane.size() == PatchCount * 6, "Adaptive detail counted a broad uniform offset as curvature");
+		Check(displacedPlane[0][2] - NativeHeight(quadratic, (displacedPlane[0][0] + 2048) / 128, (displacedPlane[0][1] + 2048) / 128) > 30,
+			"Adaptive displacement fixture did not move its coarse knots");
+		quadraticRenderer.VerifyDebugMessages();
+		Heights extreme{};
+		for (uint32_t y = 0; y < 33; ++y)
+			for (uint32_t x = 0; x < 33; ++x)
+				extreme[y * 33 + x] = ((x + y) & 1) != 0 ? -1000000.0f : 1000000.0f;
+		Renderer extremeRenderer(root, extreme, hardware);
+		extremeRenderer.VerifyExtremeNormals(root, extreme);
+		extremeRenderer.VerifyDebugMessages();
 		Heights lobeHeights{};
 		lobeHeights[14 * 33 + 14] = lobeHeights[17 * 33 + 14] = 400;
 		lobeHeights[14 * 33 + 17] = lobeHeights[17 * 33 + 17] = -400;

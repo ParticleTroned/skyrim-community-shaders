@@ -253,7 +253,7 @@ void TerrainTessellationCache::Capture(RE::TESObjectLAND* land, uint64_t expecte
 	}
 	std::vector<std::shared_ptr<Quad>> captured;
 	captured.reserve(4);
-	bool needsUpload = false;
+	std::optional<HeightTexture> heightTexture;
 	for (uint32_t index = 0; index < 4; ++index) {
 		auto* geometry = geometrySnapshot[index].get();
 		if (!ValidLayout(geometry, index, cell->heights)) {
@@ -287,30 +287,27 @@ void TerrainTessellationCache::Capture(RE::TESObjectLAND* land, uint64_t expecte
 		quad->quadIndex = index;
 		quad->modelMinimum = { static_cast<float>(index & 1) * QuadSize - QuadSize, static_cast<float>(index >> 1) * QuadSize - QuadSize };
 		quad->modelMaximum = { quad->modelMinimum.x + QuadSize, quad->modelMinimum.y + QuadSize };
-		quad->heightBounds = QuadBounds(cell->heights, index);
+		if (!heightTexture)
+			heightTexture = BuildHeightTexture(cell->heights);
+		quad->heightBounds = QuadBounds(*heightTexture, index);
 		captured.push_back(std::move(quad));
-		needsUpload = true;
 	}
 	if (captured.empty())
 		return;
 
-	if (needsUpload) {
+	if (heightTexture) {
 		D3D11_TEXTURE2D_DESC description{};
 		description.Width = TextureDimension;
 		description.Height = TextureDimension;
 		description.MipLevels = 1;
 		description.ArraySize = 1;
-		description.Format = DXGI_FORMAT_R32_FLOAT;
+		description.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
 		description.SampleDesc = { 1, 0 };
 		description.Usage = D3D11_USAGE_IMMUTABLE;
 		description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-		std::array<float, TextureDimension * TextureDimension> padded{};
-		for (uint32_t y = 0; y < TextureDimension; ++y)
-			for (uint32_t x = 0; x < TextureDimension; ++x)
-				padded[y * TextureDimension + x] = Height(cell->heights, static_cast<int>(x) - 1, static_cast<int>(y) - 1);
 		D3D11_SUBRESOURCE_DATA data{};
-		data.pSysMem = padded.data();
-		data.SysMemPitch = TextureDimension * sizeof(float);
+		data.pSysMem = heightTexture->data();
+		data.SysMemPitch = TextureDimension * sizeof(HeightChannels);
 		winrt::com_ptr<ID3D11Texture2D> texture;
 		CheckResult(captureDevice->CreateTexture2D(&description, &data, texture.put()), "Create terrain heights");
 		Util::SetResourceName(texture.get(), "TerrainTessellation::Heights");

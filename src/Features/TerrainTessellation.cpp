@@ -30,8 +30,25 @@ namespace
 		float4 previousSurface;
 		float4 quadBounds;
 		float4 eyePosition;
+		float4 shape;
+		float4 previousShape;
 	};
-	static_assert(sizeof(DrawConstants) == 128);
+	static_assert(sizeof(DrawConstants) == 160);
+
+	bool SurfaceLightingChanged(const DrawConstants& frame)
+	{
+		if (frame.shape.w != frame.previousShape.w)
+			return true;
+		if (frame.shape.w == 0)
+			return false;
+		const bool broad = frame.shape.y > 0 && frame.shape.z > 0;
+		const bool previousBroad = frame.previousShape.y > 0 && frame.previousShape.z > 0;
+		return frame.shape.x != frame.previousShape.x || broad != previousBroad ||
+		       (broad && (frame.shape.y != frame.previousShape.y || frame.shape.z != frame.previousShape.z)) ||
+		       frame.surface.x != frame.previousSurface.x || frame.surface.y != frame.previousSurface.y ||
+		       frame.playerRange.w != frame.previousPlayerRange.w ||
+		       (frame.playerRange.w > 0 && frame.surface.z != frame.previousSurface.z);
+	}
 
 	bool FinitePosition(const RE::NiPoint3& position)
 	{
@@ -386,12 +403,14 @@ try {
 	                       globals::state->ShaderEnabled(RE::BSShader::Type::Lighting) && globals::state->ShaderEnabled(RE::BSShader::Type::Utility) &&
 	                       !globals::state->IsMainOrLoadingMenuOpen() && !globals::state->IsSaveLoadSafeModeActive() && !globals::state->isMapMenuOpen;
 	const auto factorLimit = settings.Mode == TerrainTessellationPolicy::FixedMode ? settings.FixedFactor : settings.AdaptiveMaxFactor;
-	const bool requestedSmoothing = settings.Enabled && settings.Strength > 0 && factorLimit > 1;
+	const bool movesKnots = settings.SmoothingRadius > 0 && settings.SmoothingAmount > 0;
+	const bool requestedSmoothing = settings.Enabled && settings.Strength > 0 && (factorLimit > 1 || movesKnots || settings.SurfaceNormals);
 	const bool warming = available && requestedSmoothing && !data.previousEnabled && globals::shaderCache->IsCompiling();
 	data.warming.store(warming, std::memory_order_relaxed);
 	const bool currentEnabled = available && !warming && requestedSmoothing;
 	data.frame.previousPlayerRange = data.frame.playerRange;
 	data.frame.previousSurface = data.frame.surface;
+	data.frame.previousShape = data.frame.shape;
 	data.frameEnabled = currentEnabled;
 	data.cache.Update(data.frameEnabled, !settings.Enabled);
 	data.frameEnabled = data.frameEnabled && data.cache.IsEnabled();
@@ -422,10 +441,15 @@ try {
 			if (currentEnabled)
 				data.frame.quality = { float(settings.FixedFactor), float(settings.AdaptiveMaxFactor), settings.AdaptiveErrorPixels, float(settings.Mode) };
 			data.frame.surface = { currentEnabled ? settings.Strength : 0.0f, settings.RiseLimit, settings.FadeFraction, pixelScale };
+			data.frame.shape = { settings.Curvature, settings.SmoothingRadius, settings.SmoothingAmount, settings.SurfaceNormals ? 1.0f : 0.0f };
+			// Motion vectors cannot describe changed normals at stationary terrain knots.
+			if (data.frameEnabled && (data.previousEnabled ? SurfaceLightingChanged(data.frame) : data.frame.shape.w != 0))
+				ResetTemporalHistory();
 			if (!data.previousEnabled) {
 				data.frame.previousPlayerRange = data.frame.playerRange;
 				data.frame.previousSurface = data.frame.surface;
 				data.frame.previousSurface.x = 0;
+				data.frame.previousShape = data.frame.shape;
 			}
 		}
 	}

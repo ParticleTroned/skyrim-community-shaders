@@ -358,7 +358,9 @@ namespace
 					Require(frame.quality.x == settings.FixedFactor && frame.quality.y == settings.AdaptiveMaxFactor &&
 								frame.quality.z == settings.AdaptiveErrorPixels && frame.quality.w == settings.Mode &&
 								frame.surface.x == settings.Strength && frame.surface.y == settings.RiseLimit &&
-								frame.surface.z == settings.FadeFraction && frame.playerRange.w == settings.Range,
+								frame.surface.z == settings.FadeFraction && frame.playerRange.w == settings.Range &&
+								frame.shape.x == settings.Curvature && frame.shape.y == settings.SmoothingRadius &&
+								frame.shape.z == settings.SmoothingAmount && frame.shape.w == float(settings.SurfaceNormals),
 						"A control did not reach its matching frame constant");
 					feature.runtime->cache.quads[&fixture.geometry] = std::make_shared<TerrainTessellationCache::Quad>();
 					fixture.DrawSmoothed();
@@ -366,6 +368,89 @@ namespace
 			}
 		}
 		globals::game::isVR = false;
+	}
+
+	void TestShapeHistory()
+	{
+		Fixture fixture;
+		auto& feature = fixture.feature;
+		feature.Reset();
+		const auto originalShape = feature.runtime->frame.shape;
+		const auto clears = feature.runtime->pipelines.clears;
+		fixture.DrawSmoothed();
+		feature.Control({ { "terrainTessellation", { { "Curvature", 1.75f }, { "SmoothingRadius", 384.0f }, { "SmoothingAmount", 0.6f } } } });
+		feature.Reset();
+		const auto& previous = feature.runtime->frame.previousShape;
+		Require(previous.x == originalShape.x && previous.y == originalShape.y && previous.z == originalShape.z,
+			"Shape edits must retain the previous surface for motion vectors");
+		Require(feature.runtime->pipelines.clears == clears && globals::features::upscaling.resets == 0,
+			"Shape edits must use motion history without rebuilding shaders");
+		feature.Control({ { "terrainTessellation", { { "SurfaceNormals", true } } } });
+		feature.Reset();
+		Require(globals::state->permutationData.TerrainHistoryReset == 1 && globals::features::upscaling.resets == 1,
+			"Normal changes without geometry motion must invalidate old lighting history");
+		feature.Reset();
+		Require(globals::state->permutationData.TerrainHistoryReset == 0 && globals::features::upscaling.resets == 1,
+			"Unchanged normals must retain temporal history");
+		feature.requestedSettings.Enabled = false;
+		feature.Reset();
+		feature.requestedSettings.Enabled = true;
+		feature.requestedSettings.Curvature = 0.5f;
+		feature.Reset();
+		Require(feature.runtime->frame.previousSurface.x == 0 && feature.runtime->frame.previousShape.x == 0.5f,
+			"Re-enabled terrain must start with native previous geometry and valid shape constants");
+		Require(globals::state->permutationData.TerrainHistoryReset == 1 && globals::features::upscaling.resets == 3,
+			"Re-enabled surface normals must invalidate lighting at unchanged native-height knots");
+		Fixture firstFrame;
+		firstFrame.feature.requestedSettings.SurfaceNormals = true;
+		firstFrame.feature.Reset();
+		Require(globals::state->permutationData.TerrainHistoryReset == 1 && globals::features::upscaling.resets == 1,
+			"Surface normals enabled at startup must invalidate native lighting history");
+	}
+
+	void TestSurfaceLightingEdits()
+	{
+		for (const auto& patch : { json{ { "Curvature", 1.5f } }, json{ { "SmoothingRadius", 384.0f } },
+				 json{ { "SmoothingAmount", 0.75f } }, json{ { "Strength", 0.5f } }, json{ { "RiseLimit", 12.0f } },
+				 json{ { "Range", 512.0f } }, json{ { "FadeFraction", 0.25f } } }) {
+			Fixture fixture;
+			auto& feature = fixture.feature;
+			feature.requestedSettings.SurfaceNormals = true;
+			feature.requestedSettings.FixedFactor = 1;
+			feature.requestedSettings.SmoothingAmount = 0.5f;
+			feature.Reset();
+			fixture.DrawSmoothed();
+			const auto resets = globals::features::upscaling.resets;
+			feature.Control({ { "terrainTessellation", patch } });
+			feature.Reset();
+			Require(globals::features::upscaling.resets == resets + 1,
+				"Shape controls can change surface lighting at stationary knots and must reset history");
+			feature.Reset();
+			Require(globals::features::upscaling.resets == resets + 1,
+				"Unchanged surface lighting must not repeatedly reset history");
+		}
+		Fixture fixture;
+		auto& feature = fixture.feature;
+		feature.requestedSettings.SurfaceNormals = true;
+		feature.requestedSettings.FixedFactor = 1;
+		feature.requestedSettings.Range = 0;
+		feature.Reset();
+		fixture.DrawSmoothed();
+		const auto resets = globals::features::upscaling.resets;
+		feature.Control({ { "terrainTessellation", { { "SmoothingRadius", 384.0f }, { "FadeFraction", 0.25f } } } });
+		feature.Reset();
+		Require(globals::features::upscaling.resets == resets, "Inactive broad and range controls must retain history");
+		feature.Control({ { "terrainTessellation", { { "Curvature", 1.5f } } } });
+		feature.Reset();
+		Require(globals::features::upscaling.resets == resets + 1,
+			"Factor-one curvature changes affect normals even when every vertex height stays native");
+		feature.requestedSettings.SurfaceNormals = false;
+		feature.requestedSettings.FixedFactor = 4;
+		feature.Reset();
+		const auto nativeNormalResets = globals::features::upscaling.resets;
+		feature.Control({ { "terrainTessellation", { { "Curvature", 0.5f }, { "SmoothingAmount", 0.5f } } } });
+		feature.Reset();
+		Require(globals::features::upscaling.resets == nativeNormalResets, "Native lighting must retain geometry motion history");
 	}
 
 	void TestRecovery()
@@ -489,6 +574,8 @@ int main()
 {
 	try {
 		TestControlTransitions();
+		TestShapeHistory();
+		TestSurfaceLightingEdits();
 		TestRecovery();
 		TestRecoverySafety();
 		TestRecoveryControl();
@@ -522,6 +609,25 @@ int main()
 			fixture.feature.Reset();
 			Require(globals::state->permutationData.TerrainHistoryReset == 1 && globals::features::upscaling.resets == 0,
 				"Native TAA reset must work without Upscaling loaded");
+		}
+		for (uint32_t mode : { TerrainTessellationPolicy::FixedMode, TerrainTessellationPolicy::AdaptiveMode }) {
+			for (bool normals : { false, true }) {
+				Fixture fixture;
+				auto& feature = fixture.feature;
+				feature.requestedSettings.Mode = mode;
+				feature.requestedSettings.FixedFactor = 1;
+				feature.requestedSettings.AdaptiveMaxFactor = 1;
+				feature.requestedSettings.SurfaceNormals = normals;
+				feature.requestedSettings.SmoothingAmount = normals ? 0.0f : 0.5f;
+				feature.Reset();
+				fixture.DrawSmoothed();
+				Require(feature.runtime->frameEnabled && feature.runtime->stagesRequired.load(),
+					"Factor one must retain broad knot displacement and surface lighting");
+				feature.requestedSettings.SurfaceNormals = false;
+				feature.requestedSettings.SmoothingRadius = 0;
+				feature.Reset();
+				Require(!feature.runtime->frameEnabled, "Factor one without effective shape controls must retain the native fast path");
+			}
 		}
 		for (int transition = 0; transition < 4; ++transition) {
 			Fixture fixture;

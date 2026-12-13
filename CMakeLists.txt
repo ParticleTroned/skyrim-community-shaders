@@ -3870,6 +3870,7 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     )
     target_link_libraries(terrain_tessellation_shader_test PRIVATE dxgi.lib)
+    set_tests_properties(TerrainTessellationShader PROPERTIES TIMEOUT 600)
     add_d3d_shader_test(
         terrain_tessellation_pipeline_test
         TerrainTessellationPipeline
@@ -3903,6 +3904,7 @@ if(BUILD_CONTROLLER_TESTS)
         terrain_tessellation_pipeline_test
         PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     )
+    set_tests_properties(TerrainTessellationPipeline PROPERTIES TIMEOUT 180)
     include(tests/cubemap_mip_constants.cmake)
 
     add_d3d_shader_test(terrain_blending_d3d_test TerrainBlendingD3D tests/terrain_blending_d3d_test.cpp)

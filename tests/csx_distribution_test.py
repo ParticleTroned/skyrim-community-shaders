@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,31 @@ import csx_release as release
 
 
 class CsxDistributionTests(unittest.TestCase):
+    def test_detail_maps_feature_contains_usable_content(self):
+        feature = ROOT / 'features/Detail Maps'
+        content = feature / 'Shaders/DetailMaps'
+        self.assertFalse((feature / 'CORE').exists())
+        builder = importlib.import_module('build-shader-cache')
+        self.assertNotIn(feature.name, builder.derive_distribution_profile(ROOT).excluded_packages)
+        self.assertEqual(builder.packaged_feature_directories(ROOT)['DetailMaps'], feature.name)
+        self.assertTrue((content / 'NOTICE').is_file())
+        self.assertTrue((content / 'Sets/CSX-CREDITS.md').is_file())
+        self.assertFalse((content / 'Sets/CREDITS.md').exists())
+        rules = json.loads((content / 'Rules/Default.json').read_text(encoding='utf-8'))
+        sets = {path.stem: path for path in (content / 'Sets').glob('*.dds')}
+        self.assertEqual(set(sets), {'bark', 'fabric', 'generic', 'leather', 'metal', 'plaster', 'stone', 'wood'})
+        self.assertLessEqual({rule['set'] for rule in rules['rules']} - {'none'}, set(sets))
+        for path in sets.values():
+            with self.subTest(path=path), path.open('rb') as file:
+                header = file.read(148)
+                self.assertEqual(header[:4], b'DDS ')
+                self.assertEqual(struct.unpack_from('<I', header, 4)[0], 124)
+                self.assertEqual(struct.unpack_from('<II', header, 12), (1024, 1024))
+                self.assertEqual(struct.unpack_from('<I', header, 28)[0], 11)
+                self.assertEqual(header[84:88], b'DX10')
+                self.assertEqual(struct.unpack_from('<IIII', header, 128), (98, 3, 0, 1))
+                self.assertEqual(path.stat().st_size, 1398276)
+
     def test_inventory_matches_shipped_packages(self):
         builder = importlib.import_module("build-shader-cache")
         profile = builder.derive_distribution_profile(ROOT)

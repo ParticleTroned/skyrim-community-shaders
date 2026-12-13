@@ -1,7 +1,10 @@
 #pragma once
 
 #include <Windows.h>
+#include <algorithm>
+#include <array>
 #include <filesystem>
+#include <fstream>
 #include <string_view>
 #include <system_error>
 
@@ -75,5 +78,34 @@ namespace Compatibility
 		if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
 			return {};
 		return { false, std::error_code(static_cast<int>(error), std::system_category()) };
+	}
+
+	/** @brief Identifies the standalone Detail Maps v2 pack by its original credits. */
+	inline PluginProbe ProbeStandaloneDetailMaps(const std::filesystem::path& dataPath)
+	{
+		const auto path = dataPath / L"Shaders" / L"DetailMaps" / L"Sets" / L"CREDITS.md";
+		const auto attributes = GetFileAttributesW(path.c_str());
+		if (attributes == INVALID_FILE_ATTRIBUTES) {
+			const auto error = GetLastError();
+			if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+				return {};
+			return { false, std::error_code(static_cast<int>(error), std::system_category()) };
+		}
+		if (attributes & FILE_ATTRIBUTE_DIRECTORY)
+			return {};
+		std::ifstream file(path, std::ios::binary);
+		if (!file)
+			return { false, std::make_error_code(std::errc::io_error) };
+		std::array<char, 4096> buffer{};
+		file.read(buffer.data(), buffer.size());
+		if (file.bad())
+			return { false, std::make_error_code(std::errc::io_error) };
+		const std::string_view contents(buffer.data(), static_cast<size_t>(file.gcount()));
+		constexpr std::array sources{ "ambientCG.com", "Rock050", "Wood058", "Leather030", "Metal050C",
+			"Fabric030", "Plaster001", "Bark012", "Concrete040" };
+		return { contents.starts_with("# Detail map sources") && std::ranges::all_of(sources, [&](auto source) {
+					return contents.find(source) != std::string_view::npos;
+				}),
+			{} };
 	}
 }

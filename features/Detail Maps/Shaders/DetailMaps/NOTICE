@@ -5,7 +5,8 @@ The original feature implementation and shader are covered by the
 repository's GPL-3.0-or-later license and exceptions (COPYING and
 EXCEPTIONS.md). CSX adapts rendering integration for SE, AE and VR.
 
-The separate Detail Maps texture and rule pack is available at:
+The bundled version 2 Detail Maps textures and rules were created by Bottle:
 https://www.nexusmods.com/skyrimspecialedition/mods/197436
-Its author identifies the source materials as CC0. No pack textures
-are redistributed with this feature.
+Bottle permits use, editing and redistribution of the textures and rules.
+The textures were made using CC0 materials from ambientCG. Individual
+sources and license information are in Sets/CSX-CREDITS.md.

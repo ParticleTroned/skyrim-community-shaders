@@ -1,8 +1,10 @@
+#include "Features/DetailMaps/SettingsState.h"
 #include "Features/DetailMapsConfig.h"
 #include "Features/DetailMapsPolicy.h"
 #include <array>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 using json = nlohmann::json;
 struct DetailMaps
@@ -14,10 +16,47 @@ struct DetailMaps
 int main()
 {
 	try {
+		DetailMapsConfig::SettingsState shared;
+		shared.Update([](auto& value) { value.Enabled = true; value.Tiling = 1; value.FadeStart = 100; value.FadeEnd = 400; });
+		std::atomic_bool done{ false }, inconsistent{ false };
+		std::thread writer([&] {
+			for (int i = 0; i < 50000; ++i) {
+				shared.Update([&](auto& value) {
+					value.Enabled = (i % 2) == 0;
+					value.Tiling = value.Enabled ? 1.0f : 2.0f;
+					value.FadeStart = value.Enabled ? 100.0f : 200.0f;
+					value.FadeEnd = value.FadeStart + 300.0f;
+				});
+			}
+			done.store(true);
+		});
+		DetailMapsConfig::Settings published;
+		do {
+			if (shared.Consume(published) &&
+				(published.Tiling != (published.Enabled ? 1.0f : 2.0f) ||
+					published.FadeStart != (published.Enabled ? 100.0f : 200.0f) ||
+					published.FadeEnd != published.FadeStart + 300.0f))
+				inconsistent.store(true);
+		} while (!done.load());
+		writer.join();
+		if (inconsistent.load())
+			throw std::runtime_error("Render settings observed a partial transaction");
+		const auto beforeFailure = shared.Get();
+		try {
+			shared.Update([](auto& value) {
+				value.Tiling = 4;
+				throw std::invalid_argument("rejected edit");
+			});
+			throw std::runtime_error("Invalid settings transaction was accepted");
+		} catch (const std::invalid_argument&) {}
+		if (nlohmann::json(shared.Get()) != nlohmann::json(beforeFailure))
+			throw std::runtime_error("A rejected transaction changed shared settings");
 		using nlohmann::json;
 		const auto counterSchema = DetailMaps::GetControlSchemas().at("status").at("properties").at("ruleMatchesLastFrame");
 		if (counterSchema.at("type") != "integer" || counterSchema.at("minimum") != 0)
 			throw std::runtime_error("DevBench rule-match status schema is missing or invalid");
+		if (DetailMaps::GetControlSchemas().at("status").at("properties").at("reloadPending").at("type") != "boolean")
+			throw std::runtime_error("DevBench queued reload status schema is missing or invalid");
 		DetailMapsConfig::Settings settings;
 		settings.Enabled = true;
 		settings.Tiling = 3;

@@ -1,7 +1,9 @@
 #include "Features/DetailMaps/RuleCache.h"
+#include "Features/DetailMaps/SettingsState.h"
 #include "Features/DetailMapsPolicy.h"
 
 #include <array>
+#include <atomic>
 #include <fmt/ranges.h>
 #include <iostream>
 #include <limits>
@@ -20,6 +22,7 @@ namespace logger
 // Inject content-loader failures while exercising the production transaction.
 struct DetailMaps
 {
+	using Settings = DetailMapsConfig::Settings;
 	struct Set
 	{
 		std::string name;
@@ -36,8 +39,18 @@ struct DetailMaps
 	std::vector<std::string> ruleErrors;
 	std::vector<std::weak_ptr<int>> loadedViews;
 	std::vector<Rule> nextRules{ { 1 }, { 1 }, { 3 }, { std::numeric_limits<uint32_t>::max() } };
+	DetailMapsConfig::SettingsState settingsState;
+	DetailMapsConfig::Settings renderSettings;
+	bool perDrawCB = false, detailSampler = false;
+	std::atomic_bool contentReady{ false }, reloadRequested{ false };
+	bool contentInitialized = false;
+	std::string resourceError;
+	uint32_t passCount = 0, lastPassCount = 0, pendingShaders = 0, lastPendingShaders = 0;
+	uint32_t matchCount = 0, lastMatchCount = 0;
 	int failure = 0;
 	bool activePass = true;
+	bool HasContent() const { return !sets.empty() && !rules.empty(); }
+	void PublishContentStatus() {}
 	void EndPass() { activePass = false; }
 	void LoadSets()
 	{
@@ -60,12 +73,53 @@ struct DetailMaps
 			throw std::runtime_error("Rule read failed");
 	}
 	void Reload();
+	void SetPerformanceCostMeasurementEnabled(bool value);
+	void SynchronizeContent();
 };
 #include "detail_maps_reload_under_test.h"
+#include "detail_maps_sync_under_test.h"
+#include "detail_maps_toggle_under_test.h"
 
 int main()
 {
 	try {
+		DetailMaps toggled;
+		const auto synchronize = [&] {
+			toggled.settingsState.Consume(toggled.renderSettings);
+			toggled.SynchronizeContent();
+		};
+		toggled.SetPerformanceCostMeasurementEnabled(true);
+		synchronize();
+		if (!toggled.settingsState.Enabled() || !toggled.sets.empty())
+			throw std::runtime_error("Enabling before device setup must not load textures");
+		toggled.perDrawCB = toggled.detailSampler = true;
+		synchronize();
+		if (!toggled.HasContent() || toggled.loadedViews[1].expired())
+			throw std::runtime_error("Enabling with a ready device must load the content");
+		const auto beforeReload = toggled.loadedViews[1];
+		toggled.reloadRequested.store(true);
+		synchronize();
+		if (!beforeReload.expired() || toggled.reloadRequested.load() || !toggled.contentReady.load())
+			throw std::runtime_error("Queued reload must replace content on synchronization");
+		const auto released = toggled.loadedViews[1];
+		toggled.passCount = toggled.lastPendingShaders = 1;
+		toggled.SetPerformanceCostMeasurementEnabled(false);
+		synchronize();
+		if (!released.expired() || !toggled.sets.empty() || !toggled.rules.empty() ||
+			!toggled.ruleCache.Empty() || toggled.activePass || toggled.passCount || toggled.lastPendingShaders)
+			throw std::runtime_error("Disabling must release content and clear draw state");
+		toggled.failure = 1;
+		toggled.SetPerformanceCostMeasurementEnabled(true);
+		synchronize();
+		if (toggled.ruleErrors.empty() || toggled.HasContent())
+			throw std::runtime_error("Failed enable must report the error without partial content");
+		toggled.SetPerformanceCostMeasurementEnabled(false);
+		synchronize();
+		toggled.failure = 0;
+		toggled.SetPerformanceCostMeasurementEnabled(true);
+		synchronize();
+		if (!toggled.HasContent() || !toggled.ruleErrors.empty())
+			throw std::runtime_error("Re-enabling must retry failed content loading");
 		for (int failure : { 1, 2, 3 }) {
 			DetailMaps feature;
 			feature.sets = { { "previous", std::make_shared<int>(42) } };

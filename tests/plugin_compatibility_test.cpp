@@ -4,6 +4,7 @@
 namespace
 {
 	bool denyInspection{};
+	bool denyDetailInspection{};
 	std::wstring simulatedLoadedModule;
 	HMODULE ProbeModuleHandle(LPCWSTR name)
 	{
@@ -14,7 +15,9 @@ namespace
 
 	DWORD ProbeAttributes(LPCWSTR path)
 	{
-		if (!denyInspection)
+		const std::wstring_view pathView(path);
+		const bool detail = pathView.ends_with(L"CREDITS.md");
+		if (!(detail ? denyDetailInspection : denyInspection))
 			return GetFileAttributesW(path);
 		SetLastError(ERROR_ACCESS_DENIED);
 		return INVALID_FILE_ATTRIBUTES;
@@ -147,6 +150,7 @@ namespace
 
 	void Run()
 	{
+		const auto bundledCredits = fs::current_path() / L"features" / L"Detail Maps" / L"Shaders" / L"DetailMaps" / L"Sets" / L"CSX-CREDITS.md";
 		Fixture fixture;
 		const auto plugins = gameData / L"SKSE" / L"Plugins";
 		const Compatibility::IncompatiblePlugin blocked{ L"ShaderTools.dll" };
@@ -166,6 +170,29 @@ namespace
 		}
 		CheckIncompatiblePlugins();
 		Require(errors.empty() && logged.empty(), "retained spotlight settings without the DLL must not block startup");
+		const auto detailSets = gameData / L"Shaders" / L"DetailMaps" / L"Sets";
+		fs::create_directories(detailSets);
+		const auto credits = detailSets / L"CREDITS.md";
+		{
+			std::ofstream file(credits);
+			file << "# Other detail maps\nambientCG.com Rock050 Wood058";
+		}
+		CheckIncompatiblePlugins();
+		Require(errors.empty(), "unrelated detail credits must not block startup");
+		fs::copy_file(bundledCredits, credits, fs::copy_options::overwrite_existing);
+		ExpectStartupFailure([] { CheckIncompatiblePlugins(); }, "standalone Detail Maps texture pack");
+		Require(errors.back().find("Disable or uninstall Detail Maps") != std::string::npos,
+			"standalone pack conflict must explain how to use the bundled feature");
+		fs::rename(credits, detailSets / L"CSX-CREDITS.md");
+		errors.clear();
+		logged.clear();
+		CheckIncompatiblePlugins();
+		Require(errors.empty(), "bundled credits must not trigger the standalone pack check");
+		denyDetailInspection = true;
+		ExpectStartupFailure([] { CheckIncompatiblePlugins(); }, "Cannot check for the standalone Detail Maps texture pack");
+		denyDetailInspection = false;
+		errors.clear();
+		logged.clear();
 		for (const auto* module : { Compatibility::shadowFixes.dll, L"SPS.dll", L"po3_MoonMod.dll", L"po3_SplashesOfStorms.dll", L"HorizonFix.dll" }) {
 			const auto file = plugins / module;
 			{

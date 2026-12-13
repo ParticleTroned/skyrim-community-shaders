@@ -75,7 +75,13 @@ namespace
 
 	void CheckIncompatiblePlugins()
 	{
-		const auto pluginsPath = Util::PathHelpers::GetDataPath() / "SKSE" / "Plugins";
+		const auto dataPath = Util::PathHelpers::GetDataPath();
+		const auto detailPack = Compatibility::ProbeStandaloneDetailMaps(dataPath);
+		if (detailPack.error)
+			PushStartupError(std::format("Cannot check for the standalone Detail Maps texture pack: {}. Check access to Data/Shaders/DetailMaps/Sets/CREDITS.md.", detailPack.error.message()));
+		if (detailPack.present)
+			PushStartupError("The standalone Detail Maps texture pack is installed. Disable or uninstall Detail Maps in your mod manager; CSX already includes its textures and rules.");
+		const auto pluginsPath = dataPath / "SKSE" / "Plugins";
 		for (const auto& plugin : Compatibility::incompatiblePlugins) {
 			const auto probe = Compatibility::ProbePlugin(plugin, pluginsPath);
 			if (!probe.present && !probe.error)

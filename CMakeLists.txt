@@ -1987,6 +1987,10 @@ if(BUILD_CONTROLLER_TESTS)
         VERBATIM
     )
     add_controller_test(plugin_compatibility_test PluginCompatibility tests/plugin_compatibility_test.cpp)
+    set_tests_properties(
+        PluginCompatibility
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
     target_sources(
         plugin_compatibility_test
         PRIVATE
@@ -3856,6 +3860,20 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE CommonLibSSE::CommonLibSSE
     )
     add_controller_test(detail_maps_policy_test DetailMapsPolicy tests/detail_maps_policy_test.cpp)
+    add_controller_test(detail_maps_control_test DetailMapsControl tests/detail_maps_control_test.cpp)
+    target_link_libraries(
+        detail_maps_control_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    add_controller_test(detail_maps_content_test DetailMapsContent tests/detail_maps_content_test.cpp)
+    target_link_libraries(
+        detail_maps_content_test
+        PRIVATE nlohmann_json::nlohmann_json unordered_dense::unordered_dense
+    )
+    set_tests_properties(
+        DetailMapsContent
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
     add_controller_test(detail_maps_rule_cache_test DetailMapsRuleCache tests/detail_maps_rule_cache_test.cpp)
     target_link_libraries(
         detail_maps_rule_cache_test
@@ -3868,7 +3886,10 @@ if(BUILD_CONTROLLER_TESTS)
     add_d3d_shader_test(detail_maps_shader_test DetailMapsShader tests/detail_maps_shader_test.cpp)
     set_tests_properties(DetailMapsShader PROPERTIES TIMEOUT 0)
     add_controller_test(detail_maps_reload_test DetailMapsReload tests/detail_maps_reload_test.cpp)
-    target_link_libraries(detail_maps_reload_test PRIVATE fmt::fmt)
+    target_link_libraries(
+        detail_maps_reload_test
+        PRIVATE fmt::fmt nlohmann_json::nlohmann_json
+    )
     target_link_libraries(
         detail_maps_reload_test
         PRIVATE unordered_dense::unordered_dense
@@ -3881,6 +3902,12 @@ if(BUILD_CONTROLLER_TESTS)
         "${_detail_maps_test_dir}/detail_maps_bindings_under_test.h"
         "${_detail_maps_test_dir}/detail_maps_bindings_decl_under_test.h"
         "${_detail_maps_test_dir}/detail_maps_schema_under_test.h"
+        "${_detail_maps_test_dir}/detail_maps_control_under_test.h"
+        "${_detail_maps_test_dir}/detail_maps_content_helpers_under_test.h"
+        "${_detail_maps_test_dir}/detail_maps_rules_under_test.h"
+        "${_detail_maps_test_dir}/detail_maps_matching_under_test.h"
+        "${_detail_maps_test_dir}/detail_maps_toggle_under_test.h"
+        "${_detail_maps_test_dir}/detail_maps_sync_under_test.h"
     )
     add_custom_command(
         OUTPUT ${_detail_maps_test_headers}
@@ -3906,6 +3933,8 @@ if(BUILD_CONTROLLER_TESTS)
             detail_maps_shader_test
             detail_maps_reload_test
             detail_maps_policy_test
+            detail_maps_control_test
+            detail_maps_content_test
     )
         add_dependencies(${_detail_target} detail_maps_test_headers)
         target_include_directories(
@@ -4241,6 +4270,17 @@ if(BUILD_CONTROLLER_TESTS)
     )
     set_tests_properties(
         FeatureVersionRegistry
+        PROPERTIES LABELS "ControllerTests;PackagingTests"
+    )
+    add_test(
+        NAME DetailMapsPackage
+        COMMAND
+            "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/csx_distribution_test.py"
+            CsxDistributionTests.test_detail_maps_feature_contains_usable_content
+    )
+    set_tests_properties(
+        DetailMapsPackage
         PROPERTIES LABELS "ControllerTests;PackagingTests"
     )
     add_test(

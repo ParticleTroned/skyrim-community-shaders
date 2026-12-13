@@ -1,9 +1,12 @@
 #pragma once
 
 #include "DetailMaps/RuleCache.h"
+#include "DetailMaps/SettingsState.h"
 #include "DetailMapsConfig.h"
 #include "DetailMapsPolicy.h"
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 
 /** @brief Applies path-selected surface detail to eligible lighting draws on SE, AE and VR. */
@@ -12,18 +15,16 @@ struct DetailMaps : Feature
 	std::string GetName() override { return "Detail Maps"; }
 	std::string GetShortName() override { return "DetailMaps"; }
 	std::string_view GetCategory() const override { return FeatureCategories::kMaterials; }
-	std::string GetFeatureModLink() override { return MakeNexusModURL("197436"); }
 	bool SupportsVR() override { return true; }
 	std::string_view GetShaderCacheAbiVersion() override { return "1"; }
 	std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
 		return { "Adds fine surface detail to nearby stone, wood, leather and fabric.",
-			{ "Requires the Detail Maps texture and rule pack", "Supports legacy and PBR materials",
+			{ "Includes detail textures and rules", "Supports legacy and PBR materials",
 				"Rules select surfaces by diffuse texture path", "Fades smoothly with distance" } };
 	}
 
 	using Settings = DetailMapsConfig::Settings;
-	Settings settings;
 
 	void DrawSettings() override;
 	bool HasPerformanceSettings() const override { return true; }
@@ -38,14 +39,14 @@ struct DetailMaps : Feature
 	/** @brief Admits startup detail variants only when the feature and content directories are available. */
 	bool ShouldPrecompileShaders() const;
 	bool SupportsPerformanceCostMeasurement() const override { return true; }
-	bool IsPerformanceCostMeasurementEnabled() const override { return settings.Enabled; }
-	bool IsPerformanceCostMeasurementReady() const override { return !settings.Enabled || lastPendingShaders == 0; }
+	bool IsPerformanceCostMeasurementEnabled() const override { return settingsState.Enabled(); }
+	bool IsPerformanceCostMeasurementReady() const override { return !settingsState.Enabled() || (contentReady.load() && lastPendingShaders == 0); }
 	const char* GetPerformanceCostMeasurementWaitText() const override { return "Waiting for Detail Maps shaders"; }
 	void SetPerformanceCostMeasurementEnabled(bool value) override;
 	json CapturePerformanceSettingsState() const override;
 	void RestorePerformanceToggleState(const json& state) override;
 	/** @brief The disabled draw path performs only this gate and the restoration gate. */
-	bool IsEnabled() const { return loaded && settings.Enabled; }
+	bool IsEnabled() const { return loaded && settingsState.Enabled(); }
 	bool HasActivePass() const { return passState.has_value(); }
 
 	/** @brief Binds a ready detail variant; missing content or shaders retain the existing draw. */
@@ -91,15 +92,24 @@ private:
 		winrt::com_ptr<ID3D11ShaderResourceView> view;
 		winrt::com_ptr<ID3D11SamplerState> sampler;
 	};
+	struct ContentStatus
+	{
+		size_t setCount = 0, ruleCount = 0;
+		bool initialized = false, resourcesReady = false;
+		std::vector<std::string> errors;
+		std::string resourceError;
+	};
 
 	bool HasContent() const { return !sets.empty() && !rules.empty(); }
+	ContentStatus GetContentStatus() const;
+	void PublishContentStatus();
+	void SynchronizeContent();
 	void Reload();
 	void LoadSets();
 	void LoadRules();
 	int32_t FindRule(RE::BSRenderPass* pass);
 	int32_t MatchRule(const char* path) const;
-	void ClampSettings();
-	void DrawDistanceSettings();
+	void DrawDistanceSettings(Settings& value);
 	bool BindPass(RE::BSShader* shader, RE::BSRenderPass* pass);
 	std::vector<Set> sets;
 	std::vector<Rule> rules;
@@ -111,7 +121,14 @@ private:
 	PerDraw lastPerDraw{};
 	bool hasPerDraw = false;
 	std::string resourceError;
-	uint32_t passCount = 0, lastPassCount = 0;
-	uint32_t matchCount = 0, lastMatchCount = 0;
-	uint32_t pendingShaders = 0, lastPendingShaders = 0;
+	DetailMapsConfig::SettingsState settingsState;
+	Settings renderSettings;
+	mutable std::mutex statusMutex;
+	ContentStatus publishedStatus;
+	std::atomic_bool contentReady{ false }, reloadRequested{ false };
+	bool contentInitialized = false;
+	uint32_t passCount = 0, matchCount = 0;
+	std::atomic_uint32_t lastPassCount{ 0 }, lastMatchCount{ 0 };
+	uint32_t pendingShaders = 0;
+	std::atomic_uint32_t lastPendingShaders{ 0 };
 };

@@ -31,7 +31,8 @@ namespace
 
 	bool IsFirstPersonPass()
 	{
-		auto* accumulator = *globals::game::currentAccumulator.get();
+		auto** current = globals::game::currentAccumulator.get();
+		auto* accumulator = current ? *current : nullptr;
 		return accumulator && static_cast<uint32_t>(accumulator->GetRuntimeData().renderMode) == FirstPersonRenderMode;
 	}
 
@@ -107,26 +108,20 @@ namespace
 	}
 }
 
-void DetailMaps::ClampSettings()
-{
-	DetailMapsConfig::Clamp(settings);
-}
-
 void DetailMaps::RestoreDefaultSettings()
 {
-	settings = {};
+	settingsState.Update([](Settings& value) { value = {}; });
 }
 
 void DetailMaps::LoadSettings(json& o_json)
 {
-	settings = o_json;
-	ClampSettings();
-	SetPerformanceCostMeasurementEnabled(settings.Enabled);
+	const auto value = o_json.get<Settings>();
+	settingsState.Update([&](Settings& current) { current = value; });
 }
 
 void DetailMaps::SaveSettings(json& o_json)
 {
-	o_json = settings;
+	o_json = settingsState.Get();
 }
 
 void DetailMaps::DrawSettings()
@@ -134,63 +129,111 @@ void DetailMaps::DrawSettings()
 	MenuUI::SettingsPage page("DetailMaps", { { "appearance", "Surface Detail", "Add fine detail to nearby surfaces.", "Detail Maps", true, true, "Refine surfaces" } });
 	if (!page.Is("appearance"))
 		return;
-	if (!resourceError.empty())
-		Util::Text::WrappedWarning("%s", resourceError.c_str());
-	if (!HasContent())
-		Util::Text::WrappedWarning("%s", "No detail sets or rules found. Install the Detail Maps Pack.");
+	const auto status = GetContentStatus();
+	if (!status.resourceError.empty())
+		Util::Text::WrappedWarning("%s", status.resourceError.c_str());
+	if (settingsState.Enabled() && status.initialized && !contentReady.load() && status.errors.empty())
+		Util::Text::WrappedWarning("%s", "No detail sets or rules found. Reinstall the Detail Maps feature files.");
 
-	for (const auto& field : std::span(DetailMapsConfig::Numbers).first<4>())
-		Util::Widgets::SliderFloat(field.label, &(settings.*field.member), static_cast<float>(field.minimum), static_cast<float>(field.maximum), "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	settingsState.Update([&](Settings& value) {
+		for (const auto& field : std::span(DetailMapsConfig::Numbers).first<4>())
+			Util::Widgets::SliderFloat(field.label, &(value.*field.member), static_cast<float>(field.minimum), static_cast<float>(field.maximum), "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		DrawDistanceSettings(value);
+	});
 
-	DrawDistanceSettings();
-
-	if (ImGui::Button("Reload Rules and Sets"))
-		Reload();
+	{
+		const auto disabled = Util::DisableGuard(!settingsState.Enabled());
+		if (ImGui::Button("Reload Rules and Sets"))
+			reloadRequested.store(true);
+	}
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("%s", "Rereads Data\\Shaders\\DetailMaps\\Rules\\*.json and Data\\Shaders\\DetailMaps\\Sets\\*.dds.");
+		ImGui::TextWrapped("%s", "Enable Detail Maps to reread Data\\Shaders\\DetailMaps\\Rules\\*.json and Data\\Shaders\\DetailMaps\\Sets\\*.dds.");
 
-	ImGui::Text("%s: %zu", "Detail sets", sets.size());
-	ImGui::Text("%s: %zu", "Rules", rules.size());
-	ImGui::Text("%s: %u", "Detail draws last frame", lastPassCount);
-	ImGui::Text("%s: %u", "Rule matches last frame", lastMatchCount);
-	for (const auto& error : ruleErrors)
+	ImGui::Text("%s: %zu", "Detail sets", status.setCount);
+	ImGui::Text("%s: %zu", "Rules", status.ruleCount);
+	ImGui::Text("%s: %u", "Detail draws last frame", lastPassCount.load());
+	ImGui::Text("%s: %u", "Rule matches last frame", lastMatchCount.load());
+	for (const auto& error : status.errors)
 		MenuUI::PageNotice(error, MenuUI::NoticeKind::Error);
 }
 
 Feature::SettingsHeaderStatus DetailMaps::GetSettingsHeaderStatus() const
 {
-	if (!resourceError.empty())
-		return { "Unavailable", true, resourceError };
-	if (!HasContent())
-		return { "Pack required", true, "Install the Detail Maps Pack, then use Reload Rules and Sets in this feature's settings." };
-	if (!ruleErrors.empty())
-		return { "Content errors", true, ruleErrors.front() };
+	const auto status = GetContentStatus();
+	if (!status.resourceError.empty())
+		return { "Unavailable", true, status.resourceError };
+	if (!settingsState.Enabled())
+		return Feature::GetSettingsHeaderStatus();
+	if (!status.initialized)
+		return { "Loading", false, "Detail Maps content is waiting for the renderer." };
+	if (!status.errors.empty())
+		return { "Content errors", true, status.errors.front() };
+	if (!contentReady.load())
+		return { "Content missing", true, "Reinstall the Detail Maps feature files, then use Reload Rules and Sets in this feature's settings." };
 	return Feature::GetSettingsHeaderStatus();
 }
 
-void DetailMaps::DrawDistanceSettings()
+void DetailMaps::DrawDistanceSettings(Settings& value)
 {
 	for (const auto& field : std::span(DetailMapsConfig::Numbers).last<2>())
-		Util::Widgets::SliderFloat(field.label, &(settings.*field.member), static_cast<float>(field.minimum), static_cast<float>(field.maximum), "%.0f", ImGuiSliderFlags_AlwaysClamp);
+		Util::Widgets::SliderFloat(field.label, &(value.*field.member), static_cast<float>(field.minimum), static_cast<float>(field.maximum), "%.0f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped("%s", "Detail fades out between these distances in game units. A shorter range reduces the number of surfaces using detail.");
-	ClampSettings();
 }
 
 void DetailMaps::DrawPerformanceSettings(bool)
 {
-	DrawDistanceSettings();
-	if (!HasContent())
-		Util::Text::WrappedWarning("%s", "Install the Detail Maps Pack to apply surface detail.");
+	settingsState.Update([&](Settings& value) { DrawDistanceSettings(value); });
+	const auto status = GetContentStatus();
+	if (settingsState.Enabled() && status.initialized && !contentReady.load() && status.errors.empty())
+		Util::Text::WrappedWarning("%s", "Reinstall the Detail Maps feature files to apply surface detail.");
+	else if (!status.errors.empty())
+		Util::Text::WrappedWarning("%s", status.errors.front().c_str());
 }
 
 void DetailMaps::SetPerformanceCostMeasurementEnabled(bool value)
 {
-	settings.Enabled = value;
-	if (!value) {
-		EndPass();
-		passCount = lastPassCount = pendingShaders = lastPendingShaders = 0;
-		matchCount = lastMatchCount = 0;
+	settingsState.Update([&](Settings& settings) { settings.Enabled = value; });
+}
+
+DetailMaps::ContentStatus DetailMaps::GetContentStatus() const
+{
+	std::lock_guard lock(statusMutex);
+	return publishedStatus;
+}
+
+void DetailMaps::PublishContentStatus()
+{
+	ContentStatus status{ sets.size(), rules.size(), contentInitialized,
+		bool(perDrawCB) && bool(detailSampler) && resourceError.empty(), ruleErrors, resourceError };
+	std::lock_guard lock(statusMutex);
+	publishedStatus = std::move(status);
+}
+
+void DetailMaps::SynchronizeContent()
+{
+	const bool targetEnabled = renderSettings.Enabled;
+	if (!targetEnabled) {
+		reloadRequested.store(false);
+		if (contentInitialized) {
+			EndPass();
+			sets.clear();
+			rules.clear();
+			excludes.clear();
+			ruleErrors.clear();
+			ruleCache.Clear();
+			passCount = lastPassCount = pendingShaders = lastPendingShaders = 0;
+			matchCount = lastMatchCount = 0;
+			contentInitialized = false;
+			contentReady.store(false);
+			PublishContentStatus();
+		}
+	} else if (!contentInitialized && perDrawCB && detailSampler && resourceError.empty()) {
+		contentInitialized = true;
+		reloadRequested.store(false);
+		Reload();
+	} else if (contentInitialized && reloadRequested.exchange(false)) {
+		Reload();
 	}
 }
 
@@ -337,6 +380,8 @@ void DetailMaps::Reload()
 				sets[i].view = nullptr;
 	}
 	ruleCache.Clear();
+	contentReady.store(HasContent());
+	PublishContentStatus();
 }
 
 int32_t DetailMaps::MatchRule(const char* a_path) const
@@ -424,7 +469,7 @@ void DetailMaps::EndPass()
 void DetailMaps::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 {
 	EndPass();
-	if (!loaded || !settings.Enabled || !resourceError.empty() || !perDrawCB || !detailSampler || !HasContent() ||
+	if (!IsEnabled() || !renderSettings.Enabled || !resourceError.empty() || !perDrawCB || !detailSampler || !HasContent() ||
 		!globals::shaderCache->IsEnabled() || globals::state->selectedCustomPixelShaderType != RE::BSShader::Type::Lighting)
 		return;
 	try {
@@ -433,15 +478,18 @@ void DetailMaps::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 		EndPass();
 		resourceError = std::format("Detail Maps disabled for this session: {}", error.what());
 		logger::error("{}", resourceError);
+		PublishContentStatus();
 	}
 }
 
 bool DetailMaps::BindPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 {
-	const bool firstPerson = IsFirstPersonPass();
 	if (!shader || !pass || !pass->geometry || !pass->shaderProperty ||
-		(globals::state->permutationData.ExtraShaderDescriptor & ReflectionsFlag) != 0 ||
-		!IsDetailDescriptor(globals::state->modifiedPixelDescriptor, firstPerson))
+		!globals::game::shadowState || !globals::d3d::context ||
+		(globals::state->permutationData.ExtraShaderDescriptor & ReflectionsFlag) != 0)
+		return false;
+	const bool firstPerson = IsFirstPersonPass();
+	if (!IsDetailDescriptor(globals::state->modifiedPixelDescriptor, firstPerson))
 		return false;
 	const auto* material = pass->shaderProperty->GetBaseMaterial();
 	if (!material || material->GetType() != RE::BSShaderMaterial::Type::kLighting)
@@ -458,24 +506,24 @@ bool DetailMaps::BindPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 		eye = (eye + Util::GetEyePosition(1)) * 0.5f;
 	const auto& bound = pass->geometry->worldBound;
 	const float distance = firstPerson ? 0.0f : bound.center.GetDistance(eye) - bound.radius;
-	if (!std::isfinite(distance) || distance >= settings.FadeEnd)
+	if (!std::isfinite(distance) || distance >= renderSettings.FadeEnd)
 		return false;
 	const int32_t index = FindRule(pass);
 	if (index < 0 || static_cast<size_t>(index) >= rules.size())
 		return false;
 	const auto& rule = rules[static_cast<size_t>(index)];
-	if (rule.set >= sets.size())
+	if (rule.set >= sets.size() || !sets[rule.set].view)
 		return false;
 
 	auto* pixel = globals::shaderCache->GetPixelShader(*shader,
 		globals::state->modifiedPixelDescriptor | DetailFlag, SIE::ShaderCache::PixelShaderLookup::Compile);
-	if (!pixel) {
+	if (!pixel || !pixel->shader) {
 		++pendingShaders;
 		return false;
 	}
-	const PerDraw data{ rule.scale * settings.Tiling, rule.albedo * settings.AlbedoStrength,
-		rule.normal * settings.NormalStrength, rule.roughness * settings.RoughnessStrength,
-		settings.FadeEnd, 1.0f / std::max(settings.FadeEnd - settings.FadeStart, 1.0f), rule.transpose ? 1.0f : 0.0f, 0.0f };
+	const PerDraw data{ rule.scale * renderSettings.Tiling, rule.albedo * renderSettings.AlbedoStrength,
+		rule.normal * renderSettings.NormalStrength, rule.roughness * renderSettings.RoughnessStrength,
+		renderSettings.FadeEnd, 1.0f / std::max(renderSettings.FadeEnd - renderSettings.FadeStart, 1.0f), rule.transpose ? 1.0f : 0.0f, 0.0f };
 	if (!hasPerDraw || std::memcmp(&data, &lastPerDraw, sizeof(data))) {
 		perDrawCB->Update(data);
 		lastPerDraw = data;
@@ -496,12 +544,14 @@ bool DetailMaps::BindPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 
 void DetailMaps::Reset()
 {
+	settingsState.Consume(renderSettings);
+	SynchronizeContent();
 	if (!IsEnabled() && !HasActivePass() && !lastPassCount && !lastPendingShaders && !passCount && !pendingShaders && !matchCount && !lastMatchCount)
 		return;
 	EndPass();
-	lastPassCount = std::exchange(passCount, 0);
-	lastMatchCount = std::exchange(matchCount, 0);
-	lastPendingShaders = std::exchange(pendingShaders, 0);
+	lastPassCount.store(std::exchange(passCount, 0));
+	lastMatchCount.store(std::exchange(matchCount, 0));
+	lastPendingShaders.store(std::exchange(pendingShaders, 0));
 	if (globals::state->IsMainOrLoadingMenuOpen())
 		ruleCache.Clear();
 }
@@ -518,6 +568,9 @@ void DetailMaps::SetupResources()
 	detailSampler = nullptr;
 	resourceError.clear();
 	hasPerDraw = false;
+	contentInitialized = false;
+	contentReady.store(false);
+	settingsState.Consume(renderSettings);
 	try {
 		perDrawCB = std::make_unique<ConstantBuffer>(ConstantBufferDesc<PerDraw>(), "DetailMaps::PerDraw");
 		D3D11_SAMPLER_DESC sampler{};
@@ -527,26 +580,27 @@ void DetailMaps::SetupResources()
 		sampler.MaxLOD = D3D11_FLOAT32_MAX;
 		DX::ThrowIfFailed(globals::d3d::device->CreateSamplerState(&sampler, detailSampler.put()));
 		Util::SetResourceName(detailSampler.get(), "DetailMaps::WrapSampler");
-		Reload();
+		SynchronizeContent();
 	} catch (const std::exception& error) {
 		resourceError = error.what();
 		logger::error("Detail Maps resources unavailable: {}", resourceError);
 	}
+	PublishContentStatus();
 }
 
 json DetailMaps::CapturePerformanceSettingsState() const
 {
-	return settings;
+	return settingsState.Get();
 }
 
 void DetailMaps::RestorePerformanceToggleState(const json& state)
 {
-	if (state.is_boolean())
-		settings.Enabled = state.get<bool>();
-	else
-		settings = state.get<Settings>();
-	ClampSettings();
-	SetPerformanceCostMeasurementEnabled(settings.Enabled);
+	settingsState.Update([&](Settings& value) {
+		if (state.is_boolean())
+			value.Enabled = state.get<bool>();
+		else
+			value = state.get<Settings>();
+	});
 }
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -562,7 +616,7 @@ json DetailMaps::GetControlSchemas()
 																{ "ruleMatchesLastFrame", { { "type", "integer" }, { "minimum", 0 } } },
 																{ "pendingShaderDrawsLastFrame", { { "type", "integer" }, { "minimum", 0 } } },
 																{ "errors", { { "type", "array" }, { "items", { { "type", "string" } } } } },
-																{ "resourceError", { { "type", "string" } } }, { "sessionOnly", { { "type", "boolean" } } } } } } } };
+																{ "resourceError", { { "type", "string" } } }, { "reloadPending", { { "type", "boolean" } } }, { "sessionOnly", { { "type", "boolean" } } } } } } } };
 }
 
 json DetailMaps::Control(const json& args)
@@ -574,16 +628,18 @@ json DetailMaps::Control(const json& args)
 		throw std::invalid_argument("Reload and settings edits must be separate requests");
 	if ((operation == "reload" || args.contains("detailMaps")) && !loaded)
 		throw std::invalid_argument("Detail Maps is not loaded");
+	if (operation == "reload" && !settingsState.Enabled())
+		throw std::invalid_argument("Enable Detail Maps before reloading its content");
 	if (args.contains("detailMaps")) {
-		settings = DetailMapsConfig::Patch(settings, args.at("detailMaps"));
-		SetPerformanceCostMeasurementEnabled(settings.Enabled);
+		settingsState.Update([&](Settings& value) { value = DetailMapsConfig::Patch(value, args.at("detailMaps")); });
 	}
 	if (operation == "reload")
-		Reload();
-	return { { "loaded", loaded }, { "ready", loaded && perDrawCB && detailSampler && HasContent() && resourceError.empty() },
-		{ "settings", settings }, { "setCount", sets.size() }, { "ruleCount", rules.size() },
-		{ "drawsLastFrame", lastPassCount }, { "pendingShaderDrawsLastFrame", lastPendingShaders },
-		{ "ruleMatchesLastFrame", lastMatchCount },
-		{ "errors", ruleErrors }, { "resourceError", resourceError }, { "sessionOnly", true } };
+		reloadRequested.store(true);
+	const auto status = GetContentStatus();
+	return { { "loaded", loaded }, { "ready", loaded && settingsState.Enabled() && status.resourcesReady && contentReady.load() },
+		{ "settings", settingsState.Get() }, { "setCount", status.setCount }, { "ruleCount", status.ruleCount },
+		{ "drawsLastFrame", lastPassCount.load() }, { "pendingShaderDrawsLastFrame", lastPendingShaders.load() },
+		{ "ruleMatchesLastFrame", lastMatchCount.load() },
+		{ "errors", status.errors }, { "resourceError", status.resourceError }, { "reloadPending", reloadRequested.load() }, { "sessionOnly", true } };
 }
 #endif

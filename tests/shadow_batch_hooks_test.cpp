@@ -1,3 +1,4 @@
+#include "Diagnostics/InitialBatchesDetail.h"
 #include "EngineFixes/ShadowBatchSubmissions.h"
 #include "EngineFixes/VRAlphaPassListFix.h"
 #include "EngineFixes/VRShadowBatchLayout.h"
@@ -892,6 +893,47 @@ namespace
 	}
 }
 
+void InitialBatchDiagnostics()
+{
+	using namespace VRShadowBatch;
+	namespace D = CSX::ProfilerRecording::InitialBatchesDetail;
+	namespace W = CSX::ProfilerRecording::WorldDetail;
+	Renderer renderer;
+	Fixture fixture;
+	RegisterUnsorted(&renderer, &fixture.pass, 4);
+	draws.reserve(4);
+	W::Start(true);
+	W::BindOwner();
+	D::Capture capture;
+	static int64_t clockReads = 0;
+	capture.clock = []() noexcept { return ++clockReads; };
+	uint32_t technique = 4, bucket = Index(&fixture.pass);
+	{
+		D::Activation active(&capture);
+		const auto before = allocations.load();
+		Check(!RenderBatch(&renderer, &technique, &bucket, nullptr, 0));
+		Check(allocations.load() == before);
+	}
+	Check(capture.stages[0].calls == 1 && capture.stages[1].calls == 1 && capture.stages[2].calls == 1);
+	Check(capture.longestCount == 1 && capture.longest[0].technique == 4);
+	Check(draws.back() == &fixture.pass && bucket == Index(&fixture.pass) + 1);
+	failAfter = 0;
+	const auto failed = D::Buffer::Begin(99);
+	failAfter = -1;
+	Check(!failed && D::Take(99).allocationFailures == 1);
+	W::Start(false);
+	RegisterUnsorted(&renderer, &fixture.pass, 4);
+	bucket = Index(&fixture.pass);
+	{
+		D::Activation stale(&capture);
+		const auto before = allocations.load();
+		const auto ticks = clockReads;
+		Check(!RenderBatch(&renderer, &technique, &bucket, nullptr, 0));
+		Check(clockReads == ticks && capture.stages[0].calls == 1 && allocations.load() == before);
+	}
+	Destroy(&renderer);
+}
+
 int main(int argc, char** argv)
 {
 	try {
@@ -903,6 +945,7 @@ int main(int argc, char** argv)
 		destroy = NativeDestroy;
 		renderRange = NativeRange;
 		renderStep = NativeStep;
+		InitialBatchDiagnostics();
 		AlphaLifetimeNotification();
 		NativeLayoutRegression();
 		NativeOwnershipRegression();

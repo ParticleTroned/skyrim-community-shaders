@@ -21,6 +21,7 @@ extract_between("src/Deferred.cpp" "#ifdef DEVBENCH_BRIDGE_ENABLED\nnamespace" "
 )
 extract_between("src/Deferred.cpp" "bool Deferred::IsSceneDepthFinal()" "void Deferred::DeferredPasses()")
 extract_between("src/Deferred.cpp" "void Deferred::EarlyPrepasses()" "void Deferred::PrepassPasses()")
+extract_between("src/Deferred.cpp" "__declspec(noinline) void RecordEngineInitialBatches" "// Keep metadata storage and loader queries")
 extract_between("src/Deferred.cpp" "void Deferred::Hooks::Main_RenderWorld_Start::thunk" "void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk")
 set(_output "${_output}\nnamespace Util {\n")
 extract_between("src/Utils/D3D.cpp" "ID3D11ShaderResourceView* GetCurrentSceneDepthSRV(bool prefer16bit)" "void BindFrameBufferConstantBuffersForCS")

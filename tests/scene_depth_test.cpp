@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 
+#include "Diagnostics/InitialBatchesDetailRuntime.h"
 #include "Diagnostics/WorldDetail.h"
 #include "Features/Upscaling/NeuralRendering/CharacterSettings.h"
 #include "Features/Upscaling/NeuralRendering/PipelinePolicy.h"
@@ -247,6 +248,13 @@ namespace logger
 	template <class... Args>
 	void info(const char*, Args...)
 	{}
+}
+namespace REL
+{
+	struct Module
+	{
+		static bool IsVR() { return true; }
+	};
 }
 #define CS_GPU_PASS(...)
 #include "scene_depth_under_test.h"
@@ -583,8 +591,12 @@ void TestWorldDetailPreservesRenderCalls()
 	Deferred::Hooks::Main_RenderWorld_BlendedDecals::func = [&](auto...) { ++decals; };
 	CSX::ProfilerRecording::WorldDetail::Start(true);
 	CSX::ProfilerRecording::WorldDetail::BindOwner();
+	for (unsigned i = 0; i < CSX::ProfilerRecording::WorldDetail::kMaximumScopesPerFrame; ++i)
+		Check(CSX::ProfilerRecording::WorldDetail::Admit(f.state.frameCount), "scope budget fixture failed");
 	f.Start();
 	f.Decals();
+	const auto detail = CSX::ProfilerRecording::InitialBatchesDetail::Take(f.state.frameCount);
+	Check(detail.count == 1 && detail.captures[0]->completed && detail.captures[0]->end >= detail.captures[0]->start && detail.captures[0]->thread != 0, "world detail lost root interval identity");
 	CSX::ProfilerRecording::WorldDetail::enabled.store(false);
 	Check(batches == 1 && decals == 1, "world detail changed engine render-call routing");
 	Check(f.context.copies == 1 && f.deferred.IsSceneDepthFinal(), "world detail disrupted scene depth publication");

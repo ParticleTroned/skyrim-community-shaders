@@ -15,6 +15,7 @@
 #include <DDSTextureLoader.h>
 
 #include "Diagnostics/CubemapDetailRuntime.h"
+#include "Diagnostics/InitialBatchesDetailRuntime.h"
 #include "Diagnostics/WorldDetail.h"
 #include "GpuPass.h"
 #include "ShaderCache.h"
@@ -39,6 +40,18 @@
 
 namespace
 {
+	__declspec(noinline) void RecordEngineInitialBatches(RE::BSBatchRenderer* This, uint32_t StartRange, uint32_t EndRanges, uint32_t RenderFlags, int GeometryGroup)
+	{
+		const auto& func = Deferred::Hooks::Main_RenderWorld_Start::func;
+		const CSX::ProfilerRecording::InitialBatchesDetail::RootScope detail(globals::state->frameCount, StartRange, EndRanges, RenderFlags, GeometryGroup, REL::Module::IsVR());
+		if (CSX::ProfilerRecording::WorldDetail::Admit(globals::state->frameCount)) {
+			CS_GPU_PASS("WorldDetail::InitialBatches");
+			func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);
+		} else {
+			func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);
+		}
+	}
+
 	// Keep metadata storage and loader queries behind the enabled owner-thread gate.
 	__declspec(noinline) void RecordEngineCubemap(RE::NiAVObject* camera, int a2, bool a3, bool a4, bool a5, const void* returnAddress)
 	{
@@ -1126,10 +1139,8 @@ void Deferred::Hooks::Main_RenderWorld_Start::thunk(RE::BSBatchRenderer* This, u
 		globals::deferred->StartDeferred();
 	}
 
-	if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread() && globals::state->inWorld &&
-		CSX::ProfilerRecording::WorldDetail::Admit(globals::state->frameCount)) {
-		CS_GPU_PASS("WorldDetail::InitialBatches");
-		func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);
+	if (CSX::ProfilerRecording::WorldDetail::IsActiveOnOwnerThread() && globals::state->inWorld) {
+		RecordEngineInitialBatches(This, StartRange, EndRanges, RenderFlags, GeometryGroup);
 	} else {
 		func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);
 	}

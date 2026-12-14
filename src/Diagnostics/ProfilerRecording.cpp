@@ -5,6 +5,7 @@
 #include "Diagnostics/EngineUpdateSampler.h"
 #include "Diagnostics/FrameTimeJump.h"
 #include "Diagnostics/GrassUploadDetailJson.h"
+#include "Diagnostics/InitialBatchesDetailJson.h"
 #include "Diagnostics/ProfilerReport.h"
 #include "Diagnostics/SkylightingDetailJson.h"
 #include "Diagnostics/WorldDetail.h"
@@ -203,6 +204,7 @@ namespace CSX::ProfilerRecording
 			if (packet.context.culling && packet.context.culling->frame != frame)
 				packet.context.culling.reset();
 			if (settings.worldDetail) {
+				packet.context.initialBatches = InitialBatchesDetail::Take(frame);
 				packet.context.cubemap = CubemapDetail::Take(frame);
 				packet.context.skylighting = SkylightingDetail::Take(frame);
 			}
@@ -287,6 +289,7 @@ namespace CSX::ProfilerRecording
 			header.update({ { "kind", "start" }, { "schema", "csx-profiler-incidents-v3" },
 				{ "cpuJumpMs", settings.cpuJumpMs }, { "gpuJumpMs", settings.gpuJumpMs }, { "enableCaps", settings.enableCaps },
 				{ "cpuCapMs", settings.cpuCapMs }, { "gpuCapMs", settings.gpuCapMs }, { "advanced", settings.advanced }, { "worldDetail", settings.worldDetail },
+				{ "initialBatchesDetail", { { "version", 1 }, { "maximumCapturesPerFrame", InitialBatchesDetail::kMaximumCaptures }, { "maximumLongestBatches", InitialBatchesDetail::kMaximumLongestBatches }, { "coverage", InitialBatchesDetail::kCoverage } } },
 				{ "cubemapDetail", { { "version", 2 }, { "maximumCapturesPerFrame", CubemapDetail::kMaximumCaptures },
 									   { "maximumSceneRootsPerCapture", CubemapDetail::kMaximumSceneRoots }, { "coverage", CubemapDetail::kCoverage } } },
 				{ "frameCpuJumpMs", settings.FrameCpuJump() }, { "frameGpuJumpMs", settings.FrameGpuJump() },
@@ -296,9 +299,9 @@ namespace CSX::ProfilerRecording
 				{ "mispresentationPolicy", "After 10 eligible observations, trigger when mispresentations increase by more than 0.5 above the median of up to 60 preceding observations; dropped frames trigger independently. Baseline adapts and resets on eligibility, timing gaps or unavailable history." },
 				{ "skylightingDetail", { { "version", 1 }, { "maximumCapturesPerFrame", SkylightingDetail::kMaximumCaptures }, { "coverage", SkylightingDetail::kCoverage } } },
 				{ "engineCpuAccounting", { { "version", 1 }, { "enabled", settings.worldDetail && header.value("vr", false) }, { "coverage", kEngineCpuAccountingCoverage } } },
-				{ "worldDetailPolicy", "Optional coarse engine scopes only on the profiler frame-boundary thread, limited to 16 per engine frame. Scopes before the first boundary, on other threads or over budget are skipped; the count is cumulative. Scope names describe hook boundaries, not exclusive feature costs; other world work remains in SharedScene::World." },
+				{ "worldDetailPolicy", "Optional GPU-backed engine scopes only on the profiler frame-boundary thread, limited to 16 per engine frame. Scopes before the first boundary, on other threads or over budget are skipped; the count is cumulative. Scope names describe hook boundaries, not exclusive feature costs; other world work remains in SharedScene::World." },
 				{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
-				{ "worldDetailScopes", { { "WorldDetail::InitialBatches", "Engine batch call at the start of world rendering" },
+				{ "worldDetailScopes", { { "WorldDetail::InitialBatches", "Initial BSShaderAccumulator::RenderBatches call after StartDeferred; CPU batch breakdown in initialBatchesDetail" },
 										   { "WorldDetail::BlendedDecals", "Engine blended-decals call" }, { "WorldDetail::Effects", "Engine accumulator effects call" },
 										   { "WorldDetail::CubemapCapture", "Engine cubemap camera render call, including captures outside the world scope" },
 										   { "WorldDetail::ShadowMasks", "Engine shadow-mask render call" },
@@ -369,6 +372,7 @@ namespace CSX::ProfilerRecording
 				record["culling"] = CullingDetail::ToJson(frame.context.culling);
 				record["grassUploads"] = GrassUploadDetail::ToJson(frame.context.grassUploads);
 				if (settings.worldDetail) {
+					record["initialBatchesDetail"] = InitialBatchesDetail::ToJson(frame.context.initialBatches, frame.context.frame);
 					record["cubemapDetail"] = CubemapDetail::ToJson(frame.context.cubemap, frame.context.frame);
 					record["skylightingDetail"] = SkylightingDetail::ToJson(frame.context.skylighting, frame.context.frame);
 				}

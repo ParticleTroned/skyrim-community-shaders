@@ -3,6 +3,7 @@
 #include "Diagnostics/CubemapDetail.h"
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
+#include "Diagnostics/InitialBatchesDetail.h"
 #include "Diagnostics/SkylightingDetail.h"
 #include "Profiler.h"
 #include <array>
@@ -38,6 +39,7 @@ namespace CSX::ProfilerRecording
 		nlohmann::json native = nullptr;
 		nlohmann::json engine = nullptr;
 		nlohmann::json externalGpu = nullptr;
+		InitialBatchesDetail::Frame initialBatches;
 		CubemapDetail::Frame cubemap;
 		SkylightingDetail::Frame skylighting;
 		std::shared_ptr<const CullingDetail::Frame> culling;

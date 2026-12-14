@@ -1,6 +1,7 @@
 #include "VRShadowBatch.h"
 #include "VRAlphaPassListFix.h"
 
+#include "Diagnostics/InitialBatchesDetail.h"
 #include "ShadowBatchSubmissions.h"
 #include "Utils/VirtualFunctionHook.h"
 #include "VRShadowBatchLayout.h"
@@ -294,15 +295,34 @@ namespace VRShadowBatch
 			}
 		}
 
-		bool RenderBatch(Renderer* a_renderer, std::uint32_t* a_pass, std::uint32_t* a_bucket, void* a_list, std::uint32_t a_flags)
+		template <bool Detailed>
+		__forceinline bool RenderBatchImpl(CSX::ProfilerRecording::InitialBatchesDetail::Capture* capture, Renderer* a_renderer, std::uint32_t* a_pass, std::uint32_t* a_bucket, void* a_list, std::uint32_t a_flags)
 		{
-			if (auto state = FindState(a_renderer)) {
+			using namespace CSX::ProfilerRecording::InitialBatchesDetail;
+			const auto native = [&] { return Measure<Detailed>(capture, Stage::NativeBatch, [&] { return renderStep(a_renderer, a_pass, a_bucket, a_list, a_flags); }); };
+			if (auto state = Measure<Detailed>(capture, Stage::StateLookup, [&] { return FindState(a_renderer); })) {
 				NativeRead reader{ *state, a_renderer };
-				const auto result = renderStep(a_renderer, a_pass, a_bucket, a_list, a_flags);
+				const auto result = native();
 				reader.completed = true;
 				return result;
 			}
-			return renderStep(a_renderer, a_pass, a_bucket, a_list, a_flags);
+			return native();
+		}
+
+		__declspec(noinline) bool RecordBatch(Renderer* a_renderer, std::uint32_t* a_pass, std::uint32_t* a_bucket, void* a_list, std::uint32_t a_flags)
+		{
+			using namespace CSX::ProfilerRecording::InitialBatchesDetail;
+			if (auto* capture = Active())
+				return Measure<true>(capture, Stage::BatchStep, [&] { return RenderBatchImpl<true>(capture, a_renderer, a_pass, a_bucket, a_list, a_flags); }, a_pass ? *a_pass : 0, a_bucket ? *a_bucket : 0);
+			return RenderBatchImpl<false>(nullptr, a_renderer, a_pass, a_bucket, a_list, a_flags);
+		}
+
+		bool RenderBatch(Renderer* a_renderer, std::uint32_t* a_pass, std::uint32_t* a_bucket, void* a_list, std::uint32_t a_flags)
+		{
+			// Keep capture stack storage and TLS access out of the normal rendering path.
+			if (CSX::ProfilerRecording::WorldDetail::enabled.load(std::memory_order_acquire))
+				return RecordBatch(a_renderer, a_pass, a_bucket, a_list, a_flags);
+			return RenderBatchImpl<false>(nullptr, a_renderer, a_pass, a_bucket, a_list, a_flags);
 		}
 	}
 

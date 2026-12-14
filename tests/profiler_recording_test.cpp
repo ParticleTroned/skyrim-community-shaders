@@ -175,6 +175,14 @@ namespace
 		Check(static_cast<bool>(capture), "journal did not establish the metadata owner");
 		capture->requestedFaceMask = 63;
 		capture->Observe(6);
+		auto batches = CSX::ProfilerRecording::InitialBatchesDetail::Buffer::Begin(1);
+		batches->thread = 42;
+		batches->start = 100;
+		batches->end = 398;
+		batches->frequency = 1000;
+		batches->completed = batches->finished = batches->collectionComplete = true;
+		auto unfinishedBatches = CSX::ProfilerRecording::InitialBatchesDetail::Buffer::Begin(1);
+		Check(static_cast<bool>(unfinishedBatches), "unfinished capture fixture allocation failed");
 		auto sky = CSX::ProfilerRecording::SkylightingDetail::Begin(1);
 		sky->schedule.decision = "selected";
 		sky->schedule.conditionsAvailable = true;
@@ -196,6 +204,9 @@ namespace
 			found = true;
 			Check(row["cubemapDetail"]["captures"].size() == 1 && row["cubemapDetail"]["captures"][0]["requestedFaces"].size() == 6,
 				"frame publication lost cubemap invocation metadata");
+			const auto& savedBatches = row["initialBatchesDetail"]["captures"][0];
+			Check(savedBatches["threadId"] == 42 && savedBatches["elapsedMs"] == 298 && savedBatches["sampledStacks"] == "external_trace_required", "journal lost batch spans or invented stacks");
+			Check(row["initialBatchesDetail"]["captures"].size() == 1 && row["initialBatchesDetail"]["unfinishedCaptures"] == 1, "journal published an unfinished capture or hid its omission");
 			const auto& skySaved = row["skylightingDetail"]["captures"][0];
 			Check(skySaved["conditions"]["cellMoved"] == true && skySaved["captureKind"] == "directional_sky" && skySaved["corner"] == 2 &&
 					  skySaved["maskWork"]["shaderObservations"]["Lighting"] == 1,

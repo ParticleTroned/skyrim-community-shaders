@@ -137,6 +137,21 @@ namespace CSX::ProfilerRecording::Report
 			const auto& culling = Field(detail, "culling");
 			if (Flag(Field(culling, "available")))
 				text += "<details><summary>Culling decisions and capacity</summary><pre>" + Escape(culling.dump(2)) + "</pre></details>";
+			const auto& batches = Field(detail, "initialBatchesDetail");
+			if (!batches.is_null()) {
+				text += "<h4>Initial engine batches</h4><p>CPU wall intervals overlap. NativeBatch includes downstream hooks. BatchStep self includes CSX ownership bookkeeping and instrumentation, not a measured lock wait. Unattributed time remains outside observed batch steps. Stacks require a concurrent WPR trace; none are collected by this journal.</p>";
+				const auto& captures = Field(batches, "captures");
+				if (captures.is_array())
+					for (const auto& capture : captures) {
+						text += "<p>Elapsed: " + Ms(Field(capture, "elapsedMs")) + "; unattributed: " + Ms(Field(capture, "unattributedMs")) + "; collection complete: " + Value(Field(capture, "collectionComplete")) + "; batch hook available: " + Value(Field(capture, "batchHookAvailable")) + ".</p><div class=\"scroll\"><table><thead><tr><th>Stage</th><th>Calls</th><th>CPU inclusive</th><th>CPU self</th><th>Longest call</th></tr></thead><tbody>";
+						const auto& stages = Field(capture, "stages");
+						if (stages.is_array())
+							for (const auto& stage : stages)
+								text += "<tr><td>" + Value(Field(stage, "name")) + "</td><td>" + Value(Field(stage, "calls")) + "</td><td>" + Ms(Field(stage, "inclusiveMs")) + "</td><td>" + Ms(Field(stage, "selfMs")) + "</td><td>" + Ms(Field(stage, "longestMs")) + "</td></tr>";
+						text += "</tbody></table></div><details><summary>Thread accounting, QPC spans and longest batches</summary><pre>" + Escape(capture.dump(2)) + "</pre></details>";
+					}
+				text += "<p class=\"muted\">Omitted captures: " + Value(Field(batches, "omittedCaptures")) + "; allocation failures: " + Value(Field(batches, "allocationFailures")) + "; unfinished captures: " + Value(Field(batches, "unfinishedCaptures")) + ".</p>";
+			}
 			for (const auto* kind : { "cubemapDetail", "skylightingDetail" }) {
 				const auto& group = Field(detail, kind);
 				const auto& captures = Field(group, "captures");

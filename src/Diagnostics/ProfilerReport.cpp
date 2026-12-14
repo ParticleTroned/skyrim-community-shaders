@@ -78,7 +78,7 @@ namespace CSX::ProfilerRecording::Report
 				if (*delta > incident.detailScore[index]) {
 					incident.detailScore[index] = *delta;
 					incident.details[index] = { { "frame", Field(frame, "engineFrame") }, { "qpc", qpc }, { "pass", row["pass"] },
-						{ "cubemapDetail", Field(frame, "cubemapDetail") }, { "skylightingDetail", Field(frame, "skylightingDetail") }, { "culling", Field(frame, "culling") }, { "grassUploads", Field(frame, "grassUploads") } };
+						{ "initialBatchesDetail", Field(frame, "initialBatchesDetail") }, { "cubemapDetail", Field(frame, "cubemapDetail") }, { "skylightingDetail", Field(frame, "skylightingDetail") }, { "culling", Field(frame, "culling") }, { "grassUploads", Field(frame, "grassUploads") } };
 					if (incident.details[index].dump().size() > 128 * 1024)
 						incident.details[index] = { { "omitted", "Detail snapshot exceeds the HTML limit; inspect the JSONL for this frame." }, { "frame", Field(frame, "engineFrame") } };
 				}

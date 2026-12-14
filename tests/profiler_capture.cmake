@@ -32,3 +32,6 @@ set_tests_properties(ProfilerRecording PROPERTIES TIMEOUT 15)
 add_controller_test(profiler_report_test ProfilerReport tests/profiler_report_test.cpp)
 target_sources(profiler_report_test PRIVATE src/Diagnostics/ProfilerReport.cpp src/Diagnostics/ProfilerReportHtml.cpp)
 target_link_libraries(profiler_report_test PRIVATE nlohmann_json::nlohmann_json)
+
+add_controller_test(initial_batches_detail_test InitialBatchesDetail tests/initial_batches_detail_test.cpp)
+target_link_libraries(initial_batches_detail_test PRIVATE nlohmann_json::nlohmann_json)

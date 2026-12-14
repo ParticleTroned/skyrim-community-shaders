@@ -130,7 +130,7 @@ struct SnowCover
 	std::atomic_bool active = true;
 	struct
 	{
-		bool EnableSnowCover = true;
+		bool EnableSnowCover = true, SnowfallOnly = false;
 	} wsettings;
 	struct
 	{
@@ -139,7 +139,13 @@ struct SnowCover
 	} settings;
 	bool texturesLoaded = true;
 	std::unordered_set<std::string_view> blacklist, whitelist;
-	bool IsBuilding(RE::TESObjectREFR*) const { return false; }
+	bool building = false;
+	uint32_t buildingChecks = 0;
+	bool IsBuilding(RE::TESObjectREFR*)
+	{
+		++buildingChecks;
+		return building;
+	}
 	bool IsSnowFree(const RE::BSRenderPass*, uint32_t) const { return false; }
 	uint32_t BeginPass(const RE::BSRenderPass* pass);
 	void EndPass(uint32_t previous);
@@ -220,6 +226,18 @@ int main()
 	}
 	reference.type = RE::FormType::Static;
 	reference.movable = leaf.animated = false;
+	snow.settings.EnableRooftops = snow.building = true;
+	snow.settings.RooftopSnow = 100;
+	for (const bool snowfallOnly : { false, true, false }) {
+		snow.wsettings.SnowfallOnly = snowfallOnly;
+		snow.buildingChecks = 0;
+		const auto savedFlags = snow.BeginPass(&pass);
+		require(((flags & static_cast<uint32_t>(Flag::SnowRooftop)) != 0) == !snowfallOnly);
+		require(snow.buildingChecks == (snowfallOnly ? 0u : 1u));
+		snow.EndPass(savedFlags);
+		require(flags == (inWorld | foliage));
+	}
+	snow.settings.EnableRooftops = false;
 	for (int inactive = 0; inactive < 6; ++inactive) {
 		snow.active = inactive != 0;
 		snow.wsettings.EnableSnowCover = inactive != 1;

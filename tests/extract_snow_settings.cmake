@@ -9,3 +9,4 @@ extract_between("${source}" "void SnowCover::LoadSettings(" "bool SnowCover::Sca
 extract_between("${source}" "void SnowCover::ApplyWorldOverrides()" "bool SnowCover::LoadWorldConfig(" "snow_apply_under_test.h")
 extract_between("${source}" "json SnowCover::Control(" "\n#endif" "snow_control_under_test.h")
 extract_between("${source}" "void SnowCover::Reload()" "void SnowCover::ValidateSettings()" "snow_reload_under_test.h")
+extract_between("${source}" "void SnowCover::UpdateSurvival()" "void SnowCover::PublishSurvival(" "snow_survival_under_test.h")

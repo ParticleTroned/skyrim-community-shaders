@@ -56,7 +56,7 @@ std::filesystem::path GetConfigPath(std::string_view name)
 
 json WorldDefaults()
 {
-	return { { "EnableSnowCover", false }, { "WeatherFadeStart", 0.0f }, { "WeatherFadeEnd", 100.0f },
+	return { { "EnableSnowCover", false }, { "SnowfallOnly", false }, { "WeatherFadeStart", 0.0f }, { "WeatherFadeEnd", 100.0f },
 		{ "ObjectFadeStart", 0.0f }, { "ObjectFadeEnd", 100.0f }, { "MinAngle", 0.0f }, { "MaxAngle", 1.0f },
 		{ "MapMin", { 0.0f, 0.0f } }, { "MapMax", { 100.0f, 100.0f } }, { "MainSpec", 0.5f } };
 }
@@ -187,6 +187,10 @@ void CheckCommandsAndTravel()
 	snow.Reload();
 	const auto installed = snow.worldConfigBase;
 	Require(snow.HasCurrentWorldConfig() && snow.wsettings.EnableSnowCover, "Installed world did not initialize");
+	const auto accumulation = snow.timeSnowing;
+	snow.Control({ { "snowScope", "global" }, { "snowWorld", { { "SnowfallOnly", true } } } });
+	Require(snow.runtimeWorld.at("SnowfallOnly") == true && snow.timeSnowing == accumulation, "Snow mode change lost weather accumulation");
+	snow.Control({ { "snowWorld", { { "SnowfallOnly", false } } } });
 	snow.Control({ { "snowScope", "global" }, { "snowWorld", { { "MainSpec", 0.4f }, { "WeatherFadeStart", 50.0f } } } });
 	snow.Control({ { "snowWorld", { { "MainSpec", 0.7f }, { "MapZscale", 42.0f } } } });
 	Require(snow.runtimeWorld.at("MainSpec") == 0.7f, "Region command did not take priority");
@@ -207,12 +211,14 @@ void CheckCommandsAndTravel()
 	snow.timeSnowing = 0.8f;
 	snow.Reload();
 	Require(snow.timeSnowing == 0 && snow.runtimeWorld.at("MainSpec") == 0.4f, "Travel did not reset accumulation or inherit global settings");
+	Require(snow.runtimeWorld.at("SnowfallOnly") == true, "Travel lost the global snow mode");
 	snow.Control({ { "snowWorld", { { "MainSpec", 0.6f } } } });
 	snow.Control({ { "snowOperation", "save" } });
 	Require(snow.worldOverrides.regions.size() == 2, "Saving another world lost earlier edits");
 	SnowEnvironment::region = "Tamriel";
 	snow.Reload();
 	Require(snow.runtimeWorld.at("MainSpec") == 0.7f, "Returning to a region lost its overrides");
+	Require(snow.runtimeWorld.at("SnowfallOnly") == false, "Returning to a region lost its snow mode override");
 	snow.Control({ { "snowOperation", "use_global" } });
 	Require(snow.runtimeWorld.at("MainSpec") == 0.4f && snow.runtimeWorld.at("MapZscale") == 42.0f, "Use global erased map data or retained appearance overrides");
 	snow.Control({ { "snowOperation", "global_defaults" } });

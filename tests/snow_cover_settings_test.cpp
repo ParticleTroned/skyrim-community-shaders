@@ -35,6 +35,7 @@ namespace
 		result.update(json::parse(input));
 		result["EnableSnowCover"] = result.value("EnableSnowCover", true);
 		result["UseLandscapeSnowColor"] = result.value("UseLandscapeSnowColor", true);
+		result["SnowfallOnly"] = result.value("SnowfallOnly", false);
 		return result;
 	}
 
@@ -51,6 +52,7 @@ try {
 	Require(SnowConfig::Schemas().at("world").at("properties").at("UseLandscapeSnowColor").at("default") == true, "Snow source matching must default on");
 	const auto base = World("Tamriel");
 	const auto other = World("WhiterunWorld");
+	Require(SnowConfig::Schemas().at("world").at("properties").at("SnowfallOnly").at("default") == false, "Legacy snow coverage must remain the default");
 	const auto disabledMatch = Overrides::Load({ { "Global", { { "UseLandscapeSnowColor", false } } } });
 	Require(disabledMatch.Resolve(base, "Tamriel").at("UseLandscapeSnowColor") == false, "Explicitly saved off must survive the new default");
 	const auto legacy = Overrides::Load({ { "Enable", 1 }, { "SnowHeightOffset", -500.0f } });
@@ -63,6 +65,7 @@ try {
 	auto overrides = legacy;
 	auto global = base;
 	global["SnowingSpeed"] = 2.5f;
+	global["SnowfallOnly"] = true;
 	global["MainSpec"] = 0.3f;
 	global["WeatherFadeStart"] = 75000.0f;
 	global["MapZscale"] = 42.0f;
@@ -71,11 +74,13 @@ try {
 	Require(!overrides.global.contains("MapZscale") && !overrides.global.contains("EnableSnowCover"), "Regional controls leaked globally");
 	Require(overrides.global.at("WeatherFadeEnd") == base.at("WeatherFadeEnd"), "Range endpoints were split");
 	Require(overrides.Resolve(other, "WhiterunWorld").at("MainSpec") == 0.3f, "Global edit did not reach another world");
+	Require(overrides.Resolve(other, "WhiterunWorld").at("SnowfallOnly") == true, "Global snowfall-only mode did not reach another world");
 	Require(overrides.Resolve(other, "WhiterunWorld").at("MapZscale") == other.at("MapZscale"), "A world lost its map");
 
 	const auto inherited = overrides.Resolve(base, "Tamriel");
 	auto local = inherited;
 	local["MainSpec"] = 0.8f;
+	local["SnowfallOnly"] = false;
 	local["MapZscale"] = 50000.0f;
 	local["EnableSnowCover"] = false;
 	overrides.Edit("Tamriel", false, inherited, local);
@@ -87,10 +92,12 @@ try {
 	Require(Saved(reloaded) == serialized, "Save/reload dropped personal edits");
 	Require(reloaded.Resolve(base, "Tamriel") == local, "Region changed after reload");
 	Require(reloaded.Resolve(other, "WhiterunWorld").at("SnowingSpeed") == 2.5f, "Global setting changed after travel/reload");
+	Require(reloaded.Resolve(other, "WhiterunWorld").at("SnowfallOnly") == true, "Save/reload lost global snowfall-only mode");
 
 	overrides.UseGlobal("Tamriel");
 	const auto reset = overrides.Resolve(base, "Tamriel");
 	Require(reset.at("MainSpec") == 0.3f, "Use global did not restore inheritance");
+	Require(reset.at("SnowfallOnly") == true, "Use global retained a regional snow mode");
 	Require(reset.at("MapZscale") == 50000.0f && reset.at("EnableSnowCover") == false, "Use global erased region eligibility or map");
 	overrides.global = json::object();
 	Require(overrides.Resolve(base, "Tamriel").at("MainSpec") == base.at("MainSpec"), "Reset global did not restore installed appearance");
@@ -114,6 +121,7 @@ try {
 	Reject([] { Overrides::Load({ { "Global", { { "MinAngle", 0.8f }, { "MaxAngle", 0.4f } } } }); });
 	Reject([] { Overrides::Load({ { "Global", { { "SnowingSpeed", std::numeric_limits<float>::infinity() } } } }); });
 	Reject([] { Overrides::Load({ { "Global", { { "Unknown", true } } } }); });
+	Reject([] { Overrides::Load({ { "Global", { { "SnowfallOnly", 1 } } } }); });
 	Reject([] { Overrides::Load({ { "Regions", { { { "Worldspace", "../Tamriel" }, { "Settings", json::object() } } } } }); });
 	Reject([] { Overrides::Load({ { "Regions", { { { "Worldspace", "Tamriel" } } } } }); });
 	json duplicates = { { "Regions", json::array() } };

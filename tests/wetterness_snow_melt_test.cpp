@@ -189,6 +189,22 @@ namespace
 		Require(values[2][0] > 0.1f && values[2][1] > 0.1f, "Heavy late-melting snow lost its local water");
 		Require(values[4][0] == 0 && values[4][1] == 0, "Sheltered snow-free ground became wet");
 		Require(values[6][0] < values[7][0] && values[7][0] < values[2][0], "Snowmelt ignored Wetterness material drying order");
+		constants.SetMember("SharedData::snowCoverSettings", "SnowfallOnly", 1u);
+		const auto disabledBackground = run(data);
+		for (const auto& value : disabledBackground)
+			Require(value[0] == 0 && value[1] == 0, "Disabled seasonal snow created meltwater");
+		auto snowfall = data;
+		for (uint32_t i = 0; i < snowfall.count; ++i) {
+			snowfall.samples[i].state[0] = snowfall.samples[i].state[2];
+			snowfall.samples[i].state[2] = 0;
+		}
+		constants.SetMember("SharedData::snowCoverSettings", "WeatherFadeStart", 2000.0f);
+		constants.SetMember("SharedData::snowCoverSettings", "WeatherFadeEnd", 3000.0f);
+		const auto weatherOnly = run(snowfall);
+		Require(weatherOnly[2][0] > 0 && weatherOnly[2][1] > 0, "Snowfall-only mode lost weather meltwater");
+		constants.SetMember("SharedData::snowCoverSettings", "SnowfallOnly", 0u);
+		constants.SetMember("SharedData::snowCoverSettings", "WeatherFadeStart", 0.0f);
+		constants.SetMember("SharedData::snowCoverSettings", "WeatherFadeEnd", 0.0f);
 		for (auto& sample : data.samples)
 			sample.state[3] += 24;
 		setDryingAges(data);
@@ -238,6 +254,18 @@ namespace
 		constants.SetMember("SharedData::snowCoverSettings", "FireMeltSpheres", data.samples[1].fires);
 		values = run(data);
 		Require(values[2][0] > 0.1f && values[5][0] == 0, "Fire melt escaped the actual cleared snow footprint: center=" + std::to_string(values[2][0]) + ", outside=" + std::to_string(values[5][0]));
+		constants.SetMember("SharedData::snowCoverSettings", "SnowfallOnly", 1u);
+		constants.SetMember("SharedData::snowCoverSettings", "TimeSnowing", 1.0f);
+		constants.SetMember("SharedData::snowCoverSettings", "WeatherFadeStart", 2000.0f);
+		constants.SetMember("SharedData::snowCoverSettings", "WeatherFadeEnd", 3000.0f);
+		auto weatherFire = data;
+		weatherFire.samples[0].state[0] = weatherFire.samples[1].state[0] = 1;
+		const auto fireOnly = run(weatherFire);
+		Require(fireOnly[2][0] > 0.1f && fireOnly[5][0] == 0, "Snowfall-only fire melt escaped its footprint or lost meltwater");
+		constants.SetMember("SharedData::snowCoverSettings", "SnowfallOnly", 0u);
+		constants.SetMember("SharedData::snowCoverSettings", "TimeSnowing", 0.0f);
+		constants.SetMember("SharedData::snowCoverSettings", "WeatherFadeStart", 0.0f);
+		constants.SetMember("SharedData::snowCoverSettings", "WeatherFadeEnd", 0.0f);
 
 		WetternessSnowMelt::History history;
 		WetternessSnowMelt::Sample sample;

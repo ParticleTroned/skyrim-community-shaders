@@ -264,6 +264,7 @@ json SnowCover::GetWorldConfig() const
 {
 	return {
 		{ "EnableSnowCover", wsettings.EnableSnowCover != 0 },
+		{ "SnowfallOnly", wsettings.SnowfallOnly != 0 },
 		{ "AffectGrassTint", wsettings.AffectGrassTint },
 		{ "AffectTreeTint", wsettings.AffectTreeTint },
 		{ "FoliageHeightOffset", wsettings.FoliageHeightOffset },
@@ -353,6 +354,7 @@ bool SnowCover::LoadWorldConfig(const json& input, bool worldTransition)
 	if (!worldTransition)
 		WetternessSnowMelt::Reset();
 	wsettings.EnableSnowCover = config.value("EnableSnowCover", true);
+	wsettings.SnowfallOnly = config.at("SnowfallOnly").get<bool>();
 	wsettings.AffectGrassTint = config.at("AffectGrassTint");
 	wsettings.AffectTreeTint = config.at("AffectTreeTint");
 	wsettings.FoliageHeightOffset = config.at("FoliageHeightOffset");
@@ -901,7 +903,7 @@ uint32_t SnowCover::BeginPass(const RE::BSRenderPass* pass)
 		flags |= static_cast<uint32_t>(State::ExtraShaderDescriptors::NoSnow);
 	if (!settings.AffectFloraTint && SnowEnvironment::IsHarvestableFlora(reference))
 		flags |= static_cast<uint32_t>(State::ExtraShaderDescriptors::NoFoliageTint);
-	if (settings.EnableRooftops && settings.RooftopSnow > 0.0f && IsBuilding(reference))
+	if (!wsettings.SnowfallOnly && settings.EnableRooftops && settings.RooftopSnow > 0.0f && IsBuilding(reference))
 		flags |= static_cast<uint32_t>(State::ExtraShaderDescriptors::SnowRooftop);
 	if (!reference && SnowEnvironment::IsObjectLODTree(name, pass->shaderProperty))
 		flags |= static_cast<uint32_t>(State::ExtraShaderDescriptors::SnowLODTree);
@@ -1011,9 +1013,9 @@ void SnowCover::UpdateSurvival()
 		const auto position = player->GetPosition();
 		const float u = position.x * wsettings.mapScale.x + wsettings.mapOffset.x;
 		const float v = position.y * wsettings.mapScale.y + wsettings.mapOffset.y;
-		if (snowMap.ContainsSample(u, v)) {
-			const float map = snowMap.Sample(u, v);
-			const float environment = (position.z - settings.SnowHeightOffset + (map - 0.5f) * wsettings.mapZscale + perFrame.SeasonalAltitude) / wsettings.BlendSmoothness;
+		if (wsettings.SnowfallOnly || snowMap.ContainsSample(u, v)) {
+			const float environment = wsettings.SnowfallOnly ? 0.0f :
+			                                                   (position.z - settings.SnowHeightOffset + (snowMap.Sample(u, v) - 0.5f) * wsettings.mapZscale + perFrame.SeasonalAltitude) / wsettings.BlendSmoothness;
 			const float weather = timeSnowing * timeSnowing * timeSnowing * std::max(500.0f, snowingDensity) / 500.0f;
 			amount = std::clamp(std::max(environment, weather), 0.0f, 1.0f);
 		}

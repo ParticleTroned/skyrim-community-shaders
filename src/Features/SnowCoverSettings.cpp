@@ -117,12 +117,12 @@ void SnowCover::DrawCoverageSettings()
 	Util::AddTooltip("Higher values keep snow on higher ground; lower values spread it farther downhill. Adjusts the seasonal snow line.");
 	Util::Widgets::Checkbox("Survival Mode cold", &survivalEnabled);
 	if (auto tooltip = Util::HoverTooltipWrapper())
-		ImGui::TextUnformatted("On: seasonal snow can make the area freezing in Survival Mode. Off: the game's usual cold rules apply. Needs a supported snow map for this region.");
+		ImGui::TextUnformatted("On: Snow Cover can make the area freezing in Survival Mode. Off: the game's usual cold rules apply. Automatic seasonal coverage needs a supported snow map; snowfall-only mode uses accumulated weather snow.");
 
 	MenuUI::SectionHeading("Rooftops");
 	Util::Widgets::SliderFloat("Rooftop snow", &settings.RooftopSnow, 0.0f, DEFAULT_SUMMER_HEIGHT_OFFSET, "%.0f");
 	if (auto tooltip = Util::HoverTooltipWrapper())
-		ImGui::TextUnformatted("Adds more snow to exposed rooftops. Higher values keep roofs snowy in milder conditions; 0 removes this extra coverage.");
+		ImGui::TextUnformatted("Adds more snow to exposed rooftops when automatic snow coverage is enabled. Higher values keep roofs snowy in milder conditions; 0 removes this extra coverage. Snowfall-only mode ignores this addition.");
 	{
 		Util::DisableGuard disable(!settings.EnableRooftops || settings.RooftopSnow <= 0.0f);
 		Util::Widgets::SliderFloat("Rooftop height", &settings.RooftopHeight, 32.0f, 1024.0f, "%.0f");
@@ -186,7 +186,7 @@ void SnowCover::DrawWorldSettings(json& config)
 	MenuUI::SectionHeading(editGlobal ? "Global coverage" : "Regional coverage");
 	if (!editGlobal) {
 		Toggle("Snow in this region", config, "EnableSnowCover");
-		Util::AddTooltip("On: allows seasonal snow in the current region. Off: leaves this region unchanged while other regions keep their own settings.");
+		Util::AddTooltip("On: allows Snow Cover in the current region. Off: leaves this region unchanged while other regions keep their own settings.");
 	}
 	Flag("Seasonal grass tint", config, "AffectGrassTint");
 	Util::AddTooltip("On: grass changes color with the season. Off: it keeps its original color. Requires Seasonal foliage tint; snow coverage is separate.");
@@ -232,6 +232,11 @@ void SnowCover::DrawWorldSettings(json& config)
 
 void SnowCover::DrawSeasonSettings(json& config)
 {
+	MenuUI::SectionHeading("Snow source");
+	Toggle("Snow only from snowfall", config, "SnowfallOnly");
+	Util::AddTooltip("On: snow builds only during snowfall and melts afterward. Removes automatic mountain and seasonal snow cover. Your weather setup decides when it snows, including summer storms. Existing terrain snow and seasonal foliage colours are unchanged.");
+	if (config.at("SnowfallOnly").get<bool>())
+		MenuUI::PageNotice("The snow line settings below still control seasonal foliage colours. Weather snow uses the accumulation and melting speeds.");
 	MenuUI::SectionHeading("Seasonal snow line");
 	int summer = config.at("MaxSummerMonth").get<int>();
 	int winter = config.at("MaxWinterMonth").get<int>();

@@ -3570,6 +3570,7 @@ if(BUILD_CONTROLLER_TESTS)
         "${_snow_settings_test_dir}/snow_apply_under_test.h"
         "${_snow_settings_test_dir}/snow_control_under_test.h"
         "${_snow_settings_test_dir}/snow_reload_under_test.h"
+        "${_snow_settings_test_dir}/snow_survival_under_test.h"
     )
     add_custom_command(
         OUTPUT ${_snow_settings_headers}
@@ -3583,7 +3584,12 @@ if(BUILD_CONTROLLER_TESTS)
             tests/extract_source_region.cmake
         VERBATIM
     )
+    add_custom_target(
+        snow_settings_test_sources
+        DEPENDS ${_snow_settings_headers}
+    )
     add_controller_test(snow_cover_persistence_test SnowCoverPersistence tests/snow_cover_persistence_test.cpp)
+    add_dependencies(snow_cover_persistence_test snow_settings_test_sources)
     target_sources(
         snow_cover_persistence_test
         PRIVATE ${_snow_settings_headers} src/Features/SnowCover/Config.cpp
@@ -3599,6 +3605,13 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(
         SnowCoverPersistence
         PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    add_controller_test(snow_cover_survival_test SnowCoverSurvival tests/snow_cover_survival_test.cpp)
+    add_dependencies(snow_cover_survival_test snow_settings_test_sources)
+    target_sources(snow_cover_survival_test PRIVATE ${_snow_settings_headers})
+    target_include_directories(
+        snow_cover_survival_test
+        PRIVATE "${_snow_settings_test_dir}"
     )
     set(_snow_pass_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/snow-pass-test"

@@ -136,11 +136,12 @@ public:
 		float ObjectFadeEnd = DEFAULT_OBJECT_FADE_END;
 		float ObjectFadeAmount = DEFAULT_OBJECT_FADE_AMOUNT;
 		uint LandscapeSnowColorMask = 0;
-		uint pad = 0;
+		uint SnowfallOnly = 0;
 	};
 	static_assert(sizeof(WorldSettings) % 16 == 0);
 	static_assert(sizeof(WorldSettings) == 144);
 	static_assert(offsetof(WorldSettings, LandscapeSnowColorMask) == 136);
+	static_assert(offsetof(WorldSettings, SnowfallOnly) == 140);
 
 	struct FireMeltData
 	{

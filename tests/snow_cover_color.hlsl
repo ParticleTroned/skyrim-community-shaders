@@ -138,6 +138,20 @@ ColorOutput MaterialSelection(float4 position : SV_Position)
 	return result;
 }
 
+float4 SnowfallOnlyCoverage(float4 position : SV_Position) : SV_Target0
+{
+	float3 p = float3(0, 0, 8);
+	float3 normal = float3(0, 0, 1);
+	float environment = SnowCover::GetEnvironmentalMultiplier(p);
+	SnowCover::CoverageInputs surface = SnowCover::GetSurfaceFootprint(normal, 4, p, 1, 100, 0, 10, environment);
+	SnowCover::CoverageInputs foliage = SnowCover::GetFoliageFootprint(normal, p, 0, environment, 1);
+	float3 state = float3(SharedData::snowCoverSettings.TimeSnowing, 500, SharedData::snowCoverSettings.SeasonalAltitude);
+	float tintEnvironment;
+	float base = SnowCover::GetFoliageSnowBase(normal, p, 0, 1, tintEnvironment);
+	return float4(SnowCover::GetCoverage(surface, state, CoatingCoverage),
+		SnowCover::GetCoverage(foliage, state, CoatingCoverage), base, tintEnvironment);
+}
+
 float4 ObjectFadeCoverage(float4 position : SV_Position) : SV_Target0
 {
 	float viewDist = floor(position.x) * 200;

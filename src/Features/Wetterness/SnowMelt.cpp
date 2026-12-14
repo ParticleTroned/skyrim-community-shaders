@@ -156,7 +156,7 @@ namespace WetternessSnowMelt
 		if (history.HasSamples() && hours == history.LastHours())
 			return;
 		Sample sample{};
-		sample.state = { frame.TimeSnowing, frame.SnowingDensity, frame.SeasonalAltitude, 0.0f };
+		sample.state = { frame.TimeSnowing, frame.SnowingDensity, frame.wsettings.SnowfallOnly ? 0.0f : frame.SeasonalAltitude, 0.0f };
 		sample.fireCount = frame.fireMelt.Count;
 		sample.fireStrength = frame.fireMelt.Strength;
 		sample.fireRadiusScale = frame.fireMelt.RadiusScale;

@@ -432,6 +432,7 @@ namespace
 {
 #include "snow_cover_footprint_gpu.h"
 #include "snow_cover_material_gpu.h"
+#include "snow_cover_snowfall_gpu.h"
 #include "snow_source_terrain_gpu.h"
 }
 
@@ -448,6 +449,19 @@ int main()
 		ComPtr<ID3D11VertexShader> vertex;
 		Check(device->CreateVertexShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, vertex.GetAddressOf()));
 		Util::SetResourceName(vertex.Get(), "SnowColorTest::VS");
+		for (bool vr : { false, true })
+			for (bool pbr : { false, true })
+				CheckSnowfallOnly(device.Get(), context.Get(), vertex.Get(), vr, pbr);
+		std::cout << "Snowfall-only: seasonal backgrounds, weather accumulation, fire melting and foliage inputs passed on WARP\n";
+		for (bool vr : { false, true })
+			for (bool deferred : { false, true }) {
+				std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "SNOW_COVER", "1" } };
+				if (vr)
+					defines.push_back({ "VR", "1" });
+				if (deferred)
+					defines.push_back({ "DEFERRED", "1" });
+				CompilePixel(std::move(defines), "main", L"package/Shaders/DistantTree.hlsl");
+			}
 		size_t terrainCount = 0;
 		for (bool vr : { false, true })
 			terrainCount += CheckSnowSourceTerrain(device.Get(), context.Get(), vertex.Get(), vr);

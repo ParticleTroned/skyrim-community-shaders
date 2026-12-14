@@ -149,7 +149,7 @@ namespace SnowCover
 
 	float GetCoverage(CoverageInputs footprint, float3 state, float fire)
 	{
-		float environment = footprint.environment + state.z / SharedData::snowCoverSettings.BlendSmoothness;
+		float environment = SharedData::snowCoverSettings.SnowfallOnly ? 0 : footprint.environment + state.z / SharedData::snowCoverSettings.BlendSmoothness;
 		float weather = footprint.weatherRange * state.x * max(WeatherDensityScale, state.y) / WeatherDensityScale;
 		float coverage;
 		if (footprint.foliage)
@@ -233,7 +233,7 @@ namespace SnowCover
 	{
 		env_mult = GetEnvironmentalMultiplier(p);
 		float weatherMult = GetWeatherRange(p, viewDist) * SharedData::snowCoverSettings.TimeSnowing * max(WeatherDensityScale, SharedData::snowCoverSettings.SnowingDensity) / WeatherDensityScale;
-		float mult = SharedData::snowCoverSettings.MainTint.a * saturate(env_mult);
+		float mult = SharedData::snowCoverSettings.SnowfallOnly ? 0 : SharedData::snowCoverSettings.MainTint.a * saturate(env_mult);
 		return distMult * saturate(mult + weatherMult) * smoothstep(SharedData::snowCoverSettings.minAngle, SharedData::snowCoverSettings.maxAngle, worldNormal.z);
 	}
 

@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstring>
+#include <iostream>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -21,6 +22,7 @@ struct SnowCover
 	struct WorldSettings
 	{
 		float scale = 1;
+		uint32_t SnowfallOnly = 0;
 	};
 	struct FireMeltData
 	{
@@ -79,7 +81,7 @@ namespace Util
 #include "snow_melt_runtime.h"
 
 int main()
-{
+try {
 	using namespace WetternessSnowMelt;
 	auto require = [](bool condition, const char* message) {
 		if (!condition)
@@ -151,4 +153,28 @@ int main()
 		"World cache did not evict the oldest history at its limit");
 	Reset();
 	require(worlds.empty() && !GetCommonBufferData().enabled, "Save-load reset retained world history");
+	snow.perFrame.wsettings.SnowfallOnly = 1;
+	snow.perFrame.SeasonalAltitude = 100;
+	observe(300, 0);
+	snow.perFrame.SeasonalAltitude = 0;
+	observe(301, 0);
+	require(!HasHistory(), "Disabled seasonal snow activated melt history");
+	observe(302, 1);
+	observe(303, 0);
+	require(HasHistory(), "Snowfall-only mode lost weather melt history");
+	const auto weatherHistory = GetCommonBufferData();
+	for (uint32_t i = 0; i < weatherHistory.count; ++i)
+		require(weatherHistory.states[i][2] == 0, "Snowfall-only history retained a seasonal trajectory");
+	snow.perFrame.wsettings.SnowfallOnly = 0;
+	observe(304, 0);
+	require(!HasHistory(), "Changing snow modes exposed incompatible meltwater");
+	snow.perFrame.SeasonalAltitude = 100;
+	observe(305, 0);
+	snow.perFrame.SeasonalAltitude = 0;
+	observe(306, 0);
+	require(HasHistory(), "Restoring seasonal snow did not restore seasonal melt history");
+	Reset();
+} catch (const std::exception& error) {
+	std::cerr << error.what() << '\n';
+	return 1;
 }

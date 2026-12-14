@@ -22,6 +22,8 @@ namespace ShaderCompilationEstimate
 	{
 		std::size_t index = 0;
 		double fallbackMs = 1000.0;
+		// Only transferable baselines can teach or consume stage calibration.
+		bool useStageCalibration = true;
 	};
 
 	enum class Outcome
@@ -65,6 +67,7 @@ namespace ShaderCompilationEstimate
 				ClearWork();
 			auto& group = groups.at(a_category.index);
 			group.fallbackMs = a_category.fallbackMs;
+			group.useStageCalibration = a_category.useStageCalibration;
 			++group.queued;
 			++pendingTasks;
 		}
@@ -258,6 +261,7 @@ namespace ShaderCompilationEstimate
 		struct Group
 		{
 			double fallbackMs = 0;
+			bool useStageCalibration = false;
 			Average compile, disk, shared;
 			std::uint64_t queued = 0;
 			std::uint64_t compiled = 0;
@@ -290,7 +294,7 @@ namespace ShaderCompilationEstimate
 			std::array<std::vector<double>, kStageCount> ratios;
 			for (std::size_t i = 0; i < groups.size(); ++i) {
 				const auto& group = groups[i];
-				if (group.compile.samples >= kMinimumCostSamples && group.fallbackMs > 0) {
+				if (group.useStageCalibration && group.compile.samples >= kMinimumCostSamples && group.fallbackMs > 0) {
 					const auto ratio = group.compile.meanMs / group.fallbackMs;
 					if (std::isfinite(ratio) && ratio > 0)
 						ratios[i % kStageCount].push_back(ratio);
@@ -315,6 +319,8 @@ namespace ShaderCompilationEstimate
 				const auto learned = a_group.compile.samples >= kMinimumCostSamples ? a_group.compile.meanMs : 0;
 				return { a_group.compile.meanMs, learned, learned };
 			}
+			if (!a_group.useStageCalibration)
+				return { std::min(a_group.fallbackMs, kMaximumSampleMs), 0, 0 };
 			const auto duration = std::min(a_group.fallbackMs * a_calibration.scale, kMaximumSampleMs);
 			// Inferred stage costs support an initial estimate, but retain the wider uncertainty range.
 			return { duration, 0, a_calibration.ready ? duration : 0 };

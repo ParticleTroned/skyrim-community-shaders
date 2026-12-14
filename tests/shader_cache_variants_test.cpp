@@ -2,6 +2,7 @@
 #include "Features/Upscaling/NeuralRendering/CharacterSettingsJson.h"
 #include "Features/Upscaling/NeuralRendering/PipelinePolicy.h"
 #include "ShaderCompilationEstimate.h"
+#include "ShaderCompilationPriors.h"
 #include "ShaderCompilationSchedulingPolicy.h"
 #include "Utils/RetiredShader.h"
 #include "Utils/ShaderTrackingKeyCache.h"
@@ -70,13 +71,17 @@ namespace RE
 	{
 		enum Type
 		{
-			Lighting,
-			ImageSpace,
+			None,
 			Grass,
-			DistantTree,
 			Sky,
+			Water,
+			BloodSplatter,
+			ImageSpace,
+			Lighting,
 			Effect,
 			Utility,
+			DistantTree,
+			Particle,
 			Total
 		};
 		struct TypeValue
@@ -488,6 +493,16 @@ namespace
 				const auto category = ShaderCompilationTask(stage, shader, (technique << 24) | 0xFFFFFFu).GetEstimateCategory();
 				Require(category.index < ShaderCompilationEstimate::kCategoryCount && category.fallbackMs > 0);
 			}
+		}
+		shader.shaderType.value = RE::BSShader::Grass;
+		const auto grass = ShaderCompilationTask(ShaderClass::Pixel, shader, 0).GetEstimateCategory();
+		shader.shaderType.value = RE::BSShader::Sky;
+		const auto sky = ShaderCompilationTask(ShaderClass::Pixel, shader, 0).GetEstimateCategory();
+		Require(grass.fallbackMs > 20 * sky.fallbackMs && grass.useStageCalibration && sky.useStageCalibration);
+		for (auto type : { RE::BSShader::BloodSplatter, RE::BSShader::DistantTree }) {
+			shader.shaderType.value = type;
+			const auto category = ShaderCompilationTask(ShaderClass::Pixel, shader, 0).GetEstimateCategory();
+			Require(category.fallbackMs == 800 && !category.useStageCalibration);
 		}
 	}
 

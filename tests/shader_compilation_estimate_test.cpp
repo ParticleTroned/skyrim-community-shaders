@@ -1,7 +1,9 @@
 #include "ShaderCompilationEstimate.h"
+#include "ShaderCompilationPriors.h"
 
 #include <array>
 #include <cmath>
+#include <iostream>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -14,8 +16,10 @@ namespace
 
 	void Require(bool a_condition, const char* a_message)
 	{
-		if (!a_condition)
+		if (!a_condition) {
+			std::cerr << a_message << '\n';
 			throw std::runtime_error(a_message);
+		}
 	}
 
 	void QueueMany(Estimator& a_estimate, Category a_category, unsigned a_count)
@@ -259,6 +263,125 @@ namespace
 		Require(!restored.Estimate(7000, 1).calibrated && restored.History().empty(),
 			"Reuse, failures and stale completions cannot teach machine speed");
 	}
+
+	void FirstRunCostsRemainProvisional()
+	{
+		const auto grass = WithFirstRunPrior({ 4, 800 });
+		const auto sky = WithFirstRunPrior({ 7, 800 });
+		Require(grass.fallbackMs > sky.fallbackMs * 20,
+			"First-run costs must distinguish expensive grass from cheap sky pixel shaders");
+		Estimator estimate;
+		QueueMany(estimate, grass, 20);
+		QueueMany(estimate, sky, 20);
+		const auto cold = estimate.Estimate(0, 4);
+		Require(cold.sourceSamples == 0 && cold.learnedFraction == 0 && !cold.calibrated,
+			"Reference priors cannot impersonate local source measurements");
+		Require(cold.lowerRemainingMs == cold.remainingMs * 0.5 && cold.upperRemainingMs == cold.remainingMs * 2,
+			"A cold reference estimate retains broad uncertainty");
+		Require(estimate.History().empty(), "Reference costs must not be saved as measured history");
+		estimate.Seed({ grass.index, 1000 });
+		const auto local = estimate.Estimate(1000, 4);
+		Require(local.remainingMs < cold.remainingMs / 2,
+			"Compatible local measurements override reference costs immediately");
+		estimate.ClearLearning();
+		Require(estimate.Estimate(2000, 4).remainingMs == cold.remainingMs,
+			"Invalidation falls back to the reference costs without losing queued work");
+	}
+
+	void FirstRunCostsCalibrateAcrossMachines()
+	{
+		const std::array calibration{ WithFirstRunPrior({ 4, 800 }), WithFirstRunPrior({ 10, 800 }),
+			WithFirstRunPrior({ 22, 2000 }) };
+		const auto sky = WithFirstRunPrior({ 7, 800 });
+		for (double speed : { 0.25, 1.0, 4.0 }) {
+			Estimator estimate;
+			QueueMany(estimate, sky, 100);
+			for (const auto category : calibration)
+				LearnCategory(estimate, category, speed);
+			estimate.Start(100, sky, 2000);
+			const auto result = estimate.Estimate(2000, 4);
+			Require(result.calibrated && std::abs(result.remainingMs - sky.fallbackMs * speed * 25) < 0.001,
+				"Reference costs must adapt to the user's machine rather than retain reference speed");
+			Require(result.learnedFraction == 0 && result.upperRemainingMs == result.remainingMs * 2,
+				"Transferred reference costs retain uncertainty after stage calibration");
+		}
+		for (std::size_t i = 0; i < kCategoryCount; ++i) {
+			const auto category = WithFirstRunPrior({ i, 1000 });
+			Require(category.index == i && std::isfinite(category.fallbackMs) && category.fallbackMs > 0,
+				"Every category retains a finite positive fallback and its history identity");
+			if (i % kStageCount == 2)
+				Require(category.fallbackMs == 1000 && category.useStageCalibration,
+					"Stages without reference costs retain their structural defaults and calibration policy");
+		}
+		Require(WithFirstRunPrior({ kCategoryCount, 1000 }).fallbackMs == 1000,
+			"An unsupported category must not index outside the reference model");
+	}
+
+	void UnsupportedPriorsCannotTeachStageSpeed()
+	{
+		const std::array unsupported{ WithFirstRunPrior({ 13, 800 }), WithFirstRunPrior({ 28, 800 }),
+			WithFirstRunPrior({ 1, 800 }) };
+		for (const auto category : unsupported)
+			Require(category.fallbackMs == 800, "Excluded and unobserved categories retain their structural defaults");
+		const auto sky = WithFirstRunPrior({ 7, 800 });
+		Estimator estimate;
+		QueueMany(estimate, sky, 100);
+		for (const auto category : unsupported)
+			LearnCategory(estimate, category, 100);
+		const auto cold = estimate.Estimate(2000, 4);
+		Require(!cold.calibrated && std::abs(cold.remainingMs - sky.fallbackMs * 25) < 0.001,
+			"Unsupported reference ratios cannot inflate or calibrate other categories");
+
+		Estimator restored;
+		for (const auto& entry : estimate.History())
+			Require(restored.Seed(entry), "Unsupported categories still retain valid local measurements");
+		QueueMany(restored, sky, 100);
+		for (const auto category : unsupported) {
+			restored.Queue(category);
+			restored.CancelQueued(category);
+		}
+		restored.Start(100, sky, 2000);
+		const auto seeded = restored.Estimate(4000, 4);
+		Estimator withoutHistory;
+		QueueMany(withoutHistory, sky, 100);
+		withoutHistory.Start(100, sky, 2000);
+		Require(!seeded.calibrated && seeded.remainingMs == withoutHistory.Estimate(4000, 4).remainingMs,
+			"Restored unsupported measurements cannot become stage calibration evidence");
+
+		for (const auto category : { WithFirstRunPrior({ 4, 800 }), WithFirstRunPrior({ 10, 800 }),
+				 WithFirstRunPrior({ 22, 2000 }) })
+			LearnCategory(estimate, category, 0.5);
+		const auto calibrated = estimate.Estimate(3000, 4);
+		Require(calibrated.calibrated && std::abs(calibrated.remainingMs - sky.fallbackMs * 12.5) < 0.001,
+			"Eligible reference measurements calibrate without contamination from unsupported ratios");
+		estimate.ClearWork();
+		estimate.Queue(unsupported.front());
+		estimate.Start(200, unsupported.front(), 4000);
+		estimate.MarkSourceCompile(200);
+		Require(estimate.Estimate(4000, 4).remainingMs == 80'000,
+			"Unsupported category measurements still override that category's fallback");
+	}
+
+	void UnsupportedPriorsCannotBorrowCalibration()
+	{
+		const auto unsupported = WithFirstRunPrior({ 13, 800 });
+		Estimator estimate;
+		QueueMany(estimate, unsupported, 100);
+		for (const auto category : { WithFirstRunPrior({ 4, 800 }), WithFirstRunPrior({ 10, 800 }),
+				 WithFirstRunPrior({ 22, 2000 }) })
+			LearnCategory(estimate, category, 0.25);
+		const auto unknown = estimate.Estimate(2000, 4);
+		Require(!unknown.calibrated && unknown.learnedFraction == 0 && unknown.remainingMs == 20'000,
+			"Unsupported work retains its structural cost without borrowing confidence from reference categories");
+		LearnCategory(estimate, unsupported, 2);
+		const auto measured = estimate.Estimate(3000, 4);
+		Require(measured.calibrated && measured.learnedFraction == 1 && measured.remainingMs == 40'000,
+			"Direct source measurements establish cost and confidence even without a transferable prior");
+		Estimator bounded;
+		bounded.Queue(WithFirstRunPrior({ 13, kMaximumSampleMs * 2 }));
+		Require(bounded.Estimate(0, 1).remainingMs == kMaximumSampleMs,
+			"Structural fallback paths retain the existing maximum duration bound");
+	}
 }
 
 int main()
@@ -274,4 +397,8 @@ int main()
 	MachineSpeedScalesUnmeasuredCategories();
 	CalibrationResistsCategoryBiasAndSeparatesStages();
 	CalibrationHistoryAndInvalidation();
+	FirstRunCostsRemainProvisional();
+	FirstRunCostsCalibrateAcrossMachines();
+	UnsupportedPriorsCannotTeachStageSpeed();
+	UnsupportedPriorsCannotBorrowCalibration();
 }

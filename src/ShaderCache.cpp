@@ -10,10 +10,12 @@
 
 #include "Globals.h"
 #include "ShaderCacheDisablePolicy.h"
+#include "ShaderCompilationPriors.h"
 #include "ShaderFileWatcher.h"
 #include "Util.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -6870,6 +6872,19 @@ namespace SIE
 		using namespace ShaderCompilationEstimate;
 		static_assert(static_cast<size_t>(RE::BSShader::Type::Total) <= kFamilyCount);
 		static_assert(static_cast<size_t>(ShaderClass::Total) == kStageCount);
+		static_assert(static_cast<size_t>(ShaderClass::Vertex) == 0 && static_cast<size_t>(ShaderClass::Pixel) == 1 &&
+					  static_cast<size_t>(ShaderClass::Compute) == 2);
+		static_assert([] {
+			using Type = RE::BSShader::Type;
+			constexpr std::array families{ Type::None, Type::Grass, Type::Sky, Type::Water, Type::BloodSplatter,
+				Type::ImageSpace, Type::Lighting, Type::Effect, Type::Utility, Type::DistantTree, Type::Particle };
+			for (size_t i = 0; i < families.size(); ++i) {
+				if (static_cast<size_t>(families[i]) != i)
+					return false;
+			}
+			return true;
+		}(),
+			"Persisted and reference costs require stable engine shader-family IDs");
 		const auto stage = static_cast<size_t>(shaderClass);
 		const auto type = shader.shaderType.get();
 		Category category{ static_cast<size_t>(type) * kStageCount + stage,
@@ -6884,7 +6899,7 @@ namespace SIE
 			const bool deferred = hasFlag(ShaderCache::LightingShaderFlags::Deferred);
 			const size_t flags = (pbr ? 1 : 0) | (anisotropic ? 2 : 0) | (deferred ? 4 : 0);
 			category.index = kLightingCategoryOffset + (static_cast<size_t>(technique) * 8 + flags) * kStageCount + stage;
-			// Broad first-run priors; measured costs replace these independently of dispatch order.
+			// Structural defaults cover categories without a measured reference prior.
 			const bool pixel = shaderClass == ShaderClass::Pixel;
 			category.fallbackMs = pixel ? 4000.0 : 500.0;
 			if (technique == ShaderCache::LightingShaderTechniques::MTLand || technique == ShaderCache::LightingShaderTechniques::MTLandLODBlend)
@@ -6900,7 +6915,7 @@ namespace SIE
 		} else if (type == RE::BSShader::Type::Effect && shaderClass == ShaderClass::Pixel) {
 			category.fallbackMs = 2000.0;
 		}
-		return category;
+		return WithFirstRunPrior(category);
 	}
 
 	std::optional<ShaderCompilationTask> CompilationSet::WaitTake(std::stop_token stoken)

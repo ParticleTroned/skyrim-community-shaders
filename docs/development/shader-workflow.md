@@ -34,19 +34,39 @@ the [Prebuilt Shader Cache Runbook](./prebuilt-shader-cache.md).
 
 During initial startup, the compilation overlay shows elapsed time, a central
 total-time estimate and a labelled range immediately. Compatible saved costs
-are reused; a first run starts with broad defaults and refines them as shaders
+are reused; a first run starts with reference costs and refines them as shaders
 finish. The range is a heuristic, not a guaranteed completion window; its
 upper end is not the predicted total.
+
+`ShaderCompilationPriors.h` supplies relative costs from source-only timing
+histories. Duplicate histories are removed and snapshots with the same
+compiler, context and processor count contribute once. Robust per-stage
+normalization separates configuration speed from category cost; a category
+correction requires support from at least three configurations. Categories
+with large configuration-dependent shifts retain structural defaults. The
+reference stage scales apply only to supported categories and provide an
+initial speed assumption, which local calibration replaces. Unobserved and
+excluded categories keep their original structural defaults. Their measured
+costs remain valid for their own work. Until directly measured, their costs
+remain provisional; they neither teach nor borrow stage calibration. Stages
+without any reference costs retain the original calibration policy.
+
+Reference costs are not local measurements: they do not increment source
+samples, increase learned fraction, establish calibration or enter saved
+history. Reference-only estimates retain the broad heuristic range.
+Compatible local history and new source measurements take precedence,
+including when shaders or enabled features differ from the reference
+configurations.
 
 ETA uses separate shader family, stage and major Lighting technique costs,
 worker capacity, and remaining work in active jobs. The estimate uses the
 configured dispatch limit capped by remaining tasks, so the first dispatched
 worker cannot inflate the prediction. Active jobs retain individual tail
 estimates. Successful source compiles refine their own category; disk hits
-and shared bytecode have separate costs. For categories without measurements,
-defaults adapt to the machine using the median measured-to-default cost ratio
-from at least three categories
-in the same shader stage, each with at least three source samples. Each
+and shared bytecode have separate costs. For eligible categories without
+measurements, defaults adapt to the machine using the median
+measured-to-default cost ratio from at least three eligible categories in
+the same shader stage, each with at least three source samples. Each
 category has equal weight, so a common expensive shader cannot dominate.
 Direct category measurements take precedence. Compatible history can supply
 these measurements on subsequent startups.

@@ -38,7 +38,7 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 		std::uint64_t mapAttempts{}, maps{}, discards{}, noOverwrites{};
 		std::int32_t mapResult{};
 		Phase interruptedPhase = Phase::Count;
-		bool completed = false;
+		bool completed = false, pageDeferred = false;
 		std::array<double, static_cast<std::size_t>(Phase::Count)> cpuMilliseconds{};
 		Util::PassTimingHandle timing;
 	};
@@ -114,6 +114,7 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 		void Group() noexcept {}
 		void Planned(std::uint32_t, bool) noexcept {}
 		void Mapped(std::int32_t, bool) noexcept {}
+		void Deferred() noexcept {}
 		void Staged(std::uint32_t) noexcept {}
 		void Submitted(std::uint32_t) noexcept {}
 		void BucketCompleted() noexcept {}
@@ -207,6 +208,11 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 		{
 			if (observation)
 				observation->stagedBytes += bytes;
+		}
+		void Deferred() noexcept
+		{
+			if (observation)
+				observation->pageDeferred = true;
 		}
 		void Submitted(std::uint32_t bytes) noexcept
 		{

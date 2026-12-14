@@ -11,6 +11,7 @@ int main()
 	idle.Dirty(4096);
 	idle.Planned(4096, true);
 	idle.Submitted(4096);
+	idle.Deferred();
 	idle.Finish();
 	D::Publish(7);
 	require(!D::Latest());
@@ -63,6 +64,14 @@ int main()
 	require(!bounded->uploads[0].completed && bounded->uploads[0].submittedBytes == 16);
 	require(bounded->uploads[0].interruptedPhase == D::Phase::Plan);
 	require(bounded->omittedReuseExamples == 1 && bounded->zeroPrefixBuckets == D::MaximumReuseExamples + 1);
+	{
+		D::UploadProbe<true> deferred(10, 4096);
+		deferred.Deferred();
+		deferred.Finish();
+	}
+	D::Publish(10);
+	const auto deferred = D::ToJson(D::Latest())["uploads"][0];
+	require(deferred["uploadPageDeferred"] == true && deferred["completedNormally"] == true && deferred["submittedBytes"] == 0);
 	D::SetEnabled(false);
 	require(!D::Latest());
 	D::SetEnabled(true);

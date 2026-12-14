@@ -27,7 +27,7 @@ class GrassBufferLifecycleTests(unittest.TestCase):
             "void GrassBucketRenderer::Impl::UploadRecords(",
             "void GrassBucketRenderer::Impl::PrepareCullBuffers(",
             "void GrassBucketRenderer::Impl::RetireCulling("))
-        fields = source[source.index('\tstruct RecordBuffers\n'):source.index('\n#ifdef DEVBENCH_BRIDGE_ENABLED', source.index('\tstruct RecordBuffers\n'))]
+        fields = source[source.index('\tstruct RecordUpload\n'):source.index('\n#ifdef DEVBENCH_BRIDGE_ENABLED', source.index('\tstruct RecordUpload\n'))]
         driver = r'''
 #include "Features/GrassOptimizations/GrassPolicy.h"
 #include "Diagnostics/GrassUploadDetail.h"
@@ -66,10 +66,22 @@ template<class... T> struct thread_pool {
     }
 };
 }
+constexpr int S_FALSE = 1;
+constexpr uint32_t D3D11_QUERY_EVENT = 0, D3D11_ASYNC_GETDATA_DONOTFLUSH = 1;
+struct D3D11_QUERY_DESC { uint32_t Query, MiscFlags; };
+struct ID3D11Query { bool ready = true; };
+namespace Util { void SetResourceName(ID3D11Query*, const char*, uint32_t) {} }
 struct ID3D11Device {
     uint32_t flags = 0; int removed = 0;
+    bool failQueryCreation = false;
+    std::vector<std::unique_ptr<ID3D11Query>> queries;
     auto GetCreationFlags() const { return flags; }
     auto GetDeviceRemovedReason() const { return removed; }
+    int CreateQuery(const D3D11_QUERY_DESC*, ID3D11Query** result) {
+        if (!BS::executing) throw std::runtime_error("Upload query allocated on render thread");
+        if (failQueryCreation) return -1;
+        queries.push_back(std::make_unique<ID3D11Query>()); *result = queries.back().get(); return 0;
+    }
 } deviceStorage;
 namespace winrt { template<class T> struct com_ptr {
     T* value = nullptr; T* get() const { return value; } T* operator->() const { return value; }
@@ -80,6 +92,7 @@ constexpr uint32_t D3D11_CREATE_DEVICE_SINGLETHREADED = 1, D3D11_USAGE_DYNAMIC =
 constexpr uint32_t D3D11_MAP_WRITE_DISCARD = 1, D3D11_MAP_WRITE_NO_OVERWRITE = 2;
 struct D3D11_BUFFER_DESC { uint32_t ByteWidth = 0, Usage = 0, BindFlags = 0, CPUAccessFlags = 0; };
 struct D3D11_MAPPED_SUBRESOURCE { void* pData; };
+struct D3D11_SUBRESOURCE_DATA { const void* pSysMem; UINT SysMemPitch, SysMemSlicePitch; };
 constexpr uint32_t D3D11_BIND_SHADER_RESOURCE = 1, D3D11_BIND_VERTEX_BUFFER = 2;
 constexpr uint32_t D3D11_BIND_UNORDERED_ACCESS = 4, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS = 8;
 struct D3D11_BOX { UINT left, top, front, right, bottom, back; };
@@ -91,8 +104,10 @@ struct Buffer {
     explicit Buffer(uint32_t size) : desc{size}, payload(size), resource{this} {
         aliveBytes += size; peakBytes = std::max(peakBytes, aliveBytes);
     }
-    Buffer(const D3D11_BUFFER_DESC& input, void*, const char*, ID3D11Device*) : Buffer(input.ByteWidth) {
+    Buffer(const D3D11_BUFFER_DESC& input, D3D11_SUBRESOURCE_DATA* initial, const char*, ID3D11Device*) : Buffer(input.ByteWidth) {
         if (!BS::executing) throw std::runtime_error("Upload buffer allocated on render thread");
+        if (!initial || !initial->pSysMem) throw std::runtime_error("Upload buffer backing pages were not initialized");
+        std::memcpy(payload.data(), initial->pSysMem, payload.size());
     }
     ~Buffer() { aliveBytes -= desc.ByteWidth; }
 };
@@ -139,6 +154,13 @@ struct Context {
     std::vector<Copy> copies;
     std::vector<uint32_t> mapModes;
     bool failMap = false;
+    bool failQuery = false;
+    unsigned queryPolls = 0, queryEnds = 0;
+    int GetData(ID3D11Query* query, void*, UINT, UINT flags) {
+        if (flags != D3D11_ASYNC_GETDATA_DONOTFLUSH) throw std::runtime_error("Upload query flushed the GPU");
+        ++queryPolls; return failQuery ? -2 : query->ready ? 0 : S_FALSE;
+    }
+    void End(ID3D11Query*) { ++queryEnds; }
     void GetDevice(ID3D11Device** out) { *out = &deviceStorage; }
     int Map(Buffer* target, UINT, uint32_t mode, UINT, D3D11_MAPPED_SUBRESOURCE* mapped) {
         if (failMap) return -1;
@@ -366,13 +388,32 @@ int main() {
                 Require(upload.completed && upload.stagedBytes == 4 * MiB && upload.submittedBytes == 4 * MiB &&
                     upload.plannedCopies == 4 && upload.copyCommands == 1 && upload.completedBuckets == 1,
                     "Upload diagnostics disagree with production copy commands");
-                const auto expected = frame % 4 ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD;
-                Require(state.context->mapModes.back() == expected, "Upload ring reused a live range");
+                Require(state.context->mapModes.back() == D3D11_MAP_WRITE_NO_OVERWRITE && !upload.discards,
+                    "Upload ring discarded its initialized backing pages");
                 for (unsigned group = 0; group < 4; ++group)
                     Require(state.recordPool->payload[group * MiB] == group + 1 &&
                         state.recordPool->payload[(group + 1) * MiB - 1] == group + 1, "Staged payload changed at a group boundary");
             }
-            bucket.recordsDirty = true; bucket.dirtyFirstInstance = 0; state.context->failMap = true;
+            const auto polls = state.context->queryPolls;
+            state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
+            Require(state.context->queryPolls == polls, "Clean records polled upload retirement");
+            bucket.recordsDirty = true; bucket.dirtyFirstInstance = 0;
+            const auto page = state.recordUpload->next;
+            auto* completion = state.recordUpload->completion[page].get(); completion->ready = false;
+            const auto maps = state.context->mapModes.size(), copies = state.context->copies.size();
+            ++state.frame; state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
+            GrassUploadDetail::Publish(state.frame);
+            const auto& deferred = GrassUploadDetail::Latest()->uploads[0];
+            Require(deferred.pageDeferred && deferred.completed && !deferred.maps && !deferred.submittedBytes &&
+                state.context->queryPolls == polls + 1 && state.context->mapModes.size() == maps && state.context->copies.size() == copies &&
+                state.recordUpload->next == page && bucket.recordsDirty && !bucket.dirtyFirstInstance,
+                "Busy upload page was overwritten or upload progress was committed");
+            completion->ready = true; state.context->failQuery = true;
+            bool queryFailed = false;
+            try { state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes); } catch (const std::runtime_error&) { queryFailed = true; }
+            Require(queryFailed && state.recordUpload->pending[page] && bucket.recordsDirty,
+                "Failed retirement query released an in-flight upload page");
+            state.context->failQuery = false; state.context->failMap = true;
             bool failed = false;
             ++state.frame;
             try { state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes); } catch (const std::runtime_error&) { failed = true; }
@@ -384,6 +425,16 @@ int main() {
             GrassUploadDetail::SetEnabled(false);
             Require(failed && bucket.recordsDirty && bucket.dirtyFirstInstance == 0,
                 "Failed staging map published unwritten records");
+        }
+        {
+            GrassBucketRenderer::Impl state;
+            state.buckets.resize(1); state.buckets[0].instances = 1;
+            Require(state.EnsureRecords(state.buckets[0]), "Query failure reservation failed");
+            deviceStorage.failQueryCreation = true; state.DrainRecords(); deviceStorage.failQueryCreation = false;
+            Require(!state.recordPool && !state.recordUpload && state.recordFailureFrame,
+                "Query allocation failure published incomplete upload ownership");
+            state.frame += GrassPolicy::kRecordAllocationRetryFrames; state.DrainRecords();
+            Require(state.recordPool && state.recordUpload, "Upload allocation did not recover after retry interval");
         }
         {
             GrassBucketRenderer::Impl state;

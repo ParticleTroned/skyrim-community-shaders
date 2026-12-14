@@ -23,7 +23,7 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 			}
 			uploads.push_back({ { "ordinal", i }, { "completedNormally", upload.completed }, { "budgetBytes", upload.budgetBytes }, { "dirtyBytesVisited", upload.dirtyBytes },
 				{ "plannedCpuBytes", upload.plannedCpuBytes }, { "plannedSourceBufferBytes", upload.plannedSourceBufferBytes },
-				{ "stagedBytes", upload.stagedBytes }, { "submittedBytes", upload.submittedBytes },
+				{ "stagedBytes", upload.stagedBytes }, { "submittedBytes", upload.submittedBytes }, { "uploadPageDeferred", upload.pageDeferred },
 				{ "bucketsVisited", upload.bucketsVisited }, { "dirtyBucketsVisited", upload.dirtyBuckets }, { "groupsVisited", upload.groupsVisited },
 				{ "plannedCopies", upload.plannedCopies }, { "copyCommands", upload.copyCommands }, { "completedBuckets", upload.completedBuckets },
 				{ "mapAttempts", upload.mapAttempts }, { "mapResult", upload.mapAttempts ? Json(upload.mapResult) : Json(nullptr) },

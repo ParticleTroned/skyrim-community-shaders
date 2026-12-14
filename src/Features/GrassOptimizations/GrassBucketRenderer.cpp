@@ -1184,9 +1184,20 @@ struct GrassBucketRenderer::Impl
 	std::vector<SharedCullBucketInput> sharedCullInputCPU;
 	std::vector<GrassCullView::Shared> sharedCullViewCPU;
 	bool recordLayoutDirty = true;
+	struct RecordUpload
+	{
+		static constexpr uint32_t kPageBytes = GrassPolicy::kRecordMaintenanceBytes;
+		static constexpr uint32_t kPages = GrassPolicy::kRecordUploadRingBytes / kPageBytes;
+		static_assert(kPages > 0 && kPages * kPageBytes == GrassPolicy::kRecordUploadRingBytes);
+		std::unique_ptr<Buffer> buffer;
+		std::array<winrt::com_ptr<ID3D11Query>, kPages> completion;
+		std::array<bool, kPages> pending{};
+		uint32_t next = 0;
+	};
 	struct RecordBuffers
 	{
-		std::unique_ptr<Buffer> pool, upload;
+		std::unique_ptr<Buffer> pool;
+		std::unique_ptr<RecordUpload> upload;
 	};
 	struct RecordMove
 	{
@@ -1202,10 +1213,10 @@ struct GrassBucketRenderer::Impl
 	};
 	std::unique_ptr<BS::thread_pool<>> recordWorker;
 	std::unique_ptr<RecordTransfer> recordTransfer;
-	std::unique_ptr<Buffer> recordUpload;
+	std::unique_ptr<RecordUpload> recordUpload;
 	std::optional<uint32_t> recordFailureFrame, recordUnderusedFrame;
 	bool recordFailureReported = false;
-	uint32_t recordUploadOffset = 0, recordUploadCursor = 0;
+	uint32_t recordUploadCursor = 0;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	std::atomic_uint32_t cullingControls{ 3 };
 	bool frameCombinedCulling = true, frameAlphaRejection = true;
@@ -3064,12 +3075,22 @@ void GrassBucketRenderer::Impl::BeginRecordTransfer(uint32_t bytes)
 		RecordBuffers buffers;
 		buffers.pool = RawBuffer(bytes, D3D11_BIND_SHADER_RESOURCE, 0, "GrassOptimizations::RecordPool", device.get());
 		if (needsUpload) {
+			auto upload = std::make_unique<RecordUpload>();
 			D3D11_BUFFER_DESC desc{};
 			desc.ByteWidth = GrassPolicy::kRecordUploadRingBytes;
 			desc.Usage = D3D11_USAGE_DYNAMIC;
 			desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
 			desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
-			buffers.upload = std::make_unique<Buffer>(desc, nullptr, "GrassOptimizations::RecordUpload", device.get());
+			// Initial data commits the backing pages on the allocation worker before the render thread maps them.
+			const std::vector<uint8_t> initial(desc.ByteWidth, 0);
+			D3D11_SUBRESOURCE_DATA data{ initial.data(), 0, 0 };
+			upload->buffer = std::make_unique<Buffer>(desc, &data, "GrassOptimizations::RecordUpload", device.get());
+			const D3D11_QUERY_DESC query{ D3D11_QUERY_EVENT, 0 };
+			for (uint32_t page = 0; page < RecordUpload::kPages; ++page) {
+				DX::ThrowIfFailed(device->CreateQuery(&query, upload->completion[page].put()));
+				Util::SetResourceName(upload->completion[page].get(), "GrassOptimizations::RecordUploadComplete%u", page);
+			}
+			buffers.upload = std::move(upload);
 		}
 		return buffers;
 	});
@@ -3084,10 +3105,8 @@ void GrassBucketRenderer::Impl::AdvanceRecordTransfer(uint32_t& budget)
 			return;
 		auto buffers = transfer.result.get();
 		transfer.replacement = std::move(buffers.pool);
-		if (buffers.upload) {
+		if (buffers.upload)
 			recordUpload = std::move(buffers.upload);
-			recordUploadOffset = 0;
-		}
 	}
 	CS_GPU_PASS("GrassOptimizations::MigrateRecords");
 	while (transfer.next < transfer.moves.size()) {
@@ -4270,7 +4289,7 @@ void GrassBucketRenderer::Impl::UploadRecordsDetailed(uint32_t budget)
 						const auto* data = stride == GrassInstancePacking::kStride ?
 						                       reinterpret_cast<const uint8_t*>(group.compact->data()) :
 						                       group.bytes->data();
-						copies.push_back({ recordUpload->resource.get(), data + begin - offset, stagingBytes, destination, count });
+						copies.push_back({ recordUpload->buffer->resource.get(), data + begin - offset, stagingBytes, destination, count });
 						stagingBytes += count;
 						probe.Planned(count, true);
 					}
@@ -4288,17 +4307,28 @@ void GrassBucketRenderer::Impl::UploadRecordsDetailed(uint32_t budget)
 		budget -= bytes;
 	}
 	if (stagingBytes) {
-		if (stagingBytes > GrassPolicy::kRecordUploadRingBytes - recordUploadOffset)
-			recordUploadOffset = 0;
+		if (stagingBytes > RecordUpload::kPageBytes)
+			throw std::length_error("Grass upload exceeds its staging page");
+		const auto page = recordUpload->next;
+		if (recordUpload->pending[page]) {
+			const auto ready = context->GetData(recordUpload->completion[page].get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
+			if (ready == S_FALSE) {
+				probe.Deferred();
+				probe.Finish();
+				return;
+			}
+			DX::ThrowIfFailed(ready);
+			recordUpload->pending[page] = false;
+		}
+		const auto recordUploadOffset = page * RecordUpload::kPageBytes;
 		D3D11_MAPPED_SUBRESOURCE mapped{};
-		const auto mode = recordUploadOffset ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD;
 		probe.Step(GrassUploadDetail::Phase::Map);
-		const auto mapResult = context->Map(recordUpload->resource.get(), 0, mode, 0, &mapped);
-		probe.Mapped(mapResult, mode == D3D11_MAP_WRITE_DISCARD);
+		const auto mapResult = context->Map(recordUpload->buffer->resource.get(), 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped);
+		probe.Mapped(mapResult, false);
 		DX::ThrowIfFailed(mapResult);
 		const SKSE::stl::scope_exit unmap([&]() noexcept {
 			probe.Step(GrassUploadDetail::Phase::Unmap);
-			context->Unmap(recordUpload->resource.get(), 0);
+			context->Unmap(recordUpload->buffer->resource.get(), 0);
 		});
 		probe.Step(GrassUploadDetail::Phase::CpuCopy);
 		for (auto& copy : copies)
@@ -4307,7 +4337,6 @@ void GrassBucketRenderer::Impl::UploadRecordsDetailed(uint32_t budget)
 				std::memcpy(static_cast<uint8_t*>(mapped.pData) + copy.first, copy.data, copy.bytes);
 				probe.Staged(copy.bytes);
 			}
-		recordUploadOffset += stagingBytes;
 	}
 	probe.Step(GrassUploadDetail::Phase::SubmitCopies);
 	// Adjacent CPU groups share one copy without bridging gaps owned by other allocations.
@@ -4323,6 +4352,12 @@ void GrassBucketRenderer::Impl::UploadRecordsDetailed(uint32_t budget)
 		const D3D11_BOX box{ copy.first, 0, 0, copy.first + copy.bytes, 1, 1 };
 		context->CopySubresourceRegion(recordPool->resource.get(), 0, copy.destination, 0, 0, copy.source, 0, &box);
 		probe.Submitted(copy.bytes);
+	}
+	if (stagingBytes) {
+		const auto page = recordUpload->next;
+		context->End(recordUpload->completion[page].get());
+		recordUpload->pending[page] = true;
+		recordUpload->next = (page + 1) % RecordUpload::kPages;
 	}
 	probe.Step(GrassUploadDetail::Phase::Commit);
 	for (const auto& entry : progress) {
@@ -4770,7 +4805,7 @@ void GrassBucketRenderer::Impl::PublishTelemetry()
 	snapshot.combinedCulling = frameCombinedCulling;
 	snapshot.alphaRejection = frameAlphaRejection;
 	snapshot.refineHiZ = frameSettings.RefineHiZ;
-	snapshot.scratchBufferBytes = bytes(table) + bytes(disabled) + bytes(cullInputs) + bytes(sharedCullViews) + bytes(dispatchParameters) + bytes(cullFrameParameters) + bytes(recordUpload);
+	snapshot.scratchBufferBytes = bytes(table) + bytes(disabled) + bytes(cullInputs) + bytes(sharedCullViews) + bytes(dispatchParameters) + bytes(cullFrameParameters) + (recordUpload ? bytes(recordUpload->buffer) : 0);
 	for (const auto& buffer : frameConstants)
 		snapshot.scratchBufferBytes += bytes(buffer);
 	snapshot.diagnosticBufferBytes = bytes(gpuCounters);

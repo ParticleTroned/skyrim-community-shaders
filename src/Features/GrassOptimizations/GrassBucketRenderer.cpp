@@ -24,6 +24,7 @@
 #include "GrassOcclusionPolicy.h"
 #include "GrassPassCache.h"
 #include "GrassRecordLayout.h"
+#include "GrassRecordRanges.h"
 #include "GrassRuntime.h"
 #include "GrassTelemetry.h"
 #include "GrassTextureCache.h"
@@ -379,8 +380,7 @@ namespace
 		CullResult result;
 		CullPlan plan;
 		uint32_t recordsCapacity = 0;
-		bool recordsDirty = true;
-		uint32_t dirtyFirstInstance = 0;
+		GrassRecordRanges::Dirty dirtyRecords;
 		uint32_t RecordStride() const { return records ? records->stride : GrassPolicy::kRecordBytes; }
 		uint32_t RecordUnits() const { return recordsCapacity * RecordStride() / GrassInstancePacking::kStride; }
 	};
@@ -479,63 +479,136 @@ namespace
 		return {};
 	}
 
+	uint32_t SourceRecordStride(const Bucket& bucket)
+	{
+		return std::ranges::all_of(bucket.sources, [](const Source& source) { return source.compactRecords; }) ?
+		           GrassInstancePacking::kStride :
+		           GrassPolicy::kRecordBytes;
+	}
+	struct RecordContent
+	{
+		enum class Kind : uint8_t
+		{
+			Compact,
+			NativeBuffer,
+			NativeBytes
+		};
+		const void* source;
+		const void* lifetime;
+		const void* data;
+		const void* nativeGroup;
+		uint64_t generation;
+		uint32_t count;
+		Kind kind;
+		bool operator==(const RecordContent&) const = default;
+	};
+	RecordContent ContentOf(const Source& source, const Group& group, uint32_t stride)
+	{
+		if (stride == GrassInstancePacking::kStride)
+			return { source.identity, source.lifetime.get(), group.compact.get(), nullptr, 0, group.count, RecordContent::Kind::Compact };
+		if (group.buffer)
+			return { source.identity, source.lifetime.get(), group.buffer.get(), group.identity, source.generation, group.count, RecordContent::Kind::NativeBuffer };
+		return { source.identity, source.lifetime.get(), group.bytes.get(), nullptr, 0, group.count, RecordContent::Kind::NativeBytes };
+	}
+	struct RecordGroups
+	{
+		const Bucket& bucket;
+		size_t source = 0, group = 0;
+		uint32_t offset = 0;
+		explicit RecordGroups(const Bucket& owner) : bucket(owner) { SkipEmpty(); }
+		void SkipEmpty()
+		{
+			while (!Done() && group == bucket.sources[source].groups.size()) {
+				++source;
+				group = 0;
+			}
+		}
+		bool Done() const { return source == bucket.sources.size(); }
+		const Source& Owner() const { return bucket.sources[source]; }
+		const Group& Value() const { return Owner().groups[group]; }
+		uint32_t End() const
+		{
+			if (offset > bucket.instances || Value().count > bucket.instances - offset)
+				throw std::length_error("Grass group exceeds its record range");
+			return offset + Value().count;
+		}
+		void Next()
+		{
+			offset = End();
+			++group;
+			SkipEmpty();
+		}
+	};
 	size_t RecordLayoutHash(const Bucket& bucket)
 	{
 		size_t value = bucket.instances;
 		const auto combine = [&](size_t item) {
 			value ^= item + 0x9e3779b9 + (value << 6) + (value >> 2);
 		};
+		const auto stride = SourceRecordStride(bucket);
+		combine(stride);
 		combine(bucket.sources.size());
 		for (const auto& source : bucket.sources) {
-			combine(std::hash<RE::BSMultiStreamInstanceTriShape*>{}(source.identity));
-			combine(std::hash<uint64_t>{}(source.generation));
 			combine(source.groups.size());
 			for (const auto& group : source.groups) {
-				combine(std::hash<RE::BSGraphics::VertexBuffer*>{}(group.identity));
-				combine(group.count);
-				combine(std::hash<ID3D11Buffer*>{}(group.buffer.get()));
-				combine(std::hash<const std::vector<uint8_t>*>{}(group.bytes.get()));
+				const auto key = ContentOf(source, group, stride);
+				for (const auto pointer : { key.source, key.lifetime, key.data, key.nativeGroup })
+					combine(std::hash<const void*>{}(pointer));
+				combine(std::hash<uint64_t>{}(key.generation));
+				combine(key.count);
+				combine(static_cast<uint32_t>(key.kind));
 			}
 		}
 		return value;
 	}
 	bool SameRecords(const Bucket& current, const Bucket& previous)
 	{
-		if (current.sources.size() != previous.sources.size() || current.instances != previous.instances)
+		const auto stride = SourceRecordStride(current);
+		if (current.sources.size() != previous.sources.size() || current.instances != previous.instances ||
+			previous.dirtyRecords.Total() != previous.instances || stride != previous.RecordStride())
 			return false;
+		uint64_t total = 0;
 		for (size_t i = 0; i < current.sources.size(); ++i) {
 			const auto& a = current.sources[i];
 			const auto& b = previous.sources[i];
-			if (a.identity != b.identity || a.generation != b.generation || a.groups.size() != b.groups.size())
+			if (a.groups.size() != b.groups.size())
 				return false;
 			for (size_t j = 0; j < a.groups.size(); ++j) {
-				const auto& x = a.groups[j];
-				const auto& y = b.groups[j];
-				if (x.identity != y.identity || x.count != y.count || x.buffer != y.buffer || x.bytes != y.bytes)
+				const auto key = ContentOf(a, a.groups[j], stride);
+				if (!key.data || !key.lifetime || key != ContentOf(b, b.groups[j], stride))
 					return false;
+				total += key.count;
 			}
 		}
-		return true;
+		return total == current.instances;
 	}
-	uint32_t SharedRecordPrefix(const Bucket& current, const Bucket& previous)
+	GrassRecordRanges::Dirty ChangedRecordRanges(const Bucket& current, const Bucket& previous)
 	{
-		uint32_t prefix = 0;
-		for (size_t i = 0; i < std::min(current.sources.size(), previous.sources.size()); ++i) {
-			const auto& a = current.sources[i];
-			const auto& b = previous.sources[i];
-			if (a.identity != b.identity || a.generation != b.generation)
-				break;
-			for (size_t j = 0; j < std::min(a.groups.size(), b.groups.size()); ++j) {
-				const auto& x = a.groups[j];
-				const auto& y = b.groups[j];
-				if (x.identity != y.identity || x.count != y.count || x.buffer != y.buffer || x.bytes != y.bytes)
-					return prefix;
-				prefix += x.count;
+		const auto stride = SourceRecordStride(current);
+		if (!previous.records || previous.records->base == UINT32_MAX || stride != previous.RecordStride() || previous.dirtyRecords.Total() != previous.instances)
+			return GrassRecordRanges::Dirty::Full(current.instances);
+		GrassRecordRanges::Dirty changed(current.instances);
+		const auto mergeGap = GrassRecordRanges::kMergeGapBytes / stride;
+		const auto pending = previous.dirtyRecords.Ranges();
+		size_t dirty = 0;
+		RecordGroups before(previous), after(current);
+		for (; !after.Done(); after.Next()) {
+			const auto end = after.End();
+			while (!before.Done() && before.offset < after.offset) before.Next();
+			const auto key = ContentOf(after.Owner(), after.Value(), stride);
+			if (before.Done() || before.offset != after.offset || !key.data || !key.lifetime ||
+				key != ContentOf(before.Owner(), before.Value(), stride)) {
+				changed.Add(after.offset, end, mergeGap);
+				continue;
 			}
-			if (a.groups.size() != b.groups.size())
-				break;
+			// Shared immutable ownership proves content identity; incomplete uploads still remain dirty.
+			while (dirty < pending.size() && pending[dirty].end <= after.offset) ++dirty;
+			for (size_t i = dirty; i < pending.size() && pending[i].first < end; ++i)
+				changed.Add(std::max(after.offset, pending[i].first), std::min(end, pending[i].end), mergeGap);
 		}
-		return prefix;
+		if (after.offset != current.instances)
+			throw std::length_error("Grass groups do not cover their record range");
+		return changed;
 	}
 	template <bool Cancellable = false>
 	void CacheRootBounds(Group& group, const void* bytes, std::stop_token stop = {})
@@ -1202,7 +1275,9 @@ struct GrassBucketRenderer::Impl
 	struct RecordMove
 	{
 		std::shared_ptr<RecordAllocation> allocation;
-		uint32_t destination, bytes, copied = 0;
+		uint32_t destination;
+		GrassRecordRanges::Dirty dirty;
+		uint32_t interval = 0, copied = 0;
 	};
 	struct RecordTransfer
 	{
@@ -2787,6 +2862,7 @@ void GrassBucketRenderer::Impl::ReuseRecordBuffersDetailed(std::vector<Bucket>& 
 	for (size_t i = 0; i < previousBuckets.size(); ++i)
 		if (previousBuckets[i].records)
 			previousByRecords.emplace(RecordLayoutHash(previousBuckets[i]), i);
+	bool needsRanges = false;
 	for (auto& bucket : buckets) {
 		const auto [begin, end] = previousByRecords.equal_range(RecordLayoutHash(bucket));
 		for (auto candidate = begin; candidate != end; ++candidate) {
@@ -2799,36 +2875,58 @@ void GrassBucketRenderer::Impl::ReuseRecordBuffersDetailed(std::vector<Bucket>& 
 			bucket.result = std::move(previous.result);
 			bucket.records = std::move(previous.records);
 			bucket.recordsCapacity = previous.recordsCapacity;
-			bucket.recordsDirty = previous.recordsDirty;
-			bucket.dirtyFirstInstance = previous.dirtyFirstInstance;
-			probe.Record(GrassUploadDetail::Reuse::Exact, bucket.instances, bucket.recordsDirty ? bucket.dirtyFirstInstance : bucket.instances, bucket.RecordStride());
+			bucket.dirtyRecords = previous.dirtyRecords;
+			probe.Record(GrassUploadDetail::Reuse::Exact, bucket.instances, bucket.instances - bucket.dirtyRecords.Count(), bucket.RecordStride(),
+				bucket.dirtyRecords.Prefix(), uint32_t(bucket.dirtyRecords.Ranges().size()));
 			residentRecordBytes += bytes;
 			break;
 		}
+		needsRanges |= !bucket.records;
 	}
-	for (auto& bucket : buckets) {
-		if (bucket.records)
-			continue;
-		for (auto& previous : previousBuckets) {
-			if (!previous.records || previous.recordsCapacity < bucket.instances || previous.sources.empty() ||
+	if (needsRanges) {
+		const auto reuse = [&](Bucket& bucket, Bucket& previous, uint32_t stride) {
+			if (!previous.records || previous.RecordStride() != stride || previous.recordsCapacity < bucket.instances || bucket.sources.empty() || previous.sources.empty() ||
 				!Compatible(bucket.sources.front(), previous.sources.front()))
-				continue;
+				return false;
 			const uint64_t bytes = uint64_t(previous.recordsCapacity) * previous.RecordStride();
 			if (bytes > GrassPolicy::kMaxResidentRecordBytes - residentRecordBytes)
-				continue;
-			const auto shared = SharedRecordPrefix(bucket, previous);
-			bucket.dirtyFirstInstance = previous.recordsDirty ? std::min(shared, previous.dirtyFirstInstance) : shared;
-			bucket.recordsDirty = bucket.dirtyFirstInstance < bucket.instances;
+				return false;
+			bucket.dirtyRecords = ChangedRecordRanges(bucket, previous);
 			bucket.result = std::move(previous.result);
 			bucket.records = std::move(previous.records);
 			bucket.recordsCapacity = previous.recordsCapacity;
-			probe.Record(GrassUploadDetail::Reuse::Prefix, bucket.instances, bucket.recordsDirty ? bucket.dirtyFirstInstance : bucket.instances, bucket.RecordStride());
+			probe.Record(GrassUploadDetail::Reuse::Ranges, bucket.instances, bucket.instances - bucket.dirtyRecords.Count(), bucket.RecordStride(),
+				bucket.dirtyRecords.Prefix(), uint32_t(bucket.dirtyRecords.Ranges().size()));
 			residentRecordBytes += bytes;
-			break;
+			return true;
+		};
+		// Reserve source-matched allocations before unrelated new buckets can recycle them.
+		std::unordered_multimap<const Lifetime*, size_t> previousByOwner;
+		for (size_t i = 0; i < previousBuckets.size(); ++i) {
+			const auto& previous = previousBuckets[i];
+			if (previous.records && !previous.sources.empty() && previous.sources.front().lifetime)
+				previousByOwner.emplace(previous.sources.front().lifetime.get(), i);
 		}
-		if constexpr (Detailed)
-			if (!bucket.records)
-				probe.Record(GrassUploadDetail::Reuse::Unmatched, bucket.instances, 0, GrassPolicy::kRecordBytes);
+		for (auto& bucket : buckets) {
+			if (bucket.records || bucket.sources.empty())
+				continue;
+			const auto stride = SourceRecordStride(bucket);
+			const auto [begin, end] = previousByOwner.equal_range(bucket.sources.front().lifetime.get());
+			for (auto candidate = begin; candidate != end; ++candidate)
+				if (reuse(bucket, previousBuckets[candidate->second], stride))
+					break;
+		}
+		for (auto& bucket : buckets) {
+			if (bucket.records)
+				continue;
+			const auto stride = SourceRecordStride(bucket);
+			for (auto& previous : previousBuckets)
+				if (reuse(bucket, previous, stride))
+					break;
+			if constexpr (Detailed)
+				if (!bucket.records)
+					probe.Record(GrassUploadDetail::Reuse::Unmatched, bucket.instances, 0, GrassPolicy::kRecordBytes);
+		}
 	}
 	uint64_t dormantBytes = 0;
 	for (auto& previous : previousBuckets) {
@@ -3011,8 +3109,7 @@ bool GrassBucketRenderer::Impl::EnsureRecords(Bucket& bucket)
 {
 	if (!bucket.instances || bucket.instances > GrassPolicy::kMaxBatchInstances)
 		return false;
-	const bool compact = std::ranges::all_of(bucket.sources, [](const Source& source) { return source.compactRecords; });
-	const auto stride = compact ? GrassInstancePacking::kStride : GrassPolicy::kRecordBytes;
+	const auto stride = SourceRecordStride(bucket);
 	if (bucket.records && bucket.recordsCapacity >= bucket.instances && bucket.RecordStride() == stride)
 		return true;
 	const auto next = std::bit_ceil(bucket.instances);
@@ -3024,8 +3121,7 @@ bool GrassBucketRenderer::Impl::EnsureRecords(Bucket& bucket)
 	bucket.records->stride = stride;
 	recordLayoutDirty = true;
 	bucket.recordsCapacity = next;
-	bucket.recordsDirty = true;
-	bucket.dirtyFirstInstance = 0;
+	bucket.dirtyRecords = GrassRecordRanges::Dirty::Full(bucket.instances);
 	residentRecordBytes = residentRecordBytes - previous + bytes;
 	return true;
 }
@@ -3059,8 +3155,7 @@ void GrassBucketRenderer::Impl::BeginRecordTransfer(uint32_t bytes)
 	for (auto* collection : { &buckets, &dormantBuckets })
 		for (auto& bucket : *collection)
 			if (bucket.records) {
-				const auto count = bucket.recordsDirty ? bucket.dirtyFirstInstance : bucket.instances;
-				transfer->moves.push_back({ bucket.records, base, bucket.records->base == UINT32_MAX ? 0u : count * bucket.RecordStride() });
+				transfer->moves.push_back({ bucket.records, base, bucket.records->base == UINT32_MAX ? GrassRecordRanges::Dirty::Full(bucket.instances) : bucket.dirtyRecords });
 				base += bucket.RecordUnits();
 			}
 	winrt::com_ptr<ID3D11Device> device;
@@ -3111,22 +3206,29 @@ void GrassBucketRenderer::Impl::AdvanceRecordTransfer(uint32_t& budget)
 	CS_GPU_PASS("GrassOptimizations::MigrateRecords");
 	while (transfer.next < transfer.moves.size()) {
 		auto& move = transfer.moves[transfer.next];
-		if (move.allocation.use_count() > 1 && move.copied < move.bytes) {
-			if (!budget)
-				return;
-			const auto bytes = std::min(budget, move.bytes - move.copied);
-			const auto first = move.allocation->base * GrassInstancePacking::kStride + move.copied;
-			const D3D11_BOX box{ first, 0, 0, first + bytes, 1, 1 };
-			context->CopySubresourceRegion(transfer.replacement->resource.get(), 0,
-				move.destination * GrassInstancePacking::kStride + move.copied, 0, 0, recordPool->resource.get(), 0, &box);
-			move.copied += bytes;
-			budget -= bytes;
-			if (move.copied < move.bytes)
-				return;
+		while (move.allocation.use_count() > 1 && move.interval <= move.dirty.Ranges().size()) {
+			const auto clean = move.dirty.CleanRange(move.interval);
+			const auto length = clean.Count() * move.allocation->stride;
+			if (move.copied < length) {
+				if (!budget)
+					return;
+				const auto bytes = std::min(budget, length - move.copied);
+				const auto offset = clean.first * move.allocation->stride + move.copied;
+				const auto first = move.allocation->base * GrassInstancePacking::kStride + offset;
+				const D3D11_BOX box{ first, 0, 0, first + bytes, 1, 1 };
+				context->CopySubresourceRegion(transfer.replacement->resource.get(), 0,
+					move.destination * GrassInstancePacking::kStride + offset, 0, 0, recordPool->resource.get(), 0, &box);
+				move.copied += bytes;
+				budget -= bytes;
+				if (move.copied < length)
+					return;
+			}
+			++move.interval;
+			move.copied = 0;
 		}
 		++transfer.next;
 	}
-	// Publish addresses only after every retained prefix is ordered before its readers.
+	// Publish addresses only after all retained intervals are ordered before their readers.
 	for (const auto& move : transfer.moves) move.allocation->base = move.destination;
 	recordPool = std::move(transfer.replacement);
 	recordTransfer.reset();
@@ -3227,8 +3329,7 @@ void GrassBucketRenderer::Impl::PrepareRecordPool(uint32_t& budget)
 			for (auto& bucket : *collection)
 				if (bucket.records) {
 					bucket.records->base = UINT32_MAX;
-					bucket.recordsDirty = true;
-					bucket.dirtyFirstInstance = 0;
+					bucket.dirtyRecords = GrassRecordRanges::Dirty::Full(bucket.instances);
 				}
 	}
 	try {
@@ -4026,7 +4127,7 @@ void GrassBucketRenderer::Impl::UploadCulling()
 	uint64_t candidateIndexWork = 0, survivors = 0, groups = 0;
 	for (auto& bucket : buckets)
 		if (bucket.plan.prepared && !bucket.plan.empty) {
-			if (!recordPool || !bucket.records || bucket.records->base == UINT32_MAX || bucket.recordsDirty) {
+			if (!recordPool || !bucket.records || bucket.records->base == UINT32_MAX || !bucket.dirtyRecords.Empty()) {
 				bucket.plan.prepared = false;
 				continue;
 			}
@@ -4255,7 +4356,7 @@ void GrassBucketRenderer::Impl::UploadRecordsDetailed(uint32_t budget)
 		recordUploadCursor = uint32_t((index + 1) % buckets.size());
 		if (!bucket.plan.prepared || bucket.plan.empty || !bucket.records || bucket.records->base == UINT32_MAX)
 			continue;
-		if (!bucket.recordsDirty) {
+		if (bucket.dirtyRecords.Empty()) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			if (diagnostics.load(std::memory_order_relaxed))
 				++reusedRecordBuckets;
@@ -4263,48 +4364,59 @@ void GrassBucketRenderer::Impl::UploadRecordsDetailed(uint32_t budget)
 			continue;
 		}
 		const auto stride = bucket.RecordStride();
-		if (bucket.dirtyFirstInstance > bucket.instances ||
+		if (bucket.dirtyRecords.Total() != bucket.instances ||
 			uint64_t(bucket.records->base) * GrassInstancePacking::kStride + uint64_t(bucket.instances) * stride > recordPool->desc.ByteWidth)
 			throw std::length_error("Grass upload exceeds its retained range");
-		probe.Dirty(uint64_t(bucket.instances - bucket.dirtyFirstInstance) * stride);
-		const auto first = bucket.dirtyFirstInstance * stride;
-		const auto bytes = std::min(budget / stride, bucket.instances - bucket.dirtyFirstInstance) * stride;
-		if (!bytes)
+		const auto dirtyCount = bucket.dirtyRecords.Count();
+		probe.Dirty(uint64_t(dirtyCount) * stride);
+		const auto requested = std::min(budget / stride, dirtyCount);
+		if (!requested)
 			continue;
-		const auto end = first + bytes;
-		uint32_t offset = 0;
-		for (const auto& source : bucket.sources) {
-			for (const auto& group : source.groups) {
-				probe.Group();
-				const auto groupEnd = offset + group.count * stride;
-				const auto begin = std::max(offset, first);
-				const auto limit = std::min(groupEnd, end);
-				if (begin < limit) {
-					const auto count = limit - begin;
-					const auto destination = bucket.records->base * GrassInstancePacking::kStride + begin;
-					if (stride == GrassPolicy::kRecordBytes && group.buffer) {
-						copies.push_back({ group.buffer.get(), nullptr, begin - offset, destination, count });
-						probe.Planned(count, false);
+		const auto ranges = bucket.dirtyRecords.Ranges();
+		size_t range = 0;
+		uint32_t scheduled = 0;
+		for (RecordGroups groups(bucket); !groups.Done() && scheduled < requested; groups.Next()) {
+			probe.Group();
+			const auto& group = groups.Value();
+			const auto groupEnd = groups.End();
+			while (range < ranges.size() && scheduled < requested) {
+				const auto begin = std::max(groups.offset, ranges[range].first);
+				const auto limit = std::min(groupEnd, ranges[range].end);
+				if (begin >= limit)
+					break;
+				const auto count = std::min(limit - begin, requested - scheduled);
+				const auto bytes = count * stride;
+				const auto first = (begin - groups.offset) * stride;
+				const auto destination = bucket.records->base * GrassInstancePacking::kStride + begin * stride;
+				if (stride == GrassPolicy::kRecordBytes && group.buffer) {
+					copies.push_back({ group.buffer.get(), nullptr, first, destination, bytes });
+					probe.Planned(bytes, false);
+				} else {
+					const uint8_t* data;
+					if (stride == GrassInstancePacking::kStride) {
+						if (!group.compact || group.compact->size() < group.count)
+							throw std::length_error("Missing compact grass upload records");
+						data = reinterpret_cast<const uint8_t*>(group.compact->data());
 					} else {
-						const auto* data = stride == GrassInstancePacking::kStride ?
-						                       reinterpret_cast<const uint8_t*>(group.compact->data()) :
-						                       group.bytes->data();
-						copies.push_back({ recordUpload->buffer->resource.get(), data + begin - offset, stagingBytes, destination, count });
-						stagingBytes += count;
-						probe.Planned(count, true);
+						if (!group.bytes || group.bytes->size() < uint64_t(group.count) * stride)
+							throw std::length_error("Missing native grass upload records");
+						data = group.bytes->data();
 					}
+					copies.push_back({ recordUpload->buffer->resource.get(), data + first, stagingBytes, destination, bytes });
+					stagingBytes += bytes;
+					probe.Planned(bytes, true);
 				}
-				offset = groupEnd;
-				if (offset >= end)
+				scheduled += count;
+				if (begin + count == ranges[range].end)
+					++range;
+				if (begin + count == groupEnd)
 					break;
 			}
-			if (offset >= end)
-				break;
 		}
-		if (offset < end)
+		if (scheduled != requested)
 			throw std::length_error("Grass upload sources do not cover the reserved range");
-		progress.push_back({ &bucket, bytes / stride });
-		budget -= bytes;
+		progress.push_back({ &bucket, scheduled });
+		budget -= scheduled * stride;
 	}
 	if (stagingBytes) {
 		if (stagingBytes > RecordUpload::kPageBytes)
@@ -4362,9 +4474,8 @@ void GrassBucketRenderer::Impl::UploadRecordsDetailed(uint32_t budget)
 	probe.Step(GrassUploadDetail::Phase::Commit);
 	for (const auto& entry : progress) {
 		auto& bucket = *entry.bucket;
-		bucket.dirtyFirstInstance += entry.count;
-		bucket.recordsDirty = bucket.dirtyFirstInstance < bucket.instances;
-		if (!bucket.recordsDirty)
+		bucket.dirtyRecords.Consume(entry.count);
+		if (bucket.dirtyRecords.Empty())
 			probe.BucketCompleted();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		const auto bytes = entry.count * bucket.RecordStride();

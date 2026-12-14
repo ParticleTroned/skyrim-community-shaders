@@ -72,6 +72,14 @@ int main()
 	D::Publish(10);
 	const auto deferred = D::ToJson(D::Latest())["uploads"][0];
 	require(deferred["uploadPageDeferred"] == true && deferred["completedNormally"] == true && deferred["submittedBytes"] == 0);
+	{
+		D::RebuildProbe<true> ranges(11, 1);
+		ranges.Record(D::Reuse::Ranges, 100, 80, 16, 10, 2);
+	}
+	D::Publish(11);
+	const auto ranges = D::ToJson(D::Latest());
+	require(ranges["rangeBuckets"] == 1 && ranges["prefixBuckets"] == 0 && ranges["preservedInstances"] == 80 && ranges["dirtyRanges"] == 2);
+	require(ranges["reuseExamples"][0]["kind"] == "ranges" && ranges["reuseExamples"][0]["preservedPrefixInstances"] == 10);
 	D::SetEnabled(false);
 	require(!D::Latest());
 	D::SetEnabled(true);

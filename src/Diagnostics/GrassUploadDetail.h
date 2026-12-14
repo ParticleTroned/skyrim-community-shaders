@@ -24,12 +24,14 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 	{
 		Exact,
 		Prefix,
+		Ranges,
 		Unmatched
 	};
 	struct ReuseExample
 	{
 		std::uint32_t instances{}, preservedInstances{}, stride{};
 		Reuse kind{};
+		std::uint32_t prefixInstances{}, dirtyRanges{};
 	};
 	struct Upload
 	{
@@ -47,6 +49,7 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 		std::uint32_t frame{}, uploadCount{}, omittedUploads{}, reuseExampleCount{}, omittedReuseExamples{};
 		std::uint64_t generation{}, otherThreadObservations{}, timingAllocationFailures{};
 		std::uint64_t rebuilds{}, rebuiltBuckets{}, dirtyRebuiltBuckets{}, exactBuckets{}, prefixBuckets{}, zeroPrefixBuckets{}, unmatchedBuckets{};
+		std::uint64_t rangeBuckets{}, zeroReuseBuckets{}, dirtyRanges{};
 		std::uint64_t preservedInstances{}, preservedBytes{}, dirtyBytesAfterReuse{}, unmatchedBytesUpperBound{};
 		std::array<Upload, MaximumUploads> uploads{};
 		std::array<ReuseExample, MaximumReuseExamples> reuseExamples{};
@@ -57,7 +60,7 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 	inline void Publish(std::uint32_t frame) noexcept { Buffer::Publish(frame); }
 	inline std::shared_ptr<const Frame> Latest() noexcept { return Buffer::Latest(); }
 
-	/** Reuse counts describe retained prefixes, not proof that every dirty suffix is avoidable. */
+	/** Preserved counts include all clean intervals; prefix length is recorded separately. */
 	template <bool Detailed>
 	class RebuildProbe
 	{
@@ -74,10 +77,13 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 				}
 			}
 		}
-		void Record(Reuse kind, std::uint32_t instances, std::uint32_t preserved, std::uint32_t stride) noexcept
+		void Record(Reuse kind, std::uint32_t instances, std::uint32_t preserved, std::uint32_t stride,
+			std::uint32_t prefix = UINT32_MAX, std::uint32_t ranges = 0) noexcept
 		{
 			if constexpr (Detailed) {
-				if (!observation || preserved > instances)
+				if (prefix == UINT32_MAX)
+					prefix = preserved;
+				if (!observation || preserved > instances || prefix > preserved)
 					return;
 				auto& value = *observation;
 				if (kind == Reuse::Exact)
@@ -85,14 +91,18 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 				else if (kind == Reuse::Prefix) {
 					++value.prefixBuckets;
 					value.zeroPrefixBuckets += preserved == 0;
+				} else if (kind == Reuse::Ranges) {
+					++value.rangeBuckets;
+					value.zeroReuseBuckets += preserved == 0;
 				} else
 					++value.unmatchedBuckets;
 				value.preservedInstances += preserved;
+				value.dirtyRanges += ranges;
 				value.preservedBytes += std::uint64_t(preserved) * stride;
 				value.dirtyRebuiltBuckets += instances != preserved;
 				(kind == Reuse::Unmatched ? value.unmatchedBytesUpperBound : value.dirtyBytesAfterReuse) += std::uint64_t(instances - preserved) * stride;
 				if (value.reuseExampleCount < value.reuseExamples.size())
-					value.reuseExamples[value.reuseExampleCount++] = { instances, preserved, stride, kind };
+					value.reuseExamples[value.reuseExampleCount++] = { instances, preserved, stride, kind, prefix, ranges };
 				else
 					++value.omittedReuseExamples;
 			}

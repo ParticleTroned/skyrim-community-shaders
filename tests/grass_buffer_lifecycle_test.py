@@ -17,6 +17,8 @@ class GrassBufferLifecycleTests(unittest.TestCase):
     def test_production_allocations(self):
         source = (ROOT / "src/Features/GrassOptimizations/GrassBucketRenderer.cpp").read_text(encoding="utf-8")
         methods = "\n".join(block(source, signature) for signature in (
+            "template <bool Detailed>\nvoid GrassBucketRenderer::Impl::ReuseRecordBuffersDetailed(",
+            "void GrassBucketRenderer::Impl::ReuseRecordBuffers(",
             "bool GrassBucketRenderer::Impl::EnsureRecords(",
             "bool GrassBucketRenderer::Impl::MakeRecordRoom(",
             "bool GrassBucketRenderer::Impl::EnsureResult(",
@@ -27,18 +29,26 @@ class GrassBufferLifecycleTests(unittest.TestCase):
             "void GrassBucketRenderer::Impl::UploadRecords(",
             "void GrassBucketRenderer::Impl::PrepareCullBuffers(",
             "void GrassBucketRenderer::Impl::RetireCulling("))
+        helpers = "\n".join(block(source, signature) + (";" if signature.startswith("struct ") else "") for signature in (
+            "uint32_t SourceRecordStride(", "struct RecordContent", "RecordContent ContentOf(",
+            "struct RecordGroups", "size_t RecordLayoutHash(", "bool SameRecords(",
+            "GrassRecordRanges::Dirty ChangedRecordRanges("))
+
         fields = source[source.index('\tstruct RecordUpload\n'):source.index('\n#ifdef DEVBENCH_BRIDGE_ENABLED', source.index('\tstruct RecordUpload\n'))]
         driver = r'''
 #include "Features/GrassOptimizations/GrassPolicy.h"
 #include "Diagnostics/GrassUploadDetail.h"
 namespace GrassUploadDetail = CSX::ProfilerRecording::GrassUploadDetail;
 #include "Features/GrassOptimizations/GrassRecordLayout.h"
+#include "Features/GrassOptimizations/GrassRecordRanges.h"
 #include <iostream>
 #include <cstring>
 #include <functional>
 #include <future>
 #include <utility>
 #include <memory>
+#include <random>
+#include <unordered_map>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -125,12 +135,21 @@ auto RawBuffer(uint32_t bytes, uint32_t, uint32_t, const char* name, ID3D11Devic
 template<class T> auto Structured(uint32_t count, bool, bool, const char*) { return Allocate(count * uint32_t(sizeof(T))); }
 namespace GrassInstancePacking { constexpr uint32_t kStride = 16; }
 struct Group {
+    const void* identity = nullptr;
     struct { Buffer* value = nullptr; Buffer* get() const { return value; } explicit operator bool() const { return value; } } buffer;
     uint32_t count = 0;
     std::shared_ptr<std::vector<std::array<uint8_t, 16>>> compact;
     std::shared_ptr<std::vector<uint8_t>> bytes;
 };
-struct Source { bool compactRecords = false; std::vector<Group> groups; };
+struct Lifetime { std::atomic_bool alive{true}; };
+struct Source {
+    std::shared_ptr<Lifetime> lifetime = std::make_shared<Lifetime>();
+    const void* identity = lifetime.get();
+    uint64_t generation = 1;
+    bool compactRecords = false;
+    std::vector<Group> groups;
+};
+bool Compatible(const Source&, const Source&) { return true; }
 struct RecordAllocation { uint32_t base = UINT32_MAX, stride = 32; };
 struct CullResult { uint32_t capacity = 0, slots = 0; };
 struct CullBuffers {
@@ -144,11 +163,14 @@ struct Bucket {
     uint32_t RecordStride() const { return records ? records->stride : 32; }
     uint32_t RecordUnits() const { return recordsCapacity * RecordStride() / 16; }
     std::shared_ptr<RecordAllocation> records;
-    uint32_t recordsCapacity = 0, instances = 0, dirtyFirstInstance = 0;
-    bool recordsDirty = true;
+    uint32_t recordsCapacity = 0, instances = 0;
+    GrassRecordRanges::Dirty dirtyRecords;
     CullResult result;
     struct { bool prepared = true, empty = false; } plan;
+    struct { void Clear() {} } outcomes;
+    int culling = 0;
 };
+RECORD_HELPERS
 struct Copy { UINT source, destination, bytes; };
 struct Context {
     std::vector<Copy> copies;
@@ -191,6 +213,8 @@ struct GrassBucketRenderer { struct Impl {
     uint64_t uploadedRecordBuckets = 0, uploadedRecordBytes = 0, reusedRecordBuckets = 0;
     struct { uint64_t uploadedRecordBytes = 0; } frameWork;
     bool EnsureRecords(Bucket&);
+    void ReuseRecordBuffers(std::vector<Bucket>&);
+    template <bool Detailed> void ReuseRecordBuffersDetailed(std::vector<Bucket>&);
     bool MakeRecordRoom(uint64_t);
     bool EnsureResult(Bucket&, uint32_t, uint32_t);
     GrassPolicy::Settings frameSettings;
@@ -216,8 +240,180 @@ struct GrassBucketRenderer { struct Impl {
 PRODUCTION_METHODS
 void Require(bool value, const char* message) { if (!value) throw std::runtime_error(message); }
 void ResetProbe() { allocations = failAllocation = 0; Buffer::peakBytes = Buffer::aliveBytes; }
+Bucket OwnedBucket(uint32_t groups, uint32_t count) {
+    Bucket bucket; bucket.instances = groups * count; bucket.sources[0].compactRecords = true;
+    for (uint32_t index = 0; index < groups; ++index) {
+        Group group; group.count = count;
+        group.compact = std::make_shared<std::vector<std::array<uint8_t, 16>>>(count);
+        for (auto& record : *group.compact) record.fill(uint8_t(index + 1));
+        bucket.sources[0].groups.push_back(std::move(group));
+    }
+    return bucket;
+}
+void ChangeOwnedGroup(Bucket& bucket, size_t index, uint8_t value) {
+    auto& group = bucket.sources[0].groups[index];
+    group.compact = std::make_shared<std::vector<std::array<uint8_t, 16>>>(*group.compact);
+    for (auto& record : *group.compact) record.fill(value);
+    ++bucket.sources[0].generation;
+}
+void VerifyOwnedRecords(const GrassBucketRenderer::Impl& state) {
+    for (const auto& bucket : state.buckets) {
+        Require(bucket.dirtyRecords.Empty(), "Published bucket still has dirty intervals");
+        size_t offset = size_t(bucket.records->base) * 16;
+        for (const auto& source : bucket.sources) for (const auto& group : source.groups) {
+            Require(std::memcmp(state.recordPool->payload.data() + offset, group.compact->data(), size_t(group.count) * 16) == 0,
+                "Partial upload or migration lost unchanged records");
+            offset += size_t(group.count) * 16;
+        }
+    }
+}
+void TestRecordReuseAndMigration() {
+    for (uint32_t changed : {0u, 2048u, 4095u}) {
+        GrassBucketRenderer::Impl state; state.buckets.push_back(OwnedBucket(4096, 64));
+        Require(state.EnsureRecords(state.buckets[0]), "Reuse reservation failed");
+        state.DrainRecords(); state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
+        auto previous = state.buckets[0], next = previous;
+        ++next.sources[0].generation;
+        Require(SameRecords(next, previous) && RecordLayoutHash(next) == RecordLayoutHash(previous) &&
+            ChangedRecordRanges(next, previous).Empty(), "Generation-only replacement lost immutable records");
+        next.sources[0].lifetime = std::make_shared<Lifetime>();
+        Require(!SameRecords(next, previous) && ChangedRecordRanges(next, previous).Count() == next.instances,
+            "Reused source address retained a previous owner's records");
+        next = previous; ChangeOwnedGroup(next, changed, 177);
+        next.dirtyRecords = ChangedRecordRanges(next, previous);
+        Require(!SameRecords(next, previous) && next.dirtyRecords.Count() == 64 &&
+            next.dirtyRecords.Prefix() == changed * 64, "One changed group invalidated unrelated records");
+        std::vector<Bucket> candidates{previous};
+        state.buckets[0] = next; state.buckets[0].records.reset(); state.residentRecordBytes = 0;
+        state.ReuseRecordBuffers(candidates);
+        Require(state.buckets[0].records && !candidates[0].records && state.buckets[0].dirtyRecords.Count() == 64,
+            "Allocation reuse did not apply the group-range plan");
+        state.UploadRecords(16);
+        Require(state.buckets[0].dirtyRecords.Count() == 63, "Partial upload did not consume exactly one record");
+        state.buckets.push_back(OwnedBucket(1, 1));
+        Require(state.EnsureRecords(state.buckets[1]), "Reuse migration reservation failed");
+        uint32_t budget = GrassPolicy::kRecordMaintenanceBytes; state.PrepareRecordPool(budget);
+        Require(bool(state.recordTransfer), "Clean-island migration was not exercised");
+        previous = state.buckets[0]; next = previous; ChangeOwnedGroup(next, (changed + 2048) % 4096, 233);
+        next.dirtyRecords = ChangedRecordRanges(next, previous); state.buckets[0] = next;
+        Require(next.dirtyRecords.Count() == 127, "Rebuild lost prior unfinished upload intervals");
+        state.DrainRecords(); state.UploadRecords(4096); VerifyOwnedRecords(state);
+
+        previous = state.buckets[0]; next = previous;
+        std::swap(next.sources[0].groups.front(), next.sources[0].groups.back());
+        Require(ChangedRecordRanges(next, previous).Count() == 128, "Reordering retained misplaced records");
+        next = previous; next.sources[0].groups.erase(next.sources[0].groups.begin() + 2048); next.instances -= 64;
+        Require(ChangedRecordRanges(next, previous).Count() == 2047 * 64, "Removal retained a shifted suffix");
+        next = previous; next.sources[0].compactRecords = false;
+        Require(ChangedRecordRanges(next, previous).Count() == next.instances, "Record format change reused encoded bytes");
+    }
+    GrassBucketRenderer::Impl state; state.buckets.push_back(OwnedBucket(1, 128));
+    Require(state.EnsureRecords(state.buckets[0]), "Multi-interval group reservation failed");
+    state.DrainRecords(); state.UploadRecords(4096);
+    auto& bucket = state.buckets[0];
+    bucket.dirtyRecords.Add(1, 2); bucket.dirtyRecords.Add(100, 101);
+    state.UploadRecords(16); Require(bucket.dirtyRecords.Count() == 1 && bucket.dirtyRecords.Prefix() == 100,
+        "Upload budget jumped over a pending interval");
+    state.UploadRecords(16); VerifyOwnedRecords(state);
+}
+void TestDirtyRanges() {
+    GrassRecordRanges::Dirty dirty(10000);
+    for (uint32_t i = 0; i < 130; i += 2) dirty.Add(i, i + 1);
+    Require(dirty.Ranges().size() == 1 && dirty.Count() == dirty.Total(), "Fragmentation exceeded its bound");
+    dirty.Consume(0); Require(dirty.Count() == 10000, "Empty progress discarded pending records");
+    dirty.Consume(10000); Require(dirty.Empty() && dirty.CleanRange(0).Count() == 10000, "Clean range accounting failed");
+    dirty.Add(10, 20); dirty.Add(30, 40, 10);
+    Require(dirty.Ranges().size() == 1 && dirty.Count() == 30 && dirty.Prefix() == 10,
+        "Nearby dirty intervals were not coalesced");
+    bool rejected = false;
+    try { dirty.Consume(31); } catch (const std::length_error&) { rejected = true; }
+    Require(rejected && dirty.Count() == 30, "Invalid upload progress changed retained state");
+}
+void TestRebuildDuringUploads() {
+    GrassBucketRenderer::Impl state; state.buckets.push_back(OwnedBucket(256, 64));
+    Require(state.EnsureRecords(state.buckets[0]), "Repeated rebuild reservation failed");
+    state.DrainRecords(); state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
+    std::mt19937 random(0x47524153);
+    for (uint32_t revision = 0; revision < 2000; ++revision) {
+        const auto previous = state.buckets[0]; auto next = previous;
+        auto& groups = next.sources[0].groups;
+        ChangeOwnedGroup(next, random() % groups.size(), uint8_t(random()));
+        if (revision % 5 == 0) std::swap(groups.front(), groups.back());
+        if (revision % 11 == 0 && groups.size() > 128) {
+            groups.erase(groups.begin() + random() % groups.size()); next.instances -= 64;
+        } else if (revision % 13 == 0 && groups.size() < 256) {
+            groups.push_back(OwnedBucket(1, 64).sources[0].groups[0]); next.instances += 64;
+        }
+        next.dirtyRecords = ChangedRecordRanges(next, previous); state.buckets[0] = std::move(next);
+        ++state.frame; state.UploadRecords(revision % 50 ? 16 * (1 + random() % 32) : GrassPolicy::kRecordMaintenanceBytes);
+        const auto& current = state.buckets[0]; std::vector<uint8_t> expected(size_t(current.instances) * 16);
+        size_t offset = 0;
+        for (const auto& group : current.sources[0].groups) {
+            std::memcpy(expected.data() + offset, group.compact->data(), size_t(group.count) * 16); offset += size_t(group.count) * 16;
+        }
+        for (uint32_t index = 0; index <= current.dirtyRecords.Ranges().size(); ++index) {
+            const auto clean = current.dirtyRecords.CleanRange(index);
+            Require(std::memcmp(state.recordPool->payload.data() + size_t(current.records->base + clean.first) * 16,
+                expected.data() + size_t(clean.first) * 16, size_t(clean.Count()) * 16) == 0,
+                "Rebuild published stale or shifted records during a partial upload");
+        }
+    }
+    state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes); VerifyOwnedRecords(state);
+}
+void TestNativeRecordIdentity() {
+    GrassBucketRenderer::Impl state; state.buckets.push_back(OwnedBucket(2, 64));
+    auto& bucket = state.buckets[0]; bucket.sources[0].compactRecords = false;
+    for (auto& group : bucket.sources[0].groups) {
+        group.bytes = std::make_shared<std::vector<uint8_t>>(size_t(group.count) * 32, uint8_t{19}); group.compact.reset();
+    }
+    Require(state.EnsureRecords(bucket), "Native reuse reservation failed");
+    state.DrainRecords(); state.UploadRecords(4096);
+    auto next = bucket; ++next.sources[0].generation;
+    Require(SameRecords(next, bucket) && ChangedRecordRanges(next, bucket).Empty(), "Owned native records lost cross-generation reuse");
+    next.sources[0].groups[1].bytes = std::make_shared<std::vector<uint8_t>>(64 * 32, uint8_t{37});
+    Require(ChangedRecordRanges(next, bucket).Count() == 64, "Native byte snapshot replacement was missed");
+    Buffer native(64 * 32);
+    for (auto& group : bucket.sources[0].groups) { group.buffer.value = &native; group.identity = &native; }
+    next = bucket; ++next.sources[0].generation;
+    Require(!SameRecords(next, bucket) && ChangedRecordRanges(next, bucket).Count() == bucket.instances,
+        "Mutable native buffer retained stale cross-generation content");
+    next = bucket;
+    Require(SameRecords(next, bucket), "Unchanged native buffers unnecessarily lost reuse");
+}
+void TestReorderedBucketReuse() {
+    for (bool insertNew : {false, true}) {
+        GrassBucketRenderer::Impl state;
+        state.buckets = {OwnedBucket(64, 64), OwnedBucket(64, 64)};
+        for (auto& bucket : state.buckets) Require(state.EnsureRecords(bucket), "Reordered bucket reservation failed");
+        state.DrainRecords(); state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
+        auto previous = state.buckets;
+        std::swap(state.buckets[0], state.buckets[1]);
+        for (auto& bucket : state.buckets) {
+            ChangeOwnedGroup(bucket, 32, 73); bucket.records.reset();
+        }
+        if (insertNew) state.buckets.insert(state.buckets.begin(), OwnedBucket(1, 1));
+        state.residentRecordBytes = 0;
+        const auto first = previous[1].records, second = previous[0].records;
+        state.ReuseRecordBuffers(previous);
+        const size_t offset = size_t(insertNew);
+        Require(state.buckets[offset].records == first && state.buckets[offset + 1].records == second &&
+            state.buckets[offset].dirtyRecords.Count() == 64 && state.buckets[offset + 1].dirtyRecords.Count() == 64,
+            "Reordered compatible buckets discarded their own unchanged records");
+        if (insertNew) {
+            Require(!state.buckets[0].records, "New bucket stole records from a reusable source");
+            Require(state.EnsureRecords(state.buckets[0]), "New source reservation failed");
+            state.DrainRecords();
+        }
+        state.context->copies.clear();
+        state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes); VerifyOwnedRecords(state);
+        uint32_t uploaded = 0; for (const auto& copy : state.context->copies) uploaded += copy.bytes;
+        Require(uploaded == 2048 + (insertNew ? 16u : 0u), "Reordered buckets re-uploaded unchanged records");
+    }
+}
 int main() {
     try {
+        TestReorderedBucketReuse();
+        TestRecordReuseAndMigration(); TestDirtyRanges(); TestRebuildDuringUploads(); TestNativeRecordIdentity(); ResetProbe();
         {
             const std::array<GrassRecordLayout::Range, 2> gaps{{{0, 10}, {20, 6}}};
             const std::array<uint32_t, 2> sizes{6, 10};
@@ -243,8 +439,8 @@ int main() {
             state.DrainRecords();
             Require(state.buckets[0].records->base == 0 && state.buckets[1].records->base == 256,
                 "Pool did not assign disjoint capacity ranges");
-            state.buckets[0].recordsDirty = false;
-            state.buckets[1].dirtyFirstInstance = 32;
+            state.buckets[0].dirtyRecords = GrassRecordRanges::Dirty(state.buckets[0].instances);
+            state.buckets[1].dirtyRecords.Consume(32);
             auto* retained = state.recordPool.get();
             ResetProbe();
             for (unsigned i = 0; i < 1000; ++i) state.DrainRecords();
@@ -262,7 +458,7 @@ int main() {
             Require(state.context->copies.size() == 2 && state.context->copies[0].bytes == 65 * 32 &&
                 state.context->copies[1].bytes == 32 * 32 && state.buckets.back().records->base == 512,
                 "Pool relocation did not preserve exactly the clean prefixes");
-            Require(state.buckets[1].recordsDirty && state.buckets[1].dirtyFirstInstance == 32,
+            Require(!state.buckets[1].dirtyRecords.Empty() && state.buckets[1].dirtyRecords.Prefix() == 32,
                 "Relocation lost the dirty upload suffix");
             const auto copies = state.context->copies.size();
             state.residentRecordBytes -= state.buckets.front().recordsCapacity * GrassPolicy::kRecordBytes;
@@ -271,7 +467,7 @@ int main() {
             Require(state.EnsureRecords(state.buckets.back()), "Gap reuse reservation failed");
             ResetProbe(); state.DrainRecords();
             Require(!allocations && state.context->copies.size() == copies && state.buckets.back().records->base == 0 &&
-                    state.buckets.back().recordsDirty && state.buckets.back().dirtyFirstInstance == 0,
+                    !state.buckets.back().dirtyRecords.Empty() && state.buckets.back().dirtyRecords.Prefix() == 0,
                 "Streaming gap reuse reallocated, copied retained records, or lost the new upload");
         }
         {
@@ -283,7 +479,7 @@ int main() {
             state.DrainRecords();
             Require(state.residentRecordBytes == 48 && state.buckets[1].records->base == 1,
                 "Mixed pool lost its 16-byte allocation units");
-            for (auto& bucket : state.buckets) bucket.recordsDirty = false;
+            for (auto& bucket : state.buckets) bucket.dirtyRecords = GrassRecordRanges::Dirty(bucket.instances);
             state.buckets.emplace_back(); state.buckets.back().instances = 1;
             Require(state.EnsureRecords(state.buckets.back()), "Mixed growth reservation failed");
             state.DrainRecords();
@@ -292,7 +488,7 @@ int main() {
                 "Mixed relocation changed a source stride");
             state.buckets[0].sources[0].compactRecords = false;
             Require(state.EnsureRecords(state.buckets[0]) && state.residentRecordBytes == 96 &&
-                state.buckets[0].recordsDirty && !state.buckets[0].dirtyFirstInstance,
+                !state.buckets[0].dirtyRecords.Empty() && !state.buckets[0].dirtyRecords.Prefix(),
                 "Compact-to-raw transition reused encoded records");
             state.DrainRecords();
             state.buckets[0].sources[0].compactRecords = true;
@@ -307,12 +503,12 @@ int main() {
                 bucket.instances = GrassPolicy::kMaxBatchInstances;
                 Require(state.EnsureRecords(bucket), "Large reservation failed");
             }
-            state.DrainRecords(); state.buckets[0].recordsDirty = false;
+            state.DrainRecords(); state.buckets[0].dirtyRecords = GrassRecordRanges::Dirty(state.buckets[0].instances);
             state.buckets.emplace_back(); state.buckets.back().instances = 1;
             Require(state.EnsureRecords(state.buckets.back()), "Pressure reservation failed");
             ResetProbe(); state.DrainRecords();
-            Require(Buffer::peakBytes <= GrassPolicy::kMaxResidentRecordBytes + GrassPolicy::kRecordUploadRingBytes && state.buckets[0].recordsDirty &&
-                state.buckets[0].dirtyFirstInstance == 0, "Pressure rebuild exceeded budget or retained discarded data");
+            Require(Buffer::peakBytes <= GrassPolicy::kMaxResidentRecordBytes + GrassPolicy::kRecordUploadRingBytes && !state.buckets[0].dirtyRecords.Empty() &&
+                state.buckets[0].dirtyRecords.Prefix() == 0, "Pressure rebuild exceeded budget or retained discarded data");
             state.dormantBuckets.push_back(std::move(state.buckets[0])); state.buckets.erase(state.buckets.begin());
             Require(state.MakeRecordRoom(70 * MiB) && state.dormantBuckets.empty(),
                 "Dormant reservations prevented active growth");
@@ -325,7 +521,7 @@ int main() {
                 Require(state.EnsureRecords(bucket), "Migration reservation failed");
             }
             state.DrainRecords();
-            for (auto& bucket : state.buckets) bucket.recordsDirty = false;
+            for (auto& bucket : state.buckets) bucket.dirtyRecords = GrassRecordRanges::Dirty(bucket.instances);
             auto* old = state.recordPool.get();
             std::fill(old->payload.begin(), old->payload.end(), uint8_t{91});
             state.buckets.emplace_back(); state.buckets.back().instances = 1;
@@ -335,7 +531,7 @@ int main() {
             Require(state.recordTransfer && state.recordPool.get() == old &&
                 state.buckets.back().records->base == UINT32_MAX, "Pending allocation changed visible storage");
             // Rebuilding a retained prefix may invalidate its suffix while migration is pending.
-            state.buckets.front().recordsDirty = true; state.buckets.front().dirtyFirstInstance = 100;
+            state.buckets.front().dirtyRecords = GrassRecordRanges::Dirty::Full(state.buckets.front().instances); state.buckets.front().dirtyRecords.Consume(100);
             std::swap(state.buckets[0], state.buckets[1]);
             state.buckets.emplace_back(); state.buckets.back().instances = 1;
             Require(state.EnsureRecords(state.buckets.back()), "Concurrent reservation failed");
@@ -353,7 +549,7 @@ int main() {
             } while (state.recordTransfer && frames < 10);
             Require(frames == 4 && !state.recordTransfer && state.buckets.back().records->base == UINT32_MAX,
                 "Migration restarted on rebuild or published an unplanned allocation");
-            Require(state.buckets[1].recordsDirty && state.buckets[1].dirtyFirstInstance == 100,
+            Require(!state.buckets[1].dirtyRecords.Empty() && state.buckets[1].dirtyRecords.Prefix() == 100,
                 "Migration published a stale clean suffix");
             Require(state.recordPool->payload[100] == 91, "Migration changed retained record bytes");
             state.DrainRecords();
@@ -376,10 +572,10 @@ int main() {
             GrassUploadDetail::SetEnabled(true);
             for (unsigned frame = 0; frame < 5; ++frame) {
                 state.frame = frame;
-                bucket.recordsDirty = true; bucket.dirtyFirstInstance = 0;
+                bucket.dirtyRecords = GrassRecordRanges::Dirty::Full(bucket.instances); bucket.dirtyRecords.Consume(0);
                 const auto previous = state.context->copies.size();
                 state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
-                Require(!bucket.recordsDirty && state.context->copies.size() == previous + 1,
+                Require(bucket.dirtyRecords.Empty() && state.context->copies.size() == previous + 1,
                     "Adjacent CPU groups did not coalesce into one copy");
                 GrassUploadDetail::Publish(frame);
                 const auto observation = GrassUploadDetail::Latest();
@@ -397,7 +593,7 @@ int main() {
             const auto polls = state.context->queryPolls;
             state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
             Require(state.context->queryPolls == polls, "Clean records polled upload retirement");
-            bucket.recordsDirty = true; bucket.dirtyFirstInstance = 0;
+            bucket.dirtyRecords = GrassRecordRanges::Dirty::Full(bucket.instances); bucket.dirtyRecords.Consume(0);
             const auto page = state.recordUpload->next;
             auto* completion = state.recordUpload->completion[page].get(); completion->ready = false;
             const auto maps = state.context->mapModes.size(), copies = state.context->copies.size();
@@ -406,12 +602,12 @@ int main() {
             const auto& deferred = GrassUploadDetail::Latest()->uploads[0];
             Require(deferred.pageDeferred && deferred.completed && !deferred.maps && !deferred.submittedBytes &&
                 state.context->queryPolls == polls + 1 && state.context->mapModes.size() == maps && state.context->copies.size() == copies &&
-                state.recordUpload->next == page && bucket.recordsDirty && !bucket.dirtyFirstInstance,
+                state.recordUpload->next == page && !bucket.dirtyRecords.Empty() && !bucket.dirtyRecords.Prefix(),
                 "Busy upload page was overwritten or upload progress was committed");
             completion->ready = true; state.context->failQuery = true;
             bool queryFailed = false;
             try { state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes); } catch (const std::runtime_error&) { queryFailed = true; }
-            Require(queryFailed && state.recordUpload->pending[page] && bucket.recordsDirty,
+            Require(queryFailed && state.recordUpload->pending[page] && !bucket.dirtyRecords.Empty(),
                 "Failed retirement query released an in-flight upload page");
             state.context->failQuery = false; state.context->failMap = true;
             bool failed = false;
@@ -423,7 +619,7 @@ int main() {
                 failure.plannedCpuBytes == 4 * MiB && failure.mapAttempts == 1 && failure.maps == 0 && failure.mapResult == -1 &&
                 failure.interruptedPhase == GrassUploadDetail::Phase::Map, "Failed map reported completed upload or lost failure evidence");
             GrassUploadDetail::SetEnabled(false);
-            Require(failed && bucket.recordsDirty && bucket.dirtyFirstInstance == 0,
+            Require(failed && !bucket.dirtyRecords.Empty() && bucket.dirtyRecords.Prefix() == 0,
                 "Failed staging map published unwritten records");
         }
         {
@@ -461,12 +657,12 @@ int main() {
                 partial->uploads[0].submittedBytes == 4 * MiB && partial->uploads[0].dirtyBytes == 8 * MiB,
                 "GPU-source upload reported CPU staging or confused budget completion with bucket completion");
             GrassUploadDetail::SetEnabled(false);
-            Require(raw.recordsDirty && raw.dirtyFirstInstance == raw.instances / 2 && compact.recordsDirty,
+            Require(!raw.dirtyRecords.Empty() && raw.dirtyRecords.Prefix() == raw.instances / 2 && !compact.dirtyRecords.Empty(),
                 "Large GPU source was not split at the budget boundary");
             state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
-            Require(!compact.recordsDirty && raw.recordsDirty, "Large first bucket starved the next bucket");
+            Require(compact.dirtyRecords.Empty() && !raw.dirtyRecords.Empty(), "Large first bucket starved the next bucket");
             state.UploadRecords(GrassPolicy::kRecordMaintenanceBytes);
-            Require(!raw.recordsDirty && state.recordPool->payload[8 * MiB - 1] == 33,
+            Require(raw.dirtyRecords.Empty() && state.recordPool->payload[8 * MiB - 1] == 33,
                 "Partial GPU source did not resume at the correct byte offset");
         }
         for (unsigned failure = 1; failure <= 3; ++failure) {
@@ -526,7 +722,7 @@ int main() {
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }
-'''.replace("PRODUCTION_METHODS", methods).replace("RECORD_FIELDS", fields)
+'''.replace("PRODUCTION_METHODS", methods).replace("RECORD_FIELDS", fields).replace("RECORD_HELPERS", helpers)
         self.compile_and_run(driver)
 
     def compile_and_run(self, driver):

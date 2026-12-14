@@ -5,7 +5,7 @@
 
 namespace CSX::ProfilerRecording::GrassUploadDetail
 {
-	inline constexpr const char* Coverage = "Owner render-thread grass record uploads and batch reuse, keyed by engine frame and capture generation. Planned bytes describe copy ranges; stagedBytes counts completed CPU copies. Submitted bytes/commands are API submissions, not confirmed GPU completion. Dirty bytes cover visited prepared buckets and may omit later buckets after the byte budget is exhausted. Rebuild counts include each rebuild invocation; dirtyBytesAfterReuse describes retained allocations, not bytes uploaded that frame. Unmatched sizes are a separate native-record upper bound with unknown final stride. Preserved prefixes do not identify unchanged groups later in a dirty suffix. CPU phases include instrumentation and driver-call wall time, not isolated GPU waiting. Upload timings reuse the existing pass and overlap its totals. Allocation/migration work occurs outside UploadRecords. Missing timings remain unavailable or pending; zero observations does not establish that GO was enabled.";
+	inline constexpr const char* Coverage = "Owner render-thread grass record uploads and batch reuse, keyed by engine frame and capture generation. Planned bytes describe copy ranges; stagedBytes counts completed CPU copies. Submitted bytes/commands are API submissions, not confirmed GPU completion. Dirty bytes cover visited prepared buckets and may omit later buckets after the byte budget is exhausted. Rebuild counts include each rebuild invocation; dirtyBytesAfterReuse describes retained allocations, not bytes uploaded that frame. Unmatched sizes are a separate native-record upper bound with unknown final stride. Preserved counts include clean intervals after changed groups; preservedPrefixInstances reports only the initial clean prefix. Dirty ranges may include nearby unchanged records to limit copy commands. CPU phases include instrumentation and driver-call wall time, not isolated GPU waiting. Upload timings reuse the existing pass and overlap its totals. Allocation/migration work occurs outside UploadRecords. Missing timings remain unavailable or pending; zero observations does not establish that GO was enabled.";
 	inline nlohmann::json ToJson(const std::shared_ptr<const Frame>& frame)
 	{
 		using Json = nlohmann::json;
@@ -34,8 +34,10 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 		for (std::size_t i = 0; i < frame->reuseExampleCount; ++i) {
 			const auto& example = frame->reuseExamples[i];
 			examples.push_back({ { "kind", example.kind == Reuse::Exact ? "exact" : example.kind == Reuse::Prefix ? "prefix" :
+																				example.kind == Reuse::Ranges     ? "ranges" :
 																													"unmatched" },
 				{ "instances", example.instances }, { "preservedInstances", example.preservedInstances },
+				{ "preservedPrefixInstances", example.prefixInstances }, { "dirtyRanges", example.dirtyRanges },
 				{ "strideBytes", example.kind != Reuse::Unmatched ? Json(example.stride) : Json(nullptr) },
 				{ "strideUpperBoundBytes", example.stride } });
 		}
@@ -44,6 +46,7 @@ namespace CSX::ProfilerRecording::GrassUploadDetail
 			{ "omittedUploads", frame->omittedUploads }, { "uploads", std::move(uploads) },
 			{ "rebuilds", frame->rebuilds }, { "rebuiltBuckets", frame->rebuiltBuckets }, { "dirtyRebuiltBuckets", frame->dirtyRebuiltBuckets }, { "exactBuckets", frame->exactBuckets },
 			{ "prefixBuckets", frame->prefixBuckets }, { "zeroPrefixBuckets", frame->zeroPrefixBuckets }, { "unmatchedBuckets", frame->unmatchedBuckets },
+			{ "rangeBuckets", frame->rangeBuckets }, { "zeroReuseBuckets", frame->zeroReuseBuckets }, { "dirtyRanges", frame->dirtyRanges },
 			{ "preservedInstances", frame->preservedInstances }, { "preservedBytes", frame->preservedBytes },
 			{ "dirtyBytesAfterReuse", frame->dirtyBytesAfterReuse }, { "unmatchedBytesUpperBound", frame->unmatchedBytesUpperBound },
 			{ "reuseExamples", std::move(examples) }, { "omittedReuseExamples", frame->omittedReuseExamples } };

@@ -2230,63 +2230,45 @@ float3 ApplyWetnessCubemapClarity(float3 wetCubemapIrradiance, float postRainBle
 	return wetCubemapIrradiance;
 }
 
+float3 GetWetnessCubemapContribution(
+	float2 screenUV,
+	float3 wetIndirectNormal,
+	float3 vertexNormal,
+	float3 viewDirection,
+	float waterRoughnessSpecular,
+	float3 wetnessReflectance,
+	float postRainBlend,
+	float postRainCubemapGlareReductionFromClarity
 #				if defined(SKYLIGHTING)
-float3 GetWetnessCubemapContribution(
-	float2 screenUV,
-	float3 wetIndirectNormal,
-	float3 vertexNormal,
-	float3 viewDirection,
-	float waterRoughnessSpecular,
-	float3 wetnessReflectance,
-	float postRainBlend,
-	float postRainCubemapGlareReductionFromClarity,
+	,
 	sh2 skylightingSH,
-	float skylightingFadeOut)
-{
-	if (!any(wetnessReflectance > 0.0)) {
-		return 0.0;
-	}
-
-	float3 wetCubemapSampleDirection = reflect(-viewDirection, wetIndirectNormal);
-	float3 wetCubemapIrradiance = SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradianceBiased(
-		screenUV,
-		wetIndirectNormal,
-		vertexNormal,
-		viewDirection,
-		waterRoughnessSpecular,
-		wetCubemapSampleDirection,
-		skylightingSH,
-		skylightingFadeOut));
-	wetCubemapIrradiance = ApplyWetnessCubemapClarity(wetCubemapIrradiance, postRainBlend, postRainCubemapGlareReductionFromClarity);
-	return wetnessReflectance * wetCubemapIrradiance;
-}
-#				else
-float3 GetWetnessCubemapContribution(
-	float2 screenUV,
-	float3 wetIndirectNormal,
-	float3 vertexNormal,
-	float3 viewDirection,
-	float waterRoughnessSpecular,
-	float3 wetnessReflectance,
-	float postRainBlend,
-	float postRainCubemapGlareReductionFromClarity)
-{
-	if (!any(wetnessReflectance > 0.0)) {
-		return 0.0;
-	}
-
-	float3 wetCubemapSampleDirection = reflect(-viewDirection, wetIndirectNormal);
-	float3 wetCubemapIrradiance = SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradianceBiased(
-		screenUV,
-		wetIndirectNormal,
-		vertexNormal,
-		viewDirection,
-		waterRoughnessSpecular,
-		wetCubemapSampleDirection));
-	wetCubemapIrradiance = ApplyWetnessCubemapClarity(wetCubemapIrradiance, postRainBlend, postRainCubemapGlareReductionFromClarity);
-	return wetnessReflectance * wetCubemapIrradiance;
-}
+	float skylightingFadeOut
 #				endif
+)
+{
+	// A single initialized return avoids broken early-return codegen in unoptimized forward shaders.
+	float3 contribution = 0.0;
+	[branch] if (any(wetnessReflectance > 0.0))
+	{
+		float3 wetCubemapSampleDirection = reflect(-viewDirection, wetIndirectNormal);
+		float3 wetCubemapIrradiance = SanitizeFloat3(DynamicCubemaps::GetDynamicCubemapSpecularIrradianceBiased(
+			screenUV,
+			wetIndirectNormal,
+			vertexNormal,
+			viewDirection,
+			waterRoughnessSpecular,
+			wetCubemapSampleDirection
+#				if defined(SKYLIGHTING)
+			,
+			skylightingSH,
+			skylightingFadeOut
+#				endif
+			));
+		wetCubemapIrradiance = ApplyWetnessCubemapClarity(wetCubemapIrradiance, postRainBlend, postRainCubemapGlareReductionFromClarity);
+		contribution = wetnessReflectance * wetCubemapIrradiance;
+	}
+	return contribution;
+}
 #			endif
 #		endif
 

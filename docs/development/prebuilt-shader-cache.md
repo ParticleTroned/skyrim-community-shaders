@@ -879,10 +879,11 @@ canonical record identities, runtime and ABI validation remain required.
 Installer descriptions reflect the selected coverage. Defaults and release
 workflows continue to require both Water compatibility variants.
 
-This option controls cache coverage. To omit the Horizon Fix feature itself,
-configure the core AIO with `-DAIO_EXCLUDED_FEATURE_PACKAGES=HorizonFix` before
-staging it. The universal DLL remains unchanged; without the feature INI,
-its Horizon Fix integration stays unloaded.
+This option controls cache coverage only. AIO, core-package and deployment
+outputs always retain `Shaders/Features/HorizonFix.ini`, including when
+`HorizonFix` appears in `AIO_EXCLUDED_FEATURE_PACKAGES`. The integration
+activates only when the companion `HorizonFix.dll` is detected. With a
+standard-only cache, missing Horizon Fix permutations compile on demand.
 
 ## CI and release workflow
 

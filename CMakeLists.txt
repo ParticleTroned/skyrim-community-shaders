@@ -796,13 +796,17 @@ if(_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE)
                 REMOVE_ITEM _UNMATCHED_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE
                 "${_feature_dir_name}"
             )
-            message(
-                STATUS
-                "Excluding feature from AIO/package outputs: ${_feature_dir_name}"
-            )
-        else()
-            list(APPEND _VISIBLE_FEATURE_PATHS "${_fpath}")
+            # The integration detects its companion plugin at runtime.
+            if(NOT _feature_dir_name STREQUAL "HorizonFix")
+                message(
+                    STATUS
+                    "Excluding feature from AIO/package outputs: ${_feature_dir_name}"
+                )
+                continue()
+            endif()
+            message(STATUS "Retaining required HorizonFix feature metadata")
         endif()
+        list(APPEND _VISIBLE_FEATURE_PATHS "${_fpath}")
     endforeach()
     set(FEATURE_PATHS "${_VISIBLE_FEATURE_PATHS}")
     foreach(

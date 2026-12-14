@@ -14,7 +14,8 @@ namespace DepthOrder
 	float Far() { return Reversed ? 0.0 : 1.0; }
 	bool IsNormalizedDepth(float value)
 	{
-		return isfinite(value) && value >= 0.0 && value <= 1.0;
+		// Ordered range comparisons reject NaN and both infinities.
+		return value >= 0.0 && value <= 1.0;
 	}
 	/** Finite scene depth includes the near endpoint and excludes the cleared far endpoint. */
 	bool IsSceneDepth(float value)

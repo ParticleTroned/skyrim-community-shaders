@@ -24,6 +24,7 @@ namespace
 	using ComPtr = Microsoft::WRL::ComPtr<T>;
 	using Pixel = std::array<float, 4>;
 	constexpr unsigned capacity = 1024;
+	constexpr unsigned clusterCapacity = 17 * 17 * 5;
 	std::uint64_t comparisons = 0, unequal = 0;
 	float maximumRelativeError = 0;
 
@@ -49,7 +50,7 @@ namespace
 		macros.push_back({ nullptr, nullptr });
 		ComPtr<ID3DBlob> code, errors;
 		const auto result = D3DCompileFromFile(path, macros.data(), &includes, "main", compute ? "cs_5_0" : "ps_5_0",
-			D3DCOMPILE_ENABLE_STRICTNESS | (compute ? 0 : D3DCOMPILE_WARNINGS_ARE_ERRORS) | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
 			0, code.GetAddressOf(), errors.GetAddressOf());
 		if (errors)
 			std::cerr << static_cast<const char*>(errors->GetBufferPointer());
@@ -109,8 +110,8 @@ namespace
 
 		Fixture(ID3D11Device* a_device, ID3D11DeviceContext* a_context, bool vr, bool reference) :
 			device(a_device), context(a_context), lights(device, sizeof(Light), capacity),
-			clusters(device, 32, 17), indices(device, 4, 256 * 17), grid(device, 16, 17),
-			counter(device, 4, 1), contactIndices(device, 4, 8 * 17), contactGrid(device, 16, 17)
+			clusters(device, 32, clusterCapacity), indices(device, 4, 256 * clusterCapacity), grid(device, 16, clusterCapacity + 1),
+			counter(device, 4, 1), contactIndices(device, 4, 8 * clusterCapacity), contactGrid(device, 16, clusterCapacity + 1)
 		{
 			RecreateColours();
 			D3D11_BUFFER_DESC readback{};
@@ -175,7 +176,7 @@ namespace
 			context->ClearUnorderedAccessViewUint(colours->uav.Get(), poison);
 		}
 
-		void Prepare(unsigned count, bool enabled, unsigned gridWidth)
+		void Prepare(unsigned count, bool enabled, unsigned gridWidth, unsigned gridHeight = 1, unsigned gridDepth = 1)
 		{
 			ID3D11ShaderResourceView* nullView = nullptr;
 			context->PSSetShaderResources(41, 1, &nullView);
@@ -183,7 +184,7 @@ namespace
 			context->UpdateSubresource(lights.buffer.Get(), 0, nullptr, lightData.data(), 0, 0);
 			culling->SetVariable("LightCount", count);
 			culling->SetVariable("PreparePointLightColours", unsigned(enabled));
-			culling->SetVariable("ClusterSize", std::array<unsigned, 4>{ gridWidth, 1, 1, 0 });
+			culling->SetVariable("ClusterSize", std::array<unsigned, 4>{ gridWidth, gridHeight, gridDepth, 0 });
 			culling->Bind(context);
 			feature->Bind(context);
 			frame->Bind(context);
@@ -196,7 +197,7 @@ namespace
 			ID3D11UnorderedAccessView* uavs[] = { enabled ? colours->uav.Get() : nullptr, indices.uav.Get(), grid.uav.Get(), counter.uav.Get(), contactIndices.uav.Get(), contactGrid.uav.Get() };
 			context->CSSetUnorderedAccessViews(0, 6, uavs, nullptr);
 			context->CSSetShader(producer.Get(), nullptr, 0);
-			context->Dispatch((gridWidth + 15) / 16, 1, 1);
+			context->Dispatch((gridWidth + 15) / 16, (gridHeight + 15) / 16, (gridDepth + 3) / 4);
 			std::fill(std::begin(uavs), std::end(uavs), nullptr);
 			context->CSSetUnorderedAccessViews(0, 6, uavs, nullptr);
 			std::fill(std::begin(srvs), std::end(srvs), nullptr);
@@ -214,6 +215,63 @@ namespace
 			}
 			context->Unmap(colourReadback.Get(), 0);
 			Require(valid, "Producer omitted a valid light or wrote outside the upload");
+		}
+
+		std::vector<unsigned> Read(const Structured& input)
+		{
+			D3D11_BUFFER_DESC desc{};
+			input.buffer->GetDesc(&desc);
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.BindFlags = desc.MiscFlags = desc.StructureByteStride = 0;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			ComPtr<ID3D11Buffer> stagingBuffer;
+			Check(device->CreateBuffer(&desc, nullptr, stagingBuffer.GetAddressOf()));
+			Util::SetResourceName(stagingBuffer.Get(), "PreparedColourTest::ClusterReadback");
+			context->CopyResource(stagingBuffer.Get(), input.buffer.Get());
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			Check(context->Map(stagingBuffer.Get(), 0, D3D11_MAP_READ, 0, &mapped));
+			std::vector<unsigned> values(desc.ByteWidth / sizeof(unsigned));
+			std::memcpy(values.data(), mapped.pData, desc.ByteWidth);
+			context->Unmap(stagingBuffer.Get(), 0);
+			return values;
+		}
+
+		void CheckClusterCoverage(bool particles)
+		{
+			for (unsigned i = 0; i < capacity; ++i) {
+				lightData[i] = Light{};
+				lightData[i].colour = { float(i + 1), float(i + 1), float(i + 1) };
+				lightData[i].fade = 1;
+				lightData[i].flags = particles ? 1u << 12 : 0;
+			}
+			culling->SetVariable("ContactShadowFlagsPacked", particles ? 2u : 1u);
+			culling->SetVariable("ContactShadowParamsPacked", (8u << 16) | (4u << 8));
+			const UINT poison[4]{ ~0u, ~0u, ~0u, ~0u };
+			for (unsigned count : { 0u, 1u, capacity }) {
+				context->ClearUnorderedAccessViewUint(grid.uav.Get(), poison);
+				context->ClearUnorderedAccessViewUint(contactGrid.uav.Get(), poison);
+				Prepare(count, true, 17, 17, 5);
+				const auto visible = Read(grid), visibleIndices = Read(indices), contact = Read(contactGrid), candidates = Read(contactIndices);
+				const unsigned expectedVisible = std::min(count, 256u), expectedContact = std::min(count, particles ? 4u : 8u);
+				Require(Read(counter)[0] == clusterCapacity * expectedContact, "Cluster contact allocation count differs");
+				for (unsigned cluster = 0; cluster < clusterCapacity; ++cluster) {
+					Require(visible[cluster * 4] == cluster * 256 && visible[cluster * 4 + 1] == expectedVisible,
+						"Logical cluster tile lost or duplicated a cluster");
+					for (unsigned i = 0; i < expectedVisible; ++i)
+						Require(visibleIndices[cluster * 256 + i] == i, "Cluster visibility indices differ");
+					const unsigned offset = contact[cluster * 4];
+					Require(contact[cluster * 4 + 1] == expectedContact && offset + expectedContact <= candidates.size(),
+						"Contact candidate count or offset differs");
+					std::vector<unsigned> selected(candidates.begin() + offset, candidates.begin() + offset + expectedContact);
+					std::sort(selected.begin(), selected.end());
+					for (unsigned i = 0; i < expectedContact; ++i)
+						Require(selected[i] == expectedVisible - expectedContact + i, "Strongest contact light selection differs");
+				}
+				for (unsigned i = clusterCapacity * 4; i < visible.size(); ++i)
+					Require(visible[i] == ~0u && contact[i] == ~0u, "Partial cluster group wrote past the grid");
+			}
+			culling->SetVariable("ContactShadowFlagsPacked", 0u);
+			culling->SetVariable("ContactShadowParamsPacked", 0u);
 		}
 
 		void Compare(unsigned count, bool pbr, unsigned scene, bool ready, bool strict = false, bool hdr = false)
@@ -348,6 +406,8 @@ int main()
 		for (bool vr : { false, true }) {
 			for (bool reference : { false, true }) {
 				Fixture fixture(device.Get(), context.Get(), vr, reference);
+				fixture.CheckClusterCoverage(false);
+				fixture.CheckClusterCoverage(true);
 				for (unsigned i = 0; i < capacity; ++i) {
 					std::copy_n(colours[i % colours.size()].begin(), 3, fixture.lightData[i].colour.begin());
 					fixture.lightData[i].fade = i % 3 == 0 ? 0 : 0.83f;

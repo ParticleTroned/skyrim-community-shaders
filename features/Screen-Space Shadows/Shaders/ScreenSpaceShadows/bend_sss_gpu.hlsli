@@ -419,13 +419,14 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 
 	start_depth = start_depth * depth_scale - z_sign;
 
-	for (i = 0; i < SAMPLE_COUNT; i++) {
-		if (i == inParameters.DynamicSampleCount)
+	[unroll] for (uint sample = 0; sample < SAMPLE_COUNT; sample++)
+	{
+		if (sample == inParameters.DynamicSampleCount)
 			break;
-		half depth_delta = abs(start_depth - DepthData[sample_index + i] * depth_scale);
+		half depth_delta = abs(start_depth - DepthData[sample_index + sample] * depth_scale);
 
 		// By using 4 values, the average shadow can be taken, which can help soften single-pixel shadows.
-		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta);
+		shadow_value[sample & 3] = min(shadow_value[sample & 3], depth_delta);
 	}
 
 	// Apply the contrast value.

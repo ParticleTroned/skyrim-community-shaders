@@ -1304,7 +1304,9 @@ RWBuffer<float4> Output : register(u0);
 			desc.ByteWidth = sizeof(uint32_t);
 			desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
 			winrt::com_ptr<ID3D11Buffer> output, staging;
-			Require(SUCCEEDED(device->CreateBuffer(&desc, nullptr, output.put())), "Depth-order output creation failed");
+			const uint32_t zero = 0;
+			const D3D11_SUBRESOURCE_DATA initial{ &zero, 0, 0 };
+			Require(SUCCEEDED(device->CreateBuffer(&desc, &initial, output.put())), "Depth-order output creation failed");
 			Util::SetResourceName(output.get(), "ReverseZDepthTest::Output");
 			D3D11_UNORDERED_ACCESS_VIEW_DESC view{};
 			view.Format = DXGI_FORMAT_R32_UINT;
@@ -1388,6 +1390,36 @@ RWBuffer<uint> Output : register(u0);
         ((uint)DepthOrder::IsInteriorDepth(asfloat(0x7fc00000), 1e-5) << 4);
 })";
 		TestDepthHelper(source, 4, 12);
+		source.resize(source.find("RWBuffer<uint>"));
+		source += R"(
+RWBuffer<uint> Output : register(u0);
+[numthreads(1, 1, 1)] void main() {
+    const uint bits[] = { 0u, 0x80000000u, 0x3f000000u, 0x3f800000u,
+        0x7f800000u, 0xff800000u, 0x7fc00000u, 0xffc00000u, 0x7f800001u,
+        0xbf000000u, 0x3f800001u };
+    uint mask = 0;
+    [unroll] for (uint i = 0; i < 11; ++i)
+        mask |= (uint)DepthOrder::IsNormalizedDepth(asfloat(bits[i] ^ Output[0])) << i;
+    Output[0] = mask;
+})";
+		TestDepthHelper(source, 15, 15, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
+	}
+	void TestTerrainCoordinateWrapping()
+	{
+		std::ifstream input("features/Terrain Shadows/Shaders/TerrainShadows/ShadowUpdate.cs.hlsl");
+		Require(input.good(), "Terrain shadow shader unavailable");
+		std::string shader{ std::istreambuf_iterator<char>(input), {} };
+		std::string source = WaterFunction(shader, "uint GetWrappedCoord(") +
+		                     "\nRWBuffer<uint> Output : register(u0);\n[numthreads(1,1,1)] void main() { uint passed = 1;\n";
+		for (const auto& [coordinate, dimension] : std::array<std::pair<std::int32_t, unsigned>, 8>{
+				 { { INT32_MIN, 1 }, { INT32_MIN, 3 }, { -1025, 1024 }, { -17, 17 },
+					 { -16, 17 }, { 0, 17 }, { INT32_MAX, 257 }, { INT32_MIN, 65535 } } }) {
+			const auto expected = (std::int64_t(coordinate) % dimension + dimension) % dimension;
+			source += "passed &= uint(GetWrappedCoord(asint(" + std::to_string(std::bit_cast<std::uint32_t>(coordinate)) +
+			          "u ^ Output[0]), " + std::to_string(dimension) + "u) == " + std::to_string(expected) + "u);\n";
+		}
+		source += "Output[0] = passed; }";
+		TestDepthHelper(source, 1, 1, D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
 	}
 	void TestUnderwaterGeometryDepth()
 	{
@@ -1434,6 +1466,7 @@ int main()
 		TestMaskIdentity();
 		TestSceneVertexShaders();
 		TestInteriorDepth();
+		TestTerrainCoordinateWrapping();
 		TestReflectionHits();
 		TestUnderwaterGeometryDepth();
 		TestUnderwaterSkyMask();

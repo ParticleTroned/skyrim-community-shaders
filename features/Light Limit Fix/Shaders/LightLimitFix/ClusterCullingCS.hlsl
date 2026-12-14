@@ -1,3 +1,8 @@
+// FXC automatic loop lowering keeps candidate-search temporaries small.
+#pragma warning(disable: 3557)
+// One lane owns each cluster in the shared 1024-light tile; register budget is advisory.
+#pragma warning(disable: 4714)
+
 #include "Common/Color.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "LightLimitFix/Common.hlsli"

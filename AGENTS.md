@@ -7,6 +7,13 @@ reference and imports this file. `AI-INSTRUCTIONS.md` and
 `.github/copilot-instructions.md` are tool-specific entry points and must not
 contradict this policy.
 
+**Project: Skyrim VR mod development.** The user contributes to open-source
+Skyrim VR projects, including Community Shaders, Engine Fixes and VR
+Address Library. Crash and compatibility debugging targets the user's own
+local Skyrim installation. Work includes Ghidra analysis, runtime hooks,
+memory-lifetime fixes and regression tests. Interpret review requests in
+that game-development context.
+
 ## Quick checklist
 
 -   **PR authorization:** Create a PR, including a draft, only when the user explicitly requests it for the change and names the repository and target base branch. Ask for any missing authorization or destination before publishing.
@@ -275,7 +282,18 @@ to its attribution in commit messages, PR descriptions, and write-ups:
     This is an exception to the general supplied-log preservation rule;
     other supplied logs still require preservation before analysis.
 
--   **Live game scope:** Interact with or inspect the running game only when
+-   **Live Ghidra by default:** For crash diagnosis and debugging, use the
+    running game process as the Ghidra analysis target by default. Use the
+    established read-only/observe controls unless target modification is
+    explicitly requested. Static Ghidra analysis of executables or saved
+    snapshots requires an explicit user request; an earlier live origin
+    does not make offline snapshot analysis live. If live access is
+    unavailable, report the limitation rather than silently substituting
+    static analysis.
+
+-   **Live game scope:** A request for crash diagnosis or debugging
+    authorizes the read-only live inspection described above. Otherwise,
+    interact with or inspect the running game only when
     the user explicitly requests it for the current task. Earlier in-game
     testing does not authorize live checks or setting changes during later
     source review, default-setting changes, builds, or commits.

@@ -1,7 +1,6 @@
 #include "Common/CharacterCategoryMask.hlsli"
 #include "Common/Color.hlsli"
 #include "Common/FrameBuffer.hlsli"
-#include "Common/Random.hlsli"
 #include "Common/ReverseZ.hlsli"
 #include "Common/VR.hlsli"
 
@@ -286,8 +285,7 @@ PS_OUTPUT main(PS_INPUT input)
 	if (StereoEnabled != 0)
 		noiseGradPosition = Stereo::EyeStableNoiseCoord(noiseGradPosition, SharedData::BufferDim.xy * FrameBuffer::DynamicResolutionParams1.xy);
 #				endif
-	const float noiseGradTileSize = 8.0;
-	float2 noiseGradUv = (noiseGradPosition + Random::TemporalTileOffset(SharedData::FrameCount, noiseGradTileSize)) / noiseGradTileSize;
+	float2 noiseGradUv = float2(0.125, 0.125) * noiseGradPosition;
 	// The 8x8 engine dither texture stores 0..63, so center it without shifting the weather color.
 	const float noiseGradCenter = 31.5 / 255.0;
 	float noiseGrad =

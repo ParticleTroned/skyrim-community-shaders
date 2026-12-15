@@ -213,7 +213,7 @@ When Detail Maps is loaded, eligible Lighting pixels also receive matching
 techniques from `DetailMapsPolicy.h`, including its forward-enabled startup
 prewarm path, and rejects unsupported policy changes. These entries combine
 with forward/deferred rendering and category layouts. The shared inventory
-also includes unskinned hair/decal pixel variants for both SE/AE and VR.
+also includes unskinned eye, hair and decal pixel variants for both SE/AE and VR.
 Captured provenance and vertex entries remain unchanged.
 When startup precompilation is enabled, it applies the Detail Maps eligibility policy
 to generated True PBR permutations when the feature and content directories

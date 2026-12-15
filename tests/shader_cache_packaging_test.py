@@ -1355,8 +1355,9 @@ class LightingDetailMapWorkloadTests(unittest.TestCase):
         BUILDER.append_declared_shader_variants(config, BUILDER.SHARED_SHADER_VARIANTS)
         self.assertEqual(config, original)
         entries = config["shaders"][0]["configs"]["PSHADER"]["entries"]
-        self.assertEqual(len(entries), 5)
+        self.assertEqual(len(entries), 6)
         self.assertIn({"entry": "Lighting:Pixel:10000001", "defines": ["EYE"]}, entries)
+        self.assertIn({"entry": "Lighting:Pixel:10000011", "defines": ["DEFERRED", "EYE"]}, entries)
         self.assertEqual({entry["entry"] for entry in entries}, set(BUILDER.SHARED_SHADER_VARIANTS["Lighting.hlsl"]["PSHADER"]))
         entries[0]["defines"] = ["HAIR"]
         with self.assertRaisesRegex(SystemExit, "conflicts with"):

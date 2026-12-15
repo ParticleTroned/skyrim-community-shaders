@@ -169,6 +169,7 @@ SHARED_SHADER_VARIANTS = {
     "Lighting.hlsl": {
         "PSHADER": {
             "Lighting:Pixel:10000001": ("EYE",),
+            "Lighting:Pixel:10000011": ("DEFERRED", "EYE"),
             "Lighting:Pixel:6108001": ("DEPTH_WRITE_DECALS", "DO_ALPHA_TEST", "HAIR"),
             "Lighting:Pixel:6108011": ("DEFERRED", "DEPTH_WRITE_DECALS", "DO_ALPHA_TEST", "HAIR"),
             "Lighting:Pixel:6118001": ("ANISO_LIGHTING", "DEPTH_WRITE_DECALS", "DO_ALPHA_TEST", "HAIR"),

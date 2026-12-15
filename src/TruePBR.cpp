@@ -57,6 +57,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	fuzzColor,
 	fuzzWeight,
 	fuzzRoughness,
+	fuzzRoughnessTexture,
 	glintParameters);
 
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
@@ -916,6 +917,26 @@ bool TruePBR::IsPBRGrassEnabled() const
 	       globals::features::grassLighting.loaded && globals::features::grassLighting.settings.Enabled;
 }
 
+static bool HasPBRDisplacementTexture(const BSLightingShaderMaterialPBR* material, const RE::NiSourceTexture* defaultBlack)
+{
+	return material->displacementTexture && material->displacementTexture.get() != defaultBlack &&
+	       material->displacementTexture->rendererTexture && material->displacementTexture->rendererTexture->resourceView;
+}
+
+static std::span<const float> ReadPBRNifFloats(RE::BSLightingShaderProperty* property, const char* name, uint32_t count, const std::string& inputPath)
+{
+	const auto* extra = property->GetExtraData(name);
+	if (!extra)
+		return {};
+	const auto* values = netimmerse_cast<const RE::NiFloatsExtraData*>(extra);
+	if (!values || values->size != count || !values->value ||
+		!std::all_of(values->value, values->value + count, [](float value) { return Util::IsFinite(value); })) {
+		logger::warn("[TruePBR] {} has invalid {} data; expected {} finite floats", inputPath, name, count);
+		return {};
+	}
+	return { values->value, count };
+}
+
 void TruePBR::SetupGrassMaterial(RE::BSLightingShaderProperty* source, RE::BSLightingShaderProperty* grass)
 {
 	if (source == nullptr || grass == nullptr || grass->material == nullptr ||
@@ -926,27 +947,11 @@ void TruePBR::SetupGrassMaterial(RE::BSLightingShaderProperty* source, RE::BSLig
 	BSLightingShaderMaterialPBR material;
 	material.CopyMembers(source->material);
 	if (!material.pbrFlags.any(PBRFlags::TwoLayer, PBRFlags::HairMarschner)) {
-		const auto readFloats = [&](const char* name, uint32_t count) -> const float* {
-			const auto* extra = source->GetExtraData(name);
-			if (!extra)
-				return nullptr;
-			const auto* values = netimmerse_cast<const RE::NiFloatsExtraData*>(extra);
-			if (!values || values->size != count || !values->value ||
-				!std::all_of(values->value, values->value + count, [](float value) { return Util::IsFinite(value); })) {
-				logger::warn("[TruePBR] {} has invalid {} grass data; expected {} finite floats", material.inputFilePath, name, count);
-				return nullptr;
-			}
-			return values->value;
-		};
-		if (const auto* values = readFloats("PBRThinSurface", 4))
+		if (const auto values = ReadPBRNifFloats(source, "PBRThinSurface", 4, material.inputFilePath); !values.empty())
 			material.grassThinSurfaceOverride = std::array{ std::clamp(values[0], 0.f, 1.f), std::clamp(values[1], 0.f, 1.f), std::clamp(values[2], 0.f, 1.f), std::clamp(values[3], 0.f, 3.f) };
-		if (const auto* values = readFloats("PBRFuzz", 2)) {
-			if (values[1] == 0.f || values[1] == 1.f)
-				material.grassFuzzRoughnessOverride = values[0] < 0.f ? -1.f : std::min(values[0], 1.f);
-			else
-				logger::warn("[TruePBR] {} has invalid PBRFuzz texture selector; expected 0 or 1", material.inputFilePath);
-		}
-		material.ApplyGrassOverrides();
+		if (const auto values = ReadPBRNifFloats(source, "PBRFuzz", 2, material.inputFilePath); !values.empty() && !material.ApplyNifFuzzParameters(values))
+			logger::warn("[TruePBR] {} has invalid PBRFuzz texture selector; expected 0 or 1", material.inputFilePath);
+		material.ApplyNifOverrides();
 	}
 	const auto* generated = static_cast<const RE::BSLightingShaderMaterialBase*>(grass->material);
 	material.diffuseTexture = generated->diffuseTexture;
@@ -1004,12 +1009,14 @@ void TruePBR::SetupGrassShaderMaterial(RE::BSShader* shader, const RE::BSLightin
 	const bool newModel = IsPBRGrassEnabled() && globals::features::grassLighting.settings.EnableNewLightingModel != 0;
 	const bool subsurfaceMaterial = pbr->pbrFlags.any(PBRFlags::Subsurface) && !pbr->pbrFlags.any(PBRFlags::TwoLayer, PBRFlags::HairMarschner);
 	const bool fuzzMaterial = newModel && pbr->pbrFlags.any(PBRFlags::Fuzz) && !pbr->pbrFlags.any(PBRFlags::TwoLayer, PBRFlags::HairMarschner);
-	const std::array<RE::NiSourceTexture*, 5> textures{
+	const bool fuzzRoughnessTexture = fuzzMaterial && pbr->fuzzRoughnessTexture && HasPBRDisplacementTexture(pbr, defaults.defaultTextureBlack.get());
+	const std::array<RE::NiSourceTexture*, 6> textures{
 		pbr->normalTexture ? pbr->normalTexture.get() : defaults.defaultTextureNormalMap.get(),
 		pbr->rmaosTexture ? pbr->rmaosTexture.get() : defaults.defaultTextureWhite.get(),
 		pbr->featuresTexture0 ? pbr->featuresTexture0.get() : defaults.defaultTextureWhite.get(),
 		fuzzMaterial && pbr->featuresTexture1 ? pbr->featuresTexture1.get() : defaults.defaultTextureWhite.get(),
-		pbr->emissiveTexture ? pbr->emissiveTexture.get() : defaults.defaultTextureBlack.get()
+		pbr->emissiveTexture ? pbr->emissiveTexture.get() : defaults.defaultTextureBlack.get(),
+		fuzzRoughnessTexture ? pbr->displacementTexture.get() : nullptr
 	};
 	for (size_t index = 0; index < (newModel ? textures.size() : 3); ++index) {
 		state->SetPSTexture(index + 2, textures[index] ? textures[index]->rendererTexture : nullptr);
@@ -1024,6 +1031,8 @@ void TruePBR::SetupGrassShaderMaterial(RE::BSShader* shader, const RE::BSLightin
 		if (pbr->featuresTexture1 && pbr->featuresTexture1 != defaults.defaultTextureWhite)
 			flags |= static_cast<uint32_t>(PBRShaderFlags::HasFeaturesTexture1);
 	}
+	if (fuzzRoughnessTexture)
+		flags |= static_cast<uint32_t>(PBRShaderFlags::HasFuzzRoughnessTexture);
 	if (newModel && pbr->emissiveTexture && pbr->emissiveTexture != defaults.defaultTextureBlack)
 		flags |= static_cast<uint32_t>(PBRShaderFlags::HasEmissive);
 	if (pbr->rmaosTexture)
@@ -1086,6 +1095,31 @@ json TruePBR::GetGrassDiagnostics() const
 	};
 }
 #endif
+
+struct BSLightingShaderProperty_PostLinkObject
+{
+	static void thunk(RE::BSLightingShaderProperty* property, RE::NiStream& stream)
+	{
+		func(property, stream);
+		if (!property->flags.any(RE::BSShaderProperty::EShaderPropertyFlag::kVertexLighting) ||
+			!globals::features::truePBR.IsPBRGrassMaterial(property->material))
+			return;
+		auto* material = static_cast<BSLightingShaderMaterialPBR*>(property->material);
+		if (material->pbrFlags.any(PBRFlags::TwoLayer, PBRFlags::HairMarschner))
+			return;
+		const auto values = ReadPBRNifFloats(property, "PBRFuzz", 2, stream.inputFilePath);
+		if (values.empty())
+			return;
+		// Linked materials may be interned; per-NIF overrides need their own canonical copy.
+		BSLightingShaderMaterialPBR source;
+		source.CopyMembers(material);
+		if (source.ApplyNifFuzzParameters(values))
+			property->SetMaterial(&source, true);
+		else
+			logger::warn("[TruePBR] {} has invalid PBRFuzz texture selector; expected 0 or 1", stream.inputFilePath);
+	}
+	static inline REL::Relocation<decltype(thunk)> func;
+};
 
 struct BSLightingShaderProperty_LoadBinary
 {
@@ -1575,16 +1609,15 @@ bool TruePBR::BSLightingShader_SetupMaterial(RE::BSLightingShader* shader, RE::B
 				shaderFlags.set(PBRShaderFlags::HasEmissive);
 			}
 
-			const bool hasDisplacement = pbrMaterial->displacementTexture != nullptr &&
-			                             pbrMaterial->displacementTexture != graphicsState->GetRuntimeData().defaultTextureBlack &&
-			                             pbrMaterial->displacementTexture->rendererTexture &&
-			                             pbrMaterial->displacementTexture->rendererTexture->resourceView;
+			const bool hasDisplacement = HasPBRDisplacementTexture(pbrMaterial, graphicsState->GetRuntimeData().defaultTextureBlack.get());
 			// Optional displacement still declares a regular sampler in the shared shader.
 			shadowState->SetPSTexture(4, hasDisplacement ? pbrMaterial->displacementTexture->rendererTexture : nullptr);
 			shadowState->SetPSTextureAddressMode(4, static_cast<RE::BSGraphics::TextureAddressMode>(pbrMaterial->textureClampMode));
 			shadowState->SetPSTextureFilterMode(4, RE::BSGraphics::TextureFilterMode::kAnisotropic);
 			if (hasDisplacement) {
 				shaderFlags.set(PBRShaderFlags::HasDisplacement);
+				if (pbrMaterial->pbrFlags.any(PBRFlags::Fuzz) && pbrMaterial->fuzzRoughnessTexture)
+					shaderFlags.set(PBRShaderFlags::HasFuzzRoughnessTexture);
 			}
 
 			const bool hasFeaturesTexture0 = pbrMaterial->featuresTexture0 != nullptr && pbrMaterial->featuresTexture0 != graphicsState->GetRuntimeData().defaultTextureWhite;
@@ -2061,6 +2094,7 @@ void TruePBR::PostPostLoad()
 
 	logger::info("Hooking BSLightingShaderProperty");
 	stl::write_vfunc<0x18, BSLightingShaderProperty_LoadBinary>(RE::VTABLE_BSLightingShaderProperty[0]);
+	stl::write_vfunc<0x1E, BSLightingShaderProperty_PostLinkObject>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x2A, BSLightingShaderProperty_GetRenderPasses>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::write_vfunc<0x2C, BSLightingShaderProperty_GetRenderPasses_LocalMap>(RE::VTABLE_BSLightingShaderProperty[0]);
 	stl::detour_thunk<BSLightingShaderProperty_OnLoadTextureSet>(REL::RelocationID(99865, 106510));

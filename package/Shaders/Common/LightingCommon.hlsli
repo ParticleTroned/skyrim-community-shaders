@@ -1,7 +1,7 @@
 #ifndef LIGHTING_COMMON_HLSLI
 #define LIGHTING_COMMON_HLSLI
 
-#include "Common/Math.hlsli"
+#include "Common/LightingMath.hlsli"
 
 #if defined(HAIR) && defined(CS_HAIR) && !defined(TRUE_PBR)
 #	define CS_HAIR_SHADING
@@ -9,6 +9,10 @@
 
 #if defined(SKIN) && defined(CS_SKIN) && !defined(TRUE_PBR)
 #	define CS_SKIN_SHADING
+#endif
+
+#if defined(TRUE_PBR)
+#	include "Common/Fuzz.hlsli"
 #endif
 
 struct DirectContext
@@ -111,7 +115,7 @@ struct MaterialProperties
 	float FuzzRoughness;
 #	if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
 	float2 DirectEnvBRDF;
-	float DirectFuzzEnergyLoss;
+	Fuzz::Layer Fuzz;
 #	endif
 	float GlintScreenSpaceScale;
 	float GlintLogMicrofacetDensity;
@@ -149,12 +153,6 @@ float GetFoliageTransmission(float NdotL, float VdotL)
 float ShininessToRoughness(float shininess)
 {
 	return pow(abs(2.0 / (shininess + 2.0)), 0.25);
-}
-
-float3 SafeNormalizeLighting(float3 v, float3 fallback, float minimumLengthSq = EPSILON_DIVISION)
-{
-	float lenSq = dot(v, v);
-	return (lenSq > minimumLengthSq && lenSq == lenSq && lenSq < 1.0e16) ? v * rsqrt(lenSq) : fallback;
 }
 
 /// Reconstructs the existing independently projected axes from surface derivatives.

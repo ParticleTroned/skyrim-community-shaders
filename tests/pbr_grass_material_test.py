@@ -19,9 +19,14 @@ class PBRGrassMaterialTests(unittest.TestCase):
         self.assertIsNotNone(compiler, "Run in the MSVC developer environment")
         source = (ROOT / "src/TruePBR.cpp").read_text(encoding="utf-8")
         methods = "\n".join(block(source, signature) for signature in (
-            "bool TruePBR::IsPBRGrassMaterial(", "void TruePBR::SetupGrassMaterial("))
+            "bool TruePBR::IsPBRGrassMaterial(", "static std::span<const float> ReadPBRNifFloats(", "void TruePBR::SetupGrassMaterial("))
         material_source = (ROOT / "src/TruePBR/BSLightingShaderMaterialPBR.cpp").read_text(encoding="utf-8")
-        methods += "\n" + block(material_source, "void BSLightingShaderMaterialPBR::ApplyGrassOverrides(")
+        methods += "\n" + block(material_source, "void BSLightingShaderMaterialPBR::ApplyNifOverrides(")
+        methods += "\n" + block(material_source, "bool BSLightingShaderMaterialPBR::ApplyNifFuzzParameters(")
+        hook = block(source, "struct BSLightingShaderProperty_PostLinkObject") + ";"
+        hook = hook.replace("static inline REL::Relocation<decltype(thunk)> func;",
+                            "static inline auto func = NativePostLink;")
+        methods += "\n" + hook
         driver = r'''
 #include <algorithm>
 #include <array>
@@ -30,6 +35,7 @@ class PBRGrassMaterialTests(unittest.TestCase):
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -39,6 +45,7 @@ namespace logger { unsigned warnings = 0; template<class... T> void warn(T&&...)
 template<class T, class U> T netimmerse_cast(U* value) { return dynamic_cast<T>(value); }
 enum class PBRFlags { TwoLayer = 1, HairMarschner = 2 };
 namespace RE {
+struct NiStream { char inputFilePath[260]{}; };
 struct NiExtraData { virtual ~NiExtraData() = default; };
 struct NiFloatsExtraData : NiExtraData { uint32_t size = 0; float* value = nullptr; };
 struct NiSourceTexture {};
@@ -64,9 +71,11 @@ struct BSLightingShaderMaterialPBR : RE::BSLightingShaderMaterialBase {
     struct Flags { unsigned bits = 0; bool any(PBRFlags a, PBRFlags b) const { return (bits & (unsigned(a) | unsigned(b))) != 0; } } pbrFlags;
     std::string inputFilePath;
     std::optional<std::array<float, 4>> grassThinSurfaceOverride;
-    std::optional<float> grassFuzzRoughnessOverride;
+    std::optional<std::array<float, 2>> nifFuzzOverride;
+    bool fuzzRoughnessTexture = false;
     float subsurfaceBalance = .75f, thinSurfaceSpecularWeight = .5f, thinSurfaceBackSpecularWeight = .5f, thinSurfaceBackRoughnessScale = 1, fuzzRoughness = -1;
-    void ApplyGrassOverrides();
+    void ApplyNifOverrides();
+    bool ApplyNifFuzzParameters(std::span<const float>);
     std::shared_ptr<RE::NiSourceTexture> normalTexture, rmaosTexture, featuresTexture0;
     float roughness = 1, specular = .04f, subsurface = 0;
     struct Registry { std::set<BSLightingShaderMaterialPBR*> members;
@@ -96,6 +105,9 @@ struct TruePBR {
     bool IsPBRGrassMaterial(const RE::BSShaderMaterial*) const;
     void SetupGrassMaterial(RE::BSLightingShaderProperty*, RE::BSLightingShaderProperty*);
 };
+namespace globals::features { TruePBR truePBR; }
+unsigned postLinks = 0;
+void NativePostLink(RE::BSLightingShaderProperty*, RE::NiStream&) { ++postLinks; }
 METHODS
 int main() {
     TruePBR pbr;
@@ -143,7 +155,48 @@ int main() {
     RE::BSLightingShaderProperty malformed; malformed.material = &native;
     pbr.SetupGrassMaterial(&source, &malformed);
     auto* rejected = static_cast<BSLightingShaderMaterialPBR*>(malformed.material);
-    assert(!rejected->grassThinSurfaceOverride && !rejected->grassFuzzRoughnessOverride && logger::warnings == 2);
+    assert(!rejected->grassThinSurfaceOverride && !rejected->nifFuzzOverride && logger::warnings == 2);
+    // Authored texture selection survives copies and subsequent config assignment.
+    std::array selected{ 3.f, 1.f };
+    assert(adjusted->ApplyNifFuzzParameters(selected));
+    assert(adjusted->fuzzRoughness == 1 && adjusted->fuzzRoughnessTexture);
+    BSLightingShaderMaterialPBR copied; copied.CopyMembers(adjusted);
+    copied.fuzzRoughness = .1f; copied.fuzzRoughnessTexture = false;
+    copied.ApplyNifOverrides();
+    assert(copied.fuzzRoughness == 1 && copied.fuzzRoughnessTexture);
+    for (float bad : {std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        selected[0] = bad;
+        assert(!copied.ApplyNifFuzzParameters(selected));
+        assert(copied.fuzzRoughness == 1 && copied.fuzzRoughnessTexture);
+    }
+    assert(!copied.ApplyNifFuzzParameters({}));
+    assert(!copied.ApplyNifFuzzParameters(std::span(selected).first(1)));
+    selected = {-2.f, 0.f};
+    assert(copied.ApplyNifFuzzParameters(selected));
+    assert(copied.fuzzRoughness == -1 && !copied.fuzzRoughnessTexture);
+    // Post-link metadata must fork an interned material, leaving other owners untouched.
+    RE::BSLightingShaderProperty object;
+    object.flags.authored = true; object.material = &first;
+    fuzz = {.2f, 1.f}; object.extra = {{"PBRFuzz", &fuzzData}};
+    RE::NiStream stream;
+    BSLightingShaderProperty_PostLinkObject::thunk(&object, stream);
+    assert(postLinks == 1 && object.internCalls == 1 && object.material != &first);
+    const auto* objectMaterial = static_cast<BSLightingShaderMaterialPBR*>(object.material);
+    assert(objectMaterial->fuzzRoughness == .2f && objectMaterial->fuzzRoughnessTexture);
+    assert(first.fuzzRoughness == -1 && !first.fuzzRoughnessTexture);
+    fuzz[1] = 2;
+    BSLightingShaderProperty_PostLinkObject::thunk(&object, stream);
+    assert(postLinks == 2 && object.internCalls == 1 && object.material == objectMaterial);
+    fuzzData.size = 1;
+    BSLightingShaderProperty_PostLinkObject::thunk(&object, stream);
+    assert(object.internCalls == 1);
+    fuzzData.size = 2; fuzz[1] = 1;
+    first.pbrFlags.bits = unsigned(PBRFlags::TwoLayer); object.material = &first;
+    BSLightingShaderProperty_PostLinkObject::thunk(&object, stream);
+    assert(object.internCalls == 1);
+    first.pbrFlags.bits = 0; object.material = &native;
+    BSLightingShaderProperty_PostLinkObject::thunk(&object, stream);
+    assert(object.internCalls == 1);
     source.extra.clear();
     RE::BSLightingShaderMaterialBase emptyNative;
     RE::BSLightingShaderProperty defaults; defaults.material = &emptyNative;

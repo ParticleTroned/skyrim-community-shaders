@@ -50,7 +50,7 @@ namespace FeatureVersions
         {"TerrainHelper"sv,        {1,0,1}},
         {"TerrainShadows"sv,       {1,0,8}},
         {"TerrainVariation"sv,     {1,2,1}},
-        {"TruePBR"sv,              {1,0,5}},
+        {"TruePBR"sv,              {1,1,0}},
         {"UnifiedWater"sv,         {1,8,0}},
         {"Upscaling"sv,            {2,9,2}},
         {"VR"sv,                   {2,5,0}},

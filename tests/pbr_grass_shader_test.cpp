@@ -114,9 +114,9 @@ namespace
 			Check(material->GetVariableByName(names[index])->GetDesc(&variable));
 			Require(variable.StartOffset == offsets[index], "Grass material constant offset changed");
 		}
-		for (const auto& [name, slot] : std::array<std::pair<const char*, UINT>, 10>{ { { "TexNormalSampler", 2 }, { "TexRMAOSSampler", 3 }, { "TexSubsurfaceSampler", 4 },
+		for (const auto& [name, slot] : std::array<std::pair<const char*, UINT>, 12>{ { { "TexNormalSampler", 2 }, { "TexRMAOSSampler", 3 }, { "TexSubsurfaceSampler", 4 },
 				 { "SampNormalSampler", 2 }, { "SampRMAOSSampler", 3 }, { "SampSubsurfaceSampler", 4 },
-				 { "TexFuzzSampler", 5 }, { "SampFuzzSampler", 5 }, { "TexEmissiveSampler", 6 }, { "SampEmissiveSampler", 6 } } })
+				 { "TexFuzzSampler", 5 }, { "SampFuzzSampler", 5 }, { "TexEmissiveSampler", 6 }, { "SampEmissiveSampler", 6 }, { "TexFuzzRoughnessSampler", 7 }, { "SampFuzzRoughnessSampler", 7 } } })
 			CheckBinding(shader, name, slot);
 	}
 
@@ -163,7 +163,7 @@ namespace
 			auto bytecode = CompileProgram(defines.data(), false, source.c_str());
 			ComPtr<ID3D11ShaderReflection> reflection;
 			Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
-			for (const char* resource : { "TexNormalSampler", "TexRMAOSSampler", "TexSubsurfaceSampler", "TexFuzzSampler", "LightLimitFix::lightGrid" }) {
+			for (const char* resource : { "TexNormalSampler", "TexRMAOSSampler", "TexSubsurfaceSampler", "TexFuzzSampler", "TexFuzzRoughnessSampler", "LightLimitFix::lightGrid" }) {
 				D3D11_SHADER_INPUT_BIND_DESC binding{};
 				Require(SUCCEEDED(reflection->GetResourceBindingDescByName(resource, &binding)) == detailed,
 					(std::string("Simplified PBR resource mismatch: ") + resource + (detailed ? " (detailed)" : " (simple)")).c_str());
@@ -206,7 +206,7 @@ PS_OUTPUT VerifyLegacyColor(PS_INPUT input, bool frontFace : SV_IsFrontFace) {
 		auto bytecode = CompileProgram(defines.data(), false, source);
 		ComPtr<ID3D11ShaderReflection> reflection;
 		Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
-		for (const char* name : { "TexNormalSampler", "TexRMAOSSampler", "TexSubsurfaceSampler", "TexFuzzSampler", "TexEmissiveSampler", "PerMaterial", "LightLimitFix::lightGrid" }) {
+		for (const char* name : { "TexNormalSampler", "TexRMAOSSampler", "TexSubsurfaceSampler", "TexFuzzSampler", "TexEmissiveSampler", "TexFuzzRoughnessSampler", "PerMaterial", "LightLimitFix::lightGrid" }) {
 			D3D11_SHADER_INPUT_BIND_DESC binding{};
 			Require(FAILED(reflection->GetResourceBindingDescByName(name, &binding)), "Far billboard retained detailed lighting resources");
 		}

@@ -2,6 +2,7 @@
 
 // Include production PBR math code (constants, flags, and pure math functions)
 // PBRMath.hlsli contains only pure functions with no game-specific dependencies
+#include "/Shaders/Common/Fuzz.hlsli"
 #include "/Shaders/Common/HairScattering.hlsli"
 #include "/Shaders/Common/PBRMath.hlsli"
 #include "/Test/STF/ShaderTestFramework.hlsli"
@@ -256,57 +257,16 @@
 	ASSERT(IsTrue, F_metal.x >= metalF0.x);
 }
 
-/// @tags pbr, sheen, microflakes, charlie
-[numthreads(1, 1, 1)] void TestGetSpecularMicroflakes() {
-	// Test 1: Basic calculation (for fabric/sheen materials)
-	float roughness = 0.3f;
-	float3 F0 = float3(0.04, 0.04, 0.04);
-	float NdotL = 0.8f;
-	float NdotV = 0.7f;
-	float NdotH = 0.9f;
-	float VdotH = 0.85f;
-
-	float3 result = PBR::SpecularMicroflakes(
-		roughness, F0, NdotL, NdotV, NdotH, VdotH);
-
-	// Test 2: Result should be non-negative
-	ASSERT(IsTrue, result.x >= 0.0f);
-	ASSERT(IsTrue, result.y >= 0.0f);
-	ASSERT(IsTrue, result.z >= 0.0f);
-
-	// Test 3: Roughness variation should affect result
-	float3 resultSmooth = PBR::SpecularMicroflakes(
-		0.1f, F0, NdotL, NdotV, NdotH, VdotH);
-	float3 resultRough = PBR::SpecularMicroflakes(
-		0.9f, F0, NdotL, NdotV, NdotH, VdotH);
-
-	// All results should be valid (Charlie has unique distribution)
-	ASSERT(IsTrue, resultSmooth.x >= 0.0f && resultRough.x >= 0.0f);
-	ASSERT(IsTrue, result.x >= 0.0f);
-
-	// Test 4: Charlie distribution has different behavior than GGX
-	// Charlie peaks at grazing, so lower NdotH can give higher values
-	float3 result_peak = PBR::SpecularMicroflakes(
-		roughness, F0, NdotL, NdotV, 0.1f, VdotH);
-
-	ASSERT(IsTrue, result_peak.x >= 0.0f);
-
-	// Test 5: Both microfacet models should produce valid results
-	float3 F_ggx;
-	float3 result_ggx = PBR::SpecularMicrofacet(
-		roughness, F0, NdotL, NdotV, NdotH, VdotH, F_ggx);
-
-	// Both models should give valid positive results
-	ASSERT(IsTrue, result_ggx.x >= 0.0f);
-
-	// Test 6: Colored specular (tinted sheen/fabric)
-	float3 coloredSpec = float3(0.1, 0.05, 0.02);
-	float3 result_colored = PBR::SpecularMicroflakes(
-		roughness, coloredSpec, NdotL, NdotV, NdotH, VdotH);
-
-	ASSERT(IsTrue, result_colored.x >= 0.0f);
-	ASSERT(IsTrue, result_colored.y >= 0.0f);
-	ASSERT(IsTrue, result_colored.z >= 0.0f);
+/// @tags pbr, fuzz, openpbr
+[numthreads(1, 1, 1)] void TestOpenPBRFuzzLayer() {
+	Fuzz::Layer legacy = Fuzz::CreateLayer(1, 0.5, -1, 0.4, 0.5);
+	Fuzz::Layer authored = Fuzz::CreateLayer(1, 0.5, 0.4, 0.8, 0.5);
+	ASSERT(IsTrue, legacy.roughness == authored.roughness);
+	ASSERT(IsTrue, legacy.weightedAlbedo == authored.weightedAlbedo);
+	ASSERT(IsTrue, legacy.specularThroughput == 0.5);
+	ASSERT(IsTrue, authored.specularThroughput == 1 - authored.weightedAlbedo);
+	Fuzz::Layer disabled = Fuzz::CreateLayer(1, 0, 0, 0, 0);
+	ASSERT(IsTrue, disabled.specularThroughput == 1 && disabled.weightedAlbedo == 0);
 }
 
 	/// @tags pbr, constants
@@ -495,33 +455,18 @@
 	ASSERT(IsTrue, all(result >= 0.0f));
 }
 
-	/// @tags pbr, sheen, basic
-	[numthreads(1, 1, 1)] void TestSpecularMicroflakesEdgeCases()
+	/// @tags pbr, fuzz, grazing, regression
+	[numthreads(1, 1, 1)] void TestOpenPBRFuzzGrazing()
 {
-	// Test with typical parameters
-	float3 result = PBR::SpecularMicroflakes(
-		0.5f, float3(0.04, 0.04, 0.04), 0.8f, 0.7f, 0.9f, 0.85f);
-	ASSERT(IsTrue, all(!isnan(result)));
-	ASSERT(IsTrue, all(!isinf(result)));
-	ASSERT(IsTrue, all(result >= 0.0f));
-
-	// Test with zero specular color
-	float3 result_black = PBR::SpecularMicroflakes(
-		0.5f, float3(0.0, 0.0, 0.0), 0.8f, 0.7f, 0.9f, 0.85f);
-	ASSERT(IsTrue, all(!isnan(result_black)));
-	ASSERT(IsTrue, all(result_black >= 0.0f));
-
-	// Test with HDR specular color (colored sheen)
-	float3 result_hdr = PBR::SpecularMicroflakes(
-		0.5f, float3(2.0, 1.5, 1.0), 0.8f, 0.7f, 0.9f, 0.85f);
-	ASSERT(IsTrue, all(!isnan(result_hdr)));
-	ASSERT(IsTrue, all(result_hdr >= 0.0f));
-
-	// Test with grazing angles (Charlie distribution favors grazing)
-	float3 result_grazing = PBR::SpecularMicroflakes(
-		0.3f, float3(0.1, 0.1, 0.1), 0.1f, 0.1f, 0.1f, 0.05f);
-	ASSERT(IsTrue, all(!isnan(result_grazing)));
-	ASSERT(IsTrue, all(result_grazing >= 0.0f));
+	float3 N = float3(0, 0, 1);
+	float3 V = normalize(float3(1, 0, 0.00001));
+	Fuzz::Layer fuzz = Fuzz::Create(1, 1, 0, 0.5, N, V);
+	float reflection = fuzz.weightedAlbedo * Fuzz::FuzzLobe(V, fuzz);
+	ASSERT(IsTrue, isfinite(reflection) && reflection >= 0 && reflection < 10);
+	ASSERT(IsTrue, Fuzz::FuzzLobe(-N, fuzz) == 0);
+	fuzz = Fuzz::Create(1, 1, 1, 0.5, N, N);
+	ASSERT(IsTrue, all(isfinite(fuzz.X)) && abs(dot(fuzz.X, N)) < 1e-6);
+	ASSERT(IsTrue, isfinite(Fuzz::FuzzLobe(N, fuzz)));
 }
 
 /// @tags pbr, wetness, direct-lighting

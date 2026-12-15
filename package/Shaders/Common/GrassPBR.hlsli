@@ -26,6 +26,8 @@ SamplerState SampFuzzSampler : register(s5);
 SamplerState SampEmissiveSampler : register(s6);
 Texture2D<float4> TexFuzzSampler : register(t5);
 Texture2D<float4> TexEmissiveSampler : register(t6);
+SamplerState SampFuzzRoughnessSampler : register(s7);
+Texture2D<float4> TexFuzzRoughnessSampler : register(t7);
 
 namespace GrassPBR
 {
@@ -103,7 +105,7 @@ namespace GrassPBR
 	}
 
 	void GetSurfaceLight(out DirectLightingOutput output, DirectContext context, MaterialProperties material,
-		GrassSurface::Surface surface, GrassSurface::Fuzz fuzz, float specularWeight, float backVisibility, bool detail)
+		GrassSurface::Surface surface, Fuzz::Layer fuzz, float specularWeight, float backVisibility, bool detail)
 	{
 		GrassSurface::DirectPBR(output, context, material, surface, fuzz, specularWeight, backVisibility, detail);
 		[branch] if ((PBRFlags & PBR::Flags::Subsurface) == 0 && SharedData::foliageLightingSettings.EnableGrassScattering != 0)
@@ -258,7 +260,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 	GrassSurface::Surface grassSurface = (GrassSurface::Surface)0;
-	GrassSurface::Fuzz fuzz = (GrassSurface::Fuzz)0;
+	Fuzz::Layer fuzz = (Fuzz::Layer)0;
 	float specularWeight = 1;
 	float grassNdotV = 1;
 	[branch] if (newModel)
@@ -272,10 +274,13 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 		float3 fuzzColor = 0;
 		float fuzzWeight = 0;
+		float fuzzRoughness = PBRParams5.x;
 		[branch] if (pbrDetail && (PBRFlags & PBR::Flags::Fuzz) != 0)
 		{
 			fuzzColor = PBRParams3.xyz;
 			fuzzWeight = PBRParams3.w;
+			[branch] if ((PBRFlags & PBR::Flags::HasFuzzRoughnessTexture) != 0)
+				fuzzRoughness = TexFuzzRoughnessSampler.SampleBias(SampFuzzRoughnessSampler, input.TexCoord.xy, SharedData::MipBias).g;
 			[branch] if ((PBRFlags & PBR::Flags::HasFeatureTexture1) != 0)
 			{
 				float4 fuzzSample = TexFuzzSampler.SampleBias(SampFuzzSampler, input.TexCoord.xy, SharedData::MipBias);
@@ -286,7 +291,7 @@ PS_OUTPUT RenderPBRGrass(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 			fuzzWeight *= 1 - material.FoliageSnowCoverage;
 #	endif
 		}
-		fuzz = GrassSurface::CreateFuzz(fuzzColor, fuzzWeight, PBRParams5.x, material.Roughness, normal, viewDirection);
+		fuzz = Fuzz::Create(fuzzColor, fuzzWeight, fuzzRoughness, material.Roughness, normal, viewDirection);
 		float visibility = Color::IrradianceToGamma(canopyVisibility * (sphereNormal ? 1 : GrassSurface::ClumpVisibility(clumpNormal, SharedData::DirLightDirection.xyz)));
 		dirDetailedShadow *= visibility;
 		dirSoftShadow *= visibility;

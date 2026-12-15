@@ -3486,6 +3486,14 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		material.FuzzColor = MultiLayerParallaxData.xyz;
 		material.FuzzWeight = MultiLayerParallaxData.w;
 		material.FuzzRoughness = MaterialObjectRGBScale.w;
+#			if !defined(FACEGEN)
+		[branch] if ((PBRFlags & PBR::Flags::HasFuzzRoughnessTexture) != 0)
+		{
+			float4 fuzzRoughness;
+			MESH_TV_COLOR(fuzzRoughness, TexParallaxSampler, SampParallaxSampler, uv);
+			material.FuzzRoughness = fuzzRoughness.g;
+		}
+#			endif
 		[branch] if ((PBRFlags & PBR::Flags::HasFeatureTexture1) != 0)
 		{
 			float4 sampledFuzzProperties;
@@ -4256,10 +4264,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		}
 #		endif
 	}
-#		if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
-	[branch] if ((PBRFlags & PBR::Flags::Fuzz) != 0)
-		material.FuzzRoughness = material.FuzzRoughness >= 0.0f ? clamp(material.FuzzRoughness, 0.01f, 1.0f) : material.Roughness;
-#		endif
 #	endif
 
 #	if defined(TRUE_PBR) && defined(GLINT)

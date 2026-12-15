@@ -4221,6 +4221,8 @@ if(BUILD_CONTROLLER_TESTS)
         tests/pbr_grass_shader_test.cpp
     )
     set_tests_properties(PBRGrassShader PROPERTIES TIMEOUT 180)
+    add_d3d_shader_test(pbr_fuzz_shader_test PBRFuzzShader tests/pbr_fuzz_shader_test.cpp)
+    set_tests_properties(PBRFuzzShader PROPERTIES TIMEOUT 180)
     add_test(NAME GrassLODLighting COMMAND pbr_grass_shader_test --lod-lighting)
     set_tests_properties(
         GrassLODLighting

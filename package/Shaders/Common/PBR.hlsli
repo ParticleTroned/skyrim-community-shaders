@@ -122,23 +122,12 @@ namespace PBR
 		material.DirectSpecularEnergyCompensation = BRDF::GGXEnergyCompensation(material.Roughness, NdotV, material.F0);
 
 #if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
-		const uint legacyConsumers = Flags::Fuzz
 #	if !defined(TREE_ANIM)
-		                             | Flags::Subsurface
-#	endif
-			;
-		[branch] if ((PBRFlags & legacyConsumers) != 0)
-		{
-			// Charlie fuzz and transmission retain their own energy model.
+		[branch] if ((PBRFlags & Flags::Subsurface) != 0)
 			material.DirectEnvBRDF = BRDF::EnvBRDF(material.Roughness, NdotV);
-			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
-			{
-				float2 fuzzBRDF = material.DirectEnvBRDF;
-				[branch] if (material.FuzzRoughness != material.Roughness)
-					fuzzBRDF = BRDF::EnvBRDF(material.FuzzRoughness, NdotV);
-				material.DirectFuzzEnergyLoss = 1 / (fuzzBRDF.x + fuzzBRDF.y) - 1;
-			}
-		}
+#	endif
+		[branch] if ((PBRFlags & Flags::Fuzz) != 0)
+			material.Fuzz = Fuzz::Create(material.FuzzColor, material.FuzzWeight, material.FuzzRoughness, material.Roughness, context.worldNormal, context.viewDir);
 #endif
 	}
 
@@ -193,13 +182,6 @@ namespace PBR
 			lightingOutput.specular *= material.DirectSpecularEnergyCompensation;
 
 #if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
-			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
-			{
-				float3 fuzzSpecular = SpecularMicroflakes(material.FuzzRoughness, material.FuzzColor, satNdotL, satNdotV, satNdotH, satVdotH) * detailedLightColor * satNdotL;
-				fuzzSpecular *= 1 + material.FuzzColor * material.DirectFuzzEnergyLoss;
-				lightingOutput.specular = lerp(lightingOutput.specular, fuzzSpecular, material.FuzzWeight);
-			}
-
 #	if defined(TREE_ANIM)
 			[branch] if (SharedData::foliageLightingSettings.EnableFoliageScattering != 0)
 			{
@@ -250,6 +232,19 @@ namespace PBR
 				lightingOutput.coatDiffuse += context.coatLightColor * coatNdotL * BRDF::Diffuse_Lambert();
 				lightingOutput.specular += coatFr * context.coatLightColor * coatNdotL * material.CoatStrength;
 			}
+			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
+			{
+				lightingOutput.specular *= material.Fuzz.specularThroughput;
+				[branch] if (material.Fuzz.weightedAlbedo > 0)
+				{
+					float3 diffuseThroughput = Color::LinearToPBRMaterial((1 - material.Fuzz.weightedAlbedo).xxx);
+					lightingOutput.diffuse *= diffuseThroughput;
+					lightingOutput.transmission *= diffuseThroughput;
+					lightingOutput.coatDiffuse *= diffuseThroughput;
+					lightingOutput.specular += material.Fuzz.weightedAlbedo * material.Fuzz.color * Fuzz::FuzzLobe(L, material.Fuzz) * detailedLightColor;
+				}
+			}
+
 #endif
 			const float metalHighlightScale = lerp(1.0, SharedData::PBRMetalHighlightScale, saturate(material.Metallic));
 			lightingOutput.specular *= metalHighlightScale;
@@ -283,10 +278,6 @@ namespace PBR
 			[branch] if ((PBRFlags & Flags::Subsurface) != 0)
 			{
 				lobeWeights.diffuse += material.SubsurfaceColor * (1 - material.Thickness) / Math::PI;
-			}
-			[branch] if ((PBRFlags & Flags::Fuzz) != 0)
-			{
-				lobeWeights.diffuse += material.FuzzColor * material.FuzzWeight;
 			}
 #endif
 
@@ -340,6 +331,19 @@ namespace PBR
 
 		const float metalReflectionScale = lerp(1.0, SharedData::PBRMetalReflectionScale, saturate(material.Metallic));
 		lobeWeights.specular *= metalReflectionScale;
+#if !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
+		[branch] if ((PBRFlags & Flags::Fuzz) != 0 && (PBRFlags & Flags::HairMarschner) == 0)
+		{
+			Fuzz::Layer fuzz = material.Fuzz;
+			// Wet surfaces can use a different indirect normal; otherwise reuse the layer energy.
+			float fuzzNdotV = clamp(abs(dot(N, V)), EPSILON_DOT_CLAMP, 1);
+			[branch] if (fuzzNdotV != fuzz.NdotV)
+				fuzz = Fuzz::CreateLayer(material.FuzzColor, material.FuzzWeight, material.FuzzRoughness, material.Roughness, fuzzNdotV);
+			[branch] if (fuzz.weightedAlbedo > 0)
+				lobeWeights.diffuse = Color::LinearToPBRMaterial(Color::PBRMaterialToLinear(lobeWeights.diffuse) * (1 - fuzz.weightedAlbedo) + fuzz.weightedAlbedo * fuzz.color * material.AO);
+			lobeWeights.specular *= fuzz.specularThroughput;
+		}
+#endif
 	}
 }
 

@@ -579,6 +579,19 @@ namespace Color
 #	endif
 	}
 #endif
+
+	/// Convert material energy to the colour space used by the current lighting pass.
+	float3 LinearToPBRMaterial(float3 color)
+	{
+		return PBRDiffuse(color);
+	}
+
+	/// Decode material energy before combining physically layered lobes.
+	float3 PBRMaterialToLinear(float3 color)
+	{
+		return UseLinearLightingColorAdjustments() ? color : SrgbToLinear(color);
+	}
+
 }
 
 #include "Common/AdaptiveBalanceAppearance.hlsli"

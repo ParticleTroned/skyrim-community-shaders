@@ -41,6 +41,9 @@ class TruePBRSettingsTests(unittest.TestCase):
         settings_marker = "NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(\n\tTruePBR::Settings,"
         settings_start = source.index(settings_marker)
         serialization = source[settings_start:source.index(");", settings_start) + 2]
+        for name in ("GlintParameters", "TruePBR::PBRTextureSetData"):
+            start = source.index("NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(\n\t" + name + ",")
+            serialization += "\n" + source[start:source.index(");", start) + 2]
         base_methods = block(base_header, "virtual bool HasFeatureSettings()")
         derived_methods = block(header, "virtual std::string GetName()")
         derived_methods += "\n" + block(header, "virtual std::string GetShortName()")
@@ -93,6 +96,11 @@ static_assert([] {
     return true;
 }(), "Extra shader flags must have separate bit ranges");
 namespace globals { State instance; State* state = &instance; }
+namespace RE {
+struct NiColor { float r = 0, g = 0, b = 0; };
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(NiColor, r, g, b);
+}
+GLINT_DATA;
 struct Feature {
     virtual ~Feature() = default;
     virtual std::string GetName() = 0;
@@ -107,6 +115,7 @@ LOAD_DISPATCH
     }
 };
 struct TruePBR : Feature {
+MATERIAL_DATA;
 DERIVED_METHODS
 SETTINGS;
     Settings settings;
@@ -125,6 +134,15 @@ void Check(bool result, std::source_location where = std::source_location::curre
     }
 }
 int main() {
+    auto material = json::object().get<TruePBR::PBRTextureSetData>();
+    Check(material.fuzzRoughness == -1 && !material.fuzzRoughnessTexture);
+    material = json{{"fuzzRoughness", .25f}, {"fuzzRoughnessTexture", true}}.get<TruePBR::PBRTextureSetData>();
+    const auto restored = json::parse(json(material).dump()).get<TruePBR::PBRTextureSetData>();
+    Check(restored.fuzzRoughness == .25f && restored.fuzzRoughnessTexture);
+    bool rejected = false;
+    try { json{{"fuzzRoughnessTexture", "invalid"}}.get_to(material); }
+    catch (const json::type_error&) { rejected = true; }
+    Check(rejected);
     TruePBR feature;
     Feature& dispatch = feature;
     for (const float strength : { 0.0f, 0.25f, 1.0f }) {
@@ -182,6 +200,8 @@ int main() {
             ("FLAG_CHECKS", flag_checks), ("ALLOCATED_FLAGS", allocated_flags),
             ("BASE_METHODS", base_methods), ("DERIVED_METHODS", derived_methods),
             ("SETTINGS", block(header, "struct alignas(16) Settings")),
+            ("GLINT_DATA", block(header, "struct GlintParameters")),
+            ("MATERIAL_DATA", block(header, "struct PBRTextureSetData")),
             ("LOAD_DISPATCH", block(base_source, "if (HasFeatureSettings())")),
             ("SAVE_DISPATCH", block(base_source, "void Feature::Save(")),
             ("SERIALIZATION", serialization), ("METHODS", methods),

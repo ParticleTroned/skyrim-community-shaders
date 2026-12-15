@@ -61,12 +61,13 @@ void BSLightingShaderMaterialPBR::CopyMembers(RE::BSShaderMaterial* that)
 	fuzzColor = pbrThat->fuzzColor;
 	fuzzWeight = pbrThat->fuzzWeight;
 	fuzzRoughness = pbrThat->fuzzRoughness;
+	fuzzRoughnessTexture = pbrThat->fuzzRoughnessTexture;
 	subsurfaceBalance = pbrThat->subsurfaceBalance;
 	thinSurfaceSpecularWeight = pbrThat->thinSurfaceSpecularWeight;
 	thinSurfaceBackSpecularWeight = pbrThat->thinSurfaceBackSpecularWeight;
 	thinSurfaceBackRoughnessScale = pbrThat->thinSurfaceBackRoughnessScale;
 	grassThinSurfaceOverride = pbrThat->grassThinSurfaceOverride;
-	grassFuzzRoughnessOverride = pbrThat->grassFuzzRoughnessOverride;
+	nifFuzzOverride = pbrThat->nifFuzzOverride;
 	glintParameters = pbrThat->glintParameters;
 	projectedMaterialBaseColorScale = pbrThat->projectedMaterialBaseColorScale;
 	projectedMaterialRoughness = pbrThat->projectedMaterialRoughness;
@@ -92,6 +93,7 @@ std::uint32_t BSLightingShaderMaterialPBR::ComputeCRC32(uint32_t srcHash)
 		std::array<float, 3> fuzzColor = { 0.f, 0.f, 0.f };
 		float fuzzWeight = 0.f;
 		float fuzzRoughness = 0.f;
+		uint32_t fuzzRoughnessTexture = 0;
 		float subsurfaceBalance = 0.f;
 		float thinSurfaceSpecularWeight = 0.f;
 		float thinSurfaceBackSpecularWeight = 0.f;
@@ -124,11 +126,12 @@ std::uint32_t BSLightingShaderMaterialPBR::ComputeCRC32(uint32_t srcHash)
 	hashes.fuzzColor[2] = fuzzColor[2] * 100.f;
 	hashes.fuzzWeight = fuzzWeight * 100.f;
 	hashes.fuzzRoughness = fuzzRoughness;
+	hashes.fuzzRoughnessTexture = fuzzRoughnessTexture ? 1u : 0u;
 	hashes.subsurfaceBalance = subsurfaceBalance;
 	hashes.thinSurfaceSpecularWeight = thinSurfaceSpecularWeight;
 	hashes.thinSurfaceBackSpecularWeight = thinSurfaceBackSpecularWeight;
 	hashes.thinSurfaceBackRoughnessScale = thinSurfaceBackRoughnessScale;
-	hashes.grassOverrideFlags = (grassThinSurfaceOverride ? 1u : 0u) | (grassFuzzRoughnessOverride ? 2u : 0u);
+	hashes.grassOverrideFlags = (grassThinSurfaceOverride ? 1u : 0u) | (nifFuzzOverride ? 2u : 0u);
 	hashes.screenSpaceScale = glintParameters.screenSpaceScale * 100.f;
 	hashes.logMicrofacetDensity = glintParameters.logMicrofacetDensity * 100.f;
 	hashes.microfacetRoughness = glintParameters.microfacetRoughness * 100.f;
@@ -168,6 +171,7 @@ void BSLightingShaderMaterialPBR::ApplyTextureSetData(const TruePBR::PBRTextureS
 	specularPower = textureSetData.specularLevel;
 	rimLightPower = textureSetData.displacementScale;
 	fuzzRoughness = Util::ClampFinite(textureSetData.fuzzRoughness, -1.f, 1.f, -1.f);
+	fuzzRoughnessTexture = textureSetData.fuzzRoughnessTexture;
 	subsurfaceBalance = Util::ClampFinite(textureSetData.subsurfaceBalance, 0.f, 1.f, 0.75f);
 	thinSurfaceSpecularWeight = Util::ClampFinite(textureSetData.thinSurfaceSpecularWeight, 0.f, 1.f, 0.5f);
 	thinSurfaceBackSpecularWeight = Util::ClampFinite(textureSetData.thinSurfaceBackSpecularWeight, 0.f, 1.f, 0.5f);
@@ -191,10 +195,10 @@ void BSLightingShaderMaterialPBR::ApplyTextureSetData(const TruePBR::PBRTextureS
 	}
 
 	glintParameters = textureSetData.glintParameters;
-	ApplyGrassOverrides();
+	ApplyNifOverrides();
 }
 
-void BSLightingShaderMaterialPBR::ApplyGrassOverrides()
+void BSLightingShaderMaterialPBR::ApplyNifOverrides()
 {
 	if (grassThinSurfaceOverride) {
 		subsurfaceBalance = (*grassThinSurfaceOverride)[0];
@@ -202,8 +206,20 @@ void BSLightingShaderMaterialPBR::ApplyGrassOverrides()
 		thinSurfaceBackSpecularWeight = (*grassThinSurfaceOverride)[2];
 		thinSurfaceBackRoughnessScale = (*grassThinSurfaceOverride)[3];
 	}
-	if (grassFuzzRoughnessOverride)
-		fuzzRoughness = *grassFuzzRoughnessOverride;
+	if (nifFuzzOverride) {
+		fuzzRoughness = (*nifFuzzOverride)[0];
+		fuzzRoughnessTexture = (*nifFuzzOverride)[1] == 1.f;
+	}
+}
+
+bool BSLightingShaderMaterialPBR::ApplyNifFuzzParameters(std::span<const float> parameters)
+{
+	if (parameters.size() != 2 || !Util::IsFinite(parameters[0]) || !Util::IsFinite(parameters[1]) ||
+		(parameters[1] != 0.f && parameters[1] != 1.f))
+		return false;
+	nifFuzzOverride = std::array{ parameters[0] < 0.f ? -1.f : std::min(parameters[0], 1.f), parameters[1] };
+	ApplyNifOverrides();
+	return true;
 }
 
 void BSLightingShaderMaterialPBR::ApplyMaterialObjectData(const TruePBR::PBRMaterialObjectData& materialObjectData)

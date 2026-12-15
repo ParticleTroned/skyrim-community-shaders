@@ -40,12 +40,12 @@ namespace GrassSurface
 
 	float3 EncodeEnergy(float3 value, bool pbr)
 	{
-		return pbr ? Color::PBRDiffuse(value) : value;
+		return pbr ? Color::LinearToPBRMaterial(value) : value;
 	}
 
 	float3 DecodeEnergy(float3 value, bool pbr)
 	{
-		return pbr && !Color::UseLinearLightingColorAdjustments() ? Color::SrgbToLinear(value) : value;
+		return pbr ? Color::PBRMaterialToLinear(value) : value;
 	}
 
 	struct Surface
@@ -116,66 +116,8 @@ namespace GrassSurface
 	}
 
 #if defined(PBR_GRASS)
-	// OpenPBR sheen fits from MaterialX (Zeltner et al. 2022).
-	float FuzzDirectionalAlbedo(float NdotV, float roughness)
-	{
-		float s = roughness * (0.0206607 + 1.58491 * roughness) / (0.0379424 + roughness * (1.32227 + roughness));
-		float m = roughness * (-0.193854 + roughness * (-1.14885 + roughness * (1.7932 - 0.95943 * roughness * roughness))) / (0.046391 + roughness);
-		float o = roughness * (0.000654023 + (-0.0207818 + 0.119681 * roughness) * roughness) / (1.26264 + roughness * (-1.92021 + roughness));
-		float d = (NdotV - m) / s;
-		return exp(-0.5 * d * d) / (s * sqrt(Math::TAU)) + o;
-	}
-
-	struct Fuzz
-	{
-		float3 color;
-		float weightedAlbedo;
-		float specularThroughput;
-		float3 X;
-		float3 Y;
-		float3 N;
-		float aInv;
-		float bInv;
-	};
-
-	// Cache the view-dependent transform once for all lights affecting this pixel.
-	Fuzz CreateFuzz(float3 color, float weight, float authoredRoughness, float roughness, float3 N, float3 V)
-	{
-		Fuzz fuzz = (Fuzz)0;
-		fuzz.specularThroughput = 1;
-		[branch] if (weight > 0)
-		{
-			N = ViewNormal(N, V);
-			float NdotV = clamp(dot(N, V), EPSILON_DOT_CLAMP, 1);
-			roughness = clamp(authoredRoughness >= 0 ? authoredRoughness : roughness, 0.01, 1);
-			weight = saturate(weight);
-			fuzz.color = saturate(color);
-			fuzz.weightedAlbedo = saturate(weight * FuzzDirectionalAlbedo(NdotV, roughness));
-			fuzz.specularThroughput = authoredRoughness < 0 ? 1 - weight : 1 - fuzz.weightedAlbedo;
-			[branch] if (fuzz.weightedAlbedo > 0)
-			{
-				float3 fallback = abs(N.z) < 0.999 ? normalize(cross(float3(0, 0, 1), N)) : float3(1, 0, 0);
-				fuzz.X = SafeNormalizeLighting(V - N * NdotV, fallback, 1e-8);
-				fuzz.Y = cross(N, fuzz.X);
-				fuzz.N = N;
-				fuzz.aInv = (2.58126 * NdotV + 0.813703 * roughness) * roughness / (1 + 0.310327 * NdotV * NdotV + 2.60994 * NdotV * roughness);
-				fuzz.bInv = sqrt(1 - NdotV) * (roughness - 1) * roughness * roughness * roughness /
-				            (0.0000254053 + 1.71228 * NdotV - 1.71506 * NdotV * roughness + 1.34174 * roughness * roughness);
-			}
-		}
-		return fuzz;
-	}
-
-	float FuzzLobe(float3 L, Fuzz fuzz)
-	{
-		float3 w = float3(dot(L, fuzz.X), dot(L, fuzz.Y), dot(L, fuzz.N));
-		float3 wo = float3(fuzz.aInv * w.x + fuzz.bInv * w.z, fuzz.aInv * w.y, w.z);
-		float scale = fuzz.aInv / max(dot(wo, wo), 1e-20);
-		return max(wo.z, 0) * Math::INV_PI * scale * scale;
-	}
-
 	void DirectPBR(out DirectLightingOutput output, DirectContext context, MaterialProperties material,
-		Surface surface, Fuzz fuzz, float specularWeight, float backVisibility, bool detail)
+		Surface surface, Fuzz::Layer fuzz, float specularWeight, float backVisibility, bool detail)
 	{
 		output = (DirectLightingOutput)0;
 		float3 N = context.worldNormal;
@@ -196,15 +138,15 @@ namespace GrassSurface
 			output.specular = specularWeight * D * visibility * F * context.lightColor * context.detailedShadow * NdotL * fuzz.specularThroughput;
 			[branch] if (fuzz.weightedAlbedo > 0)
 			{
-				float3 reflection = FuzzLobe(L, fuzz) * context.detailedShadow;
-				float3 transmission = DecodeEnergy(surface.backTransmission, true) * FuzzLobe(reflect(L, fuzz.N), fuzz) * context.softShadow * backVisibility;
+				float3 reflection = Fuzz::FuzzLobe(L, fuzz) * context.detailedShadow;
+				float3 transmission = DecodeEnergy(surface.backTransmission, true) * Fuzz::FuzzLobe(reflect(L, fuzz.N), fuzz) * context.softShadow * backVisibility;
 				output.specular += fuzz.weightedAlbedo * fuzz.color * context.lightColor * (reflection + transmission);
 			}
 		}
 	}
 
 	void IndirectPBR(out IndirectLobeWeights lobes, out float3 front, out float3 back,
-		MaterialProperties material, Surface surface, Fuzz fuzz, float NdotV)
+		MaterialProperties material, Surface surface, Fuzz::Layer fuzz, float NdotV)
 	{
 		float3 substrate = saturate(MultiBounceAO(material.BaseColor, material.AO)) * (1 - surface.specularAlbedo);
 		float3 throughput = substrate * EncodeEnergy((1 - fuzz.weightedAlbedo).xxx, true);

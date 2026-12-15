@@ -119,6 +119,7 @@ public:
 		RE::NiColor fuzzColor;
 		float fuzzWeight = 0.f;
 		float fuzzRoughness = -1.f;
+		bool fuzzRoughnessTexture = false;
 
 		GlintParameters glintParameters;
 	};

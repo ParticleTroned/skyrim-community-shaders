@@ -6,7 +6,9 @@
 #include "Diagnostics/FrameTimeJump.h"
 #include "Diagnostics/GrassUploadDetailJson.h"
 #include "Diagnostics/InitialBatchesDetailJson.h"
+#include "Diagnostics/ProfilerJournal.h"
 #include "Diagnostics/ProfilerReport.h"
+#include "Diagnostics/RuntimeDetailJson.h"
 #include "Diagnostics/SkylightingDetailJson.h"
 #include "Diagnostics/WorldDetail.h"
 #include "Utils/StringUtils.h"
@@ -22,7 +24,7 @@ namespace CSX::ProfilerRecording
 	namespace
 	{
 		constexpr size_t kMaximumQueue = 1024, kPendingFrames = 64, kPreFrames = 120, kPostFrames = 60;
-		constexpr uint64_t kMaximumBytes = 256 * 1024 * 1024;
+		constexpr uint64_t kMaximumBytes = Journal::kMaximumBytes;
 		using Json = nlohmann::json;
 		Json Value(double value, bool valid) { return valid && std::isfinite(value) ? Json(value) : Json(nullptr); }
 		template <size_t N>
@@ -145,9 +147,10 @@ namespace CSX::ProfilerRecording
 
 	void Recorder::Fail(const char* reason) noexcept
 	{
-		WorldDetail::enabled.store(false, std::memory_order_release);
-		GetEngineUpdateSampler().Stop();
 		recording = false;
+		WorldDetail::enabled.store(false, std::memory_order_release);
+		RuntimeDetail::Stop();
+		GetEngineUpdateSampler().Stop();
 		stopRequested = true;
 		std::lock_guard lock(mutex);
 		Copy(failure, reason);
@@ -156,9 +159,10 @@ namespace CSX::ProfilerRecording
 
 	void Recorder::Stop(const char* reason) noexcept
 	{
-		WorldDetail::enabled.store(false, std::memory_order_release);
-		GetEngineUpdateSampler().Stop();
 		recording = false;
+		WorldDetail::enabled.store(false, std::memory_order_release);
+		RuntimeDetail::Stop();
+		GetEngineUpdateSampler().Stop();
 		if (!stopRequested.exchange(true)) {
 			std::lock_guard lock(mutex);
 			Copy(finishReason, reason);
@@ -200,6 +204,9 @@ namespace CSX::ProfilerRecording
 			packet.context.grassUploads = GrassUploadDetail::Latest();
 			if (packet.context.grassUploads && packet.context.grassUploads->frame != frame)
 				packet.context.grassUploads.reset();
+			packet.context.runtimeDetail = RuntimeDetail::Latest();
+			if (packet.context.runtimeDetail && packet.context.runtimeDetail->frame != frame)
+				packet.context.runtimeDetail.reset();
 			packet.context.culling = CullingDetail::Latest();
 			if (packet.context.culling && packet.context.culling->frame != frame)
 				packet.context.culling.reset();
@@ -289,6 +296,7 @@ namespace CSX::ProfilerRecording
 			header.update({ { "kind", "start" }, { "schema", "csx-profiler-incidents-v3" },
 				{ "cpuJumpMs", settings.cpuJumpMs }, { "gpuJumpMs", settings.gpuJumpMs }, { "enableCaps", settings.enableCaps },
 				{ "cpuCapMs", settings.cpuCapMs }, { "gpuCapMs", settings.gpuCapMs }, { "advanced", settings.advanced }, { "worldDetail", settings.worldDetail },
+				{ "runtimeDetail", { { "version", 1 }, { "coverage", RuntimeDetail::Coverage } } },
 				{ "initialBatchesDetail", { { "version", 1 }, { "maximumCapturesPerFrame", InitialBatchesDetail::kMaximumCaptures }, { "maximumLongestBatches", InitialBatchesDetail::kMaximumLongestBatches }, { "coverage", InitialBatchesDetail::kCoverage } } },
 				{ "cubemapDetail", { { "version", 2 }, { "maximumCapturesPerFrame", CubemapDetail::kMaximumCaptures },
 									   { "maximumSceneRootsPerCapture", CubemapDetail::kMaximumSceneRoots }, { "coverage", CubemapDetail::kCoverage } } },
@@ -371,6 +379,7 @@ namespace CSX::ProfilerRecording
 				record["worldDetailSkippedScopes"] = frame.context.worldDetailSkipped;
 				record["culling"] = CullingDetail::ToJson(frame.context.culling);
 				record["grassUploads"] = GrassUploadDetail::ToJson(frame.context.grassUploads);
+				record["runtimeDetail"] = RuntimeDetail::ToJson(frame.context.runtimeDetail);
 				if (settings.worldDetail) {
 					record["initialBatchesDetail"] = InitialBatchesDetail::ToJson(frame.context.initialBatches, frame.context.frame);
 					record["cubemapDetail"] = CubemapDetail::ToJson(frame.context.cubemap, frame.context.frame);

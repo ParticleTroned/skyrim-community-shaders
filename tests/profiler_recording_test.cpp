@@ -5,6 +5,7 @@
 #include "Diagnostics/PresentationAnomaly.h"
 #include "Diagnostics/ProfilerRecording.h"
 #include "Diagnostics/ProfilerReport.h"
+#include "Diagnostics/RuntimeDetail.h"
 #include "Diagnostics/SkylightingDetailJson.h"
 #include "Diagnostics/WorldDetail.h"
 
@@ -191,6 +192,14 @@ namespace
 		sky->schedule.corner = 2;
 		sky->Observe(6);
 		sky->entered[CSX::ProfilerRecording::SkylightingDetail::ProjectionSetup] = true;
+		namespace RuntimeDetail = CSX::ProfilerRecording::RuntimeDetail;
+		RuntimeDetail::Start();
+		RuntimeDetail::SetEnabled(true);
+		auto* detail = RuntimeDetail::Buffer::Current(1);
+		detail->shadowUploadCount = 1;
+		detail->shadowUploads[0].bytes = 128;
+		detail->shadowUploads[0].cpuMs[0] = 10.25;
+		RuntimeDetail::Publish(1);
 		recorder.Boundary(1);
 		recorder.Cpu(1, {}, true);
 		recorder.Resolved(1, {}, true, true);
@@ -202,6 +211,7 @@ namespace
 			if (row.value("kind", "") != "frame" || row["engineFrame"] != 1)
 				continue;
 			found = true;
+			Check(row["runtimeDetail"]["frame"] == 1 && row["runtimeDetail"]["shadowUploads"][0]["cpuPhasesMs"]["map"] == 10.25, "runtime details lost source frame or writer ownership on stop");
 			Check(row["cubemapDetail"]["captures"].size() == 1 && row["cubemapDetail"]["captures"][0]["requestedFaces"].size() == 6,
 				"frame publication lost cubemap invocation metadata");
 			const auto& savedBatches = row["initialBatchesDetail"]["captures"][0];

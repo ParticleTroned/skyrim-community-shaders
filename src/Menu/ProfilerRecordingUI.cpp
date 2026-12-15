@@ -318,7 +318,13 @@ namespace MenuUI::ProfilerRecordingUI
 				return { { "error", "The SKSE log folder is unavailable." } };
 			std::filesystem::create_directories(folder);
 			const auto path = folder / ("CSX-ProfilerIncidents-" + PerformanceResults::NewId() + ".jsonl");
-			Json header{ { "producer", BuildProvenance::GetProducer() }, { "qpcFrequency", session.frequency },
+			LARGE_INTEGER anchor{};
+			FILETIME utc{};
+			if (!QueryPerformanceCounter(&anchor))
+				return { { "error", "Recording clock anchor unavailable" } };
+			GetSystemTimeAsFileTime(&utc);
+			Json header{ { "producer", BuildProvenance::GetProducer() }, { "processId", GetCurrentProcessId() }, { "qpcFrequency", session.frequency },
+				{ "clockAnchor", { { "qpc", anchor.QuadPart }, { "utcFileTime", (uint64_t(utc.dwHighDateTime) << 32) | utc.dwLowDateTime } } },
 				{ "vr", globals::game::isVR }, { "started", PerformanceResults::Timestamp() }, { "presentation", CaptureReportPresentation(*globals::menu) } };
 			CSX::ProfilerRecording::GetEngineUpdateSampler().Start(globals::game::isVR, session.settings.worldDetail);
 			if (session.recorder.Start(path, session.settings, std::move(header), [&session, recordingSettings = session.settings](uint32_t frame) { return session.Context(frame, recordingSettings); }, [] { Util::SetCurrentThreadCooperativeBackgroundPriority(); }, [](const auto& destination, std::string_view contents) {

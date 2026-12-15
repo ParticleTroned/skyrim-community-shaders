@@ -599,7 +599,7 @@ namespace NeuralRendering
 			if (!PrepareScratchLocked(a_slot))
 				return false;
 			NVSDK_NGX_Handle* handle = nullptr;
-			const auto createStarted = a_evidence ? DiagnosticNow() : std::chrono::steady_clock::time_point{};
+			const auto createStarted = a_evidence ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 			if (a_evidence) {
 				a_evidence->createAttempted = true;
 				a_evidence->createReason = "missing_feature";
@@ -612,7 +612,7 @@ namespace NeuralRendering
 				a_commandList, kFeatureDlssNr, parameters, &handle);
 			if (a_evidence) {
 				a_evidence->createCpuMicroseconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-					DiagnosticNow() - createStarted)
+					std::chrono::steady_clock::now() - createStarted)
 						.count());
 				a_evidence->createSucceeded = !NVSDK_NGX_FAILED(createResult) && handle;
 				a_evidence->createResult = static_cast<std::uint32_t>(createResult);
@@ -783,7 +783,7 @@ namespace NeuralRendering
 			*a_evaluationAttempted = true;
 		if (a_timingInterop)
 			a_timingInterop->BeginEvaluationTiming(a_commandList, a_timingRegion);
-		const auto evaluateStarted = a_evidence ? DiagnosticNow() : std::chrono::steady_clock::time_point{};
+		const auto evaluateStarted = a_evidence ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 		if (a_evidence)
 			a_evidence->evaluateAttempted = true;
 		const auto evaluateResult = backend_->provider.evaluate(
@@ -791,7 +791,7 @@ namespace NeuralRendering
 			parameters, nullptr);
 		if (a_evidence) {
 			a_evidence->evaluateCpuMicroseconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-				DiagnosticNow() - evaluateStarted)
+				std::chrono::steady_clock::now() - evaluateStarted)
 					.count());
 			a_evidence->evaluateSucceeded = !NVSDK_NGX_FAILED(evaluateResult);
 			a_evidence->evaluateResult = static_cast<std::uint32_t>(evaluateResult);

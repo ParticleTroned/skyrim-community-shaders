@@ -4,6 +4,7 @@
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
 #include "Diagnostics/InitialBatchesDetail.h"
+#include "Diagnostics/RuntimeDetail.h"
 #include "Diagnostics/SkylightingDetail.h"
 #include "Profiler.h"
 #include <array>
@@ -44,6 +45,7 @@ namespace CSX::ProfilerRecording
 		SkylightingDetail::Frame skylighting;
 		std::shared_ptr<const CullingDetail::Frame> culling;
 		std::shared_ptr<const GrassUploadDetail::Frame> grassUploads;
+		std::shared_ptr<const RuntimeDetail::Frame> runtimeDetail;
 	};
 
 	struct Settings

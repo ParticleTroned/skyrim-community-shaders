@@ -479,3 +479,6 @@ and the new API add no update hook, timer slots, trace buffers or periodic
 work. Requested scans and screenshots retain their normal measurement cost.
 The optional DevBench performance profile is built in the DevBench repository;
 CSX does not embed its transport, orchestration or polling.
+
+For stutter-journal CPU phases and offline WPR stack joins, see
+[profiler stack correlation](profiler-stack-correlation.md).

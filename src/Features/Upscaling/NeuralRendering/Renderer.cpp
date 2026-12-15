@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include "DevelopmentDiagnostics.h"
+#include "Diagnostics/RuntimeDetail.h"
 #include "Features/RenderDoc.h"
 #include "Globals.h"
 #include "GpuPass.h"
@@ -112,14 +113,14 @@ namespace NeuralRendering
 		{
 		public:
 			ExecutionCpuTimer(std::shared_ptr<ExecutionEvidence> evidence, std::optional<std::uint64_t> ExecutionSnapshot::* field) :
-				evidence_(std::move(evidence)), field_(field), started_(evidence_ ? DiagnosticNow() : std::chrono::steady_clock::time_point{}) {}
+				evidence_(std::move(evidence)), field_(field), started_(evidence_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}) {}
 			~ExecutionCpuTimer() { Stop(); }
 			void Stop() noexcept
 			{
 				if (!evidence_)
 					return;
 				const auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-					DiagnosticNow() - started_)
+					std::chrono::steady_clock::now() - started_)
 						.count());
 				evidence_->Update([&](auto& snapshot) { snapshot.*field_ = (snapshot.*field_).value_or(0) + elapsed; });
 				evidence_.reset();
@@ -3993,6 +3994,31 @@ namespace NeuralRendering
 				++capture.executionEvidenceFailures;
 			}
 		}
+		if (auto* detail = CSX::ProfilerRecording::RuntimeDetail::Current(a_args.front().frameId)) {
+			if (detail->executionCount < detail->executions.size()) {
+				try {
+					if (!execution) {
+						ExecutionDescriptor descriptor{};
+						descriptor.frame = a_args.front().frameId;
+						descriptor.sourceWorldFrame = a_args.front().sourceWorldFrame;
+						descriptor.generation = a_args.front().generation;
+						descriptor.insertion = a_args.front().insertionPoint;
+						descriptor.route = ClassifyFeatureSlotMask(1u << a_args.front().featureSlot);
+						descriptor.logicalEyeCount = logicalEyeCount;
+						descriptor.regionCount = static_cast<std::uint32_t>(a_args.size());
+						for (std::size_t index = 0; index < a_args.size(); ++index) {
+							descriptor.regions[index].physicalSlot = a_args[index].featureSlot;
+							descriptor.plannedPhysicalSlotMask |= 1u << a_args[index].featureSlot;
+						}
+						execution = std::make_shared<ExecutionEvidence>(std::move(descriptor), true);
+					}
+					detail->executions[detail->executionCount++] = execution;
+				} catch (...) {
+					++detail->allocationFailures;
+				}
+			} else
+				++detail->omittedExecutions;
+		}
 		ExecutionCompletionGuard executionCompletion{ execution, activeStage_ };
 
 		activeStage_ = RendererStage::DeviceCompatibility;
@@ -4322,7 +4348,7 @@ namespace NeuralRendering
 			.featureSlotMask = featureSlotMask,
 			.insertionPoint = a_args.front().insertionPoint,
 			.logicalEyeCount = startupIndex ? 1u : logicalEyeCount,
-			.execution = execution,
+			.execution = execution && !execution->CpuOnly() ? execution : nullptr,
 		};
 		bool timingScopeOpened = false;
 		const bool timingStarted = colorConfiguration_.experiments.transportBypass ?
@@ -4564,7 +4590,10 @@ namespace NeuralRendering
 		}
 		transitionEyes(false);
 		activeStage_ = RendererStage::CommandEnd;
-		if (!interop_.EndD3D12(!startupIndex)) {
+		ExecutionCpuTimer submissionTimer(execution, &ExecutionSnapshot::submissionCpuMicroseconds);
+		const bool submitted = interop_.EndD3D12(!startupIndex);
+		submissionTimer.Stop();
+		if (!submitted) {
 			recordingGuard.active = interop_.IsRecording();
 			return FailLocked(
 				RendererStage::CommandEnd,

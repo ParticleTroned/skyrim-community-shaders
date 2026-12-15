@@ -639,12 +639,12 @@ namespace NeuralRendering
 		if (FAILED(result))
 			return RecordFailureLocked(result, a_operation);
 
-		const auto cpuWaitStarted = waitEvidence_ ? DiagnosticNow() : std::chrono::steady_clock::time_point{};
+		const auto cpuWaitStarted = waitEvidence_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 		const DWORD waitResult = WaitForSingleObject(waitEvent.Get(), a_timeoutMilliseconds);
 		const DWORD waitError = waitResult == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
 		if (waitEvidence_) {
 			const auto elapsed = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-				DiagnosticNow() - cpuWaitStarted)
+				std::chrono::steady_clock::now() - cpuWaitStarted)
 					.count());
 			waitEvidence_->RecordCpuWait({ a_operation, elapsed, waitResult, waitError, a_timeoutMilliseconds });
 		}

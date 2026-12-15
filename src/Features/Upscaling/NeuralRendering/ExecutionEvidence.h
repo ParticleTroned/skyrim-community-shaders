@@ -221,7 +221,7 @@ namespace NeuralRendering
 		bool parallelEyes = false;
 		bool evidenceFailed = false;
 		std::uint32_t failureStage = 0;
-		std::optional<std::uint64_t> preparationCpuMicroseconds, commitCpuMicroseconds;
+		std::optional<std::uint64_t> preparationCpuMicroseconds, commitCpuMicroseconds, submissionCpuMicroseconds;
 		std::optional<std::uint64_t> resourceRetirementCpuMicroseconds, commandBeginCpuMicroseconds;
 		std::optional<std::uint64_t> cpuWaitMicroseconds;
 		std::uint32_t cpuWaitCalls = 0;
@@ -234,7 +234,9 @@ namespace NeuralRendering
 	class ExecutionEvidence
 	{
 	public:
-		explicit ExecutionEvidence(ExecutionDescriptor descriptor) : descriptor_(std::move(descriptor)) {}
+		explicit ExecutionEvidence(ExecutionDescriptor descriptor, bool cpuOnly = false) : descriptor_(std::move(descriptor)), cpuOnly_(cpuOnly) {}
+		/** CPU-only recording does not request additional D3D12 timestamp queries. */
+		[[nodiscard]] bool CpuOnly() const noexcept { return cpuOnly_; }
 		[[nodiscard]] const ExecutionDescriptor& Descriptor() const noexcept { return descriptor_; }
 		[[nodiscard]] ExecutionSnapshot Snapshot() const noexcept
 		{
@@ -337,6 +339,7 @@ namespace NeuralRendering
 
 	private:
 		const ExecutionDescriptor descriptor_;
+		const bool cpuOnly_;
 		mutable std::mutex mutex_;
 		std::atomic_bool updateFailed_{ false };
 		ExecutionSnapshot snapshot_{};

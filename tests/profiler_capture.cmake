@@ -35,3 +35,14 @@ target_link_libraries(profiler_report_test PRIVATE nlohmann_json::nlohmann_json)
 
 add_controller_test(initial_batches_detail_test InitialBatchesDetail tests/initial_batches_detail_test.cpp)
 target_link_libraries(initial_batches_detail_test PRIVATE nlohmann_json::nlohmann_json)
+
+add_controller_test(runtime_detail_test RuntimeDetail tests/runtime_detail_test.cpp)
+target_link_libraries(runtime_detail_test PRIVATE nlohmann_json::nlohmann_json)
+
+add_controller_test(profiler_stack_correlation_test ProfilerStackCorrelation tests/profiler_stack_correlation_test.cpp)
+target_link_libraries(profiler_stack_correlation_test PRIVATE nlohmann_json::nlohmann_json)
+
+if(WIN32)
+    add_controller_test(profiler_stack_events_test ProfilerStackEvents tests/profiler_stack_events_test.cpp)
+    target_link_libraries(profiler_stack_events_test PRIVATE nlohmann_json::nlohmann_json advapi32)
+endif()

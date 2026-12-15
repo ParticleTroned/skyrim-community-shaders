@@ -1,6 +1,7 @@
 #include "Profiler.h"
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
+#include "Diagnostics/RuntimeDetail.h"
 #include "Utils/ProfilerTiming.h"
 #include "Utils/ResourceName.h"
 
@@ -217,6 +218,7 @@ void Profiler::Release()
 {
 	CSX::ProfilerRecording::CullingDetail::SetEnabled(false);
 	CSX::ProfilerRecording::GrassUploadDetail::SetEnabled(false);
+	CSX::ProfilerRecording::RuntimeDetail::Stop();
 	DetachFrameObserver("device_released");
 	StopRenderTargetCapture();
 	drawObservationActive.store(false, std::memory_order_relaxed);
@@ -280,6 +282,7 @@ void Profiler::SetUserEnabled(bool a_enabled)
 	if (!a_enabled) {
 		CSX::ProfilerRecording::CullingDetail::SetEnabled(false);
 		CSX::ProfilerRecording::GrassUploadDetail::SetEnabled(false);
+		CSX::ProfilerRecording::RuntimeDetail::Stop();
 		DetachFrameObserver("profiling_disabled", false);
 		StopRenderTargetCapture();
 		drawObservationActive.store(false, std::memory_order_relaxed);
@@ -471,6 +474,8 @@ void Profiler::LatchCaptureRequest()
 	captureActive.store(activeCaptureMode != CaptureMode::None, std::memory_order_release);
 	CSX::ProfilerRecording::CullingDetail::SetEnabled(activeCaptureMode != CaptureMode::None);
 	CSX::ProfilerRecording::GrassUploadDetail::SetEnabled(activeCaptureMode != CaptureMode::None);
+	if (frameObserver)
+		CSX::ProfilerRecording::RuntimeDetail::SetEnabled(activeCaptureMode != CaptureMode::None && frameObserver->WantsCapture());
 	UpdateGpuCaptureEpoch(Captures(CaptureMode::GPU));
 	renderTargetCaptureActive = renderTargetCaptureRequested && Captures(CaptureMode::GPU);
 	UpdateDrawObservationGate();
@@ -513,6 +518,7 @@ bool Profiler::SetFrameObserver(FrameObserver* observer, bool enableProfiling)
 		if (observerOwnsProfiling)
 			SetUserEnabled(true);
 		frameObserver = observer;
+		CSX::ProfilerRecording::RuntimeDetail::Start();
 	}
 	observerCpuRefusals = cpuSlotRefusals;
 	observerCpuIncomplete = false;
@@ -523,8 +529,10 @@ void Profiler::DetachFrameObserver(const char* reason, bool restoreProfiling)
 {
 	auto* previous = std::exchange(frameObserver, nullptr);
 	const bool ownedProfiling = std::exchange(observerOwnsProfiling, false);
-	if (previous)
+	if (previous) {
+		CSX::ProfilerRecording::RuntimeDetail::Stop();
 		previous->Stop(reason);
+	}
 	if (ownedProfiling && restoreProfiling)
 		SetUserEnabled(false);
 }
@@ -1052,12 +1060,15 @@ void Profiler::EndFrame(uint32_t a_frameCount)
 	if (frameObserver) {
 		if (frameObserver->Finished())
 			SetFrameObserver(nullptr);
-		else
+		else {
+			CSX::ProfilerRecording::RuntimeDetail::Publish(a_frameCount);
 			frameObserver->Boundary(a_frameCount);
+		}
 	}
 	if (!initialized || !context) {
 		CSX::ProfilerRecording::CullingDetail::SetEnabled(false);
 		CSX::ProfilerRecording::GrassUploadDetail::SetEnabled(false);
+		CSX::ProfilerRecording::RuntimeDetail::Stop();
 		StopRenderTargetCapture();
 		captureRequested.store(false, std::memory_order_release);
 		captureActive.store(false, std::memory_order_release);

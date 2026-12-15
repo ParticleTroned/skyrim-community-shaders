@@ -1,6 +1,7 @@
 #include "Diagnostics/CubemapDetail.h"
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
+#include "Diagnostics/RuntimeDetail.h"
 #include "Profiler.h"
 #include "Utils/ResourceName.h"
 
@@ -214,12 +215,14 @@ namespace
 		Check(profilerTestClock == idleClock, "disabled recording read the performance clock");
 		Check(!CSX::ProfilerRecording::CullingDetail::Enabled() && !CSX::ProfilerRecording::CullingDetail::Latest(), "Idle profiling must not admit culling diagnostics");
 		Check(!CSX::ProfilerRecording::GrassUploadDetail::Enabled() && !CSX::ProfilerRecording::GrassUploadDetail::Latest(), "Idle profiling must not admit grass diagnostics");
+		Check(!CSX::ProfilerRecording::RuntimeDetail::Enabled() && !CSX::ProfilerRecording::RuntimeDetail::Latest(), "Idle profiling admitted runtime diagnostics");
 		Check(f.profiler.SetFrameObserver(&observer), "recording admission failed");
 		uint64_t bounded = 0;
 		Check(!f.profiler.StartBoundedCapture(3, false, bounded), "bounded capture interrupted recording");
 		f.profiler.EndFrame(10);
 		Check(CSX::ProfilerRecording::CullingDetail::Enabled(), "Background recording must admit culling diagnostics without an open profiler table");
 		Check(CSX::ProfilerRecording::GrassUploadDetail::Enabled(), "Background recording must admit grass diagnostics without an open profiler table");
+		Check(CSX::ProfilerRecording::RuntimeDetail::Enabled(), "Background recording did not admit runtime diagnostics");
 		for (uint32_t frame = 11; frame <= 13; ++frame) {
 			Pass(f.profiler, "Recorded");
 			f.profiler.EndFrame(frame);
@@ -241,6 +244,7 @@ namespace
 		f.Drain(25);
 		Check(f.context.writes == writes && f.context.reads == reads, "stopped recording retained GPU work");
 		Check(!CSX::ProfilerRecording::GrassUploadDetail::Enabled() && !CSX::ProfilerRecording::GrassUploadDetail::Latest(), "Stopped recording retained grass diagnostics");
+		Check(!CSX::ProfilerRecording::RuntimeDetail::Enabled() && !CSX::ProfilerRecording::RuntimeDetail::Latest(), "Stopped recording retained runtime diagnostics");
 		Check(f.profiler.StartBoundedCapture(1, false, bounded), "recording did not release ownership");
 		Check(!f.profiler.SetFrameObserver(&observer), "recording interrupted a bounded capture");
 	}
@@ -310,8 +314,13 @@ namespace
 		Check(clock == profilerTestClock && reads == f.context.reads && writes == f.context.writes, "stopped recording retained clock/query work");
 		f.profiler.SetUserEnabled(true);
 		Check(f.profiler.SetFrameObserver(&existingProfiler, true), "existing profiler observer refused");
+		f.profiler.EndFrame(30);
+		Check(CSX::ProfilerRecording::RuntimeDetail::Enabled(), "observer did not enable runtime details");
 		f.profiler.SetFrameObserver(nullptr);
+		Check(!CSX::ProfilerRecording::RuntimeDetail::Enabled(), "detachment left runtime details enabled");
 		Check(f.profiler.IsUserEnabled(), "recording disabled independently enabled profiling");
+		f.Arm(Mode::Both);
+		Check(!CSX::ProfilerRecording::RuntimeDetail::Enabled(), "ordinary profiling enabled recording-only details");
 	}
 
 	void ExternalGpuCaptureIsolation()

@@ -1,4 +1,5 @@
 #include "Deferred.h"
+#include "Diagnostics/RuntimeDetail.h"
 
 #include <algorithm>
 #include <format>
@@ -562,13 +563,25 @@ void Deferred::CopyShadowLightData()
 			SetShadowCascadeParameters(sunShadowLight->GetRuntimeData(), dd);
 	}
 
-	D3D11_MAPPED_SUBRESOURCE mapped{};
-	DX::ThrowIfFailed(context->Map(directionalShadowLights->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped));
-	memcpy(mapped.pData, &dd, sizeof(DirectionalShadowLightData));
-	context->Unmap(directionalShadowLights->resource.get(), 0);
-
-	ID3D11ShaderResourceView* srv = directionalShadowLights->srv.get();
-	context->PSSetShaderResources(98, 1, &srv);
+	const auto upload = [&]<bool Detailed>() {
+		namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+		Detail::ShadowUploadProbe<Detailed> probe(Detailed && globals::state ? globals::state->frameCount : 0, sizeof(dd));
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		const auto result = probe.Measure(Detail::ShadowPhase::Map, [&] {
+			return context->Map(directionalShadowLights->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped);
+		});
+		probe.Mapped(result);
+		DX::ThrowIfFailed(result);
+		probe.Measure(Detail::ShadowPhase::Copy, [&] { memcpy(mapped.pData, &dd, sizeof(dd)); });
+		probe.Measure(Detail::ShadowPhase::Unmap, [&] { context->Unmap(directionalShadowLights->resource.get(), 0); });
+		ID3D11ShaderResourceView* srv = directionalShadowLights->srv.get();
+		probe.Measure(Detail::ShadowPhase::Bind, [&] { context->PSSetShaderResources(98, 1, &srv); });
+		probe.Finish();
+	};
+	if (CSX::ProfilerRecording::RuntimeDetail::Enabled())
+		upload.template operator()<true>();
+	else
+		upload.template operator()<false>();
 }
 
 void Deferred::ReflectionsPrepasses()

@@ -1,8 +1,8 @@
 #include "ProfilerReport.h"
+#include "Diagnostics/ProfilerJournal.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <stdexcept>
 #include <tuple>
 
@@ -11,14 +11,14 @@ namespace CSX::ProfilerRecording::Report
 	namespace
 	{
 		using namespace Detail;
-		void AddSample(Model& model, Incident* incident, size_t source, const Json& value, const Json& detection, double qpc, uint64_t frame, const Json& accounting = nullptr, const Json& epoch = nullptr)
+		void AddSample(Model& model, Incident* incident, size_t source, const Json& value, const Json& detection, double qpc, uint64_t frame, const Json& accounting = nullptr, const Json& epoch = nullptr, const Json& engineUpdate = nullptr)
 		{
 			const auto ms = Number(value);
 			if (!ms || *ms < 0 || !std::isfinite(qpc) || qpc <= 0)
 				return;
 			model.first = model.first ? std::min(model.first, qpc) : qpc;
 			model.last = std::max(model.last, qpc);
-			Sample sample{ qpc, *ms, Number(Field(detection, "baselineMs")), Number(Field(detection, "increaseMs")), Flag(Field(detection, "jump")), Flag(Field(detection, "capExceeded")), frame, {}, accounting };
+			Sample sample{ qpc, *ms, Number(Field(detection, "baselineMs")), Number(Field(detection, "increaseMs")), Flag(Field(detection, "jump")), Flag(Field(detection, "capExceeded")), frame, {}, accounting, {} };
 			if (epoch.is_number_unsigned() || (epoch.is_number_integer() && epoch.get<int64_t>() >= 0))
 				sample.epoch = Identity(epoch);
 			auto& points = model.timeline[source];
@@ -43,8 +43,15 @@ namespace CSX::ProfilerRecording::Report
 			incident->caps[source] = incident->caps[source] || sample.cap;
 			auto& previous = incident->worst[source];
 			const auto score = [](const Sample& s) { return std::tuple{ s.jump || s.cap, s.increase.has_value(), s.increase.value_or(s.ms) }; };
-			if (!previous || score(sample) > score(*previous))
+			if (!previous || score(sample) > score(*previous)) {
+				sample.engineUpdate = engineUpdate;
+				if (sample.engineUpdate.dump().size() > 128 * 1024) {
+					const auto& stacks = Field(engineUpdate, "sampledStacks");
+					sample.engineUpdate = { { "threadId", Field(engineUpdate, "threadId") }, { "startQpc", Field(engineUpdate, "startQpc") }, { "endQpc", Field(engineUpdate, "endQpc") },
+						{ "sampledStacks", { { "state", "report_details_omitted_see_jsonl" }, { "samplesWithStacks", Field(stacks, "samplesWithStacks") }, { "sampleCount", Field(stacks, "sampleCount") } } } };
+				}
 				previous = std::move(sample);
+			}
 		}
 		void Passes(Incident& incident, const Json& frame, double qpc)
 		{
@@ -78,7 +85,7 @@ namespace CSX::ProfilerRecording::Report
 				if (*delta > incident.detailScore[index]) {
 					incident.detailScore[index] = *delta;
 					incident.details[index] = { { "frame", Field(frame, "engineFrame") }, { "qpc", qpc }, { "pass", row["pass"] },
-						{ "initialBatchesDetail", Field(frame, "initialBatchesDetail") }, { "cubemapDetail", Field(frame, "cubemapDetail") }, { "skylightingDetail", Field(frame, "skylightingDetail") }, { "culling", Field(frame, "culling") }, { "grassUploads", Field(frame, "grassUploads") } };
+						{ "initialBatchesDetail", Field(frame, "initialBatchesDetail") }, { "cubemapDetail", Field(frame, "cubemapDetail") }, { "skylightingDetail", Field(frame, "skylightingDetail") }, { "culling", Field(frame, "culling") }, { "grassUploads", Field(frame, "grassUploads") }, { "runtimeDetail", Field(frame, "runtimeDetail") } };
 					if (incident.details[index].dump().size() > 128 * 1024)
 						incident.details[index] = { { "omitted", "Detail snapshot exceeds the HTML limit; inspect the JSONL for this frame." }, { "frame", Field(frame, "engineFrame") } };
 				}
@@ -119,7 +126,7 @@ namespace CSX::ProfilerRecording::Report
 			if (updates.is_array())
 				for (const auto& update : updates)
 					if (Flag(Field(update, "eligible")))
-						AddSample(model, incident, 4, Field(update, "elapsedMs"), Field(update, "detection"), Number(Field(update, "endQpc")).value_or(qpc), Identity(Field(update, "endFrame")), Field(update, "cpuAccounting"));
+						AddSample(model, incident, 4, Field(update, "elapsedMs"), Field(update, "detection"), Number(Field(update, "endQpc")).value_or(qpc), Identity(Field(update, "endFrame")), Field(update, "cpuAccounting"), nullptr, update);
 			const auto engineFrame = Identity(Field(frame, "engineFrame"));
 			if (!Flag(Field(frame, "eligible")))
 				return;
@@ -151,26 +158,7 @@ namespace CSX::ProfilerRecording::Report
 	Model Read(std::istream& input, std::stop_token stop)
 	{
 		Model model;
-		constexpr size_t maximumLine = 2 * 1024 * 1024, maximumBytes = 256 * 1024 * 1024;
-		std::vector<char> line(maximumLine + 1);
-		size_t bytes = 0;
-		while (input.good()) {
-			if (stop.stop_requested())
-				throw std::runtime_error("HTML generation cancelled during shutdown.");
-			input.getline(line.data(), static_cast<std::streamsize>(line.size()));
-			if (input.bad() || (input.fail() && !input.eof()))
-				throw std::runtime_error("Journal line exceeds report limits or cannot be read.");
-			if (!input.gcount())
-				break;
-			bytes += static_cast<size_t>(input.gcount());
-			if (bytes > maximumBytes)
-				throw std::runtime_error("Journal exceeds the 256 MiB report limit.");
-			const auto length = static_cast<size_t>(input.gcount()) - (input.eof() ? 0 : 1);
-			if (std::memchr(line.data(), '\0', length))
-				throw std::runtime_error("Journal contains an unescaped NUL byte.");
-			const auto record = Json::parse(line.data(), line.data() + length);
-			if (!record.is_object())
-				throw std::runtime_error("Journal record must be an object.");
+		Journal::Read(input, [&](const Json& record) {
 			const auto& kind = Field(record, "kind");
 			if (model.header.is_null()) {
 				if (kind != "start" || Field(record, "schema") != "csx-profiler-incidents-v3")
@@ -188,8 +176,7 @@ namespace CSX::ProfilerRecording::Report
 			else if (kind == "stop")
 				model.footer = record;
 			else
-				throw std::runtime_error("Unexpected journal record kind.");
-		}
+				throw std::runtime_error("Unexpected journal record kind."); }, stop);
 		if (model.footer.is_null())
 			throw std::runtime_error("Journal is incomplete; the JSONL remains available.");
 		return model;

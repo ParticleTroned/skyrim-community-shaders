@@ -50,6 +50,8 @@ namespace
 			frame["initialBatchesDetail"] = { { "captures", Json::array({ { { "elapsedMs", 298.0 }, { "collectionComplete", false }, { "unattributedMs", nullptr }, { "threadId", 4567 }, { "startQpc", 123456789 }, { "batchHookAvailable", true },
 																{ "stages", Json::array({ { { "name", "NativeBatch" }, { "calls", 200 }, { "inclusiveMs", 290.0 }, { "selfMs", 290.0 }, { "longestMs", 280.0 } } }) } } }) },
 				{ "omittedCaptures", 0 }, { "allocationFailures", 0 } };
+			frame["runtimeDetail"] = { { "available", true }, { "nrExecutions", Json::array({ { { "ordinal", 0 }, { "cpuPhasesMs", { { "commandBegin", 12.5 } } }, { "cpuWaitCalls", 1 }, { "cpuWaitMs", 12.0 }, { "retainedBackpressureCalls", 1 } } }) },
+				{ "shadowUploads", Json::array({ { { "bytes", 128 }, { "completedNormally", true }, { "cpuPhasesMs", { { "map", 10.25 } } } } }) } };
 			frame["grassUploads"] = { { "available", true }, { "frame", 1000 + index }, { "preservedBytes", 123456 }, { "uploads", Json::array({ { { "submittedBytes", 4194304 }, { "copyCommands", 3 }, { "timing", timing } } }) } };
 			frame["cubemapDetail"] = { { "captures", Json::array({ { { "ordinal", 0 }, { "cameraName", "Cube camera" }, { "caller", { { "module", "SkyrimVR.exe" }, { "offset", 12345 } } },
 														 { "requestedFaces", { "+X", "-X", "+Y", "-Y", "+Z", "-Z" } }, { "faceWork", { { "observedFaceCount", 6 } } }, { "drawObservations", 380 }, { "timing", timing } } }) },
@@ -58,6 +60,8 @@ namespace
 															 { "conditions", { { "cellMoved", true }, { "refreshRequested", false }, { "occlusionCadenceDue", true } } }, { "stages", { { "Projection", timing }, { "MaskRender", timing }, { "Restore", timing } } } } }) },
 				{ "omittedCaptures", 0 }, { "allocationFailures", 0 } };
 		}
+		if (vr)
+			frame["engineUpdate"]["updates"][0]["sampledStacks"] = { { "state", "matched_samples" }, { "samplesWithStacks", 3 }, { "source", "SYNTHETIC_STACK_MARKER" } };
 		return frame;
 	}
 	std::string Fixture(bool vr = true)
@@ -115,7 +119,7 @@ int main(int argc, char** argv)
 		Check(model.incidents[0].passes[1][0]["pass"] == "WorldDetail::CubemapCapture", "GPU ranking failed");
 		Check(model.incidents[0].worst[0]->increase == 20 && model.incidents[0].peak[0] == 24, "largest source increase lost");
 		const auto html = Html(model);
-		for (const auto* expected : { "OpenVR CPU", "Engine update CPU", "24.000 ms", "CubemapCapture", "not a proven cause", "Off-CPU", "first saved observation", "incident-2", "cellMoved", "Grass upload work and batch reuse", "4194304", "123456", "Initial engine batches", "298.000 ms", "NativeBatch", "123456789", "concurrent WPR trace", "collection complete: false", "unfinished captures:" })
+		for (const auto* expected : { "OpenVR CPU", "Engine update CPU", "24.000 ms", "CubemapCapture", "not a proven cause", "Off-CPU", "first saved observation", "incident-2", "cellMoved", "Grass upload work and batch reuse", "4194304", "123456", "Initial engine batches", "298.000 ms", "NativeBatch", "123456789", "concurrent WPR trace", "collection complete: false", "unfinished captures:", "NR CPU stages and shadow uploads", "12.500 ms", "10.250 ms", "SYNTHETIC_STACK_MARKER" })
 			Check(html.find(expected) != std::string::npos, expected);
 		Check(html.find("https://") == std::string::npos && html.find("<script") == std::string::npos, "report has external or executable content");
 		const auto flat = Parse(Fixture(false));

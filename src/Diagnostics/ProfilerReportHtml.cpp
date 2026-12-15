@@ -82,6 +82,16 @@ namespace CSX::ProfilerRecording::Report
 				const auto& a = incident.worst[4]->accounting;
 				text += "<details><summary>Engine update: CPU execution and off-CPU estimate</summary><p>For the engine update shown above: accounted CPU " + Ms(Field(a, "accountedCpuMs")) + "; off-CPU estimate " + Ms(Field(a, "offCpuEstimateMs")) + "; execution cycles " + Value(Field(a, "executionCycles")) + ".</p><p class=\"muted\">Thread accounting is coarse. Off-CPU time can include waits and scheduling delays; it does not identify a wait cause or cover every game thread. Missing estimates are unavailable, not zero.</p><pre>" + Escape(a.dump(2)) + "</pre></details>";
 			}
+			if (incident.worst[4] && incident.worst[4]->engineUpdate.is_object()) {
+				const auto& update = incident.worst[4]->engineUpdate;
+				text += "<details><summary>Engine update: sampled-stack correlation</summary><p>Thread " + Value(Field(update, "threadId")) + "; QPC interval [" + Value(Field(update, "startQpc")) + ", " + Value(Field(update, "endQpc")) + ").</p>";
+				const auto& stacks = Field(update, "sampledStacks");
+				if (stacks.is_object())
+					text += "<p>" + Value(Field(stacks, "state")) + "; trace time range: " + Value(Field(stacks, "traceTimeRangeCoverage")) + "; sampled stacks: " + Value(Field(stacks, "samplesWithStacks")) + ". Sampling identifies observed execution, not blocked time. See trace health for losses and unsupported stack records.</p><pre>" + Escape(stacks.dump(2)) + "</pre>";
+				else
+					text += "<p>No sampled stacks attached. Correlate this journal with a concurrent WPR trace using the offline profiler-stack-correlation tool. No stack sampler runs in the game.</p>";
+				text += "</details>";
+			}
 			return text;
 		}
 		std::string Passes(const Model& model, const Incident& incident, size_t domain)
@@ -131,6 +141,26 @@ namespace CSX::ProfilerRecording::Report
 				return "<p>" + Value(detail["omitted"]) + " Frame " + Value(detail["frame"]) + "</p>";
 			const auto tableStart = "<div class=\"scroll\"><table><thead><tr><th>Stage</th><th>CPU inclusive</th><th>CPU self</th><th>GPU inclusive</th><th>GPU self</th></tr></thead><tbody>";
 			std::string text = "<details><summary>World details at the largest pass increase — frame " + Value(detail["frame"]) + "</summary><p>Selected by " + Value(detail["pass"]) + ". Inclusive stage timings contain nested work and must not be added to pass self times.</p>";
+			const auto& runtime = Field(detail, "runtimeDetail");
+			if (Flag(Field(runtime, "available"))) {
+				text += "<h4>NR CPU stages and shadow uploads</h4><p>CPU wall phases include waits and overlap enclosing pass timings. Missing phases are unmeasured, not zero. Fence waits overlap command acquisition or retirement.</p>";
+				const auto phaseTable = [&](const Json& phases) {
+					std::string table = "<table><thead><tr><th>CPU phase</th><th>Elapsed</th></tr></thead><tbody>";
+					if (phases.is_object())
+						for (const auto& [name, value] : phases.items()) table += "<tr><td>" + Escape(name) + "</td><td>" + Ms(value) + "</td></tr>";
+					return table + "</tbody></table>";
+				};
+				const auto& executions = Field(runtime, "nrExecutions");
+				if (executions.is_array())
+					for (const auto& execution : executions) {
+						text += "<p>NR execution " + Value(Field(execution, "ordinal")) + "; source frame " + Value(Field(execution, "sourceWorldFrame")) + "; slot mask " + Value(Field(execution, "slotMask")) + "; succeeded: " + Value(Field(execution, "succeeded")) + ".</p>" + phaseTable(Field(execution, "cpuPhasesMs"));
+						text += "<p>Fence waits: " + Value(Field(execution, "cpuWaitCalls")) + ", " + Ms(Field(execution, "cpuWaitMs")) + "; retained backpressure waits: " + Value(Field(execution, "retainedBackpressureCalls")) + ".</p><pre>" + Escape(Field(execution, "regions").dump(2)) + "</pre>";
+					}
+				const auto& uploads = Field(runtime, "shadowUploads");
+				if (uploads.is_array())
+					for (const auto& upload : uploads) text += "<p>Shadow-data WRITE_DISCARD upload: " + Value(Field(upload, "bytes")) + " bytes; completed: " + Value(Field(upload, "completedNormally")) + ".</p>" + phaseTable(Field(upload, "cpuPhasesMs"));
+				text += "<details><summary>Exact runtime observations and coverage</summary><pre>" + Escape(runtime.dump(2)) + "</pre></details>";
+			}
 			const auto& grass = Field(detail, "grassUploads");
 			if (Flag(Field(grass, "available")))
 				text += "<details><summary>Grass upload work and batch reuse</summary><pre>" + Escape(grass.dump(2)) + "</pre></details>";

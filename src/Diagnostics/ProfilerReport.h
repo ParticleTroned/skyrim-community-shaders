@@ -48,6 +48,7 @@ namespace CSX::ProfilerRecording::Report
 		uint64_t frame = 0;
 		std::optional<uint64_t> epoch;
 		Json accounting;
+		Json engineUpdate;
 	};
 	struct Incident
 	{

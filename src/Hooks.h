@@ -15,7 +15,7 @@ namespace Hooks
 		static void thunk(bool isCompute);
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
-	/** @brief Commit grass native state while always running the shared feature hooks. */
+	/** @brief Commit grass preparation and feature state, leaving input layouts to native draws. */
 	void CommitGrassDrawState();
 	/** @brief End native-state reuse before geometry ownership or fallback changes. */
 	void ResetGrassDrawState() noexcept;

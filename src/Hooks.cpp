@@ -2016,6 +2016,9 @@ namespace
 	void CommitNativeGraphicsState(bool isCompute)
 	{
 		const bool grass = std::exchange(grassCommitRequested, false);
+		// Preparation has not supplied the draw's mesh descriptor, even on the fallback route.
+		const GrassDrawState::DeferredInputLayout deferLayout(
+			grass && !isCompute ? globals::game::stateUpdateFlags : nullptr, RE::BSGraphics::DIRTY_VERTEX_DESC);
 		if (!grass || isCompute || !globals::game::shadowState || !globals::d3d::context ||
 			!globals::state->currentShader || globals::state->currentShader->shaderType != RE::BSShader::Type::Grass) {
 			grassCommitCache.ready = false;

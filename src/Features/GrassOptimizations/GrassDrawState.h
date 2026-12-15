@@ -5,6 +5,30 @@
 
 namespace GrassDrawState
 {
+	/** @brief Defer a pending layout update without discarding newly dirtied state. */
+	template <class Flags, class Flag>
+	class DeferredInputLayout
+	{
+	public:
+		DeferredInputLayout(Flags* flags, Flag layoutFlag) noexcept :
+			flags(flags), pending(static_cast<Flag>(flags ? flags->underlying() & uint32_t(layoutFlag) : 0))
+		{
+			if (flags)
+				flags->reset(layoutFlag);
+		}
+		~DeferredInputLayout()
+		{
+			if (flags)
+				flags->set(pending);
+		}
+		DeferredInputLayout(const DeferredInputLayout&) = delete;
+		DeferredInputLayout& operator=(const DeferredInputLayout&) = delete;
+
+	private:
+		Flags* flags;
+		Flag pending;
+	};
+
 	struct Identity
 	{
 		const void* context = nullptr;

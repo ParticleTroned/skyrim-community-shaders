@@ -4176,6 +4176,7 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE xbyak::xbyak "${DETOURS_LIBRARY}"
     )
     add_d3d_shader_test(grass_d3d_state_test GrassD3DState tests/grass_d3d_state_test.cpp)
+    add_d3d_shader_test(grass_input_layout_test GrassInputLayout tests/grass_input_layout_test.cpp)
     add_d3d_shader_test(sun_glare_shader_test SunGlareShader tests/sun_glare_shader_test.cpp)
     add_d3d_shader_test(ssgi_radiance_shader_test SSGIRadianceShader tests/ssgi_radiance_shader_test.cpp)
     add_d3d_shader_test(sky_depth_shader_test SkyDepthShader tests/sky_depth_shader_test.cpp)

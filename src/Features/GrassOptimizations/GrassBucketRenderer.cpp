@@ -4683,7 +4683,6 @@ void GrassBucketRenderer::DrawRenderPass(RE::BSRenderPass* pass, uint32_t techni
 
 bool GrassBucketRenderer::Impl::DrawMainPass(Bucket& bucket, const PassKey& key, bool eligible)
 {
-	static REL::Relocation<void (*)(uint32_t)> setDirtyStates{ REL::RelocationID(75580, 77386) };
 	try {
 		auto [outcome, firstPass] = bucket.outcomes.Acquire(key);
 		if (!firstPass)
@@ -4693,7 +4692,7 @@ bool GrassBucketRenderer::Impl::DrawMainPass(Bucket& bucket, const PassKey& key,
 		if (ownership == Outcome::Batched || (!ownership && eligible)) {
 			if (!ownership && !cullingPrepared && currentSetupPass && currentSetup) {
 				PrepareCulling(currentSetupPass, currentNativeShader, currentSetupFlags, currentSetup);
-				setDirtyStates(0);
+				Hooks::CommitGrassDrawState();
 			}
 			// The caller flushed native and feature state; only preparation can change it here.
 			batched = DrawBucket(bucket, *outcome);
@@ -4706,7 +4705,7 @@ bool GrassBucketRenderer::Impl::DrawMainPass(Bucket& bucket, const PassKey& key,
 		return batched;
 	} catch (const std::exception& error) {
 		failed = true;
-		setDirtyStates(0);
+		Hooks::CommitGrassDrawState();
 		logger::error("Grass main-view submission failed: {}", error.what());
 		if (bucket.outcomes.MainOutcome() == Outcome::Batched)
 			return true;

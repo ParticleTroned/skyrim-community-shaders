@@ -18,6 +18,7 @@ inline void CheckGrassDrawState()
 		void set(uint32_t bits) { value |= bits; }
 	} flags;
 	constexpr uint32_t alpha = 0x100;
+	constexpr uint32_t layout = 0x400;
 	GrassDrawState::Cache cache;
 	GrassDrawState::Identity identity{ &cache, &flags, &identity, 1 };
 	uint32_t resources = 0, other = 0;
@@ -29,7 +30,10 @@ inline void CheckGrassDrawState()
 	for (size_t index = 0; index < intended.size(); ++index)
 		intended[index] = int(index + 1);
 	const auto flush = [&] {
-		GrassDrawState::Commit(cache, identity, flags, alpha, resources, other, reference, [&] {
+		{
+			const GrassDrawState::DeferredInputLayout deferLayout(&flags, layout);
+			GrassDrawState::Commit(cache, identity, flags, alpha, resources, other, reference, [&] {
+				require((flags.value & layout) == 0);
 				++commits;
 				if (failureStage == 1)
 					throw std::runtime_error("Injected native flush failure");
@@ -48,6 +52,7 @@ inline void CheckGrassDrawState()
 					actual[index] = intended[index];
 				if (failureStage == 3)
 					throw std::runtime_error("Injected material binding failure"); });
+		}
 		++features;
 		actual[2] = 200;
 	};
@@ -107,7 +112,7 @@ inline void CheckGrassDrawState()
 	for (unsigned stage : { 2u, 3u }) {
 		failureStage = stage;
 		reference += .1f;
-		flags.value = alpha | 0x200;
+		flags.value = alpha | 0x200 | layout;
 		resources = 3 | (1u << 15);
 		caught = false;
 		try {
@@ -116,9 +121,19 @@ inline void CheckGrassDrawState()
 			caught = true;
 		}
 		require(caught && !cache.ready && resources == (3u | (1u << 15) | (stage == 2 ? 1u << 10 : 0u)) &&
-				flags.value == (alpha | 0x200u | (stage == 2 ? 0x400u : 0u)));
+				flags.value == (alpha | 0x200u | layout));
 		failureStage = 0;
 		flush();
-		require(cache.ready && resources == 0 && flags.value == 0);
+		require(cache.ready && resources == 0 && flags.value == layout);
+	}
+	for (bool cold : { false, true }) {
+		cache.ready = !cold;
+		flags.value = layout | alpha;
+		const auto previous = commits;
+		flush();
+		require(commits == previous + unsigned(cold) && flags.value == layout);
+		flags.value = layout;
+		flush();
+		require(commits == previous + unsigned(cold) && flags.value == layout);
 	}
 }

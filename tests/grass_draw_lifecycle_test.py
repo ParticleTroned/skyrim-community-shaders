@@ -1205,6 +1205,132 @@ def compile_fixture(driver: str, devbench: bool = False, include: str | None = N
 
 
 class GrassDrawLifecycleTests(unittest.TestCase):
+    def test_input_layout_commit_routing(self):
+        hooks = (ROOT / "src/Hooks.cpp").read_text(encoding="utf-8")
+        driver = r'''
+#include "Features/GrassOptimizations/GrassDrawState.h"
+#include <array>
+#include <stdexcept>
+#include <utility>
+void Require(bool value, const char* message) {
+    if (!value) throw std::runtime_error(message);
+}
+namespace RE {
+struct BSShader { enum class Type { Grass, Effect }; Type shaderType = Type::Grass; };
+namespace BSGraphics {
+enum ShaderFlags : uint32_t { DIRTY_ALPHA_TEST_REF = 0x100, DIRTY_VERTEX_DESC = 0x400 };
+}
+}
+struct Flags {
+    uint32_t bits = 0;
+    uint32_t underlying() const { return bits; }
+    void reset(RE::BSGraphics::ShaderFlags mask) { bits &= ~uint32_t(mask); }
+    void set(RE::BSGraphics::ShaderFlags mask) { bits |= uint32_t(mask); }
+};
+struct Runtime {
+    Flags stateUpdateFlags;
+    uint32_t PSResourceModifiedBits = 0, PSSamplerModifiedBits = 0;
+    uint32_t CSResourceModifiedBits = 0, CSSamplerModifiedBits = 0, CSUAVModifiedBits = 0;
+    void* currentVertexShader = nullptr;
+    void* currentPixelShader = nullptr;
+    float alphaTestRef = .5f;
+    std::array<void*, 16> PSTexture{};
+};
+struct VRRuntime : Runtime { uint32_t OMUAVModifiedBits = 0, SRVModifiedBits = 0; };
+struct Shadow {
+    Runtime flat;
+    VRRuntime vr;
+    auto& GetRuntimeData() { return flat; }
+    auto& GetVRRuntimeData() { return vr; }
+};
+struct ID3D11ShaderResourceView {};
+struct Context {
+    unsigned binds = 0;
+    void PSSetShaderResources(uint32_t, uint32_t, ID3D11ShaderResourceView* const*) { ++binds; }
+};
+struct State { RE::BSShader* currentShader = nullptr; uint32_t frameCount = 1; };
+namespace globals {
+namespace game { Shadow* shadowState = nullptr; Flags* stateUpdateFlags = nullptr; bool isVR = false; }
+namespace d3d { Context* context = nullptr; }
+State* state = nullptr;
+}
+unsigned nativeCalls = 0, layoutCommits = 0;
+uint32_t seenFlags = 0, newlyDirty = 0;
+bool fail = false;
+void NativeCommit(bool compute) {
+    ++nativeCalls;
+    auto& flags = *globals::game::stateUpdateFlags;
+    seenFlags = flags.bits;
+    if (!compute && (flags.bits & 0x400)) ++layoutCommits;
+    flags.bits = (compute ? flags.bits & 0x400 : 0u) | newlyDirty;
+    if (fail) throw std::runtime_error("Injected native failure");
+}
+namespace Hooks { struct BSGraphics_SetDirtyStates { static inline auto func = &NativeCommit; }; }
+bool grassCommitRequested = false;
+GrassDrawState::Cache grassCommitCache;
+PRODUCTION_METHOD
+int main() {
+    for (bool vr : {false, true}) {
+        for (unsigned route = 0; route < 5; ++route) {
+            for (bool failure : {false, true}) {
+                Shadow shadow;
+                Context context;
+                RE::BSShader shader;
+                State state{ &shader, 1 };
+                globals::state = &state;
+                globals::game::isVR = vr;
+                globals::game::shadowState = route == 1 ? nullptr : &shadow;
+                globals::d3d::context = route == 2 ? nullptr : &context;
+                if (route == 3) state.currentShader = nullptr;
+                if (route == 4) shader.shaderType = RE::BSShader::Type::Effect;
+                auto& runtime = vr ? static_cast<Runtime&>(shadow.vr) : shadow.flat;
+                globals::game::stateUpdateFlags = &runtime.stateUpdateFlags;
+                runtime.stateUpdateFlags.bits = 0x400 | 1;
+                grassCommitCache = {};
+                nativeCalls = layoutCommits = seenFlags = newlyDirty = 0;
+                fail = failure;
+                grassCommitRequested = true;
+                bool caught = false;
+                try { CommitNativeGraphicsState(false); } catch (const std::runtime_error&) { caught = true; }
+                Require(caught == failure && nativeCalls == 1 && layoutCommits == 0 &&
+                    seenFlags == 1 && (runtime.stateUpdateFlags.bits & 0x400) && !grassCommitRequested,
+                    "Preparation fallback consumed the stale mesh layout or lost the pending update");
+                fail = false;
+                if (route == 0 && !failure) {
+                    grassCommitRequested = true;
+                    CommitNativeGraphicsState(false);
+                    Require(nativeCalls == 1 && runtime.stateUpdateFlags.bits == 0x400,
+                        "Warm grass preparation added a native commit or lost layout state");
+                    runtime.PSResourceModifiedBits = 3;
+                    grassCommitRequested = true;
+                    CommitNativeGraphicsState(false);
+                    Require(nativeCalls == 1 && context.binds == 1 && runtime.PSResourceModifiedBits == 0,
+                        "Layout deferral disabled grass texture batching");
+                }
+                const auto before = nativeCalls;
+                grassCommitRequested = false;
+                CommitNativeGraphicsState(false);
+                Require(nativeCalls == before + 1 && layoutCommits == 1 && runtime.stateUpdateFlags.bits == 0,
+                    "Actual native draw failed to commit its input layout");
+                runtime.stateUpdateFlags.bits = 0x400 | 1;
+                grassCommitRequested = true;
+                CommitNativeGraphicsState(true);
+                Require(layoutCommits == 1 && seenFlags == (0x400 | 1) && runtime.stateUpdateFlags.bits == 0x400,
+                    "Compute flush changed its native input-layout contract");
+                runtime.stateUpdateFlags.bits = 1;
+                newlyDirty = 0x400 | 0x800;
+                grassCommitRequested = true;
+                CommitNativeGraphicsState(false);
+                Require(runtime.stateUpdateFlags.bits == newlyDirty,
+                    "Scope restoration discarded newly dirtied layout or topology state");
+            }
+        }
+    }
+}
+'''.replace("PRODUCTION_METHOD", block(hooks, "void CommitNativeGraphicsState("))
+        result = compile_fixture(driver)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_placement_binding_ownership(self):
         source = (ROOT / "src/Features/GrassPlacement.cpp").read_text(encoding="utf-8")
         header = (ROOT / "src/Features/GrassPlacement.h").read_text(encoding="utf-8")

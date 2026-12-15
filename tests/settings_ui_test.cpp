@@ -2543,6 +2543,56 @@ int main()
 		}
 
 		{
+			using Action = MenuUI::GlobalSettingsAction;
+			Feature visuals{ "Visuals" }, water{ "Unified Water" }, other{ "Other" };
+			const auto previousFeatures = Feature::features;
+			Feature::features = { &visuals, &water, &other };
+			visuals.settings = { { "enabled", true } };
+			water.settings = { { "UseOptimisedMeshes", false }, { "SurfaceVisibilityModelVersion", 12 }, { "ShallowWaterStrength", 0.7 }, { "ShallowSurfaceDepthRangeUnits", 512 } };
+			other.settings = { { "value", 99 } };
+			const json current{ { "Visuals", visuals.settings }, { "Unified Water", water.settings } };
+			json saved{ { "Visuals", { { "enabled", false } } }, { "Unified Water", { { "UseOptimisedMeshes", true }, { "SurfaceVisibilityModelVersion", 12 }, { "ShallowWaterStrength", 0.2 }, { "ShallowSurfaceDepthRangeUnits", 256 } } } };
+			require(!FeatureSettingsScope::MenuSettingsEqual(saved, current, "Visuals"), "Visuals tracks hosted water appearance edits");
+			FeatureSettingsScope::Copy(saved, current, "Visuals");
+			require(saved["Unified Water"]["UseOptimisedMeshes"] == true && saved["Unified Water"]["ShallowSurfaceDepthRangeUnits"] == 512 &&
+						FeatureSettingsScope::MenuSettingsEqual(saved, current, "Visuals"),
+				"Visuals save copies appearance without saving pending mesh changes");
+			globals::menu->savedFeatures["Visuals"] = { { "enabled", false } };
+			globals::menu->savedFeatures["Unified Water"] = { { "UseOptimisedMeshes", true }, { "SurfaceVisibilityModelVersion", 12 }, { "ShallowWaterStrength", 0.2 }, { "ShallowSurfaceDepthRangeUnits", 256 } };
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &visuals) && water.settings["UseOptimisedMeshes"] == false &&
+						water.settings["ShallowSurfaceDepthRangeUnits"] == 256 && other.settings["value"] == 99,
+				"Visuals load preserves mesh choices and other features");
+			visuals.settings["enabled"] = true;
+			water.settings["ShallowWaterStrength"] = 0.7;
+			water.loadFailures = 1;
+			require(!MenuUI::InvokeFeatureSettingsAction(Action::Load, &visuals) && visuals.settings["enabled"] == true &&
+						water.settings["ShallowWaterStrength"] == 0.7 && water.settings["UseOptimisedMeshes"] == false,
+				"Failed hosted water load restores both feature sections");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::RestoreDefaults, &visuals) && water.settings["UseOptimisedMeshes"] == false &&
+						!water.settings.contains("ShallowWaterStrength") && other.settings["value"] == 99,
+				"Visuals defaults reset appearance without resetting meshes");
+			water.settings = current.at("Unified Water");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &water) && water.settings["UseOptimisedMeshes"] == true &&
+						water.settings["ShallowSurfaceDepthRangeUnits"] == 512 && water.settings["ShallowWaterStrength"] == 0.7,
+				"Unified Water load restores only its mesh choice");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::RestoreDefaults, &water) && !water.settings.contains("UseOptimisedMeshes") &&
+						water.settings["ShallowSurfaceDepthRangeUnits"] == 512 && water.settings["ShallowWaterStrength"] == 0.7,
+				"Unified Water defaults preserve the hidden appearance values");
+			water.settings = current.at("Unified Water");
+			saved["Unified Water"]["ShallowSurfaceDepthRangeUnits"] = 256;
+			const auto savedSurface = saved.at("Unified Water");
+			FeatureSettingsScope::Copy(saved, current, "Unified Water");
+			require(saved["Unified Water"]["UseOptimisedMeshes"] == false && saved["Unified Water"]["ShallowSurfaceDepthRangeUnits"] == savedSurface["ShallowSurfaceDepthRangeUnits"],
+				"Unified Water save does not capture pending appearance edits");
+			globals::menu->savedFeatures.erase("Unified Water");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &visuals) && water.settings["UseOptimisedMeshes"] == false &&
+						!water.settings.contains("ShallowWaterStrength"),
+				"Older saved profiles without a water section restore appearance defaults and preserve meshes");
+			Feature::features = previousFeatures;
+			globals::menu->savedFeatures.clear();
+		}
+
+		{
 			for (const float labelScale : { 1.0f, 1.4f, 2.0f }) {
 				bool checked = true;
 				float squareHeight = 0;

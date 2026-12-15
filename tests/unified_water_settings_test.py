@@ -37,6 +37,7 @@ class UnifiedWaterSettingsTests(unittest.TestCase):
 #include <nlohmann/json.hpp>
 #include "Utils/Finite.h"
 #include "Features/UnifiedWaterSettingsMigration.h"
+#include "FeatureSettingsScope.h"
 using json = nlohmann::json;
 struct float3 { float x, y, z; };
 SERIALIZE
@@ -54,6 +55,36 @@ int main() {
     json input = json::object();
     water.LoadSettings(input);
     Check(water.settings.ShallowWaterStrength == 1 && water.settings.SurfaceVisibilityModelVersion == 12);
+    Check(water.settings.ShallowSurfaceDepthRangeUnits == 256);
+    for (const auto depth : { 256.0f, 512.0f, 900.0f }) {
+        input = {{"SurfaceVisibilityModelVersion",12}, {"ShallowSurfaceDepthRangeUnits",depth}};
+        water.LoadSettings(input);
+        Check(water.settings.ShallowSurfaceDepthRangeUnits == std::min(depth, 512.0f));
+        Check(water.GetCommonBufferData().ShallowSurfaceDepthRangeUnits == std::min(depth, 512.0f));
+        water.SaveSettings(input);
+        water.LoadSettings(input);
+        Check(water.settings.ShallowSurfaceDepthRangeUnits == std::min(depth, 512.0f));
+    }
+    const json pending = {{"UseOptimisedMeshes",false}, {"SurfaceVisibilityModelVersion",12},
+        {"ShallowWaterStrength",0.8}, {"ShallowSurfaceDepthRangeUnits",512}};
+    for (const unsigned version : { 0u, 6u, 10u, 11u, 12u }) {
+        for (const auto* alias : { "ShallowFallbackStrength", "DistantDepthFadeFarStrength" }) {
+            json old = {{alias,0.35}, {"ShoreDepthBlendRangeUnits",15}, {"ShoreContactMinFadePixels",3}};
+            if (version) old["SurfaceVisibilityModelVersion"] = version;
+            water.LoadSettings(old);
+            const auto expected = water.settings;
+            auto merged = FeatureSettingsScope::MergeSection("Visuals", "Unified Water", pending, old);
+            water.LoadSettings(merged);
+            Check(!water.settings.UseOptimisedMeshes && water.settings.ShallowWaterStrength == expected.ShallowWaterStrength &&
+                water.settings.ShoreDepthBlendRangeUnits == expected.ShoreDepthBlendRangeUnits &&
+                water.settings.ShoreContactMinFadePixels == expected.ShoreContactMinFadePixels &&
+                water.settings.ShallowSurfaceDepthRangeUnits == 256);
+        }
+    }
+    json oldDisabled = {{"UseOptimisedMeshes",false}, {"ShallowFallbackMaxDistance",0}};
+    auto cleared = FeatureSettingsScope::MergeSection("Visuals", "Unified Water", oldDisabled, json::object());
+    water.LoadSettings(cleared);
+    Check(!water.settings.UseOptimisedMeshes && water.settings.ShallowWaterStrength == 1);
     input = {{"SurfaceVisibilityModelVersion",11}, {"ShallowFallbackStrength",0.35}, {"ShoreDepthBlendRangeUnits",15}};
     water.LoadSettings(input);
     Check(std::abs(water.settings.ShallowWaterStrength - 0.35f) < 0.00001f && water.settings.ShoreDepthBlendRangeUnits == 15);

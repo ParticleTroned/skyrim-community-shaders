@@ -131,6 +131,8 @@ struct UnifiedWater : OverlayFeature
 	};
 
 	virtual void DrawSettings() override;
+	/** Draws the global water appearance controls hosted by Visuals. */
+	static void DrawSurfaceSettings();
 	SettingsHeaderStatus GetSettingsHeaderStatus() const override;
 	void DrawSettingsEnabledControl() override;
 	const char* GetPerformanceProfileReadOnlyReason() const override

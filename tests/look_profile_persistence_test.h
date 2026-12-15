@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FeatureSettingsScope.h"
 #include "Features/UnifiedWaterSettingsMigration.h"
 #include "Presets/LookProfiles.h"
 #include "Presets/LookSceneRuntime.h"
@@ -35,8 +36,9 @@ struct Feature
 	Json settings = { { "EnableSkylighting", true }, { "ProbeGridQuality", 2 }, { "MinDiffuseVisibility", .3f }, { "MinSpecularVisibility", .4f } };
 	bool loaded = true, throwNext = false, restoreVisualOnEnable = false;
 	Json transient = Json::object();
-	std::string GetShortName() const { return "Skylighting"; }
-	std::string GetName() const { return "Skylighting"; }
+	std::string name = "Skylighting", shortName = "Skylighting";
+	std::string GetShortName() const { return shortName; }
+	std::string GetName() const { return name; }
 	bool SupportsPerformanceProfileToggle() const { return true; }
 	bool IsPerformanceToggleEnabled() const { return settings.at("EnableSkylighting").get<bool>(); }
 	void SetPerformanceToggleEnabled(bool enabled)
@@ -45,10 +47,13 @@ struct Feature
 		if (enabled && restoreVisualOnEnable)
 			settings["MinDiffuseVisibility"] = .11f;
 	}
+	static inline std::vector<Feature*> additional;
 	static std::vector<Feature*> GetFeatureList()
 	{
 		static Feature feature;
-		return { &feature };
+		auto result = additional;
+		result.insert(result.begin(), &feature);
+		return result;
 	}
 	void SaveSettings(Json& value)
 	{

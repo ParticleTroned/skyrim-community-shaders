@@ -205,6 +205,20 @@ class Source:
             if finish and begin <= position <= finish:
                 yield self.tokens[colon - 1], "".join(self.tokens[colon + 1:end])
 
+    def parameter_exclusions(self, function, environment):
+        """Skip known-false parameter guards while retaining runtime-conditional controls."""
+        for i in range(function.start, function.end):
+            if self.tokens[i:i + 2] != ["if", "("] or i + 1 not in self.pairs:
+                continue
+            closing = self.pairs[i + 1]
+            if evaluate_value(self.tokens[i + 2:closing], environment) is not False:
+                continue
+            begin = closing + 1
+            finish = self.pairs.get(begin) if self.tokens[begin] == "{" else next(
+                (j for j in range(begin, function.end) if self.tokens[j] == ";"), begin)
+            if finish:
+                yield begin, finish
+
     def navigation_at(self, function, position, inherited, environment, calls):
         """Follow only explicitly UI-only selectors, never feature values."""
         t = self.tokens
@@ -330,7 +344,10 @@ def collect(sources: list[Source]):
         visited.add(key)
         source, tokens = function.source, function.source.tokens
         calls = list(source.calls(function))
+        excluded = list(source.parameter_exclusions(function, environment))
         for position, name, args in calls:
+            if any(begin <= position <= finish for begin, finish in excluded):
+                continue
             if not args:
                 args = []
             active_section = source.section_at(function, position, section)

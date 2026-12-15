@@ -146,6 +146,7 @@ namespace FeatureSettingsSaveTest
 	Feature* overrideFeature = nullptr;
 	bool overrideFailure = false;
 	std::string globalSection;
+	json overrideValues;
 	namespace SettingsMigrations
 	{
 		bool MigrateAdaptiveBalanceRootLayer(json&) { return false; }
@@ -164,8 +165,9 @@ namespace FeatureSettingsSaveTest
 		bool HasFeatureOverrides(const std::string&) const { return true; }
 		bool HasUserOverride(const std::string&) const { return true; }
 		json GetMergedOverrideSettings(const std::string&, const json&) { return json::object(); }
-		bool SaveUserOverride(const std::string& name, const json&, const json&, const std::string& section = {})
+		bool SaveUserOverride(const std::string& name, const json& values, const json&, const std::string& section = {})
 		{
+			overrideValues[name] = values;
 			if (name == "Global")
 				globalSection = section;
 			else
@@ -330,6 +332,25 @@ namespace FeatureSettingsSaveTest
 						"source validation must precede snapshots that would replace an invalid settings section");
 				}
 			}
+		}
+		{
+			State waterState;
+			Feature visuals{ "Visuals", true, 0, { { "enabled", true } } };
+			Feature water{ "Unified Water", true, 0, { { "UseOptimisedMeshes", false }, { "ShallowWaterStrength", .35 }, { "ShallowSurfaceDepthRangeUnits", 512.0 } } };
+			Feature::features = { &visuals, &water };
+			Util::FileHelpers::file = { { "Visuals", { { "enabled", false } } },
+				{ "Unified Water", { { "UseOptimisedMeshes", true }, { "ShallowWaterStrength", .2 }, { "ShallowSurfaceDepthRangeUnits", 256.0 } } } };
+			require(waterState.Save(State::ConfigMode::USER, &visuals) &&
+						Util::FileHelpers::file["Unified Water"]["UseOptimisedMeshes"] == true &&
+						Util::FileHelpers::file["Unified Water"]["ShallowSurfaceDepthRangeUnits"] == 512.0 &&
+						overrideValues["Unified Water"] == Util::FileHelpers::file["Unified Water"],
+				"Visuals saves appearance in both settings layers without capturing pending mesh changes");
+			water.settings["ShallowWaterStrength"] = .9;
+			require(waterState.Save(State::ConfigMode::USER, &water) &&
+						Util::FileHelpers::file["Unified Water"]["UseOptimisedMeshes"] == false &&
+						Util::FileHelpers::file["Unified Water"]["ShallowWaterStrength"] == .35 &&
+						overrideValues["Unified Water"] == Util::FileHelpers::file["Unified Water"],
+				"Unified Water saves meshes in both settings layers without capturing pending appearance changes");
 		}
 		Feature selected{ "Selected", true, 0, { { "value", 2 } } };
 		Feature other{ "Other", true, 0, { { "value", 99 } } };

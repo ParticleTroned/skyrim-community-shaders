@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
@@ -7,6 +8,9 @@
 namespace Presets
 {
 	using Json = nlohmann::json;
+	inline constexpr std::array<std::string_view, 6> kWaterSurfaceSettings = {
+		"WaterTintColor", "WaterTintStrength", "ShallowWaterStrength", "ShoreContactMinFadePixels", "ShoreDepthBlendRangeUnits", "ShallowSurfaceDepthRangeUnits"
+	};
 	inline constexpr unsigned MaxSettingsDepth = 64;
 	enum class SettingsDomain
 	{

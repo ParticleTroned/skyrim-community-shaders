@@ -207,6 +207,75 @@ void CheckWaterMigration(const std::filesystem::path& root)
 		"Legacy personal water edits retain their value and retire unused probes");
 }
 
+void CheckWaterPagePersistence()
+{
+	Feature visuals, water;
+	visuals.name = "Visuals";
+	visuals.shortName = "AdaptiveBrightness";
+	visuals.settings = { { "enabled", true }, { "globalProfile", Json::object() }, { "locationOverrides", Json::array() } };
+	water.name = "Unified Water";
+	water.shortName = "UnifiedWater";
+	water.settings = { { "UseOptimisedMeshes", true }, { "SurfaceVisibilityModelVersion", 12 },
+		{ "ShallowWaterStrength", 1.0 }, { "ShallowSurfaceDepthRangeUnits", 256.0 }, { "WaterTintStrength", 0.0 } };
+	const auto factory = water.settings;
+	auto* other = Feature::GetFeatureList().front();
+	const auto otherSaved = other->settings;
+	Feature::additional = { &visuals, &water };
+	for (const bool managed : { false, true }) {
+		water.settings = factory;
+		other->settings = otherSaved;
+		Json source{ { "Visuals", visuals.settings }, { "Unified Water", factory }, { "Skylighting", otherSaved } };
+		if (managed)
+			source["Presets"] = { { "csxLookSchema", 1 }, { "baselinePackIds", Json::array() }, { "activePackId", "" } };
+		LookProfiles profiles;
+		profiles.CaptureFactorySettings();
+		profiles.Load(Json::object(), source);
+		Require(profiles.GetLoadError().empty(), "Water page fixture loads");
+		if (!managed)
+			profiles.StageLegacySettings(source, source);
+		water.settings["UseOptimisedMeshes"] = false;
+		water.settings["ShallowSurfaceDepthRangeUnits"] = 512.0;
+		water.settings["ShallowWaterStrength"] = .35;
+		profiles.RecordUserEdits("UnifiedWater", factory, water.settings);
+		other->settings["MinDiffuseVisibility"] = .81;
+		auto saved = source;
+		std::string error;
+		Require(profiles.PrepareLegacySave(saved, error), "Water scoped save prepares legacy migration");
+		FeatureSettingsScope::Copy(saved, Json{ { "Visuals", visuals.settings }, { "Unified Water", water.settings } }, "Visuals");
+		Require(profiles.PrepareSave(saved, error, &visuals), "Visuals saves water appearance and profile ownership");
+		Require(saved["Unified Water"]["UseOptimisedMeshes"] == true &&
+					saved["Presets"]["csxProfiles"][""]["manualEdits"]["UnifiedWater"]["ShallowSurfaceDepthRangeUnits"] == 512.0,
+			"Visuals saves water metadata without saving pending mesh or other feature changes");
+		water.settings = factory;
+		other->settings = otherSaved;
+		LookProfiles restored;
+		restored.CaptureFactorySettings();
+		restored.Load(Json::object(), Json::parse(saved.dump()));
+		Require(restored.GetLoadError().empty() && water.settings["ShallowWaterStrength"] == .35 &&
+					water.settings["ShallowSurfaceDepthRangeUnits"] == 512.0 && water.settings["UseOptimisedMeshes"] == true && other->settings == otherSaved,
+			"Old and managed profiles round-trip hosted water settings under their original names");
+		const auto appearanceBefore = water.settings;
+		water.settings["UseOptimisedMeshes"] = false;
+		water.settings["ShallowWaterStrength"] = .9;
+		restored.RecordUserEdits("UnifiedWater", appearanceBefore, water.settings);
+		auto meshSave = saved;
+		FeatureSettingsScope::Copy(meshSave, Json{ { "Unified Water", water.settings } }, "Unified Water");
+		Require(restored.PrepareSave(meshSave, error, &water) && meshSave["Presets"] == saved["Presets"] &&
+					meshSave["Unified Water"]["ShallowWaterStrength"] == .35 && meshSave["Unified Water"]["UseOptimisedMeshes"] == false,
+			"Mesh-only saves retain the saved appearance and profile metadata");
+		saved["Unified Water"].erase("ShallowWaterStrength");
+		auto& personal = saved["Presets"]["csxProfiles"][""];
+		personal["edits"]["UnifiedWater"] = { { "ShallowFallbackStrength", .25 } };
+		personal["manualEdits"]["UnifiedWater"].erase("ShallowWaterStrength");
+		restored.Load(Json::object(), saved);
+		Require(restored.GetLoadError().empty() && water.settings["ShallowWaterStrength"] == .25 &&
+					water.settings["ShallowSurfaceDepthRangeUnits"] == 512.0,
+			"Legacy water aliases migrate alongside the new saved depth range");
+	}
+	other->settings = otherSaved;
+	Feature::additional.clear();
+}
+
 int main()
 try {
 	_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
@@ -439,6 +508,14 @@ try {
 	CopyFeatureProfileState(target, source, "Skylighting");
 	Require(target["Presets"]["csxProfiles"]["A"]["edits"]["Other"]["x"] == 1, "feature save preserves other unsaved edits");
 	Require(target["Presets"]["csxProfiles"]["A"]["edits"]["Skylighting"]["x"] == 2, "feature save accepts its profile edits");
+	auto waterSource = source;
+	waterSource["Presets"]["csxProfiles"]["A"]["edits"]["UnifiedWater"] = { { "ShallowSurfaceDepthRangeUnits", 512 } };
+	waterSource["Presets"]["csxProfiles"]["A"]["manualEdits"]["UnifiedWater"] = { { "WaterTintStrength", .4 } };
+	CopyFeatureProfileState(target, waterSource, "AdaptiveBrightness");
+	Require(target["Presets"]["csxProfiles"]["A"]["edits"]["UnifiedWater"]["ShallowSurfaceDepthRangeUnits"] == 512 &&
+				target["Presets"]["csxProfiles"]["A"]["manualEdits"]["UnifiedWater"]["WaterTintStrength"] == .4 &&
+				target["Presets"]["csxProfiles"]["A"]["edits"]["Other"]["x"] == 1,
+		"Visuals save accepts hosted water profile edits and preserves unrelated owners");
 	for (float hour = -24; hour < 48; hour += .125f) {
 		const auto weights = ScenePeriodWeights({ 5, 7.5f, 10, 16, 18.5f, 21 }, hour, 1, 1);
 		Require(std::abs(std::accumulate(weights.begin(), weights.end(), 0.f) - 1.f) < 1e-5f, "period weights sum to one across midnight");
@@ -477,6 +554,7 @@ try {
 	Require(!ReadExport(document, imported) && imported.Save() == previous, "performance exchange rejects visual settings atomically");
 	TestProfilePersistence(root);
 	TestLegacyProfileMigration();
+	CheckWaterPagePersistence();
 	LookSceneJsonTests::Run();
 	std::cout << "Visuals pack, ownership, scene and exchange tests passed\n";
 	return 0;

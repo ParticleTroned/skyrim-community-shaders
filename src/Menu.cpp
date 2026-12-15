@@ -740,6 +740,12 @@ void Menu::UpdateDirtySettingsSections(const json& currentSettings)
 	dirtySettingsSections.clear();
 	for (const auto& [name, value] : currentSettings.items()) {
 		const auto saved = settingsDirtyBaseline.find(name);
+		if (FeatureSettingsScope::IsWaterMeshScope(name, name) && saved != settingsDirtyBaseline.end()) {
+			if (FeatureSettingsScope::MergeSection(name, name, json::object(), value) !=
+				FeatureSettingsScope::MergeSection(name, name, json::object(), *saved))
+				dirtySettingsSections.insert(name);
+			continue;
+		}
 		if (saved == settingsDirtyBaseline.end() || !UIPreferences::SettingsEqual(name, value, *saved, pendingUIPreferences))
 			dirtySettingsSections.insert(name);
 	}

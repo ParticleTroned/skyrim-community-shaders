@@ -49,6 +49,17 @@ int main()
 		rejected = true;
 	}
 	check(rejected, "Reject non-finite numeric input");
+	Json waterDepth = 900.0;
+	check(Normalize("/UnifiedWater/ShallowSurfaceDepthRangeUnits", waterDepth) && waterDepth == 512.0,
+		"Hosted water depth retains its serialized range and new upper bound");
+	waterDepth = 256.0;
+	check(!Normalize("/UnifiedWater/ShallowSurfaceDepthRangeUnits", waterDepth) && waterDepth == 256.0,
+		"Older water depth values remain unchanged");
+	for (const auto* key : { "ShallowWaterStrength", "WaterTintStrength" }) {
+		Json strength = 2.0;
+		check(Normalize(std::string("/UnifiedWater/") + key, strength) && strength == 1.0,
+			"Hosted water appearance retains its original numeric validation");
+	}
 	Json base{ { "CloudShadows", { { "Opacity", 0.0 } } } };
 	const auto blended = Presets::BlendSceneLayers(base, base, layer, .5f);
 	check(blended["CloudShadows"]["Opacity"] == .5, "Normalize endpoints before interpolation");

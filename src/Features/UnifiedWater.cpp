@@ -1,4 +1,5 @@
 #include "UnifiedWater.h"
+#include "Menu/SettingsActions.h"
 #include "Menu/SettingsPage.h"
 #include "UnifiedWaterSettingsMigration.h"
 
@@ -52,7 +53,7 @@ namespace
 	constexpr float kShoreDepthBlendRangeUnitsMin = 0.0f;
 	constexpr float kShoreDepthBlendRangeUnitsMax = 20.0f;
 	constexpr float kShallowSurfaceDepthRangeUnitsMin = 16.0f;
-	constexpr float kShallowSurfaceDepthRangeUnitsMax = 256.0f;
+	constexpr float kShallowSurfaceDepthRangeUnitsMax = 512.0f;
 	// Increment when Unified Water's generated flowmap or cache contract changes.
 	constexpr char kUnifiedWaterDataRevision[] = "UnifiedWaterDataRevision=1";
 
@@ -419,42 +420,51 @@ void UnifiedWater::RestoreDefaultSettings()
 
 void UnifiedWater::DrawSettings()
 {
-	MenuUI::SettingsPage page("UnifiedWater", { { "look", "Look", "Choose water colour and surface appearance.", "Water colour and surface", true, true, "Shape water and shores" },
-												  { "shore", "Shore", "Refine where shallow water meets the shore.", "Shallow-water transitions", true, true } });
-	SanitizeSettings(settings);
-	if (page.Is("look")) {
-		MenuUI::SectionHeading("Water appearance", "Use Enabled in the header to switch optimized meshes. Mesh changes apply after a location change or restart.");
-		DrawWaterTintSettings(settings);
-	}
-	if (page.Is("shore")) {
-		MenuUI::SectionHeading("Shallow water");
-		Util::Widgets::SliderFloat("Shallow Water Strength", &settings.ShallowWaterStrength,
-			kShallowWaterStrengthMin, kShallowWaterStrengthMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Makes shallow, clear streams easier to see against their beds. 0 disables the adjustment. Water using painted vertex-alpha depth retains its native appearance.");
-
-		Util::Widgets::SliderFloat("Edge Fade Depth", &settings.ShoreDepthBlendRangeUnits,
-			kShoreDepthBlendRangeUnitsMin, kShoreDepthBlendRangeUnitsMax, "%.1f units", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Depth over which the shallow-water surface gradually becomes visible near the shore. Higher values soften the transition.");
-
-		if (globals::state && globals::state->IsDeveloperMode()) {
-			Util::Widgets::SliderFloat("Shallow Surface Depth", &settings.ShallowSurfaceDepthRangeUnits,
-				kShallowSurfaceDepthRangeUnitsMin, kShallowSurfaceDepthRangeUnitsMax, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::TextUnformatted("Depth where the shallow-water adjustment smoothly disappears.");
-			Util::Widgets::SliderFloat("Minimum Edge Fade Width", &settings.ShoreContactMinFadePixels,
-				kShoreContactMinFadePixelsMin, kShoreContactMinFadePixelsMax, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
-			if (auto _tt = Util::HoverTooltipWrapper())
-				ImGui::TextUnformatted("Minimum screen-space width of the shore fade on steep banks. 0 uses only Edge Fade Depth.");
-
-			if (ImGui::Button("Regenerate Flowmap") && flowmap) {
-				if (flowmap->RegenerateAndLoadFlowmap())
-					SetFlowmapTex();
-			}
-			if (ImGui::Button("Regenerate Caches") && waterCache)
-				waterCache->RegenerateCaches();
+	MenuUI::SettingsPage page("UnifiedWater", {});
+	MenuUI::SectionHeading("Water meshes", "Use Enabled in the header to switch optimized meshes. Mesh changes apply after a location change or restart.");
+	MenuUI::DetailText("Water tint and shallow-water appearance are in Visuals > Global > Water.");
+	if (globals::state && globals::state->IsDeveloperMode()) {
+		MenuUI::SectionHeading("Generated water data");
+		if (ImGui::Button("Regenerate Flowmap") && flowmap) {
+			if (flowmap->RegenerateAndLoadFlowmap())
+				SetFlowmapTex();
 		}
+		if (ImGui::Button("Regenerate Caches") && waterCache)
+			waterCache->RegenerateCaches();
+	}
+}
+
+void UnifiedWater::DrawSurfaceSettings()
+{
+	auto& water = globals::features::unifiedWater;
+	auto& settings = water.settings;
+	MenuUI::SectionHeading("Global water surface", "Tint and shore appearance for supported water surfaces, including original meshes. These global settings remain active when Visuals profiles are disabled.");
+	const auto* blocked = MenuUI::GetFeatureMutationBlockReason(&water);
+	if (blocked)
+		MenuUI::AvailabilityNotice(blocked);
+	const auto disabled = Util::DisableGuard(blocked != nullptr);
+	SanitizeSettings(settings);
+	DrawWaterTintSettings(settings);
+	MenuUI::SectionHeading("Shallow water");
+	Util::Widgets::SliderFloat("Shallow Water Strength", &settings.ShallowWaterStrength,
+		kShallowWaterStrengthMin, kShallowWaterStrengthMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted("Makes shallow, clear streams easier to see against their beds. 0 disables the adjustment. Water using painted vertex-alpha depth retains its native appearance.");
+
+	Util::Widgets::SliderFloat("Edge Fade Depth", &settings.ShoreDepthBlendRangeUnits,
+		kShoreDepthBlendRangeUnitsMin, kShoreDepthBlendRangeUnitsMax, "%.1f units", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted("Depth over which the shallow-water surface gradually becomes visible near the shore. Higher values soften the transition.");
+
+	if (globals::state && globals::state->IsDeveloperMode()) {
+		Util::Widgets::SliderFloat("Shallow Surface Depth", &settings.ShallowSurfaceDepthRangeUnits,
+			kShallowSurfaceDepthRangeUnitsMin, kShallowSurfaceDepthRangeUnitsMax, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted("Depth where the shallow-water adjustment smoothly disappears.");
+		Util::Widgets::SliderFloat("Minimum Edge Fade Width", &settings.ShoreContactMinFadePixels,
+			kShoreContactMinFadePixelsMin, kShoreContactMinFadePixelsMax, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted("Minimum screen-space width of the shore fade on steep banks. 0 uses only Edge Fade Depth.");
 	}
 }
 

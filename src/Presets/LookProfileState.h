@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FeatureSettingsScope.h"
 #include "LookScenes.h"
 #include "SettingsDomains.h"
 #include <algorithm>
@@ -108,7 +109,7 @@ namespace Presets
 	}
 
 	/** Copies one feature's personal profile state without accepting another feature's edits. */
-	inline void CopyFeatureProfileState(Json& target, const Json& source, const std::string& feature)
+	inline void CopyFeatureProfileStateSection(Json& target, const Json& source, const std::string& feature)
 	{
 		if (!target.contains("Presets") || !source.contains("Presets"))
 			return;
@@ -140,5 +141,14 @@ namespace Presets
 			saved["manualEdits"].erase(feature);
 		CopyFeatureInteriorEdits(saved["interior"], personal.value("interior", Json::array()), feature);
 		CopyFeatureInteriorEdits(destination["csxInteriorEdits"], origin.value("csxInteriorEdits", Json::array()), feature);
+	}
+
+	/** Copies appearance metadata owned by a page, including its hosted controls. */
+	inline void CopyFeatureProfileState(Json& target, const Json& source, const std::string& feature)
+	{
+		if (FeatureSettingsScope::IncludesAppearance(feature, feature))
+			CopyFeatureProfileStateSection(target, source, feature);
+		if (FeatureSettingsScope::IsWaterSurfaceScope(feature, "UnifiedWater"))
+			CopyFeatureProfileStateSection(target, source, "UnifiedWater");
 	}
 }

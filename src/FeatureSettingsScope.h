@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Features/UnifiedWaterSettingsMigration.h"
+#include "Presets/SettingsDomains.h"
 #include "SettingsMigrations.h"
 
 #include <string>
@@ -11,11 +13,67 @@ namespace FeatureSettingsScope
 	inline constexpr const char* kScreenshotKey = "ScreenshotKey";
 	inline constexpr const char* kVR = "VR";
 	inline constexpr const char* kReverseZ = "Reverse Z";
+	inline constexpr const char* kUnifiedWater = "Unified Water";
 
-	/** The VR page also edits Reverse Z, so its footer owns both persisted sections. */
+	/** Visuals owns the surface appearance fields while Unified Water retains mesh settings. */
+	inline bool IsWaterSurfaceScope(std::string_view owner, std::string_view section)
+	{
+		return (owner == SettingsMigrations::kAdaptiveBalanceSettingsName || owner == "AdaptiveBrightness") &&
+		       (section == kUnifiedWater || section == "UnifiedWater");
+	}
+
+	/** Unified Water's footer owns only the mesh switch, not Visuals' appearance. */
+	inline bool IsWaterMeshScope(std::string_view owner, std::string_view section)
+	{
+		return (owner == kUnifiedWater || owner == "UnifiedWater") &&
+		       (section == kUnifiedWater || section == "UnifiedWater");
+	}
+
+	inline bool IsPartialSection(std::string_view owner, std::string_view section)
+	{
+		return IsWaterSurfaceScope(owner, section) || IsWaterMeshScope(owner, section);
+	}
+
+	/** Includes settings hosted by a page, retaining their existing serialized sections. */
 	inline bool Includes(std::string_view owner, std::string_view section)
 	{
-		return owner == section || (owner == kVR && section == kReverseZ);
+		return owner == section || (owner == kVR && section == kReverseZ) || IsWaterSurfaceScope(owner, section);
+	}
+
+	/** Mesh-only actions leave appearance profile ownership unchanged. */
+	inline bool IncludesAppearance(std::string_view owner, std::string_view section)
+	{
+		return Includes(owner, section) && !IsWaterMeshScope(owner, section);
+	}
+
+	/** Replaces only a page's fields while retaining the other water page's values. */
+	inline nlohmann::json MergeSection(std::string_view owner, std::string_view section,
+		const nlohmann::json& current, const nlohmann::json& incoming)
+	{
+		if (!IsPartialSection(owner, section))
+			return incoming;
+		auto result = current.is_object() ? current : nlohmann::json::object();
+		if (IsWaterMeshScope(owner, section)) {
+			if (const auto value = incoming.find("UseOptimisedMeshes"); value != incoming.end())
+				result["UseOptimisedMeshes"] = *value;
+			else
+				result.erase("UseOptimisedMeshes");
+			return result;
+		}
+		auto migrated = incoming;
+		UnifiedWaterSettingsMigration::MigrateShallowSurface(result);
+		UnifiedWaterSettingsMigration::MigrateShallowSurface(migrated);
+		for (const auto key : Presets::kWaterSurfaceSettings) {
+			if (const auto value = migrated.find(key); value != migrated.end())
+				result[std::string(key)] = *value;
+			else
+				result.erase(std::string(key));
+		}
+		if (const auto version = incoming.find("SurfaceVisibilityModelVersion"); version != incoming.end())
+			result["SurfaceVisibilityModelVersion"] = *version;
+		else
+			result.erase("SurfaceVisibilityModelVersion");
+		return result;
 	}
 
 	/** Locate the shortcut owned by Screenshot without moving its saved Menu key. */
@@ -67,7 +125,14 @@ namespace FeatureSettingsScope
 		auto value = source.find(key);
 		if (value == source.end() && name == SettingsMigrations::kEditorSettingsName)
 			value = source.find(SettingsMigrations::kLegacyEditorSettingsName);
-		if (value != source.end())
+		if (IsWaterMeshScope(name, name)) {
+			const auto merged = MergeSection(name, name, target.value(key, nlohmann::json::object()),
+				value != source.end() ? *value : nlohmann::json::object());
+			if (!merged.empty())
+				target[key] = merged;
+			else
+				target.erase(key);
+		} else if (value != source.end())
 			target[key] = *value;
 		else
 			target.erase(key);
@@ -87,6 +152,15 @@ namespace FeatureSettingsScope
 		}
 		if (name == kVR)
 			Copy(target, source, kReverseZ);
+		if (IsWaterSurfaceScope(name, kUnifiedWater)) {
+			const auto current = target.value(kUnifiedWater, nlohmann::json::object());
+			const auto incoming = source.value(kUnifiedWater, nlohmann::json::object());
+			const auto surface = MergeSection(name, kUnifiedWater, current, incoming);
+			if (!surface.empty())
+				target[kUnifiedWater] = surface;
+			else
+				target.erase(kUnifiedWater);
+		}
 	}
 
 	/** Compare a feature's values stored outside its own root section. */
@@ -96,6 +170,9 @@ namespace FeatureSettingsScope
 		const auto* presetB = PresetSelection(right, name);
 		if (presetA && presetB ? *presetA != *presetB : presetA != presetB)
 			return false;
+		if (IsWaterSurfaceScope(name, kUnifiedWater))
+			return MergeSection(name, kUnifiedWater, nlohmann::json::object(), left.value(kUnifiedWater, nlohmann::json::object())) ==
+			       MergeSection(name, kUnifiedWater, nlohmann::json::object(), right.value(kUnifiedWater, nlohmann::json::object()));
 		if (name != kScreenshot)
 			return true;
 		const auto* a = ScreenshotShortcut(left);

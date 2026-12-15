@@ -34,6 +34,7 @@
 #include "Features/RenderDoc.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/TextureStreaming.h"
+#include "Features/UnifiedWater.h"
 #include "Features/VR.h"
 #include "Features/Wetterness.h"
 #include "Fonts.h"
@@ -1344,19 +1345,29 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(Feature* feat)
 		bool sceneControlled = !external && sceneManager->HasActiveSettingsForFeature(featureName) && !sceneManager->IsFeaturePaused(featureName);
 
 		// Render feature header with integrated action buttons
-		json performanceSettingsBefore;
-		feat->SaveSettings(performanceSettingsBefore);
+		auto* water = &globals::features::unifiedWater;
+		std::array<std::pair<Feature*, json>, 2> editedSettings{
+			std::pair<Feature*, json>{ feat, {} },
+			std::pair<Feature*, json>{ feat == &globals::features::adaptiveBrightness && water->loaded ? water : nullptr, {} }
+		};
+		for (auto& [edited, before] : editedSettings)
+			if (edited)
+				edited->SaveSettings(before);
 		const auto recordFeatureEdits = [&] {
-			json after;
-			feat->SaveSettings(after);
-			if (performanceSettingsBefore == after)
-				return;
-			if (!(feat == &globals::features::adaptiveBrightness && MenuUI::SettingsPage::Selected("AdaptiveBrightness") == "presets")) {
-				MenuUI::PerformancePage::QueueAutomaticDefaults(false);
-				Presets::LookProfiles::Get().RecordUserEdits(feat->GetShortName(), performanceSettingsBefore, after);
+			for (auto& [edited, before] : editedSettings) {
+				if (!edited)
+					continue;
+				json after;
+				edited->SaveSettings(after);
+				if (before == after)
+					continue;
+				if (!(feat == &globals::features::adaptiveBrightness && MenuUI::SettingsPage::Selected("AdaptiveBrightness") == "presets")) {
+					MenuUI::PerformancePage::QueueAutomaticDefaults(false);
+					Presets::LookProfiles::Get().RecordUserEdits(edited->GetShortName(), before, after);
+				}
+				PerformanceTuningRenderer::NotifyFeatureSettingsChanged(edited);
+				before = std::move(after);
 			}
-			PerformanceTuningRenderer::NotifyFeatureSettingsChanged(feat);
-			performanceSettingsBefore = std::move(after);
 		};
 		featureInstalled = isLoaded || IsFeatureInstalled(featureName);
 		MenuUI::PageNoticeScope notices;

@@ -73,7 +73,8 @@ namespace MenuUI
 				if (const auto* reason = GetFeatureSettingsActionBlockReason(target))
 					throw std::runtime_error(reason);
 				target->SaveBaseSettings(previous[target->GetName()]);
-				if (action == GlobalSettingsAction::Load && !saved.contains(target->GetName()))
+				if (action == GlobalSettingsAction::Load && !saved.contains(target->GetName()) &&
+					!FeatureSettingsScope::IsWaterSurfaceScope(feature->GetName(), target->GetName()))
 					throw std::runtime_error("No saved settings are available for " + target->GetName() + ".");
 			}
 			json previousMenu = json::object();
@@ -81,10 +82,18 @@ namespace MenuUI
 			const bool applied = PerformanceTuningRenderer::ApplyFeatureSettingsTransaction(targets, [&] {
 				try {
 					for (auto* target : targets) {
-						if (action == GlobalSettingsAction::Load)
-							target->LoadSettings(saved.at(target->GetName()));
-						else
+						if (action == GlobalSettingsAction::Load) {
+							auto loaded = FeatureSettingsScope::MergeSection(feature->GetName(), target->GetName(), previous.at(target->GetName()), saved.value(target->GetName(), json::object()));
+							target->LoadSettings(loaded);
+						} else {
 							target->RestoreDefaultSettings();
+							if (FeatureSettingsScope::IsPartialSection(feature->GetName(), target->GetName())) {
+								json defaults;
+								target->SaveSettings(defaults);
+								auto restored = FeatureSettingsScope::MergeSection(feature->GetName(), target->GetName(), previous.at(target->GetName()), defaults);
+								target->LoadSettings(restored);
+							}
+						}
 					}
 					globals::menu->ApplyFeatureMenuSettings(feature->GetName(), action == GlobalSettingsAction::Load ? &saved : nullptr);
 				} catch (...) {

@@ -25,6 +25,33 @@ void Sample::DrawSettings() {
 
 
 class CatalogTests(unittest.TestCase):
+    def test_parameter_guards_keep_runtime_conditions_and_following_controls(self):
+        entries = extract('''
+if (page.Is("global")) DrawSurface(true);
+if (page.Is("profile")) DrawSurface(false);
+''', '''
+void DrawSurface(bool global) {
+ if (global) { Util::Widgets::Checkbox("Global surface", &v); }
+ if (global) Util::Widgets::Checkbox("Global shore", &v);
+ if (runtimeEnabled) Util::Widgets::Checkbox("Runtime option", &v);
+ Util::Widgets::Checkbox("Shared water", &v);
+}
+''')
+        self.assertEqual({(e["section"], e["label"]) for e in entries}, {
+            ("global", "Global surface"), ("global", "Global shore"),
+            ("global", "Runtime option"), ("profile", "Runtime option"),
+            ("global", "Shared water"), ("profile", "Shared water")})
+
+    def test_water_surface_controls_belong_to_visuals_global_water(self):
+        entries = catalog.generate(path.parents[1])
+        for label in ("Water Tint Color", "Water Tint", "Shallow Water Strength", "Edge Fade Depth",
+                      "Shallow Surface Depth", "Minimum Edge Fade Width"):
+            controls = [e for e in entries if e["label"] == label]
+            self.assertEqual([(e["feature"], e["page"], e["section"], e["selector"], e["choice"]) for e in controls],
+                             [("AdaptiveBrightness", "AdaptiveBrightness", "global", "Adjust", "Water")], label)
+        for label in ("Regenerate Flowmap", "Regenerate Caches"):
+            self.assertEqual({e["feature"] for e in entries if e["label"] == label}, {"UnifiedWater"})
+
     def test_point_light_fast_path_has_one_shadow_control(self):
         entries = catalog.generate(path.parents[1])
         controls = [e for e in entries if e["label"] == "Near-light shadow fast path"]

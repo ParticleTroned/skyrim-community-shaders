@@ -4,6 +4,7 @@
 #include "UpscalingAppearance.h"
 
 #include "Feature.h"
+#include "FeatureSettingsScope.h"
 #include "Features/AdaptiveBrightness.h"
 #include "Features/ScreenSpaceGI.h"
 #include "Features/UnifiedWaterSettingsMigration.h"
@@ -449,7 +450,7 @@ namespace Presets
 			auto interior = scenes->ReadSavedLookEdits();
 			const auto currentInterior = scenes->SerializeLookEdits();
 			for (auto* feature : Feature::GetFeatureList())
-				if (feature->loaded && (!onlyFeature || feature == onlyFeature))
+				if (feature->loaded && (!onlyFeature || FeatureSettingsScope::IncludesAppearance(onlyFeature->GetName(), feature->GetName())))
 					CopyFeatureInteriorEdits(interior, currentInterior, feature->GetShortName());
 			const auto schemas = Schemas();
 			for (const auto& entry : interior) {
@@ -468,7 +469,7 @@ namespace Presets
 			Overlay(state["csxProfiles"][""]["manualEdits"], Difference(appearance, baseline));
 			const auto pending = savedSelection.value("csxProfiles", Json::object()).value("", Json::object()).value("manualEdits", Json::object());
 			for (const auto& [name, edits] : pending.items())
-				if (!onlyFeature || name == onlyFeature->GetShortName())
+				if (!onlyFeature || FeatureSettingsScope::IncludesAppearance(onlyFeature->GetShortName(), name))
 					Overlay(state["csxProfiles"][""]["manualEdits"][name], edits);
 			RefreshOwnedValues(state["csxProfiles"][""]["manualEdits"], appearance);
 			settings["Presets"] = std::move(state);
@@ -496,7 +497,7 @@ namespace Presets
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
 			const auto key = feature->GetName();
-			if ((!onlyFeature || feature == onlyFeature) && feature->loaded && activeBase.contains(name) && settings.contains(key))
+			if ((!onlyFeature || FeatureSettingsScope::IncludesAppearance(onlyFeature->GetName(), key)) && feature->loaded && activeBase.contains(name) && settings.contains(key))
 				settings[key] = PersonalSettings(name, settings[key], activeBase[name]);
 		}
 		if (!onlyFeature && settings.contains("Advanced") && activeBase.contains("Advanced"))

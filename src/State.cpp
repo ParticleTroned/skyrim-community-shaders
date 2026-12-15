@@ -134,7 +134,10 @@ namespace
 					continue;
 
 				json currentSettings;
-				feature->SaveBaseSettings(currentSettings);
+				if (a_feature && FeatureSettingsScope::IsPartialSection(a_feature->GetName(), feature->GetName()))
+					currentSettings = a_settings.at(feature->GetName());
+				else
+					feature->SaveBaseSettings(currentSettings);
 
 				const auto overrideSettings =
 					overrideManager->GetMergedOverrideSettings(featureName, json::object());

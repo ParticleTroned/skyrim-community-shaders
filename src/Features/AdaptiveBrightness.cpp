@@ -19,6 +19,7 @@
 #include "SettingsMigrations.h"
 #include "State.h"
 #include "UnderwaterDepthOfField.h"
+#include "UnifiedWater.h"
 #include "Utils/D3D.h"
 #include "Utils/FileSystem.h"
 #include "Utils/Finite.h"
@@ -1519,6 +1520,13 @@ void AdaptiveBrightness::DrawProfileControls(
 	if (MenuUI::NavigationChoice("Adjust", &selected, groups, a_globalLayer ? 7 : a_locationLayer ? 5 :
 																									4))
 		storage->SetInt(selectionId, selected);
+	if (a_globalLayer) {
+		switch (selected) {
+		case 3:
+			UnifiedWater::DrawSurfaceSettings();
+			break;
+		}
+	}
 	const auto disabled = Util::DisableGuard(!a_allowEdits);
 	DrawProfileLayerStatus(a_profile, a_globalLayer);
 	switch (selected) {

@@ -26,9 +26,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-# Methods whose bodies draw a feature's controls. DrawDebugSection is the opt-in Debug section
-# (Util::DebugSection), drawn on the same page as DrawSettings, so its controls bind the same way.
-DRAW_METHOD_NAMES = ("DrawSettings", "DrawDebugSection")
+# Drawing entry points retain their feature's serialized ownership even when hosted on another page.
+DRAW_METHOD_NAMES = ("DrawSettings", "DrawDebugSection", "DrawSurfaceSettings")
 
 
 # Struct types that are debug state, never scene-controllable. Anything else non-primitive in a
@@ -2998,7 +2997,7 @@ def collect_member_selector_helpers(text: str):
 def collect_member_selector_contexts(paths: list[Path], ui_choices):
     collected = {}
     method_pattern = re.compile(
-        r"\b(?:bool|void)\s+([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)::(?:DrawSettings|DrawDebugSection)\s*"
+        r"\b(?:bool|void)\s+([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)::(?:" + "|".join(DRAW_METHOD_NAMES) + r")\s*"
         r"\(([^)]*)\)\s*(?:const\s*)?\{")
     alias_pattern = re.compile(
         r"\b(?:const\s+)?[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*\s*&\s*"
@@ -4389,8 +4388,17 @@ def build_entries(source_dir: Path) -> list[dict[str, object]]:
     if profile_file.exists():
         profile_text = read_text(profile_file)
         profile_text = profile_text[profile_text.index("profileKeys{"):profile_text.index("bool OneOf(")]
-        profile_keys = {name: set(re.findall(r'"([^"\n]+)"', fields))
-                        for name, fields in re.findall(r'\{ "([^"\n]+)", \{([^}]+)\}', profile_text)}
+        profile_header = profile_file.with_suffix(".h")
+        shared_keys, _ = collect_literal_std_arrays(read_text(profile_header) if profile_header.exists() else "", "", {})
+        profile_keys = {}
+        for name, fields in re.findall(r'\{ "([^"\n]+)", \{([^}]+)\}', profile_text):
+            keys = set(re.findall(r'"([^"\n]+)"', fields))
+            if not keys:
+                shared = re.fullmatch(r"\s*(\w+)\.begin\(\),\s*\1\.end\(\)\s*", fields)
+                if not shared or shared[1] not in shared_keys:
+                    raise ValueError("Unresolved profile ownership declaration: " + name)
+                keys = {key for key, _ in shared_keys[shared[1]]}
+            profile_keys[name] = keys
         if not profile_keys:
             raise ValueError("No CSX profile ownership declarations found")
         # These appearance settings use baseline-only application paths;

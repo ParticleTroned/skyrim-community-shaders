@@ -27,6 +27,33 @@ namespace
 		if (!condition)
 			throw std::runtime_error(message);
 	}
+	void SkylightingPublication()
+	{
+		namespace D = CSX::ProfilerRecording::SkylightingDetail;
+		namespace W = CSX::ProfilerRecording::WorldDetail;
+		static_assert(std::is_empty_v<D::Completion<false>> && std::is_trivially_destructible_v<D::Completion<false>>);
+		W::Start(true);
+		W::BindOwner();
+		auto capture = D::Begin(17);
+		Check(capture && CSX::ProfilerRecording::SkylightingSetupDetail::IsCurrent(capture->setupCpu), "capture did not retain its recording generation");
+		{
+			const D::Completion<true> finish(capture);
+			capture->setupCpu.finished = true;
+			Check(D::Take(17).unfinishedCaptures == 1, "setup completion published a still-mutable mask capture");
+		}
+		Check(capture->finished, "capture did not seal at scope exit");
+		auto skipped = D::Begin(18);
+		try {
+			const D::Completion<true> finish(skipped);
+			throw std::runtime_error("engine");
+		} catch (const std::runtime_error&) {}
+		Check(D::Take(18).count == 1 && skipped->finished && !skipped->completed, "exception or scheduling skip lost its completed metadata");
+		W::Start(true);
+		W::BindOwner();
+		Check(!CSX::ProfilerRecording::SkylightingSetupDetail::IsCurrent(capture->setupCpu), "restart revived an old capture");
+		Check(D::Take(18).count == 0, "restart published previous capture");
+		W::Start(false);
+	}
 	void PresentationAndDetailPolicy()
 	{
 		CSX::ProfilerRecording::PresentationAnomaly anomaly;
@@ -185,6 +212,7 @@ namespace
 		auto unfinishedBatches = CSX::ProfilerRecording::InitialBatchesDetail::Buffer::Begin(1);
 		Check(static_cast<bool>(unfinishedBatches), "unfinished capture fixture allocation failed");
 		auto sky = CSX::ProfilerRecording::SkylightingDetail::Begin(1);
+		sky->finished = true;
 		sky->schedule.decision = "selected";
 		sky->schedule.conditionsAvailable = true;
 		sky->schedule.cellMoved = true;
@@ -192,6 +220,14 @@ namespace
 		sky->schedule.corner = 2;
 		sky->Observe(6);
 		sky->entered[CSX::ProfilerRecording::SkylightingDetail::ProjectionSetup] = true;
+		sky->setupCpu.requested = sky->setupCpu.finished = sky->setupCpu.completed = sky->setupCpu.collectionComplete = true;
+		sky->setupCpu.start = 100;
+		sky->setupCpu.end = 103;
+		sky->setupCpu.frequency = 1000;
+		sky->setupCpu.hooks[4].installed = true;
+		sky->setupCpu.outcomes[0] = 42;
+		auto unfinishedSky = CSX::ProfilerRecording::SkylightingDetail::Begin(1);
+		unfinishedSky->setupCpu.requested = unfinishedSky->setupCpu.finished = true;
 		namespace RuntimeDetail = CSX::ProfilerRecording::RuntimeDetail;
 		RuntimeDetail::Start();
 		RuntimeDetail::SetEnabled(true);
@@ -225,6 +261,10 @@ namespace
 			Check(savedBatches["threadId"] == 42 && savedBatches["elapsedMs"] == 298 && savedBatches["sampledStacks"] == "external_trace_required", "journal lost batch spans or invented stacks");
 			Check(row["initialBatchesDetail"]["captures"].size() == 1 && row["initialBatchesDetail"]["unfinishedCaptures"] == 1, "journal published an unfinished capture or hid its omission");
 			const auto& skySaved = row["skylightingDetail"]["captures"][0];
+			Check(row["skylightingDetail"]["captures"].size() == 1 && row["skylightingDetail"]["unfinishedCaptures"] == 1,
+				"journal published mutable setup or hid its omission");
+			Check(skySaved["setupCpu"]["elapsedMs"] == 3 && skySaved["setupCpu"]["geometryOutcomes"]["accepted"] == 42,
+				"journal lost setup timing or geometry outcomes");
 			Check(skySaved["conditions"]["cellMoved"] == true && skySaved["captureKind"] == "directional_sky" && skySaved["corner"] == 2 &&
 					  skySaved["maskWork"]["shaderObservations"]["Lighting"] == 1,
 				"journal lost Skylighting scheduling or mask work");
@@ -986,6 +1026,7 @@ int main()
 	try {
 		const auto directory = std::filesystem::temp_directory_path() / ("csx-profiler-recording-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 		PresentationAndDetailPolicy();
+		SkylightingPublication();
 		AsyncShaderBounds();
 		CubemapMetadataPolicy();
 		std::filesystem::create_directory(directory);

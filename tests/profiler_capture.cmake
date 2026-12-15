@@ -36,6 +36,26 @@ target_link_libraries(profiler_report_test PRIVATE nlohmann_json::nlohmann_json)
 add_controller_test(initial_batches_detail_test InitialBatchesDetail tests/initial_batches_detail_test.cpp)
 target_link_libraries(initial_batches_detail_test PRIVATE nlohmann_json::nlohmann_json)
 
+add_controller_test(skylighting_setup_detail_test SkylightingSetupDetail tests/skylighting_setup_detail_test.cpp)
+target_link_libraries(skylighting_setup_detail_test PRIVATE nlohmann_json::nlohmann_json)
+target_compile_definitions(skylighting_setup_detail_test PRIVATE NOMINMAX)
+set(_skylighting_setup_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/skylighting-setup")
+set(_skylighting_setup_header "${_skylighting_setup_dir}/skylighting_setup_property_under_test.h")
+set(_skylighting_setup_runtime "${_skylighting_setup_dir}/skylighting_setup_runtime_under_test.h")
+add_custom_command(
+    OUTPUT "${_skylighting_setup_header}" "${_skylighting_setup_runtime}"
+    COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+        "-DOUTPUT_DIRECTORY=${_skylighting_setup_dir}" -P
+        "${PROJECT_SOURCE_DIR}/tests/extract_skylighting_setup.cmake"
+    DEPENDS src/Features/Skylighting.cpp src/Diagnostics/SkylightingSetupDetailRuntime.cpp tests/extract_skylighting_setup.cmake
+        tests/extract_source_region.cmake
+    VERBATIM
+)
+target_sources(skylighting_setup_detail_test PRIVATE
+    tests/skylighting_setup_geometry_test.cpp tests/skylighting_setup_runtime_test.cpp
+    "${_skylighting_setup_header}" "${_skylighting_setup_runtime}")
+target_include_directories(skylighting_setup_detail_test PRIVATE "${_skylighting_setup_dir}")
+
 add_controller_test(runtime_detail_test RuntimeDetail tests/runtime_detail_test.cpp)
 target_link_libraries(runtime_detail_test PRIVATE nlohmann_json::nlohmann_json)
 

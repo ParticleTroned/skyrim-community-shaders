@@ -14,6 +14,15 @@ namespace CSX::ProfilerRecording::Report
 		std::string Value(const Json& value) { return Escape(Display(value)); }
 		std::string Ms(const Json& value) { return Value(value) + (value.is_number() ? " ms" : ""); }
 		std::string Seconds(const Model& model, double qpc) { return Display((qpc - model.first) / model.frequency) + " s"; }
+		std::string CpuStageTable(const Json& stages)
+		{
+			std::string text = "<div class=\"scroll\"><table><thead><tr><th>Stage</th><th>Calls</th><th>CPU inclusive</th><th>CPU self</th><th>Longest call</th></tr></thead><tbody>";
+			if (stages.is_array())
+				for (const auto& stage : stages)
+					text += "<tr><td>" + Value(Field(stage, "name")) + "</td><td>" + Value(Field(stage, "calls")) + "</td><td>" + Ms(Field(stage, "inclusiveMs")) + "</td><td>" + Ms(Field(stage, "selfMs")) + "</td><td>" + Ms(Field(stage, "longestMs")) + "</td></tr>";
+			return text + "</tbody></table></div>";
+		}
+
 		std::array<std::string, kSources> Names(const Model& model)
 		{
 			const bool vr = Flag(Field(model.header, "vr"));
@@ -225,12 +234,9 @@ namespace CSX::ProfilerRecording::Report
 				const auto& captures = Field(batches, "captures");
 				if (captures.is_array())
 					for (const auto& capture : captures) {
-						text += "<p>Elapsed: " + Ms(Field(capture, "elapsedMs")) + "; unattributed: " + Ms(Field(capture, "unattributedMs")) + "; collection complete: " + Value(Field(capture, "collectionComplete")) + "; batch hook available: " + Value(Field(capture, "batchHookAvailable")) + ".</p><div class=\"scroll\"><table><thead><tr><th>Stage</th><th>Calls</th><th>CPU inclusive</th><th>CPU self</th><th>Longest call</th></tr></thead><tbody>";
-						const auto& stages = Field(capture, "stages");
-						if (stages.is_array())
-							for (const auto& stage : stages)
-								text += "<tr><td>" + Value(Field(stage, "name")) + "</td><td>" + Value(Field(stage, "calls")) + "</td><td>" + Ms(Field(stage, "inclusiveMs")) + "</td><td>" + Ms(Field(stage, "selfMs")) + "</td><td>" + Ms(Field(stage, "longestMs")) + "</td></tr>";
-						text += "</tbody></table></div><details><summary>Thread accounting, QPC spans and longest batches</summary><pre>" + Escape(capture.dump(2)) + "</pre></details>";
+						text += "<p>Elapsed: " + Ms(Field(capture, "elapsedMs")) + "; unattributed: " + Ms(Field(capture, "unattributedMs")) + "; collection complete: " + Value(Field(capture, "collectionComplete")) + "; batch hook available: " + Value(Field(capture, "batchHookAvailable")) + ".</p>";
+						text += CpuStageTable(Field(capture, "stages"));
+						text += "<details><summary>Thread accounting, QPC spans and longest batches</summary><pre>" + Escape(capture.dump(2)) + "</pre></details>";
 					}
 				text += "<p class=\"muted\">Omitted captures: " + Value(Field(batches, "omittedCaptures")) + "; allocation failures: " + Value(Field(batches, "allocationFailures")) + "; unfinished captures: " + Value(Field(batches, "unfinishedCaptures")) + ".</p>";
 			}
@@ -253,6 +259,12 @@ namespace CSX::ProfilerRecording::Report
 							if (stages.is_object())
 								for (const auto& [name, timing] : stages.items()) text += TimingRow(name, timing);
 							text += "</tbody></table></div>";
+							const auto& setup = Field(capture, "setupCpu");
+							if (setup.is_object()) {
+								text += "<h5>Mask setup CPU breakdown</h5><p>Engine call: " + Ms(Field(setup, "elapsedMs")) + "; unattributed: " + Ms(Field(setup, "unattributedMs")) + "; collection complete: " + Value(Field(setup, "collectionComplete")) + "; omitted scopes: " + Value(Field(setup, "omittedScopes")) + ".</p>";
+								text += CpuStageTable(Field(setup, "stages"));
+								text += "<p>Nested inclusive times overlap. Self times exclude measured children; remaining engine work is not automatically traversal or batch preparation. Hook management is outside the engine interval: install " + Ms(Field(setup, "hookInstallMs")) + ", restore " + Ms(Field(setup, "hookRestoreMs")) + ". Geometry outcomes: <code>" + Value(Field(setup, "geometryOutcomes")) + "</code>.</p>";
+							}
 						}
 						text += "<details><summary>Inputs, work counts and availability</summary><pre>" + Escape(capture.dump(2)) + "</pre></details>";
 					}

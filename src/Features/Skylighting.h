@@ -222,8 +222,11 @@ public:
 	// Hooks
 	struct BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl
 	{
+		using Function = RE::BSShaderProperty::RenderPassArray*(RE::BSLightingShaderProperty*, RE::BSGeometry*, uint32_t, RE::BSGraphics::BSShaderAccumulator*);
+		template <bool detailed>
 		static RE::BSShaderProperty::RenderPassArray* thunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, uint32_t renderMode, RE::BSGraphics::BSShaderAccumulator* accumulator);
-		static inline REL::Relocation<decltype(thunk)> func;
+		static RE::BSShaderProperty::RenderPassArray* DetailedThunk(RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, uint32_t renderMode, RE::BSGraphics::BSShaderAccumulator* accumulator);
+		static inline REL::Relocation<Function> func;
 	};
 
 	void RenderOcclusion();

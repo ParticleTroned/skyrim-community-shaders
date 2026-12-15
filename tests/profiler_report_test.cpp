@@ -60,6 +60,10 @@ namespace
 															 { "conditions", { { "cellMoved", true }, { "refreshRequested", false }, { "occlusionCadenceDue", true } } }, { "stages", { { "Projection", timing }, { "MaskRender", timing }, { "Restore", timing } } } } }) },
 				{ "omittedCaptures", 0 }, { "allocationFailures", 0 } };
 		}
+		if (frame.contains("skylightingDetail"))
+			frame["skylightingDetail"]["captures"][0]["setupCpu"] = { { "elapsedMs", 2.75 }, { "collectionComplete", true }, { "unattributedMs", 0.25 },
+				{ "stages", Json::array({ { { "name", "GeometryFilter" }, { "calls", 4588 }, { "inclusiveMs", 1.25 }, { "selfMs", 1.25 }, { "longestMs", 0.05 } } }) } };
+
 		if (vr)
 			frame["engineUpdate"]["updates"][0]["sampledStacks"] = { { "state", "matched_samples" }, { "samplesWithStacks", 3 }, { "source", "SYNTHETIC_STACK_MARKER" } };
 		return frame;
@@ -208,7 +212,7 @@ int main(int argc, char** argv)
 		Check(model.incidents[0].passes[1][0]["pass"] == "WorldDetail::CubemapCapture", "GPU ranking failed");
 		Check(model.incidents[0].worst[0]->increase == 20 && model.incidents[0].peak[0] == 24, "largest source increase lost");
 		const auto html = Html(model);
-		for (const auto* expected : { "OpenVR CPU", "Engine update CPU", "24.000 ms", "CubemapCapture", "not a proven cause", "Off-CPU", "first saved observation", "incident-2", "cellMoved", "Grass upload work and batch reuse", "4194304", "123456", "Initial engine batches", "298.000 ms", "NativeBatch", "123456789", "concurrent WPR trace", "collection complete: false", "unfinished captures:", "NR CPU stages and shadow uploads", "12.500 ms", "10.250 ms", "SYNTHETIC_STACK_MARKER" })
+		for (const auto* expected : { "OpenVR CPU", "Engine update CPU", "24.000 ms", "CubemapCapture", "not a proven cause", "Off-CPU", "first saved observation", "incident-2", "cellMoved", "Grass upload work and batch reuse", "4194304", "123456", "Initial engine batches", "298.000 ms", "NativeBatch", "123456789", "concurrent WPR trace", "collection complete: false", "unfinished captures:", "Mask setup CPU breakdown", "GeometryFilter", "2.750 ms", "NR CPU stages and shadow uploads", "12.500 ms", "10.250 ms", "SYNTHETIC_STACK_MARKER" })
 			Check(html.find(expected) != std::string::npos, expected);
 		Check(html.find("https://") == std::string::npos && html.find("<script") == std::string::npos, "report has external or executable content");
 		const auto flat = Parse(Fixture(false));

@@ -3,6 +3,7 @@
 #include "Diagnostics/DetailCaptureBuffer.h"
 #include "Diagnostics/ShaderWork.h"
 #include "Diagnostics/SkylightingSchedule.h"
+#include "Diagnostics/SkylightingSetupDetail.h"
 #include "Utils/PassTimingCapture.h"
 #include <type_traits>
 
@@ -25,7 +26,8 @@ namespace CSX::ProfilerRecording::SkylightingDetail
 	{
 		uint32_t frame = 0, ordinal = 0;
 		SkylightingSchedule schedule;
-		bool completed = false;
+		SkylightingSetupDetail::Capture setupCpu;
+		bool completed = false, finished = false;
 		std::array<Util::PassTimingHandle, StageCount> timings{};
 		std::array<bool, StageCount> entered{}, admitted{};
 		Capture()
@@ -35,12 +37,60 @@ namespace CSX::ProfilerRecording::SkylightingDetail
 		}
 	};
 	using Buffer = DetailCaptureBuffer<Capture, kMaximumCaptures>;
-	using Frame = Buffer::Frame;
+	struct Frame : Buffer::Frame
+	{
+		uint32_t unfinishedCaptures = 0;
+	};
 	/** The ordinary render specialization owns no diagnostic storage. */
 	template <bool detailed>
 	using CaptureHandle = std::conditional_t<detailed, std::shared_ptr<Capture>, std::nullptr_t>;
-	inline std::shared_ptr<Capture> Begin(uint32_t frame) noexcept { return Buffer::Begin(frame); }
-	inline Frame Take(uint32_t frame) noexcept { return Buffer::Take(frame); }
+	inline std::shared_ptr<Capture> Begin(uint32_t frame) noexcept
+	{
+		const auto generation = WorldDetail::generation.load(std::memory_order_relaxed);
+		auto capture = Buffer::Begin(frame);
+		if (capture)
+			capture->setupCpu.generation = generation;
+		return capture;
+	}
+	/** Publish only after every stage and restoration has stopped mutating the capture. */
+	template <bool detailed>
+	class Completion;
+	template <>
+	class Completion<false>
+	{
+	public:
+		constexpr explicit Completion(std::nullptr_t) noexcept {}
+	};
+	template <>
+	class Completion<true>
+	{
+	public:
+		explicit Completion(const std::shared_ptr<Capture>& capture) noexcept : capture(capture.get()) {}
+		~Completion()
+		{
+			if (capture)
+				capture->finished = true;
+		}
+		Completion(const Completion&) = delete;
+		Completion& operator=(const Completion&) = delete;
+
+	private:
+		Capture* capture;
+	};
+	inline Frame Take(uint32_t frame) noexcept
+	{
+		Frame result;
+		static_cast<Buffer::Frame&>(result) = Buffer::Take(frame);
+		const auto count = std::exchange(result.count, 0u);
+		for (uint32_t i = 0; i < count; ++i) {
+			auto capture = std::move(result.captures[i]);
+			if (capture && capture->finished)
+				result.captures[result.count++] = std::move(capture);
+			else
+				++result.unfinishedCaptures;
+		}
+		return result;
+	}
 	/** Attach metadata to an existing scope without consuming another GPU query. */
 	template <bool detailed>
 	inline Util::PassTimingHandle Existing(const CaptureHandle<detailed>& capture, Stage stage) noexcept

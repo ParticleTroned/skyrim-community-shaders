@@ -1442,7 +1442,9 @@ void Skylighting::Prepass()
 void Skylighting::PostPostLoad()
 {
 	logger::info("[SKYLIGHTING] Hooking BSLightingShaderProperty::GetPrecipitationOcclusionMapRenderPassesImp");
-	stl::write_vfunc<0x2D, BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl>(RE::VTABLE_BSLightingShaderProperty[0]);
+	using Property = BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl;
+	REL::Relocation<std::uintptr_t> propertyTable{ RE::VTABLE_BSLightingShaderProperty[0] };
+	Property::func = propertyTable.write_vfunc(0x2D, &Property::thunk<false>);
 	stl::write_thunk_call<Main_Precipitation_RenderOcclusion>(REL::RelocationID(35560, 36559).address() + REL::Relocate(0x3A1, 0x3A1, 0x2FA));
 
 	if (REL::Module::IsVR())
@@ -1530,12 +1532,17 @@ enum class ShaderTechnique
 
 //////////////////////////////////////////////////////////////
 
+template <bool detailed>
 RE::BSShaderProperty::RenderPassArray* Skylighting::BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl::thunk(
 	RE::BSLightingShaderProperty* property,
 	RE::BSGeometry* geometry,
 	[[maybe_unused]] uint32_t renderMode,
 	[[maybe_unused]] RE::BSGraphics::BSShaderAccumulator* accumulator)
 {
+	namespace Setup = CSX::ProfilerRecording::SkylightingSetupDetail;
+	auto* detail = static_cast<Setup::Capture*>(nullptr);
+	if constexpr (detailed)
+		detail = &Setup::active->capture;
 	auto& skylighting = globals::features::skylighting;
 
 	if (!skylighting.IsRuntimeActive()) {
@@ -1543,104 +1550,131 @@ RE::BSShaderProperty::RenderPassArray* Skylighting::BSLightingShaderProperty_Get
 		return func(property, geometry, renderMode, accumulator);
 	}
 
-	auto batch = accumulator->GetRuntimeData().batchRenderer;
-	batch->geometryGroups[14]->flags &= ~1;
-
 	using enum RE::BSShaderProperty::EShaderPropertyFlag;
 	using enum RE::BSUtilityShader::Flags;
-
 	auto* precipitationOcclusionMapRenderPassList = &property->occlusionPasses;
-
-	precipitationOcclusionMapRenderPassList->Clear();
-	if (skylighting.inOcclusion) {
-		if (property->flags.any(kSkinned) && property->flags.none(kTreeAnim))
-			return precipitationOcclusionMapRenderPassList;
-	} else {
-		if (property->flags.any(kSkinned))
-			return precipitationOcclusionMapRenderPassList;
+	{
+		const Setup::Scope<detailed> timing(detail, Setup::Stage::PassListClear);
+		auto batch = accumulator->GetRuntimeData().batchRenderer;
+		batch->geometryGroups[14]->flags &= ~1;
+		precipitationOcclusionMapRenderPassList->Clear();
 	}
+	{
+		const Setup::Scope<detailed> timing(detail, Setup::Stage::GeometryFilter);
+		if (skylighting.inOcclusion) {
+			if (property->flags.any(kSkinned) && property->flags.none(kTreeAnim)) {
+				Setup::Result<detailed>(detail, Setup::Outcome::Skinned);
+				return precipitationOcclusionMapRenderPassList;
+			}
+		} else {
+			if (property->flags.any(kSkinned)) {
+				Setup::Result<detailed>(detail, Setup::Outcome::Skinned);
+				return precipitationOcclusionMapRenderPassList;
+			}
+		}
 
-	if (!(geometry->worldBound.radius > 32))
-		return precipitationOcclusionMapRenderPassList;
-
-	const bool validOccluder = property->flags.any(kZBufferWrite) &&
-	                           property->flags.none(kRefraction, kTempRefraction, kLODLandscape, kEyeReflect, kDecal, kDynamicDecal) &&
-	                           (skylighting.inOcclusion || property->flags.none(kMultiTextureLandscape, kNoLODLandBlend));
-	if (!validOccluder)
-		return precipitationOcclusionMapRenderPassList;
-
-	if (skylighting.inOcclusion) {
-		const auto& bounds = geometry->worldBound;
-		// Only complete, finite bounds can establish that no probe sees this occluder.
-		if (skylighting.occlusionCullBelowZ &&
-			std::isfinite(bounds.center.x) && std::isfinite(bounds.center.y) &&
-			std::isfinite(bounds.center.z) && std::isfinite(bounds.radius) && bounds.radius > 0.0f &&
-			static_cast<double>(bounds.center.z) + bounds.radius < *skylighting.occlusionCullBelowZ)
+		if (!(geometry->worldBound.radius > 32)) {
+			Setup::Result<detailed>(detail, Setup::Outcome::SmallBound);
 			return precipitationOcclusionMapRenderPassList;
+		}
 
-		if (auto userData = geometry->GetUserData()) {
-			RE::BSFadeNode* fadeNode = nullptr;
+		const bool validOccluder = property->flags.any(kZBufferWrite) &&
+		                           property->flags.none(kRefraction, kTempRefraction, kLODLandscape, kEyeReflect, kDecal, kDynamicDecal) &&
+		                           (skylighting.inOcclusion || property->flags.none(kMultiTextureLandscape, kNoLODLandBlend));
+		if (!validOccluder) {
+			Setup::Result<detailed>(detail, Setup::Outcome::MaterialFlags);
+			return precipitationOcclusionMapRenderPassList;
+		}
 
-			RE::NiNode* parent = geometry->parent;
-			while (parent && !fadeNode) {
-				fadeNode = parent->AsFadeNode();
-				parent = parent->parent;
+		if (skylighting.inOcclusion) {
+			const auto& bounds = geometry->worldBound;
+			// Only complete, finite bounds can establish that no probe sees this occluder.
+			if (skylighting.occlusionCullBelowZ &&
+				std::isfinite(bounds.center.x) && std::isfinite(bounds.center.y) &&
+				std::isfinite(bounds.center.z) && std::isfinite(bounds.radius) && bounds.radius > 0.0f &&
+				static_cast<double>(bounds.center.z) + bounds.radius < *skylighting.occlusionCullBelowZ) {
+				Setup::Result<detailed>(detail, Setup::Outcome::BelowGrid);
+				return precipitationOcclusionMapRenderPassList;
 			}
 
-			if (fadeNode) {
-				static const RE::BSFixedString bsxKey{ "BSX" };
-				if (auto extraData = fadeNode->GetExtraData(bsxKey)) {
-					auto bsxFlags = (RE::BSXFlags*)extraData;
-					auto value = static_cast<int32_t>(bsxFlags->value);
+			if (auto userData = geometry->GetUserData()) {
+				RE::BSFadeNode* fadeNode = nullptr;
 
-					int32_t excludedBSXFlags =
-						static_cast<int32_t>(RE::BSXFlags::Flag::kRagdoll) |
-						static_cast<int32_t>(RE::BSXFlags::Flag::kDynamic) |
-						static_cast<int32_t>(RE::BSXFlags::Flag::kAddon) |
-						static_cast<int32_t>(RE::BSXFlags::Flag::kNeedsTransformUpdate) |
-						static_cast<int32_t>(RE::BSXFlags::Flag::kMagicShaderParticles) |
-						static_cast<int32_t>(RE::BSXFlags::Flag::kLights) |
-						static_cast<int32_t>(RE::BSXFlags::Flag::kBreakable) |
-						static_cast<int32_t>(RE::BSXFlags::Flag::kSearchedBreakable);
-					if (!skylighting.settings.IncludeMarkedRoofOccluders)
-						excludedBSXFlags |= static_cast<int32_t>(RE::BSXFlags::Flag::kEditorMarker);
+				RE::NiNode* parent = geometry->parent;
+				while (parent && !fadeNode) {
+					fadeNode = parent->AsFadeNode();
+					parent = parent->parent;
+				}
 
-					if (value & excludedBSXFlags) {
-						return precipitationOcclusionMapRenderPassList;
+				if (fadeNode) {
+					static const RE::BSFixedString bsxKey{ "BSX" };
+					if (auto extraData = fadeNode->GetExtraData(bsxKey)) {
+						auto bsxFlags = (RE::BSXFlags*)extraData;
+						auto value = static_cast<int32_t>(bsxFlags->value);
+
+						int32_t excludedBSXFlags =
+							static_cast<int32_t>(RE::BSXFlags::Flag::kRagdoll) |
+							static_cast<int32_t>(RE::BSXFlags::Flag::kDynamic) |
+							static_cast<int32_t>(RE::BSXFlags::Flag::kAddon) |
+							static_cast<int32_t>(RE::BSXFlags::Flag::kNeedsTransformUpdate) |
+							static_cast<int32_t>(RE::BSXFlags::Flag::kMagicShaderParticles) |
+							static_cast<int32_t>(RE::BSXFlags::Flag::kLights) |
+							static_cast<int32_t>(RE::BSXFlags::Flag::kBreakable) |
+							static_cast<int32_t>(RE::BSXFlags::Flag::kSearchedBreakable);
+						if (!skylighting.settings.IncludeMarkedRoofOccluders)
+							excludedBSXFlags |= static_cast<int32_t>(RE::BSXFlags::Flag::kEditorMarker);
+
+						if (value & excludedBSXFlags) {
+							Setup::Result<detailed>(detail, Setup::Outcome::BsxFlags);
+							return precipitationOcclusionMapRenderPassList;
+						}
 					}
 				}
 			}
 		}
+
+		Setup::Result<detailed>(detail, Setup::Outcome::Accepted);
 	}
+	{
+		const Setup::Scope<detailed> timing(detail, Setup::Stage::PassConstruction);
+		stl::enumeration<RE::BSUtilityShader::Flags> technique;
+		technique.set(RenderDepth);
 
-	stl::enumeration<RE::BSUtilityShader::Flags> technique;
-	technique.set(RenderDepth);
+		if (property->flags.any(kVertexColors)) {
+			technique.set(Vc);
+		}
 
-	if (property->flags.any(kVertexColors)) {
-		technique.set(Vc);
+		const auto alphaProperty = static_cast<RE::NiAlphaProperty*>(geometry->GetGeometryRuntimeData().alphaProperty.get());
+		if (alphaProperty && alphaProperty->GetAlphaTesting()) {
+			technique.set(Texture);
+			technique.set(AlphaTest);
+		}
+
+		if (property->flags.any(kLODObjects, kHDLODObjects)) {
+			technique.set(LodObject);
+		}
+
+		if (property->flags.any(kTreeAnim)) {
+			technique.set(TreeAnim);
+		}
+
+		precipitationOcclusionMapRenderPassList->EmplacePass(
+			globals::game::utilityShader,
+			property,
+			geometry,
+			technique.underlying() + static_cast<uint32_t>(ShaderTechnique::UtilityGeneralStart));
 	}
-
-	const auto alphaProperty = static_cast<RE::NiAlphaProperty*>(geometry->GetGeometryRuntimeData().alphaProperty.get());
-	if (alphaProperty && alphaProperty->GetAlphaTesting()) {
-		technique.set(Texture);
-		technique.set(AlphaTest);
-	}
-
-	if (property->flags.any(kLODObjects, kHDLODObjects)) {
-		technique.set(LodObject);
-	}
-
-	if (property->flags.any(kTreeAnim)) {
-		technique.set(TreeAnim);
-	}
-
-	precipitationOcclusionMapRenderPassList->EmplacePass(
-		globals::game::utilityShader,
-		property,
-		geometry,
-		technique.underlying() + static_cast<uint32_t>(ShaderTechnique::UtilityGeneralStart));
 
 	return precipitationOcclusionMapRenderPassList;
+}
+
+RE::BSShaderProperty::RenderPassArray* Skylighting::BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl::DetailedThunk(
+	RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, uint32_t renderMode, RE::BSGraphics::BSShaderAccumulator* accumulator)
+{
+	namespace Setup = CSX::ProfilerRecording::SkylightingSetupDetail;
+	if (auto* context = Setup::Active(); context && context->accumulator == accumulator)
+		return Setup::Measure<true>(&context->capture, Setup::Stage::PassBuilder, [&] { return thunk<true>(property, geometry, renderMode, accumulator); });
+	return thunk<false>(property, geometry, renderMode, accumulator);
 }
 
 void Skylighting::SetViewFrustum::thunk(RE::NiCamera* a_camera, RE::NiFrustum* a_frustum)
@@ -1757,6 +1791,7 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 		if constexpr (detailed)
 			if (globals::state)
 				detail = Detail::Begin(globals::state->frameCount);
+		const Detail::Completion<detailed> finishDetail(detail);
 		CS_GPU_PASS_CAPTURE("Skylighting::SkylightingMask", Detail::Existing<detailed>(detail, Detail::Total));
 
 		if (HasPendingReset())
@@ -1826,7 +1861,10 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 			ZoneScopedN("Skylighting - Setup Projection");
 			projectionChanged = true;
 			Detail::Run<Detail::ProjectionSetup, detailed>(detail, [&] { _computeProjection(precip, occlusionCamera); });
-			Detail::Run<Detail::MaskSetup, detailed>(detail, [&] { precip->SetupMask(); });
+			if constexpr (detailed)
+				Detail::RunMaskSetup(detail, precip);
+			else
+				precip->SetupMask();
 		}
 
 		RainEmitterProjectionCapture rainCapture{};

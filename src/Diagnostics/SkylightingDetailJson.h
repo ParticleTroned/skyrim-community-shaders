@@ -3,6 +3,7 @@
 #include "Diagnostics/DetailTimingJson.h"
 #include "Diagnostics/ShaderWorkJson.h"
 #include "Diagnostics/SkylightingDetail.h"
+#include "Diagnostics/SkylightingSetupDetailJson.h"
 #include <algorithm>
 #include <string_view>
 
@@ -29,8 +30,8 @@ namespace CSX::ProfilerRecording::SkylightingDetail
 			captures.push_back({ { "engineFrame", capture->frame }, { "ordinal", capture->ordinal }, { "decision", s.decision }, { "conditions", std::move(conditions) },
 				{ "captureKind", selected ? Json(s.zenith ? "zenith_roof" : "directional_sky") : Json(nullptr) },
 				{ "corner", selected && !s.zenith ? Json(s.corner) : Json(nullptr) }, { "completed", capture->completed },
-				{ "stages", std::move(stages) }, { "maskWork", ShaderWorkJson(*capture) } });
+				{ "stages", std::move(stages) }, { "maskWork", ShaderWorkJson(*capture) }, { "setupCpu", SkylightingSetupDetail::ToJson(capture->setupCpu) } });
 		}
-		return { { "captures", std::move(captures) }, { "omittedCaptures", frame.omitted }, { "allocationFailures", frame.allocationFailures } };
+		return { { "captures", std::move(captures) }, { "omittedCaptures", frame.omitted }, { "allocationFailures", frame.allocationFailures }, { "unfinishedCaptures", frame.unfinishedCaptures } };
 	}
 }

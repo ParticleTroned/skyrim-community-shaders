@@ -19,6 +19,28 @@ ordinary profiler captures do not enable it. Stopping revokes the session
 even if a frame request is already in flight. The new NR observations do
 not request additional GPU queries.
 
+With world detail enabled, `skylightingDetail.captures[].setupCpu` breaks
+down the CPU call to `Precipitation::SetupMask`. The HTML report displays
+the same stages under **Mask setup CPU breakdown**. Collection and append
+observe the culler's virtual interfaces; accumulator start and registration
+observe preparation interfaces. The property stages separate CSX geometry
+filtering, old-pass cleanup and pass construction. Inclusive times overlap;
+self times exclude observed children. Remaining engine time is explicitly
+unattributed, not proof of either scene traversal or batch preparation.
+
+This breakdown uses temporary observers only around a recorded setup call.
+Ordinary profiling alone does not enable them, and the ordinary geometry
+path contains no additional diagnostic check. The capture limits timing
+to 65,536 scopes; saturation, missing or conflicting hooks and interrupted
+collection remain explicit. Missing measurements are null. Hook installation
+and restoration times are reported separately from the engine interval.
+Geometry rejection counts describe the observed property path, not hardware
+draws. QPC spans and process/thread IDs support external stack correlation;
+this instrumentation does not collect stacks or create a worker.
+Stopping or restarting revokes captures from the earlier recording. A frame
+boundary omits any capture whose mask rendering or restoration is still in
+progress; `unfinishedCaptures` reports those omissions.
+
 Sampled stacks are correlated offline. The game does not start WPR,
 suspend threads, sample stacks, load symbols or launch a tracing worker.
 Use the maintained Skyrim VR automation stack/wait recorder described in

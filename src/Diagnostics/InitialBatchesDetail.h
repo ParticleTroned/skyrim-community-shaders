@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Diagnostics/CpuStageTiming.h"
 #include "Diagnostics/DetailCaptureBuffer.h"
 #include "Diagnostics/ThreadCpuSnapshot.h"
 #include <algorithm>
@@ -8,7 +9,7 @@ namespace CSX::ProfilerRecording::InitialBatchesDetail
 {
 	inline constexpr size_t kMaximumCaptures = 4, kMaximumLongestBatches = 8;
 	inline constexpr const char* kCoverage = "Initial engine BSShaderAccumulator::RenderBatches call, after StartDeferred. VR batch steps are observed through the existing BSBatchRenderer hook; SE/AE have root timing only. Inclusive stage times overlap and must not be added. BatchStep self time includes CSX ownership acquisition/release, retirement and instrumentation; it is not a measured lock wait. NativeBatch includes engine work and downstream hooks, not just original engine instructions. Unattributed root time includes batch selection, special skip paths, final cleanup and diagnostic overhead. All timings are CPU wall intervals, not GPU timings. Root elapsed remains independent of invalid child intervals; unfinished captures are omitted. A stopped or restarted recording marks child collection incomplete. PID/TID and QPC spans permit correlation with a concurrently running WPR SampledProfile/CSwitch/ReadyThread trace; this journal does not collect stacks. No conclusion about Grass Optimizations causation follows from these scopes alone.";
-	using Clock = int64_t (*)() noexcept;
+	using Clock = CpuClock;
 	enum class Stage : size_t
 	{
 		BatchStep,
@@ -17,11 +18,7 @@ namespace CSX::ProfilerRecording::InitialBatchesDetail
 		Count
 	};
 	inline constexpr std::array kStageNames{ "BatchStep", "StateLookup", "NativeBatch" };
-	struct Aggregate
-	{
-		uint64_t calls = 0, invalidIntervals = 0;
-		int64_t inclusiveTicks = 0, selfTicks = 0, longestTicks = 0;
-	};
+	using Aggregate = CpuStageAggregate;
 	struct BatchInterval
 	{
 		int64_t start = 0, end = 0;
@@ -41,7 +38,7 @@ namespace CSX::ProfilerRecording::InitialBatchesDetail
 		std::array<BatchInterval, kMaximumLongestBatches> longest{};
 		uint32_t longestCount = 0, shortestRetained = 0;
 		Clock clock = nullptr;
-		StageScope* scope = nullptr;
+		CpuStageScope<Capture>* scope = nullptr;
 	};
 	using Buffer = DetailCaptureBuffer<Capture, kMaximumCaptures>;
 	struct Frame : Buffer::Frame
@@ -99,26 +96,14 @@ namespace CSX::ProfilerRecording::InitialBatchesDetail
 	{
 	public:
 		StageScope(Capture& capture, Stage stage, uint32_t technique = 0, uint32_t bucket = 0) noexcept :
-			capture(capture), stage(stage), parent(std::exchange(capture.scope, this)), interval{ capture.clock(), 0, technique, bucket }
+			capture(capture), stage(stage), timing(capture, static_cast<size_t>(stage)), interval{ timing.start, 0, technique, bucket }
 		{}
 		~StageScope()
 		{
-			interval.end = capture.clock();
-			capture.scope = parent;
-			auto& aggregate = capture.stages[static_cast<size_t>(stage)];
-			++aggregate.calls;
-			if (interval.start <= 0 || interval.end < interval.start || children > interval.end - interval.start) {
-				++aggregate.invalidIntervals;
+			if (!timing.Finish())
 				return;
-			}
+			interval.end = timing.end;
 			const auto elapsed = interval.end - interval.start;
-			aggregate.inclusiveTicks += elapsed;
-			aggregate.selfTicks += elapsed - children;
-			aggregate.longestTicks = std::max(aggregate.longestTicks, elapsed);
-			if (parent)
-				parent->children += elapsed;
-			else
-				capture.observedTicks += elapsed;
 			if (stage != Stage::BatchStep)
 				return;
 			if (capture.longestCount < capture.longest.size()) {
@@ -140,9 +125,8 @@ namespace CSX::ProfilerRecording::InitialBatchesDetail
 	private:
 		Capture& capture;
 		Stage stage;
-		StageScope* parent;
+		CpuStageScope<Capture> timing;
 		BatchInterval interval;
-		int64_t children = 0;
 	};
 
 	/** The normal specialization contains only the original operation. */

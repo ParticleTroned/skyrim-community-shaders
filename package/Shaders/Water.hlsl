@@ -355,6 +355,7 @@ struct PS_OUTPUT
 
 #		if defined(REFRACTIONS)
 #			include "Common/LightingMath.hlsli"
+#			include "Common/WaterDistanceFade.hlsli"
 #			include "Common/WaterRefraction.hlsli"
 #			include "Common/WaterShallowSurface.hlsli"
 #		endif
@@ -1188,10 +1189,10 @@ struct DiffuseOutput
 };
 
 /** Retains the ordinary water colour when a usable refraction footprint is unavailable. */
-DiffuseOutput GetWaterDiffuseColorWithoutRefraction(float3 normal, float3 viewDirection, float fresnel)
+DiffuseOutput GetWaterDiffuseColorWithoutRefraction(float3 normal, float3 viewDirection, float fresnel, float distantWaterFade)
 {
 	DiffuseOutput output;
-	float3 baseWaterColor = lerp(Color::Water(ShallowColor.xyz), Color::Water(DeepColor.xyz), fresnel);
+	float3 baseWaterColor = lerp(Color::Water(ShallowColor.xyz), Color::Water(DeepColor.xyz), lerp(fresnel, 1.0, distantWaterFade));
 #			if defined(UNIFIED_WATER)
 	baseWaterColor = ApplyUnifiedWaterBaseTint(baseWaterColor);
 #			endif
@@ -1214,7 +1215,8 @@ DiffuseOutput GetWaterDiffuseColor(
 	float fresnel,
 	uint eyeIndex,
 	float noise,
-	float depth)
+	float depth,
+	float distantWaterFade)
 {
 #			if defined(REFRACTIONS)
 	float2 refractionOffset = VarAmounts.w * refractionsDepthFactor * normal.xy;
@@ -1244,7 +1246,7 @@ DiffuseOutput GetWaterDiffuseColor(
 			float2(refractionDimensions) * FrameBuffer::DynamicResolutionParams1.xy,
 			FrameBuffer::DynamicResolutionParams1.xy / VPOSOffset.xy,
 			eyeIndex, refractionMinUV, refractionMaxUV))
-		return GetWaterDiffuseColorWithoutRefraction(normal, viewDirection, fresnel);
+		return GetWaterDiffuseColorWithoutRefraction(normal, viewDirection, fresnel, distantWaterFade);
 	else {
 		float2 fallbackRefractionUV = FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy * VPOSOffset.xy + VPOSOffset.zw;
 		refractionUvRaw = WaterRefraction::ClampUV(refractionUvRaw, fallbackRefractionUV, refractionMinUV, refractionMaxUV);
@@ -1283,7 +1285,8 @@ DiffuseOutput GetWaterDiffuseColor(
 		float2 refractionUV = FrameBuffer::DynamicResolutionParams1.xy *
 		                      WaterRefraction::ClampUV(refractionUvRaw, fallbackRefractionUV, refractionMinUV, refractionMaxUV);
 		float3 refractionColor = RefractionTex.Sample(RefractionSampler, refractionUV).xyz;
-		float3 refractionDiffuseColor = lerp(Color::Water(ShallowColor.xyz), Color::Water(DeepColor.xyz), distanceMul.y);
+		float depthColorWeight = lerp(distanceMul.y, 1.0, distantWaterFade);
+		float3 refractionDiffuseColor = lerp(Color::Water(ShallowColor.xyz), Color::Water(DeepColor.xyz), depthColorWeight);
 #				if defined(UNIFIED_WATER)
 		refractionDiffuseColor = ApplyUnifiedWaterBaseTint(refractionDiffuseColor);
 #				endif
@@ -1291,7 +1294,7 @@ DiffuseOutput GetWaterDiffuseColor(
 
 		if (!(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior)) {
 #				if defined(SKYLIGHTING)
-			float3 skylightingPosition = lerp(input.WPosition.xyz, refractionWorldPosition.xyz, noise);
+			float3 skylightingPosition = lerp(input.WPosition.xyz, refractionWorldPosition.xyz, noise * (1.0 - distantWaterFade));
 			// Refraction fading stays anchored to the surface in the probe grid's shared eye space.
 			float3 surfacePositionMSSkylight = input.WPosition.xyz;
 
@@ -1324,13 +1327,15 @@ DiffuseOutput GetWaterDiffuseColor(
 		output.refractedViewDirection = viewDirection;
 #				if defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH)
 		output.refractedViewDirection = SafeNormalizeLighting(refractionWorldPosition.xyz - input.WPosition.xyz, viewDirection);
+		if (distantWaterFade > 0.0)
+			output.refractedViewDirection = SafeNormalizeLighting(lerp(output.refractedViewDirection, viewDirection, distantWaterFade), viewDirection);
 #				endif
 		output.skylightingDiffuse = skylightingDiffuse;
 		output.waterColumnDepthUnits = refractionWaterColumnDepthUnits;
 		return output;
 	}
 #			else
-	return GetWaterDiffuseColorWithoutRefraction(normal, viewDirection, fresnel);
+	return GetWaterDiffuseColorWithoutRefraction(normal, viewDirection, fresnel, distantWaterFade);
 #			endif
 }
 
@@ -1425,6 +1430,18 @@ PS_OUTPUT main(PS_INPUT input)
 #				endif
 #			endif
 
+	float distantWaterFade = 0.0;
+#			if defined(REFRACTIONS) && defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH) && !defined(UNDERWATER) && !defined(LOD) && !defined(INTERIOR)
+	if (!(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior)) {
+		float3 eyeToHeadOffset = 0.0.xxx;
+#				if defined(VR)
+		eyeToHeadOffset = FrameBuffer::CameraPosAdjust[eyeIndex].xyz -
+		                  0.5 * (FrameBuffer::CameraPosAdjust[0].xyz + FrameBuffer::CameraPosAdjust[1].xyz);
+#				endif
+		distantWaterFade = WaterDistanceFade::Weight(input.WPosition.xyz, eyeToHeadOffset);
+	}
+#			endif
+
 #			if defined(UNDERWATER)
 	float4 depthControl = float4(0, 1, 1, 0);
 #			elif defined(LOD)
@@ -1432,7 +1449,8 @@ PS_OUTPUT main(PS_INPUT input)
 #			elif defined(SPECULAR) && (NUM_SPECULAR_LIGHTS != 0)
 	float4 depthControl = float4(0, 0, 1, 0);
 #			else
-	float4 depthControl = DepthControl * (distanceMul - 1) + 1;
+	// Surface normals and reflection distortion must stop revealing the seabed too.
+	float4 depthControl = DepthControl * (lerp(distanceMul, 1.0.xxxx, distantWaterFade) - 1) + 1;
 #			endif
 	float3 viewPosition = mul(FrameBuffer::CameraView[eyeIndex], float4(input.WPosition.xyz, 1)).xyz;
 	float2 screenUV = FrameBuffer::ViewToUV(viewPosition, true, eyeIndex);
@@ -1499,7 +1517,8 @@ PS_OUTPUT main(PS_INPUT input)
 		fresnel,
 		eyeIndex,
 		screenNoise,
-		depth);
+		depth,
+		distantWaterFade);
 
 #				if defined(REFRACTIONS)
 	[branch] if (SharedData::waterAppearanceSettings.Enabled)
@@ -1521,6 +1540,8 @@ PS_OUTPUT main(PS_INPUT input)
 	diffuseOutput.refractionMul = lerp(diffuseOutput.refractionMul, 1.0,
 		0.5 * shallowWeight * SharedData::unifiedWaterSettings.ShallowWaterStrength);
 #				endif
+	// Opacity and depth tint must converge together when distant terrain is incomplete.
+	diffuseOutput.refractionMul = lerp(diffuseOutput.refractionMul, 1.0, distantWaterFade);
 
 #				if defined(VOLUMETRIC_SHADOWS)
 	float surfaceShadow = 1.0;
@@ -1555,7 +1576,7 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 diffuseColor = lerp(diffuseOutput.refractionColor, diffuseOutput.refractionDiffuseColor, diffuseOutput.refractionMul);
 
-	depthControl = DepthControl * (distanceMul - 1) + 1;
+	depthControl = DepthControl * (lerp(distanceMul, 1.0.xxxx, distantWaterFade) - 1) + 1;
 
 	float3 specularLighting = 0;
 

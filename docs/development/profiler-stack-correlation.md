@@ -9,6 +9,34 @@ file and resumes recording once it is saved. Exclusive performance tests
 and captures owned by other tools still lock settings and cannot overlap
 this manual recording.
 
+Recordings continue automatically into numbered JSONL parts of up to 256 MiB.
+The first filename stays unchanged; subsequent files append `-part2`,
+`-part3`, and so on. Each part has a complete header and footer. Detection
+baselines, frame ordinals, incident IDs, shader-job IDs and clocks continue
+across files. Analyse every part of a walk together; an incident or shader
+job may span a file boundary. Footer health counters are cumulative for the
+session and must not be summed across parts.
+
+One recording is limited to eight parts, at most 2 GiB of JSONL. The writer
+also preserves 5 GiB of free disk space, checking at start and rollover and
+every 4 MiB or two seconds while writing. A storage limit stops recording
+and finalizes the current part; `finishReason` and `storageRejectedRecords`
+identify the limit and unsaved tail. Space-query or continuation-open errors
+are exposed separately, including startup space-query failures. A record
+exceeding the JSONL line or part bounds stops with `record_size_limit`,
+preserving a readable footer for preceding data and reporting the loss.
+Existing files are never deleted or overwritten.
+Status exposes the current part/path, part and total byte counts, completed
+parts and storage limits. All new file and space work runs on demand; no
+disk polling is added to inactive gameplay.
+
+HTML is generated one part at a time after recording stops, with links to
+adjacent parts. Each HTML is bounded to 32 MiB, so eight reports add at most
+256 MiB. Every HTML write also checks the free-space reserve. A report
+failure leaves JSONL intact; `partial` means some reports succeeded, and
+`htmlReport` points to the first successful report. Disk-space checks cannot
+reserve capacity against other applications writing concurrently.
+
 The stutter journal records NR CPU phases and existing fence waits, and
 separately records the shadow-data map, copy, unmap and bind durations.
 These are CPU wall times, including driver calls and waits. They overlap

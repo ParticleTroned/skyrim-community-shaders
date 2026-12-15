@@ -1,5 +1,6 @@
 #include "Menu/ReportDocument.h"
 #include "ProfilerReport.h"
+#include "Utils/StringUtils.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -14,6 +15,27 @@ namespace CSX::ProfilerRecording::Report
 		std::string Value(const Json& value) { return Escape(Display(value)); }
 		std::string Ms(const Json& value) { return Value(value) + (value.is_number() ? " ms" : ""); }
 		std::string Seconds(const Model& model, double qpc) { return Display((qpc - model.first) / model.frequency) + " s"; }
+		std::string PartLink(const Json& value, const char* label)
+		{
+			if (!value.is_string())
+				return {};
+			const auto& name = value.get_ref<const std::string&>();
+			if (name.size() > 1024 || !Util::IsSinglePathComponent(name) || !Util::IEndsWithAsciiInsensitive(name, ".jsonl"))
+				return {};
+			const auto html = name.substr(0, name.size() - 6) + ".html";
+			std::string href = "./";
+			constexpr char digits[] = "0123456789ABCDEF";
+			for (const unsigned char c : html) {
+				if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.')
+					href += static_cast<char>(c);
+				else {
+					href += '%';
+					href += digits[c >> 4];
+					href += digits[c & 15];
+				}
+			}
+			return " <a href=\"" + href + "\">" + label + "</a> ";
+		}
 		std::string CpuStageTable(const Json& stages)
 		{
 			std::string text = "<div class=\"scroll\"><table><thead><tr><th>Stage</th><th>Calls</th><th>CPU inclusive</th><th>CPU self</th><th>Longest call</th></tr></thead><tbody>";
@@ -285,6 +307,14 @@ namespace CSX::ProfilerRecording::Report
 .summary-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px}.stat{padding:18px;border:1px solid var(--line);border-radius:8px;background:var(--control)}.stat strong{display:block;font-size:28px;color:var(--accent)}.stat small{display:block;margin-top:8px}.timeline{--series:var(--series-0);margin:24px 0}.timeline h3{margin:8px 0}.timeline svg{width:100%;height:100px;background:var(--control);border-radius:6px}.timeline circle{vector-effect:non-scaling-stroke}.trigger-dot{fill:var(--series);stroke:var(--text);stroke-width:1.5}.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}.bars{min-width:170px;width:23%}.paired-bars .bar-chart{height:16px;display:block;margin:3px 0}.baseline{--series:var(--muted)}tr{--series:var(--series-0)}.pass-name{max-width:330px;overflow-wrap:anywhere}.increase{color:var(--accent);font-weight:600}td{font-variant-numeric:tabular-nums}code{overflow-wrap:anywhere}h3 small{font-weight:400;font-size:13px}.incident-index td:first-child{white-space:nowrap}.source-info{line-height:1.7}.empty{padding:30px;text-align:center}.color-1{--series:var(--series-1)}.color-2{--series:var(--series-2)}.color-3{--series:var(--series-3)}.color-4{--series:var(--series-4)}
 )css";
 		std::string text = Document::Begin("Stutter report", "See when CPU and GPU timings changed, then compare the rendering passes behind each incident.", model.header, style);
+		const auto& part = Field(model.header, "part");
+		if (part.is_object()) {
+			text += "<p class=\"comparison-notice\">Recording part " + Value(Field(part, "number")) + ". Charts and saved-frame counts cover this file. Processed-frame, detected-incident and health counters are cumulative for the session and must not be added across parts. Incidents and shader jobs can span adjacent files.";
+			text += PartLink(Field(part, "previousFile"), "Previous part") + PartLink(Field(Field(model.footer, "part"), "nextFile"), "Next part") + "</p>";
+			const auto rejected = Identity(Field(Field(model.footer, "part"), "rejectedRecords"));
+			if (rejected)
+				text += "<p class=\"comparison-notice\">Storage stopped the recording; " + std::to_string(rejected) + " tail records were not saved.</p>";
+		}
 		text += "<p class=\"muted\">" + Value(Field(model.header, "started")) + " · " + (Flag(Field(model.header, "vr")) ? "Skyrim VR" : "Skyrim SE / AE") + " · finished: " + Value(Field(model.footer, "reason")) + "</p><div class=\"summary-grid\">";
 		for (const auto& [value, label] : std::array<std::pair<Json, const char*>, 4>{ { { Field(model.footer, "incidents"), "Detected incidents" }, { model.triggeredFrames, "Saved trigger frames" }, { model.savedFrames, "Saved context + trigger frames" }, { Field(model.footer, "frames"), "Processed engine frames" } } })
 			text += "<div class=\"stat\"><strong>" + Value(value) + "</strong><small>" + label + "</small></div>";

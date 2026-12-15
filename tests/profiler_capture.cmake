@@ -24,7 +24,11 @@ add_controller_test(profiler_recording_test ProfilerRecording tests/profiler_rec
 add_controller_test(grass_upload_detail_test GrassUploadDetail tests/grass_upload_detail_test.cpp)
 target_link_libraries(grass_upload_detail_test PRIVATE nlohmann_json::nlohmann_json)
 add_controller_test(profiler_recording_intent_test ProfilerRecordingIntent tests/profiler_recording_intent_test.cpp)
-target_sources(profiler_recording_test PRIVATE src/Diagnostics/ProfilerRecording.cpp src/Diagnostics/ProfilerReport.cpp src/Diagnostics/ProfilerReportHtml.cpp)
+target_sources(profiler_recording_test PRIVATE src/Diagnostics/ProfilerRecording.cpp src/Diagnostics/ProfilerJournalWriter.cpp src/Diagnostics/ProfilerReport.cpp src/Diagnostics/ProfilerReportHtml.cpp)
+
+add_controller_test(profiler_journal_writer_test ProfilerJournalWriter tests/profiler_journal_writer_test.cpp)
+target_sources(profiler_journal_writer_test PRIVATE src/Diagnostics/ProfilerJournalWriter.cpp src/Diagnostics/ProfilerReport.cpp src/Diagnostics/ProfilerReportHtml.cpp)
+target_link_libraries(profiler_journal_writer_test PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(profiler_recording_test PRIVATE nlohmann_json::nlohmann_json)
 target_include_directories(profiler_recording_test BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/profiler_stubs")
 set_tests_properties(ProfilerRecording PROPERTIES TIMEOUT 15)

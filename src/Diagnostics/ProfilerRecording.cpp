@@ -120,10 +120,10 @@ namespace CSX::ProfilerRecording
 			journalFinalized = false;
 			incompleteCpu = incompleteGpu = incompleteFlatCpu = incompleteFlatGpu = 0;
 			nativeIndexGaps = nativeUnavailableFrames = engineEligibilityUnknown = 0;
-			dropped = unmatchedTimings = frames = incidents = bytes = 0;
-			output.clear();
-			output.exceptions(std::ios::failbit | std::ios::badbit);
-			output.open(destination, std::ios::out | std::ios::binary | std::ios::noreplace);
+			dropped = unmatchedTimings = frames = incidents = 0;
+			reportsCompleted = 0;
+			storageStopped = false;
+			journal.Open(destination);
 			settings = options;
 			contextReader = std::move(reader);
 			initializeWorker = std::move(initializer);
@@ -140,9 +140,7 @@ namespace CSX::ProfilerRecording
 		} catch (const std::exception& error) {
 			Fail(error.what());
 			accepting = false;
-			output.exceptions(std::ios::goodbit);
-			if (output.is_open())
-				output.close();
+			journal.Close();
 			GenerateReport({});
 			done = true;
 			return false;
@@ -287,11 +285,13 @@ namespace CSX::ProfilerRecording
 
 	void Recorder::Write(const Json& record)
 	{
-		const auto line = record.dump(-1, ' ', false, Json::error_handler_t::replace) + '\n';
-		if (bytes.load() + line.size() > kMaximumBytes)
-			throw std::runtime_error("Recording reached the 256 MiB file limit");
-		output.write(line.data(), static_cast<std::streamsize>(line.size()));
-		bytes += line.size();
+		if (!journal.Append(record, [this](const char* reason) { return Footer(reason); }) && !storageStopped) {
+			storageStopped = true;
+			const auto storage = journal.Status();
+			Stop(storage.stopReason);
+			if (!storage.error.empty())
+				Fail(storage.error.c_str());
+		}
 	}
 
 	void Recorder::Run(std::stop_token stop, Json header) noexcept
@@ -325,7 +325,7 @@ namespace CSX::ProfilerRecording
 										   { "WorldDetail::ShadowMasks", "Engine shadow-mask render call" },
 										   { "SharedScene::World", "World render self time not covered by an instrumented nested scope" } } },
 				{ "semantics", "Engine frame-boundary interval and instrumented D3D11 GPU/CPU pass self times. CPU includes waits. OpenVR and VR engine-update intervals have independent identities; no exact engine/HMD mapping is inferred. Flat Present CPU excludes the Present call; flat GPU covers the D3D11 timestamp interval. externalGpu retains latest published NR queue samples with their source IDs; snapshots can repeat or miss intermediate samples and overlap D3D11 work, so are excluded from totals and pass deltas. Pass deltas are correlations, not proof of root cause." } });
-			Write(header);
+			journal.Begin(header);
 			std::deque<Frame> pending;
 			std::deque<Json> history, baseline;
 			FrameTimeJump cpuJump, gpuJump, flatCpuJump, flatGpuJump;
@@ -500,26 +500,14 @@ namespace CSX::ProfilerRecording
 					{ "startQpc", update.start }, { "endQpc", update.end }, { "startFrame", update.startFrame },
 					{ "endFrame", update.endFrame }, { "threadId", update.thread }, { "cpuAccounting", EngineCpuAccountingJson(update, header.value("qpcFrequency", int64_t{ 0 })) } });
 			}
-			Write({ { "asyncShaderDetail", AsyncShaderDetail::ToJson(session->Counters()) }, { "kind", "stop" }, { "frames", frames.load() }, { "incidents", incidents.load() },
-				{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
-				{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
-				{ "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },
-				{ "nativeUnavailableFrames", nativeUnavailableFrames.load() },
-				{ "worldDetailSkippedScopes", WorldDetail::skippedScopes.load(std::memory_order_relaxed) },
-				{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
-				{ "engineEligibilityUnknown", engineEligibilityUnknown.load() }, { "engineUpdateLost", GetEngineUpdateSampler().Lost() },
-				{ "engineUpdateUndrained", unclassifiedUpdates }, { "reason", Status().at("finishReason") }, { "failure", Status().at("failure") } });
-			output.flush();
-			output.close();
+			journal.Finish(Footer(Status().at("finishReason").get_ref<const std::string&>().c_str(), unclassifiedUpdates));
 			journalFinalized = true;
 		} catch (const std::exception& error) {
 			Fail(error.what());
 		} catch (...) {
 			Fail("Unknown profiler recording worker failure");
 		}
-		output.exceptions(std::ios::goodbit);
-		if (output.is_open())
-			output.close();
+		journal.Close();
 		recording = false;
 		accepting = false;
 		{
@@ -531,55 +519,90 @@ namespace CSX::ProfilerRecording
 		done.store(true, std::memory_order_release);
 	}
 
+	Recorder::Json Recorder::Footer(const char* reason, uint64_t unclassifiedUpdates) const
+	{
+		const auto session = shaderSession.load(std::memory_order_acquire);
+		const auto status = Status();
+		return { { "asyncShaderDetail", AsyncShaderDetail::ToJson(session->Counters()) }, { "kind", "stop" }, { "frames", frames.load() }, { "incidents", incidents.load() },
+			{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
+			{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
+			{ "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },
+			{ "nativeUnavailableFrames", nativeUnavailableFrames.load() },
+			{ "worldDetailSkippedScopes", WorldDetail::skippedScopes.load(std::memory_order_relaxed) },
+			{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
+			{ "engineEligibilityUnknown", engineEligibilityUnknown.load() }, { "engineUpdateLost", GetEngineUpdateSampler().Lost() },
+			{ "engineUpdateUndrained", unclassifiedUpdates }, { "reason", reason }, { "failure", status.at("failure") } };
+	}
+
 	void Recorder::GenerateReport(std::stop_token stop) noexcept
 	{
 		if (!reportWriter)
 			return;
 		try {
-			if (!journalFinalized.load())
+			const auto storage = journal.Status();
+			if (!storage.completedParts)
 				throw std::runtime_error("JSONL could not be finalized; HTML was not generated.");
-			if (stop.stop_requested())
-				throw std::runtime_error("HTML generation cancelled during shutdown; JSONL remains available.");
 			{
 				std::lock_guard lock(mutex);
 				reportState = "generating";
 			}
-			std::ifstream input(path, std::ios::binary);
-			if (!input)
-				throw std::runtime_error("Cannot read the finalized JSONL for HTML generation.");
-			const auto model = Report::Read(input, stop);
-			const auto html = Report::Html(model, stop);
-			if (stop.stop_requested())
-				throw std::runtime_error("HTML generation cancelled during shutdown; JSONL remains available.");
-			auto destination = path;
-			destination.replace_extension(".html");
-			reportWriter(destination, html);
+			for (uint32_t part = 1; part <= storage.completedParts; ++part) {
+				if (stop.stop_requested())
+					throw std::runtime_error("HTML generation cancelled during shutdown; JSONL remains available.");
+				if (!journal.AllowsReport(0))
+					throw std::runtime_error("Free-space reserve prevents HTML generation; JSONL remains available.");
+				try {
+					std::ifstream input(Journal::PartPath(path, part), std::ios::binary);
+					if (!input.is_open())
+						throw std::runtime_error("Cannot read a finalized JSONL part for HTML generation.");
+					const auto html = Report::Html(Report::Read(input, stop), stop);
+					if (!journal.AllowsReport(html.size()))
+						throw std::runtime_error("Free-space reserve prevents HTML generation; JSONL remains available.");
+					auto destination = Journal::PartPath(path, part);
+					destination.replace_extension(".html");
+					reportWriter(destination, html);
+					++reportsCompleted;
+					std::lock_guard lock(mutex);
+					if (reportPath.empty())
+						reportPath = std::move(destination);
+				} catch (const std::exception& error) {
+					std::lock_guard lock(mutex);
+					if (!reportError[0])
+						Copy(reportError, error.what());
+				}
+			}
 			std::lock_guard lock(mutex);
-			reportPath = std::move(destination);
-			reportState = "ready";
+			if (!journalFinalized.load() && !reportError[0])
+				Copy(reportError, "The last JSONL part is incomplete; only finalized parts have reports.");
+			reportState = reportError[0] ? (reportsCompleted ? "partial" : "failed") : "ready";
 		} catch (const std::exception& error) {
 			std::lock_guard lock(mutex);
 			Copy(reportError, error.what());
-			reportState = "failed";
+			reportState = reportsCompleted ? "partial" : "failed";
 		} catch (...) {
 			std::lock_guard lock(mutex);
 			Copy(reportError, "Unknown HTML generation failure; JSONL remains available.");
-			reportState = "failed";
+			reportState = reportsCompleted ? "partial" : "failed";
 		}
 	}
 
 	Recorder::Json Recorder::Status() const
 	{
 		std::lock_guard lock(mutex);
+		const auto storage = journal.Status();
+		const auto limits = journal.Limits();
 		return { { "recording", WantsCapture() }, { "workerDone", Finished() }, { "finalized", journalFinalized.load() }, { "path", Util::PathToUtf8(path) },
 			{ "reportState", reportState }, { "htmlReport", Util::PathToUtf8(reportPath) }, { "reportError", reportError[0] ? Json(reportError.data()) : Json(nullptr) },
-			{ "frames", frames.load() }, { "incidents", incidents.load() }, { "bytes", bytes.load() }, { "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() },
+			{ "frames", frames.load() }, { "incidents", incidents.load() }, { "bytes", storage.bytes }, { "part", storage.part }, { "partBytes", storage.partBytes }, { "completedParts", storage.completedParts },
+			{ "currentPath", storage.part ? Util::PathToUtf8(Journal::PartPath(path, storage.part)) : std::string{} },
+			{ "maximumPartBytes", limits.partBytes }, { "maximumParts", limits.parts }, { "maximumSessionBytes", limits.partBytes * limits.parts },
+			{ "minimumFreeBytes", limits.minimumFreeBytes }, { "storageRejectedRecords", storage.rejectedRecords }, { "reportsCompleted", reportsCompleted.load() }, { "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() },
 			{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
 			{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
 			{ "engineUpdateLost", GetEngineUpdateSampler().Lost() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },
 			{ "nativeUnavailableFrames", nativeUnavailableFrames.load() },
 			{ "worldDetailSkippedScopes", WorldDetail::skippedScopes.load(std::memory_order_relaxed) },
 			{ "worldDetailEffectsHookAvailable", WorldDetail::effectsHookAvailable.load(std::memory_order_relaxed) },
-			{ "engineEligibilityUnknown", engineEligibilityUnknown.load() }, { "failure", failure[0] ? Json(failure.data()) : Json(nullptr) }, { "finishReason", finishReason.data() } };
+			{ "engineEligibilityUnknown", engineEligibilityUnknown.load() }, { "failure", failure[0] ? Json(failure.data()) : Json(nullptr) }, { "finishReason", storage.stopReason ? storage.stopReason : finishReason.data() } };
 	}
 }

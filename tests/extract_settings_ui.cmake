@@ -147,7 +147,7 @@ file(READ "${PROJECT_ROOT}/src/Utils/WinApi.cpp" source)
 extract_between("${source}" "	bool OpenInShell(" "
 	std::optional<REL::Version>" "settings_shell_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Menu/ProfilerRecordingUI.cpp" source)
-extract_between("${source}" "		std::string OpenRecordingFile(" "
+extract_between("${source}" "		bool HasCurrentReport(" "
 	}
 
 	void Shutdown()" "settings_recording_files_under_test.h")

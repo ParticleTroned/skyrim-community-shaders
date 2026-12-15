@@ -183,9 +183,13 @@ namespace MenuUI::ProfilerRecordingUI
 			sessionInstance = &session;
 			return session;
 		}
+		bool HasCurrentReport(const Json& status)
+		{
+			return (status["reportState"] == "ready" || status["reportState"] == "partial") && !status.value("htmlReport", std::string{}).empty();
+		}
 		std::string OpenRecordingFile(const Json& status, const Session& session, bool report)
 		try {
-			const auto saved = report ? (status["reportState"] == "ready" ? status["htmlReport"].get<std::string>() : session.previousReport) :
+			const auto saved = report ? (HasCurrentReport(status) ? status["htmlReport"].get<std::string>() : session.previousReport) :
 			                            (status["path"].get_ref<const std::string&>().empty() ? session.previousPath : status["path"].get<std::string>());
 			if (report && saved.empty())
 				return "No finalized HTML report is available yet.";
@@ -217,13 +221,13 @@ namespace MenuUI::ProfilerRecordingUI
 			Util::AddTooltip("Opens the recordings folder in desktop File Explorer. JSONL exports and matching HTML reports are saved together under SKSE/CSX/Stutter.");
 			constexpr auto currentReportLabel = "Open session HTML###OpenStutterReport";
 			constexpr auto previousReportLabel = "Open previous HTML###OpenStutterReport";
-			const char* reportLabel = status["reportState"] == "ready" ? currentReportLabel : previousReportLabel;
+			const char* reportLabel = HasCurrentReport(status) ? currentReportLabel : previousReportLabel;
 			const auto& style = ImGui::GetStyle();
 			const float reportWidth = std::max(ImGui::CalcTextSize(currentReportLabel, nullptr, true).x, ImGui::CalcTextSize(previousReportLabel, nullptr, true).x) + style.FramePadding.x * 2;
 			if (ImGui::GetItemRectSize().x + style.ItemSpacing.x + reportWidth <= ImGui::GetContentRegionAvail().x)
 				ImGui::SameLine();
 			{
-				const auto unavailable = Util::DisableGuard(status["reportState"] != "ready" && session.previousReport.empty());
+				const auto unavailable = Util::DisableGuard(!HasCurrentReport(status) && session.previousReport.empty());
 				if (ImGui::Button(reportLabel, { reportWidth, 0 }))
 					open(true);
 				Util::AddTooltip("Opens the latest completed stutter report in your desktop browser: timing timelines, CPU/GPU baseline comparisons, pass increases and detailed capture data. Generated after recording stops. Previous results are preserved.");
@@ -316,7 +320,7 @@ namespace MenuUI::ProfilerRecordingUI
 #endif
 			const auto previousStatus = session.recorder.Status();
 			const auto previous = previousStatus.value("path", std::string{});
-			if (previousStatus["reportState"] == "ready")
+			if (HasCurrentReport(previousStatus))
 				session.previousReport = previousStatus["htmlReport"].get<std::string>();
 			if (!previous.empty())
 				session.previousPath = previous;
@@ -457,7 +461,7 @@ namespace MenuUI::ProfilerRecordingUI
 			if (recording)
 				session.openFeedback = {};
 		}
-		Util::AddTooltip("Recording starts immediately, including shader preparation while you change settings. Gameplay stutter detection is paused while CSX menus are open. Changing recording thresholds finishes the current file and starts a new one after it is saved; earlier files are kept. Recording also captures synchronous standalone shader preparation, including compiler time and cached-bytecode creation costs; the report identifies the slowest shader variants. The JSONL also retains full permutation inputs, even without a timing trigger; capacity limits and omissions are explicit. Queued and worker-thread shader preparation is recorded separately, with job IDs, inputs, timing and completion status. Worker time is not added to frame time or treated as a stutter. Jobs still running at stop and dropped records are explicit. These details are inactive outside recording. A/B testing under Performance Tuning is separate; stop it before recording. Profiling adds measurement overhead. In VR, dropped frames trigger immediately. Mispresentations trigger when their count exceeds the recent median by more than 0.5, after 10 valid observations.");
+		Util::AddTooltip("Recording starts immediately, including shader preparation while you change settings. Files continue automatically at 256 MiB into numbered parts without resetting detection. Each recording is limited to 8 parts (2 GiB of JSONL); a 5 GiB free-space reserve is checked on the writer. Old files are preserved. Each part gets an HTML report after recording stops, with links between parts. Gameplay stutter detection is paused while CSX menus are open. Changing recording thresholds finishes the current file and starts a new one after it is saved; earlier files are kept. Recording also captures synchronous standalone shader preparation, including compiler time and cached-bytecode creation costs; the report identifies the slowest shader variants. The JSONL also retains full permutation inputs, even without a timing trigger; capacity limits and omissions are explicit. Queued and worker-thread shader preparation is recorded separately, with job IDs, inputs, timing and completion status. Worker time is not added to frame time or treated as a stutter. Jobs still running at stop and dropped records are explicit. These details are inactive outside recording. A/B testing under Performance Tuning is separate; stop it before recording. Profiling adds measurement overhead. In VR, dropped frames trigger immediately. Mispresentations trigger when their count exceeds the recent median by more than 0.5, after 10 valid observations.");
 	}
 
 	void Draw()
@@ -510,6 +514,14 @@ namespace MenuUI::ProfilerRecordingUI
 		if (!status["failure"].is_null())
 			ImGui::TextWrapped("Recording error: %s", status["failure"].get_ref<const std::string&>().c_str());
 		if (!status["path"].get_ref<const std::string&>().empty()) {
+			ImGui::Text("Part %u of %u | %.1f MiB in this part | %.1f MiB total",
+				status["part"].get<uint32_t>(), status["maximumParts"].get<uint32_t>(),
+				status["partBytes"].get<double>() / (1024 * 1024), status["bytes"].get<double>() / (1024 * 1024));
+			const auto reason = status.value("finishReason", std::string{});
+			if (reason == "session_size_limit")
+				PageNotice("Recording stopped at the 2 GiB session limit. Completed parts are preserved.", NoticeKind::Information);
+			else if (reason == "disk_space_reserve")
+				PageNotice("Recording stopped to preserve 5 GiB of free disk space. Completed parts are preserved.", NoticeKind::Information);
 			ImGui::Text("%s | %llu frames | %llu incidents | %llu dropped packets", recording ? "Recording" : busy                  ? "Finalizing" :
 																										  recordingIntent.Pending() ? "Restart pending" :
 																																	  "Stopped",
@@ -525,7 +537,7 @@ namespace MenuUI::ProfilerRecordingUI
 			if (session.settings.worldDetail && (status["incompleteCpuFrames"].get<uint64_t>() != 0 || status["incompleteGpuFrames"].get<uint64_t>() != 0))
 				ImGui::Text("Incomplete pass frames: CPU %llu, GPU %llu",
 					static_cast<unsigned long long>(status["incompleteCpuFrames"].get<uint64_t>()), static_cast<unsigned long long>(status["incompleteGpuFrames"].get<uint64_t>()));
-			ImGui::TextWrapped("%s", status["path"].get_ref<const std::string&>().c_str());
+			ImGui::TextWrapped("%s", status["currentPath"].get_ref<const std::string&>().c_str());
 		}
 		if (!session.previousPath.empty())
 			ImGui::TextWrapped("Previous recording: %s", session.previousPath.c_str());

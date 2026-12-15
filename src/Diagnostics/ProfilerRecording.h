@@ -5,6 +5,7 @@
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
 #include "Diagnostics/InitialBatchesDetail.h"
+#include "Diagnostics/ProfilerJournalWriter.h"
 #include "Diagnostics/RuntimeDetail.h"
 #include "Diagnostics/SkylightingDetail.h"
 #include "Profiler.h"
@@ -75,6 +76,7 @@ namespace CSX::ProfilerRecording
 		using Json = nlohmann::json;
 		using ContextReader = std::function<FrameContext(uint32_t)>;
 		using ReportWriter = std::function<void(const std::filesystem::path&, std::string_view)>;
+		explicit Recorder(Journal::StorageLimits limits = {}, Journal::Writer::SpaceReader spaceReader = {}) : journal(limits, std::move(spaceReader)) {}
 		~Recorder() override;
 		bool Start(const std::filesystem::path& path, Settings settings, Json header, ContextReader reader, std::function<void()> initializeWorker = {}, ReportWriter writeReport = {});
 		bool WantsCapture() const noexcept override { return recording.load(std::memory_order_acquire); }
@@ -119,9 +121,11 @@ namespace CSX::ProfilerRecording
 		void GenerateReport(std::stop_token stop) noexcept;
 		void Fail(const char* reason) noexcept;
 		void Write(const Json& record);
+		Json Footer(const char* reason, uint64_t unclassifiedUpdates = 0) const;
 
 		std::atomic_bool recording{ false }, done{ true }, accepting{ false }, stopRequested{ false }, journalFinalized{ false };
-		std::atomic<uint64_t> dropped{ 0 }, unmatchedTimings{ 0 }, frames{ 0 }, incidents{ 0 }, bytes{ 0 };
+		std::atomic<uint64_t> dropped{ 0 }, unmatchedTimings{ 0 }, frames{ 0 }, incidents{ 0 };
+		std::atomic<uint32_t> reportsCompleted{ 0 };
 		std::atomic<uint64_t> incompleteCpu{ 0 }, incompleteGpu{ 0 }, incompleteFlatCpu{ 0 }, incompleteFlatGpu{ 0 };
 		std::atomic<uint64_t> nativeIndexGaps{ 0 }, nativeUnavailableFrames{ 0 }, engineEligibilityUnknown{ 0 };
 		std::shared_ptr<AsyncShaderDetail::Signal> signal = std::make_shared<AsyncShaderDetail::Signal>();
@@ -139,7 +143,8 @@ namespace CSX::ProfilerRecording
 		ContextReader contextReader;
 		std::function<void()> initializeWorker;
 		ReportWriter reportWriter;
-		std::ofstream output;
+		Journal::Writer journal;
+		bool storageStopped = false;
 		std::jthread worker;
 	};
 }

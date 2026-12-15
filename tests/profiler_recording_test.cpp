@@ -8,6 +8,7 @@
 #include "Diagnostics/RuntimeDetail.h"
 #include "Diagnostics/SkylightingDetailJson.h"
 #include "Diagnostics/WorldDetail.h"
+#include "Utils/StringUtils.h"
 
 #include <chrono>
 #include <fstream>
@@ -138,6 +139,146 @@ namespace
 		Check(std::filesystem::file_size(collision) == 9 && std::filesystem::file_size(report) == size, "HTML report overwritten");
 		Check(recorder.Status()["finalized"] == true && recorder.Status()["failure"].is_null(), "HTML failure invalidated JSONL");
 		for (const auto& file : { destination, report, second, collision }) std::filesystem::remove(file);
+	}
+	std::vector<Json> Read(const std::filesystem::path& path);
+	void StorageFailureFinalization(const std::filesystem::path& directory)
+	{
+		namespace J = CSX::ProfilerRecording::Journal;
+		for (const bool headerFailure : { false, true }) {
+			const auto path = directory / (headerFailure ? "header-space-failure.jsonl" : "admission-space-failure.jsonl");
+			unsigned probes = 0;
+			Recorder recorder({}, [&](const auto&) -> uint64_t {
+				if (!headerFailure)
+					return J::kMinimumFreeBytes;
+				if (++probes > 1)
+					throw std::runtime_error("space probe disconnected");
+				return 20ull * 1024 * 1024 * 1024;
+			});
+			Check(recorder.Start(path, {}, { { "qpcFrequency", 1000 } }, [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; }) == headerFailure, "storage admission did not fail at the expected stage");
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+			while (!recorder.Finished() && std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			Check(recorder.Finished() && !recorder.WantsCapture(), "startup storage failure left recording active");
+			const auto status = recorder.Status();
+			Check(status["finishReason"] == (headerFailure ? "disk_space_check_failed" : "disk_space_reserve"), "startup storage failure lost its specific reason");
+			if (headerFailure)
+				Check(status["failure"] == "space probe disconnected", "header failure hid the space query error");
+			Check(std::filesystem::remove(path) == headerFailure, "failed disk admission created a file");
+		}
+		const auto path = directory / "oversized-frame.jsonl";
+		Recorder recorder({}, [](const auto&) { return 20ull * 1024 * 1024 * 1024; });
+		Check(recorder.Start(path, {}, { { "qpcFrequency", 1000 } }, [](uint32_t frame) {
+			CSX::ProfilerRecording::FrameContext context;
+			context.qpc = 1000 + frame * 100;
+			context.nativeOverrun = true;
+			if (frame)
+				context.engine = { { "testPadding", std::string(J::kMaximumLine, 'x') } };
+			return context;
+		}),
+			"oversized frame fixture did not start");
+		for (uint32_t frame = 0; frame < 2; ++frame) {
+			recorder.Boundary(frame);
+			recorder.Cpu(frame, {}, true);
+			recorder.Resolved(frame, {}, true, true);
+		}
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+		while (!recorder.Finished() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const auto status = recorder.Status();
+		Check(recorder.Finished() && status["finalized"] == true && status["finishReason"] == "record_size_limit" && status["storageRejectedRecords"] == 1, "oversized frame failed to stop and finalize cleanly");
+		Check(!status["failure"].is_null(), "oversized frame diagnostic was hidden");
+		std::ifstream input(path, std::ios::binary);
+		const auto model = CSX::ProfilerRecording::Report::Read(input);
+		Check(model.savedFrames == 1 && model.footer["reason"] == "record_size_limit", "oversized frame made preceding data unreadable");
+		input.close();
+		std::filesystem::remove(path);
+	}
+	void RecordingParts(const std::filesystem::path& directory)
+	{
+		namespace J = CSX::ProfilerRecording::Journal;
+		namespace W = CSX::ProfilerRecording::WorldDetail;
+		struct Scenario
+		{
+			const char* name;
+			bool limited = false, collision = false, reportSpace = false;
+		};
+		for (const auto scenario : { Scenario{ "parts.jsonl" }, Scenario{ "parts-limit.jsonl", true }, Scenario{ "parts-report-collision.jsonl", false, true }, Scenario{ "parts-report-space.jsonl", false, false, true } }) {
+			const auto path = directory / scenario.name;
+			const bool limited = scenario.limited;
+			uint64_t available = 20ull * 1024 * 1024 * 1024;
+			unsigned probes = 0;
+			Recorder recorder({ 256 * 1024, limited ? 2u : 8u, J::kMinimumFreeBytes }, [&](const auto&) { ++probes; return available; });
+			recorder.Boundary(0);
+			recorder.Cpu(0, {}, true);
+			recorder.Resolved(0, {}, true, true);
+			Check(recorder.Finished() && recorder.Status()["bytes"] == 0 && probes == 0, "inactive recorder performed storage work");
+			if (scenario.collision) {
+				auto html = path;
+				html.replace_extension(".html");
+				std::ofstream sentinel(html);
+				sentinel << "preserved";
+			}
+			CSX::ProfilerRecording::Settings settings;
+			settings.worldDetail = true;
+			Check(recorder.Start(path, settings, { { "qpcFrequency", 1000 } }, [](uint32_t frame) {
+				CSX::ProfilerRecording::FrameContext context;
+				context.qpc = 1000 + frame * 100;
+				context.nativeOverrun = true;
+				context.engine = { { "testPadding", std::string(32 * 1024, 'x') } };
+				return context; }, {}, [&](const std::filesystem::path& destination, std::string_view html) {
+				Check(!recorder.WantsCapture(), "HTML generation interrupted an active walk");
+				std::ofstream output(destination, std::ios::binary | std::ios::noreplace);
+				output << html;
+				Check(static_cast<bool>(output), "test HTML write failed");
+				if (scenario.reportSpace)
+					available = J::kMinimumFreeBytes - 1; }), "multipart recording did not start");
+			const auto generation = W::generation.load();
+			for (uint32_t frame = 0; frame < 30; ++frame) {
+				recorder.Boundary(frame);
+				recorder.Cpu(frame, {}, true);
+				recorder.Resolved(frame, {}, true, true);
+			}
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+			while ((limited ? !recorder.Finished() : recorder.Status()["completedParts"].get<uint32_t>() == 0) && std::chrono::steady_clock::now() < deadline)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			if (!limited) {
+				Check(recorder.WantsCapture() && W::enabled && W::generation == generation, "rollover stopped or restarted the capture session");
+				Finish(recorder);
+			} else {
+				Check(recorder.Finished() && !recorder.WantsCapture() && !W::enabled, "session quota did not stop and revoke capture");
+				Check(recorder.Status()["finalized"] == true && recorder.Status()["failure"].is_null(), "quota stop failed to finalize cleanly");
+				Check(recorder.Status()["finishReason"] == "session_size_limit" && recorder.Status()["storageRejectedRecords"].get<uint64_t>() > 0, "quota stop hid its reason or unsaved tail");
+			}
+			const auto status = recorder.Status();
+			const auto completed = status["completedParts"].get<uint32_t>();
+			Check(status["reportsCompleted"] == (scenario.collision ? completed - 1 : scenario.reportSpace ? 1u :
+																											 completed),
+				"part reports were lost or exceeded the disk limit");
+			Check(status["reportState"] == (scenario.collision || scenario.reportSpace ? "partial" : "ready"), "partial report state was hidden");
+			Check(status["reportError"].is_null() == (!scenario.collision && !scenario.reportSpace), "report error did not match completed parts");
+			auto firstReport = J::PartPath(path, scenario.collision ? 2 : 1);
+			firstReport.replace_extension(".html");
+			Check(status["htmlReport"] == Util::PathToUtf8(firstReport), "first successful report is not accessible");
+			const auto finalProbes = probes;
+			recorder.Boundary(99);
+			recorder.Cpu(99, {}, true);
+			recorder.Resolved(99, {}, true, true);
+			Check(probes == finalProbes, "stopped recording performed storage work");
+			unsigned saved = 0;
+			for (uint32_t part = 1; part <= status["completedParts"].get<uint32_t>(); ++part) {
+				const auto current = J::PartPath(path, part);
+				for (const auto& row : Read(current))
+					if (row["kind"] == "frame")
+						Check(row["engineFrame"] == saved++, "part boundary lost or duplicated frames");
+				std::filesystem::remove(current);
+				auto html = current;
+				html.replace_extension(".html");
+				if (scenario.collision && part == 1)
+					Check(std::filesystem::file_size(html) == 9, "existing report was overwritten");
+				Check(std::filesystem::remove(html) == (!scenario.reportSpace || part == 1), "part HTML presence differs from disk admission");
+			}
+			Check(limited || saved == 30, "multipart recording omitted frames");
+		}
 	}
 	void CubemapMetadataPolicy()
 	{
@@ -1032,6 +1173,8 @@ int main()
 		std::filesystem::create_directory(directory);
 		AsyncShaderJournal(directory);
 		HtmlLifecycle(directory);
+		StorageFailureFinalization(directory);
+		RecordingParts(directory);
 		CubemapJournal(directory / "cubemap.jsonl");
 		ShaderPreparationWithoutIncident(directory / "shaders.jsonl");
 		Journal(directory / "incidents.jsonl");

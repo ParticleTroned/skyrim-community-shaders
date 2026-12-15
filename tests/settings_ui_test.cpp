@@ -1202,6 +1202,8 @@ int main()
 				require(OpenRecordingFile(status, session, false).empty() && shellTarget == folder.native(), "folder action uses the saved recording location");
 				require(OpenRecordingFile(status, session, true).empty() && shellTarget == html.native() && Util::PathHelpers::logPathReads == 0,
 					"saved report actions work without rediscovering the SKSE folder");
+				status["reportState"] = "partial";
+				require(OpenRecordingFile(status, session, true).empty() && shellTarget == html.native(), "completed parts remain accessible when another HTML part failed");
 				status["reportState"] = "generating";
 				const auto callsBeforeUnavailable = shellCalls;
 				require(!OpenRecordingFile(status, session, true).empty() && shellCalls == callsBeforeUnavailable, "unfinished HTML is not opened");

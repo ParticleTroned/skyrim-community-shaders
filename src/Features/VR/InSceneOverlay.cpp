@@ -27,6 +27,7 @@
 #include "Utils/ComputeState.h"
 #include "Utils/DeviceContextState.h"
 #include "Utils/Finite.h"
+#include "Utils/OpenCompositeTiming.h"
 #include "Utils/ShaderCompiler.h"
 #include "Utils/VRUtils.h"
 #include <DirectXMath.h>
@@ -692,6 +693,8 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 						static_cast<uint64_t>(cycleCooldownActive),
 					std::memory_order_release);
 				globals::features::renderDoc.BeginVRFrameCapture(compositorCycleToken, result == vr::VRCompositorError_None);
+				if (Util::OpenCompositeTiming::NeedsObservation())
+					Util::OpenCompositeTiming::BeginFrame(compositorCycleToken, result == vr::VRCompositorError_None);
 			}
 			return result;
 		}
@@ -1038,6 +1041,8 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 #endif
 				vr::EVRCompositorError result = submitPacket.captureError;
 				if (submitPacket.valid) {
+					if (Util::OpenCompositeTiming::NeedsObservation())
+						Util::OpenCompositeTiming::BeforeSubmit(compositorCycleToken, static_cast<unsigned>(submitPacket.eye));
 					result = func(
 						_this,
 						submitPacket.eye,
@@ -1047,6 +1052,9 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 				}
 				const bool submitPacketCurrentAfterSubmit =
 					isSubmitPacketCurrent();
+				if (Util::OpenCompositeTiming::NeedsObservation())
+					Util::OpenCompositeTiming::AfterSubmit(compositorCycleToken, static_cast<unsigned>(submitPacket.eye),
+						result == vr::VRCompositorError_None && submitPacketCurrentAfterSubmit && submitPacket.directX);
 				if (result == vr::VRCompositorError_None &&
 					submitPacket.directX &&
 					submitPacket.valid &&

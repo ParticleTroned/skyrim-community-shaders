@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <imgui.h>
+#include <nlohmann/json_fwd.hpp>
 
 #include "Profiler.h"
 #include "Utils/GraphSampleGate.h"
@@ -58,6 +59,7 @@ public:
 		bool flatTiming = false;
 		std::vector<Util::FlatFrameTiming::Sample> flatSamples;
 		bool vrTiming = false;
+		bool openCompositeTiming = false;
 		std::uint64_t vrTimingEpoch = 0;
 		std::uint32_t vrLatestFrameIndex = 0;
 		std::vector<Util::VRFrameTiming::Sample> vrSamples;
@@ -84,6 +86,8 @@ public:
 	static PerformanceTimingSummary CapturePerformanceTimingSummary(const std::vector<std::string>& featurePrefixes, bool requestCapture = true);
 	/** Reads shared frame timings; display-only callers can omit measurement sample copies. */
 	static PerformanceTimingSummary CaptureFrameTimingSummary(bool requestCapture = true, bool includeSamples = true);
+	/** Describes the shared live source, clock and measurement boundaries for the current runtime. */
+	static nlohmann::json GetFrameTimingDefinitions();
 	/** Draws both feature timing views, preserving owned versus shared attribution. */
 	static void RenderFeaturePerformanceSummary(const std::string& featurePrefix);
 

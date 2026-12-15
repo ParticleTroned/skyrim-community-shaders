@@ -109,6 +109,7 @@ struct ABComparisonRunner::Impl
 	Util::VanityCameraSuppressionLease camera;
 	std::string phase = "idle", failure, label;
 	json lastRequest = json::object();
+	json timingDefinitions;
 	unsigned repeats = 2, seconds = 4;
 	double settleSeconds = 5, readySince = 0, phaseStarted = 0, deadline = 0, nextPublication = 0;
 	uint32_t cell = 0, lastUpdateFrame = UINT32_MAX;
@@ -230,6 +231,7 @@ struct ABComparisonRunner::Impl
 		settleSeconds = settle;
 		cell = Cell();
 		vr = globals::game::isVR;
+		timingDefinitions = ProfilingRenderer::GetFrameTimingDefinitions();
 		haveEpoch = false;
 		epoch = consumed = latest = 0;
 		failure.clear();
@@ -460,9 +462,7 @@ struct ABComparisonRunner::Impl
 			{ "ownsSettings", OwnsSettings() }, { "superseded", superseded }, { "failure", failure.empty() ? json(nullptr) : json(failure) }, { "lastRequest", lastRequest },
 			{ "intervalSeconds", seconds }, { "settleSeconds", settleSeconds }, { "repeats", repeats },
 			{ "presets", json::object() }, { "intervals", json::array() },
-			{ "metricDefinitions", { { "frame", vr ? "completed SteamVR ClientFrameIntervalMs" : "QPC interval between accepted Presents" },
-									   { "gpu", vr ? "SteamVR TotalRenderGpuMs, including compositor GPU work" : "D3D11 whole-frame GPU interval" },
-									   { "cpu", vr ? "NewFrameReadyMs - NewPosesReadyMs + CompositorRenderCpuMs" : "QPC frame CPU interval excluding Present" } } },
+			{ "metricDefinitions", timingDefinitions.is_null() ? ProfilingRenderer::GetFrameTimingDefinitions() : timingDefinitions },
 			{ "uncertaintyDefinition", "maximum baseline drift, pair spread and two-standard-error frame noise; heuristic, not a confidence interval" } };
 		for (const auto& [name, states] : presets) {
 			auto names = json::array();

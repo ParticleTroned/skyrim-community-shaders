@@ -182,6 +182,30 @@ int main()
 	try {
 		LiveAndRecovery();
 		FlatCadenceAfterMenuClose();
+		TestRuntime::mode = TestRuntime::Mode::LatestOnly;
+		TestRuntime::gameFrame += 100;
+		const auto repeatedLatest = Read();
+		Check(!repeatedLatest.hasFrameSample && !repeatedLatest.hasGameGpu && !repeatedLatest.hasGameCpu,
+			"latest-only compositor records were mistaken for completed history");
+		using namespace Util::OpenCompositeTiming;
+		testRuntime = true;
+		testSnapshot.epoch = 17;
+		testSnapshot.latestFrameIndex = 25;
+		testSnapshot.latest = { .frameIndex = 24, .systemTime = 15.0, .frameMs = 10.0f, .gpuMs = 4.0f, .cpuMs = 6.0f, .hasFrame = true, .hasGpu = true, .hasCpu = true };
+		testSnapshot.display.frame.Add(10.0f, true);
+		testSnapshot.display.gpu.Add(4.0f, true);
+		testSnapshot.display.cpu.Add(6.0f, true);
+		testSnapshot.samples.push_back(testSnapshot.latest);
+		const auto priorReads = TestRuntime::reads;
+		const auto measured = Read();
+		Check(measured.openCompositeTiming && measured.vrTimingEpoch == 17 && measured.vrLatestFrameIndex == 25 &&
+				  measured.fps == 100.0f && measured.gameGpuMs == 4.0f && measured.gameCpuMs == 6.0f && measured.vrSamples.size() == 1,
+			"OpenComposite did not use its measured history");
+		Check(Read(false).vrSamples.empty() && TestRuntime::reads == priorReads, "OpenComposite read untrusted compositor estimates or copied history for display");
+		testSnapshot = {};
+		const auto unavailable = Read();
+		Check(!unavailable.hasFrameSample && !unavailable.hasGameGpu && !unavailable.hasGameCpu,
+			"missing OpenComposite measurements fell back to compositor estimates");
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

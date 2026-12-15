@@ -7189,6 +7189,19 @@ if(BUILD_CONTROLLER_TESTS)
         VRFrameTiming
         tests/vr_frame_timing_test.cpp
     )
+    add_controller_test(opencomposite_timing_test OpenCompositeTiming tests/opencomposite_timing_test.cpp)
+    target_sources(
+        opencomposite_timing_test
+        PRIVATE src/Utils/OpenCompositeGpuQueries.cpp
+    )
+    target_compile_definitions(
+        opencomposite_timing_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(
+        opencomposite_timing_test
+        PRIVATE d3d11.lib runtimeobject.lib spdlog::spdlog
+    )
     set(_vr_live_timing_dir "${CMAKE_CURRENT_BINARY_DIR}/vr_live_timing_test")
     set(_vr_live_timing_header
         "${_vr_live_timing_dir}/vr_live_timing_under_test.h"

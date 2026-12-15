@@ -9,7 +9,6 @@ namespace UIPreferencesTest
 		{
 			bool SkipConstraintWarning = false;
 			bool SkipClearCacheConfirmation = false;
-			bool ShowFeaturePerformanceCounters = true;
 		} settings;
 		json pendingUIPreferences = json::object();
 		json settingsDirtyBaseline = json::object();
@@ -91,7 +90,7 @@ namespace UIPreferencesTest
 		globals::state = &state;
 		Menu menu;
 		const json hide{ { "Performance Overlay", { { "ShowInOverlay", false } } } };
-		const json flags{ { "Menu", { { "SkipConstraintWarning", true }, { "SkipClearCacheConfirmation", true }, { "ShowFeaturePerformanceCounters", false } } } };
+		const json flags{ { "Menu", { { "SkipConstraintWarning", true }, { "SkipClearCacheConfirmation", true } } } };
 		for (int i = 0; i < 5; ++i)
 			require(menu.SaveUIPreferences() && state.writes == 0, "unchanged closes do not reach the writer");
 		require(menu.SetUIPreferences(flags) && menu.SetUIPreferences(hide) && state.writes == 0,
@@ -112,9 +111,11 @@ namespace UIPreferencesTest
 		state.fail = false;
 		require(menu.SaveUIPreferences() && menu.pendingUIPreferences.empty() && !menu.messageError,
 			"successful retry clears only the pending preference patch");
-		require(!menu.settings.ShowFeaturePerformanceCounters && state.saved["Menu"]["ShowFeaturePerformanceCounters"] == false &&
-					menu.settingsDirtyBaseline["Menu"]["ShowFeaturePerformanceCounters"] == false,
-			"live counter visibility persists with the UI baseline after a failed save is retried");
+		require(menu.settings.SkipClearCacheConfirmation && state.saved["Menu"]["SkipClearCacheConfirmation"] == true &&
+					menu.settingsDirtyBaseline["Menu"]["SkipClearCacheConfirmation"] == true,
+			"UI flags persist with the UI baseline after a failed save is retried");
+		require(!menu.SetUIPreferences(json{ { "Menu", { { "ShowFeaturePerformanceCounters", false } } } }) && menu.pendingUIPreferences.empty(),
+			"retired counter visibility cannot disable the always-visible header");
 		require(state.saved["Performance Overlay"]["ShowInOverlay"] == false && !globals::features::performanceOverlay.settings.ShowInOverlay,
 			"restored measurement state saves the explicit user intent");
 		require(menu.settingsDirtyBaseline["Menu"]["Theme"] == "saved theme" &&

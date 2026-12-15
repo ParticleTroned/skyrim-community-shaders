@@ -75,16 +75,34 @@ not establish that its control is visible.
 
 The menu tool's `ui_preferences` action reads the current UI preferences.
 An optional `uiPreferences` object applies a partial boolean patch, for
-example `{"Menu":{"ShowFeaturePerformanceCounters":false}}`. This flag
-defaults to `true` and controls the compact FPS, Frame, GPU and CPU strip
-across feature pages registered for performance tuning. It follows the
-existing deferred UI preference save path without saving graphics edits.
+example `{"Menu":{"SkipClearCacheConfirmation":true}}`. These flags follow
+the existing deferred UI preference save path without saving graphics edits.
+
+Feature pages registered for performance tuning always show inline FPS,
+Frame, GPU and CPU values while their header is visible. The row uses the
+existing body font, fixed numeric slots and neutral labels/units, wrapping
+at narrow widths. There are no counter boxes or visibility toggle; the old
+`ShowFeaturePerformanceCounters` setting is ignored when loading settings.
 
 The strip reads the shared live timing source only while visible and never
-enables profiling or requests a capture. VR uses SteamVR timings with
-profiling off. SE/AE CPU and GPU values require active profiling and are
+enables pass profiling or requests a profiler capture. SteamVR uses its
+completed compositor history with profiling off. OpenComposite (including
+Unleashed) instead retains observed stereo pose cycles: Frame/FPS use
+pose-ready cadence, CPU measures poses ready to the final eye submission,
+and GPU uses asynchronous D3D11 timestamps over that application interval.
+These GPU values exclude the OpenXR compositor; OpenComposite's reported
+GPU estimates are never used. Invalid/disjoint queries remain unavailable,
+and pending queries have a 250 ms publication deadline. Each overlay update
+must contain a timing reader to keep sampling active. Without one, the next
+renderer observation only closes any outstanding query interval, then idle
+hooks perform an atomic gate check without clocks, locks or query polling.
+Reopening starts fresh history. The performance
+status `metricDefinitions.source` and trace `timingSource` distinguish
+`opencomposite_application`, `steamvr` and flat timings; OpenComposite's
+completion lag is asynchronous, and its timestamps use the steady clock.
+SE/AE CPU and GPU values require active profiling and are
 unavailable with D3D12 frame generation; missing values display `--`.
-Closing the menu or hiding the strip stops its polling. Measurements
+Closing the menu or leaving the header out of view stops its polling. Measurements
 started separately retain their existing lifetime.
 
 Feature edits also provide passive colour feedback: green for lower frame

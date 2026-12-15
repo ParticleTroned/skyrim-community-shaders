@@ -1,7 +1,22 @@
 #pragma once
 
+#include "Utils/OpenCompositeTiming.h"
 #include <cstdint>
 #include <openvr.h>
+
+namespace Util::OpenCompositeTiming
+{
+	inline bool testRuntime = false;
+	inline Snapshot testSnapshot;
+	inline bool IsRuntime() { return testRuntime; }
+	inline Snapshot RequestSnapshot(bool includeSamples)
+	{
+		auto result = testSnapshot;
+		if (!includeSamples)
+			result.samples.clear();
+		return result;
+	}
+}
 
 namespace TestRuntime
 {
@@ -12,7 +27,8 @@ namespace TestRuntime
 		ResolveFault,
 		Empty,
 		ReadFault,
-		Stale
+		Stale,
+		LatestOnly
 	};
 	Mode mode = Mode::Live;
 	std::uint32_t compositorFrame = 200;
@@ -45,7 +61,7 @@ namespace Util::OpenVRFrameTiming
 			return false;
 		*timing = {};
 		timing->m_nSize = sizeof(*timing);
-		timing->m_nFrameIndex = compositorFrame - ago;
+		timing->m_nFrameIndex = compositorFrame - (mode == Mode::LatestOnly ? 0 : ago);
 		timing->m_flSystemTimeInSeconds = 100.0 + timing->m_nFrameIndex * 0.01;
 		timing->m_flClientFrameIntervalMs = 10.0f;
 		timing->m_flTotalRenderGpuMs = 6.0f + gpuOffset + (varyGpu ? (timing->m_nFrameIndex % 17) * 0.1f : 0.0f);

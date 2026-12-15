@@ -184,7 +184,6 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ShowCompilationHUDInVR,
 	AutoHideFeatureList,
 	HideOverviewTabs,
-	ShowFeaturePerformanceCounters,
 	SkipConstraintWarning,
 	RequireShiftToDock,
 	UseResolutionFont,
@@ -1552,8 +1551,6 @@ bool Menu::SetUIPreferences(const json& a_patch)
 			const auto preference = [this](const std::string& section, const std::string& key) -> bool& {
 				if (section == "Performance Overlay")
 					return globals::features::performanceOverlay.settings.ShowInOverlay;
-				if (key == "ShowFeaturePerformanceCounters")
-					return settings.ShowFeaturePerformanceCounters;
 				return key == "SkipConstraintWarning" ? settings.SkipConstraintWarning : settings.SkipClearCacheConfirmation;
 			};
 			auto pending = pendingUIPreferences;
@@ -1599,7 +1596,6 @@ bool Menu::SaveUIPreferences()
 		} else {
 			// A later bulk preset/default edit supersedes an earlier explicit UI edit.
 			const json current{ { "Menu", { { "SkipConstraintWarning", settings.SkipConstraintWarning },
-											  { "ShowFeaturePerformanceCounters", settings.ShowFeaturePerformanceCounters },
 											  { "SkipClearCacheConfirmation", settings.SkipClearCacheConfirmation } } },
 				{ "Performance Overlay", { { "ShowInOverlay", globals::features::performanceOverlay.settings.ShowInOverlay } } } };
 			json patch = pendingUIPreferences;

@@ -10,9 +10,11 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <imgui_internal.h>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
@@ -243,32 +245,94 @@ namespace
 
 static void TestMetricCounterLayout()
 {
-	for (const float fontSize : { 13.0f, 27.0f }) {
-		for (const bool compact : { false, true }) {
-			for (const float cardWidth : { fontSize * (compact ? 6 : 10), fontSize * 16 }) {
+	for (const float fontSize : { 13.0f, 27.0f, 39.0f }) {
+		for (const float cardWidth : { fontSize * 10, fontSize * 16 }) {
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos({ 0, 0 });
+			ImGui::SetNextWindowSize({ cardWidth + 16, 900 });
+			ImGui::Begin("Counters", nullptr, ImGuiWindowFlags_NoDecoration);
+			ImGui::PushFont(ImGui::GetFont(), fontSize);
+			const auto colorDepth = GImGui->ColorStack.Size;
+			const auto styleDepth = GImGui->StyleVarStack.Size;
+			const auto fontDepth = GImGui->FontStack.Size;
+			for (const auto* label : { "Frame", "VR GPU total", "VR CPU", "FPS" }) {
+				const int direction = label[0] == 'F' ? -1 : 1;
+				RenderMetricCounter(label, 99.99f, "%.2f ms", true, 1000.0f, direction);
+				const auto* child = GImGui->CurrentWindow->DC.ChildWindows.back();
+				const auto valueColor = ImGui::GetColorU32(Util::Color::PerformanceDelta(direction));
+				Check(std::ranges::any_of(child->DrawList->VtxBuffer, [valueColor](const auto& vertex) { return vertex.col == valueColor; }),
+					"changed values must render with the shared performance colour");
+				Check(child->DC.CursorMaxPos.x <= child->InnerRect.Max.x && child->DC.CursorMaxPos.y <= child->InnerRect.Max.y,
+					"timing cards clip their contents");
+			}
+			Check(GImGui->ColorStack.Size == colorDepth && GImGui->StyleVarStack.Size == styleDepth && GImGui->FontStack.Size == fontDepth,
+				"timing cards leak UI style");
+			ImGui::PopFont();
+			ImGui::End();
+			ImGui::Render();
+		}
+		for (const float width : { 180.0f, 450.0f, 1200.0f }) {
+			for (const int direction : { -1, 0, 1 }) {
 				ImGui::NewFrame();
 				ImGui::SetNextWindowPos({ 0, 0 });
-				ImGui::SetNextWindowSize({ cardWidth + 16, 600 });
-				ImGui::Begin("Counters", nullptr, ImGuiWindowFlags_NoDecoration);
+				ImGui::SetNextWindowSize({ width + 16, 900 });
+				ImGui::Begin("Inline timings", nullptr, ImGuiWindowFlags_NoDecoration);
 				ImGui::PushFont(ImGui::GetFont(), fontSize);
-				const auto colorDepth = GImGui->ColorStack.Size;
-				const auto styleDepth = GImGui->StyleVarStack.Size;
+				const auto origin = ImGui::GetCursorScreenPos();
+				const auto layout = LayoutInlineTimings(width);
+				const auto children = GImGui->CurrentWindow->DC.ChildWindows.Size;
 				const auto fontDepth = GImGui->FontStack.Size;
-				for (const auto* label : { "Frame", "VR GPU total", "VR CPU", "FPS" }) {
-					const int direction = label[0] == 'F' ? -1 : 1;
-					RenderMetricCounter(label, 99.99f, "%.2f ms", true, 1000.0f, compact, direction);
-					const auto* child = GImGui->CurrentWindow->DC.ChildWindows.back();
-					const auto valueColor = ImGui::GetColorU32(Util::Color::PerformanceDelta(direction));
-					Check(std::ranges::any_of(child->DrawList->VtxBuffer, [valueColor](const auto& vertex) { return vertex.col == valueColor; }),
-						"changed values must render with the shared performance colour");
-					Check(child->DC.CursorMaxPos.x <= child->InnerRect.Max.x,
-						"timing label or peak clips horizontally");
-					Check(child->DC.CursorMaxPos.y <= child->InnerRect.Max.y,
-						"timing average or peak clips vertically");
+				std::array<float, 4> numberTop{};
+				for (std::size_t index = 0; index < 4; ++index) {
+					const auto column = index % layout.columns;
+					const auto rowStart = index - column;
+					Check(layout.positions[index].x == layout.positions[column].x && layout.positions[index].y == layout.positions[rowStart].y,
+						"wrapped metrics must share horizontal and vertical alignment");
+					ImRect previous;
+					for (const float value : { 9.9f, 99.99f, 1000.0f }) {
+						ImGui::SetCursorScreenPos({ origin.x + layout.positions[index].x, origin.y + layout.positions[index].y });
+						const auto firstVertex = ImGui::GetWindowDrawList()->VtxBuffer.Size;
+						RenderInlineTiming(index, value, true, direction, layout);
+						const auto bounds = GImGui->LastItemData.Rect;
+						Check(bounds.Min.x >= origin.x && bounds.Max.x <= origin.x + width && bounds.Max.y <= origin.y + layout.size.y,
+							"inline metrics wrap without shrinking or clipping");
+						if (value != 9.9f)
+							Check(bounds.Min.x == previous.Min.x && bounds.Max.x == previous.Max.x && bounds.Min.y == previous.Min.y && bounds.Max.y == previous.Max.y,
+								"changing values must not move the inline groups or units");
+						previous = bounds;
+						char number[32];
+						std::snprintf(number, sizeof(number), index == 0 ? "%.1f" : "%.2f", value);
+						const auto color = ImGui::GetColorU32(Util::Color::PerformanceDelta(direction));
+						int coloredVertices = 0;
+						float top = FLT_MAX;
+						const auto& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+						for (int i = firstVertex; i < vertices.Size; ++i) {
+							if (vertices[i].col == color) {
+								++coloredVertices;
+								top = std::min(top, vertices[i].pos.y);
+							}
+						}
+						if (value == 9.9f)
+							numberTop[index] = top;
+						Check(coloredVertices == std::strlen(number) * 4,
+							"only numbers receive the significance colour; labels and units stay neutral");
+					}
+					Check(numberTop[index] == numberTop[rowStart], "numbers in each row must share a baseline");
 				}
-				Check(GImGui->ColorStack.Size == colorDepth && GImGui->StyleVarStack.Size == styleDepth &&
-						  GImGui->FontStack.Size == fontDepth,
-					"timing cards leak UI style");
+				for (const auto& [value, expected] : std::array{
+						 std::pair{ 9999.99f, "1e+04" }, std::pair{ 10000000.0f, "1e+07" },
+						 std::pair{ std::numeric_limits<float>::infinity(), "--" },
+						 std::pair{ std::numeric_limits<float>::quiet_NaN(), "--" }, std::pair{ -1.0f, "--" } }) {
+					ImGui::SetCursorScreenPos({ origin.x, origin.y + layout.size.y + 20 });
+					ImGui::LogToBuffer();
+					RenderInlineTiming(0, value, true, direction, layout);
+					const std::string text = GImGui->LogBuffer.c_str();
+					ImGui::LogFinish();
+					Check(text.find(expected) != std::string::npos && GImGui->LastItemData.Rect.Max.x <= origin.x + layout.sizes[0].x,
+						"extreme FPS and invalid samples must retain bounded, honest readouts");
+				}
+				Check(GImGui->CurrentWindow->DC.ChildWindows.Size == children && GImGui->FontStack.Size == fontDepth && ImGui::GetFontSize() == fontSize,
+					"inline timings use the current body font and create no counter boxes");
 				ImGui::PopFont();
 				ImGui::End();
 				ImGui::Render();

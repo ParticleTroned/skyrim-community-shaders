@@ -27,6 +27,7 @@
 #include "State.h"
 #include "Util.h"
 #include "Utils/ImGuiWindowOrder.h"
+#include "Utils/OpenCompositeTiming.h"
 
 #include "Features/PerformanceOverlay.h"
 #include "Features/PerformanceOverlay/ABTesting/ABTesting.h"
@@ -438,6 +439,7 @@ void OverlayRenderer::RenderOverlay(
 	float& cachedFontSize,
 	float currentFontSize)
 {
+	const SKSE::stl::scope_exit finishTimingReaders([] { Util::OpenCompositeTiming::FinishReadFrame(); });
 	// Advance closed-menu work before choosing the VR canvas. Completion can
 	// reopen CS and restore the user's saved headset presentation this frame.
 #ifdef DEVBENCH_BRIDGE_ENABLED

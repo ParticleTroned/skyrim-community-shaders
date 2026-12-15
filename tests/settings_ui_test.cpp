@@ -155,7 +155,6 @@ namespace globals
 			bool SkipConstraintWarning = false;
 			bool FirstTimeSetupCompleted = true;
 			bool HideOverviewTabs = false;
-			bool ShowFeaturePerformanceCounters = true;
 		} settings;
 		Settings& GetSettings() { return settings; }
 		const Theme& GetTheme() const { return theme; }
@@ -173,7 +172,6 @@ namespace globals
 				return false;
 			const auto& preferences = patch.at("Menu");
 			settings.SkipConstraintWarning = preferences.value("SkipConstraintWarning", settings.SkipConstraintWarning);
-			settings.ShowFeaturePerformanceCounters = preferences.value("ShowFeaturePerformanceCounters", settings.ShowFeaturePerformanceCounters);
 			return true;
 		}
 		bool IsSettingsSaveMessageError() const { return messageError; }
@@ -314,6 +312,7 @@ struct ProfilingRenderer
 		float frameMs = 15.84f, gameGpuMs = 12.32f, gameCpuMs = 5.87f, fps = 63;
 		bool hasGameGpu = true, hasGameCpu = true;
 		bool vrTiming = false;
+		bool openCompositeTiming = false;
 		Util::VRFrameTiming::Statistics vrDisplay;
 		float frameSampleMs = 0.0f, gameGpuSampleMs = 0.0f, gameCpuSampleMs = 0.0f;
 		bool hasFrameSample = false, hasGameGpuSample = false, hasGameCpuSample = false;
@@ -1149,7 +1148,10 @@ int main()
 		};
 		const auto expectedMenu = nlohmann::json(savedMenu.get<Menu::Settings>());
 		require(!savedMenu.get<Menu::Settings>().HideOverviewTabs, "existing settings retain Overview by default");
-		require(savedMenu.get<Menu::Settings>().ShowFeaturePerformanceCounters, "legacy settings enable live header timings by default");
+		auto hiddenCounterMenu = savedMenu;
+		hiddenCounterMenu["ShowFeaturePerformanceCounters"] = false;
+		require(nlohmann::json(hiddenCounterMenu.get<Menu::Settings>()) == expectedMenu,
+			"legacy hidden counters are ignored and omitted from saved settings");
 		for (const bool hide : { false, true }) {
 			auto preferences = savedMenu.get<Menu::Settings>();
 			preferences.HideOverviewTabs = hide;
@@ -3982,10 +3984,6 @@ int main()
 					"feature header reads live timings without sample copies or enabling or requesting profiling");
 			}
 			const auto reads = ProfilingRenderer::summaryReads;
-			globals::menuStorage.settings.ShowFeaturePerformanceCounters = false;
-			frame(draw);
-			require(!g_featureTimingFeedback.feature, "hiding counters discards their edit comparison");
-			globals::menuStorage.settings.ShowFeaturePerformanceCounters = true;
 			headerFeature.supportsMeasurement = false;
 			frame(draw);
 			headerFeature.supportsMeasurement = true;
@@ -3999,32 +3997,29 @@ int main()
 			require(ProfilingRenderer::summaryReads == reads, "hidden, clipped and unavailable feature counters do not poll");
 			for (const float font : { 13.0f, 21.0f }) {
 				for (const float panelWidth : { 180.0f, 450.0f, 900.0f }) {
-					ImRect headerBounds;
 					const auto layout = [&] {
 						ImGui::PushFont(ImGui::GetFont(), font);
 						ImGui::BeginChild("FeatureHeader", { panelWidth, 350 });
-						headerBounds = ImGui::GetCurrentWindow()->InnerRect;
+						const auto* window = ImGui::GetCurrentWindow();
+						const auto children = window->DC.ChildWindows.Size;
 						const auto colors = GImGui->ColorStack.Size, styles = GImGui->StyleVarStack.Size, fonts = GImGui->FontStack.Size;
+						ImGui::LogToBuffer();
 						draw();
+						const std::string text = GImGui->LogBuffer.c_str();
+						ImGui::LogFinish();
 						require(GImGui->ColorStack.Size == colors && GImGui->StyleVarStack.Size == styles && GImGui->FontStack.Size == fonts,
 							"feature header restores font and style stacks");
+						require(window->DC.ChildWindows.Size == children && text.find("Live timings") == std::string::npos,
+							"inline header has no counter boxes or visibility toggle");
+						for (const auto* label : { "FPS", "Frame", "GPU", "CPU" })
+							require(text.find(label) != std::string::npos, "all four timings remain visible at narrow and wide sizes");
+						require(window->DC.CursorMaxPos.x <= window->InnerRect.Max.x && window->DC.CursorMaxPos.y <= window->InnerRect.Max.y,
+							"inline header wraps within its available area");
 						ImGui::EndChild();
 						ImGui::PopFont();
 					};
 					frame(layout);
 					frame(layout);
-					int count = 0;
-					for (const auto* window : GImGui->Windows) {
-						if (!window->Active || std::string_view(window->Name).find("FeatureHeader") == std::string_view::npos ||
-							std::string_view(window->Name).find("/##Counter_") == std::string_view::npos)
-							continue;
-						++count;
-						require(headerBounds.Contains(window->Pos) && window->Pos.x + window->Size.x <= headerBounds.Max.x &&
-									window->Pos.y + window->Size.y <= headerBounds.Max.y &&
-									window->DC.CursorMaxPos.x <= window->InnerRect.Max.x && window->DC.CursorMaxPos.y <= window->InnerRect.Max.y,
-							"compact metrics wrap within the feature header without clipping their values");
-					}
-					require(count == 4, "feature header keeps all four counters visible at narrow and wide sizes");
 				}
 			}
 		}
@@ -4033,6 +4028,7 @@ int main()
 			Feature feedbackFeature{ "Upscaling" }, otherFeedbackFeature{ "Skylighting" };
 			g_featureTimingFeedback = {};
 			ProfilingRenderer::PerformanceTimingSummary summary;
+			summary.vrTiming = true;
 			summary.hasFrameSample = summary.hasGameGpuSample = summary.hasGameCpuSample = true;
 			summary.frameSampleMs = 10.0f;
 			summary.gameGpuSampleMs = 6.0f;
@@ -4052,9 +4048,9 @@ int main()
 			for (int i = 0; i < 150; ++i)
 				frame(observe);
 			require(directions == std::array{ -1, -1, 1, -1 }, "visible feature edits map FPS, Frame, GPU and CPU colours independently");
-			++summary.flatTimingEpoch;
+			summary.openCompositeTiming = true;
 			frame(observe);
-			require(directions == std::array{ 0, 0, 0, 0 }, "timing source resets discard pending and highlighted changes");
+			require(directions == std::array{ 0, 0, 0, 0 }, "switching VR timing sources discards highlights even when epochs match");
 			frame([&] { directions = FeatureCounterDirections(&otherFeedbackFeature, summary); });
 			require(directions == std::array{ 0, 0, 0, 0 } && g_featureTimingFeedback.feature == &otherFeedbackFeature,
 				"another feature cannot inherit the previous feature's comparison");

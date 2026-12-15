@@ -25,6 +25,7 @@
 #include "State.h"
 #include "Util.h"
 #include "Utils/FeatureProfiling.h"
+#include "Utils/OpenCompositeTiming.h"
 #include "Utils/OpenVRFrameTiming.h"
 #include "Utils/ProfilerTiming.h"
 #include "Utils/UI.h"
@@ -185,6 +186,27 @@ static void CaptureOpenVRGameTiming(ProfilingRenderer::PerformanceTimingSummary&
 	const uint32_t frameCount = summary.frameCount;
 	if (frameCount == 0)
 		return;
+	if (Util::OpenCompositeTiming::IsRuntime()) {
+		auto captured = Util::OpenCompositeTiming::RequestSnapshot(includeSamples);
+		summary.openCompositeTiming = true;
+		summary.vrTimingEpoch = captured.epoch;
+		summary.vrLatestFrameIndex = captured.latestFrameIndex;
+		summary.vrDisplay = captured.display;
+		summary.vrSamples = std::move(captured.samples);
+		summary.frameMs = captured.display.frame.Average();
+		summary.gameGpuMs = captured.display.gpu.Average();
+		summary.gameCpuMs = captured.display.cpu.Average();
+		summary.hasGameGpu = captured.display.gpu.count != 0;
+		summary.hasGameCpu = captured.display.cpu.count != 0;
+		summary.sampleFrameCount = captured.latest.frameIndex;
+		summary.frameSampleMs = captured.latest.frameMs;
+		summary.gameGpuSampleMs = captured.latest.gpuMs;
+		summary.gameCpuSampleMs = captured.latest.cpuMs;
+		summary.hasFrameSample = captured.latest.hasFrame;
+		summary.hasGameGpuSample = captured.latest.hasGpu;
+		summary.hasGameCpuSample = captured.latest.hasCpu;
+		return;
+	}
 	if (cache.lastSampleFrame != 0 && frameCount != cache.lastSampleFrame && frameCount != cache.lastSampleFrame + 1) {
 		cache.cursor.Reset();
 		cache.window = {};
@@ -1555,4 +1577,29 @@ ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CapturePerformanc
 		summary.gpuTotalMs > 0.0f ||
 		summary.cpuTotalMs > 0.0f;
 	return summary;
+}
+
+nlohmann::json ProfilingRenderer::GetFrameTimingDefinitions()
+{
+	using json = nlohmann::json;
+	const bool openCompositeTiming = Util::OpenCompositeTiming::IsRuntime();
+	return {
+		{ "version", openCompositeTiming ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion },
+		{ "source", openCompositeTiming ? "opencomposite_application" : globals::game::isVR ? "steamvr" :
+																							  "flat" },
+		{ "runtime", globals::game::isVR ? "vr" : "flat" },
+		{ "clock", openCompositeTiming ? "steady_clock" : globals::game::isVR ? "openvr_system_time" :
+																				"qpc" },
+		{ "frame", openCompositeTiming ? "steady-clock pose-ready cadence" : globals::game::isVR ? "OpenVR ClientFrameIntervalMs" :
+																								   "game frame cadence" },
+		{ "gpu", openCompositeTiming ? "D3D11 poses-ready to final-eye-submit GPU; excludes OpenXR compositor" : globals::game::isVR ? "OpenVR TotalRenderGpuMs" :
+																																	   "D3D11 whole-frame GPU" },
+		{ "cpu", openCompositeTiming ? "steady-clock poses-ready to final-eye-submit CPU" : globals::game::isVR ? "OpenVR NewFrameReadyMs - NewPosesReadyMs + CompositorRenderCpuMs" :
+																												  "QPC render-to-present CPU" },
+		{ "displayWindowMs", globals::game::isVR ? json(Util::VRFrameTiming::kDisplayWindowSeconds * 1000.0) : json(nullptr) },
+		{ "displayStatistic", globals::game::isVR ? "mean and peak" : "mean of 60 samples" },
+		{ "comparisonStatistic", "mean difference with standard error" },
+		{ "completionLagFrames", openCompositeTiming ? json(nullptr) : json(globals::game::isVR ? Util::VRFrameTiming::kCompletionLagFrames : 0) },
+		{ "gpuCompletion", openCompositeTiming ? "asynchronous timestamp queries; unavailable after 250 ms" : "runtime" },
+	};
 }

@@ -34,7 +34,7 @@ public:
 	static const char* GetFeatureToggleFailureReason(Feature* a_feature);
 	/** Restores temporary profiling when no tuning panel or comparison is active. */
 	static void NotifyOverviewInactive();
-	/** Draws visible-page timing counters without requesting profiler capture; preference is shared across features. */
+	/** Draws inline timings while a supported feature header is visible, without requesting profiler capture. */
 	static void RenderFeaturePerformanceCounters(Feature* a_feature);
 	/** Draws measurement controls and results; null also draws aggregate live counters. */
 	static void RenderMeasurementSuite(Feature* a_feature = nullptr);

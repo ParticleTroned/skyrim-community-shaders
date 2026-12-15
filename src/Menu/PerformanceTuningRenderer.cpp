@@ -46,6 +46,7 @@
 #include "SceneSettingsManager.h"
 #include "ShaderCache.h"
 #include "Utils/Form.h"
+#include "Utils/OpenCompositeTiming.h"
 #include "Utils/RuntimeToggle.h"
 #include "Utils/UI.h"
 #include "Utils/VanityCamera.h"
@@ -236,6 +237,7 @@ namespace
 		std::uint64_t samplePresentId = 0;
 		bool flatTiming = false;
 		bool vrTiming = false;
+		bool openCompositeTiming = false;
 		std::uint64_t vrTimingEpoch = 0;
 		double compositorSystemTime = 0.0;
 		float sceneGpuMs = 0.0f;
@@ -587,6 +589,7 @@ namespace
 		sample.samplePresentId = summary.samplePresentId;
 		sample.flatTiming = summary.flatTiming;
 		sample.vrTiming = summary.vrTiming;
+		sample.openCompositeTiming = summary.openCompositeTiming;
 		sample.vrTimingEpoch = summary.vrTimingEpoch;
 		if (summary.vrTiming && !summary.vrSamples.empty()) {
 			const auto& source = summary.vrSamples.back();
@@ -1115,10 +1118,7 @@ namespace
 				{ "worldspaceName", worldspace ? worldspace->GetName() : "" },
 				{ "weather", globals::game::sky && globals::game::sky->currentWeather ? json(globals::game::sky->currentWeather->GetFormID()) : json(nullptr) },
 				{ "gameHour", globals::game::calendar ? json(globals::game::calendar->GetHour()) : json(nullptr) },
-				{ "timingDefinitions", { { "version", Util::VRFrameTiming::kDefinitionVersion },
-										   { "frame", globals::game::isVR ? "OpenVR ClientFrameIntervalMs" : "game frame cadence" },
-										   { "gpu", globals::game::isVR ? "OpenVR TotalRenderGpuMs" : "D3D11 whole-frame GPU" },
-										   { "cpu", globals::game::isVR ? "OpenVR NewFrameReadyMs - NewPosesReadyMs + CompositorRenderCpuMs" : "QPC render-to-present CPU" } } } };
+				{ "timingDefinitions", ProfilingRenderer::GetFrameTimingDefinitions() } };
 			if (player) {
 				const auto position = player->GetPosition(), rotation = player->GetAngle();
 				context["playerPosition"] = { position.x, position.y, position.z };
@@ -1425,7 +1425,7 @@ namespace
 			scan.captureStarted = now;
 			scan.captureRequestedUtc = PerformanceResults::Timestamp();
 			scan.wholeFrame.Begin(timing);
-			if (timing.vrTiming) {
+			if (timing.vrTiming && !timing.openCompositeTiming) {
 				if (!timing.vrSamples.empty()) {
 					scan.startSteamVrSeconds = timing.vrSamples.back().systemTime;
 					scan.steamVrEpoch = timing.vrTimingEpoch;
@@ -1456,7 +1456,7 @@ namespace
 		}
 		if (progress.state == Profiler::CaptureSessionState::Completed) {
 			scan.captureResolvedUtc = PerformanceResults::Timestamp();
-			if (timing.vrTiming) {
+			if (timing.vrTiming && !timing.openCompositeTiming) {
 				if (timing.vrTimingEpoch == scan.steamVrEpoch && !timing.vrSamples.empty())
 					scan.endSteamVrSeconds = timing.vrSamples.back().systemTime;
 			}
@@ -2238,7 +2238,7 @@ namespace
 	}
 
 	void RenderMetricCounter(const char* label, float value, const char* format, bool valid,
-		float peak = -1.0f, bool compact = false, int direction = 0)
+		float peak = -1.0f, int direction = 0)
 	{
 		ImGui::PushID(label);
 		const SKSE::stl::scope_exit restoreId([] { ImGui::PopID(); });
@@ -2246,9 +2246,9 @@ namespace
 		auto background = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
 		background.w *= MenuUI::SettingsSurfaceOpacityScale;
 		ImGui::PushStyleColor(ImGuiCol_ChildBg, background);
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { font * .4f, compact ? ImGui::GetStyle().FramePadding.y : font * .6f });
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { font * .4f, font * .6f });
 		const SKSE::stl::scope_exit restoreStyle([] { ImGui::PopStyleVar(); ImGui::PopStyleColor(); });
-		const float height = compact ? ImGui::GetFrameHeight() : font * 5.0f + ImGui::GetStyle().ItemSpacing.y * 2;
+		const float height = font * 5.0f + ImGui::GetStyle().ItemSpacing.y * 2;
 		const bool visible = ImGui::BeginChild("##Counter", { 0, height }, ImGuiChildFlags_AlwaysUseWindowPadding,
 			ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 		const SKSE::stl::scope_exit endChild([] { ImGui::EndChild(); });
@@ -2256,23 +2256,6 @@ namespace
 			return;
 		char text[64];
 		std::snprintf(text, sizeof(text), valid ? format : "--", value);
-		if (compact) {
-			const float available = ImGui::GetContentRegionAvail().x;
-			const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
-			const float contentWidth = ImGui::CalcTextSize(label).x + gap + ImGui::CalcTextSize(text).x;
-			const float scale = std::clamp(available / std::max(1.0f, contentWidth), .1f, 1.0f);
-			const float right = ImGui::GetCursorPosX() + available;
-			ImGui::PushFont(ImGui::GetFont(), ImGui::GetStyle().FontSizeBase * scale);
-			const SKSE::stl::scope_exit restoreFont([] { ImGui::PopFont(); });
-			ImGui::TextColored(Util::Color::SecondaryText(), "%s", label);
-			ImGui::SameLine(0, gap * scale);
-			ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), right - ImGui::CalcTextSize(text).x));
-			if (valid)
-				ImGui::TextColored(Util::Color::PerformanceDelta(direction), "%s", text);
-			else
-				ImGui::TextDisabled("%s", text);
-			return;
-		}
 		ImGui::TextColored(Util::Color::SecondaryText(), "%s", label);
 		const float valueY = ImGui::GetCursorPosY();
 		const float textWidth = ImGui::GetFont()->CalcTextSizeA(font * 1.6f, FLT_MAX, 0, text).x;
@@ -2295,9 +2278,93 @@ namespace
 		}
 	}
 
-	float CompactCounterMinimumWidth()
+	constexpr std::array<const char*, 4> timingLabels{ "FPS", "Frame", "GPU", "CPU" };
+	constexpr std::array<const char*, 2> timingValueSlots{ "0000.0", "0000.00" };
+
+	struct InlineTimingLayout
 	{
-		return ImGui::CalcTextSize("Frame  1000.00 ms").x + ImGui::GetFontSize() * 1.4f;
+		std::array<ImVec2, 4> positions{};
+		std::array<ImVec2, 4> sizes{};
+		int columns = 4;
+		bool stacked = false;
+		bool unitsBelow = false;
+		ImVec2 size{};
+	};
+
+	InlineTimingLayout LayoutInlineTimings(float available)
+	{
+		InlineTimingLayout layout;
+		const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+		const float groupGap = ImGui::GetFontSize();
+		const float lineHeight = ImGui::GetTextLineHeight();
+		const float unitWidth = gap + ImGui::CalcTextSize("ms").x;
+		std::array<float, 4> widths{};
+		float fullWidth = groupGap * 3;
+		float stackedWidth = 0;
+		float numberWidth = 0;
+		for (std::size_t i = 0; i < timingLabels.size(); ++i) {
+			const float labelWidth = ImGui::CalcTextSize(timingLabels[i]).x;
+			const float valueWidth = ImGui::CalcTextSize(timingValueSlots[i != 0]).x;
+			widths[i] = labelWidth + gap + valueWidth + (i == 0 ? 0 : unitWidth);
+			fullWidth += widths[i];
+			stackedWidth = std::max({ stackedWidth, labelWidth, valueWidth + unitWidth });
+			numberWidth = std::max({ numberWidth, labelWidth, valueWidth });
+		}
+		if (fullWidth > available) {
+			// Wrapped rows share label, number and unit columns, including the unitless FPS value.
+			widths[0] += unitWidth;
+			widths[0] = widths[2] = std::max(widths[0], widths[2]);
+			widths[1] = widths[3] = std::max(widths[1], widths[3]);
+			layout.columns = widths[0] + groupGap + widths[1] <= available ? 2 : 1;
+			if (layout.columns == 1) {
+				const float width = std::max(widths[0], widths[1]);
+				layout.stacked = width > available;
+				layout.unitsBelow = layout.stacked && stackedWidth > available;
+				widths.fill(layout.unitsBelow ? numberWidth : layout.stacked ? stackedWidth :
+																			   width);
+			}
+		}
+		const int lines = 1 + static_cast<int>(layout.stacked) + static_cast<int>(layout.unitsBelow);
+		const float height = lineHeight * lines + ImGui::GetStyle().ItemSpacing.y * (lines - 1);
+		float x = 0;
+		for (std::size_t i = 0; i < timingLabels.size(); ++i) {
+			if (i % layout.columns == 0)
+				x = 0;
+			const float y = static_cast<float>(i / layout.columns) * (height + ImGui::GetStyle().ItemSpacing.y);
+			layout.positions[i] = { x, y };
+			layout.sizes[i] = { widths[i], height };
+			layout.size.x = std::max(layout.size.x, x + widths[i]);
+			layout.size.y = y + height;
+			x += widths[i] + groupGap;
+		}
+		return layout;
+	}
+
+	void RenderInlineTiming(std::size_t index, float value, bool valid, int direction, const InlineTimingLayout& layout)
+	{
+		valid = valid && std::isfinite(value) && value >= 0.0f;
+		const auto start = ImGui::GetCursorScreenPos();
+		const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+		const float unitWidth = layout.unitsBelow || (index == 0 && layout.columns == 4) ? 0 : gap + ImGui::CalcTextSize("ms").x;
+		ImGui::BeginGroup();
+		const SKSE::stl::scope_exit endGroup([] { ImGui::EndGroup(); });
+		ImGui::TextColored(Util::Color::SecondaryText(), "%s", timingLabels[index]);
+		if (!layout.stacked)
+			ImGui::SameLine(0, gap);
+		char text[64];
+		std::snprintf(text, sizeof(text), valid ? (index == 0 ? "%.1f" : "%.2f") : "--", value);
+		if (valid && index == 0 && std::strlen(text) > std::strlen(timingValueSlots[0]))
+			std::snprintf(text, sizeof(text), "%.0e", value);
+		ImGui::SetCursorScreenPos({ start.x + layout.sizes[index].x - unitWidth - ImGui::CalcTextSize(text).x,
+			ImGui::GetCursorScreenPos().y });
+		ImGui::TextColored(valid ? Util::Color::PerformanceDelta(direction) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", text);
+		if (index != 0) {
+			if (layout.unitsBelow)
+				ImGui::SetCursorScreenPos({ start.x + layout.sizes[index].x - ImGui::CalcTextSize("ms").x, ImGui::GetCursorScreenPos().y });
+			else
+				ImGui::SameLine(0, gap);
+			ImGui::TextColored(Util::Color::SecondaryText(), "ms");
+		}
 	}
 
 	void RenderTopPerformanceCounters(const ProfilingRenderer::PerformanceTimingSummary& summary, bool compact = false,
@@ -2318,17 +2385,30 @@ namespace
 		};
 
 		const float font = ImGui::GetFontSize();
+		const auto origin = ImGui::GetCursorScreenPos();
+		const auto layout = LayoutInlineTimings(ImGui::GetContentRegionAvail().x);
 		ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, { font * .3f, font * .22f });
 		const SKSE::stl::scope_exit restoreStyle([] { ImGui::PopStyleVar(); });
-		const float minimumWidth = CompactCounterMinimumWidth();
-		const int columns = !compact || ImGui::GetContentRegionAvail().x >= minimumWidth * 4 ? 4 :
-		                    ImGui::GetContentRegionAvail().x >= minimumWidth * 2             ? 2 :
-		                                                                                       1;
-		if (!ImGui::BeginTable("##PerformanceTuningTopCounters", columns, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX))
+		if (!compact && !ImGui::BeginTable("##PerformanceTuningTopCounters", 4, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX))
 			return;
-		const SKSE::stl::scope_exit endTable([] { ImGui::EndTable(); });
-		ImGui::TableNextColumn();
-		RenderMetricCounter("FPS", summary.fps, compact ? "%.1f" : "%.0f", summary.fps > 0.0f, -1.0f, compact, directions[0]);
+		const SKSE::stl::scope_exit endLayout([&] {
+			if (compact) {
+				ImGui::SetCursorScreenPos(origin);
+				ImGui::Dummy(layout.size);
+			} else {
+				ImGui::EndTable();
+			}
+		});
+		const auto counter = [&](std::size_t index, float value, bool valid, float peak = -1.0f) {
+			if (compact) {
+				ImGui::SetCursorScreenPos({ origin.x + layout.positions[index].x, origin.y + layout.positions[index].y });
+				RenderInlineTiming(index, value, valid, directions[index], layout);
+			} else {
+				ImGui::TableNextColumn();
+				RenderMetricCounter(timingLabels[index], value, index == 0 ? "%.0f" : "%.2f ms", valid, peak, directions[index]);
+			}
+		};
+		counter(0, summary.fps, summary.fps > 0.0f);
 		tooltip([&] {
 			return fmt::format(
 				"Application frames per second: 1000 divided by the average Frame interval in milliseconds. "
@@ -2336,20 +2416,20 @@ namespace
 				"{}\n-- means no valid frame timing is available.",
 				summary.vrTiming ? "Calculated from the last 1 second of frame timings." : "Calculated from up to 60 recent frame timings.");
 		});
-		ImGui::TableNextColumn();
-		RenderMetricCounter("Frame", summary.frameMs, "%.2f ms", summary.frameMs > 0.0f,
-			summary.vrTiming && stats.frame.count ? stats.frame.peak : -1.0f, compact, directions[1]);
+		counter(1, summary.frameMs, summary.frameMs > 0.0f,
+			summary.vrTiming && stats.frame.count ? stats.frame.peak : -1.0f);
 		tooltip([&] {
 			return fmt::format(
 				"Application frame interval in milliseconds. CPU and GPU work can overlap; their timings are not added to obtain Frame.\n\n"
 				"{}\n-- means no valid timing is available.",
 				averagingDetails);
 		});
-		ImGui::TableNextColumn();
-		RenderMetricCounter("GPU", displayGpuMs, "%.2f ms", hasDisplayGpu,
-			summary.vrTiming && stats.gpu.count ? stats.gpu.peak : -1.0f, compact, directions[2]);
+		counter(2, displayGpuMs, hasDisplayGpu,
+			summary.vrTiming && stats.gpu.count ? stats.gpu.peak : -1.0f);
 		tooltip([&] {
-			const std::string details = summary.vrTiming ? fmt::format(
+			const std::string details = summary.openCompositeTiming ?
+			                                "OpenComposite application GPU interval measured with D3D11 timestamps, from poses ready to the final eye submission. Includes CSX rendering; excludes OpenXR compositor work. Invalid or pending queries are unavailable." :
+			                            summary.vrTiming ? fmt::format(
 															   "SteamVR total GPU interval, including application and compositor work.\nScene GPU: {}\n"
 															   "Total GPU peak: {}\nfpsVR displays a peak over its refresh interval.",
 															   stats.sceneGpu.count ? fmt::format("{:.2f} ms average / {:.2f} ms peak", stats.sceneGpu.Average(), stats.sceneGpu.peak) : "unavailable",
@@ -2357,11 +2437,12 @@ namespace
 			                                               "Whole-frame D3D11 GPU timing. Requires active profiling on SE/AE; unavailable with the D3D12 frame-generation path.";
 			return fmt::format("{}\n\n{}\n-- means no valid timing is available.", details, averagingDetails);
 		});
-		ImGui::TableNextColumn();
-		RenderMetricCounter("CPU", displayCpuMs, "%.2f ms", hasDisplayCpu,
-			summary.vrTiming && stats.cpu.count ? stats.cpu.peak : -1.0f, compact, directions[3]);
+		counter(3, displayCpuMs, hasDisplayCpu,
+			summary.vrTiming && stats.cpu.count ? stats.cpu.peak : -1.0f);
 		tooltip([&] {
-			const std::string details = summary.vrTiming ? fmt::format(
+			const std::string details = summary.openCompositeTiming ?
+			                                "OpenComposite elapsed CPU time from poses ready to the final eye submission. Excludes pose waiting and the final OpenXR submission wait; does not measure all CPU threads." :
+			                            summary.vrTiming ? fmt::format(
 															   "Poses ready to submission, plus compositor CPU time. Excludes pose waiting; does not measure all CPU threads.\n"
 															   "Pose wait: {}\nfpsVR displays the peak over its refresh interval.",
 															   stats.poseWait.count ? fmt::format("{:.2f} ms average / {:.2f} ms peak", stats.poseWait.Average(), stats.poseWait.peak) : "unavailable") :
@@ -2384,6 +2465,7 @@ namespace
 		std::uint64_t epoch = 0;
 		int lastDrawFrame = -1;
 		bool vr = false;
+		bool openComposite = false;
 	};
 	FeatureTimingFeedbackState g_featureTimingFeedback;
 
@@ -2392,11 +2474,12 @@ namespace
 		auto& state = g_featureTimingFeedback;
 		const int frame = ImGui::GetFrameCount();
 		const auto epoch = summary.vrTiming ? summary.vrTimingEpoch : summary.flatTimingEpoch;
-		if (state.feature != feature || state.vr != summary.vrTiming || state.epoch != epoch ||
+		if (state.feature != feature || state.vr != summary.vrTiming || state.openComposite != summary.openCompositeTiming || state.epoch != epoch ||
 			(state.lastDrawFrame != frame && state.lastDrawFrame != frame - 1))
 			state = {};
 		state.feature = feature;
 		state.vr = summary.vrTiming;
+		state.openComposite = summary.openCompositeTiming;
 		state.epoch = epoch;
 		state.lastDrawFrame = frame;
 		const auto frameIdentity = summary.vrTiming ? summary.sampleFrameCount : summary.frameCount;
@@ -2409,7 +2492,7 @@ namespace
 
 	void RecordFeatureTimingEdit(Feature* feature)
 	{
-		if (globals::menu && globals::menu->IsEnabled && globals::menu->GetSettings().ShowFeaturePerformanceCounters &&
+		if (globals::menu && globals::menu->IsEnabled &&
 			g_featureTimingFeedback.feature == feature && ImGui::GetCurrentContext())
 			g_featureTimingFeedback.feedback.Changed(ImGui::GetTime());
 	}
@@ -2953,7 +3036,9 @@ namespace
 		auto* feature = FindFeatureByShortName(shortName);
 		return {
 			{ "feature", shortName },
-			{ "timingDefinitionVersion", Util::VRFrameTiming::kDefinitionVersion },
+			{ "timingDefinitionVersion", Util::OpenCompositeTiming::IsRuntime() ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion },
+			{ "timingSource", Util::OpenCompositeTiming::IsRuntime() ? "opencomposite_application" : globals::game::isVR ? "steamvr" :
+																														   "flat" },
 			{ "displayName", feature ? json(feature->GetDisplayName()) : json(nullptr) },
 			{ "owner", state.devBenchOwned ? "devbench_feature_cost" : "ui" },
 			{ "relativeTo", feature ? GetFeatureCostComparisonLabel(feature) : "Off" },
@@ -2997,7 +3082,9 @@ namespace
 		return {
 			{ "profile", UpscalingCostSweepProfileJson(result) },
 			{ "relativeTo", "none" },
-			{ "timingDefinitionVersion", Util::VRFrameTiming::kDefinitionVersion },
+			{ "timingDefinitionVersion", Util::OpenCompositeTiming::IsRuntime() ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion },
+			{ "timingSource", Util::OpenCompositeTiming::IsRuntime() ? "opencomposite_application" : globals::game::isVR ? "steamvr" :
+																														   "flat" },
 			{ "game", FeatureCostMetricDeltaJson(result.delta.frame, "ms") },
 			{ "fps", FeatureCostMetricDeltaJson(result.delta.fps, "fps") },
 			{ "gpu", FeatureCostMetricDeltaJson(result.delta.gameGpu, "ms") },
@@ -3097,9 +3184,15 @@ namespace
 	void AppendTimingSource(json& timing, const FeatureCostTraceSample& sample)
 	{
 		if (sample.vrTiming) {
-			timing["timingDefinitionVersion"] = Util::VRFrameTiming::kDefinitionVersion;
-			timing["compositorFrameIndex"] = sample.compositorSystemTime > 0.0 ? json(sample.sampleFrameCount) : json(nullptr);
-			timing["compositorSystemTimeSeconds"] = sample.compositorSystemTime > 0.0 ? json(sample.compositorSystemTime) : json(nullptr);
+			timing["timingSource"] = sample.openCompositeTiming ? "opencomposite_application" : "steamvr";
+			timing["timingClock"] = sample.openCompositeTiming ? "steady_clock" : "openvr_system_time";
+			timing["timingDefinitionVersion"] = sample.openCompositeTiming ? Util::OpenCompositeTiming::kDefinitionVersion : Util::VRFrameTiming::kDefinitionVersion;
+			timing["compositorFrameIndex"] = !sample.openCompositeTiming && sample.compositorSystemTime > 0.0 ? json(sample.sampleFrameCount) : json(nullptr);
+			timing["compositorSystemTimeSeconds"] = !sample.openCompositeTiming && sample.compositorSystemTime > 0.0 ? json(sample.compositorSystemTime) : json(nullptr);
+			if (sample.openCompositeTiming) {
+				timing["poseCycleIndex"] = sample.compositorSystemTime > 0.0 ? json(sample.sampleFrameCount) : json(nullptr);
+				timing["steadyTimeSeconds"] = sample.compositorSystemTime > 0.0 ? json(sample.compositorSystemTime) : json(nullptr);
+			}
 			timing["timingEpoch"] = sample.vrTimingEpoch;
 			timing["sceneGpuMs"] = sample.hasSceneGpu ? json(sample.sceneGpuMs) : json(nullptr);
 			timing["poseWaitMs"] = sample.hasPoseWait ? json(sample.poseWaitMs) : json(nullptr);
@@ -3254,17 +3347,7 @@ namespace
 		const auto readiness = CaptureUpscalingCostSweepReadiness(currentTime);
 		const auto& fidelityFX = Upscaling::fidelityFX;
 		json response = json::object();
-		response["metricDefinitions"] = {
-			{ "version", Util::VRFrameTiming::kDefinitionVersion },
-			{ "runtime", globals::game::isVR ? "vr" : "flat" },
-			{ "frame", globals::game::isVR ? "OpenVR ClientFrameIntervalMs" : "game frame cadence" },
-			{ "gpu", globals::game::isVR ? "OpenVR TotalRenderGpuMs" : "D3D11 whole-frame GPU" },
-			{ "cpu", globals::game::isVR ? "OpenVR NewFrameReadyMs - NewPosesReadyMs + CompositorRenderCpuMs" : "QPC render-to-present CPU" },
-			{ "displayWindowMs", globals::game::isVR ? json(Util::VRFrameTiming::kDisplayWindowSeconds * 1000.0) : json(nullptr) },
-			{ "displayStatistic", globals::game::isVR ? "mean and peak" : "mean of 60 samples" },
-			{ "comparisonStatistic", "mean difference with standard error" },
-			{ "completionLagFrames", globals::game::isVR ? Util::VRFrameTiming::kCompletionLagFrames : 0 },
-		};
+		response["metricDefinitions"] = ProfilingRenderer::GetFrameTimingDefinitions();
 		response["active"] = PerformanceTuningRenderer::HasActiveMeasurements();
 		response["quickScan"] = QuickScanStatus();
 		response["featureBatch"] = {
@@ -3587,7 +3670,7 @@ namespace
 			ImGui::TableSetupColumn("Feature (in game toggle)", ImGuiTableColumnFlags_WidthStretch, 2.0f);
 			ImGui::TableSetupColumn("Frame (%)");
 			ImGui::TableSetupColumn(globals::game::isVR ? "VR CPU (%)" : "CPU (%)");
-			ImGui::TableSetupColumn(globals::game::isVR ? "VR GPU total (%)" : "GPU (%)");
+			ImGui::TableSetupColumn(globals::game::isVR ? "VR GPU (%)" : "GPU (%)");
 			ImGui::TableSetupColumn("FPS loss (%)");
 			RenderMeasurementTableHeaders();
 			for (auto* feature : features) {
@@ -3659,43 +3742,13 @@ void PerformanceTuningRenderer::RenderFeaturePerformanceCounters(Feature* a_feat
 {
 	if (!globals::menu || !globals::menu->IsEnabled || !a_feature || !a_feature->loaded || !a_feature->SupportsPerformanceCostMeasurement())
 		return;
-	const float width = ImGui::GetContentRegionAvail().x;
-	const float toggleWidth = Util::Widgets::CheckboxSize() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Live timings").x;
-	const float counterWidth = CompactCounterMinimumWidth();
-	const bool inlineToggle = width >= counterWidth * 4 + toggleWidth + ImGui::GetStyle().ItemSpacing.x;
-	if (!ImGui::BeginTable("##FeatureLiveTimings", inlineToggle ? 2 : 1, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_NoPadOuterX))
-		return;
-	const SKSE::stl::scope_exit endTable([] { ImGui::EndTable(); });
-	ImGui::TableSetupColumn("Counters", ImGuiTableColumnFlags_WidthStretch);
-	if (inlineToggle)
-		ImGui::TableSetupColumn("Visibility", ImGuiTableColumnFlags_WidthFixed, toggleWidth);
-	ImGui::TableNextRow();
-	ImGui::TableSetColumnIndex(inlineToggle ? 1 : 0);
-	bool show = globals::menu->GetSettings().ShowFeaturePerformanceCounters;
-	{
-		auto disabled = Util::DisableGuard(!globals::state || globals::state->IsPersistentMutationBlocked() ||
-										   BlocksSettingsInteraction() || ABTestingManager::GetSingleton()->IsEnabled());
-		if (Util::Widgets::Checkbox("Live timings", &show))
-			globals::menu->SetUIPreferences({ { "Menu", { { "ShowFeaturePerformanceCounters", show } } } });
-	}
-	Util::AddTooltip(
-		"Show whole-game FPS and frame, GPU and CPU timings across supported feature tabs. "
-		"This preference applies to every feature. Sampling stops when this page is hidden or the menu closes. "
-		"VR timings work with profiling off; SE/AE CPU and GPU timings require active profiling. "
-		"After an edit, significant improvements briefly turn green and regressions magenta. "
-		"This compares recent live samples; scene changes can also affect the result.");
-	if (!globals::menu->GetSettings().ShowFeaturePerformanceCounters) {
-		g_featureTimingFeedback = {};
-		return;
-	}
-	if (!inlineToggle)
-		ImGui::TableNextRow();
-	ImGui::TableSetColumnIndex(0);
-	if (ImGui::IsRectVisible({ ImGui::GetContentRegionAvail().x, ImGui::GetFrameHeight() })) {
+	const auto size = LayoutInlineTimings(ImGui::GetContentRegionAvail().x).size;
+	if (ImGui::IsRectVisible(size)) {
 		const auto summary = ProfilingRenderer::CaptureFrameTimingSummary(false, false);
 		RenderTopPerformanceCounters(summary, true, FeatureCounterDirections(a_feature, summary));
 	} else {
 		g_featureTimingFeedback = {};
+		ImGui::Dummy(size);
 	}
 }
 

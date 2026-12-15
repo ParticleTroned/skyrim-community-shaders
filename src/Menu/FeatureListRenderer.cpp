@@ -1519,7 +1519,7 @@ void FeatureListRenderer::DrawMenuVisitor::RenderFeatureHeader(Feature* feat, bo
 	if (status.needsAttention && !status.message.empty())
 		MenuUI::PageNotice(status.message, status.pendingChange ? MenuUI::NoticeKind::Pending : MenuUI::NoticeKind::Unavailable);
 	if (isLoaded && !isDisabled) {
-		MenuFonts::FontRoleGuard subtextGuard(Menu::FontRole::Subtext);
+		MenuFonts::FontRoleGuard bodyGuard(Menu::FontRole::Body);
 		PerformanceTuningRenderer::RenderFeaturePerformanceCounters(feat);
 	}
 }

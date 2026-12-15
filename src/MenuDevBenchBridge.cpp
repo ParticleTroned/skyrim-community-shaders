@@ -1332,7 +1332,6 @@ namespace
 					{ "pending", menu->HasPendingUIPreferences() },
 					{ "message", menu->GetSettingsSaveMessage() }, { "saveError", menu->IsSettingsSaveMessageError() },
 					{ "uiPreferences", { { "Menu", { { "SkipConstraintWarning", menu->GetSettings().SkipConstraintWarning },
-													   { "ShowFeaturePerformanceCounters", menu->GetSettings().ShowFeaturePerformanceCounters },
 													   { "SkipClearCacheConfirmation", menu->GetSettings().SkipClearCacheConfirmation } } },
 										   { "Performance Overlay", { { "ShowInOverlay", globals::features::performanceOverlay.settings.ShowInOverlay } } } } } };
 			});
@@ -1839,8 +1838,8 @@ namespace MenuDevBenchBridge
 			const json preferenceSchema{
 				{ "type", "object" }, { "additionalProperties", false }, { "minProperties", 1 },
 				{ "properties", { { "Menu", { { "type", "object" }, { "additionalProperties", false }, { "minProperties", 1 },
-												{ "properties", { { "SkipConstraintWarning", { { "type", "boolean" } } }, { "SkipClearCacheConfirmation", { { "type", "boolean" } } },
-																	{ "ShowFeaturePerformanceCounters", { { "type", "boolean" }, { "description", "Show compact whole-game timings in supported feature headers while visible. Defaults to true; does not enable profiling." } } } } } } },
+												{ "properties", { { "SkipConstraintWarning", { { "type", "boolean" } } },
+																	{ "SkipClearCacheConfirmation", { { "type", "boolean" } } } } } } },
 									{ "Performance Overlay", { { "type", "object" }, { "additionalProperties", false }, { "minProperties", 1 },
 																 { "properties", { { "ShowInOverlay", { { "type", "boolean" } } } } } } } } }
 			};
@@ -1851,9 +1850,9 @@ namespace MenuDevBenchBridge
 			document["outputSchema"]["properties"]["message"] = { { "type", "string" } };
 			document["description"] = document["description"].get<std::string>() +
 			                          " ui_preferences reads the independently saved UI flags. Optional uiPreferences patches only Menu.SkipConstraintWarning, "
-			                          "Menu.SkipClearCacheConfirmation, Menu.ShowFeaturePerformanceCounters and Performance Overlay.ShowInOverlay booleans. "
-			                          "Feature counters show whole-game FPS, Frame, GPU and CPU across supported feature tabs, without requesting profiler capture. "
-			                          "VR uses SteamVR timings even with profiling off; SE/AE CPU/GPU require active profiling and are unavailable on the D3D12 frame-generation path. "
+			                          "Menu.SkipClearCacheConfirmation and Performance Overlay.ShowInOverlay booleans. "
+			                          "Feature headers always show inline whole-game FPS, Frame, GPU and CPU in the existing body font while visible, without requesting profiler capture. "
+			                          "VR timings work with profiling off: SteamVR supplies completed timing history; OpenComposite/Unleashed uses observed pose cycles and measured D3D11 application GPU timestamps, excluding the OpenXR compositor. SE/AE CPU/GPU require active profiling and are unavailable on the D3D12 frame-generation path. "
 			                          "Hidden pages and closed menus do not poll for these counters; independent measurements retain their existing lifetime. "
 			                          "Visible feature edits trigger passive timing feedback: significant improvements turn green and regressions magenta for five seconds. "
 			                          "Feedback uses unique live samples, a one-second settling period and the tuning significance rule plus 2%/0.1 ms minimum changes; it is not a controlled cost measurement. "
@@ -2264,7 +2263,11 @@ namespace MenuDevBenchBridge
 		logger::info("MenuDevBenchBridge: registered communityshaders.menu with devbench build {}", devBench->GetBuildNumber());
 	}
 
-	bool IsBuilt() { return true; }
+	bool
+	IsBuilt()
+	{
+		return true;
+	}
 	bool IsRegistered() { return g_registered.load(std::memory_order_acquire); }
 }
 

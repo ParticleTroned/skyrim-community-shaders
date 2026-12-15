@@ -51,6 +51,8 @@ public:
 	/** Starts the closed-menu phase after the settings window has closed. */
 	static void NotifyMenuClosed();
 	static bool HasActiveMeasurements();
+	/** Passive manual recording permits settings edits; exclusive or foreign captures retain ownership. */
+	static bool BlocksSettingsInteraction();
 	/** True only for tuning measurements that present a closed-menu progress overlay. */
 	static bool HasClosedMenuMeasurement();
 	/** True when a tuning or externally owned comparison keeps the menu closed. */

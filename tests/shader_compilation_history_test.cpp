@@ -83,6 +83,7 @@ namespace SIE
 	{
 		bool current = true;
 		std::size_t id = 1;
+		mutable std::shared_ptr<void> diagnosticJob;
 		std::size_t GetId() const { return id; }
 		std::string GetString() const { return std::to_string(id); }
 		bool operator<(const ShaderCompilationTask& a_other) const { return id < a_other.id; }

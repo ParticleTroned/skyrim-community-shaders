@@ -557,7 +557,7 @@ namespace MenuUI
 			ImGui::Indent(contentLeftPadding);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		if (contentVisible)
-			devBenchViewport.emplace(pageId, selected, !PerformanceTuningRenderer::HasActiveMeasurements());
+			devBenchViewport.emplace(pageId, selected, !PerformanceTuningRenderer::BlocksSettingsInteraction());
 #endif
 		if (contentVisible && selected == "performance")
 			PerformancePage::DrawSaveChoice(activeFeature, performanceActionRightEdge);

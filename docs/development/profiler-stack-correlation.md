@@ -1,5 +1,14 @@
 # Correlating stutter recordings with CPU stacks
 
+Enable **Record stutters** before changing feature settings. Shader-event
+recording starts immediately and continues while navigating CSX pages;
+gameplay stutter detection runs only while CSX menus are closed. The shared
+menu warning explains this behavior, notes profiling overhead and provides
+**Stop recording**. Changing recording thresholds finalizes the current
+file and resumes recording once it is saved. Exclusive performance tests
+and captures owned by other tools still lock settings and cannot overlap
+this manual recording.
+
 The stutter journal records NR CPU phases and existing fence waits, and
 separately records the shadow-data map, copy, unmap and bind durations.
 These are CPU wall times, including driver calls and waits. They overlap

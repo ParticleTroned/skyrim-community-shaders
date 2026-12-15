@@ -138,7 +138,7 @@ namespace MenuUI
 	{
 		if (action == GlobalSettingsAction::None)
 			return nullptr;
-		if (PerformanceTuningRenderer::HasActiveMeasurements())
+		if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 			return "Finish or cancel the performance comparison before changing settings or clearing shaders.";
 		if (globals::state->IsPersistentMutationBlocked())
 			return "Wait for the current game save or load to finish before changing settings.";

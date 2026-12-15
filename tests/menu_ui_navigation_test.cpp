@@ -91,7 +91,9 @@ struct FeatureListRenderer
 struct PerformanceTuningRenderer
 {
 	static inline bool busy = false;
-	static bool HasActiveMeasurements() { return busy; }
+	static inline bool manualRecording = false;
+	static bool HasActiveMeasurements() { return busy || manualRecording; }
+	static bool BlocksSettingsInteraction() { return busy; }
 };
 namespace globals
 {
@@ -242,6 +244,11 @@ try {
 	PerformanceTuningRenderer::busy = true;
 	require(!Execute("open_feature", "Settings", "overview").value("ok", false), "measurements retain exclusive navigation ownership");
 	PerformanceTuningRenderer::busy = false;
+	PerformanceTuningRenderer::manualRecording = true;
+	require(Execute("open_feature", "Settings", "overview").value("ok", false) &&
+				Execute("open_feature", "DevTools", "overview").value("ok", false),
+		"manual recording permits navigation between settings and recording controls");
+	PerformanceTuningRenderer::manualRecording = false;
 	ImGui::popupOpen = true;
 	require(!Execute("open_feature", "Settings", "overview").value("ok", false), "dialogs retain navigation ownership");
 	ImGui::popupOpen = false;

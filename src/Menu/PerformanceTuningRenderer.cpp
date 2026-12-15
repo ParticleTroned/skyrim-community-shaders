@@ -2703,7 +2703,7 @@ namespace
 		};
 		if (!feature || !feature->loaded || !feature->SupportsPerformanceProfileToggle())
 			return reject("This feature is unavailable for runtime toggling.");
-		if (PerformanceTuningRenderer::HasActiveMeasurements())
+		if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 			return reject("Finish the active measurement before changing feature settings.");
 		if (Util::IsRuntimeToggleBlocked(globals::state))
 			return reject("Load a game and finish loading or saving before changing feature settings.");
@@ -3313,7 +3313,7 @@ void PerformanceTuningRenderer::RenderFeatureEnabledControl(Feature* a_feature, 
 	const bool supported = a_feature->SupportsPerformanceCostMeasurement();
 	bool enabled = supported ? a_feature->IsPerformanceToggleEnabled() : a_feature->loaded;
 	const auto* reason = GetFeatureToggleBlockReason(a_feature);
-	const bool busy = HasActiveMeasurements();
+	const bool busy = BlocksSettingsInteraction();
 	{
 		auto guard = Util::DisableGuard(!a_feature->loaded || !supported || reason || busy);
 		if (Util::Widgets::Checkbox("Enabled", &enabled)) {
@@ -3439,7 +3439,7 @@ void PerformanceTuningRenderer::Render()
 		MenuUI::PerformancePage::DrawSaveChoice();
 		const char* modes[] = { "Compare", "Quick scan all features", "Saved results" };
 		{
-			const bool busy = HasActiveMeasurements();
+			const bool busy = BlocksSettingsInteraction();
 			const auto disabled = Util::DisableGuard(busy);
 			if (!busy)
 				MenuUI::SettingsSearch::SelectNavigationChoice("Tuning mode", tuningView, modes, 3);
@@ -3597,7 +3597,7 @@ void PerformanceTuningRenderer::NotifyFeatureSettingsChanged(Feature* a_feature)
 		FinishQuickScan(PerformanceQuickScan::Phase::Failed, "Feature settings changed during the quick scan.");
 	if (a_feature)
 		g_quickScan.rows.clear();
-	if (!a_feature || HasActiveMeasurements())
+	if (!a_feature || BlocksSettingsInteraction())
 		return;
 	InvalidateFeatureCostResults();
 }
@@ -3836,7 +3836,7 @@ void PerformanceTuningRenderer::NotifyConfigurationChanging()
 	ABComparisonRunner::Get().ConfigurationReplacing();
 #endif
 	// Restore owned state before a replacement configuration can take ownership.
-	if (HasActiveMeasurements())
+	if (BlocksSettingsInteraction())
 		CancelActiveMeasurements();
 	g_quickScan = {};
 	g_costMeasurementStates.clear();
@@ -3917,6 +3917,12 @@ bool PerformanceTuningRenderer::HasActiveMeasurements()
 	if (globals::profiler && globals::profiler->HasFrameObserver())
 		return true;
 	return HasExclusiveMeasurement();
+}
+
+bool PerformanceTuningRenderer::BlocksSettingsInteraction()
+{
+	return HasExclusiveMeasurement() || (globals::profiler && globals::profiler->HasFrameObserver() &&
+											!MenuUI::ProfilerRecordingUI::OwnsFrameObserver());
 }
 
 bool PerformanceTuningRenderer::HasExclusiveMeasurement()
@@ -4044,7 +4050,7 @@ nlohmann::json PerformanceTuningRenderer::SetApiFeatureEnabled(std::string_view 
 {
 	json response = { { "action", "set_feature_enabled" }, { "accepted", false }, { "feature", a_featureShortName } };
 	auto* feature = FindFeatureByShortName(a_featureShortName);
-	if (HasActiveMeasurements())
+	if (BlocksSettingsInteraction())
 		response["errorCode"] = "measurement_busy";
 	else if (!feature || !feature->loaded || !feature->SupportsPerformanceCostMeasurement())
 		response["errorCode"] = "feature_unavailable";

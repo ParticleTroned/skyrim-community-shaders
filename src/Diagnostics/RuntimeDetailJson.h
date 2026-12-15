@@ -7,14 +7,26 @@
 
 namespace CSX::ProfilerRecording::RuntimeDetail
 {
-	inline constexpr const char* Coverage = "Recording-only CPU wall phases including driver calls and waits. NR executions retain source frame, route and generation; retries and multiple routes remain separate. Phase durations overlap enclosing profiler passes; fence waits overlap command begin or retirement. GPU inference is reported separately in externalGpu and must not be added to D3D11 pass totals. Missing phases and incomplete wait totals are null, not zero. Wait counts and retained samples remain partial when cpuWaitComplete is false. Shadow phases cover the existing WRITE_DISCARD upload, not shadow rendering. No extra GPU waits or stack sampling are introduced.";
+	inline constexpr const char* Coverage = "Recording-only CPU wall phases including driver calls and waits. NR executions retain source frame, route and generation; retries and multiple routes remain separate. Phase durations overlap enclosing profiler passes; fence waits overlap command begin or retirement. GPU inference is reported separately in externalGpu and must not be added to D3D11 pass totals. Missing phases and incomplete wait totals are null, not zero. Wait counts and retained samples remain partial when cpuWaitComplete is false. Shadow phases cover the existing WRITE_DISCARD upload, not shadow rendering. Standalone shaderPreparation records synchronous requests on the recorder thread, with totals and full permutation inputs for each request, bounded to 128 records and 256 KiB of metadata per frame. Oversized raw inputs are rejected before metadata copying. Overflow retains slower requests when capacity permits; omittedRequests and permutationDetailsComplete expose incomplete inventories. Elapsed time includes cache lookup, preprocessing, source/error handling, bytecode consumption and persistence; compiler and consumer phases are subsets. Compiler callbacks can fail before FXC runs. Consumers include D3D shader creation, input layouts or validation. bytecodeSource identifies the last attempted source; retries remain in call/rejection counts. defines uses the cache length-prefixed macro encoding. Worker compilation is recorded separately in shader_job events; ordinary profiling alone does not enable collection. No extra GPU waits or stack sampling are introduced.";
+	inline nlohmann::json ShaderJson(const ShaderPreparation& shader)
+	{
+		using Json = nlohmann::json;
+		Json phases = Json::object();
+		for (std::size_t j = 0; j < ShaderPreparationPhaseNames.size(); ++j)
+			phases[ShaderPreparationPhaseNames[j]] = shader.cpuMs[j] ? Json(*shader.cpuMs[j]) : Json(nullptr);
+		return { { "ordinal", shader.ordinal }, { "source", shader.source }, { "profile", shader.profile }, { "entryPoint", shader.entryPoint },
+			{ "defines", shader.defines }, { "flags", shader.flags }, { "inputContract", shader.inputContract }, { "bytecodeSource", shader.bytecodeSource },
+			{ "compilerCalls", shader.compilerCalls }, { "consumerCalls", shader.consumerCalls }, { "consumerRejections", shader.consumerRejections },
+			{ "completedNormally", shader.completed }, { "succeeded", shader.succeeded }, { "elapsedMs", shader.elapsedMs }, { "cpuPhasesMs", std::move(phases) },
+			{ "metadataFailed", shader.metadataFailed } };
+	}
 	inline nlohmann::json ToJson(const std::shared_ptr<const Frame>& frame)
 	{
 		using Json = nlohmann::json;
 		if (!frame)
 			return { { "available", false }, { "publicationFailures", Buffer::publicationFailures.load(std::memory_order_relaxed) } };
 		const auto milliseconds = [](const std::optional<std::uint64_t>& value) -> Json { return value ? Json(*value / 1000.0) : Json(nullptr); };
-		Json executions = Json::array(), uploads = Json::array();
+		Json executions = Json::array(), uploads = Json::array(), shaders = Json::array();
 		for (std::size_t i = 0; i < frame->executionCount; ++i) {
 			const auto& execution = frame->executions[i];
 			if (!execution)
@@ -56,8 +68,17 @@ namespace CSX::ProfilerRecording::RuntimeDetail
 			uploads.push_back({ { "bytes", upload.bytes }, { "mapType", "WRITE_DISCARD" }, { "mapResult", upload.mapResult ? Json(*upload.mapResult) : Json(nullptr) },
 				{ "completedNormally", upload.completed }, { "cpuPhasesMs", std::move(phases) } });
 		}
+		bool shaderMetadataComplete = frame->shaderPreparationCount == frame->shaderPreparations.size();
+		for (const auto& shader : frame->shaderPreparations) {
+			shaderMetadataComplete = shaderMetadataComplete && !shader.metadataFailed;
+			shaders.push_back(ShaderJson(shader));
+		}
 		return { { "available", true }, { "frame", frame->frame }, { "generation", frame->generation },
 			{ "nrExecutions", std::move(executions) }, { "shadowUploads", std::move(uploads) }, { "omittedExecutions", frame->omittedExecutions },
+			{ "shaderPreparation", { { "requests", frame->shaderPreparationCount }, { "failures", frame->shaderPreparationFailures },
+									   { "elapsedMs", frame->shaderPreparationMs }, { "compilerCalls", frame->shaderCompilerCalls }, { "compilerMs", frame->shaderCompilerMs },
+									   { "consumerCalls", frame->shaderConsumerCalls }, { "bytecodeConsumerMs", frame->shaderConsumerMs }, { "requestsDetail", std::move(shaders) },
+									   { "permutationDetailsComplete", shaderMetadataComplete }, { "omittedRequests", frame->shaderPreparationCount - frame->shaderPreparations.size() } } },
 			{ "omittedShadowUploads", frame->omittedShadowUploads }, { "allocationFailures", frame->allocationFailures }, { "otherThreadObservations", frame->otherThreadObservations } };
 	}
 }

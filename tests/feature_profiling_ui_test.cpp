@@ -1,3 +1,5 @@
+#include "Diagnostics/CullingDetailJson.h"
+#include "Diagnostics/GrassUploadDetailJson.h"
 #include "Menu/SettingsPage.h"
 #include "Profiler.h"
 #include "Utils/FeatureProfiling.h"
@@ -92,6 +94,7 @@ struct Feature
 struct PerformanceTuningRenderer
 {
 	static bool HasActiveMeasurements() { return false; }
+	static bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 	static const char* GetFeatureToggleFailureReason(Feature*) { return nullptr; }
 	static inline std::map<std::string, ImRect> switches;
 	static inline std::map<std::string, ImGuiID> ids;

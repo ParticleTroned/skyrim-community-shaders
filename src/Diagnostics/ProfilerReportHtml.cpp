@@ -133,6 +133,58 @@ namespace CSX::ProfilerRecording::Report
 			}
 			return text + "</tr>";
 		}
+		std::string ShaderJobs(const Model& model, std::stop_token stop)
+		{
+			if (!model.shaderEvents)
+				return {};
+			std::string text = "<section><h2>Background shader preparation</h2><p>Worker wall time is separate from frame time and never triggers an incident. Overlap with a stutter is correlation, not proof of contention. Preparation includes cache and shared-compile waits; compiler and D3D consumer phases are subsets. Render-thread activation is not measured here.</p><p>The first 128 observed jobs and at most 512 KiB of inputs are shown. Omitted HTML events: " + std::to_string(model.omittedShaderEvents) + ". Missing terminal events can mean unfinished work or dropped records; stopping recording does not cancel shader work. See the JSONL and counters for coverage.</p><pre>" + Escape(Field(model.footer, "asyncShaderDetail").dump(2)) + "</pre>";
+			for (const auto& job : model.shaderJobs) {
+				if (stop.stop_requested())
+					throw std::runtime_error("HTML shader report generation cancelled during shutdown.");
+				const auto& result = Field(job, "result");
+				text += "<details><summary>Job " + Value(Field(job, "job")) + " · " + Value(Field(job, "origin")) + " · " + Value(Field(job, "state")) + " · " + Ms(Field(result, "elapsedMs")) + "</summary>";
+				const auto started = Number(Field(job, "startQpc")), queued = Number(Field(job, "queuedQpc")), ended = Number(Field(job, "endQpc"));
+				text += "<p>Queue wait: " + (started && queued && *started >= *queued ? Ms((*started - *queued) * 1000.0 / model.frequency) : "Unavailable") + "; worker thread: " + Value(Field(job, "threadId")) + ".";
+				if (started && ended) {
+					text += " Overlapping incident windows:";
+					bool overlap = false;
+					for (const auto& incident : model.incidents)
+						if (*started <= incident.last && *ended >= incident.first) {
+							text += " " + std::to_string(incident.id);
+							overlap = true;
+						}
+					if (!overlap)
+						text += " none";
+					text += ".";
+				}
+				text += "</p><pre>" + Escape(job.dump(2)) + "</pre></details>";
+			}
+			return text + "</section>";
+		}
+		std::string ShaderPreparation(const Json& detail)
+		{
+			if (detail.is_null())
+				return {};
+			if (detail.contains("omitted"))
+				return "<p>" + Value(detail["omitted"]) + " Frame " + Value(detail["frame"]) + "</p>";
+			const auto& work = Field(detail, "work");
+			std::string text = "<details open><summary>Standalone shader preparation — frame " + Value(Field(detail, "frame")) +
+			                   "</summary><p>Largest observed preparation time in this incident: " + Ms(Field(work, "elapsedMs")) +
+			                   "; requests: " + Value(Field(work, "requests")) + "; failures: " + Value(Field(work, "failures")) +
+			                   ". Compiler callbacks: " + Value(Field(work, "compilerCalls")) + " (" + Ms(Field(work, "compilerMs")) +
+			                   "); bytecode consumers: " + Ms(Field(work, "bytecodeConsumerMs")) + ".</p>" +
+			                   "<p>Recorder-thread CPU wall time, including standalone cache lookup and persistence. Compiler callbacks include source/error handling; a failed callback does not prove FXC ran. Bytecode consumers include D3D shader creation, input layouts or validation. Phases are part of preparation time and may overlap enclosing passes. Background compilation is shown separately in this report. This is a correlation with the incident, not proof of its cause.</p>" +
+			                   "<div class=\"scroll\"><table><thead><tr><th>Shader / entry / profile</th><th>Bytecode source</th><th>Total</th><th>Compiler</th><th>Consumer</th><th>Succeeded</th></tr></thead><tbody>";
+			const auto& requests = Field(work, "requestsDetail");
+			if (requests.is_array())
+				for (const auto& request : requests)
+					text += "<tr><td>" + Value(Field(request, "source")) + "<br>" + Value(Field(request, "entryPoint")) + " / " + Value(Field(request, "profile")) +
+					        "</td><td>" + Value(Field(request, "bytecodeSource")) + "</td><td>" + Ms(Field(request, "elapsedMs")) +
+					        "</td><td>" + Ms(Field(Field(request, "cpuPhasesMs"), "compiler")) + "</td><td>" + Ms(Field(Field(request, "cpuPhasesMs"), "bytecodeConsumer")) +
+					        "</td><td>" + Value(Field(request, "succeeded")) + "</td></tr>";
+			return text + "</tbody></table></div><p>Showing up to eight slowest requests. The JSONL retains full permutation inputs for all captured requests, including frames without a stutter. Journal omissions: " + Value(Field(work, "omittedRequests")) +
+			       ". Permutation details complete for this frame: " + Value(Field(work, "permutationDetailsComplete")) + ". Totals include omitted requests.</p><details><summary>Shader variants, retries and exact observations</summary><pre>" + Escape(work.dump(2)) + "</pre></details></details>";
+		}
 		std::string CaptureDetails(const Json& detail)
 		{
 			if (detail.is_null())
@@ -242,6 +294,7 @@ namespace CSX::ProfilerRecording::Report
 			text += "<p class=\"comparison-notice\">Recording reported a failure: " + Value(Field(model.footer, "failure")) + ". This report may cover only part of the recording.</p>";
 		if (model.omittedIncidents)
 			text += "<p class=\"comparison-notice\">Additional incidents exceed the HTML limit. All saved incidents remain in the JSONL.</p>";
+		text += ShaderJobs(model, stop);
 		if (model.incidents.empty())
 			text += "<section class=\"run empty\"><h2>No incidents detected</h2><p>No trigger frames were saved. Check recording health and thresholds above; this does not prove that no perceptible stutter occurred.</p></section>";
 		else {
@@ -262,6 +315,7 @@ namespace CSX::ProfilerRecording::Report
 					throw std::runtime_error("HTML generation cancelled during shutdown.");
 				text += "<section class=\"run\" id=\"incident-" + std::to_string(incident.id) + "\"><div class=\"eyebrow\">" + Seconds(model, incident.first) + " – " + Seconds(model, incident.last) + "</div><h2>Incident " + std::to_string(incident.id) + "</h2>" + Sources(model, incident);
 				for (size_t domain = 0; domain < 2; ++domain) text += Passes(model, incident, domain) + CaptureDetails(incident.details[domain]);
+				text += ShaderPreparation(incident.shaderPreparation);
 				text += "</section>";
 				if (text.size() > 32 * 1024 * 1024)
 					throw std::runtime_error("HTML report exceeds its 32 MiB limit; JSONL remains available.");

@@ -1,3 +1,4 @@
+#include "Diagnostics/AsyncShaderDetail.h"
 #include "Diagnostics/CubemapDetail.h"
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
@@ -201,6 +202,66 @@ namespace
 		}
 	};
 
+	struct ShaderClock
+	{
+		using time_point = std::chrono::steady_clock::time_point;
+		static inline unsigned reads = 0;
+		static time_point now() noexcept
+		{
+			++reads;
+			return {};
+		}
+	};
+	void ShaderRecordingAdmission()
+	{
+		namespace Async = CSX::ProfilerRecording::AsyncShaderDetail;
+		namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+		using Scope = Async::BasicScope<ShaderClock>;
+		Fixture f;
+		RecordingObserver observer;
+		auto session = std::make_shared<Async::Session>(std::make_shared<Async::Signal>());
+		Async::current.store(session);
+		const auto inactive = [&] {
+			const auto qpc = profilerTestClock;
+			const auto phases = ShaderClock::reads;
+			Check(!Async::Job::Create("standalone") && !Scope::Current(), "inactive shader diagnostics admitted work");
+			{
+				Scope empty(nullptr);
+				Check(Scope::Measure(&empty, Detail::ShaderPreparationPhase::Compiler, [] { return 7; }) == 7, "inactive callback changed");
+			}
+			Check(profilerTestClock == qpc && ShaderClock::reads == phases && !session->Pending(), "inactive shader diagnostics read clocks or queued data");
+		};
+		f.profiler.SetUserEnabled(false);
+		inactive();
+		f.profiler.SetUserEnabled(true);
+		f.Arm(Mode::Both);
+		inactive();
+		Check(f.profiler.SetFrameObserver(&observer), "shader recording attachment failed");
+		f.profiler.EndFrame(1);
+		{
+			Scope work(Async::Job::Create("standalone"));
+			Check(work.Live() && Scope::Current() == &work, "shader recording was not active with both gates enabled");
+			const auto phases = ShaderClock::reads;
+			Scope::Measure(&work, Detail::ShaderPreparationPhase::Compiler, [&] {
+				Detail::SetEnabled(false);
+				Detail::SetEnabled(true);
+				Check(!work.Live() && !Scope::Current(), "old shader probe revived in a new capture generation");
+			});
+			Check(ShaderClock::reads == phases + 1, "revoked phase read its end clock");
+			work.Finish(true);
+		}
+		auto events = session->Drain();
+		Check(events.size() == 2 && session->Counters().unfinished == 1, "revoked work fabricated completion");
+		session->Publish(std::move(events.back()), true);
+		Check(!session->Pending() && session->Counters().terminal == 0, "late publication crossed capture generations");
+		f.profiler.SetUserEnabled(false);
+		inactive();
+		f.profiler.SetUserEnabled(true);
+		f.Arm(Mode::Both);
+		inactive();
+		Async::Stop(session);
+	}
+
 	void BackgroundRecording()
 	{
 		RecordingObserver observer;
@@ -296,7 +357,13 @@ namespace
 		f.profiler.SetUserEnabled(false);
 		Check(!f.profiler.SetFrameObserver(&observer), "recording enabled profiling without ownership consent");
 		Check(f.profiler.SetFrameObserver(&observer, true) && f.profiler.IsUserEnabled(), "recording did not activate owned profiling");
+		auto* immediate = CSX::ProfilerRecording::RuntimeDetail::Current(0);
+		Check(immediate != nullptr, "recording deferred shader admission until a later frame");
+		immediate->shaderPreparationCount = 1;
 		f.profiler.EndFrame(0);
+		const auto initial = CSX::ProfilerRecording::RuntimeDetail::Latest();
+		Check(initial && initial->frame == 0 && initial->shaderPreparationCount == 1,
+			"first frame latch discarded shader events recorded immediately after Enable");
 		Pass(f.profiler, "Owned");
 		f.profiler.EndFrame(1);
 		observer.active = false;
@@ -838,6 +905,7 @@ int main()
 		CubemapDrawObservations();
 		DrawObserverLifetime();
 		ExternalGpuCaptureIsolation();
+		ShaderRecordingAdmission();
 		BackgroundRecording();
 		RecordingQualityAndOwnership();
 		RecordingCpuQuality();

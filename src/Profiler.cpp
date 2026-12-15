@@ -519,6 +519,8 @@ bool Profiler::SetFrameObserver(FrameObserver* observer, bool enableProfiling)
 			SetUserEnabled(true);
 		frameObserver = observer;
 		CSX::ProfilerRecording::RuntimeDetail::Start();
+		// Menu edits may prepare shaders before the next frame capture latch.
+		CSX::ProfilerRecording::RuntimeDetail::SetEnabled(observer->WantsCapture());
 	}
 	observerCpuRefusals = cpuSlotRefusals;
 	observerCpuIncomplete = false;

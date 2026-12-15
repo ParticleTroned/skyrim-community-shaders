@@ -64,6 +64,7 @@ namespace UIPreferencesTest
 	{
 		static inline bool active = false;
 		static bool HasActiveMeasurements() { return active; }
+		static bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 	};
 	struct ABTestingManager
 	{

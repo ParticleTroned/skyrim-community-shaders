@@ -229,6 +229,11 @@ namespace ShaderConstants
 	};
 }
 
+namespace CSX::ProfilerRecording::AsyncShaderDetail
+{
+	class Job;
+}
+
 namespace SIE
 {
 	enum class ShaderClass
@@ -250,7 +255,9 @@ namespace SIE
 		};
 		ShaderCompilationTask(ShaderClass shaderClass, const RE::BSShader& shader,
 			uint32_t descriptor, bool a_precompile = false);
-		void Perform() const;
+		bool Perform() const;
+		/** Optional recording ownership; excluded from scheduling identity. */
+		mutable std::shared_ptr<CSX::ProfilerRecording::AsyncShaderDetail::Job> diagnosticJob;
 
 		size_t GetId() const;
 		static size_t MakeId(ShaderClass shaderClass, RE::BSShader::Type shaderType, uint32_t descriptor);

@@ -11,6 +11,7 @@
 #include "Menu/PerformanceProfiles.h"
 #include "Menu/PerformanceResults.h"
 #include "Menu/ProfileExchange.h"
+#include "Menu/ProfilerRecordingIntent.h"
 #include "Menu/SectionDivider.h"
 #include "Menu/SettingsActions.h"
 #include "Menu/SettingsNavigation.h"
@@ -96,6 +97,18 @@ struct Feature
 	static std::vector<Feature*> GetFeatureList() { return features; }
 };
 
+struct Profiler
+{
+	enum class CaptureSessionState
+	{
+		Idle,
+		Running
+	};
+	struct Progress
+	{
+		CaptureSessionState state = CaptureSessionState::Idle;
+	};
+};
 namespace globals
 {
 	namespace game
@@ -105,6 +118,11 @@ namespace globals
 	struct FakeProfiler
 	{
 		bool enabled = true, initialized = true;
+		const void* observer = nullptr;
+		Profiler::Progress progress;
+		bool HasFrameObserver() const { return observer != nullptr; }
+		bool IsFrameObserver(const void* value) const { return observer == value; }
+		Profiler::Progress GetBoundedCaptureProgress() const { return progress; }
 		int requests = 0;
 		void RequestCapture() { ++requests; }
 		bool IsUserEnabled() const { return enabled; }
@@ -334,7 +352,9 @@ struct PerformanceTuningRenderer
 	static inline int inactiveNotifications = 0;
 	static inline bool measuring = false;
 	static inline bool sceneControlled = false;
-	static bool HasActiveMeasurements() { return measuring; }
+	static bool HasActiveMeasurements();
+	static bool BlocksSettingsInteraction();
+	static bool HasExclusiveMeasurement() { return measuring; }
 	static inline std::string requestedView;
 	static void SelectView(std::string_view section) { requestedView = section; }
 	static const char* GetFeatureSceneControlBlockReason(Feature*) { return sceneControlled ? "Scene owns feature settings" : nullptr; }
@@ -444,6 +464,12 @@ namespace MenuUI
 }
 namespace logger
 {
+	int errors = 0;
+	template <class... Args>
+	void error(Args&&...)
+	{
+		++errors;
+	}
 	template <class... Args>
 	void warn(Args&&...)
 	{}
@@ -977,6 +1003,8 @@ void key(ImGuiKey keyCode, const std::function<void()>& draw)
 #include "feature_settings_save_test.h"
 #include "ui_preferences_test.h"
 
+#include "profiler_recording_ui_test.h"
+
 int main()
 {
 	try {
@@ -1207,6 +1235,7 @@ int main()
 			});
 		}
 		ImGui::GetStyle().FontScaleMain = 1;
+		TestProfilerRecordingControls();
 
 		{
 			using namespace RecordingFilesFixture;

@@ -146,7 +146,7 @@ namespace MenuUI::PerformancePage
 		{
 			if (editedFeature && !a_allowFeatureEdit)
 				return "Return to MyPerformance before changing profiles.";
-			if (PerformanceTuningRenderer::HasActiveMeasurements())
+			if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 				return "Finish the active measurement before changing profiles.";
 			if (Util::IsRuntimeToggleBlocked(globals::state))
 				return "Load a game and finish loading or saving before changing performance choices.";
@@ -225,7 +225,7 @@ namespace MenuUI::PerformancePage
 		{
 			if (!globals::menu)
 				return "The settings menu is unavailable.";
-			return PerformanceTuningRenderer::HasActiveMeasurements() ? "Finish the active measurement before editing MyPerformance feature choices." : nullptr;
+			return PerformanceTuningRenderer::BlocksSettingsInteraction() ? "Finish the active measurement before editing MyPerformance feature choices." : nullptr;
 		}
 
 		json MakeIncludedFeatureChoices(bool a_current)

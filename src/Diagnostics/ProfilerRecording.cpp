@@ -1,4 +1,5 @@
 #include "Diagnostics/ProfilerRecording.h"
+#include "Diagnostics/AsyncShaderDetailJson.h"
 #include "Diagnostics/CubemapDetailJson.h"
 #include "Diagnostics/CullingDetailJson.h"
 #include "Diagnostics/EngineCpuAccountingJson.h"
@@ -131,6 +132,9 @@ namespace CSX::ProfilerRecording
 			recording = true;
 			accepting = true;
 			WorldDetail::Start(settings.worldDetail);
+			auto session = std::make_shared<AsyncShaderDetail::Session>(signal);
+			shaderSession.store(session, std::memory_order_release);
+			AsyncShaderDetail::current.store(std::move(session), std::memory_order_release);
 			worker = std::jthread([this, header = std::move(header)](std::stop_token stop) mutable { Run(stop, std::move(header)); });
 			return true;
 		} catch (const std::exception& error) {
@@ -150,6 +154,7 @@ namespace CSX::ProfilerRecording
 		recording = false;
 		WorldDetail::enabled.store(false, std::memory_order_release);
 		RuntimeDetail::Stop();
+		AsyncShaderDetail::Stop(shaderSession.load(std::memory_order_acquire));
 		GetEngineUpdateSampler().Stop();
 		stopRequested = true;
 		std::lock_guard lock(mutex);
@@ -162,6 +167,7 @@ namespace CSX::ProfilerRecording
 		recording = false;
 		WorldDetail::enabled.store(false, std::memory_order_release);
 		RuntimeDetail::Stop();
+		AsyncShaderDetail::Stop(shaderSession.load(std::memory_order_acquire));
 		GetEngineUpdateSampler().Stop();
 		if (!stopRequested.exchange(true)) {
 			std::lock_guard lock(mutex);
@@ -291,12 +297,16 @@ namespace CSX::ProfilerRecording
 	void Recorder::Run(std::stop_token stop, Json header) noexcept
 	{
 		try {
+			const auto session = shaderSession.load(std::memory_order_acquire);
 			if (initializeWorker)
 				initializeWorker();
 			header.update({ { "kind", "start" }, { "schema", "csx-profiler-incidents-v3" },
 				{ "cpuJumpMs", settings.cpuJumpMs }, { "gpuJumpMs", settings.gpuJumpMs }, { "enableCaps", settings.enableCaps },
 				{ "cpuCapMs", settings.cpuCapMs }, { "gpuCapMs", settings.gpuCapMs }, { "advanced", settings.advanced }, { "worldDetail", settings.worldDetail },
-				{ "runtimeDetail", { { "version", 1 }, { "coverage", RuntimeDetail::Coverage } } },
+				{ "runtimeDetail", { { "version", 2 }, { "coverage", RuntimeDetail::Coverage } } },
+				{ "asyncShaderDetail", { { "version", 1 }, { "coverage", AsyncShaderDetail::Coverage },
+										   { "maximumQueuedEvents", AsyncShaderDetail::kMaximumEvents }, { "maximumTrackedJobs", AsyncShaderDetail::kMaximumJobs },
+										   { "maximumInputBytes", AsyncShaderDetail::kMaximumMetadataBytes }, { "maximumQueuedInputBytes", AsyncShaderDetail::kMaximumQueuedBytes } } },
 				{ "initialBatchesDetail", { { "version", 1 }, { "maximumCapturesPerFrame", InitialBatchesDetail::kMaximumCaptures }, { "maximumLongestBatches", InitialBatchesDetail::kMaximumLongestBatches }, { "coverage", InitialBatchesDetail::kCoverage } } },
 				{ "cubemapDetail", { { "version", 2 }, { "maximumCapturesPerFrame", CubemapDetail::kMaximumCaptures },
 									   { "maximumSceneRootsPerCapture", CubemapDetail::kMaximumSceneRoots }, { "coverage", CubemapDetail::kCoverage } } },
@@ -391,24 +401,29 @@ namespace CSX::ProfilerRecording
 						{ "cpuMs", Value(frame.flat.cpuMs, flatCpuValid) }, { "gpuMs", Value(frame.flat.gpuMs, flatGpuValid) },
 						{ "cpuDetection", DetectionJson(flatCpu) }, { "gpuDetection", DetectionJson(flatGpu) }, { "overrun", flatOverrun } };
 				}
+				const bool shaderPreparation = frame.context.runtimeDetail && frame.context.runtimeDetail->shaderPreparationCount > 0;
 				if (detected) {
 					if (!tail)
 						++incidents;
 					record["incident"] = incidents.load();
 					record["passDeltas"] = Deltas(frame, baseline);
 					record["passDeltaContext"] = "recorded engine frame; OpenVR and engine-update observations have independent identities";
+					tail = kPostFrames + 1;
+				}
+				if (detected || shaderPreparation) {
 					for (const auto& previous : history) {
 						if (previous.at("ordinal").get<uint64_t>() > lastWritten) {
 							Write(previous);
 							lastWritten = previous.at("ordinal").get<uint64_t>();
 						}
 					}
-					tail = kPostFrames + 1;
 				}
-				if (tail) {
+				if (tail || shaderPreparation) {
 					Write(record);
 					lastWritten = frame.ordinal;
-					--tail;
+					history.clear();
+					if (tail)
+						--tail;
 				}
 				if (eligible) {
 					baseline.push_back({ { "cpu", frame.cpuReceived && frame.cpuComplete ? frame.cpu : Json::object() },
@@ -418,7 +433,8 @@ namespace CSX::ProfilerRecording
 				}
 				if (!eligible)
 					baseline.clear();
-				history.push_back(std::move(record));
+				if (frame.ordinal > lastWritten)
+					history.push_back(std::move(record));
 				if (history.size() > kPreFrames)
 					history.pop_front();
 			};
@@ -429,12 +445,14 @@ namespace CSX::ProfilerRecording
 					std::unique_lock lock(mutex);
 					if (stopRequested.load() && finish == std::chrono::steady_clock::time_point::max())
 						finish = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
-					wake.wait_until(lock, stop, finish, [&] { return !queue.empty() || (stopRequested.load() && finish == std::chrono::steady_clock::time_point::max()); });
+					wake.wait_until(lock, stop, finish, [&] { return !queue.empty() || session->Pending() || (stopRequested.load() && finish == std::chrono::steady_clock::time_point::max()); });
 					finishing = stop.stop_requested() || std::chrono::steady_clock::now() >= finish;
 					if (finishing)
 						accepting.store(false, std::memory_order_release);
 					batch.swap(queue);
 				}
+				for (const auto& event : session->Drain())
+					Write(AsyncShaderDetail::ToJson(event));
 				for (auto& packet : batch) {
 					if (packet.kind == Kind::Boundary) {
 						pending.push_back({ .ordinal = ++ordinal, .context = std::move(packet.context) });
@@ -470,6 +488,9 @@ namespace CSX::ProfilerRecording
 				if (finishing)
 					break;
 			}
+			session->Close();
+			for (const auto& event : session->Drain())
+				Write(AsyncShaderDetail::ToJson(event));
 			for (auto& frame : pending) emit(std::move(frame));
 			std::array<EngineUpdateSample, EngineUpdateSampler::kCapacity> remainingUpdates{};
 			const auto unclassifiedUpdates = GetEngineUpdateSampler().DrainFinal(remainingUpdates);
@@ -479,7 +500,7 @@ namespace CSX::ProfilerRecording
 					{ "startQpc", update.start }, { "endQpc", update.end }, { "startFrame", update.startFrame },
 					{ "endFrame", update.endFrame }, { "threadId", update.thread }, { "cpuAccounting", EngineCpuAccountingJson(update, header.value("qpcFrequency", int64_t{ 0 })) } });
 			}
-			Write({ { "kind", "stop" }, { "frames", frames.load() }, { "incidents", incidents.load() },
+			Write({ { "asyncShaderDetail", AsyncShaderDetail::ToJson(session->Counters()) }, { "kind", "stop" }, { "frames", frames.load() }, { "incidents", incidents.load() },
 				{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
 				{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
 				{ "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },

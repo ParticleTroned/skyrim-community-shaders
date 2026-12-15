@@ -1160,7 +1160,7 @@ namespace
 		// Only loaded feature settings participate in global persistence.
 		if (!globals::features::vr.loaded)
 			return "VR settings were not loaded. Enable VR in Settings > Startup and restart before editing these preferences.";
-		if (PerformanceTuningRenderer::HasActiveMeasurements())
+		if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 			return "Finish the active measurement before changing VR interface settings.";
 		return PerformanceTuningRenderer::GetFeatureSceneControlBlockReason(&globals::features::vr);
 	}

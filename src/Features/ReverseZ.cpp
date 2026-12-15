@@ -607,7 +607,7 @@ bool ReverseZ::SetEnabledAtStartup(bool enabled, std::string* error)
 		return true;
 	if (!globals::menu || !globals::state)
 		return reject("Reverse Z settings are not ready yet.");
-	if (globals::state->IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements())
+	if (globals::state->IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction())
 		return reject("Finish the active settings operation or performance measurement before changing Reverse Z.");
 	if (!globals::menu->PrepareSettingsMutation())
 		return reject("Reverse Z was not changed because the saved settings baseline could not be preserved.");

@@ -23,6 +23,23 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+enum class ShaderPhase
+{
+	BytecodeConsumer
+};
+namespace AsyncDetail
+{
+	struct Scope
+	{
+		static Scope* Current() { return nullptr; }
+		template <class Function>
+		static decltype(auto) Measure(Scope*, ShaderPhase, Function&& function)
+		{
+			return std::forward<Function>(function)();
+		}
+		void ConsumerRejected() {}
+	};
+}
 struct ResourceCounters
 {
 	std::atomic_uint releases{ 0 }, live{ 0 }, named{ 0 };

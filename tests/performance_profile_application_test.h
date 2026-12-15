@@ -287,6 +287,7 @@ public:
 	static inline bool busy = false;
 	static inline std::unordered_map<std::string, std::optional<PerformanceTuningController::DisabledConfiguration>> configurations;
 	static bool HasActiveMeasurements() { return busy; }
+	static bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 	static nlohmann::json CaptureFeatureToggleHistory()
 	{
 		auto result = nlohmann::json::object();

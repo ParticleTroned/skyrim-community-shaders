@@ -27,6 +27,7 @@ using json = nlohmann::json;
 namespace PerformanceTuningRenderer {
 bool active = false;
 bool HasActiveMeasurements() { return active; }
+bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 }
 struct Menu {
     std::function<json()> capture;

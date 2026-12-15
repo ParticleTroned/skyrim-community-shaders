@@ -1103,7 +1103,7 @@ json SnowCover::Control(const json& args)
 	const bool changing = operation != "inspect" || args.contains("snowCover") || args.contains("snowWorld");
 	if (changing && globals::state->IsMainOrLoadingMenuOpen())
 		throw std::invalid_argument("Snow mutations wait until a world is loaded");
-	if (changing && (globals::state->IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements()))
+	if (changing && (globals::state->IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction()))
 		throw std::invalid_argument("Snow mutations are unavailable during save/load or active measurements");
 	if ((args.contains("snowWorld") || operation == "world_defaults" || operation == "use_global") &&
 		!HasCurrentWorldConfig())

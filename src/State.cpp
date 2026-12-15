@@ -1296,7 +1296,7 @@ bool State::ApplySettingsSnapshot(const json& a_settings, std::string& a_error)
 		a_error = "The preset settings are invalid.";
 		return false;
 	}
-	if (IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements()) {
+	if (IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction()) {
 		a_error = "Wait for loading, saving and measurements to finish before applying this preset.";
 		return false;
 	}
@@ -1424,7 +1424,7 @@ bool State::RestoreDefaultSettings(std::string& a_error)
 		a_error = "Settings are not ready to restore defaults.";
 		return false;
 	}
-	if (IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements()) {
+	if (IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction()) {
 		a_error = "Defaults were not restored. Finish the current save, load or performance comparison first.";
 		return false;
 	}
@@ -2050,7 +2050,7 @@ bool State::SaveUIPreferences(const json& a_values, std::string& a_error)
 		a_error = "The UI preference patch contains unsupported fields or values.";
 		return false;
 	}
-	if (IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements()) {
+	if (IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction()) {
 		a_error = "UI preferences cannot be saved while settings are owned by another operation.";
 		return false;
 	}
@@ -2111,7 +2111,7 @@ bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 		return false;
 	};
 	if (a_feature && (a_configMode != ConfigMode::USER || !a_feature->loaded || !a_feature->HasFeatureSettings() ||
-						 IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements() || !globals::menu->PrepareSettingsMutation()))
+						 IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction() || !globals::menu->PrepareSettingsMutation()))
 		return reportFailure("Feature settings save is unavailable", "Feature settings could not be saved while unavailable or busy.");
 	if (a_configMode == ConfigMode::USER) {
 		const auto compatibility = PresetCompatibility::GetPublished();

@@ -199,6 +199,10 @@ namespace
 		detail->shadowUploadCount = 1;
 		detail->shadowUploads[0].bytes = 128;
 		detail->shadowUploads[0].cpuMs[0] = 10.25;
+		detail->shaderPreparationCount = 1;
+		detail->shaderPreparations.resize(1);
+		detail->shaderPreparationMs = detail->shaderPreparations[0].elapsedMs = 250.0;
+		detail->shaderPreparations[0].source = "TerrainTessellation.hlsl";
 		RuntimeDetail::Publish(1);
 		recorder.Boundary(1);
 		recorder.Cpu(1, {}, true);
@@ -212,6 +216,9 @@ namespace
 				continue;
 			found = true;
 			Check(row["runtimeDetail"]["frame"] == 1 && row["runtimeDetail"]["shadowUploads"][0]["cpuPhasesMs"]["map"] == 10.25, "runtime details lost source frame or writer ownership on stop");
+			Check(row["runtimeDetail"]["shaderPreparation"]["requestsDetail"][0]["source"] == "TerrainTessellation.hlsl" &&
+					  row["runtimeDetail"]["shaderPreparation"]["elapsedMs"] == 250.0,
+				"shader preparation lost writer ownership on stop");
 			Check(row["cubemapDetail"]["captures"].size() == 1 && row["cubemapDetail"]["captures"][0]["requestedFaces"].size() == 6,
 				"frame publication lost cubemap invocation metadata");
 			const auto& savedBatches = row["initialBatchesDetail"]["captures"][0];
@@ -228,6 +235,54 @@ namespace
 				"journal lost cubemap shader observations");
 		}
 		Check(found, "cubemap incident frame was not saved");
+	}
+	void ShaderPreparationWithoutIncident(const std::filesystem::path& path)
+	{
+		namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+		Recorder recorder;
+		Check(recorder.Start(path, {}, Json::object(), [](uint32_t frame) {
+			CSX::ProfilerRecording::FrameContext context;
+			context.menuOpen = frame < 15;
+			context.nativeOverrun = context.menuOpen;
+			return context;
+		}),
+			"shader journal did not start");
+		recorder.Boundary(0);
+		Detail::Start();
+		Detail::SetEnabled(true);
+		for (uint32_t frame = 1; frame <= 30; ++frame) {
+			auto* detail = Detail::Current(frame);
+			if (frame == 5 || frame == 24) {
+				detail->shaderPreparationCount = 12;
+				detail->shaderPreparations.resize(12);
+				for (auto& shader : detail->shaderPreparations)
+					shader.defines = std::string(3000, 'x');
+			}
+			Detail::Publish(frame);
+			recorder.Boundary(frame);
+			recorder.Cpu(frame, {}, true);
+			recorder.Resolved(frame, {}, true, true);
+		}
+		Finish(recorder);
+		const auto rows = Read(path);
+		unsigned inventories = 0;
+		uint64_t previousOrdinal = 0;
+		Check(rows.back()["incidents"] == 0, "shader work invented a stutter");
+		for (const auto& row : rows) {
+			if (row.value("kind", "") != "frame")
+				continue;
+			Check(row["ordinal"].get<uint64_t>() > previousOrdinal, "shader journal duplicated or reordered frames");
+			previousOrdinal = row["ordinal"];
+			if (row["engineFrame"] != 5 && row["engineFrame"] != 24)
+				continue;
+			++inventories;
+			Check(row["eligible"] == (row["engineFrame"] == 24), "menu shader inventory must survive without gameplay eligibility");
+			const auto& work = row["runtimeDetail"]["shaderPreparation"];
+			Check(row["detected"] == false && work["requestsDetail"].size() == 12 && work["permutationDetailsComplete"] == true &&
+					  work["requestsDetail"][11]["defines"].get<std::string>().size() == 3000,
+				"fast permutations were omitted or truncated");
+		}
+		Check(inventories == 2, "shader frames outside incident windows were lost");
 	}
 	std::string ReadBytes(const std::filesystem::path& path)
 	{
@@ -771,6 +826,159 @@ namespace
 			"timing packets without context were silently discarded");
 	}
 
+	void AsyncShaderJournal(const std::filesystem::path& directory)
+	{
+		namespace Async = CSX::ProfilerRecording::AsyncShaderDetail;
+		namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+		const auto first = directory / "async.jsonl", second = directory / "async-next.jsonl";
+		const auto reader = [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; };
+		Recorder recorder;
+		Check(recorder.Start(first, {}, { { "qpcFrequency", 1000000 } }, reader), "async recorder failed to start");
+		Check(!Async::Job::Create("inactive"), "worker capture admitted before profiler activation");
+		Detail::Start();
+		Detail::SetEnabled(true);
+		const std::array<D3D_SHADER_MACRO, 3> macros{ { { "VR", "1" }, { "DISPLACEMENT", "1" }, { nullptr, nullptr } } };
+		const Util::StandaloneShaderRequest request{ L"Data/Shaders/Terrain<test>.hlsl", macros, "ds_5_0" };
+		std::vector<std::jthread> workers;
+		for (unsigned i = 0; i < 4; ++i) {
+			workers.emplace_back([&] {
+				for (unsigned j = 0; j < 8; ++j) {
+					Async::Scope work(Async::Job::Create("queuedCompiler", j + 1, 3));
+					work.Inputs(request);
+					work.BytecodeSource("source");
+					const auto result = Async::Scope::Measure(&work, Detail::ShaderPreparationPhase::Compiler, [] { return true; });
+					Check(result && Async::Scope::Current() == &work, "worker callback or TLS scope changed");
+					work.Finish(true);
+				}
+			});
+		}
+		workers.clear();
+		{
+			auto cancelled = Async::Job::Create("queuedCompiler", 100, 3, 10, true);
+		}
+		try {
+			Async::Scope failed(Async::Job::Create("standalone"));
+			Async::Scope::Measure(&failed, Detail::ShaderPreparationPhase::Compiler, [] { throw std::runtime_error("compiler failure"); });
+		} catch (const std::runtime_error&) {}
+		Check(!Async::Scope::Current(), "worker scope leaked through exception unwinding");
+		std::latch started(1), release(1);
+		std::jthread longCompile([&] {
+			Async::Scope work(Async::Job::Create("standalone"));
+			work.Inputs(request);
+			Async::Scope::Measure(&work, Detail::ShaderPreparationPhase::Compiler, [&] { started.count_down(); release.wait(); });
+			work.Finish(true);
+		});
+		struct ReleaseWorker
+		{
+			std::latch& gate;
+			bool released = false;
+			void Release()
+			{
+				if (!std::exchange(released, true))
+					gate.count_down();
+			}
+			~ReleaseWorker() { Release(); }
+		} releaseWorker{ release };
+		started.wait();
+		Finish(recorder);
+		const auto rows = Read(first);
+		const auto totals = rows.back()["asyncShaderDetail"];
+		Check(totals["jobs"] == 35 && totals["terminalJobs"] == 34 && totals["unfinishedAtStop"] == 1 &&
+				  totals["droppedEvents"] == 0 && totals["rejectedJobs"] == 0,
+			"async stop accounting is incomplete");
+		Check(rows.back()["frames"] == 0 && rows.back()["incidents"] == 0, "worker work invented frame time or an incident");
+		unsigned completed = 0, failed = 0, cancelled = 0, inputs = 0;
+		for (const auto& row : rows) {
+			if (row["kind"] != "shader_job")
+				continue;
+			Check(row["qpc"].get<int64_t>() > 0 && row["threadId"].get<unsigned>() > 0, "worker clock/thread missing");
+			if (row["state"] == "completed") {
+				++completed;
+				Check(row["preparation"]["compilerCalls"] == 1 && row["preparation"]["cpuPhasesMs"]["compiler"].is_number(), "worker compiler phase missing");
+			} else if (row["state"] == "failed") {
+				++failed;
+				Check(row["preparation"]["completedNormally"] == false, "exception became normal completion");
+			} else if (row["state"] == "cancelled")
+				++cancelled;
+			else if (row["state"] == "inputs") {
+				++inputs;
+				Check(row["preparation"]["defines"] == Util::ShaderDefines::Serialize(macros), "worker permutation changed");
+			}
+		}
+		Check(completed == 32 && failed == 1 && cancelled == 1 && inputs == 33, "worker lifecycle records missing");
+		std::ifstream journal(first);
+		const auto model = CSX::ProfilerRecording::Report::Read(journal);
+		journal.close();
+		const auto html = CSX::ProfilerRecording::Report::Html(model);
+		Check(model.shaderJobs.size() == 35 && model.incidents.empty() && html.find("Background shader preparation") != std::string::npos &&
+				  html.find("Terrain&lt;test&gt;.hlsl") != std::string::npos && html.find("Terrain<test>.hlsl") == std::string::npos,
+			"async HTML missing, unsafe, or treated as a stutter");
+		Check(recorder.Start(second, {}, { { "qpcFrequency", 1000000 } }, reader), "async restart failed");
+		Detail::Start();
+		Detail::SetEnabled(true);
+		const auto restartClock = profilerTestClock;
+		releaseWorker.Release();
+		longCompile.join();
+		Check(profilerTestClock == restartClock, "stale worker read the diagnostic clock after stop/restart");
+		Finish(recorder);
+		Check(Read(second).back()["asyncShaderDetail"]["jobs"] == 0, "old worker leaked into a new recording");
+		std::filesystem::remove(first);
+		std::filesystem::remove(second);
+	}
+	void AsyncShaderBounds()
+	{
+		namespace Async = CSX::ProfilerRecording::AsyncShaderDetail;
+		namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+		auto signal = std::make_shared<Async::Signal>();
+		auto session = std::make_shared<Async::Session>(signal);
+		Async::current.store(session);
+		Detail::Start();
+		Detail::SetEnabled(true);
+		std::vector<std::shared_ptr<Async::Job>> jobs;
+		for (size_t i = 0; i < Async::kMaximumJobs; ++i) {
+			jobs.push_back(Async::Job::Create("queuedCompiler", i));
+			Check(jobs.back() != nullptr, "bounded collector rejected available capacity");
+			session->Drain();
+		}
+		const auto saturatedClock = profilerTestClock;
+		Check(!Async::Job::Create("overflow") && session->Counters().rejectedJobs == 1, "unbounded outstanding shader jobs");
+		Check(profilerTestClock == saturatedClock, "saturated admission sampled the clock before rejecting work");
+		for (size_t i = 0; i < Async::kMaximumEvents; ++i) jobs[0]->Emit("started");
+		jobs.clear();
+		const auto totals = session->Counters();
+		Check(totals.terminal == Async::kMaximumJobs && totals.droppedEvents == Async::kMaximumJobs && totals.unfinished == 0,
+			"dropped completion events corrupted lifecycle counts");
+		const auto fullQueueClock = profilerTestClock;
+		Check(!Async::Job::Create("queue-overflow") && profilerTestClock == fullQueueClock && session->Counters().rejectedJobs == 2,
+			"full event queue admitted work or read the clock");
+		Check(session->Drain().size() == Async::kMaximumEvents, "event queue exceeded its cap");
+		{
+			Async::Scope work(Async::Job::Create("oversized"));
+			const std::string tooLong(Async::kMaximumMetadataBytes + 1, 'x');
+			const std::array<D3D_SHADER_MACRO, 2> macros{ { { "LARGE", tooLong.c_str() }, { nullptr, nullptr } } };
+			work.Inputs({ L"test.hlsl", macros, "ps_5_0" });
+			work.Finish(true);
+		}
+		const auto events = session->Drain();
+		Check(events.size() == 4 && events[2].preparation.metadataFailed && events[2].preparation.defines.empty(), "oversized permutation copied or hidden");
+		{
+			auto job = Async::Job::Create("metadata-budget");
+			for (unsigned i = 0; i < 40; ++i) {
+				Detail::ShaderPreparation metadata;
+				metadata.defines.assign(Async::kMaximumMetadataBytes, 'x');
+				job->Emit("inputs", std::move(metadata), true);
+			}
+		}
+		const auto bounded = session->Drain();
+		Check(bounded.size() == 34 && session->Counters().droppedEvents == Async::kMaximumJobs + 8,
+			"metadata byte budget was exceeded or its losses were hidden");
+		Async::Stop(session);
+		Detail::Stop();
+		const auto disabledClock = profilerTestClock;
+		Check(!Async::Job::Create("disabled") && !Async::Scope::Current() && !session->Pending(), "inactive diagnostics performed work");
+		Check(profilerTestClock == disabledClock, "inactive diagnostics read the clock");
+	}
+
 }
 
 int main()
@@ -778,10 +986,13 @@ int main()
 	try {
 		const auto directory = std::filesystem::temp_directory_path() / ("csx-profiler-recording-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 		PresentationAndDetailPolicy();
+		AsyncShaderBounds();
 		CubemapMetadataPolicy();
 		std::filesystem::create_directory(directory);
+		AsyncShaderJournal(directory);
 		HtmlLifecycle(directory);
 		CubemapJournal(directory / "cubemap.jsonl");
+		ShaderPreparationWithoutIncident(directory / "shaders.jsonl");
 		Journal(directory / "incidents.jsonl");
 		RecordingSegments(directory / "first.jsonl", directory / "second.jsonl");
 		MissingAndInvalid(directory / "invalid.jsonl");
@@ -799,6 +1010,7 @@ int main()
 		IndependentPassEvidence(directory / "gpu-only.jsonl", false);
 		std::filesystem::remove(directory / "incidents.jsonl");
 		std::filesystem::remove(directory / "cubemap.jsonl");
+		std::filesystem::remove(directory / "shaders.jsonl");
 		std::filesystem::remove(directory / "first.jsonl");
 		std::filesystem::remove(directory / "second.jsonl");
 		std::filesystem::remove(directory / "invalid.jsonl");

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
@@ -42,8 +43,14 @@ inline bool QueryPerformanceFrequency(LARGE_INTEGER* value)
 }
 inline bool QueryPerformanceCounter(LARGE_INTEGER* value)
 {
-	value->QuadPart = ++profilerTestClock;
+	value->QuadPart = std::atomic_ref(profilerTestClock).fetch_add(1) + 1;
 	return true;
+}
+inline std::uint32_t GetCurrentThreadId()
+{
+	static std::atomic_uint32_t next{ 1 };
+	static thread_local const auto id = next.fetch_add(1);
+	return id;
 }
 
 struct ID3D11DeviceChild

@@ -1,3 +1,4 @@
+#include "Diagnostics/AsyncShaderDetail.h"
 #include "Features/DetailMapsPolicy.h"
 #include "Features/Upscaling/NeuralRendering/CharacterSettingsJson.h"
 #include "Features/Upscaling/NeuralRendering/PipelinePolicy.h"
@@ -114,6 +115,7 @@ struct Feature
 
 namespace SIE
 {
+	namespace AsyncDetail = CSX::ProfilerRecording::AsyncShaderDetail;
 #include "shader_task_declarations.h"
 #include "shader_task_identity_under_test.h"
 
@@ -506,6 +508,39 @@ namespace
 		}
 	}
 
+	void TestAsyncQueueLifecycle()
+	{
+		namespace Async = CSX::ProfilerRecording::AsyncShaderDetail;
+		namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+		auto session = std::make_shared<Async::Session>(std::make_shared<Async::Signal>());
+		Async::current.store(session);
+		Detail::Start();
+		Detail::SetEnabled(true);
+		ShaderCache cache;
+		globals::shaderCache = &cache;
+		RE::BSShader shader;
+		auto& queue = cache.compilationSet;
+		ShaderCompilationTask speculative(ShaderClass::Pixel, shader, 10, true);
+		queue.Add(speculative);
+		auto* job = queue.availableTasks.find(speculative)->diagnosticJob.get();
+		Require(job != nullptr);
+		queue.Add(speculative);
+		queue.Add({ ShaderClass::Pixel, shader, 10 });
+		Require(queue.availableTasks.find(speculative)->diagnosticJob.get() == job && session->Counters().jobs == 1);
+		cache.backgroundCompilation = true;
+		queue.Add({ ShaderClass::Pixel, shader, 10 });
+		Require(queue.demandedTasks.find(speculative)->diagnosticJob.get() == job && session->Counters().jobs == 1);
+		queue.ClearTypeLocked(shader.shaderType.get());
+		const auto events = session->Drain();
+		Require(events.size() == 2 && std::string_view(events[0].state) == "queued" &&
+				std::string_view(events[1].state) == "cancelled" && events[0].id == events[1].id);
+		Require(events[0].task == speculative.GetId() && events[0].queuedQpc > 0 && events[0].queueObserved);
+		Async::Stop(session);
+		Detail::Stop();
+		queue.Add({ ShaderClass::Pixel, shader, 11 });
+		Require(!queue.demandedTasks.begin()->diagnosticJob && session->Counters().jobs == 1);
+		globals::shaderCache = nullptr;
+	}
 	void TestGameplayQueueDoesNotRestartEstimate()
 	{
 		ShaderCache cache;
@@ -1078,6 +1113,7 @@ int main()
 		TestTrackingKeyIntegration();
 		TestQueueWithSharedBytecode();
 		TestEstimateCategories();
+		TestAsyncQueueLifecycle();
 		TestGameplayQueueDoesNotRestartEstimate();
 		TestDemandPreservesQueuedWork();
 		TestDemandDispatchAndInvalidation();

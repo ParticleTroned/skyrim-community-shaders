@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Diagnostics/AsyncShaderDetail.h"
 #include "Diagnostics/CubemapDetail.h"
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
@@ -123,9 +124,11 @@ namespace CSX::ProfilerRecording
 		std::atomic<uint64_t> dropped{ 0 }, unmatchedTimings{ 0 }, frames{ 0 }, incidents{ 0 }, bytes{ 0 };
 		std::atomic<uint64_t> incompleteCpu{ 0 }, incompleteGpu{ 0 }, incompleteFlatCpu{ 0 }, incompleteFlatGpu{ 0 };
 		std::atomic<uint64_t> nativeIndexGaps{ 0 }, nativeUnavailableFrames{ 0 }, engineEligibilityUnknown{ 0 };
-		mutable std::mutex mutex;
+		std::shared_ptr<AsyncShaderDetail::Signal> signal = std::make_shared<AsyncShaderDetail::Signal>();
+		std::mutex& mutex = signal->mutex;
+		std::condition_variable_any& wake = signal->wake;
+		std::atomic<std::shared_ptr<AsyncShaderDetail::Session>> shaderSession;
 		std::mutex lifecycleMutex;
-		std::condition_variable_any wake;
 		std::deque<Packet> queue;
 		std::array<char, 256> failure{}, finishReason{};
 		std::array<char, 256> reportError{};

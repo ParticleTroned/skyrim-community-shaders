@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <tuple>
 
@@ -11,6 +12,87 @@ namespace CSX::ProfilerRecording::Report
 	namespace
 	{
 		using namespace Detail;
+		Json ShaderScalar(const Json& value, bool integral = false)
+		{
+			if (value.is_null())
+				return nullptr;
+			const auto number = Number(value);
+			if (!number || *number < 0 || (integral && !value.is_number_integer()))
+				throw std::runtime_error("Invalid shader job numeric field.");
+			return value;
+		}
+		Json ShaderFlag(const Json& value)
+		{
+			if (!value.is_null() && !value.is_boolean())
+				throw std::runtime_error("Invalid shader job boolean field.");
+			return value;
+		}
+		Json ShaderTag(const Json& value)
+		{
+			if (!value.is_null() && (!value.is_string() || value.get_ref<const std::string&>().size() > 64))
+				throw std::runtime_error("Invalid shader job tag.");
+			return value;
+		}
+		Json ShaderResult(const Json& result)
+		{
+			const auto& phases = Field(result, "cpuPhasesMs");
+			if (!phases.is_null() && !phases.is_object())
+				throw std::runtime_error("Invalid shader job phases.");
+			return { { "elapsedMs", ShaderScalar(Field(result, "elapsedMs")) }, { "compilerCalls", ShaderScalar(Field(result, "compilerCalls"), true) },
+				{ "consumerCalls", ShaderScalar(Field(result, "consumerCalls"), true) }, { "consumerRejections", ShaderScalar(Field(result, "consumerRejections"), true) },
+				{ "cpuPhasesMs", { { "compiler", ShaderScalar(Field(phases, "compiler")) }, { "bytecodeConsumer", ShaderScalar(Field(phases, "bytecodeConsumer")) } } },
+				{ "bytecodeSource", ShaderTag(Field(result, "bytecodeSource")) }, { "completedNormally", ShaderFlag(Field(result, "completedNormally")) },
+				{ "succeeded", ShaderFlag(Field(result, "succeeded")) }, { "metadataFailed", ShaderFlag(Field(result, "metadataFailed")) } };
+		}
+		void ShaderJob(Model& model, const Json& record)
+		{
+			++model.shaderEvents;
+			const auto id = Identity(Field(record, "job"));
+			const auto& qpc = Field(record, "qpc");
+			if (!id || !qpc.is_number_integer() || Identity(qpc) == 0 || Identity(qpc) > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()))
+				throw std::runtime_error("Invalid shader job identity or timestamp.");
+			const auto& state = Field(record, "state");
+			if (state != "queued" && state != "observed" && state != "started" && state != "inputs" &&
+				state != "completed" && state != "failed" && state != "cancelled")
+				throw std::runtime_error("Unknown shader job state.");
+			auto job = std::find_if(model.shaderJobs.begin(), model.shaderJobs.end(), [&](const auto& entry) { return Identity(Field(entry, "job")) == id; });
+			if (job == model.shaderJobs.end()) {
+				if (model.shaderJobs.size() == kShaderJobRows) {
+					++model.omittedShaderEvents;
+					return;
+				}
+				model.shaderJobs.push_back({ { "job", id }, { "task", ShaderScalar(Field(record, "task"), true) }, { "generation", ShaderScalar(Field(record, "generation"), true) },
+					{ "captureGeneration", ShaderScalar(Field(record, "captureGeneration"), true) },
+					{ "origin", ShaderTag(Field(record, "origin")) }, { "queueObserved", ShaderFlag(Field(record, "queueObserved")) }, { "queuedQpc", ShaderScalar(Field(record, "queuedQpc"), true) } });
+				job = std::prev(model.shaderJobs.end());
+			}
+			(*job)["state"] = state;
+			if (state == "started") {
+				(*job)["startQpc"] = Field(record, "qpc");
+				(*job)["threadId"] = ShaderScalar(Field(record, "threadId"), true);
+			} else if (state == "inputs") {
+				const auto& inputs = Field(record, "preparation");
+				if (!inputs.is_object())
+					throw std::runtime_error("Invalid shader job inputs.");
+				const auto bytes = inputs.dump().size();
+				const auto previousBytes = Field(*job, "inputs").is_null() ? 0 : (*job)["inputs"].dump().size();
+				if (bytes <= kShaderInputBytes - model.shaderInputBytes + previousBytes) {
+					(*job)["inputs"] = inputs;
+					model.shaderInputBytes = model.shaderInputBytes - previousBytes + bytes;
+				} else {
+					(*job)["inputsOmitted"] = true;
+					++model.omittedShaderEvents;
+				}
+			} else if (state == "completed" || state == "failed" || state == "cancelled") {
+				(*job)["endQpc"] = Field(record, "qpc");
+				const auto& result = Field(record, "preparation");
+				if (!result.is_null()) {
+					if (!result.is_object())
+						throw std::runtime_error("Invalid shader job result.");
+					(*job)["result"] = ShaderResult(result);
+				}
+			}
+		}
 		void AddSample(Model& model, Incident* incident, size_t source, const Json& value, const Json& detection, double qpc, uint64_t frame, const Json& accounting = nullptr, const Json& epoch = nullptr, const Json& engineUpdate = nullptr)
 		{
 			const auto ms = Number(value);
@@ -55,6 +137,24 @@ namespace CSX::ProfilerRecording::Report
 		}
 		void Passes(Incident& incident, const Json& frame, double qpc)
 		{
+			const auto& runtime = Field(frame, "runtimeDetail");
+			const auto& shaders = Field(runtime, "shaderPreparation");
+			const auto elapsed = Number(Field(shaders, "elapsedMs"));
+			if (Flag(Field(runtime, "available")) && Field(runtime, "frame").is_number_integer() && Field(runtime, "frame") == Field(frame, "engineFrame") &&
+				Identity(Field(shaders, "requests")) > 0 && elapsed && *elapsed > incident.shaderPreparationScore) {
+				incident.shaderPreparationScore = *elapsed;
+				incident.shaderPreparation = { { "frame", Field(frame, "engineFrame") }, { "qpc", qpc }, { "work", shaders } };
+				auto& retained = incident.shaderPreparation["work"]["requestsDetail"];
+				if (retained.is_array()) {
+					std::stable_sort(retained.begin(), retained.end(), [](const Json& a, const Json& b) {
+						return Number(Field(a, "elapsedMs")).value_or(0) > Number(Field(b, "elapsedMs")).value_or(0);
+					});
+					if (retained.size() > 8)
+						retained.erase(retained.begin() + 8, retained.end());
+				}
+				if (incident.shaderPreparation.dump().size() > 128 * 1024)
+					incident.shaderPreparation = { { "frame", Field(frame, "engineFrame") }, { "omitted", "Shader preparation exceeds the HTML limit; inspect the JSONL for this frame." } };
+			}
 			const auto& deltas = Field(frame, "passDeltas");
 			if (!deltas.is_array())
 				return;
@@ -171,6 +271,8 @@ namespace CSX::ProfilerRecording::Report
 				throw std::runtime_error("Unexpected records after the journal footer.");
 			else if (kind == "frame")
 				Frame(model, record);
+			else if (kind == "shader_job")
+				ShaderJob(model, record);
 			else if (kind == "engine_update_unclassified")
 				++model.unclassifiedUpdates;
 			else if (kind == "stop")

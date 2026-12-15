@@ -2,30 +2,20 @@
 
 namespace MenuUI::ProfilerRecordingUI
 {
-	/** Owner-thread intent to start after configuration and any prior drain complete. */
+	/** Owner-thread restart intent that waits for the previous writer to finish. */
 	class RecordingIntent
 	{
 	public:
-		constexpr void Arm() noexcept
-		{
-			pending = true;
-			restart = false;
-		}
-		constexpr void RestartAfterSettingsChange() noexcept
-		{
-			pending = true;
-			restart = true;
-		}
-		constexpr void Cancel() noexcept { pending = restart = false; }
+		constexpr void RestartAfterSettingsChange() noexcept { pending = true; }
+		constexpr void Cancel() noexcept { pending = false; }
 		[[nodiscard]] constexpr bool Pending() const noexcept { return pending; }
-		[[nodiscard]] constexpr bool Restarting() const noexcept { return pending && restart; }
-		[[nodiscard]] constexpr bool Ready(bool menuOpen, bool recorderFinished) const noexcept
+		[[nodiscard]] constexpr bool Restarting() const noexcept { return pending; }
+		[[nodiscard]] constexpr bool Ready(bool recorderFinished) const noexcept
 		{
-			return pending && !menuOpen && recorderFinished;
+			return pending && recorderFinished;
 		}
 
 	private:
 		bool pending = false;
-		bool restart = false;
 	};
 }

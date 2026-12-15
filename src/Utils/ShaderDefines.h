@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -75,6 +76,27 @@ namespace Util::ShaderDefines
 	inline std::string Serialize(std::span<const D3D_SHADER_MACRO> a_defines)
 	{
 		return detail::SerializeOwned(std::vector<D3D_SHADER_MACRO>(a_defines.begin(), a_defines.end()));
+	}
+
+	/** Bound raw macro input before copying or canonicalizing it; retain the cache's exact encoding. */
+	inline std::optional<std::string> SerializeBounded(std::span<const D3D_SHADER_MACRO> defines, std::size_t maximumBytes)
+	{
+		std::size_t count = 0;
+		for (const auto& define : defines) {
+			if (!define.Name)
+				break;
+			for (const auto* text : { define.Name, define.Definition ? define.Definition : "" }) {
+				const auto length = strnlen(text, maximumBytes);
+				std::size_t prefix = 2;
+				for (auto digits = length; digits >= 10; digits /= 10)
+					++prefix;
+				if (length > maximumBytes || prefix > maximumBytes - length)
+					return std::nullopt;
+				maximumBytes -= length + prefix;
+			}
+			++count;
+		}
+		return Serialize(defines.first(count));
 	}
 
 	/** Bind cache validity to the actual stage, feature and descriptor macros. */

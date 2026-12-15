@@ -1537,7 +1537,7 @@ bool Menu::SetUIPreferences(const json& a_patch)
 		if (!UIPreferences::Valid(a_patch)) {
 			error = "The UI preference patch contains unsupported fields or values.";
 		} else if (!globals::state || globals::state->IsPersistentMutationBlocked() ||
-				   PerformanceTuningRenderer::HasActiveMeasurements() || ABTestingManager::GetSingleton()->IsEnabled()) {
+				   PerformanceTuningRenderer::BlocksSettingsInteraction() || ABTestingManager::GetSingleton()->IsEnabled()) {
 			error = "UI preferences cannot be changed while settings are owned by another operation.";
 		} else if (a_patch.contains("Performance Overlay") && !globals::features::performanceOverlay.loaded) {
 			error = "Performance Overlay is unavailable.";
@@ -1585,7 +1585,7 @@ bool Menu::SaveUIPreferences()
 			error = "UI preferences cannot be saved during A/B testing.";
 		} else if (!globals::state) {
 			error = "Settings are unavailable.";
-		} else if (globals::state->IsPersistentMutationBlocked() || PerformanceTuningRenderer::HasActiveMeasurements()) {
+		} else if (globals::state->IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction()) {
 			error = "UI preferences cannot be saved while settings are owned by another operation.";
 		} else {
 			// A later bulk preset/default edit supersedes an earlier explicit UI edit.

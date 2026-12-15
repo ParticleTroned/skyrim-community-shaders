@@ -515,7 +515,7 @@ namespace
 
 	bool IsPerformanceMeasurementNavigationLocked(size_t listId, size_t selectedMenu)
 	{
-		return PerformanceTuningRenderer::HasActiveMeasurements() && listId != selectedMenu;
+		return PerformanceTuningRenderer::BlocksSettingsInteraction() && listId != selectedMenu;
 	}
 
 	const char* BuiltInPageId(const FeatureListRenderer::BuiltInMenu& menu)
@@ -746,7 +746,7 @@ void FeatureListRenderer::RenderPerformancePage(const char* a_page, const std::f
 {
 	const auto current = a_section ? std::string_view(a_section) : MenuUI::SettingsNavigation::PerformanceSection(a_page);
 	const MenuUI::FeatureScope builtinScope(nullptr);
-	MenuUI::SettingsPage page(a_page, { { "presets", "Presets", "Choose Automatic, Performance, Balanced, Quality or MyPerformance.", "Shared performance choices" }, { "streaming", "Texture Streaming", "Control texture detail and graphics-memory use.", "Texture detail, coverage and streaming activity" }, { "timings", "Profiling", "Inspect live CPU and GPU timings for the active scene.", "Live CPU and GPU timings" }, { "tuning", "Performance Tuning", "Scan feature timings, measure on/off savings, or compare configurations with A/B testing.", "Feature costs and A/B comparisons" }, { "overlay", "Performance Overlay", "Choose in-game counters, graphs, and their appearance.", "Counters, graphs and appearance" } }, "Performance", "Choose presets, manage texture streaming, inspect timings, compare feature costs, or configure the overlay.", [current = std::string(current)](std::string_view section) { return section == current || !PerformanceTuningRenderer::HasActiveMeasurements(); }, a_section ? a_section : "");
+	MenuUI::SettingsPage page(a_page, { { "presets", "Presets", "Choose Automatic, Performance, Balanced, Quality or MyPerformance.", "Shared performance choices" }, { "streaming", "Texture Streaming", "Control texture detail and graphics-memory use.", "Texture detail, coverage and streaming activity" }, { "timings", "Profiling", "Inspect live CPU and GPU timings for the active scene.", "Live CPU and GPU timings" }, { "tuning", "Performance Tuning", "Scan feature timings, measure on/off savings, or compare configurations with A/B testing.", "Feature costs and A/B comparisons" }, { "overlay", "Performance Overlay", "Choose in-game counters, graphs, and their appearance.", "Counters, graphs and appearance" } }, "Performance", "Choose presets, manage texture streaming, inspect timings, compare feature costs, or configure the overlay.", [current = std::string(current)](std::string_view section) { return section == current || !PerformanceTuningRenderer::BlocksSettingsInteraction(); }, a_section ? a_section : "");
 	if (page.Is(current)) {
 		a_draw();
 		return;
@@ -1376,7 +1376,7 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(Feature* feat)
 			if (ImGui::BeginChild("##FeatureBody", { 0, -SettingsFooterHeight(featureName.c_str(), externalFooter ? &*externalFooter : nullptr) - weatherControlHeight - ImGui::GetStyle().ItemSpacing.y }, ImGuiChildFlags_None)) {
 				const MenuUI::SettingsSearch::PageScope searchScope(featureName);
 #ifdef DEVBENCH_BRIDGE_ENABLED
-				MenuUI::DevBenchViewport viewport(featureName, "legacy", !PerformanceTuningRenderer::HasActiveMeasurements());
+				MenuUI::DevBenchViewport viewport(featureName, "legacy", !PerformanceTuningRenderer::BlocksSettingsInteraction());
 #endif
 				if (external)
 					external->DrawSettings();
@@ -1495,7 +1495,7 @@ void FeatureListRenderer::DrawMenuVisitor::RenderFeatureHeader(Feature* feat, bo
 		Util::AddTooltip(status.message.empty() ? "This feature is ready." : status.message.c_str());
 		ImGui::SameLine(0, statusGap);
 		{
-			auto guard = Util::DisableGuard(isDisabled || !isLoaded || sceneControlled || PerformanceTuningRenderer::HasActiveMeasurements());
+			auto guard = Util::DisableGuard(isDisabled || !isLoaded || sceneControlled || PerformanceTuningRenderer::BlocksSettingsInteraction());
 			feat->DrawSettingsEnabledControl();
 		}
 	}
@@ -1544,7 +1544,7 @@ bool FeatureListRenderer::DrawMenuVisitor::RenderFeatureContentControls(Feature*
 		const float left = ImGui::GetCursorScreenPos().x + std::max(0.0f, ImGui::GetContentRegionAvail().x - width);
 		ImGui::SetCursorScreenPos({ left, ImGui::GetCursorScreenPos().y });
 		{
-			auto guard = Util::DisableGuard(sceneControlled || PerformanceTuningRenderer::HasActiveMeasurements());
+			auto guard = Util::DisableGuard(sceneControlled || PerformanceTuningRenderer::BlocksSettingsInteraction());
 			if (ImGui::Button(label)) {
 				if (feat->ReapplyOverrideSettings())
 					logger::info("Successfully reapplied override settings for {}", featureName);

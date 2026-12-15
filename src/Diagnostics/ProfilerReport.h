@@ -40,6 +40,7 @@ namespace CSX::ProfilerRecording::Report
 		}
 	}
 	inline constexpr size_t kSources = 5, kMaximumIncidents = 128, kTimelinePoints = 1024, kPassRows = 32;
+	inline constexpr size_t kShaderJobRows = 128, kShaderInputBytes = 512 * 1024;
 	struct Sample
 	{
 		double qpc = 0, ms = 0;
@@ -60,6 +61,8 @@ namespace CSX::ProfilerRecording::Report
 		std::array<std::vector<Json>, 2> passes;
 		std::array<Json, 2> details;
 		std::array<double, 2> detailScore{ -1, -1 };
+		Json shaderPreparation;
+		double shaderPreparationScore = -1;
 	};
 	struct Model
 	{
@@ -69,6 +72,9 @@ namespace CSX::ProfilerRecording::Report
 		std::array<std::vector<Sample>, kSources> timeline;
 		std::array<size_t, kSources> bucketWidth{ 1, 1, 1, 1, 1 }, bucketSamples{};
 		std::vector<Incident> incidents;
+		std::vector<Json> shaderJobs;
+		std::uint64_t shaderEvents{}, omittedShaderEvents{};
+		std::size_t shaderInputBytes{};
 	};
 	/** Parse a bounded finalized journal; aggregate independent sources without inventing frame matches. */
 	Model Read(std::istream& input, std::stop_token stop = {});

@@ -7,9 +7,13 @@ namespace MenuUI::ProfilerRecordingUI
 	void Draw();
 	/** Enable profiling for the lifetime of this recording when needed. */
 	void DrawEnabledControl();
-	/** Start an armed UI recording after the menu closes and any previous writer drains. */
+	/** Persistent recording notice and stop action, shared by every CSX settings page. */
+	void DrawBanner();
+	/** True only for this manual recorder; does not create an inactive session. */
+	bool OwnsFrameObserver() noexcept;
+	/** Restart recording after settings changes once the previous writer drains. */
 	void Update();
-	/** True while a UI-requested recording is waiting for its start boundary. */
+	/** True while a recording restart waits for the previous writer to finish. */
 	bool HasPendingStart() noexcept;
 	/** Shared owner-thread controls for the production UI and optional DevBench adapter. */
 	nlohmann::json Action(const nlohmann::json& arguments);

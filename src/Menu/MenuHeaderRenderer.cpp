@@ -2,6 +2,7 @@
 #include "FeatureListRenderer.h"
 #include "Layout.h"
 #include "PerformanceTuningRenderer.h"
+#include "ProfilerRecordingUI.h"
 #include "SettingsPage.h"
 
 #include <imgui.h>
@@ -36,7 +37,7 @@ namespace
 	{
 		if (!globals::features::screenshotFeature.IsRuntimeEnabled())
 			return "Enable Screenshot to take a snapshot using its current capture settings.";
-		if (PerformanceTuningRenderer::HasActiveMeasurements())
+		if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 			return "Finish or cancel the performance comparison before taking a screenshot.";
 		return nullptr;
 	}
@@ -250,12 +251,13 @@ void MenuHeaderRenderer::RenderHeader(
 		ImGui::SeparatorEx(ImGuiSeparatorFlags_Horizontal, ThemeManager::Constants::SEPARATOR_THICKNESS);
 		ImGui::Spacing();
 	}
+	MenuUI::ProfilerRecordingUI::DrawBanner();
 }
 
 std::array<MenuHeaderRenderer::ActionIcon, 3> MenuHeaderRenderer::NavigationIcons()
 {
 	return { ActionIcon{ "HeaderHome", nullptr, nullptr, "Home", [] {
-							if (!PerformanceTuningRenderer::HasActiveMeasurements() && MenuUI::SettingsPage::Select("Home", "overview"))
+							if (!PerformanceTuningRenderer::BlocksSettingsInteraction() && MenuUI::SettingsPage::Select("Home", "overview"))
 								globals::menu->SelectFeatureMenu("builtin:Home");
 						},
 				 ActionIcon::Glyph::Home },
@@ -640,7 +642,7 @@ void MenuHeaderRenderer::RenderStableHeader(const std::vector<ActionIcon>& actio
 		const ImVec2 minimum{ navigationX, navigationY - actionIconSize * .5f };
 		ImGui::SetCursorScreenPos(minimum);
 		ImGui::ItemSize({ actionIconSize, actionIconSize });
-		const auto disabled = Util::DisableGuard(icon.glyph != ActionIcon::Glyph::Sidebar && PerformanceTuningRenderer::HasActiveMeasurements());
+		const auto disabled = Util::DisableGuard(icon.glyph != ActionIcon::Glyph::Sidebar && PerformanceTuningRenderer::BlocksSettingsInteraction());
 		DrawActionButton(icon, minimum, { minimum.x + actionIconSize, minimum.y + actionIconSize }, paddingReduction * .5f);
 		navigationX += actionIconSize + iconSpacing;
 	}

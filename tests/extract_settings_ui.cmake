@@ -151,6 +151,13 @@ extract_between("${source}" "		std::string OpenRecordingFile(" "
 	}
 
 	void Shutdown()" "settings_recording_files_under_test.h")
+extract_between("${source}" "	bool OwnsFrameObserver()" "	bool HasPendingStart()" "settings_recording_owner_under_test.h")
+extract_between("${source}" "	void Update()" "	void Draw()" "settings_recording_controls_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/settings_recording_controls_under_test.h" controls)
+string(REPLACE "ImGui::Button(" "TrackedRecordingButton(" controls "${controls}")
+file(WRITE "${OUTPUT_DIRECTORY}/settings_recording_controls_under_test.h" "${controls}")
+file(READ "${PROJECT_ROOT}/src/Menu/PerformanceTuningRenderer.cpp" source)
+extract_between("${source}" "bool PerformanceTuningRenderer::HasActiveMeasurements()" "bool PerformanceTuningRenderer::HasExclusiveMeasurement()" "settings_measurement_ownership_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Features/ScreenshotFeature.cpp" source)
 extract_between("${source}" "	MenuUI::ActionFeedback CaptureRequestFeedback(" "
 }

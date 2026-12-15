@@ -95,6 +95,7 @@ namespace globals {
 namespace PerformanceTuningRenderer {
     bool active = false;
     bool HasActiveMeasurements() { return active; }
+bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 }
 void State::SaveToJson(json& result, bool saveFeatures) {
     ++snapshots;

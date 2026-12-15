@@ -1,3 +1,5 @@
+#include "Diagnostics/AsyncShaderDetail.h"
+#include "Diagnostics/RuntimeDetailJson.h"
 #include "reverse_z_test_stub.h"
 
 #include "Utils/CompileDedupe.h"
@@ -29,6 +31,7 @@
 #include <spdlog/sinks/ostream_sink.h>
 #include <spdlog/spdlog.h>
 #include <sstream>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -42,6 +45,8 @@ namespace BuildProvenance
 namespace logger = spdlog;
 namespace SIE
 {
+	namespace AsyncDetail = CSX::ProfilerRecording::AsyncShaderDetail;
+	using ShaderPhase = CSX::ProfilerRecording::RuntimeDetail::ShaderPreparationPhase;
 	class ShaderCache;
 }
 struct TestState
@@ -51,6 +56,7 @@ struct TestState
 		std::vector<std::pair<std::string, std::string>> defines;
 	};
 	bool developer = false;
+	std::atomic_uint32_t frameCountAtomic{};
 	std::atomic_bool enablePartialPrecision = false, enableAvoidFlowControl = false;
 	std::shared_ptr<Defines> snapshot = std::make_shared<Defines>();
 	bool IsDeveloperMode() const { return developer; }
@@ -440,6 +446,189 @@ void VerifyGrassSignature()
 	assert(rejected && !grass.signature);
 }
 
+struct ShaderDetailClock
+{
+	using time_point = std::chrono::steady_clock::time_point;
+	static inline std::uint64_t reads{};
+	static time_point now() noexcept { return time_point(std::chrono::microseconds(++reads)); }
+};
+
+void VerifyShaderPreparationLifecycle()
+{
+	namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+	using Probe = Detail::BasicShaderPreparationProbe<ShaderDetailClock>;
+	using Phase = Detail::ShaderPreparationPhase;
+	const std::string longEntry = std::string(127, 'a') + "\xc3\xa9";
+	const std::string longDefine(4096, 'x');
+	const std::array<D3D_SHADER_MACRO, 2> macros{ { { "LONG", longDefine.c_str() }, { nullptr, nullptr } } };
+	const Util::StandaloneShaderRequest request{ L"Data/Shaders/test.hlsl", macros, "hs_5_0", longEntry.c_str() };
+	Detail::Stop();
+	int calls = 0;
+	assert(Probe::Measure(nullptr, Phase::Compiler, [&] { return ++calls; }) == 1);
+	assert(!Detail::Current(5000) && !Detail::Latest());
+	assert(ShaderDetailClock::reads == 0);
+	Detail::Start();
+	Detail::SetEnabled(true);
+	auto* pending = Detail::Current(5000);
+	{
+		Probe probe(*pending, request);
+		probe.BytecodeSource("source");
+		assert(Probe::Measure(&probe, Phase::Compiler, [&] { return ++calls; }) == 2);
+		assert(Probe::Measure(&probe, Phase::Compiler, [&] { return ++calls; }) == 3);
+		assert(!probe.Finish(false));
+	}
+	assert(pending->shaderCompilerCalls == 2 && pending->shaderPreparationFailures == 1);
+	const auto& first = pending->shaderPreparations[0];
+	assert(!first.metadataFailed && first.entryPoint == longEntry && first.defines == Util::ShaderDefines::Serialize(request.macros));
+	try {
+		Probe probe(*pending, request);
+		Probe::Measure(&probe, Phase::BytecodeConsumer, [] { throw std::runtime_error("consumer failure"); });
+		assert(false);
+	} catch (const std::runtime_error&) {}
+	assert(pending->shaderPreparationCount == 2 && pending->shaderPreparationFailures == 2);
+	assert(!pending->shaderPreparations[1].completed && pending->shaderPreparations[1].cpuMs[1]);
+	for (unsigned i = 0; i < 10; ++i) {
+		auto variant = request;
+		const auto entry = "variant" + std::to_string(i);
+		variant.entryPoint = entry.c_str();
+		Probe probe(*pending, variant);
+		probe.Finish(true);
+	}
+	Detail::Publish(5000);
+	const auto fullInventory = Detail::ToJson(Detail::Latest())["shaderPreparation"];
+	assert(fullInventory["requestsDetail"].size() == 12 && fullInventory["permutationDetailsComplete"] == true);
+	assert(fullInventory["requestsDetail"][11]["entryPoint"] == "variant9");
+	pending->shaderPreparations.resize(Detail::kMaximumShaderPreparations);
+	pending->shaderPreparationCount = Detail::kMaximumShaderPreparations;
+	for (auto& saved : pending->shaderPreparations)
+		saved.elapsedMs = 100000;
+	{
+		Probe probe(*pending, request);
+		probe.Finish(true);
+	}
+	assert(pending->shaderPreparationCount == Detail::kMaximumShaderPreparations + 1 && pending->shaderPreparations[0].elapsedMs == 100000);
+	pending->shaderPreparations[3].elapsedMs = 0;
+	{
+		Probe probe(*pending, request);
+		probe.Finish(true);
+	}
+	assert(pending->shaderPreparations[3].ordinal == Detail::kMaximumShaderPreparations + 2 && pending->shaderPreparations.size() == Detail::kMaximumShaderPreparations);
+	Detail::Publish(5000);
+	const auto retained = Detail::Latest();
+	const auto json = Detail::ToJson(retained);
+	assert(json["shaderPreparation"]["omittedRequests"] == 2 && !json.dump().empty());
+	std::uint64_t stoppedClock{};
+	{
+		Probe stale(*pending, request);
+		Detail::Stop();
+		stoppedClock = ShaderDetailClock::reads;
+		Detail::Start();
+		Detail::SetEnabled(true);
+		pending = Detail::Current(5000);
+		Probe::Measure(&stale, Phase::Compiler, [&] { ++calls; });
+		stale.Finish(true);
+	}
+	assert(pending->shaderPreparationCount == 0 && ShaderDetailClock::reads == stoppedClock);
+	{
+		Probe stopped(*pending, request);
+		Probe::Measure(&stopped, Phase::Compiler, [&] {
+			Detail::Stop();
+			stoppedClock = ShaderDetailClock::reads;
+		});
+		Probe::Measure(&stopped, Phase::BytecodeConsumer, [&] { ++calls; });
+		stopped.Finish(true);
+	}
+	assert(pending->shaderPreparationCount == 0 && !Detail::Latest() && ShaderDetailClock::reads == stoppedClock);
+	assert(Detail::ToJson(retained)["shaderPreparation"]["requests"] == Detail::kMaximumShaderPreparations + 2);
+	Detail::Start();
+	Detail::SetEnabled(true);
+	std::thread worker([] { assert(!Detail::Current(5000)); });
+	worker.join();
+	assert(Detail::Current(5000)->shaderPreparationCount == 0 && Detail::Buffer::otherThreads == 1);
+	const std::string oversizedDefine(Detail::kMaximumShaderMetadataBytes + 1, 'x');
+	const std::array<D3D_SHADER_MACRO, 1> oversizedMacros{ { { "OVERSIZED", oversizedDefine.c_str() } } };
+	auto oversized = request;
+	oversized.macros = oversizedMacros;
+	{
+		Probe probe(*Detail::Current(6000), oversized);
+		probe.Finish(true);
+	}
+	Detail::Publish(6000);
+	const auto limited = Detail::ToJson(Detail::Latest())["shaderPreparation"];
+	assert(limited["requests"] == 1 && limited["omittedRequests"] == 1 && limited["permutationDetailsComplete"] == false);
+	const std::string budgetFillingDefine(Detail::kMaximumShaderMetadataBytes - 128, 'x');
+	const std::array<D3D_SHADER_MACRO, 1> budgetMacros{ { { "FILL", budgetFillingDefine.c_str() } } };
+	auto fillsBudget = request;
+	fillsBudget.entryPoint = "main";
+	fillsBudget.macros = budgetMacros;
+	pending = Detail::Current(7000);
+	{
+		Probe probe(*pending, fillsBudget);
+		probe.Finish(true);
+	}
+	assert(pending->shaderPreparations.size() == 1 && pending->shaderMetadataBytes <= Detail::kMaximumShaderMetadataBytes);
+	{
+		Probe slower(*pending, request);
+		Probe::Measure(&slower, Phase::Compiler, [] {});
+		slower.Finish(true);
+	}
+	assert(pending->shaderPreparations.size() == 1 && pending->shaderPreparations[0].ordinal == 2 &&
+		   pending->shaderMetadataBytes <= Detail::kMaximumShaderMetadataBytes);
+	Detail::Stop();
+}
+
+void VerifyBoundedShaderDefines()
+{
+	const std::array<D3D_SHADER_MACRO, 3> macros{ { { "EXTRA", "1" }, { "UTF8", "\xc3\xa9" }, { nullptr, nullptr } } };
+	const auto encoded = Util::ShaderDefines::Serialize(macros);
+	assert(Util::ShaderDefines::SerializeBounded(macros, encoded.size()) == encoded);
+	assert(!Util::ShaderDefines::SerializeBounded(macros, encoded.size() - 1));
+	assert(Util::ShaderDefines::SerializeBounded({}, 0) == "");
+	const std::string large(256 * 1024 + 1, 'x');
+	const std::array<D3D_SHADER_MACRO, 1> oversized{ { { "LARGE", large.c_str() } } };
+	assert(!Util::ShaderDefines::SerializeBounded(oversized, 256 * 1024));
+	const std::array<D3D_SHADER_MACRO, 3> terminated{ { { "EXTRA", "1" }, { nullptr, nullptr }, { "IGNORED", large.c_str() } } };
+	assert(Util::ShaderDefines::SerializeBounded(terminated, 16) == Util::ShaderDefines::Serialize(terminated));
+}
+
+void VerifyAsyncStandalone(SIE::ShaderCache& cache)
+{
+	namespace Async = CSX::ProfilerRecording::AsyncShaderDetail;
+	namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+	auto session = std::make_shared<Async::Session>(std::make_shared<Async::Signal>());
+	Async::current.store(session);
+	Detail::Start();
+	Detail::SetEnabled(true);
+	Write("Data/Shaders/async-test.hlsl", "float4 main() : SV_Target { return VALUE; }");
+	const std::vector<std::pair<const char*, const char*>> defines{ { "VALUE", "3" } };
+	cache.enabled = true;
+	const auto compileAndCreate = [&] {
+		winrt::com_ptr<ID3D11DeviceChild> shader;
+		shader.attach(Util::CompileShader(L"Data/Shaders/async-test.hlsl", defines, "ps_5_0"));
+		assert(shader);
+	};
+	for (bool cold : { true, false }) {
+		std::jthread worker(compileAndCreate);
+		worker.join();
+		const auto events = session->Drain();
+		assert(events.size() == 4);
+		assert(std::string_view(events[0].state) == "observed" && std::string_view(events[1].state) == "started");
+		assert(std::string_view(events[2].state) == "inputs" && events[2].preparation.profile == "ps_5_0");
+		const auto& completion = events.back();
+		assert(std::string_view(completion.state) == "completed" && completion.preparation.succeeded);
+		assert(completion.preparation.compilerCalls == (cold ? 1 : 0) && completion.preparation.consumerCalls == 1);
+		assert(std::string_view(completion.preparation.bytecodeSource) == (cold ? "source" : "diskCache"));
+		assert(events[0].id == completion.id && completion.thread != GetCurrentThreadId());
+	}
+	Detail::Publish(globals::state->frameCountAtomic);
+	assert(Detail::Latest()->shaderPreparationCount == 0 && Detail::Latest()->otherThreadObservations == 0);
+	Async::Stop(session);
+	Detail::Stop();
+	std::jthread disabled(compileAndCreate);
+	disabled.join();
+	assert(session->Drain().empty() && session->Counters().jobs == 2);
+}
+
 int main()
 {
 	IsolatedFiles files;
@@ -461,7 +650,9 @@ int main()
 	constexpr auto source = "#include \"Common/value.hlsli\"\nfloat4 main() : SV_Target { return VALUE + EXTRA; }\nfloat4 alternate() : SV_Target { return VALUE; }\n";
 	Write("Data/Shaders/test.hlsl", source);
 	const std::vector<std::pair<const char*, const char*>> defines{ { "EXTRA", "1" } };
+	namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
 	auto run = [&](bool shouldCompile, const auto& macros, const char* entry = "main") {
+		const auto frameNumber = ++state.frameCountAtomic;
 		Util::ShaderCompileTiming timing;
 		winrt::com_ptr<ID3D11DeviceChild> shader;
 		shader.attach(Util::CompileShader(L"Data/Shaders/test.hlsl", macros, "ps_5_0", entry, &timing));
@@ -470,10 +661,25 @@ int main()
 		assert(timing.d3dObjectCreationQpcTicks > 0);
 		UINT length = 0;
 		assert(SUCCEEDED(shader->GetPrivateData(Util::WKPDID_D3DDebugObjectNameT, &length, nullptr)) && length > 0);
+		if (Detail::Enabled()) {
+			Detail::Publish(frameNumber);
+			const auto json = Detail::ToJson(Detail::Latest());
+			const auto& work = json["shaderPreparation"];
+			assert(work["requests"] == 1 && work["failures"] == 0);
+			const auto& saved = work["requestsDetail"][0];
+			assert(saved["source"] == "Data/Shaders/test.hlsl" && saved["profile"] == "ps_5_0" && saved["entryPoint"] == entry);
+			assert(saved["compilerCalls"] == (shouldCompile ? 1 : 0) && saved["consumerCalls"] == 1);
+			assert(saved["cpuPhasesMs"]["compiler"].is_number() == shouldCompile);
+			assert(saved["cpuPhasesMs"]["bytecodeConsumer"].is_number() && saved["succeeded"] == true);
+			assert(saved["elapsedMs"].get<double>() >= saved["cpuPhasesMs"]["bytecodeConsumer"].get<double>());
+		}
 	};
 	run(true, defines);
+	assert(!Detail::Latest() && Detail::Buffer::generation == 0 && Detail::Buffer::otherThreads == 0);
 	assert(SIE::writes == 1 && SIE::manifestFlushes == 1);
 	SIE::GetShaderCacheManifest().Load("Data/ShaderCache/Manifest.json");
+	Detail::Start();
+	Detail::SetEnabled(true);
 	run(false, defines);
 	const auto includeTime = std::filesystem::last_write_time("Data/Shaders/Common/value.hlsli");
 	Write("Data/Shaders/Common/value.hlsli", "#define VALUE 2\n");
@@ -503,6 +709,9 @@ int main()
 	run(false, defines);
 	REL::Module::vr = false;
 	state.developer = false;
+	Detail::Stop();
+	run(false, defines);
+	assert(!Detail::Latest());
 	state.snapshot->defines.emplace_back("GLOBAL_TEST", "1");
 	run(true, defines);
 	run(false, defines);
@@ -568,6 +777,8 @@ int main()
 		return SUCCEEDED(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, shader.put()));
 	};
 	VerifyLooseBlobIO(compile().get());
+	Detail::Start();
+	Detail::SetEnabled(true);
 	before = SIE::writes;
 	assert(cache.CompileStandaloneShaderCached(request, [&] { auto blob = compile(); ++SIE::testDiskGeneration; return blob; }, create));
 	assert(SIE::writes == before);
@@ -585,6 +796,7 @@ int main()
 	assert(cache.CompileStandaloneShaderCached(request, compile, create));
 	assert(compiles == warmCompiles);
 	const auto warmCreates = creations;
+	++state.frameCountAtomic;
 	bool rejectOnce = true;
 	assert(cache.CompileStandaloneShaderCached(request, compile, [&](ID3DBlob* blob) {
 		if (std::exchange(rejectOnce, false)) {
@@ -594,6 +806,11 @@ int main()
 		return create(blob);
 	}));
 	assert(compiles == warmCompiles + 1 && creations == warmCreates + 2);
+	Detail::Publish(state.frameCountAtomic);
+	const auto rejectedJson = Detail::ToJson(Detail::Latest())["shaderPreparation"]["requestsDetail"][0];
+	assert(rejectedJson["compilerCalls"] == 1 && rejectedJson["consumerCalls"] == 2 && rejectedJson["consumerRejections"] == 1);
+	assert(rejectedJson["bytecodeSource"] == "source" && rejectedJson["succeeded"] == true);
+	Detail::Stop();
 	const auto identity = SIE::BuildStandaloneCompileKey(request).packDigest;
 	auto variant = request;
 	variant.entryPoint = "alternate";
@@ -755,5 +972,8 @@ int main()
 	BuildProvenance::compilerIdentity = previousCompilerIdentity;
 	VerifyExactBytecodeConsumer(cache, device.get());
 	VerifyGrassSignature();
+	VerifyShaderPreparationLifecycle();
+	VerifyBoundedShaderDefines();
+	VerifyAsyncStandalone(cache);
 	std::cout << "Standalone shader cache: real compiler/WARP, warm reuse, identities, source/include edits, policies, corruption, atomic replacement and invalidation passed\n";
 }

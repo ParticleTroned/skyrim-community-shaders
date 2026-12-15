@@ -953,7 +953,7 @@ namespace
 		if (action == "location_sky_lighting") {
 			return RunOnMainThread([request = a_args]() -> json {
 				const bool mutation = request.contains("skyLighting");
-				if (mutation && PerformanceTuningRenderer::HasActiveMeasurements())
+				if (mutation && PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "error", "Finish or cancel the performance measurement before changing sky lighting" } };
 				auto& balance = globals::features::adaptiveBrightness;
 				if (!balance.loaded)
@@ -970,7 +970,7 @@ namespace
 				return { { "error", "locationKey must be a string" } };
 			return RunOnMainThread([request = a_args]() -> json {
 				const bool mutation = request.contains("grassPlacement");
-				if (mutation && PerformanceTuningRenderer::HasActiveMeasurements())
+				if (mutation && PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "error", "Finish or cancel the performance measurement before changing grass placement" } };
 				auto& balance = globals::features::adaptiveBrightness;
 				if (!balance.loaded)
@@ -1031,7 +1031,7 @@ namespace
 			if (!a_args.contains("collisionSettings") || !a_args["collisionSettings"].is_object())
 				return { { "ok", false }, { "error", "collisionSettings must be an object" }, { "action", action } };
 			return RunOnMainThread([values = a_args["collisionSettings"], action]() -> json {
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "ok", false }, { "error", "Finish or cancel the performance measurement before changing grass collision" }, { "action", action } };
 				auto& collision = globals::features::grassCollision;
 				if (!collision.loaded || !globals::menu)
@@ -1051,7 +1051,7 @@ namespace
 			if (!std::isfinite(strength) || strength < GrassCollision::kMinCollisionStrength || strength > GrassCollision::kMaxCollisionStrength)
 				return { { "ok", false }, { "error", "collisionStrength must be a finite number in [0,5]" }, { "action", action } };
 			return RunOnMainThread([strength, action]() -> json {
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "ok", false }, { "error", "Finish or cancel the performance measurement before changing grass collision strength" }, { "action", action } };
 				auto& collision = globals::features::grassCollision;
 				if (!collision.loaded)
@@ -1069,7 +1069,7 @@ namespace
 				!a_args.contains("alphaRejection") || !a_args["alphaRejection"].is_boolean())
 				return { { "ok", false }, { "error", "combinedCulling and alphaRejection must both be booleans" }, { "action", action } };
 			return RunOnMainThread([combined = a_args["combinedCulling"].get<bool>(), alpha = a_args["alphaRejection"].get<bool>(), action]() -> json {
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "ok", false }, { "error", "Finish or cancel the performance measurement before changing grass culling" }, { "action", action } };
 				auto& grass = globals::features::grassOptimizations;
 				if (!grass.loaded || !grass.GetRenderer().IsRenderingAvailable())
@@ -1082,7 +1082,7 @@ namespace
 			if (!a_args.contains("enabled") || !a_args["enabled"].is_boolean())
 				return { { "ok", false }, { "error", "enabled must be a boolean" }, { "action", action } };
 			return RunOnMainThread([enabled = a_args["enabled"].get<bool>(), action]() -> json {
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "ok", false }, { "error", "Finish or cancel the performance measurement before changing grass preparation" }, { "action", action } };
 				auto& grass = globals::features::grassOptimizations;
 				if (enabled && (!grass.loaded || !grass.GetRenderer().IsRenderingAvailable()))
@@ -1124,7 +1124,7 @@ namespace
 			if (section != "scene" && section != "underwater")
 				return { { "error", "dofSection must be scene or underwater" }, { "action", action } };
 			return RunOnMainThread([section, action]() -> json {
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "error", "Finish or cancel the performance measurement before resetting depth of field" }, { "action", action } };
 				auto& balance = globals::features::adaptiveBrightness;
 				if (!balance.loaded || !globals::menu)
@@ -1143,7 +1143,7 @@ namespace
 			if (!MenuDepthOfFieldSettingsPolicy::Validate(patch, error))
 				return { { "error", error }, { "action", action } };
 			return RunOnMainThread([patch, action]() -> json {
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "error", "Finish or cancel the performance measurement before changing depth of field" }, { "action", action } };
 				auto& balance = globals::features::adaptiveBrightness;
 				if (!balance.loaded)
@@ -1160,7 +1160,7 @@ namespace
 		if (action == "set_sky_sync_disabled_worldspaces") {
 			const auto worldspaces = a_args.value("disabledWorldspaces", json{});
 			return RunOnMainThread([worldspaces, action]() -> json {
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "ok", false }, { "error", "Finish or cancel the performance measurement before changing Sky Sync exclusions" }, { "action", action } };
 				auto& skySync = globals::features::skySync;
 				if (!skySync.loaded || !globals::menu)
@@ -1189,7 +1189,7 @@ namespace
 				auto& lighting = globals::features::grassLighting;
 				if (!globals::menu || !lighting.loaded)
 					return { { "error", "Grass Lighting or menu unavailable" }, { "action", action } };
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "error", "Finish or cancel the performance measurement before changing grass lighting" }, { "action", action } };
 				if (!globals::menu->PrepareSettingsMutation())
 					return { { "error", globals::menu->GetSettingsSaveMessage() }, { "action", action } };
@@ -1216,7 +1216,7 @@ namespace
 			return RunOnMainThread([enabled = a_args["enabled"].get<bool>()]() -> json {
 				if (!globals::menu || !globals::state)
 					return { { "ok", false }, { "error", "CSX settings are unavailable." } };
-				if (PerformanceTuningRenderer::HasActiveMeasurements())
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "ok", false }, { "error", "Finish or cancel the performance measurement before changing terrain shadows." } };
 				if (!globals::menu->PrepareSettingsMutation())
 					return { { "ok", false }, { "error", globals::menu->GetSettingsSaveMessage() } };
@@ -1279,7 +1279,7 @@ namespace
 				if (!globals::menu || !globals::state || !balance.loaded || !balance.IsInMenu() ||
 					balance.IsHiddenFromUserView() || globals::state->IsFeatureDisabled(balance.GetShortName()))
 					return { { "ok", false }, { "error", "Visuals is unavailable" } };
-				if (PerformanceTuningRenderer::HasActiveMeasurements() ||
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction() ||
 					(ImGui::GetCurrentContext() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)))
 					return { { "ok", false }, { "error", "Finish the active dialog or performance comparison before navigating" } };
 				Presets::ExportFolder candidate;
@@ -1324,7 +1324,7 @@ namespace
 			return RunOnMainThread([enabled = a_args["enabled"].get<bool>()]() -> json {
 				if (!globals::menu || !globals::state)
 					return { { "ok", false }, { "error", "CSX menu unavailable" } };
-				if (PerformanceTuningRenderer::HasActiveMeasurements() ||
+				if (PerformanceTuningRenderer::BlocksSettingsInteraction() ||
 					(ImGui::GetCurrentContext() && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)))
 					return { { "ok", false }, { "error", "Finish the active dialog or performance comparison before changing navigation" } };
 				if (!globals::menu->PrepareSettingsMutation())
@@ -1355,7 +1355,7 @@ namespace
 				const bool relocated = page != featureName;
 				if (action != "ui_status" && !MenuUI::SettingsNavigation::SectionAvailable(page, section, globals::game::isVR))
 					return { { "ok", false }, { "error", "This section is available only in VR." } };
-				if (action != "ui_status" && PerformanceTuningRenderer::HasActiveMeasurements())
+				if (action != "ui_status" && PerformanceTuningRenderer::BlocksSettingsInteraction())
 					return { { "ok", false }, { "error", "Finish or cancel the performance comparison before navigating." } };
 				if (action != "ui_status" && ImGui::GetCurrentContext() &&
 					ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))

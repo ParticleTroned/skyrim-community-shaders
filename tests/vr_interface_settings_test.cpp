@@ -96,6 +96,7 @@ struct PerformanceTuningRenderer
 	static inline bool busy = false, sceneOwned = false;
 	static const char* GetFeatureSceneControlBlockReason(VR*) { return sceneOwned ? "scene owned" : nullptr; }
 	static bool HasActiveMeasurements() { return busy; }
+	static bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 	static void NotifyFeatureSettingsChanged(VR*) { ++notifications; }
 };
 namespace

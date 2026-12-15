@@ -1,6 +1,7 @@
 #include "ShaderCache.h"
 #include "Api/ShaderCompatibilityRegistry.h"
 #include "BuildProvenance.h"
+#include "Diagnostics/AsyncShaderDetail.h"
 #include "Features/GrassCollision.h"
 #include "Features/GrassLighting.h"
 #include "Features/HorizonFix.h"
@@ -63,6 +64,8 @@
 
 namespace SIE
 {
+	namespace AsyncDetail = CSX::ProfilerRecording::AsyncShaderDetail;
+	using ShaderPhase = CSX::ProfilerRecording::RuntimeDetail::ShaderPreparationPhase;
 	static const std::filesystem::path& DiskCachePath();
 	static const std::filesystem::path& PreviousDiskCachePath();
 	namespace
@@ -2871,11 +2874,16 @@ namespace SIE
 			auto& cache = ShaderCache::Instance();
 			const auto key = SShaderCache::GetShaderString(shaderClass, shader, descriptor, true, descriptorDefines);
 			const auto type = shader.shaderType.get();
+			auto* async = AsyncDetail::Scope::Current();
+			if (async)
+				async->InputsFrom(shaderSourcePath, defines, GetShaderProfile(shaderClass), flags);
 
 			// Pending requests wait for their owner; completed requests reuse its blob.
 			// Failed requests remain terminal until invalidation.
 			auto [claimResult, cachedBlob] = cache.ClaimCompilation(key, type, a_taskGeneration);
 			if (claimResult == ShaderCache::ClaimResult::CacheHit) {
+				if (async)
+					async->BytecodeSource("memoryCache");
 				cache.IncCacheHitTasks(type, a_taskGeneration);
 				return cachedBlob;
 			}
@@ -2916,6 +2924,8 @@ namespace SIE
 							a_taskGeneration)) {
 						return nullptr;
 					}
+					if (async)
+						async->BytecodeSource("diskCache");
 					return sharedBlob;
 				}
 			}
@@ -2962,6 +2972,8 @@ namespace SIE
 							a_taskGeneration)) {
 						return nullptr;
 					}
+					if (async)
+						async->BytecodeSource("diskCache");
 					return sharedBlob;
 				}
 			}
@@ -3019,6 +3031,8 @@ namespace SIE
 					shaderBlob.copy_from(shared->blob.get());
 					dedupeHit = shaderBlob != nullptr;
 					if (dedupeHit) {
+						if (async)
+							async->BytecodeSource(reuseSource == ContentReuseSource::None ? "sharedCompile" : "contentReuse");
 						if (reuseSource == ContentReuseSource::None)
 							cache.IncContentDedupeTasks(type, a_taskGeneration);
 						else
@@ -3033,8 +3047,12 @@ namespace SIE
 							g_compilationTiming->sourceCompiled = true;
 							g_compilationTiming->set.MarkEstimateSourceCompile(g_compilationTiming->task);
 						}
-						compileResult = shared->Compile(path, pathString, defines.data(), GetShaderProfile(shaderClass),
-							flags, includeHandler, shaderBlob.put(), errorBlob.put());
+						if (async)
+							async->BytecodeSource("source");
+						compileResult = AsyncDetail::Scope::Measure(async, ShaderPhase::Compiler, [&] {
+							return shared->Compile(path, pathString, defines.data(), GetShaderProfile(shaderClass),
+								flags, includeHandler, shaderBlob.put(), errorBlob.put());
+						});
 					}
 					return SUCCEEDED(compileResult);
 				},
@@ -4577,6 +4595,50 @@ namespace SIE
 			!request.entryPoint || !*request.entryPoint || !compile || !createShader)
 			return false;
 
+		namespace Detail = CSX::ProfilerRecording::RuntimeDetail;
+		std::optional<Detail::ShaderPreparationProbe> observation;
+		std::optional<AsyncDetail::Scope> workerObservation;
+		if (Detail::Enabled() && globals::state) {
+			if (Detail::Buffer::owner.load(std::memory_order_acquire) == &Detail::Buffer::threadTag) {
+				if (auto* pending = Detail::Current(globals::state->frameCountAtomic.load(std::memory_order_relaxed)))
+					observation.emplace(*pending, request);
+			} else if (auto job = AsyncDetail::Job::Create("standalone")) {
+				workerObservation.emplace(std::move(job));
+				workerObservation->Inputs(request);
+			}
+		}
+		auto* probe = observation ? &*observation : nullptr;
+		auto* async = workerObservation ? &*workerObservation : nullptr;
+		const auto finish = [&](bool succeeded) {
+			if (async)
+				async->Finish(succeeded);
+			return probe ? probe->Finish(succeeded) : succeeded;
+		};
+		const auto consume = [&](ID3DBlob* blob, const char* source) {
+			if (probe)
+				probe->BytecodeSource(source);
+			if (async)
+				async->BytecodeSource(source);
+			const bool accepted = Detail::ShaderPreparationProbe::Measure(probe, Detail::ShaderPreparationPhase::BytecodeConsumer, [&] {
+				return AsyncDetail::Scope::Measure(async, ShaderPhase::BytecodeConsumer, [&] { return createShader(blob); });
+			});
+			if (!accepted) {
+				if (probe)
+					probe->ConsumerRejected();
+				if (async)
+					async->ConsumerRejected();
+			}
+			return accepted;
+		};
+		const auto compileSource = [&](const std::string* source = nullptr) {
+			if (probe)
+				probe->BytecodeSource("source");
+			if (async)
+				async->BytecodeSource("source");
+			return Detail::ShaderPreparationProbe::Measure(probe, Detail::ShaderPreparationPhase::Compiler, [&] {
+				return AsyncDetail::Scope::Measure(async, ShaderPhase::Compiler, [&] { return source ? compileSnapshot(*source) : compile(); });
+			});
+		};
 		const bool debugInfo = (request.flags & D3DCOMPILE_DEBUG) != 0;
 		const auto diskGeneration = GetDiskCacheGeneration();
 		const auto taskGeneration = compilationSet.generation.load(std::memory_order_acquire);
@@ -4621,9 +4683,9 @@ namespace SIE
 			logger::warn("Standalone shader cache lookup failed for {}; compiling from source", request.source.string());
 		}
 		if (cached) {
-			if (createShader(cached.get())) {
+			if (consume(cached.get(), "diskCache")) {
 				logger::debug("Loaded standalone shader from cache: {}", request.source.string());
-				return true;
+				return finish(true);
 			}
 			logger::warn("Cached standalone shader was rejected by D3D; recompiling {}", request.source.string());
 		}
@@ -4667,18 +4729,18 @@ namespace SIE
 						logger::warn("Standalone content reuse failed for {}; compiling: {}", request.source.string(), error.what());
 					}
 				}
-				blob = source ? compileSnapshot(*source) : compile();
+				blob = compileSource(source ? &*source : nullptr);
 				return bool(blob); }, digestFailure);
 		if (reusedContent && (!sourceDigest || IsTaskStale(taskGeneration) ||
 								 diskGeneration != GetDiskCacheGeneration() || !IsDiskCacheActive() || !IsSkipUnchangedShaders() ||
-								 !createShader(blob.get()))) {
+								 !consume(blob.get(), "contentReuse"))) {
 			// Unstable or rejected cache bytes must fall back without another cache lookup.
 			contentIdentity.reset();
 			reusedContent = false;
-			sourceDigest = Util::ShaderSourceProvenance::CompileWithStableDigest(readDigest, [&] { blob = compile(); return bool(blob); }, digestFailure);
+			sourceDigest = Util::ShaderSourceProvenance::CompileWithStableDigest(readDigest, [&] { blob = compileSource(); return bool(blob); }, digestFailure);
 		}
-		if (!blob || (!reusedContent && !createShader(blob.get())))
-			return false;
+		if (!blob || (!reusedContent && !consume(blob.get(), "source")))
+			return finish(false);
 
 		if (key && sourceDigest && !IsTaskStale(taskGeneration) &&
 			Util::ShaderDebugInfo::Matches(blob->GetBufferPointer(), blob->GetBufferSize(), debugInfo)) {
@@ -4691,7 +4753,7 @@ namespace SIE
 				logger::warn("Cannot persist standalone shader {}; retaining it in memory", request.source.string());
 			}
 		}
-		return true;
+		return finish(true);
 	}
 
 	void ShaderCache::PersistCompiledShaderBlob(
@@ -5856,9 +5918,14 @@ namespace SIE
 			auto newShader = SShaderCache::CreateVertexShader(*shaderBlob.get(), shader, descriptor);
 
 			winrt::com_ptr<ID3D11VertexShader> driverShader;
-			const auto result = device->CreateVertexShader(shaderBlob->GetBufferPointer(),
-				newShader->byteCodeSize, nullptr, driverShader.put());
+			auto* async = AsyncDetail::Scope::Current();
+			const auto result = AsyncDetail::Scope::Measure(async, ShaderPhase::BytecodeConsumer, [&] {
+				return device->CreateVertexShader(shaderBlob->GetBufferPointer(),
+					newShader->byteCodeSize, nullptr, driverShader.put());
+			});
 			if (FAILED(result)) {
+				if (async)
+					async->ConsumerRejected();
 				logger::error("Failed to create vertex shader {}::{:X}",
 					magic_enum::enum_name(shader.shaderType.get()), descriptor);
 				return nullptr;
@@ -5905,9 +5972,14 @@ namespace SIE
 				return nullptr;
 
 			winrt::com_ptr<ID3D11PixelShader> driverShader;
-			const auto result = device->CreatePixelShader(shaderBlob->GetBufferPointer(),
-				shaderBlob->GetBufferSize(), nullptr, driverShader.put());
+			auto* async = AsyncDetail::Scope::Current();
+			const auto result = AsyncDetail::Scope::Measure(async, ShaderPhase::BytecodeConsumer, [&] {
+				return device->CreatePixelShader(shaderBlob->GetBufferPointer(),
+					shaderBlob->GetBufferSize(), nullptr, driverShader.put());
+			});
 			if (FAILED(result)) {
+				if (async)
+					async->ConsumerRejected();
 				logger::error("Failed to create pixel shader {}::{:X}",
 					magic_enum::enum_name(shader.shaderType.get()), descriptor);
 				return nullptr;
@@ -5952,9 +6024,14 @@ namespace SIE
 				descriptor);
 
 			winrt::com_ptr<ID3D11ComputeShader> driverShader;
-			const auto result = device->CreateComputeShader(shaderBlob->GetBufferPointer(),
-				shaderBlob->GetBufferSize(), nullptr, driverShader.put());
+			auto* async = AsyncDetail::Scope::Current();
+			const auto result = AsyncDetail::Scope::Measure(async, ShaderPhase::BytecodeConsumer, [&] {
+				return device->CreateComputeShader(shaderBlob->GetBufferPointer(),
+					shaderBlob->GetBufferSize(), nullptr, driverShader.put());
+			});
 			if (FAILED(result)) {
+				if (async)
+					async->ConsumerRejected();
 				logger::error("Failed to create compute shader {}::{:X}",
 					magic_enum::enum_name(shader.shaderType.get()), descriptor);
 				return nullptr;
@@ -6624,6 +6701,8 @@ namespace SIE
 		const SKSE::stl::scope_exit releaseSlot([this, &task]() noexcept { compilationSet.ReleaseDispatchSlot(task); });
 
 		if (stoken.stop_requested() || IsTaskStale(task.GetGeneration(), task.GetType())) {
+			if (task.diagnosticJob)
+				task.diagnosticJob->End("cancelled");
 			return;
 		}
 
@@ -6667,8 +6746,18 @@ namespace SIE
 		                               static_cast<double>(start.QuadPart - task.GetEnqueuedQpc()) * 1000.0 / freq.QuadPart :
 		                               0.0;
 
+		std::optional<AsyncDetail::Scope> observation;
+		if (CSX::ProfilerRecording::RuntimeDetail::Enabled()) {
+			auto job = task.diagnosticJob;
+			if (!job || !job->Live())
+				job = AsyncDetail::Job::Create("queuedCompiler", task.GetId(), task.GetGeneration(), task.GetEnqueuedQpc());
+			if (job)
+				observation.emplace(std::move(job));
+		}
 		try {
-			task.Perform();
+			const bool succeeded = task.Perform();
+			if (observation)
+				observation->Finish(succeeded, stoken.stop_requested() || IsTaskStale(task.GetGeneration(), task.GetType()));
 		} catch (const std::exception& e) {
 			logger::error("Unhandled exception compiling shader task {}: {}", taskKey, e.what());
 			ResolvePendingFailure(taskKey, task.GetType(), task.GetGeneration());
@@ -6677,6 +6766,7 @@ namespace SIE
 			ResolvePendingFailure(taskKey, task.GetType(), task.GetGeneration());
 		}
 
+		observation.reset();
 		QueryPerformanceCounter(&end);
 		const double elapsedMs = static_cast<double>(end.QuadPart - start.QuadPart) * 1000.0 / freq.QuadPart;
 		// Use saturating math: without a lock, Clear() can zero totalTasks while completedTasks
@@ -6753,7 +6843,7 @@ namespace SIE
 		precompile(a_precompile)
 	{}
 
-	void ShaderCompilationTask::Perform() const
+	bool ShaderCompilationTask::Perform() const
 	{
 		ZoneScoped;
 #ifdef TRACY_SUPPORT
@@ -6764,12 +6854,13 @@ namespace SIE
 #endif
 
 		if (shaderClass == ShaderClass::Vertex) {
-			ShaderCache::Instance().MakeAndAddVertexShader(shader, descriptor, GetGeneration());
+			return ShaderCache::Instance().MakeAndAddVertexShader(shader, descriptor, GetGeneration()) != nullptr;
 		} else if (shaderClass == ShaderClass::Pixel) {
-			ShaderCache::Instance().MakeAndAddPixelShader(shader, descriptor, GetGeneration());
+			return ShaderCache::Instance().MakeAndAddPixelShader(shader, descriptor, GetGeneration()) != nullptr;
 		} else if (shaderClass == ShaderClass::Compute) {
-			ShaderCache::Instance().MakeAndAddComputeShader(shader, descriptor, GetGeneration());
+			return ShaderCache::Instance().MakeAndAddComputeShader(shader, descriptor, GetGeneration()) != nullptr;
 		}
+		return false;
 	}
 
 	size_t ShaderCompilationTask::GetId() const
@@ -7010,6 +7101,11 @@ namespace SIE
 				}
 			}
 			if (wasAdded) {
+				if (CSX::ProfilerRecording::RuntimeDetail::Enabled()) {
+					auto& tasks = background ? demandedTasks : availableTasks;
+					tasks.find(queuedTask)->diagnosticJob = AsyncDetail::Job::Create("queuedCompiler", queuedTask.GetId(),
+						queuedTask.GetGeneration(), queuedTask.GetEnqueuedQpc(), true);
+				}
 				// Increment counters inside the lock so that WaitTake, which reads
 				// IsCompiling() after waking up, sees the updated totalTasks and
 				// does NOT incorrectly treat the new work as a "fresh start" and
@@ -7107,6 +7203,7 @@ namespace SIE
 			lastCalculation = now;
 
 			// Update task tracking
+			task.diagnosticJob.reset();
 			processedTasks.insert(task);
 			tasksInProgress.erase(task);
 		}

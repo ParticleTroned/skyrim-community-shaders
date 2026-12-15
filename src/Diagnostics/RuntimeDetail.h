@@ -4,6 +4,8 @@
 #include <array>
 #include <chrono>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace NeuralRendering
 {
@@ -29,6 +31,24 @@ namespace CSX::ProfilerRecording::RuntimeDetail
 		bool completed = false;
 		std::array<std::optional<double>, static_cast<std::size_t>(ShadowPhase::Count)> cpuMs{};
 	};
+	inline constexpr std::size_t kMaximumShaderPreparations = 128, kMaximumShaderMetadataBytes = 256 * 1024;
+	enum class ShaderPreparationPhase : std::size_t
+	{
+		Compiler,
+		BytecodeConsumer,
+		Count
+	};
+	inline constexpr std::array ShaderPreparationPhaseNames{ "compiler", "bytecodeConsumer" };
+	struct ShaderPreparation
+	{
+		std::string source, profile, entryPoint, defines, inputContract;
+		std::uint32_t flags{};
+		std::uint64_t ordinal{}, compilerCalls{}, consumerCalls{}, consumerRejections{};
+		bool completed = false, succeeded = false, metadataFailed = false;
+		const char* bytecodeSource = "unavailable";
+		double elapsedMs{};
+		std::array<std::optional<double>, static_cast<std::size_t>(ShaderPreparationPhase::Count)> cpuMs{};
+	};
 	struct Frame
 	{
 		std::uint32_t frame{};
@@ -36,6 +56,10 @@ namespace CSX::ProfilerRecording::RuntimeDetail
 		std::uint32_t executionCount{}, omittedExecutions{}, allocationFailures{}, shadowUploadCount{}, omittedShadowUploads{};
 		std::array<std::shared_ptr<NeuralRendering::ExecutionEvidence>, kMaximumExecutions> executions{};
 		std::array<ShadowUpload, kMaximumShadowUploads> shadowUploads{};
+		std::uint64_t shaderPreparationCount{}, shaderCompilerCalls{}, shaderConsumerCalls{}, shaderPreparationFailures{};
+		double shaderPreparationMs{}, shaderCompilerMs{}, shaderConsumerMs{};
+		std::size_t shaderMetadataBytes{};
+		std::vector<ShaderPreparation> shaderPreparations;
 	};
 	using Buffer = FrameDetailBuffer<Frame>;
 	inline std::atomic_bool sessionActive{};
@@ -61,22 +85,29 @@ namespace CSX::ProfilerRecording::RuntimeDetail
 	inline std::shared_ptr<const Frame> Latest() noexcept { return Enabled() ? Buffer::Latest() : nullptr; }
 
 	/** Null destinations perform no clock reads; a phase includes throwing driver calls. */
-	class CpuPhaseTimer
+	template <class Clock>
+	class BasicCpuPhaseTimer
 	{
-		using Clock = std::chrono::steady_clock;
 		std::optional<double>* result;
-		Clock::time_point start;
+		typename Clock::time_point start;
+		bool accumulate;
 
 	public:
-		explicit CpuPhaseTimer(std::optional<double>* destination) noexcept : result(destination), start(result ? Clock::now() : Clock::time_point{}) {}
-		~CpuPhaseTimer()
+		explicit BasicCpuPhaseTimer(std::optional<double>* destination, bool add = false) noexcept : result(destination), start(result ? Clock::now() : typename Clock::time_point{}), accumulate(add) {}
+		~BasicCpuPhaseTimer() { Finish(); }
+		/** Revoked observations must not read the clock when their scope unwinds. */
+		void Cancel() noexcept { result = nullptr; }
+		void Finish() noexcept
 		{
-			if (result)
-				*result = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+			if (result) {
+				*result = (accumulate ? result->value_or(0.0) : 0.0) + std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+				result = nullptr;
+			}
 		}
-		CpuPhaseTimer(const CpuPhaseTimer&) = delete;
-		CpuPhaseTimer& operator=(const CpuPhaseTimer&) = delete;
+		BasicCpuPhaseTimer(const BasicCpuPhaseTimer&) = delete;
+		BasicCpuPhaseTimer& operator=(const BasicCpuPhaseTimer&) = delete;
 	};
+	using CpuPhaseTimer = BasicCpuPhaseTimer<std::chrono::steady_clock>;
 
 	/** The inactive specialization compiles out phase clocks and record access. */
 	template <bool Detailed>

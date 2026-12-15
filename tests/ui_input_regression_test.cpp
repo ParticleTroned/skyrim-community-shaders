@@ -226,6 +226,7 @@ namespace Plugin
 struct PerformanceTuningRenderer
 {
 	static bool HasActiveMeasurements() { return false; }
+	static bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 };
 struct MenuHeaderRenderer
 {

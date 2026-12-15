@@ -2067,6 +2067,9 @@ if(BUILD_CONTROLLER_TESTS)
             "${_settings_ui_dir}/settings_capture_feedback_under_test.h"
             "${_settings_ui_dir}/settings_constraint_warning_under_test.h"
             "${_settings_ui_dir}/settings_performance_navigation_under_test.h"
+            "${_settings_ui_dir}/settings_recording_owner_under_test.h"
+            "${_settings_ui_dir}/settings_recording_controls_under_test.h"
+            "${_settings_ui_dir}/settings_measurement_ownership_under_test.h"
             "${_settings_ui_dir}/settings_adaptive_presets_under_test.h"
             "${_settings_ui_dir}/settings_results_under_test.h"
         COMMAND
@@ -2149,6 +2152,9 @@ if(BUILD_CONTROLLER_TESTS)
             "${_settings_ui_dir}/settings_capture_feedback_under_test.h"
             "${_settings_ui_dir}/settings_constraint_warning_under_test.h"
             "${_settings_ui_dir}/settings_performance_navigation_under_test.h"
+            "${_settings_ui_dir}/settings_recording_owner_under_test.h"
+            "${_settings_ui_dir}/settings_recording_controls_under_test.h"
+            "${_settings_ui_dir}/settings_measurement_ownership_under_test.h"
             "${_settings_ui_dir}/settings_adaptive_presets_under_test.h"
             "${_settings_ui_dir}/settings_results_under_test.h"
     )

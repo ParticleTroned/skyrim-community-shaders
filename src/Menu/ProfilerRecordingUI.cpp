@@ -176,9 +176,11 @@ namespace MenuUI::ProfilerRecordingUI
 				return result;
 			}
 		};
+		Session* sessionInstance = nullptr;
 		Session& Get()
 		{
 			static Session session;
+			sessionInstance = &session;
 			return session;
 		}
 		std::string OpenRecordingFile(const Json& status, const Session& session, bool report)
@@ -234,6 +236,11 @@ namespace MenuUI::ProfilerRecordingUI
 	{
 		recordingIntent.Cancel();
 		Get().recorder.Shutdown();
+	}
+
+	bool OwnsFrameObserver() noexcept
+	{
+		return sessionInstance && globals::profiler && globals::profiler->IsFrameObserver(&sessionInstance->recorder);
 	}
 
 	bool HasPendingStart() noexcept
@@ -380,7 +387,7 @@ namespace MenuUI::ProfilerRecordingUI
 		if (!recordingIntent.Pending() || !globals::menu)
 			return;
 		auto& session = Get();
-		if (!recordingIntent.Ready(globals::menu->IsMenuSessionOpen(), session.recorder.Finished()))
+		if (!recordingIntent.Ready(session.recorder.Finished()))
 			return;
 		if (recordingIntent.Restarting()) {
 			const auto status = session.recorder.Status();
@@ -399,6 +406,43 @@ namespace MenuUI::ProfilerRecordingUI
 			logger::error("Stutter recording could not start: {}", session.error);
 	}
 
+	void DrawBanner()
+	{
+		if (!sessionInstance)
+			return;
+		auto& session = *sessionInstance;
+		const bool recording = session.recorder.WantsCapture();
+		const bool pending = recordingIntent.Pending();
+		const bool busy = !session.recorder.Finished();
+		if (!recording && !pending && !busy && session.error.empty())
+			return;
+		if (ImGui::BeginTable("##StutterRecordingNotice", 2, ImGuiTableFlags_SizingStretchProp)) {
+			const SKSE::stl::scope_exit endTable([] { ImGui::EndTable(); });
+			ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed,
+				ImGui::CalcTextSize("Stop recording").x + ImGui::GetStyle().FramePadding.x * 2);
+			ImGui::TableNextColumn();
+			if (recording)
+				PageNotice("Stutter recording is active. Shader recording starts on Enable and continues while you navigate and change settings. Gameplay stutter detection is paused while CSX menus are open. Recording adds profiling overhead.", NoticeKind::Pending);
+			else if (pending)
+				PageNotice("Stutter recording is restarting after a threshold change. Shader events resume after the previous file finishes saving.", NoticeKind::Pending);
+			else if (busy)
+				PageNotice("Stutter recording has stopped. Finishing the recording and report; no new events are being captured.", NoticeKind::Pending);
+			if (!session.error.empty())
+				PageNotice(session.error, NoticeKind::Error);
+			ImGui::TableNextColumn();
+			if (recording || pending) {
+				if (ImGui::Button("Stop recording")) {
+					const auto result = Action({ { "enabled", false } });
+					session.error = result.value("error", std::string{});
+				}
+			} else if (!session.error.empty() && ImGui::Button("Dismiss")) {
+				session.error.clear();
+			}
+		}
+		ImGui::Separator();
+	}
+
 	void DrawEnabledControl()
 	{
 		auto& session = Get();
@@ -408,16 +452,12 @@ namespace MenuUI::ProfilerRecordingUI
 		const bool boundedCapture = available && globals::profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running;
 		auto disabled = Util::DisableGuard(!recording && (!available || busy || boundedCapture || PerformanceTuningRenderer::HasActiveMeasurements() || ABTestingManager::GetSingleton()->IsEnabled()));
 		if (Util::Widgets::Checkbox("Record stutters", &recording)) {
-			if (recording) {
-				recordingIntent.Arm();
-				session.error.clear();
+			const auto result = Action({ { "enabled", recording } });
+			session.error = result.value("error", std::string{});
+			if (recording)
 				session.openFeedback = {};
-			} else {
-				const auto result = Action({ { "enabled", false } });
-				session.error = result.value("error", std::string{});
-			}
 		}
-		Util::AddTooltip("Enable recording, adjust the thresholds, then close the menu to start. Reopening the menu pauses detection; changing settings finishes the current file and starts a new one when the menu closes. Earlier files are kept. A/B testing under Performance Tuning is separate; stop it before recording. Profiling adds measurement overhead. In VR, dropped frames trigger immediately. Mispresentations trigger when their count exceeds the recent median by more than 0.5, after 10 valid observations.");
+		Util::AddTooltip("Recording starts immediately, including shader preparation while you change settings. Gameplay stutter detection is paused while CSX menus are open. Changing recording thresholds finishes the current file and starts a new one after it is saved; earlier files are kept. Recording also captures synchronous standalone shader preparation, including compiler time and cached-bytecode creation costs; the report identifies the slowest shader variants. The JSONL also retains full permutation inputs, even without a timing trigger; capacity limits and omissions are explicit. Queued and worker-thread shader preparation is recorded separately, with job IDs, inputs, timing and completion status. Worker time is not added to frame time or treated as a stutter. Jobs still running at stop and dropped records are explicit. These details are inactive outside recording. A/B testing under Performance Tuning is separate; stop it before recording. Profiling adds measurement overhead. In VR, dropped frames trigger immediately. Mispresentations trigger when their count exceeds the recent median by more than 0.5, after 10 valid observations.");
 	}
 
 	void Draw()
@@ -463,7 +503,7 @@ namespace MenuUI::ProfilerRecordingUI
 			}
 		}
 		if (recordingIntent.Pending())
-			ImGui::TextUnformatted(busy ? "Armed: finishing the previous recording; starts after the menu closes." : "Armed: recording starts when the menu closes.");
+			ImGui::TextUnformatted(busy ? "Finishing the previous recording; restarts as soon as it is saved." : "Recording restart pending.");
 		if (!session.error.empty())
 			PageNotice(session.error, NoticeKind::Error);
 		const auto status = session.recorder.Status();
@@ -471,7 +511,7 @@ namespace MenuUI::ProfilerRecordingUI
 			ImGui::TextWrapped("Recording error: %s", status["failure"].get_ref<const std::string&>().c_str());
 		if (!status["path"].get_ref<const std::string&>().empty()) {
 			ImGui::Text("%s | %llu frames | %llu incidents | %llu dropped packets", recording ? "Recording" : busy                  ? "Finalizing" :
-																										  recordingIntent.Pending() ? "Armed" :
+																										  recordingIntent.Pending() ? "Restart pending" :
 																																	  "Stopped",
 				static_cast<unsigned long long>(status["frames"].get<uint64_t>()), static_cast<unsigned long long>(status["incidents"].get<uint64_t>()), static_cast<unsigned long long>(status["droppedPackets"].get<uint64_t>()));
 			if (globals::game::isVR && status["engineUpdateLost"].get<uint64_t>() != 0)

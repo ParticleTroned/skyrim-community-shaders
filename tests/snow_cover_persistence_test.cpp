@@ -32,6 +32,7 @@ struct PerformanceTuningRenderer
 {
 	static inline bool measuring = false;
 	static bool HasActiveMeasurements() { return measuring; }
+	static bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 };
 namespace SnowEnvironment
 {

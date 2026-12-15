@@ -88,6 +88,62 @@ namespace
 		}
 		Check(failed, message);
 	}
+	void AsyncShaderLimits(const std::string& header, const std::string& footer)
+	{
+		std::string journal = header + Frame(60).dump() + "\n";
+		for (unsigned id = 1; id <= 140; ++id) {
+			Json event{ { "kind", "shader_job" }, { "job", id }, { "task", id + 100 }, { "generation", 2 }, { "threadId", 77 },
+				{ "origin", "queuedCompiler" }, { "queueObserved", true }, { "queuedQpc", 9900 }, { "state", "started" }, { "qpc", 10000 } };
+			journal += event.dump() + "\n";
+			event["state"] = "inputs";
+			event["preparation"] = { { "source", "test.hlsl" }, { "defines", std::string(64 * 1024, 'd') } };
+			journal += event.dump() + "\n";
+			event["state"] = "completed";
+			event["qpc"] = 20000;
+			event["preparation"] = { { "elapsedMs", 1000.0 }, { "compilerCalls", 1 }, { "cpuPhasesMs", { { "compiler", 800.0 } } } };
+			journal += event.dump() + "\n";
+		}
+		const auto model = Parse(journal + footer);
+		Check(model.shaderJobs.size() == 128 && model.shaderInputBytes <= 512 * 1024 && model.omittedShaderEvents > 36,
+			"HTML shader retention exceeded its bounds or omitted inputs silently");
+		Check(model.incidents.size() == 1 && model.incidents[0].worst[0]->ms < 1000,
+			"worker duration entered frame detection or totals");
+		const auto html = Html(model);
+		Check(html.find("Overlapping incident windows: 1") != std::string::npos && html.find("inputsOmitted") != std::string::npos,
+			"worker correlation or bounded metadata gaps missing");
+	}
+	void InvalidAsyncShaderFields(const std::string& header, const std::string& footer)
+	{
+		const Json event{ { "kind", "shader_job" }, { "job", 1 }, { "origin", "standalone" }, { "state", "completed" }, { "qpc", 1 },
+			{ "preparation", { { "elapsedMs", 0.0 }, { "succeeded", false }, { "compilerCalls", 0 }, { "cpuPhasesMs", { { "compiler", 0.0 } } } } } };
+		for (const auto* field : { "origin", "task", "generation", "captureGeneration", "queueObserved", "queuedQpc", "qpc", "state" }) {
+			auto invalid = event;
+			invalid[field] = std::string(256 * 1024, 'x');
+			Reject([&] { Parse(header + invalid.dump() + "\n" + footer); }, "unbounded shader identity was retained");
+		}
+		for (const auto* field : { "elapsedMs", "compilerCalls", "consumerCalls", "consumerRejections", "succeeded", "completedNormally", "metadataFailed", "bytecodeSource", "cpuPhasesMs" }) {
+			auto invalid = event;
+			invalid["preparation"][field] = std::string(256 * 1024, 'x');
+			Reject([&] { Parse(header + invalid.dump() + "\n" + footer); }, "unbounded shader result was retained");
+		}
+		auto invalid = event;
+		invalid["preparation"]["cpuPhasesMs"]["compiler"] = Json::array({ 1, 2, 3 });
+		Reject([&] { Parse(header + invalid.dump() + "\n" + footer); }, "non-scalar shader phase was retained");
+		invalid = event;
+		invalid["qpc"] = -1;
+		Reject([&] { Parse(header + invalid.dump() + "\n" + footer); }, "negative job timestamp accepted");
+		invalid = event;
+		invalid["state"] = "inputs";
+		invalid["preparation"] = nullptr;
+		Reject([&] { Parse(header + invalid.dump() + "\n" + footer); }, "null input record consumed the metadata budget");
+		invalid = event;
+		invalid["preparation"]["cpuPhasesMs"]["unknown"] = std::string(256 * 1024, 'x');
+		const auto model = Parse(header + invalid.dump() + "\n" + footer);
+		const auto& result = model.shaderJobs[0]["result"];
+		Check(!result["cpuPhasesMs"].contains("unknown") && result["cpuPhasesMs"]["compiler"] == 0 &&
+				  result["cpuPhasesMs"]["bytecodeConsumer"].is_null() && result["compilerCalls"] == 0 && result["succeeded"] == false,
+			"bounded result parsing lost zero, false or unavailable values");
+	}
 	void TriggerSelectionAndEpochs(const std::string& header, const std::string& footer)
 	{
 		auto cap = Frame(60), later = Frame(61);
@@ -107,6 +163,39 @@ namespace
 		auto flatFrame = Frame(60, false);
 		flatFrame["flat"]["epoch"] = 23;
 		Check(Parse(flatHeader.dump() + "\n" + flatFrame.dump() + "\n" + footer).timeline[2][0].epoch == 23, "Present timing epoch missing");
+	}
+	void ShaderPreparationWithoutPassDelta(const std::string& header, const std::string& footer)
+	{
+		auto frame = Frame(60);
+		frame.erase("passDeltas");
+		frame["cpuComplete"] = false;
+		frame["runtimeDetail"] = { { "available", true }, { "frame", frame["engineFrame"] },
+			{ "shaderPreparation", { { "requests", 12 }, { "elapsedMs", 1000.0 }, { "compilerCalls", 2 }, { "compilerMs", 800.0 },
+									   { "omittedRequests", 4 }, { "requestsDetail", Json::array({ { { "source", "<shader>.hlsl" }, { "profile", "hs_5_0" }, { "entryPoint", "main" }, { "bytecodeSource", "source" }, { "elapsedMs", 900.0 }, { "succeeded", true }, { "cpuPhasesMs", { { "compiler", 800.0 }, { "bytecodeConsumer", 10.0 } } } } }) } } } };
+		for (int i = 0; i < 11; ++i)
+			frame["runtimeDetail"]["shaderPreparation"]["requestsDetail"].push_back({ { "source", "variant" + std::to_string(i) }, { "elapsedMs", i == 10 ? 2000 : i } });
+		auto later = frame;
+		later["qpc"] = frame["qpc"].get<int>() + 111;
+		later["engineFrame"] = frame["engineFrame"].get<int>() + 1;
+		later["runtimeDetail"]["frame"] = later["engineFrame"];
+		later["runtimeDetail"]["shaderPreparation"]["elapsedMs"] = 1.0;
+		const auto model = Parse(header + frame.dump() + "\n" + later.dump() + "\n" + footer);
+		Check(model.incidents[0].shaderPreparation["frame"] == frame["engineFrame"] && model.incidents[0].details[0].is_null(), "shader preparation depended on a pass delta or lost the slowest frame");
+		const auto& retained = model.incidents[0].shaderPreparation["work"]["requestsDetail"];
+		Check(retained.size() == 8 && retained[0]["source"] == "variant10", "HTML did not retain the eight slowest requests");
+		const auto html = Html(model);
+		Check(html.find("Standalone shader preparation") != std::string::npos && html.find("800.000 ms") != std::string::npos &&
+				  html.find("&lt;shader&gt;.hlsl") != std::string::npos && html.find("Journal omissions: 4") != std::string::npos,
+			"shader timings, escaping or omissions missing");
+		frame["runtimeDetail"]["frame"] = 1;
+		Check(Parse(header + frame.dump() + "\n" + footer).incidents[0].shaderPreparation.is_null(), "stale shader frame attributed to incident");
+		frame["runtimeDetail"]["frame"] = frame["engineFrame"];
+		auto unidentified = frame;
+		unidentified.erase("engineFrame");
+		unidentified["runtimeDetail"].erase("frame");
+		Check(Parse(header + unidentified.dump() + "\n" + footer).incidents[0].shaderPreparation.is_null(), "missing frame identities became a match");
+		frame["runtimeDetail"]["shaderPreparation"]["oversized"] = std::string(128 * 1024, 'x');
+		Check(Parse(header + frame.dump() + "\n" + footer).incidents[0].shaderPreparation.contains("omitted"), "unbounded shader detail retained by HTML");
 	}
 }
 
@@ -132,7 +221,10 @@ int main(int argc, char** argv)
 		escaped.header["presentation"]["theme"]["Palette"]["Text"] = { 1, 0, 0, 1 };
 		Check(Html(escaped).find("--text:rgb(255,0,0)") != std::string::npos, "saved CSX theme ignored");
 		const auto header = model.header.dump() + "\n", footer = model.footer.dump() + "\n";
+		InvalidAsyncShaderFields(header, footer);
+		AsyncShaderLimits(header, footer);
 		TriggerSelectionAndEpochs(header, footer);
+		ShaderPreparationWithoutPassDelta(header, footer);
 		auto invalid = Frame(60);
 		invalid["cpuComplete"] = false;
 		const auto incomplete = Parse(header + invalid.dump() + "\n" + footer);

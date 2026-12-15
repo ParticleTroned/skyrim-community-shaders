@@ -201,7 +201,7 @@ namespace MenuUI::SettingsSearch
 			error = "Open the CSX menu before navigating.";
 			return false;
 		}
-		if (PerformanceTuningRenderer::HasActiveMeasurements()) {
+		if (PerformanceTuningRenderer::BlocksSettingsInteraction()) {
 			error = "Finish or cancel the performance comparison before navigating.";
 			return false;
 		}

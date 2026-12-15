@@ -1314,6 +1314,7 @@ namespace
 					{ "pending", menu->HasPendingUIPreferences() },
 					{ "message", menu->GetSettingsSaveMessage() }, { "saveError", menu->IsSettingsSaveMessageError() },
 					{ "uiPreferences", { { "Menu", { { "SkipConstraintWarning", menu->GetSettings().SkipConstraintWarning },
+													   { "ShowFeaturePerformanceCounters", menu->GetSettings().ShowFeaturePerformanceCounters },
 													   { "SkipClearCacheConfirmation", menu->GetSettings().SkipClearCacheConfirmation } } },
 										   { "Performance Overlay", { { "ShowInOverlay", globals::features::performanceOverlay.settings.ShowInOverlay } } } } } };
 			});
@@ -1820,7 +1821,8 @@ namespace MenuDevBenchBridge
 			const json preferenceSchema{
 				{ "type", "object" }, { "additionalProperties", false }, { "minProperties", 1 },
 				{ "properties", { { "Menu", { { "type", "object" }, { "additionalProperties", false }, { "minProperties", 1 },
-												{ "properties", { { "SkipConstraintWarning", { { "type", "boolean" } } }, { "SkipClearCacheConfirmation", { { "type", "boolean" } } } } } } },
+												{ "properties", { { "SkipConstraintWarning", { { "type", "boolean" } } }, { "SkipClearCacheConfirmation", { { "type", "boolean" } } },
+																	{ "ShowFeaturePerformanceCounters", { { "type", "boolean" }, { "description", "Show compact whole-game timings in supported feature headers while visible. Defaults to true; does not enable profiling." } } } } } } },
 									{ "Performance Overlay", { { "type", "object" }, { "additionalProperties", false }, { "minProperties", 1 },
 																 { "properties", { { "ShowInOverlay", { { "type", "boolean" } } } } } } } } }
 			};
@@ -1830,8 +1832,14 @@ namespace MenuDevBenchBridge
 				document["outputSchema"]["properties"][key] = { { "type", "boolean" } };
 			document["outputSchema"]["properties"]["message"] = { { "type", "string" } };
 			document["description"] = document["description"].get<std::string>() +
-			                          " ui_preferences reads the three independently saved UI flags. Optional uiPreferences patches only Menu.SkipConstraintWarning, "
-			                          "Menu.SkipClearCacheConfirmation and Performance Overlay.ShowInOverlay booleans. Explicit changes coalesce until the UI session closes, "
+			                          " ui_preferences reads the independently saved UI flags. Optional uiPreferences patches only Menu.SkipConstraintWarning, "
+			                          "Menu.SkipClearCacheConfirmation, Menu.ShowFeaturePerformanceCounters and Performance Overlay.ShowInOverlay booleans. "
+			                          "Feature counters show whole-game FPS, Frame, GPU and CPU across supported feature tabs, without requesting profiler capture. "
+			                          "VR uses SteamVR timings even with profiling off; SE/AE CPU/GPU require active profiling and are unavailable on the D3D12 frame-generation path. "
+			                          "Hidden pages and closed menus do not poll for these counters; independent measurements retain their existing lifetime. "
+			                          "Visible feature edits trigger passive timing feedback: significant improvements turn green and regressions magenta for five seconds. "
+			                          "Feedback uses unique live samples, a one-second settling period and the tuning significance rule plus 2%/0.1 ms minimum changes; it is not a controlled cost measurement. "
+			                          "Explicit changes coalesce until the UI session closes, "
 			                          "or save immediately when it is already closed. No unrelated settings are saved. Failed saves remain pending and report saveError/message; "
 			                          "reopen and close the menu to retry. Measurements and persistent-mutation guards block changes. The global F10 overlay gate is unchanged. "
 			                          "Read-only overlay visibility reflects the live value, including any temporary measurement override. A failed save can leave the requested value applied in memory; pending remains true until saved or explicitly reloaded.";

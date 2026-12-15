@@ -18,6 +18,43 @@ namespace
 	}
 }
 
+void TestTransactionTimingFeedback()
+{
+	Feature observed("Skylighting"), unrelated("GrassLighting");
+	PerformanceTuningRenderer::configurations.clear();
+	g_featureTimingFeedback = { &observed };
+	settingsNotifications.clear();
+	Require(PerformanceTuningRenderer::ApplyFeatureSettingsTransaction({ &unrelated, &observed }, [&] {
+		observed.settings["tint"] = 0.5;
+		return true; }), "accepted transaction");
+	Require(g_featureTimingFeedback.edits == 1 && settingsNotifications == std::vector<Feature*>{ &unrelated, &observed },
+		"successful transactions notify their actual targets and record the visible feature once");
+	Require(PerformanceTuningRenderer::ApplyFeatureSettingsTransaction({ &observed }, [] { return true; }) && g_featureTimingFeedback.edits == 1,
+		"unchanged transactions must not restart timing feedback");
+	Require(PerformanceTuningRenderer::ApplyFeatureSettingsTransaction({ &unrelated }, [&] {
+		unrelated.settings["tint"] = 0.2;
+		return true; }) && g_featureTimingFeedback.edits == 1,
+		"other features must not start feedback on the visible feature");
+	for (const bool throws : { false, true }) {
+		g_featureTimingFeedback = { &observed };
+		bool threw = false;
+		try {
+			Require(!PerformanceTuningRenderer::ApplyFeatureSettingsTransaction({ &observed }, [&]() -> bool {
+				Require(PerformanceTuningRenderer::SetFeatureEnabled(&observed, false), "intermediate toggle succeeds");
+				Require(g_featureTimingFeedback.edits == 0, "intermediate toggles cannot publish timing feedback");
+				if (throws)
+					throw std::runtime_error("injected transaction failure");
+				return false; }), "rejected transaction");
+		} catch (const std::runtime_error& error) {
+			if (std::string_view(error.what()) != "injected transaction failure")
+				throw;
+			threw = true;
+		}
+		Require(threw == throws && observed.IsPerformanceToggleEnabled() && !g_featureTimingFeedback.feature,
+			"rejection and exceptions restore settings and discard the interrupted comparison");
+	}
+}
+
 void TestSavedSettingsSurviveAutomaticDetection()
 {
 	using namespace MenuUI;
@@ -592,6 +629,7 @@ int main()
 		Require(!ValidateChoices(json{ { "features", { { "Upscaling", false } } } }), "upscaling cannot bypass its selection boundary as a feature toggle");
 		Require(!ValidateChoices(json{ { "presets", { { "Skylighting", "" } } } }), "empty preset names are rejected");
 		TestProfileApplication();
+		TestTransactionTimingFeedback();
 		TestAutomaticPresets();
 		for (const bool vr : { false, true }) {
 			REL::Module::vr = vr;

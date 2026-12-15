@@ -2381,6 +2381,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"
+            "${_performance_profiles_dir}/performance_feature_transaction_under_test.h"
         COMMAND
             ${CMAKE_COMMAND} -DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
             -DOUTPUT_DIRECTORY=${_performance_profiles_dir} -P
@@ -2403,6 +2404,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"
+            "${_performance_profiles_dir}/performance_feature_transaction_under_test.h"
     )
     target_include_directories(
         performance_profiles_test
@@ -4616,6 +4618,11 @@ if(BUILD_CONTROLLER_TESTS)
         performance_tuning_statistics_test
         PerformanceTuningStatistics
         tests/performance_tuning_statistics_test.cpp
+    )
+    add_controller_test(
+        live_timing_feedback_test
+        LiveTimingFeedback
+        tests/live_timing_feedback_test.cpp
     )
     set(_cost_measurement_dir
         "${CMAKE_CURRENT_BINARY_DIR}/cost_measurement_test"

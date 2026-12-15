@@ -34,7 +34,7 @@ file(WRITE "${OUTPUT_DIRECTORY}/settings_widget_declarations.h"
 
 file(READ "${PROJECT_ROOT}/src/Utils/UI.cpp" color_source)
 string(FIND "${color_source}" "\t\tImVec4 Readiness(bool ready)" readiness_start)
-string(FIND "${color_source}" "\t\tImVec4 PerformanceDelta(" readiness_end)
+string(FIND "${color_source}" "\t\tImVec4 Blend(" readiness_end)
 math(EXPR readiness_length "${readiness_end} - ${readiness_start}")
 string(SUBSTRING "${color_source}" ${readiness_start} ${readiness_length} readiness)
 
@@ -181,10 +181,7 @@ extract_between("${source}" "bool ProfilingRenderer::RenderEnabledControl()" "vo
 file(READ "${PROJECT_ROOT}/src/Menu/PerformanceTuningRenderer.cpp" source)
 extract_between("${source}" "\tvoid RenderMetricCounter(" "\tvoid RenderMeasurementStatus(" "settings_performance_counters_under_test.h")
 
-extract_between("${source}" "void PerformanceTuningRenderer::RenderMeasurementSuite(Feature* a_feature)" "\tif (!a_feature) {" "settings_performance_preview_under_test.h")
-file(READ "${OUTPUT_DIRECTORY}/settings_performance_preview_under_test.h" preview)
-string(REPLACE "PerformanceTuningRenderer::RenderMeasurementSuite" "RenderMeasurementPreview" preview "${preview}")
-file(APPEND "${OUTPUT_DIRECTORY}/settings_performance_counters_under_test.h" "\n${preview}}\n")
+extract_between("${source}" "void PerformanceTuningRenderer::RenderFeaturePerformanceCounters(" "void PerformanceTuningRenderer::RenderMeasurementSuite(" "settings_performance_preview_under_test.h")
 
 file(READ "${PROJECT_ROOT}/src/Menu/SettingsActions.cpp" source)
 string(FIND "${source}" "namespace MenuUI" start)

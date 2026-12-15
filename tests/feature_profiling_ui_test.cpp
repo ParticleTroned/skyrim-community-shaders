@@ -41,6 +41,8 @@ namespace Util
 	namespace Color
 	{
 		ImVec4 SecondaryText() { return ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled); }
+		ImVec4 PerformanceDelta(int direction) { return direction == 0 ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : direction < 0 ? ImVec4(0, 1, 0, 1) :
+			                                                                                                                       ImVec4(1, 0, 1, 1); }
 	}
 	float GetUIScale() { return 1.0f; }
 	bool HoverTooltipWrapper() { return false; }
@@ -242,29 +244,35 @@ namespace
 static void TestMetricCounterLayout()
 {
 	for (const float fontSize : { 13.0f, 27.0f }) {
-		for (const float cardWidth : { fontSize * 10, fontSize * 16 }) {
-			ImGui::NewFrame();
-			ImGui::SetNextWindowPos({ 0, 0 });
-			ImGui::SetNextWindowSize({ cardWidth + 16, 600 });
-			ImGui::Begin("Counters", nullptr, ImGuiWindowFlags_NoDecoration);
-			ImGui::PushFont(ImGui::GetFont(), fontSize);
-			const auto colorDepth = GImGui->ColorStack.Size;
-			const auto styleDepth = GImGui->StyleVarStack.Size;
-			const auto fontDepth = GImGui->FontStack.Size;
-			for (const auto* label : { "Frame", "VR GPU total", "VR CPU", "FPS" }) {
-				RenderMetricCounter(label, 99.99f, "%.2f ms", true, 1000.0f);
-				const auto* child = GImGui->CurrentWindow->DC.ChildWindows.back();
-				Check(child->DC.CursorMaxPos.x <= child->InnerRect.Max.x,
-					"timing label or peak clips horizontally");
-				Check(child->DC.CursorMaxPos.y <= child->InnerRect.Max.y,
-					"timing average or peak clips vertically");
+		for (const bool compact : { false, true }) {
+			for (const float cardWidth : { fontSize * (compact ? 6 : 10), fontSize * 16 }) {
+				ImGui::NewFrame();
+				ImGui::SetNextWindowPos({ 0, 0 });
+				ImGui::SetNextWindowSize({ cardWidth + 16, 600 });
+				ImGui::Begin("Counters", nullptr, ImGuiWindowFlags_NoDecoration);
+				ImGui::PushFont(ImGui::GetFont(), fontSize);
+				const auto colorDepth = GImGui->ColorStack.Size;
+				const auto styleDepth = GImGui->StyleVarStack.Size;
+				const auto fontDepth = GImGui->FontStack.Size;
+				for (const auto* label : { "Frame", "VR GPU total", "VR CPU", "FPS" }) {
+					const int direction = label[0] == 'F' ? -1 : 1;
+					RenderMetricCounter(label, 99.99f, "%.2f ms", true, 1000.0f, compact, direction);
+					const auto* child = GImGui->CurrentWindow->DC.ChildWindows.back();
+					const auto valueColor = ImGui::GetColorU32(Util::Color::PerformanceDelta(direction));
+					Check(std::ranges::any_of(child->DrawList->VtxBuffer, [valueColor](const auto& vertex) { return vertex.col == valueColor; }),
+						"changed values must render with the shared performance colour");
+					Check(child->DC.CursorMaxPos.x <= child->InnerRect.Max.x,
+						"timing label or peak clips horizontally");
+					Check(child->DC.CursorMaxPos.y <= child->InnerRect.Max.y,
+						"timing average or peak clips vertically");
+				}
+				Check(GImGui->ColorStack.Size == colorDepth && GImGui->StyleVarStack.Size == styleDepth &&
+						  GImGui->FontStack.Size == fontDepth,
+					"timing cards leak UI style");
+				ImGui::PopFont();
+				ImGui::End();
+				ImGui::Render();
 			}
-			Check(GImGui->ColorStack.Size == colorDepth && GImGui->StyleVarStack.Size == styleDepth &&
-					  GImGui->FontStack.Size == fontDepth,
-				"timing cards leak UI style");
-			ImGui::PopFont();
-			ImGui::End();
-			ImGui::Render();
 		}
 	}
 }

@@ -14,6 +14,38 @@
 
 #include "vr_live_timing_fixture.h"
 
+namespace TestCadence
+{
+	std::int64_t counter = 1000;
+	float engineSeconds = 0.01f;
+}
+struct LARGE_INTEGER
+{
+	std::int64_t QuadPart = 0;
+};
+bool QueryPerformanceFrequency(LARGE_INTEGER* frequency)
+{
+	frequency->QuadPart = 1000;
+	return true;
+}
+bool QueryPerformanceCounter(LARGE_INTEGER* counter)
+{
+	counter->QuadPart = TestCadence::counter;
+	return true;
+}
+namespace globals
+{
+	struct FrameState
+	{
+		std::uint32_t frameCount = 1;
+	} frameState;
+	auto* state = &frameState;
+}
+namespace RE
+{
+	float GetSecondsSinceLastFrame() { return TestCadence::engineSeconds; }
+}
+
 #include "vr_live_timing_under_test.h"
 
 namespace
@@ -29,11 +61,11 @@ namespace
 		return std::chrono::steady_clock::time_point(std::chrono::milliseconds(10000 + TestRuntime::ticks * 10));
 	}
 
-	auto Read()
+	auto Read(bool includeSamples = true)
 	{
 		ProfilingRenderer::PerformanceTimingSummary summary;
 		summary.frameCount = TestRuntime::gameFrame;
-		CaptureOpenVRGameTiming(summary, Now());
+		CaptureOpenVRGameTiming(summary, Now(), includeSamples);
 		NormalizeGameFrameTiming(summary);
 		return summary;
 	}
@@ -72,6 +104,13 @@ namespace
 			auto repeated = Read();
 			Check(reads == calls && repeated.sampleFrameCount == summary.sampleFrameCount,
 				"same-frame UI callers must share a capture without extra runtime reads");
+			const auto display = Read(false);
+			Check(display.vrSamples.empty() && display.frameMs == summary.frameMs && display.gameCpuMs == summary.gameCpuMs &&
+					  display.gameGpuMs == summary.gameGpuMs && display.vrTimingEpoch == summary.vrTimingEpoch &&
+					  display.sampleFrameCount == summary.sampleFrameCount && display.vrLatestFrameIndex == summary.vrLatestFrameIndex,
+				"display-only reads omit sample copies while retaining live timings and frame identities");
+			Check(Read().vrSamples.size() == summary.vrSamples.size() && reads == calls,
+				"display-only reads preserve the shared sample history for measurements without extra polling");
 		}
 
 		for (auto failure : { Mode::ReadFault, Mode::ResolveFault, Mode::Empty, Mode::NoCompositor }) {
@@ -108,12 +147,41 @@ namespace
 		mode = Mode::Live;
 		CheckLive(Tick());
 	}
+
+	void FlatCadenceAfterMenuClose()
+	{
+		float sample = 0.0f;
+		bool hasSample = false;
+		for (int i = 0; i < 60; ++i) {
+			++globals::state->frameCount;
+			TestCadence::counter += 10;
+			Check(std::abs(GetAverageGameFrameMs(sample, hasSample) - 10.0f) < 0.001f && hasSample,
+				"flat cadence must average consecutive frames");
+		}
+		globals::state->frameCount += 500;
+		TestCadence::counter += 5000;
+		TestCadence::engineSeconds = 0.02f;
+		Check(std::abs(GetAverageGameFrameMs(sample, hasSample) - 20.0f) < 0.001f && hasSample && sample == 20.0f,
+			"reopening a menu must discard old averages and exclude elapsed closed-menu time");
+		++globals::state->frameCount;
+		TestCadence::counter += 30;
+		Check(std::abs(GetAverageGameFrameMs(sample, hasSample) - 25.0f) < 0.001f && sample == 30.0f,
+			"consecutive cadence after reopening must include present intervals");
+		TestCadence::counter += 100;
+		Check(std::abs(GetAverageGameFrameMs(sample, hasSample) - 25.0f) < 0.001f && sample == 30.0f,
+			"same-frame readers must not duplicate cadence samples");
+		globals::state->frameCount += 500;
+		TestCadence::engineSeconds = 0.0f;
+		Check(GetAverageGameFrameMs(sample, hasSample) == 0.0f && !hasSample && sample == 0.0f,
+			"an invalid reopening sample must not display a stale average");
+	}
 }
 
 int main()
 {
 	try {
 		LiveAndRecovery();
+		FlatCadenceAfterMenuClose();
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

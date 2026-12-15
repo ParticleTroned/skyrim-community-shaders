@@ -17,6 +17,12 @@ extract_between("${source}" "static bool IsPositiveFinite"
     "static bool IsDisplayTimingSampleValid" "vr_live_validity.h")
 extract_between("${source}" "static void NormalizeGameFrameTiming"
     "static int ScaleToUiInt" "vr_live_normalize.h")
+extract_between("${source}" "static constexpr uint32_t kDisplayedRollingFrameCount"
+    "static constexpr float kMaxDisplayTimingSampleMs" "vr_live_cadence_constants.h")
+extract_between("${source}" "struct TimingAverage"
+    "#ifdef ENABLE_SKYRIM_VR" "vr_live_averages.h")
+extract_between("${source}" "static float GetAverageGameFrameMs"
+    "static void CaptureOpenVRGameTiming" "vr_live_cadence.h")
 file(READ "${OUTPUT_DIRECTORY}/vr_live_summary.h" summary)
 file(WRITE "${OUTPUT_DIRECTORY}/vr_live_timing_under_test.h"
     "#pragma once\nstruct ProfilingRenderer {\n${summary}\n};\n")
@@ -28,7 +34,7 @@ foreach(part IN ITEMS constants cache capture)
 endforeach()
 file(APPEND "${OUTPUT_DIRECTORY}/vr_live_timing_under_test.h"
     "#include \"vr_live_sampler_under_test.h\"\n")
-foreach(part IN ITEMS validity normalize)
+foreach(part IN ITEMS validity normalize cadence_constants averages cadence)
     file(READ "${OUTPUT_DIRECTORY}/vr_live_${part}.h" section)
     file(APPEND "${OUTPUT_DIRECTORY}/vr_live_timing_under_test.h" "${section}\n")
 endforeach()

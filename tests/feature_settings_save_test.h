@@ -268,7 +268,7 @@ namespace FeatureSettingsSaveTest
 			{ "Performance Overlay", { { "ShowInOverlay", true }, { "TextSize", 1.5 } } },
 			{ "Unknown", { false, 0, nullptr } }
 		};
-		const json patch{ { "Menu", { { "SkipConstraintWarning", true }, { "SkipClearCacheConfirmation", true } } },
+		const json patch{ { "Menu", { { "SkipConstraintWarning", true }, { "SkipClearCacheConfirmation", true }, { "ShowFeaturePerformanceCounters", false } } },
 			{ "Performance Overlay", { { "ShowInOverlay", false } } } };
 		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
 		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;

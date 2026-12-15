@@ -71,6 +71,33 @@ and the shared widgets. The DevBench menu tool exposes `search_settings`,
 and respects measurement, dialog and section guards. A queued result does
 not establish that its control is visible.
 
+## UI preferences through DevBench
+
+The menu tool's `ui_preferences` action reads the current UI preferences.
+An optional `uiPreferences` object applies a partial boolean patch, for
+example `{"Menu":{"ShowFeaturePerformanceCounters":false}}`. This flag
+defaults to `true` and controls the compact FPS, Frame, GPU and CPU strip
+across feature pages registered for performance tuning. It follows the
+existing deferred UI preference save path without saving graphics edits.
+
+The strip reads the shared live timing source only while visible and never
+enables profiling or requests a capture. VR uses SteamVR timings with
+profiling off. SE/AE CPU and GPU values require active profiling and are
+unavailable with D3D12 frame generation; missing values display `--`.
+Closing the menu or hiding the strip stops its polling. Measurements
+started separately retain their existing lifetime.
+
+Feature edits also provide passive colour feedback: green for lower frame
+times or higher FPS, magenta for the reverse. The visible header compares
+four quarter-second blocks before and after a one-second settling period,
+using the tuning statistics' `p <= 0.05` rule and a minimum change of both
+2% and 0.1 ms. Colours last five seconds. Missing samples, timing-source
+changes (including during settling), hidden pages and menu closure
+invalidate the comparison. Rejected transactions discard feedback;
+unchanged transactions do not restart it. This is
+a live change cue, not a controlled feature-cost measurement; scene changes
+can affect the result.
+
 ## Daily commands
 
 CSX compiles its pinned CommonLib fork from source. Its build sets

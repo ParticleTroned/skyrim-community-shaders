@@ -9,7 +9,7 @@ namespace UIPreferences
 	/** Only these non-rendering preferences are saved independently of graphics edits. */
 	inline bool Owns(std::string_view section, std::string_view key)
 	{
-		return (section == "Menu" && (key == "SkipConstraintWarning" || key == "SkipClearCacheConfirmation")) ||
+		return (section == "Menu" && (key == "SkipConstraintWarning" || key == "SkipClearCacheConfirmation" || key == "ShowFeaturePerformanceCounters")) ||
 		       (section == "Performance Overlay" && key == "ShowInOverlay");
 	}
 

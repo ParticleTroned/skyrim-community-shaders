@@ -7,6 +7,7 @@
 #include "Menu/AdaptiveBalancePresets.h"
 #include "Menu/InputPadStyle.h"
 #include "Menu/Layout.h"
+#include "Menu/LiveTimingFeedback.h"
 #include "Menu/PerformancePage.h"
 #include "Menu/PerformanceProfiles.h"
 #include "Menu/PerformanceResults.h"
@@ -139,6 +140,7 @@ namespace globals
 	auto* shaderCache = &shaderCacheStorage;
 	struct FakeMenu
 	{
+		bool IsEnabled = true;
 		struct Theme
 		{
 			struct Palette
@@ -153,6 +155,7 @@ namespace globals
 			bool SkipConstraintWarning = false;
 			bool FirstTimeSetupCompleted = true;
 			bool HideOverviewTabs = false;
+			bool ShowFeaturePerformanceCounters = true;
 		} settings;
 		Settings& GetSettings() { return settings; }
 		const Theme& GetTheme() const { return theme; }
@@ -168,7 +171,9 @@ namespace globals
 		{
 			if (!mutationAllowed)
 				return false;
-			settings.SkipConstraintWarning = patch.at("Menu").at("SkipConstraintWarning").get<bool>();
+			const auto& preferences = patch.at("Menu");
+			settings.SkipConstraintWarning = preferences.value("SkipConstraintWarning", settings.SkipConstraintWarning);
+			settings.ShowFeaturePerformanceCounters = preferences.value("ShowFeaturePerformanceCounters", settings.ShowFeaturePerformanceCounters);
 			return true;
 		}
 		bool IsSettingsSaveMessageError() const { return messageError; }
@@ -310,12 +315,20 @@ struct ProfilingRenderer
 		bool hasGameGpu = true, hasGameCpu = true;
 		bool vrTiming = false;
 		Util::VRFrameTiming::Statistics vrDisplay;
+		float frameSampleMs = 0.0f, gameGpuSampleMs = 0.0f, gameCpuSampleMs = 0.0f;
+		bool hasFrameSample = false, hasGameGpuSample = false, hasGameCpuSample = false;
+		std::uint32_t frameCount = 0, sampleFrameCount = 0;
+		std::uint64_t samplePresentId = 0, vrTimingEpoch = 0, flatTimingEpoch = 0;
 	};
 	static inline bool eligible = true;
 	static inline bool summaryRequestedCapture = false;
-	static PerformanceTimingSummary CaptureFrameTimingSummary(bool requestCapture)
+	static inline bool summaryIncludedSamples = true;
+	static inline int summaryReads = 0;
+	static PerformanceTimingSummary CaptureFrameTimingSummary(bool requestCapture, bool includeSamples)
 	{
+		++summaryReads;
 		summaryRequestedCapture = requestCapture;
+		summaryIncludedSamples = includeSamples;
 		return {};
 	}
 	static const char* GetProfilingDisabledReason()
@@ -377,6 +390,7 @@ struct PerformanceTuningRenderer
 		if (inspect)
 			inspect();
 	}
+	static void RenderFeaturePerformanceCounters(Feature*);
 };
 namespace Util
 {
@@ -1004,6 +1018,7 @@ void key(ImGuiKey keyCode, const std::function<void()>& draw)
 #include "ui_preferences_test.h"
 
 #include "profiler_recording_ui_test.h"
+#include "settings_performance_preview_under_test.h"
 
 int main()
 {
@@ -1134,6 +1149,7 @@ int main()
 		};
 		const auto expectedMenu = nlohmann::json(savedMenu.get<Menu::Settings>());
 		require(!savedMenu.get<Menu::Settings>().HideOverviewTabs, "existing settings retain Overview by default");
+		require(savedMenu.get<Menu::Settings>().ShowFeaturePerformanceCounters, "legacy settings enable live header timings by default");
 		for (const bool hide : { false, true }) {
 			auto preferences = savedMenu.get<Menu::Settings>();
 			preferences.HideOverviewTabs = hide;
@@ -3876,7 +3892,7 @@ int main()
 			for (const bool enabled : { false, true }) {
 				globals::profilerStorage.enabled = enabled;
 				const auto before = globals::profilerStorage.requests;
-				frame([] { RenderMeasurementPreview(nullptr); });
+				frame([] { RenderTopPerformanceCounters(); });
 				require(globals::profilerStorage.enabled == enabled && !ProfilingRenderer::summaryRequestedCapture, "browsing performance counters must not enable profiling through the summary collector");
 				require(globals::profilerStorage.requests == before + (enabled ? 1 : 0), "performance previews capture only when the main profiling switch is on");
 			}
@@ -3893,6 +3909,104 @@ int main()
 			click(Util::controls.at("Enable runtime CPU and GPU profiling. No restart required.").GetCenter(), draw);
 			require(!globals::profilerStorage.enabled, "shared profiling switch disables runtime capture");
 			globals::profilerStorage.enabled = true;
+		}
+
+		{
+			Feature headerFeature{ "Upscaling" };
+			const auto draw = [&] { PerformanceTuningRenderer::RenderFeaturePerformanceCounters(&headerFeature); };
+			const auto closedReads = ProfilingRenderer::summaryReads;
+			globals::menuStorage.IsEnabled = false;
+			for (int i = 0; i < 1000; ++i)
+				draw();
+			require(ProfilingRenderer::summaryReads == closedReads, "closed-menu headers return without timing reads or an ImGui frame");
+			globals::menuStorage.IsEnabled = true;
+			for (const bool enabled : { false, true }) {
+				globals::profilerStorage.enabled = enabled;
+				const auto requests = globals::profilerStorage.requests;
+				const auto reads = ProfilingRenderer::summaryReads;
+				frame(draw);
+				require(ProfilingRenderer::summaryReads == reads + 1 && !ProfilingRenderer::summaryRequestedCapture && !ProfilingRenderer::summaryIncludedSamples &&
+							globals::profilerStorage.requests == requests && globals::profilerStorage.enabled == enabled,
+					"feature header reads live timings without sample copies or enabling or requesting profiling");
+			}
+			const auto reads = ProfilingRenderer::summaryReads;
+			globals::menuStorage.settings.ShowFeaturePerformanceCounters = false;
+			frame(draw);
+			require(!g_featureTimingFeedback.feature, "hiding counters discards their edit comparison");
+			globals::menuStorage.settings.ShowFeaturePerformanceCounters = true;
+			headerFeature.supportsMeasurement = false;
+			frame(draw);
+			headerFeature.supportsMeasurement = true;
+			headerFeature.loaded = false;
+			frame(draw);
+			headerFeature.loaded = true;
+			frame([&] {
+				ImGui::SetCursorPosY(1500);
+				draw();
+			});
+			require(ProfilingRenderer::summaryReads == reads, "hidden, clipped and unavailable feature counters do not poll");
+			for (const float font : { 13.0f, 21.0f }) {
+				for (const float panelWidth : { 180.0f, 450.0f, 900.0f }) {
+					ImRect headerBounds;
+					const auto layout = [&] {
+						ImGui::PushFont(ImGui::GetFont(), font);
+						ImGui::BeginChild("FeatureHeader", { panelWidth, 350 });
+						headerBounds = ImGui::GetCurrentWindow()->InnerRect;
+						const auto colors = GImGui->ColorStack.Size, styles = GImGui->StyleVarStack.Size, fonts = GImGui->FontStack.Size;
+						draw();
+						require(GImGui->ColorStack.Size == colors && GImGui->StyleVarStack.Size == styles && GImGui->FontStack.Size == fonts,
+							"feature header restores font and style stacks");
+						ImGui::EndChild();
+						ImGui::PopFont();
+					};
+					frame(layout);
+					frame(layout);
+					int count = 0;
+					for (const auto* window : GImGui->Windows) {
+						if (!window->Active || std::string_view(window->Name).find("FeatureHeader") == std::string_view::npos ||
+							std::string_view(window->Name).find("/##Counter_") == std::string_view::npos)
+							continue;
+						++count;
+						require(headerBounds.Contains(window->Pos) && window->Pos.x + window->Size.x <= headerBounds.Max.x &&
+									window->Pos.y + window->Size.y <= headerBounds.Max.y &&
+									window->DC.CursorMaxPos.x <= window->InnerRect.Max.x && window->DC.CursorMaxPos.y <= window->InnerRect.Max.y,
+							"compact metrics wrap within the feature header without clipping their values");
+					}
+					require(count == 4, "feature header keeps all four counters visible at narrow and wide sizes");
+				}
+			}
+		}
+
+		{
+			Feature feedbackFeature{ "Upscaling" }, otherFeedbackFeature{ "Skylighting" };
+			g_featureTimingFeedback = {};
+			ProfilingRenderer::PerformanceTimingSummary summary;
+			summary.hasFrameSample = summary.hasGameGpuSample = summary.hasGameCpuSample = true;
+			summary.frameSampleMs = 10.0f;
+			summary.gameGpuSampleMs = 6.0f;
+			summary.gameCpuSampleMs = 2.0f;
+			std::array<int, 4> directions{};
+			const auto observe = [&] {
+				++summary.frameCount;
+				summary.samplePresentId = summary.sampleFrameCount = summary.frameCount;
+				directions = FeatureCounterDirections(&feedbackFeature, summary);
+			};
+			for (int i = 0; i < 90; ++i)
+				frame(observe);
+			frame([&] { observe(); RecordFeatureTimingEdit(&feedbackFeature); });
+			summary.frameSampleMs = 8.0f;
+			summary.gameGpuSampleMs = 7.0f;
+			summary.gameCpuSampleMs = 1.0f;
+			for (int i = 0; i < 150; ++i)
+				frame(observe);
+			require(directions == std::array{ -1, -1, 1, -1 }, "visible feature edits map FPS, Frame, GPU and CPU colours independently");
+			++summary.flatTimingEpoch;
+			frame(observe);
+			require(directions == std::array{ 0, 0, 0, 0 }, "timing source resets discard pending and highlighted changes");
+			frame([&] { directions = FeatureCounterDirections(&otherFeedbackFeature, summary); });
+			require(directions == std::array{ 0, 0, 0, 0 } && g_featureTimingFeedback.feature == &otherFeedbackFeature,
+				"another feature cannot inherit the previous feature's comparison");
+			g_featureTimingFeedback = {};
 		}
 
 		{

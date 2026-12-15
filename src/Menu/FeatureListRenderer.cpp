@@ -1507,6 +1507,10 @@ void FeatureListRenderer::DrawMenuVisitor::RenderFeatureHeader(Feature* feat, bo
 		status = { "Attention", true, failure };
 	if (status.needsAttention && !status.message.empty())
 		MenuUI::PageNotice(status.message, status.pendingChange ? MenuUI::NoticeKind::Pending : MenuUI::NoticeKind::Unavailable);
+	if (isLoaded && !isDisabled) {
+		MenuFonts::FontRoleGuard subtextGuard(Menu::FontRole::Subtext);
+		PerformanceTuningRenderer::RenderFeaturePerformanceCounters(feat);
+	}
 }
 
 bool FeatureListRenderer::DrawMenuVisitor::RenderFeatureContentControls(Feature* feat, bool sceneControlled)

@@ -305,15 +305,30 @@ public:
 	static const char* GetFeatureControlBlockReason(Feature* a_feature) { return GetFeatureSceneControlBlockReason(a_feature); }
 	static bool SetFeatureEnabled(Feature* a_feature, bool a_enabled);
 	static const char* GetFeatureToggleFailureReason(Feature* feature);
-	static bool ApplyFeatureSettingsTransaction(const std::vector<Feature*>& a_features, const std::function<bool()>& a_apply, bool a_replaceToggleHistory = false)
-	{
-		return PerformanceTuningController::ApplyTransaction(a_features, configurations, a_apply, a_replaceToggleHistory);
-	}
+	static bool ApplyFeatureSettingsTransaction(const std::vector<Feature*>& a_features, const std::function<bool()>& a_apply, bool a_replaceToggleHistory = false);
+	static void NotifyFeatureSettingsChanged(Feature* feature);
 };
 
 inline auto& g_disabledFeatureConfigurations = PerformanceTuningRenderer::configurations;
 inline const char* GetFeatureToggleBlockReason(Feature* feature) { return PerformanceTuningRenderer::GetFeatureControlBlockReason(feature); }
 inline void InvalidateFeatureCostResults() {}
+struct FeatureTimingFeedbackState
+{
+	Feature* feature = nullptr;
+	int edits = 0;
+};
+inline FeatureTimingFeedbackState g_featureTimingFeedback;
+inline std::vector<Feature*> settingsNotifications;
+inline void RecordFeatureTimingEdit(Feature* feature)
+{
+	if (feature == g_featureTimingFeedback.feature)
+		++g_featureTimingFeedback.edits;
+}
+inline void PerformanceTuningRenderer::NotifyFeatureSettingsChanged(Feature* feature)
+{
+	settingsNotifications.push_back(feature);
+	RecordFeatureTimingEdit(feature);
+}
 inline std::string g_featureToggleFailure;
 inline Feature* failedToggleFeature = nullptr;
 namespace logger
@@ -326,6 +341,8 @@ namespace logger
 	{}
 }
 #include "performance_feature_toggle_under_test.h"
+using nlohmann::json;
+#include "performance_feature_transaction_under_test.h"
 inline bool PerformanceTuningRenderer::SetFeatureEnabled(Feature* feature, bool enabled)
 {
 	return SetRuntimeFeatureEnabled(feature, enabled);

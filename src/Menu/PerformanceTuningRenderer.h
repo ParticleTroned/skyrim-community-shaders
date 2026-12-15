@@ -34,9 +34,11 @@ public:
 	static const char* GetFeatureToggleFailureReason(Feature* a_feature);
 	/** Restores temporary profiling when no tuning panel or comparison is active. */
 	static void NotifyOverviewInactive();
-	/** Draws live counters, measurement controls and results; null compares all features. */
+	/** Draws visible-page timing counters without requesting profiler capture; preference is shared across features. */
+	static void RenderFeaturePerformanceCounters(Feature* a_feature);
+	/** Draws measurement controls and results; null also draws aggregate live counters. */
 	static void RenderMeasurementSuite(Feature* a_feature = nullptr);
-	/** Invalidates measured costs when a feature's settings change. */
+	/** Invalidates measured costs and starts passive header feedback when visible settings change. */
 	static void NotifyFeatureSettingsChanged(Feature* a_feature);
 	/** Advances active scans and cost tests while the main settings window is closed. */
 	static void UpdateClosedMenuMeasurement();

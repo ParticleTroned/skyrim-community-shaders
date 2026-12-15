@@ -133,6 +133,11 @@ static float GetAverageGameFrameMs(float& sampleMs, bool& hasSample)
 	const uint32_t frameCount = globals::state ? globals::state->frameCount : 0;
 	if (frameCount != 0 && frameCount != lastFrameCount) {
 		const bool consecutiveFrame = lastFrameCount != 0 && frameCount == lastFrameCount + 1;
+		if (!consecutiveFrame) {
+			frameMsAverage = {};
+			lastFrameSampleFrame = 0;
+			lastFrameSampleMs = 0.0f;
+		}
 
 		if (frequency.QuadPart == 0)
 			QueryPerformanceFrequency(&frequency);
@@ -172,7 +177,7 @@ static float GetAverageGameFrameMs(float& sampleMs, bool& hasSample)
 }
 
 static void CaptureOpenVRGameTiming(ProfilingRenderer::PerformanceTimingSummary& summary,
-	std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now())
+	std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(), bool includeSamples = true)
 {
 #ifdef ENABLE_SKYRIM_VR
 	static OpenVRGameTimingCache cache;
@@ -235,7 +240,8 @@ static void CaptureOpenVRGameTiming(ProfilingRenderer::PerformanceTimingSummary&
 	summary.hasGameGpu = summary.vrDisplay.gpu.count != 0;
 	summary.hasGameCpu = summary.vrDisplay.cpu.count != 0;
 	if (frameCount == cache.lastSampleFrame && age < Util::VRFrameTiming::kDisplayWindowSeconds) {
-		summary.vrSamples = cache.samples;
+		if (includeSamples)
+			summary.vrSamples = cache.samples;
 		if (!cache.samples.empty()) {
 			const auto& sample = cache.samples.back();
 			summary.sampleFrameCount = sample.frameIndex;
@@ -250,10 +256,11 @@ static void CaptureOpenVRGameTiming(ProfilingRenderer::PerformanceTimingSummary&
 #else
 	(void)summary;
 	(void)now;
+	(void)includeSamples;
 #endif
 }
 
-static void CaptureFlatGameTiming(Profiler& profiler, ProfilingRenderer::PerformanceTimingSummary& summary)
+static void CaptureFlatGameTiming(Profiler& profiler, ProfilingRenderer::PerformanceTimingSummary& summary, bool includeSamples)
 {
 	summary.flatTiming = true;
 	const auto* history = profiler.GetFlatTiming();
@@ -264,7 +271,8 @@ static void CaptureFlatGameTiming(Profiler& profiler, ProfilingRenderer::Perform
 	// D3D11 timestamps cannot describe the frame-generation swap chain's D3D12 work.
 	if (globals::features::upscaling.IsFrameGenerationDx12PathActive())
 		return;
-	summary.flatSamples.assign(history->samples.begin(), history->samples.end());
+	if (includeSamples)
+		summary.flatSamples.assign(history->samples.begin(), history->samples.end());
 	TimingAverage gpuAverage, cpuAverage;
 	uint32_t count = 0;
 	for (auto it = history->samples.rbegin(); it != history->samples.rend() && count < kDisplayedRollingFrameCount; ++it) {
@@ -1427,7 +1435,7 @@ void ProfilingRenderer::RenderFeaturePerformanceSummary(const std::string& featu
 	RenderFeatureTimingData(featurePrefix, FeatureTimingMode::CPU, false);
 }
 
-ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CaptureFrameTimingSummary(bool requestCapture)
+ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CaptureFrameTimingSummary(bool requestCapture, bool includeSamples)
 {
 	PerformanceTimingSummary summary;
 	summary.frameCount = globals::state ? globals::state->frameCount : 0;
@@ -1442,10 +1450,10 @@ ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CaptureFrameTimin
 		profiler.RequestCapture();
 
 	if (globals::game::isVR) {
-		CaptureOpenVRGameTiming(summary);
+		CaptureOpenVRGameTiming(summary, std::chrono::steady_clock::now(), includeSamples);
 	} else {
 		summary.frameMs = GetAverageGameFrameMs(summary.frameSampleMs, summary.hasFrameSample);
-		CaptureFlatGameTiming(profiler, summary);
+		CaptureFlatGameTiming(profiler, summary, includeSamples);
 	}
 	NormalizeGameFrameTiming(summary);
 	summary.valid = summary.hasFrameSample || summary.hasGameGpuSample || summary.hasGameCpuSample;

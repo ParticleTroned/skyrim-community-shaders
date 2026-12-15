@@ -18,6 +18,7 @@ extract_between("${source}" "\tbool SetRuntimeFeatureEnabled(" "\tbool StartNext
 extract_between("${source}" "const char* PerformanceTuningRenderer::GetFeatureToggleFailureReason(" "void PerformanceTuningRenderer::RenderFeatureEnabledControl(" "performance_feature_toggle_failure.h")
 file(READ "${OUTPUT_DIRECTORY}/performance_feature_toggle_failure.h" failure_accessor)
 file(APPEND "${OUTPUT_DIRECTORY}/performance_feature_toggle_under_test.h" "\n${failure_accessor}")
+extract_between("${source}" "bool PerformanceTuningRenderer::ApplyFeatureSettingsTransaction(" "json PerformanceTuningRenderer::CaptureFeatureToggleHistory(" "performance_feature_transaction_under_test.h")
 
 file(READ "${PROJECT_ROOT}/src/Features/ScreenSpaceGI.h" ssgi_header)
 file(READ "${PROJECT_ROOT}/src/Features/ScreenSpaceGI.cpp" ssgi_source)

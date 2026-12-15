@@ -47,6 +47,43 @@ ordinary profiler captures do not enable it. Stopping revokes the session
 even if a frame request is already in flight. The new NR observations do
 not request additional GPU queries.
 
+Completed external GPU measurements are written as independent `external_gpu`
+records, including completions outside incident frame windows. Each has a
+session-local completion ID, pass label, GPU capture epoch and original source
+frame. Sum `gpuMs` by pass, epoch and source frame across all recording parts;
+multiple completions can contribute to one stereo frame. Arrival order is not
+source-frame order. The legacy frame `externalGpu` snapshot array stays empty.
+The HTML report shows the largest individual contributions, not inferred frame
+totals. These times overlap D3D11 work and must not be added to it.
+
+The recorder reuses its bounded writer queue and reports `externalGpuObserved`
+and `externalGpuDropped` cumulatively in each footer. Storage rejections and
+writer failures also limit coverage. Failed/unresolved queries and completions
+after capture revocation are not measurements; shutdown adds no GPU wait or
+extra query. Collection is inactive outside an attached recording and uses the
+existing profiler capture epoch and submission lock.
+
+With world detail enabled, InitialBatches also temporarily observes shader
+technique, material and geometry setup/restoration for Lighting, Grass,
+DistantTree, Effect, Water, Sky, Particle and BloodSplatter. Existing hooks are
+included in these CPU wall intervals. Nested inclusive times overlap; self
+times exclude observed children. Remaining NativeBatch self time includes
+unobserved work, including shader calls outside the observed interfaces or
+calls skipped by incomplete coverage; it cannot identify a GPU wait or asset.
+The eight longest shader calls retain QPC spans, raw technique arguments and
+opaque geometry/material addresses. Geometry calls use the engine pass enum;
+other technique calls retain their shader-interface argument. Each retained
+batch includes its own shader-stage totals. None of these observations are
+stack samples, and no tracing service is started.
+
+Observers exist only inside admitted world-detail roots; the normal shader
+path gains no diagnostic branch, clock read or worker. At most 65,536 shader
+scopes are timed per root. Missing/conflicting hooks, saturation and interrupted
+recording make aggregate shader timings unavailable instead of zero. Observer
+installation/restoration costs are reported separately but included in the
+root's elapsed/unattributed time, outside NativeBatch. Restoration preserves
+other hooks; installation and restoration errors are exposed in the journal.
+
 With world detail enabled, `skylightingDetail.captures[].setupCpu` breaks
 down the CPU call to `Precipitation::SetupMask`. The HTML report displays
 the same stages under **Mask setup CPU breakdown**. Collection and append

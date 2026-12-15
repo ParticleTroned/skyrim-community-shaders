@@ -465,6 +465,32 @@ namespace
 		}
 		Check(inventories == 2, "shader frames outside incident windows were lost");
 	}
+	void ExternalGpuJournal(const std::filesystem::path& path)
+	{
+		Recorder recorder;
+		const auto publish = [&] {
+			recorder.ExternalGpu(7, "NeuralRendering::Inference", 22, 1.5f);
+			recorder.ExternalGpu(7, "NeuralRendering::Inference", 22, 2.5f);
+			recorder.ExternalGpu(7, "NeuralRendering::Inference", 21, 0);
+		};
+		publish();
+		Check(recorder.Start(path, {}, { { "qpcFrequency", 1000 } }, [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; }), "external journal refused");
+		publish();
+		Finish(recorder);
+		publish();
+		const auto rows = Read(path);
+		Check(rows.size() == 5 && rows.front()["externalGpuDetail"]["version"] == 1, "GPU completions depended on a frame or incident");
+		for (size_t i = 1; i <= 3; ++i)
+			Check(rows[i]["kind"] == "external_gpu" && rows[i]["completion"] == i && rows[i]["captureEpoch"] == 7, "completion identity lost");
+		Check(rows[1]["frame"] == 22 && rows[2]["gpuMs"] == 2.5 && rows[3]["frame"] == 21 && rows[3]["gpuMs"] == 0, "same-frame, late or zero completion lost");
+		Check(rows.back()["externalGpuObserved"] == 3 && rows.back()["externalGpuDropped"] == 0, "completion health incorrect");
+		std::ifstream input(path);
+		const auto model = CSX::ProfilerRecording::Report::Read(input);
+		Check(model.externalGpuSamples == 3 && model.externalGpuPeaks.front()["gpuMs"] == 2.5, "report lost external samples");
+		Check(CSX::ProfilerRecording::Report::Html(model).find("Completed external GPU samples") != std::string::npos, "report omitted completions");
+		input.close();
+		std::filesystem::remove(path);
+	}
 	std::string ReadBytes(const std::filesystem::path& path)
 	{
 		std::ifstream file(path, std::ios::binary);
@@ -643,6 +669,21 @@ namespace
 		Check(rows.back()["incompleteCpuFrames"] == rows.back()["frames"], "unreceived timings looked complete");
 	}
 
+	void ExternalGpuSaturation(const std::filesystem::path& path)
+	{
+		std::latch releaseWriter(1);
+		Recorder recorder;
+		Check(recorder.Start(path, {}, { { "qpcFrequency", 1000 } }, [](uint32_t) { return CSX::ProfilerRecording::FrameContext{}; }, [&] { releaseWriter.wait(); }), "completion saturation fixture failed");
+		for (uint32_t frame = 1; frame <= 2048; ++frame)
+			recorder.ExternalGpu(1, "Inference", frame, 1);
+		const auto status = recorder.Status();
+		releaseWriter.count_down();
+		recorder.Shutdown();
+		const auto rows = Read(path);
+		Check(status["externalGpuObserved"] == 2048 && status["externalGpuDropped"] == 1024, "completion saturation was not counted");
+		Check(rows.size() == 1026 && rows.back()["externalGpuDropped"] == 1024, "shutdown lost admitted completion tail");
+		std::filesystem::remove(path);
+	}
 	void JumpBaseline()
 	{
 		using CSX::ProfilerRecording::FrameTimeJump;
@@ -1182,6 +1223,8 @@ int main()
 		MissingAndInvalid(directory / "invalid.jsonl");
 		WorkerFailure(directory / "failed.jsonl");
 		SaturationAndShutdown(directory / "saturated.jsonl");
+		ExternalGpuJournal(directory / "external.jsonl");
+		ExternalGpuSaturation(directory / "external-saturated.jsonl");
 		JumpBaseline();
 		EngineSampler();
 		EngineCpuAccounting();

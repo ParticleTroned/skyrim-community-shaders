@@ -173,6 +173,8 @@ public:
 		virtual void Resolved(uint32_t frame, const std::vector<TimerResult>& timers, bool cpuComplete, bool gpuComplete) noexcept = 0;
 		/** Flat Present samples can be updated later when their GPU query resolves. */
 		virtual void FlatTiming(const Util::FlatFrameTiming::Sample&, uint64_t, bool, bool) noexcept {}
+		/** Completed queue contributions; may run on a submission thread and must not re-enter Profiler. */
+		virtual void ExternalGpu(uint64_t, std::string_view, uint32_t, float) noexcept {}
 		virtual void Stop(const char* reason) noexcept = 0;
 	};
 	/** Attaches one continuous owner; optional profiling activation is restored on detach. */
@@ -237,7 +239,7 @@ public:
 	bool IsInitialized() const { return initialized; }
 	/** @brief Thread-safe token for active GPU capture; zero disables external queries. */
 	uint64_t GetGpuCaptureEpoch() const { return IsUserEnabled() ? gpuCaptureEpoch.load(std::memory_order_acquire) : 0; }
-	/** @brief Accepts queue-ordered contributions; the next frame publishes their sum outside D3D11 totals. */
+	/** @brief Records valid completions; returns whether the queue-ordered UI accumulator accepted them. */
 	bool PublishExternalGpuTiming(uint64_t epoch, std::string_view name, uint32_t frameId, float milliseconds);
 	/** @brief Copies external histories so a submission thread cannot invalidate UI samples. */
 	std::vector<ExternalGpuTiming> GetExternalGpuTimings() const;
@@ -434,6 +436,8 @@ private:
 	};
 	std::vector<PendingExternalGpuTiming> externalGpuTimings;
 	void UpdateGpuCaptureEpoch(bool active, bool reset = false);
+	// Requires externalGpuMutex; recording admission must also publish its consumer under this lock.
+	void UpdateGpuCaptureEpochLocked(bool active, bool reset);
 	uint64_t activeCaptureSessionId = 0;
 	// Retrying a refused frame at a later pass would record earlier GPU work as zero.
 	bool gpuAcquisitionBlocked = false;
@@ -519,6 +523,7 @@ private:
 	uint64_t cpuPublicationCount = 0;
 	float immediateCpuTotalMs = 0.0f;
 	uint32_t cpuSlotRefusals = 0;
+	FrameObserver* externalGpuObserver = nullptr;  // Protected through callback completion by externalGpuMutex.
 
 	bool Captures(CaptureMode a_mode) const
 	{

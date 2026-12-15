@@ -17,6 +17,7 @@
 
 #include "Diagnostics/CubemapDetailRuntime.h"
 #include "Diagnostics/InitialBatchesDetailRuntime.h"
+#include "Diagnostics/InitialBatchesShaderRuntime.h"
 #include "Diagnostics/WorldDetail.h"
 #include "GpuPass.h"
 #include "ShaderCache.h"
@@ -45,6 +46,7 @@ namespace
 	{
 		const auto& func = Deferred::Hooks::Main_RenderWorld_Start::func;
 		const CSX::ProfilerRecording::InitialBatchesDetail::RootScope detail(globals::state->frameCount, StartRange, EndRanges, RenderFlags, GeometryGroup, REL::Module::IsVR());
+		const CSX::ProfilerRecording::InitialBatchesDetail::ShaderObservers shaders(CSX::ProfilerRecording::InitialBatchesDetail::Active());
 		if (CSX::ProfilerRecording::WorldDetail::Admit(globals::state->frameCount)) {
 			CS_GPU_PASS("WorldDetail::InitialBatches");
 			func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);

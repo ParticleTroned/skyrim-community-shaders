@@ -252,12 +252,14 @@ namespace CSX::ProfilerRecording::Report
 				text += "<details><summary>Culling decisions and capacity</summary><pre>" + Escape(culling.dump(2)) + "</pre></details>";
 			const auto& batches = Field(detail, "initialBatchesDetail");
 			if (!batches.is_null()) {
-				text += "<h4>Initial engine batches</h4><p>CPU wall intervals overlap. NativeBatch includes downstream hooks. BatchStep self includes CSX ownership bookkeeping and instrumentation, not a measured lock wait. Unattributed time remains outside observed batch steps. Stacks require a concurrent WPR trace; none are collected by this journal.</p>";
+				text += "<h4>Initial engine batches</h4><p>CPU wall intervals overlap. NativeBatch includes downstream hooks. BatchStep self includes CSX ownership bookkeeping and instrumentation, not a measured lock wait. Unattributed time remains outside observed batch steps. Shader stages include existing hooks; remaining NativeBatch self time includes all unobserved work, including shader calls outside these interfaces or skipped by incomplete coverage. No stacks are collected.</p>";
 				const auto& captures = Field(batches, "captures");
 				if (captures.is_array())
 					for (const auto& capture : captures) {
 						text += "<p>Elapsed: " + Ms(Field(capture, "elapsedMs")) + "; unattributed: " + Ms(Field(capture, "unattributedMs")) + "; collection complete: " + Value(Field(capture, "collectionComplete")) + "; batch hook available: " + Value(Field(capture, "batchHookAvailable")) + ".</p>";
 						text += CpuStageTable(Field(capture, "stages"));
+						text += "<p>Shader observation complete: " + Value(Field(Field(capture, "shaderObservers"), "complete")) + "; observer install/restore: " + Ms(Field(Field(capture, "shaderObservers"), "hookInstallMs")) + " / " + Ms(Field(Field(capture, "shaderObservers"), "hookRestoreMs")) + ". These management costs are included in the root interval, outside NativeBatch.</p>";
+						text += "<details><summary>Slowest shader interface calls</summary><pre>" + Escape(Field(capture, "longestShaderCalls").dump(2)) + "</pre></details>";
 						text += "<details><summary>Thread accounting, QPC spans and longest batches</summary><pre>" + Escape(capture.dump(2)) + "</pre></details>";
 					}
 				text += "<p class=\"muted\">Omitted captures: " + Value(Field(batches, "omittedCaptures")) + "; allocation failures: " + Value(Field(batches, "allocationFailures")) + "; unfinished captures: " + Value(Field(batches, "unfinishedCaptures")) + ".</p>";
@@ -320,7 +322,7 @@ namespace CSX::ProfilerRecording::Report
 			text += "<div class=\"stat\"><strong>" + Value(value) + "</strong><small>" + label + "</small></div>";
 		text += "</div><details><summary>Detection settings, coverage and recording health</summary>" + Thresholds(model) + "<p class=\"source-info\">CSX CPU/GPU totals cover instrumented pass self times. OpenVR CPU covers render/submission and compositor CPU; OpenVR GPU uses its reported render GPU time. Engine update covers the main update call including waits, not every game thread. SE/AE Present CPU excludes the Present call; Present GPU covers the D3D11 timestamp interval. These sources overlap and must not be added. Recording adds profiling overhead.</p><p>Missing or incomplete samples are not zero. Only finalized JSONL data is used; intervals retained as unclassified at stop: " + std::to_string(model.unclassifiedUpdates) + ". The JSONL is the complete export; HTML retains at most 128 incidents, 32 pass increases per domain and 1,024 timeline points per source.</p><div class=\"metadata\"><details open><summary>Settings and source definitions</summary><pre>" + Escape(model.header.dump(2)) + "</pre></details><details open><summary>Final counters and data gaps</summary><pre>" + Escape(model.footer.dump(2)) + "</pre></details></div></details>";
 		std::string gaps;
-		for (const auto& [key, label] : std::array<std::pair<const char*, const char*>, 12>{ { { "droppedPackets", "dropped packets" }, { "unmatchedTimingPackets", "unmatched timing packets" },
+		for (const auto& [key, label] : std::array<std::pair<const char*, const char*>, 13>{ { { "externalGpuDropped", "dropped external GPU contributions" }, { "droppedPackets", "dropped packets" }, { "unmatchedTimingPackets", "unmatched timing packets" },
 				 { "incompleteCpuFrames", "incomplete CPU frames" }, { "incompleteGpuFrames", "incomplete GPU frames" },
 				 { "incompleteFlatCpuFrames", "incomplete Present CPU frames" }, { "incompleteFlatGpuFrames", "incomplete Present GPU frames" },
 				 { "nativeFrameIndexGaps", "missing OpenVR frame IDs" }, { "nativeUnavailableFrames", "frames without OpenVR history" },
@@ -337,6 +339,12 @@ namespace CSX::ProfilerRecording::Report
 		if (model.omittedIncidents)
 			text += "<p class=\"comparison-notice\">Additional incidents exceed the HTML limit. All saved incidents remain in the JSONL.</p>";
 		text += ShaderJobs(model, stop);
+		if (model.externalGpuSamples) {
+			text += "<section><h2>Completed external GPU samples</h2><p>Retained queue contributions in this part: " + std::to_string(model.externalGpuSamples) +
+			        "; session observations: " + Value(Field(model.footer, "externalGpuObserved")) + "; dropped contributions: " + Value(Field(model.footer, "externalGpuDropped")) +
+			        ". The largest 32 individual contributions are shown below. Sum contributions with the same pass, capture epoch and source frame across all JSONL parts for a frame total. These overlap D3D11 timing and must not be added to it. Unresolved or failed GPU queries are not measurements; recording does not wait for them at shutdown.</p><pre>" +
+			        Escape(Json(model.externalGpuPeaks).dump(2)) + "</pre></section>";
+		}
 		if (model.incidents.empty())
 			text += "<section class=\"run empty\"><h2>No incidents detected</h2><p>No trigger frames were saved. Check recording health and thresholds above; this does not prove that no perceptible stutter occurred.</p></section>";
 		else {

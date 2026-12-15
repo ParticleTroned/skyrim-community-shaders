@@ -392,6 +392,11 @@ void Profiler::UpdateGpuCaptureEpoch(bool active, bool reset)
 	if (!reset && active == (gpuCaptureEpoch.load(std::memory_order_acquire) != 0))
 		return;
 	std::scoped_lock lock(externalGpuMutex);
+	UpdateGpuCaptureEpochLocked(active, reset);
+}
+
+__forceinline void Profiler::UpdateGpuCaptureEpochLocked(bool active, bool reset)
+{
 	const auto previous = gpuCaptureEpoch.load(std::memory_order_relaxed);
 	if (reset || (active && previous == 0))
 		externalGpuTimings.clear();
@@ -403,11 +408,14 @@ void Profiler::UpdateGpuCaptureEpoch(bool active, bool reset)
 
 bool Profiler::PublishExternalGpuTiming(uint64_t epoch, std::string_view name, uint32_t frameId, float milliseconds)
 {
-	if (!epoch || epoch != GetGpuCaptureEpoch() || name.empty() || !IsValidProfilerSample(milliseconds))
+	if (!epoch || epoch != GetGpuCaptureEpoch() || name.empty() || name.size() > 1024 || !IsValidProfilerSample(milliseconds))
 		return false;
 	std::scoped_lock lock(externalGpuMutex);
 	if (epoch != GetGpuCaptureEpoch())
 		return false;
+	// Preserve completions independently of the latest-value UI and queue arrival order.
+	if (externalGpuObserver && externalGpuObserver->WantsCapture())
+		externalGpuObserver->ExternalGpu(epoch, name, frameId, milliseconds);
 	auto found = std::find_if(externalGpuTimings.begin(), externalGpuTimings.end(), [&](const auto& timing) { return timing.published.name == name; });
 	if (found == externalGpuTimings.end()) {
 		if (externalGpuTimings.size() >= kMaxDetailTimers)
@@ -518,6 +526,12 @@ bool Profiler::SetFrameObserver(FrameObserver* observer, bool enableProfiling)
 		if (observerOwnsProfiling)
 			SetUserEnabled(true);
 		frameObserver = observer;
+		{
+			std::scoped_lock lock(externalGpuMutex);
+			// Publish the new epoch and consumer together so its first completion cannot escape.
+			UpdateGpuCaptureEpochLocked(GetGpuCaptureEpoch() != 0, true);
+			externalGpuObserver = observer;
+		}
 		CSX::ProfilerRecording::RuntimeDetail::Start();
 		// Menu edits may prepare shaders before the next frame capture latch.
 		CSX::ProfilerRecording::RuntimeDetail::SetEnabled(observer->WantsCapture());
@@ -532,6 +546,10 @@ void Profiler::DetachFrameObserver(const char* reason, bool restoreProfiling)
 	auto* previous = std::exchange(frameObserver, nullptr);
 	const bool ownedProfiling = std::exchange(observerOwnsProfiling, false);
 	if (previous) {
+		{
+			std::scoped_lock lock(externalGpuMutex);
+			externalGpuObserver = nullptr;
+		}
 		CSX::ProfilerRecording::RuntimeDetail::Stop();
 		previous->Stop(reason);
 	}

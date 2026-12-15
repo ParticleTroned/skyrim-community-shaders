@@ -1,0 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
+file(READ "${PROJECT_ROOT}/src/Diagnostics/InitialBatchesShaderRuntime.cpp" source)
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+extract_between("${source}" "namespace CSX::ProfilerRecording::InitialBatchesDetail" "\n}\n" "initial_batch_shader_under_test.h")
+file(APPEND "${OUTPUT_DIRECTORY}/initial_batch_shader_under_test.h" "\n}\n")

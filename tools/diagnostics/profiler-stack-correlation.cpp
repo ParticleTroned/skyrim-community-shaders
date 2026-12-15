@@ -60,7 +60,7 @@ namespace
 			}
 			if (finalized || kind == "start")
 				throw std::runtime_error("Invalid journal record order");
-			if (kind != "frame" && kind != "stop" && kind != "engine_update_unclassified")
+			if (kind != "frame" && kind != "stop" && kind != "engine_update_unclassified" && kind != "shader_job" && kind != "external_gpu")
 				throw std::runtime_error("Unknown journal record kind");
 			if (kind == "stop")
 				finalized = true;

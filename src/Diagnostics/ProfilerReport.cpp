@@ -12,6 +12,22 @@ namespace CSX::ProfilerRecording::Report
 	namespace
 	{
 		using namespace Detail;
+		void ExternalGpu(Model& model, const Json& record)
+		{
+			const auto& name = Field(record, "pass");
+			const auto ms = Number(Field(record, "gpuMs"));
+			if (!name.is_string() || name.get_ref<const std::string&>().empty() || name.get_ref<const std::string&>().size() > 1024 ||
+				!ms || *ms < 0 || !Identity(Field(record, "completion")) || !Identity(Field(record, "captureEpoch")) ||
+				!Field(record, "frame").is_number_integer() || Field(record, "frame") < 0 || Field(record, "frame") > UINT32_MAX ||
+				Field(record, "aggregation") != "sum_queue_contributions_per_source_frame")
+				throw std::runtime_error("Invalid external GPU completion.");
+			++model.externalGpuSamples;
+			model.externalGpuPeaks.push_back({ { "completion", record.at("completion") }, { "pass", name }, { "frame", record.at("frame") },
+				{ "captureEpoch", record.at("captureEpoch") }, { "gpuMs", *ms } });
+			std::stable_sort(model.externalGpuPeaks.begin(), model.externalGpuPeaks.end(), [](const Json& a, const Json& b) { return a["gpuMs"] > b["gpuMs"]; });
+			if (model.externalGpuPeaks.size() > kPassRows)
+				model.externalGpuPeaks.pop_back();
+		}
 		Json ShaderScalar(const Json& value, bool integral = false)
 		{
 			if (value.is_null())
@@ -273,6 +289,8 @@ namespace CSX::ProfilerRecording::Report
 				Frame(model, record);
 			else if (kind == "shader_job")
 				ShaderJob(model, record);
+			else if (kind == "external_gpu")
+				ExternalGpu(model, record);
 			else if (kind == "engine_update_unclassified")
 				++model.unclassifiedUpdates;
 			else if (kind == "stop")

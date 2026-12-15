@@ -77,11 +77,6 @@ namespace MenuUI::ProfilerRecordingUI
 				result.menuOpen = globals::menu && globals::menu->IsMenuSessionOpen();
 				result.externalGpu = Json::array();
 				result.worldDetailSkipped = CSX::ProfilerRecording::WorldDetail::skippedScopes.load(std::memory_order_relaxed);
-				for (const auto& timing : globals::profiler->GetExternalGpuSamples()) {
-					result.externalGpu.push_back({ { "pass", timing.name }, { "frame", timing.frameId },
-						{ "captureEpoch", timing.captureEpoch },
-						{ "gpuMs", timing.milliseconds }, { "includedInPassTotals", false } });
-				}
 				if (const auto* player = RE::PlayerCharacter::GetSingleton()) {
 					const auto position = player->GetPosition();
 					result.position = { position.x, position.y, position.z };

@@ -85,6 +85,7 @@ namespace CSX::ProfilerRecording
 		void Cpu(uint32_t frame, const std::vector<Profiler::TimerResult>& timers, bool complete) noexcept override;
 		void Resolved(uint32_t frame, const std::vector<Profiler::TimerResult>& timers, bool cpuComplete, bool gpuComplete) noexcept override;
 		void FlatTiming(const Util::FlatFrameTiming::Sample& sample, uint64_t epoch, bool accepted, bool update) noexcept override;
+		void ExternalGpu(uint64_t epoch, std::string_view name, uint32_t frame, float milliseconds) noexcept override;
 		void Stop(const char* reason) noexcept override;
 		/** Stops and joins the writer before engine/DLL teardown; does not access graphics state. */
 		void Shutdown() noexcept;
@@ -102,7 +103,8 @@ namespace CSX::ProfilerRecording
 			Boundary,
 			Cpu,
 			Resolved,
-			Flat
+			Flat,
+			ExternalGpu
 		};
 		struct Packet
 		{
@@ -112,6 +114,8 @@ namespace CSX::ProfilerRecording
 			Util::FlatFrameTiming::Sample flat;
 			uint64_t flatEpoch = 0;
 			bool flatAccepted = false, flatUpdate = false;
+			Profiler::ExternalGpuSample externalGpu;
+			uint64_t completion = 0;
 			std::vector<Pass> passes;
 			bool cpuComplete = false, gpuComplete = false;
 		};
@@ -125,6 +129,7 @@ namespace CSX::ProfilerRecording
 
 		std::atomic_bool recording{ false }, done{ true }, accepting{ false }, stopRequested{ false }, journalFinalized{ false };
 		std::atomic<uint64_t> dropped{ 0 }, unmatchedTimings{ 0 }, frames{ 0 }, incidents{ 0 };
+		std::atomic<uint64_t> externalGpuObserved{ 0 }, externalGpuDropped{ 0 };
 		std::atomic<uint32_t> reportsCompleted{ 0 };
 		std::atomic<uint64_t> incompleteCpu{ 0 }, incompleteGpu{ 0 }, incompleteFlatCpu{ 0 }, incompleteFlatGpu{ 0 };
 		std::atomic<uint64_t> nativeIndexGaps{ 0 }, nativeUnavailableFrames{ 0 }, engineEligibilityUnknown{ 0 };

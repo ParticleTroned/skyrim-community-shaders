@@ -6,6 +6,7 @@
 
 namespace D = CSX::ProfilerRecording::InitialBatchesDetail;
 namespace W = CSX::ProfilerRecording::WorldDetail;
+void TestInitialBatchShaders();
 namespace
 {
 	int64_t now = 1;
@@ -170,6 +171,7 @@ int main()
 		Policy();
 		BoundedAndUnwinding();
 		RootLifecycle();
+		TestInitialBatchShaders();
 		std::cout << "Initial batch gating, nesting, bounds and correlation passed\n";
 		return 0;
 	} catch (const std::exception& error) {

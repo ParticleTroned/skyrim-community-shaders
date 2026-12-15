@@ -75,6 +75,8 @@ namespace CSX::ProfilerRecording::Report
 		std::vector<Json> shaderJobs;
 		std::uint64_t shaderEvents{}, omittedShaderEvents{};
 		std::size_t shaderInputBytes{};
+		uint64_t externalGpuSamples{};
+		std::vector<Json> externalGpuPeaks;
 	};
 	/** Parse a bounded finalized journal; aggregate independent sources without inventing frame matches. */
 	Model Read(std::istream& input, std::stop_token stop = {});

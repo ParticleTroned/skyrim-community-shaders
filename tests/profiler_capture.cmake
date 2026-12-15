@@ -39,6 +39,18 @@ target_link_libraries(profiler_report_test PRIVATE nlohmann_json::nlohmann_json)
 
 add_controller_test(initial_batches_detail_test InitialBatchesDetail tests/initial_batches_detail_test.cpp)
 target_link_libraries(initial_batches_detail_test PRIVATE nlohmann_json::nlohmann_json)
+target_compile_definitions(initial_batches_detail_test PRIVATE NOMINMAX)
+set(_initial_batch_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/initial-batch-shader")
+add_custom_command(
+    OUTPUT "${_initial_batch_shader_dir}/initial_batch_shader_under_test.h"
+    COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+        "-DOUTPUT_DIRECTORY=${_initial_batch_shader_dir}" -P
+        "${PROJECT_SOURCE_DIR}/tests/extract_initial_batch_shader.cmake"
+    DEPENDS src/Diagnostics/InitialBatchesShaderRuntime.cpp tests/extract_initial_batch_shader.cmake tests/extract_source_region.cmake
+    VERBATIM
+)
+target_sources(initial_batches_detail_test PRIVATE tests/initial_batch_shader_test.cpp "${_initial_batch_shader_dir}/initial_batch_shader_under_test.h")
+target_include_directories(initial_batches_detail_test PRIVATE "${_initial_batch_shader_dir}")
 
 add_controller_test(skylighting_setup_detail_test SkylightingSetupDetail tests/skylighting_setup_detail_test.cpp)
 target_link_libraries(skylighting_setup_detail_test PRIVATE nlohmann_json::nlohmann_json)

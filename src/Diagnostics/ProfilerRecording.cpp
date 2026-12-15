@@ -121,6 +121,7 @@ namespace CSX::ProfilerRecording
 			incompleteCpu = incompleteGpu = incompleteFlatCpu = incompleteFlatGpu = 0;
 			nativeIndexGaps = nativeUnavailableFrames = engineEligibilityUnknown = 0;
 			dropped = unmatchedTimings = frames = incidents = 0;
+			externalGpuObserved = externalGpuDropped = 0;
 			reportsCompleted = 0;
 			storageStopped = false;
 			journal.Open(destination);
@@ -192,6 +193,32 @@ namespace CSX::ProfilerRecording
 			Fail(error.what());
 		} catch (...) {
 			Fail("Cannot queue profiler recording data");
+		}
+	}
+
+	void Recorder::ExternalGpu(uint64_t epoch, std::string_view name, uint32_t frame, float milliseconds) noexcept
+	{
+		if (!WantsCapture())
+			return;
+		try {
+			std::lock_guard lock(mutex);
+			if (!WantsCapture() || !accepting.load(std::memory_order_acquire))
+				return;
+			const auto completion = ++externalGpuObserved;
+			if (queue.size() == kMaximumQueue) {
+				++externalGpuDropped;
+				++dropped;
+				return;
+			}
+			Packet packet;
+			packet.kind = Kind::ExternalGpu;
+			packet.completion = completion;
+			packet.externalGpu = { std::string(name), epoch, frame, milliseconds };
+			queue.push_back(std::move(packet));
+			wake.notify_one();
+		} catch (...) {
+			++externalGpuDropped;
+			Fail("Cannot retain completed external GPU timing");
 		}
 	}
 
@@ -303,11 +330,12 @@ namespace CSX::ProfilerRecording
 			header.update({ { "kind", "start" }, { "schema", "csx-profiler-incidents-v3" },
 				{ "cpuJumpMs", settings.cpuJumpMs }, { "gpuJumpMs", settings.gpuJumpMs }, { "enableCaps", settings.enableCaps },
 				{ "cpuCapMs", settings.cpuCapMs }, { "gpuCapMs", settings.gpuCapMs }, { "advanced", settings.advanced }, { "worldDetail", settings.worldDetail },
+				{ "externalGpuDetail", { { "version", 1 }, { "recordKind", "external_gpu" } } },
 				{ "runtimeDetail", { { "version", 2 }, { "coverage", RuntimeDetail::Coverage } } },
 				{ "asyncShaderDetail", { { "version", 1 }, { "coverage", AsyncShaderDetail::Coverage },
 										   { "maximumQueuedEvents", AsyncShaderDetail::kMaximumEvents }, { "maximumTrackedJobs", AsyncShaderDetail::kMaximumJobs },
 										   { "maximumInputBytes", AsyncShaderDetail::kMaximumMetadataBytes }, { "maximumQueuedInputBytes", AsyncShaderDetail::kMaximumQueuedBytes } } },
-				{ "initialBatchesDetail", { { "version", 1 }, { "maximumCapturesPerFrame", InitialBatchesDetail::kMaximumCaptures }, { "maximumLongestBatches", InitialBatchesDetail::kMaximumLongestBatches }, { "coverage", InitialBatchesDetail::kCoverage } } },
+				{ "initialBatchesDetail", { { "version", 2 }, { "maximumCapturesPerFrame", InitialBatchesDetail::kMaximumCaptures }, { "maximumLongestBatches", InitialBatchesDetail::kMaximumLongestBatches }, { "coverage", InitialBatchesDetail::kCoverage } } },
 				{ "cubemapDetail", { { "version", 2 }, { "maximumCapturesPerFrame", CubemapDetail::kMaximumCaptures },
 									   { "maximumSceneRootsPerCapture", CubemapDetail::kMaximumSceneRoots }, { "coverage", CubemapDetail::kCoverage } } },
 				{ "frameCpuJumpMs", settings.FrameCpuJump() }, { "frameGpuJumpMs", settings.FrameGpuJump() },
@@ -324,7 +352,7 @@ namespace CSX::ProfilerRecording
 										   { "WorldDetail::CubemapCapture", "Engine cubemap camera render call, including captures outside the world scope" },
 										   { "WorldDetail::ShadowMasks", "Engine shadow-mask render call" },
 										   { "SharedScene::World", "World render self time not covered by an instrumented nested scope" } } },
-				{ "semantics", "Engine frame-boundary interval and instrumented D3D11 GPU/CPU pass self times. CPU includes waits. OpenVR and VR engine-update intervals have independent identities; no exact engine/HMD mapping is inferred. Flat Present CPU excludes the Present call; flat GPU covers the D3D11 timestamp interval. externalGpu retains latest published NR queue samples with their source IDs; snapshots can repeat or miss intermediate samples and overlap D3D11 work, so are excluded from totals and pass deltas. Pass deltas are correlations, not proof of root cause." } });
+				{ "semantics", "Engine frame-boundary interval and instrumented D3D11 GPU/CPU pass self times. CPU includes waits. OpenVR and VR engine-update intervals have independent identities; no exact engine/HMD mapping is inferred. Flat Present CPU excludes the Present call; flat GPU covers the D3D11 timestamp interval. external_gpu records retain every observed completed queue contribution independently of incident selection. Sum gpuMs by pass, captureEpoch and source frame across all parts; completion IDs distinguish contributions, not frames. Queue/storage losses are explicit. Unresolved queries and completions after capture revocation are not retained; no GPU wait is added at stop. Contributions overlap D3D11 work and are excluded from totals and pass deltas. The legacy frame externalGpu array is empty. Pass deltas are correlations, not proof of root cause." } });
 			journal.Begin(header);
 			std::deque<Frame> pending;
 			std::deque<Json> history, baseline;
@@ -454,6 +482,13 @@ namespace CSX::ProfilerRecording
 				for (const auto& event : session->Drain())
 					Write(AsyncShaderDetail::ToJson(event));
 				for (auto& packet : batch) {
+					if (packet.kind == Kind::ExternalGpu) {
+						const auto& sample = packet.externalGpu;
+						Write({ { "kind", "external_gpu" }, { "completion", packet.completion }, { "pass", sample.name },
+							{ "captureEpoch", sample.captureEpoch }, { "frame", sample.frameId }, { "gpuMs", sample.milliseconds },
+							{ "aggregation", "sum_queue_contributions_per_source_frame" }, { "includedInPassTotals", false } });
+						continue;
+					}
 					if (packet.kind == Kind::Boundary) {
 						pending.push_back({ .ordinal = ++ordinal, .context = std::move(packet.context) });
 					} else {
@@ -513,6 +548,7 @@ namespace CSX::ProfilerRecording
 		{
 			std::lock_guard lock(mutex);
 			dropped += queue.size();
+			externalGpuDropped += std::count_if(queue.begin(), queue.end(), [](const auto& packet) { return packet.kind == Kind::ExternalGpu; });
 			queue.clear();
 		}
 		GenerateReport(stop);
@@ -524,6 +560,7 @@ namespace CSX::ProfilerRecording
 		const auto session = shaderSession.load(std::memory_order_acquire);
 		const auto status = Status();
 		return { { "asyncShaderDetail", AsyncShaderDetail::ToJson(session->Counters()) }, { "kind", "stop" }, { "frames", frames.load() }, { "incidents", incidents.load() },
+			{ "externalGpuObserved", externalGpuObserved.load() }, { "externalGpuDropped", externalGpuDropped.load() },
 			{ "incompleteCpuFrames", incompleteCpu.load() }, { "incompleteGpuFrames", incompleteGpu.load() },
 			{ "incompleteFlatCpuFrames", incompleteFlatCpu.load() }, { "incompleteFlatGpuFrames", incompleteFlatGpu.load() },
 			{ "droppedPackets", dropped.load() }, { "unmatchedTimingPackets", unmatchedTimings.load() }, { "nativeFrameIndexGaps", nativeIndexGaps.load() },
@@ -592,6 +629,7 @@ namespace CSX::ProfilerRecording
 		const auto storage = journal.Status();
 		const auto limits = journal.Limits();
 		return { { "recording", WantsCapture() }, { "workerDone", Finished() }, { "finalized", journalFinalized.load() }, { "path", Util::PathToUtf8(path) },
+			{ "externalGpuObserved", externalGpuObserved.load() }, { "externalGpuDropped", externalGpuDropped.load() },
 			{ "reportState", reportState }, { "htmlReport", Util::PathToUtf8(reportPath) }, { "reportError", reportError[0] ? Json(reportError.data()) : Json(nullptr) },
 			{ "frames", frames.load() }, { "incidents", incidents.load() }, { "bytes", storage.bytes }, { "part", storage.part }, { "partBytes", storage.partBytes }, { "completedParts", storage.completedParts },
 			{ "currentPath", storage.part ? Util::PathToUtf8(Journal::PartPath(path, storage.part)) : std::string{} },

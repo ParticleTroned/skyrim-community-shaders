@@ -7,8 +7,11 @@
 #include "Utils/ResourceName.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <future>
 #include <iostream>
+#include <latch>
 #include <stdexcept>
 #include <thread>
 
@@ -177,10 +180,11 @@ namespace
 		WorldDetail::enabled.store(false);
 	}
 
-	struct RecordingObserver final : Profiler::FrameObserver
+	struct RecordingObserver : Profiler::FrameObserver
 	{
 		bool active = true, finished = false;
 		std::vector<uint32_t> cpuFrames, gpuFrames;
+		std::vector<Profiler::ExternalGpuSample> external;
 		std::vector<bool> cpuQuality, gpuQuality;
 		bool WantsCapture() const noexcept override { return active; }
 		bool Finished() const noexcept override { return finished; }
@@ -194,6 +198,10 @@ namespace
 		{
 			gpuFrames.push_back(frame);
 			gpuQuality.push_back(valid);
+		}
+		void ExternalGpu(uint64_t epoch, std::string_view name, uint32_t frame, float ms) noexcept override
+		{
+			external.push_back({ std::string(name), epoch, frame, ms });
 		}
 		void Stop(const char*) noexcept override
 		{
@@ -433,6 +441,68 @@ namespace
 		Check(f.profiler.GetGpuCaptureEpoch() == 0 && f.profiler.GetExternalGpuTimings().empty(), "release retained external history or acquisition");
 	}
 
+	void ExternalGpuRecordingCompletions()
+	{
+		Fixture f;
+		RecordingObserver observer;
+		f.Arm(Mode::Both);
+		const auto previousEpoch = f.profiler.GetGpuCaptureEpoch();
+		Check(f.profiler.SetFrameObserver(&observer), "completion observer refused");
+		f.Arm(Mode::Both);
+		const auto epoch = f.profiler.GetGpuCaptureEpoch();
+		Check(epoch != previousEpoch && !f.profiler.PublishExternalGpuTiming(previousEpoch, "Inference", 1, 1), "pre-recording readback entered journal");
+		for (uint32_t frame = 1; frame <= 30; ++frame)
+			Check(f.profiler.PublishExternalGpuTiming(epoch, "Inference", frame, 1), "completion refused");
+		Check(f.profiler.PublishExternalGpuTiming(epoch, "Inference", 30, 2), "same-frame contribution refused");
+		Check(!f.profiler.PublishExternalGpuTiming(epoch, "Inference", 5, 3), "late sample replaced displayed latest frame");
+		Check(observer.external.size() == 32 && observer.external.back().frameId == 5, "journal lost intermediate, same-frame or late completions");
+		Check(f.profiler.PublishExternalGpuTiming(epoch, "Inference", 31, 0), "completed zero refused");
+		Check(observer.external.back().milliseconds == 0 && observer.external.back().captureEpoch == epoch, "completion lost zero or epoch");
+		Check(!f.profiler.PublishExternalGpuTiming(epoch + 1, "Inference", 32, 1), "old epoch admitted");
+		Check(!f.profiler.PublishExternalGpuTiming(epoch, "Inference", 32, -1), "invalid value admitted");
+		Check(observer.external.size() == 33, "invalid completion reached journal");
+		observer.active = false;
+		f.profiler.PublishExternalGpuTiming(epoch, "Inference", 32, 1);
+		Check(observer.external.size() == 33, "stopped recording accepted completion");
+		f.profiler.SetFrameObserver(nullptr);
+		f.profiler.PublishExternalGpuTiming(epoch, "Inference", 33, 1);
+		Check(observer.external.size() == 33, "detached observer was called");
+		f.profiler.SetUserEnabled(false);
+		Check(!f.profiler.PublishExternalGpuTiming(epoch, "Inference", 34, 1), "inactive profiler published completion");
+	}
+	void ExternalGpuObserverLifetime()
+	{
+		struct BlockingObserver final : RecordingObserver
+		{
+			std::latch entered{ 1 }, release{ 1 };
+			std::atomic_bool completed{ false };
+			bool stoppedEarly = false;
+			void ExternalGpu(uint64_t, std::string_view, uint32_t, float) noexcept override
+			{
+				entered.count_down();
+				release.wait();
+				completed = true;
+			}
+			void Stop(const char* reason) noexcept override
+			{
+				stoppedEarly = !completed;
+				RecordingObserver::Stop(reason);
+			}
+		};
+		Fixture f;
+		BlockingObserver observer;
+		f.Arm(Mode::Both);
+		Check(f.profiler.SetFrameObserver(&observer), "blocking observer refused");
+		std::jthread producer([&] { f.profiler.PublishExternalGpuTiming(f.profiler.GetGpuCaptureEpoch(), "Inference", 1, 1); });
+		observer.entered.wait();
+		auto detached = std::async(std::launch::async, [&] { return f.profiler.SetFrameObserver(nullptr); });
+		const auto waiting = detached.wait_for(std::chrono::milliseconds(20));
+		observer.release.count_down();
+		const auto result = detached.get();
+		producer.join();
+		Check(waiting == std::future_status::timeout && result && observer.finished && !observer.stoppedEarly,
+			"detachment did not protect the in-flight external GPU consumer");
+	}
 	void RetainedEvidenceModes()
 	{
 		using State = Util::PassTimingState;
@@ -905,6 +975,8 @@ int main()
 		CubemapDrawObservations();
 		DrawObserverLifetime();
 		ExternalGpuCaptureIsolation();
+		ExternalGpuRecordingCompletions();
+		ExternalGpuObserverLifetime();
 		ShaderRecordingAdmission();
 		BackgroundRecording();
 		RecordingQualityAndOwnership();

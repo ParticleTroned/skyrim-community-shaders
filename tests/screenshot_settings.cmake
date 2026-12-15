@@ -30,6 +30,9 @@ set(_screenshot_settings_headers
     "${_screenshot_settings_test_dir}/screenshot_settings_under_test.h"
     "${_screenshot_settings_test_dir}/screenshot_build_limits.h"
     "${_screenshot_settings_test_dir}/screenshot_build_admission.h"
+    "${_screenshot_settings_test_dir}/menu_hotkey_settings.h"
+    "${_screenshot_settings_test_dir}/menu_hotkeys_under_test.h"
+    "${_screenshot_settings_test_dir}/menu_hotkey_keydown_under_test.h"
 )
 add_custom_command(
     OUTPUT ${_screenshot_settings_headers}
@@ -42,6 +45,9 @@ add_custom_command(
         src/Features/ScreenshotApi.h
         src/Features/ScreenshotFeature.cpp
         src/Features/ScreenshotFeature.h
+        src/Features/RenderDoc.cpp
+        src/Menu.cpp
+        src/Menu.h
         tests/extract_screenshot_settings.cmake
     VERBATIM
 )

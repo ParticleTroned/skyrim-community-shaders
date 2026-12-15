@@ -10,6 +10,7 @@
 
 #include "Globals.h"
 #include "Menu.h"
+#include "Menu/RenderDocShortcut.h"
 #include "Plugin.h"
 #include "State.h"
 #include "Util.h"
@@ -31,7 +32,7 @@ namespace
 			       key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT ||
 			       key == VK_MENU || key == VK_LMENU || key == VK_RMENU;
 		};
-		if (keys.empty() || keys.size() > 4 || keys.back().GetDevice() != InputDeviceType::Keyboard ||
+		if (keys.empty() || RenderDocShortcut::Conflicts(keys) || keys.size() > 4 || keys.back().GetDevice() != InputDeviceType::Keyboard ||
 			keys.back().GetKey() < VK_BACK || keys.back().GetKey() >= 0xFF || isModifier(keys.back().GetKey()) ||
 			keys.back().GetKey() == VK_RETURN || keys.back().GetKey() == VK_ESCAPE)
 			return false;
@@ -425,6 +426,7 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 
 	// Handle click to start hotkey capture
 	if (clicked && !menu->settingToggleKey && !ImGui::IsKeyPressed(ImGuiKey_Enter)) {
+		menu->ClearHotkeyBindingError();
 		menu->settingToggleKey = true;
 	}
 
@@ -433,6 +435,8 @@ void HomePageRenderer::RenderFirstTimeSetupDialog()
 		DrawCenteredText("Press a key to bind it, or Escape to cancel.", textPadding,
 			std::max(1.0f, windowWidth - 2.0f * textPadding), ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 	}
+	if (const auto* error = menu->GetHotkeyBindingError(menu->GetSettings().ToggleKey))
+		DrawCenteredText(error, textPadding, std::max(1.0f, windowWidth - 2.0f * textPadding), themeSettings.StatusPalette.Error);
 
 	// CSX Editor hotkey status — updates live as user picks keys
 	if (!menu->settingToggleKey) {

@@ -10,6 +10,7 @@
 #include "Utils/StringUtils.h"
 // Include additional core headers required by the feature implementation
 #include "Menu.h"
+#include "Menu/RenderDocShortcut.h"
 #include "Plugin.h"
 #include "State.h"
 #include "Utils/UI.h"
@@ -535,6 +536,7 @@ void RenderDoc::DrawSettingsEnabledControl()
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("Enable RenderDoc frame capture for providing debug captures to the CSX maintainers.");
 		ImGui::Text("Capture enables frame annotations for debugging. Disabling it restores the previous annotation setting.");
+		ImGui::Text("F12 is reserved for RenderDoc, even when disabled. Print Screen is the default screenshot shortcut.");
 	}
 }
 
@@ -721,20 +723,7 @@ bool RenderDoc::TriggerConfiguredCapture(bool a_checkDiskSpace)
 
 bool RenderDoc::HandleCaptureHotkey(uint32_t a_vkKey)
 {
-	if (a_vkKey != VK_F12 && a_vkKey != VK_SNAPSHOT) {
-		return false;
-	}
-
-	constexpr int kKeyPressedMask = 0x8000;
-	const bool modifierHeld =
-		(GetAsyncKeyState(VK_CONTROL) & kKeyPressedMask) != 0 ||
-		(GetAsyncKeyState(VK_SHIFT) & kKeyPressedMask) != 0 ||
-		(GetAsyncKeyState(VK_MENU) & kKeyPressedMask) != 0;
-	if (modifierHeld) {
-		return false;
-	}
-
-	if (!enableRenderDocCapture || !IsAvailable()) {
+	if (!enableRenderDocCapture || !IsAvailable() || !RenderDocShortcut::MatchesCaptureKey(a_vkKey)) {
 		return false;
 	}
 

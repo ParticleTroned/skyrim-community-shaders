@@ -22,6 +22,7 @@
 static std::array<SHORT, 256> shortcutKeyStates{};
 static SHORT ScreenshotTestKeyState(int key) { return shortcutKeyStates.at(static_cast<size_t>(key)); }
 #define GetAsyncKeyState ScreenshotTestKeyState
+#include "Menu/RenderDocShortcut.h"
 #include "Menu/ScreenshotShortcut.h"
 #undef GetAsyncKeyState
 
@@ -43,7 +44,38 @@ namespace logger
 	template <class... T>
 	void warn(T&&...)
 	{}
+	template <class... T>
+	void info(T&&...)
+	{}
 }
+
+struct Menu
+{
+#include "menu_hotkey_settings.h"
+	Settings settings;
+	const std::vector<InputCombo>* rejectedHotkeyBinding = nullptr;
+	const char* GetHotkeyBindingError(const std::vector<InputCombo>&) const;
+	bool HasReservedHotkeyBindings() const;
+	void ClearHotkeyBindingError() { rejectedHotkeyBinding = nullptr; }
+	void LoadHotkeys(json&);
+	bool TryAssignHotkey(std::vector<InputCombo>&, std::vector<InputCombo>);
+};
+
+struct RenderDoc
+{
+	bool enableRenderDocCapture = false, available = false;
+	unsigned captures = 0;
+	bool IsAvailable() const { return available; }
+	bool TriggerConfiguredCapture()
+	{
+		++captures;
+		return true;
+	}
+	bool HandleCaptureHotkey(uint32_t);
+};
+#define GetAsyncKeyState ScreenshotTestKeyState
+#include "menu_hotkeys_under_test.h"
+#undef GetAsyncKeyState
 
 // Only engine and filesystem dependencies are replaced; the settings methods
 // and enums below are extracted from the production sources by CMake.
@@ -116,22 +148,119 @@ int main()
 	ScreenshotFeature feature;
 	const std::vector<InputCombo> defaultShortcut{ InputCombo::Keyboard(VK_SNAPSHOT) };
 	const std::vector<InputCombo> customShortcut{ InputCombo::Keyboard(VK_CONTROL), InputCombo::Keyboard(VK_F12) };
-	check(std::string_view(ScreenshotShortcut::DisplayName(defaultShortcut)) == "F12/Print Screen", "default screenshot label must name both keys");
+	for (const auto key : { VK_F12, VK_SNAPSHOT }) {
+		const std::vector<InputCombo> binding{ InputCombo::Keyboard(key) };
+		check(RenderDocShortcut::Conflicts(binding) == (key == VK_F12), "only plain F12 must be reserved");
+		for (const auto modifier : { VK_CONTROL, VK_SHIFT, VK_MENU })
+			check(!RenderDocShortcut::Conflicts({ InputCombo::Keyboard(modifier), InputCombo::Keyboard(key) }),
+				"RenderDoc must not reserve modifier chords");
+		for (const auto device : { InputDeviceType::Primary, InputDeviceType::Secondary, InputDeviceType::Mouse, InputDeviceType::Gamepad })
+			check(!RenderDocShortcut::Conflicts({ InputCombo(device, key) }), "RenderDoc must not reserve other devices");
+	}
+	check(!RenderDocShortcut::Conflicts({}), "cleared shortcuts must not conflict with RenderDoc");
+	check(!RenderDocShortcut::Conflicts({ InputCombo::Keyboard(VK_F11) }), "unrelated keys must remain available");
+	check(std::string_view(ScreenshotShortcut::DisplayName(defaultShortcut)) == "Print Screen", "default screenshot label must not advertise F12");
 	check(ScreenshotShortcut::DisplayName(customShortcut) == nullptr && ScreenshotShortcut::DisplayName({}) == nullptr,
 		"custom and cleared shortcuts must retain their own display labels");
 	for (unsigned modifiers = 0; modifiers < 8; ++modifiers) {
 		shortcutKeyStates[VK_CONTROL] = (modifiers & 1) ? static_cast<SHORT>(0x8000) : 0;
 		shortcutKeyStates[VK_SHIFT] = (modifiers & 2) ? static_cast<SHORT>(0x8000) : 0;
 		shortcutKeyStates[VK_MENU] = (modifiers & 4) ? static_cast<SHORT>(0x8000) : 0;
-		for (const auto key : { VK_F12, VK_SNAPSHOT })
-			check(ScreenshotShortcut::Matches(defaultShortcut, key) == (modifiers == 0), "default capture keys must reject modifiers");
+		check(ScreenshotShortcut::Matches(defaultShortcut, VK_SNAPSHOT) == (modifiers == 0), "Print Screen must reject modifiers");
+		check(!ScreenshotShortcut::Matches(defaultShortcut, VK_F12), "default screenshots must not inherit the removed F12 alias");
 		check(!ScreenshotShortcut::Matches(defaultShortcut, VK_F11), "unrelated keys must not capture");
 		check(ScreenshotShortcut::Matches(customShortcut, VK_F12) == (modifiers == 1), "custom chords must match exactly");
 		check(!ScreenshotShortcut::Matches(customShortcut, VK_SNAPSHOT), "custom shortcuts must not inherit the default alias");
 		check(!ScreenshotShortcut::Matches({}, VK_F12), "cleared shortcuts must not capture through an alias");
 		check(!ScreenshotShortcut::Matches({ InputCombo::Primary(VK_SNAPSHOT) }, VK_F12), "controller bindings must not gain keyboard aliases");
+		for (bool enabled : { false, true }) {
+			for (bool available : { false, true }) {
+				RenderDoc renderdoc{ enabled, available };
+				check(!renderdoc.HandleCaptureHotkey(VK_SNAPSHOT), "RenderDoc must never intercept Print Screen");
+				check(renderdoc.HandleCaptureHotkey(VK_F12) == (enabled && available && modifiers == 0), "RenderDoc must require ready, unmodified F12");
+				check(renderdoc.captures == (enabled && available && modifiers == 0 ? 1u : 0u), "RenderDoc dispatched an unexpected capture");
+			}
+		}
 	}
 	shortcutKeyStates.fill(0);
+	struct BindingCase
+	{
+		const char* name;
+		std::vector<InputCombo> Menu::Settings::* member;
+	};
+	const BindingCase bindingCases[] = {
+		{ "ToggleKey", &Menu::Settings::ToggleKey }, { "SkipCompilationKey", &Menu::Settings::SkipCompilationKey },
+		{ "EffectToggleKey", &Menu::Settings::EffectToggleKey }, { "NeuralRenderingToggleKey", &Menu::Settings::NeuralRenderingToggleKey },
+		{ "OverlayToggleKey", &Menu::Settings::OverlayToggleKey }, { "ShaderBlockPrevKey", &Menu::Settings::ShaderBlockPrevKey },
+		{ "ShaderBlockNextKey", &Menu::Settings::ShaderBlockNextKey }, { "CSEditorToggleKey", &Menu::Settings::CSEditorToggleKey },
+		{ "ScreenshotKey", &Menu::Settings::ScreenshotKey }
+	};
+	const auto packedF12 = json(InputCombo::Keyboard(VK_F12));
+	for (const auto& legacy : { json(VK_F12), packedF12, json::array({ VK_F12 }), json::array({ packedF12 }) }) {
+		for (const auto& [name, member] : bindingCases) {
+			Menu menu;
+			check(!menu.HasReservedHotkeyBindings(), "default settings must not need legacy repair");
+			auto& binding = menu.settings.*member;
+			json loaded = { { name, legacy } };
+			menu.LoadHotkeys(loaded);
+			const auto savedBinding = binding;
+			check(menu.HasReservedHotkeyBindings() && menu.GetHotkeyBindingError(binding), "legacy F12 needs visible reassignment feedback");
+			check(!RenderDocShortcut::MatchesAssignableBinding(binding, VK_F12) && !ScreenshotShortcut::Matches(binding, VK_F12),
+				"saved F12 must not activate configurable actions");
+			check(binding == savedBinding, "legacy feedback must preserve the user's stored binding");
+			json serialized;
+			InputCombo::ComboList::to_json(serialized, binding);
+			loaded[name] = serialized;
+			menu.LoadHotkeys(loaded);
+			check(binding == savedBinding && menu.HasReservedHotkeyBindings(), "saved legacy bindings must retain their warning after reload");
+			binding = defaultShortcut;
+			check(!menu.HasReservedHotkeyBindings() && !menu.GetHotkeyBindingError(binding), "reassignment must clear legacy feedback");
+		}
+	}
+	Menu rejectedMenu;
+	check(!rejectedMenu.TryAssignHotkey(rejectedMenu.settings.ScreenshotKey, { InputCombo::Keyboard(VK_F12) }), "reserved assignment must be rejected");
+	check(rejectedMenu.GetHotkeyBindingError(rejectedMenu.settings.ScreenshotKey) && !rejectedMenu.GetHotkeyBindingError(rejectedMenu.settings.ToggleKey),
+		"assignment rejection must identify only the edited binding");
+	check(rejectedMenu.settings.ScreenshotKey == defaultShortcut, "rejected assignment must retain the screenshot default");
+	check(rejectedMenu.TryAssignHotkey(rejectedMenu.settings.ScreenshotKey, customShortcut) &&
+			  rejectedMenu.settings.ScreenshotKey == customShortcut && !rejectedMenu.GetHotkeyBindingError(rejectedMenu.settings.ScreenshotKey),
+		"valid reassignment must apply and clear stale feedback");
+	(void)rejectedMenu.TryAssignHotkey(rejectedMenu.settings.ScreenshotKey, { InputCombo::Keyboard(VK_F12) });
+	json restored = { { "ScreenshotKey", VK_SNAPSHOT } };
+	rejectedMenu.LoadHotkeys(restored);
+	check(rejectedMenu.settings.ScreenshotKey == defaultShortcut && !rejectedMenu.GetHotkeyBindingError(rejectedMenu.settings.ScreenshotKey),
+		"loading saved settings must clear stale rejection feedback");
+	for (const auto& [name, member] : bindingCases) {
+		Menu menu;
+		const auto controller = InputCombo::Secondary(VK_F12);
+		json loaded = { { name, controller } };
+		menu.LoadHotkeys(loaded);
+		check(menu.settings.*member == std::vector{ controller } && !menu.HasReservedHotkeyBindings(),
+			"packed controller bindings must not be reinterpreted as keyboard F12");
+	}
+	Menu migratedMenu;
+	json editorLegacy = { { "WeatherEditorToggleKey", VK_F12 } };
+	migratedMenu.LoadHotkeys(editorLegacy);
+	check(migratedMenu.GetHotkeyBindingError(migratedMenu.settings.CSEditorToggleKey), "legacy editor aliases must be flagged for reassignment");
+	for (const auto& invalid : { json("F12"), json::object() }) {
+		json loaded = { { "ScreenshotKey", invalid } };
+		rejectedMenu.LoadHotkeys(loaded);
+		check(rejectedMenu.settings.ScreenshotKey == defaultShortcut, "invalid shortcut types must retain the prior binding");
+	}
+	for (unsigned modifiers = 0; modifiers < 8; ++modifiers) {
+		shortcutKeyStates[VK_CONTROL] = (modifiers & 1) ? static_cast<SHORT>(0x8000) : 0;
+		shortcutKeyStates[VK_SHIFT] = (modifiers & 2) ? static_cast<SHORT>(0x8000) : 0;
+		shortcutKeyStates[VK_MENU] = (modifiers & 4) ? static_cast<SHORT>(0x8000) : 0;
+		std::unordered_set<uint32_t> _comboFiredKeys;
+		const uint32_t key = VK_F12;
+		const auto dispatchHotkeyActions = [](bool) { return false; };
+#include "menu_hotkey_keydown_under_test.h"
+		shortcutKeyStates.fill(0);
+		RenderDoc renderdoc{ true, true };
+		if (_comboFiredKeys.erase(key) == 0)
+			renderdoc.HandleCaptureHotkey(key);
+		check(renderdoc.captures == (modifiers == 0 ? 1u : 0u), "releasing modifiers first must not turn an unbound chord into a RenderDoc capture");
+	}
 	for (const bool vr : { false, true }) {
 		globals::game::isVR = vr;
 		const auto capabilities = api.BuildCapabilities(feature);

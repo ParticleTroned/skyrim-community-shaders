@@ -1336,8 +1336,8 @@ void SettingsTabRenderer::DrawRenderDocShortcut()
 {
 	DrawReadOnlyKeybinding(
 		"RenderDoc capture:",
-		"F12/Print Screen",
-		"Captures the configured frame count when RenderDoc is ready. These capture hotkeys are fixed and cannot be changed here.");
+		"F12",
+		"Captures the configured frame count when RenderDoc is ready. F12 is always reserved for RenderDoc. Print Screen is the default screenshot shortcut; other actions can use another key or a modifier combination.");
 }
 
 void SettingsTabRenderer::RenderDeveloperShortcuts()

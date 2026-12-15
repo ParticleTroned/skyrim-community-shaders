@@ -41,6 +41,7 @@
 #include "Menu/MenuHeaderRenderer.h"
 #include "Menu/OverlayRenderer.h"
 #include "Menu/PerformanceTuningRenderer.h"
+#include "Menu/RenderDocShortcut.h"
 #include "Menu/ScreenshotShortcut.h"
 #include "Menu/SettingsSearch.h"
 #include "Menu/SettingsTabRenderer.h"
@@ -172,16 +173,9 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	FeatureHeading,
 	Style)
 
+// Keyboard bindings use the shared legacy-aware loader and explicit save path.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	Menu::Settings,
-	ToggleKey,
-	SkipCompilationKey,
-	EffectToggleKey,
-	NeuralRenderingToggleKey,
-	OverlayToggleKey,
-	ShaderBlockPrevKey,
-	ShaderBlockNextKey,
-	CSEditorToggleKey,
 	EnableShaderBlocking,
 	FirstTimeSetupCompleted,
 	SkipClearCacheConfirmation,
@@ -470,6 +464,37 @@ Menu::~Menu()
 	dxgiAdapter3 = nullptr;
 }
 
+void Menu::LoadHotkeys(json& a_json)
+{
+	if (!a_json.contains("CSEditorToggleKey") && a_json.contains("WeatherEditorToggleKey"))
+		a_json["CSEditorToggleKey"] = a_json["WeatherEditorToggleKey"];
+
+	const auto loadComboList = [](const json& source, const char* keyName, std::vector<InputCombo>& target) {
+		const auto value = source.find(keyName);
+		if (value == source.end())
+			return;
+		try {
+			if (!value->is_number_integer() && !value->is_array())
+				throw std::invalid_argument("expected a key code or key array");
+			std::vector<InputCombo> parsed;
+			InputCombo::ComboList::from_json(*value, parsed);
+			target = std::move(parsed);
+		} catch (const std::exception& e) {
+			logger::warn("Failed to load combo list '{}': {}, keeping previous binding", keyName, e.what());
+		}
+	};
+	loadComboList(a_json, "ToggleKey", settings.ToggleKey);
+	loadComboList(a_json, "SkipCompilationKey", settings.SkipCompilationKey);
+	loadComboList(a_json, "EffectToggleKey", settings.EffectToggleKey);
+	loadComboList(a_json, "NeuralRenderingToggleKey", settings.NeuralRenderingToggleKey);
+	loadComboList(a_json, "OverlayToggleKey", settings.OverlayToggleKey);
+	loadComboList(a_json, "ShaderBlockPrevKey", settings.ShaderBlockPrevKey);
+	loadComboList(a_json, "ShaderBlockNextKey", settings.ShaderBlockNextKey);
+	loadComboList(a_json, "CSEditorToggleKey", settings.CSEditorToggleKey);
+	loadComboList(a_json, "ScreenshotKey", settings.ScreenshotKey);
+	ClearHotkeyBindingError();
+}
+
 void Menu::Load(json& o_json)
 {
 	RequestThemeDirtyCheck();
@@ -489,51 +514,7 @@ void Menu::Load(json& o_json)
 	// Embedded themes use the validated loader independently of other settings.
 	settings.Theme = currentTheme;
 
-	// Migration: Convert legacy uint32_t keys to InputCombo vectors if needed
-	auto migrateKey = [](json& j, const char* keyName, std::vector<InputCombo>& target) {
-		if (j.contains(keyName) && j[keyName].is_number_integer()) {
-			uint32_t legacyKey = j[keyName].get<uint32_t>();
-			target.clear();
-			if (legacyKey != 0) {
-				target.push_back(InputCombo::Keyboard(legacyKey));
-			}
-		}
-	};
-
-	migrateKey(o_json, "ToggleKey", settings.ToggleKey);
-	migrateKey(o_json, "SkipCompilationKey", settings.SkipCompilationKey);
-	migrateKey(o_json, "EffectToggleKey", settings.EffectToggleKey);
-	migrateKey(o_json, "NeuralRenderingToggleKey", settings.NeuralRenderingToggleKey);
-	migrateKey(o_json, "OverlayToggleKey", settings.OverlayToggleKey);
-	migrateKey(o_json, "ShaderBlockPrevKey", settings.ShaderBlockPrevKey);
-	migrateKey(o_json, "ShaderBlockNextKey", settings.ShaderBlockNextKey);
-	if (!o_json.contains("CSEditorToggleKey") && o_json.contains("WeatherEditorToggleKey")) {
-		o_json["CSEditorToggleKey"] = o_json["WeatherEditorToggleKey"];
-	}
-	migrateKey(o_json, "CSEditorToggleKey", settings.CSEditorToggleKey);
-	migrateKey(o_json, "ScreenshotKey", settings.ScreenshotKey);
-
-	// Helper for new smart serialization with error handling
-	auto loadComboList = [](const json& j, const char* keyName, std::vector<InputCombo>& target) {
-		if (j.contains(keyName) && j[keyName].is_array()) {
-			try {
-				InputCombo::ComboList::from_json(j[keyName], target);
-			} catch (const std::exception& e) {
-				logger::warn("Failed to load combo list '{}': {}, using default", keyName, e.what());
-				// Leave target unchanged (keeps default or migrated value)
-			}
-		}
-	};
-
-	loadComboList(o_json, "ToggleKey", settings.ToggleKey);
-	loadComboList(o_json, "SkipCompilationKey", settings.SkipCompilationKey);
-	loadComboList(o_json, "EffectToggleKey", settings.EffectToggleKey);
-	loadComboList(o_json, "NeuralRenderingToggleKey", settings.NeuralRenderingToggleKey);
-	loadComboList(o_json, "OverlayToggleKey", settings.OverlayToggleKey);
-	loadComboList(o_json, "ShaderBlockPrevKey", settings.ShaderBlockPrevKey);
-	loadComboList(o_json, "ShaderBlockNextKey", settings.ShaderBlockNextKey);
-	loadComboList(o_json, "CSEditorToggleKey", settings.CSEditorToggleKey);
-	loadComboList(o_json, "ScreenshotKey", settings.ScreenshotKey);
+	LoadHotkeys(o_json);
 
 	// A valid embedded theme takes precedence over first-run defaults.
 	const bool hasLegacyTheme = settings.SelectedThemePreset.empty() && LoadTheme(o_json);
@@ -750,6 +731,7 @@ void Menu::ApplyFeatureMenuSettings(const std::string& a_name, const json* a_set
 	}
 	settings.ScreenshotKey = std::move(shortcut);
 	settingScreenshotKey = false;
+	ClearHotkeyBindingError();
 }
 
 void Menu::UpdateDirtySettingsSections(const json& currentSettings)
@@ -1678,6 +1660,7 @@ void Menu::OpenMenu(bool a_cancelUserMeasurement)
 
 void Menu::CloseMenu()
 {
+	ClearHotkeyBindingError();
 	auto* editorWindow = EditorWindow::GetSingleton();
 	const bool editorWasOpen = editorWindow && editorWindow->open;
 	if (!IsEnabled && !editorWasOpen)
@@ -1702,6 +1685,41 @@ void Menu::CloseMenu()
 
 	if (globals::features::vr.IsOpenVRCompatible())
 		globals::features::vr.ResetMenuInputRuntimeState();
+}
+
+const char* Menu::GetHotkeyBindingError(const std::vector<InputCombo>& a_binding) const
+{
+	if (rejectedHotkeyBinding == &a_binding)
+		return "Shortcut unchanged: F12 is reserved for RenderDoc, even when disabled. Choose another key or add Ctrl, Shift or Alt.";
+	if (!RenderDocShortcut::Conflicts(a_binding))
+		return nullptr;
+	if (&a_binding == &settings.ScreenshotKey)
+		return "Saved F12 screenshot shortcut is inactive: F12 is reserved for RenderDoc. Choose Print Screen or another shortcut.";
+	if (&a_binding == &settings.ToggleKey)
+		return "Saved F12 menu shortcut is inactive: F12 is reserved for RenderDoc. Ctrl+Shift+End resets and reopens CSX so you can choose another shortcut.";
+	return "Saved F12 shortcut is inactive: F12 is reserved for RenderDoc. Choose another key or add Ctrl, Shift or Alt.";
+}
+
+bool Menu::HasReservedHotkeyBindings() const
+{
+	const std::vector<InputCombo>* bindings[] = {
+		&settings.ToggleKey, &settings.SkipCompilationKey, &settings.EffectToggleKey,
+		&settings.NeuralRenderingToggleKey, &settings.OverlayToggleKey,
+		&settings.ShaderBlockPrevKey, &settings.ShaderBlockNextKey,
+		&settings.CSEditorToggleKey, &settings.ScreenshotKey
+	};
+	return std::ranges::any_of(bindings, [](const auto* binding) { return RenderDocShortcut::Conflicts(*binding); });
+}
+
+bool Menu::TryAssignHotkey(std::vector<InputCombo>& a_binding, std::vector<InputCombo> a_proposed)
+{
+	if (RenderDocShortcut::Conflicts(a_proposed)) {
+		rejectedHotkeyBinding = &a_binding;
+		return false;
+	}
+	a_binding = std::move(a_proposed);
+	ClearHotkeyBindingError();
+	return true;
 }
 
 /**
@@ -1834,7 +1852,7 @@ void Menu::ProcessInputEventQueue()
 					std::vector<InputCombo>& settingKey;
 					std::function<void()> action;
 					bool active = true;
-					bool (*matches)(const std::vector<InputCombo>&, uint32_t) = InputCombo::MatchesKeyboardCombo;
+					bool (*matches)(const std::vector<InputCombo>&, uint32_t) = RenderDocShortcut::MatchesAssignableBinding;
 				};
 
 				KeyAction keyActions[] = {
@@ -1904,23 +1922,21 @@ void Menu::ProcessInputEventQueue()
 				{
 					std::vector<InputCombo>* settingKey;
 					bool* settingFlag;
-					std::function<void(std::vector<InputCombo>)> action;
+					std::function<void()> afterAssignment;
 				};
 				HotkeyAction hotkeyActions[] = {
-					{ &settings.ToggleKey, &settingToggleKey, [this](std::vector<InputCombo> keys) {
-						 settings.ToggleKey = keys;
-						 settingToggleKey = false;
+					{ &settings.ToggleKey, &settingToggleKey, [this]() {
 						 if (!settings.FirstTimeSetupCompleted)
-							 settings.CSEditorToggleKey = DeriveCSEditorKey(keys);
+							 settings.CSEditorToggleKey = DeriveCSEditorKey(settings.ToggleKey);
 					 } },
-					{ &settings.SkipCompilationKey, &settingSkipCompilationKey, [this](std::vector<InputCombo> keys) { settings.SkipCompilationKey = keys; settingSkipCompilationKey = false; } },
-					{ &settings.EffectToggleKey, &settingsEffectsToggle, [this](std::vector<InputCombo> keys) { settings.EffectToggleKey = keys; settingsEffectsToggle = false; } },
-					{ &settings.NeuralRenderingToggleKey, &settingNeuralRenderingToggleKey, [this](std::vector<InputCombo> keys) { settings.NeuralRenderingToggleKey = keys; settingNeuralRenderingToggleKey = false; } },
-					{ &settings.OverlayToggleKey, &settingOverlayToggleKey, [this](std::vector<InputCombo> keys) { settings.OverlayToggleKey = keys; settingOverlayToggleKey = false; } },
-					{ &settings.ShaderBlockPrevKey, &settingShaderBlockPrevKey, [this](std::vector<InputCombo> keys) { settings.ShaderBlockPrevKey = keys; settingShaderBlockPrevKey = false; } },
-					{ &settings.ShaderBlockNextKey, &settingShaderBlockNextKey, [this](std::vector<InputCombo> keys) { settings.ShaderBlockNextKey = keys; settingShaderBlockNextKey = false; } },
-					{ &settings.CSEditorToggleKey, &settingCSEditorToggleKey, [this](std::vector<InputCombo> keys) { settings.CSEditorToggleKey = keys; settingCSEditorToggleKey = false; } },
-					{ &settings.ScreenshotKey, &settingScreenshotKey, [this](std::vector<InputCombo> keys) { settings.ScreenshotKey = keys; settingScreenshotKey = false; } },
+					{ &settings.SkipCompilationKey, &settingSkipCompilationKey, {} },
+					{ &settings.EffectToggleKey, &settingsEffectsToggle, {} },
+					{ &settings.NeuralRenderingToggleKey, &settingNeuralRenderingToggleKey, {} },
+					{ &settings.OverlayToggleKey, &settingOverlayToggleKey, {} },
+					{ &settings.ShaderBlockPrevKey, &settingShaderBlockPrevKey, {} },
+					{ &settings.ShaderBlockNextKey, &settingShaderBlockNextKey, {} },
+					{ &settings.CSEditorToggleKey, &settingCSEditorToggleKey, {} },
+					{ &settings.ScreenshotKey, &settingScreenshotKey, {} },
 				};
 				bool handled = false;
 				for (auto& h : hotkeyActions) {
@@ -1958,8 +1974,12 @@ void Menu::ProcessInputEventQueue()
 
 						combo.push_back(InputCombo::Keyboard(key));
 
-						h.action(combo);
-						RequestSettingsDirtyCheck();
+						if (TryAssignHotkey(*h.settingKey, std::move(combo))) {
+							if (h.afterAssignment)
+								h.afterAssignment();
+							RequestSettingsDirtyCheck();
+						}
+						*(h.settingFlag) = false;
 						handled = true;
 						break;
 					}
@@ -1987,7 +2007,8 @@ void Menu::ProcessInputEventQueue()
 				// Fire combo hotkeys on the key-down transition so they respond on
 				// press rather than release. IsDown() (not IsPressed()) ensures we
 				// trigger only once instead of every frame the key is held.
-				if (dispatchHotkeyActions(true))
+				if (dispatchHotkeyActions(true) ||
+					(RenderDocShortcut::IsCaptureKey(key) && !RenderDocShortcut::MatchesCaptureKey(key)))
 					_comboFiredKeys.insert(key);
 			}
 

@@ -178,6 +178,12 @@ public:
 
 	/** @brief Translates raw Skyrim input events into the internal key event queue. */
 	void ProcessInputEvents(RE::InputEvent* const* a_events);
+	/** Explains a rejected assignment or a saved binding reserved for RenderDoc. */
+	const char* GetHotkeyBindingError(const std::vector<InputCombo>& a_binding) const;
+	/** Retained legacy bindings need visible feedback until the user reassigns them. */
+	bool HasReservedHotkeyBindings() const;
+	/** Clears transient rejection feedback after an edit, reload or menu close. */
+	void ClearHotkeyBindingError() { rejectedHotkeyBinding = nullptr; }
 	/** @brief Records raw DirectInput wheel movement before Skyrim quantizes it. */
 	void RecordDirectInputWheelDelta(std::int32_t a_delta);
 	bool ShouldSwallowInput();
@@ -584,12 +590,15 @@ private:
 	mutable std::shared_mutex _inputEventMutex;
 	std::atomic<std::int64_t> _directInputWheelDelta = 0;
 
-	// Keys whose key-down already fired a combo hotkey. Their matching key-up is
-	// suppressed so a shared single-key binding does not also fire after modifier release.
+	// Suppress release actions after a combo fires or a modified capture key is pressed,
+	// including when the user releases its modifiers before the capture key.
 	std::unordered_set<uint32_t> _comboFiredKeys;
+	const std::vector<InputCombo>* rejectedHotkeyBinding = nullptr;
 	bool escapeConsumed = false;
 
 	Menu() = default;
+	void LoadHotkeys(json& a_json);
+	bool TryAssignHotkey(std::vector<InputCombo>& a_binding, std::vector<InputCombo> a_proposed);
 
 	void DrawGeneralSettings();
 	void DrawAdvancedSettings();

@@ -2534,12 +2534,14 @@ namespace Util
 			std::string keyString = bindingDisplay ? bindingDisplay : Util::Input::KeyIdToString(combo);
 			std::string btnLabel = keyString + "##" + recordingLabel;
 			if (ImGui::Button(btnLabel.c_str(), ImVec2(0, 0))) {
+				globals::menu->ClearHotkeyBindingError();
 				isRecording = true;
 			}
 
 			// Context menu for clearing
 			if (ImGui::BeginPopupContextItem()) {
 				if (ImGui::Selectable("Clear Binding")) {
+					globals::menu->ClearHotkeyBindingError();
 					combo.clear();
 					changed = true;
 				}
@@ -2596,6 +2598,9 @@ namespace Util
 				ImGui::TextColored(indicatorColor, "%s", indicatorText);
 			}
 		}
+
+		if (const auto* error = globals::menu->GetHotkeyBindingError(combo))
+			MenuUI::PageNotice(std::format("{} {}", label, error), MenuUI::NoticeKind::Error);
 
 		ImGui::Spacing();
 

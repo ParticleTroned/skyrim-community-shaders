@@ -107,6 +107,8 @@ struct Menu
 		std::vector<int> SkipCompilationKey;
 	} settings;
 	const Settings& GetSettings() const { return settings; }
+	bool reservedHotkeys = false;
+	bool HasReservedHotkeyBindings() const { return reservedHotkeys; }
 	const ThemeSettings& GetTheme() const { return settings.Theme; }
 	static Menu* GetSingleton()
 	{
@@ -268,7 +270,7 @@ struct OverlayRenderer
 {
 	static bool ApplyVROverlayDisplaySize();
 	static void InitializeImGuiFrame(Menu&, bool);
-	static void RenderShaderCompilationStatus(const std::function<const char*(std::vector<InputCombo>)>&);
+	static void RenderShaderCompilationStatus(const std::function<const char*(std::vector<InputCombo>)>&, bool);
 	static ImVec2 GetDefaultVRSettingsWindowSize(bool) { return { 900, 700 }; }
 	static float GetDefaultVRLeftAnchorX(float) { return ImGui::GetMainViewport()->WorkPos.x + 300; }
 };
@@ -386,6 +388,8 @@ void CheckStatusBounds()
 		bool renderDoc;
 		bool visible;
 		bool upscalingCompatible = false;
+		bool reservedHotkeys = false;
+		bool showShaderStatus = true;
 	};
 	constexpr StatusCase cases[] = {
 		{ true, 0, false, true, true },
@@ -397,8 +401,12 @@ void CheckStatusBounds()
 		{ false, 1, false, false, true },
 		{ true, 0, false, true, true, true },
 		{ false, 0, false, true, true, true },
+		{ false, 0, false, false, true, false, true },
+		{ true, 1, false, true, true, false, true, false },
+		{ true, 1, false, true, false, false, false, false },
 	};
 	for (const auto& condition : cases) {
+		Menu::GetSingleton()->reservedHotkeys = condition.reservedHotkeys;
 		globals::cache.compiling = condition.compiling;
 		globals::cache.failed = condition.failed;
 		globals::cache.hide = condition.hideErrors;
@@ -416,11 +424,11 @@ void CheckStatusBounds()
 				ImGui::NewFrame();
 				globals::cache.progressQueries = 0;
 				const auto depth = ImGui::GetCurrentContext()->CurrentWindowStack.Size;
-				OverlayRenderer::RenderShaderCompilationStatus([](auto) { return "Esc"; });
+				OverlayRenderer::RenderShaderCompilationStatus([](auto) { return "Esc"; }, condition.showShaderStatus);
 				Require(ImGui::GetCurrentContext()->CurrentWindowStack.Size == depth,
 					"A status path left its ImGui window open");
 				auto* window = ImGui::FindWindowByName("ShaderCompilationInfo");
-				Require(globals::cache.compiling || globals::cache.progressQueries == 0,
+				Require((condition.showShaderStatus && globals::cache.compiling) || globals::cache.progressQueries == 0,
 					"An idle status frame queried compilation progress");
 				if (!condition.visible) {
 					Require(!window || !window->Active, "Hidden shader errors opened the status window");
@@ -442,7 +450,9 @@ void CheckStatusBounds()
 			Require(narrowHeight > wideHeight, "A narrow status window did not wrap its warning");
 	}
 
+	Menu::GetSingleton()->reservedHotkeys = false;
 	RenderDoc::GetSingleton()->available = true;
+	globals::cache.compiling = false;
 	globals::cache.failed = 0;
 	globals::features::vr.compatible = true;
 	globals::features::vr.selectedAttachMode = VR::Settings::OverlayAttachMode::None;
@@ -453,7 +463,7 @@ void CheckStatusBounds()
 			auto* viewport = ImGui::GetMainViewport();
 			viewport->WorkPos = workPosition;
 			viewport->WorkSize = { 640, 600 };
-			OverlayRenderer::RenderShaderCompilationStatus([](auto) { return "Esc"; });
+			OverlayRenderer::RenderShaderCompilationStatus([](auto) { return "Esc"; }, true);
 			const auto* window = ImGui::FindWindowByName("ShaderCompilationInfo");
 			const float padding = ThemeManager::Constants::OVERLAY_WINDOW_POSITION * Util::GetUIScale();
 			Require(window && std::abs(window->Pos.x - workPosition.x - padding) < 1 &&
@@ -470,7 +480,7 @@ void CheckStatusBounds()
 		ImGui::NewFrame();
 		ImGui::GetMainViewport()->WorkSize.x = width;
 		const auto depth = ImGui::GetCurrentContext()->CurrentWindowStack.Size;
-		OverlayRenderer::RenderShaderCompilationStatus([](auto) { return "Esc"; });
+		OverlayRenderer::RenderShaderCompilationStatus([](auto) { return "Esc"; }, true);
 		const auto* window = ImGui::FindWindowByName("ShaderCompilationInfo");
 		Require((!window || !window->Active) && ImGui::GetCurrentContext()->CurrentWindowStack.Size == depth,
 			"Invalid work-area dimensions opened an unbounded status window");

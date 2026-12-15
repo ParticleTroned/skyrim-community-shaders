@@ -493,8 +493,9 @@ void OverlayRenderer::RenderOverlay(
 	}
 	HandleABTesting();
 
-	if (ShouldShowShaderCompilationStatus(menu))
-		RenderShaderCompilationStatus(keyIdToString);
+	const bool showShaderStatus = ShouldShowShaderCompilationStatus(menu);
+	if (showShaderStatus || menu.HasReservedHotkeyBindings())
+		RenderShaderCompilationStatus(keyIdToString, showShaderStatus);
 	RenderShaderBlockingStatus();
 	// Reserve this frame's status bounds before settings and editor layout run.
 	RenderFeatureOverlays(drawableOverlays, true);
@@ -675,6 +676,7 @@ bool OverlayRenderer::ShouldSkipRendering(const Menu& menu, bool hasDrawableFeat
 		(shaderCache->IsCompiling() || (failed && !hide) || renderDoc->IsAvailable());
 
 	return !(hasShaderCompilationStatus ||
+			 menu.HasReservedHotkeyBindings() ||
 			 menu.IsEnabled ||
 			 menu.HasClosedMenuOverlay() ||
 			 HomePageRenderer::ShouldShowFirstTimeSetup() ||
@@ -803,15 +805,17 @@ void OverlayRenderer::InitializeImGuiFrame(Menu& menu, bool acceptsInput)
 	ThemeManager::SetupImGuiStyle(menu);
 }
 
-void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const char*(std::vector<InputCombo>)>& keyIdToString)
+void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const char*(std::vector<InputCombo>)>& keyIdToString, bool showShaderStatus)
 {
 	auto shaderCache = globals::shaderCache;
-	const auto failed = shaderCache->GetCurrentFailedCount();
+	const auto failed = showShaderStatus ? shaderCache->GetCurrentFailedCount() : 0;
 	const bool showFailures = failed != 0 && !shaderCache->IsHideErrors();
-	const bool isCompiling = shaderCache->IsCompiling();
+	const bool isCompiling = showShaderStatus && shaderCache->IsCompiling();
 	auto* renderDoc = RenderDoc::GetSingleton();
-	const bool renderDocAvailable = renderDoc->IsAvailable();
-	if (!isCompiling && !showFailures && !renderDocAvailable)
+	const bool renderDocAvailable = showShaderStatus && renderDoc->IsAvailable();
+	auto* menu = Menu::GetSingleton();
+	const bool reservedHotkeys = menu->HasReservedHotkeyBindings();
+	if (!isCompiling && !showFailures && !renderDocAvailable && !reservedHotkeys)
 		return;
 
 	const auto* viewport = ImGui::GetMainViewport();
@@ -839,7 +843,6 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 	ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(1.0f, maximumWidth - ImGui::GetStyle().WindowPadding.x * 2.0f));
 	const auto restoreWrap = SKSE::stl::scope_exit([] { ImGui::PopTextWrapPos(); });
 
-	auto* menu = Menu::GetSingleton();
 	if (isCompiling) {
 		auto state = globals::state;
 		const uint64_t totalShaders = shaderCache->GetTotalTasks();
@@ -932,6 +935,10 @@ void OverlayRenderer::RenderShaderCompilationStatus(const std::function<const ch
 		DrawShaderCompilationFailures(failed);
 	if (renderDocAvailable)
 		ImGui::TextColored(Util::Colors::GetWarning(), "%s", renderDoc->GetOverlayWarningMessage().c_str());
+	if (reservedHotkeys)
+		ImGui::TextColored(Util::Colors::GetWarning(), "%s",
+			"A saved F12 shortcut is inactive because F12 is now reserved for RenderDoc. "
+			"Press Ctrl+Shift+End to reset and reopen CSX and reassign it. Screenshots can use Print Screen.");
 }
 
 void OverlayRenderer::RenderFeatureOverlays(const std::vector<OverlayFeature*>& overlays, bool topStatusOnly)

@@ -1,6 +1,7 @@
 #include "CSEditor/Layout.h"
 #include "Features/VR/MenuPositioningPolicy.h"
 #include "Menu/Layout.h"
+#include "Menu/SurfaceOpacity.h"
 
 #include <array>
 #include <atomic>
@@ -100,6 +101,7 @@ struct Menu
 	{
 		float FontSize = 27;
 		ImGuiStyle Style;
+		MenuUI::SurfaceOpacity SurfaceOpacity;
 		struct Role
 		{
 			float SizeScale = 1;

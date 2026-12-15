@@ -33,7 +33,7 @@ def bytecode(stage=0):
 
 
 class CompilerPolicyCheckpointTests(unittest.TestCase):
-    def test_lighting_checkpoints_require_the_current_policy(self):
+    def test_compiler_checkpoints_preserve_policy_and_completion(self):
         import release_worker as worker
         from hlslkit import compile_shaders as native
         from unittest.mock import Mock
@@ -73,17 +73,25 @@ class CompilerPolicyCheckpointTests(unittest.TestCase):
                 self.assertEqual(result["log"], "diagnostics retained")
                 return 0
 
-            def run(policy):
+            def run(policy, compile_main=main):
                 def digest(path):
                     return policy if path.name == "shader_compile_policy.py" else sha256_file(path)
 
+                def resolve_during_parent_creation(path):
+                    resolved = checked_path(path)
+                    if sys.platform == "win32" and path.suffix == ".pso" and not path.parent.exists():
+                        # ERROR_PATH_NOT_FOUND becoming ERROR_FILE_NOT_FOUND retains the prefix.
+                        return Path("\\\\?\\" + str(resolved))
+                    return resolved
+
                 with patch.object(worker, "validate_config", return_value=config), \
+                     patch.object(worker, "checked_path", side_effect=resolve_during_parent_creation), \
                      patch.object(worker, "canonical_modules", return_value=SimpleNamespace(cache_blob_paths=lambda _: [])), \
                      patch.object(native, "parse_arguments", return_value=arguments), \
                      patch.object(native, "compile_shader", native.compile_shader), \
                      patch.object(native, "validate_shader_inputs", return_value=None), \
                      patch.object(native.stop_event, "is_set", return_value=False), \
-                     patch.object(native, "main", side_effect=main), \
+                     patch.object(native, "main", side_effect=compile_main), \
                      patch("build_provenance.sha256_file", side_effect=digest), \
                      patch("subprocess.Popen", side_effect=launch):
                     self.assertEqual(worker.compile_mode(config), 0)
@@ -96,6 +104,8 @@ class CompilerPolicyCheckpointTests(unittest.TestCase):
             run("changed-policy")
             self.assertEqual(len(calls), 2)
             self.assertFalse(native.running_processes)
+            with self.assertRaisesRegex(RuntimeError, "completed only 0/1 tasks"):
+                run("changed-policy", lambda: 0)
 
 
 class CheckpointTests(unittest.TestCase):

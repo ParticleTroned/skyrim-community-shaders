@@ -83,6 +83,12 @@ def compile_mode(config: dict) -> int:
     counter_lock = threading.Lock()
     from hlslkit.compile_shaders import parse_shader_configs
     expected = compile_task_defines(parse_shader_configs(arguments.config))
+    # Concurrent parent creation can change Windows resolve() namespace prefixes.
+    for family in sorted({family for family, _ in expected}):
+        directory = checked_path(output_root / family)
+        if not directory.is_relative_to(output_root):
+            raise ValueError("Compiler output escaped its cache directory")
+        directory.mkdir(parents=True, exist_ok=True)
     existing = builder.cache_blob_paths(output_root)
     if len(existing) > 20000:
         raise RuntimeError("Unexpectedly large interrupted cache")
@@ -129,6 +135,9 @@ def compile_mode(config: dict) -> int:
     native.compile_shader = checked_compile
     result = native.main()
     print(f"Durable checkpoint results: {json.dumps(counters, sort_keys=True)}", flush=True)
+    completed = counters["compiled"] + counters["reused"]
+    if result == 0 and completed != len(expected):
+        raise RuntimeError(f"Shader compilation completed only {completed}/{len(expected)} tasks")
     return result
 
 

@@ -145,13 +145,11 @@ uint32_t GetVRPlayerCellFormID() {
 }
 enum class DynamicResolutionOverride { ForceDisabled };
 bool dynamicResolutionDisabled = false;
-bool g_vrStartupPreparationActive = false;
 bool SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride) {
     dynamicResolutionDisabled = true;
     return true;
 }
 struct Upscaling {
-    bool CanPrepareVRRenderScaleStartup() const { return false; }
     enum class UpscaleMethod { kNONE, kDLSS, kFSR };
     enum class VRRenderScaleMemoryTrimReason { None, PostLoad };
     enum class VRRenderScaleTransitionState { Active, Stabilizing };

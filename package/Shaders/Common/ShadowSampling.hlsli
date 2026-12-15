@@ -151,7 +151,7 @@ namespace ShadowSampling
 			float vsmSurfaceShadow = 1.0;
 			float shadow = VolumetricShadows::GetVSMShadow3D(startPosition, endPosition, noise, sampleCount, eyeIndex, vsmSurfaceShadow);
 			surfaceShadow *= vsmSurfaceShadow;
-			return worldShadow * shadow;
+			worldShadow *= shadow;
 		}
 
 		return worldShadow;

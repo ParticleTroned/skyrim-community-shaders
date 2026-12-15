@@ -354,7 +354,9 @@ struct PS_OUTPUT
 #	ifdef PSHADER
 
 #		if defined(REFRACTIONS)
+#			include "Common/LightingMath.hlsli"
 #			include "Common/WaterRefraction.hlsli"
+#			include "Common/WaterShallowSurface.hlsli"
 #		endif
 
 SamplerState ReflectionSampler : register(s0);
@@ -1174,447 +1176,6 @@ float3 ApplyWaterAppearanceBrightness(float3 waterColor)
 	return adjustedColor;
 }
 
-#			if defined(UNIFIED_WATER) && defined(DEPTH) && (!defined(VERTEX_ALPHA_DEPTH) || defined(VR)) && !defined(UNDERWATER) && !defined(LOD)
-#				define UNIFIED_WATER_SHALLOW_FALLBACK
-
-static const float UnifiedWaterFallbackCullFadeRange = 2048.0;
-static const float UnifiedWaterDeepProbeMinRadiusPixels = 4.0;
-static const float UnifiedWaterDeepProbeMaxRadiusPixels = 512.0;
-static const float UnifiedWaterDeepProbeReliableRadiusRatio = 0.75;
-
-int2 GetUnifiedWaterDepthRenderDimensions()
-{
-	return max(
-		int2(1, 1),
-		int2(round(
-			SharedData::BufferDim.xy *
-			FrameBuffer::DynamicResolutionParams1.xy)));
-}
-
-int2 ClampUnifiedWaterDepthPixel(
-	int2 pixelPosition,
-	uint eyeIndex,
-	int2 renderDimensions)
-{
-#				if defined(VR)
-	return Stereo::ClampToEyeBounds(pixelPosition, eyeIndex, renderDimensions);
-#				else
-	return clamp(pixelPosition, 0, renderDimensions - 1);
-#				endif
-}
-
-bool IsUnifiedWaterDepthPixelInEyeBounds(
-	int2 pixelPosition,
-	uint eyeIndex,
-	int2 renderDimensions)
-{
-	return all(
-		pixelPosition ==
-		ClampUnifiedWaterDepthPixel(
-			pixelPosition,
-			eyeIndex,
-			renderDimensions));
-}
-
-float GetUnifiedWaterShallowFallbackAvailability(float viewDistance)
-{
-	float maximumDistance = max(
-		SharedData::unifiedWaterSettings.ShallowFallbackMaxDistance,
-		0.0);
-	if (!isfinite(viewDistance) || !isfinite(maximumDistance) || maximumDistance <= 0.0)
-		return 0.0;
-
-	float fadeRange = min(
-		UnifiedWaterFallbackCullFadeRange,
-		0.25 * maximumDistance);
-	float fadeStart = maximumDistance - fadeRange;
-	return 1.0 - smoothstep(fadeStart, maximumDistance, viewDistance);
-}
-
-bool IsUnifiedWaterRawDepthValid(float rawDepth)
-{
-	// Keep the near-plane margin without erasing representable far geometry.
-	if (!DepthOrder::IsInteriorDepth(rawDepth, 1e-5))
-		return false;
-#				if defined(HORIZON_FIX)
-	// Folded far-water backdrops cannot establish shoreline geometry.
-	return FrameBuffer::IsNearerDepth(rawDepth, FrameBuffer::ToNativeDepth(HorizonFix::EmptyDepthThreshold));
-#				else
-	return true;
-#				endif
-}
-
-bool TryGetUnifiedWaterScenePosition(
-	float2 logicalUV,
-	float rawDepth,
-	uint eyeIndex,
-	out float3 scenePosition)
-{
-	scenePosition = 0.0.xxx;
-	if (!IsUnifiedWaterRawDepthValid(rawDepth) || !all(isfinite(logicalUV)))
-		return false;
-
-#				if defined(VR)
-	float2 clipPosition =
-		Stereo::ConvertFromStereoUV(logicalUV, eyeIndex, 1) * 2.0 - 1.0;
-#				else
-	float2 clipPosition =
-		(logicalUV * 2.0 - 1.0) * float2(1.0, -1.0);
-#				endif
-	float4 scenePositionH = mul(
-		FrameBuffer::CameraViewProjInverse[eyeIndex],
-		float4(clipPosition, rawDepth, 1.0));
-	if (!all(isfinite(scenePositionH)) || abs(scenePositionH.w) <= 1e-6)
-		return false;
-
-	scenePosition = scenePositionH.xyz / scenePositionH.w;
-	return all(isfinite(scenePosition));
-}
-
-#				if defined(VR)
-bool TryGetUnifiedWaterVRColumn(
-	float2 logicalUV,
-	float sceneRawDepth,
-	float waterSurfaceRawDepth,
-	float3 waterSurfacePosition,
-	uint eyeIndex,
-	out float waterColumnDepthUnits)
-{
-	waterColumnDepthUnits = -1.0;
-	// SV_POSITION depth is deliberately biased for distant water, so retain it
-	// only for the same-pixel foreground rejection. The interpolated world
-	// position is the authoritative rasterized water surface.
-	if (
-		!IsUnifiedWaterRawDepthValid(sceneRawDepth) ||
-		!isfinite(waterSurfaceRawDepth) ||
-		!all(isfinite(waterSurfacePosition)) ||
-		FrameBuffer::IsNearerDepth(sceneRawDepth, waterSurfaceRawDepth)) {
-		return false;
-	}
-
-	float3 scenePosition;
-	if (!TryGetUnifiedWaterScenePosition(
-			logicalUV,
-			sceneRawDepth,
-			eyeIndex,
-			scenePosition)) {
-		return false;
-	}
-
-	float3 waterPlaneNormal = ReflectPlane[eyeIndex].xyz;
-	float waterPlaneNormalLength = length(waterPlaneNormal);
-	if (!isfinite(waterPlaneNormalLength) || waterPlaneNormalLength <= 1e-6)
-		return false;
-	waterPlaneNormal /= waterPlaneNormalLength;
-
-	waterColumnDepthUnits = abs(dot(
-		scenePosition - waterSurfacePosition,
-		waterPlaneNormal));
-	return isfinite(waterColumnDepthUnits);
-}
-#				endif
-
-bool TryGetUnifiedWaterProbeColumn(
-	int2 samplePixel,
-	uint eyeIndex,
-	int2 renderDimensions,
-	float3 waterSurfacePosition,
-	float3 waterPlaneNormal,
-	float belowPlaneSign,
-	out float probeColumn)
-{
-	probeColumn = -1.0;
-	if (!IsUnifiedWaterDepthPixelInEyeBounds(
-			samplePixel,
-			eyeIndex,
-			renderDimensions)) {
-		return false;
-	}
-
-	float rawDepth = DepthTex.Load(int3(samplePixel, 0)).x;
-	float2 logicalUV =
-		FrameBuffer::DynamicResolutionParams2.xy *
-			(float2(samplePixel) + 0.5) *
-			VPOSOffset.xy +
-		VPOSOffset.zw;
-	float3 scenePosition;
-	if (!TryGetUnifiedWaterScenePosition(
-			logicalUV,
-			rawDepth,
-			eyeIndex,
-			scenePosition))
-		return false;
-
-	probeColumn =
-		belowPlaneSign *
-		dot(scenePosition - waterSurfacePosition, waterPlaneNormal);
-	return isfinite(probeColumn) && probeColumn > 0.0;
-}
-
-float GetUnifiedWaterDeepContextWeight(
-	float2 screenPosition,
-	uint eyeIndex,
-	float2 primaryLogicalUV,
-	float primaryRawDepth,
-	float3 waterSurfacePosition,
-	float centerColumn,
-	float2 columnGradient,
-	float3 waterSurfaceDx,
-	float3 waterSurfaceDy)
-{
-	if (!isfinite(centerColumn) || centerColumn < 0.0)
-		return 0.0;
-
-	float deepDepth = max(
-		SharedData::unifiedWaterSettings.DeepContextDepthUnits,
-		1.0);
-	float transition = max(
-		SharedData::unifiedWaterSettings.DeepContextTransitionUnits,
-		0.0);
-	float transitionStart = max(deepDepth - transition, 0.0);
-
-	float maximumReach = max(
-		SharedData::unifiedWaterSettings.DeepConnectionProbeReachUnits,
-		0.0);
-	if (
-		maximumReach <= 0.0 ||
-		!all(isfinite(columnGradient)) ||
-		!all(isfinite(waterSurfaceDx)) ||
-		!all(isfinite(waterSurfaceDy))) {
-		return 0.0;
-	}
-
-	float gradientMagnitude = length(columnGradient);
-	if (!isfinite(gradientMagnitude) || gradientMagnitude <= 1e-4)
-		return 0.0;
-
-	float2 probeDirection = columnGradient / gradientMagnitude;
-	float3 directionalSurfaceStep =
-		probeDirection.x * waterSurfaceDx +
-		probeDirection.y * waterSurfaceDy;
-	float surfaceUnitsPerPixel = length(directionalSurfaceStep);
-	if (!isfinite(surfaceUnitsPerPixel) || surfaceUnitsPerPixel <= 1e-4)
-		return 0.0;
-
-	int2 renderDimensions = GetUnifiedWaterDepthRenderDimensions();
-	float2 eyeRenderDimensions = float2(renderDimensions);
-#				if defined(VR)
-	eyeRenderDimensions.x *= 0.5;
-#				endif
-	float requestedRadiusPixels = maximumReach / surfaceUnitsPerPixel;
-	float representableRadiusPixels = min(
-		UnifiedWaterDeepProbeMaxRadiusPixels,
-		length(eyeRenderDimensions));
-	if (
-		!isfinite(requestedRadiusPixels) ||
-		requestedRadiusPixels < UnifiedWaterDeepProbeMinRadiusPixels ||
-		representableRadiusPixels < UnifiedWaterDeepProbeMinRadiusPixels) {
-		return 0.0;
-	}
-
-	// A maximum world-space reach can span hundreds of pixels beside the water.
-	// Clamping that request and trusting two remote taps as complete evidence
-	// creates large terrain-shaped regions that move with the VR view. Preserve
-	// the configured reach where it is representable, but smoothly release the
-	// deep-context veto over the final quarter of the screen-space budget.
-	float reliabilityFadeStartPixels =
-		UnifiedWaterDeepProbeReliableRadiusRatio * representableRadiusPixels;
-	float probeRepresentationConfidence =
-		1.0 - smoothstep(
-				  reliabilityFadeStartPixels,
-				  representableRadiusPixels,
-				  requestedRadiusPixels);
-
-	// In VR an oblique close-water surface can report enough world units per
-	// pixel to pass the projected-radius guard even though the configured search
-	// still reaches far beyond the viewer. Remove remote-probe authority inside
-	// one reach and restore it smoothly by two reaches. The local column-depth
-	// classifier remains active, and medium/far water is unchanged.
-	float probeNearFieldConfidence = 1.0;
-#				if defined(VR)
-	float waterSurfaceViewDistance = length(waterSurfacePosition);
-	if (!isfinite(waterSurfaceViewDistance))
-		return 0.0;
-	float nearFieldFadeStart = maximumReach;
-	float nearFieldFadeEnd = max(
-		2.0 * maximumReach,
-		nearFieldFadeStart + 1.0);
-	probeNearFieldConfidence = smoothstep(
-		nearFieldFadeStart,
-		nearFieldFadeEnd,
-		waterSurfaceViewDistance);
-#				endif
-
-	float probeConfidence =
-		probeRepresentationConfidence *
-		probeNearFieldConfidence;
-	float probeAuthority = saturate(probeConfidence);
-	if (probeAuthority <= 1e-4)
-		return 0.0;
-
-	// Reach is a search distance, not merely a cap on a local linear depth
-	// prediction. Coarse terrain triangles can have a very large one-quad
-	// derivative; predicting the target radius from that derivative kept both
-	// reads on the same shallow facet and made the reach slider ineffective.
-	float radiusPixels = min(
-		requestedRadiusPixels,
-		representableRadiusPixels);
-
-	int2 endpointOffset = int2(round(probeDirection * radiusPixels));
-	int2 midpointOffset = int2(round(0.5 * float2(endpointOffset)));
-	if (
-		all(endpointOffset == 0) ||
-		all(midpointOffset == 0) ||
-		all(midpointOffset == endpointOffset)) {
-		return 0.0;
-	}
-
-	int2 centerPixel = int2(screenPosition);
-	int2 midpointPixel = centerPixel + midpointOffset;
-	int2 endpointPixel = centerPixel + endpointOffset;
-	if (!IsUnifiedWaterDepthPixelInEyeBounds(
-			centerPixel,
-			eyeIndex,
-			renderDimensions)) {
-		return 0.0;
-	}
-
-	float3 centerScenePosition;
-	if (!TryGetUnifiedWaterScenePosition(
-			primaryLogicalUV,
-			primaryRawDepth,
-			eyeIndex,
-			centerScenePosition)) {
-		return 0.0;
-	}
-
-	float3 waterPlaneNormal = ReflectPlane[eyeIndex].xyz;
-	float waterPlaneNormalLength = length(waterPlaneNormal);
-	if (!isfinite(waterPlaneNormalLength) || waterPlaneNormalLength <= 1e-6)
-		return 0.0;
-	waterPlaneNormal /= waterPlaneNormalLength;
-
-	float centerPlaneOffset = dot(
-		centerScenePosition - waterSurfacePosition,
-		waterPlaneNormal);
-	if (!isfinite(centerPlaneOffset) || abs(centerPlaneOffset) <= 1e-4)
-		return 0.0;
-	float belowPlaneSign = centerPlaneOffset < 0.0 ? -1.0 : 1.0;
-
-	// Evaluate both reads independently. A deep midpoint remains useful when the
-	// full-reach endpoint overshoots a narrow channel, encounters foreground
-	// geometry, or leaves the screen. Endpoint evidence still requires a valid
-	// submerged midpoint so a disconnected below-plane surface cannot veto the
-	// shallow fallback.
-	float midpointColumn = -1.0;
-	bool midpointValid = false;
-	if (IsUnifiedWaterDepthPixelInEyeBounds(
-			midpointPixel,
-			eyeIndex,
-			renderDimensions)) {
-		midpointValid = TryGetUnifiedWaterProbeColumn(
-			midpointPixel,
-			eyeIndex,
-			renderDimensions,
-			waterSurfacePosition,
-			waterPlaneNormal,
-			belowPlaneSign,
-			midpointColumn);
-	}
-
-	float endpointColumn = -1.0;
-	bool endpointValid = false;
-	if (IsUnifiedWaterDepthPixelInEyeBounds(
-			endpointPixel,
-			eyeIndex,
-			renderDimensions)) {
-		endpointValid = TryGetUnifiedWaterProbeColumn(
-			endpointPixel,
-			eyeIndex,
-			renderDimensions,
-			waterSurfacePosition,
-			waterPlaneNormal,
-			belowPlaneSign,
-			endpointColumn);
-	}
-
-	// Do not let the current pixel count as its own connected-depth evidence.
-	// This keeps unusual Depth/Transition slider combinations from suppressing
-	// the fallback when neither search tap establishes a submerged path.
-	if (!midpointValid)
-		return 0.0;
-
-	float deepestConnectedColumn = midpointColumn;
-	if (endpointValid)
-		deepestConnectedColumn = max(deepestConnectedColumn, endpointColumn);
-
-	// Deep Context Depth is now the point of full native/Open protection and
-	// Transition only controls the soft interval below it. Qualifying pixels can
-	// therefore reach exactly one instead of retaining a residual shallow layer.
-	float connectedDeepEvidence = saturate(
-		transition > 1e-4 ?
-			smoothstep(transitionStart, deepDepth, deepestConnectedColumn) :
-			step(deepDepth, deepestConnectedColumn));
-	return saturate(
-		connectedDeepEvidence *
-		probeAuthority);
-}
-
-float GetUnifiedWaterShoreContactWeight(
-	float waterColumnDepthUnits,
-	float blendRange,
-	float depthFootprint)
-{
-	// Plane-normal water-column depth is value-continuous across connected
-	// terrain triangles. Fade the cue in only after crossing the water contact
-	// so it cannot draw a hard line over the bank itself.
-	blendRange = max(blendRange, 0.0);
-	float minimumFadePixels = max(
-		SharedData::unifiedWaterSettings.ShoreContactMinFadePixels,
-		0.0);
-	if (
-		!isfinite(waterColumnDepthUnits) ||
-		!isfinite(blendRange) ||
-		!isfinite(minimumFadePixels))
-		return 0.0;
-	// Preserve the focused world-space fade while ensuring it cannot collapse
-	// below a controllable screen-space width on steep, coarse terrain.
-	float adaptiveRange = isfinite(depthFootprint) ?
-	                          minimumFadePixels * max(depthFootprint, 0.0) :
-	                          0.0;
-	float effectiveRange = max(blendRange, adaptiveRange);
-	if (effectiveRange <= 1e-4)
-		return 1.0;
-
-	return smoothstep(
-		0.0,
-		effectiveRange,
-		max(waterColumnDepthUnits, 0.0));
-}
-
-float GetUnifiedWaterShallowSurfaceDepthWeight(float waterColumnDepthUnits)
-{
-	float depthRange = max(
-		SharedData::unifiedWaterSettings.ShallowSurfaceDepthRangeUnits,
-		1.0);
-	if (
-		!isfinite(waterColumnDepthUnits) ||
-		waterColumnDepthUnits < 0.0 ||
-		!isfinite(depthRange))
-		return 0.0;
-
-	// A quintic fade keeps both slope and curvature continuous at the ends.
-	// The value reaches exactly zero at the configured shallow depth, leaving
-	// every medium/deep-water calculation on the unmodified native path.
-	float normalizedDepth = saturate(max(waterColumnDepthUnits, 0.0) / depthRange);
-	float smootherDepth =
-		normalizedDepth * normalizedDepth * normalizedDepth *
-		(normalizedDepth * (normalizedDepth * 6.0 - 15.0) + 10.0);
-	return 1.0 - smootherDepth;
-}
-
-#			endif
-
 struct DiffuseOutput
 {
 	float3 refractionColor;
@@ -1627,7 +1188,7 @@ struct DiffuseOutput
 };
 
 /** Retains the ordinary water colour when a usable refraction footprint is unavailable. */
-DiffuseOutput GetWaterDiffuseColorWithoutRefraction(float3 normal, float3 viewDirection, float fresnel, float waterColumnDepthUnits)
+DiffuseOutput GetWaterDiffuseColorWithoutRefraction(float3 normal, float3 viewDirection, float fresnel)
 {
 	DiffuseOutput output;
 	float3 baseWaterColor = lerp(Color::Water(ShallowColor.xyz), Color::Water(DeepColor.xyz), fresnel);
@@ -1640,7 +1201,7 @@ DiffuseOutput GetWaterDiffuseColorWithoutRefraction(float3 normal, float3 viewDi
 	output.refractionMul = 1;
 	output.refractedViewDirection = viewDirection;
 	output.skylightingDiffuse = 1.0;
-	output.waterColumnDepthUnits = waterColumnDepthUnits;
+	output.waterColumnDepthUnits = -1.0;
 	return output;
 }
 
@@ -1652,8 +1213,6 @@ DiffuseOutput GetWaterDiffuseColor(
 	float refractionsDepthFactor,
 	float fresnel,
 	uint eyeIndex,
-	float3 viewPosition,
-	float waterColumnDepthUnits,
 	float noise,
 	float depth)
 {
@@ -1685,69 +1244,39 @@ DiffuseOutput GetWaterDiffuseColor(
 			float2(refractionDimensions) * FrameBuffer::DynamicResolutionParams1.xy,
 			FrameBuffer::DynamicResolutionParams1.xy / VPOSOffset.xy,
 			eyeIndex, refractionMinUV, refractionMaxUV))
-		return GetWaterDiffuseColorWithoutRefraction(normal, viewDirection, fresnel, waterColumnDepthUnits);
+		return GetWaterDiffuseColorWithoutRefraction(normal, viewDirection, fresnel);
 	else {
 		float2 fallbackRefractionUV = FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy * VPOSOffset.xy + VPOSOffset.zw;
 		refractionUvRaw = WaterRefraction::ClampUV(refractionUvRaw, fallbackRefractionUV, refractionMinUV, refractionMaxUV);
 
-#				if defined(VR)
-		float2 refractionUvRawNoStereo = Stereo::ConvertFromStereoUV(refractionUvRaw, eyeIndex, 1);
-#				endif
-
-		float2 screenPosition = FrameBuffer::DynamicResolutionParams1.xy * (FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy);
-
-		float2 refractionScreenPosition = FrameBuffer::DynamicResolutionParams1.xy * (refractionUvRaw / VPOSOffset.xy);
-		float4 refractionWorldPosition = float4(input.WPosition.xyz * depth / viewPosition.z, 0);
-		float refractionWaterColumnDepthUnits = waterColumnDepthUnits;
+		float3 refractionWorldPosition = input.WPosition.xyz;
+		float refractionWaterColumnDepthUnits = -1.0;
 
 #				if defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH)
+		float2 refractionScreenPosition = FrameBuffer::DynamicResolutionParams1.xy * (refractionUvRaw / VPOSOffset.xy);
 		float refractionRawDepth = GetRawScreenDepthWater(refractionScreenPosition);
 		float refractionDepth = ResolveScreenDepthWater(refractionRawDepth);
-
-#					if !defined(VR)
-		float refractionDepthMul = length(float3((((VPOSOffset.zw + refractionUvRaw) * 2 - 1)) * refractionDepth / ProjData.xy, refractionDepth));
-#					else
-		float refractionDepthMul = CalculateDepthMultFromUV(refractionUvRawNoStereo, refractionDepth, eyeIndex);
-#					endif  //VR
-
-		float3 refractionDepthAdjustedViewDirection = -viewDirection * refractionDepthMul;
-		float refractionViewSurfaceAngle = dot(refractionDepthAdjustedViewDirection, ReflectPlane[eyeIndex].xyz);
-
-		float refractionPlaneMul = (1 - ReflectPlane[eyeIndex].w / refractionViewSurfaceAngle);
-		float candidateRefractionWaterColumnDepthUnits =
-			refractionPlaneMul * abs(refractionViewSurfaceAngle);
-		float4 unclampedRefractionDistanceMul =
-			refractionPlaneMul *
-			float4(
-				length(refractionDepthAdjustedViewDirection).xx,
-				abs(refractionViewSurfaceAngle).xx) /
-			FogParam.z;
-		bool refractionDepthValid =
-			isfinite(refractionPlaneMul) &&
-			refractionPlaneMul >= 0.0 &&
-			isfinite(candidateRefractionWaterColumnDepthUnits) &&
-			all(isfinite(unclampedRefractionDistanceMul));
-
-		if (!refractionDepthValid) {
-			refractionUvRaw = fallbackRefractionUV;
-		} else {
+		float2 clipXY = Stereo::ConvertFromStereoUV(refractionUvRaw, eyeIndex) * float2(2, -2) + float2(-1, 1);
+		float4 hit = mul(FrameBuffer::CameraViewProjInverse[eyeIndex], float4(clipXY, refractionRawDepth, 1));
+		float3 sampledPosition;
+		float4 sampledDistances;
+		float sampledColumn;
+		bool validColumn = WaterRefraction::TryGetColumn(hit, ReflectPlane[eyeIndex], FogParam.z, sampledPosition, sampledDistances, sampledColumn);
+		if (validColumn && Finite::IsFinite(refractionDepth) && refractionDepth > 0.0 &&
+			refractionRawDepth >= 0.0 && refractionRawDepth <= 1.0) {
 			depth = refractionDepth;
-			distanceMul = saturate(unclampedRefractionDistanceMul);
-			refractionWaterColumnDepthUnits =
-				candidateRefractionWaterColumnDepthUnits;
-
-#					if defined(VR)
-			refractionWorldPosition = mul(FrameBuffer::CameraViewProjInverse[eyeIndex], float4((refractionUvRawNoStereo * 2 - 1), refractionRawDepth, 1));
-#					else
-			refractionWorldPosition = mul(FrameBuffer::CameraViewProjInverse[eyeIndex], float4((refractionUvRaw * 2 - 1) * float2(1, -1), refractionRawDepth, 1));
-#					endif
-			refractionWorldPosition.xyz /= refractionWorldPosition.w;
-		}
-
+			distanceMul = sampledDistances;
+			refractionWorldPosition = sampledPosition;
+			refractionWaterColumnDepthUnits = sampledColumn;
 #					if defined(HORIZON_FIX)
-		if (FrameBuffer::ToStandardDepth(refractionRawDepth) >= HorizonFix::EmptyDepthThreshold)
-			distanceMul = 1.0.xxxx;
+			if (FrameBuffer::ToStandardDepth(refractionRawDepth) >= HorizonFix::EmptyDepthThreshold) {
+				distanceMul = 1.0.xxxx;
+				refractionWaterColumnDepthUnits = -1.0;
+			}
 #					endif
+		} else {
+			refractionUvRaw = fallbackRefractionUV;
+		}
 #				endif
 
 		// The bounds already select the eye; inferring it again from a distorted UV can cross the seam.
@@ -1792,14 +1321,16 @@ DiffuseOutput GetWaterDiffuseColor(
 		output.refractionDiffuseColor = refractionDiffuseColor;
 		output.depth = depth;
 		output.refractionMul = refractionMul;
-		float3 refractedViewDelta = refractionWorldPosition.xyz - input.WPosition.xyz;
-		output.refractedViewDirection = dot(refractedViewDelta, refractedViewDelta) > 1e-6 ? normalize(refractedViewDelta) : viewDirection;
+		output.refractedViewDirection = viewDirection;
+#				if defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH)
+		output.refractedViewDirection = SafeNormalizeLighting(refractionWorldPosition.xyz - input.WPosition.xyz, viewDirection);
+#				endif
 		output.skylightingDiffuse = skylightingDiffuse;
 		output.waterColumnDepthUnits = refractionWaterColumnDepthUnits;
 		return output;
 	}
 #			else
-	return GetWaterDiffuseColorWithoutRefraction(normal, viewDirection, fresnel, waterColumnDepthUnits);
+	return GetWaterDiffuseColorWithoutRefraction(normal, viewDirection, fresnel);
 #			endif
 }
 
@@ -1848,11 +1379,6 @@ PS_OUTPUT main(PS_INPUT input)
 	float viewDistance = length(input.WPosition.xyz);
 	float distanceFactor = saturate(lerp(FrameBuffer::FrameParams.w, 1, (viewDistance - 8192) / (WaterParams.x - 8192)));
 	float4 distanceMul = saturate(lerp(VarAmounts.z, 1, -(distanceFactor - 1))).xxxx;
-	float shallowFallbackAvailability = 0.0;
-#			if defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	shallowFallbackAvailability =
-		GetUnifiedWaterShallowFallbackAvailability(viewDistance);
-#			endif
 
 	float distanceBlendFactor = distanceFactor;
 #			if defined(UNIFIED_WATER)
@@ -1864,33 +1390,11 @@ PS_OUTPUT main(PS_INPUT input)
 	float depth = 0;
 	float primaryRawDepth = 0;
 	float2 primaryDepthLogicalUV = 0.0.xx;
-	float waterColumnDepthUnits = -1.0;
-#			if defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	float3 unifiedWaterSurfacePosition = input.WPosition.xyz;
-#			endif
 
 #			if defined(DEPTH)
 #				if defined(VERTEX_ALPHA_DEPTH)
 #					if defined(VC)
 	distanceMul = saturate(input.TexCoord3.z);
-#					endif
-#					if defined(VR) && defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	// Vertex-alpha depth remains the native water blend input. Sample the
-	// undistorted scene depth only for Unified Water's bounded classifier so
-	// this permutation receives the same shallow/deep protection as depth water.
-	primaryRawDepth = GetRawScreenDepthWater(screenPosition);
-	primaryDepthLogicalUV =
-		FrameBuffer::DynamicResolutionParams2.xy * input.HPosition.xy * VPOSOffset.xy + VPOSOffset.zw;
-	float reconstructedWaterColumnDepthUnits;
-	if (TryGetUnifiedWaterVRColumn(
-			primaryDepthLogicalUV,
-			primaryRawDepth,
-			input.HPosition.z,
-			input.WPosition.xyz,
-			eyeIndex,
-			reconstructedWaterColumnDepthUnits)) {
-		waterColumnDepthUnits = reconstructedWaterColumnDepthUnits;
-	}
 #					endif
 #				else
 	distanceMul = 0;
@@ -1908,23 +1412,6 @@ PS_OUTPUT main(PS_INPUT input)
 	float viewSurfaceAngle = dot(depthAdjustedViewDirection, ReflectPlane[eyeIndex].xyz);
 
 	float planeMul = (1 - ReflectPlane[eyeIndex].w / viewSurfaceAngle);
-	waterColumnDepthUnits = planeMul * abs(viewSurfaceAngle);
-#					if defined(VR) && defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	// The legacy VR projection approximation remains the native fog/depth input,
-	// but it is not a world-unit water column. Reconstruct the terrain through
-	// the current eye matrix and measure it from the rasterized water surface.
-	float reconstructedWaterColumnDepthUnits;
-	waterColumnDepthUnits = -1.0;
-	if (TryGetUnifiedWaterVRColumn(
-			primaryDepthLogicalUV,
-			primaryRawDepth,
-			input.HPosition.z,
-			input.WPosition.xyz,
-			eyeIndex,
-			reconstructedWaterColumnDepthUnits)) {
-		waterColumnDepthUnits = reconstructedWaterColumnDepthUnits;
-	}
-#					endif
 	float4 unclampedDistanceMul =
 		planeMul * float4(length(depthAdjustedViewDirection).xx, abs(viewSurfaceAngle).xx) /
 		FogParam.z;
@@ -1936,17 +1423,6 @@ PS_OUTPUT main(PS_INPUT input)
 		distanceMul = 1.0.xxxx;
 #					endif
 #				endif
-#			endif
-
-#			if defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	// Derivatives stay outside the candidate-only branch so both eyes get a
-	// stable depth direction and world-space-to-pixel conversion.
-	float2 waterColumnGradient = float2(
-		ddx_fine(waterColumnDepthUnits),
-		ddy_fine(waterColumnDepthUnits));
-	float shoreContactDepthFootprint = fwidth(waterColumnDepthUnits);
-	float3 waterSurfaceDx = ddx_fine(unifiedWaterSurfacePosition);
-	float3 waterSurfaceDy = ddy_fine(unifiedWaterSurfacePosition);
 #			endif
 
 #			if defined(UNDERWATER)
@@ -2022,17 +1498,9 @@ PS_OUTPUT main(PS_INPUT input)
 		depthControl.y,
 		fresnel,
 		eyeIndex,
-		viewPosition,
-		waterColumnDepthUnits,
 		screenNoise,
 		depth);
 
-#				if defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	// Preserve the native visibility signal for fallback classification. Muddiness
-	// changes only the visible water composition below and cannot create or erase
-	// shallow-fallback coverage.
-	float nativeRefractionMul = diffuseOutput.refractionMul;
-#				endif
 #				if defined(REFRACTIONS)
 	[branch] if (SharedData::waterAppearanceSettings.Enabled)
 	{
@@ -2040,6 +1508,18 @@ PS_OUTPUT main(PS_INPUT input)
 			diffuseOutput.refractionMul *
 			SharedData::waterAppearanceSettings.Muddiness);
 	}
+#				endif
+
+#				if defined(UNIFIED_WATER) && defined(REFRACTIONS) && defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH) && !defined(UNDERWATER) && !defined(LOD)
+	// Derivatives must execute for the whole quad, including invalid refraction hits.
+	float columnFootprint = fwidth(diffuseOutput.waterColumnDepthUnits);
+	float shallowWeight = WaterShallowSurface::Weight(
+		diffuseOutput.waterColumnDepthUnits, columnFootprint,
+		SharedData::unifiedWaterSettings.ShoreDepthBlendRangeUnits,
+		SharedData::unifiedWaterSettings.ShoreContactMinFadePixels,
+		SharedData::unifiedWaterSettings.ShallowSurfaceDepthRangeUnits);
+	diffuseOutput.refractionMul = lerp(diffuseOutput.refractionMul, 1.0,
+		0.5 * shallowWeight * SharedData::unifiedWaterSettings.ShallowWaterStrength);
 #				endif
 
 #				if defined(VOLUMETRIC_SHADOWS)
@@ -2202,65 +1682,6 @@ PS_OUTPUT main(PS_INPUT input)
 #				else
 	float3 sunColor = GetSunColor(normal, viewDirection) * surfaceShadow;
 
-	// Build the bounded candidate from one shore-contact curve. Its endpoint is
-	// also the probe gate, so edge fading cannot expand the pixels that pay for
-	// connected-depth reads.
-	float shallowSurfaceProbeCandidateWeight = 0.0;
-#					if defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	// The undistorted primary depth is the stable spatial mask. Refracted depth
-	// can cross a bank as the view or animated normal changes.
-	float shallowDepthWeight =
-		GetUnifiedWaterShallowSurfaceDepthWeight(
-			waterColumnDepthUnits);
-	float nativeVisibilityDeficit =
-		1.0 - saturate(nativeRefractionMul);
-	float shoreDepthBlendRange = max(
-		SharedData::unifiedWaterSettings.ShoreDepthBlendRangeUnits,
-		0.0);
-	float shoreContactWeight =
-		GetUnifiedWaterShoreContactWeight(
-			waterColumnDepthUnits,
-			shoreDepthBlendRange,
-			shoreContactDepthFootprint);
-	shallowSurfaceProbeCandidateWeight =
-		0.5 *
-		saturate(shoreContactWeight) *
-		shallowDepthWeight *
-		saturate(SharedData::unifiedWaterSettings.ShallowFallbackStrength) *
-		nativeVisibilityDeficit *
-		saturate(shallowFallbackAvailability);
-#					endif
-
-	float shallowSurfaceLayerWeight = 0.0;
-#					if defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	float deepContextWeight = 0.0;
-	[branch] if (shallowSurfaceProbeCandidateWeight > 1e-4)
-	{
-		deepContextWeight = GetUnifiedWaterDeepContextWeight(
-			screenPosition,
-			eyeIndex,
-			primaryDepthLogicalUV,
-			primaryRawDepth,
-			unifiedWaterSurfacePosition,
-			waterColumnDepthUnits,
-			waterColumnGradient,
-			waterSurfaceDx,
-			waterSurfaceDy);
-	}
-	shallowSurfaceLayerWeight =
-		shallowSurfaceProbeCandidateWeight *
-		(1.0 - saturate(deepContextWeight));
-	// The native refraction already contains the riverbed shadow. SE and VR's
-	// non-VSM path can use the surface sample to suppress a duplicate shadow
-	// copy. VR VSM can return zero surface visibility over an otherwise lit water
-	// draw; do not let that stochastic result erase the water layer itself. The
-	// fallback target remains shadow-lit through refractionDiffuseColor and
-	// sunColor, so this does not turn the restored layer into unlit emission.
-#						if !defined(VR) || !defined(VOLUMETRIC_SHADOWS)
-	shallowSurfaceLayerWeight *= saturate(surfaceShadow);
-#						endif
-#					endif
-
 #					if !defined(VOLUMETRIC_SHADOWS)
 	if (!(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior) && any(sunColor > 0.0)) {
 		sunColor *= ShadowSampling::GetWaterShadow(screenNoise, input.WPosition.xyz, eyeIndex);
@@ -2270,24 +1691,6 @@ PS_OUTPUT main(PS_INPUT input)
 #					if defined(VC)
 	float specularFraction = lerp(1, fresnel * diffuseOutput.refractionMul, distanceBlendFactor);
 	float3 finalColorPreFog = lerp(diffuseColor, specularColor, specularFraction) + sunColor * depthControl.w;
-#						if defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	// VC water normally suppresses both material colour and reflection through
-	// refractionMul. Restore the native material colour and Fresnel only within
-	// the bounded shallow layer.
-	float shallowSurfaceSpecularFraction =
-		lerp(1.0, fresnel, distanceBlendFactor);
-	float3 shallowSurfaceColor =
-		lerp(
-			diffuseOutput.refractionDiffuseColor,
-			specularColor,
-			shallowSurfaceSpecularFraction) +
-		sunColor * depthControl.w;
-	finalColorPreFog =
-		lerp(
-			finalColorPreFog,
-			shallowSurfaceColor,
-			shallowSurfaceLayerWeight);
-#						endif
 
 #						if !defined(UNIFIED_WATER)
 	float fogDistanceFactor = input.FogParam.w;
@@ -2350,14 +1753,6 @@ PS_OUTPUT main(PS_INPUT input)
 	refractionColor = lerp(refractionColor, fogColor, Color::FogAlpha(fogFactor));
 
 	float3 finalColor = lerp(refractionColor, finalColorPreFog, diffuseOutput.refractionMul);
-#						if defined(UNIFIED_WATER_SHALLOW_FALLBACK)
-	// Preserve the existing continuous depth/contact feather as the fallback
-	// target without changing terrain or water geometry.
-	finalColor = lerp(
-		finalColor,
-		finalColorPreFog,
-		shallowSurfaceLayerWeight);
-#						endif
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
 #						if defined(CS_DEBUG_WETNESS)
 	// DEBUG MODE: Override water color with debug visualization

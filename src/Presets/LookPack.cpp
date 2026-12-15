@@ -2,6 +2,7 @@
 #include "LookScenes.h"
 
 #include "BaselineCompatibility.h"
+#include "Features/UnifiedWaterSettingsMigration.h"
 #include "SettingsSerialization.h"
 #include "Utils/PathValidation.h"
 #include "Utils/StringUtils.h"
@@ -149,6 +150,8 @@ namespace Presets
 				values.erase("_metadata");
 				values.erase("_feature");
 				values.erase("feature");
+				if (feature == "UnifiedWater")
+					UnifiedWaterSettingsMigration::MigrateShallowSurface(values);
 				if (!IsLookFeatureAvailable(feature, schemas)) {
 					RequireFeature(pack, feature);
 					continue;

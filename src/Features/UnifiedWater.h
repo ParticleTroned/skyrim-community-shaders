@@ -27,36 +27,27 @@ struct UnifiedWater : OverlayFeature
 
 	struct Settings
 	{
-		std::uint32_t SurfaceVisibilityModelVersion = 11;
+		std::uint32_t SurfaceVisibilityModelVersion = 12;
 		bool UseOptimisedMeshes = true;
-		bool UseOpenShadersDepthBehaviour = false;
 		float3 WaterTintColor = { 0.0f, 0.35f, 1.0f };
 		float WaterTintStrength = 0.0f;
-		float ShallowFallbackStrength = 1.0f;
-		float DeepConnectionProbeReachUnits = 768.0f;
-		float DeepContextDepthUnits = 192.0f;
-		float DeepContextTransitionUnits = 128.0f;
+		float ShallowWaterStrength = 1.0f;
 		float ShoreContactMinFadePixels = 2.0f;
 		float ShoreDepthBlendRangeUnits = 10.0f;
 		float ShallowSurfaceDepthRangeUnits = 256.0f;
-		float ShallowFallbackMaxDistance = 26000.0f;
 	};
 
 	struct alignas(16) CommonBufferData
 	{
-		float ShallowFallbackStrength;
-		float DeepConnectionProbeReachUnits;
-		float DeepContextDepthUnits;
+		float ShallowWaterStrength;
 		float ShoreContactMinFadePixels;
-		float3 WaterTintColor;
-		float WaterTintStrength;
 		float ShoreDepthBlendRangeUnits;
 		float ShallowSurfaceDepthRangeUnits;
-		float ShallowFallbackMaxDistance;
-		float DeepContextTransitionUnits;
+		float3 WaterTintColor;
+		float WaterTintStrength;
 	};
 	static_assert(alignof(CommonBufferData) == 16);
-	static_assert(sizeof(CommonBufferData) == 48);
+	static_assert(sizeof(CommonBufferData) == 32);
 
 	Settings settings;
 	CommonBufferData GetCommonBufferData() const;

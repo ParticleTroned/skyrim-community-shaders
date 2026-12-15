@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Features/UnifiedWaterSettingsMigration.h"
 #include "Presets/LookProfiles.h"
 #include "Presets/LookSceneRuntime.h"
 #include "Presets/UpscalingAppearance.h"

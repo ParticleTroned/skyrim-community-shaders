@@ -1,11 +1,13 @@
 #include "UnifiedWater.h"
 #include "Menu/SettingsPage.h"
+#include "UnifiedWaterSettingsMigration.h"
 
 #include "Menu.h"
 #include "Menu/OverlayRenderer.h"
 #include "Menu/ThemeManager.h"
 #include "State.h"
 #include "Util.h"
+#include "Utils/Finite.h"
 
 #include "RE/B/BSMultiBound.h"
 #include "RE/B/BSVisit.h"
@@ -29,42 +31,28 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	UnifiedWater::Settings,
 	SurfaceVisibilityModelVersion,
 	UseOptimisedMeshes,
-	UseOpenShadersDepthBehaviour,
 	WaterTintColor,
 	WaterTintStrength,
-	ShallowFallbackStrength,
-	DeepConnectionProbeReachUnits,
-	DeepContextDepthUnits,
-	DeepContextTransitionUnits,
+	ShallowWaterStrength,
 	ShoreContactMinFadePixels,
 	ShoreDepthBlendRangeUnits,
-	ShallowSurfaceDepthRangeUnits,
-	ShallowFallbackMaxDistance)
+	ShallowSurfaceDepthRangeUnits)
 
 namespace
 {
-	constexpr std::uint32_t kSurfaceVisibilityModelVersion = 11;
+	constexpr std::uint32_t kSurfaceVisibilityModelVersion = 12;
 	constexpr float kWaterTintColorMin = 0.0f;
 	constexpr float kWaterTintColorMax = 1.0f;
 	constexpr float kWaterTintStrengthMin = 0.0f;
 	constexpr float kWaterTintStrengthMax = 1.0f;
-	constexpr float kShallowFallbackStrengthMin = 0.0f;
-	constexpr float kShallowFallbackStrengthMax = 1.0f;
-	constexpr float kDeepConnectionProbeReachUnitsMin = 0.0f;
-	constexpr float kDeepConnectionProbeReachUnitsMax = 768.0f;
-	constexpr float kDeepContextDepthUnitsMin = 32.0f;
-	constexpr float kDeepContextDepthUnitsMax = 384.0f;
-	constexpr float kDeepContextTransitionUnitsMin = 4.0f;
-	constexpr float kDeepContextTransitionUnitsMax = 128.0f;
+	constexpr float kShallowWaterStrengthMin = 0.0f;
+	constexpr float kShallowWaterStrengthMax = 1.0f;
 	constexpr float kShoreContactMinFadePixelsMin = 0.0f;
 	constexpr float kShoreContactMinFadePixelsMax = 4.0f;
-	constexpr float kWorldCellSize = 4096.0f;
 	constexpr float kShoreDepthBlendRangeUnitsMin = 0.0f;
 	constexpr float kShoreDepthBlendRangeUnitsMax = 20.0f;
 	constexpr float kShallowSurfaceDepthRangeUnitsMin = 16.0f;
 	constexpr float kShallowSurfaceDepthRangeUnitsMax = 256.0f;
-	constexpr float kShallowFallbackMaxDistanceMin = 0.0f;
-	constexpr float kShallowFallbackMaxDistanceMax = kWorldCellSize * 16.0f;
 	// Increment when Unified Water's generated flowmap or cache contract changes.
 	constexpr char kUnifiedWaterDataRevision[] = "UnifiedWaterDataRevision=1";
 
@@ -104,77 +92,49 @@ namespace
 		EraseEntry(entries, it);
 	}
 
-	float ClampFiniteOrDefault(float a_value, float a_min, float a_max, float a_default)
-	{
-		if (!std::isfinite(a_value))
-			return a_default;
-
-		return std::clamp(a_value, a_min, a_max);
-	}
-
 	void SanitizeSettings(UnifiedWater::Settings& a_settings)
 	{
 		const UnifiedWater::Settings defaults{};
-		a_settings.WaterTintColor.x = ClampFiniteOrDefault(
+		a_settings.WaterTintColor.x = Util::ClampFinite(
 			a_settings.WaterTintColor.x,
 			kWaterTintColorMin,
 			kWaterTintColorMax,
 			defaults.WaterTintColor.x);
-		a_settings.WaterTintColor.y = ClampFiniteOrDefault(
+		a_settings.WaterTintColor.y = Util::ClampFinite(
 			a_settings.WaterTintColor.y,
 			kWaterTintColorMin,
 			kWaterTintColorMax,
 			defaults.WaterTintColor.y);
-		a_settings.WaterTintColor.z = ClampFiniteOrDefault(
+		a_settings.WaterTintColor.z = Util::ClampFinite(
 			a_settings.WaterTintColor.z,
 			kWaterTintColorMin,
 			kWaterTintColorMax,
 			defaults.WaterTintColor.z);
-		a_settings.WaterTintStrength = ClampFiniteOrDefault(
+		a_settings.WaterTintStrength = Util::ClampFinite(
 			a_settings.WaterTintStrength,
 			kWaterTintStrengthMin,
 			kWaterTintStrengthMax,
 			defaults.WaterTintStrength);
-		a_settings.ShallowFallbackStrength = ClampFiniteOrDefault(
-			a_settings.ShallowFallbackStrength,
-			kShallowFallbackStrengthMin,
-			kShallowFallbackStrengthMax,
-			defaults.ShallowFallbackStrength);
-		a_settings.DeepConnectionProbeReachUnits = ClampFiniteOrDefault(
-			a_settings.DeepConnectionProbeReachUnits,
-			kDeepConnectionProbeReachUnitsMin,
-			kDeepConnectionProbeReachUnitsMax,
-			defaults.DeepConnectionProbeReachUnits);
-		a_settings.DeepContextDepthUnits = ClampFiniteOrDefault(
-			a_settings.DeepContextDepthUnits,
-			kDeepContextDepthUnitsMin,
-			kDeepContextDepthUnitsMax,
-			defaults.DeepContextDepthUnits);
-		a_settings.DeepContextTransitionUnits = ClampFiniteOrDefault(
-			a_settings.DeepContextTransitionUnits,
-			kDeepContextTransitionUnitsMin,
-			kDeepContextTransitionUnitsMax,
-			defaults.DeepContextTransitionUnits);
-		a_settings.ShoreContactMinFadePixels = ClampFiniteOrDefault(
+		a_settings.ShallowWaterStrength = Util::ClampFinite(
+			a_settings.ShallowWaterStrength,
+			kShallowWaterStrengthMin,
+			kShallowWaterStrengthMax,
+			defaults.ShallowWaterStrength);
+		a_settings.ShoreContactMinFadePixels = Util::ClampFinite(
 			a_settings.ShoreContactMinFadePixels,
 			kShoreContactMinFadePixelsMin,
 			kShoreContactMinFadePixelsMax,
 			defaults.ShoreContactMinFadePixels);
-		a_settings.ShoreDepthBlendRangeUnits = ClampFiniteOrDefault(
+		a_settings.ShoreDepthBlendRangeUnits = Util::ClampFinite(
 			a_settings.ShoreDepthBlendRangeUnits,
 			kShoreDepthBlendRangeUnitsMin,
 			kShoreDepthBlendRangeUnitsMax,
 			defaults.ShoreDepthBlendRangeUnits);
-		a_settings.ShallowSurfaceDepthRangeUnits = ClampFiniteOrDefault(
+		a_settings.ShallowSurfaceDepthRangeUnits = Util::ClampFinite(
 			a_settings.ShallowSurfaceDepthRangeUnits,
 			kShallowSurfaceDepthRangeUnitsMin,
 			kShallowSurfaceDepthRangeUnitsMax,
 			defaults.ShallowSurfaceDepthRangeUnits);
-		a_settings.ShallowFallbackMaxDistance = ClampFiniteOrDefault(
-			a_settings.ShallowFallbackMaxDistance,
-			kShallowFallbackMaxDistanceMin,
-			kShallowFallbackMaxDistanceMax,
-			defaults.ShallowFallbackMaxDistance);
 	}
 
 	void DrawWaterTintSettings(UnifiedWater::Settings& a_settings)
@@ -432,46 +392,17 @@ void UnifiedWater::TryCompleteDeferredChildWorldspaceCull(RE::TES* tes)
 
 void UnifiedWater::LoadSettings(json& o_json)
 {
-	settings = o_json;
-	const auto loadedModelVersion = o_json.value("SurfaceVisibilityModelVersion", 0u);
-	if (loadedModelVersion != kSurfaceVisibilityModelVersion) {
-		const Settings defaults{};
-
-		if (loadedModelVersion < 11) {
-			// The former model selected between separate shallow and deep edge
-			// curves. Start the replacement single curve at its balanced default
-			// instead of reinterpreting either legacy value.
-			settings.ShoreDepthBlendRangeUnits = defaults.ShoreDepthBlendRangeUnits;
-		}
-
-		if (loadedModelVersion < 9) {
-			// Earlier appearance thresholds are not geometric water-depth units.
-			settings.DeepConnectionProbeReachUnits = defaults.DeepConnectionProbeReachUnits;
-			settings.DeepContextDepthUnits = defaults.DeepContextDepthUnits;
-			settings.DeepContextTransitionUnits = defaults.DeepContextTransitionUnits;
-		}
-
-		if (loadedModelVersion < 7) {
-			// The replacement is a screen-space minimum contact fade, so never
-			// reinterpret the old view-dependent coverage value.
-			settings.ShoreContactMinFadePixels = defaults.ShoreContactMinFadePixels;
-		}
-
-		if (loadedModelVersion < 6) {
-			// Preserve useful legacy strength/distance intent while switching to
-			// the native-first shallow fallback model.
-			settings.ShallowFallbackStrength = o_json.value(
-				"DistantDepthFadeFarStrength",
-				defaults.ShallowFallbackStrength);
-			settings.ShallowFallbackMaxDistance = o_json.value(
-				"ShoreConfirmationMaxDistance",
-				o_json.value(
-					"ShoreConfirmationCullDistance",
-					defaults.ShallowFallbackMaxDistance));
-		}
-	}
-	settings.SurfaceVisibilityModelVersion = kSurfaceVisibilityModelVersion;
-	SanitizeSettings(settings);
+	auto migrated = o_json;
+	UnifiedWaterSettingsMigration::MigrateShallowSurface(migrated);
+	Settings candidate = migrated;
+	const auto loadedModelVersion = migrated.value("SurfaceVisibilityModelVersion", 0u);
+	if (loadedModelVersion < 11)
+		candidate.ShoreDepthBlendRangeUnits = Settings{}.ShoreDepthBlendRangeUnits;
+	if (loadedModelVersion < 7)
+		candidate.ShoreContactMinFadePixels = Settings{}.ShoreContactMinFadePixels;
+	candidate.SurfaceVisibilityModelVersion = kSurfaceVisibilityModelVersion;
+	SanitizeSettings(candidate);
+	settings = candidate;
 }
 
 void UnifiedWater::SaveSettings(json& o_json)
@@ -488,167 +419,39 @@ void UnifiedWater::RestoreDefaultSettings()
 
 void UnifiedWater::DrawSettings()
 {
-	MenuUI::SettingsPage page("UnifiedWater", {
-												  { "look", "Look", "Choose water colour and surface appearance.", "Water colour and surface", true, true, "Shape water and shores" },
-												  { "shore", "Shore", "Refine where shallow water meets the shore.", "Shallow-water transitions", true, true, nullptr, nullptr, nullptr, !settings.UseOpenShadersDepthBehaviour },
-												  { "depth", "Depth", "Refine water depth and surface separation.", "Depth and surface separation", true, true, "Refine water depth" },
-											  });
-
+	MenuUI::SettingsPage page("UnifiedWater", { { "look", "Look", "Choose water colour and surface appearance.", "Water colour and surface", true, true, "Shape water and shores" },
+												  { "shore", "Shore", "Refine where shallow water meets the shore.", "Shallow-water transitions", true, true } });
 	SanitizeSettings(settings);
-
 	if (page.Is("look")) {
 		MenuUI::SectionHeading("Water appearance", "Use Enabled in the header to switch optimized meshes. Mesh changes apply after a location change or restart.");
 		DrawWaterTintSettings(settings);
-
-		ImGui::Spacing();
 	}
 	if (page.Is("shore")) {
-		if (settings.UseOpenShadersDepthBehaviour) {
-			MenuUI::PageNotice("Shore tuning is inactive while Open Shaders depth behaviour is enabled.", MenuUI::NoticeKind::Unavailable,
-				"Your shore values are preserved. In Dev Tools > Logging, select Debug logging, then turn off Use Open Shaders Depth Behaviour in Unified Water > Depth.");
-			if (globals::state && globals::state->GetLogLevel() == spdlog::level::debug && ImGui::Button("Open Depth"))
-				MenuUI::SettingsPage::Select("UnifiedWater", "depth");
-		}
-		ImGui::BeginDisabled(settings.UseOpenShadersDepthBehaviour);
-		MenuUI::SectionHeading("Shore Contact");
+		MenuUI::SectionHeading("Shallow water");
+		Util::Widgets::SliderFloat("Shallow Water Strength", &settings.ShallowWaterStrength,
+			kShallowWaterStrengthMin, kShallowWaterStrengthMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted("Makes shallow, clear streams easier to see against their beds. 0 disables the adjustment. Water using painted vertex-alpha depth retains its native appearance.");
 
-		Util::Widgets::SliderFloat(
-			"Edge Fade Depth",
-			&settings.ShoreDepthBlendRangeUnits,
-			kShoreDepthBlendRangeUnitsMin,
-			kShoreDepthBlendRangeUnitsMax,
-			"%.1f units",
-			ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text(
-				"Depth over which the shallow-water surface gradually becomes visible near the shore. Higher values soften the transition; 0 removes this depth-based fade.");
-		}
-
-		Util::Widgets::SliderFloat(
-			"Shallow Fallback Max Distance",
-			&settings.ShallowFallbackMaxDistance,
-			kShallowFallbackMaxDistanceMin,
-			kShallowFallbackMaxDistanceMax,
-			"%.0f units",
-			ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text(
-				"How far away the shallow-water visibility adjustment applies. Lower values save work; 0 disables it everywhere.");
-		}
-
-		ImGui::EndDisabled();
-	}
-
-	ImGui::Spacing();
-
-	if (page.Is("depth")) {
-		if (settings.UseOpenShadersDepthBehaviour)
-			MenuUI::PageNotice("Shallow-water adjustment is inactive while Open Shaders depth behaviour is enabled.", MenuUI::NoticeKind::Unavailable,
-				"To change this diagnostic option, select Debug logging in Dev Tools > Logging. Your shallow-water values are preserved.");
-		if (globals::state && globals::state->GetLogLevel() == spdlog::level::debug) {
-			Util::Widgets::Checkbox("Use Open Shaders Depth Behaviour", &settings.UseOpenShadersDepthBehaviour);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text(
-					"On: uses Open Shaders water blending. Off: adds CSX's shallow-water visibility adjustment, helping distinguish clear streams from their beds. Your shore settings are kept.");
-			}
-		}
-
-		ImGui::BeginDisabled(settings.UseOpenShadersDepthBehaviour);
-		Util::Widgets::SliderFloat(
-			"Shallow Fallback Strength",
-			&settings.ShallowFallbackStrength,
-			kShallowFallbackStrengthMin,
-			kShallowFallbackStrengthMax,
-			"%.2f",
-			ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::Text(
-				"Makes very shallow, clear water easier to see against the riverbed. Higher values strengthen the surface; 0 removes this adjustment.");
-		}
-		ImGui::EndDisabled();
+		Util::Widgets::SliderFloat("Edge Fade Depth", &settings.ShoreDepthBlendRangeUnits,
+			kShoreDepthBlendRangeUnitsMin, kShoreDepthBlendRangeUnitsMax, "%.1f units", ImGuiSliderFlags_AlwaysClamp);
+		if (auto _tt = Util::HoverTooltipWrapper())
+			ImGui::TextUnformatted("Depth over which the shallow-water surface gradually becomes visible near the shore. Higher values soften the transition.");
 
 		if (globals::state && globals::state->IsDeveloperMode()) {
-			ImGui::Spacing();
-			ImGui::BeginDisabled(settings.UseOpenShadersDepthBehaviour);
-
-			MenuUI::SectionHeading("Deep Water Protection");
-
-			Util::Widgets::SliderFloat(
-				"Connection Search Reach",
-				&settings.DeepConnectionProbeReachUnits,
-				kDeepConnectionProbeReachUnitsMin,
-				kDeepConnectionProbeReachUnitsMax,
-				"%.0f units",
-				ImGuiSliderFlags_AlwaysClamp);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text(
-					"Search distance toward deeper terrain at half/full reach. Increase for broad shallow banks; 0 disables connected-depth protection.");
-			}
-
-			Util::Widgets::SliderFloat(
-				"Deep Context Depth",
-				&settings.DeepContextDepthUnits,
-				kDeepContextDepthUnitsMin,
-				kDeepContextDepthUnitsMax,
-				"%.0f units",
-				ImGuiSliderFlags_AlwaysClamp);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text(
-					"Depth normal to the water plane where connected medium/deep channels get full native/Open protection. Keep above Shallow Surface Depth so shallow streams retain their fallback.");
-			}
-
-			Util::Widgets::SliderFloat(
-				"Deep Context Transition",
-				&settings.DeepContextTransitionUnits,
-				kDeepContextTransitionUnitsMin,
-				kDeepContextTransitionUnitsMax,
-				"%.0f units",
-				ImGuiSliderFlags_AlwaysClamp);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text(
-					"Depth fade below Deep Context Depth for connected-water protection. Higher softens the handoff; minimum sharpens it.");
-			}
-
-			ImGui::Spacing();
-			MenuUI::SectionHeading("Depth Separation");
-
-			Util::Widgets::SliderFloat(
-				"Shallow Surface Depth",
-				&settings.ShallowSurfaceDepthRangeUnits,
-				kShallowSurfaceDepthRangeUnitsMin,
-				kShallowSurfaceDepthRangeUnitsMax,
-				"%.0f units",
-				ImGuiSliderFlags_AlwaysClamp);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text(
-					"Depth normal to the water plane where the shallow cue disappears. Lower if it reaches medium-depth water; raise only if shallow streams still lose their surface.");
-			}
-
-			ImGui::Spacing();
-			MenuUI::SectionHeading("Shore Contact",
-				"Up to two bounded connection reads run only for unresolved shallow pixels inside the fallback distance. "
-				"Native/Open remains the base. Pixels outside the shallow range, disabled or distance-culled skip connected-depth reads.");
-
-			Util::Widgets::SliderFloat(
-				"Minimum Edge Fade Width",
-				&settings.ShoreContactMinFadePixels,
-				kShoreContactMinFadePixelsMin,
-				kShoreContactMinFadePixelsMax,
-				"%.1f px",
-				ImGuiSliderFlags_AlwaysClamp);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text(
-					"Minimum screen-space width of the terrain-contact fade. Prevents subpixel seams without extra samples. 0 uses only Edge Fade Depth.");
-			}
-
-			ImGui::EndDisabled();
-			ImGui::Spacing();
+			Util::Widgets::SliderFloat("Shallow Surface Depth", &settings.ShallowSurfaceDepthRangeUnits,
+				kShallowSurfaceDepthRangeUnitsMin, kShallowSurfaceDepthRangeUnitsMax, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted("Depth where the shallow-water adjustment smoothly disappears.");
+			Util::Widgets::SliderFloat("Minimum Edge Fade Width", &settings.ShoreContactMinFadePixels,
+				kShoreContactMinFadePixelsMin, kShoreContactMinFadePixelsMax, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted("Minimum screen-space width of the shore fade on steep banks. 0 uses only Edge Fade Depth.");
 
 			if (ImGui::Button("Regenerate Flowmap") && flowmap) {
 				if (flowmap->RegenerateAndLoadFlowmap())
 					SetFlowmapTex();
 			}
-
 			if (ImGui::Button("Regenerate Caches") && waterCache)
 				waterCache->RegenerateCaches();
 		}
@@ -659,20 +462,14 @@ UnifiedWater::CommonBufferData UnifiedWater::GetCommonBufferData() const
 {
 	auto sanitizedSettings = settings;
 	SanitizeSettings(sanitizedSettings);
-
-	CommonBufferData data{};
-	const float depthBehaviourScale = sanitizedSettings.UseOpenShadersDepthBehaviour ? 0.0f : 1.0f;
-	data.ShallowFallbackStrength = sanitizedSettings.ShallowFallbackStrength * depthBehaviourScale;
-	data.DeepConnectionProbeReachUnits = sanitizedSettings.DeepConnectionProbeReachUnits;
-	data.DeepContextDepthUnits = sanitizedSettings.DeepContextDepthUnits;
-	data.ShoreContactMinFadePixels = sanitizedSettings.ShoreContactMinFadePixels;
-	data.WaterTintColor = sanitizedSettings.WaterTintColor;
-	data.WaterTintStrength = sanitizedSettings.WaterTintStrength;
-	data.ShoreDepthBlendRangeUnits = sanitizedSettings.ShoreDepthBlendRangeUnits;
-	data.ShallowSurfaceDepthRangeUnits = sanitizedSettings.ShallowSurfaceDepthRangeUnits;
-	data.ShallowFallbackMaxDistance = sanitizedSettings.ShallowFallbackMaxDistance;
-	data.DeepContextTransitionUnits = sanitizedSettings.DeepContextTransitionUnits;
-	return data;
+	return {
+		sanitizedSettings.ShallowWaterStrength,
+		sanitizedSettings.ShoreContactMinFadePixels,
+		sanitizedSettings.ShoreDepthBlendRangeUnits,
+		sanitizedSettings.ShallowSurfaceDepthRangeUnits,
+		sanitizedSettings.WaterTintColor,
+		sanitizedSettings.WaterTintStrength
+	};
 }
 
 Feature::SettingsHeaderStatus UnifiedWater::GetSettingsHeaderStatus() const

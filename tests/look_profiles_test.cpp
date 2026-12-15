@@ -192,6 +192,21 @@ void CheckPartialBaselines(const std::filesystem::path& root)
 }
 #include "look_profile_persistence_test.h"
 
+void CheckWaterMigration(const std::filesystem::path& root)
+{
+	const Json schemas{ { "UnifiedWater", { { "ShallowWaterStrength", 1.0 }, { "WaterTintStrength", 0.0 } } } };
+	const Json legacy{ { "ShallowFallbackStrength", .35 }, { "DeepConnectionProbeReachUnits", 768.0 } };
+	Save(root / "WaterMigration" / "Baseline" / "UnifiedWater.json", legacy);
+	Save(root / "WaterMigration" / "TimeOfDay" / "Day" / "UnifiedWater.json", legacy);
+	const auto pack = ReadLookPack(root, "WaterMigration", schemas);
+	Require(pack.IsCompatible() && pack.baseline.at("UnifiedWater").at("ShallowWaterStrength") == .35 &&
+				pack.scenes.at("TimeOfDay/Day").at("UnifiedWater").at("ShallowWaterStrength") == .35,
+		"Legacy water strength survives baseline and scene schema validation");
+	const auto personal = AvailableEdits(Json{ { "edits", { { "UnifiedWater", legacy } } } }, schemas);
+	Require(personal.at("UnifiedWater") == Json{ { "ShallowWaterStrength", .35 } },
+		"Legacy personal water edits retain their value and retire unused probes");
+}
+
 int main()
 try {
 	_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
@@ -209,6 +224,7 @@ try {
 	} cleanup{ root };
 	std::filesystem::create_directories(root);
 	CheckBaselineCompatibility(root);
+	CheckWaterMigration(root);
 	CheckPartialBaselines(root);
 	{
 		Upscaling::Settings settings;

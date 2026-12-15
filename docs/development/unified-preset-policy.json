@@ -15,16 +15,17 @@
     "tierOrder": ["Performance", "Balanced", "Quality"],
     "baseTemplate": {
         "path": "docs/development/unified-preset-templates/Base.SettingsUser.json",
-        "sha256": "D4199D0CC0A13C39231E2D578A153299DF640D3566FBEA4064C126BCD0492D20"
+        "sha256": "720C779D60CCE6E0CA5C5B0B2750FEA58BAA69ABB851F46A539A034221B8991D"
     },
     "runtimeSettingsContract": {
-        "revision": 40,
-        "sourceTreeSha256": "678918A80244DFC5A93C2810660EA59A108C5F073A045FA22C504162CB9B059F",
+        "revision": 41,
+        "sourceTreeSha256": "B3245DA51C16F38C82680B398D5B79CF705E8DD342EB7C87657A8F30B9CF1D26",
         "inventory": {
             "fixedSources": [
                 "src/Api/FeatureDevBenchBridge.cpp",
                 "src/Feature.cpp",
                 "src/Feature.h",
+                "src/Features/UnifiedWaterSettingsMigration.h",
                 "src/FeatureSettingsScope.h",
                 "src/Features/AdaptiveBalanceAppearance.h",
                 "src/Features/AdaptiveBalanceDepthOfField.cpp",
@@ -177,6 +178,7 @@
             "src/Features/TextureStreaming/Settings.h",
             "src/Features/UnifiedWater.cpp",
             "src/Features/UnifiedWater.h",
+            "src/Features/UnifiedWaterSettingsMigration.h",
             "src/Features/Upscaling.cpp",
             "src/Features/Upscaling.h",
             "src/Features/Upscaling/FoveatedMaskCalibration.h",
@@ -470,7 +472,6 @@
         },
         { "path": ["Unified Water", "WaterTintStrength"], "value": 0.0 },
         { "path": ["Unified Water", "ShoreDepthBlendRangeUnits"], "value": 15.0 },
-        { "path": ["Unified Water", "ShallowFallbackMaxDistance"], "value": 26000.0 },
         { "path": ["Screen Space GI", "AOInteriorsOnly"], "value": true },
         { "path": ["Screen Space GI", "ResourceProfile"], "value": 1 },
         { "path": ["Screen Space GI", "EnableGI"], "value": false },
@@ -741,7 +742,6 @@
         },
         { "path": ["Unified Water", "WaterTintStrength"], "value": 0.0 },
         { "path": ["Unified Water", "ShoreDepthBlendRangeUnits"], "value": 15.0 },
-        { "path": ["Unified Water", "ShallowFallbackMaxDistance"], "value": 26000.0 },
         { "path": ["Screen Space GI", "EnableGI"], "value": false },
         { "path": ["Screen Space GI", "EnableExperimentalSpecularGI"], "value": false },
         { "path": ["Screen Space GI", "EnableVanillaSSAO"], "value": false },

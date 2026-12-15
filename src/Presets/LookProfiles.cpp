@@ -6,6 +6,7 @@
 #include "Feature.h"
 #include "Features/AdaptiveBrightness.h"
 #include "Features/ScreenSpaceGI.h"
+#include "Features/UnifiedWaterSettingsMigration.h"
 #include "Features/Upscaling.h"
 #include "Globals.h"
 #include "Menu.h"
@@ -48,14 +49,16 @@ namespace Presets
 				throw std::runtime_error("Invalid personal Visuals profile");
 			Json result = Json::object();
 			for (const auto* key : { "edits", "manualEdits" }) {
-				const auto edits = personal.value(key, Json::object());
+				auto edits = personal.value(key, Json::object());
 				if (!edits.is_object())
 					throw std::runtime_error("Invalid personal Visuals edits");
-				for (const auto& [feature, values] : edits.items()) {
+				for (auto& [feature, values] : edits.items()) {
 					if (!values.is_object())
 						throw std::runtime_error("Invalid personal edits for " + feature);
 					if (!schemas.contains(feature) || schemas.at(feature).empty())
 						continue;
+					if (feature == "UnifiedWater")
+						UnifiedWaterSettingsMigration::MigrateShallowSurface(values);
 					std::string error;
 					if (!ValidatePatch(values, schemas.at(feature), error, "/" + feature))
 						throw std::runtime_error(error);

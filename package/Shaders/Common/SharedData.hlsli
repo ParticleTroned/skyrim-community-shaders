@@ -493,16 +493,12 @@ namespace SharedData
 
 	struct UnifiedWaterSettings
 	{
-		float ShallowFallbackStrength;
-		float DeepConnectionProbeReachUnits;
-		float DeepContextDepthUnits;
+		float ShallowWaterStrength;
 		float ShoreContactMinFadePixels;
-		float3 WaterTintColor;
-		float WaterTintStrength;
 		float ShoreDepthBlendRangeUnits;
 		float ShallowSurfaceDepthRangeUnits;
-		float ShallowFallbackMaxDistance;
-		float DeepContextTransitionUnits;
+		float3 WaterTintColor;
+		float WaterTintStrength;
 	};
 
 	struct WaterAppearanceSettings

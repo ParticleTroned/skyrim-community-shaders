@@ -509,3 +509,12 @@ CSX does not embed its transport, orchestration or polling.
 
 For stutter-journal CPU phases and offline WPR stack joins, see
 [profiler stack correlation](profiler-stack-correlation.md).
+
+The menu DevBench action `set_shallow_water_strength` accepts a finite
+`shallowWaterStrength` from 0 to 1 and stages the Unified Water shallow-stream blend.
+Read it through the feature API `settings` action with
+`featureShortName: "UnifiedWater"`; persist it through `feature_settings`
+with `feature: "UnifiedWater"` and `settingsOperation: "save"`. The control
+uses refraction depth, rounded shore/depth fades and no neighbouring depth
+search. Vertex-alpha-depth materials retain their native blend. Legacy
+shallow strength and explicit off settings migrate when loaded.

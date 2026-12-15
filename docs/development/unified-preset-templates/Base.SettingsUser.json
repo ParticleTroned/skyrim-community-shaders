@@ -2173,16 +2173,11 @@
     "enableMeshSupport": 1
   },
   "Unified Water": {
-    "DeepConnectionProbeReachUnits": 768.0,
-    "DeepContextDepthUnits": 192.0,
-    "DeepContextTransitionUnits": 128.0,
-    "ShallowFallbackMaxDistance": 26000.0,
-    "ShallowFallbackStrength": 1.0,
+    "ShallowWaterStrength": 1.0,
     "ShallowSurfaceDepthRangeUnits": 256.0,
     "ShoreContactMinFadePixels": 2.0,
     "ShoreDepthBlendRangeUnits": 15.0,
-    "SurfaceVisibilityModelVersion": 11,
-    "UseOpenShadersDepthBehaviour": false,
+    "SurfaceVisibilityModelVersion": 12,
     "UseOptimisedMeshes": true,
     "WaterTintColor": [
       0.0,

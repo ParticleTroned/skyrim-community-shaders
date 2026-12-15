@@ -3,6 +3,7 @@
 #include "Features/AdaptiveBalanceDepthOfFieldSettingsPolicy.h"
 #include "Features/AdaptiveBalanceGodraySettings.h"
 #include "Features/Bloom.h"
+#include "Features/UnifiedWaterSettingsMigration.h"
 #include "Features/WaterAppearanceMigration.h"
 
 #include <algorithm>
@@ -263,10 +264,11 @@ namespace
 		if (unifiedWaterIt == a_layer.end() || !unifiedWaterIt->is_object())
 			return false;
 
+		const bool migratedSurface = UnifiedWaterSettingsMigration::MigrateShallowSurface(*unifiedWaterIt);
 		if (!WaterAppearanceMigration::ContainsAnyKey(
 				*unifiedWaterIt,
 				SettingsMigrations::kLegacyUnifiedWaterAppearanceKeys))
-			return false;
+			return migratedSurface;
 
 		auto adaptiveIt = a_layer.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
 		if (adaptiveIt == a_layer.end()) {

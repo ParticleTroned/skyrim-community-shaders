@@ -57,6 +57,10 @@ _FEATURE_PREFIX = re.compile(r"^features/[^/]+/Shaders/(.+)$")
 
 # Changes that invalidate the dependency-graph assumption and force a full run.
 _FULL_TRIGGERS = (
+    re.compile(r"^tools/(?:shader_cache_compile|shader_compile_policy|validate_changed_shaders)\.py$"),
+    re.compile(r"^tools/(?:build-shader-cache\.py|shader-cache-requirements\.txt)$"),
+    re.compile(r"^\.github/workflows/_shared-build\.yaml$"),
+    re.compile(r"^\.github/actions/prepare-shaders/"),
     re.compile(r"^\.github/configs/(?:shader-validation|runtime-)[^/]*\.yaml$"),
     re.compile(r"^\.github/configs/generate-shader-configs\.ps1$"),
     re.compile(r"^CMakeLists\.txt$"),

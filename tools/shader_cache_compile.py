@@ -13,6 +13,7 @@ from shader_compile_policy import skips_optimization
 
 _compile_shader = compiler.compile_shader
 _validate_shader_inputs = compiler.validate_shader_inputs
+_process_single_warning = compiler.process_single_warning
 _compile_signature = inspect.signature(_compile_shader)
 
 
@@ -86,6 +87,17 @@ def compile_lighting(values):
     return compile_runtime(values, skip_optimization=True)
 
 
+def process_single_warning(line, result, baseline_warnings, suppress_warnings,
+                           all_warnings, new_warnings_dict, suppressed_warnings_count):
+    """Accept FXC's early-return diagnostic only for successful /Od Lighting PS."""
+    if (result.get("success") and "/Od" in result.get("cmd", ())
+            and skips_optimization(result["file"], result["type"])):
+        # Optimized validation still checks X4000; retain the raw compiler log.
+        suppress_warnings = [*suppress_warnings, "x4000"]
+    return _process_single_warning(line, result, baseline_warnings, suppress_warnings,
+                                   all_warnings, new_warnings_dict, suppressed_warnings_count)
+
+
 def validate_shader_inputs(fxc_path, shader_file, output_dir, defines, shader_dir):
     # Validate empty definitions as bare names; all other upstream checks remain.
     validation_defines = [value[:-2] if value.endswith("= ") else value for value in defines]
@@ -112,6 +124,7 @@ def compile_shader(fxc_path, shader_file, shader_type, entry, defines, *args, **
 def main() -> int:
     compiler.validate_shader_inputs = validate_shader_inputs
     compiler.compile_shader = compile_shader
+    compiler.process_single_warning = process_single_warning
     return compiler.main()
 
 

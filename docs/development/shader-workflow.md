@@ -118,6 +118,25 @@ Observing an estimate never schedules compilation or writes timing history.
 
 ## Verifying refactors
 
+Lighting pixel shaders use FXC's `/Od` policy in production. Conditional
+early returns can produce X4000 even when every source path assigns the
+return value. Handle this diagnostic in build validation rather than
+rewriting shader control flow solely to silence it. The cache compiler
+accepts X4000 only for successful `/Od` Lighting pixel compilations, keeps
+raw diagnostics, and rejects new warnings except the established X1519
+allowance and config baselines. Other shader families retain their existing
+optimization policy and warning baselines.
+
+Release shader validation separately checks Lighting pixel shaders with
+`/O3`, debug defines stripped, no warning baselines, and zero accepted X4000
+warnings. Other workflow callers can opt in with
+`optimized-lighting-validation`; normal PR checks retain their compile cost.
+This follows the build-validation approach in
+[Open Shaders](https://github.com/alandtse/open-shaders/commit/6a769d60f4ebc3c314454a3fe36c354e92217c9a).
+The validation outputs do not replace production cache outputs or change
+runtime compiler flags. The native-backed compile identity suite checks
+both modes across representative material, runtime and depth permutations.
+
 `tools/verify-shader-refactor.ps1` (bash wrapper: `tools/verify-shader-refactor.sh`)
 compiles a shader from a base git ref and from the working tree across the `VR`
 x `HDR_OUTPUT` permutations, then compares the compiled DXBC bytecode. The base

@@ -32,6 +32,45 @@ RUNTIME_TEST = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 and not sys.
 
 
 class ShaderCompileIdentityTests(unittest.TestCase):
+    def test_warning_policy_is_limited_to_successful_unoptimized_lighting_pixels(self) -> None:
+        log = "helper.hlsli(3,4): warning X4000: potentially uninitialized return\n"
+        for source, stage, flags, success, suppressed in (
+            ("Lighting.hlsl", "PSHADER", ["/Od"], True, 1),
+            ("Lighting.hlsl", "PSHADER", ["/O3"], True, 0),
+            ("Lighting.hlsl", "PSHADER", [], True, 0),
+            ("Lighting.hlsl", "PSHADER", ["/Od"], False, 0),
+            ("Lighting.hlsl", "VSHADER", ["/Od"], True, 0),
+            ("Effect.hlsl", "PSHADER", ["/Od"], True, 0),
+        ):
+            result = dict(file=source, type=stage, entry="main:1", cmd=flags, success=success, log=log)
+            with self.subTest(source=source, stage=stage, flags=flags, success=success), \
+                 mock.patch.object(compiler_adapter.compiler, "process_single_warning", compiler_adapter.process_single_warning):
+                new, all_warnings, errors, count = compiler_adapter.compiler.process_warnings_and_errors([result], {}, [], {})
+                self.assertEqual(count, suppressed)
+                self.assertEqual(len(new), 1 - suppressed)
+                self.assertEqual(len(all_warnings), 1 - suppressed)
+                self.assertFalse(errors)
+                self.assertEqual(result["log"], log)
+
+    def test_warning_policy_retains_errors_and_unexpected_warnings(self) -> None:
+        log = ("helper.hlsli(3,4): warning X4000: potentially uninitialized return\n"
+               "helper.hlsli(4,4): warning X3206: implicit truncation\n"
+               "helper.hlsli(5,4): error X3000: syntax error\n")
+        result = dict(file="Lighting.hlsl", type="PSHADER", entry="main:1", cmd=["/Od"], success=False, log=log)
+        with mock.patch.object(compiler_adapter.compiler, "process_single_warning", compiler_adapter.process_single_warning):
+            new, _, errors, count = compiler_adapter.compiler.process_warnings_and_errors([result], {}, [], {})
+        self.assertEqual({warning["code"] for warning in new}, {"X4000", "X3206"})
+        self.assertTrue(errors)
+        self.assertEqual(count, 0)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["log"], log)
+        result.update(success=True, log=log.split("helper.hlsli(5,4)")[0])
+        with mock.patch.object(compiler_adapter.compiler, "process_single_warning", compiler_adapter.process_single_warning):
+            new, _, errors, count = compiler_adapter.compiler.process_warnings_and_errors([result], {}, [], {})
+        self.assertEqual({warning["code"] for warning in new}, {"X3206"})
+        self.assertFalse(errors)
+        self.assertEqual(count, 1)
+
     def test_lighting_policy_preserves_other_families_and_overrides(self) -> None:
         for source in ("Lighting.hlsl", "Effect.hlsl", "Grass.hlsl", "LightingExtra.hlsl"):
             for stage in ("PSHADER", "VSHADER", "CSHADER"):
@@ -721,6 +760,51 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                     write_manifest(root, root, "", manifest, compile_tasks=tasks)
             self.assertEqual(manifest.read_text(), "previous manifest")
             self.assertEqual({path.name for path in root.iterdir()}, {"Grass", "Grass.hlsl", "Manifest.json"})
+
+    @unittest.skipUnless(RUNTIME_TEST, "pass shader_compile_identity_test.exe for compiler parity")
+    def test_lighting_helpers_validate_with_runtime_and_optimized_flags(self) -> None:
+        # These material paths exercise early-return helpers under Lighting's /Od policy.
+        descriptors = {"13000001", "13000019", "4000001", "6000001", "C000019", "41000011"}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            stage = root / "Shaders"
+            BUILDER.stage_merged_shaders(REPO, stage)
+            filtered = BUILDER.filter_profile_defines(
+                BUILDER.configs_for(REPO)["VR"], root / "VR.yaml", yaml,
+                BUILDER.SHIPPED_CACHE_PROFILE, feature_states={"DetailMaps": True},
+                additional_excluded_defines=frozenset({"HORIZON_FIX"}),
+            )
+            tasks = [task for task in parse_shader_configs(str(filtered))
+                     if task[0] == "Lighting.hlsl" and task[1] == "PSHADER"
+                     and task[2].rsplit(":", 1)[-1] in descriptors]
+            self.assertEqual({task[2].rsplit(":", 1)[-1] for task in tasks}, descriptors)
+            fxc = BUILDER.locate_fxc(None)
+            for vr, reverse_z in product((False, True), repeat=2):
+                output = root / f"output-{vr}-{reverse_z}"
+                output.mkdir()
+                for source, kind, entry, defines in tasks:
+                    macros = [define for define in defines if vr or define.partition("=")[0] != "VR"]
+                    if reverse_z:
+                        macros.append("REVERSE_Z=")
+                    with self.subTest(vr=vr, reverse_z=reverse_z, entry=entry):
+                        result = compiler_adapter.compile_shader(
+                            fxc, source, kind, entry, macros, str(output), str(stage), optimization_level="3")
+                        self.assertTrue(result["success"], result["log"])
+                        self.assertIn("/Od", result["cmd"])
+                        with mock.patch.object(compiler_adapter.compiler, "process_single_warning", compiler_adapter.process_single_warning):
+                            new, _, errors, _ = compiler_adapter.compiler.process_warnings_and_errors([result], {}, ["X1519"], {})
+                        self.assertFalse(new, result["log"])
+                        self.assertFalse(errors, result["log"])
+                        with mock.patch.object(compiler_adapter.compiler, "validate_shader_inputs", compiler_adapter.validate_shader_inputs):
+                            optimized = compiler_adapter.compile_shader(
+                                fxc, source, kind, entry, macros, str(output), str(stage),
+                                optimization_level="3", strip_debug_defines=True)
+                        self.assertTrue(optimized["success"], optimized["log"])
+                        self.assertIn("/O3", optimized["cmd"])
+                        self.assertNotIn("/Od", optimized["cmd"])
+                        new, _, errors, _ = compiler_adapter.compiler.process_warnings_and_errors([optimized], {}, ["X1519"], {})
+                        self.assertFalse(new, optimized["log"])
+                        self.assertFalse(errors, optimized["log"])
 
     @unittest.skipUnless(RUNTIME_TEST, "pass shader_compile_identity_test.exe for compiler parity")
     def test_fxc_empty_macros_match_runtime_bytecode(self) -> None:

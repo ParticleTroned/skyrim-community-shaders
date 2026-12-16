@@ -25,6 +25,13 @@ class ValidateChangedShadersTests(unittest.TestCase):
             ".github/configs/runtime-upscaling-compute-shaders.yaml",
             ".github/configs/runtime-foveated-compute-shaders-vr.yaml",
             ".github/configs/generate-shader-configs.ps1",
+            "tools/shader_cache_compile.py",
+            "tools/shader_compile_policy.py",
+            "tools/validate_changed_shaders.py",
+            "tools/build-shader-cache.py",
+            "tools/shader-cache-requirements.txt",
+            ".github/workflows/_shared-build.yaml",
+            ".github/actions/prepare-shaders/action.yml",
         ]
         for config in configs:
             self.assertTrue((ROOT / config).is_file(), config)

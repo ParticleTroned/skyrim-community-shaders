@@ -50,6 +50,7 @@ jobs:
             repository: ${{ github.repository }}
             run-cpp: ${{ github.event_name != 'workflow_dispatch' || inputs.build-cpp == true }}
             run-shader-validation: ${{ github.event_name != 'workflow_dispatch' || inputs.validate-shaders == true }}
+            optimized-lighting-validation: true
             run-shader-tests: ${{ github.event_name != 'workflow_dispatch' || inputs.validate-shaders == true }}
             cache-key-suffix: ${{ inputs.cache-key-suffix || '' }}
 
@@ -140,6 +141,7 @@ jobs:
         needs: [build, feature-audit, shader-cache]
         if: >
             always() && !cancelled() &&
+            needs.build.result == 'success' &&
             needs.build.outputs.cpp-built == 'true' &&
             needs.feature-audit.result == 'success' &&
             needs.shader-cache.result == 'success' &&

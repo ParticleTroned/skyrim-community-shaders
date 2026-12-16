@@ -3371,7 +3371,7 @@ def compile_runtime_depth(
             "--suppress-warnings",
             "X1519",
             "--max-warnings",
-            "999999",
+            "0",
             "--jobs",
             str(jobs),
             "--fxc",

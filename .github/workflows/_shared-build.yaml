@@ -23,6 +23,10 @@ on:
                 description: "Run HLSL shader compilation validation"
                 type: boolean
                 default: true
+            optimized-lighting-validation:
+                description: "Add the slower /O3 warning check for production /Od Lighting pixel shaders"
+                type: boolean
+                default: false
             run-shader-tests:
                 description: "Run shader unit tests"
                 type: boolean
@@ -281,7 +285,10 @@ jobs:
             - name: Test shader validation tooling
               if: steps.check-hlsl.outputs.skip != 'true'
               shell: pwsh
-              run: python tests/validate_changed_shaders_test.py
+              run: |
+                  python tests/validate_changed_shaders_test.py
+                  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+                  python tests/shader_compile_policy_test.py
 
             - name: Test shader inventory generation
               if: steps.check-hlsl.outputs.skip != 'true'
@@ -315,6 +322,15 @@ jobs:
                   mkdir -p build/ShaderCache
                   python tools/validate_changed_shaders.py --changed-list-file changed_files.txt -- \
                     hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" --shader-dir build/ALL/aio/Shaders --output-dir build/ShaderCache --config ${{ matrix.config.file }} --max-warnings 0 --suppress-warnings X1519 --dedupe --dedupe-verify 2.0 --timing-report "build/shader-compile-timing-${{ matrix.config.name }}.json"
+                  if [ "${{ inputs.optimized-lighting-validation }}" = "true" ]; then
+                    python tools/shader_compile_policy.py --optimized-validation-config "${{ matrix.config.file }}" \
+                      --output-config "build/lighting-o3-${{ matrix.config.name }}.yaml"
+                    python tools/validate_changed_shaders.py --changed-list-file changed_files.txt -- \
+                      hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" \
+                      --shader-dir build/ALL/aio/Shaders --output-dir build/OptimizedLightingValidation \
+                      --config "build/lighting-o3-${{ matrix.config.name }}.yaml" \
+                      --optimization-level 3 --strip-debug-defines --max-warnings 0 --suppress-warnings X1519 --dedupe
+                  fi
                   if [ -n "$RUNTIME_CONFIG" ]; then
                     hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" \
                       --shader-dir build/ALL/aio/Shaders/Upscaling \
@@ -334,6 +350,7 @@ jobs:
                       build/ShaderCache/*.log
                       build/RuntimeShaderValidation/new_issues.log
                       build/RuntimeShaderValidation/*.log
+                      build/OptimizedLightingValidation/*.log
                   retention-days: 7
                   if-no-files-found: ignore
 

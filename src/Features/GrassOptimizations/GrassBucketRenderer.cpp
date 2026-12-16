@@ -34,6 +34,7 @@
 #include "Utils/Finite.h"
 #include "Utils/LazyShader.h"
 #include "Utils/ShaderCompiler.h"
+#include "Utils/VRMapGrass.h"
 #include <DirectXPackedVector.h>
 
 #include <BS_thread_pool.hpp>
@@ -4420,8 +4421,7 @@ void GrassBucketRenderer::DrawRenderPass(RE::BSRenderPass* pass, uint32_t techni
 	if (globals::game::isVR && globals::state) {
 		const auto frame = globals::state->frameCount;
 		if (impl->mapGrassFrame != frame) {
-			const auto ui = globals::game::ui;
-			impl->skipMapGrass = ui && ui->IsMenuOpen(RE::MapMenu::MENU_NAME);
+			impl->skipMapGrass = globals::game::ui && VRMapGrass::IsOpen(globals::state->isMapMenuOpen);
 			impl->mapGrassFrame = frame;
 		}
 		if (impl->skipMapGrass)

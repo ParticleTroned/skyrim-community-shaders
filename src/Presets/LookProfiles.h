@@ -38,6 +38,16 @@ namespace Presets
 		bool Clear(std::string& error);
 		/** Exports authored appearance and scene rules as a new upstream-shaped pack. */
 		bool Export(const std::string& id, std::string& error, const std::filesystem::path& folder = {});
+		/** Writes an installable mod folder with independently optional visuals and interface defaults. */
+		bool ExportModlist(const std::string& id, std::string& error, const std::filesystem::path& folder = {}, bool visuals = true, bool includeInterface = false);
+		/** Imports selected domains from a mod folder, descriptor, or original user settings JSON. */
+		bool ImportModlist(const std::filesystem::path& source, const std::string& id, std::string& error, bool visuals = true, bool includeInterface = false);
+		/** Reads the winning installed descriptor before user settings are overlaid. */
+		void LoadModlistDefaults(Json& defaults);
+		bool HasModlistDefaults() const { return !modlistDefaults.empty(); }
+		const std::string& GetModlistError() const { return modlistError; }
+		/** Default export folder under the runtime-specific SKSE log directory. */
+		static std::filesystem::path ExportPath();
 		/** Imports a pack folder or a legacy Visuals file, preserving the source. */
 		bool Import(const std::filesystem::path& source, const std::string& id, std::string& error);
 		/** Restores authored values for the active profile without deleting another profile's edits. */
@@ -66,6 +76,14 @@ namespace Presets
 		void PreparePersonalSettings(Json& settings, Feature* onlyFeature) const;
 		Json BuildBase(const std::vector<LookPack>& packs) const;
 		bool Change(const std::vector<LookPack>& packs, bool resetEdits, std::string& error);
+		bool InstallAndSelect(LookPack pack, const std::string& id, std::string& error);
+		static Json CaptureInterface();
+		static void ApplyInterface(const Json& preferences);
+		void ApplyModlistSwitches(const LookPack& pack, const Json& userSettings, Json& candidate);
+		Json modlistDefaults = Json::object();
+		Json interfaceBaseline = Json::object();
+		bool followsModlist = false;
+		std::string modlistError;
 		Json factory = Json::object();
 		Json installed = Json::object();
 		Json activeBase = Json::object();

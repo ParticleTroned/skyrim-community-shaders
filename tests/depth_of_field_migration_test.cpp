@@ -51,7 +51,25 @@ int main(int argc, char** argv)
 	std::filesystem::create_directories(users);
 	auto& manager = *SettingsOverrideManager::GetSingleton();
 	const std::string adaptive = "AdaptiveBrightness";
-	if (test == "user-layer-conversion") {
+	if (test == "legacy-visuals-profiles") {
+		const json legacy = {
+			{ "enabled", false }, { "globalLightingEnabled", true }, { "lighting", { { "skyBrightness", 1.6 } } },
+			{ "bloomEnhancement", { { "Enabled", true }, { "SelectedPreset", 1 }, { "Fantasy", { { "EnhancementIntensity", 2.5 } } } } },
+			{ "profiles", json::array({ json{ { "pointLightMult", 1.7 }, { "bloomOverride", false } } }) },
+			{ "locationOverrides", json::array({ json{ { "key", "Skyrim.esm|000123" }, { "profile", { { "pointLightMult", 1.8 } } } } }) }
+		};
+		for (const auto* name : { "Visuals", "Adaptive Balance", "Adaptive Brightness", "AdaptiveBalance", "AdaptiveBrightness" }) {
+			json layer{ { name, legacy }, { "Menu", { { "ToggleKey", 42 } } } };
+			std::string error;
+			Check(SettingsMigrations::PrepareUserSettingsLayer(layer, error), "Legacy visual settings root did not migrate");
+			const auto converted = LegacyVisualsFixture::AdaptiveBrightness::MigrateProfileSettings(layer.at("Visuals"));
+			Check(converted.at("enabled") == false && converted.at("globalProfile").at("skyBrightnessMult") == 1.6, "Native migration lost the master switch or global lighting");
+			Check(converted.at("profiles").size() == 5 && converted["profiles"][0]["linearPointLightMult"] == 1.7, "Legacy time/location profile lighting was lost");
+			Check(converted["profiles"][0]["bloom"]["EnhancementIntensity"] == 2.5, "Legacy selected bloom appearance was lost");
+			Check(converted["locationOverrides"][0]["profile"]["linearPointLightMult"] == 1.8, "Legacy saved-place lighting was lost");
+			Check(layer["Menu"]["ToggleKey"] == 42 && !converted.contains("bloomEnhancement"), "Migration changed UI or retained obsolete bloom fields");
+		}
+	} else if (test == "user-layer-conversion") {
 		const json editor = { { "enabled", false }, { "unknown", nullptr } };
 		const json upscaling = { { "upscaleMethod", 2 }, { "qualityMode", 1 } };
 		const json extension = { false, 0, nullptr };
@@ -207,6 +225,9 @@ int main(int argc, char** argv)
 		Check(imported["Visuals"]["godrays"] == json({ { "exterior", { { "Opacity", 0.4 } } }, { "interior", { { "Saturation", 0.3 } } } }), "Preset import lost legacy context tuning");
 		Check(imported["Visuals"]["volumetricClarity"] == 0.25 && imported["Visuals"].contains("profiles"), "Preset import lost existing Visuals values");
 		Check(Read(path) == legacy, "Import rewrote the source preset");
+		const auto places = json::array({ json{ { "key", "Skyrim.esm|00018A53" }, { "profile", json::object() } } });
+		Write(path, places);
+		Check(ReadJsonPresetFile(path, imported, status) && imported == places, "Legacy standalone saved-place arrays must reach the native place importer");
 		json mixed = {
 			{ "Visuals", { { "enabled", false }, { "globalProfile", { { "ambientMult", 0.5 } } } } },
 			{ "Adaptive Balance", { { "enabled", true }, { "globalProfile", { { "ambientMult", 0.8 }, { "brightnessMult", 1.2 } } } } },

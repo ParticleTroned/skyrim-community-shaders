@@ -495,7 +495,7 @@ void Menu::LoadHotkeys(json& a_json)
 	ClearHotkeyBindingError();
 }
 
-void Menu::Load(json& o_json)
+void Menu::Load(json& o_json, bool loadTheme)
 {
 	RequestThemeDirtyCheck();
 	// Store current Theme state before loading config
@@ -517,12 +517,14 @@ void Menu::Load(json& o_json)
 	LoadHotkeys(o_json);
 
 	// A valid embedded theme takes precedence over first-run defaults.
-	const bool hasLegacyTheme = settings.SelectedThemePreset.empty() && LoadTheme(o_json);
-	if (hasLegacyTheme)
+	const bool hasLegacyTheme = loadTheme && settings.SelectedThemePreset.empty() && LoadTheme(o_json);
+	if (hasLegacyTheme) {
+		pendingFontReload = pendingIconReload = true;
 		logger::info("Loaded legacy Theme data from config (no SelectedThemePreset)");
+	}
 
 	// Apply Default Dark theme on first launch if no theme is selected
-	if (!settings.FirstTimeSetupCompleted && settings.SelectedThemePreset.empty() && !hasLegacyTheme) {
+	if (loadTheme && !settings.FirstTimeSetupCompleted && settings.SelectedThemePreset.empty() && !hasLegacyTheme) {
 		// Ensure default themes are created/available
 		CreateDefaultThemes();
 
@@ -533,7 +535,7 @@ void Menu::Load(json& o_json)
 		} else {
 			logger::warn("Failed to load Default Dark theme on first launch");
 		}
-	} else if (!settings.SelectedThemePreset.empty()) {
+	} else if (loadTheme && !settings.SelectedThemePreset.empty()) {
 		// Load the previously selected theme preset (including custom themes)
 		if (LoadThemePreset(settings.SelectedThemePreset)) {
 			logger::info("Loaded saved theme preset: {}", settings.SelectedThemePreset);
@@ -829,6 +831,18 @@ void Menu::SaveTheme(json& o_json)
 	}
 
 	o_json["Theme"] = CaptureThemeSnapshot();
+}
+
+std::function<void()> Menu::CaptureInterfaceRollback()
+{
+	return [this, previous = settings, themeBaseline = savedThemeSnapshot]() mutable {
+		settings = std::move(previous);
+		savedThemeSnapshot = std::move(themeBaseline);
+		pendingFontReload = pendingIconReload = true;
+		BackgroundBlur::SetEnabled(settings.Theme.BackgroundBlurEnabled);
+		RequestThemeDirtyCheck();
+		RequestSettingsDirtyCheck();
+	};
 }
 
 json Menu::CaptureThemeSnapshot() const

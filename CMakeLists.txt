@@ -2349,7 +2349,12 @@ if(BUILD_CONTROLLER_TESTS)
             ${CMAKE_COMMAND} -DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
             -DOUTPUT_FILE=${_look_profiles_test} -P
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/extract_look_profiles.cmake"
-        DEPENDS src/Presets/LookProfiles.cpp tests/extract_look_profiles.cmake
+        DEPENDS
+            src/Presets/LookProfiles.cpp
+            src/Presets/ModlistProfiles.cpp
+            src/SettingsMigrations.cpp
+            src/Features/Bloom.cpp
+            tests/extract_look_profiles.cmake
         VERBATIM
     )
     target_sources(
@@ -2361,6 +2366,8 @@ if(BUILD_CONTROLLER_TESTS)
             src/Presets/SceneNumericRanges.cpp
             "${CSX_SCENE_NUMERIC_RANGES}"
             src/Presets/LookPack.cpp
+            src/Presets/ModlistSettings.cpp
+            src/PresetCompatibility.cpp
             src/Utils/PathValidation.cpp
     )
     target_include_directories(

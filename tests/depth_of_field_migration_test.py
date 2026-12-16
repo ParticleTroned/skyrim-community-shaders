@@ -33,19 +33,44 @@ class DepthOfFieldMigrationTests(unittest.TestCase):
         filesystem = (ROOT / "src/Utils/FileSystem.cpp").read_text(encoding="utf-8-sig")
         prelude += "namespace Util::FileHelpers {\n" + function(filesystem, "JsonFileReadResult ReadJsonFile(") + "}\n"
         pack = (ROOT / "src/Presets/LookPack.cpp").read_text(encoding="utf-8-sig")
-        prelude += ("namespace Presets {\nusing Json = json;\n"
+        prelude += ('#include "Presets/LookPack.h"\nnamespace Presets {\nusing Json = json;\n'
                     + between(pack, "\t\tconstexpr std::uintmax_t kMaxDocumentBytes", "\t\tconstexpr size_t kMaxPackFiles")
                     + function(pack, "\t\tJson ReadObject(")
                     + function(pack, "\tJson ReadProfileDocument(") + "}\n")
         driver = (ROOT / "tests/depth_of_field_migration_test.cpp").read_text(encoding="utf-8-sig")
         adaptive = (ROOT / "src/Features/AdaptiveBrightness.cpp").read_text(encoding="utf-8-sig")
         preset_reader = function(adaptive, "\tbool ReadJsonPresetFile(")
+        adaptive_header = (ROOT / "src/Features/AdaptiveBrightness.h").read_text(encoding="utf-8-sig")
+        water = (ROOT / "src/Features/WaterAppearance.cpp").read_text(encoding="utf-8-sig")
+        native_profiles = '\n'.join(f'#include "Features/{name}.h"' for name in (
+            "AdaptiveBalanceAppearance", "AdaptiveBalanceGodraySettings", "GrassPlacementSettings", "ImageSpaceTint", "WaterAppearance"))
+        native_profiles += ('\nnamespace {\n'
+                            + between(bloom, "\tconstexpr float kEnhancementIntensityMax", "\tvoid DrawTooltip(")
+                            + function(bloom, "\tvoid SanitizeProfileWithDefaults(") + '}\n'
+                            + function(bloom, "void Bloom::SanitizeProfile(")
+                            + function(water, "void WaterAppearance::SanitizeProfile("))
+        native_profiles += ('\nnamespace LegacyVisualsFixture {\nstruct AdaptiveBrightness {\n'
+                            + between(adaptive_header, "\tenum class Profile", "\tstruct LocationOverrideTarget")
+                            + between(adaptive_header, "\tstruct Settings", "\tstruct alignas(16) PerFrameData")
+                            + 'static json MigrateProfileSettings(const json&);\n};\n'
+                            + between(adaptive, 'NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(', 'namespace\n{')
+                            + between(adaptive, '\tconstexpr std::string_view kLocationOverridesFieldName', '\n\tusing ContextProfileScope'))
+        for signature in ("\tbool GetOptionalBool(", "\tvoid NormalizeJsonObjectWithDefaults(",
+                          "\tstd::optional<Bloom::Profile> TryGetBloomProfile(", "\tvoid SetProfileBloom(",
+                          "\tstd::optional<WaterAppearance::Profile> TryGetWaterAppearanceProfile(", "\tvoid SetProfileWaterAppearance(",
+                          "\tvoid MigrateLegacyProfileLighting(", "\tvoid MigrateLegacyProfileWaterAppearance(",
+                          "\tBloom::Profile GetLegacyGlobalBloomProfile(", "\tvoid MigrateLegacyProfileBloom(",
+                          "\tvoid NormalizeProfileArray(", "\tvoid NormalizeLocationOverrideArray(",
+                          "\tvoid NormalizeAdaptiveBalanceSettings(", "\tjson MigrateLegacyProfileSettings(",
+                          "json AdaptiveBrightness::MigrateProfileSettings("):
+            native_profiles += function(adaptive, signature)
+        native_profiles += '}\n'
         cls.temporary = tempfile.TemporaryDirectory(prefix="csx-dof-migration-")
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.directory = Path(cls.temporary.name)
         source = cls.directory / "migration.cpp"
         cls.executable = cls.directory / "migration.exe"
-        source.write_text(prelude + migration + overrides + preset_reader + driver, encoding="utf-8")
+        source.write_text(prelude + migration + overrides + preset_reader + native_profiles + driver, encoding="utf-8")
         includes = [str(ROOT / "src"), *include.split(";")]
         if Path(compiler).stem.lower() == "cl":
             command = [compiler, "/nologo", "/std:c++20", "/EHsc", "/O2", "/W4", "/WX",
@@ -67,6 +92,9 @@ class DepthOfFieldMigrationTests(unittest.TestCase):
 
     def test_user_layer_conversion_preserves_choices_and_rejected_sources(self):
         self.check_case("user-layer-conversion")
+
+    def test_legacy_visuals_fields_migrate_before_profile_export(self):
+        self.check_case("legacy-visuals-profiles")
 
     def test_automatic_defaults_distinguish_empty_discovery_from_failure(self):
         self.check_case("automatic-default-eligibility")

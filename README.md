@@ -198,6 +198,31 @@ caches are preserved. The same **Reset Menu** button is available under
 **General > Layout** and the VR menu settings. Theme changes remain
 unsaved until saved through the theme controls.
 
+Under **Visuals > Profiles**, import or export **Visuals** and optional
+**Interface & controls** independently. Imports accept original settings
+JSON, existing Visuals packs, older Visuals/Adaptive Balance exports, and
+exported mod folders. Use **Save settings** after inspecting an import.
+Interface settings include the active theme, menu preferences, bindings,
+VR menu placement and overlay appearance; performance, hardware detection,
+shader compilation and first-time setup are excluded.
+
+**Export mod folder** creates `<name>/SKSE/Plugins/CommunityShaders/`
+containing `SettingsModlist.json` and, when visuals are included,
+`Presets/<name>/`. The default export location is
+`Documents/My Games/Skyrim VR/SKSE/CSX/Visuals` in VR, or the corresponding
+runtime's SKSE log directory for SE/AE. The folder picker changes this
+location; **Open folder** opens it in File Explorer. Zip the contents of
+`<name>` so `SKSE` is at the archive root, then install it as a mod.
+
+Installed defaults load automatically through the winning
+`SettingsModlist.json` in the mod manager's virtual filesystem. In MO2,
+the enabled mod with higher priority wins this file; defaults are not
+merged from every installed package. Personal settings take precedence.
+New installations still receive automatic hardware performance selection,
+and performance preset changes preserve the selected visual profile and
+interface preferences. Distribute the exported folder without a
+`SettingsUser.json` to retain this separation.
+
 **General > Layout > Global Scale** adjusts zoom; zero means 100%.
 Effective zoom is limited to fit the current display. **General > Fonts**
 controls automatic or fixed font sizing.

@@ -75,8 +75,8 @@ namespace
 		const auto& state = MenuUI::VisualsProfileExchange();
 		const auto& folder = state.exportPicker.directory;
 		return { { "mode", state.mode == 0 ? "import" : "export" },
-			{ "exportFolder", Util::PathToUtf8(folder.empty() ? Presets::LookProfiles::RootPath() : folder) },
-			{ "usesDefaultFolder", folder.empty() } };
+			{ "exportFolder", Util::PathToUtf8(folder.empty() ? Presets::LookProfiles::ExportPath() : folder) },
+			{ "usesDefaultFolder", folder.empty() }, { "includeVisuals", state.includeVisuals }, { "includeInterface", state.includeInterface } };
 	}
 
 	json AdaptiveBalanceDepthOfFieldStatus()
@@ -1289,10 +1289,13 @@ namespace
 					return { { "ok", false }, { "error", "presetExportFolder must be a string" } };
 				exportFolder = a_args["presetExportFolder"].get<std::string>();
 			}
+			for (const auto* field : { "includeVisuals", "includeInterface" })
+				if (a_args.contains(field) && !a_args[field].is_boolean())
+					return { { "ok", false }, { "error", std::string(field) + " must be a boolean" } };
 			namespace Presets = MenuUI::AdaptiveBalancePresets;
 			if (mode != "export" && mode != "import")
 				return { { "ok", false }, { "error", "Unknown profile transfer mode" } };
-			return RunOnMainThread([mode, exportFolder]() -> json {
+			return RunOnMainThread([mode, exportFolder, a_args]() -> json {
 				auto& balance = globals::features::adaptiveBrightness;
 				if (!globals::menu || !globals::state || !balance.loaded || !balance.IsInMenu() ||
 					balance.IsHiddenFromUserView() || globals::state->IsFeatureDisabled(balance.GetShortName()))
@@ -1310,6 +1313,8 @@ namespace
 				if (exportFolder)
 					exchange.exportPicker.directory = std::move(candidate.directory);
 				exchange.mode = mode == "import" ? 0 : 1;
+				exchange.includeVisuals = a_args.value("includeVisuals", exchange.includeVisuals);
+				exchange.includeInterface = a_args.value("includeInterface", exchange.includeInterface);
 				globals::menu->SelectFeatureMenu("AdaptiveBrightness");
 				globals::menu->OpenMenu();
 				return { { "ok", true }, { "action", "set_visuals_profile_ui" },
@@ -1944,11 +1949,15 @@ namespace MenuDevBenchBridge
 			                          " set_grass_optimizations_settings also accepts FarLODOptimization, FarLODMinPixelSize, FarLODMinDensity, FarLODMaxDensity, FarLODCoverageBias and ProportionalDensityFade in grassOptimizations. Updates are atomic, session-only, unsaved and apply at the next grass frame on SE/AE/VR. FarLODOptimization requires Enabled, DensityReduction, EnableMeshLOD, EnableFarLOD and a compatible loaded _LOD1 mesh; absent/rejected _LOD1 and _LOD0 fallback retain ordinary density and size limits. Its density rises with projected size from FarLODMinDensity at FarLODMinPixelSize to FarLODMaxDensity at FarLODPixelSize, independently of native/overridden draw range. FarLODMinPixelSize must be below FarLODPixelSize when enabled; FarLODMinDensity must not exceed FarLODMaxDensity. FarLODCoverageBias blends toward the squared full-mesh/billboard bounding-radius ratio when the billboard is larger, reducing both density limits; this is an authored-bound area estimate, not measured atlas alpha or geometry trimming. Zero disables the coverage penalty. ProportionalDensityFade independently reduces the existing transition band to 15 percent of requested density for all thinned tiers; false retains the fixed 0.15 band. Both switches default off for A/B. Inspect returned settings, native fallback and LOD survivor counters through existing grass telemetry; request diagnostics separately from timing samples.";
 			document["inputSchema"]["properties"]["presetExportFolder"] = {
 				{ "type", "string" }, { "maxLength", MenuUI::AdaptiveBalancePresets::ExportFolder::MaxPathBytes },
-				{ "description", "Optional existing absolute export folder for set_visuals_profile_ui. UTF-8; empty restores the default Presets folder. Invalid input preserves the destination. Session only; selecting a folder writes no profile." }
+				{ "description", "Optional existing absolute export folder for set_visuals_profile_ui. UTF-8; empty restores SKSE/CSX/Visuals under the runtime's My Games folder. Invalid input preserves the destination. Session only; selecting a folder writes no profile." }
 			};
 			auto& presetStatus = document["outputSchema"]["properties"]["visualsProfileUI"]["properties"];
-			presetStatus["exportFolder"] = { { "type", "string" }, { "description", "Effective export folder; the default is the game's virtual Data path and remains subject to MO2 routing." } };
+			presetStatus["exportFolder"] = { { "type", "string" }, { "description", "Effective export folder; defaults to the runtime SKSE log directory's CSX/Visuals folder." } };
 			presetStatus["usesDefaultFolder"] = { { "type", "boolean" } };
+			for (const auto* field : { "includeVisuals", "includeInterface" }) {
+				document["inputSchema"]["properties"][field] = { { "type", "boolean" }, { "description", "Optional transfer selection for set_visuals_profile_ui. Visuals defaults on; Interface & controls defaults off." } };
+				presetStatus[field] = { { "type", "boolean" } };
+			}
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("apply_visuals_weather");
 			document["description"] = document["description"].get<std::string>() +
 			                          " The Visuals Weather page offers Select all matching and Clear selection, shows the selected count, and places Edit and Apply & Save above the list. Group editing uses the selected weather as a template; Apply & Save All Matches copies its Visuals adjustments to the displayed category. Changing categories clears group selection. apply_visuals_weather applies the selected weather editor's current AdaptiveBrightness block to itself or all category matches, saving each weather atomically. Other features and native weather fields are preserved. Invalid source settings change nothing; a failed target stops the batch and reports matchedWeathers, savedWeathers and appliedWeathers counts, failedWeather and error. weatherRefreshed reports whether the final weather evaluation completed; a refresh exception fails the result without losing the save receipts. Categories use Weather Picker flags with OR matching; this copies to current loaded records and does not install a category rule. Use weather_api weathers for source keys and flags. Optional weatherSettings supplies a complete validated source block; omission uses an existing editor draft or the saved source block without populating the editor.";
@@ -1981,7 +1990,7 @@ namespace MenuDevBenchBridge
 			document["description"] = document["description"].get<std::string>() +
 			                          " adaptive_balance_locations lists saved Visuals override keys, names, cocCode and travel availability, with travelStatus reporting the latest queued, dispatched or rejected request. teleport_adaptive_balance_location requires a nonempty locationKey and performs the same action as the doorway-arrow button immediately right of the saved coc value. It validates the ASCII cell EditorID and queues only that coc command on the SKSE main thread. queued=true means accepted, not completed travel; runtime and measurement gates are rechecked before execution. Travel is unavailable while a request is pending, without a loaded player cell, during save/load activity or recovery, main/loading menus, active performance measurements, or without the console/task queue. Copy remains clipboard-only. Settings are not saved or modified.";
 			document["description"] = document["description"].get<std::string>() +
-			                          " set_visuals_profile_ui accepts optional presetExportFolder to select an existing absolute export directory or an empty string to restore the default Presets folder. Selection is session-only and writes no files. Invalid paths preserve the prior destination. visualsProfileUI reports the visible transfer mode, exportFolder and usesDefaultFolder.";
+			                          " set_visuals_profile_ui accepts optional presetExportFolder to select an existing absolute export directory or an empty string to restore SKSE/CSX/Visuals. includeVisuals and includeInterface control the domains for import or installable mod-folder export. Selection is session-only and writes no files. Invalid paths preserve the prior destination. visualsProfileUI reports the visible mode, domains and export folder.";
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("set_sky_sync_disabled_worldspaces");
 			const json worldspaceList = {
 				{ "type", "array" }, { "maxItems", SkySync::MaxDisabledWorldspaces },

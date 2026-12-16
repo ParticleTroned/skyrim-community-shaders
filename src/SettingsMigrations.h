@@ -70,7 +70,8 @@ namespace SettingsMigrations
 	inline constexpr std::string_view kAdaptiveBalanceSettingsName = "Visuals";
 	inline constexpr std::string_view kLegacyAdaptiveBalanceSettingsName = "Adaptive Balance";
 	inline constexpr std::string_view kLegacyAdaptiveBrightnessSettingsName = "Adaptive Brightness";
-	inline constexpr std::array kLegacyAppearanceSettingsNames{ kLegacyAdaptiveBalanceSettingsName, kLegacyAdaptiveBrightnessSettingsName };
+	inline constexpr std::array kLegacyAppearanceSettingsNames{ kLegacyAdaptiveBalanceSettingsName, kLegacyAdaptiveBrightnessSettingsName,
+		std::string_view{ "AdaptiveBalance" }, std::string_view{ "AdaptiveBrightness" } };
 	inline constexpr std::string_view kAdaptiveBalanceFeatureName = "AdaptiveBrightness";
 	inline constexpr std::string_view kCSUtilitySettingsName = "CS Utility";
 	inline constexpr std::string_view kCSUtilityFeatureName = "CSUtility";

@@ -1,6 +1,7 @@
 #include "LookProfiles.h"
 #include "LookProfileState.h"
 #include "LookSceneRuntime.h"
+#include "ModlistSettings.h"
 #include "UpscalingAppearance.h"
 
 #include "Feature.h"
@@ -252,6 +253,7 @@ namespace Presets
 		if (!savedSelection.is_object())
 			savedSelection = Json::object();
 		managed = savedSelection.contains("csxLookSchema");
+		followsModlist = false;
 		auto* scenes = SceneSettingsManager::GetSingleton();
 		SceneSettingsManager::BaseSettingsScope scope;
 		const auto previousScenes = scenes->CaptureLookState();
@@ -259,6 +261,18 @@ namespace Presets
 		const auto previousSelection = selected;
 		const auto previousBase = activeBase;
 		try {
+			if (managed && savedSelection["csxLookSchema"] != 1)
+				throw std::runtime_error("Unsupported saved CSX Look schema");
+			followsModlist = !managed || savedSelection.value("followModlist", false);
+			if (followsModlist && !modlistError.empty())
+				throw std::runtime_error(modlistError);
+			if (followsModlist && (HasModlistDefaults() || managed)) {
+				const auto id = modlistDefaults.value("visualProfile", std::string{});
+				savedSelection["csxLookSchema"] = 1;
+				savedSelection["baselinePackIds"] = id.empty() ? Json::array() : Json::array({ id });
+				savedSelection["activePackId"] = id;
+				managed = true;
+			}
 			auto defaults = installedDefaults;
 			auto* overrides = SettingsOverrideManager::GetSingleton();
 			overrides->ApplyGlobalOverrides(defaults);
@@ -276,8 +290,6 @@ namespace Presets
 			std::vector<LookPack> packs;
 			Json interior = Json::object();
 			if (managed) {
-				if (savedSelection["csxLookSchema"] != 1)
-					throw std::runtime_error("Unsupported saved CSX Look schema");
 				const auto schemas = Schemas();
 				const auto ids = savedSelection.value("baselinePackIds", Json::array());
 				if (!ids.is_array() || ids.size() > 1)
@@ -303,6 +315,8 @@ namespace Presets
 			auto newBase = BuildBase(packs);
 			if (managed) {
 				auto candidate = previous;
+				if (followsModlist && !packs.empty())
+					ApplyModlistSwitches(packs.front(), userSettings, candidate);
 				for (auto* feature : Feature::GetFeatureList()) {
 					const auto name = feature->GetShortName();
 					if (!feature->loaded || !candidate.contains(name))
@@ -329,6 +343,9 @@ namespace Presets
 					scenes->LoadLookEdits(ReplaceInteriorAppearance(scenes->SerializeLookEdits(), personal.value("interior", Json::array())), Schemas());
 				}
 				std::string error;
+				if (!packs.empty() && packs.front().baseline.contains("ScreenSpaceGI") && candidate.contains("ScreenSpaceGI") &&
+					(candidate["ScreenSpaceGI"].value("EnableGI", false) || candidate["ScreenSpaceGI"].value("EnableExperimentalSpecularGI", false)))
+					candidate["ScreenSpaceGI"]["ResourceProfile"] = ScreenSpaceGI::kResourceProfileFullGI;
 				if (!Apply(candidate, error))
 					throw std::runtime_error(error);
 			}
@@ -362,6 +379,7 @@ namespace Presets
 			return;
 		auto state = savedSelection;
 		if (loadError.empty()) {
+			state["followModlist"] = followsModlist;
 			state["csxInteriorEdits"] = SceneSettingsManager::GetSingleton()->SerializeLookEdits();
 			const auto id = selected.empty() ? std::string{} : selected.front().id;
 			StoreProfileEdits(state, id, Appearance(Capture()), activeBase, state["csxInteriorEdits"]);
@@ -494,6 +512,7 @@ namespace Presets
 
 	void LookProfiles::PreparePersonalSettings(Json& settings, Feature* onlyFeature) const
 	{
+		ModlistSettings::RemoveInherited(settings, interfaceBaseline, onlyFeature ? onlyFeature->GetName() : std::string{});
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
 			const auto key = feature->GetName();
@@ -672,6 +691,7 @@ namespace Presets
 			activeBase = std::move(base);
 			scope.Finish();
 			loadError.clear();
+			followsModlist = false;
 			globals::menu->RequestSettingsDirtyCheck();
 			return true;
 		} catch (const std::exception& failure) {
@@ -731,6 +751,7 @@ namespace Presets
 
 	void LookProfiles::OnDefaultsRestored()
 	{
+		followsModlist = false;
 		auto base = BuildBase({});
 		auto* scenes = SceneSettingsManager::GetSingleton();
 		const auto previous = scenes->CaptureLookState();
@@ -760,6 +781,10 @@ namespace Presets
 	Json LookProfiles::Inspect()
 	{
 		Json result = { { "active", ActiveName() }, { "managed", managed }, { "loadError", loadError }, { "packs", Json::array() } };
+		result["modlistDefaults"] = HasModlistDefaults();
+		result["modlistError"] = modlistError;
+		result["followsModlist"] = followsModlist;
+		result["defaultExportFolder"] = Util::PathToUtf8(ExportPath());
 		result["visualFeatureOverrides"] = VisualFeatureOverrides();
 		result["indirectLightingRestartPending"] = IndirectLightingRestartPending();
 		try {
@@ -842,6 +867,33 @@ namespace Presets
 		}
 	}
 
+	bool LookProfiles::InstallAndSelect(LookPack pack, const std::string& id, std::string& error)
+	{
+		if (!IsPackId(id)) {
+			error = "Use a valid visual profile name.";
+			return false;
+		}
+		const auto root = RootPath();
+		const auto destination = root / Util::PathFromUtf8(id);
+		if (pack.id == id && !pack.sourceRoot.empty() && std::filesystem::exists(destination) && std::filesystem::equivalent(pack.sourceRoot, destination))
+			return Select(id, error, true);
+		pack.id = id;
+		if (!WriteLookPack(root, pack, Schemas(), error))
+			return false;
+		if (Select(id, error, true))
+			return true;
+		// Only a newly created pack belongs to this failed transaction.
+		if (Util::IsPathWithinDirectory(root, destination)) {
+			std::error_code cleanup;
+			std::filesystem::remove_all(destination, cleanup);
+			if (cleanup)
+				error += "\nCould not remove unapplied profile: " + cleanup.message();
+		} else {
+			error += "\nUnapplied profile no longer resolves inside the profile library.";
+		}
+		return false;
+	}
+
 	bool LookProfiles::Import(const std::filesystem::path& source, const std::string& id, std::string& error)
 	{
 		if (const auto* reason = MutationBlockReason()) {
@@ -850,20 +902,18 @@ namespace Presets
 		}
 		try {
 			LookPack pack;
-			bool packSource = false;
 			if (std::filesystem::is_directory(source)) {
-				packSource = true;
 				pack = ReadLookPack(source.parent_path(), Util::PathToUtf8(source.filename()), Schemas());
 			} else {
 				const auto folder = source.parent_path();
 				if (source.filename() == "preset.json" || source.stem() == folder.filename()) {
-					packSource = true;
 					pack = ReadLookPack(folder.parent_path(), Util::PathToUtf8(folder.filename()), Schemas());
 				} else {
 					Json converted;
 					SceneSettingsManager::BaseSettingsScope scope;
 					if (!selected.empty())
 						pack = selected.front();
+					pack.id.clear();
 					pack.featureSwitches = Json::object();
 					pack.compositeFeatures = Json::array();
 					pack.baseline = Appearance(Capture());
@@ -879,13 +929,7 @@ namespace Presets
 				error = pack.CompatibilityDetails();
 				return false;
 			}
-			const auto installedPath = RootPath() / std::filesystem::path(std::u8string(id.begin(), id.end()));
-			if (packSource && pack.id == id && !pack.sourceRoot.empty() && std::filesystem::exists(installedPath) && std::filesystem::equivalent(pack.sourceRoot, installedPath))
-				return Select(id, error, true);
-			pack.id = id;
-			if (!WriteLookPack(RootPath(), pack, Schemas(), error))
-				return false;
-			return Select(id, error, true);
+			return InstallAndSelect(std::move(pack), id, error);
 		} catch (const std::exception& failure) {
 			error = failure.what();
 			return false;

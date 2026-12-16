@@ -71,6 +71,7 @@
 #include "PresetCompatibility.h"
 #include "Presets/LookProfiles.h"
 #include "Presets/LookSceneRuntime.h"
+#include "Presets/ModlistSettings.h"
 #include "Profiler.h"
 #include "SceneSettingsManager.h"
 #include "SettingsMigrations.h"
@@ -1589,6 +1590,7 @@ void State::Load(
 			SettingsMigrations::MarkExplicitAdaptiveBalanceWaterProfiles(*adaptiveIt);
 	}
 
+	Presets::LookProfiles::Get().LoadModlistDefaults(settings);
 	const auto profileDefaults = settings;
 	// Step 2: Apply user settings on top of defaults.
 	if (a_configMode == ConfigMode::USER) {
@@ -1636,6 +1638,12 @@ void State::Load(
 						if (Util::Settings::OverlayCoreSettings(settings, key, value))
 							continue;
 						auto existingIt = settings.find(key);
+						if (Presets::LookProfiles::Get().HasModlistDefaults() && existingIt != settings.end() &&
+							existingIt->is_object() && value.is_object() &&
+							Presets::ModlistSettings::OwnsSection(key)) {
+							Presets::Overlay(*existingIt, value);
+							continue;
+						}
 						if (!userDefinedAdaptiveBalance &&
 							key == SettingsMigrations::kAdaptiveBalanceSettingsName &&
 							existingIt != settings.end() && existingIt->is_object() && value.is_object()) {
@@ -1814,8 +1822,11 @@ void State::Load(
 		// The game-facing path includes the winning MO2 provider, regardless of its physical mod folder.
 		if (a_applyMode == SettingsApplyMode::StartupHydration && a_configMode == ConfigMode::USER) {
 			const bool missingSettingsUser = settingsUserReadResult == Util::FileHelpers::JsonFileReadResult::NotFound;
-			const bool sourceLoadFailed = defaultResult == Util::FileHelpers::JsonFileReadResult::Error || overrideManager->HasDiscoveryFailed();
-			const bool applyDefaults = missingSettingsUser && !sourceLoadFailed && !presetOverridesApplied;
+			const auto& profiles = Presets::LookProfiles::Get();
+			const bool sourceLoadFailed = defaultResult == Util::FileHelpers::JsonFileReadResult::Error || overrideManager->HasDiscoveryFailed() ||
+			                              !profiles.GetModlistError().empty() || !profiles.GetLoadError().empty() || !PresetCompatibility::GetPublished().ShouldApply();
+			const bool preferencesOnly = profiles.HasModlistDefaults() && Presets::ModlistSettings::HasOnlyPreferences(originalUserSettings);
+			const bool applyDefaults = (missingSettingsUser || preferencesOnly) && !sourceLoadFailed && !presetOverridesApplied;
 			MenuUI::PerformancePage::QueueAutomaticDefaults(applyDefaults);
 			logger::info("Automatic startup defaults {}: SettingsUser path='{}', confirmed missing={}, source load failed={}, preset overrides applied={}",
 				applyDefaults ? "queued" : "skipped", configPath.string(), missingSettingsUser, sourceLoadFailed, presetOverridesApplied);

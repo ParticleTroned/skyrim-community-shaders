@@ -23,9 +23,11 @@ namespace MenuUI
 		const auto refresh = [&] { catalog = profiles.Inspect(); };
 		if (catalog.empty())
 			refresh();
-		SectionHeading("Visuals profile", "A profile saves visual settings and supported feature switches across CSX. It takes priority over performance presets; your later changes remain editable. Save settings keeps your selection and edits. Export includes base appearance, saved places and this pack's scene rules. Separate editor weather and form attachments are not included.");
+		SectionHeading("Visuals profile");
+		Util::AddTooltip("Profiles preserve appearance and supported feature switches across CSX when performance presets change. Save settings keeps your selection and edits. Export includes saved places and profile scene rules; separate editor weather and form attachments are not included.");
 		if (ImGui::Button("Refresh profiles"))
 			refresh();
+		Util::AddTooltip("Refresh the installed Visuals profile library.");
 		ImGui::SameLine();
 		const auto* blocked = profiles.MutationBlockReason();
 		{
@@ -64,13 +66,16 @@ namespace MenuUI
 			if (!feedback.error)
 				feedback.message = "Profile applied. Save settings to keep it.";
 		}
-		DrawProfileExchange(exchange, "Share Visuals", Presets::LookProfiles::RootPath(), true, blocked, [&](const auto& source, const auto& name) {
-				feedback.error = !profiles.Import(source, name, feedback.message);
+		static const auto exportPath = Presets::LookProfiles::ExportPath();
+		DrawProfileExchange(exchange, "Import / export", Presets::LookProfiles::RootPath(), true, blocked, [&](const auto& source, const auto& name) {
+				feedback.error = !profiles.ImportModlist(source, name, feedback.message, exchange.includeVisuals, exchange.includeInterface);
 				if (feedback.error) feedback.message = "Import failed: " + feedback.message;
-				if (!feedback.error) { feedback.message = "Profile imported and applied. Save settings to keep it."; refresh(); } }, [&](const auto& folder, const auto& name) {
-				feedback.error = !profiles.Export(name, feedback.message, folder);
+				if (!feedback.error) { feedback.message = "Settings imported. Save settings to keep them."; refresh(); } }, [&](const auto& folder, const auto& name) {
+				feedback.error = !profiles.ExportModlist(name, feedback.message, folder, exchange.includeVisuals, exchange.includeInterface);
 				if (feedback.error) feedback.message = "Export failed: " + feedback.message;
-				if (!feedback.error) { feedback.message = "Visuals profile exported."; refresh(); } });
+				if (!feedback.error) { feedback.message = "Mod folder exported. Zip its contents to share it."; refresh(); } }, exportPath);
+		if (!profiles.GetModlistError().empty())
+			PageNotice("Modlist settings unavailable.", NoticeKind::Error, profiles.GetModlistError());
 		if (!profiles.GetLoadError().empty())
 			PageNotice("Saved Visuals profile unavailable.", NoticeKind::Unavailable, profiles.GetLoadError());
 		if (profiles.IndirectLightingRestartPending())

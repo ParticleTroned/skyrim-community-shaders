@@ -191,6 +191,7 @@ void CheckPartialBaselines(const std::filesystem::path& root)
 		"Export reports conflicting ignored source data instead of silently losing it");
 }
 #include "look_profile_persistence_test.h"
+#include "modlist_profiles_test.h"
 
 void CheckWaterMigration(const std::filesystem::path& root)
 {
@@ -555,6 +556,7 @@ try {
 	TestProfilePersistence(root);
 	TestLegacyProfileMigration();
 	CheckWaterPagePersistence();
+	TestModlistProfiles(root);
 	LookSceneJsonTests::Run();
 	std::cout << "Visuals pack, ownership, scene and exchange tests passed\n";
 	return 0;

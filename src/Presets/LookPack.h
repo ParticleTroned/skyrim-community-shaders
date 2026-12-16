@@ -34,8 +34,8 @@ namespace Presets
 		std::string CompatibilityDetails() const;
 	};
 
-	/** Reads a bounded JSON object, rejecting duplicate keys and excessive nesting. */
-	Json ReadProfileDocument(const std::filesystem::path& path);
+	/** Reads bounded JSON; arrays are accepted only for legacy saved-place imports. */
+	Json ReadProfileDocument(const std::filesystem::path& path, bool allowArray = false);
 	/** Requires loaded settings and, for PP, reviewed profile ownership before accepting imports. */
 	bool IsLookFeatureAvailable(std::string_view feature, const Json& schemas);
 	/** Accepts one portable folder name, never a path or Windows device name. */

@@ -428,7 +428,7 @@ namespace
 	bool ReadJsonPresetFile(const std::filesystem::path& path, json& document, std::string& error)
 	{
 		try {
-			document = Presets::ReadProfileDocument(path);
+			document = Presets::ReadProfileDocument(path, true);
 			SettingsMigrations::MigrateAdaptiveBalanceRootLayer(document);
 			return true;
 		} catch (const std::exception& failure) {
@@ -1639,9 +1639,14 @@ void AdaptiveBrightness::SetPerformanceCostMeasurementEnabled(bool a_enabled)
 	SyncLocationSkyLighting();
 }
 
+json AdaptiveBrightness::MigrateProfileSettings(const json& values)
+{
+	return MigrateLegacyProfileSettings(values);
+}
+
 void AdaptiveBrightness::LoadSettings(json& o_json)
 {
-	settings = MigrateLegacyProfileSettings(o_json);
+	settings = MigrateProfileSettings(o_json);
 	NormalizeBaseSettings(settings);
 	ClearLocationOverrideSelection();
 	InvalidateProfileTabSync();

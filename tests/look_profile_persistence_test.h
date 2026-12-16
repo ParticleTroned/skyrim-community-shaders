@@ -2,10 +2,27 @@
 
 #include "FeatureSettingsScope.h"
 #include "Features/UnifiedWaterSettingsMigration.h"
+#include "PresetCompatibility.h"
 #include "Presets/LookProfiles.h"
 #include "Presets/LookSceneRuntime.h"
+#include "Presets/ModlistSettings.h"
 #include "Presets/UpscalingAppearance.h"
+#include "SettingsMigrations.h"
+#include "Utils/PathValidation.h"
 #include "Utils/StringUtils.h"
+
+using uint = unsigned int;
+using json = Json;
+struct float3
+{
+	float x = 0, y = 0, z = 0;
+};
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(float3, x, y, z)
+#include "Features/Bloom.h"
+namespace Plugin
+{
+	constexpr auto VERSION_LABEL = "CSX 3.21.1-VR";
+}
 
 // Only engine services are substituted; profile loading, saving and exchange use production code.
 struct ScreenSpaceGI
@@ -40,10 +57,10 @@ struct Feature
 	std::string GetShortName() const { return shortName; }
 	std::string GetName() const { return name; }
 	bool SupportsPerformanceProfileToggle() const { return true; }
-	bool IsPerformanceToggleEnabled() const { return settings.at("EnableSkylighting").get<bool>(); }
+	bool IsPerformanceToggleEnabled() const { return settings.at(settings.contains("EnableSkylighting") ? "EnableSkylighting" : "enabled").get<bool>(); }
 	void SetPerformanceToggleEnabled(bool enabled)
 	{
-		settings["EnableSkylighting"] = enabled;
+		settings[settings.contains("EnableSkylighting") ? "EnableSkylighting" : "enabled"] = enabled;
 		if (enabled && restoreVisualOnEnable)
 			settings["MinDiffuseVisibility"] = .11f;
 	}
@@ -125,6 +142,22 @@ namespace globals
 	inline State* state = &stateStorage;
 	struct Menu
 	{
+		Json settings{ { "ToggleKey", 35 }, { "GlobalScale", -.5 }, { "SelectedThemePreset", "" }, { "Theme", { { "TestColor", 1.0 } } }, { "FirstTimeSetupCompleted", false } };
+		void Save(Json& value) { value = settings; }
+		void Load(Json& value, bool loadTheme = true)
+		{
+			const auto theme = settings.at("Theme");
+			settings = value;
+			if (!loadTheme)
+				settings["Theme"] = theme;
+			else if (!settings.at("SelectedThemePreset").get<std::string>().empty())
+				settings["Theme"] = { { "TestColor", 0.5 } };
+		}
+		Json ExportTheme() const { return settings.at("Theme"); }
+		std::function<void()> CaptureInterfaceRollback()
+		{
+			return [this, previous = settings] { settings = previous; };
+		}
 		bool PrepareSettingsMutation() { return true; }
 		void RequestSettingsDirtyCheck() {}
 	} menuStorage;
@@ -136,8 +169,22 @@ namespace globals
 		struct AdaptiveBrightness
 		{
 			bool locationOverrideEditProfile = false;
-			bool ReadLegacyVisuals(const std::filesystem::path&, Json&, std::string& error)
+			Json legacyFixture;
+			Json migrationFixture;
+			unsigned legacyReads = 0;
+			unsigned migrations = 0;
+			Json MigrateProfileSettings(const Json& values)
 			{
+				++migrations;
+				return migrationFixture.is_object() ? migrationFixture : values;
+			}
+			bool ReadLegacyVisuals(const std::filesystem::path&, Json& values, std::string& error)
+			{
+				++legacyReads;
+				if (legacyFixture.is_object()) {
+					values = legacyFixture;
+					return true;
+				}
 				error = "Legacy fixture not provided";
 				return false;
 			}
@@ -148,14 +195,7 @@ namespace Util::PathHelpers
 {
 	std::filesystem::path testRoot;
 	std::filesystem::path GetCommunityShaderPath() { return testRoot; }
-}
-namespace PresetCompatibility
-{
-	struct Result
-	{
-		bool ShouldApply() const { return true; }
-	};
-	Result GetPublished() { return {}; }
+	std::filesystem::path GetLogPath() { return testRoot / "logs" / "CSX.log"; }
 }
 namespace MenuUI
 {

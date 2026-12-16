@@ -4,6 +4,7 @@
 #include "SettingsPage.h"
 #include "Utils/FileSystem.h"
 #include "Utils/UI.h"
+#include "Utils/WinApi.h"
 #include <imgui_stdlib.h>
 
 namespace MenuUI
@@ -87,7 +88,8 @@ namespace MenuUI
 	void DrawProfileExchange(ProfileExchangeState& state, const char* name, const std::filesystem::path& root,
 		bool acceptsPacks, const char* blocked,
 		const std::function<void(const std::filesystem::path&, const std::string&)>& importProfile,
-		const std::function<void(const std::filesystem::path&, const std::string&)>& exportProfile)
+		const std::function<void(const std::filesystem::path&, const std::string&)>& exportProfile,
+		const std::filesystem::path& exportRoot)
 	{
 		ImGui::PushID(name);
 		const SKSE::stl::scope_exit restore([] { ImGui::PopID(); });
@@ -96,6 +98,17 @@ namespace MenuUI
 			{ "export", "Export", "Share your complete profile.", "Choose a destination and name. Export creates a new profile without changing Save settings or overwriting an existing profile." }
 		};
 		ChoiceSetting(name, &state.mode, modes);
+		if (acceptsPacks) {
+			ImGui::Checkbox("Visuals", &state.includeVisuals);
+			Util::AddTooltip("Transfer appearance across CSX, supported visual feature switches, saved places and profile scene rules. Hardware performance selection remains independent. Older Visuals and Adaptive Balance exports are supported.");
+			ImGui::SameLine();
+			ImGui::Checkbox("Interface & controls", &state.includeInterface);
+			Util::AddTooltip("Transfer menu theme and layout preferences, keyboard and VR bindings, VR menu positioning, and overlay appearance. Excludes performance tuning, hardware choices, diagnostic state and first-time setup.");
+		}
+		const bool selectionValid = !acceptsPacks || state.includeVisuals || state.includeInterface;
+		const bool nameRequired = state.mode != 0 || (acceptsPacks && state.includeVisuals);
+		const auto& defaultExport = acceptsPacks ? exportRoot : root;
+		const auto destination = state.exportPicker.directory.empty() ? defaultExport : state.exportPicker.directory;
 		if (state.mode == 0) {
 			if (AdaptiveBalancePresets::DrawPathPicker(acceptsPacks ? "Choose profile file or folder" : "Choose profile file", state.importPicker, root, true, acceptsPacks)) {
 				state.source = state.importPicker.selection;
@@ -106,27 +119,53 @@ namespace MenuUI
 				if (!acceptsPacks && state.name.ends_with(".MyPerformance"))
 					state.name.resize(state.name.size() - std::string_view(".MyPerformance").size());
 			}
+			Util::AddTooltip(acceptsPacks ? "Choose a profile, original settings JSON, or exported mod folder. The source is kept unchanged." : "Choose a MyPerformance profile. The source is kept unchanged.");
 			if (!state.source.empty()) {
 				ImGui::TextWrapped("%s", Util::PathToUtf8(state.source.filename()).c_str());
 				Util::AddTooltip(Util::PathToUtf8(state.source).c_str());
 			}
 		} else {
-			AdaptiveBalancePresets::DrawPathPicker("Choose export folder", state.exportPicker, root, false, true);
-			const auto destination = state.exportPicker.directory.empty() ? root : state.exportPicker.directory;
+			AdaptiveBalancePresets::DrawPathPicker("Choose export folder", state.exportPicker, defaultExport, false, true);
+			Util::AddTooltip("Choose where to create the export folder. An empty selection uses the default location.");
+			ImGui::SameLine();
+			{
+				const auto unavailable = Util::DisableGuard(!destination.is_absolute());
+				if (ImGui::Button("Open folder")) {
+					std::string error;
+					std::error_code filesystemError;
+					std::filesystem::create_directories(destination, filesystemError);
+					if (filesystemError)
+						error = filesystemError.message();
+					else
+						Util::OpenInShell(destination, error);
+					state.folderError = error;
+				}
+				Util::AddTooltip("Open the selected export location in File Explorer.");
+			}
 			ImGui::TextWrapped("Folder: %s", Util::PathToUtf8(destination.filename()).c_str());
 			Util::AddTooltip(Util::PathToUtf8(destination).c_str());
+			PageNotice(state.folderError, NoticeKind::Error);
 		}
-		if (state.mode != 0 || acceptsPacks) {
+		if (nameRequired) {
 			DrawProfileName(state);
 		}
-		const auto disabled = Util::DisableGuard(blocked || (state.mode == 0 ? state.source.empty() || (acceptsPacks && state.name.empty()) : state.name.empty()));
-		if (ImGui::Button(state.mode == 0 ? "Import profile" : "Export profile")) {
+		const bool destinationValid = state.mode == 0 || destination.is_absolute();
+		const auto disabled = Util::DisableGuard(blocked || !selectionValid || !destinationValid || (nameRequired && state.name.empty()) || (state.mode == 0 && state.source.empty()));
+		if (ImGui::Button(state.mode == 0 ? (acceptsPacks ? "Import settings" : "Import profile") : (acceptsPacks ? "Export mod folder" : "Export profile"))) {
 			if (state.mode == 0)
 				importProfile(state.source, state.name);
 			else
-				exportProfile(state.exportPicker.directory.empty() ? root : state.exportPicker.directory, state.name);
+				exportProfile(state.exportPicker.directory.empty() ? defaultExport : state.exportPicker.directory, state.name);
 		}
 		if (blocked)
 			Util::AddTooltip(blocked);
+		else if (!selectionValid)
+			Util::AddTooltip("Choose Visuals, Interface & controls, or both.");
+		else if (!destinationValid)
+			Util::AddTooltip("Choose an export folder.");
+		else
+			Util::AddTooltip(state.mode == 0 ? "Apply the selected settings. Use Save settings to keep them." :
+											   (!acceptsPacks ? "Export the current profile without changing your saved settings." :
+																"Create a mod folder containing SKSE. Zip the contents of that folder and install it as a mod. Enabled defaults load automatically; the winning SettingsModlist.json determines the active package."));
 	}
 }

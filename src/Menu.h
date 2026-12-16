@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 #include <dxgi1_4.h>
+#include <functional>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <shared_mutex>
@@ -116,12 +117,17 @@ public:
 	std::uint64_t systemCommitTotalBytes = 0;
 	bool systemCommitSampleValid = false;
 
-	void Load(json& o_json);
+	/** Loads preferences, optionally preserving the active theme and its unsaved edits. */
+	void Load(json& o_json, bool loadTheme = true);
 	void Save(json& o_json);
 
 	/** Loads a validated theme and its saved baseline; returns false without changing them on failure. */
 	bool LoadTheme(json& o_json);
 	void SaveTheme(json& o_json);
+	/** Captures the active theme for portable exports without saving or normalizing it. */
+	json ExportTheme() const { return CaptureThemeSnapshot(); }
+	/** Captures menu preferences and unsaved theme state for a transactional import. */
+	std::function<void()> CaptureInterfaceRollback();
 
 	// Multi-theme support
 	std::vector<std::string> DiscoverThemes();

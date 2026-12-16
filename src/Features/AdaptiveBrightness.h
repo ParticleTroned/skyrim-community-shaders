@@ -485,6 +485,8 @@ struct AdaptiveBrightness : Feature
 	ProfileSettings* GetLocationOverrideEditProfile(LocationOverride& a_locationOverride);
 	/** Converts legacy full/base/place exports without changing live settings. */
 	bool ReadLegacyVisuals(const std::filesystem::path& source, json& values, std::string& error) const;
+	/** Migrates feature settings before appearance filtering, using the native load policy. */
+	static json MigrateProfileSettings(const json& values);
 	CurrentLocationOverrideTargets GetCurrentLocationOverrideTargets() const;
 	const LocationOverride* GetInheritedLocationOverride(const LocationOverrideTarget& a_target) const;
 	LocationOverride* FindLocationOverride(const std::string& a_key);

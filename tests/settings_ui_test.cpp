@@ -1398,13 +1398,16 @@ int main()
 			exchange.source = std::filesystem::current_path() / "profile.json";
 			int imports = 0, exports = 0;
 			float exchangeWidth = 620, font = 22;
+			bool modFolder = false;
+			bool missingExportFolder = false;
 			const char* blocked = nullptr;
 			const auto draw = [&] {
+				Util::controls.clear();
 				ImGui::PushFont(ImGui::GetFont(), font);
 				ImGui::BeginChild("UnifiedProfileExchange", { exchangeWidth, 600 });
 				const auto colors = GImGui->ColorStack.Size;
 				const auto disabled = GImGui->DisabledStackSize;
-				MenuUI::DrawProfileExchange(exchange, "Share Visuals", std::filesystem::current_path(), true, blocked, [&](const auto&, const auto&) { ++imports; }, [&](const auto&, const auto&) { ++exports; });
+				MenuUI::DrawProfileExchange(exchange, "Share Visuals", std::filesystem::current_path(), modFolder, blocked, [&](const auto&, const auto&) { ++imports; }, [&](const auto&, const auto&) { ++exports; }, modFolder && !missingExportFolder ? std::filesystem::current_path() / "Exports" : std::filesystem::path{});
 				require(colors == GImGui->ColorStack.Size && disabled == GImGui->DisabledStackSize, "unified exchange restores ImGui state");
 				require(ImGui::GetScrollMaxX() == 0, "unified exchange has no horizontal overflow");
 				ImGui::EndChild();
@@ -1412,23 +1415,52 @@ int main()
 			};
 			for (float panelWidth : { 620.f, 850.f })
 				for (float fontSize : { 18.f, 27.f })
-					for (int mode : { 0, 1 }) {
+					for (int variant : { 0, 1, 2, 3 }) {
+						const int mode = variant % 2;
+						modFolder = variant >= 2;
 						exchangeWidth = panelWidth;
 						font = fontSize;
 						exchange.mode = mode;
 						frame(draw);
 						frame(draw);
-						const auto action = Util::controls.at(mode ? "Export profile" : "Import profile");
+						const auto* label = mode ? (modFolder ? "Export mod folder" : "Export profile") : (modFolder ? "Import settings" : "Import profile");
+						const auto action = Util::controls.at(label);
 						require(action.GetWidth() <= exchangeWidth && action.GetHeight() > 0, "unified exchange action fits");
 						const auto previous = imports + exports;
 						click(action.GetCenter(), draw);
 						require(imports + exports == previous + 1, "unified exchange dispatches its selected action once");
 						blocked = "Measurement running";
 						frame(draw);
-						click(Util::controls.at(mode ? "Export profile" : "Import profile").GetCenter(), draw);
+						click(Util::controls.at(label).GetCenter(), draw);
 						require(imports + exports == previous + 1, "blocked exchange cannot dispatch");
 						blocked = nullptr;
 					}
+			modFolder = true;
+			exchange.mode = 0;
+			exchange.includeVisuals = false;
+			exchange.includeInterface = true;
+			exchange.name.clear();
+			frame(draw);
+			require(!Util::controls.contains("Enter a profile name using the keyboard."), "interface-only import hides the unused profile name");
+			const auto beforeImport = imports;
+			click(Util::controls.at("Import settings").GetCenter(), draw);
+			require(imports == beforeImport + 1, "interface-only import needs no profile name");
+			exchange.includeInterface = false;
+			frame(draw);
+			click(Util::controls.at("Import settings").GetCenter(), draw);
+			require(imports == beforeImport + 1, "an empty domain selection cannot import");
+			exchange.includeInterface = true;
+			exchange.mode = 1;
+			exchange.name = "Interface";
+			missingExportFolder = true;
+			frame(draw);
+			const auto beforeExport = exports;
+			click(Util::controls.at("Export mod folder").GetCenter(), draw);
+			require(exports == beforeExport, "an unavailable default folder does not permit an invalid export");
+			exchange.exportPicker.directory = std::filesystem::current_path();
+			frame(draw);
+			click(Util::controls.at("Export mod folder").GetCenter(), draw);
+			require(exports == beforeExport + 1, "a chosen folder works when the default is unavailable");
 		}
 
 		{

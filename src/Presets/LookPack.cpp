@@ -66,7 +66,7 @@ namespace Presets
 			}
 		}
 
-		Json ReadObject(const std::filesystem::path& path)
+		Json ReadObject(const std::filesystem::path& path, bool allowArray = false)
 		{
 			std::ifstream input(path, std::ios::binary);
 			if (!input)
@@ -90,7 +90,7 @@ namespace Presets
 					objectKeys.erase(depth);
 				return true;
 			});
-			if (!document.is_object())
+			if (!document.is_object() && !(allowArray && document.is_array()))
 				throw std::runtime_error("Expected an object: " + Util::PathToUtf8(path.filename()));
 			return document;
 		}
@@ -220,7 +220,7 @@ namespace Presets
 		}
 	}
 
-	Json ReadProfileDocument(const std::filesystem::path& path) { return ReadObject(path); }
+	Json ReadProfileDocument(const std::filesystem::path& path, bool allowArray) { return ReadObject(path, allowArray); }
 
 	bool IsLookFeatureAvailable(std::string_view feature, const Json& schemas)
 	{

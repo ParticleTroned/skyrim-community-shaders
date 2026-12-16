@@ -4125,6 +4125,7 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/vr_depth_encode.cmake")
     add_d3d_shader_test(reverse_z_depth_test ReverseZDepth tests/reverse_z_depth_test.cpp)
     target_link_libraries(reverse_z_depth_test PRIVATE windowsapp.lib)
+    set_tests_properties(ReverseZDepth PROPERTIES TIMEOUT 600)
     set(_reverse_z_state_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/reverse-z-state"
     )

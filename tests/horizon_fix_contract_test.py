@@ -26,7 +26,7 @@ def f32(value):
 
 
 def depth_constants():
-    text = (ROOT / "package/Shaders/Common/HorizonFix.hlsli").read_text()
+    text = (ROOT / "package/Shaders/Common/HorizonFix.hlsli").read_text(encoding="utf-8")
     return {name: f32(eval(expression, {"__builtins__": {}}, {}))
             for name, expression in re.findall(r"static const float (\w+) = ([0-9. /+-]+);", text)}
 
@@ -56,7 +56,7 @@ class HorizonFixTests(unittest.TestCase):
                 raw = f32(1 - standard if reverse else standard)
                 farther = raw < native_threshold if reverse else raw > native_threshold
                 self.assertEqual(not farther, index >= 4)
-        ssr = (ROOT / "package/Shaders/ISReflectionsRayTracing.hlsl").read_text()
+        ssr = (ROOT / "package/Shaders/ISReflectionsRayTracing.hlsl").read_text(encoding="utf-8")
         self.assertIn("IsReflectionDepthValid(nativeDepth, HorizonFix::SkyDepthThreshold)", ssr)
         self.assertIn("FrameBuffer::ToNativeDepth(maximumDepth), rawDepth", ssr)
         self.assertIn("DepthOrder::IsSceneDepth(rawDepth)", ssr)
@@ -79,7 +79,7 @@ class HorizonFixTests(unittest.TestCase):
                         break
             self.assertEqual(eager, delayed)
         self.assertLess(delayed_reads, eager_reads)
-        ssr = (ROOT / "package/Shaders/ISReflectionsRayTracing.hlsl").read_text()
+        ssr = (ROOT / "package/Shaders/ISReflectionsRayTracing.hlsl").read_text(encoding="utf-8")
         coarse = ssr.split("for (int i =", 1)[1].split("float3 binaryMinRaySample", 1)[0]
         self.assertLess(coarse.index("IsReflectionDepthValid"), coarse.index("NormalTex.SampleLevel"))
         self.assertLess(coarse.index("IsNearerDepth"), coarse.index("NormalTex.SampleLevel"))
@@ -87,7 +87,7 @@ class HorizonFixTests(unittest.TestCase):
         self.assertIn("sampleUV, hitEyeIndex, normalTextureDimensions", ssr)
 
     def test_binary_water_rejection_zeroes_stale_hit_weight(self):
-        ssr = (ROOT / "package/Shaders/ISReflectionsRayTracing.hlsl").read_text()
+        ssr = (ROOT / "package/Shaders/ISReflectionsRayTracing.hlsl").read_text(encoding="utf-8")
         binary = ssr.split("for (int k =", 1)[1].split("// Fade based on ray length", 1)[0]
         self.assertIn("[branch] if (validSample)", binary)
         self.assertIn("NormalTex.SampleLevel", binary)
@@ -98,10 +98,10 @@ class HorizonFixTests(unittest.TestCase):
 
     def test_macro_consumers_match_runtime_original_source_selection(self):
         self.assertEqual(set(self.defines), {"Water.hlsl", "ISDepthOfField.hlsl", "ISReflectionsRayTracing.hlsl"})
-        header = (ROOT / "src/Features/HorizonFix.h").read_text()
+        header = (ROOT / "src/Features/HorizonFix.h").read_text(encoding="utf-8")
         consumers = set(re.findall(r'a_source == "([^"]+)"', header))
         self.assertEqual({name + ".hlsl" for name in consumers}, set(self.defines) - {"Water.hlsl"})
-        cache = (ROOT / "src/ShaderCache.cpp").read_text()
+        cache = (ROOT / "src/ShaderCache.cpp").read_text(encoding="utf-8")
         self.assertIn("HasImagespaceShaderDefine(isShader.originalShaderName)", cache)
         config = {"common_defines": [], "shaders": [{"file": source, "configs": {"PSHADER": {"common_defines": [], "entries": []}}}
                               for source in (*self.defines, "Lighting.hlsl", "RunGrass.hlsl", "ISTemporalAA.hlsl")]}
@@ -143,7 +143,7 @@ class HorizonFixTests(unittest.TestCase):
         expected = {family for source, families in builder.HORIZON_FIX_SHADER_FAMILIES.items()
                     if source != "Water.hlsl" for family in families}
         self.assertEqual({scope["value"] for scope in registration["scopes"]}, expected)
-        cpp = (ROOT / "src/XSEPlugin.cpp").read_text().split("const std::array imageScopes", 1)[1].split("imageRegistration.identity", 1)[0]
+        cpp = (ROOT / "src/XSEPlugin.cpp").read_text(encoding="utf-8").split("const std::array imageScopes", 1)[1].split("imageRegistration.identity", 1)[0]
         self.assertEqual(set(re.findall(r'ScopeKind::kShaderFamily, "([^"]+)"', cpp)), expected)
         for family in expected | {"Lighting", "ISTemporalAA", "Water"}:
             relative = family + "/1.pso"

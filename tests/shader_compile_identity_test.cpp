@@ -111,8 +111,7 @@ int main(int argc, char** argv)
 				std::ifstream sourceFile(entry.at("source").get<std::string>(), std::ios::binary);
 				const std::string shaderSource{ std::istreambuf_iterator<char>(sourceFile), {} };
 				Microsoft::WRL::ComPtr<ID3DBlob> compiled;
-				const auto compilerFlags = path.starts_with("Lighting/") ? flags : D3DCOMPILE_OPTIMIZATION_LEVEL3;
-				assert(SUCCEEDED(D3DCompile(shaderSource.data(), shaderSource.size(), nullptr, macros.data(), nullptr, "main", "ps_5_0", compilerFlags, 0, &compiled, &errors)));
+				assert(SUCCEEDED(D3DCompile(shaderSource.data(), shaderSource.size(), nullptr, macros.data(), nullptr, "main", "ps_5_0", flags, 0, &compiled, &errors)));
 				std::ifstream bytecodeFile(entry.at("bytecode").get<std::string>(), std::ios::binary);
 				const std::string bytecode{ std::istreambuf_iterator<char>(bytecodeFile), {} };
 				assert(bytecode.size() == compiled->GetBufferSize());

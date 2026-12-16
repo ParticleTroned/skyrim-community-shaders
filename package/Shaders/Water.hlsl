@@ -1216,7 +1216,8 @@ DiffuseOutput GetWaterDiffuseColor(
 	uint eyeIndex,
 	float noise,
 	float depth,
-	float distantWaterFade)
+	inout float distantWaterFade,
+	float distanceFade)
 {
 #			if defined(REFRACTIONS)
 	float2 refractionOffset = VarAmounts.w * refractionsDepthFactor * normal.xy;
@@ -1285,6 +1286,7 @@ DiffuseOutput GetWaterDiffuseColor(
 		float2 refractionUV = FrameBuffer::DynamicResolutionParams1.xy *
 		                      WaterRefraction::ClampUV(refractionUvRaw, fallbackRefractionUV, refractionMinUV, refractionMaxUV);
 		float3 refractionColor = RefractionTex.Sample(RefractionSampler, refractionUV).xyz;
+		distantWaterFade = WaterDistanceFade::RefractionWeight(distantWaterFade, distanceFade, refractionWaterColumnDepthUnits);
 		float depthColorWeight = lerp(distanceMul.y, 1.0, distantWaterFade);
 		float3 refractionDiffuseColor = lerp(Color::Water(ShallowColor.xyz), Color::Water(DeepColor.xyz), depthColorWeight);
 #				if defined(UNIFIED_WATER)
@@ -1430,6 +1432,7 @@ PS_OUTPUT main(PS_INPUT input)
 #				endif
 #			endif
 
+	float distanceFade = 0.0;
 	float distantWaterFade = 0.0;
 #			if defined(REFRACTIONS) && defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH) && !defined(UNDERWATER) && !defined(LOD) && !defined(INTERIOR)
 	if (!(Permutation::PixelShaderDescriptor & Permutation::WaterFlags::Interior)) {
@@ -1438,7 +1441,9 @@ PS_OUTPUT main(PS_INPUT input)
 		eyeToHeadOffset = FrameBuffer::CameraPosAdjust[eyeIndex].xyz -
 		                  0.5 * (FrameBuffer::CameraPosAdjust[0].xyz + FrameBuffer::CameraPosAdjust[1].xyz);
 #				endif
-		distantWaterFade = WaterDistanceFade::Weight(input.WPosition.xyz, eyeToHeadOffset);
+		float primaryColumnDepthUnits = planeMul * abs(viewSurfaceAngle);
+		distanceFade = WaterDistanceFade::DistanceWeight(input.WPosition.xyz, eyeToHeadOffset);
+		distantWaterFade = distanceFade * WaterDistanceFade::DepthWeight(primaryColumnDepthUnits);
 	}
 #			endif
 
@@ -1518,7 +1523,8 @@ PS_OUTPUT main(PS_INPUT input)
 		eyeIndex,
 		screenNoise,
 		depth,
-		distantWaterFade);
+		distantWaterFade,
+		distanceFade);
 
 #				if defined(REFRACTIONS)
 	[branch] if (SharedData::waterAppearanceSettings.Enabled)

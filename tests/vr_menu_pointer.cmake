@@ -50,3 +50,8 @@ target_link_libraries(
     PRIVATE runtimeobject.lib
 )
 set_tests_properties(VRMenuPointerCapture PROPERTIES TIMEOUT 30)
+
+add_d3d_shader_test(vr_menu_source_mipmaps_test VRMenuSourceMipmaps tests/vr_menu_source_mipmaps_test.cpp)
+target_sources(vr_menu_source_mipmaps_test PRIVATE src/Features/Upscaling/VRMenuSourceMipmaps.cpp)
+target_compile_definitions(vr_menu_source_mipmaps_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(vr_menu_source_mipmaps_test PRIVATE runtimeobject.lib)

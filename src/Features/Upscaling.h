@@ -26,6 +26,7 @@
 #include "Upscaling/Streamline.h"
 #include "Upscaling/TextureSourceDescriptions.h"
 #include "Upscaling/VRMenuPointerOverlay.h"
+#include "Upscaling/VRMenuSourceMipmaps.h"
 #include "Upscaling/VROrdinarySaveRecovery.h"
 #include "Upscaling/VRPresentationStretchTelemetryPolicy.h"
 #include "Upscaling/VRRelatchReleasePolicy.h"
@@ -5173,6 +5174,8 @@ private:
 	eastl::unique_ptr<Texture2D> vrMenuFinalCompositeLayer;
 	eastl::unique_ptr<Texture2D> vrMenuCommittedCompositeLayer;
 	VRMenuPointerOverlay vrMenuPointerOverlay;
+	VRMenuSourceMipmaps vrProjectedMenuMipmaps;
+	bool vrProjectedMenuMipFailureLogged = false;
 	Util::LazyShader<ID3D11PixelShader> vrMenuPointerOverlayPS;
 	Util::LazyShader<ID3D11PixelShader> vrMenuPointerCompositePS;
 	const void* vrMenuPointerGeometry = nullptr;

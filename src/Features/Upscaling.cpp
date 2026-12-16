@@ -15431,6 +15431,8 @@ void Upscaling::VRMapMenuPostDisplayHook::thunk(RE::MapMenu* a_menu)
 
 void Upscaling::ResetVRMenuFinalCompositeLayer()
 {
+	vrProjectedMenuMipmaps.Reset();
+	vrProjectedMenuMipFailureLogged = false;
 	vrMenuPointerOverlay.Reset();
 	vrMenuPointerOverlayPS.Reset();
 	vrMenuPointerCompositePS.Reset();
@@ -15822,15 +15824,11 @@ bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(
 	const uint64_t contextChangeSequence = vrMenuPresentationContextChangeConsumedSequence;
 	VRMenuCompositionTargetMatch destination{};
 	VRMenuCompositionTargetMatch menuSourceMatch{};
+	winrt::com_ptr<ID3D11ShaderResourceView> originalMenuSource;
 	{
 		constexpr uint32_t menuSourceSlot = 0;
-		ID3D11ShaderResourceView* menuSourceSRV = nullptr;
-		a_context->PSGetShaderResources(menuSourceSlot, 1, &menuSourceSRV);
-		auto srvRelease = ScopeExit([&]() {
-			if (menuSourceSRV)
-				menuSourceSRV->Release();
-		});
-		if (!TryResolveVRMenuCompositionView(menuSourceSRV, menuSourceMatch))
+		a_context->PSGetShaderResources(menuSourceSlot, 1, originalMenuSource.put());
+		if (!TryResolveVRMenuCompositionView(originalMenuSource.get(), menuSourceMatch))
 			return decide("menu-source-not-found", false);
 		const bool knownMenuSource =
 			std::find(
@@ -15985,6 +15983,31 @@ bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(
 	}
 	ExtendVRMenuBridgeTraceTail(kVRObservedMenuPresentationTailFrames);
 
+	bool menuSourceReplaced = false;
+	if (menuSourceMatch.target == RE::RENDER_TARGETS::kPROJECTEDMENU) {
+		CS_GPU_PASS("Upscaling::VRProjectedMenuMipmaps");
+		ID3D11ShaderResourceView* sampledMenu = originalMenuSource.get();
+		const auto result = vrProjectedMenuMipmaps.Prepare(a_context, sampledMenu, sampledMenu);
+		if (FAILED(result)) {
+			if (MarkSubmitStageDeviceLostIfDeviceRemoved("projected menu mipmap preparation"))
+				return decide("menu-mipmap-device-lost", false);
+			if (!vrProjectedMenuMipFailureLogged)
+				logger::warn("[VRMenuComposite] Projected menu mipmaps unavailable (0x{:08X}); retaining native sampling", static_cast<uint32_t>(result));
+			vrProjectedMenuMipFailureLogged = true;
+		} else {
+			vrProjectedMenuMipFailureLogged = false;
+		}
+		if (result == S_OK) {
+			a_context->PSSetShaderResources(0, 1, &sampledMenu);
+			menuSourceReplaced = true;
+		}
+	}
+	auto restoreMenuSource = ScopeExit([&]() {
+		if (menuSourceReplaced) {
+			auto* source = originalMenuSource.get();
+			a_context->PSSetShaderResources(0, 1, &source);
+		}
+	});
 	const bool liveLayerDrawn = DrawVRMenuBridgeIntoFinalCompositeLayer(
 		a_context,
 		destination.format,

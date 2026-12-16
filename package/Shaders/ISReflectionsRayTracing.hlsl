@@ -1,6 +1,7 @@
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/MotionBlur.hlsli"
+#include "Common/ReflectionHit.hlsli"
 #include "Common/ReverseZ.hlsli"
 #include "Common/SharedData.hlsli"
 #include "Common/VR.hlsli"
@@ -214,7 +215,7 @@ float4 GetReflectionColor(
 			// Fade based on ray length
 			float ssrMarchingRadiusFadeFactor = 1.0 - saturate(length(binaryRaySample - projPosition) / rayLength);
 
-			float2 uvResultScreenCenterOffset = binaryRaySample.xy - 0.5;
+			float2 uvResultScreenCenterOffset = sampleUV - 0.5;
 
 #	ifdef VR
 			float2 centerDistance = abs(uvResultScreenCenterOffset.xy * 2.0);
@@ -222,7 +223,7 @@ float4 GetReflectionColor(
 			// Make VR fades consistent by taking the closer of the two eyes
 			// Based on concepts from https://cuteloong.github.io/publications/scssr24/
 			// Keep the native sample: a round trip through standard depth loses distant precision.
-			float2 otherEyeUvResultScreenCenterOffset = Stereo::ConvertMonoUVToOtherEye(float3(binaryRaySample.xy, iterationRawDepth), eyeIndex).xy - 0.5;
+			float2 otherEyeUvResultScreenCenterOffset = Stereo::ConvertMonoUVToOtherEye(float3(sampleUV, iterationRawDepth), hitEyeIndex).xy - 0.5;
 			centerDistance = min(centerDistance, abs(otherEyeUvResultScreenCenterOffset * 2.0));
 #	else
 			float2 centerDistance = abs(uvResultScreenCenterOffset.xy * 2.0);
@@ -235,10 +236,38 @@ float4 GetReflectionColor(
 			float fadeFactor = depthThicknessFactor * ssrMarchingRadiusFadeFactor * centerDistanceFadeFactorX * centerDistanceFadeFactorY;
 
 			if (fadeFactor > 0.0) {
-				// Resolve final UV in the eye that owns the hit
-				float2 finalSampleUV;
-				uint finalEyeIndex;
-				Stereo::ResolveMonoUVForEye(float3(binaryRaySample.xy, iterationRawDepth), eyeIndex, finalSampleUV, finalEyeIndex);
+				// Depth, colour and water mask must refer to the same resolved eye sample.
+				float2 finalSampleUV = sampleUV;
+				uint finalEyeIndex = hitEyeIndex;
+
+				float4 positionWS = float4(float2(finalSampleUV.x, 1.0 - finalSampleUV.y) * 2.0 - 1.0, iterationRawDepth, 1.0);
+				positionWS = mul(FrameBuffer::CameraViewProjInverse[finalEyeIndex], positionWS);
+				float hitReciprocalDepth = positionWS.w;
+				if (!Finite::IsFinite(hitReciprocalDepth) || hitReciprocalDepth <= 0.0)
+					return 0.0;
+				positionWS.xyz /= positionWS.w;
+				positionWS.w = 1.0;
+
+				float4 rayClip = float4(binaryRaySample.xy * float2(2.0, -2.0) + float2(-1.0, 1.0), binaryRaySample.z, 1.0);
+#	if defined(VR)
+				[branch] if (finalEyeIndex != eyeIndex)
+				{
+					float4 rayPositionH = mul(FrameBuffer::CameraViewProjInverse[eyeIndex], rayClip);
+					float3 hitPosition = positionWS.xyz + FrameBuffer::CameraPosAdjust[finalEyeIndex].xyz - FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
+					fadeFactor *= ReflectionHit::Confidence(rayPositionH, hitPosition);
+				}
+				else
+#	endif
+				{
+					float rayReciprocalDepth = dot(FrameBuffer::CameraViewProjInverse[eyeIndex][3], rayClip);
+					fadeFactor *= ReflectionHit::Confidence(rayReciprocalDepth, hitReciprocalDepth, positionWS.xyz);
+				}
+				[branch] if (fadeFactor <= 0.0) return 0.0;
+
+#	if !defined(UNIFIED_WATER) || !defined(HORIZON_FIX)
+				// The pre-water color buffer cannot supply a reflection from water itself.
+				[branch] if (NormalTex.SampleLevel(NormalSampler, ConvertRaySample(finalSampleUV, finalEyeIndex, normalTextureDimensions), 0).z > 0) return 0.0;
+#	endif
 
 				uint2 colorTextureDimensions = uint2(1, 1);
 #	if defined(VR)
@@ -246,12 +275,6 @@ float4 GetReflectionColor(
 #	endif
 				float2 colorScreenPosition = ConvertRaySample(finalSampleUV, finalEyeIndex, colorTextureDimensions);
 				float3 color = ColorTex.SampleLevel(ColorSampler, colorScreenPosition, 0).xyz;
-
-				// Final sample to world-space
-				float4 positionWS = float4(float2(finalSampleUV.x, 1.0 - finalSampleUV.y) * 2.0 - 1.0, iterationRawDepth, 1.0);
-				positionWS = mul(FrameBuffer::CameraViewProjInverse[finalEyeIndex], positionWS);
-				positionWS.xyz = positionWS.xyz / positionWS.w;
-				positionWS.w = 1.0;
 
 				// Compute camera motion vector
 				float2 cameraMotionVector = MotionBlur::GetSSMotionVector(positionWS, positionWS, finalEyeIndex);

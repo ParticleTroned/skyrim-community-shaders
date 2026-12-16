@@ -1030,15 +1030,24 @@ RWBuffer<float4> Output : register(u0);
 #endif
     float3 start = float3(0.5, 0.5, 0.99);
     float3 direction = float3(0, 0.01, 0.02);
+#ifdef VR
+    if (DefaultNormal.x > 0) start.x = eye == 0 ? 1.005 : -0.005;
+    if (DefaultNormal.x > 1) {
+        start.z = 0.99894;
+        direction = float3(0, 0, 0.00004);
+    }
+#endif
 #ifdef REVERSE_Z
     start.z = 1 - start.z;
     direction.z = -direction.z;
 #endif
-    Output[id.x] = GetReflectionColor(direction, start, eye, uint2(8, 8), uint2(8, 8)
+    float4 result = GetReflectionColor(direction, start, eye, uint2(8, 8), uint2(8, 8)
 #ifdef VR
-        , 64, 6, 1
+        , DefaultNormal.x > 1 ? 2 : 64, DefaultNormal.x > 1 ? 1 : 6, 1
 #endif
     );
+    result.x = IsReflectionDepthValid(DepthTex.Load(int3(0, 0, 0)).x);
+    Output[id.x] = result;
 })";
 		D3D11_TEXTURE2D_DESC textureDesc{};
 		textureDesc.Width = textureDesc.Height = 8;
@@ -1051,16 +1060,18 @@ RWBuffer<float4> Output : register(u0);
 		Util::SetResourceName(depth.get(), "ReverseZDepthTest::ReflectionDepth");
 		Check(device->CreateShaderResourceView(depth.get(), nullptr, depthView.put()));
 		Util::SetResourceName(depthView.get(), "ReverseZDepthTest::ReflectionDepth SRV");
-		std::array<XMFLOAT4, 64> colours;
-		colours.fill({ 0.25f, 0.5f, 0.75f, 0 });
+		constexpr UINT colourWidth = 1024;
+		std::vector<XMFLOAT4> colours(colourWidth * 8, { 0.25f, 0.5f, 0.75f, 0 });
+		textureDesc.Width = colourWidth;
 		textureDesc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
-		D3D11_SUBRESOURCE_DATA colourData{ colours.data(), 8 * sizeof(XMFLOAT4), 0 };
+		D3D11_SUBRESOURCE_DATA colourData{ colours.data(), colourWidth * sizeof(XMFLOAT4), 0 };
 		winrt::com_ptr<ID3D11Texture2D> colour;
 		winrt::com_ptr<ID3D11ShaderResourceView> colourView;
 		Check(device->CreateTexture2D(&textureDesc, &colourData, colour.put()));
 		Util::SetResourceName(colour.get(), "ReverseZDepthTest::ReflectionColour");
 		Check(device->CreateShaderResourceView(colour.get(), nullptr, colourView.put()));
 		Util::SetResourceName(colourView.get(), "ReverseZDepthTest::ReflectionColour SRV");
+		textureDesc.Width = 8;
 		winrt::com_ptr<ID3D11Texture2D> normalMask;
 		winrt::com_ptr<ID3D11ShaderResourceView> normalMaskView;
 		Check(device->CreateTexture2D(&textureDesc, nullptr, normalMask.put()));
@@ -1074,6 +1085,10 @@ RWBuffer<float4> Output : register(u0);
 		winrt::com_ptr<ID3D11SamplerState> sampler;
 		Check(device->CreateSamplerState(&samplerDesc, sampler.put()));
 		Util::SetResourceName(sampler.get(), "ReverseZDepthTest::ReflectionSampler");
+		winrt::com_ptr<ID3D11SamplerState> colourSampler;
+		samplerDesc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		Check(device->CreateSamplerState(&samplerDesc, colourSampler.put()));
+		Util::SetResourceName(colourSampler.get(), "ReverseZDepthTest::ReflectionColourSampler");
 		D3D11_BUFFER_DESC bufferDesc{};
 		bufferDesc.ByteWidth = 2 * sizeof(XMFLOAT4);
 		bufferDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
@@ -1141,6 +1156,9 @@ RWBuffer<float4> Output : register(u0);
 						setMatrices("FrameBuffer::CameraPreviousViewProjUnjittered", uploadedProjection);
 						frame.SetVariable("FrameBuffer::DynamicResolutionParams1", dimensions);
 						frame.SetVariable("FrameBuffer::DynamicResolutionParams2", dimensions);
+						if (vr)
+							frame.SetVariable("FrameBuffer::CameraPosAdjust", std::array{
+																				  std::array{ -20.0f, 0.0f, 0.0f, 0.0f }, std::array{ 20.0f, 0.0f, 0.0f, 0.0f } });
 						geometry.SetVariable("DefaultNormal", std::array{ 0.0f, 1.0f, 0.0f });
 						const auto order = reversed ? Depth::Convention::Reversed : Depth::Convention::Standard;
 						const float ordinaryDepth = reversed ? 0.001f : 0.999f;
@@ -1154,28 +1172,48 @@ RWBuffer<float4> Output : register(u0);
 						struct Sample
 						{
 							float depth, radius;
-							bool hit;
+							std::optional<bool> hit;
 							bool waterSurface = false;
+							bool crossEye = false;
+							bool sampledCoordinates = false;
+							bool negativeHitW = false;
 						};
 						const std::array samples{
 							Sample{ ordinaryDepth, 1, true },
-							Sample{ ordinaryDepth, 1, !(unifiedWater && horizon), true },
+							Sample{ ordinaryDepth, 1, true, false, true },
+							Sample{ reversed ? 1.0f - 0.998949f : 0.998949f, 1, true, false, true, true },
+							Sample{ ordinaryDepth, 1, false, false, true, false, true },
+							Sample{ ordinaryDepth, 1, false, true },
 							Sample{ reversed ? 1e-10f : std::nextafter(1.0f, 0.0f), 1, false },
-							Sample{ Depth::Near(order), 1, true },
+							Sample{ Depth::Near(order), 1, false },
 							Sample{ Depth::Far(order), 1, false },
 							Sample{ -0.01f, 1, false }, Sample{ 1.01f, 1, false },
 							Sample{ infinity, 1, false }, Sample{ nan, 1, false },
 							Sample{ ordinaryDepth, 0, false }, Sample{ ordinaryDepth, -1, false },
 							Sample{ ordinaryDepth, infinity, false }, Sample{ ordinaryDepth, nan, false },
-							Sample{ nativeCutoff, 1, true },
+							// Valid depth does not guarantee a resolved intersection at the far cutoff.
+							Sample{ nativeCutoff, 1, std::nullopt },
 							Sample{ std::nextafter(nativeCutoff, Depth::Far(order)), 1, false },
-							Sample{ std::nextafter(nativeCutoff, Depth::Near(order)), 1, true },
-							Sample{ nonWaterCutoff, 1, true },
-							Sample{ std::nextafter(nonWaterCutoff, Depth::Far(order)), 1, unifiedWater },
+							Sample{ std::nextafter(nativeCutoff, Depth::Near(order)), 1, std::nullopt },
+							Sample{ nonWaterCutoff, 1, std::nullopt },
+							Sample{ std::nextafter(nonWaterCutoff, Depth::Far(order)), 1, unifiedWater ? std::nullopt : std::optional{ false } },
 							Sample{ reversed ? moonMaskDepth : 1.0f - moonMaskDepth, 1, false },
 							Sample{ reversed ? cloudDepth : 1.0f - cloudDepth, 1, false }
 						};
 						for (const auto& sample : samples) {
+							if (!vr && (sample.sampledCoordinates || sample.negativeHitW))
+								continue;
+							if (vr) {
+								auto hitInverse = inverse;
+								if (sample.negativeHitW)
+									hitInverse = Store(-Load(inverse));
+								frame.SetVariable("FrameBuffer::CameraViewProjInverse", std::array{ inverse, hitInverse });
+							}
+							for (size_t pixel = 0; pixel < colours.size(); ++pixel)
+								colours[pixel].y = sample.sampledCoordinates ? (float(pixel % colourWidth) + 0.5f) / colourWidth : 0.5f;
+							context->UpdateSubresource(colour.get(), 0, nullptr, colours.data(), colourWidth * sizeof(XMFLOAT4), 0);
+							const float rayMode = sample.sampledCoordinates ? 2.0f : float(sample.crossEye);
+							geometry.SetVariable("DefaultNormal", std::array{ rayMode, 1.0f, 0.0f });
 							geometry.SetVariable("SSRParams", std::array{ 1.0f, sample.radius, 0.0f, 1.0f });
 							std::array<float, 64> depths;
 							depths.fill(sample.depth);
@@ -1186,7 +1224,7 @@ RWBuffer<float4> Output : register(u0);
 							masks.fill({ 0, 0, sample.waterSurface ? 1.0f : 0.0f, 0 });
 							context->UpdateSubresource(normalMask.get(), 0, nullptr, masks.data(), 8 * sizeof(XMFLOAT4), 0);
 							ID3D11ShaderResourceView* views[]{ normalMaskView.get(), colourView.get(), depthView.get(), colourView.get() };
-							ID3D11SamplerState* samplers[]{ sampler.get(), sampler.get(), sampler.get(), sampler.get() };
+							ID3D11SamplerState* samplers[]{ sampler.get(), colourSampler.get(), sampler.get(), sampler.get() };
 							auto* destination = outputView.get();
 							context->CSSetShaderResources(0, 4, views);
 							context->CSSetSamplers(0, 4, samplers);
@@ -1200,15 +1238,34 @@ RWBuffer<float4> Output : register(u0);
 							std::array<XMFLOAT4, 2> results;
 							std::memcpy(results.data(), mapped.pData, sizeof(results));
 							context->Unmap(staging.get(), 0);
-							for (const auto& actual : results) {
+							for (size_t eye = 0; eye < results.size(); ++eye) {
+								const auto& actual = results[eye];
 								++checked;
+								const bool validDepth = std::isfinite(sample.depth) && sample.depth >= 0 && sample.depth <= 1 &&
+								                        sample.depth != Depth::Far(order) && (reversed ? sample.depth >= nativeCutoff : sample.depth <= nativeCutoff);
+								Require(actual.x == (validDepth ? 1.0f : 0.0f), "Reflection depth validity changed at the native cutoff");
 								Require(std::isfinite(actual.x) && std::isfinite(actual.y) && std::isfinite(actual.z) &&
 											std::isfinite(actual.w) && actual.w >= 0 && actual.w <= 1,
 									"Reflection returned a nonfinite colour or invalid confidence");
-								Require(sample.hit ? actual.w > 0 : actual.w == 0,
-									sample.hit ? "Reflection rejected valid geometry" : "Reflection accepted invalid depth or trace radius");
-								if (sample.hit)
-									Require(actual.x == 0.25f && actual.y == 0.5f && actual.z == 0.75f,
+								if (sample.hit && !(*sample.hit ? actual.w > 0 : actual.w == 0))
+									throw std::runtime_error("Unexpected reflection confidence " + std::to_string(actual.w) +
+															 " at depth " + std::to_string(sample.depth) + " (VR=" + std::to_string(vr) +
+															 ", reverse=" + std::to_string(reversed) + ", unified=" + std::to_string(unifiedWater) +
+															 ", horizon=" + std::to_string(horizon) + ")");
+								float expectedGreen = 0.5f;
+								if (sample.sampledCoordinates) {
+									// Two march steps and one bisection resolve this known point on the ray.
+									const float rayDepth = reversed ? 1.0f - 0.99895f : 0.99895f;
+									auto ray = XMVectorSet(eye == 0 ? 1.01f : -1.01f, 0, rayDepth, 1);
+									auto position = XMVector4Transform(ray, XMMatrixInverse(nullptr, Load(projection)));
+									position /= XMVectorSplatW(position);
+									position += XMVectorSet(eye == 0 ? -40.0f : 40.0f, 0, 0, 0);
+									auto clip = XMVector4Transform(position, Load(projection));
+									const float otherEyeU = XMVectorGetX(clip) / XMVectorGetW(clip) * 0.5f + 0.5f;
+									expectedGreen = (otherEyeU + float(1 - eye)) * 0.5f;
+								}
+								if (actual.w > 0)
+									Require(std::abs(actual.y - expectedGreen) < 4e-6f && actual.z == 0.75f,
 										"Reflection sampled the wrong source colour");
 							}
 						}
@@ -1270,6 +1327,49 @@ RWBuffer<float4> Output : register(u0);
 			if (result != (reversed ? reversedExpected : standardExpected))
 				throw std::runtime_error("Depth helper returned " + std::to_string(result) + (reversed ? " for reverse depth" : " for standard depth"));
 		}
+	}
+	void TestReflectionConfidence()
+	{
+		const std::string source = R"(
+#include "Common/ReflectionHit.hlsli"
+RWBuffer<uint> Output : register(u0);
+[numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) {
+    uint passed = 0;
+    float huge = asfloat(0x7f000000u + id.x);
+    float3 hit = float3(0, 0, 1000);
+    float4 ray = float4(5, 0, 1000, 1);
+    float confidence = ReflectionHit::Confidence(ray, hit);
+    passed |= uint(ReflectionHit::Confidence(float4(hit, 1), hit) == 1);
+    passed |= uint(abs(confidence - 0.84375) < 1e-5) << 1;
+    passed |= uint(ReflectionHit::Confidence(ray * 2, hit) == confidence) << 2;
+    passed |= uint(abs(ReflectionHit::Confidence(float4(ray.xyz * 10, 1), hit * 10) - confidence) < 1e-5) << 3;
+    // Rigid rotations cannot change geometric agreement or its distance tolerance.
+    passed |= uint(ReflectionHit::Confidence(float4(ray.z, ray.x, ray.y, 1), hit.zxy) == confidence) << 4;
+    passed |= uint(ReflectionHit::Confidence(float4(10, 0, 1000, 1), hit) == 0) << 5;
+    passed |= uint(ReflectionHit::Confidence(float4(100, 0, 1000, 1), hit) == 0) << 6;
+    passed |= uint(abs(ReflectionHit::Confidence(float4(0.5, 0, 1, 1), float3(0, 0, 1)) - confidence) < 1e-5) << 7;
+    // Distant surfaces can have almost identical projected depths without intersecting.
+    passed |= uint(ReflectionHit::Confidence(float4(0, 0, 20000, 1), float3(0, 0, 10000)) == 0) << 8;
+    passed |= uint(ReflectionHit::Confidence(float4(0, 0, 1000, 0), hit) == 0) << 9;
+    passed |= uint(ReflectionHit::Confidence(float4(0, 0, 1000, -1), hit) == 0) << 10;
+    passed |= uint(ReflectionHit::Confidence(float4(0, asfloat(0x7fc00000), 1000, 1), hit) == 0) << 11;
+    passed |= uint(ReflectionHit::Confidence(float4(0, 0, 1000, asfloat(0x7f800000)), hit) == 0) << 12;
+    passed |= uint(ReflectionHit::Confidence(ray, float3(0, asfloat(0x7fc00000), 1000)) == 0) << 13;
+    passed |= uint(ReflectionHit::Confidence(float4(huge, 0, 1000, 1e-10), hit) == 0) << 14;
+    passed |= uint(ReflectionHit::Confidence(float4(huge, 0, 1000, 1), hit) == 0) << 15;
+    passed |= uint(ReflectionHit::Confidence(ray, float3(huge, 0, 1000)) == 0) << 16;
+    passed |= uint(abs(ReflectionHit::Confidence(1.0 / 1005.0, 0.001, hit) - confidence) < 2e-5) << 17;
+    passed |= uint(abs(ReflectionHit::Confidence(1.0 / 804.0, 1.0 / 800.0, float3(600, 0, 800)) - confidence) < 2e-5) << 18;
+    passed |= uint(ReflectionHit::Confidence(0.001, 0.001, hit) == 1) << 19;
+    passed |= uint(ReflectionHit::Confidence(0.00005, 0.0001, float3(0, 0, 10000)) == 0) << 20;
+    passed |= uint(ReflectionHit::Confidence(0.0, 0.001, hit) == 0 && ReflectionHit::Confidence(-0.001, 0.001, hit) == 0) << 21;
+    passed |= uint(ReflectionHit::Confidence(asfloat(0x7fc00000), 0.001, hit) == 0 &&
+        ReflectionHit::Confidence(0.001, asfloat(0x7f800000), hit) == 0) << 22;
+    Output[0] = passed;
+})";
+		TestDepthHelper(source, 0x7fffff, 0x7fffff);
+		TestDepthHelper(source, 0x7fffff, 0x7fffff,
+			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
 	}
 	void TestWaterDepthValidity()
 	{
@@ -1480,6 +1580,7 @@ int main()
 		TestMatrices();
 		TestWaterProjection();
 		TestWaterProjection(true);
+		TestReflectionConfidence();
 		TestLegacyShadowCascade();
 		TestWaterDepthValidity();
 		TestWaterShaders();

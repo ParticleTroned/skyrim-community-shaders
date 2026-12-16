@@ -24912,24 +24912,6 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 		apiControllerPublicationRequired ||
 		postLoadControllerPublicationRequired;
 
-	if (!bufferedStabilizerDoorHandoff &&
-		!hasPendingRequest &&
-		!physicalContractRecoveryRequired &&
-		!controllerPublicationRequired &&
-		!methodChanged &&
-		!qualityTargetChanged &&
-		!renderScaleTargetChanged &&
-		!renderScalePreferenceTargetChanged &&
-		!fsr4RuntimeSelectionChanged &&
-		dlssPresetChanged) {
-		settings.dlssPreset = dlssPreset;
-		InvalidateFrameScopedUpscalingState();
-		RequestHistoryReset();
-		pendingDLSSHistoryReset.store(true, std::memory_order_release);
-		return {
-			.disposition = UpscalingTransitionApplyDisposition::AppliedSynchronously,
-		};
-	}
 	const bool stageVRUpscalingChange =
 		(startupNativeFallbackActive && startupFallbackControlRequested) ||
 		(bufferedStabilizerDoorHandoff &&
@@ -24937,6 +24919,7 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 		hasPendingRequest ||
 		physicalContractRecoveryRequired ||
 		fsr4RuntimeRelatchRequired ||
+		dlssPresetChanged ||
 		controllerPublicationRequired ||
 		((targetMethodRenderScaleEligible && ShouldStageVRRenderScaleTransition(targetRenderScaleMode, qualityMode)) ||
 			methodRelatchRequired);
@@ -29594,7 +29577,9 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 
 		if (ClampToggleUInt(relatchSettings.renderScaleMode) == 0 ||
 			ClampToggleUInt(relatchSettings.perfMode) == 0 ||
-			ClampQualityModeUInt(relatchSettings.qualityMode) != ClampQualityModeUInt(boot.qualityMode)) {
+			ClampQualityModeUInt(relatchSettings.qualityMode) != ClampQualityModeUInt(boot.qualityMode) ||
+			(relatchUpscaleMethod == UpscaleMethod::kDLSS &&
+				ClampDLSSPresetUInt(relatchSettings.dlssPreset) != ClampDLSSPresetUInt(boot.dlssPreset))) {
 			return false;
 		}
 
@@ -67775,15 +67760,18 @@ void Upscaling::ApplyPendingVRUpscalingTransition()
 				targetMethod,
 				targetQualityMode,
 				request.fsr4RuntimeEnabled));
+	// DLSS presets own distinct provider resources even at native resolution.
 	const bool profileRelatchRequired =
-		(qualityChanged || renderScaleModeChanged) &&
-		(IsVRRenderScaleModeLatched() || GetPerfModeRequested());
+		presetChanged ||
+		((qualityChanged || renderScaleModeChanged) &&
+			(IsVRRenderScaleModeLatched() || GetPerfModeRequested()));
 	if (!perfModeRelatchRequested &&
 		(methodRelatchRequired || fsrRuntimeRelatchRequired ||
 			profileRelatchRequired)) {
 		const char* relatchReason =
 			methodRelatchRequired     ? "VR upscaling method change" :
 			fsrRuntimeRelatchRequired ? "VR FSR runtime path change" :
+			presetChanged             ? "VR DLSS profile change" :
 										"VR render-scale profile change";
 		RequestPerfModeRenderTargetRecreate(relatchReason, transitionOrigin);
 	}

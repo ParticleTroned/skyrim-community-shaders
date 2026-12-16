@@ -5185,6 +5185,41 @@ if(BUILD_CONTROLLER_TESTS)
         vr_render_scale_menu_test
         PRIVATE "${_render_scale_menu_test_dir}"
     )
+    set(_upscaling_transition_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/upscaling_transition_test"
+    )
+    set(_upscaling_transition_test_headers
+        "${_upscaling_transition_test_dir}/upscaling_transition_types.h"
+        "${_upscaling_transition_test_dir}/upscaling_transition_under_test.h"
+        "${_upscaling_transition_test_dir}/upscaling_pending_transition_under_test.h"
+        "${_upscaling_transition_test_dir}/upscaling_relatch_noop_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT ${_upscaling_transition_test_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_upscaling_transition_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_upscaling_transition.cmake"
+        DEPENDS
+            src/Features/Upscaling.cpp
+            src/Features/Upscaling.h
+            tests/extract_upscaling_transition.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(
+        upscaling_transition_test
+        UpscalingTransition
+        tests/upscaling_transition_test.cpp
+    )
+    target_sources(
+        upscaling_transition_test
+        PRIVATE ${_upscaling_transition_test_headers}
+    )
+    target_include_directories(
+        upscaling_transition_test
+        PRIVATE "${_upscaling_transition_test_dir}"
+    )
     set(_upscaling_restore_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/upscaling_restore_test"
     )

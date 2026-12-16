@@ -9,11 +9,29 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <future>
 #include <iostream>
 #include <latch>
+#include <new>
 #include <stdexcept>
 #include <thread>
+
+namespace
+{
+	std::atomic_size_t allocations{};
+}
+
+void* operator new(std::size_t size)
+{
+	if (void* memory = std::malloc(size ? size : 1)) {
+		++allocations;
+		return memory;
+	}
+	throw std::bad_alloc();
+}
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
 namespace Util
 {
@@ -774,7 +792,130 @@ namespace
 					f.profiler.SetUserEnabled(false);
 				const auto writes = f.context.writes;
 				f.Drain(count + 1);
-				Check(f.profiler.GetCapturedFrameCount() == count && f.context.writes == writes, "partial GPU ring failed to drain without new acquisition");
+				Check(f.profiler.GetCapturedFrameCount() == (mode == 2 ? 0u : count) && f.context.writes == writes,
+					"partial GPU ring did not drain while enabled or cancel when disabled");
+			}
+		}
+	}
+
+	void DisablePendingGpuCapture()
+	{
+		for (bool openScope : { false, true }) {
+			Fixture f;
+			f.Arm(Mode::Both);
+			Pass(f.profiler, "Published");
+			f.profiler.EndFrame(1);
+			f.Drain(2);
+			const auto publishedFrame = f.profiler.GetCapturedFrameCount();
+			f.context.pending = true;
+			f.Arm(Mode::Both);
+			for (uint32_t frame = 10; frame < 12; ++frame) {
+				Pass(f.profiler, "Pending");
+				f.profiler.RequestCapture();
+				f.profiler.EndFrame(frame);
+			}
+			const auto capture = std::make_shared<Util::PassTimingCapture>();
+			Check(f.profiler.BeginPass("Cancelled", false, capture), "final scope refused");
+			if (!openScope) {
+				f.profiler.EndPass(false);
+				f.profiler.EndFrame(12);
+			}
+			f.profiler.SetUserEnabled(false);
+			const auto reads = f.context.reads;
+			if (openScope)
+				f.profiler.EndPass(false);
+			f.profiler.EndFrame(13);
+			Check(!f.context.activeDisjointQueries, "disable left an open GPU interval");
+			const auto clock = profilerTestClock;
+			const auto writes = f.context.writes;
+			const auto idleAllocations = allocations.load();
+			for (uint32_t frame = 14; frame < 114; ++frame) {
+				Check(!f.profiler.BeginPass("Off", false), "disabled pass acquired timing");
+				f.profiler.RequestCapture();
+				f.profiler.EndFrame(frame);
+			}
+			Check(f.context.reads == reads && f.context.writes == writes && profilerTestClock == clock && allocations.load() == idleAllocations,
+				"disabled profiling kept polling pending queries, reading clocks or allocating");
+			Check(f.profiler.GetCapturedFrameCount() == publishedFrame && f.profiler.GetResults().size() == 1,
+				"disable lost published results or published cancelled queries");
+			Check(capture->Read().gpuState == Util::PassTimingState::Unavailable,
+				"disabled capture retained pending evidence");
+			Check(!CSX::ProfilerRecording::CullingDetail::Enabled() && !CSX::ProfilerRecording::GrassUploadDetail::Enabled() &&
+					  !CSX::ProfilerRecording::RuntimeDetail::Enabled(),
+				"disabled profiler left detail collection enabled");
+			f.context.pending = false;
+			f.profiler.SetUserEnabled(true);
+			f.Arm(Mode::Both);
+			Pass(f.profiler, "Restarted");
+			f.profiler.EndFrame(120);
+			f.Drain(121);
+			Check(f.profiler.GetCapturedFrameCount() == 120 && Find(f.profiler.GetResults(), "Restarted").hasGpu,
+				"cancelled queries prevented a fresh capture");
+			Check(std::none_of(f.profiler.GetResults().begin(), f.profiler.GetResults().end(),
+					  [](const auto& timer) { return timer.name == "Pending" || timer.name == "Cancelled"; }),
+				"re-enabling profiling resurrected cancelled samples");
+		}
+	}
+
+	void PendingGpuPollDoesNotAllocate()
+	{
+		Fixture f;
+		f.context.pending = true;
+		f.Arm(Mode::GPU);
+		Pass(f.profiler, "Pending");
+		f.profiler.EndFrame(1);
+		f.Drain(2);
+		const auto before = allocations.load();
+		const auto reads = f.context.reads;
+		for (uint32_t frame = 10; frame < 110; ++frame)
+			f.profiler.EndFrame(frame);
+		Check(allocations.load() == before && f.context.reads == reads + 100,
+			"pending GPU poll allocated result storage before readiness");
+	}
+
+	void DisableCaptureTransitions()
+	{
+		for (bool flat : { false, true }) {
+			for (bool recreate : { false, true }) {
+				Fixture f;
+				f.profiler.Initialize(&f.device, &f.context, flat);
+				unsigned begins = 0, ends = 0;
+				f.profiler.SetPerfEventCallbacks([&](auto) { ++begins; }, [&](auto) { ++ends; });
+				f.Arm(Mode::Both);
+				const auto outer = std::make_shared<Util::PassTimingCapture>();
+				const auto detail = std::make_shared<Util::PassTimingCapture>();
+				Check(f.profiler.BeginPass("Old::Outer", true, outer), "outer scope refused");
+				Check(f.profiler.BeginPass("Old::Inner"), "nested scope refused");
+				Check(f.profiler.BeginDetailPass("Old::Detail", detail), "detail scope refused");
+				Check(f.profiler.BeginCpuPass("Old::Cpu"), "CPU scope refused");
+				f.profiler.SetUserEnabled(false);
+				f.profiler.SetUserEnabled(false);
+				Check(!f.profiler.GetGpuCaptureEpoch() && !f.profiler.HasDrawObservers(), "disable retained capture admission");
+				f.profiler.SetUserEnabled(true);
+				Check(!f.profiler.BeginPass("Premature"), "re-enable admitted work before the next frame");
+				f.profiler.EndCpuPass();
+				f.profiler.EndDetailPass();
+				f.profiler.EndPass();
+				f.profiler.EndPass();
+				Check(begins == ends && begins == 2, "disable unbalanced nested callbacks");
+				Check(outer->Read().gpuState == Util::PassTimingState::Unavailable && detail->Read().gpuState == Util::PassTimingState::Unavailable,
+					"disable retained nested capture evidence");
+				if (recreate) {
+					f.profiler.Initialize(&f.device, &f.context, flat);
+					Check(!f.context.activeDisjointQueries, "device reset left the cancelled GPU interval open");
+				}
+				uint64_t capture = 0;
+				Check(f.profiler.StartBoundedCapture(1, false, capture), "restart rejected a fresh bounded capture");
+				f.profiler.EndFrame(1);
+				Check(!f.context.activeDisjointQueries && f.profiler.GetBoundedCaptureProgress().submittedFrames == 0,
+					"cancelled frame contaminated the replacement capture");
+				Pass(f.profiler, "Fresh");
+				f.profiler.EndFrame(2);
+				f.Drain(3);
+				const auto* results = f.profiler.GetBoundedCaptureResults(capture);
+				Check(f.profiler.GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Completed &&
+						  results && results->size() == 1 && results->front().name == "Fresh" && results->front().hasGpu,
+					"replacement capture lost its sample or included cancelled work");
 			}
 		}
 	}
@@ -1040,6 +1181,9 @@ namespace
 int main()
 {
 	try {
+		DisableCaptureTransitions();
+		PendingGpuPollDoesNotAllocate();
+		DisablePendingGpuCapture();
 		GrassUploadTiming();
 		CubemapDrawObservations();
 		DrawObserverLifetime();

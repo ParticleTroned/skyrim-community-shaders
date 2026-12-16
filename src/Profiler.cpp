@@ -226,7 +226,7 @@ void Profiler::Release()
 	++historyEpoch;
 	++historyResetEpoch;
 	UpdateGpuCaptureEpoch(false, true);
-	if (flatTiming && frameActive && context)
+	if (frameActive && context)
 		context->End(frames[writeFrame].disjoint.get());
 	for (auto& frame : frames) {
 		CancelFrameCaptures(frame, "device_released");
@@ -259,6 +259,7 @@ void Profiler::Release()
 	slotRefusals = 0;
 	frameActive = false;
 	initialized = false;
+	discardActiveFrame = false;
 	context = nullptr;
 	// Preserve userEnabled; Initialize() reuses it after device recreation.
 	captureRequested.store(false, std::memory_order_release);
@@ -296,6 +297,9 @@ void Profiler::SetUserEnabled(bool a_enabled)
 		}
 		for (auto& frame : frames)
 			CancelFrameCaptures(frame, "profiler_disabled");
+		// Open scopes unwind normally, but disabled captures never poll the GPU again.
+		discardActiveFrame = frameActive;
+		ResetPendingFrames();
 		captureRequested.store(false, std::memory_order_release);
 		captureActive.store(false, std::memory_order_release);
 		if (boundedCapture.state == CaptureSessionState::Running)
@@ -1183,6 +1187,13 @@ void Profiler::EndFrame(uint32_t a_frameCount)
 	if (frameActive) {
 		frameActive = false;
 		context->End(frame.disjoint.get());
+		if (discardActiveFrame) {
+			discardActiveFrame = false;
+			ResetFrameState(frame);
+			completedCpuTimers.clear();
+			LatchCaptureRequest();
+			return;
+		}
 		acquiredSlots = acquiredSlotsThisFrame;
 		peakAcquiredSlots = std::max(peakAcquiredSlots, acquiredSlotsThisFrame);
 	} else {
@@ -1379,6 +1390,12 @@ bool Profiler::CollectResults()
 		return true;
 
 	D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjointData{};
+	HRESULT disjointResult = E_FAIL;
+	if (frame.inFlight) {
+		disjointResult = context->GetData(frame.disjoint.get(), &disjointData, sizeof(disjointData), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+		if (disjointResult == S_FALSE)
+			return false;
+	}
 	std::unordered_map<std::string, ActiveTimerData> activeTimers;
 	float activeTotalMs = 0.0f;
 	float activeCpuTotalMs = 0.0f;
@@ -1402,10 +1419,7 @@ bool Profiler::CollectResults()
 			intervals[i].parent = frame.timers[i].parentSlot;
 		for (uint32_t i = 0; i < frame.detailCount; ++i)
 			detailIntervals[i].parent = frame.detailTimers[i].parentSlot;
-		HRESULT hr = context->GetData(frame.disjoint.get(), &disjointData, sizeof(disjointData), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-		if (hr == S_FALSE)
-			return false;
-		if (hr == S_OK && !disjointData.Disjoint && disjointData.Frequency > 0) {
+		if (disjointResult == S_OK && !disjointData.Disjoint && disjointData.Frequency > 0) {
 			const double ticksToMs = 1000.0 / static_cast<double>(disjointData.Frequency);
 			if (flatTiming && frame.flatPresentId != 0 && frame.wholeFrameStarted) {
 				UINT64 begin = 0;
@@ -1446,8 +1460,8 @@ bool Profiler::CollectResults()
 			if (frame.renderTargets.tracked)
 				renderTargetStats.ResolveFrame(frame.renderTargets, context, 0, false);
 			gpuCaptureValid = false;
-			const char* reason = hr != S_OK ? "query_failed" : disjointData.Disjoint ? "gpu_clock_disjoint" :
-			                                                                           "invalid_gpu_frequency";
+			const char* reason = disjointResult != S_OK ? "query_failed" : disjointData.Disjoint ? "gpu_clock_disjoint" :
+			                                                                                       "invalid_gpu_frequency";
 			std::fill(failures.begin(), failures.end(), reason);
 			std::fill(detailFailures.begin(), detailFailures.end(), reason);
 		}

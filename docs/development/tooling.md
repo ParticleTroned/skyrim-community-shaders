@@ -570,6 +570,11 @@ bounded-session state. Continuous profiling is separate from a bounded
 capture; use `GetCurrentCapture` to test capture admission. Consumers must
 check these alongside capture completion. Enabling/disabling the profiler
 or clearing history is refused while a bounded capture is running.
+Disabling cancels unresolved GPU samples without further query polling;
+already published pass histories remain available. Open scopes finish
+unwinding and close their GPU interval at the next frame boundary. Stopping
+a stutter recording also stops new detection and shader observations;
+its writer still drains captured data and generates the final reports.
 
 Build production comparisons with `DEVBENCH_BRIDGE=OFF` and
 `TRACY_SUPPORT=OFF`. The performance interface reports instrumentation flags

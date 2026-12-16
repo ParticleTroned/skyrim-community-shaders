@@ -249,16 +249,23 @@ namespace
 			"history reset republished a partial frame");
 		f.profiler.SetUserEnabled(false);
 		const auto disabledClock = profilerTestClock;
-		f.profiler.BeginFlatPresent(2, 0);
-		f.profiler.CompleteFlatPresent(S_OK);
+		const auto disabledReads = f.context.reads;
+		f.context.pending = true;
+		for (uint32_t frame = 2; frame < 102; ++frame) {
+			f.profiler.BeginFlatPresent(frame, 0);
+			f.profiler.CompleteFlatPresent(S_OK);
+		}
 		Check(profilerTestClock == disabledClock, "disabled flat profiler read the clock");
+		Check(f.context.reads == disabledReads && !f.context.activeDisjointQueries,
+			"disabled flat profiler polled pending GPU queries or left its frame open");
 		Check(f.profiler.GetFlatTiming()->samples.empty(), "disabled profiler republished timing");
+		f.context.pending = false;
 		f.profiler.SetUserEnabled(true);
-		for (uint32_t frame = 3; frame < 12; ++frame)
+		for (uint32_t frame = 102; frame < 111; ++frame)
 			f.Present(frame);
 		Check(std::ranges::any_of(f.profiler.GetFlatTiming()->samples, [](const auto& s) { return s.hasCpu && s.hasGpu; }),
 			"profiler did not resume after disable");
-		f.profiler.BeginFlatPresent(12, 0);
+		f.profiler.BeginFlatPresent(111, 0);
 		f.profiler.ClearTimers();
 		f.profiler.CompleteFlatPresent(S_OK);
 		Check(f.profiler.GetFlatTiming()->samples.empty(), "Present republished a sample invalidated while pending");

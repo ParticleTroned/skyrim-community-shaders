@@ -186,6 +186,7 @@ public:
 	/** @brief Flat timing is opt-in; VR retains the original pass capture lifecycle. */
 	void Initialize(ID3D11Device* device, ID3D11DeviceContext* context, bool flatRuntime = false);
 	void Release();
+	/** Disabling cancels unresolved GPU samples; published histories remain available. */
 	void SetUserEnabled(bool a_enabled);
 	bool IsUserEnabled() const { return userEnabled.load(std::memory_order_acquire); }
 	/** @brief Requests sources for the next frame; concurrent requests combine. */
@@ -427,6 +428,7 @@ private:
 	uint32_t observerCpuRefusals = 0;
 	bool observerCpuIncomplete = false;
 	bool frameActive = false;
+	bool discardActiveFrame = false;
 	std::atomic_bool userEnabled{ false };
 	std::atomic<uint8_t> captureRequested{ 0 };
 	std::atomic_bool captureActive{ false };

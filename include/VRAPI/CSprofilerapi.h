@@ -140,6 +140,7 @@ namespace CSX::ProfilerAPI
 		std::uint32_t (*GetTimerCount)(const void* context) = nullptr;
 		Status (*GetTimerDescriptor)(const void* context, std::uint32_t index, TimerDescriptor001* output) = nullptr;
 		Status (*GetHistorySample)(const void* context, std::uint32_t timerIndex, TimingDomain domain, std::uint32_t sampleIndex, float* outputMs) = nullptr;
+		/** Disabling cancels unresolved GPU samples without polling; published pass histories remain available. */
 		Status (*SetEnabled)(const void* context, std::uint32_t enabled) = nullptr;
 		Status (*ClearHistory)(const void* context) = nullptr;
 		Status (*StartCapture)(const void* context, const CaptureRequest001* request, CaptureProgress001* output) = nullptr;

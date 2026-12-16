@@ -6295,8 +6295,18 @@ if(BUILD_CONTROLLER_TESTS)
     set(_flowmap_context_header
         "${_flowmap_test_dir}/flowmap_context_setup_under_test.h"
     )
+    set(_flowmap_file_helpers_header
+        "${_flowmap_test_dir}/flowmap_file_helpers_under_test.h"
+    )
+    set(_flowmap_dds_header
+        "${_flowmap_test_dir}/flowmap_dds_loader_under_test.h"
+    )
     add_custom_command(
-        OUTPUT "${_flowmap_test_header}" "${_flowmap_context_header}"
+        OUTPUT
+            "${_flowmap_test_header}"
+            "${_flowmap_context_header}"
+            "${_flowmap_file_helpers_header}"
+            "${_flowmap_dds_header}"
         COMMAND
             "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
             "-DOUTPUT_DIRECTORY=${_flowmap_test_dir}" -P
@@ -6304,18 +6314,46 @@ if(BUILD_CONTROLLER_TESTS)
         DEPENDS
             src/Features/UnifiedWater/Flowmap.cpp
             src/Features/UnifiedWater.cpp
+            src/Utils/FileSystem.cpp
+            src/Utils/DdsResource.cpp
             src/Hooks.cpp
             tests/extract_unified_water_flowmap.cmake
         VERBATIM
     )
     add_controller_test(unified_water_flowmap_test UnifiedWaterFlowmap tests/unified_water_flowmap_test.cpp)
+    target_compile_definitions(
+        unified_water_flowmap_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(
+        unified_water_flowmap_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    add_controller_test(unified_water_dds_test UnifiedWaterDDS tests/unified_water_dds_test.cpp)
+    target_compile_definitions(
+        unified_water_dds_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(
+        unified_water_dds_test
+        PRIVATE Microsoft::DirectXTex ole32 windowscodecs
+    )
     add_custom_target(
         unified_water_flowmap_test_sources
-        DEPENDS "${_flowmap_test_header}" "${_flowmap_context_header}"
+        DEPENDS
+            "${_flowmap_test_header}"
+            "${_flowmap_context_header}"
+            "${_flowmap_file_helpers_header}"
+            "${_flowmap_dds_header}"
     )
     add_dependencies(
         unified_water_flowmap_test
         unified_water_flowmap_test_sources
+    )
+    add_dependencies(unified_water_dds_test unified_water_flowmap_test_sources)
+    target_include_directories(
+        unified_water_dds_test
+        PRIVATE "${_flowmap_test_dir}"
     )
     add_dependencies(
         d3d_context_protection_test

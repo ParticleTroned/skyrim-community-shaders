@@ -26,6 +26,21 @@ extract_between("${_water}" "void UnifiedWater::DataLoaded()" "RE::BSEventNotify
 extract_between("${_water}" "void UnifiedWater::SetFlowmapTex() const" "void UnifiedWater::PostPostLoad()" "unified_water_flowmap_under_test.h")
 extract_between("${_water}" "bool UnifiedWater::IsWaterDataReady() const" "bool UnifiedWater::IsExteriorWorldspaceActive() const" "unified_water_flowmap_under_test.h")
 
+file(READ "${PROJECT_ROOT}/src/Utils/FileSystem.cpp" _filesystem)
+file(WRITE "${OUTPUT_DIRECTORY}/flowmap_file_helpers_under_test.h" "namespace Util::FileHelpers {\n")
+extract_between("${_filesystem}" "\t\t\tbool WriteTextFileDirect(" "\n\t\t}\n" "flowmap_file_helpers_under_test.h")
+extract_between("${_filesystem}" "\t\tJsonFileReadResult ReadJsonFile(" "\t\tbool WriteTextFileAtomic(" "flowmap_file_helpers_under_test.h")
+extract_between("${_filesystem}" "\t\tbool WriteTextFileAtomic(" "\t\tstd::string SanitizeFileName(" "flowmap_file_helpers_under_test.h")
+file(APPEND "${OUTPUT_DIRECTORY}/flowmap_file_helpers_under_test.h" "}\n")
+
+file(READ "${PROJECT_ROOT}/src/Utils/DdsResource.cpp" _dds)
+file(WRITE "${OUTPUT_DIRECTORY}/flowmap_dds_loader_under_test.h" "namespace Util {\n")
+extract_between("${_dds}" "\tHRESULT LoadDDSImageFromResource(" "\twinrt::com_ptr<ID3D11ShaderResourceView> CreateDDSTextureFromImage(" "flowmap_dds_loader_under_test.h")
+file(APPEND "${OUTPUT_DIRECTORY}/flowmap_dds_loader_under_test.h" "}\n")
+file(READ "${OUTPUT_DIRECTORY}/flowmap_dds_loader_under_test.h" _dds_loader)
+string(REPLACE "DirectX::LoadFromDDSMemory(" "DecodeValidatedDDS(" _dds_loader "${_dds_loader}")
+file(WRITE "${OUTPUT_DIRECTORY}/flowmap_dds_loader_under_test.h" "${_dds_loader}")
+
 string(FIND "${_flowmap}" "bool Flowmap::GenerateFlowmap(" _generation_start)
 if(_generation_start LESS 0)
     message(FATAL_ERROR "Cannot find flowmap generation")

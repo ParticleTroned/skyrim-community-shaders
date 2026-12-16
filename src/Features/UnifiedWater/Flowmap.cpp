@@ -1,17 +1,18 @@
 #include "Flowmap.h"
 
 #include "CellBounds.h"
+#include "FlowmapLayout.h"
 
 #include "Utils/D3DContextProtection.h"
+#include "Utils/DdsResource.h"
+#include "Utils/FileSystem.h"
 #include "Utils/RendererContextAccess.h"
 #include "Utils/ResourceName.h"
 #include "Utils/StringUtils.h"
 #include <DDSTextureLoader.h>
 #include <DirectXTex.h>
 #include <algorithm>
-#include <array>
-#include <charconv>
-#include <sstream>
+#include <nlohmann/json.hpp>
 #include <vector>
 
 bool Flowmap::IsValid() const
@@ -27,6 +28,22 @@ bool Flowmap::TryGetFlowmap(RE::NiPointer<RE::NiSourceTexture>& outFlowmapTex) c
 
 	outFlowmapTex = this->flowmapTex;
 	return true;
+}
+
+namespace
+{
+	constexpr unsigned kSelectionSchemaVersion = 1;
+	constexpr std::size_t kMaxSelectionBytes = 1024;
+
+	std::filesystem::path FlowmapDirectory()
+	{
+		return Util::PathHelpers::GetDataPath() / "textures" / "water" / "flowmaps";
+	}
+
+	std::filesystem::path SelectionPath()
+	{
+		return Util::PathHelpers::GetCommunityShaderPath() / "UWFlowmap.json";
+	}
 }
 
 bool Flowmap::LoadOrGenerateFlowmap(bool useMips)
@@ -54,9 +71,9 @@ bool Flowmap::RegenerateAndLoadFlowmap(bool useMips)
 		return false;
 	}
 
-	// Keep the previous disk cache until its replacement has loaded successfully.
+	// Retain older files unless the next launch can identify the validated replacement.
 	std::vector<std::filesystem::path> cachedPaths;
-	if (FindFlowmaps(cachedPaths)) {
+	if (SaveSelection(generatedPath) && FindFlowmaps(cachedPaths)) {
 		const auto generatedName = Util::ToLowerAscii(generatedPath.filename().string());
 		for (const auto& path : cachedPaths) {
 			if (Util::ToLowerAscii(path.filename().string()) == generatedName)
@@ -74,13 +91,12 @@ bool Flowmap::RegenerateAndLoadFlowmap(bool useMips)
 bool Flowmap::FindFlowmaps(std::vector<std::filesystem::path>& paths)
 {
 	namespace fs = std::filesystem;
-	const fs::path dir = Util::PathHelpers::GetDataPath() / "textures" / "water" / "flowmaps";
+	const fs::path dir = FlowmapDirectory();
 	std::error_code ec;
 	fs::directory_iterator entry(dir, ec);
 	const fs::directory_iterator end;
 	for (; !ec && entry != end; entry.increment(ec)) {
-		const auto name = Util::ToLowerAscii(entry->path().filename().string());
-		if (!name.starts_with("tamriel-flowmap.") || !name.ends_with(".dds"))
+		if (!WaterFlowmapLayout::ParseFilename(entry->path().filename().string()))
 			continue;
 		if (entry->is_regular_file(ec))
 			paths.push_back(entry->path());
@@ -96,6 +112,28 @@ bool Flowmap::FindFlowmaps(std::vector<std::filesystem::path>& paths)
 
 bool Flowmap::LoadFlowmap()
 {
+	nlohmann::json selection;
+	std::string error;
+	const auto read = Util::FileHelpers::ReadJsonFile(SelectionPath(), selection, error, kMaxSelectionBytes);
+	if (read == Util::FileHelpers::JsonFileReadResult::Success) {
+		const auto schema = selection.find("schema");
+		const auto identity = selection.find("identity");
+		const auto filename = selection.find("filename");
+		if (selection.is_object() && schema != selection.end() && schema->is_number_unsigned() && *schema == kSelectionSchemaVersion &&
+			identity != selection.end() && identity->is_number_unsigned() && *identity == cacheIdentity &&
+			filename != selection.end() && filename->is_string()) {
+			const auto& name = filename->get_ref<const std::string&>();
+			if (WaterFlowmapLayout::ParseFilename(name))
+				return LoadFlowmap(FlowmapDirectory() / name);
+		}
+		logger::warn("[Unified Water] [Flowmap] Cached selection is invalid or belongs to a different load order");
+		return false;
+	}
+	if (read == Util::FileHelpers::JsonFileReadResult::Error) {
+		logger::warn("[Unified Water] [Flowmap] Cannot read cached selection: {}", error);
+		return false;
+	}
+
 	std::vector<std::filesystem::path> candidates;
 	if (!FindFlowmaps(candidates))
 		return false;
@@ -104,47 +142,38 @@ bool Flowmap::LoadFlowmap()
 		logger::warn("[Unified Water] [Flowmap] Expected one cached flowmap, found {}; regeneration required", candidates.size());
 		return false;
 	}
-	return LoadFlowmap(candidates.front());
+	if (!LoadFlowmap(candidates.front()))
+		return false;
+	SaveSelection(candidates.front());
+	return true;
+}
+
+bool Flowmap::SaveSelection(const std::filesystem::path& path) const
+{
+	const nlohmann::json selection{ { "schema", kSelectionSchemaVersion }, { "identity", cacheIdentity }, { "filename", path.filename().string() } };
+	std::string error;
+	if (!Util::FileHelpers::WriteTextFileAtomic(SelectionPath(), selection.dump(), error, false)) {
+		logger::warn("[Unified Water] [Flowmap] Cannot persist cached selection; retaining older maps: {}", error);
+		return false;
+	}
+	return true;
 }
 
 bool Flowmap::LoadFlowmap(const std::filesystem::path& file)
 {
-	std::vector<std::string> tokens;
-	const auto stem = file.filename().stem().string();
-	std::istringstream iss(stem);
-	std::string token;
-	while (std::getline(iss, token, '.')) {
-		tokens.push_back(token);
-	}
-
-	if ((tokens.size() != 5 && tokens.size() != 6) || stem.ends_with('.') || Util::ToLowerAscii(tokens[0]) != "tamriel-flowmap" ||
-		!Util::IEndsWithAsciiInsensitive(file.filename().string(), ".dds")) {
+	const auto layout = WaterFlowmapLayout::ParseFilename(file.filename().string());
+	if (!layout) {
 		logger::error("[Unified Water] [Flowmap] Invalid file name '{}'", file.string());
 		return false;
 	}
 
-	if (tokens.size() == 6) {
-		uint64_t generation;
-		const auto& value = tokens.back();
-		const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), generation, 16);
-		if (ec != std::errc{} || ptr != value.data() + value.size()) {
-			logger::error("[Unified Water] [Flowmap] Invalid generation ID in '{}'", file.string());
-			return false;
-		}
-	}
-
-	std::array<int32_t, 4> dimensions;
-	for (size_t i = 0; i < dimensions.size(); ++i) {
-		const auto& value = tokens[i + 1];
-		const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), dimensions[i]);
-		if (ec != std::errc{} || ptr != value.data() + value.size()) {
-			logger::error("[Unified Water] [Flowmap] Invalid dimensions in '{}'", file.string());
-			return false;
-		}
-	}
-	constexpr int32_t maxCellCount = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / UnifiedWaterBounds::FlowTilePixels;
-	if (dimensions[0] <= 0 || dimensions[1] <= 0 || dimensions[0] > maxCellCount || dimensions[1] > maxCellCount) {
-		logger::error("[Unified Water] [Flowmap] Unsupported dimensions in '{}'", file.string());
+	DirectX::TexMetadata metadata{};
+	if (FAILED(DirectX::GetMetadataFromDDSFile(file.c_str(), DirectX::DDS_FLAGS_NONE, metadata)) ||
+		metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 || metadata.IsCubemap() ||
+		metadata.width != static_cast<std::size_t>(layout->width) * UnifiedWaterBounds::FlowTilePixels ||
+		metadata.height != static_cast<std::size_t>(layout->height) * UnifiedWaterBounds::FlowTilePixels ||
+		metadata.format != DXGI_FORMAT_B8G8R8A8_UNORM || metadata.mipLevels == 0 || metadata.mipLevels > WaterFlowmapLayout::MipCount) {
+		logger::error("[Unified Water] [Flowmap] DDS metadata does not match the generated atlas layout: {}", file.string());
 		return false;
 	}
 
@@ -170,33 +199,27 @@ bool Flowmap::LoadFlowmap(const std::filesystem::path& file)
 	}
 	D3D11_TEXTURE2D_DESC desc;
 	static_cast<ID3D11Texture2D*>(REX::W32::AsReal(sourceTex->rendererTexture->texture))->GetDesc(&desc);
-	// Texture quality may strip top mips; normalized UVs still cover the same cells.
-	bool sizeMatches = false;
-	for (uint32_t mip = 0; mip < 6; ++mip) {
-		if (desc.Width == (static_cast<uint32_t>(dimensions[0]) * 64 >> mip) &&
-			desc.Height == (static_cast<uint32_t>(dimensions[1]) * 64 >> mip)) {
-			sizeMatches = true;
-			break;
-		}
-	}
-	if (!sizeMatches || desc.ArraySize != 1 || desc.SampleDesc.Count != 1) {
-		logger::error("[Unified Water] [Flowmap] Texture size/type does not match cell dimensions: {} ({}x{}, cells {}x{})", path, desc.Width, desc.Height, dimensions[0], dimensions[1]);
+	if (!WaterFlowmapLayout::MatchesTexture(desc.Width, desc.Height, *layout) ||
+		desc.ArraySize != 1 || desc.SampleDesc.Count != 1 || desc.MipLevels == 0 || desc.MipLevels > WaterFlowmapLayout::MipCount) {
+		logger::error("[Unified Water] [Flowmap] Texture size/type does not match cell dimensions: {} ({}x{}, cells {}x{})", path, desc.Width, desc.Height, layout->width, layout->height);
 		return false;
 	}
 
 	D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc;
 	REX::W32::AsReal(sourceTex->rendererTexture->resourceView)->GetDesc(&viewDesc);
-	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D) {
-		logger::error("[Unified Water] [Flowmap] Texture view must expose a 2D map: {}", path);
+	if (viewDesc.ViewDimension != D3D11_SRV_DIMENSION_TEXTURE2D || viewDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM ||
+		viewDesc.Texture2D.MostDetailedMip >= desc.MipLevels || viewDesc.Texture2D.MipLevels == 0 ||
+		(viewDesc.Texture2D.MipLevels != UINT32_MAX && viewDesc.Texture2D.MipLevels > desc.MipLevels - viewDesc.Texture2D.MostDetailedMip)) {
+		logger::error("[Unified Water] [Flowmap] Texture view format or mip range is invalid: {}", path);
 		return false;
 	}
 
 	// Publish dimensions and texture only after the entire replacement validates.
 	flowmapTex = RE::NiPointer(sourceTex);
-	width = dimensions[0];
-	height = dimensions[1];
-	offsetX = dimensions[2];
-	offsetY = dimensions[3];
+	width = layout->width;
+	height = layout->height;
+	offsetX = layout->offsetX;
+	offsetY = layout->offsetY;
 	invWidth = 1.0f / static_cast<float>(width);
 	invHeight = 1.0f / static_cast<float>(height);
 
@@ -206,6 +229,7 @@ bool Flowmap::LoadFlowmap(const std::filesystem::path& file)
 
 bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath)
 {
+	static_assert(WaterFlowmapLayout::MaxCells * UnifiedWaterBounds::FlowTilePixels == D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION);
 	const auto t0 = std::chrono::steady_clock::now();
 
 	auto dvc = globals::d3d::device;
@@ -255,7 +279,7 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 		logger::warn("[Unified Water] [Flowmap] Tamriel flow scan clamped to ({}, {}) through ({}, {}) exclusive; source tiles outside this range are ignored",
 			bounds.minX, bounds.minY, bounds.maxX, bounds.maxY);
 	const auto [worldMinX, worldMinY, worldMaxX, worldMaxY] = bounds;
-	constexpr int32_t maxMapCells = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION / UnifiedWaterBounds::FlowTilePixels;
+	constexpr int32_t maxMapCells = WaterFlowmapLayout::MaxCells;
 
 	struct FlowCell
 	{
@@ -271,28 +295,27 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 
 	auto cells = std::vector<FlowCell>();
 	cells.reserve(1024);
+	const Util::DDSResourceLimits sourceLimits{
+		.maxBytes = WaterFlowmapLayout::MaxSourceFileBytes,
+		.requiredWidth = UnifiedWaterBounds::FlowTilePixels,
+		.requiredHeight = UnifiedWaterBounds::FlowTilePixels,
+		.minMipLevels = useMips ? WaterFlowmapLayout::MipCount : 1,
+		.maxMipLevels = WaterFlowmapLayout::SourceMipCount
+	};
 
 	{
 		for (auto y = worldMinY; y < worldMaxY; ++y) {
 			for (auto x = worldMinX; x < worldMaxX; ++x) {
 				auto path = std::format(R"(Textures\Water\skyrim.esm\flow.{}.{}.dds)", x, y);
-				auto stream = RE::BSResourceNiBinaryStream(path);
-
-				if (!stream.good())
-					continue;
-
-				const auto size = stream.stream->totalSize;
-				std::vector<uint8_t> buffer(size);
-				stream.read(buffer.data(), size);
-
-				DirectX::TexMetadata meta{};
 				DirectX::ScratchImage src;
-				auto hr = DirectX::LoadFromDDSMemory(buffer.data(), size, DirectX::DDS_FLAGS_NONE, &meta, src);
+				auto hr = Util::LoadDDSImageFromResource(path.c_str(), src, sourceLimits);
 				if (FAILED(hr)) {
-					logger::warn("[Unified Water] [Flowmap] Flow texture at {},{} failed to load", x, y);
+					if (hr != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND))
+						logger::warn("[Unified Water] [Flowmap] Flow texture at {},{} is invalid or unreadable (hr={:08X})", x, y, static_cast<uint32_t>(hr));
 					continue;
 				}
 
+				const auto& meta = src.GetMetadata();
 				DirectX::ScratchImage conv;
 				if (DirectX::IsCompressed(meta.format)) {
 					hr = DirectX::Decompress(src.GetImages(), src.GetImageCount(), src.GetMetadata(), DXGI_FORMAT_B8G8R8A8_UNORM, conv);
@@ -310,12 +333,6 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 					conv = std::move(src);
 				}
 
-				const auto& converted = conv.GetMetadata();
-				if (converted.width != UnifiedWaterBounds::FlowTilePixels || converted.height != UnifiedWaterBounds::FlowTilePixels ||
-					converted.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || converted.arraySize != 1 || converted.mipLevels < 6) {
-					logger::warn("[Unified Water] [Flowmap] Flow texture at {},{} has unsupported dimensions", x, y);
-					continue;
-				}
 				int32_t candidateWidth, candidateHeight;
 				if (!UnifiedWaterBounds::TryExtent(std::min(mapMinX, x), std::max(mapMaxX, x), maxMapCells, candidateWidth) ||
 					!UnifiedWaterBounds::TryExtent(std::min(mapMinY, y), std::max(mapMaxY, y), maxMapCells, candidateHeight)) {
@@ -339,10 +356,13 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 
 				D3D11_TEXTURE2D_DESC d{};
 				tex->GetDesc(&d);
-				if (d.Width != 64 || d.Height != 64 || d.Format != DXGI_FORMAT_B8G8R8A8_UNORM || d.MipLevels < 6) {
+				if (d.Width != UnifiedWaterBounds::FlowTilePixels || d.Height != UnifiedWaterBounds::FlowTilePixels ||
+					d.Format != DXGI_FORMAT_B8G8R8A8_UNORM || d.ArraySize != 1 || d.SampleDesc.Count != 1 ||
+					d.MipLevels < sourceLimits.minMipLevels || d.MipLevels > sourceLimits.maxMipLevels) {
 					logger::warn("[Unified Water] [Flowmap] Flow texture at {},{} is invalid", x, y);
 					continue;
 				}
+				Util::SetResourceName(tex.get(), "UnifiedWater::FlowCell");
 
 				mapMinX = std::min(mapMinX, x);
 				mapMinY = std::min(mapMinY, y);
@@ -373,7 +393,7 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 	D3D11_TEXTURE2D_DESC desc{};
 	desc.Width = width * UnifiedWaterBounds::FlowTilePixels;
 	desc.Height = height * UnifiedWaterBounds::FlowTilePixels;
-	desc.MipLevels = 6;
+	desc.MipLevels = useMips ? WaterFlowmapLayout::MipCount : 1;
 	desc.ArraySize = 1;
 	desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
 	desc.SampleDesc = { 1, 0 };
@@ -394,13 +414,12 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 
 		const UINT sx = static_cast<UINT>(x + offsetX);
 		const UINT sy = static_cast<UINT>(y + offsetY);
-		const UINT dstX0 = sx * 64;
+		const UINT dstX0 = sx * UnifiedWaterBounds::FlowTilePixels;
 
-		const UINT maxMipLevel = useMips ? 6u : 1u;
-		for (UINT mipLevel = 0; mipLevel < maxMipLevel; ++mipLevel) {
+		for (UINT mipLevel = 0; mipLevel < desc.MipLevels; ++mipLevel) {
 			const UINT srcSub = D3D11CalcSubresource(mipLevel, 0, srcDesc.MipLevels);
 			const UINT dstSub = D3D11CalcSubresource(mipLevel, 0, desc.MipLevels);
-			const UINT tileSize = std::max(1u, 64u >> mipLevel);
+			const UINT tileSize = std::max(1u, static_cast<UINT>(UnifiedWaterBounds::FlowTilePixels) >> mipLevel);
 			const UINT flowmapHeight = std::max(1u, desc.Height >> mipLevel);
 			const UINT dstX = dstX0 >> mipLevel;
 			const UINT dstY = flowmapHeight - (sy + 1) * tileSize;
@@ -428,7 +447,7 @@ bool Flowmap::GenerateFlowmap(bool useMips, std::filesystem::path& generatedPath
 		// A new resource name avoids cached engine textures and preserves the old DDS.
 		const auto generation = static_cast<uint64_t>(t0.time_since_epoch().count());
 		const auto filename = std::format(L"Tamriel-Flowmap.{}.{}.{}.{}.{:016X}.dds", width, height, offsetX, offsetY, generation);
-		const auto path = Util::PathHelpers::GetDataPath() / "textures" / "water" / "flowmaps" / filename;
+		const auto path = FlowmapDirectory() / filename;
 		const auto hr = Util::SaveTextureToFile(dvc, ctx, path, flowmap.get());
 
 		if (FAILED(hr)) {

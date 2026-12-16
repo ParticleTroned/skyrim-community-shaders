@@ -610,10 +610,10 @@ void UnifiedWater::DataLoaded()
 
 	// Keep native flowmap updates until every replacement resource is valid.
 	// Native water registration remains available independently of cache readiness.
-	auto loadedFlowmap = std::make_unique<Flowmap>();
-	auto loadedWaterCache = std::make_unique<WaterCache>();
 	uint64_t pendingLoadOrderHash = 0;
 	const bool loadOrderChanged = LoadOrderChanged(pendingLoadOrderHash);
+	auto loadedFlowmap = std::make_unique<Flowmap>(pendingLoadOrderHash);
+	auto loadedWaterCache = std::make_unique<WaterCache>();
 	if (loadOrderChanged)
 		logger::info("[Unified Water] Load order or data revision changed, regenerating flowmap and caches");
 	const bool flowmapLoaded = loadOrderChanged ? loadedFlowmap->RegenerateAndLoadFlowmap() : loadedFlowmap->LoadOrGenerateFlowmap();

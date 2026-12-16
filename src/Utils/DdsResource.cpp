@@ -6,17 +6,17 @@
 
 namespace Util
 {
-	HRESULT LoadDDSImageFromResource(const char* filename, DirectX::ScratchImage& image)
+	HRESULT LoadDDSImageFromResource(const char* filename, DirectX::ScratchImage& image, const DDSResourceLimits& limits)
 	{
-		if (!filename || !*filename)
+		if (!filename || !*filename || !limits.maxBytes || limits.maxBytes > DDSResourceLimits::MaxBytes ||
+			!limits.minMipLevels || limits.minMipLevels > limits.maxMipLevels || limits.maxMipLevels > D3D11_REQ_MIP_LEVELS)
 			return E_INVALIDARG;
 		RE::BSResourceNiBinaryStream bsaStream(filename);
 		if (!bsaStream.good())
 			return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 
-		constexpr size_t MaxResourceBytes = 256u * 1024u * 1024u;
 		const auto size = bsaStream.stream->totalSize;
-		if (!size || size > MaxResourceBytes)
+		if (!size || size > limits.maxBytes)
 			return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 		std::vector<uint8_t> ddsData(size);
 		if (!bsaStream.read(reinterpret_cast<char*>(ddsData.data()), size))
@@ -28,14 +28,17 @@ namespace Util
 			return result;
 		if (metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1 || metadata.IsCubemap() ||
 			!metadata.width || !metadata.height || metadata.width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION ||
-			metadata.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || !metadata.mipLevels || metadata.mipLevels > D3D11_REQ_MIP_LEVELS)
+			metadata.height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || metadata.depth != 1 ||
+			(limits.requiredWidth && metadata.width != limits.requiredWidth) ||
+			(limits.requiredHeight && metadata.height != limits.requiredHeight) ||
+			metadata.mipLevels < limits.minMipLevels || metadata.mipLevels > limits.maxMipLevels)
 			return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 		size_t bytes = 0;
 		for (size_t mip = 0; mip < metadata.mipLevels; ++mip) {
 			size_t rowPitch = 0, slicePitch = 0;
 			if (FAILED(DirectX::ComputePitch(metadata.format, std::max<size_t>(1, metadata.width >> mip),
 					std::max<size_t>(1, metadata.height >> mip), rowPitch, slicePitch)) ||
-				slicePitch > MaxResourceBytes - bytes)
+				slicePitch > limits.maxBytes - bytes)
 				return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
 			bytes += slicePitch;
 		}

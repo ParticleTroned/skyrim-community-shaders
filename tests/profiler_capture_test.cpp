@@ -39,7 +39,8 @@ namespace
 	const Profiler::TimerResult& Find(const std::vector<Profiler::TimerResult>& results, std::string_view name)
 	{
 		const auto found = std::find_if(results.begin(), results.end(), [name](const auto& timer) { return timer.name == name; });
-		Check(found != results.end(), "missing timer");
+		if (found == results.end())
+			throw std::runtime_error(std::string("missing timer: ") + std::string(name));
 		return *found;
 	}
 	void Pass(Profiler& profiler, std::string_view name)
@@ -683,8 +684,54 @@ namespace
 		Check(std::none_of(f.profiler.GetResults().begin(), f.profiler.GetResults().end(), [](const auto& timer) { return timer.name == "Cpu::Fallback"; }), "unpaired CPU frames contaminated the paired view");
 	}
 
+	void RepeatedDrawCapacity()
+	{
+		Fixture f;
+		Check(f.device.queryCreations == Profiler::kFrameLatency * (1 + 2 * Profiler::kInitialTimers),
+			"Repeated-draw capacity enlarged inactive startup query allocation");
+		f.Arm(Mode::Both);
+		constexpr unsigned draws = Profiler::kInitialTimers + 32;
+		for (unsigned frame = 1; frame <= 2 * Profiler::kFrameLatency; ++frame) {
+			const auto allocations = f.context.deviceRequests;
+			for (unsigned draw = 0; draw < draws; ++draw)
+				Pass(f.profiler, "FurShells::Draw");
+			Pass(f.profiler, "Upscaling::DLSS");
+			if (frame > Profiler::kFrameLatency)
+				Check(f.context.deviceRequests == allocations, "Repeated capture failed to reuse grown queries");
+			if (frame < 2 * Profiler::kFrameLatency)
+				f.profiler.RequestCapture(Mode::Both);
+			f.profiler.EndFrame(frame);
+		}
+		Check(!f.profiler.GetSlotRefusals() && !f.profiler.GetCpuSlotRefusals(), "Repeated draws exhausted capture slots");
+		f.Drain(2 * Profiler::kFrameLatency + 1);
+		Near(Find(f.profiler.GetResults(), "FurShells::Draw").gpuTimeMs, float(draws), "Repeated GPU draws lost samples");
+		Near(Find(f.profiler.GetResults(), "Upscaling::DLSS").gpuTimeMs, 1, "Later feature lost its GPU timing");
+		f.profiler.SetUserEnabled(false);
+		const auto requests = f.context.deviceRequests;
+		Check(!f.profiler.BeginPass("FurShells::Draw", false) && requests == f.context.deviceRequests,
+			"Disabled profiling allocated queries");
+	}
+
+	void QueryGrowthFailure()
+	{
+		for (int failedQuery : { 0, 1 }) {
+			Fixture f;
+			f.context.failedDynamicQueryIndex = failedQuery;
+			f.Arm(Mode::Both);
+			for (unsigned index = 0; index < Profiler::kInitialTimers + 4; ++index)
+				Pass(f.profiler, "FurShells::Draw");
+			Check(f.context.deviceRequests == 1, "Failed query growth retried for every remaining draw");
+			f.profiler.EndFrame(1);
+			Near(Find(f.profiler.GetImmediateCpuResults(), "FurShells::Draw").cpuTimeMs,
+				float(Profiler::kInitialTimers + 4), "Query growth failure discarded CPU fallback timing");
+			f.Drain(2);
+		}
+	}
+
 	void CapacityAndMixedNesting()
 	{
+		// Thousands of scopes still represent a sub-second render frame.
+		profilerTestFrequency = 100000;
 		Fixture f;
 		f.Arm(Mode::Both);
 		Check(f.profiler.BeginPass("Root::Outer", false), "GPU root refused");
@@ -708,6 +755,7 @@ namespace
 		for (uint32_t index = 0; index < Profiler::kMaxTimers; ++index)
 			Pass(cpu.profiler, "Cpu::Pass");
 		Check(!cpu.profiler.BeginPass("Cpu::Overflow", false) && cpu.profiler.GetCpuSlotRefusals() == 1, "CPU capacity was not bounded or diagnosed");
+		profilerTestFrequency = 1000;
 	}
 
 	void PartialRingDrain()
@@ -839,6 +887,27 @@ namespace
 		Check(f.profiler.GetImmediateCpuResults().empty() && f.profiler.GetResults().empty(), "feature removal resurrected queued data");
 		f.profiler.Initialize(&f.device, &f.context);
 		Check(f.profiler.GetCpuPublicationCount() == 0 && f.profiler.GetImmediateCpuResults().empty(), "reinitialization retained CPU data");
+	}
+
+	void HistoryResetAndRetirement()
+	{
+		Fixture f;
+		const auto initial = f.profiler.GetHistoryResetEpoch();
+		f.Arm(Mode::CPU);
+		Pass(f.profiler, "Expired::Pass");
+		for (uint32_t frame = 1; frame <= Profiler::kTimerRetireCycles + 8; ++frame) {
+			Pass(f.profiler, "Active::Pass");
+			f.profiler.RequestCapture(Mode::CPU);
+			f.profiler.EndFrame(frame);
+		}
+		Check(f.profiler.GetHistoryEpoch() > initial && f.profiler.GetHistoryResetEpoch() == initial,
+			"Retiring idle timers must not reset feature graphs");
+		f.profiler.ClearTimersForFeature("Active");
+		Check(f.profiler.GetHistoryResetEpoch() == initial + 1, "Feature history clearing did not reset graphs");
+		f.profiler.ClearTimers();
+		Check(f.profiler.GetHistoryResetEpoch() == initial + 2, "Full history clearing did not reset graphs");
+		f.profiler.Release();
+		Check(f.profiler.GetHistoryResetEpoch() == initial + 3, "Device release did not reset graphs");
 	}
 
 	void LateGpuReadinessDoesNotClaimCpuFallback()
@@ -987,12 +1056,15 @@ int main()
 		QueryAllocationFailure();
 		CpuOnlyAndModeSwitch();
 		PendingGpuDoesNotBlockCpu();
+		RepeatedDrawCapacity();
+		QueryGrowthFailure();
 		CapacityAndMixedNesting();
 		PartialRingDrain();
 		BoundedCaptureIsolation();
 		BoundedSparseTimings();
 		BoundedInvalidTimings();
 		RequestsRemovalAndReinitialization();
+		HistoryResetAndRetirement();
 		LateGpuReadinessDoesNotClaimCpuFallback();
 		RefusedGpuFrameStaysClosed();
 		InvalidGpuAndOpenScopeReset();

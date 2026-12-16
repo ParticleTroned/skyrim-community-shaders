@@ -121,6 +121,7 @@ void Profiler::ResetFrameState(FrameQueries& frame)
 	frame.captureSessionId = 0;
 	frame.capturedCpu = false;
 	frame.gpuTimingsIncomplete = false;
+	frame.timerGrowthFailed = false;
 	frame.cpuTimingsIncomplete = false;
 	frame.flatPresentId = 0;
 	frame.wholeFrameStarted = false;
@@ -175,13 +176,13 @@ void Profiler::Initialize(ID3D11Device* device, ID3D11DeviceContext* a_context, 
 			createQuery(D3D11_QUERY_TIMESTAMP, frame.wholeFrameEnd, "Profiler::WholeFrame End");
 		}
 
-		frame.timers.resize(kMaxTimers);
-		frame.activeTimerStack.reserve(kMaxTimers);
+		frame.timers.resize(kInitialTimers);
+		frame.activeTimerStack.reserve(kInitialTimers);
 		for (auto& timer : frame.timers) {
 			createQuery(D3D11_QUERY_TIMESTAMP, timer.begin, "Profiler::Pass Begin");
 			createQuery(D3D11_QUERY_TIMESTAMP, timer.end, "Profiler::Pass End");
 		}
-		frame.cpuTimers.reserve(kMaxTimers);
+		frame.cpuTimers.reserve(kInitialTimers);
 		ResetFrameState(frame);
 	}
 	if (failedQueries)
@@ -223,6 +224,7 @@ void Profiler::Release()
 	StopRenderTargetCapture();
 	drawObservationActive.store(false, std::memory_order_relaxed);
 	++historyEpoch;
+	++historyResetEpoch;
 	UpdateGpuCaptureEpoch(false, true);
 	if (flatTiming && frameActive && context)
 		context->End(frames[writeFrame].disjoint.get());
@@ -584,6 +586,7 @@ void Profiler::ClearTimers()
 	DetachFrameObserver("profiler_history_cleared");
 	StopRenderTargetCapture();
 	++historyEpoch;
+	++historyResetEpoch;
 	UpdateGpuCaptureEpoch(GetGpuCaptureEpoch() != 0, true);
 	if (flatTiming) {
 		flatTiming->history.Reset();
@@ -621,6 +624,7 @@ void Profiler::ClearTimersForFeature(const std::string& featureName)
 {
 	DetachFrameObserver("profiler_history_cleared");
 	++historyEpoch;
+	++historyResetEpoch;
 	std::string prefix = featureName + "::";
 	{
 		std::scoped_lock lock(externalGpuMutex);
@@ -708,6 +712,37 @@ void Profiler::BeginFrame()
 	context->Begin(frame.disjoint.get());
 }
 
+bool Profiler::CreateTimestampPair(FrameQueries::TimerPair& timer, const char* category, uint32_t slot)
+{
+	winrt::com_ptr<ID3D11Device> device;
+	context->GetDevice(device.put());
+	D3D11_QUERY_DESC desc{ D3D11_QUERY_TIMESTAMP, 0 };
+	winrt::com_ptr<ID3D11Query> begin, end;
+	if (!device || FAILED(device->CreateQuery(&desc, begin.put())) || FAILED(device->CreateQuery(&desc, end.put())))
+		return false;
+	Util::SetResourceName(begin.get(), "Profiler::%sBegin[%u][%u]", category, writeFrame, slot);
+	Util::SetResourceName(end.get(), "Profiler::%sEnd[%u][%u]", category, writeFrame, slot);
+	timer.begin = std::move(begin);
+	timer.end = std::move(end);
+	return true;
+}
+
+bool Profiler::GrowPassQueries(FrameQueries& frame) noexcept
+{
+	if (frame.timerGrowthFailed)
+		return false;
+	try {
+		FrameQueries::TimerPair timer;
+		if (CreateTimestampPair(timer, "Pass", frame.activeCount)) {
+			frame.timers.push_back(std::move(timer));
+			return true;
+		}
+	} catch (const std::bad_alloc&) {}
+	// Do not retry failed allocation for every remaining draw in this frame.
+	frame.timerGrowthFailed = true;
+	return false;
+}
+
 bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTimingHandle& capture)
 {
 	if (!initialized || !context || !IsEnabled()) {
@@ -735,7 +770,8 @@ bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTi
 		InvalidateCapture(claimedCapture, "query_capacity_exhausted");
 		return BeginFallbackCpuPass(name, fireCallbacks);
 	}
-	if (!frame.timers[frame.activeCount].begin || !frame.timers[frame.activeCount].end) {
+	if ((frame.activeCount == frame.timers.size() && !GrowPassQueries(frame)) ||
+		!frame.timers[frame.activeCount].begin || !frame.timers[frame.activeCount].end) {
 		frame.gpuTimingsIncomplete = true;
 		InvalidateCapture(claimedCapture, "query_creation_failed");
 		return BeginFallbackCpuPass(name, fireCallbacks);
@@ -960,19 +996,10 @@ try {
 	frame.activeDetailStack.reserve(kMaxDetailTimers);
 	auto& timer = frame.detailTimers[frame.detailCount];
 	if (!timer.begin || !timer.end) {
-		winrt::com_ptr<ID3D11Device> device;
-		context->GetDevice(device.put());
-		D3D11_QUERY_DESC desc{ D3D11_QUERY_TIMESTAMP, 0 };
-		winrt::com_ptr<ID3D11Query> beginQuery, endQuery;
-		if (!device || FAILED(device->CreateQuery(&desc, beginQuery.put())) ||
-			FAILED(device->CreateQuery(&desc, endQuery.put()))) {
+		if (!CreateTimestampPair(timer, "Detail", frame.detailCount)) {
 			InvalidateCapture(claimedCapture, "query_creation_failed");
 			return false;
 		}
-		Util::SetResourceName(beginQuery.get(), "Profiler::DetailBegin[%u][%u]", writeFrame, frame.detailCount);
-		Util::SetResourceName(endQuery.get(), "Profiler::DetailEnd[%u][%u]", writeFrame, frame.detailCount);
-		timer.begin = std::move(beginQuery);
-		timer.end = std::move(endQuery);
 	}
 	try {
 		timer.name.assign(name);

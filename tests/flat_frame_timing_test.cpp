@@ -89,7 +89,7 @@ namespace
 	{
 		Fixture vr(false);
 		Check(!vr.profiler.GetFlatTiming(), "VR allocated flat state");
-		Check(vr.device.queryCreations == static_cast<int>(Profiler::kFrameLatency * (1 + 2 * Profiler::kMaxTimers)), "VR query allocation changed");
+		Check(vr.device.queryCreations == static_cast<int>(Profiler::kFrameLatency * (1 + 2 * Profiler::kInitialTimers)), "VR query allocation changed");
 		const auto clock = profilerTestClock;
 		vr.profiler.BeginFlatPresent(1, 0);
 		vr.profiler.CompleteFlatPresent(S_OK);
@@ -167,7 +167,7 @@ namespace
 			Check(f.profiler.GetFlatTiming()->epoch > epoch && f.profiler.GetFlatTiming()->samples.empty(), "device reset reused timing identity");
 			f.Present(40);
 		}
-		const int flatQueryStart = Profiler::kFrameLatency * (1 + 2 * Profiler::kMaxTimers);
+		const int flatQueryStart = Profiler::kFrameLatency * (1 + 2 * Profiler::kInitialTimers);
 		for (const int failedQuery : { 0, 1, 2, flatQueryStart, flatQueryStart + 1 }) {
 			Fixture f(true, failedQuery);
 			for (uint32_t frame = 0; frame < 20; ++frame)

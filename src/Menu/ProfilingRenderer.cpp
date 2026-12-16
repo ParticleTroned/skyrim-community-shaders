@@ -510,11 +510,6 @@ static bool HasTimingHistory(const Profiler::TimerResult& result, bool cpuMode)
 	return cpuMode ? result.hasCpu && result.cpuHistoryCount != 0 : result.hasGpu && result.historyCount != 0;
 }
 
-static bool HasAnyLiveTimingMode(const Profiler::TimerResult& result)
-{
-	return result.activeGpu || result.activeCpu;
-}
-
 struct DisplayTimingStats
 {
 	float timeMs = 0.0f;
@@ -745,7 +740,7 @@ void ProfilingRenderer::RenderGraph(float height)
 	if (tasks.empty())
 		return;
 
-	if (globals::state && gpuGraphGate.ShouldSample(globals::state->frameCount, profiler.GetHistoryEpoch()))
+	if (globals::state && gpuGraphGate.ShouldSample(globals::state->frameCount, profiler.GetHistoryResetEpoch()))
 		gpuGraph.LoadFrameData(tasks.data(), tasks.size());
 
 	float maxFrameTimeSec = gpuGraph.GetPeakFrameTime() * kGraphHeadroomScale;
@@ -762,6 +757,12 @@ void ProfilingRenderer::RenderGraph(float height)
 	gpuGraph.RenderTimings(static_cast<float>(graphWidth), static_cast<float>(legendWidth), graphHeight, 0, maxFrameTimeSec, uiScale, legendTextScale);
 
 	ImGui::Spacing();
+}
+
+static const std::vector<Profiler::TimerResult>& DisplayTimingResults(bool cpuMode)
+{
+	auto& profiler = *globals::profiler;
+	return cpuMode && profiler.GetCpuPublicationCount() ? profiler.GetImmediateCpuResults(false) : profiler.GetResults(false);
 }
 
 ProfilingRenderer::FeatureTimingData ProfilingRenderer::CollectFeatureTimingData(
@@ -781,7 +782,7 @@ ProfilingRenderer::FeatureTimingData ProfilingRenderer::CollectFeatureTimingData
 	} else {
 		prefixes.push_back(featurePrefix);
 	}
-	return CollectFeatureTimingData(prefixes, cpuMode, includePercentiles, TimingAttribution::Feature, view && !view->ownedPrefixes.empty());
+	return CollectFeatureTimingData(prefixes, cpuMode, includePercentiles, TimingAttribution::Feature, true, nullptr, featurePrefix);
 }
 
 ProfilingRenderer::FeatureTimingData ProfilingRenderer::CollectFeatureTimingData(
@@ -790,17 +791,20 @@ ProfilingRenderer::FeatureTimingData ProfilingRenderer::CollectFeatureTimingData
 	bool includePercentiles,
 	TimingAttribution attribution,
 	bool useSelfTimesForTotal,
-	const std::vector<Profiler::TimerResult>* timingResults)
+	const std::vector<Profiler::TimerResult>* timingResults,
+	std::string_view featureOwner)
 {
 	FeatureTimingData data;
 	data.attribution = attribution;
 	if (!globals::profiler || !globals::profiler->IsInitialized())
 		return data;
-	const auto& results = timingResults ? *timingResults : globals::profiler->GetResults(false);
+	const auto& results = timingResults ? *timingResults : DisplayTimingResults(cpuMode);
 	DisplayTimingSampleAccumulator totalSamples;
 	const bool compactLabel = featurePrefixes.size() == 1;
 	for (const auto& r : results) {
 		if (!r.valid || !HasTimingHistory(r, cpuMode))
+			continue;
+		if (!featureOwner.empty() && !Util::FeatureProfiling::MatchesFeature(featureOwner, r.name, cpuMode))
 			continue;
 
 		std::string label;
@@ -891,7 +895,7 @@ bool ProfilingRenderer::RenderFeatureTimingGraph(const std::string& featurePrefi
 	if (tasks.empty())
 		return false;
 
-	if (globals::state && gate.ShouldSample(globals::state->frameCount, globals::profiler->GetHistoryEpoch()))
+	if (globals::state && gate.ShouldSample(globals::state->frameCount, globals::profiler->GetHistoryResetEpoch()))
 		graph.LoadFrameData(tasks.data(), tasks.size());
 
 	float maxFrameTimeSec = graph.GetPeakFrameTime() * kGraphHeadroomScale;
@@ -1004,12 +1008,12 @@ bool ProfilingRenderer::RenderFeatureTimingData(const std::string& featurePrefix
 	const auto renderSection = [&](const std::string& key, bool table, const auto& collect, uint64_t externalEpoch = 0) {
 		auto& cache = featureStatistics[key][cpuMode ? 1 : 0];
 		const double now = ImGui::GetTime();
-		const uint64_t epoch = globals::profiler->GetHistoryEpoch();
+		const uint64_t epoch = globals::profiler->GetHistoryResetEpoch();
 		const uint64_t captureEpoch = globals::profiler->GetGpuCaptureEpoch();
 		if (cache.lastDrawAt >= 0 && (now < cache.lastDrawAt || now - cache.lastDrawAt > 2.0 * kStatsRefreshSeconds))
 			cache = {};
 		cache.lastDrawAt = now;
-		const bool historyCleared = cache.historyEpoch != epoch && globals::profiler->GetResults(false).empty();
+		const bool historyCleared = cache.historyResetEpoch != epoch;
 		const bool resetDisplay = cache.updatedAt < 0.0 || historyCleared || cache.captureEpoch != captureEpoch || cache.externalEpoch != externalEpoch;
 		if (resetDisplay) {
 			if (auto graph = featureGraphs.find(key); graph != featureGraphs.end()) {
@@ -1020,7 +1024,7 @@ bool ProfilingRenderer::RenderFeatureTimingData(const std::string& featurePrefix
 		if (resetDisplay || now - cache.updatedAt >= kStatsRefreshSeconds) {
 			UpdateStableFeatureStatistics(cache.data, collect(true));
 			cache.updatedAt = now;
-			cache.historyEpoch = epoch;
+			cache.historyResetEpoch = epoch;
 			cache.externalEpoch = externalEpoch;
 			cache.captureEpoch = captureEpoch;
 		}
@@ -1125,16 +1129,15 @@ bool ProfilingRenderer::HasFeatureTimers(const std::string& featurePrefix)
 		return false;
 
 	const auto* view = Util::FeatureProfiling::Find(featurePrefix);
-	for (const auto& result : globals::profiler->GetResults(false)) {
-		if (!result.valid || !HasAnyLiveTimingMode(result))
-			continue;
-		const bool hasOwnedSamples = !view ||
-		                             (view->HasOwnedTimings(false) && HasLiveTimingMode(result, false)) ||
-		                             (view->HasOwnedTimings(true) && HasLiveTimingMode(result, true));
-		if (hasOwnedSamples && (view ? Util::FeatureProfiling::MatchesOwned(*view, result.name) : Util::FeatureProfiling::Matches(result.name, featurePrefix)))
-			return true;
-		if (view && std::ranges::any_of(view->sharedPrefixes, [&](auto prefix) { return Util::FeatureProfiling::Matches(result.name, prefix); }))
-			return true;
+	for (bool cpuMode : { false, true }) {
+		for (const auto& result : DisplayTimingResults(cpuMode)) {
+			if (!result.valid || !HasLiveTimingMode(result, cpuMode))
+				continue;
+			if (Util::FeatureProfiling::MatchesFeature(featurePrefix, result.name, cpuMode))
+				return true;
+			if (view && std::ranges::any_of(view->sharedPrefixes, [&](auto prefix) { return Util::FeatureProfiling::Matches(result.name, prefix); }))
+				return true;
+		}
 	}
 	return false;
 }
@@ -1163,8 +1166,8 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle, bo
 		return;
 	}
 	auto& profiler = (*globals::profiler);
-	if (statisticsHistoryEpoch != profiler.GetHistoryEpoch()) {
-		statisticsHistoryEpoch = profiler.GetHistoryEpoch();
+	if (statisticsHistoryResetEpoch != profiler.GetHistoryResetEpoch()) {
+		statisticsHistoryResetEpoch = profiler.GetHistoryResetEpoch();
 		gpuGraph = ImGuiUtils::ProfilerGraph{ Profiler::kHistorySize };
 		gpuGraphGate.Reset();
 		timeSinceLastUpdate = kStatsRefreshSeconds;
@@ -1237,7 +1240,7 @@ void ProfilingRenderer::RenderStatistics(bool showTable, bool showModeToggle, bo
 		std::unordered_map<std::string, DisplayTimingSampleAccumulator> groupSampleTotals;
 		DisplayTimingSampleAccumulator totalSamples;
 
-		for (const auto& result : profiler.GetResults(false)) {
+		for (const auto& result : DisplayTimingResults(cpuMode)) {
 			if (!result.valid || !HasTimingHistory(result, cpuMode))
 				continue;
 
@@ -1442,9 +1445,7 @@ void ProfilingRenderer::RenderFeatureTimers(const std::string& featurePrefix)
 		return;
 	}
 
-	profiler.RequestCapture(featurePrefix == "NeuralRendering" ?
-								(featureMode == FeatureTimingMode::GPU ? Profiler::CaptureMode::GPU : Profiler::CaptureMode::CPU) :
-								Profiler::CaptureMode::Both);
+	profiler.RequestCapture(featureMode == FeatureTimingMode::GPU ? Profiler::CaptureMode::GPU : Profiler::CaptureMode::CPU);
 	RenderFeatureTimingData(featurePrefix, featureMode, true);
 }
 
@@ -1491,10 +1492,8 @@ ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CaptureFrameTimin
 ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CapturePerformanceTimingSummary(const std::vector<std::string>& featurePrefixes, bool requestCapture)
 {
 	auto summary = CaptureFrameTimingSummary(requestCapture);
-	if (!globals::profiler)
+	if (!globals::profiler || !globals::profiler->IsInitialized())
 		return summary;
-	auto& profiler = *globals::profiler;
-
 	struct TimingBucket
 	{
 		DisplayTimingSampleAccumulator gpuSamples;
@@ -1504,46 +1503,30 @@ ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CapturePerformanc
 	for (const auto& featurePrefix : featurePrefixes) {
 		summary.features.try_emplace(featurePrefix);
 	}
-	auto isRequestedFeatureRoot = [&](const std::string& rootName) {
-		if (featurePrefixes.empty())
-			return true;
-
-		for (const auto& featurePrefix : featurePrefixes) {
-			if (featurePrefix == rootName)
-				return true;
-		}
-
-		return false;
-	};
-
 	std::unordered_map<std::string, TimingBucket> timingBuckets;
 	DisplayTimingSampleAccumulator gpuTotalSamples;
 	DisplayTimingSampleAccumulator cpuTotalSamples;
-	for (const auto& result : profiler.GetResults(false)) {
-		if (!result.valid || !HasAnyLiveTimingMode(result))
-			continue;
-
-		const std::string rootName(Profiler::GetTimerRootName(result.name));
-		if (!isRequestedFeatureRoot(rootName))
-			continue;
-
-		auto& bucket = timingBuckets[rootName];
-		if (HasLiveTimingMode(result, false)) {
+	for (bool cpuMode : { false, true }) {
+		for (const auto& result : DisplayTimingResults(cpuMode)) {
+			if (!result.valid || !HasTimingHistory(result, cpuMode))
+				continue;
 			std::array<float, kDisplayedRollingFrameCount> samples{};
-			const uint32_t sampleCount =
-				CollectDisplayTimingSamples(result, false, samples, DisplayTimingContribution::Outermost);
-			bucket.gpuSamples.Add(samples, sampleCount);
-			const auto selfCount = CollectDisplayTimingSamples(result, false, samples);
-			gpuTotalSamples.Add(samples, selfCount);
-		}
-
-		if (HasLiveTimingMode(result, true)) {
-			std::array<float, kDisplayedRollingFrameCount> samples{};
-			const uint32_t sampleCount =
-				CollectDisplayTimingSamples(result, true, samples, DisplayTimingContribution::Outermost);
-			bucket.cpuSamples.Add(samples, sampleCount);
-			const auto selfCount = CollectDisplayTimingSamples(result, true, samples);
-			cpuTotalSamples.Add(samples, selfCount);
+			uint32_t count = 0;
+			bool selected = featurePrefixes.empty();
+			if (selected)
+				count = CollectDisplayTimingSamples(result, cpuMode, samples);
+			for (const auto& [feature, totals] : summary.features) {
+				(void)totals;
+				if (!Util::FeatureProfiling::MatchesFeature(feature, result.name, cpuMode))
+					continue;
+				if (!selected)
+					count = CollectDisplayTimingSamples(result, cpuMode, samples);
+				auto& bucket = timingBuckets[feature];
+				(cpuMode ? bucket.cpuSamples : bucket.gpuSamples).Add(samples, count);
+				selected = true;
+			}
+			if (selected)
+				(cpuMode ? cpuTotalSamples : gpuTotalSamples).Add(samples, count);
 		}
 	}
 
@@ -1551,25 +1534,19 @@ ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CapturePerformanc
 		summary.gpuTotalMs = gpuTotalSamples.GetStats(false).avgMs;
 	if (cpuTotalSamples.HasSamples())
 		summary.cpuTotalMs = cpuTotalSamples.GetStats(false).avgMs;
-	for (const auto& [rootName, bucket] : timingBuckets) {
+	for (const auto& [feature, bucket] : timingBuckets) {
 		const auto gpuStats = bucket.gpuSamples.GetStats(false);
 		const auto cpuStats = bucket.cpuSamples.GetStats(false);
 		const bool hasGpu = bucket.gpuSamples.HasSamples();
 		const bool hasCpu = bucket.cpuSamples.HasSamples();
-		for (const auto& featurePrefix : featurePrefixes) {
-			if (rootName != featurePrefix)
-				continue;
-
-			auto& totals = summary.features[featurePrefix];
-			if (hasGpu) {
-				totals.gpuAvgMs += gpuStats.avgMs;
-				totals.hasGpu = true;
-			}
-			if (hasCpu) {
-				totals.cpuAvgMs += cpuStats.avgMs;
-				totals.hasCpu = true;
-			}
-			break;
+		auto& totals = summary.features[feature];
+		if (hasGpu) {
+			totals.gpuAvgMs = gpuStats.avgMs;
+			totals.hasGpu = true;
+		}
+		if (hasCpu) {
+			totals.cpuAvgMs = cpuStats.avgMs;
+			totals.hasCpu = true;
 		}
 	}
 	NormalizeGameFrameTiming(summary);

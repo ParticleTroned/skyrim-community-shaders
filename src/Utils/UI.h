@@ -23,7 +23,7 @@ struct ID3D11Device;
 struct ID3D11ShaderResourceView;
 struct ImVec2;
 class Menu;
-class Feature;
+struct Feature;
 
 // Helper macro for displaying texture buffers in ImGui with resolution info
 #define BUFFER_VIEWER_NODE_IMPL(a_value, a_label, a_scale)                                                       \

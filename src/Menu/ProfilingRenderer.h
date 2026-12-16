@@ -96,7 +96,7 @@ private:
 	static inline TimingMode timingMode = TimingMode::GPU;
 	static inline float timeSinceLastUpdate = 0.0f;
 	static inline float lastFrameTime = 0.0f;
-	static inline uint64_t statisticsHistoryEpoch = 0;
+	static inline uint64_t statisticsHistoryResetEpoch = 0;
 
 	struct PassEntry
 	{
@@ -161,7 +161,7 @@ private:
 	{
 		FeatureTimingData data;
 		double updatedAt = -1.0;
-		uint64_t historyEpoch = 0;
+		uint64_t historyResetEpoch = 0;
 		uint64_t externalEpoch = 0;
 		uint64_t captureEpoch = 0;
 		double lastDrawAt = -1.0;
@@ -192,7 +192,8 @@ private:
 		bool includePercentiles = true,
 		TimingAttribution attribution = TimingAttribution::Feature,
 		bool useSelfTimesForTotal = false,
-		const std::vector<Profiler::TimerResult>* timingResults = nullptr);
+		const std::vector<Profiler::TimerResult>* timingResults = nullptr,
+		std::string_view featureOwner = {});
 	static bool RenderFeatureTimingGraph(const std::string& featurePrefix, const FeatureTimingData& data, ImGuiUtils::ProfilerGraph& graph, Util::GraphSampleGate& gate, int graphHeight);
 	static bool RenderTimingSection(const std::string& key, const FeatureTimingData& data, bool cpuMode, bool showTable);
 	static bool RenderFeatureTimingData(const std::string& featurePrefix, FeatureTimingMode featureMode, bool showTable);

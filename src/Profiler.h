@@ -21,11 +21,12 @@ class Profiler
 {
 public:
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	// Repeated draw scopes need more query slots than the unique pass catalog.
-	static constexpr uint32_t kMaxTimers = 512;
+	static constexpr uint32_t kInitialTimers = 512;
 #else
-	static constexpr uint32_t kMaxTimers = 128;
+	static constexpr uint32_t kInitialTimers = 128;
 #endif
+	// Repeated draw scopes grow only an active capture, without enlarging startup allocation.
+	static constexpr uint32_t kMaxTimers = 4096;
 	static constexpr uint32_t kMaxDetailTimers = 64;
 	static constexpr uint32_t kFrameLatency = 3;
 	static constexpr uint32_t kHistorySize = 300;
@@ -273,6 +274,8 @@ public:
 	const std::vector<TimerResult>& GetResults(bool includeStatistics = true) const;
 	/** @brief Changes when live histories are reset or removed, invalidating display caches. */
 	uint64_t GetHistoryEpoch() const { return historyEpoch; }
+	/** @brief Changes on explicit history resets; idle timer retirement preserves graphs. */
+	uint64_t GetHistoryResetEpoch() const { return historyResetEpoch; }
 	/** @brief Returns the namespace used to group and aggregate a timer name. */
 	static std::string_view GetTimerRootName(std::string_view name);
 	float GetTotalTimeMs() const { return totalTimeMs; }
@@ -379,10 +382,13 @@ private:
 		uint64_t captureSessionId = 0;
 		bool capturedCpu = false;
 		bool gpuTimingsIncomplete = false;
+		bool timerGrowthFailed = false;
 		bool cpuTimingsIncomplete = false;
 		bool inFlight = false;
 	};
 
+	bool CreateTimestampPair(FrameQueries::TimerPair& timer, const char* category, uint32_t slot);
+	bool GrowPassQueries(FrameQueries& frame) noexcept;
 	ID3D11DeviceContext* context = nullptr;
 	RenderTargetStats renderTargetStats;
 	bool renderTargetCaptureRequested = false;
@@ -451,6 +457,7 @@ private:
 	mutable std::vector<TimerResult> results;
 	mutable bool resultsStatisticsDirty = true;
 	uint64_t historyEpoch = 0;
+	uint64_t historyResetEpoch = 0;
 
 	struct CpuTimer
 	{

@@ -16,6 +16,7 @@
 #include <iostream>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -94,9 +95,12 @@ struct Feature
 	std::string GetShortName() const { return name; }
 	std::string GetDisplayName() const { return name; }
 	bool IsPerformanceToggleEnabled() const { return enabled; }
+	bool measurable = false;
+	bool SupportsPerformanceCostMeasurement() const { return measurable; }
 };
 struct PerformanceTuningRenderer
 {
+	static void RenderFeaturePerformanceCounters(Feature*);
 	static bool HasActiveMeasurements() { return false; }
 	static bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 	static const char* GetFeatureToggleFailureReason(Feature*) { return nullptr; }
@@ -112,6 +116,11 @@ struct PerformanceTuningRenderer
 };
 namespace globals
 {
+	struct MenuState
+	{
+		bool IsEnabled = true;
+	} menuState;
+	auto* menu = &menuState;
 	struct RenderState
 	{
 		uint32_t frameCount = 0;
@@ -129,6 +138,7 @@ namespace globals
 		{
 			++clears;
 			results.clear();
+			immediateCpu.reset();
 		}
 		Profiler::CaptureSessionProgress GetBoundedCaptureProgress() const
 		{
@@ -138,6 +148,7 @@ namespace globals
 			return progress;
 		}
 		std::vector<Profiler::TimerResult> results;
+		std::optional<std::vector<Profiler::TimerResult>> immediateCpu;
 		bool IsUserEnabled() const { return enabled; }
 		bool IsInitialized() const { return initialized; }
 		void SetUserEnabled(bool value)
@@ -154,8 +165,13 @@ namespace globals
 		}
 		auto GetExternalGpuTimings() const { return externalGpuTimings; }
 		const auto& GetResults(bool = true) const { return results; }
-		uint64_t GetHistoryEpoch() const { return clears; }
-		uint64_t GetGpuCaptureEpoch() const { return enabled ? static_cast<uint64_t>(clears) : 0; }
+		uint64_t GetCpuPublicationCount() const { return immediateCpu ? 1 : 0; }
+		const auto& GetImmediateCpuResults(bool = true) const { return *immediateCpu; }
+		uint64_t retirements = 0;
+		uint64_t GetHistoryEpoch() const { return clears + retirements; }
+		uint64_t GetHistoryResetEpoch() const { return clears; }
+		bool gpuCaptureActive = true;
+		uint64_t GetGpuCaptureEpoch() const { return enabled && gpuCaptureActive ? static_cast<uint64_t>(clears) : 0; }
 	} source;
 	auto* profiler = &source;
 	namespace features
@@ -167,7 +183,21 @@ namespace globals
 	}
 }
 
+static int frameReads = 0, topCounterDraws = 0, g_featureTimingFeedback = 0;
+static bool requestedFrameSamples = false;
+static std::array<int, 4> FeatureCounterDirections(Feature*, const ProfilingRenderer::PerformanceTimingSummary&) { return {}; }
+static void RenderTopPerformanceCounters(const ProfilingRenderer::PerformanceTimingSummary&, bool, std::array<int, 4>) { ++topCounterDraws; }
+
 // The extracted helpers also serve global graphs outside this feature-view test.
+ProfilingRenderer::PerformanceTimingSummary ProfilingRenderer::CaptureFrameTimingSummary(bool requestCapture, bool includeSamples)
+{
+	++frameReads;
+	requestedFrameSamples = includeSamples;
+	if (requestCapture && globals::profiler)
+		globals::profiler->RequestCapture();
+	return {};
+}
+
 #pragma warning(push)
 #pragma warning(disable: 4505)
 #include "feature_profiling_under_test.h"
@@ -301,7 +331,7 @@ static void TestMetricCounterLayout()
 								"changing values must not move the inline groups or units");
 						previous = bounds;
 						char number[32];
-						std::snprintf(number, sizeof(number), index == 0 ? "%.1f" : "%.2f", value);
+						std::snprintf(number, sizeof(number), "%.1f", value);
 						const auto color = ImGui::GetColorU32(Util::Color::PerformanceDelta(direction));
 						int coloredVertices = 0;
 						float top = FLT_MAX;
@@ -406,6 +436,9 @@ static void TestAggregateHistory()
 	for (uint32_t i = 0; i < Util::GraphSampleGate::kWarmupFrames + 3; ++i) draw();
 	Check(std::abs(ProfilingRenderer::cachedTotalAvgMs - 5) < .0001f, "aggregate does not include all active instrumented scopes");
 	Check(ProfilingRenderer::gpuGraph.GetPeakFrameTime() > .0049f, "aggregate graph misses live samples");
+	++globals::source.retirements;
+	draw();
+	Check(ProfilingRenderer::gpuGraph.GetPeakFrameTime() > .0049f, "retiring an idle timer erased aggregate history");
 	globals::source.results.front().activeGpu = false;
 	draw();
 	Check(std::abs(ProfilingRenderer::gpuGraph.GetTotalTaskTime(0) * 1000 - ProfilingRenderer::cachedTotalAvgMs) < .0001f,
@@ -430,6 +463,112 @@ static void TestAggregateHistory()
 	draw();
 	Check(std::abs(ProfilingRenderer::gpuGraph.GetTotalTaskTime(0) * 1000 - ProfilingRenderer::cachedTotalAvgMs) < .0001f,
 		"CPU graph disagrees with its table when a pass skips a frame");
+	globals::source.ClearTimers();
+	AddTimer("SnowCover::ScanFireSources", -1, 1);
+	globals::source.immediateCpu = std::move(globals::source.results);
+	globals::source.results.clear();
+	AddTimer("DynamicCubemaps::Pass", 2, .2f);
+	draw();
+	Check(std::abs(ProfilingRenderer::cachedTotalAvgMs - 1) < .0001f &&
+			  ProfilingRenderer::cachedGroups.size() == 1 && ProfilingRenderer::cachedGroups.front().name == "SnowCover",
+		"aggregate CPU view waited for GPU results or included stale CPU histories");
+	globals::source.ClearTimers();
+}
+
+static void TestFeatureHeaderCounters()
+{
+	const auto requests = globals::source.requests;
+	const auto checkPage = [](Feature& feature, bool visible) {
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos({ 0, 0 });
+		ImGui::SetNextWindowSize({ 1000, 900 });
+		ImGui::Begin("Feature counters", nullptr, ImGuiWindowFlags_NoDecoration);
+		const auto reads = frameReads;
+		const auto draws = topCounterDraws;
+		PerformanceTuningRenderer::RenderFeaturePerformanceCounters(&feature);
+		Check(frameReads == reads + int(visible) && topCounterDraws == draws + int(visible),
+			"Header counters skipped an eligible feature or read timings on an inactive page");
+		if (visible)
+			Check(!requestedFrameSamples, "Header counters unnecessarily copied frame histories");
+		ImGui::End();
+		ImGui::Render();
+	};
+	Feature cubemaps{ "DynamicCubemaps" }, skin{ "Skin" }, excluded{ "Screenshot" };
+	checkPage(cubemaps, true);
+	checkPage(skin, true);
+	checkPage(excluded, false);
+	cubemaps.loaded = false;
+	checkPage(cubemaps, false);
+	globals::menuState.IsEnabled = false;
+	checkPage(skin, false);
+	globals::menuState.IsEnabled = true;
+	Check(globals::source.requests == requests, "Live header counters requested profiling");
+}
+
+static void TestImmediateCpuAndReset()
+{
+	globals::source.ClearTimers();
+	globals::source.gpuCaptureActive = false;
+	AddTimer("SnowCover::BindTextures", -1, 5);
+	for (uint32_t frame = 0; frame < Util::GraphSampleGate::kWarmupFrames + 2; ++frame)
+		Draw("SnowCover", 2);
+	auto& graph = ProfilingRenderer::featureGraphs.at("SnowCover").cpuGraph;
+	Check(graph.GetPeakFrameTime() > 0, "CPU-only graph did not acquire samples");
+	++globals::source.retirements;
+	Draw("SnowCover", 2);
+	Check(graph.GetPeakFrameTime() > 0, "Retiring an unrelated timer erased the graph");
+	globals::source.ClearTimers();
+	AddTimer("SnowCover::ScanFireSources", -1, 1);
+	globals::source.immediateCpu = std::move(globals::source.results);
+	globals::source.results.clear();
+	AddTimer("SnowCover::BindTextures", -1, 5);
+	Draw("SnowCover", 2);
+	Check(std::abs(ProfilingRenderer::featureStatistics["SnowCover"][1].data.totalAvg - 1) < .00001f && graph.GetPeakFrameTime() == 0,
+		"CPU reset or immediate publication retained stale GPU-delayed CPU samples");
+	Check(ProfilingRenderer::HasFeatureTimers("SnowCover"), "CPU publication alone did not expose the feature");
+	const auto summary = ProfilingRenderer::CapturePerformanceTimingSummary({ "SnowCover" }, false);
+	Check(summary.features.at("SnowCover").hasCpu && !summary.features.at("SnowCover").hasGpu &&
+			  std::abs(summary.cpuTotalMs - 1) < .00001f,
+		"Tuning summary ignored immediate CPU publications");
+	globals::source.gpuCaptureActive = true;
+	globals::source.ClearTimers();
+}
+
+static void TestSummaryOwnership()
+{
+	globals::source.ClearTimers();
+	AddTimer("IBL::EnvDiffuseIBL", 2, .2f);
+	AddTimer("UnderwaterDepthOfField::InputFog", 3, .3f);
+	AddTimer("Upscaling::DLSS", 4, .4f, 9, .9f);
+	AddTimer("Upscaling::DLSSNeuralRenderingStereo", 5, .5f, 0, 0);
+	AddTimer("FoveatedRender::EncodeUpscalingTextures", 6, .6f);
+	AddTimer("SSS::RayMarch", 7, .7f);
+	AddTimer("SharedScene::World", 20, 2);
+	const auto requests = globals::source.requests;
+	const auto summary = ProfilingRenderer::CapturePerformanceTimingSummary(
+		{ "ImageBasedLighting", "AdaptiveBrightness", "Upscaling", "NeuralRendering", "ScreenSpaceShadows", "TruePBR", "Upscaling" }, false);
+	Check(summary.features.size() == 6 && std::abs(summary.gpuTotalMs - 27) < .00001f && std::abs(summary.cpuTotalMs - 2.7f) < .00001f,
+		"Summary omitted aliased scopes, double-counted nesting or included shared shading");
+	Check(!summary.features.at("TruePBR").hasGpu && !summary.features.at("TruePBR").hasCpu,
+		"Shared shading was attributed as owned feature cost");
+	for (const auto& [feature, totals] : summary.features) {
+		const auto gpu = ProfilingRenderer::CollectFeatureTimingData(feature, false);
+		const auto cpu = ProfilingRenderer::CollectFeatureTimingData(feature, true);
+		Check(std::abs(totals.gpuAvgMs - gpu.totalAvg) < .00001f && std::abs(totals.cpuAvgMs - cpu.totalAvg) < .00001f,
+			"Feature page and tuning summary disagree on ownership");
+	}
+	Check(summary.features.at("Upscaling").gpuAvgMs == 10 && summary.features.at("NeuralRendering").gpuAvgMs == 5,
+		"Upscaling includes separately owned neural rendering work");
+	globals::source.results.front().activeGpu = globals::source.results.front().activeCpu = false;
+	const auto intermittent = ProfilingRenderer::CapturePerformanceTimingSummary({ "ImageBasedLighting" }, false);
+	Check(intermittent.features.at("ImageBasedLighting").hasGpu && intermittent.features.at("ImageBasedLighting").hasCpu &&
+			  std::abs(intermittent.gpuTotalMs - 2) < .00001f && std::abs(intermittent.cpuTotalMs - .2f) < .00001f,
+		"Tuning dropped an intermittent pass with retained rolling samples");
+	const auto aggregate = ProfilingRenderer::CapturePerformanceTimingSummary({}, false);
+	Check(std::abs(aggregate.gpuTotalMs - 47) < .00001f && std::abs(aggregate.cpuTotalMs - 4.7f) < .00001f,
+		"Unfiltered summary lost shared or intermittent rendering context");
+	Check(globals::source.requests == requests, "Passive summary started a capture");
+	globals::source.ClearTimers();
 }
 
 static void TestSharedTimingGraphs()
@@ -494,11 +633,11 @@ static void TestStableFeatureRows()
 	Check(cache.data.entries.size() == 2 && !cache.data.entries[0].hasSamples && cache.data.entries[0].avgMs == 0.0f &&
 			  cache.data.entries[1].colorKey == secondKey && cache.data.entries[1].hasSamples,
 		"retired pass removed a row or retained a stale measured value");
-	AddTimer("DeferredComposite", 1, .1f);
+	AddTimer("Deferred::DeferredComposite", 1, .1f);
 	cache.updatedAt -= kStatsRefreshSeconds;
 	Draw("VR", 1);
 	Check(cache.data.entries.size() == 3 && cache.data.entries[0].colorKey == firstKey &&
-			  cache.data.entries[1].colorKey == secondKey && cache.data.entries[2].colorKey == "DeferredComposite",
+			  cache.data.entries[1].colorKey == secondKey && cache.data.entries[2].colorKey == "Deferred::DeferredComposite",
 		"new pass displaced existing rows instead of appending");
 	globals::source.ClearTimers();
 	Draw("VR", 1);
@@ -536,6 +675,12 @@ int main()
 		globals::source.enabled = true;
 		Draw("ImageBasedLighting", 1, 1500, 13, false);
 		Check(globals::source.requests > inactiveRequests && ProfilingRenderer::featureTimingModes == retainedModes, "main-switch reactivation preserves the feature timing mode");
+		for (const auto& view : Util::FeatureProfiling::views) {
+			Draw(std::string(view.feature).c_str(), 2);
+			Check(globals::source.requestedMode == Profiler::CaptureMode::CPU, "CPU feature view requested GPU timestamp work");
+			Draw(std::string(view.feature).c_str(), 1);
+			Check(globals::source.requestedMode == Profiler::CaptureMode::GPU, "GPU feature view requested CPU timing work");
+		}
 		Draw("ImageBasedLighting", 2);
 		Check(ProfilingRenderer::featureTimingModes.at("ImageBasedLighting") == ProfilingRenderer::FeatureTimingMode::CPU && globals::source.enableWrites == 0, "feature mode selection must not write the main profiling switch");
 		globals::source.initialized = false;
@@ -611,7 +756,8 @@ int main()
 		AddTimer("SharedScene::World", 8, .8f, 20, 2);
 		AddTimer("SharedScene::DirectionalShadows", 2, .2f);
 		AddTimer("Water::RenderWaterEffects", 1, .1f);
-		AddTimer("DeferredComposite", .5f, .05f);
+		AddTimer("Grass::Legacy", .7f, .07f);
+		AddTimer("Deferred::DeferredComposite", .5f, .05f);
 		AddTimer("VR::StereoBlend", .4f, .04f);
 		AddTimer("ScreenSpaceGI::GI", .6f, .06f);
 		AddTimer("Screenshot::Stage", 3, .3f);
@@ -631,12 +777,12 @@ int main()
 		const auto shadowCpu = ProfilingRenderer::CollectFeatureTimingData(std::string("InteriorSun"), true);
 		Check(shadowCpu.entries.size() == 2 && std::abs(shadowCpu.totalAvg - .04f) < .00001f, "nested caster selection double-counted in CPU subtotal");
 		const auto shared = ProfilingRenderer::CollectFeatureTimingData(
-			std::vector<std::string>{ "SharedScene::World", "DeferredComposite" }, false, true, ProfilingRenderer::TimingAttribution::Shared);
+			std::vector<std::string>{ "SharedScene::World", "Deferred::DeferredComposite" }, false, true, ProfilingRenderer::TimingAttribution::Shared);
 		Check(shared.entries.size() == 2 && shared.totalAvg == 0 && shared.totalP95 == 0 && shared.totalP99 == 0, "shared stages produced an aggregate feature cost");
 		Check(shared.maxAvg == 8 && shared.maxP95 == 8 && shared.maxP99 == 8, "shared table heat colours include an invisible inclusive aggregate");
 		Check(Draw("InteriorSun", 1).contains("DirectionalShadows"), "interior sun shared GPU shadow timing is missing");
 		Check(Draw("CloudShadows", 1).contains("CopyCubemap"), "cloud copy timing is missing");
-		for (const auto feature : { "TruePBR", "ExtendedMaterials", "DetailMaps", "TerrainVariation", "ExtendedTranslucency", "FoliageLighting", "GrassLighting", "HairSpecular", "WaterEffects" }) {
+		for (const auto feature : { "TruePBR", "ExtendedMaterials", "DetailMaps", "TerrainVariation", "ExtendedTranslucency", "FoliageLighting", "GrassLighting", "HairSpecular", "WaterEffects", "Skin", "LinearLighting", "InverseSquareLighting", "LODBlending", "TerrainHelper", "UnifiedWater", "HorizonFix" }) {
 			const auto output = Draw(feature, 1);
 			Check(output.contains("Shared GPU pass timings") && !output.contains("Instrumented subtotal"), "shared shader page claims a feature cost subtotal");
 		}
@@ -696,8 +842,11 @@ int main()
 		globals::profiler = &globals::source;
 		globals::source.initialized = true;
 		TestMetricCounterLayout();
+		TestFeatureHeaderCounters();
 		TestFeatureSwitches();
 		TestStableFeatureRows();
+		TestImmediateCpuAndReset();
+		TestSummaryOwnership();
 		TestSharedTimingGraphs();
 		TestAggregateHistory();
 		ImGui::DestroyContext();

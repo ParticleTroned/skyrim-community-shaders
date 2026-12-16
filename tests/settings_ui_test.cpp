@@ -4227,6 +4227,10 @@ int main()
 			const auto reads = ProfilingRenderer::summaryReads;
 			headerFeature.supportsMeasurement = false;
 			frame(draw);
+			require(ProfilingRenderer::summaryReads == reads + 1, "profiling-only feature lost its header counters");
+			headerFeature.name = "Screenshot";
+			frame(draw);
+			headerFeature.name = "Upscaling";
 			headerFeature.supportsMeasurement = true;
 			headerFeature.loaded = false;
 			frame(draw);
@@ -4235,7 +4239,7 @@ int main()
 				ImGui::SetCursorPosY(1500);
 				draw();
 			});
-			require(ProfilingRenderer::summaryReads == reads, "hidden, clipped and unavailable feature counters do not poll");
+			require(ProfilingRenderer::summaryReads == reads + 1, "hidden, clipped and unavailable feature counters do not poll");
 			for (const float font : { 13.0f, 21.0f }) {
 				for (const float panelWidth : { 180.0f, 450.0f, 900.0f }) {
 					const auto layout = [&] {

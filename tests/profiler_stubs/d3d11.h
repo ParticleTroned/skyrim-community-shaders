@@ -36,9 +36,10 @@ struct LARGE_INTEGER
 	std::int64_t QuadPart{};
 };
 inline std::int64_t profilerTestClock = 0;
+inline std::int64_t profilerTestFrequency = 1000;
 inline bool QueryPerformanceFrequency(LARGE_INTEGER* value)
 {
-	value->QuadPart = 1000;
+	value->QuadPart = profilerTestFrequency;
 	return true;
 }
 inline bool QueryPerformanceCounter(LARGE_INTEGER* value)
@@ -79,7 +80,13 @@ struct ID3D11Device
 
 struct ID3D11DeviceContext
 {
-	void GetDevice(ID3D11Device** output) { *output = new ID3D11Device; }
+	int deviceRequests = 0, failedDynamicQueryIndex = -1;
+	void GetDevice(ID3D11Device** output)
+	{
+		++deviceRequests;
+		*output = new ID3D11Device;
+		(*output)->failedQueryIndex = failedDynamicQueryIndex;
+	}
 	bool pending = false;
 	bool disjoint = false;
 	bool failed = false;

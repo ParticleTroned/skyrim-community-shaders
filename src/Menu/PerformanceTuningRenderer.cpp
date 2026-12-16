@@ -2280,7 +2280,7 @@ namespace
 	}
 
 	constexpr std::array<const char*, 4> timingLabels{ "FPS", "Frame", "GPU", "CPU" };
-	constexpr std::array<const char*, 2> timingValueSlots{ "999.9", "99.9" };
+	constexpr std::array<const char*, 2> timingValueSlots{ "9999.9", "9999.9" };
 	constexpr float timingLabelGapScale = .4f;
 	constexpr float timingUnitGapScale = .22f;
 	constexpr float timingGroupGapScale = 1.5f;
@@ -2358,24 +2358,22 @@ namespace
 			ImGui::SameLine(0, gap);
 		char text[64];
 		std::snprintf(text, sizeof(text), valid ? "%.1f" : "--", value);
-		if (valid && index == 0 && std::strlen(text) > std::strlen(timingValueSlots[0]))
+		if (valid && std::strlen(text) > std::strlen(timingValueSlots[index != 0]))
 			std::snprintf(text, sizeof(text), "%.0e", value);
 		if (layout.stacked)
 			ImGui::SetCursorScreenPos({ start.x, ImGui::GetCursorScreenPos().y });
+		const auto valueStart = ImGui::GetCursorScreenPos();
 		const float valueWidth = std::min(layout.sizes[index].x, ImGui::CalcTextSize(timingValueSlots[index != 0]).x);
-		const float valueScale = std::min(1.0f, valueWidth / std::max(1.0f, ImGui::CalcTextSize(text).x));
-		{
-			ImGui::PushFont(ImGui::GetFont(), ImGui::GetStyle().FontSizeBase * valueScale);
-			const SKSE::stl::scope_exit restoreFont([] { ImGui::PopFont(); });
-			ImGui::TextColored(valid ? Util::Color::PerformanceDelta(direction) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", text);
-		}
+		ImGui::TextColored(valid ? Util::Color::PerformanceDelta(direction) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", text);
 		if (index != 0) {
 			if (layout.unitsBelow)
 				ImGui::SetCursorScreenPos({ start.x, ImGui::GetCursorScreenPos().y });
 			else
-				ImGui::SameLine(0, unitGap);
+				ImGui::SetCursorScreenPos({ valueStart.x + valueWidth + unitGap, valueStart.y });
 			ImGui::TextColored(Util::Color::SecondaryText(), "ms");
 		}
+		ImGui::SetCursorScreenPos(start);
+		ImGui::Dummy(layout.sizes[index]);
 	}
 
 	void RenderTopPerformanceCounters(const ProfilingRenderer::PerformanceTimingSummary& summary, bool compact = false,
@@ -2777,16 +2775,6 @@ namespace
 
 	std::vector<std::string> BuildProfilingPrefixesForFeature(const std::string& shortName)
 	{
-		if (shortName == "VR") {
-			return {
-				"VR",
-				"ScreenSpaceShadows",
-				"ScreenSpaceGI",
-				"DynamicCubemaps",
-				"DeferredComposite"
-			};
-		}
-
 		return { shortName };
 	}
 
@@ -3751,7 +3739,8 @@ void PerformanceTuningRenderer::NotifyOverviewInactive()
 
 void PerformanceTuningRenderer::RenderFeaturePerformanceCounters(Feature* a_feature)
 {
-	if (!globals::menu || !globals::menu->IsEnabled || !a_feature || !a_feature->loaded || !a_feature->SupportsPerformanceCostMeasurement())
+	if (!globals::menu || !globals::menu->IsEnabled || !a_feature || !a_feature->loaded ||
+		(!a_feature->SupportsPerformanceCostMeasurement() && !ProfilingRenderer::CanProfileFeature(a_feature->GetShortName())))
 		return;
 	const auto size = LayoutInlineTimings(ImGui::GetContentRegionAvail().x).size;
 	if (ImGui::IsRectVisible(size)) {

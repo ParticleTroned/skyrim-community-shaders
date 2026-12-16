@@ -36,6 +36,7 @@
 #	include "BuildProvenance.h"
 #	include "FeatureIssues.h"
 #	include "Globals.h"
+#	include "Api/FeatureSettingsMutation.h"
 #	include "Utils/GpuMemoryBudget.h"
 #	include "PresetCompatibility.h"
 #	include <DevBenchAPI.h>
@@ -53,7 +54,8 @@ namespace
 {
 	using json = nlohmann::json;
 	using namespace CSX::FeatureAPI;
-	constexpr auto DevBenchSchemaRevision = 52;
+	using CSX::Api::RunFeatureControl;
+	constexpr auto DevBenchSchemaRevision = 53;
 	std::atomic_bool g_registered{ false };
 
 	CSX::Api::ServiceFoundation& Foundation()
@@ -286,13 +288,14 @@ namespace
 		if (action == "skin") {
 			auto result = OnMain([args] {
 				try {
-					return globals::features::skin.Control(args);
+					return RunFeatureControl(globals::features::skin, args.contains("skin") || args.value("skinOperation", std::string("inspect")) != "inspect",
+						args.value("skinOperation", std::string{}) == "reload", [&] { return globals::features::skin.Control(args); });
 				} catch (const std::exception& error) {
 					return json{ { "error", error.what() } };
 				}
 			});
 			if (result.contains("error"))
-				return Foundation().MakeError(args, "skin_request_failed", result.at("error"), "request", false);
+				return Foundation().MakeError(args, result.value("errorCode", std::string("skin_request_failed")), result.at("error"), "request", false);
 			auto response = Foundation().MakeEnvelope(args, true);
 			response["result"] = json{ { "skin", std::move(result) } };
 			return response;
@@ -303,13 +306,14 @@ namespace
 		if (action == "detail_maps") {
 			auto result = OnMain([args] {
 				try {
-					return globals::features::detailMaps.Control(args);
+					return RunFeatureControl(globals::features::detailMaps, args.contains("detailMaps") || args.value("detailMapsOperation", std::string("inspect")) != "inspect",
+						args.value("detailMapsOperation", std::string{}) == "reload", [&] { return globals::features::detailMaps.Control(args); });
 				} catch (const std::exception& error) {
 					return json{ { "error", error.what() } };
 				}
 			});
 			if (result.contains("error"))
-				return Foundation().MakeError(args, "detail_maps_request_failed", result.at("error"), "request", false);
+				return Foundation().MakeError(args, result.value("errorCode", std::string("detail_maps_request_failed")), result.at("error"), "request", false);
 			auto response = Foundation().MakeEnvelope(args, true);
 			response["result"] = json{ { "detailMaps", std::move(result) } };
 			return response;
@@ -439,15 +443,18 @@ namespace
 		if (action == "seasonal_weather") {
 			auto result = OnMain([args] {
 				try {
-					return globals::features::seasonalWeather.Control(args);
+					return RunFeatureControl(globals::features::seasonalWeather, args.contains("seasonalWeather"),
+						false, [&] { return globals::features::seasonalWeather.Control(args); });
 				} catch (const std::invalid_argument& error) {
 					return json{ { "error", error.what() } };
 				} catch (const json::exception& error) {
 					return json{ { "error", error.what() } };
+				} catch (const std::exception& error) {
+					return json{ { "error", error.what() } };
 				}
 			});
 			if (result.contains("error"))
-				return Foundation().MakeError(args, "seasonal_request_failed", result.at("error").get<std::string>(), "request", false);
+				return Foundation().MakeError(args, result.value("errorCode", std::string("seasonal_request_failed")), result.at("error").get<std::string>(), "request", false);
 			auto response = Foundation().MakeEnvelope(args, true);
 			response["result"] = json{ { "seasonalWeather", std::move(result) } };
 			return response;
@@ -455,7 +462,8 @@ namespace
 		if (action == "snow_cover") {
 			auto result = OnMain([args] {
 				try {
-					return globals::features::snowCover.Control(args);
+					return RunFeatureControl(globals::features::snowCover, args.contains("snowCover") || args.value("snowOperation", std::string("inspect")) != "inspect" || args.contains("snowWorld"),
+						args.value("snowOperation", std::string{}) == "reload", [&] { return globals::features::snowCover.Control(args); });
 				} catch (const std::invalid_argument& error) {
 					return json{ { "error", error.what() }, { "errorCode", "invalid_settings" } };
 				} catch (const json::exception& error) {
@@ -477,11 +485,14 @@ namespace
 		if (action == "fur_shells") {
 			auto result = OnMain([args] {
 				try {
-					return globals::features::furShells.Control(args);
+					return RunFeatureControl(globals::features::furShells, args.contains("furShells") || args.value("overrideAction", std::string("")) != "",
+						args.value("overrideAction", std::string{}) == "reload" || args.value("overrideAction", std::string{}) == "apply", [&] { return globals::features::furShells.Control(args); });
 				} catch (const std::invalid_argument& error) {
 					return json{ { "error", error.what() }, { "errorCode", "invalid_settings" } };
 				} catch (const json::exception& error) {
 					return json{ { "error", error.what() }, { "errorCode", "invalid_settings" } };
+				} catch (const std::exception& error) {
+					return json{ { "error", error.what() } };
 				}
 			});
 			if (result.contains("error"))
@@ -960,6 +971,10 @@ namespace CSX::Api::FeatureDevBenchBridge
 				{ "properties", { { "frameworkDetected", { { "type", "boolean" }, { "description", "Seasonal Weathers Framework is loaded; regions with weather globals are always left unchanged." } } } } },
 				{ "description", "Seasonal Weathers availability, fault, frameworkDetected, settings, region, fractional month, bypassReason, candidate base weights and projected integer chancePercent, adjustedSelections and persistence." } };
 			spec["description"] = spec["description"].get<std::string>() + " seasonal_weather inspects or changes Seasonal Weathers, the default-off monthly regional weather controller. Omit seasonalWeather for read-only inspection; optional seasonalRegion selects a portable region key. MonthlyWeights is twelve rows (Morning Star through Evening Star), each in clear/cloudy/rain/snow order, bounded 0..20, smoothly interpolated on the same game calendar as Snow Cover. Weights are relative; projected integer percentages sum to 100. Original entries and global pointers are restored after each native region selection; no weather is forced and no ESP or save records are edited. Quest overrides, editor locks, excluded worlds/regions, ambiguous/invalid lists, invalid clocks/global values and zero-total plans keep native behavior. Global-controlled lists are skipped by default. When Seasonal Weathers Framework.esp is loaded (full or light), frameworkDetected is true and such lists always retain native candidates and chances, regardless of SkipGlobalControlledRegions; bypassReason/eligibilityReason is seasonal_weathers_framework. Regions without globals can still use CSX monthly weights and snow assignments. Snow Cover, melting and wetness are independent. Without the framework, opt out only after resolving ownership with other seasonal controllers. SnowAssignments uses portable Region/Weather keys and Weight 0.01..100; only snow-flagged records absent from that region are added. Existing zero entries stay excluded. WeatherCategories overrides classification (0 clear, 1 cloudy, 2 rain, 3 snow, 4 unchanged). Missing snow assignments bypass the affected region. Keys are canonicalized across hex padding and case; duplicate identities are rejected. Unchanged missing references do not block disabling or editing unrelated settings. Changes take effect at the next natural weather roll; Menu Save persists them. Climate-only and custom scripted selection retain native behavior. Runtime compatibility and visuals require in-game testing.";
+			const std::string mutationHelp = "Mutations follow the menu's save/load, measurement and scene-control locks. Changed settings or reloaded resources invalidate previous performance comparisons. Read-only inspection remains available.";
+			for (const char* field : { "skin", "skinOperation", "detailMaps", "detailMapsOperation", "furShells", "overrideAction", "snowCover", "snowWorld", "snowOperation", "seasonalWeather" })
+				properties[field]["description"] = properties[field].value("description", std::string{}) + " " + mutationHelp;
+			spec["description"] = spec["description"].get<std::string>() + " Feature controls: " + mutationHelp;
 			return spec.dump();
 		}();
 		host->RegisterTool("communityshaders.feature_api", snowDescriptor.c_str(), &Handler, nullptr);

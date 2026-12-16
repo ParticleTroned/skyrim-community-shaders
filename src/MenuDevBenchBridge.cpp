@@ -6,6 +6,8 @@
 #	include "Api/DevBenchJson.h"
 
 #	include "Api/DevBenchMainThreadDispatch.h"
+#	include "Api/FeatureSettingsMutation.h"
+#	include "Menu/FeatureMutationTargets.h"
 #	include "BuildProvenance.h"
 #	include "Features/AdaptiveBalanceBloomControls.h"
 #	include "Features/AdaptiveBalanceGodraySettings.h"
@@ -387,7 +389,7 @@ namespace
 		return output;
 	}
 
-	json RunOnMainThread(std::function<json()> a_run)
+	json DispatchOnMainThread(std::function<json()> a_run)
 	{
 		return CSX::Api::RunDevBenchMainThreadTask(SKSE::GetTaskInterface(), std::move(a_run));
 	}
@@ -923,6 +925,17 @@ namespace
 	json BuildResult(const json& a_args)
 	{
 		const std::string action = a_args.value("action", std::string("status"));
+		const auto RunOnMainThread = [&](std::function<json()> run) {
+			const auto* target = MenuUI::FindFeatureMutationTarget(action, a_args);
+			if (!target)
+				return DispatchOnMainThread(std::move(run));
+			return DispatchOnMainThread([run = std::move(run), target] {
+				auto* feature = Feature::FindRegisteredFeatureByShortName(std::string(target->feature));
+				if (!feature)
+					return json{ { "errorCode", "feature_unavailable" }, { "error", "Feature settings are unavailable." } };
+				return CSX::Api::RunFeatureControl(*feature, true, target->changesResources, run);
+			});
+		};
 		if (action == "startup_memory_status")
 			return { { "ok", true }, { "startupMemory", StartupMemoryStatus() } };
 		if (action == "startup_memory_acknowledge" || action == "startup_memory_continue" || action == "startup_memory_exit") {
@@ -2317,6 +2330,9 @@ namespace MenuDevBenchBridge
 								} }
 			};
 			document["outputSchema"]["properties"]["status"]["properties"]["depthCullingTemporal"] = cullingValidationSchema;
+			const std::string mutationHelp = "Rendering-setting mutations follow feature menu locks for save/load, measurements and scene ownership; they preserve the settings baseline and invalidate stale performance comparisons. Read-only inspection remains available.";
+			document["description"] = document["description"].get<std::string>() + " " + mutationHelp;
+			document["inputSchema"]["properties"]["action"]["description"] = mutationHelp;
 			return document.dump();
 		}();
 		devBench->RegisterTool("communityshaders.menu", descriptor.c_str(), &ToolHandler, nullptr);

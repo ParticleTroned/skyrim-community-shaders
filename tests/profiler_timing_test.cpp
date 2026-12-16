@@ -46,7 +46,7 @@ namespace
 		Check(balance && Matches("UnderwaterDepthOfField::InputFog", balance->ownedRoot), "DOF timer is not available on Adaptive Balance");
 		Check(!Find("CSUtility") && balance && std::string_view(balance->OwnedCoverage()).starts_with("DOF correction only"), "DOF ownership and coverage must follow Adaptive Balance");
 		Check(!Find("Screenshot") && !Find("WeatherPicker") && !Find("Unknown"), "unprofiled utilities gained a view");
-		Check(!Matches("IBLExtra::Pass", "IBL") && !Matches("IBL::Pass", "") && Matches("DeferredComposite", "DeferredComposite"), "timer matching crosses namespace boundaries");
+		Check(!Matches("IBLExtra::Pass", "IBL") && !Matches("IBL::Pass", "") && Matches("Deferred::DeferredComposite", "Deferred::DeferredComposite"), "timer matching crosses namespace boundaries");
 		for (const auto feature : { "Wetterness", "InteriorSun" }) {
 			const auto* view = Find(feature);
 			Check(view && !view->ownedGpu && !view->ownedRoot.empty() && !view->sharedPrefixes.empty(), "CPU update scopes must not be advertised as feature-owned GPU cost");
@@ -57,7 +57,8 @@ namespace
 		}
 		const auto* vr = Find("VR");
 		Check(vr && Matches("VR::StereoBlend", vr->ownedRoot), "VR stereo timing was removed");
-		for (const auto pass : { "ScreenSpaceShadows::StereoSync", "ScreenSpaceGI::GI", "DynamicCubemaps::UpdateCubemap", "DeferredComposite", "StereoBlend::Bilateral" }) {
+		Check(MatchesExclusiveOwned(*vr, "StereoBlend::Bilateral"), "VR lost its stereo dispatch alias");
+		for (const auto pass : { "ScreenSpaceShadows::StereoSync", "SSS::LeftEye", "ScreenSpaceGI::GI", "DynamicCubemaps::UpdateCubemap", "Deferred::DeferredComposite", "DeferredComposite" }) {
 			Check(std::ranges::any_of(vr->sharedPrefixes, [&](auto prefix) { return Matches(pass, prefix); }), "VR partial shared-pass coverage was lost");
 		}
 		for (size_t i = 0; i < views.size(); ++i) {

@@ -659,7 +659,7 @@ void SnowCover::ValidateSettings()
 void SnowCover::Prepass()
 {
 	if (loaded && active.load(std::memory_order_relaxed) && wsettings.EnableSnowCover && texturesLoaded) {
-		CS_GPU_PASS("SnowCover::BindTextures");
+		CS_PROFILE_CPU_SCOPE("SnowCover::BindTextures");
 		ID3D11ShaderResourceView* srvs[std::tuple_size_v<decltype(views)>]{};
 		for (size_t i = 0; i < views.size(); ++i)
 			srvs[i] = views[i].get();

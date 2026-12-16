@@ -90,7 +90,7 @@ existing footer remains the only ongoing memory feedback. `StartupMemory`
 and `StartupMemoryUI` cover decision boundaries, allocation advice, modal
 interaction and small-window layout without changing the host's pagefiles.
 
-Feature pages registered for performance tuning always show inline FPS,
+Feature pages registered for profiling or performance tuning show inline FPS,
 Frame, GPU and CPU values while their header is visible. The row uses the
 existing body font, fixed numeric slots and neutral labels/units, wrapping
 at narrow widths. There are no counter boxes or visibility toggle; the old
@@ -127,6 +127,28 @@ invalidate the comparison. Rejected transactions discard feedback;
 unchanged transactions do not restart it. This is
 a live change cue, not a controlled feature-cost measurement; scene changes
 can affect the result.
+
+Feature timing pages, tuning summaries and quick scans share the ownership
+registry in `src/Utils/FeatureProfiling.h`. Register aliases when a feature's
+passes use another namespace; a more specific alias takes precedence over
+an enclosing owner. Subtotals sum self times to avoid counting nested work
+twice. Shared world, deferred, grass and water stages remain context rows
+without an isolated feature subtotal. A feature needs a safe runtime
+on/off path before it can offer a cost comparison.
+
+CPU views use immediate CPU publications, independently of pending GPU
+queries. Feature views request only the selected CPU or GPU capture mode.
+Tuning summaries and feature tables retain intermittent passes throughout
+their rolling window. Clearing history resets both tables and graphs; retirement of
+an idle pass preserves the graph. Repeated draws can grow an active
+profiler query pool to 4096 slots per frame, reusing those queries in later
+captures. Startup allocation remains unchanged. Allocation failure keeps
+CPU timing and marks GPU coverage incomplete.
+
+Feature-specific DevBench settings and reload controls reuse menu mutation
+locks. Inspection remains available during measurements. Changed settings
+and resource reloads invalidate previous comparisons; unchanged patches
+retain them. These automation adapters are compiled only in DevBench builds.
 
 ## Daily commands
 

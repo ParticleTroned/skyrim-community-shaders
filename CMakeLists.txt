@@ -1768,6 +1768,35 @@ if(BUILD_CONTROLLER_TESTS)
         set_tests_properties(${TEST_NAME} PROPERTIES LABELS "ControllerTests")
     endfunction()
 
+    set(_feature_control_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/feature-control"
+    )
+    add_custom_command(
+        OUTPUT "${_feature_control_test_dir}/feature_control_under_test.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_feature_control_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_feature_control.cmake"
+        DEPENDS
+            src/Api/FeatureSettingsMutation.h
+            tests/extract_feature_control.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(feature_control_mutation_test FeatureControlMutation tests/feature_control_mutation_test.cpp)
+    target_sources(
+        feature_control_mutation_test
+        PRIVATE "${_feature_control_test_dir}/feature_control_under_test.h"
+    )
+    target_include_directories(
+        feature_control_mutation_test
+        PRIVATE "${_feature_control_test_dir}"
+    )
+    target_link_libraries(
+        feature_control_mutation_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+
     add_controller_test(startup_memory_test StartupMemory tests/startup_memory_test.cpp)
     set(_startup_memory_ui_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/startup-memory-ui"
@@ -7387,7 +7416,17 @@ if(BUILD_CONTROLLER_TESTS)
     foreach(
         _part
         IN
-        ITEMS constants validity helpers columns views controls counter
+        ITEMS
+            constants
+            validity
+            helpers
+            columns
+            views
+            controls
+            counter
+            normalize
+            summary
+            header
     )
         list(
             APPEND _profiling_ui_sources

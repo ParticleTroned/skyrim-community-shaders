@@ -133,7 +133,7 @@ bool VR::CanPerformDrag()
 			settings.EnableDragToReposition))
 		return false;
 
-	if (!globals::menu || !globals::menu->IsMenuSessionOpen())
+	if (!globals::menu || !globals::menu->IsMenuSessionOpen() || globals::menu->ShouldBlockAllGameInput())
 		return false;
 
 	RE::BSOpenVR* openvr = RE::BSOpenVR::GetSingleton();

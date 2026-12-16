@@ -15,6 +15,12 @@
 using DirectX::SimpleMath::Matrix;
 using DirectX::SimpleMath::Vector3;
 
+namespace StartupMemoryWarning
+{
+	bool blocking = false;
+	bool IsBlocking() { return blocking; }
+}
+
 namespace
 {
 #include "vr_menu_projection_under_test.h"
@@ -401,6 +407,19 @@ int main()
 	placement.statusOnly = true;
 	if (placement.GetEffectiveMenuScale() != VR::Config::kDefaultMenuScale ||
 		placement.GetEffectiveMenuAttachMode() != VR::Settings::OverlayAttachMode::HMDOnly)
+		++failures;
+	placement.statusOnly = false;
+	placement.settings.VRMenuPositioningMethod = 1;
+	StartupMemoryWarning::blocking = true;
+	if (placement.UseFixedWorldMenuPositioning() || !placement.IsHMDMenuPlacementReady() ||
+		placement.GetEffectiveMenuScale() != VR::Config::kDefaultMenuScale ||
+		placement.GetEffectiveMenuAttachMode() != VR::Settings::OverlayAttachMode::HMDOnly ||
+		placement.GetEffectiveHMDMenuOffset() != Vector3(VR::Config::kDefaultHMDOffsetX, VR::Config::kDefaultHMDOffsetY, VR::Config::kDefaultHMDOffsetZ))
+		++failures;
+	StartupMemoryWarning::blocking = false;
+	if (!placement.UseFixedWorldMenuPositioning() || placement.GetEffectiveMenuScale() != 1.7f ||
+		placement.GetEffectiveMenuAttachMode() != VR::Settings::OverlayAttachMode::Both ||
+		placement.GetEffectiveHMDMenuOffset() != Vector3(.1f, -.2f, -2.4f))
 		++failures;
 
 	for (const auto runtime : { VRDetection::RuntimeType::SteamVR, VRDetection::RuntimeType::OpenComposite, VRDetection::RuntimeType::Unknown }) {

@@ -3,6 +3,7 @@
 #include "Features/VR/WandMouseEventQueue.h"
 #include "Features/VR/WandTriggerEdges.h"
 #include "Menu.h"
+#include "Menu/StartupMemoryWarning.h"
 #include "RE/B/BSOpenVR.h"
 #include "State.h"
 #include "Utils/PerfUtils.h"
@@ -486,8 +487,9 @@ void VR::ProcessVREvents(std::vector<Menu::KeyEvent>& vrEvents)
 		}
 		// Consume every edge before a later event in this queue can release it.
 		const bool allowActivation = event.eventType == RE::INPUT_EVENT_TYPE::kButton && event.IsDown();
-		UpdateNeuralRenderingToggleFromInput(allowActivation);
-		if (UpdateOverlayMenuStateFromInput(allowActivation))
+		const bool allowShortcuts = allowActivation && !StartupMemoryWarning::IsBlocking();
+		UpdateNeuralRenderingToggleFromInput(allowShortcuts);
+		if (UpdateOverlayMenuStateFromInput(allowShortcuts))
 			continue;
 		switch (event.eventType) {
 		case RE::INPUT_EVENT_TYPE::kButton:

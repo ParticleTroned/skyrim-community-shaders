@@ -76,6 +76,21 @@ namespace Util
 		return installedKiB * 1024u;
 	}
 
+	SystemPagefileSample QuerySystemPagefiles() noexcept
+	{
+		SYSTEM_INFO system{};
+		::GetSystemInfo(&system);
+		PagefileSample pagefiles{};
+		if (!::EnumPageFilesW(AccumulatePagefile, &pagefiles))
+			return { .error = pagefiles.overflow ? ERROR_ARITHMETIC_OVERFLOW : ::GetLastError() };
+		constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
+		if (pagefiles.overflow || system.dwPageSize == 0 ||
+			pagefiles.totalPages > maximum / system.dwPageSize ||
+			pagefiles.usedPages > maximum / system.dwPageSize)
+			return { .error = ERROR_INVALID_DATA };
+		return { .valid = true, .count = pagefiles.count, .allocatedBytes = pagefiles.totalPages * system.dwPageSize, .usedBytes = pagefiles.usedPages * system.dwPageSize };
+	}
+
 	void LogSystemMemory(std::string_view a_context)
 	{
 		if (!spdlog::should_log(spdlog::level::info))
@@ -98,22 +113,12 @@ namespace Util
 			SPDLOG_INFO("[Memory][{}] RAM/commit sample unavailable: Windows error {}.", a_context, sample.error);
 		}
 
-		SYSTEM_INFO system{};
-		::GetSystemInfo(&system);
-		PagefileSample pagefiles{};
-		const bool enumerated = ::EnumPageFilesW(AccumulatePagefile, &pagefiles) != FALSE;
-		const auto error = enumerated ? ERROR_SUCCESS : ::GetLastError();
-		constexpr auto maximum = std::numeric_limits<std::uint64_t>::max();
-		const bool invalidSize = pagefiles.overflow || system.dwPageSize == 0 ||
-		                         pagefiles.totalPages > maximum / system.dwPageSize ||
-		                         pagefiles.usedPages > maximum / system.dwPageSize;
-		if (!enumerated || invalidSize) {
-			SPDLOG_INFO("[Memory][{}] Pagefile totals unavailable: Windows error {} invalidSize={}.",
-				a_context, error, invalidSize);
+		const auto pagefiles = QuerySystemPagefiles();
+		if (!pagefiles.valid) {
+			SPDLOG_INFO("[Memory][{}] Pagefile totals unavailable: Windows error {}.", a_context, pagefiles.error);
 			return;
 		}
 		SPDLOG_INFO("[Memory][{}] Pagefiles count={} allocated={} MiB inUse={} MiB (current allocation, not configured maximum).",
-			a_context, pagefiles.count, pagefiles.totalPages * system.dwPageSize / kMiB,
-			pagefiles.usedPages * system.dwPageSize / kMiB);
+			a_context, pagefiles.count, pagefiles.allocatedBytes / kMiB, pagefiles.usedBytes / kMiB);
 	}
 }

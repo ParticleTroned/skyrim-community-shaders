@@ -1768,6 +1768,40 @@ if(BUILD_CONTROLLER_TESTS)
         set_tests_properties(${TEST_NAME} PROPERTIES LABELS "ControllerTests")
     endfunction()
 
+    add_controller_test(startup_memory_test StartupMemory tests/startup_memory_test.cpp)
+    set(_startup_memory_ui_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/startup-memory-ui"
+    )
+    add_custom_command(
+        OUTPUT
+            "${_startup_memory_ui_dir}/startup_memory_helpers.h"
+            "${_startup_memory_ui_dir}/startup_memory_draw.h"
+            "${_startup_memory_ui_dir}/startup_memory_keyboard.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_startup_memory_ui_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_startup_memory_ui.cmake"
+        DEPENDS
+            src/Menu/StartupMemoryWarning.cpp
+            src/Menu.cpp
+            tests/extract_startup_memory_ui.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(startup_memory_ui_test StartupMemoryUI tests/startup_memory_ui_test.cpp)
+    target_sources(
+        startup_memory_ui_test
+        PRIVATE
+            "${_startup_memory_ui_dir}/startup_memory_helpers.h"
+            "${_startup_memory_ui_dir}/startup_memory_draw.h"
+            "${_startup_memory_ui_dir}/startup_memory_keyboard.h"
+    )
+    target_include_directories(
+        startup_memory_ui_test
+        PRIVATE "${_startup_memory_ui_dir}"
+    )
+    target_link_libraries(startup_memory_ui_test PRIVATE imgui::imgui)
+
     set(_water_taa_test_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/water-taa")
     set(_water_taa_test_header "${_water_taa_test_dir}/water_taa_under_test.h")
     add_custom_command(

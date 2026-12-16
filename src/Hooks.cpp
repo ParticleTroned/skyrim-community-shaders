@@ -2381,9 +2381,8 @@ struct BSInputDeviceManager_PollInputDevices
 			}
 		}
 
-		// Block all devices while first-time setup is modal. For the normal menu,
-		// inspect the whole event list so a leading gamepad/controller event cannot
-		// let keyboard or mouse input pass through to Skyrim.
+		// Startup dialogs block every device; normal menus inspect the whole list
+		// so a leading controller event cannot let keyboard or mouse input through.
 		const auto blockDecision = GetMenuInputBlockDecision(a_events, blockAllDevices);
 		if (blockDecision == MenuInputBlockDecision::kInvalidHead) {
 			LogInputHookSafeguardOnce(InputHookSafeguardReason::kInvalidHead, a_dispatcher, nullptr, false);

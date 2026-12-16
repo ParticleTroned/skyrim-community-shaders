@@ -7,6 +7,7 @@
 #include "OverlayPolicy.h"
 #include "PerformanceTuningRenderer.h"
 #include "ProfilerRecordingUI.h"
+#include "StartupMemoryWarning.h"
 #include "ThemeManager.h"
 
 #include <dxgi.h>
@@ -503,7 +504,9 @@ void OverlayRenderer::RenderOverlay(
 	RenderFeatureOverlays(drawableOverlays, true);
 	PerformanceTuningRenderer::RenderClosedMenuMeasurementOverlay();
 
-	if (editorWindow->open) {
+	if (StartupMemoryWarning::IsBlocking()) {
+		io.MouseDrawCursor = true;
+	} else if (editorWindow->open) {
 		bool flying = editorWindow->IsPreviewFlying();
 		io.MouseDrawCursor = !flying;
 		if (flying)
@@ -521,7 +524,9 @@ void OverlayRenderer::RenderOverlay(
 	}
 
 	RenderFeatureOverlays(drawableOverlays, false);
-	RenderFirstTimeSetupOverlay();
+	StartupMemoryWarning::Draw();
+	if (!StartupMemoryWarning::IsBlocking())
+		RenderFirstTimeSetupOverlay();
 	ABTestingManager::GetSingleton()->DrawOverlayUI();
 	PatchOverlappingWindowBackgrounds();
 	if (acceptsInput && globals::features::vr.IsOpenVRCompatible()) {
@@ -678,6 +683,7 @@ bool OverlayRenderer::ShouldSkipRendering(const Menu& menu, bool hasDrawableFeat
 		(shaderCache->IsCompiling() || (failed && !hide) || renderDoc->IsAvailable());
 
 	return !(hasShaderCompilationStatus ||
+			 StartupMemoryWarning::NeedsDraw() ||
 			 menu.HasReservedHotkeyBindings() ||
 			 menu.IsEnabled ||
 			 menu.HasClosedMenuOverlay() ||

@@ -11,6 +11,7 @@
 #include "Menu/OverlayRenderer.h"
 #include "Menu/PerformanceTuningRenderer.h"
 #include "Menu/SettingsPage.h"
+#include "Menu/StartupMemoryWarning.h"
 #include "RE/B/BSOpenVR.h"
 #include "RE/B/BSOpenVRControllerDevice.h"
 #include "RE/N/NiPoint3.h"
@@ -3007,7 +3008,7 @@ namespace
 
 bool VR::UseFixedWorldMenuPositioning() const
 {
-	if (IsClosedMenuStatusOverlayActive())
+	if (StartupMemoryWarning::IsBlocking() || IsClosedMenuStatusOverlayActive())
 		return false;
 
 	return VRMenuPositioningPolicy::UseFixedWorld(settings.VRMenuPositioningMethod);
@@ -3020,7 +3021,7 @@ bool VR::IsHMDMenuPlacementReady() const
 
 VR::Settings::OverlayAttachMode VR::GetEffectiveMenuAttachMode() const
 {
-	if (IsClosedMenuStatusOverlayActive())
+	if (StartupMemoryWarning::IsBlocking() || IsClosedMenuStatusOverlayActive())
 		return Settings::OverlayAttachMode::HMDOnly;
 
 	return settings.attachMode;
@@ -3033,7 +3034,7 @@ ControllerDevice VR::GetEffectiveMenuAttachController() const
 
 float VR::GetEffectiveMenuScale() const
 {
-	if (IsClosedMenuStatusOverlayActive())
+	if (StartupMemoryWarning::IsBlocking() || IsClosedMenuStatusOverlayActive())
 		return Config::kDefaultMenuScale;
 
 	return settings.VRMenuScale;
@@ -3079,7 +3080,7 @@ void VR::ResetMenuLayout()
 
 Vector3 VR::GetEffectiveHMDMenuOffset() const
 {
-	if (IsClosedMenuStatusOverlayActive()) {
+	if (StartupMemoryWarning::IsBlocking() || IsClosedMenuStatusOverlayActive()) {
 		return Vector3{
 			Config::kDefaultHMDOffsetX,
 			Config::kDefaultHMDOffsetY,

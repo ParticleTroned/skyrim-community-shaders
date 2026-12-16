@@ -3,6 +3,12 @@
 #include <stdexcept>
 #include <vector>
 
+namespace StartupMemoryWarning
+{
+	bool blocking = false;
+	bool IsBlocking() { return blocking; }
+}
+
 enum class ControllerDevice
 {
 	Primary,
@@ -257,4 +263,19 @@ int main()
 	menu.editorOpen = true;
 	events({ { 0, by, 0, true, true } });
 	require(menu.closes == 2 && !menu.IsMenuSessionOpen());
+	vr.canOpenFromWorld = true;
+	vr.settings.VRNeuralRenderingToggleKeys = { { ControllerDevice::Primary, xa } };
+	vr.settings.VRMenuOpenKeys = vr.settings.VRNeuralRenderingToggleKeys;
+	vr.settings.VRMenuCloseKeys.clear();
+	vr.settings.VROverlayOpenKeys = { { ControllerDevice::Primary, by } };
+	events({ { 0, xa, 0, false, false }, { 0, by, 0, false, false } });
+	const auto previousToggles = count, previousOpens = menu.opens;
+	StartupMemoryWarning::blocking = true;
+	events({ { 0, xa, 0, true, true }, { 0, by, 0, true, true } });
+	require(count == previousToggles && menu.opens == previousOpens && !menu.overlayVisible);
+	StartupMemoryWarning::blocking = false;
+	events({ { 0, xa, 0, true, false }, { 0, by, 0, true, false } });
+	require(count == previousToggles && menu.opens == previousOpens && !menu.overlayVisible);
+	events({ { 0, xa, 0, false, false }, { 0, by, 0, false, false }, { 0, xa, 0, true, true }, { 0, by, 0, true, true } });
+	require(count == previousToggles + 1 && menu.opens == previousOpens + 1 && menu.overlayVisible);
 }

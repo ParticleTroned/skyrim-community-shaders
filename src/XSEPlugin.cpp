@@ -29,6 +29,7 @@
 #include "Hooks.h"
 #include "Menu.h"
 #include "Menu/PerformanceResultsUI.h"
+#include "Menu/StartupMemoryWarning.h"
 #include "Menu/ThemeManager.h"
 #include "MenuDevBenchBridge.h"
 #include "PerformanceTuningDevBenchBridge.h"
@@ -173,6 +174,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	BuildProvenance::LogRuntimeIdentity();
 	Util::Hardware::InitializeHost();
 	Util::LogSystemMemory("startup");
+	StartupMemoryWarning::Initialize();
 	SKSE::Init(a_skse, { .log = false, .trampoline = true, .trampolineSize = kTrampolineCapacity });
 	return Load();
 }

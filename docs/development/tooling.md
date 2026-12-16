@@ -78,6 +78,18 @@ An optional `uiPreferences` object applies a partial boolean patch, for
 example `{"Menu":{"SkipClearCacheConfirmation":true}}`. These flags follow
 the existing deferred UI preference save path without saving graphics edits.
 
+The menu tool's `startup_memory_status` action reports the startup-only
+128 GiB commit-capacity check without querying Windows again. A pending
+warning captures game input and uses the desktop/VR menu canvas. Use
+`startup_memory_acknowledge` with an explicit `acknowledged` boolean, then
+`startup_memory_continue` to exercise the two separate user actions.
+`startup_memory_exit` requests normal game-window shutdown while pending.
+Acceptance is process-local; none of these actions can rearm a completed
+check or change paging-file settings. Query failures allow startup. The
+existing footer remains the only ongoing memory feedback. `StartupMemory`
+and `StartupMemoryUI` cover decision boundaries, allocation advice, modal
+interaction and small-window layout without changing the host's pagefiles.
+
 Feature pages registered for performance tuning always show inline FPS,
 Frame, GPU and CPU values while their header is visible. The row uses the
 existing body font, fixed numeric slots and neutral labels/units, wrapping

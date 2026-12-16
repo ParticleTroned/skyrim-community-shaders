@@ -45,6 +45,7 @@
 #include "Menu/ScreenshotShortcut.h"
 #include "Menu/SettingsSearch.h"
 #include "Menu/SettingsTabRenderer.h"
+#include "Menu/StartupMemoryWarning.h"
 #include "Menu/ThemeManager.h"
 #include "Plugin.h"
 #include "ShaderCache.h"
@@ -195,7 +196,6 @@ bool IsEnabled = false;
 namespace
 {
 	constexpr std::uint64_t kBytesPerGiB = 1024ull * 1024ull * 1024ull;
-	constexpr std::uint64_t kRecommendedSystemCommitBytes = 128ull * kBytesPerGiB;
 
 	double BytesToGiB(std::uint64_t a_bytes) noexcept
 	{
@@ -1416,7 +1416,7 @@ void Menu::DrawFooter()
 		if (index > 0)
 			ImGui::SameLine();
 		{
-			const bool warn = index == commitIndex && systemCommitSampleValid && systemCommitTotalBytes < kRecommendedSystemCommitBytes;
+			const bool warn = index == commitIndex && systemCommitSampleValid && systemCommitTotalBytes < Util::RecommendedSystemCommitBytes;
 			if (warn)
 				ImGui::PushStyleColor(ImGuiCol_Text, Util::Colors::GetError());
 			const SKSE::stl::scope_exit restoreColor([warn] { if (warn) ImGui::PopStyleColor(); });
@@ -1534,7 +1534,7 @@ void Menu::DrawOverlay()
 bool Menu::IsMenuSessionOpen() const
 {
 	const auto* editorWindow = EditorWindow::GetSingleton();
-	return IsEnabled || (editorWindow && editorWindow->open);
+	return StartupMemoryWarning::IsBlocking() || IsEnabled || (editorWindow && editorWindow->open);
 }
 
 void Menu::UpdateIdleCameraSuppression()
@@ -1660,6 +1660,8 @@ bool Menu::SaveUIPreferences()
 
 void Menu::OpenMenu(bool a_cancelUserMeasurement)
 {
+	if (StartupMemoryWarning::IsBlocking())
+		return;
 	if (a_cancelUserMeasurement)
 		PerformanceTuningRenderer::CancelUserMeasurements();
 	if (IsEnabled || PerformanceTuningRenderer::HasExclusiveMeasurement())
@@ -1680,6 +1682,8 @@ void Menu::OpenMenu(bool a_cancelUserMeasurement)
 
 void Menu::CloseMenu()
 {
+	if (StartupMemoryWarning::IsBlocking())
+		return;
 	ClearHotkeyBindingError();
 	auto* editorWindow = EditorWindow::GetSingleton();
 	const bool editorWasOpen = editorWindow && editorWindow->open;
@@ -1776,6 +1780,20 @@ static std::vector<InputCombo> DeriveCSEditorKey(const std::vector<InputCombo>& 
 	return { InputCombo::Keyboard(VK_SHIFT), InputCombo::Keyboard(baseKey) };
 }
 
+static void ForwardKeyboardInput(uint32_t a_key, bool a_pressed)
+{
+	// DirectInput loses key-up events after alt-tab; validate against OS state.
+	const bool pressed = a_pressed && (GetAsyncKeyState(a_key) & Menu::Constants::KEY_PRESSED_MASK);
+	auto& io = ImGui::GetIO();
+	io.AddKeyEvent(Util::Input::VirtualKeyToImGuiKey(a_key), pressed);
+	if (a_key == VK_LCONTROL || a_key == VK_RCONTROL)
+		io.AddKeyEvent(ImGuiMod_Ctrl, pressed);
+	else if (a_key == VK_LSHIFT || a_key == VK_RSHIFT)
+		io.AddKeyEvent(ImGuiMod_Shift, pressed);
+	else if (a_key == VK_LMENU || a_key == VK_RMENU)
+		io.AddKeyEvent(ImGuiMod_Alt, pressed);
+}
+
 bool Menu::ConsumeNestedEscape(bool a_down, bool a_up)
 {
 	const auto& context = *ImGui::GetCurrentContext();
@@ -1841,6 +1859,18 @@ void Menu::ProcessInputEventQueue()
 			logger::trace("Detected key code {} ({})", event.keyCode, key);
 			if (key == event.keyCode)
 				key = MapVirtualKeyEx(event.keyCode, MAPVK_VSC_TO_VK_EX, GetKeyboardLayout(0));
+			// A fresh press ends ownership of an earlier release lost during a focus change.
+			if (event.IsDown())
+				_comboFiredKeys.erase(key);
+			if (StartupMemoryWarning::IsBlocking()) {
+				// A key owned by this dialog must not fire a hotkey on release after Continue.
+				if (event.IsPressed())
+					_comboFiredKeys.insert(key);
+				else
+					_comboFiredKeys.erase(key);
+				ForwardKeyboardInput(key, key != VK_ESCAPE && event.IsPressed());
+				continue;
+			}
 
 			static const std::vector<InputCombo> resetShortcut{
 				InputCombo::Keyboard(VK_CONTROL), InputCombo::Keyboard(VK_SHIFT), InputCombo::Keyboard(VK_END)
@@ -2048,18 +2078,8 @@ void Menu::ProcessInputEventQueue()
 			// Key-up must clear ImGui state even when capture suppresses key-down.
 			const bool isKeyDown = event.IsPressed();
 			const bool suppressForwarding = isKeyDown && ((isHotkey && !nestedEscape) || wasCapturingHotkey);
-			if (!suppressForwarding) {
-				// DirectInput loses key-up events after alt-tab; validate against OS state.
-				bool pressed = isKeyDown && (GetAsyncKeyState(key) & Constants::KEY_PRESSED_MASK);
-				io.AddKeyEvent(Util::Input::VirtualKeyToImGuiKey(key), pressed);
-
-				if (key == VK_LCONTROL || key == VK_RCONTROL)
-					io.AddKeyEvent(ImGuiMod_Ctrl, pressed);
-				else if (key == VK_LSHIFT || key == VK_RSHIFT)
-					io.AddKeyEvent(ImGuiMod_Shift, pressed);
-				else if (key == VK_LMENU || key == VK_RMENU)
-					io.AddKeyEvent(ImGuiMod_Alt, pressed);
-			}
+			if (!suppressForwarding)
+				ForwardKeyboardInput(key, isKeyDown);
 		}
 	}
 
@@ -2132,7 +2152,7 @@ bool Menu::ShouldSwallowInput()
 
 bool Menu::ShouldBlockAllGameInput()
 {
-	return HomePageRenderer::ShouldShowFirstTimeSetup();
+	return StartupMemoryWarning::IsBlocking() || HomePageRenderer::ShouldShowFirstTimeSetup();
 }
 
 bool Menu::IsPreviewFlying()

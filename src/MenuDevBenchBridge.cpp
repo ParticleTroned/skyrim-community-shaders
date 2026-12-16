@@ -29,6 +29,7 @@
 #	include "Features/VRDepthCullingTemporal.h"
 #	include "Globals.h"
 #	include "Menu.h"
+#	include "Menu/StartupMemoryWarning.h"
 #	include "Utils/UIPreferences.h"
 #	include "Features/PerformanceOverlay.h"
 #	include "Menu/SettingsPage.h"
@@ -744,6 +745,23 @@ namespace
 		};
 	}
 
+	json StartupMemoryStatus()
+	{
+		const auto snapshot = StartupMemoryWarning::GetSnapshot();
+		return {
+			{ "phase", std::string(magic_enum::enum_name(snapshot.phase)) },
+			{ "blocking", snapshot.IsBlocking() },
+			{ "acknowledged", snapshot.acknowledged },
+			{ "recommendedBytes", Util::RecommendedSystemCommitBytes },
+			{ "commitLimitBytes", snapshot.memory.valid ? json(snapshot.memory.commitLimitBytes) : json(nullptr) },
+			{ "memoryQueryError", snapshot.memory.error },
+			{ "pagefileQueryError", snapshot.pagefiles.error },
+			{ "pagefileAllocatedBytes", snapshot.pagefiles.valid ? json(snapshot.pagefiles.allocatedBytes) : json(nullptr) },
+			{ "additionalMiB", snapshot.advice.additionalMiB },
+			{ "totalInitialMiB", snapshot.advice.totalInitialMiB ? json(*snapshot.advice.totalInitialMiB) : json(nullptr) },
+		};
+	}
+
 	json BuildStatus()
 	{
 		auto* menu = globals::menu;
@@ -810,6 +828,7 @@ namespace
 		};
 		return {
 			{ "menuEnabled", menu && menu->IsEnabled },
+			{ "startupMemory", StartupMemoryStatus() },
 			{ "fov", FovSettingsStatus() },
 			{ "wand", WandSettingsStatus() },
 			{ "menuSessionOpen", menu && menu->IsMenuSessionOpen() },
@@ -904,6 +923,22 @@ namespace
 	json BuildResult(const json& a_args)
 	{
 		const std::string action = a_args.value("action", std::string("status"));
+		if (action == "startup_memory_status")
+			return { { "ok", true }, { "startupMemory", StartupMemoryStatus() } };
+		if (action == "startup_memory_acknowledge" || action == "startup_memory_continue" || action == "startup_memory_exit") {
+			if (action == "startup_memory_acknowledge" && (!a_args.contains("acknowledged") || !a_args["acknowledged"].is_boolean()))
+				return { { "ok", false }, { "error", "acknowledged must be a boolean" } };
+			const bool acknowledged = action == "startup_memory_acknowledge" && a_args["acknowledged"].get<bool>();
+			return VRRenderScaleDevBenchBridge::RunRendererCommand([action, acknowledged]() -> json {
+				const bool ok = action == "startup_memory_acknowledge" ? StartupMemoryWarning::SetAcknowledged(acknowledged) :
+				                action == "startup_memory_continue"    ? StartupMemoryWarning::Continue() :
+				                                                         StartupMemoryWarning::RequestExit();
+				json result{ { "ok", ok }, { "action", action }, { "startupMemory", StartupMemoryStatus() } };
+				if (!ok)
+					result["error"] = "Startup decision rejected: warning must be pending, Continue requires acknowledgement, and Exit requires a game window.";
+				return result;
+			});
+		}
 		if (a_args.contains("surfaceOpacity") && action != "menu_opacity")
 			return { { "ok", false }, { "error", "surfaceOpacity requires the menu_opacity action" } };
 		if (action == "menu_opacity") {
@@ -2009,6 +2044,23 @@ namespace MenuDevBenchBridge
 			document["description"] = document["description"].get<std::string>() +
 			                          " request_dynamic_cubemap_refresh queues a render-thread history reset for both cubemap captures. It preserves settings and uses the existing high-priority update cadence. queued acknowledges the request, not completed GPU work or automatic lighting detection. Requires loaded Dynamic Cubemaps; processing waits for rendering and ready resources. Inspect DynamicCubemaps::DetectLighting and Publish profiler passes and screenshots for runtime evidence.";
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("reset_menu_layout");
+			for (const auto* action : { "startup_memory_status", "startup_memory_acknowledge", "startup_memory_continue", "startup_memory_exit" })
+				document["inputSchema"]["properties"]["action"]["enum"].push_back(action);
+			document["inputSchema"]["properties"]["acknowledged"] = { { "type", "boolean" } };
+			const json startupMemorySchema = {
+				{ "type", "object" }, { "properties", { { "phase", { { "type", "string" }, { "enum", json::array({ "Unchecked", "Sufficient", "Unavailable", "AwaitingDecision", "Accepted", "Exiting" }) } } },
+														  { "blocking", { { "type", "boolean" } } }, { "acknowledged", { { "type", "boolean" } } },
+														  { "recommendedBytes", { { "type", "integer" } } },
+														  { "commitLimitBytes", { { "type", json::array({ "integer", "null" }) } } },
+														  { "memoryQueryError", { { "type", "integer" } } }, { "pagefileQueryError", { { "type", "integer" } } },
+														  { "pagefileAllocatedBytes", { { "type", json::array({ "integer", "null" }) } } },
+														  { "additionalMiB", { { "type", "integer" } } },
+														  { "totalInitialMiB", { { "type", json::array({ "integer", "null" }) } } } } }
+			};
+			document["outputSchema"]["properties"]["startupMemory"] = startupMemorySchema;
+			document["outputSchema"]["properties"]["status"]["properties"]["startupMemory"] = startupMemorySchema;
+			document["description"] = document["description"].get<std::string>() +
+			                          " startup_memory_status reads the one-time startup commit-capacity check without resampling Windows. Below 128 GiB, startup_memory_acknowledge requires an explicit acknowledged boolean; startup_memory_continue separately accepts only an acknowledged pending warning for this process. startup_memory_exit requests normal game-window shutdown while the warning is pending. Decisions are never saved or rearmed after startup; no runtime pressure warning is added. totalInitialMiB is the suggested combined initial paging-file allocation, or null when no advice is needed or the allocation sample is unavailable or inconsistent. Only the existing footer continues reporting memory after startup.";
 			document["outputSchema"]["properties"]["status"]["properties"]["menuLayoutResetPending"] = {
 				{ "type", "boolean" }, { "description", "Recovery is queued until the next overlay frame." }
 			};

@@ -1298,11 +1298,45 @@ RWBuffer<uint> Output : register(u0);
     valid = WaterRefraction::TryGetColumn(float4(30, 0, 612, 1), plane, 64, position, distances, column);
     passed |= uint(valid && abs(column - 512) < 0.001 && distances.w == 1 &&
         WaterShallowSurface::Weight(column, 1, 10, 2, 256) == 0) << 15;
+    float3 surface = float3(30, 0, 100);
+    float3 scene = float3(30, 0, 228);
+    float surfaceColumn = WaterShallowSurface::ColumnDepth(float4(scene * 2, 2), surface, plane.xyz);
+    passed |= uint(abs(surfaceColumn - 128) < 0.001 &&
+        abs(WaterShallowSurface::Weight(surfaceColumn, 1, 10, 2, 256) - 0.5) < 0.00001) << 16;
+    // Both eyes and translated cameras must measure the same world-space column.
+    bool stable = true;
+    for (uint camera = 0; camera < 8; ++camera) {
+        float3 offset = float3(camera * 17 - 50.0, camera * 5, camera * 31 - 100.0);
+        float measured = WaterShallowSurface::ColumnDepth(float4((scene - offset) * 2, 2), surface - offset, plane.xyz * 2);
+        stable = stable && abs(measured - surfaceColumn) < 0.001;
+    }
+    passed |= uint(stable) << 17;
+    float3 normal = normalize(float3(1, 2, 3));
+    float oblique = WaterShallowSurface::ColumnDepth(float4(surface + normal * 128, 1), surface, normal);
+    passed |= uint(abs(oblique - 128) < 0.001) << 18;
+    passed |= uint(WaterShallowSurface::ColumnDepth(float4(scene, 0), surface, plane.xyz) == -1 &&
+        WaterShallowSurface::ColumnDepth(float4(scene, -1), surface, plane.xyz) == -1) << 19;
+    passed |= uint(WaterShallowSurface::ColumnDepth(float4(scene, 1), surface, 0) == -1 &&
+        WaterShallowSurface::ColumnDepth(float4(scene, 1), surface, float3(0, 0, asfloat(0x7f800000))) == -1) << 20;
+    passed |= uint(WaterShallowSurface::ColumnDepth(float4(asfloat(0x7fc00000), 0, 228, 1), surface, plane.xyz) == -1 &&
+        WaterShallowSurface::ColumnDepth(float4(scene, 1), float3(0, 0, asfloat(0x7f800000)), plane.xyz) == -1) << 21;
+    bool invalidSurfaceRejected = true;
+    [unroll] for (uint axis = 0; axis < 3; ++axis) {
+        float3 invalidSurface = surface;
+        invalidSurface[axis] = asfloat(0x7fc00000u ^ id.x);
+        invalidSurfaceRejected = invalidSurfaceRejected &&
+            WaterShallowSurface::ColumnDepth(float4(scene, 1), invalidSurface, plane.xyz) == -1;
+        invalidSurface[axis] = asfloat(0x7f800000u ^ id.x);
+        invalidSurfaceRejected = invalidSurfaceRejected &&
+            WaterShallowSurface::ColumnDepth(float4(scene, 1), invalidSurface, plane.xyz) == -1;
+    }
+    passed |= uint(invalidSurfaceRejected) << 22;
+    passed |= uint(WaterShallowSurface::ColumnDepth(float4(asfloat(0x7f7fffff), 0, 114, 0.5), surface, plane.xyz) == -1) << 23;
     Output[0] = passed;
 })";
-		TestDepthHelper(source, 65535, 65535,
+		TestDepthHelper(source, 16777215, 16777215,
 			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
-		std::cout << "Water: sampled-ray validation, rounded fade and width safeguards passed on WARP\n";
+		std::cout << "Water: sampled-ray validation, stable surface columns, rounded fade and width safeguards passed on WARP\n";
 	}
 	void TestLegacyShadowCascade()
 	{

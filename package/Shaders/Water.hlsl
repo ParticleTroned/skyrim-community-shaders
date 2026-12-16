@@ -1185,7 +1185,6 @@ struct DiffuseOutput
 	float refractionMul;
 	float3 refractedViewDirection;
 	float skylightingDiffuse;
-	float waterColumnDepthUnits;
 };
 
 /** Retains the ordinary water colour when a usable refraction footprint is unavailable. */
@@ -1202,7 +1201,6 @@ DiffuseOutput GetWaterDiffuseColorWithoutRefraction(float3 normal, float3 viewDi
 	output.refractionMul = 1;
 	output.refractedViewDirection = viewDirection;
 	output.skylightingDiffuse = 1.0;
-	output.waterColumnDepthUnits = -1.0;
 	return output;
 }
 
@@ -1333,7 +1331,6 @@ DiffuseOutput GetWaterDiffuseColor(
 			output.refractedViewDirection = SafeNormalizeLighting(lerp(output.refractedViewDirection, viewDirection, distantWaterFade), viewDirection);
 #				endif
 		output.skylightingDiffuse = skylightingDiffuse;
-		output.waterColumnDepthUnits = refractionWaterColumnDepthUnits;
 		return output;
 	}
 #			else
@@ -1536,15 +1533,26 @@ PS_OUTPUT main(PS_INPUT input)
 #				endif
 
 #				if defined(UNIFIED_WATER) && defined(REFRACTIONS) && defined(DEPTH) && !defined(VERTEX_ALPHA_DEPTH) && !defined(UNDERWATER) && !defined(LOD)
-	// Derivatives must execute for the whole quad, including invalid refraction hits.
-	float columnFootprint = fwidth(diffuseOutput.waterColumnDepthUnits);
-	float shallowWeight = WaterShallowSurface::Weight(
-		diffuseOutput.waterColumnDepthUnits, columnFootprint,
-		SharedData::unifiedWaterSettings.ShoreDepthBlendRangeUnits,
-		SharedData::unifiedWaterSettings.ShoreContactMinFadePixels,
-		SharedData::unifiedWaterSettings.ShallowSurfaceDepthRangeUnits);
-	diffuseOutput.refractionMul = lerp(diffuseOutput.refractionMul, 1.0,
-		0.5 * shallowWeight * SharedData::unifiedWaterSettings.ShallowWaterStrength);
+	// This draw-uniform guard skips disabled work without splitting derivative quads.
+	[branch] if (SharedData::unifiedWaterSettings.ShallowWaterStrength > 0.0)
+	{
+		// Refraction can cross banks as the view changes; it must not move surface coverage.
+		float shallowColumnDepth = -1.0;
+		if (DepthOrder::IsInteriorDepth(primaryRawDepth, 1e-5) && !FrameBuffer::IsNearerDepth(primaryRawDepth, input.HPosition.z)) {
+			float2 primaryClipXY = Stereo::ConvertFromStereoUV(primaryDepthLogicalUV, eyeIndex) * float2(2, -2) + float2(-1, 1);
+			float4 primaryPositionH = mul(FrameBuffer::CameraViewProjInverse[eyeIndex], float4(primaryClipXY, primaryRawDepth, 1));
+			shallowColumnDepth = WaterShallowSurface::ColumnDepth(primaryPositionH, input.WPosition.xyz, ReflectPlane[eyeIndex].xyz);
+		}
+		// Derivatives must execute for the whole quad, including invalid scene depths.
+		float columnFootprint = fwidth(shallowColumnDepth);
+		float shallowWeight = WaterShallowSurface::Weight(
+			shallowColumnDepth, columnFootprint,
+			SharedData::unifiedWaterSettings.ShoreDepthBlendRangeUnits,
+			SharedData::unifiedWaterSettings.ShoreContactMinFadePixels,
+			SharedData::unifiedWaterSettings.ShallowSurfaceDepthRangeUnits);
+		diffuseOutput.refractionMul = lerp(diffuseOutput.refractionMul, 1.0,
+			0.5 * shallowWeight * SharedData::unifiedWaterSettings.ShallowWaterStrength);
+	}
 #				endif
 	// Opacity and depth tint must converge together when distant terrain is incomplete.
 	diffuseOutput.refractionMul = lerp(diffuseOutput.refractionMul, 1.0, distantWaterFade);

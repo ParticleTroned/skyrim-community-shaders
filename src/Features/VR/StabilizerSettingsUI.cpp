@@ -267,6 +267,7 @@ namespace VRFpsStabilizer
 				editor.filter.Draw("Find a setting");
 				Tooltip("Filter this page by setting name or INI key. Clear the field to show all controls again.");
 				std::string_view lastSection;
+				MenuUI::SectionPanelScope sectionPanels;
 				for (const auto& setting : kSettings) {
 					if (!Equal(setting.group, group))
 						continue;

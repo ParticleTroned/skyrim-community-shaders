@@ -69,7 +69,14 @@ struct WaterAppearance
 	static void DrawProfileControls(Profile& a_profile);
 	/** Draws the base wave scale independently of optional wind modulation. */
 	static void DrawWaveAmplitudeControl(Profile& a_profile);
-	static void DrawAdvancedProfileSettings(Profile& a_profile);
+	/** Draws refraction and water clarity for the edited layer. */
+	static void DrawClarityControls(Profile& a_profile);
+	/** Draws scenery reflections, direct highlights and angle-dependent reflectance. */
+	static void DrawReflectionControls(Profile& a_profile);
+	/** Draws underwater light-pattern controls for the edited layer. */
+	static void DrawCausticsControls(Profile& a_profile);
+	/** Draws apparent wave depth and its sampling quality. */
+	static void DrawParallaxControls(Profile& a_profile);
 	static Settings GetCommonBufferData(const Profile& a_profile);
 	static Profile LerpProfiles(const Profile& a_a, const Profile& a_b, float a_t);
 	static void SanitizeProfile(Profile& a_profile);

@@ -143,27 +143,30 @@ namespace
 		auto* tintColor = reinterpret_cast<float*>(&a_settings.WaterTintColor);
 		const ImVec4 tintPreview(tintColor[0], tintColor[1], tintColor[2], 1.0f);
 
-		ImGui::PushID("WaterTintColor");
-		if (ImGui::ColorButton("##Preview", tintPreview, ImGuiColorEditFlags_NoAlpha))
-			ImGui::OpenPopup("Picker");
-		ImGui::SameLine();
-		Util::Widgets::ColorEdit3(
-			"Water Tint Color",
-			tintColor,
-			ImGuiColorEditFlags_NoAlpha |
-				ImGuiColorEditFlags_NoPicker |
-				ImGuiColorEditFlags_NoSmallPreview);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Selects the colour of the water tint.");
+		{
+			const auto tintDisabled = Util::DisableGuard(a_settings.WaterTintStrength <= 0.0f);
+			ImGui::PushID("WaterTintColor");
+			if (ImGui::ColorButton("##Preview", tintPreview, ImGuiColorEditFlags_NoAlpha))
+				ImGui::OpenPopup("Picker");
+			ImGui::SameLine();
+			Util::Widgets::ColorEdit3(
+				"Water Tint Color",
+				tintColor,
+				ImGuiColorEditFlags_NoAlpha |
+					ImGuiColorEditFlags_NoPicker |
+					ImGuiColorEditFlags_NoSmallPreview);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::Text("Selects the colour of the water tint.");
 
-		if (ImGui::BeginPopup("Picker")) {
-			ImGui::ColorPicker3("##ColorPicker", tintColor, ImGuiColorEditFlags_NoAlpha);
-			ImGui::Spacing();
-			if (ImGui::Button("Exit Tint Menu", ImVec2(ImGui::GetContentRegionAvail().x, 0.0f)))
-				ImGui::CloseCurrentPopup();
-			ImGui::EndPopup();
+			if (ImGui::BeginPopup("Picker")) {
+				ImGui::ColorPicker3("##ColorPicker", tintColor, ImGuiColorEditFlags_NoAlpha);
+				ImGui::Spacing();
+				if (ImGui::Button("Exit Tint Menu", ImVec2(ImGui::GetContentRegionAvail().x, 0.0f)))
+					ImGui::CloseCurrentPopup();
+				ImGui::EndPopup();
+			}
+			ImGui::PopID();
 		}
-		ImGui::PopID();
 
 		Util::Widgets::SliderFloat(
 			"Water Tint",
@@ -421,14 +424,19 @@ void UnifiedWater::RestoreDefaultSettings()
 void UnifiedWater::DrawSettings()
 {
 	MenuUI::SettingsPage page("UnifiedWater", {});
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Water meshes", "Use Enabled in the header to switch optimized meshes. Mesh changes apply after a location change or restart.");
 	MenuUI::DetailText("Water tint and shallow-water appearance are in Visuals > Global > Water.");
-	if (globals::state && globals::state->IsDeveloperMode()) {
-		MenuUI::SectionHeading("Generated water data");
+	MenuUI::SectionHeading("Generated water data");
+	{
+		const auto disabled = Util::DisableGuard(flowmap == nullptr);
 		if (ImGui::Button("Regenerate Flowmap") && flowmap) {
 			if (flowmap->RegenerateAndLoadFlowmap())
 				SetFlowmapTex();
 		}
+	}
+	{
+		const auto disabled = Util::DisableGuard(waterCache == nullptr);
 		if (ImGui::Button("Regenerate Caches") && waterCache)
 			waterCache->RegenerateCaches();
 	}
@@ -438,34 +446,46 @@ void UnifiedWater::DrawSurfaceSettings()
 {
 	auto& water = globals::features::unifiedWater;
 	auto& settings = water.settings;
-	MenuUI::SectionHeading("Global water surface", "Tint and shore appearance for supported water surfaces, including original meshes. These global settings remain active when Visuals profiles are disabled.");
+	MenuUI::SectionPanelScope sectionPanels;
+	MenuUI::SectionHeading("Global water tint", "Tint for supported water surfaces, including original meshes. These global settings remain active when Visuals profiles are disabled.");
 	const auto* blocked = MenuUI::GetFeatureMutationBlockReason(&water);
 	if (blocked)
 		MenuUI::AvailabilityNotice(blocked);
 	const auto disabled = Util::DisableGuard(blocked != nullptr);
 	SanitizeSettings(settings);
 	DrawWaterTintSettings(settings);
-	MenuUI::SectionHeading("Shallow water");
+}
+
+void UnifiedWater::DrawShoreSettings()
+{
+	auto& water = globals::features::unifiedWater;
+	auto& settings = water.settings;
+	MenuUI::SectionPanelScope sectionPanels;
+	MenuUI::SectionHeading("Global shallow water", "Shallow-water visibility and shore fades for supported water surfaces, including original meshes. These global settings remain active when Visuals profiles are disabled.");
+	const auto* blocked = MenuUI::GetFeatureMutationBlockReason(&water);
+	if (blocked)
+		MenuUI::AvailabilityNotice(blocked);
+	const auto disabled = Util::DisableGuard(blocked != nullptr);
+	SanitizeSettings(settings);
 	Util::Widgets::SliderFloat("Shallow Water Strength", &settings.ShallowWaterStrength,
 		kShallowWaterStrengthMin, kShallowWaterStrengthMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextUnformatted("Makes shallow, clear streams easier to see against their beds. 0 disables the adjustment. Water using painted vertex-alpha depth retains its native appearance.");
 
+	const auto shallowDisabled = Util::DisableGuard(settings.ShallowWaterStrength <= 0.0f);
 	Util::Widgets::SliderFloat("Edge Fade Depth", &settings.ShoreDepthBlendRangeUnits,
 		kShoreDepthBlendRangeUnitsMin, kShoreDepthBlendRangeUnitsMax, "%.1f units", ImGuiSliderFlags_AlwaysClamp);
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextUnformatted("Depth over which the shallow-water surface gradually becomes visible near the shore. Higher values soften the transition.");
 
-	if (globals::state && globals::state->IsDeveloperMode()) {
-		Util::Widgets::SliderFloat("Shallow Surface Depth", &settings.ShallowSurfaceDepthRangeUnits,
-			kShallowSurfaceDepthRangeUnitsMin, kShallowSurfaceDepthRangeUnitsMax, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Depth where the shallow-water adjustment smoothly disappears.");
-		Util::Widgets::SliderFloat("Minimum Edge Fade Width", &settings.ShoreContactMinFadePixels,
-			kShoreContactMinFadePixelsMin, kShoreContactMinFadePixelsMax, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Minimum screen-space width of the shore fade on steep banks. 0 uses only Edge Fade Depth.");
-	}
+	Util::Widgets::SliderFloat("Shallow Surface Depth", &settings.ShallowSurfaceDepthRangeUnits,
+		kShallowSurfaceDepthRangeUnitsMin, kShallowSurfaceDepthRangeUnitsMax, "%.0f units", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted("Depth where the shallow-water adjustment smoothly disappears.");
+	Util::Widgets::SliderFloat("Minimum Edge Fade Width", &settings.ShoreContactMinFadePixels,
+		kShoreContactMinFadePixelsMin, kShoreContactMinFadePixelsMax, "%.1f px", ImGuiSliderFlags_AlwaysClamp);
+	if (auto _tt = Util::HoverTooltipWrapper())
+		ImGui::TextUnformatted("Minimum screen-space width of the shore fade on steep banks. 0 uses only Edge Fade Depth.");
 }
 
 UnifiedWater::CommonBufferData UnifiedWater::GetCommonBufferData() const

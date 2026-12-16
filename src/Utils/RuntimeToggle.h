@@ -7,6 +7,14 @@
 
 namespace Util
 {
+	/** Settings may be staged at the main menu, but not during world or persistence transitions. */
+	template <class State>
+	bool IsSettingsMutationBlocked(const State* state)
+	{
+		return !state || state->IsPersistentMutationBlocked() || state->IsSaveLoadSafeModeActive() ||
+		       state->IsEngineSaveLoadActivityActive() || state->isLoadingMenuOpen || state->pendingPostLoadRuntimeReset;
+	}
+
 	/** @brief Retain feature changes while engine state is unsafe to reconcile. */
 	template <class State>
 	bool IsRuntimeToggleBlocked(const State* state)

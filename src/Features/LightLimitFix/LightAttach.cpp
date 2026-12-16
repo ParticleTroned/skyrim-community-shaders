@@ -221,6 +221,7 @@ namespace LightLimitFixDetail::LightAttach
 	void DrawSettings(bool& a_enabled, int& a_refreshFrames)
 	{
 		const auto disabled = Util::DisableGuard(!installed.load(std::memory_order_acquire));
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Experimental light updates");
 		if (Util::Widgets::Checkbox("Skip Unchanged Light Updates", &a_enabled))
 			Invalidate();

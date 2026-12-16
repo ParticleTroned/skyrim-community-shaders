@@ -66,6 +66,7 @@ struct Feature
 	bool IsHiddenFromUserView() const { return false; }
 	bool IsInMenu() const { return inMenu; }
 	bool IsPerformanceToggleEnabled() const { return settings["enabled"]; }
+	const char* GetPerformanceToggleBlockReason() const { return nullptr; }
 	void SetPerformanceToggleEnabled(bool a_enabled)
 	{
 		if (!rejectToggle)
@@ -238,6 +239,7 @@ namespace globals
 		}
 		bool isMainMenuOpen = false, isLoadingMenuOpen = false, saving = false, pendingPostLoadRuntimeReset = false;
 		bool IsSaveLoadSafeModeActive() const { return saving; }
+		bool IsPersistentMutationBlocked() const { return saving; }
 		bool IsEngineSaveLoadActivityActive() const { return saving; }
 		bool IsMainOrLoadingMenuOpen() const { return isMainMenuOpen || isLoadingMenuOpen; }
 		std::map<std::string, bool> disabled;
@@ -310,7 +312,15 @@ public:
 };
 
 inline auto& g_disabledFeatureConfigurations = PerformanceTuningRenderer::configurations;
-inline const char* GetFeatureToggleBlockReason(Feature* feature) { return PerformanceTuningRenderer::GetFeatureControlBlockReason(feature); }
+namespace MenuUI
+{
+	inline const char* GetFeatureMutationBlockReason(Feature* feature)
+	{
+		if (Util::IsSettingsMutationBlocked(globals::state) || PerformanceTuningRenderer::BlocksSettingsInteraction())
+			return "Settings are busy";
+		return !feature || !feature->loaded ? "Feature unavailable" : PerformanceTuningRenderer::GetFeatureSceneControlBlockReason(feature);
+	}
+}
 inline void InvalidateFeatureCostResults() {}
 struct FeatureTimingFeedbackState
 {
@@ -460,7 +470,13 @@ void TestProfileApplication()
 	Save(rejectedProfile);
 	require(rejectedProfile == originalProfile && grass.settings == originalGrass, "failed inclusion saves preserve profile and live settings");
 	globals::menu->baselineAvailable = true;
-	for (int boundary = 0; boundary < 6; ++boundary) {
+	globals::stateStorage.isMainMenuOpen = true;
+	require(PerformanceTuningRenderer::SetFeatureEnabled(&grass, false) && !grass.IsPerformanceToggleEnabled(),
+		"main-menu feature switches can stage an off preference before gameplay");
+	require(PerformanceTuningRenderer::SetFeatureEnabled(&grass, true) && grass.settings == originalGrass,
+		"main-menu re-enabling retains the original feature configuration");
+	globals::stateStorage.isMainMenuOpen = false;
+	for (int boundary = 0; boundary < 5; ++boundary) {
 		const auto preparations = globals::menu->preparations;
 		const auto checks = globals::menu->dirtyChecks;
 		if (boundary == 0)
@@ -472,9 +488,9 @@ void TestProfileApplication()
 		if (boundary == 3)
 			globals::stateStorage.isLoadingMenuOpen = true;
 		if (boundary == 4)
-			globals::stateStorage.isMainMenuOpen = true;
-		if (boundary == 5)
 			PerformanceTuningRenderer::busy = true;
+		require(!GetFeatureToggleBlockReason(&grass),
+			"measurement capability checks must not reject their own active run or staged preferences");
 		require(!PerformanceTuningRenderer::SetFeatureEnabled(&grass, false) && grass.settings == originalGrass &&
 					PerformanceTuningRenderer::configurations.empty() && globals::menu->preparations == preparations && globals::menu->dirtyChecks == checks,
 			"unsafe direct toggles must reject before baseline capture, settings mutation or history changes");

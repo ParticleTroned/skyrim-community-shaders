@@ -1418,6 +1418,7 @@ namespace
 	{
 		auto& settings = a_vr.settings;
 		ImGui::PushID(a_id);
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Depth Culling");
 		bool changed = false;
 		if (ImGui::BeginTable("##Options", 2, ImGuiTableFlags_SizingStretchSame)) {
@@ -1441,26 +1442,29 @@ namespace
 			ImGui::EndTable();
 		}
 
-		ImGui::TextUnformatted("Culling Method");
-		auto mode = a_vr.GetDepthCullingMode();
-		if (ImGui::BeginTable("##TemporalPolicy", 2, ImGuiTableFlags_SizingStretchSame)) {
-			ImGui::TableNextColumn();
-			if (Util::Widgets::RadioButton("Advanced (Default)", mode == VRDepthCullingTemporal::Mode::Balanced)) {
-				mode = VRDepthCullingTemporal::Mode::Balanced;
-				a_vr.SetDepthCullingMode(mode);
+		{
+			const auto methodDisabled = Util::DisableGuard(!settings.EnableDepthBufferCullingExterior && !settings.EnableDepthBufferCullingInterior);
+			ImGui::TextUnformatted("Culling Method");
+			auto mode = a_vr.GetDepthCullingMode();
+			if (ImGui::BeginTable("##TemporalPolicy", 2, ImGuiTableFlags_SizingStretchSame)) {
+				ImGui::TableNextColumn();
+				if (Util::Widgets::RadioButton("Advanced (Default)", mode == VRDepthCullingTemporal::Mode::Balanced)) {
+					mode = VRDepthCullingTemporal::Mode::Balanced;
+					a_vr.SetDepthCullingMode(mode);
+				}
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::TextUnformatted("Recover objects that may become visible as you move your head. Save settings to keep this selection after restart.");
+				}
+				ImGui::TableNextColumn();
+				if (Util::Widgets::RadioButton("Legacy", mode == VRDepthCullingTemporal::Mode::Legacy)) {
+					mode = VRDepthCullingTemporal::Mode::Legacy;
+					a_vr.SetDepthCullingMode(mode);
+				}
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::TextUnformatted("Use native visibility without temporal recovery. Save settings to keep this selection after restart.");
+				}
+				ImGui::EndTable();
 			}
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::TextUnformatted("Recover objects that may become visible as you move your head. Save settings to keep this selection after restart.");
-			}
-			ImGui::TableNextColumn();
-			if (Util::Widgets::RadioButton("Legacy", mode == VRDepthCullingTemporal::Mode::Legacy)) {
-				mode = VRDepthCullingTemporal::Mode::Legacy;
-				a_vr.SetDepthCullingMode(mode);
-			}
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::TextUnformatted("Use native visibility without temporal recovery. Save settings to keep this selection after restart.");
-			}
-			ImGui::EndTable();
 		}
 
 		if (changed) {
@@ -1486,9 +1490,10 @@ void VR::DrawPerformanceSettings(bool a_advanced)
 
 	auto& screenSpaceShadows = globals::features::screenSpaceShadows;
 	auto& screenSpaceGI = globals::features::screenSpaceGI;
-	const bool screenSpaceShadowsEnabled = screenSpaceShadows.loaded && screenSpaceShadows.bendSettings.Enable != 0;
-	const bool screenSpaceGIEnabled = screenSpaceGI.loaded && screenSpaceGI.settings.Enabled;
+	const bool screenSpaceShadowsEnabled = screenSpaceShadows.loaded && screenSpaceShadows.IsEnabledRequested();
+	const bool screenSpaceGIEnabled = screenSpaceGI.loaded && screenSpaceGI.IsEnabledRequested();
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Stereo");
 	{
 		auto guard = Util::DisableGuard(!screenSpaceShadowsEnabled);
@@ -1555,6 +1560,7 @@ void VR::DrawPerformanceSettings(bool a_advanced)
 		MenuUI::AvailabilityNotice("Low-Visibility Cubemap Throttle is disabled while Wetterness is active.");
 
 	if (IsRenderScaleDesktopMirrorQualityAvailable()) {
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading("Desktop Mirror");
 		Util::Widgets::Checkbox("Improve Render-Scale Desktop Mirror Quality", &settings.StabilizeRenderScaleDesktopMirror);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -1593,6 +1599,7 @@ namespace
 			return;
 
 		auto& settings = vr.settings;
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("CSX Menu Navigation");
 
 		const bool effectiveWandNavigation = vr.CanUseWandPointing();
@@ -1851,6 +1858,7 @@ namespace
 	{
 		auto& vr = globals::features::vr;
 		auto& settings = vr.settings;
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Headset placement");
 		{
 			DrawMenuLayoutUnlockSetting();
@@ -1889,6 +1897,7 @@ namespace
 				}
 
 				if (showOnHMD && settings.VRMenuPositioningMethod == 0) {
+					MenuUI::SectionPanelScope nestedSectionPanels;
 					MenuUI::SectionHeading("HMD-relative offset");
 					Util::Widgets::SliderFloat("Horizontal##HMDMenuOffset", &settings.VRMenuOffsetX, VR::Config::kMinMenuOffset, VR::Config::kMaxMenuOffset, "%.2f m");
 					Util::Widgets::SliderFloat("Vertical##HMDMenuOffset", &settings.VRMenuOffsetY, VR::Config::kMinMenuOffset, VR::Config::kMaxMenuOffset, "%.2f m");
@@ -1905,6 +1914,7 @@ namespace
 					int controller = static_cast<int>(settings.VRMenuAttachController);
 					if (MenuUI::ChoiceSetting("Attach to Controller", &controller, controllers, IM_ARRAYSIZE(controllers)))
 						settings.VRMenuAttachController = static_cast<ControllerDevice>(controller);
+					MenuUI::SectionPanelScope nestedSectionPanels;
 					MenuUI::SectionHeading("Controller-relative offset");
 					Util::Widgets::SliderFloat("Horizontal##ControllerMenuOffset", &settings.VRMenuControllerOffsetX, VR::Config::kMinMenuOffset, VR::Config::kMaxMenuOffset, "%.2f m");
 					Util::Widgets::SliderFloat("Vertical##ControllerMenuOffset", &settings.VRMenuControllerOffsetY, VR::Config::kMinMenuOffset, VR::Config::kMaxMenuOffset, "%.2f m");
@@ -1951,9 +1961,9 @@ namespace
 		if (!vr.openVRInfo.isCompatible)
 			return;
 		VR::Settings& settings = vr.settings;
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Pointer response");
 		{
-			MenuUI::SectionHeading("Joystick Settings");
 			Util::Widgets::SliderFloat("Mouse Deadzone", &settings.mouseDeadzone, 0.0f, 1.0f, "%.2f");
 			if (auto _tt = Util::HoverTooltipWrapper()) {
 				if (vr.CanUseWandPointing()) {
@@ -1974,9 +1984,10 @@ namespace
 		const bool isVR = REL::Module::IsVR();
 		auto& screenSpaceShadows = globals::features::screenSpaceShadows;
 		auto& screenSpaceGI = globals::features::screenSpaceGI;
-		const bool screenSpaceShadowsEnabled = isVR && screenSpaceShadows.loaded && screenSpaceShadows.bendSettings.Enable != 0;
-		const bool screenSpaceGIEnabled = isVR && screenSpaceGI.loaded && screenSpaceGI.settings.Enabled;
+		const bool screenSpaceShadowsEnabled = isVR && screenSpaceShadows.loaded && screenSpaceShadows.IsEnabledRequested();
+		const bool screenSpaceGIEnabled = isVR && screenSpaceGI.loaded && screenSpaceGI.IsEnabledRequested();
 
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Screen-space synchronization");
 		{
 			auto drawSyncToggle =
@@ -2065,6 +2076,7 @@ namespace
 		const bool screenSpaceEffectActive = VR::AnyScreenSpaceEffectActive();
 		const bool blendCanRun = settings.EnableStereoBlend && settings.StereoBlendMaxFactor > VR::Config::kMinStereoBlendMaxFactor && screenSpaceEffectActive;
 
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Stereo blending", "Default-off fallback for VR screen-space mismatches. Runs only with an active supported screen-space effect and costs extra while active. Use Performance Tuning to compare its cost.");
 		{
 			Util::Widgets::Checkbox("Blend Between Eyes", &settings.EnableStereoBlend);
@@ -2124,6 +2136,7 @@ namespace
 		}
 		DisableDynamicCubemapVisibilityThrottleForWetterness(settings);
 
+		MenuUI::SectionPanelScope sectionPanels;
 		auto drawSection = [](const char* a_label) {
 			ImGui::Spacing();
 			MenuFonts::FontRoleGuard headingFont(Menu::FontRole::Subheading);
@@ -2571,6 +2584,7 @@ namespace
 			if (Util::Widgets::Checkbox("Test Mode: Disable controller menu input (except scroll controller and triggers)", &settings.VRMenuControllerDiagnosticsTestMode)) {
 				ImGui::SetScrollHereY(0.0f);  // Scroll to top of the window when toggled
 			}
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Button State");
 			double nowSecs = Util::GetNowSecs();
 			// Get highlight color from theme

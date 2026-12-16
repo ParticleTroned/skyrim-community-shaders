@@ -83,6 +83,7 @@ namespace
 		float& a_brightness,
 		float& a_baseSaturation)
 	{
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading(a_sectionTitle);
 		ImGui::PushID(a_sectionTitle);
 		Util::Widgets::SliderFloat("SSS Intensity", &a_intensity, kHumanSkinControlMin, kHumanSkinControlMax, "%.2f");
@@ -139,12 +140,14 @@ void SubsurfaceScattering::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text("Adds the original game's extra light on characters. Off lets scene lighting alone determine their brightness, avoiding an artificial glow.");
 		}
-		if (settings.EnableCharacterLighting) {
+		{
+			const auto characterLightingDisabled = Util::DisableGuard(!settings.EnableCharacterLighting);
 			Util::Widgets::SliderFloat("Strength", &settings.CharacterLightingStrength, 0, 5, "%.2f");
 			Util::AddTooltip("Brightness of the extra character light. 0 removes it; higher values brighten characters independently of nearby lights.");
 		}
 	}
 
+	const auto scatteringDisabled = Util::DisableGuard(!settings.EnableSubsurfaceScattering);
 	if (page.Is("model")) {
 		static constexpr MenuUI::Choice models[]{
 			{ "separable", "Separable SSS", "", "Softens skin lighting with a simple blur. Tune its spread and strength in Profiles." },
@@ -158,6 +161,7 @@ void SubsurfaceScattering::DrawSettings()
 		const Util::Widgets::ControlLayout controls(true);
 		{
 			profileGrid.Next();
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Base Profile");
 			ImGui::PushID("Base Profile");
 			Util::Widgets::SliderFloat("Blur Radius", &settings.BaseProfile.BlurRadius, 0, 3, "%.2f");
@@ -180,6 +184,7 @@ void SubsurfaceScattering::DrawSettings()
 
 		{
 			profileGrid.Next();
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Humanoid Profile");
 			ImGui::PushID("Humanoid Profile");
 			Util::Widgets::SliderFloat("Blur Radius", &settings.HumanProfile.BlurRadius, 0, 3, "%.2f");
@@ -208,6 +213,7 @@ void SubsurfaceScattering::DrawSettings()
 		const Util::Widgets::ControlLayout controls(true);
 		{
 			profileGrid.Next();
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Base Profile");
 			ImGui::PushID("Base Profile");
 			Util::Widgets::ColorEdit3("Mean Free Path Color", (float*)&settings.MeanFreePathBase);
@@ -223,6 +229,7 @@ void SubsurfaceScattering::DrawSettings()
 
 		{
 			profileGrid.Next();
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Humanoid Profile");
 			ImGui::PushID("Humanoid Profile");
 			Util::Widgets::ColorEdit3("Mean Free Path Color", (float*)&settings.MeanFreePathHuman);
@@ -250,6 +257,7 @@ void SubsurfaceScattering::DrawSettings()
 void SubsurfaceScattering::DrawPerformanceSettings(bool)
 {
 	Util::Widgets::Checkbox("Enabled", &settings.EnableSubsurfaceScattering);
+	const auto scatteringDisabled = Util::DisableGuard(!settings.EnableSubsurfaceScattering);
 
 	ImGui::TextUnformatted("SSS Mode");
 	Util::Widgets::RadioButton("Separable SSS", &settings.SSMode, 0);

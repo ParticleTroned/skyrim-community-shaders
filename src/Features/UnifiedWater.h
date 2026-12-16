@@ -131,8 +131,10 @@ struct UnifiedWater : OverlayFeature
 	};
 
 	virtual void DrawSettings() override;
-	/** Draws the global water appearance controls hosted by Visuals. */
+	/** Draws global water tint independently of Visuals profile enablement. */
 	static void DrawSurfaceSettings();
+	/** Draws global shallow-water visibility and shoreline fades. */
+	static void DrawShoreSettings();
 	SettingsHeaderStatus GetSettingsHeaderStatus() const override;
 	void DrawSettingsEnabledControl() override;
 	const char* GetPerformanceProfileReadOnlyReason() const override

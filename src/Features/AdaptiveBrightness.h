@@ -346,6 +346,7 @@ struct AdaptiveBrightness : Feature
 	virtual bool SupportsPerformanceCostMeasurement() const override { return true; }
 	/** Keeps the overview toggle independent of scene activity and resource readiness. */
 	bool IsPerformanceToggleEnabled() const override { return settings.enabled; }
+	bool AreSettingsEnabled() const override { return true; }  // Water surface controls have independent ownership.
 	virtual bool IsPerformanceCostMeasurementEnabled() const override { return IsRuntimeEnabled(); }
 	virtual bool UsesTotalPerformanceCostMeasurement() const override { return true; }
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
@@ -468,7 +469,7 @@ struct AdaptiveBrightness : Feature
 	void DrawBloomSettings(ProfileSettings& a_profile, bool a_showAdvancedControls, bool a_globalLayer);
 	/** Identifies the edited layer and whether the current scene uses its saved values. */
 	void DrawProfileLayerStatus(const ProfileSettings& a_profile, bool a_globalLayer) const;
-	void DrawWaterSettings(ProfileSettings& a_profile, bool a_showAdvancedControls, bool a_globalLayer);
+	void DrawWaterSettings(ProfileSettings& a_profile, bool a_showAdvancedControls, bool a_globalLayer, bool a_allowEdits);
 	void DrawWaterWindSettings(ProfileSettings& a_profile, bool a_globalLayer);
 	void DrawPresets();
 	void DrawLocationOverrides(bool a_includePresetControls = true, bool a_showAdvancedControls = true, bool a_allowEdits = true);

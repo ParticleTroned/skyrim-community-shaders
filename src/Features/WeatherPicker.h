@@ -30,6 +30,7 @@ public:
 	bool SupportsPerformanceProfileToggle() const override { return true; }
 	bool IsPerformanceCostMeasurementEnabled() const override { return WeatherDetailsWindow.ShowInOverlay; }
 	void SetPerformanceCostMeasurementEnabled(bool value) override { SetOverlayVisible(value); }
+	bool AreSettingsEnabled() const override { return true; }  // The overlay switch does not control weather editing.
 	virtual void DrawSettings() override;
 	virtual void DataLoaded() override;
 	virtual void Prepass() override;

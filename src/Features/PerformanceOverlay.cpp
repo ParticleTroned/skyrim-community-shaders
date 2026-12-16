@@ -233,6 +233,7 @@ void PerformanceOverlay::DrawSettingsEnabledControl()
 
 void PerformanceOverlay::DrawSettings()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Counters and graphs");
 	const bool columns = ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 39.0f &&
 	                     ImGui::BeginTable("##OverlayCountersAndShortcuts", 2, ImGuiTableFlags_SizingStretchProp);
@@ -285,6 +286,7 @@ void PerformanceOverlay::DrawSettings()
 		const auto disabled = Util::DisableGuard(!settings.ShowInOverlay);
 		{
 			// Appearance settings
+			MenuUI::SectionPanelScope nestedSectionPanels;
 			MenuUI::SectionHeading("Size and timing");
 
 			Util::Widgets::SliderFloat("Text Size", &this->settings.TextSize, 0.8f, 1.2f, "%.2f");

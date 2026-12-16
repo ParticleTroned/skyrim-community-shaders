@@ -69,6 +69,7 @@ public:
 	virtual bool SupportsPerformanceCostMeasurement() const override { return true; }
 	/** Returns the requested enable setting for the current interior/exterior context. */
 	bool IsPerformanceToggleEnabled() const override;
+	bool AreSettingsEnabled() const override { return true; }  // Interior and exterior switches are independent.
 	virtual bool IsPerformanceCostMeasurementEnabled() const override;
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
 	/** Uses the native runtime control without replacing the current tuning. */

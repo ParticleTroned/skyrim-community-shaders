@@ -9,6 +9,7 @@
 #include "SettingsPage.h"
 #include "ShaderCache.h"
 #include "State.h"
+#include "Utils/RuntimeToggle.h"
 #include "Utils/UI.h"
 #include "WeatherManager.h"
 #include "WeatherVariableRegistry.h"
@@ -149,7 +150,7 @@ namespace MenuUI
 			return nullptr;
 		if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 			return "Finish or cancel the performance comparison before changing settings or clearing shaders.";
-		if (globals::state->IsPersistentMutationBlocked())
+		if (Util::IsSettingsMutationBlocked(globals::state))
 			return "Wait for the current game save or load to finish before changing settings.";
 		if (action == GlobalSettingsAction::ClearShaderCache) {
 			if (globals::shaderCache->IsAwaitingMenuCloseCapture())

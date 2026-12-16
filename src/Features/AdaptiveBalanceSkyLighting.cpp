@@ -28,6 +28,7 @@ void AdaptiveBrightness::SyncLocationSkyLighting()
 
 void AdaptiveBrightness::DrawLocationSkyLighting(json& values, bool allowEdits)
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Sky lighting", "Override only the values this place needs. Unchecked values inherit the broader location or profile. Sky Sync must be active; ordinary interiors without sunlight shadows are unaffected.");
 	auto& sky = globals::features::skySync;
 	const auto disabled = Util::DisableGuard(!allowEdits || !sky.loaded);

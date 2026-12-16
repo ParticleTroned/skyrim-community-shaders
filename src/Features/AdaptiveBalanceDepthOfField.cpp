@@ -520,6 +520,7 @@ namespace
 		bool a_allowAutoFocus,
 		const char* a_missingDataText)
 	{
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading(a_label);
 
 		ImGui::PushID(a_id);

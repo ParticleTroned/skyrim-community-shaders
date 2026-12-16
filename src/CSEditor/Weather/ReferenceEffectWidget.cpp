@@ -59,6 +59,7 @@ void ReferenceEffectWidget::DrawWidget()
 			};
 
 			DrawIfMatchesSearch(ReferenceEffectSetting::kArtObject, [&](const char* label) {
+				MenuUI::SectionPanelScope sectionPanels;
 				MenuUI::SectionHeading(label);
 				if (editorWindow->artObjectWidgets.empty()) {
 					ImGui::TextDisabled("No Art Objects available");
@@ -67,6 +68,7 @@ void ReferenceEffectWidget::DrawWidget()
 				return drawFormPicker(label, settings.artObject, editorWindow->artObjectWidgets);
 			});
 			DrawIfMatchesSearch(ReferenceEffectSetting::kEffectShader, [&](const char* label) {
+				MenuUI::SectionPanelScope sectionPanels;
 				MenuUI::SectionHeading(label);
 				if (editorWindow->effectShaderWidgets.empty()) {
 					ImGui::TextDisabled("No Effect Shaders available");
@@ -75,6 +77,7 @@ void ReferenceEffectWidget::DrawWidget()
 				return drawFormPicker(label, settings.effectShader, editorWindow->effectShaderWidgets);
 			});
 			if (MatchesAnySearch({ ReferenceEffectSetting::kFaceTarget, ReferenceEffectSetting::kAttachToCamera, ReferenceEffectSetting::kInheritRotation })) {
+				MenuUI::SectionPanelScope sectionPanels;
 				MenuUI::SectionHeading("Flags");
 				WeatherUtils::DrawCheckbox(ReferenceEffectSetting::kFaceTarget, settings.faceTarget);
 				WeatherUtils::DrawCheckbox(ReferenceEffectSetting::kAttachToCamera, settings.attachToCamera);

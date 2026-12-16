@@ -17599,6 +17599,7 @@ void Upscaling::DrawSettings()
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		if (globals::state && globals::state->IsDeveloperMode()) {
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Render Scale Stress Capture");
 			const auto stressSession = GetVRRenderScaleStressSessionSnapshot();
 			if (stressSession.active) {
@@ -17810,6 +17811,7 @@ void Upscaling::DrawSettings()
 
 	if (!globals::game::isVR) {
 		if (page.Is("motion")) {
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Frame generation", "AMD FSR Frame Generation interpolates real frames with generated ones for smoother motion. Requires a D3D11 to D3D12 proxy, which can create compatibility issues. Toggling requires a restart.");
 			if (HasFrameGenModule())
 				ImGui::Text("AMD FSR Frame Generation is available.");
@@ -17942,6 +17944,7 @@ void Upscaling::DrawSettings()
 
 	if (page.Is("diagnostics")) {
 		if (globals::state && globals::state->IsDeveloperMode() && streamline.reflexSupportedOnCurrentAdapter) {
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Reflex Debug");
 			const bool reflexAvailable = streamline.initialized && streamline.featureReflex;
 			const auto markerOptimization = ReflexPolicy::ResolveCSXMarkerOptimization(
@@ -18350,6 +18353,7 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 	}
 
 	if (!globals::game::isVR) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Frame Generation");
 		DrawFrameGenerationEnabledToggle(settings);
 		if (!a_advanced && (settings.frameGenerationMode != 0) != IsFrameGenerationDx12PathActive())
@@ -18372,6 +18376,7 @@ void Upscaling::DrawPerformanceSettings(bool a_advanced)
 			renderScaleProfile.qualityMode,
 			renderScaleProfile.dlssPreset);
 
+		MenuUI::SectionPanelScope sectionPanels;
 		if (!a_advanced)
 			MenuUI::SectionHeading("VR FOV");
 		SanitizeFoveatedSettings(settings);
@@ -19567,6 +19572,7 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 						NeuralRendering::ClampCharacterDebugView(
 							settings.neuralCharacterDebugView);
 					if (debugView != NeuralRendering::CharacterDebugView::Off) {
+						MenuUI::SectionPanelScope sectionPanels;
 						MenuUI::SectionHeading("Last Character Debug Preview",
 							"Hard menu/loading contexts suppress Neural Rendering; safe late-menu continuity may update these images.");
 						for (uint32_t eye = 0; eye < (globals::game::isVR ? 2u : 1u); ++eye) {
@@ -20182,6 +20188,7 @@ void Upscaling::DrawFoveatedSettings()
 	ImGui::Text("FOV area saved (approx.): L %.1f%% / R %.1f%%", coverage[0].savedPercent, coverage[1].savedPercent);
 	Util::AddTooltip("Area saved estimates eye-texture pixels outside the mask, including pixels hidden by headset lenses. It includes feathering and is not a performance estimate.");
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Upscaling FOV Controls");
 
 	if (settings.periphery_taa_enable && FoveatedMaskCalibration::HasLegacyTaaProfile(settings)) {

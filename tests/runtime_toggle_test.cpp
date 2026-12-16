@@ -11,6 +11,8 @@ struct State
 	bool IsSaveLoadSafeModeActive() const { return save; }
 	bool IsEngineSaveLoadActivityActive() const { return engine; }
 	bool IsMainOrLoadingMenuOpen() const { return menu; }
+	bool isLoadingMenuOpen = false, persistent = false;
+	bool IsPersistentMutationBlocked() const { return persistent; }
 };
 
 void Require(bool value, const char* message)
@@ -21,6 +23,18 @@ void Require(bool value, const char* message)
 
 int main()
 try {
+	{
+		State state;
+		state.menu = true;
+		Require(!Util::IsSettingsMutationBlocked(&state) && Util::IsRuntimeToggleBlocked(&state),
+			"main-menu settings edits remain available while render application waits");
+		for (auto* guard : { &state.save, &state.engine, &state.persistent, &state.isLoadingMenuOpen, &state.pendingPostLoadRuntimeReset }) {
+			*guard = true;
+			Require(Util::IsSettingsMutationBlocked(&state), "loading, saving and recovery block settings edits");
+			*guard = false;
+		}
+		Require(Util::IsSettingsMutationBlocked(static_cast<State*>(nullptr)), "missing state blocks settings edits");
+	}
 	struct Settings
 	{
 		uint32_t enabled = 1;

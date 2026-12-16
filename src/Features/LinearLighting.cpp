@@ -74,6 +74,7 @@ void LinearLighting::DrawSettings()
 		MenuUI::DetailGrid colourGrid("colourGrid", 2, ImGui::GetFontSize() * 32);
 		const Util::Widgets::ControlLayout controls(true);
 		colourGrid.Next();
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Light and surfaces");
 		Util::Widgets::SliderFloat("Ambient Gamma", &settings.ambientGamma, kGammaMin, kGammaMax, "%.2f");
 		Util::AddTooltip("Changes contrast in ambient light. Higher values generally darken midtones; 1 keeps the original response.");

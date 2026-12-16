@@ -189,6 +189,7 @@ void LightingTemplateWidget::DrawDALCSettings()
 	bool changed = false;
 
 	if (MatchesAnySearch({ LightingTemplateSetting::kSpecular, LightingTemplateSetting::kFresnelPower })) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Directional Ambient Lighting (DALC)");
 		changed |= WeatherUtils::DrawColorEdit(LightingTemplateSetting::kSpecular, settings.dalc.specular);
 		changed |= WeatherUtils::DrawSliderFloat(LightingTemplateSetting::kFresnelPower, settings.dalc.fresnelPower, 0.0f, 10.0f);
@@ -196,6 +197,7 @@ void LightingTemplateWidget::DrawDALCSettings()
 
 	if (MatchesAnySearch({ LightingTemplateSetting::kXPlus, LightingTemplateSetting::kXMinus, LightingTemplateSetting::kYPlus,
 			LightingTemplateSetting::kYMinus, LightingTemplateSetting::kZPlus, LightingTemplateSetting::kZMinus })) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Directional Colors");
 		changed |= WeatherUtils::DrawColorEdit(LightingTemplateSetting::kXPlus, settings.dalc.directional[0].max);
 		changed |= WeatherUtils::DrawColorEdit(LightingTemplateSetting::kXMinus, settings.dalc.directional[0].min);

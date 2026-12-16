@@ -97,6 +97,7 @@ void VolumetricLighting::DrawSettings()
 		Util::Widgets::Checkbox("Enable in Interiors", &settings.InteriorEnabled);
 		Util::AddTooltip("Adds beams and lit haze in interiors that support them. Off removes these indoor effects. Changes require a restart in VR.");
 		if (globals::game::isVR) {
+			const auto rainDisabled = Util::DisableGuard(!settings.ExteriorEnabled);
 			Util::Widgets::Checkbox("Disable during rain", &settings.DisableWeatherInteractionDuringRain);
 			Util::AddTooltip("On: hides weather-driven sunbeams and lit haze while it rains, then restores them. Off: lets the weather keep these effects.");
 			MenuUI::AvailabilityNotice("In VR, changes to interior and exterior coverage require a game restart.");
@@ -106,6 +107,7 @@ void VolumetricLighting::DrawSettings()
 		MenuUI::DetailGrid grid("VolumetricQuality", 2, ImGui::GetFontSize() * 32);
 		const Util::Widgets::ControlLayout controls(true);
 		grid.Next();
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Exteriors");
 		{
 			const auto disabled = Util::DisableGuard(!settings.ExteriorEnabled);
@@ -159,15 +161,20 @@ void VolumetricLighting::DrawPerformanceSettings(bool a_advanced)
 
 	Util::Widgets::Checkbox("Enable in Exteriors", &settings.ExteriorEnabled);
 	drawVRRestartHint();
-	if (settings.ExteriorEnabled)
+	{
+		const auto exteriorDisabled = Util::DisableGuard(!settings.ExteriorEnabled);
 		drawQuality("Exterior Quality", settings.ExteriorQuality, settings.ExteriorCustomSize, false);
+	}
 
 	Util::Widgets::Checkbox("Enable in Interiors", &settings.InteriorEnabled);
 	drawVRRestartHint();
-	if (settings.InteriorEnabled)
+	{
+		const auto interiorDisabled = Util::DisableGuard(!settings.InteriorEnabled);
 		drawQuality("Interior Quality", settings.InteriorQuality, settings.InteriorCustomSize, true);
+	}
 
 	if (REL::Module::IsVR()) {
+		const auto rainDisabled = Util::DisableGuard(!settings.ExteriorEnabled);
 		Util::Widgets::Checkbox("Disable Weather-Driven Volumetric Lighting During Rain", &settings.DisableWeatherInteractionDuringRain);
 	}
 }

@@ -186,6 +186,7 @@ void GrassOptimizations::DrawControls(bool advanced, std::string_view section)
 			MenuUI::DetailGrid distanceGrid("GrassDistance", 2, ImGui::GetFontSize() * 32);
 			const Util::Widgets::ControlLayout controls(true);
 			distanceGrid.Next();
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Draw distance");
 			changed |= Util::Widgets::SliderFloat("Distant mesh cost bias", &next.MeshCostBias, 0.0f, 1.0f, "%.2f");
 			Util::AddTooltip("Give complex grass meshes less distant reach and, with density reduction on, thinner coverage to save work. Zero disables this adjustment.", tooltipFlags);

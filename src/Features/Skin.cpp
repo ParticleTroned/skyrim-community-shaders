@@ -176,6 +176,7 @@ void Skin::DrawSettings()
 										  { "transmission", "Transmission & SSS", "Control backlighting and skin diffusion.", "Backlit skin and subsurface scattering", true, true, nullptr },
 										  { "wetness", "Wetness", "Tune sweat and drying after leaving water.", "Requires Wetterness or Wetness Effects", true, true, nullptr } });
 	const auto disabled = Util::DisableGuard(!settings.EnableSkin);
+	MenuUI::SectionPanelScope sectionPanels;
 	if (page.Is("detail")) {
 		MenuUI::SectionHeading("Surface detail");
 		Util::Widgets::Checkbox("Enable Skin Detail", &settings.EnableSkinDetail);

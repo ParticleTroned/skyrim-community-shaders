@@ -87,6 +87,7 @@ void SkySync::DrawSettings()
 	if (page.Is("worldspaces"))
 		DrawWorldspaceSettings();
 	if (page.Is("timing")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Sunrise and sunset", "Moves the visual sun path during sunrise/sunset. Moon lighting follows the climate's night timings.");
 		Util::Widgets::SliderFloat("Sunrise Begin (Hours)", &settings.SunriseBeginOffset, -5.0f, 5.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
 		if (auto _tt = Util::HoverTooltipWrapper()) {

@@ -362,10 +362,12 @@ namespace MenuUI::PerformancePage
 		void DrawPresets()
 		{
 			if (const auto hardware = Util::Hardware::Get()) {
+				MenuUI::SectionPanelScope sectionPanels;
 				SectionHeading("Hardware assessment");
 				ImGui::Text("Rendering recommendation: %s%s", hardware->inventory.gpu.valid ? Util::Hardware::Name(hardware->rendering) : "Waiting for GPU",
 					hardware->gpu.IsEstimated() ? " (Estimated)" : "");
 				Util::AddTooltip("Uses the exact GPU rating when known. Other GPUs use an estimated model-variant or dedicated-VRAM tier: below 12 GiB Performance, 12 through 20 GiB Balanced, above 20 GiB Quality. CPU downgrades apply at known tier boundaries. This assessment does not change saved settings.");
+				MenuUI::SectionPanelScope::CloseCurrent();
 				if (ImGui::CollapsingHeader("Detected hardware")) {
 					ImGui::TextWrapped("GPU: %s (%s)", hardware->inventory.gpu.name.empty() ? "Unavailable" : hardware->inventory.gpu.name.c_str(), Util::Hardware::Name(hardware->gpu.form));
 					ImGui::Text("Rating basis: %s", Util::Hardware::Name(hardware->gpu.basis));
@@ -425,6 +427,7 @@ namespace MenuUI::PerformancePage
 			switch (selectedProfile) {
 			case 3:
 				{
+					MenuUI::SectionPanelScope sectionPanels;
 					SectionHeading("Preset selections", "Choose a base and review your saved choices, then use Apply MyPerformance. Saved custom settings replace the base values; individual adjustments outside the preset are preserved.");
 					const char* names[]{ "Performance", "Balanced", "Quality" };
 					int base = static_cast<int>(std::ranges::find(PerformanceProfiles::Names, user.base) - PerformanceProfiles::Names.begin());
@@ -539,6 +542,7 @@ namespace MenuUI::PerformancePage
 				Util::AddTooltip(blocked ? blocked : "Reset the draft to current Enabled settings. This does not change MyPerformance or any running feature.");
 			}
 			ImGui::SetCursorScreenPos({ toolbarStart.x, ImGui::GetCursorScreenPos().y });
+			MenuUI::SectionPanelScope sectionPanels;
 			SectionHeading("Included Features", "Click once to switch On or Off. Double-click to open a feature's settings. Tile switches are saved to MyPerformance; the feature editor changes the running game.");
 			feedback.Draw();
 			if (includedFeatureChoices.is_null())
@@ -574,6 +578,7 @@ namespace MenuUI::PerformancePage
 					continue;
 				ImVec4 color{ 0, 0, 0, 1 };
 				ImGui::ColorConvertHSVtoRGB(std::fmod(.58f + static_cast<float>(categoryIndex) * .618034f, 1.0f), .55f, .9f, color.x, color.y, color.z);
+				MenuUI::SectionPanelScope nestedSectionPanels;
 				SectionHeading(category.data());
 				std::vector<Choice> cards;
 				for (const auto& item : text)

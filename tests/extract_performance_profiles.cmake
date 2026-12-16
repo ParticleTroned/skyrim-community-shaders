@@ -14,7 +14,11 @@ file(WRITE "${OUTPUT_DIRECTORY}/performance_profile_actions_under_test.h"
     "namespace MenuUI::PerformancePage { namespace {\n${helpers}\n}\n${startup}\n${actions}\n}\n")
 
 file(READ "${PROJECT_ROOT}/src/Menu/PerformanceTuningRenderer.cpp" source)
+extract_between("${source}" "\tconst char* GetFeatureToggleBlockReason(" "\tPerformanceQuickScan::RenderConfiguration CaptureQuickScanRenderConfiguration(" "performance_feature_toggle_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/performance_feature_toggle_under_test.h" toggle_guard)
 extract_between("${source}" "\tbool SetRuntimeFeatureEnabled(" "\tbool StartNextFeatureCostBatchMeasurement(" "performance_feature_toggle_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/performance_feature_toggle_under_test.h" toggle_body)
+file(WRITE "${OUTPUT_DIRECTORY}/performance_feature_toggle_under_test.h" "${toggle_guard}\n${toggle_body}")
 extract_between("${source}" "const char* PerformanceTuningRenderer::GetFeatureToggleFailureReason(" "void PerformanceTuningRenderer::RenderFeatureEnabledControl(" "performance_feature_toggle_failure.h")
 file(READ "${OUTPUT_DIRECTORY}/performance_feature_toggle_failure.h" failure_accessor)
 file(APPEND "${OUTPUT_DIRECTORY}/performance_feature_toggle_under_test.h" "\n${failure_accessor}")

@@ -204,6 +204,7 @@ namespace MenuUI::ProfilerRecordingUI
 		}
 		void DrawRecordingFiles(const Json& status, Session& session)
 		{
+			MenuUI::SectionPanelScope sectionPanels;
 			SectionHeading("Recording files");
 			const auto open = [&](bool report) {
 				auto error = OpenRecordingFile(status, session, report);
@@ -462,6 +463,7 @@ namespace MenuUI::ProfilerRecordingUI
 	void Draw()
 	{
 		auto& session = Get();
+		MenuUI::SectionPanelScope sectionPanels;
 		SectionHeading("Stutter recording", "Record timing jumps and associated CSX pass timings during a manual walk. Close the menu before walking. This is separate from A/B testing.");
 		DrawEnabledControl();
 		const bool recording = session.recorder.WantsCapture();

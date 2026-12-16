@@ -2419,7 +2419,7 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_link_libraries(
         performance_profiles_test
-        PRIVATE nlohmann_json::nlohmann_json
+        PRIVATE nlohmann_json::nlohmann_json imgui::imgui
     )
 
     add_controller_test(grass_placement_test GrassPlacement tests/grass_placement_test.cpp)

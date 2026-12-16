@@ -559,6 +559,7 @@ namespace LightLimitFixDetail::ShadowCulling
 	}
 	void DrawSettings(Settings& settings, bool advanced)
 	{
+		MenuUI::SectionPanelScope sectionPanels;
 		const bool unavailable = conflict || !available.load();
 		{
 			const auto disabled = Util::DisableGuard(unavailable);
@@ -625,6 +626,7 @@ namespace LightLimitFixDetail::ShadowCulling
 			Util::AddTooltip("Skip character shadows beyond this distance from the actor to the nearer VR eye. Lower values allow more culling. Independent of world-object size and indoor point-light settings.");
 		}
 		if (advanced) {
+			MenuUI::SectionPanelScope nestedSectionPanels;
 			MenuUI::SectionHeading("Small character-part shadows");
 			Util::Widgets::Checkbox("Cull small character-part shadows", &settings.smallActorParts);
 			Util::AddTooltip("Skip shadows from tiny skinned character parts using separate size and distance limits. Independent of distant-character culling; nearby lights and large projected shadows remain protected.");

@@ -15,6 +15,7 @@ void WaterEffects::DrawSettings()
 	if (!page.Is("about"))
 		return;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Underwater caustics");
 	MenuUI::DetailText("Moving patches of light fall on submerged surfaces. Their pattern changes with depth and follows the scene's directional lighting.");
 	Util::AddTooltip("Caustics Strength changes contrast; Tiling changes pattern size; Speed controls animation; Color Dispersion controls colour separation. Zero strength removes the patterns, and zero speed freezes them.");
@@ -24,13 +25,13 @@ void WaterEffects::DrawSettings()
 	Util::AddTooltip("Parallax Strength changes apparent depth; zero disables it. Parallax Quality controls sampling detail and GPU cost. This changes shading, not the water mesh or swimming height.");
 
 	MenuUI::SectionHeading("Appearance controls");
-	MenuUI::DetailText("Visuals > Global > Water > Show Detailed Water Controls");
+	MenuUI::DetailText("Visuals > Global > Water > Caustics or Wave Depth (Parallax)");
 	Util::AddTooltip("Use Global for the shared look. Visuals profiles, weather and location adjustments can refine water for specific conditions. Enable Visuals for these adjustments to take effect.");
 	if (ImGui::Button("Open Visuals")) {
 		MenuUI::SettingsPage::Select("AdaptiveBrightness", "global");
 		globals::menu->SelectFeatureMenu("AdaptiveBrightness");
 	}
-	Util::AddTooltip("Open Visuals > Global, then choose Water and Show Detailed Water Controls to adjust caustics and parallax.");
+	Util::AddTooltip("Open Visuals > Global, choose Water, then expand Caustics or Wave Depth (Parallax).");
 }
 
 void WaterEffects::SetupResources()

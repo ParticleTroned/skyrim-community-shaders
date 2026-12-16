@@ -97,6 +97,7 @@ class Source:
                     name = "".join(self.tokens[i + 1:j])
                 self.scopes.append((j, self.pairs[j], name))
         self.functions = self.find_functions()
+        self.collapsible_groups = {}
         self.constants = {}
         for i in range(1, len(self.tokens) - 2):
             if self.tokens[i] == "=" and IDENTIFIER.fullmatch(self.tokens[i - 1]):
@@ -204,6 +205,35 @@ class Source:
             finish = self.pairs.get(begin) if self.tokens[begin] == "{" else next((j for j in range(begin, function.end) if self.tokens[j] == ";"), begin)
             if finish and begin <= position <= finish:
                 yield self.tokens[colon - 1], "".join(self.tokens[colon + 1:end])
+
+    def group_at(self, function, position, inherited, environment):
+        """Retain the enclosing collapsible group through drawing helpers."""
+        if function.start not in self.collapsible_groups:
+            self.collapsible_groups[function.start] = list(self.group_ranges(function))
+        group = inherited
+        for begin, finish, label_tokens in self.collapsible_groups[function.start]:
+            if begin <= position <= finish:
+                label = evaluate_value(label_tokens, environment)
+                if isinstance(label, str):
+                    group = label
+        return group
+
+    def group_ranges(self, function):
+        """Parse each function once instead of rescanning it for every control."""
+        t = self.tokens
+        for i in range(function.start, function.end):
+            if t[i:i + 6] != ["if", "(", "ImGui", "::", "CollapsingHeader", "("]:
+                continue
+            closing = self.pairs.get(i + 1)
+            if closing is None or self.pairs.get(i + 5) != closing - 1:
+                continue
+            begin = closing + 1
+            finish = self.pairs.get(begin) if t[begin] == "{" else next(
+                (j for j in range(begin, function.end) if t[j] == ";"), begin)
+            if finish:
+                args = self.arguments(i + 5)
+                if args:
+                    yield begin, finish, args[0]
 
     def parameter_exclusions(self, function, environment):
         """Skip known-false parameter guards while retaining runtime-conditional controls."""
@@ -337,8 +367,8 @@ def collect(sources: list[Source]):
     entries = {}
     visited = set()
 
-    def walk(function, feature, page, section, navigation, environment):
-        key = (function.source.path, function.start, feature, page, section, navigation, tuple(sorted(environment.items())))
+    def walk(function, feature, page, section, navigation, environment, group=""):
+        key = (function.source.path, function.start, feature, page, section, navigation, group, tuple(sorted(environment.items())))
         if key in visited:
             return
         visited.add(key)
@@ -363,9 +393,10 @@ def collect(sources: list[Source]):
                     environments = [dict(env, **{variable + "." + key: value for key, value in row.items()})
                                     for env in environments for row in candidates[0]]
             for env in environments:
-                visit_call(function, feature, page, active_section, active_navigation, env, name, args)
+                active_group = source.group_at(function, position, group, source.constants | env)
+                visit_call(function, feature, page, active_section, active_navigation, env, active_group, name, args)
 
-    def visit_call(function, feature, page, active_section, navigation, environment, name, args):
+    def visit_call(function, feature, page, active_section, navigation, environment, active_group, name, args):
         source = function.source
         leaf = name.rsplit("::", 1)[-1]
         values = [evaluate_value(a, source.constants | environment) for a in args]
@@ -374,7 +405,7 @@ def collect(sources: list[Source]):
             if isinstance(raw, str) and raw:
                 label = raw.split("##", 1)[0].strip()
                 if label and len(label) <= 160 and "\n" not in label and "%" not in label:
-                    group = environment.get("field.group", "")
+                    group = environment.get("field.group", active_group)
                     section = environment.get("field.section", active_section)
                     identity = (feature, page, section, *navigation, group, raw)
                     entries[identity] = dict(feature=feature, page=page, section=section, label=label, raw=raw,
@@ -390,7 +421,7 @@ def collect(sources: list[Source]):
             if target.source.path.startswith(("src/Features/", "src/Menu/")) or target.owner in ("Menu",):
                 env = environment.copy() if target.name.startswith(function.name + "::") else {}
                 env.update({p: v for p, v in zip(target.params, values) if v is not None})
-                walk(target, feature, page, active_section, navigation, env)
+                walk(target, feature, page, active_section, navigation, env, active_group)
 
     for f in functions:
         if f.name.endswith("::DrawSettings") and f.owner in features:

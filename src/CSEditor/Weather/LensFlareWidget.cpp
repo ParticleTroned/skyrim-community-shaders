@@ -24,6 +24,7 @@ void LensFlareWidget::DrawWidget()
 		bool changed = false;
 		auto drawSection = [&](const char* settingId, const char* sectionLabel, float& value) {
 			DrawSearchSectionIfMatches(settingId, [&](const char* label) {
+				MenuUI::SectionPanelScope sectionPanels;
 				MenuUI::SectionHeading(sectionLabel);
 				if (WeatherUtils::DrawSliderFloat(label, value, 0.0f, 1.0f))
 					changed = true;

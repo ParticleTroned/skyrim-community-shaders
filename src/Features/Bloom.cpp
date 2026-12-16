@@ -104,9 +104,13 @@ void Bloom::DrawProfileControls(Profile& a_profile, PresetSlots& a_presets)
 bool Bloom::DrawAdvancedProfileSettings(Profile& a_profile)
 {
 	bool changed = false;
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Bloom shape and colour");
-	changed |= Util::Widgets::SliderFloat("Halo Radius", &a_profile.HaloRadius, 0.0f, kHaloRadiusMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-	DrawTooltip("Width of the added halo. Requires Halo Spread above 0.");
+	{
+		const auto disabled = Util::DisableGuard(a_profile.HaloSpread <= 0.0f);
+		changed |= Util::Widgets::SliderFloat("Halo Radius", &a_profile.HaloRadius, 0.0f, kHaloRadiusMax, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+		DrawTooltip("Width of the added halo. Requires Halo Spread above 0.");
+	}
 	changed |= Util::Widgets::SliderFloat("Halo Spread", &a_profile.HaloSpread, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 	DrawTooltip("0 keeps the original shape; 1 uses the width set by Halo Radius.");
 	changed |= Util::Widgets::SliderFloat("Bloom Saturation", &a_profile.BloomSaturation, 0.0f, kBloomSaturationMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);

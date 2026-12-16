@@ -911,6 +911,7 @@ void NeuralRenderingFeature::DrawColourSettings(bool a_diagnosticsOnly)
 		changed |= Util::Widgets::Checkbox("Enable colour processing", &config.settings.enabled);
 		if (auto tooltip = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted("Applies your colour choices below. Off keeps NR on and uses its original colours.");
+		const auto colourDisabled = Util::DisableGuard(!config.settings.enabled);
 		const std::array<MenuUI::Choice, 4> colourModes{ { { "original", "Original", "Use the model's colours", "Keeps the colours produced by NR without correcting them to match the game." },
 			{ "managed", "Managed (experimental)", "Session calibration", "Tests an alternative colour correction. Adjustments last only for this game session." },
 			{ "preserve", "Preserve source", "Keep the game's lighting", "Keeps the game's colours while adding NR detail. Use the sliders below to control the changes." },
@@ -1005,6 +1006,7 @@ void NeuralRenderingFeature::DrawColourSettings(bool a_diagnosticsOnly)
 			ImGui::TextUnformatted("Show/hide the edit while inference runs for matched-scene comparisons. Use the main NR switch to measure NR-off cost.");
 			ImGui::TextWrapped("Save Settings stores colour mode and sliders. Experiments are session-only. Defaults: Apply neural edit on; capture, samples and bypass off; Identity input transform.");
 		}
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Exposure and assessment", "Capture HDR AvgTex.y/x and frame gamma from the matching source frame. If capture arrives after early NR, evidence is unavailable; no previous-frame substitution. This does not establish NR's expected colour space.");
 		changed |= Util::Widgets::Checkbox("Capture engine HDR exposure", &config.experiments.captureEngineExposure);
 		if (auto tooltip = Util::HoverTooltipWrapper())
@@ -1070,6 +1072,7 @@ void NeuralRenderingFeature::DrawColourSettings(bool a_diagnosticsOnly)
 		}
 		if (auto tooltip = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted("Reset session-only colour experiments, calibration, captures and bypasses. Keep saved colour mode and preservation sliders.");
+		MenuUI::SectionPanelScope::CloseCurrent();
 		if (ImGui::TreeNode("Colour diagnostics")) {
 			const auto text = StatusJson().dump(2);
 			ImGui::TextUnformatted(text.c_str());

@@ -2073,6 +2073,7 @@ void ScreenshotFeature::DrawSettings()
 
 void ScreenshotFeature::DrawCaptureSourceSettings()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Capture source", "Capture and save run asynchronously. VR captures use accepted OpenVR eye submissions before compositor distortion. SDR/VR use the selected lossless format. Desktop FP16 scenes are Reinhard-tonemapped to SDR; HDR PNG metadata is not written.");
 	auto& menu = *globals::menu;
 	Util::InputComboWidget("Screenshot Key:", menu.GetSettings().ScreenshotKey, menu.settingScreenshotKey, "Change##Screenshot",
@@ -2129,6 +2130,7 @@ void ScreenshotFeature::DrawCaptureSourceSettings()
 void ScreenshotFeature::DrawOutputSettings()
 {
 	static MenuUI::ActionFeedback folderFeedback;
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Output");
 
 	Util::Widgets::Checkbox("Copy saved file to clipboard", &copyToClipboard);
@@ -2179,6 +2181,7 @@ void ScreenshotFeature::DrawOutputSettings()
 
 void ScreenshotFeature::DrawFramingSettings()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Framing and crop");
 	const bool usesFixedEyeFraming = globals::game::isVR && IsFramedCapture(vrCaptureSource);
 	if (usesFixedEyeFraming) {
@@ -2259,6 +2262,7 @@ void ScreenshotFeature::DrawSequenceSettings()
 		}
 	}
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Lossless Frame Sequence", "Save a timed sequence of lossless images. Video composition and audio are not included.");
 	int sequenceFrames = static_cast<int>(sequenceDefaults.frameCount);
 	if (Util::Widgets::SliderInt("Frames", &sequenceFrames, 1, 10000))

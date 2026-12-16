@@ -45,6 +45,7 @@ void TerrainShadows::DrawSettings()
 												});
 
 	if (page.Is("appearance")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Landscape shadows");
 		MenuUI::DetailText("Hills and mountains block directional light, casting broad shadows over the landscape. The shadows move as the scene's light direction changes.");
 		MenuUI::SectionHeading("Where it works");

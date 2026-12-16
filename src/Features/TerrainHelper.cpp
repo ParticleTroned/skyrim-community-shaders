@@ -45,6 +45,7 @@ void TerrainHelper::DrawSettings()
 	if (!page.Is("appearance"))
 		return;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Terrain texture depth");
 	MenuUI::DetailText("Lets compatible landscape textures supply height detail, so ground such as stones and soil can appear raised or recessed as you move.");
 	MenuUI::SectionHeading("Requirements");

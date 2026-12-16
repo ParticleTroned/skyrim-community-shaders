@@ -187,6 +187,10 @@ namespace Util
 
 namespace MenuUI
 {
+	struct SectionPanelScope
+	{
+		~SectionPanelScope() {}
+	};
 	void SectionHeading(const char* label) { ImGui::SeparatorText(label); }
 }
 #include "vr_depth_culling_settings_ui_under_test.h"
@@ -272,6 +276,15 @@ namespace
 		LocationContext::interior = true;
 		vr.UpdateDepthBufferCulling();
 		Require(!vr.nativeEnabled && vr.nativeExtent == 42.0f, "Interior retained exterior engine values");
+
+		BeginFrame(false);
+		checkboxEdits["/DepthTest/Exterior"] = false;
+		radioClick = "Legacy";
+		Draw(vr);
+		Require(controls[4].disabled && controls[5].disabled && !vr.settings.DepthCullingLegacyMode,
+			"Culling methods must reject edits when both locations are disabled");
+		Require(!controls[0].disabled && !controls[2].disabled,
+			"Disabled culling must leave its activation controls available");
 	}
 
 	void TestMethodSelectionIndependentOfLogging()

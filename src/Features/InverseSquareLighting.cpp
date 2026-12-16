@@ -62,6 +62,7 @@ void InverseSquareLighting::DrawSettings()
 	if (!page.Is("appearance"))
 		return;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Nearby light falloff");
 	MenuUI::DetailText("Compatible lights are brightest near their source and dim rapidly with distance. Their reach follows their intensity, with a smooth fade at the outer edge.");
 	MenuUI::SectionHeading("Which lights change");

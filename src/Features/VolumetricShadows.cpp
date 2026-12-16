@@ -445,6 +445,7 @@ void VolumetricShadows::DrawSettings()
 												   });
 
 	if (page.Is("appearance")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Shadows in atmosphere and water");
 		MenuUI::DetailText("Carries directional shadows into supported light shafts, water and transparent effects. Areas behind obstacles stay shaded, helping these effects match the surrounding scene.");
 		MenuUI::SectionHeading("When it applies");

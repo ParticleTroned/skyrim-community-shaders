@@ -41,6 +41,7 @@ void ExtendedMaterials::DrawParallaxStrength()
 
 void ExtendedMaterials::DrawTerrainShadowFix()
 {
+	const auto shadowsDisabled = Util::DisableGuard(!settings.EnableShadows || settings.ParallaxStrength <= 0.0f);
 	Util::UIntCheckbox("Improved terrain parallax shadows", settings.EnableTerrainShadowFix);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::TextUnformatted("Correct terrain shadow depth and use up to four sun-shadow samples according to quality. May increase GPU time. Off preserves the single-sample terrain shadows. Requires parallax shadows.");

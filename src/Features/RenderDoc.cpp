@@ -157,6 +157,7 @@ void RenderDoc::DrawSettings()
 	const auto showFeedback = SKSE::stl::scope_exit([&] { feedback.Draw(); });
 	{
 		SettingsTabRenderer::RenderCaptureShortcuts();
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Capture Settings", "DLSS/NR outputs are captured at opaque boundaries. CSX passes replay normally; edits do not propagate through vendor inference, and inference internals/timing are unavailable.");
 		const auto disabled = Util::DisableGuard(!captureReady);
 
@@ -212,6 +213,7 @@ void RenderDoc::DrawSettings()
 	}
 
 	{
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Storage");
 		if (ImGui::Button("Open Capture Directory")) {
 			// Open the directory where captures are saved

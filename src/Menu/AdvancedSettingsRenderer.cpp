@@ -97,9 +97,11 @@ void AdvancedSettingsRenderer::RenderShaderCacheStatus()
 	}
 	if (Util::ShaderCachePack::RequiresInstallationRepair(installationIssue)) {
 		if (installationIssue == InstallationIssue::InvalidPack) {
+			MenuUI::SectionPanelScope nestedSectionPanels;
 			MenuUI::SectionHeading("Shader Cache Unavailable");
 			Util::Text::WrappedWarning("CSX could not validate or open the installed shader cache.");
 		} else {
+			MenuUI::SectionPanelScope nestedSectionPanels;
 			MenuUI::SectionHeading("Wrong Shader Cache Installed");
 			Util::Text::WrappedWarning(installationIssue == InstallationIssue::FlatCacheInVR ?
 										   "This shader cache was built for Skyrim SE/AE, but you are running Skyrim VR." :
@@ -133,6 +135,7 @@ void AdvancedSettingsRenderer::RenderShaderCacheStatus()
 	const bool cacheHeld = rollback.flags.diskCacheHeld && !featureSetChanged && !revertPending;
 	const bool featureChangeHeld = rollback.flags.diskCacheHeld && featureSetChanged && !featureSetCacheBackedUp;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Shader Cache Changes");
 
 	if (revertPending) {
@@ -235,6 +238,7 @@ void AdvancedSettingsRenderer::RenderShaderCompileFlags()
 {
 	auto shaderCache = globals::shaderCache;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Compile Flags");
 
 	// Keep drafts private until application; a hidden field abandons its draft.
@@ -294,6 +298,7 @@ void AdvancedSettingsRenderer::RenderShaderThreading()
 {
 	auto shaderCache = globals::shaderCache;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Threading");
 
 	// Pool capacity enforces the same CPU headroom for both compilation modes.
@@ -341,6 +346,7 @@ void AdvancedSettingsRenderer::RenderShaderCacheControls()
 {
 	auto shaderCache = globals::shaderCache;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Cache & File Watcher");
 	SettingsTabRenderer::RenderShaderCacheActions();
 
@@ -377,6 +383,7 @@ void AdvancedSettingsRenderer::RenderShaderReplacementTable()
 {
 	auto state = globals::state;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Replace Original Shaders");
 	ImGui::BeginDisabled(globals::features::reverseZ.IsActive());
 	const SKSE::stl::scope_exit restoreDisabled([]() noexcept { ImGui::EndDisabled(); });
@@ -652,6 +659,7 @@ void AdvancedSettingsRenderer::RenderDiagnosticsSection()
 
 void AdvancedSettingsRenderer::RenderCompileTraceExport()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Compile Trace Export");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
 		ImGui::Text("Writes every compiled task from the current build to Chrome Trace JSON.");
@@ -692,6 +700,7 @@ void AdvancedSettingsRenderer::RenderCompileTraceExport()
 
 void AdvancedSettingsRenderer::RenderLoggingControls()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Logging");
 
 	// Log Level selection. Resync from state every frame so external changes
@@ -737,6 +746,7 @@ void AdvancedSettingsRenderer::RenderLoggingControls()
 
 void AdvancedSettingsRenderer::RenderRuntimeDebugControls()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Runtime Debug");
 
 	// Frame annotations toggle
@@ -755,6 +765,7 @@ void AdvancedSettingsRenderer::RenderRuntimeDebugControls()
 #endif
 
 	// Debug addresses section
+	MenuUI::SectionPanelScope::CloseCurrent();
 	if (ImGui::TreeNodeEx("Addresses")) {
 		auto Renderer = globals::game::renderer;
 		auto BSShaderAccumulator = *globals::game::currentAccumulator.get();
@@ -770,6 +781,7 @@ void AdvancedSettingsRenderer::RenderShaderBlockingPanel()
 {
 	auto shaderCache = globals::shaderCache;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Shader Blocking");
 
 	// Show blocked shader status as a regular section
@@ -893,6 +905,7 @@ void AdvancedSettingsRenderer::RenderShaderBlockingPanel()
 	// "Shader Blocking", so a nested CollapsingHeader was redundant noise.
 	{
 		ImGui::Spacing();
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading("Active Shaders (Used Recently)");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::Text(

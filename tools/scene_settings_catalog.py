@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # Drawing entry points retain their feature's serialized ownership even when hosted on another page.
-DRAW_METHOD_NAMES = ("DrawSettings", "DrawDebugSection", "DrawSurfaceSettings")
+DRAW_METHOD_NAMES = ("DrawSettings", "DrawDebugSection", "DrawSurfaceSettings", "DrawShoreSettings")
 
 
 # Struct types that are debug state, never scene-controllable. Anything else non-primitive in a

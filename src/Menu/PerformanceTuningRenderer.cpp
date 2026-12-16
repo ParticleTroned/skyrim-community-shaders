@@ -2,6 +2,7 @@
 #include "BuildProvenance.h"
 #include "Menu/FeatureListRenderer.h"
 #include "Menu/LiveTimingFeedback.h"
+#include "Menu/SettingsActions.h"
 #include "Menu/SettingsPage.h"
 #include "Menu/SettingsSearch.h"
 #include "PerformanceFpsVR.h"
@@ -2279,7 +2280,10 @@ namespace
 	}
 
 	constexpr std::array<const char*, 4> timingLabels{ "FPS", "Frame", "GPU", "CPU" };
-	constexpr std::array<const char*, 2> timingValueSlots{ "0000.0", "0000.00" };
+	constexpr std::array<const char*, 2> timingValueSlots{ "999.9", "99.9" };
+	constexpr float timingLabelGapScale = .4f;
+	constexpr float timingUnitGapScale = .22f;
+	constexpr float timingGroupGapScale = 1.5f;
 
 	struct InlineTimingLayout
 	{
@@ -2294,10 +2298,10 @@ namespace
 	InlineTimingLayout LayoutInlineTimings(float available)
 	{
 		InlineTimingLayout layout;
-		const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
-		const float groupGap = ImGui::GetFontSize();
+		const float gap = ImGui::GetFontSize() * timingLabelGapScale;
+		const float groupGap = ImGui::GetFontSize() * timingGroupGapScale;
 		const float lineHeight = ImGui::GetTextLineHeight();
-		const float unitWidth = gap + ImGui::CalcTextSize("ms").x;
+		const float unitWidth = ImGui::GetFontSize() * timingUnitGapScale + ImGui::CalcTextSize("ms").x;
 		std::array<float, 4> widths{};
 		float fullWidth = groupGap * 3;
 		float stackedWidth = 0;
@@ -2311,7 +2315,7 @@ namespace
 			numberWidth = std::max({ numberWidth, labelWidth, valueWidth });
 		}
 		if (fullWidth > available) {
-			// Wrapped rows share label, number and unit columns, including the unitless FPS value.
+			// Wrapped rows retain stable group widths as the timing values change.
 			widths[0] += unitWidth;
 			widths[0] = widths[2] = std::max(widths[0], widths[2]);
 			widths[1] = widths[3] = std::max(widths[1], widths[3]);
@@ -2344,25 +2348,32 @@ namespace
 	{
 		valid = valid && std::isfinite(value) && value >= 0.0f;
 		const auto start = ImGui::GetCursorScreenPos();
-		const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
-		const float unitWidth = layout.unitsBelow || (index == 0 && layout.columns == 4) ? 0 : gap + ImGui::CalcTextSize("ms").x;
+		const float font = ImGui::GetFontSize();
+		const float gap = font * timingLabelGapScale;
+		const float unitGap = font * timingUnitGapScale;
 		ImGui::BeginGroup();
 		const SKSE::stl::scope_exit endGroup([] { ImGui::EndGroup(); });
 		ImGui::TextColored(Util::Color::SecondaryText(), "%s", timingLabels[index]);
 		if (!layout.stacked)
 			ImGui::SameLine(0, gap);
 		char text[64];
-		std::snprintf(text, sizeof(text), valid ? (index == 0 ? "%.1f" : "%.2f") : "--", value);
+		std::snprintf(text, sizeof(text), valid ? "%.1f" : "--", value);
 		if (valid && index == 0 && std::strlen(text) > std::strlen(timingValueSlots[0]))
 			std::snprintf(text, sizeof(text), "%.0e", value);
-		ImGui::SetCursorScreenPos({ start.x + layout.sizes[index].x - unitWidth - ImGui::CalcTextSize(text).x,
-			ImGui::GetCursorScreenPos().y });
-		ImGui::TextColored(valid ? Util::Color::PerformanceDelta(direction) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", text);
+		if (layout.stacked)
+			ImGui::SetCursorScreenPos({ start.x, ImGui::GetCursorScreenPos().y });
+		const float valueWidth = std::min(layout.sizes[index].x, ImGui::CalcTextSize(timingValueSlots[index != 0]).x);
+		const float valueScale = std::min(1.0f, valueWidth / std::max(1.0f, ImGui::CalcTextSize(text).x));
+		{
+			ImGui::PushFont(ImGui::GetFont(), ImGui::GetStyle().FontSizeBase * valueScale);
+			const SKSE::stl::scope_exit restoreFont([] { ImGui::PopFont(); });
+			ImGui::TextColored(valid ? Util::Color::PerformanceDelta(direction) : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), "%s", text);
+		}
 		if (index != 0) {
 			if (layout.unitsBelow)
-				ImGui::SetCursorScreenPos({ start.x + layout.sizes[index].x - ImGui::CalcTextSize("ms").x, ImGui::GetCursorScreenPos().y });
+				ImGui::SetCursorScreenPos({ start.x, ImGui::GetCursorScreenPos().y });
 			else
-				ImGui::SameLine(0, gap);
+				ImGui::SameLine(0, unitGap);
 			ImGui::TextColored(Util::Color::SecondaryText(), "ms");
 		}
 	}
@@ -2610,6 +2621,7 @@ namespace
 			feature->loaded && feature->SupportsPerformanceCostMeasurement() &&
 			feature->IsPerformanceCostMeasurementEnabled() && feature->IsPerformanceCostMeasurementReady() && !blockReason &&
 			GetFeatureCostStartError(currentTime) == nullptr;
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Measurement");
 		if (RenderMeasureButton(canStartMeasurement))
 			StartFeatureCostMeasurement(feature, state, currentTime);
@@ -2859,10 +2871,8 @@ namespace
 		};
 		if (!feature || !feature->loaded || !feature->SupportsPerformanceProfileToggle())
 			return reject("This feature is unavailable for runtime toggling.");
-		if (PerformanceTuningRenderer::BlocksSettingsInteraction())
-			return reject("Finish the active measurement before changing feature settings.");
-		if (Util::IsRuntimeToggleBlocked(globals::state))
-			return reject("Load a game and finish loading or saving before changing feature settings.");
+		if (const auto* reason = MenuUI::GetFeatureMutationBlockReason(feature))
+			return reject(reason);
 		if (const auto* reason = GetFeatureToggleBlockReason(feature))
 			return reject(reason);
 		if (feature->IsPerformanceToggleEnabled() == enabled)
@@ -3485,10 +3495,10 @@ void PerformanceTuningRenderer::RenderFeatureEnabledControl(Feature* a_feature, 
 {
 	const bool supported = a_feature->SupportsPerformanceCostMeasurement();
 	bool enabled = supported ? a_feature->IsPerformanceToggleEnabled() : a_feature->loaded;
-	const auto* reason = GetFeatureToggleBlockReason(a_feature);
-	const bool busy = BlocksSettingsInteraction();
+	const auto* mutationReason = MenuUI::GetFeatureMutationBlockReason(a_feature);
+	const auto* reason = mutationReason ? mutationReason : GetFeatureToggleBlockReason(a_feature);
 	{
-		auto guard = Util::DisableGuard(!a_feature->loaded || !supported || reason || busy);
+		auto guard = Util::DisableGuard(!a_feature->loaded || !supported || reason);
 		if (Util::Widgets::Checkbox("Enabled", &enabled)) {
 			const bool applied = SetRuntimeFeatureEnabled(a_feature, enabled);
 			if (applied)
@@ -3499,10 +3509,9 @@ void PerformanceTuningRenderer::RenderFeatureEnabledControl(Feature* a_feature, 
 	const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled);
 	if (!hovered)
 		return;
-	const char* tooltip = reason ? reason : busy           ? "Wait for the current measurement to finish." :
-	                                    !a_feature->loaded ? "Enable this feature in Settings > Startup, save settings and restart." :
-	                                    !supported         ? "Change startup in Settings > Startup, save settings and restart to enable or disable this feature." :
-	                                                         a_tooltip;
+	const char* tooltip = reason ? reason : !a_feature->loaded ? "Enable this feature in Settings > Startup, save settings and restart." :
+	                                    !supported             ? "Change startup in Settings > Startup, save settings and restart to enable or disable this feature." :
+	                                                             a_tooltip;
 	std::string featureHelp;
 	if (!tooltip) {
 		featureHelp = a_feature->GetFeatureSummary().first;
@@ -3522,6 +3531,7 @@ namespace
 	{
 		RenderTopPerformanceCounters();
 		RenderMeasurementStatus(g_quickScan.controller.Active());
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Quick scan", "Instrumented CPU/GPU self times, not on/off savings. Existing on/off comparisons are unchanged. Keep the scene still. The menu closes; CSX waits three seconds, then captures 300 frames for all instrumented features.");
 		{
 			auto disabled = Util::DisableGuard(PerformanceTuningRenderer::HasActiveMeasurements() || MenuUI::ProfilerRecordingUI::HasPendingStart() || MenuUI::PerformanceResultsPage::GetStore().Busy());
@@ -3649,6 +3659,7 @@ namespace
 		const bool anyEnabled = std::ranges::any_of(features, [](Feature* feature) {
 			return feature->IsPerformanceCostMeasurementEnabled() && !GetFeatureToggleBlockReason(feature);
 		});
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Measurement");
 		if (RenderMeasureButton(GetFeatureCostStartError(ImGui::GetTime()) == nullptr && anyEnabled)) {
 			const char* error = StartFeatureCostBatch(false);

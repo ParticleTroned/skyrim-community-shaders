@@ -209,6 +209,7 @@ void CellLightingWidget::DrawWidget()
 				BeginScrollableContent("##DALCScroll");
 
 				if (MatchesAnySearch({ CellLightingSetting::kSpecular, CellLightingSetting::kFresnelPower })) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Directional Ambient Lighting (DALC)");
 					changed |= drawInherited(settings.inheritAmbientColor, [&]() {
 						return WeatherUtils::DrawColorEdit(CellLightingSetting::kSpecular, settings.directionalSpecular);
@@ -220,6 +221,7 @@ void CellLightingWidget::DrawWidget()
 
 				if (MatchesAnySearch({ CellLightingSetting::kXPlus, CellLightingSetting::kXMinus, CellLightingSetting::kYPlus,
 						CellLightingSetting::kYMinus, CellLightingSetting::kZPlus, CellLightingSetting::kZMinus })) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Directional Colors");
 					changed |= drawInherited(settings.inheritAmbientColor, [&]() {
 						return WeatherUtils::DrawColorEdit(CellLightingSetting::kXPlus, settings.directionalXPlus);
@@ -247,6 +249,7 @@ void CellLightingWidget::DrawWidget()
 
 			if (ImGui::BeginTabItem(CellLightingTab::kInheritance, nullptr, inheritFlags)) {
 				BeginScrollableContent("##InheritanceScroll");
+				MenuUI::SectionPanelScope sectionPanels;
 				MenuUI::SectionHeading("Inherited properties", "These flags control which lighting properties are inherited from the cell's lighting template.");
 				changed |= WeatherUtils::DrawCheckbox(CellLightingSetting::kInheritAmbientColor, settings.inheritAmbientColor);
 				changed |= WeatherUtils::DrawCheckbox(CellLightingSetting::kInheritDirectionalColor, settings.inheritDirectionalColor);
@@ -259,6 +262,7 @@ void CellLightingWidget::DrawWidget()
 				changed |= WeatherUtils::DrawCheckbox(CellLightingSetting::kInheritFogPower, settings.inheritFogPower);
 				changed |= WeatherUtils::DrawCheckbox(CellLightingSetting::kInheritFogMaxClamp, settings.inheritFogMax);
 				changed |= WeatherUtils::DrawCheckbox(CellLightingSetting::kInheritLightFadeDistances, settings.inheritLightFadeDistances);
+				MenuUI::SectionPanelScope::CloseCurrent();
 				EndScrollableContent();
 				ImGui::EndTabItem();
 			}

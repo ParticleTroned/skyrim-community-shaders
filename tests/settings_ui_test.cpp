@@ -25,6 +25,7 @@
 #include "Utils/FeatureProfiling.h"
 #include "Utils/NumericEntry.h"
 #include "Utils/ReportPaths.h"
+#include "Utils/RuntimeToggle.h"
 #include "Utils/StringUtils.h"
 #include "Utils/UIPreferences.h"
 #include "Utils/UISmoothing.h"
@@ -74,6 +75,8 @@ struct Feature
 	bool supportsMeasurement = true;
 	bool loaded = true;
 	bool hasSettings = true;
+	bool settingsEnabled = true;
+	bool AreSettingsEnabled() const { return settingsEnabled; }
 	nlohmann::json settings = { { "Enabled", true } };
 	std::string GetName() const { return name; }
 	bool HasFeatureSettings() const { return hasSettings; }
@@ -235,6 +238,9 @@ namespace globals
 		bool IsFeatureDisabled(const std::string&) const { return startupDisabled; }
 		void Load() { ++loads; }
 		bool IsPersistentMutationBlocked() const { return blocked; }
+		bool IsSaveLoadSafeModeActive() const { return blocked; }
+		bool IsEngineSaveLoadActivityActive() const { return blocked; }
+		bool isLoadingMenuOpen = false, pendingPostLoadRuntimeReset = false;
 		bool IsDeveloperMode() const { return developerMode; }
 		static std::filesystem::path GetConfigPath(ConfigMode) { return "SettingsDefault.json"; }
 		void SaveToJson(nlohmann::json& value, bool)
@@ -1337,59 +1343,178 @@ int main()
 		}
 
 		{
-			float dividerPanelWidth = 840, dividerFontSize = 13, scrollOffset = 0;
-			std::vector<ImRect> visibleDividers;
-			const auto drawDividers = [&] {
-				visibleDividers.clear();
-				ImGui::PushFont(ImGui::GetFont(), dividerFontSize);
+			float panelWidth = 840, fontSize = 13, scrollOffset = 0;
+			int visiblePanels = 0;
+			const auto drawPanels = [&] {
+				visiblePanels = 0;
+				ImGui::PushFont(ImGui::GetFont(), fontSize);
 				ImGui::SetNextWindowScroll({ 0, scrollOffset });
-				ImGui::BeginChild("ScrollingHeadings", { dividerPanelWidth, 350 });
+				ImGui::BeginChild("ScrollingHeadings", { panelWidth, 350 });
 				{
 					MenuUI::DetailGrid grid("HeadingProfiles", 2, ImGui::GetFontSize() * 32);
 					for (int heading = 0; heading < 12; ++heading) {
 						grid.Next();
+						auto* window = ImGui::GetCurrentWindow();
 						auto* draw = ImGui::GetWindowDrawList();
 						const int firstVertex = draw->VtxBuffer.Size;
-						MenuUI::SectionHeading(heading % 2 ? "Humanoid Skin (Female)" : "Humanoid Skin (Male)");
-						const ImRect bounds{ ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
-						const auto clip = ImGui::GetCurrentWindow()->ClipRect;
-						if (bounds.Min.y >= clip.Min.y && bounds.Max.y <= clip.Max.y && bounds.Min.x < clip.Max.x && bounds.Max.x > clip.Min.x) {
-							int dividers = 0;
-							for (int index = firstVertex; index + 3 < draw->VtxBuffer.Size; index += 4) {
-								ImRect quad(draw->VtxBuffer[index].pos, draw->VtxBuffer[index].pos);
-								for (int corner = 1; corner < 4; ++corner)
-									quad.Add(draw->VtxBuffer[index + corner].pos);
-								if (quad.GetWidth() > 100 && quad.GetHeight() < dividerFontSize) {
-									visibleDividers.push_back(quad);
-									++dividers;
-								}
-							}
-							require(dividers == 1, "every fully visible section heading retains exactly one divider while scrolling");
+						const float workRight = window->WorkRect.Max.x;
+						const int groupDepth = GImGui->GroupStack.Size;
+						auto background = ImLerp(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg), ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), MenuUI::SectionPanelStyle::AccentMix);
+						background.w = MenuUI::SectionPanelStyle::Opacity;
+						const ImU32 color = ImGui::GetColorU32(background);
+						ImRect title, control;
+						{
+							MenuUI::SectionPanelScope panels;
+							MenuUI::SectionHeading(heading % 2 ? "Humanoid Skin (Female)" : "Humanoid Skin (Male)");
+							title = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+							ImGui::Dummy({ 0, 100 });
+							control = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
 						}
-						ImGui::Dummy({ 0, 100 });
+						require(window->WorkRect.Max.x == workRight && GImGui->GroupStack.Size == groupDepth,
+							"section panels restore content width and group state before the next column");
+						ImRect surface{ { FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX } };
+						for (int index = firstVertex; index < draw->VtxBuffer.Size; ++index)
+							if (draw->VtxBuffer[index].col == color)
+								surface.Add(draw->VtxBuffer[index].pos);
+						require(surface.GetWidth() > 0 && surface.Min.x < title.Min.x && surface.Max.y > control.Max.y,
+							"a padded section surface encloses its heading and all following controls");
+						if (window->ClipRect.Overlaps(title))
+							++visiblePanels;
 					}
 				}
 				ImGui::EndChild();
 				ImGui::PopFont();
 			};
-			for (const float panelWidth : { 360.0f, 840.0f })
-				for (const float fontSize : { 13.0f, 22.0f, 32.0f }) {
-					dividerPanelWidth = panelWidth;
-					dividerFontSize = fontSize;
+			for (const float caseWidth : { 360.0f, 840.0f })
+				for (const float font : { 13.0f, 22.0f, 32.0f }) {
+					panelWidth = caseWidth;
+					fontSize = font;
 					for (const float offset : { 0.0f, 1.0f, 17.25f, 71.5f, 132.75f, 240.0f }) {
 						scrollOffset = offset;
-						frame(drawDividers);
-						frame(drawDividers);
-						require(!visibleDividers.empty(), "scrolling fixture must exercise visible headings");
-						for (const auto& line : visibleDividers)
-							for (const float scale : { .5f, .75f, 1.0f, 1.5f })
-								for (const float phase : { 0.0f, .25f, .5f, .75f }) {
-									const float top = line.Min.y * scale + phase, bottom = line.Max.y * scale + phase;
-									const float firstPixelCentre = std::ceil(top - .5f) + .5f;
-									require(firstPixelCentre < bottom, "section dividers must survive desktop downscaling at every scrolling pixel phase");
-								}
+						frame(drawPanels);
+						frame(drawPanels);
+						require(visiblePanels > 0, "scrolling fixture must exercise visible panels");
 					}
 				}
+		}
+
+		{
+			bool panelToggle = false, returnEarly = false;
+			ImRect toggleBounds;
+			const auto drawPanelControls = [&] {
+				auto* window = ImGui::GetCurrentWindow();
+				const float workRight = window->WorkRect.Max.x;
+				const ImGuiID toggleId = ImGui::GetID("Panel toggle");
+				{
+					MenuUI::SectionPanelScope panels;
+					MenuUI::SectionHeading("Interactive section");
+					require(ImGui::GetItemRectSize().y > ImGui::GetTextLineHeight(), "section titles have a stronger type hierarchy than control labels");
+					ImGui::Checkbox("Panel toggle", &panelToggle);
+					toggleBounds = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+					require(ImGui::GetItemID() == toggleId, "panel decoration preserves control identity");
+					{
+						MenuUI::SectionPanelScope nested;
+						MenuUI::SectionHeading("Related controls");
+						ImGui::TextUnformatted("Helper sections form separate flat panels.");
+					}
+					MenuUI::SectionPanelScope::CloseCurrent();
+					MenuUI::DetailGrid columns("PanelBoundaryColumns", 2, 200);
+					for (int column = 0; column < 2; ++column) {
+						columns.Next();
+						MenuUI::SectionHeading(column ? "Second column" : "First column");
+						ImGui::TextUnformatted("Column-local controls");
+						if (returnEarly)
+							return;
+					}
+				}
+				require(window->WorkRect.Max.x == workRight, "panels restore layout after column transitions");
+			};
+			frame(drawPanelControls);
+			frame(drawPanelControls);
+			click(toggleBounds.GetCenter(), drawPanelControls);
+			require(panelToggle, "controls remain clickable inside their panel padding");
+			returnEarly = true;
+			frame(drawPanelControls);
+		}
+
+		{
+			ImRect firstControl, secondControl, tableControl, childControl;
+			const auto drawPanelBoundaries = [&] {
+				auto* window = ImGui::GetCurrentWindow();
+				const auto work = window->WorkRect;
+				const int groups = GImGui->GroupStack.Size;
+				{
+					MenuUI::SectionPanelScope outer;
+					MenuUI::SectionHeading("First section");
+					ImGui::TextUnformatted("First control");
+					firstControl = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+					const auto* draw = ImGui::GetWindowDrawList();
+					const int beforeHandoff = draw->VtxBuffer.Size;
+					{
+						MenuUI::SectionPanelScope helper;
+						MenuUI::SectionHeading("Second section");
+						require(draw->VtxBuffer[beforeHandoff].pos.y <= firstControl.Min.y,
+							"a helper heading finishes the preceding surface before drawing its own heading");
+						ImGui::TextUnformatted("Second control");
+						secondControl = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+						require(firstControl.Min.x == secondControl.Min.x && secondControl.Min.y > firstControl.Max.y,
+							"helper sections remain flat and do not accumulate indentation");
+					}
+					MenuUI::SectionHeading("Table section");
+					if (ImGui::BeginTable("PanelNestedTable", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders)) {
+						for (int column = 0; column < 2; ++column) {
+							ImGui::TableNextColumn();
+							const float left = ImGui::GetCursorScreenPos().x;
+							MenuUI::SectionPanelScope cell;
+							MenuUI::SectionHeading(column ? "Right" : "Left");
+							require(ImGui::GetItemRectMin().x == left, "nested table headings reuse the enclosing surface");
+							ImGui::TextUnformatted("Table control");
+							tableControl = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+						}
+						ImGui::EndTable();
+					}
+					MenuUI::SectionHeading("Legacy columns");
+					ImGui::Columns(2, "PanelLegacyColumns", false);
+					ImGui::TextUnformatted("Column one");
+					MenuUI::SectionPanelScope::CloseCurrent();
+					ImGui::NextColumn();
+					ImGui::TextUnformatted("Column two");
+					ImGui::Columns(1);
+					MenuUI::SectionHeading("Child section");
+					ImGui::BeginChild("PanelNestedChild", { 0, 100 });
+					{
+						MenuUI::SectionPanelScope child;
+						MenuUI::SectionHeading("Child controls");
+						ImGui::TextUnformatted("Child control");
+						childControl = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+						MenuUI::SectionPanelScope::CloseCurrent();
+						ImGui::EndChild();
+					}
+				}
+				require(window->WorkRect.Min.x == work.Min.x && window->WorkRect.Max.x == work.Max.x && GImGui->GroupStack.Size == groups,
+					"table, legacy columns, helper and child boundaries restore the owning layout");
+			};
+			frame(drawPanelBoundaries);
+			frame(drawPanelBoundaries);
+			for (const auto& bounds : { firstControl, secondControl, tableControl, childControl })
+				require(VisibleTextIndices(bounds) > 0, "panel draw-channel merging retains controls in every layout");
+		}
+		{
+			bool checkAllocations = false;
+			const auto drawRepeatedPanels = [&] {
+				const auto allocations = GImGui->DebugAllocInfo.TotalAllocCount;
+				for (int panel = 0; panel < 32; ++panel) {
+					MenuUI::SectionPanelScope scope;
+					MenuUI::SectionPanelScope::BeginSection();
+					ImGui::Dummy({ 10, 10 });
+				}
+				if (checkAllocations)
+					require(GImGui->DebugAllocInfo.TotalAllocCount == allocations, "steady-state panels reuse drawing buffers without per-section allocations");
+			};
+			for (int warmup = 0; warmup < 3; ++warmup)
+				frame(drawRepeatedPanels);
+			checkAllocations = true;
+			frame(drawRepeatedPanels);
 		}
 
 		{
@@ -2045,6 +2170,36 @@ int main()
 		MenuUI::SettingsPage::Select("TestPage", "overview");
 		frame(drawPage);
 		Feature feature{ "FeaturePage" };
+		{
+			bool callbackDisabled = false;
+			int callbacks = 0;
+			feature.settingsEnabled = false;
+			const auto drawDisabledFeature = [&] {
+				MenuUI::FeatureScope scope(&feature, [&] {
+					++callbacks;
+					require(!(GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled), "shared activation controls precede the feature dependency guard");
+					return callbackDisabled;
+				});
+				MenuUI::SettingsPage page("Ignored", { { "look", "Look", "Appearance" }, { "more", "More", "Additional settings" } });
+				const auto selected = MenuUI::SettingsPage::Selected("FeaturePage");
+				const bool settings = selected == "look" || selected == "more";
+				require(bool(GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled) == (callbackDisabled || (settings && !feature.settingsEnabled)),
+					"disabled features grey their settings while keeping navigation and tools available");
+			};
+			frame(drawDisabledFeature);
+			for (const char* section : { "overview", "look", "more", "performance", "profiling" }) {
+				require(MenuUI::SettingsPage::Navigate("FeaturePage", section), "disabled feature sections remain reachable");
+				const int before = callbacks;
+				frame(drawDisabledFeature);
+				require(callbacks == before + 1, "shared controls draw once per page");
+			}
+			callbackDisabled = true;
+			frame(drawDisabledFeature);
+			feature.settingsEnabled = true;
+			callbackDisabled = false;
+			MenuUI::SettingsPage::Select("FeaturePage", "look");
+			frame(drawDisabledFeature);
+		}
 		frame([&] { MenuUI::FeatureScope scope(&feature); MenuUI::SettingsPage page("Ignored", {{"look", "Look", "Appearance"}}); });
 		require(MenuUI::SettingsPage::Navigate("FeaturePage", "performance"), "performance tab retained");
 		require(MenuUI::SettingsPage::Selected("TestPage") == "overview", "pages keep independent navigation");
@@ -2054,8 +2209,9 @@ int main()
 			MenuUI::SettingsPage page("Ignored", { { "look", "Look", "Appearance" } });
 		};
 		globals::profiler = nullptr;
+		const int initialProfilingDraws = ProfilingRenderer::draws;
 		for (int i = 0; i < 3; ++i) frame(drawPerformance);
-		require(PerformanceTuningRenderer::draws > 0 && ProfilingRenderer::draws == 0, "measurement panel does not open profiling");
+		require(PerformanceTuningRenderer::draws > 0 && ProfilingRenderer::draws == initialProfilingDraws, "measurement panel does not open profiling");
 		require(PerformanceTuningRenderer::feature == "FeaturePage", "measurement receives the selected feature");
 		globals::profiler = &globals::profilerStorage;
 		MenuUI::SettingsPage::Select("FeaturePage", "overview");
@@ -4105,6 +4261,53 @@ int main()
 					};
 					frame(layout);
 					frame(layout);
+				}
+			}
+		}
+
+		{
+			for (const float counterFont : { 13.0f, 21.0f, 32.0f }) {
+				for (const auto& values : { std::array{ 106.1f, 9.43f, 8.48f, 4.42f },
+						 std::array{ 999.9f, 99.9f, 99.9f, 99.9f }, std::array{ 1.0f, 0.1f, 0.1f, 0.1f },
+						 std::array{ 1000.0f, 100.0f, 100.0f, 100.0f } }) {
+					const auto drawCounterGroups = [&] {
+						ImGui::PushFont(ImGui::GetFont(), counterFont);
+						ImGui::BeginChild("CounterGrouping", { 850, 200 });
+						const auto layout = LayoutInlineTimings(ImGui::GetContentRegionAvail().x);
+						require(layout.columns >= 2 && !layout.stacked, "compact timing groups fit side by side at the tested font sizes");
+						const auto origin = ImGui::GetCursorScreenPos();
+						ImGui::LogToBuffer();
+						for (std::size_t metric = 0; metric < values.size(); ++metric) {
+							const ImVec2 position{ origin.x + layout.positions[metric].x, origin.y + layout.positions[metric].y };
+							ImGui::SetCursorScreenPos(position);
+							auto* draw = ImGui::GetWindowDrawList();
+							const int firstVertex = draw->VtxBuffer.Size;
+							const float labelRight = position.x + ImGui::CalcTextSize(timingLabels[metric]).x;
+							const ImU32 valueColor = ImGui::GetColorU32(Util::Color::PerformanceDelta(-1));
+							RenderInlineTiming(metric, values[metric], true, -1, layout);
+							const auto groupRight = ImGui::GetItemRectMax().x;
+							ImRect number{ { FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX } };
+							for (int vertex = firstVertex; vertex < draw->VtxBuffer.Size; ++vertex)
+								if (draw->VtxBuffer[vertex].col == valueColor)
+									number.Add(draw->VtxBuffer[vertex].pos);
+							require(number.GetWidth() > 0 && number.Min.x - labelRight < counterFont * .75f,
+								"each timing value stays close to its own label, including short values");
+							require(groupRight <= position.x + layout.sizes[metric].x + 1,
+								"normal maximum and oversized readings remain inside their reserved metric group");
+							if (metric + 1 < values.size() && (metric + 1) % layout.columns != 0)
+								require(origin.x + layout.positions[metric + 1].x - groupRight >= counterFont * 1.4f,
+									"the gap between metrics is visibly larger than the label-to-value gap");
+						}
+						const std::string text = GImGui->LogBuffer.c_str();
+						ImGui::LogFinish();
+						if (values[1] == 9.43f)
+							require(text.find("9.4") != text.npos && text.find("9.43") == text.npos,
+								"compact header timings use one decimal place");
+						ImGui::EndChild();
+						ImGui::PopFont();
+					};
+					frame(drawCounterGroups);
+					frame(drawCounterGroups);
 				}
 			}
 		}

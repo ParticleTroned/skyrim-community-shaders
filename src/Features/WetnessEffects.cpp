@@ -296,6 +296,7 @@ void WetnessEffects::DrawSettings()
 
 	// Climate Preset Selection - Always visible at the top
 	if (page.Is("presets")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Climate Presets");
 
 		// Extract names for combo box
@@ -427,6 +428,7 @@ void WetnessEffects::DrawSettings()
 		}
 
 		if (page.Is("rain")) {
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Splashes");
 			const auto groupDisabled = Util::DisableGuard(settings.EnableSplashes == 0);
 			Util::Widgets::SliderFloat("Strength##Splashes", &settings.SplashesStrength, 0.f, 2.f, "%.2f");
@@ -440,6 +442,7 @@ void WetnessEffects::DrawSettings()
 		}
 
 		if (page.Is("rain")) {
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Ripples");
 			const auto groupDisabled = Util::DisableGuard(settings.EnableRipples == 0);
 			Util::Widgets::SliderFloat("Strength##Ripples", &settings.RippleStrength, 0.f, 2.f, "%.2f");
@@ -624,6 +627,7 @@ void WetnessEffects::DrawPerformanceSettings(bool a_advanced)
 		return;
 	}
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Rain Effects");
 	bool enableRaindrops = settings.EnableRaindropFx != 0;
 	if (Util::Widgets::Checkbox("Enable Raindrop Effects", &enableRaindrops))

@@ -485,7 +485,7 @@ void ScreenSpaceGI::DrawSettings()
 	}
 	if (page.Is("coverage") && !isVR) {
 		const bool reverseDepth = globals::features::reverseZ.IsActive();
-		auto guard = Util::DisableGuard(!settings.Enabled || reverseDepth);
+		auto guard = Util::DisableGuard(!IsEnabledRequested() || reverseDepth);
 		bool enabled = !reverseDepth && settings.EnableVanillaSSAO;
 		if (Util::Widgets::Checkbox("Vanilla SSAO", &enabled))
 			settings.EnableVanillaSSAO = enabled;
@@ -498,7 +498,7 @@ void ScreenSpaceGI::DrawSettings()
 		DrawOCUEffectFoveationSettings();
 
 	{
-		auto presetsAndQualityGuard = Util::DisableGuard(!settings.Enabled);
+		auto presetsAndQualityGuard = Util::DisableGuard(!IsEnabledRequested());
 
 		if (page.Is("preset")) {
 			MenuUI::FeaturePresets::Draw(*this, "SSGIPreset", [](std::string_view name) -> std::string_view {
@@ -509,6 +509,7 @@ void ScreenSpaceGI::DrawSettings()
 			DrawResourceStatus();
 		}
 		if (page.Is("coverage")) {
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Effects and coverage");
 
 			{
@@ -530,7 +531,7 @@ void ScreenSpaceGI::DrawSettings()
 			}
 
 			{
-				auto hqSpecGuard = Util::DisableGuard(!settings.Enabled || !settings.EnableGI);
+				auto hqSpecGuard = Util::DisableGuard(!IsEnabledRequested() || !settings.EnableGI);
 				recompileFlag |= Util::Widgets::Checkbox("(Experimental) HQ Specular IL", &settings.EnableExperimentalSpecularGI);
 				if (auto _tt = Util::HoverTooltipWrapper())
 					ImGui::Text("Uses more accurate reflections of bounced light. Off uses the normal reflection treatment. Experimental: may look grainy unless quality is raised, at extra cost.");
@@ -539,6 +540,7 @@ void ScreenSpaceGI::DrawSettings()
 			DrawResourceStatus();
 		}
 		if (page.Is("quality")) {
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Resolution and samples");
 
 			if (isVR) {
@@ -588,10 +590,11 @@ void ScreenSpaceGI::DrawSettings()
 
 	///////////////////////////////
 	if (page.Is("look")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Shadow appearance");
 
 		{
-			auto visualGuard = Util::DisableGuard(!settings.Enabled);
+			auto visualGuard = Util::DisableGuard(!IsEnabledRequested());
 
 			Util::Widgets::SliderFloat("AO Power", &settings.AOPower, 0.f, 6.f, "%.2f");
 			Util::AddTooltip("Strength of soft shadows around corners and contact points. Higher values darken them.");
@@ -656,12 +659,13 @@ void ScreenSpaceGI::DrawSettings()
 		///////////////////////////////
 	}
 	if (page.Is("look")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Indirect light (GI)", "These controls adjust bounced light. Enable indirect lighting in Coverage to use them.");
 		if (!settings.EnableGI && MenuUI::AvailabilityNotice("GI is off.", "Open Coverage"))
 			MenuUI::SettingsPage::Select("ScreenSpaceGI", "coverage");
 
 		{
-			auto visualILGuard = Util::DisableGuard(!settings.Enabled || !settings.EnableGI);
+			auto visualILGuard = Util::DisableGuard(!IsEnabledRequested() || !settings.EnableGI);
 
 			Util::Widgets::SliderFloat("IL Distance Compensation", &settings.GIDistanceCompensation, -5.0f, 5.0f, "%.1f");
 			if (auto _tt = Util::HoverTooltipWrapper())
@@ -675,10 +679,11 @@ void ScreenSpaceGI::DrawSettings()
 		///////////////////////////////
 	}
 	if (page.Is("smoothing")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Smoothing");
 
 		{
-			auto denoiseGuard = Util::DisableGuard(!settings.Enabled);
+			auto denoiseGuard = Util::DisableGuard(!IsEnabledRequested());
 
 			{
 				MenuUI::DetailGrid denoisers("denoisers");
@@ -726,6 +731,7 @@ void ScreenSpaceGI::DrawSettings()
 		///////////////////////////////
 	}
 	if (page.Is("diagnostics")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Buffer Viewer");
 
 		static float debugRescale = .3f;
@@ -796,7 +802,7 @@ void ScreenSpaceGI::DrawFoveationSettings()
 
 	ApplyPlatformSettingOverrides(settings);
 	SyncResolvedSharedMaskScale(settings);
-	const bool featureRuntimeActive = IsRuntimeEnabled();
+	const bool featureRuntimeActive = loaded && IsEnabledRequested();
 	{
 		auto featureGuard = Util::DisableGuard(!featureRuntimeActive);
 		DrawOCUEffectFoveationSettings();
@@ -845,16 +851,17 @@ void ScreenSpaceGI::DrawPerformanceSettings(bool a_advanced)
 		Util::Text::Error("Compute shaders failed to compile!");
 
 	DrawScreenSpaceGIEnabledCheckbox(*this);
+	const auto featureDisabled = Util::DisableGuard(!IsEnabledRequested());
 
 	DrawOCUEffectFoveationSettings();
 
 	{
-		auto guard = Util::DisableGuard(!settings.Enabled);
+		auto guard = Util::DisableGuard(!IsEnabledRequested());
 		DrawResourceSettings();
 	}
 
 	{
-		auto guard = Util::DisableGuard(!settings.Enabled);
+		auto guard = Util::DisableGuard(!IsEnabledRequested());
 		Util::Widgets::Checkbox("AO Interiors Only", &settings.AOInteriorsOnly);
 	}
 
@@ -875,6 +882,7 @@ void ScreenSpaceGI::DrawPerformanceSettings(bool a_advanced)
 	}
 
 	if (a_advanced) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Sampling");
 		int numSlices = static_cast<int>(settings.NumSlices);
 		if (Util::Widgets::SliderInt("Slices", &numSlices, kNumSlicesMin, kNumSlicesMax))

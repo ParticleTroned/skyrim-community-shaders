@@ -52,6 +52,36 @@ void DrawSurface(bool global) {
         for label in ("Regenerate Flowmap", "Regenerate Caches"):
             self.assertEqual({e["feature"] for e in entries if e["label"] == label}, {"UnifiedWater"})
 
+    def test_water_controls_reveal_their_collapsible_subgroup(self):
+        entries = catalog.generate(path.parents[1])
+        groups = {
+            "Colour & Clarity": ("Water Color Gamma", "Refraction Amount", "Muddiness", "Water Tint Color", "Water Tint"),
+            "Waves & Wind": ("Base Wave Amplitude", "Enable Wind-Driven Waves", "Override Wind Enable", "Calm Wave Scale", "Strong Wind Wave Scale"),
+            "Reflections & Highlights": ("Fresnel Minimum", "Fresnel Maximum", "Global Reflection Amount", "Sun Specular Multiplier"),
+            "Shallows & Shore": ("Shallow Water Strength", "Edge Fade Depth", "Shallow Surface Depth", "Minimum Edge Fade Width"),
+            "Caustics": ("Caustics Strength", "Caustics Tiling", "Caustics Speed", "Caustics Color Dispersion"),
+            "Wave Depth (Parallax)": ("Parallax Strength", "Parallax Quality"),
+        }
+        for group, labels in groups.items():
+            for label in labels:
+                controls = [e for e in entries if e["feature"] == "AdaptiveBrightness" and e["label"] == label]
+                self.assertTrue(controls, label)
+                self.assertEqual({(e["selector"], e["choice"], e["group"]) for e in controls},
+                                 {("Adjust", "Water", group)}, label)
+        brightness = [e for e in entries if e["label"] == "Water Brightness"]
+        self.assertTrue(brightness)
+        self.assertTrue(all(not e["group"] for e in brightness))
+        self.assertFalse(any(e["label"] == "Show Detailed Water Controls" for e in entries))
+
+    def test_collapsible_groups_follow_helpers_without_leaking(self):
+        entries = extract('''
+if (ImGui::CollapsingHeader("First")) { Helper(); }
+if (ImGui::CollapsingHeader("Second")) Helper();
+Helper();
+''', 'void Helper() { ImGui::SliderFloat("Shared", &v, 0, 1); }')
+        self.assertEqual({(e["label"], e["group"]) for e in entries if e["label"] == "Shared"},
+                         {("Shared", "First"), ("Shared", "Second"), ("Shared", "")})
+
     def test_point_light_fast_path_has_one_shadow_control(self):
         entries = catalog.generate(path.parents[1])
         controls = [e for e in entries if e["label"] == "Near-light shadow fast path"]

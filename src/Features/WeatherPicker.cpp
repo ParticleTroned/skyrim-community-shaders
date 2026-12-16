@@ -153,6 +153,7 @@ void WeatherPicker::SetOverlayVisible(bool a_enabled)
 
 void WeatherPicker::DrawTimeControls()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading(T(TKEY("time_control"), "Time Control"));
 	EditorWindow::GetSingleton()->DrawTimeControls();
 	ImGui::Spacing();
@@ -160,6 +161,7 @@ void WeatherPicker::DrawTimeControls()
 
 void WeatherPicker::DrawWeatherStatusPanel()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading(T(TKEY("weather_transition"), "Weather Transition"));
 
 	auto* weatherManager = WeatherManager::GetSingleton();
@@ -480,6 +482,7 @@ void WeatherPicker::DisplayWindInfo(RE::TESWeather* weather)
 // --- Main function: now just delegates to helpers ---
 void WeatherPicker::DisplayWeatherInfo(RE::TESWeather* weather, float weatherPct, bool showInteractiveElements)
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading(T(TKEY("overview"), "Overview"));
 	WeatherPicker::DisplayWeatherBasicInfo(weather, weatherPct);
 	if (!weather)
@@ -489,12 +492,14 @@ void WeatherPicker::DisplayWeatherInfo(RE::TESWeather* weather, float weatherPct
 	WeatherPicker::DisplayPrecipitationInfo(weather);
 
 	if ((uint8_t)weather->data.thunderLightningFrequency != 0) {
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading(T(TKEY("lightning"), "Lightning"));
 		WeatherPicker::DisplayLightningInfo(weather, showInteractiveElements);
 	}
 
 	auto sky = globals::game::sky;
 	if (weather->data.windSpeed > 0 || (sky && sky->windSpeed > 0.0f)) {
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading(T(TKEY("wind"), "Wind"));
 		WeatherPicker::DisplayWindInfo(weather);
 	}
@@ -503,6 +508,7 @@ void WeatherPicker::DisplayWeatherInfo(RE::TESWeather* weather, float weatherPct
 void WeatherPicker::RenderWeatherControls(RE::Sky* sky)
 {
 	auto* editorWindow = EditorWindow::GetSingleton();
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading(T(TKEY("weather_selection"), "Weather Selection"));
 
 	ImGui::Text("%s", T(TKEY("filter_by_weather_type"), "Filter by Weather Type:"));
@@ -722,6 +728,7 @@ void WeatherPicker::RenderCoreWeatherDetails(bool showInteractiveElements, bool 
 			}
 			DrawWeatherStatusPanel();
 			ImGui::Spacing();
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading(T(TKEY("analysis"), "Analysis"));
 			RenderWeatherInformationDisplay(sky, showInteractiveElements);
 			ImGui::Spacing();

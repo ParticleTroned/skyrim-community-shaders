@@ -617,6 +617,7 @@ void Feature::DrawSettings()
 	MenuUI::SettingsPage page(GetShortName().c_str(), { { "about", "How it works", "Learn what this feature contributes to the scene.", "Automatic rendering improvements", true, true, "Review the feature", nullptr, nullptr, true, true, nullptr, nullptr, MenuUI::SectionContent::Explanation } });
 	if (page.Is("about")) {
 		const auto [description, keyFeatures] = GetFeatureSummary();
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("What it does");
 		MenuUI::DetailText(description.c_str());
 		for (const auto& benefit : keyFeatures)

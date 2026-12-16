@@ -95,7 +95,9 @@ namespace MenuUI
 		const SKSE::stl::scope_exit restore([] { ImGui::PopID(); });
 		const Choice modes[]{
 			{ "import", "Import", "Load a shared profile.", "Choose a profile file or installed pack. Your current settings stay active until you press Import." },
-			{ "export", "Export", "Share your complete profile.", "Choose a destination and name. Export creates a new profile without changing Save settings or overwriting an existing profile." }
+			{ "export", "Export", acceptsPacks ? "Share selected settings." : "Share your performance profile.",
+				acceptsPacks ? "Export Visuals, Interface & controls, or both, according to the selections below. Creates a new mod folder containing only those settings." :
+							   "Choose a destination and name. Export creates a new performance profile without changing Save settings or overwriting an existing profile." }
 		};
 		ChoiceSetting(name, &state.mode, modes);
 		if (acceptsPacks) {

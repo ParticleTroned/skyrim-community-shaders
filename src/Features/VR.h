@@ -225,6 +225,7 @@ public:
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
 	/** Preserves the selected culling quality when toggling runtime optimizations. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override;
+	bool AreSettingsEnabled() const override { return true; }  // Input, placement and rendering have separate switches.
 	virtual json CapturePerformanceCostMeasurementState() const override;
 	virtual void RestorePerformanceCostMeasurementState(const json& a_state) override;
 

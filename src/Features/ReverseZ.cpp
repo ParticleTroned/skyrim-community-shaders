@@ -637,6 +637,7 @@ void ReverseZ::DrawSettings()
 {
 	if (!globals::state)
 		return;
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Depth precision");
 	Util::AddTooltip("Depth precision controls the Reverse Z feature.");
 	bool enabled = IsEnabledAtStartup();

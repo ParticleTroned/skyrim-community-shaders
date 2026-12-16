@@ -260,6 +260,7 @@ void SettingsTabRenderer::RenderGeneralSettings(SettingsState& state, const std:
 
 void SettingsTabRenderer::RenderShaderSettings()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Shader compilation");
 	RenderShadersTab();
 }
@@ -448,6 +449,7 @@ void SettingsTabRenderer::RenderKeybindingsTab(
 		"Change##OverlayToggle");
 	Util::AddTooltip("Shows or hides overlay windows enabled by individual features. Default key: F10.");
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Fixed shortcuts");
 	DrawReadOnlyKeybinding("Reset Menu:", "Ctrl+Shift+End",
 		"Reopen and restore menu geometry, sidebar, zoom and font sizing, including headset placement. Works while the menu is closed or locked.");
@@ -458,6 +460,7 @@ void SettingsTabRenderer::RenderBehaviorTab()
 {
 	auto& themeSettings = globals::menu->GetSettings().Theme;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Menu behaviour");
 
 	Util::Widgets::Checkbox("Hide Overview tabs", &globals::menu->GetSettings().HideOverviewTabs);
@@ -511,6 +514,7 @@ void SettingsTabRenderer::RenderBehaviorTab()
 	}
 
 	if (!globals::game::isVR) {
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading("Visual Effects");
 		if (Util::Widgets::Checkbox("Background Blur", &themeSettings.BackgroundBlurEnabled))
 			BackgroundBlur::SetEnabled(themeSettings.BackgroundBlurEnabled);
@@ -557,6 +561,7 @@ void SettingsTabRenderer::RenderThemesTab()
 	static bool updateSuccess = false;
 
 	// Theme Preset Selection
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Theme Preset");
 
 	// Get theme manager
@@ -949,6 +954,7 @@ void SettingsTabRenderer::RenderFontsTab()
 	auto* menuInstance = globals::menu;
 	auto& themeSettings = menuInstance->GetSettings().Theme;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Font");
 
 	bool& useAutoFont = menuInstance->GetSettings().UseResolutionFont;
@@ -997,6 +1003,7 @@ void SettingsTabRenderer::RenderFontsTab()
 		auto& roleSettings = themeSettings.FontRoles[roleIndex];
 
 		ImGui::PushID(static_cast<int>(roleIndex));
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading(descriptor.displayName.data());
 
 		int familyIndex = 0;
@@ -1133,6 +1140,7 @@ void SettingsTabRenderer::RenderStylingTab()
 	auto& themeSettings = settings.Theme;
 	auto& style = themeSettings.Style;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Menu size");
 	if (ImGui::Button("Reset Menu"))
 		globals::menu->RequestLayoutReset();
@@ -1240,6 +1248,7 @@ void SettingsTabRenderer::RenderColorsTab()
 {
 	auto& themeSettings = globals::menu->GetSettings().Theme;
 	auto& colors = themeSettings.FullPalette;
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Colours");
 
 	// Color filter at the top with search icon
@@ -1269,6 +1278,7 @@ void SettingsTabRenderer::RenderColorsTab()
 	if (colorFilter.PassFilter("Text"))
 		ColorEditWithTooltip("Text", themeSettings.Palette.Text, "Primary text color.");
 
+	MenuUI::SectionPanelScope::CloseCurrent();
 	if (ImGui::TreeNodeEx("Borders & Separators")) {
 		if (colorFilter.PassFilter("Window Border"))
 			ColorEditWithTooltip("Window Border", themeSettings.Palette.WindowBorder, "Outer window border color.");
@@ -1281,6 +1291,7 @@ void SettingsTabRenderer::RenderColorsTab()
 		ImGui::TreePop();
 	}
 
+	MenuUI::SectionPanelScope::CloseCurrent();
 	if (ImGui::TreeNodeEx("Feature Headings")) {
 		if (colorFilter.PassFilter("Feature Heading"))
 			ColorEditWithTooltip("Feature Heading", themeSettings.FeatureHeading.ColorDefault, "Default section and feature heading color.");
@@ -1295,6 +1306,7 @@ void SettingsTabRenderer::RenderColorsTab()
 		ImGui::TreePop();
 	}
 
+	MenuUI::SectionPanelScope::CloseCurrent();
 	if (ImGui::TreeNodeEx("Status")) {
 		if (colorFilter.PassFilter("Disabled"))
 			ColorEditWithTooltip("Disabled", themeSettings.StatusPalette.Disable, "Inactive and unavailable controls.");
@@ -1313,6 +1325,7 @@ void SettingsTabRenderer::RenderColorsTab()
 		ImGui::TreePop();
 	}
 
+	MenuUI::SectionPanelScope::CloseCurrent();
 	const bool fullPalette = ImGui::TreeNode("Full Palette");
 	Util::AddTooltip("Advanced fallback colors for ImGui elements that are not driven by the semantic palette above.");
 	if (fullPalette) {
@@ -1328,6 +1341,7 @@ void SettingsTabRenderer::RenderColorsTab()
 
 void SettingsTabRenderer::RenderCaptureShortcuts()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Capture");
 	DrawRenderDocShortcut();
 }
@@ -1344,6 +1358,7 @@ void SettingsTabRenderer::RenderDeveloperShortcuts()
 {
 	auto& menu = *globals::menu;
 	auto& settings = menu.GetSettings();
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Developer shortcuts");
 	Util::InputComboWidget("CSX Editor Toggle Key:", settings.CSEditorToggleKey, menu.settingCSEditorToggleKey, "Change##CSEditorToggle");
 	Util::InputComboWidget("Shader Block Previous Key:", settings.ShaderBlockPrevKey, menu.settingShaderBlockPrevKey, "Change##shaderPrev");

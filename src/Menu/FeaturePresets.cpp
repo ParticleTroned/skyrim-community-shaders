@@ -144,6 +144,7 @@ namespace MenuUI::FeaturePresets
 		const auto names = feature.GetPerformancePresetNames();
 		if (names.empty())
 			return;
+		MenuUI::SectionPanelScope sectionPanels;
 		SectionHeading("Quality preset");
 		const auto selected = SelectedPreset(feature, true);
 		const auto* reason = PerformancePage::FeaturePresetBlockReason(&feature);

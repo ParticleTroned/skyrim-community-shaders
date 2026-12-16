@@ -1144,6 +1144,7 @@ void LightLimitFix::DrawSettings()
 			MenuUI::DetailGrid particleGrid("ParticleControls", 2, ImGui::GetFontSize() * 32);
 			const Util::Widgets::ControlLayout controls(true);
 			particleGrid.Next();
+			MenuUI::SectionPanelScope nestedSectionPanels;
 			MenuUI::SectionHeading("Visibility and cost");
 
 			Util::Widgets::Checkbox("Enable Culling", &settings.EnableParticleLightsCulling);
@@ -1161,11 +1162,13 @@ void LightLimitFix::DrawSettings()
 				ImGui::Text("Combines nearby small lights to save work. Off keeps them separate, which can retain finer lighting detail at higher cost.");
 			}
 
-			// NEW: clustering controls
-			Util::Widgets::SliderFloat("Cluster Threshold", &settings.ParticleClusterThreshold, kParticleClusterThresholdMin, kParticleClusterThresholdMax, "%.1f");
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				ImGui::Text(
-					"Particle-light merge threshold based on distance and radius. Higher merges more: faster but blurrier. Lower is more precise but costs more.");
+			{
+				const auto clusteringDisabled = Util::DisableGuard(!settings.EnableParticleLightsOptimization);
+				Util::Widgets::SliderFloat("Cluster Threshold", &settings.ParticleClusterThreshold, kParticleClusterThresholdMin, kParticleClusterThresholdMax, "%.1f");
+				if (auto _tt = Util::HoverTooltipWrapper()) {
+					ImGui::Text(
+						"Particle-light merge threshold based on distance and radius. Higher merges more: faster but blurrier. Lower is more precise but costs more.");
+				}
 			}
 
 			Util::Widgets::SliderInt("Max Particles per Emitter", &settings.MaxParticlesPerEmitter, kMaxParticlesPerEmitterMin, kMaxParticlesPerEmitterMax);
@@ -1264,6 +1267,7 @@ void LightLimitFix::DrawSettings()
 	}
 
 	///////////////////////////////
+	MenuUI::SectionPanelScope sectionPanels;
 	if (page.Is("diagnostics"))
 		MenuUI::SectionHeading("Diagnostics");
 
@@ -1355,6 +1359,7 @@ void LightLimitFix::DrawLightCountDiagnostics()
 
 void LightLimitFix::DrawContactShadowSettings(bool a_advanced)
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Point-light contact shadows", "Add fine shadows where visible surfaces meet under nearby point lights. Independent of native shadow culling.");
 	bool contactShadows = IsContactShadowsRequested();
 	if (Util::Widgets::Checkbox("Enable Point Light Contact Shadows", &contactShadows))
@@ -1414,10 +1419,15 @@ void LightLimitFix::DrawPerformanceSettings(bool a_advanced)
 	}
 	LightLimitFixDetail::LightAttach::DrawSettings(settings.SkipRedundantLightAttach, settings.LightAttachRefreshFrames);
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Particle Lights");
+	const auto particlesDisabled = Util::DisableGuard(!settings.EnableParticleLights);
 	Util::Widgets::Checkbox("Enable Culling", &settings.EnableParticleLightsCulling);
 	Util::Widgets::Checkbox("Enable Optimization", &settings.EnableParticleLightsOptimization);
-	Util::Widgets::SliderFloat("Cluster Threshold", &settings.ParticleClusterThreshold, kParticleClusterThresholdMin, kParticleClusterThresholdMax, "%.1f");
+	{
+		const auto clusteringDisabled = Util::DisableGuard(!settings.EnableParticleLightsOptimization);
+		Util::Widgets::SliderFloat("Cluster Threshold", &settings.ParticleClusterThreshold, kParticleClusterThresholdMin, kParticleClusterThresholdMax, "%.1f");
+	}
 	Util::Widgets::SliderInt("Max Particles per Emitter", &settings.MaxParticlesPerEmitter, kMaxParticlesPerEmitterMin, kMaxParticlesPerEmitterMax);
 	Util::Widgets::SliderFloat("Max Particle Distance", &settings.MaxParticleDistance, 1000.0f, kMaxParticleDistanceMax, "%.0f");
 	Util::Widgets::Checkbox("Enable Detection", &settings.EnableParticleLightsDetection);

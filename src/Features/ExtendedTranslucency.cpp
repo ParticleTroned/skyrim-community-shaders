@@ -99,6 +99,7 @@ void ExtendedTranslucency::DrawSettings()
 	ImGui::BeginDisabled(!settings.Enabled);
 
 	{
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Translucent Material");
 		ImGui::PushID("Translucent Material");
 		static constexpr MenuUI::Choice materialModels[]{

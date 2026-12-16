@@ -23,7 +23,7 @@ Contents:
 - Excluded: hardware selection, performance preset/tuning choices, shader compilation settings, diagnostic state, first-time setup and separate editor weather/form attachments.
 
 Export:
-- Choose options, a destination and a new name. Export mod folder captures your current settings under <name>/SKSE/Plugins/CommunityShaders/: SettingsModlist.json plus Presets/<name>/ when Visuals is selected. It creates no full SettingsUser.json or ZIP.
+- Choose Visuals, Interface & controls, or both, a destination and a new name. Export mod folder captures only those settings under <name>/SKSE/Plugins/CommunityShaders/: SettingsModlist.json plus Presets/<name>/ when Visuals is selected. It creates no full SettingsUser.json or ZIP.
 - Open folder opens the export destination. Open <name>, then zip its SKSE folder. Install and enable the ZIP as a mod.
 - On startup, the winning SettingsModlist.json supplies defaults; packages are not combined. Personal settings take precedence.)";
 	}
@@ -44,6 +44,7 @@ Export:
 		if (catalog.empty())
 			refresh();
 		InstructionsPanel("Import / Export Instructions", "##VisualsImportExportInstructions", importExportInstructions);
+		MenuUI::SectionPanelScope sectionPanels;
 		SectionHeading("Visuals profile");
 		Util::AddTooltip("Profiles preserve appearance and supported feature switches across CSX when performance presets change. Save settings keeps your selection and edits. Export includes saved places and profile scene rules; separate editor weather and form attachments are not included.");
 		if (ImGui::Button("Refresh profiles"))

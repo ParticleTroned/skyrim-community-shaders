@@ -42,6 +42,7 @@ namespace
 	}
 	bool DrawSeasonControls(SeasonalWeatherConfig::Settings& edited, RE::TESWeather* selectedWeather)
 	{
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Seasonal selection", "Adjust weather through the year using the same game calendar as Snow Cover. Changes apply at the next natural weather change. Save CSX settings to keep them.");
 		bool changed = Util::Widgets::Checkbox("Leave regions with weather globals unchanged", &edited.SkipGlobalControlledRegions);
 		Util::AddTooltip("Recommended when another mod controls seasons. Seasonal Weathers Framework always takes priority when detected, regardless of this setting.");
@@ -57,6 +58,7 @@ namespace
 			}
 			Util::AddTooltip("Changes which seasonal weight is used for selection. It does not change this weather's precipitation or appearance.");
 		}
+		MenuUI::SectionPanelScope::CloseCurrent();
 		const bool monthlyWeights = ImGui::CollapsingHeader("Monthly weather weights");
 		Util::AddTooltip("Higher weights make a weather category more likely relative to the others. A zero weight excludes that category while this controller is active.");
 		if (monthlyWeights) {
@@ -64,6 +66,7 @@ namespace
 			for (size_t i = 0; i < Months.size(); ++i) {
 				ImGui::PushID(static_cast<int>(i));
 				const SKSE::stl::scope_exit restoreId([] { ImGui::PopID(); });
+				MenuUI::SectionPanelScope nestedSectionPanels;
 				MenuUI::SectionHeading(Months[i]);
 				for (size_t category = 0; category < categories.size(); ++category) {
 					changed |= Util::Widgets::SliderFloat(categories[category], &edited.MonthlyWeights[i][category], 0.0f, SeasonalWeatherPolicy::MaxMultiplier, "%.2fx");
@@ -85,6 +88,7 @@ namespace
 		RE::TESRegion* region = globals::game::sky ? globals::game::sky->region : nullptr;
 		if (!selectedRegionKey.empty())
 			region = RE::TESForm::LookupByID<RE::TESRegion>(Util::SpidToFormId(selectedRegionKey));
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Regional weather");
 		const auto regionName = region ? Util::GetFormDisplayName(region->GetFormID(), &editorIDs) : "Current sky region";
 		if (ImGui::BeginCombo("Region", regionName.c_str())) {

@@ -3164,6 +3164,7 @@ void TextureStreaming::DrawSettings()
 	const bool available = originHookReady.load() && !conflict && inventoryFailure.empty();
 	{
 		const auto settingsAvailabilityGuard = Util::DisableGuard(!available || !enabled);
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading("Texture detail");
 		const auto previousModes = modes;
 		const auto previousOptions = options;
@@ -3226,6 +3227,7 @@ void TextureStreaming::DrawSettings()
 	}
 	{
 		const auto settingsAvailabilityGuard = Util::DisableGuard(!available || !enabled);
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading("Coverage", "Choose which additional texture types may lose detail. Protected textures remain at full quality.");
 		const auto previous = categories;
 		const auto previousOptions = options;
@@ -3256,6 +3258,7 @@ void TextureStreaming::DrawSettings()
 		if (categories != previous || options != previousOptions)
 			Configure(enabled, maximum, categories, std::nullopt, options);
 	}
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Status");
 	MenuUI::DetailNote(detail.c_str());
 	MenuUI::DetailText(std::format("Reduced textures: {}", reduced).c_str());

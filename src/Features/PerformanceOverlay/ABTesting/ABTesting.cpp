@@ -157,6 +157,7 @@ void ABTestingManager::DrawSettingsUI()
 {
 	auto& performanceOverlay = globals::features::performanceOverlay;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("A/B Testing", "Compare two CSX configurations, including loaded feature and shader settings, by switching between them and collecting performance results. This is separate from stutter recording.");
 	ImGui::Spacing();
 

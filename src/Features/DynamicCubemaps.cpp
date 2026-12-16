@@ -214,7 +214,8 @@ void DynamicCubemaps::DrawSettings()
 		if (Util::Widgets::Checkbox("Enable Creator", &enabledCreator))
 			settings.EnabledCreator = enabledCreator ? 1u : 0u;
 		Util::AddTooltip("Previews custom reflection color and roughness for making texture mods. Off uses the materials supplied by your mods. Requires Creator mode.");
-		if (settings.EnabledCreator) {
+		{
+			const auto creatorDisabled = Util::DisableGuard(!settings.EnabledCreator);
 			Util::Widgets::ColorEdit3("Color", reinterpret_cast<float*>(&settings.CubemapColor));
 			Util::AddTooltip("Tint of the reflection texture being created. This affects the creator preview and exported file.");
 			Util::Widgets::SliderFloat("Roughness", &settings.CubemapColor.w, 0.0f, 1.0f, "%.2f");

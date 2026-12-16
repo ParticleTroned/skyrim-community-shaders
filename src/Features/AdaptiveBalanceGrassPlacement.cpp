@@ -7,6 +7,7 @@
 
 void AdaptiveBrightness::DrawGrassPlacementSettings(GrassPlacement::Settings& placement)
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Grass placement",
 		"Lower floating leaves, twigs and grass with a negative offset in game units. "
 		"Placement follows each grass group's source cell and stays independent of weather and time. "

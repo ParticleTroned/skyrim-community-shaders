@@ -395,19 +395,23 @@ void FurShells::DrawSettings()
 	if (optionalEffects) {
 		bool changed = Util::Widgets::Checkbox("Weather Wind", &settings.EnableWind);
 		Util::AddTooltip("On: weather wind sways the fur. Off: wind does not move it.");
-		if (settings.EnableWind) {
+		{
+			const auto windDisabled = Util::DisableGuard(!settings.EnableWind);
 			changed |= Util::Widgets::SliderFloat("Wind Strength", &settings.WindStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			Util::AddTooltip("How much weather wind moves the fur. Higher values give stronger swaying; 0 removes wind movement.");
 		}
-		changed |= Util::Widgets::Checkbox("Wet Fur (Wetterness)", &settings.EnableWetFur);
-		Util::AddTooltip("On: wet weather flattens and darkens fur on characters and creatures. Off: keeps its dry appearance. Requires Wetterness.");
-		if (settings.EnableWetFur) {
+		{
+			const auto wetternessDisabled = Util::DisableGuard(!globals::features::wetterness.IsRuntimeActive());
+			changed |= Util::Widgets::Checkbox("Wet Fur (Wetterness)", &settings.EnableWetFur);
+			Util::AddTooltip("On: wet weather flattens and darkens fur on characters and creatures. Off: keeps its dry appearance. Requires Wetterness.");
+			const auto wetFurDisabled = Util::DisableGuard(!settings.EnableWetFur);
 			changed |= Util::Widgets::SliderFloat("Wet Fur Strength", &settings.WetStrength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			Util::AddTooltip("How strongly wet weather flattens and darkens fur on characters and creatures. 0 keeps its dry appearance.");
 		}
 		changed |= Util::Widgets::Checkbox("Contact Compression", &settings.EnableTouch);
 		Util::AddTooltip("On: hands and nearby bodies press fur down. Off: fur does not react to touch. Hand contact works without HIGGS. More precise contact and lingering dents can reduce performance.");
-		if (settings.EnableTouch) {
+		{
+			const auto touchDisabled = Util::DisableGuard(!settings.EnableTouch);
 			changed |= Util::Widgets::SliderFloat("Touch Strength", &settings.TouchStrength, 0.0f, 2.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			Util::AddTooltip("How strongly contact flattens fur. Higher values deepen the dents; 0 removes visible touch deformation.");
 			changed |= Util::Widgets::Checkbox("Recovering Dents", &settings.EnableDentRecovery);
@@ -435,8 +439,10 @@ void FurShells::DrawSettings()
 		}
 		changed |= Util::Widgets::Checkbox("Movement sway", &settings.EnableInertia);
 		Util::AddTooltip("On: fur trails behind movement and settles after the wearer stops. Off: it follows the wearer without this extra sway.");
-		if (settings.EnableInertia)
+		{
+			const auto inertiaDisabled = Util::DisableGuard(!settings.EnableInertia);
 			DrawInertiaSettings();
+		}
 		changed |= Util::Widgets::Checkbox("Reduce fur detail with distance", &settings.DistanceShellBudget);
 		Util::AddTooltip("On: uses fewer fur layers in the distance to save work. Off: fades density instead. Both use the selected fade distances.");
 		if (changed)

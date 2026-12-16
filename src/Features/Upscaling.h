@@ -2610,6 +2610,7 @@ public:
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
 	/** Uses the native runtime control without replacing the current tuning. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override;
+	bool AreSettingsEnabled() const override { return true; }  // Method selection must remain available when set to None.
 	virtual bool IsPerformanceCostMeasurementReady() const override;
 	/** Allow upscaler teardown and render targets to settle in the None comparison. */
 	virtual double GetPerformanceCostMeasurementSettleSeconds(bool a_targetEnabled) const override

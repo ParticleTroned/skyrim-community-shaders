@@ -21,6 +21,7 @@ void TerrainVariation::DrawSettings()
 	if (!page.Is("appearance"))
 		return;
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Terrain variation",
 		"Terrain Variation is enabled when installed. To disable it, clear its checkbox in Settings > Startup, save settings and restart.");
 

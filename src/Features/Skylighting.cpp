@@ -722,6 +722,7 @@ void Skylighting::DrawSettings()
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::Text("Changes below require rebuilding, a loading screen, or moving away from the current location to apply.");
 
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Probe resolution");
 
 		settings.ProbeGridQuality = ClampProbeGridQuality(settings.ProbeGridQuality);
@@ -743,6 +744,7 @@ void Skylighting::DrawSettings()
 		ImGui::Text("Active Probe Grid: %u x %u x %u", probeArrayDims[0], probeArrayDims[1], probeArrayDims[2]);
 	}
 	if (page.Is("updates")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Refresh frequency");
 		Util::Widgets::Checkbox("Enable Reduced Update Frequency", &settings.EnableReducedUpdateFrequency);
 		if (auto _tt = Util::HoverTooltipWrapper())
@@ -869,6 +871,7 @@ void Skylighting::DrawPerformanceSettings(bool a_advanced)
 	}
 	ImGui::Text("Active Probe Grid: %u x %u x %u", probeArrayDims[0], probeArrayDims[1], probeArrayDims[2]);
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Update Work");
 	DrawSkylightingUpdatePerformanceSettings(*this);
 }

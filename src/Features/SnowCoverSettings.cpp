@@ -104,6 +104,7 @@ void SnowCover::DrawSettings()
 
 void SnowCover::DrawCoverageSettings()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Snow effects");
 	DrawPerformanceSettings(true);
 	MenuUI::SectionHeading("Global snow coverage", "These controls apply in every region where Snow Cover is enabled.");
@@ -130,7 +131,9 @@ void SnowCover::DrawCoverageSettings()
 		Util::Widgets::SliderFloat("Rooftop sky exposure", &settings.RooftopExposure, 0.0f, 0.95f);
 		Util::AddTooltip("How open to the sky a roof must be to receive extra snow. Higher values restrict it to more exposed roofs.");
 	}
-	if (fireMeltSettings.Enabled) {
+	{
+		const auto fireMeltDisabled = Util::DisableGuard(!fireMeltSettings.Enabled);
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading("Fire melting");
 		Util::Widgets::SliderFloat("Fire melt radius scale", &fireMeltSettings.RadiusScale, 1.0f, 16.0f, "%.1fx");
 		Util::AddTooltip("How far melting spreads around each fire. Higher values clear a wider patch.");
@@ -141,6 +144,7 @@ void SnowCover::DrawCoverageSettings()
 
 void SnowCover::DrawWorldActions()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Edit scope", "Global edits apply across supported regions. Unedited values follow each region's installed configuration. Current Region edits override global values.");
 	if (ImGui::RadioButton("Global", editGlobal))
 		editGlobal = true;
@@ -183,6 +187,7 @@ void SnowCover::DrawWorldActions()
 
 void SnowCover::DrawWorldSettings(json& config)
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading(editGlobal ? "Global coverage" : "Regional coverage");
 	if (!editGlobal) {
 		Toggle("Snow in this region", config, "EnableSnowCover");
@@ -232,6 +237,7 @@ void SnowCover::DrawWorldSettings(json& config)
 
 void SnowCover::DrawSeasonSettings(json& config)
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Snow source");
 	Toggle("Snow only from snowfall", config, "SnowfallOnly");
 	Util::AddTooltip("On: snow builds only during snowfall and melts afterward. Removes automatic mountain and seasonal snow cover. Your weather setup decides when it snows, including summer storms. Existing terrain snow and seasonal foliage colours are unchanged.");
@@ -259,6 +265,7 @@ void SnowCover::DrawSeasonSettings(json& config)
 
 void SnowCover::DrawMaterialSettings(json& config)
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Snow textures");
 	Toggle("Match landscape snow color", config, "UseLandscapeSnowColor");
 	Util::AddTooltip("Matches installed main and alternate snow textures, including seasonal swaps, across terrain and snow coatings. Corrects legacy snow colors inside PBR terrain. Keeps configured detail, shine and tints. Missing or unsupported textures keep configured color. Off uses configured color. Save Snow Cover to retain this option.");

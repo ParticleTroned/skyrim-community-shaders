@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DevBenchViewport.h"
+#include "SectionPanel.h"
 #include <functional>
 #include <imgui.h>
 #include <initializer_list>
@@ -81,7 +82,7 @@ namespace MenuUI
 	bool ChoiceSetting(const char* a_label, int* a_selected, const char* a_items);
 	/** Select a UI-only subpage, allowing search to reveal controls in it. */
 	bool NavigationChoice(const char* a_label, int* a_selected, const char* const a_items[], int a_count);
-	/** Group heading with a visible divider spanning the available content width. */
+	/** Theme-accented title for the next flat settings panel in the drawing scope. */
 	void SectionHeading(const char* a_label, const char* a_help = nullptr);
 	/** Collapsed-by-default instructions with wrapped text in a bounded scrolling panel. */
 	void InstructionsPanel(const char* a_label, const char* a_childId, const char* a_text);
@@ -174,7 +175,7 @@ namespace MenuUI
 		FeatureScope(const FeatureScope&) = delete;
 		FeatureScope& operator=(const FeatureScope&) = delete;
 		/** Draw shared controls once; return whether the remaining content is disabled. */
-		bool DrawContentControls();
+		bool DrawContentControls(bool a_applyFeatureState = true);
 
 	private:
 		Feature* previous;

@@ -306,6 +306,7 @@ namespace
 			ImGui::PopID();
 		};
 
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Upscaling");
 		if (ImGui::BeginTable("##VRFpsStabilizerUpscalingProfiles", 3, tableFlags)) {
 			SetupVRFpsStabilizerProfileTableColumns(currentCellIsInterior);
@@ -430,6 +431,7 @@ namespace
 		auto& upscaling = globals::features::upscaling;
 		auto& uiState = ProfileEditor();
 
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Interior and Exterior Profiles", "Choose the VR FPS Stabilizer settings for each location type. The matching profile column is marked below. Save Interior/Exterior profiles and transition fade here; other tabs cover performance, LOD, quality levels, locations and commands.");
 		ImGui::Spacing();
 		const bool currentCellIsInterior = Util::IsInterior();

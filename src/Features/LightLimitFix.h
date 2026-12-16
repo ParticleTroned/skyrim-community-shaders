@@ -334,6 +334,7 @@ public:
 	virtual bool SupportsPerformanceCostMeasurement() const override { return true; }
 	/** Includes deferred contact-shadow requests in the overview state. */
 	bool IsPerformanceToggleEnabled() const override { return settings.EnableParticleLights || IsContactShadowsRequested() || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
+	bool AreSettingsEnabled() const override { return true; }  // Placed lights and heat distortion have independent controls.
 	/** Changes effect switches while retaining particle and shadow quality controls. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override
 	{

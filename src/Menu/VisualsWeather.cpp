@@ -124,6 +124,7 @@ namespace MenuUI
 		static Util::WeatherFilter::CachedList weatherList;
 		static ActionFeedback feedback;
 		bool selectionChanged = false;
+		MenuUI::SectionPanelScope sectionPanels;
 		SectionHeading("Weather adjustments", "Select one weather or all matching weathers, edit their Visuals adjustments, then Apply & Save. Saved adjustments are used whenever those weathers are active.");
 		{
 			float categoryWidth = 0;

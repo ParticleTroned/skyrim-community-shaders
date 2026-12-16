@@ -1402,6 +1402,7 @@ void Wetterness::DrawSettings()
 	// Climate Preset Selection - Always visible at the top
 	if (page.Is("presets")) {
 		DetectCurrentPreset();
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Climate");
 
 		// Extract names for combo box
@@ -1520,6 +1521,7 @@ void Wetterness::DrawSettings()
 			const Util::Widgets::ControlLayout controls(true);
 			{
 				rainGrid.Next();
+				MenuUI::SectionPanelScope sectionPanels;
 				MenuUI::SectionHeading("Raindrops");
 				Util::Widgets::SliderFloat("Grid Size", &settings.RaindropGridSize, 1.0f, 10.0f, "%.1f units");
 				markPresetDirtyIfEdited();
@@ -1546,6 +1548,7 @@ void Wetterness::DrawSettings()
 
 			{
 				rainGrid.Next();
+				MenuUI::SectionPanelScope sectionPanels;
 				MenuUI::SectionHeading("Splashes");
 				const auto groupDisabled = Util::DisableGuard(settings.EnableSplashes == 0);
 				Util::Widgets::SliderFloat("Strength##Splashes", &settings.SplashesStrength, 0.f, 2.f, "%.2f");
@@ -1574,6 +1577,7 @@ void Wetterness::DrawSettings()
 
 			{
 				rainGrid.Next();
+				MenuUI::SectionPanelScope sectionPanels;
 				MenuUI::SectionHeading("Ripples");
 				const auto groupDisabled = Util::DisableGuard(settings.EnableRipples == 0);
 				Util::Widgets::SliderFloat("Strength##Ripples", &settings.RippleStrength, 0.f, 2.f, "%.2f");
@@ -1666,6 +1670,7 @@ void Wetterness::DrawSettings()
 		MenuUI::DetailGrid dryingGrid("WetDrying", 2, ImGui::GetFontSize() * 32);
 		const Util::Widgets::ControlLayout controls(true);
 		dryingGrid.Next();
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Material drying times", "These drying controls also apply to melted Snow Cover. Wetness stays where snow was; heavier cover leaves more water and dries later. Waiting, sleeping and travel advance drying in game hours.");
 
 		ImGui::BeginDisabled(enableWeatherDrivenDryingModel);
@@ -1758,6 +1763,7 @@ void Wetterness::DrawSettings()
 		MenuUI::DetailGrid surfaceGrid("WetSurface", 2, ImGui::GetFontSize() * 32);
 		const Util::Widgets::ControlLayout controls(true);
 		surfaceGrid.Next();
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Rain film and reflection");
 		Util::Widgets::SliderFloat("Rain Wetness", &settings.MaxRainWetness, 0.0f, 2.5f);
 		markPresetDirtyIfEdited();
@@ -1824,6 +1830,7 @@ void Wetterness::DrawSettings()
 		}
 	}
 	if (page.Is("puddles")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Puddle coverage");
 		DrawPuddleMaskSettings();
 		Util::Widgets::Checkbox("Restrict Puddles to Flat Surfaces", &restrictPuddleSlopes);
@@ -1882,6 +1889,7 @@ void Wetterness::DrawSettings()
 		}
 	}
 	if (page.Is("surface")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Shore wetness");
 		Util::Widgets::SliderFloat("Shore Wetness", &settings.MaxShoreWetness, 0.0f, 1.0f);
 		markPresetDirtyIfEdited();
@@ -2222,6 +2230,7 @@ void Wetterness::DrawPerformanceSettings(bool a_advanced)
 		return;
 	}
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Rain Effects");
 	Util::UIntCheckbox("Enable Raindrop Effects", settings.EnableRaindropFx);
 	const bool raindropSettingsDisabled = settings.EnableRaindropFx == 0;

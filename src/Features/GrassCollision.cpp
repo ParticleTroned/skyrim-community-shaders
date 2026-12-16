@@ -65,9 +65,10 @@ void GrassCollision::DrawSettings()
 		auto guard = Util::DisableGuard(!settings.EnableGrassCollision);
 		DrawAdvancedControl();
 		DrawStrengthControl();
-		if (settings.EnableAdvancedGrassCollision) {
-			Util::Widgets::Checkbox("Track ragdolls", &settings.TrackRagdolls);
-			Util::AddTooltip("On: dead bodies bend nearby grass. Off: only living characters and creatures affect it. Does not change body physics. Applies to Basic and Advanced.");
+		Util::Widgets::Checkbox("Track ragdolls", &settings.TrackRagdolls);
+		Util::AddTooltip("On: dead bodies bend nearby grass. Off: only living characters and creatures affect it. Does not change body physics. Applies to Basic and Advanced.");
+		{
+			const auto advancedDisabled = Util::DisableGuard(!settings.EnableAdvancedGrassCollision);
 			for (const auto& parameter : parameters)
 				if (parameter.member != &Settings::CollisionStrength) {
 					Util::Widgets::SliderFloat(parameter.label, &(settings.*parameter.member), parameter.minimum, parameter.maximum, "%.2f", ImGuiSliderFlags_AlwaysClamp);

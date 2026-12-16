@@ -142,6 +142,7 @@ public:
 	virtual json CapturePerformanceSettingsState() const override;
 	virtual bool SupportsPerformanceCostMeasurement() const override { return true; }
 	virtual bool IsPerformanceCostMeasurementEnabled() const override { return settings.EnableSubsurfaceScattering; }
+	bool AreSettingsEnabled() const override { return true; }  // Character lighting is independent of skin scattering.
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
 	/** Uses the native master switch while preserving detailed settings. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override { settings.EnableSubsurfaceScattering = a_enabled; }

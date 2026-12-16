@@ -175,6 +175,7 @@ void PrecipitationWidget::DrawWidget()
 			if (ImGui::BeginTabItem(PrecipitationTab::kParticle, nullptr, particleFlags)) {
 				BeginScrollableContent("##ParticleScroll");
 				DrawIfMatchesSearch(PrecipitationSetting::kType, [&](const char* label) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Particle Type");
 					const char* types[] = { "Rain", "Snow" };
 					int currentType = static_cast<int>(settings.particleType);
@@ -189,11 +190,13 @@ void PrecipitationWidget::DrawWidget()
 					return false;
 				});
 				if (MatchesAnySearch({ PrecipitationSetting::kSizeX, PrecipitationSetting::kSizeY })) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Particle Size");
 					WeatherUtils::DrawSliderFloat(PrecipitationSetting::kSizeX, settings.particleSizeX, 0.0f, 200.0f);
 					WeatherUtils::DrawSliderFloat(PrecipitationSetting::kSizeY, settings.particleSizeY, 0.0f, 200.0f);
 				}
 				if (MatchesAnySearch({ PrecipitationSetting::kGravityVelocity, PrecipitationSetting::kRotationVelocity })) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Velocity");
 					WeatherUtils::DrawSliderFloat(PrecipitationSetting::kGravityVelocity, settings.gravityVelocity, 0.0f, 10000.0f);
 					WeatherUtils::DrawSliderFloat(PrecipitationSetting::kRotationVelocity, settings.rotationVelocity, 0.0f, 10000.0f);
@@ -205,12 +208,14 @@ void PrecipitationWidget::DrawWidget()
 			if (ImGui::BeginTabItem(PrecipitationTab::kPosition, nullptr, positionFlags)) {
 				BeginScrollableContent("##PositionScroll");
 				if (MatchesAnySearch({ PrecipitationSetting::kCenterOffsetMin, PrecipitationSetting::kCenterOffsetMax, PrecipitationSetting::kStartRotationRange })) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Offset");
 					WeatherUtils::DrawSliderFloat(PrecipitationSetting::kCenterOffsetMin, settings.centerOffsetMin, 0.0f, 200.0f);
 					WeatherUtils::DrawSliderFloat(PrecipitationSetting::kCenterOffsetMax, settings.centerOffsetMax, 0.0f, 200.0f);
 					WeatherUtils::DrawSliderFloat(PrecipitationSetting::kStartRotationRange, settings.startRotationRange, 0.0f, 360.0f);
 				}
 				if (MatchesAnySearch({ PrecipitationSetting::kBoxSize, PrecipitationSetting::kParticleDensity })) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Volume");
 					WeatherUtils::DrawSliderUint32(PrecipitationSetting::kBoxSize, settings.boxSize, 0, 1000);
 					WeatherUtils::DrawSliderFloat(PrecipitationSetting::kParticleDensity, settings.particleDensity, 0.0f, 1000.0f);
@@ -222,6 +227,7 @@ void PrecipitationWidget::DrawWidget()
 			if (ImGui::BeginTabItem(PrecipitationTab::kTexture, nullptr, textureFlags)) {
 				BeginScrollableContent("##TextureScroll");
 				if (MatchesAnySearch({ PrecipitationSetting::kNumSubtexturesX, PrecipitationSetting::kNumSubtexturesY })) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Subtextures");
 					int numX = static_cast<int>(std::min(
 						settings.numSubtexturesX,
@@ -258,6 +264,7 @@ void PrecipitationWidget::DrawWidget()
 						settings.numSubtexturesY = std::max(1, numY);
 				}
 				DrawSearchSectionIfMatches(PrecipitationSetting::kParticleTexture, [&](const char* label) {
+					MenuUI::SectionPanelScope sectionPanels;
 					MenuUI::SectionHeading("Texture Path");
 					const bool inputChanged = DrawWithHighlight(label, [&]() {
 						return ImGui::InputText(label, textureBuffer, sizeof(textureBuffer));

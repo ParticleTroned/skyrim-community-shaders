@@ -135,12 +135,14 @@ public:
 			if (!IsPerformanceToggleEnabled())
 				return { "Off", true, "This feature is turned off. Use Enabled to turn it on; your settings are preserved." };
 			if (!IsPerformanceCostMeasurementReady())
-				return { "Not ready", true, GetPerformanceCostMeasurementWaitText() };
+				return { "Waiting", true, GetPerformanceCostMeasurementWaitText(), true };
 		}
 		return {};
 	}
 	/** Uses the existing runtime toggle, retaining the feature's enabled configuration. */
 	virtual void DrawSettingsEnabledControl();
+	/** Requested master state for dependent controls; mixed-feature pages gate their own sections. */
+	virtual bool AreSettingsEnabled() const { return !SupportsPerformanceProfileToggle() || IsPerformanceToggleEnabled(); }
 	/** Shared context shown inside tab content; master switches belong in DrawSettingsEnabledControl(). */
 	virtual void DrawSettingsHeaderControls() {}
 	/** Additional context shown in the settings footer's status tooltip. */

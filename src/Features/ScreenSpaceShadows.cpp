@@ -136,6 +136,7 @@ void ScreenSpaceShadows::DrawSettings()
 		return;
 
 	ImGui::Spacing();
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Quality");
 
 	int sampleCount = static_cast<int>(bendSettings.SampleCount);
@@ -184,6 +185,7 @@ void ScreenSpaceShadows::DrawPerformanceSettings(bool)
 	bool enabled = IsEnabledRequested();
 	if (Util::Widgets::Checkbox("Enabled", &enabled))
 		SetEnabled(enabled);
+	const auto disabled = Util::DisableGuard(!IsEnabledRequested());
 
 	int sampleCount = static_cast<int>(bendSettings.SampleCount);
 	if (Util::Widgets::SliderInt("Sample Count Multiplier", &sampleCount, static_cast<int>(kSampleCountMin), static_cast<int>(kSampleCountMax)))
@@ -254,7 +256,7 @@ void ScreenSpaceShadows::DrawFoveationSettings()
 	}
 
 	const bool foveatedAvailable = globals::features::upscaling.IsSharedFoveatedMaskActive();
-	const bool featureRuntimeActive = IsRuntimeEnabled();
+	const bool featureRuntimeActive = loaded && IsEnabledRequested();
 	bool foveatedEnabled = bendSettings.EnableFoveated != 0;
 	{
 		auto foveatedGuard = Util::DisableGuard(!featureRuntimeActive || !foveatedAvailable);

@@ -40,6 +40,7 @@ void PaletteWindow::DrawColorsTab()
 	const int columns = static_cast<int>(std::clamp((availableWidth + spacing) / (buttonSize + spacing), 1.0f, static_cast<float>(maxFavoriteSlots)));
 
 	// Favorites section at top
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Favourites", "Drag colours here to save as favourites.");
 
 	for (int i = 0; i < maxFavoriteSlots; i++) {
@@ -199,6 +200,7 @@ void PaletteWindow::DrawColorsTab()
 void PaletteWindow::DrawValuesTab()
 {
 	// Recently Used section
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Recently Used");
 	auto recentValues = GetRecentValues(3);
 	if (recentValues.empty()) {

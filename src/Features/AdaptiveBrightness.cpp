@@ -30,6 +30,7 @@
 #include "Utils/RuntimeToggle.h"
 #include "Utils/StringUtils.h"
 #include "Utils/UI.h"
+#include "WaterEffects.h"
 #include "WeatherColorAdjustment.h"
 #include "WeatherManager.h"
 #include "WeatherVariableRegistry.h"
@@ -1400,6 +1401,7 @@ void AdaptiveBrightness::DrawSettings()
 	}
 
 	if (page.Is("profiles")) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Time and location profiles", "Context profiles are ordered Worldspace > Location > City. Use Locations for exact places and cells.");
 
 		ImGui::BeginDisabled(!settings.enabled);
@@ -1520,14 +1522,7 @@ void AdaptiveBrightness::DrawProfileControls(
 	if (MenuUI::NavigationChoice("Adjust", &selected, groups, a_globalLayer ? 7 : a_locationLayer ? 5 :
 																									4))
 		storage->SetInt(selectionId, selected);
-	if (a_globalLayer) {
-		switch (selected) {
-		case 3:
-			UnifiedWater::DrawSurfaceSettings();
-			break;
-		}
-	}
-	const auto disabled = Util::DisableGuard(!a_allowEdits);
+	const auto disabled = Util::DisableGuard(!a_allowEdits && selected != 3);
 	DrawProfileLayerStatus(a_profile, a_globalLayer);
 	switch (selected) {
 	case 0:
@@ -1537,6 +1532,7 @@ void AdaptiveBrightness::DrawProfileControls(
 		DrawColorSettings(a_profile);
 		if (a_globalLayer) {
 			auto& tint = settings.imageSpaceTint;
+			MenuUI::SectionPanelScope sectionPanels;
 			MenuUI::SectionHeading("Image-space tint", "Override Skyrim's image-space tint colour and amount across all weathers and interiors. Turn this off to use the original tint. Zero amount removes tinting.");
 			Util::Widgets::Checkbox("Override Tint", &tint.enabled);
 			const auto tintDisabled = Util::DisableGuard(!tint.enabled);
@@ -1549,7 +1545,7 @@ void AdaptiveBrightness::DrawProfileControls(
 		DrawBloomSettings(a_profile, a_showAdvancedControls, a_globalLayer);
 		break;
 	case 3:
-		DrawWaterSettings(a_profile, a_showAdvancedControls, a_globalLayer);
+		DrawWaterSettings(a_profile, a_showAdvancedControls, a_globalLayer, a_allowEdits);
 		break;
 	case 4:
 		DrawGrassPlacementSettings(a_profile.grassPlacement);
@@ -1565,6 +1561,7 @@ void AdaptiveBrightness::DrawProfileControls(
 
 void AdaptiveBrightness::DrawGodraySettings()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Light shafts", "Base settings for exterior and interior light shafts, combined with active Lighting profiles. Requires existing volumetric light and scene depth. Visuals off bypasses these settings.");
 	Util::Widgets::SliderFloat("Atmospheric Clarity", &settings.volumetricClarity,
 		AdaptiveBalanceGodray::kClarityMin, AdaptiveBalanceGodray::kClarityMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -1575,6 +1572,7 @@ void AdaptiveBrightness::DrawGodraySettings()
 	const Util::Widgets::ControlLayout controls(true);
 	const auto drawProfile = [&](const char* label, VolumetricLightingTuning::Profile& profile) {
 		grid.Next();
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading(label);
 		ImGui::PushID(label);
 		const SKSE::stl::scope_exit restoreId([] { ImGui::PopID(); });
@@ -1846,6 +1844,7 @@ std::optional<AdaptiveBrightness::ContextSection> AdaptiveBrightness::SyncContex
 
 void AdaptiveBrightness::DrawExteriorTimeSettings()
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Exterior Schedule");
 	Util::Widgets::SliderFloat("Day Blend Start", &settings.dayStartHour, 0.0f, 24.0f, "%.1f h");
 	if (auto _tt = Util::HoverTooltipWrapper()) {
@@ -1981,6 +1980,7 @@ void AdaptiveBrightness::DrawProfileSettings(ProfileSettings& a_profile, const c
 {
 	ClampProfileSettings(a_profile);
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading(a_sectionTitle);
 	DrawProfileControls(a_profile, "##ProfileControlSections", a_showAdvancedControls, false, a_allowEdits, a_locationLayer);
 	ClampProfileSettings(a_profile);
@@ -2215,6 +2215,7 @@ namespace
 
 	void DrawLightingTarget(ProfileSettings& profile, const LightingTarget& target)
 	{
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading(target.label, target.tooltip);
 		MenuUI::DetailGrid grid(target.label, 3, ImGui::GetFontSize() * 24);
 		const Util::Widgets::ControlLayout controls(true);
@@ -2280,6 +2281,7 @@ void AdaptiveBrightness::DrawBloomSettings(
 		Util::AddTooltip("Enables bloom enhancement for all layers. Off keeps game bloom and your settings. Requires game bloom.");
 	} else
 		ImGui::TextWrapped("Global enhancement: %s", settings.bloomEnabled ? "on" : "off");
+	const auto bloomDisabled = Util::DisableGuard(!settings.bloomEnabled);
 	Bloom::DrawProfileControls(a_profile.bloom, a_profile.bloomPresets);
 	if (IsRuntimeEnabled() && settings.bloomEnabled) {
 		const auto effective = GetEffectiveBloomSettings();
@@ -2310,27 +2312,66 @@ void AdaptiveBrightness::DrawBloomSettings(
 void AdaptiveBrightness::DrawWaterSettings(
 	ProfileSettings& a_profile,
 	bool a_showAdvancedControls,
-	bool a_globalLayer)
+	bool a_globalLayer,
+	bool a_allowEdits)
 {
-	WaterAppearance::DrawProfileControls(a_profile.water);
+	{
+		const auto disabled = Util::DisableGuard(!a_allowEdits);
+		WaterAppearance::DrawProfileControls(a_profile.water);
+	}
+	if (!a_showAdvancedControls && !a_globalLayer)
+		return;
+
+	MenuUI::SettingsSearch::PrepareGroup("Colour & Clarity");
+	if (ImGui::CollapsingHeader("Colour & Clarity")) {
+		if (a_globalLayer)
+			UnifiedWater::DrawSurfaceSettings();
+		if (a_showAdvancedControls) {
+			const auto disabled = Util::DisableGuard(!a_allowEdits);
+			MenuUI::SectionPanelScope sectionPanels;
+			MenuUI::SectionHeading("Layer water appearance", "Water appearance for this layer, combined with active profiles. Collapsing groups keeps their effects.");
+			Util::Widgets::SliderFloat("Water Color Gamma", &a_profile.waterGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::Text("Adjusts water-colour midtones: negative brightens; positive darkens; 0 is unchanged. Active layers add. Separate from Water Brightness.");
+			WaterAppearance::DrawClarityControls(a_profile.water);
+		}
+	}
+
+	if (a_showAdvancedControls) {
+		MenuUI::SettingsSearch::PrepareGroup("Waves & Wind");
+		if (ImGui::CollapsingHeader("Waves & Wind")) {
+			const auto disabled = Util::DisableGuard(!a_allowEdits);
+			MenuUI::SectionPanelScope sectionPanels;
+			MenuUI::SectionHeading("Waves and Wind", "Wind-driven waves vary Base Wave Amplitude between the calm and strong-wind scales. Wind off uses the base alone.");
+			WaterAppearance::DrawWaveAmplitudeControl(a_profile.water);
+			DrawWaterWindSettings(a_profile, a_globalLayer);
+		}
+
+		MenuUI::SettingsSearch::PrepareGroup("Reflections & Highlights");
+		if (ImGui::CollapsingHeader("Reflections & Highlights")) {
+			const auto disabled = Util::DisableGuard(!a_allowEdits);
+			WaterAppearance::DrawReflectionControls(a_profile.water);
+		}
+	}
+
+	if (a_globalLayer) {
+		MenuUI::SettingsSearch::PrepareGroup("Shallows & Shore");
+		if (ImGui::CollapsingHeader("Shallows & Shore"))
+			UnifiedWater::DrawShoreSettings();
+	}
 	if (!a_showAdvancedControls)
 		return;
 
-	MenuUI::SectionHeading("Waves and Wind", "Wind-driven waves vary Base Wave Amplitude between the calm and strong-wind scales. Wind off uses the base alone.");
-	WaterAppearance::DrawWaveAmplitudeControl(a_profile.water);
-	DrawWaterWindSettings(a_profile, a_globalLayer);
+	MenuUI::SettingsSearch::PrepareGroup("Caustics");
+	if (ImGui::CollapsingHeader("Caustics")) {
+		const auto disabled = Util::DisableGuard(!a_allowEdits || !globals::features::waterEffects.loaded);
+		WaterAppearance::DrawCausticsControls(a_profile.water);
+	}
 
-	ImGui::Separator();
-	Util::Widgets::Checkbox("Show Detailed Water Controls", &a_profile.waterAdvanced);
-	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::Text("Shows this layer's water appearance controls. Hiding them keeps their effect.");
-	if (a_profile.waterAdvanced) {
-		ImGui::Indent();
-		Util::Widgets::SliderFloat("Water Color Gamma", &a_profile.waterGammaOffset, kGammaOffsetMin, kGammaOffsetMax, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::Text("Adjusts water-colour midtones: negative brightens; positive darkens; 0 is unchanged. Active layers add. Separate from Water Brightness.");
-		WaterAppearance::DrawAdvancedProfileSettings(a_profile.water);
-		ImGui::Unindent();
+	MenuUI::SettingsSearch::PrepareGroup("Wave Depth (Parallax)");
+	if (ImGui::CollapsingHeader("Wave Depth (Parallax)")) {
+		const auto disabled = Util::DisableGuard(!a_allowEdits || !globals::features::waterEffects.loaded);
+		WaterAppearance::DrawParallaxControls(a_profile.water);
 	}
 }
 
@@ -2373,6 +2414,7 @@ void AdaptiveBrightness::DrawWaterWindSettings(ProfileSettings& a_profile, bool 
 
 void AdaptiveBrightness::DrawLocationOverrides(bool a_includePresetControls, bool a_showAdvancedControls, bool a_allowEdits)
 {
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Location Override Profiles", "Layers apply after the base profile, from broad to specific: parent/current worldspaces > location hierarchy > exact cell. Legacy profiles replace broader context layers at their position to preserve their saved look.");
 
 	const auto targets = GetCurrentLocationOverrideTargets();
@@ -2639,6 +2681,7 @@ void AdaptiveBrightness::DrawLocationOverrides(bool a_includePresetControls, boo
 	}
 
 	if (auto* selectedOverride = FindLocationOverride(selectedLocationOverrideKey)) {
+		MenuUI::SectionPanelScope nestedSectionPanels;
 		MenuUI::SectionHeading(a_allowEdits ? "Edit Location Override Profile" : "View Location Override Profile");
 		ImGui::TextWrapped("%s (%s, %s)", selectedOverride->name.c_str(), selectedOverride->type.c_str(), selectedOverride->key.c_str());
 		DrawLocationOverrideProfileEditor(

@@ -253,10 +253,11 @@ namespace MenuUI
 		activeFeature = previous;
 		activeFeatureScope = previousScope;
 	}
-	bool FeatureScope::DrawContentControls()
+	bool FeatureScope::DrawContentControls(bool a_applyFeatureState)
 	{
 		auto controls = std::exchange(contentControls, {});
-		return controls && controls();
+		const bool controlled = controls && controls();
+		return controlled || (a_applyFeatureState && activeFeature && !activeFeature->AreSettingsEnabled());
 	}
 
 	ImVec2 SettingsPage::OverviewCardInsets(const char* a_page, float a_panelWidth)
@@ -566,7 +567,7 @@ namespace MenuUI
 		if (contentVisible && selected == "performance")
 			PerformancePage::DrawSaveChoice(activeFeature, performanceActionRightEdge);
 		if (contentVisible && activeFeatureScope) {
-			contentDisabled = activeFeatureScope->DrawContentControls();
+			contentDisabled = activeFeatureScope->DrawContentControls(selected != "overview" && selected != "performance" && selected != "profiling");
 			if (contentDisabled)
 				ImGui::BeginDisabled();
 		}
@@ -597,6 +598,7 @@ namespace MenuUI
 
 	SettingsPage::~SettingsPage()
 	{
+		SectionPanelScope::CloseCurrent();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		devBenchViewport.reset();
 #endif
@@ -676,6 +678,7 @@ namespace MenuUI
 	{
 		if (a_choices.empty())
 			return false;
+		MenuUI::SectionPanelScope sectionPanels;
 		SectionHeading(a_label);
 		const int choice = ChoiceCards(a_label, *a_selected, a_choices);
 		if (choice < 0 || choice == *a_selected)
@@ -713,18 +716,15 @@ namespace MenuUI
 	{
 		if (ImGui::GetCurrentWindow()->SkipItems)
 			return;
-		ImGui::BeginGroup();
-		ImGui::Spacing();
-		const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
-		ImGui::PushFont(ImGui::GetFont(), ImGui::GetStyle().FontSizeBase * cardSummaryScale);
-		const SKSE::stl::scope_exit restore([] { ImGui::PopFont(); });
+		SectionPanelScope::BeginSection();
+		ImGui::PushFont(ImGui::GetFont(), ImGui::GetStyle().FontSizeBase * SectionPanelStyle::HeadingScale);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
+		const SKSE::stl::scope_exit restore([] { ImGui::PopStyleColor(); ImGui::PopFont(); });
 		ImGui::TextUnformatted(a_label, ImGui::FindRenderedTextEnd(a_label));
 		SettingsSearch::NotifyControl(a_label);
-		DrawHeadingRule(width);
-		ImGui::Spacing();
-		ImGui::EndGroup();
 		if (a_help)
 			Util::AddTooltip(a_help, ImGuiHoveredFlags_AllowWhenDisabled);
+		ImGui::Spacing();
 	}
 
 	void InstructionsPanel(const char* a_label, const char* a_childId, const char* a_text)
@@ -922,12 +922,14 @@ namespace MenuUI
 	}
 	DetailGrid::~DetailGrid()
 	{
+		SectionPanelScope::CloseCurrent();
 		if (table)
 			ImGui::EndTable();
 		ImGui::PopStyleVar();
 	}
 	void DetailGrid::Next()
 	{
+		SectionPanelScope::CloseCurrent();
 		if (table)
 			ImGui::TableNextColumn();
 	}

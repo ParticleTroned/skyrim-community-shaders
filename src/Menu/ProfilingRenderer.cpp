@@ -1028,11 +1028,13 @@ bool ProfilingRenderer::RenderFeatureTimingData(const std::string& featurePrefix
 	};
 	bool rendered = false;
 	if (!view || view->HasOwnedTimings(cpuMode)) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading(cpuMode ? "Feature CPU timings (ms)" : "Feature GPU timings (ms)");
 		rendered = renderSection(featurePrefix, showTable,
 			[&](bool statistics) { return CollectFeatureTimingData(featurePrefix, cpuMode, statistics); });
 	}
 	if (!cpuMode && featurePrefix == "NeuralRendering") {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("NR inference GPU timings (D3D12, ms)", "Latest completed NGX evaluation times, summed per frame across eyes/regions. Overlap feature GPU timings and are excluded from their subtotal.");
 		const auto timings = globals::profiler->GetExternalGpuTimings();
 		const auto sampled = std::find_if(timings.begin(), timings.end(), [&](const auto& timing) { return timing.name.starts_with(featurePrefix + "::"); });
@@ -1051,6 +1053,7 @@ bool ProfilingRenderer::RenderFeatureTimingData(const std::string& featurePrefix
 		rendered = renderSection(featurePrefix + "::inference", true, [&](bool statistics) { return CollectFeatureTimingData({ featurePrefix }, false, statistics, TimingAttribution::Shared, true, &results); }, globals::profiler->GetGpuCaptureEpoch()) || rendered;
 	}
 	if (view && !view->sharedPrefixes.empty()) {
+		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading(cpuMode ? "Shared CPU pass timings (ms)" : "Shared GPU pass timings (ms)", Util::FeatureProfiling::sharedCoverage);
 		std::vector<std::string> prefixes(view->sharedPrefixes.begin(), view->sharedPrefixes.end());
 		rendered = renderSection(featurePrefix + "::shared", true,
@@ -1070,6 +1073,7 @@ bool ProfilingRenderer::RenderFeatureSwitches()
 			features.push_back(feature);
 	std::ranges::sort(features, [](Feature* left, Feature* right) { return left->GetDisplayName() < right->GetDisplayName(); });
 
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Features (in-game switches)", "Switch effects on or off to see the live aggregate change. Your feature settings are retained. Shared shaders are included in the graph, not attributed as individual feature costs.");
 	bool changed = false;
 	const bool capturing = globals::profiler->GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Running;
@@ -1409,6 +1413,7 @@ void ProfilingRenderer::RenderFeatureTimers(const std::string& featurePrefix)
 		return;
 	}
 	const auto* view = Util::FeatureProfiling::Find(featurePrefix);
+	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Live timings", view ? view->coverage : nullptr);
 	auto& profiler = (*globals::profiler);
 	auto& featureMode = featureTimingModes[featurePrefix];
@@ -1451,6 +1456,7 @@ void ProfilingRenderer::RenderFeaturePerformanceSummary(const std::string& featu
 		MenuUI::PageNotice(reason, MenuUI::NoticeKind::Unavailable);
 		return;
 	}
+	MenuUI::SectionPanelScope sectionPanels;
 	if (const auto* view = Util::FeatureProfiling::Find(featurePrefix))
 		MenuUI::SectionHeading("Current timings", view->coverage);
 	RenderFeatureTimingData(featurePrefix, FeatureTimingMode::GPU, false);

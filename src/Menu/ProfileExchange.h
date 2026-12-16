@@ -16,7 +16,7 @@ namespace MenuUI
 		std::filesystem::path source;
 		AdaptiveBalancePresets::ExportFolder importPicker, exportPicker;
 	};
-	/** One complete profile per transfer; callbacks own validation and mutation. */
+	/** Transfer selected settings or a performance profile; callbacks own validation and mutation. */
 	void DrawProfileExchange(ProfileExchangeState& state, const char* name, const std::filesystem::path& root,
 		bool acceptsPacks, const char* blocked,
 		const std::function<void(const std::filesystem::path&, const std::string&)>& importProfile,

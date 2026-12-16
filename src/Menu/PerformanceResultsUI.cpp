@@ -91,6 +91,7 @@ namespace MenuUI::PerformanceResultsPage
 				return;
 			const auto& record = *view.first;
 			const bool quick = record.at("kind") == "quick_scan";
+			MenuUI::SectionPanelScope sectionPanels;
 			SectionHeading(quick ? "Scan results" : "Measured cost", quick ?
 																		 "Whole-frame CSX metrics and instrumented feature work are separate rows. Standard error uses only this run's repeat scans." :
 																		 "Current minus Off/None, with standard error. Negative FPS differences mean fewer frames per second with the feature enabled. Independent feature costs do not add up to a total.");
@@ -144,9 +145,11 @@ namespace MenuUI::PerformanceResultsPage
 					ImGui::TextUnformatted(row.at("unit").get_ref<const std::string&>().c_str());
 				}
 			}
+			MenuUI::SectionPanelScope::CloseCurrent();
 			if (ImGui::TreeNode("Run context")) {
 				DrawContext(record);
 				if (view.second) {
+					MenuUI::SectionPanelScope nestedSectionPanels;
 					SectionHeading("Second run");
 					DrawContext(*view.second);
 				}
@@ -170,6 +173,7 @@ namespace MenuUI::PerformanceResultsPage
 			PageNotice(view.message);
 		if (view.busy)
 			PageNotice(view.message == "Choose an export folder on the desktop." ? view.message : "Results task in progress.", NoticeKind::Pending);
+		MenuUI::SectionPanelScope sectionPanels;
 		SectionHeading("Saved results", "Runs are kept across game restarts. HTML comparisons use only the current game session; older runs can be opened individually. Export opens a desktop folder picker; the default is SKSE/CSX/Tuning. Reports are generated after measurements finish.");
 		{
 			const auto disabled = Util::DisableGuard(view.busy || PerformanceTuningRenderer::HasActiveMeasurements());

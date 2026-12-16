@@ -786,6 +786,7 @@ public:
 		vr::TrackedDeviceIndex_t controllerIndex = vr::k_unTrackedDeviceIndexInvalid;
 		Vector3 rayOrigin = Vector3::Zero;
 		Vector3 rayDirection = Vector3::Zero;
+		Vector3 beamEndpoint = Vector3::Zero;
 		float hitDistance = (std::numeric_limits<float>::max)();
 	};
 	std::array<WandHandState, 2> wandHandStates{};
@@ -848,9 +849,6 @@ public:
 		std::array<std::size_t, 2> recentSubmitCopy{};
 		std::array<bool, 2> preparedMenuValid{};
 		std::array<OverlayType, 2> preparedMenuType{};
-		vr::TrackedDevicePose_t cachedRenderPoses[vr::k_unMaxTrackedDeviceCount]{};
-		uint32_t cachedPoseFrame = 0;
-		bool cachedPosesValid = false;
 
 		bool initialized = false;
 		bool submitHookInstalled = false;

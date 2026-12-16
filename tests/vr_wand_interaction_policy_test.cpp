@@ -6,7 +6,7 @@ namespace
 
 	constexpr Candidate Hit(float a_distance, bool a_moved = false)
 	{
-		return { true, a_moved, a_distance };
+		return { true, a_moved, a_distance, true };
 	}
 
 	constexpr bool CoversCaptureAndPreference()
@@ -35,6 +35,8 @@ namespace
 	{
 		const Candidate tracked{ false, false, 0, true };
 		return SelectActiveHand(Hand::None, Hand::None, Hand::Primary, tracked, tracked) == Hand::Primary &&
+		       SelectActiveHand(Hand::None, Hand::None, Hand::Primary, tracked, Hit(1)) == Hand::Primary &&
+		       SelectActiveHand(Hand::None, Hand::None, Hand::Secondary, Hit(1), tracked) == Hand::Secondary &&
 		       SelectActiveHand(Hand::None, Hand::Secondary, Hand::Primary, Hit(1), tracked) == Hand::Secondary &&
 		       SelectActiveHand(Hand::Primary, Hand::Secondary, Hand::Primary, tracked, tracked) == Hand::Primary &&
 		       SelectActiveHand(Hand::None, Hand::None, Hand::None, {}, tracked) == Hand::Secondary;

@@ -61,8 +61,8 @@ namespace WandInteractionPolicy
 			const auto& current = GetCandidate(a_current, a_primary, a_secondary);
 			const Hand otherHand = OtherHand(a_current);
 			const auto& other = GetCandidate(otherHand, a_primary, a_secondary);
-			// Tracking noise in the other hand must not move an already aimed cursor.
-			if (current.hit)
+			// Leaving the menu does not surrender a tracked hand's ownership.
+			if (current.hit || current.poseValid)
 				return a_current;
 			if (other.hit)
 				return otherHand;
@@ -74,8 +74,6 @@ namespace WandInteractionPolicy
 			return Hand::Primary;
 		if (a_secondary.hit)
 			return Hand::Secondary;
-		if (a_current != Hand::None && GetCandidate(a_current, a_primary, a_secondary).poseValid)
-			return a_current;
 		if (a_primary.poseValid)
 			return Hand::Primary;
 		if (a_secondary.poseValid)

@@ -335,6 +335,23 @@ namespace
 		gOCUTriggerEdges = {};
 	}
 
+	auto PopCurrentWandMouseEvent(VR& a_vr, int a_frame)
+	{
+		auto event = gWandMouseEvents.PopForFrame(a_frame);
+		if (!event)
+			return event;
+		const auto controller = event->pointer.controller;
+		if (controller == ControllerDevice::Primary || controller == ControllerDevice::Secondary) {
+			const auto& hand = a_vr.wandHandStates[controller == ControllerDevice::Primary ? 0u : 1u];
+			if (hand.poseValid && hand.controllerIndex == event->pointer.state.controllerIndex)
+				return event;
+		}
+		// Queued edges belong to the physical device that supplied the press.
+		CancelWandMouseInput(a_vr);
+		gBlockRawTriggerUntilRelease.fill(true);
+		return decltype(event){};
+	}
+
 	bool UpdateMenuNavigationPathState(bool a_useWandNavigation)
 	{
 		const bool changed = !gHasLastMenuNavigationMode || gLastMenuNavigationUsesWand != a_useWandNavigation;
@@ -576,6 +593,11 @@ void VR::QueueWandMouseButton(ControllerDevice a_controller, int a_button, bool 
 		(a_controller != ControllerDevice::Primary && a_controller != ControllerDevice::Secondary))
 		return;
 	auto& io = ImGui::GetIO();
+	const auto matchesCurrentTarget = [&](const WandMousePointer& pointer) {
+		return pointer.controller == a_controller && pointer.state.isIntersecting &&
+		       pointer.state.controllerIndex == wandState.controllerIndex &&
+		       pointer.state.overlayType == wandState.overlayType && HasUsableCursorPos(pointer.position);
+	};
 	if (a_down) {
 		if (gVRMouseButtonDown[a_button])
 			return;
@@ -585,6 +607,8 @@ void VR::QueueWandMouseButton(ControllerDevice a_controller, int a_button, bool 
 			return;
 		gVRMouseButtonOwners[a_button] = a_controller;
 		gWandMousePressPointers[a_button] = { a_controller, io.MousePos, wandState };
+		if (!ocuPointerAvailable && gCursorOwner == CursorOwner::Wand && matchesCurrentTarget(gLastPresentedWandPointer))
+			gWandMousePressPointers[a_button] = gLastPresentedWandPointer;
 		TriggerWandHaptic(a_controller, 8.0f);
 	} else if (gVRMouseButtonOwners[a_button] != a_controller) {
 		return;
@@ -594,12 +618,13 @@ void VR::QueueWandMouseButton(ControllerDevice a_controller, int a_button, bool 
 	auto pointer = gWandMousePressPointers[a_button];
 	if (!a_down) {
 		UpdateCursorFromWandPointing(false);
-		if (!IsWandControllerIntersecting(a_controller)) {
+		const bool pendingPress = gWandMouseEvents.HasPendingPress(a_button);
+		if (!IsWandControllerIntersecting(a_controller) || !matchesCurrentTarget(pointer) ||
+			(!pendingPress && !matchesCurrentTarget(gLastPresentedWandPointer))) {
 			pointer.position = ImVec2(-FLT_MAX, -FLT_MAX);
 			pointer.state.isIntersecting = false;
 			pointer.state.isActivelyDrivingCursor = false;
-		} else if (!gWandMouseEvents.HasPendingPress(a_button) &&
-				   gLastPresentedWandPointer.controller == a_controller) {
+		} else if (!pendingPress) {
 			pointer = gLastPresentedWandPointer;
 		}
 	}
@@ -1167,6 +1192,7 @@ void VR::ProcessControllerInputForImGui()
 			ProcessOCUPointerInput();
 		else
 			ReleaseOCUPointerState();
+		const auto event = PopCurrentWandMouseEvent(*this, ImGui::GetFrameCount() + 1);
 		if (gWandInputCancelledThisFrame) {
 			// Keep the cancellation position last in the batch consumed by ImGui::NewFrame.
 			io.MousePos = ImVec2(-FLT_MAX, -FLT_MAX);
@@ -1180,7 +1206,7 @@ void VR::ProcessControllerInputForImGui()
 			return;
 		}
 		ControllerDevice dispatchedController = ControllerDevice::Both;
-		if (const auto event = gWandMouseEvents.PopForFrame(ImGui::GetFrameCount() + 1)) {
+		if (event) {
 			io.AddMouseButtonEvent(event->button, event->down);
 			gDispatchedWandMouseButtonDown[event->button] = event->down;
 			gDispatchedWandMouseButtonOwners[event->button] = event->down ? event->pointer.controller : ControllerDevice::Both;

@@ -10,7 +10,7 @@ void TestModlistProfiles(const std::filesystem::path& root)
 	Feature vr;
 	vr.name = vr.shortName = "VR";
 	vr.settings = { { "VRMenuScale", 1.0 }, { "VRMenuOpenKeys", Json::array({ Json{ { "Device", "Primary" }, { "Key", 7 } } }) },
-		{ "EnableDepthBufferCullingInterior", true }, { "VRControllerBindingsVersion", 1 } };
+		{ "EnableDepthBufferCullingInterior", true }, { "VRControllerBindingsVersion", 1 }, { "WandAimPitchTrimDegrees", -26.0 } };
 	Feature::additional = { &vr };
 	LookProfiles profiles;
 	profiles.CaptureFactorySettings();
@@ -25,6 +25,7 @@ void TestModlistProfiles(const std::filesystem::path& root)
 	const auto schema = ModlistSettings::SelectInterface(Json{ { "Menu", globals::menu->settings }, { "VR", vr.settings } });
 	const auto descriptor = ModlistSettings::Read(package / ModlistSettings::FileName, schema);
 	Require(descriptor.at("visualProfile") == "Both" && descriptor.at("interface").at("Menu").at("ToggleKey") == 42, "Combined package contains selected domains");
+	Require(descriptor.at("interface").at("VR").at("WandAimPitchTrimDegrees") == -26.0, "Modlist exports retain authored wand calibration");
 	Require(!descriptor.at("interface").at("Menu").contains("FirstTimeSetupCompleted") &&
 				!descriptor.at("interface").at("VR").contains("EnableDepthBufferCullingInterior"),
 		"Package excludes setup and rendering settings");
@@ -50,6 +51,7 @@ void TestModlistProfiles(const std::filesystem::path& root)
 	Json defaults = Json::object();
 	profiles.LoadModlistDefaults(defaults);
 	Require(profiles.HasModlistDefaults() && profiles.GetModlistError().empty() && defaults.at("Menu").at("ToggleKey") == 42, "Installed defaults are discovered");
+	Require(defaults.at("VR").at("WandAimPitchTrimDegrees") == -26.0, "Installed presets supply wand calibration");
 	profiles.Load(defaults, Json::object());
 	Require(profiles.GetLoadError().empty() && profiles.ActiveId() == "Both" && feature->settings["MinDiffuseVisibility"] == .75 &&
 				feature->settings["ProbeGridQuality"] == 9 && feature->IsPerformanceToggleEnabled(),

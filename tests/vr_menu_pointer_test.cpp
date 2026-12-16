@@ -70,8 +70,15 @@ struct VR
 	struct
 	{
 		bool isIntersecting = true;
+		OverlayType overlayType = OverlayType::HMD;
 	} wandState;
-	bool headsetPointer = true, presenting = true, showBeam = true;
+	enum class AttachMode
+	{
+		HMDOnly,
+		ControllerOnly
+	};
+	AttachMode GetEffectiveMenuAttachMode() const { return customVRCursorOverlayType == OverlayType::Controller ? AttachMode::ControllerOnly : AttachMode::HMDOnly; }
+	bool headsetPointer = false, presenting = true, showBeam = true;
 	bool recentlyPresented = true;
 	mutable unsigned presentationQueries = 0;
 	bool HasRecentMenuPresentation(OverlayType) const
@@ -87,6 +94,8 @@ struct VR
 	bool ShouldShowWandBeam(int) const { return showBeam; }
 	bool ShouldSuppressNativeMenuPointer(const RE::BSGeometry*) const;
 };
+
+using AttachMode = VR::AttachMode;
 
 struct Upscaling
 {
@@ -302,14 +311,18 @@ void TestPointerStereoPresentation()
 	geometryScope.End(&pass);
 	upscaling.vrMenuPointerOverlay.layer = layer;
 	globals::features::vr.customVRCursorVisible = true;
+	globals::features::vr.headsetPointer = true;
 	Require(upscaling.GetCurrentVRMenuPointerOverlay(16) == nullptr, "native overlay duplicated the active CSX pointer");
 	globals::features::vr.customVRCursorVisible = false;
+	globals::features::vr.headsetPointer = false;
 	Require(upscaling.GetCurrentVRMenuPointerOverlay(16) == nullptr, "CSX pointer closure changed only the second eye");
 	Require(upscaling.GetCurrentVRMenuPointerOverlay(17) == layer, "native overlay did not recover after CSX relinquished the target");
 	globals::features::vr.customVRCursorVisible = true;
+	globals::features::vr.headsetPointer = true;
 	Require(upscaling.GetCurrentVRMenuPointerOverlay(17) == layer, "CSX acquisition changed only the second eye");
 	Require(upscaling.GetCurrentVRMenuPointerOverlay(18) == nullptr, "new stereo frame did not suppress the replaced pointer");
 	globals::features::vr.customVRCursorVisible = false;
+	globals::features::vr.headsetPointer = false;
 	RE::PlayerCharacter::player = nullptr;
 }
 
@@ -321,6 +334,7 @@ void TestNativePointerSuppression()
 	RE::PlayerCharacter::player = &player;
 	auto& vr = globals::features::vr;
 	vr.customVRCursorVisible = true;
+	vr.headsetPointer = true;
 	Require(vr.ShouldSuppressNativeMenuPointer(&pointer), "active CSX target left the native beam visible");
 	const auto presentationQueries = vr.presentationQueries;
 	Require(!vr.ShouldSuppressNativeMenuPointer(&unrelated) && !vr.ShouldSuppressNativeMenuPointer(nullptr), "unrelated geometry was suppressed");
@@ -328,11 +342,14 @@ void TestNativePointerSuppression()
 	vr.recentlyPresented = false;
 	Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "unsubmitted menu texture hid the fallback pointer");
 	vr.recentlyPresented = true;
-	for (bool* flag : { &vr.customVRCursorVisible, &vr.wandState.isIntersecting, &vr.headsetPointer, &vr.presenting, &vr.showBeam, &globals::game::isVR }) {
+	vr.customVRCursorVisible = vr.wandState.isIntersecting = false;
+	Require(vr.ShouldSuppressNativeMenuPointer(&pointer), "leaving the UI resurrected the native pointer beside the CSX beam");
+	vr.wandState.isIntersecting = true;
+	for (bool* flag : { &vr.headsetPointer, &vr.presenting, &vr.showBeam, &globals::game::isVR }) {
 		*flag = false;
 		const auto lookups = RE::PlayerCharacter::lookups;
 		Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "inactive CSX replacement hid the native pointer");
-		if (flag == &vr.customVRCursorVisible || flag == &vr.wandState.isIntersecting || flag == &globals::game::isVR)
+		if (flag == &vr.headsetPointer || flag == &vr.showBeam || flag == &globals::game::isVR)
 			Require(RE::PlayerCharacter::lookups == lookups, "inactive pointer replacement inspected player geometry");
 		*flag = true;
 	}
@@ -340,12 +357,12 @@ void TestNativePointerSuppression()
 	Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "missing CSX texture hid the fallback pointer");
 	vr.menuControllerTexture = &vr;
 	Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "an unrelated controller texture replaced a missing HMD target");
-	vr.customVRCursorOverlayType = VR::OverlayType::Controller;
+	vr.customVRCursorOverlayType = vr.wandState.overlayType = VR::OverlayType::Controller;
 	Require(vr.ShouldSuppressNativeMenuPointer(&pointer), "controller-only presentation kept the duplicate native pointer");
 	vr.menuTexture = &vr;
 	vr.menuControllerTexture = nullptr;
 	Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "an unrelated HMD texture replaced a missing controller target");
-	vr.customVRCursorOverlayType = VR::OverlayType::HMD;
+	vr.customVRCursorOverlayType = vr.wandState.overlayType = VR::OverlayType::HMD;
 	player.hasNodes = false;
 	Require(!vr.ShouldSuppressNativeMenuPointer(&pointer), "missing VR nodes were admitted");
 	player.hasNodes = true;

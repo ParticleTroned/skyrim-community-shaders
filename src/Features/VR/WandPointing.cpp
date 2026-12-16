@@ -1,7 +1,8 @@
 #include "Features/VR.h"
+#include "Features/VR/MenuTracking.h"
 #include "Features/VR/OCUPointerClient.h"
-#include "Features/VR/WandCursorFilter.h"
 #include "Features/VR/WandInteractionPolicy.h"
+#include "Features/VR/WandPointerFilter.h"
 #include "Features/VR/WandSurfaceGeometry.h"
 #include "RE/B/BSOpenVR.h"
 #include "Utils/VRUtils.h"
@@ -9,11 +10,12 @@
 #include <SimpleMath.h>
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <imgui_internal.h>
 #include <openvr.h>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace DirectX::SimpleMath;
@@ -51,19 +53,23 @@ namespace
 	std::uint64_t g_ocuPointerSession = 0;
 	bool g_ocuNeedsPresentedSurface = false;
 	std::array<WandPoseHistory, 2> g_wandPoseHistory{};
-	struct WandCursorHistory
+	struct WandRayHistory
 	{
-		WandCursorFilter::Filter filter;
-		WandCursorFilter::Position filteredPosition{};
-		int sampleFrame = -1;
+		WandPointerFilter<3> direction;
 		vr::TrackedDeviceIndex_t controllerIndex = vr::k_unTrackedDeviceIndexInvalid;
-		VR::OverlayType overlayType = VR::OverlayType::HMD;
-		ImVec2 displaySize{};
+		vr::ETrackingUniverseOrigin trackingOrigin = vr::TrackingUniverseStanding;
 		float pitchTrimDegrees = 0.0f;
-		bool usingAimComponent = false;
+		float beamDistance = 0.0f;
 	};
-	std::array<WandCursorHistory, 2> g_wandCursorHistory{};
+	std::array<WandRayHistory, 2> g_wandRayHistory{};
 	std::array<std::string, vr::k_unMaxTrackedDeviceCount> g_controllerRenderModelNames{};
+	struct ControllerAimTransform
+	{
+		std::optional<Matrix> transform;
+		std::string renderModelName;
+		vr::ETrackedControllerRole role = vr::TrackedControllerRole_Invalid;
+	};
+	std::array<ControllerAimTransform, vr::k_unMaxTrackedDeviceCount> g_controllerAimTransforms{};
 
 	bool IsIndividualController(ControllerDevice a_controller)
 	{
@@ -171,7 +177,7 @@ namespace
 	void ResetWandPoseTracking()
 	{
 		g_wandPoseHistory = {};
-		g_wandCursorHistory = {};
+		g_wandRayHistory = {};
 	}
 
 	bool TryGetControllerRenderModelName(vr::TrackedDeviceIndex_t a_controllerIndex, std::string& a_name)
@@ -212,80 +218,89 @@ namespace
 
 	bool TryGetControllerAimTransform(vr::TrackedDeviceIndex_t a_controllerIndex, Matrix& a_controllerToAim)
 	{
+		if (a_controllerIndex >= g_controllerAimTransforms.size())
+			return false;
+		auto& cached = g_controllerAimTransforms[a_controllerIndex];
+		const auto useCached = [&] {
+			if (!cached.transform)
+				return false;
+			a_controllerToAim = *cached.transform;
+			return true;
+		};
 		auto* renderModels = RE::BSOpenVR::GetIVRRenderModels();
 		auto* system = RE::BSOpenVR::GetIVRSystem();
 		if (!renderModels || !system)
-			return false;
+			return useCached();
 
+		const auto role = system->GetControllerRoleForTrackedDeviceIndex(a_controllerIndex);
+		if (role != vr::TrackedControllerRole_LeftHand && role != vr::TrackedControllerRole_RightHand)
+			return useCached();
+		if (cached.transform && cached.role != role) {
+			cached = {};
+			g_controllerRenderModelNames[a_controllerIndex].clear();
+		}
 		vr::VRControllerState_t controllerState{};
 		if (!Util::TryGetRuntimeControllerState(a_controllerIndex, controllerState))
-			return false;
+			return useCached();
 
-		std::vector<std::string> renderModelCandidates;
-		const auto addCandidate = [&](std::string a_name) {
-			if (!a_name.empty() &&
-				std::find(renderModelCandidates.begin(), renderModelCandidates.end(), a_name) == renderModelCandidates.end()) {
-				renderModelCandidates.push_back(std::move(a_name));
-			}
-		};
-		const auto role = system->GetControllerRoleForTrackedDeviceIndex(a_controllerIndex);
-		const std::string canonicalHandName =
-			role == vr::TrackedControllerRole_LeftHand  ? "renderLeftHand" :
-			role == vr::TrackedControllerRole_RightHand ? "renderRightHand" :
-														  "";
-		std::string hardwareRenderModelName;
-		TryGetControllerRenderModelName(a_controllerIndex, hardwareRenderModelName);
-
-		// OpenComposite resolves component transforms through canonical hand names;
-		// SteamVR resolves them through the controller's physical render model.
-		const bool preferCanonicalHandName =
-			globals::features::vr.openVRInfo.runtimeType == VRDetection::RuntimeType::OpenComposite;
-		if (preferCanonicalHandName) {
-			addCandidate(canonicalHandName);
-			addCandidate(hardwareRenderModelName);
-		} else {
-			addCandidate(hardwareRenderModelName);
-			addCandidate(canonicalHandName);
-		}
-
-		for (const auto& renderModelName : renderModelCandidates) {
+		const auto tryModel = [&](std::string_view model) {
+			if (model.empty())
+				return false;
 			vr::RenderModel_ControllerMode_State_t modeState{};
 			vr::RenderModel_ComponentState_t componentState{};
-			if (!renderModels->GetComponentState(
-					renderModelName.c_str(), "tip", &controllerState, &modeState, &componentState)) {
-				continue;
-			}
-
+			if (!renderModels->GetComponentState(model.data(), "tip", &controllerState, &modeState, &componentState))
+				return false;
 			const Matrix candidate = Util::HmdMatrix34ToMatrix(componentState.mTrackingToComponentLocal);
-			const Vector3 aimForward = candidate.Forward();
-			if (std::isfinite(aimForward.x) &&
-				std::isfinite(aimForward.y) &&
-				std::isfinite(aimForward.z) &&
-				aimForward.LengthSquared() > 0.25f) {
-				a_controllerToAim = candidate;
+			if (DirectX::XMMatrixIsNaN(candidate) || DirectX::XMMatrixIsInfinite(candidate) ||
+				candidate.Forward().LengthSquared() <= 0.25f)
+				return false;
+			cached.transform = candidate;
+			cached.renderModelName = model;
+			cached.role = role;
+			a_controllerToAim = candidate;
+			return true;
+		};
+		// A temporary failure must not change the device's accepted aim convention.
+		if (cached.transform)
+			return tryModel(cached.renderModelName) || useCached();
+
+		const std::string_view canonicalHandName = role == vr::TrackedControllerRole_LeftHand ? "renderLeftHand" : "renderRightHand";
+		std::string hardwareRenderModelName;
+		TryGetControllerRenderModelName(a_controllerIndex, hardwareRenderModelName);
+		const bool preferCanonicalHandName = globals::features::vr.openVRInfo.runtimeType == VRDetection::RuntimeType::OpenComposite;
+		const std::array<std::string_view, 2> candidates = preferCanonicalHandName ?
+		                                                       std::array<std::string_view, 2>{ canonicalHandName, hardwareRenderModelName } :
+		                                                       std::array<std::string_view, 2>{ hardwareRenderModelName, canonicalHandName };
+		for (const auto model : candidates) {
+			if (tryModel(model))
 				return true;
-			}
 		}
 		return false;
 	}
 
 	using WandPoses = std::array<vr::TrackedDevicePose_t, vr::k_unMaxTrackedDeviceCount>;
 
-	bool TryGetWandPoses(WandPoses& a_poses)
+	bool TryGetWandPoses(VRMenuTracking::Frame& frame)
 	{
-		auto* compositor = RE::BSOpenVR::GetIVRCompositor();
-		return compositor && compositor->GetLastPoses(a_poses.data(),
-								 static_cast<std::uint32_t>(a_poses.size()), nullptr, 0) == vr::VRCompositorError_None;
+		if (!VRMenuTracking::poses.Read(frame))
+			return false;
+		for (std::size_t device = 0; device < frame.poses.size(); ++device) {
+			if (!frame.poses[device].bDeviceIsConnected) {
+				g_controllerAimTransforms[device] = {};
+				g_controllerRenderModelNames[device].clear();
+			}
+		}
+		return true;
 	}
 
 	bool TryGetWandDeviceWorld(vr::TrackedDeviceIndex_t a_index, Matrix& a_world, const WandPoses* a_sampledPoses = nullptr)
 	{
-		WandPoses localPoses{};
+		VRMenuTracking::Frame localFrame;
 		if (!a_sampledPoses) {
 			// Input must never advance or block the compositor's frame lifecycle.
-			if (!TryGetWandPoses(localPoses))
+			if (!TryGetWandPoses(localFrame))
 				return false;
-			a_sampledPoses = &localPoses;
+			a_sampledPoses = &localFrame.poses;
 		}
 		if (a_index >= a_sampledPoses->size())
 			return false;
@@ -352,7 +367,7 @@ namespace
 		return true;
 	}
 
-	bool TryGetOverlayWorldMatrix(const VR& a_vr, VR::OverlayType a_type, Matrix& a_overlayWorld)
+	bool TryGetOverlayWorldMatrix(const VR& a_vr, VR::OverlayType a_type, Matrix& a_overlayWorld, const WandPoses* a_sampledPoses = nullptr)
 	{
 		if (a_type == VR::OverlayType::HMD && !a_vr.IsHMDMenuPlacementReady())
 			return false;
@@ -362,7 +377,7 @@ namespace
 				a_overlayWorld = a_vr.fixedWorldOverlayPosition.m;
 			} else {
 				Matrix hmdWorld;
-				if (!TryGetWandDeviceWorld(vr::k_unTrackedDeviceIndex_Hmd, hmdWorld))
+				if (!TryGetWandDeviceWorld(vr::k_unTrackedDeviceIndex_Hmd, hmdWorld, a_sampledPoses))
 					return false;
 				const Matrix offset = Matrix::CreateTranslation(a_vr.GetEffectiveHMDMenuOffset());
 				a_overlayWorld = offset * hmdWorld;
@@ -373,7 +388,7 @@ namespace
 			if (attachIndex == vr::k_unTrackedDeviceIndexInvalid)
 				return false;
 			Matrix attachWorld;
-			if (!TryGetWandDeviceWorld(attachIndex, attachWorld))
+			if (!TryGetWandDeviceWorld(attachIndex, attachWorld, a_sampledPoses))
 				return false;
 			const Matrix offset = Matrix::CreateTranslation(a_vr.GetEffectiveControllerMenuOffset());
 			a_overlayWorld = offset * attachWorld;
@@ -405,7 +420,8 @@ namespace
 		const Vector3& a_rayDirection,
 		ImVec2& a_outUV,
 		float& a_outDistance,
-		bool& a_outUsedPresentedSurface)
+		bool& a_outUsedPresentedSurface,
+		const WandPoses* a_sampledPoses = nullptr)
 	{
 		VR::PresentedMenuSurface presentedSurface;
 		a_outUsedPresentedSurface = a_vr.TryGetPresentedMenuSurface(a_type, presentedSurface);
@@ -417,7 +433,7 @@ namespace
 			// Startup and legacy IVROverlay fallback. The in-scene renderer replaces
 			// this with the exact world-space vertices after its first presentation.
 			Matrix overlayWorld;
-			if (!TryGetOverlayWorldMatrix(a_vr, a_type, overlayWorld))
+			if (!TryGetOverlayWorldMatrix(a_vr, a_type, overlayWorld, a_sampledPoses))
 				return false;
 			presentedSurface.topLeft = Vector3::Transform(Vector3(-0.5f, 0.5f, 0.0f), overlayWorld);
 			presentedSurface.topRight = Vector3::Transform(Vector3(0.5f, 0.5f, 0.0f), overlayWorld);
@@ -455,7 +471,8 @@ namespace
 		ImVec2& a_outUV,
 		float& a_outDistance,
 		VR::OverlayType& a_outType,
-		bool& a_outUsedPresentedSurface)
+		bool& a_outUsedPresentedSurface,
+		const WandPoses* a_sampledPoses = nullptr)
 	{
 		bool intersected = false;
 		a_outDistance = (std::numeric_limits<float>::max)();
@@ -463,7 +480,7 @@ namespace
 			ImVec2 uv;
 			float distance = 0.0f;
 			bool usedPresentedSurface = false;
-			if (TryComputeOverlayIntersection(a_vr, a_type, a_rayOrigin, a_rayDirection, uv, distance, usedPresentedSurface) && distance < a_outDistance) {
+			if (TryComputeOverlayIntersection(a_vr, a_type, a_rayOrigin, a_rayDirection, uv, distance, usedPresentedSurface, a_sampledPoses) && distance < a_outDistance) {
 				intersected = true;
 				a_outUV = uv;
 				a_outDistance = distance;
@@ -480,66 +497,55 @@ namespace
 		return intersected;
 	}
 
-	void UpdateWandScreenPosition(VR& a_vr, ControllerDevice a_controller, double a_sampleSeconds, bool a_holdPosition)
+	void UpdateWandScreenPosition(VR& a_vr, ControllerDevice a_controller)
 	{
-		const auto slot = GetControllerSlot(a_controller);
-		auto& hand = a_vr.wandHandStates[slot];
-		auto& history = g_wandCursorHistory[slot];
+		auto& hand = a_vr.wandHandStates[GetControllerSlot(a_controller)];
 		const auto displaySize = ImGui::GetIO().DisplaySize;
 		if (!hand.isIntersecting || !std::isfinite(hand.uvCoordinates.x) || !std::isfinite(hand.uvCoordinates.y) ||
 			!std::isfinite(displaySize.x) || !std::isfinite(displaySize.y) ||
-			displaySize.x <= 0.0f || displaySize.y <= 0.0f) {
-			history = {};
+			displaySize.x <= 0.0f || displaySize.y <= 0.0f)
 			return;
-		}
-		if (history.controllerIndex != hand.controllerIndex || history.overlayType != hand.overlayType ||
-			history.displaySize.x != displaySize.x || history.displaySize.y != displaySize.y ||
-			history.pitchTrimDegrees != a_vr.settings.WandAimPitchTrimDegrees ||
-			history.usingAimComponent != hand.usingAimComponent) {
-			history = {};
-			history.controllerIndex = hand.controllerIndex;
-			history.overlayType = hand.overlayType;
-			history.displaySize = displaySize;
-			history.pitchTrimDegrees = a_vr.settings.WandAimPitchTrimDegrees;
-			history.usingAimComponent = hand.usingAimComponent;
-		}
-		if (hand.usingOCUPointer) {
-			// The shared ray already includes OCU smoothing; its beam and this cursor must agree.
-			history = {};
-			hand.screenPosition = ImVec2(hand.uvCoordinates.x * displaySize.x, hand.uvCoordinates.y * displaySize.y);
-			hand.hasScreenPosition = true;
-			return;
-		}
-		const WandCursorFilter::Position input{
-			hand.uvCoordinates.x * displaySize.x / displaySize.y, hand.uvCoordinates.y
-		};
-		const int sampleFrame = ImGui::GetFrameCount();
-		if (history.sampleFrame != sampleFrame) {
-			history.filteredPosition = history.filter.Update(input, a_sampleSeconds, a_holdPosition);
-			history.sampleFrame = sampleFrame;
-		}
-		const auto filtered = history.filteredPosition;
-		hand.screenPosition = ImVec2(
-			std::clamp(filtered.x * displaySize.y, 0.0f, displaySize.x),
-			std::clamp(filtered.y * displaySize.y, 0.0f, displaySize.y));
+		hand.screenPosition = ImVec2(hand.uvCoordinates.x * displaySize.x, hand.uvCoordinates.y * displaySize.y);
 		hand.hasScreenPosition = true;
 	}
 
-	void SampleWandHand(VR& a_vr, ControllerDevice a_controller, bool a_forceCursorUpdate, const WandPoses& a_poses)
+	void SmoothWandRay(VR& a_vr, ControllerDevice a_controller, const VRMenuTracking::Frame& a_frame)
 	{
 		auto& hand = a_vr.wandHandStates[GetControllerSlot(a_controller)];
+		auto& history = g_wandRayHistory[GetControllerSlot(a_controller)];
+		if (history.controllerIndex != hand.controllerIndex ||
+			history.trackingOrigin != a_frame.origin ||
+			history.pitchTrimDegrees != a_vr.settings.WandAimPitchTrimDegrees) {
+			history = {};
+			history.controllerIndex = hand.controllerIndex;
+			history.trackingOrigin = a_frame.origin;
+			history.pitchTrimDegrees = a_vr.settings.WandAimPitchTrimDegrees;
+		}
+		const auto filtered = history.direction.Update(
+			{ hand.rayDirection.x, hand.rayDirection.y, hand.rayDirection.z }, a_frame.seconds);
+		const Vector3 direction(filtered[0], filtered[1], filtered[2]);
+		if (direction.LengthSquared() > 1e-6f) {
+			hand.rayDirection = direction;
+			hand.rayDirection.Normalize();
+		}
+	}
+
+	void SampleWandHand(VR& a_vr, ControllerDevice a_controller, bool a_forceCursorUpdate, const VRMenuTracking::Frame& a_frame)
+	{
+		auto& hand = a_vr.wandHandStates[GetControllerSlot(a_controller)];
+		auto& history = g_wandRayHistory[GetControllerSlot(a_controller)];
 		hand = {};
 		hand.usingOCUPointer = a_vr.ocuPointerAvailable;
 		hand.controllerIndex = Util::GetControllerIndexForDevice(a_controller, a_vr.lastKnownLeftHandedMode);
-		if (hand.controllerIndex == vr::k_unTrackedDeviceIndexInvalid)
+		if (hand.controllerIndex == vr::k_unTrackedDeviceIndexInvalid || !TryGetControllerPointingRay(
+																			 hand.controllerIndex,
+																			 a_vr.settings.WandAimPitchTrimDegrees,
+																			 hand.rayOrigin,
+																			 hand.rayDirection,
+																			 hand.usingAimComponent, &a_frame.poses)) {
+			history = {};
 			return;
-		if (!TryGetControllerPointingRay(
-				hand.controllerIndex,
-				a_vr.settings.WandAimPitchTrimDegrees,
-				hand.rayOrigin,
-				hand.rayDirection,
-				hand.usingAimComponent, &a_poses))
-			return;
+		}
 
 		hand.poseValid = true;
 		const WandPoseUpdateMode updateMode = GetWandPoseUpdateMode(
@@ -549,6 +555,10 @@ namespace
 			hand.rayOrigin,
 			hand.rayDirection);
 		hand.moved = updateMode == WandPoseUpdateMode::Active;
+		if (!hand.usingOCUPointer)
+			SmoothWandRay(a_vr, a_controller, a_frame);
+		else
+			history = {};
 		hand.isIntersecting = TryComputeNearestIntersection(
 			a_vr,
 			hand.rayOrigin,
@@ -556,20 +566,29 @@ namespace
 			hand.uvCoordinates,
 			hand.hitDistance,
 			hand.overlayType,
-			hand.usingPresentedSurface);
+			hand.usingPresentedSurface, hand.usingOCUPointer ? nullptr : &a_frame.poses);
+		if (hand.isIntersecting)
+			history.beamDistance = hand.hitDistance;
+		else if (history.beamDistance <= 0.0f)
+			history.beamDistance = -a_vr.GetEffectiveHMDMenuOffset().z;
+		hand.beamEndpoint = hand.rayOrigin + hand.rayDirection * history.beamDistance;
 	}
 }
 
 bool VR::ComputeWandIntersectionForOverlayType(OverlayType a_type, vr::TrackedDeviceIndex_t a_controllerIndex, ImVec2& a_outUV)
 {
+	VRMenuTracking::Frame frame;
+	if (!g_ocuPointerFrame.providerAvailable && !TryGetWandPoses(frame))
+		return false;
+	const auto* sampledPoses = g_ocuPointerFrame.providerAvailable ? nullptr : &frame.poses;
 	Vector3 rayOrigin = Vector3::Zero;
 	Vector3 rayDirection = Vector3::Zero;
 	bool usedAimComponent = false;
-	if (!TryGetControllerPointingRay(a_controllerIndex, settings.WandAimPitchTrimDegrees, rayOrigin, rayDirection, usedAimComponent))
+	if (!TryGetControllerPointingRay(a_controllerIndex, settings.WandAimPitchTrimDegrees, rayOrigin, rayDirection, usedAimComponent, sampledPoses))
 		return false;
 	float distance = 0.0f;
 	bool usedPresentedSurface = false;
-	const bool intersected = TryComputeOverlayIntersection(*this, a_type, rayOrigin, rayDirection, a_outUV, distance, usedPresentedSurface);
+	const bool intersected = TryComputeOverlayIntersection(*this, a_type, rayOrigin, rayDirection, a_outUV, distance, usedPresentedSurface, sampledPoses);
 	wandState.rayOrigin = rayOrigin;
 	wandState.rayDirection = rayDirection;
 	wandState.usingAimComponent = usedAimComponent;
@@ -581,17 +600,23 @@ bool VR::ComputeWandIntersectionForOverlayType(OverlayType a_type, vr::TrackedDe
 
 bool VR::ComputeWandIntersection(vr::TrackedDeviceIndex_t a_controllerIndex, ImVec2& a_outUV)
 {
+	VRMenuTracking::Frame frame;
+	if (!g_ocuPointerFrame.providerAvailable && !TryGetWandPoses(frame)) {
+		wandState.isIntersecting = false;
+		return false;
+	}
+	const auto* sampledPoses = g_ocuPointerFrame.providerAvailable ? nullptr : &frame.poses;
 	Vector3 rayOrigin = Vector3::Zero;
 	Vector3 rayDirection = Vector3::Zero;
 	bool usedAimComponent = false;
-	if (!TryGetControllerPointingRay(a_controllerIndex, settings.WandAimPitchTrimDegrees, rayOrigin, rayDirection, usedAimComponent)) {
+	if (!TryGetControllerPointingRay(a_controllerIndex, settings.WandAimPitchTrimDegrees, rayOrigin, rayDirection, usedAimComponent, sampledPoses)) {
 		wandState.isIntersecting = false;
 		return false;
 	}
 	float distance = 0.0f;
 	OverlayType overlayType = OverlayType::HMD;
 	bool usedPresentedSurface = false;
-	const bool intersected = TryComputeNearestIntersection(*this, rayOrigin, rayDirection, a_outUV, distance, overlayType, usedPresentedSurface);
+	const bool intersected = TryComputeNearestIntersection(*this, rayOrigin, rayDirection, a_outUV, distance, overlayType, usedPresentedSurface, sampledPoses);
 	wandState.rayOrigin = rayOrigin;
 	wandState.rayDirection = rayDirection;
 	wandState.usingAimComponent = usedAimComponent;
@@ -633,21 +658,19 @@ void VR::UpdateCursorFromWandPointing(bool a_forceCursorUpdate, ControllerDevice
 	ImGuiIO& io = ImGui::GetIO();
 	io.WantSetMousePos = false;
 
-	WandPoses poses{};
-	if (!ocuPointerAvailable && !TryGetWandPoses(poses)) {
+	VRMenuTracking::Frame frame;
+	if (!ocuPointerAvailable && !TryGetWandPoses(frame)) {
 		wandState = {};
 		wandHandStates = {};
 		ResetWandPoseTracking();
-		g_controllerRenderModelNames = {};
 		return;
 	}
-	const double sampleSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 	for (const ControllerDevice controller : { ControllerDevice::Primary, ControllerDevice::Secondary }) {
 		const bool pressed = a_forceCursorUpdate && a_preferredController == controller;
-		SampleWandHand(*this, controller, pressed, poses);
+		SampleWandHand(*this, controller, pressed, frame);
 		if (!wandHandStates[GetControllerSlot(controller)].poseValid)
 			g_wandPoseHistory[GetControllerSlot(controller)] = {};
-		UpdateWandScreenPosition(*this, controller, sampleSeconds, pressed && activeWandController == controller);
+		UpdateWandScreenPosition(*this, controller);
 	}
 	// Arbitration can deny a geometrically valid hit; select only after it resolves.
 	UpdateOCUPointerOwnership();
@@ -781,6 +804,7 @@ void VR::ResetWandPointingRuntimeState()
 	lastWandHoveredController = ControllerDevice::Both;
 	ResetWandPoseTracking();
 	g_controllerRenderModelNames = {};
+	g_controllerAimTransforms = {};
 }
 
 void VR::RefreshOCUPointerState()
@@ -820,18 +844,18 @@ bool VR::ShouldShowWandBeam(ControllerDevice a_controller) const
 
 bool VR::ShouldSuppressNativeMenuPointer(const RE::BSGeometry* a_geometry) const
 {
-	if (!globals::game::isVR || !a_geometry || !customVRCursorVisible || !wandState.isIntersecting)
+	if (!globals::game::isVR || !a_geometry || !IsMenuPointerInHeadset() || !ShouldShowWandBeam(activeWandController))
 		return false;
 	auto* player = RE::PlayerCharacter::GetSingleton();
 	auto* nodes = player ? player->GetVRNodeData() : nullptr;
 	if (!nodes || nodes->UIPointerGeo.get() != a_geometry)
 		return false;
-	if (!IsMenuPointerInHeadset() || !ShouldPresentOverlayInHeadset() ||
-		!ShouldShowWandBeam(activeWandController) || !HasRecentMenuPresentation(customVRCursorOverlayType))
+	const auto type = wandState.isIntersecting                                   ? wandState.overlayType :
+	                  GetEffectiveMenuAttachMode() == AttachMode::ControllerOnly ? OverlayType::Controller :
+	                                                                               OverlayType::HMD;
+	if (!ShouldPresentOverlayInHeadset() || !HasRecentMenuPresentation(type))
 		return false;
-	if (customVRCursorOverlayType == OverlayType::Controller ? !menuControllerTexture : !menuTexture)
-		return false;
-	return true;
+	return type == OverlayType::Controller ? bool(menuControllerTexture) : bool(menuTexture);
 }
 
 void VR::UpdateOCUPointerOwnership()

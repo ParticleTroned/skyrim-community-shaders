@@ -113,19 +113,34 @@ struct VR
 	void UpdateVROverlayControllerPosition();
 };
 using AttachMode = VR::Settings::OverlayAttachMode;
+using WandPoses = decltype(devicePoses);
 
 namespace
 {
 #include "vr_menu_native_scale_under_test.h"
-	bool TryGetWandDeviceWorld(vr::TrackedDeviceIndex_t index, Matrix& result)
+	bool TryGetWandDeviceWorld(vr::TrackedDeviceIndex_t index, Matrix& result, const WandPoses* sampled)
 	{
 		if (!deviceValid || index >= devicePoses.size())
 			return false;
-		result = devicePoses[index];
+		result = sampled ? (*sampled)[index] : devicePoses[index];
 		return true;
 	}
 #include "vr_menu_native_hit_under_test.h"
 
+	void CheckSnapshotIsolation()
+	{
+		VR menu;
+		menu.inScene = true;
+		const WandPoses captured{ Matrix::Identity, Matrix::Identity };
+		devicePoses = { Matrix::CreateTranslation(10, 0, 0), Matrix::CreateTranslation(-10, 0, 0) };
+		for (const auto type : { VR::OverlayType::HMD, VR::OverlayType::Controller }) {
+			Matrix surface;
+			Require(TryGetOverlayWorldMatrix(menu, type, surface, &captured), "captured placement was rejected");
+			const auto offset = type == VR::OverlayType::HMD ? menu.GetEffectiveHMDMenuOffset() : menu.GetEffectiveControllerMenuOffset();
+			Require((surface.Translation() - offset).Length() < 1e-5f,
+				"menu geometry used a newer pose than the captured controller ray");
+		}
+	}
 	void CheckSurface(const VR& vr, VR::OverlayType type)
 	{
 		Matrix surface;
@@ -165,6 +180,7 @@ namespace
 int main()
 {
 	try {
+		CheckSnapshotIsolation();
 		unsigned cases = 0;
 		for (const auto runtime : { VRDetection::RuntimeType::OpenComposite, VRDetection::RuntimeType::SteamVR, VRDetection::RuntimeType::Unknown }) {
 			for (const float scale : { 1.5f, 1.6f, 2.0f }) {

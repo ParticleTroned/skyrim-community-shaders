@@ -1,4 +1,5 @@
 #include "Features/VR/WandInteractionPolicy.h"
+#include "Features/VR/WandMouseEventQueue.h"
 
 #include <imgui.h>
 
@@ -60,7 +61,7 @@ struct VR
 		int controllerIndex = 0, rayOrigin = 0, rayDirection = 0;
 	};
 	using WandHandState = Hand;
-	struct
+	struct WandIntersectionState
 	{
 		bool isIntersecting = false, isActivelyDrivingCursor = false;
 		bool usingOCUPointer = false, usingAimComponent = false, usingPresentedSurface = false;
@@ -89,6 +90,15 @@ struct VR
 	void UpdateOCUPointerOwnership();
 	void UpdateCursorFromWandPointing(bool, ControllerDevice = ControllerDevice::Both);
 	void ProcessControllerInputForWandPointingPath(bool, float, ImGuiIO&);
+	void QueueWandMouseButton(ControllerDevice, int, bool);
+	bool IsWandControllerIntersecting(ControllerDevice hand) const { return wandHandStates[hand == ControllerDevice::Primary ? 0 : 1].isIntersecting; }
+	bool TryCaptureWandController(ControllerDevice hand)
+	{
+		capturedWandController = hand;
+		return true;
+	}
+	void ReleaseWandControllerCapture(ControllerDevice) { capturedWandController = ControllerDevice::Both; }
+	void TriggerWandHaptic(ControllerDevice, float) {}
 };
 using AttachMode = VR::Settings::OverlayAttachMode;
 using PolicyHand = WandInteractionPolicy::Hand;
@@ -104,7 +114,15 @@ namespace globals
 }
 
 std::array<VR::Hand, 2> samples;
-std::array<int, 2> g_wandPoseHistory{}, g_controllerRenderModelNames{};
+std::array<int, 2> g_wandPoseHistory{}, g_controllerRenderModelNames{}, g_controllerAimTransforms{};
+namespace VRMenuTracking
+{
+	struct Frame
+	{
+		WandPoses poses{};
+		double seconds = 1.0;
+	};
+}
 unsigned grantedHands = 3;
 unsigned ownershipUpdates = 0;
 bool revokeOnSecondUpdate = false;
@@ -130,13 +148,13 @@ ControllerDevice FromPolicyHand(PolicyHand hand)
 	                                                                                                 ControllerDevice::Both;
 }
 bool IsIndividualController(ControllerDevice hand) { return hand != ControllerDevice::Both; }
-bool TryGetWandPoses(WandPoses&) { return trackingAvailable; }
+bool TryGetWandPoses(VRMenuTracking::Frame&) { return trackingAvailable; }
 void ResetWandPoseTracking() {}
-void SampleWandHand(VR& vr, ControllerDevice hand, bool, const WandPoses&)
+void SampleWandHand(VR& vr, ControllerDevice hand, bool, const VRMenuTracking::Frame&)
 {
 	vr.wandHandStates[GetControllerSlot(hand)] = samples[GetControllerSlot(hand)];
 }
-void UpdateWandScreenPosition(VR&, ControllerDevice, double, bool) {}
+void UpdateWandScreenPosition(VR&, ControllerDevice) {}
 void VR::UpdateOCUPointerOwnership()
 {
 	if (!ocuPointerAvailable)
@@ -172,6 +190,27 @@ void ResetCursorOwnershipState()
 #include "vr_wand_cursor_ownership_under_test.h"
 #include "vr_wand_selection_under_test.h"
 
+struct WandMousePointer
+{
+	ControllerDevice controller = ControllerDevice::Both;
+	ImVec2 position{};
+	VR::WandIntersectionState state{};
+};
+WandMouseEventQueue<WandMousePointer, ImGuiMouseButton_COUNT> gWandMouseEvents;
+std::array<ControllerDevice, ImGuiMouseButton_COUNT> gVRMouseButtonOwners;
+std::array<WandMousePointer, ImGuiMouseButton_COUNT> gWandMousePressPointers;
+std::array<bool, 2> gBlockRawTriggerUntilRelease{};
+WandMousePointer gLastPresentedWandPointer;
+unsigned inputCancellations = 0;
+void CancelWandMouseInput(VR&)
+{
+	++inputCancellations;
+	gWandMouseEvents.Clear();
+}
+#include "vr_wand_dispatch_under_test.h"
+
+#include "vr_wand_press_under_test.h"
+
 void Require(bool condition, const char* message)
 {
 	if (!condition)
@@ -196,6 +235,12 @@ void Reset(VR& vr)
 	std::fill_n(gLastObservedMouseButtonDown, ImGuiMouseButton_COUNT, false);
 	std::fill_n(gVRMouseButtonDown, ImGuiMouseButton_COUNT, false);
 	std::fill_n(gDispatchedWandMouseButtonDown, ImGuiMouseButton_COUNT, false);
+	gWandMouseEvents.Clear();
+	inputCancellations = 0;
+	gBlockRawTriggerUntilRelease = {};
+	gLastPresentedWandPointer = {};
+	gWandMousePressPointers = {};
+	gVRMouseButtonOwners.fill(ControllerDevice::Both);
 	auto& io = ImGui::GetIO();
 	io.DisplaySize = { 1280, 720 };
 	io.MousePos = { 600, 500 };
@@ -240,6 +285,14 @@ void TestHandArbitration()
 	vr.UpdateCursorFromWandPointing(false);
 	Require(ownershipUpdates == 2 && !vr.wandState.isIntersecting && !ImGui::GetIO().WantSetMousePos,
 		"ownership loss during beam refresh retained a stale cursor or retried without a bound");
+	Reset(vr);
+	samples[0].isIntersecting = false;
+	vr.UpdateCursorFromWandPointing(false);
+	Require(vr.activeWandController == ControllerDevice::Primary && !vr.wandState.isIntersecting,
+		"an edge miss transferred the cursor to an idle second hand");
+	vr.UpdateCursorFromWandPointing(true, ControllerDevice::Secondary);
+	Require(vr.activeWandController == ControllerDevice::Secondary && vr.wandState.isIntersecting,
+		"an explicit trigger could not take control from the off-surface hand");
 	Reset(vr);
 	samples[0].poseValid = samples[0].isIntersecting = false;
 	vr.UpdateCursorFromWandPointing(false);
@@ -290,11 +343,93 @@ void TestDragOwnership()
 			"stale capture blocked desktop control after wand navigation was disabled");
 	}
 }
+void TestPressTargets()
+{
+	VR vr;
+	for (bool desktop : { false, true }) {
+		Reset(vr);
+		vr.UpdateCursorFromWandPointing(false);
+		gLastPresentedWandPointer = { ControllerDevice::Primary, { 80, 90 }, vr.wandState };
+		gCursorOwner = desktop ? CursorOwner::Desktop : CursorOwner::Wand;
+		vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, true);
+		const auto press = gWandMouseEvents.PopForFrame(1);
+		Require(press && press->down && press->pointer.position.x == (desktop ? 100 : 80),
+			"press lost the displayed wand target or reused a desktop cursor position");
+		samples[0].isIntersecting = false;
+		vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, false);
+		const auto release = gWandMouseEvents.PopForFrame(2);
+		Require(release && !release->down && !release->pointer.state.isIntersecting && !HasUsableCursorPos(release->pointer.position),
+			"off-surface release activated a stale target");
+	}
+	Reset(vr);
+	samples[0].isIntersecting = false;
+	vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, true);
+	Require(!gWandMouseEvents.PopForFrame(1), "off-surface press was admitted");
+	Reset(vr);
+	vr.UpdateCursorFromWandPointing(false);
+	gLastPresentedWandPointer = { ControllerDevice::Primary, { 80, 90 }, vr.wandState };
+	samples[0].controllerIndex = 42;
+	vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, true);
+	const auto replacementPress = gWandMouseEvents.PopForFrame(1);
+	Require(replacementPress && replacementPress->pointer.position.x == 100 && replacementPress->pointer.state.controllerIndex == 42,
+		"replacement controller reused the previous device's displayed pointer");
+	Reset(vr);
+	vr.ocuPointerAvailable = true;
+	vr.UpdateCursorFromWandPointing(false);
+	gLastPresentedWandPointer = { ControllerDevice::Primary, { 80, 90 }, vr.wandState };
+	vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, true);
+	const auto providerPress = gWandMouseEvents.PopForFrame(1);
+	Require(providerPress && providerPress->pointer.position.x == 100, "shared provider input was replaced by a stale CSX target");
+}
+void TestReleaseAndDispatchIdentity()
+{
+	VR vr;
+	for (bool pending : { false, true }) {
+		for (int change = 0; change < 3; ++change) {
+			Reset(vr);
+			vr.UpdateCursorFromWandPointing(false);
+			gLastPresentedWandPointer = { ControllerDevice::Primary, { 80, 90 }, vr.wandState };
+			vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, true);
+			if (!pending)
+				Require(bool(PopCurrentWandMouseEvent(vr, 1)), "valid press was not dispatched");
+			if (change == 0)
+				samples[0].controllerIndex = 42;
+			else if (change == 1)
+				samples[0].overlayType = VR::OverlayType::Controller;
+			else
+				gLastPresentedWandPointer.state.isIntersecting = false;
+			vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, false);
+			if (pending)
+				gWandMouseEvents.PopForFrame(1);
+			const auto release = gWandMouseEvents.PopForFrame(2);
+			Require(release && !release->down, "target invalidation lost the release edge");
+			const bool preserveShortTap = pending && change == 2;
+			Require(release->pointer.state.isIntersecting == preserveShortTap &&
+						HasUsableCursorPos(release->pointer.position) == preserveShortTap,
+				"release reused a different device, surface or unpresented target");
+		}
+	}
+	for (bool release : { false, true }) {
+		Reset(vr);
+		vr.UpdateCursorFromWandPointing(false);
+		gLastPresentedWandPointer = { ControllerDevice::Primary, { 80, 90 }, vr.wandState };
+		vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, true);
+		if (release) {
+			Require(bool(PopCurrentWandMouseEvent(vr, 1)), "valid press was not dispatched");
+			vr.QueueWandMouseButton(ControllerDevice::Primary, ImGuiMouseButton_Left, false);
+		}
+		// The device changes after enqueueing, before the next ImGui frame.
+		vr.wandHandStates[0].controllerIndex = 42;
+		Require(!PopCurrentWandMouseEvent(vr, 2) && inputCancellations == 1 &&
+					gBlockRawTriggerUntilRelease[0] && gBlockRawTriggerUntilRelease[1],
+			"queued edge from a replaced controller reached ImGui");
+	}
+}
 int main()
 {
 	ImGui::CreateContext();
 	int failures = 0;
-	for (auto test : { TestDragOwnership, TestHandArbitration }) {
+	for (auto test : { TestDragOwnership, TestHandArbitration, TestPressTargets, TestReleaseAndDispatchIdentity }) {
 		try {
 			test();
 		} catch (const std::exception& e) {

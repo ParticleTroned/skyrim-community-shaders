@@ -7,6 +7,7 @@
 #include "Features/VR/InSceneOverlaySubmitPolicy.h"
 #include "Features/VR/MenuOverlayGeometry.h"
 #include "Features/VR/MenuOverlayShader.h"
+#include "Features/VR/MenuTracking.h"
 #include "Features/VR/OpenVRSubmitLeasePolicy.h"
 #include "Features/VR/SubmitViewport.h"
 #include "Features/VR/VRRenderScaleFrameBoundaryPolicy.h"
@@ -33,6 +34,7 @@
 #include <DirectXMath.h>
 #include <SimpleMath.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <d3d11.h>
@@ -571,7 +573,7 @@ namespace
 		if (GetWandBeamOverlayType(a_vr, a_controller) != a_type)
 			return false;
 		const Vector3& origin = hand.rayOrigin;
-		Vector3 endpoint = origin + hand.rayDirection * -a_vr.GetEffectiveHMDMenuOffset().z;
+		Vector3 endpoint = hand.beamEndpoint;
 		if (hand.isIntersecting && hand.hasScreenPosition) {
 			std::uint32_t canvasWidth = 0, canvasHeight = 0;
 			if (!a_vr.GetMenuCanvasSize(canvasWidth, canvasHeight) || canvasWidth == 0 || canvasHeight == 0)
@@ -679,6 +681,20 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 					previousCompositorCycleToken == kOpenVRCycleTokenMax ?
 						1u :
 						previousCompositorCycleToken + 1u;
+				std::array<vr::TrackedDevicePose_t, vr::k_unMaxTrackedDeviceCount> completeRenderPoses{};
+				const auto* menuPoses = pRenderPoseArray;
+				auto menuPoseCount = unRenderPoseArrayCount;
+				bool posesValid = result == vr::VRCompositorError_None;
+				if (posesValid && (!menuPoses || menuPoseCount < completeRenderPoses.size())) {
+					// A caller may omit render poses; fetch this cycle's array without waiting again.
+					posesValid = _this->GetLastPoses(completeRenderPoses.data(),
+									 static_cast<uint32_t>(completeRenderPoses.size()), nullptr, 0) == vr::VRCompositorError_None;
+					menuPoses = completeRenderPoses.data();
+					menuPoseCount = static_cast<uint32_t>(completeRenderPoses.size());
+				}
+				VRMenuTracking::poses.Publish(menuPoses, menuPoseCount, compositorCycleToken,
+					std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),
+					_this->GetTrackingSpace(), posesValid);
 				auto& upscaling = globals::features::upscaling;
 				// Finish prior presentation work before atomically publishing the
 				// next cycle token and its complete promoted policy.
@@ -2535,36 +2551,11 @@ void VR::RenderInSceneOverlay(vr::EVREye eye, ID3D11Texture2D* targetTexture, co
 	}
 
 	// Get HMD Pose and Eye matrices
-	const bool hasState = globals::state != nullptr;
-	const uint32_t currentFrame = hasState ? globals::state->frameCount : 0;
-	const bool shouldRefreshPoses =
-		!hasState ||
-		!inSceneResources.cachedPosesValid ||
-		inSceneResources.cachedPoseFrame != currentFrame;
+	VRMenuTracking::Frame trackingFrame;
+	if (!VRMenuTracking::poses.Read(trackingFrame))
+		return;
 
-	if (shouldRefreshPoses) {
-		auto* compositor = RE::BSOpenVR::GetIVRCompositor();
-		if (!compositor) {
-			compositor = openvr->vrContext.vrCompositor;
-		}
-		if (!compositor) {
-			return;
-		}
-
-		auto compositorError = compositor->GetLastPoses(
-			inSceneResources.cachedRenderPoses,
-			vr::k_unMaxTrackedDeviceCount,
-			nullptr,
-			0);
-		if (compositorError != vr::VRCompositorError_None) {
-			return;
-		}
-
-		inSceneResources.cachedPoseFrame = currentFrame;
-		inSceneResources.cachedPosesValid = true;
-	}
-
-	const vr::TrackedDevicePose_t& hmdPose = inSceneResources.cachedRenderPoses[vr::k_unTrackedDeviceIndex_Hmd];
+	const vr::TrackedDevicePose_t& hmdPose = trackingFrame.poses[vr::k_unTrackedDeviceIndex_Hmd];
 	if (!hmdPose.bPoseIsValid) {
 		return;
 	}
@@ -2837,7 +2828,7 @@ void VR::RenderInSceneOverlay(vr::EVREye eye, ID3D11Texture2D* targetTexture, co
 	if ((attachMode == AttachMode::ControllerOnly || attachMode == AttachMode::Both) && (menuControllerTexture || menuTexture)) {
 		vr::TrackedDeviceIndex_t attachIndex = Util::GetControllerIndexForDevice(attachController, lastKnownLeftHandedMode);
 		if (attachIndex != vr::k_unTrackedDeviceIndexInvalid && attachIndex < vr::k_unMaxTrackedDeviceCount) {
-			const vr::TrackedDevicePose_t& controllerPose = inSceneResources.cachedRenderPoses[attachIndex];
+			const vr::TrackedDevicePose_t& controllerPose = trackingFrame.poses[attachIndex];
 			if (controllerPose.bPoseIsValid) {
 				Matrix controllerWorld = Util::HmdMatrix34ToMatrix(controllerPose.mDeviceToAbsoluteTracking);
 				Matrix offset = Matrix::CreateTranslation(controllerOffset);
@@ -2929,36 +2920,11 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 		return;
 	}
 
-	const bool hasState = globals::state != nullptr;
-	const uint32_t currentFrame = hasState ? globals::state->frameCount : 0;
-	const bool shouldRefreshPoses =
-		!hasState ||
-		!inSceneResources.cachedPosesValid ||
-		inSceneResources.cachedPoseFrame != currentFrame;
+	VRMenuTracking::Frame trackingFrame;
+	if (!VRMenuTracking::poses.Read(trackingFrame))
+		return;
 
-	if (shouldRefreshPoses) {
-		auto* compositor = RE::BSOpenVR::GetIVRCompositor();
-		if (!compositor) {
-			compositor = openvr->vrContext.vrCompositor;
-		}
-		if (!compositor) {
-			return;
-		}
-
-		auto compositorError = compositor->GetLastPoses(
-			inSceneResources.cachedRenderPoses,
-			vr::k_unMaxTrackedDeviceCount,
-			nullptr,
-			0);
-		if (compositorError != vr::VRCompositorError_None) {
-			return;
-		}
-
-		inSceneResources.cachedPoseFrame = currentFrame;
-		inSceneResources.cachedPosesValid = true;
-	}
-
-	const vr::TrackedDevicePose_t& hmdPose = inSceneResources.cachedRenderPoses[vr::k_unTrackedDeviceIndex_Hmd];
+	const vr::TrackedDevicePose_t& hmdPose = trackingFrame.poses[vr::k_unTrackedDeviceIndex_Hmd];
 	if (!hmdPose.bPoseIsValid) {
 		return;
 	}
@@ -3023,7 +2989,7 @@ void VR::CompositeInSceneOverlaySubmitTexture(vr::EVREye eye, ID3D11Texture2D* t
 		if (attachIndex == vr::k_unTrackedDeviceIndexInvalid || attachIndex >= vr::k_unMaxTrackedDeviceCount) {
 			return;
 		}
-		const vr::TrackedDevicePose_t& controllerPose = inSceneResources.cachedRenderPoses[attachIndex];
+		const vr::TrackedDevicePose_t& controllerPose = trackingFrame.poses[attachIndex];
 		if (!controllerPose.bPoseIsValid) {
 			return;
 		}

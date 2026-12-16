@@ -765,7 +765,7 @@ FurShells::ShellLookup FurShells::FindShell(RE::BSRenderPass* a_pass)
 	}
 
 	lastDiffuse = diffuse;
-	lastLookup = { it->second.shell.get(), it->second.data, true, it->second.emptyOverlay };
+	lastLookup = { it->second.shell.get(), it->second.data, true, it->second.emptyOverlay, &it->second };
 	return lastLookup;
 }
 
@@ -901,9 +901,14 @@ void FurShells::BeginPass(RE::BSShader* a_shader, RE::BSRenderPass* a_pass)
 
 	const bool defer = !replaying && !deferralClosed && settings.HideCoveredFur && state->inWorld && currentPass.pass == a_pass && deferredPasses.size() < MaxDeferredPasses;
 
-	D3D11_SHADER_RESOURCE_VIEW_DESC shellDesc{};
-	shellView->GetDesc(&shellDesc);
-	const bool singleChannel = FurRendering::IsSingleChannelShellFormat(shellDesc.Format);
+	auto& entry = *lookup.entry;
+	if (entry.formatView.get() != shellView) {
+		D3D11_SHADER_RESOURCE_VIEW_DESC shellDesc{};
+		shellView->GetDesc(&shellDesc);
+		entry.formatView.copy_from(shellView);
+		entry.singleChannel = FurRendering::IsSingleChannelShellFormat(shellDesc.Format);
+	}
+	const bool singleChannel = entry.singleChannel;
 	const float shellColor = singleChannel ? 0.0f : values.ShellColor;
 	PerPass perPass{ values.Length, static_cast<float>(shells), values.Droop, values.RootThreshold, values.TipThreshold, values.RootDarkening, shellColor, 0.0f, density, tipWeight, singleChannel ? 1.0f : 0.0f };
 	FillDynamics(perPass, geometry);

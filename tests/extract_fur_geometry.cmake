@@ -6,3 +6,5 @@ extract_between("${source}" "\tfloat GetFurPixels(" "\n\tDXGI_FORMAT GetDepthVie
 extract_between("${source}" "const FurShells::FrameBody* FurShells::FindFrameBody(" "\nvoid FurShells::RecordFrameBody(" "fur_body_under_test.h")
 extract_between("${source}" "void FurShells::BeginPass(" "\nvoid FurShells::FillTouch(" "fur_pass_under_test.h")
 extract_between("${source}" "void FurShells::BeginOverlayPass(" "\nvoid FurShells::BindPass(" "fur_overlay_under_test.h")
+file(READ "${PROJECT_ROOT}/src/Features/FurShells.h" header)
+extract_between("${header}" "\tstruct Entry\n" "\n\tstruct ShellLookup\n" "fur_entry_under_test.h")

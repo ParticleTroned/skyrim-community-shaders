@@ -225,6 +225,9 @@ private:
 		bool emptyOverlay = false;
 		bool retryLoad = false;
 		uint32_t resolvedFrame = 0;
+		// Retain the view so a recycled address cannot reuse a stale classification.
+		winrt::com_ptr<ID3D11ShaderResourceView> formatView;
+		bool singleChannel = false;
 	};
 
 	struct ShellLookup
@@ -233,6 +236,7 @@ private:
 		ShellData* data = nullptr;
 		bool resolved = false;
 		bool emptyOverlay = false;
+		Entry* entry = nullptr;
 	};
 
 	struct FrameBody

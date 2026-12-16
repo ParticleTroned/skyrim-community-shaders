@@ -4194,6 +4194,7 @@ if(BUILD_CONTROLLER_TESTS)
         "${CMAKE_CURRENT_BINARY_DIR}/generated/fur-geometry-test"
     )
     set(_fur_geometry_test_headers
+        "${_fur_geometry_test_dir}/fur_entry_under_test.h"
         "${_fur_geometry_test_dir}/fur_geometry_under_test.h"
         "${_fur_geometry_test_dir}/fur_projection_under_test.h"
         "${_fur_geometry_test_dir}/fur_body_under_test.h"
@@ -4208,6 +4209,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${PROJECT_SOURCE_DIR}/tests/extract_fur_geometry.cmake"
         DEPENDS
             src/Features/FurShells.cpp
+            src/Features/FurShells.h
             tests/extract_fur_geometry.cmake
             tests/extract_source_region.cmake
         VERBATIM

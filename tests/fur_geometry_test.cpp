@@ -1,3 +1,6 @@
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
 #include "Features/FurShells/TextureFormat.h"
 
 #include <algorithm>
@@ -10,8 +13,10 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
+#include <winrt/base.h>
 
 struct D3D11_SHADER_RESOURCE_VIEW_DESC
 {
@@ -21,6 +26,17 @@ struct ID3D11ShaderResourceView
 {
 	DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM;
 	unsigned descriptions = 0;
+	unsigned references = 1, retains = 0, releases = 0;
+	unsigned AddRef()
+	{
+		++retains;
+		return ++references;
+	}
+	unsigned Release()
+	{
+		++releases;
+		return --references;
+	}
 	void GetDesc(D3D11_SHADER_RESOURCE_VIEW_DESC* desc)
 	{
 		++descriptions;
@@ -62,6 +78,8 @@ namespace RE
 		};
 		std::shared_ptr<RendererTexture> rendererTexture = std::make_shared<RendererTexture>();
 	};
+	using BSFixedString = std::string;
+	using NiSourceTexturePtr = std::shared_ptr<Texture>;
 	struct BSLightingShaderMaterialBase
 	{
 		float materialAlpha = 1.0f;
@@ -259,6 +277,9 @@ struct FurShells
 		ID3D11ShaderResourceView* get() const { return value; }
 		explicit operator bool() const { return value != nullptr; }
 	};
+#include "fur_entry_under_test.h"
+	ID3D11ShaderResourceView testShellView;
+	Entry shellEntry;
 	struct FrameBody
 	{
 		RE::NiSkinPartition* partition;
@@ -277,6 +298,7 @@ struct FurShells
 		RE::Texture* shell;
 		ShellData* data;
 		bool resolved = true, emptyOverlay = false;
+		Entry* entry = nullptr;
 	};
 	std::vector<FrameBody> frameBodies;
 	std::vector<DeferredPass> deferredPasses, deferredOverlayPasses;
@@ -287,7 +309,6 @@ struct FurShells
 	ID3D11VertexShader* furVertexShader = nullptr;
 	ID3D11PixelShader* furPixelShader = nullptr;
 	ID3D11PixelShader* depthPixelShader = nullptr;
-	ID3D11ShaderResourceView testShellView;
 	RE::Texture shell;
 	unsigned textureLookups = 0, bindings = 0, dynamics = 0, ends = 0;
 	FurShells() { shell.rendererTexture->resourceView = &testShellView; }
@@ -301,7 +322,7 @@ struct FurShells
 	ShellLookup FindShell(RE::BSRenderPass*)
 	{
 		++textureLookups;
-		return { &shell, &shellData };
+		return { &shell, &shellData, true, false, &shellEntry };
 	}
 	ShellOverride GetGlobalValues(bool) const { return settings; }
 	void FillDynamics(PerPass&, RE::BSGeometry*) { ++dynamics; }
@@ -557,7 +578,71 @@ namespace
 					test.Begin();
 					Require(test.fur.boundPass.SingleChannel == float(singleChannel) && test.fur.boundPass.ShellColor == (singleChannel ? 0.0f : 0.5f), "Texture overrides must retain format-aware colour selection");
 					Require(test.fur.shellData.values.ShellColor == 0.5f, "Mask format must not mutate the texture colour override");
+					Require(test.fur.testShellView.descriptions == 1, "Repeated primary passes must reuse both mask and colour classifications");
 				}
+	}
+
+	void TestShellFormatCache()
+	{
+		for (bool deferred : { false, true }) {
+			ID3D11ShaderResourceView replacement;
+			replacement.format = DXGI_FORMAT_BC7_UNORM_SRGB;
+			Fixture test;
+			test.fur.settings.HideCoveredFur = deferred;
+			test.fur.settings.ShellColor = 0.75f;
+			test.fur.testShellView.format = DXGI_FORMAT_BC4_UNORM;
+			test.Begin();
+			test.fur.EndPass();
+			test.fur.replaying = true;
+			test.Begin();
+			Require(test.fur.testShellView.descriptions == 1 && test.fur.boundPass.SingleChannel == 1.0f && test.fur.boundPass.ShellColor == 0.0f, "Replay must reuse the primary pass's mask classification");
+			Require(test.fur.testShellView.references == 2 && test.fur.testShellView.retains == 1 && test.fur.testShellView.releases == 0, "Cache hits must retain the view identity without repeating reference-count operations");
+
+			const auto bindings = test.fur.bindings;
+			test.fur.EndPass();
+			test.fur.shell.rendererTexture->resourceView = nullptr;
+			test.Begin();
+			Require(test.fur.bindings == bindings && test.fur.testShellView.descriptions == 1, "A missing view must keep native fallback without querying stale cache data");
+			test.fur.shell.rendererTexture->resourceView = &test.fur.testShellView;
+			test.Begin();
+			Require(test.fur.bindings == bindings + 1 && test.fur.testShellView.descriptions == 1, "A restored retained view must reuse its valid classification");
+
+			test.fur.shell.rendererTexture->resourceView = &replacement;
+			test.fur.EndPass();
+			test.Begin();
+			Require(replacement.descriptions == 1 && test.fur.boundPass.SingleChannel == 0.0f && test.fur.boundPass.ShellColor == 0.75f, "A replacement colour view must invalidate the mask classification");
+			Require(test.fur.testShellView.references == 1 && test.fur.testShellView.releases == 1 && replacement.references == 2, "View replacement must release the old cache owner and retain the new view");
+			test.fur.EndPass();
+			test.Begin();
+			Require(replacement.descriptions == 1, "Colour views must remain cached across repeated passes");
+			Require(replacement.retains == 1 && replacement.releases == 0, "Colour cache hits must avoid reference-count operations");
+
+			test.fur.shell.rendererTexture->resourceView = &test.fur.testShellView;
+			test.fur.EndPass();
+			test.Begin();
+			Require(test.fur.testShellView.descriptions == 2 && test.fur.boundPass.SingleChannel == 1.0f && test.fur.boundPass.ShellColor == 0.0f, "Returning to a mask view must refresh the colour classification");
+			Require(replacement.references == 1 && replacement.releases == 1, "Returning to a mask view must release the replaced colour view");
+			test.fur.EndPass();
+			test.fur.shellEntry = {};
+			Require(test.fur.testShellView.references == 1 && test.fur.testShellView.releases == 2, "Resetting a texture entry must release its retained view");
+			test.Begin();
+			Require(test.fur.testShellView.descriptions == 3 && test.fur.boundPass.SingleChannel == 1.0f, "A replaced texture entry must classify its view again");
+
+			std::vector<FurShells::Entry> movedEntries;
+			movedEntries.push_back(std::move(test.fur.shellEntry));
+			Require(movedEntries[0].formatView.get() == &test.fur.testShellView && movedEntries[0].singleChannel && test.fur.testShellView.references == 2 && test.fur.testShellView.retains == 3, "Moving a texture entry must transfer its cache ownership without another retain");
+			movedEntries.clear();
+			Require(test.fur.testShellView.references == 1 && test.fur.testShellView.releases == 3, "Evicting moved texture entries must release the cached views");
+		}
+
+		ID3D11ShaderResourceView view;
+		{
+			Fixture test;
+			test.fur.shell.rendererTexture->resourceView = &view;
+			test.Begin();
+			Require(view.references == 2, "A texture entry must retain the bound view");
+		}
+		Require(view.references == 1 && view.releases == 1, "Destroying the fur cache must release retained views");
 	}
 
 	void TestOneLayerRouting()
@@ -600,6 +685,7 @@ int main()
 		TestOverlayRouting();
 		TestProjectedBudget();
 		TestShellFormats();
+		TestShellFormatCache();
 		TestOneLayerRouting();
 		std::cout << checked << " fur admission, native fallback and overlay routing checks passed\n";
 		return 0;

@@ -549,6 +549,7 @@ namespace Presets
 	struct LookProfiles
 	{
 		int loads = 0;
+		bool lastLoadFromSavedSettings = true;
 		std::function<void()> onLoad;
 		static LookProfiles& Get()
 		{
@@ -556,9 +557,10 @@ namespace Presets
 			return instance;
 		}
 		void OnDefaultsRestored() {}
-		void Load(const nlohmann::json&, const nlohmann::json&)
+		void Load(const nlohmann::json&, const nlohmann::json&, bool fromSavedSettings = true)
 		{
 			++loads;
+			lastLoadFromSavedSettings = fromSavedSettings;
 			if (onLoad)
 				onLoad();
 		}
@@ -2012,6 +2014,67 @@ int main()
 		key(ImGuiKey_Tab, drawChoices);
 		key(ImGuiKey_Enter, drawChoices);
 		require(selectedChoice == 2, "keyboard navigation skips the disabled choice and Enter selects a card");
+		{
+			int restoredChoice = -1, restores = 0, selections = 0;
+			bool disabled = false;
+			float panelWidth = 850;
+			ImGuiID firstRestoreId = 0;
+			const auto drawRestorableChoices = [&] {
+				ImGui::BeginChild("RestorableChoices", { panelWidth, 650 });
+				{
+					ImGui::PushID("Presets with restore");
+					ImGui::PushID("first");
+					firstRestoreId = ImGui::GetID("Restore supplied preset");
+					ImGui::PopID();
+					ImGui::PopID();
+					const Util::DisableGuard guard(disabled);
+					const MenuUI::Choice choices[]{
+						{ .id = "first", .title = "First", .description = "Your saved appearance settings from a supplied modlist preset.", .tooltip = "First preset tile", .restoreTooltip = "Restore first preset" },
+						{ .id = "second", .title = "Another supplied preset with a long name", .description = "Another appearance.", .tooltip = "Second preset tile", .restoreTooltip = "Restore second preset" },
+						{ .id = "blocked", .title = "Unavailable preset", .description = "Requires another feature.", .tooltip = "Unavailable preset tile", .enabled = false, .restoreTooltip = "Restore unavailable preset" }
+					};
+					int restored = -1;
+					if (MenuUI::ChoiceCards("Presets with restore", 0, choices, nullptr, false, &restored) >= 0)
+						++selections;
+					if (restored >= 0) {
+						restoredChoice = restored;
+						++restores;
+					}
+				}
+				ImGui::EndChild();
+			};
+			for (const float testWidth : { 230.0f, 850.0f }) {
+				panelWidth = testWidth;
+				frame(drawRestorableChoices);
+				frame(drawRestorableChoices);
+				for (const auto* label : { "First", "Second" }) {
+					const auto tile = Util::controls.at(std::string(label) + " preset tile");
+					const auto button = Util::controls.at(label == std::string_view("First") ? "Restore first preset" : "Restore second preset");
+					require(tile.Contains(button) && button.GetCenter().x > tile.GetCenter().x && button.GetCenter().y < tile.GetCenter().y,
+						"each preset restore action stays in the tile's top-right corner at narrow and wide sizes");
+					require(VisibleTextIndices(button) == 0, "wrapped preset names do not overlap the restore icon");
+					const int before = restores;
+					click(button.GetCenter(), drawRestorableChoices);
+					require(restores == before + 1 && restoredChoice == (label == std::string_view("First") ? 0 : 1) && selections == 0,
+						"a preset restore click identifies its own tile without also selecting the card");
+				}
+			}
+			const int before = restores;
+			click(Util::controls.at("Restore unavailable preset").GetCenter(), drawRestorableChoices);
+			require(restores == before, "unavailable presets cannot be restored");
+			disabled = true;
+			click(Util::controls.at("Restore first preset").GetCenter(), drawRestorableChoices);
+			require(restores == before, "preset restoration respects the outer settings mutation guard");
+			disabled = false;
+			click(Util::controls.at("Second preset tile").GetCenter(), drawRestorableChoices);
+			require(selections == 1 && restores == before, "normal preset tile clicks do not restore edits");
+			for (int step = 0; step < 6 && GImGui->NavId != firstRestoreId; ++step)
+				key(ImGuiKey_Tab, drawRestorableChoices);
+			require(GImGui->NavId == firstRestoreId, "preset restore actions are reachable by keyboard");
+			key(ImGuiKey_Space, drawRestorableChoices);
+			require(restores == before + 1 && restoredChoice == 0 && selections == 1,
+				"keyboard activation restores only its targeted preset");
+		}
 		std::array independentSelections{ true, false };
 		for (const float panelWidth : { 230.0f, 550.0f, 1100.0f }) {
 			int selected = -1;
@@ -3967,6 +4030,8 @@ int main()
 			require(state.ApplySettingsSnapshot({ { "Presets", { { "activePackId", "saved-look" } } }, { "First", { { "Enabled", true } } }, { "Second", { { "Enabled", true } } } }, error) &&
 						first.settings["Enabled"] && second.settings["Enabled"],
 				"explicit snapshot values win over older personal Look edits");
+			require(!Presets::LookProfiles::Get().lastLoadFromSavedSettings,
+				"temporary settings snapshots cannot clear pending import feedback");
 			Presets::LookProfiles::Get().onLoad = {};
 			second.loadFailures = 2;
 			require(!state.ApplySettingsSnapshot({ { "First", { { "Enabled", false } } }, { "Second", { { "Enabled", false } } } }, error) &&

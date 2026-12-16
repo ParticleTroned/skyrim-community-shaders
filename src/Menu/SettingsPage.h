@@ -72,10 +72,11 @@ namespace MenuUI
 		ImVec4 groupColor{};
 		bool toggle = false;
 		bool startNewRow = false;  // Retains the shared card size when separating groups.
+		const char* restoreTooltip = nullptr;
 	};
 
-	/** Returns the clicked choice index, or -1. Narrow panels stack the cards. */
-	int ChoiceCards(const char* a_id, int a_selected, std::span<const Choice> a_choices, int* a_doubleClicked = nullptr, bool a_presets = false);
+	/** Returns the selected index or -1; optional restore actions report separately without selecting. */
+	int ChoiceCards(const char* a_id, int a_selected, std::span<const Choice> a_choices, int* a_doubleClicked = nullptr, bool a_presets = false, int* a_restored = nullptr);
 	/** Visible primary choices; changes only the selected index. */
 	bool ChoiceSetting(const char* a_label, int* a_selected, std::span<const Choice> a_choices);
 	bool ChoiceSetting(const char* a_label, int* a_selected, const char* const a_items[], int a_count);

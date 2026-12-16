@@ -13,8 +13,8 @@ namespace Presets
 		static LookProfiles& Get();
 		/** Captures code defaults once, before settings or overrides have been loaded. */
 		void CaptureFactorySettings();
-		/** Hydrates saved selection and personal edits after feature availability is known. */
-		void Load(const Json& installedDefaults, const Json& userSettings);
+		/** Hydrates selection and edits; temporary snapshots retain pending import feedback. */
+		void Load(const Json& installedDefaults, const Json& userSettings, bool fromSavedSettings = true);
 		/** Adds selection to full snapshots, including dirty-state snapshots. */
 		void SaveSelection(Json& settings) const;
 		/** Converts appearance to edits relative to the active pack without changing other fields. */
@@ -27,6 +27,14 @@ namespace Presets
 		bool PrepareLegacySave(Json& settings, std::string& error) const;
 		/** Adopts successfully written profile metadata without reloading any feature values. */
 		bool AcceptSavedSettings(const Json& settings, std::string& error);
+		/** Clears import feedback only after every part of a full user save succeeds. */
+		void OnSettingsSaved(Feature* feature = nullptr)
+		{
+			if (!feature)
+				importPendingSave = false;
+		}
+		/** Whether imported settings still require a full Save settings action. */
+		bool HasUnsavedImport() const { return importPendingSave; }
 		bool IsManaged() const { return managed; }
 		/** Explicit default restoration clears pack ownership while retaining the new save contract. */
 		void OnDefaultsRestored();
@@ -50,8 +58,8 @@ namespace Presets
 		static std::filesystem::path ExportPath();
 		/** Imports a pack folder or a legacy Visuals file, preserving the source. */
 		bool Import(const std::filesystem::path& source, const std::string& id, std::string& error);
-		/** Restores authored values for the active profile without deleting another profile's edits. */
-		bool Restore(std::string& error);
+		/** Selects and restores a supplied profile; an empty ID restores the active one. Other profiles keep their edits. */
+		bool Restore(std::string& error, const std::string& id = {});
 		/** Shared UI/API availability, including saves, comparisons and rejected full presets. */
 		const char* MutationBlockReason() const;
 		const std::string& GetLoadError() const { return loadError; }
@@ -83,6 +91,7 @@ namespace Presets
 		Json modlistDefaults = Json::object();
 		Json interfaceBaseline = Json::object();
 		bool followsModlist = false;
+		bool importPendingSave = false;
 		std::string modlistError;
 		Json factory = Json::object();
 		Json installed = Json::object();

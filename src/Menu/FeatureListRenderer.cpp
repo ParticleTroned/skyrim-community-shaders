@@ -128,7 +128,7 @@ namespace
 
 	std::array<const char*, footerActionCount> SettingsActionLabels(const MenuUI::SettingsFooter* external = nullptr, float availableWidth = 0)
 	{
-		const auto labels = external ? std::array{ external->actions[0].label, external->actions[1].label, external->actions[2].label } : std::array{ "Save settings", "Load saved", "Restore defaults" };
+		const auto labels = external ? std::array{ external->actions[0].label, external->actions[1].label, external->actions[2].label } : std::array{ "Save settings", "Load saved", "Restore CSX defaults" };
 		const float width = availableWidth > 0 ? availableWidth : ImGui::GetContentRegionAvail().x;
 		const auto fits = [&](const auto& candidates) {
 			return SettingsActionTextWidth(candidates[0]) + SettingsActionTextWidth(candidates[1]) + SettingsActionTextWidth(candidates[2]) +
@@ -388,7 +388,7 @@ namespace
 			} else {
 				if (SettingsActionButton(2, nullptr, layout.availableActionWidth))
 					invoke(MenuUI::GlobalSettingsAction::RestoreDefaults);
-				addActionTooltip(feature ? "Restore default settings for this feature." : MenuUI::GetGlobalSettingsActionHelp(MenuUI::GlobalSettingsAction::RestoreDefaults));
+				addActionTooltip(feature ? "Restore CSX default settings for this feature." : MenuUI::GetGlobalSettingsActionHelp(MenuUI::GlobalSettingsAction::RestoreDefaults));
 			}
 		}
 		ImGui::SetCursorScreenPos({ footerStart.x, footerStart.y + height });

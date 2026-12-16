@@ -34,6 +34,12 @@ namespace FeatureSettingsSaveTest
 		{
 			bool rejectSave = false;
 			bool throwOnSave = false;
+			int completedFullSaves = 0;
+			void OnSettingsSaved(Feature* feature)
+			{
+				if (!feature)
+					++completedFullSaves;
+			}
 			static LookProfiles& Get()
 			{
 				static LookProfiles instance;
@@ -442,10 +448,12 @@ namespace FeatureSettingsSaveTest
 					SettingsSerialization::backups == backupsAfterMigration,
 			"repeated feature saves do not repeat migration or backup");
 		overrideFailure = true;
+		const int completedFullSaves = Presets::LookProfiles::Get().completedFullSaves;
 		require(!state.Save() && !Util::FileHelpers::file.contains("Preset Compatibility") &&
 					PresetCompatibility::GetPublished().disposition == PresetCompatibility::Disposition::kUnmarked &&
 					globals::menu->resets == resetsBeforeMigration,
 			"partial saves publish the written identity but keep failed overrides dirty");
+		require(Presets::LookProfiles::Get().completedFullSaves == completedFullSaves, "Failed full saves retain pending import feedback");
 		overrideFailure = false;
 		require(state.Save() && !Util::FileHelpers::file.contains("Preset Compatibility") &&
 					Util::FileHelpers::file["Version"].get<std::string>() == Plugin::VERSION_LABEL && Util::FileHelpers::file["Unknown"] == "retain",
@@ -454,6 +462,7 @@ namespace FeatureSettingsSaveTest
 					PresetCompatibility::GetPublished().disposition == PresetCompatibility::Disposition::kUnmarked,
 			"successful migrated saves clear the dirty state and publish user-owned settings");
 		require(globals::menu->message == "Settings saved successfully to SettingsUser.json.", "full save feedback confirms global persistence");
+		require(Presets::LookProfiles::Get().completedFullSaves == completedFullSaves + 1, "Completed full saves notify the profile owner once");
 		Util::FileHelpers::file["Preset Compatibility"] = marker;
 		Util::FileHelpers::file["Preset Compatibility"]["settingsContract"]["revision"] = PresetCompatibility::kSettingsContractRevision + 1;
 		const auto replacedFile = Util::FileHelpers::file;

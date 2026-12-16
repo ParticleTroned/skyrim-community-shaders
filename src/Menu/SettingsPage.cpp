@@ -57,6 +57,9 @@ namespace MenuUI
 		constexpr float overviewCardHeight = 4.25f;
 		constexpr float overviewRowGap = .35f;
 		constexpr float cardTextGap = .22f;
+		constexpr float cardRestoreExtent = 1.6f;
+		constexpr float cardRestoreInset = .6f;
+		constexpr float cardRestoreGap = .4f;
 		constexpr float sectionDividerTextMix = .25f;
 		constexpr float sectionDividerMinimumAlpha = .65f;
 		constexpr float instructionsSpacing = 4.0f;
@@ -64,7 +67,7 @@ namespace MenuUI
 		constexpr float instructionsMinimumLines = 5.0f;
 		constexpr float instructionsMaximumLines = 14.0f;
 
-		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int ordinal, bool selected, bool compact = false, ImVec4 groupColor = {}, bool preset = false);
+		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int ordinal, bool selected, bool compact = false, ImVec4 groupColor = {}, bool preset = false, float titleTrailingWidth = 0);
 
 		bool IsWorkflowSuccessor(const Section& from, const Section& to)
 		{
@@ -181,14 +184,14 @@ namespace MenuUI
 			float height;
 		};
 
-		CardTextLayout MeasureCardText(const Section& step, float width, int ordinal, bool compact = false)
+		CardTextLayout MeasureCardText(const Section& step, float width, int ordinal, bool compact = false, float titleTrailingWidth = 0)
 		{
 			const float line = ImGui::GetTextLineHeight();
 			const float inset = line * (compact ? .4f : .6f);
 			const float textWidth = std::max(1.0f, width - inset * 2);
 			auto* font = ImGui::GetFont();
 			const float titleOffset = ordinal > 0 ? font->CalcTextSizeA(line * stageNumberScale, FLT_MAX, 0, std::format("{:02}", ordinal).c_str()).x + line * .6f : 0;
-			const float titleWidth = std::max(1.0f, textWidth - titleOffset);
+			const float titleWidth = std::max(1.0f, textWidth - titleOffset - titleTrailingWidth);
 			const auto* title = step.cardTitle ? step.cardTitle : step.title;
 			const float titleHeight = font->CalcTextSizeA(line * cardTitleScale, FLT_MAX, titleWidth, title).y;
 			const float summaryY = inset + titleHeight + line * cardTextGap;
@@ -616,15 +619,18 @@ namespace MenuUI
 		return contentVisible && selected == a_section;
 	}
 
-	int ChoiceCards(const char* a_id, int a_selected, std::span<const Choice> a_choices, int* a_doubleClicked, bool a_presets)
+	int ChoiceCards(const char* a_id, int a_selected, std::span<const Choice> a_choices, int* a_doubleClicked, bool a_presets, int* a_restored)
 	{
 		if (a_doubleClicked)
 			*a_doubleClicked = -1;
+		if (a_restored)
+			*a_restored = -1;
 		if (a_choices.empty())
 			return -1;
 		ImGui::PushID(a_id);
 		const SKSE::stl::scope_exit restore([] { ImGui::PopID(); });
 		const float line = ImGui::GetTextLineHeight();
+		const auto restoreWidth = [&](const Choice& choice) { return a_restored && choice.restoreTooltip ? line * (cardRestoreExtent + cardRestoreGap) : 0.0f; };
 		const float available = std::max(1.0f, ImGui::GetContentRegionAvail().x);
 		const int count = static_cast<int>(a_choices.size());
 		float minimumWidth = line * 8;
@@ -636,7 +642,7 @@ namespace MenuUI
 			}
 			++groupSize;
 			const auto title = choice.toggle ? std::string("Off: ") + choice.title : std::string(choice.title);
-			minimumWidth = std::max(minimumWidth, ImGui::GetFont()->CalcTextSizeA(line * cardTitleScale, FLT_MAX, 0, title.c_str()).x + line * 1.5f);
+			minimumWidth = std::max(minimumWidth, ImGui::GetFont()->CalcTextSizeA(line * cardTitleScale, FLT_MAX, 0, title.c_str()).x + line * 1.5f + restoreWidth(choice));
 		}
 		maximumColumns = std::max(maximumColumns, groupSize);
 		const int columns = std::clamp(static_cast<int>((available + line * .65f) / (minimumWidth + line * .65f)), 1, maximumColumns);
@@ -645,7 +651,7 @@ namespace MenuUI
 		float height = line * 3.2f;
 		for (const auto& choice : a_choices) {
 			const auto title = choice.toggle ? std::string("Off: ") + choice.title : std::string(choice.title);
-			height = std::max(height, MeasureCardText({ choice.id, title.c_str(), choice.description }, width, 0).height);
+			height = std::max(height, MeasureCardText({ choice.id, title.c_str(), choice.description }, width, 0, false, restoreWidth(choice)).height);
 		}
 		const auto origin = ImGui::GetCursorScreenPos();
 		int clicked = -1;
@@ -658,8 +664,23 @@ namespace MenuUI
 			const ImVec2 minimum{ origin.x + (cell % columns) * (width + gap), origin.y + (cell / columns) * (height + gap) };
 			++cell;
 			auto guard = Util::DisableGuard(!choice.enabled);
+			const float trailingWidth = restoreWidth(choice);
+			const float restoreExtent = std::min(line * cardRestoreExtent, std::max(1.0f, width - line * cardRestoreInset * 2));
+			const ImVec2 restoreMinimum{ minimum.x + width - line * cardRestoreInset - restoreExtent, minimum.y + line * cardRestoreInset };
+			const ImVec2 restoreMaximum{ restoreMinimum.x + restoreExtent, restoreMinimum.y + restoreExtent };
+			bool restoreHovered = false;
+			if (trailingWidth > 0) {
+				ImGui::PushID(choice.id);
+				const SKSE::stl::scope_exit restoreId([] { ImGui::PopID(); });
+				ImGui::SetCursorScreenPos(restoreMinimum);
+				// Submit the nested action first so its click cannot activate the surrounding card.
+				if (ImGui::InvisibleButton("Restore supplied preset", { restoreExtent, restoreExtent }, ImGuiButtonFlags_EnableNav))
+					*a_restored = index;
+				restoreHovered = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+				Util::AddTooltip(choice.restoreTooltip, ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled);
+			}
 			const std::string title = choice.toggle ? std::string(choice.selected ? "On: " : "Off: ") + choice.title : choice.title;
-			if (DrawSettingsCard({ choice.id, title.c_str(), choice.description }, minimum, { width, height }, 0, choice.selected || index == a_selected, false, choice.groupColor, a_presets)) {
+			if (DrawSettingsCard({ choice.id, title.c_str(), choice.description }, minimum, { width, height }, 0, choice.selected || index == a_selected, false, choice.groupColor, a_presets, trailingWidth)) {
 				clicked = index;
 				ImGui::GetStateStorage()->SetInt(lastClickId, static_cast<int>(ImGui::GetItemID()));
 			}
@@ -667,6 +688,14 @@ namespace MenuUI
 				ImGui::GetStateStorage()->GetInt(lastClickId) == static_cast<int>(ImGui::GetItemID()))
 				*a_doubleClicked = index;
 			Util::AddTooltip(choice.tooltip, ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled);
+			if (trailingWidth > 0) {
+				auto* draw = ImGui::GetWindowDrawList();
+				if (restoreHovered)
+					draw->AddRectFilled(restoreMinimum, restoreMaximum, ImGui::GetColorU32(ImGuiCol_ButtonHovered), line * .2f);
+				const float padding = restoreExtent * .15f;
+				Util::DrawActionGlyph(draw, Util::ActionGlyph::LoadSettings,
+					{ restoreMinimum.x + padding, restoreMinimum.y + padding }, { restoreMaximum.x - padding, restoreMaximum.y - padding }, ImGui::GetColorU32(ImGuiCol_Text));
+			}
 		}
 		const int rows = (cell + columns - 1) / columns;
 		ImGui::SetCursorScreenPos({ origin.x, origin.y + rows * height + (rows - 1) * gap });
@@ -1140,7 +1169,7 @@ namespace MenuUI
 				minimum, maximum, ImGui::GetColorU32(top), ImGui::GetColorU32(bottom));
 		}
 
-		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int a_ordinal, bool selected, bool compact, ImVec4 groupColor, bool preset)
+		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int a_ordinal, bool selected, bool compact, ImVec4 groupColor, bool preset, float titleTrailingWidth)
 		{
 			const auto& style = ImGui::GetStyle();
 			const float line = ImGui::GetTextLineHeight();
@@ -1172,7 +1201,7 @@ namespace MenuUI
 					draw->PathStroke(border, ImDrawFlags_Closed, borderThickness);
 				}
 			}
-			const auto text = MeasureCardText(step, width, a_ordinal, compact);
+			const auto text = MeasureCardText(step, width, a_ordinal, compact, titleTrailingWidth);
 			const float inset = text.inset;
 			draw->PushClipRect({ minimum.x + inset, minimum.y + inset }, { maximum.x - inset, maximum.y - inset }, true);
 			const SKSE::stl::scope_exit unclip([draw] { draw->PopClipRect(); });

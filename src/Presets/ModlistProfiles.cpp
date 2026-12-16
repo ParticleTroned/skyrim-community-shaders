@@ -283,6 +283,7 @@ namespace Presets
 			}
 			if (visuals && !InstallAndSelect(std::move(pack), id, error))
 				throw std::runtime_error(error);
+			importPendingSave = true;
 			return true;
 		} catch (const std::exception& failure) {
 			error = failure.what();

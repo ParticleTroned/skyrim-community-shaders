@@ -244,7 +244,7 @@ namespace Presets
 		return edits;
 	}
 
-	void LookProfiles::Load(const Json& installedDefaults, const Json& userSettings)
+	void LookProfiles::Load(const Json& installedDefaults, const Json& userSettings, bool fromSavedSettings)
 	{
 		ready = false;
 		legacySource = legacySavedSettings = nullptr;
@@ -268,9 +268,7 @@ namespace Presets
 				throw std::runtime_error(modlistError);
 			if (followsModlist && (HasModlistDefaults() || managed)) {
 				const auto id = modlistDefaults.value("visualProfile", std::string{});
-				savedSelection["csxLookSchema"] = 1;
-				savedSelection["baselinePackIds"] = id.empty() ? Json::array() : Json::array({ id });
-				savedSelection["activePackId"] = id;
+				SetLookSelection(savedSelection, id, true);
 				managed = true;
 			}
 			auto defaults = installedDefaults;
@@ -355,6 +353,8 @@ namespace Presets
 			selected = std::move(packs);
 			activeBase = std::move(newBase);
 			scope.Finish();
+			if (fromSavedSettings)
+				importPendingSave = false;
 		} catch (const std::exception& error) {
 			loadError = error.what();
 			selected = previousSelection;
@@ -379,19 +379,11 @@ namespace Presets
 			return;
 		auto state = savedSelection;
 		if (loadError.empty()) {
-			state["followModlist"] = followsModlist;
 			state["csxInteriorEdits"] = SceneSettingsManager::GetSingleton()->SerializeLookEdits();
 			const auto id = selected.empty() ? std::string{} : selected.front().id;
 			StoreProfileEdits(state, id, Appearance(Capture()), activeBase, state["csxInteriorEdits"]);
-			state["baselinePackIds"] = Json::array();
-			state["activePackId"] = "";
-			for (const auto& pack : selected) {
-				state["baselinePackIds"].push_back(pack.id);
-				state["activePackId"] = pack.id;
-			}
+			SetLookSelection(state, id, followsModlist);
 		}
-		if (loadError.empty())
-			state["csxLookSchema"] = 1;
 		settings["Presets"] = std::move(state);
 	}
 
@@ -477,9 +469,7 @@ namespace Presets
 				if (name.empty() || key.empty() || (schemas.contains(name) && !schemas[name].empty() && !ValidatePatch(Json{ { key, entry.at("value") } }, schemas[name], error, "/" + name)))
 					throw std::runtime_error("Invalid legacy interior settings: " + error);
 			}
-			state["csxLookSchema"] = 1;
-			state["baselinePackIds"] = Json::array();
-			state["activePackId"] = "";
+			SetLookSelection(state, "", followsModlist);
 			state["csxInteriorEdits"] = interior;
 			const auto appearance = DocumentAppearance(settings);
 			StoreProfileEdits(state, "", appearance, activeBase, interior);
@@ -495,9 +485,25 @@ namespace Presets
 			return true;
 		}
 		const auto previousState = settings.value("Presets", Json::object());
-		if (onlyFeature && previousState.value("baselinePackIds", Json::array()) != (selected.empty() ? Json::array() : Json::array({ ActiveId() }))) {
-			error = "Save CSX settings first to keep the selected Visuals profile.";
+		const auto activeIds = selected.empty() ? Json::array() : Json::array({ ActiveId() });
+		const auto previousIds = previousState.value("baselinePackIds", Json::array());
+		const auto previousId = previousState.value("activePackId", Json(""));
+		if (onlyFeature && previousState.contains("csxLookSchema") &&
+			(!previousIds.is_array() || previousIds.size() > 1 || !previousId.is_string() ||
+				(previousState.contains("followModlist") && !previousState["followModlist"].is_boolean()) ||
+				(!previousIds.empty() && !previousIds.front().is_string()) ||
+				previousId != (previousIds.empty() ? Json("") : previousIds.front()))) {
+			error = "The saved Visuals selection is inconsistent. Reload compatible settings before saving a feature.";
 			return false;
+		}
+		if (onlyFeature && (!previousState.contains("csxLookSchema") || previousIds != activeIds || previousId != ActiveId() ||
+							   previousState.value("followModlist", false) != followsModlist)) {
+			if (!followsModlist || (previousState.contains("csxLookSchema") && !previousState.value("followModlist", false))) {
+				error = "Save CSX settings first to keep the selected Visuals profile.";
+				return false;
+			}
+			// Inherited selection is already applied; persist its identity without other pending edits.
+			SetLookSelection(settings["Presets"], ActiveId(), true);
 		}
 		PreparePersonalSettings(settings, onlyFeature);
 		if (!onlyFeature)
@@ -784,6 +790,7 @@ namespace Presets
 		result["modlistDefaults"] = HasModlistDefaults();
 		result["modlistError"] = modlistError;
 		result["followsModlist"] = followsModlist;
+		result["importPendingSave"] = importPendingSave;
 		result["defaultExportFolder"] = Util::PathToUtf8(ExportPath());
 		result["visualFeatureOverrides"] = VisualFeatureOverrides();
 		result["indirectLightingRestartPending"] = IndirectLightingRestartPending();
@@ -875,12 +882,18 @@ namespace Presets
 		}
 		const auto root = RootPath();
 		const auto destination = root / Util::PathFromUtf8(id);
+		const auto applyImport = [&] {
+			if (!Select(id, error, true))
+				return false;
+			importPendingSave = true;
+			return true;
+		};
 		if (pack.id == id && !pack.sourceRoot.empty() && std::filesystem::exists(destination) && std::filesystem::equivalent(pack.sourceRoot, destination))
-			return Select(id, error, true);
+			return applyImport();
 		pack.id = id;
 		if (!WriteLookPack(root, pack, Schemas(), error))
 			return false;
-		if (Select(id, error, true))
+		if (applyImport())
 			return true;
 		// Only a newly created pack belongs to this failed transaction.
 		if (Util::IsPathWithinDirectory(root, destination)) {
@@ -936,10 +949,14 @@ namespace Presets
 		}
 	}
 
-	bool LookProfiles::Restore(std::string& error)
+	bool LookProfiles::Restore(std::string& error, const std::string& id)
 	{
+		const bool retainModlist = followsModlist && (id.empty() || id == ActiveId());
 		try {
-			return Change(selected, true, error);
+			const bool restored = id.empty() ? Change(selected, true, error) : Select(id, error, true);
+			if (restored)
+				followsModlist = retainModlist;
+			return restored;
 		} catch (const std::exception& failure) {
 			error = failure.what();
 			return false;

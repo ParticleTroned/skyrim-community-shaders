@@ -263,6 +263,144 @@ namespace logger
 
 #include "look_profiles_under_test.h"
 
+void TestInheritedModlistFeatureSave(const std::filesystem::path& root)
+{
+	auto* feature = Feature::GetFeatureList().front();
+	const auto originalSettings = feature->settings;
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	Feature other;
+	other.name = "Hair Specular";
+	other.shortName = "HairSpecular";
+	other.settings = { { "enabled", true }, { "SpecularMult", .5 } };
+	Feature::additional = { &other };
+	Util::PathHelpers::testRoot = root / "InheritedSave";
+	const Json authored{ { "MinDiffuseVisibility", .75 } };
+	const auto baselinePath = LookProfiles::RootPath() / "Inherited" / "Baseline" / "Skylighting.json";
+	Save(baselinePath, authored);
+	Save(Util::PathHelpers::testRoot / ModlistSettings::FileName,
+		{ { "format", "CSX.ModlistSettings" }, { "version", 1 }, { "visualProfile", "Inherited" } });
+	LookProfiles profiles;
+	profiles.CaptureFactorySettings();
+	Json defaults = Json::object();
+	profiles.LoadModlistDefaults(defaults);
+	profiles.Load(defaults, Json::object());
+	Require(profiles.GetLoadError().empty() && profiles.ActiveId() == "Inherited", "Inherited profile applies before the first user save");
+	std::string error;
+	Require(profiles.Restore(error, "Inherited") && profiles.Inspect()["followsModlist"] == true,
+		"Restoring the active supplied preset retains modlist following before the first user save");
+	feature->settings["MinDiffuseVisibility"] = .45;
+	Json saved{ { "Skylighting", feature->settings }, { "Hair Specular", other.settings }, { "Unrelated", { { "value", 7 } } } };
+	other.settings["SpecularMult"] = .8;
+	Require(profiles.PrepareSave(saved, error, feature), "First feature save accepts an already applied modlist profile");
+	Require(saved["Presets"]["followModlist"] == true && saved["Presets"]["activePackId"] == "Inherited" &&
+				saved["Presets"]["baselinePackIds"] == Json::array({ "Inherited" }) && saved["Unrelated"]["value"] == 7,
+		"Feature save persists inherited selection and preserves unrelated saved data");
+	Require(saved["Presets"]["csxProfiles"]["Inherited"]["edits"]["Skylighting"]["MinDiffuseVisibility"] == .45,
+		"Feature save persists personal edits against the supplied baseline");
+	Require(saved["Hair Specular"]["SpecularMult"] == .5 && !saved["Presets"]["csxProfiles"]["Inherited"]["edits"].contains("HairSpecular"),
+		"First feature save cannot capture another feature's unsaved edits");
+	const auto firstSave = saved;
+	Require(profiles.PrepareSave(saved, error, feature) && saved == firstSave, "Repeated inherited feature saves are stable");
+	for (const auto& invalid : { Json{ { "baselinePackIds", false } }, Json{ { "activePackId", "Different" } },
+			 Json{ { "baselinePackIds", Json::array({ 7 }) } }, Json{ { "followModlist", "yes" } } }) {
+		auto malformed = saved;
+		malformed["Presets"].update(invalid);
+		const auto unchanged = malformed;
+		Require(!profiles.PrepareSave(malformed, error, feature) && malformed == unchanged,
+			"Inconsistent saved selection metadata cannot silently lose personal feature edits");
+	}
+	profiles.Load(defaults, saved);
+	Require(profiles.GetLoadError().empty() && feature->settings["MinDiffuseVisibility"] == .45,
+		"Personal feature edits survive reload over modlist defaults");
+	Require(ReadProfileDocument(baselinePath) == authored, "Personal feature saves preserve the author's preset");
+	Require(profiles.Clear(error), "Explicit profile changes remain available");
+	const auto beforeRejectedSave = saved;
+	Require(!profiles.PrepareSave(saved, error, feature) && saved == beforeRejectedSave,
+		"A feature save cannot silently commit an unrelated explicit profile switch");
+	Save(Util::PathHelpers::testRoot / ModlistSettings::FileName,
+		{ { "format", "CSX.ModlistSettings" }, { "version", 1 }, { "interface", { { "Menu", { { "ToggleKey", 42 } } } } } });
+	defaults = Json::object();
+	profiles.LoadModlistDefaults(defaults);
+	profiles.Load(defaults, Json::object());
+	Require(profiles.GetLoadError().empty() && profiles.ActiveId().empty(), "Interface-only modlists have no visual selection");
+	SceneSettingsManager::GetSingleton()->state.edits = Json::array({ { { "feature", "Skylighting" }, { "setting", "MinDiffuseVisibility" }, { "value", .6 } } });
+	Json interfaceSave{ { "Skylighting", feature->settings } };
+	Require(profiles.PrepareSave(interfaceSave, error, feature) && interfaceSave["Presets"]["csxLookSchema"] == 1 &&
+				interfaceSave["Presets"]["followModlist"] == true && interfaceSave["Presets"]["activePackId"] == "" &&
+				interfaceSave["Presets"]["csxInteriorEdits"][0]["value"] == .6,
+		"First feature save under interface-only defaults includes its scene edits and empty inherited selection");
+	feature->settings = originalSettings;
+	Feature::additional.clear();
+	Util::PathHelpers::testRoot = originalRoot;
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
+}
+
+void TestRestoreNamedProfiles(const std::filesystem::path& root)
+{
+	auto* feature = Feature::GetFeatureList().front();
+	const auto originalSettings = feature->settings;
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	Util::PathHelpers::testRoot = root / "RestoreProfiles";
+	const Json first{ { "MinDiffuseVisibility", .75 } };
+	const Json second{ { "MinDiffuseVisibility", .25 } };
+	Save(LookProfiles::RootPath() / "First" / "Baseline" / "Skylighting.json", first);
+	Save(LookProfiles::RootPath() / "Second" / "Baseline" / "Skylighting.json", second);
+	LookProfiles profiles;
+	profiles.CaptureFactorySettings();
+	profiles.Load(Json::object(), Json::object());
+	std::string error;
+	Require(profiles.Select("First", error), error.c_str());
+	feature->settings["MinDiffuseVisibility"] = .65;
+	Require(profiles.Select("Second", error), error.c_str());
+	feature->settings["MinDiffuseVisibility"] = .35;
+	feature->settings["MinSpecularVisibility"] = .55;
+	feature->settings["ProbeGridQuality"] = 7;
+	Require(profiles.Restore(error, "First") && profiles.ActiveId() == "First" && feature->settings["MinDiffuseVisibility"] == .75,
+		"Restoring an inactive preset selects its supplied values");
+	Require(feature->settings["ProbeGridQuality"] == 7, "Restoring a supplied preset preserves performance choices");
+	Require(feature->settings["MinSpecularVisibility"] == .55, "Restoring a partial supplied preset preserves unspecified appearance values");
+	Json firstRestoreSave{ { "Skylighting", feature->settings } };
+	Require(profiles.PrepareSave(firstRestoreSave, error), error.c_str());
+	profiles.Load(Json::object(), firstRestoreSave);
+	Require(profiles.Select("Second", error) && feature->settings["MinDiffuseVisibility"] == .35,
+		"Restoring and saving another preset preserves the previous preset's personal edits across reload");
+	Require(profiles.Restore(error) && feature->settings["MinDiffuseVisibility"] == .25,
+		"Restoring without an identifier still resets the active preset");
+	feature->settings["MinDiffuseVisibility"] = .4;
+	const auto beforeFailure = feature->settings;
+	Require(!profiles.Restore(error, "Missing") && profiles.ActiveId() == "Second" && feature->settings == beforeFailure,
+		"Restoring a missing preset preserves selection and edits");
+	Require(profiles.Restore(error, "Second") && feature->settings["MinDiffuseVisibility"] == .25,
+		"Each preset can restore its own supplied values");
+	Json saved{ { "Skylighting", feature->settings } };
+	Require(profiles.PrepareSave(saved, error), error.c_str());
+	profiles.Load(Json::object(), saved);
+	Require(profiles.ActiveId() == "Second" && feature->settings["MinDiffuseVisibility"] == .25,
+		"Restored preset values survive save and reload");
+	Require(profiles.Select("First", error) && feature->settings["MinDiffuseVisibility"] == .75,
+		"Another restored preset remains restored after saving and switching");
+	Require(ReadProfileDocument(LookProfiles::RootPath() / "First" / "Baseline" / "Skylighting.json") == first &&
+				ReadProfileDocument(LookProfiles::RootPath() / "Second" / "Baseline" / "Skylighting.json") == second,
+		"Restoration never rewrites either supplied preset");
+	Require(profiles.Import(LookProfiles::RootPath() / "First", "First", error) && profiles.HasUnsavedImport(),
+		"Reimporting an installed preset still requires saving its applied selection");
+	Json snapshot;
+	profiles.SaveSelection(snapshot);
+	profiles.Load(Json::object(), snapshot, false);
+	Require(profiles.GetLoadError().empty() && profiles.HasUnsavedImport(), "Temporary runtime snapshots cannot acknowledge an import as saved");
+	auto rejected = saved;
+	rejected["Presets"]["csxLookSchema"] = 2;
+	profiles.Load(Json::object(), rejected);
+	Require(!profiles.GetLoadError().empty() && profiles.HasUnsavedImport(), "A rejected reload retains pending import feedback");
+	profiles.Load(Json::object(), saved);
+	Require(profiles.GetLoadError().empty() && !profiles.HasUnsavedImport(), "Loading saved settings clears pending import feedback");
+	feature->settings = originalSettings;
+	Util::PathHelpers::testRoot = originalRoot;
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
+}
+
 void TestLegacyProfileMigration()
 {
 	auto* feature = Feature::GetFeatureList().front();
@@ -362,6 +500,10 @@ void TestProfilePersistence(const std::filesystem::path& root)
 	feature->settings["MinSpecularVisibility"] = .65f;
 	std::string error;
 	Require(profiles.Import(root / "Example", "Imported", error), "supported profile imports and selects");
+	Require(profiles.HasUnsavedImport() && profiles.Inspect()["importPendingSave"] == true, "Import status explicitly requires a save");
+	profiles.OnSettingsSaved(feature);
+	Require(profiles.HasUnsavedImport(), "Saving only one feature cannot clear the pending import message");
+	Require(!profiles.Import(root / "Missing", "Missing", error) && profiles.HasUnsavedImport(), "A failed import cannot clear earlier unsaved import feedback");
 	Require(profiles.ActiveId() == "Imported" && feature->settings["MinDiffuseVisibility"] == .7f, "import applies authored appearance");
 	Require(feature->settings["MinSpecularVisibility"] == .65f, "partial visual profiles retain unspecified appearance values");
 	const auto authored = ReadLookPack(library, "Imported", { { "Skylighting", factory } });
@@ -371,8 +513,11 @@ void TestProfilePersistence(const std::filesystem::path& root)
 	feature->settings["ProbeGridQuality"] = 1;
 	Json saved = { { "Skylighting", feature->settings }, { "Unrelated", { { "value", 42 } } } };
 	Require(profiles.PrepareSave(saved, error), "full settings save records profile selection and edits");
+	Require(profiles.HasUnsavedImport(), "Preparing a save does not claim that the import was persisted");
 	saved["Presets"]["csxProfiles"]["Imported"]["edits"]["FutureFeature"] = { { "value", 7 } };
 	Save(root / "SettingsUser.json", saved);
+	profiles.OnSettingsSaved();
+	Require(!profiles.HasUnsavedImport(), "Only a completed full save clears the pending import message");
 	const auto disk = ReadProfileDocument(root / "SettingsUser.json");
 	Require(disk["Presets"]["activePackId"] == "Imported" && disk["Skylighting"]["ProbeGridQuality"] == 1, "selection and performance survive serialization");
 

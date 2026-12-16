@@ -10,6 +10,15 @@
 
 namespace Presets
 {
+	/** Stores one resolved selection without capturing personal edits from another feature. */
+	inline void SetLookSelection(Json& state, const std::string& id, bool followsModlist)
+	{
+		state["csxLookSchema"] = 1;
+		state["followModlist"] = followsModlist;
+		state["baselinePackIds"] = id.empty() ? Json::array() : Json::array({ id });
+		state["activePackId"] = id;
+	}
+
 	/** Reject unsupported saved schemas before a snapshot can replace their metadata. */
 	inline bool ValidateSavedLookSchema(const Json& settings, std::string& error)
 	{

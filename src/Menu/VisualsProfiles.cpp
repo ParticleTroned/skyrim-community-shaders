@@ -16,6 +16,7 @@ namespace MenuUI
 - Older Visuals / Adaptive Balance JSON: full or partial appearance profiles, including saved places. For these and Visuals packs, turn off Interface & controls.
 - Exported mod folder or SettingsModlist.json: choose only the settings included in the package. Keep its Presets folder beside the JSON when visuals are included. Extract ZIP/7z archives first.
 - After Import settings, review the result. Save settings keeps it for future sessions.
+- Import different names to keep multiple presets. Click a tile to switch with its personal edits, or its restore icon to select the supplied values again. Restore CSX defaults is a separate action.
 
 Contents:
 - Visuals: supported appearance across CSX, saved places, profile scene rules and visual feature switches. These switches can affect performance.
@@ -50,17 +51,7 @@ Export:
 		if (ImGui::Button("Refresh profiles"))
 			refresh();
 		Util::AddTooltip("Refresh the installed Visuals profile library.");
-		ImGui::SameLine();
 		const auto* blocked = profiles.MutationBlockReason();
-		{
-			const auto disabled = Util::DisableGuard(blocked != nullptr);
-			if (ImGui::Button("Restore profile defaults")) {
-				feedback.error = !profiles.Restore(feedback.message);
-				if (!feedback.error)
-					feedback.message = "Profile defaults restored. Save settings to keep them.";
-			}
-		}
-		Util::AddTooltip(blocked ? blocked : "Discard personal appearance edits for this profile. Other profiles and performance choices stay unchanged.");
 		struct Card
 		{
 			std::string id, name, detail, help;
@@ -79,11 +70,21 @@ Export:
 				selected = static_cast<int>(text.size()) - 1;
 		}
 		std::vector<Choice> cards;
-		for (const auto& item : text) cards.push_back({ item.id.c_str(), item.name.c_str(), item.detail.c_str(), item.help.c_str(), item.enabled });
+		for (const auto& item : text) {
+			auto& card = cards.emplace_back(item.id.c_str(), item.name.c_str(), item.detail.c_str(), item.help.c_str(), item.enabled);
+			if (!item.id.empty())
+				card.restoreTooltip = blocked ? blocked : !item.enabled ? item.help.c_str() :
+				                                                          "Restore supplied preset: select this preset and restore its supplied appearance values and scenes. Unspecified settings, other presets and performance tuning stay unchanged. Save settings to keep the restored values.";
+		}
 		if (selected == -1)
 			PageNotice("Active profile is not listed. Refresh profiles.", NoticeKind::Unavailable);
-		const int clicked = ChoiceCards("Visuals profiles", selected, cards);
-		if (clicked >= 0 && clicked != selected) {
+		int restored = -1;
+		const int clicked = ChoiceCards("Visuals profiles", selected, cards, nullptr, false, &restored);
+		if (restored >= 0) {
+			feedback.error = !profiles.Restore(feedback.message, text[restored].id);
+			if (!feedback.error)
+				feedback.message = "Supplied preset restored. Save settings to keep it.";
+		} else if (clicked >= 0 && clicked != selected) {
 			feedback.error = !(clicked == 0 ? profiles.Clear(feedback.message) : profiles.Select(text[clicked].id, feedback.message));
 			if (!feedback.error)
 				feedback.message = "Profile applied. Save settings to keep it.";
@@ -92,10 +93,12 @@ Export:
 		DrawProfileExchange(exchange, "Import / export", Presets::LookProfiles::RootPath(), true, blocked, [&](const auto& source, const auto& name) {
 				feedback.error = !profiles.ImportModlist(source, name, feedback.message, exchange.includeVisuals, exchange.includeInterface);
 				if (feedback.error) feedback.message = "Import failed: " + feedback.message;
-				if (!feedback.error) { feedback.message = "Settings imported. Save settings to keep them."; refresh(); } }, [&](const auto& folder, const auto& name) {
+				if (!feedback.error) { feedback.message.clear(); refresh(); } }, [&](const auto& folder, const auto& name) {
 				feedback.error = !profiles.ExportModlist(name, feedback.message, folder, exchange.includeVisuals, exchange.includeInterface);
 				if (feedback.error) feedback.message = "Export failed: " + feedback.message;
 				if (!feedback.error) { feedback.message = "Mod folder exported. Zip its contents to share it."; refresh(); } }, exportPath);
+		if (profiles.HasUnsavedImport())
+			PageNotice("Imported settings are not yet saved. Save settings to keep your profile and changes.", NoticeKind::Pending);
 		if (!profiles.GetModlistError().empty())
 			PageNotice("Modlist settings unavailable.", NoticeKind::Error, profiles.GetModlistError());
 		if (!profiles.GetLoadError().empty())

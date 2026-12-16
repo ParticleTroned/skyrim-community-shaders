@@ -1357,7 +1357,7 @@ bool State::ApplySettingsSnapshot(const json& a_settings, std::string& a_error)
 	const auto applyLook = [&](const json& settings) {
 		if (!lookChanged)
 			return;
-		Presets::LookProfiles::Get().Load(defaults, settings);
+		Presets::LookProfiles::Get().Load(defaults, settings, false);
 		if (!Presets::LookProfiles::Get().GetLoadError().empty())
 			throw std::runtime_error(Presets::LookProfiles::Get().GetLoadError());
 	};
@@ -2265,6 +2265,7 @@ bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 					configName, failureDetails));
 		}
 
+		Presets::LookProfiles::Get().OnSettingsSaved(a_feature);
 		if (globals::menu) {
 			if (a_feature)
 				globals::menu->AcceptCurrentFeatureSettingsAsClean(a_feature->GetName());

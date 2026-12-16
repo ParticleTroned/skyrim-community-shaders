@@ -557,6 +557,8 @@ try {
 	TestLegacyProfileMigration();
 	CheckWaterPagePersistence();
 	TestModlistProfiles(root);
+	TestInheritedModlistFeatureSave(root);
+	TestRestoreNamedProfiles(root);
 	LookSceneJsonTests::Run();
 	std::cout << "Visuals pack, ownership, scene and exchange tests passed\n";
 	return 0;

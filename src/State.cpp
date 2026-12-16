@@ -214,6 +214,7 @@ namespace
 	{
 		static constexpr std::pair<std::string_view, bool> defaultDisableAtBootSettings[] = {
 			{ "UnifiedWater", false },
+			{ "WaterHorizon", false },
 			{ WetnessEffects::kShortName, false }
 		};
 

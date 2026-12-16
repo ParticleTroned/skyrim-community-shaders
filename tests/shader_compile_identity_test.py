@@ -347,7 +347,9 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                 standalone.validate_pack_inputs({relative: {"source": "test.hlsl", "profile": "cs_5_0"}})
 
     def test_standalone_source_compatibility_keeps_pack_scope_restrictions(self) -> None:
-        registration = dict(BUILDER.compatibility_variant_manifest(REPO)["legacy-horizon-fix"]["registrations"][0])
+        registration = {"identity": "example.source", "owner": "test", "displayVersion": "1",
+                        "contractMajor": 1, "currentMinor": 0, "minimumCompatibleMinor": 0,
+                        "maximumCompatibleMinor": 0, "resourceFingerprint": ""}
         registration["scopes"] = [{"kind": "shader-source", "value": "DynamicCubemaps/UpdateCubemapCS.hlsl"}]
         relative = "Standalone/" + "a" * 32 + ".cso"
         content = "b" * 32
@@ -398,7 +400,7 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             self.assertEqual(write_manifest(cache, source, "test-abi", manifest_path, compile_tasks=[], standalone_tasks=tasks), 4)
             manifest = json.loads(manifest_path.read_text())
             self.assertEqual(len(manifest["standaloneInputs"]), 4)
-            BUILDER.build_managed_shader_packs(REPO, cache, None, "SE", "test")
+            BUILDER.build_managed_shader_packs(REPO, cache, "SE", "test")
             packed = json.loads((cache / "PackManifest.json").read_text())
             self.assertEqual(packed["standaloneInputs"], manifest["standaloneInputs"])
             inventory = BUILDER.PackagedCompatibilityInventory(REPO, ["default"], packed["standaloneInputs"])
@@ -432,7 +434,7 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                 REPO / ".github/configs/shader-validation.yaml",
                 Path(temporary) / "SE.yaml", yaml, BUILDER.SHIPPED_CACHE_PROFILE,
                 feature_states={},
-                additional_excluded_defines=distribution.excluded_defines | {distribution.horizon_fix_define},
+                additional_excluded_defines=distribution.excluded_defines,
                 add_cross_modlist_variants=True,
             )
             generated = compile_task_defines(parse_shader_configs(str(config)))
@@ -481,7 +483,6 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                 REPO / ".github/configs/shader-validation-vr.yaml",
                 Path(temporary) / "VR.yaml", yaml, BUILDER.SHIPPED_CACHE_PROFILE,
                 feature_states={"ReverseZ": False},
-                additional_excluded_defines=frozenset({"HORIZON_FIX"}),
             )
             generated = compile_task_defines(parse_shader_configs(str(filtered)))
             self.assertEqual(len(fixture["compileLines"]), 8)
@@ -535,7 +536,6 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                     REPO / ".github/configs" / name,
                     Path(temporary) / f"{runtime}.yaml", yaml,
                     BUILDER.SHIPPED_CACHE_PROFILE,
-                    additional_excluded_defines=frozenset({"HORIZON_FIX"}),
                     feature_states={"ReverseZ": runtime == "VR"},
                 )
                 tasks = parse_shader_configs(str(filtered))
@@ -550,7 +550,6 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             filtered = BUILDER.filter_profile_defines(
                 BUILDER.configs_for(REPO)["VR"], Path(temporary) / "VR.yaml", yaml,
                 BUILDER.SHIPPED_CACHE_PROFILE, feature_states=states,
-                additional_excluded_defines=frozenset({"HORIZON_FIX"}),
             )
             generated = compile_task_defines(parse_shader_configs(str(filtered)))
             self.assertEqual(len(fixture["requests"]), 98)
@@ -772,7 +771,6 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             filtered = BUILDER.filter_profile_defines(
                 BUILDER.configs_for(REPO)["VR"], root / "VR.yaml", yaml,
                 BUILDER.SHIPPED_CACHE_PROFILE, feature_states={"DetailMaps": True},
-                additional_excluded_defines=frozenset({"HORIZON_FIX"}),
             )
             tasks = [task for task in parse_shader_configs(str(filtered))
                      if task[0] == "Lighting.hlsl" and task[1] == "PSHADER"
@@ -893,7 +891,7 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                     ("Lighting.hlsl", "VSHADER", "main:B", ["VSHADER", "CS_SKIN"]),
                     ("Grass.hlsl", "PSHADER", "main:7", ["PSHADER", "DO_ALPHA_TEST"]),
                     ("Grass.hlsl", "VSHADER", "main:8", ["VSHADER", "RENDER_DEPTH"]),
-                    ("Water.hlsl", "PSHADER", "main:1", ["PSHADER", "HORIZON_FIX", "UNIFIED_WATER"]),
+                    ("Water.hlsl", "PSHADER", "main:1", ["PSHADER", "UNIFIED_WATER"]),
                     ("Utility.hlsl", "PSHADER", "main:2", ["PSHADER", "SHADOWFILTER=4", "SHADOWSPLITCOUNT=3", "FLAG1", "FLAG=1", "DUP=2", "DUP=1", "DUP=2"]),
                     ("ISReflectionsRayTracing.hlsl", "CSHADER", "main:A", ["CSHADER", "RAY_COUNT=3", "EMPTY=", "TEXT=café : B=2"]),
                 ]

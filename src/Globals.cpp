@@ -20,7 +20,6 @@
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/HairSpecular.h"
-#include "Features/HorizonFix.h"
 #include "Features/IBL.h"
 #include "Features/InteriorSun.h"
 #include "Features/InverseSquareLighting.h"
@@ -50,6 +49,7 @@
 #include "Features/VolumetricLighting.h"
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
+#include "Features/WaterHorizonRenderer.h"
 #include "Features/WeatherPicker.h"
 #include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
@@ -101,7 +101,7 @@ namespace globals
 		LODBlending lodBlending{};
 		Skin skin{};
 		HairSpecular hairSpecular{};
-		HorizonFix horizonFix{};
+		WaterHorizonRenderer waterHorizon{};
 		InteriorSun interiorSun{};
 		FurShells furShells{};
 		DetailMaps detailMaps{};

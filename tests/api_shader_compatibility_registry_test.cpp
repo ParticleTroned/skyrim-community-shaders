@@ -114,7 +114,7 @@ int main()
 		{
 			.structSize = sizeof(ShaderCompatibilityAPI::Scope001),
 			.kind = ShaderCompatibilityAPI::ScopeKind::kFeature,
-			.value = "HorizonFix",
+			.value = "ExampleFeature",
 		},
 	};
 	for (const auto& scope : reservedScopes) {

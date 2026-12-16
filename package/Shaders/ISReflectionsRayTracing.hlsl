@@ -8,10 +8,6 @@
 #include "Common/VRReproject.hlsli"
 #include "Common/VRStereoEffects.hlsli"
 
-#if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
-#	include "Common/HorizonFix.hlsli"
-#endif
-
 typedef VS_OUTPUT PS_INPUT;
 
 struct PS_OUTPUT
@@ -165,15 +161,7 @@ float4 GetReflectionColor(
 		if (!IsReflectionDepthValid(iterationRawDepth))
 			continue;
 
-#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
-		[branch]
-#	endif
-			if (FrameBuffer::IsNearerDepth(iterationRawDepth, raySample.z))
-		{
-#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
-			// Pre-water color at a water pixel is not a valid reflection surface.
-			[branch] if (NormalTex.SampleLevel(NormalSampler, ConvertRaySample(sampleUV, sampleEyeIndex, normalTextureDimensions), 0).z > 0) continue;
-#	endif
+		if (FrameBuffer::IsNearerDepth(iterationRawDepth, raySample.z)) {
 			float3 binaryMinRaySample = prevRaySample;
 			float3 binaryMaxRaySample = raySample;
 			float3 binaryRaySample = raySample;
@@ -190,10 +178,6 @@ float4 GetReflectionColor(
 				Stereo::ResolveMonoUVForEye(binaryRaySample, eyeIndex, sampleUV, hitEyeIndex);
 				iterationRawDepth = DepthTex.SampleLevel(DepthSampler, ConvertRaySample(sampleUV, hitEyeIndex, depthTextureDimensions), 0).x;
 				bool validSample = IsReflectionDepthValid(iterationRawDepth);
-#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
-				[branch] if (validSample)
-					validSample = NormalTex.SampleLevel(NormalSampler, ConvertRaySample(sampleUV, hitEyeIndex, normalTextureDimensions), 0).z <= 0;
-#	endif
 				if (!validSample) {
 					if (FrameBuffer::IsNearerDepth(iterationRawDepth, binaryRaySample.z))
 						binaryMaxRaySample = binaryRaySample;
@@ -264,10 +248,8 @@ float4 GetReflectionColor(
 				}
 				[branch] if (fadeFactor <= 0.0) return 0.0;
 
-#	if !defined(UNIFIED_WATER) || !defined(HORIZON_FIX)
 				// The pre-water color buffer cannot supply a reflection from water itself.
 				[branch] if (NormalTex.SampleLevel(NormalSampler, ConvertRaySample(finalSampleUV, finalEyeIndex, normalTextureDimensions), 0).z > 0) return 0.0;
-#	endif
 
 				uint2 colorTextureDimensions = uint2(1, 1);
 #	if defined(VR)
@@ -340,11 +322,8 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 viewNormal = DefaultNormal;
 
 	float nativeDepth = DepthTex.SampleLevel(DepthSampler, depthScreenPosition, 0).x;
-#	if defined(UNIFIED_WATER) && defined(HORIZON_FIX)
-	[branch] if (!IsReflectionDepthValid(nativeDepth, HorizonFix::SkyDepthThreshold))
-#	else
+	// Synthetic far water already uses cubemap reflections and cannot supply an SSR hit.
 	[branch] if (!IsReflectionDepthValid(nativeDepth))
-#	endif
 	{
 		return psout;
 	}

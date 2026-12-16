@@ -24,8 +24,8 @@ namespace MenuUI
 	void DrawGlobalSettingsButton(GlobalSettingsAction action, const char* label, ImVec2 size);
 	/** Describes which persistent settings an action affects. */
 	const char* GetGlobalSettingsActionHelp(GlobalSettingsAction action);
-	/** Shared availability for feature switches and persistent edits in every UI entry point. */
-	const char* GetFeatureMutationBlockReason(Feature* feature);
+	/** Shared edit guards; loaded hosted controls may ignore pending startup changes. */
+	const char* GetFeatureMutationBlockReason(Feature* feature, bool requireEnabledAtBoot = true);
 	/** Reuses native feature persistence and setters without changing other sections. */
 	bool InvokeFeatureSettingsAction(GlobalSettingsAction action, Feature* feature);
 	/** Returns the same feature availability used by its footer and automation. */

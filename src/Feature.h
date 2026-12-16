@@ -67,6 +67,9 @@ public:
 	 */
 	virtual bool SupportsVR() { return false; }
 
+	/** Built-in systems load with CSX and have no separate feature INI or cache metadata. */
+	virtual bool HasFeaturePackage() const { return true; }
+
 	/**
 	 * Whether the feature is a CORE feature
 	 * This will place it under "Core Features" in UI

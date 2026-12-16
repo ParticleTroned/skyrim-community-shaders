@@ -33,18 +33,31 @@ SPEC.loader.exec_module(BUILDER)
 class FomodPackageTests(unittest.TestCase):
     SHADER_CACHE_ABI = "a" * 64
 
+    def test_removed_compatibility_flags_fail_before_staging(self) -> None:
+        for flag in ("--include-horizon-fix", "--no-include-horizon-fix"):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temporary:
+                output = Path(temporary) / "staged"
+                arguments = ["--core", temporary, "--vr-cache", temporary,
+                             "--no-include-se-ae", "--output", str(output), "--version", "test", flag]
+                with mock.patch("sys.stderr", new_callable=io.StringIO) as errors:
+                    with self.assertRaises(SystemExit) as raised:
+                        BUILDER.parse_args(arguments)
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("unrecognized arguments", errors.getvalue())
+                self.assertFalse(output.exists())
+
     @staticmethod
-    def _cache_entries(include_horizon_fix: bool = True) -> list[dict]:
+    def _cache_entries() -> list[dict]:
         contract = BUILDER.SHADER_CACHE_CONTRACT
         variants = contract.compatibility_variant_manifest(REPO)
         return [
             {
                 **contract.shader_pack_record_identity(
-                    "Water/1.pso", str(index + 1) * 32, variants[name]["registrations"]
+                    f"Water/{index + 1}.pso", str(index + 1) * 32, variants["default"]["registrations"]
                 ),
                 "bytecode": make_dxbc(marker=name.encode("utf-8")),
             }
-            for index, name in enumerate(("default", "legacy-horizon-fix") if include_horizon_fix else ("default",))
+            for index, name in enumerate(("first", "second"))
         ]
 
     @staticmethod
@@ -52,7 +65,6 @@ class FomodPackageTests(unittest.TestCase):
         cache_directory: Path,
         runtime: str,
         shader_cache_abi: str,
-        include_horizon_fix: bool = True,
     ) -> None:
         cache_directory.mkdir(parents=True, exist_ok=True)
         contract_runtime = "SE" if runtime == BUILDER.RUNTIME_SE_AE else "VR"
@@ -74,14 +86,14 @@ class FomodPackageTests(unittest.TestCase):
                     "packSetId": pack_set_id,
                     "runtime": contract_runtime,
                     "shaderCacheABI": shader_cache_abi,
-                    "optimizedRecordCount": 2 if include_horizon_fix else 1,
+                    "optimizedRecordCount": 2,
                     "developerRecordCount": 0,
-                    "compatibilityVariants": ["default", "legacy-horizon-fix"] if include_horizon_fix else ["default"],
+                    "compatibilityVariants": ["default"],
                     "files": {
                         "Optimized.A.csxpack": {
                             "lane": 1,
                             "generation": 1,
-                            "recordCount": 2 if include_horizon_fix else 1,
+                            "recordCount": 2,
                         },
                         "Optimized.B.csxpack": {
                             "lane": 1,
@@ -108,7 +120,7 @@ class FomodPackageTests(unittest.TestCase):
                 cache_directory / pack_name,
                 BUILDER.PACK_LANES[pack_name],
                 1 if ".A." in pack_name else 0,
-                FomodPackageTests._cache_entries(include_horizon_fix) if pack_name == "Optimized.A.csxpack" else [],
+                FomodPackageTests._cache_entries() if pack_name == "Optimized.A.csxpack" else [],
                 pack_set_id,
             )
 
@@ -476,7 +488,7 @@ class FomodPackageTests(unittest.TestCase):
             )
             BUILDER.stage_package(core, se_cache, vr_cache, root / "staged", "v3.18.0")
 
-    def test_runtime_choices_describe_both_horizon_states(self) -> None:
+    def test_runtime_choices_describe_the_selected_cache(self) -> None:
         root = BUILDER.build_module_config().getroot()
         steps = root.findall("./installSteps/installStep")
         self.assertEqual(len(steps), 1)
@@ -486,83 +498,46 @@ class FomodPackageTests(unittest.TestCase):
             {BUILDER.RUNTIME_FLAG},
         )
         for plugin in plugins[:2]:
-            self.assertIn("with and without Horizon Fix", plugin.findtext("description"))
+            self.assertIn("prebuilt shader cache", plugin.findtext("description"))
 
-    def test_standard_only_cli_stages_and_validates_without_horizon(self) -> None:
+    def test_cli_stages_each_runtime_selection(self) -> None:
         for include_se_ae in (False, True):
             with self.subTest(include_se_ae=include_se_ae), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 core, se_cache, vr_cache = self._inputs(root)
-                for cache_root, runtime in ((se_cache, BUILDER.RUNTIME_SE_AE), (vr_cache, BUILDER.RUNTIME_VR)):
-                    self._write_cache(cache_root / BUILDER.CACHE_DIRECTORY, runtime, self.SHADER_CACHE_ABI, False)
                 output = root / "staged"
                 args = [sys.executable, str(BUILDER_PATH), "--core", str(core), "--vr-cache", str(vr_cache),
-                        "--output", str(output), "--version", "standard-only", "--no-include-horizon-fix"]
+                        "--output", str(output), "--version", "test"]
                 args += ["--se-cache", str(se_cache)] if include_se_ae else ["--no-include-se-ae"]
                 result = subprocess.run(args, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                BUILDER.validate_staged_package(output, "standard-only", include_se_ae, False)
-                with self.assertRaisesRegex(SystemExit, "missing required compatibility variants"):
-                    BUILDER.validate_staged_package(output, "standard-only", include_se_ae)
-                config = ET.parse(output / BUILDER.FOMOD_DIRECTORY / BUILDER.MODULE_CONFIG_FILE)
-                descriptions = [item.text for item in config.findall(".//plugin/description")]
-                self.assertIn("standard Water shaders only", descriptions[0])
-                self.assertFalse(any("with and without" in item for item in descriptions))
+                BUILDER.validate_staged_package(output, "test", include_se_ae)
 
-    def test_standard_only_rejects_extra_horizon_records_before_publication(self) -> None:
+    def test_rejects_retired_compatibility_records_before_publication(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             core, _, vr_cache = self._inputs(root)
+            path = vr_cache / BUILDER.CACHE_DIRECTORY / BUILDER.PACK_MANIFEST_FILE
+            manifest = self._read_json(path)
+            manifest["compatibilityVariants"].append("legacy-horizon-fix")
+            self._write_json(path, manifest)
             output = root / "staged"
-            with self.assertRaisesRegex(SystemExit, "excluded Horizon Fix"):
-                BUILDER.stage_package(core, None, vr_cache, output, "standard-only",
-                                      include_se_ae=False, include_horizon_fix=False)
+            with self.assertRaisesRegex(SystemExit, "unknown"):
+                BUILDER.stage_package(core, None, vr_cache, output, "test", include_se_ae=False)
             self.assertFalse(output.exists())
 
-    def test_rejects_runtime_cache_missing_horizon_coverage(self) -> None:
-        for runtime in (BUILDER.RUNTIME_SE_AE, BUILDER.RUNTIME_VR):
-            with self.subTest(runtime=runtime), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                core, se_cache, vr_cache = self._inputs(root)
-                cache_root = se_cache if runtime == BUILDER.RUNTIME_SE_AE else vr_cache
-                path = cache_root / BUILDER.CACHE_DIRECTORY / BUILDER.PACK_MANIFEST_FILE
-                manifest = self._read_json(path)
-                manifest["compatibilityVariants"] = ["default"]
-                self._write_json(path, manifest)
-                with self.assertRaisesRegex(SystemExit, "compatibility"):
-                    BUILDER.stage_package(core, se_cache, vr_cache, root / "staged", "v3.18.0")
 
     def test_rejects_declared_variants_without_complete_canonical_records(self) -> None:
         contract = BUILDER.SHADER_CACHE_CONTRACT
-        standard, horizon = self._cache_entries()
-        variants = contract.compatibility_variant_manifest(REPO)
-
-        def record(relative: str, content: str, variant: str) -> dict:
-            return {
-                **contract.shader_pack_record_identity(relative, content, variants[variant]["registrations"]),
-                "bytecode": make_dxbc(marker=b"test"),
-            }
-
+        first, second = self._cache_entries()
         invalid_entries = {
             "empty": [],
-            "missing-horizon": [standard],
-            "missing-default": [horizon],
-            "unrelated-pair": [record("Lighting/2.pso", "2" * 32, name) for name in variants],
-            "incomplete-pair": [standard, horizon, record("Water/2.pso", "1" * 32, "default")],
-            "unchanged-defined-content": [
-                standard,
-                {
-                    **record("Water/1.pso", "1" * 32, "legacy-horizon-fix"),
-                    "bytecode": make_dxbc(marker=b"horizon"),
-                },
-            ],
-            "forged-key": [standard, {**horizon, "exactKey": horizon["exactKey"] + "-invalid"}],
-            "forged-metadata": [standard, {**horizon, "metadata": standard["metadata"]}],
-            "noncanonical-metadata": [standard, {**horizon, "metadata": json.dumps(json.loads(horizon["metadata"]), indent=2)}],
-            "invalid-bytecode": [standard, {**horizon, "bytecode": b"not-bytecode"}],
-            "truncated-bytecode": [standard, {**horizon, "bytecode": horizon["bytecode"][:-1]}],
-            "wrong-shader-stage": [standard, {**horizon, "bytecode": make_dxbc(stage=1)}],
-            "relabeled-bytecode": [standard, {**horizon, "bytecode": standard["bytecode"]}],
+            "forged-key": [first, {**second, "exactKey": second["exactKey"] + "-invalid"}],
+            "forged-metadata": [first, {**second, "metadata": first["metadata"]}],
+            "noncanonical-metadata": [first, {**second, "metadata": json.dumps(json.loads(second["metadata"]), indent=2)}],
+            "invalid-bytecode": [first, {**second, "bytecode": b"not-bytecode"}],
+            "truncated-bytecode": [first, {**second, "bytecode": second["bytecode"][:-1]}],
+            "wrong-shader-stage": [first, {**second, "bytecode": make_dxbc(stage=1)}],
         }
         for runtime in (BUILDER.RUNTIME_SE_AE, BUILDER.RUNTIME_VR):
             for name, entries in invalid_entries.items():
@@ -584,7 +559,7 @@ class FomodPackageTests(unittest.TestCase):
 
     def test_updated_pack_coverage_follows_runtime_generation_visibility(self) -> None:
         contract = BUILDER.SHADER_CACHE_CONTRACT
-        standard, horizon = self._cache_entries()
+        first, second = self._cache_entries()
         for active_generation, fallback_generation, accepted in ((2, 1, True), (4, 1, False), (1, 0, False)):
             with self.subTest(active=active_generation, fallback=fallback_generation), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
@@ -592,18 +567,19 @@ class FomodPackageTests(unittest.TestCase):
                 cache = vr_cache / BUILDER.CACHE_DIRECTORY
                 manifest_path = cache / BUILDER.PACK_MANIFEST_FILE
                 manifest = self._read_json(manifest_path)
-                manifest["optimizedRecordCount"] = 1
+                manifest["depthVariants"] = {"off": {"default": [contract.sha256_hex(item["exactKey"]) for item in (first, second)]}}
                 manifest["files"]["Optimized.A.csxpack"]["recordCount"] = 1
+                manifest["files"]["Optimized.B.csxpack"]["recordCount"] = 1
                 self._write_json(manifest_path, manifest)
                 for name, generation, entries in (
-                    ("Optimized.A.csxpack", active_generation, [standard]),
-                    ("Optimized.B.csxpack", fallback_generation, [horizon]),
+                    ("Optimized.A.csxpack", active_generation, [first]),
+                    ("Optimized.B.csxpack", fallback_generation, [second]),
                 ):
                     contract.write_shader_pack(cache / name, 1, generation, entries, manifest["packSetId"])
                 if accepted:
                     BUILDER.stage_package(core, se_cache, vr_cache, root / "staged", "v3.18.0")
                 else:
-                    with self.assertRaisesRegex(SystemExit, "coverage"):
+                    with self.assertRaises(SystemExit):
                         BUILDER.stage_package(core, se_cache, vr_cache, root / "staged", "v3.18.0")
 
     def test_rejects_nested_files_outside_the_managed_cache_layout(self) -> None:
@@ -952,21 +928,20 @@ class FomodPackageTests(unittest.TestCase):
                     "v3.18.0",
                 )
 
-    def test_se_only_installer_excludes_vr_and_matches_horizon_selection(self) -> None:
-        for horizon in (False, True):
-            with self.subTest(horizon=horizon), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                core, se_cache, _ = self._inputs(root)
-                self._write_cache(se_cache / BUILDER.CACHE_DIRECTORY, BUILDER.RUNTIME_SE_AE,
-                                  self.SHADER_CACHE_ABI, horizon)
-                output = root / "staged"
-                BUILDER.stage_package(core, se_cache, None, output, "v3.18.0",
-                                      include_vr=False, include_horizon_fix=horizon)
-                BUILDER.validate_staged_package(output, "v3.18.0", True, horizon, False)
-                self.assertFalse((output / "ShaderCache-VR").exists())
-                config = ET.parse(output / "fomod/ModuleConfig.xml")
-                self.assertEqual([item.get("name") for item in config.findall(".//plugin")],
-                                 ["Skyrim SE/AE", "No prebuilt shader cache"])
+    def test_se_only_installer_excludes_vr(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            core, se_cache, _ = self._inputs(root)
+            self._write_cache(se_cache / BUILDER.CACHE_DIRECTORY, BUILDER.RUNTIME_SE_AE,
+                              self.SHADER_CACHE_ABI)
+            output = root / "staged"
+            BUILDER.stage_package(core, se_cache, None, output, "v3.18.0",
+                                  include_vr=False)
+            BUILDER.validate_staged_package(output, "v3.18.0", True, False)
+            self.assertFalse((output / "ShaderCache-VR").exists())
+            config = ET.parse(output / "fomod/ModuleConfig.xml")
+            self.assertEqual([item.get("name") for item in config.findall(".//plugin")],
+                             ["Skyrim SE/AE", "No prebuilt shader cache"])
 
     def test_cli_rejects_empty_or_inconsistent_runtime_selection(self) -> None:
         base = ["--core", "core", "--output", "output", "--version", "test"]
@@ -976,6 +951,62 @@ class FomodPackageTests(unittest.TestCase):
             BUILDER.parse_args([*base, "--se-cache", "se", "--vr-cache", "vr", "--no-include-vr"])
         args = BUILDER.parse_args([*base, "--se-cache", "se", "--no-include-vr"])
         self.assertIsNone(args.vr_cache)
+
+    def test_explicit_no_cache_installer_preserves_core_without_choices(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            core, _, _ = self._inputs(root)
+            output = root / "staged"
+            result = subprocess.run(
+                [sys.executable, str(BUILDER_PATH), "--core", str(core),
+                 "--output", str(output), "--version", "test", "--no-shader-cache"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            BUILDER.validate_staged_package(output, "test", False, False)
+            self.assertEqual({path.name for path in output.iterdir()}, {"Core", "fomod"})
+            for source in core.rglob("*"):
+                if source.is_file():
+                    self.assertEqual(source.read_bytes(), (output / "Core" / source.relative_to(core)).read_bytes())
+            config = ET.parse(output / "fomod/ModuleConfig.xml")
+            self.assertEqual([item.tag for item in config.getroot()],
+                             ["moduleName", "requiredInstallFiles"])
+            self.assertIn("without a prebuilt shader cache",
+                          ET.parse(output / "fomod/info.xml").findtext("Description"))
+            for extra in ("installSteps", "conditionalFileInstalls"):
+                with self.subTest(extra=extra):
+                    node = ET.SubElement(config.getroot(), extra)
+                    config.write(output / "fomod/ModuleConfig.xml")
+                    with self.assertRaises(SystemExit):
+                        BUILDER.validate_staged_package(output, "test", False, False)
+                    config.getroot().remove(node)
+
+    def test_no_cache_mode_rejects_cache_inputs_and_embedded_payloads(self) -> None:
+        base = ["--core", "core", "--output", "output", "--version", "test", "--no-shader-cache"]
+        for flag in ("--se-cache", "--vr-cache"):
+            with self.subTest(flag=flag), mock.patch("sys.stderr", new_callable=io.StringIO):
+                with self.assertRaises(SystemExit):
+                    BUILDER.parse_args([*base, flag, "cache"])
+        for cache_path in ("ShaderCache", "nested/shadercache", "ShaderCache-VR"):
+            with self.subTest(cache_path=cache_path), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                core, _, _ = self._inputs(root)
+                (core / cache_path).mkdir(parents=True)
+                with self.assertRaisesRegex(SystemExit, "no-cache FOMOD"):
+                    BUILDER.stage_package(core, None, None, root / "staged", "test",
+                                          include_se_ae=False, include_vr=False)
+                self.assertFalse((root / "staged").exists())
+
+    def test_no_cache_mode_keeps_plugin_and_manifest_validation(self) -> None:
+        for relative in (BUILDER.PLUGIN_DLL, BUILDER.CORE_BUILD_MANIFEST):
+            with self.subTest(relative=relative), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                core, _, _ = self._inputs(root)
+                (core / relative).unlink()
+                with self.assertRaises(SystemExit):
+                    BUILDER.stage_package(core, None, None, root / "staged", "test",
+                                          include_se_ae=False, include_vr=False)
+                self.assertFalse((root / "staged").exists())
 
     def test_refuses_staging_inside_an_input_tree(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

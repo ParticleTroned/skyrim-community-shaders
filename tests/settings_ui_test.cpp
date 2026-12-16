@@ -78,6 +78,7 @@ struct Feature
 	bool settingsEnabled = true;
 	bool AreSettingsEnabled() const { return settingsEnabled; }
 	nlohmann::json settings = { { "Enabled", true } };
+	nlohmann::json defaults = { { "Enabled", true } };
 	std::string GetName() const { return name; }
 	bool HasFeatureSettings() const { return hasSettings; }
 	int loadFailures = 0, loads = 0;
@@ -92,7 +93,7 @@ struct Feature
 			throw std::runtime_error("Feature load failed");
 		}
 	}
-	void RestoreDefaultSettings() { settings = { { "Enabled", true } }; }
+	void RestoreDefaultSettings() { settings = defaults; }
 	std::string GetShortName() const { return name; }
 	bool SupportsPerformanceCostMeasurement() const { return supportsMeasurement; }
 	std::string GetDisplayName() const { return name; }
@@ -235,7 +236,7 @@ namespace globals
 		}
 		bool startupDisabled = false;
 		std::map<std::string, bool> disabledFeatures;
-		bool IsFeatureDisabled(const std::string&) const { return startupDisabled; }
+		bool IsFeatureDisabled(const std::string& name) const { return startupDisabled || (disabledFeatures.contains(name) && disabledFeatures.at(name)); }
 		void Load() { ++loads; }
 		bool IsPersistentMutationBlocked() const { return blocked; }
 		bool IsSaveLoadSafeModeActive() const { return blocked; }
@@ -2805,8 +2806,17 @@ int main()
 				require(MenuUI::GetFeatureMutationBlockReason(&scopedFeature) && !MenuUI::InvokeFeatureSettingsAction(MenuUI::GlobalSettingsAction::Load, &scopedFeature), "master switches and scoped persistence share every ownership guard");
 				*unavailable = false;
 			}
+			globals::state->startupDisabled = true;
+			require(!MenuUI::GetFeatureMutationBlockReason(&scopedFeature, false), "loaded hosted controls ignore pending startup changes");
+			for (bool* unavailable : { &globals::state->blocked, &PerformanceTuningRenderer::measuring, &PerformanceTuningRenderer::sceneControlled }) {
+				*unavailable = true;
+				require(MenuUI::GetFeatureMutationBlockReason(&scopedFeature, false), "hosted controls retain global, measurement and scene ownership guards");
+				*unavailable = false;
+			}
+			globals::state->startupDisabled = false;
 			scopedFeature.loaded = false;
 			require(MenuUI::GetFeatureMutationBlockReason(&scopedFeature), "unloaded scopedFeature cannot expose a writable master switch");
+			require(MenuUI::GetFeatureMutationBlockReason(&scopedFeature, false), "unloaded hosted controls cannot bypass session availability");
 			scopedFeature.loaded = true;
 			scopedFeature.supportsMeasurement = scopedFeature.hasSettings = false;
 			require(!MenuUI::GetFeatureMutationBlockReason(&scopedFeature) && MenuUI::GetFeatureSettingsActionBlockReason(&scopedFeature), "runtime-only master switches do not require profiling or persistent settings support");
@@ -2843,6 +2853,49 @@ int main()
 			require(MenuUI::InvokeFeatureSettingsAction(Action::RestoreDefaults, &vr) && vr.settings == json({ { "Enabled", true } }) &&
 						reverseZ.settings == json({ { "Enabled", true } }) && other.settings["value"] == 99,
 				"VR defaults include embedded settings without resetting unrelated features");
+			Feature::features = previousFeatures;
+			globals::menu->savedFeatures.clear();
+			globals::state->savedFeature = nullptr;
+		}
+
+		{
+			using Action = MenuUI::GlobalSettingsAction;
+			Feature visuals{ "Visuals" }, horizon{ "Water Horizon" }, other{ "Other" };
+			horizon.defaults = { { "Enabled", false }, { "HazeDegrees", 0.0f } };
+			const auto previousFeatures = Feature::features;
+			Feature::features = { &visuals, &horizon, &other };
+			visuals.settings = { { "enabled", true } };
+			horizon.settings = { { "Enabled", false }, { "HazeDegrees", 2.5f } };
+			other.settings = { { "value", 99 } };
+			json saved{ { "Visuals", visuals.settings }, { "Water Horizon", { { "Enabled", true } } } };
+			const json current{ { "Visuals", visuals.settings }, { "Water Horizon", horizon.settings } };
+			require(!FeatureSettingsScope::MenuSettingsEqual(saved, current, "Visuals"), "Visuals tracks horizon edits");
+			FeatureSettingsScope::Copy(saved, current, "Visuals");
+			require(saved["Water Horizon"]["Enabled"] == false && saved["Water Horizon"]["HazeDegrees"] == 2.5f &&
+						FeatureSettingsScope::MenuSettingsEqual(saved, current, "Visuals"),
+				"Visuals saves the shared horizon switch and haze");
+			globals::menu->savedFeatures["Visuals"] = visuals.settings;
+			globals::menu->savedFeatures["Water Horizon"] = { { "Enabled", true }, { "HazeDegrees", 1.0f } };
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &visuals) && horizon.settings["Enabled"] == true && horizon.settings["HazeDegrees"] == 1.0f &&
+						other.settings["value"] == 99,
+				"Visuals reloads horizon and haze without changing other owners");
+			globals::state->disabledFeatures[horizon.GetShortName()] = true;
+			require(MenuUI::InvokeFeatureSettingsAction(Action::RestoreDefaults, &visuals) && horizon.settings == horizon.defaults &&
+						globals::state->IsFeatureDisabled(horizon.GetShortName()) && other.settings["value"] == 99,
+				"Visuals resets the loaded horizon to off without changing a pending startup choice or unrelated settings");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &visuals) && horizon.settings["Enabled"] == true && horizon.settings["HazeDegrees"] == 1.0f,
+				"A pending startup disable does not block reloading the currently loaded horizon");
+			globals::state->blocked = true;
+			require(!MenuUI::InvokeFeatureSettingsAction(Action::RestoreDefaults, &visuals) && horizon.settings["Enabled"] == true,
+				"Pending startup changes do not bypass settings transaction guards");
+			globals::state->blocked = false;
+			horizon.loaded = false;
+			require(MenuUI::InvokeFeatureSettingsAction(Action::RestoreDefaults, &visuals) && horizon.settings["Enabled"] == true,
+				"Visuals defaults preserve settings for a horizon which is not loaded this session");
+			horizon.loaded = true;
+			globals::state->disabledFeatures.erase(horizon.GetShortName());
+			globals::menu->savedFeatures.erase("Water Horizon");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &visuals), "Older Visuals settings load without a horizon section");
 			Feature::features = previousFeatures;
 			globals::menu->savedFeatures.clear();
 			globals::state->savedFeature = nullptr;
@@ -4271,8 +4324,8 @@ int main()
 			globals::profilerStorage.enabled = true;
 		}
 
-		{
-			Feature headerFeature{ "Upscaling" };
+		for (const auto* page : { "Upscaling", "AdaptiveBrightness" }) {
+			Feature headerFeature{ page };
 			const auto draw = [&] { PerformanceTuningRenderer::RenderFeaturePerformanceCounters(&headerFeature); };
 			const auto closedReads = ProfilingRenderer::summaryReads;
 			globals::menuStorage.IsEnabled = false;
@@ -4295,7 +4348,7 @@ int main()
 			require(ProfilingRenderer::summaryReads == reads + 1, "profiling-only feature lost its header counters");
 			headerFeature.name = "Screenshot";
 			frame(draw);
-			headerFeature.name = "Upscaling";
+			headerFeature.name = page;
 			headerFeature.supportsMeasurement = true;
 			headerFeature.loaded = false;
 			frame(draw);
@@ -4381,8 +4434,8 @@ int main()
 			}
 		}
 
-		{
-			Feature feedbackFeature{ "Upscaling" }, otherFeedbackFeature{ "Skylighting" };
+		for (const auto& [page, edited] : { std::pair{ "Upscaling", "Upscaling" }, std::pair{ "Visuals", "Water Horizon" }, std::pair{ "Visuals", "Unified Water" } }) {
+			Feature feedbackFeature{ page }, editedFeature{ edited }, otherFeedbackFeature{ "Skylighting" };
 			g_featureTimingFeedback = {};
 			ProfilingRenderer::PerformanceTimingSummary summary;
 			summary.vrTiming = true;
@@ -4398,7 +4451,7 @@ int main()
 			};
 			for (int i = 0; i < 90; ++i)
 				frame(observe);
-			frame([&] { observe(); RecordFeatureTimingEdit(&feedbackFeature); });
+			frame([&] { observe(); RecordFeatureTimingEdit(&editedFeature); });
 			summary.frameSampleMs = 8.0f;
 			summary.gameGpuSampleMs = 7.0f;
 			summary.gameCpuSampleMs = 1.0f;

@@ -1,7 +1,4 @@
 #include "Common/ReverseZ.hlsli"
-#if defined(HORIZON_FIX)
-#	include "Common/HorizonFix.hlsli"
-#endif
 
 #if defined(UNDERWATERMASK)
 
@@ -57,6 +54,7 @@ PS_OUTPUT main(PS_INPUT input)
 #	include "Common/Random.hlsli"
 #	define ADAPTIVE_BALANCE_WATER_POINT_LIGHT_DATA
 #	include "Common/Color.hlsli"
+#	include "Common/WaterSurfaceShading.hlsli"
 #	include "Common/IrradianceScale.hlsli"
 #	undef ADAPTIVE_BALANCE_WATER_POINT_LIGHT_DATA
 
@@ -206,11 +204,6 @@ VS_OUTPUT main(VS_INPUT input)
 	vsout.HPosition.xy = worldViewPos.xy;
 	vsout.HPosition.z = FrameBuffer::OffsetClipDepth(worldViewPos, heightMult * 0.5, reverseProjection).z;
 	vsout.HPosition.w = worldViewPos.w;
-
-#		if defined(HORIZON_FIX)
-	float foldedDepth = vsout.HPosition.w * (reverseProjection ? 1.0 - HorizonFix::FoldedDepth : HorizonFix::FoldedDepth);
-	vsout.HPosition.z = reverseProjection ? max(vsout.HPosition.z, foldedDepth) : min(vsout.HPosition.z, foldedDepth);
-#		endif
 
 #		if defined(STENCIL)
 	vsout.WorldPosition = worldPos;
@@ -955,31 +948,6 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	return result;
 }
 
-// WaterData is a 5x5 grid centered on the camera; tile 12 is the current cell.
-// The fade range is camera height above that cell's derived water plane, in game units.
-// Fade 0 keeps the original computed reflection. Fade 1 applies Water Reflection Strength.
-// The negative start means near-water views already receive partial slider influence.
-static const uint WaterReflectionCenterWaterTile = 12;
-static const float WaterReflectionHeightFadeStart = -12000.0;
-static const float WaterReflectionHeightFadeEnd = 8000.0;
-
-float GetWaterReflectionHeightFade(uint eyeIndex)
-{
-	float cameraRelativeWaterHeight = SharedData::WaterData[WaterReflectionCenterWaterTile].w;
-#			if defined(VR)
-	cameraRelativeWaterHeight += FrameBuffer::CameraPosAdjust[0].z - FrameBuffer::CameraPosAdjust[eyeIndex].z;
-#			endif
-
-	if (cameraRelativeWaterHeight <= WATER_HEIGHT_NO_TILE_SENTINEL) {
-		return 1.0;
-	}
-
-	float cameraHeightAboveWater = max(-cameraRelativeWaterHeight, 0.0);
-	return saturate(
-		(cameraHeightAboveWater - WaterReflectionHeightFadeStart) /
-		(WaterReflectionHeightFadeEnd - WaterReflectionHeightFadeStart));
-}
-
 float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection,
 	float distanceFactor, float refractionsDepthFactor, uint eyeIndex = 0)
 {
@@ -1090,14 +1058,7 @@ float3 GetWaterSpecularColor(PS_INPUT input, float3 normal, float3 viewDirection
 #			endif
 
 		float3 finalReflectionColor = Color::IrradianceToGamma(lerp(Color::IrradianceToLinear(reflectionColor), Color::IrradianceToLinear(finalSsrReflectionColor), ssrFraction));
-		if (SharedData::lodBlendingSettings.WaterReflectionStrength < 0.0) {
-			specularColor = finalReflectionColor;
-		} else {
-			float waterReflectionStrength = VarAmounts.y * SharedData::lodBlendingSettings.WaterReflectionStrength;
-			waterReflectionStrength = lerp(1.0, waterReflectionStrength, GetWaterReflectionHeightFade(eyeIndex));
-			waterReflectionStrength = saturate(waterReflectionStrength);
-			specularColor = lerp(ReflectionColor.xyz, finalReflectionColor, waterReflectionStrength);
-		}
+		specularColor = ApplyWaterReflectionStrength(ReflectionColor.xyz, finalReflectionColor, VarAmounts.y, eyeIndex);
 	}
 	return specularColor;
 }
@@ -1140,41 +1101,7 @@ float GetFresnelValue(float3 normal, float3 viewDirection)
 	float3 actualNormal = normal;
 #			endif
 	float viewAngle = 1 - saturate(dot(-viewDirection, actualNormal));
-	float vanillaFresnel = (1 - FresnelRI.x) * pow(viewAngle, 5) + FresnelRI.x;
-	float fresnel = vanillaFresnel;
-	[branch] if (SharedData::waterAppearanceSettings.Enabled)
-	{
-		fresnel = lerp(
-			SharedData::waterAppearanceSettings.FresnelMin,
-			SharedData::waterAppearanceSettings.FresnelMax,
-			vanillaFresnel);
-	}
-	return fresnel;
-}
-
-#			if defined(UNIFIED_WATER)
-float3 ApplyUnifiedWaterBaseTint(float3 baseColor)
-{
-	float tintStrength = saturate(SharedData::unifiedWaterSettings.WaterTintStrength);
-	float3 tintedColor = baseColor;
-	[branch] if (!(tintStrength <= 0.0))
-	{
-		float3 baseColorLinear = Color::SkyrimGammaToLinear(max(baseColor, 0.0.xxx));
-		float3 tintColorLinear = Color::SkyrimGammaToLinear(saturate(SharedData::unifiedWaterSettings.WaterTintColor));
-		tintedColor = Color::LinearToSkyrimGamma(lerp(baseColorLinear, tintColorLinear, tintStrength));
-	}
-	return tintedColor;
-}
-#			endif
-
-float3 ApplyWaterAppearanceBrightness(float3 waterColor)
-{
-	float3 adjustedColor = waterColor;
-	[branch] if (SharedData::waterAppearanceSettings.Enabled)
-	{
-		adjustedColor *= SharedData::waterAppearanceSettings.WaterBrightness;
-	}
-	return adjustedColor;
+	return ApplyWaterFresnel(viewAngle, FresnelRI.x);
 }
 
 struct DiffuseOutput
@@ -1269,12 +1196,6 @@ DiffuseOutput GetWaterDiffuseColor(
 			distanceMul = sampledDistances;
 			refractionWorldPosition = sampledPosition;
 			refractionWaterColumnDepthUnits = sampledColumn;
-#					if defined(HORIZON_FIX)
-			if (FrameBuffer::ToStandardDepth(refractionRawDepth) >= HorizonFix::EmptyDepthThreshold) {
-				distanceMul = 1.0.xxxx;
-				refractionWaterColumnDepthUnits = -1.0;
-			}
-#					endif
 		} else {
 			refractionUvRaw = fallbackRefractionUV;
 		}
@@ -1422,10 +1343,6 @@ PS_OUTPUT main(PS_INPUT input)
 	distanceMul = all(isfinite(unclampedDistanceMul)) ?
 	                  saturate(unclampedDistanceMul) :
 	                  0.0.xxxx;
-#					if defined(HORIZON_FIX)
-	if (FrameBuffer::ToStandardDepth(primaryRawDepth) >= HorizonFix::EmptyDepthThreshold)
-		distanceMul = 1.0.xxxx;
-#					endif
 #				endif
 #			endif
 

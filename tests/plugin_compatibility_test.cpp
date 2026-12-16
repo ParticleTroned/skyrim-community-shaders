@@ -146,6 +146,12 @@ namespace
 				Require(errors.front().find(instruction) != std::string::npos,
 					"spotlight conflict must explain disabling the mod and finding the replacement controls");
 		}
+		if (std::wstring_view(plugin.dll) == L"HorizonFix.dll") {
+			Require(errors.front().find("superseded by CSX's built-in Water Horizon implementation") != std::string::npos &&
+						errors.front().find("Disable HorizonFix in your mod manager, then restart Skyrim") != std::string::npos &&
+						errors.front().find("Visuals > Global > Water > Water Horizon") != std::string::npos,
+				"horizon conflict must explain disabling the mod and finding the shared replacement controls");
+		}
 	}
 
 	void Run()
@@ -154,7 +160,7 @@ namespace
 		Fixture fixture;
 		const auto plugins = gameData / L"SKSE" / L"Plugins";
 		const Compatibility::IncompatiblePlugin blocked{ L"ShaderTools.dll" };
-		for (const auto* required : { blocked.dll, Compatibility::externalReverseZ.dll, L"CSSpotlightFix.dll" })
+		for (const auto* required : { blocked.dll, Compatibility::externalReverseZ.dll, L"CSSpotlightFix.dll", L"HorizonFix.dll" })
 			Require(std::ranges::count_if(Compatibility::incompatiblePlugins, [&](const auto& plugin) {
 				return std::wstring_view(plugin.dll) == required;
 			}) == 1,
@@ -193,7 +199,7 @@ namespace
 		denyDetailInspection = false;
 		errors.clear();
 		logged.clear();
-		for (const auto* module : { Compatibility::shadowFixes.dll, L"SPS.dll", L"po3_MoonMod.dll", L"po3_SplashesOfStorms.dll", L"HorizonFix.dll" }) {
+		for (const auto* module : { Compatibility::shadowFixes.dll, L"SPS.dll", L"po3_MoonMod.dll", L"po3_SplashesOfStorms.dll" }) {
 			const auto file = plugins / module;
 			{
 				std::ofstream stream(file);

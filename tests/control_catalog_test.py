@@ -45,7 +45,8 @@ void DrawSurface(bool global) {
     def test_water_surface_controls_belong_to_visuals_global_water(self):
         entries = catalog.generate(path.parents[1])
         for label in ("Water Tint Color", "Water Tint", "Shallow Water Strength", "Edge Fade Depth",
-                      "Shallow Surface Depth", "Minimum Edge Fade Width"):
+                      "Shallow Surface Depth", "Minimum Edge Fade Width",
+                      "Enable Water Horizon", "Horizon Haze"):
             controls = [e for e in entries if e["label"] == label]
             self.assertEqual([(e["feature"], e["page"], e["section"], e["selector"], e["choice"]) for e in controls],
                              [("AdaptiveBrightness", "AdaptiveBrightness", "global", "Adjust", "Water")], label)
@@ -59,6 +60,7 @@ void DrawSurface(bool global) {
             "Waves & Wind": ("Base Wave Amplitude", "Enable Wind-Driven Waves", "Override Wind Enable", "Calm Wave Scale", "Strong Wind Wave Scale"),
             "Reflections & Highlights": ("Fresnel Minimum", "Fresnel Maximum", "Global Reflection Amount", "Sun Specular Multiplier"),
             "Shallows & Shore": ("Shallow Water Strength", "Edge Fade Depth", "Shallow Surface Depth", "Minimum Edge Fade Width"),
+            "Water Horizon": ("Enable Water Horizon", "Horizon Haze"),
             "Caustics": ("Caustics Strength", "Caustics Tiling", "Caustics Speed", "Caustics Color Dispersion"),
             "Wave Depth (Parallax)": ("Parallax Strength", "Parallax Quality"),
         }

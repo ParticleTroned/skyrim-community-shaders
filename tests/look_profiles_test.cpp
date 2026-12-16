@@ -512,11 +512,26 @@ try {
 	auto waterSource = source;
 	waterSource["Presets"]["csxProfiles"]["A"]["edits"]["UnifiedWater"] = { { "ShallowSurfaceDepthRangeUnits", 512 } };
 	waterSource["Presets"]["csxProfiles"]["A"]["manualEdits"]["UnifiedWater"] = { { "WaterTintStrength", .4 } };
+	waterSource["Presets"]["csxProfiles"]["A"]["edits"]["WaterHorizon"] = { { "HazeDegrees", 2.0 } };
+	waterSource["Presets"]["csxProfiles"]["A"]["manualEdits"]["WaterHorizon"] = { { "HazeDegrees", 1.0 } };
 	CopyFeatureProfileState(target, waterSource, "AdaptiveBrightness");
 	Require(target["Presets"]["csxProfiles"]["A"]["edits"]["UnifiedWater"]["ShallowSurfaceDepthRangeUnits"] == 512 &&
 				target["Presets"]["csxProfiles"]["A"]["manualEdits"]["UnifiedWater"]["WaterTintStrength"] == .4 &&
 				target["Presets"]["csxProfiles"]["A"]["edits"]["Other"]["x"] == 1,
 		"Visuals save accepts hosted water profile edits and preserves unrelated owners");
+	Require(target["Presets"]["csxProfiles"]["A"]["edits"]["WaterHorizon"]["HazeDegrees"] == 2.0 &&
+				target["Presets"]["csxProfiles"]["A"]["manualEdits"]["WaterHorizon"]["HazeDegrees"] == 1.0,
+		"Visuals save accepts hosted horizon profile edits");
+	const Json horizonSettings{ { "Enabled", false }, { "HazeDegrees", 1.0 } };
+	Require(SelectDomain("WaterHorizon", horizonSettings, SettingsDomain::Appearance) == Json{ { "HazeDegrees", 1.0 } } &&
+				SelectDomain("WaterHorizon", horizonSettings, SettingsDomain::Performance) == Json{ { "Enabled", false } },
+		"Horizon haze belongs to appearance while its effect switch retains performance ownership");
+	Require(ReplaceAppearance("WaterHorizon", horizonSettings, Json{ { "HazeDegrees", 2.0 } }) ==
+				Json{ { "Enabled", false }, { "HazeDegrees", 2.0 } },
+		"Applying a Visuals profile cannot enable horizon rendering");
+	Require(FeatureSettingsScope::IncludesAppearance("AdaptiveBrightness", "WaterHorizon") &&
+				FeatureSettingsScope::IncludesAppearance("Visuals", "Water Horizon"),
+		"Visuals recognizes both serialized and internal horizon owners");
 	for (float hour = -24; hour < 48; hour += .125f) {
 		const auto weights = ScenePeriodWeights({ 5, 7.5f, 10, 16, 18.5f, 21 }, hour, 1, 1);
 		Require(std::abs(std::accumulate(weights.begin(), weights.end(), 0.f) - 1.f) < 1e-5f, "period weights sum to one across midnight");

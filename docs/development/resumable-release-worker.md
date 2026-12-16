@@ -3,7 +3,7 @@
 `tools/release_worker.py` checkpoints the canonical shader compiler and
 uses `build-shader-cache.py` and `build-fomod-package.py` for validation,
 managed packs and installer assembly. Its configuration selects runtimes,
-depth modes, Water compatibility and a canonical cache profile. It never
+depth modes and a canonical cache profile. It never
 creates a tag, updates a GitHub release, publishes assets or changes power
 settings.
 
@@ -52,7 +52,6 @@ values describe the required fields; replace every path and identity:
     "jobs": 8,
     "runtimes": ["SE", "VR"],
     "depthModes": ["off", "on"],
-    "includeHorizonFix": true,
     "cacheProfile": "shipped",
     "python": "<pinned environment>/Scripts/python.exe",
     "pwsh": "<PowerShell>/pwsh.exe",
@@ -65,23 +64,21 @@ and separate from source/core inputs. Junctions and symbolic links are
 rejected. `jobs` accepts integers from 1 through 64. Tune concurrency for
 the machine's memory and battery budget.
 
-The example selects every shipped runtime, both Reverse Z modes, and
-standard plus Horizon Fix Water, DOF and reflection variants. For a VR-only build without
-Horizon Fix, set `runtimes` to `["VR"]` and `includeHorizonFix` to `false`.
+The example selects every shipped runtime and both Reverse Z modes.
+For a VR-only build, set `runtimes` to `["VR"]`.
 `["SE"]` selects SE/AE alone. `depthModes` accepts `["off"]`, `["on"]`,
 or both; both modes share one managed cache per runtime, with automatic
 selection of matching records in the game.
 
 Runtime and profile names are validated against the frozen canonical
 builder. `cacheProfile` can select another supported profile, such as
-`patka` with VR and Horizon Fix excluded. Unsupported combinations fail
+`patka` with VR. Unsupported combinations fail
 before compilation. No worker edits are needed to change these selections.
 An SE/AE-only AIO also requires a frozen FOMOD assembler with
 `--no-include-vr` support; older assemblers still support VR-only and
 combined installers. Unsupported installer selections fail before compiling.
 For compatibility, configurations omitting the new fields retain the
-original defaults: both runtimes, Reverse Z off, Horizon Fix included,
-and the shipped profile.
+original defaults: both runtimes, Reverse Z off, and the shipped profile.
 
 The effective selection is part of the build and package identities.
 Use a new task directory when changing the matrix or source inputs;
@@ -126,8 +123,7 @@ Missing, corrupt or previously adopted raw outputs are recompiled.
 Helper checkpoints use the canonical compiler's bounded pool and replay
 saved diagnostics. Older frozen compilers retain their existing invocation
 path and warnings in the append-only worker log.
-Unchanged permutations outside those consumers can be reused between compatibility
-variants. Rejected and interrupted output is retained; do not delete
+Rejected and interrupted output is retained; do not delete
 checkpoints to recover from a quiet compiler. Compilation can be slow.
 
 Input changes fail closed. Use a new task directory for different source,

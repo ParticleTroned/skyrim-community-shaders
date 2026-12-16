@@ -14,12 +14,20 @@ namespace FeatureSettingsScope
 	inline constexpr const char* kVR = "VR";
 	inline constexpr const char* kReverseZ = "Reverse Z";
 	inline constexpr const char* kUnifiedWater = "Unified Water";
+	inline constexpr const char* kWaterHorizon = "Water Horizon";
 
 	/** Visuals owns the surface appearance fields while Unified Water retains mesh settings. */
 	inline bool IsWaterSurfaceScope(std::string_view owner, std::string_view section)
 	{
 		return (owner == SettingsMigrations::kAdaptiveBalanceSettingsName || owner == "AdaptiveBrightness") &&
 		       (section == kUnifiedWater || section == "UnifiedWater");
+	}
+
+	/** The shared horizon control is saved and restored with Visuals. */
+	inline bool IsWaterHorizonScope(std::string_view owner, std::string_view section)
+	{
+		return (owner == SettingsMigrations::kAdaptiveBalanceSettingsName || owner == "AdaptiveBrightness") &&
+		       (section == kWaterHorizon || section == "WaterHorizon");
 	}
 
 	/** Unified Water's footer owns only the mesh switch, not Visuals' appearance. */
@@ -37,7 +45,7 @@ namespace FeatureSettingsScope
 	/** Includes settings hosted by a page, retaining their existing serialized sections. */
 	inline bool Includes(std::string_view owner, std::string_view section)
 	{
-		return owner == section || (owner == kVR && section == kReverseZ) || IsWaterSurfaceScope(owner, section);
+		return owner == section || (owner == kVR && section == kReverseZ) || IsWaterSurfaceScope(owner, section) || IsWaterHorizonScope(owner, section);
 	}
 
 	/** Mesh-only actions leave appearance profile ownership unchanged. */
@@ -152,6 +160,8 @@ namespace FeatureSettingsScope
 		}
 		if (name == kVR)
 			Copy(target, source, kReverseZ);
+		if (IsWaterHorizonScope(name, kWaterHorizon))
+			Copy(target, source, kWaterHorizon);
 		if (IsWaterSurfaceScope(name, kUnifiedWater)) {
 			const auto current = target.value(kUnifiedWater, nlohmann::json::object());
 			const auto incoming = source.value(kUnifiedWater, nlohmann::json::object());
@@ -169,6 +179,8 @@ namespace FeatureSettingsScope
 		const auto* presetA = PresetSelection(left, name);
 		const auto* presetB = PresetSelection(right, name);
 		if (presetA && presetB ? *presetA != *presetB : presetA != presetB)
+			return false;
+		if (IsWaterHorizonScope(name, kWaterHorizon) && left.value(kWaterHorizon, nlohmann::json::object()) != right.value(kWaterHorizon, nlohmann::json::object()))
 			return false;
 		if (IsWaterSurfaceScope(name, kUnifiedWater))
 			return MergeSection(name, kUnifiedWater, nlohmann::json::object(), left.value(kUnifiedWater, nlohmann::json::object())) ==

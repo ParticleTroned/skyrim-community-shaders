@@ -749,6 +749,8 @@ int main()
 		globals::source.ClearTimers();
 		AddTimer("IBL::EnvDiffuseIBL", .2f, .01f);
 		AddTimer("UnderwaterDepthOfField::InputFog", .3f, .02f);
+		AddTimer("Water::Horizon", .4f, .03f);
+		AddTimer("Water::HorizonHaze", .1f, .01f);
 		AddTimer("Wetterness::UpdateWeatherState", -1, .01f);
 		AddTimer("InteriorSun::PrepareShadowJobs", -1, .03f, -1, .04f);
 		AddTimer("InteriorSun::SelectShadowCasters", -1, .01f, -1, 0);
@@ -765,7 +767,15 @@ int main()
 		Draw("ImageBasedLighting", 1);
 		Check(Draw("ImageBasedLighting", 1).contains("EnvDiffuseIBL"), "IBL page does not display its mapped timer");
 		const auto adaptiveBalance = Draw("AdaptiveBrightness", 1);
-		Check(adaptiveBalance.contains("InputFog") && MenuUI::offeredHelp.contains("DOF correction only"), "Adaptive Balance does not label its underwater DOF timing scope");
+		Check(adaptiveBalance.contains("InputFog") && adaptiveBalance.contains("Water::Horizon") && adaptiveBalance.contains("Water::HorizonHaze") &&
+				  !adaptiveBalance.contains("RenderWaterEffects") && MenuUI::offeredHelp.contains("Underwater DOF correction") &&
+				  MenuUI::offeredHelp.contains("Water Horizon"),
+			"Visuals must describe its DOF and hosted horizon timing scopes");
+		const auto visualsGpu = ProfilingRenderer::CollectFeatureTimingData(std::string("AdaptiveBrightness"), false);
+		const auto visualsCpu = ProfilingRenderer::CollectFeatureTimingData(std::string("AdaptiveBrightness"), true);
+		Check(visualsGpu.entries.size() == 3 && std::abs(visualsGpu.totalAvg - .8f) < .00001f &&
+				  visualsCpu.entries.size() == 3 && std::abs(visualsCpu.totalAvg - .06f) < .00001f,
+			"Visuals subtotal must include both horizon passes once and exclude native water");
 		const auto gpuWetness = Draw("Wetterness", 1);
 		Check(gpuWetness.contains("Shared GPU pass timings") && gpuWetness.contains("SharedScene::World") && !gpuWetness.contains("Instrumented subtotal") && !gpuWetness.contains("UpdateWeatherState"), "wetness shared GPU passes were presented as owned cost");
 		const auto cpuWetness = Draw("Wetterness", 2);
@@ -782,7 +792,7 @@ int main()
 		Check(shared.maxAvg == 8 && shared.maxP95 == 8 && shared.maxP99 == 8, "shared table heat colours include an invisible inclusive aggregate");
 		Check(Draw("InteriorSun", 1).contains("DirectionalShadows"), "interior sun shared GPU shadow timing is missing");
 		Check(Draw("CloudShadows", 1).contains("CopyCubemap"), "cloud copy timing is missing");
-		for (const auto feature : { "TruePBR", "ExtendedMaterials", "DetailMaps", "TerrainVariation", "ExtendedTranslucency", "FoliageLighting", "GrassLighting", "HairSpecular", "WaterEffects", "Skin", "LinearLighting", "InverseSquareLighting", "LODBlending", "TerrainHelper", "UnifiedWater", "HorizonFix" }) {
+		for (const auto feature : { "TruePBR", "ExtendedMaterials", "DetailMaps", "TerrainVariation", "ExtendedTranslucency", "FoliageLighting", "GrassLighting", "HairSpecular", "WaterEffects", "Skin", "LinearLighting", "InverseSquareLighting", "LODBlending", "TerrainHelper", "UnifiedWater" }) {
 			const auto output = Draw(feature, 1);
 			Check(output.contains("Shared GPU pass timings") && !output.contains("Instrumented subtotal"), "shared shader page claims a feature cost subtotal");
 		}
@@ -808,6 +818,11 @@ int main()
 		Check(globals::source.requests == summaryRequests, "summary must leave capture ownership to its measurement suite");
 		globals::source.enabled = false;
 		Check(Draw("ImageBasedLighting", -1).contains("Performance > Profiling") && !globals::source.enabled, "performance summaries display the main-switch explanation instead of stale timings while profiling is off");
+		const auto disabledRequests = globals::source.requests;
+		const auto visualsOff = Draw("AdaptiveBrightness", -1);
+		Check(visualsOff.contains("Performance > Profiling") && !visualsOff.contains("Water::Horizon") &&
+				  globals::source.requests == disabledRequests && !globals::source.enabled,
+			"Visuals must not show retained horizon timings or start capture when profiling is off");
 		globals::source.enabled = true;
 		Check(Draw("Screenshot", -1).empty(), "excluded feature reopened the performance summary");
 		AddTimer("TextureStreaming::Upload", .1f, .01f);

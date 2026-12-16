@@ -11,6 +11,7 @@
 #include "Features/UnifiedWater.h"
 #include "Features/Upscaling.h"
 #include "Features/Upscaling/NeuralRendering/ExposureCapture.h"
+#include "Features/WaterHorizonRenderer.h"
 #include "Globals.h"
 #include "GpuPass.h"
 #include "RE/B/BSImagespaceShader.h"
@@ -472,6 +473,8 @@ namespace FrameAnnotations
 	{
 		static void thunk(void* accumulator, uint32_t renderFlags)
 		{
+			globals::features::waterHorizon.Draw(static_cast<RE::BSShaderAccumulator*>(accumulator));
+			globals::features::waterHorizon.DrawHaze(static_cast<RE::BSShaderAccumulator*>(accumulator));
 			if (CSX::ProfilerRecording::WorldDetail::enabled.load(std::memory_order_acquire) || globals::state->frameAnnotations)
 				InstrumentEffects(accumulator, renderFlags);
 			else
@@ -594,9 +597,9 @@ namespace FrameAnnotations
 		stl::write_vfunc<0xA, BSShadowParabolicLight_RenderShadowmaps>(
 			RE::VTABLE_BSShadowParabolicLight[0]);
 		stl::detour_thunk<Main_RenderWaterEffects>(REL::RelocationID(35561, 36560));
-		CSX::ProfilerRecording::WorldDetail::effectsHookAvailable.store(
-			stl::detour_thunk<BSShaderAccumulator_RenderEffects>(REL::RelocationID(99940, 106585)) == NO_ERROR,
-			std::memory_order_relaxed);
+		const bool effectsHookAvailable = stl::detour_thunk<BSShaderAccumulator_RenderEffects>(REL::RelocationID(99940, 106585)) == NO_ERROR;
+		globals::features::waterHorizon.SetEffectsPassAvailable(effectsHookAvailable);
+		CSX::ProfilerRecording::WorldDetail::effectsHookAvailable.store(effectsHookAvailable, std::memory_order_relaxed);
 
 		if (!globals::state->frameAnnotations)
 			return;

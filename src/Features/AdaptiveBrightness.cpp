@@ -31,6 +31,7 @@
 #include "Utils/StringUtils.h"
 #include "Utils/UI.h"
 #include "WaterEffects.h"
+#include "WaterHorizonRenderer.h"
 #include "WeatherColorAdjustment.h"
 #include "WeatherManager.h"
 #include "WeatherVariableRegistry.h"
@@ -2358,6 +2359,10 @@ void AdaptiveBrightness::DrawWaterSettings(
 		MenuUI::SettingsSearch::PrepareGroup("Shallows & Shore");
 		if (ImGui::CollapsingHeader("Shallows & Shore"))
 			UnifiedWater::DrawShoreSettings();
+
+		MenuUI::SettingsSearch::PrepareGroup("Water Horizon");
+		if (ImGui::CollapsingHeader("Water Horizon"))
+			WaterHorizonRenderer::DrawWaterSettings();
 	}
 	if (!a_showAdvancedControls)
 		return;

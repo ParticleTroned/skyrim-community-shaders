@@ -189,16 +189,12 @@ def build_selection(config: dict, builder) -> dict:
     if profile is None:
         raise ValueError(f"Unsupported cache profile: {selection['cacheProfile']}")
     builder.validate_cache_profile(profile, selection["runtimes"])
-    variants = builder.compile_variants_for(profile, selection["includeHorizonFix"])
-    if selection["includeHorizonFix"] and builder.HORIZON_FIX_CACHE_VARIANT not in variants:
-        raise ValueError("The selected cache profile does not support Horizon Fix variants")
     return selection
 
 
 def runtime_build_options(selection: dict, builder) -> dict:
     """Translate the selected matrix to the canonical runtime builder options."""
     return {"profile": builder.CACHE_PROFILES[selection["cacheProfile"]],
-            "include_horizon_fix": selection["includeHorizonFix"],
             "reverse_z_enabled": selection["depthModes"] == ["on"],
             "both_depth_conventions": len(selection["depthModes"]) == 2}
 
@@ -214,7 +210,7 @@ def canonical_fomod(config: dict, selection: dict):
 def validate_selected_cache(root: Path, runtime: str, abi: str, selection: dict, fomod) -> None:
     """Require the requested depth matrix on fresh output and completed-cache reuse."""
     fomod.validate_cache_source(root / "ShaderCache", "SE-AE" if runtime == "SE" else runtime,
-                                abi, selection["includeHorizonFix"])
+                                abi)
     manifest = json.loads((root / "ShaderCache/PackManifest.json").read_bytes())
     depths = fomod.SHADER_CACHE_CONTRACT.validate_depth_variants(
         manifest.get("depthVariants"), manifest["compatibilityVariants"])

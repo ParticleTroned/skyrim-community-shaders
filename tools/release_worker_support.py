@@ -68,7 +68,6 @@ def cache_selection(config: dict) -> dict:
     runtimes = config.get("runtimes", ["SE", "VR"])
     depths = config.get("depthModes", ["off"])
     profile = config.get("cacheProfile", "shipped")
-    horizon = config.get("includeHorizonFix", True)
     if (not isinstance(runtimes, list) or not 1 <= len(runtimes) <= 16
             or any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", value) for value in runtimes)
             or len(set(runtimes)) != len(runtimes)):
@@ -79,10 +78,8 @@ def cache_selection(config: dict) -> dict:
         raise ValueError("depthModes must select off, on, or both without duplicates")
     if not isinstance(profile, str) or not re.fullmatch(r"[a-z0-9_-]{1,64}", profile):
         raise ValueError("cacheProfile must name a canonical cache profile")
-    if type(horizon) is not bool:
-        raise ValueError("includeHorizonFix must be a boolean")
     return {"runtimes": sorted(runtimes), "depthModes": sorted(depths),
-            "cacheProfile": profile, "includeHorizonFix": horizon}
+            "cacheProfile": profile}
 
 
 def validate_config(config: dict) -> dict:
@@ -90,7 +87,7 @@ def validate_config(config: dict) -> dict:
     required = {"repository", "taskRoot", "workspace", "output", "state", "core", "fxc",
                 "sourceCommit", "pluginVersion", "jobs"}
     optional = {"package", "python", "pwsh", "taskName", "runtimes", "depthModes",
-                "cacheProfile", "includeHorizonFix"}
+                "cacheProfile"}
     if not isinstance(config, dict) or not required <= config.keys() or config.keys() - required - optional:
         raise ValueError("Invalid worker configuration fields; see the release worker guide")
     if type(config["jobs"]) is not int or not 1 <= config["jobs"] <= 64:

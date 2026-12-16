@@ -137,8 +137,8 @@ Download the single `CSX_AIO-*.7z` asset from the
 [CSX releases page](https://github.com/ParticleTroned/skyrim-community-shaders/releases).
 All shipped features are bundled, including Adaptive Balance, Performance
 Tuning, Wetterness, Unified Water, Hair Specular and the terrain features.
-The FOMOD offers VR, SE/AE, or no prebuilt shader cache; each runtime cache
-includes both standard and Horizon Fix Water variants. Optional integrations
+The FOMOD offers VR, SE/AE, or no prebuilt shader cache. Water Horizon is
+built into CSX and requires no companion plugin. Optional integrations
 still require their companion plugins. GitHub's source archives are for
 development, not installation.
 

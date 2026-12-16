@@ -23,24 +23,34 @@ namespace MenuUI
 	namespace
 	{
 		std::unordered_map<Feature*, ActionFeedback> featureFeedback;
+
+		const char* FeatureMutationBlockReason(Feature* feature, bool requireEnabledAtBoot)
+		{
+			if (const auto* reason = GetGlobalSettingsActionBlockReason(GlobalSettingsAction::Save))
+				return reason;
+			if (!feature || !feature->loaded || (requireEnabledAtBoot && globals::state->IsFeatureDisabled(feature->GetShortName())))
+				return "This feature's settings are unavailable in this session.";
+			return PerformanceTuningRenderer::GetFeatureSceneControlBlockReason(feature);
+		}
+
+		const char* FeatureSettingsActionBlockReason(Feature* feature, bool requireEnabledAtBoot)
+		{
+			if (const auto* reason = FeatureMutationBlockReason(feature, requireEnabledAtBoot))
+				return reason;
+			return feature->HasFeatureSettings() ? nullptr : "This feature has no saved settings.";
+		}
 	}
 
 	const ActionFeedback& GetFeatureSettingsFeedback(Feature* feature) { return featureFeedback[feature]; }
 
-	const char* GetFeatureMutationBlockReason(Feature* feature)
+	const char* GetFeatureMutationBlockReason(Feature* feature, bool requireEnabledAtBoot)
 	{
-		if (const auto* reason = GetGlobalSettingsActionBlockReason(GlobalSettingsAction::Save))
-			return reason;
-		if (!feature || !feature->loaded || globals::state->IsFeatureDisabled(feature->GetShortName()))
-			return "This feature's settings are unavailable in this session.";
-		return PerformanceTuningRenderer::GetFeatureSceneControlBlockReason(feature);
+		return FeatureMutationBlockReason(feature, requireEnabledAtBoot);
 	}
 
 	const char* GetFeatureSettingsActionBlockReason(Feature* feature)
 	{
-		if (const auto* reason = GetFeatureMutationBlockReason(feature))
-			return reason;
-		return feature->HasFeatureSettings() ? nullptr : "This feature has no saved settings.";
+		return FeatureSettingsActionBlockReason(feature, true);
 	}
 
 	bool InvokeFeatureSettingsAction(GlobalSettingsAction action, Feature* feature)
@@ -71,11 +81,14 @@ namespace MenuUI
 					targets.push_back(related);
 			json previous = json::object();
 			for (auto* target : targets) {
-				if (const auto* reason = GetFeatureSettingsActionBlockReason(target))
+				// Hosted horizon controls remain live until the requested startup change takes effect.
+				const bool requireEnabledAtBoot = !FeatureSettingsScope::IsWaterHorizonScope(feature->GetName(), target->GetName());
+				if (const auto* reason = FeatureSettingsActionBlockReason(target, requireEnabledAtBoot))
 					throw std::runtime_error(reason);
 				target->SaveBaseSettings(previous[target->GetName()]);
 				if (action == GlobalSettingsAction::Load && !saved.contains(target->GetName()) &&
-					!FeatureSettingsScope::IsWaterSurfaceScope(feature->GetName(), target->GetName()))
+					!FeatureSettingsScope::IsWaterSurfaceScope(feature->GetName(), target->GetName()) &&
+					!FeatureSettingsScope::IsWaterHorizonScope(feature->GetName(), target->GetName()))
 					throw std::runtime_error("No saved settings are available for " + target->GetName() + ".");
 			}
 			json previousMenu = json::object();

@@ -158,7 +158,9 @@ namespace
 
 	bool ShouldFlip()
 	{
-		return g_reverseTargetBound && (g_projectionReversed || g_nearMaskBound || g_renderingRejected.load(std::memory_order_relaxed));
+		return g_reverseTargetBound &&
+		       (g_projectionReversed || g_nearMaskBound || g_renderingRejected.load(std::memory_order_relaxed)) &&
+		       !Util::IsAccessingPhysicalContextBindings();
 	}
 
 	std::span<const float> NativeViewportDepthBiases();
@@ -186,7 +188,7 @@ namespace
 
 	std::optional<NativeViewportCorrection> ResolveNativeViewportCorrection(const D3D11_VIEWPORT& a_viewport)
 	{
-		if (!globals::game::shadowState || g_isolatedContext)
+		if (!globals::game::shadowState || g_isolatedContext || Util::IsAccessingPhysicalContextBindings())
 			return std::nullopt;
 		if (!globals::game::isVR)
 			return ResolveFlatViewportCorrection(a_viewport);
@@ -1375,7 +1377,7 @@ namespace
 		static void thunk(ID3D11DeviceContext* This, ID3D11DepthStencilState** ppDepthStencilState, UINT* pStencilRef)
 		{
 			func(This, ppDepthStencilState, pStencilRef);
-			if (This != globals::d3d::context || !ppDepthStencilState || !*ppDepthStencilState)
+			if (This != globals::d3d::context || Util::IsAccessingPhysicalContextBindings() || !ppDepthStencilState || !*ppDepthStencilState)
 				return;
 			if (*ppDepthStencilState != g_boundState || g_requestedState.get() == g_boundState)
 				return;
@@ -1392,7 +1394,7 @@ namespace
 		static void thunk(ID3D11DeviceContext* This, ID3D11RasterizerState** ppRasterizerState)
 		{
 			func(This, ppRasterizerState);
-			if (This != globals::d3d::context || !ppRasterizerState)
+			if (This != globals::d3d::context || Util::IsAccessingPhysicalContextBindings() || !ppRasterizerState)
 				return;
 			if (*ppRasterizerState != g_boundRasterState || !g_requestedRasterState || g_requestedRasterState.get() == g_boundRasterState)
 				return;
@@ -1410,7 +1412,7 @@ namespace
 		{
 			const UINT capacity = pNumViewports ? *pNumViewports : 0;
 			func(This, pNumViewports, pViewports);
-			if (This != globals::d3d::context || !pNumViewports || !pViewports)
+			if (This != globals::d3d::context || Util::IsAccessingPhysicalContextBindings() || !pNumViewports || !pViewports)
 				return;
 			const UINT count = std::min({ *pNumViewports, capacity, UINT(D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE) });
 			if (*pNumViewports == g_requestedViewportCount && std::memcmp(pViewports, g_mappedViewports, sizeof(D3D11_VIEWPORT) * count) == 0)

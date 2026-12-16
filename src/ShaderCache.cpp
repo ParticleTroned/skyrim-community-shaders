@@ -4,7 +4,6 @@
 #include "Diagnostics/AsyncShaderDetail.h"
 #include "Features/GrassCollision.h"
 #include "Features/GrassLighting.h"
-#include "Features/HorizonFix.h"
 #include "Features/ReverseZ.h"
 #include "Features/UnifiedWater.h"
 #include "TruePBR.h"
@@ -2051,8 +2050,6 @@ namespace SIE
 			};
 			for (auto* feature : Feature::GetFeatureList()) {
 				if (feature->loaded && feature->HasShaderDefine(RE::BSShader::Type::ImageSpace)) {
-					if (feature == &globals::features::horizonFix && !HorizonFix::HasImagespaceShaderDefine(isShader.originalShaderName))
-						continue;
 					appendDefine(feature->GetShaderDefineName().data(), nullptr);
 					auto options = feature->GetShaderDefineOptions();
 					if (!options.empty()) {
@@ -4930,6 +4927,8 @@ namespace SIE
 	{
 		std::vector<Util::CacheInvalidation::FeatureState> featureStates;
 		for (auto* feature : Feature::GetFeatureList()) {
+			if (!feature->HasFeaturePackage())
+				continue;
 			featureStates.push_back({ feature->GetShortName(), feature->GetDisplayName(), feature->loaded,
 				feature->version, std::string(feature->GetShaderDefineName()),
 				std::string(feature->GetShaderCacheAbiVersion()) });
@@ -5680,6 +5679,8 @@ namespace SIE
 		}
 
 		for (auto* feature : Feature::GetFeatureList()) {
+			if (!feature->HasFeaturePackage())
+				continue;
 			const auto shortName = feature->GetShortName();
 			const bool enabledInPreviousCache = previousInfo.GetBoolValue(shortName.c_str(), "Enabled", false);
 			globals::state->SetFeatureDisabled(shortName, !enabledInPreviousCache);

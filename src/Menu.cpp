@@ -8,6 +8,7 @@
 #endif
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <dinput.h>
 #include <filesystem>
 #include <format>
@@ -1365,7 +1366,8 @@ void Menu::DrawDisableAtBootSettings()
 
 	auto featureList = Feature::GetFeatureList();
 	std::sort(featureList.begin(), featureList.end(), [](Feature* a, Feature* b) {
-		return a->GetShortName() < b->GetShortName();
+		const int order = _stricmp(a->GetDisplayName().c_str(), b->GetDisplayName().c_str());
+		return order != 0 ? order < 0 : a->GetShortName() < b->GetShortName();
 	});
 
 	for (auto* feature : featureList) {

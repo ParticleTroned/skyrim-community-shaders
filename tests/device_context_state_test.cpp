@@ -3,6 +3,7 @@
 #include "Utils/FullscreenPassState.h"
 #include <Renderdoc/renderdoc_app.h>
 #include <array>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 // Resource naming is observed here; the production helper performs the debug-name write.
 namespace Util
@@ -290,6 +292,43 @@ static void TestFullscreenRestoration(ID3D11Device* device, ID3D11DeviceContext1
 	context->ClearState();
 }
 
+static void TestQueriesAcrossManualIsolation(ID3D11Device* device, ID3D11DeviceContext1* context)
+{
+	std::array<winrt::com_ptr<ID3D11Query>, 4> queries;
+	for (size_t i = 0; i < queries.size(); ++i) {
+		const D3D11_QUERY_DESC desc{ i == 0 ? D3D11_QUERY_TIMESTAMP_DISJOINT : D3D11_QUERY_TIMESTAMP, 0 };
+		Check(device->CreateQuery(&desc, queries[i].put()));
+		Util::SetResourceName(queries[i].get(), "Test::TimingQuery%u", static_cast<unsigned>(i));
+	}
+	context->Begin(queries[0].get());
+	context->End(queries[1].get());
+	{
+		Util::ScopedManualDeviceContextState guard(context);
+		context->End(queries[2].get());
+	}
+	context->End(queries[3].get());
+	context->End(queries[0].get());
+	context->Flush();
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+	auto read = [&](ID3D11Query* query, auto& data) {
+		for (;;) {
+			const auto result = context->GetData(query, &data, sizeof(data), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+			Check(result);
+			if (result == S_OK)
+				return;
+			Require(std::chrono::steady_clock::now() < deadline, "Timing query timed out across manual isolation");
+			std::this_thread::yield();
+		}
+	};
+	D3D11_QUERY_DATA_TIMESTAMP_DISJOINT timing{};
+	read(queries[0].get(), timing);
+	std::array<UINT64, 3> timestamps{};
+	for (size_t i = 0; i < timestamps.size(); ++i)
+		read(queries[i + 1].get(), timestamps[i]);
+	Require(!timing.Disjoint && timing.Frequency && timestamps[0] <= timestamps[1] && timestamps[1] <= timestamps[2],
+		"Manual isolation invalidated enclosing GPU timing queries");
+}
+
 int main(int argc, char** argv)
 {
 	SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
@@ -474,6 +513,7 @@ int main(int argc, char** argv)
 		context->ClearState();
 		TestExtendedBindingRestoration(device.get(), context1.get());
 		TestDynamicShaderRestoration(device.get(), context1.get());
+		TestQueriesAcrossManualIsolation(device.get(), context1.get());
 		for (UINT slot : { 0u, 7u }) {
 			TestFullscreenRestoration<0, 3, true>(device.get(), context1.get(), slot);
 			TestFullscreenRestoration<1, 1, false>(device.get(), context1.get(), slot);

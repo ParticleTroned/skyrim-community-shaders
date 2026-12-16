@@ -25,7 +25,6 @@
 #include "Features/GrassLighting.h"
 #include "Features/GrassOptimizations.h"
 #include "Features/HairSpecular.h"
-#include "Features/HorizonFix.h"
 #include "Features/IBL.h"
 #include "Features/InteriorSun.h"
 #include "Features/InverseSquareLighting.h"
@@ -55,6 +54,7 @@
 #include "Features/VolumetricLighting.h"
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
+#include "Features/WaterHorizonRenderer.h"
 #include "Features/WeatherPicker.h"
 #include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
@@ -86,7 +86,7 @@ void Feature::Load(json& o_json)
 
 	CSimpleIniA ini;
 	ini.SetUnicode();
-	SI_Error rc = ini.LoadFile(ini_path.c_str());
+	SI_Error rc = HasFeaturePackage() ? ini.LoadFile(ini_path.c_str()) : SI_OK;
 
 	if (rc < 0) {
 		if (!FeatureIssues::IsObsoleteFeature(GetShortName()))
@@ -99,7 +99,9 @@ void Feature::Load(json& o_json)
 	std::string errorVersion;
 	FeatureIssues::FeatureIssueInfo::IssueType errorType = FeatureIssues::FeatureIssueInfo::IssueType::UNKNOWN;
 
-	if (FeatureIssues::IsObsoleteFeature(GetShortName())) {
+	if (!HasFeaturePackage()) {
+		loaded = true;
+	} else if (FeatureIssues::IsObsoleteFeature(GetShortName())) {
 		hasError = true;
 		errorVersion = "N/A";
 		errorType = FeatureIssues::FeatureIssueInfo::IssueType::OBSOLETE;
@@ -232,6 +234,9 @@ void Feature::SaveBaseSettings(json& settings)
 
 bool Feature::ValidateCache(CSimpleIniA& a_ini)
 {
+	if (!HasFeaturePackage())
+		return true;
+
 	auto name = GetName();
 	auto ini_name = GetShortName();
 
@@ -267,6 +272,9 @@ bool Feature::ValidateCache(CSimpleIniA& a_ini)
 
 void Feature::WriteDiskCacheInfo(CSimpleIniA& a_ini)
 {
+	if (!HasFeaturePackage())
+		return;
+
 	auto ini_name = GetShortName();
 	a_ini.SetBoolValue(ini_name.c_str(), "Enabled", loaded);
 	a_ini.SetValue(ini_name.c_str(), "Version", version.c_str());
@@ -328,7 +336,7 @@ namespace
 			&globals::features::screenshotFeature,
 			&globals::features::linearLighting,
 			&globals::features::unifiedWater,
-			&globals::features::horizonFix
+			&globals::features::waterHorizon
 		};
 		return features;
 	}

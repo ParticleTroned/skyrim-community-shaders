@@ -114,11 +114,9 @@ class ShaderBytecodeTests(unittest.TestCase):
 
 class ShaderCachePackagingTests(unittest.TestCase):
     @staticmethod
-    def _managed_cache(root: Path, runtime: str, *, horizon: bool = True) -> Path:
+    def _managed_cache(root: Path, runtime: str) -> Path:
         cache = root / BUILDER.CACHE_DIRECTORY
         variants = [cache]
-        if horizon:
-            variants.append(root / BUILDER.HORIZON_FIX_CACHE_DIRECTORY)
         for index, variant in enumerate(variants):
             water = variant / "Water" / "1.pso"
             water.parent.mkdir(parents=True)
@@ -141,7 +139,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
             encoding="utf-8",
         )
         BUILDER.build_managed_shader_packs(
-            REPO, cache, variants[1] if horizon else None, runtime, "a" * 64
+            REPO, cache, runtime, "a" * 64
         )
         return cache
 
@@ -166,24 +164,16 @@ class ShaderCachePackagingTests(unittest.TestCase):
         return root
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
-    def test_managed_archives_cover_se_vr_and_both_horizon_states(self) -> None:
+    def test_managed_archives_cover_se_and_vr(self) -> None:
         for runtime in ("SE", "VR"):
-            for horizon in (False, True):
-                with self.subTest(runtime=runtime, horizon=horizon), tempfile.TemporaryDirectory() as temporary:
-                    root = Path(temporary) / "runtime"
-                    cache = self._managed_cache(root, runtime, horizon=horizon)
-                    manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text(encoding="utf-8"))
-                    self.assertEqual(manifest["runtime"], runtime)
-                    self.assertEqual(manifest["optimizedRecordCount"], 3 if horizon else 2)
-                    self.assertEqual(
-                        manifest["compatibilityVariants"],
-                        ["default", "legacy-horizon-fix"] if horizon else ["default"],
-                    )
-                    archive = self._archive_cache(root)
-                    BUILDER.validate_cache_archive(
-                        archive, shutil.which("cmake"), runtime, "CSX 3.18-VR",
-                        horizon_variants=horizon,
-                    )
+            with self.subTest(runtime=runtime), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / "runtime"
+                cache = self._managed_cache(root, runtime)
+                manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
+                self.assertEqual(manifest["runtime"], runtime)
+                self.assertEqual(manifest["optimizedRecordCount"], 2)
+                self.assertEqual(manifest["compatibilityVariants"], ["default"])
+                BUILDER.validate_cache_archive(self._archive_cache(root), shutil.which("cmake"), runtime, "CSX 3.18-VR")
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
     def test_archive_rejects_mismatched_abi_and_invalid_manifest_shape(self) -> None:
@@ -204,59 +194,38 @@ class ShaderCachePackagingTests(unittest.TestCase):
                     )
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
-    def test_shipped_archive_requires_horizon_coverage(self) -> None:
+    def test_shipped_archive_uses_one_compile_variant(self) -> None:
+        self.assertEqual(BUILDER.cache_variants_for(BUILDER.SHIPPED_CACHE_PROFILE),
+                         (BUILDER.STANDARD_CACHE_VARIANT,))
         with tempfile.TemporaryDirectory() as temporary:
             workspace = Path(temporary)
             root = workspace / "runtime"
-            self._managed_cache(root, "VR", horizon=False)
-            with self.assertRaisesRegex(SystemExit, "missing required compatibility variants"):
-                BUILDER.prepare_cache_archive(
-                    root, workspace, "VR", "test", "CSX 3.18-VR", shutil.which("cmake")
-                )
+            self._managed_cache(root, "VR")
+            archive = BUILDER.prepare_cache_archive(root, workspace, "VR", "test", "CSX 3.18-VR", shutil.which("cmake"))
+            self.assertTrue(archive.is_file())
+
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
-    def test_standard_only_archive_option_preserves_default_rejection(self) -> None:
-        self.assertEqual(BUILDER.compile_variants_for(BUILDER.SHIPPED_CACHE_PROFILE, False),
-                         (BUILDER.STANDARD_CACHE_VARIANT,))
-        self.assertEqual(BUILDER.compile_variants_for(BUILDER.SHIPPED_CACHE_PROFILE), BUILDER.CACHE_VARIANTS)
-        for horizon in (False, True):
-            with self.subTest(horizon=horizon), tempfile.TemporaryDirectory() as temporary:
-                workspace = Path(temporary)
-                root = workspace / "runtime"
-                self._managed_cache(root, "VR", horizon=horizon)
-                if horizon:
-                    with self.assertRaisesRegex(SystemExit, "excluded Horizon Fix"):
-                        BUILDER.prepare_cache_archive(root, workspace, "VR", "standard", "CSX 3.18-VR",
-                                                      shutil.which("cmake"), include_horizon_fix=False)
-                else:
-                    archive = BUILDER.prepare_cache_archive(root, workspace, "VR", "standard", "CSX 3.18-VR",
-                                                            shutil.which("cmake"), include_horizon_fix=False)
-                    self.assertTrue(archive.is_file())
-                    with self.assertRaisesRegex(SystemExit, "missing required compatibility variants"):
-                        BUILDER.validate_cache_archive(archive, shutil.which("cmake"), "VR", "CSX 3.18-VR",
-                                                       horizon_variants=True)
-
-    @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
-    def test_archive_rejects_horizon_declaration_without_records(self) -> None:
+    def test_archive_rejects_unknown_compatibility_declaration(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "runtime"
-            cache = self._managed_cache(root, "VR", horizon=False)
+            cache = self._managed_cache(root, "VR")
             path = cache / BUILDER.PACK_MANIFEST_FILE_NAME
             manifest = json.loads(path.read_text(encoding="utf-8"))
-            manifest["compatibilityVariants"].append("legacy-horizon-fix")
+            manifest["compatibilityVariants"].append("unsupported-provider")
             path.write_text(json.dumps(manifest), encoding="utf-8")
-            with self.assertRaisesRegex(SystemExit, "coverage"):
+            with self.assertRaisesRegex(SystemExit, "unknown"):
                 BUILDER.validate_cache_archive(
                     self._archive_cache(root), shutil.which("cmake"), "VR", "CSX 3.18-VR",
-                    horizon_variants=True,
+
                 )
 
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required to inspect cache archives")
-    def test_archive_rejects_obsolete_separate_horizon_tree(self) -> None:
+    def test_archive_rejects_obsolete_separate_cache_tree(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "runtime"
             self._managed_cache(root, "VR")
-            extra = root / BUILDER.HORIZON_FIX_CACHE_DIRECTORY / "Info.ini"
+            extra = root / "ShaderCache-Obsolete" / "Info.ini"
             extra.parent.mkdir()
             extra.write_text("obsolete", encoding="utf-8")
             with self.assertRaisesRegex(SystemExit, "unexpected managed-cache files"):
@@ -270,7 +239,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
             for bytecode in (make_dxbc(stage=1), make_dxbc()[:-1]):
                 with self.subTest(runtime=runtime, bytecode=bytecode), tempfile.TemporaryDirectory() as temporary:
                     root = Path(temporary) / "runtime"
-                    cache = self._managed_cache(root, runtime, horizon=False)
+                    cache = self._managed_cache(root, runtime)
                     pack_manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text(encoding="utf-8"))
                     registrations = BUILDER.compatibility_variant_manifest(REPO)["default"]["registrations"]
                     records = [
@@ -304,7 +273,6 @@ class ShaderCachePackagingTests(unittest.TestCase):
             "HDR_OUTPUT",
             "EXTENDED_TRANSLUCENCY",
             "GRASS_COLLISION",
-            "HORIZON_FIX",
             "TERRAIN_BLENDING",
             "VOLUMETRIC_SHADOWS",
             "WETNESS_EFFECTS",
@@ -802,46 +770,38 @@ class ShaderCachePackagingTests(unittest.TestCase):
                         expected = ["REVERSE_Z=1" if source == "Utility.hlsl" else "REVERSE_Z="]
                     self.assertEqual(depth_defines, expected, (source, stage, entry))
 
-    def test_horizon_variants_layer_onto_the_shipped_profile(self) -> None:
+    def test_file_defines_layer_onto_the_shipped_profile(self) -> None:
         standard_config = BUILDER.apply_cache_profile_defines(
             copy.deepcopy(self._sample_shader_config()),
             BUILDER.SHIPPED_CACHE_PROFILE,
-            additional_excluded_defines=frozenset({"HORIZON_FIX"}),
+            additional_excluded_defines=frozenset({"EXAMPLE_FEATURE"}),
         )
         standard_names = self._all_define_names(standard_config)
         self.assertNotIn("WETNESS_EFFECTS", standard_names)
-        self.assertNotIn("HORIZON_FIX", standard_names)
+        self.assertNotIn("EXAMPLE_FEATURE", standard_names)
 
-        horizon_config = BUILDER.apply_cache_profile_defines(
+        overlay_config = BUILDER.apply_cache_profile_defines(
             copy.deepcopy(self._sample_shader_config()),
             BUILDER.SHIPPED_CACHE_PROFILE,
-            additional_excluded_defines=frozenset({"HORIZON_FIX"}),
-            additional_file_defines={"Water.hlsl": ("HORIZON_FIX",)},
+            additional_excluded_defines=frozenset({"EXAMPLE_FEATURE"}),
+            additional_file_defines={"Water.hlsl": ("EXAMPLE_FEATURE",)},
         )
         shaders = {
             shader["file"]: shader
-            for shader in horizon_config["shaders"]
+            for shader in overlay_config["shaders"]
         }
         self.assertNotIn(
-            "HORIZON_FIX",
+            "EXAMPLE_FEATURE",
             shaders["Lighting.hlsl"]["configs"]["PSHADER"]["common_defines"],
         )
         self.assertIn(
-            "HORIZON_FIX",
+            "EXAMPLE_FEATURE",
             shaders["Water.hlsl"]["configs"]["PSHADER"]["common_defines"],
         )
 
         self.assertEqual(
             BUILDER.cache_variants_for(BUILDER.SHIPPED_CACHE_PROFILE),
             (BUILDER.STANDARD_CACHE_VARIANT,),
-        )
-        self.assertEqual(
-            BUILDER.compile_variants_for(BUILDER.SHIPPED_CACHE_PROFILE),
-            BUILDER.CACHE_VARIANTS,
-        )
-        self.assertEqual(
-            BUILDER.CACHE_VARIANTS[0],
-            BUILDER.STANDARD_CACHE_VARIANT,
         )
         self.assertEqual(
             BUILDER.cache_variants_for(BUILDER.PATKA_CACHE_PROFILE),
@@ -884,80 +844,11 @@ class ShaderCachePackagingTests(unittest.TestCase):
             },
         )
 
-    def test_vr_horizon_variants_write_opposite_feature_states(self) -> None:
-        compile_states: list[str] = []
 
-        def record_manifest(*args, **kwargs) -> int:
-            compile_states.append(args[2])
-            return 0
 
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            features_dir = root / "stage" / "Features"
-            features_dir.mkdir(parents=True)
-            for feature_name in ("AdaptiveBrightness", "HorizonFix"):
-                (features_dir / f"{feature_name}.ini").write_text(
-                    "[Info]\nVersion = 1-2-3\n",
-                    encoding="utf-8",
-                )
-
-            for enabled in (False, True):
-                cache_dir = root / f"cache-{enabled}"
-                cache_dir.mkdir()
-                BUILDER.write_info_ini(
-                    cache_dir,
-                    root / "stage",
-                    REPO,
-                    "CSX 12.345-VR",
-                    "VR",
-                    BUILDER.SHIPPED_CACHE_PROFILE,
-                    "test-shader-abi",
-                    enabled_overrides={"HorizonFix": enabled},
-                )
-                states = BUILDER.read_feature_states(cache_dir)
-                self.assertIs(states["HorizonFix"], enabled)
-                self.assertTrue(states["AdaptiveBrightness"])
-                info = configparser.ConfigParser(interpolation=None)
-                info.read(cache_dir / BUILDER.INFO_FILE_NAME, encoding="utf-8-sig")
-                self.assertFalse(info.has_option("HorizonFix", "ShaderCacheABI"))
-                BUILDER.write_shader_cache_manifest(
-                    cache_dir, root / "stage", "VR", {}, record_manifest, "test-shader-abi", []
-                )
-
-        self.assertEqual(len(compile_states), 2)
-        self.assertEqual(compile_states[0], compile_states[1])
-        self.assertNotIn("FeatureShaderABI=HorizonFix:", compile_states[0])
-
-    def test_horizon_variant_delta_rejects_malformed_manifest(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            standard_cache = root / "standard"
-            horizon_cache = root / "horizon"
-            for cache_dir, blob in (
-                (standard_cache, b"standard"),
-                (horizon_cache, b"horizon"),
-            ):
-                water_dir = cache_dir / "Water"
-                water_dir.mkdir(parents=True)
-                (water_dir / "variant.pso").write_bytes(blob)
-                (cache_dir / BUILDER.MANIFEST_FILE_NAME).write_text(
-                    "{\"schemaVersion\": 1, \"entries\": []}",
-                    encoding="utf-8",
-                )
-
-            with self.assertRaises(SystemExit):
-                BUILDER.validate_horizon_variant_delta(
-                    standard_cache,
-                    horizon_cache,
-                    {"HorizonFix": False},
-                    {"HorizonFix": True},
-                    runtime="VR",
-                )
-
-    def test_se_distribution_profile_derives_horizon_contract(self) -> None:
+    def test_se_distribution_profile_excludes_only_feature_packages(self) -> None:
         profile = BUILDER.derive_distribution_profile(REPO)
-        self.assertEqual(profile.horizon_fix_define, "HORIZON_FIX")
-        self.assertNotIn("HorizonFix", profile.excluded_short_names)
+        self.assertNotIn("WaterHorizon", profile.excluded_short_names)
         self.assertIn("WetnessEffects", profile.excluded_short_names)
         self.assertIn("Wetness Effects", profile.excluded_packages)
         self.assertIn("WETNESS_EFFECTS", profile.excluded_defines)
@@ -973,7 +864,6 @@ class ShaderCachePackagingTests(unittest.TestCase):
                     "GrassCollision",
                     "HairSpecular",
                     "Skin",
-                    "HorizonFix",
                     "LinearLighting",
                     "PerformanceOverlay",
                     "RenderDoc",
@@ -995,7 +885,6 @@ class ShaderCachePackagingTests(unittest.TestCase):
                     "CS_SKIN",
                     "EXTENDED_TRANSLUCENCY",
                     "GRASS_COLLISION",
-                    "HORIZON_FIX",
                     "TERRAIN_BLENDING",
                     "VOLUMETRIC_SHADOWS",
                     "WETTERNESS",

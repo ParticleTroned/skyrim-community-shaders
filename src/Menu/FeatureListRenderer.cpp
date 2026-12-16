@@ -36,6 +36,7 @@
 #include "Features/TextureStreaming.h"
 #include "Features/UnifiedWater.h"
 #include "Features/VR.h"
+#include "Features/WaterHorizonRenderer.h"
 #include "Features/Wetterness.h"
 #include "Fonts.h"
 #include "Globals.h"
@@ -1346,9 +1347,11 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(Feature* feat)
 
 		// Render feature header with integrated action buttons
 		auto* water = &globals::features::unifiedWater;
-		std::array<std::pair<Feature*, json>, 2> editedSettings{
+		auto* horizon = &globals::features::waterHorizon;
+		std::array<std::pair<Feature*, json>, 3> editedSettings{
 			std::pair<Feature*, json>{ feat, {} },
-			std::pair<Feature*, json>{ feat == &globals::features::adaptiveBrightness && water->loaded ? water : nullptr, {} }
+			std::pair<Feature*, json>{ feat == &globals::features::adaptiveBrightness && water->loaded ? water : nullptr, {} },
+			std::pair<Feature*, json>{ feat == &globals::features::adaptiveBrightness && horizon->loaded ? horizon : nullptr, {} }
 		};
 		for (auto& [edited, before] : editedSettings)
 			if (edited)

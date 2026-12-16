@@ -123,7 +123,7 @@ class CheckpointTests(unittest.TestCase):
     def test_restarts_restore_completed_bytes_into_another_variant(self):
         self.store.save(self.inputs, self.source, ".pso", diagnostics="retained warning")
         restarted = Checkpoints(self.root / "state")
-        destination = self.root / "horizon" / "same.pso"
+        destination = self.root / "another-variant" / "same.pso"
         record = restarted.restore(self.inputs, destination, ".pso")
         self.assertEqual(destination.read_bytes(), bytecode())
         self.assertEqual(record["diagnostics"], "retained warning")
@@ -314,6 +314,7 @@ class WorkerBoundaryTests(unittest.TestCase):
                        {"runtimes": ["../VR"]}, {"runtimes": [False]},
                        {"depthModes": []}, {"depthModes": "on"}, {"depthModes": ["on", "on"]},
                        {"depthModes": [True]}, {"depthModes": ["automatic"]},
+                       {"includeHorizonFix": True}, {"includeHorizonFix": False},
                        {"includeHorizonFix": 1}, {"includeHorizonFix": "false"}, {"cacheProfile": None},
                        {"taskName": None}, {"taskName": []}):
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -367,7 +368,7 @@ class WorkerBoundaryTests(unittest.TestCase):
         builder = depth_fixtures.BUILDER
         output, state = Path(self.config["output"]), Path(self.config["state"])
         candidate = self.root / "candidate"
-        depth_fixtures.DepthVariantTests.loose(candidate / 'ShaderCache', False, False)
+        depth_fixtures.DepthVariantTests.loose(candidate / 'ShaderCache', False)
         for interruption in (".VR.publishing", ".VR.previous"):
             with self.subTest(interruption=interruption):
                 staging = output / interruption
@@ -438,17 +439,17 @@ class WorkerBoundaryTests(unittest.TestCase):
         archiver = self.root / "7z.exe"
         archiver.write_bytes(b"archiver")
         config = {**self.config, "runtimes": ["VR"], "depthModes": ["off", "on"],
-                  "includeHorizonFix": False, "package": {"sevenZip": str(archiver)}}
+                  "package": {"sevenZip": str(archiver)}}
         inputs = package_inputs(config)
         self.assertEqual(set(inputs["caches"]), {"VR"})
         for change in ({"runtimes": ["SE"]}, {"depthModes": ["off"]},
-                       {"includeHorizonFix": True}, {"cacheProfile": "patka"}):
+                       {"cacheProfile": "patka"}):
             with self.subTest(change=change):
                 self.assertNotEqual(package_inputs({**config, **change}), inputs)
 
     def test_descriptive_archive_names_remain_versioned_and_contained(self):
         package = {"version": "csx1.2.3", "sevenZip": self.config["fxc"],
-                   "pwsh": self.config["fxc"], "archiveName": "CSX_AIO-1.2.3-VR-BothReverseZ-NoHorizon.7z"}
+                   "pwsh": self.config["fxc"], "archiveName": "CSX_AIO-1.2.3-VR-BothReverseZ.7z"}
         self.assertEqual(validate_config({**self.config, "package": package})["package"], package)
         for name in ("../aio.7z", "C:/aio.7z", "CSX_AIO-1.2.4-VR.7z", "CSX_AIO-1.2.3-VR.zip",
                      "CSX_AIO-1.2.3-../escape.7z", "CSX_AIO-1.2.3-VR:stream.7z", None,
@@ -568,8 +569,8 @@ class WorkerBoundaryTests(unittest.TestCase):
                     (Path(kwargs["cwd"]) / "Core/dll").write_bytes(b"wrong extraction")
             return SimpleNamespace(returncode=0)
 
-        def validate(output, version, include_se_ae=True, include_horizon_fix=True, include_vr=True):
-            validations.append((output, version, include_se_ae, include_horizon_fix, include_vr))
+        def validate(output, version, include_se_ae=True, include_vr=True):
+            validations.append((output, version, include_se_ae, include_vr))
 
         fomod = SimpleNamespace(stage_package=stage, validate_staged_package=validate,
                                 selected_cache_variants=depth_fixtures.FOMOD.selected_cache_variants,
@@ -581,11 +582,11 @@ class WorkerBoundaryTests(unittest.TestCase):
             finish_package(config, fomod)
             self.assertEqual(len(stages), 1)
             for runtimes in (["VR"], ["SE"]):
-                scoped = {**config, "runtimes": runtimes, "includeHorizonFix": False, "depthModes": ["off", "on"]}
+                scoped = {**config, "runtimes": runtimes, "depthModes": ["off", "on"]}
                 finish_package(scoped, fomod)
                 self.assertEqual({path.name for path in stages[-1].iterdir()},
                                  {"Core", "fomod", "ShaderCache-VR" if runtimes == ["VR"] else "ShaderCache-SE-AE"})
-                self.assertEqual(validations[-1][2:], ("SE" in runtimes, False, "VR" in runtimes))
+                self.assertEqual(validations[-1][2:], ("SE" in runtimes, "VR" in runtimes))
                 finish_package(scoped, fomod)
             previous_stages = len(stages)
             (Path(config["core"]) / "dll").write_bytes(b"changed production")
@@ -602,7 +603,7 @@ class WorkerBoundaryTests(unittest.TestCase):
 
 class CacheSelectionTests(unittest.TestCase):
     def test_older_frozen_assembler_keeps_supported_runtime_selections(self):
-        def old_stage(core, se, vr, destination, version, *, include_se_ae=True, include_horizon_fix=True):
+        def old_stage(core, se, vr, destination, version, *, include_se_ae=True):
             pass
 
         fomod = SimpleNamespace(stage_package=old_stage)
@@ -615,11 +616,11 @@ class CacheSelectionTests(unittest.TestCase):
 
     def test_legacy_defaults_and_canonical_profile_validation(self):
         self.assertEqual(cache_selection({}), {"runtimes": ["SE", "VR"], "depthModes": ["off"],
-                                               "cacheProfile": "shipped", "includeHorizonFix": True})
-        config = {"repository": str(ROOT), "runtimes": ["VR"], "cacheProfile": "patka", "includeHorizonFix": False}
+                                               "cacheProfile": "shipped"})
+        config = {"repository": str(ROOT), "runtimes": ["VR"], "cacheProfile": "patka"}
         self.assertEqual(build_selection(config, depth_fixtures.BUILDER)["cacheProfile"], "patka")
         for change in ({"runtimes": ["unknown"]}, {"cacheProfile": "unknown"},
-                       {"runtimes": ["SE"]}, {"includeHorizonFix": True}):
+                       {"runtimes": ["SE"]}):
             with self.subTest(change=change), self.assertRaises((ValueError, SystemExit)):
                 build_selection({**config, **change}, depth_fixtures.BUILDER)
 
@@ -630,38 +631,37 @@ class CacheSelectionTests(unittest.TestCase):
             builder.shader_contract_identity(ROOT, builder.DEFAULT_SHADER_CONTRACT_FILES)))
         for runtime in ("SE", "VR"):
             for depths in (["off"], ["on"], ["on", "off"]):
-                for horizon in (False, True):
-                    with self.subTest(runtime=runtime, depths=depths, horizon=horizon), tempfile.TemporaryDirectory() as temporary:
-                        root = Path(temporary)
-                        selection = build_selection({"repository": str(ROOT), "runtimes": [runtime],
-                                                     "depthModes": depths, "includeHorizonFix": horizon}, builder)
-                        observed = []
+                with self.subTest(runtime=runtime, depths=depths), tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    selection = build_selection({"repository": str(ROOT), "runtimes": [runtime],
+                                                 "depthModes": depths}, builder)
+                    observed = []
 
-                        def compile_depth(*args, **kwargs):
-                            request = signature.bind(*args, **kwargs).arguments
-                            observed.append((request["runtime"], request["reverse_z_enabled"]))
-                            result = {}
-                            for variant in builder.compile_variants_for(request["profile"], request["include_horizon_fix"]):
-                                cache = root / runtime / (variant.directory + request["cache_suffix"])
-                                depth_fixtures.DepthVariantTests.loose(cache, request["reverse_z_enabled"], variant.horizon_fix_enabled)
-                                info = cache / builder.INFO_FILE_NAME
-                                info.write_text(info.read_text().replace(depth_fixtures.DepthVariantTests.ABI, abi))
-                                result[variant.name] = (cache, 4, 3, {"ReverseZ": True, "HorizonFix": variant.horizon_fix_enabled})
-                            return result
+                    def compile_depth(*args, **kwargs):
+                        request = signature.bind(*args, **kwargs).arguments
+                        observed.append((request["runtime"], request["reverse_z_enabled"]))
+                        result = {}
+                        for variant in builder.cache_variants_for(request["profile"]):
+                            cache = root / runtime / (variant.directory + request["cache_suffix"])
+                            depth_fixtures.DepthVariantTests.loose(cache, request["reverse_z_enabled"])
+                            info = cache / builder.INFO_FILE_NAME
+                            info.write_text(info.read_text().replace(depth_fixtures.DepthVariantTests.ABI, abi))
+                            result[variant.name] = (cache, 4, 3, {"ReverseZ": True})
+                        return result
 
-                        with patch.object(builder, "compile_runtime_depth", side_effect=compile_depth):
-                            result, counts, _ = builder.build_runtime(
-                                source_root=ROOT, stage=root, workspace=root, runtime=runtime,
-                                config_path=builder.configs_for(ROOT)[runtime], plugin_version="test",
-                                jobs=1, fxc="fxc", compiler=("compiler",), yaml=None, write_manifest=lambda: None,
-                                **runtime_build_options(selection, builder))
-                        self.assertEqual(set(observed), {(runtime, mode == "on") for mode in depths})
-                        self.assertEqual(len(counts), len(depths) * (2 if horizon else 1))
-                        validate_selected_cache(result, runtime, abi, selection, depth_fixtures.FOMOD)
-                        wrong = ["off", "on"] if len(depths) == 1 else ["off"]
-                        with self.assertRaises(ValueError):
-                            validate_selected_cache(result, runtime, abi,
-                                                    {**selection, "depthModes": wrong}, depth_fixtures.FOMOD)
+                    with patch.object(builder, "compile_runtime_depth", side_effect=compile_depth):
+                        result, counts, _ = builder.build_runtime(
+                            source_root=ROOT, stage=root, workspace=root, runtime=runtime,
+                            config_path=builder.configs_for(ROOT)[runtime], plugin_version="test",
+                            jobs=1, fxc="fxc", compiler=("compiler",), yaml=None, write_manifest=lambda: None,
+                            **runtime_build_options(selection, builder))
+                    self.assertEqual(set(observed), {(runtime, mode == "on") for mode in depths})
+                    self.assertEqual(len(counts), len(depths))
+                    validate_selected_cache(result, runtime, abi, selection, depth_fixtures.FOMOD)
+                    wrong = ["off", "on"] if len(depths) == 1 else ["off"]
+                    with self.assertRaises(ValueError):
+                        validate_selected_cache(result, runtime, abi,
+                                                {**selection, "depthModes": wrong}, depth_fixtures.FOMOD)
 
 
 

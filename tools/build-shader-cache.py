@@ -84,14 +84,6 @@ NORMALIZED_VARIANT_COUNT_KEY = "normalized_shader_variants"
 CSX_PLUGIN_VERSION_PATTERN = re.compile(
     r"^CSX (?P<version>[0-9]+\.[0-9]+(?:\.[0-9]+)?)-(?P<runtime>SE|VR)$"
 )
-HORIZON_FIX_SHORT_NAME = "HorizonFix"
-HORIZON_FIX_CACHE_DIRECTORY = f"{CACHE_DIRECTORY}-HorizonFix"
-HORIZON_FIX_SHADER_FILE = "Water.hlsl"
-HORIZON_FIX_SHADER_FAMILIES = {
-    HORIZON_FIX_SHADER_FILE: ("Water",),
-    "ISDepthOfField.hlsl": ("ISDepthOfField", "ISDepthOfFieldFogged", "ISDepthOfFieldMaskedFogged"),
-    "ISReflectionsRayTracing.hlsl": ("ReflectionsRayTracing",),
-}
 HIDDEN_FEATURE_PATTERN = re.compile(
     r"IsHiddenFromUserView[^\{]*\{\s*return\s+true\s*;",
     re.DOTALL,
@@ -203,26 +195,15 @@ class DistributionProfile:
     excluded_short_names: frozenset[str]
     excluded_packages: frozenset[str]
     excluded_defines: frozenset[str]
-    horizon_fix_define: str
 
 
 @dataclass(frozen=True)
 class CacheVariant:
     name: str
     directory: str
-    horizon_fix_enabled: bool
 
 
-STANDARD_CACHE_VARIANT = CacheVariant("standard", CACHE_DIRECTORY, False)
-HORIZON_FIX_CACHE_VARIANT = CacheVariant(
-    "horizon-fix",
-    HORIZON_FIX_CACHE_DIRECTORY,
-    True,
-)
-CACHE_VARIANTS = (
-    STANDARD_CACHE_VARIANT,
-    HORIZON_FIX_CACHE_VARIANT,
-)
+STANDARD_CACHE_VARIANT = CacheVariant("standard", CACHE_DIRECTORY)
 
 
 def compatibility_variant_manifest(source_root: Path) -> dict[str, dict[str, Any]]:
@@ -257,26 +238,18 @@ def compatibility_variant_manifest(source_root: Path) -> dict[str, dict[str, Any
                 raise SystemExit(f"duplicate compatibility identity {identity!r} in {variant['id']!r}")
             identities.add(identity)
         variants[variant["id"]] = variant
-    if "default" not in variants or "legacy-horizon-fix" not in variants:
-        raise SystemExit("compatibility manifest must define default and legacy-horizon-fix")
+    if "default" not in variants:
+        raise SystemExit("compatibility manifest must define default")
     return variants
 
 
-def horizon_shader_defines(variants: dict, define: str) -> dict[str, tuple[str, ...]]:
-    """Require every folded-water consumer in the offline compile contract."""
-    declared = variants["legacy-horizon-fix"]["shaderDefinesBySource"]
-    if set(declared) != set(HORIZON_FIX_SHADER_FAMILIES) or any(
-        values != [define] for values in declared.values()
-    ):
-        raise SystemExit("Horizon compatibility defines do not match its shader consumers")
-    return {source: tuple(values) for source, values in declared.items()}
-
-
-def compatibility_shader_source(relative: str) -> str:
-    """Resolve folded-water imagespace technique directories to their source."""
+def shader_source_for_cache_entry(relative: str) -> str:
+    """Resolve imagespace technique aliases used by scoped compatibility contracts."""
     family = relative.split("/", 1)[0]
-    return next((source for source, families in HORIZON_FIX_SHADER_FAMILIES.items()
-                 if family in families), f"{family}.hlsl")
+    aliases = {"ISDepthOfFieldFogged": "ISDepthOfField",
+               "ISDepthOfFieldMaskedFogged": "ISDepthOfField",
+               "ReflectionsRayTracing": "ISReflectionsRayTracing"}
+    return f"{aliases.get(family, family)}.hlsl"
 
 
 def normalize_shader_source(value: str, identity: str) -> str:
@@ -985,7 +958,7 @@ class PackagedCompatibilityInventory:
             for relative, contents in artifacts.items():
                 shared = contents.keys() & default[relative].keys()
                 task = self.standalone_inputs.get(relative)
-                source = task["source"] if task else compatibility_shader_source(relative)
+                source = task["source"] if task else shader_source_for_cache_entry(relative)
                 changes_defines = bool(self.variants[name].get("shaderDefinesBySource", {}).get(source))
                 if not changes_defines and not shared:
                     raise SystemExit(f"packaged cache compatibility records disagree on content coverage: {name}/{relative}")
@@ -1061,41 +1034,34 @@ def write_shader_pack(
 def build_managed_shader_packs(
     source_root: Path,
     standard_cache: Path,
-    horizon_cache: Path | None,
     runtime: str,
     shader_cache_abi: str,
     *,
-    depth_inputs: dict[str, tuple[Path, Path | None]] | None = None,
+    depth_inputs: dict[str, Path] | None = None,
 ) -> dict[str, int]:
     variants = compatibility_variant_manifest(source_root)
     records: dict[str, dict[str, Any]] = {}
     standalone_inputs: dict[str, dict] = {}
     variant_counts: dict[str, int] = {}
-    declared_variants = ["default", *(["legacy-horizon-fix"] if horizon_cache is not None else [])]
+    declared_variants = ["default"]
     inputs = []
     depth_coverage: dict[str, dict[str, set[str]]] = {}
     if depth_inputs is not None:
-        if not depth_inputs or not set(depth_inputs) <= {"off", "on"} or next(iter(depth_inputs.values())) != (standard_cache, horizon_cache):
+        if not depth_inputs or not set(depth_inputs) <= {"off", "on"} or next(iter(depth_inputs.values())) != standard_cache:
             raise SystemExit("invalid depth cache inputs or primary output")
-        for depth, (standard, horizon) in depth_inputs.items():
-            if (horizon is None) != (horizon_cache is None):
-                raise SystemExit("depth caches must cover the same Horizon Fix states")
+        for depth, standard in depth_inputs.items():
             suffix = f"-reverse-z-{depth}" if len(depth_inputs) > 1 else ""
-            inputs.append(("standard" + suffix, standard, False, depth))
-            if horizon is not None:
-                inputs.append(("horizon-fix" + suffix, horizon, True, depth))
+            inputs.append(("standard" + suffix, standard, depth))
             depth_coverage[depth] = {name: set() for name in declared_variants}
     else:
-        inputs.append(("standard", standard_cache, False, None))
-        if horizon_cache is not None:
-            inputs.append(("horizon-fix", horizon_cache, True, None))
+        inputs.append(("standard", standard_cache, None))
     parent = standard_cache.parent.resolve()
-    paths = [path.resolve() for _, path, _, _ in inputs]
+    paths = [path.resolve() for _, path, _ in inputs]
     if len(set(paths)) != len(paths) or any(path.parent != parent for path in paths):
         raise SystemExit("cache inputs must be distinct sibling staging directories")
-    if any(path.is_symlink() or getattr(path, "is_junction", lambda: False)() for _, path, _, _ in inputs):
+    if any(path.is_symlink() or getattr(path, "is_junction", lambda: False)() for _, path, _ in inputs):
         raise SystemExit("cache inputs must not be links or junctions")
-    for variant_name, cache_dir, horizon_enabled, depth in inputs:
+    for variant_name, cache_dir, depth in inputs:
         manifest = read_cache_manifest_entries(cache_dir, f"{runtime}/{variant_name}")
         variant_inputs = read_standalone_pack_inputs(cache_dir)
         for relative, task in variant_inputs.items():
@@ -1108,11 +1074,7 @@ def build_managed_shader_packs(
             content_contract = manifest.get(relative)
             if not isinstance(content_contract, str) or not re.fullmatch(r"[0-9a-f]{32}", content_contract):
                 raise SystemExit(f"{runtime}/{variant_name}: invalid content contract for {relative}")
-            registrations = (
-                variants["legacy-horizon-fix"]["registrations"]
-                if horizon_enabled
-                else variants["default"]["registrations"]
-            )
+            registrations = variants["default"]["registrations"]
             task = variant_inputs.get(relative)
             identity = shader_pack_record_identity(relative, content_contract, registrations, task["source"] if task else None)
             exact_key = identity["exactKey"]
@@ -1128,8 +1090,7 @@ def build_managed_shader_packs(
                 },
             )
             if depth is not None:
-                name = "legacy-horizon-fix" if horizon_enabled else "default"
-                depth_coverage[depth][name].add(sha256_hex(exact_key))
+                depth_coverage[depth]["default"].add(sha256_hex(exact_key))
             count += 1
         variant_counts[variant_name] = count
 
@@ -1204,7 +1165,7 @@ def build_managed_shader_packs(
         if not any(directory.iterdir()):
             directory.rmdir()
     (standard_cache / MANIFEST_FILE_NAME).unlink(missing_ok=True)
-    for _, cache_dir, _, _ in inputs:
+    for _, cache_dir, _ in inputs:
         if cache_dir != standard_cache:
             if cache_dir.resolve().parent != parent or cache_dir.is_symlink() or getattr(cache_dir, "is_junction", lambda: False)():
                 raise SystemExit("cache staging path changed before cleanup")
@@ -1223,7 +1184,7 @@ SHIPPED_CACHE_PROFILE = CacheProfile(
     name="shipped",
     display_name="Shipped",
     supported_runtimes=frozenset({"SE", "VR"}),
-    disabled_features=frozenset({"HorizonFix"}),
+    disabled_features=frozenset(),
     excluded_defines=BASE_EXCLUDED_DEFINES,
     global_defines=("UNIFIED_WATER",),
     file_defines={
@@ -1245,7 +1206,6 @@ PATKA_DISABLED_FEATURES = frozenset(
         "GrassCollision",
         "HairSpecular",
         "Skin",
-        "HorizonFix",
         "LinearLighting",
         "PerformanceOverlay",
         "RenderDoc",
@@ -1264,7 +1224,6 @@ PATKA_EXCLUDED_DEFINES = frozenset(
         "CS_SKIN",
         "EXTENDED_TRANSLUCENCY",
         "GRASS_COLLISION",
-        "HORIZON_FIX",
         "TERRAIN_BLENDING",
         "VOLUMETRIC_SHADOWS",
         "WETTERNESS",
@@ -1511,7 +1470,7 @@ def feature_contracts(source_root: Path) -> dict[str, FeatureContract]:
 
 
 def derive_distribution_profile(source_root: Path) -> DistributionProfile:
-    """Mirror AIO hidden-feature exclusion and derive Horizon Fix metadata."""
+    """Mirror AIO hidden-feature package exclusion."""
     packages = packaged_feature_directories(source_root)
     contracts = feature_contracts(source_root)
     headers_root = source_root / "src/Features"
@@ -1531,26 +1490,12 @@ def derive_distribution_profile(source_root: Path) -> DistributionProfile:
                 f"cannot derive the short name of hidden feature header {header}"
             )
         if short_name not in packages:
+            if re.search(r"HasFeaturePackage[^\{]*\{\s*return\s+false\s*;", contents):
+                continue
             raise SystemExit(
                 f"hidden feature {short_name} has no matching packaged feature"
             )
         hidden_short_names.add(short_name)
-
-    horizon_fix = contracts.get(HORIZON_FIX_SHORT_NAME)
-    if horizon_fix is None or not horizon_fix.shader_define:
-        raise SystemExit("cannot derive the Horizon Fix shader feature contract")
-    if HORIZON_FIX_SHORT_NAME in hidden_short_names:
-        raise SystemExit("Horizon Fix must remain in the AIO for cache selection")
-
-    water_source = source_root / "package/Shaders" / HORIZON_FIX_SHADER_FILE
-    try:
-        water_contents = water_source.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise SystemExit(f"cannot read Horizon Fix shader {water_source}: {exc}") from exc
-    if horizon_fix.shader_define not in water_contents:
-        raise SystemExit(
-            f"{water_source} does not consume {horizon_fix.shader_define}"
-        )
 
     missing_contracts = sorted(hidden_short_names - contracts.keys())
     if missing_contracts:
@@ -1568,7 +1513,6 @@ def derive_distribution_profile(source_root: Path) -> DistributionProfile:
             for short_name, contract in contracts.items()
             if short_name in hidden_short_names and contract.shader_define
         ) | frozenset(NON_SHIPPED_DEFINES),
-        horizon_fix_define=horizon_fix.shader_define,
     )
 
 
@@ -2981,16 +2925,7 @@ def publish_runtime_cache(candidate_root: Path, out_root: Path, runtime: str) ->
 
 
 def cache_variants_for(profile: CacheProfile) -> tuple[CacheVariant, ...]:
-    """Return the one managed install cache."""
-    return (STANDARD_CACHE_VARIANT,)
-
-
-def compile_variants_for(
-    profile: CacheProfile, include_horizon_fix: bool = True
-) -> tuple[CacheVariant, ...]:
-    """Return loose variants required as inputs to the managed pack."""
-    if include_horizon_fix and profile.name == SHIPPED_CACHE_PROFILE.name:
-        return CACHE_VARIANTS
+    """Return the cache inputs and install directories for the selected profile."""
     return (STANDARD_CACHE_VARIANT,)
 
 
@@ -3000,7 +2935,6 @@ def validate_cache_archive(
     runtime: str,
     plugin_version: str,
     *,
-    horizon_variants: bool | None = None,
     required_depth_modes: tuple[str, ...] = (),
     source_root: Path = REPO,
 ) -> None:
@@ -3128,19 +3062,13 @@ def validate_cache_archive(
                 pack_stats,
                 expected_shader_cache_abi=archived_shader_abi,
                 required_depth_modes=required_depth_modes,
-                required_compatibility_variants=(
-                    ("default", "legacy-horizon-fix")
-                    if horizon_variants
-                    else ("default",)
-                ),
+                required_compatibility_variants=("default",),
             )
         except SystemExit as exc:
             raise SystemExit(
                 f"packaged {runtime} cache pack manifest disagrees with its pack files: {exc}"
             ) from exc
         inventory.validate(pack_stats)
-        if horizon_variants is False and "legacy-horizon-fix" in pack_manifest["compatibilityVariants"]:
-            raise SystemExit("packaged cache contains excluded Horizon Fix records")
 
 
 def prepare_cache_archive(
@@ -3153,12 +3081,10 @@ def prepare_cache_archive(
     *,
     profile: CacheProfile = SHIPPED_CACHE_PROFILE,
     source_root: Path = REPO,
-    include_horizon_fix: bool = True,
     required_depth_modes: tuple[str, ...] = (),
 ) -> Path:
     """Create a validated candidate archive without changing published output."""
     variants = cache_variants_for(profile)
-    horizon_variants = HORIZON_FIX_CACHE_VARIANT in compile_variants_for(profile, include_horizon_fix)
     archive_name = f"ShaderCache-{runtime}-{safe_label(label)}.7z"
     temporary_archive = workspace / archive_name
     command = [
@@ -3187,7 +3113,6 @@ def prepare_cache_archive(
         cmake,
         runtime,
         plugin_version,
-        horizon_variants=horizon_variants,
         required_depth_modes=required_depth_modes,
         source_root=source_root,
     )
@@ -3213,70 +3138,6 @@ def publish_cache_archive(candidate: Path, out_root: Path, runtime: str) -> Path
     return archive_path
 
 
-def validate_horizon_variant_delta(
-    standard_cache: Path,
-    horizon_cache: Path,
-    standard_feature_states: dict[str, bool],
-    horizon_feature_states: dict[str, bool],
-    *,
-    runtime: str = "SE",
-) -> None:
-    """Allow only folded-water consumer artifacts to differ between variants."""
-    expected_horizon_states = dict(standard_feature_states)
-    expected_horizon_states[HORIZON_FIX_SHORT_NAME] = True
-    if standard_feature_states.get(HORIZON_FIX_SHORT_NAME) is not False:
-        raise SystemExit("standard cache must record Horizon Fix disabled")
-    if horizon_feature_states != expected_horizon_states:
-        raise SystemExit(
-            "Horizon Fix cache feature metadata differs outside HorizonFix/Enabled"
-        )
-
-    def cache_blobs(cache_dir: Path) -> dict[str, Path]:
-        return {
-            path.relative_to(cache_dir).as_posix(): path
-            for path in cache_blob_paths(cache_dir)
-        }
-
-    standard_blobs = cache_blobs(standard_cache)
-    horizon_blobs = cache_blobs(horizon_cache)
-    if standard_blobs.keys() != horizon_blobs.keys():
-        missing = sorted(standard_blobs.keys() - horizon_blobs.keys())
-        unexpected = sorted(horizon_blobs.keys() - standard_blobs.keys())
-        raise SystemExit(
-            "Horizon Fix cache changed the permutation inventory; "
-            f"missing={missing[:5]}, unexpected={unexpected[:5]}"
-        )
-
-    changed_blobs = {
-        relative_path
-        for relative_path, standard_path in standard_blobs.items()
-        if standard_path.read_bytes() != horizon_blobs[relative_path].read_bytes()
-    }
-    allowed_prefixes = tuple(f"{family}/" for families in HORIZON_FIX_SHADER_FAMILIES.values() for family in families)
-    unexpected_changes = sorted(
-        path for path in changed_blobs if not path.startswith(allowed_prefixes)
-    )
-    if unexpected_changes:
-        raise SystemExit(
-            "Horizon Fix altered unrelated shader blobs; first: "
-            + ", ".join(unexpected_changes[:5])
-        )
-    if not any(path.startswith("Water/") for path in changed_blobs):
-        raise SystemExit("Horizon Fix did not alter any compiled Water shader blobs")
-
-    for cache_dir in (standard_cache, horizon_cache):
-        manifest_entries = read_cache_manifest_entries(cache_dir, runtime)
-        if set(manifest_entries) != set(standard_blobs):
-            raise SystemExit(
-                f"Horizon variant manifest does not match its blobs: {cache_dir}"
-            )
-
-    print(
-        f"{runtime}: Horizon Fix variant changes {len(changed_blobs)} consumer blobs and "
-        "no unrelated shader blobs"
-    )
-
-
 def compile_runtime_depth(
     source_root: Path,
     stage: Path,
@@ -3292,43 +3153,23 @@ def compile_runtime_depth(
     profile: CacheProfile,
     shader_cache_abi: str,
     distribution_profile: DistributionProfile | None = None,
-    include_horizon_fix: bool = True,
     reverse_z_enabled: bool = False,
     cache_suffix: str = "",
 ) -> dict[str, tuple[Path, int, int, dict[str, bool]]]:
     runtime_root = workspace / runtime
-    variants = compile_variants_for(profile, include_horizon_fix)
-    compatibility_variants = compatibility_variant_manifest(source_root)
-    has_horizon_variant = HORIZON_FIX_CACHE_VARIANT in variants
-    if has_horizon_variant and distribution_profile is None:
-        raise SystemExit("shipped cache variants require the Horizon Fix contract")
-
+    variants = cache_variants_for(profile)
     build_results: dict[str, tuple[Path, int, int, dict[str, bool]]] = {}
     for variant in variants:
         cache_dir = runtime_root / (variant.directory + cache_suffix)
         cache_dir.mkdir(parents=True, exist_ok=True)
 
         additional_excluded_defines = frozenset()
-        additional_file_defines: dict[str, tuple[str, ...]] = {}
         excluded_features: frozenset[str] | None = None
-        enabled_overrides: dict[str, bool] = {}
         add_cross_modlist = False
-        if distribution_profile is not None:
-            additional_excluded_defines = frozenset(
-                {distribution_profile.horizon_fix_define}
-            )
-            enabled_overrides[HORIZON_FIX_SHORT_NAME] = bool(
-                variant.horizon_fix_enabled
-            )
-            if runtime == "SE":
-                additional_excluded_defines |= distribution_profile.excluded_defines
-                excluded_features = distribution_profile.excluded_short_names
-                add_cross_modlist = True
-            if variant.horizon_fix_enabled:
-                additional_file_defines = horizon_shader_defines(
-                    compatibility_variants, distribution_profile.horizon_fix_define
-                )
-
+        if distribution_profile is not None and runtime == "SE":
+            additional_excluded_defines = distribution_profile.excluded_defines
+            excluded_features = distribution_profile.excluded_short_names
+            add_cross_modlist = True
         section_count = write_info_ini(
             cache_dir,
             stage,
@@ -3338,7 +3179,6 @@ def compile_runtime_depth(
             profile,
             shader_cache_abi,
             excluded_features=excluded_features,
-            enabled_overrides=enabled_overrides,
         )
         feature_states = read_feature_states(cache_dir)
         if reverse_z_enabled and not feature_states.get("ReverseZ", False):
@@ -3351,7 +3191,6 @@ def compile_runtime_depth(
             feature_states=feature_states,
             reverse_z_enabled=reverse_z_enabled,
             additional_excluded_defines=additional_excluded_defines,
-            additional_file_defines=additional_file_defines,
             add_cross_modlist_variants=add_cross_modlist,
             source_root=source_root,
         )
@@ -3418,16 +3257,6 @@ def compile_runtime_depth(
             feature_states,
         )
 
-    if has_horizon_variant:
-        standard_cache, _, _, standard_states = build_results["standard"]
-        horizon_cache, _, _, horizon_states = build_results["horizon-fix"]
-        validate_horizon_variant_delta(
-            standard_cache,
-            horizon_cache,
-            standard_states,
-            horizon_states,
-            runtime=runtime,
-        )
     return build_results
 
 
@@ -3445,7 +3274,6 @@ def build_runtime(
     write_manifest: Callable[..., int],
     profile: CacheProfile,
     distribution_profile: DistributionProfile | None = None,
-    include_horizon_fix: bool = True,
     reverse_z_enabled: bool = False,
     both_depth_conventions: bool = False,
 ) -> tuple[Path, dict[str, int], int]:
@@ -3463,7 +3291,7 @@ def build_runtime(
         results = compile_runtime_depth(
             source_root, stage, workspace, runtime, config_path, plugin_version,
             jobs, fxc, compiler, yaml, write_manifest, profile, shader_cache_abi,
-            distribution_profile, include_horizon_fix, reverse,
+            distribution_profile, reverse,
             cache_suffix="-ReverseZ" if both_depth_conventions and reverse else "",
         )
         states = {name: result[3] for name, result in results.items()}
@@ -3473,7 +3301,7 @@ def build_runtime(
         global_states.update(shader_cache_global_state(result[0], runtime, shader_cache_abi) for result in results.values())
         if len(global_states) != 1:
             raise SystemExit("cache variants disagree on loaded feature shader ABI state")
-        depth_inputs[depth] = (results["standard"][0], results["horizon-fix"][0] if "horizon-fix" in results else None)
+        depth_inputs[depth] = results["standard"][0]
         section_counts.update(result[2] for result in results.values())
         blob_counts.update({
             (f"{name}-reverse-z-{depth}" if both_depth_conventions else name): result[1]
@@ -3482,8 +3310,8 @@ def build_runtime(
 
     if len(section_counts) != 1:
         raise SystemExit("shader-cache variants contain different feature counts")
-    standard_cache, horizon_cache = next(iter(depth_inputs.values()))
-    build_managed_shader_packs(source_root, standard_cache, horizon_cache, runtime, shader_cache_abi,
+    standard_cache = next(iter(depth_inputs.values()))
+    build_managed_shader_packs(source_root, standard_cache, runtime, shader_cache_abi,
                                depth_inputs=depth_inputs)
     return workspace / runtime, blob_counts, section_counts.pop()
 
@@ -3506,12 +3334,6 @@ def main() -> int:
             "VR profile for the main tester configuration."
         ),
     )
-    parser.add_argument(
-        "--include-horizon-fix",
-        action=argparse.BooleanOptionalAction,
-        default=True,
-        help="Include Horizon Fix compatibility cache records (default: included).",
-    )
     depth_options = parser.add_mutually_exclusive_group()
     depth_options.add_argument(
         "--reverse-z",
@@ -3522,7 +3344,7 @@ def main() -> int:
     depth_options.add_argument(
         "--both-depth-conventions",
         action="store_true",
-        help="Bundle Reverse Z off/on records in one cache, including each selected Horizon Fix state.",
+        help="Bundle Reverse Z off/on records in one cache.",
     )
     parser.add_argument(
         "--source-root",
@@ -3681,7 +3503,6 @@ def main() -> int:
                 write_manifest=write_manifest,
                 profile=profile,
                 distribution_profile=distribution_profile,
-                include_horizon_fix=args.include_horizon_fix,
                 reverse_z_enabled=args.reverse_z,
                 both_depth_conventions=args.both_depth_conventions,
             )
@@ -3697,7 +3518,6 @@ def main() -> int:
                     cmake,
                     profile=profile,
                     source_root=source_root,
-                    include_horizon_fix=args.include_horizon_fix,
                     required_depth_modes=("off", "on") if args.both_depth_conventions else ("on" if args.reverse_z else "off",),
                 )
             prepared.append(

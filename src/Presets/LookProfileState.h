@@ -159,5 +159,7 @@ namespace Presets
 			CopyFeatureProfileStateSection(target, source, feature);
 		if (FeatureSettingsScope::IsWaterSurfaceScope(feature, "UnifiedWater"))
 			CopyFeatureProfileStateSection(target, source, "UnifiedWater");
+		if (FeatureSettingsScope::IsWaterHorizonScope(feature, "WaterHorizon"))
+			CopyFeatureProfileStateSection(target, source, "WaterHorizon");
 	}
 }

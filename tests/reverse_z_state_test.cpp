@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <d3d11.h>
+#include <d3d11_3.h>
 #include <d3dcompiler.h>
 #include <format>
 #include <iostream>
@@ -2220,6 +2221,49 @@ float4 PS() : SV_Target { return 1; }
 		ID3D11DeviceContext_ClearState::thunk(context);
 	}
 
+	// Route real context calls through the extracted hooks, including calls made by RAII guards.
+	template <class Hook, size_t Slot>
+	struct ContextHookRoute
+	{
+		decltype(Hook::func) previous = Hook::func;
+		ContextHookRoute(void** table)
+		{
+			Hook::func = reinterpret_cast<decltype(Hook::func)>(table[Slot]);
+			table[Slot] = reinterpret_cast<void*>(Hook::thunk);
+		}
+		~ContextHookRoute() { Hook::func = previous; }
+	};
+
+	struct ManualContextHookRoutes
+	{
+		explicit ManualContextHookRoutes(ID3D11DeviceContext* context) : context(context), original(*reinterpret_cast<void***>(context))
+		{
+			winrt::check_hresult(context->QueryInterface(__uuidof(ID3D11DeviceContext4), version.put_void()));
+			std::copy_n(original, table.size(), table.begin());
+			routes.emplace(table.data());
+			*reinterpret_cast<void***>(context) = table.data();
+		}
+		~ManualContextHookRoutes() { *reinterpret_cast<void***>(context) = original; }
+		struct Routes
+		{
+			explicit Routes(void** table) : outputs(table), unordered(table), depth(table), raster(table), viewports(table), getDepth(table), getRaster(table), getViewports(table), clear(table) {}
+			ContextHookRoute<ID3D11DeviceContext_OMSetRenderTargets, 33> outputs;
+			ContextHookRoute<ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews, 34> unordered;
+			ContextHookRoute<ID3D11DeviceContext_OMSetDepthStencilState, 36> depth;
+			ContextHookRoute<ID3D11DeviceContext_RSSetState, 43> raster;
+			ContextHookRoute<ID3D11DeviceContext_RSSetViewports, 44> viewports;
+			ContextHookRoute<ID3D11DeviceContext_OMGetDepthStencilState, 92> getDepth;
+			ContextHookRoute<ID3D11DeviceContext_RSGetState, 94> getRaster;
+			ContextHookRoute<ID3D11DeviceContext_RSGetViewports, 95> getViewports;
+			ContextHookRoute<ID3D11DeviceContext_ClearState, 110> clear;
+		};
+		ID3D11DeviceContext* context;
+		void** original;
+		winrt::com_ptr<ID3D11DeviceContext4> version;
+		std::array<void*, 149> table{};
+		std::optional<Routes> routes;
+	};
+
 	void TestIsolatedContextState(ID3D11Device* device, ID3D11DeviceContext* context,
 		ID3D11DepthStencilState* depth, ID3D11RasterizerState* raster, bool vr)
 	{
@@ -2288,14 +2332,31 @@ float4 PS() : SV_Target { return 1; }
 		};
 		Util::captureDeviceContextState = CaptureReverseContextState;
 		{
+			ManualContextHookRoutes routes(context);
 			const RejectHeapAllocations rejectAllocations;
 			Util::ScopedManualDeviceContextState guard(context1.get());
-			ID3D11DeviceContext_ClearState::thunk(context);
+			context->ClearState();
 			{
 				Util::ScopedManualDeviceContextState nestedGuard(context1.get());
-				ID3D11DeviceContext_ClearState::thunk(context);
+				context->ClearState();
 			}
 		}
+		verify();
+		Util::UseManualDeviceContextState(true);
+		std::unique_ptr<Util::IsolatedDeviceContextState> manualState;
+		Require(Util::CreateIsolatedDeviceContextState(device, context, context1, manualState, "ReverseZStateTest::Manual"), "Manual state creation failed");
+		{
+			ManualContextHookRoutes routes(context);
+			for (unsigned repeat = 0; repeat < 2; ++repeat) {
+				const RejectHeapAllocations rejectAllocations;
+				Util::ScopedDeviceContextState guard(context1.get(), manualState.get());
+				context->OMSetRenderTargets(0, nullptr, view.get());
+				context->OMSetDepthStencilState(depth, 21);
+				context->RSSetState(raster);
+				context->RSSetViewports(1, &viewport);
+			}
+		}
+		Util::UseManualDeviceContextState(false);
 		verify();
 		{
 			const RejectHeapAllocations rejectAllocations;

@@ -5,17 +5,11 @@
 #include "Common/ReverseZ.hlsli"
 #include "Common/SharedData.hlsli"
 
-#if defined(HORIZON_FIX)
-#	include "Common/HorizonFix.hlsli"
-#endif
+#include "Common/WaterHorizonDepth.hlsli"
 
 namespace DepthOfField
 {
-#if defined(HORIZON_FIX)
-	static const float SkyDepth = HorizonFix::SkyDepthThreshold;
-#else
-	static const float SkyDepth = 0.999998987;
-#endif
+	static const float SkyDepth = WaterHorizonDepth::SkyDepthThreshold;
 }
 
 typedef VS_OUTPUT PS_INPUT;

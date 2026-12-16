@@ -16,7 +16,7 @@ struct GrassLighting;
 struct GrassOptimizations;
 struct Skin;
 struct HairSpecular;
-struct HorizonFix;
+struct WaterHorizonRenderer;
 struct IBL;
 struct LightLimitFix;
 struct LinearLighting;
@@ -88,7 +88,7 @@ namespace globals
 		extern GrassOptimizations grassOptimizations;
 		extern Skin skin;
 		extern HairSpecular hairSpecular;
-		extern HorizonFix horizonFix;
+		extern WaterHorizonRenderer waterHorizon;
 		extern IBL ibl;
 		extern LightLimitFix lightLimitFix;
 		extern LinearLighting linearLighting;

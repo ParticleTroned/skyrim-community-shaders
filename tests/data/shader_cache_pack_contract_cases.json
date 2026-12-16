@@ -154,7 +154,7 @@
         {
             "name": "missing-default-variant",
             "accepted": false,
-            "manifestOverrides": { "/compatibilityVariants": ["legacy-horizon-fix"] }
+            "manifestOverrides": { "/compatibilityVariants": ["example-provider"] }
         },
         {
             "name": "missing-fixed-file",

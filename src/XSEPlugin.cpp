@@ -17,7 +17,6 @@
 #include "Compatibility.h"
 #include "Deferred.h"
 #include "Diagnostics/SunReceiverTrace.h"
-#include "Features/HorizonFix.h"
 #include "Features/InteriorSun.h"
 #include "Features/LightLimitFix.h"
 #include "Features/RenderDoc.h"
@@ -274,47 +273,6 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 				Feature::ForEachLoadedFeature("PostPostLoad", [](Feature* feature) { feature->PostPostLoad(); });
 				Hooks::InstallMenuSharedDataFallback();
 				Util::EditorIDCache::Install(globals::features::truePBR.loaded);
-
-				// Temporary adapter for the existing Horizon Fix integration. Future
-				// external shader providers register their own identity through
-				// csx.shader.compatibility instead of requiring a CSX exception.
-				if (globals::features::horizonFix.loaded) {
-					const CSX::ShaderCompatibilityAPI::Scope001 scope{
-						.structSize = sizeof(CSX::ShaderCompatibilityAPI::Scope001),
-						.kind = CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily,
-						.value = "Water",
-					};
-					const CSX::ShaderCompatibilityAPI::Registration001 registration{
-						.structSize = sizeof(CSX::ShaderCompatibilityAPI::Registration001),
-						.identity = "legacy.horizonfix.water",
-						.owner = "CSX legacy adapter",
-						.displayVersion = "detected",
-						.contractMajor = 1,
-						.currentMinor = 0,
-						.minimumCompatibleMinor = 0,
-						.maximumCompatibleMinor = 0,
-						.resourceFingerprint = "",
-						.scopes = &scope,
-						.scopeCount = 1,
-					};
-					const auto result = CSX::Api::GetShaderCompatibilityRegistry().Register(registration);
-					if (result.status != CSX::ShaderCompatibilityAPI::Status::kSuccess)
-						logger::warn("Horizon Fix shader compatibility registration failed: {}", result.message);
-
-					const std::array imageScopes{
-						CSX::ShaderCompatibilityAPI::Scope001{ sizeof(CSX::ShaderCompatibilityAPI::Scope001), CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily, "ISDepthOfField" },
-						CSX::ShaderCompatibilityAPI::Scope001{ sizeof(CSX::ShaderCompatibilityAPI::Scope001), CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily, "ISDepthOfFieldFogged" },
-						CSX::ShaderCompatibilityAPI::Scope001{ sizeof(CSX::ShaderCompatibilityAPI::Scope001), CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily, "ISDepthOfFieldMaskedFogged" },
-						CSX::ShaderCompatibilityAPI::Scope001{ sizeof(CSX::ShaderCompatibilityAPI::Scope001), CSX::ShaderCompatibilityAPI::ScopeKind::kShaderFamily, "ReflectionsRayTracing" },
-					};
-					auto imageRegistration = registration;
-					imageRegistration.identity = "legacy.horizonfix.imagespace";
-					imageRegistration.scopes = imageScopes.data();
-					imageRegistration.scopeCount = static_cast<std::uint32_t>(imageScopes.size());
-					const auto imageResult = CSX::Api::GetShaderCompatibilityRegistry().Register(imageRegistration);
-					if (imageResult.status != CSX::ShaderCompatibilityAPI::Status::kSuccess)
-						logger::warn("Horizon Fix imagespace compatibility registration failed: {}", imageResult.message);
-				}
 
 				// Register scene settings event handler (Interior Only transitions)
 				SceneSettingsManager::MenuOpenCloseEventHandler::Register();

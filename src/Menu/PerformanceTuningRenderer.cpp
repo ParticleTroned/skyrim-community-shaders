@@ -30,6 +30,7 @@
 
 #include "CSEditor/EditorWindow.h"
 #include "Feature.h"
+#include "FeatureSettingsScope.h"
 #include "Features/PerformanceOverlay/ABTesting/ABTesting.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Features/PerformanceOverlay/ABTesting/ABComparisonRunner.h"
@@ -2501,8 +2502,9 @@ namespace
 
 	void RecordFeatureTimingEdit(Feature* feature)
 	{
-		if (globals::menu && globals::menu->IsEnabled &&
-			g_featureTimingFeedback.feature == feature && ImGui::GetCurrentContext())
+		if (globals::menu && globals::menu->IsEnabled && feature &&
+			g_featureTimingFeedback.feature && ImGui::GetCurrentContext() &&
+			FeatureSettingsScope::Includes(g_featureTimingFeedback.feature->GetName(), feature->GetName()))
 			g_featureTimingFeedback.feedback.Changed(ImGui::GetTime());
 	}
 

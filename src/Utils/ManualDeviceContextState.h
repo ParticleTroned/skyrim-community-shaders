@@ -10,6 +10,13 @@ namespace Util
 {
 	namespace detail
 	{
+		inline thread_local bool accessingPhysicalContextBindings = false;
+		struct PhysicalContextBindingScope
+		{
+			bool previous = std::exchange(accessingPhysicalContextBindings, true);
+			~PhysicalContextBindingScope() { accessingPhysicalContextBindings = previous; }
+		};
+
 		template <class T, size_t Count>
 		struct StateReferences
 		{
@@ -70,6 +77,9 @@ namespace Util
 		};
 	}
 
+	/** Snapshot reads and writes bypass logical depth and viewport mapping. */
+	inline bool IsAccessingPhysicalContextBindings() noexcept { return detail::accessingPhysicalContextBindings; }
+
 	/** Owns a complete binding snapshot for wrappers that cannot swap native context states. */
 	class ManualDeviceContextState
 	{
@@ -80,6 +90,7 @@ namespace Util
 
 		void Capture(ID3D11DeviceContext1* context)
 		{
+			const detail::PhysicalContextBindingScope physicalBindings;
 			Reset();
 			winrt::com_ptr<ID3D11Device> device;
 			context->GetDevice(device.put());
@@ -109,6 +120,7 @@ namespace Util
 
 		void Apply(ID3D11DeviceContext1* context) const
 		{
+			const detail::PhysicalContextBindingScope physicalBindings;
 			// Clear transient outputs before restoring inputs to avoid alias-driven unbinding.
 			context->ClearState();
 			if (!valid)

@@ -35,6 +35,7 @@
 #include "Features/Upscaling/NeuralRendering/CharacterCategoryFormat.h"
 #include "Features/Upscaling/NeuralRendering/CharacterRendering.h"
 #include "Features/VR.h"
+#include "Features/WaterHorizonRenderer.h"
 
 #include "Hooks.h"
 #include "Utils/D3D.h"
@@ -1250,6 +1251,7 @@ void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumula
 		(void)copiedDepth;
 #endif
 	}
+	globals::features::waterHorizon.PrepareDraw(This);
 };
 
 void Deferred::Hooks::BSCubeMapCamera_RenderCubemap::thunk(RE::NiAVObject* camera, int a2, bool a3, bool a4, bool a5)

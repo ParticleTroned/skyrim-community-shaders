@@ -1,4 +1,4 @@
-"""Regression coverage for combined depth and Horizon Fix cache packs."""
+"""Regression coverage for combined depth cache packs."""
 
 from __future__ import annotations
 
@@ -26,10 +26,10 @@ class DepthVariantTests(unittest.TestCase):
     ABI = "a" * 64
 
     @staticmethod
-    def loose(cache: Path, reverse: bool, horizon: bool) -> None:
+    def loose(cache: Path, reverse: bool) -> None:
         helper = f"Standalone/{'b' if reverse else 'a'}{'0' * 31}.cso"
         values = {
-            "Water/1.pso": f"water-{reverse}-{horizon}",
+            "Water/1.pso": f"water-{reverse}",
             "Lighting/4019.pso": f"pbr-detail-{reverse}",
             "Lighting/104019.pso": f"pbr-detail-alpha-{reverse}",
             helper: f"helper-{reverse}",
@@ -47,18 +47,15 @@ class DepthVariantTests(unittest.TestCase):
             "standaloneInputs": {helper: {"source": "Common/DepthPyramidBaseCS.hlsl", "profile": "cs_5_0"}},
         }), encoding="utf-8")
 
-    def pack(self, root: Path, *, horizon: bool = True) -> Path:
+    def pack(self, root: Path) -> Path:
         inputs = {}
         for reverse in (False, True):
             suffix = "-ReverseZ" if reverse else ""
             standard = root / (BUILDER.CACHE_DIRECTORY + suffix)
-            horizon_cache = root / (BUILDER.HORIZON_FIX_CACHE_DIRECTORY + suffix) if horizon else None
-            self.loose(standard, reverse, False)
-            if horizon_cache:
-                self.loose(horizon_cache, reverse, True)
-            inputs["on" if reverse else "off"] = (standard, horizon_cache)
-        standard, horizon_cache = inputs["off"]
-        BUILDER.build_managed_shader_packs(REPO, standard, horizon_cache, "VR", self.ABI, depth_inputs=inputs)
+            self.loose(standard, reverse)
+            inputs["on" if reverse else "off"] = standard
+        standard = inputs["off"]
+        BUILDER.build_managed_shader_packs(REPO, standard, "VR", self.ABI, depth_inputs=inputs)
         self.assertEqual({path.name for path in root.iterdir()}, {BUILDER.CACHE_DIRECTORY})
         return standard
 
@@ -74,25 +71,21 @@ class DepthVariantTests(unittest.TestCase):
         BUILDER.validate_pack_manifest_contract(manifest, "VR", stats, required_depth_modes=("off", "on"))
         inventory.validate(stats)
 
-    def test_combined_pack_and_fomod_admit_all_four_conditions(self) -> None:
-        for horizon in (False, True):
-            with self.subTest(horizon=horizon), tempfile.TemporaryDirectory() as temporary:
-                cache = self.pack(Path(temporary), horizon=horizon)
-                manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
-                self.assertEqual(manifest["optimizedRecordCount"], 10 if horizon else 8)
-                self.assertEqual(set(manifest["depthVariants"]), {"off", "on"})
-                for variants in manifest["depthVariants"].values():
-                    self.assertEqual(set(variants), {"default", "legacy-horizon-fix"} if horizon else {"default"})
-                    self.assertTrue(all(len(keys) == 4 for keys in variants.values()))
-                self.validate(cache, manifest)
-                FOMOD.validate_cache_source(cache, FOMOD.RUNTIME_VR, self.ABI, horizon)
-                if shutil.which("cmake"):
-                    archive_root = Path(temporary) / "archive"
-                    archive_root.mkdir()
-                    shutil.copytree(cache, archive_root / BUILDER.CACHE_DIRECTORY)
-                    archive = packaging.ShaderCachePackagingTests._archive_cache(archive_root)
-                    BUILDER.validate_cache_archive(archive, shutil.which("cmake"), "VR", "CSX 3.18-VR",
-                                                   horizon_variants=horizon, required_depth_modes=("off", "on"))
+    def test_combined_pack_and_fomod_admit_both_depths(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            cache = self.pack(Path(temporary))
+            manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
+            self.assertEqual(manifest["optimizedRecordCount"], 8)
+            self.assertEqual(set(manifest["depthVariants"]), {"off", "on"})
+            for variants in manifest["depthVariants"].values():
+                self.assertEqual(set(variants), {"default"})
+                self.assertTrue(all(len(keys) == 4 for keys in variants.values()))
+            self.validate(cache, manifest)
+            FOMOD.validate_cache_source(cache, FOMOD.RUNTIME_VR, self.ABI)
+            if shutil.which("cmake"):
+                archive = packaging.ShaderCachePackagingTests._archive_cache(Path(temporary))
+                BUILDER.validate_cache_archive(archive, shutil.which("cmake"), "VR", "CSX 3.18-VR",
+                                               required_depth_modes=("off", "on"))
 
     def test_missing_mislabeled_and_duplicate_depth_records_fail(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -101,10 +94,10 @@ class DepthVariantTests(unittest.TestCase):
             mutations = {
                 "missing-mode": lambda value: value["depthVariants"].pop("on"),
                 "missing-inventory": lambda value: value.pop("depthVariants"),
-                "missing-horizon": lambda value: value["depthVariants"]["on"].pop("legacy-horizon-fix"),
+                "missing-variant": lambda value: value["depthVariants"]["on"].pop("default"),
                 "unknown-record": lambda value: value["depthVariants"]["on"].update(default=["0" * 64]),
                 "same-depth-twice": lambda value: value["depthVariants"].update(on=copy.deepcopy(value["depthVariants"]["off"])),
-                "wrong-compatibility": lambda value: value["depthVariants"]["on"].update(default=value["depthVariants"]["on"]["legacy-horizon-fix"]),
+                "wrong-compatibility": lambda value: value["depthVariants"]["on"].update(unknown=value["depthVariants"]["on"]["default"]),
                 "duplicate-key": lambda value: value["depthVariants"]["on"]["default"].append(value["depthVariants"]["on"]["default"][0]),
                 "missing-key": lambda value: value["depthVariants"]["on"]["default"].pop(),
                 "bad-type": lambda value: value.update(depthVariants=[]),
@@ -122,8 +115,8 @@ class DepthVariantTests(unittest.TestCase):
                 FOMOD.validate_cache_source(cache, FOMOD.RUNTIME_VR, self.ABI)
 
     def test_builder_dispatches_each_depth_and_preserves_single_mode(self) -> None:
-        for both, reverse, horizon in ((True, False, True), (True, False, False), (False, True, True), (False, False, True)):
-            with self.subTest(both=both, reverse=reverse, horizon=horizon), tempfile.TemporaryDirectory() as temporary:
+        for both, reverse in ((True, False), (False, True), (False, False)):
+            with self.subTest(both=both, reverse=reverse), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 signature = inspect.signature(BUILDER.compile_runtime_depth)
                 calls = []
@@ -133,20 +126,20 @@ class DepthVariantTests(unittest.TestCase):
                     depth = request["reverse_z_enabled"]
                     calls.append(depth)
                     result = {}
-                    for variant in BUILDER.compile_variants_for(BUILDER.SHIPPED_CACHE_PROFILE, horizon):
+                    for variant in BUILDER.cache_variants_for(BUILDER.SHIPPED_CACHE_PROFILE):
                         cache = root / "VR" / (variant.directory + request["cache_suffix"])
-                        self.loose(cache, depth, variant.horizon_fix_enabled)
-                        result[variant.name] = (cache, 4, 3, {"ReverseZ": True, "HorizonFix": variant.horizon_fix_enabled})
+                        self.loose(cache, depth)
+                        result[variant.name] = (cache, 4, 3, {"ReverseZ": True})
                     return result
 
                 with mock.patch.object(BUILDER, "compile_runtime_depth", side_effect=compile_depth):
                     runtime_root, counts, sections = BUILDER.build_runtime(
                         REPO, root, root, "VR", REPO / ".github/configs/shader-validation-vr.yaml",
                         "test", 1, "fxc", ("compiler",), None, lambda: None, BUILDER.SHIPPED_CACHE_PROFILE,
-                        include_horizon_fix=horizon, reverse_z_enabled=reverse, both_depth_conventions=both,
+                        reverse_z_enabled=reverse, both_depth_conventions=both,
                     )
                 self.assertEqual(calls, [False, True] if both else [reverse])
-                self.assertEqual(len(counts), len(calls) * (2 if horizon else 1))
+                self.assertEqual(len(counts), len(calls))
                 self.assertEqual(sections, 3)
                 manifest = json.loads((runtime_root / BUILDER.CACHE_DIRECTORY / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
                 self.assertEqual(set(manifest["depthVariants"]), {"off", "on"} if both else {"on" if reverse else "off"})
@@ -157,6 +150,16 @@ class DepthVariantTests(unittest.TestCase):
                                      "--both-depth-conventions", flag], capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
             self.assertIn("not allowed with argument", result.stderr)
+
+    def test_cli_rejects_removed_compatibility_selections(self) -> None:
+        for flag in ("--include-horizon-fix", "--no-include-horizon-fix"):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temporary:
+                output = Path(temporary) / "cache"
+                result = subprocess.run([sys.executable, str(REPO / "tools/build-shader-cache.py"),
+                                         "--out", str(output), flag], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("unrecognized arguments", result.stderr)
+                self.assertFalse(output.exists())
 
     def test_depth_manifest_cannot_omit_a_seed_permutation(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -178,15 +181,13 @@ class DepthVariantTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "depth coverage.*baseline"):
                 FOMOD.validate_cache_source(cache, FOMOD.RUNTIME_VR, self.ABI)
 
-    def test_horizon_records_cannot_belong_to_both_depths(self) -> None:
+    def test_engine_records_cannot_belong_to_both_depths(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             cache = self.pack(Path(temporary))
             manifest = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
             off, on = (manifest["depthVariants"][depth] for depth in ("off", "on"))
-            off_water = set(off["legacy-horizon-fix"]) - set(off["default"])
-            self.assertEqual(len(off_water), 1)
-            on["legacy-horizon-fix"] = sorted(set(on["legacy-horizon-fix"]) | off_water)
-            with self.assertRaisesRegex(SystemExit, "unchanged engine compile identity"):
+            on["default"] = sorted(set(on["default"]) | set(off["default"]))
+            with self.assertRaises(SystemExit):
                 self.validate(cache, manifest)
 
     def test_depth_baseline_survives_runtime_append_and_compaction(self) -> None:
@@ -215,7 +216,7 @@ class DepthVariantTests(unittest.TestCase):
             results = []
             for reverse in (False, True):
                 cache = root / "VR" / ("ShaderCache-ReverseZ" if reverse else "ShaderCache")
-                self.loose(cache, reverse, False)
+                self.loose(cache, reverse)
                 with (cache / BUILDER.INFO_FILE_NAME).open("a", encoding="utf-8") as info:
                     info.write(f"[ReverseZ]\nEnabled = true\nShaderCacheABI = {int(reverse) + 1}\n")
                 results.append({"standard": (cache, 4, 1, {"ReverseZ": True})})
@@ -224,7 +225,7 @@ class DepthVariantTests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, "feature shader ABI"):
                     BUILDER.build_runtime(REPO, root, root, "VR", root / "config.yaml", "test", 1,
                                           "fxc", ("compiler",), None, lambda: None, BUILDER.SHIPPED_CACHE_PROFILE,
-                                          include_horizon_fix=False, both_depth_conventions=True)
+                                          both_depth_conventions=True)
                 pack.assert_not_called()
 
     def test_invalid_depth_inventory_does_not_write_packs(self) -> None:
@@ -232,11 +233,11 @@ class DepthVariantTests(unittest.TestCase):
             root = Path(temporary)
             standard, reverse = root / "ShaderCache", root / "ShaderCache-ReverseZ"
             for cache in (standard, reverse):
-                self.loose(cache, False, False)
+                self.loose(cache, False)
             with mock.patch.object(BUILDER, "write_shader_pack", wraps=BUILDER.write_shader_pack) as write:
                 with self.assertRaises(SystemExit):
-                    BUILDER.build_managed_shader_packs(REPO, standard, None, "VR", self.ABI,
-                                                       depth_inputs={"off": (standard, None), "on": (reverse, None)})
+                    BUILDER.build_managed_shader_packs(REPO, standard, "VR", self.ABI,
+                                                       depth_inputs={"off": standard, "on": reverse})
                 write.assert_not_called()
             for cache in (standard, reverse):
                 self.assertTrue((cache / "Lighting/4019.pso").exists())
@@ -257,14 +258,14 @@ class DepthVariantTests(unittest.TestCase):
     def test_conflicting_bytecode_preserves_loose_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            standard, horizon = root / "ShaderCache", root / "ShaderCache-HorizonFix"
-            self.loose(standard, False, False)
-            self.loose(horizon, False, True)
-            (horizon / "Lighting/4019.pso").write_bytes(make_dxbc(marker=b"conflict"))
+            standard, reverse = root / "ShaderCache", root / "ShaderCache-ReverseZ"
+            self.loose(standard, False)
+            self.loose(reverse, False)
+            (reverse / "Lighting/4019.pso").write_bytes(make_dxbc(marker=b"conflict"))
             with self.assertRaisesRegex(SystemExit, "identical pack identity has differing bytecode"):
-                BUILDER.build_managed_shader_packs(REPO, standard, horizon, "VR", self.ABI,
-                                                   depth_inputs={"off": (standard, horizon)})
-            for cache in (standard, horizon):
+                BUILDER.build_managed_shader_packs(REPO, standard, "VR", self.ABI,
+                                                   depth_inputs={"off": standard, "on": reverse})
+            for cache in (standard, reverse):
                 self.assertTrue((cache / BUILDER.MANIFEST_FILE_NAME).exists())
                 self.assertFalse((cache / BUILDER.PACK_MANIFEST_FILE_NAME).exists())
 
@@ -272,14 +273,14 @@ class DepthVariantTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             cache = root / "VR/ShaderCache"
-            self.loose(cache, False, False)
+            self.loose(cache, False)
             first = {"standard": (cache, 4, 3, {"ReverseZ": True})}
             with mock.patch.object(BUILDER, "compile_runtime_depth", side_effect=[first, SystemExit("compile failed")]), \
                     mock.patch.object(BUILDER, "build_managed_shader_packs") as pack:
                 with self.assertRaisesRegex(SystemExit, "compile failed"):
                     BUILDER.build_runtime(REPO, root, root, "VR", root / "config.yaml", "test", 1,
                                           "fxc", ("compiler",), None, lambda: None, BUILDER.SHIPPED_CACHE_PROFILE,
-                                          include_horizon_fix=False, both_depth_conventions=True)
+                                          both_depth_conventions=True)
                 pack.assert_not_called()
             self.assertTrue((cache / "Lighting/4019.pso").exists())
 
@@ -287,8 +288,8 @@ class DepthVariantTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             standard, reverse = root / "ShaderCache", root / "ShaderCache-ReverseZ"
-            self.loose(standard, False, False)
-            self.loose(reverse, True, False)
+            self.loose(standard, False)
+            self.loose(reverse, True)
             off = json.loads((standard / BUILDER.MANIFEST_FILE_NAME).read_text())
             on = json.loads((reverse / BUILDER.MANIFEST_FILE_NAME).read_text())
             off_helper, on_helper = next(iter(off["standaloneInputs"])), next(iter(on["standaloneInputs"]))
@@ -299,8 +300,8 @@ class DepthVariantTests(unittest.TestCase):
             on["standaloneInputs"] = off["standaloneInputs"]
             (reverse / BUILDER.MANIFEST_FILE_NAME).write_text(json.dumps(on))
             with self.assertRaisesRegex(SystemExit, "unchanged standalone compile identity"):
-                BUILDER.build_managed_shader_packs(REPO, standard, None, "VR", self.ABI,
-                                                   depth_inputs={"off": (standard, None), "on": (reverse, None)})
+                BUILDER.build_managed_shader_packs(REPO, standard, "VR", self.ABI,
+                                                   depth_inputs={"off": standard, "on": reverse})
 
 
 if __name__ == "__main__":

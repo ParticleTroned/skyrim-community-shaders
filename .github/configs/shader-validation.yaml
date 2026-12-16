@@ -211,7 +211,6 @@ file_common_defines:
             - CLOUD_SHADOWS
             - DYNAMIC_CUBEMAPS
             - FOG
-            - HORIZON_FIX
             - IBL
             - ISL
             - LIGHT_LIMIT_FIX
@@ -17495,7 +17494,6 @@ shaders:
                   - D3DCOMPILE_SKIP_OPTIMIZATION
                   - DYNAMIC_CUBEMAPS
                   - FOG
-                  - HORIZON_FIX
                   - IBL
                   - ISL
                   - LIGHT_LIMIT_FIX
@@ -20073,7 +20071,6 @@ shaders:
                   - D3DCOMPILE_SKIP_OPTIMIZATION
                   - DYNAMIC_CUBEMAPS
                   - FOG
-                  - HORIZON_FIX
                   - IBL
                   - ISL
                   - LIGHT_LIMIT_FIX

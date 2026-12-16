@@ -44,7 +44,19 @@ namespace RE { struct BSShader {
     } shaderType;
 }; }
 struct ShaderCache { FLAGS; TECHNIQUES; };
+namespace Util::CacheInvalidation {
+struct FeatureState {
+    std::string shortName, name;
+    bool loaded;
+    std::string version, define, shaderAbi;
+};
+}
 struct Feature {
+    std::string version;
+    std::string GetShortName() { return "test"; }
+    std::string GetDisplayName() { return "Test"; }
+    std::string_view GetShaderCacheAbiVersion() { return ""; }
+    virtual bool HasFeaturePackage() const { return true; }
     bool loaded = true, enabled = true;
     virtual bool HasShaderDefine(RE::BSShader::Type) { return enabled; }
     virtual std::string_view GetShaderDefineName() = 0;
@@ -63,15 +75,17 @@ namespace globals::features {
         bool HasShaderDefine(RE::BSShader::Type) override;
         bool IsActive() const { return activeThisBoot; }
     } reverseZ;
-    struct Horizon : Feature {
-        HORIZON_DEFINE
-        HORIZON_PREDICATE
-    } horizonFix;
+    struct Builtin : Feature {
+        BUILTIN_PACKAGE
+        bool HasShaderDefine(RE::BSShader::Type) override { return false; }
+        std::string_view GetShaderDefineName() override { return ""; }
+    } builtin;
 }
 std::vector<Feature*> Feature::GetFeatureList() {
     using namespace globals::features;
-    return { &unifiedWater, &reverseZ, &horizonFix };
+    return { &unifiedWater, &reverseZ, &builtin };
 }
+CACHE_FEATURE_STATES
 REVERSE_MACRO
 NORMALIZE
 void Warm(RE::BSShader* shader, uint32_t& vertex, uint32_t& pixel) {
@@ -94,13 +108,17 @@ bool Has(const std::array<D3D_SHADER_MACRO, 64>& macros, const char* name) {
 void Require(bool condition) { if (!condition) throw std::runtime_error("Water contract failed"); }
 int main(int argc, char**) {
     using namespace globals::features;
+    Require(builtin.loaded && GetCurrentFeatureStates().size() == 2);
+    builtin.loaded = false;
+    Require(GetCurrentFeatureStates().size() == 2);
+    builtin.loaded = true;
     constexpr uint32_t native = static_cast<uint32_t>(ShaderCache::WaterShaderFlags::NativeWater);
     constexpr uint32_t wading = static_cast<uint32_t>(ShaderCache::WaterShaderFlags::Wading);
     RE::BSShader water{RE::BSShader::Type::Water}, other{RE::BSShader::Type::Lighting};
     if (argc > 1) {
         uint32_t descriptor;
         bool pixelStage;
-        while (std::cin >> descriptor >> reverseZ.activeThisBoot >> unifiedWater.loaded >> unifiedWater.ready >> horizonFix.loaded >> pixelStage) {
+        while (std::cin >> descriptor >> reverseZ.activeThisBoot >> unifiedWater.loaded >> unifiedWater.ready >> pixelStage) {
             auto vertex = descriptor, pixel = descriptor;
             Normalize(vertex, pixel);
             Require((vertex & ~wading) == pixel);
@@ -116,9 +134,8 @@ int main(int argc, char**) {
         }
         return 0;
     }
-    for (bool reversed : {false, true}) for (bool horizon : {false, true}) {
+    for (bool reversed : {false, true}) {
         reverseZ.activeThisBoot = reversed;
-        horizonFix.loaded = horizon;
         for (uint32_t descriptor = 0; descriptor < native; ++descriptor) {
             unifiedWater.loaded = true;
             unifiedWater.ready = false;
@@ -135,7 +152,6 @@ int main(int argc, char**) {
             GetWaterShaderDefines(vertex, fallback);
             Require(!Has(fallback, "UNIFIED_WATER"));
             Require(Has(fallback, "REVERSE_Z") == reversed);
-            Require(Has(fallback, "HORIZON_FIX") == horizon);
             unifiedWater.ready = true;
             Normalize(vertex, pixel);
             Require((vertex & ~wading) == pixel && !(vertex & native));
@@ -144,7 +160,6 @@ int main(int argc, char**) {
             GetWaterShaderDefines(pending, delayed);
             Require(Has(ready, "UNIFIED_WATER") && !Has(delayed, "UNIFIED_WATER"));
             Require(Has(ready, "REVERSE_Z") == reversed);
-            Require(Has(ready, "HORIZON_FIX") == horizon);
             unifiedWater.loaded = false;
             GetWaterShaderDefines(vertex, ready);
             Require(!Has(ready, "UNIFIED_WATER") && !UseNativeWaterShaders(water));
@@ -164,13 +179,13 @@ int main(int argc, char**) {
         )
         driver = driver.replace("MACROS", block(cache, "static void GetWaterShaderDefines("))
         driver = driver.replace("NATIVE_SELECTION", block(hooks, "bool UseNativeWaterShaders("))
+        driver = driver.replace("CACHE_FEATURE_STATES", block(cache, "static std::vector<Util::CacheInvalidation::FeatureState> GetCurrentFeatureStates()"))
+        builtin = (ROOT / "src/Features/WaterHorizonRenderer.h").read_text(encoding="utf-8")
+        driver = driver.replace("BUILTIN_PACKAGE", block(builtin, "bool HasFeaturePackage()"))
         reverse = (ROOT / "src/Features/ReverseZ.cpp").read_text(encoding="utf-8")
-        for placeholder, feature in (("WATER_DEFINE", "UnifiedWater"), ("REVERSE_DEFINE", "ReverseZ"),
-                                     ("HORIZON_DEFINE", "HorizonFix")):
+        for placeholder, feature in (("WATER_DEFINE", "UnifiedWater"), ("REVERSE_DEFINE", "ReverseZ")):
             feature_header = (ROOT / f"src/Features/{feature}.h").read_text(encoding="utf-8")
             driver = driver.replace(placeholder, block(feature_header, "std::string_view GetShaderDefineName()"))
-        horizon_header = (ROOT / "src/Features/HorizonFix.h").read_text(encoding="utf-8")
-        driver = driver.replace("HORIZON_PREDICATE", block(horizon_header, "bool HasShaderDefine("))
         driver = driver.replace("REVERSE_MACRO", block(reverse, "bool ReverseZ::HasShaderDefine(").replace(
             "ReverseZ::", "globals::features::Reverse::"))
         temporary = tempfile.TemporaryDirectory(prefix="csx-water-contract-")
@@ -198,10 +213,10 @@ int main(int argc, char**) {
         from shader_cache_manifest import compile_task_defines
 
         builder = load_builder()
-        controlled = {"REVERSE_Z", "UNIFIED_WATER", "HORIZON_FIX"}
+        controlled = {"REVERSE_Z", "UNIFIED_WATER"}
         other_features = {contract.shader_define for contract in builder.feature_contracts(ROOT).values()
                           if contract.shader_define} - controlled
-        # Hold other features disabled so the matrix isolates these three contracts.
+        # Hold other features disabled so the matrix isolates these two contracts.
         profile = replace(builder.SHIPPED_CACHE_PROFILE, file_defines={},
                           excluded_defines=builder.SHIPPED_CACHE_PROFILE.excluded_defines | other_features)
         compared = 0
@@ -209,36 +224,34 @@ int main(int argc, char**) {
             for runtime, config_name in (("SE", "shader-validation.yaml"), ("VR", "shader-validation-vr.yaml")):
                 for reversed_depth in (False, True):
                     for unified in (False, True):
-                        for horizon in (False, True):
-                            with self.subTest(runtime=runtime, reversed=reversed_depth, unified=unified, horizon=horizon):
-                                filtered = builder.filter_profile_defines(
-                                    ROOT / ".github/configs" / config_name, Path(temporary) / "config.yaml", yaml,
-                                    replace(profile, global_defines=("UNIFIED_WATER",) if unified else ()),
-                                    feature_states={"ReverseZ": reversed_depth},
-                                    reverse_z_enabled=reversed_depth,
-                                    additional_excluded_defines=frozenset({"UNIFIED_WATER", "HORIZON_FIX"}),
-                                    additional_file_defines={"Water.hlsl": ("HORIZON_FIX",)} if horizon else {},
-                                )
-                                tasks = [task for task in parse_shader_configs(str(filtered)) if task[0] == "Water.hlsl"]
-                                self.assertTrue(tasks)
-                                requests = "".join(
-                                    f"{int(entry.rsplit(':', 1)[1], 16)} {int(reversed_depth)} {int(unified)} 1 {int(horizon)} {int(stage == 'PSHADER')}\n"
-                                    for _, stage, entry, _ in tasks)
-                                result = subprocess.run([str(self.executable), "macros"], input=requests,
-                                                        capture_output=True, text=True, timeout=30)
-                                self.assertEqual(result.returncode, 0, result.stderr)
-                                lines = result.stdout.splitlines()
-                                self.assertEqual(len(lines), len(tasks))
-                                for task, line in zip(tasks, lines):
-                                    source, stage, entry, _ = task
-                                    descriptor, *macros = line.split()
-                                    self.assertEqual(int(descriptor), int(entry.rsplit(':', 1)[1], 16), entry)
-                                    macros.append(stage + "=")
-                                    if runtime == "VR":
-                                        macros.append("VR=")
-                                    runtime_task = (source, stage, entry, macros)
-                                    self.assertEqual(compile_task_defines([runtime_task]), compile_task_defines([task]), entry)
-                                    compared += 1
+                        with self.subTest(runtime=runtime, reversed=reversed_depth, unified=unified):
+                            filtered = builder.filter_profile_defines(
+                                ROOT / ".github/configs" / config_name, Path(temporary) / "config.yaml", yaml,
+                                replace(profile, global_defines=("UNIFIED_WATER",) if unified else ()),
+                                feature_states={"ReverseZ": reversed_depth},
+                                reverse_z_enabled=reversed_depth,
+                                additional_excluded_defines=frozenset({"UNIFIED_WATER"}),
+                            )
+                            tasks = [task for task in parse_shader_configs(str(filtered)) if task[0] == "Water.hlsl"]
+                            self.assertTrue(tasks)
+                            requests = "".join(
+                                f"{int(entry.rsplit(':', 1)[1], 16)} {int(reversed_depth)} {int(unified)} 1 {int(stage == 'PSHADER')}\n"
+                                for _, stage, entry, _ in tasks)
+                            result = subprocess.run([str(self.executable), "macros"], input=requests,
+                                                    capture_output=True, text=True, timeout=30)
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            lines = result.stdout.splitlines()
+                            self.assertEqual(len(lines), len(tasks))
+                            for task, line in zip(tasks, lines):
+                                source, stage, entry, _ = task
+                                descriptor, *macros = line.split()
+                                self.assertEqual(int(descriptor), int(entry.rsplit(':', 1)[1], 16), entry)
+                                macros.append(stage + "=")
+                                if runtime == "VR":
+                                    macros.append("VR=")
+                                runtime_task = (source, stage, entry, macros)
+                                self.assertEqual(compile_task_defines([runtime_task]), compile_task_defines([task]), entry)
+                                compared += 1
         print(f"Water cache identity: {compared} runtime/builder macro arrays matched")
 
 

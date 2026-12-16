@@ -3,9 +3,9 @@
 The public CSX installer is one `CSX_AIO-*.7z` archive. It contains the
 production SE/AE/VR plugin, all shipped feature packages and the shader-cache
 FOMOD. DevBench and Tracy are disabled. The installer offers VR, SE/AE, or
-no prebuilt shader cache; both runtime caches contain standard and Horizon
-Fix Water, DOF and reflection variants. Bundling an integration does not bundle its companion
-plugin or remove hardware/runtime requirements.
+no prebuilt shader cache. Each runtime cache contains the selected Reverse Z
+depth conventions, with built-in Water Horizon support. Bundling an integration
+does not bundle its companion plugin or remove hardware/runtime requirements.
 
 `release-build.yaml` assembles and validates this final archive before
 attestation and publication. Staging requires a nonempty
@@ -73,6 +73,14 @@ Publishing the GitHub
 release triggers only the existing dry run, never a Nexus upload.
 
 ## Validate packaging
+
+For a local AIO installer without prebuilt caches, stage a verified
+production core with `tools/build-fomod-package.py --core <core>
+--output <new-stage> --version <version> --no-shader-cache`. This explicit
+mode retains DLL and build-manifest validation, rejects bundled caches,
+and installs the complete core without a cache selection page. Shaders
+compile locally on first use. It does not change the plugin's supported
+runtimes or the normal release installer defaults.
 
 The FidelityFX runtime component includes the binary redistribution licence
 and third-party notices from the same pinned AMD SDK revision as its DLLs.

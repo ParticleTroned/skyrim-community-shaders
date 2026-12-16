@@ -79,8 +79,8 @@ whose remaining compiler inputs disagree. Keep native material setup and
 uploaded runtime descriptors intact when changing compile-key masks, and
 verify identical stage bytecode, including signatures and bindings.
 
-Both bundled profiles target the default Reverse-Z renderer. Engine shaders
-use the feature factory's empty `REVERSE_Z` value, except Utility shaders,
+Both bundled profiles default to Reverse Z off. When explicitly enabled,
+engine shaders use the feature factory's empty `REVERSE_Z` value, except Utility shaders,
 which use `REVERSE_Z=1`. Standalone helpers also use `REVERSE_Z=1`; the VR
 inventory includes the native occluder and hidden-area-mask adapters. These values must match
 the runtime exactly. A different boot depth convention uses separate cache
@@ -144,13 +144,9 @@ require rebuilding both caches; desktop-only shader changes require rebuilding
 the SE/AE cache. The compatibility and recovery rules below apply to all three
 game runtimes.
 
-Every shipped SE/AE and VR build compiles standard and Horizon Fix inputs, then
-places both compatible Water, DOF and reflection variants in one managed `ShaderCache`. Runtime
-registration selects the matching consumer record; the installer no longer asks the
-user to choose a Horizon cache. The builder requires the loose inputs to have
-identical permutation inventories and rejects bytecode differences outside
-Water, DOF and reflection consumers before packing them. Named profiles compile one input variant into the
-same managed layout.
+Every shipped SE/AE and VR build compiles one input per selected depth
+convention into a managed `ShaderCache`. Built-in Water Horizon support is
+part of the core shader sources and requires no compatibility variant.
 
 Named tester profiles are opt-in. Omitting `--profile` always selects
 `shipped`; release workflows and existing maintainer commands therefore keep
@@ -165,18 +161,16 @@ distinct Utility macro value. A cache compiled for the opposite boot setting
 misses across most shader families and causes a large first-use compilation.
 
 Use `--both-depth-conventions` to bundle Reverse Z off and on in one managed
-cache. With the default shipped profile this compiles all four combinations of
-Reverse Z and Horizon Fix, including the True PBR + Detail Maps permutations
-and standalone shaders for each depth setting. For example:
+cache. With the default shipped profile this includes the True PBR + Detail
+Maps permutations and standalone shaders for each depth setting. For example:
 
 ```powershell
 & $cachePython tools/build-shader-cache.py --runtime VR --both-depth-conventions --package
 ```
 
 This option is mutually exclusive with `--reverse-z` and `--no-reverse-z`.
-It retains the selected profile's feature exclusions; `--no-include-horizon-fix`
-still limits coverage to Horizon Fix off. It runs the full compiler workload
-for each depth setting, increasing generation time and cache size. Runtime
+It retains the selected profile's feature exclusions and runs the full
+compiler workload for each depth setting, increasing generation time and cache size. Runtime
 selection continues to use the existing exact compile identities. Other
 feature inputs must match the installed configuration for a cache hit.
 
@@ -469,15 +463,15 @@ This compiles HLSL but does not build the C++ plugin. The builder:
 
 1. assembles the release shader tree in an isolated temporary directory;
 2. applies the selected cache profile (`shipped` by default);
-3. compiles standard and Horizon Fix inputs for each shipped runtime, and one
-   input for named profiles, with pinned hlslkit; repeats these inputs for both
+3. compiles one input for each selected runtime and profile with pinned
+   hlslkit; repeats the input for both
    depth settings when `--both-depth-conventions` is selected;
 4. remaps runtime ImageSpace directories;
 5. writes a temporary `Manifest.json` from source, recursive includes, global
    ABI, and enabled feature ABI contracts;
 6. writes `Info.ini` with provenance and explicit feature shader ABI values;
 7. validates metadata, every manifest entry, every blob, the `DXBC` signature,
-   and the bounded folded-water consumer delta between each runtime's inputs;
+   and the selected depth conventions' record coverage;
 8. writes optimized and developer A/B packs, verifies every SHA-256 committed
    record and generation, and removes the loose blobs and temporary manifest;
 9. packages each runtime's managed cache into a raw archive with no installer
@@ -614,9 +608,6 @@ It records the following features as disabled:
 -   Cloud Shadows, CS Editor, Extended Translucency, Grass Collision, Hair
     Specular, Linear Lighting, Performance Overlay, RenderDoc, Screenshot,
     Terrain Blending, Volumetric Shadows, Weather Picker, and Wetterness;
--   Horizon Fix, because the captured tester setup does not have its external
-    plugin active. Activating that plugin later intentionally invalidates this
-    profile and lets the runtime rebuild compatible entries.
 
 It keeps the optimized VR compile state, an empty custom Shader Defines value,
 Partial Precision off, the absent/default-off Avoid Flow Control setting, and
@@ -690,10 +681,7 @@ and applicable external compatibility requirements.
 
 Successful builder completion already proves:
 
--   both compile inputs of every shipped runtime have the same nonempty permutation
-    inventory;
--   only Water, DOF and reflection consumer blobs differ between each runtime's standard and Horizon Fix
-    variants;
+-   every shipped runtime has a nonempty permutation inventory;
 -   every requested single-cache named profile contains at least one compiled
     blob;
 -   every `.pso`, `.vso`, and `.cso` has a bounded DXBC container with a
@@ -714,14 +702,12 @@ Successful builder completion already proves:
 
 Raw archive and FOMOD validation also reconstruct each record's canonical
 identity and check the actual permutation coverage of every declared
-compatibility variant. Empty packs, declaration-only Horizon support, missing
-consumer counterparts, and inconsistent record metadata are rejected. Matching
+compatibility variant. Empty packs, unknown compatibility variants, and
+inconsistent record metadata are rejected. Matching
 installation-baseline metadata alone does not prove a usable release cache.
 Coverage uses records visible under the runtime's active/fallback generation
 rules. Every path must retain a shared content contract across variants unless
-that source has a declared compatibility define change. Horizon consumer records
-have distinct macro fingerprints, and at least one Water pair must have
-different bytecode. Additional contents may
+that source has a declared compatibility define change. Additional contents may
 coexist; each visible optimized record must still match a declared variant's
 canonical identity. Record metadata is compared byte for byte, as on an exact
 runtime hit.
@@ -729,10 +715,9 @@ runtime hit.
 New builds also record `depthVariants` membership in `PackManifest.json`.
 Archive and FOMOD validation check that every declared condition has its
 records, that both depth settings cover the same engine and standalone shader
-inventory, and that compile identities differ between depth settings for both
-Horizon states. Coverage must account for every original optimized record;
+inventory, and that compile identities differ between depth settings.
+Coverage must account for every original optimized record;
 later runtime appends may add records outside that immutable baseline.
-Each depth setting independently passes the Horizon compatibility checks.
 The builder also requires matching loaded feature ABI state across conditions.
 The merger rejects conflicting bytecode for an identical exact key and checks
 the complete matrix before writing packs. It only publishes after all requested
@@ -784,8 +769,8 @@ contract and rerun the supported builder.
 The standalone SE and VR archives are validated internal workflow artifacts,
 available to maintainers for manual installation. Public CSX releases attach
 only the complete AIO. Each internal cache archive contains a managed `ShaderCache`
-directory. Its optimized pack contains both the standard and Horizon-compatible
-consumer records; runtime compatibility registration selects the exact record.
+directory. Its optimized pack contains the selected depth conventions;
+runtime compile identity selects the exact record.
 
 For manual installation, copy the matching runtime's `ShaderCache` directory
 to `<Skyrim>\Data\ShaderCache`. Never merge the SE/AE and VR caches.
@@ -812,11 +797,7 @@ and registered compatibility requirements. The pack manifest's seed ABI is
 provenance; it does not discard the container merely because the DLL changed.
 An exact or overlapping-range-compatible record is reused. Only a missing or
 incompatible record is compiled locally and appended, while older versions
-remain available until compaction. Enabling or disabling Horizon Fix does not
-require reinstalling the cache because both compatible consumer records coexist.
-Restart the game after changing the companion plugin or CSX feature state so
-the frozen compatibility registry reflects it. The Horizon contract applies
-only when both the companion DLL and CSX compatibility feature are active.
+remain available until compaction.
 A partial or corrupt installed layout fails closed to source-only compilation
 without producing a legacy loose-cache tree beside the managed files.
 
@@ -847,9 +828,8 @@ pass `--no-include-se-ae` and omit `--se-cache`:
 
 Use an existing matching AIO Core and managed VR cache, and choose a new output
 directory. The command stages `Core`, `ShaderCache-VR`, and `fomod`; the
-installer offers **Skyrim VR** and **No prebuilt shader cache**. Both Horizon
-compatibility variants remain required inside the VR cache. It does not build or
-require an SE/AE cache and does not change the universal Core DLL.
+installer offers **Skyrim VR** and **No prebuilt shader cache**. It does not
+build or require an SE/AE cache and does not change the universal Core DLL.
 
 To generate that cache alone, use `tools/build-shader-cache.py --runtime VR`.
 For the normal two-runtime FOMOD, omit the exclusion flag (or pass
@@ -866,24 +846,6 @@ to build and package only the VR cache. This skips the SE/AE compilation job,
 archive download, and FOMOD payload. The workflow's existing tag and release
 publication rules still apply. Automatic tag/release runs always include
 both runtimes; manual runs include both by default.
-
-### Build an explicitly standard-only package
-
-For a requested package without Horizon Fix compatibility records, pass
-`--no-include-horizon-fix` to both `build-shader-cache.py` and
-`build-fomod-package.py`. Combine it with `--runtime VR` on the cache builder
-and `--no-include-se-ae` on the assembler for a VR-cache-only AIO.
-The cache builder compiles only standard permutations; the assembler rejects
-any supplied cache that still contains Horizon Fix records. Pack integrity,
-canonical record identities, runtime and ABI validation remain required.
-Installer descriptions reflect the selected coverage. Defaults and release
-workflows continue to require both Water compatibility variants.
-
-This option controls cache coverage only. AIO, core-package and deployment
-outputs always retain `Shaders/Features/HorizonFix.ini`, including when
-`HorizonFix` appears in `AIO_EXCLUDED_FEATURE_PACKAGES`. The integration
-activates only when the companion `HorizonFix.dll` is detected. With a
-standard-only cache, missing Horizon Fix permutations compile on demand.
 
 ## CI and release workflow
 
@@ -916,7 +878,7 @@ existing version behavior.
 
 Production explicitly disables DevBench and Tracy. The release build runs
 controller tests, shader validation and shader tests, builds both runtime
-caches with both Water compatibility variants, validates the FOMOD and
+caches for the selected depth conventions, validates the FOMOD and
 attaches the archives to the draft. Publishing the draft remains a separate
 release action. Local allocation/version validation is
 `python tests/csx_release_test.py`; packaging coverage remains in

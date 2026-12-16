@@ -119,7 +119,7 @@
             "src/Features/GrassPlacementSettings.h",
             "src/Features/HairSpecular.cpp",
             "src/Features/HairSpecular.h",
-            "src/Features/HorizonFix.h",
+            "src/Features/WaterHorizonRenderer.h",
             "src/Features/IBL.cpp",
             "src/Features/IBL.h",
             "src/Features/ImageSpaceTint.h",

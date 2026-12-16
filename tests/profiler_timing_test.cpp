@@ -44,7 +44,11 @@ namespace
 		const auto* balance = Find("AdaptiveBrightness");
 		Check(ibl && Matches("IBL::EnvDiffuseIBL", ibl->ownedRoot) && Matches("IBL::SkyDiffuseIBL", ibl->ownedRoot), "IBL page lost its existing GPU timers");
 		Check(balance && Matches("UnderwaterDepthOfField::InputFog", balance->ownedRoot), "DOF timer is not available on Adaptive Balance");
-		Check(!Find("CSUtility") && balance && std::string_view(balance->OwnedCoverage()).starts_with("DOF correction only"), "DOF ownership and coverage must follow Adaptive Balance");
+		Check(!Find("CSUtility") && balance && std::string_view(balance->OwnedCoverage()).starts_with("Underwater DOF correction"), "DOF ownership and coverage must follow Visuals");
+		Check(MatchesExclusiveOwned(*balance, "Water::Horizon") && MatchesExclusiveOwned(*balance, "Water::HorizonHaze") &&
+				  !MatchesExclusiveOwned(*balance, "Water::RenderWaterEffects"),
+			"Visuals must own its horizon passes without claiming native water cost");
+		Check(!Find("HorizonFix"), "removed external horizon feature retained a profiling view");
 		Check(!Find("Screenshot") && !Find("WeatherPicker") && !Find("Unknown"), "unprofiled utilities gained a view");
 		Check(!Matches("IBLExtra::Pass", "IBL") && !Matches("IBL::Pass", "") && Matches("Deferred::DeferredComposite", "Deferred::DeferredComposite"), "timer matching crosses namespace boundaries");
 		for (const auto feature : { "Wetterness", "InteriorSun" }) {

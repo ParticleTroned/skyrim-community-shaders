@@ -50,6 +50,10 @@ namespace Compatibility
 			"enable Show Detailed Lighting Controls, and adjust Spotlights and Linear Spotlights" },
 		{ L"NMN_DeformableTerrain.dll",
 			"Dynamic Terrain Deformation is not supported alongside CSX Terrain Blending" },
+		{ L"HorizonFix.dll",
+			"HorizonFix is superseded by CSX's built-in Water Horizon implementation. "
+			"Disable HorizonFix in your mod manager, then restart Skyrim. "
+			"Find the replacement controls under Visuals > Global > Water > Water Horizon" },
 		externalReverseZ
 	};
 

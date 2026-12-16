@@ -719,7 +719,13 @@ if(AIO_EXCLUDE_HIDDEN_FEATURE_PACKAGES)
             _hidden_feature_match
             "${_feature_header_contents}"
         )
-        if(_hidden_feature_match)
+        string(
+            REGEX MATCH
+                "HasFeaturePackage[^{]*\\{[ \t\r\n]*return[ \t\r\n]*false[ \t\r\n]*;"
+            _builtin_feature_match
+            "${_feature_header_contents}"
+        )
+        if(_hidden_feature_match AND NOT _builtin_feature_match)
             set(_hidden_feature_short_name "")
             string(
                 REGEX MATCH
@@ -796,15 +802,11 @@ if(_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE)
                 REMOVE_ITEM _UNMATCHED_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE
                 "${_feature_dir_name}"
             )
-            # The integration detects its companion plugin at runtime.
-            if(NOT _feature_dir_name STREQUAL "HorizonFix")
-                message(
-                    STATUS
-                    "Excluding feature from AIO/package outputs: ${_feature_dir_name}"
-                )
-                continue()
-            endif()
-            message(STATUS "Retaining required HorizonFix feature metadata")
+            message(
+                STATUS
+                "Excluding feature from AIO/package outputs: ${_feature_dir_name}"
+            )
+            continue()
         endif()
         list(APPEND _VISIBLE_FEATURE_PATHS "${_fpath}")
     endforeach()
@@ -1677,6 +1679,19 @@ if(BUILD_CONTROLLER_TESTS)
         _targets_before_controller_tests
         DIRECTORY
         PROPERTY BUILDSYSTEM_TARGETS
+    )
+
+    add_executable(water_horizon_draw_test tests/water_horizon_draw_test.cpp)
+    target_compile_features(water_horizon_draw_test PRIVATE cxx_std_20)
+    target_include_directories(water_horizon_draw_test PRIVATE src)
+    target_link_libraries(water_horizon_draw_test PRIVATE d3d11 d3dcompiler)
+    add_test(
+        NAME WaterHorizonDraw
+        COMMAND water_horizon_draw_test "${PROJECT_SOURCE_DIR}/package/Shaders"
+    )
+    set_tests_properties(
+        WaterHorizonDraw
+        PROPERTIES LABELS "ControllerTests;ShaderTests"
     )
 
     add_test(

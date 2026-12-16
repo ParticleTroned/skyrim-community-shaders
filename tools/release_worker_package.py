@@ -63,7 +63,6 @@ def finish_package(config: dict, fomod) -> Path:
     selection = inputs["selection"]
     include_se = "SE" in selection["runtimes"]
     include_vr = "VR" in selection["runtimes"]
-    include_horizon = selection["includeHorizonFix"]
     runtime_options = package_runtime_options(selection, fomod)
     variants = fomod.selected_cache_variants(**runtime_options)
     if completed_package(marker, archive, inputs):
@@ -74,7 +73,7 @@ def finish_package(config: dict, fomod) -> Path:
     stage = attempt / "fomod"
     fomod.stage_package(Path(config["core"]), output / "SE" if include_se else None,
                         output / "VR" if include_vr else None, stage, settings["version"],
-                        include_horizon_fix=include_horizon, **runtime_options)
+                        **runtime_options)
     expected = file_inventory(stage)
     if file_inventory(stage / "Core") != inputs["core"]:
         raise RuntimeError("Staged core differs from the preserved production core")
@@ -95,7 +94,7 @@ def finish_package(config: dict, fomod) -> Path:
     run([settings["pwsh"], "-NoProfile", "-File", str(Path(config["repository"]) / "tools/cmake.ps1"),
          "-E", "tar", "xf", str(pending)], cwd=extracted)
     fomod.validate_staged_package(extracted, settings["version"],
-                                  include_horizon_fix=include_horizon, **runtime_options)
+                                  **runtime_options)
     if file_inventory(extracted) != expected or package_inputs(config) != inputs:
         raise RuntimeError("Extracted AIO or build inputs differ from the validated package stage")
     receipt = {"inputs": inputs, "sha256": sha256_file(pending), "size": pending.stat().st_size}

@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from unittest import mock
 from pathlib import Path
 
 from dxbc_fixtures import make_dxbc
@@ -71,6 +72,14 @@ def apply_contract_case(base_manifest: dict, base_stats: dict, case: dict) -> tu
 def main() -> int:
     builder = load_builder()
     variants = builder.compatibility_variant_manifest(REPO)
+    variants["example-water"] = {
+        "id": "example-water",
+        "registrations": [{"identity": "example.water", "owner": "test", "displayVersion": "1",
+                           "contractMajor": 1, "currentMinor": 0, "minimumCompatibleMinor": 0,
+                           "maximumCompatibleMinor": 0, "resourceFingerprint": "",
+                           "scopes": [{"kind": "shader-family", "value": "Water"}]}],
+        "shaderDefinesBySource": {"Water.hlsl": ["EXAMPLE_WATER"]},
+    }
 
     def packaged_record(relative: str, content: str, variant: str, bytecode: bytes) -> dict:
         return {
@@ -79,8 +88,8 @@ def main() -> int:
         }
 
     standard_water = packaged_record("Water/1.pso", "1" * 32, "default", make_dxbc(marker=b"standard"))
-    horizon_water = packaged_record("Water/1.pso", "2" * 32, "legacy-horizon-fix", make_dxbc(marker=b"horizon"))
-    pair = [standard_water, horizon_water]
+    provider_water = packaged_record("Water/1.pso", "2" * 32, "example-water", make_dxbc(marker=b"provider"))
+    pair = [standard_water, provider_water]
     inventory_cases = (
         ("preserved-pair-after-append", 1, [
             *pair,
@@ -89,32 +98,33 @@ def main() -> int:
         ("unaffected-permutation", 1, [
             *pair,
             packaged_record("Water/2.pso", "1" * 32, "default", make_dxbc(marker=b"identical")),
-            packaged_record("Water/2.pso", "2" * 32, "legacy-horizon-fix", make_dxbc(marker=b"identical")),
+            packaged_record("Water/2.pso", "2" * 32, "example-water", make_dxbc(marker=b"identical")),
         ], 0, [], True),
         ("last-exact-record-wins", 1, [
-            *pair, {**horizon_water, "bytecode": standard_water["bytecode"]},
+            *pair, {**provider_water, "bytecode": standard_water["bytecode"]},
         ], 0, [], False),
         ("active-exact-record-wins", 2, pair, 1, [
-            {**horizon_water, "metadata": "invalid"},
+            {**provider_water, "metadata": "invalid"},
         ], True),
         ("obsolete-generation-ignored", 5, pair, 1, [
-            {**horizon_water, "exactKey": "obsolete", "metadata": "invalid"},
+            {**provider_water, "exactKey": "obsolete", "metadata": "invalid"},
         ], True),
         ("active-truncated-bytecode", 1, [
-            standard_water, {**horizon_water, "bytecode": horizon_water["bytecode"][:-1]},
+            standard_water, {**provider_water, "bytecode": provider_water["bytecode"][:-1]},
         ], 0, [], False),
         ("fallback-wrong-stage", 2, [standard_water], 1, [
-            {**horizon_water, "bytecode": make_dxbc(stage=1)},
+            {**provider_water, "bytecode": make_dxbc(stage=1)},
         ], False),
         ("replaced-malformed-bytecode", 1, [
-            {**horizon_water, "bytecode": b"DXBC-truncated"}, *pair,
+            {**provider_water, "bytecode": b"DXBC-truncated"}, *pair,
         ], 0, [], True),
         ("inactive-malformed-bytecode", 5, pair, 1, [
-            {**horizon_water, "bytecode": b"DXBC-truncated"},
+            {**provider_water, "bytecode": b"DXBC-truncated"},
         ], True),
     )
     for name, active_generation, active_records, fallback_generation, fallback_records, expected in inventory_cases:
-        inventory = builder.PackagedCompatibilityInventory(REPO, ["default", "legacy-horizon-fix"])
+        with mock.patch.object(builder, "compatibility_variant_manifest", return_value=variants):
+            inventory = builder.PackagedCompatibilityInventory(REPO, ["default", "example-water"])
         for file_name, entries in (("Optimized.A.csxpack", active_records), ("Optimized.B.csxpack", fallback_records)):
             inspect = inventory.inspector(file_name)
             for entry in entries:
@@ -143,7 +153,7 @@ def main() -> int:
     feature_registration = {
         **scoped_registration,
         "identity": "org.example.feature",
-        "scopes": [{"kind": "feature", "value": "HorizonFix"}],
+        "scopes": [{"kind": "feature", "value": "ExampleFeature"}],
     }
     for unsupported in (scoped_registration, feature_registration):
         try:
@@ -226,28 +236,19 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="csx-pack-builder-test-") as temporary:
         root = Path(temporary)
         standard = root / "ShaderCache"
-        horizon = root / "ShaderCache-HorizonFix"
         standard.mkdir()
-        horizon.mkdir()
         write_loose_cache(
             standard,
             {
                 "Water/1.pso": ("1" * 32, b"standard-water"),
                 "Lighting/2.pso": ("2" * 32, b"standard-lighting"),
+                "Water/2.pso": ("3" * 32, b"second-water"),
             },
         )
-        write_loose_cache(
-            horizon,
-            {
-                "Water/1.pso": ("3" * 32, b"horizon-water"),
-            },
-        )
-
         counts = builder.build_managed_shader_packs(
-            REPO, standard, horizon, "VR", "a" * 64
+            REPO, standard, "VR", "a" * 64
         )
-        assert counts == {"standard": 2, "horizon-fix": 1}
-        assert not horizon.exists()
+        assert counts == {"standard": 3}
         optimized_a = builder.validate_shader_pack(
             standard / "Optimized.A.csxpack", 1
         )
@@ -297,7 +298,6 @@ def main() -> int:
         assert not (standard / "Manifest.json").exists()
         assert manifest["compatibilityVariants"] == [
             "default",
-            "legacy-horizon-fix",
         ]
         assert manifest["shaderCacheABI"] == "a" * 64
         assert all(

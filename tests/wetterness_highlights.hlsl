@@ -243,3 +243,57 @@ RWStructuredBuffer<float4> Results : register(u0);
 	Results[id.x * 3 + 2] = float4(abs(actual.diffuse - expected.diffuse), state.enabled);
 }
 #endif
+
+#if defined(DYNAMIC_CUBEMAPS)
+WetnessLightingState CreateTestFilmLighting(WetnessSurfaceState wet, float3 normal, float3 view, float filmStrength)
+{
+	return CreateWetnessLightingState(wet.enabled != 0 && wet.lightingStrength > 1e-4,
+		wet.normal, normal,
+#	if defined(TRUE_PBR)
+		normal,
+#	endif
+		view, wet.roughnessSpecular, wet.lightingStrength, wet.filmHighlightReduction,
+		wet.directSpecularScale, wet.raindropRippleMask, 0, wet.normal, filmStrength,
+		wet.highlightReflectanceScale, wet.puddleSkyReflectionScale,
+		wet.postRainOverridePhase, wet.postRainPuddleReflectionOverrideScale, 1, true);
+}
+
+[numthreads(64, 1, 1)] void CheckRainFilmReflectionResponse(uint3 id : SV_DispatchThreadID) {
+	uint surface = id.x / 32;
+	float viewZ = lerp(0.02, 1.0, float(id.x % 32) / 31.0);
+	float3 normal = surface % 2 == 0 ? float3(0, 0, 1) : normalize(float3(1, 0, 1));
+	float3 view = float3(sqrt(1.0 - viewZ * viewZ), 0, viewZ);
+	PS_INPUT input = (PS_INPUT)0;
+	input.WorldPosition = float4(0, 0, 100, 1);
+	WetnessSurfaceState wet = CreateWetnessSurfaceState(input, normal, normal, float3(0, 0, 500), view,
+		-1000, surface % 4 < 2, 0,
+#	if !defined(SKIN) && !defined(HAIR)
+		float3(0.4, 0.35, 0.3), lerp(0.04, 1.0, float(surface / 4) / 7.0),
+#	endif
+		1.0, true);
+	WetnessLightingState actual = CreateTestFilmLighting(wet, normal, view, wet.rainFilmReflectionStrength);
+	WetnessLightingState reference = CreateTestFilmLighting(wet, normal, view, 0);
+	IndirectContext context = CreateIndirectLightingContext(normal, normal, view);
+	IndirectLobeWeights weights = (IndirectLobeWeights)1;
+	IndirectLobeWeights baseline = weights;
+	float3 reflected = GetWetnessIndirectReflectance(weights, context, actual.indirectLightState);
+	float3 original = GetWetnessIndirectReflectance(baseline, context, reference.indirectLightState);
+	// Model 8-bit reflectance quantization after the production deferred merge.
+	MaterialProperties material = (MaterialProperties)0;
+	material.Roughness = wet.roughnessSpecular;
+	float3 screenNormal = normal;
+	weights.specular *= 0.025;
+	baseline.specular *= 0.025;
+	ApplyWetnessDeferredOutput(weights, material, screenNormal, wet.rainCubemapSuppression,
+		wet.glossinessSpecular, reflected, wet.roughnessSpecular, normal, 0);
+	ApplyWetnessDeferredOutput(baseline, material, screenNormal, wet.rainCubemapSuppression,
+		wet.glossinessSpecular, original, wet.roughnessSpecular, normal, 0);
+	Results[id.x * 3] = float4(reflected.x, original.x, weights.diffuse.x, weights.specular.x);
+	Results[id.x * 3 + 1] = float4(wet.rainFilmReflectionStrength, wet.lightingStrength, wet.roughnessSpecular,
+		round(saturate(weights.specular.x) * 255) / 255);
+	Results[id.x * 3 + 2] = float4(
+		abs(actual.directLightState.params.wetnessFScale - reference.directLightState.params.wetnessFScale) +
+			abs(actual.directLightState.roughness - reference.directLightState.roughness),
+		round(saturate(baseline.specular.x) * 255) / 255, wet.rainFilmWeight, wet.enabled);
+}
+#endif

@@ -1634,7 +1634,7 @@ void Wetterness::DrawSettings()
 		ImGui::EndDisabled();
 		SanitizePersistentReflectionSettings(settings, modernWetIndirectSpecularScale, legacyWetIndirectSpecularScale);
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Baseline for puddle reflections and allowed wet indirect response. Rain suppresses most cubemap reflection on thin ground film, so this mainly affects puddles. Post-rain puddle controls adjust this baseline.");
+			ImGui::TextUnformatted("Shared reflection baseline for puddles and wet surfaces. Wetness Between Puddles controls the rain-film sheen separately when Preserve Wetness is enabled. Post-rain puddle controls adjust this baseline.");
 		}
 
 		drawUintCheckboxWithTooltip(
@@ -1781,7 +1781,7 @@ void Wetterness::DrawSettings()
 			SetRainFilmPercent(rainFilmPercent);
 		markPresetDirtyIfEdited();
 		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Strength of the rain coating between puddles. With Preserve Wetness enabled, 0% removes the rain film and its darkening; 100% gives full film for the current exposure and drying. Puddles and shoreline wetness remain independent. Saved Ground Wet-film values map directly to this percentage.");
+			ImGui::TextUnformatted("Strength of the rain coating between puddles. With Preserve Wetness enabled, 0% removes the rain film, its reflection and darkening; 100% gives full film with stronger environment sheen for the current exposure and drying. The reflection lift affects only rain film, leaving puddle interiors, shoreline-only wetness, skin and hair unchanged. Saved Ground Wet-film values map directly to this percentage.");
 		}
 
 		Util::Widgets::SliderFloat("Rain Reflection Balance", &rainReflectionBalance, RAIN_REFLECTION_BALANCE_MIN, RAIN_REFLECTION_BALANCE_MAX, "%.2f");

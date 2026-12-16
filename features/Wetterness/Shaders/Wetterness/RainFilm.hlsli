@@ -22,6 +22,14 @@ namespace Wetterness
 		return saturate(filmAmount / max(max(filmAmount, otherWetness), 1e-3)) * saturate(nonPuddleMask);
 	}
 
+	/** Lift only the rain film's share of indirect reflection before wet-lobe energy attenuation. */
+	float GetRainFilmReflectionScale(float wetnessStrength, float filmStrength)
+	{
+		const float fullFilmReflectionScale = 3.0;
+		float filmShare = saturate(filmStrength / max(wetnessStrength, 1e-3));
+		return lerp(1.0, fullFilmReflectionScale, filmShare);
+	}
+
 	/** The existing glare control changes peak compression, independently of coating roughness. */
 	float GetRainFilmHighlightReduction(float control, float filmWeight)
 	{

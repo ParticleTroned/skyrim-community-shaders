@@ -83,15 +83,20 @@ namespace
 		ComPtr<ID3D11ShaderResourceView> precipitationView;
 		ComPtr<ID3D11SamplerState> precipitationSampler;
 		UINT precipitationSlot = 0, samplerSlot = 0;
-		std::unique_ptr<ConstantBuffer> feature, inputs;
+		std::unique_ptr<ConstantBuffer> feature, inputs, materialConstants;
 
 		Fixture(ID3D11Device* device, bool vr, bool pbr, const char* entry = "main", bool reference = false, const char* material = nullptr,
 			const std::filesystem::path& sourceRoot = ".")
 		{
 			const bool surfaceChannels = std::strcmp(entry, "CheckSurfaceChannels") == 0;
 			const bool surfaceDirections = std::strcmp(entry, "CheckWetSurfaceDirections") == 0;
-			PackageIncludes includes(sourceRoot / "package/Shaders", sourceRoot / "features/Wetterness/Shaders", sourceRoot / "features/Skylighting/Shaders");
+			const bool filmReflection = std::strcmp(entry, "CheckRainFilmReflectionResponse") == 0;
+			PackageIncludes includes(sourceRoot / "package/Shaders", sourceRoot / "features/Wetterness/Shaders", sourceRoot / "features/Skylighting/Shaders", sourceRoot / "features/Dynamic Cubemaps/Shaders");
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "WETTERNESS", "1" } };
+			if (filmReflection) {
+				defines.push_back({ "DYNAMIC_CUBEMAPS", "1" });
+				defines.push_back({ "DEFERRED", "1" });
+			}
 			if (surfaceChannels)
 				defines.push_back({ "SKYLIGHTING", "1" });
 			if (reference)
@@ -116,7 +121,9 @@ namespace
 			Check(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, shader.GetAddressOf()));
 			Util::SetResourceName(shader.Get(), "WetternessTest::CS");
 			Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
-			if (std::strcmp(entry, "main") == 0 || std::strcmp(entry, "CheckRainFilmSurface") == 0 || surfaceChannels || surfaceDirections) {
+			if (filmReflection && pbr && !material)
+				materialConstants = std::make_unique<ConstantBuffer>(device, reflection.Get(), "PerMaterial");
+			if (std::strcmp(entry, "main") == 0 || std::strcmp(entry, "CheckRainFilmSurface") == 0 || surfaceChannels || surfaceDirections || filmReflection) {
 				feature = std::make_unique<ConstantBuffer>(device, reflection.Get(), "SharedData::FeatureData");
 				if (std::strcmp(entry, "main") == 0 || surfaceChannels || surfaceDirections)
 					inputs = std::make_unique<ConstantBuffer>(device, reflection.Get(), "TestInputs");
@@ -248,6 +255,8 @@ namespace
 		Samples Dispatch(ID3D11DeviceContext* context, UINT groups = 16)
 		{
 			context->ClearState();
+			if (materialConstants)
+				materialConstants->Bind(context);
 			if (feature) {
 				feature->Bind(context);
 				if (inputs)
@@ -587,6 +596,98 @@ namespace
 		std::cout << "PASS: rain-film direct/indirect reflectivity agreement VR=" << vr << " PBR=" << pbr << '\n';
 	}
 
+	void CheckRainFilmReflectionResponse(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr, const char* material = nullptr)
+	{
+		Fixture fixture(device, vr, pbr, "CheckRainFilmReflectionResponse", false, material);
+		auto run = [&](float percent, bool preserve = true, float wetness = 1.0f, float puddles = 0.0f,
+					   float shore = 0.0f, float shine = 0.3926823f, bool legacy = false, bool enabled = true, bool pbrHair = false) {
+			fixture.SetSurface(preserve, percent, 3.72f, wetness, wetness > 0 ? 1.0f : 0.0f, puddles, shore);
+			auto set = [&](const char* name, auto value) { fixture.feature->SetMember("SharedData::wetternessSettings", name, value); };
+			set("EnableWetnessEffects", unsigned(enabled));
+			set("EnableModernWetReflection", unsigned(!legacy));
+			set("EnableLegacyWetReflection", unsigned(legacy));
+			set("WetIndirectSpecularScale", shine);
+			set("EnableForwardReflectionBias", 1u);
+			set("EnableVanillaReflectionCompensation", 1u);
+			if (fixture.materialConstants)
+				fixture.materialConstants->SetVariable("PBRFlags", pbrHair ? 1u << 10 : 0u);
+			return fixture.Dispatch(context);
+		};
+		auto check = [&](const Samples& samples, bool unchanged) {
+			for (size_t i = 0; i < 1024; ++i) {
+				const auto& reflection = samples[i * 3];
+				for (float value : reflection)
+					Require(std::isfinite(value) && value >= 0 && value <= 1.00001f, "Film reflection escaped its energy bounds");
+				Require(reflection[0] + reflection[2] <= 1.00001f, "Film lift bypassed substrate energy attenuation");
+				Require(reflection[0] + 1e-6f >= reflection[1], "Film lift reduced the wet reflection");
+				Require(reflection[0] <= reflection[1] * 3.0f + 1e-6f, "Film reflection exceeded its maximum lift");
+				Require(samples[i * 3 + 2][0] == 0, "Film reflection lift changed direct lighting");
+				if (unchanged || samples[i * 3 + 1][0] == 0)
+					Require(reflection[0] == reflection[1] && samples[i * 3 + 1][3] == samples[i * 3 + 2][1],
+						"Film lift changed a surface without rain film");
+			}
+		};
+		Samples previous{};
+		for (float percent : { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f }) {
+			const auto samples = run(percent);
+			check(samples, material != nullptr);
+			for (size_t i = 0; i < 1024; ++i) {
+				if (material)
+					Require(samples[i * 3 + 1][0] == 0, "Character shading entered the ground-film reflection lift");
+				else
+					Require(samples[i * 3][0] + 1e-6f >= previous[i * 3][0], "Film slider reduced indirect sheen");
+				if (!material && percent > 0 && (i / 32) % 4 < 2) {
+					Require(samples[i * 3][0] > previous[i * 3][0], "Film slider stopped increasing reflection before 100 percent");
+					Require(samples[i * 3 + 1][3] >= previous[i * 3 + 1][3], "Deferred storage reversed the film slider response");
+				}
+			}
+			previous = samples;
+		}
+		if (!material) {
+			const size_t topDown = 31 * 3;
+			Require(Close(previous[topDown][0], previous[topDown][1] * 3), "Full rain film did not receive its calibrated reflection lift");
+			Require(previous[topDown + 1][3] >= previous[topDown + 2][1] + 2.0f / 255.0f,
+				"Full film lift disappeared in 8-bit deferred reflectance");
+		}
+		check(run(100, false), true);
+		check(run(100, true, 0), true);
+		check(run(0, true, 1, 0, 1), true);
+		check(run(100, true, 1, 0, 0, 0), true);
+		check(run(100, true, 1, 0, 0, 0.3926823f, false, false), true);
+		if (pbr && !material)
+			check(run(100, true, 1, 0, 0, 0.3926823f, false, true, true), true);
+		for (bool legacy : { false, true })
+			check(run(100, true, 1, 0, 0, 2, legacy), material != nullptr);
+		run(100);
+		fixture.feature->SetMember("SharedData::wetternessSettings", "EnableLegacyWetReflection", 1u);
+		check(fixture.Dispatch(context), material != nullptr);
+		fixture.feature->SetMember("SharedData::wetternessSettings", "EnableModernWetReflection", 0u);
+		fixture.feature->SetMember("SharedData::wetternessSettings", "EnableLegacyWetReflection", 0u);
+		const auto reflectionsDisabled = fixture.Dispatch(context);
+		check(reflectionsDisabled, true);
+		for (size_t i = 0; i < 1024; ++i)
+			Require(reflectionsDisabled[i * 3][0] == 0, "Film lift enabled a disabled reflection mode");
+		for (float wetness : { 0.0f, 1e-6f, 5e-5f, 1e-4f, 1e-3f, 0.01f, 0.25f, 0.5f, 1.0f }) {
+			for (float puddles : { 0.0f, 0.4f, 0.7f }) {
+				for (float shore : { 0.0f, 0.5f, 1.0f }) {
+					check(run(100, true, wetness, puddles, shore), material != nullptr);
+					fixture.feature->SetMember("SharedData::wetternessSettings", "Raining", 0.0f);
+					fixture.feature->SetMember("SharedData::wetternessSettings", "PackedPostRainControl", 1u << 30);
+					check(fixture.Dispatch(context), material != nullptr);
+				}
+			}
+		}
+		const auto puddlesOff = run(0, true, 1, 1);
+		const auto puddlesOn = run(100, true, 1, 1);
+		check(puddlesOn, material != nullptr);
+		if (!material)
+			for (size_t i = 0; i < 32 * 3; ++i)
+				for (size_t c = 0; c < 4; ++c)
+					Require(puddlesOn[i][c] == puddlesOff[i][c], "Film reflection slider changed puddle interiors");
+		std::cout << "PASS: film reflection slider, deferred storage, energy, drying, mixed wetness, disabled modes and exclusions VR=" << vr
+				  << " PBR=" << pbr << " material=" << (material ? material : "ground") << '\n';
+	}
+
 	void CheckCharacterScope(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
 	{
 		for (const char* material : { "SKIN", "HAIR" }) {
@@ -684,11 +785,15 @@ int main(int argc, char** argv)
 		CheckPuddleSlopes(device.Get(), context.Get());
 		for (bool vr : { false, true }) {
 			CheckCharacterScope(device.Get(), context.Get(), vr);
+			for (const char* material : { "SKIN", "HAIR" })
+				CheckRainFilmReflectionResponse(device.Get(), context.Get(), vr, false, material);
+			CheckRainFilmReflectionResponse(device.Get(), context.Get(), vr, true, "MODELSPACENORMALS");
 			CheckWetSurfaceDirections(device.Get(), context.Get(), vr);
 			for (bool pbr : { false, true }) {
 				CheckRainFilmSurface(device.Get(), context.Get(), vr, pbr);
 				CheckRainFilmHighlights(device.Get(), context.Get(), vr, pbr);
 				CheckRainFilmReflectivity(device.Get(), context.Get(), vr, pbr);
+				CheckRainFilmReflectionResponse(device.Get(), context.Get(), vr, pbr);
 			}
 		}
 		CheckWetnessPixelShaders();

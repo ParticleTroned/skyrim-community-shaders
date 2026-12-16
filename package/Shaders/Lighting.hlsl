@@ -1215,6 +1215,7 @@ struct WetnessSurfaceState
 	float lightingStrength;
 	float filmHighlightReduction;
 	float rainFilmWeight;
+	float rainFilmReflectionStrength;
 	float3 normal;
 	float glossinessSpecular;
 	float highlightReflectanceScale;
@@ -1282,6 +1283,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 	float wetnessLightingStrength = 0.0;
 	float filmHighlightReduction = 0.0;
 	float rainFilmWeight = 0.0;
+	float rainFilmReflectionStrength = 0.0;
 	float shoreHeightDelta = input.WorldPosition.z - waterHeight;
 	const bool wetSurfaceAllowed = shoreHeightDelta > 0.5;
 	// Keep puddle spawning farther away from the waterline than generic wet film.
@@ -1858,6 +1860,13 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		wetnessLightingStrength = saturate(1.0 - waterRoughnessSpecular);
 #		if !defined(SKIN) && !defined(HAIR)
 		if (rainFilmWeight > 0.0) {
+#			if !defined(SKINNED)
+			// Skinned PBR materials can use generic techniques without SKIN or HAIR defines.
+			rainFilmReflectionStrength = wetFilmSpecularNonPuddle * rainFilmWeight;
+#				if defined(TRUE_PBR)
+			rainFilmReflectionStrength *= (PBRFlags & PBR::Flags::HairMarschner) == 0 ? 1.0 : 0.0;
+#				endif
+#			endif
 			waterRoughnessSpecular = lerp(waterRoughnessSpecular,
 				Wetterness::GetRainFilmRoughness(surfaceRoughness, wetFilmFloorScale), rainFilmWeight);
 			wetnessLightingStrength = lerp(wetnessLightingStrength, saturate(wetnessGlossinessSpecular), rainFilmWeight);
@@ -1872,6 +1881,7 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 	state.lightingStrength = wetnessLightingStrength;
 	state.filmHighlightReduction = filmHighlightReduction;
 	state.rainFilmWeight = rainFilmWeight;
+	state.rainFilmReflectionStrength = rainFilmReflectionStrength;
 	state.normal = wetnessNormal;
 	state.glossinessSpecular = wetnessGlossinessSpecular;
 	state.highlightReflectanceScale = wetHighlightReflectanceScale;
@@ -2079,6 +2089,7 @@ WetnessIndirectLightState CreateWetnessIndirectLightState(
 	float waterRoughnessSpecular,
 	float wetnessStrength,
 	float filmHighlightReduction,
+	float rainFilmReflectionStrength,
 	WetReflectionParams wetReflectionParams,
 	float wetHighlightReflectanceScale,
 	float wetPuddleSkyReflectionScale)
@@ -2105,6 +2116,7 @@ WetnessIndirectLightState CreateWetnessIndirectLightState(
 		return state;
 	}
 
+	state.reflectionParams.effectiveScale *= Wetterness::GetRainFilmReflectionScale(wetnessStrength, rainFilmReflectionStrength);
 	state.enabled = 1.0;
 	return state;
 }
@@ -2134,6 +2146,7 @@ WetnessLightingState CreateWetnessLightingState(
 	float pointLightDarkness,
 #		if defined(DYNAMIC_CUBEMAPS)
 	float3 wetIndirectNormal,
+	float rainFilmReflectionStrength,
 	float wetHighlightReflectanceScale,
 	float wetPuddleSkyReflectionScale,
 #		endif
@@ -2166,6 +2179,7 @@ WetnessLightingState CreateWetnessLightingState(
 			waterRoughnessSpecular,
 			wetnessStrength,
 			filmHighlightReduction,
+			rainFilmReflectionStrength,
 			wetReflectionParams,
 			wetHighlightReflectanceScale,
 			wetPuddleSkyReflectionScale);
@@ -4219,6 +4233,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		wetPointLightDarkness,
 #		if defined(DYNAMIC_CUBEMAPS)
 		wetIndirectNormal,
+		wetnessSurface.rainFilmReflectionStrength,
 		wetHighlightReflectanceScale,
 		wetPuddleSkyReflectionScale,
 #		endif

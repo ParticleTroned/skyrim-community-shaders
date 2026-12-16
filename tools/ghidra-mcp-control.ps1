@@ -234,6 +234,7 @@ function Test-GhidrAssistEndpoint {
                     Accept = "application/json, text/event-stream"
                     "Content-Type" = "application/json"
                     "Mcp-Session-Id" = $sessionId
+                    "MCP-Protocol-Version" = [string] $json.result.protocolVersion
                 }
                 Invoke-WebRequest `
                     -UseBasicParsing `
@@ -242,12 +243,28 @@ function Test-GhidrAssistEndpoint {
                     -Headers $sessionHeaders `
                     -Body '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' `
                     -TimeoutSec 3 | Out-Null
+                $catalogResponse = Invoke-WebRequest `
+                    -UseBasicParsing `
+                    -Method Post `
+                    -Uri $endpoint `
+                    -Headers $sessionHeaders `
+                    -Body '{"jsonrpc":"2.0","id":"program-tool","method":"tools/list","params":{}}' `
+                    -TimeoutSec 10
+                $catalog = Get-McpResponseJson -Content $catalogResponse.Content
+                $toolNames = @($catalog.result.tools | ForEach-Object name)
+                $programListTool = if ('list_open_programs' -in $toolNames) {
+                    'list_open_programs'
+                } elseif ('list_binaries' -in $toolNames) {
+                    'list_binaries'
+                } else {
+                    throw 'The MCP catalog exposes no supported program-list tool.'
+                }
                 $callBody = @{
                     jsonrpc = "2.0"
                     id = [DateTime]::UtcNow.Ticks
                     method = "tools/call"
                     params = @{
-                        name = "list_binaries"
+                        name = $programListTool
                         arguments = @{}
                     }
                 } | ConvertTo-Json -Depth 10 -Compress
@@ -261,7 +278,7 @@ function Test-GhidrAssistEndpoint {
                 $callJson = Get-McpResponseJson -Content $callResponse.Content
                 $isErrorProperty = $callJson.result.PSObject.Properties["isError"]
                 if ($isErrorProperty -and [bool] $isErrorProperty.Value) {
-                    throw "list_binaries returned an MCP tool error."
+                    throw "$programListTool returned an MCP tool error."
                 }
                 $text = [string](@(
                     $callJson.result.content |
@@ -276,7 +293,7 @@ function Test-GhidrAssistEndpoint {
                         $_.Groups['active'].Success
                     })
                 if ($activeEntries.Count -ne 1) {
-                    throw "list_binaries did not report exactly one active program: $text"
+                    throw "$programListTool did not report exactly one active program: $text"
                 }
                 $entry = $activeEntries[0]
                 $pathMatch = [regex]::Match(
@@ -284,7 +301,7 @@ function Test-GhidrAssistEndpoint {
                     '(?m)^\s*Executable Path:\s*(?<path>.+?)\s*$'
                 )
                 if (-not $pathMatch.Success) {
-                    throw "list_binaries did not identify the active executable path: $text"
+                    throw "$programListTool did not identify the active executable path: $text"
                 }
                 $projectPathMatch = [regex]::Match(
                     $entry.Groups['details'].Value,

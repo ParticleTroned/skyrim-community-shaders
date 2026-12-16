@@ -360,6 +360,26 @@ connects to a service; it does not launch Ghidra. When starting Ghidra is in
 scope, the existing controller's `start` action can reuse its saved project.
 Require endpoint readiness, binary-list readiness, and the expected program.
 
+`setup-ghidra-mcp.ps1` installs a pinned revision of
+`ParticleTroned/GhidrAssistMCP`, including its headless observe backend.
+Stop the managed Ghidra session before reinstalling the extension, then
+start it with `-LauncherMode pyghidra-headless` for Python 3 support.
+On 64-bit Windows, `dbg.attach(pid, mode='observe')` opens a persistent
+read-only process handle. `dbg.status()` reports `backend: windows-readonly`;
+`dbg.detach()` closes that handle without stopping the target. GUI sessions
+retain the upstream TraceRMI implementation.
+
+The headless backend supports live reads, module and region enumeration,
+and bounded searches of up to 16 MiB per call. Reads fail on inaccessible
+memory instead of returning cached zeros. It does not provide a trace,
+historical snapshots, registers, stacks, debugger commands, breakpoints,
+writes, or suspension. Default/invasive attach is rejected. For differently
+named programs, use `dbg.use_image(module_name)` explicitly before static
+address translation; this mapping does not establish binary identity.
+No live read falls back to the program database. The backend tests live in
+the GhidrAssistMCP fork. The controller discovers `list_open_programs` on
+current servers and retains `list_binaries` compatibility for older ones.
+
 A client can retain a failed startup after the server becomes healthy. Prove
 server readiness before requesting a client refresh. Refresh that client's
 MCP connection after its required services are ready; do not reinstall or

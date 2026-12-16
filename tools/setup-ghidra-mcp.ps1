@@ -18,8 +18,8 @@ $onWindows = $env:OS -eq "Windows_NT"
 
 . (Join-Path $PSScriptRoot "tool-environment.ps1")
 
-$sourceUrl = "https://github.com/alandtse/GhidrAssistMCP.git"
-$pinnedRevision = "2f6b10410081ea3691a4c2a73f8e8e7f24b72fcd"
+$sourceUrl = "https://github.com/ParticleTroned/GhidrAssistMCP.git"
+$pinnedRevision = "aa6b09cef3e7e88fffa22480a404eacc47cf5926"
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 
 Enable-CsxRepositoryGitSafety -RepositoryRoot $repositoryRoot
@@ -316,6 +316,7 @@ if ($RegisterCodex) {
 }
 
 Write-Host "GhidrAssistMCP is installed from pinned revision $pinnedRevision."
+Write-Host "The fork provides Windows read-only dbg.attach(pid, mode='observe') with PyGhidra."
 Write-Host "Managed sessions use native AnalyzeHeadless; PyGhidra is optional."
 Write-Host "Start a managed or GUI Ghidra MCP session bound to $endpoint."
 Write-Host "Managed command: pwsh ./tools/ghidra-mcp-control.ps1 start -GhidraInstallDir <path> -ProgramPath <binary>"

@@ -8,6 +8,26 @@
 
 namespace MenuUI
 {
+	namespace
+	{
+		constexpr const char* importExportInstructions = R"(Import:
+- Compatible CSX settings JSON, including a full SettingsUser.json: extract Visuals, Interface & controls, or both.
+- Visuals pack: choose its folder, preset.json or <folder-name>.json. Keep all companion files together.
+- Older Visuals / Adaptive Balance JSON: full or partial appearance profiles, including saved places. For these and Visuals packs, turn off Interface & controls.
+- Exported mod folder or SettingsModlist.json: choose only the settings included in the package. Keep its Presets folder beside the JSON when visuals are included. Extract ZIP/7z archives first.
+- After Import settings, review the result. Save settings keeps it for future sessions.
+
+Contents:
+- Visuals: supported appearance across CSX, saved places, profile scene rules and visual feature switches. These switches can affect performance.
+- Interface & controls: supported theme/menu preferences, keyboard/VR bindings, VR menu placement and overlay appearance.
+- Excluded: hardware selection, performance preset/tuning choices, shader compilation settings, diagnostic state, first-time setup and separate editor weather/form attachments.
+
+Export:
+- Choose options, a destination and a new name. Export mod folder captures your current settings under <name>/SKSE/Plugins/CommunityShaders/: SettingsModlist.json plus Presets/<name>/ when Visuals is selected. It creates no full SettingsUser.json or ZIP.
+- Open folder opens the export destination. Open <name>, then zip its SKSE folder. Install and enable the ZIP as a mod.
+- On startup, the winning SettingsModlist.json supplies defaults; packages are not combined. Personal settings take precedence.)";
+	}
+
 	ProfileExchangeState& VisualsProfileExchange()
 	{
 		static ProfileExchangeState exchange;
@@ -23,6 +43,7 @@ namespace MenuUI
 		const auto refresh = [&] { catalog = profiles.Inspect(); };
 		if (catalog.empty())
 			refresh();
+		InstructionsPanel("Import / Export Instructions", "##VisualsImportExportInstructions", importExportInstructions);
 		SectionHeading("Visuals profile");
 		Util::AddTooltip("Profiles preserve appearance and supported feature switches across CSX when performance presets change. Save settings keeps your selection and edits. Export includes saved places and profile scene rules; separate editor weather and form attachments are not included.");
 		if (ImGui::Button("Refresh profiles"))

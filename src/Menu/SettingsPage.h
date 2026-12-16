@@ -83,6 +83,8 @@ namespace MenuUI
 	bool NavigationChoice(const char* a_label, int* a_selected, const char* const a_items[], int a_count);
 	/** Group heading with a visible divider spanning the available content width. */
 	void SectionHeading(const char* a_label, const char* a_help = nullptr);
+	/** Collapsed-by-default instructions with wrapped text in a bounded scrolling panel. */
+	void InstructionsPanel(const char* a_label, const char* a_childId, const char* a_text);
 	/** Visible, accessible reason for unavailable controls, with an optional recovery link. */
 	bool AvailabilityNotice(const char* a_text, const char* a_link = nullptr);
 	/** Body text at the shared detail-control size. */

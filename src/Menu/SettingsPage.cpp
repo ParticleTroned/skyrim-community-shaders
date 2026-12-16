@@ -59,6 +59,10 @@ namespace MenuUI
 		constexpr float cardTextGap = .22f;
 		constexpr float sectionDividerTextMix = .25f;
 		constexpr float sectionDividerMinimumAlpha = .65f;
+		constexpr float instructionsSpacing = 4.0f;
+		constexpr float instructionsReservedLines = 2.0f;
+		constexpr float instructionsMinimumLines = 5.0f;
+		constexpr float instructionsMaximumLines = 14.0f;
 
 		bool DrawSettingsCard(const Section& step, ImVec2 minimum, ImVec2 size, int ordinal, bool selected, bool compact = false, ImVec4 groupColor = {}, bool preset = false);
 
@@ -721,6 +725,25 @@ namespace MenuUI
 		ImGui::EndGroup();
 		if (a_help)
 			Util::AddTooltip(a_help, ImGuiHoveredFlags_AllowWhenDisabled);
+	}
+
+	void InstructionsPanel(const char* a_label, const char* a_childId, const char* a_text)
+	{
+		ImGui::Dummy({ 0.0f, instructionsSpacing });
+		const bool expanded = ImGui::CollapsingHeader(a_label);
+		Util::AddTooltip("Show or hide instructions for this section.");
+		if (!expanded)
+			return;
+		const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
+		const float height = std::clamp(ImGui::GetContentRegionAvail().y - lineHeight * instructionsReservedLines,
+			lineHeight * instructionsMinimumLines, lineHeight * instructionsMaximumLines);
+		const bool visible = ImGui::BeginChild(a_childId, { 0.0f, height }, ImGuiChildFlags_Borders, ImGuiWindowFlags_AlwaysVerticalScrollbar);
+		const SKSE::stl::scope_exit endChild([] { ImGui::EndChild(); });
+		if (!visible)
+			return;
+		ImGui::PushTextWrapPos(0.0f);
+		const SKSE::stl::scope_exit restoreWrap([] { ImGui::PopTextWrapPos(); });
+		ImGui::TextUnformatted(a_text);
 	}
 
 	bool AvailabilityNotice(const char* a_text, const char* a_link)

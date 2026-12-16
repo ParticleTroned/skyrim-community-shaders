@@ -199,22 +199,29 @@ caches are preserved. The same **Reset Menu** button is available under
 unsaved until saved through the theme controls.
 
 Under **Visuals > Profiles**, import or export **Visuals** and optional
-**Interface & controls** independently. Imports accept original settings
-JSON, existing Visuals packs, older Visuals/Adaptive Balance exports, and
+**Interface & controls** independently. Expand **Import / Export Instructions**
+at the top for supported files, included settings and packaging steps.
+Imports accept compatible full settings JSON, existing Visuals packs,
+older Visuals/Adaptive Balance exports, and
 exported mod folders. Use **Save settings** after inspecting an import.
 Interface settings include the active theme, menu preferences, bindings,
-VR menu placement and overlay appearance; performance, hardware detection,
-shader compilation and first-time setup are excluded.
+VR menu placement and overlay appearance. Performance preset/tuning choices,
+hardware selection, shader compilation settings, diagnostic state and
+first-time setup are excluded. Visuals retain supported feature switches,
+which can affect performance. Keep profile packs and their companion files
+together; extract archives before importing.
 
 **Export mod folder** creates `<name>/SKSE/Plugins/CommunityShaders/`
 containing `SettingsModlist.json` and, when visuals are included,
 `Presets/<name>/`. The default export location is
 `Documents/My Games/Skyrim VR/SKSE/CSX/Visuals` in VR, or the corresponding
 runtime's SKSE log directory for SE/AE. The folder picker changes this
-location; **Open folder** opens it in File Explorer. Zip the contents of
-`<name>` so `SKSE` is at the archive root, then install it as a mod.
+location; **Open folder** opens that destination in File Explorer. Open
+`<name>` and zip its `SKSE` folder so `SKSE` is at the archive root, then
+install and enable it as a mod. Exports capture the current selected settings;
+they do not create a full `SettingsUser.json` or a ZIP.
 
-Installed defaults load automatically through the winning
+Installed defaults load automatically at startup through the winning
 `SettingsModlist.json` in the mod manager's virtual filesystem. In MO2,
 the enabled mod with higher priority wins this file; defaults are not
 merged from every installed package. Personal settings take precedence.

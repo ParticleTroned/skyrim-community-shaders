@@ -20065,18 +20065,7 @@ void Upscaling::DrawFoveatedCalibration()
 
 void Upscaling::DrawFoveatedSetupInstructions()
 {
-	ImGui::Dummy(ImVec2(0.0f, 4.0f));
-	const bool showFovSetupInstructions = ImGui::CollapsingHeader("Upscaling FOV Setup Instructions");
-	if (showFovSetupInstructions) {
-		const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
-		const float availableHeight = ImGui::GetContentRegionAvail().y;
-		const float instructionHeight = std::clamp(availableHeight - (lineHeight * 2.0f), lineHeight * 5.0f, lineHeight * 14.0f);
-		ImGui::BeginChild("##UpscalingFOVSetupInstructions", ImVec2(0.0f, instructionHeight), true, ImGuiWindowFlags_AlwaysVerticalScrollbar);
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextUnformatted(kFoveatedUpscalingSetupInstructions);
-		ImGui::PopTextWrapPos();
-		ImGui::EndChild();
-	}
+	MenuUI::InstructionsPanel("Upscaling FOV Setup Instructions", "##UpscalingFOVSetupInstructions", kFoveatedUpscalingSetupInstructions);
 }
 
 void Upscaling::DrawFoveatedSettings()

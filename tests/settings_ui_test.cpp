@@ -1393,6 +1393,59 @@ int main()
 		}
 
 		{
+			std::string instructions;
+			for (int line = 0; line < 24; ++line)
+				instructions += "- Keep 100% of the selected settings in SKSE/Plugins/CommunityShaders/SettingsModlist.json with all companion profile files.\n";
+			for (const auto& [label, childId] : { std::pair{ "Upscaling FOV Setup Instructions", "##UpscalingFOVSetupInstructions" },
+					 std::pair{ "Import / Export Instructions", "##VisualsImportExportInstructions" } }) {
+				float panelWidth = 840, font = 13, offset = 0;
+				bool expanded = false;
+				ImGuiWindow* instructionsWindow = nullptr;
+				const auto draw = [&] {
+					ImGui::PushFont(ImGui::GetFont(), font);
+					ImGui::BeginChild("InstructionsFixture", { panelWidth, 500 });
+					ImGui::Dummy({ 0, offset });
+					auto* parent = ImGui::GetCurrentWindow();
+					parent->StateStorage.SetInt(parent->GetID(label), expanded);
+					ImGui::PushTextWrapPos(75);
+					const auto wrapDepth = parent->DC.TextWrapPosStack.Size;
+					const auto windowDepth = GImGui->CurrentWindowStack.Size;
+					MenuUI::InstructionsPanel(label, childId, instructions.c_str());
+					require(ImGui::GetCurrentWindow() == parent && GImGui->CurrentWindowStack.Size == windowDepth &&
+								parent->DC.TextWrapPosStack.Size == wrapDepth && parent->DC.TextWrapPos == 75,
+						"instructions restore the parent window and wrapping state");
+					require(parent->DC.ChildWindows.Size == (expanded ? 1 : 0), "collapsed instructions do not create a scrolling child");
+					instructionsWindow = expanded ? parent->DC.ChildWindows.back() : nullptr;
+					ImGui::PopTextWrapPos();
+					ImGui::EndChild();
+					ImGui::PopFont();
+				};
+				for (const float instructionWidth : { 360.0f, 840.0f })
+					for (const float instructionFont : { 13.0f, 27.0f }) {
+						panelWidth = instructionWidth;
+						font = instructionFont;
+						for (const bool open : { false, true, false }) {
+							expanded = open;
+							frame(draw);
+							frame(draw);
+							if (!open)
+								continue;
+							require(instructionsWindow->ScrollMax.x == 0 && instructionsWindow->ScrollMax.y > 0 && instructionsWindow->ScrollbarY,
+								"instructions wrap long paths and retain vertical scrolling at narrow and large-font sizes");
+							require(instructionsWindow->DC.TextWrapPosStack.empty() && VisibleTextIndices(instructionsWindow->ClipRect) > 0,
+								"expanded instructions render text and restore the child's wrapping state");
+						}
+					}
+				expanded = true;
+				offset = 800;
+				frame(draw);
+				frame(draw);
+				require(instructionsWindow->SkipItems && instructionsWindow->DC.TextWrapPosStack.empty(),
+					"offscreen instructions skip text layout without leaking window or wrap state");
+			}
+		}
+
+		{
 			MenuUI::ProfileExchangeState exchange;
 			exchange.name = "My shared profile";
 			exchange.source = std::filesystem::current_path() / "profile.json";

@@ -600,14 +600,15 @@ namespace
 	{
 		Fixture fixture(device, vr, pbr, "CheckRainFilmReflectionResponse", false, material);
 		auto run = [&](float percent, bool preserve = true, float wetness = 1.0f, float puddles = 0.0f,
-					   float shore = 0.0f, float shine = 0.3926823f, bool legacy = false, bool enabled = true, bool pbrHair = false) {
+					   float shore = 0.0f, float shine = 0.3926823f, bool legacy = false, bool enabled = true, bool pbrHair = false,
+					   bool forwardBias = true) {
 			fixture.SetSurface(preserve, percent, 3.72f, wetness, wetness > 0 ? 1.0f : 0.0f, puddles, shore);
 			auto set = [&](const char* name, auto value) { fixture.feature->SetMember("SharedData::wetternessSettings", name, value); };
 			set("EnableWetnessEffects", unsigned(enabled));
 			set("EnableModernWetReflection", unsigned(!legacy));
 			set("EnableLegacyWetReflection", unsigned(legacy));
 			set("WetIndirectSpecularScale", shine);
-			set("EnableForwardReflectionBias", 1u);
+			set("EnableForwardReflectionBias", unsigned(forwardBias));
 			set("EnableVanillaReflectionCompensation", 1u);
 			if (fixture.materialConstants)
 				fixture.materialConstants->SetVariable("PBRFlags", pbrHair ? 1u << 10 : 0u);
@@ -620,34 +621,38 @@ namespace
 					Require(std::isfinite(value) && value >= 0 && value <= 1.00001f, "Film reflection escaped its energy bounds");
 				Require(reflection[0] + reflection[2] <= 1.00001f, "Film lift bypassed substrate energy attenuation");
 				Require(reflection[0] + 1e-6f >= reflection[1], "Film lift reduced the wet reflection");
-				Require(reflection[0] <= reflection[1] * 3.0f + 1e-6f, "Film reflection exceeded its maximum lift");
+				Require(reflection[0] <= reflection[1] * 5.0f + 1e-6f, "Film reflection exceeded its maximum lift");
 				Require(samples[i * 3 + 2][0] == 0, "Film reflection lift changed direct lighting");
 				if (unchanged || samples[i * 3 + 1][0] == 0)
 					Require(reflection[0] == reflection[1] && samples[i * 3 + 1][3] == samples[i * 3 + 2][1],
 						"Film lift changed a surface without rain film");
 			}
 		};
-		Samples previous{};
-		for (float percent : { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f }) {
-			const auto samples = run(percent);
-			check(samples, material != nullptr);
-			for (size_t i = 0; i < 1024; ++i) {
-				if (material)
-					Require(samples[i * 3 + 1][0] == 0, "Character shading entered the ground-film reflection lift");
-				else
-					Require(samples[i * 3][0] + 1e-6f >= previous[i * 3][0], "Film slider reduced indirect sheen");
-				if (!material && percent > 0 && (i / 32) % 4 < 2) {
-					Require(samples[i * 3][0] > previous[i * 3][0], "Film slider stopped increasing reflection before 100 percent");
-					Require(samples[i * 3 + 1][3] >= previous[i * 3 + 1][3], "Deferred storage reversed the film slider response");
+		for (bool forwardBias : { false, true }) {
+			Samples previous{};
+			for (float percent : { 0.0f, 25.0f, 50.0f, 75.0f, 100.0f }) {
+				const auto samples = run(percent, true, 1, 0, 0, 0.3926823f, false, true, false, forwardBias);
+				check(samples, material != nullptr);
+				for (size_t i = 0; i < 1024; ++i) {
+					if (material)
+						Require(samples[i * 3 + 1][0] == 0, "Character shading entered the ground-film reflection lift");
+					else
+						Require(samples[i * 3][0] + 1e-6f >= previous[i * 3][0], "Film slider reduced indirect sheen");
+					if (!material && percent > 0 && (i / 32) % 4 < 2) {
+						// Unbiased grazing reflections can reach the energy cap before full coverage.
+						if (forwardBias || i % 32 == 31)
+							Require(samples[i * 3][0] > previous[i * 3][0], "Film slider stopped increasing reflection before 100 percent");
+						Require(samples[i * 3 + 1][3] >= previous[i * 3 + 1][3], "Deferred storage reversed the film slider response");
+					}
 				}
+				previous = samples;
 			}
-			previous = samples;
-		}
-		if (!material) {
-			const size_t topDown = 31 * 3;
-			Require(Close(previous[topDown][0], previous[topDown][1] * 3), "Full rain film did not receive its calibrated reflection lift");
-			Require(previous[topDown + 1][3] >= previous[topDown + 2][1] + 2.0f / 255.0f,
-				"Full film lift disappeared in 8-bit deferred reflectance");
+			if (!material) {
+				const size_t topDown = 31 * 3;
+				Require(Close(previous[topDown][0], previous[topDown][1] * 5), "Full rain film did not receive its calibrated reflection lift");
+				Require(previous[topDown + 1][3] >= previous[topDown + 2][1] + 2.0f / 255.0f,
+					"Full film lift disappeared in 8-bit deferred reflectance");
+			}
 		}
 		check(run(100, false), true);
 		check(run(100, true, 0), true);
@@ -657,7 +662,8 @@ namespace
 		if (pbr && !material)
 			check(run(100, true, 1, 0, 0, 0.3926823f, false, true, true), true);
 		for (bool legacy : { false, true })
-			check(run(100, true, 1, 0, 0, 2, legacy), material != nullptr);
+			for (bool forwardBias : { false, true })
+				check(run(100, true, 1, 0, 0, 2, legacy, true, false, forwardBias), material != nullptr);
 		run(100);
 		fixture.feature->SetMember("SharedData::wetternessSettings", "EnableLegacyWetReflection", 1u);
 		check(fixture.Dispatch(context), material != nullptr);
@@ -684,7 +690,7 @@ namespace
 			for (size_t i = 0; i < 32 * 3; ++i)
 				for (size_t c = 0; c < 4; ++c)
 					Require(puddlesOn[i][c] == puddlesOff[i][c], "Film reflection slider changed puddle interiors");
-		std::cout << "PASS: film reflection slider, deferred storage, energy, drying, mixed wetness, disabled modes and exclusions VR=" << vr
+		std::cout << "PASS: film reflection slider, forward bias, deferred storage, energy, drying, mixed wetness, disabled modes and exclusions VR=" << vr
 				  << " PBR=" << pbr << " material=" << (material ? material : "ground") << '\n';
 	}
 

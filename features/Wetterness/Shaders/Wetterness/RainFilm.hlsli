@@ -25,7 +25,7 @@ namespace Wetterness
 	/** Lift only the rain film's share of indirect reflection before wet-lobe energy attenuation. */
 	float GetRainFilmReflectionScale(float wetnessStrength, float filmStrength)
 	{
-		const float fullFilmReflectionScale = 3.0;
+		const float fullFilmReflectionScale = 5.0;
 		float filmShare = saturate(filmStrength / max(wetnessStrength, 1e-3));
 		return lerp(1.0, fullFilmReflectionScale, filmShare);
 	}

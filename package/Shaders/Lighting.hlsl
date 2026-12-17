@@ -442,6 +442,20 @@ struct PS_OUTPUT
 
 #ifdef PSHADER
 
+#	if defined(DEFERRED)
+/** Keep terrain reflection parameters paired with the selected surface normal. */
+void ApplyDeferredMaterialCoverage(float coverage, float screenNoise, bool additiveLighting,
+	out float normalCoverage, inout float reflectionCoverage)
+{
+	// Additive layers preserve the underlying normals and gloss.
+	float stochasticBlend = !additiveLighting && (screenNoise * screenNoise) < coverage ? 1.0 : 0.0;
+	normalCoverage = stochasticBlend;
+#		if defined(TERRAIN_BLENDING)
+	reflectionCoverage = stochasticBlend;
+#		endif
+}
+#	endif
+
 SamplerState SampTerrainParallaxSampler : register(s1);
 
 #	if defined(LANDSCAPE)
@@ -5260,10 +5274,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	psout.Masks2 = float4(1.0 - vertexAO, 0, 0, psout.Diffuse.w);
 #		endif
 
-	// Additive layers contribute light while preserving the underlying normals and gloss.
 	const bool additiveLighting = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::AdditiveLighting) != 0;
-	float stochasticBlend = !additiveLighting && (screenNoise * screenNoise) < psout.Diffuse.w ? 1.0 : 0.0;
-	psout.NormalGlossiness.w = stochasticBlend;
+	ApplyDeferredMaterialCoverage(psout.Diffuse.w, screenNoise, additiveLighting, psout.NormalGlossiness.w, psout.Reflectance.w);
 #	endif
 
 #	if defined(EMAT)

@@ -297,3 +297,32 @@ WetnessLightingState CreateTestFilmLighting(WetnessSurfaceState wet, float3 norm
 		round(saturate(baseline.specular.x) * 255) / 255, wet.rainFilmWeight, wet.enabled);
 }
 #endif
+
+	[numthreads(64, 1, 1)] void CheckRainFilmWaterline(uint3 id : SV_DispatchThreadID)
+{
+	float shoreRange = max(1.0, (float)SharedData::wetternessSettings.ShoreRange);
+	const float heights[8] = { -2 * shoreRange, -shoreRange, -0.5 * shoreRange, 0, 0.4999, 0.5001, 12, 76 };
+	uint sampleIndex = id.x % 8;
+	uint eyeIndex = 0;
+#if defined(VR)
+	eyeIndex = (id.x / 8) % 2;
+#endif
+	float waterHeight = eyeIndex == 0 ? 100.0 : -200.0;
+	float3 normal = float3(0, 0, 1);
+	PS_INPUT input = (PS_INPUT)0;
+	input.WorldPosition = float4(0, 0, waterHeight + heights[sampleIndex], 1);
+	WetnessSurfaceState wet = CreateWetnessSurfaceState(input, normal, normal, float3(0, 0, 500), normal,
+		waterHeight, true, eyeIndex,
+#if !defined(SKIN) && !defined(HAIR)
+		float3(0.4, 0.35, 0.3), 0.6,
+#endif
+		1.0, true
+#if defined(SKYLIGHTING)
+		,
+		Skylighting::UNIT_SH
+#endif
+	);
+	Results[id.x * 3] = float4(wet.rainFilmReflectionStrength, wet.lightingStrength, wet.roughnessSpecular, wet.surfaceDarkeningMask);
+	Results[id.x * 3 + 1] = float4(wet.normal, wet.rainFilmWeight);
+	Results[id.x * 3 + 2] = float4(wet.filmHighlightReduction, wet.glossinessSpecular, wet.puddleSkyReflectionScale, wet.postRainOverridePhase);
+}

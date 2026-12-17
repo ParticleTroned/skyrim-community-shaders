@@ -1308,7 +1308,8 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 	float rainFilmWeight = 0.0;
 	float rainFilmReflectionStrength = 0.0;
 	float shoreHeightDelta = input.WorldPosition.z - waterHeight;
-	const bool wetSurfaceAllowed = shoreHeightDelta > 0.5;
+	const float wetSurfaceWaterlineExclusionHeight = 0.5;
+	const bool wetSurfaceAllowed = shoreHeightDelta > wetSurfaceWaterlineExclusionHeight;
 	// Keep puddle spawning farther away from the waterline than generic wet film.
 	// This prevents standing-water puddle patterns from appearing on water surfaces.
 	const float puddleWaterlineExclusionHeight = 12.0;
@@ -1590,7 +1591,8 @@ WetnessSurfaceState CreateWetnessSurfaceState(
 		float rainFilmWetness = saturate(max(rainWetness, raindropWetness * inRainBlend));
 		if (!wetSurfaceAllowed) {
 			rainWetness = 0.0;
-			rainFilmWetness = 0.0;
+			// Fade the coating through shallow water so its reflection does not end at a contour.
+			rainFilmWetness = preserveWetnessHighlights ? rainFilmWetness * smoothstep(-shoreRangeSafe, wetSurfaceWaterlineExclusionHeight, shoreHeightDelta) : 0.0;
 			puddleWetness = 0.0;
 #		if defined(SKIN) || defined(HAIR)
 			characterWetnessSpecular = 0.0;

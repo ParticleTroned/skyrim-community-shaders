@@ -86,7 +86,7 @@ namespace
 		std::unique_ptr<ConstantBuffer> feature, inputs, materialConstants;
 
 		Fixture(ID3D11Device* device, bool vr, bool pbr, const char* entry = "main", bool reference = false, const char* material = nullptr,
-			const std::filesystem::path& sourceRoot = ".")
+			const std::filesystem::path& sourceRoot = ".", bool reversed = false)
 		{
 			const bool surfaceChannels = std::strcmp(entry, "CheckSurfaceChannels") == 0;
 			const bool surfaceDirections = std::strcmp(entry, "CheckWetSurfaceDirections") == 0;
@@ -103,6 +103,8 @@ namespace
 				defines.push_back({ "WETTERNESS_REFERENCE", "1" });
 			if (vr)
 				defines.push_back({ "VR", "1" });
+			if (reversed)
+				defines.push_back({ "REVERSE_Z", "1" });
 			if (pbr)
 				defines.push_back({ "TRUE_PBR", "1" });
 			if (material) {
@@ -123,7 +125,7 @@ namespace
 			Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
 			if (filmReflection && pbr && !material)
 				materialConstants = std::make_unique<ConstantBuffer>(device, reflection.Get(), "PerMaterial");
-			if (std::strcmp(entry, "main") == 0 || std::strcmp(entry, "CheckRainFilmSurface") == 0 || surfaceChannels || surfaceDirections || filmReflection) {
+			if (std::strcmp(entry, "main") == 0 || std::strcmp(entry, "CheckRainFilmSurface") == 0 || std::strcmp(entry, "CheckRainFilmWaterline") == 0 || surfaceChannels || surfaceDirections || filmReflection) {
 				feature = std::make_unique<ConstantBuffer>(device, reflection.Get(), "SharedData::FeatureData");
 				if (std::strcmp(entry, "main") == 0 || surfaceChannels || surfaceDirections)
 					inputs = std::make_unique<ConstantBuffer>(device, reflection.Get(), "TestInputs");
@@ -553,6 +555,55 @@ namespace
 		std::cout << "PASS: rain-film surface, view invariance, slider, shelter, puddles and drying VR=" << vr << " PBR=" << pbr << '\n';
 	}
 
+	void CheckRainFilmWaterline(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
+	{
+		for (bool reversed : { false, true }) {
+			Fixture fixture(device, vr, pbr, "CheckRainFilmWaterline", false, nullptr, ".", reversed);
+			for (bool preserve : { false, true }) {
+				for (unsigned range : { 0u, 1u, 38u, 64u }) {
+					for (float shore : { 0.0f, 0.75f }) {
+						Samples zeroFilm{};
+						for (float percent : { 0.0f, 1.0f, 5.0f, 6.0f, 25.0f, 100.0f }) {
+							fixture.SetSurface(preserve, percent, 2.5f, 1, 1, 0, shore);
+							fixture.feature->SetMember("SharedData::wetternessSettings", "ShoreRange", range);
+							const auto samples = fixture.Dispatch(context, 1);
+							if (percent == 0)
+								zeroFilm = samples;
+							for (size_t eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+								const size_t base = eye * 8 * 3;
+								for (size_t i = 0; i < 8 * 3; ++i)
+									for (size_t c = 0; c < 4; ++c)
+										Require(std::isfinite(samples[base + i][c]), "Waterline film produced a nonfinite surface");
+								for (size_t i : { 0u, 1u })
+									Require(samples[base + i * 3][0] == 0, "Rain film remained on deeply submerged ground");
+								if (!preserve || percent == 0) {
+									for (size_t i = 0; i < 8; ++i)
+										Require(samples[base + i * 3][0] == 0, "Disabled rain film survived at the shore");
+								} else {
+									Require(samples[base + 2 * 3][0] > 0 && samples[base + 3 * 3][0] > 0,
+										"Rain film ended abruptly at the waterline");
+									for (size_t lane = 0; lane < 3; ++lane)
+										for (size_t c = 0; c < 4; ++c)
+											Require(std::abs(samples[base + 4 * 3 + lane][c] - samples[base + 5 * 3 + lane][c]) < 1e-3f,
+												"Wet coating or darkening jumped across the waterline cutoff");
+								}
+								if (!preserve)
+									for (size_t i = 0; i < 5 * 3; ++i)
+										for (size_t c = 0; c < 4; ++c)
+											Require(Close(samples[base + i][c], zeroFilm[base + i][c]), "Legacy wetness gained submerged rain film");
+								if (eye != 0)
+									for (size_t i = 0; i < 8 * 3; ++i)
+										for (size_t c = 0; c < 4; ++c)
+											Require(Close(samples[i][c], samples[base + i][c]), "Shore film changed with eye-relative height");
+							}
+						}
+					}
+				}
+			}
+		}
+		std::cout << "PASS: continuous waterline film, shore ranges, slider endpoints, legacy exclusion and depth conventions VR=" << vr << " PBR=" << pbr << '\n';
+	}
+
 	void CheckRainFilmHighlights(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
 	{
 		Fixture fixture(device, vr, pbr, "CheckRainFilmHighlights");
@@ -784,6 +835,10 @@ int main(int argc, char** argv)
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 			device.GetAddressOf(), nullptr, context.GetAddressOf()));
+		if (!surfaceChannelsOnly)
+			for (bool vr : { false, true })
+				for (bool pbr : { false, true })
+					CheckRainFilmWaterline(device.Get(), context.Get(), vr, pbr);
 		CheckSurfaceChannelMatrix(device.Get(), context.Get(), baselineRoot);
 		if (surfaceChannelsOnly)
 			return 0;

@@ -340,7 +340,7 @@ PERSISTENT_CATEGORY_CONTROL_NAMES = {
 
 # Scalar InputFloat is deliberately unmatched, so the settings it edits stay hidden from scenes.
 DIRECT_UI_CONTROL_RE = re.compile(
-    r"(?:ImGui|Util(?:::Widgets)?)::(Checkbox|InvertedCheckbox|CheckboxFlags|RadioButton|Combo|BeginCombo|"
+    r"(?:ImGui|Util(?:::Widgets)?(?:::Native)?)::(Checkbox|InvertedCheckbox|CheckboxFlags|RadioButton|Combo|BeginCombo|"
     r"Drag(?:Float[234]?|Int[234]?|ScalarN?)|"
     r"Slider(?:Float[234]?|Int[234]?|ScalarN?|Angle)|"
     r"Input(?:Float[234]|Int[234]?|ScalarN?)|ColorEdit[34]|PercentageSlider)\s*\(")

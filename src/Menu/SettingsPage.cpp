@@ -245,6 +245,13 @@ namespace MenuUI
 		return color;
 	}
 
+	ImVec4 SectionPanelStyle::Background()
+	{
+		auto color = SettingsBarColor(ImGuiCol_FrameBg, true);
+		color.w *= TabOpacityScale;
+		return color;
+	}
+
 	FeatureScope::FeatureScope(Feature* a_feature, std::function<bool()> a_contentControls) :
 		previous(activeFeature), previousScope(activeFeatureScope), contentControls(std::move(a_contentControls))
 	{
@@ -271,9 +278,10 @@ namespace MenuUI
 		const float padding = ImGui::GetStyle().WindowPadding.x;
 		const float right = ImGui::GetStyle().ScrollbarSize;
 		const bool detail = found != navigation.end() && found->second.selected != "overview";
+		if (detail)
+			return { 0, right };
 		const auto grid = GetOverviewGrid(std::max(1.0f, a_panelWidth - right - padding), hasCards, found == navigation.end() ? nullptr : &found->second);
-		const float left = detail ? (grid.rail > 0 ? ImGui::GetTextLineHeight() * stageGuideInset : 0) : grid.rail;
-		return { padding + left, right };
+		return { padding + grid.rail, right };
 	}
 
 	float SettingsPage::OverviewLastColumnInset(const char* a_page, float a_panelWidth)
@@ -454,6 +462,16 @@ namespace MenuUI
 		if (state.inlineExplanation) {
 			DrawExplanationNavigation(a_id, state, performanceActionRightEdge);
 		} else if (!singlePage) {
+			auto* window = ImGui::GetCurrentWindow();
+			const float workRight = window->WorkRect.Max.x;
+			const float contentRight = window->ContentRegionRect.Max.x;
+			// Match the fixed scrollbar gutter of the settings viewport below the tabs.
+			window->WorkRect.Max.x -= ImGui::GetStyle().ScrollbarSize;
+			window->ContentRegionRect.Max.x -= ImGui::GetStyle().ScrollbarSize;
+			const SKSE::stl::scope_exit restoreWidth([&] {
+				window->WorkRect.Max.x = workRight;
+				window->ContentRegionRect.Max.x = contentRight;
+			});
 			const float font = ImGui::GetFontSize();
 			const auto accent = globals::menu->GetTheme().StatusPalette.InfoColor;
 			const float tabCount = (state.showOverview ? 1.0f : 0.0f) + static_cast<float>(visibleTabCount);
@@ -552,8 +570,7 @@ namespace MenuUI
 		state.pending = rejectedSelection || activatedTopTab;
 		selected = state.selected;
 		const bool childPage = !a_childPageSection.empty() && selected == a_childPageSection;
-		contentLeftPadding = childPage ? 0 : selected == "overview" ? ImGui::GetStyle().WindowPadding.x :
-		                                                              OverviewTextInset(a_id, ImGui::GetContentRegionAvail().x);
+		contentLeftPadding = !childPage && selected == "overview" ? ImGui::GetStyle().WindowPadding.x : 0;
 		{
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 0, childPage ? 0 : ImGui::GetStyle().WindowPadding.y });
 			const SKSE::stl::scope_exit restorePadding([] { ImGui::PopStyleVar(); });

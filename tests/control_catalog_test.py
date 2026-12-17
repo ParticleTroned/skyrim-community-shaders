@@ -25,6 +25,17 @@ void Sample::DrawSettings() {
 
 
 class CatalogTests(unittest.TestCase):
+    def test_native_dropdowns_preserve_search_metadata(self):
+        native = extract('''
+Util::Widgets::Native::Combo("Category", &category, categories);
+if (Util::Widgets::Native::BeginCombo("Region", region)) { ImGui::EndCombo(); }
+''')
+        original = extract('''
+ImGui::Combo("Category", &category, categories);
+if (ImGui::BeginCombo("Region", region)) { ImGui::EndCombo(); }
+''')
+        self.assertEqual(native, original)
+
     def test_parameter_guards_keep_runtime_conditions_and_following_controls(self):
         entries = extract('''
 if (page.Is("global")) DrawSurface(true);

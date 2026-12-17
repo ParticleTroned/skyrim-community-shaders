@@ -15,8 +15,9 @@ namespace MenuUI
 		static constexpr float Gap = .35f;
 		static constexpr float Rounding = .18f;
 		static constexpr float HeadingScale = 16.0f / 12.0f;
-		static constexpr float AccentMix = .04f;
-		static constexpr float Opacity = .90f;
+		static constexpr float TabOpacityScale = .50f;
+		/** Use the navigation surface at half its opacity before compositing. */
+		static ImVec4 Background();
 	};
 
 	/** Owns flat section backgrounds; close before leaving the owning window or layout. */
@@ -45,6 +46,31 @@ namespace MenuUI
 			for (auto* scope = current; scope; scope = scope->previous)
 				if (scope->open && scope->OwnsCurrentLayout())
 					scope->End();
+		}
+
+		/** Combined section opacity beneath this window, excluding popup owners. */
+		static float BackgroundOpacity()
+		{
+			float alpha = 0;
+			for (auto* owner = ImGui::GetCurrentWindow(); owner; owner = owner->ParentWindow) {
+				for (auto* scope = current; scope; scope = scope->previous)
+					if (scope->open && scope->window == owner)
+						alpha += (1 - alpha) * ImGui::ColorConvertU32ToFloat4(scope->color).w;
+				if (!(owner->Flags & ImGuiWindowFlags_ChildWindow) || (owner->Flags & ImGuiWindowFlags_Popup))
+					break;
+			}
+			return alpha;
+		}
+
+		/** Resolve an overlay alpha that reaches the target opacity over enclosing sections. */
+		static ImVec4 OverlayColor(ImVec4 target)
+		{
+			const float styleAlpha = ImGui::GetStyle().Alpha;
+			const float backgroundAlpha = BackgroundOpacity();
+			target.w = styleAlpha > 0 && backgroundAlpha < 1 ?
+			               std::clamp((target.w * styleAlpha - backgroundAlpha) / ((1 - backgroundAlpha) * styleAlpha), 0.0f, 1.0f) :
+			               0;
+			return target;
 		}
 
 	private:
@@ -100,9 +126,7 @@ namespace MenuUI
 			width = std::max(1.0f, ImGui::GetContentRegionAvail().x);
 			padding = std::min(font * SectionPanelStyle::Padding, width * .1f);
 			rounding = std::min(ImGui::GetStyle().FrameRounding, font * SectionPanelStyle::Rounding);
-			auto background = ImLerp(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg), ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), SectionPanelStyle::AccentMix);
-			background.w = SectionPanelStyle::Opacity;
-			color = ImGui::GetColorU32(background);
+			color = ImGui::GetColorU32(OverlayColor(SectionPanelStyle::Background()));
 			ImGui::Dummy({ 0, font * SectionPanelStyle::Gap });
 			minimum = ImGui::GetCursorScreenPos();
 			table = ImGui::GetCurrentTable();

@@ -1362,8 +1362,9 @@ int main()
 						const int firstVertex = draw->VtxBuffer.Size;
 						const float workRight = window->WorkRect.Max.x;
 						const int groupDepth = GImGui->GroupStack.Size;
-						auto background = ImLerp(ImGui::GetStyleColorVec4(ImGuiCol_FrameBg), ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), MenuUI::SectionPanelStyle::AccentMix);
-						background.w = MenuUI::SectionPanelStyle::Opacity;
+						const auto background = MenuUI::SectionPanelStyle::Background();
+						require(std::abs(background.w * 2 - MenuUI::SettingsBarColor(ImGuiCol_FrameBg, true).w) < .001f,
+							"section surfaces use half the inactive tab opacity");
 						const ImU32 color = ImGui::GetColorU32(background);
 						ImRect title, control;
 						{
@@ -3852,8 +3853,17 @@ int main()
 
 			bool openImmediately = false;
 			bool comboDisabled = false;
+			bool comboPanel = false;
+			bool nativeCombo = false;
+			float comboThemeAlpha = .62f, comboStyleAlpha = 1;
+			bool checkNativeAllocations = false;
 			ImRect comboBounds;
 			auto customCombo = [&] {
+				auto frameColor = ImGui::GetStyleColorVec4(ImGuiCol_FrameBg);
+				frameColor.w = comboThemeAlpha;
+				ImGui::PushStyleColor(ImGuiCol_FrameBg, frameColor);
+				ImGui::PushStyleVar(ImGuiStyleVar_Alpha, comboStyleAlpha);
+				const SKSE::stl::scope_exit restoreTheme([] { ImGui::PopStyleVar(); ImGui::PopStyleColor(); });
 				const auto styles = GImGui->StyleVarStack.Size;
 				const auto colors = GImGui->ColorStack.Size;
 				const auto fonts = GImGui->FontStack.Size;
@@ -3862,11 +3872,46 @@ int main()
 				{
 					const Util::Widgets::ControlLayout layout;
 					Util::DisableGuard guard(comboDisabled);
-					if (auto combo = Util::Widgets::ComboBox("Custom preset", "Natural", 0, openImmediately)) {
-						ImGui::Selectable("Natural");
-						ImGui::Selectable("Strong");
+					MenuUI::SectionPanelScope panels;
+					if (comboPanel)
+						MenuUI::SectionHeading("Dropdown surface");
+					const float panelAlpha = MenuUI::SectionPanelScope::BackgroundOpacity();
+					const auto tabColor = MenuUI::SettingsBarColor(ImGuiCol_FrameBg, true);
+					const auto hoveredColor = MenuUI::SettingsBarColor(ImGuiCol_FrameBgHovered, true);
+					const auto* draw = ImGui::GetWindowDrawList();
+					const int firstVertex = draw->VtxBuffer.Size;
+					if (nativeCombo) {
+						const auto nativeId = ImGui::GetID("Native preset");
+						const auto allocations = GImGui->DebugAllocInfo.TotalAllocCount;
+						if (Util::Widgets::Native::BeginCombo("Native preset", "Natural")) {
+							ImGui::Selectable("Natural");
+							ImGui::EndCombo();
+						}
+						require(ImGui::GetItemID() == nativeId && ImGui::GetItemRectSize().y == ImGui::GetFrameHeight(),
+							"native dropdown styling preserves the widget identity and frame height");
+						if (checkNativeAllocations)
+							require(GImGui->DebugAllocInfo.TotalAllocCount == allocations, "native dropdown styling adds no steady-state allocations");
+					} else {
+						if (auto combo = Util::Widgets::ComboBox("Custom preset", "Natural", 0, openImmediately)) {
+							ImGui::Selectable("Natural");
+							ImGui::Selectable("Strong");
+						}
 					}
 					comboBounds = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+					if (!openImmediately && GImGui->OpenPopupStack.empty()) {
+						const bool fieldHovered = GImGui->HoveredId == ImGui::GetItemID();
+						const auto normalRgb = ImGui::GetColorU32(tabColor) & ~IM_COL32_A_MASK;
+						const auto hoveredRgb = ImGui::GetColorU32(hoveredColor) & ~IM_COL32_A_MASK;
+						float fieldAlpha = 0;
+						for (int index = firstVertex; index < draw->VtxBuffer.Size; ++index)
+							if (const auto rgb = draw->VtxBuffer[index].col & ~IM_COL32_A_MASK; rgb == normalRgb || rgb == hoveredRgb)
+								fieldAlpha = std::max(fieldAlpha, ImGui::ColorConvertU32ToFloat4(draw->VtxBuffer[index].col).w);
+						require(std::abs(panelAlpha + fieldAlpha * (1 - panelAlpha) - tabColor.w * .75f * ImGui::GetStyle().Alpha) < .008f,
+							std::format("dropdown opacity: native={}, theme={}, style={}, disabled={}, hovered={}, panel={}, field={}, target={}",
+								nativeCombo, comboThemeAlpha, comboStyleAlpha, comboDisabled, fieldHovered, panelAlpha, fieldAlpha,
+								tabColor.w * .75f * ImGui::GetStyle().Alpha)
+								.c_str());
+					}
 				}
 				require(styles == GImGui->StyleVarStack.Size && colors == GImGui->ColorStack.Size && fonts == GImGui->FontStack.Size,
 					"custom dropdown restores frame, font and colour state whether open or closed");
@@ -3889,6 +3934,55 @@ int main()
 			openImmediately = true;
 			frame(customCombo);
 			require(GImGui->OpenPopupStack.empty(), "disabled dropdown cannot be opened programmatically");
+			openImmediately = false;
+			comboPanel = true;
+			io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+			for (const bool disableCombo : { false, true }) {
+				comboDisabled = disableCombo;
+				frame(customCombo);
+				frame(customCombo);
+			}
+			for (const bool useNative : { false, true })
+				for (const float themeAlpha : { 0.0f, .25f, .62f, 1.0f })
+					for (const float styleAlpha : { 0.0f, .4f, 1.0f })
+						for (const bool withPanel : { false, true }) {
+							nativeCombo = useNative;
+							comboThemeAlpha = themeAlpha;
+							comboStyleAlpha = styleAlpha;
+							comboPanel = withPanel;
+							for (const bool disableCombo : { false, true }) {
+								comboDisabled = disableCombo;
+								io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+								frame(customCombo);
+								frame(customCombo);
+								io.AddMousePosEvent(comboBounds.GetCenter().x, comboBounds.GetCenter().y);
+								frame(customCombo);
+							}
+						}
+			io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+			for (int warmup = 0; warmup < 3; ++warmup) frame(customCombo);
+			checkNativeAllocations = true;
+			frame(customCombo);
+			const auto nestedDropdown = [&] {
+				MenuUI::SectionPanelScope outer;
+				MenuUI::SectionHeading("Outer surface");
+				const float outerAlpha = MenuUI::SectionPanelScope::BackgroundOpacity();
+				ImGui::BeginChild("NestedDropdown", { 0, 250 });
+				const SKSE::stl::scope_exit endChild([] { ImGui::EndChild(); });
+				require(std::abs(MenuUI::SectionPanelScope::BackgroundOpacity() - outerAlpha) < .008f,
+					"child controls include the enclosing section when resolving their background");
+				MenuUI::SectionPanelScope inner;
+				MenuUI::SectionHeading("Inner surface");
+				require(std::abs(MenuUI::SectionPanelScope::BackgroundOpacity() - outerAlpha) < .008f,
+					"nested section backgrounds retain the same effective opacity");
+				if (auto combo = Util::Widgets::ComboBox("Nested preset", "Natural", 0, true)) {
+					require(MenuUI::SectionPanelScope::BackgroundOpacity() == 0,
+						"popup surfaces do not inherit their owner's section opacity");
+					ImGui::CloseCurrentPopup();
+				}
+			};
+			frame(nestedDropdown);
+			frame(nestedDropdown);
 		}
 
 		{
@@ -4567,8 +4661,8 @@ int main()
 		}
 
 		{
-			for (const float font : { 13.0f, 21.0f })
-				for (const float panelWidth : { 850.0f, 420.0f, font * 36 + ImGui::GetStyle().WindowPadding.x * 3 + ImGui::GetStyle().ScrollbarSize - 1, font * 36 + ImGui::GetStyle().WindowPadding.x * 3 + ImGui::GetStyle().ScrollbarSize + 1 })
+			for (const float font : { 13.0f, 21.0f, 32.0f })
+				for (const float panelWidth : { 850.0f, 420.0f, 180.0f, font * 36 + ImGui::GetStyle().WindowPadding.x * 3 + ImGui::GetStyle().ScrollbarSize - 1, font * 36 + ImGui::GetStyle().WindowPadding.x * 3 + ImGui::GetStyle().ScrollbarSize + 1 })
 					for (const bool overflow : { false, true }) {
 						MenuUI::SettingsPage::Select("DetailFooter", "mode");
 						ImRect content;
@@ -4582,6 +4676,23 @@ int main()
 								const MenuUI::Choice choices[]{ { "first", "First", "First description", "Detail edge" } };
 								MenuUI::ChoiceCards("DetailChoices", 0, choices);
 								content = Util::controls.at("Detail edge");
+								const auto* tabBar = GImGui->TabBars.GetByKey(ImGui::GetCurrentWindow()->ParentWindow->GetID("##SetupTabs"));
+								require(tabBar && std::abs(content.Min.x - tabBar->BarRect.Min.x) < 1 && std::abs(content.Max.x - tabBar->BarRect.Max.x) < 1,
+									"detail content shares both tab-bar edges and its scrollbar gutter");
+								auto* draw = ImGui::GetWindowDrawList();
+								const int firstVertex = draw->VtxBuffer.Size;
+								const auto panelColor = ImGui::GetColorU32(MenuUI::SectionPanelStyle::Background());
+								{
+									MenuUI::SectionPanelScope panels;
+									MenuUI::SectionHeading("Quality");
+									ImGui::TextUnformatted("Section controls");
+								}
+								ImRect surface{ { FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX } };
+								for (int index = firstVertex; index < draw->VtxBuffer.Size; ++index)
+									if (draw->VtxBuffer[index].col == panelColor)
+										surface.Add(draw->VtxBuffer[index].pos);
+								require(std::abs(surface.Min.x - content.Min.x) < 1 && std::abs(surface.Max.x - content.Max.x) < 1,
+									"section backgrounds align with the navigation and footer at every width");
 								if (overflow)
 									ImGui::Dummy({ 0, 1000 });
 							}

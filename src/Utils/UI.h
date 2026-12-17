@@ -105,6 +105,13 @@ namespace Util
 		/** Aligned dropdown with large, individually selectable options. */
 		bool Combo(const char* label, int* selected, const char* const items[], int count);
 		bool Combo(const char* label, int* selected, const char* items);
+		namespace Native
+		{
+			/** Styled native dropdown preserving IDs and sizing; pair success with ImGui::EndCombo. */
+			bool BeginCombo(const char* label, const char* preview, ImGuiComboFlags flags = 0);
+			/** Styled native dropdown for a zero-separated list, preserving its layout and identity. */
+			bool Combo(const char* label, int* selected, const char* items);
+		}
 		/** Aligned text and numeric entries with the common control font and hit target. */
 		bool InputText(const char* label, char* text, size_t size, ImGuiInputTextFlags flags = 0);
 		bool InputText(const char* label, std::string* text, ImGuiInputTextFlags flags = 0);

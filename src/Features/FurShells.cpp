@@ -457,7 +457,7 @@ void FurShells::DrawOverrideSettings()
 	if (!ImGui::TreeNodeEx("Settings for individual textures", ImGuiTreeNodeFlags_DefaultOpen))
 		return;
 
-	if (ImGui::BeginCombo("Fur texture", selectedShellName.c_str())) {
+	if (Util::Widgets::Native::BeginCombo("Fur texture", selectedShellName.c_str())) {
 		for (auto& [name, data] : shellTextures) {
 			if (ImGui::Selectable(name.c_str(), name == selectedShellName)) {
 				selectedShellName = name;
@@ -997,7 +997,7 @@ void FurShells::DrawInertiaSettings()
 
 	const std::array<std::string, 3> names{ "Stylized", "Realistic", "Custom" };
 	const auto selected = std::min(settings.InertiaPreset, static_cast<uint32_t>(Preset::Custom));
-	if (ImGui::BeginCombo("Movement style", names[selected].c_str())) {
+	if (Util::Widgets::Native::BeginCombo("Movement style", names[selected].c_str())) {
 		for (uint32_t i = 0; i < names.size(); ++i) {
 			if (ImGui::Selectable(names[i].c_str(), i == selected) && i != selected) {
 				if (i == static_cast<uint32_t>(Preset::Custom)) {

@@ -32,7 +32,7 @@ namespace MenuUI::PerformanceResultsPage
 		void SelectRun(const char* label, const PerformanceResults::View& view, bool comparison)
 		{
 			const auto& selected = comparison ? view.second : view.first;
-			if (!ImGui::BeginCombo(label, selected ? Label(*selected).c_str() : "Select a saved run"))
+			if (!Util::Widgets::Native::BeginCombo(label, selected ? Label(*selected).c_str() : "Select a saved run"))
 				return;
 			if (comparison && ImGui::Selectable("None", !selected))
 				GetStore().Load({}, true);

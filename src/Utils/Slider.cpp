@@ -2,6 +2,7 @@
 #include "Globals.h"
 #include "Menu.h"
 #include "Menu/InputPadStyle.h"
+#include "Menu/SettingsPage.h"
 #include "Menu/SettingsSearch.h"
 #include "NumericEntry.h"
 #include "UI.h"
@@ -25,6 +26,25 @@ namespace Util::Widgets
 		constexpr float controlPadding = .35f;
 		constexpr float numberTargetWidth = 4.5f;
 		constexpr float handleRadius = .6f;
+
+		struct DropdownStyle
+		{
+			DropdownStyle()
+			{
+				auto background = MenuUI::SettingsBarColor(ImGuiCol_FrameBg, true);
+				background.w *= MenuUI::SettingsDropdownOpacityScale;
+				background = MenuUI::SectionPanelScope::OverlayColor(background);
+				auto hovered = MenuUI::SettingsBarColor(ImGuiCol_FrameBgHovered, true);
+				hovered.w = background.w;
+				ImGui::PushStyleColor(ImGuiCol_FrameBg, background);
+				ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, hovered);
+				ImGui::PushStyleColor(ImGuiCol_Button, background);
+				ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hovered);
+			}
+			~DropdownStyle() { ImGui::PopStyleColor(4); }
+			DropdownStyle(const DropdownStyle&) = delete;
+			DropdownStyle& operator=(const DropdownStyle&) = delete;
+		};
 
 		struct ControlStyle
 		{
@@ -588,6 +608,18 @@ namespace Util::Widgets
 		return true;
 	}
 
+	bool Native::BeginCombo(const char* label, const char* preview, ImGuiComboFlags flags)
+	{
+		const DropdownStyle style;
+		return ImGui::BeginCombo(label, preview, flags);
+	}
+
+	bool Native::Combo(const char* label, int* selected, const char* items)
+	{
+		const DropdownStyle style;
+		return ImGui::Combo(label, selected, items);
+	}
+
 	struct ComboBox::State
 	{
 		ControlStyle style{ controlLayout != 0 };
@@ -609,7 +641,7 @@ namespace Util::Widgets
 			const char* comboId = row.active ? "##Choice" : a_label;
 			if (openImmediately && !(GImGui->CurrentItemFlags & ImGuiItemFlags_Disabled))
 				ImGui::OpenPopup(ImHashStr("##ComboPopup", 0, ImGui::GetID(comboId)));
-			open = ImGui::BeginCombo(comboId, "", flags | ImGuiComboFlags_NoArrowButton);
+			open = Native::BeginCombo(comboId, "", flags | ImGuiComboFlags_NoArrowButton);
 			item = GImGui->LastItemData;
 			if (open)
 				ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, { ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize() });

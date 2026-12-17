@@ -14,6 +14,12 @@ spec.loader.exec_module(numeric)
 
 
 class SceneNumericCatalogTests(unittest.TestCase):
+    def test_native_dropdowns_preserve_control_discovery(self):
+        for kind in ("Combo", "BeginCombo"):
+            call = f'Util::Widgets::Native::{kind}("Category", &settings.category, choices)'
+            matches = list(source.DIRECT_UI_CONTROL_RE.finditer(call))
+            self.assertEqual([match.group(1) for match in matches], [kind])
+
     def test_stored_units(self):
         self.assertEqual(source.get_control_numeric_metadata("SliderFloat", ['"X"', "&settings.x", "0.f", "1.f"], {}), (0., 1., 1.))
         percent = source.get_control_numeric_metadata("PercentageSlider", ['"X"', "&settings.x", "0.f", "100.f"], {})

@@ -26,6 +26,7 @@ namespace MenuUI
 {
 	inline constexpr float SettingsSurfaceOpacityScale = .75f;
 	inline constexpr float SettingsTileOpacityScale = .75f;
+	inline constexpr float SettingsDropdownOpacityScale = .75f;
 	inline constexpr float SettingsBarVerticalPadding = .5f;
 	/** Shared height for navigation tabs and action bars at the current font size. */
 	float SettingsBarHeight();

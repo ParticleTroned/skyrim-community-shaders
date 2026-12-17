@@ -50,7 +50,7 @@ namespace
 			const auto weatherKey = Util::ToLowerAscii(Util::GetFormFileKey(selectedWeather));
 			auto found = std::ranges::find(edited.WeatherCategories, weatherKey, &SeasonalWeatherConfig::WeatherCategory::Weather);
 			int category = found == edited.WeatherCategories.end() ? 0 : static_cast<int>(found->Category) + 1;
-			if (ImGui::Combo("Selection category for this weather", &category, "Automatic\0Clear\0Cloudy\0Rain\0Snow\0Original weight\0")) {
+			if (Util::Widgets::Native::Combo("Selection category for this weather", &category, "Automatic\0Clear\0Cloudy\0Rain\0Snow\0Original weight\0")) {
 				std::erase_if(edited.WeatherCategories, [&](const auto& entry) { return entry.Weather == weatherKey; });
 				if (category > 0)
 					edited.WeatherCategories.push_back({ weatherKey, static_cast<SeasonalWeatherPolicy::Category>(category - 1) });
@@ -91,7 +91,7 @@ namespace
 		MenuUI::SectionPanelScope sectionPanels;
 		MenuUI::SectionHeading("Regional weather");
 		const auto regionName = region ? Util::GetFormDisplayName(region->GetFormID(), &editorIDs) : "Current sky region";
-		if (ImGui::BeginCombo("Region", regionName.c_str())) {
+		if (Util::Widgets::Native::BeginCombo("Region", regionName.c_str())) {
 			const SKSE::stl::scope_exit endCombo([] { ImGui::EndCombo(); });
 			if (ImGui::Selectable("Follow current sky", selectedRegionKey.empty())) {
 				selectedRegionKey.clear();
@@ -143,7 +143,7 @@ namespace
 				}
 			}
 			const auto snowName = assignedWeather ? Util::GetFormDisplayName(assignedWeather->GetFormID(), &editorIDs) : "Choose snow weather";
-			if (ImGui::BeginCombo("Additional snow candidate", snowName.c_str())) {
+			if (Util::Widgets::Native::BeginCombo("Additional snow candidate", snowName.c_str())) {
 				const SKSE::stl::scope_exit endCombo([] { ImGui::EndCombo(); });
 				if (auto* data = RE::TESDataHandler::GetSingleton())
 					for (auto* weather : data->GetFormArray<RE::TESWeather>()) {

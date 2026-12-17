@@ -30,14 +30,21 @@ namespace UIPreferencesTest
 	struct State
 	{
 		bool blocked = false;
+		bool startupComplete = true;
+		bool startupSaveReady = true;
+		bool CanSaveSettingsDuringStartup() const { return startupSaveReady; }
+		bool IsStartupMenuInitializationComplete() const { return startupComplete; }
 		bool fail = false;
 		int writes = 0;
 		json saved = json::object();
 		bool IsPersistentMutationBlocked() const { return blocked; }
+		bool IsSaveLoadSafeModeActive() const { return blocked; }
+		bool IsEngineSaveLoadActivityActive() const { return blocked; }
+		bool isLoadingMenuOpen = false, pendingPostLoadRuntimeReset = false;
 		bool SaveUIPreferences(const json& patch, std::string& error)
 		{
 			++writes;
-			if (fail || blocked) {
+			if (fail || Util::IsSettingsSaveBlocked(this)) {
 				error = "simulated write failure";
 				return false;
 			}
@@ -155,6 +162,19 @@ namespace UIPreferencesTest
 			"later bulk edits supersede queued intent without an unintended write");
 		require(!UIPreferences::SettingsEqual("Menu", json{ { "SkipConstraintWarning", false } }, json{ { "SkipConstraintWarning", true } }, json::object()),
 			"bulk preference edits remain dirty until an ordinary settings save");
+		state.blocked = true;
+		state.startupComplete = false;
+		const json startupPatch{ { "Menu", { { "SkipConstraintWarning", false } } } };
+		state.startupSaveReady = false;
+		require(!menu.SetUIPreferences(startupPatch), "initialization protects UI preferences before the stable compilation window");
+		state.startupSaveReady = true;
+		require(menu.SetUIPreferences(startupPatch) && !menu.settings.SkipConstraintWarning,
+			"UI preferences can be staged during startup compilation");
+		require(menu.SaveUIPreferences() && state.saved["Menu"]["SkipConstraintWarning"] == false &&
+					menu.settingsDirtyBaseline["Menu"]["Theme"] == "saved theme",
+			"startup preference saves preserve unrelated UI settings");
+		state.startupComplete = true;
+		require(!menu.SetUIPreferences(startupPatch), "ordinary game save/load protection remains after startup");
 
 		globals::state = nullptr;
 	}

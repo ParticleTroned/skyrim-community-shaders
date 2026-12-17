@@ -2180,6 +2180,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Features/SubsurfaceScattering.h
             src/Features/Skin.cpp
             src/Features/Skin.h
+            src/Features/DynamicCubemaps.cpp
             src/Utils/UI.cpp
             src/Utils/WinApi.cpp
             src/Features/Upscaling.cpp

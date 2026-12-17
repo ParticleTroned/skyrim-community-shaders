@@ -287,6 +287,7 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 
 				if (shaderCache->UseFileWatcher())
 					shaderCache->StartFileWatcher();
+				globals::state->startupSettingsSaveReady.store(true, std::memory_order_release);
 			}
 
 			break;
@@ -324,6 +325,9 @@ void MessageHandler(SKSE::MessagingInterface::Message* message)
 					shaderCache->WriteDiskCacheInfo();
 				}
 
+				globals::state->startupSettingsSaveReady.store(false, std::memory_order_release);
+				// Drain a compilation-time save before features initialize their native settings.
+				const std::lock_guard persistenceLock(globals::state->settingsPersistenceMutex);
 				Feature::ForEachLoadedFeature("DataLoaded", [](Feature* feature) { feature->DataLoaded(); });
 				CSX::Api::InitializeProfilerService();
 				CSX::Api::InitializeWeatherService();

@@ -1151,7 +1151,7 @@ namespace MenuUI::PerformancePage
 	{
 		if (!editedFeature)
 			return { { "accepted", false }, { "error", "No profile feature editor is open." } };
-		if (const auto* reason = GetFeatureSettingsActionBlockReason(editedFeature))
+		if (const auto* reason = GetFeatureSettingsActionBlockReason(editedFeature, GlobalSettingsAction::Load))
 			return { { "accepted", false }, { "error", reason } };
 		try {
 			std::vector<Feature*> targets;
@@ -1202,7 +1202,7 @@ namespace MenuUI::PerformancePage
 	{
 		if (!editedFeature)
 			return { { "accepted", false }, { "error", "No profile feature editor is open." } };
-		if (const auto* reason = GetFeatureSettingsActionBlockReason(editedFeature))
+		if (const auto* reason = GetFeatureSettingsActionBlockReason(editedFeature, GlobalSettingsAction::Save))
 			return { { "accepted", false }, { "error", reason } };
 		const auto previous = user;
 		try {
@@ -1230,11 +1230,12 @@ namespace MenuUI::PerformancePage
 
 	SettingsFooter FeatureEditFooter()
 	{
-		const auto* reason = GetFeatureSettingsActionBlockReason(editedFeature);
+		const auto* saveReason = GetFeatureSettingsActionBlockReason(editedFeature, GlobalSettingsAction::Save);
+		const auto* restoreReason = GetFeatureSettingsActionBlockReason(editedFeature, GlobalSettingsAction::Load);
 		return { globals::menu->HasUnsavedSettings(), feedback.error, "MyPerformance feature", feedback.message,
 			{ SettingsAction{ "Back to MyPerformance", "Return to the tiles and keep current game settings.", true, [] { Report(EndFeatureEdit()); }, nullptr, "Back" },
-				SettingsAction{ "Apply to profile", reason ? reason : "Save these feature settings to MyPerformance and normal CSX settings.", !reason, [] { Report(ApplyFeatureEdit()); }, nullptr, "Apply" },
-				SettingsAction{ "Restore", reason ? reason : "Restore the game settings from before opening this feature.", !reason, [] { Report(RestoreFeatureEdit()); } } } };
+				SettingsAction{ "Apply to profile", saveReason ? saveReason : "Save these feature settings to MyPerformance and normal CSX settings.", !saveReason, [] { Report(ApplyFeatureEdit()); }, nullptr, "Apply" },
+				SettingsAction{ "Restore", restoreReason ? restoreReason : "Restore the game settings from before opening this feature.", !restoreReason, [] { Report(RestoreFeatureEdit()); } } } };
 	}
 
 	void DrawSaveChoice(Feature* a_feature, float a_rightEdge)

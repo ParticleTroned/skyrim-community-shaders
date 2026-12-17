@@ -2,6 +2,10 @@
 
 #include "Presets/LookProfileState.h"
 
+#include <future>
+#include <mutex>
+#include <thread>
+
 namespace FeatureSettingsSaveTest
 {
 	using json = nlohmann::json;
@@ -77,7 +81,8 @@ namespace FeatureSettingsSaveTest
 	}
 	struct PerformanceTuningRenderer
 	{
-		static bool HasActiveMeasurements() { return false; }
+		static inline bool busy = false;
+		static bool HasActiveMeasurements() { return busy; }
 		static bool BlocksSettingsInteraction() { return HasActiveMeasurements(); }
 	};
 	struct WeatherManager
@@ -123,6 +128,10 @@ namespace FeatureSettingsSaveTest
 			error = result == JsonFileReadResult::Error ? "Cannot read settings" : "";
 			return result;
 		}
+	}
+	namespace Util
+	{
+		using ::Util::IsSettingsSaveBlocked;
 	}
 	namespace SettingsSerialization
 	{
@@ -201,18 +210,139 @@ namespace FeatureSettingsSaveTest
 			DEFAULT
 		};
 		bool blocked = false;
+		std::mutex settingsPersistenceMutex;
+		bool startupComplete = true;
+		bool startupSaveReady = true;
+		bool CanSaveSettingsDuringStartup() const { return startupSaveReady; }
+		bool IsStartupMenuInitializationComplete() const { return startupComplete; }
 		bool Save(ConfigMode mode = ConfigMode::USER, Feature* feature = nullptr);
 		bool SaveFirstTimeSetupSettings(const json& values, std::string& error);
 		bool SaveUIPreferences(const json& values, std::string& error);
 		bool SaveSettingsPatch(const json& values, std::string& error);
 		bool IsPersistentMutationBlocked() const { return blocked; }
+		bool IsSaveLoadSafeModeActive() const { return blocked; }
+		bool IsEngineSaveLoadActivityActive() const { return blocked; }
+		bool isLoadingMenuOpen = false, pendingPostLoadRuntimeReset = false;
+		json globalSettings = json::object();
 		std::filesystem::path GetConfigPath(ConfigMode) { return "SettingsUser.json"; }
 		void SaveToJson(json& values, bool)
 		{
+			values.update(globalSettings);
 			for (auto* feature : Feature::GetFeatureList()) feature->Save(values);
 		}
 	};
+	namespace globals
+	{
+		State* state = nullptr;
+		namespace game
+		{
+			struct Prefs
+			{
+				int writes = 0;
+				int* GetSetting(const char*) { return &writes; }
+				void WriteSetting(int*) { ++writes; }
+			};
+			Prefs* iniPrefSettingCollection = nullptr;
+		}
+	}
+	namespace REL
+	{
+		struct Module
+		{
+			static bool IsVR() { return true; }
+		};
+	}
+	namespace Util
+	{
+		int nativeWrites = 0;
+		void SaveGameSettings(int) { ++nativeWrites; }
+	}
+	struct DynamicCubemaps
+	{
+		int iniVRCubeMapSettings = 0;
+		void OnSettingsSaved();
+	};
+	struct Upscaling
+	{
+		void OnSettingsSaved();
+	};
 #include "feature_settings_save_under_test.h"
+
+	void RunStartup(auto require)
+	{
+		State state;
+		state.blocked = true;
+		state.startupComplete = false;
+		state.globalSettings = {
+			{ "Menu", { { "GlobalScale", 1.25 }, { "ToggleKey", { 17, 35 } }, { "SelectedThemePreset", "Custom" } } },
+			{ "Disable at Boot", { { "TerrainTessellation", true } } },
+			{ "Advanced", { { "Compiler Threads", 8 } } }
+		};
+		Feature vr{ "VR", true, 0, { { "VRMenuScale", 1.75 }, { "KeepDesktopWindowFocusedForVRMenu", false } } };
+		Feature overlay{ "Performance Overlay", true, 0, { { "TextSize", 1.5 } } };
+		Feature::features = { &vr, &overlay };
+		Util::FileHelpers::file = { { "Unknown", { 0, false, nullptr } } };
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
+		require(state.Save() && Util::FileHelpers::file.at("Menu") == state.globalSettings.at("Menu") &&
+					Util::FileHelpers::file.at("Disable at Boot") == state.globalSettings.at("Disable at Boot") &&
+					Util::FileHelpers::file.at("Advanced") == state.globalSettings.at("Advanced") &&
+					Util::FileHelpers::file.at("VR") == vr.settings && Util::FileHelpers::file.at("Performance Overlay") == overlay.settings &&
+					Util::FileHelpers::file.at("Unknown") == json::array({ 0, false, nullptr }),
+			"startup saves global UI, bindings, startup choices and feature settings while preserving unknown data");
+		const auto saved = Util::FileHelpers::file;
+		state.startupSaveReady = false;
+		state.blocked = false;
+		require(!state.Save() && !state.Save(State::ConfigMode::USER, &vr) && Util::FileHelpers::file == saved,
+			"initialization blocks all settings saves even without engine transition signals");
+		state.startupSaveReady = true;
+		state.blocked = true;
+		{
+			std::promise<void> locked, release;
+			auto released = release.get_future();
+			std::jthread initializer([&] {
+				const std::lock_guard lock(state.settingsPersistenceMutex);
+				locked.set_value();
+				released.wait();
+			});
+			locked.get_future().wait();
+			std::string error;
+			const bool fullSaved = state.Save();
+			const bool featureSaved = state.Save(State::ConfigMode::USER, &vr);
+			const bool patchSaved = state.SaveUIPreferences(json{ { "Menu", { { "SkipConstraintWarning", true } } } }, error);
+			release.set_value();
+			initializer.join();
+			require(!fullSaved && !featureSaved && !patchSaved && !error.empty() && Util::FileHelpers::file == saved,
+				"concurrent initialization or persistence rejects writes without modifying disk");
+		}
+		require(state.Save(), "save can retry after the persistence owner releases its lock");
+		PerformanceTuningRenderer::busy = true;
+		require(!state.Save() && Util::FileHelpers::file == saved, "startup cannot persist temporary performance settings");
+		PerformanceTuningRenderer::busy = false;
+		state.startupComplete = true;
+		require(!state.Save() && !state.Save(State::ConfigMode::USER, &vr) && Util::FileHelpers::file == saved,
+			"global and scoped writers retain world-transition guards after startup");
+		state.startupComplete = false;
+		vr.settings["VRMenuScale"] = 2.0;
+		overlay.settings["TextSize"] = 2.0;
+		require(state.Save(State::ConfigMode::USER, &vr) && Util::FileHelpers::file.at("VR") == vr.settings &&
+					Util::FileHelpers::file.at("Performance Overlay") == saved.at("Performance Overlay"),
+			"startup feature saves retain their scope");
+		globals::state = &state;
+		globals::game::Prefs prefs;
+		globals::game::iniPrefSettingCollection = &prefs;
+		DynamicCubemaps cubemaps;
+		Upscaling upscaling;
+		cubemaps.OnSettingsSaved();
+		upscaling.OnSettingsSaved();
+		require(Util::nativeWrites == 0 && prefs.writes == 0, "startup configuration saves cannot overwrite uninitialized Skyrim INI settings");
+		state.startupComplete = true;
+		cubemaps.OnSettingsSaved();
+		upscaling.OnSettingsSaved();
+		require(Util::nativeWrites == 1 && prefs.writes == 1, "native INI writes resume after initialization");
+		globals::game::iniPrefSettingCollection = nullptr;
+		globals::state = nullptr;
+		Feature::features.clear();
+	}
 
 	void RunSetup(auto require)
 	{
@@ -314,6 +444,14 @@ namespace FeatureSettingsSaveTest
 		require(!state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == saved, "loaded rejection blocks preference saves");
 		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
 		require(state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == expected, "valid retry applies the complete patch");
+		state.blocked = true;
+		state.startupComplete = false;
+		Util::FileHelpers::file = saved;
+		require(state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == expected,
+			"startup preference persistence retains its normal scope");
+		state.startupSaveReady = false;
+		require(!state.SaveUIPreferences(patch, error) && Util::FileHelpers::file == expected,
+			"preference writes pause during initialization");
 	}
 
 	void Run(auto require)

@@ -306,6 +306,10 @@ void DynamicCubemaps::DrawSettings()
 	}
 	if (REL::Module::IsVR()) {
 		if (page.Is("vr")) {
+			if (!globals::state->IsStartupMenuInitializationComplete()) {
+				MenuUI::DetailText("Skyrim reflection settings become available after startup initialization.");
+				return;
+			}
 			Util::RenderImGuiSettingsTree(iniVRCubeMapSettings, "VR");
 			Util::RenderImGuiSettingsTree(hiddenVRCubeMapSettings, "hiddenVR");
 		}
@@ -336,7 +340,8 @@ void DynamicCubemaps::SaveSettings(json& o_json)
 
 void DynamicCubemaps::OnSettingsSaved()
 {
-	if (REL::Module::IsVR()) {
+	// DataLoaded installs native defaults and then loads the saved INI choices.
+	if (REL::Module::IsVR() && globals::state->IsStartupMenuInitializationComplete()) {
 		Util::SaveGameSettings(iniVRCubeMapSettings);
 	}
 }

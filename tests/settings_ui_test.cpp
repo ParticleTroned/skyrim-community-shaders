@@ -181,6 +181,15 @@ namespace globals
 		bool IsSettingsSaveMessageError() const { return messageError; }
 		const std::string& GetSettingsSaveMessage() const { return message; }
 		bool HasUnsavedSettings() const { return dirty; }
+		bool pendingPreferences = false;
+		int preferenceSaves = 0;
+		bool HasPendingUIPreferences() const { return pendingPreferences; }
+		bool SaveUIPreferences()
+		{
+			++preferenceSaves;
+			pendingPreferences = false;
+			return true;
+		}
 		std::unordered_map<std::string, nlohmann::json> savedFeatures;
 		bool HasUnsavedFeatureSettings(const std::string& name) const { return savedFeatures.contains(name); }
 		bool CopySavedFeatureSettings(const std::string& name, nlohmann::json& value)
@@ -214,6 +223,10 @@ namespace globals
 			DEFAULT
 		};
 		bool blocked = false, snapshotFailure = false;
+		bool startupComplete = true;
+		bool startupSaveReady = true;
+		bool CanSaveSettingsDuringStartup() const { return startupSaveReady; }
+		bool IsStartupMenuInitializationComplete() const { return startupComplete; }
 		bool developerMode = false;
 		bool frameAnnotations = false, useFrameAnnotations = false;
 		void LoadFrameAnnotations(nlohmann::json& advanced)
@@ -226,6 +239,7 @@ namespace globals
 		bool Save()
 		{
 			++saves;
+			menu->pendingPreferences = false;
 			return true;
 		}
 		Feature* savedFeature = nullptr;
@@ -1074,6 +1088,7 @@ int main()
 			require(MenuUI::GetGlobalSettingsActionHelp(Action::Save) == defaultHelp, "cleared feedback restores the save action help");
 		}
 		FeatureSettingsSaveTest::Run(require);
+		FeatureSettingsSaveTest::RunStartup(require);
 		UIPreferencesTest::Run(require);
 		{
 			RenderDoc capture;
@@ -2853,7 +2868,7 @@ int main()
 			require(MenuUI::GetFeatureMutationBlockReason(&scopedFeature, false), "unloaded hosted controls cannot bypass session availability");
 			scopedFeature.loaded = true;
 			scopedFeature.supportsMeasurement = scopedFeature.hasSettings = false;
-			require(!MenuUI::GetFeatureMutationBlockReason(&scopedFeature) && MenuUI::GetFeatureSettingsActionBlockReason(&scopedFeature), "runtime-only master switches do not require profiling or persistent settings support");
+			require(!MenuUI::GetFeatureMutationBlockReason(&scopedFeature) && MenuUI::GetFeatureSettingsActionBlockReason(&scopedFeature, MenuUI::GlobalSettingsAction::Load), "runtime-only master switches do not require profiling or persistent settings support");
 			scopedFeature.supportsMeasurement = scopedFeature.hasSettings = true;
 			scopedFeature.settings = { { "Enabled", false }, { "value", 7 } };
 			other.settings = { { "value", 99 } };
@@ -4403,8 +4418,75 @@ int main()
 					click(centre, draw);
 				require(previousActions == std::array{ globals::stateStorage.saves, globals::stateStorage.loads, globals::stateStorage.applies }, "footer cannot persist temporary measurements or mutate settings during a save/load");
 			}
+			PerformanceTuningRenderer::measuring = false;
+			globals::stateStorage.blocked = true;
+			globals::stateStorage.startupComplete = false;
+			const auto startupActions = std::array{ globals::stateStorage.saves, globals::stateStorage.loads, globals::stateStorage.applies };
+			for (const auto centre : actionCentres)
+				click(centre, draw);
+			require(std::array{ globals::stateStorage.saves, globals::stateStorage.loads, globals::stateStorage.applies } ==
+						std::array{ startupActions[0] + 1, startupActions[1], startupActions[2] },
+				"startup footer enables Save independently while Load and Defaults stay disabled");
+			globals::stateStorage.startupComplete = true;
 			globals::stateStorage.blocked = false;
 			PerformanceTuningRenderer::measuring = false;
+		}
+		{
+			using Action = MenuUI::GlobalSettingsAction;
+			auto& state = globals::stateStorage;
+			auto& menu = globals::menuStorage;
+			state.blocked = true;
+			state.startupComplete = false;
+			menu.pendingPreferences = true;
+			const auto fullSaves = state.saves;
+			const auto preferenceSaves = menu.preferenceSaves;
+			Feature startupFeature{ "VR", true };
+			state.startupSaveReady = false;
+			state.blocked = false;
+			require(MenuUI::GetGlobalSettingsActionBlockReason(Action::Save) &&
+						MenuUI::GetFeatureSettingsActionBlockReason(&startupFeature, Action::Save),
+				"early and final initialization disable Save even before engine guards update");
+			state.startupSaveReady = true;
+			state.blocked = true;
+			require(!MenuUI::GetGlobalSettingsActionBlockReason(Action::Save) &&
+						MenuUI::GetGlobalSettingsActionBlockReason(Action::Load) &&
+						MenuUI::GetGlobalSettingsActionBlockReason(Action::RestoreDefaults) &&
+						MenuUI::GetGlobalSettingsActionBlockReason(Action::ClearShaderCache) &&
+						MenuUI::GetFeatureMutationBlockReason(&startupFeature),
+				"startup permits saving while runtime feature and shader mutations remain guarded");
+			MenuUI::InvokeGlobalSettingsAction(Action::Save);
+			require(menu.preferenceSaves == preferenceSaves && state.saves == fullSaves + 1 && !menu.pendingPreferences,
+				"Save during compilation uses the complete settings writer");
+			require(!MenuUI::GetGlobalSettingsActionBlockReason(Action::Save), "startup saves do not require a narrow preference patch");
+			require(!MenuUI::GetFeatureSettingsActionBlockReason(&startupFeature, Action::Save) &&
+						MenuUI::GetFeatureSettingsActionBlockReason(&startupFeature, Action::Load) &&
+						MenuUI::GetFeatureSettingsActionBlockReason(&startupFeature, Action::RestoreDefaults),
+				"feature saves remain available independently of reload and defaults");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Save, &startupFeature) && state.savedFeature == &startupFeature,
+				"feature footer and automation can save during compilation");
+			PerformanceTuningRenderer::measuring = true;
+			require(MenuUI::GetGlobalSettingsActionBlockReason(Action::Save), "startup cannot bypass performance ownership");
+			PerformanceTuningRenderer::measuring = false;
+			state.startupComplete = true;
+			menu.pendingPreferences = true;
+			MenuUI::InvokeGlobalSettingsAction(Action::Save);
+			require(menu.preferenceSaves == preferenceSaves && state.saves == fullSaves + 1 && menu.pendingPreferences,
+				"ordinary game save/load retains the pending preference for a safe retry");
+			state.blocked = false;
+			state.startupDisabled = true;
+			require(!MenuUI::GetFeatureSettingsActionBlockReason(&startupFeature, Action::Save) &&
+						MenuUI::GetFeatureSettingsActionBlockReason(&startupFeature, Action::Load) &&
+						MenuUI::GetFeatureSettingsActionBlockReason(&startupFeature, Action::RestoreDefaults),
+				"loaded features disabled for the next launch can still save their settings");
+			state.startupDisabled = false;
+			startupFeature.loaded = false;
+			require(MenuUI::GetFeatureSettingsActionBlockReason(&startupFeature, Action::Save), "unloaded feature saves remain unavailable");
+			require(MenuUI::GetFeatureSettingsActionBlockReason(nullptr, Action::None) &&
+						MenuUI::GetFeatureSettingsActionBlockReason(nullptr, Action::ClearShaderCache),
+				"unsupported feature actions fail closed");
+			menu.pendingPreferences = false;
+			state.savedFeature = nullptr;
+			menu.ClearSettingsSaveResult();
 		}
 		{
 			for (const bool capturing : { false, true }) {

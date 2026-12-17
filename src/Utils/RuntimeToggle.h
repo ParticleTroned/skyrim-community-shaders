@@ -15,6 +15,13 @@ namespace Util
 		       state->IsEngineSaveLoadActivityActive() || state->isLoadingMenuOpen || state->pendingPostLoadRuntimeReset;
 	}
 
+	/** Save loaded configuration during the stable startup window; defer initialization and world transitions. */
+	template <class State>
+	bool IsSettingsSaveBlocked(const State* state)
+	{
+		return !state || (state->IsStartupMenuInitializationComplete() ? IsSettingsMutationBlocked(state) : !state->CanSaveSettingsDuringStartup());
+	}
+
 	/** @brief Retain feature changes while engine state is unsafe to reconcile. */
 	template <class State>
 	bool IsRuntimeToggleBlocked(const State* state)

@@ -303,7 +303,7 @@ namespace
 		const bool error = external ? external->error : featureResult ? featureResult->error :
 		                                                                menu.IsSettingsSaveMessageError() && !menu.GetSettingsSaveMessage().empty();
 		const bool dirty = external ? external->dirty : feature ? menu.HasUnsavedFeatureSettings(feature->GetName()) :
-		                                                          menu.HasUnsavedSettings();
+		                                                          menu.HasUnsavedSettings() || menu.HasPendingUIPreferences();
 		const size_t statusIndex = error ? 0 : dirty ? 1 :
 		                                               2;
 		const char* status = external ? external->status.c_str() : feature ? featureStatusLabels[statusIndex] :
@@ -334,16 +334,18 @@ namespace
 				statusHelp += "\n" + std::string(help);
 		}
 		Util::AddTooltip(statusHelp.c_str());
-		const char* blockedHelp = external ? nullptr : feature ? MenuUI::GetFeatureSettingsActionBlockReason(feature) :
-		                                                         MenuUI::GetGlobalSettingsActionBlockReason(MenuUI::GlobalSettingsAction::Save);
+		const auto blockReason = [&](MenuUI::GlobalSettingsAction action) {
+			return external ? nullptr : feature ? MenuUI::GetFeatureSettingsActionBlockReason(feature, action) :
+			                                      MenuUI::GetGlobalSettingsActionBlockReason(action);
+		};
 		const auto invoke = [&](MenuUI::GlobalSettingsAction action) {
 			if (feature)
 				MenuUI::InvokeFeatureSettingsAction(action, feature);
 			else
 				MenuUI::InvokeGlobalSettingsAction(action);
 		};
-		const auto actionsGuard = Util::DisableGuard(blockedHelp != nullptr);
-		const auto addActionTooltip = [&](const char* help) {
+		const auto addActionTooltip = [&](MenuUI::GlobalSettingsAction action, const char* help) {
+			const auto* blockedHelp = blockReason(action);
 			Util::AddTooltip(blockedHelp ? blockedHelp : help, ImGuiHoveredFlags_DelayNormal | ImGuiHoveredFlags_AllowWhenDisabled);
 		};
 		ImGui::SetCursorScreenPos({ start.x + layout.actionsLeft, actionsY });
@@ -355,6 +357,7 @@ namespace
 		const auto hovered = MenuUI::SettingsBarColor(ImGuiCol_TabHovered);
 		const auto active = MenuUI::SettingsBarColor(ImGuiCol_Header);
 		{
+			const auto disabled = Util::DisableGuard(blockReason(MenuUI::GlobalSettingsAction::Save) != nullptr);
 			const auto primary = Util::StyledButtonWrapper(dirty ? palette.Warning : secondary, hovered, active);
 			const auto accent = palette.Warning;
 			const float brightness = accent.x * .299f + accent.y * .587f + accent.z * .114f;
@@ -366,9 +369,10 @@ namespace
 				invoke(MenuUI::GlobalSettingsAction::Save);
 		}
 		if (!external)
-			addActionTooltip(feature ? "Save only this feature's settings." : MenuUI::GetGlobalSettingsActionHelp(MenuUI::GlobalSettingsAction::Save));
+			addActionTooltip(MenuUI::GlobalSettingsAction::Save, feature ? "Save only this feature's settings." : MenuUI::GetGlobalSettingsActionHelp(MenuUI::GlobalSettingsAction::Save));
 		ImGui::SetCursorScreenPos({ start.x + layout.actionsLeft + layout.actionOffsets[1].x, actionsY + layout.actionOffsets[1].y });
 		{
+			const auto disabled = Util::DisableGuard(blockReason(MenuUI::GlobalSettingsAction::Load) != nullptr);
 			const auto secondaryStyle = Util::StyledButtonWrapper(secondary, hovered, active);
 			if (external)
 				DrawExternalAction(1, *external, layout.availableActionWidth);
@@ -376,20 +380,21 @@ namespace
 				invoke(MenuUI::GlobalSettingsAction::Load);
 		}
 		if (!external)
-			addActionTooltip(feature ? "Restore only this feature's last successfully loaded or saved settings." : MenuUI::GetGlobalSettingsActionHelp(MenuUI::GlobalSettingsAction::Load));
+			addActionTooltip(MenuUI::GlobalSettingsAction::Load, feature ? "Restore only this feature's last successfully loaded or saved settings." : MenuUI::GetGlobalSettingsActionHelp(MenuUI::GlobalSettingsAction::Load));
 		ImGui::SetCursorScreenPos({ start.x + layout.actionsLeft + layout.actionOffsets[2].x, actionsY + layout.actionOffsets[2].y });
 		{
+			const auto disabled = Util::DisableGuard(blockReason(MenuUI::GlobalSettingsAction::RestoreDefaults) != nullptr);
 			const auto outlineStyle = Util::StyledButtonWrapper(secondary, hovered, active);
 			if (external)
 				DrawExternalAction(2, *external, layout.availableActionWidth);
 			else if (a_defaults) {
 				a_defaults(layout.availableActionWidth);
-				if (blockedHelp)
-					addActionTooltip(blockedHelp);
+				if (const auto* blockedHelp = blockReason(MenuUI::GlobalSettingsAction::RestoreDefaults))
+					addActionTooltip(MenuUI::GlobalSettingsAction::RestoreDefaults, blockedHelp);
 			} else {
 				if (SettingsActionButton(2, nullptr, layout.availableActionWidth))
 					invoke(MenuUI::GlobalSettingsAction::RestoreDefaults);
-				addActionTooltip(feature ? "Restore CSX default settings for this feature." : MenuUI::GetGlobalSettingsActionHelp(MenuUI::GlobalSettingsAction::RestoreDefaults));
+				addActionTooltip(MenuUI::GlobalSettingsAction::RestoreDefaults, feature ? "Restore CSX default settings for this feature." : MenuUI::GetGlobalSettingsActionHelp(MenuUI::GlobalSettingsAction::RestoreDefaults));
 			}
 		}
 		ImGui::SetCursorScreenPos({ footerStart.x, footerStart.y + height });

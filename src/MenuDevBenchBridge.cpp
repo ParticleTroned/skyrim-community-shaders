@@ -1925,8 +1925,8 @@ namespace MenuDevBenchBridge
 			                          "Visible feature edits trigger passive timing feedback: significant improvements turn green and regressions magenta for five seconds. "
 			                          "Feedback uses unique live samples, a one-second settling period and the tuning significance rule plus 2%/0.1 ms minimum changes; it is not a controlled cost measurement. "
 			                          "Explicit changes coalesce until the UI session closes, "
-			                          "or save immediately when it is already closed. No unrelated settings are saved. Failed saves remain pending and report saveError/message; "
-			                          "reopen and close the menu to retry. Measurements and persistent-mutation guards block changes. The global F10 overlay gate is unchanged. "
+			                          "or save immediately when it is already closed. This preference action saves no unrelated settings. Global and feature Save settings also work during startup compilation, using their normal complete scopes; runtime reload/default actions and native Skyrim reflection controls wait for initialization. Failed preference saves remain pending and report saveError/message; "
+			                          "reopen and close the menu to retry. Measurements block changes. Saves require loaded configuration, pause during final startup initialization, and retain game save/load guards afterward. The global F10 overlay gate is unchanged. "
 			                          "Read-only overlay visibility reflects the live value, including any temporary measurement override. A failed save can leave the requested value applied in memory; pending remains true until saved or explicitly reloaded.";
 			document["inputSchema"]["properties"]["action"]["enum"].push_back("set_hide_overview_tabs");
 			document["outputSchema"]["properties"]["hideOverviewTabs"] = { { "type", "boolean" } };

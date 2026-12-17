@@ -5,6 +5,7 @@
 #include "Menu/FeaturePresets.h"
 #include "Menu/PerformancePage.h"
 #include "Menu/PerformanceTuningController.h"
+#include "Menu/SettingsActions.h"
 #include "Menu/SettingsPage.h"
 #include "Presets/LookProfileState.h"
 #include "Presets/PerformancePolicy.h"
@@ -314,7 +315,7 @@ public:
 inline auto& g_disabledFeatureConfigurations = PerformanceTuningRenderer::configurations;
 namespace MenuUI
 {
-	inline const char* GetFeatureMutationBlockReason(Feature* feature)
+	inline const char* GetFeatureMutationBlockReason(Feature* feature, bool)
 	{
 		if (Util::IsSettingsMutationBlocked(globals::state) || PerformanceTuningRenderer::BlocksSettingsInteraction())
 			return "Settings are busy";
@@ -371,7 +372,7 @@ namespace MenuUI
 	inline std::string presetNotice;
 	void SectionHeading(const char*, const char*) {}
 	void PageNotice(std::string_view text, NoticeKind, std::string_view) { presetNotice = text; }
-	int ChoiceCards(const char*, int, std::span<const Choice> choices, int*, bool presets)
+	int ChoiceCards(const char*, int, std::span<const Choice> choices, int*, bool presets, int*)
 	{
 		presetStyle = presets;
 		presetCards.clear();
@@ -380,8 +381,8 @@ namespace MenuUI
 		return presetClick >= 0 && static_cast<std::size_t>(presetClick) < choices.size() && choices[presetClick].enabled ? presetClick : -1;
 	}
 
-	inline const char* GetFeatureSettingsActionBlockReason(Feature* feature) { return PerformanceTuningRenderer::busy ? "busy" : feature ? nullptr :
-		                                                                                                                                   "unavailable"; }
+	inline const char* GetFeatureSettingsActionBlockReason(Feature* feature, GlobalSettingsAction) { return PerformanceTuningRenderer::busy ? "busy" : feature ? nullptr :
+		                                                                                                                                                         "unavailable"; }
 }
 struct FeatureListRenderer
 {

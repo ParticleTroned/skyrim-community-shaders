@@ -21111,6 +21111,9 @@ void Upscaling::SaveSettings(json& o_json)
 
 void Upscaling::OnSettingsSaved()
 {
+	// Native TAA initialization follows startup compilation; configuration saves need no INI write before then.
+	if (!globals::state->IsStartupMenuInitializationComplete())
+		return;
 	auto iniSettingCollection = globals::game::iniPrefSettingCollection;
 	if (iniSettingCollection) {
 		if (auto setting = iniSettingCollection->GetSetting("bUseTAA:Display"))

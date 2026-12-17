@@ -80,6 +80,7 @@
 #include "ShaderCache.h"
 #include "TruePBR.h"
 #include "Utils/FileSystem.h"
+#include "Utils/RuntimeToggle.h"
 #include "Utils/SettingsOverlay.h"
 #include "Utils/SphericalHarmonics.h"
 #include "Utils/TracyZones.h"
@@ -2066,7 +2067,7 @@ bool State::SaveUIPreferences(const json& a_values, std::string& a_error)
 		a_error = "The UI preference patch contains unsupported fields or values.";
 		return false;
 	}
-	if (IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction()) {
+	if (Util::IsSettingsSaveBlocked(this) || PerformanceTuningRenderer::BlocksSettingsInteraction()) {
 		a_error = "UI preferences cannot be saved while settings are owned by another operation.";
 		return false;
 	}
@@ -2075,6 +2076,11 @@ bool State::SaveUIPreferences(const json& a_values, std::string& a_error)
 
 bool State::SaveSettingsPatch(const json& a_patch, std::string& a_error)
 {
+	std::unique_lock persistenceLock(settingsPersistenceMutex, std::try_to_lock);
+	if (!persistenceLock.owns_lock()) {
+		a_error = "Settings are being initialized or saved. Try again when it finishes.";
+		return false;
+	}
 	try {
 		const auto compatibility = PresetCompatibility::GetPublished();
 		if (!compatibility.ShouldApply()) {
@@ -2126,8 +2132,12 @@ bool State::Save(ConfigMode a_configMode, Feature* a_feature)
 			globals::menu->ReportSettingsSaveResult(false, std::move(a_userMessage));
 		return false;
 	};
-	if (a_feature && (a_configMode != ConfigMode::USER || !a_feature->loaded || !a_feature->HasFeatureSettings() ||
-						 IsPersistentMutationBlocked() || PerformanceTuningRenderer::BlocksSettingsInteraction() || !globals::menu->PrepareSettingsMutation()))
+	std::unique_lock persistenceLock(settingsPersistenceMutex, std::try_to_lock);
+	if (!persistenceLock.owns_lock())
+		return reportFailure("Settings persistence is busy", "Settings are being initialized or saved. Try again when it finishes.");
+	if (a_configMode == ConfigMode::USER && (Util::IsSettingsSaveBlocked(this) || PerformanceTuningRenderer::BlocksSettingsInteraction()))
+		return reportFailure("Settings save is unavailable while settings are busy", "Settings could not be saved during initialization, a game save/load or a performance comparison. Try again when it finishes.");
+	if (a_feature && (a_configMode != ConfigMode::USER || !a_feature->loaded || !a_feature->HasFeatureSettings() || !globals::menu->PrepareSettingsMutation()))
 		return reportFailure("Feature settings save is unavailable", "Feature settings could not be saved while unavailable or busy.");
 	if (a_configMode == ConfigMode::USER) {
 		const auto compatibility = PresetCompatibility::GetPublished();

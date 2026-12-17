@@ -13,6 +13,10 @@ struct State
 	bool IsMainOrLoadingMenuOpen() const { return menu; }
 	bool isLoadingMenuOpen = false, persistent = false;
 	bool IsPersistentMutationBlocked() const { return persistent; }
+	bool startupComplete = true;
+	bool startupSaveReady = true;
+	bool CanSaveSettingsDuringStartup() const { return startupSaveReady; }
+	bool IsStartupMenuInitializationComplete() const { return startupComplete; }
 };
 
 void Require(bool value, const char* message)
@@ -31,9 +35,22 @@ try {
 		for (auto* guard : { &state.save, &state.engine, &state.persistent, &state.isLoadingMenuOpen, &state.pendingPostLoadRuntimeReset }) {
 			*guard = true;
 			Require(Util::IsSettingsMutationBlocked(&state), "loading, saving and recovery block settings edits");
+			Require(Util::IsSettingsSaveBlocked(&state), "each world-transition guard protects settings persistence after startup");
+			state.startupComplete = false;
+			Require(!Util::IsSettingsSaveBlocked(&state), "startup initialization does not block saving loaded configuration");
+			state.startupComplete = true;
 			*guard = false;
 		}
+		state.startupComplete = false;
+		state.startupSaveReady = false;
+		Require(Util::IsSettingsSaveBlocked(&state), "early and final initialization block saves even without engine guards");
+		state.startupSaveReady = true;
+		Require(!Util::IsSettingsSaveBlocked(&state), "the stable compilation window admits settings persistence");
+		state.startupSaveReady = false;
+		state.startupComplete = true;
+		Require(!Util::IsSettingsSaveBlocked(&state), "completed startup resumes the normal world-transition policy");
 		Require(Util::IsSettingsMutationBlocked(static_cast<State*>(nullptr)), "missing state blocks settings edits");
+		Require(Util::IsSettingsSaveBlocked(static_cast<State*>(nullptr)), "missing state blocks settings saves");
 	}
 	struct Settings
 	{

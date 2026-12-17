@@ -24,18 +24,18 @@ namespace MenuUI
 	{
 		std::unordered_map<Feature*, ActionFeedback> featureFeedback;
 
-		const char* FeatureMutationBlockReason(Feature* feature, bool requireEnabledAtBoot)
+		const char* FeatureActionBlockReason(Feature* feature, bool requireEnabledAtBoot, GlobalSettingsAction action)
 		{
-			if (const auto* reason = GetGlobalSettingsActionBlockReason(GlobalSettingsAction::Save))
+			if (const auto* reason = GetGlobalSettingsActionBlockReason(action))
 				return reason;
 			if (!feature || !feature->loaded || (requireEnabledAtBoot && globals::state->IsFeatureDisabled(feature->GetShortName())))
 				return "This feature's settings are unavailable in this session.";
 			return PerformanceTuningRenderer::GetFeatureSceneControlBlockReason(feature);
 		}
 
-		const char* FeatureSettingsActionBlockReason(Feature* feature, bool requireEnabledAtBoot)
+		const char* FeatureSettingsActionBlockReason(Feature* feature, bool requireEnabledAtBoot, GlobalSettingsAction action)
 		{
-			if (const auto* reason = FeatureMutationBlockReason(feature, requireEnabledAtBoot))
+			if (const auto* reason = FeatureActionBlockReason(feature, requireEnabledAtBoot, action))
 				return reason;
 			return feature->HasFeatureSettings() ? nullptr : "This feature has no saved settings.";
 		}
@@ -45,31 +45,33 @@ namespace MenuUI
 
 	const char* GetFeatureMutationBlockReason(Feature* feature, bool requireEnabledAtBoot)
 	{
-		return FeatureMutationBlockReason(feature, requireEnabledAtBoot);
+		return FeatureActionBlockReason(feature, requireEnabledAtBoot, GlobalSettingsAction::Load);
 	}
 
-	const char* GetFeatureSettingsActionBlockReason(Feature* feature)
+	const char* GetFeatureSettingsActionBlockReason(Feature* feature, GlobalSettingsAction action)
 	{
-		return FeatureSettingsActionBlockReason(feature, true);
+		if (action != GlobalSettingsAction::Save && action != GlobalSettingsAction::Load && action != GlobalSettingsAction::RestoreDefaults)
+			return "Unknown feature settings action.";
+		return FeatureSettingsActionBlockReason(feature, action != GlobalSettingsAction::Save, action);
 	}
 
 	bool InvokeFeatureSettingsAction(GlobalSettingsAction action, Feature* feature)
 	{
 		auto& feedback = featureFeedback[feature];
 		feedback.error = true;
-		if (const auto* reason = GetFeatureSettingsActionBlockReason(feature)) {
+		if (const auto* reason = GetFeatureSettingsActionBlockReason(feature, action)) {
 			feedback.message = reason;
 			return false;
 		}
 		try {
-			if (!globals::menu->PrepareSettingsMutation())
-				throw std::runtime_error("Could not preserve the saved settings baseline.");
 			if (action == GlobalSettingsAction::Save) {
 				const bool saved = globals::state->Save(State::ConfigMode::USER, feature);
 				feedback.message = saved ? "This feature's settings were saved." : globals::menu->GetSettingsSaveMessage();
 				feedback.error = !saved;
 				return saved;
 			}
+			if (!globals::menu->PrepareSettingsMutation())
+				throw std::runtime_error("Could not preserve the saved settings baseline.");
 			json saved;
 			if (action == GlobalSettingsAction::Load && !globals::menu->CopySavedFeatureSettings(feature->GetName(), saved))
 				throw std::runtime_error("No saved settings are available for this feature.");
@@ -83,7 +85,7 @@ namespace MenuUI
 			for (auto* target : targets) {
 				// Hosted horizon controls remain live until the requested startup change takes effect.
 				const bool requireEnabledAtBoot = !FeatureSettingsScope::IsWaterHorizonScope(feature->GetName(), target->GetName());
-				if (const auto* reason = FeatureSettingsActionBlockReason(target, requireEnabledAtBoot))
+				if (const auto* reason = FeatureSettingsActionBlockReason(target, requireEnabledAtBoot, action))
 					throw std::runtime_error(reason);
 				target->SaveBaseSettings(previous[target->GetName()]);
 				if (action == GlobalSettingsAction::Load && !saved.contains(target->GetName()) &&
@@ -163,8 +165,11 @@ namespace MenuUI
 			return nullptr;
 		if (PerformanceTuningRenderer::BlocksSettingsInteraction())
 			return "Finish or cancel the performance comparison before changing settings or clearing shaders.";
-		if (Util::IsSettingsMutationBlocked(globals::state))
+		if (action == GlobalSettingsAction::Save ? Util::IsSettingsSaveBlocked(globals::state) : Util::IsSettingsMutationBlocked(globals::state)) {
+			if (globals::state && !globals::state->IsStartupMenuInitializationComplete())
+				return "Wait for startup initialization to finish before changing graphics settings.";
 			return "Wait for the current game save or load to finish before changing settings.";
+		}
 		if (action == GlobalSettingsAction::ClearShaderCache) {
 			if (globals::shaderCache->IsAwaitingMenuCloseCapture())
 				return "Close the menu to finish the active-shader capture.";
@@ -227,7 +232,7 @@ namespace MenuUI
 
 	void DrawGlobalSettingsButton(GlobalSettingsAction action, const char* label, ImVec2 size)
 	{
-		const bool dirty = action == GlobalSettingsAction::Save && globals::menu->HasUnsavedSettings();
+		const bool dirty = action == GlobalSettingsAction::Save && (globals::menu->HasUnsavedSettings() || globals::menu->HasPendingUIPreferences());
 		ImGui::PushStyleColor(ImGuiCol_Text, dirty ? globals::menu->GetTheme().StatusPalette.Warning : ImGui::GetStyleColorVec4(ImGuiCol_Text));
 		const SKSE::stl::scope_exit restoreText([] { ImGui::PopStyleColor(); });
 		const auto* reason = GetGlobalSettingsActionBlockReason(action);

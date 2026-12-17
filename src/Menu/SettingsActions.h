@@ -29,7 +29,7 @@ namespace MenuUI
 	/** Reuses native feature persistence and setters without changing other sections. */
 	bool InvokeFeatureSettingsAction(GlobalSettingsAction action, Feature* feature);
 	/** Returns the same feature availability used by its footer and automation. */
-	const char* GetFeatureSettingsActionBlockReason(Feature* feature);
+	const char* GetFeatureSettingsActionBlockReason(Feature* feature, GlobalSettingsAction action);
 	/** Last scoped action result, independent of other features and global saves. */
 	const ActionFeedback& GetFeatureSettingsFeedback(Feature* feature);
 }

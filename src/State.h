@@ -446,6 +446,11 @@ public:
 	bool activeReflections = false;
 	// Set after startup work that can block the first usable render completes.
 	std::atomic_bool startupMenuInitializationComplete{ false };
+	std::atomic_bool startupSettingsSaveReady{ false };
+	/** True after startup compilation admission and feature initialization have completed. */
+	bool IsStartupMenuInitializationComplete() const { return startupMenuInitializationComplete.load(std::memory_order_acquire); }
+	/** Configuration is stable while startup shader compilation waits for completion. */
+	bool CanSaveSettingsDuringStartup() const { return startupSettingsSaveReady.load(std::memory_order_acquire); }
 	// Set after the first successful Present following startup initialization.
 	bool startupMenuBlurSourceReady = false;
 
@@ -653,6 +658,8 @@ public:
 	// Retain preset values for unavailable features until saved or reloaded.
 	json appliedPresetSettings = json::object();
 	std::mutex m_mutex;
+	/** Serialize settings writes with the final startup initialization of feature settings. */
+	std::mutex settingsPersistenceMutex;
 
 	inline ~State()
 	{

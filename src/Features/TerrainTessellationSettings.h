@@ -13,6 +13,7 @@ namespace TerrainTessellationPolicy
 {
 	inline constexpr uint32_t FixedMode = 0, AdaptiveMode = 1;
 	inline constexpr uint32_t MinimumFactor = 1, MaximumFactor = 16;
+	inline constexpr uint32_t MinimumMaterialFactor = 4;
 	inline constexpr float MaximumRange = 40960.0f;
 	inline constexpr float MinimumErrorPixels = 0.125f, MaximumErrorPixels = 64.0f;
 	inline constexpr float MinimumFadeFraction = 0.01f;
@@ -31,7 +32,7 @@ namespace TerrainTessellationPolicy
 		bool MaterialDisplacement = false;
 		bool AutomaticMaterialDisplacement = true;
 		bool AggressiveMaterialDisplacement = true;
-		uint32_t MaterialFactor = 4;
+		uint32_t MaterialFactor = MinimumMaterialFactor;
 		uint32_t Mode = FixedMode;
 		uint32_t FixedFactor = 3;
 		uint32_t AdaptiveMaxFactor = 8;
@@ -65,7 +66,7 @@ namespace TerrainTessellationPolicy
 	{
 		if (value.ShadowMaxFactor < MinimumFactor || value.ShadowMaxFactor > MaximumFactor)
 			throw std::invalid_argument("Terrain shadow detail must be between 1 and 16 subdivisions");
-		if (value.MaterialFactor < 4 || value.MaterialFactor > MaximumFactor)
+		if (value.MaterialFactor < MinimumMaterialFactor || value.MaterialFactor > MaximumFactor)
 			throw std::invalid_argument("Terrain material detail must be between 4 and 16 subdivisions");
 		if (value.DecalMode > TerrainTessellationDecals::FollowTerrain)
 			throw std::invalid_argument("Terrain tessellation DecalMode must be 0 (protect chunk), 1 (protect footprint) or 2 (follow terrain)");
@@ -110,10 +111,10 @@ namespace TerrainTessellationPolicy
 								{ "AutomaticCulling", { { "type", "boolean" }, { "default", defaults.AutomaticCulling }, { "description", "Select patch culling using side-plane coverage from the matching bound camera buffer and subdivision workload. Skips fully visible or low-benefit chunks. Adaptive, range-boundary and selectively subdivided material chunks require whole-chunk rejection unless fixed smoothing determines their workload. Disable with PatchCulling enabled to force culling for A/B comparisons. This heuristic selects a shader; only the active pass GPU bounds may reject geometry." } } },
 								{ "AggressiveCulling", { { "type", "boolean" }, { "default", defaults.AggressiveCulling }, { "description", "Experimental full-frustum, per-eye rejection when PatchCulling is enabled. Disabling selects side-plane rejection with either-eye retention. Depth clipping follows the bound rasterizer; offset and clamped shadow passes remain bounded. Nonlinear paraboloid shadows retain all patches." } } },
 								{ "DecalMode", { { "type", "integer" }, { "minimum", 0 }, { "maximum", 2 }, { "default", defaults.DecalMode }, { "description", "0: retain native chunks touched by decals; 1: retain native ground around each decal footprint; 2: project supported decals onto the same tessellated patches, with footprint protection for unsupported decals. Unknown or excessive footprint coverage retains the native chunk." } } },
-								{ "AutomaticMaterialDisplacement", { { "type", "boolean" }, { "default", defaults.AutomaticMaterialDisplacement }, { "description", "Estimate material replacement benefit from the cached view, pixel coverage and material-activity regions using selective subdivision. Previous-frame camera and shadow draw instances are priced separately, including the shadow-detail cap; unobserved passes retain a conservative stereo reserve. Uses margin and hysteresis, fading conservative geometry across eight frames. This calibrated heuristic cannot guarantee GPU savings or detect occlusion. Disable to force displacement for A/B tests." } } },
+								{ "AutomaticMaterialDisplacement", { { "type", "boolean" }, { "default", defaults.AutomaticMaterialDisplacement }, { "description", "Adjust the material subdivision cap between 4 and MaterialFactor from projected coverage and estimated camera/shadow work, with margin and hysteresis. Supported terrain and following decals retain full displacement strength and fixed height-map samples across view changes. SeparateShadowDetail can further cap shadow density; smoothing may require higher detail. This heuristic does not measure live GPU time or occlusion. Disable to retain the configured cap." } } },
 								{ "MaterialDisplacement", { { "type", "boolean" }, { "default", defaults.MaterialDisplacement }, { "description", "Experimental height-map displacement on tessellated terrain. Replaces pixel parallax where geometry fully covers the surface, preserving residual parallax at fades. Uses existing material heights and Terrain Variation, with native collision and a 32-unit displacement bound." } } },
 								{ "AggressiveMaterialDisplacement", { { "type", "boolean" }, { "default", defaults.AggressiveMaterialDisplacement }, { "description", "When MaterialDisplacement is enabled, removes residual pixel parallax, parallax self-shadows and pixel height blending on supported chunks. Geometry is unchanged; fine shading and fade detail may differ. Disable for conservative replacement; disable MaterialDisplacement for the original workload." } } },
-								{ "MaterialFactor", { { "type", "integer" }, { "minimum", 4 }, { "maximum", MaximumFactor }, { "default", defaults.MaterialFactor }, { "description", "Maximum material subdivision detail. Active layer coverage, displacement strength, fades and projected size reduce unnecessary subdivisions using AdaptiveErrorPixels in both smoothing modes. Smoothing may require higher detail. Height-map mip selection uses this maximum to keep the displacement surface consistent across edges and passes." } } },
+								{ "MaterialFactor", { { "type", "integer" }, { "minimum", MinimumMaterialFactor }, { "maximum", MaximumFactor }, { "default", defaults.MaterialFactor }, { "description", "Maximum material subdivision detail. Active layer coverage, displacement strength, fades and projected size reduce unnecessary subdivisions using AdaptiveErrorPixels in both smoothing modes. Smoothing may require higher detail. Height-map mip selection uses the configured maximum and remains unchanged when automatic or shadow detail caps reduce subdivision." } } },
 								{ "Mode", { { "type", "integer" }, { "minimum", FixedMode }, { "maximum", AdaptiveMode }, { "default", defaults.Mode }, { "description", "0: fixed quad tessellation; 1: adaptive quad tessellation." } } },
 								{ "FixedFactor", { { "type", "integer" }, { "minimum", MinimumFactor }, { "maximum", MaximumFactor }, { "default", defaults.FixedFactor } } },
 								{ "ReusePatchSurface", { { "type", "boolean" }, { "default", defaults.ReusePatchSurface }, { "description", "Per-patch reuse of height samples and smoothing weights across generated vertices, including following decals. Retains canonical edge sampling, current/previous surfaces, normals and material sampling. May trade domain work for hull work and patch storage; disable for the original shader path." } } },

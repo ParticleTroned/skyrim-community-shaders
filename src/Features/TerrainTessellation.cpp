@@ -130,8 +130,8 @@ struct TerrainTessellation::Runtime
 		TerrainTessellationDecals::Footprints footprints, previousFootprints;
 		std::shared_ptr<TerrainTessellationMaterial::Surface> material;
 		bool previousMaterial = false, materialApplied = false;
-		bool materialSelected = false, materialTarget = false;
-		float materialBlend = 0, previousMaterialBlend = 0;
+		bool materialSelected = false, materialFullDetail = false;
+		uint32_t materialFactor = TerrainTessellationPolicy::MinimumMaterialFactor;
 		TerrainTessellationMaterialWork::Passes materialPasses;
 		bool nativeFallback = false;
 		bool sharedBorders = false, previousSharedBorders = false;
@@ -178,15 +178,23 @@ struct TerrainTessellation::Runtime
 	mutable std::mutex statusMutex;
 	std::string failure;
 	void RefreshCullView();
+	bool UsesAutomaticMaterialDetail() const noexcept;
 	float MaterialCoverage(const Admission& candidate);
-	bool SelectMaterial(float coverage, const Admission& candidate, const TerrainTessellationMaterialWork::Passes& previousPasses, bool retained);
+	bool SelectMaterialDetail(const Admission& candidate, const TerrainTessellationMaterialWork::Passes& previousPasses, bool retained);
+	DrawConstants DetailConstants(const Admission& candidate, uint32_t subdivisionLimit = 0) const;
 	uint32_t SelectCullingMode(bool matchingView, uint32_t instances, uint32_t subdivisionLimit = 0);
 	bool RecordDraw(uint32_t instances);
 };
 
+bool TerrainTessellation::Runtime::UsesAutomaticMaterialDetail() const noexcept
+{
+	return materialFrame.mode != 0 && materialFrame.strength > 0 && materialFrame.automatic &&
+	       materialFrame.factor > TerrainTessellationPolicy::MinimumMaterialFactor;
+}
+
 bool TerrainTessellation::Runtime::RecordDraw(uint32_t instances)
 {
-	const bool materialWork = !decal && materialFrame.mode != 0 && materialFrame.automatic;
+	const bool materialWork = !decal && admission->materialSelected && UsesAutomaticMaterialDetail();
 	const bool shadow = (shadowMaxFactor || materialWork) && TerrainTessellationPipelines::IsShadowMap(*shader, globals::state->currentVertexDescriptor);
 	if (materialWork)
 		admission->materialPasses.Record(shadow, instances);
@@ -202,7 +210,7 @@ void TerrainTessellation::Runtime::RefreshCullView()
 		std::memcpy(source.projection[eye].data(), &globals::game::frameBufferCached.GetCameraViewProj(eye), sizeof(source.projection[eye]));
 		const auto& origin = globals::game::frameBufferCached.GetCameraPosAdjust(eye);
 		source.cameraOrigin[eye] = { origin.x, origin.y, origin.z };
-		if (data.materialFrame.mode != 0 && data.materialFrame.automatic) {
+		if (data.UsesAutomaticMaterialDetail()) {
 			const auto& view = globals::game::frameBufferCached.GetCameraView(eye);
 			std::memcpy(source.depth[eye].data(), reinterpret_cast<const std::byte*>(&view) + 8 * sizeof(float), sizeof(source.depth[eye]));
 		}
@@ -225,10 +233,11 @@ float TerrainTessellation::Runtime::MaterialCoverage(const Admission& candidate)
 		{ frame.playerRange.x, frame.playerRange.y, frame.playerRange.z }, frame.playerRange.w * (1 - frame.surface.z), materialFrame.mode == 2);
 }
 
-bool TerrainTessellation::Runtime::SelectMaterial(float coverage, const Admission& candidate, const TerrainTessellationMaterialWork::Passes& previousPasses, bool retained)
+bool TerrainTessellation::Runtime::SelectMaterialDetail(const Admission& candidate, const TerrainTessellationMaterialWork::Passes& previousPasses, bool retained)
 {
-	if (!materialFrame.automatic)
+	if (!UsesAutomaticMaterialDetail())
 		return true;
+	const float coverage = MaterialCoverage(candidate);
 	if (coverage <= 0)
 		return false;
 	const auto& terrain = *candidate.quad;
@@ -257,6 +266,20 @@ bool TerrainTessellation::Runtime::SelectMaterial(float coverage, const Admissio
 		cullView.eyes, materialFrame.variation, materialFrame.mode == 2, retained);
 }
 
+DrawConstants TerrainTessellation::Runtime::DetailConstants(const Admission& candidate, uint32_t subdivisionLimit) const
+{
+	auto detail = frame;
+	detail.material.y = float(candidate.materialFactor);
+	ApplyShadowDetail(detail, subdivisionLimit);
+	// Visibility can change density, but all passes retain the same displaced height function.
+	detail.materialBlend = { candidate.materialSelected ? 1.0f : 0.0f, candidate.previousMaterial ? 1.0f : 0.0f, 0, candidate.sharedBorders ? 1.0f : 0.0f };
+	if (!candidate.materialSelected)
+		detail.material = {};
+	if (!candidate.materialSelected || !candidate.previousMaterial)
+		detail.previousMaterial = {};
+	return detail;
+}
+
 uint32_t TerrainTessellation::Runtime::SelectCullingMode(bool matchingView, uint32_t instances, uint32_t subdivisionLimit)
 {
 	auto& data = *this;
@@ -271,8 +294,7 @@ uint32_t TerrainTessellation::Runtime::SelectCullingMode(bool matchingView, uint
 			const float farX = std::abs(center[0] - data.frame.playerRange.x) + extent[0];
 			const float farY = std::abs(center[1] - data.frame.playerRange.y) + extent[1];
 			const bool entireRange = data.frame.playerRange.w == 0 || farX * farX + farY * farY < data.frame.playerRange.w * data.frame.playerRange.w;
-			auto detail = data.frame;
-			ApplyShadowDetail(detail, subdivisionLimit);
+			const auto detail = data.DetailConstants(*data.admission, subdivisionLimit);
 			const auto materialMaximum = data.admission->materialSelected ? uint32_t(detail.material.y) : 1u;
 			const bool smoothing = data.frame.surface.x > 0 || (data.admission->previousSmoothed && data.frame.previousSurface.x > 0);
 			const float threshold = TerrainTessellationCulling::MinimumHiddenFraction(data.frame.quality.w == 0,
@@ -740,11 +762,10 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 			const bool previousSharedBorders = previousSmoothed && admission.sharedBorders;
 			const auto previousFootprints = previousSmoothed ? admission.footprints : TerrainTessellationDecals::Footprints{};
 			const bool previousMaterial = previousSmoothed && admission.materialApplied;
-			const bool retainedMaterial = previousSmoothed && admission.materialTarget;
+			const bool retainedMaterial = previousSmoothed && admission.materialFullDetail;
 			const auto previousPasses = admission.frame + 1 == data.frameIndex && admission.quad == quad && admission.materialPasses.count ?
 			                                admission.materialPasses :
 			                                TerrainTessellationMaterialWork::Passes{ TerrainTessellationMaterialWork::InitialPasses };
-			const float previousBlend = previousMaterial ? admission.materialBlend : 0;
 
 			auto material = admission.quad == quad ? admission.material : nullptr;
 			// Every pass uses one surface, even if a decal is collected between depth and colour.
@@ -753,7 +774,6 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 			admission.previousFootprints = previousFootprints;
 			admission.previousSharedBorders = previousSharedBorders;
 			admission.previousMaterial = previousMaterial;
-			admission.previousMaterialBlend = previousBlend;
 			admission.material = std::move(material);
 			// A cell-wide decision also freezes decal changes between sibling draws.
 			admission.sharedBorders = data.borders.Shared(*quad, *pass, data.cache, data.pipelines);
@@ -795,22 +815,16 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 			data.decalDiagnostics.chunks += admission.decalProtected;
 #endif
 			if (!admission.decalProtected && data.materialFrame.mode != 0 && data.materialFrame.strength > 0) {
-				const float coverage = data.materialFrame.automatic ? data.MaterialCoverage(admission) : 0;
-				const bool prepare = !data.materialFrame.automatic || previousBlend > 0 || coverage > 0;
 				bool changed = false;
-				if (prepare)
-					data.materials.Prepare(admission.material, *quad, data.materialFrame, *data.setupDevice, *data.context, changed);
-				if (prepare && admission.material->ready) {
-					admission.materialTarget = data.SelectMaterial(coverage, admission, previousPasses, retainedMaterial);
-					admission.materialBlend = data.materialFrame.automatic ? std::clamp(previousBlend +
-																							(admission.materialTarget ? TerrainTessellationMaterialPolicy::FadeStep : -TerrainTessellationMaterialPolicy::FadeStep),
-																				 0.0f, 1.0f) :
-					                                                         1.0f;
-					admission.materialSelected = admission.materialBlend > 0 || previousBlend > 0;
+				data.materials.Prepare(admission.material, *quad, data.materialFrame, *data.setupDevice, *data.context, changed);
+				if (admission.material->ready) {
+					admission.materialSelected = true;
+					admission.materialFullDetail = data.SelectMaterialDetail(admission, previousPasses, retainedMaterial);
+					admission.materialFactor = admission.materialFullDetail ? data.materialFrame.factor : TerrainTessellationPolicy::MinimumMaterialFactor;
 				}
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
-				data.materialSnapshots[size_t(!prepare || (admission.material->ready && !admission.materialTarget) ? TerrainTessellationMaterial::Reason::AutomaticCost : admission.material->reason)].fetch_add(1, std::memory_order_relaxed);
+				data.materialSnapshots[size_t(admission.material->ready && !admission.materialFullDetail ? TerrainTessellationMaterial::Reason::AutomaticCost : admission.material->reason)].fetch_add(1, std::memory_order_relaxed);
 #endif
 				// Replaced height inputs cannot reconstruct displacement that was actually rendered.
 				if (changed && previousMaterial)
@@ -826,7 +840,7 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 					data.warming.store(true, std::memory_order_relaxed);
 			}
 		}
-		if (!decal && data.materialFrame.mode != 0 && data.materialFrame.automatic)
+		if (!decal && admission.materialSelected && data.UsesAutomaticMaterialDetail())
 			admission.materialPasses.Begin();
 		if (admission.decalProtected)
 			return;
@@ -965,13 +979,7 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 		data.pipelineCount.store(data.pipelines.Size(), std::memory_order_relaxed);
 #endif
 		const bool patchCulling = pipeline->patchCulling && data.quad->cell->patchBoundsView;
-		DrawConstants constants = data.frame;
-		ApplyShadowDetail(constants, shadowLimit);
-		constants.materialBlend = { data.admission->materialBlend, data.admission->previousMaterialBlend, 0, data.admission->sharedBorders ? 1.0f : 0.0f };
-		if (!materialDisplacement)
-			constants.material = {};
-		if (!materialDisplacement || !data.admission->previousMaterial)
-			constants.previousMaterial = {};
+		DrawConstants constants = data.DetailConstants(*data.admission, shadowLimit);
 		// A newly cached or unprotected quad was native even when smoothing was globally enabled.
 		if (!data.admission->previousSmoothed)
 			constants.previousSurface.x = 0;
@@ -1060,7 +1068,7 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 			else
 				context->DrawIndexedInstanced(TerrainTessellationCache::PatchIndexCount, instances, 0, 0, startInstance);
 			data.admission->smoothed = (constants.surface.x > 0 || materialDisplacement) && InRange(quad, constants.playerRange);
-			data.admission->materialApplied = materialDisplacement && data.admission->materialBlend > 0;
+			data.admission->materialApplied = materialDisplacement;
 		}
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		if (data.decal)

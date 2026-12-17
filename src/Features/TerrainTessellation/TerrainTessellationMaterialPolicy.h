@@ -11,7 +11,6 @@ namespace TerrainTessellationMaterialPolicy
 	using TerrainTessellationCulling::Point;
 	using TerrainTessellationCulling::Source;
 	using TerrainTessellationCulling::View;
-	inline constexpr float FadeStep = 0.125f;
 
 	/** Projects an inset terrain plane through the shared camera; range and near-plane crossings are clipped. */
 	inline float PixelCoverage(const Source& source, const View& view, const Point& center, const Point& extent,

@@ -22,6 +22,6 @@ extract_between(
     "\nvoid TerrainTessellation::Fail(" "terrain_tessellation_settings_runtime_under_test.h"
 )
 extract_between(
-    "${_controls}" "void TerrainTessellation::DrawSettingsEnabledControl()"
+    "${_controls}" "#define TERRAIN_TESSELLATION_COMPILATION_NOTICE"
     "\n#ifdef DEVBENCH_BRIDGE_ENABLED\njson TerrainTessellation::Control(" "terrain_tessellation_ui_under_test.h"
 )

@@ -127,11 +127,11 @@ void TerrainTessellation::DrawSettings()
 			MenuUI::AvailabilityNotice("Enable Material Displacement to adjust its automatic selection, aggressive mode and subdivision.");
 		const auto materialDisabled = Util::DisableGuard(!settings.MaterialDisplacement);
 		changed |= Util::Widgets::Checkbox("Automatic Material Displacement", &settings.AutomaticMaterialDisplacement);
-		Util::AddTooltip("Uses projected coverage, cached material activity and selective subdivision to estimate a GPU saving. Observed camera and shadow draws are priced separately, including the shadow-detail cap; unobserved draws retain a conservative reserve. Includes margin, hysteresis and an eight-frame geometry fade. Occlusion and GPU differences can change the result. Disable to force displacement for A/B testing." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
+		Util::AddTooltip("Adjusts the material subdivision cap between 4 and the configured maximum using projected coverage and estimated camera/shadow work, with hysteresis. Ground and following decals retain the same displacement strength and height-map samples when the view changes. Smoothing may require higher detail. This heuristic does not guarantee GPU savings. Disable to retain the configured cap." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 		changed |= Util::Widgets::Checkbox("Aggressive Material Displacement", &settings.AggressiveMaterialDisplacement);
 		Util::AddTooltip("Removes residual pixel parallax, parallax self-shadow and pixel height blending on supported chunks. Uses the same geometry as conservative mode, trading fine material detail for speed. Material Displacement must be enabled.");
 		int materialFactor = static_cast<int>(settings.MaterialFactor);
-		if (Util::Widgets::SliderInt("Material Subdivision", &materialFactor, 4, int(MaximumFactor), "%d", ImGuiSliderFlags_AlwaysClamp)) {
+		if (Util::Widgets::SliderInt("Material Subdivision", &materialFactor, int(MinimumMaterialFactor), int(MaximumFactor), "%d", ImGuiSliderFlags_AlwaysClamp)) {
 			settings.MaterialFactor = static_cast<uint32_t>(materialFactor);
 			changed = true;
 		}

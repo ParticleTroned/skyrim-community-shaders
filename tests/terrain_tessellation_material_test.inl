@@ -173,7 +173,7 @@ void BindMaterialFixture(const Parameters& parameters)
 void VerifyMaterialDisplacement(const std::filesystem::path& root)
 {
 	VerifyMaterialSubdivision(root);
-	VerifyShadowDetail(root);
+	VerifyDetailSurface(root);
 	Parameters parameters;
 	parameters.surface[0] = parameters.previousSurface[0] = 0;
 	parameters.bounds = { -1024, -1024, 1024, 1024 };
@@ -333,40 +333,46 @@ void VerifyMaterialSubdivision(const std::filesystem::path& root)
 		<< ", inactive=" << inactive.size() << "; pass/stereo parity, shared edges and previous-surface retention passed.\n";
 }
 
-void VerifyShadowDetail(const std::filesystem::path& root)
+void VerifyDetailSurface(const std::filesystem::path& root)
 {
 	Parameters original;
 	original.bounds = { -1024, -1024, 1024, 1024 };
 	original.quality = { 8, 8, .125f, 0 };
 	original.material = { 1, 8, 1, 0 };
+	original.previousMaterial = original.material;
 	original.materialBlend = { 1, 1, 1, 0 };
 	uint64_t checked = 0;
 	for (bool vr : { false, true })
-		for (bool decal : { false, true })
-			for (uint32_t shadow : { 1u, 2u, 3u })
-				for (bool adaptive : { false, true }) {
-					original.quality[3] = adaptive ? 1.0f : 0.0f;
-					auto view = CullView();
-					view.shadow = shadow;
-					const auto full = CaptureNativeContract(root, original, vr, false, false, false, false, 0, decal, nullptr, &view);
-					for (float cap : { 1.0f, 2.0f, 4.0f }) {
-						auto limited = original;
-						limited.quality[0] = limited.quality[1] = limited.material[1] = cap;
-						const auto coarse = CaptureNativeContract(root, limited, vr, false, false, false, false, 0, decal, nullptr, &view);
-						Check(!coarse.empty() && coarse.size() < full.size() && coarse.size() <= PatchCount * 6 * cap * cap * (vr ? 2 : 1),
-							"Shadow geometry escaped its subdivision budget");
-						for (const auto& vertex : coarse) {
-							const auto match = std::ranges::find_if(full, [&](const auto& candidate) {
-								return candidate.native == vertex.native && candidate.bitangent[3] == vertex.bitangent[3];
-							});
-							Check(match != full.end(), "Capped shadow geometry lost the common surface lattice");
-							for (uint32_t axis = 0; axis < 4; ++axis)
-								Check(std::abs(match->position[axis] - vertex.position[axis]) < 1e-5f, "Shadow budget changed displacement at a shared vertex");
+		for (bool reversed : { false, true })
+			for (bool decal : { false, true })
+				for (uint32_t pass = 0; pass < 5; ++pass)
+					for (bool adaptive : { false, true }) {
+						original.quality[3] = adaptive ? 1.0f : 0.0f;
+						auto view = CullView();
+						view.shadow = pass >= 2 ? pass - 1 : 0;
+						const bool lighting = pass == 0;
+						const auto full = CaptureNativeContract(root, original, vr, lighting, false, reversed, false, 0, decal, nullptr, &view);
+						for (float cap : { 1.0f, 2.0f, 4.0f }) {
+							auto limited = original;
+							limited.quality[0] = limited.quality[1] = limited.material[1] = cap;
+							const auto coarse = CaptureNativeContract(root, limited, vr, lighting, false, reversed, false, 0, decal, nullptr, &view);
+							Check(!coarse.empty() && coarse.size() < full.size() && coarse.size() <= PatchCount * 6 * cap * cap * (vr ? 2 : 1),
+								"Terrain geometry escaped its subdivision budget");
+							for (const auto& vertex : coarse) {
+								const auto match = std::ranges::find_if(full, [&](const auto& candidate) {
+									return candidate.native == vertex.native && candidate.bitangent[3] == vertex.bitangent[3];
+								});
+								Check(match != full.end(), "Capped terrain geometry lost the common surface lattice");
+								Check(match->material == vertex.material, "Detail cap changed residual pixel parallax coverage");
+								for (uint32_t axis = 0; axis < 4; ++axis)
+									Check(std::abs(match->position[axis] - vertex.position[axis]) < 1e-5f &&
+											  std::abs(match->previous[axis] - vertex.previous[axis]) < 1e-5f,
+										"Detail cap changed displacement or history at a shared vertex");
+							}
+							checked += coarse.size();
 						}
-						checked += coarse.size();
 					}
-				}
-	std::cout << "Shadow detail: " << checked << " vertices; flat/VR, fixed/adaptive, normal/clamped/paraboloid shadows, decals and common surface heights passed.\n";
+	std::cout << "Stable detail surface: " << checked << " vertices; flat/VR, standard/reverse Z, fixed/adaptive, colour/depth/shadows, decals, history and common surface heights passed.\n";
 }
 
 void BenchmarkMaterial(const std::filesystem::path& root)

@@ -378,14 +378,16 @@ struct TerrainTessellationMaterial
 	inline static bool supported = true;
 	inline static uint32_t revision = 0;
 	int prepares = 0;
+	uint32_t preparedFactor = 0;
 	static Frame CaptureFrame(const TerrainTessellationPolicy::Settings& settings)
 	{
 		return { settings.MaterialDisplacement ? (settings.AggressiveMaterialDisplacement ? 2u : 1u) : 0u, settings.MaterialFactor, 1, false, settings.AutomaticMaterialDisplacement };
 	}
-	bool Prepare(std::shared_ptr<Surface>& surface, const TerrainTessellationCache::Quad&, const Frame&,
+	bool Prepare(std::shared_ptr<Surface>& surface, const TerrainTessellationCache::Quad&, const Frame& frame,
 		ID3D11Device&, ID3D11DeviceContext1&, bool& changed)
 	{
 		++prepares;
+		preparedFactor = frame.factor;
 		changed = surface && surface->ready && (!supported || surface->revision != revision);
 		if (!surface)
 			surface = std::make_shared<Surface>();
@@ -815,18 +817,18 @@ namespace
 				const float expectedPixels = 3796.0f * 2106 * scale.x * scale.y;
 				Require(std::abs(data.MaterialCoverage(admission) - expectedPixels) < 1,
 					"Material coverage must use the dynamic render target and count stereo pixels only once");
-				Require(admission.materialTarget && data.frame.surface.w == 1053 * scale.y,
+				Require(admission.materialFullDetail && data.frame.surface.w == 1053 * scale.y,
 					"A small desktop preview must not suppress profitable material work or adaptive detail");
 				globals::game::graphics.screenWidth = globals::game::graphics.screenHeight = 8192;
 				feature.Reset();
 				fixture.DrawSmoothed();
-				Require(std::abs(data.MaterialCoverage(admission) - expectedPixels) < 1 && admission.materialTarget &&
+				Require(std::abs(data.MaterialCoverage(admission) - expectedPixels) < 1 && admission.materialFullDetail &&
 							data.frame.surface.w == 1053 * scale.y,
 					"Resizing the desktop preview must not change terrain selection or detail");
 				globals::state->screenSize = { 128, 128 };
 				feature.Reset();
 				fixture.DrawSmoothed();
-				Require(!admission.materialTarget && data.frame.surface.w == 64 * scale.y,
+				Require(!admission.materialFullDetail && data.frame.surface.w == 64 * scale.y,
 					"Render-target resizing must refresh material costs and adaptive detail");
 				globals::state->screenSize.y = 0;
 				feature.Reset();
@@ -863,53 +865,144 @@ namespace
 			"Observed draw instances must not leak into a later frame");
 	}
 
+	void TestMaterialDetailFastPaths()
+	{
+		for (uint32_t mode = 0; mode < 4; ++mode) {
+			Fixture fixture;
+			auto& feature = fixture.feature;
+			auto& data = *feature.runtime;
+			feature.requestedSettings.MaterialDisplacement = true;
+			feature.requestedSettings.AutomaticMaterialDisplacement = mode != 1;
+			feature.requestedSettings.MaterialFactor = mode == 0 ? 4 : 16;
+			TerrainTessellationMaterial::supported = mode != 2;
+			feature.Reset();
+			if (mode == 3)
+				data.materialFrame.strength = 0;
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			Require(data.cullViewGeneration == 0, "Inactive, forced, unsupported or minimum detail must not project material coverage");
+			Require(data.materials.prepares == (mode == 3 ? 0 : 1), "Inactive displacement must not prepare material resources");
+			fixture.shader.type = RE::BSShader::Type::Utility;
+			globals::state->currentVertexDescriptor = 1;
+			Require(!data.RecordDraw(1) && data.admission->materialPasses.count == 0 && data.admission->materialPasses.observed == 0,
+				"A fixed detail cap must skip material draw accounting and optional shadow classification");
+			data.shadowMaxFactor = 2;
+			Require(data.RecordDraw(1), "Separate shadow detail still needs pass classification at a fixed material cap");
+		}
+	}
+
+	void TestInvalidMaterialView()
+	{
+		for (bool vr : { false, true }) {
+			Fixture fixture;
+			auto& feature = fixture.feature;
+			auto& data = *feature.runtime;
+			globals::game::isVR = vr;
+			feature.requestedSettings.MaterialDisplacement = true;
+			feature.requestedSettings.Range = 0;
+			globals::game::frameBufferCached.views[0][0] = std::numeric_limits<float>::quiet_NaN();
+			feature.Reset();
+			fixture.DrawSmoothed();
+			const auto& admission = data.admissions.at(&fixture.geometry);
+			const auto detail = data.DetailConstants(admission);
+			Require(admission.materialSelected && admission.materialFactor == 4 && detail.materialBlend.x == 1,
+				"Unavailable view estimates must reduce detail without removing the surface");
+		}
+	}
+
 	void TestAutomaticMaterialTransitions()
 	{
-		Fixture fixture;
-		auto& feature = fixture.feature;
-		feature.requestedSettings.MaterialDisplacement = true;
-		feature.requestedSettings.Strength = 0;
-		feature.requestedSettings.Range = 0;
-		globals::state->screenSize = { 4096, 4096 };
-		auto& matrix = globals::game::frameBufferCached.views[0];
-		matrix = { 1.0f / 1024, 0, 0, -1, 0, 1.0f / 1024, 0, -1, 0, 0, .001f, .5f, 0, 0, 0, 1 };
-		for (uint32_t frame = 0; frame < 8; ++frame) {
-			feature.Reset();
-			fixture.DrawSmoothed();
-			auto& admission = feature.runtime->admissions.at(&fixture.geometry);
-			Require(admission.materialSelected && admission.materialTarget && admission.materialBlend == float(frame + 1) / 8,
-				"Profitable material chunks must fade in once per frame");
-			admission.materialApplied = admission.materialBlend > 0;
-			const auto blend = admission.materialBlend;
-			fixture.DrawSmoothed();
-			Require(admission.materialBlend == blend, "Additional passes advanced the material fade");
-		}
-		matrix[3] = 4;
-		for (uint32_t frame = 0; frame < 8; ++frame) {
-			feature.Reset();
-			fixture.DrawSmoothed();
-			auto& admission = feature.runtime->admissions.at(&fixture.geometry);
-			Require(!admission.materialTarget && admission.materialBlend == float(7 - frame) / 8,
-				"Unprofitable chunks must retain their previous surface while fading out");
-			admission.materialApplied = admission.materialBlend > 0;
-		}
-		const auto preparations = feature.runtime->materials.prepares;
-		feature.Reset();
-		feature.BeginPass(&fixture.shader, &fixture.pass);
-		Require(!feature.activePass.load(), "Completed material fade must return to native rendering without smoothing");
-		Require(feature.runtime->materials.prepares == preparations, "Offscreen native chunks must bypass material preparation");
-		feature.EndPass();
-		feature.runtime->admissions.clear();
-		feature.Reset();
-		feature.BeginPass(&fixture.shader, &fixture.pass);
-		Require(!feature.activePass.load() && feature.runtime->materials.prepares == preparations &&
-					!feature.runtime->admissions.at(&fixture.geometry).material,
-			"Cold offscreen chunks must not capture or allocate material resources");
-		feature.EndPass();
-		feature.requestedSettings.AutomaticMaterialDisplacement = false;
-		feature.Reset();
-		fixture.DrawSmoothed();
-		Require(feature.runtime->materials.prepares == preparations + 1, "Forced A/B must bypass automatic coverage rejection");
+		for (bool vr : { false, true })
+			for (bool aggressive : { false, true })
+				for (uint32_t decalMode = 0; decalMode <= TerrainTessellationDecals::FollowTerrain; ++decalMode)
+					for (uint32_t maximum : { 4u, 5u, 8u, 15u, 16u }) {
+						Fixture fixture;
+						auto& feature = fixture.feature;
+						auto& data = *feature.runtime;
+						globals::game::isVR = vr;
+						feature.requestedSettings.MaterialDisplacement = true;
+						feature.requestedSettings.AggressiveMaterialDisplacement = aggressive;
+						feature.requestedSettings.MaterialFactor = maximum;
+						feature.requestedSettings.DecalMode = decalMode;
+						feature.requestedSettings.Strength = 0;
+						feature.requestedSettings.Range = 0;
+						globals::state->screenSize = { 4096, 4096 };
+						auto quad = std::make_shared<TerrainTessellationCache::Quad>();
+						quad->geometry = std::shared_ptr<RE::BSGeometry>(&fixture.geometry, [](auto*) {});
+						data.cache.quads[&fixture.geometry] = quad;
+						RE::BSGeometry decalGeometry;
+						RE::BSShaderProperty decalProperty;
+						decalProperty.flags.landscape = false;
+						RE::BSRenderPass decalPass{ &decalGeometry, &decalProperty };
+						for (uint32_t frame = 0; frame < 5; ++frame) {
+							const bool visible = frame % 2 != 0;
+							for (auto& matrix : globals::game::frameBufferCached.views)
+								matrix = { 1.0f / 1024, 0, 0, visible ? -1.0f : 4.0f, 0, 1.0f / 1024, 0, -1, 0, 0, .001f, .5f, 0, 0, 0, 1 };
+							feature.Reset();
+							if (decalMode == TerrainTessellationDecals::FollowTerrain && frame % 2 == 0) {
+								data.decals.active = true;
+								data.decals.geometry = &decalGeometry;
+								data.decals.draw.quad = quad;
+								feature.BeginPass(&fixture.shader, &decalPass);
+								Require(feature.activePass.load() && data.admission->materialSelected && !data.admission->smoothed,
+									"Decal-first material admission must retain the shared surface");
+								feature.EndPass();
+							}
+							fixture.DrawSmoothed();
+							auto& admission = data.admissions.at(&fixture.geometry);
+							const auto constants = data.DetailConstants(admission);
+							Require(admission.materialSelected && constants.material.x == (aggressive ? 2 : 1) && constants.material.z == 1 && constants.materialBlend.x == 1,
+								"Head turns and cold offscreen admission must retain full material displacement");
+							Require(admission.materialFactor == (visible ? maximum : 4) && constants.material.y == admission.materialFactor,
+								"Automatic cost must adjust only the material detail cap");
+							Require(constants.materialBlend.y == (frame > 0 ? 1 : 0) && constants.previousMaterial.x == (frame > 0 ? (aggressive ? 2 : 1) : 0),
+								"Detail changes must retain the actually rendered previous surface");
+							Require(data.materials.prepares == int(frame + 1) && data.materials.preparedFactor == maximum,
+								"Each frame must prepare one snapshot with the configured mip-selection factor");
+							fixture.DrawSmoothed();
+							Require(data.materials.prepares == int(frame + 1), "Additional passes must reuse the material snapshot");
+							const auto shadow = data.DetailConstants(admission, 2);
+							Require(shadow.material.y == 2 && shadow.material.z == 1 && shadow.materialBlend.x == 1,
+								"Shadow caps must leave displacement strength intact");
+							if (decalMode == TerrainTessellationDecals::FollowTerrain) {
+								data.decals.active = true;
+								data.decals.geometry = &decalGeometry;
+								data.decals.draw.quad = quad;
+								feature.BeginPass(&fixture.shader, &decalPass);
+								Require(feature.activePass.load() && data.admission == &admission && data.decal == &data.decals.draw,
+									"Following decals must reuse the terrain admission after a head turn");
+								const auto following = data.DetailConstants(*data.admission);
+								Require(std::memcmp(&constants, &following, sizeof(constants)) == 0,
+									"Following decals must use identical detail and surface constants");
+								feature.EndPass();
+							}
+							admission.materialApplied = true;
+						}
+						Require(globals::features::upscaling.resets == 0, "Automatic detail changes must not invalidate temporal history");
+						data.admissions.clear();
+						feature.Reset();
+						fixture.DrawSmoothed();
+						const auto cold = data.DetailConstants(data.admissions.at(&fixture.geometry));
+						Require(cold.materialBlend.x == 1 && cold.materialBlend.y == 0 && cold.previousMaterial.x == 0,
+							"Re-admitted chunks must retain displacement without inventing previous geometry");
+						if (decalMode != TerrainTessellationDecals::ProtectChunk) {
+							auto surface = std::make_shared<TerrainTessellationDecals::Surface>();
+							surface->footprint = TerrainTessellationDecals::Footprint::FromSphere(512, 512, 100);
+							TerrainTessellationDecals::snapshots.entries[0] = { surface, 1, surface->footprint };
+							TerrainTessellationDecals::snapshots.count = 1;
+							data.decals.active = false;
+							feature.Reset();
+							fixture.DrawSmoothed();
+							const auto& protectedAdmission = data.admissions.at(&fixture.geometry);
+							Require(protectedAdmission.footprints.count == 1 && protectedAdmission.materialSelected &&
+										data.DetailConstants(protectedAdmission).materialBlend.x == 1,
+								"Footprint protection must not suppress material displacement across the entire chunk");
+						}
+						feature.requestedSettings.AutomaticMaterialDisplacement = false;
+						feature.Reset();
+						fixture.DrawSmoothed();
+						Require(data.admissions.at(&fixture.geometry).materialFactor == maximum,
+							"Forced material detail must retain the configured cap even offscreen");
+					}
 	}
 
 	void TestMaterialAdmission()
@@ -1517,6 +1610,8 @@ int main()
 		TestSharedCellAdmission();
 		TestRenderTargetCoverage();
 		TestMaterialPassHistory();
+		TestMaterialDetailFastPaths();
+		TestInvalidMaterialView();
 		TestAutomaticMaterialTransitions();
 		TestMaterialAdmission();
 		TestMaterialHistoryInvalidation();

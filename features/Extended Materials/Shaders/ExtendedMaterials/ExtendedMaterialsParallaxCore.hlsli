@@ -16,7 +16,7 @@ float SampleMeshParallaxHeight(Texture2D<float4> tex, SamplerState samp, float2 
 float2 GetParallaxCoords(PS_INPUT input, float distance, float2 coords, float mipLevels[6], float maxTexDim, float3 viewDir, float3x3 tbn, float noise, DisplacementParams params[6],
 	StochasticOffsets sharedOffset,
 	out float pixelOffset,
-	out float weights[6])
+	out float weights[6], float geometryHeight = 0.0)
 #else
 float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 viewDir, float3x3 tbn, float noise, Texture2D<float4> tex, SamplerState texSampler, uint channel, DisplacementParams params, bool applyMeshTV, StochasticOffsets meshOffset, out float pixelOffset)
 #endif
@@ -80,6 +80,9 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 
 		float2 offsetPerStep = viewDirTS.xy * float2(maxHeight, maxHeight) * stepSize.xx;
 		float2 prevOffset = viewDirTS.xy * float2(minHeight, minHeight) + coords.xy;
+#if defined(LANDSCAPE)
+		prevOffset -= viewDirTS.xy * geometryHeight;
+#endif
 
 		float prevBound = 1.0;
 		float prevHeight = 1.0;
@@ -182,6 +185,9 @@ float2 GetParallaxCoords(float distance, float2 coords, float mipLevel, float3 v
 #endif
 			nearBlendToFar *= nearBlendToFar;
 		float offset = (1.0 - parallaxAmount) * -maxHeight + minHeight;
+#if defined(LANDSCAPE)
+		offset -= geometryHeight;
+#endif
 		pixelOffset = saturate(lerp(parallaxAmount, 0.5, nearBlendToFar));
 		resultCoords = lerp(viewDirTS.xy * offset + coords.xy, coords, nearBlendToFar);
 	} else {

@@ -8,6 +8,10 @@ extract_between("${_source}" "\tstruct DepthOverrideCacheEntry"
     "\n\t// Engine-hook override map" terrain_blending_depth_cache.h)
 extract_between("${_source}" "void TerrainBlending::OnBeginTechnique("
     "\nID3D11VertexShader* TerrainBlending::GetTerrainOffsetVertexShader()" terrain_blending_hooks.h)
+extract_between("${_source}" "void TerrainBlending::TerrainShaderHacks()"
+    "\nvoid TerrainBlending::ResetDepth()" terrain_blending_depth_binding.h)
+extract_between("${_source}" "void TerrainBlending::ResetTerrainDepth()"
+    "\nvoid TerrainBlending::BlendPrepassDepths()" terrain_blending_depth_restore.h)
 extract_between("${_source}" "void TerrainBlending::SetupResources()"
     "\tauto renderer = globals::game::renderer;" terrain_blending_reset.h)
 file(APPEND "${OUTPUT_DIRECTORY}/terrain_blending_reset.h" "}\n")

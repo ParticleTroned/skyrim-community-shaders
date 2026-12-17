@@ -3,6 +3,7 @@
 #include "Common/DummyVSTexCoord.hlsl"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/Math.hlsli"
+#include "Common/Permutation.hlsli"
 #include "Common/ReverseZ.hlsli"
 #include "Common/VR.hlsli"
 
@@ -152,6 +153,20 @@ PS_OUTPUT main(PS_INPUT input)
 {
 	PS_OUTPUT psout;
 	float2 uv = input.TexCoord;
+	if (Permutation::TerrainHistoryReset != 0) {
+		const float2 currentUV = FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(uv);
+		const float maskReject = maskTex.Sample(maskSampler, currentUV).y;
+		float luma = TAA::Luma(SampleCurrentFrame(currentUV)) * (1.0 - maskReject);
+#	ifdef HDR_OUTPUT
+		luma = max(0.0, luma);
+#	else
+		luma = saturate(luma);
+#	endif
+		// A native geometry transition invalidates both opaque and transparent history.
+		psout.Color = float4(currentFrameTex.Sample(currentFrameSampler, currentUV).xyz, 1.0);
+		psout.Feedback = float4(luma, 0.0, 0.0, 1.0);
+		return psout;
+	}
 
 	// =========================================================================
 	// Sample all 9 neighborhood positions (3x3 grid around current pixel).

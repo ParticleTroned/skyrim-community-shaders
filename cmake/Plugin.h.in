@@ -20,10 +20,10 @@ namespace Plugin
 	/// Log basename is independent of the stable SKSE plugin identity.
 	inline constexpr auto LOG_NAME = "@PLUGIN_LOG_NAME@"sv;
 	inline constexpr auto DISPLAY_NAME = "Community Shaders Expanded (CSX)"sv;
-	inline constexpr auto FORK_VERSION = "@CSX_BUILD_LABEL@"sv;
+	inline constexpr auto FORK_VERSION = "@CSX_BUILD_LABEL@" CSX_BUILD_COMMIT_SUFFIX ""sv;
 	inline constexpr auto VERSION_LABEL = "@CSX_PLUGIN_VERSION@"sv;
-	inline constexpr auto BUILD_LABEL = "@CSX_BUILD_LABEL@"sv;
-	inline constexpr auto MENU_TITLE = "CSX @CSX_BUILD_VERSION@"sv;
+	inline constexpr auto BUILD_LABEL = FORK_VERSION;
+	inline constexpr auto MENU_TITLE = BUILD_LABEL;
 
 	/// Full git describe string, e.g. "v1.4.11", "v1.4.11-3-gabcdef1", "v1.4.11-3-gabcdef1-dirty".
 	/// Matches "v{VERSION}" exactly on a clean tagged release build.

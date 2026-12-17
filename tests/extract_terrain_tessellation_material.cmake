@@ -1,0 +1,8 @@
+set(_implementation "")
+foreach(_extension h cpp)
+    file(READ "${PROJECT_ROOT}/src/Features/TerrainTessellation/TerrainTessellationMaterial.${_extension}" _source)
+    string(REGEX REPLACE "#[ \t]*(include[^\n]*|pragma once)[\r\n]+" "" _source "${_source}")
+    string(APPEND _implementation "${_source}\n")
+endforeach()
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+file(WRITE "${OUTPUT_DIRECTORY}/terrain_material_under_test.h" "${_implementation}")

@@ -86,6 +86,9 @@ struct VS_INPUT
 struct VS_OUTPUT
 {
 	float4 Position: SV_POSITION0;
+#if defined(TERRAIN_DECAL_CLIP)
+	float3 TerrainDecalClip: SV_ClipDistance1;
+#endif
 #if (defined(PROJECTED_UV) && !defined(SKINNED)) || defined(LANDSCAPE)
 	float4
 #else
@@ -107,6 +110,9 @@ struct VS_OUTPUT
 #elif defined(LANDSCAPE)
 	float4 LandBlendWeights1: TEXCOORD6;
 	float4 LandBlendWeights2: TEXCOORD7;
+#	if defined(TERRAIN_TESSELLATION)
+	float4 TerrainMaterial: TEXCOORD13;
+#	endif
 #elif defined(PROJECTED_UV) && !defined(SKINNED)
 	float3 TexProj: TEXCOORD7;
 #endif  // EYE
@@ -353,6 +359,9 @@ VS_OUTPUT main(VS_INPUT input)
 
 #	if defined(LANDSCAPE)
 	vsout.LandBlendWeights1 = input.LandBlendWeights1;
+#		if defined(TERRAIN_TESSELLATION)
+	vsout.TerrainMaterial = 0;
+#		endif
 
 	float2 gridOffset = LandBlendParams.zw - input.Position.xy;
 	vsout.LandBlendWeights2.w = 1 - saturate(0.000375600968 * (9625.59961 - length(gridOffset)));
@@ -2459,7 +2468,12 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #	endif
 
 #	if defined(EMAT)
-	const bool parallaxDepthEnabled = SharedData::extendedMaterialSettings.ParallaxStrength > 0.0;
+	float4 terrainMaterial = 0;
+#		if defined(TERRAIN_TESSELLATION) && defined(LANDSCAPE)
+	terrainMaterial = input.TerrainMaterial;
+#		endif
+	const bool aggressiveTerrainMaterial = terrainMaterial.z > 1.0;
+	const bool parallaxDepthEnabled = SharedData::extendedMaterialSettings.ParallaxStrength > 0.0 && !aggressiveTerrainMaterial;
 	float parallaxShadowQualityBase = viewPosition.z < ExtendedMaterials::ParallaxCheapDistance ? ExtendedMaterials::ParallaxNearShadowQuality : ExtendedMaterials::ParallaxFarShadowQuality;
 	float parallaxShadowQuality = parallaxDepthEnabled ? GetVRLightingAuxiliaryQuality(parallaxShadowQualityBase, vrAuxDetailWeight) : 0.0;
 	float terrainDirectionalShadowQuality = parallaxShadowQuality;
@@ -2527,7 +2541,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 	if (SharedData::extendedMaterialSettings.EnableParallaxWarpingFix
 #			if defined(LANDSCAPE)
-		&& LANDSCAPE_PARALLAX_ENABLED
+		&& LANDSCAPE_PARALLAX_ENABLED && !aggressiveTerrainMaterial
 #			endif
 	) {
 		float3 ndx = ddx(vertexNormal);
@@ -2734,7 +2748,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #		endif
 
 #		if defined(EMAT)
-	if (LANDSCAPE_PARALLAX_ENABLED) {
+	if (LANDSCAPE_PARALLAX_ENABLED && !aggressiveTerrainMaterial) {
 		float terrainMaxTexDim = 0.0;
 		ExtendedMaterials::InitializeTerrainMipLevels(uv, mipLevels, terrainMaxTexDim);
 		[unroll] for (uint terrainMipIndex = 0; terrainMipIndex < 6; terrainMipIndex++)
@@ -2759,19 +2773,21 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		float weights[6];
 		weights[0] = weights[1] = weights[2] = weights[3] = weights[4] = weights[5] = 0.0;
 
-		const bool doTerrainPom = parallaxDepthEnabled &&
+		const bool terrainHeightBlending = SharedData::extendedMaterialSettings.EnableHeightBlending && !aggressiveTerrainMaterial;
+		const bool geometryReplacesPom = terrainMaterial.z > 0.0 && terrainMaterial.y >= 0.9999;
+		const bool doTerrainPom = parallaxDepthEnabled && !geometryReplacesPom &&
 		                          ExtendedMaterials::TerrainHasAnyDisplacement() &&
 		                          ExtendedMaterials::TerrainMaxWeightedHeightScale(input, displacementParams) > 0.01;
 		[branch] if (doTerrainPom)
 		{
-			uv = ExtendedMaterials::GetParallaxCoords(input, viewPosition.z, uv, mipLevels, terrainMaxTexDim, viewDirection, tbnTr, screenNoise, displacementParams, sharedOffset, pixelOffset, weights);
+			uv = ExtendedMaterials::GetParallaxCoords(input, viewPosition.z, uv, mipLevels, terrainMaxTexDim, viewDirection, tbnTr, screenNoise, displacementParams, sharedOffset, pixelOffset, weights, terrainMaterial.x);
 		}
-		else if (SharedData::extendedMaterialSettings.EnableHeightBlending)
+		else if (terrainHeightBlending)
 		{
 			float unusedHeight = ExtendedMaterials::GetTerrainHeight(screenNoise, input, uv, mipLevels, displacementParams, 1.0, input.LandBlendWeights1, input.LandBlendWeights2.xy, sharedOffset, weights);
 		}
 
-		if (SharedData::extendedMaterialSettings.EnableHeightBlending) {
+		if (terrainHeightBlending) {
 			input.LandBlendWeights1.x = weights[0];
 			input.LandBlendWeights1.y = weights[1];
 			input.LandBlendWeights1.z = weights[2];

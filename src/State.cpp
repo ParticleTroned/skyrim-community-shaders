@@ -213,6 +213,7 @@ namespace
 	void ApplyDefaultDisableAtBootSettings(json& a_disabledFeaturesJson)
 	{
 		static constexpr std::pair<std::string_view, bool> defaultDisableAtBootSettings[] = {
+			{ "TerrainTessellation", false },
 			{ "UnifiedWater", false },
 			{ "WaterHorizon", false },
 			{ WetnessEffects::kShortName, false }

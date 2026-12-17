@@ -13,6 +13,7 @@
 #include "EngineFixes/VRRigidMotionHistory.h"
 #include "EngineFixes/VRShadowBatch.h"
 #include "Features/TerrainSeams.h"
+#include "Features/TerrainTessellation.h"
 
 #include "Utils/CharacterCategoryAuthoring.h"
 
@@ -1318,15 +1319,19 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 	const bool reverseShaderRequired = globals::features::reverseZ.IsActive() &&
 	                                   SIE::ShaderCache::IsSupportedShader(*shader) &&
 	                                   !(globals::game::isVR && std::strcmp(shader->fxpFilename, "OBBOcclusionTesting") == 0);
-	const auto& selected = state->techniqueShaderSelection;
+	auto& selected = state->techniqueShaderSelection;
+	if (shaderFound && skipPixelShader) {
+		// Native depth-only setup clears the pixel stage through a separate, unhooked call site.
+		selected.pixel = nullptr;
+		selected.pixelDescriptor = state->modifiedPixelDescriptor;
+		selected.pixelCleared = true;
+	}
 	const bool customStagesSelected = selected.vertex && selected.vertexDescriptor == state->modifiedVertexDescriptor &&
 	                                  (skipPixelShader || (selected.pixel && selected.pixelDescriptor == state->modifiedPixelDescriptor));
 	if (reverseShaderRequired && shaderFound && customStagesSelected) {
 		// Keep native constant bookkeeping on the same custom pair without binding it twice.
 		*globals::game::currentVertexShader = selected.vertex;
 		*globals::game::currentPixelShader = skipPixelShader ? nullptr : selected.pixel;
-		if (skipPixelShader && !selected.pixelCleared)
-			globals::d3d::context->PSSetShader(nullptr, nullptr, 0);
 	} else if (reverseShaderRequired || (!shaderFound && shader->shaderType.get() != RE::BSShader::Type::Effect &&
 											!UseNativeWaterShaders(*shader) && shaderCache->IsEnabled() && state->ShaderEnabled(shader->shaderType.get()))) {
 		RE::BSGraphics::VertexShader* vertexShader = shaderCache->GetVertexShader(*shader, state->modifiedVertexDescriptor);
@@ -1363,6 +1368,14 @@ bool Hooks::BSShader_BeginTechnique::thunk(RE::BSShader* shader, uint32_t vertex
 			globals::game::stateUpdateFlags->set(RE::BSGraphics::DIRTY_VERTEX_DESC);
 			*globals::game::currentPixelShader = pixelShader;
 			globals::d3d::context->PSSetShader(pixelShader ? reinterpret_cast<ID3D11PixelShader*>(pixelShader->shader) : nullptr, NULL, NULL);
+			// Direct fallback bindings bypass the per-stage hooks that record the selected pair.
+			selected = {
+				.vertex = vertexShader,
+				.pixel = pixelShader,
+				.vertexDescriptor = state->modifiedVertexDescriptor,
+				.pixelDescriptor = state->modifiedPixelDescriptor,
+				.pixelCleared = skipPixelShader
+			};
 			state->selectedCustomPixelShaderType = pixelShader ? shader->shaderType.get() : RE::BSShader::Type::None;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			if (globals::features::upscaling.IsNeuralRenderingEnabled())
@@ -2897,8 +2910,10 @@ namespace Hooks
 			// setup material for PBR
 			auto& truePBR = globals::features::truePBR;
 			const bool pbrResult = truePBR.loaded && truePBR.TESObjectLAND_SetupMaterial(land);
-			if (vanillaResult || pbrResult)
+			if (vanillaResult || pbrResult) {
 				TerrainSeams::GetInstance().TESObjectLAND_SetupMaterial(land);
+				globals::features::terrainTessellation.CaptureLand(land);
+			}
 			return vanillaResult || pbrResult;
 		}
 		static inline REL::Relocation<decltype(thunk)> func;

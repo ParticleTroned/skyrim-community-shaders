@@ -8,6 +8,8 @@
 #ifndef EXTENDED_MATERIALS_HLSLI
 #define EXTENDED_MATERIALS_HLSLI
 
+#include "Common/ParallaxConstants.hlsli"
+#include "Common/TerrainHeightBlend.hlsli"
 #include "Common/UVGradients.hlsli"
 
 #if defined(TERRAIN_VARIATION)
@@ -32,7 +34,7 @@ struct DisplacementParams
 namespace ExtendedMaterials
 {
 	static const float ShadowIntensity = 2.0;
-	static const float ParallaxCheapDistance = 1024.0;
+	static const float ParallaxCheapDistance = ParallaxConstants::CheapDistance;
 	static const float ParallaxNearShadowQuality = 1.0;
 	static const float ParallaxFarShadowQuality = 0.5;
 	static const float TerrainParallaxShadowMaxMipLevel = 2.0;

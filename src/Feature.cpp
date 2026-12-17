@@ -45,6 +45,7 @@
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "Features/TerrainShadows.h"
+#include "Features/TerrainTessellation.h"
 #include "Features/TerrainVariation.h"
 #include "Features/TextureStreaming.h"
 #include "Features/UnifiedWater.h"
@@ -308,6 +309,7 @@ namespace
 			&globals::features::performanceOverlay,
 			&globals::features::subsurfaceScattering,
 			&globals::features::terrainShadows,
+			&globals::features::terrainTessellation,
 			&globals::features::screenSpaceGI,
 			&globals::features::skylighting,
 			&globals::features::skySync,

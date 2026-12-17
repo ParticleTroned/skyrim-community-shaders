@@ -19,6 +19,12 @@ CI uses `CSX_REQUIRE_CLEAN_PROVENANCE=ON` to reject dirty source, dirty
 submodules, and checkouts that do not match their gitlinks. Local builds
 can retain edits; the dirty-content digest still distinguishes their source.
 
+Configure with `-DCSX_APPEND_COMMIT=ON` to append the first 11 source commit
+characters to the menu, log and product-version build labels. The suffix
+comes from the same refreshed provenance as the DLL, includes `-dirty`
+for local edits, and leaves numeric plugin and shader-cache versions intact.
+When labeling an archive, use the commit in its bundled manifest.
+
 ## Verify an artifact
 
 ```powershell

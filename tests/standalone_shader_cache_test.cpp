@@ -5,7 +5,7 @@
 #include "Utils/CompileDedupe.h"
 #include "Utils/CryptoHash.h"
 #include "Utils/ShaderCacheManifest.h"
-#include "Utils/ShaderCompiler.h"
+#include "Utils/ShaderCompileContext.h"
 #include "Utils/ShaderDebugInfo.h"
 #include "Utils/ShaderDefines.h"
 #include "Utils/ShaderInclude.h"
@@ -955,6 +955,32 @@ int main()
 		assert(!Util::PrecacheShader(L"Data/Shaders/precache.hlsl", defines, "ps_5_0"));
 		assert(compilerCalls == callsBeforePolicy);
 		*policy = previous;
+	}
+	{
+		Write("Data/Shaders/captured.hlsl", "float4 main() : SV_Target { return CAPTURED_VALUE; }");
+		const auto original = state.snapshot;
+		state.snapshot = std::make_shared<TestState::Defines>();
+		state.snapshot->defines.emplace_back("CAPTURED_VALUE", "1");
+		const auto captured = Util::CaptureShaderCompileContext();
+		state.snapshot = std::make_shared<TestState::Defines>();
+		state.snapshot->defines.emplace_back("CAPTURED_VALUE", "invalid_value");
+		std::vector<std::pair<const char*, const char*>> exact;
+		for (const auto& [name, value] : captured.defines)
+			exact.emplace_back(name.c_str(), value.c_str());
+		if (captured.reverseZ)
+			exact.emplace_back("REVERSE_Z", "1");
+		exact.emplace_back("PSHADER", "");
+		exact.emplace_back("WINPC", "");
+		exact.emplace_back("DX11", "");
+		const auto callsBeforeRecorded = compilerCalls;
+		assert(Util::PrecacheShader(captured, L"Data/Shaders/captured.hlsl", exact, "ps_5_0", "main"));
+		assert(compilerCalls == callsBeforeRecorded + 1);
+		assert(!Util::PrecacheShader(captured, L"Data/Shaders/captured.hlsl", exact, "x", "main"));
+		assert(compilerCalls == callsBeforeRecorded + 1);
+		winrt::com_ptr<ID3D11DeviceChild> capturedShader;
+		capturedShader.attach(Util::CompileShader(captured, L"Data/Shaders/captured.hlsl", {}, "ps_5_0", "main"));
+		assert(capturedShader && compilerCalls == callsBeforeRecorded + 1);
+		state.snapshot = original;
 	}
 	// Force the direct-compile boundary, then reject corrupt or wrong-stage bytes without persisting them.
 	const auto previousCompilerIdentity = BuildProvenance::compilerIdentity;

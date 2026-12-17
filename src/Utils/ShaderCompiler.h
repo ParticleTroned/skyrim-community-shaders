@@ -13,6 +13,12 @@
 
 namespace Util
 {
+	struct ShaderCompileContext;
+	/** Capture before submitting standalone preparation to the existing compiler pool. */
+	ShaderCompileContext CaptureShaderCompileContext();
+	/** Compile with captured settings, retaining the normal cache, diagnostics and resource naming. */
+	ID3D11DeviceChild* CompileShader(const ShaderCompileContext& context, const wchar_t* path,
+		const std::vector<std::pair<const char*, const char*>>& defines, const char* profile, const char* entry);
 	/** Only diagnosed HLSL errors can be cached; resource and unknown errors must retry. */
 	inline bool IsShaderSourceFailure(HRESULT result, std::string_view error)
 	{
@@ -83,6 +89,10 @@ namespace Util
 	bool PrecacheShader(const wchar_t* path,
 		const std::vector<std::pair<const char*, const char*>>& defines,
 		const char* profile, const char* entry = "main");
+
+	/** Warm exact recorded macros with current compiler flags; never publish recorded objects to a draw. */
+	bool PrecacheShader(const ShaderCompileContext& context, const wchar_t* path,
+		const std::vector<std::pair<const char*, const char*>>& defines, const char* profile, const char* entry);
 
 	/** Permit standalone retries without retaining failures from pre-reset attempts. */
 	void ClearShaderCompileFailures();

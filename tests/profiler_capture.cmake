@@ -5,6 +5,23 @@ add_controller_test(
 )
 target_sources(profiler_capture_test PRIVATE src/Profiler.cpp src/RenderTargetStats.cpp)
 target_link_libraries(profiler_capture_test PRIVATE spdlog::spdlog)
+set(_gpu_pass_test_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/gpu-pass-test")
+set(_gpu_pass_test_headers
+    "${_gpu_pass_test_dir}/gpu_pass_under_test.h"
+    "${_gpu_pass_test_dir}/terrain_gpu_scope_under_test.h"
+    "${_gpu_pass_test_dir}/terrain_cpu_scope_under_test.h"
+)
+add_custom_command(
+    OUTPUT ${_gpu_pass_test_headers}
+    COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+        "-DOUTPUT_DIRECTORY=${_gpu_pass_test_dir}" -P "${PROJECT_SOURCE_DIR}/tests/extract_gpu_pass.cmake"
+    DEPENDS src/GpuPass.cpp src/Features/TerrainTessellation.cpp tests/extract_gpu_pass.cmake tests/extract_source_region.cmake
+    VERBATIM
+)
+target_sources(profiler_capture_test PRIVATE ${_gpu_pass_test_headers})
+# Exercise production instrumentation without importing Tracy's client definitions.
+target_include_directories(profiler_capture_test PRIVATE "${_gpu_pass_test_dir}"
+    "$<TARGET_PROPERTY:Tracy::TracyClient,INTERFACE_INCLUDE_DIRECTORIES>")
 target_include_directories(
     profiler_capture_test
     BEFORE

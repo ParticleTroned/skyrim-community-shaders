@@ -390,12 +390,17 @@ def render_header(manifest: dict[str, Any]) -> str:
     identity = manifest["identity"]
     source = identity["source"]
     shader_cache = identity["shaderCache"]
+    commit_suffix = ""
+    if identity["build"].get("options", {}).get("CSX_APPEND_COMMIT") == "1":
+        commit_suffix = f" ({source['commit'][:11]}{'-dirty' if source['dirty'] else ''})"
     resource_provenance = (
         f" [CSX commit={source['commit']}; Build ID={manifest['buildId']}; "
         f"source={'dirty' if source['dirty'] else 'clean'}]"
     )
     embedded_manifest = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return f"""#pragma once
+
+#define CSX_BUILD_COMMIT_SUFFIX {cpp_string(commit_suffix)}
 
 #ifdef RC_INVOKED
 #define CSX_BUILD_PROVENANCE_RESOURCE {cpp_string(resource_provenance)}

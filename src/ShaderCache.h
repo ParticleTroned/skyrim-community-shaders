@@ -794,6 +794,8 @@ namespace SIE
 			uint32_t descriptor, std::optional<uint64_t> a_taskGeneration = std::nullopt);
 
 		static std::string GetDefinesString(const RE::BSShader& shader, uint32_t descriptor);
+		/** @brief Copy the descriptor macros for another stage sharing the engine shader contract. */
+		static std::vector<std::pair<std::string, std::string>> GetDescriptorDefines(const RE::BSShader& shader, uint32_t descriptor);
 
 		uint64_t GetCachedHitTasks();
 		uint64_t GetCompletedTasks();
@@ -1335,7 +1337,7 @@ namespace SIE
 		std::deque<CompileFailure> recentCompileFailures;
 		std::vector<std::string> heldMismatchDefines;
 		std::atomic<bool> isSkipUnchangedShaders = true;  ///< Permit verified disk hits; false compiles from source while retaining disk writes.
-		bool isAsync = true;
+		std::atomic<bool> isAsync = true;
 		bool isDump = false;
 		bool hideError = false;
 		std::atomic<bool> useFileWatcher = false;

@@ -78,6 +78,7 @@ else()
 endif()
 set(CSX_PLUGIN_VERSION "CSX ${_CSX_PROJECT_VERSION}-${CSX_RUNTIME}")
 set(CSX_BUILD_LABEL "CSX ${CSX_BUILD_VERSION}")
+option(CSX_APPEND_COMMIT "Append the source commit to display build labels" OFF)
 
 project(
     # gersemi: ignore
@@ -293,6 +294,7 @@ add_custom_target(
         "${VCPKG_OVERLAY_PORTS}" --build-option
         "DEVBENCH_BRIDGE=${DEVBENCH_BRIDGE}" --build-option
         "CSX_RELEASE_VERSION=${CSX_RELEASE_VERSION}" --build-option
+        "CSX_APPEND_COMMIT=$<BOOL:${CSX_APPEND_COMMIT}>" --build-option
         "TRACY_SUPPORT=${TRACY_SUPPORT}" --build-option
         "NVPERF_SUPPORT=${NVPERF_SUPPORT}" --build-option
         "CSX_GPU_CRASH_LOGGING=${CSX_GPU_CRASH_LOGGING}" --build-option
@@ -3034,6 +3036,164 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/actor_collision_traversal.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/grass_collision_candidates.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/terrain_variation_mesh.cmake")
+    add_controller_test(
+        terrain_tessellation_settings_test
+        TerrainTessellationSettings
+        tests/terrain_tessellation_settings_test.cpp
+    )
+    target_link_libraries(
+        terrain_tessellation_settings_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    add_controller_test(
+        terrain_tessellation_settings_runtime_test
+        TerrainTessellationSettingsRuntime
+        tests/terrain_tessellation_settings_runtime_test.cpp
+    )
+    target_link_libraries(
+        terrain_tessellation_settings_runtime_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    set(_terrain_tessellation_settings_runtime_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-tessellation-settings-runtime"
+    )
+    add_custom_command(
+        OUTPUT
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_settings_runtime_under_test.h"
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_ui_under_test.h"
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_performance_base_under_test.h"
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_performance_under_test.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_terrain_tessellation_settings_runtime_dir}"
+            -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_tessellation_settings_runtime.cmake"
+        DEPENDS
+            src/Feature.h
+            src/Features/TerrainTessellation.h
+            src/Features/TerrainTessellation.cpp
+            src/Features/TerrainTessellationControls.cpp
+            tests/extract_terrain_tessellation_settings_runtime.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    target_sources(
+        terrain_tessellation_settings_runtime_test
+        PRIVATE
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_settings_runtime_under_test.h"
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_ui_under_test.h"
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_performance_base_under_test.h"
+            "${_terrain_tessellation_settings_runtime_dir}/terrain_tessellation_performance_under_test.h"
+    )
+    target_include_directories(
+        terrain_tessellation_settings_runtime_test
+        PRIVATE "${_terrain_tessellation_settings_runtime_dir}"
+    )
+    set_tests_properties(
+        TerrainTessellationSettingsRuntime
+        PROPERTIES TIMEOUT 30
+    )
+    include("${PROJECT_SOURCE_DIR}/tests/terrain_tessellation_admission.cmake")
+    include("${PROJECT_SOURCE_DIR}/tests/terrain_tessellation_cache.cmake")
+    add_controller_test(
+        terrain_tessellation_culling_policy_test
+        TerrainTessellationCullingPolicy
+        tests/terrain_tessellation_culling_policy_test.cpp
+    )
+    foreach(
+        _terrain_policy_target
+        terrain_tessellation_culling_policy_test
+        terrain_tessellation_admission_test
+        terrain_tessellation_admission_debug_test
+    )
+        target_include_directories(
+            ${_terrain_policy_target}
+            PRIVATE "${PROJECT_SOURCE_DIR}/package/Shaders"
+        )
+        target_compile_options(
+            ${_terrain_policy_target}
+            PRIVATE
+                "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/fp:fast>"
+        )
+    endforeach()
+    add_controller_test(
+        terrain_tessellation_surface_test
+        TerrainTessellationSurface
+        tests/terrain_tessellation_surface_test.cpp
+    )
+    add_controller_test(
+        terrain_tessellation_decal_test
+        TerrainTessellationDecal
+        tests/terrain_tessellation_decal_test.cpp
+    )
+    target_compile_options(
+        terrain_tessellation_decal_test
+        PRIVATE "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/fp:fast>"
+    )
+    add_controller_test(
+        terrain_tessellation_decal_preparation_test
+        TerrainTessellationDecalPreparation
+        tests/terrain_tessellation_decal_preparation_test.cpp
+    )
+    set(_terrain_decal_preparation_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-decal-preparation"
+    )
+    add_custom_command(
+        OUTPUT
+            "${_terrain_decal_preparation_test_dir}/terrain_tessellation_decal_preparation_under_test.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_terrain_decal_preparation_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_tessellation_decal_preparation.cmake"
+        DEPENDS
+            src/Features/TerrainTessellation/TerrainTessellationDecalPatches.cpp
+            tests/extract_terrain_tessellation_decal_preparation.cmake
+        VERBATIM
+    )
+    target_sources(
+        terrain_tessellation_decal_preparation_test
+        PRIVATE
+            "${_terrain_decal_preparation_test_dir}/terrain_tessellation_decal_preparation_under_test.h"
+    )
+    target_include_directories(
+        terrain_tessellation_decal_preparation_test
+        PRIVATE "${_terrain_decal_preparation_test_dir}"
+    )
+    add_controller_test(
+        terrain_tessellation_bounds_test
+        TerrainTessellationBounds
+        tests/terrain_tessellation_bounds_test.cpp
+    )
+    set(_terrain_tessellation_bounds_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-tessellation-bounds"
+    )
+    add_custom_command(
+        OUTPUT
+            "${_terrain_tessellation_bounds_test_dir}/terrain_tessellation_bounds_under_test.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_terrain_tessellation_bounds_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_tessellation_bounds.cmake"
+        DEPENDS
+            src/Features/TerrainTessellation/TerrainTessellationBounds.cpp
+            tests/extract_terrain_tessellation_bounds.cmake
+        VERBATIM
+    )
+    target_sources(
+        terrain_tessellation_bounds_test
+        PRIVATE
+            "${_terrain_tessellation_bounds_test_dir}/terrain_tessellation_bounds_under_test.h"
+    )
+    target_include_directories(
+        terrain_tessellation_bounds_test
+        PRIVATE "${_terrain_tessellation_bounds_test_dir}"
+    )
+    if(MSVC)
+        target_compile_options(
+            terrain_tessellation_bounds_test
+            PRIVATE "$<$<CONFIG:Release>:/fp:fast>"
+        )
+    endif()
     include("${PROJECT_SOURCE_DIR}/tests/fov_settings.cmake")
     include("${PROJECT_SOURCE_DIR}/tests/volumetric_lighting_blur.cmake")
 
@@ -3877,6 +4037,136 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_link_libraries(sharpener_bindings_test PRIVATE d3d11.lib)
     include("${PROJECT_SOURCE_DIR}/tests/d3d11_shader_test.cmake")
+    add_d3d_shader_test(
+        terrain_tessellation_material_state_test
+        TerrainTessellationMaterialState
+        tests/terrain_tessellation_material_state_test.cpp
+    )
+    target_link_libraries(
+        terrain_tessellation_material_state_test
+        PRIVATE nlohmann_json::nlohmann_json windowsapp.lib
+    )
+    set(_terrain_material_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-material"
+    )
+    add_custom_command(
+        OUTPUT "${_terrain_material_dir}/terrain_material_under_test.h"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_terrain_material_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_tessellation_material.cmake"
+        DEPENDS
+            src/Features/TerrainTessellation/TerrainTessellationMaterial.h
+            src/Features/TerrainTessellation/TerrainTessellationMaterial.cpp
+            tests/extract_terrain_tessellation_material.cmake
+        VERBATIM
+    )
+    target_sources(
+        terrain_tessellation_material_state_test
+        PRIVATE "${_terrain_material_dir}/terrain_material_under_test.h"
+    )
+    target_include_directories(
+        terrain_tessellation_material_state_test
+        PRIVATE
+            "${_terrain_material_dir}"
+            "${PROJECT_SOURCE_DIR}/package/Shaders"
+    )
+    target_compile_definitions(
+        terrain_tessellation_material_state_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    add_d3d_shader_test(
+        terrain_tessellation_taa_test
+        TerrainTessellationTAA
+        tests/terrain_tessellation_taa_test.cpp
+    )
+    add_d3d_shader_test(
+        terrain_tessellation_shader_test
+        TerrainTessellationShader
+        tests/terrain_tessellation_shader_test.cpp
+    )
+    target_compile_definitions(
+        terrain_tessellation_shader_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(terrain_tessellation_shader_test PRIVATE dxgi.lib)
+    set_tests_properties(TerrainTessellationShader PROPERTIES TIMEOUT 600)
+    add_test(
+        NAME TerrainTessellationMaterial
+        COMMAND terrain_tessellation_shader_test --material
+    )
+    set_tests_properties(
+        TerrainTessellationMaterial
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
+    )
+    add_test(
+        NAME TerrainTessellationPatchSurface
+        COMMAND terrain_tessellation_shader_test --patch-surface
+    )
+    set_tests_properties(
+        TerrainTessellationPatchSurface
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
+    )
+    add_test(
+        NAME TerrainTessellationCulling
+        COMMAND terrain_tessellation_shader_test --culling-only
+    )
+    set_tests_properties(
+        TerrainTessellationCulling
+        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
+    )
+    add_d3d_shader_test(
+        terrain_tessellation_pipeline_test
+        TerrainTessellationPipeline
+        tests/terrain_tessellation_pipeline_test.cpp
+    )
+    set(_terrain_pipeline_header
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-pipeline/terrain_pipeline_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT "${_terrain_pipeline_header}"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-pipeline"
+            -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_tessellation_pipeline.cmake"
+        DEPENDS
+            src/Features/TerrainTessellation/TerrainTessellationPipelines.cpp
+            tests/extract_terrain_tessellation_pipeline.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    target_sources(
+        terrain_tessellation_pipeline_test
+        PRIVATE "${_terrain_pipeline_header}"
+    )
+    target_include_directories(
+        terrain_tessellation_pipeline_test
+        PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-pipeline"
+    )
+    target_compile_definitions(
+        terrain_tessellation_pipeline_test
+        PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    )
+    target_link_libraries(
+        terrain_tessellation_pipeline_test
+        PRIVATE nlohmann_json::nlohmann_json
+    )
+    set_tests_properties(TerrainTessellationPipeline PROPERTIES TIMEOUT 600)
+    add_test(
+        NAME TerrainTessellationAsync
+        COMMAND terrain_tessellation_pipeline_test --async-only
+    )
+    set_tests_properties(
+        TerrainTessellationAsync
+        PROPERTIES TIMEOUT 60 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    add_test(
+        NAME TerrainPrewarmExport
+        COMMAND
+            "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/terrain_prewarm_export_test.py"
+    )
     include(tests/cubemap_mip_constants.cmake)
 
     add_d3d_shader_test(terrain_blending_d3d_test TerrainBlendingD3D tests/terrain_blending_d3d_test.cpp)

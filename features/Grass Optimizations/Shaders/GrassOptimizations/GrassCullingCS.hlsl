@@ -1,4 +1,5 @@
 #include "Common/DepthOrder.hlsli"
+#include "Common/Frustum.hlsli"
 
 #include "Common/Math.hlsli"
 #include "GrassOptimizations/GrassCullingBounds.hlsli"
@@ -61,11 +62,8 @@ uint Eye(uint eye)
 }
 bool Outside(float4 clip, float radius, uint eye)
 {
-	float4 planes[6] = {
-		GrassGeometry(WorldViewProj)[Eye(eye)][3] + GrassGeometry(WorldViewProj)[Eye(eye)][0], GrassGeometry(WorldViewProj)[Eye(eye)][3] - GrassGeometry(WorldViewProj)[Eye(eye)][0],
-		GrassGeometry(WorldViewProj)[Eye(eye)][3] + GrassGeometry(WorldViewProj)[Eye(eye)][1], GrassGeometry(WorldViewProj)[Eye(eye)][3] - GrassGeometry(WorldViewProj)[Eye(eye)][1],
-		GrassGeometry(WorldViewProj)[Eye(eye)][2], GrassGeometry(WorldViewProj)[Eye(eye)][3] - GrassGeometry(WorldViewProj)[Eye(eye)][2]
-	};
+	float4 planes[6];
+	Frustum::ExtractPlanes(GrassGeometry(WorldViewProj)[Eye(eye)], planes);
 	float distances[6] = { clip.w + clip.x, clip.w - clip.x, clip.w + clip.y, clip.w - clip.y, clip.z, clip.w - clip.z };
 	[unroll] for (uint i = 0; i < 6; ++i) if (distances[i] < -radius * length(planes[i].xyz)) return true;
 	return false;

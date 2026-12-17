@@ -3,10 +3,12 @@
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
 #include "Diagnostics/RuntimeDetail.h"
+#include "GpuPass.h"
 #include "Profiler.h"
 #include "Utils/ResourceName.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -16,6 +18,34 @@
 #include <new>
 #include <stdexcept>
 #include <thread>
+#include <utility>
+
+namespace RE
+{
+	struct BSShader;
+}
+struct ID3D11VertexShader
+{};
+struct ID3D11HullShader
+{};
+struct ID3D11DomainShader
+{};
+#include "Features/TerrainTessellation/TerrainTessellationPipelines.h"
+
+namespace globals
+{
+	Profiler* profiler = nullptr;
+	struct AnnotationState
+	{
+		unsigned annotations = 0;
+		bool DrawEventsConsumed() const { return false; }
+		void BeginDrawEvent(std::string_view) { ++annotations; }
+		void EndDrawEvent() { ++annotations; }
+	} annotationState;
+	auto* state = &annotationState;
+}
+
+#include "gpu_pass_under_test.h"
 
 namespace
 {
@@ -112,6 +142,113 @@ namespace
 		Check(timing.capturedFrame == retained->frame && timing.gpuState == Util::PassTimingState::Ready &&
 				  retained->uploads[0].submittedBytes == 4096 && !Grass::Latest(),
 			"delayed grass GPU timing lost frame identity or disabled its retained evidence");
+	}
+
+	using TerrainPass = TerrainTessellationPipelines::Pass;
+	constexpr std::array terrainPasses{
+		std::pair{ TerrainPass::Material, "TerrainTessellation::Material" },
+		std::pair{ TerrainPass::Depth, "TerrainTessellation::Depth" },
+		std::pair{ TerrainPass::OffsetDepth, "TerrainTessellation::OffsetDepth" },
+		std::pair{ TerrainPass::ShadowMap, "TerrainTessellation::ShadowMap" },
+		std::pair{ TerrainPass::ShadowMask, "TerrainTessellation::ShadowMask" },
+		std::pair{ TerrainPass::Utility, "TerrainTessellation::Utility" },
+		std::pair{ TerrainPass::Decal, "TerrainTessellation::Decal" }
+	};
+	void TerrainDraw(TerrainPass pass, void (*duringScope)() = nullptr)
+	{
+		const struct
+		{
+			TerrainPass pass;
+		} selected{ pass };
+		const auto* pipeline = &selected;
+#include "terrain_gpu_scope_under_test.h"
+		if (duringScope)
+			duringScope();
+	}
+	void TerrainPrepare(void (*duringScope)() = nullptr)
+	{
+#include "terrain_cpu_scope_under_test.h"
+		if (duringScope)
+			duringScope();
+	}
+	void CheckInactiveTerrain(Fixture& f)
+	{
+		const auto clock = profilerTestClock;
+		const auto writes = f.context.writes, reads = f.context.reads;
+		const auto queries = f.device.queryCreations;
+		const auto allocated = allocations.load();
+		for (unsigned call = 0; call < 10000; ++call) {
+			TerrainPrepare();
+			TerrainDraw(terrainPasses[call % terrainPasses.size()].first);
+		}
+		Check(allocations.load() == allocated, "Inactive terrain scopes allocated heap memory");
+		Check(clock == profilerTestClock && writes == f.context.writes && reads == f.context.reads && queries == f.device.queryCreations,
+			"Inactive terrain scopes performed clock or GPU query work");
+		Check(globals::state->annotations == 0, "Inactive terrain scopes emitted annotations");
+	}
+	void TerrainScopeGates()
+	{
+		Fixture f;
+		for (const bool enabled : { false, true }) {
+			f.profiler.SetUserEnabled(enabled);
+			for (const bool attached : { false, true }) {
+				globals::profiler = attached ? &f.profiler : nullptr;
+				CheckInactiveTerrain(f);
+				Check(f.profiler.GetAcquiredSlots() == 0 && f.profiler.GetResults(false).empty() && globals::state->annotations == 0,
+					"Inactive terrain scopes retained bookkeeping or emitted annotations");
+			}
+		}
+		for (const auto mode : { Mode::CPU, Mode::GPU, Mode::Both }) {
+			Fixture active;
+			globals::profiler = &active.profiler;
+			active.Arm(mode);
+			const auto clock = profilerTestClock;
+			const auto writes = active.context.writes;
+			TerrainPrepare();
+			for (const auto& [pass, name] : terrainPasses)
+				TerrainDraw(pass);
+			Check((profilerTestClock > clock) == (mode != Mode::GPU), "Terrain CPU gate ignored the capture mode");
+			Check((active.context.writes > writes) == (mode != Mode::CPU), "Terrain GPU gate ignored the capture mode");
+			active.profiler.EndFrame(1);
+			active.Drain(2);
+			const auto& results = active.profiler.GetResults();
+			Check(results.size() == terrainPasses.size() + (mode != Mode::GPU), "Active terrain scopes did not publish their pass categories");
+			for (const auto& [pass, name] : terrainPasses) {
+				const auto& result = Find(results, name);
+				Check(result.hasCpu == (mode != Mode::GPU) && result.hasGpu == (mode != Mode::CPU), "Terrain pass timing escaped its selected mode");
+			}
+			if (mode != Mode::GPU)
+				Check(!Find(results, "TerrainTessellation::PrepareFrame").hasGpu, "CPU frame preparation acquired a GPU timer");
+		}
+		Profiler uninitialized;
+		globals::profiler = &uninitialized;
+		CheckInactiveTerrain(f);
+		Fixture toggled;
+		globals::profiler = &toggled.profiler;
+		toggled.Arm(Mode::Both);
+		TerrainDraw(TerrainPass::Material, [] { globals::profiler->SetUserEnabled(false); });
+		CheckInactiveTerrain(toggled);
+		toggled.profiler.EndFrame(1);
+		toggled.Drain(2);
+		Check(toggled.profiler.GetResults().empty() && !toggled.context.activeDisjointQueries,
+			"Disabling profiling published cancelled terrain timing or retained an open GPU interval");
+		toggled.profiler.SetUserEnabled(true);
+		toggled.profiler.RequestCapture(Mode::Both);
+		toggled.profiler.EndFrame(10);
+		struct InterruptedScope
+		{};
+		try {
+			TerrainDraw(TerrainPass::Depth, [] { throw InterruptedScope{}; });
+		} catch (const InterruptedScope&) {}
+		try {
+			TerrainPrepare([] { throw InterruptedScope{}; });
+		} catch (const InterruptedScope&) {}
+		toggled.profiler.EndFrame(11);
+		toggled.Drain(12);
+		Check(Find(toggled.profiler.GetResults(), "TerrainTessellation::Depth").valid &&
+				  Find(toggled.profiler.GetResults(), "TerrainTessellation::PrepareFrame").valid,
+			"Re-enabled terrain scopes did not close correctly on exceptional exits");
+		globals::profiler = nullptr;
 	}
 
 	void CubemapDrawObservations()
@@ -702,6 +839,39 @@ namespace
 		Check(std::none_of(f.profiler.GetResults().begin(), f.profiler.GetResults().end(), [](const auto& timer) { return timer.name == "Cpu::Fallback"; }), "unpaired CPU frames contaminated the paired view");
 	}
 
+	void TerrainRepeatedDrawCapacity()
+	{
+		Fixture f;
+		Check(f.device.queryCreations == Profiler::kFrameLatency * (1 + 2 * Profiler::kInitialTimers),
+			"Repeated-draw capacity enlarged inactive startup query allocation");
+		globals::profiler = &f.profiler;
+		f.Arm(Mode::Both);
+		constexpr unsigned chunks = 192;
+		for (unsigned frame = 1; frame <= 2 * Profiler::kFrameLatency; ++frame) {
+			const auto queryAllocations = f.context.deviceRequests;
+			TerrainPrepare();
+			for (const auto& [pass, name] : terrainPasses)
+				for (unsigned chunk = 0; chunk < chunks; ++chunk)
+					TerrainDraw(pass);
+			if (frame > Profiler::kFrameLatency)
+				Check(f.context.deviceRequests == queryAllocations, "Repeated terrain capture did not reuse its grown query pool");
+			if (frame < 2 * Profiler::kFrameLatency)
+				f.profiler.RequestCapture(Mode::Both);
+			f.profiler.EndFrame(frame);
+		}
+		Check(f.profiler.GetSlotRefusals() == 0 && f.profiler.GetCpuSlotRefusals() == 0,
+			"Terrain chunk draws exhausted profiling capacity before later pass families");
+		f.Drain(2 * Profiler::kFrameLatency + 1);
+		for (const auto& [pass, name] : terrainPasses) {
+			const auto& result = Find(f.profiler.GetResults(), name);
+			Near(result.gpuTimeMs, float(chunks), "Repeated terrain GPU draws were not fully accumulated");
+			Near(result.cpuTimeMs, float(chunks), "Repeated terrain CPU draws were not fully accumulated");
+		}
+		f.profiler.SetUserEnabled(false);
+		CheckInactiveTerrain(f);
+		globals::profiler = nullptr;
+	}
+
 	void RepeatedDrawCapacity()
 	{
 		Fixture f;
@@ -710,12 +880,12 @@ namespace
 		f.Arm(Mode::Both);
 		constexpr unsigned draws = Profiler::kInitialTimers + 32;
 		for (unsigned frame = 1; frame <= 2 * Profiler::kFrameLatency; ++frame) {
-			const auto allocations = f.context.deviceRequests;
+			const auto queryAllocations = f.context.deviceRequests;
 			for (unsigned draw = 0; draw < draws; ++draw)
 				Pass(f.profiler, "FurShells::Draw");
 			Pass(f.profiler, "Upscaling::DLSS");
 			if (frame > Profiler::kFrameLatency)
-				Check(f.context.deviceRequests == allocations, "Repeated capture failed to reuse grown queries");
+				Check(f.context.deviceRequests == queryAllocations, "Repeated capture failed to reuse grown queries");
 			if (frame < 2 * Profiler::kFrameLatency)
 				f.profiler.RequestCapture(Mode::Both);
 			f.profiler.EndFrame(frame);
@@ -1185,6 +1355,8 @@ int main()
 		PendingGpuPollDoesNotAllocate();
 		DisablePendingGpuCapture();
 		GrassUploadTiming();
+		TerrainScopeGates();
+		TerrainRepeatedDrawCapacity();
 		CubemapDrawObservations();
 		DrawObserverLifetime();
 		ExternalGpuCaptureIsolation();

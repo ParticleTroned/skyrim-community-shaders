@@ -1,5 +1,6 @@
 #include "D3D.h"
 #include "Features/ReverseZ.h"
+#include "ShaderCompileContext.h"
 
 #include "Deferred.h"
 #include "Features/TerrainBlending.h"
@@ -260,13 +261,37 @@ namespace Util
 		return CompileShader(FilePath, Defines, ProgramType, Program, result, a_timing);
 	}
 
+	ShaderCompileContext CaptureShaderCompileContext()
+	{
+		ShaderCompileContext result;
+		result.device.copy_from(globals::d3d::device);
+		result.developerMode = globals::state->IsDeveloperMode();
+		if (REL::Module::IsVR())
+			result.defines.emplace_back("VR", "");
+		if (result.developerMode) {
+			result.defines.emplace_back("D3DCOMPILE_SKIP_OPTIMIZATION", "");
+			result.defines.emplace_back("D3DCOMPILE_DEBUG", "");
+		}
+		const auto snapshot = globals::state->GetShaderDefinesSnapshot();
+		result.defines.insert(result.defines.end(), snapshot->defines.begin(), snapshot->defines.end());
+		result.reverseZ = globals::features::reverseZ.IsActive();
+		result.flags = result.developerMode ? D3DCOMPILE_DEBUG : (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
+		if (globals::state->enablePartialPrecision.load(std::memory_order_relaxed))
+			result.flags |= D3DCOMPILE_PARTIAL_PRECISION;
+		if (globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed))
+			result.flags |= D3DCOMPILE_AVOID_FLOW_CONTROL;
+		if (globals::shaderCache->IsDiskCache())
+			result.flags |= D3DCOMPILE_SKIP_VALIDATION;
+		return result;
+	}
+
 	static ID3D11DeviceChild* CompileShaderImpl(
 		const wchar_t* FilePath,
 		const std::vector<std::pair<const char*, const char*>>& Defines,
 		const char* ProgramType,
 		const char* Program,
 		HRESULT& a_result,
-		ShaderCompileTiming* a_timing, bool a_cacheOnly)
+		ShaderCompileTiming* a_timing, bool a_cacheOnly, const ShaderCompileContext* captured = nullptr, bool exactDefines = false)
 	{
 		a_result = E_INVALIDARG;
 		const auto queryQpc = []() noexcept {
@@ -288,11 +313,15 @@ namespace Util
 		};
 		if (!FilePath || !*FilePath || !ProgramType || !Program || !*Program)
 			return nullptr;
-		auto device = globals::d3d::device;
 		a_result = E_FAIL;
-		if (!device || !globals::state || !globals::shaderCache)
+		if (!globals::state || !globals::shaderCache)
 			return nullptr;
-		const bool developerMode = globals::state->IsDeveloperMode();
+		const auto localContext = captured ? ShaderCompileContext{} : CaptureShaderCompileContext();
+		const auto& context = captured ? *captured : localContext;
+		auto* device = context.device.get();
+		if (!device)
+			return nullptr;
+		const bool developerMode = context.developerMode;
 
 		CustomInclude include(L"Data\\Shaders", FilePath);
 
@@ -308,52 +337,30 @@ namespace Util
 			}
 		}
 
-		if (REL::Module::IsVR())
-			macros.push_back({ "VR", "" });
-		if (developerMode) {
-			macros.push_back({ "D3DCOMPILE_SKIP_OPTIMIZATION", "" });
-			macros.push_back({ "D3DCOMPILE_DEBUG", "" });
-		}
-		const auto shaderDefines = globals::state->GetShaderDefinesSnapshot();
-		if (!shaderDefines->defines.empty()) {
-			for (const auto& [name, definition] : shaderDefines->defines)
-				macros.push_back({ name.c_str(), definition.c_str() });
-		}
-		if (!_stricmp(ProgramType, "ps_5_0"))
-			macros.push_back({ "PSHADER", "" });
-		else if (!_stricmp(ProgramType, "vs_5_0"))
-			macros.push_back({ "VSHADER", "" });
-		else if (!_stricmp(ProgramType, "hs_5_0"))
-			macros.push_back({ "HULLSHADER", "" });
-		else if (!_stricmp(ProgramType, "ds_5_0"))
-			macros.push_back({ "DOMAINSHADER", "" });
-		else if (!_stricmp(ProgramType, "cs_5_0"))
-			macros.push_back({ "COMPUTESHADER", "" });
-		else if (!_stricmp(ProgramType, "cs_4_0"))
-			macros.push_back({ "COMPUTESHADER", "" });
-		else {
+		const char* stageDefine = !_stricmp(ProgramType, "ps_5_0")                                       ? "PSHADER" :
+		                          !_stricmp(ProgramType, "vs_5_0")                                       ? "VSHADER" :
+		                          !_stricmp(ProgramType, "hs_5_0")                                       ? "HULLSHADER" :
+		                          !_stricmp(ProgramType, "ds_5_0")                                       ? "DOMAINSHADER" :
+		                          (!_stricmp(ProgramType, "cs_5_0") || !_stricmp(ProgramType, "cs_4_0")) ? "COMPUTESHADER" :
+		                                                                                                   nullptr;
+		if (!stageDefine) {
 			a_result = E_INVALIDARG;
 			return nullptr;
 		}
+		if (!exactDefines) {
+			for (const auto& [name, definition] : context.defines)
+				macros.push_back({ name.c_str(), definition.c_str() });
+			macros.push_back({ stageDefine, "" });
 
-		if (globals::features::reverseZ.IsActive() && std::ranges::none_of(macros, [](const auto& macro) { return std::strcmp(macro.Name, "REVERSE_Z") == 0; }))
-			macros.push_back({ "REVERSE_Z", "1" });
-		// Add null terminating entry
-		macros.push_back({ "WINPC", "" });
-		macros.push_back({ "DX11", "" });
+			if (context.reverseZ && std::ranges::none_of(macros, [](const auto& macro) { return std::strcmp(macro.Name, "REVERSE_Z") == 0; }))
+				macros.push_back({ "REVERSE_Z", "1" });
+			// Add null terminating entry
+			macros.push_back({ "WINPC", "" });
+			macros.push_back({ "DX11", "" });
+		}
 		macros.push_back({ nullptr, nullptr });
 
-		// Compiler setup
-		uint32_t flags = !developerMode ? (D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3) : D3DCOMPILE_DEBUG;
-		if (globals::state->enablePartialPrecision.load(std::memory_order_relaxed))
-			flags |= D3DCOMPILE_PARTIAL_PRECISION;
-		if (globals::state->enableAvoidFlowControl.load(std::memory_order_relaxed))
-			flags |= D3DCOMPILE_AVOID_FLOW_CONTROL;
-		// Disk cache on = user is running shipped, known-good shaders — skip the fxc
-		// validation pass to trim compile time. Disk cache off = dev workflow, keep
-		// validation so malformed source produces a clean error instead of UB.
-		if (globals::shaderCache->IsDiskCache())
-			flags |= D3DCOMPILE_SKIP_VALIDATION;
+		const uint32_t flags = context.flags;
 
 		const ShaderCompileFailureKey failureKey{
 			FilePath, ProgramType, Program, flags, ShaderDefines::Serialize(macros)
@@ -515,6 +522,23 @@ namespace Util
 		ShaderCompileTiming* a_timing)
 	{
 		return CompileShaderImpl(FilePath, Defines, ProgramType, Program, a_result, a_timing, false);
+	}
+
+	ID3D11DeviceChild* CompileShader(const ShaderCompileContext& context, const wchar_t* path,
+		const std::vector<std::pair<const char*, const char*>>& defines, const char* profile, const char* entry)
+	{
+		HRESULT result;
+		return CompileShaderImpl(path, defines, profile, entry, result, nullptr, false, &context);
+	}
+
+	bool PrecacheShader(const ShaderCompileContext& context, const wchar_t* path,
+		const std::vector<std::pair<const char*, const char*>>& defines, const char* profile, const char* entry)
+	{
+		if (!globals::shaderCache || !globals::shaderCache->IsDiskCacheActive() || !globals::shaderCache->IsSkipUnchangedShaders())
+			return false;
+		HRESULT result;
+		CompileShaderImpl(path, defines, profile, entry, result, nullptr, true, &context, true);
+		return SUCCEEDED(result);
 	}
 
 	bool PrecacheShader(const wchar_t* path,

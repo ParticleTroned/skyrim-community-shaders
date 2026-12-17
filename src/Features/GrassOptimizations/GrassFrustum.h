@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Utils/Frustum.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,8 +11,8 @@
 
 namespace GrassFrustum
 {
-	using Matrix = std::array<float, 16>;
-	using Planes = std::array<std::array<float, 4>, 6>;
+	using Matrix = Util::Frustum::Matrix;
+	using Planes = Util::Frustum::Planes;
 	inline constexpr float kEdgePadding = 128.0f;
 
 	/** @brief Compose camera projection and representative translation in the shader's matrix convention. */
@@ -41,12 +43,9 @@ namespace GrassFrustum
 		for (float value : matrix)
 			if (!std::isfinite(value))
 				return std::nullopt;
-		Planes result{};
+		auto result = Util::Frustum::ExtractPlanes(matrix);
 		bool usable = false;
 		for (size_t i = 0; i < result.size(); ++i) {
-			const size_t row = i / 2;
-			for (size_t axis = 0; axis < 4; ++axis)
-				result[i][axis] = i == 4 ? matrix[8 + axis] : matrix[12 + axis] + (i % 2 ? -1.0f : 1.0f) * matrix[row * 4 + axis];
 			const float length = std::hypot(result[i][0], result[i][1], result[i][2]);
 			if (!std::isfinite(length) || !std::isfinite(result[i][3]))
 				return std::nullopt;

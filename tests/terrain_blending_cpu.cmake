@@ -1,6 +1,6 @@
 set(_terrain_blending_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-blending-cpu")
 set(_terrain_blending_headers)
-foreach(_header IN ITEMS helpers hooks reset upload payload storage depth_cache buffer buffer_naming)
+foreach(_header IN ITEMS helpers hooks reset upload payload storage depth_cache depth_binding depth_restore buffer buffer_naming)
     list(APPEND _terrain_blending_headers "${_terrain_blending_dir}/terrain_blending_${_header}.h")
 endforeach()
 add_custom_command(

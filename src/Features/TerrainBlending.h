@@ -44,6 +44,11 @@ public:
 		uint32_t pad[2] = {};
 	};
 	STATIC_ASSERT_ALIGNAS_16(DepthBlendCB);
+	struct TerrainDepthBinding
+	{
+		ID3D11VertexShader* shader = nullptr;
+		bool offsetDepth = false;
+	};
 
 	Settings settings;
 
@@ -100,6 +105,8 @@ public:
 	};
 
 	void TerrainShaderHacks();
+	/** Returns this immediate-context terrain pass's owned vertex-stage replacement. */
+	TerrainDepthBinding GetTerrainDepthBinding() const noexcept;
 
 	void ResetDepth();
 	void ResetTerrainDepth();
@@ -176,4 +183,6 @@ private:
 	uint32_t uploadedDepthBlendWidth = 0;
 	uint32_t uploadedDepthBlendHeight = 0;
 	bool depthBlendUploadValid = false;
+	TerrainDepthBinding terrainDepthBinding;
+	RE::BSGraphics::VertexShader* terrainDepthTechnique = nullptr;
 };

@@ -25,7 +25,6 @@ inline float4 TerrainParallaxTexSample(Texture2D tex, float2 uv, float mipLevel,
 }
 
 #define HEIGHT_POWER 2
-#define HEIGHT_MULT 8
 
 // Skip layers whose weight × HeightScale is below this fraction of the dominant layer.
 // Only used for linear height blends; vertex weights fade smoothly before the gate trips.
@@ -44,83 +43,6 @@ inline float TerrainLayerGateThreshold(float heightBlend, float4 w1, float2 w2, 
 	return heightBlend <= 1.0 ? TERRAIN_LAYER_GATE_EPS * TerrainMaxWeightedHeightScaleW(w1, w2, params) : 0.0;
 }
 
-float TerrainWeightedHeightSum(float heights[6], float weights[6])
-{
-	float totalHeight = 0;
-	[unroll] for (int i = 0; i < 6; i++)
-	{
-		totalHeight += heights[i] * weights[i];
-	}
-	return totalHeight;
-}
-
-// Normalize landscape weights; if heightBlend > 1, sharpen by height.
-// Sharpening is skipped when all heights are nearly equal, so pow() is not applied to
-// vertex weights alone (which hardens triangle borders).
-void ProcessTerrainHeightWeights(float heightBlend, float4 w1, float2 w2, float heights[6], inout float weights[6], out float totalHeight)
-{
-	totalHeight = 0.0;
-	weights[0] = w1.x;
-	weights[1] = w1.y;
-	weights[2] = w1.z;
-	weights[3] = w1.w;
-	weights[4] = w2.x;
-	weights[5] = w2.y;
-
-	float wsum = 0;
-	[unroll] for (int j = 0; j < 6; j++)
-	{
-		wsum += weights[j];
-	}
-	float invwsum = rcp(max(wsum, 1e-6));
-	[unroll] for (int k = 0; k < 6; k++)
-	{
-		weights[k] *= invwsum;
-	}
-
-	bool sharpen = heightBlend > 1.0;
-	[branch] if (sharpen)
-	{
-		float hMin = heights[0];
-		float hMax = heights[0];
-		[unroll] for (int hi = 1; hi < 6; hi++)
-		{
-			hMin = min(hMin, heights[hi]);
-			hMax = max(hMax, heights[hi]);
-		}
-		sharpen = (hMax - hMin) > 1e-3;
-	}
-
-	[branch] if (sharpen)
-	{
-		// pow(w * heightBlend^(HEIGHT_MULT * h), heightBlend)
-		// = exp2(heightBlend * (log2(w) + HEIGHT_MULT * h * log2(heightBlend)))
-		float clampedHeightBlend = max(abs(heightBlend), 0.0001);
-		float logHeightBlend = log2(clampedHeightBlend);
-		[unroll] for (int hbIdx = 0; hbIdx < 6; hbIdx++)
-		{
-			float logWeight = log2(abs(weights[hbIdx])) + (HEIGHT_MULT * heights[hbIdx]) * logHeightBlend;
-			weights[hbIdx] = min(100, exp2(clampedHeightBlend * logWeight));
-		}
-
-		wsum = 0;
-		[unroll] for (int k = 0; k < 6; k++)
-		{
-			wsum += weights[k];
-		}
-		invwsum = rcp(max(wsum, 1e-6));
-		[unroll] for (int l = 0; l < 6; l++)
-		{
-			weights[l] *= invwsum;
-		}
-	}
-
-	[unroll] for (int t = 0; t < 6; t++)
-	{
-		totalHeight += heights[t] * weights[t];
-	}
-}
-
 // Four per-layer height vectors → one float4, matching four GetTerrainHeight calls.
 // weights come from the last UV (tap 3).
 float4 FinishTerrainHeightQuadBlend(float heightBlend, float4 w1, float2 w2,
@@ -129,15 +51,15 @@ float4 FinishTerrainHeightQuadBlend(float heightBlend, float4 w1, float2 w2,
 	float4 result = 0.0;
 	if (heightBlend <= 1.0) {
 		float t3 = 0.0;
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh3, weights, t3);
-		result = float4(TerrainWeightedHeightSum(qh0, weights), TerrainWeightedHeightSum(qh1, weights), TerrainWeightedHeightSum(qh2, weights), t3);
+		TerrainHeightBlend::ProcessTerrainHeightWeights(heightBlend, w1, w2, qh3, weights, t3);
+		result = float4(TerrainHeightBlend::TerrainWeightedHeightSum(qh0, weights), TerrainHeightBlend::TerrainWeightedHeightSum(qh1, weights), TerrainHeightBlend::TerrainWeightedHeightSum(qh2, weights), t3);
 	} else {
 		float wTmp[6];
 		float t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh0, wTmp, t0);
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh1, wTmp, t1);
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh2, wTmp, t2);
-		ProcessTerrainHeightWeights(heightBlend, w1, w2, qh3, weights, t3);
+		TerrainHeightBlend::ProcessTerrainHeightWeights(heightBlend, w1, w2, qh0, wTmp, t0);
+		TerrainHeightBlend::ProcessTerrainHeightWeights(heightBlend, w1, w2, qh1, wTmp, t1);
+		TerrainHeightBlend::ProcessTerrainHeightWeights(heightBlend, w1, w2, qh2, wTmp, t2);
+		TerrainHeightBlend::ProcessTerrainHeightWeights(heightBlend, w1, w2, qh3, weights, t3);
 		result = float4(t0, t1, t2, t3);
 	}
 	return result;
@@ -178,7 +100,7 @@ float GetTerrainHeight(float screenNoise, PS_INPUT input, float2 coords, float m
 	EM_PBR_DISP_FOREACH(EM_PBR_DISP_LAYER_SCALAR)
 
 	float total = 0.0;
-	ProcessTerrainHeightWeights(heightBlend, w1, w2, heights, weights, total);
+	TerrainHeightBlend::ProcessTerrainHeightWeights(heightBlend, w1, w2, heights, weights, total);
 	return total;
 }
 
@@ -252,7 +174,7 @@ float GetTerrainHeight(float screenNoise, PS_INPUT input, float2 coords, float m
 	EM_LEGACY_FOREACH(EM_LEGACY_LAYER_SCALAR)
 
 	float total = 0.0;
-	ProcessTerrainHeightWeights(heightBlend, w1, w2, heights, weights, total);
+	TerrainHeightBlend::ProcessTerrainHeightWeights(heightBlend, w1, w2, heights, weights, total);
 	return total;
 }
 

@@ -23,7 +23,7 @@ BEGIN
 			VALUE "InternalName", "@PROJECT_NAME@"
 			VALUE "LegalCopyright", "GPL-3.0 License"
 			VALUE "ProductName", "@PROJECT_DESCRIPTION@"
-			VALUE "ProductVersion", "@CSX_BUILD_LABEL@"
+			VALUE "ProductVersion", "@CSX_BUILD_LABEL@" CSX_BUILD_COMMIT_SUFFIX
 		END
 	END
 	BLOCK "VarFileInfo"

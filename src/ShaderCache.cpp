@@ -4476,12 +4476,12 @@ namespace SIE
 
 	bool ShaderCache::IsAsync() const
 	{
-		return isAsync;
+		return isAsync.load(std::memory_order_relaxed);
 	}
 
 	void ShaderCache::SetAsync(bool value)
 	{
-		isAsync = value;
+		isAsync.store(value, std::memory_order_relaxed);
 	}
 
 	void ShaderCache::SetCompilationThreadLimits(int32_t normal, int32_t background)
@@ -4503,7 +4503,7 @@ namespace SIE
 
 	bool ShaderCache::ShouldUseAsyncCompilation() const
 	{
-		return isAsync && !IsSaveLoadSafeModeActive();
+		return IsAsync() && !IsSaveLoadSafeModeActive();
 	}
 
 	bool ShaderCache::IsDump() const
@@ -6065,6 +6065,19 @@ namespace SIE
 		SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
 
 		return SIE::SShaderCache::MergeDefinesString(defines, true);
+	}
+
+	std::vector<std::pair<std::string, std::string>> ShaderCache::GetDescriptorDefines(const RE::BSShader& shader, uint32_t descriptor)
+	{
+		std::array<D3D_SHADER_MACRO, 64> defines{};
+		SIE::SShaderCache::GetShaderDefines(shader, descriptor, std::span{ defines });
+		std::vector<std::pair<std::string, std::string>> result;
+		for (const auto& define : defines) {
+			if (!define.Name)
+				break;
+			result.emplace_back(define.Name, define.Definition ? define.Definition : "");
+		}
+		return result;
 	}
 
 	uint64_t ShaderCache::GetCachedHitTasks()

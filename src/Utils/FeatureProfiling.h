@@ -65,6 +65,7 @@ namespace Util::FeatureProfiling
 		{ "SubsurfaceScattering", "SubsurfaceScattering" },
 		{ "TerrainBlending", "TerrainBlending" },
 		{ "TerrainShadows", "TerrainShadows" },
+		{ "TerrainTessellation", "TerrainTessellation", {}, true, "Terrain draw submission and CPU frame preparation. Excludes shader compilation, draw validation/uploads/restoration and background capture. GPU draw times include terrain shading; use an on/off comparison for added cost." },
 		{ "AdaptiveBrightness", "UnderwaterDepthOfField", {}, true, "Underwater DOF correction and global Water Horizon passes. Other Visuals adjustments have no separate timers. Water Horizon is independent of the Visuals master switch.", waterHorizonPasses },
 		{ "Upscaling", "Upscaling", {}, true, "Upscaling and foveated input preparation. Neural Rendering has its own timings; other GPU queues are excluded.", foveatedUpscalingPasses },
 		{ "VolumetricLighting", "VolumetricLighting" },

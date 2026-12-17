@@ -571,6 +571,26 @@ static void TestSummaryOwnership()
 	globals::source.ClearTimers();
 }
 
+static void TestCpuOnlyHistoryReset()
+{
+	globals::source.ClearTimers();
+	globals::source.gpuCaptureActive = false;
+	AddTimer("TerrainTessellation::PrepareFrame", -1, 5);
+	for (uint32_t frame = 0; frame < Util::GraphSampleGate::kWarmupFrames + 2; ++frame)
+		Draw("TerrainTessellation", 2);
+	auto& graph = ProfilingRenderer::featureGraphs.at("TerrainTessellation").cpuGraph;
+	Check(graph.GetPeakFrameTime() > 0, "CPU-only terrain graph did not acquire samples");
+	++globals::source.retirements;
+	Draw("TerrainTessellation", 2);
+	Check(graph.GetPeakFrameTime() > 0, "Retiring an unrelated timer erased the terrain graph");
+	globals::source.ClearTimers();
+	AddTimer("TerrainTessellation::PrepareFrame", -1, 1);
+	Draw("TerrainTessellation", 2);
+	Check(std::abs(ProfilingRenderer::featureStatistics["TerrainTessellation"][1].data.totalAvg - 1) < .00001f && graph.GetPeakFrameTime() == 0,
+		"CPU-only history reset retained old terrain measurements or graph samples");
+	globals::source.gpuCaptureActive = true;
+}
+
 static void TestSharedTimingGraphs()
 {
 	globals::source.ClearTimers();
@@ -643,6 +663,45 @@ static void TestStableFeatureRows()
 	Draw("VR", 1);
 	Check(std::ranges::none_of(cache.data.entries, [](const auto& entry) { return entry.hasSamples; }),
 		"capture reset retained old measurements");
+	ProfilingRenderer::featureStatistics.clear();
+}
+
+static void TestTerrainTessellationTimings()
+{
+	globals::source.ClearTimers();
+	ProfilingRenderer::featureStatistics.clear();
+	for (const char* pass : { "Material", "Depth", "OffsetDepth", "ShadowMap", "ShadowMask", "Utility", "Decal" })
+		AddTimer(std::string("TerrainTessellation::") + pass, 1, .1f);
+	AddTimer("TerrainTessellation::PrepareFrame", -1, .4f);
+	AddTimer("TerrainBlending::TerrainPasses", 8, 2);
+	AddTimer("TerrainTessellationOther::Draw", 4, 1);
+	const auto gpu = ProfilingRenderer::CollectFeatureTimingData("TerrainTessellation", false);
+	const auto cpu = ProfilingRenderer::CollectFeatureTimingData("TerrainTessellation", true);
+	Check(gpu.entries.size() == 7 && std::abs(gpu.totalAvg - 7) < .00001f,
+		"Terrain GPU view omitted a pass or included CPU preparation/shared blending");
+	Check(cpu.entries.size() == 8 && std::abs(cpu.totalAvg - 1.1f) < .00001f,
+		"Terrain CPU view omitted frame preparation or included unrelated work");
+	Check(Draw("TerrainTessellation", 1).contains("Decal"), "Terrain pass did not reach its feature table");
+	Check(globals::source.requestedMode == Profiler::CaptureMode::GPU, "Terrain GPU view requested CPU timing");
+	Check(MenuUI::offeredHelp.contains("on/off comparison"), "Terrain coverage mislabeled draw time as isolated tessellation cost");
+	globals::source.results.clear();
+	AddTimer("TerrainTessellation::Material", 2.5f, .2f);
+	AddTimer("TerrainTessellation::Depth", .5f, .1f);
+	AddTimer("TerrainTessellation::PrepareFrame", -1, .6f);
+	GImGui->Time += 1;
+	Draw("TerrainTessellation", 1);
+	const auto& refreshed = ProfilingRenderer::featureStatistics["TerrainTessellation"][0].data;
+	Check(std::abs(refreshed.totalAvg - 3.0f) < .00001f &&
+			  std::ranges::count_if(refreshed.entries, [](const auto& entry) { return entry.hasSamples; }) == 2,
+		"Terrain GPU rows retained old timings or stale passes after the scene changed");
+	Draw("TerrainTessellation", 2);
+	Check(globals::source.requestedMode == Profiler::CaptureMode::CPU, "Terrain CPU view requested GPU timing");
+	const auto requests = globals::source.requests;
+	Draw("TerrainTessellation", 0);
+	Check(globals::source.requests == requests, "Turning terrain profiling off requested more capture");
+	Draw("DynamicCubemaps", 1);
+	Check(globals::source.requestedMode == Profiler::CaptureMode::GPU, "Terrain mode policy changed an existing feature's capture policy");
+	globals::source.ClearTimers();
 	ProfilingRenderer::featureStatistics.clear();
 }
 
@@ -862,6 +921,8 @@ int main()
 		TestStableFeatureRows();
 		TestImmediateCpuAndReset();
 		TestSummaryOwnership();
+		TestTerrainTessellationTimings();
+		TestCpuOnlyHistoryReset();
 		TestSharedTimingGraphs();
 		TestAggregateHistory();
 		ImGui::DestroyContext();

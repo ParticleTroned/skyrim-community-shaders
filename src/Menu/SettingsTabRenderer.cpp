@@ -332,7 +332,7 @@ void SettingsTabRenderer::RenderShadersTab()
 		shaderCache->SetAsync(useAsync);
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::Text("Prepares missing shaders in the background so gameplay can continue. Some effects may appear late. Off waits for preparation, which can cause pauses.");
+		ImGui::Text("Prepares missing shaders in the background so gameplay can continue. Includes terrain tessellation and prewarming recorded terrain shaders when available. Some effects may appear late. Off waits for preparation, which can cause pauses, and stops terrain prewarming.");
 	}
 
 	if (shaderCache->GetTotalTasks() > 0) {

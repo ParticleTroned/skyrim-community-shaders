@@ -624,6 +624,7 @@ void TerrainBlending::RestoreDefaultSettings()
 
 void TerrainBlending::OnBeginTechnique(RE::BSShader* a_shader, uint32_t a_pixelDescriptor, uint32_t a_callerRva)
 {
+	terrainDepthBinding = {};
 	const auto gateState = EvaluateEngineHookPassGate(*this, a_shader, a_pixelDescriptor);
 	// Keep fallback state bounded to the same TB gate lifecycle as slot2 rewrite.
 	MaybeResetCallerFallbackOnGateTransition(slot2FallbackState, gateState.gateSatisfied, "[TB Override] slot2 fallback reset on TB/depth-culling off->on");
@@ -956,6 +957,7 @@ void TerrainBlending::DataLoaded()
 
 void TerrainBlending::TerrainShaderHacks()
 {
+	terrainDepthBinding = {};
 	if (renderTerrainDepth) {
 		auto renderer = globals::game::renderer;
 		auto context = globals::d3d::context;
@@ -965,17 +967,24 @@ void TerrainBlending::TerrainShaderHacks()
 			auto dsv = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].views[0];
 			context->OMSetRenderTargets(0, nullptr, REX::W32::AsReal(dsv));
 			auto* offsetShader = GetTerrainOffsetVertexShader();
-			context->VSSetShader(
-				offsetShader ? offsetShader : (ID3D11VertexShader*)currentVertexShader->shader,
-				NULL,
-				NULL);
+			terrainDepthBinding = { offsetShader ? offsetShader : REX::W32::AsReal(currentVertexShader->shader), offsetShader != nullptr };
 		} else {
 			auto dsv = terrainDepth.views[0];
 			context->OMSetRenderTargets(0, nullptr, REX::W32::AsReal(dsv));
-			context->VSSetShader((ID3D11VertexShader*)currentVertexShader->shader, NULL, NULL);
+			terrainDepthBinding = { REX::W32::AsReal(currentVertexShader->shader), false };
 		}
+		context->VSSetShader(terrainDepthBinding.shader, nullptr, 0);
+		terrainDepthTechnique = globals::state->techniqueShaderSelection.vertex;
 		renderAltTerrain = !renderAltTerrain;
 	}
+}
+
+TerrainBlending::TerrainDepthBinding TerrainBlending::GetTerrainDepthBinding() const noexcept
+{
+	if (loaded && settings.Enabled && renderDepth && renderTerrainDepth && terrainDepthTechnique &&
+		terrainDepthTechnique == globals::state->techniqueShaderSelection.vertex)
+		return terrainDepthBinding;
+	return {};
 }
 
 void TerrainBlending::ResetDepth()
@@ -990,14 +999,18 @@ void TerrainBlending::ResetDepth()
 void TerrainBlending::ResetTerrainDepth()
 {
 	CS_GPU_PASS("TerrainBlending::ResetTerrainDepth");
+	terrainDepthBinding = {};
 
 	auto context = globals::d3d::context;
 
 	auto stateUpdateFlags = globals::game::stateUpdateFlags;
 	stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
 
-	auto currentVertexShader = *globals::game::currentVertexShader;
-	context->VSSetShader((ID3D11VertexShader*)currentVertexShader->shader, NULL, NULL);
+	// Adjacent passes may reuse the technique; native bookkeeping can name a different shader.
+	auto* vertexShader = globals::state->techniqueShaderSelection.vertex;
+	if (!vertexShader)
+		vertexShader = *globals::game::currentVertexShader;
+	context->VSSetShader(vertexShader ? REX::W32::AsReal(vertexShader->shader) : nullptr, nullptr, 0);
 }
 
 void TerrainBlending::BlendPrepassDepths()
@@ -1081,6 +1094,7 @@ void TerrainBlending::BlendPrepassDepths()
 
 void TerrainBlending::ClearShaderCache()
 {
+	terrainDepthBinding = {};
 	terrainOffsetVertexShader.Reset();
 	depthBlendShader.Reset();
 }

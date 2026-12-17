@@ -2339,6 +2339,39 @@ int main()
 		globals::profilerStorage.initialized = true;
 		globals::profilerStorage.enabled = true;
 		feature.supportsMeasurement = true;
+		{
+			Feature terrain{ "TerrainTessellation" };
+			auto drawTerrain = [&] {
+				MenuUI::FeatureScope scope(&terrain);
+				MenuUI::SettingsPage page("TerrainTessellation", { { "quality", "Quality", "Terrain quality" },
+																	 { "surface", "Surface", "Terrain surface" },
+																	 { "coverage", "Coverage", "Terrain coverage" },
+																	 { "material", "Materials", "Terrain materials" } });
+			};
+			const bool wasVR = globals::game::isVR;
+			for (const bool vr : { false, true }) {
+				globals::game::isVR = vr;
+				Util::controls.clear();
+				for (int i = 0; i < 3; ++i) frame(drawTerrain);
+				const auto& sections = MenuUI::navigation.at("TerrainTessellation").sections;
+				const auto tool = std::ranges::find_if(sections, [](const auto& section) { return std::string_view(section.id) == "profiling"; });
+				require(tool != sections.end() && tool->visible && tool->active && !tool->showTab,
+					"terrain must expose its trailing profiler icon before timing samples exist");
+				const auto icon = Util::controls.at("Profile this feature: open its live CPU and GPU timings.");
+				require(icon.Max.y < Util::controls.at("Terrain quality").Min.y, "terrain profiler icon must appear in the tab bar");
+				click(icon.GetCenter(), drawTerrain);
+				frame(drawTerrain);
+				require(MenuUI::SettingsPage::Selected("TerrainTessellation") == "profiling" && ProfilingRenderer::feature == "TerrainTessellation",
+					"terrain profiler icon must open terrain timings");
+				globals::profilerStorage.enabled = false;
+				Util::controls.clear();
+				frame(drawTerrain);
+				require(Util::controls.contains(disabledProfilingHelp) && !MenuUI::SettingsPage::Navigate("TerrainTessellation", "profiling"),
+					"disabled terrain profiling must retain its visible icon without starting capture");
+				globals::profilerStorage.enabled = true;
+			}
+			globals::game::isVR = wasVR;
+		}
 		MenuUI::SettingsPage::Select("TestPage", "performance");
 		for (int i = 0; i < 3; ++i) frame(drawPage);
 		require(PerformanceTuningRenderer::globalDraws > 0, "non-feature pages open the global measurement view");

@@ -30,6 +30,55 @@ prerequisites, exact local and CI commands, version/update rules, validation
 gates, recovery procedures, scope boundary, and AI-agent instructions are in
 the [Prebuilt Shader Cache Runbook](./prebuilt-shader-cache.md).
 
+## Terrain preparation recording exports
+
+Terrain preparation follows the global Shader Cache async setting, which
+defaults to enabled. Async preparation uses the existing compiler pool and
+publishes complete terrain bundles at frame boundaries. Native draws remain
+available while preparation runs. Disabling global async selects synchronous
+terrain preparation and stops speculative prewarming. Required native
+reverse-depth shaders retain their existing synchronous policy.
+
+Preparation obeys the native-rendering availability gates. Disabling
+rendering or entering save/load cancels remaining stages and discards the
+old result; a compiler call already running finishes first. Unsupported or
+failed decal variants retain footprint protection without failing unrelated
+terrain bundles. A temporarily pending decal resumes automatically when
+shader preparation finishes. If its ground already moved in the current
+frame, the decal is suppressed until that protection can take effect.
+
+Export terrain permutations from a saved profiler/stutter JSONL recording:
+
+```bash
+python tools/export-terrain-prewarm.py recording.jsonl TerrainTessellationPrewarm.json
+```
+
+Place the exported file under
+`Data/SKSE/Plugins/CommunityShaders/TerrainTessellationPrewarm.json` in the
+test mod. The exporter reads both frame preparation records and asynchronous
+`shader_job` inputs. It preserves exact macro identities, deduplicates
+requests, rejects malformed or oversized input, and never overwrites an
+existing export. Incomplete metadata is reported and skipped. An absent
+manifest leaves on-demand preparation available.
+
+With global async enabled, preparation automatically warms at most 256
+recorded stage permutations from current terrain sources, using the existing
+verified disk cache. One speculative stage is scheduled at a time; demanded
+terrain bundles take priority, and ready bundles remain usable while
+prewarming continues. Runtime and compiler-flag mismatches are skipped.
+Recorded objects are never bound to a draw; ordinary preparation validates
+the complete current pipeline. Cache reuse must be enabled. Reload the
+manifest by toggling the global async setting off and on, allowing a render
+frame between changes. Disabling disk-cache reuse pauses prewarming;
+enabling reuse resumes unfinished recorded stages. With async off,
+demanded shaders still reuse valid cache entries without speculative
+compilation.
+
+Preparation itself does not require profiling. Its diagnostic clocks and
+permutation recording retain the existing profiler-plus-recording gate.
+Background timing shows preparation work and frame overlap; it is not added
+to render-thread time. Compare cold and warm cache conditions separately.
+
 ## Startup compilation estimates
 
 During initial startup, the compilation overlay shows elapsed time, a central

@@ -8,6 +8,13 @@ file(READ "${PROJECT_ROOT}/src/ShaderCache.cpp" _source)
 file(READ "${PROJECT_ROOT}/src/ShaderCacheSmartClear.cpp" _capture)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
 file(READ "${PROJECT_ROOT}/src/State.cpp" _state)
+file(READ "${PROJECT_ROOT}/src/Features/GrassOptimizations.cpp" _grass)
+extract_between("${_grass}" "void GrassOptimizations::GenerateShaderPermutations("
+    "GrassPolicy::Settings GrassOptimizations::GetSettings()" "shader_grass_prewarm.h")
+extract_between("${_header}" "enum class GrassShaderTechniques"
+    "enum class ParticleShaderTechniques" "shader_grass_variants.h")
+extract_between("${_source}" "void ShaderCache::PrewarmRuntimeShaderVariants("
+    "void ShaderCache::PrewarmDeferredPixelShaders(" "shader_runtime_prewarm.h")
 extract_between("${_state}" "case RE::BSShader::Type::Lighting:"
     "case RE::BSShader::Type::Grass:" "shader_lighting_lookup.h")
 extract_between(
@@ -92,6 +99,8 @@ extract_between(
 )
 
 file(READ "${PROJECT_ROOT}/src/TruePBR.cpp" _pbr)
+extract_between("${_pbr}" "struct BSLightingShader_GetPixelTechnique"
+    "void SetupPBRLandscapeTextureParameters(" "shader_pbr_pixel_technique.h")
 extract_between(
     "${_header}" "enum class LightingShaderTechniques"
     "enum class BloodSplatterShaderTechniques" "shader_pbr_lighting_flags.h"

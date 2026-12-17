@@ -2,11 +2,19 @@ if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_FILE)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_FILE are required")
 endif()
 file(READ "${PROJECT_ROOT}/src/Features/VolumetricLighting.cpp" _source)
+file(READ "${PROJECT_ROOT}/src/Features/VolumetricLighting.h" _header)
+include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
+get_filename_component(OUTPUT_DIRECTORY "${OUTPUT_FILE}" DIRECTORY)
+file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
+extract_between("${_header}" "struct ComputeShaderWrapper" "\n\tComputeShaderWrapper generateCS"
+    "volumetric_wrappers_under_test.h")
+extract_between("${_source}" "RE::BSImagespaceShader* VolumetricLighting::GetOrCreateShader("
+    "void VolumetricLighting::SetDimensionsCB(" "volumetric_wrapper_factory_under_test.h")
 set(_implementation "")
 foreach(
     _function
     IN
-    ITEMS UpdateBlurDimensions SetGroupCountsHCS SetGroupCountsVCS
+    ITEMS GenerateShaderPermutations UpdateBlurDimensions SetGroupCountsHCS SetGroupCountsVCS
 )
     string(FIND "${_source}" "void VolumetricLighting::${_function}(" _begin)
     if(_begin LESS 0)

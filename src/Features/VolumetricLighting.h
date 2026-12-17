@@ -88,6 +88,8 @@ public:
 	GodrayProfile GetRuntimeGodrayProfile() const;
 	virtual void PostPostLoad() override;
 	virtual void SetupResources() override;
+	/** @brief Warm the compute stages when the native volumetric shader loads. */
+	void GenerateShaderPermutations(RE::BSShader* shader) override;
 	virtual void EarlyPrepass() override;
 
 	std::map<std::string, Util::GameSetting> hiddenVREnableSettings{
@@ -113,7 +115,6 @@ public:
 	virtual bool SupportsVR() override { return true; };
 	virtual bool IsCore() const override { return true; };
 
-	static RE::BSImagespaceShader* CreateShader(const std::string_view& name, const std::string_view& fileName, RE::BSComputeShader* computeShader);
 	RE::BSImagespaceShader* GetOrCreateGenerateCS(RE::BSComputeShader* computeShader);
 	RE::BSImagespaceShader* GetOrCreateRaymarchCS(RE::BSComputeShader* computeShader);
 	RE::BSImagespaceShader* GetOrCreateBlurHCS(RE::BSComputeShader* computeShader);
@@ -220,15 +221,18 @@ private:
 	VLData vlData = VLData();
 	ConstantBuffer* vlDataCB = nullptr;
 	bool blurDimensionsValid = false;
-	int32_t fullScreenX = 0;
-	int32_t fullScreenY = 0;
 
 	static constexpr int32_t BlurThreadGroupSizeX = 256;
 	static constexpr int32_t BlurThreadGroupSizeY = 256;
 	static constexpr int32_t BlurWindow = 12;
 
-	RE::BSImagespaceShader* generateCS = nullptr;
-	RE::BSImagespaceShader* raymarchCS = nullptr;
-	RE::BSImagespaceShader* blurHCS = nullptr;
-	RE::BSImagespaceShader* blurVCS = nullptr;
+	struct ComputeShaderWrapper
+	{
+		RE::BSImagespaceShader* shader = nullptr;
+		bool allocationFailureLogged = false;
+	};
+	/** @brief Keep compile identities alive for queued tasks and attach native dispatch state when available. */
+	static RE::BSImagespaceShader* GetOrCreateShader(ComputeShaderWrapper& wrapper,
+		const char* name, const char* fileName, RE::BSComputeShader* computeShader);
+	ComputeShaderWrapper generateCS, raymarchCS, blurHCS, blurVCS;
 };

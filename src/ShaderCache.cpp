@@ -3586,6 +3586,31 @@ namespace SIE
 		return RetainShaderResource<ID3D11PixelShader>(pixelShaders, pixelShadersMutex, shader.shaderType.get(), descriptor);
 	}
 
+	void ShaderCache::PrewarmRuntimeShaderVariants(const RE::BSShader& shader)
+	{
+		if (shader.shaderType == RE::BSShader::Type::Lighting) {
+			using enum LightingShaderFlags;
+			// World-map materials also use projected UVs on skinned geometry.
+			constexpr auto material = uint32_t(VC) | uint32_t(Skinned) | uint32_t(ProjectedUV) |
+			                          uint32_t(WorldMap) | uint32_t(AnisoLighting) | uint32_t(DoAlphaTest);
+			for (const bool deferred : { false, true }) {
+				auto vertex = material, pixel = material;
+				globals::state->ModifyShaderLookup(shader, vertex, pixel, deferred);
+				if (!deferred)
+					GetVertexShader(shader, vertex, VertexShaderLookup::Precompile);
+				PrewarmDeferredPixelShaders(shader, pixel,
+					deferred && globals::features::upscaling.NeedsCharacterCategoryShaders(), true);
+			}
+		} else if (shader.shaderType == RE::BSShader::Type::Utility) {
+			using enum UtilityShaderFlags;
+			constexpr auto alphaTexture = uint32_t(Texture) | uint32_t(AlphaTest);
+			for (const auto descriptor : {
+					 alphaTexture | uint32_t(Vc) | uint32_t(RenderDepth) | uint32_t(TreeAnim),
+					 alphaTexture | uint32_t(Skinned) | uint32_t(RenderShadowmap) | uint32_t(RenderShadowmapClamped) })
+				GetVertexShader(shader, descriptor, VertexShaderLookup::Precompile);
+		}
+	}
+
 	void ShaderCache::PrewarmDeferredPixelShaders(const RE::BSShader& shader, uint32_t descriptor, bool categories, bool a_precompile)
 	{
 		const auto categoryFlag = GetCharacterCategoryFlag(shader.shaderType.get());
@@ -3663,8 +3688,11 @@ namespace SIE
 	}
 
 	RE::BSGraphics::ComputeShader* ShaderCache::GetComputeShader(const RE::BSShader& shader,
-		uint32_t descriptor)
+		uint32_t descriptor, ComputeShaderLookup a_lookup)
 	{
+		const bool precompile = a_lookup == ComputeShaderLookup::Precompile;
+		if (precompile && backgroundCompilation.load(std::memory_order_relaxed))
+			return nullptr;
 		auto state = globals::state;
 		const bool developerMode = state->IsDeveloperMode();
 		if (!((ShaderCache::IsSupportedShader(shader) || developerMode && state->IsShaderEnabled(shader)) && (state->enableCShaders || globals::features::reverseZ.IsActive()))) {
@@ -3701,8 +3729,8 @@ namespace SIE
 			return nullptr;
 		}
 
-		if (ShouldUseAsyncCompilation() && !globals::features::reverseZ.IsActive()) {
-			compilationSet.Add({ ShaderClass::Compute, shader, descriptor });
+		if (ShouldUseAsyncCompilation() && (precompile || !globals::features::reverseZ.IsActive())) {
+			compilationSet.Add({ ShaderClass::Compute, shader, descriptor, precompile });
 		} else {
 			return MakeAndAddComputeShader(shader, descriptor);
 		}

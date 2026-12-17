@@ -86,6 +86,33 @@ permutation recording retain the existing profiler-plus-recording gate.
 Background timing shows preparation work and frame overlap; it is not added
 to render-thread time. Compare cold and warm cache conditions separately.
 
+## Startup shader coverage
+
+Normal startup compilation uses the native shader tables plus the enabled
+features' generated variants. It works without a prebuilt FOMOD cache:
+missing compatible bytecode is compiled locally before the startup wait
+finishes. Keep disk caching enabled for this path; explicitly selecting
+background compilation drops unstarted speculative work.
+
+Lighting prewarming shares True PBR's material pixel normalization with draw
+lookup. Grass buckets prewarm both category layouts independently of neural
+character rendering demand, plus the collision modes supported by the loaded
+features. The supplementary inventory also warms runtime utility/world-map
+combinations and volumetric compute stages. Volumetric wrappers remain
+stable across render-size changes; dimensions are supplied separately.
+
+Startup completion describes the queued inventory. New settings, changed
+shader inputs or previously unseen material combinations can still require
+later compilation. Reverse Z draw misses retain their synchronous
+compatible-shader requirement; startup precompiles must not relax that
+depth-safety contract.
+
+The [portable request compendium](../../config/shader-cache-captures/README.md)
+retains the collected SE/AE and VR release inputs and the four-condition cache
+plan. Startup preparation changes no HLSL, macro definitions or cache ABI;
+matching existing cache records remain compatible. The recorded inputs must
+still be explicitly integrated and validated during a release-cache build.
+
 ## Startup compilation estimates
 
 During initial startup, the compilation overlay shows elapsed time, a central

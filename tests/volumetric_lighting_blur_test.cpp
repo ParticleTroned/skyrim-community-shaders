@@ -1,8 +1,79 @@
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace RE
+{
+	struct BSShader
+	{
+		enum class Type
+		{
+			ImageSpace,
+			Lighting
+		};
+		Type shaderType = Type::ImageSpace;
+		const char* fxpFilename = nullptr;
+	};
+	struct BSComputeShader
+	{};
+	struct BSImagespaceShader : BSShader
+	{
+		const char* name = nullptr;
+		const char* originalShaderName = nullptr;
+		BSComputeShader* computeShader = nullptr;
+		bool isComputeShader = false;
+		static inline bool allocationSucceeds = true;
+		static inline unsigned allocationAttempts = 0;
+		static inline std::vector<std::unique_ptr<BSImagespaceShader>> allocations;
+		static BSImagespaceShader* Create()
+		{
+			++allocationAttempts;
+			if (!allocationSucceeds)
+				return nullptr;
+			return allocations.emplace_back(std::make_unique<BSImagespaceShader>()).get();
+		}
+	};
+}
+namespace logger
+{
+	unsigned errors = 0;
+	template <class... Args>
+	void error(const char*, Args&&...)
+	{
+		++errors;
+	}
+}
+namespace SIE
+{
+	struct ShaderCache
+	{
+		enum class ComputeShaderLookup
+		{
+			Draw,
+			Precompile
+		};
+		struct Request
+		{
+			const RE::BSImagespaceShader* shader;
+			uint32_t descriptor;
+			ComputeShaderLookup lookup;
+		};
+		std::atomic_bool backgroundCompilation{ false };
+		std::vector<Request> requests;
+		void GetComputeShader(const RE::BSImagespaceShader& shader, uint32_t descriptor, ComputeShaderLookup lookup)
+		{
+			requests.push_back({ &shader, descriptor, lookup });
+		}
+	};
+}
 
 // Engine stand-ins exercise production bounds and dispatch policy without D3D.
 struct float2
@@ -20,6 +91,8 @@ struct State
 };
 namespace globals
 {
+	inline SIE::ShaderCache cacheStorage;
+	inline SIE::ShaderCache* shaderCache = &cacheStorage;
 	inline State storage;
 	inline State* state = &storage;
 	namespace game
@@ -58,17 +131,22 @@ struct VolumetricLighting
 	} vlData{};
 	ConstantBuffer* vlDataCB = nullptr;
 	bool blurDimensionsValid = false;
-	int32_t fullScreenX = 0, fullScreenY = 0;
 	static constexpr int32_t BlurThreadGroupSizeX = 256;
 	static constexpr int32_t BlurThreadGroupSizeY = 256;
 	static constexpr int32_t BlurWindow = 12;
-	int* blurHCS = nullptr;
-	int* blurVCS = nullptr;
+#include "volumetric_wrappers_under_test.h"
+	ComputeShaderWrapper generateCS, raymarchCS, blurHCS, blurVCS;
+	RE::BSImagespaceShader* GetOrCreateGenerateCS(RE::BSComputeShader*);
+	RE::BSImagespaceShader* GetOrCreateRaymarchCS(RE::BSComputeShader*);
+	RE::BSImagespaceShader* GetOrCreateBlurHCS(RE::BSComputeShader*);
+	RE::BSImagespaceShader* GetOrCreateBlurVCS(RE::BSComputeShader*);
+	void GenerateShaderPermutations(RE::BSShader*);
 	void UpdateBlurDimensions();
 	void SetGroupCountsHCS(uint32_t&, uint32_t&) const;
 	void SetGroupCountsVCS(uint32_t&, uint32_t&) const;
 };
 #include "volumetric_blur_under_test.h"
+#include "volumetric_wrapper_factory_under_test.h"
 
 #define CHECK(condition)                                                 \
 	do {                                                                 \
@@ -83,6 +161,49 @@ int main()
 	ConstantBuffer buffer;
 	VolumetricLighting lighting;
 	lighting.vlDataCB = &buffer;
+	RE::BSShader native;
+	auto& cache = globals::cacheStorage;
+	for (const auto* name : { static_cast<const char*>(nullptr), "", "Unrelated" }) {
+		native.fxpFilename = name;
+		lighting.GenerateShaderPermutations(&native);
+	}
+	native.fxpFilename = "ISVolumetricLighting";
+	native.shaderType = RE::BSShader::Type::Lighting;
+	lighting.GenerateShaderPermutations(&native);
+	native.shaderType = RE::BSShader::Type::ImageSpace;
+	cache.backgroundCompilation = true;
+	lighting.GenerateShaderPermutations(&native);
+	CHECK(RE::BSImagespaceShader::allocationAttempts == 0 && cache.requests.empty());
+	cache.backgroundCompilation = false;
+	lighting.GenerateShaderPermutations(&native);
+	CHECK(RE::BSImagespaceShader::allocationAttempts == 4 && cache.requests.size() == 4);
+	constexpr std::array names{ "Generate", "Raymarch", "BlurH", "BlurV" };
+	std::array<RE::BSComputeShader, 4> computes;
+	const std::array wrappers{
+		lighting.GetOrCreateGenerateCS(&computes[0]), lighting.GetOrCreateRaymarchCS(&computes[1]),
+		lighting.GetOrCreateBlurHCS(&computes[2]), lighting.GetOrCreateBlurVCS(&computes[3])
+	};
+	lighting.GenerateShaderPermutations(&native);
+	CHECK(RE::BSImagespaceShader::allocationAttempts == 4 && cache.requests.size() == 8);
+	for (size_t i = 0; i < wrappers.size(); ++i) {
+		CHECK(cache.requests[i].shader == wrappers[i] && cache.requests[i + 4].shader == wrappers[i]);
+		CHECK(wrappers[i]->computeShader == &computes[i] && wrappers[i]->isComputeShader);
+		CHECK(wrappers[i]->shaderType == RE::BSShader::Type::ImageSpace);
+		const auto source = std::string("ISVolumetricLighting") + names[i] + "CS";
+		const auto name = std::string("BSImagespaceShaderVolumetricLighting") + names[i] + "CS";
+		CHECK(wrappers[i]->fxpFilename == source && wrappers[i]->originalShaderName == source && wrappers[i]->name == name);
+		CHECK(cache.requests[i].descriptor == 0 && cache.requests[i].lookup == SIE::ShaderCache::ComputeShaderLookup::Precompile);
+	}
+	VolumetricLighting recovering;
+	RE::BSImagespaceShader::allocationSucceeds = false;
+	recovering.GenerateShaderPermutations(&native);
+	recovering.GenerateShaderPermutations(&native);
+	CHECK(logger::errors == 4 && cache.requests.size() == 8);
+	RE::BSImagespaceShader::allocationSucceeds = true;
+	recovering.GenerateShaderPermutations(&native);
+	CHECK(cache.requests.size() == 12 && logger::errors == 4);
+	CHECK(!recovering.generateCS.allocationFailureLogged && !recovering.raymarchCS.allocationFailureLogged &&
+		  !recovering.blurHCS.allocationFailureLogged && !recovering.blurVCS.allocationFailureLogged);
 	struct Case
 	{
 		bool vr;
@@ -111,15 +232,13 @@ int main()
 		CHECK(x == uint32_t(test.width) && y == test.verticalGroups);
 	}
 
-	int shaderSentinel = 1;
-	lighting.blurHCS = lighting.blurVCS = &shaderSentinel;
 	Util::renderSize = { 500.9f, 250.9f };
 	lighting.UpdateBlurDimensions();
 	CHECK(lighting.vlData.screenX == 500 && lighting.vlData.screenY == 250);
-	CHECK(lighting.blurHCS == &shaderSentinel && lighting.blurVCS == &shaderSentinel);
+	CHECK(lighting.blurHCS.shader == wrappers[2] && lighting.blurVCS.shader == wrappers[3]);
 	globals::storage.screenSize.x = 1999;
 	lighting.UpdateBlurDimensions();
-	CHECK(!lighting.blurHCS && !lighting.blurVCS);
+	CHECK(lighting.blurHCS.shader == wrappers[2] && lighting.blurVCS.shader == wrappers[3]);
 
 	const auto valid = lighting.vlData;
 	const int updates = buffer.updates;

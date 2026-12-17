@@ -42,6 +42,10 @@ namespace RE
 		{
 			ID3D11VertexShader* shader = nullptr;
 		};
+		struct ComputeShader
+		{
+			uint32_t id = 0;
+		};
 		struct PixelShader
 		{
 			ID3D11PixelShader* shader = nullptr;
@@ -118,7 +122,7 @@ namespace logger
 }
 struct TestState
 {
-	bool developer = false, enablePShaders = true, settingCustomShader = false;
+	bool developer = false, enablePShaders = true, enableCShaders = true, settingCustomShader = false;
 	bool deferredPixelShaderMissing = false;
 	RE::BSShader* currentShader = nullptr;
 	RE::BSShader::Type selectedCustomPixelShaderType = RE::BSShader::Type::None;
@@ -200,6 +204,10 @@ namespace globals
 	}
 	namespace features
 	{
+		struct TruePBRState
+		{
+			bool loaded = true;
+		} truePBR;
 		struct DetailMaps
 		{
 			bool precompile = false;
@@ -249,7 +257,8 @@ namespace SIE
 {
 	enum class ShaderClass
 	{
-		Pixel
+		Pixel,
+		Compute
 	};
 	namespace SShaderCache
 	{
@@ -265,9 +274,25 @@ namespace SIE
 	struct ShaderCache
 	{
 #include "category_flag.h"
+#include "compute_lookup_enum.h"
 #include "effect_flags.h"
 #include "lighting_flags.h"
 #include "utility_flags.h"
+		std::array<std::unordered_map<uint32_t, std::unique_ptr<RE::BSGraphics::ComputeShader>>,
+			static_cast<unsigned>(RE::BSShader::Type::Total)>
+			computeShaders;
+		std::mutex computeShadersMutex;
+		RE::BSGraphics::ComputeShader* MakeAndAddComputeShader(const RE::BSShader& shader, uint32_t descriptor)
+		{
+			++compiles;
+			if (!compilationSucceeds)
+				return nullptr;
+			auto& entry = computeShaders[shader.shaderType.underlying()][descriptor];
+			entry = std::make_unique<RE::BSGraphics::ComputeShader>();
+			entry->id = descriptor;
+			return entry.get();
+		}
+		RE::BSGraphics::ComputeShader* GetComputeShader(const RE::BSShader&, uint32_t, ComputeShaderLookup = ComputeShaderLookup::Draw);
 		std::array<std::unordered_map<uint32_t, std::unique_ptr<RE::BSGraphics::PixelShader>>,
 			static_cast<unsigned>(RE::BSShader::Type::Total)>
 			pixelShaders;
@@ -336,6 +361,7 @@ namespace SIE
 		void PrewarmDeferredPixelShaders(const RE::BSShader&, uint32_t, bool, bool a_precompile = false);
 		RE::BSGraphics::PixelShader* GetPixelShader(const RE::BSShader&, uint32_t, PixelShaderLookup = PixelShaderLookup::Compile);
 	};
+#include "compute_lookup.h"
 #include "pixel_lookup.h"
 #include "pixel_prewarm.h"
 #include "shader_support.h"
@@ -1052,6 +1078,37 @@ void TestSeamPrewarming()
 		}
 	}
 }
+void TestComputePrecompileLookupContract()
+{
+	using Lookup = SIE::ShaderCache::ComputeShaderLookup;
+	for (bool reverse : { false, true })
+		for (bool async : { false, true })
+			for (bool background : { false, true })
+				for (auto lookup : { Lookup::Draw, Lookup::Precompile }) {
+					Fixture f;
+					f.shader.shaderType.value = RE::BSShader::Type::ImageSpace;
+					globals::features::reverseZ.active = reverse;
+					f.cache.async = async;
+					f.cache.backgroundCompilation = background;
+					const bool precompile = lookup == Lookup::Precompile;
+					const bool skipped = precompile && background;
+					const bool queued = !skipped && async && (precompile || !reverse);
+					const auto result = f.cache.GetComputeShader(f.shader, 0x101, lookup);
+					Require(bool(result) == (!skipped && !queued));
+					Require(f.cache.compiles == (!skipped && !queued ? 1u : 0u));
+					Require(f.cache.compilationSet.requests.size() == (queued ? 1u : 0u));
+					if (queued)
+						Require(f.cache.compilationSet.precompiles.at(0x101) == precompile);
+				}
+	Fixture f;
+	f.shader.shaderType.value = RE::BSShader::Type::ImageSpace;
+	globals::features::reverseZ.active = true;
+	f.cache.compilationSucceeds = false;
+	Require(!f.cache.GetComputeShader(f.shader, 0x101) && f.cache.compiles == 1);
+	f.cache.safeLoad = true;
+	Require(!f.cache.GetComputeShader(f.shader, 0x101, Lookup::Precompile) && f.cache.compiles == 1);
+}
+
 void TestPrecompileLookupContract()
 {
 	constexpr uint32_t descriptor = 0x10011u;
@@ -1281,6 +1338,7 @@ int main()
 			TestParaboloidStageCompatibility();
 			TestSeamTechniqueFallback();
 			TestPrecompileLookupContract();
+			TestComputePrecompileLookupContract();
 			TestWaterRuntimeDescriptor();
 			TestStartupLightingDescriptors();
 			TestEffectResourceDescriptors();

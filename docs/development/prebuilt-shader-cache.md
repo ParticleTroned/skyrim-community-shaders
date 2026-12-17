@@ -71,6 +71,25 @@ vertex, geometry, hull and domain helpers; validators use the recorded
 profile to check their DXBC stage and shader model 5.0.
 Do not relabel these files or substitute the engine descriptor-key scheme.
 
+### Portable collected requests
+
+The [portable request compendium](../../config/shader-cache-captures/README.md)
+retains production compiler inputs for SE/AE and VR without private capture
+metadata. It includes both collected depth conditions in one depth-neutral
+inventory per runtime. The next complete rebuild covers VR off/on and SE/AE
+off/on from the same frozen source.
+
+These files supplement the normal validation YAML and helper inventory. They
+are not terrain prewarm exports, and the default build does not automatically
+consume them. Explicitly merge their exact source/stage/descriptor/macro
+identities through canonical compilation and manifest validation. Collection
+alone does not establish a compiled or packaged permutation.
+
+Native startup preparation changes when existing inputs are requested. It
+leaves HLSL, compiler macros and cache compatibility unchanged, so matching
+existing cache records remain usable. Keep startup/runtime verification
+separate from release-cache completeness.
+
 ### Collected terrain tessellation variants
 
 The release builder accepts the version-one JSON manifests produced by

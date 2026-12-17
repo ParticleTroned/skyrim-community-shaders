@@ -3673,21 +3673,16 @@ bool GrassBucketRenderer::Impl::PrepareDrawShaders()
 		return true;
 	drawShadersReady = false;
 	bool ready = true;
-	constexpr auto depthFlag = uint32_t(SIE::ShaderCache::GrassShaderTechniques::RenderDepth);
-	constexpr auto alphaFlag = uint32_t(SIE::ShaderCache::GrassShaderFlags::AlphaTest);
-	constexpr auto categoryFlag = SIE::ShaderCache::GetCharacterCategoryFlag(RE::BSShader::Type::Grass);
 	// Admit a frame only after both output layouts are available; no draw may switch to native later.
-	for (uint32_t depth = 0; depth < 2; ++depth) {
-		const auto descriptor = depth ? depthFlag : 0u;
-		drawVertexShaders[depth] = globals::shaderCache->RetainVertexShader(*currentNativeShader, descriptor | collisionFlag);
-		ready &= bool(drawVertexShaders[depth]);
-		for (uint32_t alpha = 0; alpha < 2; ++alpha)
-			for (uint32_t category = 0; category < 2; ++category) {
-				auto& pixel = drawPixelShaders[depth * 4 + alpha * 2 + category];
-				pixel = globals::shaderCache->RetainPixelShader(*currentNativeShader,
-					descriptor | (alpha ? alphaFlag : 0u) | (category ? categoryFlag : 0u));
-				ready &= bool(pixel);
-			}
+	for (size_t index = 0; index < drawVertexShaders.size(); ++index) {
+		drawVertexShaders[index] = globals::shaderCache->RetainVertexShader(*currentNativeShader,
+			SIE::ShaderCache::GrassDrawVertexDescriptors[index] | collisionFlag);
+		ready &= bool(drawVertexShaders[index]);
+	}
+	for (size_t index = 0; index < drawPixelShaders.size(); ++index) {
+		drawPixelShaders[index] = globals::shaderCache->RetainPixelShader(*currentNativeShader,
+			SIE::ShaderCache::GetGrassDrawPixelDescriptors()[index]);
+		ready &= bool(drawPixelShaders[index]);
 	}
 	drawShaderRevision = revision;
 	drawCollisionFlag = collisionFlag;

@@ -26,6 +26,10 @@ extract_between("${_cache}" "bool ShaderCache::IsSupportedShader(const RE::BSSha
     "RE::BSGraphics::VertexShader* ShaderCache::GetVertexShaderIfCached(" "shader_support.h")
 extract_between("${_cache}" "RE::BSGraphics::PixelShader* ShaderCache::GetPixelShader("
     "RE::BSGraphics::ComputeShader* ShaderCache::GetComputeShader(" "pixel_lookup.h")
+extract_between("${_cache}" "RE::BSGraphics::ComputeShader* ShaderCache::GetComputeShader("
+    "ShaderCache::~ShaderCache(" "compute_lookup.h")
+extract_between("${_header}" "enum class ComputeShaderLookup"
+    "/** @brief Prewarm compute work" "compute_lookup_enum.h")
 extract_between("${_header}" "static constexpr uint32_t GetCharacterCategoryFlag("
     "/** Draw lookups" "category_flag.h")
 extract_between("${_hooks}" "struct BSShader__BeginTechnique_SetVertexShader"

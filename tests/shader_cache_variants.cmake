@@ -14,6 +14,10 @@ foreach(
         shader_pbr_utility_flags.h
         shader_pbr_prewarm.h
         shader_lighting_lookup.h
+        shader_grass_prewarm.h
+        shader_grass_variants.h
+        shader_runtime_prewarm.h
+        shader_pbr_pixel_technique.h
         shader_prewarm_lookup_gate.h
         shader_prewarm_lookup_queue.h
         shader_background_mode.h
@@ -47,6 +51,7 @@ add_custom_command(
         src/Features/Upscaling.cpp
         src/TruePBR.cpp
         src/State.cpp
+        src/Features/GrassOptimizations.cpp
         tests/extract_shader_cache_variants.cmake
         tests/extract_source_region.cmake
     VERBATIM
@@ -68,7 +73,8 @@ set(_category_fallback_headers)
 foreach(_header IN ITEMS shader_support.h pixel_lookup.h category_flag.h pixel_binding.h begin_technique.h
     diagnostic_increment.h preparation_failure.h preparation_failure_type.h grass_material_admission.h
     lighting_flags.h utility_flags.h pixel_prewarm.h pbr_prewarm.h
-    startup_pixel_lookup.h lighting_lookup.h effect_lookup.h effect_flags.h detail_prewarm.h)
+    startup_pixel_lookup.h lighting_lookup.h effect_lookup.h effect_flags.h detail_prewarm.h
+    compute_lookup.h compute_lookup_enum.h)
     list(APPEND _category_fallback_headers "${_category_fallback_dir}/${_header}")
 endforeach()
 add_custom_command(OUTPUT ${_category_fallback_headers}

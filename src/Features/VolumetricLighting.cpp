@@ -8,10 +8,12 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 
 #include "InteriorSun.h"
 #include "LocationContext.h"
 #include "ReverseZ.h"
+#include "ShaderCache.h"
 #include "SkySync.h"
 #include "State.h"
 #include "Utils/RendererContextAccess.h"
@@ -471,6 +473,21 @@ void VolumetricLighting::SetupResources()
 	vlDataCB = new ConstantBuffer(ConstantBufferDesc<VLData>(), "VolumetricLighting::Dimensions");
 }
 
+void VolumetricLighting::GenerateShaderPermutations(RE::BSShader* shader)
+{
+	if (shader->shaderType != RE::BSShader::Type::ImageSpace ||
+		!shader->fxpFilename ||
+		std::string_view(shader->fxpFilename) != "ISVolumetricLighting")
+		return;
+	auto* cache = globals::shaderCache;
+	if (cache->backgroundCompilation.load(std::memory_order_relaxed))
+		return;
+	// These wrappers own stable compile identities before native compute dispatch begins.
+	for (auto* compute : { GetOrCreateGenerateCS(nullptr), GetOrCreateRaymarchCS(nullptr), GetOrCreateBlurHCS(nullptr), GetOrCreateBlurVCS(nullptr) })
+		if (compute)
+			cache->GetComputeShader(*compute, 0, SIE::ShaderCache::ComputeShaderLookup::Precompile);
+}
+
 void VolumetricLighting::UpdateBlurDimensions()
 {
 	blurDimensionsValid = false;
@@ -497,16 +514,7 @@ void VolumetricLighting::UpdateBlurDimensions()
 		return;
 	}
 
-	const auto fullWidth = static_cast<int32_t>(fullSize.x);
-	const auto fullHeight = static_cast<int32_t>(fullSize.y);
 	// Dynamic bounds live in the constant buffer, not the cached shader wrapper.
-	if (fullWidth != fullScreenX || fullHeight != fullScreenY) {
-		blurHCS = nullptr;
-		blurVCS = nullptr;
-	}
-	fullScreenX = fullWidth;
-	fullScreenY = fullHeight;
-
 	vlData.screenX = static_cast<int32_t>(renderSize.x);
 	vlData.screenY = static_cast<int32_t>(renderSize.y);
 	vlData.screenXMin1 = vlData.screenX - 1;
@@ -721,44 +729,47 @@ VolumetricLighting::VolumetricLightingDescriptor* VolumetricLighting::ApplyVolum
 	return std::addressof(runtimeDescriptor);
 }
 
-RE::BSImagespaceShader* VolumetricLighting::CreateShader(const std::string_view& name, const std::string_view& fileName, RE::BSComputeShader* computeShader)
+RE::BSImagespaceShader* VolumetricLighting::GetOrCreateShader(ComputeShaderWrapper& wrapper,
+	const char* name, const char* fileName, RE::BSComputeShader* computeShader)
 {
-	auto shader = RE::BSImagespaceShader::Create();
-	shader->shaderType = RE::BSShader::Type::ImageSpace;
-	shader->fxpFilename = fileName.data();
-	shader->name = name.data();
-	shader->originalShaderName = fileName.data();
-	shader->computeShader = computeShader;
-	shader->isComputeShader = true;
-	return shader;
+	if (!wrapper.shader) {
+		auto* shader = RE::BSImagespaceShader::Create();
+		if (!shader) {
+			if (!std::exchange(wrapper.allocationFailureLogged, true))
+				logger::error("Failed to allocate volumetric shader wrapper {}", name);
+			return nullptr;
+		}
+		shader->shaderType = RE::BSShader::Type::ImageSpace;
+		shader->fxpFilename = fileName;
+		shader->name = name;
+		shader->originalShaderName = fileName;
+		shader->isComputeShader = true;
+		wrapper.allocationFailureLogged = false;
+		wrapper.shader = shader;
+	}
+	if (computeShader)
+		wrapper.shader->computeShader = computeShader;
+	return wrapper.shader;
 }
 
 RE::BSImagespaceShader* VolumetricLighting::GetOrCreateGenerateCS(RE::BSComputeShader* computeShader)
 {
-	if (generateCS == nullptr)
-		generateCS = CreateShader("BSImagespaceShaderVolumetricLightingGenerateCS", "ISVolumetricLightingGenerateCS", computeShader);
-	return generateCS;
+	return GetOrCreateShader(generateCS, "BSImagespaceShaderVolumetricLightingGenerateCS", "ISVolumetricLightingGenerateCS", computeShader);
 }
 
 RE::BSImagespaceShader* VolumetricLighting::GetOrCreateRaymarchCS(RE::BSComputeShader* computeShader)
 {
-	if (raymarchCS == nullptr)
-		raymarchCS = CreateShader("BSImagespaceShaderVolumetricLightingRaymarchCS", "ISVolumetricLightingRaymarchCS", computeShader);
-	return raymarchCS;
+	return GetOrCreateShader(raymarchCS, "BSImagespaceShaderVolumetricLightingRaymarchCS", "ISVolumetricLightingRaymarchCS", computeShader);
 }
 
 RE::BSImagespaceShader* VolumetricLighting::GetOrCreateBlurHCS(RE::BSComputeShader* computeShader)
 {
-	if (blurHCS == nullptr)
-		blurHCS = CreateShader("BSImagespaceShaderVolumetricLightingBlurHCS", "ISVolumetricLightingBlurHCS", computeShader);
-	return blurHCS;
+	return GetOrCreateShader(blurHCS, "BSImagespaceShaderVolumetricLightingBlurHCS", "ISVolumetricLightingBlurHCS", computeShader);
 }
 
 RE::BSImagespaceShader* VolumetricLighting::GetOrCreateBlurVCS(RE::BSComputeShader* computeShader)
 {
-	if (blurVCS == nullptr)
-		blurVCS = CreateShader("BSImagespaceShaderVolumetricLightingBlurVCS", "ISVolumetricLightingBlurVCS", computeShader);
-	return blurVCS;
+	return GetOrCreateShader(blurVCS, "BSImagespaceShaderVolumetricLightingBlurVCS", "ISVolumetricLightingBlurVCS", computeShader);
 }
 
 void VolumetricLighting::SetDimensionsCB() const

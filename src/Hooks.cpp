@@ -1150,6 +1150,7 @@ struct BSShader_LoadShaders
 			};
 			const bool categories = globals::features::upscaling.NeedsCharacterCategoryShaders();
 			if (shaderCache->IsDiskCache() && !shaderCache->backgroundCompilation.load(std::memory_order_relaxed)) {
+				shaderCache->PrewarmRuntimeShaderVariants(*shader);
 				Feature::ForEachLoadedFeature("GenerateShaderPermutations", [shader](Feature* feature) {
 					feature->GenerateShaderPermutations(shader);
 				});

@@ -197,8 +197,23 @@ namespace SIE
 #include "shader_capture_declarations.h"
 #include "shader_capture_state.h"
 #include "shader_category_flag.h"
+#include "shader_grass_variants.h"
 #include "shader_pbr_lighting_flags.h"
 #include "shader_pbr_utility_flags.h"
+		enum class VertexShaderLookup
+		{
+			Compile,
+			Precompile,
+			Draw
+		};
+		std::vector<uint32_t> vertexRequests;
+		void GetVertexShader(const RE::BSShader& shader, uint32_t descriptor, VertexShaderLookup lookup)
+		{
+			if (lookup == VertexShaderLookup::Precompile && backgroundCompilation.load())
+				return;
+			vertexRequests.push_back(descriptor);
+			compilationSet.Add({ ShaderClass::Vertex, shader, descriptor, lookup == VertexShaderLookup::Precompile });
+		}
 		std::vector<uint32_t> pixelRequests;
 		std::atomic_bool backgroundCompilation{ false };
 		int compilationThreadCount = 4, backgroundCompilationThreadCount = 2;
@@ -217,6 +232,7 @@ namespace SIE
 		}
 		bool SetBackgroundCompilation(bool value);
 		void PrewarmDeferredPixelShaders(const RE::BSShader& shader, uint32_t descriptor, bool categories, bool a_precompile = false);
+		void PrewarmRuntimeShaderVariants(const RE::BSShader& shader);
 		struct Blob
 		{
 			ShaderCompilationTask::Status status = ShaderCompilationTask::Completed;
@@ -251,13 +267,24 @@ namespace SIE
 
 namespace globals
 {
+	namespace features
+	{
+		struct GrassCollisionState
+		{
+			bool loaded = true;
+		} grassCollision;
+		struct TruePBRState
+		{
+			bool loaded = true;
+		} truePBR;
+	}
 	struct State
 	{
 		bool developer = false;
 		bool IsDeveloperMode() const { return developer; }
 		uint64_t definesGeneration = 0;
 		uint64_t GetShaderDefinesGeneration() const { return definesGeneration; }
-		void ModifyShaderLookup(const RE::BSShader&, uint32_t&, uint32_t&);
+		void ModifyShaderLookup(const RE::BSShader&, uint32_t&, uint32_t&, bool a_forceDeferred = false);
 	} stateStorage;
 	struct Deferred
 	{
@@ -269,9 +296,8 @@ namespace globals
 	Deferred* deferred = &deferredStorage;
 	SIE::ShaderCache* shaderCache = nullptr;
 
-	void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint32_t& a_vertexDescriptor, uint32_t& a_pixelDescriptor)
+	void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint32_t& a_vertexDescriptor, uint32_t& a_pixelDescriptor, bool a_forceDeferred)
 	{
-		constexpr bool a_forceDeferred = false;
 		switch (a_shader.shaderType.get()) {
 #include "shader_lighting_lookup.h"
 		default:
@@ -358,7 +384,17 @@ struct TruePBR
 	} settings;
 	void GenerateShaderPermutations(RE::BSShader* shader);
 };
+#include "shader_pbr_pixel_technique.h"
 #include "shader_pbr_prewarm.h"
+struct GrassOptimizations
+{
+	void GenerateShaderPermutations(RE::BSShader* shader);
+};
+#include "shader_grass_prewarm.h"
+namespace SIE
+{
+#include "shader_runtime_prewarm.h"
+}
 
 namespace
 {
@@ -1070,13 +1106,89 @@ namespace
 						Require(DetailMapsPolicy::IsEligible(descriptor & ~DetailMapsPolicy::ShaderFlag, true));
 					}
 				}
-				Require(detailTasks == (detail ? (categories ? 60u : 40u) : 0u));
+				Require(detailTasks == (detail ? (categories ? 36u : 24u) : 0u));
 				cache.SetBackgroundCompilation(true);
 				pbr.GenerateShaderPermutations(&shader);
 				Require(cache.compilationSet.availableTasks.empty());
 			}
 		}
 		globals::features::detailMaps.precompile = false;
+		globals::shaderCache = nullptr;
+	}
+
+	void TestBucketStartupCoverage()
+	{
+		for (const bool collisionLoaded : { false, true }) {
+			globals::features::grassCollision.loaded = collisionLoaded;
+			for (const bool background : { false, true }) {
+				ShaderCache cache;
+				globals::shaderCache = &cache;
+				cache.backgroundCompilation.store(background);
+				RE::BSShader shader;
+				shader.shaderType.value = RE::BSShader::Grass;
+				GrassOptimizations feature;
+				feature.GenerateShaderPermutations(&shader);
+				const std::set<uint32_t> pixels(cache.pixelRequests.begin(), cache.pixelRequests.end());
+				const std::set<uint32_t> vertices(cache.vertexRequests.begin(), cache.vertexRequests.end());
+				Require(pixels == (background ? std::set<uint32_t>{} : std::set<uint32_t>{ 0, 0x200, 8, 0x208, 0x10000, 0x10200, 0x10008, 0x10208 }));
+				Require(vertices == (background ? std::set<uint32_t>{} : collisionLoaded ? std::set<uint32_t>{ 0, 8, 0x400, 0x408, 0x800, 0x808 } :
+																						   std::set<uint32_t>{ 0x400, 0x408 }));
+				const auto expected = background ? 0u : collisionLoaded ? 14u :
+				                                                          10u;
+				Require(cache.compilationSet.totalTasks == expected);
+				for (const auto& task : cache.compilationSet.availableTasks)
+					Require(task.IsPrecompile());
+				shader.shaderType.value = RE::BSShader::Lighting;
+				feature.GenerateShaderPermutations(&shader);
+				Require(cache.compilationSet.totalTasks == expected);
+				globals::shaderCache = nullptr;
+			}
+		}
+		globals::features::grassCollision.loaded = true;
+	}
+
+	void TestLightingStartupMaterialParity()
+	{
+		RE::BSShader shader;
+		shader.shaderType.value = RE::BSShader::Lighting;
+		for (const bool loaded : { false, true }) {
+			globals::features::truePBR.loaded = loaded;
+			for (const auto native : { 0x6108013u, 0x6118013u, 0x10000003u, 0x5000007u }) {
+				auto startup = native, vertex = native;
+				globals::state->ModifyShaderLookup(shader, vertex, startup);
+				auto draw = loaded ? BSLightingShader_GetPixelTechnique::thunk(native) : native;
+				globals::state->ModifyShaderLookup(shader, vertex, draw);
+				Require(startup == draw);
+				Require((startup & 2u) == ((!loaded || (native & 4u)) ? 2u : 0u));
+			}
+		}
+		globals::features::truePBR.loaded = true;
+		const uint32_t extensions = 0xC0000000u | 0x40u | 0x20u | 0x10u | 8u;
+		Require(ShaderCache::NormalizeLightingPixelMaterialDescriptor(extensions | 2u) == (extensions | 1u));
+	}
+
+	void TestSupplementalStartupCoverage()
+	{
+		for (const bool background : { false, true }) {
+			ShaderCache cache;
+			globals::shaderCache = &cache;
+			cache.backgroundCompilation.store(background);
+			globals::features::upscaling.settings.neuralRenderingEnabled = false;
+			RE::BSShader shader;
+			shader.shaderType.value = RE::BSShader::Lighting;
+			cache.PrewarmRuntimeShaderVariants(shader);
+			Require(std::set<uint32_t>(cache.pixelRequests.begin(), cache.pixelRequests.end()) ==
+					(background ? std::set<uint32_t>{} : std::set<uint32_t>{ 0x158001, 0x158011 }));
+			Require(cache.vertexRequests == (background ? std::vector<uint32_t>{} : std::vector<uint32_t>{ 0x48003 }));
+			cache.vertexRequests.clear();
+			shader.shaderType.value = RE::BSShader::Utility;
+			cache.PrewarmRuntimeShaderVariants(shader);
+			Require(std::set<uint32_t>(cache.vertexRequests.begin(), cache.vertexRequests.end()) ==
+					(background ? std::set<uint32_t>{} : std::set<uint32_t>{ 0x4002083, 0xC086 }));
+			Require(cache.compilationSet.totalTasks == (background ? 0u : 5u));
+			for (const auto& task : cache.compilationSet.availableTasks)
+				Require(task.IsPrecompile());
+		}
 		globals::shaderCache = nullptr;
 	}
 
@@ -1130,6 +1242,9 @@ int main()
 		TestGrassPrewarmAfterSettingsLoad();
 		TestPBRBackgroundAdmission();
 		TestPBRDetailPrewarming();
+		TestBucketStartupCoverage();
+		TestLightingStartupMaterialParity();
+		TestSupplementalStartupCoverage();
 		std::cout << "Shader cache variant checks passed\n";
 		return 0;
 	} catch (const std::exception& error) {

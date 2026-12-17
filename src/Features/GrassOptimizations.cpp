@@ -2,7 +2,9 @@
 #include "Menu/SettingsPage.h"
 
 #include "Globals.h"
+#include "GrassCollision.h"
 #include "GrassOptimizations/GrassBucketRenderer.h"
+#include "ShaderCache.h"
 #include "Util.h"
 #include "Utils/UI.h"
 #include <cmath>
@@ -17,6 +19,23 @@ namespace GrassPolicy
 
 GrassOptimizations::GrassOptimizations() : renderer(std::make_unique<GrassBucketRenderer>()) {}
 GrassOptimizations::~GrassOptimizations() = default;
+
+void GrassOptimizations::GenerateShaderPermutations(RE::BSShader* shader)
+{
+	if (shader->shaderType != RE::BSShader::Type::Grass)
+		return;
+	using Cache = SIE::ShaderCache;
+	auto* cache = globals::shaderCache;
+	// Admission requires both output layouts even when character rendering is inactive.
+	for (const auto descriptor : Cache::GetGrassDrawPixelDescriptors())
+		cache->GetPixelShader(*shader, descriptor, Cache::PixelShaderLookup::Precompile);
+	for (const auto collision : { 0u, uint32_t(Cache::GrassShaderFlags::NoCollision), uint32_t(Cache::GrassShaderFlags::BasicCollision) }) {
+		if (collision != uint32_t(Cache::GrassShaderFlags::NoCollision) && !globals::features::grassCollision.loaded)
+			continue;
+		for (const auto descriptor : Cache::GrassDrawVertexDescriptors)
+			cache->GetVertexShader(*shader, descriptor | collision, Cache::VertexShaderLookup::Precompile);
+	}
+}
 
 GrassPolicy::Settings GrassOptimizations::GetSettings() const
 {

@@ -41,6 +41,8 @@ struct GrassOptimizations : Feature
 	void SaveSettings(json& settings) override;
 	void RestoreDefaultSettings() override;
 	void SetupResources() override;
+	/** @brief Warm every bucket output layout and available collision mode before world rendering. */
+	void GenerateShaderPermutations(RE::BSShader* shader) override;
 	void ClearShaderCache() override;
 	void Reset() override;
 	void PostPostLoad() override;

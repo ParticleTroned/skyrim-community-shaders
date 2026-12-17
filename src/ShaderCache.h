@@ -732,6 +732,8 @@ namespace SIE
 
 		/** @brief Warms AO-only shaders and, when requested, their deferred category variants. */
 		void PrewarmDeferredPixelShaders(const RE::BSShader& shader, uint32_t descriptor, bool categories, bool a_precompile = false);
+		/** @brief Warm material and utility combinations synthesized outside native shader tables. */
+		void PrewarmRuntimeShaderVariants(const RE::BSShader& shader);
 
 		enum class VertexShaderLookup
 		{
@@ -783,8 +785,14 @@ namespace SIE
 		/** Draw lookups may use the other deferred category layout while the exact variant compiles. */
 		RE::BSGraphics::PixelShader* GetPixelShader(const RE::BSShader& shader,
 			uint32_t descriptor, PixelShaderLookup a_lookup = PixelShaderLookup::Compile);
+		enum class ComputeShaderLookup
+		{
+			Draw,
+			Precompile
+		};
+		/** @brief Prewarm compute work asynchronously; Reverse Z draws still require a compatible stage. */
 		RE::BSGraphics::ComputeShader* GetComputeShader(const RE::BSShader& shader,
-			uint32_t descriptor);
+			uint32_t descriptor, ComputeShaderLookup a_lookup = ComputeShaderLookup::Draw);
 
 		RE::BSGraphics::VertexShader* MakeAndAddVertexShader(const RE::BSShader& shader,
 			uint32_t descriptor, std::optional<uint64_t> a_taskGeneration = std::nullopt);
@@ -978,6 +986,14 @@ namespace SIE
 			FurShellsDepth = 1u << 31
 		};
 
+		/** @brief Match True PBR material lookup without stripping CSX permutation bits. */
+		static constexpr uint32_t NormalizeLightingPixelMaterialDescriptor(uint32_t descriptor)
+		{
+			if (!(descriptor & static_cast<uint32_t>(LightingShaderFlags::ModelSpaceNormals)))
+				descriptor &= ~static_cast<uint32_t>(LightingShaderFlags::Skinned);
+			return descriptor | static_cast<uint32_t>(LightingShaderFlags::VC);
+		}
+
 		enum class BloodSplatterShaderTechniques
 		{
 			Splatter = 0,
@@ -1020,6 +1036,22 @@ namespace SIE
 			BasicCollision = 1u << 11,
 			AlphaTest = 0x10000,
 		};
+
+		/** @brief Fixed bucket draw variants shared by startup and frame admission. */
+		static constexpr std::array<uint32_t, 2> GrassDrawVertexDescriptors{
+			0u, static_cast<uint32_t>(GrassShaderTechniques::RenderDepth)
+		};
+		static constexpr std::array<uint32_t, 8> GetGrassDrawPixelDescriptors()
+		{
+			std::array<uint32_t, 8> descriptors{};
+			for (uint32_t depth = 0; depth < 2; ++depth)
+				for (uint32_t alpha = 0; alpha < 2; ++alpha)
+					for (uint32_t category = 0; category < 2; ++category)
+						descriptors[depth * 4 + alpha * 2 + category] = GrassDrawVertexDescriptors[depth] |
+						                                                (alpha ? static_cast<uint32_t>(GrassShaderFlags::AlphaTest) : 0u) |
+						                                                (category ? GetCharacterCategoryFlag(RE::BSShader::Type::Grass) : 0u);
+			return descriptors;
+		}
 
 		enum class ParticleShaderTechniques
 		{

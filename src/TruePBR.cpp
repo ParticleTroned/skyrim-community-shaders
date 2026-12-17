@@ -1706,15 +1706,7 @@ struct BSLightingShader_GetPixelTechnique
 {
 	static uint32_t thunk(uint32_t rawTechnique)
 	{
-		uint32_t pixelTechnique = rawTechnique;
-
-		pixelTechnique &= ~0b111000000u;
-		if ((pixelTechnique & static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::ModelSpaceNormals)) == 0) {
-			pixelTechnique &= ~static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::Skinned);
-		}
-		pixelTechnique |= static_cast<uint32_t>(SIE::ShaderCache::LightingShaderFlags::VC);
-
-		return pixelTechnique;
+		return SIE::ShaderCache::NormalizeLightingPixelMaterialDescriptor(rawTechnique & ~0b111000000u);
 	}
 };
 

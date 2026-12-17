@@ -2561,6 +2561,8 @@ void State::ModifyShaderLookup(const RE::BSShader& a_shader, uint& a_vertexDescr
 		switch (a_shader.shaderType.get()) {
 		case RE::BSShader::Type::Lighting:
 			{
+				if (globals::features::truePBR.loaded)
+					a_pixelDescriptor = SIE::ShaderCache::NormalizeLightingPixelMaterialDescriptor(a_pixelDescriptor);
 				a_vertexDescriptor &= ~((uint32_t)SIE::ShaderCache::LightingShaderFlags::AdditionalAlphaMask |
 										(uint32_t)SIE::ShaderCache::LightingShaderFlags::AmbientSpecular |
 										(uint32_t)SIE::ShaderCache::LightingShaderFlags::DoAlphaTest |

@@ -59,6 +59,7 @@ from shader_cache_manifest import (
 from shader_bytecode import validate_dxbc
 from csx_release import parse_version
 import standalone_shader_cache
+import terrain_shader_cache
 
 REPO = Path(__file__).resolve().parent.parent
 CACHE_DIRECTORY = "ShaderCache"
@@ -3138,6 +3139,30 @@ def publish_cache_archive(candidate: Path, out_root: Path, runtime: str) -> Path
     return archive_path
 
 
+def prepare_standalone_tasks(runtime, feature_states, global_state, stage, compile_tasks,
+                             terrain_permutations, reverse_z_enabled, cache_dir, fxc, additional_depth_modes=()):
+    """Check sources and the combined pack inventory before starting any compiler."""
+    selected = None
+    inventory = {}
+    for reverse in dict.fromkeys((reverse_z_enabled, *additional_depth_modes)):
+        tasks = standalone_shader_cache.resolve_tasks(
+            runtime, feature_states, global_state, reverse_z_enabled=reverse, engine_tasks=compile_tasks,
+            additional_requests=terrain_shader_cache.release_requests(
+                terrain_permutations, runtime, feature_states, reverse_z_enabled=reverse),
+        )
+        destination = cache_dir if reverse == reverse_z_enabled else cache_dir.with_name(cache_dir.name + "-ReverseZ")
+        standalone_shader_cache.prepare_commands(tasks, stage, destination, fxc)
+        for relative, task in tasks.items():
+            item = {key: task[key] for key in ("source", "profile")}
+            if relative in inventory and inventory[relative] != item:
+                raise ValueError(f"standalone depth variants disagree on inputs: {relative}")
+            inventory[relative] = item
+        if reverse == reverse_z_enabled:
+            selected = tasks
+    standalone_shader_cache.validate_pack_inputs(inventory)
+    return selected
+
+
 def compile_runtime_depth(
     source_root: Path,
     stage: Path,
@@ -3155,6 +3180,8 @@ def compile_runtime_depth(
     distribution_profile: DistributionProfile | None = None,
     reverse_z_enabled: bool = False,
     cache_suffix: str = "",
+    terrain_permutations=(),
+    additional_depth_modes=(),
 ) -> dict[str, tuple[Path, int, int, dict[str, bool]]]:
     runtime_root = workspace / runtime
     variants = cache_variants_for(profile)
@@ -3197,6 +3224,14 @@ def compile_runtime_depth(
         from hlslkit.compile_shaders import parse_shader_configs
         compile_tasks = parse_shader_configs(str(filtered_config))
         compile_task_defines(compile_tasks)
+        standalone_tasks = prepare_standalone_tasks(
+            runtime, feature_states,
+            shader_cache_global_state(cache_dir, runtime, shader_cache_abi),
+            stage, compile_tasks, terrain_permutations, reverse_z_enabled, cache_dir, fxc, additional_depth_modes,
+        )
+        if terrain_permutations:
+            terrain_count = sum(task["source"].startswith("TerrainTessellation/") for task in standalone_tasks.values())
+            print(f"{runtime}/{variant.name}: {terrain_count} recorded terrain stage inputs, Reverse Z {'on' if reverse_z_enabled else 'off'}")
         command = [
             *compiler,
             "--shader-dir",
@@ -3227,12 +3262,6 @@ def compile_runtime_depth(
 
         prune_non_cache_files(cache_dir)
         imagespace_remap = remap_imagespace_dirs(cache_dir, runtime)
-        standalone_tasks = standalone_shader_cache.resolve_tasks(
-            runtime, feature_states,
-            shader_cache_global_state(cache_dir, runtime, shader_cache_abi),
-            reverse_z_enabled=reverse_z_enabled,
-            engine_tasks=compile_tasks,
-        )
         standalone_shader_cache.compile_tasks(standalone_tasks, stage, cache_dir, fxc, jobs)
         write_shader_cache_manifest(
             cache_dir,
@@ -3276,6 +3305,7 @@ def build_runtime(
     distribution_profile: DistributionProfile | None = None,
     reverse_z_enabled: bool = False,
     both_depth_conventions: bool = False,
+    terrain_permutations=(),
 ) -> tuple[Path, dict[str, int], int]:
     if both_depth_conventions and reverse_z_enabled:
         raise SystemExit("select both depth conventions or one Reverse Z setting, not both")
@@ -3293,6 +3323,8 @@ def build_runtime(
             jobs, fxc, compiler, yaml, write_manifest, profile, shader_cache_abi,
             distribution_profile, reverse,
             cache_suffix="-ReverseZ" if both_depth_conventions and reverse else "",
+            terrain_permutations=terrain_permutations,
+            additional_depth_modes=(True,) if both_depth_conventions and not reverse else (),
         )
         states = {name: result[3] for name, result in results.items()}
         if feature_states is not None and states != feature_states:
@@ -3351,6 +3383,10 @@ def main() -> int:
         help="Repo checkout to take shaders/configs/version from (default: this repo).",
     )
     parser.add_argument(
+        "--terrain-prewarm", action="append", type=Path, default=[], metavar="MANIFEST",
+        help="Include a recorded terrain prewarm JSON export; repeat to merge exports. Each selected depth mode is generated from these inputs.",
+    )
+    parser.add_argument(
         "--out",
         default="dist/shader-cache",
         help="Output root for validated caches and optional archives.",
@@ -3390,6 +3426,10 @@ def main() -> int:
         ),
     )
     args = parser.parse_args()
+    try:
+        terrain_permutations = terrain_shader_cache.load_manifests(args.terrain_prewarm)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     if args.plugin_version and (
         args.plugin_version_se or args.plugin_version_vr
     ):
@@ -3505,6 +3545,7 @@ def main() -> int:
                 distribution_profile=distribution_profile,
                 reverse_z_enabled=args.reverse_z,
                 both_depth_conventions=args.both_depth_conventions,
+                terrain_permutations=terrain_permutations,
             )
             archive_candidate = None
             if args.package:

@@ -5,11 +5,11 @@ from __future__ import annotations
 import struct
 
 
-SHADER_STAGES = {".pso": 0, ".vso": 1, ".gso": 2, ".cso": 5}
+SHADER_STAGES = {".pso": 0, ".vso": 1, ".gso": 2, ".hso": 3, ".dso": 4, ".cso": 5}
 
 
 def validate_dxbc(data: bytes, extension: str) -> None:
-    """Reject malformed containers or a stage mismatch; do not validate instructions."""
+    """Require a structurally valid shader-model-5 program of the expected stage."""
     expected_stage = SHADER_STAGES.get(extension.lower())
     if expected_stage is None:
         raise ValueError(f"unsupported shader extension: {extension}")
@@ -41,6 +41,8 @@ def validate_dxbc(data: bytes, extension: str) -> None:
                 raise ValueError("DXBC shader program length disagrees with its chunk")
             if token >> 16 != expected_stage:
                 raise ValueError(f"DXBC shader stage does not match {extension}")
+            if token & 0xFFFF != 0x50:
+                raise ValueError("DXBC shader model does not match 5.0")
             shader_found = True
 
     previous_end = table_end

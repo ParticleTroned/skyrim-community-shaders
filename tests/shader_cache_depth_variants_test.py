@@ -114,6 +114,32 @@ class DepthVariantTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 FOMOD.validate_cache_source(cache, FOMOD.RUNTIME_VR, self.ABI)
 
+    def test_hull_domain_records_survive_both_depths_in_each_fomod_slot(self) -> None:
+        for runtime, slot in (("SE", FOMOD.RUNTIME_SE_AE), ("VR", FOMOD.RUNTIME_VR)):
+            with self.subTest(runtime=runtime), tempfile.TemporaryDirectory() as temporary:
+                inputs = {}
+                expected = {}
+                for reverse in (False, True):
+                    cache = Path(temporary) / ("ShaderCache-ReverseZ" if reverse else "ShaderCache")
+                    self.loose(cache, reverse)
+                    manifest_path = cache / BUILDER.MANIFEST_FILE_NAME
+                    manifest = json.loads(manifest_path.read_text())
+                    for profile, stage in (("hs_5_0", 3), ("ds_5_0", 4)):
+                        relative = f"Standalone/{stage}{int(reverse)}{'0' * 30}.cso"
+                        (cache / relative).write_bytes(make_dxbc(stage=stage))
+                        manifest["entries"][relative] = BUILDER.sha256_hex(relative)[:32]
+                        expected[relative] = {"source": "TerrainTessellation/TerrainUtility.hlsl", "profile": profile}
+                        manifest["standaloneInputs"][relative] = expected[relative]
+                    manifest_path.write_text(json.dumps(manifest))
+                    inputs["on" if reverse else "off"] = cache
+                cache = inputs["off"]
+                BUILDER.build_managed_shader_packs(REPO, cache, runtime, self.ABI, depth_inputs=inputs)
+                packed = json.loads((cache / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
+                self.assertEqual(set(packed["depthVariants"]), {"off", "on"})
+                self.assertEqual({key: packed["standaloneInputs"][key] for key in expected}, expected)
+                self.assertEqual(packed["optimizedRecordCount"], 12)
+                FOMOD.validate_cache_source(cache, slot, self.ABI)
+
     def test_builder_dispatches_each_depth_and_preserves_single_mode(self) -> None:
         for both, reverse in ((True, False), (False, True), (False, False)):
             with self.subTest(both=both, reverse=reverse), tempfile.TemporaryDirectory() as temporary:
@@ -123,7 +149,9 @@ class DepthVariantTests(unittest.TestCase):
 
                 def compile_depth(*args, **kwargs):
                     request = signature.bind(*args, **kwargs).arguments
+                    self.assertEqual(request["terrain_permutations"], [{"recorded": "terrain"}])
                     depth = request["reverse_z_enabled"]
+                    self.assertEqual(request["additional_depth_modes"], (True,) if both and not depth else ())
                     calls.append(depth)
                     result = {}
                     for variant in BUILDER.cache_variants_for(BUILDER.SHIPPED_CACHE_PROFILE):
@@ -137,6 +165,7 @@ class DepthVariantTests(unittest.TestCase):
                         REPO, root, root, "VR", REPO / ".github/configs/shader-validation-vr.yaml",
                         "test", 1, "fxc", ("compiler",), None, lambda: None, BUILDER.SHIPPED_CACHE_PROFILE,
                         reverse_z_enabled=reverse, both_depth_conventions=both,
+                        terrain_permutations=[{"recorded": "terrain"}],
                     )
                 self.assertEqual(calls, [False, True] if both else [reverse])
                 self.assertEqual(len(counts), len(calls))

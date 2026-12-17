@@ -20,6 +20,7 @@ from hlslkit.compile_shaders import parse_shader_configs
 from hlslkit.shader_digest import combine_hashes, compute_shader_content_digest, hash_string, to_hex
 import yaml
 import standalone_shader_cache as standalone
+import terrain_shader_cache as terrain
 import shader_cache_compile as compiler_adapter
 from shader_compile_policy import digest_tag, skips_optimization
 from dxbc_fixtures import make_dxbc
@@ -390,16 +391,16 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             cache = root / "ShaderCache"
             (cache / "Standalone").mkdir(parents=True)
             tasks = {}
-            for profile, stage in (("cs_5_0", 5), ("ps_5_0", 0), ("vs_5_0", 1), ("gs_5_0", 2)):
+            for profile, stage in (("cs_5_0", 5), ("ps_5_0", 0), ("vs_5_0", 1), ("gs_5_0", 2), ("hs_5_0", 3), ("ds_5_0", 4)):
                 request = {"source": "helper.hlsl", "profile": profile, "entry": "main", "defines": [(standalone.STAGES[profile][0], "")]}
                 digest = standalone.compile_digest(request, "test-abi")
                 relative = f"Standalone/{to_hex(digest)}.cso"
                 tasks[relative] = {**request, "compile_digest": digest}
                 (cache / relative).write_bytes(make_dxbc(stage=stage))
             manifest_path = cache / "Manifest.json"
-            self.assertEqual(write_manifest(cache, source, "test-abi", manifest_path, compile_tasks=[], standalone_tasks=tasks), 4)
+            self.assertEqual(write_manifest(cache, source, "test-abi", manifest_path, compile_tasks=[], standalone_tasks=tasks), 6)
             manifest = json.loads(manifest_path.read_text())
-            self.assertEqual(len(manifest["standaloneInputs"]), 4)
+            self.assertEqual(len(manifest["standaloneInputs"]), 6)
             BUILDER.build_managed_shader_packs(REPO, cache, "SE", "test")
             packed = json.loads((cache / "PackManifest.json").read_text())
             self.assertEqual(packed["standaloneInputs"], manifest["standaloneInputs"])
@@ -920,6 +921,203 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                 fixture = cache / "fixture.json"
                 fixture.write_text(json.dumps({"global": global_state, "manifest": str(manifest), "legacyManifest": str(legacy), "entries": fixture_entries}), encoding="utf-8")
                 subprocess.run([str(RUNTIME_TEST), str(fixture)], check=True)
+
+
+class TerrainReleaseTests(unittest.TestCase):
+    @staticmethod
+    def record(profile="hs_5_0", runtime="VR", reverse=False):
+        defines = [[standalone.STAGES[profile][0], ""], ["WINPC", ""], ["DX11", ""],
+                   ["RENDER_DEPTH", ""], ["CUSTOM", "first"], ["CUSTOM", "second"]]
+        if runtime == "VR":
+            defines.append(["VR", ""])
+        if reverse:
+            defines.append(["REVERSE_Z", "1"])
+        return {"shader": "TerrainUtility.hlsl", "profile": profile,
+                "entryPoint": terrain.STAGES[profile], "flags": standalone.RELEASE_FLAGS, "defines": defines}
+
+    def test_exports_merge_without_mutation_and_keep_runtime_and_depth_identity(self):
+        records = [self.record(profile, runtime, reverse)
+                   for profile, runtime, reverse in product(terrain.STAGES, ("SE", "VR"), (False, True))]
+        manifest = {"version": 1, "permutations": records}
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = [Path(temporary) / f"export-{index}.json" for index in range(2)]
+            original = json.dumps(manifest).encode()
+            for path in paths:
+                path.write_bytes(original)
+            loaded = terrain.load_manifests(paths)
+            self.assertEqual(len(loaded), len(records))
+            features = {"TerrainTessellation": True, "ReverseZ": True}
+            for runtime in ("SE", "VR"):
+                keys = []
+                for reverse in (False, True):
+                    tasks = standalone.resolve_tasks(runtime, features, "test-abi", reverse_z_enabled=reverse,
+                                                     additional_requests=terrain.release_requests(
+                                                         loaded, runtime, features, reverse_z_enabled=reverse))
+                    tasks = {key: value for key, value in tasks.items() if value["source"].startswith("TerrainTessellation/")}
+                    self.assertEqual(len(tasks), 3)
+                    keys.append(set(tasks))
+                    for request in tasks.values():
+                        self.assertEqual(request["entry"], terrain.STAGES[request["profile"]])
+                        self.assertEqual(request["flags"], standalone.RELEASE_FLAGS)
+                        self.assertEqual([value for name, value in request["defines"] if name == "CUSTOM"], ["first", "second"])
+                        self.assertEqual(any(name == "VR" for name, _ in request["defines"]), runtime == "VR")
+                        self.assertEqual([value for name, value in request["defines"] if name == "REVERSE_Z"], ["1"] if reverse else [])
+                        self.assertTrue(all(key.endswith(".cso") for key in tasks))
+                self.assertTrue(keys[0].isdisjoint(keys[1]))
+            self.assertEqual(terrain.release_requests(loaded, "VR", {}, reverse_z_enabled=False), [])
+            self.assertEqual(loaded, records)
+            self.assertTrue(all(path.read_bytes() == original for path in paths))
+
+    def test_invalid_export_fields_flags_macros_and_bounds_fail_closed(self):
+        for change in (
+            {"shader": "../TerrainUtility.hlsl"}, {"shader": []}, {"profile": "cs_5_0"},
+            {"profile": []}, {"entryPoint": "main"}, {"flags": True}, {"flags": 1},
+            {"flags": standalone.RELEASE_FLAGS | 512}, {"extra": 1}, {"defines": []},
+            {"defines": [["HULLSHADER", "\0"]]}, {"defines": [["X", ""]] * 257},
+            {"defines": [["X", "a" * 4097]]}, {"defines": [["../X", ""]]},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                terrain.parse_manifest({"version": 1, "permutations": [{**self.record(), **change}]})
+        for extra in ([["DOMAINSHADER", ""]], [["D3DCOMPILE_DEBUG", ""]], [["REVERSE_Z", "0"]],
+                      [["VR", "1"]], [["X", "a" * 4096]] * 17):
+            record = self.record()
+            record["defines"].extend(extra)
+            with self.subTest(extra=extra[:1]), self.assertRaises(ValueError):
+                terrain.parse_manifest({"version": 1, "permutations": [record]})
+        for manifest in ({"version": True, "permutations": [self.record()]},
+                         {"version": 1, "permutations": []},
+                         {"version": 1, "permutations": [self.record()] * 257}):
+            with self.assertRaises(ValueError):
+                terrain.parse_manifest(manifest)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "large.json"
+            path.write_bytes(b" " * (terrain.MAX_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "1 MiB"):
+                terrain.load_manifests([path])
+            with self.assertRaisesRegex(ValueError, "Too many"):
+                terrain.load_manifests([path] * 65)
+
+    def test_hull_domain_compiler_commands_and_checkpoints_use_recorded_stage(self):
+        from release_worker import checkpoint_helpers
+        from shader_bytecode import validate_dxbc
+        for profile, stage, extension in (("hs_5_0", 3, ".hso"), ("ds_5_0", 4, ".dso")):
+            for flags in (standalone.RELEASE_FLAGS, standalone.EXACT_INPUT_FLAGS):
+                with self.subTest(profile=profile, flags=flags), tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    shader_root, cache = root / "Shaders", root / "cache"
+                    (shader_root / "TerrainTessellation").mkdir(parents=True)
+                    cache.mkdir()
+                    record = self.record(profile)
+                    record["flags"] = flags
+                    request = terrain.release_requests([record], "VR", {"TerrainTessellation": True}, reverse_z_enabled=False)[0]
+                    (shader_root / request["source"]).write_text("mock compiler input")
+                    key = f"Standalone/{to_hex(standalone.compile_digest(request, 'test-abi'))}.cso"
+
+                    def compile_mock(command, **kwargs):
+                        self.assertEqual(command[command.index("/T") + 1], profile)
+                        self.assertEqual(command[command.index("/E") + 1], terrain.STAGES[profile])
+                        self.assertEqual("/Vd" in command, bool(flags & 2))
+                        self.assertIn("/Ges", command)
+                        self.assertIn("/O3", command)
+                        self.assertIn(standalone.STAGES[profile][0] + "= ", command)
+                        Path(command[command.index("/Fo") + 1]).write_bytes(make_dxbc(stage=stage))
+                        return subprocess.CompletedProcess(command, 0, "", "")
+
+                    with mock.patch.object(standalone.subprocess, "run", side_effect=compile_mock) as compiler:
+                        for _ in range(2):
+                            checkpoint_helpers(standalone.compile_tasks, {key: request}, shader_root, cache,
+                                               str(Path(standalone.__file__)), 1, root / "state", Path(standalone.__file__))
+                        self.assertEqual(compiler.call_count, 1)
+                    validate_dxbc((cache / key).read_bytes(), extension)
+                    with self.assertRaisesRegex(ValueError, "stage does not match"):
+                        validate_dxbc((cache / key).read_bytes(), ".dso" if stage == 3 else ".hso")
+
+    def test_manifest_fingerprint_binds_the_parsed_bytes_and_rejects_duplicate_fields(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "terrain.json"
+            record = self.record()
+            original = json.dumps({"version": 1, "permutations": [record]}).encode()
+            path.write_bytes(original)
+            expected = terrain.manifest_fingerprints([path])
+            self.assertEqual(terrain.load_manifests([path], expected_fingerprints=expected), [record])
+            record["defines"].append(["CHANGED", ""])
+            changed = json.dumps({"version": 1, "permutations": [record]}).encode()
+            with mock.patch.object(terrain, "read_manifest", return_value=changed), \
+                    self.assertRaisesRegex(ValueError, "changed before parsing"):
+                terrain.load_manifests([path], expected_fingerprints=expected)
+            self.assertEqual(path.read_bytes(), original)
+            path.write_bytes(original.replace(b'"version": 1', b'"version": 0, "version": 1'))
+            with self.assertRaisesRegex(ValueError, "Duplicate terrain manifest field"):
+                terrain.load_manifests([path])
+            path.write_bytes(b" " * (terrain.MAX_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, "1 MiB"):
+                terrain.manifest_fingerprints([path])
+
+    def test_deduplication_uses_runtime_macro_identity_without_reordering_duplicates(self):
+        record = self.record()
+        reordered = {**record, "defines": sorted(record["defines"], key=lambda pair: pair[0])}
+        changed = {**record, "defines": list(reversed(reordered["defines"]))}
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "terrain.json"
+            path.write_text(json.dumps({"version": 1, "permutations": [record, reordered, changed]}))
+            self.assertEqual(terrain.load_manifests([path]), [record, changed])
+
+    def test_combined_depth_limits_and_source_failures_precede_engine_compilation(self):
+        features = {"TerrainTessellation": True, "ReverseZ": True}
+        records = [self.record(profile) for profile in terrain.STAGES]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "TerrainTessellation/TerrainUtility.hlsl"
+            source.parent.mkdir()
+            source.write_text("mock compiler input")
+            with mock.patch.object(standalone, "release_requests", return_value=[]), \
+                    mock.patch.object(BUILDER, "write_info_ini", return_value=1), \
+                    mock.patch.object(BUILDER, "read_feature_states", return_value=features), \
+                    mock.patch.object(BUILDER, "filter_profile_defines", return_value=root / "config.yaml"), \
+                    mock.patch.object(BUILDER, "shader_cache_global_state", return_value="test-abi"), \
+                    mock.patch("hlslkit.compile_shaders.parse_shader_configs", return_value=[]), \
+                    mock.patch.object(BUILDER.subprocess, "run", side_effect=AssertionError("Compiler invoked")) as compiler:
+                selected = BUILDER.prepare_standalone_tasks("VR", features, "test-abi", root, [], records,
+                                                            False, root / "cache", "fxc", (True,))
+                self.assertEqual(len(selected), 3)
+                with mock.patch.object(standalone, "MAX_TASKS", 4), self.assertRaisesRegex(ValueError, "pack inventory"):
+                    BUILDER.compile_runtime_depth(REPO, root, root, "VR", root / "config.yaml", "test",
+                                                  1, "fxc", ("compiler",), None, None, BUILDER.SHIPPED_CACHE_PROFILE,
+                                                  "abi", terrain_permutations=records, additional_depth_modes=(True,))
+                source.unlink()
+                with self.assertRaisesRegex(ValueError, "missing or escaped"):
+                    BUILDER.compile_runtime_depth(REPO, root, root, "VR", root / "config.yaml", "test",
+                                                  1, "fxc", ("compiler",), None, None, BUILDER.SHIPPED_CACHE_PROFILE,
+                                                  "abi", terrain_permutations=records)
+                compiler.assert_not_called()
+
+    def test_whole_workload_is_validated_before_any_helper_is_dispatched(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "helper.hlsl").write_text("mock compiler input")
+            task = {"source": "helper.hlsl", "profile": "hs_5_0", "entry": "TerrainHS", "defines": []}
+            for bad in ({**task, "flags": 1}, {**task, "profile": "hs_4_0"},
+                        {**task, "source": "../missing.hlsl"},
+                        {**task, "defines": [("X", "a" * 4096)] * 9}):
+                with self.subTest(bad=bad.keys()), \
+                        mock.patch.object(standalone.subprocess, "run", side_effect=AssertionError("Compiler invoked")) as compiler, \
+                        self.assertRaises(ValueError):
+                    standalone.compile_tasks({"Standalone/1.cso": task, "Standalone/2.cso": bad}, root, root, "fxc", 1)
+                compiler.assert_not_called()
+                self.assertFalse((root / "Standalone").exists())
+            with self.assertRaisesRegex(ValueError, "escaped standalone output"):
+                standalone.prepare_commands({"../escape.cso": task}, root, root, "fxc")
+
+    def test_hull_domain_reject_wrong_shader_models(self):
+        import struct
+        from shader_bytecode import validate_dxbc
+        for stage, extension in ((3, ".hso"), (4, ".dso")):
+            for version in (0x40, 0x41, 0x51, 0x60):
+                data = bytearray(make_dxbc(stage=stage))
+                offset, = struct.unpack_from("<I", data, 32)
+                struct.pack_into("<I", data, offset + 8, stage << 16 | version)
+                with self.subTest(stage=stage, version=version), self.assertRaisesRegex(ValueError, "shader model"):
+                    validate_dxbc(data, extension)
 
 
 if __name__ == "__main__":

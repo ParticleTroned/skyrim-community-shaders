@@ -4,15 +4,10 @@ import argparse
 import json
 from pathlib import Path
 
+from terrain_shader_cache import MAX_BYTES as MAX_OUTPUT, MAX_RECORDS, SHADERS, STAGES
+
 MAX_FILE = 256 * 1024 * 1024
 MAX_LINE = 8 * 1024 * 1024
-MAX_OUTPUT = 1024 * 1024
-MAX_RECORDS = 256
-SHADERS = {
-    "TerrainLighting.hlsl", "TerrainUtility.hlsl",
-    "TerrainDecalLighting.hlsl", "TerrainDecalUtility.hlsl",
-}
-STAGES = {"vs_5_0": "TerrainVS", "hs_5_0": "TerrainHS", "ds_5_0": "TerrainDS"}
 
 
 def decode_defines(encoded):

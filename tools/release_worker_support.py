@@ -57,6 +57,7 @@ def release_archive_path(config: dict) -> Path:
     protected = [Path(config[name]) for name in ("repository", "core", "state", "workspace", "output", "fxc")]
     protected.extend(Path(config[name]) for name in ("python", "pwsh") if name in config)
     protected.extend(Path(config["package"][name]) for name in ("sevenZip", "pwsh"))
+    protected.extend(Path(path) for path in config.get("terrainPrewarm", []))
     if (archive.parent != root or archive in (checked_path(path) for path in protected)
             or (archive.exists() and not archive.is_file())):
         raise ValueError("Release archive overlaps an input or directory")
@@ -87,7 +88,7 @@ def validate_config(config: dict) -> dict:
     required = {"repository", "taskRoot", "workspace", "output", "state", "core", "fxc",
                 "sourceCommit", "pluginVersion", "jobs"}
     optional = {"package", "python", "pwsh", "taskName", "runtimes", "depthModes",
-                "cacheProfile"}
+                "cacheProfile", "terrainPrewarm"}
     if not isinstance(config, dict) or not required <= config.keys() or config.keys() - required - optional:
         raise ValueError("Invalid worker configuration fields; see the release worker guide")
     if type(config["jobs"]) is not int or not 1 <= config["jobs"] <= 64:
@@ -117,6 +118,17 @@ def validate_config(config: dict) -> dict:
     if not paths["fxc"].is_file():
         raise ValueError("Missing FXC executable")
     result = {**config, **cache_selection(config), **{key: str(value) for key, value in paths.items()}}
+    if "terrainPrewarm" in config:
+        manifests = config["terrainPrewarm"]
+        if (not isinstance(manifests, list) or not 1 <= len(manifests) <= 64
+                or any(not isinstance(value, str) or not Path(value).is_absolute() for value in manifests)):
+            raise ValueError("terrainPrewarm must list 1 to 64 absolute manifest paths")
+        manifests = [checked_path(Path(value)) for value in manifests]
+        if (len(set(manifests)) != len(manifests)
+                or any(not path.is_file() or any(path.is_relative_to(directory) for directory in mutable)
+                       for path in manifests)):
+            raise ValueError("Terrain manifests must be distinct files outside worker output directories")
+        result["terrainPrewarm"] = [str(path) for path in manifests]
     if "package" in config:
         package = config["package"]
         if not isinstance(package, dict) or set(package) != {"version", "sevenZip", "pwsh", "archiveName"}:

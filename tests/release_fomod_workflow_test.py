@@ -57,6 +57,10 @@ class ReleaseFomodWorkflowTests(unittest.TestCase):
         runtime = self.workflow["jobs"]["shader-cache"]["with"]["runtime"]
         download = next(step for step in self.steps if step["name"] == "Download SE shader cache")
         assembly = self.packaging["env"]["INCLUDE_SE_AE"]
+        cache_workflow = yaml.safe_load((REPO / ".github/workflows/shader-cache.yaml").read_text(encoding="utf-8"))
+        cache_step = next(step for step in cache_workflow["jobs"]["build"]["steps"]
+                          if "tools/build-shader-cache.py" in step.get("run", ""))
+        self.assertIn("'--both-depth-conventions'", cache_step["run"])
         for event_name, requested, expected in (
             ("workflow_dispatch", option["default"], True),
             ("workflow_dispatch", True, True),

@@ -61,6 +61,13 @@ requests, rejects malformed or oversized input, and never overwrites an
 existing export. Incomplete metadata is reported and skipped. An absent
 manifest leaves on-demand preparation available.
 
+The same exports can supply the release builder's optional
+`--terrain-prewarm` input after collection is complete. Its
+[terrain inventory contract](prebuilt-shader-cache.md#collected-terrain-tessellation-variants)
+covers production flags, hull/domain stages, both Reverse Z conventions
+and managed FOMOD packaging. Exporting or validating the inventory does
+not compile it.
+
 With global async enabled, preparation automatically warms at most 256
 recorded stage permutations from current terrain sources, using the existing
 verified disk cache. One speculative stage is scheduled at a time; demanded

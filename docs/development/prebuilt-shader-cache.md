@@ -67,9 +67,61 @@ source/include content, and puts the additional records in the existing
 managed pack. `standaloneInputs` in `PackManifest.json` records their source
 and shader profile for offline compatibility and bytecode-stage validation.
 All helper filenames retain the runtime's `.cso` suffix, including pixel,
-vertex and geometry helpers; validators use the recorded profile to check
-their DXBC stage.
+vertex, geometry, hull and domain helpers; validators use the recorded
+profile to check their DXBC stage and shader model 5.0.
 Do not relabel these files or substitute the engine descriptor-key scheme.
+
+### Collected terrain tessellation variants
+
+The release builder accepts the version-one JSON manifests produced by
+`tools/export-terrain-prewarm.py`. Add `--terrain-prewarm <manifest.json>`
+once per export; overlapping requests are deduplicated by the runtime macro
+identity without modifying the exports or reordering duplicate macro names.
+Terrain vertex, hull and domain stages retain their recorded
+entry points, production compiler flags and ordered macro definitions.
+Debug and unsupported compiler policies fail before compilation. Inputs
+are bounded to 64 manifests, 1 MiB and 256 records per manifest, and 4096
+unique records across exports. The complete standalone pack inventory has a
+4096-task limit across both depth conventions, including existing helpers.
+The builder checks that combined limit, source availability, compiler flags
+and the Windows command-length limit before launching FXC. Duplicate JSON
+fields are rejected rather than silently selecting one compiler input.
+
+The builder selects SE/AE or VR records from their `VR` macro and includes
+them only when Terrain Tessellation is loaded in that cache profile.
+It projects the selected depth convention by removing recorded
+`REVERSE_Z` definitions and adding `REVERSE_Z=1` for the on condition.
+All other recorded macros are preserved. `--both-depth-conventions`
+therefore includes both depth variants of each collected stage, even when
+collection used only one depth convention. This does not invent missing
+material, culling or runtime permutations; uncollected inputs retain the
+runtime compile-on-miss path. Each build reports its selected terrain
+stage count before compilation.
+
+After collection is complete, the combined installer build uses:
+
+```powershell
+& $cachePython tools/build-shader-cache.py --runtime both --both-depth-conventions `
+    --terrain-prewarm <first-export.json> --terrain-prewarm <second-export.json> --package
+```
+
+Do not run this command while still preparing the inventory. To check
+exports without invoking FXC or packaging, load them with the same parser:
+
+```powershell
+& $cachePython -B -c "import sys; sys.path.insert(0, 'tools'); from terrain_shader_cache import load_manifests; print(len(load_manifests(sys.argv[1:])))" <first-export.json> <second-export.json>
+```
+
+Hull/domain records use the existing managed packs, manifests and resume
+checkpoints. The FOMOD choices are No prebuilt shader cache, Skyrim SE/AE
+and Skyrim VR, in that order. Each runtime choice installs one managed
+cache containing both depth conventions when built with the command above;
+there is no separate Reverse Z installer choice. No runtime prewarm JSON
+is needed to consume the compiled records. Use the normal FOMOD assembler
+after cache validation; do not copy loose stage blobs into the installer.
+The hosted release cache workflow also selects both depth conventions.
+
+### Engine stage normalization
 
 Effect stage normalization uses `ShaderCache::EffectVertexIgnoredFlags` and
 `EffectPixelIgnoredFlags` for both startup and draw lookups. The cache builder

@@ -209,22 +209,6 @@ def build_module_config(
         name="Choose the Skyrim runtime",
         group_name="Prebuilt shader cache",
     )
-    if include_vr:
-        add_option(
-            runtime_plugins,
-            name="Skyrim VR",
-            description="Install the prebuilt shader cache compiled for Skyrim VR.",
-            flag=RUNTIME_FLAG,
-            value=RUNTIME_VR,
-        )
-    if include_se_ae:
-        add_option(
-            runtime_plugins,
-            name="Skyrim SE/AE",
-            description="Install the prebuilt shader cache compiled for Skyrim SE/AE.",
-            flag=RUNTIME_FLAG,
-            value=RUNTIME_SE_AE,
-        )
     add_option(
         runtime_plugins,
         name="No prebuilt shader cache",
@@ -235,6 +219,22 @@ def build_module_config(
         flag=RUNTIME_FLAG,
         value=RUNTIME_NONE,
     )
+    if include_se_ae:
+        add_option(
+            runtime_plugins,
+            name="Skyrim SE/AE",
+            description="Install the prebuilt shader cache compiled for Skyrim SE/AE. The game selects cached variants matching your Reverse Z setting.",
+            flag=RUNTIME_FLAG,
+            value=RUNTIME_SE_AE,
+        )
+    if include_vr:
+        add_option(
+            runtime_plugins,
+            name="Skyrim VR",
+            description="Install the prebuilt shader cache compiled for Skyrim VR. The game selects cached variants matching your Reverse Z setting.",
+            flag=RUNTIME_FLAG,
+            value=RUNTIME_VR,
+        )
 
     conditional_installs = ET.SubElement(root, "conditionalFileInstalls")
     patterns = ET.SubElement(conditional_installs, "patterns")
@@ -507,9 +507,9 @@ def validate_module_config(config_path: Path, include_se_ae: bool = True, includ
             tuple(
                 option
                 for option in (
-                    ("Skyrim VR", RUNTIME_FLAG, RUNTIME_VR),
-                    ("Skyrim SE/AE", RUNTIME_FLAG, RUNTIME_SE_AE),
                     ("No prebuilt shader cache", RUNTIME_FLAG, RUNTIME_NONE),
+                    ("Skyrim SE/AE", RUNTIME_FLAG, RUNTIME_SE_AE),
+                    ("Skyrim VR", RUNTIME_FLAG, RUNTIME_VR),
                 )
                 if (include_se_ae or option[2] != RUNTIME_SE_AE)
                 and (include_vr or option[2] != RUNTIME_VR)

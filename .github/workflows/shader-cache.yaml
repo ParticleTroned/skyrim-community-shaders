@@ -152,6 +152,7 @@ jobs:
                   $args = @(
                     'tools/build-shader-cache.py',
                     '--runtime', '${{ matrix.runtime }}',
+                    '--both-depth-conventions',
                     '--out', 'dist/shader-cache',
                     '--jobs', '4',
                     '--package',

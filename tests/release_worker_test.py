@@ -309,6 +309,29 @@ class WorkerBoundaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_config({**self.config, "workspace": "relative/workspace"})
 
+    def test_terrain_inputs_are_read_only_and_fingerprinted(self):
+        import release_worker as worker
+        manifest = self.root / "terrain.json"
+        manifest.write_text('{"version":1,"permutations":[]}')
+        configured = validate_config({**self.config, "terrainPrewarm": [str(manifest)]})
+        self.assertEqual(configured["terrainPrewarm"], [str(manifest.resolve())])
+        for paths in ([], str(manifest), ["relative.json"], [str(manifest)] * 2,
+                      [str(manifest)] * 65, [str(self.root / "missing.json")]):
+            with self.subTest(paths=paths), self.assertRaises(ValueError):
+                validate_config({**self.config, "terrainPrewarm": paths})
+        output = Path(self.config["output"])
+        output.mkdir()
+        mutable = output / "terrain.json"
+        mutable.write_bytes(manifest.read_bytes())
+        with self.assertRaises(ValueError):
+            validate_config({**self.config, "terrainPrewarm": [str(mutable)]})
+        with patch.object(worker, "source_inventory", return_value={}), \
+             patch.object(worker, "file_inventory", return_value={}):
+            identity = worker.immutable_inputs(configured)
+            manifest.write_text('{"version":1,"permutations":[{}]}')
+            with self.assertRaisesRegex(ValueError, "inputs changed"):
+                worker.assert_inputs_unchanged(configured, identity)
+
     def test_selection_rejects_malformed_values_before_creating_state(self):
         for change in ({"runtimes": []}, {"runtimes": "VR"}, {"runtimes": ["VR", "VR"]},
                        {"runtimes": ["../VR"]}, {"runtimes": [False]},

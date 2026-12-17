@@ -38,7 +38,7 @@ def load_module(name: str, path: Path):
 def canonical_modules(config: dict):
     tools = Path(config["repository"]) / "tools"
     from build_provenance import sha256_file
-    for name in ("build_provenance", "shader_bytecode", "shader_cache_manifest", "standalone_shader_cache", "shader_compile_policy"):
+    for name in ("build_provenance", "shader_bytecode", "shader_cache_manifest", "standalone_shader_cache", "terrain_shader_cache", "shader_compile_policy"):
         module = sys.modules.get(name)
         if module is not None and sha256_file(Path(module.__file__)) != sha256_file(tools / (name + ".py")):
             raise ValueError(f"Imported helper differs from the frozen release source: {name}")
@@ -244,7 +244,7 @@ def immutable_inputs(config: dict) -> dict:
     from build_provenance import sha256_file
     import hlslkit.compile_shaders
     compiler_package = Path(hlslkit.compile_shaders.__file__).parent
-    return {
+    identity = {
         "packages": {item.metadata["Name"]: item.version for item in importlib.metadata.distributions()},
         "compiler": sha256_file(Path(config["fxc"])),
         "compilerPackage": {name: value for name, value in file_inventory(compiler_package).items()
@@ -254,6 +254,10 @@ def immutable_inputs(config: dict) -> dict:
                    ("release_worker.py", "release_worker_support.py", "shader_compile_checkpoints.py",
                     "release_worker_package.py", "build_provenance.py", "shader_bytecode.py")},
     }
+    if "terrainPrewarm" in config:
+        import terrain_shader_cache
+        identity["terrainPrewarm"] = terrain_shader_cache.manifest_fingerprints(config["terrainPrewarm"])
+    return identity
 
 
 def assert_inputs_unchanged(config: dict, identity: dict) -> None:
@@ -313,6 +317,12 @@ def worker_mode(config_path: Path, config: dict) -> int:
                 **immutable_inputs(config),
                 "version": config["pluginVersion"], "abi": abi, "selection": selection,
             }
+            terrain_options = {}
+            if "terrainPrewarm" in config:
+                if not hasattr(builder, "terrain_shader_cache"):
+                    raise ValueError("Frozen release builder does not support terrain prewarm inputs")
+                terrain_options["terrain_permutations"] = builder.terrain_shader_cache.load_manifests(
+                    config["terrainPrewarm"], expected_fingerprints=input_identity["terrainPrewarm"])
             identity_path = state / "inputs-v2.json"
             if identity_path.exists() and json.loads(identity_path.read_bytes()) != input_identity:
                 raise RuntimeError("Build inputs changed; use a new task root for different inputs")
@@ -366,7 +376,7 @@ def worker_mode(config_path: Path, config: dict) -> int:
                     config_path=builder.configs_for(source)[runtime], plugin_version=config["pluginVersion"],
                     jobs=config["jobs"], fxc=config["fxc"], compiler=compiler, yaml=yaml,
                     write_manifest=write_manifest, distribution_profile=distribution,
-                    **runtime_build_options(selection, builder))
+                    **runtime_build_options(selection, builder), **terrain_options)
                 if file_inventory(stage) != file_inventory(snapshot):
                     raise ValueError("Build inputs changed before cache publication")
                 assert_inputs_unchanged(config, input_identity)

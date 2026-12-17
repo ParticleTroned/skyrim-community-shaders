@@ -80,6 +80,26 @@ combined installers. Unsupported installer selections fail before compiling.
 For compatibility, configurations omitting the new fields retain the
 original defaults: both runtimes, Reverse Z off, and the shipped profile.
 
+For collected terrain tessellation stages, optionally add `terrainPrewarm`
+as a list of absolute paths to exported `TerrainTessellationPrewarm.json`
+manifests. Freeze these files after collection, outside `workspace`,
+`state` and `output`. Their hashes join the immutable build identity;
+changing an export requires a new task directory. Parsing verifies the hash
+of the same bounded bytes it consumes, so a change between fingerprinting
+and parsing cannot acquire the earlier identity. Invalid manifests do not
+freeze a new task's input receipt. The frozen builder must
+include `tools/terrain_shader_cache.py` and hull/domain stage support.
+The worker retains exact input checkpoints for these standalone stages.
+See the [terrain inventory contract](prebuilt-shader-cache.md#collected-terrain-tessellation-variants)
+for accepted flags, bounds and depth projection.
+
+For the three-choice release FOMOD (no cache, SE/AE, VR), select
+`runtimes: ["SE", "VR"]` and `depthModes: ["off", "on"]`.
+Both runtime cache choices then contain Reverse Z off and on variants;
+no extra installer page or cache choice is needed. Preparing configuration
+or validating manifests does not start the worker. Wait until collection
+is complete before running or registering it.
+
 The effective selection is part of the build and package identities.
 Use a new task directory when changing the matrix or source inputs;
 existing checkpoints and completed archives are never relabeled for a

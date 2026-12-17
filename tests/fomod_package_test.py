@@ -421,14 +421,14 @@ class FomodPackageTests(unittest.TestCase):
             )
             self.assertEqual(
                 [option.get("name") for option in runtime_options],
-                ["Skyrim VR", "Skyrim SE/AE", "No prebuilt shader cache"],
+                ["No prebuilt shader cache", "Skyrim SE/AE", "Skyrim VR"],
             )
             self.assertEqual(
                 [
                     option.findtext("./conditionFlags/flag")
                     for option in runtime_options
                 ],
-                [BUILDER.RUNTIME_VR, BUILDER.RUNTIME_SE_AE, BUILDER.RUNTIME_NONE],
+                [BUILDER.RUNTIME_NONE, BUILDER.RUNTIME_SE_AE, BUILDER.RUNTIME_VR],
             )
 
             mappings = config.findall(
@@ -497,8 +497,9 @@ class FomodPackageTests(unittest.TestCase):
             {flag.get("name") for flag in steps[0].findall(".//conditionFlags/flag")},
             {BUILDER.RUNTIME_FLAG},
         )
-        for plugin in plugins[:2]:
+        for plugin in plugins[1:]:
             self.assertIn("prebuilt shader cache", plugin.findtext("description"))
+            self.assertIn("Reverse Z setting", plugin.findtext("description"))
 
     def test_cli_stages_each_runtime_selection(self) -> None:
         for include_se_ae in (False, True):
@@ -941,7 +942,7 @@ class FomodPackageTests(unittest.TestCase):
             self.assertFalse((output / "ShaderCache-VR").exists())
             config = ET.parse(output / "fomod/ModuleConfig.xml")
             self.assertEqual([item.get("name") for item in config.findall(".//plugin")],
-                             ["Skyrim SE/AE", "No prebuilt shader cache"])
+                             ["No prebuilt shader cache", "Skyrim SE/AE"])
 
     def test_cli_rejects_empty_or_inconsistent_runtime_selection(self) -> None:
         base = ["--core", "core", "--output", "output", "--version", "test"]

@@ -15,7 +15,12 @@ from shader_bytecode import validate_dxbc
 RELEASE_FLAGS = 34818  # Strictness, optimization level 3, skip validation.
 EXACT_INPUT_FLAGS = 34816  # Strictness and optimization level 3.
 WARNINGS_AS_ERRORS = 262144
-STAGES = {"cs_5_0": ("COMPUTESHADER", ".cso"), "ps_5_0": ("PSHADER", ".pso"), "vs_5_0": ("VSHADER", ".vso"), "gs_5_0": ("GEOMETRYSHADER", ".gso")}
+MAX_TASKS = 4096
+STAGES = {
+    "cs_5_0": ("COMPUTESHADER", ".cso"), "ps_5_0": ("PSHADER", ".pso"),
+    "vs_5_0": ("VSHADER", ".vso"), "gs_5_0": ("GEOMETRYSHADER", ".gso"),
+    "hs_5_0": ("HULLSHADER", ".hso"), "ds_5_0": ("DOMAINSHADER", ".dso"),
+}
 
 
 def validate_source(source: object) -> str:
@@ -30,7 +35,7 @@ def validate_source(source: object) -> str:
 
 def validate_pack_inputs(inputs: object) -> dict:
     """Validate the source/stage inventory used by offline pack admission."""
-    if not isinstance(inputs, dict) or len(inputs) > 4096:
+    if not isinstance(inputs, dict) or len(inputs) > MAX_TASKS:
         raise ValueError("invalid standalone pack inventory")
     for relative, item in inputs.items():
         if not isinstance(relative, str) or not re.fullmatch(r"Standalone/[0-9a-f]{32}\.cso", relative):
@@ -225,11 +230,13 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
     return requests
 
 
-def resolve_tasks(runtime: str, features: dict[str, bool], global_state: str, *, reverse_z_enabled: bool = False, engine_tasks=()) -> dict[str, dict]:
+def resolve_tasks(runtime: str, features: dict[str, bool], global_state: str, *, reverse_z_enabled: bool = False, engine_tasks=(), additional_requests=()) -> dict[str, dict]:
     from hlslkit.shader_digest import to_hex
 
     result = {}
-    for request in release_requests(runtime, features, reverse_z_enabled=reverse_z_enabled, engine_tasks=engine_tasks):
+    requests = [*release_requests(runtime, features, reverse_z_enabled=reverse_z_enabled, engine_tasks=engine_tasks),
+                *additional_requests]
+    for request in requests:
         digest = compile_digest(request, global_state)
         relative = f"Standalone/{to_hex(digest)}.cso"
         if relative in result:
@@ -238,25 +245,29 @@ def resolve_tasks(runtime: str, features: dict[str, bool], global_state: str, *,
                 raise ValueError(f"standalone cache key collision: {relative}")
             continue
         result[relative] = {**request, "compile_digest": digest}
+    if len(result) > MAX_TASKS:
+        raise ValueError(f"standalone release inventory exceeds {MAX_TASKS} tasks")
     return result
 
 
-def compile_tasks(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fxc: str, jobs: int, *, task_runner=None) -> None:
-    """Compile bounded requests, optionally wrapping each invocation for checkpoint reuse."""
-    if not 0 < len(tasks) <= 4096 or jobs < 1:
+def prepare_commands(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fxc: str) -> dict[str, list[str]]:
+    """Validate the entire workload before creating outputs or dispatching FXC."""
+    if not 0 < len(tasks) <= MAX_TASKS:
         raise ValueError("invalid standalone compile workload")
-    for request in tasks.values():
-        source = shader_root / request["source"]
-        if not source.is_file() or not source.resolve().is_relative_to(shader_root.resolve()):
+    root = shader_root.resolve()
+    commands = {}
+    for relative, request in tasks.items():
+        source = shader_root / validate_source(request["source"])
+        if not source.resolve().is_relative_to(root) or not source.is_file():
             raise ValueError(f"missing or escaped standalone source: {source}")
-    (cache_dir / "Standalone").mkdir(exist_ok=True)
-
-    def compile_default(item):
-        relative, request = item
-        destination = cache_dir / relative
+        if request["profile"] not in STAGES:
+            raise ValueError(f"unsupported standalone profile: {request['profile']}")
         flags = request.get("flags", RELEASE_FLAGS)
-        if flags not in (RELEASE_FLAGS, EXACT_INPUT_FLAGS, EXACT_INPUT_FLAGS | WARNINGS_AS_ERRORS):
+        if type(flags) is not int or flags not in (RELEASE_FLAGS, EXACT_INPUT_FLAGS, EXACT_INPUT_FLAGS | WARNINGS_AS_ERRORS):
             raise ValueError(f"unsupported standalone compiler flags: {flags}")
+        destination = cache_dir / relative
+        if not destination.resolve().is_relative_to(cache_dir.resolve()):
+            raise ValueError(f"escaped standalone output: {relative}")
         command = [fxc, "/nologo", "/T", request["profile"], "/E", request["entry"], "/O3", "/Ges"]
         if flags & 2:
             command.append("/Vd")
@@ -265,7 +276,24 @@ def compile_tasks(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fx
         command.extend(("/I", str(shader_root), "/Fo", str(destination)))
         for name, value in request["defines"]:
             command.extend(("/D", name if value is None else name + "=" + (value or " ")))
-        command.append(str(shader_root / request["source"]))
+        command.append(str(source))
+        if len(subprocess.list2cmdline(command).encode("utf-16-le")) // 2 >= 32767:
+            raise ValueError(f"standalone compiler command exceeds the Windows limit: {relative}")
+        commands[relative] = command
+    return commands
+
+
+def compile_tasks(tasks: dict[str, dict], shader_root: Path, cache_dir: Path, fxc: str, jobs: int, *, task_runner=None) -> None:
+    """Compile bounded requests, optionally wrapping each invocation for checkpoint reuse."""
+    if jobs < 1:
+        raise ValueError("invalid standalone compile workload")
+    commands = prepare_commands(tasks, shader_root, cache_dir, fxc)
+    (cache_dir / "Standalone").mkdir(exist_ok=True)
+
+    def compile_default(item):
+        relative, request = item
+        destination = cache_dir / relative
+        command = commands[relative]
         result = subprocess.run(command, capture_output=True, text=True, errors="replace")
         diagnostics = result.stdout + result.stderr
         if result.returncode:

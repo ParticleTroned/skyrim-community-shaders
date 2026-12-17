@@ -4344,6 +4344,7 @@ if(BUILD_CONTROLLER_TESTS)
         )
     endforeach()
     add_d3d_shader_test(water_light_shader_test WaterLightShader tests/water_light_shader_test.cpp)
+    add_d3d_shader_test(water_motion_shader_test WaterMotionShader tests/water_motion_shader_test.cpp)
     add_d3d_shader_test(water_history_shader_test WaterHistoryShader tests/water_history_shader_test.cpp)
     target_sources(
         water_history_shader_test

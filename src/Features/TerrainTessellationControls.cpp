@@ -10,11 +10,15 @@
 
 #include <bit>
 
+#define TERRAIN_TESSELLATION_COMPILATION_NOTICE \
+	" (If this change starts shader compilation while Terrain Tessellation is enabled, wait until its status shows Ready again before continuing gameplay.)"
+
 void TerrainTessellation::DrawSettingsEnabledControl()
 {
 	auto settings = GetSettings();
 	if (Util::Widgets::Checkbox("Enabled", &settings.Enabled))
 		ApplySettingsPatch({ { "Enabled", settings.Enabled } });
+	Util::AddTooltip("Enables terrain smoothing and optional material displacement." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 }
 
 void TerrainTessellation::DrawSettings()
@@ -76,7 +80,7 @@ void TerrainTessellation::DrawSettings()
 			Util::AddTooltip("Lower values request finer adaptive smoothing and material detail. Material detail uses this target with either smoothing method. Both VR eyes use the same terrain geometry.");
 		}
 		changed |= Util::Widgets::Checkbox("Reuse Patch Surface", &settings.ReusePatchSurface);
-		Util::AddTooltip("Experimental: reuses smoothing calculations across generated vertices. Keeps terrain shape, surface normals and motion history consistent. Savings depend on subdivision density and GPU; disable to compare the original path.");
+		Util::AddTooltip("Experimental: reuses smoothing calculations across generated vertices. Keeps terrain shape, surface normals and motion history consistent. Savings depend on subdivision density and GPU; disable to compare the original path." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 		MenuUI::SectionHeading("Shadow detail");
 		changed |= Util::Widgets::Checkbox("Separate Shadow Detail", &settings.SeparateShadowDetail);
 		Util::AddTooltip("Caps subdivisions in terrain shadow maps, including following decals. Camera colour, depth and shadow-mask passes keep their normal detail. Lower budgets can change shadow silhouettes and self-shadowing.");
@@ -91,14 +95,14 @@ void TerrainTessellation::DrawSettings()
 		}
 		MenuUI::SectionHeading("Patch culling");
 		changed |= Util::Widgets::Checkbox("Patch Culling", &settings.PatchCulling);
-		Util::AddTooltip("Skips terrain subdivision outside the current view. Conservatively includes displaced terrain and either VR eye. Disable to compare its GPU cost.");
+		Util::AddTooltip("Skips terrain subdivision outside the current view. Conservatively includes displaced terrain and either VR eye. Disable to compare its GPU cost." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 		if (!settings.PatchCulling)
 			MenuUI::AvailabilityNotice("Enable Patch Culling to use its automatic and aggressive options.");
 		const auto cullingDisabled = Util::DisableGuard(!settings.PatchCulling);
 		changed |= Util::Widgets::Checkbox("Automatic Patch Culling", &settings.AutomaticCulling);
-		Util::AddTooltip("Selects patch culling when enough of a chunk is outside the cached view to justify its subdivision cost. Variable subdivision requires whole-chunk rejection unless fixed smoothing determines the workload. Disable this while Patch Culling is enabled to force culling for comparison; disable Patch Culling for the off baseline.");
+		Util::AddTooltip("Selects patch culling when enough of a chunk is outside the cached view to justify its subdivision cost. Variable subdivision requires whole-chunk rejection unless fixed smoothing determines the workload. Disable this while Patch Culling is enabled to force culling for comparison; disable Patch Culling for the off baseline." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 		changed |= Util::Widgets::Checkbox("Aggressive Patch Culling", &settings.AggressiveCulling);
-		Util::AddTooltip("Experimental: rejects patches against the full frustum and culls each VR eye separately. Disable to compare the conservative side-plane mode that retains both eyes together. Patch Culling must be enabled. Disable Automatic Patch Culling to test all aggressive rejection opportunities.");
+		Util::AddTooltip("Experimental: rejects patches against the full frustum and culls each VR eye separately. Disable to compare the conservative side-plane mode that retains both eyes together. Patch Culling must be enabled. Disable Automatic Patch Culling to test all aggressive rejection opportunities." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 	} else if (page.Is("surface")) {
 		MenuUI::SectionHeading("Surface shape");
 		changed |= Util::Widgets::SliderFloat("Smoothing Strength", &settings.Strength, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -118,12 +122,12 @@ void TerrainTessellation::DrawSettings()
 	} else if (page.Is("material")) {
 		MenuUI::SectionHeading("Material displacement", "Experimental. Requires Extended Materials with parallax or legacy terrain enabled and a nonzero parallax strength.");
 		changed |= Util::Widgets::Checkbox("Material Displacement", &settings.MaterialDisplacement);
-		Util::AddTooltip("Moves terrain using existing material height maps and replaces pixel parallax in fully covered areas. Requires Extended Materials. Terrain Variation is retained. Collision stays native; displacement is limited to 32 units. Disable for the original pixel-parallax baseline.");
+		Util::AddTooltip("Moves terrain using existing material height maps and replaces pixel parallax in fully covered areas. Requires Extended Materials. Terrain Variation is retained. Collision stays native; displacement is limited to 32 units. Disable for the original pixel-parallax baseline." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 		if (!settings.MaterialDisplacement)
 			MenuUI::AvailabilityNotice("Enable Material Displacement to adjust its automatic selection, aggressive mode and subdivision.");
 		const auto materialDisabled = Util::DisableGuard(!settings.MaterialDisplacement);
 		changed |= Util::Widgets::Checkbox("Automatic Material Displacement", &settings.AutomaticMaterialDisplacement);
-		Util::AddTooltip("Uses projected coverage, cached material activity and selective subdivision to estimate a GPU saving. Observed camera and shadow draws are priced separately, including the shadow-detail cap; unobserved draws retain a conservative reserve. Includes margin, hysteresis and an eight-frame geometry fade. Occlusion and GPU differences can change the result. Disable to force displacement for A/B testing.");
+		Util::AddTooltip("Uses projected coverage, cached material activity and selective subdivision to estimate a GPU saving. Observed camera and shadow draws are priced separately, including the shadow-detail cap; unobserved draws retain a conservative reserve. Includes margin, hysteresis and an eight-frame geometry fade. Occlusion and GPU differences can change the result. Disable to force displacement for A/B testing." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 		changed |= Util::Widgets::Checkbox("Aggressive Material Displacement", &settings.AggressiveMaterialDisplacement);
 		Util::AddTooltip("Removes residual pixel parallax, parallax self-shadow and pixel height blending on supported chunks. Uses the same geometry as conservative mode, trading fine material detail for speed. Material Displacement must be enabled.");
 		int materialFactor = static_cast<int>(settings.MaterialFactor);
@@ -147,10 +151,10 @@ void TerrainTessellation::DrawSettings()
 			settings.DecalMode = static_cast<uint32_t>(decalMode);
 			changed = true;
 		}
-		Util::AddTooltip("Protect whole chunk preserves the original safety behavior. Protect decal footprint keeps the ground native around each decal with a smooth transition. Follow terrain projects supported decals onto the same tessellated patches as the ground; unsupported decals or decals with unknown source history retain footprint protection. Unknown coverage retains the whole native chunk. Follow terrain adds GPU work for supported decals. These modes are alternatives; changes take effect at a frame boundary.");
+		Util::AddTooltip("Protect whole chunk preserves the original safety behavior. Protect decal footprint keeps the ground native around each decal with a smooth transition. Follow terrain projects supported decals onto the same tessellated patches as the ground; unsupported decals or decals with unknown source history retain footprint protection. Unknown coverage retains the whole native chunk. Follow terrain adds GPU work for supported decals. These modes are alternatives; changes take effect at a frame boundary." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 		MenuUI::SectionHeading("Shared borders");
 		changed |= Util::Widgets::Checkbox("Shared Chunk Borders", &settings.SharedBorders);
-		Util::AddTooltip("Experimental A/B control. Removes internal border fades when all four chunks of a landscape cell are compatible and their shader passes are ready. Decals, material displacement, missing neighbours or unready passes retain protected borders. Uses cached CPU preparation and can increase visible subdivision work. Distant LOD and collision remain unchanged.");
+		Util::AddTooltip("Experimental A/B control. Removes internal border fades when all four chunks of a landscape cell are compatible and their shader passes are ready. Decals, material displacement, missing neighbours or unready passes retain protected borders. Uses cached CPU preparation and can increase visible subdivision work. Distant LOD and collision remain unchanged." TERRAIN_TESSELLATION_COMPILATION_NOTICE);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 		const auto coverage = GetDecalDiagnostics();
 		MenuUI::SectionHeading("Decal coverage (developer build)");
@@ -167,6 +171,8 @@ void TerrainTessellation::DrawSettings()
 	if (changed)
 		ApplySettingsPatch(Difference(original, settings));
 }
+
+#undef TERRAIN_TESSELLATION_COMPILATION_NOTICE
 
 void TerrainTessellation::LoadSettings(json& settings)
 {

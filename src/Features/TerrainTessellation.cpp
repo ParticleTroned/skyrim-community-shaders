@@ -181,7 +181,17 @@ struct TerrainTessellation::Runtime
 	float MaterialCoverage(const Admission& candidate);
 	bool SelectMaterial(float coverage, const Admission& candidate, const TerrainTessellationMaterialWork::Passes& previousPasses, bool retained);
 	uint32_t SelectCullingMode(bool matchingView, uint32_t instances, uint32_t subdivisionLimit = 0);
+	bool RecordDraw(uint32_t instances);
 };
+
+bool TerrainTessellation::Runtime::RecordDraw(uint32_t instances)
+{
+	const bool materialWork = !decal && materialFrame.mode != 0 && materialFrame.automatic;
+	const bool shadow = (shadowMaxFactor || materialWork) && TerrainTessellationPipelines::IsShadowMap(*shader, globals::state->currentVertexDescriptor);
+	if (materialWork)
+		admission->materialPasses.Record(shadow, instances);
+	return shadow;
+}
 
 void TerrainTessellation::Runtime::RefreshCullView()
 {
@@ -678,7 +688,7 @@ try {
 		data.pipelines.PreparingDraws() || globals::shaderCache->IsCompiling());
 	data.borders.BeginFrame(data.frameEnabled && settings.SharedBorders && materialFrame.mode == 0,
 		data.frameIndex, settings.PatchCulling ? (settings.AggressiveCulling ? 2u : 1u) : 0u,
-		data.frame.playerRange.x, data.frame.playerRange.y, data.frame.playerRange.w);
+		data.frame.playerRange.x, data.frame.playerRange.y, data.frame.playerRange.w, data.frameEnabled && async);
 	data.decalRetryAvailable.store(data.decals.NeedsRetry(), std::memory_order_release);
 	data.previousEnabled = data.frameEnabled;
 	data.stagesRequired.store(data.frameEnabled, std::memory_order_release);
@@ -808,6 +818,13 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 			} else {
 				admission.material.reset();
 			}
+			// Freeze one complete surface before any depth, colour or shadow draw can displace this chunk.
+			if (!admission.decalProtected && !admission.sharedBorders && (data.frame.surface.x > 0 || admission.materialSelected)) {
+				const bool footprints = admission.footprints.count != 0 || admission.previousFootprints.count != 0;
+				admission.nativeFallback = !data.borders.Ready(*quad, decal ? nullptr : pass, data.pipelines, footprints, admission.materialSelected);
+				if (admission.nativeFallback && (data.pipelines.Waiting() || globals::shaderCache->IsCompiling()))
+					data.warming.store(true, std::memory_order_relaxed);
+			}
 		}
 		if (!decal && data.materialFrame.mode != 0 && data.materialFrame.automatic)
 			admission.materialPasses.Begin();
@@ -883,7 +900,12 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 		return reject("A terrain pass uses an incompatible indexed draw layout");
 	}
 	const auto& selected = globals::state->techniqueShaderSelection;
-	if (globals::state->currentShader != data.shader || !selected.vertex) {
+	const bool matchingShader = globals::state->currentShader == data.shader;
+	const bool shadowMap = matchingShader && data.RecordDraw(instances);
+	// Native draws still supply workload observations, without querying or changing GPU state.
+	if (data.admission->nativeFallback && !data.admission->smoothed && !data.decal)
+		return false;
+	if (!matchingShader || !selected.vertex) {
 		if (data.pipelines.IsAsynchronous())
 			return RetainNativeDraw();
 		return reject("A required terrain vertex shader is unavailable");
@@ -926,10 +948,6 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 		}
 		const auto viewConstants = static_cast<UINT>(globals::game::isVR ? sizeof(globals::FrameBufferVR) / 16 : sizeof(globals::FrameBuffer) / 16);
 		const bool matchingView = restore.UsesFrameBuffer(*globals::game::perFrame, viewConstants);
-		const bool recordMaterialWork = !data.decal && data.materialFrame.mode != 0 && data.materialFrame.automatic;
-		const bool shadowMap = (data.shadowMaxFactor || recordMaterialWork) && TerrainTessellationPipelines::IsShadowMap(*data.shader, selected.vertexDescriptor);
-		if (recordMaterialWork)
-			data.admission->materialPasses.Record(shadowMap, instances);
 		const auto shadowLimit = shadowMap ? data.shadowMaxFactor : 0u;
 		const auto cullingMode = data.SelectCullingMode(matchingView, instances, shadowLimit);
 		const bool materialDisplacement = data.admission->materialSelected;

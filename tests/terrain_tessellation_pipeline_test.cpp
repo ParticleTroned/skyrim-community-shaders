@@ -436,6 +436,48 @@ int main(int argc, char** argv)
 						rejected.Get(utility, 8)->pass == Pass::ShadowMask && rejected.Get(utility, 16)->pass == Pass::Utility,
 				"Material, shadow and utility profiling categories were conflated");
 		}
+		{
+			TerrainTessellationPipelines async;
+			const auto* ready = async.Get(utility, 3);
+			Require(ready, "Initial terrain bundle was not prepared");
+			ReleaseCompileBlock release{ blockCompile };
+			async.SetAsynchronous(true);
+			bool preparing = true;
+			Require(async.Get(utility, 3, false, false, false, 0, false, &preparing) == ready && !preparing,
+				"Changing async policy hid a complete bundle");
+			const auto warmed = compiles.load();
+			Require(!async.Get(utility, 1, false, false, false, 0, false, &preparing) && preparing,
+				"A missing bundle must queue preparation and retain native rendering");
+			{
+				std::lock_guard lock(compileMutex);
+				blockCompile = true;
+				enteredCompile = false;
+			}
+			async.AdvanceFrame();
+			{
+				std::unique_lock lock(compileMutex);
+				Require(compileWake.wait_for(lock, std::chrono::seconds(5), [] { return enteredCompile; }), "Background compiler did not start");
+			}
+			for (int frame = 0; frame < 3; ++frame) {
+				async.AdvanceFrame();
+				Require(async.Get(utility, 3, false, false, false, 0, false, &preparing) == ready && !preparing,
+					"Unrelated compilation restored native geometry on already-ready terrain");
+				Require(!async.Get(utility, 1, false, false, false, 0, false, &preparing) && preparing && async.Size() == 1,
+					"An incomplete bundle escaped its own fallback");
+			}
+			Require(compiles == warmed, "A cached draw compiled or waited for unrelated work");
+			release.Release();
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+			while (compiles < warmed + 3 && std::chrono::steady_clock::now() < deadline)
+				std::this_thread::yield();
+			Require(!async.Get(utility, 1), "Worker output became visible before frame-boundary publication");
+			while (async.Waiting() && std::chrono::steady_clock::now() < deadline) {
+				async.AdvanceFrame();
+				std::this_thread::yield();
+			}
+			Require(!async.Waiting() && async.Get(utility, 1) && async.Get(utility, 3) == ready,
+				"Publishing a new bundle replaced or lost the existing terrain pipeline");
+		}
 		for (uint32_t cancellation : { 0u, 1u, 2u }) {
 			TerrainTessellationPipelines async;
 			ReleaseCompileBlock release{ blockCompile };

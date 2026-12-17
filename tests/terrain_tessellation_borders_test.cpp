@@ -140,7 +140,12 @@ namespace SIE
 		};
 		enum class PixelShaderLookup
 		{
+			Compile,
 			Cached
+		};
+		enum class VertexShaderLookup
+		{
+			Compile
 		};
 		static uint32_t GetCharacterCategoryFlag(RE::BSShader::Type) { return 1 << 5; }
 	};
@@ -151,17 +156,27 @@ namespace globals
 	{
 		bool vertexReady = true, pixelReady = true;
 		std::set<uint32_t> missingVertices, missingPixels;
+		std::set<uint32_t> queuedVertices, queuedPixels;
+		bool async = true;
 		uint32_t reads = 0;
 		uint64_t revision = 0;
+		bool IsAsync() const { return async; }
 		uint64_t GetGraphicsShaderRevision() const { return revision; }
 		bool GetVertexShaderIfCached(const RE::BSShader&, uint32_t descriptor)
 		{
 			++reads;
 			return vertexReady && !missingVertices.contains(descriptor);
 		}
-		bool GetPixelShader(const RE::BSShader&, uint32_t descriptor, SIE::ShaderCache::PixelShaderLookup)
+		bool GetVertexShader(const RE::BSShader& shader, uint32_t descriptor, SIE::ShaderCache::VertexShaderLookup)
+		{
+			queuedVertices.insert(descriptor);
+			return GetVertexShaderIfCached(shader, descriptor);
+		}
+		bool GetPixelShader(const RE::BSShader&, uint32_t descriptor, SIE::ShaderCache::PixelShaderLookup lookup)
 		{
 			++reads;
+			if (lookup == SIE::ShaderCache::PixelShaderLookup::Compile)
+				queuedPixels.insert(descriptor);
 			return pixelReady && !missingPixels.contains(descriptor);
 		}
 	};
@@ -218,16 +233,16 @@ struct TerrainTessellationCache
 class TerrainTessellationPipelines
 {
 public:
-	bool ready = true, published = true, fail = false;
-	bool ReadyForDraws() const { return published; }
+	bool ready = true, fail = false;
 	uint32_t requests = 0;
 	std::set<std::tuple<uint32_t, bool, uint32_t>> missing;
-	bool Get(const RE::BSShader&, uint32_t descriptor, bool offsetDepth, bool, bool, uint32_t mode)
+	std::set<std::tuple<uint32_t, bool, bool>> missingVariants;
+	bool Get(const RE::BSShader&, uint32_t descriptor, bool offsetDepth, bool footprints, bool, uint32_t mode, bool material)
 	{
 		++requests;
 		if (fail)
 			throw std::runtime_error("Preparation failure");
-		return ready && !missing.contains({ descriptor, offsetDepth, mode });
+		return ready && !missing.contains({ descriptor, offsetDepth, mode }) && !missingVariants.contains({ descriptor, footprints, material });
 	}
 };
 
@@ -272,7 +287,7 @@ namespace
 				cache.quads[index] = quad;
 			}
 		}
-		void Next(bool enabled = true, float range = 0, uint32_t culling = 1) { borders.BeginFrame(enabled, ++frame, culling, -1000, -1000, range); }
+		void Next(bool enabled = true, float range = 0, uint32_t culling = 1, bool prepare = false) { borders.BeginFrame(enabled, ++frame, culling, -1000, -1000, range, prepare); }
 		bool Shared(size_t index = 0) { return borders.Shared(*cache.quads[index], passes[index], cache, pipelines); }
 		void Join()
 		{
@@ -329,11 +344,11 @@ try {
 		Require(requests == test.pipelines.requests && reads == globals::cache.reads, "Sibling and repeated passes must reuse preparation");
 		test.Next();
 		Require(test.Shared() && requests == test.pipelines.requests && reads == globals::cache.reads, "Stable shader readiness must survive frame boundaries without shader cache locks or requests");
-		test.pipelines.published = false;
+		test.pipelines.missing.insert({ 2, false, 1 });
 		test.Next();
-		Require(!test.Shared(), "Cached readiness must respect the asynchronous publication barrier");
-		test.pipelines.published = true;
-		Require(!test.Shared(3), "Mid-frame publication must not change the frozen cell plan");
+		Require(test.Shared(), "Unrelated missing shaders must retain an already-ready shared surface");
+		test.pipelines.missing.clear();
+		Require(test.Shared(3), "Unrelated publication must not change the frozen cell plan");
 		test.Next();
 		Require(test.Shared() && requests == test.pipelines.requests, "Complete cached bundles must recover without repeated requests");
 		test.Next(false);
@@ -492,6 +507,11 @@ try {
 		Require(test.Shared(3), "An unrelated preparation failure must not split an already joined cell mid-frame");
 		test.Next();
 		Require(!test.Shared(), "Preparation failure must close borders at the next frame boundary");
+		test.Next(false, 0, 1, true);
+		test.pipelines.fail = false;
+		globals::state->currentShader = &test.shader;
+		globals::state->currentVertexDescriptor = globals::state->currentPixelDescriptor = 1;
+		test.Join();
 	}
 	{
 		Fixture test;
@@ -512,7 +532,64 @@ try {
 		test.Next(true, 100);
 		Require(!test.Shared(), "Missing range coverage must retain border protection");
 	}
-	std::puts("Shared borders: complete-cell readiness, frozen decisions, disabled cost and rejection paths passed.");
+	for (bool footprints : { false, true })
+		for (bool material : { false, true }) {
+			Fixture test;
+			const auto ready = [&](size_t index) {
+				return test.borders.Ready(*test.cache.quads[index], &test.passes[index], test.pipelines, footprints, material);
+			};
+			test.Next(false);
+			Require(ready(0) && test.pipelines.requests == 0, "Inactive preparation must not inspect native passes or shaders");
+			test.Next(false, 0, 1, true);
+			if (footprints || material) {
+				Require(test.borders.Ready(*test.cache.quads[0], &test.passes[0], test.pipelines, false, false),
+					"Base stages must prepare independently of surface variants");
+				test.pipelines.missingVariants.insert({ 1, footprints, material });
+				Require(!ready(0), "A footprint or material variant must not reuse base-stage readiness");
+				test.pipelines.missingVariants.clear();
+				test.Next(false, 0, 1, true);
+			}
+			Require(ready(0), "Async chunks must prepare even with shared borders disabled");
+			const auto requests = test.pipelines.requests;
+			RE::BSShader utility;
+			utility.shaderType.value = Utility;
+			RE::BSRenderPass shadow{ &utility, test.properties[1].get(), test.cache.quads[1]->geometry.get(), 0xC066 };
+			test.properties[1]->shadowMapOrMaskPasses.head = &shadow;
+			test.pipelines.missingVariants.insert({ 0xC000, footprints, material });
+			Require(!ready(1), "A missing shadow bundle must prevent this chunk's first colour draw");
+			Require(ready(0) && test.pipelines.requests > requests, "One chunk's missing shadow must not disable ready chunks");
+			test.pipelines.missingVariants.clear();
+			Require(!ready(1), "Same-frame completion must not mix native and displaced chunk passes");
+			test.Next(false, 0, 1, true);
+			Require(ready(1), "Complete shadow stages must admit their chunk at the next frame");
+			const auto stableRequests = test.pipelines.requests;
+			test.Next(false, 0, 1, true);
+			Require(ready(0) && ready(1) && test.pipelines.requests == stableRequests, "Warm preparation must reuse shader readiness");
+			globals::state->currentVertexDescriptor = 99;
+			Require(!ready(0), "Unmatched current descriptors must reject admission before drawing");
+			globals::state->currentVertexDescriptor = 1;
+			Require(test.borders.Ready(*test.cache.quads[0], nullptr, test.pipelines, footprints, material),
+				"A decal-first admission must prepare the owning terrain's passes");
+			shadow.next = &shadow;
+			test.Next(false, 0, 1, true);
+			Require(!ready(1) && ready(0), "A cyclic pass list must fail closed locally");
+		}
+	{
+		Fixture test;
+		test.Next(false, 0, 0, true);
+		globals::cache.missingPixels = { 1, 1u | uint32_t(SIE::ShaderCache::LightingShaderFlags::Deferred) };
+		globals::cache.missingVertices = { 1 };
+		Require(!test.borders.Ready(*test.cache.quads[0], &test.passes[0], test.pipelines, false, false),
+			"Missing ordinary shaders must retain native terrain");
+		Require(globals::cache.queuedVertices == globals::cache.missingVertices && globals::cache.queuedPixels == globals::cache.missingPixels,
+			"Preflight must queue unseen ordinary dependencies instead of waiting indefinitely");
+		globals::cache.missingVertices.clear();
+		globals::cache.missingPixels.clear();
+		test.Next(false, 0, 0, true);
+		Require(test.borders.Ready(*test.cache.quads[0], &test.passes[0], test.pipelines, false, false),
+			"A chunk must recover after its ordinary dependencies compile");
+	}
+	std::puts("Terrain preparation: local fallback, complete passes, shared borders and cached readiness passed.");
 	return 0;
 } catch (const std::exception& error) {
 	std::fprintf(stderr, "%s\n", error.what());

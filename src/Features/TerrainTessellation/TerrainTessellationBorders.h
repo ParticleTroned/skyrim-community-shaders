@@ -11,12 +11,15 @@ namespace RE
 	class BSShader;
 }
 
-/** Render-thread preparation of complete cells before their first terrain draw. */
+/** Caches pass readiness for chunk admission and compatible shared borders on the render thread. */
 class TerrainTessellationBorders
 {
 public:
-	/** Disabling retires plans; enabled preparation is bounded and shared by all passes. */
-	void BeginFrame(bool enabled, uint64_t frame, uint32_t cullingMode, float playerX, float playerY, float range);
+	/** Retires inactive state; per-frame preparation is bounded and shared by all passes. */
+	void BeginFrame(bool enabled, uint64_t frame, uint32_t cullingMode, float playerX, float playerY, float range, bool prepareDraws = false);
+	/** Checks every terrain pass before displacement; a decal-first admission has no current terrain pass. */
+	bool Ready(const TerrainTessellationCache::Quad& quad, const RE::BSRenderPass* current,
+		TerrainTessellationPipelines& pipelines, bool footprints, bool material);
 	/** Joins only a complete cell with ready shaders, common heights and no decal protection. */
 	bool Shared(const TerrainTessellationCache::Quad& quad, const RE::BSRenderPass& pass,
 		TerrainTessellationCache& cache, TerrainTessellationPipelines& pipelines);
@@ -41,13 +44,15 @@ private:
 		bool ready = false;
 	};
 	bool Prepare(Plan& plan, const RE::BSRenderPass& current, TerrainTessellationPipelines& pipelines);
-	bool Ready(const RE::BSRenderPass& pass, TerrainTessellationPipelines& pipelines);
+	bool PrepareGeometry(const RE::BSGeometry& geometry, const RE::BSRenderPass* current,
+		TerrainTessellationPipelines& pipelines, bool footprints, bool material);
+	bool Ready(const RE::BSRenderPass& pass, TerrainTessellationPipelines& pipelines, bool footprints, bool material);
 	std::unordered_map<const TerrainTessellationCache::Cell*, Plan> plans;
 	std::unordered_map<uint64_t, ShaderReadiness> shaders;
 	uint64_t frame = 0, shaderRevision = 0;
 	uint32_t cullingMode = 0;
 	float playerX = 0, playerY = 0, range = 0;
-	bool enabled = false, failed = false;
+	bool enabled = false, preparing = false, failed = false;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	uint32_t joinedCells = 0;
 #endif

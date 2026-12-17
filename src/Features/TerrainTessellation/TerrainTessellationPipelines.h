@@ -43,11 +43,9 @@ public:
 	/** Publish completed work and dispatch at most one bounded batch on the existing shader pool. */
 	void AdvanceFrame();
 	bool IsAsynchronous() const { return asynchronous; }
-	/** Complete cached bundles may draw only after the current publication barrier. */
-	bool ReadyForDraws() const { return !asynchronous || frameReady; }
 	bool Waiting() const { return !pending.empty() || job.valid(); }
 	bool PreparingDraws() const { return !pending.empty() || (job.valid() && !jobPrewarmOnly); }
-	/** Returns complete stages; preparing distinguishes a pending async draw from an unsupported pass. */
+	/** Returns published complete stages, including while unrelated variants prepare in the background. */
 	const Pipeline* Get(const RE::BSShader& shader, uint32_t descriptor, bool offsetDepth = false, bool footprints = false, bool decal = false, uint32_t cullingMode = 0, bool materialDisplacement = false, bool* preparing = nullptr);
 	/** Classifies shadow casters before variant selection, excluding camera-depth, mask and opaque-effect draws. */
 	static bool IsShadowMap(const RE::BSShader& shader, uint32_t descriptor) noexcept;
@@ -71,7 +69,7 @@ private:
 	const Pipeline* Build(const Request& request);
 	ID3D11DeviceChild* Compile(const wchar_t* path, const std::vector<std::pair<const char*, const char*>>& defines,
 		const char* profile, const char* entry);
-	bool asynchronous = false, frameReady = false;
+	bool asynchronous = false;
 	bool reusePatchSurfaceEnabled = false;
 	bool prewarmStarted = false, jobPrewarmOnly = false;
 	bool prewarmLoaded = false, prewarmFinished = false;

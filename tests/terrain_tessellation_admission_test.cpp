@@ -69,6 +69,7 @@ namespace RE
 			Lighting,
 			Utility
 		};
+		Type type = Type::Lighting;
 	};
 	struct BSShaderProperty
 	{
@@ -124,6 +125,7 @@ namespace globals
 	};
 	struct State
 	{
+		uint32_t currentVertexDescriptor = 0;
 		float2 screenSize{ 1920, 1080 };
 		struct Permutation
 		{
@@ -256,7 +258,10 @@ struct TerrainTessellationCache
 };
 struct TerrainTessellationBorders
 {
-	bool joined = false;
+	bool joined = false, preparing = false;
+	const TerrainTessellationCache::Quad* missing = nullptr;
+	uint32_t preparations = 0;
+	bool preparedFootprints = false, preparedMaterial = false;
 	uint32_t clears = 0;
 	uint32_t JoinedCells() const { return 0; }
 	void Clear()
@@ -264,7 +269,20 @@ struct TerrainTessellationBorders
 		joined = false;
 		++clears;
 	}
-	void BeginFrame(bool, uint64_t, uint32_t, float, float, float) { joined = false; }
+	void BeginFrame(bool, uint64_t, uint32_t, float, float, float, bool prepare)
+	{
+		joined = false;
+		preparing = prepare;
+	}
+	bool Ready(const TerrainTessellationCache::Quad& quad, const RE::BSRenderPass*, auto&, bool footprints, bool material)
+	{
+		if (!preparing)
+			return true;
+		++preparations;
+		preparedFootprints = footprints;
+		preparedMaterial = material;
+		return &quad != missing;
+	}
 	bool Shared(const TerrainTessellationCache::Quad&, const RE::BSRenderPass&, TerrainTessellationCache&, auto&) { return joined; }
 };
 struct TerrainTessellationDecalPatches
@@ -297,6 +315,7 @@ struct TerrainTessellationDecalPatches
 };
 struct TerrainTessellationPipelines
 {
+	static bool IsShadowMap(const RE::BSShader& shader, uint32_t descriptor) { return shader.type == RE::BSShader::Type::Utility && descriptor == 1; }
 	bool async = false, pending = false, reusePatchSurface = false;
 	void SetReusePatchSurface(bool value)
 	{
@@ -516,6 +535,95 @@ namespace
 		}
 	};
 
+	void TestLocalShaderAdmission()
+	{
+		Fixture fixture;
+		auto& feature = fixture.feature;
+		feature.Reset();
+		auto& data = *feature.runtime;
+		Require(data.borders.preparing, "Async readiness must remain active with shared borders off");
+		data.borders.missing = data.cache.quads.at(&fixture.geometry).get();
+		feature.BeginPass(&fixture.shader, &fixture.pass);
+		Require(feature.activePass.load() && data.admissions.at(&fixture.geometry).nativeFallback && !data.warming.load(),
+			"Incomplete terrain passes must retain native geometry before the first draw");
+		data.borders.missing = nullptr;
+		feature.BeginPass(&fixture.shader, &fixture.pass);
+		Require(data.admission->nativeFallback && data.borders.preparations == 1,
+			"A chunk's native decision must remain frozen through every pass in this frame");
+		RE::BSGeometry other;
+		data.cache.quads[&other] = std::make_shared<TerrainTessellationCache::Quad>();
+		fixture.pass.geometry = &other;
+		fixture.DrawSmoothed();
+		Require(data.borders.preparations == 2, "An unrelated ready chunk must retain smoothing");
+		fixture.pass.geometry = &fixture.geometry;
+		feature.Reset();
+		fixture.DrawSmoothed();
+		Require(!data.admission && !data.admissions.at(&fixture.geometry).previousSmoothed,
+			"Recovered terrain must use its native previous surface for motion vectors");
+	}
+
+	void TestFallbackReadinessStatus()
+	{
+		for (bool ordinaryShaders : { false, true }) {
+			Fixture fixture;
+			auto& feature = fixture.feature;
+			auto& data = *feature.runtime;
+			feature.Reset();
+			data.borders.missing = data.cache.quads.at(&fixture.geometry).get();
+			data.pipelines.pending = !ordinaryShaders;
+			globals::shaderCache->compiling = ordinaryShaders;
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			Require(data.admission->nativeFallback && data.warming.load() && !feature.IsPerformanceCostMeasurementReady(),
+				"Missing ordinary or terrain shaders must report preparation and defer measurement");
+			data.pipelines.pending = false;
+			globals::shaderCache->compiling = false;
+			feature.Reset();
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			Require(data.admission->nativeFallback && !data.warming.load() && feature.IsPerformanceCostMeasurementReady(),
+				"Unsupported native passes must not report pending compilation or block measurement indefinitely");
+		}
+	}
+
+	void TestNativeFallbackWorkload()
+	{
+		for (int mode = 0; mode < 3; ++mode) {
+			Fixture fixture;
+			auto& feature = fixture.feature;
+			auto& data = *feature.runtime;
+			feature.requestedSettings.MaterialDisplacement = mode != 0;
+			feature.requestedSettings.AutomaticMaterialDisplacement = mode == 2;
+			feature.Reset();
+			data.borders.missing = data.cache.quads.at(&fixture.geometry).get();
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			Require(feature.activePass.load() && data.admission->nativeFallback,
+				"Native fallback must retain CPU draw accounting without displacement");
+			auto& work = data.admission->materialPasses;
+			Require(!data.RecordDraw(1) && !data.RecordDraw(1), "Lighting draws must retain camera classification");
+			fixture.shader.type = RE::BSShader::Type::Utility;
+			globals::state->currentVertexDescriptor = 1;
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			Require(data.RecordDraw(1) == (mode == 2), "Only active material or shadow-detail controls need shadow classification");
+			if (mode == 2) {
+				Require(work.count == 2 && work.observed == 2 && work.cameraInstances == 2 && work.shadowInstances == 1,
+					"Native draws must retain separate stereo camera and shadow costs, counting each pass once");
+				data.decal = &data.decals.draw;
+				data.RecordDraw(2);
+				Require(work.observed == 2 && work.cameraInstances == 2 && work.shadowInstances == 1,
+					"Decal draws must not inflate terrain workload observations");
+			} else {
+				Require(work.count == 0 && work.observed == 0 && work.cameraInstances == 0 && work.shadowInstances == 0,
+					"Disabled or forced material displacement must not record automatic-policy work");
+				data.shadowMaxFactor = 4;
+				Require(data.RecordDraw(1), "Separate shadow detail must classify shadows without material accounting");
+			}
+			feature.EndPass();
+			feature.Reset();
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			Require(work.observed == 0 && work.cameraInstances == 0 && work.shadowInstances == 0,
+				"Native workload observations must retire at the frame boundary");
+		}
+	}
+
 	void TestSharedCellAdmission()
 	{
 		Fixture fixture;
@@ -593,7 +701,8 @@ namespace
 			"A pending terrain draw did not preserve native rendering");
 		feature.EndPass();
 		feature.BeginPass(&fixture.shader, &fixture.pass);
-		Require(feature.runtime->admission->nativeFallback, "A later pass forgot that this chunk already drew native");
+		Require(feature.runtime->admission->nativeFallback,
+			"A later pass must retain the chunk's native decision for draw accounting");
 		feature.Reset();
 		feature.BeginPass(&fixture.shader, &fixture.pass);
 		Require(!feature.runtime->admission->nativeFallback, "Native fallback leaked into the next frame");
@@ -1402,6 +1511,9 @@ int main()
 	try {
 		TestAsyncAvailabilityAndFallback();
 		TestChunkHistoryContinuity();
+		TestLocalShaderAdmission();
+		TestFallbackReadinessStatus();
+		TestNativeFallbackWorkload();
 		TestSharedCellAdmission();
 		TestRenderTargetCoverage();
 		TestMaterialPassHistory();

@@ -18,11 +18,8 @@ const TerrainTessellationPipelines::Pipeline* TerrainTessellationPipelines::Get(
 		cullingMode = 0;
 	const auto type = shader.shaderType.get();
 	const auto key = Key(uint32_t(type), descriptor, offsetDepth, footprints, decal, cullingMode, materialDisplacement, reusePatchSurfaceEnabled);
-	if (const auto found = pipelines.find(key); found != pipelines.end()) {
-		if (preparing)
-			*preparing = !ReadyForDraws();
-		return ReadyForDraws() ? &found->second : nullptr;
-	}
+	if (const auto found = pipelines.find(key); found != pipelines.end())
+		return &found->second;
 	if (const auto found = rejected.find(key); found != rejected.end()) {
 		if (found->second)
 			std::rethrow_exception(found->second);
@@ -197,7 +194,6 @@ void TerrainTessellationPipelines::CancelPreparation()
 	if (worker)
 		worker->cancelled.store(true, std::memory_order_release);
 	worker.reset();
-	frameReady = false;
 	prewarmStarted = false;
 	pending.clear();
 	pendingKeys.clear();
@@ -253,12 +249,9 @@ bool TerrainTessellationPipelines::Cancelled() const
 
 void TerrainTessellationPipelines::AdvanceFrame()
 {
-	frameReady = false;
 	if (job.valid()) {
-		if (job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-			frameReady = jobPrewarmOnly && pending.empty();
+		if (job.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
 			return;
-		}
 		std::shared_ptr<TerrainTessellationPipelines> finished;
 		try {
 			finished = job.get();
@@ -292,10 +285,8 @@ void TerrainTessellationPipelines::AdvanceFrame()
 			}
 		}
 	}
-	if (!asynchronous || (pending.empty() && (prewarmStarted || !CanPrewarm()))) {
-		frameReady = true;
+	if (!asynchronous || (pending.empty() && (prewarmStarted || !CanPrewarm())))
 		return;
-	}
 	const auto stop = globals::shaderCache->managementJthread.get_stop_token();
 	if (stop.stop_requested() || !globals::shaderCache->IsEnabled() || globals::state->IsSaveLoadSafeModeActive())
 		return;
@@ -311,7 +302,7 @@ void TerrainTessellationPipelines::AdvanceFrame()
 		worker->terrainCount = terrainCount;
 	}
 	const bool warm = !prewarmStarted && pending.empty();
-	frameReady = jobPrewarmOnly = warm;
+	jobPrewarmOnly = warm;
 	prewarmStarted = true;
 	auto requests = std::move(pending);
 	pending.clear();

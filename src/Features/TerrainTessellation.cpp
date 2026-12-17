@@ -384,6 +384,7 @@ void TerrainTessellation::Fail(std::string_view reason, bool requiresRestart) no
 
 void TerrainTessellation::ResetTemporalHistory() noexcept
 {
+	// Reserve whole-image invalidation for feature changes or unreconstructable material data.
 	if (!runtime->historyReset) {
 		if (globals::state)
 			globals::state->permutationData.TerrainHistoryReset = 1;
@@ -715,12 +716,8 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 				return;
 		}
 		auto quad = decal ? decal->quad : data.cache.Find(pass->geometry);
-		if (!quad || !InRange(*quad, data.frame.playerRange)) {
-			const auto previous = data.admissions.find(decal ? decal->quad->geometry.get() : pass->geometry);
-			if (previous != data.admissions.end() && previous->second.smoothed && previous->second.frame + 1 == data.frameIndex)
-				ResetTemporalHistory();
+		if (!quad || !InRange(*quad, data.frame.playerRange))
 			return;
-		}
 		auto* terrainGeometry = decal ? quad->geometry.get() : pass->geometry;
 		if (data.admissions.size() >= 8192 && !data.admissions.contains(terrainGeometry)) {
 			Fail("Terrain frame admission exceeds its bounded geometry count");
@@ -728,7 +725,8 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 		}
 		auto& admission = data.admissions[terrainGeometry];
 		if (admission.frame != data.frameIndex || admission.quad != quad) {
-			const bool previousSmoothed = admission.frame + 1 == data.frameIndex && admission.quad == quad && admission.smoothed;
+			// Mixed native/tessellated passes cannot provide a coherent displaced previous surface.
+			const bool previousSmoothed = admission.frame + 1 == data.frameIndex && admission.quad == quad && admission.smoothed && !admission.nativeFallback;
 			const bool previousSharedBorders = previousSmoothed && admission.sharedBorders;
 			const auto previousFootprints = previousSmoothed ? admission.footprints : TerrainTessellationDecals::Footprints{};
 			const bool previousMaterial = previousSmoothed && admission.materialApplied;
@@ -741,6 +739,7 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 			auto material = admission.quad == quad ? admission.material : nullptr;
 			// Every pass uses one surface, even if a decal is collected between depth and colour.
 			admission = { quad, data.frameIndex, false, previousSmoothed, false };
+			// Previous surface state keeps chunk transitions local to their motion vectors.
 			admission.previousFootprints = previousFootprints;
 			admission.previousSharedBorders = previousSharedBorders;
 			admission.previousMaterial = previousMaterial;
@@ -785,10 +784,6 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			data.decalDiagnostics.chunks += admission.decalProtected;
 #endif
-			if (data.frame.shape.w != 0 && admission.footprints != previousFootprints)
-				ResetTemporalHistory();
-			if (admission.sharedBorders != previousSharedBorders)
-				ResetTemporalHistory();
 			if (!admission.decalProtected && data.materialFrame.mode != 0 && data.materialFrame.strength > 0) {
 				const float coverage = data.materialFrame.automatic ? data.MaterialCoverage(admission) : 0;
 				const bool prepare = !data.materialFrame.automatic || previousBlend > 0 || coverage > 0;
@@ -807,7 +802,8 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 #ifdef DEVBENCH_BRIDGE_ENABLED
 				data.materialSnapshots[size_t(!prepare || (admission.material->ready && !admission.materialTarget) ? TerrainTessellationMaterial::Reason::AutomaticCost : admission.material->reason)].fetch_add(1, std::memory_order_relaxed);
 #endif
-				if (changed && previousSmoothed)
+				// Replaced height inputs cannot reconstruct displacement that was actually rendered.
+				if (changed && previousMaterial)
 					ResetTemporalHistory();
 			} else {
 				admission.material.reset();
@@ -815,11 +811,8 @@ void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass
 		}
 		if (!decal && data.materialFrame.mode != 0 && data.materialFrame.automatic)
 			admission.materialPasses.Begin();
-		if (admission.decalProtected) {
-			if (admission.previousSmoothed)
-				ResetTemporalHistory();
+		if (admission.decalProtected)
 			return;
-		}
 		if (data.frame.surface.x <= 0 && !admission.materialSelected)
 			return;
 		data.decal = decal;
@@ -849,8 +842,6 @@ bool TerrainTessellation::RetainNativeDraw()
 {
 	auto& data = *runtime;
 	data.warming.store(true, std::memory_order_relaxed);
-	if (data.admission->previousSmoothed || data.admission->smoothed)
-		ResetTemporalHistory();
 	if (data.decal) {
 		data.decal->waitingForShaders = true;
 		// A native decal needs the next frame's footprint if its ground has already moved.
@@ -877,7 +868,6 @@ bool TerrainTessellation::Draw(UINT indexCount, UINT instances, UINT startIndex,
 			data.decal->reason = TerrainTessellationDecals::Reason::DrawState;
 #endif
 			data.decalRetryAvailable.store(true, std::memory_order_release);
-			ResetTemporalHistory();
 			// The ground already moved; suppress this decal until its next-frame footprint is protected.
 			return true;
 		} else {

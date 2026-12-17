@@ -342,6 +342,7 @@ struct TerrainTessellationMaterial
 	struct Surface
 	{
 		bool ready = false;
+		uint32_t revision = 0;
 		float activeLayers = 1;
 		struct Parameters
 		{
@@ -356,6 +357,7 @@ struct TerrainTessellationMaterial
 		Reason reason = Reason::Unsupported;
 	};
 	inline static bool supported = true;
+	inline static uint32_t revision = 0;
 	int prepares = 0;
 	static Frame CaptureFrame(const TerrainTessellationPolicy::Settings& settings)
 	{
@@ -365,9 +367,10 @@ struct TerrainTessellationMaterial
 		ID3D11Device&, ID3D11DeviceContext1&, bool& changed)
 	{
 		++prepares;
-		changed = surface && surface->ready != supported;
+		changed = surface && surface->ready && (!supported || surface->revision != revision);
 		if (!surface)
 			surface = std::make_shared<Surface>();
+		surface->revision = revision;
 		surface->parameters.layers[0][0] = 1;
 		surface->reason = supported ? Reason::Ready : Reason::Unsupported;
 		return surface->ready = supported;
@@ -501,6 +504,7 @@ namespace
 			feature.runtime->setupContext = globals::d3d::context;
 			feature.runtime->context = std::make_shared<ID3D11DeviceContext1>();
 			TerrainTessellationMaterial::supported = true;
+			TerrainTessellationMaterial::revision = 0;
 			feature.runtime->cache.quads[&geometry] = std::make_shared<TerrainTessellationCache::Quad>();
 		}
 		void DrawSmoothed()
@@ -596,8 +600,88 @@ namespace
 		feature.runtime->decal = &feature.runtime->decals.draw;
 		Require(!feature.RetainNativeDraw() && feature.runtime->decal->waitingForShaders, "A pending decal on native terrain was hidden or not protected");
 		feature.runtime->admission->smoothed = true;
-		Require(feature.RetainNativeDraw() && feature.runtime->historyReset, "A pending native decal drew against displaced terrain");
+		Require(feature.RetainNativeDraw() && !feature.runtime->historyReset, "A pending decal must stay hidden without resetting frame history");
 		Require(!feature.runtime->decal->rejected && !feature.runtime->failed.load(), "Pending decals became permanent failures");
+	}
+
+	void TestChunkHistoryContinuity()
+	{
+		using namespace TerrainTessellationDecals;
+		for (bool vr : { false, true }) {
+			for (bool normals : { false, true }) {
+				Fixture fixture;
+				auto& feature = fixture.feature;
+				globals::game::isVR = vr;
+				feature.requestedSettings.SurfaceNormals = normals;
+				feature.requestedSettings.SharedBorders = true;
+				feature.requestedSettings.DecalMode = ProtectFootprint;
+				feature.Reset();
+				fixture.DrawSmoothed();
+				const auto initialResets = globals::features::upscaling.resets;
+				const auto checkHistory = [&] {
+					Require(globals::features::upscaling.resets == initialResets &&
+								globals::state->permutationData.TerrainHistoryReset == 0,
+						"Routine chunk transitions must preserve vendor and native TAA frame history");
+				};
+				auto surface = std::make_shared<Surface>();
+				for (int frame = 0; frame < 8; ++frame) {
+					const auto previous = feature.runtime->admissions.at(&fixture.geometry);
+					feature.Reset();
+					feature.runtime->borders.joined = frame < 4 && frame % 2 == 0;
+					snapshots.count = frame == 7 ? 0 : 1;
+					snapshots.entries[0] = { surface, 1, Footprint::FromSphere(512 + frame * TerrainTessellationSurface::Spacing, 512, 20) };
+					fixture.DrawSmoothed();
+					const auto& current = feature.runtime->admissions.at(&fixture.geometry);
+					Require(current.previousSmoothed && current.previousSharedBorders == previous.sharedBorders &&
+								current.previousFootprints == previous.footprints,
+						"Border and footprint changes must retain the actual previous surface for motion vectors");
+					if (!current.sharedBorders)
+						Require(current.footprints != previous.footprints, "Footprint coverage must change even without a border transition");
+					checkHistory();
+				}
+				snapshots = {};
+				feature.runtime->borders.joined = false;
+				const auto quad = feature.runtime->cache.quads.at(&fixture.geometry);
+				for (int transition = 0; transition < 6; ++transition) {
+					if (transition % 2 == 0)
+						fixture.player.position = { 8192, 8192, 0 };
+					else
+						feature.runtime->cache.quads.clear();
+					feature.Reset();
+					feature.BeginPass(&fixture.shader, &fixture.pass);
+					Require(!feature.activePass.load(), "Missing or out-of-range terrain must remain native");
+					checkHistory();
+					fixture.player.position = {};
+					feature.runtime->cache.quads[&fixture.geometry] = quad;
+					feature.Reset();
+					fixture.DrawSmoothed();
+					Require(!feature.runtime->admissions.at(&fixture.geometry).previousSmoothed,
+						"Returning chunks must start with native previous-frame geometry");
+					checkHistory();
+				}
+				for (int transition = 0; transition < 4; ++transition) {
+					feature.Reset();
+					if (transition % 2 != 0)
+						fixture.DrawSmoothed();
+					feature.BeginPass(&fixture.shader, &fixture.pass);
+					Require(feature.runtime->admission->previousSmoothed, "Fallback scenario needs previously smoothed terrain");
+					Require(!feature.RetainNativeDraw() && feature.runtime->admission->nativeFallback,
+						"Unavailable pipelines must retain the native draw");
+					if (transition % 2 != 0) {
+						feature.runtime->decal = &feature.runtime->decals.draw;
+						Require(feature.RetainNativeDraw() && feature.runtime->admission->smoothed,
+							"Mixed ground passes must still suppress unsafe native decals");
+					}
+					feature.EndPass();
+					checkHistory();
+					feature.Reset();
+					fixture.DrawSmoothed();
+					Require(!feature.runtime->admissions.at(&fixture.geometry).previousSmoothed,
+						"Resumed tessellation must use the preceding native frame for motion vectors");
+					checkHistory();
+				}
+			}
+		}
 	}
 
 	void TestRenderTargetCoverage()
@@ -736,8 +820,9 @@ namespace
 		feature.runtime->admissions.at(&fixture.geometry).materialApplied = true;
 		feature.Reset();
 		feature.BeginPass(&fixture.shader, &fixture.pass);
-		Require(!feature.activePass.load() && feature.runtime->materials.prepares == 2 && globals::state->permutationData.TerrainHistoryReset == 1,
-			"Unavailable material-only geometry must fall back and discard stale temporal history");
+		Require(!feature.activePass.load() && feature.runtime->materials.prepares == 2 &&
+					globals::state->permutationData.TerrainHistoryReset == 1 && globals::features::upscaling.resets == 1,
+			"Unavailable height inputs must invalidate previously displaced history and retain native rendering");
 		feature.requestedSettings.Strength = 1;
 		feature.Reset();
 		fixture.DrawSmoothed();
@@ -746,6 +831,40 @@ namespace
 		feature.Reset();
 		fixture.DrawSmoothed();
 		Require(!feature.runtime->admissions.at(&fixture.geometry).material, "Disabling material displacement must release its snapshots");
+	}
+
+	void TestMaterialHistoryInvalidation()
+	{
+		for (bool vr : { false, true }) {
+			for (bool applied : { false, true }) {
+				for (bool replacement : { false, true }) {
+					Fixture fixture;
+					auto& feature = fixture.feature;
+					globals::game::isVR = vr;
+					feature.requestedSettings.MaterialDisplacement = true;
+					feature.requestedSettings.AutomaticMaterialDisplacement = false;
+					feature.Reset();
+					fixture.DrawSmoothed();
+					feature.runtime->admissions.at(&fixture.geometry).materialApplied = applied;
+					if (replacement)
+						++TerrainTessellationMaterial::revision;
+					else
+						TerrainTessellationMaterial::supported = false;
+					feature.Reset();
+					for (int pass = 0; pass < 2; ++pass) {
+						fixture.DrawSmoothed();
+						Require(globals::features::upscaling.resets == int(applied) &&
+									globals::state->permutationData.TerrainHistoryReset == uint32_t(applied),
+							"Changed height inputs must reset history once only when displacement was previously drawn");
+					}
+					feature.Reset();
+					fixture.DrawSmoothed();
+					Require(globals::features::upscaling.resets == int(applied) &&
+								globals::state->permutationData.TerrainHistoryReset == 0,
+						"Stable material inputs must resume history on the next frame");
+				}
+			}
+		}
 	}
 
 	void TestAutomaticCulling()
@@ -1282,11 +1401,13 @@ int main()
 {
 	try {
 		TestAsyncAvailabilityAndFallback();
+		TestChunkHistoryContinuity();
 		TestSharedCellAdmission();
 		TestRenderTargetCoverage();
 		TestMaterialPassHistory();
 		TestAutomaticMaterialTransitions();
 		TestMaterialAdmission();
+		TestMaterialHistoryInvalidation();
 		TestAutomaticCulling();
 		TestShadowDetail();
 		TestPatchSurfaceReuse();
@@ -1309,10 +1430,10 @@ int main()
 			Require(TerrainTessellationDecals::queries == 1, "All passes in one frame must share one decal admission snapshot");
 			feature.Reset();
 			feature.BeginPass(&fixture.shader, &fixture.pass);
-			Require(!feature.activePass.load() && globals::features::upscaling.resets == 1, "A newly protected quad must draw native and invalidate old smooth history");
+			Require(!feature.activePass.load() && globals::features::upscaling.resets == 0, "A newly protected quad must draw native without resetting frame history");
 			feature.BeginPass(&fixture.shader, &fixture.pass);
-			Require(globals::features::upscaling.resets == 1, "Repeated native passes must not repeat a frame history reset");
-			Require(globals::state->permutationData.TerrainHistoryReset == 1, "Native TAA must receive the terrain history reset");
+			Require(globals::features::upscaling.resets == 0, "Repeated native passes must retain vendor history");
+			Require(globals::state->permutationData.TerrainHistoryReset == 0, "Local decal protection must retain native TAA history");
 			TerrainTessellationDecals::protectedGeometry = false;
 			feature.Reset();
 			Require(globals::state->permutationData.TerrainHistoryReset == 0, "Native TAA reset must clear at the next frame boundary");
@@ -1386,7 +1507,7 @@ int main()
 				feature.runtime->cache.quads.clear();
 			feature.Reset();
 			feature.BeginPass(&fixture.shader, &fixture.pass);
-			Require(!feature.activePass.load() && globals::features::upscaling.resets == 1, "Missing or out-of-range formerly smoothed quads must return native with a history reset");
+			Require(!feature.activePass.load() && globals::features::upscaling.resets == 0, "Missing or out-of-range formerly smoothed quads must return native without a frame history reset");
 		}
 		for (int failure = 0; failure < 2; ++failure) {
 			Fixture fixture;

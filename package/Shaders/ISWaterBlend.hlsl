@@ -54,7 +54,7 @@ float3 LinearToLog(float3 linearColor)
 	const float linearRange = 14.0f;
 	const float linearGrey = 0.18f;
 	const float exposureGrey = 444.0f;
-	return saturate(log2(linearColor) / linearRange - log2(linearGrey) / linearRange + exposureGrey / 1023.0f);
+	return log2(linearColor) / linearRange - log2(linearGrey) / linearRange + exposureGrey / 1023.0f;
 }
 
 PS_OUTPUT main(PS_INPUT input)
@@ -97,15 +97,26 @@ PS_OUTPUT main(PS_INPUT input)
 			historyFactor = NearFar_Menu_DistanceFactor.w * (distanceFactor * (waterMask * -0.85 + 0.95));
 		}
 		// Normalize coverage in encoded space so cleared texels cannot bias the decoded color.
-		float3 historyColor = LogToLinear(saturate(waterHistory.xyz / max(waterHistory.w, EPSILON_DIVISION))) - LogToLinear(0);
+		float historyCoverage = max(waterHistory.w, EPSILON_DIVISION);
+		float3 encodedHistory = saturate(waterHistory.xyz / historyCoverage);
+		float3 historyColor = LogToLinear(encodedHistory) - LogToLinear(0);
+		// Keep the comparison continuous when HDR source values exceed the stored log range.
+		float3 encodedSource = LinearToLog(sourceColor + LogToLinear(0));
+		// FP16 rounding affects both premultiplied color and coverage, even after bilinear filtering.
+		const float halfRelativeError = 1.0 / 1024.0;
+		const float halfAbsoluteError = 1.0 / 16777216.0;
+		float3 quantizationError = 2.0 * (encodedHistory * halfRelativeError + halfAbsoluteError / historyCoverage) / (1.0 - halfRelativeError);
+		// Discount storage error continuously so constant water stays stable without a rejection edge.
+		float3 historyDifference = abs(encodedSource - encodedHistory);
+		float3 historyConfidence = saturate((historyDifference - quantizationError) / max(historyDifference, EPSILON_DIVISION));
 
 		historyFactor *= waterHistory.w;
-		finalColor = lerp(sourceColor, historyColor, historyFactor);
+		finalColor = lerp(sourceColor, historyColor, historyFactor * historyConfidence);
 	}
 
 	float waterCoverage = WaterBlend::GetWaterCoverage(waterMask);
 	// Premultiply encoded color because the history texture is filtered before decoding.
-	psout.Color1 = float4(LinearToLog(finalColor + LogToLinear(0)) * waterCoverage, waterCoverage);
+	psout.Color1 = float4(saturate(LinearToLog(finalColor + LogToLinear(0))) * waterCoverage, waterCoverage);
 	psout.Color = finalColor;
 
 	return psout;

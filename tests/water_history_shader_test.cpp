@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -34,14 +35,14 @@ namespace
 		ComPtr<ID3D11Texture2D> resource, staging;
 		ComPtr<ID3D11ShaderResourceView> srv;
 		ComPtr<ID3D11RenderTargetView> rtv;
-		bool half;
+		DXGI_FORMAT format;
 
-		Texture(ID3D11Device* device, const char* name, bool half = false) : half(half)
+		Texture(ID3D11Device* device, const char* name, DXGI_FORMAT format = DXGI_FORMAT_R32G32B32A32_FLOAT) : format(format)
 		{
 			D3D11_TEXTURE2D_DESC desc{};
 			desc.Width = width;
 			desc.Height = desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-			desc.Format = half ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT;
+			desc.Format = format;
 			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
 			Check(device->CreateTexture2D(&desc, nullptr, &resource));
 			Util::SetResourceName(resource.Get(), "WaterHistoryTest::%s", name);
@@ -62,11 +63,18 @@ namespace
 			D3D11_MAPPED_SUBRESOURCE mapped{};
 			Check(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped));
 			Pixels pixels{};
-			if (half) {
+			if (format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
 				const auto* values = static_cast<const DirectX::PackedVector::HALF*>(mapped.pData);
 				for (UINT x = 0; x < width; ++x)
 					for (UINT c = 0; c < 4; ++c)
 						pixels[x][c] = DirectX::PackedVector::XMConvertHalfToFloat(values[4 * x + c]);
+			} else if (format == DXGI_FORMAT_R11G11B10_FLOAT) {
+				const auto* values = static_cast<const DirectX::PackedVector::XMFLOAT3PK*>(mapped.pData);
+				for (UINT x = 0; x < width; ++x) {
+					DirectX::XMFLOAT3 value;
+					DirectX::XMStoreFloat3(&value, DirectX::PackedVector::XMLoadFloat3PK(&values[x]));
+					pixels[x] = { value.x, value.y, value.z, 1 };
+				}
 			} else {
 				std::memcpy(pixels.data(), mapped.pData, sizeof(pixels));
 			}
@@ -86,10 +94,12 @@ namespace
 		std::unique_ptr<ConstantBuffer> frame, geometry;
 		Texture source, motion, depth, mask, color, historyA, historyB;
 
-		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reversed, const wchar_t* path) :
+		Fixture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reversed, const wchar_t* path,
+			DXGI_FORMAT colorFormat = DXGI_FORMAT_R32G32B32A32_FLOAT, bool optimized = true) :
 			context(context), vr(vr), reversed(reversed),
 			source(device, "Source"), motion(device, "Motion"), depth(device, "Depth"), mask(device, "Mask"),
-			color(device, "Color"), historyA(device, "HistoryA", true), historyB(device, "HistoryB", true)
+			color(device, "Color", colorFormat),
+			historyA(device, "HistoryA", DXGI_FORMAT_R16G16B16A16_FLOAT), historyB(device, "HistoryB", DXGI_FORMAT_R16G16B16A16_FLOAT)
 		{
 			Util::CustomInclude includes{ "package/Shaders" };
 			std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" } };
@@ -99,7 +109,8 @@ namespace
 				defines.push_back({ "REVERSE_Z", "1" });
 			defines.push_back({ nullptr, nullptr });
 			ComPtr<ID3DBlob> code, errors;
-			const auto flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3;
+			const auto flags = D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS |
+			                   (optimized ? D3DCOMPILE_OPTIMIZATION_LEVEL3 : D3DCOMPILE_SKIP_OPTIMIZATION);
 			const auto compiled = D3DCompileFromFile(path, defines.data(), &includes, "main", "ps_5_0", flags, 0, &code, &errors);
 			if (errors)
 				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
@@ -130,12 +141,12 @@ Output main(uint id : SV_VertexID) {
 			Util::SetResourceName(sampler.Get(), "WaterHistoryTest::Sampler");
 		}
 
-		void Draw(Texture& previous, Texture& next, const Pixels& colors, float coverage, float shift, bool alternating, bool menu = false, float verticalShift = 0)
+		void Draw(Texture& previous, Texture& next, const Pixels& colors, float coverage, float shift, bool alternating, bool menu = false, float verticalShift = 0, UINT parity = 0)
 		{
 			context->ClearState();
 			Pixels masks{}, velocities{}, depths{};
 			for (UINT x = 0; x < width; ++x) {
-				masks[x][2] = alternating && x % 2 ? 0.0f : 1e-4f + coverage * 9e-4f;
+				masks[x][2] = alternating && (x + parity) % 2 ? 0.0f : 1e-4f + coverage * 9e-4f;
 				velocities[x][0] = shift / width * (vr ? 2.0f : 1.0f);
 				velocities[x][1] = verticalShift;
 				depths[x][0] = reversed ? 0.0f : 1.0f;
@@ -315,6 +326,93 @@ Output main(uint id : SV_VertexID) {
 		return cases;
 	}
 
+	unsigned VerifyHistoryRangeBoundary(Fixture& fixture)
+	{
+		// History just below the encoding limit must not make a rising HDR input fall.
+		const float history[]{ .99951171875f, .99951171875f, .99951171875f, 1 };
+		fixture.context->ClearRenderTargetView(fixture.historyA.rtv.Get(), history);
+		const float black = .18f * std::exp2(-444.0f / 1023.0f * 14.0f);
+		const float maximum = .18f * std::exp2((1 - 444.0f / 1023.0f) * 14.0f) - black;
+		Pixels colors;
+		float previous = 0;
+		unsigned cases = 0;
+		for (float scale : { .9998f, .9999f, 1.0f, 1.0001f, 1.0002f, 1.01f, 2.0f }) {
+			const float current = maximum * scale;
+			colors.fill(Pixel{ current, current, current, 1 });
+			fixture.Draw(fixture.historyA, fixture.historyB, colors, 1, 0, false, true);
+			const auto actual = fixture.color.Read(fixture.context);
+			Require(std::isfinite(actual[0][0]) && actual[0][0] >= previous,
+				"Water history introduced a downward brightness jump at the log range boundary");
+			previous = actual[0][0];
+			if (scale == 2.0f)
+				Require(previous < current, "HDR input bypassed temporal filtering above the log range");
+			const auto encoded = fixture.historyB.Read(fixture.context);
+			for (const auto& pixel : encoded)
+				for (UINT c = 0; c < 3; ++c)
+					Require(pixel[c] >= 0 && pixel[c] <= pixel[3], "HDR history escaped its coverage bound");
+			++cases;
+		}
+		return cases;
+	}
+
+	unsigned VerifyConstantJoin(Fixture& fixture)
+	{
+		unsigned cases = 0;
+		const float clear[4]{};
+		// Exact packed colors make a one-step change visible beside unfiltered horizon water.
+		for (const Pixel color : { Pixel{ .4140625f, .44140625f, .484375f, 1 },
+				 Pixel{ .03125f, 1.5f, 16, 1 }, Pixel{ 8, .0625f, .25f, 1 },
+				 Pixel{ 0, 1.0f / 1048576, 1.0f / 524288, 1 } }) {
+			Pixels colors;
+			colors.fill(color);
+			for (bool menu : { false, true }) {
+				fixture.context->ClearRenderTargetView(fixture.historyA.rtv.Get(), clear);
+				for (UINT frame = 0; frame < 32; ++frame) {
+					const float coverage = std::array{ 1.0f, .5f, .01f, .0898776f, .9999f, .0001f, 0.0f, 1.0f }[frame % 8];
+					const float shift = std::array{ 0.0f, .25f, -.5f, .75f }[frame % 4];
+					auto& previous = frame % 2 ? fixture.historyB : fixture.historyA;
+					auto& next = frame % 2 ? fixture.historyA : fixture.historyB;
+					fixture.Draw(previous, next, colors, coverage, shift, true, menu, 0, frame % 2);
+					const auto actual = fixture.color.Read(fixture.context);
+					for (UINT x = frame % 2; x < width; x += 2)
+						for (UINT c = 0; c < 3; ++c)
+							if (actual[x][c] != color[c]) {
+								std::cerr << "vr=" << fixture.vr << " reversed=" << fixture.reversed << " format=" << fixture.color.format
+										  << " frame=" << frame << " coverage=" << coverage << " x=" << x << " channel=" << c
+										  << " expected=" << color[c] << " actual=" << actual[x][c] << '\n';
+								throw std::runtime_error("Water history introduced a color step at a moving horizon join");
+							}
+					++cases;
+				}
+			}
+		}
+		return cases;
+	}
+
+	unsigned VerifyStoredJoin(Fixture& fixture)
+	{
+		Pixels colors;
+		colors.fill(Pixel{ .4140625f, .44140625f, .484375f, 1 });
+		const Pixel encoded{ .52001953125f, .52685546875f, .5361328125f, 1 };
+		std::array<DirectX::PackedVector::HALF, width * 4> history{};
+		unsigned cases = 0;
+		for (bool holes : { false, true }) {
+			for (UINT x = 0; x < width; ++x)
+				for (UINT c = 0; c < 4; ++c)
+					history[x * 4 + c] = DirectX::PackedVector::XMConvertFloatToHalf(holes && x % 2 ? 0.0f : encoded[c]);
+			fixture.context->UpdateSubresource(fixture.historyA.resource.Get(), 0, nullptr, history.data(), sizeof(history), 0);
+			for (float shift : { 0.0f, .0898776f, .5f, .9101224f }) {
+				fixture.Draw(fixture.historyA, fixture.historyB, colors, 1, shift, false);
+				const auto actual = fixture.color.Read(fixture.context);
+				for (const auto& pixel : actual)
+					for (UINT c = 0; c < 3; ++c)
+						Require(pixel[c] == colors[0][c], "Stored history drift left a color step at the water join");
+				++cases;
+			}
+		}
+		return cases;
+	}
+
 	unsigned VerifyEyeFootprints(Fixture& fixture)
 	{
 		if (!fixture.vr)
@@ -354,19 +452,29 @@ Output main(uint id : SV_VertexID) {
 int wmain(int argc, wchar_t** argv)
 {
 	try {
+		const bool hardware = argc == 3 && std::wstring_view(argv[2]) == L"--hardware";
+		Require(argc <= 3 && (argc != 3 || hardware), "Expected optional shader path and --hardware");
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
-		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+		Check(D3D11CreateDevice(nullptr, hardware ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
 			D3D11_SDK_VERSION, &device, nullptr, &context));
 		unsigned cases = 0;
 		for (bool vr : { false, true })
-			for (bool reversed : { false, true }) {
-				Fixture fixture(device.Get(), context.Get(), vr, reversed, argc > 1 ? argv[1] : L"package/Shaders/ISWaterBlend.hlsl");
-				cases += Verify(fixture);
-				cases += VerifyReprojectionBounds(fixture);
-				cases += VerifyEyeFootprints(fixture);
-			}
-		std::cout << "PASS: " << cases << " production water-history cases (flat/VR, standard/reversed depth, FP16 bilinear history)\n";
+			for (bool reversed : { false, true })
+				for (bool optimized : { false, true }) {
+					Fixture fixture(device.Get(), context.Get(), vr, reversed, argc > 1 ? argv[1] : L"package/Shaders/ISWaterBlend.hlsl", DXGI_FORMAT_R32G32B32A32_FLOAT, optimized);
+					cases += Verify(fixture);
+					cases += VerifyHistoryRangeBoundary(fixture);
+					cases += VerifyReprojectionBounds(fixture);
+					cases += VerifyEyeFootprints(fixture);
+					for (const auto format : { DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT }) {
+						Fixture stored(device.Get(), context.Get(), vr, reversed, argc > 1 ? argv[1] : L"package/Shaders/ISWaterBlend.hlsl", format, optimized);
+						cases += VerifyConstantJoin(stored);
+						cases += VerifyStoredJoin(stored);
+					}
+				}
+		std::cout << "PASS: " << cases << " production water-history cases (flat/VR, standard/reversed depth, FP16 bilinear history, R11/FP16/FP32 output, Od/O3, "
+				  << (hardware ? "hardware" : "WARP") << ")\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

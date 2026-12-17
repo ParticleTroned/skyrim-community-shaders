@@ -293,6 +293,7 @@ static void CaptureFlatGameTiming(Profiler& profiler, ProfilingRenderer::Perform
 	// D3D11 timestamps cannot describe the frame-generation swap chain's D3D12 work.
 	if (globals::features::upscaling.IsFrameGenerationDx12PathActive())
 		return;
+	profiler.RequestFlatTiming();
 	if (includeSamples)
 		summary.flatSamples.assign(history->samples.begin(), history->samples.end());
 	TimingAverage gpuAverage, cpuAverage;

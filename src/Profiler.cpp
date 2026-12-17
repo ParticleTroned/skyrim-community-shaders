@@ -120,6 +120,7 @@ void Profiler::ResetFrameState(FrameQueries& frame)
 	frame.cpuTimers.clear();
 	frame.captureSessionId = 0;
 	frame.capturedCpu = false;
+	frame.capturedGpu = false;
 	frame.gpuTimingsIncomplete = false;
 	frame.timerGrowthFailed = false;
 	frame.cpuTimingsIncomplete = false;
@@ -688,7 +689,9 @@ void Profiler::ClearTimersForFeature(const std::string& featureName)
 
 void Profiler::BeginFrame()
 {
-	if (!initialized || !context || frameActive || gpuAcquisitionBlocked || !IsEnabled() || !Captures(CaptureMode::GPU))
+	const bool liveFlatTiming = flatTiming && flatTiming->liveActive && flatTiming->supported;
+	if (!initialized || !context || frameActive || gpuAcquisitionBlocked ||
+		(!(IsEnabled() && Captures(CaptureMode::GPU)) && !liveFlatTiming))
 		return;
 
 	if (!CollectResults()) {
@@ -703,6 +706,7 @@ void Profiler::BeginFrame()
 	}
 	ResetFrameState(frame);
 	frame.inFlight = true;
+	frame.capturedGpu = Captures(CaptureMode::GPU);
 	if (activeCaptureSessionId == boundedCapture.sessionId && activeCaptureSessionId != 0 &&
 		boundedCapture.state == CaptureSessionState::Running &&
 		boundedCapture.submittedFrames < boundedCapture.requestedFrames) {
@@ -1235,19 +1239,40 @@ double Profiler::ReadFlatClockMs() const
 	           0.0;
 }
 
+void Profiler::RequestFlatTiming()
+{
+	if (flatTiming && initialized)
+		flatTiming->requested = true;
+}
+
 bool Profiler::BeginFlatPresent(uint32_t a_frameCount, UINT a_flags, bool a_supported)
 {
 	if (!flatTiming || !initialized || !context || flatTiming->presentPending || (a_flags & DXGI_PRESENT_TEST) != 0)
 		return false;
 
 	auto& timing = *flatTiming;
+	const bool wasLive = timing.liveActive;
+	timing.liveActive = std::exchange(timing.requested, false) && a_supported;
+	timing.pendingEnabled = timing.liveActive || IsEnabled() || (IsUserEnabled() && captureRequested.load(std::memory_order_acquire) != 0);
+	if (wasLive && !timing.pendingEnabled) {
+		// Close the current interval normally, but idle counters must not poll old queries.
+		for (uint32_t i = 0; i < kFrameLatency; ++i) {
+			auto& frame = frames[i];
+			if (frame.capturedGpu || frame.capturedCpu)
+				continue;
+			if (frameActive && i == writeFrame)
+				discardActiveFrame = true;
+			else
+				ResetFrameState(frame);
+		}
+	}
 	timing.supported = a_supported;
 	timing.presentPending = true;
-	timing.presentStartMs = IsUserEnabled() ? ReadFlatClockMs() : 0.0;
+	timing.presentStartMs = timing.pendingEnabled ? ReadFlatClockMs() : 0.0;
 	timing.pending = {};
 	timing.pending.frame = a_frameCount;
 	const double cpuMs = timing.presentStartMs - timing.cpuBeginMs;
-	timing.pending.hasCpu = IsUserEnabled() && timing.cpuBeginMs > 0.0 && Util::FlatFrameTiming::IsValid(cpuMs);
+	timing.pending.hasCpu = timing.pendingEnabled && timing.cpuBeginMs > 0.0 && Util::FlatFrameTiming::IsValid(cpuMs);
 	timing.pending.cpuMs = timing.pending.hasCpu ? static_cast<float>(cpuMs) : 0.0f;
 	timing.pendingSlot = writeFrame;
 	timing.pendingEpoch = timing.history.epoch;
@@ -1266,7 +1291,7 @@ void Profiler::CompleteFlatPresent(HRESULT a_result)
 		return;
 
 	auto& timing = *flatTiming;
-	const bool accepted = timing.supported && IsUserEnabled() && a_result == S_OK &&
+	const bool accepted = timing.supported && timing.pendingEnabled && a_result == S_OK &&
 	                      timing.pendingEpoch == timing.history.epoch;
 	const auto id = timing.history.Complete(timing.pending, timing.presentStartMs, accepted);
 	if (frameObserver) {
@@ -1279,7 +1304,7 @@ void Profiler::CompleteFlatPresent(HRESULT a_result)
 		frames[timing.pendingSlot].flatPresentId = id;
 	timing.presentPending = false;
 	timing.cpuBeginMs = 0.0;
-	if (!IsEnabled() || !timing.supported)
+	if ((!IsEnabled() && !timing.liveActive) || !timing.supported)
 		return;
 
 	BeginFrame();
@@ -1396,13 +1421,44 @@ bool Profiler::CollectResults()
 		if (disjointResult == S_FALSE)
 			return false;
 	}
+	float flatGpuMs = 0.0f;
+	if (flatTiming && frame.flatPresentId != 0 && frame.wholeFrameStarted) {
+		if (disjointResult == S_OK && !disjointData.Disjoint && disjointData.Frequency > 0) {
+			UINT64 begin = 0;
+			UINT64 end = 0;
+			const HRESULT beginResult = context->GetData(frame.wholeFrameBegin.get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+			const HRESULT endResult = context->GetData(frame.wholeFrameEnd.get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
+			if (beginResult == S_FALSE || endResult == S_FALSE)
+				return false;
+			if (beginResult == S_OK && endResult == S_OK && end >= begin)
+				flatGpuMs = static_cast<float>(static_cast<double>(end - begin) * 1000.0 / static_cast<double>(disjointData.Frequency));
+		}
+		flatTiming->history.Resolve(frame.flatPresentId, flatGpuMs);
+		if (frameObserver) {
+			const auto& samples = flatTiming->history.samples;
+			const auto found = std::ranges::find(samples, frame.flatPresentId, &Util::FlatFrameTiming::Sample::presentId);
+			if (found != samples.end())
+				frameObserver->FlatTiming(*found, flatTiming->history.epoch, true, true);
+		}
+		frame.flatPresentId = 0;
+	}
+	// Whole-frame readers neither publish pass totals nor age the retained pass histories.
+	if (!frame.capturedGpu && !frame.capturedCpu && frame.cpuTimers.empty()) {
+		ResetFrameState(frame);
+		return true;
+	}
+	return CollectPassResults(frame, disjointData, disjointResult);
+}
+
+// Whole-frame-only reads must not reserve the pass collector's large stack buffers.
+__declspec(noinline) bool Profiler::CollectPassResults(FrameQueries& frame, const D3D11_QUERY_DATA_TIMESTAMP_DISJOINT& disjointData, HRESULT disjointResult)
+{
 	std::unordered_map<std::string, ActiveTimerData> activeTimers;
 	float activeTotalMs = 0.0f;
 	float activeCpuTotalMs = 0.0f;
 	bool gpuFrameResolved = false;
-	bool gpuCaptureValid = !frame.gpuTimingsIncomplete && frame.inFlight;
+	bool gpuCaptureValid = !frame.gpuTimingsIncomplete && frame.inFlight && frame.capturedGpu;
 	bool cpuCaptureValid = frame.capturedCpu && !frame.cpuTimingsIncomplete;
-	float flatGpuMs = 0.0f;
 	const bool hadCpuTimers = !frame.cpuTimers.empty();
 
 	if (frame.inFlight) {
@@ -1421,16 +1477,6 @@ bool Profiler::CollectResults()
 			detailIntervals[i].parent = frame.detailTimers[i].parentSlot;
 		if (disjointResult == S_OK && !disjointData.Disjoint && disjointData.Frequency > 0) {
 			const double ticksToMs = 1000.0 / static_cast<double>(disjointData.Frequency);
-			if (flatTiming && frame.flatPresentId != 0 && frame.wholeFrameStarted) {
-				UINT64 begin = 0;
-				UINT64 end = 0;
-				const HRESULT beginResult = context->GetData(frame.wholeFrameBegin.get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-				const HRESULT endResult = context->GetData(frame.wholeFrameEnd.get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH);
-				if (beginResult == S_FALSE || endResult == S_FALSE)
-					return false;
-				if (beginResult == S_OK && endResult == S_OK && end >= begin)
-					flatGpuMs = static_cast<float>(static_cast<double>(end - begin) * ticksToMs);
-			}
 			const auto readTimers = [&](const auto& timers, auto& timings, auto& reasons) {
 				for (size_t i = 0; i < timings.size(); ++i) {
 					const auto& timer = timers[i];
@@ -1455,7 +1501,7 @@ bool Profiler::CollectResults()
 				return false;
 			if (frame.renderTargets.tracked && !renderTargetStats.ResolveFrame(frame.renderTargets, context, disjointData.Frequency, true))
 				return false;
-			gpuFrameResolved = true;
+			gpuFrameResolved = frame.capturedGpu;
 		} else {
 			if (frame.renderTargets.tracked)
 				renderTargetStats.ResolveFrame(frame.renderTargets, context, 0, false);
@@ -1559,16 +1605,6 @@ bool Profiler::CollectResults()
 	if (cpuCycleResolved || gpuFrameResolved)
 		RetireStaleTimers();
 
-	if (flatTiming && frame.flatPresentId != 0) {
-		flatTiming->history.Resolve(frame.flatPresentId, flatGpuMs);
-		if (frameObserver) {
-			const auto& samples = flatTiming->history.samples;
-			const auto found = std::ranges::find(samples, frame.flatPresentId, &Util::FlatFrameTiming::Sample::presentId);
-			if (found != samples.end())
-				frameObserver->FlatTiming(*found, flatTiming->history.epoch, true, true);
-		}
-		frame.flatPresentId = 0;
-	}
 	frame.cpuTimers.clear();
 	CancelFrameCaptures(frame, "capture_reset");
 	frame.activeCount = 0;

@@ -94,6 +94,7 @@ struct ID3D11DeviceContext
 	UINT64 clock = 0;
 	UINT writes = 0;
 	UINT reads = 0;
+	UINT flushingReads = 0;
 	UINT activeDisjointQueries = 0;
 	void Begin(ID3D11Query* query)
 	{
@@ -112,11 +113,12 @@ struct ID3D11DeviceContext
 		if (query->type == D3D11_QUERY_TIMESTAMP_DISJOINT)
 			--activeDisjointQueries;
 	}
-	HRESULT GetData(ID3D11Query* query, void* output, UINT outputSize, UINT)
+	HRESULT GetData(ID3D11Query* query, void* output, UINT outputSize, UINT flags)
 	{
 		if (!query)
 			throw std::runtime_error("GetData received a missing query");
 		++reads;
+		flushingReads += flags != D3D11_ASYNC_GETDATA_DONOTFLUSH;
 		if (pending)
 			return S_FALSE;
 		if (failed || (timestampsFailed && query->type == D3D11_QUERY_TIMESTAMP))

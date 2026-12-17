@@ -112,8 +112,11 @@ Reopening starts fresh history. The performance
 status `metricDefinitions.source` and trace `timingSource` distinguish
 `opencomposite_application`, `steamvr` and flat timings; OpenComposite's
 completion lag is asynchronous, and its timestamps use the steady clock.
-SE/AE CPU and GPU values require active profiling and are
-unavailable with D3D12 frame generation; missing values display `--`.
+SE/AE readers activate CSX's QPC render-to-present CPU counter and
+asynchronous D3D11 whole-frame GPU timestamps without enabling pass profiling.
+They share the existing query ring with explicit profiler captures and stop
+when no reader or capture remains. These values are unavailable with D3D12
+frame generation; missing values display `--`.
 Closing the menu or leaving the header out of view stops its polling. Measurements
 started separately retain their existing lifetime.
 

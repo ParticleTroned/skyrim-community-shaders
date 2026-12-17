@@ -1043,6 +1043,45 @@ namespace
 			"pending GPU poll allocated result storage before readiness");
 	}
 
+	void FlatCountersStayLightweight()
+	{
+		Fixture f;
+		f.profiler.Initialize(&f.device, &f.context, true);
+		f.profiler.SetUserEnabled(false);
+		globals::profiler = &f.profiler;
+		const auto present = [&](uint32_t frame) {
+			for (unsigned reader = 0; reader < 4; ++reader)
+				f.profiler.RequestFlatTiming();
+			CheckInactiveTerrain(f);
+			Check(f.profiler.BeginFlatPresent(frame, 0), "live timing did not own Present");
+			f.profiler.CompleteFlatPresent(S_OK);
+		};
+		for (uint32_t frame = 0; frame < 128; ++frame)
+			present(frame);
+		const auto beforeAllocations = allocations.load();
+		const auto beforeQueries = f.device.queryCreations;
+		const auto beforeClock = profilerTestClock;
+		const auto beforeReads = f.context.reads;
+		const auto beforeWrites = f.context.writes;
+		for (uint32_t frame = 128; frame < 1128; ++frame)
+			present(frame);
+		Check(allocations.load() == beforeAllocations, "warm whole-frame counters allocated pass bookkeeping");
+		Check(f.device.queryCreations == beforeQueries && f.profiler.GetAcquiredSlots() == 0 && !f.context.flushingReads &&
+				  f.context.reads - beforeReads == 3000 && f.context.writes - beforeWrites == 4000 &&
+				  profilerTestClock - beforeClock == 2000,
+			"whole-frame counters exceeded two clock reads and one nonblocking query interval per frame");
+		Check(!f.profiler.IsUserEnabled() && !f.profiler.IsEnabled() && !f.profiler.GetGpuCaptureEpoch() &&
+				  !f.profiler.HasFrameObserver() && !f.profiler.HasDrawObservers() && !f.profiler.IsRenderTargetCaptureActive(),
+			"whole-frame counters enabled a pass, recording, external GPU or draw capture");
+		Check(!CSX::ProfilerRecording::CullingDetail::Enabled() && !CSX::ProfilerRecording::GrassUploadDetail::Enabled() &&
+				  !CSX::ProfilerRecording::RuntimeDetail::Enabled(),
+			"whole-frame counters enabled diagnostic capture");
+		Check(f.profiler.GetResults().empty() && f.profiler.GetImmediateCpuResults().empty(),
+			"whole-frame counters published pass data");
+		globals::profiler = nullptr;
+		f.profiler.Release();
+	}
+
 	void DisableCaptureTransitions()
 	{
 		for (bool flat : { false, true }) {
@@ -1351,6 +1390,7 @@ namespace
 int main()
 {
 	try {
+		FlatCountersStayLightweight();
 		DisableCaptureTransitions();
 		PendingGpuPollDoesNotAllocate();
 		DisablePendingGpuCapture();

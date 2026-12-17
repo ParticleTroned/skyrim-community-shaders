@@ -268,6 +268,8 @@ public:
 	bool BeginFlatPresent(uint32_t frameCount, UINT flags, bool supported = true);
 	/** @brief Accepts or rejects that Present, then starts the next flat frame. */
 	void CompleteFlatPresent(HRESULT result);
+	/** Render-thread demand for whole-frame counters until the next Present, without pass capture. */
+	void RequestFlatTiming();
 	/** @brief Null on VR; flat history retains source IDs while GPU queries are pending. */
 	const Util::FlatFrameTiming::History* GetFlatTiming() const { return flatTiming ? &flatTiming->history : nullptr; }
 
@@ -382,6 +384,7 @@ private:
 		uint32_t capturedFrame = 0;
 		uint64_t captureSessionId = 0;
 		bool capturedCpu = false;
+		bool capturedGpu = false;
 		bool gpuTimingsIncomplete = false;
 		bool timerGrowthFailed = false;
 		bool cpuTimingsIncomplete = false;
@@ -413,8 +416,11 @@ private:
 		uint32_t pendingSlot = 0;
 		uint64_t pendingEpoch = 0;
 		bool presentPending = false;
+		bool pendingEnabled = false;
 		bool hasQuerySlot = false;
 		bool supported = true;
+		bool requested = false;
+		bool liveActive = false;
 	};
 	std::unique_ptr<FlatTiming> flatTiming;
 	uint64_t flatSourceEpoch = 0;
@@ -545,6 +551,7 @@ private:
 	void ClearImmediateCpuResults();
 
 	bool CollectResults();
+	bool CollectPassResults(FrameQueries& frame, const D3D11_QUERY_DATA_TIMESTAMP_DISJOINT& disjointData, HRESULT disjointResult);
 	PassTimingHandle ClaimCapture(const PassTimingHandle& capture, bool detailOnly) noexcept;
 	static void InvalidateCapture(const PassTimingHandle& capture, const char* reason) noexcept;
 	static void CompleteCapturedCpu(FrameQueries::TimerPair& timer) noexcept;

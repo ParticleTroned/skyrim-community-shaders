@@ -273,6 +273,118 @@ namespace
 		Check(f.context.activeDisjointQueries == 0, "release left a whole-frame disjoint interval open");
 	}
 
+	void LiveCountersWithoutPassCapture()
+	{
+		for (const bool preference : { false, true }) {
+			Fixture f;
+			f.profiler.SetUserEnabled(preference);
+			const auto present = [&](uint32_t frame, bool visible = true, bool supported = true) {
+				if (visible)
+					f.profiler.RequestFlatTiming();
+				profilerTestClock += 4;
+				f.context.clock += 6;
+				Check(f.profiler.BeginFlatPresent(frame, 0, supported), "live Present was not acquired");
+				profilerTestClock += 20;
+				f.profiler.CompleteFlatPresent(S_OK);
+			};
+			for (uint32_t frame = 0; frame < 20; ++frame) {
+				present(frame);
+				Check(f.profiler.IsUserEnabled() == preference && !f.profiler.IsEnabled() && !f.profiler.GetGpuCaptureEpoch(),
+					"live counters enabled pass or external GPU capture");
+				Check(!f.profiler.BeginPass("Flat::Hidden", false) && !f.profiler.BeginCpuPass("Flat::Hidden"),
+					"live counters admitted pass profiling");
+			}
+			bool measured = false;
+			for (const auto& sample : f.profiler.GetFlatTiming()->samples) {
+				if (!sample.hasGpu)
+					continue;
+				measured = true;
+				Check(sample.hasCpu && sample.cpuMs == 5 && sample.gpuMs == 7,
+					"live counters changed native CPU/GPU timing boundaries");
+			}
+			Check(measured && f.profiler.GetResults().empty() && f.profiler.GetCpuPublicationCount() == 0,
+				"live counters failed to measure independently of pass results");
+			const auto epoch = f.profiler.GetFlatTiming()->epoch;
+			const auto reads = f.context.reads;
+			f.context.pending = true;
+			present(20, false);
+			Check(f.context.activeDisjointQueries == 0 && f.context.reads == reads && f.profiler.GetFlatTiming()->samples.empty(),
+				"hidden counters polled pending queries or retained timing");
+			const auto writes = f.context.writes;
+			const auto clock = profilerTestClock;
+			for (uint32_t frame = 21; frame < 30; ++frame) {
+				f.profiler.BeginFlatPresent(frame, 0);
+				f.profiler.CompleteFlatPresent(S_OK);
+			}
+			Check(f.context.reads == reads && f.context.writes == writes && profilerTestClock == clock,
+				"idle live counters touched GPU queries or the CPU clock");
+			f.context.pending = false;
+			present(30);
+			Check(!f.profiler.GetFlatTiming()->samples.back().hasCpu && f.profiler.GetFlatTiming()->epoch > epoch,
+				"reopened counters bridged hidden time");
+			for (uint32_t frame = 31; frame < 42; ++frame)
+				present(frame);
+			Check(std::ranges::any_of(f.profiler.GetFlatTiming()->samples, [](const auto& s) { return s.hasCpu && s.hasGpu; }),
+				"live counters did not resume");
+			present(42, true, false);
+			Check(f.profiler.GetFlatTiming()->samples.empty() && f.context.activeDisjointQueries == 0,
+				"D3D12 presentation retained D3D11 timing");
+			f.profiler.Release();
+		}
+	}
+
+	void LiveCountersPreservePassHistory()
+	{
+		Fixture f;
+		f.Present(0);
+		for (uint32_t frame = 1; frame < 16; ++frame) {
+			Check(f.profiler.BeginPass("Flat::Pass", false), "pass capture refused");
+			f.profiler.EndPass(false);
+			f.Present(frame);
+		}
+		f.profiler.SetUserEnabled(false);
+		const auto history = f.profiler.GetResults();
+		Check(history.size() == 1, "pass history was not established");
+		std::array<float, Profiler::kHistorySize> gpuHistory;
+		std::copy_n(history.front().historyBuffer, gpuHistory.size(), gpuHistory.begin());
+		const auto epoch = f.profiler.GetHistoryEpoch();
+		for (uint32_t frame = 16; frame < 100; ++frame) {
+			f.profiler.RequestFlatTiming();
+			f.profiler.BeginFlatPresent(frame, 0);
+			f.profiler.CompleteFlatPresent(S_OK);
+		}
+		Check(f.profiler.GetResults().size() == 1 &&
+				  std::equal(gpuHistory.begin(), gpuHistory.end(), f.profiler.GetResults().front().historyBuffer) &&
+				  f.profiler.GetResults().front().historyCount == history.front().historyCount &&
+				  f.profiler.GetHistoryEpoch() == epoch,
+			"live counters aged or overwrote retained pass history");
+		f.profiler.SetUserEnabled(true);
+		for (uint32_t frame = 100; frame < 120; ++frame) {
+			if (frame > 100)
+				f.profiler.RequestFlatTiming();
+			f.profiler.RequestCapture(Profiler::CaptureMode::CPU);
+			f.profiler.BeginFlatPresent(frame, 0);
+			f.profiler.CompleteFlatPresent(S_OK);
+			Check(f.profiler.BeginCpuPass("Flat::CPU"), "live counters blocked CPU-only capture");
+			f.profiler.EndCpuPass();
+		}
+		const auto& samples = f.profiler.GetFlatTiming()->samples;
+		const auto handoff = std::ranges::find(samples, 100u, &Util::FlatFrameTiming::Sample::frame);
+		Check(handoff != samples.end() && handoff->resolved && handoff->hasGpu,
+			"handoff from live counters to an explicit capture stranded a GPU sample");
+		Check(std::equal(gpuHistory.begin(), gpuHistory.end(), f.profiler.GetResults().front().historyBuffer) &&
+				  f.profiler.GetResults().front().historyCount == history.front().historyCount &&
+				  !f.profiler.GetImmediateCpuResults().empty() &&
+				  std::ranges::any_of(f.profiler.GetFlatTiming()->samples, [](const auto& s) { return s.hasCpu && s.hasGpu; }),
+			"CPU-only capture with live counters changed GPU pass history or lost whole-frame timing");
+		uint64_t session = 0;
+		Check(f.profiler.StartBoundedCapture(8, false, session), "live counters blocked explicit capture");
+		for (uint32_t frame = 120; frame < 140; ++frame)
+			f.Present(frame);
+		Check(f.profiler.GetBoundedCaptureProgress().state == Profiler::CaptureSessionState::Completed,
+			"explicit capture did not complete after live counters");
+	}
+
 	void AcceptedPresentCadence()
 	{
 		Util::FlatFrameTiming::History history;
@@ -348,6 +460,8 @@ int main()
 		PendingAndFailure();
 		LateReadinessWaitsForNextPresent();
 		ResetAndDisable();
+		LiveCountersWithoutPassCapture();
+		LiveCountersPreservePassHistory();
 		SharedPassRingAndUnsupportedPath();
 		AcceptedPresentCadence();
 		MeasurementAssociation();

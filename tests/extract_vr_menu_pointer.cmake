@@ -26,7 +26,7 @@ extract_between(
 )
 extract_between(
     "${_upscaling}"
-    "bool IsVRMenuPointerVisible("
+    "bool IsVRMenuPointerBranchValid("
     "\n}\n\nbool Upscaling::TryCaptureVRMenuPointerDraw("
     "vr_menu_pointer_visibility_under_test.h"
 )

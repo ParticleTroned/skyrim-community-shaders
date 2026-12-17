@@ -16089,13 +16089,16 @@ bool Upscaling::CaptureVRMenuPointerOverlay(ID3D11DeviceContext* a_context, UINT
 
 namespace
 {
-	bool IsVRMenuPointerVisible(const RE::NiAVObject* a_pointer)
+	bool IsVRMenuPointerBranchValid(const RE::NiAVObject* a_pointer, const RE::NiAVObject* a_playerWorld, bool a_requireVisible)
 	{
-		// A hidden ancestor must hide the final overlay too, including during menu closure.
+		if (!a_playerWorld)
+			return false;
+		// Map presents the pointer independently of hidden world ancestors.
+		// The pointer's own branch must reach its owning root.
 		for (uint32_t depth = 0; a_pointer && depth < 128; ++depth, a_pointer = a_pointer->parent) {
-			if (a_pointer->GetAppCulled())
+			if (a_requireVisible && a_pointer->GetAppCulled())
 				return false;
-			if (!a_pointer->parent)
+			if (a_pointer == a_playerWorld)
 				return true;
 		}
 		return false;
@@ -16123,7 +16126,7 @@ bool Upscaling::TryCaptureVRMenuPointerDraw(ID3D11DeviceContext* a_context, UINT
 	const uint32_t frame = globals::state->frameCount;
 	if (upscaling.vrMenuPointerPresentationFrame == frame)
 		return false;
-	if (!IsVRMenuPointerVisible(nodes->UIPointerGeo.get())) {
+	if (!IsVRMenuPointerBranchValid(nodes->UIPointerGeo.get(), nodes->PlayerWorldNode.get(), true)) {
 		upscaling.vrMenuPointerOverlay.Invalidate(frame, upscaling.GetActiveVRRenderScaleContractGeneration());
 		return false;
 	}
@@ -16150,7 +16153,8 @@ ID3D11ShaderResourceView* Upscaling::GetCurrentVRMenuPointerOverlay(uint32_t a_f
 	if (!nodes || nodes->UIPointerGeo.get() != vrMenuPointerGeometry ||
 		globals::features::vr.ShouldSuppressNativeMenuPointer(nodes->UIPointerGeo.get()))
 		return nullptr;
-	vrMenuPointerPresentationVisible = IsVRMenuPointerVisible(nodes->UIPointerGeo.get());
+	// Native pointer hiding is draw-scoped; the current-frame capture owns visibility.
+	vrMenuPointerPresentationVisible = IsVRMenuPointerBranchValid(nodes->UIPointerGeo.get(), nodes->PlayerWorldNode.get(), false);
 	return vrMenuPointerPresentationVisible ? layer : nullptr;
 }
 

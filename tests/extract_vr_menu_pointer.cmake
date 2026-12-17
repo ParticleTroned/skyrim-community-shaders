@@ -36,3 +36,13 @@ extract_between(
     "bool Upscaling::ShouldTraceVRMenuBridgeDrawOperation("
     "vr_menu_pointer_presentation_under_test.h"
 )
+
+extract_between(
+    "${_upscaling}"
+    "ExtendVRMenuBridgeTraceTail(kVRObservedMenuPresentationTailFrames);"
+    "\n\tRecordVRMenuPresentationTraceLayerStage("
+    "vr_menu_bridge_sampling_under_test.h"
+)
+
+extract_between("${_upscaling}" "\ttemplate <class Fn>\n\tstruct ScopeExit" "\tconstexpr float kPeripheryTAAOuterScaleMin" "vr_menu_bridge_scope_exit.h")
+extract_between("${_upscaling}" "bool Upscaling::DrawVRMenuBridgeIntoFinalCompositeLayer(" "bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(" "vr_menu_bridge_draw_under_test.h")

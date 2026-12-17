@@ -5,6 +5,9 @@ set(_pointer_test_headers
     "${_pointer_test_dir}/vr_menu_pointer_visibility_under_test.h"
     "${_pointer_test_dir}/vr_menu_pointer_presentation_under_test.h"
     "${_pointer_test_dir}/vr_native_pointer_suppression_under_test.h"
+    "${_pointer_test_dir}/vr_menu_bridge_sampling_under_test.h"
+    "${_pointer_test_dir}/vr_menu_bridge_scope_exit.h"
+    "${_pointer_test_dir}/vr_menu_bridge_draw_under_test.h"
 )
 add_custom_command(
     OUTPUT ${_pointer_test_headers}
@@ -51,7 +54,13 @@ target_link_libraries(
 )
 set_tests_properties(VRMenuPointerCapture PROPERTIES TIMEOUT 30)
 
-add_d3d_shader_test(vr_menu_source_mipmaps_test VRMenuSourceMipmaps tests/vr_menu_source_mipmaps_test.cpp)
-target_sources(vr_menu_source_mipmaps_test PRIVATE src/Features/Upscaling/VRMenuSourceMipmaps.cpp)
-target_compile_definitions(vr_menu_source_mipmaps_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-target_link_libraries(vr_menu_source_mipmaps_test PRIVATE runtimeobject.lib)
+add_d3d_shader_test(vr_menu_bridge_sampling_test VRMenuBridgeSampling tests/vr_menu_bridge_sampling_test.cpp)
+target_sources(vr_menu_bridge_sampling_test PRIVATE
+    "${_pointer_test_dir}/vr_menu_bridge_sampling_under_test.h"
+    "${_pointer_test_dir}/vr_menu_bridge_scope_exit.h"
+    "${_pointer_test_dir}/vr_menu_bridge_draw_under_test.h"
+)
+target_include_directories(vr_menu_bridge_sampling_test PRIVATE "${_pointer_test_dir}")
+target_compile_definitions(vr_menu_bridge_sampling_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(vr_menu_bridge_sampling_test PRIVATE runtimeobject.lib)
+set_tests_properties(VRMenuBridgeSampling PROPERTIES TIMEOUT 30)

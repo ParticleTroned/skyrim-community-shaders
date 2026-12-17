@@ -15431,8 +15431,6 @@ void Upscaling::VRMapMenuPostDisplayHook::thunk(RE::MapMenu* a_menu)
 
 void Upscaling::ResetVRMenuFinalCompositeLayer()
 {
-	vrProjectedMenuMipmaps.Reset();
-	vrProjectedMenuMipFailureLogged = false;
 	vrMenuPointerOverlay.Reset();
 	vrMenuPointerOverlayPS.Reset();
 	vrMenuPointerCompositePS.Reset();
@@ -15983,31 +15981,8 @@ bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(
 	}
 	ExtendVRMenuBridgeTraceTail(kVRObservedMenuPresentationTailFrames);
 
-	bool menuSourceReplaced = false;
-	if (menuSourceMatch.target == RE::RENDER_TARGETS::kPROJECTEDMENU) {
-		CS_GPU_PASS("Upscaling::VRProjectedMenuMipmaps");
-		ID3D11ShaderResourceView* sampledMenu = originalMenuSource.get();
-		const auto result = vrProjectedMenuMipmaps.Prepare(a_context, sampledMenu, sampledMenu);
-		if (FAILED(result)) {
-			if (MarkSubmitStageDeviceLostIfDeviceRemoved("projected menu mipmap preparation"))
-				return decide("menu-mipmap-device-lost", false);
-			if (!vrProjectedMenuMipFailureLogged)
-				logger::warn("[VRMenuComposite] Projected menu mipmaps unavailable (0x{:08X}); retaining native sampling", static_cast<uint32_t>(result));
-			vrProjectedMenuMipFailureLogged = true;
-		} else {
-			vrProjectedMenuMipFailureLogged = false;
-		}
-		if (result == S_OK) {
-			a_context->PSSetShaderResources(0, 1, &sampledMenu);
-			menuSourceReplaced = true;
-		}
-	}
-	auto restoreMenuSource = ScopeExit([&]() {
-		if (menuSourceReplaced) {
-			auto* source = originalMenuSource.get();
-			a_context->PSSetShaderResources(0, 1, &source);
-		}
-	});
+	// Keep the producer's texture view and sampler together so replay preserves
+	// the native menu's LOD selection and alpha coverage.
 	const bool liveLayerDrawn = DrawVRMenuBridgeIntoFinalCompositeLayer(
 		a_context,
 		destination.format,

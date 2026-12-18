@@ -553,6 +553,7 @@ private:
 	bool CollectResults();
 	bool CollectPassResults(FrameQueries& frame, const D3D11_QUERY_DATA_TIMESTAMP_DISJOINT& disjointData, HRESULT disjointResult);
 	PassTimingHandle ClaimCapture(const PassTimingHandle& capture, bool detailOnly) noexcept;
+	void IssueTimestamp(ID3D11Query* query, const FrameQueries::TimerPair& timer, bool opening) noexcept;
 	static void InvalidateCapture(const PassTimingHandle& capture, const char* reason) noexcept;
 	static void CompleteCapturedCpu(FrameQueries::TimerPair& timer) noexcept;
 	static void CompleteCapturedGpu(FrameQueries::TimerPair& timer, double inclusiveMs, double selfMs, const char* failure) noexcept;

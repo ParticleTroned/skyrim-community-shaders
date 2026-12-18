@@ -4,7 +4,7 @@ add_controller_test(
     tests/profiler_capture_test.cpp
 )
 target_sources(profiler_capture_test PRIVATE src/Profiler.cpp src/RenderTargetStats.cpp)
-target_link_libraries(profiler_capture_test PRIVATE spdlog::spdlog)
+target_link_libraries(profiler_capture_test PRIVATE spdlog::spdlog nlohmann_json::nlohmann_json)
 set(_gpu_pass_test_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/gpu-pass-test")
 set(_gpu_pass_test_headers
     "${_gpu_pass_test_dir}/gpu_pass_under_test.h"

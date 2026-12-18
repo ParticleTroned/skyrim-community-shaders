@@ -37,6 +37,8 @@ struct LARGE_INTEGER
 };
 inline std::int64_t profilerTestClock = 0;
 inline std::int64_t profilerTestFrequency = 1000;
+inline std::atomic_uint64_t profilerTestCounterCalls = 0;
+inline bool profilerTestCounterFails = false;
 inline bool QueryPerformanceFrequency(LARGE_INTEGER* value)
 {
 	value->QuadPart = profilerTestFrequency;
@@ -44,8 +46,9 @@ inline bool QueryPerformanceFrequency(LARGE_INTEGER* value)
 }
 inline bool QueryPerformanceCounter(LARGE_INTEGER* value)
 {
+	++profilerTestCounterCalls;
 	value->QuadPart = std::atomic_ref(profilerTestClock).fetch_add(1) + 1;
-	return true;
+	return !profilerTestCounterFails;
 }
 inline std::uint32_t GetCurrentThreadId()
 {
@@ -96,6 +99,7 @@ struct ID3D11DeviceContext
 	UINT reads = 0;
 	UINT flushingReads = 0;
 	UINT activeDisjointQueries = 0;
+	std::int64_t timestampIssueDelayTicks = 0;
 	void Begin(ID3D11Query* query)
 	{
 		if (!query)
@@ -110,6 +114,8 @@ struct ID3D11DeviceContext
 			throw std::runtime_error("End received a missing query");
 		++writes;
 		query->timestamp = ++clock;
+		if (query->type == D3D11_QUERY_TIMESTAMP)
+			std::atomic_ref(profilerTestClock).fetch_add(timestampIssueDelayTicks);
 		if (query->type == D3D11_QUERY_TIMESTAMP_DISJOINT)
 			--activeDisjointQueries;
 	}

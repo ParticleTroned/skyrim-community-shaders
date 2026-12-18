@@ -59,6 +59,9 @@ namespace
 			frame["skylightingDetail"] = { { "captures", Json::array({ { { "decision", "selected" }, { "captureKind", "directional_sky" }, { "completed", true },
 															 { "conditions", { { "cellMoved", true }, { "refreshRequested", false }, { "occlusionCadenceDue", true } } }, { "stages", { { "Projection", timing }, { "MaskRender", timing }, { "Restore", timing } } } } }) },
 				{ "omittedCaptures", 0 }, { "allocationFailures", 0 } };
+			frame["cubemapDetail"]["captures"][0]["timing"]["timestampIssueCpu"] = {
+				{ "state", "ready" }, { "reason", "sample_ready" }, { "beginMs", 3.125 }, { "endMs", 4.25 }, { "totalMs", 7.375 }
+			};
 		}
 		if (frame.contains("skylightingDetail"))
 			frame["skylightingDetail"]["captures"][0]["setupCpu"] = { { "elapsedMs", 2.75 }, { "collectionComplete", true }, { "unattributedMs", 0.25 },
@@ -113,6 +116,14 @@ namespace
 		Check(model.incidents.size() == 1 && model.incidents[0].worst[0]->ms < 1000,
 			"worker duration entered frame detection or totals");
 		const auto html = Html(model);
+		Check(html.find("GPU timestamp issue CPU: begin 3.125 ms; end 4.250 ms; total 7.375 ms") != std::string::npos,
+			"report hid timestamp API delays");
+		auto legacy = model;
+		for (auto& incident : legacy.incidents)
+			for (auto& detail : incident.details)
+				for (auto& capture : detail["cubemapDetail"]["captures"])
+					capture["timing"].erase("timestampIssueCpu");
+		Check(Html(legacy).find("GPU timestamp issue CPU: begin Unavailable") != std::string::npos, "legacy report invented timestamp cost");
 		Check(html.find("Overlapping incident windows: 1") != std::string::npos && html.find("inputsOmitted") != std::string::npos,
 			"worker correlation or bounded metadata gaps missing");
 	}

@@ -44,6 +44,11 @@ namespace Util
 		float cpuSelfMs = 0.0f;
 		float gpuInclusiveMs = 0.0f;
 		float gpuSelfMs = 0.0f;
+		bool timestampIssueRequested = false;
+		PassTimingState timestampIssueState = PassTimingState::Unavailable;
+		const char* timestampIssueReason = "not_requested";
+		float timestampBeginCpuMs = 0.0f;
+		float timestampEndCpuMs = 0.0f;
 		uint32_t capturedFrame = std::numeric_limits<uint32_t>::max();
 		bool detailOnly = false;
 	};
@@ -52,12 +57,18 @@ namespace Util
 	class PassTimingCapture
 	{
 	public:
-		PassTimingCapture() noexcept
+		/** Opt in only for retained scopes whose timestamp submission cost needs investigation. */
+		explicit PassTimingCapture(bool measureTimestampIssue = false) noexcept : measureTimestampIssue(measureTimestampIssue)
 		{
 			snapshot.captureId = captureId;
+			snapshot.timestampIssueRequested = measureTimestampIssue;
+			if (measureTimestampIssue)
+				snapshot.timestampIssueReason = "scope_not_entered";
 			if (!captureId) {
 				snapshot.cpuState = snapshot.gpuState = PassTimingState::Failed;
 				snapshot.cpuReason = snapshot.gpuReason = "capture_identity_exhausted";
+				snapshot.timestampIssueState = PassTimingState::Failed;
+				snapshot.timestampIssueReason = "capture_identity_exhausted";
 			}
 		}
 
@@ -73,6 +84,9 @@ namespace Util
 			failed.captureId = captureId;
 			failed.cpuState = failed.gpuState = PassTimingState::Failed;
 			failed.cpuReason = failed.gpuReason = "timing_capture_failed";
+			failed.timestampIssueRequested = measureTimestampIssue;
+			failed.timestampIssueState = PassTimingState::Failed;
+			failed.timestampIssueReason = "timing_capture_failed";
 			return failed;
 		}
 
@@ -98,6 +112,10 @@ namespace Util
 			}
 		}
 		const uint64_t captureId = AllocateId();
+		const bool measureTimestampIssue;
+		// Only the profiler owner writes scratch values; readers use the locked snapshot.
+		float timestampBeginCpuMs = -1.0f;
+		float timestampEndCpuMs = -1.0f;
 		mutable std::mutex mutex;
 		std::atomic_bool updateFailed{ false };
 		PassTimingSnapshot snapshot;

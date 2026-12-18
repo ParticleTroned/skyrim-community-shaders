@@ -806,7 +806,7 @@ bool Profiler::BeginPass(std::string_view name, bool fireCallbacks, const PassTi
 	timer.ended = false;
 	timer.outermostGpuInRoot = !HasActiveGpuAncestorWithSameRoot(name);
 	timer.outermostCpuInRoot = timer.outermostGpuInRoot && !HasActiveCpuAncestorWithSameRoot(name);
-	context->End(timer.begin.get());
+	IssueTimestamp(timer.begin.get(), timer, true);
 	if (Captures(CaptureMode::CPU))
 		QueryPerformanceCounter(&timer.cpuBegin);
 	frame.activeTimerStack.push_back(timerIndex);
@@ -863,12 +863,28 @@ void Profiler::EndPass(bool fireCallbacks)
 		AddCpuChildTime(timer.cpuOrdinal, completion.coveredMs);
 	}
 
-	context->End(timer.end.get());
+	IssueTimestamp(timer.end.get(), timer, false);
 	timer.ended = true;
 	CompleteCapturedCpu(timer);
 
 	if (fireCallbacks && endPerfEvent)
 		endPerfEvent({});
+}
+
+void Profiler::IssueTimestamp(ID3D11Query* query, const FrameQueries::TimerPair& timer, bool opening) noexcept
+{
+	if (!timer.cpuOrdinal || !timer.capture || !timer.capture->measureTimestampIssue) {
+		context->End(query);
+		return;
+	}
+	LARGE_INTEGER begin{}, end{};
+	const bool began = QueryPerformanceCounter(&begin) != 0;
+	context->End(query);
+	const bool ended = QueryPerformanceCounter(&end) != 0;
+	auto& milliseconds = opening ? timer.capture->timestampBeginCpuMs : timer.capture->timestampEndCpuMs;
+	milliseconds = began && ended && end.QuadPart >= begin.QuadPart ?
+	                   static_cast<float>(static_cast<double>(end.QuadPart - begin.QuadPart) * cpuTicksToMs) :
+	                   -1.0f;
 }
 
 Profiler::PassTimingHandle Profiler::ClaimCapture(const PassTimingHandle& capture, bool detailOnly) noexcept
@@ -891,6 +907,12 @@ Profiler::PassTimingHandle Profiler::ClaimCapture(const PassTimingHandle& captur
 		                                                                            "gpu_capture_inactive";
 		result.cpuState = !unavailable && Captures(CaptureMode::CPU) ? Util::PassTimingState::Pending : Util::PassTimingState::Unavailable;
 		result.gpuState = !unavailable && Captures(CaptureMode::GPU) ? Util::PassTimingState::Pending : Util::PassTimingState::Unavailable;
+		if (result.timestampIssueRequested) {
+			const bool active = result.cpuState == Util::PassTimingState::Pending && result.gpuState == Util::PassTimingState::Pending;
+			result.timestampIssueState = active ? Util::PassTimingState::Pending : Util::PassTimingState::Unavailable;
+			result.timestampIssueReason = active ? "scope_pending" : !Captures(CaptureMode::CPU) ? result.cpuReason :
+			                                                                                       result.gpuReason;
+		}
 	});
 	return accepted ? capture : PassTimingHandle{};
 }
@@ -905,6 +927,8 @@ void Profiler::MarkCaptureUnavailable(const PassTimingHandle& capture, const cha
 		claimed = true;
 		result.detailOnly = detailOnly;
 		result.cpuReason = result.gpuReason = reason;
+		if (result.timestampIssueRequested)
+			result.timestampIssueReason = reason;
 	});
 }
 
@@ -920,6 +944,10 @@ void Profiler::InvalidateCapture(const PassTimingHandle& capture, const char* re
 		if (result.gpuState == Util::PassTimingState::Pending) {
 			result.gpuState = Util::PassTimingState::Unavailable;
 			result.gpuReason = reason;
+		}
+		if (result.timestampIssueState == Util::PassTimingState::Pending) {
+			result.timestampIssueState = Util::PassTimingState::Unavailable;
+			result.timestampIssueReason = reason;
 		}
 	});
 }
@@ -939,6 +967,15 @@ void Profiler::CompleteCapturedCpu(FrameQueries::TimerPair& timer) noexcept
 	if (!timer.capture)
 		return;
 	timer.capture->Update([&](auto& result, bool&) {
+		if (result.timestampIssueState == Util::PassTimingState::Pending) {
+			const auto& capture = *timer.capture;
+			const bool valid = std::isfinite(capture.timestampBeginCpuMs) && capture.timestampBeginCpuMs >= 0.0f &&
+			                   std::isfinite(capture.timestampEndCpuMs) && capture.timestampEndCpuMs >= 0.0f;
+			result.timestampIssueState = valid ? Util::PassTimingState::Ready : Util::PassTimingState::Failed;
+			result.timestampIssueReason = valid ? "sample_ready" : "invalid_duration";
+			result.timestampBeginCpuMs = valid ? capture.timestampBeginCpuMs : 0.0f;
+			result.timestampEndCpuMs = valid ? capture.timestampEndCpuMs : 0.0f;
+		}
 		if (result.cpuState != Util::PassTimingState::Pending)
 			return;
 		const bool valid = !timer.name.empty() && IsValidProfilerSample(timer.cpuMs);
@@ -974,6 +1011,10 @@ void Profiler::BindCapturedFrame(FrameQueries::TimerPair& timer, uint32_t frame)
 		if (!timer.ended) {
 			result.cpuState = result.gpuState = Util::PassTimingState::Failed;
 			result.cpuReason = result.gpuReason = "scope_not_ended";
+			if (result.timestampIssueRequested) {
+				result.timestampIssueState = Util::PassTimingState::Failed;
+				result.timestampIssueReason = "scope_not_ended";
+			}
 		}
 	});
 }
@@ -1023,7 +1064,7 @@ try {
 	timer.nestedCpuMs = 0.0;
 	timer.parentSlot = frame.activeDetailStack.empty() ? -1 : static_cast<int32_t>(frame.activeDetailStack.back());
 	timer.ended = false;
-	context->End(timer.begin.get());
+	IssueTimestamp(timer.begin.get(), timer, true);
 	if (timer.cpuOrdinal != 0)
 		QueryPerformanceCounter(&timer.cpuBegin);
 	frame.activeDetailStack.push_back(frame.detailCount++);
@@ -1051,7 +1092,7 @@ void Profiler::EndDetailPass() noexcept
 		if (!frame.activeDetailStack.empty())
 			frame.detailTimers[frame.activeDetailStack.back()].nestedCpuMs += completion.coveredMs;
 	}
-	context->End(timer.end.get());
+	IssueTimestamp(timer.end.get(), timer, false);
 	timer.ended = true;
 	CompleteCapturedCpu(timer);
 }

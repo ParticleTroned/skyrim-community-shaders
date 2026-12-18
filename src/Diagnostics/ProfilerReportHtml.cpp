@@ -276,6 +276,8 @@ namespace CSX::ProfilerRecording::Report
 						if (cube) {
 							text += "<p>Capture " + Value(Field(capture, "ordinal")) + " · camera " + Value(Field(capture, "cameraName")) + " · caller " + Value(Field(capture, "caller")) + "<br>Requested faces: " + Value(Field(capture, "requestedFaces")) + "; observed faces: " + Value(Field(Field(capture, "faceWork"), "observedFaceCount")) + "; draw observations: " + Value(Field(capture, "drawObservations")) + ".</p>";
 							text += tableStart + TimingRow("Engine cubemap capture", Field(capture, "timing")) + "</tbody></table></div>";
+							const auto& issue = Field(Field(capture, "timing"), "timestampIssueCpu");
+							text += "<p>GPU timestamp issue CPU: begin " + Ms(Field(issue, "beginMs")) + "; end " + Ms(Field(issue, "endMs")) + "; total " + Ms(Field(issue, "totalMs")) + " (" + Value(Field(issue, "state")) + "). These D3D11 calls are outside this capture's CPU interval, may overlap enclosing CPU scopes, and are not GPU execution time. Do not add them to frame totals.</p>";
 						} else {
 							text += "<p>Decision: " + Value(Field(capture, "decision")) + " · kind: " + Value(Field(capture, "captureKind")) + " · completed: " + Value(Field(capture, "completed")) + "</p><p>Scheduling conditions: <code>" + Value(Field(capture, "conditions")) + "</code></p>";
 							text += tableStart;

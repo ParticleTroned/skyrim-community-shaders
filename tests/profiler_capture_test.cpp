@@ -1,5 +1,6 @@
 #include "Diagnostics/AsyncShaderDetail.h"
 #include "Diagnostics/CubemapDetail.h"
+#include "Diagnostics/CubemapDetailJson.h"
 #include "Diagnostics/CullingDetail.h"
 #include "Diagnostics/GrassUploadDetail.h"
 #include "Diagnostics/RuntimeDetail.h"
@@ -300,6 +301,188 @@ namespace
 		f.profiler.RequestRenderTargetCapture(false);
 		Check(!f.profiler.HasDrawObservers(), "target profiling retained the shared draw gate after stop");
 		World::enabled.store(false);
+	}
+
+	void InactiveCubemapTiming()
+	{
+		namespace Detail = CSX::ProfilerRecording::CubemapDetail;
+		namespace World = CSX::ProfilerRecording::WorldDetail;
+		Fixture f;
+		World::Start(false);
+		const auto idle = [&] {
+			const auto clocks = profilerTestCounterCalls.load();
+			const auto writes = f.context.writes, reads = f.context.reads;
+			const auto queries = f.device.queryCreations, requests = f.context.deviceRequests;
+			const auto allocated = allocations.load();
+			const auto skipped = World::skippedScopes.load();
+			for (uint32_t frame = 100; frame < 1100; ++frame) {
+				const auto capture = Detail::Begin(frame);
+				Check(!capture, "inactive cubemap allocated retained timing");
+				{
+					CS_GPU_PASS_CAPTURE("WorldDetail::CubemapCapture", capture ? capture->timing : Util::PassTimingHandle{});
+				}
+				{
+					CS_GPU_DETAIL_PASS("WorldDetail::CubemapCapture", {});
+				}
+				Check(Detail::Take(frame).count == 0, "inactive cubemap published retained timing");
+				f.profiler.EndFrame(frame);
+			}
+			Check(profilerTestCounterCalls == clocks && f.context.writes == writes && f.context.reads == reads &&
+					  f.device.queryCreations == queries && f.context.deviceRequests == requests && allocations == allocated &&
+					  World::skippedScopes == skipped && !f.profiler.HasDrawObservers() && globals::state->annotations == 0,
+				"inactive cubemap performed clock, query, allocation, observer or annotation work");
+		};
+		for (bool enabled : { false, true }) {
+			f.profiler.SetUserEnabled(enabled);
+			for (bool attached : { false, true }) {
+				globals::profiler = attached ? &f.profiler : nullptr;
+				idle();
+			}
+		}
+		World::Start(true);
+		World::BindOwner();
+		f.Arm(Mode::Both);
+		const auto capture = Detail::Begin(1);
+		Check(static_cast<bool>(capture), "cubemap transition fixture failed");
+		{
+			CS_GPU_PASS_CAPTURE("WorldDetail::CubemapCapture", capture->timing);
+		}
+		f.profiler.EndFrame(1);
+		Check(capture->timing->Read().timestampIssueState == Util::PassTimingState::Ready, "cubemap transition did not measure timestamps");
+		World::enabled.store(false, std::memory_order_release);
+		f.profiler.SetUserEnabled(false);
+		f.profiler.EndFrame(2);
+		idle();
+		globals::profiler = nullptr;
+	}
+
+	void TimestampIssueCpu()
+	{
+		using State = Util::PassTimingState;
+		for (bool detail : { false, true }) {
+			Fixture f;
+			f.Arm(Mode::Both);
+			CSX::ProfilerRecording::CubemapDetail::Capture capture;
+			capture.frame = 1;
+			capture.scopeAdmitted = true;
+			f.context.timestampIssueDelayTicks = 5;
+			Check(detail ? f.profiler.BeginDetailPass("Cube", capture.timing) : f.profiler.BeginPass("Cube", false, capture.timing), "timestamp fixture refused");
+			Check(capture.timing->Read().timestampIssueState == State::Pending, "open timestamp measurement not pending");
+			profilerTestClock += 3;
+			f.context.timestampIssueDelayTicks = 8;
+			if (detail)
+				f.profiler.EndDetailPass();
+			else
+				f.profiler.EndPass(false);
+			f.context.timestampIssueDelayTicks = 0;
+			const auto sample = capture.timing->Read();
+			Check(sample.timestampIssueState == State::Ready && sample.gpuState == State::Pending, "timestamp CPU waited for GPU completion");
+			Near(sample.timestampBeginCpuMs, 6, "opening timestamp delay lost");
+			Near(sample.timestampEndCpuMs, 9, "closing timestamp delay lost");
+			Near(sample.cpuInclusiveMs, 4, "timestamp calls changed the existing CPU interval");
+			f.context.pending = true;
+			f.profiler.EndFrame(1);
+			const auto json = CSX::ProfilerRecording::CubemapDetail::TimingJson(capture);
+			const auto& issue = json["timestampIssueCpu"];
+			Check(issue["state"] == "ready" && issue["beginMs"] == 6 && issue["endMs"] == 9 && issue["totalMs"] == 15,
+				"retained timestamp issue measurement did not serialize");
+			Check(json["gpu"]["inclusiveMs"].is_null(), "pending GPU invented a duration");
+			capture.frame = 2;
+			const auto wrongFrame = CSX::ProfilerRecording::CubemapDetail::TimingJson(capture)["timestampIssueCpu"];
+			Check(wrongFrame["totalMs"].is_null() && wrongFrame["reason"] == "frame_mismatch", "timestamp cost attached to another frame");
+			capture.frame = 1;
+			capture.scopeAdmitted = false;
+			Check(CSX::ProfilerRecording::CubemapDetail::TimingJson(capture)["timestampIssueCpu"]["totalMs"].is_null(), "unadmitted timestamp cost serialized");
+			f.context.pending = false;
+			f.context.disjoint = true;
+			f.Drain(2);
+			Check(capture.timing->Read().gpuState == State::Failed && capture.timing->Read().timestampIssueState == State::Ready,
+				"disjoint GPU discarded independent timestamp CPU evidence");
+			Check(!f.context.flushingReads, "timestamp diagnostic introduced a flushing query read");
+		}
+
+		for (auto mode : { Mode::CPU, Mode::GPU, Mode::Both }) {
+			Fixture f;
+			f.Arm(mode);
+			Pass(f.profiler, "Warmup");
+			for (bool requested : { true, false, true }) {
+				const auto capture = std::make_shared<Util::PassTimingCapture>(requested);
+				const auto clocks = profilerTestCounterCalls.load();
+				const auto writes = f.context.writes;
+				Check(f.profiler.BeginPass("OptIn", false, capture), "opt-in scope refused");
+				f.profiler.EndPass(false);
+				const bool measured = requested && mode == Mode::Both;
+				const uint64_t expectedClocks = mode == Mode::GPU ? 0 : measured ? 6 :
+				                                                                   2;
+				Check(profilerTestCounterCalls - clocks == expectedClocks, "unrequested timing read extra clocks");
+				Check(f.context.writes - writes == (mode == Mode::CPU ? 0u : 2u), "diagnostic added GPU query commands");
+				Check((capture->Read().timestampIssueState == State::Ready) == measured, "timestamp timing ignored the capture mode");
+				Check(CSX::ProfilerRecording::DetailTimingJson(capture, 1, true).contains("timestampIssueCpu") == requested,
+					"unrequested scopes grew timestamp diagnostic JSON");
+			}
+			f.profiler.EndFrame(1);
+		}
+
+		for (bool close : { false, true }) {
+			Fixture f;
+			f.Arm(Mode::Both);
+			const auto capture = std::make_shared<Util::PassTimingCapture>(true);
+			Check(f.profiler.BeginPass("Cancelled", false, capture), "cancel fixture refused");
+			if (close) {
+				f.profiler.EndPass(false);
+				f.profiler.EndFrame(1);
+			}
+			f.profiler.SetUserEnabled(false);
+			Check(capture->Read().timestampIssueState == (close ? State::Ready : State::Unavailable), "cancellation lost completed timing or retained an open measurement");
+			const auto unwindClocks = profilerTestCounterCalls.load();
+			f.profiler.EndPass(false);
+			Check(profilerTestCounterCalls - unwindClocks == (close ? 0u : 1u), "cancelled scope retained timestamp diagnostic clocks");
+			f.profiler.EndFrame(2);
+			const auto clocks = profilerTestCounterCalls.load();
+			const auto writes = f.context.writes, reads = f.context.reads;
+			const auto allocated = allocations.load();
+			for (uint32_t frame = 3; frame < 103; ++frame) {
+				Check(!f.profiler.BeginPass("Off", false) && !f.profiler.BeginDetailPass("OffDetail", capture), "disabled diagnostic entered a scope");
+				f.profiler.EndFrame(frame);
+			}
+			Check(profilerTestCounterCalls == clocks && f.context.writes == writes && f.context.reads == reads && allocations == allocated,
+				"disabled diagnostic read clocks, touched GPU queries or allocated");
+		}
+
+		Fixture failed;
+		failed.Arm(Mode::Both);
+		const auto capture = std::make_shared<Util::PassTimingCapture>(true);
+		profilerTestCounterFails = true;
+		Check(failed.profiler.BeginPass("ClockFailure", false, capture), "clock-failure fixture refused");
+		failed.profiler.EndPass(false);
+		profilerTestCounterFails = false;
+		failed.profiler.EndFrame(1);
+		const auto issue = CSX::ProfilerRecording::DetailTimingJson(capture, 1, true)["timestampIssueCpu"];
+		Check(issue["state"] == "failed" && issue["totalMs"].is_null(), "failed CPU clock fabricated timestamp timing");
+	}
+
+	void TimestampIssueCaptureReuse()
+	{
+		Fixture f;
+		f.Arm(Mode::Both);
+		const auto retained = std::make_shared<Util::PassTimingCapture>(true);
+		Check(f.profiler.BeginPass("First", false, retained), "retained timestamp fixture refused");
+		f.context.timestampIssueDelayTicks = 7;
+		f.profiler.EndPass(false);
+		f.context.timestampIssueDelayTicks = 0;
+		f.profiler.EndFrame(1);
+		f.Drain(2);
+		const auto before = CSX::ProfilerRecording::DetailTimingJson(retained, 1, true);
+		for (uint32_t frame = 20; frame < 40; ++frame) {
+			f.Arm(Mode::Both);
+			const auto clocks = profilerTestCounterCalls.load();
+			Check(f.profiler.BeginPass("Reused", false, retained), "reused handle blocked ordinary profiling");
+			f.profiler.EndPass(false);
+			Check(profilerTestCounterCalls - clocks == 2, "claimed handle restarted timestamp CPU timing");
+			f.profiler.EndFrame(frame);
+		}
+		f.Drain(40);
+		Check(CSX::ProfilerRecording::DetailTimingJson(retained, 1, true) == before, "query-ring reuse overwrote retained timestamp evidence");
 	}
 
 	void DrawObserverLifetime()
@@ -1397,7 +1580,10 @@ int main()
 		GrassUploadTiming();
 		TerrainScopeGates();
 		TerrainRepeatedDrawCapacity();
+		InactiveCubemapTiming();
 		CubemapDrawObservations();
+		TimestampIssueCpu();
+		TimestampIssueCaptureReuse();
 		DrawObserverLifetime();
 		ExternalGpuCaptureIsolation();
 		ExternalGpuRecordingCompletions();

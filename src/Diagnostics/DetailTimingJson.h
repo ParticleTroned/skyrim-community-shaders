@@ -11,7 +11,8 @@ namespace CSX::ProfilerRecording
 	{
 		using Json = nlohmann::json;
 		const auto timing = Util::ReadPassTiming(handle);
-		const auto sample = [&](Util::PassTimingState state, const char* reason, float inclusive, float self) {
+		const auto sample = [&](Util::PassTimingState state, const char* reason, float inclusive, float self,
+								const char* inclusiveKey = "inclusiveMs", const char* selfKey = "selfMs") {
 			const bool frameMatches = timing.capturedFrame == frame;
 			const bool ready = entered && admitted && state == Util::PassTimingState::Ready && frameMatches &&
 			                   std::isfinite(inclusive) && std::isfinite(self) && inclusive >= 0 && self >= 0 && self <= inclusive;
@@ -20,12 +21,20 @@ namespace CSX::ProfilerRecording
 				reason = frameMatches ? "invalid_timing" : "frame_mismatch";
 			}
 			return Json{ { "state", Util::PassTimingStateName(state) }, { "reason", !entered ? "not_entered" : (admitted ? reason : "scope_budget_exhausted") },
-				{ "inclusiveMs", ready ? Json(inclusive) : Json(nullptr) }, { "selfMs", ready ? Json(self) : Json(nullptr) } };
+				{ inclusiveKey, ready ? Json(inclusive) : Json(nullptr) }, { selfKey, ready ? Json(self) : Json(nullptr) } };
 		};
-		return { { "captureId", timing.captureId },
+		Json result{ { "captureId", timing.captureId },
 			{ "capturedEngineFrame", timing.capturedFrame != std::numeric_limits<uint32_t>::max() ? Json(timing.capturedFrame) : Json(nullptr) },
 			{ "cpu", sample(timing.cpuState, timing.cpuReason, timing.cpuInclusiveMs, timing.cpuSelfMs) },
 			{ "gpu", sample(timing.gpuState, timing.gpuReason, timing.gpuInclusiveMs, timing.gpuSelfMs) } };
+		if (timing.timestampIssueRequested) {
+			const float total = timing.timestampBeginCpuMs + timing.timestampEndCpuMs;
+			auto issue = sample(timing.timestampIssueState, timing.timestampIssueReason, total, timing.timestampBeginCpuMs, "totalMs", "beginMs");
+			const bool ready = issue["totalMs"].is_number();
+			issue["endMs"] = ready ? Json(timing.timestampEndCpuMs) : Json(nullptr);
+			result["timestampIssueCpu"] = std::move(issue);
+		}
+		return result;
 	}
 
 }

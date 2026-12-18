@@ -121,7 +121,7 @@ namespace
 			D3D11_SDK_VERSION, device.put(), nullptr, context.put()));
 		Profiler profiler;
 		using Util::PassTimingState;
-		const auto newCapture = [] { return std::make_shared<Util::PassTimingCapture>(); };
+		const auto newCapture = [](bool timestampIssue = false) { return std::make_shared<Util::PassTimingCapture>(timestampIssue); };
 		const auto unavailable = newCapture();
 		const auto sharedCapture = unavailable;
 		const auto independentCapture = newCapture();
@@ -147,9 +147,9 @@ namespace
 		std::array<Util::PassTimingHandle, 3> roots, leaves, detailParents, detailChildren;
 		for (uint32_t frame = 1; frame <= 3; ++frame) {
 			const auto index = frame - 1;
-			roots[index] = newCapture();
+			roots[index] = newCapture(true);
 			leaves[index] = newCapture();
-			detailParents[index] = newCapture();
+			detailParents[index] = newCapture(true);
 			detailChildren[index] = newCapture();
 			Check(profiler.BeginCpuPass("Root::CpuOuter"), "CPU outer scope refused");
 			Check(profiler.BeginPass("Root::GpuParent", false, roots[index]), "GPU parent refused");
@@ -172,6 +172,9 @@ namespace
 			profiler.EndCpuPass();
 			const auto pending = Util::ReadPassTiming(roots[index]);
 			Check(pending.cpuState == PassTimingState::Ready && pending.gpuState == PassTimingState::Pending, "CPU not ready independently of GPU");
+			Check(pending.timestampIssueState == PassTimingState::Ready && std::isfinite(pending.timestampBeginCpuMs) && pending.timestampBeginCpuMs >= 0 &&
+					  std::isfinite(pending.timestampEndCpuMs) && pending.timestampEndCpuMs >= 0,
+				"D3D11 timestamp issue CPU measurements unavailable before GPU resolution");
 			profiler.EndFrame(frame);
 			Check(profiler.GetAcquiredSlots() == 3, "detail scopes consumed legacy slots");
 		}
@@ -196,6 +199,8 @@ namespace
 			const auto childTiming = Util::ReadPassTiming(detailChildren[sample]);
 			Check(rootTiming.gpuState == PassTimingState::Ready && detailTiming.gpuState == PassTimingState::Ready && childTiming.gpuState == PassTimingState::Ready, "GPU capture failed to resolve");
 			Check(rootTiming.capturedFrame == sample + 1 && detailTiming.detailOnly && !rootTiming.detailOnly, "captured invocation identity changed");
+			Check(detailTiming.timestampIssueState == PassTimingState::Ready && leafTiming.timestampIssueState == PassTimingState::Unavailable,
+				"timestamp issue opt-in did not survive real D3D11 detail capture");
 			Near(rootTiming.gpuSelfMs, gpuRoot.GetHistorySample(sample), "captured existing GPU self differs from legacy row");
 			Near(rootTiming.cpuSelfMs, gpuRoot.GetCpuHistorySample(sample), "captured existing CPU self differs from legacy row");
 			Near(rootTiming.gpuInclusiveMs, rootTiming.gpuSelfMs + leafTiming.gpuInclusiveMs, "detail work subtracted from legacy GPU parent");

@@ -309,6 +309,8 @@ namespace
 				  saved["faceWork"]["unmappedFaceObservations"] == 1,
 			"observed faces were confused with requested faces");
 		Check(saved["caller"].is_null() && saved["timing"]["gpu"]["inclusiveMs"].is_null(), "unavailable caller or GPU timing was invented");
+		Check(saved["timing"]["timestampIssueCpu"]["beginMs"].is_null() && saved["timing"]["timestampIssueCpu"]["endMs"].is_null(),
+			"unentered cubemap invented timestamp CPU costs");
 		Check(Detail::Take(321).count == 0, "cubemap metadata was published twice");
 		Check(Detail::ToJson(frame, 322)["captures"].empty(), "cubemap metadata attached to another frame");
 		for (unsigned i = 0; i < Detail::kMaximumCaptures + 2; ++i)
@@ -387,6 +389,8 @@ namespace
 		Finish(recorder);
 		const auto rows = Read(path);
 		Check(rows.front()["cubemapDetail"]["maximumCapturesPerFrame"] == 8, "cubemap journal contract missing");
+		Check(rows.front()["cubemapDetail"]["version"] == 3 && rows.front()["cubemapDetail"]["timestampIssueCpu"].is_string(),
+			"cubemap timestamp CPU coverage missing from journal");
 		bool found = false;
 		for (const auto& row : rows) {
 			if (row.value("kind", "") != "frame" || row["engineFrame"] != 1)

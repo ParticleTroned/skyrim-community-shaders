@@ -19,6 +19,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/OpenVRFrameTiming.h"
 #include "Utils/ReportPaths.h"
+#include "Utils/ShellOpen.h"
 #include "Utils/StringUtils.h"
 #include "Utils/UI.h"
 #include "Utils/VRFrameTiming.h"
@@ -42,6 +43,7 @@ namespace MenuUI::ProfilerRecordingUI
 			CSX::ProfilerRecording::Settings settings;
 			std::string error;
 			ActionFeedback openFeedback;
+			Util::ShellOpenRequest openRequest;
 			std::string previousPath, previousReport;
 			~Session()
 			{
@@ -182,7 +184,7 @@ namespace MenuUI::ProfilerRecordingUI
 		{
 			return (status["reportState"] == "ready" || status["reportState"] == "partial") && !status.value("htmlReport", std::string{}).empty();
 		}
-		std::string OpenRecordingFile(const Json& status, const Session& session, bool report)
+		std::string OpenRecordingFile(const Json& status, Session& session, bool report)
 		try {
 			const auto saved = report ? (HasCurrentReport(status) ? status["htmlReport"].get<std::string>() : session.previousReport) :
 			                            (status["path"].get_ref<const std::string&>().empty() ? session.previousPath : status["path"].get<std::string>());
@@ -194,26 +196,26 @@ namespace MenuUI::ProfilerRecordingUI
 			}
 			if (!target.is_absolute())
 				return "The recording file location is unavailable.";
-			if (!report && saved.empty())
-				std::filesystem::create_directories(target);
 			std::string error;
-			Util::OpenInShell(target, error);
+			session.openRequest.Start(std::move(target), error, !report && saved.empty());
 			return error;
 		} catch (const std::exception& failure) {
 			return failure.what();
 		}
 		void DrawRecordingFiles(const Json& status, Session& session)
 		{
+			session.openFeedback.UpdateShellOpen(session.openRequest);
 			MenuUI::SectionPanelScope sectionPanels;
 			SectionHeading("Recording files");
 			const auto open = [&](bool report) {
 				auto error = OpenRecordingFile(status, session, report);
 				session.openFeedback = { error, !error.empty() };
-				if (error.empty())
-					session.openFeedback.message = "Open request sent to the desktop. Switch to your browser or File Explorer to view it.";
 			};
-			if (ImGui::Button("Open folder"))
-				open(false);
+			{
+				const auto pending = Util::DisableGuard(session.openRequest.Pending());
+				if (ImGui::Button("Open folder"))
+					open(false);
+			}
 			Util::AddTooltip("Opens the recordings folder in desktop File Explorer. JSONL exports and matching HTML reports are saved together under SKSE/CSX/Stutter.");
 			constexpr auto currentReportLabel = "Open session HTML###OpenStutterReport";
 			constexpr auto previousReportLabel = "Open previous HTML###OpenStutterReport";
@@ -223,11 +225,12 @@ namespace MenuUI::ProfilerRecordingUI
 			if (ImGui::GetItemRectSize().x + style.ItemSpacing.x + reportWidth <= ImGui::GetContentRegionAvail().x)
 				ImGui::SameLine();
 			{
-				const auto unavailable = Util::DisableGuard(!HasCurrentReport(status) && session.previousReport.empty());
+				const auto unavailable = Util::DisableGuard(session.openRequest.Pending() || (!HasCurrentReport(status) && session.previousReport.empty()));
 				if (ImGui::Button(reportLabel, { reportWidth, 0 }))
 					open(true);
 				Util::AddTooltip("Opens the latest completed stutter report in your desktop browser: timing timelines, CPU/GPU baseline comparisons, pass increases and detailed capture data. Generated after recording stops. Previous results are preserved.");
 			}
+			session.openFeedback.UpdateShellOpen(session.openRequest);
 			session.openFeedback.Draw();
 		}
 	}
@@ -264,6 +267,8 @@ namespace MenuUI::ProfilerRecordingUI
 			} else if (key != "expectedBuildId")
 				return { { "error", "Unknown recording argument: " + key } };
 		}
+		if (args.value("openReport", false) && args.value("openFolder", false))
+			return { { "error", "Request either openReport or openFolder, not both" } };
 		auto& session = Get();
 		auto requested = session.settings;
 		requested.cpuJumpMs = args.value("cpuJumpMs", requested.cpuJumpMs);
@@ -349,16 +354,15 @@ namespace MenuUI::ProfilerRecordingUI
 			}
 		}
 		auto result = session.recorder.Status();
+		session.openFeedback.UpdateShellOpen(session.openRequest);
 		if (args.value("openReport", false) || args.value("openFolder", false)) {
-			if (args.value("openReport", false)) {
-				if (const auto error = OpenRecordingFile(result, session, true); !error.empty())
-					return { { "error", error } };
-			}
-			if (args.value("openFolder", false)) {
-				if (const auto error = OpenRecordingFile(result, session, false); !error.empty())
-					return { { "error", error } };
-			}
+			if (const auto error = OpenRecordingFile(result, session, args.value("openReport", false)); !error.empty())
+				return { { "error", error } };
+			session.openFeedback.UpdateShellOpen(session.openRequest);
 		}
+		result["openPending"] = session.openRequest.Pending();
+		result["openMessage"] = session.openFeedback.message;
+		result["openError"] = session.openFeedback.error;
 		result["pendingStart"] = recordingIntent.Pending();
 		result["restartAfterSettingsChange"] = recordingIntent.Restarting();
 		result["previousPath"] = session.previousPath;

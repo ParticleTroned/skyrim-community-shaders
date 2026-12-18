@@ -10,6 +10,7 @@
 #include "Menu/SectionDivider.h"
 #include "Menu/SettingsNavigation.h"
 #include "Menu/SettingsSearch.h"
+#include "Utils/ShellOpen.h"
 #include "Utils/UI.h"
 #include <algorithm>
 #include <cmath>
@@ -951,6 +952,17 @@ namespace MenuUI
 		ImGui::TextWrapped("%.*s", static_cast<int>(a_text.size()), a_text.data());
 		if (!a_details.empty())
 			Util::AddTooltip(std::string(a_details).c_str());
+	}
+
+	void ActionFeedback::UpdateShellOpen(Util::ShellOpenRequest& request)
+	{
+		if (auto failure = request.Poll()) {
+			error = !failure->empty();
+			message = error ? std::move(*failure) : "Open request sent to the desktop. Switch to your browser or File Explorer to view it.";
+		} else if (request.Pending()) {
+			error = false;
+			message = "Opening on the desktop...";
+		}
 	}
 
 	void ActionFeedback::Draw() const

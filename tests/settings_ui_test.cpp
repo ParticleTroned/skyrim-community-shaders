@@ -26,6 +26,7 @@
 #include "Utils/NumericEntry.h"
 #include "Utils/ReportPaths.h"
 #include "Utils/RuntimeToggle.h"
+#include "Utils/ShellOpen.h"
 #include "Utils/StringUtils.h"
 #include "Utils/UIPreferences.h"
 #include "Utils/UISmoothing.h"
@@ -53,7 +54,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #define NOMINMAX
-#include <windows.h>
+#include <Windows.h>
+#include <shellapi.h>
 
 // Input bindings are opaque to menu-layout migration; exercise the real settings serializer.
 struct InputCombo
@@ -865,6 +867,8 @@ namespace AdvancedSkinFixture
 #include "settings_ui_inventory_under_test.h"
 namespace
 {
+	bool shellSucceeds = true;
+	DWORD shellError = ERROR_SUCCESS;
 	INT_PTR shellResult = 33;
 	int shellCalls = 0;
 	std::wstring shellTarget;
@@ -874,13 +878,44 @@ namespace
 		shellTarget = target;
 		return reinterpret_cast<HINSTANCE>(shellResult);
 	}
+	ULONG shellMask = 0;
+	bool shellRequestValid = false;
+	HRESULT shellComResult = S_OK;
+	int shellComInitializations = 0, shellComReleases = 0;
+	DWORD shellComFlags = 0;
+	std::function<void()> shellOnLaunch;
+	HRESULT FakeCoInitializeEx(LPVOID, DWORD flags)
+	{
+		++shellComInitializations;
+		shellComFlags = flags;
+		return shellComResult;
+	}
+	void FakeCoUninitialize() { ++shellComReleases; }
+	BOOL FakeShellExecuteExW(SHELLEXECUTEINFOW* request)
+	{
+		if (shellOnLaunch)
+			shellOnLaunch();
+		++shellCalls;
+		shellTarget = request->lpFile;
+		shellMask = request->fMask;
+		shellRequestValid = request->cbSize == sizeof(*request) && std::wstring_view(request->lpVerb) == L"open" &&
+		                    request->lpParameters == nullptr && request->lpDirectory == nullptr && request->nShow == SW_SHOWNORMAL;
+		SetLastError(shellError);
+		return shellSucceeds;
+	}
 }
+#define CoInitializeEx FakeCoInitializeEx
+#define CoUninitialize FakeCoUninitialize
+#define ShellExecuteExW FakeShellExecuteExW
 #define ShellExecuteW FakeShellExecuteW
 namespace Util
 {
 #include "settings_shell_under_test.h"
 }
+#undef ShellExecuteExW
 #undef ShellExecuteW
+#undef CoUninitialize
+#undef CoInitializeEx
 #include "settings_capture_feedback_under_test.h"
 namespace fmt
 {
@@ -973,6 +1008,7 @@ namespace RecordingFilesFixture
 	{
 		std::string error;
 		ActionFeedback openFeedback;
+		Util::ShellOpenRequest openRequest;
 		std::string previousPath, previousReport;
 	};
 #include "settings_recording_files_under_test.h"
@@ -983,6 +1019,27 @@ void require(bool condition, const char* reason)
 {
 	if (!condition)
 		throw std::runtime_error(reason);
+}
+std::string FinishShellRequest(Util::ShellOpenRequest& request)
+{
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	while (std::chrono::steady_clock::now() < deadline) {
+		if (auto result = request.Poll())
+			return *result;
+		std::this_thread::yield();
+	}
+	throw std::runtime_error("Desktop request did not complete");
+}
+void FinishShellFeedback(Util::ShellOpenRequest& request, MenuUI::ActionFeedback& feedback)
+{
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+	do {
+		feedback.UpdateShellOpen(request);
+		if (!request.Pending())
+			return;
+		std::this_thread::yield();
+	} while (std::chrono::steady_clock::now() < deadline);
+	throw std::runtime_error("Desktop feedback did not complete");
 }
 void frame(const std::function<void()>& draw)
 {
@@ -1211,36 +1268,107 @@ int main()
 
 		{
 			std::string error;
-			require(!Util::OpenInShell({}, error) && !error.empty() && shellCalls == 0, "empty shell targets fail without launching");
-			const std::filesystem::path target(L"capture-\u65e5\u672c");
+			require(!Util::OpenShellFile({}, error) && !error.empty() && shellCalls == 0 && shellComInitializations == 0,
+				"empty shell targets fail without initializing COM or launching");
+			const auto target = std::filesystem::temp_directory_path() / L"capture-\u65e5\u672c.html";
+			for (const auto& invalid : { std::filesystem::path("relative.html"), std::filesystem::path(target.native() + std::wstring(1, L'\0') + L".html") })
+				require(!Util::OpenShellFile(invalid, error) && shellCalls == 0 && shellComInitializations == 0,
+					"relative and embedded-null paths cannot reach the shell");
+			shellSucceeds = false;
+			for (const DWORD failure : { ERROR_FILE_NOT_FOUND, ERROR_ACCESS_DENIED, ERROR_DDE_FAIL, ERROR_NO_ASSOCIATION, ERROR_CANCELLED }) {
+				shellError = failure;
+				require(!Util::OpenShellFile(target, error) && error.find(Util::PathToUtf8(target)) != error.npos &&
+							error.find(std::format("Windows error {}", failure)) != error.npos,
+					"Windows launch failure codes remain visible with Unicode paths");
+			}
+			shellSucceeds = true;
+			require(Util::OpenShellFile(target, error) && error.empty() && shellTarget == target.native(), "successful shell launch preserves the target and clears stale errors");
+			require(shellRequestValid && (shellMask & SEE_MASK_NOASYNC) && (shellMask & SEE_MASK_FLAG_NO_UI) && !(shellMask & SEE_MASK_ASYNCOK),
+				"document launches finish their handoff without a message pump or hidden Windows error dialog");
+			require(shellComFlags == (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) && shellComReleases == shellComInitializations,
+				"shell calls initialize COM and balance it after both success and failure");
+			const auto callsBeforeComFailure = shellCalls;
+			const auto releasesBeforeComFailure = shellComReleases;
+			shellComResult = E_OUTOFMEMORY;
+			require(!Util::OpenShellFile(target, error) && error.find("COM error") != error.npos && shellCalls == callsBeforeComFailure && shellComReleases == releasesBeforeComFailure,
+				"COM initialization failure reports the cause without launching or uninitializing");
+			shellComResult = RPC_E_CHANGED_MODE;
+			require(!Util::OpenShellFile(target, error) && shellCalls == callsBeforeComFailure && shellComReleases == releasesBeforeComFailure,
+				"an incompatible COM apartment cannot reach apartment-threaded shell handlers");
+			shellComResult = S_FALSE;
+			require(Util::OpenShellFile(target, error) && shellComReleases == releasesBeforeComFailure + 1,
+				"an existing matching COM apartment balances the successful initialization reference");
+			shellComResult = S_OK;
+			{
+				std::promise<void> entered, release;
+				auto launched = entered.get_future();
+				auto resume = release.get_future().share();
+				const auto owner = std::this_thread::get_id();
+				std::thread::id shellThread;
+				shellOnLaunch = [&] {
+					shellThread = std::this_thread::get_id();
+					entered.set_value();
+					if (resume.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+						throw std::runtime_error("Mock shell was not released");
+				};
+				Util::ShellOpenRequest request;
+				require(!request.Start({}, error) && !request.Pending(), "invalid async targets fail before creating a worker");
+				auto copiedTarget = target;
+				require(request.Start(copiedTarget, error) && error.empty() && request.Pending(), "desktop launch queues without waiting for the shell");
+				copiedTarget.clear();
+				require(launched.wait_for(std::chrono::seconds(5)) == std::future_status::ready && shellThread != owner,
+					"shell handoff runs off the calling thread");
+				require(!request.Poll() && !request.Start(target, error), "pending shell work neither blocks polling nor accepts a duplicate");
+				MenuUI::ActionFeedback feedback;
+				feedback.UpdateShellOpen(request);
+				require(!feedback.error && feedback.message == "Opening on the desktop...", "pending feedback cannot claim launch completion");
+				release.set_value();
+				FinishShellFeedback(request, feedback);
+				require(!feedback.error && shellTarget == target.native() && !request.Poll(), "the worker owns the path and completion is consumed once");
+				const auto completedMessage = feedback.message;
+				feedback.UpdateShellOpen(request);
+				require(feedback.message == completedMessage, "completion feedback persists across frames");
+				shellOnLaunch = [] { throw std::runtime_error("Shell extension failed"); };
+				require(request.Start(target, error), "a completed request can be replaced");
+				require(FinishShellRequest(request).find("Shell extension failed") != std::string::npos, "worker exceptions become visible failures");
+				shellOnLaunch = {};
+				const auto callsBeforeFolderFailure = shellCalls;
+				require(request.Start(std::filesystem::absolute(__FILE__) / "folder", error, true), "folder creation is queued on the worker");
+				require(!FinishShellRequest(request).empty() && shellCalls == callsBeforeFolderFailure, "folder creation failure is reported before calling the shell");
+			}
+			const auto initializationsBeforeLink = shellComInitializations;
+			const auto callsBeforeEmpty = shellCalls;
+			require(!Util::OpenInShell({}, error) && !error.empty() && shellCalls == callsBeforeEmpty, "legacy empty targets fail without launching");
 			for (const INT_PTR failure : { 0, 2, 5, 31, 32 }) {
 				shellResult = failure;
-				require(!Util::OpenInShell(target, error) && error.find(Util::PathToUtf8(target)) != error.npos, "all shell failure codes remain visible with Unicode paths");
+				require(!Util::OpenInShell(target, error) && error.find(Util::PathToUtf8(target)) != error.npos, "legacy shell failure codes retain their Unicode target");
 			}
 			shellResult = 33;
-			require(Util::OpenInShell(target, error) && error.empty() && shellTarget == target.native(), "successful shell launch preserves the target and clears stale errors");
+			require(Util::OpenInShell("https://example.com/", error) && shellComInitializations == initializationsBeforeLink,
+				"legacy web-link callers retain their existing shell contract");
 			{
 				using namespace RecordingFilesFixture;
 				const auto folder = std::filesystem::temp_directory_path() / L"CSX reports \u65e5\u672c";
 				const auto journal = folder / "recording.jsonl", html = folder / "recording.html";
 				Json status{ { "path", Util::PathToUtf8(journal) }, { "reportState", "ready" }, { "htmlReport", Util::PathToUtf8(html) } };
 				Session session;
-				require(OpenRecordingFile(status, session, false).empty() && shellTarget == folder.native(), "folder action uses the saved recording location");
-				require(OpenRecordingFile(status, session, true).empty() && shellTarget == html.native() && Util::PathHelpers::logPathReads == 0,
+				require(OpenRecordingFile(status, session, false).empty() && FinishShellRequest(session.openRequest).empty() && shellTarget == folder.native(), "folder action uses the saved recording location");
+				require(OpenRecordingFile(status, session, true).empty() && FinishShellRequest(session.openRequest).empty() && shellTarget == html.native() && Util::PathHelpers::logPathReads == 0,
 					"saved report actions work without rediscovering the SKSE folder");
 				status["reportState"] = "partial";
-				require(OpenRecordingFile(status, session, true).empty() && shellTarget == html.native(), "completed parts remain accessible when another HTML part failed");
+				require(OpenRecordingFile(status, session, true).empty() && FinishShellRequest(session.openRequest).empty() && shellTarget == html.native(), "completed parts remain accessible when another HTML part failed");
 				status["reportState"] = "generating";
 				const auto callsBeforeUnavailable = shellCalls;
 				require(!OpenRecordingFile(status, session, true).empty() && shellCalls == callsBeforeUnavailable, "unfinished HTML is not opened");
 				session.previousPath = Util::PathToUtf8(journal);
 				session.previousReport = Util::PathToUtf8(html);
 				status["path"] = "";
-				require(OpenRecordingFile(status, session, true).empty() && shellTarget == html.native(), "previous completed HTML remains available during finalization");
-				require(OpenRecordingFile(status, session, false).empty() && shellTarget == folder.native(), "previous recording retains its exact folder");
-				shellResult = 5;
-				require(!OpenRecordingFile(status, session, true).empty(), "shell failures reach recording feedback");
-				shellResult = 33;
+				require(OpenRecordingFile(status, session, true).empty() && FinishShellRequest(session.openRequest).empty() && shellTarget == html.native(), "previous completed HTML remains available during finalization");
+				require(OpenRecordingFile(status, session, false).empty() && FinishShellRequest(session.openRequest).empty() && shellTarget == folder.native(), "previous recording retains its exact folder");
+				shellSucceeds = false;
+				shellError = ERROR_ACCESS_DENIED;
+				require(OpenRecordingFile(status, session, true).empty() && !FinishShellRequest(session.openRequest).empty(), "shell failures reach recording feedback");
+				shellSucceeds = true;
 				session = {};
 				require(!OpenRecordingFile(status, session, false).empty() && Util::PathHelpers::logPathReads == 1, "missing initial log folder fails visibly");
 			}
@@ -1326,16 +1454,20 @@ int main()
 			panelWidth = 650;
 			frame(draw);
 			click(folderButton.GetCenter(), draw);
+			FinishShellFeedback(session.openRequest, session.openFeedback);
+			frame(draw);
 			require(shellCalls == initialCalls + 1 && shellTarget == folder.native() && !session.openFeedback.error && !session.openFeedback.message.empty(),
 				"folder click launches once and retains desktop feedback");
 			require(session.error == "Previous recording failed", "opening a folder must not erase a recording failure");
-			shellResult = 5;
+			shellSucceeds = false;
+			shellError = ERROR_ACCESS_DENIED;
 			click(reportButton.GetCenter(), draw);
+			FinishShellFeedback(session.openRequest, session.openFeedback);
 			frame(draw);
-			require(shellCalls == initialCalls + 2 && session.openFeedback.error && session.openFeedback.message.find("shell error 5") != std::string::npos,
+			require(shellCalls == initialCalls + 2 && session.openFeedback.error && session.openFeedback.message.find("Windows error 5") != std::string::npos,
 				"report shell failure remains visible after the click frame");
 			require(session.error == "Previous recording failed", "shell failures must not replace recording failures");
-			shellResult = 33;
+			shellSucceeds = true;
 			status["reportState"] = "generating";
 			session.previousReport = Util::PathToUtf8(folder / "previous.html");
 			panelWidth = labelBoundaryWidth + panelWidth - contentWidth;
@@ -1349,6 +1481,7 @@ int main()
 			status["reportState"] = "ready";
 			io.AddMouseButtonEvent(0, false);
 			frame(draw);
+			FinishShellFeedback(session.openRequest, session.openFeedback);
 			require(shellCalls == initialCalls + 3 && shellTarget == html.native() && !session.openFeedback.error,
 				"report completion during a click preserves the action and opens the finalized report");
 			require(reportButton.Min.x == reportPosition.x && reportButton.Min.y == reportPosition.y,
@@ -1358,6 +1491,57 @@ int main()
 			frame(draw);
 			click(reportButton.GetCenter(), draw);
 			require(shellCalls == initialCalls + 3, "HTML stays disabled until a finalized report is available");
+		}
+
+		{
+			const auto folder = std::filesystem::temp_directory_path() / L"CSX tuning \u65e5\u672c";
+			const auto report = folder / "session.html";
+			std::filesystem::path selectedReport;
+			std::promise<void> entered, release;
+			auto launched = entered.get_future();
+			auto resume = release.get_future().share();
+			Util::ShellOpenRequest request;
+			MenuUI::ActionFeedback feedback;
+			ImRect folderButton, reportButton;
+			const auto draw = [&] {
+				MenuUI::PageNoticeScope notices;
+				notices.Reserve();
+				feedback.UpdateShellOpen(request);
+				MenuUI::PerformanceResultsPage::DrawOpenFileButton("Open folder", [&] { return folder; }, request, feedback);
+				folderButton = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+				MenuUI::PerformanceResultsPage::DrawOpenFileButton("Open session HTML", [&] { return selectedReport; }, request, feedback, selectedReport.empty());
+				reportButton = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+				feedback.UpdateShellOpen(request);
+				feedback.Draw();
+			};
+			const auto initialCalls = shellCalls;
+			frame(draw);
+			click(reportButton.GetCenter(), draw);
+			require(shellCalls == initialCalls && !request.Pending(), "tuning HTML cannot open without a saved report");
+			selectedReport = report;
+			shellOnLaunch = [&] {
+				entered.set_value();
+				if (resume.wait_for(std::chrono::seconds(5)) != std::future_status::ready)
+					throw std::runtime_error("Mock tuning shell was not released");
+			};
+			click(reportButton.GetCenter(), draw);
+			require(launched.wait_for(std::chrono::seconds(5)) == std::future_status::ready && request.Pending(), "tuning HTML click queues a worker");
+			click(folderButton.GetCenter(), draw);
+			require(request.Pending() && !feedback.error, "tuning disables other open buttons while the shell is pending");
+			release.set_value();
+			FinishShellFeedback(request, feedback);
+			require(shellCalls == initialCalls + 1 && shellTarget == report.native(), "tuning opens the owned Unicode report exactly once");
+			shellOnLaunch = {};
+			shellSucceeds = false;
+			shellError = ERROR_NO_ASSOCIATION;
+			frame(draw);
+			click(folderButton.GetCenter(), draw);
+			FinishShellFeedback(request, feedback);
+			frame(draw);
+			require(feedback.error && feedback.message.find(std::format("Windows error {}", ERROR_NO_ASSOCIATION)) != std::string::npos &&
+						shellTarget == folder.native() && shellCalls == initialCalls + 2,
+				"tuning folder errors remain visible after the click frame");
+			shellSucceeds = true;
 		}
 
 		{

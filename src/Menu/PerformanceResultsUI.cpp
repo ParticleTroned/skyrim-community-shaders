@@ -2,6 +2,7 @@
 #include "PerformanceTuningRenderer.h"
 #include "SettingsPage.h"
 #include "Utils/FileSystem.h"
+#include "Utils/ShellOpen.h"
 #include "Utils/StringUtils.h"
 #include "Utils/UI.h"
 #include "Utils/WinApi.h"
@@ -85,6 +86,21 @@ namespace MenuUI::PerformanceResultsPage
 				ImGui::TextDisabled("--");
 		}
 
+		template <class ResolvePath>
+		void DrawOpenFileButton(const char* label, ResolvePath&& resolvePath, Util::ShellOpenRequest& request, ActionFeedback& feedback, bool unavailable = false)
+		{
+			const auto disabled = Util::DisableGuard(request.Pending() || unavailable);
+			if (ImGui::Button(label)) {
+				std::string error;
+				try {
+					request.Start(resolvePath(), error);
+				} catch (const std::exception& failure) {
+					error = failure.what();
+				}
+				feedback = { error, !error.empty() };
+			}
+		}
+
 		void DrawResults(const PerformanceResults::View& view)
 		{
 			if (!view.first)
@@ -161,6 +177,9 @@ namespace MenuUI::PerformanceResultsPage
 	void Draw()
 	{
 		auto& store = GetStore();
+		static Util::ShellOpenRequest openRequest;
+		static ActionFeedback openFeedback;
+		openFeedback.UpdateShellOpen(openRequest);
 		static bool requested = false;
 		if (!requested) {
 			store.Refresh();
@@ -189,28 +208,22 @@ namespace MenuUI::PerformanceResultsPage
 																																						 "csv");
 			}
 			ImGui::SameLine();
-			if (ImGui::Button("Open folder")) {
-				std::string error;
-				if (!Util::OpenInShell(store.Folder(), error))
-					PageNotice(error, NoticeKind::Error);
-			}
+			DrawOpenFileButton("Open folder", [&] { return store.Folder(); }, openRequest, openFeedback);
 			ImGui::SameLine();
 			if (ImGui::Button("Refresh"))
 				store.Refresh();
 			if (view.unsaved && ImGui::Button("Retry saving results"))
 				store.Retry();
 			if (view.sessionRuns) {
-				if (ImGui::Button("Open session HTML")) {
-					std::string error;
-					if (!Util::OpenInShell(std::filesystem::u8path(view.sessionReport), error))
-						PageNotice(error, NoticeKind::Error);
-				}
+				DrawOpenFileButton("Open session HTML", [&] { return Util::PathFromUtf8(view.sessionReport); }, openRequest, openFeedback, view.sessionReport.empty());
 				ImGui::SameLine();
 				if (ImGui::Button("Export session HTML..."))
 					store.Export({}, {}, "html", {}, true);
 				ImGui::TextWrapped("%zu measurements from this game session. Each run retains its own settings and scene details.", view.sessionRuns);
 			}
 		}
+		openFeedback.UpdateShellOpen(openRequest);
+		openFeedback.Draw();
 		if (view.history->empty() && !view.busy)
 			ImGui::TextDisabled("No saved measurements yet.");
 		DrawResults(view);

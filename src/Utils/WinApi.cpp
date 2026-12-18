@@ -1,9 +1,11 @@
 #include "WinApi.h"
+#include "ShellOpen.h"
 #include "StringUtils.h"
 
 #include "ShaderCompilationSchedulingPolicy.h"
 
 #include <ShlObj.h>
+#include <chrono>
 #include <format>
 #include <shellapi.h>
 #include <stdexcept>
@@ -70,6 +72,82 @@ namespace Util
 		}
 		error.clear();
 		return true;
+	}
+
+	static bool ValidateShellPath(const std::filesystem::path& path, std::string& error)
+	{
+		if (path.empty() || !path.is_absolute() || path.native().find(L'\0') != std::wstring::npos) {
+			error = "A complete file or directory path is required.";
+			return false;
+		}
+		return true;
+	}
+
+	static bool OpenShellFile(const std::filesystem::path& path, std::string& error)
+	{
+		if (!ValidateShellPath(path, error))
+			return false;
+		const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+		if (FAILED(initialized)) {
+			error = std::format("Windows could not initialize file opening (COM error 0x{:08X}).", static_cast<unsigned long>(initialized));
+			return false;
+		}
+		const SKSE::stl::scope_exit uninitialize([] { CoUninitialize(); });
+		SHELLEXECUTEINFOW request{};
+		request.cbSize = sizeof(request);
+		// Finish the shell handoff without relying on the caller's message pump.
+		request.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+		request.lpVerb = L"open";
+		request.lpFile = path.c_str();
+		request.nShow = SW_SHOWNORMAL;
+		if (!ShellExecuteExW(&request)) {
+			const auto failure = GetLastError();
+			error = std::format("Windows could not open {} (Windows error {}).", PathToUtf8(path), failure);
+			return false;
+		}
+		error.clear();
+		return true;
+	}
+
+	bool ShellOpenRequest::Start(std::filesystem::path path, std::string& error, bool createDirectory)
+	{
+		if (Pending()) {
+			error = "A desktop open request is already in progress.";
+			return false;
+		}
+		if (!ValidateShellPath(path, error))
+			return false;
+		try {
+			std::packaged_task<std::string()> task([path = std::move(path), createDirectory] {
+				std::string failure;
+				if (createDirectory)
+					std::filesystem::create_directories(path);
+				OpenShellFile(path, failure);
+				return failure;
+			});
+			auto next = task.get_future();
+			// A fresh thread guarantees STA ownership without changing the render thread's apartment.
+			worker = std::jthread(std::move(task));
+			completion = std::move(next);
+			error.clear();
+			return true;
+		} catch (const std::exception& failure) {
+			error = std::format("Could not start the desktop open request: {}", failure.what());
+			return false;
+		}
+	}
+
+	std::optional<std::string> ShellOpenRequest::Poll()
+	{
+		if (!completion.valid() || completion.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+			return std::nullopt;
+		try {
+			return completion.get();
+		} catch (const std::exception& failure) {
+			return std::format("Could not open the file or directory: {}", failure.what());
+		} catch (...) {
+			return "Could not open the file or directory: unexpected shell failure.";
+		}
 	}
 
 	std::optional<REL::Version> GetDllVersion(const std::wstring& dllPath)

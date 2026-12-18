@@ -21,6 +21,10 @@ namespace Util::Widgets
 {
 	class ControlLayout;
 }
+namespace Util
+{
+	class ShellOpenRequest;
+}
 
 namespace MenuUI
 {
@@ -140,6 +144,8 @@ namespace MenuUI
 	{
 		std::string message;
 		bool error = false;
+		/** Retains pending, completed and failed desktop-launch feedback across frames. */
+		void UpdateShellOpen(Util::ShellOpenRequest& request);
 		void Draw() const;
 	};
 

@@ -20,7 +20,8 @@ from shader_compile_checkpoints import Checkpoints, atomic_json
 from release_worker import checkpoint_helpers
 from release_worker import verify_compiler_pin
 from release_worker import (build_selection, runtime_build_options, validate_selected_cache,
-                            prepare_shader_stage, prepare_runtime_publication, assert_inputs_unchanged, production_core_abi)
+                            prepare_shader_stage, prepare_runtime_publication, assert_inputs_unchanged, production_core_abi,
+                            captured_build_options)
 from release_worker_support import (cache_selection, validate_config, checked_path, file_inventory,
                                     worker_ownership, retain_interrupted, exclusive_owner)
 from release_worker_package import completed_package, finish_package, package_inputs, package_runtime_options
@@ -343,6 +344,60 @@ class WorkerBoundaryTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 validate_config({**self.config, **change})
         self.assertFalse((self.root / "state").exists())
+
+    def test_captured_inventory_rejects_mutable_paths_and_changed_inputs(self):
+        import release_worker as worker
+        manifest = self.root / "captured.json"
+        inventory = json.loads((ROOT / "config/shader-cache-captures/VR.json").read_bytes())
+        inventory["engine"] = inventory["engine"][:1]
+        inventory["standalone"] = []
+        manifest.write_text(json.dumps(inventory))
+        config = validate_config({**self.config, "runtimes": ["VR"], "captureManifest": str(manifest)})
+        for value in (None, [], "relative.json", str(self.root / "missing.json")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_config({**self.config, "captureManifest": value})
+        output = Path(self.config["output"])
+        output.mkdir()
+        mutable = output / "captured.json"
+        mutable.write_bytes(manifest.read_bytes())
+        with self.assertRaises(ValueError):
+            validate_config({**self.config, "captureManifest": str(mutable)})
+        with patch.object(worker, "source_inventory", return_value={}), \
+                patch.object(worker, "file_inventory", return_value={}):
+            identity = worker.immutable_inputs(config)
+            options = captured_build_options(config, depth_fixtures.BUILDER, identity["captureManifest"])
+            self.assertEqual(options["captured_inputs"], inventory)
+            manifest.write_text(json.dumps({**inventory, "standalone": [{}]}))
+            with self.assertRaisesRegex(ValueError, "inputs changed"):
+                worker.assert_inputs_unchanged(config, identity)
+            with self.assertRaisesRegex(ValueError, "changed before parsing"):
+                captured_build_options(config, depth_fixtures.BUILDER, identity["captureManifest"])
+
+    def test_captured_inventory_validates_runtime_parser_and_read_stability(self):
+        manifest = self.root / "captured.json"
+        inventory = json.loads((ROOT / "config/shader-cache-captures/VR.json").read_bytes())
+        inventory["engine"] = inventory["engine"][:1]
+        inventory["standalone"] = []
+        manifest.write_text(json.dumps(inventory))
+        config = {**self.config, "captureManifest": str(manifest), "runtimes": ["VR"]}
+        with self.assertRaisesRegex(ValueError, "runtime is not selected"):
+            captured_build_options({**config, "runtimes": ["SE"]}, depth_fixtures.BUILDER)
+        with self.assertRaisesRegex(ValueError, "does not support"):
+            captured_build_options(config, SimpleNamespace())
+        parser = depth_fixtures.BUILDER.captured_shader_cache
+        original = parser.load_manifest
+
+        def changed_during_parse(path):
+            result = original(path)
+            manifest.write_text(json.dumps(inventory) + "\n")
+            return result
+
+        with patch.object(parser, "load_manifest", side_effect=changed_during_parse):
+            with self.assertRaisesRegex(ValueError, "changed during parsing"):
+                captured_build_options(config, depth_fixtures.BUILDER)
+        manifest.write_text('{"version":1}')
+        with self.assertRaisesRegex(ValueError, "Invalid captured"):
+            captured_build_options(config, depth_fixtures.BUILDER)
 
     def test_distinct_workspaces_cannot_share_a_task_archive_owner(self):
         first = validate_config(self.config)

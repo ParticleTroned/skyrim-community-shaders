@@ -80,6 +80,17 @@ combined installers. Unsupported installer selections fail before compiling.
 For compatibility, configurations omitting the new fields retain the
 original defaults: both runtimes, Reverse Z off, and the shipped profile.
 
+For portable collected requests, add `captureManifest` with the absolute
+path to the frozen `config/shader-cache-captures/VR.json` inventory. Select
+`runtimes: ["VR"]` and `depthModes: ["off", "on"]` for the VR release.
+The worker passes the validated inventory to the canonical builder alongside
+its normal shader inventory. The manifest must remain outside writable
+worker directories; its hash joins the immutable inputs and is checked
+before and after parsing. A different inventory requires a new task root.
+Unsupported frozen builders, invalid records and an unselected captured
+runtime fail before compilation. Compiler checkpoints cover captured
+requests as well as the normal inventory.
+
 For collected terrain tessellation stages, optionally add `terrainPrewarm`
 as a list of absolute paths to exported `TerrainTessellationPrewarm.json`
 manifests. Freeze these files after collection, outside `workspace`,

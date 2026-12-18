@@ -89,9 +89,11 @@ Stop if any command fails. Use a fresh output directory, keep the checkout
 unchanged during compilation, and choose the FOMOD version for the release.
 The assembler stages the installer; archive that validated directory for
 upload. This builds both VR depth conventions without an AIO Core or DLL.
-The existing resumable worker does not forward `--capture-manifest`; use the
-canonical command above for this inventory. Raw logs, game settings and local
-collection folders are unnecessary on the build machine.
+For sleep or reboot recovery, use the [resumable release worker](../../docs/development/resumable-release-worker.md)
+with `captureManifest` pointing to the frozen VR inventory, `runtimes: ["VR"]`
+and `depthModes: ["off", "on"]`. Its AIO installer includes the matching
+production core and offers no cache or the VR cache. Raw logs, game settings
+and local collection folders are unnecessary on the build machine.
 
 ## Portability
 

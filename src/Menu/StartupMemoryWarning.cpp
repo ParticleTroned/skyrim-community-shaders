@@ -20,33 +20,28 @@ namespace
 	std::atomic_bool g_popupVisible{ false };
 	bool g_exitFailed = false;
 	constexpr const char* kPopupName = "Low commit capacity###StartupMemoryWarning";
-	constexpr const char* kAgreement = "I understand that my total commit capacity is below the recommended 128 GB and that this can increase the risk of memory-related crashes. I want to continue this session.";
+	constexpr const char* kAgreement = "I understand that my total commit capacity is below the recommended 128 GB and that this can increase the risk of memory-related crashes and render-scale/upscaling failures. I want to continue this session.";
 
 	void DrawInstructions(const StartupMemoryPolicy::Session& a_snapshot)
 	{
 		const auto& advice = a_snapshot.advice;
 		ImGui::Separator();
-		ImGui::TextWrapped("Increase your Windows paging-file capacity to provide additional room. Total commit capacity comes from RAM and paging files combined; you do not need 128 GB of RAM or a 128 GB paging file.");
+		ImGui::TextWrapped("CSX expects at least 128 GB of total commit capacity for robust play. Commit capacity is RAM plus Windows paging files (pagefile.sys on disk).");
 		ImGui::Spacing();
 		if (advice.totalInitialMiB) {
-			ImGui::TextWrapped("Suggested combined initial paging-file allocation: %llu MB (Windows units).",
+			ImGui::TextWrapped("Suggested Initial size (MB): %llu",
 				static_cast<unsigned long long>(*advice.totalInitialMiB));
-			ImGui::TextWrapped("With one paging file, enter this as its Initial size. With multiple paging files, configure their initial sizes to total at least this amount, or assign the full amount to one file and keep the others. Do not count on system-managed files retaining their current allocation after a restart. Do not reduce an existing larger allocation.");
 		} else {
-			ImGui::TextWrapped("A reliable existing paging-file allocation is unavailable. In Windows Virtual memory settings, note Currently allocated and add at least %llu MB to it to find the combined initial allocation to configure, then restart and recheck.",
+			ImGui::TextWrapped("Initial size (MB): add %llu MB to Currently allocated in Windows Virtual memory settings.",
 				static_cast<unsigned long long>(advice.additionalMiB));
 		}
-		ImGui::TextWrapped("This estimate adds %llu MB beyond the current allocation, including a small margin. Ensure the selected drive has enough free space for the increase.",
-			static_cast<unsigned long long>(advice.additionalMiB));
 		ImGui::Spacing();
-		ImGui::TextWrapped("1. Select Exit game below. Open Windows Start and search for View advanced system settings.");
-		ImGui::TextWrapped("2. On the Advanced tab, under Performance, select Settings.");
-		ImGui::TextWrapped("3. Open Advanced, then select Change under Virtual memory.");
-		ImGui::TextWrapped("4. Clear Automatically manage paging file size for all drives.");
-		ImGui::TextWrapped("5. Select the drive whose paging file you want to enlarge, then choose Custom size.");
-		ImGui::TextWrapped("6. Increase Initial size (MB) using the single-file amount or combined total above. Set Maximum size (MB) to at least that file's initial size; retain an existing larger maximum. Increasing only the maximum does not provide the larger initial allocation. Select Set for each drive before switching to another drive.");
-		ImGui::TextWrapped("7. Select OK to apply the changes. Restart Windows.");
-		ImGui::TextWrapped("8. Launch the game again. This warning disappears when the detected total commit capacity reaches 128 GB.");
+		ImGui::TextWrapped("1. Exit game. In Windows Start, search for View advanced system settings.");
+		ImGui::TextWrapped("2. Open Advanced > Performance > Settings > Advanced > Virtual memory > Change.");
+		ImGui::TextWrapped("3. Clear Automatically manage paging file size for all drives. Choose your fastest drive with enough free space, ideally an NVMe SSD, then select Custom size.");
+		ImGui::TextWrapped("4. Set Initial size (MB) to the amount above. Keep any larger value and leave other paging files unchanged.");
+		ImGui::TextWrapped("5. Set Maximum size (MB) to at least Initial size, keeping any larger value. Click Set, then OK.");
+		ImGui::TextWrapped("6. Restart Windows, then launch the game.");
 	}
 }
 
@@ -125,7 +120,7 @@ namespace StartupMemoryWarning
 		return true;
 	}
 
-	void Draw()
+	void Draw(float a_statusBottom)
 	{
 		if (!IsBlocking()) {
 			if (g_popupVisible.load(std::memory_order_acquire)) {
@@ -143,17 +138,25 @@ namespace StartupMemoryWarning
 		auto& io = ImGui::GetIO();
 		io.MouseDrawCursor = true;
 		io.WantCaptureMouse = io.WantCaptureKeyboard = true;
+		const auto* viewport = ImGui::GetMainViewport();
+		if (viewport->WorkSize.x <= 0.0f || viewport->WorkSize.y <= 0.0f)
+			return;
 		if (!ImGui::IsPopupOpen(kPopupName))
 			ImGui::OpenPopup(kPopupName);
-		const auto* viewport = ImGui::GetMainViewport();
 		const float scale = Util::GetUIScale();
-		ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-		ImGui::SetNextWindowSize(ImVec2(std::min(850.0f * scale, viewport->WorkSize.x * 0.95f), viewport->WorkSize.y * 0.9f), ImGuiCond_Always);
+		const auto& style = ImGui::GetStyle();
+		const float bottom = viewport->WorkPos.y + viewport->WorkSize.y * 0.95f;
+		const float normalTop = viewport->WorkPos.y + viewport->WorkSize.y * 0.05f;
+		const float statusTop = std::max(normalTop, a_statusBottom);
+		const float minimumHeight = std::max(style.WindowMinSize.y, ImGui::GetFrameHeightWithSpacing() * 4.0f + style.WindowPadding.y * 2.0f);
+		// A tall status panel must not consume the warning's usable scrolling area.
+		const float top = bottom - statusTop >= minimumHeight ? statusTop : normalTop;
+		ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5f, top), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+		ImGui::SetNextWindowSize(ImVec2(std::min(850.0f * scale, viewport->WorkSize.x * 0.95f), bottom - top), ImGuiCond_Always);
 		if (!ImGui::BeginPopupModal(kPopupName, nullptr, ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings))
 			return;
 		const SKSE::stl::scope_exit endPopup([] { ImGui::EndPopup(); });
 		g_popupVisible.store(true, std::memory_order_release);
-		const auto& style = ImGui::GetStyle();
 		const float availableWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - style.ScrollbarSize);
 		const bool buttonsShareRow = ImGui::CalcTextSize("Exit game").x + ImGui::CalcTextSize("Continue anyway").x +
 		                                 style.FramePadding.x * 4.0f + style.ItemSpacing.x <=
@@ -168,7 +171,6 @@ namespace StartupMemoryWarning
 			Util::Text::WrappedWarning("Your total Windows commit capacity: %.2f GB", capacityGB);
 			ImGui::TextWrapped("Recommended total capacity: 128 GB or more");
 			ImGui::Spacing();
-			ImGui::TextWrapped("Memory usage increases during loading and gameplay. Insufficient commit capacity can cause allocation failures and crashes.");
 			DrawInstructions(snapshot);
 		}
 		if (pinDecisions)

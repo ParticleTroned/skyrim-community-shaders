@@ -9,6 +9,7 @@ namespace StartupMemoryPolicy
 {
 	inline constexpr std::uint64_t MiB = 1024ull * 1024ull;
 	inline constexpr std::uint64_t GiB = 1024ull * MiB;
+	inline constexpr std::uint64_t AdviceStepMiB = 500;
 
 	enum class Phase
 	{
@@ -36,6 +37,12 @@ namespace StartupMemoryPolicy
 		PagefileAdvice advice{ .additionalMiB = ((shortfall + GiB - 1) / GiB + 1) * (GiB / MiB) };
 		if (a_pagefiles.valid && a_pagefiles.allocatedBytes <= a_memory.commitLimitBytes)
 			advice.totalInitialMiB = ((a_pagefiles.allocatedBytes + GiB - 1) / GiB) * (GiB / MiB) + advice.additionalMiB;
+		const auto roundForEntry = [](std::uint64_t a_sizeMiB) {
+			return ((a_sizeMiB + AdviceStepMiB - 1) / AdviceStepMiB) * AdviceStepMiB;
+		};
+		advice.additionalMiB = roundForEntry(advice.additionalMiB);
+		if (advice.totalInitialMiB)
+			advice.totalInitialMiB = roundForEntry(*advice.totalInitialMiB);
 		return advice;
 	}
 

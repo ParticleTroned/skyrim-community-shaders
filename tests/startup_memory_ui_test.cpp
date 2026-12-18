@@ -25,6 +25,7 @@ namespace
 	bool g_exitFailed = false;
 	ImRect g_continueBounds, g_exitBounds;
 	bool g_continueDisabled = false;
+	float g_statusBottom = 0.0f;
 	std::string g_capacityText;
 	void Require(bool a_condition, const char* a_message)
 	{
@@ -132,7 +133,7 @@ namespace
 	void Frame()
 	{
 		ImGui::NewFrame();
-		StartupMemoryWarning::Draw();
+		StartupMemoryWarning::Draw(g_statusBottom);
 		Require(ImGui::GetCurrentContext()->StyleVarStack.empty() && ImGui::GetCurrentContext()->ColorStack.empty(), "Dialog must restore ImGui styles");
 		ImGui::Render();
 	}
@@ -160,6 +161,7 @@ namespace
 		g_session.Initialize({ .valid = true, .commitLimitBytes = capacity },
 			{ .valid = true, .count = 1, .allocatedBytes = 32 * StartupMemoryPolicy::GiB });
 		g_popupVisible = false;
+		g_statusBottom = 0.0f;
 		ImGui::CreateContext();
 		auto& io = ImGui::GetIO();
 		io.IniFilename = nullptr;
@@ -173,9 +175,12 @@ namespace
 		for (int i = 0; i < 4; ++i)
 			Frame();
 	}
-	void CheckInteraction(ImVec2 size, float fontSize)
+	void CheckInteraction(ImVec2 size, float fontSize, float statusBottom = 0.0f)
 	{
 		Start(size, fontSize);
+		g_statusBottom = statusBottom;
+		Frame();
+		Frame();
 		Require(g_continueDisabled, "Continue must initially be disabled");
 		auto* popup = ImGui::FindWindowByName(kPopupName);
 		if (g_continueBounds.Max.y > popup->InnerRect.Max.y) {
@@ -199,6 +204,26 @@ namespace
 		Require(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "Accepted dialog must remain closed");
 		ImGui::DestroyContext();
 	}
+	void CheckStatusReservation()
+	{
+		Start({ 1536, 1536 }, 30);
+		auto* popup = ImGui::FindWindowByName(kPopupName);
+		const float originalTop = popup->Pos.y;
+		const float originalHeight = popup->Size.y;
+		g_statusBottom = 120.0f;
+		Frame();
+		Require(popup->Pos.y >= g_statusBottom && popup->Pos.y + popup->Size.y <= 1536,
+			"Visible compilation status must leave a separate, on-screen warning");
+		g_statusBottom = 1530.0f;
+		Frame();
+		Require(popup->InnerRect.GetHeight() >= ImGui::GetFrameHeightWithSpacing() * 2.0f,
+			"Oversized status must not collapse the decision into an unusable strip");
+		g_statusBottom = 0.0f;
+		Frame();
+		Require(popup->Pos.y == originalTop && popup->Size.y == originalHeight,
+			"Disappearing status must restore the normal warning layout");
+		ImGui::DestroyContext();
+	}
 }
 int main()
 {
@@ -208,6 +233,9 @@ int main()
 		CheckInteraction({ 480, 320 }, 27);
 		CheckInteraction({ 1280, 720 }, 27);
 		CheckInteraction({ 1536, 1536 }, 30);
+		CheckInteraction({ 1536, 1536 }, 30, 120);
+		CheckInteraction({ 480, 320 }, 27, 80);
+		CheckStatusReservation();
 		Start({ 1280, 720 }, 21);
 		for (const auto key : { VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU }) {
 			KeyboardFixture::keyStates[key] = static_cast<SHORT>(0x8000);

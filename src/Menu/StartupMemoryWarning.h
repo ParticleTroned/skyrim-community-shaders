@@ -18,6 +18,6 @@ namespace StartupMemoryWarning
 	bool Continue();
 	/** Request normal window shutdown, preserving the gate if dispatch fails. */
 	bool RequestExit();
-	/** Draw the startup decision and instructions through the existing desktop/VR canvas. */
-	void Draw();
+	/** Fit below status panels when space permits; otherwise retain a usable decision window. */
+	void Draw(float a_statusBottom = 0.0f);
 }

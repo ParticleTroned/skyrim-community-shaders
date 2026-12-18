@@ -524,7 +524,8 @@ void OverlayRenderer::RenderOverlay(
 	}
 
 	RenderFeatureOverlays(drawableOverlays, false);
-	StartupMemoryWarning::Draw();
+	if (StartupMemoryWarning::NeedsDraw())
+		StartupMemoryWarning::Draw(GetTopStatusWindowBottom(0.0f, nullptr));
 	if (!StartupMemoryWarning::IsBlocking())
 		RenderFirstTimeSetupOverlay();
 	ABTestingManager::GetSingleton()->DrawOverlayUI();

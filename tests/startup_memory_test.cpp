@@ -64,14 +64,18 @@ namespace
 	void CheckPagefileAdvice()
 	{
 		const auto memory = Memory(64 * GiB);
+		const auto screenshot = MakeAdvice(memory, { .valid = true, .allocatedBytes = 3 * GiB });
+		Require(screenshot.totalInitialMiB == 70000, "The 69632 MiB recommendation must round up to 70000");
+		const auto aligned = MakeAdvice(Memory(4 * GiB), { .valid = true });
+		Require(aligned.totalInitialMiB == 128000, "An exact 500 MiB multiple must not round up again");
 		const auto single = MakeAdvice(memory, { .valid = true, .count = 1, .allocatedBytes = 32 * GiB });
-		Require(single.additionalMiB == 65 * 1024 && single.totalInitialMiB == 97 * 1024, "Advice must enlarge the existing allocation by the shortfall plus margin");
+		Require(single.additionalMiB == 67000 && single.totalInitialMiB == 99500, "Advice must round the shortfall plus margin and total allocation up to 500 MiB steps");
 		const auto multiple = MakeAdvice(memory, { .valid = true, .count = 3, .allocatedBytes = 32 * GiB });
 		Require(multiple.totalInitialMiB == single.totalInitialMiB, "Multiple paging files must use combined allocation without multiplying the recommendation");
 		const auto noPagefile = MakeAdvice(Memory(32 * GiB - 64 * MiB), { .valid = true });
-		Require(noPagefile.totalInitialMiB && *noPagefile.totalInitialMiB == 98 * 1024, "No paging file must still produce an initial allocation and account for Windows overhead");
+		Require(noPagefile.totalInitialMiB && *noPagefile.totalInitialMiB == 100500, "No paging file must still produce a rounded initial allocation and account for Windows overhead");
 		const auto partial = MakeAdvice(Memory(127 * GiB + GiB / 2), { .valid = true, .allocatedBytes = GiB / 2 });
-		Require(partial.additionalMiB == 2 * 1024 && partial.totalInitialMiB == 3 * 1024, "Fractional GiB values must round upwards");
+		Require(partial.additionalMiB == 2500 && partial.totalInitialMiB == 3500, "Fractional GiB values must round upwards before rounding advice to 500 MiB steps");
 		const auto unknown = MakeAdvice(memory, { .error = 5 });
 		Require(unknown.additionalMiB == single.additionalMiB && !unknown.totalInitialMiB, "Failed allocation query must not invent a current or total allocation");
 		const auto overflow = MakeAdvice(memory, { .valid = true, .allocatedBytes = std::numeric_limits<std::uint64_t>::max() });

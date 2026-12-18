@@ -2082,13 +2082,13 @@ namespace MenuDevBenchBridge
 														  { "commitLimitBytes", { { "type", json::array({ "integer", "null" }) } } },
 														  { "memoryQueryError", { { "type", "integer" } } }, { "pagefileQueryError", { { "type", "integer" } } },
 														  { "pagefileAllocatedBytes", { { "type", json::array({ "integer", "null" }) } } },
-														  { "additionalMiB", { { "type", "integer" } } },
-														  { "totalInitialMiB", { { "type", json::array({ "integer", "null" }) } } } } }
+														  { "additionalMiB", { { "type", "integer" }, { "multipleOf", StartupMemoryPolicy::AdviceStepMiB } } },
+														  { "totalInitialMiB", { { "type", json::array({ "integer", "null" }) }, { "multipleOf", StartupMemoryPolicy::AdviceStepMiB } } } } }
 			};
 			document["outputSchema"]["properties"]["startupMemory"] = startupMemorySchema;
 			document["outputSchema"]["properties"]["status"]["properties"]["startupMemory"] = startupMemorySchema;
 			document["description"] = document["description"].get<std::string>() +
-			                          " startup_memory_status reads the one-time startup commit-capacity check without resampling Windows. Below 128 GiB, startup_memory_acknowledge requires an explicit acknowledged boolean; startup_memory_continue separately accepts only an acknowledged pending warning for this process. startup_memory_exit requests normal game-window shutdown while the warning is pending. Decisions are never saved or rearmed after startup; no runtime pressure warning is added. totalInitialMiB is the suggested combined initial paging-file allocation, or null when no advice is needed or the allocation sample is unavailable or inconsistent. Only the existing footer continues reporting memory after startup.";
+			                          " startup_memory_status reads the one-time startup commit-capacity check without resampling Windows. Below 128 GiB, startup_memory_acknowledge requires an explicit acknowledged boolean; startup_memory_continue separately accepts only an acknowledged pending warning for this process. startup_memory_exit requests normal game-window shutdown while the warning is pending. Decisions are never saved or rearmed after startup; no runtime pressure warning is added. totalInitialMiB is the suggested combined initial paging-file allocation, or null when no advice is needed or the allocation sample is unavailable or inconsistent. Both additionalMiB and totalInitialMiB round advice up to 500 MiB steps for entry in Windows Virtual memory settings. Only the existing footer continues reporting memory after startup.";
 			document["outputSchema"]["properties"]["status"]["properties"]["menuLayoutResetPending"] = {
 				{ "type", "boolean" }, { "description", "Recovery is queued until the next overlay frame." }
 			};

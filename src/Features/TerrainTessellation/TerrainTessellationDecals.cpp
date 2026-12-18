@@ -22,6 +22,8 @@ namespace TerrainTessellationDecals
 		{
 			std::shared_mutex mutex;
 			ProtectionRegistry<RE::NiPointer<RE::BSGeometry>, std::shared_ptr<const Surface>> registry;
+			SourceObservation* observations = nullptr;
+			std::atomic_bool observing{ false };
 			std::atomic_bool installed{ false };
 			std::atomic_bool failed{ false };
 			std::atomic_bool retirementPending{ false };
@@ -49,22 +51,25 @@ namespace TerrainTessellationDecals
 				return;
 			const auto* property = shape->GetGeometryRuntimeData().shaderProperty.get();
 			const bool terrain = property && property->flags.all(RE::BSShaderProperty::EShaderPropertyFlag::kMultiTextureLandscape);
-			const bool tracking = state->surfaceTracking.load(std::memory_order_acquire);
-			if (!terrain && !tracking && state->trackedDecals.load(std::memory_order_acquire) == 0)
+			if (!terrain && !state->observing.load(std::memory_order_acquire) && state->trackedDecals.load(std::memory_order_acquire) == 0)
 				return;
 			try {
 				std::unique_lock lock(state->mutex);
+				if (state->failed.load(std::memory_order_acquire))
+					return;
+				auto* observation = SourceObservation::Find(state->observations, decal);
+				if (observation) {
+					observation->terrainOnly &= terrain;
+					observation->terrainSeen |= terrain;
+				}
 				if (!terrain) {
+					if (observation && !observation->terrainSeen)
+						return;
 					state->registry.ObserveOtherSource(decal);
 					return;
 				}
-				if (!state->registry.Capture(decal, shape, RE::NiPointer<RE::BSGeometry>(shape), false)) {
-					state->registry.ForgetOtherSources();
-					if (state->registry.Capture(decal, shape, RE::NiPointer<RE::BSGeometry>(shape), false)) {
-						state->trackedDecals.store(state->registry.DecalCount(), std::memory_order_release);
-						state->protectedQuads.store(state->registry.QuadCount(), std::memory_order_release);
-						return;
-					}
+				const bool terrainOnly = observation && observation->terrainOnly;
+				if (!state->registry.Capture(decal, shape, RE::NiPointer<RE::BSGeometry>(shape), terrainOnly)) {
 					lock.unlock();
 					Fail("decal tracking capacity exceeded");
 					return;
@@ -128,28 +133,48 @@ namespace TerrainTessellationDecals
 			}
 		}
 
-		void BeginSurfaceLifetime(RE::BSTempEffectSimpleDecal* decal) noexcept
+		class SourceLifetime
 		{
-			if (!state || state->failed.load(std::memory_order_acquire))
-				return;
-			try {
-				std::unique_lock lock(state->mutex);
-				if (!state->registry.BeginSourceObservation(decal)) {
-					state->registry.ForgetOtherSources();
-					// A missing observation remains ineligible when its first terrain source is collected.
-					state->registry.BeginSourceObservation(decal);
+		public:
+			explicit SourceLifetime(const void* decal) noexcept : observation(decal)
+			{
+				if (!state || state->failed.load(std::memory_order_acquire))
+					return;
+				try {
+					std::unique_lock lock(state->mutex);
+					if (state->failed.load(std::memory_order_acquire))
+						return;
+					observation.Link(state->observations);
+					state->observing.store(true, std::memory_order_release);
+					linked = true;
+				} catch (...) {
+					Fail("cannot begin decal source observation");
 				}
-				state->trackedDecals.store(state->registry.DecalCount(), std::memory_order_release);
-			} catch (...) {
-				Fail("cannot record decal source provenance");
 			}
-		}
+			~SourceLifetime()
+			{
+				if (!linked)
+					return;
+				try {
+					std::unique_lock lock(state->mutex);
+					// Failed protection can still have a collector holding this observation.
+					observation.Unlink(state->observations);
+					state->observing.store(state->observations != nullptr, std::memory_order_release);
+				} catch (...) {
+					Fail("cannot end decal source observation");
+				}
+			}
+
+		private:
+			SourceObservation observation;
+			bool linked = false;
+		};
 
 		struct InitializeHook
 		{
 			static void thunk(RE::BSTempEffectSimpleDecal* decal)
 			{
-				BeginSurfaceLifetime(decal);
+				SourceLifetime observation(decal);
 				original(decal);
 				CaptureSurface(decal);
 			}
@@ -239,7 +264,8 @@ namespace TerrainTessellationDecals
 
 	void AdvanceFrame() noexcept
 	{
-		if (!state || !state->retirementPending.exchange(false, std::memory_order_acq_rel))
+		if (!state || !state->retirementPending.load(std::memory_order_acquire) ||
+			!state->retirementPending.exchange(false, std::memory_order_acq_rel))
 			return;
 		try {
 			for (;;) {

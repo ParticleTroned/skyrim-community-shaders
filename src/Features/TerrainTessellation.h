@@ -97,4 +97,5 @@ private:
 	std::unique_ptr<Runtime> runtime;
 	std::atomic_bool activePass{ false };
 	std::atomic_bool requestedEnabled{ Settings{}.Enabled };
+	std::atomic_bool settingsPending{ true };
 };

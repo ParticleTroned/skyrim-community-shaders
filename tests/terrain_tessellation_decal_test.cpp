@@ -109,7 +109,7 @@ namespace
 		Require(registry.Capture(&decal, &geometry, owner), "Initial lifetime capture failed");
 		const auto firstGeneration = registry.Generation(&decal);
 		registry.Release(&decal);
-		Require(registry.BeginSourceObservation(&decal) && registry.Capture(&decal, &geometry, owner), "Reused lifetime capture failed");
+		Require(registry.Capture(&decal, &geometry, owner), "Reused lifetime capture failed");
 		const auto secondGeneration = registry.Generation(&decal);
 		Require(firstGeneration != 0 && secondGeneration != firstGeneration,
 			"Decal address reuse must create a distinct lifetime even before a surface exists");
@@ -157,28 +157,19 @@ namespace
 		registry.VisitSingleSource([&](const auto&, const auto&) { ++count; });
 		Require(count == 0, "Unobserved original sources must not become eligible after a mode switch");
 		registry.Release(&first);
-		Require(registry.BeginSourceObservation(&first), "Native initialization must begin source observation");
-		registry.ObserveOtherSource(&first);
-		Require(registry.Capture(&first, &right, owner), "Nonterrain-first collection must be retained");
+		Require(registry.Capture(&first, &right, owner, false), "Nonterrain-first collection must be retained");
 		registry.VisitSingleSource([&](const auto&, const auto&) { ++count; });
 		Require(count == 0, "Collector ordering must not lose mixed-source protection");
 		registry.Release(&first);
-		Require(registry.BeginSourceObservation(&first) && registry.Capture(&first, &right, owner, false),
+		Require(registry.Capture(&first, &right, owner, true),
 			"A newly observed native lifetime must preserve complete source provenance");
 		registry.VisitSingleSource([&](const auto&, const auto&) { ++count; });
 		Require(count == 1, "A complete terrain-only lifetime must be eligible to follow");
 		registry.Release(&first);
-		Require(registry.Capture(&first, &right, owner, false) && registry.BeginSourceObservation(&first), "Existing provenance must remain inspectable");
+		Require(registry.Capture(&first, &right, owner, false) && registry.Capture(&first, &right, owner, true), "Existing provenance must remain inspectable");
 		count = 0;
 		registry.VisitSingleSource([&](const auto&, const auto&) { ++count; });
 		Require(count == 0, "Late observation must not upgrade incomplete source provenance");
-		Registry limited(2, 4);
-		Require(limited.BeginSourceObservation(&first) && limited.BeginSourceObservation(&second), "Unattached observations must be bounded");
-		Require(!limited.BeginSourceObservation(&left), "Source observation must enforce its capacity");
-		Require(limited.Capture(&first, &left, owner, false), "Observed terrain must remain retainable at capacity");
-		limited.ForgetOtherSources();
-		Require(limited.Contains(&left) && limited.DecalCount() == 1 && limited.BeginSourceObservation(&second),
-			"Discarding unassociated metadata must preserve owned terrain and release capacity");
 	}
 
 }

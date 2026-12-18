@@ -3131,6 +3131,34 @@ if(BUILD_CONTROLLER_TESTS)
         terrain_tessellation_decal_test
         PRIVATE "$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:Release>>:/fp:fast>"
     )
+    add_controller_test(terrain_decal_tracking_test TerrainDecalTracking tests/terrain_decal_tracking_test.cpp)
+    set(_terrain_decal_tracking_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/terrain-decal-tracking"
+    )
+    set(_terrain_decal_tracking_headers
+        "${_terrain_decal_tracking_dir}/terrain_decal_capture_under_test.h"
+        "${_terrain_decal_tracking_dir}/terrain_decal_initialize_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT ${_terrain_decal_tracking_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_terrain_decal_tracking_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_terrain_decal_tracking.cmake"
+        DEPENDS
+            src/Features/TerrainTessellation/TerrainTessellationDecals.cpp
+            tests/extract_terrain_decal_tracking.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    target_sources(
+        terrain_decal_tracking_test
+        PRIVATE ${_terrain_decal_tracking_headers}
+    )
+    target_include_directories(
+        terrain_decal_tracking_test
+        PRIVATE "${_terrain_decal_tracking_dir}"
+    )
     add_controller_test(
         terrain_tessellation_decal_preparation_test
         TerrainTessellationDecalPreparation

@@ -681,20 +681,10 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 					previousCompositorCycleToken == kOpenVRCycleTokenMax ?
 						1u :
 						previousCompositorCycleToken + 1u;
-				std::array<vr::TrackedDevicePose_t, vr::k_unMaxTrackedDeviceCount> completeRenderPoses{};
-				const auto* menuPoses = pRenderPoseArray;
-				auto menuPoseCount = unRenderPoseArrayCount;
-				bool posesValid = result == vr::VRCompositorError_None;
-				if (posesValid && (!menuPoses || menuPoseCount < completeRenderPoses.size())) {
-					// A caller may omit render poses; fetch this cycle's array without waiting again.
-					posesValid = _this->GetLastPoses(completeRenderPoses.data(),
-									 static_cast<uint32_t>(completeRenderPoses.size()), nullptr, 0) == vr::VRCompositorError_None;
-					menuPoses = completeRenderPoses.data();
-					menuPoseCount = static_cast<uint32_t>(completeRenderPoses.size());
-				}
-				VRMenuTracking::poses.Publish(menuPoses, menuPoseCount, compositorCycleToken,
-					std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),
-					_this->GetTrackingSpace(), posesValid);
+				VRMenuTracking::poses.CaptureRequested(*_this, pRenderPoseArray, unRenderPoseArrayCount,
+					compositorCycleToken, result == vr::VRCompositorError_None, [] {
+						return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+					});
 				auto& upscaling = globals::features::upscaling;
 				// Finish prior presentation work before atomically publishing the
 				// next cycle token and its complete promoted policy.

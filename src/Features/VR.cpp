@@ -24,6 +24,7 @@
 #include "SubsurfaceScattering.h"
 #include "Upscaling.h"
 #include "VR/MenuPositioningPolicy.h"
+#include "VR/MenuTracking.h"
 #include "VRDepthCullingCacheRefreshPolicy.h"
 #include "VRDepthCullingCapacity.h"
 #include "VRDepthCullingEnablePolicy.h"
@@ -3498,6 +3499,7 @@ void VR::HideAllOverlays(vr::IVROverlay* gameOverlay)
 
 void VR::HideOverlaysIfPresent()
 {
+	VRMenuTracking::poses.SetActive(false);
 	InvalidatePresentedMenuSurfaces();
 	ReleaseMenuDesktopWindowManagement();
 
@@ -3805,11 +3807,13 @@ void VR::SubmitOverlayFrame()
 {
 	// Skip overlay operations if OpenVR is incompatible
 	if (!openVRInfo.isCompatible) {
+		VRMenuTracking::poses.SetActive(false);
 		ReleaseMenuDesktopWindowManagement();
 		return;
 	}
 
 	if (!globals::menu || !globals::d3d::context) {
+		VRMenuTracking::poses.SetActive(false);
 		ReleaseMenuDesktopWindowManagement();
 		return;
 	}
@@ -3827,6 +3831,7 @@ void VR::SubmitOverlayFrame()
 	const bool useIVROverlay = !useInSceneOverlay;
 
 	if (useIVROverlay && !openVRInfo.hasOverlayInterface) {
+		VRMenuTracking::poses.SetActive(false);
 		static bool loggedMissingOverlayInterface = false;
 		if (!loggedMissingOverlayInterface) {
 			logger::error("VR: IVROverlay menu path is forced, but the runtime does not expose IVROverlay");
@@ -3839,6 +3844,7 @@ void VR::SubmitOverlayFrame()
 	RE::BSOpenVR* openvr = RE::BSOpenVR::GetSingleton();
 	if (!openvr || !openvr->vrSystem) {
 		logger::error("SubmitOverlayFrame: BSOpenVR or vrSystem is nullptr");
+		VRMenuTracking::poses.SetActive(false);
 		ReleaseMenuDesktopWindowManagement();
 		return;
 	}
@@ -3862,6 +3868,7 @@ void VR::SubmitOverlayFrame()
 	}
 
 	if (useIVROverlay && (!gameOverlay || !cleanOverlay)) {
+		VRMenuTracking::poses.SetActive(false);
 		ReleaseMenuDesktopWindowManagement();
 		return;
 	}
@@ -3869,6 +3876,9 @@ void VR::SubmitOverlayFrame()
 	// Update drag logic for all modes - only when overlay is visible
 	const bool enabled = globals::menu->IsMenuSessionOpen();
 	const bool shouldRenderOverlay = ShouldPresentOverlayInHeadset();
+	const auto attachMode = GetEffectiveMenuAttachMode();
+	VRMenuTracking::poses.SetActive(shouldRenderOverlay && attachMode != AttachMode::None &&
+									(useInSceneOverlay || (enabled && CanUseWandPointing() && !ocuPointerAvailable)));
 	static bool wasMenuEnabled = false;
 	const bool menuJustOpened = enabled && !wasMenuEnabled;
 	const bool menuJustClosed = !enabled && wasMenuEnabled;
@@ -3882,7 +3892,6 @@ void VR::SubmitOverlayFrame()
 
 	// Each new menu session starts in front of the current view.
 	// The anchor remains fixed until an explicit placement edit or another open.
-	const auto attachMode = GetEffectiveMenuAttachMode();
 	if (menuJustOpened &&
 		UseFixedWorldMenuPositioning() &&
 		(attachMode == AttachMode::HMDOnly || attachMode == AttachMode::Both)) {

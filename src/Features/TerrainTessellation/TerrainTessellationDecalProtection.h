@@ -12,6 +12,41 @@
 
 namespace TerrainTessellationDecals
 {
+	/** Stack-owned provenance; linking and access require the decal registry lock. */
+	class SourceObservation
+	{
+	public:
+		explicit SourceObservation(const void* source) noexcept : source(source) {}
+		SourceObservation(const SourceObservation&) = delete;
+		SourceObservation& operator=(const SourceObservation&) = delete;
+		void Link(SourceObservation*& first) noexcept
+		{
+			next = first;
+			first = this;
+		}
+		void Unlink(SourceObservation*& first) noexcept
+		{
+			for (auto** entry = &first; *entry; entry = &(*entry)->next)
+				if (*entry == this) {
+					*entry = next;
+					return;
+				}
+		}
+		static SourceObservation* Find(SourceObservation* first, const void* source) noexcept
+		{
+			for (auto* entry = first; entry; entry = entry->next)
+				if (entry->source == source)
+					return entry;
+			return nullptr;
+		}
+		bool terrainOnly = true;
+		bool terrainSeen = false;
+
+	private:
+		const void* source;
+		SourceObservation* next = nullptr;
+	};
+
 	/** Tracks native geometry ownership without retaining decals or extending their lifetime. */
 	template <class GeometryOwner, class DecalData = std::monostate>
 	class ProtectionRegistry
@@ -77,26 +112,6 @@ namespace TerrainTessellationDecals
 				throw;
 			}
 			return true;
-		}
-
-		/** Starts provenance before native initialization; preexisting entries remain conservative. */
-		bool BeginSourceObservation(const void* decal)
-		{
-			if (!decal)
-				return false;
-			if (decals.contains(decal))
-				return true;
-			if (decals.size() >= maximumDecals || nextGeneration == std::numeric_limits<uint64_t>::max())
-				return false;
-			auto& entry = decals.try_emplace(decal).first->second;
-			entry.terrainOnly = true;
-			entry.generation = ++nextGeneration;
-			return true;
-		}
-		/** Retires metadata that owns no terrain when source-observation capacity is exhausted. */
-		void ForgetOtherSources()
-		{
-			std::erase_if(decals, [](const auto& entry) { return entry.second.geometries.empty(); });
 		}
 
 		/** Disqualifies an observed decal when any contributing geometry is not terrain. */

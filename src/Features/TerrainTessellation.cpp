@@ -369,6 +369,7 @@ void TerrainTessellation::SetSettings(const Settings& settings)
 	const std::lock_guard lock(settingsMutex);
 	requested = settings;
 	requestedEnabled.store(settings.Enabled, std::memory_order_release);
+	settingsPending.store(true, std::memory_order_release);
 }
 
 void TerrainTessellation::SetPerformanceCostMeasurementEnabled(bool enabled)
@@ -381,6 +382,7 @@ void TerrainTessellation::ApplySettingsPatch(const json& patch)
 	const std::lock_guard lock(settingsMutex);
 	requested = TerrainTessellationPolicy::Parse(patch, requested);
 	requestedEnabled.store(requested.Enabled, std::memory_order_release);
+	settingsPending.store(true, std::memory_order_release);
 }
 
 void TerrainTessellation::RestorePerformanceToggleState(const json& saved)
@@ -579,10 +581,20 @@ void TerrainTessellation::ProcessRetry()
 
 void TerrainTessellation::Reset()
 try {
+	auto& data = *runtime;
+	if (!requestedEnabled.load(std::memory_order_acquire) && !settingsPending.load(std::memory_order_acquire) &&
+		!data.previousEnabled && !data.frameEnabled && !data.retireResources.load(std::memory_order_acquire) &&
+		!data.clearShaders.load(std::memory_order_acquire) && !data.retryPending.load(std::memory_order_acquire) && !data.pipelines.Waiting()) {
+		data.historyReset = false;
+		globals::state->permutationData.TerrainHistoryReset = 0;
+		TerrainTessellationDecals::AdvanceFrame();
+		return;
+	}
+	if (settingsPending.load(std::memory_order_acquire))
+		settingsPending.store(false, std::memory_order_release);
 	CS_PROFILE_CPU_SCOPE("TerrainTessellation::PrepareFrame");
 	EndPass();
 	TerrainTessellationDecals::AdvanceFrame();
-	auto& data = *runtime;
 	data.historyReset = false;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	{
@@ -714,6 +726,8 @@ try {
 	data.decalRetryAvailable.store(data.decals.NeedsRetry(), std::memory_order_release);
 	data.previousEnabled = data.frameEnabled;
 	data.stagesRequired.store(data.frameEnabled, std::memory_order_release);
+	if (!settings.Enabled)
+		data.admissions.clear();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	{
 		const std::lock_guard lock(data.statusMutex);
@@ -734,6 +748,8 @@ void TerrainTessellation::CaptureLand(RE::TESObjectLAND* land)
 
 void TerrainTessellation::BeginPass(RE::BSShader* shader, RE::BSRenderPass* pass)
 {
+	if (!runtime->frameEnabled && !runtime->quad)
+		return;
 	try {
 		EndPass();
 		auto& data = *runtime;

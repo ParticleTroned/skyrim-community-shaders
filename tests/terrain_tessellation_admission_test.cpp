@@ -316,7 +316,7 @@ struct TerrainTessellationDecalPatches
 struct TerrainTessellationPipelines
 {
 	static bool IsShadowMap(const RE::BSShader& shader, uint32_t descriptor) { return shader.type == RE::BSShader::Type::Utility && descriptor == 1; }
-	bool async = false, pending = false, reusePatchSurface = false;
+	bool async = false, pending = false, reusePatchSurface = false, retiring = false;
 	void SetReusePatchSurface(bool value)
 	{
 		if (reusePatchSurface != value)
@@ -330,8 +330,8 @@ struct TerrainTessellationPipelines
 		async = value;
 	}
 	void CancelPreparation() { pending = false; }
-	void AdvanceFrame() {}
-	bool Waiting() const { return pending; }
+	void AdvanceFrame() { retiring = false; }
+	bool Waiting() const { return pending || retiring; }
 	bool PreparingDraws() const { return pending; }
 	int clears = 0;
 	void Clear()
@@ -408,7 +408,13 @@ struct TerrainTessellation
 	bool loaded = true;
 	std::unique_ptr<Runtime> runtime;
 	std::atomic_bool activePass{ false };
-	Settings GetSettings() const { return requestedSettings; }
+	std::atomic_bool requestedEnabled{ true }, settingsPending{ true };
+	mutable unsigned settingsReads = 0;
+	Settings GetSettings() const
+	{
+		++settingsReads;
+		return requestedSettings;
+	}
 	void Reset();
 	void BeginPass(RE::BSShader*, RE::BSRenderPass*);
 	void EndPass();
@@ -424,7 +430,12 @@ struct TerrainTessellation
 	bool RequestRetry();
 	void ProcessRetry();
 	json Control(const json& args);
-	void ApplySettingsPatch(const json& patch) { requestedSettings = TerrainTessellationPolicy::Parse(patch, requestedSettings); }
+	void ApplySettingsPatch(const json& patch)
+	{
+		requestedSettings = TerrainTessellationPolicy::Parse(patch, requestedSettings);
+		requestedEnabled.store(requestedSettings.Enabled);
+		settingsPending.store(true);
+	}
 	json GetStatus() const
 	{
 		const auto status = GetRecoveryStatus();
@@ -1599,9 +1610,74 @@ namespace
 	}
 }
 
+void TestDisabledFrameWork()
+{
+	for (bool vr : { false, true }) {
+		Fixture fixture;
+		globals::game::isVR = vr;
+		auto& feature = fixture.feature;
+		feature.ApplySettingsPatch({ { "Enabled", false } });
+		feature.Reset();
+		const auto settingsReads = feature.settingsReads;
+		const auto frame = feature.runtime->frameIndex;
+		for (unsigned index = 0; index < 5000; ++index) {
+			feature.Reset();
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			feature.EndPass();
+		}
+		Require(feature.settingsReads == settingsReads && feature.runtime->frameIndex == frame &&
+					!feature.activePass.load() && TerrainTessellationDecals::queries == 0,
+			"Settled disabled terrain must skip settings locks, frame preparation and draw admission");
+		feature.ApplySettingsPatch({ { "Range", 4096 } });
+		feature.Reset();
+		Require(feature.settingsReads == settingsReads + 1 && !feature.settingsPending.load(),
+			"Disabled settings edits must still be consumed once");
+		feature.ApplySettingsPatch({ { "Enabled", true } });
+		feature.Reset();
+		Require(feature.runtime->frameEnabled && feature.runtime->frame.playerRange.w == 4096,
+			"Reactivation must apply the latest disabled settings");
+		fixture.DrawSmoothed();
+		feature.ApplySettingsPatch({ { "Enabled", false } });
+		feature.Reset();
+		Require(!feature.runtime->frameEnabled && feature.runtime->admissions.empty() &&
+					globals::state->permutationData.TerrainHistoryReset == 1,
+			"Disabling an active surface must release admissions and retire its temporal history");
+		const auto resets = globals::features::upscaling.resets;
+		feature.Reset();
+		Require(globals::state->permutationData.TerrainHistoryReset == 0 && globals::features::upscaling.resets == resets,
+			"The disabled fast path must clear the one-frame history flag");
+		feature.runtime->pipelines.retiring = true;
+		feature.Reset();
+		Require(!feature.runtime->pipelines.retiring && !feature.runtime->warming.load(),
+			"Disabled terrain must drain cancelled preparation before becoming idle");
+		const auto clears = feature.runtime->pipelines.clears;
+		feature.runtime->clearShaders.store(true);
+		feature.Reset();
+		Require(feature.runtime->pipelines.clears == clears + 1 && !feature.runtime->clearShaders.load(),
+			"Disabled terrain must consume explicit shader invalidation");
+		feature.runtime->retireResources.store(true);
+		feature.Reset();
+		Require(!feature.runtime->context && !feature.runtime->retireResources.load(),
+			"Disabled terrain must still retire invalidated device resources");
+	}
+	globals::game::isVR = false;
+}
+
 int main()
 {
 	try {
+		TestDisabledFrameWork();
+		{
+			Fixture fixture;
+			auto& feature = fixture.feature;
+			feature.Reset();
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			Require(bool(feature.runtime->quad), "Failure cleanup fixture did not retain a draw admission");
+			feature.Fail("test draw failure");
+			feature.BeginPass(&fixture.shader, &fixture.pass);
+			Require(!feature.runtime->quad && !feature.runtime->admission && !feature.runtime->shader,
+				"A failed draw must still release its admission before the next native pass");
+		}
 		TestAsyncAvailabilityAndFallback();
 		TestChunkHistoryContinuity();
 		TestLocalShaderAdmission();

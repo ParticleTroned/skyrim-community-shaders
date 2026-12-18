@@ -51,6 +51,7 @@ struct TerrainTessellation : Feature
 	mutable std::mutex settingsMutex;
 	Settings requested;
 	std::atomic_bool requestedEnabled{ Settings{}.Enabled };
+	std::atomic_bool settingsPending{ true };
 };
 
 #include "terrain_tessellation_settings_runtime_under_test.h"

@@ -8,11 +8,13 @@
 #include <cmath>
 #include <imgui.h>
 #include <iostream>
+#include <latch>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace DirectX::SimpleMath;
@@ -259,29 +261,49 @@ void TestAimFallback()
 	componentAvailable = true;
 	tipTransform = Matrix::Identity;
 }
+struct TrackingCompositor
+{
+	unsigned poseReads = 0, originReads = 0;
+	bool fail = false;
+	vr::EVRCompositorError GetLastPoses(vr::TrackedDevicePose_t* poses, uint32_t, vr::TrackedDevicePose_t*, uint32_t)
+	{
+		++poseReads;
+		poses[0].bPoseIsValid = true;
+		return fail ? vr::VRCompositorError_RequestFailed : vr::VRCompositorError_None;
+	}
+	vr::ETrackingUniverseOrigin GetTrackingSpace()
+	{
+		++originReads;
+		return vr::TrackingUniverseStanding;
+	}
+};
 void TestPosePublication()
 {
 	VRMenuTracking::Store store;
+	TrackingCompositor compositor;
 	VRMenuTracking::Frame first, second;
 	Require(!store.Read(first), "uninitialized tracking appeared valid");
 	WandPoses poses{};
 	poses[0].bPoseIsValid = poses[1].bPoseIsValid = true;
 	poses[0].mDeviceToAbsoluteTracking.m[0][3] = 3;
 	poses[1].mDeviceToAbsoluteTracking.m[0][3] = 6;
-	store.Publish(poses.data(), 2, 1, 1.25, vr::TrackingUniverseSeated, true);
+	store.SetActive(true);
+	store.CaptureRequested(compositor, poses.data(), static_cast<uint32_t>(poses.size()), 1, true, [] { return 1.25; });
 	Require(store.Read(first) && store.Read(second) && first.cycle == second.cycle && first.seconds == second.seconds,
 		"input and rendering received different samples within one compositor cycle");
 	Require(first.poses[0].mDeviceToAbsoluteTracking.m[0][3] == 3 && first.poses[1].mDeviceToAbsoluteTracking.m[0][3] == 6,
 		"head and controller poses were not published together");
-	store.Publish(nullptr, 0, 2, 1.3, vr::TrackingUniverseSeated, false);
+	store.CaptureRequested(compositor, nullptr, 0, 2, false, [] { return 1.3; });
 	Require(!store.Read(second) && second.cycle == 2 && !second.poses[1].bPoseIsValid, "failed wait reused stale tracking");
 	Require(first.cycle == 1 && first.poses[1].bPoseIsValid, "new publication mutated a consumer's snapshot");
 	Matrix aim;
 	Require(TryGetControllerAimTransform(1, aim), "disconnect test could not initialize the tip");
-	VRMenuTracking::poses.Publish(poses.data(), 2, 3, 1.4, vr::TrackingUniverseSeated, true);
+	VRMenuTracking::poses.SetActive(true);
+	VRMenuTracking::poses.CaptureRequested(compositor, poses.data(), static_cast<uint32_t>(poses.size()), 3, true, [] { return 1.4; });
 	VRMenuTracking::Frame sampled;
 	Require(TryGetWandPoses(sampled) && !g_controllerAimTransforms[1].transform,
 		"disconnected controller retained calibration after its index left the active hand roles");
+	VRMenuTracking::poses.SetActive(false);
 }
 void TestBeamProjection()
 {
@@ -311,12 +333,92 @@ void TestBeamProjection()
 	Require(project(Matrix::Identity) && std::abs(beam.endpoints[2] - 550) < .001f,
 		"off-menu beam replaced the continuous filtered endpoint");
 }
+
+void TestIdlePoseCapture()
+{
+	TrackingCompositor compositor;
+	VRMenuTracking::Store store;
+	VRMenuTracking::Frame sample;
+	unsigned clockReads = 0;
+	const auto capture = [&](uint64_t cycle, const vr::TrackedDevicePose_t* poses = nullptr, uint32_t count = 0, bool success = true) {
+		store.CaptureRequested(compositor, poses, count, cycle, success, [&] { ++clockReads; return double(cycle); });
+	};
+	for (uint64_t cycle = 1; cycle <= 5000; ++cycle) {
+		Require(!store.Read(sample), "Inactive consumers must not activate capture");
+		capture(cycle);
+	}
+	Require(!compositor.poseReads && !compositor.originReads && !clockReads,
+		"Idle menus must not read compositor poses, tracking origin or clocks");
+	store.SetActive(true);
+	Require(!store.Read(sample), "Opening a menu must wait for a fresh compositor cycle");
+	capture(5001);
+	Require(store.Read(sample) && sample.cycle == 5001 && compositor.poseReads == 1,
+		"A menu request must acquire missing native poses on the next cycle");
+	WandPoses complete{};
+	complete[0].bPoseIsValid = true;
+	capture(5002, complete.data(), static_cast<uint32_t>(complete.size()));
+	Require(compositor.poseReads == 1 && store.Read(sample) && sample.cycle == 5002,
+		"Complete native poses must avoid an additional compositor call");
+	capture(5003);
+	store.SetActive(true);
+	Require(store.Read(sample) && sample.cycle == 5003, "Repeated demand must preserve the current session");
+	capture(5004);
+	capture(5005);
+	Require(store.Read(sample) && sample.cycle == 5005,
+		"An active menu must retain fresh tracking when compositor cycles outpace consumers");
+	const auto reads = clockReads;
+	const auto idlePoseReads = compositor.poseReads;
+	store.SetActive(false);
+	Require(!store.Read(sample), "Closing must invalidate the current snapshot immediately");
+	for (uint64_t cycle = 5006; cycle <= 10000; ++cycle)
+		capture(cycle);
+	Require(clockReads == reads && compositor.originReads == reads && compositor.poseReads == idlePoseReads,
+		"Closing the last consumer must stop capture immediately");
+	store.SetActive(true);
+	Require(!store.Read(sample) && !sample.valid, "Reopening must not reuse the previous menu's poses");
+	compositor.fail = true;
+	capture(10001);
+	Require(!store.Read(sample) && sample.cycle == 10001 && !sample.valid,
+		"A failed compositor read must invalidate the new snapshot");
+	compositor.fail = false;
+	capture(10002);
+	Require(store.Read(sample) && sample.cycle == 10002, "Tracking must recover on the next requested cycle");
+	const auto poseReads = compositor.poseReads;
+	capture(10003, nullptr, 0, false);
+	Require(!store.Read(sample) && compositor.poseReads == poseReads,
+		"A failed native wait must not fetch potentially stale poses");
+}
+void TestSessionRace()
+{
+	VRMenuTracking::Store store;
+	TrackingCompositor compositor;
+	VRMenuTracking::Frame sample;
+	std::latch sampling(1), resume(1);
+	store.SetActive(true);
+	std::jthread producer([&] {
+		store.CaptureRequested(compositor, nullptr, 0, 1, true, [&] {
+			sampling.count_down();
+			resume.wait();
+			return 1.0;
+		});
+	});
+	sampling.wait();
+	store.SetActive(false);
+	store.SetActive(true);
+	resume.count_down();
+	producer.join();
+	Require(!store.Read(sample), "A prior session's in-flight sample must not reach a reopened menu");
+	store.CaptureRequested(compositor, nullptr, 0, 2, true, [] { return 2.0; });
+	Require(store.Read(sample) && sample.cycle == 2, "Reopened tracking must recover on a fresh cycle");
+}
 int main()
 {
 	try {
 		TestEdgesAndStalls();
 		TestAimFallback();
 		TestPosePublication();
+		TestIdlePoseCapture();
+		TestSessionRace();
 		TestBeamProjection();
 		std::cout << "Continuous rays, edge safety, 30/45/90/144 Hz stalls, aim fallback and compositor snapshots passed\n";
 	} catch (const std::exception& error) {

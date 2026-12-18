@@ -58,20 +58,26 @@ class CompilerPolicyCheckpointTests(unittest.TestCase):
             arguments = SimpleNamespace(shader_dir=str(shaders), output_dir=str(output), config=str(config_path),
                                         extra_includes=None, jobs=1, fxc=str(fxc))
             calls = []
+            diagnostic = "helper.hlsli(3,4): warning X4000: potentially uninitialized return\n"
 
             def launch(command, **kwargs):
                 calls.append(command)
                 Path(command[command.index("/Fo") + 1]).write_bytes(bytecode())
                 process = Mock(returncode=0)
                 process.poll.return_value = 0
-                process.communicate.return_value = ("diagnostics retained", "")
+                process.communicate.return_value = (diagnostic, "")
                 return process
 
             def main():
                 result = native.compile_shader(str(fxc), "Lighting.hlsl", "PSHADER", "main:A",
                     ["PSHADER=", "VR="], str(output), str(shaders), optimization_level="3")
                 self.assertTrue(result["success"])
-                self.assertEqual(result["log"], "diagnostics retained")
+                self.assertEqual(result["log"], diagnostic)
+                self.assertIn("/Od", result["cmd"])
+                new, _, errors, count = native.process_warnings_and_errors([result], {}, [], {})
+                self.assertEqual(count, int("warning " in diagnostic))
+                self.assertFalse(new)
+                self.assertFalse(errors)
                 return 0
 
             def run(policy, compile_main=main):
@@ -90,6 +96,7 @@ class CompilerPolicyCheckpointTests(unittest.TestCase):
                      patch.object(worker, "canonical_modules", return_value=SimpleNamespace(cache_blob_paths=lambda _: [])), \
                      patch.object(native, "parse_arguments", return_value=arguments), \
                      patch.object(native, "compile_shader", native.compile_shader), \
+                     patch.object(native, "process_single_warning", native.process_single_warning), \
                      patch.object(native, "validate_shader_inputs", return_value=None), \
                      patch.object(native.stop_event, "is_set", return_value=False), \
                      patch.object(native, "main", side_effect=compile_main), \
@@ -102,8 +109,32 @@ class CompilerPolicyCheckpointTests(unittest.TestCase):
             self.assertIn("/Od", calls[0])
             run("original-policy")
             self.assertEqual(len(calls), 1)
-            run("changed-policy")
+            store = Checkpoints(root / "state/objects")
+            record_path = next(store.root.glob("*.json"))
+            record = json.loads(record_path.read_bytes())
+            self.assertIn("/Od", record.pop("command"))
+            atomic_json(record_path, record)
+            run("original-policy")
             self.assertEqual(len(calls), 2)
+            run("original-policy")
+            self.assertEqual(len(calls), 2)
+            record = json.loads(record_path.read_bytes())
+            record.pop("command")
+            diagnostic = "compilation object save succeeded\n"
+            record["diagnostics"] = diagnostic
+            atomic_json(record_path, record)
+
+            def legacy_warning_free():
+                result = native.compile_shader(str(fxc), "Lighting.hlsl", "PSHADER", "main:A",
+                    ["PSHADER=", "VR="], str(output), str(shaders), optimization_level="3")
+                self.assertTrue(result["success"])
+                self.assertEqual(result["log"], diagnostic)
+                return 0
+
+            run("original-policy", legacy_warning_free)
+            self.assertEqual(len(calls), 2)
+            run("changed-policy")
+            self.assertEqual(len(calls), 3)
             self.assertFalse(native.running_processes)
             with self.assertRaisesRegex(RuntimeError, "completed only 0/1 tasks"):
                 run("changed-policy", lambda: 0)
@@ -134,6 +165,19 @@ class CheckpointTests(unittest.TestCase):
         for field in self.inputs:
             changed = {**self.inputs, field: "different"}
             self.assertIsNone(self.store.restore(changed, self.root / "out.pso", ".pso"))
+
+    def test_checkpoint_commands_round_trip_and_reject_malformed_context(self):
+        command = ["fxc.exe", "/Od", "/T", "ps_5_0"]
+        self.store.save(self.inputs, self.source, ".pso", command=command)
+        restored = self.store.restore(self.inputs, self.root / "out.pso", ".pso")
+        self.assertEqual(restored["command"], command)
+        record_path, _ = self.store.paths(self.inputs)
+        for invalid in ("/Od", [None], ["bad\0argument"], ["x" * 32768]):
+            with self.subTest(command=invalid):
+                atomic_json(record_path, {**restored, "command": invalid})
+                self.assertIsNone(self.store.restore(self.inputs, self.root / "out.pso", ".pso"))
+                with self.assertRaises(ValueError):
+                    self.store.save(self.inputs, self.source, ".pso", command=invalid)
 
     def test_corruption_and_truncation_force_recompilation(self):
         self.store.save(self.inputs, self.source, ".pso")

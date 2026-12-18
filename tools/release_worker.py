@@ -119,20 +119,26 @@ def compile_mode(config: dict) -> int:
         inputs = {**shared, "source": values["shader_file"], "stage": values["shader_type"],
                   "entry": values["entry"], "macros": macros, "options": options}
         restored = store.restore(inputs, target, extension)
+        if restored is not None and "warning " in restored["diagnostics"].lower() and not restored.get("command"):
+            # Warning policy requires the producer's flags, never inferred context.
+            restored = None
         if restored is not None and not native.stop_event.is_set():
             with counter_lock:
                 counters["reused"] += 1
             return {"file": values["shader_file"], "entry": values["entry"], "type": values["shader_type"],
-                    "log": restored.get("diagnostics", ""), "success": True, "cmd": [], "duration_seconds": 0.0}
+                    "log": restored["diagnostics"], "success": True,
+                    "cmd": restored.get("command", []), "duration_seconds": 0.0}
         result = original(*args, **kwargs)
         if result["success"]:
-            store.save(inputs, target, extension, diagnostics=result["log"])
+            store.save(inputs, target, extension, diagnostics=result["log"], command=result["cmd"])
             with counter_lock:
                 counters["compiled"] += 1
         return result
 
     native.validate_shader_inputs = adapter.validate_shader_inputs
     native.compile_shader = checked_compile
+    if hasattr(adapter, "process_single_warning"):
+        native.process_single_warning = adapter.process_single_warning
     result = native.main()
     print(f"Durable checkpoint results: {json.dumps(counters, sort_keys=True)}", flush=True)
     completed = counters["compiled"] + counters["reused"]

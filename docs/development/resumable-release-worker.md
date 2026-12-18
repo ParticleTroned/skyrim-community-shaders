@@ -151,6 +151,10 @@ exit with code 75; the scheduled launcher treats that as a benign skip.
 
 Checkpoints verify compiler inputs, byte count, SHA-256 and shader stage.
 Missing, corrupt or previously adopted raw outputs are recompiled.
+Engine checkpoints retain the producer command for the canonical warning
+policy. Legacy checkpoints containing warnings without that command are
+recompiled; warning-free legacy records remain reusable. The worker keeps
+the canonical warning handler for fresh compilation and checkpoint replay.
 Helper checkpoints use the canonical compiler's bounded pool and replay
 saved diagnostics. Older frozen compilers retain their existing invocation
 path and warnings in the append-only worker log.
@@ -161,6 +165,14 @@ Input changes fail closed. Use a new task directory for different source,
 core, compiler or worker implementations. Logs and atomic phase receipts
 remain under `state`. After completion the launcher disables only its
 verified owned task. Cleanup failure does not invalidate completed work.
+
+For a worker-only diagnostic repair, preserve its old worker and state,
+then freeze a new worker bundle and create a distinct state directory.
+Retain the exact source, core, compiler, environment and workspace paths.
+Copy checkpoint objects unchanged into the new state; the worker validates
+their complete compiler inputs before reuse and writes a new input receipt.
+Disable the old owned scheduled task before starting its replacement.
+Do not edit historical receipts, compiler inputs or checkpoint identities.
 
 Partial shader-tree copies are retained under `state/displaced` and
 rebuilt from the verified source snapshot. Interrupted publication

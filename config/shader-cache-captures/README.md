@@ -7,13 +7,13 @@ they do not replace either inventory or establish compiled cache coverage.
 | Inventory          | Runtime   | Engine requests | Standalone requests |
 | ------------------ | --------- | --------------: | ------------------: |
 | [SE.json](SE.json) | SE and AE |           2,667 |                 191 |
-| [VR.json](VR.json) | VR        |           2,721 |                 353 |
+| [VR.json](VR.json) | VR        |           2,733 |                 372 |
 
 ## Next cache build
 
-Prepare all four conditions together when compilation is requested: VR with
-Reverse Z off and on, and SE/AE with Reverse Z off and on. Use the same frozen
-shader sources and production policy for the complete set. Saving this
+The first release shader-cache FOMOD targets VR with Reverse Z off and on.
+Build both depth conditions from the same frozen shader sources and production
+policy. Retain the SE/AE inventory for a later release-cache build. Saving this
 compendium does not start compilation or update an existing package.
 
 The native startup coverage change requests existing permutations earlier.

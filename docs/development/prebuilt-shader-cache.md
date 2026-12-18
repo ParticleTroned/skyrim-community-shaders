@@ -76,8 +76,9 @@ Do not relabel these files or substitute the engine descriptor-key scheme.
 The [portable request compendium](../../config/shader-cache-captures/README.md)
 retains production compiler inputs for SE/AE and VR without private capture
 metadata. It includes both collected depth conditions in one depth-neutral
-inventory per runtime. The next complete rebuild covers VR off/on and SE/AE
-off/on from the same frozen source.
+inventory per runtime. The first release shader-cache FOMOD covers VR with
+Reverse Z off and on, built from the same frozen source and production policy.
+The retained SE/AE inventory is available for a later release-cache build.
 
 These files supplement the normal validation YAML and helper inventory. They
 are not terrain prewarm exports, and the default build does not automatically

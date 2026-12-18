@@ -108,10 +108,11 @@ compatible-shader requirement; startup precompiles must not relax that
 depth-safety contract.
 
 The [portable request compendium](../../config/shader-cache-captures/README.md)
-retains the collected SE/AE and VR release inputs and the four-condition cache
-plan. Startup preparation changes no HLSL, macro definitions or cache ABI;
-matching existing cache records remain compatible. The recorded inputs must
-still be explicitly integrated and validated during a release-cache build.
+retains the collected SE/AE and VR release inputs. The first release cache
+targets VR with Reverse Z off and on; SE/AE follows later. Startup preparation
+changes no HLSL, macro definitions or cache ABI; matching existing cache
+records remain compatible. The recorded inputs must still be explicitly
+integrated and validated during a release-cache build.
 
 ## Startup compilation estimates
 

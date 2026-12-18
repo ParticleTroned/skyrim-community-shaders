@@ -183,12 +183,12 @@ int main()
         { "MaxZenith", 0.7f }, { "MinDiffuseVisibility", 0.25f },
         { "MinSpecularVisibility", 0.35f }, { "ProbeFieldSize", 16384.0f },
         { "ProbeGridQuality", 2 }, { "EnableSkylighting", false },
-        { "EnableIncrementalProbeUpdates", false }, { "StableSliceCount", 7 },
+        { "EnableIncrementalProbeUpdates", false }, { "EnableReceiverCulling", false }, { "StableSliceCount", 7 },
         { "EnableReducedUpdateFrequency", false }, { "OcclusionUpdateInterval", 4 },
         { "ProbeUpdateInterval", 8 }, { "IncludeMarkedRoofOccluders", false }
     };
     const json user = { { "ProbeGridQuality", 0 }, { "MinDiffuseVisibility", 0.45f },
-        { "EnableSkylighting", true }, { "ProbeUpdateInterval", 12 } };
+        { "EnableSkylighting", true }, { "EnableReceiverCulling", true }, { "ProbeUpdateInterval", 12 } };
     for (const auto& defaultValue : values) {
         for (const auto& userValue : values) {
             json legacy = defaults;

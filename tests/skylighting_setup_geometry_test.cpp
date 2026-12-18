@@ -1,5 +1,7 @@
 #include "Diagnostics/SkylightingSetupDetail.h"
+#include "Features/Skylighting/ReceiverCulling.h"
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -164,6 +166,17 @@ namespace GeometryTest
 		bool active = true, inOcclusion = true;
 		uint32_t frameCount = 0;
 		std::optional<float> occlusionCullBelowZ;
+		std::optional<SkylightingReceiverCulling::Capture> receiverCapture;
+		void* receiverCamera = nullptr;
+		unsigned receiverCompletions = 0;
+		std::function<void()> completeReceiver;
+		void CompleteReceiverCulling()
+		{
+			receiverCamera = nullptr;
+			++receiverCompletions;
+			if (completeReceiver)
+				completeReceiver();
+		}
 		struct
 		{
 			bool IncludeMarkedRoofOccluders = false;
@@ -281,8 +294,76 @@ namespace GeometryTest
 void TestSkylightingSetupGeometry()
 {
 	using namespace GeometryTest;
+	namespace RE = GeometryTest::RE;
 	using F = RE::BSShaderProperty;
 	Sampling();
+	for (unsigned reason = 0; reason < 6; ++reason) {
+		const std::array<std::optional<D::Outcome>, 6> outcomes{
+			std::nullopt, D::Outcome::Accepted, D::Outcome::Skinned,
+			D::Outcome::Accepted, D::Outcome::SmallBound, D::Outcome::MaterialFlags
+		};
+		Case([&](auto& s, auto& p, auto& g, auto&) {
+			s.receiverCapture.emplace();
+			s.receiverCamera = &s;
+			s.completeReceiver = [] { throw std::runtime_error("ineligible geometry inspected the capture camera"); };
+			switch (reason) {
+			case 0:
+				s.active = false;
+				break;
+			case 1:
+				s.inOcclusion = false;
+				break;
+			case 2:
+				p.flags.set(F::kSkinned);
+				break;
+			case 3:
+				p.flags.set(F::kTreeAnim);
+				break;
+			case 4:
+				g.worldBound.radius = 32;
+				break;
+			case 5:
+				p.flags.set(F::kRefraction);
+				break;
+			}
+		},
+			outcomes[reason]);
+	}
+	for (bool selective : { false, true }) {
+		Case([&](auto& s, auto&, auto& g, auto&) {
+			s.receiverCapture.emplace();
+			s.receiverCamera = &s;
+			g.worldBound.center.x = 100000;
+			s.completeReceiver = [&s, selective] {
+				if (selective) {
+					SkylightingReceiverCulling::Grid grid{ { 8, 8, 8 }, {}, 0, 2, 10240, {} };
+					SkylightingReceiverCulling::Matrix projection{ 0.001f, 0, 0, 0, 0, 0.001f, 0, 0, 0, 0, 0.001f, 0, 0, 0, 0, 1 };
+					s.receiverCapture->footprint = SkylightingReceiverCulling::Footprint::Build(grid, projection, 1024);
+				} else {
+					s.receiverCapture.reset();
+				}
+			};
+		},
+			selective ? D::Outcome::OutsideReceivers : D::Outcome::Accepted);
+		auto& s = globals::features::skylighting;
+		Check(s.receiverCompletions == 1 && !s.receiverCamera, "first eligible geometry did not finish receiver preparation");
+		RE::BSLightingShaderProperty property;
+		RE::BSGeometry geometry;
+		RE::BSGraphics::BSShaderAccumulator accumulator;
+		Skylighting::BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl::thunk<false>(&property, &geometry, 0, &accumulator);
+		Check(s.receiverCompletions == 1, "subsequent geometry repeated receiver preparation");
+	}
+	for (bool animated : { false, true }) {
+		Case([&](auto& s, auto& p, auto& g, auto&) {
+			SkylightingReceiverCulling::Grid grid{ { 8, 8, 8 }, {}, 0, 2, 10240, {} };
+			SkylightingReceiverCulling::Matrix projection{ 0.001f, 0, 0, 0, 0, 0.001f, 0, 0, 0, 0, 0.001f, 0, 0, 0, 0, 1 };
+			s.receiverCapture = SkylightingReceiverCulling::Capture{ grid, SkylightingReceiverCulling::Footprint::Build(grid, projection, 1024), 0, 1024 };
+			g.worldBound.center.x = 100000;
+			if (animated)
+				p.flags.set(F::kTreeAnim);
+		},
+			animated ? D::Outcome::Accepted : D::Outcome::OutsideReceivers);
+	}
 	Case([](auto&, auto&, auto&, auto&) {}, D::Outcome::Accepted);
 	Case([](auto& s, auto&, auto&, auto&) { s.active = false; }, std::nullopt);
 	for (bool occlusion : { false, true })

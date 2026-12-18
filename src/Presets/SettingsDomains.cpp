@@ -47,7 +47,7 @@ namespace Presets
 			{ "ImageBasedLighting", { "EnableIBL", "PreserveFogLuminance", "UseStaticIBL", "DALCAmount", "EnvIBLScale", "SkyIBLScale", "EnvIBLSaturation", "SkyIBLSaturation", "FogAmount", "DALCMode", "DisableInInteriors", "DisableInWorldMap", "DisableInLoadingScreen", "CaptureWeatherBaselineOnSliderChange" } },
 			{ "ScreenSpaceGI", { "Enabled", "EnableGI", "EnableExperimentalSpecularGI", "EnableVanillaSSAO", "AOInteriorsOnly", "ILInteriorsOnly", "NumSlices", "NumSteps", "EnableAdaptiveSampling", "ResolutionMode", "ResourceProfile", "VRCullDistance", "EnableFoveated", "ExperimentalOCUEffectFoveation", "EnableStereoSync", "UseStereoReproject", "MinScreenRadius", "AORadius", "GIRadius", "Thickness", "DepthFadeRange", "GISaturation", "GIDistanceCompensation", "AOPower", "GIStrength", "EnableTemporalDenoiser", "EnableBlur", "DepthDisocclusion", "NormalDisocclusion", "MaxAccumFrames", "BlurRadius", "DistanceNormalisation" } },
 			{ "ScreenSpaceShadows", { "Enable", "SampleCount", "VRBaseSamplesAtReference", "VRCullDistance", "EnableFoveated", "SurfaceThickness", "BilinearThreshold", "ShadowContrast" } },
-			{ "Skylighting", { "MaxZenith", "MinDiffuseVisibility", "MinSpecularVisibility", "ProbeFieldSize", "ProbeGridQuality", "EnableSkylighting", "EnableIncrementalProbeUpdates", "StableSliceCount", "EnableReducedUpdateFrequency", "OcclusionUpdateInterval", "ProbeUpdateInterval", "IncludeMarkedRoofOccluders" } },
+			{ "Skylighting", { "MaxZenith", "MinDiffuseVisibility", "MinSpecularVisibility", "ProbeFieldSize", "ProbeGridQuality", "EnableSkylighting", "EnableIncrementalProbeUpdates", "EnableReceiverCulling", "StableSliceCount", "EnableReducedUpdateFrequency", "OcclusionUpdateInterval", "ProbeUpdateInterval", "IncludeMarkedRoofOccluders" } },
 			{ "DetailMaps", { "Enabled", "Tiling", "AlbedoStrength", "NormalStrength", "RoughnessStrength", "FadeStart", "FadeEnd" } },
 			{ "LightLimitFix", { "UseParticleLights087LegacyMode", "JsonPlacedLightsInteriorsOnly", "JsonPlacedLightsPortalStrictOnly", "EnableParticleLights", "ParticleLightsSaturation", "ParticleBrightness", "ParticleRadius", "BillboardBrightness", "BillboardRadius", "JsonPlacedLightIntensity", "EnableContactShadows", "ContactShadowsInteriorsOnly", "EnableParticleContactShadows" } },
 			{ "Advanced", { "Refraction Scale", "PBR Metal Reflection Scale", "PBR Metal Highlight Scale" } },
@@ -283,7 +283,7 @@ namespace Presets
 			return SettingsDomain::Appearance;
 		}
 		if (feature == "Skylighting") {
-			if (OneOf(key, { "ProbeGridQuality", "ProbeFieldSize", "IncludeMarkedRoofOccluders", "EnableIncrementalProbeUpdates", "StableSliceCount", "EnableReducedUpdateFrequency", "OcclusionUpdateInterval", "ProbeUpdateInterval" }))
+			if (OneOf(key, { "ProbeGridQuality", "ProbeFieldSize", "IncludeMarkedRoofOccluders", "EnableIncrementalProbeUpdates", "EnableReceiverCulling", "StableSliceCount", "EnableReducedUpdateFrequency", "OcclusionUpdateInterval", "ProbeUpdateInterval" }))
 				return SettingsDomain::Performance;
 			return SettingsDomain::Appearance;
 		}

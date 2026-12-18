@@ -1,5 +1,8 @@
 #include "Diagnostics/SkylightingSchedule.h"
+#include "Features/Skylighting/ReceiverCulling.h"
 #include "Utils/RuntimeToggle.h"
+#include "skylighting_camera_projection_cases.h"
+#include <cstring>
 
 #include "commonlib_d3d_bridge_fake.h"
 #include <algorithm>
@@ -20,6 +23,14 @@
 
 using UINT = unsigned int;
 using uint = unsigned int;
+namespace RE
+{
+	class NiCamera;
+}
+namespace logger
+{
+	inline void warn(const char*) {}
+}
 #define CS_GPU_PASS(name)
 constexpr uint kOcclusionCornerCount = 4;
 constexpr uint kAllOcclusionCornersMask = 15;
@@ -50,6 +61,52 @@ namespace DirectX
 }
 namespace RE
 {
+	struct NiCamera
+	{
+		struct
+		{
+			float3 translate;
+		} world;
+		struct Projection
+		{
+			float worldToCam[4][4]{};
+		} flat, vr;
+		struct
+		{
+			struct
+			{
+				float fLeft = -1, fRight = 1, fTop = 1, fBottom = -1;
+				bool bOrtho = true;
+			} viewFrustum;
+		} data;
+		Projection& GetRuntimeData() { return flat; }
+		Projection& GetVRRuntimeData() { return vr; }
+		auto& GetRuntimeData2() { return data; }
+	};
+	struct BSSceneGraph
+	{
+		struct
+		{
+			struct
+			{
+				NiCamera* value = nullptr;
+				NiCamera* get() const { return value; }
+			} camera;
+		} data;
+		auto& GetRuntimeData() { return data; }
+	};
+	struct SceneGraph : BSSceneGraph
+	{};
+	struct Main
+	{
+		static inline SceneGraph* scene = nullptr;
+		static inline unsigned reads = 0;
+		static SceneGraph* WorldRootNode()
+		{
+			++reads;
+			return scene;
+		}
+	};
 	struct Sky
 	{
 		enum class Mode
@@ -91,6 +148,7 @@ struct View
 {
 	T* value = nullptr;
 	T* get() const { return value; }
+	T* operator->() const { return value; }
 	T** put() { return &value; }
 	View& operator=(std::nullptr_t)
 	{
@@ -115,7 +173,13 @@ namespace SKSE::stl
 	};
 }
 struct D3D11_TEXTURE2D_DESC
-{};
+{
+	UINT Width = 1024, Height = 1024;
+	struct
+	{
+		UINT Count = 1;
+	} SampleDesc;
+};
 struct D3D11_DEPTH_STENCIL_VIEW_DESC
 {};
 struct D3D11_TEXTURE3D_DESC
@@ -207,6 +271,7 @@ struct Texture3D
 	View<ID3D11ShaderResourceView> srv{ &srvObject };
 	View<ID3D11UnorderedAccessView> uav{ &uavObject };
 	View<ID3D11DepthStencilView> dsv{ &dsvObject };
+	View<Texture3D> resource{ this };
 };
 using Texture2D = Texture3D;
 struct RecordingContext
@@ -300,6 +365,7 @@ namespace globals
 	inline Deferred* deferred = nullptr;
 	namespace game
 	{
+		inline bool isVR = false;
 		inline Renderer* renderer = nullptr;
 		inline void* shadowState = nullptr;
 		inline RE::Sky* sky = nullptr;
@@ -405,6 +471,9 @@ struct Fixture
 	Skylighting feature;
 	Fixture()
 	{
+		globals::game::isVR = false;
+		RE::Main::scene = nullptr;
+		RE::Main::reads = 0;
 		Allocation::calls = Allocation::failAt = 0;
 		Allocation::duringCreate = {};
 		globals::d3d::device = nullptr;
@@ -956,6 +1025,247 @@ void CheckRoofCoverageLifecycle()
 	f.feature.QueueResetSkylighting();
 	f.feature.Prepass();
 	Require(!f.context.pixelResources[51] && !f.context.pixelResources[52], "inactive sampling must unbind both coverage inputs");
+}
+
+void CheckReceiverPreparation()
+{
+	for (bool vr : { false, true }) {
+		for (unsigned mutation = 0; mutation < 15; ++mutation) {
+			Fixture f;
+			f.Ready();
+			globals::game::isVR = vr;
+			Util::eye = { -7, -3, 2 };
+			f.feature.settings.EnableIncrementalProbeUpdates = true;
+			f.feature.forcedFullUpdateFrames = 0;
+			f.Publish();
+			RE::NiCamera occlusionCamera, worldCamera;
+			RE::SceneGraph scene;
+			scene.data.camera.value = &worldCamera;
+			RE::Main::scene = &scene;
+			worldCamera.world.translate = { 57, 230, -121 };
+			SkylightingReceiverCulling::Matrix projection{ 0.0001f, 0, 0, 0, 0, 0, 0.0001f, 0, 0, 0.00001f, 0, 0.5f, 0, 0, 0, 1 };
+			auto& nativeProjection = vr ? occlusionCamera.vr : occlusionCamera.flat;
+			std::memcpy(nativeProjection.worldToCam, projection.data(), sizeof(projection));
+			std::optional<float3> eye = Util::eye;
+			switch (mutation) {
+			case 1:
+				f.feature.settings.EnableReceiverCulling = false;
+				break;
+			case 2:
+				f.feature.receiverCullingUnsupported = true;
+				break;
+			case 3:
+				f.feature.zenithFrame = true;
+				break;
+			case 4:
+				f.feature.forcedFullUpdateFrames = 1;
+				break;
+			case 6:
+				f.feature.texOcclusion = nullptr;
+				break;
+			case 7:
+				f.feature.settings.EnableIncrementalProbeUpdates = false;
+				break;
+			case 8:
+				eye.reset();
+				break;
+			case 9:
+				++f.feature.activeSliceCount;
+				break;
+			case 10:
+				f.feature.probeUpdateSliceCursor = f.feature.probeArrayDims[2];
+				break;
+			case 11:
+				eye->x += 1000;
+				break;
+			case 12:
+				RE::Main::scene = nullptr;
+				break;
+			case 13:
+				scene.data.camera.value = nullptr;
+				break;
+			case 14:
+				worldCamera.world.translate.x = std::numeric_limits<float>::quiet_NaN();
+				break;
+			}
+			f.feature.receiverCapture.emplace();
+			f.feature.PrepareReceiverCulling(eye, mutation == 5 ? nullptr : &occlusionCamera);
+			Require(RE::Main::reads == 0, "receiver preparation read the camera before collection");
+			f.feature.CompleteReceiverCulling();
+			Require(!f.feature.receiverCamera, "completed receiver footprint retained a borrowed camera");
+			const bool expected = mutation == 0 || (!vr && mutation >= 12);
+			Require(f.feature.receiverCapture.has_value() == expected, "receiver preparation eligibility mismatch");
+			if (mutation > 0 && mutation < 12)
+				Require(RE::Main::reads == 0, "ineligible capture inspected the world camera");
+			if (!vr)
+				Require(RE::Main::reads == 0, "flat capture added a VR camera lookup");
+			if (expected) {
+				const auto& capture = *f.feature.receiverCapture;
+				const SkylightingReceiverCulling::Vector worldEye{ Util::eye.x, Util::eye.y, Util::eye.z };
+				const SkylightingReceiverCulling::Vector origin = vr ? SkylightingReceiverCulling::Vector{ 57, 230, -121 } : worldEye;
+				for (unsigned axis = 0; axis < 3; ++axis)
+					Require(capture.footprint.receiverOffset[axis] == origin[axis] - worldEye[axis], "receiver origin did not use the engine world camera relative to the probe eye");
+				for (unsigned row = 0; row < 3; ++row)
+					for (unsigned axis = 0; axis < 3; ++axis)
+						projection[row * 4 + 3] += projection[row * 4 + axis] * origin[axis];
+				std::memcpy(&f.feature.OcclusionTransform, projection.data(), sizeof(projection));
+				f.Publish();
+				Require(f.published.Enabled && !f.feature.receiverCullingUnsupported, "prepared capture failed projection validation");
+				f.feature.Prepass();
+				Require(f.context.dispatchCount == 1, "prepared capture did not update probes");
+			}
+		}
+	}
+}
+
+void CheckReceiverCollectionProjection()
+{
+	using namespace SkylightingReceiverCulling;
+	const auto& pair = collectedCameraProjection;
+	for (bool vr : { false, true }) {
+		Fixture f;
+		f.Ready();
+		globals::game::isVR = vr;
+		Util::eye = { pair.cameraOrigin[0], pair.cameraOrigin[1], pair.cameraOrigin[2] };
+		if (vr)
+			Util::eye.x -= 2;
+		f.feature.settings.EnableIncrementalProbeUpdates = true;
+		f.feature.forcedFullUpdateFrames = 0;
+		f.feature.prevCellID = f.feature.GetProbeCell(Util::eye);
+		f.Publish();
+		RE::NiCamera camera, worldCamera;
+		RE::SceneGraph scene;
+		scene.data.camera.value = &worldCamera;
+		RE::Main::scene = &scene;
+		worldCamera.world.translate = { pair.cameraOrigin[0], pair.cameraOrigin[1], pair.cameraOrigin[2] };
+		camera.data.viewFrustum = { pair.frustum[0], pair.frustum[1], pair.frustum[2], pair.frustum[3], true };
+		auto& native = vr ? camera.vr : camera.flat;
+		std::memcpy(native.worldToCam, scheduledCameraProjection.data(), sizeof(native.worldToCam));
+		f.feature.PrepareReceiverCulling(Util::eye, &camera);
+		Require(f.feature.receiverCamera == &camera && f.feature.receiverCapture && !f.feature.receiverCapture->footprint.count,
+			"capture consumed its preliminary projection before scene collection");
+		const auto grid = f.feature.receiverCapture->grid;
+		const Vector offset{ vr ? 2.0f : 0.0f, 0, 0 };
+		const Vector eye{ Util::eye.x, Util::eye.y, Util::eye.z };
+		const auto preliminary = Footprint::FromCamera(grid, scheduledCameraProjection, pair.frustum, true, 1024, offset);
+		Require(!preliminary.MatchesProjection(pair.shader, eye, grid.offset, 1024), "regression fixture did not exercise a changed projection");
+		f.feature.inOcclusion = true;
+		f.Publish();
+		Require(!f.published.Enabled && !f.feature.receiverCullingUnsupported, "unfinished mask was published or disabled receiver culling");
+		std::memcpy(native.worldToCam, pair.native.data(), sizeof(native.worldToCam));
+		f.feature.CompleteReceiverCulling();
+		Require(!f.feature.receiverCamera && f.feature.receiverCapture && f.feature.receiverCapture->footprint.count,
+			"collected projection did not produce receiver coverage");
+		const auto completedProjection = f.feature.receiverCapture->footprint.projection;
+		Require(f.feature.receiverCapture->footprint.MatchesProjection(pair.shader, eye, grid.offset, 1024),
+			"collected projection disagrees with the rendered projection");
+		f.Publish();
+		Require(!f.published.Enabled && !f.feature.receiverCullingUnsupported,
+			"completed footprint published an unfinished mask");
+		std::memcpy(native.worldToCam, scheduledCameraProjection.data(), sizeof(native.worldToCam));
+		const auto reads = RE::Main::reads;
+		f.feature.CompleteReceiverCulling();
+		Require(RE::Main::reads == reads && f.feature.receiverCapture->footprint.projection == completedProjection,
+			"subsequent geometry rebuilt a completed footprint");
+		f.feature.EndReceiverCollection();
+		Require(f.feature.receiverCapture.has_value(), "collection cleanup discarded completed coverage");
+		f.feature.inOcclusion = false;
+		std::memcpy(&f.feature.OcclusionTransform, pair.shader.data(), sizeof(pair.shader));
+		f.Publish();
+		f.feature.Prepass();
+		Require(f.published.Enabled && !f.feature.receiverCullingUnsupported && f.context.dispatchCount == 1,
+			"settled capture did not reach probe update");
+		f.feature.PrepareReceiverCulling(Util::eye, &camera);
+		Require(f.feature.receiverCamera, "empty collection fixture was not armed");
+		f.feature.EndReceiverCollection();
+		Require(!f.feature.receiverCamera && !f.feature.receiverCapture, "empty collection retained pending coverage");
+		f.feature.PrepareReceiverCulling(Util::eye, &camera);
+		f.feature.ResetSkylighting();
+		Require(!f.feature.receiverCamera && !f.feature.receiverCapture, "reset retained a borrowed capture camera");
+	}
+}
+
+void CheckReceiverCaptureContract()
+{
+	{
+		Fixture f;
+		f.Ready();
+		Require(!f.feature.GetReceiverGrid({ 1e30f, 0, 0 }, 0, 1).count, "overflowing cell enabled receiver culling");
+		f.feature.probeArrayDims[0] = 0;
+		Require(!f.feature.GetReceiverGrid({}, 0, 1).count, "empty grid enabled receiver culling");
+	}
+	for (unsigned scenario = 0; scenario < 32; ++scenario) {
+		const unsigned mutation = scenario % 8;
+		Fixture f;
+		f.Ready();
+		if (scenario >= 16)
+			Util::eye = { -7, -3, 2 };
+		const SkylightingReceiverCulling::Vector worldEye{ Util::eye.x, Util::eye.y, Util::eye.z };
+		f.feature.settings.EnableIncrementalProbeUpdates = true;
+		f.feature.forcedFullUpdateFrames = 0;
+		f.Publish();
+		const auto grid = f.feature.GetReceiverGrid({}, f.feature.probeUpdateSliceStart, f.feature.probeUpdateSliceCount);
+		SkylightingReceiverCulling::Matrix projection{ 0.0001f, 0, 0, 0, 0, 0, 0.0001f, 0, 0, 0.00001f, 0, 0.5f, 0, 0, 0, 1 };
+		const SkylightingReceiverCulling::Vector receiverOffset = (scenario / 8) % 2 ? SkylightingReceiverCulling::Vector{ 57, 230, -121 } : SkylightingReceiverCulling::Vector{};
+		f.feature.receiverCapture = SkylightingReceiverCulling::Capture{ grid,
+			SkylightingReceiverCulling::Footprint::Build(grid, projection, 1024, receiverOffset), f.feature.frameCount, 1024, worldEye };
+		for (unsigned row = 0; row < 3; ++row)
+			for (unsigned axis = 0; axis < 3; ++axis)
+				projection[row * 4 + 3] += projection[row * 4 + axis] * (receiverOffset[axis] + worldEye[axis]);
+		Require(f.feature.receiverCapture->footprint.count != 0, "receiver fixture did not enable filtering");
+		if (mutation == 1)
+			++f.feature.settings.StableSliceCount;
+		if (mutation == 2)
+			Util::eye.x += 1000;
+		if (mutation == 3)
+			projection[0] *= 1.25f;
+		if (mutation == 4)
+			projection[3] += 1;
+		if (mutation == 5)
+			f.feature.ResetSkylighting();
+		if (mutation >= 6) {
+			Util::eye.x += 20;
+			Require(f.feature.GetReceiverGrid(f.feature.GetProbeCell(Util::eye), grid.start, grid.count) == grid, "eye-motion fixture changed probe cells");
+			if (mutation == 7)
+				projection[3] += 1;
+		}
+		std::memcpy(&f.feature.OcclusionTransform, projection.data(), sizeof(projection));
+		f.Publish();
+		if (mutation == 0) {
+			Require(f.published.Enabled && !f.feature.needsOcclusionRefresh, "matching capture was rejected");
+			f.feature.Prepass();
+			Require(f.context.dispatchCount == 1, "matching capture did not dispatch");
+			f.feature.probeUpdateSliceCursor += f.feature.settings.StableSliceCount;
+			f.Publish();
+			Require(f.published.Enabled, "consumed capture blocked subsequent publication");
+		} else if (mutation == 6) {
+			Require(f.published.Enabled && !f.feature.needsOcclusionRefresh && !f.feature.receiverCullingUnsupported,
+				"eye movement disabled previous lighting or forced extra captures");
+			const auto cursor = f.feature.probeUpdateSliceCursor;
+			f.feature.Prepass();
+			f.Publish();
+			f.feature.Prepass();
+			Require(f.context.dispatchCount == 0 && f.feature.probeUpdateSliceCursor == cursor && !f.feature.lastProbeUpdateFrame,
+				"expired capture advanced probe history");
+			++f.state.frameCount;
+			Require(!f.CaptureIfDue(), "eye movement bypassed normal capture cadence");
+			f.state.frameCount += f.feature.settings.OcclusionUpdateInterval - 1;
+			Require(f.CaptureIfDue(), "eye movement blocked the next scheduled capture");
+			f.feature.receiverCapture.reset();
+			for (unsigned row = 0; row < 3; ++row)
+				projection[row * 4 + 3] += projection[row * 4] * (Util::eye.x - worldEye[0]);
+			std::memcpy(&f.feature.OcclusionTransform, projection.data(), sizeof(projection));
+			f.Publish();
+			f.feature.Prepass();
+			Require(f.published.Enabled && f.context.dispatchCount == 1 && !f.feature.receiverCullingUnsupported,
+				"fresh capture did not recover after transient eye movement");
+		} else {
+			Require(!f.published.Enabled && f.feature.needsOcclusionRefresh, "mismatched capture was consumed");
+			Require(f.feature.receiverCullingUnsupported == (mutation == 3 || mutation == 4 || mutation == 7), "projection failure and transient eye movement were conflated");
+			if (mutation == 5)
+				Require(!f.feature.receiverCapture, "reset retained receiver coverage");
+		}
+	}
 }
 
 int main()
@@ -1546,6 +1856,9 @@ try {
 		++scenarios;
 	}
 	CheckScheduleReasons();
+	CheckReceiverPreparation();
+	CheckReceiverCollectionProjection();
+	CheckReceiverCaptureContract();
 	CheckPrecipitationCameraScheduling();
 	CheckScheduleDetailParity();
 	scenarios += CheckCadenceMatrix();

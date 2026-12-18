@@ -4656,6 +4656,9 @@ if(BUILD_CONTROLLER_TESTS)
         SkylightingProbeSlice
         tests/skylighting_probe_slice_test.cpp
     )
+    add_d3d_shader_test(skylighting_receiver_gpu_test SkylightingReceiverGPU tests/skylighting_receiver_gpu_test.cpp)
+    target_link_libraries(skylighting_receiver_gpu_test PRIVATE dxgi.lib)
+    set_tests_properties(SkylightingReceiverGPU PROPERTIES TIMEOUT 180)
     set_tests_properties(
         SkylightingProbeSlice
         PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 30
@@ -7465,6 +7468,7 @@ if(BUILD_CONTROLLER_TESTS)
         SkylightingLifecycle
         tests/skylighting_lifecycle_test.cpp
     )
+    add_controller_test(skylighting_receiver_cull_test SkylightingReceiverCulling tests/skylighting_receiver_cull_test.cpp)
     target_sources(
         skylighting_lifecycle_test
         PRIVATE ${_skylighting_lifecycle_headers}

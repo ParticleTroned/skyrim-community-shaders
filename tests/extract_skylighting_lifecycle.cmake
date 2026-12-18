@@ -39,7 +39,8 @@ extract_between("${_source}" "void Skylighting::SetupResources()" "void Skylight
 extract_between("${_source}" "void Skylighting::ApplyProbeGridQuality()" "void Skylighting::QueueResetSkylighting(" _grid)
 extract_between("${_source}" "const char* Skylighting::GetPerformanceCostMeasurementWaitText() const" "double Skylighting::GetPerformanceCostMeasurementSettleSeconds(" _wait)
 extract_between("${_source}" "void Skylighting::SetupRenderTargetResources()" "bool Skylighting::HasCurrentShadowData() const" _target_policy)
+extract_between("${_source}" "void Skylighting::PrepareReceiverCulling(" "template <bool detailed>" _receiver_preparation)
 file(
     WRITE "${OUTPUT_DIRECTORY}/skylighting_lifecycle_under_test.h"
-    "${_cull_constant}\n${_probe_policy}\n${_cadence}\n${_reload}\n${_lifecycle}\n${_probe_pass}\n${_resources}\n${_grid}\n${_wait}\n${_target_policy}\n"
+    "${_cull_constant}\n${_probe_policy}\n${_cadence}\n${_reload}\n${_lifecycle}\n${_probe_pass}\n${_resources}\n${_grid}\n${_wait}\n${_target_policy}\n${_receiver_preparation}\n"
 )

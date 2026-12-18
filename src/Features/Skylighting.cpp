@@ -350,6 +350,15 @@ namespace
 		});
 	}
 
+	void DrawSkylightingReceiverCulling(Skylighting& a_skylighting)
+	{
+		Util::Widgets::Checkbox("Cull Unused Skylighting Occluders", &a_skylighting.settings.EnableReceiverCulling);
+		if (auto tooltip = Util::HoverTooltipWrapper())
+			ImGui::Text("Skips static objects that cannot shade the probe slices being updated. Broad captures, moving grids and animated objects retain full coverage.");
+		if (a_skylighting.receiverCullingUnsupported)
+			ImGui::TextDisabled("Full capture retained: projection compatibility check failed.");
+	}
+
 	void DrawSkylightingUpdatePerformanceSettings(Skylighting& a_skylighting)
 	{
 		auto& settings = a_skylighting.settings;
@@ -384,6 +393,7 @@ namespace
 		}
 
 		ImGui::BeginDisabled(!settings.EnableIncrementalProbeUpdates);
+		DrawSkylightingReceiverCulling(a_skylighting);
 		{
 			int stableSliceCountUI = static_cast<int>(stableSliceCount);
 			if (Util::Widgets::SliderInt("Stable Slice Count", &stableSliceCountUI, 1, static_cast<int>(a_skylighting.probeArrayDims[2]))) {
@@ -442,6 +452,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	ProbeGridQuality,
 	EnableSkylighting,
 	EnableIncrementalProbeUpdates,
+	EnableReceiverCulling,
 	StableSliceCount,
 	EnableReducedUpdateFrequency,
 	OcclusionUpdateInterval,
@@ -460,6 +471,7 @@ void Skylighting::LoadSettings(json& o_json)
 	LoadIfPresent(o_json, "ProbeGridQuality", settings.ProbeGridQuality);
 	LoadIfPresent(o_json, "EnableSkylighting", settings.EnableSkylighting);
 	LoadIfPresent(o_json, "EnableIncrementalProbeUpdates", settings.EnableIncrementalProbeUpdates);
+	LoadIfPresent(o_json, "EnableReceiverCulling", settings.EnableReceiverCulling);
 	LoadIfPresent(o_json, "StableSliceCount", settings.StableSliceCount);
 	LoadIfPresent(o_json, "EnableReducedUpdateFrequency", settings.EnableReducedUpdateFrequency);
 	LoadIfPresent(o_json, "OcclusionUpdateInterval", settings.OcclusionUpdateInterval);
@@ -547,6 +559,8 @@ bool Skylighting::UpdateInteriorState()
 
 void Skylighting::ResetSkylighting()
 {
+	receiverCamera = nullptr;
+	receiverCapture.reset();
 	worldProbeGrid.reset();
 	occlusionCullBelowZ.reset();
 	// Consume before clearing so a loading event during the reset remains queued.
@@ -798,6 +812,7 @@ void Skylighting::DrawSettings()
 			ImGui::Text("Spreads lighting updates across several frames to reduce sudden workloads. Off updates the whole area at once; on may take longer to settle.");
 
 		ImGui::BeginDisabled(!settings.EnableIncrementalProbeUpdates);
+		DrawSkylightingReceiverCulling(*this);
 		{
 			int stableSliceCountUI = static_cast<int>(stableSliceCount);
 			if (Util::Widgets::SliderInt("Stable Slice Count", &stableSliceCountUI, 1, static_cast<int>(probeArrayDims[2]))) {
@@ -883,6 +898,7 @@ json Skylighting::CapturePerformanceSettingsState() const
 		{ "ProbeFieldSize", settings.ProbeFieldSize },
 		{ "ProbeGridQuality", settings.ProbeGridQuality },
 		{ "EnableIncrementalProbeUpdates", settings.EnableIncrementalProbeUpdates },
+		{ "EnableReceiverCulling", settings.EnableReceiverCulling },
 		{ "StableSliceCount", settings.StableSliceCount },
 		{ "EnableReducedUpdateFrequency", settings.EnableReducedUpdateFrequency },
 		{ "OcclusionUpdateInterval", settings.OcclusionUpdateInterval },
@@ -892,6 +908,8 @@ json Skylighting::CapturePerformanceSettingsState() const
 
 void Skylighting::SetupResources()
 {
+	receiverCamera = nullptr;
+	receiverCapture.reset();
 	worldProbeGrid.reset();
 	occlusionCullBelowZ.reset();
 	auto renderer = globals::game::renderer;
@@ -1115,6 +1133,23 @@ float3 Skylighting::GetProbeCellSize() const
 	return { fieldSize / probeArrayDims[0], fieldSize / probeArrayDims[1], fieldSize * .5f / probeArrayDims[2] };
 }
 
+SkylightingReceiverCulling::Grid Skylighting::GetReceiverGrid(float3 cell, uint start, uint count) const
+{
+	for (float coordinate : { cell.x, cell.y, cell.z })
+		if (!Util::IsFinite(coordinate) || std::abs(coordinate) > 1e7f)
+			return {};
+	if (!probeArrayDims[0] || !probeArrayDims[1] || !probeArrayDims[2])
+		return {};
+	const auto origin = cell * GetProbeCellSize();
+	return {
+		{ probeArrayDims[0], probeArrayDims[1], probeArrayDims[2] },
+		{ WrapIndex(static_cast<int>(cell.x) - static_cast<int>(probeArrayDims[0] / 2), probeArrayDims[0]),
+			WrapIndex(static_cast<int>(cell.y) - static_cast<int>(probeArrayDims[1] / 2), probeArrayDims[1]),
+			WrapIndex(static_cast<int>(cell.z) - static_cast<int>(probeArrayDims[2] / 2), probeArrayDims[2]) },
+		start, count, ClampProbeFieldSize(settings.ProbeFieldSize), { origin.x, origin.y, origin.z }
+	};
+}
+
 float3 Skylighting::GetProbeCell(float3 a_eyePosition) const
 {
 	const auto cell = a_eyePosition / GetProbeCellSize();
@@ -1222,7 +1257,7 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 	probeUpdateBufferEnabled = false;
 	auto data = Skylighting::SkylightingCB{};
 
-	if (!a_inWorld)
+	if (!a_inWorld || inOcclusion)
 		return data;
 
 	worldProbeGrid.reset();
@@ -1241,6 +1276,8 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 
 	auto eyePosNI = Util::GetEyePosition(0);
 	auto eyePos = float3{ eyePosNI.x, eyePosNI.y, eyePosNI.z };
+	if (!Util::IsFinite(eyePos.x) || !Util::IsFinite(eyePos.y) || !Util::IsFinite(eyePos.z))
+		return data;
 	// Capture projection uses the world camera published after precipitation rendering.
 	if (zenithEyePending) {
 		zenithEyePosition = eyePos;
@@ -1287,6 +1324,26 @@ Skylighting::SkylightingCB Skylighting::GetCommonBufferData(bool a_inWorld)
 		probeUpdateSliceCount = std::min(sliceCount, probeArrayDims[2] - probeUpdateSliceStart);
 	}
 
+	if (receiverCapture && receiverCapture->sequence == frameCount && lastProbeUpdateCapture != frameCount) {
+		const auto grid = GetReceiverGrid(cellID, probeUpdateSliceStart, probeUpdateSliceCount);
+		if (grid != receiverCapture->grid) {
+			needsOcclusionRefresh = true;
+			return data;
+		}
+		SkylightingReceiverCulling::Matrix projection;
+		std::memcpy(projection.data(), &OcclusionTransform, sizeof(projection));
+		if (!receiverCapture->footprint.MatchesProjection(projection, { eyePos.x, eyePos.y, eyePos.z }, grid.offset, receiverCapture->resolution)) {
+			// A valid capture can expire when the world eye moves before buffer publication.
+			if (!receiverCapture->footprint.MatchesProjection(projection, receiverCapture->worldEye, grid.offset, receiverCapture->resolution)) {
+				receiverCullingUnsupported = true;
+				needsOcclusionRefresh = true;
+				logger::warn("Skylighting receiver culling disabled: capture and probe projections differ");
+				return data;
+			}
+			// Retire only this capture; keep previous probes and the normal capture cadence.
+			lastProbeUpdateCapture = frameCount;
+		}
+	}
 	probeUpdateBufferEnabled = true;
 	probeUpdateShadowDataAvailable = shadowDataAvailable;
 	probeUpdateCapture = frameCount;
@@ -1596,6 +1653,15 @@ RE::BSShaderProperty::RenderPassArray* Skylighting::BSLightingShaderProperty_Get
 
 		if (skylighting.inOcclusion) {
 			const auto& bounds = geometry->worldBound;
+			if (skylighting.receiverCapture && property->flags.none(kSkinned, kTreeAnim)) {
+				if (skylighting.receiverCamera)
+					skylighting.CompleteReceiverCulling();
+				if (skylighting.receiverCapture &&
+					!skylighting.receiverCapture->footprint.Retain({ { bounds.center.x, bounds.center.y, bounds.center.z }, bounds.radius })) {
+					Setup::Result<detailed>(detail, Setup::Outcome::OutsideReceivers);
+					return precipitationOcclusionMapRenderPassList;
+				}
+			}
 			// Only complete, finite bounds can establish that no probe sees this occluder.
 			if (skylighting.occlusionCullBelowZ &&
 				std::isfinite(bounds.center.x) && std::isfinite(bounds.center.y) &&
@@ -1748,6 +1814,71 @@ void Skylighting::RenderOcclusion()
 		RenderOcclusionImpl<false>();
 }
 
+void Skylighting::PrepareReceiverCulling(const std::optional<float3>& worldEyePosition, RE::NiCamera* camera)
+{
+	receiverCamera = nullptr;
+	receiverCapture.reset();
+	if (!settings.EnableReceiverCulling || receiverCullingUnsupported || zenithFrame || forcedFullUpdateFrames ||
+		!camera || !texOcclusion || !UsesIncrementalProbeSlices(settings, probeArrayDims[2]) ||
+		!GetOcclusionCullBelowZ(worldEyePosition) || activeSliceCount != ClampStableSliceCount(settings.StableSliceCount, probeArrayDims[2]) ||
+		probeUpdateSliceCursor >= probeArrayDims[2])
+		return;
+	const auto cell = GetProbeCell(*worldEyePosition);
+	if (cell.x != prevCellID.x || cell.y != prevCellID.y || cell.z != prevCellID.z)
+		return;
+
+	D3D11_TEXTURE2D_DESC texture{};
+	texOcclusion->resource->GetDesc(&texture);
+	if (texture.SampleDesc.Count != 1)
+		return;
+	const auto grid = GetReceiverGrid(cell, probeUpdateSliceCursor, std::min(activeSliceCount, probeArrayDims[2] - probeUpdateSliceCursor));
+	const auto resolution = std::min(texture.Width, texture.Height);
+	if (!grid.count || !resolution)
+		return;
+	receiverCapture = SkylightingReceiverCulling::Capture{ grid, {}, frameCount, resolution,
+		{ worldEyePosition->x, worldEyePosition->y, worldEyePosition->z } };
+	receiverCamera = camera;
+}
+
+void Skylighting::CompleteReceiverCulling()
+{
+	auto* camera = std::exchange(receiverCamera, nullptr);
+	if (!camera || !receiverCapture)
+		return;
+	const auto& capture = *receiverCapture;
+	float3 receiverOffset{};
+	if (globals::game::isVR) {
+		auto* worldScene = RE::Main::WorldRootNode();
+		auto* worldCamera = worldScene ? worldScene->BSSceneGraph::GetRuntimeData().camera.get() : nullptr;
+		if (!worldCamera) {
+			receiverCapture.reset();
+			return;
+		}
+		// RenderMask uses the world camera; renderer eye origins can belong to another pass.
+		const auto& origin = worldCamera->world.translate;
+		receiverOffset = { origin.x - capture.worldEye[0], origin.y - capture.worldEye[1], origin.z - capture.worldEye[2] };
+	}
+
+	// SetupMask updates this camera again before visiting geometry.
+	SkylightingReceiverCulling::Matrix projection;
+	const auto& native = globals::game::isVR ? camera->GetVRRuntimeData().worldToCam : camera->GetRuntimeData().worldToCam;
+	std::memcpy(projection.data(), native, sizeof(projection));
+	const auto& frustum = camera->GetRuntimeData2().viewFrustum;
+	const auto footprint = SkylightingReceiverCulling::Footprint::FromCamera(capture.grid, projection,
+		{ frustum.fLeft, frustum.fRight, frustum.fTop, frustum.fBottom }, frustum.bOrtho, capture.resolution,
+		{ receiverOffset.x, receiverOffset.y, receiverOffset.z });
+	if (footprint.IsSelective())
+		receiverCapture->footprint = footprint;
+	else
+		receiverCapture.reset();
+}
+
+void Skylighting::EndReceiverCollection()
+{
+	if (std::exchange(receiverCamera, nullptr))
+		receiverCapture.reset();
+}
+
 template <bool detailed>
 __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 {
@@ -1776,7 +1907,7 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 		return;
 	}
 
-	// Precipitation setup temporarily changes the renderer's camera position.
+	// Preserve the probe eye before precipitation switches the renderer camera.
 	std::optional<float3> worldEyePosition;
 	if (globals::game::shadowState) {
 		const auto eyePosition = Util::GetEyePosition(0);
@@ -1876,6 +2007,8 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 			ZoneScopedN("Skylighting - Setup Projection");
 			projectionChanged = true;
 			Detail::Run<Detail::ProjectionSetup, detailed>(detail, [&] { _computeProjection(precip, occlusionCamera); });
+			PrepareReceiverCulling(worldEyePosition, occlusionCamera.get());
+			const SKSE::stl::scope_exit finishCollection([&]() noexcept { EndReceiverCollection(); });
 			if constexpr (detailed)
 				Detail::RunMaskSetup(detail, precip);
 			else

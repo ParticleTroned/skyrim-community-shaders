@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Skylighting/ReceiverCulling.h"
 #include <atomic>
 #include <optional>
 
@@ -17,6 +18,12 @@ private:
 	float3 GetProbeCell(float3 a_eyePosition) const;
 	/** @brief Returns a cutoff only when the capture height matches a recent world grid. */
 	std::optional<float> GetOcclusionCullBelowZ(const std::optional<float3>& worldEyePosition) const;
+	SkylightingReceiverCulling::Grid GetReceiverGrid(float3 cell, uint start, uint count) const;
+	void PrepareReceiverCulling(const std::optional<float3>& worldEyePosition, RE::NiCamera* camera);
+	void CompleteReceiverCulling();
+	void EndReceiverCollection();
+	// Borrowed only while the owning RenderOcclusion call collects its mask geometry.
+	RE::NiCamera* receiverCamera = nullptr;
 	struct WorldProbeGrid
 	{
 		float bottomZ;
@@ -110,6 +117,7 @@ public:
 		uint ProbeGridQuality = 1;                      // 0: performance, 1: balanced, 2: quality
 		bool EnableSkylighting = true;
 		bool EnableIncrementalProbeUpdates = true;
+		bool EnableReceiverCulling = true;
 		uint StableSliceCount = 11;
 		bool EnableReducedUpdateFrequency = true;
 		uint OcclusionUpdateInterval = 6;
@@ -163,6 +171,8 @@ public:
 	uint probeArrayDims[3] = { 256, 256, 128 };
 
 	// cached variables
+	std::optional<SkylightingReceiverCulling::Capture> receiverCapture;
+	bool receiverCullingUnsupported = false;
 	static constexpr uint kZenithCaptureInterval = 7;
 	static constexpr float kZenithOcclusionExtent = 4096.0f;
 	static constexpr uint kCoverageUnknown = 2;
@@ -187,6 +197,7 @@ public:
 	std::optional<uint32_t> lastOcclusionRenderFrame;
 	std::optional<uint32_t> lastOcclusionScheduleFrame;
 	uint occlusionScheduleCount = 0;
+	// Capture tokens are retired after consumption or rejection due to eye movement.
 	std::optional<uint> lastProbeUpdateCapture;
 	std::optional<uint32_t> lastProbeUpdateFrame;
 	uint occlusionCaptureCorner = 0;

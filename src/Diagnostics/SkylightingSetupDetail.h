@@ -31,9 +31,10 @@ namespace CSX::ProfilerRecording::SkylightingSetupDetail
 		MaterialFlags,
 		BelowGrid,
 		BsxFlags,
+		OutsideReceivers,
 		Count
 	};
-	inline constexpr std::array kOutcomeNames{ "accepted", "skinned", "smallBound", "materialFlags", "belowGrid", "bsxFlags" };
+	inline constexpr std::array kOutcomeNames{ "accepted", "skinned", "smallBound", "materialFlags", "belowGrid", "bsxFlags", "outsideReceivers" };
 	struct HookStatus
 	{
 		bool installed = false;

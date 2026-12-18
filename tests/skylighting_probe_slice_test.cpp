@@ -1,6 +1,5 @@
 #define NOMINMAX
 #include "ShaderPackageIncludes.h"
-#include "Utils/ShaderInclude.h"
 #include "d3d11_shader_test.h"
 
 #include <d3d11.h>
@@ -24,8 +23,12 @@ namespace
 {
 	template <class T>
 	using ComPtr = Microsoft::WRL::ComPtr<T>;
-	constexpr uint32_t volumeWidth = 8;
-	constexpr uint32_t volumeDepth = 8;
+#ifndef CSX_SKYLIGHTING_TEST_WIDTH
+#	define CSX_SKYLIGHTING_TEST_WIDTH 8
+#	define CSX_SKYLIGHTING_TEST_DEPTH 8
+#endif
+	constexpr uint32_t volumeWidth = CSX_SKYLIGHTING_TEST_WIDTH;
+	constexpr uint32_t volumeDepth = CSX_SKYLIGHTING_TEST_DEPTH;
 	constexpr std::array volumeOrigin{ 1u, 2u, 3u };
 	constexpr size_t volumeElements = volumeWidth * volumeWidth * volumeDepth;
 	constexpr uint16_t unknownRoofState = 2u << 13;
@@ -80,18 +83,9 @@ namespace
 		std::cout << (vr ? "VR" : "SE/AE") << " skylighting receiver shaders compiled without warnings\n";
 	}
 
-	struct ShaderIncludes : ID3DInclude
+	struct ShaderIncludes : PackageIncludes
 	{
-		Util::CustomInclude package{ "package/Shaders" };
-		Util::CustomInclude feature{ "features/Skylighting/Shaders" };
-
-		HRESULT Open(D3D_INCLUDE_TYPE type, LPCSTR name, LPCVOID parent, LPCVOID* data, UINT* size) override
-		{
-			const auto result = feature.Open(type, name, parent, data, size);
-			return SUCCEEDED(result) ? result : package.Open(type, name, parent, data, size);
-		}
-
-		HRESULT Close(LPCVOID data) override { return package.Close(data); }
+		ShaderIncludes() : PackageIncludes("package/Shaders", "features/Skylighting/Shaders") {}
 	};
 
 	template <class T>
@@ -269,6 +263,7 @@ namespace
 		bool roofCovered = false;
 		bool roofOutside = false;
 		std::array<int, 3> validMargin{};
+		std::array<float, 3> positionOffset{};
 	};
 
 	using ProbeLighting = std::array<float, 4>;
@@ -355,7 +350,7 @@ namespace
 			visibility.Fill(context, state.visibility);
 		}
 
-		void Dispatch(const SliceCase& test)
+		void Dispatch(const SliceCase& test, const std::array<float, 16>* receiverProjection = nullptr)
 		{
 			Set("ProbeUpdateSliceStart", test.start);
 			Set("ProbeUpdateSliceCount", test.count);
@@ -369,10 +364,12 @@ namespace
 			Set("ZenithViewProj", zenithProjection);
 			Set("ValidMargin", test.invalid ? std::array{ 0, 0, static_cast<int>(volumeDepth) } : test.validMargin);
 			// Align physical probe x=0 with camera-relative x=0 for the jitter rejection case.
-			Set("PosOffset", std::array{ test.rejectFirstJitter ? -4480.0f : 0.0f, 0.0f, 0.0f });
+			Set("PosOffset", test.rejectFirstJitter ? std::array{ -4480.0f, 0.0f, 0.0f } : test.positionOffset);
 			std::array<float, 16> occlusionProjection{};
 			occlusionProjection[3] = test.occlusionCovered ? 0.0f : 3.0f;
 			occlusionProjection[11] = 0.5f;
+			if (receiverProjection)
+				occlusionProjection = *receiverProjection;
 			Set("OcclusionViewProj", occlusionProjection);
 			feature->Bind(context);
 			shared->SetVariable("SharedData::FrameCountAlwaysActive", test.frameCount);
@@ -388,7 +385,7 @@ namespace
 			ID3D11UnorderedAccessView* views[]{ probes.uav.Get(), accumulation.uav.Get(), history.uav.Get(), visibility.uav.Get() };
 			context->CSSetUnorderedAccessViews(0, 4, views, nullptr);
 			context->CSSetShader(shader.Get(), nullptr, 0);
-			context->Dispatch(1, 1, test.dispatchDepth);
+			context->Dispatch((volumeWidth + 7) / 8, (volumeWidth + 7) / 8, test.dispatchDepth);
 			context->ClearState();
 		}
 

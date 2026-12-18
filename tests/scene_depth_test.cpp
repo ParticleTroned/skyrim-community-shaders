@@ -1,3 +1,7 @@
+#ifndef NOMINMAX
+#	define NOMINMAX
+#endif
+
 #include "reverse_z_test_stub.h"
 
 #include "commonlib_d3d_bridge_fake.h"
@@ -147,6 +151,14 @@ namespace NeuralRendering
 }
 struct State
 {
+	enum class ExtraShaderDescriptors : uint32_t
+	{
+		IsReflections = 1 << 1
+	};
+	struct
+	{
+		uint32_t ExtraShaderDescriptor = 0;
+	} permutationData;
 	uint32_t frameCount = 1;
 	bool inWorld = true;
 	void UpdateSharedData(bool, bool) {}
@@ -181,8 +193,13 @@ public:
 	bool CopySceneDepth();
 	void EarlyPrepasses();
 	void CopyShadowLightData() {}
-	void StartDeferred() { deferredPass = true; }
+	void StartDeferred()
+	{
+		++deferredStarts;
+		deferredPass = true;
+	}
 	void EndDeferred() { end(); }
+	unsigned deferredStarts = 0;
 	bool deferredPass = false;
 	bool categoryCaptureReady = true;
 	bool categoryEnabled = true;
@@ -234,6 +251,10 @@ namespace globals
 		} furShells;
 		inline TerrainBlending terrainBlending;
 		inline Upscaling upscaling;
+		struct
+		{
+			void PrepareDraw(RE::BSShaderAccumulator*) {}
+		} waterHorizon;
 	}
 }
 struct Feature
@@ -254,6 +275,13 @@ namespace REL
 	struct Module
 	{
 		static bool IsVR() { return true; }
+	};
+}
+namespace CSX::ProfilerRecording::InitialBatchesDetail
+{
+	struct ShaderObservers
+	{
+		explicit ShaderObservers(Capture*) {}
 	};
 }
 #define CS_GPU_PASS(...)
@@ -435,6 +463,84 @@ void TestNativePixelBindings()
 	}
 }
 
+void TestCubemapPreservesMainDepth()
+{
+	struct PassState
+	{
+		bool inWorld;
+		bool deferredActive;
+	};
+	for (const auto [inWorld, deferredActive] : std::array{
+			 PassState{ false, false }, PassState{ false, true },
+			 PassState{ true, false }, PassState{ true, true } }) {
+		for (bool completedDepth : { false, true }) {
+			for (bool enabled : { false, true }) {
+				Fixture f;
+				f.state.inWorld = inWorld;
+				f.shaderCache.enabled = enabled;
+				f.deferred.deferredPass = deferredActive;
+				if (completedDepth)
+					Check(f.deferred.CopySceneDepth(), "Cubemap fixture must publish main depth");
+				const int copies = f.context.copies;
+				const auto views = f.context.pixelViews;
+				unsigned batches = 0, decals = 0, deferredEnds = 0;
+				RE::BSBatchRenderer renderer;
+				RE::BSShaderAccumulator accumulator;
+				Deferred::Hooks::Main_RenderWorld_Start::func = [&](auto* target, auto start, auto end, auto flags, auto group) {
+					Check(target == &renderer && start == 1 && end == 9 && flags == 8 && group == -1,
+						"Cubemap batches must retain their arguments");
+					++batches;
+				};
+				Deferred::Hooks::Main_RenderWorld_BlendedDecals::func = [&](auto* target, auto flags) {
+					Check(target == &accumulator && flags == 8, "Cubemap decals must retain their arguments");
+					++decals;
+				};
+				f.deferred.end = [&] { ++deferredEnds; };
+				globals::features::terrainBlending.render = [] { throw std::runtime_error("Cubemap must not composite main terrain"); };
+				f.state.permutationData.ExtraShaderDescriptor |= static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
+				for (int face = 0; face < 6; ++face) {
+					Deferred::Hooks::Main_RenderWorld_Start::thunk(&renderer, 1, 9, 8, -1);
+					Check(f.deferred.IsSceneDepthFinal() == completedDepth, "Cubemap must preserve main-depth validity");
+					Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(&accumulator, 8);
+				}
+				Check(batches == 6 && decals == 6, "Every cubemap face must keep its native rendering calls");
+				Check(f.context.copies == copies && f.context.pixelViews == views,
+					"Cubemap must neither copy main depth nor alter its pixel bindings");
+				Check(f.deferred.deferredStarts == 0 && deferredEnds == 0 && f.deferred.deferredPass == deferredActive,
+					"Cubemap must preserve the enclosing deferred pass");
+				f.state.permutationData.ExtraShaderDescriptor = 0;
+				f.state.inWorld = true;
+				globals::features::terrainBlending.render = [] {};
+				Deferred::Hooks::Main_RenderWorld_Start::func = [](auto...) {};
+				Deferred::Hooks::Main_RenderWorld_BlendedDecals::func = [](auto...) {};
+				f.Start();
+				Check(!f.deferred.IsSceneDepthFinal(), "The next main pass must invalidate its old depth");
+				f.Decals();
+				Check(f.context.copies == copies + 1 && f.deferred.IsSceneDepthFinal(),
+					"Main rendering after cubemap capture must still publish completed depth");
+			}
+		}
+	}
+}
+
+void TestCubemapExcludesWorldDiagnostics()
+{
+	for (bool detailed : { false, true }) {
+		Fixture f;
+		CSX::ProfilerRecording::WorldDetail::Start(detailed);
+		CSX::ProfilerRecording::WorldDetail::BindOwner();
+		f.state.permutationData.ExtraShaderDescriptor = static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections);
+		f.Start();
+		f.Decals();
+		const auto detail = CSX::ProfilerRecording::InitialBatchesDetail::Take(f.state.frameCount);
+		CSX::ProfilerRecording::WorldDetail::enabled.store(false);
+		Check(detail.count == 0 && detail.unfinishedCaptures == 0 &&
+				  CSX::ProfilerRecording::WorldDetail::budget.used == 0 &&
+				  CSX::ProfilerRecording::WorldDetail::skippedScopes.load() == 0,
+			"Cubemap must not allocate world-batch captures or consume world diagnostic scopes");
+	}
+}
+
 void TestRedirection()
 {
 	Fixture f;
@@ -610,6 +716,8 @@ int main()
 		TestInvalidation();
 		TestFallbacks();
 		TestNativePixelBindings();
+		TestCubemapPreservesMainDepth();
+		TestCubemapExcludesWorldDiagnostics();
 		TestRedirection();
 		TestUnavailableResources();
 		TestCharacterCaptureOrderingAndAdmission();

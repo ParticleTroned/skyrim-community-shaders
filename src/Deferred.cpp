@@ -1148,6 +1148,12 @@ void Deferred::Hooks::Main_RenderWorld::thunk(bool a1)
 
 void Deferred::Hooks::Main_RenderWorld_Start::thunk(RE::BSBatchRenderer* This, uint32_t StartRange, uint32_t EndRanges, uint32_t RenderFlags, int GeometryGroup)
 {
+	// Cubemap faces share these engine batches but do not own main-scene depth or deferred targets.
+	if (globals::state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections)) {
+		func(This, StartRange, EndRanges, RenderFlags, GeometryGroup);
+		return;
+	}
+
 	// Each opaque pass invalidates the prior copy, even with deferred rendering disabled.
 	globals::deferred->finalSceneDepthFrame.reset();
 	if (globals::shaderCache->IsEnabled() && globals::state->inWorld) {
@@ -1164,6 +1170,11 @@ void Deferred::Hooks::Main_RenderWorld_Start::thunk(RE::BSBatchRenderer* This, u
 
 void Deferred::Hooks::Main_RenderWorld_BlendedDecals::thunk(RE::BSShaderAccumulator* This, uint32_t RenderFlags)
 {
+	if (globals::state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections)) {
+		func(This, RenderFlags);
+		return;
+	}
+
 	auto deferred = globals::deferred;
 	auto renderer = globals::game::renderer;
 

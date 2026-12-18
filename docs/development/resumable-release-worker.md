@@ -80,6 +80,15 @@ combined installers. Unsupported installer selections fail before compiling.
 For compatibility, configurations omitting the new fields retain the
 original defaults: both runtimes, Reverse Z off, and the shipped profile.
 
+To extend an installer without recompiling an existing runtime cache, add
+`additionalCaches` to its `package` settings, for example
+`"additionalCaches": {"VR": "<preserved-cache>/VR"}` when compiling
+`runtimes: ["SE"]`. Each additional runtime must be absent from the compile
+selection, and its input directory must remain outside writable worker
+directories. The worker validates its ABI and depth modes before compiling,
+fingerprints its exact bytes across restart and publication, and includes it
+in the final installer. Preserve these inputs unchanged until completion.
+
 For portable collected requests, add `captureManifest` with the absolute
 path to the frozen `config/shader-cache-captures/VR.json` inventory. Select
 `runtimes: ["VR"]` and `depthModes: ["off", "on"]` for the VR release.

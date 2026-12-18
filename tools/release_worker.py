@@ -19,7 +19,7 @@ from pathlib import Path
 
 from release_worker_support import (
     AlreadyRunning, cache_selection, checked_path, file_inventory, own_process_job,
-    retain_interrupted, validate_config, worker_ownership,
+    package_selection, retain_interrupted, validate_config, worker_ownership,
 )
 from release_worker_package import finish_package, package_runtime_options
 from shader_compile_checkpoints import Checkpoints, atomic_json
@@ -229,7 +229,7 @@ def canonical_fomod(config: dict, selection: dict):
     """Reject unsupported installer selections before starting compilation."""
     fomod = load_module("release_fomod_validation", Path(config["repository"]) / "tools/build-fomod-package.py")
     if "package" in config:
-        package_runtime_options(selection, fomod)
+        package_runtime_options(package_selection(config), fomod)
     return fomod
 
 
@@ -286,6 +286,11 @@ def immutable_inputs(config: dict) -> dict:
     if "captureManifest" in config:
         path = checked_path(Path(config["captureManifest"]))
         identity["captureManifest"] = {"path": str(path), "sha256": sha256_file(path)}
+    additional = config.get("package", {}).get("additionalCaches", {})
+    if additional:
+        identity["additionalCaches"] = {
+            runtime: {"path": str(checked_path(Path(path))), "files": file_inventory(Path(path))}
+            for runtime, path in additional.items()}
     return identity
 
 
@@ -340,6 +345,8 @@ def worker_mode(config_path: Path, config: dict) -> int:
             status("validate-inputs")
             abi = production_core_abi(config)
             verify_compiler_pin(source)
+            for runtime, path in config.get("package", {}).get("additionalCaches", {}).items():
+                validate_selected_cache(Path(path), runtime, abi, selection, fomod)
             input_identity = {
                 "schema": 2, "sourceCommit": config["sourceCommit"],
                 "python": sys.version,

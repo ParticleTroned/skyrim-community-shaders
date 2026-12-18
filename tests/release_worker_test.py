@@ -578,6 +578,37 @@ class WorkerBoundaryTests(unittest.TestCase):
                      "CSX_AIO-1.2.3-" + "x" * 182 + ".7z"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 validate_config({**self.config, "package": {**package, "archiveName": name}})
+
+    def test_preserved_cache_inputs_reject_writable_paths_and_built_runtimes(self):
+        preserved = self.root / "preserved-vr"
+        preserved.mkdir()
+        package = {"version": "csx1.2.3", "sevenZip": self.config["fxc"],
+                   "pwsh": self.config["fxc"], "archiveName": "CSX_AIO-1.2.3-Combined.7z",
+                   "additionalCaches": {"VR": str(preserved)}}
+        config = {**self.config, "runtimes": ["SE"], "package": package}
+        self.assertEqual(validate_config(config)["package"]["additionalCaches"], {"VR": str(preserved.resolve())})
+        for additional in ({}, [], {"SE": str(preserved)}, {"unknown": str(preserved)},
+                           {"VR": "relative"}, {"VR": str(self.root / "missing")},
+                           {"VR": self.config["output"]}, {"VR": str(self.root)}):
+            with self.subTest(additional=additional), self.assertRaises(ValueError):
+                validate_config({**config, "package": {**package, "additionalCaches": additional}})
+        self.assertFalse(Path(config["state"]).exists())
+
+    def test_package_identity_binds_preserved_cache_bytes(self):
+        source = Path(self.config["repository"])
+        (source / "tools").mkdir()
+        (source / "tools/build-fomod-package.py").write_text("installer")
+        preserved = self.root / "preserved-vr"
+        preserved.mkdir()
+        blob = preserved / "pack"
+        blob.write_bytes(b"VR cache")
+        config = {**self.config, "runtimes": ["SE"], "depthModes": ["off", "on"],
+                  "package": {"sevenZip": self.config["fxc"], "additionalCaches": {"VR": str(preserved)}}}
+        inputs = package_inputs(config)
+        self.assertEqual(set(inputs["caches"]), {"SE", "VR"})
+        self.assertEqual(inputs["selection"]["runtimes"], ["SE", "VR"])
+        blob.write_bytes(b"changed VR cache")
+        self.assertNotEqual(package_inputs(config), inputs)
         self.assertFalse((self.root / "state").exists())
 
     def test_compiler_revision_must_match_the_frozen_requirements(self):
@@ -703,6 +734,16 @@ class WorkerBoundaryTests(unittest.TestCase):
             self.assertEqual(len(validations), 1)
             finish_package(config, fomod)
             self.assertEqual(len(stages), 1)
+            preserved = self.root / "preserved-vr"
+            shutil.copytree(Path(config["output"]) / "VR", preserved)
+            expanded = {**config, "runtimes": ["SE"],
+                        "package": {**config["package"], "additionalCaches": {"VR": str(preserved)}}}
+            finish_package(expanded, fomod)
+            self.assertEqual(validations[-1][2:], (True, True))
+            self.assertEqual((stages[-1] / "ShaderCache-VR/ShaderCache/pack").read_bytes(), b"VR")
+            previous_stages = len(stages)
+            finish_package(expanded, fomod)
+            self.assertEqual(len(stages), previous_stages)
             for runtimes in (["VR"], ["SE"]):
                 scoped = {**config, "runtimes": runtimes, "depthModes": ["off", "on"]}
                 finish_package(scoped, fomod)

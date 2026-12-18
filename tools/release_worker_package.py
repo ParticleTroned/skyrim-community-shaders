@@ -9,20 +9,20 @@ import subprocess
 import uuid
 
 from build_provenance import sha256_file
-from release_worker_support import cache_selection, checked_path, file_inventory, release_archive_path
+from release_worker_support import (checked_path, file_inventory, package_cache_sources,
+                                    package_selection, release_archive_path)
 from shader_compile_checkpoints import atomic_json
 
 
 def package_inputs(config: dict) -> dict:
     """Bind package reuse to exact core, cache, installer and archive inputs."""
     source = Path(config["repository"])
-    selection = cache_selection(config)
+    selection = package_selection(config)
     return {
         "schema": 1, "settings": config["package"],
         "core": file_inventory(Path(config["core"])),
         "selection": selection,
-        "caches": {runtime: file_inventory(Path(config["output"]) / runtime)
-                   for runtime in selection["runtimes"]},
+        "caches": {runtime: file_inventory(path) for runtime, path in package_cache_sources(config).items()},
         "fomodBuilder": sha256_file(source / "tools/build-fomod-package.py"),
         "archiver": sha256_file(Path(config["package"]["sevenZip"])),
     }
@@ -55,7 +55,7 @@ def package_runtime_options(selection: dict, fomod) -> dict:
 def finish_package(config: dict, fomod) -> Path:
     """Publish only after canonical validation and an exact extraction comparison."""
     state = Path(config["state"])
-    output = Path(config["output"])
+    caches = package_cache_sources(config)
     settings = config["package"]
     archive = release_archive_path(config)
     marker = state / "package-complete-v2.json"
@@ -71,8 +71,8 @@ def finish_package(config: dict, fomod) -> Path:
     attempt = state / ("package-" + uuid.uuid4().hex)
     attempt.mkdir()
     stage = attempt / "fomod"
-    fomod.stage_package(Path(config["core"]), output / "SE" if include_se else None,
-                        output / "VR" if include_vr else None, stage, settings["version"],
+    fomod.stage_package(Path(config["core"]), caches.get("SE") if include_se else None,
+                        caches.get("VR") if include_vr else None, stage, settings["version"],
                         **runtime_options)
     expected = file_inventory(stage)
     if file_inventory(stage / "Core") != inputs["core"]:

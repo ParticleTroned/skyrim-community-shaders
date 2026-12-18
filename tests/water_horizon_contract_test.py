@@ -43,8 +43,6 @@ class WaterHorizonTests(unittest.TestCase):
         ssr = (ROOT / "package/Shaders/ISReflectionsRayTracing.hlsl").read_text()
         self.assertIn("[branch] if (!IsReflectionDepthValid(nativeDepth))", ssr)
         self.assertNotIn("WaterHorizonDepth::SkyDepthThreshold", ssr)
-        self.assertIn("FrameBuffer::ToNativeDepth(maximumDepth), rawDepth", ssr)
-        self.assertIn("DepthOrder::IsSceneDepth(rawDepth)", ssr)
 
     def test_reflection_mask_is_checked_only_after_a_resolved_hit(self):
         ssr = (ROOT / "package/Shaders/ISReflectionsRayTracing.hlsl").read_text()

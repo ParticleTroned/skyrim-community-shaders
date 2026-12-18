@@ -1197,13 +1197,12 @@ DiffuseOutput GetWaterDiffuseColor(
 			refractionWorldPosition = sampledPosition;
 			refractionWaterColumnDepthUnits = sampledColumn;
 		} else {
-			refractionUvRaw = fallbackRefractionUV;
+			refractionUvRaw = WaterRefraction::ClampUV(fallbackRefractionUV, fallbackRefractionUV, refractionMinUV, refractionMaxUV);
 		}
 #				endif
 
-		// The bounds already select the eye; inferring it again from a distorted UV can cross the seam.
-		float2 refractionUV = FrameBuffer::DynamicResolutionParams1.xy *
-		                      WaterRefraction::ClampUV(refractionUvRaw, fallbackRefractionUV, refractionMinUV, refractionMaxUV);
+		// Both paths keep the depth and colour footprints inside the selected eye.
+		float2 refractionUV = FrameBuffer::DynamicResolutionParams1.xy * refractionUvRaw;
 		float3 refractionColor = RefractionTex.Sample(RefractionSampler, refractionUV).xyz;
 		distantWaterFade = WaterDistanceFade::RefractionWeight(distantWaterFade, distanceFade, refractionWaterColumnDepthUnits);
 		float depthColorWeight = lerp(distanceMul.y, 1.0, distantWaterFade);

@@ -47,11 +47,11 @@ static const float maxValidDepth = 0.9999;
 #	endif
 
 /** Exclude invalid depth and the sky band without rounding sampled native depth. */
-bool IsReflectionDepthValid(float rawDepth, float maximumDepth = maxValidDepth)
+bool IsReflectionDepthValid(float rawDepth)
 {
-	if (!DepthOrder::IsSceneDepth(rawDepth))
-		return false;
-	return !FrameBuffer::IsNearerDepth(FrameBuffer::ToNativeDepth(maximumDepth), rawDepth);
+	// Both fixed cutoffs lie inside (0, 1); ordered bounds also reject NaN and infinities.
+	return DepthOrder::Reversed ? rawDepth >= FrameBuffer::ToNativeDepth(maxValidDepth) && rawDepth <= 1.0 :
+	                              rawDepth >= 0.0 && rawDepth <= maxValidDepth;
 }
 
 #	if defined(VR)

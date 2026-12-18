@@ -1183,6 +1183,9 @@ RWBuffer<float4> Output : register(u0);
 						Sample{ Depth::Far(order), 1, false },
 						Sample{ -0.01f, 1, false }, Sample{ 1.01f, 1, false },
 						Sample{ infinity, 1, false }, Sample{ nan, 1, false },
+						Sample{ -infinity, 1, false }, Sample{ -0.0f, 1, false },
+						Sample{ -std::numeric_limits<float>::min(), 1, false },
+						Sample{ std::nextafter(1.0f, infinity), 1, false },
 						Sample{ ordinaryDepth, 0, false }, Sample{ ordinaryDepth, -1, false },
 						Sample{ ordinaryDepth, infinity, false }, Sample{ ordinaryDepth, nan, false },
 						// Valid depth does not guarantee a resolved intersection at the far cutoff.
@@ -1319,6 +1322,26 @@ RWBuffer<float4> Output : register(u0);
 			if (result != (reversed ? reversedExpected : standardExpected))
 				throw std::runtime_error("Depth helper returned " + std::to_string(result) + (reversed ? " for reverse depth" : " for standard depth"));
 		}
+	}
+	void TestWaterRefractionCoordinates()
+	{
+		std::ifstream waterFile("package/Shaders/Water.hlsl");
+		const std::string water{ std::istreambuf_iterator<char>(waterFile), {} };
+		const auto function = WaterFunction(water, "DiffuseOutput GetWaterDiffuseColor(");
+		const auto start = function.find("float2 fallbackRefractionUV =");
+		const auto end = function.find("float3 refractionColor = RefractionTex.Sample", start);
+		Require(start != std::string::npos && end != std::string::npos, "Production refraction coordinate block missing");
+		std::ifstream fixtureFile("tests/water_refraction_uv.hlsl");
+		std::string fixture{ std::istreambuf_iterator<char>(fixtureFile), {} };
+		const std::string marker = "// WATER_REFRACTION_COORDINATES";
+		const auto position = fixture.find(marker);
+		Require(position != std::string::npos, "Refraction fixture insertion point missing");
+		fixture.replace(position, marker.size(), function.substr(start, end - start));
+		for (const auto* runtime : { "", "#define VR\n" })
+			for (const auto* depth : { "", "#define DEPTH\n", "#define DEPTH\n#define VERTEX_ALPHA_DEPTH\n" })
+				TestDepthHelper(std::string(runtime) + depth + fixture, 0, 0,
+					D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3);
+		std::cout << "Water refraction: 3840 production-coordinate checks passed across eyes, scales and depth modes\n";
 	}
 	void TestReflectionConfidence()
 	{
@@ -1575,6 +1598,7 @@ int main()
 		TestReflectionConfidence();
 		TestLegacyShadowCascade();
 		TestWaterDepthValidity();
+		TestWaterRefractionCoordinates();
 		TestWaterShaders();
 		TestWaterSurfaceShaders();
 		TestShaderRegistry();

@@ -1121,16 +1121,16 @@ float3 Skylighting::GetProbeCell(float3 a_eyePosition) const
 	return { round(cell.x), round(cell.y), round(cell.z) };
 }
 
-std::optional<float> Skylighting::GetOcclusionCullBelowZ() const
+std::optional<float> Skylighting::GetOcclusionCullBelowZ(const std::optional<float3>& worldEyePosition) const
 {
 	const auto* state = globals::state;
-	if (!worldProbeGrid || !state || !globals::game::shadowState ||
+	if (!worldEyePosition || !worldProbeGrid || !state || !globals::game::shadowState ||
 		HasPendingReset() || needsOcclusionRefresh || state->isMapMenuOpen ||
 		state->frameCount - worldProbeGrid->frame > 1u ||
 		!probeArrayDims[0] || !probeArrayDims[1] || !probeArrayDims[2])
 		return std::nullopt;
 
-	const auto eyePosition = Util::GetEyePosition(0);
+	const auto& eyePosition = *worldEyePosition;
 	if (!std::isfinite(eyePosition.x) || !std::isfinite(eyePosition.y) || !std::isfinite(eyePosition.z))
 		return std::nullopt;
 
@@ -1146,7 +1146,7 @@ std::optional<float> Skylighting::GetOcclusionCullBelowZ() const
 }
 
 template <bool detailed>
-bool Skylighting::PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSchedule* detail)
+bool Skylighting::PrepareOcclusionCapture(const std::optional<float3>& worldEyePosition, CSX::ProfilerRecording::SkylightingSchedule* detail)
 {
 	const auto* state = globals::state;
 	if constexpr (detailed)
@@ -1155,8 +1155,13 @@ bool Skylighting::PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSch
 	if (!state || lastOcclusionRenderFrame == state->frameCount || lastOcclusionScheduleFrame == state->frameCount)
 		return false;
 
-	const auto eyePosition = Util::GetEyePosition(0);
-	const auto cell = GetProbeCell({ eyePosition.x, eyePosition.y, eyePosition.z });
+	if (!worldEyePosition || !std::isfinite(worldEyePosition->x) || !std::isfinite(worldEyePosition->y) || !std::isfinite(worldEyePosition->z)) {
+		if constexpr (detailed)
+			if (detail)
+				detail->decision = "world_camera_unavailable";
+		return false;
+	}
+	const auto cell = GetProbeCell(*worldEyePosition);
 	const bool cellMoved = cell.x != prevCellID.x || cell.y != prevCellID.y || cell.z != prevCellID.z;
 	const bool recovery = needsOcclusionRefresh || forcedFullUpdateFrames > 0 || cellMoved;
 	if constexpr (detailed) {
@@ -1675,8 +1680,10 @@ RE::BSShaderProperty::RenderPassArray* Skylighting::BSLightingShaderProperty_Get
 	RE::BSLightingShaderProperty* property, RE::BSGeometry* geometry, uint32_t renderMode, RE::BSGraphics::BSShaderAccumulator* accumulator)
 {
 	namespace Setup = CSX::ProfilerRecording::SkylightingSetupDetail;
-	if (auto* context = Setup::Active(); context && context->accumulator == accumulator)
+	if (auto* context = Setup::Active(); context && context->accumulator == accumulator) {
+		const Setup::PropertySampling sampling(context->capture, globals::features::skylighting.frameCount);
 		return Setup::Measure<true>(&context->capture, Setup::Stage::PassBuilder, [&] { return thunk<true>(property, geometry, renderMode, accumulator); });
+	}
 	return thunk<false>(property, geometry, renderMode, accumulator);
 }
 
@@ -1770,7 +1777,12 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 	}
 
 	// Precipitation setup temporarily changes the renderer's camera position.
-	const auto cullBelowZ = GetOcclusionCullBelowZ();
+	std::optional<float3> worldEyePosition;
+	if (globals::game::shadowState) {
+		const auto eyePosition = Util::GetEyePosition(0);
+		worldEyePosition = float3{ eyePosition.x, eyePosition.y, eyePosition.z };
+	}
+	const auto cullBelowZ = GetOcclusionCullBelowZ(worldEyePosition);
 
 	{
 		CS_GPU_PASS("Skylighting::PrecipitationMask");
@@ -1810,7 +1822,7 @@ __declspec(noinline) void Skylighting::RenderOcclusionImpl()
 		if constexpr (detailed)
 			if (detail)
 				schedule = &detail->schedule;
-		if (!PrepareOcclusionCapture<detailed>(schedule))
+		if (!PrepareOcclusionCapture<detailed>(worldEyePosition, schedule))
 			return;
 
 		auto& precipitation = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];

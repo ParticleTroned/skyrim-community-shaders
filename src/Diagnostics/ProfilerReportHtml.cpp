@@ -40,8 +40,11 @@ namespace CSX::ProfilerRecording::Report
 		{
 			std::string text = "<div class=\"scroll\"><table><thead><tr><th>Stage</th><th>Calls</th><th>CPU inclusive</th><th>CPU self</th><th>Longest call</th></tr></thead><tbody>";
 			if (stages.is_array())
-				for (const auto& stage : stages)
-					text += "<tr><td>" + Value(Field(stage, "name")) + "</td><td>" + Value(Field(stage, "calls")) + "</td><td>" + Ms(Field(stage, "inclusiveMs")) + "</td><td>" + Ms(Field(stage, "selfMs")) + "</td><td>" + Ms(Field(stage, "longestMs")) + "</td></tr>";
+				for (const auto& stage : stages) {
+					const bool sampled = Field(stage, "timingCoverage") == "sampled";
+					const auto population = sampled ? "<br>Sample only: " + Value(Field(stage, "timedCalls")) + " timed calls" : std::string{};
+					text += "<tr><td>" + Value(Field(stage, "name")) + population + "</td><td>" + Value(Field(stage, "calls")) + "</td><td>" + Ms(Field(stage, sampled ? "sampledInclusiveMs" : "inclusiveMs")) + "</td><td>" + Ms(Field(stage, sampled ? "sampledSelfMs" : "selfMs")) + "</td><td>" + Ms(Field(stage, sampled ? "sampledLongestMs" : "longestMs")) + "</td></tr>";
+				}
 			return text + "</tbody></table></div>";
 		}
 
@@ -289,6 +292,8 @@ namespace CSX::ProfilerRecording::Report
 							if (setup.is_object()) {
 								text += "<h5>Mask setup CPU breakdown</h5><p>Engine call: " + Ms(Field(setup, "elapsedMs")) + "; unattributed: " + Ms(Field(setup, "unattributedMs")) + "; collection complete: " + Value(Field(setup, "collectionComplete")) + "; omitted scopes: " + Value(Field(setup, "omittedScopes")) + ".</p>";
 								text += CpuStageTable(Field(setup, "stages"));
+								if (!Field(setup, "propertyTimingStride").is_null())
+									text += "<p>Geometry counts include every visit. Property timing samples one in " + Value(Field(setup, "propertyTimingStride")) + " visits, rotating between captures. Sample times and maxima describe only timed calls, without extrapolation. The full engine-call interval remains measured; unattributed time is unavailable when property calls are untimed.</p>";
 								text += "<p>Nested inclusive times overlap. Self times exclude measured children; remaining engine work is not automatically traversal or batch preparation. Hook management is outside the engine interval: install " + Ms(Field(setup, "hookInstallMs")) + ", restore " + Ms(Field(setup, "hookRestoreMs")) + ". Geometry outcomes: <code>" + Value(Field(setup, "geometryOutcomes")) + "</code>.</p>";
 							}
 						}

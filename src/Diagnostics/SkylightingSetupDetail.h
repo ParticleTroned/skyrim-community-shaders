@@ -7,7 +7,8 @@
 namespace CSX::ProfilerRecording::SkylightingSetupDetail
 {
 	inline constexpr uint32_t kMaximumScopes = 65536;
-	inline constexpr const char* kCoverage = "Owner-thread CPU wall intervals inside Precipitation::SetupMask. SceneCollection observes the culler's virtual Process2; GeometryAppend observes AppendNonAccum; AccumulatorStart/Register observe native accumulator entry points. Their self times exclude observed children but can contain other engine work and downstream hooks. GeometryFilter and PassConstruction measure CSX's existing lighting-property path; PassListClear includes its batch flag update and old-pass retirement. These are interface boundaries, not exhaustive engine internals. Unattributed time must not be relabelled as traversal or batch preparation. Child inclusive times overlap; sum self times only. Missing hooks, interrupted collection and scope saturation are explicit, not zero cost. Temporary hooks exist only around detailed SetupMask calls and preserve existing targets. Hook management is timed separately. No per-object allocation, GPU queries or sampled stacks; QPC spans support an external trace.";
+	inline constexpr uint32_t kPropertyTimingStride = 16;
+	inline constexpr const char* kCoverage = "Owner-thread CPU wall intervals inside Precipitation::SetupMask. SceneCollection observes the culler's virtual Process2; GeometryAppend observes AppendNonAccum; AccumulatorStart/Register observe native accumulator entry points. Their self times exclude observed children but can contain other engine work and downstream hooks. Property timing samples one in sixteen geometry visits, rotating between captures; sampling retains all geometry outcomes and stage call counts; interrupted collection and scope omissions remain explicit. Sample sums and maxima describe only timed calls, never estimates of all work. The root SetupMask interval remains fully timed. GeometryFilter and PassConstruction measure CSX's existing lighting-property path; PassListClear includes its batch flag update and old-pass retirement. These are interface boundaries, not exhaustive engine internals. Unattributed time is unavailable when property calls are untimed and must not be relabelled as traversal or batch preparation. Child inclusive times overlap; sum self times only. Missing hooks, interrupted collection and scope saturation are explicit, not zero cost. Temporary hooks exist only around detailed SetupMask calls and preserve existing targets. Hook management is timed separately. No per-object allocation, GPU queries or sampled stacks; QPC spans support an external trace.";
 	enum class Stage : size_t
 	{
 		SceneCollection,
@@ -45,6 +46,10 @@ namespace CSX::ProfilerRecording::SkylightingSetupDetail
 		uint64_t generation = 0;
 		int64_t start = 0, end = 0, frequency = 0, observedTicks = 0, hookInstallTicks = 0, hookRestoreTicks = 0;
 		std::array<CpuStageAggregate, static_cast<size_t>(Stage::Count)> stages{};
+		std::array<uint64_t, static_cast<size_t>(Stage::Count)> untimedCalls{};
+		uint64_t propertyCalls = 0;
+		uint32_t propertyDepth = 0;
+		bool timeProperty = true;
 		std::array<HookStatus, kHookCount> hooks{};
 		std::array<uint32_t, static_cast<size_t>(Outcome::Count)> outcomes{};
 		CpuClock clock = nullptr;
@@ -80,6 +85,29 @@ namespace CSX::ProfilerRecording::SkylightingSetupDetail
 		Context* previous;
 	};
 
+	/** Rotate evenly spaced property samples between captures; count every geometry. */
+	class PropertySampling
+	{
+	public:
+		PropertySampling(Capture& capture, uint32_t phase) noexcept : capture(capture), previous(capture.timeProperty)
+		{
+			const auto ordinal = capture.propertyCalls++;
+			capture.timeProperty = previous && (capture.propertyDepth || (ordinal + phase) % kPropertyTimingStride == 0);
+			++capture.propertyDepth;
+		}
+		~PropertySampling()
+		{
+			--capture.propertyDepth;
+			capture.timeProperty = previous;
+		}
+		PropertySampling(const PropertySampling&) = delete;
+		PropertySampling& operator=(const PropertySampling&) = delete;
+
+	private:
+		Capture& capture;
+		bool previous;
+	};
+
 	/** Empty specialization erases all instrumentation from the ordinary geometry body. */
 	template <bool Detailed>
 	class Scope;
@@ -95,7 +123,11 @@ namespace CSX::ProfilerRecording::SkylightingSetupDetail
 	public:
 		Scope(Capture* capture, Stage stage) noexcept
 		{
-			if (capture->scopes < kMaximumScopes && IsCurrent(*capture)) {
+			if (!IsCurrent(*capture)) {
+				++capture->omittedScopes;
+			} else if (stage >= Stage::PassBuilder && !capture->timeProperty) {
+				++capture->untimedCalls[static_cast<size_t>(stage)];
+			} else if (capture->scopes < kMaximumScopes) {
 				++capture->scopes;
 				timing.emplace(*capture, static_cast<size_t>(stage));
 			} else {

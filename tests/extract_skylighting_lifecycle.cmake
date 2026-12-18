@@ -23,7 +23,7 @@ endfunction()
 extract_between("${_header}" "struct Settings" "static_assert(sizeof(SkylightingCB)" _buffer)
 extract_between("${_header}" "// cached variables" "/** @brief Queues a render-thread" _state)
 extract_between("${_header}" "bool IsRuntimeActive() const" "bool HasCurrentShadowData() const" _active)
-extract_between("${_header}" "std::optional<float> GetOcclusionCullBelowZ() const;" "/** @brief Selects a due capture quadrant" _cull_state)
+extract_between("${_header}" "std::optional<float> GetOcclusionCullBelowZ(const std::optional<float3>& worldEyePosition) const;" "/** @brief Schedule against the world eye" _cull_state)
 file(
     WRITE "${OUTPUT_DIRECTORY}/skylighting_buffer_under_test.h"
     "${_buffer}\n${_state}\n${_active}\n${_cull_state}"

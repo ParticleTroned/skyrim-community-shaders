@@ -344,7 +344,7 @@ struct Skylighting
 	float3 GetProbeCellSize() const;
 	float3 GetProbeCell(float3 a_eyePosition) const;
 	template <bool detailed = false>
-	bool PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSchedule* detail = nullptr);
+	bool PrepareOcclusionCapture(const std::optional<float3>& worldEyePosition, CSX::ProfilerRecording::SkylightingSchedule* detail = nullptr);
 	SkylightingCB GetCommonBufferData(bool inWorld);
 	void Prepass();
 	void SetupRenderTargetResources();
@@ -472,7 +472,7 @@ struct Fixture
 	}
 	bool CaptureIfDue()
 	{
-		if (!feature.PrepareOcclusionCapture())
+		if (!feature.PrepareOcclusionCapture(Util::eye))
 			return false;
 		feature.lastOcclusionRenderFrame = state.frameCount;
 		feature.needsOcclusionRefresh = false;
@@ -490,32 +490,68 @@ void CheckScheduleReasons()
 	f.feature.occlusionScheduleCount = 0;
 	const auto initialFrame = f.state.frameCount;
 	CSX::ProfilerRecording::SkylightingSchedule detail;
-	Require(!f.feature.PrepareOcclusionCapture<true>(&detail) && std::string(detail.decision) == "already_visited" && !detail.conditionsAvailable,
+	Require(!f.feature.PrepareOcclusionCapture<true>(Util::eye, &detail) && std::string(detail.decision) == "already_visited" && !detail.conditionsAvailable,
 		"duplicate scheduling must not invent conditions");
 	++f.state.frameCount;
 	detail = {};
-	Require(!f.feature.PrepareOcclusionCapture<true>(&detail) && std::string(detail.decision) == "occlusion_cadence_not_due" && !detail.occlusionCadenceDue,
+	Require(!f.feature.PrepareOcclusionCapture<true>(Util::eye, &detail) && std::string(detail.decision) == "occlusion_cadence_not_due" && !detail.occlusionCadenceDue,
 		"occlusion cadence skip not identified");
 	f.state.frameCount = initialFrame + 3;
 	detail = {};
-	Require(!f.feature.PrepareOcclusionCapture<true>(&detail) && std::string(detail.decision) == "probe_cadence_not_due" && detail.occlusionCadenceDue && !detail.probeCadenceDue,
+	Require(!f.feature.PrepareOcclusionCapture<true>(Util::eye, &detail) && std::string(detail.decision) == "probe_cadence_not_due" && detail.occlusionCadenceDue && !detail.probeCadenceDue,
 		"probe cadence skip not identified");
 	f.state.frameCount = initialFrame + 6;
 	detail = {};
-	Require(f.feature.PrepareOcclusionCapture<true>(&detail) && std::string(detail.decision) == "selected" && detail.probeCadenceDue && !detail.cellMoved && !detail.refreshRequested,
+	Require(f.feature.PrepareOcclusionCapture<true>(Util::eye, &detail) && std::string(detail.decision) == "selected" && detail.probeCadenceDue && !detail.cellMoved && !detail.refreshRequested,
 		"normal cadence capture not identified");
 	++f.state.frameCount;
 	Util::eye.x += f.feature.GetProbeCellSize().x * 2;
 	f.feature.needsOcclusionRefresh = true;
 	f.feature.forcedFullUpdateFrames = 2;
 	detail = {};
-	Require(f.feature.PrepareOcclusionCapture<true>(&detail) && detail.cellMoved && detail.refreshRequested && detail.recoveryFrames == 2 && !detail.occlusionCadenceDue,
+	Require(f.feature.PrepareOcclusionCapture<true>(Util::eye, &detail) && detail.cellMoved && detail.refreshRequested && detail.recoveryFrames == 2 && !detail.occlusionCadenceDue,
 		"overlapping movement, refresh and recovery reasons lost");
 	++f.state.frameCount;
 	f.feature.needsOcclusionRefresh = false;
 	f.feature.occlusionScheduleCount = Skylighting::kZenithCaptureInterval - 1;
 	detail = {};
-	Require(f.feature.PrepareOcclusionCapture<true>(&detail) && detail.zenith, "zenith selection was not recorded");
+	Require(f.feature.PrepareOcclusionCapture<true>(Util::eye, &detail) && detail.zenith, "zenith selection was not recorded");
+}
+
+void CheckPrecipitationCameraScheduling()
+{
+	for (const bool detailed : { false, true }) {
+		Fixture f;
+		f.Ready();
+		f.feature.settings.EnableIncrementalProbeUpdates = true;
+		f.feature.settings.OcclusionUpdateInterval = 5;
+		f.feature.settings.ProbeUpdateInterval = 9;
+		f.feature.forcedFullUpdateFrames = 0;
+		f.feature.prevCellID = {};
+		unsigned captures = 0;
+		for (unsigned i = 0; i < 300; ++i) {
+			++f.state.frameCount;
+			const auto worldEye = Util::eye;
+			Util::eye = { 8192, 4096, 2048 };
+			CSX::ProfilerRecording::SkylightingSchedule detail;
+			const bool selected = detailed ? f.feature.PrepareOcclusionCapture<true>(worldEye, &detail) : f.feature.PrepareOcclusionCapture<false>(worldEye, &detail);
+			Require(!detail.cellMoved, "rain camera invented player movement");
+			captures += selected;
+			Util::eye = worldEye;
+		}
+		Require(captures == 60, "temporary rain camera bypassed capture cadence");
+		++f.state.frameCount;
+		const float3 movedEye{ f.feature.GetProbeCellSize().x * 2, 0, 0 };
+		CSX::ProfilerRecording::SkylightingSchedule detail;
+		Require(f.feature.PrepareOcclusionCapture<true>(movedEye, &detail) && detail.cellMoved && !detail.occlusionCadenceDue, "real movement failed to bypass cadence");
+		++f.state.frameCount;
+		for (const auto& unavailable : { std::optional<float3>{}, std::optional<float3>{ float3{ std::numeric_limits<float>::quiet_NaN(), 0, 0 } },
+				 std::optional<float3>{ float3{ 0, 0, std::numeric_limits<float>::infinity() } } }) {
+			detail = {};
+			Require(!f.feature.PrepareOcclusionCapture<true>(unavailable, &detail) && !detail.conditionsAvailable && std::string(detail.decision) == "world_camera_unavailable", "invalid camera invented movement or consumed a capture");
+			Require(!f.feature.GetOcclusionCullBelowZ(unavailable), "invalid camera enabled below-grid culling");
+		}
+	}
 }
 
 void CheckScheduleDetailParity()
@@ -534,7 +570,7 @@ void CheckScheduleDetailParity()
 				f.feature.needsOcclusionRefresh = true;
 			CSX::ProfilerRecording::SkylightingSchedule detail;
 			detail.decision = "untouched";
-			const bool selected = detailed ? f.feature.PrepareOcclusionCapture<true>(&detail) : f.feature.PrepareOcclusionCapture<false>(&detail);
+			const bool selected = detailed ? f.feature.PrepareOcclusionCapture<true>(Util::eye, &detail) : f.feature.PrepareOcclusionCapture<false>(Util::eye, &detail);
 			if (!detailed)
 				Require(std::string(detail.decision) == "untouched" && !detail.conditionsAvailable, "ordinary scheduling wrote diagnostic metadata");
 			decisions.push_back({ selected, f.feature.frameCount, f.feature.occlusionScheduleCount, f.feature.occlusionCaptureCorner, f.feature.zenithFrame });
@@ -555,27 +591,27 @@ void CheckOcclusionCutoff()
 	Fixture f;
 	f.Ready();
 	f.Publish();
-	const auto cutoff = f.feature.GetOcclusionCullBelowZ();
+	const auto cutoff = f.feature.GetOcclusionCullBelowZ(Util::eye);
 	Require(cutoff.has_value(), "a current world grid must allow conservative culling");
 	++f.state.frameCount;
-	Require(f.feature.GetOcclusionCullBelowZ() == cutoff, "the previous frame's matching grid remains valid");
+	Require(f.feature.GetOcclusionCullBelowZ(Util::eye) == cutoff, "the previous frame's matching grid remains valid");
 	++f.state.frameCount;
-	Require(!f.feature.GetOcclusionCullBelowZ(), "a stale world grid must not cull occluders");
+	Require(!f.feature.GetOcclusionCullBelowZ(Util::eye), "a stale world grid must not cull occluders");
 	f.Publish();
 	Util::eye.z += f.feature.GetProbeCellSize().z;
-	Require(!f.feature.GetOcclusionCullBelowZ(), "a changed capture height must not use the old grid");
+	Require(!f.feature.GetOcclusionCullBelowZ(Util::eye), "a changed capture height must not use the old grid");
 	Util::eye = {};
 	Util::eye.x = std::numeric_limits<float>::quiet_NaN();
-	Require(!f.feature.GetOcclusionCullBelowZ(), "nonfinite camera data must retain occluders");
+	Require(!f.feature.GetOcclusionCullBelowZ(Util::eye), "nonfinite camera data must retain occluders");
 	Util::eye = {};
 	f.state.isMapMenuOpen = true;
-	Require(!f.feature.GetOcclusionCullBelowZ(), "map views must not use the world cutoff");
+	Require(!f.feature.GetOcclusionCullBelowZ(Util::eye), "map views must not use the world cutoff");
 	f.state.isMapMenuOpen = false;
 	globals::game::shadowState = nullptr;
-	Require(!f.feature.GetOcclusionCullBelowZ(), "missing camera state must retain occluders");
+	Require(!f.feature.GetOcclusionCullBelowZ(Util::eye), "missing camera state must retain occluders");
 	globals::game::shadowState = &f.renderer;
 	f.feature.QueueResetSkylighting();
-	Require(!f.feature.GetOcclusionCullBelowZ(), "a pending reset must invalidate the cutoff");
+	Require(!f.feature.GetOcclusionCullBelowZ(Util::eye), "a pending reset must invalidate the cutoff");
 	f.feature.occlusionCullBelowZ = cutoff;
 	f.feature.ResetSkylighting();
 	Require(!f.feature.worldProbeGrid && !f.feature.occlusionCullBelowZ, "reset must clear published and active cutoff state");
@@ -1510,6 +1546,7 @@ try {
 		++scenarios;
 	}
 	CheckScheduleReasons();
+	CheckPrecipitationCameraScheduling();
 	CheckScheduleDetailParity();
 	scenarios += CheckCadenceMatrix();
 	scenarios += CheckMovementInitialization();

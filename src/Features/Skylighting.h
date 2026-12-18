@@ -16,7 +16,7 @@ private:
 	float3 GetProbeCellSize() const;
 	float3 GetProbeCell(float3 a_eyePosition) const;
 	/** @brief Returns a cutoff only when the capture height matches a recent world grid. */
-	std::optional<float> GetOcclusionCullBelowZ() const;
+	std::optional<float> GetOcclusionCullBelowZ(const std::optional<float3>& worldEyePosition) const;
 	struct WorldProbeGrid
 	{
 		float bottomZ;
@@ -24,9 +24,9 @@ private:
 	};
 	std::optional<WorldProbeGrid> worldProbeGrid;
 	std::optional<float> occlusionCullBelowZ;
-	/** @brief Selects a due capture quadrant without consuming pending probe work. */
+	/** @brief Schedule against the world eye saved before precipitation changes the camera. */
 	template <bool detailed = false>
-	bool PrepareOcclusionCapture(CSX::ProfilerRecording::SkylightingSchedule* detail = nullptr);
+	bool PrepareOcclusionCapture(const std::optional<float3>& worldEyePosition, CSX::ProfilerRecording::SkylightingSchedule* detail = nullptr);
 	/** Keep capture-direction sequence state shared across recording modes. */
 	float3 GetOcclusionDirection();
 	/** Compile optional capture bookkeeping out of the ordinary render path. */

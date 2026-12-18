@@ -90,6 +90,41 @@ namespace
 		Check(capture.stages[4].invalidIntervals == 1, "regressed clock accepted");
 		W::Start(false);
 	}
+	void SampleAvailability()
+	{
+		W::Start(true);
+		D::Capture capture;
+		capture.clock = Clock;
+		capture.generation = W::generation.load();
+		capture.requested = capture.completed = capture.collectionComplete = capture.finished = true;
+		capture.frequency = 1000;
+		capture.start = 1;
+		for (auto& hook : capture.hooks) hook.installed = true;
+		for (unsigned i = 0; i < 32; ++i) {
+			now = 10 + i * 10;
+			D::PropertySampling sampling(capture, 0);
+			D::Measure<true>(&capture, D::Stage::PassBuilder, [&] { now += 5; });
+		}
+		capture.end = 400;
+		const auto json = D::ToJson(capture);
+		const auto& builder = json["stages"][D::kPropertyHook];
+		Check(builder["calls"] == 32 && builder["timedCalls"] == 2 && builder["timingCoverage"] == "sampled", "sample population missing");
+		Check(builder["inclusiveMs"].is_null() && builder["longestMs"].is_null() && json["unattributedMs"].is_null(), "sample reported as complete evidence");
+		Check(builder["sampledInclusiveMs"] == 10 && builder["sampledLongestMs"] == 5 && json["elapsedMs"] == 399, "sample or full root interval changed");
+		capture.untimedCalls[6] = 1;
+		Check(D::ToJson(capture)["stages"][6]["sampledInclusiveMs"].is_null(), "empty sample invented zero cost");
+		capture.omittedScopes = 1;
+		Check(D::ToJson(capture)["stages"][4]["timingCoverage"] == "unavailable", "saturated collection advertised valid samples");
+		capture.omittedScopes = 0;
+		const auto before = clocks;
+		try {
+			D::PropertySampling outer(capture, 1);
+			D::PropertySampling inner(capture, 0);
+			D::Measure<true>(&capture, D::Stage::GeometryFilter, [] { throw std::runtime_error("engine"); });
+		} catch (const std::runtime_error&) {}
+		Check(clocks == before && capture.timeProperty && !capture.propertyDepth && !capture.scope, "nested sampling or exception leaked timing");
+		W::Start(false);
+	}
 	int Original() { return 1; }
 	int Replacement() { return 2; }
 	int Foreign() { return 3; }
@@ -136,6 +171,7 @@ int main()
 {
 	try {
 		Timing();
+		SampleAvailability();
 		Slots();
 		TestSkylightingSetupGeometry();
 		TestSkylightingSetupRuntime();

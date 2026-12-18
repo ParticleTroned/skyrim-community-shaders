@@ -162,6 +162,7 @@ namespace GeometryTest
 	struct Skylighting
 	{
 		bool active = true, inOcclusion = true;
+		uint32_t frameCount = 0;
 		std::optional<float> occlusionCullBelowZ;
 		struct
 		{
@@ -233,12 +234,55 @@ namespace GeometryTest
 				Check((result->technique - 100) & RE::BSUtilityShader::RenderDepth, "accepted pass lost depth technique");
 		}
 	}
+	void Sampling()
+	{
+		using Property = Skylighting::BSLightingShaderProperty_GetPrecipitationOcclusionMapRenderPassesImpl;
+		constexpr unsigned visits = 7906, accepted = 5371;
+		std::array<unsigned, visits> sampled{};
+		for (unsigned phase = 0; phase < D::kPropertyTimingStride; ++phase) {
+			W::Start(true);
+			W::BindOwner();
+			globals::features::skylighting = {};
+			globals::features::skylighting.frameCount = phase;
+			RE::BSLightingShaderProperty property;
+			RE::BSGeometry geometry;
+			RE::BSGraphics::BSShaderAccumulator accumulator;
+			D::Capture capture;
+			capture.clock = Clock;
+			capture.generation = W::generation.load();
+			D::Context context{ capture, nullptr, &accumulator };
+			D::Activation activation(&context);
+			for (unsigned i = 0; i < visits; ++i) {
+				geometry.worldBound.radius = i < accepted ? 64.f : 16.f;
+				const auto before = clocks;
+				const auto* result = Property::DetailedThunk(&property, &geometry, 0, &accumulator);
+				Check(result->passes == (i < accepted ? 1u : 0u), "sampling changed occlusion geometry");
+				sampled[i] += clocks != before;
+			}
+			Check(capture.outcomes[0] == accepted && capture.outcomes[2] == visits - accepted, "sampling lost geometry counts");
+			Check(capture.stages[D::kPropertyHook].calls + capture.untimedCalls[D::kPropertyHook] == visits, "sampling lost builder calls");
+			Check(capture.stages[D::kPropertyHook].calls <= (visits + 15) / 16 && !capture.omittedScopes, "sampling exceeded its timing rate");
+			Check(!capture.scope && !capture.propertyDepth && capture.timeProperty, "sampling leaked nested state");
+		}
+		for (const auto count : sampled)
+			Check(count == 1, "rotating samples missed or favored a stable geometry ordinal");
+		W::Start(false);
+		globals::features::skylighting = {};
+		RE::BSLightingShaderProperty property;
+		RE::BSGeometry geometry;
+		RE::BSGraphics::BSShaderAccumulator accumulator;
+		const auto before = clocks;
+		for (unsigned i = 0; i < visits; ++i)
+			Property::thunk<false>(&property, &geometry, 0, &accumulator);
+		Check(clocks == before, "ordinary gameplay ran sampled instrumentation");
+	}
 }
 
 void TestSkylightingSetupGeometry()
 {
 	using namespace GeometryTest;
 	using F = RE::BSShaderProperty;
+	Sampling();
 	Case([](auto&, auto&, auto&, auto&) {}, D::Outcome::Accepted);
 	Case([](auto& s, auto&, auto&, auto&) { s.active = false; }, std::nullopt);
 	for (bool occlusion : { false, true })

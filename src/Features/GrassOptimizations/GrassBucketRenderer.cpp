@@ -36,6 +36,7 @@
 #include "Utils/Finite.h"
 #include "Utils/LazyShader.h"
 #include "Utils/ShaderCompiler.h"
+#include "Utils/VRMapGrass.h"
 #include <DirectXPackedVector.h>
 
 #include <BS_thread_pool.hpp>
@@ -49,6 +50,7 @@
 #include <filesystem>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string_view>
 #include <tuple>
@@ -1216,6 +1218,8 @@ struct GrassBucketRenderer::Impl
 	std::unordered_multimap<size_t, std::weak_ptr<QueueGroup>> queues;
 	std::vector<std::shared_ptr<const QueuedGroup>> queuedGroups;
 	uint64_t queuedEpoch = 1;
+	std::optional<uint32_t> mapGrassFrame;
+	bool skipMapGrass = false;
 	uint32_t nativeFallbackDepth = 0;
 	uint64_t residentRevision = 0, preparedRevision = UINT64_MAX;
 	uint64_t cpuRecordBytes = 0;
@@ -4603,6 +4607,17 @@ void GrassBucketRenderer::DrawRenderPass(RE::BSRenderPass* pass, uint32_t techni
 	if (!pass || !pass->geometry || !pass->shader || pass->shader->shaderType != RE::BSShader::Type::Grass) {
 		draw(pass, technique, alphaTest, flags);
 		return;
+	}
+	// The map can open after Present. Decide at the first grass pass so
+	// both eyes and native fallback draws agree for the whole frame.
+	if (globals::game::isVR && globals::state) {
+		const auto frame = globals::state->frameCount;
+		if (impl->mapGrassFrame != frame) {
+			impl->skipMapGrass = globals::game::ui && VRMapGrass::IsOpen(globals::state->isMapMenuOpen);
+			impl->mapGrassFrame = frame;
+		}
+		if (impl->skipMapGrass)
+			return;
 	}
 	const GrassPlacement::BindingScope restorePlacement;
 	const bool restoreParameters = impl->context && impl->disabled;

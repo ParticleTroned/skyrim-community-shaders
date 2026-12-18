@@ -165,7 +165,8 @@ struct Upscaling
 	bool ShouldReuseOrdinarySaveResources() const { return reuseOrdinarySaveResources; }
 	bool EnsureHMDMaskClearResources();
 	void ResetHMDMaskClearResources();
-	void ClearShaderCache();
+	void ClearShaderCache() { ClearUpscalingShaderCache(); }
+	void ClearUpscalingShaderCache();
 	void ResetVRMenuFinalCompositeLayer() {}
 	void SetupResources()
 	{

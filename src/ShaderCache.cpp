@@ -3780,7 +3780,7 @@ namespace SIE
 		FlushShaderCacheManifest();
 	}
 
-	void ShaderCache::Clear()
+	void ShaderCache::Clear(ClearReason a_reason)
 	{
 		compilationSet.BumpGeneration();
 		Util::ClearShaderCompileFailures();
@@ -3833,7 +3833,10 @@ namespace SIE
 		globals::deferred->ClearShaderCache();
 		for (auto* feature : Feature::GetFeatureList()) {
 			if (feature->loaded) {
-				feature->ClearShaderCache();
+				if (a_reason == ClearReason::FeatureChange)
+					feature->ClearShaderCacheScoped();
+				else
+					feature->ClearShaderCache();
 			}
 		}
 	}
@@ -5739,6 +5742,9 @@ namespace SIE
 			logger::warn("Cannot rebuild an invalid managed shader pack layout; repair the installed pack files before restarting");
 			return;
 		}
+		const auto clearReason = !state.cacheMismatches.empty() && OnlyEnabledFlips(state.cacheMismatches) ?
+		                             ClearReason::FeatureChange :
+		                             ClearReason::Explicit;
 
 		if (!PartialInvalidation(heldMismatchDefines))
 			DeleteActiveDiskCache();
@@ -5753,7 +5759,7 @@ namespace SIE
 		state.cacheMismatches.clear();
 		RefreshPreviousDiskCacheInfo(state);
 		rollbackState.Publish(std::move(state));
-		Clear();
+		Clear(clearReason);
 		logger::info("Cache rebuild accepted: rebuilding disk cache for the current feature set");
 	}
 
@@ -7848,6 +7854,18 @@ namespace SIE
 					break;
 				default:
 					logger::error("Filewatcher received invalid action {}", magic_enum::enum_name(fAction.action));
+				}
+				const auto isSource = [](const std::filesystem::path& path) {
+					const auto extension = path.extension().native();
+					return _wcsicmp(extension.c_str(), L".hlsl") == 0 || _wcsicmp(extension.c_str(), L".hlsli") == 0;
+				};
+				if (isSource(filePath) || (fAction.action == efsw::Actions::Moved && isSource(fAction.oldFilename))) {
+					if (fAction.action == efsw::Actions::Delete || fAction.action == efsw::Actions::Moved) {
+						InvalidateShaderSourceCaches();
+						Util::ClearShaderCompileFailures();
+					}
+					// Publish only after invalidating source/failure caches used by the worker.
+					globals::features::upscaling.NotifyVRMenuShaderSourceChanged();
 				}
 				if (fileDone)
 					continue;

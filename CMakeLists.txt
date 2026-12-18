@@ -4507,6 +4507,37 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE CommonLibSSE::CommonLibSSE spdlog::spdlog windowsapp.lib
     )
     target_compile_definitions(lazy_shader_test PRIVATE NOMINMAX)
+    add_d3d_shader_test(vr_menu_shaders_test VRMenuShaders tests/vr_menu_shaders_test.cpp)
+    set(_menu_shader_service_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/vr-menu-shaders"
+    )
+    set(_menu_shader_service_header
+        "${_menu_shader_service_dir}/vr_menu_shader_service_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT "${_menu_shader_service_header}"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_menu_shader_service_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_vr_menu_shaders.cmake"
+        DEPENDS
+            src/Features/Upscaling.cpp
+            tests/extract_source_region.cmake
+            tests/extract_vr_menu_shaders.cmake
+        VERBATIM
+    )
+    target_sources(
+        vr_menu_shaders_test
+        PRIVATE
+            src/Features/Upscaling/VRMenuShaders.cpp
+            "${_menu_shader_service_header}"
+    )
+    target_include_directories(
+        vr_menu_shaders_test
+        PRIVATE "${_menu_shader_service_dir}"
+    )
+    target_link_libraries(vr_menu_shaders_test PRIVATE windowsapp.lib)
+    target_compile_definitions(vr_menu_shaders_test PRIVATE NOMINMAX)
     include("${PROJECT_SOURCE_DIR}/tests/hmd_mask_resources.cmake")
     add_d3d_shader_test(
         actor_blending_shader_test ActorBlendingShader

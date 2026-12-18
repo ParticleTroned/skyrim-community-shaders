@@ -662,7 +662,13 @@ namespace SIE
 		 */
 		bool ShaderModifiedSince(const std::string& a_type, system_clock::time_point a_current);
 
-		void Clear();
+		/** Full clears invalidate standalone programs; feature-only rebuilds may preserve exact inputs. */
+		enum class ClearReason
+		{
+			Explicit,
+			FeatureChange
+		};
+		void Clear(ClearReason a_reason = ClearReason::Explicit);
 		void Clear(RE::BSShader::Type a_type);
 		/** @brief Requests a full cache clear on the render thread. */
 		void RequestClear();

@@ -26,6 +26,7 @@
 #include "Upscaling/Streamline.h"
 #include "Upscaling/TextureSourceDescriptions.h"
 #include "Upscaling/VRMenuPointerOverlay.h"
+#include "Upscaling/VRMenuShaders.h"
 #include "Upscaling/VROrdinarySaveRecovery.h"
 #include "Upscaling/VRPresentationStretchTelemetryPolicy.h"
 #include "Upscaling/VRRelatchReleasePolicy.h"
@@ -2945,8 +2946,9 @@ public:
 	winrt::com_ptr<ID3D11RenderTargetView> vrDesktopMirrorBlitRTV;
 	ID3D11Texture2D* vrDesktopMirrorBlitTarget = nullptr;
 
-	Util::LazyShader<ID3D11PixelShader> vrMenuLayerCompositePS;
-	ID3D11PixelShader* GetVRMenuLayerCompositePS();
+	/** Notify from the source watcher; frame-boundary service owns invalidation. */
+	void NotifyVRMenuShaderSourceChanged() { vrMenuShaders.SourceChanged(); }
+	ID3D11PixelShader* GetVRMenuLayerCompositePS() noexcept;
 
 	winrt::com_ptr<ID3D11DepthStencilState> upscaleDepthStencilState;
 	winrt::com_ptr<ID3D11DepthStencilState> vrMenuCaptureDepthDisabledState;
@@ -3499,6 +3501,7 @@ public:
 	VRSubmitTemporalSnapshot::CommittedHistory peripheryTAAHistory;
 
 	virtual void ClearShaderCache() override;
+	void ClearShaderCacheScoped() override;
 
 	// Static instances instead of singletons
 	static inline Streamline streamline;
@@ -5173,8 +5176,9 @@ private:
 	eastl::unique_ptr<Texture2D> vrMenuFinalCompositeLayer;
 	eastl::unique_ptr<Texture2D> vrMenuCommittedCompositeLayer;
 	VRMenuPointerOverlay vrMenuPointerOverlay;
-	Util::LazyShader<ID3D11PixelShader> vrMenuPointerOverlayPS;
-	Util::LazyShader<ID3D11PixelShader> vrMenuPointerCompositePS;
+	VRMenuShaders vrMenuShaders;
+	void ServiceVRMenuShaders();
+	void ClearUpscalingShaderCache();
 	const void* vrMenuPointerGeometry = nullptr;
 	uint32_t vrMenuPointerPresentationFrame = std::numeric_limits<uint32_t>::max();
 	bool vrMenuPointerPresentationVisible = false;

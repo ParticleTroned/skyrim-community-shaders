@@ -15432,8 +15432,6 @@ void Upscaling::VRMapMenuPostDisplayHook::thunk(RE::MapMenu* a_menu)
 void Upscaling::ResetVRMenuFinalCompositeLayer()
 {
 	vrMenuPointerOverlay.Reset();
-	vrMenuPointerOverlayPS.Reset();
-	vrMenuPointerCompositePS.Reset();
 	ResetVRMenuPointerVertexShaderValidation();
 	vrMenuPointerGeometry = nullptr;
 	vrMenuPointerPresentationFrame = std::numeric_limits<uint32_t>::max();
@@ -15561,23 +15559,8 @@ bool Upscaling::PrewarmVRMenuFinalCompositeResources(DXGI_FORMAT a_layerFormat)
 	if (!IsVRMenuSemanticAdapterEligible())
 		return false;
 
-	if (!vrMenuLayerCompositePS || !upscaleVS) {
-		try {
-			if (!vrMenuLayerCompositePS)
-				(void)GetVRMenuLayerCompositePS();
-			if (!upscaleVS)
-				(void)GetUpscaleVS();
-		} catch (const std::exception& e) {
-			static bool loggedShaderPrewarmFailure = false;
-			LogWarnOnce(loggedShaderPrewarmFailure, "[VRMenuComposite] Shader prewarm failed", e);
-			(void)MarkSubmitStageDeviceLostIfNeeded(e, "VR menu final composite shader prewarm");
-		} catch (...) {
-			static bool loggedShaderPrewarmFailure = false;
-			LogWarnOnce(loggedShaderPrewarmFailure, "[VRMenuComposite] Shader prewarm failed");
-			(void)MarkSubmitStageDeviceLostIfDeviceRemoved("VR menu final composite shader prewarm");
-		}
-	}
-	if (!vrMenuLayerCompositePS || !upscaleVS) {
+	vrMenuShaders.RequestPreparation();
+	if (!vrMenuShaders.Get()) {
 		vrMenuAdapterPreflightFailureFrame = globals::state->frameCount;
 		return false;
 	}
@@ -16048,13 +16031,9 @@ bool Upscaling::CaptureVRMenuPointerOverlay(ID3D11DeviceContext* a_context, UINT
 			vrMenuPointerOverlay.Invalidate(frame, generation);
 			return false;
 		}
-		auto* pixelShader = vrMenuPointerOverlayPS.Get(
-			L"Data/Shaders/Upscaling/VRMenuPointerOverlayPS.hlsl", {}, "ps_5_0", "main", "Upscaling::VRMenuPointerOverlayPS");
-		if (!pixelShader)
-			return reject();
-		static const std::vector<std::pair<const char*, const char*>> pointerDefines{ { "POINTER_OVERLAY", "1" } };
-		if (!vrMenuPointerCompositePS.Get(L"Data/Shaders/Upscaling/VRMenuLayerCompositePS.hlsl",
-				pointerDefines, "ps_5_0", "main", "Upscaling::VRMenuPointerCompositePS"))
+		vrMenuShaders.RequestPreparation();
+		auto* pixelShader = vrMenuShaders.Get().pointerOverlay.get();
+		if (!pixelShader || !vrMenuShaders.Get().pointerComposite)
 			return reject();
 		const auto& plan = GetRuntimeResolutionPlan();
 		const uint32_t renderWidth = ClampPositiveDimension(plan.engineRenderSize.x);
@@ -16535,24 +16514,7 @@ bool Upscaling::ApplyKnownGameMenuFinalComposite(uint32_t a_eyeIndex, Texture2D&
 		return false;
 	}
 
-	ID3D11PixelShader* pixelShader = nullptr;
-	try {
-		pixelShader = GetVRMenuLayerCompositePS();
-	} catch (const std::exception& e) {
-		static bool loggedShaderFailure = false;
-		LogWarnOnce(loggedShaderFailure, "[VRMenuComposite] Final menu composite shader unavailable", e);
-		if (MarkSubmitStageDeviceLostIfNeeded(e, "VR menu final composite shader creation")) {
-			traceResult("rejected", "pixel-shader-creation-device-lost");
-			return false;
-		}
-	} catch (...) {
-		static bool loggedShaderFailure = false;
-		LogWarnOnce(loggedShaderFailure, "[VRMenuComposite] Final menu composite shader unavailable");
-		if (MarkSubmitStageDeviceLostIfDeviceRemoved("VR menu final composite shader creation")) {
-			traceResult("rejected", "pixel-shader-creation-device-removed");
-			return false;
-		}
-	}
+	auto* pixelShader = GetVRMenuLayerCompositePS();
 	if (!pixelShader) {
 		traceResult("rejected", "pixel-shader-unavailable");
 		return false;
@@ -16560,7 +16522,7 @@ bool Upscaling::ApplyKnownGameMenuFinalComposite(uint32_t a_eyeIndex, Texture2D&
 
 	auto* pointerLayer = GetCurrentVRMenuPointerOverlay(a_frame);
 	if (pointerLayer)
-		pixelShader = vrMenuPointerCompositePS.get();
+		pixelShader = vrMenuShaders.Get().pointerComposite.get();
 	VRMenuPointerOverlay::CompositeBinding pointerBinding(context, pointerLayer);
 
 	ID3D11VertexShader* previousVS = nullptr;
@@ -16671,7 +16633,7 @@ bool Upscaling::ApplyKnownGameMenuFinalComposite(uint32_t a_eyeIndex, Texture2D&
 		compositeData.sourceOffset = { a_eyeIndex == 0 ? 0.0f : 0.5f, 0.0f };
 		vrMenuLayerCompositeCB->Update(compositeData);
 		auto* compositeBuffer = vrMenuLayerCompositeCB->CB();
-		auto* vertexShader = GetUpscaleVS();
+		auto* vertexShader = vrMenuShaders.Get().vertex.get();
 		if (!compositeBuffer || !vertexShader) {
 			traceResult("rejected", "vertex-shader-or-constant-buffer-unavailable");
 			return false;
@@ -43432,11 +43394,33 @@ ID3D11PixelShader* Upscaling::GetVRDesktopMirrorBlitPS()
 		"main", "Upscaling::VRDesktopMirrorBlitPS");
 }
 
-ID3D11PixelShader* Upscaling::GetVRMenuLayerCompositePS()
+ID3D11PixelShader* Upscaling::GetVRMenuLayerCompositePS() noexcept
 {
-	return vrMenuLayerCompositePS.Get(
-		L"Data/Shaders/Upscaling/VRMenuLayerCompositePS.hlsl", {}, "ps_5_0",
-		"main", "Upscaling::VRMenuLayerCompositePS");
+	vrMenuShaders.RequestPreparation();
+	return vrMenuShaders.Get().composite.get();
+}
+
+void Upscaling::ServiceVRMenuShaders()
+{
+	if (!vrMenuShaders.NeedsService())
+		return;
+	if (!globals::shaderCache || !globals::state || !globals::d3d::device ||
+		!globals::shaderCache->IsEnabled() || globals::state->IsSaveLoadSafeModeActive() ||
+		IsSubmitStageDeviceLost() || !IsVRMenuTransportContractPresent()) {
+		vrMenuShaders.Suspend();
+		return;
+	}
+	try {
+		vrMenuShaders.Service([] { return Util::CaptureShaderCompileContext(); },
+			[](auto work) { return globals::shaderCache->compilationPool.submit_task(std::move(work)); },
+			globals::shaderCache->managementJthread.get_stop_token());
+	} catch (const std::exception& e) {
+		logger::warn("[VRMenuComposite] Background shader preparation failed; retaining native UI: {}", e.what());
+		(void)MarkSubmitStageDeviceLostIfNeeded(e, "VR menu background shader preparation");
+	} catch (...) {
+		logger::warn("[VRMenuComposite] Background shader preparation failed; retaining native UI");
+		(void)MarkSubmitStageDeviceLostIfDeviceRemoved("VR menu background shader preparation");
+	}
 }
 
 bool UpscalingTextures::TextureSourceDescription::Capture(ID3D11Resource* a_source)
@@ -50682,7 +50666,7 @@ bool Upscaling::BlitVRRenderScaleDesktopMirror(
 	                         GetCurrentVRMenuPointerOverlay(globals::state->frameCount) :
 	                         nullptr;
 	if (pointerLayer)
-		pixelShader = vrMenuPointerCompositePS.get();
+		pixelShader = vrMenuShaders.Get().pointerComposite.get();
 	VRMenuPointerOverlay::CompositeBinding pointerBinding(context, pointerLayer);
 
 	ID3D11VertexShader* previousVS = nullptr;
@@ -50781,7 +50765,7 @@ bool Upscaling::BlitVRRenderScaleDesktopMirror(
 	});
 
 	try {
-		auto* vertexShader = GetUpscaleVS();
+		auto* vertexShader = a_compositeCommittedMenuLayer ? vrMenuShaders.Get().vertex.get() : GetUpscaleVS();
 		if (!vertexShader) {
 			return false;
 		}
@@ -52535,7 +52519,6 @@ void Upscaling::SetupResources()
 		ResetVRMenuFinalCompositeLayer();
 		shaderDevice = device;
 	}
-
 	QueryPerformanceFrequency(&qpf);
 
 	auto renderer = globals::game::renderer;
@@ -52661,6 +52644,8 @@ void Upscaling::SetupResources()
 
 	CheckResources(GetRuntimeUpscaleMethod());
 	RefreshRuntimeResolutionState();
+	if (IsVRMenuTransportContractPresent())
+		vrMenuShaders.RequestPreparation();
 
 	if (GetDLSSSharpenerMode() == DLSSSharpenerMode::RCAS)
 		rcas.Initialize(settings.motionAdaptiveRCAS);
@@ -52748,6 +52733,8 @@ void Upscaling::Reset()
 	if (!globals::game::isVR)
 		return;
 
+	ServiceVRMenuShaders();
+
 	// Watchdog deadlines are measured in seconds; the end-of-frame boundary
 	// observes all mutation progress without polling on every dirty-state draw.
 	ServiceVRRenderScalePreMutationNativeFallbackWatchdog("end of frame");
@@ -52755,6 +52742,19 @@ void Upscaling::Reset()
 }
 
 void Upscaling::ClearShaderCache()
+{
+	vrMenuShaders.Clear();
+	ClearUpscalingShaderCache();
+}
+
+void Upscaling::ClearShaderCacheScoped()
+{
+	if (globals::game::isVR && globals::state && globals::shaderCache)
+		vrMenuShaders.PreserveOrClear(Util::CaptureShaderCompileContext());
+	ClearUpscalingShaderCache();
+}
+
+void Upscaling::ClearUpscalingShaderCache()
 {
 	for (int i = 0; i < 5; ++i) {
 		encodeTexturesCS[i].Reset();
@@ -52776,7 +52776,6 @@ void Upscaling::ClearShaderCache()
 	vrDesktopMirrorBlitPS.Reset();
 	vrDesktopMirrorBlitRTV = nullptr;  // com_ptr automatically releases
 	vrDesktopMirrorBlitTarget = nullptr;
-	vrMenuLayerCompositePS.Reset();
 	vrClearHMDMaskCS.Reset();
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	ResetVRLoadPresentationHAMProbeShaderResources();

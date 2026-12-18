@@ -13,7 +13,7 @@ extract_between(
     hmd_mask_resources_under_test.h
 )
 extract_between(
-    "${_source}" "void Upscaling::ClearShaderCache()"
+    "${_source}" "void Upscaling::ClearUpscalingShaderCache()"
     "void Upscaling::PrepareFrameGenerationInputs()"
     hmd_mask_shader_cache_under_test.h
 )

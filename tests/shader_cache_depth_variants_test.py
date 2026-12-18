@@ -313,6 +313,28 @@ class DepthVariantTests(unittest.TestCase):
                 pack.assert_not_called()
             self.assertTrue((cache / "Lighting/4019.pso").exists())
 
+    def test_exact_input_helpers_can_share_both_depths(self) -> None:
+        for source in ("VR/InSceneOverlay.vs.hlsl", "GrassOptimizations/GrassInstanceSignatureVS.hlsl"):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                inputs = {}
+                helper = "Standalone/" + "c" * 32 + ".cso"
+                for reverse in (False, True):
+                    cache = root / ("ShaderCache-ReverseZ" if reverse else "ShaderCache")
+                    self.loose(cache, reverse)
+                    manifest_path = cache / BUILDER.MANIFEST_FILE_NAME
+                    manifest = json.loads(manifest_path.read_text())
+                    (cache / helper).write_bytes(make_dxbc(stage=1, marker=b"depth-independent"))
+                    manifest["entries"][helper] = "e" * 32
+                    manifest["standaloneInputs"][helper] = {"source": source, "profile": "vs_5_0"}
+                    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+                    inputs["on" if reverse else "off"] = cache
+                BUILDER.build_managed_shader_packs(REPO, inputs["off"], "VR", self.ABI, depth_inputs=inputs)
+                manifest = json.loads((inputs["off"] / BUILDER.PACK_MANIFEST_FILE_NAME).read_text())
+                self.assertEqual(manifest["optimizedRecordCount"], 9)
+                self.validate(inputs["off"], manifest)
+                FOMOD.validate_cache_source(inputs["off"], FOMOD.RUNTIME_VR, self.ABI)
+
     def test_reused_standalone_depth_identity_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

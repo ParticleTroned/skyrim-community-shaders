@@ -19,6 +19,11 @@ SHADERS = {
 STAGES = {"vs_5_0": "TerrainVS", "hs_5_0": "TerrainHS", "ds_5_0": "TerrainDS"}
 
 
+def reverse_z_value(shader: str) -> str:
+    """Lighting inherits feature-factory macros; Utility uses the numeric fallback."""
+    return "1" if "Utility" in shader else ""
+
+
 def parse_manifest(manifest: object) -> list[dict]:
     """Accept production inputs in the runtime's version-one prewarm format."""
     if (not isinstance(manifest, dict) or set(manifest) != {"version", "permutations"}
@@ -56,7 +61,7 @@ def parse_manifest(manifest: object) -> list[dict]:
             raise ValueError("Terrain prewarm macros do not match a production stage")
         for name, value in defines:
             if (name in {stage, "WINPC", "DX11", "VR"} and value != ""
-                    or name == "REVERSE_Z" and value != "1"):
+                    or name == "REVERSE_Z" and value != reverse_z_value(record["shader"])):
                 raise ValueError("Terrain prewarm runtime or depth macro is noncanonical")
     return manifest["permutations"]
 
@@ -121,7 +126,7 @@ def release_requests(records, runtime: str, features: dict[str, bool], *, revers
             continue
         defines = [(name, value) for name, value in record["defines"] if name != "REVERSE_Z"]
         if reverse_z_enabled:
-            defines.append(("REVERSE_Z", "1"))
+            defines.append(("REVERSE_Z", reverse_z_value(record["shader"])))
         requests.append({"source": "TerrainTessellation/" + record["shader"],
                          "profile": record["profile"], "entry": record["entryPoint"],
                          "flags": record["flags"], "defines": defines})

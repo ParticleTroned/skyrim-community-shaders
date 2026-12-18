@@ -237,6 +237,7 @@ def resolve_tasks(runtime: str, features: dict[str, bool], global_state: str, *,
     requests = [*release_requests(runtime, features, reverse_z_enabled=reverse_z_enabled, engine_tasks=engine_tasks),
                 *additional_requests]
     for request in requests:
+        request = {**request, "flags": request.get("flags", RELEASE_FLAGS)}
         digest = compile_digest(request, global_state)
         relative = f"Standalone/{to_hex(digest)}.cso"
         if relative in result:

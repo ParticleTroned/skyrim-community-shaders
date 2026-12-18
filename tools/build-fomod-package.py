@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage the release AIO with optional managed shader caches.
+"""Stage the release AIO or a standalone managed shader-cache FOMOD.
 
 The caller supplies extracted AIO and selected runtime archive roots.
 Each runtime archive must contain one ``ShaderCache`` whose managed pack contains all
@@ -86,7 +86,11 @@ PACK_LANES = SHADER_CACHE_CONTRACT.PACK_LANES
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core", required=True, type=Path)
+    parser.add_argument("--core", type=Path)
+    parser.add_argument(
+        "--cache-only", action="store_true",
+        help="Stage only selected shader caches, with no AIO or DLL.",
+    )
     parser.add_argument(
         "--se-cache",
         type=Path,
@@ -114,6 +118,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Install only the AIO, with no cache payload or selection page.",
     )
     args = parser.parse_args(argv)
+    if args.cache_only:
+        if args.core is not None or args.no_shader_cache:
+            parser.error("--cache-only cannot be combined with --core or --no-shader-cache")
+    elif args.core is None:
+        parser.error("--core is required unless --cache-only is set")
     if args.no_shader_cache:
         if args.se_cache is not None or args.vr_cache is not None:
             parser.error("--no-shader-cache cannot be combined with cache inputs")
@@ -702,8 +711,163 @@ def stage_package(
         raise
 
 
+CACHE_MODULE_NAME = "Community Shaders Expanded Shader Cache"
+CACHE_LICENSE_DIRECTORY = "Licenses"
+CACHE_LICENSE_DESTINATION = "SKSE/Plugins/CommunityShaders/Licenses/ShaderCache"
+
+
+def cache_shader_abi() -> str:
+    """Use the frozen source contract when no core DLL is being distributed."""
+    contract = SHADER_CACHE_CONTRACT.shader_contract_identity(
+        SHADER_CACHE_CONTRACT.REPO, SHADER_CACHE_CONTRACT.DEFAULT_SHADER_CONTRACT_FILES)
+    return SHADER_CACHE_CONTRACT.sha256_bytes(SHADER_CACHE_CONTRACT.canonical_bytes(contract))
+
+
+def cache_license_sources() -> dict[Path, Path]:
+    source = SHADER_CACHE_CONTRACT.REPO
+    files = {Path(name): source / name for name in ("COPYING", "COPYING.LESSER", "EXCEPTIONS.md")}
+    for root in SHADER_CACHE_CONTRACT.shader_source_roots(source):
+        if root.parent.name in SHADER_CACHE_CONTRACT.NON_SHIPPED_PACKAGES:
+            continue
+        for path in root.rglob("*"):
+            relative = path.relative_to(root)
+            if (path.is_file() and "Tests" not in relative.parts
+                    and any(word in path.name.casefold() for word in ("license", "licence", "notice", "copying"))):
+                destination = Path("Shaders") / relative
+                previous = files.get(destination)
+                if previous is not None and previous.read_bytes() != path.read_bytes():
+                    raise SystemExit(f"conflicting shader notices: {relative}")
+                files[destination] = path
+    return files
+
+
+def build_cache_module_config(include_se_ae: bool, include_vr: bool) -> ET.ElementTree:
+    variants = selected_cache_variants(include_se_ae, include_vr)
+    if not variants:
+        raise SystemExit("cache-only FOMOD requires at least one runtime")
+    tree = build_module_config(include_se_ae, include_vr)
+    root = tree.getroot()
+    root.find("moduleName").text = CACHE_MODULE_NAME
+    required = root.find("requiredInstallFiles")
+    required.clear()
+    ET.SubElement(required, "folder", {"source": CACHE_LICENSE_DIRECTORY,
+                  "destination": CACHE_LICENSE_DESTINATION, "priority": "0"})
+    if len(variants) == 1:
+        variant = variants[0]
+        ET.SubElement(required, "folder", {"source": f"{variant.staging_directory}/{CACHE_DIRECTORY}",
+                      "destination": CACHE_DIRECTORY, "priority": "0"})
+        root.remove(root.find("installSteps"))
+        root.remove(root.find("conditionalFileInstalls"))
+    else:
+        plugins = root.find("./installSteps/installStep/optionalFileGroups/group/plugins")
+        for plugin in list(plugins):
+            if plugin.findtext("./conditionFlags/flag") == RUNTIME_NONE:
+                plugins.remove(plugin)
+    ET.indent(root, space="  ")
+    return tree
+
+
+def xml_signature(element: ET.Element) -> tuple:
+    return (element.tag, tuple(sorted(element.attrib.items())), (element.text or "").strip(),
+            tuple(xml_signature(child) for child in element))
+
+
+def validate_cache_only_package(output: Path, version: str, include_se_ae: bool, include_vr: bool) -> None:
+    """Reject core payloads, unexpected mappings, missing notices and invalid cache records."""
+    variants = selected_cache_variants(include_se_ae, include_vr)
+    expected_roots = {FOMOD_DIRECTORY, CACHE_LICENSE_DIRECTORY, *(v.staging_directory for v in variants)}
+    if not variants or {p.name for p in output.iterdir()} != expected_roots:
+        raise SystemExit("cache-only FOMOD contains unexpected or missing payloads")
+    if any(p.suffix.casefold() == ".dll" or p.is_symlink() or getattr(p, "is_junction", lambda: False)() for p in output.rglob("*")):
+        raise SystemExit("cache-only FOMOD must not contain DLLs or links")
+    if {p.name for p in (output / FOMOD_DIRECTORY).iterdir()} != {MODULE_CONFIG_FILE, INFO_FILE}:
+        raise SystemExit("cache-only FOMOD contains unexpected installer files")
+    shader_cache_abi = cache_shader_abi()
+    for variant in variants:
+        runtime_root = output / variant.staging_directory
+        if {p.name for p in runtime_root.iterdir()} != {CACHE_DIRECTORY}:
+            raise SystemExit("cache-only FOMOD contains unexpected runtime files")
+        validate_cache_source(runtime_root / CACHE_DIRECTORY, variant.runtime, shader_cache_abi)
+    expected = build_cache_module_config(include_se_ae, include_vr)
+    expected_root = ET.fromstring(ET.tostring(expected.getroot(), encoding="utf-8"))
+    try:
+        actual = ET.parse(output / FOMOD_DIRECTORY / MODULE_CONFIG_FILE).getroot()
+        info = ET.parse(output / FOMOD_DIRECTORY / INFO_FILE).getroot()
+    except (OSError, ET.ParseError) as error:
+        raise SystemExit(f"invalid cache-only installer metadata: {error}") from error
+    if xml_signature(actual) != xml_signature(expected_root):
+        raise SystemExit("cache-only FOMOD installer mappings were modified")
+    if (info.tag != "fomod" or [child.tag for child in info] != ["Name", "Author", "Version", "Description", "Website"]
+            or info.findtext("Name") != CACHE_MODULE_NAME or info.findtext("Version") != version
+            or any(not (child.text or "").strip() for child in info)):
+        raise SystemExit("invalid cache-only FOMOD information")
+    license_root = output / CACHE_LICENSE_DIRECTORY
+    expected_licenses = cache_license_sources()
+    actual_licenses = {path.relative_to(license_root) for path in license_root.rglob("*") if path.is_file()}
+    if actual_licenses != expected_licenses.keys():
+        raise SystemExit("cache-only FOMOD notice inventory differs")
+    for relative, source in expected_licenses.items():
+        if (license_root / relative).read_bytes() != source.read_bytes():
+            raise SystemExit(f"cache-only FOMOD notice differs: {relative}")
+
+
+def stage_cache_only_package(se_cache: Path | None, vr_cache: Path | None, output: Path, version: str,
+                             *, include_se_ae: bool, include_vr: bool) -> None:
+    output = output.resolve()
+    se_cache = se_cache.resolve() if se_cache is not None else None
+    vr_cache = vr_cache.resolve() if vr_cache is not None else None
+    variants = selected_cache_variants(include_se_ae, include_vr)
+    roots = {RUNTIME_SE_AE: se_cache, RUNTIME_VR: vr_cache}
+    if not variants or not version.strip() or "\n" in version or "\r" in version:
+        raise SystemExit("cache-only FOMOD requires a runtime and valid version")
+    if path_entry_exists(output):
+        raise SystemExit(f"refusing to replace existing cache-only stage: {output}")
+    for variant in CACHE_VARIANTS:
+        root = roots[variant.runtime]
+        if (root is not None) != (variant in variants):
+            raise SystemExit("cache-only runtime selection and cache inputs disagree")
+        if root is not None:
+            if root == output or root.is_relative_to(output) or output.is_relative_to(root):
+                raise SystemExit("cache-only output overlaps an input")
+            validate_cache_source(root / CACHE_DIRECTORY, variant.runtime, cache_shader_abi())
+    notices = cache_license_sources()
+    if any(not source.is_file() for source in notices.values()):
+        raise SystemExit("cache-only source notices are missing")
+    output_owned = False
+    try:
+        output.mkdir(parents=True)
+        output_owned = True
+        for variant in variants:
+            shutil.copytree(roots[variant.runtime] / CACHE_DIRECTORY, output / variant.staging_directory / CACHE_DIRECTORY)
+        for relative, source in notices.items():
+            target = output / CACHE_LICENSE_DIRECTORY / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        fomod = output / FOMOD_DIRECTORY
+        fomod.mkdir()
+        write_installer_xml(build_cache_module_config(include_se_ae, include_vr), fomod / MODULE_CONFIG_FILE)
+        info = build_info(version)
+        info.getroot().find("Name").text = CACHE_MODULE_NAME
+        info.getroot().find("Description").text = (
+            "Prebuilt shader cache for an installed Community Shaders Expanded build with matching shader sources and features. "
+            "The game selects cached records for the active Reverse Z setting.")
+        write_installer_xml(info, fomod / INFO_FILE)
+        validate_cache_only_package(output, version, include_se_ae, include_vr)
+    except (OSError, SystemExit):
+        if output_owned:
+            shutil.rmtree(output, ignore_errors=True)
+        raise
+
+
 def main() -> int:
     args = parse_args()
+    if args.cache_only:
+        stage_cache_only_package(
+            args.se_cache.resolve() if args.se_cache is not None else None,
+            args.vr_cache.resolve() if args.vr_cache is not None else None,
+            args.output.resolve(), args.version, include_se_ae=args.include_se_ae, include_vr=args.include_vr)
+        print(f"staged shader-cache FOMOD at {args.output.resolve()}")
+        return 0
     stage_package(
         args.core.resolve(),
         args.se_cache.resolve() if args.se_cache is not None else None,

@@ -1023,5 +1023,88 @@ class FomodPackageTests(unittest.TestCase):
                 )
 
 
+    def test_cache_only_stages_each_runtime_without_core(self) -> None:
+        for include_se, include_vr in ((False, True), (True, False), (True, True)):
+            with self.subTest(se=include_se, vr=include_vr), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                se = root / "se" if include_se else None
+                vr = root / "vr" if include_vr else None
+                for cache, runtime in ((se, BUILDER.RUNTIME_SE_AE), (vr, BUILDER.RUNTIME_VR)):
+                    if cache is not None:
+                        self._write_cache(cache / "ShaderCache", runtime, BUILDER.cache_shader_abi())
+                output = root / "staged"
+                BUILDER.stage_cache_only_package(se, vr, output, "test", include_se_ae=include_se, include_vr=include_vr)
+                BUILDER.validate_cache_only_package(output, "test", include_se, include_vr)
+                self.assertFalse((output / "Core").exists())
+                self.assertFalse(list(output.rglob("*.dll")))
+                config = ET.parse(output / "fomod/ModuleConfig.xml")
+                required = config.findall("./requiredInstallFiles/folder")
+                self.assertTrue(any(f.get("source") == "Licenses" for f in required))
+                if include_vr != include_se:
+                    self.assertIsNone(config.find("installSteps"))
+                    runtime = "VR" if include_vr else "SE-AE"
+                    self.assertTrue(any(f.get("source") == f"ShaderCache-{runtime}/ShaderCache" and f.get("destination") == "ShaderCache" for f in required))
+                else:
+                    choices = config.findall("./installSteps/installStep/optionalFileGroups/group/plugins/plugin")
+                    self.assertEqual(len(choices), 2)
+                    self.assertTrue(all(c.findtext("./conditionFlags/flag") != "None" for c in choices))
+
+    def test_cache_only_rejects_modified_payloads_and_mappings(self) -> None:
+        for change in ("Core/file.txt", "fomod/extra.exe", "ShaderCache-VR/extra.txt", "Licenses/COPYING", "mapping"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                vr = root / "vr"
+                self._write_cache(vr / "ShaderCache", BUILDER.RUNTIME_VR, BUILDER.cache_shader_abi())
+                output = root / "staged"
+                BUILDER.stage_cache_only_package(None, vr, output, "test", include_se_ae=False, include_vr=True)
+                if change == "mapping":
+                    path = output / "fomod/ModuleConfig.xml"
+                    tree = ET.parse(path)
+                    tree.find("./requiredInstallFiles/folder").set("destination", "wrong")
+                    BUILDER.write_installer_xml(tree, path)
+                else:
+                    path = output / change
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("unexpected", encoding="utf-8")
+                with self.assertRaises(SystemExit):
+                    BUILDER.validate_cache_only_package(output, "test", False, True)
+
+    def test_cache_only_rejects_invalid_input_before_creating_output(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            vr = root / "vr"
+            self._write_cache(vr / "ShaderCache", BUILDER.RUNTIME_VR, self.SHADER_CACHE_ABI)
+            output = root / "staged"
+            with self.assertRaises(SystemExit):
+                BUILDER.stage_cache_only_package(None, vr, output, "test", include_se_ae=False, include_vr=True)
+            self.assertFalse(output.exists())
+
+    def test_cache_only_cleans_failed_copy_without_replacing_existing_output(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            vr = root / "vr"
+            self._write_cache(vr / "ShaderCache", BUILDER.RUNTIME_VR, BUILDER.cache_shader_abi())
+            output = root / "staged"
+            with mock.patch.object(BUILDER.shutil, "copytree", side_effect=OSError("failed copy")):
+                with self.assertRaises(OSError):
+                    BUILDER.stage_cache_only_package(None, vr, output, "test", include_se_ae=False, include_vr=True)
+            self.assertFalse(output.exists())
+            output.mkdir()
+            marker = output / "user-file"
+            marker.write_bytes(b"preserved")
+            with self.assertRaises(SystemExit):
+                BUILDER.stage_cache_only_package(None, vr, output, "test", include_se_ae=False, include_vr=True)
+            self.assertEqual(marker.read_bytes(), b"preserved")
+
+    def test_cache_only_cli_rejects_core_and_no_cache_modes(self) -> None:
+        common = ["--cache-only", "--vr-cache", "vr", "--no-include-se-ae", "--output", "stage", "--version", "test"]
+        self.assertTrue(BUILDER.parse_args(common).cache_only)
+        for extra in (["--core", "core"], ["--no-shader-cache"]):
+            with self.subTest(extra=extra), mock.patch("sys.stderr", new_callable=io.StringIO):
+                with self.assertRaises(SystemExit) as raised:
+                    BUILDER.parse_args(common + extra)
+                self.assertEqual(raised.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

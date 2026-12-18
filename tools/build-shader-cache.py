@@ -60,6 +60,7 @@ from shader_bytecode import validate_dxbc
 from csx_release import parse_version
 import standalone_shader_cache
 import terrain_shader_cache
+import captured_shader_cache
 
 REPO = Path(__file__).resolve().parent.parent
 CACHE_DIRECTORY = "ShaderCache"
@@ -927,7 +928,14 @@ class PackagedCompatibilityInventory:
                 raise SystemExit("managed cache depth variants disagree on shader inventory")
             if any(standard[path] & reverse[path] for path in standard):
                 raise SystemExit("managed cache depth variants reuse an unchanged engine compile identity")
-            if helper_paths["off"] & helper_paths["on"]:
+            depth_independent = {
+                (request["source"], request["profile"])
+                for request in standalone_shader_cache.release_requests("VR", {"VR": True, "GrassOptimizations": True})
+                if request.get("input_contract")
+            }
+            shared = helper_paths["off"] & helper_paths["on"]
+            if any((self.standalone_inputs[path]["source"], self.standalone_inputs[path]["profile"])
+                   not in depth_independent for path in shared):
                 raise SystemExit("managed cache depth variants reuse an unchanged standalone compile identity")
         # Appended runtime records need not belong to the immutable build inventory.
         if missing := self.standalone_inputs.keys() - {
@@ -1039,6 +1047,7 @@ def build_managed_shader_packs(
     shader_cache_abi: str,
     *,
     depth_inputs: dict[str, Path] | None = None,
+    additional_depth_inputs: dict[str, list[Path]] | None = None,
 ) -> dict[str, int]:
     variants = compatibility_variant_manifest(source_root)
     records: dict[str, dict[str, Any]] = {}
@@ -1056,6 +1065,10 @@ def build_managed_shader_packs(
             depth_coverage[depth] = {name: set() for name in declared_variants}
     else:
         inputs.append(("standard", standard_cache, None))
+    for depth, paths in (additional_depth_inputs or {}).items():
+        if depth not in depth_coverage:
+            raise SystemExit("additional cache inputs require a selected depth mode")
+        inputs.extend((f"captured-{index}-reverse-z-{depth}", path, depth) for index, path in enumerate(paths))
     parent = standard_cache.parent.resolve()
     paths = [path.resolve() for _, path, _ in inputs]
     if len(set(paths)) != len(paths) or any(path.parent != parent for path in paths):
@@ -3140,15 +3153,16 @@ def publish_cache_archive(candidate: Path, out_root: Path, runtime: str) -> Path
 
 
 def prepare_standalone_tasks(runtime, feature_states, global_state, stage, compile_tasks,
-                             terrain_permutations, reverse_z_enabled, cache_dir, fxc, additional_depth_modes=()):
+                             terrain_permutations, reverse_z_enabled, cache_dir, fxc, additional_depth_modes=(), captured_inputs=None):
     """Check sources and the combined pack inventory before starting any compiler."""
     selected = None
     inventory = {}
     for reverse in dict.fromkeys((reverse_z_enabled, *additional_depth_modes)):
         tasks = standalone_shader_cache.resolve_tasks(
             runtime, feature_states, global_state, reverse_z_enabled=reverse, engine_tasks=compile_tasks,
-            additional_requests=terrain_shader_cache.release_requests(
+            additional_requests=[*terrain_shader_cache.release_requests(
                 terrain_permutations, runtime, feature_states, reverse_z_enabled=reverse),
+                *captured_shader_cache.helper_requests(captured_inputs, runtime, reverse_z_enabled=reverse)],
         )
         destination = cache_dir if reverse == reverse_z_enabled else cache_dir.with_name(cache_dir.name + "-ReverseZ")
         standalone_shader_cache.prepare_commands(tasks, stage, destination, fxc)
@@ -3161,6 +3175,36 @@ def prepare_standalone_tasks(runtime, feature_states, global_state, stage, compi
             selected = tasks
     standalone_shader_cache.validate_pack_inputs(inventory)
     return selected
+
+
+def compile_engine_config(compiler, stage, cache_dir, filtered_config, jobs, fxc):
+    command = [
+        *compiler,
+        "--shader-dir",
+        str(stage),
+        "--output-dir",
+        str(cache_dir),
+        "--config",
+        str(filtered_config),
+        "--optimization-level",
+        "3",
+        "--suppress-warnings",
+        "X1519",
+        "--max-warnings",
+        "0",
+        "--jobs",
+        str(jobs),
+        "--fxc",
+        fxc,
+    ]
+
+    print("run:", " ".join(command))
+    result = subprocess.run(command)
+    if result.returncode != 0:
+        raise SystemExit(
+            f"hlslkit-compile failed for {cache_dir.name} "
+            f"(exit {result.returncode})"
+        )
 
 
 def compile_runtime_depth(
@@ -3182,6 +3226,7 @@ def compile_runtime_depth(
     cache_suffix: str = "",
     terrain_permutations=(),
     additional_depth_modes=(),
+    captured_inputs=None,
 ) -> dict[str, tuple[Path, int, int, dict[str, bool]]]:
     runtime_root = workspace / runtime
     variants = cache_variants_for(profile)
@@ -3227,38 +3272,12 @@ def compile_runtime_depth(
         standalone_tasks = prepare_standalone_tasks(
             runtime, feature_states,
             shader_cache_global_state(cache_dir, runtime, shader_cache_abi),
-            stage, compile_tasks, terrain_permutations, reverse_z_enabled, cache_dir, fxc, additional_depth_modes,
+            stage, compile_tasks, terrain_permutations, reverse_z_enabled, cache_dir, fxc, additional_depth_modes, captured_inputs,
         )
         if terrain_permutations:
             terrain_count = sum(task["source"].startswith("TerrainTessellation/") for task in standalone_tasks.values())
             print(f"{runtime}/{variant.name}: {terrain_count} recorded terrain stage inputs, Reverse Z {'on' if reverse_z_enabled else 'off'}")
-        command = [
-            *compiler,
-            "--shader-dir",
-            str(stage),
-            "--output-dir",
-            str(cache_dir),
-            "--config",
-            str(filtered_config),
-            "--optimization-level",
-            "3",
-            "--suppress-warnings",
-            "X1519",
-            "--max-warnings",
-            "0",
-            "--jobs",
-            str(jobs),
-            "--fxc",
-            fxc,
-        ]
-
-        print("run:", " ".join(command))
-        result = subprocess.run(command)
-        if result.returncode != 0:
-            raise SystemExit(
-                f"hlslkit-compile failed for {runtime}/{variant.name} "
-                f"(exit {result.returncode})"
-            )
+        compile_engine_config(compiler, stage, cache_dir, filtered_config, jobs, fxc)
 
         prune_non_cache_files(cache_dir)
         imagespace_remap = remap_imagespace_dirs(cache_dir, runtime)
@@ -3286,6 +3305,27 @@ def compile_runtime_depth(
             feature_states,
         )
 
+        batches = captured_shader_cache.engine_batches(
+            captured_inputs, runtime, compile_tasks, reverse_z_enabled=reverse_z_enabled)
+        for index, config in enumerate(batches):
+            name = f"{variant.name}-captured-{index}"
+            extra_cache = runtime_root / (name + cache_suffix)
+            extra_cache.mkdir(parents=True, exist_ok=True)
+            write_info_ini(extra_cache, stage, source_root, plugin_version, runtime, profile,
+                           shader_cache_abi, excluded_features=excluded_features)
+            extra_config = workspace / f"config-{runtime}-{name}{cache_suffix}.yaml"
+            extra_config.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+            extra_tasks = parse_shader_configs(str(extra_config))
+            compile_task_defines(extra_tasks)
+            print(f"{runtime}/{name}: {len(extra_tasks)} additional captured engine inputs")
+            compile_engine_config(compiler, stage, extra_cache, extra_config, jobs, fxc)
+            prune_non_cache_files(extra_cache)
+            remap = remap_imagespace_dirs(extra_cache, runtime)
+            write_shader_cache_manifest(extra_cache, stage, runtime, remap, write_manifest,
+                                        shader_cache_abi, extra_tasks, {})
+            count = validate_cache(extra_cache, f"{runtime}/{name}", plugin_version, shader_cache_abi)
+            build_results[name] = (extra_cache, count, section_count, feature_states)
+
     return build_results
 
 
@@ -3306,11 +3346,13 @@ def build_runtime(
     reverse_z_enabled: bool = False,
     both_depth_conventions: bool = False,
     terrain_permutations=(),
+    captured_inputs=None,
 ) -> tuple[Path, dict[str, int], int]:
     if both_depth_conventions and reverse_z_enabled:
         raise SystemExit("select both depth conventions or one Reverse Z setting, not both")
     shader_cache_abi = sha256_bytes(canonical_bytes(shader_contract_identity(source_root, DEFAULT_SHADER_CONTRACT_FILES)))
     depth_inputs = {}
+    additional_depth_inputs = {}
     section_counts = set()
     feature_states = None
     global_states = set()
@@ -3325,8 +3367,11 @@ def build_runtime(
             cache_suffix="-ReverseZ" if both_depth_conventions and reverse else "",
             terrain_permutations=terrain_permutations,
             additional_depth_modes=(True,) if both_depth_conventions and not reverse else (),
+            captured_inputs=captured_inputs,
         )
-        states = {name: result[3] for name, result in results.items()}
+        states = results["standard"][3]
+        if any(result[3] != states for result in results.values()):
+            raise SystemExit("captured inputs disagree on loaded feature states")
         if feature_states is not None and states != feature_states:
             raise SystemExit("depth caches disagree on loaded feature states")
         feature_states = states
@@ -3334,6 +3379,7 @@ def build_runtime(
         if len(global_states) != 1:
             raise SystemExit("cache variants disagree on loaded feature shader ABI state")
         depth_inputs[depth] = results["standard"][0]
+        additional_depth_inputs[depth] = [result[0] for name, result in results.items() if name != "standard"]
         section_counts.update(result[2] for result in results.values())
         blob_counts.update({
             (f"{name}-reverse-z-{depth}" if both_depth_conventions else name): result[1]
@@ -3344,7 +3390,7 @@ def build_runtime(
         raise SystemExit("shader-cache variants contain different feature counts")
     standard_cache = next(iter(depth_inputs.values()))
     build_managed_shader_packs(source_root, standard_cache, runtime, shader_cache_abi,
-                               depth_inputs=depth_inputs)
+                               depth_inputs=depth_inputs, additional_depth_inputs=additional_depth_inputs)
     return workspace / runtime, blob_counts, section_counts.pop()
 
 
@@ -3382,6 +3428,7 @@ def main() -> int:
         "--source-root",
         help="Repo checkout to take shaders/configs/version from (default: this repo).",
     )
+    parser.add_argument("--capture-manifest", type=Path, help="Include bounded collected production compiler inputs.")
     parser.add_argument(
         "--terrain-prewarm", action="append", type=Path, default=[], metavar="MANIFEST",
         help="Include a recorded terrain prewarm JSON export; repeat to merge exports. Each selected depth mode is generated from these inputs.",
@@ -3428,6 +3475,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         terrain_permutations = terrain_shader_cache.load_manifests(args.terrain_prewarm)
+        captured_inputs = captured_shader_cache.load_manifest(args.capture_manifest)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     if args.plugin_version and (
@@ -3546,6 +3594,7 @@ def main() -> int:
                 reverse_z_enabled=args.reverse_z,
                 both_depth_conventions=args.both_depth_conventions,
                 terrain_permutations=terrain_permutations,
+                captured_inputs=captured_inputs,
             )
             archive_candidate = None
             if args.package:

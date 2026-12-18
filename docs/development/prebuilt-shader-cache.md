@@ -80,11 +80,14 @@ inventory per runtime. The first release shader-cache FOMOD covers VR with
 Reverse Z off and on, built from the same frozen source and production policy.
 The retained SE/AE inventory is available for a later release-cache build.
 
-These files supplement the normal validation YAML and helper inventory. They
-are not terrain prewarm exports, and the default build does not automatically
-consume them. Explicitly merge their exact source/stage/descriptor/macro
-identities through canonical compilation and manifest validation. Collection
-alone does not establish a compiled or packaged permutation.
+These files supplement the normal validation YAML and helper inventory. Pass
+`--capture-manifest config/shader-cache-captures/VR.json` for a VR release build
+and `--both-depth-conventions` to include both depth modes. They are not terrain
+prewarm exports. The builder merges their exact compiler identities through
+canonical compilation and manifest validation. Collection alone does not
+establish a compiled or packaged permutation. See the compendium
+[build commands](../../config/shader-cache-captures/README.md#build-on-another-windows-machine)
+for a VR-only cache and standalone FOMOD.
 
 Native startup preparation changes when existing inputs are requested. It
 leaves HLSL, compiler macros and cache compatibility unchanged, so matching
@@ -110,7 +113,8 @@ fields are rejected rather than silently selecting one compiler input.
 The builder selects SE/AE or VR records from their `VR` macro and includes
 them only when Terrain Tessellation is loaded in that cache profile.
 It projects the selected depth convention by removing recorded
-`REVERSE_Z` definitions and adding `REVERSE_Z=1` for the on condition.
+`REVERSE_Z` definitions and adding the runtime value for the on condition:
+empty for terrain Lighting stages and `1` for terrain Utility stages.
 All other recorded macros are preserved. `--both-depth-conventions`
 therefore includes both depth variants of each collected stage, even when
 collection used only one depth convention. This does not invent missing
@@ -141,6 +145,20 @@ is needed to consume the compiled records. Use the normal FOMOD assembler
 after cache validation; do not copy loose stage blobs into the installer.
 The hosted release cache workflow also selects both depth conventions.
 
+### Additional captured compiler inputs
+
+`--capture-manifest <file.json>` accepts a version-one production inventory
+with `runtime`, `engine` and `standalone` arrays. Requests retain source,
+profile, entry and ordered macro pairs; standalone requests also declare
+production compiler flags. Developer compiler macros are rejected. Preserve
+the source logs and convert their recorded inputs before building.
+
+The builder projects both selected depth modes, reuses existing helper tasks
+and separates colliding engine descriptors into additional compile batches.
+Distinct macro identities remain records in the existing managed packs,
+allowing startup and later draw variants in one installable cache. Inputs
+are bounded and runtime-specific; SE captures are not imported into VR.
+
 ### Engine stage normalization
 
 Effect stage normalization uses `ShaderCache::EffectVertexIgnoredFlags` and
@@ -163,6 +181,11 @@ They avoid matching runtime compilations; they do not change shader rendering
 work or guarantee a frame-rate improvement. Existing archives without a
 standalone inventory remain supported. Measure archive size, cache load cost
 and first-use behavior before release.
+
+Exact-input helpers that do not consume Reverse Z macros share one compiled
+record across both depth modes. The depth validator permits this only for
+helpers declared with an exact input contract in the canonical inventory;
+engine and other standalone identities must remain depth-specific.
 
 The default `shipped` release profile:
 
@@ -883,6 +906,24 @@ desktop cache. For each runtime, test with the companion DLL absent, present
 with the CSX feature enabled, and present with the CSX feature disabled; inspect
 `CSX.log` for pack validation,
 compatibility selection, fallback compilation, and unexpected invalidation.
+
+### Generate a cache-only FOMOD
+
+Use `--cache-only` to stage the compiled cache separately from an installed
+matching CSX build. This mode does not compile or include an AIO or DLL:
+
+```powershell
+& $cachePython tools/build-fomod-package.py `
+    --cache-only --vr-cache dist/shader-cache/VR --no-include-se-ae `
+    --output dist/fomod-vr-cache --version "VR-cache-test"
+```
+
+The assembler checks the cache against the checkout's shader ABI, includes
+unchanged project and bundled shader notices, and rejects unexpected payloads.
+A single-runtime package installs that cache directly; a two-runtime package
+asks which runtime to install. Reverse Z selection remains automatic when the
+compiled cache contains both depth conventions. Supply a fresh output directory.
+`--core` and `--no-shader-cache` cannot be combined with `--cache-only`.
 
 ### Generate a VR-only development FOMOD
 

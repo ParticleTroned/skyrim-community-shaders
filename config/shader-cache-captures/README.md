@@ -55,17 +55,43 @@ and terrain Decal Lighting stages, which inherit an empty value. Preserve
 vertex, hull and domain entry points for terrain tessellation.
 
 These files are supplementary request records, not validation YAML or terrain
-prewarm export JSON. The default build command does not import them automatically;
-release preparation must explicitly merge them through the canonical compiler
-and manifest validation. In particular, do not pass them to `--terrain-prewarm`.
-Distinct macro identities sharing a descriptor must remain separate compile
-inputs and managed records. Never overwrite one descriptor's bytecode with a
-different macro variant to make the inventory fit.
+prewarm export JSON. Pass `--capture-manifest config/shader-cache-captures/VR.json`
+to the canonical builder for VR. The builder merges these inputs with its normal
+inventory, preserving separate macro identities that share a descriptor. Do not
+pass this file to `--terrain-prewarm` or manually overwrite descriptor bytecode.
 
 Preserve incomplete timing-only observations as evidence outside the release
 input library. A timing key without a descriptor or final compiler environment
 cannot become a complete request by inference. These inventories do not promise
 every possible material or custom-setting permutation.
+
+## Build on another Windows machine
+
+Fetch the updated `main-VR` checkout and initialize its submodules. Install
+Python 3.12 or newer, PowerShell 7, CMake and the Windows SDK containing FXC.
+Use the pinned requirements and a fresh local environment from the repository
+root:
+
+```powershell
+py -3.12 -m venv .local-docs/shader-cache-env
+$cachePython = Join-Path (Get-Location) ".local-docs/shader-cache-env/Scripts/python.exe"
+& $cachePython -m pip install -r tools/shader-cache-requirements.txt
+& $cachePython tools/build-shader-cache.py `
+    --runtime VR --both-depth-conventions `
+    --capture-manifest config/shader-cache-captures/VR.json `
+    --jobs 8 --out dist/shader-cache-vr
+& $cachePython tools/build-fomod-package.py `
+    --cache-only --vr-cache dist/shader-cache-vr/VR --no-include-se-ae `
+    --output dist/fomod-vr-cache --version "VR-release-cache"
+```
+
+Stop if any command fails. Use a fresh output directory, keep the checkout
+unchanged during compilation, and choose the FOMOD version for the release.
+The assembler stages the installer; archive that validated directory for
+upload. This builds both VR depth conventions without an AIO Core or DLL.
+The existing resumable worker does not forward `--capture-manifest`; use the
+canonical command above for this inventory. Raw logs, game settings and local
+collection folders are unnecessary on the build machine.
 
 ## Portability
 

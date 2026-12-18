@@ -38,6 +38,8 @@ namespace TestRuntime
 	std::uint32_t reads = 0;
 	float gpuOffset = 0.0f;
 	float cpuOffset = 0.0f;
+	double frameIntervalSeconds = 0.01;
+	float clientIntervalMs = 10.0f;
 	bool varyGpu = true;
 	int compositor;
 }
@@ -62,8 +64,8 @@ namespace Util::OpenVRFrameTiming
 		*timing = {};
 		timing->m_nSize = sizeof(*timing);
 		timing->m_nFrameIndex = compositorFrame - (mode == Mode::LatestOnly ? 0 : ago);
-		timing->m_flSystemTimeInSeconds = 100.0 + timing->m_nFrameIndex * 0.01;
-		timing->m_flClientFrameIntervalMs = 10.0f;
+		timing->m_flSystemTimeInSeconds = 100.0 + timing->m_nFrameIndex * frameIntervalSeconds;
+		timing->m_flClientFrameIntervalMs = clientIntervalMs;
 		timing->m_flTotalRenderGpuMs = 6.0f + gpuOffset + (varyGpu ? (timing->m_nFrameIndex % 17) * 0.1f : 0.0f);
 		timing->m_flPreSubmitGpuMs = 5.0f;
 		timing->m_flWaitGetPosesCalledMs = 1.0f;

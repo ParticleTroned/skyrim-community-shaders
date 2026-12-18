@@ -452,7 +452,7 @@ namespace
 			const auto now = std::chrono::steady_clock::time_point(std::chrono::milliseconds(10000 + TestRuntime::ticks * 10));
 			CaptureOpenVRGameTiming(summary, now);
 			NormalizeGameFrameTiming(summary);
-			if (!transientFault || tick < 300 || tick > 330)
+			if (tick > 1 && (!transientFault || tick < 300 || tick > 330))
 				Require(summary.fps > 0 && summary.hasGameGpu && summary.hasGameCpu,
 					"production live sampler must supply all counters throughout the comparison");
 			UpdateFeatureCostMeasurement(&feature, state, summary, tick * 0.01);

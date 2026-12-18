@@ -24,7 +24,7 @@ namespace Util::TracyVRFrameTiming
 
 	inline void PlotFrame(const vr::Compositor_FrameTiming& a_timing, std::uint32_t& a_lastFrameIndex, double& a_lastSystemTime)
 	{
-		const auto sample = VRFrameTiming::Decode(a_timing);
+		const auto sample = VRFrameTiming::Decode(a_timing, a_lastFrameIndex, a_lastSystemTime);
 		const double poseToSubmitMs = a_timing.m_flNewFrameReadyMs - a_timing.m_flWaitGetPosesCalledMs;
 		if (ValidMs(poseToSubmitMs))
 			TracyPlot("VR::PoseToSubmitMs", poseToSubmitMs);

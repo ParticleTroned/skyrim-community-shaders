@@ -104,7 +104,7 @@ namespace MenuUI::ProfilerRecordingUI
 					}
 					Json observations = Json::array();
 					cursor.Consume(std::span<const vr::Compositor_FrameTiming>(history.data(), count), [&](const auto& timing) {
-						const auto sample = Util::VRFrameTiming::Decode(timing);
+						const auto sample = Util::VRFrameTiming::Decode(timing, cursor.lastFrameIndex, cursor.lastSystemTime);
 						if (nativeEpoch == cursor.epoch && nativeLastFrame && sample.frameIndex > nativeLastFrame && sample.frameIndex - nativeLastFrame > 1)
 							nativeIndexGaps += sample.frameIndex - nativeLastFrame - 1;
 						if (nativeEpoch != cursor.epoch || (nativeLastFrame && sample.frameIndex - nativeLastFrame != 1)) {

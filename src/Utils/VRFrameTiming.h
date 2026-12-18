@@ -15,7 +15,7 @@ namespace Util::VRFrameTiming
 	inline constexpr std::uint32_t kCompletionLagFrames = 2;
 	inline constexpr std::uint32_t kMaxCatchUpFrames = 16;
 	inline constexpr std::size_t kMaxWindowSamples = 512;
-	inline constexpr std::uint32_t kDefinitionVersion = 2;
+	inline constexpr std::uint32_t kDefinitionVersion = 3;
 
 	/** Read bounded, oldest-first history through the single-frame API used by Skyrim's compositor. */
 	template <class Timing, class Reader>
@@ -58,20 +58,23 @@ namespace Util::VRFrameTiming
 		bool hasRenderCpu = false;
 	};
 
-	/** Decode Valve's render/submission CPU and total GPU definitions without pose-wait inflation. */
+	/** Decode completed-frame cadence and CPU/GPU work; a missing predecessor leaves cadence unavailable. */
 	template <class Timing>
-	Sample Decode(const Timing& timing)
+	Sample Decode(const Timing& timing, std::uint32_t previousFrameIndex, double previousSystemTime)
 	{
 		Sample sample;
 		sample.frameIndex = timing.m_nFrameIndex;
 		sample.systemTime = timing.m_flSystemTimeInSeconds;
-		sample.frameMs = timing.m_flClientFrameIntervalMs;
+		const double frameMs = (sample.systemTime - previousSystemTime) * 1000.0;
+		sample.hasFrame = sample.frameIndex > previousFrameIndex && sample.frameIndex - previousFrameIndex == 1 &&
+		                  std::isfinite(previousSystemTime) && previousSystemTime > 0.0 &&
+		                  ProfilerTiming::IsValidSample(frameMs) && frameMs > 0.0;
+		sample.frameMs = sample.hasFrame ? static_cast<float>(frameMs) : 0.0f;
 		sample.gpuMs = timing.m_flTotalRenderGpuMs;
 		sample.sceneGpuMs = timing.m_flPreSubmitGpuMs;
 		sample.poseWaitMs = timing.m_flNewPosesReadyMs - timing.m_flWaitGetPosesCalledMs;
 		sample.renderCpuMs = timing.m_flNewFrameReadyMs - timing.m_flNewPosesReadyMs;
 		sample.cpuMs = sample.renderCpuMs + timing.m_flCompositorRenderCpuMs;
-		sample.hasFrame = ProfilerTiming::IsValidSample(sample.frameMs) && sample.frameMs > 0.0f;
 		sample.hasGpu = ProfilerTiming::IsValidSample(sample.gpuMs) && sample.gpuMs > 0.0f;
 		sample.hasSceneGpu = ProfilerTiming::IsValidSample(sample.sceneGpuMs) && sample.sceneGpuMs > 0.0f;
 		sample.hasPoseWait = std::isfinite(sample.poseWaitMs) && sample.poseWaitMs >= 0.0f;

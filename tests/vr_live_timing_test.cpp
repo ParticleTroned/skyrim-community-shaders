@@ -92,6 +92,8 @@ namespace
 	{
 		using namespace TestRuntime;
 		const auto captureStart = Tick();
+		Check(!captureStart.hasFrameSample && captureStart.fps == 0.0f && captureStart.hasGameGpu && captureStart.hasGameCpu,
+			"the initial frame must establish cadence without hiding independent CPU/GPU samples");
 		for (unsigned i = 0; i < 3000; ++i) {
 			auto summary = Tick();
 			CheckLive(summary);
@@ -148,6 +150,21 @@ namespace
 		CheckLive(Tick());
 	}
 
+	void ReprojectedCadence()
+	{
+		TestRuntime::frameIntervalSeconds = 1.0 / 72.0;
+		TestRuntime::clientIntervalMs = 1000.0f / 144.0f;
+		TestRuntime::gameFrame += 100;
+		Tick();
+		const auto summary = Tick();
+		Check(std::abs(summary.frameMs - 1000.0f / 72.0f) < 0.001f && std::abs(summary.fps - 72.0f) < 0.001f,
+			"reprojected FPS must follow completed frame timestamps, not the shorter client interval");
+		Check(summary.hasGameGpu && summary.hasGameCpu && std::abs(summary.gameCpuMs - 2.3f) < 0.001f,
+			"reprojection must not change GPU or CPU timing availability");
+		TestRuntime::frameIntervalSeconds = 0.01;
+		TestRuntime::clientIntervalMs = 10.0f;
+	}
+
 	void FlatCadenceAfterMenuClose()
 	{
 		float sample = 0.0f;
@@ -181,6 +198,7 @@ int main()
 {
 	try {
 		LiveAndRecovery();
+		ReprojectedCadence();
 		FlatCadenceAfterMenuClose();
 		TestRuntime::mode = TestRuntime::Mode::LatestOnly;
 		TestRuntime::gameFrame += 100;

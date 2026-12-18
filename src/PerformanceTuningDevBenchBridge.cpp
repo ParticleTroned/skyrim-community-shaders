@@ -305,6 +305,7 @@ namespace PerformanceTuningDevBenchBridge
 				{ "type", "boolean" }, { "description", "An import applied immediately but still requires Save settings. Only a successful full save or settings reload clears this flag; a feature-only save does not." }
 			};
 			value["description"] = value["description"].get<std::string>() +
+			                       " SteamVR Frame/FPS use the timestamp delta between consecutive completed frames, including reprojection pacing; the first frame after a reset or history gap has no cadence sample."
 			                       " OpenComposite/Unleashed uses CSX-observed pose-cycle history and measured D3D11 application GPU timestamps, excluding OpenXR compositor work; runtime GPU estimates are never used. metricDefinitions identifies the source and clock; asynchronous GPU completion has no fixed frame lag.";
 			value["inputSchema"]["properties"]["traceAfterSequence"]["description"] =
 				"Return raw samples after this sequence. timingSource and timingClock identify the source. SteamVR exposes compositorFrameIndex/compositorSystemTimeSeconds; OpenComposite exposes poseCycleIndex/steadyTimeSeconds and leaves compositor fields null. Flat samples expose gpuCpuFrameCount/gpuCpuPresentId. timingEpoch invalidates old samples.";
@@ -313,7 +314,7 @@ namespace PerformanceTuningDevBenchBridge
 				{ "properties", { { "source", { { "type", "string" }, { "enum", { "opencomposite_application", "steamvr", "flat" } } } },
 									{ "version", { { "type", "integer" } } },
 									{ "clock", { { "type", "string" } } },
-									{ "frame", { { "type", "string" } } }, { "cpu", { { "type", "string" } } }, { "gpu", { { "type", "string" } } },
+									{ "frame", { { "type", "string" }, { "description", "SteamVR uses consecutive completed-frame SystemTimeInSeconds deltas; missing predecessors leave cadence unavailable." } } }, { "cpu", { { "type", "string" } } }, { "gpu", { { "type", "string" } } },
 									{ "completionLagFrames", { { "type", { "integer", "null" } }, { "description", "Null for asynchronous OpenComposite GPU queries; otherwise the fixed completion lag." } } },
 									{ "gpuCompletion", { { "type", "string" } } } } }
 			};

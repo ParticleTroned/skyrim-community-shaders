@@ -98,7 +98,10 @@ at narrow widths. There are no counter boxes or visibility toggle; the old
 
 The strip reads the shared live timing source only while visible and never
 enables pass profiling or requests a profiler capture. SteamVR uses its
-completed compositor history with profiling off. OpenComposite (including
+completed compositor history with profiling off. Frame/FPS use timestamp
+differences between consecutive completed frames, including reprojection
+pacing. The first frame after a reset or missing history has no cadence
+sample; CPU/GPU remain independently available. OpenComposite (including
 Unleashed) instead retains observed stereo pose cycles: Frame/FPS use
 pose-ready cadence, CPU measures poses ready to the final eye submission,
 and GPU uses asynchronous D3D11 timestamps over that application interval.

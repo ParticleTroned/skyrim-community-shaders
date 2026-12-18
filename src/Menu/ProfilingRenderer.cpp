@@ -232,7 +232,7 @@ static void CaptureOpenVRGameTiming(ProfilingRenderer::PerformanceTimingSummary&
 				});
 			const auto epoch = cache.cursor.epoch;
 			cache.cursor.Consume(std::span<const vr::Compositor_FrameTiming>(history.data(), count), [&](const auto& timing) {
-				cache.samples.push_back(Util::VRFrameTiming::Decode(timing));
+				cache.samples.push_back(Util::VRFrameTiming::Decode(timing, cache.cursor.lastFrameIndex, cache.cursor.lastSystemTime));
 			});
 			if (epoch != cache.cursor.epoch)
 				cache.window = {};
@@ -1574,7 +1574,7 @@ nlohmann::json ProfilingRenderer::GetFrameTimingDefinitions()
 		{ "runtime", globals::game::isVR ? "vr" : "flat" },
 		{ "clock", openCompositeTiming ? "steady_clock" : globals::game::isVR ? "openvr_system_time" :
 																				"qpc" },
-		{ "frame", openCompositeTiming ? "steady-clock pose-ready cadence" : globals::game::isVR ? "OpenVR ClientFrameIntervalMs" :
+		{ "frame", openCompositeTiming ? "steady-clock pose-ready cadence" : globals::game::isVR ? "OpenVR consecutive SystemTimeInSeconds delta" :
 																								   "game frame cadence" },
 		{ "gpu", openCompositeTiming ? "D3D11 poses-ready to final-eye-submit GPU; excludes OpenXR compositor" : globals::game::isVR ? "OpenVR TotalRenderGpuMs" :
 																																	   "D3D11 whole-frame GPU" },

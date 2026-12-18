@@ -37,7 +37,7 @@ namespace
 	void Definitions()
 	{
 		Timing timing;
-		auto sample = Decode(timing);
+		auto sample = Decode(timing, 0, 0.98);
 		Check(sample.hasFrame && sample.hasCpu && sample.hasGpu, "valid timing was rejected");
 		Near(sample.cpuMs, 2.9, "CPU must exclude pose wait and include compositor submission");
 		Near(sample.poseWaitMs, 12.8, "pose wait must remain an independent detail");
@@ -45,32 +45,58 @@ namespace
 		Near(sample.sceneGpuMs, 12.86, "scene GPU must retain its narrower scope");
 		timing.m_flTotalRenderGpuMs = 40.0f;
 		timing.m_flNewFrameReadyMs = 50.0f;
-		sample = Decode(timing);
-		Near(sample.frameMs, 22.22, "work intervals must not clamp application cadence");
+		sample = Decode(timing, 0, 0.98);
+		Near(sample.frameMs, 20.0, "work intervals must not clamp application cadence");
 		timing.m_flNewFrameReadyMs = timing.m_flNewPosesReadyMs - 1.0f;
 		timing.m_flCompositorRenderCpuMs = 5.0f;
-		Check(!Decode(timing).hasCpu, "a negative subinterval must not become valid through addition");
+		Check(!Decode(timing, 0, 0.98).hasCpu, "a negative subinterval must not become valid through addition");
 		timing = {};
 		timing.m_flCompositorRenderCpuMs = -1.0f;
-		Check(!Decode(timing).hasCpu, "negative compositor CPU must be rejected");
+		Check(!Decode(timing, 0, 0.98).hasCpu, "negative compositor CPU must be rejected");
 		timing = {};
 		timing.m_flNewPosesReadyMs = std::numeric_limits<float>::quiet_NaN();
-		sample = Decode(timing);
+		sample = Decode(timing, 0, 0.98);
 		Check(!sample.hasCpu && !sample.hasPoseWait && sample.hasGpu && sample.hasFrame, "invalid CPU must remain isolated");
 		timing = {};
 		timing.m_flNewPosesReadyMs = timing.m_flWaitGetPosesCalledMs;
-		Check(Decode(timing).hasPoseWait, "zero pose wait is valid");
+		Check(Decode(timing, 0, 0.98).hasPoseWait, "zero pose wait is valid");
 		timing.m_flNewFrameReadyMs = 2000.0f;
-		sample = Decode(timing);
+		sample = Decode(timing, 0, 0.98);
 		Check(sample.hasCpu && sample.cpuMs > 1000.0f, "shared decoder must preserve long stalls for tracing");
 		timing = {};
 		timing.m_flNewFrameReadyMs = timing.m_flNewPosesReadyMs;
 		timing.m_flCompositorRenderCpuMs = 0.0f;
-		Check(!Decode(timing).hasCpu, "unavailable zero CPU timestamps must not dilute live averages");
+		Check(!Decode(timing, 0, 0.98).hasCpu, "unavailable zero CPU timestamps must not dilute live averages");
 		timing.m_flClientFrameIntervalMs = 0.0f;
 		timing.m_flTotalRenderGpuMs = std::numeric_limits<float>::infinity();
-		sample = Decode(timing);
-		Check(!sample.hasFrame && !sample.hasGpu, "unavailable cadence and nonfinite GPU must be rejected");
+		sample = Decode(timing, 0, 0.98);
+		Check(sample.hasFrame && !sample.hasGpu, "client interval and invalid GPU must not override timestamp cadence");
+	}
+
+	void CadenceValidity()
+	{
+		Timing timing;
+		timing.m_nFrameIndex = 100;
+		timing.m_flSystemTimeInSeconds = 10.0;
+		timing.m_flClientFrameIntervalMs = 1000.0f / 144.0f;
+		const auto reprojected = Decode(timing, 99, 10.0 - 1.0 / 72.0);
+		Check(reprojected.hasFrame, "consecutive reprojected frames must supply cadence");
+		Near(1000.0 / reprojected.frameMs, 72.0, "reprojection must not double application FPS");
+		Near(Decode(timing, 99, 9.8).frameMs, 200.0, "a genuine 200 ms frame must remain visible");
+		for (const auto previousIndex : { 98u, 100u, 101u, std::numeric_limits<std::uint32_t>::max() }) {
+			const auto sample = Decode(timing, previousIndex, 9.98);
+			Check(!sample.hasFrame && sample.frameMs == 0.0f && sample.hasGpu && sample.hasCpu,
+				"missing, duplicate or reversed frame IDs must invalidate cadence independently");
+		}
+		for (const auto previousTime : { 0.0, -1.0, 8.0, 10.0, 10.1, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN() }) {
+			const auto sample = Decode(timing, 99, previousTime);
+			Check(!sample.hasFrame && sample.frameMs == 0.0f,
+				"missing, nonmonotonic or invalid timestamps must not fabricate a frame interval");
+		}
+		for (const auto currentTime : { std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN() }) {
+			timing.m_flSystemTimeInSeconds = currentTime;
+			Check(!Decode(timing, 99, 9.98).hasFrame, "nonfinite current timestamps must be rejected");
+		}
 	}
 
 	std::array<Timing, 5> History(std::uint32_t first)
@@ -87,26 +113,39 @@ namespace
 	{
 		Cursor cursor;
 		std::vector<std::uint32_t> accepted;
-		const auto consume = [&](const Timing& timing) { accepted.push_back(timing.m_nFrameIndex); };
+		std::vector<Sample> samples;
+		const auto consume = [&](const Timing& timing) {
+			accepted.push_back(timing.m_nFrameIndex);
+			samples.push_back(Decode(timing, cursor.lastFrameIndex, cursor.lastSystemTime));
+		};
 		auto history = History(40);
 		cursor.Consume(std::span<const Timing>(history), consume);
 		Check(accepted == std::vector<std::uint32_t>{ 42 }, "first read must exclude old and in-flight frames");
+		Check(!samples.back().hasFrame, "first observation must establish a cadence baseline");
 		Check(cursor.latestFrameIndex == 44, "measurement barrier must include in-flight frames");
 		cursor.Consume(std::span<const Timing>(history), consume);
 		Check(accepted.size() == 1, "duplicate compositor read must not produce samples");
 		history = History(42);
 		cursor.Consume(std::span<const Timing>(history), consume);
 		Check(accepted == std::vector<std::uint32_t>{ 42, 43, 44 }, "catch-up must preserve each completed frame exactly once");
+		Near(samples[1].frameMs, 20.0, "catch-up must retain the previous call's timestamp");
+		Near(samples[2].frameMs, 20.0, "catch-up must advance the timestamp for every consumed frame");
 		history = History(1);
 		cursor.Consume(std::span<const Timing>(history), consume);
 		Check(cursor.epoch == 1 && accepted.back() == 3, "compositor restart must begin a new epoch");
+		Check(!samples.back().hasFrame, "compositor restart must discard the previous cadence baseline");
 		history = History(2);
 		history[2].m_flSystemTimeInSeconds = std::numeric_limits<double>::quiet_NaN();
 		cursor.Consume(std::span<const Timing>(history), consume);
 		Check(accepted.back() == 3, "invalid timestamp must not advance the completed cursor");
 		history = History(3);
+		history[1].m_flSystemTimeInSeconds = std::numeric_limits<double>::quiet_NaN();
 		cursor.Consume(std::span<const Timing>(history), consume);
 		Check(accepted.back() == 5, "recovered completed frames must be accepted");
+		Check(!samples.back().hasFrame, "an invalid intervening frame must not become a multi-frame timing spike");
+		history = History(4);
+		cursor.Consume(std::span<const Timing>(history), consume);
+		Near(samples.back().frameMs, 20.0, "cadence must recover on the next consecutive frame");
 	}
 
 	void FixedWindow()
@@ -114,21 +153,22 @@ namespace
 		Window window;
 		Timing timing;
 		timing.m_flSystemTimeInSeconds = 10.0;
-		window.Push(Decode(timing));
+		window.Push(Decode(timing, 0, 9.98));
+		++timing.m_nFrameIndex;
 		timing.m_flSystemTimeInSeconds = 10.5;
 		timing.m_flTotalRenderGpuMs = 25.0f;
-		window.Push(Decode(timing));
+		window.Push(Decode(timing, 1, 10.0));
 		auto stats = window.Get(10.75);
 		Near(stats.gpu.Average(), 20.25, "display mean must include both samples");
 		Near(stats.gpu.peak, 25.0, "display peak must retain the worst sample in the same window");
 		Check(window.Get(11.0).gpu.count == 1, "time window must expire by timestamp, not sample count");
 		Check(window.Get(11.5).gpu.count == 0, "stale display samples must expire without new frames");
-		for (const auto rate : { 45, 90 }) {
+		for (const auto rate : { 45, 72, 90, 144 }) {
 			window = {};
 			for (int i = 0; i < rate * 3; ++i) {
+				timing.m_nFrameIndex = i + 1;
 				timing.m_flSystemTimeInSeconds = 20.0 + static_cast<double>(i) / rate;
-				timing.m_flClientFrameIntervalMs = 1000.0f / rate;
-				window.Push(Decode(timing));
+				window.Push(Decode(timing, i, 20.0 + static_cast<double>(i - 1) / rate));
 			}
 			stats = window.Get(timing.m_flSystemTimeInSeconds);
 			Check(stats.frame.count >= static_cast<unsigned>(rate - 1) && stats.frame.count <= static_cast<unsigned>(rate + 1),
@@ -189,6 +229,7 @@ int main()
 {
 	try {
 		Definitions();
+		CadenceValidity();
 		CompletedFrames();
 		FixedWindow();
 		IndexedHistory();

@@ -306,8 +306,14 @@ namespace Presets::LookSceneRuntime
 			Json base = Json::object();
 			OverlayBase(feature, base);
 			Overlay(base, edits);
-			for (auto& [path, value] : owned->items())
-				value = base.at(fieldAddresses.at(path));
+			for (auto entry = owned->begin(); entry != owned->end();) {
+				const auto& address = fieldAddresses.at(entry.key());
+				if (base.contains(address)) {
+					entry.value() = base.at(address);
+					++entry;
+				} else
+					entry = owned->erase(entry);
+			}
 		}
 		lastContext.reset();
 		lastTick = {};

@@ -20,6 +20,7 @@ namespace Presets
 		Json featureSwitches = Json::object();
 		Json compositeFeatures = Json::array();
 		Json sceneOverrides = Json::object();
+		Json interfaceSettings = Json::object();
 		Json interior = Json::object();
 		std::vector<std::string> errors;
 		std::vector<std::string> unavailable;
@@ -41,7 +42,7 @@ namespace Presets
 	/** Accepts one portable folder name, never a path or Windows device name. */
 	bool IsPackId(std::string_view id);
 	/** Reads supported layers, reporting ignored baseline fields and unavailable capabilities. */
-	LookPack ReadLookPack(const std::filesystem::path& root, const std::string& id, const Json& schemas);
+	LookPack ReadLookPack(const std::filesystem::path& root, const std::string& id, const Json& schemas, const Json& interfaceSchema = Json::object());
 	/** Publishes a new pack only after all files are written; existing packs are never overwritten. */
-	bool WriteLookPack(const std::filesystem::path& root, const LookPack& pack, const Json& schemas, std::string& error);
+	bool WriteLookPack(const std::filesystem::path& root, const LookPack& pack, const Json& schemas, std::string& error, const Json& interfaceSchema = Json::object());
 }

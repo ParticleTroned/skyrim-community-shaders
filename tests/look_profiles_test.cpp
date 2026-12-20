@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <numeric>
+#include <source_location>
 #include <stdexcept>
 
 // The pack tests exercise document contents and publication; atomic writes have separate tests.
@@ -24,10 +25,10 @@ bool SettingsSerialization::WriteFileAtomic(const std::filesystem::path& path, c
 	return true;
 }
 using namespace Presets;
-void Require(bool value, const char* message)
+void Require(bool value, std::string message, const std::source_location location = std::source_location::current())
 {
 	if (!value)
-		throw std::runtime_error(message);
+		throw std::runtime_error(message + " at " + location.file_name() + ":" + std::to_string(location.line()));
 }
 void Save(const std::filesystem::path& path, const Json& value)
 {
@@ -192,6 +193,8 @@ void CheckPartialBaselines(const std::filesystem::path& root)
 }
 #include "look_profile_persistence_test.h"
 #include "modlist_profiles_test.h"
+#include "preset_restore_test.h"
+#include "visuals_export_test.h"
 
 void CheckWaterMigration(const std::filesystem::path& root)
 {
@@ -475,10 +478,12 @@ try {
 	auto current = schemas["Skylighting"];
 	auto selected = ReplaceAppearance("Skylighting", current, pack.baseline["Skylighting"]);
 	Require(selected["EnableSkylighting"] == true && selected["ProbeGridQuality"] == 2 && selected["MinDiffuseVisibility"] == .7f, "selection preserves performance");
-	const Json mixed = { { "profiles", Json::array({ Json{ { "brightness", 1.f }, { "ParallaxQuality", 3 }, { "advanced", true } } }) } };
-	const Json visual = { { "profiles", Json::array({ Json{ { "brightness", 2.f } } }) } };
+	const Json mixed = { { "profiles", Json::array({ Json{ { "brightness", 1.f }, { "ParallaxQuality", 3 }, { "advanced", false }, { "bloomAdvanced", true } } }) } };
+	const Json visual = { { "profiles", Json::array({ Json{ { "brightness", 2.f }, { "advanced", true } } }) } };
 	const auto layered = ReplaceAppearance("AdaptiveBrightness", mixed, visual);
-	Require(layered["profiles"][0]["ParallaxQuality"] == 3 && layered["profiles"][0]["advanced"] == true && layered["profiles"][0]["brightness"] == 2.f, "mixed appearance arrays preserve quality and local UI fields");
+	Require(layered["profiles"][0]["ParallaxQuality"] == 3 && layered["profiles"][0]["bloomAdvanced"] == true &&
+				layered["profiles"][0]["advanced"] == true && layered["profiles"][0]["brightness"] == 2.f,
+		"mixed appearance arrays apply lighting activation while preserving quality and omitted UI fields");
 	Json edits = Difference(Json{ { "x", .75f } }, Json{ { "x", .5f } });
 	Require(edits["x"] == .75f, "personal edits are relative to authored values");
 	Json personalState = Json::object();
@@ -509,6 +514,18 @@ try {
 	CopyFeatureProfileState(target, source, "Skylighting");
 	Require(target["Presets"]["csxProfiles"]["A"]["edits"]["Other"]["x"] == 1, "feature save preserves other unsaved edits");
 	Require(target["Presets"]["csxProfiles"]["A"]["edits"]["Skylighting"]["x"] == 2, "feature save accepts its profile edits");
+	auto interfaceSource = source;
+	interfaceSource["Presets"]["csxProfiles"]["A"]["interfaceEdits"] = {
+		{ "Performance Overlay", { { "TextSize", 1.5 } } }, { "Menu", { { "ScreenshotKey", 42 }, { "ToggleKey", 60 } } }
+	};
+	target["Presets"]["csxProfiles"]["A"]["interfaceEdits"]["Menu"] = { { "ScreenshotKey", 35 }, { "ToggleKey", 55 } };
+	CopyFeatureProfileState(target, interfaceSource, "PerformanceOverlay", "Performance Overlay");
+	Require(target["Presets"]["csxProfiles"]["A"]["interfaceEdits"]["Performance Overlay"]["TextSize"] == 1.5 &&
+				target["Presets"]["csxProfiles"]["A"]["interfaceEdits"]["Menu"]["ToggleKey"] == 55,
+		"Feature save uses serialized interface names and retains other pending preferences");
+	CopyFeatureProfileState(target, interfaceSource, "Screenshot");
+	Require(target["Presets"]["csxProfiles"]["A"]["interfaceEdits"]["Menu"] == Json{ { "ScreenshotKey", 42 }, { "ToggleKey", 55 } },
+		"Hosted screenshot controls keep their narrow interface save scope");
 	auto waterSource = source;
 	waterSource["Presets"]["csxProfiles"]["A"]["edits"]["UnifiedWater"] = { { "ShallowSurfaceDepthRangeUnits", 512 } };
 	waterSource["Presets"]["csxProfiles"]["A"]["manualEdits"]["UnifiedWater"] = { { "WaterTintStrength", .4 } };
@@ -523,12 +540,12 @@ try {
 				target["Presets"]["csxProfiles"]["A"]["manualEdits"]["WaterHorizon"]["HazeDegrees"] == 1.0,
 		"Visuals save accepts hosted horizon profile edits");
 	const Json horizonSettings{ { "Enabled", false }, { "HazeDegrees", 1.0 } };
-	Require(SelectDomain("WaterHorizon", horizonSettings, SettingsDomain::Appearance) == Json{ { "HazeDegrees", 1.0 } } &&
-				SelectDomain("WaterHorizon", horizonSettings, SettingsDomain::Performance) == Json{ { "Enabled", false } },
-		"Horizon haze belongs to appearance while its effect switch retains performance ownership");
-	Require(ReplaceAppearance("WaterHorizon", horizonSettings, Json{ { "HazeDegrees", 2.0 } }) ==
-				Json{ { "Enabled", false }, { "HazeDegrees", 2.0 } },
-		"Applying a Visuals profile cannot enable horizon rendering");
+	Require(SelectDomain("WaterHorizon", horizonSettings, SettingsDomain::Appearance) == horizonSettings &&
+				SelectDomain("WaterHorizon", horizonSettings, SettingsDomain::Performance).empty(),
+		"Horizon haze and its hosted effect switch belong to Visuals");
+	Require(ReplaceAppearance("WaterHorizon", horizonSettings, Json{ { "Enabled", true }, { "HazeDegrees", 2.0 } }) ==
+				Json{ { "Enabled", true }, { "HazeDegrees", 2.0 } },
+		"Applying a Visuals profile restores the authored horizon switch");
 	Require(FeatureSettingsScope::IncludesAppearance("AdaptiveBrightness", "WaterHorizon") &&
 				FeatureSettingsScope::IncludesAppearance("Visuals", "Water Horizon"),
 		"Visuals recognizes both serialized and internal horizon owners");
@@ -571,6 +588,12 @@ try {
 	TestProfilePersistence(root);
 	TestLegacyProfileMigration();
 	CheckWaterPagePersistence();
+	TestDetailedLightingModlistRoundTrip(root);
+	TestVisualsSerializationRoundTrip(root);
+	TestSerializedFeatureCoverage(root);
+	TestDynamicVisualSettings(root);
+	TestInterfaceFieldLifecycle(root);
+	TestEditableModlistProfiles(root);
 	TestModlistProfiles(root);
 	TestInheritedModlistFeatureSave(root);
 	TestRestoreNamedProfiles(root);

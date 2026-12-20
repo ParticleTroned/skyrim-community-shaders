@@ -11,12 +11,12 @@ namespace MenuUI
 	namespace
 	{
 		constexpr const char* importExportInstructions = R"(Import:
-- Compatible CSX settings JSON, including a full SettingsUser.json: extract Visuals, Interface & controls, or both.
+- Compatible CSX settings JSON: extract Visuals, Interface & controls, or both. Saved personal edits require their matching Presets folder beside the JSON; use Export mod folder for a complete transferable copy.
 - Visuals pack: choose its folder, preset.json or <folder-name>.json. Keep all companion files together.
-- Older Visuals / Adaptive Balance JSON: full or partial appearance profiles, including saved places. For these and Visuals packs, turn off Interface & controls.
+- Older Visuals / Adaptive Balance JSON: full or partial appearance profiles, including saved places. Turn off Interface & controls for these or packs that contain no interface preferences.
 - Exported mod folder or SettingsModlist.json: choose only the settings included in the package. Keep its Presets folder beside the JSON when visuals are included. Extract ZIP/7z archives first.
 - After Import settings, review the result. Save settings keeps it for future sessions.
-- Import different names to keep multiple presets. Click a tile to switch with its personal edits, or its restore icon to select the supplied values again. Restore CSX defaults is a separate action.
+- Import different names to keep multiple presets. Click a tile to switch with its personal edits. Its restore icon recovers supplied appearance, feature switches and any included interface preferences. Restore CSX defaults is a separate action.
 
 Contents:
 - Visuals: supported appearance across CSX, saved places, profile scene rules and visual feature switches. These switches can affect performance.
@@ -24,7 +24,7 @@ Contents:
 - Excluded: hardware selection, performance preset/tuning choices, shader compilation settings, diagnostic state, first-time setup and separate editor weather/form attachments.
 
 Export:
-- Choose Visuals, Interface & controls, or both, a destination and a new name. Export mod folder captures only those settings under <name>/SKSE/Plugins/CommunityShaders/: SettingsModlist.json plus Presets/<name>/ when Visuals is selected. It creates no full SettingsUser.json or ZIP.
+- Visuals and Interface & controls are selected by default. Choose a destination and a new name; deselect a domain to transfer only the other. Export mod folder captures only those settings under <name>/SKSE/Plugins/CommunityShaders/: SettingsModlist.json plus Presets/<name>/ when Visuals is selected. It creates no full SettingsUser.json or ZIP.
 - Open folder opens the export destination. Open <name>, then zip its SKSE folder. Install and enable the ZIP as a mod.
 - On startup, the winning SettingsModlist.json supplies defaults; packages are not combined. Personal settings take precedence.)";
 	}
@@ -74,7 +74,7 @@ Export:
 			auto& card = cards.emplace_back(item.id.c_str(), item.name.c_str(), item.detail.c_str(), item.help.c_str(), item.enabled);
 			if (!item.id.empty())
 				card.restoreTooltip = blocked ? blocked : !item.enabled ? item.help.c_str() :
-				                                                          "Restore supplied preset: select this preset and restore its supplied appearance values and scenes. Unspecified settings, other presets and performance tuning stay unchanged. Save settings to keep the restored values.";
+				                                                          "Restore supplied preset: select this preset and restore its supplied appearance, scenes, feature switches and included interface preferences. Save settings to keep the restored values.";
 		}
 		if (selected == -1)
 			PageNotice("Active profile is not listed. Refresh profiles.", NoticeKind::Unavailable);

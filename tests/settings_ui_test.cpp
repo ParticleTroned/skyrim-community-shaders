@@ -1775,6 +1775,7 @@ int main()
 
 		{
 			MenuUI::ProfileExchangeState exchange;
+			require(exchange.includeVisuals && exchange.includeInterface, "Visuals exchange includes appearance and interface by default");
 			exchange.name = "My shared profile";
 			exchange.source = std::filesystem::current_path() / "profile.json";
 			int imports = 0, exports = 0;

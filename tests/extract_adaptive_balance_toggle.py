@@ -59,6 +59,7 @@ def extract(root, output):
     (output / "adaptive_balance_weather_hook_under_test.h").write_text(
         function(weather_hook, "\t\tstatic void thunk("), encoding="utf-8")
     bodies = [
+        "struct WaterHorizonRenderer { " + between(read("WaterHorizonRenderer.h"), "\tstatic constexpr float MaxHazeDegrees", "\n") + " };\n",
         function(state, "void State::UpdateSkyShaderPermutation(").replace("State::", "globals::State::"),
         function(state, "void State::UpdateEffectShaderPermutation(").replace("State::", "globals::State::"),
         between(source, "AdaptiveBrightness::ProfileSettings AdaptiveBrightness::ProfileSettings::AdjustmentDefaults()", "namespace"),

@@ -1,3 +1,4 @@
+#include "LookProfileState.h"
 #include "LookProfiles.h"
 #include "ModlistSettings.h"
 
@@ -33,6 +34,30 @@ namespace Presets
 			}
 			return wrapped;
 		}
+		Json ReadVisualSwitches(const Json& document)
+		{
+			Json switches = Json::object();
+			for (auto* feature : Feature::GetFeatureList()) {
+				const auto name = feature->GetShortName();
+				const auto found = document.find(feature->GetName());
+				if (found == document.end() || !found->is_object() || !HasVisualFeatureSwitch(name))
+					continue;
+				for (const auto& [key, value] : found->items())
+					if (IsFeatureSwitchSetting(key)) {
+						if (!value.is_boolean() && !(value.is_number_integer() && (value == 0 || value == 1)))
+							throw std::runtime_error("Invalid visual feature switch: " + name);
+						switches[name] = value.is_boolean() ? value.get<bool>() : value == 1;
+					}
+				if (name == "NeuralRendering" && found->contains("rendering") && (*found)["rendering"].contains("neuralRenderingEnabled")) {
+					const auto& enabled = (*found)["rendering"]["neuralRenderingEnabled"];
+					if (!enabled.is_boolean())
+						throw std::runtime_error("Invalid Neural Rendering feature switch.");
+					switches[name] = enabled;
+				}
+			}
+			return switches;
+		}
+
 	}
 
 	std::filesystem::path LookProfiles::ExportPath()
@@ -50,6 +75,72 @@ namespace Presets
 			if (ModlistSettings::OwnsSection(feature->GetName()))
 				feature->SaveBaseSettings(values[feature->GetName()]);
 		return ModlistSettings::SelectInterface(values);
+	}
+
+	std::function<void()> LookProfiles::CaptureInterfaceRollback()
+	{
+		auto values = CaptureInterface();
+		values.erase("Menu");
+		return [values = std::move(values), menu = globals::menu->CaptureInterfaceRollback()] {
+			std::string error;
+			try {
+				ApplyInterface(values);
+			} catch (const std::exception& failure) {
+				error = failure.what();
+			}
+			try {
+				menu();
+			} catch (const std::exception& failure) {
+				error += "\n" + std::string(failure.what());
+			}
+			if (!error.empty())
+				throw std::runtime_error(error);
+		};
+	}
+
+	LookPack LookProfiles::ReadInstalledPack(const std::string& id, const Json& schemas) const
+	{
+		auto pack = ReadLookPack(RootPath(), id, schemas, CaptureInterface());
+		if (pack.interfaceSettings.empty() && id == modlistDefaults.value("visualProfile", std::string{}))
+			pack.interfaceSettings = modlistDefaults.value("interface", Json::object());
+		return pack;
+	}
+
+	void LookProfiles::StoreSelectionEdits(Json& state, const Json& current, const Json& preferences, const Json& interior) const
+	{
+		const auto id = ActiveId();
+		StoreProfileEdits(state, id, Appearance(current), activeBase, interior);
+		if (selected.empty())
+			return;
+		auto& personal = state["csxProfiles"][id];
+		auto owned = selected.front().interfaceSettings;
+		RefreshOwnedValues(owned, preferences);
+		personal["interfaceEdits"] = Difference(owned, selected.front().interfaceSettings);
+		auto& switches = personal["featureSwitches"];
+		switches = Json::object();
+		for (auto* feature : Feature::GetFeatureList()) {
+			const auto name = feature->GetShortName();
+			if (feature->loaded && selected.front().featureSwitches.contains(name) &&
+				feature->IsPerformanceToggleEnabled() != selected.front().featureSwitches.at(name))
+				switches[name] = feature->IsPerformanceToggleEnabled();
+		}
+	}
+
+	Json LookProfiles::PresetInterface(const LookPack& pack, const Json& personal, const Json& userSettings)
+	{
+		if (pack.interfaceSettings.empty())
+			return Json::object();
+		auto preferences = pack.interfaceSettings;
+		const auto edits = personal.value("interfaceEdits", Json::object());
+		const auto schema = CaptureInterface();
+		std::string error;
+		if (!ModlistSettings::ValidateInterface(edits, schema, error))
+			throw std::runtime_error(error);
+		Overlay(preferences, edits);
+		Overlay(preferences, ModlistSettings::SelectInterface(userSettings));
+		if (!ModlistSettings::ValidateInterface(preferences, schema, error))
+			throw std::runtime_error(error);
+		return preferences;
 	}
 
 	void LookProfiles::ApplyInterface(const Json& preferences)
@@ -94,11 +185,11 @@ namespace Presets
 		}
 	}
 
-	void LookProfiles::ApplyModlistSwitches(const LookPack& pack, const Json& userSettings, Json& candidate)
+	void LookProfiles::ApplyModlistSwitches(const Json& switches, const Json& userSettings, Json& candidate)
 	{
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
-			if (!feature->loaded || !pack.featureSwitches.contains(name))
+			if (!feature->loaded || !switches.contains(name))
 				continue;
 			const auto personal = userSettings.value(feature->GetName(), Json::object());
 			bool explicitSwitch = false;
@@ -109,7 +200,7 @@ namespace Presets
 				}
 			if (explicitSwitch)
 				continue;
-			const bool enabled = pack.featureSwitches[name];
+			const bool enabled = switches[name];
 			if (feature->IsPerformanceToggleEnabled() != enabled) {
 				if (!feature->SupportsPerformanceProfileToggle())
 					throw std::runtime_error("Modlist feature switch is unavailable: " + name);
@@ -149,15 +240,14 @@ namespace Presets
 			const auto settingsFolder = staging / "SKSE" / "Plugins" / "CommunityShaders";
 			std::filesystem::create_directories(settingsFolder);
 			Json document{ { "format", "CSX.ModlistSettings" }, { "version", 1 } };
+			const auto preferences = includeInterface ? ModlistSettings::PortableInterface(CaptureInterface()) : Json::object();
 			if (visuals) {
-				if (!Export(id, error, settingsFolder / "Presets"))
+				if (!ExportPack(id, error, settingsFolder / "Presets", preferences))
 					throw std::runtime_error(error);
 				document["visualProfile"] = id;
 			}
 			if (includeInterface) {
-				document["interface"] = CaptureInterface();
-				// Embed the active theme so the recipient needs no separately installed theme preset.
-				document["interface"]["Menu"]["SelectedThemePreset"] = "";
+				document["interface"] = preferences;
 			}
 			if (!SettingsSerialization::WriteFileAtomic(settingsFolder / ModlistSettings::FileName, document, error))
 				throw std::runtime_error(error);
@@ -183,86 +273,78 @@ namespace Presets
 			return false;
 		}
 		Json beforeInterface;
-		std::function<void()> restoreMenu;
+		std::function<void()> restoreInterface;
 		bool interfaceTouched = false;
 		try {
 			if (includeInterface)
-				restoreMenu = globals::menu->CaptureInterfaceRollback();
+				restoreInterface = CaptureInterfaceRollback();
 			beforeInterface = CaptureInterface();
 			if (!visuals && !includeInterface)
 				throw std::runtime_error("Choose visuals, interface and controls, or both.");
 			if (visuals && !IsPackId(id))
 				throw std::runtime_error("Use a valid visual profile name.");
 			auto path = source;
-			if (!std::filesystem::is_directory(path) && (path.filename() == "preset.json" || path.stem() == path.parent_path().filename())) {
-				if (includeInterface)
-					throw std::runtime_error("This Visuals profile has no interface settings. Deselect Interface & controls.");
-				return Import(path, id, error);
-			}
-			if (std::filesystem::is_directory(path)) {
-				if (std::filesystem::exists(path / "preset.json") || std::filesystem::exists(path / (path.filename().native() + std::filesystem::path(".json").native()))) {
-					if (includeInterface)
-						throw std::runtime_error("This Visuals profile has no interface settings. Deselect Interface & controls.");
-					return Import(path, id, error);
-				}
-				if (!std::filesystem::exists(path / ModlistSettings::FileName))
-					path /= "SKSE/Plugins/CommunityShaders";
-				path /= ModlistSettings::FileName;
-			}
-			auto document = ReadProfileDocument(path, true);
+			const bool directory = std::filesystem::is_directory(path);
+			std::filesystem::path packFolder;
+			if (!directory && (path.filename() == "preset.json" || path.stem() == path.parent_path().filename()))
+				packFolder = path.parent_path();
+			else if (directory && (std::filesystem::exists(path / "preset.json") || std::filesystem::exists(path / (path.filename().native() + std::filesystem::path(".json").native()))))
+				packFolder = path;
 			Json preferences = Json::object();
 			LookPack pack;
-			if (document.is_object() && document.value("format", Json{}) == "CSX.ModlistSettings") {
-				document = ModlistSettings::Read(path, beforeInterface);
+			if (!packFolder.empty()) {
+				pack = ReadLookPack(packFolder.parent_path(), Util::PathToUtf8(packFolder.filename()), Schemas(), beforeInterface);
 				if (includeInterface)
-					preferences = document.value("interface", Json::object());
-				if (visuals) {
-					const auto profile = document.value("visualProfile", std::string{});
-					if (profile.empty())
-						throw std::runtime_error("This package has no visuals. Deselect Visuals.");
-					pack = ReadLookPack(path.parent_path() / "Presets", profile, Schemas());
-				}
+					preferences = pack.interfaceSettings;
 			} else {
-				// Standalone legacy profiles use their established scoped/place migrations.
-				if (IsStandaloneLegacyVisuals(document)) {
-					if (includeInterface)
-						throw std::runtime_error("This Visuals profile has no interface settings. Deselect Interface & controls.");
-					return Import(source, id, error);
+				if (directory) {
+					if (!std::filesystem::exists(path / ModlistSettings::FileName))
+						path /= "SKSE/Plugins/CommunityShaders";
+					path /= ModlistSettings::FileName;
 				}
-				const auto compatibility = PresetCompatibility::Evaluate(document, Plugin::VERSION_LABEL);
-				if (!compatibility.ShouldApply())
-					throw std::runtime_error(compatibility.message);
-				if (!SettingsMigrations::PrepareUserSettingsLayer(document, error))
-					throw std::runtime_error(error);
-				if (includeInterface)
-					preferences = ModlistSettings::SelectInterface(document);
-				if (visuals) {
-					for (auto* feature : Feature::GetFeatureList()) {
-						const auto name = feature->GetShortName();
-						const auto found = document.find(feature->GetName());
-						if (found == document.end() || !found->is_object() || !HasVisualFeatureSwitch(name))
-							continue;
-						for (const auto& [key, value] : found->items())
-							if (IsFeatureSwitchSetting(key)) {
-								if (!value.is_boolean() && !(value.is_number_integer() && (value == 0 || value == 1)))
-									throw std::runtime_error("Invalid visual feature switch: " + name);
-								pack.featureSwitches[name] = value.is_boolean() ? value.get<bool>() : value == 1;
-							}
-						if (name == "NeuralRendering" && found->contains("rendering") && (*found)["rendering"].contains("neuralRenderingEnabled")) {
-							const auto& enabled = (*found)["rendering"]["neuralRenderingEnabled"];
-							if (!enabled.is_boolean())
-								throw std::runtime_error("Invalid Neural Rendering feature switch.");
-							pack.featureSwitches[name] = enabled;
-						}
+				auto document = ReadProfileDocument(path, true);
+				if (document.is_object() && document.value("format", Json{}) == "CSX.ModlistSettings") {
+					document = ModlistSettings::Read(path, beforeInterface);
+					if (includeInterface)
+						preferences = document.value("interface", Json::object());
+					if (visuals) {
+						const auto profile = document.value("visualProfile", std::string{});
+						if (profile.empty())
+							throw std::runtime_error("This package has no visuals. Deselect Visuals.");
+						pack = ReadLookPack(path.parent_path() / "Presets", profile, Schemas(), beforeInterface);
 					}
-					if (auto appearance = document.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data()); appearance != document.end())
-						*appearance = globals::features::adaptiveBrightness.MigrateProfileSettings(*appearance);
-					pack.baseline = DocumentAppearance(document);
-					if (pack.baseline.empty())
-						throw std::runtime_error("No supported visual settings were found in this source.");
-					for (const auto* name : { "ExtendedMaterials", "VolumetricLighting", "LightLimitFix" })
-						if (pack.baseline.contains(name))
-							pack.compositeFeatures.push_back(name);
+				} else {
+					// Standalone legacy profiles use their established scoped/place migrations.
+					if (IsStandaloneLegacyVisuals(document)) {
+						if (includeInterface)
+							throw std::runtime_error("This Visuals profile has no interface settings. Deselect Interface & controls.");
+						return Import(source, id, error);
+					}
+					const auto compatibility = PresetCompatibility::Evaluate(document, Plugin::VERSION_LABEL);
+					if (!compatibility.ShouldApply())
+						throw std::runtime_error(compatibility.message);
+					if (!SettingsMigrations::PrepareUserSettingsLayer(document, error))
+						throw std::runtime_error(error);
+					const auto switches = visuals ? ReadVisualSwitches(document) : Json::object();
+					// Legacy normalization fills defaults, which must not replace a saved delta's inherited values.
+					if (!document.value("Presets", Json::object()).contains("csxLookSchema"))
+						if (auto appearance = document.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data()); appearance != document.end())
+							*appearance = globals::features::adaptiveBrightness.MigrateProfileSettings(*appearance);
+					pack = ReadSavedSettings(document, path);
+					if (includeInterface) {
+						preferences = pack.interfaceSettings;
+						Overlay(preferences, ModlistSettings::SelectInterface(document));
+						preferences = ModlistSettings::PortableInterface(std::move(preferences));
+					}
+					if (visuals) {
+						Overlay(pack.featureSwitches, switches);
+						if (pack.baseline.empty())
+							throw std::runtime_error("No supported visual settings were found in this source.");
+						pack.compositeFeatures = Json::array();
+						for (const auto* name : { "ExtendedMaterials", "VolumetricLighting", "LightLimitFix" })
+							if (pack.baseline.contains(name))
+								pack.compositeFeatures.push_back(name);
+					}
 				}
 			}
 			if (includeInterface && preferences.empty())
@@ -270,6 +352,7 @@ namespace Presets
 			if (!ModlistSettings::ValidateInterface(preferences, beforeInterface, error))
 				throw std::runtime_error(error);
 			if (visuals) {
+				pack.interfaceSettings = preferences;
 				if (!pack.IsCompatible())
 					throw std::runtime_error(pack.CompatibilityDetails());
 				if (pack.manifest.empty())
@@ -277,7 +360,7 @@ namespace Presets
 			}
 			if (!globals::menu->PrepareSettingsMutation())
 				throw std::runtime_error("Could not preserve saved settings before import.");
-			if (includeInterface) {
+			if (includeInterface && !visuals) {
 				interfaceTouched = true;
 				ApplyInterface(preferences);
 			}
@@ -288,16 +371,10 @@ namespace Presets
 		} catch (const std::exception& failure) {
 			error = failure.what();
 			if (interfaceTouched) {
-				beforeInterface.erase("Menu");
 				try {
-					ApplyInterface(beforeInterface);
+					restoreInterface();
 				} catch (const std::exception& rollback) {
 					error += "\nInterface rollback failed: " + std::string(rollback.what());
-				}
-				try {
-					restoreMenu();
-				} catch (const std::exception& rollback) {
-					error += "\nMenu rollback failed: " + std::string(rollback.what());
 				}
 			}
 			return false;

@@ -2247,6 +2247,8 @@ if(BUILD_CONTROLLER_TESTS)
             src/Menu/PerformanceResultsCharts.cpp
             src/PresetCompatibility.cpp
             src/Presets/SettingsDomains.cpp
+            src/Features/SeasonalWeatherConfig.cpp
+            src/Features/SnowCover/Config.cpp
     )
     target_include_directories(settings_ui_test PRIVATE "${_settings_ui_dir}")
     find_package(fmt CONFIG REQUIRED)
@@ -2343,6 +2345,8 @@ if(BUILD_CONTROLLER_TESTS)
             src/Presets/LookScenes.cpp
             src/Presets/SceneNumericRanges.cpp
             src/Presets/SettingsDomains.cpp
+            src/Features/SeasonalWeatherConfig.cpp
+            src/Features/SnowCover/Config.cpp
             "${CSX_SCENE_NUMERIC_RANGES}"
     )
     target_link_libraries(
@@ -2375,6 +2379,8 @@ if(BUILD_CONTROLLER_TESTS)
             src/Presets/SceneNumericRanges.cpp
             "${CSX_SCENE_NUMERIC_RANGES}"
             src/Presets/SettingsDomains.cpp
+            src/Features/SeasonalWeatherConfig.cpp
+            src/Features/SnowCover/Config.cpp
     )
     target_include_directories(
         look_scene_runtime_test
@@ -2424,6 +2430,7 @@ if(BUILD_CONTROLLER_TESTS)
     set(_look_profiles_test
         "${CMAKE_CURRENT_BINARY_DIR}/look_profiles_under_test.h"
     )
+    file(GLOB _visuals_serializers CONFIGURE_DEPENDS "src/Features/*.cpp")
     add_custom_command(
         OUTPUT "${_look_profiles_test}"
         COMMAND
@@ -2433,9 +2440,17 @@ if(BUILD_CONTROLLER_TESTS)
         DEPENDS
             src/Presets/LookProfiles.cpp
             src/Presets/ModlistProfiles.cpp
+            src/Features/AdaptiveBrightness.cpp
+            src/Features/AdaptiveBrightness.h
             src/SettingsMigrations.cpp
             src/Features/Bloom.cpp
             tests/extract_look_profiles.cmake
+            tests/extract_visuals_export.cmake
+            src/Menu.cpp
+            src/TruePBR.cpp
+            src/Features/DetailMapsConfig.h
+            src/Features/Upscaling/NeuralRendering/CharacterSettingsJson.h
+            ${_visuals_serializers}
         VERBATIM
     )
     target_sources(
@@ -2443,6 +2458,8 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE
             "${_look_profiles_test}"
             src/Presets/SettingsDomains.cpp
+            src/Features/SeasonalWeatherConfig.cpp
+            src/Features/SnowCover/Config.cpp
             src/Presets/LookScenes.cpp
             src/Presets/SceneNumericRanges.cpp
             "${CSX_SCENE_NUMERIC_RANGES}"
@@ -2489,6 +2506,8 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE
             src/Utils/HardwareClassification.cpp
             src/Presets/SettingsDomains.cpp
+            src/Features/SeasonalWeatherConfig.cpp
+            src/Features/SnowCover/Config.cpp
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"
@@ -2942,6 +2961,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Features/AdaptiveBrightness.cpp
             src/Features/AdaptiveBrightness.h
             src/Features/LinearLighting.h
+            src/Features/WaterHorizonRenderer.h
             src/Features/Bloom.cpp
             src/Features/WaterAppearance.cpp
             src/MenuDevBenchBridge.cpp

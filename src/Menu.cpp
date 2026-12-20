@@ -657,7 +657,7 @@ void Menu::AcceptCurrentFeatureSettingsAsClean(const std::string& a_featureSetti
 	FeatureSettingsScope::Copy(settingsDirtyBaseline, currentSettings, a_featureSettingsName);
 	for (auto* feature : Feature::GetFeatureList())
 		if (feature->GetName() == a_featureSettingsName)
-			Presets::CopyFeatureProfileState(settingsDirtyBaseline, currentSettings, feature->GetShortName());
+			Presets::CopyFeatureProfileState(settingsDirtyBaseline, currentSettings, feature->GetShortName(), feature->GetName());
 	if (a_featureSettingsName == "Performance Overlay")
 		pendingUIPreferences.erase(a_featureSettingsName);
 	UpdateDirtySettingsSections(currentSettings);

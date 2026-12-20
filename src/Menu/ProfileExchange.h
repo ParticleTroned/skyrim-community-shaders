@@ -12,7 +12,7 @@ namespace MenuUI
 		std::string nameDraft;
 		std::string folderError;
 		bool upperCase = false;
-		bool includeVisuals = true, includeInterface = false;
+		bool includeVisuals = true, includeInterface = true;
 		std::filesystem::path source;
 		AdaptiveBalancePresets::ExportFolder importPicker, exportPicker;
 	};

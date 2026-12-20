@@ -1,5 +1,6 @@
 #include "LookPack.h"
 #include "LookScenes.h"
+#include "ModlistSettings.h"
 
 #include "BaselineCompatibility.h"
 #include "Features/UnifiedWaterSettingsMigration.h"
@@ -177,15 +178,15 @@ namespace Presets
 					pack.errors.push_back(feature + ": " + error);
 					continue;
 				}
-				const auto normalize = [&](auto&& self, Json& value, const Json& prototype) -> void {
+				const auto normalize = [&](auto&& self, Json& value, const Json& prototype, const std::string& path) -> void {
 					if (prototype.is_number_float() && value.is_number_integer())
 						value = value.get<double>();
 					else if (value.is_object())
-						for (auto& [key, child] : value.items()) self(self, child, prototype.at(key));
+						for (auto& [key, child] : value.items()) self(self, child, IsDynamicSettingsMap(path) ? Json(0.0) : prototype.at(key), path + "/" + key);
 					else if (value.is_array())
-						for (size_t i = 0; i < value.size(); ++i) self(self, value[i], prototype[std::min(i, prototype.size() - 1)]);
+						for (size_t i = 0; i < value.size(); ++i) self(self, value[i], prototype[std::min(i, prototype.size() - 1)], path + "/*");
 				};
-				normalize(normalize, values, schemas.at(feature));
+				normalize(normalize, values, schemas.at(feature), "/" + feature);
 
 				auto appearance = SelectDomain(feature, values, SettingsDomain::Appearance);
 				const bool scene = context != "Baseline";
@@ -197,6 +198,8 @@ namespace Presets
 						if (path.empty() || value.is_null())
 							continue;
 						const bool rebuild = feature == "VolumetricLighting" || feature == "TerrainVariation" || feature == "Upscaling" || feature == "NeuralRendering" ||
+						                     feature == "TerrainTessellation" || feature == "SeasonalWeather" || feature == "VR" ||
+						                     (feature == "SnowCover" && (path.starts_with("/Global/") || path.starts_with("/Regions/"))) ||
 						                     (feature == "ScreenSpaceGI" && (path == "/EnableGI" || path == "/EnableExperimentalSpecularGI")) ||
 						                     (feature == "ImageBasedLighting" && (path == "/DisableInWorldMap" || path == "/DisableInLoadingScreen")) ||
 						                     (feature == "AdaptiveBrightness" && path.starts_with("/locationOverrides"));
@@ -269,7 +272,7 @@ namespace Presets
 		return true;
 	}
 
-	static LookPack ReadPackFolder(const std::filesystem::path& folder, const std::string& id, const Json& schemas)
+	static LookPack ReadPackFolder(const std::filesystem::path& folder, const std::string& id, const Json& schemas, const Json& interfaceSchema)
 	{
 		LookPack pack;
 		pack.id = id;
@@ -384,6 +387,12 @@ namespace Presets
 			if (const auto extension = pack.manifest.find("csx"); extension != pack.manifest.end()) {
 				if (!extension->is_object() || extension->value("lookSchema", 1) != 1)
 					throw std::runtime_error("Unsupported CSX Look schema");
+				if (extension->contains("interface")) {
+					std::string error;
+					if (!ModlistSettings::ValidateInterface(extension->at("interface"), interfaceSchema, error))
+						throw std::runtime_error(error);
+					pack.interfaceSettings = ModlistSettings::PortableInterface(extension->at("interface"));
+				}
 				if (extension->contains("featureSwitches")) {
 					const auto& switches = extension->at("featureSwitches");
 					if (!switches.is_object() || switches.size() > 256)
@@ -448,21 +457,21 @@ namespace Presets
 		return pack;
 	}
 
-	LookPack ReadLookPack(const std::filesystem::path& root, const std::string& id, const Json& schemas)
+	LookPack ReadLookPack(const std::filesystem::path& root, const std::string& id, const Json& schemas, const Json& interfaceSchema)
 	{
 		LookPack pack;
 		pack.id = id;
 		try {
 			if (!IsPackId(id) || !Util::IsPathWithinDirectory(root, root / Util::PathFromUtf8(id)))
 				throw std::runtime_error("Invalid preset folder");
-			return ReadPackFolder(root / Util::PathFromUtf8(id), id, schemas);
+			return ReadPackFolder(root / Util::PathFromUtf8(id), id, schemas, interfaceSchema);
 		} catch (const std::exception& error) {
 			pack.errors.push_back(error.what());
 		}
 		return pack;
 	}
 
-	bool WriteLookPack(const std::filesystem::path& root, const LookPack& pack, const Json& schemas, std::string& error)
+	bool WriteLookPack(const std::filesystem::path& root, const LookPack& pack, const Json& schemas, std::string& error, const Json& interfaceSchema)
 	{
 		std::filesystem::path staging;
 		try {
@@ -485,6 +494,10 @@ namespace Presets
 			manifest["name"] = pack.id;
 			manifest["type"] = pack.scenes.empty() && pack.interior.empty() ? "Baseline" : "CS";
 			manifest["csx"]["lookSchema"] = 1;
+			if (pack.interfaceSettings.empty())
+				manifest["csx"].erase("interface");
+			else
+				manifest["csx"]["interface"] = ModlistSettings::PortableInterface(pack.interfaceSettings);
 			if (pack.featureSwitches.empty())
 				manifest["csx"].erase("featureSwitches");
 			else
@@ -581,7 +594,7 @@ namespace Presets
 			for (const auto& feature : required) manifest["requiredFeatures"].push_back(feature);
 			if (!SettingsSerialization::WriteFileAtomic(staging / Util::PathFromUtf8(pack.id + ".json"), manifest, error))
 				throw std::runtime_error(error);
-			const auto verified = ReadPackFolder(staging, pack.id, schemas);
+			const auto verified = ReadPackFolder(staging, pack.id, schemas, interfaceSchema);
 			if (!verified.IsCompatible())
 				throw std::runtime_error("Export is not importable: " + verified.CompatibilityDetails());
 			std::filesystem::rename(staging, destination);

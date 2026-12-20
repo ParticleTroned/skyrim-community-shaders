@@ -20,6 +20,10 @@ namespace Presets
 	};
 	/** Limits profile snapshots to reviewed feature serializers. */
 	bool HasProfileSettings(std::string_view feature);
+	/** Supplies native shapes for dynamic settings even when the recipient has no saved entries. */
+	Json CompleteSettingsSchema(std::string_view feature, Json captured);
+	/** Model identities have a native validator instead of a fixed snapshot key set. */
+	bool IsDynamicSettingsMap(std::string_view path);
 	/** Features whose runtime master switch represents a visual effect. */
 	bool HasVisualFeatureSwitch(std::string_view feature);
 	/** Serialized master switches shared by domain selection and visual ownership protection. */
@@ -29,11 +33,11 @@ namespace Presets
 	SettingsDomain Classify(std::string_view feature, std::string_view path);
 	/** Selects one ownership domain without changing the feature's serialization format. */
 	Json SelectDomain(std::string_view feature, const Json& settings, SettingsDomain domain);
-	/** Replaces appearance, preserving quality controls in context and location arrays. */
+	/** Replaces appearance, retaining quality/local controls and legacy omitted Visuals flags. */
 	Json ReplaceAppearance(std::string_view feature, const Json& current, const Json& appearance);
 	/** Keeps local/quality settings and appearance edits; mixed arrays remain atomic user values. */
 	Json PersonalSettings(std::string_view feature, const Json& current, const Json& baseline);
-	/** Recursive object overlay; arrays are complete authored values. */
+	/** Recursive object overlay; arrays and mesh correction maps are complete authored values. */
 	void Overlay(Json& target, const Json& patch);
 	/** Returns only edits relative to a baseline, treating arrays as complete values. */
 	Json Difference(const Json& current, const Json& baseline);

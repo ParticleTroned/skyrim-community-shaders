@@ -18,7 +18,7 @@ namespace Presets::BaselineCompatibility
 			std::string error;
 			if (known == schema.end()) {
 				error = "Unrecognized setting: " + childPath;
-			} else if (it->is_object() && known->is_object()) {
+			} else if (it->is_object() && known->is_object() && !IsDynamicSettingsMap(childPath)) {
 				auto nested = PruneUnsupportedSettings(*known, it.value(), ignored, childPath);
 				if (!nested.empty()) {
 					removed[it.key()] = std::move(nested);

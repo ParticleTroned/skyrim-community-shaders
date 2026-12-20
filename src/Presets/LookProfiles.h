@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LookPack.h"
+#include <functional>
 
 struct Feature;
 
@@ -40,14 +41,14 @@ namespace Presets
 		void OnDefaultsRestored();
 		/** Inspects installed packs without applying them. */
 		Json Inspect();
-		/** Selects one Look and restores its personal appearance edits. */
+		/** Selects one Look with its personal appearance, feature-switch and interface edits. */
 		bool Select(const std::string& id, std::string& error, bool resetEdits = false);
 		/** Returns to installed appearance and its saved personal edits. */
 		bool Clear(std::string& error);
 		/** Exports authored appearance and scene rules as a new upstream-shaped pack. */
 		bool Export(const std::string& id, std::string& error, const std::filesystem::path& folder = {});
 		/** Writes an installable mod folder with independently optional visuals and interface defaults. */
-		bool ExportModlist(const std::string& id, std::string& error, const std::filesystem::path& folder = {}, bool visuals = true, bool includeInterface = false);
+		bool ExportModlist(const std::string& id, std::string& error, const std::filesystem::path& folder = {}, bool visuals = true, bool includeInterface = true);
 		/** Imports selected domains from a mod folder, descriptor, or original user settings JSON. */
 		bool ImportModlist(const std::filesystem::path& source, const std::string& id, std::string& error, bool visuals = true, bool includeInterface = false);
 		/** Reads the winning installed descriptor before user settings are overlaid. */
@@ -58,7 +59,7 @@ namespace Presets
 		static std::filesystem::path ExportPath();
 		/** Imports a pack folder or a legacy Visuals file, preserving the source. */
 		bool Import(const std::filesystem::path& source, const std::string& id, std::string& error);
-		/** Selects and restores a supplied profile; an empty ID restores the active one. Other profiles keep their edits. */
+		/** Restores supplied appearance, switches and optional interface; an empty ID targets the active profile. */
 		bool Restore(std::string& error, const std::string& id = {});
 		/** Shared UI/API availability, including saves, comparisons and rejected full presets. */
 		const char* MutationBlockReason() const;
@@ -83,11 +84,17 @@ namespace Presets
 		Json DocumentAppearance(const Json& settings) const;
 		void PreparePersonalSettings(Json& settings, Feature* onlyFeature) const;
 		Json BuildBase(const std::vector<LookPack>& packs) const;
+		LookPack ReadInstalledPack(const std::string& id, const Json& schemas) const;
+		LookPack ReadSavedSettings(const Json& document, const std::filesystem::path& source) const;
+		void StoreSelectionEdits(Json& state, const Json& current, const Json& preferences, const Json& interior) const;
+		static Json PresetInterface(const LookPack& pack, const Json& personal, const Json& userSettings = Json::object());
 		bool Change(const std::vector<LookPack>& packs, bool resetEdits, std::string& error);
+		bool ExportPack(const std::string& id, std::string& error, const std::filesystem::path& folder, const Json& preferences);
 		bool InstallAndSelect(LookPack pack, const std::string& id, std::string& error);
 		static Json CaptureInterface();
+		static std::function<void()> CaptureInterfaceRollback();
 		static void ApplyInterface(const Json& preferences);
-		void ApplyModlistSwitches(const LookPack& pack, const Json& userSettings, Json& candidate);
+		void ApplyModlistSwitches(const Json& switches, const Json& userSettings, Json& candidate);
 		Json modlistDefaults = Json::object();
 		Json interfaceBaseline = Json::object();
 		bool followsModlist = false;

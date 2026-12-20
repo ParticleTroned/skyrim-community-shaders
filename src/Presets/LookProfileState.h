@@ -34,8 +34,12 @@ namespace Presets
 	{
 		if (owned.is_object() && current.is_object()) {
 			for (auto& [key, value] : owned.items())
-				if (const auto found = current.find(key); found != current.end())
-					RefreshOwnedValues(value, *found);
+				if (const auto found = current.find(key); found != current.end()) {
+					if (key == "modelOffsets")
+						value = *found;
+					else
+						RefreshOwnedValues(value, *found);
+				}
 		} else if (!current.is_null())
 			owned = current;
 	}
@@ -70,18 +74,22 @@ namespace Presets
 	{
 		auto result = InteriorEditsForDomain(current, false);
 		std::map<std::pair<std::string, std::string>, size_t> indices;
+		std::map<std::pair<std::string, std::string>, const Json*> previous;
+		for (const auto& entry : current)
+			previous.emplace(std::pair{ entry.at("feature").get<std::string>(), entry.at("setting").get<std::string>() }, &entry.at("value"));
 		for (size_t i = 0; i < result.size(); ++i)
 			indices.emplace(std::pair{ result[i].at("feature").get<std::string>(), result[i].at("setting").get<std::string>() }, i);
 		for (const auto& entry : InteriorEditsForDomain(profile, true)) {
 			const auto key = std::pair{ entry.at("feature").get<std::string>(), entry.at("setting").get<std::string>() };
+			auto replacement = entry;
+			if (const auto old = previous.find(key); old != previous.end())
+				replacement["value"] = ReplaceAppearance(key.first, Json{ { key.second, *old->second } }, Json{ { key.second, entry["value"] } }).at(key.second);
 			if (const auto found = indices.find(key); found != indices.end()) {
 				// A shared entry's pause state also owns its performance fields.
 				auto& existing = result[found->second];
-				Json values{ { key.second, existing["value"] } };
-				OverlayScene(values, Json{ { key.second, entry["value"] } });
-				existing["value"] = values.at(key.second);
+				existing["value"] = std::move(replacement["value"]);
 			} else
-				result.push_back(entry);
+				result.push_back(std::move(replacement));
 		}
 		return result;
 	}
@@ -148,12 +156,17 @@ namespace Presets
 			saved["manualEdits"][feature] = manual[feature];
 		else
 			saved["manualEdits"].erase(feature);
+		const auto switches = personal.value("featureSwitches", Json::object());
+		if (switches.contains(feature))
+			saved["featureSwitches"][feature] = switches.at(feature);
+		else if (saved.contains("featureSwitches"))
+			saved["featureSwitches"].erase(feature);
 		CopyFeatureInteriorEdits(saved["interior"], personal.value("interior", Json::array()), feature);
 		CopyFeatureInteriorEdits(destination["csxInteriorEdits"], origin.value("csxInteriorEdits", Json::array()), feature);
 	}
 
 	/** Copies appearance metadata owned by a page, including its hosted controls. */
-	inline void CopyFeatureProfileState(Json& target, const Json& source, const std::string& feature)
+	inline void CopyFeatureProfileState(Json& target, const Json& source, const std::string& feature, const std::string& section = {})
 	{
 		if (FeatureSettingsScope::IncludesAppearance(feature, feature))
 			CopyFeatureProfileStateSection(target, source, feature);
@@ -161,5 +174,19 @@ namespace Presets
 			CopyFeatureProfileStateSection(target, source, "UnifiedWater");
 		if (FeatureSettingsScope::IsWaterHorizonScope(feature, "WaterHorizon"))
 			CopyFeatureProfileStateSection(target, source, "WaterHorizon");
+		if (source.contains("Presets") && target.contains("Presets")) {
+			const auto id = source["Presets"].value("activePackId", std::string{});
+			if (id != target["Presets"].value("activePackId", std::string{}))
+				return;
+			const auto name = section.empty() ? feature : section;
+			const auto edits = source["Presets"].value("csxProfiles", Json::object()).value(id, Json::object()).value("interfaceEdits", Json::object());
+			auto& saved = target["Presets"]["csxProfiles"][id];
+			auto preferences = saved.value("interfaceEdits", Json::object());
+			FeatureSettingsScope::Copy(preferences, edits, name);
+			if (preferences.empty())
+				saved.erase("interfaceEdits");
+			else
+				saved["interfaceEdits"] = std::move(preferences);
+		}
 	}
 }

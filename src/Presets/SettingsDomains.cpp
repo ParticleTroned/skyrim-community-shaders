@@ -1,4 +1,7 @@
 #include "SettingsDomains.h"
+#include "Features/GrassPlacementSettings.h"
+#include "Features/SeasonalWeatherConfig.h"
+#include "Features/SnowCover/Config.h"
 #include "LocationSkyLighting.h"
 
 #include <algorithm>
@@ -7,6 +10,7 @@
 #include <initializer_list>
 #include <map>
 #include <set>
+#include <stdexcept>
 
 namespace Presets
 {
@@ -20,7 +24,11 @@ namespace Presets
 			{ "HairSpecular", { "Enabled", "HairGlossiness", "SpecularMult", "DiffuseMult", "EnableTangentShift", "PrimaryTangentShift", "SecondaryTangentShift", "HairSaturation", "SpecularIndirectMult", "DiffuseIndirectMult", "BaseColorMult", "Transmission", "EnableSelfShadow", "SelfShadowStrength", "SelfShadowExponent", "SelfShadowScale", "HairMode" } },
 			{ "CloudShadows", { "Enabled", "Opacity" } },
 			{ "FoliageLighting", { "EnableFoliageScattering", "EnableFoliageAmbientBoost", "EnableFoliageAmbientFlip", "FoliageAmbientAmount", "EnableGrassScattering" } },
-			{ "GrassLighting", { "Glossiness", "SpecularStrength", "SubsurfaceScatteringAmount", "OverrideComplexGrassSettings", "BasicGrassBrightness", "EnableWrappedLighting", "ComplexGrassThreshold", "Enabled" } },
+			{ "GrassLighting", { "Glossiness", "SpecularStrength", "SubsurfaceScatteringAmount", "OverrideComplexGrassSettings", "BasicGrassBrightness", "EnableWrappedLighting", "ComplexGrassThreshold", "Enabled", "EnableNewLightingModel", "PBRWrappedLightingAmount", "SubsurfaceBalance", "CanopyOcclusion", "ClumpShading" } },
+			{ "TruePBR", { "Enabled", "GrassEnabled", "VertexAOStrength" } },
+			{ "TerrainTessellation", { "Enabled", "SharedBorders", "MaterialDisplacement", "FadeFraction", "Strength", "RiseLimit", "SurfaceNormals", "Curvature", "SmoothingRadius", "SmoothingAmount", "DecalMode" } },
+			{ "SeasonalWeather", { "Enabled", "SkipGlobalControlledRegions", "MonthlyWeights", "ExcludedWorldspaces", "ExcludedRegions", "SnowAssignments", "WeatherCategories" } },
+			{ "VR", { "EnableStereoBlend", "StereoBlendDepthSigma", "StereoBlendMaxFactor", "StereoBlendColorThreshold" } },
 			{ "GrassCollision", { "EnableGrassCollision", "EnableAdvancedGrassCollision", "TrackRagdolls", "CollisionStrength", "CollisionRadiusScale", "GrassInteractionRadius", "CollisionImpactStrength", "SpringStrength", "Damping", "MaximumBend", "MaximumCompression", "CompressionHeight", "MaximumCompressibleGrassHeight", "CompressionRecovery" } },
 			{ "LinearLighting", { "enableLinearLighting", "DisableInInteriors", "DisableInExteriors", "lightGamma", "colorGamma", "emitColorGamma", "glowmapGamma", "ambientGamma", "fogGamma", "fogAlphaGamma", "effectGamma", "effectAlphaGamma", "skyGamma", "waterGamma", "vlGamma", "ambientMult", "vanillaDiffuseColorMult", "emitColorMult", "glowmapMult", "effectLightingMult", "membraneEffectMult", "bloodEffectMult", "projectedEffectMult", "deferredEffectMult", "otherEffectMult" } },
 			{ "ExtendedTranslucency", { "Enabled", "AlphaMode", "AlphaReduction", "AlphaSoftness", "AlphaStrength", "SkinnedOnly" } },
@@ -43,7 +51,7 @@ namespace Presets
 			{ "FurShells", { "Enabled", "ShellCount", "Length", "BodyLength", "Droop", "RootThreshold", "TipThreshold", "RootDarkening", "ShellColor", "FadeStart", "FadeEnd", "HideCoveredFur", "OverlayFur", "MinFurPixels", "EnableWind", "WindStrength", "EnableWetFur", "WetStrength", "EnableTouch", "TouchStrength", "EnableDentRecovery", "FitHandCapsules", "PreciseContactSelection", "EnableHeldObjects", "ContactLimit", "ContactRange", "EnableInertia", "InertiaStrength", "InertiaPreset", "InertiaFrequency", "InertiaGain", "InertiaLengthExponent", "InertiaDroopExponent", "InertiaMaxBend", "ShowTouchEdges", "DistanceShellBudget" } },
 			{ "WetnessEffects", { "EnableWetnessEffects", "MaxRainWetness", "MaxPuddleWetness", "MaxShoreWetness", "ShoreRange", "PuddleRadius", "PuddleMaxAngle", "PuddleMinWetness", "MinRainWetness", "SkinWetness", "WeatherTransitionSpeed", "EnableRaindropFx", "EnableSplashes", "EnableRipples", "EnableVanillaRipples", "RaindropFxRange", "RaindropGridSize", "RaindropInterval", "RaindropChance", "SplashesLifetime", "SplashesStrength", "SplashesMinRadius", "SplashesMaxRadius", "RippleStrength", "RippleRadius", "RippleBreadth", "RippleLifetime" } },
 			{ "Wetterness", { "EnableWetterness", "MaxRainWetness", "MaxPuddleWetness", "MaxShoreWetness", "ShoreRange", "PuddleRadiusWorldUnits", "PuddleMaxAngle", "PuddleMinWetness", "MinRainWetness", "SkinWetness", "WeatherTransitionSpeed", "StoneDryingMultiplier", "DirtDryingMultiplier", "GrassDryingMultiplier", "EnableRaindropFx", "EnableSplashes", "EnableRipples", "EnableVanillaRipples", "EnableModernWetReflection", "EnableLegacyWetReflection", "RaindropFxRangeWorldUnits", "RaindropGridSize", "RaindropInterval", "RaindropChance", "SplashesLifetime", "SplashesStrength", "SplashesMinRadius", "SplashesMaxRadius", "RippleStrength", "RippleRadius", "RippleBreadth", "RippleLifetime", "PostRainPuddleWaterStrength", "RaindropTransitionFalloff", "WetDarkeningStrength", "WetHighlightReduction", "EnableForwardReflectionBias", "EnableVanillaReflectionCompensation", "WetFilmSpecularFloorScale", "RainContactWetnessScale", "ModernWetIndirectSpecularScale", "LegacyWetIndirectSpecularScale", "PuddleDryingHours", "PuddleLayout", "RainReflectionBalance", "PuddleSkyReflectionScale", "PostRainWaterClarity", "ShorePersistentDarkeningStrength", "WetnessDistanceFadeRange", "WetternessFadeRange", "RainGrassGlossiness", "RainGrassSpecularStrength", "RainGrassDarkening", "PuddleMaskMode", "RestrictPuddleSlopes", "PreserveWetnessHighlights", "EnableWeatherDrivenDryingModel" } },
-			{ "SnowCover", { "Enable", "EnableExpensiveFoliage", "AffectHavok", "AffectFloraTint", "SnowHeightOffset", "RooftopSnow", "RooftopHeight", "RooftopExposure", "EnableGlints", "EnableRooftops", "EnableFoliageTint", "EnableBoundsCulling", "FireMeltEnabled", "FireMeltRadiusScale", "FireMeltStrength", "MeltWetnessEnabled" } },
+			{ "SnowCover", { "Enable", "EnableExpensiveFoliage", "AffectHavok", "AffectFloraTint", "SnowHeightOffset", "RooftopSnow", "RooftopHeight", "RooftopExposure", "EnableGlints", "EnableRooftops", "EnableFoliageTint", "EnableBoundsCulling", "FireMeltEnabled", "FireMeltRadiusScale", "FireMeltStrength", "MeltWetnessEnabled", "SurvivalEnabled", "Global", "Regions" } },
 			{ "ImageBasedLighting", { "EnableIBL", "PreserveFogLuminance", "UseStaticIBL", "DALCAmount", "EnvIBLScale", "SkyIBLScale", "EnvIBLSaturation", "SkyIBLSaturation", "FogAmount", "DALCMode", "DisableInInteriors", "DisableInWorldMap", "DisableInLoadingScreen", "CaptureWeatherBaselineOnSliderChange" } },
 			{ "ScreenSpaceGI", { "Enabled", "EnableGI", "EnableExperimentalSpecularGI", "EnableVanillaSSAO", "AOInteriorsOnly", "ILInteriorsOnly", "NumSlices", "NumSteps", "EnableAdaptiveSampling", "ResolutionMode", "ResourceProfile", "VRCullDistance", "EnableFoveated", "ExperimentalOCUEffectFoveation", "EnableStereoSync", "UseStereoReproject", "MinScreenRadius", "AORadius", "GIRadius", "Thickness", "DepthFadeRange", "GISaturation", "GIDistanceCompensation", "AOPower", "GIStrength", "EnableTemporalDenoiser", "EnableBlur", "DepthDisocclusion", "NormalDisocclusion", "MaxAccumFrames", "BlurRadius", "DistanceNormalisation" } },
 			{ "ScreenSpaceShadows", { "Enable", "SampleCount", "VRBaseSamplesAtReference", "VRCullDistance", "EnableFoveated", "SurfaceThickness", "BilinearThreshold", "ShadowContrast" } },
@@ -63,6 +71,31 @@ namespace Presets
 			if (path.starts_with('/'))
 				path.remove_prefix(1);
 			return path.substr(0, path.find('/'));
+		}
+
+		Json SchemaShape(const Json& schema)
+		{
+			const auto type = schema.at("type").get<std::string>();
+			if (type == "object") {
+				Json result = Json::object();
+				for (const auto& [key, value] : schema.at("properties").items()) result[key] = SchemaShape(value);
+				return result;
+			}
+			if (type == "array") {
+				Json result = Json::array();
+				const auto item = SchemaShape(schema.at("items"));
+				for (size_t i = 0; i < std::max(size_t{ 1 }, schema.value("minItems", size_t{ 1 })); ++i) result.push_back(item);
+				return result;
+			}
+			if (type == "boolean")
+				return false;
+			if (type == "string")
+				return "";
+			if (type == "integer")
+				return 0;
+			if (type == "number")
+				return 0.0;
+			throw std::invalid_argument("Unsupported Visuals settings schema: " + type);
 		}
 
 		Json Select(std::string_view feature, const Json& value, SettingsDomain domain, const std::string& path)
@@ -102,6 +135,11 @@ namespace Presets
 					for (const auto& [key, value] : source.items()) {
 						const auto child = path + "/" + key;
 						if (!result.contains(key)) {
+							// Older profiles omitted activation and display choices.
+							if (feature == "AdaptiveBrightness" && OneOf(key, { "advanced", "bloomAdvanced", "waterAdvanced" }) && value.is_boolean()) {
+								result[key] = value;
+								continue;
+							}
 							for (auto domain : { SettingsDomain::Performance, SettingsDomain::Local }) {
 								auto retained = Select(feature, value, domain, child);
 								if (!retained.is_discarded())
@@ -145,6 +183,8 @@ namespace Presets
 
 		Json Personal(std::string_view feature, const Json& value, const Json& baseline, const std::string& path)
 		{
+			if (IsDynamicSettingsMap("/" + std::string(feature) + path))
+				return value == baseline ? Json(Json::value_t::discarded) : value;
 			if (value.is_object()) {
 				Json result = Json::object();
 				for (const auto& [key, child] : value.items()) {
@@ -175,9 +215,25 @@ namespace Presets
 		return profileKeys.contains(feature);
 	}
 
+	Json CompleteSettingsSchema(std::string_view feature, Json captured)
+	{
+		if (feature == "SeasonalWeather")
+			return SchemaShape(SeasonalWeatherConfig::Schema());
+		if (feature == "SnowCover") {
+			const auto shape = SchemaShape(SnowConfig::Schemas().at("settings"));
+			for (const auto* key : { "Global", "Regions" }) captured[key] = shape.at(key);
+		}
+		return captured;
+	}
+
+	bool IsDynamicSettingsMap(std::string_view path)
+	{
+		return path.starts_with("/AdaptiveBrightness/") && path.ends_with("/grassPlacement/modelOffsets");
+	}
+
 	bool HasVisualFeatureSwitch(std::string_view feature)
 	{
-		return OneOf(feature, { "AdaptiveBrightness", "CloudShadows", "DetailMaps", "ExtendedTranslucency", "FoliageLighting", "GrassCollision", "NeuralRendering",
+		return OneOf(feature, { "AdaptiveBrightness", "CloudShadows", "DetailMaps", "ExtendedTranslucency", "FoliageLighting", "GrassCollision", "NeuralRendering", "TruePBR", "TerrainTessellation", "SeasonalWeather",
 								  "FurShells", "GrassLighting", "HairSpecular", "ImageBasedLighting", "InteriorSun", "InverseSquareLighting",
 								  "LinearLighting", "LODBlending", "ScreenSpaceGI", "ScreenSpaceShadows", "Skin", "Skylighting", "SkySync",
 								  "SnowCover", "SubsurfaceScattering", "TerrainBlending", "TerrainHelper", "TerrainShadows", "VolumetricShadows", "WetnessEffects", "Wetterness" });
@@ -195,13 +251,13 @@ namespace Presets
 		const auto found = profileKeys.find(feature);
 		if (found == profileKeys.end() || !found->second.contains(key))
 			return SettingsDomain::Local;
+		if (feature == "WaterHorizon")
+			return SettingsDomain::Appearance;
 		if (IsFeatureSwitchSetting(key))
 			return SettingsDomain::Performance;
 		if (feature == "InteriorSun" && key == "ForceSingleShadowCascade")
 			return SettingsDomain::Performance;
 		if (feature == "AdaptiveBrightness") {
-			if (path.ends_with("/advanced") || path.ends_with("/bloomAdvanced") || path.ends_with("/waterAdvanced"))
-				return SettingsDomain::Local;
 			if (path.ends_with("/ParallaxQuality"))
 				return SettingsDomain::Performance;
 			return SettingsDomain::Appearance;
@@ -216,7 +272,14 @@ namespace Presets
 				if (field.starts_with('/'))
 					field.remove_prefix(1);
 				field = field.starts_with("rendering/") ? field.substr(std::string_view("rendering/").size()) : std::string_view{};
-				return OneOf(field, { "neuralRenderingPreset", "neuralRenderingIntensity", "neuralRenderingLocalTone", "neuralRenderingLocalStructure", "neuralRenderingSkinStructure", "neuralRenderingStyle", "neuralRenderingNetwork" }) ? SettingsDomain::Appearance : SettingsDomain::Local;
+				return OneOf(field, { "neuralRenderingPreset", "neuralRenderingIntensity", "neuralRenderingLocalTone", "neuralRenderingLocalStructure", "neuralRenderingSkinStructure", "neuralRenderingStyle", "neuralRenderingNetwork",
+										"neuralRenderingAutoMask", "neuralRenderingUICorrection", "neuralRenderingBlendFeather", "neuralRenderingConfidenceRejectionPercent", "neuralRenderingFaceDetailProtectionPercent", "neuralCharacterSceneStrengthsEnabled", "neuralCharacterRenderingEnabled",
+										"neuralCharacterFacesEnabled", "neuralCharacterSkinEnabled", "neuralCharacterHairEnabled", "neuralCharacterHumansEnabled", "neuralCharacterOtherHumanoidsEnabled",
+										"neuralCharacterCreaturesEnabled", "neuralCharacterAnimalsEnabled", "neuralCharacterOtherActorsEnabled", "neuralCharacterProviderBlending", "neuralCharacterArmorEnabled", "neuralCharacterWeaponsEnabled",
+										"neuralCharacterFaceStrength", "neuralCharacterSkinStrength", "neuralCharacterHairStrength", "neuralCharacterArmorStrength", "neuralCharacterWeaponsStrength",
+										"neuralCharacterDepthAwareFeatherEnabled", "neuralCharacterFeatherRadius", "neuralCharacterDepthThreshold" }) ?
+				           SettingsDomain::Appearance :
+				           SettingsDomain::Local;
 			}
 			return SettingsDomain::Appearance;
 		}
@@ -224,7 +287,7 @@ namespace Presets
 			return SettingsDomain::Appearance;
 		if (feature == "GrassCollision")
 			return SettingsDomain::Appearance;
-		if (feature == "UnifiedWater" || feature == "WaterHorizon")
+		if (OneOf(feature, { "UnifiedWater", "TruePBR", "TerrainTessellation", "SeasonalWeather", "VR" }))
 			return SettingsDomain::Appearance;
 		if (OneOf(feature, { "HairSpecular", "CloudShadows", "FoliageLighting", "GrassLighting", "LinearLighting",
 							   "ExtendedTranslucency", "InteriorSun", "InverseSquareLighting", "LODBlending", "SkySync",
@@ -264,12 +327,10 @@ namespace Presets
 		if (feature == "SnowCover") {
 			if (key == "EnableBoundsCulling" || key == "EnableExpensiveFoliage")
 				return SettingsDomain::Performance;
-			if (key == "AffectHavok" || key == "SurvivalEnabled")
-				return SettingsDomain::Local;
 			return SettingsDomain::Appearance;
 		}
 		if (feature == "ImageBasedLighting")
-			return key == "CaptureWeatherBaselineOnSliderChange" ? SettingsDomain::Local : SettingsDomain::Appearance;
+			return SettingsDomain::Appearance;
 		if (feature == "ScreenSpaceGI") {
 			if (OneOf(key, { "NumSlices", "NumSteps", "EnableAdaptiveSampling", "ResolutionMode", "ResourceProfile",
 							   "VRCullDistance", "EnableFoveated", "ExperimentalOCUEffectFoveation", "EnableStereoSync", "UseStereoReproject",
@@ -301,7 +362,13 @@ namespace Presets
 	void Overlay(Json& target, const Json& patch)
 	{
 		if (patch.is_object() && target.is_object()) {
-			for (const auto& [key, value] : patch.items()) Overlay(target[key], value);
+			for (const auto& [key, value] : patch.items()) {
+				// Mesh correction maps are complete values so removals survive inheritance.
+				if (key == "modelOffsets")
+					target[key] = value;
+				else
+					Overlay(target[key], value);
+			}
 		} else
 			target = patch;
 	}
@@ -329,7 +396,10 @@ namespace Presets
 				continue;
 			}
 			const auto& old = baseline.at(key);
-			if (value.is_object() && old.is_object()) {
+			if (key == "modelOffsets") {
+				if (value != old)
+					edits[key] = value;
+			} else if (value.is_object() && old.is_object()) {
 				auto nested = Difference(value, old);
 				if (!nested.empty())
 					edits[key] = std::move(nested);
@@ -348,7 +418,7 @@ namespace Presets
 		for (const auto& [key, value] : patch.items()) {
 			if (!edits.contains(key))
 				continue;
-			if (value.is_object() && edits[key].is_object()) {
+			if (key != "modelOffsets" && value.is_object() && edits[key].is_object()) {
 				RemoveCovered(edits[key], value);
 				if (edits[key].empty())
 					edits.erase(key);
@@ -359,6 +429,21 @@ namespace Presets
 
 	bool ValidatePatch(const Json& patch, const Json& schema, std::string& error, const std::string& path, ValidationMode mode)
 	{
+		if (IsDynamicSettingsMap(path))
+			return GrassPlacement::Validate(Json{ { "modelOffsets", patch } }, error);
+		try {
+			if (path == "/SeasonalWeather" || (path.starts_with("/SeasonalWeather/") && std::count(path.begin(), path.end(), '/') == 2)) {
+				(void)SeasonalWeatherConfig::Parse(path == "/SeasonalWeather" ? patch : Json{ { path.substr(path.rfind('/') + 1), patch } });
+				return true;
+			}
+			if (path == "/SnowCover/Global" || path == "/SnowCover/Regions") {
+				(void)SnowConfig::Overrides::Load(Json{ { path.substr(path.rfind('/') + 1), patch } });
+				return true;
+			}
+		} catch (const std::exception& failure) {
+			error = failure.what();
+			return false;
+		}
 		if (path.starts_with("/AdaptiveBrightness/locationOverrides/") && path.ends_with("/skyLighting") &&
 			!LocationSkyLighting::Validate(patch, error))
 			return false;

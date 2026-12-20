@@ -1,5 +1,102 @@
 #pragma once
 
+void TestDetailedLightingModlistRoundTrip(const std::filesystem::path& root)
+{
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalFeatures = Feature::additional;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	Feature visuals;
+	visuals.name = "Visuals";
+	visuals.shortName = "AdaptiveBrightness";
+	const Json profile{ { "advanced", false }, { "bloomAdvanced", false }, { "waterAdvanced", true },
+		{ "ambientMult", 1.0 }, { "water", { { "ParallaxQuality", 16 } } } };
+	const Json factory{ { "enabled", true }, { "globalProfile", profile },
+		{ "profiles", Json::array({ profile, profile, profile, profile, profile }) }, { "locationOverrides", Json::array() } };
+	Feature::additional = { &visuals };
+	for (const bool enabled : { true, false }) {
+		Util::PathHelpers::testRoot = root / "LightingAuthor";
+		visuals.settings = factory;
+		LookProfiles author;
+		author.CaptureFactorySettings();
+		author.Load(Json::object(), Json::object());
+		Require(author.GetLoadError().empty(), "Detailed lighting author initializes");
+		auto authoredProfile = profile;
+		authoredProfile["advanced"] = enabled;
+		authoredProfile["bloomAdvanced"] = true;
+		authoredProfile["waterAdvanced"] = false;
+		authoredProfile["ambientMult"] = .75;
+		authoredProfile["water"]["ParallaxQuality"] = 64;
+		visuals.settings["globalProfile"] = authoredProfile;
+		for (auto& context : visuals.settings["profiles"]) context = authoredProfile;
+		visuals.settings["locationOverrides"] = Json::array({ Json{ { "key", "0x1~Test.esm" }, { "name", "Test cell" },
+			{ "type", "Cell" }, { "cocCode", "" }, { "layered", false }, { "skyLighting", Json::object() }, { "profile", authoredProfile } } });
+		const auto id = enabled ? "Lighting-enabled" : "Lighting-disabled";
+		std::string error;
+		const auto exports = root / "LightingExports";
+		Require(author.ExportModlist(id, error, exports, true, false), error.c_str());
+		const auto package = exports / id / "SKSE" / "Plugins" / "CommunityShaders";
+		const auto baseline = ReadProfileDocument(package / "Presets" / id / "Baseline" / "AdaptiveBrightness.json");
+		const auto checkExport = [&](const Json& value) {
+			Require(value.contains("advanced") && value.at("advanced") == enabled,
+				"Detailed lighting activation survives modlist export in both states");
+			Require(value.at("bloomAdvanced") == true && value.at("waterAdvanced") == false && !value.at("water").contains("ParallaxQuality"),
+				"Modlist appearance includes display preferences and excludes water sample quality");
+		};
+		checkExport(baseline.at("globalProfile"));
+		for (const auto& context : baseline.at("profiles")) checkExport(context);
+		checkExport(baseline.at("locationOverrides").at(0).at("profile"));
+
+		visuals.settings = factory;
+		visuals.settings["globalProfile"]["advanced"] = !enabled;
+		for (auto& context : visuals.settings["profiles"]) context["advanced"] = !enabled;
+		Util::PathHelpers::testRoot = package;
+		LookProfiles fresh;
+		fresh.CaptureFactorySettings();
+		Json defaults = Json::object();
+		fresh.LoadModlistDefaults(defaults);
+		fresh.Load(defaults, Json::object());
+		Require(fresh.GetLoadError().empty() && fresh.ActiveId() == id, "A fresh user automatically selects the installed modlist look");
+		auto expected = profile;
+		expected["advanced"] = enabled;
+		expected["bloomAdvanced"] = true;
+		expected["waterAdvanced"] = false;
+		expected["ambientMult"] = .75;
+		Require(visuals.settings.at("globalProfile") == expected, "Fresh global lighting follows the preset and retains quality choices");
+		for (const auto& context : visuals.settings.at("profiles"))
+			Require(context == expected, "Every fresh context profile applies the authored lighting activation");
+		Require(visuals.settings.at("locationOverrides").at(0).at("profile") == expected,
+			"New location profiles apply authored lighting activation and retain sample quality");
+
+		auto sparse = baseline;
+		for (const auto* flag : { "advanced", "bloomAdvanced", "waterAdvanced" }) {
+			sparse["globalProfile"].erase(flag);
+			for (auto& context : sparse["profiles"]) context.erase(flag);
+			sparse["locationOverrides"][0]["profile"].erase(flag);
+		}
+		Require(ReplaceAppearance("AdaptiveBrightness", visuals.settings, sparse) == visuals.settings,
+			"Sparse presets retain the recipient's existing detailed lighting choices");
+		Json saved = Json::object();
+		fresh.SaveSelection(saved);
+		const Json personalFlags{ { "advanced", !enabled }, { "bloomAdvanced", false }, { "waterAdvanced", true } };
+		saved["Visuals"] = { { "globalProfile", personalFlags }, { "profiles", Json::array() } };
+		for (size_t i = 0; i < 5; ++i) saved["Visuals"]["profiles"].push_back(personalFlags);
+		saved["Presets"]["csxProfiles"][id]["manualEdits"]["AdaptiveBrightness"]["profiles"] = sparse.at("profiles");
+		visuals.settings = factory;
+		LookProfiles restored;
+		restored.CaptureFactorySettings();
+		restored.LoadModlistDefaults(defaults);
+		restored.Load(defaults, saved);
+		Require(restored.GetLoadError().empty() && visuals.settings.at("globalProfile").at("advanced") == !enabled,
+			"Saved detailed lighting preferences override the supplied global value");
+		for (const auto& context : visuals.settings.at("profiles"))
+			for (const auto& [flag, value] : personalFlags.items())
+				Require(context.at(flag) == value, "Legacy personal profile arrays cannot erase saved activation or display choices");
+	}
+	Feature::additional = originalFeatures;
+	Util::PathHelpers::testRoot = originalRoot;
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
+}
+
 void TestModlistProfiles(const std::filesystem::path& root)
 {
 	auto* feature = Feature::GetFeatureList().front();
@@ -103,6 +200,10 @@ void TestModlistProfiles(const std::filesystem::path& root)
 	Require(profiles.ImportModlist(embeddedTheme, "", error, false, true) && globals::menu->settings["Theme"]["TestColor"] == .7 &&
 				globals::menu->settings["SelectedThemePreset"] == "",
 		"Legacy embedded themes override the previously selected named theme");
+	Save(embeddedTheme, Json{ { "Menu", { { "SelectedThemePreset", "Author-only theme" }, { "Theme", { { "TestColor", .9 } } } } } });
+	Require(profiles.ImportModlist(embeddedTheme, "", error, false, true) && globals::menu->settings["Theme"]["TestColor"] == .9 &&
+				globals::menu->settings["SelectedThemePreset"] == "",
+		"Embedded appearance takes precedence over unavailable named theme files");
 	Require(!profiles.ImportModlist(originalFile, "../Unsafe", error, true, true), "Import validates its destination identifier before accessing it");
 	Feature visual;
 	visual.name = "Visuals";

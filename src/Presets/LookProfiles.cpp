@@ -80,6 +80,20 @@ namespace Presets
 			}
 		}
 
+		Json PersonalSwitches(const LookPack& pack, const Json& personal)
+		{
+			auto result = pack.featureSwitches;
+			const auto edits = personal.value("featureSwitches", Json::object());
+			if (!edits.is_object())
+				throw std::runtime_error("Invalid personal feature switches");
+			for (const auto& [name, value] : edits.items()) {
+				if (!value.is_boolean() || !pack.featureSwitches.contains(name))
+					throw std::runtime_error("Invalid personal feature switch: " + name);
+				result[name] = value;
+			}
+			return result;
+		}
+
 		void RemoveSceneOverrides(Json& layer, const Json& overrides)
 		{
 			for (const auto& [feature, values] : overrides.items())
@@ -140,6 +154,7 @@ namespace Presets
 	Json LookProfiles::Schemas() const
 	{
 		auto schemas = Capture();
+		for (auto& [feature, values] : schemas.items()) values = CompleteSettingsSchema(feature, std::move(values));
 		for (auto* feature : Feature::GetFeatureList())
 			if (feature->loaded && !HasProfileSettings(feature->GetShortName()))
 				schemas[feature->GetShortName()] = Json::object();
@@ -228,7 +243,8 @@ namespace Presets
 	{
 		if (!managed || !activeBase.contains(feature))
 			return Json::object();
-		auto edits = Difference(SelectDomain(feature, values, SettingsDomain::Appearance), activeBase.at(feature));
+		const auto appearance = SelectDomain(feature, values, SettingsDomain::Appearance);
+		auto edits = Difference(appearance, activeBase.at(feature));
 		const auto profiles = savedSelection.find("csxProfiles");
 		if (profiles != savedSelection.end() && profiles->is_object()) {
 			const auto personal = profiles->find(ActiveId());
@@ -236,8 +252,11 @@ namespace Presets
 				const auto explicitEdits = personal->find("manualEdits");
 				if (explicitEdits != personal->end() && explicitEdits->is_object()) {
 					const auto owned = explicitEdits->find(feature);
-					if (owned != explicitEdits->end())
-						Overlay(edits, *owned);
+					if (owned != explicitEdits->end()) {
+						auto current = *owned;
+						RefreshOwnedValues(current, appearance);
+						Overlay(edits, current);
+					}
 				}
 			}
 		}
@@ -258,6 +277,8 @@ namespace Presets
 		SceneSettingsManager::BaseSettingsScope scope;
 		const auto previousScenes = scenes->CaptureLookState();
 		const auto previous = Capture();
+		const auto restoreInterface = CaptureInterfaceRollback();
+		bool interfaceTouched = false;
 		const auto previousSelection = selected;
 		const auto previousBase = activeBase;
 		try {
@@ -295,7 +316,7 @@ namespace Presets
 				for (const auto& id : ids) {
 					if (!id.is_string())
 						throw std::runtime_error("Invalid saved Look identifier");
-					auto pack = ReadLookPack(RootPath(), id.get<std::string>(), schemas);
+					auto pack = ReadInstalledPack(id.get<std::string>(), schemas);
 					if (!pack.IsCompatible())
 						throw std::runtime_error(pack.id + ": " + pack.CompatibilityDetails());
 					packs.push_back(std::move(pack));
@@ -313,8 +334,17 @@ namespace Presets
 			auto newBase = BuildBase(packs);
 			if (managed) {
 				auto candidate = previous;
-				if (followsModlist && !packs.empty())
-					ApplyModlistSwitches(packs.front(), userSettings, candidate);
+				const auto id = packs.empty() ? std::string{} : packs.front().id;
+				const auto profiles = savedSelection.value("csxProfiles", Json::object());
+				if (!profiles.is_object())
+					throw std::runtime_error("Invalid personal Visuals profiles");
+				const auto personal = profiles.value(id, Json::object());
+				const auto edits = AvailableEdits(personal, Schemas());
+				Json preferences = Json::object();
+				if (!packs.empty()) {
+					ApplyModlistSwitches(PersonalSwitches(packs.front(), personal), userSettings, candidate);
+					preferences = PresetInterface(packs.front(), personal, userSettings);
+				}
 				for (auto* feature : Feature::GetFeatureList()) {
 					const auto name = feature->GetShortName();
 					if (!feature->loaded || !candidate.contains(name))
@@ -327,13 +357,7 @@ namespace Presets
 				candidate["Advanced"] = newBase.at("Advanced");
 				if (userSettings.contains("Advanced"))
 					Overlay(candidate["Advanced"], SelectDomain("Advanced", userSettings["Advanced"], SettingsDomain::Appearance));
-				const auto id = packs.empty() ? std::string{} : packs.front().id;
-				const auto profiles = savedSelection.value("csxProfiles", Json::object());
-				if (!profiles.is_object())
-					throw std::runtime_error("Invalid personal Visuals profiles");
 				if (profiles.contains(id)) {
-					const auto& personal = profiles.at(id);
-					const auto edits = AvailableEdits(personal, Schemas());
 					auto appearance = Appearance(candidate);
 					Overlay(appearance, Appearance(edits));
 					for (const auto& [feature, values] : appearance.items())
@@ -346,6 +370,10 @@ namespace Presets
 					candidate["ScreenSpaceGI"]["ResourceProfile"] = ScreenSpaceGI::kResourceProfileFullGI;
 				if (!Apply(candidate, error))
 					throw std::runtime_error(error);
+				if (!preferences.empty()) {
+					interfaceTouched = true;
+					ApplyInterface(preferences);
+				}
 			}
 			scenes->UseLookPersistence(managed);
 			scenes->SetLookLayer(interior, packs.empty() ? "" : packs.front().id);
@@ -363,6 +391,13 @@ namespace Presets
 			std::string rollback;
 			if (!Apply(previous, rollback))
 				loadError += "\n" + rollback;
+			if (interfaceTouched) {
+				try {
+					restoreInterface();
+				} catch (const std::exception& failure) {
+					loadError += "\nInterface rollback failed: " + std::string(failure.what());
+				}
+			}
 			try {
 				scope.Finish();
 			} catch (const std::exception& failure) {
@@ -381,7 +416,7 @@ namespace Presets
 		if (loadError.empty()) {
 			state["csxInteriorEdits"] = SceneSettingsManager::GetSingleton()->SerializeLookEdits();
 			const auto id = selected.empty() ? std::string{} : selected.front().id;
-			StoreProfileEdits(state, id, Appearance(Capture()), activeBase, state["csxInteriorEdits"]);
+			StoreSelectionEdits(state, Capture(), CaptureInterface(), state["csxInteriorEdits"]);
 			SetLookSelection(state, id, followsModlist);
 		}
 		settings["Presets"] = std::move(state);
@@ -511,14 +546,17 @@ namespace Presets
 		else {
 			Json current;
 			SaveSelection(current);
-			CopyFeatureProfileState(settings, current, onlyFeature->GetShortName());
+			CopyFeatureProfileState(settings, current, onlyFeature->GetShortName(), onlyFeature->GetName());
 		}
 		return true;
 	}
 
 	void LookProfiles::PreparePersonalSettings(Json& settings, Feature* onlyFeature) const
 	{
-		ModlistSettings::RemoveInherited(settings, interfaceBaseline, onlyFeature ? onlyFeature->GetName() : std::string{});
+		auto inheritedInterface = interfaceBaseline;
+		if (!selected.empty())
+			Overlay(inheritedInterface, selected.front().interfaceSettings);
+		ModlistSettings::RemoveInherited(settings, inheritedInterface, onlyFeature ? onlyFeature->GetName() : std::string{});
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
 			const auto key = feature->GetName();
@@ -609,6 +647,9 @@ namespace Presets
 		auto nextSelection = packs;
 		SceneSettingsManager::BaseSettingsScope scope;
 		const auto current = Capture();
+		const auto currentInterface = CaptureInterface();
+		const auto restoreInterface = CaptureInterfaceRollback();
+		bool interfaceTouched = false;
 		const auto previousToggleHistory = PerformanceTuningRenderer::CaptureFeatureToggleHistory();
 		const auto previousSelection = selected;
 		const auto previousBase = activeBase;
@@ -617,9 +658,22 @@ namespace Presets
 		auto* scenes = SceneSettingsManager::GetSingleton();
 		const auto previousScenes = scenes->CaptureLookState();
 		try {
+			auto nextState = savedSelection;
+			auto& profiles = nextState["csxProfiles"];
+			if (!profiles.is_object())
+				profiles = Json::object();
+			const auto newId = packs.empty() ? std::string{} : packs.front().id;
+			if (loadError.empty())
+				StoreSelectionEdits(nextState, current, currentInterface, scenes->SerializeLookEdits());
+			if (resetEdits)
+				profiles.erase(newId);
+			const auto personal = profiles.value(newId, Json::object());
+			const auto edits = AvailableEdits(personal, Schemas());
+			const auto requestedSwitches = packs.empty() ? Json::object() : PersonalSwitches(packs.front(), personal);
+			const auto preferences = packs.empty() ? Json::object() : PresetInterface(packs.front(), personal);
 			std::vector<Feature*> switches;
 			if (!packs.empty()) {
-				for (const auto& [name, enabled] : packs.front().featureSwitches.items()) {
+				for (const auto& [name, enabled] : requestedSwitches.items()) {
 					Feature* target = nullptr;
 					for (auto* feature : Feature::GetFeatureList())
 						if (feature->GetShortName() == name) {
@@ -639,24 +693,12 @@ namespace Presets
 					}
 				}
 			}
-			auto nextState = savedSelection;
-			auto& profiles = nextState["csxProfiles"];
-			if (!profiles.is_object())
-				profiles = Json::object();
-			const auto oldId = selected.empty() ? std::string{} : selected.front().id;
-			const auto newId = packs.empty() ? std::string{} : packs.front().id;
-			if (loadError.empty())
-				StoreProfileEdits(nextState, oldId, Appearance(current), activeBase, scenes->SerializeLookEdits());
-			if (resetEdits)
-				profiles.erase(newId);
-			const auto personal = profiles.value(newId, Json::object());
 			auto base = BuildBase(packs);
 			auto look = packs.empty() ? base : packs.front().baseline;
-			const auto edits = AvailableEdits(personal, Schemas());
 			Overlay(look, Appearance(edits));
 			if (!switches.empty() && !PerformanceTuningRenderer::ApplyFeatureSettingsTransaction(switches, [&] {
 					for (auto* feature : switches) {
-						if (!PerformanceTuningRenderer::SetFeatureEnabled(feature, packs.front().featureSwitches.at(feature->GetShortName()).get<bool>())) {
+						if (!PerformanceTuningRenderer::SetFeatureEnabled(feature, requestedSwitches.at(feature->GetShortName()).get<bool>())) {
 							error = feature->GetShortName() + ": ";
 							if (const auto* reason = PerformanceTuningRenderer::GetFeatureToggleFailureReason(feature))
 								error += reason;
@@ -683,6 +725,10 @@ namespace Presets
 			}
 			if (!Apply(candidate, error))
 				throw std::runtime_error(error);
+			if (!preferences.empty()) {
+				interfaceTouched = true;
+				ApplyInterface(preferences);
+			}
 			scenes->LoadLookEdits(ReplaceInteriorAppearance(scenes->SerializeLookEdits(), personal.value("interior", Json::array())), Schemas());
 			scenes->UseLookPersistence(true);
 			Json interior = Json::object();
@@ -719,6 +765,14 @@ namespace Presets
 				loadError = error;
 				managed = true;
 			}
+			if (interfaceTouched) {
+				try {
+					restoreInterface();
+				} catch (const std::exception& failure) {
+					error += "\nInterface rollback failed: " + std::string(failure.what());
+					loadError = error;
+				}
+			}
 			try {
 				scope.Finish();
 			} catch (const std::exception& failure) {
@@ -733,7 +787,7 @@ namespace Presets
 	bool LookProfiles::Select(const std::string& id, std::string& error, bool resetEdits)
 	{
 		try {
-			auto pack = ReadLookPack(RootPath(), id, Schemas());
+			auto pack = ReadInstalledPack(id, Schemas());
 			if (!pack.IsCompatible()) {
 				error = pack.CompatibilityDetails();
 				return false;
@@ -817,7 +871,7 @@ namespace Presets
 			}
 			std::sort(ids.begin(), ids.end());
 			for (const auto& id : ids) {
-				const auto pack = ReadLookPack(root, id, schemas);
+				const auto pack = ReadInstalledPack(id, schemas);
 				const auto name = pack.manifest.contains("name") && pack.manifest["name"].is_string() ? pack.manifest["name"].get<std::string>() : id;
 				result["packs"].push_back({ { "id", id }, { "name", name }, { "manifest", pack.manifest },
 					{ "compatible", pack.IsCompatible() }, { "status", pack.CompatibilityStatus() }, { "summary", pack.CompatibilitySummary() },
@@ -830,6 +884,60 @@ namespace Presets
 	}
 
 	bool LookProfiles::Export(const std::string& id, std::string& error, const std::filesystem::path& folder)
+	{
+		return ExportPack(id, error, folder, Json::object());
+	}
+
+	LookPack LookProfiles::ReadSavedSettings(const Json& document, const std::filesystem::path& source) const
+	{
+		std::string error;
+		if (!ValidateSavedLookSchema(document, error))
+			throw std::runtime_error(error);
+		const auto state = document.find("Presets");
+		if (state == document.end() || !state->contains("csxLookSchema")) {
+			LookPack pack;
+			pack.baseline = DocumentAppearance(document);
+			return pack;
+		}
+		const auto id = state->value("activePackId", std::string{});
+		if (id.empty() || state->value("baselinePackIds", Json::array()) != Json::array({ id }))
+			throw std::runtime_error("Saved settings need their authored Visuals baseline. Use Export mod folder to share complete settings.");
+		const auto schemas = Schemas();
+		auto pack = ReadLookPack(source.parent_path() / "Presets", id, schemas, CaptureInterface());
+		if (!pack.IsCompatible())
+			throw std::runtime_error("Saved settings need the matching Presets folder beside the JSON. Use Export mod folder to share complete settings.\n" + pack.CompatibilityDetails());
+		if (pack.interfaceSettings.empty() && std::filesystem::exists(source.parent_path() / ModlistSettings::FileName)) {
+			const auto defaults = ModlistSettings::Read(source.parent_path() / ModlistSettings::FileName, CaptureInterface());
+			if (defaults.value("visualProfile", std::string{}) == id)
+				pack.interfaceSettings = defaults.value("interface", Json::object());
+		}
+		const auto personal = state->value("csxProfiles", Json::object()).value(id, Json::object());
+		auto edits = DocumentAppearance(document);
+		Overlay(edits, AvailableEdits(personal, schemas));
+		Overlay(pack.baseline, edits);
+		Overlay(pack.sceneOverrides, edits);
+		pack.featureSwitches = PersonalSwitches(pack, personal);
+		pack.interfaceSettings = PresetInterface(pack, personal, document);
+		auto interior = state->value("csxInteriorEdits", Json::array());
+		if (personal.contains("interior"))
+			interior = ReplaceInteriorAppearance(interior, personal.at("interior"));
+		for (const auto& entry : InteriorEditsForDomain(interior, true)) {
+			if (entry.value("paused", false))
+				continue;
+			const auto name = entry.at("feature").get<std::string>();
+			if (!schemas.contains(name))
+				throw std::runtime_error("Saved interior feature is unavailable: " + name);
+			const Json patch{ { entry.at("setting").get<std::string>(), entry.at("value") } };
+			if (!ValidatePatch(patch, schemas.at(name), error, "/" + name))
+				throw std::runtime_error(error);
+			Overlay(pack.interior[name], patch);
+		}
+		// A reconstructed snapshot must be installed as a new pack, even beside its source.
+		pack.id.clear();
+		return pack;
+	}
+
+	bool LookProfiles::ExportPack(const std::string& id, std::string& error, const std::filesystem::path& folder, const Json& preferences)
 	{
 		if (const auto* reason = MutationBlockReason()) {
 			error = reason;
@@ -844,6 +952,7 @@ namespace Presets
 			if (!selected.empty())
 				pack = selected.front();
 			pack.id = id;
+			pack.interfaceSettings = preferences;
 			if (pack.manifest.empty())
 				pack.manifest = { { "version", "1.0.0" }, { "description", "CSX appearance preset" } };
 			if (selected.size() == 1) {
@@ -867,7 +976,7 @@ namespace Presets
 				if (pack.baseline.contains(name))
 					pack.compositeFeatures.push_back(name);
 			pack.interior = SceneSettingsManager::GetSingleton()->ExportLookLayer();
-			return WriteLookPack(folder.empty() ? RootPath() : folder, pack, Schemas(), error);
+			return WriteLookPack(folder.empty() ? RootPath() : folder, pack, Schemas(), error, CaptureInterface());
 		} catch (const std::exception& failure) {
 			error = failure.what();
 			return false;
@@ -883,15 +992,26 @@ namespace Presets
 		const auto root = RootPath();
 		const auto destination = root / Util::PathFromUtf8(id);
 		const auto applyImport = [&] {
-			if (!Select(id, error, true))
+			auto supplied = ReadInstalledPack(id, Schemas());
+			if (!supplied.IsCompatible()) {
+				error = supplied.CompatibilityDetails();
+				return false;
+			}
+			supplied.interfaceSettings = pack.interfaceSettings;
+			if (!Change({ supplied }, true, error))
 				return false;
 			importPendingSave = true;
 			return true;
 		};
-		if (pack.id == id && !pack.sourceRoot.empty() && std::filesystem::exists(destination) && std::filesystem::equivalent(pack.sourceRoot, destination))
+		if (pack.id == id && !pack.sourceRoot.empty() && std::filesystem::exists(destination) && std::filesystem::equivalent(pack.sourceRoot, destination)) {
+			if (ReadInstalledPack(id, Schemas()).interfaceSettings != pack.interfaceSettings) {
+				error = "Choose a new profile name to change the imported domains.";
+				return false;
+			}
 			return applyImport();
+		}
 		pack.id = id;
-		if (!WriteLookPack(root, pack, Schemas(), error))
+		if (!WriteLookPack(root, pack, Schemas(), error, CaptureInterface()))
 			return false;
 		if (applyImport())
 			return true;
@@ -916,17 +1036,18 @@ namespace Presets
 		try {
 			LookPack pack;
 			if (std::filesystem::is_directory(source)) {
-				pack = ReadLookPack(source.parent_path(), Util::PathToUtf8(source.filename()), Schemas());
+				pack = ReadLookPack(source.parent_path(), Util::PathToUtf8(source.filename()), Schemas(), CaptureInterface());
 			} else {
 				const auto folder = source.parent_path();
 				if (source.filename() == "preset.json" || source.stem() == folder.filename()) {
-					pack = ReadLookPack(folder.parent_path(), Util::PathToUtf8(folder.filename()), Schemas());
+					pack = ReadLookPack(folder.parent_path(), Util::PathToUtf8(folder.filename()), Schemas(), CaptureInterface());
 				} else {
 					Json converted;
 					SceneSettingsManager::BaseSettingsScope scope;
 					if (!selected.empty())
 						pack = selected.front();
 					pack.id.clear();
+					pack.interfaceSettings = Json::object();
 					pack.featureSwitches = Json::object();
 					pack.compositeFeatures = Json::array();
 					pack.baseline = Appearance(Capture());

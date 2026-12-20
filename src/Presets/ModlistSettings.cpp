@@ -14,7 +14,7 @@ namespace Presets::ModlistSettings
 			{ "Menu", { "AutoHideFeatureList", "CSEditorToggleKey", "EffectToggleKey", "GlobalScale", "HideOverviewTabs",
 						  "NeuralRenderingToggleKey", "OverlayToggleKey", "RequireShiftToDock", "ScreenshotKey", "SelectedThemePreset",
 						  "ShowCompilationHUDInVR", "SkipClearCacheConfirmation", "SkipConstraintWarning", "ToggleKey", "UseResolutionFont", "Theme" } },
-			{ "VR", { "EnableDragToReposition", "EnableWandPointing", "KeepDesktopWindowFocusedForVRMenu", "ShowBothWandLasers",
+			{ "VR", { "EnableDragToReposition", "EnableWandPointing", "KeepDesktopWindowFocusedForVRMenu", "StabilizeRenderScaleDesktopMirror", "ShowBothWandLasers",
 						"UnlockMenuPositionAndSize", "UseRuntimeDefaultMenuNavigation", "VRControllerBindingsVersion", "VRMenuAttachController",
 						"VRMenuAutoResetDistance", "VRMenuCloseKeys", "VRMenuControllerOffsetX", "VRMenuControllerOffsetY", "VRMenuControllerOffsetZ",
 						"VRMenuOffsetX", "VRMenuOffsetY", "VRMenuOffsetZ", "VRMenuOpenKeys", "VRMenuPositioningMethod", "VRMenuScale",
@@ -102,6 +102,13 @@ namespace Presets::ModlistSettings
 		return true;
 	}
 
+	Json PortableInterface(Json settings)
+	{
+		if (settings.contains("Menu") && settings["Menu"].contains("Theme"))
+			settings["Menu"]["SelectedThemePreset"] = "";
+		return settings;
+	}
+
 	Json Read(const std::filesystem::path& path, const Json& interfaceSchema)
 	{
 		auto document = ReadProfileDocument(path);
@@ -121,6 +128,8 @@ namespace Presets::ModlistSettings
 			throw std::runtime_error(error);
 		if (id.empty() && preferences.empty())
 			throw std::runtime_error("The modlist settings package is empty.");
+		if (document.contains("interface"))
+			document["interface"] = PortableInterface(preferences);
 		return document;
 	}
 

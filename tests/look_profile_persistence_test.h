@@ -18,7 +18,13 @@ struct float3
 	float x = 0, y = 0, z = 0;
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(float3, x, y, z)
+#include "Features/AdaptiveBalanceAppearance.h"
+#include "Features/AdaptiveBalanceDepthOfField.h"
+#include "Features/AdaptiveBalanceGodraySettings.h"
 #include "Features/Bloom.h"
+#include "Features/GrassPlacementSettings.h"
+#include "Features/ImageSpaceTint.h"
+#include "Features/WaterAppearance.h"
 namespace Plugin
 {
 	constexpr auto VERSION_LABEL = "CSX 3.21.1-VR";
@@ -142,12 +148,17 @@ namespace globals
 	inline State* state = &stateStorage;
 	struct Menu
 	{
+		bool throwNext = false;
 		Json settings{ { "ToggleKey", 35 }, { "GlobalScale", -.5 }, { "SelectedThemePreset", "" }, { "Theme", { { "TestColor", 1.0 } } }, { "FirstTimeSetupCompleted", false } };
 		void Save(Json& value) { value = settings; }
 		void Load(Json& value, bool loadTheme = true)
 		{
 			const auto theme = settings.at("Theme");
 			settings = value;
+			if (throwNext) {
+				throwNext = false;
+				throw std::runtime_error("Simulated menu apply failure");
+			}
 			if (!loadTheme)
 				settings["Theme"] = theme;
 			else if (!settings.at("SelectedThemePreset").get<std::string>().empty())

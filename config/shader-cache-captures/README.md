@@ -7,7 +7,7 @@ they do not replace either inventory or establish compiled cache coverage.
 | Inventory          | Runtime   | Engine requests | Standalone requests |
 | ------------------ | --------- | --------------: | ------------------: |
 | [SE.json](SE.json) | SE and AE |           2,680 |                 192 |
-| [VR.json](VR.json) | VR        |           2,733 |                 372 |
+| [VR.json](VR.json) | VR        |           3,016 |                 376 |
 
 ## Next cache build
 

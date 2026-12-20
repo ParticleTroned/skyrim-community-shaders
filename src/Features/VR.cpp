@@ -208,7 +208,7 @@ namespace
 		return drawList && drawList->_OwnerName && std::strcmp(drawList->_OwnerName, windowName) == 0;
 	}
 
-	ImDrawData* FilterShaderCompilationWindowFromHMD(ImDrawData* drawData, ImDrawData& filteredDrawData)
+	ImDrawData* FilterStatusWindowsFromHMD(ImDrawData* drawData, ImDrawData& filteredDrawData, bool loadingStatusOnly)
 	{
 		if (!drawData) {
 			return drawData;
@@ -224,7 +224,8 @@ namespace
 		filteredDrawData.CmdLists.reserve(drawData->CmdListsCount);
 		for (int i = 0; i < drawData->CmdListsCount; ++i) {
 			auto* cmdList = drawData->CmdLists[i];
-			if (hideShaderCompilationWindow && IsDrawListOwnedByWindow(cmdList, "ShaderCompilationInfo")) {
+			if ((loadingStatusOnly && !IsDrawListOwnedByWindow(cmdList, "VRLoadingStatus")) ||
+				(hideShaderCompilationWindow && IsDrawListOwnedByWindow(cmdList, "ShaderCompilationInfo"))) {
 				removedAny = true;
 				continue;
 			}
@@ -1044,10 +1045,12 @@ bool VR::ShouldUseInSceneOverlay() const
 		return false;
 	}
 
-	// Submit-path state restoration requires a compatible capture library.
+	// The native overlay survives a covered scene. Capture compatibility can
+	// independently require the same route for submit-path state restoration.
 	if (openVRInfo.runtimeType == VRDetection::RuntimeType::SteamVR &&
 		openVRInfo.hasOverlayInterface &&
-		globals::features::renderDoc.ShouldBlockUpscaling()) {
+		(globals::features::upscaling.GetVRLoadingStatus().IsVisible() ||
+			globals::features::renderDoc.ShouldBlockUpscaling())) {
 		return false;
 	}
 
@@ -3369,6 +3372,8 @@ void VR::EnsureOverlayInitialized()
 void VR::DestroyOverlay()
 {
 	ReleaseMenuDesktopWindowManagement();
+	loadingStatusTextureEpoch.store(0, std::memory_order_release);
+	loadingStatusDrawEpoch = 0;
 
 	if (!openVRInfo.hasOverlayInterface) {
 		menuOverlayHandle = vr::k_ulOverlayHandleInvalid;
@@ -3461,6 +3466,7 @@ void VR::RecreateOverlayTexturesIfNeeded(bool needsControllerTexture)
 	};
 
 	if (!isTextureValid(menuTexture.get(), menuRTV.get(), kHMDOverlayWidth, kHMDOverlayHeight)) {
+		loadingStatusTextureEpoch.store(0, std::memory_order_release);
 		menuSamplingSRV = nullptr;
 		inSceneResources.menuSRV = nullptr;
 		inSceneResources.cachedMenuTexture = nullptr;
@@ -3948,6 +3954,8 @@ void VR::SubmitOverlayFrame()
 				return;
 			}
 
+			if (targetOverlayType == OverlayType::HMD)
+				loadingStatusTextureEpoch.store(0, std::memory_order_release);
 			ID3D11RenderTargetView* targetRTVPtr = targetRTV;
 			globals::d3d::context->OMSetRenderTargets(1, &targetRTVPtr, nullptr);
 			globals::d3d::context->ClearRenderTargetView(targetRTV, clearColor);
@@ -3955,9 +3963,10 @@ void VR::SubmitOverlayFrame()
 			io.MouseDrawCursor = false;
 			ImGui::Render();
 			io.MouseDrawCursor = previousMouseDrawCursor;
+			const auto loadingStatus = globals::features::upscaling.GetVRLoadingStatus();
 			ImDrawData filteredDrawData;
-			ImDrawData* renderDrawData = FilterShaderCompilationWindowFromHMD(ImGui::GetDrawData(), filteredDrawData);
-			if (useCustomVRCursorDot &&
+			ImDrawData* renderDrawData = FilterStatusWindowsFromHMD(ImGui::GetDrawData(), filteredDrawData, loadingStatus.IsVisible());
+			if (!loadingStatus.IsVisible() && useCustomVRCursorDot &&
 				targetOverlayType == customCursorOverlayType &&
 				ShouldDrawCustomVRCursorDot(useCustomVRCursorDot, customCursorPos, io.DisplaySize) &&
 				io.Fonts &&
@@ -3988,6 +3997,12 @@ void VR::SubmitOverlayFrame()
 			                                       menuControllerSamplingSRV.get();
 			if (mipSRV) {
 				globals::d3d::context->GenerateMips(mipSRV);
+			}
+			if (targetOverlayType == OverlayType::HMD) {
+				const uint64_t statusEpoch = loadingStatus.IsVisible() && loadingStatus.coverEpoch == loadingStatusDrawEpoch ?
+				                                 loadingStatusDrawEpoch :
+				                                 0;
+				loadingStatusTextureEpoch.store(statusEpoch, std::memory_order_release);
 			}
 		};
 

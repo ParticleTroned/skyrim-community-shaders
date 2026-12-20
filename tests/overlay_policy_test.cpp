@@ -1,3 +1,4 @@
+#include "Features/Upscaling/VRLoadingStatusPolicy.h"
 #include "Features/VR/InSceneOverlaySubmitPolicy.h"
 #include "Features/VR/OpenVRSubmitLeasePolicy.h"
 #include "Menu/OverlayPolicy.h"
@@ -10,6 +11,26 @@ namespace
 	static_assert(!OverlayPolicy::ShouldUseClosedMenuStatusOverlay(true, false));
 	static_assert(!OverlayPolicy::ShouldUseClosedMenuStatusOverlay(true, true));
 	static_assert(OverlayPolicy::ShouldUseClosedMenuStatusOverlay(false, true));
+
+	constexpr bool CoversPostLoadStatus()
+	{
+		using namespace VRLoadingStatusPolicy;
+		const auto ready = Select(true, true, false, false, 100, 1100);
+		const auto rebuilding = Select(true, true, false, true, 100, 1600);
+		const auto preparing = Select(true, true, false, false, 100, 1600);
+		return !Select(false, true, false, false, 100, 1100).IsVisible() &&
+		       !Select(true, false, false, false, 100, 1100).IsVisible() &&
+		       !Select(true, true, true, false, 100, 1100).IsVisible() &&
+		       !Select(true, true, false, false, 0, 1100).IsVisible() &&
+		       !Select(true, true, false, false, 100, 99).IsVisible() &&
+		       !Select(true, true, false, false, 100, 1099).IsVisible() &&
+		       ready.stage == Stage::Scene && ready.elapsedMilliseconds == 1000 &&
+		       rebuilding.stage == Stage::RenderScale && rebuilding.elapsedMilliseconds == 1500 &&
+		       preparing.stage == Stage::Scene && preparing.elapsedMilliseconds == 1500 &&
+		       !Select(false, true, false, true, 100, 1600).IsVisible();
+	}
+
+	static_assert(CoversPostLoadStatus());
 
 	constexpr bool CoversShaderCompilationStatusAdmission()
 	{

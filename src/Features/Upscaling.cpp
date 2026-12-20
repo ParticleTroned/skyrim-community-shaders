@@ -53526,7 +53526,8 @@ bool Upscaling::PrepareVRPostLoadCompositorKeepaliveLocked(
 			a_compositorCycleToken,
 			a_submission.texture,
 			a_submission.bounds,
-			a_submission.lifetime)) {
+			a_submission.lifetime,
+			&a_submission.clearedUAV)) {
 		return false;
 	}
 
@@ -53545,11 +53546,14 @@ bool Upscaling::PrepareVRCompositorKeepaliveSubmissionLocked(
 	uint64_t a_compositorCycleToken,
 	vr::Texture_t& a_texture,
 	vr::VRTextureBounds_t& a_bounds,
-	winrt::com_ptr<ID3D11Texture2D>& a_lifetime)
+	winrt::com_ptr<ID3D11Texture2D>& a_lifetime,
+	winrt::com_ptr<ID3D11UnorderedAccessView>* a_clearedUAV)
 {
 	a_texture = {};
 	a_bounds = { 0.0f, 0.0f, 1.0f, 1.0f };
 	a_lifetime = nullptr;
+	if (a_clearedUAV)
+		*a_clearedUAV = nullptr;
 	if (!a_candidateTexture ||
 		!a_candidateTexture->handle ||
 		a_candidateTexture->eType != vr::TextureType_DirectX) {
@@ -53565,7 +53569,8 @@ bool Upscaling::PrepareVRCompositorKeepaliveSubmissionLocked(
 		!ClearVRCompositorCandidateKeepaliveLocked(
 			a_lifetime.get(),
 			a_candidateTexture->eColorSpace,
-			a_compositorCycleToken)) {
+			a_compositorCycleToken,
+			a_clearedUAV)) {
 		vrPostLoadRecoveryLivenessCueActive.store(
 			false,
 			std::memory_order_release);
@@ -53573,10 +53578,8 @@ bool Upscaling::PrepareVRCompositorKeepaliveSubmissionLocked(
 		return false;
 	}
 
-	// Preserve the exact compositor topology that was already working: handle,
-	// full texture dimensions, color space, and per-eye bounds all remain those
-	// of the intercepted candidate. Release pixels are opaque black except for
-	// the bounded extended-recovery cue below.
+	// Retain the candidate's handle, dimensions, colour space and eye bounds.
+	// Clearing hides the scene; the Submit hook can add the post-load status.
 	a_texture = *a_candidateTexture;
 	a_texture.handle = a_lifetime.get();
 	if (a_candidateBounds)
@@ -53587,8 +53590,11 @@ bool Upscaling::PrepareVRCompositorKeepaliveSubmissionLocked(
 bool Upscaling::ClearVRCompositorCandidateKeepaliveLocked(
 	ID3D11Texture2D* a_candidateTexture,
 	vr::EColorSpace a_colorSpace,
-	uint64_t a_compositorCycleToken)
+	uint64_t a_compositorCycleToken,
+	winrt::com_ptr<ID3D11UnorderedAccessView>* a_clearedUAV)
 {
+	if (a_clearedUAV)
+		*a_clearedUAV = nullptr;
 	auto* context = globals::d3d::context;
 	if (!a_candidateTexture ||
 		!context ||
@@ -53849,6 +53855,8 @@ bool Upscaling::ClearVRCompositorCandidateKeepaliveLocked(
 		const bool clearSucceeded = !IsD3DDeviceRemovedReason(
 			candidateDevice->GetDeviceRemovedReason());
 		publishSuccessfulClear(clearSucceeded);
+		if (clearSucceeded && a_clearedUAV)
+			*a_clearedUAV = std::move(candidateUAV);
 		return clearSucceeded;
 	}
 
@@ -54753,6 +54761,34 @@ uint64_t Upscaling::GetVRPostLoadCompositorHoldHardDeadlineMilliseconds(
 bool Upscaling::IsVRInitialLoadPresentationProtectionActive() const noexcept
 {
 	return vrInitialLoadPresentationProtectionActive.load(std::memory_order_acquire);
+}
+
+VRLoadingStatusPolicy::Snapshot Upscaling::GetVRLoadingStatus() const
+{
+	if (!globals::game::isVR || !IsVRInitialLoadPresentationProtectionActive())
+		return {};
+
+	const std::scoped_lock lock(vrPostLoadCompositorHoldMutex);
+	const auto holdState = static_cast<VRPostLoadCompositorHoldState>(
+		vrPostLoadCompositorHoldState.load(std::memory_order_acquire));
+	if (!IsVRInitialLoadPresentationProtectionActive() ||
+		holdState == VRPostLoadCompositorHoldState::Idle ||
+		holdState == VRPostLoadCompositorHoldState::Completed ||
+		!vrPostLoadCompositorHoldLoadingMenuClosed.load(std::memory_order_acquire))
+		return {};
+
+	auto status = VRLoadingStatusPolicy::Select(
+		true, true, false,
+		pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
+			perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire),
+		vrPostLoadCompositorHoldStartTickMs.load(std::memory_order_acquire),
+		::GetTickCount64());
+	if (!status.IsVisible())
+		return status;
+	if (IsLoadingMenuContextActive() || IsNonLoadingVRMenuPresentationContextActive())
+		return {};
+	status.coverEpoch = vrPostLoadCompositorHoldEpoch.load(std::memory_order_acquire);
+	return status;
 }
 
 uint64_t Upscaling::BeginVRPostLoadCompositorSubmitScope(

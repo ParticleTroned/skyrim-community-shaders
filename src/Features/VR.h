@@ -887,6 +887,11 @@ public:
 		const vr::VRTextureBounds_t* bounds,
 		ID3D11RenderTargetView* targetRTV = nullptr,
 		bool* overlayComposited = nullptr);
+	/** Draw only this cover's status, reusing its cleared UAV when available. */
+	void RenderLoadingStatusKeepalive(vr::EVREye eye, ID3D11Texture2D* targetTexture,
+		ID3D11UnorderedAccessView* clearedUAV, const vr::VRTextureBounds_t& bounds, uint64_t coverEpoch);
+	/** Attribute this frame's status draw list to its cover, or clear it with zero. */
+	void MarkLoadingStatusDrawn(uint64_t a_epoch) { loadingStatusDrawEpoch = a_epoch; }
 	void CompositeInSceneOverlaySubmitTexture(
 		vr::EVREye eye,
 		ID3D11Texture2D* targetTexture,
@@ -904,5 +909,7 @@ public:
 	bool GetGripPressed(bool isLeft, bool isRight) const;
 
 private:
+	uint64_t loadingStatusDrawEpoch = 0;
+	std::atomic<uint64_t> loadingStatusTextureEpoch{ 0 };
 	void DrawComboRecordingContents();
 };

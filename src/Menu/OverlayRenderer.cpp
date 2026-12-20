@@ -32,6 +32,7 @@
 
 #include "Features/PerformanceOverlay.h"
 #include "Features/PerformanceOverlay/ABTesting/ABTesting.h"
+#include "Features/Upscaling.h"
 #include "Features/VR.h"
 #include "Features/WeatherPicker.h"
 
@@ -503,6 +504,7 @@ void OverlayRenderer::RenderOverlay(
 	// Reserve this frame's status bounds before settings and editor layout run.
 	RenderFeatureOverlays(drawableOverlays, true);
 	PerformanceTuningRenderer::RenderClosedMenuMeasurementOverlay();
+	RenderVRLoadingStatus();
 
 	if (StartupMemoryWarning::IsBlocking()) {
 		io.MouseDrawCursor = true;
@@ -1014,6 +1016,30 @@ void OverlayRenderer::RenderFirstTimeSetupOverlay()
 	if (HomePageRenderer::ShouldShowFirstTimeSetup()) {
 		HomePageRenderer::RenderFirstTimeSetupDialog();
 	}
+}
+
+void OverlayRenderer::RenderVRLoadingStatus()
+{
+	auto& vr = globals::features::vr;
+	vr.MarkLoadingStatusDrawn(0);
+	const auto status = globals::features::upscaling.GetVRLoadingStatus();
+	if (!status.IsVisible())
+		return;
+
+	const auto* viewport = ImGui::GetMainViewport();
+	if (!viewport)
+		return;
+
+	ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+	ImGui::SetNextWindowBgAlpha(0.0f);
+	constexpr ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize |
+	                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+	                                   ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing;
+	if (ImGui::Begin("VRLoadingStatus", nullptr, flags)) {
+		Util::DrawBreathingText(VRLoadingStatusPolicy::GetMessage(status.stage));
+		vr.MarkLoadingStatusDrawn(status.coverEpoch);
+	}
+	ImGui::End();
 }
 
 void OverlayRenderer::RenderShaderBlockingStatus()

@@ -1550,7 +1550,8 @@ void Menu::UpdateIdleCameraSuppression()
 
 bool Menu::HasClosedMenuOverlay() const
 {
-	return PerformanceTuningRenderer::HasClosedMenuMeasurement();
+	return PerformanceTuningRenderer::HasClosedMenuMeasurement() ||
+	       globals::features::upscaling.GetVRLoadingStatus().IsVisible();
 }
 
 bool Menu::SetUIPreferences(const json& a_patch)

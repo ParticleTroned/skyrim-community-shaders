@@ -14,6 +14,7 @@
 #include "Features/VR/WandBeamRenderer.h"
 #include "Features/VR/WandSurfaceGeometry.h"
 #include "Globals.h"
+#include "GpuPass.h"
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/EngineStutterMonitor.h"
 #endif
@@ -1261,6 +1262,9 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 					keepaliveDisposition =
 						Upscaling::VRPostLoadCompositorKeepaliveDisposition::
 							NotApplicable;
+				vr.RenderLoadingStatusKeepalive(
+					eEye, a_keepalive.lifetime.get(), a_keepalive.clearedUAV.get(),
+					a_keepalive.bounds, a_keepalive.token);
 				const auto keepaliveResult = submit(
 					"compositor-keepalive",
 					&a_keepalive.texture,
@@ -2498,6 +2502,58 @@ bool VR::HasRecentMenuPresentation(OverlayType type) const
 	return globals::state && menuPresentation.IsRecent(static_cast<unsigned>(type), globals::state->frameCount, ShouldUseInSceneOverlay());
 }
 
+void VR::RenderLoadingStatusKeepalive(vr::EVREye eye, ID3D11Texture2D* targetTexture,
+	ID3D11UnorderedAccessView* clearedUAV, const vr::VRTextureBounds_t& bounds, uint64_t coverEpoch)
+{
+	if ((eye != vr::Eye_Left && eye != vr::Eye_Right) ||
+		!targetTexture || !inSceneResources.initialized || coverEpoch == 0)
+		return;
+
+	const auto status = globals::features::upscaling.GetVRLoadingStatus();
+	if (!status.IsVisible() || status.coverEpoch != coverEpoch ||
+		loadingStatusTextureEpoch.load(std::memory_order_acquire) != status.coverEpoch ||
+		!ShouldUseInSceneOverlay())
+		return;
+
+	D3D11_TEXTURE2D_DESC desc{};
+	targetTexture->GetDesc(&desc);
+	VRSubmitViewport::Viewport viewport;
+	if (desc.ArraySize != 1 || (!clearedUAV && (desc.BindFlags & D3D11_BIND_RENDER_TARGET) == 0) ||
+		!VRSubmitViewport::Resolve(desc.Width, desc.Height,
+			bounds.uMin, bounds.vMin, bounds.uMax, bounds.vMax, viewport))
+		return;
+
+	winrt::com_ptr<ID3D11Device> targetDevice;
+	targetTexture->GetDevice(targetDevice.put());
+	if (!Util::SameIdentity(targetDevice.get(), globals::d3d::device))
+		return;
+
+	CS_GPU_PASS("VR::LoadingStatus");
+	const auto renderStatus = [&](vr::EVREye targetEye, const vr::VRTextureBounds_t& targetBounds) {
+		bool composited = false;
+		if (clearedUAV) {
+			Util::ScopedDeviceContextState isolatedGraphicsState(
+				inSceneResources.immediateContext.get(), inSceneResources.overlayContextState.get());
+			if (isolatedGraphicsState)
+				CompositeInSceneOverlaySubmitTexture(targetEye, targetTexture, clearedUAV, desc, &targetBounds, &composited);
+		}
+		if (!composited && (desc.BindFlags & D3D11_BIND_RENDER_TARGET) != 0)
+			RenderInSceneOverlay(targetEye, targetTexture, &targetBounds);
+	};
+	renderStatus(eye, bounds);
+	if (viewport.width * 2.0f == desc.Width && viewport.height == desc.Height &&
+		(viewport.x == 0.0f || viewport.x == viewport.width) && viewport.y == 0.0f) {
+		// A later eye clear can touch the whole shared texture. Repaint both halves
+		// after each clear so either compositor eye retains the same status layer.
+		const auto peer = eye == vr::Eye_Left ? vr::Eye_Right : vr::Eye_Left;
+		auto peerBounds = bounds;
+		const float offset = viewport.x == 0.0f ? 0.5f : -0.5f;
+		peerBounds.uMin += offset;
+		peerBounds.uMax += offset;
+		renderStatus(peer, peerBounds);
+	}
+}
+
 void VR::RenderInSceneOverlay(vr::EVREye eye, ID3D11Texture2D* targetTexture, const vr::VRTextureBounds_t* bounds, ID3D11RenderTargetView* targetRTV, bool* overlayComposited)
 {
 	if (overlayComposited) {
@@ -2647,6 +2703,7 @@ void VR::RenderInSceneOverlay(vr::EVREye eye, ID3D11Texture2D* targetTexture, co
 					(uint32_t)hr);
 				return;
 			}
+			Util::SetResourceName(cachedRTV.rtv.get(), "VR::InSceneOverlayEye%d RTV", eyeIdx);
 			cachedRTV.texture = targetTexture;
 		}
 		rtvPtr = cachedRTV.rtv.get();
@@ -2665,21 +2722,18 @@ void VR::RenderInSceneOverlay(vr::EVREye eye, ID3D11Texture2D* targetTexture, co
 	// Setup Render
 	context->OMSetRenderTargets(1, &rtvPtr, nullptr);  // No DSV
 
-	// Viewport: Use bounds if provided (for SBS textures), otherwise use full texture
-	D3D11_VIEWPORT vpDesc = {};
-	if (bounds) {
-		vpDesc.TopLeftX = bounds->uMin * texDesc.Width;
-		vpDesc.TopLeftY = bounds->vMin * texDesc.Height;
-		vpDesc.Width = (bounds->uMax - bounds->uMin) * texDesc.Width;
-		vpDesc.Height = (bounds->vMax - bounds->vMin) * texDesc.Height;
-	} else {
-		vpDesc.TopLeftX = 0.0f;
-		vpDesc.TopLeftY = 0.0f;
-		vpDesc.Width = (float)texDesc.Width;
-		vpDesc.Height = (float)texDesc.Height;
+	VRSubmitViewport::Viewport submitViewport;
+	const vr::VRTextureBounds_t fullBounds{ 0, 0, 1, 1 };
+	const auto& region = bounds ? *bounds : fullBounds;
+	if (!VRSubmitViewport::Resolve(texDesc.Width, texDesc.Height,
+			region.uMin, region.vMin, region.uMax, region.vMax, submitViewport))
+		return;
+	if (submitViewport.flipX || submitViewport.flipY) {
+		const auto orientation = Matrix::CreateScale(submitViewport.flipX ? -1.0f : 1.0f, submitViewport.flipY ? -1.0f : 1.0f, 1.0f);
+		vpHeadSpace *= orientation;
+		vpWorldSpace *= orientation;
 	}
-	vpDesc.MinDepth = 0.0f;
-	vpDesc.MaxDepth = 1.0f;
+	const D3D11_VIEWPORT vpDesc{ submitViewport.x, submitViewport.y, submitViewport.width, submitViewport.height, 0.0f, 1.0f };
 	context->RSSetViewports(1, &vpDesc);
 
 	// Log texture and viewport details once per eye per session

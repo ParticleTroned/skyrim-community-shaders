@@ -25,6 +25,7 @@
 #include "Upscaling/RCAS/RCAS.h"
 #include "Upscaling/Streamline.h"
 #include "Upscaling/TextureSourceDescriptions.h"
+#include "Upscaling/VRLoadingStatusPolicy.h"
 #include "Upscaling/VRMenuPointerOverlay.h"
 #include "Upscaling/VRMenuShaders.h"
 #include "Upscaling/VROrdinarySaveRecovery.h"
@@ -3220,6 +3221,7 @@ public:
 		vr::Texture_t texture{};
 		vr::VRTextureBounds_t bounds{ 0.0f, 0.0f, 1.0f, 1.0f };
 		winrt::com_ptr<ID3D11Texture2D> lifetime;
+		winrt::com_ptr<ID3D11UnorderedAccessView> clearedUAV;
 		uint64_t token = 0;
 		bool quarantine = false;
 
@@ -3253,6 +3255,8 @@ public:
 	};
 
 	bool IsVRInitialLoadPresentationProtectionActive() const noexcept;
+	/** Read the current post-load cover message without changing recovery state. */
+	[[nodiscard]] VRLoadingStatusPolicy::Snapshot GetVRLoadingStatus() const;
 	uint64_t BeginVRPostLoadCompositorSubmitScope(uint64_t a_compositorCycleToken);
 	void EndVRPostLoadCompositorSubmitScope(uint64_t a_scopeEpoch);
 	void NotifyVRPostLoadCompositorCycleStarted(
@@ -4941,11 +4945,13 @@ private:
 		uint64_t a_compositorCycleToken,
 		vr::Texture_t& a_texture,
 		vr::VRTextureBounds_t& a_bounds,
-		winrt::com_ptr<ID3D11Texture2D>& a_lifetime);
+		winrt::com_ptr<ID3D11Texture2D>& a_lifetime,
+		winrt::com_ptr<ID3D11UnorderedAccessView>* a_clearedUAV = nullptr);
 	bool ClearVRCompositorCandidateKeepaliveLocked(
 		ID3D11Texture2D* a_candidateTexture,
 		vr::EColorSpace a_colorSpace,
-		uint64_t a_compositorCycleToken);
+		uint64_t a_compositorCycleToken,
+		winrt::com_ptr<ID3D11UnorderedAccessView>* a_clearedUAV);
 	bool TryRepairVRPostLoadFixedCompositorCandidate(
 		ID3D11Texture2D* a_candidateTexture,
 		const D3D11_TEXTURE2D_DESC& a_candidateDesc,

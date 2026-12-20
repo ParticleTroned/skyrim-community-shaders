@@ -6348,6 +6348,47 @@ if(BUILD_CONTROLLER_TESTS)
         OverlayPolicy
         tests/overlay_policy_test.cpp
     )
+    set(_loading_status_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/vr-loading-status"
+    )
+    set(_loading_status_headers)
+    foreach(
+        _part
+        render
+        route
+        filter
+        json
+        schema
+    )
+        list(
+            APPEND _loading_status_headers
+            "${_loading_status_dir}/loading_status_${_part}.h"
+        )
+    endforeach()
+    add_custom_command(
+        OUTPUT ${_loading_status_headers}
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_loading_status_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_vr_loading_status.cmake"
+        DEPENDS
+            src/Features/VR.cpp
+            src/Features/VR/InSceneOverlay.cpp
+            src/Features/Upscaling/VRRenderScaleDevBenchBridge.cpp
+            tests/extract_vr_loading_status.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    add_controller_test(vr_loading_status_test VRLoadingStatus tests/vr_loading_status_test.cpp)
+    target_sources(vr_loading_status_test PRIVATE ${_loading_status_headers})
+    target_include_directories(
+        vr_loading_status_test
+        PRIVATE "${_loading_status_dir}"
+    )
+    target_link_libraries(
+        vr_loading_status_test
+        PRIVATE imgui::imgui nlohmann_json::nlohmann_json
+    )
     add_controller_test(overlay_frame_timing_test OverlayFrameTiming tests/overlay_frame_timing_test.cpp)
     add_controller_test(cloud_occlusion_test CloudOcclusion tests/cloud_occlusion_test.cpp)
     set(_cloud_occlusion_dir "${CMAKE_CURRENT_BINARY_DIR}/cloud_occlusion_test")

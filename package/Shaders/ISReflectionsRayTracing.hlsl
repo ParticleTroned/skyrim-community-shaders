@@ -150,18 +150,17 @@ float4 GetReflectionColor(
 		prevRaySample = raySample;
 		raySample = projPosition + (float(i) / float(SSR_RAYMARCH_ITERATIONS)) * projReflectionDirection;
 
-		float2 sampleUV;
+		float3 resolvedSample;
 		uint sampleEyeIndex;
-		Stereo::ResolveMonoUVForEye(raySample, eyeIndex, sampleUV, sampleEyeIndex);
-
-		if (FrameBuffer::IsOutsideFrame(sampleUV))
+		if (!Stereo::ResolveMonoUVForEye(raySample, eyeIndex, resolvedSample, sampleEyeIndex))
 			return 0.0;
+		float2 sampleUV = resolvedSample.xy;
 
 		float iterationRawDepth = DepthTex.SampleLevel(DepthSampler, ConvertRaySample(sampleUV, sampleEyeIndex, depthTextureDimensions), 0).x;
 		if (!IsReflectionDepthValid(iterationRawDepth))
 			continue;
 
-		if (FrameBuffer::IsNearerDepth(iterationRawDepth, raySample.z)) {
+		if (FrameBuffer::IsNearerDepth(iterationRawDepth, resolvedSample.z)) {
 			float3 binaryMinRaySample = prevRaySample;
 			float3 binaryMaxRaySample = raySample;
 			float3 binaryRaySample = raySample;
@@ -175,11 +174,15 @@ float4 GetReflectionColor(
 			{
 				binaryRaySample = lerp(binaryMinRaySample, binaryMaxRaySample, 0.5);
 
-				Stereo::ResolveMonoUVForEye(binaryRaySample, eyeIndex, sampleUV, hitEyeIndex);
+				if (!Stereo::ResolveMonoUVForEye(binaryRaySample, eyeIndex, resolvedSample, hitEyeIndex)) {
+					depthThicknessFactor = 0.0;
+					break;
+				}
+				sampleUV = resolvedSample.xy;
 				iterationRawDepth = DepthTex.SampleLevel(DepthSampler, ConvertRaySample(sampleUV, hitEyeIndex, depthTextureDimensions), 0).x;
 				bool validSample = IsReflectionDepthValid(iterationRawDepth);
 				if (!validSample) {
-					if (FrameBuffer::IsNearerDepth(iterationRawDepth, binaryRaySample.z))
+					if (FrameBuffer::IsNearerDepth(iterationRawDepth, resolvedSample.z))
 						binaryMaxRaySample = binaryRaySample;
 					else
 						binaryMinRaySample = binaryRaySample;
@@ -188,9 +191,9 @@ float4 GetReflectionColor(
 				}
 
 				// Compute expected depth vs actual depth
-				depthThicknessFactor = 1.0 - saturate(abs(binaryRaySample.z - iterationRawDepth) / SSRParams.y);
+				depthThicknessFactor = 1.0 - saturate(abs(resolvedSample.z - iterationRawDepth) / SSRParams.y);
 
-				if (FrameBuffer::IsNearerDepth(iterationRawDepth, binaryRaySample.z))
+				if (FrameBuffer::IsNearerDepth(iterationRawDepth, resolvedSample.z))
 					binaryMaxRaySample = binaryRaySample;
 				else
 					binaryMinRaySample = binaryRaySample;

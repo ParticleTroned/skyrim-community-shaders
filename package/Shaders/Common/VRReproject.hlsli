@@ -1,6 +1,7 @@
 #ifndef __VR_REPROJECT_HLSL__
 #define __VR_REPROJECT_HLSL__
 
+#include "Common/Finite.hlsli"
 #include "Common/VR.hlsli"
 
 namespace Stereo
@@ -59,32 +60,37 @@ namespace Stereo
 	* @param[in] useUnjittered Use the unjittered camera matrices. Required when the source effect was generated from unjittered VR projection data.
 	* @return UV coordinates adjusted to the other eye, with depth.
 	*/
-	float4 UnprojectClipToWorld(float4 clipPos, uint eyeIndex, bool useUnjittered)
+	float4 UnprojectClipToWorld(float4 clipPos, uint eyeIndex, bool useUnjittered, out bool valid)
 	{
 		float4 worldPos;
+		valid = true;
 		if (useUnjittered) {
 			float4 viewPos = mul(FrameBuffer::CameraProjUnjitteredInverse[eyeIndex], clipPos);
+			valid = all(Finite::IsFinite(viewPos)) && viewPos.w > 0.0;
 			viewPos /= viewPos.w;
 			worldPos = mul(FrameBuffer::CameraViewInverse[eyeIndex], float4(viewPos.xyz, 1.0));
 		} else {
 			worldPos = mul(FrameBuffer::CameraViewProjInverse[eyeIndex], clipPos);
 		}
+		valid = valid && all(Finite::IsFinite(worldPos)) && worldPos.w > 0.0;
 		worldPos /= worldPos.w;
 		return worldPos;
 	}
 
-	float4 ProjectWorldToClip(float4 worldPos, uint eyeIndex, bool useUnjittered)
+	float4 ProjectWorldToClip(float4 worldPos, uint eyeIndex, bool useUnjittered, out bool valid)
 	{
 		float4 clipPos;
 		if (useUnjittered)
 			clipPos = mul(FrameBuffer::CameraViewProjUnjittered[eyeIndex], worldPos);
 		else
 			clipPos = mul(FrameBuffer::CameraViewProj[eyeIndex], worldPos);
+		valid = all(Finite::IsFinite(clipPos)) && clipPos.w > 0.0;
 		clipPos /= clipPos.w;
 		return clipPos;
 	}
 
-	float3 ConvertMonoUVToOtherEye(float3 monoUV, uint eyeIndex, bool dynamicres = false, bool useUnjittered = false)
+	/** Reports homogeneous validity before division; callers still check clip-volume bounds. */
+	float3 ConvertMonoUVToOtherEye(float3 monoUV, uint eyeIndex, bool dynamicres, bool useUnjittered, out bool valid)
 	{
 		// Convert from dynamic res to true UV space if necessary
 		if (dynamicres)
@@ -94,13 +100,16 @@ namespace Stereo
 		float4 clipPos = float4(monoUV.xy * float2(2, -2) - float2(1, -1), monoUV.z, 1);
 
 		// Convert Clip Space to World Space for the current eye
-		float4 worldPos = UnprojectClipToWorld(clipPos, eyeIndex, useUnjittered);
+		bool validWorld;
+		float4 worldPos = UnprojectClipToWorld(clipPos, eyeIndex, useUnjittered, validWorld);
 
 		// Apply eye offset adjustment in world space
 		worldPos.xyz += FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[1 - eyeIndex].xyz;
 
 		// Convert World Space to Clip Space for the other eye
-		float4 clipPosOtherEye = ProjectWorldToClip(worldPos, 1 - eyeIndex, useUnjittered);
+		bool validClip;
+		float4 clipPosOtherEye = ProjectWorldToClip(worldPos, 1 - eyeIndex, useUnjittered, validClip);
+		valid = validWorld && validClip;
 
 		// Convert Clip Space to UV (Y is flipped: clip +1 = top, UV 0 = top)
 		float3 monoUVOtherEye = float3(clipPosOtherEye.xy * float2(0.5f, -0.5f) + 0.5f, clipPosOtherEye.z);
@@ -110,6 +119,12 @@ namespace Stereo
 			monoUVOtherEye.xy *= FrameBuffer::DynamicResolutionParams1.xy;
 
 		return monoUVOtherEye;
+	}
+
+	float3 ConvertMonoUVToOtherEye(float3 monoUV, uint eyeIndex, bool dynamicres = false, bool useUnjittered = false)
+	{
+		bool valid;
+		return ConvertMonoUVToOtherEye(monoUV, eyeIndex, dynamicres, useUnjittered, valid);
 	}
 #	endif  // VR
 
@@ -126,22 +141,30 @@ namespace Stereo
 	*
 	* @param[in]    monoUV          Mono UV coordinates with depth in Z, [0-1]. Must not be dynamic resolution adjusted.
 	* @param[in]    eyeIndex        Index of the originating eye (0 or 1).
-	* @param[out]   sampleUV        Mono UV that should be used for sampling (may be in the other eye).
+	* @param[out]   sampleUV        Mono UV and native depth in the selected eye's projection.
 	* @param[out]   sampleEyeIndex  Eye index that owns sampleUV.
+	* @return True when the selected sample is finite and inside that eye's clip volume.
 	*/
-	void ResolveMonoUVForEye(float3 monoUV, uint eyeIndex, out float2 sampleUV, out uint sampleEyeIndex)
+	bool ResolveMonoUVForEye(float3 monoUV, uint eyeIndex, out float3 sampleUV, out uint sampleEyeIndex)
 	{
-		sampleUV = monoUV.xy;
+		sampleUV = monoUV;
 		sampleEyeIndex = eyeIndex;
+		// Ordered bounds reject invalid same-eye samples without classifying every ray step.
+		if (all(monoUV.xy >= 0.0) && all(monoUV.xy <= 1.0))
+			return monoUV.z >= 0.0 && monoUV.z <= 1.0;
 #	ifdef VR
-		if (FrameBuffer::IsOutsideFrame(monoUV.xy, false)) {
-			float3 otherEyeUV = ConvertMonoUVToOtherEye(monoUV, eyeIndex);
-			if (!FrameBuffer::IsOutsideFrame(otherEyeUV.xy, false)) {
-				sampleUV = otherEyeUV.xy;
-				sampleEyeIndex = 1 - eyeIndex;
-			}
+		if (!all(Finite::IsFinite(monoUV)))
+			return false;
+		bool validProjection;
+		float3 otherEyeUV = ConvertMonoUVToOtherEye(monoUV, eyeIndex, false, false, validProjection);
+		if (validProjection && all(Finite::IsFinite(otherEyeUV)) && otherEyeUV.z >= 0.0 && otherEyeUV.z <= 1.0 &&
+			!FrameBuffer::IsOutsideFrame(otherEyeUV.xy, false)) {
+			sampleUV = otherEyeUV;
+			sampleEyeIndex = 1 - eyeIndex;
+			return true;
 		}
 #	endif
+		return false;
 	}
 
 #	ifdef VR
@@ -167,11 +190,11 @@ namespace Stereo
 	*/
 	float3 ConvertStereoRayMarchUV(float3 monoUV, uint eyeIndex, out bool fromOtherEye)
 	{
-		float2 resolvedUV;
+		float3 resolvedUV;
 		uint resolvedEye;
 		ResolveMonoUVForEye(monoUV, eyeIndex, resolvedUV, resolvedEye);
 		fromOtherEye = (resolvedEye != eyeIndex);
-		return ConvertToStereoUV(float3(resolvedUV, monoUV.z), resolvedEye);
+		return ConvertToStereoUV(resolvedUV, resolvedEye);
 	}
 
 	/**

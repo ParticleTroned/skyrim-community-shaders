@@ -831,6 +831,14 @@ namespace
 	// Catastrophe). This intentionally reaches Crash Logger's exception path;
 	// report_and_fail/TerminateProcess alone would not provide that context.
 	constexpr DWORD kVRRenderScaleTerminalFailureExceptionCode = 0xE0525343u;
+	[[noreturn]] void RaiseVRRenderScaleTerminalFailure(std::span<const ULONG_PTR> a_arguments) noexcept
+	{
+		::RaiseException(kVRRenderScaleTerminalFailureExceptionCode, EXCEPTION_NONCONTINUABLE,
+			static_cast<DWORD>(a_arguments.size()), a_arguments.data());
+		::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(kVRRenderScaleTerminalFailureExceptionCode));
+		std::terminate();
+	}
+
 	constexpr uint32_t kVRRenderScaleRecentOutOfMemoryGuardFrames = 1800u;
 	constexpr uint64_t kVRRenderScaleMiB = 1024u * 1024u;
 	constexpr uint64_t kVRRenderScaleCriticalHeadroomBytes = 256u * kVRRenderScaleMiB;
@@ -57696,17 +57704,7 @@ void Upscaling::SignalVRRenderScaleTerminalFailure(
 		static_cast<ULONG_PTR>(recoveryEpoch),
 		static_cast<ULONG_PTR>(frame),
 	};
-	::RaiseException(
-		kVRRenderScaleTerminalFailureExceptionCode,
-		EXCEPTION_NONCONTINUABLE,
-		static_cast<DWORD>(std::size(exceptionArguments)),
-		exceptionArguments);
-
-	// RaiseException is noncontinuable. Keep a final process fallback for the
-	// direct-return case; supported crash-loggers must still be verified live.
-	::TerminateProcess(
-		::GetCurrentProcess(),
-		static_cast<UINT>(kVRRenderScaleTerminalFailureExceptionCode));
+	RaiseVRRenderScaleTerminalFailure(exceptionArguments);
 }
 
 [[noreturn]] void Upscaling::ForceVRRenderScaleTerminalFailure(
@@ -57732,6 +57730,66 @@ void Upscaling::SignalVRRenderScaleTerminalFailure(
 	std::terminate();
 }
 
+[[noreturn]] void Upscaling::TerminateVRSubmitStageDeviceLoss(HRESULT a_result, HRESULT a_deviceReason, const char* a_context)
+{
+	// Fatal reporting must finish before another detector can replace its evidence.
+	static std::once_flag reportOnce;
+	try {
+		std::call_once(reportOnce, [&]() {
+			submitStageDeviceLost.store(true, std::memory_order_release);
+			vrRenderScaleTerminalFailureSignaled.store(true, std::memory_order_release);
+			const uint32_t frame = globals::state ? globals::state->frameCount : 0u;
+			const auto& boot = perfMode.GetBootSnapshot();
+			const uint64_t transitionEpoch = pendingPerfModeRenderTargetRecreateEpoch.load(std::memory_order_acquire);
+			const uint64_t recoveryEpoch = pendingPerfModeRenderTargetRecreateRecoveryEpoch.load(std::memory_order_acquire);
+			const uint64_t physicalEpoch = vrRenderScaleUnresolvedPhysicalMutationEpoch.load(std::memory_order_acquire);
+			const uint64_t serializationEpoch = vrRenderScalePostMutationSerializationEpoch.load(std::memory_order_acquire);
+			bool reportFlushed = false;
+			try {
+				if (const auto log = spdlog::default_logger()) {
+					// A terminal report must survive the user's normal logging threshold.
+					if (!log->should_log(spdlog::level::critical))
+						log->set_level(spdlog::level::critical);
+					log->critical(
+						"[Upscaling][FATAL] Primary D3D11 device lost; stopping before cleanup or compositor submission. exception=0x{:08X} context={} result=0x{:08X} deviceReason=0x{:08X} frame={} thread={} bootValid={} bootActive={} method={} quality={} renderScaleEnabled={} renderScale={:.3f} renderEye={}x{} displayEye={}x{} generation={} preparedFrame={} preparedEyeMask=0x{:X} preparedGeneration={} vendorFrame={} vendorEyeMask=0x{:X} vendorMethod={} vendorDLSSQuality={} vendorGeneration={} initialLoadProtection={} postLoadReset={} postLoadHoldState={} transitionEpoch={} recoveryEpoch={} physicalEpoch={} serializationEpoch={}",
+						static_cast<uint32_t>(kVRRenderScaleTerminalFailureExceptionCode),
+						a_context && *a_context ? a_context : "submit-stage work",
+						static_cast<uint32_t>(a_result), static_cast<uint32_t>(a_deviceReason), frame, ::GetCurrentThreadId(),
+						boot.valid, boot.active, static_cast<uint32_t>(boot.method), boot.qualityMode, boot.renderScaleEnabled, boot.renderScale,
+						boot.renderEyeWidth, boot.renderEyeHeight, boot.displayEyeWidth, boot.displayEyeHeight, boot.generation,
+						submitStagePreparedFrame, submitStagePreparedEyeMask, submitStagePreparedGeneration,
+						submitStageVendorAdmissionFrame, submitStageVendorAdmissionEyeMask, submitStageVendorAdmissionMethod,
+						submitStageVendorAdmissionDLSSQualityMode, submitStageVendorAdmissionGeneration,
+						vrInitialLoadPresentationProtectionActive.load(std::memory_order_acquire),
+						postLoadRuntimeResetPending.load(std::memory_order_acquire),
+						vrPostLoadCompositorHoldState.load(std::memory_order_acquire),
+						transitionEpoch, recoveryEpoch, physicalEpoch, serializationEpoch);
+					log->flush();
+					reportFlushed = true;
+				}
+			} catch (...) {
+				reportFlushed = false;
+			}
+			if (!reportFlushed) {
+				::OutputDebugStringA("CSX: primary D3D11 device loss; log unavailable, preserving HRESULTs in the fatal exception.\n");
+			}
+			const ULONG_PTR exceptionArguments[]{
+				0, serializationEpoch, static_cast<ULONG_PTR>(static_cast<uint32_t>(a_result)),
+				static_cast<ULONG_PTR>(static_cast<uint32_t>(a_deviceReason)), transitionEpoch, recoveryEpoch, frame,
+				reinterpret_cast<ULONG_PTR>(a_context)
+			};
+			RaiseVRRenderScaleTerminalFailure(exceptionArguments);
+		});
+	} catch (...) {
+		::OutputDebugStringA("CSX: device-loss reporting failed; preserving HRESULTs in the fatal exception.\n");
+	}
+	const ULONG_PTR exceptionArguments[]{
+		0, 0, static_cast<ULONG_PTR>(static_cast<uint32_t>(a_result)),
+		static_cast<ULONG_PTR>(static_cast<uint32_t>(a_deviceReason)), 0, 0, 0, reinterpret_cast<ULONG_PTR>(a_context)
+	};
+	RaiseVRRenderScaleTerminalFailure(exceptionArguments);
+}
+
 void Upscaling::MarkSubmitStageDeviceLost(HRESULT a_result, const char* a_context)
 {
 	const HRESULT deviceReason = GetD3DDeviceRemovedReason();
@@ -57744,6 +57802,9 @@ void Upscaling::MarkSubmitStageDeviceLost(HRESULT a_result, const char* a_contex
 	CSX::Diagnostics::GpuCrash::ReportFailure(loggedResult,
 		a_context && *a_context ? a_context : "submit-stage device loss");
 #endif
+	if (globals::game::isVR && deviceReportedLoss)
+		TerminateVRSubmitStageDeviceLoss(a_result, deviceReason, a_context);
+
 	VRVendorRelatchPolicy::InvalidateStartupNativeFallbackRetry(
 		vrStartupRenderScaleNativeFallbackState);
 	const bool alreadyMarked = submitStageDeviceLost.exchange(true, std::memory_order_acq_rel);

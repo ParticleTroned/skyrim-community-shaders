@@ -5013,6 +5013,8 @@ private:
 		uint64_t a_mutationEpoch,
 		const char* a_cause,
 		const char* a_context);
+	/** Reports confirmed primary-device loss before render-thread evidence is cleared; never resumes submission. */
+	[[noreturn]] void TerminateVRSubmitStageDeviceLoss(HRESULT a_result, HRESULT a_deviceReason, const char* a_context);
 	void MarkSubmitStageDeviceLost(HRESULT a_result, const char* a_context);
 	bool MarkSubmitStageDeviceLostIfNeeded(const std::exception& a_exception, const char* a_context);
 	bool MarkSubmitStageDeviceLostIfDeviceRemoved(const char* a_context);

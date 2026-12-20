@@ -2016,19 +2016,8 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 					!nativeRestoreGuardActive &&
 					upscaling.IsSubmitStageDeviceLost() &&
 					upscaling.IsVRRenderScaleModeActive()) {
-					static std::atomic_bool loggedDeviceLostFallback{ false };
-					if (!loggedDeviceLostFallback.exchange(true, std::memory_order_relaxed)) {
-						logger::warn(
-							"[VRRenderScale] Submit-stage device loss left no final-size output while render-scale is active; submitting the current original texture so the compositor cannot reuse a stale frame.");
-					}
-					// OpenComposite ASW reprojects the last accepted texture when an
-					// application omits Submit. Never synthesize success here: make a
-					// real submission and propagate the compositor's actual result.
-					return submit(
-						"current-original-device-lost-fallback",
-						pTexture,
-						pBounds,
-						nSubmitFlags);
+					// A removed device cannot supply a valid compositor texture.
+					return vr::VRCompositorError_RequestFailed;
 				}
 
 				// Post-load arbitration may itself span a controller change.

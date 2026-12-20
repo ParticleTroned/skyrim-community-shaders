@@ -30,6 +30,48 @@ class GpuCrashDiagnosticsTests(unittest.TestCase):
         if not cls.compiler:
             raise unittest.SkipTest("MSVC developer environment required")
 
+    def test_vr_device_loss(self):
+        source = (ROOT / "src/Features/Upscaling.cpp").read_text(encoding="utf-8")
+        driver = (ROOT / "tests/vr_device_loss_test.cpp").read_text(encoding="utf-8")
+        # Execute the production admission up to the unchanged legacy handling.
+        admission = block(source, "void Upscaling::MarkSubmitStageDeviceLost(")
+        admission = admission.split("\tVRVendorRelatchPolicy::InvalidateStartupNativeFallbackRetry(", 1)[0]
+        admission += "(void)loggedResult; ++legacyHandlingCalls; }"
+        implementations = [
+            re.search(r"constexpr DWORD kVRRenderScaleTerminalFailureExceptionCode = [^;]+;", source).group(),
+            block(source, "bool IsD3DDeviceRemovedResult("),
+            block(source, "bool IsD3DDeviceRemovedReason("),
+            block(source, "HRESULT GetD3DDeviceRemovedReason("),
+            block(source, "[[noreturn]] void RaiseVRRenderScaleTerminalFailure("),
+            block(source, "[[noreturn]] void Upscaling::TerminateVRSubmitStageDeviceLoss("),
+            admission,
+            block(source, "bool Upscaling::MarkSubmitStageDeviceLostIfNeeded("),
+            block(source, "bool Upscaling::MarkSubmitStageDeviceLostIfDeviceRemoved("),
+        ]
+        driver = driver.replace("// PRODUCTION_IMPLEMENTATIONS", "\n".join(implementations))
+        overlay = (ROOT / "src/Features/VR/InSceneOverlay.cpp").read_text(encoding="utf-8")
+        fallback = block(overlay, "if (postLoadReleaseToken == 0 &&\n\t\t\t\t\t!nativeRestoreGuardActive &&\n\t\t\t\t\tupscaling.IsSubmitStageDeviceLost()")
+        driver = driver.replace("// DEVICE_LOSS_FALLBACK", fallback)
+        with tempfile.TemporaryDirectory(prefix="csx-device-loss-") as directory:
+            unit = Path(directory) / "fixture.cpp"
+            executable = Path(directory) / "fixture.exe"
+            unit.write_text(driver, encoding="utf-8")
+            compiled = subprocess.run(
+                [self.compiler, "/nologo", "/std:c++latest", "/EHsc", "/O2", "/W4", "/WX",
+                 "/utf-8", str(unit), f"/Fe:{executable}"],
+                cwd=directory, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            for mode in ("healthy", "fallback", "se", "ae", "optional_provider", "missing_device",
+                         "idle", "transition", "removed", "reset", "invalid_call",
+                         "driver_error", "no_frame", "empty_context", "no_logger",
+                         "log_throws", "flush_throws", "logging_off", "concurrent", "legacy_exception"):
+                with self.subTest(mode=mode):
+                    result = subprocess.run([str(executable), mode], capture_output=True,
+                                            text=True, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("passed", result.stdout)
+
     def test_first_present_failure(self):
         hooks = (ROOT / "src/Hooks.cpp").read_text(encoding="utf-8")
         helper = block(hooks, "static void LogFirstPresentFailure(")

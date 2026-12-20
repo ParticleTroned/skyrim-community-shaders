@@ -15,7 +15,7 @@ namespace FeatureVersions
         {"CSEditor"sv,             {2,5,0}},
         {"CloudShadows"sv,         {1,2,1}},
         {"DetailMaps"sv,           {1,1,0}},
-        {"DynamicCubemaps"sv,      {2,6,3}},
+        {"DynamicCubemaps"sv,      {2,6,4}},
         {"ExtendedMaterials"sv,    {1,5,0}},
         {"ExtendedTranslucency"sv, {1,0,0}},
         {"FoliageLighting"sv,      {1,0,0}},

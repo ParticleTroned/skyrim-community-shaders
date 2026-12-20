@@ -36,18 +36,23 @@ namespace
 		return std::isfinite(actual) && std::abs(actual - expected) <= tolerance * std::max(1.0f, std::abs(expected));
 	}
 
-	ComPtr<ID3DBlob> Compile(bool vr, bool reversed, bool production = false, const char* entry = "main")
+	ComPtr<ID3DBlob> Compile(bool capture, bool vr, bool reversed, bool production = false, const char* entry = "main", const char* variant = nullptr)
 	{
 		auto includes = PackageIncludes::AllFeatures(".");
-		std::vector<D3D_SHADER_MACRO> defines{ { "PSHADER", "1" }, { "ENABLESSR", "1" } };
+		std::vector<D3D_SHADER_MACRO> defines{ { capture ? "COMPUTESHADER" : "PSHADER", "1" }, { "ENABLESSR", "1" } };
+		if (capture && !production)
+			defines.push_back({ "TEST_CAPTURE", "1" });
+		if (variant)
+			defines.push_back({ variant, "1" });
 		if (vr)
 			defines.push_back({ "VR", "1" });
 		if (reversed)
 			defines.push_back({ "REVERSE_Z", "1" });
 		defines.push_back({ nullptr, nullptr });
 		ComPtr<ID3DBlob> bytecode, errors;
-		const auto result = D3DCompileFromFile(production ? L"package/Shaders/ISReflectionsRayTracing.hlsl" : L"tests/stereo_reflection_shader.hlsl",
-			defines.data(), &includes, entry, production ? "ps_5_0" : "cs_5_0",
+		const auto path = !production ? L"tests/stereo_reflection_shader.hlsl" : capture ? L"features/Dynamic Cubemaps/Shaders/DynamicCubemaps/UpdateCubemapCS.hlsl" :
+		                                                                                   L"package/Shaders/ISReflectionsRayTracing.hlsl";
+		const auto result = D3DCompileFromFile(path, defines.data(), &includes, entry, production && !capture ? "ps_5_0" : "cs_5_0",
 			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
 			bytecode.GetAddressOf(), errors.GetAddressOf());
 		if (errors)
@@ -65,20 +70,24 @@ namespace
 		ComPtr<ID3D11UnorderedAccessView> uav;
 		ComPtr<ID3D11SamplerState> sampler;
 		std::vector<ComPtr<ID3D11ShaderResourceView>> textures;
-		std::unique_ptr<ConstantBuffer> frame, inputs, settings;
+		std::unique_ptr<ConstantBuffer> frame, inputs, settings, shared;
 
-		Fixture(ID3D11Device* device, bool vr, bool reversed, const char* entry = "main") : device(device)
+		Fixture(ID3D11Device* device, bool capture, bool vr, bool reversed, const char* entry = "main") : device(device)
 		{
-			auto bytecode = Compile(vr, reversed, false, entry);
+			auto bytecode = Compile(capture, vr, reversed, false, entry);
 			Check(device->CreateComputeShader(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), nullptr, shader.GetAddressOf()));
 			Util::SetResourceName(shader.Get(), "StereoReflectionTest::CS");
 			Check(D3DReflect(bytecode->GetBufferPointer(), bytecode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
 			frame = std::make_unique<ConstantBuffer>(device, reflection.Get(), "FrameBuffer::PerFrame");
 			inputs = std::make_unique<ConstantBuffer>(device, reflection.Get(), "TestInputs");
-			if (std::strcmp(entry, "CheckResolve") != 0) {
-				settings = std::make_unique<ConstantBuffer>(device, reflection.Get(), "PerGeometry");
+			if (std::strcmp(entry, "CheckResolve") != 0)
+				settings = std::make_unique<ConstantBuffer>(device, reflection.Get(), capture ? "UpdateData" : "PerGeometry");
+			if (capture) {
+				shared = std::make_unique<ConstantBuffer>(device, reflection.Get(), "SharedData::SharedData");
+				shared->SetVariable("SharedData::CameraData", Pixel{ 1000, 1, 999, 1000 });
+				settings->SetVariable("CaptureFlags", 1u);
+			} else if (settings)
 				settings->SetVariable("SSRParams", Pixel{ 0.01f, 0.01f, 0, 100 });
-			}
 			D3D11_BUFFER_DESC desc{};
 			desc.ByteWidth = sizeof(Samples);
 			desc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
@@ -126,6 +135,8 @@ namespace
 			inputs->Bind(context);
 			if (settings)
 				settings->Bind(context);
+			if (shared)
+				shared->Bind(context);
 			for (UINT i = 0; i < textures.size(); ++i) {
 				ID3D11ShaderResourceView* view = textures[i].Get();
 				context->CSSetShaderResources(i, 1, &view);
@@ -151,7 +162,7 @@ namespace
 	{
 		std::array<XMMATRIX, 2> view, projection, combined, inverse;
 
-		Cameras(Fixture& fixture, bool vr, bool reversed, UINT sourceEye, float yaw, float scale, bool asymmetric = false)
+		Cameras(Fixture& fixture, bool vr, bool reversed, UINT sourceEye, float yaw, float scale, bool asymmetric = false, float scaleY = 0, float clampOffset = 0)
 		{
 			for (UINT eye = 0; eye < 2; ++eye) {
 				view[eye] = XMMatrixRotationY(eye == sourceEye ? 0 : yaw);
@@ -180,15 +191,17 @@ namespace
 				const std::array positions{ XMFLOAT4{ -0.032f, 0, 0, 0 }, XMFLOAT4{ 0.032f, 0, 0, 0 } };
 				fixture.frame->SetVariable("FrameBuffer::CameraPosAdjust", positions);
 			}
-			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ scale, scale, scale, scale });
-			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1 / scale, 1 / scale, scale, scale });
+			if (scaleY == 0)
+				scaleY = scale;
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ scale, scaleY, scale, scaleY });
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1 / scale, 1 / scaleY, scale - clampOffset, scale - clampOffset });
 			fixture.inputs->SetVariable("Eye", sourceEye);
 		}
 	};
 
 	void CheckReflection(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reversed, UINT eye, float scale, bool crossing, bool occluded = false, bool water = false)
 	{
-		Fixture fixture(device, vr, reversed);
+		Fixture fixture(device, false, vr, reversed);
 		const float sign = eye == 0 ? 1.0f : -1.0f;
 		Cameras cameras(fixture, vr, reversed, eye, -sign * XM_PIDIV2 / 9, scale, true);
 		fixture.settings->SetVariable("SSRParams", Pixel{ 0.01f, 0.01f, 0.5f, 100 });
@@ -233,7 +246,7 @@ namespace
 
 	void CheckResolver(ID3D11Device* device, ID3D11DeviceContext* context, bool reversed, UINT eye)
 	{
-		Fixture fixture(device, true, reversed, "CheckResolve");
+		Fixture fixture(device, false, true, reversed, "CheckResolve");
 		Cameras cameras(fixture, true, reversed, eye, eye == 0 ? -XM_PIDIV2 / 9 : XM_PIDIV2 / 9, 1, true);
 		const float depth = XMVectorGetZ(XMVector3TransformCoord(XMVectorSet(0, 0, 100, 1), cameras.projection[eye]));
 		const XMFLOAT3 source{ eye == 0 ? 1.02f : -0.02f, 0.5f, depth };
@@ -261,32 +274,133 @@ namespace
 		}
 	}
 
+	void CheckCapture(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reversed, UINT eye, float scale, float scaleY = 0, float clampOffset = 0)
+	{
+		Fixture fixture(device, true, vr, reversed);
+		if (scaleY == 0)
+			scaleY = scale;
+		Cameras cameras(fixture, vr, reversed, eye, 0, scale, false, scaleY, clampOffset);
+		const UINT eyeCount = vr ? 2 : 1;
+		const UINT activeWidth = UINT(Width * scale), activeHeight = UINT(Height * scaleY);
+		const UINT leftWidth = vr ? activeWidth / 2 : activeWidth;
+		const float nativeDepth = reversed ? 0.01f : 0.99f;
+		fixture.Texture(std::vector<Pixel>(Width * Height, Pixel{ nativeDepth, 0, 0, 0 }));
+		std::vector<Pixel> colors(Width * Height, Pixel{ -10, -20, -30, 0 });
+		for (UINT y = 0; y < activeHeight; ++y)
+			for (UINT x = 0; x < activeWidth; ++x)
+				colors[y * Width + x] = Pixel{ float(x), float(y), float(vr && x >= leftWidth), 1 };
+		fixture.Texture(colors);
+		for (float u : { 0.001f, 0.3f, 0.5f, 0.999f }) {
+			fixture.inputs->SetVariable("Direction", XMFLOAT3{ u * 2 - 1, 0, 1 });
+			const auto result = fixture.Run(context);
+			const float sampleX = std::min((u + eye) * scale / eyeCount, scale - clampOffset) * Width;
+			const UINT x = std::clamp(UINT(sampleX), eye == 0 ? 0u : leftWidth, (eye == 0 ? leftWidth : activeWidth) - 1);
+			const UINT y = UINT(Height * scaleY * 0.5f);
+			std::cout << "Capture VR=" << vr << " reverse=" << reversed << " eye=" << eye << " scale=" << scale << " u=" << u << " valid=" << result[0][3] << " weight=" << result[1][3] << " uv=" << result[2][0] << ',' << result[2][1] << '\n';
+			Require(result[0][3] == 1 && result[1][3] > 0, "Valid cubemap capture was rejected");
+			Require(result[1][0] == float(x) && result[1][1] == float(y) && result[1][2] == float(eye), "Cubemap captured another eye or inactive texel");
+			const float resolvedU = (float(x) + 0.5f) * eyeCount / (Width * scale) - eye;
+			const float resolvedV = (float(y) + 0.5f) / (Height * scaleY);
+			Require(Close(result[2][0], resolvedU) && Close(result[2][1], resolvedV), "Cubemap inverse coordinates disagree with the sampled texel");
+			XMFLOAT3 expected;
+			XMStoreFloat3(&expected, XMVectorScale(XMVector3TransformCoord(XMVectorSet(resolvedU * 2 - 1, 1 - resolvedV * 2, nativeDepth, 1), cameras.inverse[eye]), 0.001f));
+			Require(Close(result[0][0], expected.x) && Close(result[0][1], expected.y) && Close(result[0][2], expected.z), "Cubemap position and color refer to different texels");
+		}
+	}
+
+	void CheckCaptureInvalid(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool reversed)
+	{
+		Fixture fixture(device, true, vr, reversed);
+		Cameras cameras(fixture, vr, reversed, 0, 0, 0.75f);
+		fixture.inputs->SetVariable("Direction", XMFLOAT3{ 0, 0, 1 });
+		const float depth = reversed ? 0.01f : 0.99f;
+		const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+		auto textures = [&](float rawDepth, Pixel color) {
+			fixture.textures.clear();
+			fixture.Texture(std::vector<Pixel>(Width * Height, Pixel{ rawDepth, 0, 0, 0 }));
+			fixture.Texture(std::vector<Pixel>(Width * Height, color));
+		};
+		textures(depth, Pixel{ 0.5f, 0.5f, 0.5f, 1 });
+		for (float scale : { 0.0f, -0.1f, 1.1f, 1e-6f, nan, inf, -inf }) {
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ scale, 0.75f, 0.75f, 0.75f });
+			Require(fixture.Run(context)[0][3] == 0, "Invalid capture scale was accepted");
+		}
+		fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", Pixel{ 0.75f, 0.75f, 0.75f, 0.75f });
+		for (const auto& invalid : { Pixel{ nan, 1.0f / 0.75f, 0.75f, 0.75f }, Pixel{ 0, 1.0f / 0.75f, 0.75f, 0.75f },
+				 Pixel{ 1.0f / 0.75f, -1, 0.75f, 0.75f }, Pixel{ 1.0f / 0.75f, 1.0f / 0.75f, nan, 0.75f }, Pixel{ 1.0f / 0.75f, 1.0f / 0.75f, 1, 1 } }) {
+			fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", invalid);
+			Require(fixture.Run(context)[0][3] == 0, "Invalid capture inverse scale or limit was accepted");
+		}
+		fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", Pixel{ 1.0f / 0.75f, 1.0f / 0.75f, 0.75f, 0.75f });
+		for (float invalid : { nan, inf, -0.1f, 1.1f, reversed ? 0.0f : 1.0f }) {
+			textures(invalid, Pixel{ 0.5f, 0.5f, 0.5f, 1 });
+			Require(fixture.Run(context)[0][3] == 0, "Invalid capture depth was accepted");
+		}
+		for (const auto& invalid : { Pixel{ nan, 1, 1, 1 }, Pixel{ 1, inf, 1, 1 } }) {
+			textures(depth, invalid);
+			Require(fixture.Run(context)[0][3] == 0, "Non-finite capture color was accepted");
+		}
+		textures(depth, Pixel{ 0.5f, 0.5f, 0.5f, 1 });
+		for (const auto& invalid : { XMFLOAT3{ 0, 0, 0 }, XMFLOAT3{ nan, 0, 1 }, XMFLOAT3{ 0, inf, 1 }, XMFLOAT3{ 20, 0, 1 } }) {
+			fixture.inputs->SetVariable("Direction", invalid);
+			Require(fixture.Run(context)[0][3] == 0, "Invalid capture direction was accepted");
+		}
+		fixture.inputs->SetVariable("Direction", XMFLOAT3{ 0, 0, 1 });
+		for (float bad : { inf, nan, 0.0f, -1.0f }) {
+			std::array<XMFLOAT4X4, 2> invalidProjection{};
+			invalidProjection[0].m[3][3] = bad;
+			if (vr)
+				fixture.frame->SetVariable("FrameBuffer::CameraViewProjInverse", invalidProjection);
+			else
+				fixture.frame->SetVariable("FrameBuffer::CameraViewProjInverse", invalidProjection[0]);
+			Require(fixture.Run(context)[0][3] == 0, "Invalid homogeneous capture position was accepted");
+		}
+	}
 }
 
-int main()
+int main(int argc, char** argv)
 {
 	try {
+		const bool ssrOnly = argc == 2 && std::strcmp(argv[1], "--ssr-only") == 0;
+		const bool captureOnly = argc == 2 && std::strcmp(argv[1], "--capture-only") == 0;
+		Require(argc == 1 || ssrOnly || captureOnly, "Usage: stereo_reflection_shader_test [--ssr-only | --capture-only]");
 		ComPtr<ID3D11Device> device;
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 			device.GetAddressOf(), nullptr, context.GetAddressOf()));
 		for (bool vr : { false, true })
 			for (bool reversed : { false, true }) {
-				Compile(vr, reversed, true);
-				for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+				if (!captureOnly)
+					Compile(false, vr, reversed, true);
+				if (!ssrOnly) {
+					Compile(true, vr, reversed, true);
+					Compile(true, vr, reversed, true, "main", "REFLECTIONS");
+					Compile(true, vr, reversed, true, "main", "FAKEREFLECTIONS");
+					CheckCaptureInvalid(device.Get(), context.Get(), vr, reversed);
+				}
+				for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye)
 					for (float scale : { 1.0f, 0.75f, 0.5f }) {
-						CheckReflection(device.Get(), context.Get(), vr, reversed, eye, scale, false);
-						if (vr) {
-							CheckReflection(device.Get(), context.Get(), vr, reversed, eye, scale, true);
-							CheckReflection(device.Get(), context.Get(), vr, reversed, eye, scale, true, true);
-							CheckReflection(device.Get(), context.Get(), vr, reversed, eye, scale, true, false, true);
+						if (!captureOnly) {
+							CheckReflection(device.Get(), context.Get(), vr, reversed, eye, scale, false);
+							if (vr) {
+								CheckReflection(device.Get(), context.Get(), vr, reversed, eye, scale, true);
+								CheckReflection(device.Get(), context.Get(), vr, reversed, eye, scale, true, true);
+								CheckReflection(device.Get(), context.Get(), vr, reversed, eye, scale, true, false, true);
+							}
 						}
+						if (!ssrOnly)
+							CheckCapture(device.Get(), context.Get(), vr, reversed, eye, scale);
 					}
-					if (vr)
+				for (UINT eye = 0; eye < (vr ? 2u : 1u); ++eye) {
+					if (!ssrOnly) {
+						CheckCapture(device.Get(), context.Get(), vr, reversed, eye, 0.7301f, 0.8125f);
+						CheckCapture(device.Get(), context.Get(), vr, reversed, eye, 0.751f, 0.7301f, 1.0f / Width);
+					}
+					if (vr && !captureOnly)
 						CheckResolver(device.Get(), context.Get(), reversed, eye);
 				}
 			}
-		std::cout << "PASS: stereo SSR GPU regressions\n";
+		std::cout << "PASS: stereo SSR and cubemap capture GPU regressions\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

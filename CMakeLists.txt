@@ -4458,6 +4458,17 @@ if(BUILD_CONTROLLER_TESTS)
         tests/wetterness_highlights_test.cpp
     )
     set_tests_properties(WetternessHighlights PROPERTIES TIMEOUT 300)
+    add_test(
+        NAME SmoothHighlights
+        COMMAND wetterness_highlights_test --smooth-highlights-only
+    )
+    set_tests_properties(
+        SmoothHighlights
+        PROPERTIES
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+            TIMEOUT 60
+            LABELS ControllerTests
+    )
     include("${PROJECT_SOURCE_DIR}/tests/wetterness_runtime.cmake")
     add_controller_test(
         wetterness_snow_history_test WetternessSnowHistory

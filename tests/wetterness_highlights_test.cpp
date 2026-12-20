@@ -86,7 +86,7 @@ namespace
 		std::unique_ptr<ConstantBuffer> feature, inputs, materialConstants;
 
 		Fixture(ID3D11Device* device, bool vr, bool pbr, const char* entry = "main", bool reference = false, const char* material = nullptr,
-			const std::filesystem::path& sourceRoot = ".", bool reversed = false)
+			const std::filesystem::path& sourceRoot = ".", bool reversed = false, UINT optimization = D3DCOMPILE_OPTIMIZATION_LEVEL3)
 		{
 			const bool surfaceChannels = std::strcmp(entry, "CheckSurfaceChannels") == 0;
 			const bool surfaceDirections = std::strcmp(entry, "CheckWetSurfaceDirections") == 0;
@@ -113,8 +113,9 @@ namespace
 			}
 			defines.push_back({ nullptr, nullptr });
 			ComPtr<ID3DBlob> bytecode, errors;
-			const auto compiled = D3DCompileFromFile(L"tests/wetterness_highlights.hlsl", defines.data(), &includes, entry, "cs_5_0",
-				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0,
+			const auto path = std::strcmp(entry, "CheckSmoothHighlights") == 0 ? L"tests/smooth_highlights.hlsl" : L"tests/wetterness_highlights.hlsl";
+			const auto compiled = D3DCompileFromFile(path, defines.data(), &includes, entry, "cs_5_0",
+				D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | optimization, 0,
 				bytecode.GetAddressOf(), errors.GetAddressOf());
 			if (errors)
 				std::cerr << static_cast<const char*>(errors->GetBufferPointer());
@@ -423,6 +424,38 @@ namespace
 				Require(compression[0] == 1, "Compression changed sub-knee or daytime response");
 		}
 		std::cout << "PASS: GGX and compression grid, samples=1024 maximumRelativeError=" << maximumRelativeError << '\n';
+	}
+
+	void CheckSmoothHighlightPolicy(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr, UINT optimization)
+	{
+		Fixture fixture(device, vr, pbr, "CheckSmoothHighlights", false, nullptr, ".", false, optimization);
+		const auto result = fixture.Dispatch(context);
+		for (unsigned i = 0; i < 1024; ++i) {
+			const auto& distribution = result[i * 3];
+			const double a2 = std::max(std::pow(double(distribution[2]), 4), 1e-12);
+			const double nh2 = double(distribution[3]) * distribution[3];
+			const double denominator = 1.0 - nh2 + nh2 * a2;
+			const double expected = a2 / (3.14159265358979323846 * denominator * denominator);
+			Require(std::isfinite(distribution[0]) && std::abs(distribution[0] - expected) <= expected * 2e-5,
+				"Smooth GGX lost its finite analytical response");
+			Require(Close(distribution[0], distribution[1]), "Wetness and shared GGX distributions disagree");
+			const auto& radiance = result[i * 3 + 1];
+			Require(std::isfinite(radiance[3]) && radiance[3] > 0, "Wet highlight became invalid before storage");
+			constexpr std::array channelScales{ 1.0f, -0.5f, 0.25f };
+			for (unsigned channel = 0; channel < 3; ++channel)
+				Require(Close(radiance[channel], std::clamp(radiance[3] * channelScales[channel], -65504.0f, 65504.0f)), "Finite HDR highlight was erased or overflowed scene storage");
+			for (unsigned channel = 0; channel < 2; ++channel)
+				Require(result[i * 3 + 2][channel] == 0, "Invalid lighting escaped sanitization");
+			Require(Close(result[i * 3 + 2][2], radiance[3]), "Intermediate HDR was clipped before attenuation");
+			Require(Close(result[i * 3 + 2][3], std::min(radiance[3] * 1e-6f, 65504.0f)), "Attenuated HDR highlight changed before scene storage");
+		}
+	}
+
+	void CheckSmoothHighlights(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
+	{
+		// Lighting pixels use /Od in production; helper shaders use /O3.
+		for (UINT optimization : { D3DCOMPILE_SKIP_OPTIMIZATION, D3DCOMPILE_OPTIMIZATION_LEVEL3 })
+			CheckSmoothHighlightPolicy(device, context, vr, pbr, optimization);
 	}
 
 	void CheckLighting(ID3D11Device* device, ID3D11DeviceContext* context, bool vr, bool pbr)
@@ -815,15 +848,19 @@ int main(int argc, char** argv)
 	try {
 		std::filesystem::path baselineRoot;
 		bool surfaceChannelsOnly = false;
+		bool smoothHighlightsOnly = false;
 		for (int i = 1; i < argc; ++i) {
 			if (std::strcmp(argv[i], "--baseline-root") == 0 && i + 1 < argc && baselineRoot.empty()) {
 				baselineRoot = argv[++i];
 				Require(!baselineRoot.empty(), "Baseline source root must not be empty");
 			} else if (std::strcmp(argv[i], "--surface-channels-only") == 0 && !surfaceChannelsOnly)
 				surfaceChannelsOnly = true;
+			else if (std::strcmp(argv[i], "--smooth-highlights-only") == 0 && !smoothHighlightsOnly)
+				smoothHighlightsOnly = true;
 			else
-				throw std::runtime_error("Usage: wetterness_highlights_test [--baseline-root <source-root>] [--surface-channels-only]");
+				throw std::runtime_error("Usage: wetterness_highlights_test [--baseline-root <source-root>] [--surface-channels-only | --smooth-highlights-only]");
 		}
+		Require(!smoothHighlightsOnly || (!surfaceChannelsOnly && baselineRoot.empty()), "Smooth highlight checks require the current source tree");
 		if (!baselineRoot.empty()) {
 			Require(std::filesystem::is_regular_file(baselineRoot / "package/Shaders/Lighting.hlsl") &&
 						std::filesystem::is_regular_file(baselineRoot / "features/Wetterness/Shaders/Wetterness/Wetterness.hlsli") &&
@@ -835,6 +872,13 @@ int main(int argc, char** argv)
 		ComPtr<ID3D11DeviceContext> context;
 		Check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
 			device.GetAddressOf(), nullptr, context.GetAddressOf()));
+		if (smoothHighlightsOnly) {
+			for (bool vr : { false, true })
+				for (bool pbr : { false, true })
+					CheckSmoothHighlights(device.Get(), context.Get(), vr, pbr);
+			std::cout << "PASS: 4096 smooth highlight GPU samples (SE/AE and VR, PBR and non-PBR)\n";
+			return 0;
+		}
 		if (!surfaceChannelsOnly)
 			for (bool vr : { false, true })
 				for (bool pbr : { false, true })
@@ -845,6 +889,8 @@ int main(int argc, char** argv)
 		CheckDistribution(device.Get(), context.Get());
 		CheckPuddleSlopes(device.Get(), context.Get());
 		for (bool vr : { false, true }) {
+			for (bool pbr : { false, true })
+				CheckSmoothHighlights(device.Get(), context.Get(), vr, pbr);
 			CheckCharacterScope(device.Get(), context.Get(), vr);
 			for (const char* material : { "SKIN", "HAIR" })
 				CheckRainFilmReflectionResponse(device.Get(), context.Get(), vr, false, material);

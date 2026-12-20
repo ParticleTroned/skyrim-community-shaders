@@ -9,6 +9,7 @@
 #include "Common/CharacterCategoryMask.hlsli"
 #include "Common/Color.hlsli"
 #include "Common/EyeAppearance.hlsli"
+#include "Common/Finite.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "Common/GBuffer.hlsli"
 #include "Common/LodLandscape.hlsli"
@@ -1136,13 +1137,18 @@ float GetSnowParameterY(float texProjTmp, float alpha)
 
 bool IsFiniteFloat3(float3 v)
 {
-	const float3 finiteLimit = float3(1.0e8, 1.0e8, 1.0e8);
-	return all(v == v) && all(abs(v) < finiteLimit);
+	return all(Finite::IsFinite(v));
 }
 
 float3 SanitizeFloat3(float3 v)
 {
 	return IsFiniteFloat3(v) ? v : 0.0.xxx;
+}
+
+float3 SanitizeSceneColor(float3 v)
+{
+	// Attenuation and composition retain HDR headroom until the storage boundary.
+	return AdaptiveBalanceColorBounds::Output(SanitizeFloat3(v));
 }
 
 float3 SafeNormalize3(float3 v, float3 fallback)
@@ -5088,8 +5094,8 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 		color.xyz = FogColor.w * lerp(color.xyz, fogColor, Color::FogAlpha(input.FogParam.w));
 #	endif
 
-	color.xyz = SanitizeFloat3(color.xyz);
-	specularColor = SanitizeFloat3(specularColor);
+	color.xyz = SanitizeSceneColor(color.xyz);
+	specularColor = SanitizeSceneColor(specularColor);
 	indirectLobeWeights.diffuse = SanitizeFloat3(indirectLobeWeights.diffuse);
 	indirectLobeWeights.specular = SanitizeFloat3(indirectLobeWeights.specular);
 	screenSpaceNormal = SafeNormalize3(screenSpaceNormal, float3(0.0, 0.0, 1.0));

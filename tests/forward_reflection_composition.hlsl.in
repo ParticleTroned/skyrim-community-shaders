@@ -1,5 +1,6 @@
 #define LL_COLOR_ADJUSTMENTS_USE_EXTRA_FLAGS
 #include "Common/EyeAppearance.hlsli"
+#include "Common/Finite.hlsli"
 #include "Common/FrameBuffer.hlsli"
 
 cbuffer Samples : register(b0)

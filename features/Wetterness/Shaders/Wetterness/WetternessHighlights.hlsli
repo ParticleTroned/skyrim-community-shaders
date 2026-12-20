@@ -1,6 +1,8 @@
 #ifndef WETTERNESS_HIGHLIGHTS_HLSLI
 #define WETTERNESS_HIGHLIGHTS_HLSLI
 
+#include "Common/BRDF.hlsli"
+
 namespace Wetterness
 {
 	/** Keep the local-light lobe broad throughout a dark night, including flat ripple phases. */
@@ -13,13 +15,7 @@ namespace Wetterness
 	/** Avoid cancellation at exact alignment while the nighttime roughness floor blends in. */
 	float GetPointLightDistribution(float roughness, float NdotH)
 	{
-		const float a = roughness * roughness;
-		const float a2 = a * a;
-		const float NdotH2 = NdotH * NdotH;
-		// The saturation boundary keeps the small positive term separate without propagating precise.
-		const float sinThetaSquared = saturate(1.0 - NdotH2);
-		const float denominator = max(sinThetaSquared + NdotH2 * a2, a2);
-		return a2 / (Math::PI * denominator * denominator);
+		return BRDF::D_GGX(roughness, NdotH);
 	}
 
 	/** Compress only the wet lobe's peak; its light colour, shadow and attenuation remain multiplicative. */

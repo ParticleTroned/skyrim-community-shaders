@@ -132,8 +132,12 @@ namespace BRDF
 	{
 		float NdotH2 = NdotH * NdotH;
 		float a = roughness * roughness;
-		float a2 = a * a;
-		float d = NdotH2 * (a2 - 1.0) + 1.0;
+		// A finite-width lobe represents zero roughness without a singular point sample.
+		const float minimumAlphaSquared = 1e-12;
+		float a2 = max(a * a, minimumAlphaSquared);
+		// Keep the small positive term separate at exact highlight alignment.
+		float sinThetaSquared = saturate(1.0 - NdotH2);
+		float d = max(sinThetaSquared + NdotH2 * a2, a2);
 		return (a2 / (Math::PI * d * d));
 	}
 

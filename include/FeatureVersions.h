@@ -59,7 +59,7 @@ namespace FeatureVersions
         {"WaterEffects"sv,         {1,2,3}},
         {"WeatherPicker"sv,        {1,5,0}},
         {"WetnessEffects"sv,       {3,2,0}},
-        {"Wetterness"sv,           {1,10,1}},
+        {"Wetterness"sv,           {1,10,2}},
     };
 
     inline const std::unordered_set<std::string_view> FEATURE_CORE_NAMES{

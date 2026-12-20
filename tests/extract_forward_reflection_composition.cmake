@@ -11,7 +11,7 @@ extract_between(
 extract_between(
     "${_lighting}"
     "\tfloat3 fogColor = Color::Fog(input.FogParam.xyz);"
-    "\n\tcolor.xyz = SanitizeFloat3(color.xyz);"
+    "\n\tcolor.xyz = SanitizeSceneColor(color.xyz);"
     fog.hlsli
 )
 extract_between(

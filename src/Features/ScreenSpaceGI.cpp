@@ -21,6 +21,7 @@
 #include "Upscaling.h"
 #include "Util.h"
 #include "Utils/D3D.h"
+#include "Utils/ProjectionMath.h"
 #include "Utils/RenderExtent.h"
 #include "Utils/ShaderDefines.h"
 #include "Utils/UI.h"
@@ -1611,23 +1612,31 @@ void ScreenSpaceGI::UpdateSB()
 		const bool useUnjitteredCamera = isVR;
 
 		for (int eyeIndex = 0; eyeIndex < (1 + isVR); ++eyeIndex) {
-			const auto eye = Util::GetCameraData(eyeIndex);
-			float proj11 = eye.projMat(0, 0);
-			float proj22 = eye.projMat(1, 1);
-			float4x4 currentInvView = eye.viewMat.Invert();
+			float proj11;
+			float proj22;
+			float projOffsetX = 0.0f;
+			float projOffsetY = 0.0f;
+			float4x4 currentInvView;
 
 			if (useUnjitteredCamera) {
 				const auto& projUnjittered = globals::game::frameBufferCached.GetCameraProjUnjittered(eyeIndex);
 				proj11 = projUnjittered._11;
 				proj22 = projUnjittered._22;
-				currentInvView = globals::game::frameBufferCached.GetCameraViewInverse(eyeIndex);
+				projOffsetX = projUnjittered._13;
+				projOffsetY = projUnjittered._23;
+				// Match SSGICB's column-major storage to the frame buffer's row-major layout.
+				currentInvView = globals::game::frameBufferCached.GetCameraViewInverse(eyeIndex).Transpose();
+			} else {
+				const auto eye = Util::GetCameraData(eyeIndex);
+				proj11 = eye.projMat(0, 0);
+				proj22 = eye.projMat(1, 1);
+				currentInvView = eye.viewMat.Invert();
 			}
 
 			data.PrevInvViewMat[eyeIndex] = prevInvView[eyeIndex];
-			data.NDCToViewMul[eyeIndex] = { 2.0f / proj11, -2.0f / proj22 };
-			data.NDCToViewAdd[eyeIndex] = { -1.0f / proj11, 1.0f / proj22 };
-			if (isVR)
-				data.NDCToViewMul[eyeIndex].x *= 2;
+			const auto screenToView = Util::ProjectionMath::MakeScreenToView(proj11, proj22, projOffsetX, projOffsetY, isVR);
+			data.NDCToViewMul[eyeIndex] = { screenToView.mulX, screenToView.mulY };
+			data.NDCToViewAdd[eyeIndex] = { screenToView.addX, screenToView.addY };
 
 			prevInvView[eyeIndex] = currentInvView;
 		}

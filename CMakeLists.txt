@@ -4648,6 +4648,37 @@ if(BUILD_CONTROLLER_TESTS)
     add_d3d_shader_test(grass_input_layout_test GrassInputLayout tests/grass_input_layout_test.cpp)
     add_d3d_shader_test(sun_glare_shader_test SunGlareShader tests/sun_glare_shader_test.cpp)
     add_d3d_shader_test(ssgi_radiance_shader_test SSGIRadianceShader tests/ssgi_radiance_shader_test.cpp)
+    add_d3d_shader_test(ssgi_reprojection_shader_test SSGIReprojectionShader tests/ssgi_reprojection_shader_test.cpp)
+    set(_ssgi_camera_test_dir
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/ssgi-camera"
+    )
+    set(_ssgi_camera_test_header
+        "${_ssgi_camera_test_dir}/camera_upload_under_test.h"
+    )
+    add_custom_command(
+        OUTPUT "${_ssgi_camera_test_header}"
+        COMMAND
+            "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+            "-DOUTPUT_DIRECTORY=${_ssgi_camera_test_dir}" -P
+            "${PROJECT_SOURCE_DIR}/tests/extract_ssgi_camera.cmake"
+        DEPENDS
+            src/Features/ScreenSpaceGI.cpp
+            tests/extract_ssgi_camera.cmake
+            tests/extract_source_region.cmake
+        VERBATIM
+    )
+    target_sources(
+        ssgi_reprojection_shader_test
+        PRIVATE "${_ssgi_camera_test_header}"
+    )
+    target_include_directories(
+        ssgi_reprojection_shader_test
+        PRIVATE "${_ssgi_camera_test_dir}"
+    )
+    target_link_libraries(
+        ssgi_reprojection_shader_test
+        PRIVATE Microsoft::DirectXTK
+    )
     add_d3d_shader_test(sky_depth_shader_test SkyDepthShader tests/sky_depth_shader_test.cpp)
     target_link_libraries(sun_glare_shader_test PRIVATE windowsapp.lib)
     target_compile_definitions(sun_glare_shader_test PRIVATE NOMINMAX)

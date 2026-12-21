@@ -37,6 +37,23 @@ RWTexture2D<float4> outRemappedPrevGISpecular : register(u5);
 #	define REPROJECTION
 #endif
 
+#ifdef TEMPORAL_DENOISER
+/** Projects a stationary surface into the previous eye, falling back when projection is invalid. */
+float2 StaticPreviousScreenPosition(float3 cameraRelativePosition, uint eyeIndex, float2 fallback)
+{
+#	ifdef VR
+	const float3 previousPosition = cameraRelativePosition + (FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPreviousPosAdjust[eyeIndex].xyz);
+	const float4 previousClip = mul(FrameBuffer::CameraPreviousViewProjUnjittered[eyeIndex], float4(previousPosition, 1.0));
+	if (all(isfinite(previousClip)) && previousClip.w > 0.0) {
+		const float2 previousScreen = previousClip.xy / previousClip.w * float2(0.5, -0.5) + 0.5;
+		if (all(isfinite(previousScreen)))
+			return previousScreen;
+	}
+#	endif
+	return fallback;
+}
+#endif
+
 void readHistory(
 	uint eyeIndex, float curr_depth, float3 curr_pos, int2 pixCoord, float bilinear_weight,
 	inout float prev_ao, inout half4 prev_y, inout half2 prev_co_cg, inout half3 prev_ambient, inout float accum_frames, inout half4 prev_gi_specular, inout float wsum)
@@ -177,11 +194,16 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 	}
 
 #ifdef REPROJECTION
+	float2 staticPrevScreenPos = screen_pos;
 	if ((curr_depth <= DepthFadeRange.y) && all(isfinite(prev_screen_pos)) && !(any(prev_screen_pos < 0) || any(prev_screen_pos > 1))) {
 		// float3 curr_normal = GBuffer::DecodeNormal(srcCurrNormal[pixCoord]);
 		// curr_normal = ViewToWorldVector(curr_normal, FrameBuffer::CameraViewInverse[eyeIndex]);
 		float3 curr_pos = ScreenToViewPosition(screen_pos, curr_depth, eyeIndex);
-		curr_pos = ViewToWorldPosition(curr_pos, FrameBuffer::CameraViewInverse[eyeIndex]) + FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
+		curr_pos = ViewToWorldPosition(curr_pos, FrameBuffer::CameraViewInverse[eyeIndex]);
+#	ifdef TEMPORAL_DENOISER
+		staticPrevScreenPos = StaticPreviousScreenPosition(curr_pos, eyeIndex, screen_pos);
+#	endif
+		curr_pos += FrameBuffer::CameraPosAdjust[eyeIndex].xyz;
 
 		float2 prev_px_coord = prev_uv * OUT_FRAME_DIM;
 		int2 prev_px_lu = floor(prev_px_coord - 0.5);
@@ -233,7 +255,8 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 #	else
 	const float eyeAspect = FrameDim.x * RcpFrameDim.y;
 #	endif
-	float2 motionVec = (prev_screen_pos - screen_pos) * float2(eyeAspect, 1.0);
+	// Camera reprojection preserves stationary VR surfaces; only residual motion limits history.
+	float2 motionVec = (prev_screen_pos - staticPrevScreenPos) * float2(eyeAspect, 1.0);
 	float motionSpeed = all(isfinite(motionVec)) ? length(motionVec) : 1.0;
 	float motionMaxAccum = min(max((16.0 / 2160.0) / max(motionSpeed, 1e-6), 2.0), MaxAccumFrames);
 

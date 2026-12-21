@@ -214,11 +214,14 @@ float GetCenterFullMaskWeight(float2 stereoUv, uint eyeIndex)
 
 ///////////////////////////////////////////////////////////////////////////////
 
-// Inputs are screen XY and viewspace depth, output is viewspace position
+// Positions use eye-local UVs; pixel-size calculations retain the packed stereo scale.
 float3 ScreenToViewPosition(const float2 screenPos, const float viewspaceDepth, const uint eyeIndex)
 {
-	const float2 _mul = eyeIndex == 0 ? NDCToViewMul.xy : NDCToViewMul.zw;
+	float2 _mul = eyeIndex == 0 ? NDCToViewMul.xy : NDCToViewMul.zw;
 	const float2 _add = eyeIndex == 0 ? NDCToViewAdd.xy : NDCToViewAdd.zw;
+#ifdef VR
+	_mul.x *= 0.5;
+#endif
 
 	float3 ret;
 	ret.xy = (_mul * screenPos.xy + _add) * viewspaceDepth;

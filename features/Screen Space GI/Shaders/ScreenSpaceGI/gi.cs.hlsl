@@ -92,11 +92,24 @@ float GetVRCullFade(float depth)
 }
 
 // Engine-specific screen & temporal noise loader
-float2 SpatioTemporalNoise(uint2 pixCoord, uint temporalIndex)  // without TAA, temporalIndex is always 0
+uint NoiseFrameIndex()
 {
+#ifdef TEMPORAL_DENOISER
+	return SharedData::FrameCountAlwaysActive;
+#else
+	return SharedData::FrameCount;
+#endif
+}
+
+float2 SpatioTemporalNoise(uint2 pixCoord, uint eyeIndex)
+{
+#ifdef VR
+	// Reuse the history grid's pixel-center split, including odd reduced-resolution widths.
+	pixCoord.x -= uint(ClampHistoryPixelCoord(int2(0, 0), eyeIndex).x);
+#endif
 	// noise texture from https://github.com/electronicarts/fastnoise
 	// 128x128x64
-	uint2 noiseCoord = (pixCoord % 128) + uint2(0, (temporalIndex % 64) * 128);
+	uint2 noiseCoord = (pixCoord % 128) + uint2(0, (NoiseFrameIndex() % 64) * 128);
 	return srcNoise.Load(uint3(noiseCoord, 0));
 }
 
@@ -162,8 +175,7 @@ void CalculateGI(
 
 	//////////////////////////////////////////////////////////////////
 
-	uint2 noiseCoord = uint2(normalizedScreenPos * OUT_FRAME_DIM);
-	const float2 localNoise = SpatioTemporalNoise(noiseCoord, SharedData::FrameCount);
+	const float2 localNoise = SpatioTemporalNoise(dtid, eyeIndex);
 	const float noiseSlice = localNoise.x;
 	const float noiseStep = localNoise.y;
 
@@ -231,7 +243,7 @@ void CalculateGI(
 		float angularScale = rcpNumSlices;
 #if defined(OCU_EFFECT_FOVEATION) && defined(TEMPORAL_DENOISER)
 		if (OCUEffectPolicy.w > 0 && numSlices < NumSlices) {
-			sampleSlice = (slice + SharedData::FrameCount) % NumSlices;
+			sampleSlice = (slice + NoiseFrameIndex()) % NumSlices;
 			angularScale = rcp((float)NumSlices);
 		}
 #endif

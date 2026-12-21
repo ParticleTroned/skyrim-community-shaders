@@ -556,6 +556,7 @@ namespace RE {
     };
 }
 namespace REL {
+    struct Module { static bool IsVR() { return false; } };
     template<class T> struct Relocation {
         using Value = std::conditional_t<std::is_function_v<T>, std::add_pointer_t<T>, T>;
         Value value = nullptr;
@@ -676,6 +677,332 @@ int main() {
         "Native exception was swallowed or replayed already visited children");
 }
 '''.replace("METHOD", method).replace("HOOK", hook)
+        result = self.compile_and_run(driver, False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_vr_grass_root_keeps_native_child_and_group_protection(self):
+        """VR leaves the NiNode root slot to the protected native traversal; flat keeps root admission."""
+        renderer = (ROOT / "src/Features/GrassOptimizations/GrassBucketRenderer.cpp").read_text(encoding="utf-8")
+        lifetime = (ROOT / "src/EngineFixes/VRGrassLifetimeFix.cpp").read_text(encoding="utf-8")
+        install = block(renderer, "void GrassBucketRenderer::InstallHooks(")
+        start = install.index("\n", install.index("REL::Relocation<uintptr_t> table{ RE::VTABLE_BSMultiStreamInstanceTriShape[0] };")) + 1
+        root_slot = install[start:install.index("\tVisibleHook::original =")]
+        self.assertIn("RootVisibleHook::thunk", root_slot)
+        # Observe child-lock waits and release order on the test thread without altering the lock protocol.
+        native_lock = block(lifetime, "class NativeLock").replace(
+            "while (InterlockedCompareExchange",
+            "if (clearing.load() && std::this_thread::get_id() == readerThread) readerReached = true;\n"
+            "\t\t\t\twhile (InterlockedCompareExchange").replace(
+            "void unlock() const { InterlockedExchange(word, 0); }",
+            "void unlock() const { if (std::this_thread::get_id() == readerThread && groupWord) ++releaseOrderViolations; InterlockedExchange(word, 0); }")
+        self.assertIn("releaseOrderViolations", native_lock)
+        protected = "\n".join(block(lifetime, signature) for signature in (
+            "void CullGrassProtected(", "void CullGrass(", "void ClearGrassChildren("))
+        driver = r'''
+#define NOMINMAX
+#include <Windows.h>
+#include "Features/GrassOptimizations/GrassPolicy.h"
+#include "Utils/GrassGroupLock.h"
+#include <ankerl/unordered_dense.h>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <shared_mutex>
+#include <stdexcept>
+#include <thread>
+#include <type_traits>
+#include <utility>
+#include <vector>
+void Require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
+volatile uint32_t childLockWord = 0, groupWord = 0;
+volatile uint32_t* groupLockAddress = &groupWord;
+bool lodFixesGroupGuard = false, vrRuntime = true;
+std::thread::id readerThread;
+std::atomic_bool clearing{}, readerReached{};
+unsigned reads = 0, overlaps = 0, releaseOrderViolations = 0, warnings = 0, infos = 0, slotWrites = 0;
+void ObserveChildRead() {
+    if (std::this_thread::get_id() != readerThread) return;
+    ++reads;
+    if (clearing.load()) ++overlaps;
+    readerReached = true;
+}
+namespace logger {
+    template<class... T> void warn(T&&...) { ++warnings; }
+    template<class... T> void info(T&&...) { ++infos; }
+}
+namespace RE {
+    struct NiRTTI {};
+    inline NiRTTI shapeRTTI;
+    inline const NiRTTI* NiRTTI_BSMultiStreamInstanceTriShape = &shapeRTTI;
+    template<class T> using NiPointer = std::shared_ptr<T>;
+    struct NiCullingProcess { void* camera = nullptr; bool doCustomCullPlanes = false, updateAccumulateFlag = false; unsigned appended = 0; };
+    struct Main { static void* WorldRootCamera() { static int camera; return &camera; } };
+    struct NiAVObject {
+        enum class Flag { kPreProcessedNode = 1, kAlwaysDraw = 2 };
+        struct Flags { unsigned value = 0; bool any(Flag flag) const { return (value & unsigned(flag)) != 0; } } flags;
+        struct Bound { float radius = 1; } worldBound;
+        unsigned calls = 0;
+        bool appCulled = false;
+        virtual ~NiAVObject() = default;
+        virtual const NiRTTI* GetRTTI() const { return nullptr; }
+        virtual void OnVisible(NiCullingProcess*, int32_t) { ++calls; }
+        const auto& GetFlags() const { return flags; }
+        bool GetAppCulled() const { return appCulled; }
+        void Cull(NiCullingProcess* process, int32_t index) { OnVisible(process, index); }
+    };
+    struct BSMultiStreamInstanceTriShape : NiAVObject {
+        const NiRTTI* GetRTTI() const override { return &shapeRTTI; }
+        void OnVisible(NiCullingProcess*, int32_t) override;
+    };
+    struct NiNode : NiAVObject {
+        struct Children : std::vector<NiPointer<NiAVObject>> {
+            using std::vector<NiPointer<NiAVObject>>::operator=;
+            size_t free_idx() const { return size(); }
+        } children;
+        const Children& GetChildren() const { ObserveChildRead(); return children; }
+    };
+    struct BGSGrassManager {
+        NiPointer<NiNode> grassNode;
+        static BGSGrassManager* GetSingleton() { static BGSGrassManager manager; return &manager; }
+    };
+    inline std::array<uintptr_t, 1> VTABLE_NiNode{ 1 };
+}
+using NodeSlot = void (*)(RE::NiNode*, RE::NiCullingProcess*, int32_t);
+NodeSlot nodeSlot = nullptr;
+namespace REL {
+    struct Module { static bool IsVR() { return vrRuntime; } };
+    inline int Relocate(int se, int ae, int vr) { (void)ae; return vrRuntime ? vr : se; }
+    template<class T> struct Relocation {
+        using Value = std::conditional_t<std::is_function_v<T>, std::add_pointer_t<T>, T>;
+        Value value{};
+        Relocation() = default;
+        Relocation(Value v) : value(v) {}
+        auto get() const { return value; }
+        template<class... A> auto operator()(A... args) const { return value(args...); }
+        Relocation& operator=(Value v) { value = v; return *this; }
+        template<class F> NodeSlot write_vfunc(int slot, F thunk) {
+            Require(slot == (vrRuntime ? 0x35 : 0x34), "Root slot index differs from the runtime layout");
+            ++slotWrites;
+            return std::exchange(nodeSlot, thunk);
+        }
+    };
+}
+namespace GrassRuntime { struct GroupReadLock : Util::GrassGroupLock { GroupReadLock() : Util::GrassGroupLock(groupWord) {} }; }
+namespace GrassPlacement { void ObserveGroups(RE::BSMultiStreamInstanceTriShape*) {} }
+struct Lifetime { std::atomic_bool alive{ true }; std::atomic_uint64_t generation{ 0 }; std::atomic_uint32_t observedFrame{ 0 }; };
+struct QueueGroup { std::atomic_bool compatible{ true }; bool batching = true; std::vector<RE::BSMultiStreamInstanceTriShape*> members; };
+struct Source { std::shared_ptr<QueueGroup> queue; std::shared_ptr<Lifetime> lifetime = std::make_shared<Lifetime>(); uint64_t generation = 0; };
+struct GrassBucketRenderer {
+    struct Impl {
+        std::shared_mutex captureMutex;
+        std::map<RE::BSMultiStreamInstanceTriShape*, Source> residents;
+        std::map<RE::BSMultiStreamInstanceTriShape*, std::pair<std::shared_ptr<Lifetime>, int>> identities;
+        std::set<RE::BSMultiStreamInstanceTriShape*> queued;
+        bool QueuedFor(RE::BSMultiStreamInstanceTriShape* shape, uint32_t) { return queued.contains(shape); }
+    };
+    std::unique_ptr<Impl> impl = std::make_unique<Impl>();
+    unsigned queueCalls = 0;
+    bool throwQueue = false;
+    bool IsRenderingAvailable() const { return true; }
+    bool QueueRoot(RE::NiNode*, RE::NiCullingProcess*, int32_t);
+    // Mirrors the production queue's nested group-lock read and its completeness rule.
+    bool QueueVisible(RE::BSMultiStreamInstanceTriShape* shape, RE::NiCullingProcess* process, int32_t) {
+        const GrassRuntime::GroupReadLock groupsLock;
+        ++queueCalls;
+        if (throwQueue) throw std::runtime_error("Queue unavailable");
+        if (impl->queued.contains(shape)) return true;
+        const auto found = impl->residents.find(shape);
+        if (found == impl->residents.end() || !found->second.queue || !found->second.lifetime->alive) return false;
+        for (auto* member : found->second.queue->members)
+            if (!member || !impl->residents.contains(member) || !impl->residents.at(member).lifetime->alive) return false;
+        for (auto* member : found->second.queue->members) impl->queued.insert(member);
+        ++process->appended;
+        return true;
+    }
+};
+namespace globals {
+    struct State { std::atomic_uint32_t frameCountAtomic{ 1 }; } storage;
+    State* state = &storage;
+    namespace features {
+        struct Feature {
+            bool loaded = true, enabled = true;
+            GrassBucketRenderer renderer;
+            bool IsEnabled() const { return enabled; }
+            bool IsCrossCellBatchingEnabled() const { return true; }
+            auto& GetRenderer() { return renderer; }
+        } grassOptimizations;
+    }
+}
+NATIVE_LOCK;
+volatile uint32_t* ChildLockFor(RE::NiNode* node) {
+    auto* manager = RE::BGSGrassManager::GetSingleton();
+    return manager->grassNode && manager->grassNode.get() == node ? &childLockWord : nullptr;
+}
+unsigned nativeRoots = 0, protectedLeaves = 0, unprotectedLeaves = 0, nativeLeaves = 0;
+bool throwNativeLeaf = false;
+// Stands in for Skyrim's generic NiNode visibility, reached through the detoured slot target.
+void NativeNodeVisible(RE::NiNode* node, RE::NiCullingProcess* process, int32_t index) {
+    ++nativeRoots;
+    for (const auto& child : node->children) if (child) child->Cull(process, index);
+}
+void (*onVisible)(RE::NiNode*, RE::NiCullingProcess*, int32_t) = NativeNodeVisible;
+void ClearStandIn(RE::NiNode*) {
+    clearing = true;
+    // Bounded so that a missing exclusion fails the check instead of hanging it.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!readerReached.load() && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    clearing = false;
+}
+void (*clearChildren)(RE::NiNode*) = ClearStandIn;
+PROTECTED
+HOOKS
+void NativeLeaf(RE::BSMultiStreamInstanceTriShape* shape, RE::NiCullingProcess*, int32_t) {
+    ++nativeLeaves;
+    ++shape->calls;
+    ++(childLockWord && groupWord ? protectedLeaves : unprotectedLeaves);
+    if (throwNativeLeaf) throw std::runtime_error("Native leaf failed");
+}
+void RE::BSMultiStreamInstanceTriShape::OnVisible(NiCullingProcess* process, int32_t index) { VisibleHook::thunk(this, process, index); }
+METHOD
+void InstallRootSlot() {
+ROOT_SLOT
+}
+int main() try {
+    readerThread = std::this_thread::get_id();
+    VisibleHook::original = NativeLeaf;
+    auto root = std::make_shared<RE::NiNode>();
+    auto first = std::make_shared<RE::BSMultiStreamInstanceTriShape>();
+    auto second = std::make_shared<RE::BSMultiStreamInstanceTriShape>();
+    auto cold = std::make_shared<RE::BSMultiStreamInstanceTriShape>();
+    auto plain = std::make_shared<RE::NiAVObject>();
+    root->children = { first, nullptr, second, cold, plain };
+    RE::BGSGrassManager::GetSingleton()->grassNode = root;
+    auto& renderer = globals::features::grassOptimizations.renderer;
+    auto queue = std::make_shared<QueueGroup>();
+    queue->members = { first.get(), second.get() };
+    for (auto* shape : queue->members) {
+        auto& source = renderer.impl->residents[shape];
+        source.queue = queue;
+        renderer.impl->identities[shape] = { source.lifetime, 0 };
+    }
+    RE::NiCullingProcess process;
+    process.camera = RE::Main::WorldRootCamera();
+    const auto reset = [&] {
+        renderer.impl->queued.clear();
+        renderer.queueCalls = nativeRoots = protectedLeaves = unprotectedLeaves = nativeLeaves = 0;
+        reads = overlaps = releaseOrderViolations = warnings = 0;
+        process.appended = 0;
+        readerReached = false;
+        for (const auto& child : root->children) if (child) child->calls = 0;
+    };
+    const auto requireReleased = [](const char* message) { Require(!childLockWord && !groupWord, message); };
+    const auto dispatch = [&](RE::NiNode* node) { nodeSlot(node, &process, 7); };
+
+    // VR: the generic NiNode slot keeps resolving to the protected native traversal.
+    vrRuntime = true;
+    nodeSlot = CullGrass;
+    InstallRootSlot();
+    // Frame end publishes the grass root, so any root override would be reachable from here on.
+    RootVisibleHook::UpdateRoot();
+    Require(slotWrites == 0 && nodeSlot == CullGrass && infos == 1, "VR replaced the protected NiNode root slot");
+
+    reset();
+    dispatch(root.get());
+    Require(nativeRoots == 1 && renderer.queueCalls == 3 && process.appended == 1 && first->calls == 0 &&
+                second->calls == 0 && cold->calls == 1 && plain->calls == 1 && protectedLeaves == 1 && !unprotectedLeaves,
+        "Ready and cold shapes lost per-shape queueing or native protection");
+    requireReleased("Ready traversal retained a native lock");
+
+    reset();
+    queue->members.push_back(cold.get());
+    dispatch(root.get());
+    Require(nativeRoots == 1 && process.appended == 0 && nativeLeaves == 3 && protectedLeaves == 3 && first->calls == 1 && second->calls == 1,
+        "A partial group did not return every member to protected native culling");
+    queue->members.pop_back();
+    requireReleased("Partial traversal retained a native lock");
+
+    reset();
+    renderer.impl->residents.at(first.get()).lifetime->alive = false;
+    dispatch(root.get());
+    Require(nativeRoots == 1 && process.appended == 0 && protectedLeaves == 3 && !unprotectedLeaves,
+        "An unloaded member was not culled natively under protection");
+    renderer.impl->residents.at(first.get()).lifetime->alive = true;
+
+    reset();
+    renderer.throwQueue = true;
+    dispatch(root.get());
+    Require(warnings == 3 && nativeLeaves == 3 && protectedLeaves == 3, "A queue exception skipped the protected native leaf");
+    renderer.throwQueue = false;
+    requireReleased("Queue failure retained a native lock");
+
+    reset();
+    throwNativeLeaf = true;
+    bool threw = false;
+    try { dispatch(root.get()); } catch (const std::runtime_error&) { threw = true; }
+    throwNativeLeaf = false;
+    Require(threw && cold->calls == 1 && plain->calls == 0 && !releaseOrderViolations, "Native leaf failure was swallowed or replayed");
+    requireReleased("Native leaf failure retained a native lock");
+    {
+        // A fresh thread can acquire the group word only if the guard depth unwound.
+        std::atomic_bool acquired{};
+        std::thread probe([&] { const GrassRuntime::GroupReadLock lock; acquired = true; });
+        probe.join();
+        Require(acquired, "Group lock depth leaked after an exception");
+    }
+
+    reset();
+    auto other = std::make_shared<RE::NiNode>();
+    other->children = { plain };
+    dispatch(other.get());
+    Require(nativeRoots == 1 && plain->calls == 1 && reads == 0, "A non-grass node was routed through grass protection");
+    RE::BGSGrassManager::GetSingleton()->grassNode = nullptr;
+    reset();
+    dispatch(root.get());
+    Require(nativeRoots == 1 && protectedLeaves == 0 && unprotectedLeaves == 1, "Missing grass manager state changed native traversal");
+    RE::BGSGrassManager::GetSingleton()->grassNode = root;
+
+    // Reader and clear exclusion: the clear thread owns the child lock while the root is dispatched.
+    reset();
+    std::thread writer([&] { ClearGrassChildren(root.get()); });
+    while (!clearing.load()) std::this_thread::yield();
+    dispatch(root.get());
+    writer.join();
+    Require(reads > 0 && overlaps == 0 && nativeRoots == 1 && !releaseOrderViolations,
+        "The VR root was read while the clear operation owned its child lock");
+    requireReleased("Clear exclusion retained a native lock");
+    std::printf("vr: rootSlotWrites=%u reads=%u duringClear=%u protectedLeaves=%u\n", slotWrites, reads, overlaps, protectedLeaves);
+
+    // Flat runtimes keep root admission over an unchanged native slot target.
+    vrRuntime = false;
+    nodeSlot = NativeNodeVisible;
+    infos = 0;
+    InstallRootSlot();
+    Require(slotWrites == 1 && infos == 1 && RootVisibleHook::original.get() == NativeNodeVisible, "Flat runtimes lost root admission");
+    reset();
+    dispatch(root.get());
+    Require(nativeRoots == 0 && process.appended == 1 && first->calls == 0 && second->calls == 0 && cold->calls == 1 && plain->calls == 1,
+        "Flat root admission changed its queueing or fallback");
+    reset();
+    renderer.impl->residents.at(first.get()).queue = nullptr;
+    dispatch(root.get());
+    Require(nativeRoots == 1 && first->calls == 1 && plain->calls == 1, "Flat root fallback did not reach native traversal once");
+    std::printf("flat: rootSlotWrites=%u nativeRoots=%u\n", slotWrites, nativeRoots);
+    return 0;
+} catch (const std::exception& error) {
+    std::printf("%s\n", error.what());
+    return 1;
+}
+'''.replace("NATIVE_LOCK", native_lock).replace("PROTECTED", protected).replace(
+            "HOOKS", block(renderer, "struct RootVisibleHook") + ";\n" + block(renderer, "struct VisibleHook") + ";").replace(
+            "METHOD", block(renderer, "bool GrassBucketRenderer::QueueRoot(")).replace("ROOT_SLOT", root_slot)
         result = self.compile_and_run(driver, False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

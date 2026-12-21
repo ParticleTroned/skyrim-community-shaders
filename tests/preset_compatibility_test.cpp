@@ -1,30 +1,14 @@
-#include "Features/GrassPlacementSettings.h"
-#include "Features/ImageSpaceTint.h"
-#include "Features/LightLimitFix/ShadowCullingPolicy.h"
-#include "Features/SeasonalWeatherConfig.h"
 #include "PresetCompatibility.h"
+#include "legacy_preset_fixtures.h"
 
 #include <nlohmann/json.hpp>
 
 #include <cassert>
-#include <filesystem>
-#include <fstream>
 #include <string>
 #include <string_view>
 
 namespace
 {
-	void VerifySeasonalSettings(const nlohmann::json& preset)
-	{
-		const auto defaults = SeasonalWeatherConfig::Serialize({});
-		const auto& settings = preset.at("Seasonal Weather");
-		assert(settings.size() == defaults.size());
-		for (const auto& [key, value] : defaults.items())
-			assert(settings.contains(key));
-		assert(SeasonalWeatherConfig::Serialize(SeasonalWeatherConfig::Parse(settings)) == defaults);
-		assert(preset.at("Disable at Boot").at("SeasonalWeather") == false);
-	}
-
 	nlohmann::json CompatiblePreset()
 	{
 		return {
@@ -128,109 +112,57 @@ namespace
 		}
 		reject(Json::array());
 		reject(Json(nullptr));
+		for (const auto runtime : { "SE", "AE", "VR" }) {
+			const auto label = std::string("CSX 3.21.1-") + runtime;
+			for (const auto revision : { 1u, 40u, 41u }) {
+				Json saved{ { "Settings Format", { { "version", 1u }, { "settingsRevision", revision }, { "runtime", runtime } } },
+					{ "Upscaling", { { "upscaleMethod", 2 }, { "qualityMode", 1 } } },
+					{ "Unavailable Feature", { { "enabled", false }, { "custom", 0 } } } };
+				assert(PresetCompatibility::Evaluate(saved, label).ShouldApply());
+				assert(PresetCompatibility::NeedsUserMigration(saved) == (revision != PresetCompatibility::kSettingsContractRevision));
+				auto expected = saved;
+				expected["Settings Format"]["settingsRevision"] = PresetCompatibility::kSettingsContractRevision;
+				expected["Version"] = label;
+				std::string error;
+				assert(PresetCompatibility::PrepareUserSave(saved, label, true, error) && saved == expected);
+				assert(!PresetCompatibility::NeedsUserMigration(saved));
+			}
+		}
 	}
 
 }
 
-int main(int argc, char** argv)
+int main()
 {
 	using PresetCompatibility::Disposition;
 	VerifyLegacySettingsFormats();
-	assert(argc == 2);
-	std::ifstream policyInput(std::filesystem::path(argv[1]) / "docs/development/unified-preset-policy.json");
-	assert(policyInput.is_open());
-	const auto policy = nlohmann::json::parse(policyInput);
-	std::ifstream baseInput(std::filesystem::path(argv[1]) / policy.at("baseTemplate").at("path").get<std::string>());
-	assert(baseInput.is_open());
-	VerifySeasonalSettings(nlohmann::json::parse(baseInput));
-	std::size_t profileCount = 0;
-	for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(argv[1]) / "MGO-Presets")) {
-		const auto path = entry.path() / "SKSE/Plugins/CommunityShaders/SettingsUser.json";
-		if (!entry.is_directory() || !std::filesystem::is_regular_file(path))
-			continue;
-		std::ifstream input(path);
-		assert(input.is_open());
-		const auto preset = nlohmann::json::parse(input);
-		VerifySeasonalSettings(preset);
+	LegacyPresetFixtures::ForEach([](const auto&, const nlohmann::json& preset, const auto& fixture) {
 		const auto& marker = preset.at("Preset Compatibility");
-		assert(marker.at("contractVersion") == policy.at("presetCompatibility").at("contractVersion"));
-		assert(marker.at("target") == policy.at("presetCompatibility").at("target"));
-		const auto revision = marker.at("settingsContract").at("revision").get<std::uint32_t>();
-		assert(revision == PresetCompatibility::kSettingsContractRevision || revision == 34);
-		std::ifstream metadataInput(entry.path() / "meta.ini");
-		assert(metadataInput.is_open());
-		std::size_t versionCount = 0;
-		for (std::string line; std::getline(metadataInput, line);) {
-			if (!line.empty() && line.back() == '\r')
-				line.pop_back();
-			if (line.starts_with("version=")) {
-				assert(line.substr(8) == marker.at("presetVersion").get<std::string>());
-				++versionCount;
-			}
+		assert(marker.at("presetId") == fixture.at("presetId"));
+		assert(marker.at("settingsContract").at("revision") == fixture.at("revision"));
+		for (const auto label : { "CSX 3.21.1-VR", "CSX 3.22.0-VR", "CSX 4.0.0-VR" }) {
+			assert(PresetCompatibility::Evaluate(preset, label).disposition == Disposition::kCompatible);
+			auto saved = preset;
+			std::string error;
+			assert(PresetCompatibility::PrepareUserSave(saved, label, false, error) && saved == preset);
+			assert(PresetCompatibility::PrepareUserSave(saved, label, true, error));
+			auto expected = preset;
+			expected["Preset Source"] = marker;
+			expected.erase("Preset Compatibility");
+			expected["Version"] = label;
+			expected["Settings Format"] = { { "version", 1u }, { "settingsRevision", PresetCompatibility::kSettingsContractRevision }, { "runtime", "VR" } };
+			assert(saved == expected);
+			assert(!PresetCompatibility::NeedsUserMigration(saved));
+			assert(PresetCompatibility::Evaluate(saved, label).ShouldApply());
+			assert(PresetCompatibility::PrepareUserSave(saved, label, true, error) && saved == expected);
 		}
-		assert(!metadataInput.bad());
-		assert(versionCount == 1);
-		for (const auto& stalePath : policy.at("validation").at("stalePaths")) {
-			nlohmann::json::json_pointer pointer;
-			for (const auto& segment : stalePath)
-				pointer /= segment.get<std::string>();
-			assert(!preset.contains(pointer));
-		}
-		assert(PresetCompatibility::Evaluate(preset, "CSX 3.21.0-VR").disposition == Disposition::kCompatible);
-		assert(PresetCompatibility::Evaluate(preset, "CSX 3.22.0-VR").ShouldApply());
-		for (const auto label : { "CSX 3.20.0-VR", "CSX 3.21.0-SE", "CSX 3.21.0-AE" })
+		for (const auto label : { "CSX 3.20.0-VR", "CSX 3.21.1-SE", "CSX 3.21.1-AE" }) {
 			assert(!PresetCompatibility::Evaluate(preset, label).ShouldApply());
-		assert(preset.at("Version") == "CSX 3.21.1-VR");
-		assert(preset.at("Reverse Z").at("EnableReverseZBuffer") == false);
-		assert(preset.at("Fur Shells").at("Enabled") == false);
-		assert(preset.at("Snow Cover").at("Enable") == 0);
-		for (const auto shortName : { "FurShells", "SnowCover" })
-			assert(preset.at("Disable at Boot").at(shortName) == false);
-		assert(preset.at("Upscaling").at("antiLag2Enabled") == false);
-		assert(preset.at("Light Limit Fix").at("SkipRedundantLightAttach") == true);
-		++profileCount;
-	}
-	assert(profileCount == 10);
-	for (const auto tier : { "Performance", "Balanced", "Quality" }) {
-		const auto path = std::filesystem::path(argv[1]) / "MGO-Presets" /
-		                  (std::string("CSX Unified- ") + tier + " - Press END on PC to Customize") /
-		                  "SKSE/Plugins/CommunityShaders/SettingsUser.json";
-		std::ifstream input(path);
-		assert(input.is_open());
-		const auto preset = nlohmann::json::parse(input);
-		assert(preset.at("Adaptive Balance").at("globalProfile").at("grassPlacement").get<GrassPlacement::Settings>() == GrassPlacement::Settings{});
-		assert(preset.at("Adaptive Balance").at("imageSpaceTint") == nlohmann::json(ImageSpaceTint::Settings{}));
-		// Archived vendor presets retain the fingerprint of their source snapshot.
-		assert(preset.at("Preset Compatibility").at("settingsContract").at("revision") == PresetCompatibility::kSettingsContractRevision);
-		assert(preset.at("Preset Compatibility").at("presetVersion") == policy.at("packageVersion"));
-		assert(preset.at("Preset Compatibility").at("settingsContract").at("sourceTreeSha256") ==
-			   policy.at("runtimeSettingsContract").at("sourceTreeSha256"));
-		assert(preset.at("VR").at("WandAimPitchTrimDegrees") == -26.0);
-		const auto& nr = preset.at("Neural Rendering").at("rendering");
-		assert(nr.at("neuralRenderingEnabled") == false);
-		assert(nr.at("neuralRenderingMode") == 2);
-		assert(nr.at("neuralRenderingInsertionPoint") == 0);
-		assert(nr.at("neuralRenderingNetwork") == 0);
-		assert(!nr.contains("neuralRenderingReconstructionFilter"));
-		assert(nr.at("neuralRenderingGuidedReconstruction") == true);
-		assert(nr.at("neuralRenderingConfidenceRejectionPercent") == 0);
-		assert(nr.at("neuralRenderingPeripheralCompressionPercent") == 100);
-		assert(nr.at("neuralRenderingModelResolutionPercent") == 90);
-		assert(nr.at("neuralRenderingPreset") == 4);
-		assert(nr.at("neuralRenderingIntensity") == 1.75);
-		assert(nr.at("neuralRenderingLocalTone") == 1.25);
-		assert(nr.at("neuralRenderingLocalStructure") == 1.5);
-		assert(nr.at("neuralRenderingSkinStructure") == 1.3);
-		assert(nr.at("neuralRenderingPauseInCombat") == true);
-		assert(preset.at("Terrain Blending").at("LandscapeSeams") == 0);
-		assert(preset.at("Performance Overlay").at("ShowRenderTargets") == false);
-		const auto& shadowCulling = preset.at("Light Limit Fix").at("ShadowCulling");
-		for (const auto field : { "smallActorParts", "actorPartDistanceMeters", "actorPartReturnDistanceMeters", "actorPartRadiusCentimeters" })
-			assert(shadowCulling.contains(field));
-		assert(shadowCulling.get<LightLimitFixDetail::ShadowCulling::Settings>() == LightLimitFixDetail::ShadowCulling::Settings{});
-		assert(preset.at("Sky Sync").at("DisabledWorldspaces") == nlohmann::json::array(
-																	  { "Blackreach", "AlftandWorld", "Sovngarde", "DLC01SoulCairn", "DLC01Boneyard", "DLC2ApocryphaWorld" }));
-	}
+			auto saved = preset;
+			std::string error;
+			assert(!PresetCompatibility::PrepareUserSave(saved, label, true, error) && saved == preset);
+		}
+	});
 
 	const auto unmarked = PresetCompatibility::Evaluate(nlohmann::json::object(), "CSX 3.21.0-VR");
 	assert(unmarked.disposition == Disposition::kUnmarked);

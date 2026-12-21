@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -202,12 +201,6 @@ int main() {
     feature.RestoreDefaultSettings();
     std::string error;
     const json original = feature.CapturePerformanceSettingsState();
-    json presetBase = json::parse(R"CSX(BASE_DEFAULTS)CSX");
-    Check(presetBase.size() == original.size());
-    for (const auto& [key, value] : original.items())
-        Check(presetBase.contains(key));
-    feature.LoadSettings(presetBase);
-    Check(feature.CapturePerformanceSettingsState() == original);
     for (const auto& parameter : GrassCollision::parameters) {
         for (float value : { parameter.minimum, parameter.maximum }) {
             Check(feature.Configure({ { parameter.name, value } }, error));
@@ -249,8 +242,6 @@ int main() {
     std::cout << "Grass collision defaults, bounds, invalid-input preservation and save/load passed\n";
 }
 '''
-        base = json.loads((ROOT / "docs/development/unified-preset-templates/Base.SettingsUser.json").read_text(encoding="utf-8"))
-        driver = driver.replace("BASE_DEFAULTS", json.dumps(base["Grass Collision"]))
         for marker, value in (("CONSTANTS", constants), ("SETTINGS", block(header, "struct Settings")), ("PARAMETERS", header[header.index("static constexpr std::array parameters"):header.index("/** @brief Apply a partial")]), ("PARAMETER", block(header, "struct Parameter")), ("SERIALIZATION", serialization), ("METHODS", methods)):
             driver = driver.replace(marker, value)
         with tempfile.TemporaryDirectory(prefix="csx-grass-collision-settings-") as temporary:

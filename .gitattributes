@@ -5,5 +5,7 @@
 *.patch text eol=lf
 # Pinned NVIDIA SDK inputs retain their original bytes and notices.
 extern/NeuralRenderingSDK/** -text -whitespace
+# Historical settings fixtures retain their original bytes for compatibility tests.
+tests/data/legacy-presets/*.SettingsUser.json -text -whitespace
 # Complete ledger cells are audited by the reporting tool; text diffs are oversized.
 docs/development/vr-render-scale-*ledger*.csv -diff

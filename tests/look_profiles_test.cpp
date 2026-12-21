@@ -191,6 +191,7 @@ void CheckPartialBaselines(const std::filesystem::path& root)
 	Require(!WriteLookPack(root, conflict, schema, error) && error.find("Conflicting ignored baseline settings") != std::string::npos,
 		"Export reports conflicting ignored source data instead of silently losing it");
 }
+#include "legacy_preset_profiles_test.h"
 #include "look_profile_persistence_test.h"
 #include "modlist_profiles_test.h"
 #include "preset_restore_test.h"
@@ -615,6 +616,7 @@ try {
 	TestModlistProfiles(root);
 	TestInheritedModlistFeatureSave(root);
 	TestRestoreNamedProfiles(root);
+	TestLegacyPresetProfiles(root);
 	LookSceneJsonTests::Run();
 	std::cout << "Visuals pack, ownership, scene and exchange tests passed\n";
 	return 0;

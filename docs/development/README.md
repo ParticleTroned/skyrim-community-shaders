@@ -78,6 +78,12 @@ Full validation enables runtime downloads so packaging checks receive
 verified payloads even after a DLL-only configuration. It reuses matching
 cached payloads and downloads missing inputs.
 
+Profile compatibility and migration run with the controller tests, including
+the [frozen legacy settings fixtures](../../tests/data/legacy-presets/README.md).
+Keep those historical documents unchanged when updating runtime defaults.
+Performance profiles and Visuals exchange are tested independently; validation
+does not generate preset packages or fingerprint the runtime source inventory.
+
 Validation saves complete evidence locally. Public results state checks,
 outcomes, limitations, and source/build identities without machine-specific
 paths, usernames, or local evidence locations.

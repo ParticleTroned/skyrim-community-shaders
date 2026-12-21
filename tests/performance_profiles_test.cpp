@@ -2,10 +2,9 @@
 
 #include "performance_profile_application_test.h"
 #include "ssgi_presets_under_test.h"
-#include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <tuple>
 
 using nlohmann::json;
 
@@ -550,34 +549,25 @@ int main()
 {
 	try {
 		using namespace PerformanceProfiles;
-		const auto root = std::filesystem::path(__FILE__).parent_path().parent_path();
-		for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "MGO-Presets")) {
-			if (entry.path().filename() != "SettingsUser.json")
-				continue;
-			std::ifstream input(entry.path());
-			const auto preset = json::parse(input);
-			Require(preset.at("Wetterness").at("RestrictPuddleSlopes") == true &&
-						preset.at("Wetterness").at("PreserveWetnessHighlights") == true,
-				"Every bundled preset enables puddle slopes and wetness preservation");
-		}
-		for (const auto name : { "Performance", "Balanced", "Quality" }) {
-			const auto choices = BuiltIn(name, false);
-			Require(ValidateChoices(choices), "built-in profile contains only allowed choices");
-			std::ifstream input(root / "MGO-Presets" / (std::string("CSX Unified- ") + name + " - Press END on PC to Customize") /
-								"SKSE/Plugins/CommunityShaders/SettingsUser.json");
-			Require(input.good(), "unified preset is available");
-			const auto unified = json::parse(input);
-			for (const auto& [key, value] : choices["upscaling"].items())
-				Require(unified["Upscaling"][key] == value, "upscaling choices match the unified tier");
-			for (const auto& entry : { std::array{ "GrassCollision", "Grass Collision", "EnableGrassCollision" },
-					 std::array{ "ScreenSpaceGI", "Screen Space GI", "Enabled" },
-					 std::array{ "ScreenSpaceShadows", "Screen Space Shadows", "Enable" },
-					 std::array{ "Skylighting", "Skylighting", "EnableSkylighting" },
-					 std::array{ "TerrainBlending", "Terrain Blending", "Enabled" },
-					 std::array{ "Wetterness", "Wetterness", "EnableWetterness" } }) {
-				const auto& setting = unified[entry[1]][entry[2]];
-				const bool enabled = setting.is_boolean() ? setting.get<bool>() : setting.get<unsigned>() != 0;
-				Require(choices["features"][entry[0]] == enabled, "feature switches match the unified tier");
+		const std::array tiers{
+			std::tuple{ "Performance", 4u, false, false },
+			std::tuple{ "Balanced", 3u, true, false },
+			std::tuple{ "Quality", 2u, true, true }
+		};
+		for (const auto& [name, quality, effects, gi] : tiers) {
+			for (const bool isVR : { false, true }) {
+				const auto choices = BuiltIn(name, isVR);
+				Require(ValidateChoices(choices), "built-in profile contains only allowed choices");
+				Require(choices.at("upscaling") == json{ { "upscaleMethod", 3 }, { "upscaleMethodNoDLSS", 2 },
+													   { "qualityMode", quality }, { "dlssPreset", 1 }, { "fsr4RuntimeEnable", true } },
+					"performance tiers retain vendor fallback and explicit quality choices");
+				Require(choices.at("features") == json{ { "GrassCollision", effects }, { "ScreenSpaceGI", gi },
+													  { "ScreenSpaceShadows", true }, { "Skylighting", effects }, { "TerrainBlending", true },
+													  { "Wetterness", effects }, { "TextureStreaming", false } },
+					"performance tiers retain feature switches");
+				Require(choices.at("presets") == json{ { "Skylighting", name }, { "Wetterness", name },
+													 { "TextureStreaming", name }, { "ScreenSpaceGI", isVR || quality == 4 ? "AO only" : "AO + GI" } },
+					"quality choices preserve the VR AO-only resource contract");
 			}
 		}
 		UserProfile user;

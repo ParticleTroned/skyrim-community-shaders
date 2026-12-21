@@ -91,7 +91,7 @@ namespace PerformanceProfiles
 		return true;
 	}
 
-	/** Unified tiers supply switches and upscaling; feature-owned presets supply their quality settings. */
+	/** Performance tiers supply switches and upscaling; feature-owned presets supply their quality settings. */
 	inline nlohmann::json BuiltIn(std::string_view a_name, bool isVR, Util::Hardware::Tier rendering = Util::Hardware::Tier::Performance)
 	{
 		const bool automatic = a_name == "Automatic";

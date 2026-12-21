@@ -389,9 +389,9 @@ namespace MenuUI::PerformancePage
 
 			std::array choices{
 				Choice{ "automatic", "Automatic", "Choose for this hardware.", "Click to apply hardware-based performance choices once. Visual profile switches and appearance are preserved. Saved settings are kept on startup." },
-				Choice{ "performance", "Performance", "Prioritise frame time.", "Click to apply unified Performance switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
-				Choice{ "balanced", "Balanced", "Balance cost and quality.", "Click to apply unified Balanced switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
-				Choice{ "quality", "Quality", "Prioritise rendering quality.", "Click to apply unified Quality switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
+				Choice{ "performance", "Performance", "Prioritise frame time.", "Click to apply Performance switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
+				Choice{ "balanced", "Balanced", "Balance cost and quality.", "Click to apply Balanced switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
+				Choice{ "quality", "Quality", "Prioritise rendering quality.", "Click to apply Quality switches, upscaling and feature-owned presets. Save CSX settings to keep them." },
 				Choice{ "user", "MyPerformance", "Your saved performance choices.", "Review a base tier plus selections saved from Tuning, then use Apply MyPerformance below to apply them." }
 			};
 			choices.back().startNewRow = true;

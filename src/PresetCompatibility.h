@@ -13,7 +13,7 @@ namespace PresetCompatibility
 	inline constexpr std::string_view kSourcePresetKey = "Preset Source";
 	inline constexpr std::uint32_t kUserFormatVersion = 1;
 	inline constexpr std::uint32_t kContractVersion = 1;
-	inline constexpr std::uint32_t kSettingsContractRevision = 40;
+	inline constexpr std::uint32_t kSettingsContractRevision = 41;
 
 	enum class Disposition
 	{

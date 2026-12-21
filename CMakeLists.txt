@@ -7038,7 +7038,6 @@ if(BUILD_CONTROLLER_TESTS)
         EXCLUDE_FROM_ALL
         tests/preset_compatibility_test.cpp
         src/PresetCompatibility.cpp
-        src/Features/SeasonalWeatherConfig.cpp
     )
     target_compile_features(preset_compatibility_test PRIVATE cxx_std_23)
     target_include_directories(
@@ -7054,10 +7053,7 @@ if(BUILD_CONTROLLER_TESTS)
     else()
         target_compile_options(preset_compatibility_test PRIVATE -UNDEBUG)
     endif()
-    add_test(
-        NAME PresetCompatibility
-        COMMAND preset_compatibility_test "${PROJECT_SOURCE_DIR}"
-    )
+    add_test(NAME PresetCompatibility COMMAND preset_compatibility_test)
     set_tests_properties(
         PresetCompatibility
         PROPERTIES LABELS "ControllerTests"

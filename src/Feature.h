@@ -153,7 +153,7 @@ public:
 	/** Rejects invalid drafts before writing settings; snapshots still include them for dirty tracking. */
 	virtual void ValidateSettingsForSave(const json&) const {}
 	virtual void DrawSettings();
-	/** Named quality presets shared by tuning and the unified Performance profiles. */
+	/** Named quality presets shared by tuning and Performance profiles. */
 	virtual std::vector<std::string> GetPerformancePresetNames() const { return {}; }
 	virtual std::string GetPerformancePresetName() const { return {}; }
 	virtual bool ApplyPerformancePreset(std::string_view) { return false; }

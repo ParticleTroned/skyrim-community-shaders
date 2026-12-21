@@ -30,10 +30,6 @@ features/Upscaling/Shaders/Upscaling/Streamline/sl.pcl.dll
 features/Upscaling/Shaders/Upscaling/Streamline/sl.reflex.dll
 **/__pycache__/
 
-# Unified-preset generator ownership and crash-recovery state
-/.csx-unified-presets.lock
-/.csx-unified-presets.transaction.json
-/.csx-unified-presets.transaction.json.tmp
 # Developer-supplied Streamline and NGX runtimes never enter source control
 /features/Upscaling/Shaders/Upscaling/Streamline/**/*.[dD][lL][lL]
 tools/__pycache__/

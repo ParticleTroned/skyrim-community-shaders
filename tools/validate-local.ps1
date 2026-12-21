@@ -124,9 +124,6 @@ try {
     if ($testFailure) { throw $testFailure }
     if ($cases.Count -ne $inventory.tests.Count -or $failed -or $skipped) { throw "CTest did not execute and pass the complete inventory." }
 
-    # These commands share a publication lock and must run in sequence.
-    Invoke-ValidationStage "preset-tests" $pwsh @("./tests/unified_preset_generator_test.ps1")
-    Invoke-ValidationStage "preset-check" $pwsh @("./tools/generate-unified-presets.ps1", "-Check")
     Invoke-ValidationStage "diff-check" $pwsh @("./tools/git.ps1", "diff", "--check")
     Invoke-ValidationStage "manifest-verify" $python @("./tools/build_provenance.py", "verify", "--manifest", "build/ALL/Release/CSX.BuildManifest.json", "--artifact", "build/ALL/Release/CommunityShaders.dll")
     Copy-Item -LiteralPath "build/ALL/Release/CSX.BuildManifest.json" -Destination (Join-Path $recordRoot "CSX.BuildManifest.json")

@@ -6,10 +6,10 @@ repos:
       hooks:
           - id: trailing-whitespace
             args: [--markdown-linebreak-ext=md]
-            exclude: ^extern/NeuralRenderingSDK/
+            exclude: ^(extern/NeuralRenderingSDK/|tests/data/legacy-presets/.*\.SettingsUser\.json$)
           - id: mixed-line-ending
             args: [--fix=lf]
-            exclude: ^extern/NeuralRenderingSDK/
+            exclude: ^(extern/NeuralRenderingSDK/|tests/data/legacy-presets/.*\.SettingsUser\.json$)
           - id: check-yaml
 
     - repo: https://github.com/pre-commit/mirrors-clang-format

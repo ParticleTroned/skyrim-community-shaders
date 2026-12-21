@@ -10,7 +10,6 @@ set(_json_files
     "tests/data/screenshot-api/capture-request-v1.json"
     "tests/data/screenshot-api/sequence-request-v1.json"
     "tests/data/screenshot-api/sequence-manifest-v1.json"
-    "docs/development/unified-preset-policy.json"
 )
 
 foreach(_relative IN LISTS _json_files)
@@ -49,20 +48,6 @@ if(NOT _fixture_cancelled EQUAL 0 OR NOT _fixture_fallback OR
    NOT _fixture_effective_source STREQUAL "hmd_submission")
     message(FATAL_ERROR "Sequence manifest fixture does not preserve effective settings, counters, fallback, and artifact provenance")
 endif()
-
-file(READ "${PROJECT_ROOT}/docs/development/unified-preset-policy.json" _policy)
-foreach(_legacy IN ITEMS
-    SequenceFrameCount
-    SequenceFrameInterval
-    SequencePreviewFramesPerSecond
-    SequenceSaveSeparateEyes
-    SequenceWritePreviewVideo
-)
-    string(FIND "${_policy}" "${_legacy}" _legacy_position)
-    if(NOT _legacy_position EQUAL -1)
-        message(FATAL_ERROR "Legacy flat screenshot setting remains in unified preset policy: ${_legacy}")
-    endif()
-endforeach()
 
 file(READ "${PROJECT_ROOT}/src/Features/ScreenshotApi.cpp" _implementation)
 file(READ "${PROJECT_ROOT}/src/Features/ScreenshotManifestAdmission.h" _admission)

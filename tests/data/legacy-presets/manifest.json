@@ -1,0 +1,75 @@
+{
+    "sourceRevision": "c1328206df7ad2fae5df260c4f9d89b267135823",
+    "profiles": [
+        {
+            "file": "csx-amd-balanced-r34.SettingsUser.json",
+            "presetId": "csx-amd-balanced",
+            "revision": 34,
+            "sha256": "e5e5d52025291af6860f547bb6b16d6fc26797120e8de9217107ca2049c5049c",
+            "sourcePath": "MGO-Presets/CSX AMD- Balanced - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-amd-performance-r34.SettingsUser.json",
+            "presetId": "csx-amd-performance",
+            "revision": 34,
+            "sha256": "62f9e04a8eb4099d8f857bd63f94ae0ce531b3a1c2b65095c9dc0b965465506b",
+            "sourcePath": "MGO-Presets/CSX AMD- Performance - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-amd-quality-r34.SettingsUser.json",
+            "presetId": "csx-amd-quality",
+            "revision": 34,
+            "sha256": "a472ba5f09d6889c8c724de7e1e92bb3076cd0fd3f6f61f1816f7bda23904f9f",
+            "sourcePath": "MGO-Presets/CSX AMD- Quality - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-nvidia-balanced-r34.SettingsUser.json",
+            "presetId": "csx-nvidia-balanced",
+            "revision": 34,
+            "sha256": "5f126355c2f75a72afe47b50be3f93476303e5907a25aa68d40baea1b638a35b",
+            "sourcePath": "MGO-Presets/CSX NVIDIA- Balanced - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-nvidia-hoshipa-vr-stabilizer-r34.SettingsUser.json",
+            "presetId": "csx-nvidia-hoshipa-vr-stabilizer",
+            "revision": 34,
+            "sha256": "86005eb44568c9ea4451c8e259f2c47d308db5af3bc2b32de005f33a57ad34a6",
+            "sourcePath": "MGO-Presets/CSX NVIDIA- Hoshipa-VR Stabilizer - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-nvidia-performance-r34.SettingsUser.json",
+            "presetId": "csx-nvidia-performance",
+            "revision": 34,
+            "sha256": "61f06d03d2d4096f4cde77e91449d50df109e6594d6ba2d62e07f02cfbcda215",
+            "sourcePath": "MGO-Presets/CSX NVIDIA- Performance - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-nvidia-quality-r34.SettingsUser.json",
+            "presetId": "csx-nvidia-quality",
+            "revision": 34,
+            "sha256": "ad4b8a91637081ca14c667b2f336a7777b82d277bb32f69b8ef7f9b2c867b32c",
+            "sourcePath": "MGO-Presets/CSX NVIDIA- Quality - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-unified-balanced-r41.SettingsUser.json",
+            "presetId": "csx-unified-balanced",
+            "revision": 41,
+            "sha256": "5d726db095d7cb290c5a1db73fc808d70ffb3be1ac8840a3c9e7e7b88dfd21a8",
+            "sourcePath": "MGO-Presets/CSX Unified- Balanced - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-unified-performance-r41.SettingsUser.json",
+            "presetId": "csx-unified-performance",
+            "revision": 41,
+            "sha256": "0b06baa0527d625119203f8b064cb9b8757cf7a6b3d0e2548df355514406d007",
+            "sourcePath": "MGO-Presets/CSX Unified- Performance - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        },
+        {
+            "file": "csx-unified-quality-r41.SettingsUser.json",
+            "presetId": "csx-unified-quality",
+            "revision": 41,
+            "sha256": "1ddd43aff6f07c1dc0ed927bf77520ff0f1947ee8160046065a0de468e27b14a",
+            "sourcePath": "MGO-Presets/CSX Unified- Quality - Press END on PC to Customize/SKSE/Plugins/CommunityShaders/SettingsUser.json"
+        }
+    ]
+}

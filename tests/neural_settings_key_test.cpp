@@ -1,7 +1,21 @@
+#include "Features/Upscaling/FSRTemporalTuningSerialization.h"
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
+#include "Features/Upscaling/FoveatedMaskCalibrationJson.h"
+#include "Features/Upscaling/NeuralRendering/CharacterSettingsJson.h"
+#include "Features/Upscaling/NeuralRendering/ConfigurationSerialization.h"
 #include "Features/Upscaling/NeuralRendering/ModelResolutionPolicy.h"
+#include "Features/Upscaling/NeuralRendering/Style.h"
+#include "Presets/SettingsDomains.h"
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
+#include <cstdlib>
+#include <format>
+#include <limits>
+#include <new>
 #include <source_location>
+#include <tuple>
+#include <utility>
 
 #include <cmath>
 #include <cstdint>
@@ -15,25 +29,73 @@ namespace globals::game
 using uint = unsigned int;
 using std::int64_t;
 using std::uint64_t;
+using json = nlohmann::json;
 
-// Cases use already-valid values; range validation is covered separately.
-float ClampFoveatedCenterScale(float value) { return value; }
-float ClampFoveatedCenterHorizontalScale(float value) { return value; }
-float ClampFoveatedMaskOffsetAdjustment(float value) { return value; }
-float ClampPeripheryTAACenterBlendFeather(float value) { return value; }
-float ClampFoveatedBlendFeather(float value) { return value; }
-float ClampPeripheryTAAOuterScaleForCenter(float value, float) { return value; }
+namespace REL
+{
+	struct Module
+	{
+		static bool IsVR() { return globals::game::isVR; }
+	};
+}
+namespace logger
+{
+	template <class... Args>
+	void info(const char*, Args&&...)
+	{}
+	template <class... Args>
+	void warn(const char*, Args&&...)
+	{}
+}
+struct Upscaling
+{
+#include "upscaling_settings_enums.h"
+#include "upscaling_settings_members.h"
+#include "upscaling_settings_sharpener.h"
+};
+#include "upscaling_settings_serialization_under_test.h"
 
 #include "neural_settings_key_under_test.h"
 
+namespace
+{
+	std::atomic_size_t allocations{};
+}
+void* operator new(std::size_t size)
+{
+	++allocations;
+	if (auto* memory = std::malloc(size ? size : 1))
+		return memory;
+	throw std::bad_alloc{};
+}
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
+
+void Require(bool value, std::source_location location = std::source_location::current())
+{
+	if (!value) {
+		std::fprintf(stderr, "key invariant at %s:%u\n", location.file_name(), location.line());
+		std::exit(1);
+	}
+}
+
+#include "neural_settings_key_reference.h"
+
+uint64_t CheckedKey(const Upscaling::Settings& settings, bool includeCropMode = true)
+{
+	const auto expected = NeuralSettingsKeyReference::BuildNeuralRenderingSettingsKey(settings, includeCropMode);
+	const auto actual = BuildNeuralRenderingSettingsKey(settings, includeCropMode);
+	Require(actual == expected);
+	return actual;
+}
+
+#include "neural_settings_key_compatibility.h"
+
 int main()
 {
-	const auto require = [](bool value, std::source_location location = std::source_location::current()) {
-		if (!value) {
-			std::fprintf(stderr, "key invariant at line %u\n", location.line());
-			throw std::runtime_error("NR effective settings-key invariant");
-		}
-	};
+	CheckNormalizationAndKeys();
+	CheckKeyBranches();
+	CheckVisualsRenderingExchange();
 	for (bool enabled : { false, true }) {
 		for (auto mode : { NeuralRendering::RenderingMode::FullResolution, NeuralRendering::RenderingMode::Foveated,
 				 NeuralRendering::RenderingMode::ReducedResolution }) {
@@ -43,13 +105,13 @@ int main()
 			baseline.neuralRenderingModelResolutionPercent = 100;
 			baseline.neuralRenderingCentralAreaPercent = 100;
 			baseline.neuralRenderingCentralFeatherPixels = 64;
-			const auto key = BuildNeuralRenderingSettingsKey(baseline);
+			const auto key = CheckedKey(baseline);
 			auto guided = baseline;
 			guided.neuralRenderingGuidedReconstruction = !baseline.neuralRenderingGuidedReconstruction;
-			require((BuildNeuralRenderingSettingsKey(guided) != key) == enabled);
+			Require((CheckedKey(guided) != key) == enabled);
 			auto confidence = baseline;
 			confidence.neuralRenderingConfidenceRejectionPercent = 50;
-			require((BuildNeuralRenderingSettingsKey(confidence) != key) == enabled);
+			Require((CheckedKey(confidence) != key) == enabled);
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			for (unsigned control = 0; control < 4; ++control) {
 				auto comparison = baseline;
@@ -68,36 +130,36 @@ int main()
 					tuning.depthSampleMotion = false;
 					break;
 				}
-				require((BuildNeuralRenderingSettingsKey(comparison) != key) == enabled);
+				Require((CheckedKey(comparison) != key) == enabled);
 			}
 #endif
 			auto faceProtection = baseline;
 			faceProtection.neuralRenderingFaceDetailProtectionPercent = 75;
-			require((BuildNeuralRenderingSettingsKey(faceProtection) != key) == enabled);
+			Require((CheckedKey(faceProtection) != key) == enabled);
 			auto peripheral = baseline;
 			peripheral.neuralRenderingPeripheralCompressionPercent = 20;
-			require((BuildNeuralRenderingSettingsKey(peripheral) != key) == enabled);
+			Require((CheckedKey(peripheral) != key) == enabled);
 			auto combat = baseline;
-			combat.neuralRenderingPauseInCombat = true;
-			require((BuildNeuralRenderingSettingsKey(combat) != key) == enabled);
+			combat.neuralRenderingPauseInCombat = !baseline.neuralRenderingPauseInCombat;
+			Require((CheckedKey(combat) != key) == enabled);
 			auto parallel = baseline;
-			parallel.neuralRenderingParallelEyes = true;
-			require(BuildNeuralRenderingSettingsKey(parallel) == key);
+			parallel.neuralRenderingParallelEyes = !baseline.neuralRenderingParallelEyes;
+			Require(CheckedKey(parallel) == key);
 			auto prewarm = baseline;
-			prewarm.neuralRenderingPrewarmEnabled = true;
-			require(BuildNeuralRenderingSettingsKey(prewarm) == key);
+			prewarm.neuralRenderingPrewarmEnabled = !baseline.neuralRenderingPrewarmEnabled;
+			Require(CheckedKey(prewarm) == key);
 			auto central = baseline;
 			central.neuralRenderingCentralAreaPercent = 50;
-			require((BuildNeuralRenderingSettingsKey(central) != key) == enabled);
+			Require((CheckedKey(central) != key) == enabled);
 			auto feather = baseline;
 			feather.neuralRenderingCentralFeatherPixels = 256;
-			require(BuildNeuralRenderingSettingsKey(feather) == key);
+			Require(CheckedKey(feather) == key);
 			feather.neuralRenderingCentralAreaPercent = 50;
-			require((BuildNeuralRenderingSettingsKey(feather) != BuildNeuralRenderingSettingsKey(central)) == enabled);
+			Require((CheckedKey(feather) != CheckedKey(central)) == enabled);
 			for (uint percent : { 30u, 33u, 67u, 99u }) {
 				auto changed = baseline;
 				changed.neuralRenderingModelResolutionPercent = percent;
-				require((BuildNeuralRenderingSettingsKey(changed) != key) ==
+				Require((CheckedKey(changed) != key) ==
 						enabled);
 			}
 		}
@@ -112,12 +174,12 @@ int main()
 		central.neuralRenderingFovOnly = false;
 		central.neuralRenderingRenderscaleFov = false;
 		globals::game::isVR = true;
-		const auto key = BuildNeuralRenderingSettingsKey(central);
+		const auto key = CheckedKey(central);
 		for (auto member : { &Upscaling::Settings::foveatedCenterArea, &Upscaling::Settings::foveatedCenterHorizontalScale,
 				 &Upscaling::Settings::foveatedLeftEyeMaskOffsetX, &Upscaling::Settings::foveatedRightEyeMaskOffsetY }) {
 			auto moved = central;
 			moved.*member += 0.05f;
-			require(BuildNeuralRenderingSettingsKey(moved) != key);
+			Require(CheckedKey(moved) != key);
 		}
 	}
 	Upscaling::Settings foveated{};
@@ -126,30 +188,30 @@ int main()
 	foveated.foveatedVendorDispatch = true;
 	foveated.foveatedCenterArea = 0.8f;
 	foveated.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::Foveated);
-	const auto foveatedKey = BuildNeuralRenderingSettingsKey(foveated);
+	const auto foveatedKey = CheckedKey(foveated);
 	{
 		auto output = foveated;
 		output.neuralRenderingMode = 0;
 		output.neuralRenderingFovOnly = false;
 		output.neuralRenderingRenderscaleFov = true;
-		require(BuildNeuralRenderingSettingsKey(output) == foveatedKey);
+		Require(CheckedKey(output) == foveatedKey);
 	}
 	{
 		auto outer = foveated;
 		outer.foveatedOuterBlendFeather = 0.05f;
-		const auto original = BuildNeuralRenderingSettingsKey(outer);
+		const auto original = CheckedKey(outer);
 		auto hard = outer;
 		hard.foveatedDisableOuterFeather = true;
-		require(BuildNeuralRenderingSettingsKey(hard) != original);
+		Require(CheckedKey(hard) != original);
 		outer.foveatedOuterBlendFeather = 0.01f;
-		require(BuildNeuralRenderingSettingsKey(outer) != original);
+		Require(CheckedKey(outer) != original);
 		outer.periphery_taa_enable = true;
-		const auto taaKey = BuildNeuralRenderingSettingsKey(outer);
+		const auto taaKey = CheckedKey(outer);
 		hard = outer;
 		hard.foveatedDisableOuterFeather = true;
-		require(BuildNeuralRenderingSettingsKey(hard) != taaKey);
+		Require(CheckedKey(hard) != taaKey);
 		outer.foveatedOuterBlendFeather = 0.08f;
-		require(BuildNeuralRenderingSettingsKey(outer) == taaKey);
+		Require(CheckedKey(outer) == taaKey);
 	}
 
 	for (bool vr : { false, true }) {
@@ -158,39 +220,39 @@ int main()
 			auto actor = foveated;
 			actor.neuralRenderingMode = mode;
 			actor.neuralCharacterRenderingEnabled = true;
-			const auto compositorKey = BuildNeuralRenderingSettingsKey(actor);
+			const auto compositorKey = CheckedKey(actor);
 			auto savedScenePreference = actor;
 			savedScenePreference.neuralCharacterSceneStrengthsEnabled = true;
-			require(BuildNeuralRenderingSettingsKey(savedScenePreference) == compositorKey);
+			Require(CheckedKey(savedScenePreference) == compositorKey);
 			for (const auto field : { &Upscaling::Settings::neuralCharacterArmorStrength, &Upscaling::Settings::neuralCharacterWeaponsStrength }) {
 				auto changed = actor;
 				changed.*field = 0.375f;
-				require(BuildNeuralRenderingSettingsKey(changed) != compositorKey);
+				Require(CheckedKey(changed) != compositorKey);
 				changed.neuralCharacterRenderingEnabled = false;
 				auto inactive = changed;
 				inactive.*field = 1.0f;
-				require(BuildNeuralRenderingSettingsKey(changed) == BuildNeuralRenderingSettingsKey(inactive));
+				Require(CheckedKey(changed) == CheckedKey(inactive));
 			}
 			actor.neuralCharacterProviderBlending = true;
-			require(BuildNeuralRenderingSettingsKey(actor) != compositorKey);
+			Require(CheckedKey(actor) != compositorKey);
 			actor.neuralCharacterRenderingEnabled = false;
-			const auto ordinaryKey = BuildNeuralRenderingSettingsKey(actor);
+			const auto ordinaryKey = CheckedKey(actor);
 			actor.neuralCharacterSceneStrengthsEnabled = true;
-			const auto sceneKey = BuildNeuralRenderingSettingsKey(actor);
-			require(sceneKey != ordinaryKey);
+			const auto sceneKey = CheckedKey(actor);
+			Require(sceneKey != ordinaryKey);
 			for (const auto field : { &Upscaling::Settings::neuralCharacterMaximumDistanceMeters,
 					 &Upscaling::Settings::neuralCharacterFocusScale, &Upscaling::Settings::neuralCharacterRoiMargin,
 					 &Upscaling::Settings::neuralCharacterDepthThreshold }) {
 				auto changed = actor;
 				changed.*field += 0.25f;
-				require(BuildNeuralRenderingSettingsKey(changed) == sceneKey);
+				Require(CheckedKey(changed) == sceneKey);
 			}
 			for (const auto field : { &Upscaling::Settings::neuralCharacterMinimumFacePixelSize,
 					 &Upscaling::Settings::neuralCharacterCropMode, &Upscaling::Settings::neuralCharacterRoiHoldFrames,
 					 &Upscaling::Settings::neuralCharacterFeatherRadius }) {
 				auto changed = actor;
 				++(changed.*field);
-				require(BuildNeuralRenderingSettingsKey(changed) == sceneKey);
+				Require(CheckedKey(changed) == sceneKey);
 			}
 			for (const auto field : { &Upscaling::Settings::neuralCharacterPackedCrops,
 					 &Upscaling::Settings::neuralCharacterAdaptiveRoiSelectionEnabled,
@@ -204,38 +266,38 @@ int main()
 				 }) {
 				auto changed = actor;
 				changed.*field = !(changed.*field);
-				require(BuildNeuralRenderingSettingsKey(changed) == sceneKey);
+				Require(CheckedKey(changed) == sceneKey);
 				changed.neuralCharacterRenderingEnabled = true;
 				auto restricted = actor;
 				restricted.neuralCharacterRenderingEnabled = true;
-				require(BuildNeuralRenderingSettingsKey(changed) != BuildNeuralRenderingSettingsKey(restricted));
+				Require(CheckedKey(changed) != CheckedKey(restricted));
 			}
 			for (const auto field : { &Upscaling::Settings::neuralCharacterFaceStrength, &Upscaling::Settings::neuralCharacterSkinStrength,
 					 &Upscaling::Settings::neuralCharacterHairStrength, &Upscaling::Settings::neuralCharacterArmorStrength,
 					 &Upscaling::Settings::neuralCharacterWeaponsStrength }) {
 				auto changed = actor;
 				changed.*field = 0.375f;
-				require(BuildNeuralRenderingSettingsKey(changed) != sceneKey);
+				Require(CheckedKey(changed) != sceneKey);
 			}
 		}
 	}
 	globals::game::isVR = true;
 	for (const uint legacy : { 0u, 1u, 99u }) {
 		foveated.neuralRenderingInsertionPoint = legacy;
-		require(BuildNeuralRenderingSettingsKey(foveated) == foveatedKey);
+		Require(CheckedKey(foveated) == foveatedKey);
 	}
 	foveated.neuralRenderingBlendFeather = 0.1f;
-	require(BuildNeuralRenderingSettingsKey(foveated) != foveatedKey);
+	Require(CheckedKey(foveated) != foveatedKey);
 	auto curved = foveated;
 	curved.foveatedBlendFalloff = 1.5f;
-	require(BuildNeuralRenderingSettingsKey(curved) == BuildNeuralRenderingSettingsKey(foveated));
+	Require(CheckedKey(curved) == CheckedKey(foveated));
 	curved.foveatedBlendCurveEnabled = true;
-	require(BuildNeuralRenderingSettingsKey(curved) != BuildNeuralRenderingSettingsKey(foveated));
+	Require(CheckedKey(curved) != CheckedKey(foveated));
 	curved.foveatedBlendFalloff = 1.0f;
-	require(BuildNeuralRenderingSettingsKey(curved) == BuildNeuralRenderingSettingsKey(foveated));
+	Require(CheckedKey(curved) == CheckedKey(foveated));
 	curved.foveatedBlendFalloff = 1.5f;
 	globals::game::isVR = false;
-	require(BuildNeuralRenderingSettingsKey(curved) == BuildNeuralRenderingSettingsKey(foveated));
+	Require(CheckedKey(curved) == CheckedKey(foveated));
 	globals::game::isVR = true;
 	for (const auto mode : { NeuralRendering::RenderingMode::FullResolution, NeuralRendering::RenderingMode::ReducedResolution }) {
 		Upscaling::Settings baseline{};
@@ -246,33 +308,35 @@ int main()
 		baseline.foveatedVendorDispatch = true;
 		baseline.foveatedCenterArea = 0.3f;
 		baseline.foveatedCenterHorizontalScale = 1.0f;
-		const auto key = BuildNeuralRenderingSettingsKey(baseline);
+		const auto key = CheckedKey(baseline);
 		for (auto field : { &Upscaling::Settings::foveatedCenterArea, &Upscaling::Settings::foveatedLeftEyeMaskOffsetX,
 				 &Upscaling::Settings::foveatedRightEyeMaskOffsetY, &Upscaling::Settings::foveatedCenterHorizontalScale }) {
 			auto changed = baseline;
 			changed.*field += 0.1f;
-			require(BuildNeuralRenderingSettingsKey(changed) != key);
+			Require(CheckedKey(changed) != key);
 		}
 		auto changed = baseline;
 		changed.neuralRenderingInsertionPoint = 1;
-		require(BuildNeuralRenderingSettingsKey(changed) == key);
+		Require(CheckedKey(changed) == key);
 		baseline.foveatedPeripheryMaskVisualization = true;
 		changed = baseline;
 		changed.foveatedCenterArea = 0.5f;
-		require(BuildNeuralRenderingSettingsKey(changed) != BuildNeuralRenderingSettingsKey(baseline));
+		Require(CheckedKey(changed) != CheckedKey(baseline));
 		baseline.foveatedVendorDispatch = false;
 		changed = baseline;
 		changed.foveatedCenterArea = 0.5f;
-		require(BuildNeuralRenderingSettingsKey(changed) == BuildNeuralRenderingSettingsKey(baseline));
+		Require(CheckedKey(changed) == CheckedKey(baseline));
 		changed = baseline;
 		changed.neuralRenderingRenderscaleFov = true;
-		require(BuildNeuralRenderingSettingsKey(changed) == BuildNeuralRenderingSettingsKey(baseline));
+		Require(CheckedKey(changed) == CheckedKey(baseline));
 		changed.foveatedVendorDispatch = true;
-		require(BuildNeuralRenderingSettingsKey(changed) != BuildNeuralRenderingSettingsKey(baseline));
+		Require(CheckedKey(changed) != CheckedKey(baseline));
 		changed = baseline;
 		changed.foveatedCenterArea = 0.5f;
 		globals::game::isVR = false;
-		require(BuildNeuralRenderingSettingsKey(changed) == BuildNeuralRenderingSettingsKey(baseline));
+		Require(CheckedKey(changed) == CheckedKey(baseline));
 		globals::game::isVR = true;
 	}
+	CheckNoAllocations();
+	std::puts("NR settings key: normalization, exact compatibility, Visuals exchange and zero allocations passed");
 }

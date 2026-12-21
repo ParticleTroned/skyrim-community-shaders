@@ -31,6 +31,13 @@ function(csx_add_neural_rendering_capture_tests repository_root register_test)
         "${repository_root}/tests/neural_settings_key_test.cpp")
     target_compile_definitions(neural_settings_key_bridge_test PRIVATE DEVBENCH_BRIDGE_ENABLED)
     target_include_directories(neural_settings_key_bridge_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/neural_settings_key")
+    target_link_libraries(neural_settings_key_bridge_test PRIVATE nlohmann_json::nlohmann_json)
+    foreach(target IN ITEMS neural_settings_key_test neural_settings_key_bridge_test)
+        target_sources(${target} PRIVATE
+            "${repository_root}/src/Presets/SettingsDomains.cpp"
+            "${repository_root}/src/Features/SeasonalWeatherConfig.cpp"
+            "${repository_root}/src/Features/SnowCover/Config.cpp")
+    endforeach()
 
     foreach(target IN ITEMS neural_rendering_ui_test neural_feature_settings_test neural_rendering_request_test)
         target_compile_definitions(${target} PRIVATE DEVBENCH_BRIDGE_ENABLED)
@@ -75,6 +82,9 @@ function(csx_add_neural_rendering_capture_tests repository_root register_test)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${extractor}")
     endforeach()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${repository_root}/tests/extract_upscaling_settings_serialization.cmake"
+        "${repository_root}/tests/extract_source_region.cmake"
+        "${repository_root}/src/Feature.cpp"
         "${repository_root}/src/Features/Upscaling/VRRenderScaleDevBenchBridge.cpp"
         "${repository_root}/src/Features/NeuralRenderingFeature.cpp"
         "${repository_root}/src/Features/Upscaling.cpp"

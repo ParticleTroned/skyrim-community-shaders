@@ -6878,10 +6878,23 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		return hash;
 	}
 
-	uint64_t BuildNeuralRenderingSettingsKey(const Upscaling::Settings& requestedSettings, bool includeCropMode = true)
+	uint64_t BuildNeuralRenderingSettingsKey(const Upscaling::Settings& a_settings, bool includeCropMode = true)
 	{
-		auto a_settings = requestedSettings;
-		NeuralRendering::NormalizeRenderingCoverage(a_settings, globals::game::isVR);
+		struct RenderingCoverage
+		{
+			uint neuralRenderingMode;
+			bool neuralRenderingFovOnly;
+			bool neuralRenderingRenderscaleFov;
+			bool foveatedVendorDispatch;
+			float foveatedCenterArea;
+		} coverage{
+			a_settings.neuralRenderingMode,
+			a_settings.neuralRenderingFovOnly,
+			a_settings.neuralRenderingRenderscaleFov,
+			a_settings.foveatedVendorDispatch,
+			a_settings.foveatedCenterArea
+		};
+		NeuralRendering::NormalizeRenderingCoverage(coverage, globals::game::isVR);
 		uint64_t hash = 0xCBF29CE484222325ull;
 		auto add = [&](uint64_t a_value) {
 			hash = HashResourceCheckValue(hash, a_value);
@@ -6890,15 +6903,15 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 			add(QuantizeResourceCheckFloat(a_value));
 		};
 
-		add(a_settings.neuralRenderingMode);
-		add(a_settings.neuralRenderingFovOnly);
-		add(a_settings.neuralRenderingRenderscaleFov);
+		add(coverage.neuralRenderingMode);
+		add(coverage.neuralRenderingFovOnly);
+		add(coverage.neuralRenderingRenderscaleFov);
 		const bool enabled = a_settings.neuralRenderingEnabled;
 		add(enabled);
 		if (!enabled)
 			return hash;
 
-		const auto mode = NeuralRendering::ClampRenderingMode(a_settings.neuralRenderingMode);
+		const auto mode = NeuralRendering::ClampRenderingMode(coverage.neuralRenderingMode);
 		const auto insertionPoint = NeuralRendering::ResolveInsertionPoint(
 			mode, a_settings.neuralRenderingInsertionPoint);
 		add(static_cast<uint64_t>(insertionPoint));
@@ -6997,7 +7010,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		const bool foveatedRequested = globals::game::isVR && a_settings.foveatedVendorDispatch &&
 		                               FoveatedCommon::IsActiveCoverage(a_settings.foveatedCenterArea);
 		add(foveatedRequested);
-		if (!foveatedRequested && !NeuralRendering::RequiresFoveatedMask(mode, a_settings.neuralRenderingFovOnly, globals::game::isVR, a_settings.neuralRenderingRenderscaleFov))
+		if (!foveatedRequested && !NeuralRendering::RequiresFoveatedMask(mode, coverage.neuralRenderingFovOnly, globals::game::isVR, coverage.neuralRenderingRenderscaleFov))
 			return hash;
 
 		addFloat(FoveatedBlendPolicy::EffectiveFalloff(

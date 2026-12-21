@@ -299,6 +299,14 @@ namespace
 	constexpr double kDesktopWindowStableCheckIntervalSecs = 10.0;
 	constexpr double kDesktopWindowRetryIntervalSecs = 1.0;
 
+	/** @brief Whether the calling thread may reposition or focus the window without a cross-thread wait. */
+	bool CanManageWindowFromCurrentThread(HWND hwnd)
+	{
+		// Position and focus changes wait for the owning thread to process a message. Loading screens
+		// present from a separate thread while the owner waits on loading, so only the owner may manage it.
+		return GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId();
+	}
+
 	bool CenterWindowOnCurrentMonitorTopmost(HWND hwnd, bool alreadyTopmost)
 	{
 		if (!hwnd || !IsWindow(hwnd)) {
@@ -3538,6 +3546,8 @@ void VR::UpdateMenuDesktopWindowManagement(bool force)
 		ReleaseMenuDesktopWindowManagement();
 		return;
 	}
+	if (!CanManageWindowFromCurrentThread(hwnd))
+		return;
 
 	const bool windowChanged = desktopWindowManagedHandle != hwnd;
 	if (windowChanged) {
@@ -3592,6 +3602,12 @@ void VR::ReleaseMenuDesktopWindowManagement()
 	HWND hwnd = desktopWindowManagedHandle ? desktopWindowManagedHandle : GetGameWindowHandle();
 	if (hwnd && IsWindow(hwnd)) {
 		if (!desktopWindowWasTopmost) {
+			if (!CanManageWindowFromCurrentThread(hwnd)) {
+				// Retain ownership; the owning thread restores the native state on a later frame.
+				desktopWindowManagementReleasePending = true;
+				nextDesktopWindowManagementCheckSecs = nowSecs + kDesktopWindowRetryIntervalSecs;
+				return;
+			}
 			if (!SetWindowPos(
 					hwnd,
 					HWND_NOTOPMOST,

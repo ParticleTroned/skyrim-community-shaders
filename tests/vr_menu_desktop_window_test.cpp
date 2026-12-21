@@ -26,6 +26,10 @@ HWND gameWindow = &firstWindow, foregroundWindow = nullptr;
 unsigned positionCalls = 0, focusCalls = 0, moveCalls = 0, geometryReads = 0;
 bool positioningSucceeds = true, focusSucceeds = true, geometryAvailable = true;
 RECT secondMonitorWorkArea{ 1920, 0, 4480, 1440 };
+using DWORD = unsigned long;
+DWORD windowOwnerThread = 1, callingThread = 1;
+DWORD GetWindowThreadProcessId(HWND, DWORD*) { return windowOwnerThread; }
+DWORD GetCurrentThreadId() { return callingThread; }
 bool IsWindow(HWND window) { return window && window->valid; }
 bool IsWindowTopmost(HWND window) { return window->topmost; }
 HWND GetGameWindowHandle() { return gameWindow; }
@@ -263,5 +267,31 @@ int main()
 	menu.UpdateMenuDesktopWindowManagement();
 	passed &= Check(!secondWindow.topmost && !menu.desktopWindowManagementApplied,
 		"final close restores the original baseline after a canceled restoration");
+
+	// Loading screens present from a thread that does not own the window while the owner waits on loading.
+	globals::menu->open = true;
+	secondWindow.x = 10;
+	callingThread = 2;
+	auto beforeForeign = positionCalls;
+	const auto focusBeforeForeign = focusCalls;
+	Util::now += 10;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(positionCalls == beforeForeign && focusCalls == focusBeforeForeign && !menu.desktopWindowManagementApplied,
+		"a thread that does not own the window never repositions or focuses it");
+	callingThread = 1;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(menu.desktopWindowManagementApplied && secondWindow.topmost,
+		"the owning thread acquires management on its next frame");
+	callingThread = 2;
+	globals::menu->open = false;
+	beforeForeign = positionCalls;
+	menu.UpdateMenuDesktopWindowManagement();
+	passed &= Check(positionCalls == beforeForeign && menu.desktopWindowManagementApplied && menu.desktopWindowManagementReleasePending,
+		"a release requested off the owning thread is deferred and keeps ownership");
+	callingThread = 1;
+	Util::now += 1;
+	menu.UpdateMenuDesktopWindowManagement();
+	passed &= Check(!secondWindow.topmost && !menu.desktopWindowManagementApplied,
+		"the owning thread completes the deferred release");
 	return passed ? 0 : 1;
 }

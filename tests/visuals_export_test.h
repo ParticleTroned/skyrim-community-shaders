@@ -17,6 +17,8 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	authored["Upscaling"] = CaptureUpscalingAppearance(globals::features::upscaling.settings);
 	authored["Upscaling"]["sharpnessFSR"] = .75;
 	authored["Upscaling"]["dlssSharpener"] = 2;
+	authored["NeuralRendering"]["rendering"]["neuralRenderingCentralAreaPercent"] = 50u;
+	authored["NeuralRendering"]["rendering"]["neuralRenderingCentralFeatherPixels"] = 64u;
 	std::map<std::string, Feature> features;
 	Feature::additional.clear();
 	for (const auto& [name, values] : authored.items()) {
@@ -24,6 +26,10 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 		feature->name = feature->shortName = name;
 		feature->settings = values;
 		feature->settings["enabled"] = true;
+		if (name == "NeuralRendering") {
+			feature->settings["rendering"]["neuralRenderingMode"] = 2u;
+			feature->settings["rendering"]["neuralRenderingModelResolutionPercent"] = 75u;
+		}
 		if (feature != skylighting)
 			Feature::additional.push_back(feature);
 	}
@@ -38,6 +44,9 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 		const auto current = snapshot();
 		for (const auto& [name, values] : expected.items())
 			Require(SelectDomain(name, current.at(name), SettingsDomain::Appearance) == values, "Feature lifecycle differs: " + name);
+		Require(current["NeuralRendering"]["rendering"]["neuralRenderingMode"] == 2u &&
+					current["NeuralRendering"]["rendering"]["neuralRenderingModelResolutionPercent"] == 75u,
+			"Coverage exchange preserves the local NR route and model resolution");
 	};
 	Util::PathHelpers::testRoot = root / "FeatureLifecycle";
 	LookProfiles profiles;
@@ -59,6 +68,8 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 				values[Json::json_pointer(path)] = 1;
 		}
 	}
+	edited["NeuralRendering"]["rendering"]["neuralRenderingCentralAreaPercent"] = 75u;
+	edited["NeuralRendering"]["rendering"]["neuralRenderingCentralFeatherPixels"] = 128u;
 	for (auto* feature : Feature::GetFeatureList()) {
 		const auto before = feature->settings;
 		Overlay(feature->settings, edited.at(feature->GetShortName()));
@@ -69,6 +80,37 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	Json saved = snapshot();
 	Require(profiles.PrepareSave(saved, error), error.c_str());
 	Save(Util::PathHelpers::testRoot / "SettingsUser.json", saved);
+	Require(profiles.Restore(error, "AllFields"), error.c_str());
+	check(authored);
+	auto& neural = features.at("NeuralRendering");
+	neural.settings["rendering"]["neuralRenderingCentralAreaPercent"] = 100u;
+	neural.settings["rendering"]["neuralRenderingCentralFeatherPixels"] = 256u;
+	Require(profiles.ExportModlist("CoverageOff", error, root / "FeatureLifecycleExports", true, false), error.c_str());
+	neural.settings["rendering"]["neuralRenderingCentralAreaPercent"] = 25u;
+	neural.settings["rendering"]["neuralRenderingCentralFeatherPixels"] = 0u;
+	const auto coverageExport = root / "FeatureLifecycleExports/CoverageOff";
+	Require(profiles.ImportModlist(coverageExport, "CoverageOff", error), error.c_str());
+	auto unlimited = authored;
+	unlimited["NeuralRendering"]["rendering"]["neuralRenderingCentralAreaPercent"] = 100u;
+	unlimited["NeuralRendering"]["rendering"]["neuralRenderingCentralFeatherPixels"] = 256u;
+	check(unlimited);
+	const auto legacyPath = coverageExport / "SKSE/Plugins/CommunityShaders/Presets/CoverageOff/Baseline/NeuralRendering.json";
+	auto legacy = ReadProfileDocument(legacyPath);
+	legacy["rendering"].erase("neuralRenderingCentralAreaPercent");
+	legacy["rendering"].erase("neuralRenderingCentralFeatherPixels");
+	Save(legacyPath, legacy);
+	neural.settings["rendering"]["neuralRenderingCentralAreaPercent"] = 25u;
+	neural.settings["rendering"]["neuralRenderingCentralFeatherPixels"] = 0u;
+	Require(profiles.ImportModlist(coverageExport, "LegacyCoverage", error), error.c_str());
+	auto legacyExpected = authored;
+	legacyExpected["NeuralRendering"]["rendering"]["neuralRenderingCentralAreaPercent"] = 25u;
+	legacyExpected["NeuralRendering"]["rendering"]["neuralRenderingCentralFeatherPixels"] = 0u;
+	check(legacyExpected);
+	const auto beforeFailure = snapshot();
+	const auto beforeSelection = profiles.ActiveId();
+	neural.throwNext = true;
+	Require(!profiles.Restore(error, "AllFields") && snapshot() == beforeFailure && profiles.ActiveId() == beforeSelection,
+		"Failed coverage application rolls back settings and profile ownership");
 	Require(profiles.Restore(error, "AllFields"), error.c_str());
 	check(authored);
 	profiles.Load(Json::object(), saved);
@@ -211,7 +253,7 @@ void TestSerializedFeatureCoverage(const std::filesystem::path& root)
 {
 	const std::map<std::string, std::set<std::string>> excluded{
 		{ "Upscaling", { "fsrSharedGuideInputs", "fsrTemporalTuning", "upscaleMethod", "upscaleMethodNoDLSS", "qualityMode", "dlssPreset", "renderScaleMode", "renderScaleLinkedToUpscaling", "perfMode", "frameLimitMode", "frameGenerationMode", "frameGenerationForceEnable", "frameGenerationAllowInMenus", "antiLag2Enabled", "streamlineLogLevel", "fsr4RuntimeEnable", "fsr4RuntimeSelectionSchemaVersion", "foveatedVendorDispatch", "foveatedOuterBlendFeather", "foveatedDisableOuterFeather", "foveatedCenterArea", "foveatedCenterHorizontalScale", "foveatedBlendCurveEnabled", "foveatedBlendFalloff", "foveatedLeftEyeMaskOffsetX", "foveatedLeftEyeMaskOffsetY", "foveatedRightEyeMaskOffsetX", "foveatedRightEyeMaskOffsetY", "periphery_taa_center_area", "foveatedMaskSetup", "foveatedCalibrationReference", "foveatedAutomaticMaskScaling", "periphery_taa_enable", "periphery_taa_outer_scale", "periphery_taa_center_blend_feather", "reflexLowLatencyMode", "reflexLowLatencyBoost", "reflexUseMarkersToOptimize", "reflexUseFPSLimit", "reflexFPSLimit" } },
-		{ "NeuralRendering", { "rendering/neuralRenderingEnabled", "rendering/neuralRenderingMode", "rendering/neuralRenderingFovOnly", "rendering/neuralRenderingRenderscaleFov", "rendering/neuralRenderingInsertionPoint", "rendering/neuralRenderingBatchedStereo", "rendering/neuralRenderingDirectCommit", "rendering/neuralRenderingPeripheralCompressionPercent", "rendering/neuralRenderingPauseInCombat", "rendering/neuralRenderingGuidedReconstruction", "rendering/neuralRenderingModelResolutionPercent", "rendering/neuralRenderingParallelEyes", "rendering/neuralRenderingPrewarmEnabled", "rendering/neuralRenderingPressureResolutionEnabled", "rendering/neuralRenderingCentralAreaPercent", "rendering/neuralRenderingCentralFeatherPixels", "rendering/neuralRenderingSingleSubrectScale", "rendering/neuralCharacterPackedCrops", "rendering/neuralCharacterMaximumDistanceMeters", "rendering/neuralCharacterAdaptiveRoiSelectionEnabled", "rendering/neuralCharacterFocusScale", "rendering/neuralCharacterMinimumFacePixelSize", "rendering/neuralCharacterCropMode", "rendering/neuralCharacterRoiMargin", "rendering/neuralCharacterRoiHoldFrames", "rendering/neuralCharacterVisibilityDepthTestEnabled" } },
+		{ "NeuralRendering", { "rendering/neuralRenderingEnabled", "rendering/neuralRenderingMode", "rendering/neuralRenderingFovOnly", "rendering/neuralRenderingRenderscaleFov", "rendering/neuralRenderingInsertionPoint", "rendering/neuralRenderingBatchedStereo", "rendering/neuralRenderingDirectCommit", "rendering/neuralRenderingPeripheralCompressionPercent", "rendering/neuralRenderingPauseInCombat", "rendering/neuralRenderingGuidedReconstruction", "rendering/neuralRenderingModelResolutionPercent", "rendering/neuralRenderingParallelEyes", "rendering/neuralRenderingPrewarmEnabled", "rendering/neuralRenderingPressureResolutionEnabled", "rendering/neuralRenderingSingleSubrectScale", "rendering/neuralCharacterPackedCrops", "rendering/neuralCharacterMaximumDistanceMeters", "rendering/neuralCharacterAdaptiveRoiSelectionEnabled", "rendering/neuralCharacterFocusScale", "rendering/neuralCharacterMinimumFacePixelSize", "rendering/neuralCharacterCropMode", "rendering/neuralCharacterRoiMargin", "rendering/neuralCharacterRoiHoldFrames", "rendering/neuralCharacterVisibilityDepthTestEnabled" } },
 		{ "DetailMaps", { "FadeStart", "FadeEnd" } },
 		{ "Menu", { "EnableShaderBlocking", "FirstTimeSetupCompleted", "SmartClearShaderCacheDefault", "BackgroundShaderCompilationOnBoot" } },
 		{ "Performance Overlay", { "UpdateInterval", "FrameHistorySize" } },

@@ -10,6 +10,7 @@
 #include "Features/Upscaling/NeuralRendering/Runtime.h"
 #include "Features/Upscaling/NeuralRendering/StallRecoveryPolicy.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <functional>
@@ -490,6 +491,11 @@ namespace Util
 // Rendering is covered by SettingsUI; this harness records choices and executes their policy.
 namespace MenuUI
 {
+	struct SectionPanelScope
+	{
+		~SectionPanelScope() {}
+		static void CloseCurrent() {}
+	};
 	struct Choice
 	{
 		const char* id;
@@ -756,6 +762,76 @@ void TestStartupAndRuntimeReset(const Require& require)
 	NeuralRendering::installedDriver = driver;
 }
 
+template <class Require>
+void TestCentralAreaControls(const Require& require)
+{
+	auto& upscaling = globals::features::upscaling;
+	const auto savedUpscaling = upscaling;
+	const auto savedState = globals::state;
+	const auto savedStorage = ImGui::stateStorage;
+	const bool savedVR = globals::game::isVR;
+	upscaling = Upscaling{};
+	State state;
+	globals::state = &state;
+	for (const bool isVR : { false, true }) {
+		globals::game::isVR = isVR;
+		for (const auto level : { spdlog::level::info, spdlog::level::warn, spdlog::level::err,
+				 spdlog::level::critical, spdlog::level::off, spdlog::level::debug, spdlog::level::trace }) {
+			state.level = level;
+			for (unsigned mode = 0; mode < 3; ++mode) {
+				upscaling.settings = {};
+				upscaling.settings.neuralRenderingMode = mode;
+				upscaling.settings.neuralRenderingEnabled = true;
+				upscaling.settings.neuralRenderingCentralAreaPercent = 55;
+				upscaling.settings.neuralRenderingCentralFeatherPixels = 32;
+				upscaling.settings.neuralCharacterPackedCrops = true;
+				ImGui::Clear();
+				upscaling.DrawSelectionControls();
+				require(!ImGui::Seen("Enable FOV"), "Shared FOV is configured only in VR");
+				require(ImGui::Seen("Multi-Crop") == state.IsDeveloperMode(), "Multi-Crop still requires Debug or Trace");
+				for (const auto* label : { "Limit NR to central area", "NR central area", "NR central feather" })
+					require(std::count(ImGui::items.begin(), ImGui::items.end(), label) == 1,
+						"Central-area controls appear once at every log level on flat and VR runtimes");
+				require(upscaling.settings.neuralCharacterPackedCrops && upscaling.settings.neuralRenderingCentralAreaPercent == 55 &&
+							upscaling.settings.neuralRenderingCentralFeatherPixels == 32,
+					"Passively viewing coverage controls preserves saved preferences");
+				const auto resolution = std::find(ImGui::items.begin(), ImGui::items.end(), "Face detail protection");
+				const auto control = std::find(ImGui::items.begin(), ImGui::items.end(), "Limit NR to central area");
+				const auto area = std::find(ImGui::items.begin(), ImGui::items.end(), "NR central area");
+				const auto feather = std::find(ImGui::items.begin(), ImGui::items.end(), "NR central feather");
+				const auto runtime = std::find(ImGui::items.begin(), ImGui::items.end(), "Lower NR resolution under memory pressure");
+				require(resolution < control && control < area && area < feather && feather < runtime,
+					"Central coverage follows resolution controls and precedes runtime options");
+				const auto fovEnabled = upscaling.settings.foveatedVendorDispatch;
+				for (const auto expected : { 100u, 55u }) {
+					ImGui::Clear("Limit NR to central area");
+					upscaling.DrawSelectionControls();
+					require(upscaling.settings.neuralRenderingCentralAreaPercent == expected &&
+								upscaling.settings.neuralRenderingCentralFeatherPixels == 32 &&
+								upscaling.settings.foveatedVendorDispatch == fovEnabled &&
+								ImGui::Disabled("NR central area") == (expected == 100) && ImGui::Disabled("NR central feather") == (expected == 100),
+						"Coverage toggles restore the saved size and preserve feather and shared FOV");
+				}
+				upscaling.settings.neuralRenderingEnabled = false;
+				ImGui::Clear("Limit NR to central area");
+				upscaling.DrawSelectionControls();
+				require(ImGui::Disabled("Limit NR to central area") && ImGui::Disabled("NR central area") &&
+							ImGui::Disabled("NR central feather") && upscaling.settings.neuralRenderingCentralAreaPercent == 55,
+					"Coverage controls retain their values while the NR master is off");
+			}
+		}
+	}
+	globals::state = nullptr;
+	ImGui::Clear();
+	upscaling.DrawSelectionControls();
+	require(ImGui::Seen("Limit NR to central area") && ImGui::Seen("NR central area") && ImGui::Seen("NR central feather"),
+		"Coverage controls do not require developer state");
+	upscaling = savedUpscaling;
+	globals::state = savedState;
+	ImGui::stateStorage = savedStorage;
+	globals::game::isVR = savedVR;
+}
+
 int main()
 {
 	const auto require = [](bool condition, const char* message) {
@@ -765,9 +841,10 @@ int main()
 		}
 	};
 	TestStartupAndRuntimeReset(require);
+	TestCentralAreaControls(require);
 #ifdef NR_UI_RECOVERY_ONLY
 	static_assert(!NeuralRendering::kDevelopmentDiagnostics);
-	std::puts("Production NR startup and runtime-reset UI checks passed");
+	std::puts("Production NR startup, runtime-reset and coverage UI checks passed");
 #else
 	const auto statusContains = [](std::string_view text) {
 		return NeuralRenderingFeature{}.GetSettingsHeaderStatus().message.find(text) != std::string::npos;
@@ -1189,9 +1266,9 @@ int main()
 			for (const char* label : { "NR network", "After upscaling", "Before DLSS", "Preset",
 					 "Preset", "Intensity", "Local Tone", "Local Structure", "Skin Structure", "Style" })
 				require(ImGui::Seen(label), "The full interface exposes modes, shared image settings and actor selection");
-			require(ImGui::Seen("NR Model Resolution") && !ImGui::Seen("Limit NR to central area") &&
-						!ImGui::Seen("NR central area") && !ImGui::Seen("NR central feather"),
-				"Missing state hides central-area diagnostics while retaining model resolution");
+			require(ImGui::Seen("NR Model Resolution") && ImGui::Seen("Limit NR to central area") &&
+						ImGui::Seen("NR central area") && ImGui::Seen("NR central feather"),
+				"Ordinary NR resolution and coverage controls remain available without developer state");
 			require(!ImGui::Seen("FOV edge feather"), "The old route-specific NR feather must not duplicate the central feather");
 			require(!ImGui::Seen("Clip to headset mask") && !ImGui::Seen("Enable FOV") && !ImGui::Seen("Foveated"),
 				"Only placement choices remain; coverage belongs to VR FOV");
@@ -1715,32 +1792,7 @@ int main()
 	upscaling.settings = {};
 	globals::state = &state;
 	registry.configuration = {};
-	for (const auto level : { spdlog::level::info, spdlog::level::warn, spdlog::level::off,
-			 spdlog::level::debug, spdlog::level::trace }) {
-		state.level = level;
-		const bool debug = state.IsDeveloperMode();
-		for (unsigned mode = 0; mode < 3; ++mode) {
-			upscaling.settings = {};
-			upscaling.settings.neuralRenderingMode = mode;
-			upscaling.settings.neuralRenderingCentralAreaPercent = 55;
-			upscaling.settings.neuralRenderingCentralFeatherPixels = 32;
-			upscaling.settings.neuralCharacterPackedCrops = true;
-			ImGui::Clear();
-			upscaling.DrawSelectionControls();
-			require(!ImGui::Seen("Enable FOV"), "Shared FOV is configured only in VR");
-			for (const auto* label : { "Multi-Crop", "Limit NR to central area", "NR central area", "NR central feather" })
-				require(ImGui::Seen(label) == debug, "Multi-Crop and NR-only clipping controls require Debug or Trace");
-			require(upscaling.settings.neuralCharacterPackedCrops, "Hiding Multi-Crop must retain its saved preference");
-			require(upscaling.settings.neuralRenderingCentralAreaPercent == 55 && upscaling.settings.neuralRenderingCentralFeatherPixels == 32,
-				"Hiding or passively viewing clipping controls preserves their settings");
-			if (debug) {
-				const auto control = std::find(ImGui::items.begin(), ImGui::items.end(), "Limit NR to central area");
-				require(control + 1 < ImGui::items.end() && *(control + 1) == "NR central area" && *(control + 2) == "NR central feather",
-					"NR-only clipping toggle sits directly above both sliders");
-			}
-		}
-	}
-	state.level = spdlog::level::debug;
+	state.level = spdlog::level::info;
 	upscaling.settings = {};
 	upscaling.settings.neuralRenderingMode = 2;
 	upscaling.settings.neuralRenderingEnabled = true;
@@ -1850,8 +1902,9 @@ int main()
 				const bool blocked = fovOnly && !available;
 				const auto beforeFovEdit = registry.Snapshot();
 				draw("Enable colour processing");
-				require(ImGui::Disabled("Preserve source") == blocked && ImGui::Disabled("Enable colour processing") == blocked,
-					"FOV-dependent colour options stay grey until the shared mask is available");
+				require(ImGui::Disabled("Preserve source") == (blocked || !registry.configuration.settings.enabled) &&
+							ImGui::Disabled("Enable colour processing") == blocked,
+					"Colour choices follow their master toggle and shared FOV availability");
 				require((registry.configuration.settings.enabled == beforeFovEdit.settings.enabled) == blocked,
 					"Unavailable FOV must prevent mutations, without blocking ordinary full-image NR");
 				registry.configuration.settings = { .mode = Mode::PreserveSource, .lightingPreservation = 0.37f };

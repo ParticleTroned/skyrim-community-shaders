@@ -19025,6 +19025,7 @@ namespace
 			                                                 NeuralRendering::kMaximumCentralAreaPercent;
 		}
 		Util::AddTooltip("Limits enhancement to the centre of the view, reducing NR work. The edges keep normal upscaling. Off removes this extra limit; headset and actor selections still apply.");
+		MenuUI::DetailText("Enhance the centre; keep normal upscaling at the edges.");
 		auto guard = Util::DisableGuard(!limited);
 		DrawNeuralIntegerSetting("NR central area", settings.neuralRenderingCentralAreaPercent,
 			NeuralRendering::kMinimumCentralAreaPercent, NeuralRendering::kMaximumCentralAreaPercent, "%d%%");
@@ -19170,7 +19171,7 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 				settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::kSelectableRenderingModes[choice]);
 			if (globals::game::isVR) {
 				ImGui::TextDisabled(settings.neuralRenderingFovOnly ? "Coverage: shared VR FOV mask" : "Coverage: whole headset view");
-				Util::AddTooltip("Both NR modes follow VR > FOV. FOV off processes the full view; FOV on uses the shared mask. The Debug central-area controls restrict NR alone.");
+				Util::AddTooltip("Both NR modes follow VR > FOV. FOV off processes the full view; FOV on uses the shared mask. The central-area controls restrict NR alone.");
 			}
 			const bool debugMode = globals::state && globals::state->IsDeveloperMode();
 			if (debugMode) {
@@ -19194,10 +19195,13 @@ void Upscaling::DrawNeuralRenderingSettings(UpscaleMethod a_upscaleMethod, const
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			DrawNeuralReconstructionExperiments(settings);
 #endif
-			if (debugMode) {
+			if (debugMode)
 				DrawNeuralExecutionSettings(settings);
-				DrawNeuralCentralAreaSettings(settings);
-			}
+			ImGui::Spacing();
+			ImGui::Separator();
+			DrawNeuralCentralAreaSettings(settings);
+			ImGui::Separator();
+			ImGui::Spacing();
 			DrawNeuralRuntimeSettings(settings, debugMode);
 		}
 		const bool reducedResolution = GetNeuralRenderingMode() == NeuralRendering::RenderingMode::ReducedResolution;

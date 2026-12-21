@@ -332,13 +332,31 @@ try {
 			"grass bending exports appearance and its switch separately");
 	}
 	{
-		const Json settings = { { "schemaVersion", 1 }, { "rendering", { { "backend", "local" }, { "neuralRenderingIntensity", .4 } } }, { "colour", { { "strength", .5 } } } };
+		const Json settings = { { "schemaVersion", 1 }, { "rendering", { { "backend", "local" }, { "neuralRenderingIntensity", .4 }, { "neuralRenderingCentralAreaPercent", 50 }, { "neuralRenderingCentralFeatherPixels", 64 } } },
+			{ "colour", { { "strength", .5 } } } };
 		const auto appearance = SelectDomain("NeuralRendering", settings, SettingsDomain::Appearance);
-		Require(appearance == Json{ { "colour", { { "strength", .5 } } }, { "rendering", { { "neuralRenderingIntensity", .4 } } } },
-			"neural appearance exports without local rendering configuration");
-		const auto changed = ReplaceAppearance("NeuralRendering", settings, Json{ { "colour", { { "strength", .8 } } }, { "rendering", { { "neuralRenderingIntensity", .7 } } } });
-		Require(changed["rendering"]["backend"] == "local" && changed["rendering"]["neuralRenderingIntensity"] == .7 && changed["schemaVersion"] == 1 && changed["colour"]["strength"] == .8,
-			"neural appearance import preserves the rendering route and schema");
+		Require(appearance == Json{ { "colour", { { "strength", .5 } } }, { "rendering", { { "neuralRenderingIntensity", .4 },
+																							 { "neuralRenderingCentralAreaPercent", 50 }, { "neuralRenderingCentralFeatherPixels", 64 } } } },
+			"neural appearance includes central coverage without local rendering configuration");
+		LookPack pack;
+		pack.id = "NR-central-coverage";
+		pack.baseline["NeuralRendering"] = appearance;
+		const Json schemas{ { "NeuralRendering", settings } };
+		std::string error;
+		Require(WriteLookPack(root, pack, schemas, error), error.c_str());
+		const auto imported = ReadLookPack(root, pack.id, schemas);
+		Require(imported.IsCompatible() && imported.baseline == pack.baseline,
+			"50 percent central coverage and 64 pixel feather survive preset export and import");
+		auto recipient = settings;
+		recipient["rendering"]["neuralRenderingIntensity"] = .7;
+		recipient["rendering"]["neuralRenderingCentralAreaPercent"] = 75;
+		recipient["rendering"]["neuralRenderingCentralFeatherPixels"] = 0;
+		recipient["colour"]["strength"] = .8;
+		const auto changed = ReplaceAppearance("NeuralRendering", recipient, imported.baseline.at("NeuralRendering"));
+		Require(changed == settings, "neural coverage import preserves the rendering route and schema");
+		Save(root / pack.id / "InteriorOnly/NeuralRendering.json", appearance);
+		Require(!ReadLookPack(root, pack.id, schemas).IsCompatible(),
+			"Coverage presets cannot trigger neural configuration changes through scene layers");
 	}
 	{
 		const Json settings{ { "imageSpaceTint", { { "enabled", true }, { "amount", 0.5 }, { "color", { 0.5, 0.6, 0.4 } } } } };

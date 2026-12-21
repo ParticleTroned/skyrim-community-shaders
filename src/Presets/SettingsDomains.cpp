@@ -273,7 +273,7 @@ namespace Presets
 					field.remove_prefix(1);
 				field = field.starts_with("rendering/") ? field.substr(std::string_view("rendering/").size()) : std::string_view{};
 				return OneOf(field, { "neuralRenderingPreset", "neuralRenderingIntensity", "neuralRenderingLocalTone", "neuralRenderingLocalStructure", "neuralRenderingSkinStructure", "neuralRenderingStyle", "neuralRenderingNetwork",
-										"neuralRenderingAutoMask", "neuralRenderingUICorrection", "neuralRenderingBlendFeather", "neuralRenderingConfidenceRejectionPercent", "neuralRenderingFaceDetailProtectionPercent", "neuralCharacterSceneStrengthsEnabled", "neuralCharacterRenderingEnabled",
+										"neuralRenderingAutoMask", "neuralRenderingUICorrection", "neuralRenderingBlendFeather", "neuralRenderingCentralAreaPercent", "neuralRenderingCentralFeatherPixels", "neuralRenderingConfidenceRejectionPercent", "neuralRenderingFaceDetailProtectionPercent", "neuralCharacterSceneStrengthsEnabled", "neuralCharacterRenderingEnabled",
 										"neuralCharacterFacesEnabled", "neuralCharacterSkinEnabled", "neuralCharacterHairEnabled", "neuralCharacterHumansEnabled", "neuralCharacterOtherHumanoidsEnabled",
 										"neuralCharacterCreaturesEnabled", "neuralCharacterAnimalsEnabled", "neuralCharacterOtherActorsEnabled", "neuralCharacterProviderBlending", "neuralCharacterArmorEnabled", "neuralCharacterWeaponsEnabled",
 										"neuralCharacterFaceStrength", "neuralCharacterSkinStrength", "neuralCharacterHairStrength", "neuralCharacterArmorStrength", "neuralCharacterWeaponsStrength",

@@ -11,6 +11,8 @@
 #include "Utils/PathValidation.h"
 #include "Utils/StringUtils.h"
 
+#include <functional>
+
 using uint = unsigned int;
 using json = Json;
 struct float3
@@ -52,17 +54,20 @@ struct Upscaling
 		bool motionAdaptiveRCAS = false;
 		float motionSharpnessAdjustment = 0, motionSharpnessThreshold = 2, motionSharpnessCap = 1;
 	} settings;
-	bool IsNeuralRenderingUpscalingAvailable() const { return true; }
+	bool neuralAvailable = true;
+	bool IsNeuralRenderingUpscalingAvailable() const { return neuralAvailable; }
 };
 struct Feature
 {
 	Json settings = { { "EnableSkylighting", true }, { "ProbeGridQuality", 2 }, { "MinDiffuseVisibility", .3f }, { "MinSpecularVisibility", .4f } };
-	bool loaded = true, throwNext = false, restoreVisualOnEnable = false;
+	bool loaded = true, throwNext = false, restoreVisualOnEnable = false, toggleSupported = true;
+	unsigned loads = 0;
 	Json transient = Json::object();
+	std::function<void(Json&)> normalizeSettings;
 	std::string name = "Skylighting", shortName = "Skylighting";
 	std::string GetShortName() const { return shortName; }
 	std::string GetName() const { return name; }
-	bool SupportsPerformanceProfileToggle() const { return true; }
+	bool SupportsPerformanceProfileToggle() const { return toggleSupported; }
 	bool IsPerformanceToggleEnabled() const { return settings.at(settings.contains("EnableSkylighting") ? "EnableSkylighting" : "enabled").get<bool>(); }
 	void SetPerformanceToggleEnabled(bool enabled)
 	{
@@ -86,11 +91,40 @@ struct Feature
 	void SaveBaseSettings(Json& value) { value = settings; }
 	void LoadSettings(Json& value)
 	{
+		++loads;
 		settings = value;
 		if (throwNext) {
 			throwNext = false;
 			throw std::runtime_error("Simulated feature apply failure");
 		}
+		if (normalizeSettings)
+			normalizeSettings(settings);
+	}
+	void LoadSettingsChecked(const Json& value)
+	{
+		auto copy = value;
+		LoadSettings(copy);
+		if (settings.contains("rendering") && settings["rendering"].contains("neuralRenderingEnabled"))
+			settings["enabled"] = settings["rendering"]["neuralRenderingEnabled"];
+	}
+};
+
+namespace NeuralRendering
+{
+	struct Runtime
+	{
+		static inline bool installed = true;
+		static bool IsInstalled() { return installed; }
+	};
+}
+struct NeuralRenderingFeature
+{
+	static Feature& Instance()
+	{
+		for (auto* feature : Feature::GetFeatureList())
+			if (feature->GetShortName() == "NeuralRendering")
+				return *feature;
+		throw std::runtime_error("Missing test Neural Rendering feature");
 	}
 };
 
@@ -269,6 +303,9 @@ namespace logger
 {
 	template <class... Args>
 	void error(Args&&...)
+	{}
+	template <class... Args>
+	void warn(Args&&...)
 	{}
 }
 

@@ -46,6 +46,8 @@ namespace globals::features
 	struct Upscaling
 	{
 		nlohmann::json rendering = { { "neuralRenderingMode", 1 } };
+		nlohmann::json normalizedValues = nlohmann::json::object();
+		NeuralRendering::TuningLimits limits;
 		unsigned resets = 0, applies = 0;
 		bool accept = true;
 		nlohmann::json GetNeuralRenderingConfiguration() const { return rendering; }
@@ -56,7 +58,10 @@ namespace globals::features
 				error = "retirement failed";
 				return false;
 			}
-			rendering.update(value);
+			auto normalized = value;
+			normalized.update(normalizedValues);
+			NeuralRendering::ValidateRenderingSettingsNormalization(value, normalized, limits);
+			rendering.update(normalized);
 			return true;
 		}
 		bool ResetNeuralRenderingConfiguration()
@@ -69,6 +74,7 @@ namespace globals::features
 struct NeuralRenderingFeature
 {
 	void LoadSettings(nlohmann::json&);
+	void LoadSettingsChecked(const nlohmann::json&);
 	void SaveSettings(nlohmann::json&);
 	void RestoreDefaultSettings();
 };
@@ -96,6 +102,93 @@ struct IndependentSettings
 #endif
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(IndependentSettings, qualityMode, neuralRenderingEnabled, neuralRenderingIntensity, neuralRenderingModelResolutionPercent, neuralRenderingGuidedReconstruction, neuralRenderingPeripheralCompressionPercent, neuralRenderingFaceDetailProtectionPercent, neuralRenderingPauseInCombat, neuralRenderingPressureResolutionEnabled, neuralRenderingCentralAreaPercent, neuralRenderingCentralFeatherPixels)
+
+void TestSettingsEnvelopes(const auto& require)
+{
+	using Json = nlohmann::json;
+	NeuralRenderingFeature feature;
+	auto& backend = globals::features::upscaling;
+	auto& colour = NeuralRendering::Color::Registry::Instance();
+
+	Json renderingOnly = { { "schemaVersion", 1 }, { "rendering", { { "neuralRenderingEnabled", true }, { "neuralRenderingMode", 2 },
+																	  { "neuralRenderingIntensity", 1.0 }, { "neuralRenderingLocalTone", 1.25 },
+																	  { "neuralRenderingLocalStructure", 1.0 }, { "neuralRenderingSkinStructure", 1.0 },
+																	  { "neuralRenderingModelResolutionPercent", 90 } } } };
+	for (const bool checked : { false, true }) {
+		backend.rendering = Json::object();
+		colour.state.settings.detailStrength = 1.5f;
+		const auto warnings = logger::warnings;
+		if (checked)
+			feature.LoadSettingsChecked(renderingOnly);
+		else
+			feature.LoadSettings(renderingOnly);
+		require(logger::warnings == warnings && backend.rendering == renderingOnly.at("rendering"));
+		require(colour.Snapshot().settings == NeuralRendering::Color::Settings{});
+		Json roundTrip;
+		feature.SaveSettings(roundTrip);
+		require(roundTrip.at("rendering") == renderingOnly.at("rendering") && roundTrip.at("colour").is_object());
+		backend.rendering = Json::object();
+		feature.LoadSettingsChecked(roundTrip);
+		require(backend.rendering == renderingOnly.at("rendering"));
+	}
+	Json malformedEnvelopes = Json::array();
+	malformedEnvelopes.push_back(renderingOnly);
+	malformedEnvelopes.back().erase("schemaVersion");
+	for (const auto& invalid : { Json(nullptr), Json(true), Json("1"), Json(-1), Json(0), Json(2), Json(1.0), Json(1.5),
+			 Json(std::uint64_t{ 0x100000001 }), Json(std::numeric_limits<std::uint64_t>::max()) }) {
+		auto malformed = renderingOnly;
+		malformed["schemaVersion"] = invalid;
+		malformedEnvelopes.push_back(std::move(malformed));
+	}
+	for (const auto& invalid : { Json(nullptr), Json(false), Json(1), Json("invalid"), Json::array() }) {
+		malformedEnvelopes.push_back(invalid);
+		for (const auto* section : { "rendering", "colour" }) {
+			auto malformed = renderingOnly;
+			malformed[section] = invalid;
+			malformedEnvelopes.push_back(std::move(malformed));
+		}
+	}
+	for (const auto& patch : { Json{ { "colour", { { "detailStrength", 999 } } } }, Json{ { "unexpected", true } } }) {
+		auto malformed = renderingOnly;
+		malformed.update(patch);
+		malformedEnvelopes.push_back(std::move(malformed));
+	}
+	const auto rejectWithoutMutation = [&](Json document, bool attemptsRendering, std::string_view expectedError = {}) {
+		const auto original = document;
+		for (const bool checked : { false, true }) {
+			const auto beforeRendering = backend.rendering;
+			const auto beforeColour = colour.Snapshot();
+			const auto applies = backend.applies, changes = colour.changes, resets = backend.resets, warnings = logger::warnings;
+			bool rejected = false;
+			try {
+				if (checked)
+					feature.LoadSettingsChecked(document);
+				else
+					feature.LoadSettings(document);
+			} catch (const std::exception& failure) {
+				rejected = true;
+				require(expectedError.empty() || failure.what() == expectedError);
+			}
+			require(rejected == checked && logger::warnings == warnings + (checked ? 0u : 1u));
+			require(backend.applies == applies + (attemptsRendering ? 1u : 0u) && colour.changes == changes && backend.resets == resets);
+			require(document == original && backend.rendering == beforeRendering);
+			require(colour.Snapshot().settings == beforeColour.settings && colour.Snapshot().experiments == beforeColour.experiments);
+		}
+	};
+	for (const auto& malformed : malformedEnvelopes)
+		rejectWithoutMutation(malformed, false);
+	colour.state.settings.detailStrength = 1.5f;
+	colour.state.experiments.captureFrameEvidence = true;
+	backend.accept = false;
+	rejectWithoutMutation(renderingOnly, true, "retirement failed");
+	backend.accept = true;
+	for (Json colourOnly : { Json{ { "detailStrength", 1.25 } },
+			 Json{ { "schemaVersion", 1 }, { "colour", { { "detailStrength", 1.25 } } } } }) {
+		const auto applies = backend.applies;
+		feature.LoadSettingsChecked(colourOnly);
+		require(backend.applies == applies && colour.Snapshot().settings.detailStrength == 1.25f);
+	}
+}
 
 int main()
 {
@@ -284,4 +377,33 @@ int main()
 		require(colour.Snapshot().settings.enabled == (disabled != Json(true)) &&
 				colour.Snapshot().settings.lightingPreservation == 0.37f);
 	}
+	backend.limits = NeuralRendering::GetTuningLimitsForVersion(310, 9);
+	backend.normalizedValues = { { "neuralRenderingIntensity", 1.f }, { "neuralRenderingLocalStructure", 1.f },
+		{ "neuralRenderingSkinStructure", 1.f } };
+	Json authored{ { "schemaVersion", 1 }, { "colour", { { "mode", "managed" } } },
+		{ "rendering", { { "neuralRenderingIntensity", 1.75f }, { "neuralRenderingLocalTone", 1.25f },
+						   { "neuralRenderingLocalStructure", 1.5f }, { "neuralRenderingSkinStructure", 1.3f } } } };
+	feature.LoadSettingsChecked(authored);
+	require(backend.rendering["neuralRenderingIntensity"] == 1.f && backend.rendering["neuralRenderingLocalTone"] == 1.25f);
+	require(backend.rendering["neuralRenderingLocalStructure"] == 1.f && backend.rendering["neuralRenderingSkinStructure"] == 1.f);
+	require(colour.Snapshot().settings.mode == (NeuralRendering::kDevelopmentDiagnostics ? NeuralRendering::Color::Mode::Managed : NeuralRendering::Color::Mode::LegacyRaw));
+	backend.accept = false;
+	bool rejected = false;
+	try {
+		feature.LoadSettingsChecked(authored);
+	} catch (const std::invalid_argument& error) {
+		rejected = std::string_view(error.what()) == "retirement failed";
+	}
+	require(rejected);
+	backend.accept = true;
+	authored["rendering"]["neuralRenderingIntensity"] = 3.f;
+	rejected = false;
+	try {
+		feature.LoadSettingsChecked(authored);
+	} catch (const std::invalid_argument&) {
+		rejected = true;
+	}
+	require(rejected && backend.rendering["neuralRenderingIntensity"] == 1.f);
+
+	TestSettingsEnvelopes(require);
 }

@@ -35,13 +35,28 @@ namespace Presets
 		if (owned.is_object() && current.is_object()) {
 			for (auto& [key, value] : owned.items())
 				if (const auto found = current.find(key); found != current.end()) {
-					if (key == "modelOffsets")
+					if (IsCompleteSettingsMap(key))
 						value = *found;
 					else
 						RefreshOwnedValues(value, *found);
 				}
 		} else if (!current.is_null())
 			owned = current;
+	}
+
+	/** Identifies optional backend entries before inspecting their unsupported scene payload. */
+	inline bool IsNeuralInteriorEdit(const Json& entry)
+	{
+		return entry.is_object() && entry.contains("feature") && entry.at("feature") == "NeuralRendering";
+	}
+
+	/** NR backend settings cannot participate in interior transitions, even with its runtime installed. */
+	inline Json SupportedInteriorEdits(Json entries)
+	{
+		if (!entries.is_array() || entries.size() > 4096)
+			throw std::runtime_error("Invalid personal interior edits");
+		std::erase_if(entries.get_ref<Json::array_t&>(), IsNeuralInteriorEdit);
+		return entries;
 	}
 
 	/** Filters interior entries without changing their pause state or silently accepting duplicate keys. */
@@ -52,6 +67,8 @@ namespace Presets
 		Json result = Json::array();
 		std::set<std::pair<std::string, std::string>> keys;
 		for (const auto& entry : entries) {
+			if (IsNeuralInteriorEdit(entry))
+				continue;
 			const auto feature = entry.at("feature").get<std::string>();
 			const auto key = entry.at("setting").get<std::string>();
 			if (!keys.emplace(feature, key).second)
@@ -76,7 +93,8 @@ namespace Presets
 		std::map<std::pair<std::string, std::string>, size_t> indices;
 		std::map<std::pair<std::string, std::string>, const Json*> previous;
 		for (const auto& entry : current)
-			previous.emplace(std::pair{ entry.at("feature").get<std::string>(), entry.at("setting").get<std::string>() }, &entry.at("value"));
+			if (!IsNeuralInteriorEdit(entry))
+				previous.emplace(std::pair{ entry.at("feature").get<std::string>(), entry.at("setting").get<std::string>() }, &entry.at("value"));
 		for (size_t i = 0; i < result.size(); ++i)
 			indices.emplace(std::pair{ result[i].at("feature").get<std::string>(), result[i].at("setting").get<std::string>() }, i);
 		for (const auto& entry : InteriorEditsForDomain(profile, true)) {

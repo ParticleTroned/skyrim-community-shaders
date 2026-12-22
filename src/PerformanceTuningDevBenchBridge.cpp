@@ -298,11 +298,14 @@ namespace PerformanceTuningDevBenchBridge
 		static const std::string hardwareDescriptor = [] {
 			auto value = json::parse(descriptor);
 			value["description"] = value["description"].get<std::string>() +
-			                       " restore_visuals_profile selects and restores supplied appearance, scenes, feature switches and included interface preferences for profileId, or restores the active profile when omitted. Ordinary selection preserves personal edits in these domains. Saved settings JSON requires its matching companion Presets folder; missing baselines are rejected before import. Save settings persists the restored values.";
+			                       " restore_visuals_profile selects and restores supplied appearance, scenes, feature switches and included interface preferences for profileId, or restores the active profile when omitted. Ordinary selection preserves personal edits in these domains. Importing saved Visuals from settings JSON requires its matching companion Presets folder; missing baselines are rejected before visual import. Interface-only imports combine saved preferences with available companion defaults without requiring visual assets. Neural Rendering is optional: missing runtimes, rejected NR settings and unavailable NR activation never block other preset settings. Installed providers apply supported tuning limits; optionalSettingsWarning reports skipped runtime application. Save settings persists the restored values.";
 			value["inputSchema"]["properties"]["profileId"]["description"] =
 				"Installed Visuals pack id for select or restore; optional for restore to target the active profile. New portable profile name for import/export.";
 			value["outputSchema"]["properties"]["importPendingSave"] = {
 				{ "type", "boolean" }, { "description", "An import applied immediately but still requires Save settings. Only a successful full save or settings reload clears this flag; a feature-only save does not." }
+			};
+			value["outputSchema"]["properties"]["optionalSettingsWarning"] = {
+				{ "type", "string" }, { "description", "Optional Neural Rendering application or rollback warnings from the last Visuals profile application; other preset settings still apply." }
 			};
 			value["description"] = value["description"].get<std::string>() +
 			                       " SteamVR Frame/FPS use the timestamp delta between consecutive completed frames, including reprojection pacing; the first frame after a reset or history gap has no cadence sample."

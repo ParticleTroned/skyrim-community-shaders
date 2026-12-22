@@ -5,13 +5,13 @@ CSX keeps release metadata separate from test-build identities:
 -   `CSX_VERSION` is the release and compatibility version, such as
     `3.21-VR`.
 -   `version/local-build.json` maps compatibility lines to local numeric
-    versions, currently `3.21.1` for `3.21-VR`. Unlisted lines retain patch
+    versions, currently `3.21.2` for `3.21-VR`. Unlisted lines retain patch
     zero. CMake and shader-cache packaging read this same file. Stable
     release automation can override it through `CSX_RELEASE_VERSION`.
 -   `CSX_TEST_BUILD` is an optional test-distribution identity, such as
     `RC218-2026-09-07`.
 
-A stable build displays `CSX 3.21.1-VR`, including the patch component.
+A stable build displays `CSX 3.21.2-VR`, including the patch component.
 Allocated test builds retain the independent series and RC identity, for
 example `CSX 3.21-VR RC218 (2026-09-07)`, with archive name
 `CSX_AIO-3.21-VR-RC218-2026-09-07.7z`. Persisted plugin metadata contains

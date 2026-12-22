@@ -118,13 +118,13 @@ class ReleaseTests(unittest.TestCase):
                 )
 
             for arguments, expected in (
-                ([], "3.21.1|CSX 3.21.1-VR|CSX 3.21.1-VR"),
+                ([], "3.21.2|CSX 3.21.2-VR|CSX 3.21.2-VR"),
                 (["-DCSX_VERSION=3.15-SE"], "3.15.0|CSX 3.15.0-SE|CSX 3.15.0-SE"),
-                ([], "3.21.1|CSX 3.21.1-VR|CSX 3.21.1-VR"),
+                ([], "3.21.2|CSX 3.21.2-VR|CSX 3.21.2-VR"),
                 (["-DCSX_VERSION=3.22-VR"], "3.22.0|CSX 3.22.0-VR|CSX 3.22.0-VR"),
                 (["-DCSX_RELEASE_VERSION=3.21.3"], "3.21.3|CSX 3.21.3-VR|CSX 3.21.3-VR"),
-                (["-DCSX_TEST_BUILD=RC218-2026-09-07"], "3.21.1|CSX 3.21.1-VR|CSX 3.21-VR RC218 (2026-09-07)"),
-                ([], "3.21.1|CSX 3.21.1-VR|CSX 3.21.1-VR"),
+                (["-DCSX_TEST_BUILD=RC218-2026-09-07"], "3.21.2|CSX 3.21.2-VR|CSX 3.21-VR RC218 (2026-09-07)"),
+                ([], "3.21.2|CSX 3.21.2-VR|CSX 3.21.2-VR"),
             ):
                 with self.subTest(arguments=arguments):
                     result = configure(*arguments)
@@ -141,11 +141,11 @@ class ReleaseTests(unittest.TestCase):
                     self.assertIn(f'"FileVersion", "{numeric}.0"', resource)
                     self.assertIn(f'"ProductVersion", "{label}"', resource)
 
-            manifest.write_text(json.dumps({"3.21-VR": "3.21.2"}), encoding="utf-8")
+            manifest.write_text(json.dumps({"3.21-VR": "3.21.3"}), encoding="utf-8")
             result = subprocess.run(["cmake", "--build", str(build)], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((build / "labels.txt").read_text(encoding="utf-8"),
-                             "3.21.2|CSX 3.21.2-VR|CSX 3.21.2-VR")
+                             "3.21.3|CSX 3.21.3-VR|CSX 3.21.3-VR")
 
             for content in ('{', '[]', *(
                 json.dumps({"3.21-VR": value})

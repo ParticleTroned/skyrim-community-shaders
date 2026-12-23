@@ -994,6 +994,8 @@ namespace
 		static inline std::atomic<RE::NiNode*> root{ nullptr };
 		static void UpdateRoot()
 		{
+			if (!Supported())
+				return;
 			const auto* manager = RE::BGSGrassManager::GetSingleton();
 			root.store(manager ? manager->grassNode.get() : nullptr, std::memory_order_relaxed);
 		}

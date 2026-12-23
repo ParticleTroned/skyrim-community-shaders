@@ -21,7 +21,7 @@ from release_worker import checkpoint_helpers
 from release_worker import verify_compiler_pin
 from release_worker import (build_selection, runtime_build_options, validate_selected_cache,
                             prepare_shader_stage, prepare_runtime_publication, assert_inputs_unchanged, production_core_abi,
-                            captured_build_options)
+                            captured_build_options, captured_runtime_options)
 from release_worker_support import (cache_selection, validate_config, checked_path, file_inventory,
                                     worker_ownership, retain_interrupted, exclusive_owner)
 from release_worker_package import completed_package, finish_package, package_inputs, package_runtime_options
@@ -416,6 +416,54 @@ class WorkerBoundaryTests(unittest.TestCase):
                 worker.assert_inputs_unchanged(config, identity)
             with self.assertRaisesRegex(ValueError, "changed before parsing"):
                 captured_build_options(config, depth_fixtures.BUILDER, identity["captureManifest"])
+
+    def test_combined_captured_inventories_bind_each_runtime_and_reject_changes(self):
+        import release_worker as worker
+        manifests = {}
+        inventories = {}
+        for runtime in ("SE", "VR"):
+            inventory = json.loads((ROOT / f"config/shader-cache-captures/{runtime}.json").read_bytes())
+            inventory["engine"] = inventory["engine"][:1]
+            inventory["standalone"] = []
+            path = self.root / f"{runtime}.json"
+            path.write_text(json.dumps(inventory))
+            manifests[runtime] = str(path)
+            inventories[runtime] = inventory
+        config = validate_config({**self.config, "captureManifests": manifests})
+        with patch.object(worker, "source_inventory", return_value={}), \
+                patch.object(worker, "file_inventory", return_value={}):
+            identity = worker.immutable_inputs(config)
+            options = captured_runtime_options(config, depth_fixtures.BUILDER, identity)
+            self.assertEqual({runtime: value["captured_inputs"] for runtime, value in options.items()}, inventories)
+            Path(manifests["SE"]).write_text(json.dumps(inventories["SE"]) + "\n")
+            with self.assertRaisesRegex(ValueError, "inputs changed"):
+                worker.assert_inputs_unchanged(config, identity)
+            with self.assertRaisesRegex(ValueError, "changed before parsing"):
+                captured_runtime_options(config, depth_fixtures.BUILDER, identity)
+        with self.assertRaisesRegex(ValueError, "differs from its selected runtime"):
+            captured_runtime_options({**config, "captureManifests": {"SE": manifests["VR"]}}, depth_fixtures.BUILDER)
+        legacy = captured_runtime_options({**self.config, "captureManifest": manifests["VR"]}, depth_fixtures.BUILDER)
+        self.assertEqual(legacy, {"VR": {"captured_inputs": inventories["VR"]}})
+
+    def test_combined_captured_inventories_reject_invalid_ownership_and_selection(self):
+        manifest = self.root / "captured.json"
+        manifest.write_text("{}")
+        for mapping in ({}, [], {"unknown": str(manifest)}, {"VR": "relative"},
+                        {"SE": str(manifest), "VR": str(manifest)}, {"VR": self.config["output"]}):
+            with self.subTest(mapping=mapping), self.assertRaises(ValueError):
+                validate_config({**self.config, "captureManifests": mapping})
+        with self.assertRaisesRegex(ValueError, "not both"):
+            validate_config({**self.config, "captureManifest": str(manifest),
+                             "captureManifests": {"VR": str(manifest)}})
+        with self.assertRaisesRegex(ValueError, "built runtimes"):
+            validate_config({**self.config, "runtimes": ["SE"], "captureManifests": {"VR": str(manifest)}})
+        output = Path(self.config["output"])
+        output.mkdir()
+        mutable = output / "captured.json"
+        mutable.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "outside worker output"):
+            validate_config({**self.config, "captureManifests": {"VR": str(mutable)}})
+        self.assertFalse(Path(self.config["state"]).exists())
 
     def test_captured_inventory_validates_runtime_parser_and_read_stability(self):
         manifest = self.root / "captured.json"

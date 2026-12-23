@@ -11,7 +11,8 @@ namespace MenuUI
 	namespace
 	{
 		constexpr const char* importExportInstructions = R"(Import:
-- Compatible CSX settings JSON: extract Visuals, Interface & controls, or both. Saved personal edits require their matching Presets folder beside the JSON; use Export mod folder for a complete transferable copy.
+- Compatible CSX settings JSON: extract Visuals, Interface & controls, or both. Importing saved Visuals requires the matching Presets folder beside the JSON. Interface-only imports combine saved preferences with available companion defaults without requiring visual assets; use Export mod folder for a complete transferable copy.
+- Neural Rendering is optional. Its settings are skipped without the runtime DLL. With the DLL installed, supported tuning is applied; rejected NR settings or activation do not block the rest of the preset. See warnings for skipped settings.
 - Visuals pack: choose its folder, preset.json or <folder-name>.json. Keep all companion files together.
 - Older Visuals / Adaptive Balance JSON: full or partial appearance profiles, including saved places. Turn off Interface & controls for these or packs that contain no interface preferences.
 - Exported mod folder or SettingsModlist.json: choose only the settings included in the package. Keep its Presets folder beside the JSON when visuals are included. Extract ZIP/7z archives first.
@@ -101,6 +102,8 @@ Export:
 			PageNotice("Imported settings are not yet saved. Save settings to keep your profile and changes.", NoticeKind::Pending);
 		if (!profiles.GetModlistError().empty())
 			PageNotice("Modlist settings unavailable.", NoticeKind::Error, profiles.GetModlistError());
+		if (!profiles.GetOptionalSettingsWarning().empty())
+			PageNotice("Some Neural Rendering settings were skipped.", NoticeKind::Unavailable, profiles.GetOptionalSettingsWarning());
 		if (!profiles.GetLoadError().empty())
 			PageNotice("Saved Visuals profile unavailable.", NoticeKind::Unavailable, profiles.GetLoadError());
 		if (profiles.IndirectLightingRestartPending())

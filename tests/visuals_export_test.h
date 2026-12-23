@@ -53,6 +53,8 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	profiles.CaptureFactorySettings();
 	profiles.Load(Json::object(), Json::object());
 	std::string error;
+	const auto fullSettings = root / "AllFields.SettingsUser.json";
+	Save(fullSettings, snapshot());
 	Require(profiles.ExportModlist("AllFields", error, root / "FeatureLifecycleExports", true, false), error.c_str());
 	Require(profiles.ImportModlist(root / "FeatureLifecycleExports/AllFields", "AllFields", error), error.c_str());
 	check(authored);
@@ -80,6 +82,9 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	Json saved = snapshot();
 	Require(profiles.PrepareSave(saved, error), error.c_str());
 	Save(Util::PathHelpers::testRoot / "SettingsUser.json", saved);
+	const bool importedFull = profiles.ImportModlist(fullSettings, "FullSettingsFields", error);
+	Require(importedFull, error);
+	check(authored);
 	Require(profiles.Restore(error, "AllFields"), error.c_str());
 	check(authored);
 	auto& neural = features.at("NeuralRendering");
@@ -107,10 +112,9 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	legacyExpected["NeuralRendering"]["rendering"]["neuralRenderingCentralFeatherPixels"] = 0u;
 	check(legacyExpected);
 	const auto beforeFailure = snapshot();
-	const auto beforeSelection = profiles.ActiveId();
 	neural.throwNext = true;
-	Require(!profiles.Restore(error, "AllFields") && snapshot() == beforeFailure && profiles.ActiveId() == beforeSelection,
-		"Failed coverage application rolls back settings and profile ownership");
+	Require(profiles.Restore(error, "AllFields") && snapshot().at("NeuralRendering") == beforeFailure.at("NeuralRendering") && profiles.ActiveId() == "AllFields" && !profiles.GetOptionalSettingsWarning().empty(),
+		"Failed NR coverage application retains NR values while selecting the preset");
 	Require(profiles.Restore(error, "AllFields"), error.c_str());
 	check(authored);
 	profiles.Load(Json::object(), saved);
@@ -126,6 +130,399 @@ void TestFeatureFieldLifecycle(const std::filesystem::path& root, Json authored)
 	check(authored);
 	skylighting->settings = originalSettings;
 	globals::features::upscaling.settings = originalUpscaling;
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
+	Feature::additional = originalFeatures;
+	Util::PathHelpers::testRoot = originalRoot;
+}
+
+void TestNeuralProviderNormalization(const std::filesystem::path& root)
+{
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalFeatures = Feature::additional;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	Feature neural;
+	neural.name = "Neural Rendering";
+	neural.shortName = "NeuralRendering";
+	neural.settings = { { "enabled", false }, { "schemaVersion", 1 },
+		{ "rendering", { { "neuralRenderingIntensity", .5f }, { "neuralRenderingLocalTone", .5f },
+						   { "neuralRenderingLocalStructure", .5f }, { "neuralRenderingSkinStructure", .5f },
+						   { "neuralRenderingMode", 2u }, { "neuralRenderingModelResolutionPercent", 75u } } } };
+	neural.normalizeSettings = [](Json& settings) {
+		for (const auto* key : { "neuralRenderingIntensity", "neuralRenderingLocalStructure", "neuralRenderingSkinStructure" }) {
+			auto& value = settings["rendering"][key];
+			value = std::min(value.get<float>(), 1.f);
+		}
+	};
+	Feature::additional = { &neural };
+	Util::PathHelpers::testRoot = root / "NeuralNormalization";
+	LookProfiles profiles;
+	profiles.CaptureFactorySettings();
+	profiles.Load(Json::object(), Json::object());
+	auto authored = neural.settings;
+	auto& rendering = authored["rendering"];
+	rendering["neuralRenderingIntensity"] = 1.75f;
+	rendering["neuralRenderingLocalTone"] = 1.25f;
+	rendering["neuralRenderingLocalStructure"] = 1.5f;
+	rendering["neuralRenderingSkinStructure"] = 1.3f;
+	rendering["neuralRenderingMode"] = 0u;
+	rendering["neuralRenderingModelResolutionPercent"] = 90u;
+	const auto path = root / "ProviderSettings.json";
+	Save(path, { { "Neural Rendering", authored } });
+	std::string error;
+	const bool imported = profiles.ImportModlist(path, "Provider", error, true, false);
+	Require(imported, error);
+	const auto normalized = neural.settings;
+	Require(normalized["rendering"]["neuralRenderingIntensity"] == 1.f &&
+				normalized["rendering"]["neuralRenderingLocalTone"] == 1.25f &&
+				normalized["rendering"]["neuralRenderingLocalStructure"] == 1.f &&
+				normalized["rendering"]["neuralRenderingSkinStructure"] == 1.f,
+		"Import accepts provider-normalized appearance");
+	Require(normalized["rendering"]["neuralRenderingMode"] == 2u &&
+				normalized["rendering"]["neuralRenderingModelResolutionPercent"] == 75u,
+		"Provider normalization preserves local rendering choices");
+	neural.settings["rendering"]["neuralRenderingIntensity"] = .25f;
+	profiles.RecordUserEdits(neural.shortName, normalized, neural.settings);
+	Json saved{ { neural.name, neural.settings } };
+	Require(profiles.PrepareSave(saved, error), error.c_str());
+	Require(profiles.Restore(error, "Provider"), error.c_str());
+	Require(neural.settings == normalized, "Restore reapplies provider-normalized defaults");
+	profiles.Load(Json::object(), saved);
+	Require(profiles.GetLoadError().empty(), profiles.GetLoadError());
+	Require(neural.settings["rendering"]["neuralRenderingIntensity"] == .25f, "User edits survive reload after normalization");
+	const auto edited = neural.settings;
+	const auto selection = profiles.ActiveId();
+	neural.throwNext = true;
+	Require(profiles.Restore(error, "Provider") && neural.settings == edited && profiles.ActiveId() == selection && !profiles.GetOptionalSettingsWarning().empty(),
+		"Rejected NR application retains its settings without blocking profile restoration");
+	Require(profiles.Restore(error, "Provider"), error.c_str());
+	Require(profiles.ExportModlist("Normalized", error, root / "NeuralExports", true, false), error.c_str());
+	Require(profiles.ImportModlist(root / "NeuralExports/Normalized", "Normalized", error), error.c_str());
+	Require(neural.settings == normalized, "Normalized appearance survives export and import");
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
+	Feature::additional = originalFeatures;
+	Util::PathHelpers::testRoot = originalRoot;
+}
+
+void TestOptionalNeuralSettings(const std::filesystem::path& root, bool installed)
+{
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalFeatures = Feature::additional;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	auto* skylighting = Feature::GetFeatureList().front();
+	const auto originalSky = skylighting->settings;
+	Feature neural;
+	neural.name = "Neural Rendering";
+	neural.shortName = "NeuralRendering";
+	neural.settings = { { "enabled", true }, { "schemaVersion", 1 },
+		{ "rendering", { { "neuralRenderingEnabled", true }, { "neuralRenderingIntensity", 1.75f } } } };
+	Feature::additional = { &neural };
+	Util::PathHelpers::testRoot = root / "WithNeuralRuntime";
+	skylighting->settings["MinDiffuseVisibility"] = .6f;
+	LookProfiles author;
+	author.CaptureFactorySettings();
+	author.Load(Json::object(), Json::object());
+	std::string error;
+	Require(author.ExportModlist("OptionalNR", error, root / "OptionalNRExports", true, false), error);
+	const auto source = root / "OptionalNRExports/OptionalNR/SKSE/Plugins/CommunityShaders";
+	const auto pack = source / "Presets/OptionalNR";
+	auto manifest = ReadProfileDocument(pack / "OptionalNR.json");
+	manifest["csx"]["featureSwitches"]["NeuralRendering"] = "ignored without provider";
+	manifest["csx"]["sceneOverrides"]["NeuralRendering"] = { { "colour", { { "mode", "unknown" } } } };
+	manifest["csx"]["compositeFeatures"].push_back("NeuralRendering");
+	Save(pack / "OptionalNR.json", manifest);
+	for (const auto* layer : { "Baseline", "InteriorOnly", "Weather/0x1~Test.esm" })
+		Save(pack / layer / "NeuralRendering.json", { { "rendering", { { "neuralRenderingIntensity", "ignored without provider" } } } });
+	NeuralRendering::Runtime::installed = installed;
+	Util::PathHelpers::testRoot = root / "OptionalNeuralRuntime";
+	neural.throwNext = true;
+	const auto priorNeural = neural.settings;
+	const auto priorLoads = neural.loads;
+	skylighting->settings["MinDiffuseVisibility"] = .2f;
+	LookProfiles recipient;
+	recipient.CaptureFactorySettings();
+	recipient.Load(Json::object(), Json::object());
+	const bool imported = recipient.ImportModlist(source, "OptionalNR", error);
+	Require(imported, error);
+	Require(skylighting->settings["MinDiffuseVisibility"] == .6f && neural.settings == priorNeural && neural.loads == priorLoads,
+		"Absent NR runtime cannot block applying the remaining visual settings");
+	Require(!recipient.ControlsFeatureSwitch("NeuralRendering") && recipient.VisualFeatureOverrides().empty(),
+		"Ignored NR switches are not owned by the selected Visuals profile");
+	const auto supplied = skylighting->settings;
+	skylighting->settings["MinDiffuseVisibility"] = .4f;
+	recipient.RecordUserEdits("Skylighting", supplied, skylighting->settings);
+	Json saved{ { "Skylighting", skylighting->settings }, { neural.name, priorNeural } };
+	Require(recipient.PrepareSave(saved, error), error);
+	saved["Presets"]["csxInteriorEdits"].push_back({ { "feature", "NeuralRendering" }, { "setting", false } });
+	saved["Presets"]["csxProfiles"]["OptionalNR"]["interior"].push_back({ { "feature", "NeuralRendering" } });
+	saved["Presets"]["csxProfiles"]["OptionalNR"]["manualEdits"]["NeuralRendering"] = "ignored without provider";
+	saved["Presets"]["csxProfiles"]["OptionalNR"]["featureSwitches"]["NeuralRendering"] = "ignored without provider";
+	Require(recipient.Restore(error, "OptionalNR"), error);
+	Require(skylighting->settings == supplied, "Restore works without the optional NR runtime");
+	recipient.Load(Json::object(), saved);
+	Require(recipient.GetLoadError().empty(), recipient.GetLoadError());
+	Require(skylighting->settings["MinDiffuseVisibility"] == .4f, "User edits reload without the optional NR runtime");
+	Save(Util::PathHelpers::testRoot / "SettingsUser.json", saved);
+	Require(recipient.ImportModlist(Util::PathHelpers::testRoot / "SettingsUser.json", "WithoutNRSaved", error), error);
+	Require(recipient.ExportModlist("WithoutNR", error, root / "OptionalNRExports", true, false), error);
+	Require(recipient.ImportModlist(root / "OptionalNRExports/WithoutNR", "WithoutNR", error), error);
+	const auto settingsPath = root / "OptionalNRSettings.json";
+	Save(settingsPath, { { "Skylighting", supplied }, { neural.name, { { "rendering", { { "neuralRenderingEnabled", "ignored" } } }, { "colour", { { "mode", "unknown" } } } } } });
+	Require(recipient.ImportModlist(settingsPath, "WithoutNRSettings", error), error);
+	Require(skylighting->settings == supplied && neural.settings == priorNeural && neural.loads == priorLoads && neural.throwNext,
+		"JSON import, restore, reload and exchange never apply absent-provider settings");
+	Save(settingsPath, { { neural.name, { { "rendering", { { "neuralRenderingEnabled", "ignored" } } } } } });
+	Require(recipient.ImportModlist(settingsPath, "OnlyOptionalNR", error), error);
+	Require(recipient.Restore(error, "OnlyOptionalNR"), error);
+	Require(skylighting->settings == supplied && neural.settings == priorNeural, "An optional-only preset is a safe no-op when its settings cannot apply");
+	NeuralRendering::Runtime::installed = true;
+	skylighting->settings = originalSky;
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
+	Feature::additional = originalFeatures;
+	Util::PathHelpers::testRoot = originalRoot;
+}
+
+void TestNeuralImportFailureIsolation(const std::filesystem::path& root)
+{
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalFeatures = Feature::additional;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	const auto originalCore = globals::stateStorage;
+	const auto originalMenu = globals::menu->settings;
+	auto* sky = Feature::GetFeatureList().front();
+	const auto originalSky = sky->settings;
+	for (const auto* failure : { "upscaling", "hardware", "backend", "persistent-backend", "invalid-colour", "invalid-type", "invalid-schema", "success" }) {
+		Feature neural;
+		neural.name = "Neural Rendering";
+		neural.shortName = "NeuralRendering";
+		neural.settings = { { "enabled", false }, { "schemaVersion", 1 },
+			{ "rendering", { { "neuralRenderingEnabled", false }, { "neuralRenderingIntensity", .5f } } } };
+		const auto prior = neural.settings;
+		Feature::additional = { &neural };
+		Util::PathHelpers::testRoot = root / failure;
+		SceneSettingsManager::GetSingleton()->state = {};
+		sky->settings = originalSky;
+		sky->settings["MinDiffuseVisibility"] = .2f;
+		globals::state->refractionScale = .2f;
+		LookProfiles profiles;
+		profiles.CaptureFactorySettings();
+		profiles.Load(Json::object(), Json::object());
+		auto authored = prior;
+		authored["rendering"]["neuralRenderingEnabled"] = true;
+		authored["rendering"]["neuralRenderingIntensity"] = 1.75f;
+		const std::string mode = failure;
+		globals::features::upscaling.neuralAvailable = mode != "upscaling";
+		neural.toggleSupported = mode != "hardware";
+		neural.throwNext = mode == "backend";
+		if (mode == "persistent-backend") {
+			neural.normalizeSettings = [prior](Json& values) {
+				if (values != prior)
+					throw std::runtime_error("NR configuration rejected");
+			};
+		}
+		if (mode == "invalid-colour")
+			authored["colour"] = { { "mode", "unknown" } };
+		if (mode == "invalid-type")
+			authored["rendering"]["neuralRenderingIntensity"] = "invalid";
+		if (mode == "invalid-schema")
+			authored["schemaVersion"] = 999;
+		auto supplied = sky->settings;
+		supplied["MinDiffuseVisibility"] = .7f;
+		const auto source = root / (mode + ".json");
+		Save(source, { { "Advanced", { { "Refraction Scale", 1.3f }, { "PBR Metal Reflection Scale", 1.4f }, { "PBR Metal Highlight Scale", 1.5f } } },
+						 { "Skylighting", supplied }, { neural.name, authored }, { "Menu", { { "GlobalScale", .75f } } } });
+		std::string error;
+		const bool imported = profiles.ImportModlist(source, "OptionalNR", error, true, true);
+		Require(imported, mode + ": " + error);
+		Require(sky->settings == supplied && globals::state->refractionScale == 1.3f &&
+					globals::state->pbrMetalReflectionScale == 1.4f && globals::state->pbrMetalHighlightScale == 1.5f &&
+					globals::menu->settings["GlobalScale"] == .75f,
+			"NR cannot block Advanced, other visuals or interface import");
+		if (mode == "success")
+			Require(neural.IsPerformanceToggleEnabled() && neural.settings["rendering"]["neuralRenderingIntensity"] == 1.75f,
+				"Available NR activates and applies tuning with the preset");
+		else
+			Require(neural.settings == prior && (mode.starts_with("invalid-") || !profiles.GetOptionalSettingsWarning().empty()),
+				"Rejected optional application retains NR state and reports the reason");
+		const auto appliedNeural = neural.settings;
+		Json saved{ { "Advanced", { { "Refraction Scale", .8f }, { "PBR Metal Reflection Scale", .9f }, { "PBR Metal Highlight Scale", 1.1f } } },
+			{ "Skylighting", supplied }, { neural.name, appliedNeural }, { "Menu", globals::menu->settings } };
+		globals::state->refractionScale = .8f;
+		globals::state->pbrMetalReflectionScale = .9f;
+		globals::state->pbrMetalHighlightScale = 1.1f;
+		Require(profiles.PrepareSave(saved, error), error);
+		profiles.Load(Json::object(), saved);
+		Require(profiles.GetLoadError().empty() && globals::state->refractionScale == .8f, "User Advanced edits save and reload after optional failures");
+		Require(profiles.Restore(error), error);
+		Require(globals::state->refractionScale == 1.3f && sky->settings == supplied, "Restore recovers authored Advanced values after optional failures");
+		// A mandatory feature failure must still roll back the profile transaction.
+		const auto selected = profiles.ActiveId();
+		sky->throwNext = true;
+		supplied["MinDiffuseVisibility"] = .9f;
+		Save(source, { { "Skylighting", supplied }, { neural.name, authored } });
+		Require(!profiles.ImportModlist(source, "MustRollback", error) && profiles.ActiveId() == selected && sky->settings["MinDiffuseVisibility"] == .7f,
+			"Optional isolation never swallows other feature failures");
+	}
+	globals::features::upscaling.neuralAvailable = true;
+	globals::stateStorage = originalCore;
+	globals::menu->settings = originalMenu;
+	sky->settings = originalSky;
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
+	Feature::additional = originalFeatures;
+	Util::PathHelpers::testRoot = originalRoot;
+}
+
+void TestLegacyVisualsActivationImport(const std::filesystem::path& root)
+{
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalFeatures = Feature::additional;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	VisualsSerialization::Settings defaults;
+	defaults.locationOverrides.push_back({ "0x1~Test.esm", "Test", "Cell", "", defaults.globalProfile, true, Json::object() });
+	defaults.locationOverrides.push_back({ "0x2~Test.esm", "Second", "Cell", "", defaults.globalProfile, true, Json::object() });
+	const Json native = defaults;
+	const auto profiles = [](Json& values, const auto& visit) {
+		visit(values["globalProfile"]);
+		for (auto& profile : values["profiles"]) visit(profile);
+		for (auto& place : values["locationOverrides"]) visit(place["profile"]);
+	};
+	const auto flags = [&](Json values) {
+		Json result = Json::array();
+		profiles(values, [&](const Json& profile) {
+			result.push_back({ profile.value("advanced", Json{}), profile.value("bloomAdvanced", Json{}), profile.value("waterAdvanced", Json{}) });
+		});
+		return result;
+	};
+	Feature visuals;
+	visuals.name = "Visuals";
+	visuals.shortName = "AdaptiveBrightness";
+	Feature::additional = { &visuals };
+	std::string error;
+	{
+		auto missing = native;
+		missing["locationOverrides"][0]["key"] = "0x3~Test.esm";
+		profiles(missing, [](Json& profile) {
+			for (const auto* flag : { "advanced", "bloomAdvanced", "waterAdvanced" }) profile.erase(flag);
+		});
+		missing["locationOverrides"].erase(1);
+		missing["globalProfile"]["water"]["ParallaxQuality"] = 32;
+		auto inherited = InheritLegacyVisualsFlags("AdaptiveBrightness", native, missing);
+		Require(inherited["locationOverrides"].size() == 1 && !inherited["locationOverrides"][0]["profile"].contains("advanced"),
+			"A new place cannot inherit another place's flags or invent activation from the global layer");
+		Require(inherited["globalProfile"]["water"]["ParallaxQuality"] == 32,
+			"Flag inheritance leaves explicit quality values intact");
+		missing["locationOverrides"] = Json::array();
+		Require(InheritLegacyVisualsFlags("AdaptiveBrightness", native, missing)["locationOverrides"].empty(),
+			"Flag inheritance preserves explicit removal of all places");
+		Require(InheritLegacyVisualsFlags("Unrelated", native, missing) == missing,
+			"Visuals compatibility cannot change another feature's patch");
+	}
+	for (const bool enabled : { true, false }) {
+		for (const auto* owner : { "root", "edits", "baseline" }) {
+			const auto id = std::string(owner) + (enabled ? "On" : "Off");
+			const auto source = root / "LegacyActivationSource" / id;
+			auto authored = native;
+			profiles(authored, [&](Json& profile) {
+				profile["advanced"] = enabled;
+				profile["bloomAdvanced"] = enabled;
+				profile["waterAdvanced"] = enabled;
+				profile["ambientMult"] = .75;
+			});
+			authored["profiles"][1]["advanced"] = !enabled;
+			authored["profiles"][2]["bloomAdvanced"] = !enabled;
+			authored["locationOverrides"][1]["profile"]["advanced"] = !enabled;
+			authored["locationOverrides"][0]["profile"]["waterAdvanced"] = !enabled;
+			auto expected = authored;
+			std::reverse(expected["locationOverrides"].begin(), expected["locationOverrides"].end());
+			auto legacy = SelectDomain("AdaptiveBrightness", expected, SettingsDomain::Appearance);
+			profiles(legacy, [](Json& profile) {
+				for (const auto* flag : { "advanced", "bloomAdvanced", "waterAdvanced" }) profile.erase(flag);
+			});
+			LookPack pack;
+			pack.id = "Legacy";
+			pack.baseline["AdaptiveBrightness"] = std::string_view(owner) == "baseline" ?
+			                                          SelectDomain("AdaptiveBrightness", authored, SettingsDomain::Appearance) :
+			                                          legacy;
+			pack.sceneOverrides["AdaptiveBrightness"] = legacy;
+			Require(WriteLookPack(source / "Presets", pack, { { "AdaptiveBrightness", native } }, error), error);
+			Json document = Json::object();
+			SetLookSelection(document["Presets"], pack.id, false);
+			auto& personal = document["Presets"]["csxProfiles"][pack.id];
+			personal["manualEdits"]["AdaptiveBrightness"] = legacy;
+			if (std::string_view(owner) == "root")
+				document["Visuals"] = authored;
+			else if (std::string_view(owner) == "edits")
+				personal["edits"]["AdaptiveBrightness"] = SelectDomain("AdaptiveBrightness", authored, SettingsDomain::Appearance);
+			else
+				document["Visuals"] = legacy;
+			document["Visuals"]["globalProfile"]["water"]["ParallaxQuality"] = 32;
+			if (document["Visuals"].contains("profiles"))
+				for (auto& profile : document["Visuals"]["profiles"]) profile["water"]["ParallaxQuality"] = 32;
+			Save(source / "SettingsUser.json", document);
+			if (std::string_view(owner) == "baseline") {
+				visuals.settings = native;
+				profiles(visuals.settings, [&](Json& profile) { profile["advanced"] = !enabled; });
+				Util::PathHelpers::testRoot = source;
+				LookProfiles loaded;
+				loaded.CaptureFactorySettings();
+				loaded.Load(Json::object(), document);
+				Require(loaded.GetLoadError().empty(), loaded.GetLoadError());
+				Require(flags(visuals.settings) == flags(expected), id + ": loading legacy arrays retains baseline flags by profile identity");
+				Require(visuals.settings["profiles"][0]["water"]["ParallaxQuality"] == 32,
+					"Loading legacy flags must still accept explicit personal quality values");
+				auto opposite = pack;
+				opposite.id = "Opposite";
+				profiles(opposite.baseline["AdaptiveBrightness"], [&](Json& profile) { profile["advanced"] = !enabled; });
+				Require(WriteLookPack(source / "Presets", opposite, { { "AdaptiveBrightness", native } }, error), error);
+				auto switching = document;
+				switching.erase("Visuals");
+				SetLookSelection(switching["Presets"], opposite.id, false);
+				loaded.Load(Json::object(), switching);
+				Require(loaded.GetLoadError().empty() && loaded.Select(pack.id, error), error);
+				Require(flags(visuals.settings) == flags(expected), id + ": tile selection retains authored flags over older personal arrays");
+			}
+			visuals.settings = native;
+			profiles(visuals.settings, [&](Json& profile) {
+				profile["advanced"] = !enabled;
+				profile["bloomAdvanced"] = !enabled;
+				profile["waterAdvanced"] = !enabled;
+			});
+			Util::PathHelpers::testRoot = root / "LegacyActivationRecipient" / id;
+			LookProfiles recipient;
+			recipient.CaptureFactorySettings();
+			recipient.Load(Json::object(), Json::object());
+			Require(recipient.ImportModlist(source / "SettingsUser.json", "Imported", error), error);
+			Require(visuals.settings == expected, id + ": legacy array edits retain explicit lighting and display flags during import");
+			const auto imported = ReadLookPack(LookProfiles::RootPath(), "Imported", { { "AdaptiveBrightness", native } });
+			Require(imported.baseline.at("AdaptiveBrightness") == SelectDomain("AdaptiveBrightness", expected, SettingsDomain::Appearance),
+				id + ": imported baseline owns the recovered activation flags");
+			Json saved{ { "Visuals", visuals.settings } };
+			Require(recipient.PrepareSave(saved, error), error);
+			visuals.settings = native;
+			recipient.Load(Json::object(), saved);
+			Require(recipient.GetLoadError().empty() && visuals.settings == expected, id + ": flags survive save/reload");
+			profiles(visuals.settings, [&](Json& profile) { profile["advanced"] = !profile.at("advanced").get<bool>(); });
+			const auto edited = visuals.settings;
+			recipient.RecordUserEdits("AdaptiveBrightness", expected, edited);
+			saved = { { "Visuals", edited } };
+			Require(recipient.PrepareSave(saved, error), error);
+			recipient.Load(Json::object(), saved);
+			Require(recipient.GetLoadError().empty() && visuals.settings == edited, id + ": imported flags remain editable and persistent");
+			Require(recipient.Restore(error, "Imported") && visuals.settings == expected, id + ": Restore recovers imported activation");
+			Require(ReadProfileDocument(source / "SettingsUser.json") == document, "Import preserves its source settings");
+			if (enabled && std::string_view(owner) == "root") {
+				for (const auto& invalid : { Json("invalid"), Json(1), Json(nullptr) }) {
+					auto malformed = document;
+					malformed["Visuals"]["profiles"][0]["advanced"] = invalid;
+					Save(source / "SettingsUser.json", malformed);
+					Require(!recipient.ImportModlist(source / "SettingsUser.json", "Rejected", error) && !error.empty() &&
+								visuals.settings == expected && recipient.ActiveId() == "Imported" &&
+								!std::filesystem::exists(LookProfiles::RootPath() / "Rejected"),
+						"Malformed source flags cannot disappear behind legacy arrays or change the active profile");
+				}
+				Save(source / "SettingsUser.json", document);
+			}
+		}
+	}
 	SceneSettingsManager::GetSingleton()->state = originalScenes;
 	Feature::additional = originalFeatures;
 	Util::PathHelpers::testRoot = originalRoot;
@@ -299,6 +696,64 @@ void TestSerializedFeatureCoverage(const std::filesystem::path& root)
 	Require(imported.IsCompatible() && imported.baseline == pack.baseline, "All reviewed feature fields survive pack exchange");
 	TestFeatureFieldLifecycle(root, pack.baseline);
 	std::cout << "Feature serializers: " << serializedVisualFields.size() << " fields reviewed, " << count << " appearance fields round-tripped\n";
+}
+
+void TestSnowOverrideLifecycle(const std::filesystem::path& root)
+{
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalFeatures = Feature::additional;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	Feature snow;
+	snow.name = "Snow Cover";
+	snow.shortName = "SnowCover";
+	snow.settings = { { "enabled", true }, { "Enable", 1 }, { "Global", { { "UVScale", 2.0 }, { "MinAngle", .2 }, { "MaxAngle", .8 } } }, { "Regions", Json::array() } };
+	const auto authored = snow.settings;
+	Feature::additional = { &snow };
+	Util::PathHelpers::testRoot = root / "SnowLifecycle";
+	LookProfiles profiles;
+	profiles.CaptureFactorySettings();
+	profiles.Load(Json::object(), Json::object());
+	std::string error;
+	Require(profiles.Export("Snow", error), error);
+	Require(profiles.Select("Snow", error), error);
+	for (const bool clearAll : { false, true }) {
+		const auto before = snow.settings;
+		if (clearAll)
+			snow.settings["Global"].clear();
+		else
+			snow.settings["Global"].erase("UVScale");
+		if (!clearAll)
+			profiles.RecordUserEdits("SnowCover", before, snow.settings);
+		const auto edited = snow.settings;
+		Json saved{ { snow.name, edited } };
+		Require(profiles.PrepareSave(saved, error), error);
+		Require(saved.at(snow.name).at("Global") == edited.at("Global"), "Personal snow settings retain partial and empty overrides");
+		Save(Util::PathHelpers::testRoot / "SettingsUser.json", saved);
+		snow.settings = authored;
+		profiles.Load(Json::object(), saved);
+		Require(profiles.GetLoadError().empty() && snow.settings == edited, "Removed snow overrides stay removed after save and reload");
+		Require(profiles.Clear(error) && profiles.Select("Snow", error) && snow.settings == edited,
+			"Reselecting a profile preserves removed snow overrides");
+		const auto id = clearAll ? "EmptySnow" : "PartialSnow";
+		const auto exports = root / "SnowExports";
+		Require(profiles.ExportModlist(id, error, exports, true, false), error);
+		Require(profiles.Restore(error, "Snow") && snow.settings == authored, "Restoring a snow profile recovers its authored overrides");
+		Require(profiles.ImportModlist(Util::PathHelpers::testRoot / "SettingsUser.json", std::string(id) + "Saved", error, true, false), error);
+		Require(snow.settings == edited, "Saved JSON imports preserve removed snow overrides");
+		Require(profiles.Restore(error, "Snow"), error);
+		Require(profiles.ImportModlist(exports / id, id, error, true, false), error);
+		Require(snow.settings == edited, "Modlist export and import preserve removed snow overrides");
+		profiles.Load(Json::object(), saved);
+		Require(profiles.GetLoadError().empty() && snow.settings == edited, "Reload retains explicit snow ownership before external edits");
+	}
+	Require(profiles.Restore(error, "Snow") && snow.settings == authored, "Restore clears personal ownership of removed overrides");
+	Json restored{ { snow.name, snow.settings } };
+	Require(profiles.PrepareSave(restored, error), error);
+	profiles.Load(Json::object(), restored);
+	Require(profiles.GetLoadError().empty() && snow.settings == authored, "Restored snow overrides survive save and reload");
+	Feature::additional = originalFeatures;
+	Util::PathHelpers::testRoot = originalRoot;
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
 }
 
 void TestDynamicVisualSettings(const std::filesystem::path& root)

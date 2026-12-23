@@ -125,8 +125,8 @@ namespace Presets
 			return Json(Json::value_t::discarded);
 		}
 
-		Json RestoreLocal(std::string_view feature, const Json& authored, const Json& previous,
-			const Json& fallback, const std::string& path)
+		Json RestoreInherited(std::string_view feature, const Json& authored, const Json& previous,
+			const Json& fallback, const std::string& path, bool retainLocal)
 		{
 			if (authored.is_object()) {
 				Json result = authored;
@@ -140,18 +140,19 @@ namespace Presets
 								result[key] = value;
 								continue;
 							}
-							for (auto domain : { SettingsDomain::Performance, SettingsDomain::Local }) {
-								auto retained = Select(feature, value, domain, child);
-								if (!retained.is_discarded())
-									Overlay(result[key], retained);
-							}
+							if (retainLocal)
+								for (auto domain : { SettingsDomain::Performance, SettingsDomain::Local }) {
+									auto retained = Select(feature, value, domain, child);
+									if (!retained.is_discarded())
+										Overlay(result[key], retained);
+								}
 						}
 					}
 				}
 				for (auto& [key, value] : result.items()) {
 					const auto old = source.is_object() && source.contains(key) ? source.at(key) : Json{};
 					const auto seed = fallback.is_object() && fallback.contains(key) ? fallback.at(key) : Json{};
-					value = RestoreLocal(feature, value, old, seed, path + "/" + key);
+					value = RestoreInherited(feature, value, old, seed, path + "/" + key, retainLocal);
 				}
 				return result;
 			}
@@ -172,18 +173,18 @@ namespace Presets
 					Json seed = fallback;
 					if (fallback.is_array())
 						seed = fallback.empty() ? Json{} : fallback[std::min(i, fallback.size() - 1)];
-					result.push_back(RestoreLocal(feature, authored[i], old, seed, path + "/*"));
+					result.push_back(RestoreInherited(feature, authored[i], old, seed, path + "/*", retainLocal));
 				}
 				return result;
 			}
-			if (Classify(feature, path) != SettingsDomain::Appearance && !previous.is_null())
+			if (retainLocal && Classify(feature, path) != SettingsDomain::Appearance && !previous.is_null())
 				return previous;
 			return authored;
 		}
 
 		Json Personal(std::string_view feature, const Json& value, const Json& baseline, const std::string& path)
 		{
-			if (IsDynamicSettingsMap("/" + std::string(feature) + path))
+			if (IsCompleteSettingsMap(std::string_view(path).substr(path.rfind('/') + 1)))
 				return value == baseline ? Json(Json::value_t::discarded) : value;
 			if (value.is_object()) {
 				Json result = Json::object();
@@ -229,6 +230,11 @@ namespace Presets
 	bool IsDynamicSettingsMap(std::string_view path)
 	{
 		return path.starts_with("/AdaptiveBrightness/") && path.ends_with("/grassPlacement/modelOffsets");
+	}
+
+	bool IsCompleteSettingsMap(std::string_view key)
+	{
+		return key == "modelOffsets" || key == "Global";
 	}
 
 	bool HasVisualFeatureSwitch(std::string_view feature)
@@ -363,8 +369,7 @@ namespace Presets
 	{
 		if (patch.is_object() && target.is_object()) {
 			for (const auto& [key, value] : patch.items()) {
-				// Mesh correction maps are complete values so removals survive inheritance.
-				if (key == "modelOffsets")
+				if (IsCompleteSettingsMap(key))
 					target[key] = value;
 				else
 					Overlay(target[key], value);
@@ -378,7 +383,12 @@ namespace Presets
 		Json fallback = current;
 		if (feature == "AdaptiveBrightness" && current.contains("globalProfile"))
 			fallback["locationOverrides"] = Json::array({ Json{ { "profile", current["globalProfile"] } } });
-		return RestoreLocal(feature, appearance, current, fallback, "");
+		return RestoreInherited(feature, appearance, current, fallback, "", true);
+	}
+
+	Json InheritLegacyVisualsFlags(std::string_view feature, const Json& current, const Json& patch)
+	{
+		return feature == "AdaptiveBrightness" ? RestoreInherited(feature, patch, current, Json{}, "", false) : patch;
 	}
 
 	Json PersonalSettings(std::string_view feature, const Json& current, const Json& baseline)
@@ -396,7 +406,7 @@ namespace Presets
 				continue;
 			}
 			const auto& old = baseline.at(key);
-			if (key == "modelOffsets") {
+			if (IsCompleteSettingsMap(key)) {
 				if (value != old)
 					edits[key] = value;
 			} else if (value.is_object() && old.is_object()) {
@@ -418,7 +428,7 @@ namespace Presets
 		for (const auto& [key, value] : patch.items()) {
 			if (!edits.contains(key))
 				continue;
-			if (key != "modelOffsets" && value.is_object() && edits[key].is_object()) {
+			if (!IsCompleteSettingsMap(key) && value.is_object() && edits[key].is_object()) {
 				RemoveCovered(edits[key], value);
 				if (edits[key].empty())
 					edits.erase(key);

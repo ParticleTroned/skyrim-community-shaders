@@ -100,6 +100,15 @@ Unsupported frozen builders, invalid records and an unselected captured
 runtime fail before compilation. Compiler checkpoints cover captured
 requests as well as the normal inventory.
 
+For a combined SE/AE and VR build, select both runtimes and use
+`"captureManifests": {"SE": "<source>/config/shader-cache-captures/SE.json",
+"VR": "<source>/config/shader-cache-captures/VR.json"}` instead of
+`captureManifest`. Each key must match its inventory's runtime. Both
+inventories are validated and fingerprinted before compilation starts;
+each runtime receives only its own collected requests. The two forms are
+mutually exclusive. The worker completes both caches before assembling
+the three-choice AIO installer.
+
 For collected terrain tessellation stages, optionally add `terrainPrewarm`
 as a list of absolute paths to exported `TerrainTessellationPrewarm.json`
 manifests. Freeze these files after collection, outside `workspace`,

@@ -13,6 +13,8 @@ struct NeuralRenderingFeature : Feature
 	bool IsCore() const override { return true; }
 	std::string_view GetCategory() const override { return FeatureCategories::kDisplay; }
 	void LoadSettings(nlohmann::json&) override;
+	/** Loads saved settings with supported migrations and throws on rejection for transactional callers. */
+	void LoadSettingsChecked(const nlohmann::json&);
 	void SaveSettings(nlohmann::json&) override;
 	void RestoreDefaultSettings() override;
 	/** Uses the installed NR provider's native master toggle for on/off comparisons. */

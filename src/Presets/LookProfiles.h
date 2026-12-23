@@ -64,6 +64,8 @@ namespace Presets
 		/** Shared UI/API availability, including saves, comparisons and rejected full presets. */
 		const char* MutationBlockReason() const;
 		const std::string& GetLoadError() const { return loadError; }
+		/** Reports optional settings skipped by the last profile application. */
+		const std::string& GetOptionalSettingsWarning() const { return optionalSettingsWarning; }
 		std::string ActiveName() const;
 		std::string ActiveId() const { return selected.empty() ? std::string{} : selected.front().id; }
 		/** Whether the selected visual profile owns this feature switch. */
@@ -86,6 +88,7 @@ namespace Presets
 		Json BuildBase(const std::vector<LookPack>& packs) const;
 		LookPack ReadInstalledPack(const std::string& id, const Json& schemas) const;
 		LookPack ReadSavedSettings(const Json& document, const std::filesystem::path& source) const;
+		Json ReadSavedInterface(const Json& document, const std::filesystem::path& source, const LookPack* pack = nullptr) const;
 		void StoreSelectionEdits(Json& state, const Json& current, const Json& preferences, const Json& interior) const;
 		static Json PresetInterface(const LookPack& pack, const Json& personal, const Json& userSettings = Json::object());
 		bool Change(const std::vector<LookPack>& packs, bool resetEdits, std::string& error);
@@ -110,5 +113,6 @@ namespace Presets
 		bool managed = false;
 		bool ready = false;
 		std::string loadError;
+		std::string optionalSettingsWarning;
 	};
 }

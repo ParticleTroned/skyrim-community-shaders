@@ -28,6 +28,13 @@ namespace Presets
 
 		void RequireFeature(LookPack& pack, const std::string& feature)
 		{
+			if (feature == "NeuralRendering") {
+				pack.hasOptionalSettings = true;
+				const std::string message = "Neural Rendering settings are ignored because its optional runtime is unavailable.";
+				if (std::ranges::find(pack.notices, message) == pack.notices.end())
+					pack.notices.push_back(message);
+				return;
+			}
 			pack.requiresPostProcessing |= feature == "PostProcessing";
 			const auto message = feature == "PostProcessing" ?
 			                         "Post Processing is not available in this CSX build." :
@@ -96,6 +103,30 @@ namespace Presets
 			return document;
 		}
 
+		std::filesystem::path ManifestPath(const std::filesystem::path& folder, const std::string& id)
+		{
+			auto path = folder / Util::PathFromUtf8(id + ".json");
+			if (!std::filesystem::exists(path))
+				path = folder / "preset.json";
+			if (!Util::IsPathWithinDirectory(folder, path))
+				throw std::runtime_error("Manifest resolves outside its pack");
+			return path;
+		}
+
+		Json ManifestInterface(const Json& manifest, const Json& schema)
+		{
+			const auto extension = manifest.find("csx");
+			if (extension == manifest.end())
+				return Json::object();
+			if (!extension->is_object() || extension->value("lookSchema", 1) != 1)
+				throw std::runtime_error("Unsupported CSX Look schema");
+			const auto preferences = extension->value("interface", Json::object());
+			std::string error;
+			if (!ModlistSettings::ValidateInterface(preferences, schema, error))
+				throw std::runtime_error(error);
+			return ModlistSettings::PortableInterface(preferences);
+		}
+
 		void ReadLayer(const std::filesystem::path& folder, const Json& schemas, Json& layer, LookPack& pack)
 		{
 			if (!std::filesystem::exists(folder))
@@ -121,13 +152,26 @@ namespace Presets
 				}
 				auto values = original;
 				pack.documents[DocumentKey(file.lexically_relative(pack.sourceRoot))] = values;
+				if (feature == "NeuralRendering" && !IsLookFeatureAvailable(feature, schemas)) {
+					RequireFeature(pack, feature);
+					pack.skippedOptionalDocuments.insert(DocumentKey(file.lexically_relative(pack.sourceRoot)));
+					continue;
+				}
+				pack.hasOptionalSettings |= feature == "NeuralRendering";
+				TryLookFeatureSettings(feature, [&] {
+					if (feature == "NeuralRendering" && folder.filename() != "Baseline")
+						throw std::runtime_error("NR is supported only in the global baseline");
 				const auto metadata = values.value("_metadata", Json::object());
 				if (!metadata.is_object())
 					throw std::runtime_error("Invalid preset metadata");
+				if (feature == "NeuralRendering")
+					for (const auto* key : { "entryTransitions", "entryDefaults", "entryDeletions", "timeOfDayEnabled", "targetType" })
+						if (metadata.contains(key))
+							throw std::runtime_error("NR scene metadata is unsupported");
 				if (metadata.contains("enabled") && !metadata.at("enabled").is_boolean())
 					throw std::runtime_error("Invalid preset enabled flag");
 				if (!metadata.value("enabled", true))
-					continue;
+					return;
 				for (const auto* unsupported : { "entryTransitions", "entryDefaults", "entryDeletions" })
 					if (metadata.contains(unsupported) && !metadata[unsupported].empty())
 						pack.unavailable.push_back(std::string("This profile requires unsupported scene metadata: ") + unsupported);
@@ -155,11 +199,11 @@ namespace Presets
 					UnifiedWaterSettingsMigration::MigrateShallowSurface(values);
 				if (!IsLookFeatureAvailable(feature, schemas)) {
 					RequireFeature(pack, feature);
-					continue;
+					return;
 				}
 				if (!HasProfileSettings(feature)) {
 					pack.notices.push_back(feature + ": local settings are kept from your configuration.");
-					continue;
+					return;
 				}
 				const auto relativeFolder = folder.lexically_relative(pack.sourceRoot);
 				const auto context = DocumentKey(relativeFolder);
@@ -175,8 +219,10 @@ namespace Presets
 				}
 				std::string error;
 				if (!ValidatePatch(values, schemas.at(feature), error, "/" + feature)) {
+					if (feature == "NeuralRendering")
+						throw std::runtime_error(error);
 					pack.errors.push_back(feature + ": " + error);
-					continue;
+					return;
 				}
 				const auto normalize = [&](auto&& self, Json& value, const Json& prototype, const std::string& path) -> void {
 					if (prototype.is_number_float() && value.is_number_integer())
@@ -218,7 +264,9 @@ namespace Presets
 							throw std::runtime_error("Duplicate scene setting: " + feature + path);
 					}
 					Overlay(layer[feature], appearance);
-				}
+				} }, [&](const auto& warning) {
+					pack.notices.push_back(warning);
+					pack.skippedOptionalDocuments.insert(DocumentKey(file.lexically_relative(pack.sourceRoot))); });
 			}
 		}
 	}
@@ -294,25 +342,22 @@ namespace Presets
 				entries.push_back(entry.path());
 			}
 			std::sort(entries.begin(), entries.end());
-			auto manifest = folder / Util::PathFromUtf8(id + ".json");
-			if (!std::filesystem::exists(manifest))
-				manifest = folder / "preset.json";
-			if (std::filesystem::exists(manifest)) {
-				if (!Util::IsPathWithinDirectory(folder, manifest))
-					throw std::runtime_error("Manifest resolves outside its pack");
+			const auto manifest = ManifestPath(folder, id);
+			if (std::filesystem::exists(manifest))
 				pack.manifest = ReadObject(manifest);
-			}
 			for (const auto* key : { "name", "version", "author", "description", "csVersion", "type" })
 				if (pack.manifest.contains(key) && !pack.manifest[key].is_string())
 					throw std::runtime_error(std::string("Invalid manifest field: ") + key);
 			if (const auto found = pack.manifest.find("requiredFeatures"); found != pack.manifest.end()) {
 				if (!found->is_array())
 					throw std::runtime_error("requiredFeatures must be an array");
-				for (const auto& feature : *found)
+				for (const auto& feature : *found) {
+					pack.hasOptionalSettings |= feature == "NeuralRendering";
 					if (!feature.is_string())
 						throw std::runtime_error("requiredFeatures must contain names");
 					else if (!IsLookFeatureAvailable(feature.get<std::string>(), schemas))
 						RequireFeature(pack, feature.get<std::string>());
+				}
 			}
 			if (Util::ToLowerAscii(pack.manifest.value("type", "")) == "e11" || pack.manifest.contains("effects11") || std::filesystem::exists(folder / "enbseries.ini"))
 				pack.unavailable.push_back("Effects11 profiles are not supported by CSX.");
@@ -384,31 +429,34 @@ namespace Presets
 			if (pack.manifest.value("weatherTransitionScale", 1.f) != 1.f)
 				pack.unavailable.push_back("This profile changes the native weather-transition speed, which this build cannot apply.");
 
+			pack.interfaceSettings = ManifestInterface(pack.manifest, interfaceSchema);
 			if (const auto extension = pack.manifest.find("csx"); extension != pack.manifest.end()) {
-				if (!extension->is_object() || extension->value("lookSchema", 1) != 1)
-					throw std::runtime_error("Unsupported CSX Look schema");
-				if (extension->contains("interface")) {
-					std::string error;
-					if (!ModlistSettings::ValidateInterface(extension->at("interface"), interfaceSchema, error))
-						throw std::runtime_error(error);
-					pack.interfaceSettings = ModlistSettings::PortableInterface(extension->at("interface"));
-				}
 				if (extension->contains("featureSwitches")) {
 					const auto& switches = extension->at("featureSwitches");
 					if (!switches.is_object() || switches.size() > 256)
 						throw std::runtime_error("Invalid Visuals feature switches");
 					for (const auto& [feature, enabled] : switches.items()) {
+						if (feature == "NeuralRendering" && !IsLookFeatureAvailable(feature, schemas)) {
+							RequireFeature(pack, feature);
+							continue;
+						}
+						pack.hasOptionalSettings |= feature == "NeuralRendering";
+						TryLookFeatureSettings(feature, [&] {
 						if (!IsPackId(feature) || !enabled.is_boolean())
 							throw std::runtime_error("Invalid Visuals feature switch: " + feature);
 						if (!IsLookFeatureAvailable(feature, schemas))
 							RequireFeature(pack, feature);
 						else if (!HasVisualFeatureSwitch(feature))
 							pack.unavailable.push_back("Visuals feature switch is unsupported: " + feature);
+						pack.featureSwitches[feature] = enabled; }, [&](const auto& warning) { pack.notices.push_back(warning); });
 					}
-					pack.featureSwitches = switches;
 				}
 				if (extension->contains("compositeFeatures")) {
-					const auto& features = extension->at("compositeFeatures");
+					auto features = extension->at("compositeFeatures");
+					if (features.is_array() && std::erase(features.get_ref<Json::array_t&>(), Json("NeuralRendering"))) {
+						pack.hasOptionalSettings = true;
+						pack.notices.push_back("Neural Rendering composite ownership is unsupported and was skipped.");
+					}
 					if (!features.is_array() || features.size() > 3)
 						throw std::runtime_error("Invalid Visuals composite features");
 					std::set<std::string> seen;
@@ -434,12 +482,14 @@ namespace Presets
 							RequireFeature(pack, name);
 							continue;
 						}
+						pack.hasOptionalSettings |= name == "NeuralRendering";
+						TryLookFeatureSettings(name, [&] {
 						std::string error;
 						if (!values.is_object() || !ValidatePatch(values, schemas.at(name), error, "/" + name) ||
 							SelectDomain(name, values, SettingsDomain::Appearance) != values)
 							throw std::runtime_error("Invalid Visuals scene override for " + name + ": " + error);
+						pack.sceneOverrides[name] = values; }, [&](const auto& warning) { pack.notices.push_back(warning); });
 					}
-					pack.sceneOverrides = overrides;
 				}
 				if (extension->contains("core")) {
 					std::string error;
@@ -449,7 +499,7 @@ namespace Presets
 				}
 			}
 			std::erase_if(pack.scenes, [](const auto& item) { return item.second.empty(); });
-			if (pack.IsCompatible() && pack.baseline.empty() && pack.interior.empty() && pack.scenes.empty() && pack.featureSwitches.empty())
+			if (pack.IsCompatible() && pack.baseline.empty() && pack.interior.empty() && pack.scenes.empty() && pack.featureSwitches.empty() && !pack.hasOptionalSettings)
 				pack.errors.push_back("This folder has no supported Visuals settings.");
 		} catch (const std::exception& error) {
 			pack.errors.push_back(error.what());
@@ -469,6 +519,21 @@ namespace Presets
 			pack.errors.push_back(error.what());
 		}
 		return pack;
+	}
+
+	Json ReadLookInterface(const std::filesystem::path& root, const std::string& id, const Json& interfaceSchema)
+	{
+		if (!IsPackId(id))
+			throw std::runtime_error("Invalid preset folder");
+		if (!std::filesystem::exists(root))
+			return Json::object();
+		const auto folder = root / Util::PathFromUtf8(id);
+		if (!Util::IsPathWithinDirectory(root, folder))
+			throw std::runtime_error("Invalid preset folder");
+		if (!std::filesystem::exists(folder))
+			return Json::object();
+		const auto manifest = ManifestPath(folder, id);
+		return std::filesystem::exists(manifest) ? ManifestInterface(ReadObject(manifest), interfaceSchema) : Json::object();
 	}
 
 	bool WriteLookPack(const std::filesystem::path& root, const LookPack& pack, const Json& schemas, std::string& error, const Json& interfaceSchema)
@@ -512,6 +577,8 @@ namespace Presets
 				manifest["csx"]["sceneOverrides"] = pack.sceneOverrides;
 			std::set<std::string> required;
 			for (const auto& feature : manifest.value("requiredFeatures", Json::array())) required.insert(feature.get<std::string>());
+			if (pack.hasOptionalSettings)
+				required.insert("NeuralRendering");
 			manifest["requiredFeatures"] = Json::array();
 			const auto writeLayer = [&](const std::string& name, const Json& layer) {
 				const auto layerPath = staging / Util::PathFromUtf8(name);
@@ -529,6 +596,8 @@ namespace Presets
 					std::filesystem::create_directories(layerPath);
 					Json output = Json::object();
 					for (const auto& [relative, original] : pack.documents) {
+						if (pack.skippedOptionalDocuments.contains(relative))
+							continue;
 						const auto path = Util::PathFromUtf8(relative);
 						const auto originalFeature = DocumentFeature(original, path);
 						if (DocumentKey(path.parent_path()) != name || originalFeature != feature)
@@ -565,6 +634,8 @@ namespace Presets
 			}
 
 			for (const auto& [relative, original] : pack.documents) {
+				if (pack.skippedOptionalDocuments.contains(relative))
+					continue;
 				auto path = Util::PathFromUtf8(relative);
 				const auto parent = DocumentKey(path.parent_path());
 				const auto feature = DocumentFeature(original, path);

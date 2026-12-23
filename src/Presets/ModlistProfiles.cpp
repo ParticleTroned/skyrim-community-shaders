@@ -34,14 +34,29 @@ namespace Presets
 			}
 			return wrapped;
 		}
-		Json ReadVisualSwitches(const Json& document)
+		Json ResolveInterface(Json baseline, const Json& edits, const Json& settings, const Json& schema)
+		{
+			std::string error;
+			if (!ModlistSettings::ValidateInterface(edits, schema, error))
+				throw std::runtime_error(error);
+			Overlay(baseline, edits);
+			Overlay(baseline, ModlistSettings::SelectInterface(settings));
+			if (!ModlistSettings::ValidateInterface(baseline, schema, error))
+				throw std::runtime_error(error);
+			return baseline;
+		}
+
+		Json ReadVisualSwitches(const Json& document, const Json& schemas)
 		{
 			Json switches = Json::object();
 			for (auto* feature : Feature::GetFeatureList()) {
 				const auto name = feature->GetShortName();
+				if (name == "NeuralRendering" && !IsLookFeatureAvailable(name, schemas))
+					continue;
 				const auto found = document.find(feature->GetName());
 				if (found == document.end() || !found->is_object() || !HasVisualFeatureSwitch(name))
 					continue;
+				TryLookFeatureSettings(name, [&] {
 				for (const auto& [key, value] : found->items())
 					if (IsFeatureSwitchSetting(key)) {
 						if (!value.is_boolean() && !(value.is_number_integer() && (value == 0 || value == 1)))
@@ -53,7 +68,9 @@ namespace Presets
 					if (!enabled.is_boolean())
 						throw std::runtime_error("Invalid Neural Rendering feature switch.");
 					switches[name] = enabled;
-				}
+				} }, [&](const auto& warning) {
+					switches.erase(name);
+					logger::warn("{}", warning); });
 			}
 			return switches;
 		}
@@ -130,17 +147,28 @@ namespace Presets
 	{
 		if (pack.interfaceSettings.empty())
 			return Json::object();
-		auto preferences = pack.interfaceSettings;
-		const auto edits = personal.value("interfaceEdits", Json::object());
+		return ResolveInterface(pack.interfaceSettings, personal.value("interfaceEdits", Json::object()), userSettings, CaptureInterface());
+	}
+
+	Json LookProfiles::ReadSavedInterface(const Json& document, const std::filesystem::path& source, const LookPack* pack) const
+	{
 		const auto schema = CaptureInterface();
+		Json baseline = Json::object(), personal = Json::object();
 		std::string error;
-		if (!ModlistSettings::ValidateInterface(edits, schema, error))
+		if (!ValidateSavedLookSchema(document, error))
 			throw std::runtime_error(error);
-		Overlay(preferences, edits);
-		Overlay(preferences, ModlistSettings::SelectInterface(userSettings));
-		if (!ModlistSettings::ValidateInterface(preferences, schema, error))
-			throw std::runtime_error(error);
-		return preferences;
+		if (const auto state = document.find("Presets"); state != document.end() && state->contains("csxLookSchema")) {
+			const auto id = state->value("activePackId", std::string{});
+			if ((!id.empty() && !IsPackId(id)) || state->value("baselinePackIds", Json::array()) != (id.empty() ? Json::array() : Json::array({ id })))
+				throw std::runtime_error("Invalid saved interface profile selection.");
+			const auto descriptor = source.parent_path() / ModlistSettings::FileName;
+			if (std::filesystem::exists(descriptor))
+				baseline = ModlistSettings::Read(descriptor, schema).value("interface", Json::object());
+			if (!id.empty())
+				Overlay(baseline, pack ? pack->interfaceSettings : ReadLookInterface(source.parent_path() / "Presets", id, schema));
+			personal = state->value("csxProfiles", Json::object()).value(id, Json::object());
+		}
+		return ResolveInterface(std::move(baseline), personal.value("interfaceEdits", Json::object()), document, schema);
 	}
 
 	void LookProfiles::ApplyInterface(const Json& preferences)
@@ -189,7 +217,7 @@ namespace Presets
 	{
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
-			if (!feature->loaded || !switches.contains(name))
+			if (!feature->loaded || !switches.contains(name) || (name == "NeuralRendering" && !candidate.contains(name)))
 				continue;
 			const auto personal = userSettings.value(feature->GetName(), Json::object());
 			bool explicitSwitch = false;
@@ -201,6 +229,10 @@ namespace Presets
 			if (explicitSwitch)
 				continue;
 			const bool enabled = switches[name];
+			if (name == "NeuralRendering") {
+				candidate[name]["rendering"]["neuralRenderingEnabled"] = enabled;
+				continue;
+			}
 			if (feature->IsPerformanceToggleEnabled() != enabled) {
 				if (!feature->SupportsPerformanceProfileToggle())
 					throw std::runtime_error("Modlist feature switch is unavailable: " + name);
@@ -325,20 +357,22 @@ namespace Presets
 						throw std::runtime_error(compatibility.message);
 					if (!SettingsMigrations::PrepareUserSettingsLayer(document, error))
 						throw std::runtime_error(error);
-					const auto switches = visuals ? ReadVisualSwitches(document) : Json::object();
+					auto switches = visuals ? ReadVisualSwitches(document, Schemas()) : Json::object();
 					// Legacy normalization fills defaults, which must not replace a saved delta's inherited values.
-					if (!document.value("Presets", Json::object()).contains("csxLookSchema"))
+					if (visuals && !document.value("Presets", Json::object()).contains("csxLookSchema"))
 						if (auto appearance = document.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data()); appearance != document.end())
 							*appearance = globals::features::adaptiveBrightness.MigrateProfileSettings(*appearance);
-					pack = ReadSavedSettings(document, path);
+					if (visuals)
+						pack = ReadSavedSettings(document, path);
 					if (includeInterface) {
-						preferences = pack.interfaceSettings;
-						Overlay(preferences, ModlistSettings::SelectInterface(document));
+						preferences = ReadSavedInterface(document, path, visuals ? &pack : nullptr);
 						preferences = ModlistSettings::PortableInterface(std::move(preferences));
 					}
 					if (visuals) {
+						if (document.contains("Neural Rendering") && !pack.baseline.contains("NeuralRendering"))
+							switches.erase("NeuralRendering");
 						Overlay(pack.featureSwitches, switches);
-						if (pack.baseline.empty())
+						if (pack.baseline.empty() && !pack.hasOptionalSettings)
 							throw std::runtime_error("No supported visual settings were found in this source.");
 						pack.compositeFeatures = Json::array();
 						for (const auto* name : { "ExtendedMaterials", "VolumetricLighting", "LightLimitFix" })

@@ -60,6 +60,7 @@ def release_archive_path(config: dict) -> Path:
     protected.extend(Path(path) for path in config.get("terrainPrewarm", []))
     if "captureManifest" in config:
         protected.append(Path(config["captureManifest"]))
+    protected.extend(Path(path) for path in config.get("captureManifests", {}).values())
     if (archive.parent != root or archive in (checked_path(path) for path in protected)
             or (archive.exists() and not archive.is_file())):
         raise ValueError("Release archive overlaps an input or directory")
@@ -99,12 +100,22 @@ def package_selection(config: dict) -> dict:
     return {**cache_selection(config), "runtimes": sorted(package_cache_sources(config))}
 
 
+def checked_capture_manifest(manifest, mutable: list[Path]) -> str:
+    """Keep collected shader inputs outside all writable worker directories."""
+    if not isinstance(manifest, str) or not Path(manifest).is_absolute():
+        raise ValueError("captureManifest must name an absolute manifest path")
+    path = checked_path(Path(manifest))
+    if not path.is_file() or any(path.is_relative_to(directory) for directory in mutable):
+        raise ValueError("Captured manifest must be a file outside worker output directories")
+    return str(path)
+
+
 def validate_config(config: dict) -> dict:
     """Validate all paths and bounds before creating directories or locking."""
     required = {"repository", "taskRoot", "workspace", "output", "state", "core", "fxc",
                 "sourceCommit", "pluginVersion", "jobs"}
     optional = {"package", "python", "pwsh", "taskName", "runtimes", "depthModes",
-                "cacheProfile", "terrainPrewarm", "captureManifest"}
+                "cacheProfile", "terrainPrewarm", "captureManifest", "captureManifests"}
     if not isinstance(config, dict) or not required <= config.keys() or config.keys() - required - optional:
         raise ValueError("Invalid worker configuration fields; see the release worker guide")
     if type(config["jobs"]) is not int or not 1 <= config["jobs"] <= 64:
@@ -135,13 +146,20 @@ def validate_config(config: dict) -> dict:
         raise ValueError("Missing FXC executable")
     result = {**config, **cache_selection(config), **{key: str(value) for key, value in paths.items()}}
     if "captureManifest" in config:
-        manifest = config["captureManifest"]
-        if not isinstance(manifest, str) or not Path(manifest).is_absolute():
-            raise ValueError("captureManifest must name an absolute manifest path")
-        manifest = checked_path(Path(manifest))
-        if not manifest.is_file() or any(manifest.is_relative_to(directory) for directory in mutable):
-            raise ValueError("Captured manifest must be a file outside worker output directories")
-        result["captureManifest"] = str(manifest)
+        if "captureManifests" in config:
+            raise ValueError("Select captureManifest or captureManifests, not both")
+        result["captureManifest"] = checked_capture_manifest(config["captureManifest"], mutable)
+    if "captureManifests" in config:
+        manifests = config["captureManifests"]
+        if (not isinstance(manifests, dict) or not manifests
+                or manifests.keys() - set(result["runtimes"])):
+            raise ValueError("Captured manifests must select built runtimes")
+        selected = {}
+        for runtime, manifest in manifests.items():
+            selected[runtime] = checked_capture_manifest(manifest, mutable)
+        if len(set(selected.values())) != len(selected):
+            raise ValueError("Captured runtime manifests must be distinct")
+        result["captureManifests"] = selected
     if "terrainPrewarm" in config:
         manifests = config["terrainPrewarm"]
         if (not isinstance(manifests, list) or not 1 <= len(manifests) <= 64

@@ -24,6 +24,8 @@ namespace Presets
 	Json CompleteSettingsSchema(std::string_view feature, Json captured);
 	/** Model identities have a native validator instead of a fixed snapshot key set. */
 	bool IsDynamicSettingsMap(std::string_view path);
+	/** Map fields whose omitted entries must erase inherited values. */
+	bool IsCompleteSettingsMap(std::string_view key);
 	/** Features whose runtime master switch represents a visual effect. */
 	bool HasVisualFeatureSwitch(std::string_view feature);
 	/** Serialized master switches shared by domain selection and visual ownership protection. */
@@ -35,11 +37,13 @@ namespace Presets
 	Json SelectDomain(std::string_view feature, const Json& settings, SettingsDomain domain);
 	/** Replaces appearance, retaining quality/local controls and legacy omitted Visuals flags. */
 	Json ReplaceAppearance(std::string_view feature, const Json& current, const Json& appearance);
+	/** Inherits omitted Visuals flags from matching profiles without changing explicit patch values or quality. */
+	Json InheritLegacyVisualsFlags(std::string_view feature, const Json& current, const Json& patch);
 	/** Keeps local/quality settings and appearance edits; mixed arrays remain atomic user values. */
 	Json PersonalSettings(std::string_view feature, const Json& current, const Json& baseline);
-	/** Recursive object overlay; arrays and mesh correction maps are complete authored values. */
+	/** Recursive object overlay; arrays and complete settings maps replace inherited values. */
 	void Overlay(Json& target, const Json& patch);
-	/** Returns only edits relative to a baseline, treating arrays as complete values. */
+	/** Returns baseline-relative edits, preserving complete arrays and settings maps. */
 	Json Difference(const Json& current, const Json& baseline);
 	/** Removes keys supplied by a patch, including overlapping nested objects. */
 	void RemoveCovered(Json& edits, const Json& patch);

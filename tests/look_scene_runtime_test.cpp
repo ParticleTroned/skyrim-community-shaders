@@ -426,37 +426,40 @@ void CheckPersonalAppearancePriority()
 	Use(nullptr);
 }
 
-void CheckMeshCorrectionRemoval()
+void CheckCompleteMapRemoval(const std::string& featureName, const Json& authored, const Json::json_pointer& mapPath, const std::string& removedKey)
 {
 	using namespace Presets;
 	using namespace Presets::LookSceneRuntime;
-	auto* feature = Feature::FindFeatureByShortName("AdaptiveBrightness");
-	const Json authored{ { "globalProfile", { { "grassPlacement", { { "modelOffsets", { { "grass/test.nif", 1.0 }, { "grass/other.nif", 2.0 } } } } } } } };
-	const Json::json_pointer mapPath("/globalProfile/grassPlacement/modelOffsets");
+	auto* feature = Feature::FindFeatureByShortName(featureName);
 	for (const bool clearAll : { false, true }) {
 		feature->settings = authored;
 		LookPack pack;
-		pack.scenes["TimeOfDay/Day"]["AdaptiveBrightness"] = authored;
-		pack.scenes["TimeOfDay/Day"]["AdaptiveBrightness"][mapPath]["grass/test.nif"] = 3.0;
+		pack.scenes["TimeOfDay/Day"][featureName] = authored;
+		pack.scenes["TimeOfDay/Day"][featureName][mapPath][removedKey] = 3.0;
 		Use(&pack);
 		++globals::state->frameCount;
 		Update();
-		Require(Controls("AdaptiveBrightness") && feature->settings[mapPath]["grass/test.nif"] == 3.0,
-			"Scene must own a mesh correction before its removal");
+		Require(Controls(featureName) && feature->settings[mapPath][removedKey] == 3.0,
+			"Scene must own a map entry before its removal");
 		auto edited = authored;
 		if (clearAll)
 			edited[mapPath].clear();
 		else
-			edited[mapPath].erase("grass/test.nif");
-		LookProfiles::Get().personal["AdaptiveBrightness"] = edited;
+			edited[mapPath].erase(removedKey);
+		LookProfiles::Get().personal[featureName] = edited;
 		feature->settings = edited;
-		UpdateBaseSettings("AdaptiveBrightness", edited);
+		UpdateBaseSettings(featureName, edited);
 		++globals::state->frameCount;
 		Update();
 		Require(Error().empty() && feature->settings == edited,
-			"Scenes must not restore removed mesh corrections, including an empty map");
+			"Scenes must not restore removed map entries, including an empty map");
 		Use(nullptr);
-		Require(feature->settings == edited, "Scene restoration must retain mesh correction removals");
+		Require(feature->settings == edited, "Scene restoration must retain map entry removals");
+		auto* scene = SceneSettingsManager::GetSingleton();
+		scene->savedExteriorSettings[featureName] = authored;
+		scene->UpdateBaseSettings(featureName, edited);
+		Require(scene->savedExteriorSettings.at(featureName) == edited, "Interior restoration must retain partial and complete map removals");
+		scene->savedExteriorSettings.clear();
 		LookProfiles::Get().personal = Json::object();
 	}
 }
@@ -541,7 +544,9 @@ try {
 	Require(feature->settings["MinDiffuseVisibility"] == .2f, "clearing place restores interior layer");
 	CheckPreparedFields();
 	CheckPersonalAppearancePriority();
-	CheckMeshCorrectionRemoval();
+	CheckCompleteMapRemoval("AdaptiveBrightness", { { "globalProfile", { { "grassPlacement", { { "modelOffsets", { { "grass/test.nif", 1.0 }, { "grass/other.nif", 2.0 } } } } } } } },
+		Json::json_pointer("/globalProfile/grassPlacement/modelOffsets"), "grass/test.nif");
+	CheckCompleteMapRemoval("SnowCover", { { "Global", { { "UVScale", 2.0 }, { "MinAngle", .2 }, { "MaxAngle", .8 } } } }, Json::json_pointer("/Global"), "UVScale");
 	CheckPreparationGates();
 	LookSceneApplyTests::Run();
 	CheckLocationSkyLighting();

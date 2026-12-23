@@ -216,8 +216,12 @@ void SceneSettingsManager::UpdateBaseSettings(const std::string& feature, const 
 {
 	if (auto base = savedExteriorSettings.find(feature); base != savedExteriorSettings.end())
 		for (auto& [key, value] : base->second.items())
-			if (const auto edit = edits.find(key); edit != edits.end())
-				Presets::Overlay(value, *edit);
+			if (const auto edit = edits.find(key); edit != edits.end()) {
+				if (Presets::IsCompleteSettingsMap(key))
+					value = *edit;
+				else
+					Presets::Overlay(value, *edit);
+			}
 }
 
 json SceneSettingsManager::SerializeLookEdits() const

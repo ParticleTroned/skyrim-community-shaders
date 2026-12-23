@@ -129,6 +129,26 @@ void TestEditableModlistProfiles(const std::filesystem::path& root)
 	Require(recipient.PrepareSave(saved, error), error.c_str());
 	const auto editedSave = saved;
 	Save(package / "SettingsUser.json", saved);
+	overlay.settings["BackgroundOpacity"] = .8;
+	Require(recipient.ImportModlist(package / "SettingsUser.json", "", error, false, true), error);
+	Require(overlay.settings == editedOverlay && globals::menu->settings == editedMenu && vr.settings == editedVR,
+		"Interface-only saved imports reconstruct inherited preferences alongside personal edits");
+	const auto interfaceCompanion = root / "InterfaceCompanion";
+	auto interfaceManifest = ReadProfileDocument(package / "Presets/Authored/Authored.json");
+	interfaceManifest["requiredFeatures"] = Json::array({ "UnavailableFeature" });
+	Save(interfaceCompanion / "Presets/Authored/preset.json", interfaceManifest);
+	auto interfaceSave = saved;
+	interfaceSave["Presets"]["csxProfiles"]["Authored"]["interfaceEdits"]["Menu"]["ToggleKey"] = 61;
+	Save(interfaceCompanion / "SettingsUser.json", interfaceSave);
+	overlay.settings["BackgroundOpacity"] = .8;
+	Require(recipient.ImportModlist(interfaceCompanion / "SettingsUser.json", "", error, false, true), error);
+	Require(overlay.settings == editedOverlay && globals::menu->settings == editedMenu && vr.settings == editedVR,
+		"Interface-only import uses companion preferences without visual assets and gives explicit settings precedence over profile edits");
+	const auto beforeInvalidInterface = snapshot();
+	interfaceManifest["csx"]["interface"]["Menu"]["ToggleKey"] = -1;
+	Save(interfaceCompanion / "Presets/Authored/preset.json", interfaceManifest);
+	Require(!recipient.ImportModlist(interfaceCompanion / "SettingsUser.json", "", error, false, true) && snapshot() == beforeInvalidInterface,
+		"Invalid companion interface values are rejected even when explicit saved values would cover them");
 	recipient.Load(defaults, saved);
 	Require(recipient.GetLoadError().empty() && globals::menu->settings == editedMenu && vr.settings == editedVR && overlay.settings == editedOverlay &&
 				feature->settings["MinDiffuseVisibility"] == .55 && !feature->IsPerformanceToggleEnabled(),

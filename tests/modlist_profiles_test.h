@@ -195,6 +195,59 @@ void TestModlistProfiles(const std::filesystem::path& root)
 	globals::menu->settings["Theme"]["TestColor"] = .8;
 	Require(profiles.ImportModlist(originalFile, "", error, false, true) && globals::menu->settings["Theme"]["TestColor"] == .8,
 		"A shortcut-only import preserves unsaved named-theme edits");
+	const auto isolatedFile = root / "IsolatedSettings/SettingsUser.json";
+	Save(isolatedFile.parent_path() / ModlistSettings::FileName, { { "format", "CSX.ModlistSettings" }, { "version", 1 },
+																	 { "visualProfile", "MissingVisuals" }, { "interface", { { "Menu", { { "GlobalScale", .25 } } } } } });
+	for (const auto* activeId : { "MissingVisuals", "" }) {
+		Json isolated{ { "Menu", { { "ToggleKey", 56 } } }, { "VR", { { "VRMenuScale", 1.25 } } },
+			{ "Skylighting", { { "MinDiffuseVisibility", .9 } } } };
+		SetLookSelection(isolated["Presets"], activeId, false);
+		Save(isolatedFile, isolated);
+		const auto currentVisuals = feature->settings;
+		const auto currentSelection = profiles.ActiveId();
+		globals::menu->settings["ToggleKey"] = 55;
+		globals::menu->settings["GlobalScale"] = -.25;
+		vr.settings["VRMenuScale"] = 1.0;
+		Require(profiles.ImportModlist(isolatedFile, "", error, false, true), error);
+		Require(globals::menu->settings["ToggleKey"] == 56 && globals::menu->settings["GlobalScale"] == .25 && vr.settings["VRMenuScale"] == 1.25 &&
+					feature->settings == currentVisuals && profiles.ActiveId() == currentSelection &&
+					ReadProfileDocument(isolatedFile) == isolated,
+			"Interface-only saved JSON imports need no Visuals baseline and preserve rendering, selection and source");
+		const auto currentMenu = globals::menu->settings;
+		const auto currentVR = vr.settings;
+		for (const bool includeInterface : { false, true })
+			Require(!profiles.ImportModlist(isolatedFile, "NoBaseline", error, true, includeInterface) &&
+						feature->settings == currentVisuals && profiles.ActiveId() == currentSelection &&
+						globals::menu->settings == currentMenu && vr.settings == currentVR,
+				"Visuals imports still require a baseline before changing either domain");
+		isolated["Menu"]["ToggleKey"] = -1;
+		Save(isolatedFile, isolated);
+		Require(!profiles.ImportModlist(isolatedFile, "", error, false, true) && globals::menu->settings == currentMenu && vr.settings == currentVR,
+			"Interface-only saved JSON imports still validate bindings before mutation");
+		isolated.erase("Menu");
+		isolated.erase("VR");
+		isolated["Presets"]["csxProfiles"][activeId]["interfaceEdits"] = { { "Menu", { { "ToggleKey", 57 } } } };
+		Save(isolatedFile, isolated);
+		Require(profiles.ImportModlist(isolatedFile, "", error, false, true) && globals::menu->settings["ToggleKey"] == 57 &&
+					feature->settings == currentVisuals && profiles.ActiveId() == currentSelection,
+			"Interface-only saved imports retain profile interface edits without a visual baseline");
+		const auto beforeInvalid = globals::menu->settings;
+		isolated["Presets"]["csxProfiles"][activeId]["interfaceEdits"]["Menu"]["ToggleKey"] = -1;
+		isolated["Menu"]["ToggleKey"] = 58;
+		Save(isolatedFile, isolated);
+		Require(!profiles.ImportModlist(isolatedFile, "", error, false, true) && globals::menu->settings == beforeInvalid && vr.settings == currentVR,
+			"Invalid saved interface edits cannot be hidden by valid explicit preferences");
+		isolated["Presets"]["csxProfiles"][activeId]["interfaceEdits"] = Json::object();
+		isolated["VR"]["VRMenuScale"] = 1.75;
+		Save(isolatedFile, isolated);
+		vr.throwNext = true;
+		Require(!profiles.ImportModlist(isolatedFile, "", error, false, true) && globals::menu->settings == beforeInvalid && vr.settings == currentVR,
+			"Failed interface-only application rolls back all changed preferences");
+		SetLookSelection(isolated["Presets"], "../Outside", false);
+		Save(isolatedFile, isolated);
+		Require(!profiles.ImportModlist(isolatedFile, "", error, false, true) && globals::menu->settings == beforeInvalid && vr.settings == currentVR,
+			"Saved profile identifiers are validated before looking for companion preferences");
+	}
 	const auto embeddedTheme = root / "EmbeddedTheme.json";
 	Save(embeddedTheme, Json{ { "Menu", { { "Theme", { { "TestColor", .7 } } } } } });
 	Require(profiles.ImportModlist(embeddedTheme, "", error, false, true) && globals::menu->settings["Theme"]["TestColor"] == .7 &&

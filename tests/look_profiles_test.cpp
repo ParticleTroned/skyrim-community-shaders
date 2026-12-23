@@ -356,8 +356,9 @@ try {
 		const auto changed = ReplaceAppearance("NeuralRendering", recipient, imported.baseline.at("NeuralRendering"));
 		Require(changed == settings, "neural coverage import preserves the rendering route and schema");
 		Save(root / pack.id / "InteriorOnly/NeuralRendering.json", appearance);
-		Require(!ReadLookPack(root, pack.id, schemas).IsCompatible(),
-			"Coverage presets cannot trigger neural configuration changes through scene layers");
+		const auto withScene = ReadLookPack(root, pack.id, schemas);
+		Require(withScene.IsCompatible() && !withScene.interior.contains("NeuralRendering") && !withScene.notices.empty(),
+			"NR scene settings are skipped without blocking the supported baseline");
 	}
 	{
 		const Json settings{ { "imageSpaceTint", { { "enabled", true }, { "amount", 0.5 }, { "color", { 0.5, 0.6, 0.4 } } } } };
@@ -609,8 +610,14 @@ try {
 	CheckWaterPagePersistence();
 	TestDetailedLightingModlistRoundTrip(root);
 	TestVisualsSerializationRoundTrip(root);
+	TestLegacyVisualsActivationImport(root);
+	TestNeuralProviderNormalization(root);
+	TestOptionalNeuralSettings(root / "NRAbsent", false);
+	TestOptionalNeuralSettings(root / "NRInstalled", true);
+	TestNeuralImportFailureIsolation(root / "NRFailures");
 	TestSerializedFeatureCoverage(root);
 	TestDynamicVisualSettings(root);
+	TestSnowOverrideLifecycle(root);
 	TestInterfaceFieldLifecycle(root);
 	TestEditableModlistProfiles(root);
 	TestModlistProfiles(root);

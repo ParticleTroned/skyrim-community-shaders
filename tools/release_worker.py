@@ -225,6 +225,22 @@ def captured_build_options(config: dict, builder, expected: dict | None = None) 
     return {"captured_inputs": captured}
 
 
+def captured_runtime_options(config: dict, builder, expected: dict | None = None) -> dict:
+    """Validate every selected inventory before any runtime starts compiling."""
+    expected = expected or {}
+    if "captureManifests" not in config:
+        options = captured_build_options(config, builder, expected.get("captureManifest"))
+        return {options["captured_inputs"]["runtime"]: options} if options else {}
+    result = {}
+    for runtime, path in config["captureManifests"].items():
+        options = captured_build_options({**config, "captureManifest": path}, builder,
+                                         expected.get("captureManifests", {}).get(runtime))
+        if options["captured_inputs"]["runtime"] != runtime:
+            raise ValueError("Captured manifest runtime differs from its selected runtime")
+        result[runtime] = options
+    return result
+
+
 def canonical_fomod(config: dict, selection: dict):
     """Reject unsupported installer selections before starting compilation."""
     fomod = load_module("release_fomod_validation", Path(config["repository"]) / "tools/build-fomod-package.py")
@@ -286,6 +302,10 @@ def immutable_inputs(config: dict) -> dict:
     if "captureManifest" in config:
         path = checked_path(Path(config["captureManifest"]))
         identity["captureManifest"] = {"path": str(path), "sha256": sha256_file(path)}
+    if "captureManifests" in config:
+        identity["captureManifests"] = {
+            runtime: {"path": str(checked_path(Path(path))), "sha256": sha256_file(Path(path))}
+            for runtime, path in config["captureManifests"].items()}
     additional = config.get("package", {}).get("additionalCaches", {})
     if additional:
         identity["additionalCaches"] = {
@@ -354,7 +374,7 @@ def worker_mode(config_path: Path, config: dict) -> int:
                 "version": config["pluginVersion"], "abi": abi, "selection": selection,
             }
             terrain_options = {}
-            captured_options = captured_build_options(config, builder, input_identity.get("captureManifest"))
+            captured_options = captured_runtime_options(config, builder, input_identity)
             if "terrainPrewarm" in config:
                 if not hasattr(builder, "terrain_shader_cache"):
                     raise ValueError("Frozen release builder does not support terrain prewarm inputs")
@@ -413,7 +433,7 @@ def worker_mode(config_path: Path, config: dict) -> int:
                     config_path=builder.configs_for(source)[runtime], plugin_version=config["pluginVersion"],
                     jobs=config["jobs"], fxc=config["fxc"], compiler=compiler, yaml=yaml,
                     write_manifest=write_manifest, distribution_profile=distribution,
-                    **runtime_build_options(selection, builder), **terrain_options, **captured_options)
+                    **runtime_build_options(selection, builder), **terrain_options, **captured_options.get(runtime, {}))
                 if file_inventory(stage) != file_inventory(snapshot):
                     raise ValueError("Build inputs changed before cache publication")
                 assert_inputs_unchanged(config, input_identity)
@@ -470,7 +490,7 @@ def main() -> int:
         config = validate_config(config)
         builder = canonical_modules(config)
         selection = build_selection(config, builder)
-        captured_build_options(config, builder)
+        captured_runtime_options(config, builder)
         canonical_fomod(config, selection)
         print(json.dumps(config))
         return 0

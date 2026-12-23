@@ -730,26 +730,32 @@ NeuralRenderingFeature& NeuralRenderingFeature::Instance()
 }
 void NeuralRenderingFeature::LoadSettings(nlohmann::json& object)
 {
-	Settings colour;
 	try {
-		if (object.contains("colour")) {
-			Keys(object, { "schemaVersion", "rendering", "colour" });
-			if (object.value("schemaVersion", 0) != 1)
-				throw std::invalid_argument("unsupported neural-rendering settings schema");
-			ReadSettings(object.at("colour"), colour, true);
-		} else {
-			ReadSettings(object, colour, true);
-		}
-		if (object.contains("rendering")) {
-			std::string error;
-			if (!globals::features::upscaling.ApplyNeuralRenderingConfiguration(NeuralRendering::PersistentRenderingSettings(object.at("rendering")), error))
-				throw std::invalid_argument(error);
-		}
-		if (!Registry::Instance().Configure(colour, {}))
-			throw std::runtime_error("colour configuration was not accepted");
+		LoadSettingsChecked(object);
 	} catch (const std::exception& error) {
 		logger::warn("[NeuralRendering] Invalid saved settings: {}", error.what());
 	}
+}
+void NeuralRenderingFeature::LoadSettingsChecked(const nlohmann::json& object)
+{
+	Settings colour;
+	if (object.contains("rendering") || object.contains("colour")) {
+		Keys(object, { "schemaVersion", "rendering", "colour" });
+		const auto schema = object.find("schemaVersion");
+		if (schema == object.end() || !schema->is_number_integer() || *schema != 1)
+			throw std::invalid_argument("unsupported neural-rendering settings schema");
+		if (object.contains("colour"))
+			ReadSettings(object.at("colour"), colour, true);
+	} else {
+		ReadSettings(object, colour, true);
+	}
+	if (object.contains("rendering")) {
+		std::string error;
+		if (!globals::features::upscaling.ApplyNeuralRenderingConfiguration(NeuralRendering::PersistentRenderingSettings(object.at("rendering")), error))
+			throw std::invalid_argument(error);
+	}
+	if (!Registry::Instance().Configure(colour, {}))
+		throw std::runtime_error("colour configuration was not accepted");
 }
 void NeuralRenderingFeature::SaveSettings(nlohmann::json& object)
 {

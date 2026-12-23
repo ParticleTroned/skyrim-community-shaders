@@ -555,7 +555,9 @@ public:
 	void SubmitOverlayFrame();
 	void SubmitCaptureIndicator(bool a_visible);
 	void HideOverlaysIfPresent();
+	/** @brief Reconcile desktop placement on its owner thread without waiting on other callers. */
 	void UpdateMenuDesktopWindowManagement(bool force = false);
+	/** @brief Restore desktop z-order when the owner can run; retain ownership otherwise. */
 	void ReleaseMenuDesktopWindowManagement();
 
 	/**
@@ -909,6 +911,9 @@ public:
 	bool GetGripPressed(bool isLeft, bool isRight) const;
 
 private:
+	std::atomic_flag desktopWindowManagementBusy{};
+	/** @brief Restore desktop state while holding desktopWindowManagementBusy. */
+	void ReleaseMenuDesktopWindowManagementImpl();
 	uint64_t loadingStatusDrawEpoch = 0;
 	std::atomic<uint64_t> loadingStatusTextureEpoch{ 0 };
 	void DrawComboRecordingContents();

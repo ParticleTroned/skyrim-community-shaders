@@ -989,9 +989,13 @@ namespace
 	};
 	struct RootVisibleHook
 	{
+		/** @brief VR must cull the grass root under the native child lock, which the generic NiNode slot runs before. */
+		static bool Supported() { return !REL::Module::IsVR(); }
 		static inline std::atomic<RE::NiNode*> root{ nullptr };
 		static void UpdateRoot()
 		{
+			if (!Supported())
+				return;
 			const auto* manager = RE::BGSGrassManager::GetSingleton();
 			root.store(manager ? manager->grassNode.get() : nullptr, std::memory_order_relaxed);
 		}
@@ -4808,8 +4812,12 @@ void GrassBucketRenderer::InstallHooks()
 	} else
 		logger::warn("Grass lazy native buffers unavailable (error {}); retaining eager allocation", nativeBufferHook.error);
 	REL::Relocation<uintptr_t> table{ RE::VTABLE_BSMultiStreamInstanceTriShape[0] };
-	REL::Relocation<uintptr_t> nodeTable{ RE::VTABLE_NiNode[0] };
-	RootVisibleHook::original = nodeTable.write_vfunc(REL::Relocate(0x34, 0x34, 0x35), RootVisibleHook::thunk);
+	if (RootVisibleHook::Supported()) {
+		REL::Relocation<uintptr_t> nodeTable{ RE::VTABLE_NiNode[0] };
+		RootVisibleHook::original = nodeTable.write_vfunc(REL::Relocate(0x34, 0x34, 0x35), RootVisibleHook::thunk);
+		logger::info("Grass root admission installed; per-shape visibility remains the fallback");
+	} else
+		logger::info("Grass root admission skipped on VR; per-shape visibility runs through the native grass root");
 	VisibleHook::original = table.write_vfunc(REL::Relocate(0x34, 0x34, 0x35), VisibleHook::thunk);
 	AddedGroupHook::original = table.write_vfunc(REL::Relocate(0x3C, 0x3C, 0x3D), AddedGroupHook::thunk);
 	RemovedGroupHook::original = table.write_vfunc(REL::Relocate(0x3D, 0x3D, 0x3E), RemovedGroupHook::thunk);

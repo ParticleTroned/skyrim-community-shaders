@@ -1,11 +1,28 @@
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <functional>
+#include <thread>
+#include <utility>
+
+namespace SKSE::stl
+{
+	template <class F>
+	struct scope_exit
+	{
+		F callback;
+		explicit scope_exit(F function) : callback(std::move(function)) {}
+		scope_exit(const scope_exit&) = delete;
+		~scope_exit() { callback(); }
+	};
+}
 
 struct Window
 {
 	bool valid = true, topmost = false, minimized = false;
 	int x = 10, y = 20, width = 800, height = 600;
+	unsigned long ownerThread = 1;
 };
 using HWND = Window*;
 using HMONITOR = int;
@@ -24,11 +41,21 @@ constexpr unsigned SWP_NOSIZE = 1, SWP_NOOWNERZORDER = 2, SWP_SHOWWINDOW = 4, SW
 constexpr int MONITOR_DEFAULTTONEAREST = 1, SW_RESTORE = 1, FALSE = 0;
 HWND gameWindow = &firstWindow, foregroundWindow = nullptr;
 unsigned positionCalls = 0, focusCalls = 0, moveCalls = 0, geometryReads = 0;
+unsigned windowHandleReads = 0;
 bool positioningSucceeds = true, focusSucceeds = true, geometryAvailable = true;
+std::function<void()> onPosition;
 RECT secondMonitorWorkArea{ 1920, 0, 4480, 1440 };
+using DWORD = unsigned long;
+thread_local DWORD callingThread = 1;
+DWORD GetWindowThreadProcessId(HWND window, DWORD*) { return window && window->valid ? window->ownerThread : 0; }
+DWORD GetCurrentThreadId() { return callingThread; }
 bool IsWindow(HWND window) { return window && window->valid; }
 bool IsWindowTopmost(HWND window) { return window->topmost; }
-HWND GetGameWindowHandle() { return gameWindow; }
+HWND GetGameWindowHandle()
+{
+	++windowHandleReads;
+	return gameWindow;
+}
 HWND GetForegroundWindow() { return foregroundWindow; }
 bool IsIconic(HWND window) { return window->minimized; }
 void ShowWindow(HWND window, int) { window->minimized = false; }
@@ -57,6 +84,8 @@ bool SetWindowPos(HWND window, HWND order, int x, int y, int, int, unsigned flag
 		window->x = x;
 		window->y = y;
 	}
+	if (auto callback = std::exchange(onPosition, {}))
+		callback();
 	return true;
 }
 void BringWindowToTop(HWND) { ++focusCalls; }
@@ -105,6 +134,8 @@ struct VR
 	double nextDesktopWindowManagementCheckSecs = 0;
 	void UpdateMenuDesktopWindowManagement(bool force = false);
 	void ReleaseMenuDesktopWindowManagement();
+	std::atomic_flag desktopWindowManagementBusy{};
+	void ReleaseMenuDesktopWindowManagementImpl();
 };
 #include "vr_menu_desktop_helpers_under_test.h"
 #include "vr_menu_desktop_management_under_test.h"
@@ -263,5 +294,110 @@ int main()
 	menu.UpdateMenuDesktopWindowManagement();
 	passed &= Check(!secondWindow.topmost && !menu.desktopWindowManagementApplied,
 		"final close restores the original baseline after a canceled restoration");
+
+	// Loading screens present from a thread that does not own the window while the owner waits on loading.
+	globals::menu->open = true;
+	secondWindow.x = 10;
+	secondWindow.minimized = true;
+	callingThread = 2;
+	auto beforeForeign = positionCalls;
+	const auto focusBeforeForeign = focusCalls;
+	Util::now += 10;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(positionCalls == beforeForeign && focusCalls == focusBeforeForeign && !menu.desktopWindowManagementApplied && secondWindow.minimized,
+		"a thread that does not own the window never restores, repositions or focuses it");
+	callingThread = 1;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(menu.desktopWindowManagementApplied && secondWindow.topmost && !secondWindow.minimized,
+		"the owning thread acquires management on its next frame");
+	callingThread = 2;
+	globals::menu->open = false;
+	beforeForeign = positionCalls;
+	menu.UpdateMenuDesktopWindowManagement();
+	passed &= Check(positionCalls == beforeForeign && menu.desktopWindowManagementApplied,
+		"a release requested off the owning thread is deferred and keeps ownership");
+	callingThread = 1;
+	menu.UpdateMenuDesktopWindowManagement();
+	passed &= Check(!secondWindow.topmost && !menu.desktopWindowManagementApplied,
+		"the owning thread completes a deferred release immediately without a failed-API retry delay");
+	Util::now += 1;
+	menu.ReleaseMenuDesktopWindowManagement();
+
+	// Each HWND has its own creator; the old owner must be able to finish a handoff.
+	globals::menu->open = true;
+	gameWindow = &firstWindow;
+	firstWindow.topmost = false;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	gameWindow = &secondWindow;
+	secondWindow.ownerThread = 2;
+	secondWindow.topmost = false;
+	callingThread = 2;
+	beforeForeign = positionCalls;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(positionCalls == beforeForeign && menu.desktopWindowManagedHandle == &firstWindow,
+		"a replacement owner cannot restore the old owner's window or discard its baseline");
+	callingThread = 1;
+	menu.UpdateMenuDesktopWindowManagement();
+	passed &= Check(!firstWindow.topmost && !menu.desktopWindowManagementApplied,
+		"the old owner restores its window even when the replacement belongs to another thread");
+	callingThread = 2;
+	menu.UpdateMenuDesktopWindowManagement();
+	passed &= Check(secondWindow.topmost && menu.desktopWindowManagedHandle == &secondWindow,
+		"the replacement owner acquires after the old owner finishes restoration");
+	menu.ReleaseMenuDesktopWindowManagement();
+	secondWindow.ownerThread = 1;
+	callingThread = 1;
+	Util::now += 1;
+	menu.ReleaseMenuDesktopWindowManagement();
+
+	// A release can overlap a synchronous positioning callback before acquisition is published.
+	secondWindow.topmost = true;
+	secondWindow.x = 10;
+	onPosition = [&] {
+		std::thread loading([&] {
+			callingThread = 2;
+			menu.ReleaseMenuDesktopWindowManagement();
+		});
+		loading.join();
+	};
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(menu.desktopWindowWasTopmost,
+		"an overlapping release cannot erase a native topmost baseline during acquisition");
+	menu.ReleaseMenuDesktopWindowManagement();
+	passed &= Check(secondWindow.topmost, "release preserves the baseline after an overlapping call");
+
+	secondWindow.topmost = true;
+	secondWindow.x = 10;
+	onPosition = [&] {
+		menu.ReleaseMenuDesktopWindowManagement();
+		menu.UpdateMenuDesktopWindowManagement(true);
+	};
+	const auto beforeReentry = positionCalls;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(menu.desktopWindowWasTopmost && positionCalls == beforeReentry + 1,
+		"synchronous window callbacks cannot reenter the acquisition transaction");
+	menu.ReleaseMenuDesktopWindowManagement();
+	passed &= Check(secondWindow.topmost, "release preserves the baseline after a reentrant callback");
+
+	secondWindow.topmost = false;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	positioningSucceeds = false;
+	menu.ReleaseMenuDesktopWindowManagement();
+	const auto retryDeadline = menu.nextDesktopWindowManagementCheckSecs;
+	Util::now += 0.25;
+	callingThread = 2;
+	menu.ReleaseMenuDesktopWindowManagement();
+	passed &= Check(menu.desktopWindowManagementReleasePending && menu.nextDesktopWindowManagementCheckSecs == retryDeadline,
+		"foreign calls preserve a real API failure's retry deadline");
+	callingThread = 1;
+	secondWindow.valid = false;
+	menu.ReleaseMenuDesktopWindowManagement();
+	passed &= Check(!menu.desktopWindowManagementApplied && !menu.desktopWindowManagedHandle,
+		"a destroyed window drops stale ownership even during an API failure's retry interval");
+	globals::menu->open = false;
+	const auto idleHandleReads = windowHandleReads;
+	for (int frame = 0; frame < 1000; ++frame)
+		menu.UpdateMenuDesktopWindowManagement();
+	passed &= Check(windowHandleReads == idleHandleReads, "inactive management does not query the swap-chain window every frame");
 	return passed ? 0 : 1;
 }

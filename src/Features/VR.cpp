@@ -299,6 +299,13 @@ namespace
 	constexpr double kDesktopWindowStableCheckIntervalSecs = 10.0;
 	constexpr double kDesktopWindowRetryIntervalSecs = 1.0;
 
+	/** @brief Whether the calling thread may reposition or focus the window without a cross-thread wait. */
+	bool CanManageWindowFromCurrentThread(HWND hwnd)
+	{
+		// Loading-screen presenters must not wait for window messages on the thread waiting for the load.
+		return GetWindowThreadProcessId(hwnd, nullptr) == GetCurrentThreadId();
+	}
+
 	bool CenterWindowOnCurrentMonitorTopmost(HWND hwnd, bool alreadyTopmost)
 	{
 		if (!hwnd || !IsWindow(hwnd)) {
@@ -3520,6 +3527,11 @@ void VR::HideOverlaysIfPresent()
 
 void VR::UpdateMenuDesktopWindowManagement(bool force)
 {
+	// Synchronous window messages can reenter; concurrent presenters must never wait for this state.
+	if (desktopWindowManagementBusy.test_and_set(std::memory_order_acquire))
+		return;
+	const SKSE::stl::scope_exit releaseState([this] { desktopWindowManagementBusy.clear(std::memory_order_release); });
+
 	const bool menuActive = globals::menu && globals::menu->IsMenuSessionOpen();
 	const bool wantsVROverlay = GetEffectiveMenuAttachMode() != AttachMode::None;
 	const bool shouldManage =
@@ -3529,23 +3541,27 @@ void VR::UpdateMenuDesktopWindowManagement(bool force)
 		wantsVROverlay;
 
 	if (!shouldManage) {
-		ReleaseMenuDesktopWindowManagement();
+		ReleaseMenuDesktopWindowManagementImpl();
 		return;
 	}
 
 	HWND hwnd = GetGameWindowHandle();
-	if (!hwnd || !IsWindow(hwnd)) {
-		ReleaseMenuDesktopWindowManagement();
-		return;
-	}
-
 	const bool windowChanged = desktopWindowManagedHandle != hwnd;
 	if (windowChanged) {
-		ReleaseMenuDesktopWindowManagement();
+		// Let the old owner restore its window before checking the replacement's thread affinity.
+		ReleaseMenuDesktopWindowManagementImpl();
 		if (desktopWindowManagementApplied)
 			return;
-		desktopWindowManagedHandle = hwnd;
 	}
+	if (!hwnd || !IsWindow(hwnd)) {
+		ReleaseMenuDesktopWindowManagementImpl();
+		return;
+	}
+	if (!CanManageWindowFromCurrentThread(hwnd))
+		return;
+
+	if (windowChanged)
+		desktopWindowManagedHandle = hwnd;
 	desktopWindowManagementReleasePending = false;
 
 	const double nowSecs = Util::GetNowSecs();
@@ -3581,16 +3597,26 @@ void VR::UpdateMenuDesktopWindowManagement(bool force)
 
 void VR::ReleaseMenuDesktopWindowManagement()
 {
+	if (desktopWindowManagementBusy.test_and_set(std::memory_order_acquire))
+		return;
+	const SKSE::stl::scope_exit releaseState([this] { desktopWindowManagementBusy.clear(std::memory_order_release); });
+	ReleaseMenuDesktopWindowManagementImpl();
+}
+
+void VR::ReleaseMenuDesktopWindowManagementImpl()
+{
 	if (!desktopWindowManagementApplied) {
 		ResetDesktopWindowManagementState(*this);
 		return;
 	}
-	const double nowSecs = Util::GetNowSecs();
-	if (desktopWindowManagementReleasePending && nowSecs < nextDesktopWindowManagementCheckSecs)
-		return;
-
 	HWND hwnd = desktopWindowManagedHandle ? desktopWindowManagedHandle : GetGameWindowHandle();
 	if (hwnd && IsWindow(hwnd)) {
+		// Off-owner deferral is not a failed API call and must not postpone the owner's next attempt.
+		if (!CanManageWindowFromCurrentThread(hwnd))
+			return;
+		const double nowSecs = Util::GetNowSecs();
+		if (desktopWindowManagementReleasePending && nowSecs < nextDesktopWindowManagementCheckSecs)
+			return;
 		if (!desktopWindowWasTopmost) {
 			if (!SetWindowPos(
 					hwnd,

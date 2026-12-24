@@ -1,25 +1,19 @@
 #include "Features/Upscaling/NeuralRendering/ColorPolicy.h"
 #include "Features/Upscaling/NeuralRendering/ConfigurationSerialization.h"
+#include "upscaling_settings_fixture.h"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <nlohmann/json.hpp>
+#include <source_location>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 
-namespace logger
-{
-	inline unsigned warnings = 0;
-	template <class... Args>
-	void warn(std::string_view, Args&&...)
-	{
-		++warnings;
-	}
-}
 namespace NeuralRendering::Color
 {
 	struct Registry
@@ -43,10 +37,9 @@ namespace NeuralRendering::Color
 }
 namespace globals::features
 {
-	struct Upscaling
+	struct RenderingBackend
 	{
 		nlohmann::json rendering = { { "neuralRenderingMode", 1 } };
-		nlohmann::json normalizedValues = nlohmann::json::object();
 		NeuralRendering::TuningLimits limits;
 		unsigned resets = 0, applies = 0;
 		bool accept = true;
@@ -58,10 +51,16 @@ namespace globals::features
 				error = "retirement failed";
 				return false;
 			}
-			auto normalized = value;
-			normalized.update(normalizedValues);
+			auto merged = rendering;
+			merged.update(value);
+			auto candidate = merged.get<Upscaling::Settings>();
+			limits.Sanitize(candidate);
+			const nlohmann::json normalized = candidate;
 			NeuralRendering::ValidateRenderingSettingsNormalization(value, normalized, limits);
-			rendering.update(normalized);
+			// Keep omitted fields observable without injecting the parser's defaults.
+			for (auto& [name, field] : merged.items())
+				field = normalized.at(name);
+			rendering = std::move(merged);
 			return true;
 		}
 		bool ResetNeuralRenderingConfiguration()
@@ -81,34 +80,20 @@ struct NeuralRenderingFeature
 
 #include "neural_feature_settings_under_test.h"
 
-struct IndependentSettings
-{
-	unsigned qualityMode = 0;
-	bool neuralRenderingEnabled = false;
-	float neuralRenderingIntensity = 1.75f;
-	unsigned neuralCharacterDebugView = 0;
-	unsigned neuralCharacterMaskTestMode = 0;
-	bool neuralCharacterCurrentContextEnabled = false;
-	bool neuralCharacterGpuMaskSupportEnabled = false;
-	unsigned neuralRenderingModelResolutionPercent = 90;
-	bool neuralRenderingGuidedReconstruction = true;
-	unsigned neuralRenderingPeripheralCompressionPercent = 100;
-	unsigned neuralRenderingFaceDetailProtectionPercent = 0;
-	bool neuralRenderingPauseInCombat = true;
-	bool neuralRenderingPressureResolutionEnabled = true;
-	unsigned neuralRenderingCentralAreaPercent = 100, neuralRenderingCentralFeatherPixels = 64;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-	NeuralRendering::ReconstructionTuning neuralReconstructionTuning{};
-#endif
-};
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(IndependentSettings, qualityMode, neuralRenderingEnabled, neuralRenderingIntensity, neuralRenderingModelResolutionPercent, neuralRenderingGuidedReconstruction, neuralRenderingPeripheralCompressionPercent, neuralRenderingFaceDetailProtectionPercent, neuralRenderingPauseInCombat, neuralRenderingPressureResolutionEnabled, neuralRenderingCentralAreaPercent, neuralRenderingCentralFeatherPixels)
-
 void TestSettingsEnvelopes(const auto& require)
 {
 	using Json = nlohmann::json;
 	NeuralRenderingFeature feature;
 	auto& backend = globals::features::upscaling;
 	auto& colour = NeuralRendering::Color::Registry::Instance();
+	backend = {};
+	colour = {};
+	const auto load = [&](Json& document, bool checked) {
+		if (checked)
+			feature.LoadSettingsChecked(document);
+		else
+			feature.LoadSettings(document);
+	};
 
 	Json renderingOnly = { { "schemaVersion", 1 }, { "rendering", { { "neuralRenderingEnabled", true }, { "neuralRenderingMode", 2 },
 																	  { "neuralRenderingIntensity", 1.0 }, { "neuralRenderingLocalTone", 1.25 },
@@ -118,10 +103,7 @@ void TestSettingsEnvelopes(const auto& require)
 		backend.rendering = Json::object();
 		colour.state.settings.detailStrength = 1.5f;
 		const auto warnings = logger::warnings;
-		if (checked)
-			feature.LoadSettingsChecked(renderingOnly);
-		else
-			feature.LoadSettings(renderingOnly);
+		load(renderingOnly, checked);
 		require(logger::warnings == warnings && backend.rendering == renderingOnly.at("rendering"));
 		require(colour.Snapshot().settings == NeuralRendering::Color::Settings{});
 		Json roundTrip;
@@ -131,6 +113,35 @@ void TestSettingsEnvelopes(const auto& require)
 		feature.LoadSettingsChecked(roundTrip);
 		require(backend.rendering == renderingOnly.at("rendering"));
 	}
+
+	const Json legacy = { { "schemaVersion", 1 },
+		{ "rendering", { { "neuralRenderingStyle", 3 }, { "neuralRenderingIntensity", 0.75 }, { "neuralRenderingPauseInCombat", false } } },
+		{ "colour", { { "detailStrength", 1.25 }, { "lightingPreservation", 0.375 } } } };
+	auto expectedRendering = legacy.at("rendering");
+	expectedRendering.at("neuralRenderingStyle") = 2u;
+	for (const bool checked : { false, true }) {
+		backend.rendering = Json::object();
+		colour.state = {};
+		const auto warnings = logger::warnings;
+		// JSON text produces unsigned positive integers, while an in-memory patch can supply signed ones.
+		auto document = checked ? legacy : Json::parse(legacy.dump());
+		load(document, checked);
+		require(document == legacy && logger::warnings == warnings);
+		require(backend.rendering == expectedRendering);
+		require(colour.Snapshot().settings.detailStrength == 1.25f && colour.Snapshot().settings.lightingPreservation == 0.375f);
+
+		Json saved;
+		feature.SaveSettings(saved);
+		require(saved.at("rendering") == expectedRendering && saved.at("rendering").at("neuralRenderingStyle").is_number_integer());
+		require(saved.at("colour").at("detailStrength") == 1.25 && saved.at("colour").at("lightingPreservation") == 0.375);
+		backend.rendering = Json::object();
+		colour.state = {};
+		feature.LoadSettingsChecked(Json::parse(saved.dump()));
+		Json resaved;
+		feature.SaveSettings(resaved);
+		require(resaved == saved && logger::warnings == warnings);
+	}
+
 	Json malformedEnvelopes = Json::array();
 	malformedEnvelopes.push_back(renderingOnly);
 	malformedEnvelopes.back().erase("schemaVersion");
@@ -161,10 +172,7 @@ void TestSettingsEnvelopes(const auto& require)
 			const auto applies = backend.applies, changes = colour.changes, resets = backend.resets, warnings = logger::warnings;
 			bool rejected = false;
 			try {
-				if (checked)
-					feature.LoadSettingsChecked(document);
-				else
-					feature.LoadSettings(document);
+				load(document, checked);
 			} catch (const std::exception& failure) {
 				rejected = true;
 				require(expectedError.empty() || failure.what() == expectedError);
@@ -177,8 +185,17 @@ void TestSettingsEnvelopes(const auto& require)
 	};
 	for (const auto& malformed : malformedEnvelopes)
 		rejectWithoutMutation(malformed, false);
+	backend.rendering = { { "neuralRenderingStyle", 0u }, { "neuralRenderingIntensity", 0.5 } };
 	colour.state.settings.detailStrength = 1.5f;
 	colour.state.experiments.captureFrameEvidence = true;
+	for (const auto& style : { Json(4), Json(3.0), Json(0x100000003ULL) }) {
+		auto invalid = legacy;
+		invalid.at("rendering").at("neuralRenderingStyle") = style;
+		rejectWithoutMutation(invalid, true);
+	}
+	auto invalidTuning = legacy;
+	invalidTuning.at("rendering").at("neuralRenderingIntensity") = 2.5;
+	rejectWithoutMutation(invalidTuning, true);
 	backend.accept = false;
 	rejectWithoutMutation(renderingOnly, true, "retirement failed");
 	backend.accept = true;
@@ -193,11 +210,11 @@ void TestSettingsEnvelopes(const auto& require)
 int main()
 {
 	using Json = nlohmann::json;
-	const auto require = [](bool value) {
+	const auto require = [](bool value, std::source_location location = std::source_location::current()) {
 		if (!value)
-			throw std::runtime_error("Neural Rendering feature settings invariant");
+			throw std::runtime_error(std::format("Neural Rendering feature settings invariant at line {}", location.line()));
 	};
-	const auto defaults = NeuralRendering::RenderingSettings(Json(IndependentSettings{}));
+	const auto defaults = NeuralRendering::RenderingSettings(Upscaling::Settings{});
 	require(defaults.at("neuralRenderingGuidedReconstruction") == true);
 	require(defaults.at("neuralRenderingPeripheralCompressionPercent") == 100);
 	require(defaults.at("neuralRenderingPauseInCombat") == true);
@@ -344,16 +361,24 @@ int main()
 			require(backend.rendering.at("neuralRenderingBatchedStereo") == optimized);
 	}
 
-	IndependentSettings live{ 2, true, 1.75f, 2, 1 };
+	Upscaling::Settings live;
+	live.qualityMode = 2;
+	live.neuralRenderingEnabled = true;
+	live.neuralRenderingStyle = 2u;
+	live.neuralCharacterDebugView = 2;
+	live.neuralCharacterMaskTestMode = 1;
 	live.neuralRenderingModelResolutionPercent = 67;
 	live.neuralRenderingGuidedReconstruction = true;
 	live.neuralRenderingPressureResolutionEnabled = true;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	live.neuralReconstructionTuning = { .shadowTransferPercent = 50, .footprintSubdivisions = 4, .perChannelClamping = false, .depthSampleMotion = false };
 #endif
-	IndependentSettings upscalerEdit{ 4, false, 0.0f, 0, 0 };
+	Upscaling::Settings upscalerEdit;
+	upscalerEdit.qualityMode = 4;
+	upscalerEdit.neuralRenderingIntensity = 0.0f;
 	NeuralRendering::CopyRenderingSettings(upscalerEdit, live);
 	require(upscalerEdit.qualityMode == 4 && upscalerEdit.neuralRenderingEnabled);
+	require(upscalerEdit.neuralRenderingStyle == live.neuralRenderingStyle);
 	require(upscalerEdit.neuralRenderingIntensity == live.neuralRenderingIntensity);
 	require(upscalerEdit.neuralRenderingModelResolutionPercent == 67);
 	require(upscalerEdit.neuralRenderingPressureResolutionEnabled && upscalerEdit.neuralRenderingGuidedReconstruction);
@@ -391,8 +416,6 @@ int main()
 				colour.Snapshot().settings.lightingPreservation == 0.37f);
 	}
 	backend.limits = NeuralRendering::GetTuningLimitsForVersion(310, 9);
-	backend.normalizedValues = { { "neuralRenderingIntensity", 1.f }, { "neuralRenderingLocalStructure", 1.f },
-		{ "neuralRenderingSkinStructure", 1.f } };
 	Json authored{ { "schemaVersion", 1 }, { "colour", { { "mode", "managed" } } },
 		{ "rendering", { { "neuralRenderingIntensity", 1.75f }, { "neuralRenderingLocalTone", 1.25f },
 						   { "neuralRenderingLocalStructure", 1.5f }, { "neuralRenderingSkinStructure", 1.3f } } } };
@@ -418,5 +441,8 @@ int main()
 	}
 	require(rejected && backend.rendering["neuralRenderingIntensity"] == 1.f);
 
-	TestSettingsEnvelopes(require);
+	for (const bool vr : { false, true }) {
+		REL::Module::vr = vr;
+		TestSettingsEnvelopes(require);
+	}
 }

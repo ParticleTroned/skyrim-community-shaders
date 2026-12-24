@@ -1,6 +1,7 @@
 if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_DIRECTORY are required")
 endif()
+include("${CMAKE_CURRENT_LIST_DIR}/extract_upscaling_settings_serialization.cmake")
 file(READ "${PROJECT_ROOT}/src/Features/NeuralRenderingFeature.cpp" source)
 function(extract start_marker end_marker output)
     string(FIND "${source}" "${start_marker}" start)

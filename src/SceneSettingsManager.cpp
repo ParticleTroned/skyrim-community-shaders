@@ -11,6 +11,7 @@
 #include "Utils/FileSystem.h"
 #include "Utils/Game.h"
 #include "Utils/StringUtils.h"
+#include "Utils/VRMapGrass.h"
 
 #include <algorithm>
 #include <array>
@@ -565,6 +566,9 @@ RE::BSEventNotifyControl SceneSettingsManager::MenuOpenCloseEventHandler::Proces
 	const RE::MenuOpenCloseEvent* a_event,
 	RE::BSTEventSource<RE::MenuOpenCloseEvent>*)
 {
+	if (globals::game::isVR && a_event && a_event->menuName == RE::MapMenu::MENU_NAME)
+		VRMapGrass::OnMenuEvent(a_event->opening);
+
 	if (a_event && a_event->menuName == RE::LoadingMenu::MENU_NAME && !a_event->opening) {
 		// Defer cell transition to next frame ? cell data isn't available yet
 		// when this event fires. Same pattern as Skylighting::queuedResetSkylighting.

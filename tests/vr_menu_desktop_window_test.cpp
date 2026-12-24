@@ -350,6 +350,25 @@ int main()
 	Util::now += 1;
 	menu.ReleaseMenuDesktopWindowManagement();
 
+	firstWindow.topmost = true;
+	gameWindow = &firstWindow;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(menu.desktopWindowWasTopmost, "handoff retains the old window's native topmost baseline");
+	gameWindow = &secondWindow;
+	secondWindow.ownerThread = 2;
+	secondWindow.topmost = false;
+	callingThread = 2;
+	beforeForeign = positionCalls;
+	menu.UpdateMenuDesktopWindowManagement(true);
+	passed &= Check(firstWindow.topmost && secondWindow.topmost && menu.desktopWindowManagedHandle == &secondWindow &&
+						menu.desktopWindowManagementApplied && !menu.desktopWindowWasTopmost && positionCalls == beforeForeign + 1,
+		"a replacement owner immediately acquires when the old topmost window needs no restoration");
+	menu.ReleaseMenuDesktopWindowManagement();
+	passed &= Check(firstWindow.topmost && !secondWindow.topmost && !menu.desktopWindowManagementApplied,
+		"handoff preserves the old topmost window and restores the replacement's own baseline");
+	secondWindow.ownerThread = 1;
+	callingThread = 1;
+
 	// A release can overlap a synchronous positioning callback before acquisition is published.
 	secondWindow.topmost = true;
 	secondWindow.x = 10;

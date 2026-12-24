@@ -3611,13 +3611,13 @@ void VR::ReleaseMenuDesktopWindowManagementImpl()
 	}
 	HWND hwnd = desktopWindowManagedHandle ? desktopWindowManagedHandle : GetGameWindowHandle();
 	if (hwnd && IsWindow(hwnd)) {
-		// Off-owner deferral is not a failed API call and must not postpone the owner's next attempt.
-		if (!CanManageWindowFromCurrentThread(hwnd))
-			return;
-		const double nowSecs = Util::GetNowSecs();
-		if (desktopWindowManagementReleasePending && nowSecs < nextDesktopWindowManagementCheckSecs)
-			return;
 		if (!desktopWindowWasTopmost) {
+			// Off-owner deferral is not a failed API call and must not postpone the owner's next attempt.
+			if (!CanManageWindowFromCurrentThread(hwnd))
+				return;
+			const double nowSecs = Util::GetNowSecs();
+			if (desktopWindowManagementReleasePending && nowSecs < nextDesktopWindowManagementCheckSecs)
+				return;
 			if (!SetWindowPos(
 					hwnd,
 					HWND_NOTOPMOST,

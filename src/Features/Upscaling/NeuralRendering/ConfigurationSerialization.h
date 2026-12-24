@@ -4,6 +4,7 @@
 #include "DevelopmentDiagnostics.h"
 #include "GuidedReconstructionPolicy.h"
 #include "PeripheralCompressionPolicy.h"
+#include "Style.h"
 #include "TuningLimits.h"
 
 #include <algorithm>
@@ -173,6 +174,9 @@ namespace NeuralRendering
 			if (name == "neuralRenderingInsertionPoint" && (value == 0u || value == 1u))
 				continue;
 			if (name == "neuralRenderingMode" && ParseBoundedInteger(value, 1u, 1u) && normalized.at(name) == 0u)
+				continue;
+			// Settings saved before the three-style set can hold style 3; the parser maps it to Cinematic.
+			if (name == "neuralRenderingStyle" && ParseBoundedInteger(value, 3u, 3u) && normalized.at(name) == kMaximumStyle)
 				continue;
 			if ((name == "neuralRenderingFovOnly" || name == "neuralRenderingRenderscaleFov") && value.is_boolean())
 				continue;

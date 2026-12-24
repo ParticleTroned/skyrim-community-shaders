@@ -239,6 +239,19 @@ int main()
 		}
 		require(!accepted);
 	}
+	NeuralRendering::ValidateRenderingSettingsNormalization(
+		{ { "neuralRenderingStyle", 3 } }, { { "neuralRenderingStyle", NeuralRendering::kMaximumStyle } });
+	for (const auto& [style, normalized] : { std::pair{ Json(3), Json(1) }, std::pair{ Json(4), Json(2) },
+			 std::pair{ Json(-1), Json(2) }, std::pair{ Json(2.5), Json(2) }, std::pair{ Json(3.0), Json(2) },
+			 std::pair{ Json(true), Json(2) }, std::pair{ Json("3"), Json(2) } }) {
+		bool accepted = false;
+		try {
+			NeuralRendering::ValidateRenderingSettingsNormalization({ { "neuralRenderingStyle", style } }, { { "neuralRenderingStyle", normalized } });
+			accepted = true;
+		} catch (const std::invalid_argument&) {
+		}
+		require(!accepted);
+	}
 	bool tuningRejected = false;
 	try {
 		NeuralRendering::ValidateRenderingSettingsNormalization(

@@ -3914,18 +3914,28 @@ private:
 	uint32_t submitStageVendorAdmissionEyeMask = 0;
 	VRRenderScaleHotPresentationContract submitStageHotPresentationContract{};
 	uint64_t submitStageVendorRelatchDeferredEpoch = 0;
+	struct VendorPresentation
+	{
+		bool usedDLSSSharpening = false;
+		bool usedMenuFinalComposite = false;
+		uint64_t menuLayerGeneration = 0;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		VRRenderScaleBackendKind vendorBackend = VRRenderScaleBackendKind::None;
+		uint32_t vendorDispatchFrame = 0;
+		uint64_t vendorDispatchSerial = 0;
+		bool vendorRuntimeFallback = false;
+#endif
+	};
 	struct SubmitStageVendorEyeState
 	{
 		bool ready = false;
+		VendorPresentation presentation{};
 		VRSubmitInputFreshnessPolicy::ProducerProof inputProof{};
 		VRSubmitInputReusePolicy::CurrentEyeIdentity currentEyeIdentity{};
 		bool usedFoveatedVendorPath = false;
 		float foveatedBlendFalloff = 1.0f;
-		bool usedDLSSSharpening = false;
-		bool usedMenuFinalComposite = false;
 		bool temporalAdmissionAdmitted = false;
 		bool retainedWorldFrame = false;
-		uint64_t menuLayerGeneration = 0;
 		uint64_t compositorCycle = 0;
 		uint64_t neuralSettingsKey = 0;
 		uint32_t frame = std::numeric_limits<uint32_t>::max();
@@ -3946,12 +3956,6 @@ private:
 		uint32_t depthHeight = 0;
 		uint32_t depthOffsetX = 0;
 		uint32_t depthOffsetY = 0;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		VRRenderScaleBackendKind vendorBackend = VRRenderScaleBackendKind::None;
-		uint32_t vendorDispatchFrame = 0;
-		uint64_t vendorDispatchSerial = 0;
-		bool vendorRuntimeFallback = false;
-#endif
 	};
 	struct SubmitStageFoveatedCenterState
 	{
@@ -4134,10 +4138,9 @@ private:
 		void DiscardEyes() { eyes_ = {}; }
 		void DiscardEye(uint32_t eye) { eyes_[eye] = {}; }
 		[[nodiscard]] const SubmitStageVendorEyeState& Eye(uint32_t eye) const { return eyes_[eye]; }
-		void Publish(uint32_t eye, auto&& stamp)
-		{
-			stamp(eyes_[eye]);
-		}
+		struct Publication;
+		void Publish(uint32_t eye, const Publication& input, const VendorPresentation& presentation);
+		void ReplayFullEye(uint32_t eye, const SubmitStageVendorEyeState& source, const VendorPresentation& presentation);
 
 	private:
 		uint32_t frame_ = std::numeric_limits<uint32_t>::max();

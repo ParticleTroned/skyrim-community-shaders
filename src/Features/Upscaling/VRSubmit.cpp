@@ -327,6 +327,70 @@ namespace UpscalingDetail
 	}
 }
 
+// These views are borrowed only while publishing a completed vendor output.
+struct Upscaling::PairedSubmit::Publication
+{
+	const VRSubmitSourceRegion& region;
+	const VRSubmitInputFreshnessPolicy::ProducerProof& proof;
+	const NeuralRendering::TemporalAdmissionResult& admission;
+	const VRSubmitColorContract::Contract& color;
+	uint32_t frame;
+	uint64_t cycle;
+	uint32_t generation;
+	UpscaleMethod method;
+	uint64_t neuralSettingsKey;
+	uint32_t inputWidth;
+	uint32_t inputHeight;
+	uint32_t outputWidth;
+	uint32_t outputHeight;
+	bool foveated;
+	const VRSubmitInputReusePolicy::CurrentEyeIdentity* identity = nullptr;
+	std::optional<float> blendFalloff;
+};
+
+void Upscaling::PairedSubmit::Publish(uint32_t eye, const Publication& input, const VendorPresentation& presentation)
+{
+	auto& eyeState = eyes_[eye];
+	eyeState.inputProof = input.proof;
+	eyeState.currentEyeIdentity = input.identity ? *input.identity : VRSubmitInputReusePolicy::CurrentEyeIdentity{};
+	eyeState.colorContract = input.color;
+	eyeState.temporalAdmissionAdmitted = input.admission.admitted;
+	eyeState.retainedWorldFrame = input.admission.retainedWorldFrame;
+	eyeState.sourceWorldFrame = input.admission.sourceWorldFrame;
+	eyeState.frame = input.frame;
+	eyeState.compositorCycle = input.cycle;
+	eyeState.generation = input.generation;
+	eyeState.method = static_cast<uint32_t>(input.method);
+	eyeState.neuralSettingsKey = input.neuralSettingsKey;
+	eyeState.usedFoveatedVendorPath = input.foveated;
+	if (input.blendFalloff)
+		eyeState.foveatedBlendFalloff = *input.blendFalloff;
+	eyeState.presentation = presentation;
+	eyeState.inputWidth = input.inputWidth;
+	eyeState.inputHeight = input.inputHeight;
+	eyeState.outputWidth = input.outputWidth;
+	eyeState.outputHeight = input.outputHeight;
+	const auto& region = input.region;
+	eyeState.sourceSubresource = region.subresource;
+	eyeState.sourceBoxLeft = region.box.left;
+	eyeState.sourceBoxTop = region.box.top;
+	eyeState.sourceBoxRight = region.box.right;
+	eyeState.sourceBoxBottom = region.box.bottom;
+	eyeState.depthWidth = region.depthWidth;
+	eyeState.depthHeight = region.depthHeight;
+	eyeState.depthOffsetX = region.depthOffsetX;
+	eyeState.depthOffsetY = region.depthOffsetY;
+	eyeState.ready = true;
+}
+
+void Upscaling::PairedSubmit::ReplayFullEye(uint32_t eye, const SubmitStageVendorEyeState& source, const VendorPresentation& presentation)
+{
+	auto& replay = eyes_[eye];
+	replay = source;
+	replay.usedFoveatedVendorPath = false;
+	replay.presentation = presentation;
+}
+
 bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCycleToken, const VRSubmitInputFreshnessPolicy::SubmitBoundaryIdentity& a_submitBoundaryIdentity, bool a_vendorResumeCooldownAtCycleStart, const vr::Texture_t* a_inputTexture, const vr::VRTextureBounds_t* a_inputBounds,
 	vr::Texture_t& a_outputTexture, vr::VRTextureBounds_t& a_outputBounds, VRRenderScalePresentationObservation& a_presentationObservation)
 {
@@ -874,19 +938,19 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 	const SubmitStageRuntimeFSRStereoState* submitStageFSRBatch = nullptr;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	const auto captureSubmitStageVendorDispatchEvidence =
-		[&](SubmitStageVendorEyeState& a_eyeState) {
-			a_eyeState.vendorBackend = VRRenderScaleBackendKind::None;
-			a_eyeState.vendorDispatchFrame = 0;
-			a_eyeState.vendorDispatchSerial = 0;
-			a_eyeState.vendorRuntimeFallback = false;
+		[&](VendorPresentation& output) {
+			output.vendorBackend = VRRenderScaleBackendKind::None;
+			output.vendorDispatchFrame = 0;
+			output.vendorDispatchSerial = 0;
+			output.vendorRuntimeFallback = false;
 			if (upscaleMethod == UpscaleMethod::kDLSS) {
 				if (!streamline.IsDLSSRuntimeReady() ||
 					!streamline.HasCompleteVRDLSSViewportResources()) {
 					return;
 				}
-				a_eyeState.vendorBackend = VRRenderScaleBackendKind::DLSS;
+				output.vendorBackend = VRRenderScaleBackendKind::DLSS;
 				const auto* temporalSnapshot = GetSubmitTemporalSnapshotForDispatch();
-				a_eyeState.vendorDispatchFrame = std::max(temporalSnapshot ? temporalSnapshot->key.frame : currentFrame, 1u);
+				output.vendorDispatchFrame = std::max(temporalSnapshot ? temporalSnapshot->key.frame : currentFrame, 1u);
 				return;
 			}
 			if (upscaleMethod != UpscaleMethod::kFSR)
@@ -903,33 +967,33 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				return;
 			}
 
-			a_eyeState.vendorBackend = backend;
-			a_eyeState.vendorDispatchFrame = dispatch.frame;
-			a_eyeState.vendorDispatchSerial = dispatch.serial;
-			a_eyeState.vendorRuntimeFallback =
+			output.vendorBackend = backend;
+			output.vendorDispatchFrame = dispatch.frame;
+			output.vendorDispatchSerial = dispatch.serial;
+			output.vendorRuntimeFallback =
 				dispatch.path ==
 				FidelityFX::RuntimeUpscalerFramePath::kHostFsr31Fallback;
 		};
 	const auto applySubmitStageVendorDispatchEvidence =
-		[&](const SubmitStageVendorEyeState& a_eyeState) {
+		[&](const VendorPresentation& output) {
 			a_presentationObservation.vendorBackend = VRRenderScaleBackendKind::None;
 			a_presentationObservation.vendorDispatchFrame = 0;
 			a_presentationObservation.vendorDispatchSerial = 0;
 			a_presentationObservation.vendorRuntimeFallback = false;
-			if (a_eyeState.vendorBackend == VRRenderScaleBackendKind::DLSS) {
+			if (output.vendorBackend == VRRenderScaleBackendKind::DLSS) {
 				if (!streamline.IsDLSSRuntimeReady() ||
 					!streamline.HasCompleteVRDLSSViewportResources()) {
 					return;
 				}
 			} else if (upscaleMethod == UpscaleMethod::kFSR) {
 				const auto dispatchPath =
-					a_eyeState.vendorRuntimeFallback ?
+					output.vendorRuntimeFallback ?
 						FidelityFX::RuntimeUpscalerFramePath::kHostFsr31Fallback :
-					a_eyeState.vendorBackend == VRRenderScaleBackendKind::FSR4Runtime ?
+					output.vendorBackend == VRRenderScaleBackendKind::FSR4Runtime ?
 						FidelityFX::RuntimeUpscalerFramePath::kRuntimeFsr4 :
-					a_eyeState.vendorBackend == VRRenderScaleBackendKind::FSRRuntime ?
+					output.vendorBackend == VRRenderScaleBackendKind::FSRRuntime ?
 						FidelityFX::RuntimeUpscalerFramePath::kRuntimeFsr31 :
-					a_eyeState.vendorBackend == VRRenderScaleBackendKind::FSRHost ?
+					output.vendorBackend == VRRenderScaleBackendKind::FSRHost ?
 						FidelityFX::RuntimeUpscalerFramePath::kHostFsr31 :
 						FidelityFX::RuntimeUpscalerFramePath::kInactive;
 				if (!fidelityFX.IsRuntimeUpscalerDispatchProofUsable(dispatchPath))
@@ -937,13 +1001,13 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			} else {
 				return;
 			}
-			a_presentationObservation.vendorBackend = a_eyeState.vendorBackend;
+			a_presentationObservation.vendorBackend = output.vendorBackend;
 			a_presentationObservation.vendorDispatchFrame =
-				a_eyeState.vendorDispatchFrame;
+				output.vendorDispatchFrame;
 			a_presentationObservation.vendorDispatchSerial =
-				a_eyeState.vendorDispatchSerial;
+				output.vendorDispatchSerial;
 			a_presentationObservation.vendorRuntimeFallback =
-				a_eyeState.vendorRuntimeFallback;
+				output.vendorRuntimeFallback;
 		};
 #endif
 	const auto setVendorPresentationObservation =
@@ -957,7 +1021,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				false,
 				false);
 #ifdef DEVBENCH_BRIDGE_ENABLED
-			applySubmitStageVendorDispatchEvidence(a_eyeState);
+			applySubmitStageVendorDispatchEvidence(a_eyeState.presentation);
 #endif
 		};
 	if (!sourceRegion.valid) {
@@ -2202,9 +2266,9 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		cachedEyeState.colorContract == sourceColorContract &&
 		cachedEyeState.usedFoveatedVendorPath == expectedFoveatedVendorPath &&
 		(!expectedFoveatedVendorPath || cachedEyeState.foveatedBlendFalloff == GetFoveatedBlendFalloff()) &&
-		cachedEyeState.usedDLSSSharpening == submitDLSSSharpening &&
-		cachedEyeState.usedMenuFinalComposite == submitStageMenuFinalCompositeRequested &&
-		cachedEyeState.menuLayerGeneration == submitStageMenuLayerGeneration &&
+		cachedEyeState.presentation.usedDLSSSharpening == submitDLSSSharpening &&
+		cachedEyeState.presentation.usedMenuFinalComposite == submitStageMenuFinalCompositeRequested &&
+		cachedEyeState.presentation.menuLayerGeneration == submitStageMenuLayerGeneration &&
 		cachedEyeState.inputWidth == eyeWidthIn &&
 		cachedEyeState.inputHeight == eyeHeightIn &&
 		cachedEyeState.outputWidth == eyeWidthOut &&
@@ -2469,6 +2533,36 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		return true;
 	};
 
+	const auto vendorPresentation = [&](bool sharpened) {
+		VendorPresentation output{
+			.usedDLSSSharpening = sharpened,
+			.usedMenuFinalComposite = submitStageMenuFinalCompositeRequested,
+			.menuLayerGeneration = submitStageMenuLayerGeneration,
+		};
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		captureSubmitStageVendorDispatchEvidence(output);
+#endif
+		return output;
+	};
+	const auto vendorPublication = [&](const VRSubmitSourceRegion& region, bool foveated) {
+		return PairedSubmit::Publication{
+			.region = region,
+			.proof = submitInputProof,
+			.admission = neuralTemporalAdmission,
+			.color = sourceColorContract,
+			.frame = currentFrame,
+			.cycle = a_compositorCycleToken,
+			.generation = activeContractGeneration,
+			.method = upscaleMethod,
+			.neuralSettingsKey = neuralSettingsKey,
+			.inputWidth = eyeWidthIn,
+			.inputHeight = eyeHeightIn,
+			.outputWidth = eyeWidthOut,
+			.outputHeight = eyeHeightOut,
+			.foveated = foveated,
+		};
+	};
+
 	auto replayStoredFullEyeVendorOutput = [&](uint32_t targetEyeIndex,
 											   bool preferDLSSSharpening,
 											   SubmitStageVendorEyeState targetEyeState) -> FidelityFX::UpscaleResult {
@@ -2572,17 +2666,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			return FidelityFX::UpscaleResult::Failed;
 		}
 
-		pairedSubmit.Publish(targetEyeIndex, [&](SubmitStageVendorEyeState& replayedEyeState) {
-			replayedEyeState = targetEyeState;
-			replayedEyeState.usedFoveatedVendorPath = false;
-			replayedEyeState.usedDLSSSharpening = replaySubmitDLSSSharpening;
-			replayedEyeState.usedMenuFinalComposite = submitStageMenuFinalCompositeRequested;
-			replayedEyeState.menuLayerGeneration = submitStageMenuLayerGeneration;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-			captureSubmitStageVendorDispatchEvidence(
-				replayedEyeState);
-#endif
-		});
+		pairedSubmit.ReplayFullEye(targetEyeIndex, targetEyeState, vendorPresentation(replaySubmitDLSSSharpening));
 		return FidelityFX::UpscaleResult::Ready;
 	};
 
@@ -3190,48 +3274,15 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				}
 				for (uint32_t stereoEye = 0; stereoEye < neuralResults.size(); ++stereoEye) {
 					const auto& region = stereoSourceRegions[stereoEye];
-					pairedSubmit.Publish(stereoEye, [&](SubmitStageVendorEyeState& eyeState) {
-						eyeState.ready = true;
-						eyeState.inputProof = submitInputProof;
-						eyeState.colorContract = sourceColorContract;
-						eyeState.currentEyeIdentity = {};
-						eyeState.temporalAdmissionAdmitted =
-							neuralTemporalAdmission.admitted;
-						eyeState.retainedWorldFrame =
-							neuralTemporalAdmission.retainedWorldFrame;
-						eyeState.usedFoveatedVendorPath = !fullResolutionNeural;
-						eyeState.usedDLSSSharpening = pairSharpening;
-						eyeState.usedMenuFinalComposite = submitStageMenuFinalCompositeRequested;
-						eyeState.menuLayerGeneration = submitStageMenuLayerGeneration;
-						eyeState.compositorCycle = a_compositorCycleToken;
-						eyeState.neuralSettingsKey = neuralSettingsKey;
-						eyeState.frame = currentFrame;
-						eyeState.sourceWorldFrame =
-							neuralTemporalAdmission.sourceWorldFrame;
-						eyeState.method = static_cast<uint32_t>(upscaleMethod);
-						eyeState.generation = activeContractGeneration;
-						eyeState.inputWidth = eyeWidthIn;
-						eyeState.inputHeight = eyeHeightIn;
-						eyeState.outputWidth = eyeWidthOut;
-						eyeState.outputHeight = eyeHeightOut;
-						eyeState.sourceSubresource = region.subresource;
-						eyeState.sourceBoxLeft = region.box.left;
-						eyeState.sourceBoxTop = region.box.top;
-						eyeState.sourceBoxRight = region.box.right;
-						eyeState.sourceBoxBottom = region.box.bottom;
-						eyeState.depthWidth = region.depthWidth;
-						eyeState.depthHeight = region.depthHeight;
-						eyeState.depthOffsetX = region.depthOffsetX;
-						eyeState.depthOffsetY = region.depthOffsetY;
+					const auto presentation = vendorPresentation(pairSharpening);
+					pairedSubmit.Publish(stereoEye, vendorPublication(region, !fullResolutionNeural), presentation);
 #ifdef DEVBENCH_BRIDGE_ENABLED
-						captureSubmitStageVendorDispatchEvidence(eyeState);
-						auto& observation = submitStageNeuralStereoState.publishedPresentationObservations[stereoEye];
-						observation.vendorBackend = eyeState.vendorBackend;
-						observation.vendorDispatchFrame = eyeState.vendorDispatchFrame;
-						observation.vendorDispatchSerial = eyeState.vendorDispatchSerial;
-						observation.vendorRuntimeFallback = eyeState.vendorRuntimeFallback;
+					auto& observation = submitStageNeuralStereoState.publishedPresentationObservations[stereoEye];
+					observation.vendorBackend = presentation.vendorBackend;
+					observation.vendorDispatchFrame = presentation.vendorDispatchFrame;
+					observation.vendorDispatchSerial = presentation.vendorDispatchSerial;
+					observation.vendorRuntimeFallback = presentation.vendorRuntimeFallback;
 #endif
-					});
 					RecordVRRenderScaleFidelityObservation(
 						upscaleMethod,
 						stereoEye,
@@ -3602,18 +3653,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 								otherEyeStateBeforeFullEncode.depthOffsetY)) {
 							return false;
 						}
-						pairedSubmit.Publish(otherEyeIndex, [&](SubmitStageVendorEyeState& otherEyeState) {
-							otherEyeState = otherEyeStateBeforeFullEncode;
-							otherEyeState.usedFoveatedVendorPath = false;
-							otherEyeState.usedDLSSSharpening = false;
-							otherEyeState.usedMenuFinalComposite =
-								submitStageMenuFinalCompositeRequested;
-							otherEyeState.menuLayerGeneration =
-								submitStageMenuLayerGeneration;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-							captureSubmitStageVendorDispatchEvidence(otherEyeState);
-#endif
-						});
+						pairedSubmit.ReplayFullEye(otherEyeIndex, otherEyeStateBeforeFullEncode, vendorPresentation(false));
 					}
 				} else if (stereoResult ==
 						   FidelityFX::StereoUpscaleResult::Deferred) {
@@ -3783,43 +3823,10 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 												 sourceRegion.depthOffsetX, sourceRegion.depthOffsetY))
 		return false;
 
-	pairedSubmit.Publish(eyeIndex, [&](SubmitStageVendorEyeState& eyeState) {
-		eyeState.ready = true;
-		eyeState.frame = currentFrame;
-		eyeState.compositorCycle = a_compositorCycleToken;
-		eyeState.sourceWorldFrame = neuralTemporalAdmission.sourceWorldFrame;
-		eyeState.temporalAdmissionAdmitted = neuralTemporalAdmission.admitted;
-		eyeState.retainedWorldFrame = neuralTemporalAdmission.retainedWorldFrame;
-		eyeState.neuralSettingsKey = neuralSettingsKey;
-		eyeState.inputProof = submitInputProof;
-		eyeState.currentEyeIdentity =
-			peerInputFreshnessProven ? VRSubmitInputReusePolicy::CurrentEyeIdentity{} : currentEyeInputIdentity;
-		eyeState.usedFoveatedVendorPath = shouldUseFoveatedVendorThisEye && !submitStageForceFullEyeVendorFallback;
-		eyeState.foveatedBlendFalloff = GetFoveatedBlendFalloff();
-		eyeState.usedDLSSSharpening = submitDLSSSharpening;
-		eyeState.usedMenuFinalComposite = submitStageMenuFinalCompositeRequested;
-		eyeState.menuLayerGeneration = submitStageMenuLayerGeneration;
-		eyeState.method = static_cast<uint32_t>(upscaleMethod);
-		eyeState.generation = activeContractGeneration;
-		eyeState.colorContract = sourceColorContract;
-		eyeState.inputWidth = eyeWidthIn;
-		eyeState.inputHeight = eyeHeightIn;
-		eyeState.outputWidth = eyeWidthOut;
-		eyeState.outputHeight = eyeHeightOut;
-		eyeState.sourceSubresource = sourceSubresource;
-		eyeState.sourceBoxLeft = colorBox.left;
-		eyeState.sourceBoxTop = colorBox.top;
-		eyeState.sourceBoxRight = colorBox.right;
-		eyeState.sourceBoxBottom = colorBox.bottom;
-		eyeState.depthWidth = sourceRegion.depthWidth;
-		eyeState.depthHeight = sourceRegion.depthHeight;
-		eyeState.depthOffsetX = sourceRegion.depthOffsetX;
-		eyeState.depthOffsetY = sourceRegion.depthOffsetY;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		captureSubmitStageVendorDispatchEvidence(
-			eyeState);
-#endif
-	});
+	auto singleEyePublication = vendorPublication(sourceRegion, shouldUseFoveatedVendorThisEye && !submitStageForceFullEyeVendorFallback);
+	singleEyePublication.identity = peerInputFreshnessProven ? nullptr : &currentEyeInputIdentity;
+	singleEyePublication.blendFalloff = GetFoveatedBlendFalloff();
+	pairedSubmit.Publish(eyeIndex, singleEyePublication, vendorPresentation(submitDLSSSharpening));
 	RecordVRRenderScaleFidelityObservation(
 		upscaleMethod,
 		eyeIndex,

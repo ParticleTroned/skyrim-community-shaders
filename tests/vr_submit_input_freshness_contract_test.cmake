@@ -64,7 +64,7 @@ endforeach()
 
 foreach(_forbidden_contract IN ITEMS
     "const bool runtimeFSRStereoRequested = upscaleMethod == UpscaleMethod::kFSR && sourceContainsBothEyes"
-    "const bool replayOtherEyeFromFoveated = submitStageVendorEyeState[otherEyeIndex].ready"
+    "const bool replayOtherEyeFromFoveated = pairedSubmit.Eye(otherEyeIndex).ready"
     "activeSourceIdentity"
 )
     string(FIND "${_contract}" "${_forbidden_contract}" _contract_position)

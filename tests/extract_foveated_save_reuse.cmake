@@ -6,6 +6,7 @@ file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FoveatedResources.cpp" _resour
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/PeripheryTAA.cpp" _periphery)
 set(_section "")
 foreach(_function IN ITEMS EnsureFoveatedTexture EnsureFoveatedDispatchShaders
+        PeripheryTAA::EnsureHistory PeripheryTAA::EnsureTileBuffer
         EnsurePeripheryTAAResources EnsurePeripheryTAATileBuffer)
     if(_function MATCHES "PeripheryTAA")
         set(_source "${_periphery}")

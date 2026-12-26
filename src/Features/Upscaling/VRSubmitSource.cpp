@@ -14,72 +14,85 @@
 
 using namespace UpscalingDetail;
 
+void Upscaling::SubmitSource::InvalidateLocked()
+{
+	source_.snapshot.Invalidate();
+	source_.depth = nullptr;
+	source_.motion = nullptr;
+}
+
+void Upscaling::SubmitSource::Invalidate()
+{
+	const std::lock_guard lock(mutex_);
+	InvalidateLocked();
+}
+
+void Upscaling::SubmitSource::SetViewport(Witness plan)
+{
+	const std::lock_guard lock(mutex_);
+	viewport_ = plan;
+}
+
+Upscaling::SubmitSource::Witness Upscaling::SubmitSource::BeginWorld()
+{
+	const std::lock_guard lock(mutex_);
+	completed_ = {};
+	return viewport_;
+}
+
+void Upscaling::SubmitSource::CompleteWorld(Witness observation)
+{
+	const std::lock_guard lock(mutex_);
+	if (observation == viewport_ && observation.Matches(globals::state->frameCount, observation.nativePlan))
+		completed_ = observation;
+}
+
+bool Upscaling::SubmitSource::Completed(uint32_t frame, VRVendorRelatchPolicy::NativeResolutionPlanKey key) const
+{
+	const std::lock_guard lock(mutex_);
+	return completed_.Matches(frame, key);
+}
+
+bool Upscaling::SubmitSource::Match(const VRSubmitTemporalSnapshot::Key& key, ID3D11Texture2D* depth,
+	ID3D11Texture2D* motion, uint32_t* producerFrame, SubmitTemporalInputs* retained) const
+{
+	const std::lock_guard lock(mutex_);
+	if (producerFrame)
+		*producerFrame = source_.snapshot.key.frame;
+	if (!source_.snapshot.MatchesForDispatch(key) || source_.depth.get() != depth || source_.motion.get() != motion)
+		return false;
+	if (retained)
+		*retained = source_;
+	return true;
+}
+
 void Upscaling::InvalidateSubmitTemporalSnapshot()
 {
-	std::lock_guard lock(submitTemporalInputsMutex);
-	submitTemporalInputs.snapshot.Invalidate();
-	submitTemporalInputs.depth = nullptr;
-	submitTemporalInputs.motion = nullptr;
+	submitSource.Invalidate();
 }
 
 VRVendorRelatchPolicy::WorldResolutionPlanWitness Upscaling::BeginVRWorldResolutionObservation()
 {
-	const std::scoped_lock lock(submitTemporalInputsMutex);
-	vrCompletedWorldResolutionPlan = {};
-	return vrViewportResolutionPlan;
+	return submitSource.BeginWorld();
 }
 
-void Upscaling::CompleteVRWorldResolutionObservation(
-	VRVendorRelatchPolicy::WorldResolutionPlanWitness a_observation)
+void Upscaling::CompleteVRWorldResolutionObservation(VRVendorRelatchPolicy::WorldResolutionPlanWitness a_observation)
 {
-	const std::scoped_lock lock(submitTemporalInputsMutex);
-	if (a_observation == vrViewportResolutionPlan &&
-		a_observation.Matches(globals::state->frameCount, a_observation.nativePlan)) {
-		vrCompletedWorldResolutionPlan = a_observation;
-	}
+	submitSource.CompleteWorld(a_observation);
 }
 
-void Upscaling::CaptureSubmitTemporalSnapshot()
+void Upscaling::SubmitSource::Capture(const VRSubmitTemporalSnapshot::Key& key, ID3D11Texture2D* depth, ID3D11Texture2D* motion,
+	const float2& jitter, const bool& historyResetThisFrame, const bool& historyResetRequested, auto requestReset)
 {
-	auto* state = globals::state;
-	auto* renderer = globals::game::renderer;
-	if (!globals::game::isVR || !state || !renderer || !IsPresentationUpscalingActive())
-		return;
-	if (state->lastWorldRenderFrame != state->frameCount)
-		return;
-
-	EnsureRuntimeResolutionStateCurrent();
-	const auto& plan = GetRuntimeResolutionPlan();
-	if (!IsVendorUpscalingMethod(plan.upscaleMethod))
-		return;
-	const bool renderScaleMode = plan.owner == ResolutionOwner::VRRenderScaleMode;
-	const auto renderSize = renderScaleMode ? plan.engineRenderSize : Util::ConvertToDynamic(state->screenSize, true);
-	const auto outputSize = renderScaleMode ? plan.finalOutputSize : state->screenSize;
-	const VRSubmitTemporalSnapshot::Key key{
-		.frame = state->frameCount,
-		.generation = GetVRVendorEvaluationContractGeneration(plan.upscaleMethod),
-		.method = static_cast<uint32_t>(plan.upscaleMethod),
-		.inputWidth = ClampPositiveDimension(renderSize.x) / 2u,
-		.inputHeight = ClampPositiveDimension(renderSize.y),
-		.outputWidth = ClampPositiveDimension(outputSize.x) / 2u,
-		.outputHeight = ClampPositiveDimension(outputSize.y),
-		.compositorCycle = submitTemporalCompositorCycle.load(std::memory_order_acquire),
-		.depthConvention = globals::features::reverseZ.GetConvention(),
-		.depthGeneration = globals::features::reverseZ.GetGeneration(),
-	};
-	auto* depth = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture);
-	auto* motion = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].texture);
-	std::lock_guard lock(submitTemporalInputsMutex);
-	if (submitTemporalInputs.snapshot.valid && VRSubmitTemporalSnapshot::IsSameProducer(submitTemporalInputs.snapshot.key, key)) {
-		if (!submitTemporalInputs.snapshot.Matches(key) || submitTemporalInputs.depth.get() != depth || submitTemporalInputs.motion.get() != motion) {
-			submitTemporalInputs.snapshot.Invalidate();
-			submitTemporalInputs.depth = nullptr;
-			submitTemporalInputs.motion = nullptr;
-			RequestHistoryReset();
+	std::lock_guard lock(mutex_);
+	if (source_.snapshot.valid && VRSubmitTemporalSnapshot::IsSameProducer(source_.snapshot.key, key)) {
+		if (!source_.snapshot.Matches(key) || source_.depth.get() != depth || source_.motion.get() != motion) {
+			InvalidateLocked();
+			requestReset();
 		}
 		return;
 	}
-	const auto* retainedCameras = submitTemporalInputs.snapshot.PreviousCamerasFor(key);
+	const auto* retainedCameras = source_.snapshot.PreviousCamerasFor(key);
 	const bool captureHistoryReset = VRSubmitTemporalSnapshot::ResolveHistoryReset(
 		historyResetThisFrame, false, historyResetRequested);
 	const VRSubmitTemporalSnapshot::Scalars scalars{
@@ -126,13 +139,44 @@ void Upscaling::CaptureSubmitTemporalSnapshot()
 		validCameras = validCameras && VRSubmitTemporalSnapshot::PrepareCameraHistoryForPublication(
 										   eyes[eye], captureHistoryReset, currentCameraValid, previousCameraValid, retainedEye);
 	}
-	if (!submitTemporalInputs.snapshot.Publish(key, scalars, eyes) || !validCameras || !depth || !motion) {
-		submitTemporalInputs.snapshot.Invalidate();
-		submitTemporalInputs.depth = nullptr;
-		submitTemporalInputs.motion = nullptr;
-		RequestHistoryReset();
+	if (!source_.snapshot.Publish(key, scalars, eyes) || !validCameras || !depth || !motion) {
+		InvalidateLocked();
+		requestReset();
 		return;
 	}
-	submitTemporalInputs.depth.copy_from(depth);
-	submitTemporalInputs.motion.copy_from(motion);
+	source_.depth.copy_from(depth);
+	source_.motion.copy_from(motion);
+}
+
+void Upscaling::CaptureSubmitTemporalSnapshot()
+{
+	auto* state = globals::state;
+	auto* renderer = globals::game::renderer;
+	if (!globals::game::isVR || !state || !renderer || !IsPresentationUpscalingActive())
+		return;
+	if (state->lastWorldRenderFrame != state->frameCount)
+		return;
+
+	EnsureRuntimeResolutionStateCurrent();
+	const auto& plan = GetRuntimeResolutionPlan();
+	if (!IsVendorUpscalingMethod(plan.upscaleMethod))
+		return;
+	const bool renderScaleMode = plan.owner == ResolutionOwner::VRRenderScaleMode;
+	const auto renderSize = renderScaleMode ? plan.engineRenderSize : Util::ConvertToDynamic(state->screenSize, true);
+	const auto outputSize = renderScaleMode ? plan.finalOutputSize : state->screenSize;
+	const VRSubmitTemporalSnapshot::Key key{
+		.frame = state->frameCount,
+		.generation = GetVRVendorEvaluationContractGeneration(plan.upscaleMethod),
+		.method = static_cast<uint32_t>(plan.upscaleMethod),
+		.inputWidth = ClampPositiveDimension(renderSize.x) / 2u,
+		.inputHeight = ClampPositiveDimension(renderSize.y),
+		.outputWidth = ClampPositiveDimension(outputSize.x) / 2u,
+		.outputHeight = ClampPositiveDimension(outputSize.y),
+		.compositorCycle = submitSource.Cycle(),
+		.depthConvention = globals::features::reverseZ.GetConvention(),
+		.depthGeneration = globals::features::reverseZ.GetGeneration(),
+	};
+	auto* depth = REX::W32::AsReal(renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture);
+	auto* motion = REX::W32::AsReal(renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kMOTION_VECTOR].texture);
+	submitSource.Capture(key, depth, motion, jitter, historyResetThisFrame, historyResetRequested, [this] { RequestHistoryReset(); });
 }

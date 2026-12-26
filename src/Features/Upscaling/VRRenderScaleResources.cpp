@@ -1315,14 +1315,7 @@ namespace UpscalingDetail
 		if (context->recoveryEpoch != 0) {
 			const uint64_t currentLoadingSerial =
 				g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
-			std::scoped_lock controllerLock(
-				context->upscaling->vrRenderScaleTransitionControllerMutex);
-			const auto& recovery =
-				context->upscaling->vrRenderScaleTransitionController.postLoadRecovery;
-			if (!recovery.active ||
-				recovery.recoveryEpoch != context->recoveryEpoch ||
-				recovery.transitionEpoch != context->transitionEpoch ||
-				recovery.loadingSerial != currentLoadingSerial) {
+			if (!context->upscaling->OwnsVRRecreationCheckpoint(context->recoveryEpoch, context->transitionEpoch, currentLoadingSerial)) {
 				throw std::runtime_error(
 					"Post-load recovery ownership changed before VR render-target recreation");
 			}
@@ -1841,8 +1834,7 @@ void Upscaling::DestroyVRIntermediateTextures(bool a_clearRapidTransitionGuard)
 		vrIntermediateTransparencyMask[i].reset();
 	}
 	vrIntermediateTextureGeneration = 0;
-	peripheryTAAHistoryReadIndex = 0;
-	peripheryTAAHistory.Reset();
+	peripheryHistory.ResetHistory();
 
 	submitStagePreparedFrame = std::numeric_limits<uint32_t>::max();
 	submitStagePreparedGeneration = 0;
@@ -1866,15 +1858,7 @@ void Upscaling::DestroyVRIntermediateTextures(bool a_clearRapidTransitionGuard)
 	submitStageVendorAdmissionFrame = std::numeric_limits<uint32_t>::max();
 	submitStageVendorAdmissionEyeMask = 0;
 	submitStageHotPresentationContract = {};
-	submitStageVendorOutputFrame = std::numeric_limits<uint32_t>::max();
-	submitStageVendorOutputGeneration = 0;
-	submitStageVendorOutputCompositorCycle = 0;
-	submitStageVendorOutputPairProducerToken = 0;
-	submitStageVendorOutputSourceWorldFrame =
-		std::numeric_limits<uint32_t>::max();
-	submitStageVendorOutputSourceTexture = nullptr;
-	submitStageVendorOutputSourceOwner = nullptr;
-	submitStageVendorEyeState = {};
+	pairedSubmit.Reset();
 	submitStageFoveatedCenterState = {};
 	submitStageRuntimeFSRStereoState = {};
 	if (!submitStageNeuralStereoState.IsCycleLatched())
@@ -3161,4 +3145,12 @@ bool Upscaling::SampleVRRenderScaleMemory(bool a_force, const char* a_reason)
 			a_reason && *a_reason ? a_reason : "");
 	}
 	return true;
+}
+
+bool Upscaling::OwnsVRRecreationCheckpoint(uint64_t recoveryEpoch, uint64_t transitionEpoch, uint64_t loadingSerial) const
+{
+	const std::scoped_lock lock(vrRenderScaleTransitionControllerMutex);
+	const auto& recovery = vrRenderScaleTransitionController.postLoadRecovery;
+	return recovery.active && recovery.recoveryEpoch == recoveryEpoch &&
+	       recovery.transitionEpoch == transitionEpoch && recovery.loadingSerial == loadingSerial;
 }

@@ -1083,8 +1083,8 @@ namespace UpscalingDetail
 			return false;
 
 		return a_upscaling.HasPendingVRRenderScaleTransition() ||
-		       a_upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
-		       a_upscaling.perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire) ||
+		       a_upscaling.IsVRRelatchQueued() ||
+		       a_upscaling.IsPerfModeRenderTargetRecreateInProgress() ||
 		       a_upscaling.postLoadRuntimeResetPending.load(std::memory_order_acquire) ||
 		       a_upscaling.IsVRRenderScaleModeLatched() ||
 		       a_upscaling.perfMode.HasRestartRequiredChange();
@@ -1316,20 +1316,6 @@ namespace UpscalingDetail
 		       IsCurrentVRFpsStabilizerDoorHandoff(a_upscaling, controller.targetEpoch);
 	}
 
-	void MarkVRFpsStabilizerDoorRelatchQueued(
-		Upscaling& a_upscaling,
-		uint32_t a_minDelayFrames)
-	{
-		const std::scoped_lock queueLock(
-			a_upscaling.perfModeRenderTargetRecreateQueueMutex);
-		// Replace stale queue timing while retaining an explicit longer safety
-		// backoff after busy/D3D/OOM failures. RC94's ordinary door cadence is six
-		// frames; it never reduced a caller's larger failure retry interval.
-		a_upscaling.pendingPerfModeRenderTargetRecreateDelayFrames.store(0, std::memory_order_release);
-		a_upscaling.MarkPerfModeRenderTargetRecreateQueued(
-			std::max(kVRUpscalingTransitionApplyDelayFrames, a_minDelayFrames));
-	}
-
 	bool IsVRRenderScaleRelatchSubmitProtectionTailActive(const Upscaling& a_upscaling, const State* a_state)
 	{
 		if (!globals::game::isVR || !a_state)
@@ -1341,8 +1327,8 @@ namespace UpscalingDetail
 		if (!IsVRRenderScaleTransitionSafetyRelevant(a_upscaling))
 			return false;
 
-		return a_upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
-		       a_upscaling.perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire);
+		return a_upscaling.IsVRRelatchQueued() ||
+		       a_upscaling.IsPerfModeRenderTargetRecreateInProgress();
 	}
 
 	bool IsVRLoadingSubmitProtectionContextActive(const Upscaling& a_upscaling, const State* a_state)
@@ -1613,12 +1599,12 @@ namespace UpscalingDetail
 		if (a_upscaling.HasPendingVRUpscalingTransition())
 			return true;
 
-		if (a_upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire))
+		if (a_upscaling.IsVRRelatchQueued())
 			return true;
 
 		// Native publication clears the queue before stereo proves the full-size
 		// contract. Do not recreate a reduced boot latch during that handoff.
-		return a_upscaling.vrNativeRestorePresentationGuardEpoch.load(std::memory_order_acquire) != 0 &&
+		return a_upscaling.HasVRNativeRestoreGuardEpoch() &&
 		       a_upscaling.IsVRNativeRestorePresentationGuardActive();
 	}
 
@@ -1640,8 +1626,8 @@ namespace UpscalingDetail
 			return false;
 		}
 
-		if (a_upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
-			a_upscaling.perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire) ||
+		if (a_upscaling.IsVRRelatchQueued() ||
+			a_upscaling.IsPerfModeRenderTargetRecreateInProgress() ||
 			a_upscaling.HasPendingVRUpscalingTransition()) {
 			return false;
 		}
@@ -1660,7 +1646,7 @@ namespace UpscalingDetail
 
 	bool QueueDeferredVRRenderScaleActivationIfReady(Upscaling& a_upscaling)
 	{
-		if (a_upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire))
+		if (a_upscaling.IsVRRelatchQueued())
 			return false;
 
 		if (!ShouldQueueDeferredVRRenderScaleActivation(a_upscaling))
@@ -1683,7 +1669,7 @@ namespace UpscalingDetail
 
 		// Cover the narrow publish-before-cooldown interval without reordering the
 		// established relatch commit sequence.
-		if (a_upscaling.perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire))
+		if (a_upscaling.IsPerfModeRenderTargetRecreateInProgress())
 			return true;
 
 		// A newer request may supersede the controller state immediately after the
@@ -1694,7 +1680,7 @@ namespace UpscalingDetail
 			return true;
 
 		const auto transitionState =
-			a_upscaling.vrRenderScaleTransitionState.load(std::memory_order_acquire);
+			a_upscaling.ReadVRRenderScaleState();
 		return transitionState == Upscaling::VRRenderScaleTransitionState::Preparing ||
 		       transitionState == Upscaling::VRRenderScaleTransitionState::Applying ||
 		       transitionState == Upscaling::VRRenderScaleTransitionState::Stabilizing;
@@ -1705,8 +1691,8 @@ namespace UpscalingDetail
 		if (!globals::game::isVR ||
 			IsVRRenderScaleCurrentOrTargetRelevant(a_upscaling) ||
 			a_upscaling.HasPendingVRUpscalingTransition() ||
-			a_upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
-			a_upscaling.perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire) ||
+			a_upscaling.IsVRRelatchQueued() ||
+			a_upscaling.IsPerfModeRenderTargetRecreateInProgress() ||
 			a_upscaling.perfMode.HasRestartRequiredChange()) {
 			return false;
 		}
@@ -2030,7 +2016,7 @@ namespace UpscalingDetail
 		const bool renderScaleLatched = globals::features::upscaling.IsVRRenderScaleModeLatched();
 		const bool perfRequested = globals::features::upscaling.GetPerfModeRequested();
 		const bool pendingTransition = globals::features::upscaling.HasPendingVRUpscalingTransition();
-		const bool pendingPerfRelatch = globals::features::upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire);
+		const bool pendingPerfRelatch = globals::features::upscaling.IsVRRelatchQueued();
 		const bool completedWorldFrame = HasCompletedVRWorldFrameAfterLatestLoad(state);
 		const uint32_t nameFrame = g_vrStartupRaceSexNameFrame.load(std::memory_order_acquire);
 		const uint32_t lastWorldFrame = state ? state->lastCompletedWorldRenderFrame : 0u;

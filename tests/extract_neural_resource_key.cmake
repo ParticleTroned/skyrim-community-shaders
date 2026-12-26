@@ -15,7 +15,8 @@ function(extract path start_marker end_marker output)
 endfunction()
 
 set(header "src/Features/Upscaling.h")
-extract("${header}" "\tenum class VRRenderScaleBackendKind" "\tstruct VRRenderScaleResourceCompatibility" types)
+extract("src/Features/Upscaling/VRRenderScaleTypes.h" "\tenum class VRRenderScaleBackendKind" "\n}\n" backend)
+extract("${header}" "\tenum class VRRenderScaleResourceChange" "\tstruct VRRenderScaleResourceCompatibility" types)
 extract("${header}" "\tstruct VRRenderScaleProfileSnapshot\n" "\t/** @brief Coherent read model" profile)
 extract("src/Features/Upscaling/Detail/Foveation.h" "\tstruct FoveatedMaskProfileParams" "\tfloat FoveatedMaskTileMinDistance(" mask_profile)
 extract("src/Features/Upscaling/FoveationHost.cpp" "\tbool SupportsFoveatedVendorDispatch(" "\n}\n\nbool Upscaling::IsSharedFoveatedMaskActive" configuration)
@@ -25,6 +26,6 @@ extract("src/Features/Upscaling/FoveationHost.cpp" "bool Upscaling::IsFoveatedVe
 extract("src/Features/Upscaling/PeripheryTAA.cpp" "bool Upscaling::IsPeripheryTAAEnabled(" "bool Upscaling::IsPeripheryTAAPathActive(" taa_gate)
 extract("src/Features/Upscaling/VRRenderScalePolicy.cpp" "Upscaling::VRRenderScaleResourceKey Upscaling::BuildVRRenderScaleResourceKey(" "Upscaling::VRRenderScaleResourceCompatibility Upscaling::CompareVRRenderScaleResourceKeys(" resource_key)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
-file(WRITE "${OUTPUT_DIRECTORY}/neural_resource_key_types.h" "${types}\n${profile}")
+file(WRITE "${OUTPUT_DIRECTORY}/neural_resource_key_types.h" "${backend}\n${types}\n${profile}")
 file(WRITE "${OUTPUT_DIRECTORY}/neural_resource_key_under_test.h"
     "${availability_policy}\n${mask_profile}\n${configuration}\n${neural_gate}\n${dispatch_gate}\n${taa_gate}\n${resource_key}")

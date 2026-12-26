@@ -1,5 +1,5 @@
 #define NOMINMAX
-#include "Features/Upscaling/VRPresentationStretchTelemetryPolicy.h"
+#include "Features/Upscaling/VRPresentationTypes.h"
 #include "Features/VR/InSceneOverlaySubmitPolicy.h"
 #include "d3d11_shader_test.h"
 #include <algorithm>
@@ -38,21 +38,13 @@ namespace logger
 
 struct Upscaling
 {
-	enum class UpscaleMethod
-	{
-		kNONE,
-		kTAA,
-		kFSR,
-		kDLSS
-	};
-	enum class VRRenderScaleBackendKind : uint8_t
-	{
-		None,
-		FSRHost,
-		FSRRuntime,
-		FSR4Runtime,
-		DLSS
-	};
+	using UpscaleMethod = UpscalingContracts::UpscaleMethod;
+	using VRRenderScaleBackendKind = UpscalingContracts::VRRenderScaleBackendKind;
+	using VRRenderScalePresentationPath = UpscalingContracts::VRRenderScalePresentationPath;
+	using VRRenderScalePresentationEyeSnapshot = UpscalingContracts::VRRenderScalePresentationEyeSnapshot;
+	using VRRenderScaleStereoPresentationProof = UpscalingContracts::VRRenderScaleStereoPresentationProof;
+	using VRRenderScalePresentationSnapshot = UpscalingContracts::VRRenderScalePresentationSnapshot;
+
 	enum class VRRenderScaleTransitionState
 	{
 		Idle,
@@ -66,8 +58,6 @@ struct Upscaling
 	static constexpr uint32_t kQualityModeMaxIndex = 4, kDLSSPresetK = 11;
 	static uint32_t ClampDLSSPresetUInt(uint32_t value) { return std::min(value, kDLSSPresetK); }
 #include "vr_menu_resource_key_type_under_test.h"
-#include "vr_stable_menu_path_under_test.h"
-#include "vr_stable_menu_snapshots_under_test.h"
 	struct VRRenderScaleProfileSnapshot
 	{
 		bool valid = true, active = true;

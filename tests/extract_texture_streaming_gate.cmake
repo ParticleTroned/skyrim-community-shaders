@@ -9,5 +9,5 @@ extract_between("${source}" "void Upscaling::StoreVRRenderScaleTransitionStateLo
 file(READ "${OUTPUT_DIRECTORY}/texture_streaming_priority_under_test.h" priority_source)
 file(APPEND "${OUTPUT_DIRECTORY}/texture_streaming_gate_under_test.h" "\n${priority_source}")
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.h" source)
-extract_between("${source}" "enum class VRRenderScaleTransitionState : uint8_t"
-    "// Orthogonal diagnostic state." "texture_streaming_states_under_test.h")
+extract_between("${source}" "using VRRenderScaleTransitionState ="
+    "using VRRenderScalePhysicalPhase =" "texture_streaming_states_under_test.h")

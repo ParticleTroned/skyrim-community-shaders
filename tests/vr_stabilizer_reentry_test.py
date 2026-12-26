@@ -54,6 +54,7 @@ def build_fixture(source: str) -> str:
         ("VRMenuPresentation.cpp", "bool ShouldBlockVRRenderScaleBootLatchForPendingWork("),
         ("VRRenderScalePolicy.cpp", "bool Upscaling::TryGetPerfModeOpenVRRenderTargetSize(")))
     preparation = definition(host("Detail/VRTargets.h"), "struct VREngineTargetRecreateCheckpointContext") + ";\n"
+    preparation += definition(host("VRRenderScaleResources.cpp"), "bool Upscaling::OwnsVRRecreationCheckpoint(")
     preparation += definition(host("VRRenderScaleResources.cpp"), "void CaptureVREngineTargetGenerationPreparation(")
     recovery = definition(host("VRRenderScaleRecovery.cpp"), "void Upscaling::PrepareVRRenderScalePostLoadRecovery(")
     recovery += definition(host("VRRenderScaleRecovery.cpp"), "bool Upscaling::TryResumeVRRenderScalePresentationLocked(")
@@ -194,7 +195,7 @@ struct Upscaling {
         VRRenderScaleTransitionState state = VRRenderScaleTransitionState::Active;
     } vrRenderScaleTransitionController;
     std::recursive_mutex perfModeRenderTargetRecreateQueueMutex;
-    std::mutex vrRenderScaleTransitionControllerMutex;
+    mutable std::mutex vrRenderScaleTransitionControllerMutex;
     std::atomic_uint32_t vrRenderScaleMemoryReliefEndFrame{0}, vrRenderScaleMemoryReliefCleanEyeMask{0};
     std::atomic_bool vrRenderScaleMemoryReliefLogged{false};
     unsigned providerChecks = 0, cleanupCalls = 0;
@@ -260,6 +261,10 @@ struct Upscaling {
     mutable std::mutex vrFpsStabilizerSessionConfigMutex;
     void InitializeVRFpsStabilizerSessionConfig() const {}
     bool IsVRFpsStabilizerSyncActive() const;
+    bool HasVRNativeRestoreGuardEpoch() const { return vrNativeRestorePresentationGuardEpoch.load() != 0; }
+    bool IsVRRelatchQueued() const { return pendingPerfModeRenderTargetRecreate.load(); }
+    bool IsPerfModeRenderTargetRecreateInProgress() const { return perfModeRenderTargetRecreateInProgress.load(); }
+    bool OwnsVRRecreationCheckpoint(uint64_t recoveryEpoch, uint64_t transitionEpoch, uint64_t loadingSerial) const;
     bool IsPerfModeActive() const;
     UpscaleMethod configuredMethod = UpscaleMethod::kDLSS;
     std::atomic_uint32_t submitStageVendorResumeFrame{0};

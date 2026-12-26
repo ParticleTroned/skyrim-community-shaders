@@ -49,7 +49,7 @@ bool Upscaling::EncodeSubmitStageVRInputs(ID3D11Resource* colorSource, ID3D11Res
 	for (uint32_t eye = 0; eye < 2; ++eye) {
 		if ((eyeMask & (1u << eye)) == 0)
 			continue;
-		submitStageVendorEyeState[eye] = {};
+		pairedSubmit.DiscardEye(eye);
 		submitStageFoveatedCenterState[eye] = {};
 		submitStageCurrentEyeSourceOwners[eye] = {};
 	}

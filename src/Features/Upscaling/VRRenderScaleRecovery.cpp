@@ -1362,7 +1362,7 @@ bool Upscaling::ApplyVRRenderScaleMemoryReliefTransitionCleanup(const char* a_re
 		submitStageFoveatedCenterState = {};
 		if (!submitStageNeuralStereoState.IsCycleLatched())
 			submitStageNeuralStereoState = {};
-		foveatedRectCache = {};
+		foveatedRectCache.Reset();
 		DestroyPeripheryTAAResources();
 	} else {
 		DestroyFoveatedResources();

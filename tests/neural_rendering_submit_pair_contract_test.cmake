@@ -430,7 +430,7 @@ string(REGEX REPLACE
     "${_upscaling_source}"
 )
 foreach(_freshness_contract IN ITEMS
-    [[const bool retainedNeuralPairForPresentation = neuralSubmitConfigured && submitStageNeuralStereoState.outputsReady && VRSubmitInputFreshnessPolicy::MatchesProducerProof(submitStageNeuralStereoState.inputProof, submitInputProof) &&]]
+    [[const bool retainedNeuralPairForPresentation = neuralSubmitConfigured && submitStageNeuralStereoState.OutputsReady() && VRSubmitInputFreshnessPolicy::MatchesProducerProof(submitStageNeuralStereoState.inputProof, submitInputProof) &&]]
     [[const VRSubmitInputFreshnessPolicy::SubmitBoundaryIdentity& a_submitBoundaryIdentity]]
     [[const uint64_t a_expectedSubmitPairBoundaryToken = a_submitBoundaryIdentity.scopeToken;]]
     [[const uint64_t a_matchedSubmitPairBoundaryToken = a_submitBoundaryIdentity.matchedToken;]]

@@ -5,7 +5,7 @@ struct float2
 using uint = unsigned;
 
 #include "Features/Upscaling/FoveatedMaskCalibration.h"
-#include "Features/Upscaling/FoveatedRegionPlan.h"
+#include "Features/Upscaling/Foveation/RegionCache.h"
 #include "Features/Upscaling/NeuralRendering/PipelinePolicy.h"
 #include "Features/Upscaling/NeuralRendering/Runtime.h"
 
@@ -129,22 +129,22 @@ void CheckSharedPlan(Upscaling& upscaling)
 				0.26f, 0.10f, 1.7f, upscaling.GetRuntimeUpscaleMethod(), true, &profile),
 		"Shared mask planning failed");
 	const auto& cache = upscaling.foveatedRectCache;
-	Require(cache.plan.IsValid(), "Both eye plans must be valid");
-	Require(cache.centerScale == profile.sharedVisibleScale && cache.centerFeather == profile.sharedVisibleFeather &&
-				cache.centerHorizontalScale == profile.centerHorizontalScale,
+	Require(cache.Plan().IsValid(), "Both eye plans must be valid");
+	Require(cache.CenterScale() == profile.sharedVisibleScale && cache.Feather() == profile.sharedVisibleFeather &&
+				cache.HorizontalScale() == profile.centerHorizontalScale,
 		"NR must borrow exact shared geometry and feather");
-	Require(cache.peripheryTAAOuterScale == 0.0f, "Shared outer boundary must become the NR center mask");
+	Require(cache.OuterScale() == 0.0f, "Shared outer boundary must become the NR center mask");
 	for (uint32_t eye = 0; eye < 2; ++eye) {
 		const auto offset = profile.centerOffsets[eye];
-		Require(cache.plan.eyes[eye].centerOffset.x == offset.x && cache.plan.eyes[eye].centerOffset.y == offset.y,
+		Require(cache.Plan().eyes[eye].centerOffset.x == offset.x && cache.Plan().eyes[eye].centerOffset.y == offset.y,
 			"Active profile eye offsets must remain pinned");
 		const auto bounds = FoveatedCommon::BuildCenteredDispatchBounds(0, 1511, 1217,
 			profile.sharedVisibleScale, offset.x, offset.y, profile.sharedVisibleFeather, profile.centerHorizontalScale);
-		Require(Equal(cache.plan.eyes[eye].output,
+		Require(Equal(cache.Plan().eyes[eye].output,
 					{ uint(bounds.minX), uint(bounds.minY), uint(bounds.maxX), uint(bounds.maxY) }),
 			"Visible NR support must equal shared FOV support for each eye");
-		Require(cache.rects[eye].outputOffsetX == cache.plan.eyes[eye].output.minX &&
-					cache.rects[eye].inputWidth == cache.plan.eyes[eye].input.Width(),
+		Require(cache.Rect(eye).outputOffsetX == cache.Plan().eyes[eye].output.minX &&
+					cache.Rect(eye).inputWidth == cache.Plan().eyes[eye].input.Width(),
 			"Guide crop must use the common region plan");
 	}
 }
@@ -317,7 +317,7 @@ void CheckLegacyTaaDispatch()
 						const auto offset = upscaling.fovOffsets[eye];
 						const auto expected = FoveatedCommon::BuildCenteredDispatchBounds(0, 1511, 1217,
 							center, offset.x, offset.y, feather, settings.foveatedCenterHorizontalScale);
-						Require(Equal(upscaling.foveatedRectCache.plan.eyes[eye].output,
+						Require(Equal(upscaling.foveatedRectCache.Plan().eyes[eye].output,
 									{ uint(expected.minX), uint(expected.minY), uint(expected.maxX), uint(expected.maxY) }),
 							"Legacy DLSS/FSR crop must use the small inner region, not the larger dormant FOV-only mask");
 					}
@@ -351,7 +351,7 @@ int main()
 		for (bool taa : { false, true }) {
 			upscaling.settings.periphery_taa_enable = taa;
 			CheckSharedPlan(upscaling);
-			Require(upscaling.foveatedRectCache.centerFeather == 0.0f,
+			Require(upscaling.foveatedRectCache.Feather() == 0.0f,
 				"Both shared profiles must plan an exact hard outer boundary");
 		}
 		const FoveatedMaskCalibration::Projection identity{ 1, 0, 0, 0, 1, 0, 0, 0, 1 };
@@ -380,7 +380,7 @@ int main()
 		upscaling.settings.foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
 
 		CheckSharedPlan(upscaling);
-		const auto fullMasked = upscaling.foveatedRectCache.plan;
+		const auto fullMasked = upscaling.foveatedRectCache.Plan();
 		upscaling.method = Upscaling::UpscaleMethod::kFSR;
 		upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::Foveated);
 		for (const bool fullFovPreference : { false, true }) {
@@ -389,30 +389,30 @@ int main()
 				"FSR Foveated must select the shared mask independently of the Full mode preference");
 			CheckSharedPlan(upscaling);
 			for (uint eye = 0; eye < 2; ++eye)
-				Require(Equal(fullMasked.eyes[eye].input, upscaling.foveatedRectCache.plan.eyes[eye].input) &&
-							Equal(fullMasked.eyes[eye].output, upscaling.foveatedRectCache.plan.eyes[eye].output),
+				Require(Equal(fullMasked.eyes[eye].input, upscaling.foveatedRectCache.Plan().eyes[eye].input) &&
+							Equal(fullMasked.eyes[eye].output, upscaling.foveatedRectCache.Plan().eyes[eye].output),
 					"FSR Foveated and Full plus FOV must use identical eye crops");
 		}
 		upscaling.method = Upscaling::UpscaleMethod::kDLSS;
 		upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::FullResolution);
 		upscaling.settings.neuralRenderingFovOnly = true;
-		const auto centerOnly = upscaling.foveatedRectCache.plan;
+		const auto centerOnly = upscaling.foveatedRectCache.Plan();
 		upscaling.settings.periphery_taa_enable = true;
 		const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
 		Require(profile.vendorCenterScale == 0.35f && profile.sharedVisibleScale == upscaling.settings.foveatedCenterArea && profile.usesPeripheryTAAOuterMask,
 			"FOV+TAA must preserve the FOV-only visible boundary independently of the vendor centre");
 		CheckSharedPlan(upscaling);
-		Require(Equal(centerOnly.eyes[0].output, upscaling.foveatedRectCache.plan.eyes[0].output),
+		Require(Equal(centerOnly.eyes[0].output, upscaling.foveatedRectCache.Plan().eyes[0].output),
 			"Switching to TAA must preserve the inherited visible guide crop");
-		const auto taaPlan = upscaling.foveatedRectCache.plan;
+		const auto taaPlan = upscaling.foveatedRectCache.Plan();
 		upscaling.settings.neuralRenderingBlendFeather = 0.0f;
 		upscaling.settings.periphery_taa_center_blend_feather = 0.10f;
 		CheckSharedPlan(upscaling);
-		Require(Equal(taaPlan.eyes[1].output, upscaling.foveatedRectCache.plan.eyes[1].output),
+		Require(Equal(taaPlan.eyes[1].output, upscaling.foveatedRectCache.Plan().eyes[1].output),
 			"Independent NR/vendor feathers cannot alter the shared mask");
 		upscaling.fovOffsets[1].x -= 0.03f;
 		CheckSharedPlan(upscaling);
-		Require(!Equal(taaPlan.eyes[1].output, upscaling.foveatedRectCache.plan.eyes[1].output),
+		Require(!Equal(taaPlan.eyes[1].output, upscaling.foveatedRectCache.Plan().eyes[1].output),
 			"Eye offset changes must invalidate prepared geometry");
 		upscaling.settings.foveatedCenterArea = 1.0f;
 		upscaling.settings.periphery_taa_outer_scale = 1.0f;
@@ -424,9 +424,9 @@ int main()
 					0.35f, 0.10f, 1.1f, Upscaling::UpscaleMethod::kDLSS, true, &fullSharedProfile),
 			"Full shared coverage must be supported");
 		for (uint32_t eye = 0; eye < 2; ++eye) {
-			Require(upscaling.foveatedRectCache.plan.eyes[eye].output.CoversExtent(1511, 1217) &&
-						upscaling.foveatedRectCache.centerOffsets[eye].x == 0.0f &&
-						upscaling.foveatedRectCache.centerOffsets[eye].y == 0.0f,
+			Require(upscaling.foveatedRectCache.Plan().eyes[eye].output.CoversExtent(1511, 1217) &&
+						upscaling.foveatedRectCache.CenterOffset(eye).x == 0.0f &&
+						upscaling.foveatedRectCache.CenterOffset(eye).y == 0.0f,
 				"Inactive shared foveation must include both full eyes, including corners");
 		}
 		upscaling.available = false;
@@ -438,15 +438,15 @@ int main()
 		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
 					0.3f, 0.1f, 1.4f, Upscaling::UpscaleMethod::kDLSS, true),
 			"Unrestricted full NR must remain available without FOV");
-		Require(upscaling.foveatedRectCache.plan.eyes[0].output.CoversExtent(1511, 1217) &&
-					upscaling.foveatedRectCache.plan.eyes[1].output.CoversExtent(1511, 1217),
+		Require(upscaling.foveatedRectCache.Plan().eyes[0].output.CoversExtent(1511, 1217) &&
+					upscaling.foveatedRectCache.Plan().eyes[1].output.CoversExtent(1511, 1217),
 			"Full NR must cover both complete eyes");
 		upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::Foveated);
 		upscaling.settings.neuralRenderingBlendFeather = 0.08f;
 		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
 					0.5f, 0.02f, 1.0f, Upscaling::UpscaleMethod::kDLSS, false),
 			"Existing vendor planning must remain available");
-		Require(upscaling.foveatedRectCache.centerFeather == 0.08f,
+		Require(upscaling.foveatedRectCache.Feather() == 0.08f,
 			"Ordinary foveated reconstruction must retain its independent NR support feather");
 		upscaling.settings.neuralRenderingInsertionPoint = static_cast<uint>(NeuralRendering::InsertionPoint::UpscaledCenter);
 		Require(UsesFinalLdrNeuralBlend(upscaling.settings),
@@ -469,21 +469,21 @@ int main()
 								scale, 0.02f, 1.1f, Upscaling::UpscaleMethod::kDLSS, false),
 						"Renderscale FOV plan failed");
 					const auto& actual = upscaling.foveatedRectCache;
-					Require(actual.centerScale == referencePlan.centerScale && actual.centerFeather == referencePlan.centerFeather,
+					Require(actual.CenterScale() == referencePlan.CenterScale() && actual.Feather() == referencePlan.Feather(),
 						"Renderscale and Foveated must share mask scale and support feather");
 					for (uint eye = 0; eye < 2; ++eye) {
-						Require(Equal(actual.plan.eyes[eye].input, referencePlan.plan.eyes[eye].input) &&
-									Equal(actual.plan.eyes[eye].output, referencePlan.plan.eyes[eye].output),
+						Require(Equal(actual.Plan().eyes[eye].input, referencePlan.Plan().eyes[eye].input) &&
+									Equal(actual.Plan().eyes[eye].output, referencePlan.Plan().eyes[eye].output),
 							"Renderscale must preserve Foveated input/output coverage at odd dimensions and screen edges");
-						Require(actual.centerOffsets[eye].x == referencePlan.centerOffsets[eye].x &&
-									actual.centerOffsets[eye].y == referencePlan.centerOffsets[eye].y,
+						Require(actual.CenterOffset(eye).x == referencePlan.CenterOffset(eye).x &&
+									actual.CenterOffset(eye).y == referencePlan.CenterOffset(eye).y,
 							"Renderscale must retain independent eye offsets");
 					}
 					upscaling.settings.neuralRenderingRenderscaleFov = false;
 					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
 								scale, 0.02f, 1.1f, Upscaling::UpscaleMethod::kDLSS, false),
 						"Disabling renderscale FOV must restore full-eye planning");
-					for (const auto& eye : upscaling.foveatedRectCache.plan.eyes) {
+					for (const auto& eye : upscaling.foveatedRectCache.Plan().eyes) {
 						Require(eye.input.CoversExtent(1007, 811) && eye.output.CoversExtent(1511, 1217) &&
 									eye.centerOffset.x == 0.0f && eye.centerOffset.y == 0.0f,
 							"Unmasked renderscale must include every input/output pixel despite saved masks and offsets");
@@ -496,8 +496,8 @@ int main()
 		upscaling.settings.neuralRenderingRenderscaleFov = true;
 		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, false,
 					0.6f, 0.02f, 1.1f, Upscaling::UpscaleMethod::kDLSS, false) &&
-					upscaling.foveatedRectCache.plan.eyes[0].input.CoversExtent(1007, 811) &&
-					upscaling.foveatedRectCache.plan.eyes[0].output.CoversExtent(1511, 1217),
+					upscaling.foveatedRectCache.Plan().eyes[0].input.CoversExtent(1007, 811) &&
+					upscaling.foveatedRectCache.Plan().eyes[0].output.CoversExtent(1511, 1217),
 			"Flat renderscale NR must retain complete mono coverage");
 		std::cout << "Shared FOV geometry passed, including 18 VR renderscale on/off comparisons and flat coverage\n";
 		return 0;

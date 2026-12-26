@@ -5,6 +5,44 @@
 
 namespace UpscalingDetail
 {
+	inline constexpr uint32_t kVRLoadPresentationHAMProbeGridSize = 9;
+	inline constexpr uint32_t kVRLoadPresentationHAMProbeSampleCount =
+		kVRLoadPresentationHAMProbeGridSize * kVRLoadPresentationHAMProbeGridSize;
+
+	struct VRLoadPresentationHMDMaskObservation
+	{
+		uint64_t sessionID = 0;
+		uint64_t compositorCycleToken = 0;
+		uint64_t dispatchSequence = 0;
+		uint64_t captureSequence = 0;
+		uintptr_t colorIdentity = 0;
+		uintptr_t depthIdentity = 0;
+		uint32_t frame = 0;
+		uint32_t eyeIndex = 0;
+		uint32_t requestedEyeIndex = std::numeric_limits<uint32_t>::max();
+		uint32_t phase = 0;
+		bool observed = false;
+		bool eligible = false;
+		bool deferred = false;
+		bool executed = false;
+		bool captureRequested = false;
+		Upscaling::VRLoadPresentationProbeCaptureStatus captureStatus =
+			Upscaling::VRLoadPresentationProbeCaptureStatus::Pending;
+	};
+
+	struct VRLoadPresentationHAMProbeSubmitContext
+	{
+		uint64_t compositorCycleToken = 0;
+		uint32_t requestedEyeIndex = std::numeric_limits<uint32_t>::max();
+	};
+
+	extern std::atomic_bool vrLoadPresentationProbeActive;
+	extern std::atomic<uint64_t> vrLoadPresentationProbeSessionID;
+	extern std::atomic<uint64_t> vrLoadPresentationProbeHMDDispatchSequence;
+	extern std::mutex vrLoadPresentationProbeObservationMutex;
+	extern thread_local VRLoadPresentationHAMProbeSubmitContext vrLoadPresentationHAMProbeSubmitContext;
+	extern std::array<std::array<VRLoadPresentationHMDMaskObservation, 5>, 2> vrLoadPresentationHMDMaskObservations;
+
 	inline constexpr uint32_t kVRLoadPresentationHAMProbeInvalidSlot =
 		std::numeric_limits<uint32_t>::max();
 

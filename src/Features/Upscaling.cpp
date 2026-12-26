@@ -64,6 +64,7 @@
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Diagnostics/GpuCrashDiagnostics.h"
 #	include "Features/Upscaling/ColourPipelineProbe.h"
+#	include "RenderMap/D3DContextHooks.h"
 #endif
 #include <Windows.h>
 #include <algorithm>
@@ -2952,8 +2953,7 @@ void Upscaling::ConfigureTAA()
 void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 {
 	if (globals::game::isVR) {
-		const std::scoped_lock lock(submitTemporalInputsMutex);
-		vrViewportResolutionPlan = {};
+		submitSource.SetViewport({});
 	}
 	if (const auto reconciledClose = TryReconcileMissedVRLoadingMenuClose(*this);
 		reconciledClose.serial != 0) {
@@ -3067,8 +3067,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 
 	EnsureRuntimeResolutionStateCurrent();
 	if (globals::game::isVR) {
-		const std::scoped_lock lock(submitTemporalInputsMutex);
-		vrViewportResolutionPlan = { state->frameCount, runtimeResolutionPlan.nativeStabilization };
+		submitSource.SetViewport({ state->frameCount, runtimeResolutionPlan.nativeStabilization });
 	}
 	const auto upscaleMethod = runtimeResolutionPlan.upscaleMethod;
 	const bool vendorUpscalingMethod = runtimeResolutionPlan.vendorMethod;
@@ -4011,15 +4010,7 @@ void Upscaling::MarkSubmitStageDeviceLost(HRESULT a_result, const char* a_contex
 	submitStageVendorAdmissionFrame = std::numeric_limits<uint32_t>::max();
 	submitStageVendorAdmissionEyeMask = 0;
 	submitStageHotPresentationContract = {};
-	submitStageVendorOutputFrame = std::numeric_limits<uint32_t>::max();
-	submitStageVendorOutputGeneration = 0;
-	submitStageVendorOutputCompositorCycle = 0;
-	submitStageVendorOutputPairProducerToken = 0;
-	submitStageVendorOutputSourceWorldFrame =
-		std::numeric_limits<uint32_t>::max();
-	submitStageVendorOutputSourceTexture = nullptr;
-	submitStageVendorOutputSourceOwner = nullptr;
-	submitStageVendorEyeState = {};
+	pairedSubmit.Reset();
 	submitStageFoveatedCenterState = {};
 	submitStageRuntimeFSRStereoState = {};
 	if (!submitStageNeuralStereoState.IsCycleLatched())

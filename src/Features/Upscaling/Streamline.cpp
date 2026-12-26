@@ -3724,7 +3724,7 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 						dlssPreset,
 						eyeWidthOut,
 						eyeHeightOut,
-						upscaling.vrIntermediateColorIn[eye]->resource.get(),
+						upscaling.BorrowVendorEye(eye).colorIn->resource.get(),
 						resolvedViewport)) {
 					upscaling.dlssUpscaleOutputInSharpenerTexture = false;
 					return false;
@@ -3774,22 +3774,15 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 
 		sl::Extent extentIn{ 0, 0, eyeWidthIn, eyeHeightIn };
 		sl::Extent extentOut{ 0, 0, eyeWidthOut, eyeHeightOut };
-		auto presentStretchFallback = [&]() {
-			bool stretched = true;
-			for (uint32_t i = 0; i < 2; ++i)
-				stretched = upscaling.StretchSubmitStageEyeOutput(i, eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut) && stretched;
-			if (stretched)
-				upscaling.FinalizePerEyeOutputs(colorOut);
-			return stretched;
-		};
+		const std::array eyes{ upscaling.BorrowVendorEye(0), upscaling.BorrowVendorEye(1) };
 
 		// The sharpener target is private until the pair succeeds. Scene output must
 		// stay untouched even if one eye's evaluation or fallback fails.
-		ID3D11Resource* leftColorOut = outputToSharpener ? colorOut : upscaling.vrIntermediateColorOut[0]->resource.get();
+		ID3D11Resource* leftColorOut = outputToSharpener ? colorOut : eyes[0].colorOut->resource.get();
 		const bool leftEvaluated = EvaluateDLSS(viewport, 0,
-			upscaling.vrIntermediateColorIn[0]->resource.get(), leftColorOut,
-			REX::W32::AsReal(depthTexture.texture), upscaling.vrIntermediateMotionVectors[0]->resource.get(),
-			upscaling.vrIntermediateReactiveMask[0]->resource.get(), upscaling.vrIntermediateTransparencyMask[0]->resource.get(),
+			eyes[0].colorIn->resource.get(), leftColorOut,
+			REX::W32::AsReal(depthTexture.texture), eyes[0].motionVectors->resource.get(),
+			eyes[0].reactiveMask->resource.get(), eyes[0].transparencyMask->resource.get(),
 			extentIn, extentOut, eyeWidthOut,
 			outputToSharpener ? "VR direct eye0 combined" : "VR eye0 intermediate",
 			DLSSViewportRole::FullEye,
@@ -3800,9 +3793,9 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 
 		// Eye 1 writes to intermediate, then copy into right half of combined output.
 		const bool rightEvaluated = EvaluateDLSS(viewportRight, 1,
-			upscaling.vrIntermediateColorIn[1]->resource.get(), upscaling.vrIntermediateColorOut[1]->resource.get(),
-			upscaling.vrIntermediateDepth[1]->resource.get(), upscaling.vrIntermediateMotionVectors[1]->resource.get(),
-			upscaling.vrIntermediateReactiveMask[1]->resource.get(), upscaling.vrIntermediateTransparencyMask[1]->resource.get(),
+			eyes[1].colorIn->resource.get(), eyes[1].colorOut->resource.get(),
+			eyes[1].depth->resource.get(), eyes[1].motionVectors->resource.get(),
+			eyes[1].reactiveMask->resource.get(), eyes[1].transparencyMask->resource.get(),
 			extentIn, extentOut, eyeWidthOut,
 			"VR direct eye1 intermediate",
 			DLSSViewportRole::FullEye,
@@ -3812,22 +3805,13 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 		upscaling.RecordVRDLSSFullEyeEvaluation(1, rightEvaluated);
 
 		if (leftEvaluated && rightEvaluated) {
-			if (REX::W32::AsReal(depthTexture.depthSRV)) {
-				auto* leftColorOutUAV = outputToSharpener ? colorOutUAV : upscaling.vrIntermediateColorOut[0]->uav.get();
-				upscaling.ClearVRDirectUpscaledEyeOutput(0, leftColorOutUAV, REX::W32::AsReal(depthTexture.depthSRV), eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut);
-				upscaling.ClearVRDirectUpscaledEyeOutput(1, upscaling.vrIntermediateColorOut[1]->uav.get(), REX::W32::AsReal(depthTexture.depthSRV), eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut);
-			}
-
-			D3D11_BOX eyeOut = { 0, 0, 0, eyeWidthOut, eyeHeightOut, 1 };
-			if (!outputToSharpener)
-				context->CopySubresourceRegion(colorOut, 0, 0, 0, 0, leftColorOut, 0, &eyeOut);
-			context->CopySubresourceRegion(colorOut, 0, eyeWidthOut, 0, 0, upscaling.vrIntermediateColorOut[1]->resource.get(), 0, &eyeOut);
+			upscaling.CommitDirectVendorPair(context, colorOut, colorOutUAV, REX::W32::AsReal(depthTexture.depthSRV),
+				outputToSharpener, eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut);
 		}
 
 		bool fallbackPresented = false;
 		if (!leftEvaluated || !rightEvaluated) {
-			upscaling.RequestHistoryReset();
-			fallbackPresented = presentStretchFallback();
+			fallbackPresented = upscaling.PresentVendorFallback(colorOut, eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut);
 			static bool loggedVRDirectEvaluateFailure = false;
 			static bool loggedVRDirectStretchFallbackFailure = false;
 			if (fallbackPresented) {

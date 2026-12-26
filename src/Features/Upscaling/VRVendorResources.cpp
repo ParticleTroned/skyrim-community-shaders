@@ -1765,3 +1765,27 @@ void Upscaling::FinalizePerEyeOutputs(ID3D11Resource* colorDst)
 #endif
 	}
 }
+
+bool Upscaling::PresentVendorFallback(ID3D11Resource* output, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight)
+{
+	RequestHistoryReset();
+	bool stretched = true;
+	for (uint32_t eye = 0; eye < 2; ++eye)
+		stretched = StretchSubmitStageEyeOutput(eye, inputWidth, inputHeight, outputWidth, outputHeight) && stretched;
+	if (stretched)
+		FinalizePerEyeOutputs(output);
+	return stretched;
+}
+
+void Upscaling::CommitDirectVendorPair(ID3D11DeviceContext* context, ID3D11Resource* output, ID3D11UnorderedAccessView* outputUAV,
+	ID3D11ShaderResourceView* depth, bool sharpener, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight)
+{
+	if (depth) {
+		ClearVRDirectUpscaledEyeOutput(0, sharpener ? outputUAV : vrIntermediateColorOut[0]->uav.get(), depth, inputWidth, inputHeight, outputWidth, outputHeight);
+		ClearVRDirectUpscaledEyeOutput(1, vrIntermediateColorOut[1]->uav.get(), depth, inputWidth, inputHeight, outputWidth, outputHeight);
+	}
+	const D3D11_BOX region{ 0, 0, 0, outputWidth, outputHeight, 1 };
+	if (!sharpener)
+		context->CopySubresourceRegion(output, 0, 0, 0, 0, vrIntermediateColorOut[0]->resource.get(), 0, &region);
+	context->CopySubresourceRegion(output, 0, outputWidth, 0, 0, vrIntermediateColorOut[1]->resource.get(), 0, &region);
+}

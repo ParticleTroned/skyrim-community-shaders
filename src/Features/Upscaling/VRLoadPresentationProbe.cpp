@@ -57,9 +57,6 @@ namespace UpscalingDetail
 	constexpr float kVRLoadPresentationProbeHAMMaximumBlackEdgeMean = 0.20f;
 	constexpr uint32_t kVRLoadPresentationProbeHAMDarkEdgeSamples = 12u;
 	constexpr float kVRLoadPresentationProbeHAMMaximumDarkEdgeMean = 0.30f;
-	constexpr uint32_t kVRLoadPresentationHAMProbeGridSize = 9;
-	constexpr uint32_t kVRLoadPresentationHAMProbeSampleCount =
-		kVRLoadPresentationHAMProbeGridSize * kVRLoadPresentationHAMProbeGridSize;
 	constexpr uint32_t kVRLoadPresentationHAMProbeEdgeSampleCount =
 		4u * (kVRLoadPresentationHAMProbeGridSize - 1u);
 	constexpr uint32_t kVRLoadPresentationHAMProbeRetentionCapacity = 256;
@@ -295,27 +292,6 @@ namespace UpscalingDetail
 		return Upscaling::VRLoadPresentationProbeSubmitPath::Unknown;
 	}
 
-	struct VRLoadPresentationHMDMaskObservation
-	{
-		uint64_t sessionID = 0;
-		uint64_t compositorCycleToken = 0;
-		uint64_t dispatchSequence = 0;
-		uint64_t captureSequence = 0;
-		uintptr_t colorIdentity = 0;
-		uintptr_t depthIdentity = 0;
-		uint32_t frame = 0;
-		uint32_t eyeIndex = 0;
-		uint32_t requestedEyeIndex = std::numeric_limits<uint32_t>::max();
-		uint32_t phase = 0;
-		bool observed = false;
-		bool eligible = false;
-		bool deferred = false;
-		bool executed = false;
-		bool captureRequested = false;
-		Upscaling::VRLoadPresentationProbeCaptureStatus captureStatus =
-			Upscaling::VRLoadPresentationProbeCaptureStatus::Pending;
-	};
-
 	struct VRLoadPresentationHAMProbeTimeoutEyeState
 	{
 		bool clearDecisionSeen = false;
@@ -344,12 +320,6 @@ namespace UpscalingDetail
 	{
 		VRLoadPresentationHAMProbeHandoff handoff{};
 		VRLoadPresentationHAMProbeTimeoutEyeState eye{};
-	};
-
-	struct VRLoadPresentationHAMProbeSubmitContext
-	{
-		uint64_t compositorCycleToken = 0;
-		uint32_t requestedEyeIndex = std::numeric_limits<uint32_t>::max();
 	};
 
 	enum class VRLoadPresentationHAMProbePendingState : uint8_t

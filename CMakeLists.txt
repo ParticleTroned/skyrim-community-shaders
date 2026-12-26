@@ -3674,6 +3674,7 @@ if(BUILD_CONTROLLER_TESTS)
         DEPENDS
             src/Features/Upscaling/SettingsSerialization.cpp
             src/Features/Upscaling.h
+            src/Features/Upscaling/VRRenderScaleTypes.h
             tests/extract_upscaling_settings_serialization.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -6482,7 +6483,7 @@ if(BUILD_CONTROLLER_TESTS)
     )
     set(_stable_menu_test_dir "${CMAKE_CURRENT_BINARY_DIR}/vr_stable_menu_test")
     set(_stable_menu_test_headers)
-    foreach(_part path snapshots proof observation)
+    foreach(_part proof observation)
         list(
             APPEND _stable_menu_test_headers
             "${_stable_menu_test_dir}/vr_stable_menu_${_part}_under_test.h"

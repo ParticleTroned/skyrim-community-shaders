@@ -398,17 +398,9 @@ void Upscaling::AbandonFoveatedResourcesUnsafe()
 		(void)foveatedCenterMotionVectors[eye].release();
 		(void)foveatedCenterReactiveMask[eye].release();
 		(void)foveatedCenterTransparencyMask[eye].release();
-		for (uint32_t history = 0; history < 2; ++history) {
-			(void)peripheryTAAHistoryColor[eye][history].release();
-			(void)peripheryTAAVelocityHistory[eye][history].release();
-			(void)peripheryTAALockHistory[eye][history].release();
-		}
-		(void)peripheryTAATileBuffer[eye].release();
-		peripheryTAATileCapacity[eye] = 0;
-		peripheryTAATileCache[eye] = {};
+		peripheryHistory.AbandonEye(eye);
 	}
-	peripheryTAAHistoryReadIndex = 0;
-	peripheryTAAHistory.Reset();
+	peripheryHistory.ResetHistory();
 	submitStageFoveatedPeripheryTAAFrame = std::numeric_limits<uint32_t>::max();
 	submitStageFoveatedPeripheryTAAEyeReady = {};
 	submitStageFoveatedCenterState = {};
@@ -416,7 +408,7 @@ void Upscaling::AbandonFoveatedResourcesUnsafe()
 	mainFinalLdrPresentationState = {};
 	if (!submitStageNeuralStereoState.IsCycleLatched())
 		submitStageNeuralStereoState = {};
-	foveatedRectCache = {};
+	foveatedRectCache.Reset();
 
 	static bool loggedUnsafeFoveatedAbandon = false;
 	if (!loggedUnsafeFoveatedAbandon) {
@@ -456,6 +448,6 @@ void Upscaling::DestroyFoveatedResources()
 	mainFinalLdrPresentationState = {};
 	if (!submitStageNeuralStereoState.IsCycleLatched())
 		submitStageNeuralStereoState = {};
-	foveatedRectCache = {};
+	foveatedRectCache.Reset();
 	DestroyPeripheryTAAResources();
 }

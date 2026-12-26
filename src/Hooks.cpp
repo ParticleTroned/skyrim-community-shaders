@@ -822,7 +822,7 @@ namespace
 				BoolText(upscaling.IsVRRenderScaleModeLatched()),
 				BoolText(upscaling.IsPerfModeActive()),
 				BoolText(upscaling.IsPresentationUpscalingActive()),
-				BoolText(upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire)),
+				BoolText(upscaling.IsVRRelatchQueued()),
 				BoolText(upscaling.HasPendingVRUpscalingTransition()),
 				globals::profiler ? globals::profiler->GetCpuTotalTimeMs() : 0.0f,
 				globals::profiler ? globals::profiler->GetTotalTimeMs() : 0.0f,

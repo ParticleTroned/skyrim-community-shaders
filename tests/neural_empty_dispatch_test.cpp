@@ -399,6 +399,7 @@ namespace
 		struct
 		{
 			std::array<Rect, 2> rects{};
+			const auto& Rect(uint32_t eye) const { return rects[eye]; }
 		} foveatedRectCache;
 		struct
 		{

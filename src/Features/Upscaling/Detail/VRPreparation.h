@@ -38,7 +38,7 @@ namespace UpscalingDetail
 #endif
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	BuildVRRenderScalePreparationEvent(
+	Upscaling::VRRenderScalePreparationEvent BuildVRRenderScalePreparationEvent(
 		const VRRenderScalePreparationPolicy::Key& a_key,
 		Upscaling::VRRenderScalePreparationEventType a_type,
 		Upscaling::VRRenderScalePreparationOutcome a_outcome,
@@ -49,7 +49,7 @@ namespace UpscalingDetail
 #endif
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	GetVRRenderScalePresentationStretchObservationKind(
+	VRPresentationStretchTelemetryPolicy::ObservationKind GetVRRenderScalePresentationStretchObservationKind(
 		Upscaling::VRRenderScalePresentationPath a_path) noexcept;
 #endif
 

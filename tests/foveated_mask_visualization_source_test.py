@@ -36,7 +36,7 @@ class PreviewIntegration(unittest.TestCase):
         stretch = submit[submit.index("const auto presentStretchOutput ="):submit.index("auto presentDeferredVendorOutput =")]
         self.assertIn("DispatchFoveatedMaskVisualization(eyeIndex, inputWidth, inputHeight)", stretch)
         self.assertIn("UpdateVRSubmitDesktopMirror(", stretch)
-        self.assertIn("submitStageVendorEyeState = {};", stretch)
+        self.assertIn("pairedSubmit.DiscardEyes();", stretch)
         self.assertIn("submitStageRuntimeFSRStereoState = {};", stretch)
         self.assertNotIn("VendorEvaluated", stretch)
 

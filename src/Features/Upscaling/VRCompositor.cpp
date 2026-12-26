@@ -1144,7 +1144,7 @@ void Upscaling::NotifyVRPostLoadCompositorCycleStarted(
 {
 	if (a_compositorCycleToken == 0)
 		return;
-	submitTemporalCompositorCycle.store(a_compositorCycleToken, std::memory_order_release);
+	submitSource.BeginCycle(a_compositorCycleToken);
 	InvalidateVRRenderScaleStereoPresentationPacket();
 	if (a_poseBoundaryAccepted) {
 		ServiceSubmitStageVendorResumePromotion(a_compositorCycleToken);

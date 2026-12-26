@@ -100,8 +100,8 @@ namespace UpscalingDetail
 			IsSaveLoadTransitionContextActive(a_state) ||
 			a_state->pendingPostLoadRuntimeReset ||
 			a_upscaling.postLoadRuntimeResetPending.load(std::memory_order_acquire) ||
-			a_upscaling.pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
-			a_upscaling.perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire) ||
+			a_upscaling.IsVRRelatchQueued() ||
+			a_upscaling.IsPerfModeRenderTargetRecreateInProgress() ||
 			a_upscaling.HasPendingVRUpscalingTransition() ||
 			a_upscaling.pendingVRFpsStabilizerSyncFrame.load(std::memory_order_acquire) != 0 ||
 			HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(a_upscaling) ||
@@ -120,7 +120,7 @@ namespace UpscalingDetail
 		const auto boot = a_upscaling.perfMode.GetBootSnapshot();
 		const auto transition = a_upscaling.GetVRRenderScaleTransitionSnapshot();
 		const auto& plan = a_upscaling.GetRuntimeResolutionPlan();
-		const auto& output = a_upscaling.vrIntermediateColorOut[a_eyeIndex];
+		const auto* output = a_upscaling.BorrowVendorEye(a_eyeIndex).colorOut;
 		const bool activeRenderScaleContract =
 			a_upscaling.IsVRRenderScaleModeLatched() &&
 			a_upscaling.IsPresentationUpscalingActive() &&
@@ -432,12 +432,13 @@ namespace UpscalingDetail
 		auto* renderer = globals::game::renderer;
 		if (!renderer)
 			return false;
-		for (const auto& output : a_upscaling.vrIntermediateColorOut) {
+		for (uint32_t eye = 0; eye < 2; ++eye) {
+			const auto* output = a_upscaling.BorrowVendorEye(eye).colorOut;
 			if (!output || !output->resource || !output->uav)
 				return false;
 		}
 		const auto colorIdentity = GetCOMIdentityAddress(colorResource.get());
-		const auto& perEyeOutput = a_upscaling.vrIntermediateColorOut[a_eyeIndex];
+		const auto* perEyeOutput = a_upscaling.BorrowVendorEye(a_eyeIndex).colorOut;
 		const bool perEyeOutputOwned =
 			GetCOMIdentityAddress(perEyeOutput->resource.get()) == colorIdentity;
 		const auto& mainTarget =
@@ -850,11 +851,7 @@ Upscaling::CaptureVRRenderScaleStereoPresentationPacket(
 		retainAuxiliary(foveatedCenterMotionVectors[eyeIndex]);
 		retainAuxiliary(foveatedCenterReactiveMask[eyeIndex]);
 		retainAuxiliary(foveatedCenterTransparencyMask[eyeIndex]);
-		for (uint32_t historyIndex = 0; historyIndex < 2; ++historyIndex) {
-			retainAuxiliary(peripheryTAAHistoryColor[eyeIndex][historyIndex]);
-			retainAuxiliary(peripheryTAAVelocityHistory[eyeIndex][historyIndex]);
-			retainAuxiliary(peripheryTAALockHistory[eyeIndex][historyIndex]);
-		}
+		peripheryHistory.Retain(eyeIndex, retainAuxiliary);
 		retainAuxiliary(vrMenuDesktopEyePair[eyeIndex]);
 		retainAuxiliary(vrMenuDesktopRetainedEyePair[eyeIndex]);
 	}
@@ -1390,11 +1387,8 @@ bool Upscaling::PrepareVRNativeRestorePresentationObservation(
 
 	// Submit proves the plan used by rendering, so it must not rebuild a stale plan.
 	const auto nativePlanKey = GetNativeResolutionPlanKey(GetGuardedNativeStabilizationProfile());
-	{
-		const std::scoped_lock lock(submitTemporalInputsMutex);
-		if (!vrCompletedWorldResolutionPlan.Matches(state->frameCount, nativePlanKey))
-			return reject(VRNativeRestorePreparationReject::ResolutionPlan);
-	}
+	if (!submitSource.Completed(state->frameCount, nativePlanKey))
+		return reject(VRNativeRestorePreparationReject::ResolutionPlan);
 	if (nativePlanKey != GetRuntimeResolutionPlan().nativeStabilization ||
 		(nativePlanKey.epoch != 0 &&
 			(nativePlanKey.epoch != applied.transitionEpoch ||
@@ -1650,8 +1644,8 @@ void Upscaling::RecordVRRenderScalePresentationObservation(
 	if (a_observation.retainedNeuralPair) {
 		const uint32_t eyeIndex = a_observation.eyeIndex;
 		const auto* retainedOutput =
-			submitStageNeuralStereoState.publishedOutputs[eyeIndex].get();
-		if (submitStageNeuralStereoState.outputsReady &&
+			submitStageNeuralStereoState.Output(eyeIndex);
+		if (submitStageNeuralStereoState.OutputsReady() &&
 			a_observation.retainedNeuralCompositorCycleToken != 0 &&
 			submitStageNeuralStereoState.compositorCycle ==
 				a_observation.retainedNeuralCompositorCycleToken &&

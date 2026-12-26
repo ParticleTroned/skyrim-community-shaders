@@ -617,7 +617,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 	if (eyeIndex > 1)
 		return FidelityFX::UpscaleResult::Failed;
 
-	const auto& rect = foveatedRectCache.rects[eyeIndex];
+	const auto& rect = foveatedRectCache.Rect(eyeIndex);
 	if (!rect.outputWidth || !rect.outputHeight || !rect.inputWidth || !rect.inputHeight)
 		return FidelityFX::UpscaleResult::Failed;
 
@@ -769,7 +769,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 	if (!context)
 		return FidelityFX::UpscaleResult::Failed;
 
-	const auto& plan = foveatedRectCache.plan;
+	const auto& plan = foveatedRectCache.Plan();
 	if (!plan.IsValid())
 		return FidelityFX::UpscaleResult::Failed;
 	const auto& eyePlan = plan.eyes[eyeIndex];
@@ -1354,7 +1354,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 		false,
 		currentFrame);
 	auto blendVisibleOutput =
-		foveatedRectCache.plan.eyes[eyeIndex].output;
+		foveatedRectCache.Plan().eyes[eyeIndex].output;
 	if (neuralAppliedForComposite && useSubmitNeuralFloatBridge &&
 		!characterVisualIsolation) {
 		const auto computeSubrect = NeuralRendering::BuildCenteredComputeSubrect(
@@ -1437,7 +1437,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorCenterStereo(UpscaleM
 			publishResults();
 			return FidelityFX::UpscaleResult::Failed;
 		}
-		if (!foveatedRectCache.plan.IsValid()) {
+		if (!foveatedRectCache.Plan().IsValid()) {
 			publishResults();
 			return FidelityFX::UpscaleResult::Failed;
 		}
@@ -1449,7 +1449,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorCenterStereo(UpscaleM
 								 bool eyeBypassed,
 								 bool directOutputMayNeedRestore) {
 			const auto& eyeParams = params[eyeIndex];
-			const auto& eyePlan = foveatedRectCache.plan.eyes[eyeIndex];
+			const auto& eyePlan = foveatedRectCache.Plan().eyes[eyeIndex];
 			NeuralCenterDispatchResult phaseResult{};
 			const auto dispatched = DispatchSingleFoveatedVendorEye(
 				a_upscaleMethod,
@@ -1640,23 +1640,20 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 		return FidelityFX::UpscaleResult::Failed;
 	}
 
+	PeripheryTAA::Views historyViews{};
 	if (params.usePeripheryTAA) {
+		historyViews = peripheryHistory.Borrow(eyeIndex, params.peripheryTAAHistoryReadIndex, params.peripheryTAAHistoryWriteIndex);
 		if (!vrIntermediateColorIn[eyeIndex] || !vrIntermediateColorIn[eyeIndex]->srv ||
 			!vrIntermediateDepth[eyeIndex] || !vrIntermediateDepth[eyeIndex]->srv ||
 			!vrIntermediateMotionVectors[eyeIndex] || !vrIntermediateMotionVectors[eyeIndex]->srv ||
 			!vrIntermediateReactiveMask[eyeIndex] || !vrIntermediateReactiveMask[eyeIndex]->srv ||
 			!vrIntermediateTransparencyMask[eyeIndex] || !vrIntermediateTransparencyMask[eyeIndex]->srv ||
-			!peripheryTAAHistoryColor[eyeIndex][params.peripheryTAAHistoryReadIndex] || !peripheryTAAHistoryColor[eyeIndex][params.peripheryTAAHistoryReadIndex]->srv ||
-			!peripheryTAAHistoryColor[eyeIndex][params.peripheryTAAHistoryWriteIndex] || !peripheryTAAHistoryColor[eyeIndex][params.peripheryTAAHistoryWriteIndex]->uav ||
-			!peripheryTAAVelocityHistory[eyeIndex][params.peripheryTAAHistoryReadIndex] || !peripheryTAAVelocityHistory[eyeIndex][params.peripheryTAAHistoryReadIndex]->srv ||
-			!peripheryTAAVelocityHistory[eyeIndex][params.peripheryTAAHistoryWriteIndex] || !peripheryTAAVelocityHistory[eyeIndex][params.peripheryTAAHistoryWriteIndex]->uav ||
-			!peripheryTAALockHistory[eyeIndex][params.peripheryTAAHistoryReadIndex] || !peripheryTAALockHistory[eyeIndex][params.peripheryTAAHistoryReadIndex]->srv ||
-			!peripheryTAALockHistory[eyeIndex][params.peripheryTAAHistoryWriteIndex] || !peripheryTAALockHistory[eyeIndex][params.peripheryTAAHistoryWriteIndex]->uav) {
+			!historyViews.Valid()) {
 			return FidelityFX::UpscaleResult::Failed;
 		}
 	}
 
-	const auto& regionPlan = foveatedRectCache.plan;
+	const auto& regionPlan = foveatedRectCache.Plan();
 	if (!regionPlan.IsValid() || eyeIndex >= regionPlan.eyes.size())
 		return FidelityFX::UpscaleResult::Failed;
 	const auto& eyePlan = regionPlan.eyes[eyeIndex];
@@ -1686,7 +1683,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 	}
 
 	ID3D11UnorderedAccessView* outputColorUAV = params.outputUAV ? params.outputUAV : vrIntermediateColorOut[eyeIndex]->uav.get();
-	const auto& centerRect = foveatedRectCache.rects[eyeIndex];
+	const auto& centerRect = foveatedRectCache.Rect(eyeIndex);
 	auto& centerOutput = foveatedCenterColorOut[eyeIndex];
 	const bool useSubmitNeuralFloatOutput =
 		params.centerAlreadyPrepared &&
@@ -1872,13 +1869,13 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 			vrIntermediateMotionVectors[eyeIndex]->srv.get(),
 			vrIntermediateReactiveMask[eyeIndex]->srv.get(),
 			vrIntermediateTransparencyMask[eyeIndex]->srv.get(),
-			peripheryTAAHistoryColor[eyeIndex][params.peripheryTAAHistoryReadIndex]->srv.get(),
-			peripheryTAAVelocityHistory[eyeIndex][params.peripheryTAAHistoryReadIndex]->srv.get(),
-			peripheryTAALockHistory[eyeIndex][params.peripheryTAAHistoryReadIndex]->srv.get(),
+			historyViews.color,
+			historyViews.velocity,
+			historyViews.lock,
 			outputColorUAV,
-			peripheryTAAHistoryColor[eyeIndex][params.peripheryTAAHistoryWriteIndex]->uav.get(),
-			peripheryTAAVelocityHistory[eyeIndex][params.peripheryTAAHistoryWriteIndex]->uav.get(),
-			peripheryTAALockHistory[eyeIndex][params.peripheryTAAHistoryWriteIndex]->uav.get(),
+			historyViews.nextColor,
+			historyViews.nextVelocity,
+			historyViews.nextLock,
 			tileListSRV,
 			tileCount,
 			params.inputWidthPerEye,
@@ -1936,7 +1933,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 		return FidelityFX::UpscaleResult::Failed;
 	};
 
-	const auto& preparedRect = foveatedRectCache.rects[eyeIndex];
+	const auto& preparedRect = foveatedRectCache.Rect(eyeIndex);
 	const bool skipPeripheryUnderlay =
 		!params.usePeripheryTAA && !params.visualizeMask && params.centerAlreadyPrepared &&
 		IsNeuralRenderingRequested() && GetNeuralRenderingMode() == NeuralRendering::RenderingMode::ReducedResolution &&
@@ -1951,11 +1948,11 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 		if (hasTaaOuterRegion) {
 			uint32_t tileCount = 0;
 			const bool tileListBuilt = BuildPeripheryTAATileList(eyeIndex, params.outputWidthPerEye, params.outputHeight, params.centerScale, taaOuterScale, params.centerHorizontalScale, centerOffset.x, centerOffset.y, FoveatedRegionPlan::kDefaultPeripheryHistoryPadding, tileCount);
-			const bool hasTileListSRV = peripheryTAATileBuffer[eyeIndex] && peripheryTAATileBuffer[eyeIndex]->srv;
-			if (tileListBuilt && tileCount > 0 && hasTileListSRV) {
-				if (!dispatchPeripheryTAA(peripheryTAATileBuffer[eyeIndex]->srv.get(), tileCount, 0, 0, params.outputWidthPerEye, params.outputHeight))
+			auto* tileList = peripheryHistory.Tiles(eyeIndex);
+			if (tileListBuilt && tileCount > 0 && tileList) {
+				if (!dispatchPeripheryTAA(tileList, tileCount, 0, 0, params.outputWidthPerEye, params.outputHeight))
 					return FidelityFX::UpscaleResult::Failed;
-			} else if (!tileListBuilt || tileCount == 0 || (tileCount > 0 && !hasTileListSRV)) {
+			} else if (!tileListBuilt || tileCount == 0 || (tileCount > 0 && !tileList)) {
 				if (state->frameAnnotations)
 					state->BeginPerfEvent("Periphery TAA Fallback Rect");
 				const bool fallbackDispatched = hasCenterUnderlayHole ?
@@ -2001,7 +1998,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 	if (params.visualizeMask)
 		return FidelityFX::UpscaleResult::Ready;
 	if (params.centerAlreadyPrepared) {
-		const auto& rect = foveatedRectCache.rects[eyeIndex];
+		const auto& rect = foveatedRectCache.Rect(eyeIndex);
 		ID3D11ShaderResourceView* centerSRV = preparedCenter->srv.get();
 		CharacterCompositeInputs characterComposite{};
 		if (isolateCharacterOutput) {
@@ -2036,7 +2033,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 		                                     FoveatedCommon::kCenterFeather;
 		RecordNeuralPassTelemetry(routeRole, eyeIndex, NeuralPhysicalPass::CenterBlend, true, false, frame);
 		auto blendVisibleOutput =
-			foveatedRectCache.plan.eyes[eyeIndex].output;
+			foveatedRectCache.Plan().eyes[eyeIndex].output;
 		if (useSubmitNeuralFloatOutput && !isolateCharacterOutput) {
 			const auto computeSubrect =
 				NeuralRendering::BuildCenteredComputeSubrect(
@@ -2194,8 +2191,8 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMeth
 	const auto peripheryHistoryKey = usePeripheryTAA ?
 	                                     GetPeripheryTAAHistoryKey(a_upscaleMethod, inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight) :
 	                                     VRSubmitTemporalSnapshot::Key{};
-	const bool resetPeripheryTAA = usePeripheryTAA && (ShouldResetHistoryThisFrame() || !peripheryTAAHistory.CanReuse(peripheryHistoryKey));
-	const uint32_t peripheryTAAReadIndex = peripheryTAAHistoryReadIndex;
+	const bool resetPeripheryTAA = usePeripheryTAA && (ShouldResetHistoryThisFrame() || !peripheryHistory.CanReuse(peripheryHistoryKey));
+	const uint32_t peripheryTAAReadIndex = peripheryHistory.ReadIndex();
 	const uint32_t peripheryTAAWriteIndex = 1u - peripheryTAAReadIndex;
 	const bool neuralDirectCommit =
 		settings.neuralRenderingDirectCommit &&
@@ -2415,8 +2412,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMeth
 	}
 
 	if (usePeripheryTAA) {
-		peripheryTAAHistoryReadIndex = peripheryTAAWriteIndex;
-		peripheryTAAHistory.Commit(peripheryHistoryKey);
+		peripheryHistory.Commit(peripheryTAAWriteIndex, peripheryHistoryKey);
 	}
 
 	FinalizePerEyeOutputs(colorOutput ? colorOutput : colorTexture);
@@ -2528,8 +2524,8 @@ FidelityFX::UpscaleResult Upscaling::DispatchSubmitStageFoveatedVendorEye(Upscal
 	const auto peripheryHistoryKey = usePeripheryTAA ?
 	                                     GetPeripheryTAAHistoryKey(a_upscaleMethod, inputWidthPerEye, inputHeight, outputWidthPerEye, outputHeight) :
 	                                     VRSubmitTemporalSnapshot::Key{};
-	const bool resetPeripheryTAA = usePeripheryTAA && (ShouldResetHistoryThisFrame() || !peripheryTAAHistory.CanReuse(peripheryHistoryKey));
-	const uint32_t peripheryTAAReadIndex = peripheryTAAHistoryReadIndex;
+	const bool resetPeripheryTAA = usePeripheryTAA && (ShouldResetHistoryThisFrame() || !peripheryHistory.CanReuse(peripheryHistoryKey));
+	const uint32_t peripheryTAAReadIndex = peripheryHistory.ReadIndex();
 	const uint32_t peripheryTAAWriteIndex = 1u - peripheryTAAReadIndex;
 	const uint32_t currentFrame = state->frameCount;
 	const auto* temporalSnapshot = GetSubmitTemporalSnapshotForDispatch();
@@ -2589,7 +2585,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSubmitStageFoveatedVendorEye(Upscal
 		params.submitSourceBoxValid = true;
 	}
 	if (neuralCenterPhase != NeuralCenterPhase::Disabled) {
-		const auto& eyePlan = foveatedRectCache.plan.eyes[eyeIndex];
+		const auto& eyePlan = foveatedRectCache.Plan().eyes[eyeIndex];
 		if (const auto result = DispatchSingleFoveatedVendorEye(
 				a_upscaleMethod,
 				eyeIndex,
@@ -2687,8 +2683,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSubmitStageFoveatedVendorEye(Upscal
 
 		submitStageFoveatedPeripheryTAAEyeReady[eyeIndex] = true;
 		if (submitStageFoveatedPeripheryTAAEyeReady[0] && submitStageFoveatedPeripheryTAAEyeReady[1]) {
-			peripheryTAAHistoryReadIndex = peripheryTAAWriteIndex;
-			peripheryTAAHistory.Commit(peripheryHistoryKey);
+			peripheryHistory.Commit(peripheryTAAWriteIndex, peripheryHistoryKey);
 			submitStageFoveatedPeripheryTAAEyeReady = {};
 		}
 	}

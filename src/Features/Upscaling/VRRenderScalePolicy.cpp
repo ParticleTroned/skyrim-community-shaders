@@ -213,7 +213,7 @@ namespace UpscalingDetail
 			Upscaling::streamline.featureDLSS ? "available" : "unavailable");
 		auto origin = a_upscaling.GetPendingVRRenderScaleDesiredProfile().origin;
 		if (!a_upscaling.HasPendingVRUpscalingTransition()) {
-			origin = a_upscaling.pendingPerfModeRenderTargetRecreatePostLoadSettle.load(std::memory_order_acquire) ?
+			origin = a_upscaling.IsPostLoadRelatchQueued() ?
 			             Upscaling::VRUpscalingTransitionOrigin::PostLoadSync :
 			             Upscaling::VRUpscalingTransitionOrigin::RecoveryRelatch;
 		}

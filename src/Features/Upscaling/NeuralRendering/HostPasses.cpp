@@ -1,4 +1,5 @@
 #include "Deferred.h"
+#include "Diagnostics/PerformanceCostExperiments.h"
 #include "Features/FoveatedCommon.h"
 #include "Features/ReverseZ.h"
 #include "Features/Upscaling.h"
@@ -1098,11 +1099,8 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 	});
 	if (!a_generation ||
 		!a_inputWidthPerEye || !a_inputHeight || !a_outputWidthPerEye ||
-		!a_outputHeight || !foveatedRectCache.plan.IsValid() ||
-		foveatedRectCache.inputWidthPerEye != a_inputWidthPerEye ||
-		foveatedRectCache.inputHeight != a_inputHeight ||
-		foveatedRectCache.outputWidthPerEye != a_outputWidthPerEye ||
-		foveatedRectCache.outputHeight != a_outputHeight ||
+		!a_outputHeight || !foveatedRectCache.Plan().IsValid() ||
+		!foveatedRectCache.MatchesExtent(a_inputWidthPerEye, a_inputHeight, a_outputWidthPerEye, a_outputHeight) ||
 		!foveatedCenterBlendCB ||
 		!globals::deferred->linearSampler) {
 		return false;
@@ -1115,7 +1113,7 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
 		lateEye = eye;
 		const auto& target = a_targets[eye];
-		const auto& rect = foveatedRectCache.rects[eye];
+		const auto& rect = foveatedRectCache.Rect(eye);
 		winrt::com_ptr<ID3D11Resource> targetUavResource;
 		if (target.uav) {
 			target.uav->GetResource(targetUavResource.put());
@@ -1260,7 +1258,7 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 				!rollbackSubrects[eye].IsValid()) {
 				continue;
 			}
-			const auto& rect = foveatedRectCache.rects[eye];
+			const auto& rect = foveatedRectCache.Rect(eye);
 			const auto& computeSubrect = rollbackSubrects[eye];
 			const D3D11_BOX originalCenterBox{
 				computeSubrect.baseX,
@@ -1299,8 +1297,8 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 		for (uint32_t eye = 0; eye < eyeCount; ++eye) {
 			lateEye = eye;
 			const auto& target = a_targets[eye];
-			const auto& rect = foveatedRectCache.rects[eye];
-			const auto& eyePlan = foveatedRectCache.plan.eyes[eye];
+			const auto& rect = foveatedRectCache.Rect(eye);
+			const auto& eyePlan = foveatedRectCache.Plan().eyes[eye];
 			const std::string suffix = eye == 0 ? "Left" : "Right";
 			if (!eyePlan.IsValid() ||
 				!EnsureFoveatedTexture(
@@ -1409,7 +1407,7 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 			std::array<NeuralRendering::FramebufferTransaction::EyeRegion, 2> regions{};
 			for (uint32_t eye = 0; eye < eyeCount; ++eye) {
 				const auto& target = a_targets[eye];
-				const auto& rect = foveatedRectCache.rects[eye];
+				const auto& rect = foveatedRectCache.Rect(eye);
 				regions[eye] = { target.resource, target.subresource, target.baseOffsetX,
 					{ rect.outputOffsetX, rect.outputOffsetY, rect.outputWidth, rect.outputHeight },
 					finalizedArgs[eye].computeSubrect };
@@ -1427,7 +1425,7 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 			if (neuralResults[eye].bypassed)
 				continue;
 			const auto& target = a_targets[eye];
-			const auto& rect = foveatedRectCache.rects[eye];
+			const auto& rect = foveatedRectCache.Rect(eye);
 			const auto& computeSubrect = finalizedArgs[eye].computeSubrect;
 			if (!computeSubrect.Fits(rect.outputWidth, rect.outputHeight))
 				return false;
@@ -1494,7 +1492,7 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 				lateEye = eye;
 				if (neuralResults[eye].bypassed)
 					continue;
-				const auto& rect = foveatedRectCache.rects[eye];
+				const auto& rect = foveatedRectCache.Rect(eye);
 				const uint32_t featureSlot = eye +
 				                             (a_role == NeuralStereoRouteRole::Submit ? 2u : 0u);
 				characterSelections[eye] = GetPreparedCharacterSelection(
@@ -1520,9 +1518,9 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 				a_result.committedEyeMask |= 1u << eye;
 				continue;
 			}
-			const auto& rect = foveatedRectCache.rects[eye];
+			const auto& rect = foveatedRectCache.Rect(eye);
 			auto blendVisibleOutput =
-				foveatedRectCache.plan.eyes[eye].output;
+				foveatedRectCache.Plan().eyes[eye].output;
 			blendVisibleOutput = RestrictVisibleOutputToComputeSubrect(
 				blendVisibleOutput, rect, finalizedArgs[eye].computeSubrect);
 			if (!blendVisibleOutput.IsValid()) {
@@ -1547,17 +1545,17 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 					a_targets[eye].uav,
 					a_outputWidthPerEye, a_outputHeight, rect,
 					blendVisibleOutput,
-					foveatedRectCache.centerScale,
-					foveatedRectCache.centerHorizontalScale,
-					foveatedRectCache.plan.eyes[eye].centerOffset,
+					foveatedRectCache.CenterScale(),
+					foveatedRectCache.HorizontalScale(),
+					foveatedRectCache.Plan().eyes[eye].centerOffset,
 					sharedFullResolutionFovMask ?
-						foveatedRectCache.centerFeather :
+						foveatedRectCache.Feather() :
 						ClampFoveatedBlendFeather(settings.neuralRenderingBlendFeather),
 					a_targets[eye].baseOffsetX,
 					baselineCenterSRVs[eye],
 					characterSelections[eye].mask.Get(),
 					finalLdrColorMode,
-					sharedFullResolutionFovMask && !FoveatedCommon::IsActiveCoverage(foveatedRectCache.centerScale),
+					sharedFullResolutionFovMask && !FoveatedCommon::IsActiveCoverage(foveatedRectCache.CenterScale()),
 					characterSelections[eye].mask ? &characterSelections[eye].maskSupport : nullptr, characterSelections[eye].providerBlending);
 			}();
 			if (!blended) {
@@ -1637,7 +1635,7 @@ bool Upscaling::PrepareFullResolutionNeuralInputs(uint32_t inputWidthPerEye, uin
 #endif
 	uint32_t emptyEyeMask = 0;
 	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
-		const auto& rect = foveatedRectCache.rects[eye];
+		const auto& rect = foveatedRectCache.Rect(eye);
 		const std::string suffix = eye == 0 ? "Left" : "Right";
 		if (!EnsureFoveatedTexture(neuralFullResolutionDepth[eye], depth, rect.inputWidth, rect.inputHeight,
 				false, true, true, false, ("NeuralRendering::FullResolutionDepth_" + suffix).c_str(), DXGI_FORMAT_R32_FLOAT) ||
@@ -1676,7 +1674,7 @@ bool Upscaling::PrepareFullResolutionNeuralInputs(uint32_t inputWidthPerEye, uin
 		for (uint32_t eye = 0; eye < eyeCount; ++eye) {
 			if (emptyEyeMask & (1u << eye))
 				continue;
-			const auto& rect = foveatedRectCache.rects[eye];
+			const auto& rect = foveatedRectCache.Rect(eye);
 			const D3D11_BOX sourceBox{ eye * inputWidthPerEye + rect.inputOffsetX, rect.inputOffsetY, 0,
 				eye * inputWidthPerEye + rect.inputOffsetX + rect.inputWidth, rect.inputOffsetY + rect.inputHeight, 1 };
 			if (!CopyRawDepthRegion(depth, *neuralFullResolutionDepth[eye], sourceBox))

@@ -541,7 +541,7 @@ void Upscaling::RequestPerfModeRenderTargetRecreate(
 		const uint32_t retainedSafetyBackoff = newPhysicalTuple ?
 		                                           0u :
 		                                           std::max(previousRelatchDelay, relatchDelayFrames);
-		MarkVRFpsStabilizerDoorRelatchQueued(*this, retainedSafetyBackoff);
+		MarkVRFpsStabilizerDoorRelatchQueued(retainedSafetyBackoff);
 	} else if (newPhysicalTuple || relatchDelayFrames > previousRelatchDelay) {
 		if (newPhysicalTuple) {
 			pendingPerfModeRenderTargetRecreateDelayFrames.store(
@@ -981,9 +981,7 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 			const uint32_t retainedSafetyBackoff =
 				pendingPerfModeRenderTargetRecreateDelayFrames.load(
 					std::memory_order_acquire);
-			MarkVRFpsStabilizerDoorRelatchQueued(
-				*this,
-				std::max(a_delayFrames, retainedSafetyBackoff));
+			MarkVRFpsStabilizerDoorRelatchQueued(std::max(a_delayFrames, retainedSafetyBackoff));
 			return;
 		}
 		MarkPerfModeRenderTargetRecreateQueued(a_delayFrames);
@@ -1750,7 +1748,7 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 				forcePhysicalRelatch,
 				std::memory_order_release);
 			if (rc94PostLoadDoorRelatch) {
-				MarkVRFpsStabilizerDoorRelatchQueued(*this, delayFrames);
+				MarkVRFpsStabilizerDoorRelatchQueued(delayFrames);
 			} else {
 				if (!a_includeExistingRetryDelay) {
 					pendingPerfModeRenderTargetRecreateDelayFrames.store(
@@ -3299,11 +3297,8 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 		const bool exactInactiveFoveatedCenterDLSSAllocationReady = [&]() {
 			const auto& cache = foveatedRectCache;
 			if (!inactiveDLSSAllocationContractReady ||
-				!cache.isVR || !cache.plan.IsValid() ||
-				cache.inputWidthPerEye != perfMode.trueHMDEyeWidth ||
-				cache.inputHeight != perfMode.trueHMDEyeHeight ||
-				cache.outputWidthPerEye != perfMode.trueHMDEyeWidth ||
-				cache.outputHeight != perfMode.trueHMDEyeHeight) {
+				!cache.IsStereo() || !cache.Plan().IsValid() ||
+				!cache.MatchesExtent(perfMode.trueHMDEyeWidth, perfMode.trueHMDEyeHeight, perfMode.trueHMDEyeWidth, perfMode.trueHMDEyeHeight)) {
 				return false;
 			}
 
@@ -3315,8 +3310,8 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 					return false;
 				}
 
-				const auto& rect = cache.rects[eye];
-				const auto& planEye = cache.plan.eyes[eye];
+				const auto& rect = cache.Rect(eye);
+				const auto& planEye = cache.Plan().eyes[eye];
 				const auto& input = GetFoveatedCenterInput(eye, UpscalingTextures::CenterInput::Color)->desc;
 				const auto& output = foveatedCenterColorOut[eye]->desc;
 				if (!planEye.IsValid() ||
@@ -3337,11 +3332,11 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 				previousInactivePhysicalProfile->qualityMode,
 				previousInactivePhysicalProfile->dlssPreset,
 				std::array<uint32_t, 2>{
-					cache.rects[0].outputWidth,
-					cache.rects[1].outputWidth },
+					cache.Rect(0).outputWidth,
+					cache.Rect(1).outputWidth },
 				std::array<uint32_t, 2>{
-					cache.rects[0].outputHeight,
-					cache.rects[1].outputHeight },
+					cache.Rect(0).outputHeight,
+					cache.Rect(1).outputHeight },
 				std::array<ID3D11Resource*, 2>{
 					GetFoveatedCenterInput(0, UpscalingTextures::CenterInput::Color)->resource.get(),
 					GetFoveatedCenterInput(1, UpscalingTextures::CenterInput::Color)->resource.get() });
@@ -5783,4 +5778,12 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 			BoolText(fidelityFX.HasFSRResources()));
 	}
 	return true;
+}
+
+void Upscaling::MarkVRFpsStabilizerDoorRelatchQueued(uint32_t minimumDelay)
+{
+	const std::scoped_lock queueLock(perfModeRenderTargetRecreateQueueMutex);
+	// Replace stale queue timing without shortening the caller's safety backoff.
+	pendingPerfModeRenderTargetRecreateDelayFrames.store(0, std::memory_order_release);
+	MarkPerfModeRenderTargetRecreateQueued(std::max(kVRUpscalingTransitionApplyDelayFrames, minimumDelay));
 }

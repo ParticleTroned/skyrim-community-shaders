@@ -315,7 +315,8 @@ string(SUBSTRING "${_shader_cache_source}" ${_shader_toggle_end}
     ${_shader_service_length} _shader_service)
 foreach(_service_contract IN ITEMS
     "ShaderCacheDisablePolicy::ApplyPendingDisable("
-    "upscaling.perfModeRenderTargetRecreateQueueMutex"
+    "auto authority = upscaling.DeferVRRenderScaleAuthority();"
+    "authority,"
     "pendingDisableAfterVRNativeRestore,"
     "enableRequested,"
     "isEnabled,"
@@ -997,7 +998,7 @@ foreach(_required_vendor_presentation_evidence IN ITEMS
 	"applySubmitStageVendorDispatchEvidence"
 	"setVendorPresentationObservation(cachedEyeState)"
 	"captureSubmitStageVendorDispatchEvidence("
-	"submitStageVendorEyeState[eyeIndex])"
+	"pairedSubmit.Eye(eyeIndex))"
 	"ReplacementTelemetry::HasCoherentVendorDispatch"
 	".vendorDispatchProven = vendorDispatchProven"
 	"sharedFSRDispatchRequired"

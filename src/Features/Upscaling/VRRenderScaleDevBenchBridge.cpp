@@ -1,4 +1,5 @@
 #include "Features/Upscaling/VRRenderScaleDevBenchBridge.h"
+#include "Features/Upscaling/VRPresentationTypes.h"
 #include "NvidiaProject.h"
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -185,20 +186,20 @@ namespace
 	}
 
 	const char* GetPhysicalPhaseName(
-		Upscaling::VRRenderScalePhysicalPhase a_phase)
+		UpscalingContracts::VRRenderScalePhysicalPhase a_phase)
 	{
 		switch (a_phase) {
-		case Upscaling::VRRenderScalePhysicalPhase::None:
+		case UpscalingContracts::VRRenderScalePhysicalPhase::None:
 			return "none";
-		case Upscaling::VRRenderScalePhysicalPhase::Prepared:
+		case UpscalingContracts::VRRenderScalePhysicalPhase::Prepared:
 			return "prepared";
-		case Upscaling::VRRenderScalePhysicalPhase::CreatorEntered:
+		case UpscalingContracts::VRRenderScalePhysicalPhase::CreatorEntered:
 			return "creator_entered";
-		case Upscaling::VRRenderScalePhysicalPhase::TableChanged:
+		case UpscalingContracts::VRRenderScalePhysicalPhase::TableChanged:
 			return "table_changed";
-		case Upscaling::VRRenderScalePhysicalPhase::Reconciled:
+		case UpscalingContracts::VRRenderScalePhysicalPhase::Reconciled:
 			return "reconciled";
-		case Upscaling::VRRenderScalePhysicalPhase::ContractPublished:
+		case UpscalingContracts::VRRenderScalePhysicalPhase::ContractPublished:
 			return "contract_published";
 		default:
 			return "unknown";
@@ -206,22 +207,22 @@ namespace
 	}
 
 	const char* GetPresentationPhaseName(
-		Upscaling::VRRenderScalePresentationPhase a_phase)
+		UpscalingContracts::VRRenderScalePresentationPhase a_phase)
 	{
 		switch (a_phase) {
-		case Upscaling::VRRenderScalePresentationPhase::Idle:
+		case UpscalingContracts::VRRenderScalePresentationPhase::Idle:
 			return "idle";
-		case Upscaling::VRRenderScalePresentationPhase::Covered:
+		case UpscalingContracts::VRRenderScalePresentationPhase::Covered:
 			return "covered";
-		case Upscaling::VRRenderScalePresentationPhase::Repairing:
+		case UpscalingContracts::VRRenderScalePresentationPhase::Repairing:
 			return "repairing";
-		case Upscaling::VRRenderScalePresentationPhase::AwaitingStereo:
+		case UpscalingContracts::VRRenderScalePresentationPhase::AwaitingStereo:
 			return "awaiting_stereo";
-		case Upscaling::VRRenderScalePresentationPhase::StereoProven:
+		case UpscalingContracts::VRRenderScalePresentationPhase::StereoProven:
 			return "stereo_proven";
-		case Upscaling::VRRenderScalePresentationPhase::QuarantinedFailOpen:
+		case UpscalingContracts::VRRenderScalePresentationPhase::QuarantinedFailOpen:
 			return "quarantined_fail_open";
-		case Upscaling::VRRenderScalePresentationPhase::Released:
+		case UpscalingContracts::VRRenderScalePresentationPhase::Released:
 			return "released";
 		default:
 			return "unknown";
@@ -490,7 +491,7 @@ namespace
 	};
 
 	ReplacementTelemetry::PresentationDisposition ToAuditDisposition(
-		Upscaling::VRRenderScalePresentationPath a_path);
+		UpscalingContracts::VRRenderScalePresentationPath a_path);
 
 	json ReplacementPresentationEvidenceJson(
 		Upscaling& a_upscaling,
@@ -579,8 +580,8 @@ namespace
 		                                    left.outputWidth == currentProfile.displayEyeWidth &&
 		                                    left.outputHeight == currentProfile.displayEyeHeight;
 		const bool exactNativeWithoutProfile = !currentProfile.valid &&
-		                                       left.path == Upscaling::VRRenderScalePresentationPath::NativeOriginal &&
-		                                       right.path == Upscaling::VRRenderScalePresentationPath::NativeOriginal &&
+		                                       left.path == UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal &&
+		                                       right.path == UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal &&
 		                                       left.inputWidth == left.outputWidth &&
 		                                       left.inputHeight == left.outputHeight;
 		const bool currentContractMatches =
@@ -616,7 +617,7 @@ namespace
 				.leftDispatchSerial = left.vendorDispatchSerial,
 				.rightDispatchSerial = right.vendorDispatchSerial,
 				.sharedFSRDispatchRequired =
-					left.path == Upscaling::VRRenderScalePresentationPath::NativeOriginal,
+					left.path == UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal,
 			});
 		const auto proofKind = ReplacementTelemetry::ClassifyPresentationProof({
 			.coherentStereoCycle = commonStereoIdentity,
@@ -654,13 +655,13 @@ namespace
 			a_physicalMutationEpoch != 0 ||
 			a_physicalSerializationEpoch != 0 ||
 			a_controller.physicalPhase ==
-				Upscaling::VRRenderScalePhysicalPhase::CreatorEntered ||
+				UpscalingContracts::VRRenderScalePhysicalPhase::CreatorEntered ||
 			a_controller.physicalPhase ==
-				Upscaling::VRRenderScalePhysicalPhase::TableChanged ||
+				UpscalingContracts::VRRenderScalePhysicalPhase::TableChanged ||
 			a_controller.physicalPhase ==
-				Upscaling::VRRenderScalePhysicalPhase::Reconciled ||
+				UpscalingContracts::VRRenderScalePhysicalPhase::Reconciled ||
 			a_controller.physicalPhase ==
-				Upscaling::VRRenderScalePhysicalPhase::ContractPublished;
+				UpscalingContracts::VRRenderScalePhysicalPhase::ContractPublished;
 		const uint32_t presentationFrame = left.valid ? left.frame : a_frame;
 		const bool physicalMutationStarted =
 			ReplacementTelemetry::IsAtOrAfterMutationBoundary(
@@ -773,7 +774,7 @@ namespace
 			left.valid || right.valid ?
 				"mixed" :
 				"none";
-		const auto eyeJson = [a_tick](const Upscaling::VRRenderScalePresentationEyeSnapshot& a_eye) {
+		const auto eyeJson = [a_tick](const UpscalingContracts::VRRenderScalePresentationEyeSnapshot& a_eye) {
 			return json{
 				{ "valid", a_eye.valid },
 				{ "path", Upscaling::GetVRRenderScalePresentationPathName(a_eye.path) },
@@ -916,8 +917,8 @@ namespace
 			{ "physicalSerializationEpoch", a_physicalSerializationEpoch },
 			{ "engineTargetCreatorEntered", creatorEntered },
 			{ "selectedPresentationDisposition", selectedDisposition },
-			{ "completedOutputReuse", commonPath && left.path == Upscaling::VRRenderScalePresentationPath::ValidatedPresentationHold },
-			{ "completedOutputOwnershipProven", currentPresentationProven && left.path == Upscaling::VRRenderScalePresentationPath::ValidatedPresentationHold },
+			{ "completedOutputReuse", commonPath && left.path == UpscalingContracts::VRRenderScalePresentationPath::ValidatedPresentationHold },
+			{ "completedOutputOwnershipProven", currentPresentationProven && left.path == UpscalingContracts::VRRenderScalePresentationPath::ValidatedPresentationHold },
 			{ "leftEye", eyeJson(left) },
 			{ "rightEye", eyeJson(right) },
 		};
@@ -3504,6 +3505,7 @@ namespace
 			return a_current >= a_baseline ? a_current - a_baseline : a_current;
 		};
 
+		const auto recoveryStatus = a_upscaling.ReadPhysicalRecoveryStatus();
 		return {
 			{ "frame", frame },
 			{ "adapter", BuildAdapterIdentity() },
@@ -3607,14 +3609,14 @@ namespace
 													   } },
 								{ "targetEpoch", controller.targetEpoch },
 								{ "revision", controller.revision },
-								{ "unresolvedPhysicalMutationEpoch", a_upscaling.vrRenderScaleUnresolvedPhysicalMutationEpoch.load(std::memory_order_acquire) },
-								{ "unresolvedPhysicalMutationStartTickMs", a_upscaling.vrRenderScaleUnresolvedPhysicalMutationStartTickMs.load(std::memory_order_acquire) },
-								{ "postMutationEmergencyAttemptConsumed", a_upscaling.vrRenderScalePostMutationEmergencyAttemptConsumed.load(std::memory_order_acquire) },
-								{ "presentationRecoveryStage", magic_enum::enum_name(a_upscaling.vrRenderScalePresentationRecoveryStage.load(std::memory_order_acquire)) },
-								{ "nativeFallbackAttemptConsumed", a_upscaling.vrRenderScaleNativeFallbackAttemptConsumed.load(std::memory_order_acquire) },
-								{ "emergencyRecoveryRequested", a_upscaling.vrRenderScaleEmergencyRecoveryRequested.load(std::memory_order_acquire) },
-								{ "terminalFailureSignaled", a_upscaling.vrRenderScaleTerminalFailureSignaled.load(std::memory_order_acquire) },
-								{ "terminalDeviceLossSignaled", a_upscaling.vrRenderScaleTerminalFailureSignaled.load(std::memory_order_acquire) && a_upscaling.submitStageDeviceLost.load(std::memory_order_acquire) },
+								{ "unresolvedPhysicalMutationEpoch", recoveryStatus.mutationEpoch },
+								{ "unresolvedPhysicalMutationStartTickMs", recoveryStatus.startTick },
+								{ "postMutationEmergencyAttemptConsumed", recoveryStatus.emergencyConsumed },
+								{ "presentationRecoveryStage", magic_enum::enum_name(recoveryStatus.stage) },
+								{ "nativeFallbackAttemptConsumed", recoveryStatus.fallbackConsumed },
+								{ "emergencyRecoveryRequested", recoveryStatus.emergencyRequested },
+								{ "terminalFailureSignaled", recoveryStatus.terminal },
+								{ "terminalDeviceLossSignaled", recoveryStatus.terminal && a_upscaling.submitStageDeviceLost.load(std::memory_order_acquire) },
 								{ "requested", ProfileJson(controller.requested) },
 								{ "applying", ProfileJson(controller.applying) },
 								{ "applied", ProfileJson(controller.applied) },
@@ -4436,21 +4438,21 @@ namespace
 	}
 
 	ReplacementTelemetry::PresentationDisposition ToAuditDisposition(
-		Upscaling::VRRenderScalePresentationPath a_path)
+		UpscalingContracts::VRRenderScalePresentationPath a_path)
 	{
 		using Disposition = ReplacementTelemetry::PresentationDisposition;
 		switch (a_path) {
-		case Upscaling::VRRenderScalePresentationPath::VendorEvaluated:
+		case UpscalingContracts::VRRenderScalePresentationPath::VendorEvaluated:
 			return Disposition::ExactVendor;
-		case Upscaling::VRRenderScalePresentationPath::NativeOriginal:
+		case UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal:
 			return Disposition::ExactNative;
-		case Upscaling::VRRenderScalePresentationPath::ValidatedPresentationHold:
+		case UpscalingContracts::VRRenderScalePresentationPath::ValidatedPresentationHold:
 			return Disposition::CompletedOutputHold;
-		case Upscaling::VRRenderScalePresentationPath::PresentationStretch:
+		case UpscalingContracts::VRRenderScalePresentationPath::PresentationStretch:
 			return Disposition::PresentationStretch;
-		case Upscaling::VRRenderScalePresentationPath::VendorFailureStretch:
+		case UpscalingContracts::VRRenderScalePresentationPath::VendorFailureStretch:
 			return Disposition::VendorFailureStretch;
-		case Upscaling::VRRenderScalePresentationPath::BoundsMismatchOriginalFallback:
+		case UpscalingContracts::VRRenderScalePresentationPath::BoundsMismatchOriginalFallback:
 			return Disposition::BoundsMismatchOriginal;
 		default:
 			return Disposition::None;
@@ -6260,7 +6262,7 @@ namespace
 
 	bool PresentationEyesStable(
 		const Upscaling::VRRenderScaleTransitionSnapshot& a_controller,
-		Upscaling::VRRenderScalePresentationPath a_path,
+		UpscalingContracts::VRRenderScalePresentationPath a_path,
 		uint32_t a_beginFrame)
 	{
 		const auto& stable = a_controller.stable;
@@ -6268,7 +6270,7 @@ namespace
 		const auto& left = presentation.eyes[0];
 		const auto& right = presentation.eyes[1];
 		const bool vendorPresentation =
-			a_path == Upscaling::VRRenderScalePresentationPath::VendorEvaluated;
+			a_path == UpscalingContracts::VRRenderScalePresentationPath::VendorEvaluated;
 		const bool common =
 			left.valid && right.valid && left.path == a_path && right.path == a_path &&
 			QualificationPolicy::HasCoherentPresentationFrames(
@@ -6329,12 +6331,12 @@ namespace
 	}
 
 	QualificationPolicy::NativeVendorEyeEvidence BuildNativeVendorEyeEvidence(
-		const Upscaling::VRRenderScalePresentationEyeSnapshot& a_eye)
+		const UpscalingContracts::VRRenderScalePresentationEyeSnapshot& a_eye)
 	{
 		return {
 			.valid = a_eye.valid &&
 			         a_eye.path ==
-			             Upscaling::VRRenderScalePresentationPath::NativeOriginal,
+			             UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal,
 			.presentationFrame = a_eye.frame,
 			.dispatchFrame = a_eye.vendorDispatchFrame,
 			.backend = ToQualificationPhysicalBackend(a_eye.vendorBackend),
@@ -6377,7 +6379,7 @@ namespace
 		                            left.vendorBackend != right.vendorBackend ?
 		                                "mixed" :
 		                                "none";
-		const auto eyeJson = [](const Upscaling::VRRenderScalePresentationEyeSnapshot& a_eye) {
+		const auto eyeJson = [](const UpscalingContracts::VRRenderScalePresentationEyeSnapshot& a_eye) {
 			return json{
 				{ "valid", a_eye.valid },
 				{ "presentationFrame", a_eye.frame },
@@ -6520,12 +6522,13 @@ namespace
 		const auto controller = upscaling.GetVRRenderScaleTransitionSnapshot();
 		const auto session = upscaling.GetVRRenderScaleStressSessionSnapshot();
 		const auto gate = upscaling.GetVRVendorWorkGateSnapshot();
+		const auto recoveryStatus = upscaling.ReadPhysicalRecoveryStatus();
 		const uint64_t physicalMutationEpoch =
-			upscaling.vrRenderScaleUnresolvedPhysicalMutationEpoch.load(std::memory_order_acquire);
+			recoveryStatus.mutationEpoch;
 		const uint64_t physicalSerializationEpoch =
-			upscaling.vrRenderScalePostMutationSerializationEpoch.load(std::memory_order_acquire);
+			recoveryStatus.serializationEpoch;
 		const bool emergencyRecoveryRequested =
-			upscaling.vrRenderScaleEmergencyRecoveryRequested.load(std::memory_order_acquire);
+			recoveryStatus.emergencyRequested;
 		const uint32_t frame = globals::state ? globals::state->frameCount : 0;
 		const uint64_t tick = QueryQualificationTick();
 		const auto mutationBoundary = ReadOwnedMutationBoundary(
@@ -6691,7 +6694,7 @@ namespace
 		                              physicalSerializationEpoch == 0 &&
 		                              !emergencyRecoveryRequested;
 		facts.terminalClear =
-			!upscaling.vrRenderScaleTerminalFailureSignaled.load(std::memory_order_acquire) &&
+			!recoveryStatus.terminal &&
 			!upscaling.submitStageDeviceLost.load(std::memory_order_acquire);
 		facts.foveationSettingsMatch =
 			FoveationSettingsMatch(upscaling.settings, a_foveation) &&
@@ -6713,13 +6716,13 @@ namespace
 			}
 		}
 		facts.presentationPhaseStable =
-			controller.presentationPhase == Upscaling::VRRenderScalePresentationPhase::StereoProven ||
-			controller.presentationPhase == Upscaling::VRRenderScalePresentationPhase::Released;
+			controller.presentationPhase == UpscalingContracts::VRRenderScalePresentationPhase::StereoProven ||
+			controller.presentationPhase == UpscalingContracts::VRRenderScalePresentationPhase::Released;
 		facts.fidelityStable =
 			ActiveFidelityStable(controller, a_transition.dispatchFrame);
 		facts.vendorPresentationStable = PresentationEyesStable(
 			controller,
-			Upscaling::VRRenderScalePresentationPath::VendorEvaluated,
+			UpscalingContracts::VRRenderScalePresentationPath::VendorEvaluated,
 			a_transition.dispatchFrame);
 		facts.lifecycleStable = targetAvailable && LifecycleStable(controller, target);
 		if (targetAvailable && QualificationPolicy::UsesVendorEvaluation(target)) {
@@ -6736,7 +6739,7 @@ namespace
 		facts.shaderCompilationIdle = !shaderCompilationActive;
 		facts.nativePresentationStable = PresentationEyesStable(
 											 controller,
-											 Upscaling::VRRenderScalePresentationPath::NativeOriginal,
+											 UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal,
 											 a_transition.dispatchFrame) &&
 		                                 (!targetAvailable ||
 											 !QualificationPolicy::UsesNativeVendorEvaluation(target) ||
@@ -10346,15 +10349,14 @@ namespace
 					auto& upscaling = globals::features::upscaling;
 					const auto controller =
 						upscaling.GetVRRenderScaleTransitionSnapshot();
+					const auto dispatchRecovery = upscaling.ReadPhysicalRecoveryStatus();
 					json dispatchPresentationEvidence =
 						ReplacementPresentationEvidenceJson(
 							upscaling,
 							controller,
 							{},
-							upscaling.vrRenderScaleUnresolvedPhysicalMutationEpoch.load(
-								std::memory_order_acquire),
-							upscaling.vrRenderScalePostMutationSerializationEpoch.load(
-								std::memory_order_acquire),
+							dispatchRecovery.mutationEpoch,
+							dispatchRecovery.serializationEpoch,
 							observationTick,
 							observationFrame);
 					dispatchPresentationEvidence["observationTick"] = observationTick;
@@ -11978,19 +11980,19 @@ namespace VRRenderScaleDevBenchBridge
 			const bool sharedVendorDispatchRequired =
 				observationMethod == Upscaling::UpscaleMethod::kFSR &&
 				a_observation.path == static_cast<uint32_t>(
-										  Upscaling::VRRenderScalePresentationPath::NativeOriginal);
+										  UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal);
 			const auto exactPathMatchesTarget =
 				[&](Upscaling::UpscaleMethod a_method, bool a_renderScaleMode) {
 					if (a_method == Upscaling::UpscaleMethod::kDLSS ||
 						a_method == Upscaling::UpscaleMethod::kFSR) {
 						const auto expectedPath = a_renderScaleMode ?
-					                                  Upscaling::VRRenderScalePresentationPath::VendorEvaluated :
-					                                  Upscaling::VRRenderScalePresentationPath::NativeOriginal;
+					                                  UpscalingContracts::VRRenderScalePresentationPath::VendorEvaluated :
+					                                  UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal;
 						return a_observation.path == static_cast<uint32_t>(expectedPath) &&
 					           observationVendorDispatchProven;
 					}
 					return a_observation.path == static_cast<uint32_t>(
-													 Upscaling::VRRenderScalePresentationPath::NativeOriginal) &&
+													 UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal) &&
 				           observationBackend ==
 				               Upscaling::VRRenderScaleBackendKind::None;
 				};
@@ -12198,12 +12200,12 @@ namespace VRRenderScaleDevBenchBridge
 												(globals::shaderCache && globals::shaderCache->IsCompiling()));
 			ReplacementTelemetry::PresentationDisposition disposition =
 				ToAuditDisposition(static_cast<
-					Upscaling::VRRenderScalePresentationPath>(a_observation.path));
+					UpscalingContracts::VRRenderScalePresentationPath>(a_observation.path));
 			const bool exactVendorObservationPath =
 				a_observation.path == static_cast<uint32_t>(
-										  Upscaling::VRRenderScalePresentationPath::VendorEvaluated) ||
+										  UpscalingContracts::VRRenderScalePresentationPath::VendorEvaluated) ||
 				a_observation.path == static_cast<uint32_t>(
-										  Upscaling::VRRenderScalePresentationPath::NativeOriginal);
+										  UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal);
 			if (observationVendorDispatchProven && exactVendorObservationPath)
 				disposition =
 					ReplacementTelemetry::PresentationDisposition::ExactVendor;

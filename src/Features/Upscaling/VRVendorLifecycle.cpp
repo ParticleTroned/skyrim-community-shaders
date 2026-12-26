@@ -1519,7 +1519,7 @@ Upscaling::VRVendorResourceResetResult Upscaling::ResetVRSubmitStageState(bool a
 			submitStageFoveatedCenterState = {};
 			if (!submitStageNeuralStereoState.IsCycleLatched())
 				submitStageNeuralStereoState = {};
-			foveatedRectCache = {};
+			foveatedRectCache.Reset();
 			DestroyPeripheryTAAResources();
 		} else {
 			DestroyFoveatedResources();
@@ -1528,8 +1528,7 @@ Upscaling::VRVendorResourceResetResult Upscaling::ResetVRSubmitStageState(bool a
 		ResetVRMenuFinalCompositeLayer();
 	}
 	if (!a_destroySharedResources || a_preserveVRIntermediateTextures) {
-		peripheryTAAHistoryReadIndex = 0;
-		peripheryTAAHistory.Reset();
+		peripheryHistory.ResetHistory();
 	}
 
 	submitStagePreparedFrame = std::numeric_limits<uint32_t>::max();
@@ -1554,15 +1553,7 @@ Upscaling::VRVendorResourceResetResult Upscaling::ResetVRSubmitStageState(bool a
 	submitStageVendorAdmissionFrame = std::numeric_limits<uint32_t>::max();
 	submitStageVendorAdmissionEyeMask = 0;
 	submitStageHotPresentationContract = {};
-	submitStageVendorOutputFrame = std::numeric_limits<uint32_t>::max();
-	submitStageVendorOutputGeneration = 0;
-	submitStageVendorOutputCompositorCycle = 0;
-	submitStageVendorOutputPairProducerToken = 0;
-	submitStageVendorOutputSourceWorldFrame =
-		std::numeric_limits<uint32_t>::max();
-	submitStageVendorOutputSourceTexture = nullptr;
-	submitStageVendorOutputSourceOwner = nullptr;
-	submitStageVendorEyeState = {};
+	pairedSubmit.Reset();
 	submitStageFoveatedCenterState = {};
 	submitStageRuntimeFSRStereoState = {};
 	if (!submitStageNeuralStereoState.IsCycleLatched())
@@ -2482,7 +2473,7 @@ bool Upscaling::CanResumeOrdinarySavePresentation() const
 	const auto identity = GetOrdinarySavePresentationIdentity();
 	if (!identity)
 		return false;
-	const auto cycle = submitTemporalCompositorCycle.load(std::memory_order_acquire);
+	const auto cycle = submitSource.Cycle();
 	std::lock_guard lock(ordinarySaveRecoveryMutex);
 	return ordinarySaveRecovery.CanResume(*identity, globals::state->lastCompletedWorldRenderFrame, cycle);
 }

@@ -4076,23 +4076,24 @@ WrappedResource* FidelityFX::ResolveRuntimeSharedGuide(uint32_t a_eye, FSRShared
 		return nullptr;
 	auto& upscaling = globals::features::upscaling;
 	auto& swapChain = upscaling.dx12SwapChain;
+	const auto prepared = upscaling.BorrowVendorEye(a_eye);
 	Texture2D* expectedGuide = nullptr;
 	const char* guideName = "";
 	switch (a_guide) {
 	case Guide::Depth:
-		expectedGuide = upscaling.vrIntermediateLinearDepth[a_eye].get();
+		expectedGuide = prepared.linearDepth;
 		guideName = "Depth";
 		break;
 	case Guide::MotionVectors:
-		expectedGuide = upscaling.vrIntermediateMotionVectors[a_eye].get();
+		expectedGuide = prepared.motionVectors;
 		guideName = "MotionVectors";
 		break;
 	case Guide::Reactive:
-		expectedGuide = upscaling.vrIntermediateReactiveMask[a_eye].get();
+		expectedGuide = prepared.reactiveMask;
 		guideName = "Reactive";
 		break;
 	case Guide::Transparency:
-		expectedGuide = upscaling.vrIntermediateTransparencyMask[a_eye].get();
+		expectedGuide = prepared.transparencyMask;
 		guideName = "Transparency";
 		break;
 	default:
@@ -4934,16 +4935,17 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 		bool allEvaluated = true;
 		bool anyEyeEvaluated = false;
 		std::array<bool, 2> usedRuntimeUpscaler{};
+		const std::array eyes{ upscaling.BorrowVendorEye(0), upscaling.BorrowVendorEye(1) };
 		std::array<UpscaleRegionParameters, 2> stereoRegions{};
 		for (uint32_t eye = 0; eye < stereoRegions.size(); ++eye) {
 			stereoRegions[eye] = {
 				eye,
-				upscaling.vrIntermediateColorIn[eye]->resource.get(),
-				upscaling.vrIntermediateLinearDepth[eye]->resource.get(),
-				upscaling.vrIntermediateMotionVectors[eye]->resource.get(),
-				upscaling.vrIntermediateReactiveMask[eye]->resource.get(),
-				upscaling.vrIntermediateTransparencyMask[eye]->resource.get(),
-				upscaling.vrIntermediateColorOut[eye]->resource.get(),
+				eyes[eye].colorIn->resource.get(),
+				eyes[eye].linearDepth->resource.get(),
+				eyes[eye].motionVectors->resource.get(),
+				eyes[eye].reactiveMask->resource.get(),
+				eyes[eye].transparencyMask->resource.get(),
+				eyes[eye].colorOut->resource.get(),
 				eyeRenderWidth,
 				eyeRenderHeight,
 				eyeDisplayWidth,
@@ -4972,7 +4974,7 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 				.vendorBatch = probeBatch,
 			};
 			for (std::uint32_t eye = 0; eye < stereoRegions.size(); ++eye) {
-				const auto* input = upscaling.vrIntermediateColorIn[eye].get();
+				const auto* input = eyes[eye].colorIn;
 				CSX::Diagnostics::ColourPipelineProbe::CaptureVendorStage(
 					CSX::Diagnostics::ColourPipelineProbe::Stage::FsrInput, eye,
 					input->resource.get(), input->srv.get(), input->rtv.get(), input->uav.get(),
@@ -5064,7 +5066,7 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 						.path = GetRuntimeUpscalerFramePathLabel(dispatch.path),
 						.vendorBatch = probeBatch,
 					};
-					const auto* output = upscaling.vrIntermediateColorOut[eye].get();
+					const auto* output = eyes[eye].colorOut;
 					CSX::Diagnostics::ColourPipelineProbe::CaptureVendorStage(
 						CSX::Diagnostics::ColourPipelineProbe::Stage::FsrOutput, eye,
 						output->resource.get(), output->srv.get(), output->rtv.get(), output->uav.get(),
@@ -5088,20 +5090,7 @@ FidelityFX::UpscaleResult FidelityFX::Upscale(ID3D11Resource* a_upscalingTexture
 			}
 #endif
 		} else {
-			upscaling.RequestHistoryReset();
-			bool failOpenPresented = true;
-			for (uint32_t eye = 0; eye < stereoRegions.size(); ++eye) {
-				failOpenPresented =
-					upscaling.StretchSubmitStageEyeOutput(
-						eye,
-						eyeRenderWidth,
-						eyeRenderHeight,
-						eyeDisplayWidth,
-						eyeDisplayHeight) &&
-					failOpenPresented;
-			}
-			if (failOpenPresented)
-				upscaling.FinalizePerEyeOutputs(a_upscalingTexture);
+			const bool failOpenPresented = upscaling.PresentVendorFallback(a_upscalingTexture, eyeRenderWidth, eyeRenderHeight, eyeDisplayWidth, eyeDisplayHeight);
 
 			static bool loggedVREvaluateFailure[2] = {};
 			const size_t outcomeIndex = failOpenPresented ? 1u : 0u;

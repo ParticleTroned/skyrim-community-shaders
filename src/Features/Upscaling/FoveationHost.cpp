@@ -523,78 +523,15 @@ bool Upscaling::BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t i
 										centerScale) :
 	                                0.0f;
 
-	auto& cache = foveatedRectCache;
 	auto centerOffsets = sharedMaskProfile ? sharedMaskProfile->centerOffsets :
 	                                         GetResolvedFoveatedMaskCenterOffsets(usePeripheryTAAProfile);
 	if (fullImage)
 		centerOffsets = {};
 	if (!isVR)
 		centerOffsets[1] = { 0.0f, 0.0f };
-	const bool cacheDirty =
-		cache.inputWidthPerEye != inputWidthPerEye ||
-		cache.inputHeight != inputHeight ||
-		cache.outputWidthPerEye != outputWidthPerEye ||
-		cache.outputHeight != outputHeight ||
-		cache.isVR != isVR ||
-		std::abs(cache.centerScale - centerScale) > 1e-6f ||
-		cache.centerFeather != centerFeather ||
-		std::abs(cache.centerHorizontalScale - centerHorizontalScale) > 1e-6f ||
-		std::abs(cache.peripheryTAAOuterScale - taaOuterScale) > 1e-6f ||
-		std::abs(cache.centerOffsets[0].x - centerOffsets[0].x) > 1e-6f ||
-		std::abs(cache.centerOffsets[0].y - centerOffsets[0].y) > 1e-6f ||
-		(isVR && (std::abs(cache.centerOffsets[1].x - centerOffsets[1].x) > 1e-6f ||
-					 std::abs(cache.centerOffsets[1].y - centerOffsets[1].y) > 1e-6f));
-
-	if (!cacheDirty)
-		return true;
-
-	cache.inputWidthPerEye = inputWidthPerEye;
-	cache.inputHeight = inputHeight;
-	cache.outputWidthPerEye = outputWidthPerEye;
-	cache.outputHeight = outputHeight;
-	cache.isVR = isVR;
-	cache.centerScale = centerScale;
-	cache.centerFeather = centerFeather;
-	cache.centerHorizontalScale = centerHorizontalScale;
-	cache.peripheryTAAOuterScale = taaOuterScale;
-	cache.centerOffsets = centerOffsets;
-	cache.rects = {};
-
-	const auto plan = FoveatedRegionPlan::Build(
-		inputWidthPerEye,
-		inputHeight,
-		outputWidthPerEye,
-		outputHeight,
-		isVR,
-		centerScale,
-		centerFeather,
-		centerHorizontalScale,
-		centerOffsets,
-		0u,
-		taaOuterScale);
-	cache.plan = plan;
-
-	auto copyEyeRect = [&](uint32_t eyeIndex) {
-		const auto& eye = plan.eyes[eyeIndex];
-		if (!eye.IsValid())
-			return;
-
-		auto& rect = cache.rects[eyeIndex];
-		rect.outputOffsetX = eye.output.minX;
-		rect.outputOffsetY = eye.output.minY;
-		rect.outputWidth = eye.output.Width();
-		rect.outputHeight = eye.output.Height();
-		rect.inputOffsetX = eye.input.minX;
-		rect.inputOffsetY = eye.input.minY;
-		rect.inputWidth = eye.input.Width();
-		rect.inputHeight = eye.input.Height();
-	};
-
-	copyEyeRect(0);
-	if (isVR)
-		copyEyeRect(1);
-
-	return true;
+	return foveatedRectCache.Resolve(inputWidthPerEye, inputHeight, outputWidthPerEye,
+		outputHeight, isVR, centerScale, centerFeather, centerHorizontalScale,
+		taaOuterScale, centerOffsets);
 }
 
 bool Upscaling::GetFoveatedEncodeRegions(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, UpscaleMethod a_upscaleMethod, bool usePeripheryTAAProfile, bool usePeripheryTAAPath, std::array<FoveatedEncodeRegion, 2>& outRegions)
@@ -630,7 +567,7 @@ bool Upscaling::GetFoveatedEncodeRegions(uint32_t inputWidthPerEye, uint32_t inp
 	};
 
 	for (uint32_t eye = 0; eye < 2; ++eye) {
-		const auto& eyePlan = foveatedRectCache.plan.eyes[eye];
+		const auto& eyePlan = foveatedRectCache.Plan().eyes[eye];
 		if (!eyePlan.encodeInput.IsValid())
 			return false;
 

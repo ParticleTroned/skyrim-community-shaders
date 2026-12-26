@@ -31,8 +31,9 @@ bool Upscaling::IsPeripheryTAAPathActive(UpscaleMethod a_upscaleMethod) const
 	return IsPeripheryTAAEnabled(a_upscaleMethod);
 }
 
-bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t outputHeight, ID3D11Resource* colorSource,
-	const UpscalingTextures::TextureSourceDescription* sourceDescription)
+bool Upscaling::PeripheryTAA::EnsureHistory(uint32_t outputWidthPerEye, uint32_t outputHeight, ID3D11Resource* colorSource,
+	const UpscalingTextures::TextureSourceDescription* sourceDescription, const auto& regionPlan,
+	auto reuseOnly, auto ensureTexture, auto onDiscard, auto onRecreate, auto onFailure)
 {
 	if (!outputWidthPerEye || !outputHeight || !colorSource)
 		return false;
@@ -44,10 +45,9 @@ bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t
 		sourceDescription = &colorDescription;
 	}
 	const auto& colorDesc = sourceDescription->Desc();
-	const auto& regionPlan = foveatedRectCache.plan;
 	if (!regionPlan.IsValid() || regionPlan.outputWidthPerEye != outputWidthPerEye || regionPlan.outputHeight != outputHeight)
 		return false;
-	if (ShouldReuseOrdinarySaveResources()) {
+	if (reuseOnly()) {
 		const auto matchesTexture = [](const auto& texture, uint32_t width, uint32_t height, DXGI_FORMAT format) {
 			return texture && texture->resource && texture->srv && texture->uav &&
 			       texture->desc.Width == width && texture->desc.Height == height &&
@@ -85,7 +85,7 @@ bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t
 			const std::string suffix = eye == 0 ? "Left" : "Right";
 			const auto& historyRect = regionPlan.eyes[eye].peripheryTAAHistoryOutput;
 			if (!historyRect.IsValid() || historyRect.maxX > outputWidthPerEye || historyRect.maxY > outputHeight) {
-				DestroyPeripheryTAAResources();
+				onDiscard();
 				return false;
 			}
 			const uint32_t historyWidth = historyRect.Width();
@@ -108,7 +108,7 @@ bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t
 					!historyColorTexture->srv || !historyColorTexture->uav;
 				recreatedResources = recreatedResources || recreateHistoryColor;
 
-				if (!EnsureFoveatedTexture(
+				if (!ensureTexture(
 						historyColorTexture,
 						colorSource,
 						historyWidth,
@@ -118,7 +118,7 @@ bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t
 						true,
 						false,
 						kHistoryColorNames[eye][historySlot], DXGI_FORMAT_UNKNOWN, sourceDescription)) {
-					DestroyPeripheryTAAResources();
+					onDiscard();
 					return false;
 				}
 
@@ -169,15 +169,15 @@ bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t
 			loggedPeripheryTAAResourceFailure,
 			"[Upscaling] Failed to create Periphery TAA resources; foveated vendor dispatch will fall back this frame",
 			e);
-		MarkSubmitStageDeviceLostIfNeeded(e, "Periphery TAA resource creation");
-		DestroyPeripheryTAAResources();
+		onFailure(&e, "Periphery TAA resource creation");
+		onDiscard();
 		return false;
 	} catch (...) {
 		LogWarnOnce(
 			loggedPeripheryTAAResourceFailure,
 			"[Upscaling] Failed to create Periphery TAA resources; foveated vendor dispatch will fall back this frame");
-		MarkSubmitStageDeviceLostIfDeviceRemoved("Periphery TAA resource creation");
-		DestroyPeripheryTAAResources();
+		onFailure(nullptr, "Periphery TAA resource creation");
+		onDiscard();
 		return false;
 	}
 
@@ -185,14 +185,25 @@ bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t
 		// Any recreated history surface invalidates temporal continuity.
 		peripheryTAAHistoryReadIndex = 0;
 		peripheryTAAHistory.Reset();
-		submitStageFoveatedPeripheryTAAFrame = std::numeric_limits<uint32_t>::max();
-		submitStageFoveatedPeripheryTAAEyeReady = {};
+		onRecreate();
 	}
 
 	return true;
 }
 
-bool Upscaling::EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCapacity)
+bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t outputHeight, ID3D11Resource* colorSource,
+	const UpscalingTextures::TextureSourceDescription* sourceDescription)
+{
+	return peripheryHistory.EnsureHistory(outputWidthPerEye, outputHeight, colorSource, sourceDescription, foveatedRectCache.Plan(), [this] { return ShouldReuseOrdinarySaveResources(); }, [this](auto&&... args) { return EnsureFoveatedTexture(std::forward<decltype(args)>(args)...); }, [this] { DestroyPeripheryTAAResources(); }, [this] {
+			submitStageFoveatedPeripheryTAAFrame = std::numeric_limits<uint32_t>::max();
+			submitStageFoveatedPeripheryTAAEyeReady = {}; }, [this](const std::exception* failure, const char* context) {
+			if (failure)
+				MarkSubmitStageDeviceLostIfNeeded(*failure, context);
+			else
+				MarkSubmitStageDeviceLostIfDeviceRemoved(context); });
+}
+
+bool Upscaling::PeripheryTAA::EnsureTileBuffer(uint32_t eyeIndex, uint32_t tileCapacity, auto reuseOnly, auto onFailure)
 {
 	if (eyeIndex >= 2 || tileCapacity == 0)
 		return false;
@@ -203,7 +214,7 @@ bool Upscaling::EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCap
 	auto& tileCapacityCurrent = peripheryTAATileCapacity[eyeIndex];
 	if (tileBuffer && tileCapacityCurrent >= tileCapacity && tileBuffer->srv)
 		return true;
-	if (ShouldReuseOrdinarySaveResources())
+	if (reuseOnly())
 		return false;
 
 	D3D11_BUFFER_DESC sbDesc{};
@@ -230,7 +241,7 @@ bool Upscaling::EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCap
 			loggedTileBufferFailure,
 			"[Upscaling] Failed to create Periphery TAA tile buffer; foveated vendor dispatch will fall back this frame",
 			e);
-		MarkSubmitStageDeviceLostIfNeeded(e, "Periphery TAA tile buffer creation");
+		onFailure(&e, "Periphery TAA tile buffer creation");
 		tileBuffer = nullptr;
 		tileCapacityCurrent = 0;
 		return false;
@@ -238,7 +249,7 @@ bool Upscaling::EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCap
 		LogWarnOnce(
 			loggedTileBufferFailure,
 			"[Upscaling] Failed to create Periphery TAA tile buffer; foveated vendor dispatch will fall back this frame");
-		MarkSubmitStageDeviceLostIfDeviceRemoved("Periphery TAA tile buffer creation");
+		onFailure(nullptr, "Periphery TAA tile buffer creation");
 		tileBuffer = nullptr;
 		tileCapacityCurrent = 0;
 		return false;
@@ -248,7 +259,16 @@ bool Upscaling::EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCap
 	return tileBuffer->srv != nullptr;
 }
 
-bool Upscaling::BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount)
+bool Upscaling::EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCapacity)
+{
+	return peripheryHistory.EnsureTileBuffer(eyeIndex, tileCapacity, [this] { return ShouldReuseOrdinarySaveResources(); }, [this](const std::exception* failure, const char* context) {
+			if (failure)
+				MarkSubmitStageDeviceLostIfNeeded(*failure, context);
+			else
+				MarkSubmitStageDeviceLostIfDeviceRemoved(context); });
+}
+
+bool Upscaling::PeripheryTAA::BuildTiles(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount, auto ensureBuffer)
 {
 	outTileCount = 0;
 	if (eyeIndex >= 2 || outputWidth == 0 || outputHeight == 0)
@@ -260,7 +280,7 @@ bool Upscaling::BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidt
 	if (tileColumns != 0 && tileRows > (std::numeric_limits<uint32_t>::max() / tileColumns))
 		return false;
 	const uint32_t maxTileCount = tileColumns * tileRows;
-	if (!EnsurePeripheryTAATileBuffer(eyeIndex, maxTileCount))
+	if (!ensureBuffer(eyeIndex, maxTileCount))
 		return false;
 
 	centerScale = ClampFoveatedCenterScale(centerScale);
@@ -358,10 +378,27 @@ bool Upscaling::BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidt
 	return true;
 }
 
-void Upscaling::DestroyPeripheryTAAResources()
+bool Upscaling::BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount)
 {
-	InvalidateFrameScopedUpscalingState();
-	InvalidateVRRenderScaleStereoPresentationPacket(true);
+	return peripheryHistory.BuildTiles(eyeIndex, outputWidth, outputHeight, centerScale, taaOuterScale, centerHorizontalScale,
+		centerOffsetX, centerOffsetY, coveragePadding, outTileCount,
+		[this](uint32_t eye, uint32_t capacity) { return EnsurePeripheryTAATileBuffer(eye, capacity); });
+}
+
+void Upscaling::PeripheryTAA::AbandonEye(uint32_t eye)
+{
+	for (uint32_t history = 0; history < 2; ++history) {
+		(void)peripheryTAAHistoryColor[eye][history].release();
+		(void)peripheryTAAVelocityHistory[eye][history].release();
+		(void)peripheryTAALockHistory[eye][history].release();
+	}
+	(void)peripheryTAATileBuffer[eye].release();
+	peripheryTAATileCapacity[eye] = 0;
+	peripheryTAATileCache[eye] = {};
+}
+
+void Upscaling::PeripheryTAA::Destroy()
+{
 	for (uint32_t eye = 0; eye < 2; ++eye) {
 		for (uint32_t historySlot = 0; historySlot < 2; ++historySlot) {
 			peripheryTAAHistoryColor[eye][historySlot].reset();
@@ -375,6 +412,13 @@ void Upscaling::DestroyPeripheryTAAResources()
 	}
 	peripheryTAAHistoryReadIndex = 0;
 	peripheryTAAHistory.Reset();
+}
+
+void Upscaling::DestroyPeripheryTAAResources()
+{
+	InvalidateFrameScopedUpscalingState();
+	InvalidateVRRenderScaleStereoPresentationPacket(true);
+	peripheryHistory.Destroy();
 	submitStageFoveatedPeripheryTAAFrame = std::numeric_limits<uint32_t>::max();
 	submitStageFoveatedPeripheryTAAEyeReady = {};
 }
@@ -475,7 +519,7 @@ bool Upscaling::DispatchPeripheryTAAPass(ID3D11ShaderResourceView* currentColorS
 		taaOuterScale
 	};
 	cbData.tuning1 = {
-		peripheryTAAHistory.HasHistory() && !resetHistory ? 1.0f : 0.0f,
+		peripheryHistory.HasHistory() && !resetHistory ? 1.0f : 0.0f,
 		centerHorizontalScale,
 		useTileList ? 1.0f : 0.0f,
 		static_cast<float>(dispatchGroupsX)

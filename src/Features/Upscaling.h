@@ -11,6 +11,7 @@
 #include "Upscaling/FoveatedMaskCalibration.h"
 #include "Upscaling/FoveatedMaskVisualization.h"
 #include "Upscaling/FoveatedRegionPlan.h"
+#include "Upscaling/Foveation/RegionCache.h"
 #include "Upscaling/LumaSharpen/LumaSharpen.h"
 #include "Upscaling/NeuralRendering/CaptureEvidence.h"
 #include "Upscaling/NeuralRendering/CentralAreaPolicy.h"
@@ -30,9 +31,11 @@
 #include "Upscaling/VRMenuShaders.h"
 #include "Upscaling/VROrdinarySaveRecovery.h"
 #include "Upscaling/VRPresentationStretchTelemetryPolicy.h"
+#include "Upscaling/VRPresentationTypes.h"
 #include "Upscaling/VRRelatchReleasePolicy.h"
 #include "Upscaling/VRRenderScaleAuthorityPolicy.h"
 #include "Upscaling/VRRenderScalePreparationPolicy.h"
+#include "Upscaling/VRSubmitCamera.h"
 #include "Upscaling/VRSubmitColorContract.h"
 #include "Upscaling/VRSubmitInputFreshnessPolicy.h"
 #include "Upscaling/VRSubmitInputReusePolicy.h"
@@ -107,13 +110,7 @@ public:
 
 	float2 jitter = { 0, 0 };
 
-	enum class UpscaleMethod
-	{
-		kNONE,
-		kTAA,
-		kFSR,
-		kDLSS
-	};
+	using UpscaleMethod = UpscalingContracts::UpscaleMethod;
 
 	enum class NeuralStereoRouteRole : uint8_t
 	{
@@ -262,66 +259,17 @@ public:
 		RestartRequired
 	};
 
-	enum class VRRenderScaleTransitionState : uint8_t
-	{
-		Idle,
-		Requested,
-		WaitingForSafePoint,
-		Preparing,
-		Applying,
-		Stabilizing,
-		Active
-	};
-
+	using VRRenderScaleTransitionState = UpscalingContracts::VRRenderScaleTransitionState;
 	/** Stable render-scale states do not block streaming restoration. */
 	[[nodiscard]] static constexpr bool IsVRRenderScaleTransitionPending(VRRenderScaleTransitionState state) noexcept
 	{
 		return state != VRRenderScaleTransitionState::Idle && state != VRRenderScaleTransitionState::Active;
 	}
 
-	// Orthogonal diagnostic state. These fields deliberately have no behavioral
-	// authority yet; they expose ownership mistakes without creating a second
-	// controller during the stabilization work.
-	enum class VRRenderScalePhysicalPhase : uint8_t
-	{
-		None,
-		Prepared,
-		CreatorEntered,
-		TableChanged,
-		Reconciled,
-		ContractPublished
-	};
-
-	enum class VRRenderScalePresentationPhase : uint8_t
-	{
-		Idle,
-		Covered,
-		Repairing,
-		AwaitingStereo,
-		StereoProven,
-		QuarantinedFailOpen,
-		Released
-	};
-
-	struct VRRenderScaleOwnerKey
-	{
-		uint64_t transitionEpoch = 0;
-		uint32_t contractGeneration = 0;
-		uint64_t loadingSerial = 0;
-
-		[[nodiscard]] bool IsValid() const noexcept
-		{
-			return transitionEpoch != 0;
-		}
-	};
-
-	enum class VRUpscalingTransitionOrigin : uint8_t
-	{
-		CSMenu,
-		VRAPI,  // Legacy external API entrypoints remain separate from direct CSX menu changes.
-		RecoveryRelatch,
-		PostLoadSync
-	};
+	using VRRenderScalePhysicalPhase = UpscalingContracts::VRRenderScalePhysicalPhase;
+	using VRRenderScalePresentationPhase = UpscalingContracts::VRRenderScalePresentationPhase;
+	using VRRenderScaleOwnerKey = UpscalingContracts::VRRenderScaleOwnerKey;
+	using VRUpscalingTransitionOrigin = UpscalingContracts::VRUpscalingTransitionOrigin;
 
 	enum class DLSSSharpenerMode : uint8_t
 	{
@@ -1015,14 +963,7 @@ public:
 		uint32_t displayEyeHeight = 0;
 	};
 
-	enum class VRRenderScaleBackendKind : uint8_t
-	{
-		None,
-		DLSS,
-		FSRHost,
-		FSRRuntime,
-		FSR4Runtime
-	};
+	using VRRenderScaleBackendKind = UpscalingContracts::VRRenderScaleBackendKind;
 
 	enum class VRRenderScaleResourceChange : uint32_t
 	{
@@ -1494,16 +1435,7 @@ public:
 		std::array<VRRenderScaleFidelityEyeSnapshot, 2> eyes{};
 	};
 
-	enum class VRRenderScalePresentationPath : uint8_t
-	{
-		Unknown,
-		VendorEvaluated,
-		NativeOriginal,
-		ValidatedPresentationHold,
-		PresentationStretch,
-		VendorFailureStretch,
-		BoundsMismatchOriginalFallback
-	};
+	using VRRenderScalePresentationPath = UpscalingContracts::VRRenderScalePresentationPath;
 
 	struct VRRenderScalePresentationObservation
 	{
@@ -1539,90 +1471,9 @@ public:
 		NeuralRendering::SubmitStereoSourceProof retainedNeuralSubmitSourceProof{};
 	};
 
-	struct VRRenderScalePresentationEyeSnapshot
-	{
-		bool valid = false;
-		VRRenderScalePresentationPath path = VRRenderScalePresentationPath::Unknown;
-		uint32_t frame = 0;
-		uint64_t compositorCycleToken = 0;
-		uint64_t transitionEpoch = 0;
-		uint32_t contractGeneration = 0;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		uint32_t inputWidth = 0;
-		uint32_t inputHeight = 0;
-		uint32_t expectedInputWidth = 0;
-		uint32_t expectedInputHeight = 0;
-		uint32_t outputWidth = 0;
-		uint32_t outputHeight = 0;
-		VRRenderScaleBackendKind vendorBackend = VRRenderScaleBackendKind::None;
-		uint32_t vendorDispatchFrame = 0;
-		uint64_t vendorDispatchSerial = 0;
-		bool vendorRuntimeFallback = false;
-		uintptr_t deviceIdentity = 0;
-		uint64_t resourceRevision = 0;
-		uint32_t consecutiveFrames = 0;
-		bool loadingOrMenuContext = false;
-		bool transitionCooldown = false;
-		VRPresentationStretchTelemetryPolicy::StretchReason stretchReason =
-			VRPresentationStretchTelemetryPolicy::StretchReason::Unattributed;
-	};
-
-	/// Identity of a coherent presented vendor pair retained across fallback frames.
-	struct VRRenderScaleStereoPresentationProof
-	{
-		uint64_t transitionEpoch = 0;
-		uintptr_t deviceIdentity = 0;
-		uint64_t resourceRevision = 0;
-		uint32_t contractGeneration = 0;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		uint32_t inputWidth = 0;
-		uint32_t inputHeight = 0;
-		uint32_t outputWidth = 0;
-		uint32_t outputHeight = 0;
-		bool valid = false;
-
-		bool operator==(const VRRenderScaleStereoPresentationProof&) const = default;
-	};
-
-	struct VRRenderScalePresentationSnapshot
-	{
-		std::array<VRRenderScalePresentationEyeSnapshot, 2> eyes{};
-		// A queued replacement must retain stereo proof across fallback eye updates.
-		VRRenderScaleStereoPresentationProof lastVendorStereoProof{};
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		// Preserve the last coherent vendor pair when an asynchronous status read
-		// lands between the two eye publications of the next compositor cycle.
-		std::array<VRRenderScalePresentationEyeSnapshot, 2>
-			lastCoherentVendorEyes{};
-#endif
-		uint32_t lastBothEyesVendorFrame = 0;
-		uint64_t lastBothEyesVendorCycle = 0;
-		uint32_t consecutiveBothEyesVendorFrames = 0;
-		uint32_t lastFallbackFrame = 0;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		uint32_t maximumConsecutivePresentationStretchFrames = 0;
-		uint64_t vendorEvaluatedEyeObservations = 0;
-		uint64_t validatedPresentationHoldEyeObservations = 0;
-		uint64_t presentationStretchEyeObservations = 0;
-		uint64_t vendorFailureStretchEyeObservations = 0;
-		uint64_t boundsMismatchOriginalFallbackEyeObservations = 0;
-		// Allowed PresentationStretch episodes are compositor-cycle metrics, not
-		// per-eye observations. Durations use QueryPerformanceCounter ticks.
-		uint64_t presentationStretchEpisodes = 0;
-		uint64_t presentationStretchCompletedEpisodes = 0;
-		uint64_t presentationStretchTimedCompletedEpisodes = 0;
-		uint64_t presentationStretchCompletedFrames = 0;
-		uint64_t presentationStretchCompletedQpcTicks = 0;
-		bool presentationStretchEpisodeActive = false;
-		uint64_t presentationStretchActiveFrames = 0;
-		uint64_t presentationStretchActiveQpcTicks = 0;
-		bool presentationStretchActiveQpcTimingAvailable = false;
-		uint64_t maximumPresentationStretchFrames = 0;
-		uint64_t maximumPresentationStretchQpcTicks = 0;
-		// QPC ticks per second. Zero means millisecond conversion is unavailable.
-		uint64_t presentationStretchQpcFrequency = 0;
-#endif
-	};
+	using VRRenderScalePresentationEyeSnapshot = UpscalingContracts::VRRenderScalePresentationEyeSnapshot;
+	using VRRenderScaleStereoPresentationProof = UpscalingContracts::VRRenderScaleStereoPresentationProof;
+	using VRRenderScalePresentationSnapshot = UpscalingContracts::VRRenderScalePresentationSnapshot;
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	static constexpr uint32_t kVRLoadPresentationProbeGridSize = 5;
@@ -2498,69 +2349,13 @@ public:
 	static_assert(offsetof(FoveatedCenterBlendCB, finalLdrColorMode) == 68, "Final-LDR mode must match HLSL.");
 	static_assert(sizeof(CameraMotionVectorsCB) == 256, "CameraMotionVectorsCB layout changed; update HLSL cbuffer.");
 
-	struct FoveatedDispatchRect
-	{
-		uint outputOffsetX = 0;
-		uint outputOffsetY = 0;
-		uint outputWidth = 0;
-		uint outputHeight = 0;
-		uint inputOffsetX = 0;
-		uint inputOffsetY = 0;
-		uint inputWidth = 0;
-		uint inputHeight = 0;
-	};
+	using FoveatedDispatchRect = UpscalingContracts::FoveatedDispatchRect;
 
-	struct PeripheryTAATile
-	{
-		uint32_t x = 0;
-		uint32_t y = 0;
-	};
+private:
+	FoveatedRegionCache foveatedRectCache;
 
-	struct PeripheryTAATileCacheKey
-	{
-		uint32_t outputWidth = 0;
-		uint32_t outputHeight = 0;
-		uint32_t coveragePadding = 0;
-		int32_t centerScaleQ = 0;
-		int32_t taaOuterScaleQ = 0;
-		int32_t centerHorizontalScaleQ = 0;
-		int32_t centerOffsetXQ = 0;
-		int32_t centerOffsetYQ = 0;
-	};
-
-	struct PeripheryTAATileCacheState
-	{
-		bool valid = false;
-		bool uploaded = false;
-		uint32_t tileCount = 0;
-		PeripheryTAATileCacheKey key{};
-		std::vector<PeripheryTAATile> tiles;
-	};
-
-	struct FoveatedRectCacheState
-	{
-		uint inputWidthPerEye = 0;
-		uint inputHeight = 0;
-		uint outputWidthPerEye = 0;
-		uint outputHeight = 0;
-		bool isVR = false;
-		float centerScale = -1.0f;
-		float centerFeather = -1.0f;
-		float centerHorizontalScale = 1.0f;
-		float peripheryTAAOuterScale = 0.0f;
-		std::array<float2, 2> centerOffsets{};
-		std::array<FoveatedDispatchRect, 2> rects{};
-		FoveatedRegionPlan plan{};
-	} foveatedRectCache;
-
-	struct FoveatedEncodeRegion
-	{
-		uint32_t minX = 0;
-		uint32_t minY = 0;
-		uint32_t maxX = 0;
-		uint32_t maxY = 0;
-		bool valid = false;
-	};
+public:
+	using FoveatedEncodeRegion = UpscalingContracts::FoveatedEncodeRegion;
 
 	ConstantBuffer* jitterCB = nullptr;
 	ConstantBuffer* upscalingDataCB = nullptr;
@@ -2979,13 +2774,41 @@ public:
 
 	// Shared VR Per-Eye Intermediate Buffers
 	// Owned here so both Streamline (DLSS) and FidelityFX (FSR) can use them.
-	eastl::unique_ptr<Texture2D> vrIntermediateColorIn[2];            // per-eye render resolution
-	eastl::unique_ptr<Texture2D> vrIntermediateColorOut[2];           // per-eye output resolution
-	eastl::unique_ptr<Texture2D> vrIntermediateDepth[2];              // per-eye render resolution, numeric raw R32_FLOAT depth
-	eastl::unique_ptr<Texture2D> vrIntermediateLinearDepth[2];        // per-eye render resolution (R32_FLOAT, FSR input)
-	eastl::unique_ptr<Texture2D> vrIntermediateMotionVectors[2];      // per-eye render resolution
-	eastl::unique_ptr<Texture2D> vrIntermediateReactiveMask[2];       // per-eye render resolution
-	eastl::unique_ptr<Texture2D> vrIntermediateTransparencyMask[2];   // per-eye render resolution
+	/// Borrowed only for synchronous dispatch after per-eye preparation. Packets retain their own COM references.
+	struct VendorEye
+	{
+		Texture2D* colorIn;
+		Texture2D* colorOut;
+		Texture2D* depth;
+		Texture2D* linearDepth;
+		Texture2D* motionVectors;
+		Texture2D* reactiveMask;
+		Texture2D* transparencyMask;
+	};
+	[[nodiscard]] VendorEye BorrowVendorEye(uint32_t eye) const noexcept
+	{
+		if (eye >= 2)
+			return {};
+		return { vrIntermediateColorIn[eye].get(), vrIntermediateColorOut[eye].get(), vrIntermediateDepth[eye].get(),
+			vrIntermediateLinearDepth[eye].get(), vrIntermediateMotionVectors[eye].get(),
+			vrIntermediateReactiveMask[eye].get(), vrIntermediateTransparencyMask[eye].get() };
+	}
+	/// Publish the pair only when both current-eye stretches succeed.
+	bool PresentVendorFallback(ID3D11Resource* output, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight);
+	/// The sharpener owns its left eye until both DLSS evaluations finish.
+	void CommitDirectVendorPair(ID3D11DeviceContext* context, ID3D11Resource* output, ID3D11UnorderedAccessView* outputUAV,
+		ID3D11ShaderResourceView* depth, bool sharpener, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight);
+
+private:
+	eastl::unique_ptr<Texture2D> vrIntermediateColorIn[2];           // per-eye render resolution
+	eastl::unique_ptr<Texture2D> vrIntermediateColorOut[2];          // per-eye output resolution
+	eastl::unique_ptr<Texture2D> vrIntermediateDepth[2];             // per-eye render resolution, numeric raw R32_FLOAT depth
+	eastl::unique_ptr<Texture2D> vrIntermediateLinearDepth[2];       // per-eye render resolution (R32_FLOAT, FSR input)
+	eastl::unique_ptr<Texture2D> vrIntermediateMotionVectors[2];     // per-eye render resolution
+	eastl::unique_ptr<Texture2D> vrIntermediateReactiveMask[2];      // per-eye render resolution
+	eastl::unique_ptr<Texture2D> vrIntermediateTransparencyMask[2];  // per-eye render resolution
+
+public:
 	eastl::unique_ptr<Texture2D> submitStageDLSSSharpenerTexture[2];  // per-eye output resolution
 	mutable std::recursive_mutex vrRenderScaleStereoPresentationPacketMutex;
 	std::atomic<uint64_t> vrRenderScaleStereoResourceRevision{ 1 };
@@ -3025,6 +2848,8 @@ public:
 		eastl::unique_ptr<Texture2D> transparencyMask[2];
 		eastl::unique_ptr<Texture2D> submitStageDLSSSharpener[2];
 	};
+
+private:
 	// Retired submit-stage intermediates stay alive briefly so in-flight GPU work can drain.
 	std::vector<RetiredVRIntermediateTextures> retiredVRIntermediateTextures;
 	uint32_t deferredVRIntermediateTextureCleanupFrame = 0;
@@ -3045,15 +2870,21 @@ public:
 		std::vector<winrt::com_ptr<IUnknown>> resources;
 	};
 	std::optional<RetiredVREngineTargetGeneration> retiredVREngineTargetGeneration;
+
+public:
 	// Reclaimed resources whose contents DXGI discarded remain poisoned until a
 	// later native checkpoint proves their identities left every live table slot.
 	std::array<winrt::com_ptr<IUnknown>,
 		kVRRenderScaleCommonTargetOfferCapacity>
 		vrRenderScalePoisonedOfferedResources{};
 	uint32_t vrRenderScalePoisonedOfferedResourceCount = 0;
+
+private:
 	winrt::com_ptr<ID3D11Query> vrEngineTargetRetirementFence;
 	uint32_t vrEngineTargetRetirementFenceFailures = 0;
 	std::atomic_bool vrEngineTargetRetirementCapacityLogged{ false };
+
+public:
 	struct VREngineTargetSlotProvenance
 	{
 		void* address = nullptr;
@@ -3062,6 +2893,8 @@ public:
 	std::vector<VREngineTargetSlotProvenance> vrEngineTargetOwnedOutputProvenance;
 	void* vrEngineTargetProvenanceRenderer = nullptr;
 	ID3D11Device* vrEngineTargetProvenanceDevice = nullptr;
+
+private:
 	uint32_t vrRenderScaleMemoryLastSampleFrame = 0;
 	std::atomic_bool vrRenderScaleMemorySnapshotValid{ false };
 	winrt::com_ptr<ID3D11Query> vrRenderScaleMemoryTrimFence;
@@ -3074,6 +2907,7 @@ public:
 
 	uint32_t vrIntermediateTextureGeneration = 0;
 
+public:
 	// Helper to create/resize per-eye buffers matching source formats
 	bool CreateVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
 		ID3D11Resource* colorSrc, ID3D11Resource* mvecSrc, ID3D11Resource* reactiveSrc, ID3D11Resource* transparencySrc, uint32_t contractGeneration = 0,
@@ -3494,16 +3328,108 @@ public:
 	eastl::unique_ptr<Texture2D> foveatedCenterMotionVectors[2];
 	eastl::unique_ptr<Texture2D> foveatedCenterReactiveMask[2];
 	eastl::unique_ptr<Texture2D> foveatedCenterTransparencyMask[2];
-	eastl::unique_ptr<Texture2D> peripheryTAAHistoryColor[2][2];
-	eastl::unique_ptr<Texture2D> peripheryTAAVelocityHistory[2][2];
-	eastl::unique_ptr<Texture2D> peripheryTAALockHistory[2][2];
-	std::array<FoveatedRegionPlan::Rect, 2> peripheryTAAHistoryRects{};
-	eastl::unique_ptr<Buffer> peripheryTAATileBuffer[2];
-	uint32_t peripheryTAATileCapacity[2] = {};
-	std::array<PeripheryTAATileCacheState, 2> peripheryTAATileCache{};
-	uint32_t peripheryTAAHistoryReadIndex = 0;
-	VRSubmitTemporalSnapshot::CommittedHistory peripheryTAAHistory;
 
+private:
+	/// The render thread commits history only after the complete eye pair succeeds.
+	class PeripheryTAA
+	{
+	public:
+		bool EnsureHistory(uint32_t outputWidthPerEye, uint32_t outputHeight, ID3D11Resource* colorSource,
+			const UpscalingTextures::TextureSourceDescription* sourceDescription, const auto& regionPlan,
+			auto reuseOnly, auto ensureTexture, auto onDiscard, auto onRecreate, auto onFailure);
+		bool EnsureTileBuffer(uint32_t eyeIndex, uint32_t tileCapacity, auto reuseOnly, auto onFailure);
+		bool BuildTiles(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount, auto ensureBuffer);
+		void Destroy();
+		void AbandonEye(uint32_t eye);
+		void ResetHistory() noexcept
+		{
+			peripheryTAAHistoryReadIndex = 0;
+			peripheryTAAHistory.Reset();
+		}
+		[[nodiscard]] bool HasHistory() const noexcept { return peripheryTAAHistory.HasHistory(); }
+		[[nodiscard]] uint32_t ReadIndex() const noexcept { return peripheryTAAHistoryReadIndex; }
+		[[nodiscard]] bool CanReuse(const VRSubmitTemporalSnapshot::Key& key) const noexcept { return peripheryTAAHistory.CanReuse(key); }
+		void Commit(uint32_t writeIndex, const VRSubmitTemporalSnapshot::Key& key) noexcept
+		{
+			peripheryTAAHistoryReadIndex = writeIndex;
+			peripheryTAAHistory.Commit(key);
+		}
+		[[nodiscard]] ID3D11ShaderResourceView* Tiles(uint32_t eye) const noexcept
+		{
+			return peripheryTAATileBuffer[eye] ? peripheryTAATileBuffer[eye]->srv.get() : nullptr;
+		}
+		void Retain(uint32_t eye, auto&& retain) const
+		{
+			for (uint32_t slot = 0; slot < 2; ++slot) {
+				retain(peripheryTAAHistoryColor[eye][slot]);
+				retain(peripheryTAAVelocityHistory[eye][slot]);
+				retain(peripheryTAALockHistory[eye][slot]);
+			}
+		}
+		struct Views
+		{
+			ID3D11ShaderResourceView* color;
+			ID3D11ShaderResourceView* velocity;
+			ID3D11ShaderResourceView* lock;
+			ID3D11UnorderedAccessView* nextColor;
+			ID3D11UnorderedAccessView* nextVelocity;
+			ID3D11UnorderedAccessView* nextLock;
+			[[nodiscard]] bool Valid() const noexcept { return color && velocity && lock && nextColor && nextVelocity && nextLock; }
+		};
+		[[nodiscard]] Views Borrow(uint32_t eye, uint32_t read, uint32_t write) const noexcept
+		{
+			if (eye >= 2 || read >= 2 || write >= 2)
+				return {};
+			const auto input = [eye, read](const auto& slots) {
+				return slots[eye][read] ? slots[eye][read]->srv.get() : nullptr;
+			};
+			const auto output = [eye, write](const auto& slots) {
+				return slots[eye][write] ? slots[eye][write]->uav.get() : nullptr;
+			};
+			return { input(peripheryTAAHistoryColor), input(peripheryTAAVelocityHistory), input(peripheryTAALockHistory),
+				output(peripheryTAAHistoryColor), output(peripheryTAAVelocityHistory), output(peripheryTAALockHistory) };
+		}
+
+	private:
+		struct PeripheryTAATile
+		{
+			uint32_t x = 0;
+			uint32_t y = 0;
+		};
+
+		struct PeripheryTAATileCacheKey
+		{
+			uint32_t outputWidth = 0;
+			uint32_t outputHeight = 0;
+			uint32_t coveragePadding = 0;
+			int32_t centerScaleQ = 0;
+			int32_t taaOuterScaleQ = 0;
+			int32_t centerHorizontalScaleQ = 0;
+			int32_t centerOffsetXQ = 0;
+			int32_t centerOffsetYQ = 0;
+		};
+
+		struct PeripheryTAATileCacheState
+		{
+			bool valid = false;
+			bool uploaded = false;
+			uint32_t tileCount = 0;
+			PeripheryTAATileCacheKey key{};
+			std::vector<PeripheryTAATile> tiles;
+		};
+		eastl::unique_ptr<Texture2D> peripheryTAAHistoryColor[2][2];
+		eastl::unique_ptr<Texture2D> peripheryTAAVelocityHistory[2][2];
+		eastl::unique_ptr<Texture2D> peripheryTAALockHistory[2][2];
+		std::array<FoveatedRegionPlan::Rect, 2> peripheryTAAHistoryRects{};
+		eastl::unique_ptr<Buffer> peripheryTAATileBuffer[2];
+		uint32_t peripheryTAATileCapacity[2] = {};
+		std::array<PeripheryTAATileCacheState, 2> peripheryTAATileCache{};
+		uint32_t peripheryTAAHistoryReadIndex = 0;
+		VRSubmitTemporalSnapshot::CommittedHistory peripheryTAAHistory;
+
+	} peripheryHistory;
+
+public:
 	virtual void ClearShaderCache() override;
 	void ClearShaderCacheScoped() override;
 
@@ -3600,6 +3526,35 @@ public:
 	// Exact owner publication avoids locking for the normally empty deferred path.
 	std::atomic<uint64_t> deferredVRRenderScalePostLoadRecoveryEpoch{ 0 };
 	std::atomic<bool> pendingDLSSHistoryReset{ false };
+	/// Hold across a shader-cache request and its native-restore decision.
+	[[nodiscard]] std::unique_lock<std::recursive_mutex> DeferVRRenderScaleAuthority() const
+	{
+		return std::unique_lock(perfModeRenderTargetRecreateQueueMutex, std::defer_lock);
+	}
+	[[nodiscard]] bool IsVRRelatchQueued() const noexcept { return pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire); }
+	[[nodiscard]] bool HasVRNativeRestoreGuardEpoch() const noexcept { return vrNativeRestorePresentationGuardEpoch.load(std::memory_order_acquire) != 0; }
+	[[nodiscard]] bool IsPostLoadRelatchQueued() const noexcept { return pendingPerfModeRenderTargetRecreatePostLoadSettle.load(std::memory_order_acquire); }
+	[[nodiscard]] VRRenderScaleTransitionState ReadVRRenderScaleState() const noexcept { return vrRenderScaleTransitionState.load(std::memory_order_acquire); }
+	[[nodiscard]] bool OwnsVRRecreationCheckpoint(uint64_t recoveryEpoch, uint64_t transitionEpoch, uint64_t loadingSerial) const;
+
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	struct PhysicalRecoveryStatus
+	{
+		uint64_t mutationEpoch;
+		uint64_t startTick;
+		bool emergencyConsumed;
+		VRVendorRelatchPolicy::PresentationRecoveryStage stage;
+		bool fallbackConsumed;
+		bool emergencyRequested;
+		bool terminal;
+		uint64_t serializationEpoch;
+	};
+	[[nodiscard]] PhysicalRecoveryStatus ReadPhysicalRecoveryStatus() const noexcept;
+#endif
+
+private:
+	// Requests are published under the request mutex. Physical mutation holds queue authority,
+	// and controller snapshots are published under the controller mutex.
 	mutable std::mutex pendingVRRenderScaleRequestMutex;
 	std::optional<VRRenderScaleDesiredProfile> pendingVRRenderScaleRequest;
 	// User/API requests arriving after physical mutation are preserved latest-
@@ -3648,6 +3603,7 @@ public:
 	std::atomic_bool vrRenderScaleStressSessionActive{ false };
 	std::atomic<uint64_t> nextVRRenderScaleStressSessionID{ 1 };
 #endif
+public:
 	std::atomic<uint32_t> pendingVRFpsStabilizerSyncFrame{ 0 };
 	std::atomic<uint32_t> vrFpsStabilizerSyncResolvedFrame{ 0 };
 	mutable std::mutex vrFpsStabilizerAPIProfileAdmissionMutex;
@@ -3659,9 +3615,16 @@ public:
 	std::atomic<bool> pendingFSRReset{ false };
 	std::atomic<uint32_t> pendingDLSSResetGeneration{ 0 };
 	std::atomic<uint32_t> pendingFSRResetGeneration{ 0 };
+
+private:
 	uint32_t vrDLSSRuntimeResourceGeneration = 0;
 	uint32_t vrFSRRuntimeResourceGeneration = 0;
+
+public:
 	std::atomic<uint32_t> vrMainPassVendorDispatchCompletedFrame{ 0 };
+
+private:
+	void MarkVRFpsStabilizerDoorRelatchQueued(uint32_t minimumDelay);
 	mutable std::recursive_mutex perfModeRenderTargetRecreateQueueMutex;
 	struct VRRenderScaleRelatchDrainState
 	{
@@ -3737,7 +3700,11 @@ public:
 	std::atomic_uint64_t vrRenderScaleRelatchDrainEpoch{ 0 };
 	uint64_t vrRenderScaleRelatchDrainDisabledEpoch = 0;
 	uint32_t vrRenderScaleRelatchBoundaryFrame = 0;
+
+public:
 	bool RequiresVRRenderScaleRelatchFrameBoundary() const;
+
+private:
 	void ClearVRRenderScaleRelatchDrain();
 	VRVendorResourceResetResult PollVRRenderScaleRelatchDrain();
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -3816,21 +3783,19 @@ public:
 	uint32_t vrNativeRestorePresentationRejectedCycles = 0;
 	uint32_t vrNativeRestorePresentationLastRecoveryFrame = 0;
 	uint32_t vrNativeRestorePresentationRecoveryAttempts = 0;
+
+public:
 	std::atomic<bool> perfModeAllowBootLatchCreate{ true };
+
+private:
 	std::atomic<uint32_t> vrRenderScaleNextContractGeneration{ 1 };
 	std::atomic<uint32_t> pendingVRRenderScaleContractGeneration{ 0 };
 	PerfModeState::BootSnapshot pendingVRRenderScaleRecoverySnapshot{};
 	std::atomic<bool> vrDLSSSettingsRelatched{ false };
+
+public:
 	mutable std::atomic_bool submitStageDeviceLost{ false };
-	struct SubmitEyeCamera
-	{
-		Matrix viewInverse{};
-		Matrix projectionUnjittered{};
-		Matrix viewProjectionUnjittered{};
-		Matrix previousViewProjectionUnjittered{};
-		float4 position{};
-		float4 previousPosition{};
-	};
+	using SubmitEyeCamera = UpscalingContracts::SubmitEyeCamera<Matrix, float4>;
 	using SubmitTemporalSnapshot = VRSubmitTemporalSnapshot::Snapshot<SubmitEyeCamera>;
 	struct SubmitTemporalInputs
 	{
@@ -3843,11 +3808,31 @@ private:
 	/** Requires ownership of perfModeRenderTargetRecreateQueueMutex. */
 	bool RequiresVRRenderScaleRelatchFrameBoundaryLocked() const;
 
-	mutable std::mutex submitTemporalInputsMutex;
-	SubmitTemporalInputs submitTemporalInputs;
-	VRVendorRelatchPolicy::WorldResolutionPlanWitness vrViewportResolutionPlan;
-	VRVendorRelatchPolicy::WorldResolutionPlanWitness vrCompletedWorldResolutionPlan;
-	std::atomic_uint64_t submitTemporalCompositorCycle{ 0 };
+	/// Publishes one frozen world source. The mutex also protects viewport witnesses.
+	class SubmitSource
+	{
+	public:
+		using Witness = VRVendorRelatchPolicy::WorldResolutionPlanWitness;
+		void SetViewport(Witness plan);
+		[[nodiscard]] Witness BeginWorld();
+		void CompleteWorld(Witness observation);
+		[[nodiscard]] bool Completed(uint32_t frame, VRVendorRelatchPolicy::NativeResolutionPlanKey key) const;
+		void BeginCycle(uint64_t cycle) noexcept { cycle_.store(cycle, std::memory_order_release); }
+		[[nodiscard]] uint64_t Cycle() const noexcept { return cycle_.load(std::memory_order_acquire); }
+		void Invalidate();
+		void Capture(const VRSubmitTemporalSnapshot::Key& key, ID3D11Texture2D* depth, ID3D11Texture2D* motion,
+			const float2& jitter, const bool& historyResetThisFrame, const bool& historyResetRequested, auto requestReset);
+		[[nodiscard]] bool Match(const VRSubmitTemporalSnapshot::Key& key, ID3D11Texture2D* depth,
+			ID3D11Texture2D* motion, uint32_t* producerFrame, SubmitTemporalInputs* retained) const;
+
+	private:
+		void InvalidateLocked();
+		mutable std::mutex mutex_;
+		SubmitTemporalInputs source_;
+		Witness viewport_;
+		Witness completed_;
+		std::atomic_uint64_t cycle_{ 0 };
+	} submitSource;
 	inline static thread_local const SubmitTemporalSnapshot* submitTemporalDispatchSnapshot = nullptr;
 	inline static thread_local const VRSubmitColorContract::Contract* submitColorDispatchContract = nullptr;
 
@@ -3869,6 +3854,8 @@ public:
 			return { snapshot->scalars.jitterX, snapshot->scalars.jitterY };
 		return jitter;
 	}
+
+private:
 	uint32_t submitStagePreparedFrame = std::numeric_limits<uint32_t>::max();
 	uint64_t submitStagePreparedCycle = 0;
 	uint32_t submitStagePreparedGeneration = 0;
@@ -3987,7 +3974,11 @@ public:
 	struct SubmitStageNeuralStereoState
 	{
 		bool decisionReady = false;
+
+	private:
 		bool outputsReady = false;
+
+	public:
 		bool sourceBatchEligible = false;
 		bool sourceSignatureProven = false;
 		bool preflightFailed = false;
@@ -4035,7 +4026,20 @@ public:
 		std::array<uint32_t, 2> publishedDepthOffsetY{};
 		std::array<uint32_t, 2> publishedDepthWidth{};
 		std::array<uint32_t, 2> publishedDepthHeight{};
+
+	private:
 		eastl::unique_ptr<Texture2D> publishedOutputs[2];
+
+	public:
+		[[nodiscard]] bool OutputsReady() const noexcept { return outputsReady; }
+		[[nodiscard]] Texture2D* Output(uint32_t eye) const noexcept { return publishedOutputs[eye].get(); }
+		void InvalidateOutputs() noexcept { outputsReady = false; }
+		void CommitPair(eastl::unique_ptr<Texture2D> (&outputs)[2]) noexcept
+		{
+			publishedOutputs[0] = std::move(outputs[0]);
+			publishedOutputs[1] = std::move(outputs[1]);
+			outputsReady = true;
+		}
 		bool mirrorConsumed = false;
 
 		[[nodiscard]] bool IsCycleLatched() const noexcept
@@ -4090,19 +4094,41 @@ public:
 				a_inputWidth, a_inputHeight, a_outputWidth, a_outputHeight, a_sourceTexture, a_regions, a_dispatchProof);
 		}
 	};
-	uint32_t submitStageVendorOutputFrame = std::numeric_limits<uint32_t>::max();
-	uint32_t submitStageVendorOutputGeneration = 0;
-	uint64_t submitStageVendorOutputCompositorCycle = 0;
-	uint64_t submitStageVendorOutputPairProducerToken = 0;
-	uint32_t submitStageVendorOutputSourceWorldFrame =
-		std::numeric_limits<uint32_t>::max();
-	ID3D11Texture2D* submitStageVendorOutputSourceTexture = nullptr;
-	winrt::com_ptr<ID3D11Texture2D> submitStageVendorOutputSourceOwner;
-	VRSubmitColorContract::Contract submitStageVendorOutputColorContract{};
-	std::array<SubmitStageVendorEyeState, 2> submitStageVendorEyeState = {};
+	/// Submit-thread owner of the source lease and the vendor results admitted for that source.
+	class PairedSubmit
+	{
+	public:
+		[[nodiscard]] bool Begin(uint32_t currentFrame, uint64_t cycle, uint32_t generation,
+			ID3D11Texture2D* sourceTexture, const VRSubmitColorContract::Contract& color,
+			const VRSubmitInputFreshnessPolicy::ProducerProof& proof, bool peerProven,
+			const VRSubmitInputReusePolicy::CurrentEyeIdentity& identity,
+			const std::array<SubmitStageCurrentEyeSourceOwners, 2>& sourceOwners);
+		void Reset();
+		void DiscardEyes() { eyes_ = {}; }
+		void DiscardEye(uint32_t eye) { eyes_[eye] = {}; }
+		[[nodiscard]] const SubmitStageVendorEyeState& Eye(uint32_t eye) const { return eyes_[eye]; }
+		void Publish(uint32_t eye, auto&& stamp)
+		{
+			stamp(eyes_[eye]);
+		}
+
+	private:
+		uint32_t frame_ = std::numeric_limits<uint32_t>::max();
+		uint32_t generation_ = 0;
+		uint64_t cycle_ = 0;
+		uint64_t producer_ = 0;
+		uint32_t worldFrame_ =
+			std::numeric_limits<uint32_t>::max();
+		ID3D11Texture2D* source_ = nullptr;
+		winrt::com_ptr<ID3D11Texture2D> owner_;
+		VRSubmitColorContract::Contract color_{};
+		std::array<SubmitStageVendorEyeState, 2> eyes_ = {};
+	} pairedSubmit;
 	std::array<SubmitStageFoveatedCenterState, 2> submitStageFoveatedCenterState = {};
 	SubmitStageRuntimeFSRStereoState submitStageRuntimeFSRStereoState{};
 	SubmitStageNeuralStereoState submitStageNeuralStereoState{};
+
+public:
 	struct MainFinalLdrNeuralState
 	{
 		bool ready = false;

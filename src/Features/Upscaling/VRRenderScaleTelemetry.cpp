@@ -10,6 +10,7 @@
 #include "Features/Upscaling/Detail/VRTargets.h"
 #include "Features/Upscaling/Detail/VRTransition.h"
 #include "Features/Upscaling/Detail/VendorResources.h"
+#include "Features/Upscaling/VRPresentationTypes.h"
 #include "Features/Upscaling/VRRenderScaleDevBenchBridge.h"
 #include "Features/Upscaling/VRRenderScaleModePolicy.h"
 #include "Features/VR/StabilizerIntegration.h"
@@ -140,15 +141,15 @@ namespace UpscalingDetail
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	VRPresentationStretchTelemetryPolicy::ObservationKind
 	GetVRRenderScalePresentationStretchObservationKind(
-		Upscaling::VRRenderScalePresentationPath a_path) noexcept
+		UpscalingContracts::VRRenderScalePresentationPath a_path) noexcept
 	{
 		using Kind = VRPresentationStretchTelemetryPolicy::ObservationKind;
 		switch (a_path) {
-		case Upscaling::VRRenderScalePresentationPath::PresentationStretch:
+		case UpscalingContracts::VRRenderScalePresentationPath::PresentationStretch:
 			return Kind::AllowedStretch;
-		case Upscaling::VRRenderScalePresentationPath::VendorFailureStretch:
+		case UpscalingContracts::VRRenderScalePresentationPath::VendorFailureStretch:
 			return Kind::VendorFailureStretch;
-		case Upscaling::VRRenderScalePresentationPath::BoundsMismatchOriginalFallback:
+		case UpscalingContracts::VRRenderScalePresentationPath::BoundsMismatchOriginalFallback:
 			return Kind::BoundsMismatchFallback;
 		default:
 			return Kind::Other;
@@ -3117,5 +3118,21 @@ void Upscaling::RecordVRRenderScaleStressEvent(VRRenderScaleStressEventType a_ty
 	} else if (vrRenderScaleStressSession.overwrittenEvents != std::numeric_limits<uint32_t>::max()) {
 		++vrRenderScaleStressSession.overwrittenEvents;
 	}
+}
+#endif
+
+#ifdef DEVBENCH_BRIDGE_ENABLED
+Upscaling::PhysicalRecoveryStatus Upscaling::ReadPhysicalRecoveryStatus() const noexcept
+{
+	return {
+		vrRenderScaleUnresolvedPhysicalMutationEpoch.load(std::memory_order_acquire),
+		vrRenderScaleUnresolvedPhysicalMutationStartTickMs.load(std::memory_order_acquire),
+		vrRenderScalePostMutationEmergencyAttemptConsumed.load(std::memory_order_acquire),
+		vrRenderScalePresentationRecoveryStage.load(std::memory_order_acquire),
+		vrRenderScaleNativeFallbackAttemptConsumed.load(std::memory_order_acquire),
+		vrRenderScaleEmergencyRecoveryRequested.load(std::memory_order_acquire),
+		vrRenderScaleTerminalFailureSignaled.load(std::memory_order_acquire),
+		vrRenderScalePostMutationSerializationEpoch.load(std::memory_order_acquire),
+	};
 }
 #endif

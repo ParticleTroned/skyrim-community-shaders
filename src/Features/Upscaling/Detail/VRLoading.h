@@ -185,10 +185,6 @@ namespace UpscalingDetail
 
 	bool IsVRFpsStabilizerDoorHandoffPending(const Upscaling& a_upscaling);
 
-	void MarkVRFpsStabilizerDoorRelatchQueued(
-		Upscaling& a_upscaling,
-		uint32_t a_minDelayFrames = 0);
-
 	bool IsVRLoadingSubmitProtectionContextActive(const Upscaling& a_upscaling, const State* a_state);
 
 	bool HasCompletedVRWorldFrameAfterLatestLoad(const State* a_state);

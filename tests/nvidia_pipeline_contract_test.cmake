@@ -200,7 +200,7 @@ string(SUBSTRING "${_upscaling}" ${_inactive_dlss_proof_start}
 foreach(_required IN ITEMS
     "Streamline::DLSSViewportRole::FullEye"
     "Streamline::DLSSViewportRole::FoveatedCenter"
-    "cache.plan.IsValid()"
+    "cache.Plan().IsValid()"
     "std::array<uint32_t, 2>"
     "GetFoveatedCenterInput(0, UpscalingTextures::CenterInput::Color)->resource.get()"
     "GetFoveatedCenterInput(1, UpscalingTextures::CenterInput::Color)->resource.get()"

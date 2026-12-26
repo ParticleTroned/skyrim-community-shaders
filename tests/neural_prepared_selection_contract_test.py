@@ -18,7 +18,7 @@ def read(name):
 
 class PreparedSelectionContract(unittest.TestCase):
     def test_prepared_spatial_fusion_retains_restricted_routes(self):
-        source = read("src/Features/Upscaling.cpp")
+        source = read("src/Features/Upscaling/FoveatedVendorDispatch.cpp")
         start = source.index("FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(")
         composite = source[start:source.index("FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(", start)]
         gate = composite[composite.index("const bool fusePreparedCenter ="):composite.index("bool peripheryBindingsBound")]
@@ -71,10 +71,10 @@ class PreparedSelectionContract(unittest.TestCase):
                         len(source)]
         self.assertEqual(getter.count("std::scoped_lock lock(state_->mutex_);"), 1)
         self.assertIn("slot->maskSrv, support, slot->computeSubrect", getter)
-        upscaling = read("src/Features/Upscaling.cpp")
+        upscaling = read("src/Features/Upscaling/NeuralRendering/HostPasses.cpp")
         for removed in ("GetPreparedMaskSrv", "GetMaskSupportRect", "GetPreparedComputeSubrect", "GetPreparedComputeRegions"):
             self.assertNotIn(removed, source + upscaling)
-        self.assertEqual(upscaling.count("&characterComposite.maskSupport"), 2)
+        self.assertEqual(read("src/Features/Upscaling/FoveatedVendorDispatch.cpp").count("&characterComposite.maskSupport"), 2)
         self.assertIn("&selection.maskSupport", upscaling)
         self.assertIn("&characterSelections[eye].maskSupport", upscaling)
         self.assertIn("UsesCharacterVisualIsolation(a_settings, a_sourceWorldFrame)", upscaling)
@@ -82,7 +82,7 @@ class PreparedSelectionContract(unittest.TestCase):
 
 
     def test_scaled_c_selection_requires_transaction_completion(self):
-        source = read("src/Features/Upscaling.cpp")
+        source = read("src/Features/Upscaling/NeuralRendering/HostPasses.cpp")
         start = source.index("bool Upscaling::PrepareReducedResolutionNeuralOutputTarget(")
         target = source[start:source.index("bool Upscaling::PrepareReducedResolutionNeuralOutput(", start)]
         self.assertIn("args.renderingMode != NeuralRendering::RenderingMode::ReducedResolution", target)
@@ -117,7 +117,7 @@ class PreparedSelectionContract(unittest.TestCase):
 
 
     def test_c_selected_allocation_is_admitted_before_creation(self):
-        source = read("src/Features/Upscaling.cpp")
+        source = read("src/Features/Upscaling/NeuralRendering/HostPasses.cpp")
         start = source.index("bool Upscaling::EnsureReducedResolutionNeuralSelected(")
         helper = source[start:source.index("bool Upscaling::PrepareReducedResolutionNeuralOutputTarget(", start)]
         cached = helper.index("selected->desc.Format == sourceDesc.Format")
@@ -132,9 +132,11 @@ class PreparedSelectionContract(unittest.TestCase):
         self.assertIn("LogicalTextureBytes(sourceDesc.Format, width, height)", helper)
         self.assertIn("if (!reservation)", helper)
         self.assertNotIn("reservation.Reset()", helper)
+        vendor = read("src/Features/Upscaling/FoveatedVendorDispatch.cpp")
+        self.assertNotIn("EnsureFoveatedTexture(foveatedCenterNeuralSelected", vendor)
         self.assertNotIn("EnsureFoveatedTexture(foveatedCenterNeuralSelected", source)
-        self.assertEqual(source.count("EnsureReducedResolutionNeuralSelected("), 5)
-        self.assertIn("neuralOutputHeight, validateStagedResources)", source)
+        self.assertEqual(source.count("EnsureReducedResolutionNeuralSelected(") + vendor.count("EnsureReducedResolutionNeuralSelected("), 5)
+        self.assertIn("neuralOutputHeight, validateStagedResources)", vendor)
         self.assertIn("EnsureReducedResolutionNeuralSelected(0, color, width, height)", source)
 
     def test_fused_selection_diagnostics_match_the_registered_schema(self):
@@ -189,7 +191,7 @@ class PreparedSelectionContract(unittest.TestCase):
     def test_single_roi_has_no_partition_search_or_output_override(self):
         import re
         sources = [read(name) for name in (
-            "src/Features/Upscaling.cpp",
+            "src/Features/Upscaling/NeuralRendering/HostPasses.cpp",
             "src/Features/Upscaling/NeuralRendering/Renderer.cpp",
             "src/Features/Upscaling/NeuralRendering/CharacterRendering.cpp",
             "src/Features/Upscaling/NeuralCapture.cpp")]
@@ -295,7 +297,7 @@ class PreparedSelectionContract(unittest.TestCase):
     def test_empty_episode_resets_only_evaluating_eyes(self):
         source = read("src/Features/Upscaling/NeuralRendering/CharacterRendering.cpp")
         self.assertIn("result.resetHistory = a_slot.requiresEvaluation && a_slot.resetHistoryAfterEmpty;", source)
-        upscaling = read("src/Features/Upscaling.cpp")
+        upscaling = read("src/Features/Upscaling/NeuralRendering/HostPasses.cpp")
         self.assertIn("a_args.reset = a_args.reset || result.resetHistory;", upscaling)
         self.assertIn("a_batchArgs[eye].reset = a_batchArgs[eye].reset || maskResults[eye].resetHistory;", upscaling)
         self.assertIn("globals::game::isVR && !a_results[0].bypassed && !a_results[1].bypassed", upscaling)
@@ -327,7 +329,7 @@ class PreparedSelectionContract(unittest.TestCase):
         self.assertIn("const auto planningStart = evidence ?", source)
 
     def test_full_resolution_empty_guides_are_not_consumed(self):
-        upscaling = read("src/Features/Upscaling.cpp")
+        upscaling = read("src/Features/Upscaling/NeuralRendering/HostPasses.cpp")
         start = upscaling.index("bool Upscaling::PrepareFullResolutionNeuralInputs(")
         body = upscaling[start:upscaling.index("\n}\n", start)]
         self.assertLess(body.index("IsCurrentSelectionEmpty("), body.index("CopyRawDepthRegion("))

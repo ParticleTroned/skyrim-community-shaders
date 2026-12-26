@@ -1,7 +1,7 @@
 if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_DIRECTORY are required")
 endif()
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/SettingsSerialization.cpp" _upscaling)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FidelityFX.cpp" _fidelity)
 file(
     READ "${PROJECT_ROOT}/src/Features/Upscaling/FidelityFX.h"

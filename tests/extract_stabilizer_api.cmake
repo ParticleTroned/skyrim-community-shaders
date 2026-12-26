@@ -10,9 +10,11 @@ function(append_section source start_marker end_marker)
 endfunction()
 
 file(WRITE "${OUTPUT_FILE}" "")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRStabilizer.cpp" _upscaling)
 append_section("${_upscaling}" "VRFpsStabilizerTransitionTarget ResolveVRFpsStabilizerTransitionTarget(" "bool HasCurrentVRRenderScaleControllerTarget(")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp" _upscaling)
 append_section("${_upscaling}" "const char* Upscaling::GetNeuralRenderingUpscalingProfileBlocker(" "bool Upscaling::IsNeuralRenderingUpscalingAvailable(NeuralRendering::RenderingMode")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuPresentation.cpp" _upscaling)
 append_section("${_upscaling}" "bool Upscaling::IsVRFpsStabilizerAPITransitionProfileAllowed(" "void Upscaling::QueueVRFpsStabilizerLoadSync(")
 
 file(READ "${PROJECT_ROOT}/include/VRAPI/CSpluginapi.h" _api)

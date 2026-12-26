@@ -127,6 +127,22 @@ namespace BindingFixture
 #include "lighting_environment_binding.h"
 #include "optional_material_binding.h"
 
+	enum class PBRFlags
+	{
+		Fuzz
+	};
+	struct BSLightingShaderMaterialPBR
+	{
+		std::shared_ptr<RE::NiSourceTexture> displacementTexture;
+		unsigned textureClampMode = 1;
+		struct
+		{
+			bool any(PBRFlags flag) const { return flag == PBRFlags::Fuzz; }
+		} pbrFlags;
+		bool fuzzRoughnessTexture = true;
+	};
+#include "pbr_displacement_query.h"
+
 	void TestBindings()
 	{
 		using namespace RE;
@@ -166,7 +182,7 @@ namespace BindingFixture
 
 		struct
 		{
-			NiSourceTexture* defaultTextureBlack;
+			std::shared_ptr<NiSourceTexture> defaultTextureBlack;
 		} runtime;
 		struct GraphicsState
 		{
@@ -175,32 +191,35 @@ namespace BindingFixture
 		} graphics{ runtime };
 		auto* graphicsState = &graphics;
 		auto* shadowState = &state;
-		NiSourceTexture black{ &valid }, texture;
-		runtime.defaultTextureBlack = &black;
-		struct
-		{
-			NiSourceTexture* displacementTexture;
-			unsigned textureClampMode = 1;
-		} material;
+		auto texture = std::make_shared<NiSourceTexture>();
+		runtime.defaultTextureBlack = std::make_shared<NiSourceTexture>();
+		runtime.defaultTextureBlack->rendererTexture = &valid;
+		BSLightingShaderMaterialPBR material;
 		auto* pbrMaterial = &material;
 		enum class PBRShaderFlags
 		{
-			HasDisplacement
+			HasDisplacement,
+			HasFuzzRoughnessTexture
 		};
 		struct Flags
 		{
 			bool displaced = false;
-			void set(PBRShaderFlags) { displaced = true; }
+			bool fuzz = false;
+			void set(PBRShaderFlags flag)
+			{
+				(flag == PBRShaderFlags::HasDisplacement ? displaced : fuzz) = true;
+			}
 		} shaderFlags;
-		for (auto* source : { static_cast<NiSourceTexture*>(nullptr), &black, &texture }) {
+		for (const auto& source : { std::shared_ptr<NiSourceTexture>{}, runtime.defaultTextureBlack, texture }) {
 			for (auto* rendererTexture : { static_cast<Texture*>(nullptr), &unresolved, &valid }) {
-				texture.rendererTexture = rendererTexture;
+				texture->rendererTexture = rendererTexture;
 				material.displacementTexture = source;
 				state.bound = &valid;
 				state.filter = TextureFilterMode::Comparison;
-				shaderFlags.displaced = false;
+				shaderFlags = {};
 #include "pbr_displacement_binding.h"
-				const bool usable = source == &texture && rendererTexture == &valid;
+				const bool usable = source == texture && rendererTexture == &valid;
+				Require(shaderFlags.fuzz == usable);
 				Require(shaderFlags.displaced == usable && state.bound == (usable ? &valid : nullptr));
 				Require(state.filter == TextureFilterMode::kAnisotropic && state.address == TextureAddressMode::Clamp);
 			}

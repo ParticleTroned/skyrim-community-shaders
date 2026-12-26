@@ -16,7 +16,7 @@ add_custom_command(
         "-DOUTPUT_DIRECTORY=${_hmd_mask_resources_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_hmd_mask_resources.cmake"
     DEPENDS
-        src/Features/Upscaling.cpp src/Features/Upscaling.h
+        src/Features/Upscaling.cpp src/Features/Upscaling/Detail/HMDMaskClear.h src/Features/Upscaling/VRPresentation.cpp src/Features/Upscaling.h
         tests/extract_hmd_mask_resources.cmake tests/extract_source_region.cmake
     VERBATIM
 )

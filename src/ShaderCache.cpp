@@ -4428,9 +4428,7 @@ namespace SIE
 	void ShaderCache::SetEnabled(bool value)
 	{
 		auto& upscaling = globals::features::upscaling;
-		std::unique_lock<std::recursive_mutex> renderScaleAuthorityLock(
-			upscaling.perfModeRenderTargetRecreateQueueMutex,
-			std::defer_lock);
+		auto renderScaleAuthorityLock = upscaling.DeferVRRenderScaleAuthority();
 		if (globals::game::isVR)
 			renderScaleAuthorityLock.lock();
 
@@ -4492,8 +4490,9 @@ namespace SIE
 	void ShaderCache::ServicePendingDisable()
 	{
 		auto& upscaling = globals::features::upscaling;
+		auto authority = upscaling.DeferVRRenderScaleAuthority();
 		const auto action = ShaderCacheDisablePolicy::ApplyPendingDisable(
-			upscaling.perfModeRenderTargetRecreateQueueMutex,
+			authority,
 			pendingDisableAfterVRNativeRestore,
 			enableRequested,
 			isEnabled,

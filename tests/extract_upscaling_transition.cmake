@@ -9,15 +9,17 @@ extract_between("${header}"
     "enum class VRRenderScaleRequestQueueDisposition"
     "struct VRRenderScaleRelatchSignature"
     "upscaling_transition_types.h")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScalePolicy.cpp" source)
 extract_between("${source}"
     "Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransition("
     "void Upscaling::SetVRUpscalingTransitionProfile("
     "upscaling_transition_under_test.h")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleTransitions.cpp" source)
 extract_between("${source}"
     "void Upscaling::ApplyPendingVRUpscalingTransition()"
-    "void Upscaling::FillMenuCameraMotionVectors()"
+    ""
     "upscaling_pending_transition_under_test.h")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleRelatch.cpp" source)
 extract_between("${source}"
     "auto shouldSkipNoOpRelatch = [&]() {"
     "static bool loggedRelatchVendorDefer"

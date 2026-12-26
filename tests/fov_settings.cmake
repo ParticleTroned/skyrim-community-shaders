@@ -11,7 +11,9 @@ add_custom_command(
         "${PROJECT_SOURCE_DIR}/tests/extract_fov_settings.py" --source-dir
         "${PROJECT_SOURCE_DIR}" --output-dir "${_fov_test_dir}"
     DEPENDS
-        "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.cpp"
+        "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/Foveation.h"
+        "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Foveation/SettingsUI.cpp"
+        "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/FoveationHost.cpp"
         "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.h"
         "${PROJECT_SOURCE_DIR}/src/Features/ScreenSpaceGI.cpp"
         "${PROJECT_SOURCE_DIR}/src/Features/ScreenSpaceGI.h"

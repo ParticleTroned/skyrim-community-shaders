@@ -192,6 +192,18 @@ struct Upscaling
 	bool ShouldReuseOrdinarySaveResources() const { return reuseOnly; }
 	std::array<std::unique_ptr<Texture2D>, 2> vrIntermediateLinearDepth, vrIntermediateMotionVectors;
 	std::array<std::unique_ptr<Texture2D>, 2> vrIntermediateReactiveMask, vrIntermediateTransparencyMask;
+	struct VendorEye
+	{
+		Texture2D* linearDepth;
+		Texture2D* motionVectors;
+		Texture2D* reactiveMask;
+		Texture2D* transparencyMask;
+	};
+	VendorEye BorrowVendorEye(uint32_t eye) const
+	{
+		return { vrIntermediateLinearDepth.at(eye).get(), vrIntermediateMotionVectors.at(eye).get(),
+			vrIntermediateReactiveMask.at(eye).get(), vrIntermediateTransparencyMask.at(eye).get() };
+	}
 };
 namespace globals
 {

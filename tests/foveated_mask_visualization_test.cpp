@@ -259,10 +259,13 @@ struct Upscaling
 			throw std::runtime_error("allocation failed");
 		return presentationReady;
 	}
-	void FinalizePerEyeOutputs(PreviewRenderer::NativeTexture*)
+	bool acceptCopy = true;
+	bool FinalizePerEyeOutputs(PreviewRenderer::NativeTexture*, uint32_t iw, uint32_t ih, uint32_t ow, uint32_t oh)
 	{
+		Check(iw == 1280 && ih == 1440 && ow == 1280 && oh == 1440, "Preview lost its resolved dimensions");
 		Check(!globals::d3d::context->predicate, "Final copy must not inherit an occlusion predicate");
 		++finalizations;
+		return acceptCopy;
 	}
 	std::optional<float> pendingFoveatedMaskScaling;
 	unsigned invalidations = 0, historyResets = 0;
@@ -397,6 +400,10 @@ int main()
 	Check(context.copies == 6 && context.copiedBoxes[0].left == 0 && context.copiedBoxes[0].right == 1280 &&
 			  context.copiedBoxes[1].left == 1280 && context.copiedBoxes[1].right == 2560 && context.copiedBoxes[1].bottom == 1440,
 		"Native previews must copy fresh stereo input before tinting");
+	mainPreview.acceptCopy = false;
+	Check(!mainPreview.TryDrawMainFoveatedMaskVisualization(true) && context.predicate && context.targetBound,
+		"Rejected copy must restore state and allow normal upscaling");
+	mainPreview.acceptCopy = true;
 	const auto completePairs = mainPreview.finalizations;
 	mainPreview.failEye = 1;
 	Check(!mainPreview.TryDrawMainFoveatedMaskVisualization(true) && mainPreview.finalizations == completePairs,

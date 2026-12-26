@@ -15,7 +15,7 @@ add_custom_command(
         "${PROJECT_SOURCE_DIR}/tests/extract_menu_lookup.cmake"
     DEPENDS
         src/Utils/MenuLookup.h
-        src/Features/Upscaling.cpp
+        src/Features/Upscaling/VRMenuPresentation.cpp
         tests/extract_source_region.cmake
         tests/extract_menu_lookup.cmake
     VERBATIM

@@ -77,7 +77,7 @@ string(REPLACE "Util::Widgets::SliderInt(" "TrackedShadowInt(" source "${source}
 extract_between("${source}" "\t\tif (page.Is(\"shadows\")) {" "\n\t}\n\tauto shaderCache = globals::shaderCache;" "settings_llf_shadows_under_test.h")
 string(REPLACE "void LightLimitFix::DrawContactShadowSettings(" "void LLFShadowsFixture::DrawContactShadowSettings(" source "${source}")
 extract_between("${source}" "void LLFShadowsFixture::DrawContactShadowSettings(" "void LightLimitFix::DrawPerformanceSettings(" "settings_llf_contact_shadows_under_test.h")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp" source)
 extract_between("${source}"
     "\tvoid DrawNeuralIntegerSetting("
     "\tvoid DrawNeuralRenderingSharedImageSettings("

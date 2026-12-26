@@ -1,4 +1,4 @@
-#include "Features/Upscaling/VRPresentationStretchTelemetryPolicy.h"
+#include "Features/Upscaling/VRPresentationTypes.h"
 #include "Features/VR/InSceneOverlaySubmitPolicy.h"
 
 #include <array>
@@ -9,23 +9,12 @@
 
 struct Upscaling
 {
-	enum class UpscaleMethod
-	{
-		kNONE,
-		kTAA,
-		kFSR,
-		kDLSS
-	};
-	enum class VRRenderScaleBackendKind : uint8_t
-	{
-		None,
-		FSRHost,
-		FSRRuntime,
-		FSR4Runtime,
-		DLSS
-	};
-#include "vr_stable_menu_path_under_test.h"
-#include "vr_stable_menu_snapshots_under_test.h"
+	using UpscaleMethod = UpscalingContracts::UpscaleMethod;
+	using VRRenderScaleBackendKind = UpscalingContracts::VRRenderScaleBackendKind;
+	using VRRenderScalePresentationPath = UpscalingContracts::VRRenderScalePresentationPath;
+	using VRRenderScalePresentationEyeSnapshot = UpscalingContracts::VRRenderScalePresentationEyeSnapshot;
+	using VRRenderScaleStereoPresentationProof = UpscalingContracts::VRRenderScaleStereoPresentationProof;
+	using VRRenderScalePresentationSnapshot = UpscalingContracts::VRRenderScalePresentationSnapshot;
 
 	struct VRRenderScaleProfileSnapshot
 	{

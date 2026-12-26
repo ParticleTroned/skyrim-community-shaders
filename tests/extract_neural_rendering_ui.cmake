@@ -5,7 +5,9 @@ endif()
 function(extract path start_marker end_marker output)
     file(READ "${PROJECT_ROOT}/${path}" source)
     string(FIND "${source}" "${start_marker}" start)
-    string(FIND "${source}" "${end_marker}" end)
+    string(SUBSTRING "${source}" ${start} -1 tail)
+    string(FIND "${tail}" "${end_marker}" offset)
+    math(EXPR end "${start} + ${offset}")
     if(start EQUAL -1 OR end EQUAL -1 OR end LESS_EQUAL start)
         message(FATAL_ERROR "Neural Rendering UI extraction boundaries are missing")
     endif()
@@ -21,37 +23,41 @@ extract("src/Features/NeuralRenderingFeature.cpp"
 extract("src/State.cpp"
     "bool State::IsDeveloperMode()"
     "void State::ModifyRenderTarget(" developer_mode)
-extract("src/Features/Upscaling.cpp"
+extract("src/Features/Upscaling/FoveationHost.cpp"
     "\tbool SupportsFoveatedVendorDispatch("
-    "\tbool ShouldUseReducedResolutionForUpscaling(" fov_request)
-extract("src/Features/Upscaling.cpp"
+    "\n}\n\nbool Upscaling::IsSharedFoveatedMaskActive" fov_request)
+extract("src/Features/Upscaling/Detail/Foveation.h"
     "\tstruct FoveatedMaskProfileParams"
-    "\tfloat FoveatedMaskDistanceUV(" fov_profile)
-extract("src/Features/Upscaling.cpp"
+    "\tfloat FoveatedMaskTileMinDistance(" fov_profile)
+extract("src/Features/Upscaling/FoveationHost.cpp"
     "bool Upscaling::IsNeuralRenderingFovConfigurationAvailable()"
     "const char* Upscaling::GetFoveatedUpscalingModeName(" fov_readiness)
-extract("src/Features/Upscaling.cpp"
+extract("src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp"
     "bool Upscaling::ToggleNeuralRendering("
+    "\n}\n" toggle_body)
+extract("src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp"
+    "void Upscaling::DrawNeuralRenderingEnableControl("
     "void Upscaling::DrawNeuralRenderingSettings(" master_control)
-extract("src/Features/Upscaling.cpp"
+string(PREPEND master_control "${toggle_body}\n}\n")
+extract("src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp"
     "\t\tNeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);\n\t\tconst bool dlssSelected = a_upscaleMethod == UpscaleMethod::kDLSS;"
     "\t\t{\n\t\t\tif (page.Is(\"diagnostics\")" selection_controls)
-extract("src/Features/Upscaling.cpp"
+extract("src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp"
     "bool Upscaling::IsNeuralRenderingEnabled("
-    "void Upscaling::DrawPeripheryTAAControl(" availability_policy)
-extract("src/Features/Upscaling.cpp"
+    "bool Upscaling::ApplyNeuralRenderingPreset(" availability_policy)
+extract("src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp"
     "bool Upscaling::ApplyNeuralRenderingPreset("
     "bool Upscaling::HasSameNeuralRenderingSettingsKey(" image_preset)
-extract("src/Features/Upscaling.cpp"
+extract("src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp"
     "\t\t\tDrawNeuralRenderingSharedImageSettings(settings);"
     "\t\t\tif (page.Is(\"actors\")) {" appearance_controls)
-extract("src/Features/Upscaling.cpp"
+extract("src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp"
     "bool Upscaling::IsNeuralRenderingHardwareSupported() const noexcept"
     "NeuralRendering::RenderingMode Upscaling::GetNeuralRenderingMode()" execution_gate)
-extract("src/Features/Upscaling.cpp"
+extract("src/Features/Upscaling/FoveationHost.cpp"
     "bool Upscaling::IsFoveatedVendorDispatchEnabled("
     "bool Upscaling::IsFSRRuntimePathActive(" dispatch_gate)
-extract("src/Features/Upscaling.cpp"
+extract("src/Features/Upscaling/FoveationHost.cpp"
     "bool Upscaling::IsActiveUpscalingFoveatedProfileAvailable()"
     "bool Upscaling::IsNeuralRenderingFovConfigurationAvailable()" profile_gate)
 # The policy harness visits each panel together; native navigation has a separate ImGui test.
@@ -90,7 +96,7 @@ extract("src/Menu/StabilizerPage.cpp"
 extract("src/Menu/StabilizerPage.cpp"
     "\tbool DrawVRFpsStabilizerUpscaleMethod("
     "\tbool DrawVRFpsStabilizerFeatureToggle(" stabilizer_selectors)
-extract("src/Features/Upscaling.cpp"
+extract("src/Features/Upscaling/SettingsUI.cpp"
     "\tbool DrawUpscalingMethodSelection("
     "void Upscaling::DrawSettingsHeaderControls()" method_selection)
 file(APPEND "${OUTPUT_DIRECTORY}/neural_rendering_ui_under_test.h"

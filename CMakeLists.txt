@@ -2187,6 +2187,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Utils/UI.cpp
             src/Utils/WinApi.cpp
             src/Features/Upscaling.cpp
+            src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp
             tests/extract_source_region.cmake
             src/Utils/Slider.cpp
             src/Utils/UI.h
@@ -2449,6 +2450,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Features/Bloom.cpp
             tests/extract_look_profiles.cmake
             tests/extract_visuals_export.cmake
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Menu.cpp
             src/TruePBR.cpp
             src/Features/DetailMapsConfig.h
@@ -2603,7 +2605,9 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_FILE=${_stabilizer_api_test_header}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_stabilizer_api.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp
+            src/Features/Upscaling/VRMenuPresentation.cpp
+            src/Features/Upscaling/VRStabilizer.cpp
             include/VRAPI/CSpluginapi.h
             tests/extract_stabilizer_api.cmake
         VERBATIM
@@ -2627,7 +2631,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${PROJECT_SOURCE_DIR}/tests/extract_stabilizer_profile_editor.cmake"
         DEPENDS
             src/Menu/StabilizerPage.cpp
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRStabilizer.cpp
             tests/extract_stabilizer_profile_editor.cmake
         VERBATIM
     )
@@ -2654,7 +2658,7 @@ if(BUILD_CONTROLLER_TESTS)
         DEPENDS
             src/Features/VR/StabilizerIntegration.cpp
             src/Menu/StabilizerPage.cpp
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRStabilizer.cpp
             tests/extract_stabilizer_integration.cmake
         VERBATIM
     )
@@ -3598,7 +3602,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_ordinary_save_presentation_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_ordinary_save_presentation.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRSubmit.cpp
+            src/Features/Upscaling/VRVendorLifecycle.cpp
             tests/extract_ordinary_save_presentation.cmake
         VERBATIM
     )
@@ -3630,7 +3635,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_foveated_headset_geometry_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_foveated_headset_geometry.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/Foveation/Calibration.cpp
             tests/extract_foveated_headset_geometry.cmake
         VERBATIM
     )
@@ -3670,8 +3675,9 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_upscaling_settings_serialization_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_upscaling_settings_serialization.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Features/Upscaling.h
+            src/Features/Upscaling/VRRenderScaleTypes.h
             tests/extract_upscaling_settings_serialization.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -3703,7 +3709,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_foveated_mask_visualization_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_foveated_mask_visualization.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/Foveation/MaskVisualization.cpp
             tests/extract_foveated_mask_visualization.cmake
         VERBATIM
     )
@@ -3745,7 +3751,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_foveated_save_reuse_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_foveated_save_reuse.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/FoveatedResources.cpp
+            src/Features/Upscaling/PeripheryTAA.cpp
             tests/extract_foveated_save_reuse.cmake
         VERBATIM
     )
@@ -4512,7 +4519,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_menu_shader_service_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_menu_shaders.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/ResourceChecks.cpp
             tests/extract_source_region.cmake
             tests/extract_vr_menu_shaders.cmake
         VERBATIM
@@ -4971,6 +4978,7 @@ if(BUILD_CONTROLLER_TESTS)
         ShaderResourceContract
         tests/shader_resource_contract_test.cpp
     )
+    set_tests_properties(ShaderResourceContract PROPERTIES TIMEOUT 180)
     set(_resource_contract_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/resource-contract"
     )
@@ -4981,6 +4989,7 @@ if(BUILD_CONTROLLER_TESTS)
         "${_resource_contract_dir}/effect_material_binding.h"
         "${_resource_contract_dir}/optional_material_binding.h"
         "${_resource_contract_dir}/effect_flags.h"
+        "${_resource_contract_dir}/pbr_displacement_query.h"
         "${_resource_contract_dir}/pbr_displacement_binding.h"
     )
     add_custom_command(
@@ -4990,7 +4999,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_resource_contract_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_shader_resource_contract.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/FoveatedVendorDispatch.cpp
+            src/Features/Upscaling/ResourceChecks.cpp
             src/Hooks.cpp
             src/ShaderCache.h
             src/TruePBR.cpp
@@ -5349,7 +5359,9 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_FILE=${_vr_recovery_contract_test_header}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_recovery_contract.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRPresentationProof.cpp
+            src/Features/Upscaling/VRRenderScaleRelatch.cpp
+            src/Features/Upscaling/VRRenderScaleTransitions.cpp
             tests/extract_vr_recovery_contract.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -5385,6 +5397,8 @@ if(BUILD_CONTROLLER_TESTS)
             "${PROJECT_SOURCE_DIR}/tests/extract_vendor_texture_validation.cmake"
         DEPENDS
             src/Features/Upscaling.cpp
+            src/Features/Upscaling/Detail/ScopeExit.h
+            src/Features/Upscaling/VRVendorResources.cpp
             tests/extract_vendor_texture_validation.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -5424,7 +5438,10 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_vr_relatch_drain_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_relatch_drain_controller.cmake"
         DEPENDS
-            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/VRRelatch.h"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/WorkFrame.h"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRRenderScaleRelatch.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRRenderScaleResources.cpp"
             "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.h"
             "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/FidelityFX.cpp"
             "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Streamline.cpp"
@@ -5471,7 +5488,10 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_vr_presentation_recovery_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_presentation_recovery.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/Detail/VRLoading.h
+            src/Features/Upscaling/Detail/VRRelatch.h
+            src/Features/Upscaling/VRCompositor.cpp
+            src/Features/Upscaling/VRRenderScaleRecovery.cpp
             tests/extract_vr_presentation_recovery.cmake
             src/Features/Upscaling.h
             tests/extract_source_region.cmake
@@ -5508,7 +5528,11 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_vr_relatch_promotion_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_relatch_promotion.cmake"
         DEPENDS
-            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/VRRelatch.h"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/Detail/WorkFrame.h"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRRenderScaleRelatch.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRRenderScaleResources.cpp"
+            "${PROJECT_SOURCE_DIR}/src/Features/Upscaling/VRVendorLifecycle.cpp"
             "${PROJECT_SOURCE_DIR}/src/Features/Upscaling.h"
             tests/extract_vr_relatch_promotion.cmake
         VERBATIM
@@ -5606,7 +5630,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_render_scale_menu_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_render_scale_menu.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/SettingsUI.cpp
             tests/extract_render_scale_menu.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -5640,7 +5664,9 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_upscaling_transition_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_upscaling_transition.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRRenderScalePolicy.cpp
+            src/Features/Upscaling/VRRenderScaleRelatch.cpp
+            src/Features/Upscaling/VRRenderScaleTransitions.cpp
             src/Features/Upscaling.h
             tests/extract_upscaling_transition.cmake
             tests/extract_source_region.cmake
@@ -5747,6 +5773,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${_frame_generation_inputs_test_dir}"
         DEPENDS
             src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRMenuPresentation.cpp
             src/Features/Upscaling.h
             src/Features/Upscaling/DX12SwapChain.cpp
             tests/extract_frame_generation_inputs.py
@@ -5847,7 +5874,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_stereo_admission_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_stereo_admission.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRSubmit.cpp
             tests/extract_vr_stereo_admission.cmake
             tests/extract_source_region.cmake
         VERBATIM
@@ -6056,7 +6083,10 @@ if(BUILD_CONTROLLER_TESTS)
             "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
             "-DOUTPUT_DIRECTORY=${_vendor_reset_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vendor_reset.cmake"
-        DEPENDS src/Features/Upscaling.cpp tests/extract_vendor_reset.cmake
+        DEPENDS
+            src/Features/Upscaling/ResourceChecks.cpp
+            src/Features/Upscaling/VRVendorLifecycle.cpp
+            tests/extract_vendor_reset.cmake
         VERBATIM
     )
     add_controller_test(vendor_runtime_reset_test VendorRuntimeReset tests/vendor_runtime_reset_test.cpp)
@@ -6143,7 +6173,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_fsr_temporal_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_fsr_temporal_tuning.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Features/Upscaling/FidelityFX.cpp
             src/Features/Upscaling/FidelityFX.h
             tests/extract_fsr_temporal_tuning.cmake
@@ -6192,7 +6222,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_fsr_eye_dispatch_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_fsr_eye_dispatch.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/FoveatedVendorDispatch.cpp
+            src/Features/Upscaling/VRSubmit.cpp
             src/Features/Upscaling.h
             src/Features/Upscaling/FidelityFX.cpp
             src/Features/Upscaling/FidelityFX.h
@@ -6398,7 +6429,7 @@ if(BUILD_CONTROLLER_TESTS)
     )
     set(_stable_menu_test_dir "${CMAKE_CURRENT_BINARY_DIR}/vr_stable_menu_test")
     set(_stable_menu_test_headers)
-    foreach(_part path snapshots proof observation)
+    foreach(_part proof observation)
         list(
             APPEND _stable_menu_test_headers
             "${_stable_menu_test_dir}/vr_stable_menu_${_part}_under_test.h"
@@ -6411,7 +6442,8 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_stable_menu_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_stable_menu_presentation.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/VRPresentationProof.cpp
+            src/Features/Upscaling/VRRenderScaleTransitions.cpp
             src/Features/Upscaling.h
             tests/extract_vr_stable_menu_presentation.cmake
             tests/extract_source_region.cmake

@@ -11,7 +11,8 @@ parser.add_argument("--compiler", required=True)
 parser.add_argument("--baseline", type=Path)
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
-files = ["src/Features/Upscaling.h", "src/Features/Upscaling.cpp",
+files = ["src/Features/Upscaling.h", "src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp",
+         "src/Features/Upscaling/NeuralRendering/HostPasses.cpp",
          "src/Features/Upscaling/NeuralCapture.cpp", "src/Features/Upscaling/VRRenderScaleDevBenchBridge.cpp"]
 files += ["src/Features/Upscaling/NeuralRendering/" + name for name in (
     "CharacterSettings.h", "CharacterRendering.cpp", "RoiDescriptor.h", "ExecutionEvidenceJson.h", "CurrentContextExperiment.h",

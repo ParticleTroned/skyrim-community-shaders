@@ -4,7 +4,7 @@ endif()
 
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FidelityFX.cpp" _fidelity_source)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FidelityFX.h" _fidelity_header)
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling_source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FoveatedVendorDispatch.cpp" _upscaling_source)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.h" _upscaling_header)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 
@@ -52,5 +52,6 @@ file(
 extract_between("${_fidelity_source}" "const bool runtimeDeferredByGate =" "static bool loggedRuntimeDeferredForShaderCompilation =" _gate)
 file(WRITE "${OUTPUT_DIRECTORY}/fsr_runtime_gate_under_test.h" "${_gate}")
 
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmit.cpp" _upscaling_source)
 extract_between("${_upscaling_source}" "auto presentDeferredVendorOutput =" "auto finalizeSubmitStageEyeOutput =" _presentation)
 file(WRITE "${OUTPUT_DIRECTORY}/fsr_deferred_presentation_under_test.h" "${_presentation}")

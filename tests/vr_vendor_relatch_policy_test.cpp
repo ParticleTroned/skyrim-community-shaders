@@ -3221,6 +3221,15 @@ namespace
 
 	constexpr bool CoversRelatchRetryPacing()
 	{
+		if (StartupPressureRetryFrames(120, 0, 6) != 120 ||
+			StartupPressureRetryFrames(600, 0, 6) != 600 ||
+			StartupPressureRetryFrames(600, 6500, 6) != 6 ||
+			StartupPressureRetryFrames(120, 1500, 6) != 3 ||
+			StartupPressureRetryFrames(120, 500, 6) != 1 ||
+			StartupPressureRetryFrames(6, 1, 6) != 1 ||
+			StartupPressureRetryFrames(1, 6500, 6) != 1)
+			return false;
+
 		RelatchRetryPacingAdmission state{
 			.queuedFrame = 100,
 			.currentFrame = 100,

@@ -17,7 +17,8 @@ add_custom_command(
         "${PROJECT_SOURCE_DIR}/tests/extract_vr_menu_pointer.cmake"
     DEPENDS
         src/Api/AcceptedDrawService.cpp
-        src/Features/Upscaling.cpp
+        src/Features/Upscaling/Detail/ScopeExit.h
+        src/Features/Upscaling/VRMenuPresentation.cpp
         src/Features/VR/WandPointing.cpp
         tests/extract_source_region.cmake
         tests/extract_vr_menu_pointer.cmake

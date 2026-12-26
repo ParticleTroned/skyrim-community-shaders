@@ -545,6 +545,22 @@ namespace VRVendorRelatchPolicy
 		       !a_state.stabilizerSyncUnresolved;
 	}
 
+	/** Render-thread evidence for ending the first LoadingMenu tail ahead of its timeout. */
+	struct StartupDestination
+	{
+		std::uint64_t epoch = 0;
+		std::uint32_t cell = 0;
+		std::uint32_t frame = 0;
+
+		[[nodiscard]] constexpr bool Observe(std::uint64_t a_epoch, std::uint32_t a_cell, std::uint32_t a_frame) noexcept
+		{
+			const bool ready = a_epoch != 0 && epoch == a_epoch &&
+			                   a_cell != 0 && cell == a_cell && frame != 0 && a_frame > frame && a_frame - frame == 1;
+			*this = { a_epoch, a_cell, a_frame };
+			return ready;
+		}
+	};
+
 	struct RetainedSaveLoadDestination
 	{
 		std::uint64_t loadingSerial = 0;
@@ -626,15 +642,14 @@ namespace VRVendorRelatchPolicy
 		       HasSerializedPresentationReadiness(a_state);
 	}
 
-	// Once the ordinary grace and lifecycle gate have retired, the same exact
-	// serialized contract may break the compositor-hold/promotion proof cycle.
+	// Early startup admission does not waive lifecycle or exact serialization checks.
 	// The compositor still requires a validated vendor stereo pair before release.
 	[[nodiscard]] constexpr bool CanQualifySerializedPresentationPromotion(
 		const SerializedPresentationReadiness& a_state,
-		bool a_saveLoadSafeModeActive,
+		bool a_saveLoadBlocksPromotion,
 		bool a_lifecycleMutationDeferred) noexcept
 	{
-		return !a_saveLoadSafeModeActive &&
+		return !a_saveLoadBlocksPromotion &&
 		       !a_lifecycleMutationDeferred &&
 		       HasSerializedPresentationReadiness(a_state);
 	}
@@ -1150,6 +1165,21 @@ namespace VRVendorRelatchPolicy
 			a_previousVendorWasFSR;
 		return a_memoryReliefActive &&
 		       !fsrNativeRestoreOwnsSharedRetirement;
+	}
+
+	// Poll once per frame in the last half second. A zero budget leaves ordinary
+	// backoff in force, including after the compositor has claimed fallback.
+	[[nodiscard]] constexpr std::uint32_t StartupPressureRetryFrames(
+		std::uint32_t a_ordinaryFrames,
+		std::uint64_t a_remainingMs,
+		std::uint32_t a_maxStartupFrames) noexcept
+	{
+		if (!a_remainingMs)
+			return a_ordinaryFrames;
+		constexpr std::uint64_t millisecondsPerRetryFrame = 500;
+		const auto delay = 1 + (a_remainingMs - 1) / millisecondsPerRetryFrame;
+		return static_cast<std::uint32_t>(std::min<std::uint64_t>(
+			delay, std::min(a_ordinaryFrames, a_maxStartupFrames)));
 	}
 
 	struct RelatchRetryPacingAdmission

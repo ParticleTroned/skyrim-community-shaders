@@ -100,9 +100,11 @@ namespace ShadowBatch
 				if (activeBuckets)
 					activeBuckets->activePrevious = &bucket;
 				activeBuckets = &bucket;
+				bucket.head = record;
+			} else {
+				bucket.tail->next = record;
 			}
-			record->next = bucket.head;
-			bucket.head = record;
+			bucket.tail = record;
 			++active;
 			return { record, true };
 		}
@@ -158,6 +160,7 @@ namespace ShadowBatch
 			using Entries = ankerl::unordered_dense::map<Key, Record*, Hash>;
 			std::unique_ptr<Entries> entries;
 			Record* head{};
+			Record* tail{};
 			std::size_t capacity{};
 			std::uint64_t key{};
 			Bucket* activePrevious{};
@@ -213,16 +216,12 @@ namespace ShadowBatch
 			if (a_bucket.activeNext)
 				a_bucket.activeNext->activePrevious = a_bucket.activePrevious;
 			a_bucket.activePrevious = a_bucket.activeNext = nullptr;
-			auto* record = std::exchange(a_bucket.head, nullptr);
-			if (a_bucket.entries)
-				a_bucket.entries->clear();
-			while (record) {
-				auto* next = record->next;
-				--active;
-				record->next = retired;
-				retired = record;
-				record = next;
-			}
+			// Retire the entire owner chain under the lock without walking every draw twice.
+			active -= a_bucket.entries->size();
+			a_bucket.entries->clear();
+			a_bucket.tail->next = retired;
+			a_bucket.tail = nullptr;
+			retired = std::exchange(a_bucket.head, nullptr);
 			if (readers == 0 && AutoRelease)
 				ReleaseRetired();
 		}

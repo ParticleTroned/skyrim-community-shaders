@@ -8,12 +8,25 @@ namespace VRShadowBatch
 {
 	inline constexpr std::uint32_t kUtilityTechniqueStart = 0x2B;
 	inline constexpr std::uint32_t kRenderShadowmap = 1U << 14;
+	inline constexpr std::uint32_t kTreeAnim = 1U << 26;
+
+	constexpr bool IsLightlessUtility(bool a_utility, std::uint8_t a_lights, std::uint8_t a_shadowLights)
+	{
+		return a_utility && a_lights == 0 && a_shadowLights == 0;
+	}
+
+	/** Utility setup reads the fade node only for tree animation in the active technique. */
+	constexpr bool IsAnimatedTreeShadow(std::uint32_t a_technique)
+	{
+		constexpr auto required = kRenderShadowmap | kTreeAnim;
+		return a_technique >= kUtilityTechniqueStart && ((a_technique - kUtilityTechniqueStart) & required) == required;
+	}
 
 	/** Only lightless utility shadow-map draws can discard the borrowed light-array pointer. */
 	constexpr bool IsIsolatedShadowPass(bool a_utility, std::uint32_t a_technique, std::uint8_t a_lights, std::uint8_t a_shadowLights)
 	{
-		return a_utility && a_technique >= kUtilityTechniqueStart &&
-		       ((a_technique - kUtilityTechniqueStart) & kRenderShadowmap) != 0 && a_lights == 0 && a_shadowLights == 0;
+		return IsLightlessUtility(a_utility, a_lights, a_shadowLights) && a_technique >= kUtilityTechniqueStart &&
+		       ((a_technique - kUtilityTechniqueStart) & kRenderShadowmap) != 0;
 	}
 
 	/** Match native VR bucket selection without touching the renderer's technique map. */

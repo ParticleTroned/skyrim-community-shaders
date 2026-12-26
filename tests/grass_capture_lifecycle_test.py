@@ -237,6 +237,7 @@ int main() {
         runtime = (ROOT / "src/Features/GrassOptimizations/GrassRuntime.h").read_text(encoding="utf-8")
         method = block(runtime, "inline RE::NiPointer<RE::BSMultiStreamInstanceTriShape> TryRetainShape(")
         driver = r'''
+#include "Utils/NiRefCount.h"
 #include <atomic>
 #include <cstdint>
 #include <stdexcept>

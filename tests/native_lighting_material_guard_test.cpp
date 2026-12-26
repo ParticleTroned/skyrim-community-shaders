@@ -2,6 +2,8 @@
 #define CS_GPU_PASS(name) static_cast<void>(name)
 #include <Windows.h>
 
+#include "EngineFixes/VRShadowBatchPolicy.h"
+
 #include <array>
 #include <atomic>
 #include <barrier>
@@ -216,6 +218,30 @@ namespace globals::game
 	bool& isVR = vrRuntime;
 }
 
+namespace VRShadowBatch
+{
+	int treeChecks{}, treeOwners{};
+	bool rejectTree{};
+	struct FadeNodeOwner
+	{
+		bool retained{};
+		~FadeNodeOwner()
+		{
+			if (retained)
+				--treeOwners;
+		}
+	};
+	bool TryRetainTreeShadow(const RE::BSRenderPass&, FadeNodeOwner& owner)
+	{
+		++treeChecks;
+		if (rejectTree)
+			return false;
+		owner.retained = true;
+		++treeOwners;
+		return true;
+	}
+}
+
 namespace globals::features
 {
 	struct
@@ -308,6 +334,8 @@ void NativeDraw(RE::BSRenderPass* pass, uint32_t currentTechnique, bool alphaTes
 	if (injectedNativeException)
 		RaiseException(injectedNativeException, 0, 0, nullptr);
 	++nativeCalls;
+	if (currentTechnique == 0x400C0C6U)
+		Check(VRShadowBatch::treeOwners == int(vrRuntime), "The current tree node must stay alive through the VR draw");
 	argumentsPreserved &= pass == expectedPass && currentTechnique == expectedTechnique && alphaTest && currentFlags == renderFlags;
 	if (invalidateAfterNativeDraw)
 		static_cast<RE::BSLightingShaderMaterialBase*>(pass->shaderProperty->material)->diffuseRenderTargetSourceIndex = 1861746551;
@@ -728,6 +756,27 @@ int main()
 	}
 	vrRuntime = true;
 	material.diffuseRenderTargetSourceIndex = -1;
+
+	for (const bool vr : { false, true }) {
+		vrRuntime = vr;
+		for (auto entry : entries) {
+			for (auto current : { 0xC0C6U, 0x400C0C6U }) {
+				for (const bool reject : { false, true }) {
+					ResetCalls();
+					VRShadowBatch::treeChecks = 0;
+					VRShadowBatch::rejectTree = reject;
+					expectedTechnique = current;
+					entry(&pass, current, true, renderFlags);
+					const bool guarded = vr && current == 0x400C0C6U;
+					Check(VRShadowBatch::treeChecks == int(guarded) && nativeCalls == int(!guarded || !reject) &&
+							  VRShadowBatch::treeOwners == 0 && argumentsPreserved,
+						"Only animated VR tree shadows require a scoped node check at each draw entry");
+				}
+			}
+		}
+	}
+	VRShadowBatch::rejectTree = false;
+	expectedTechnique = technique;
 
 	SYSTEM_INFO info{};
 	GetSystemInfo(&info);

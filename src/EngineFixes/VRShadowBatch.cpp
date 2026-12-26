@@ -3,10 +3,16 @@
 
 #include "Diagnostics/InitialBatchesDetail.h"
 #include "ShadowBatchSubmissions.h"
+#include "Utils/NiRefCount.h"
 #include "Utils/VirtualFunctionHook.h"
 #include "VRShadowBatchLayout.h"
 #include "VRShadowBatchPolicy.h"
 
+#include <RE/B/BSFadeNode.h>
+#include <RE/B/BSUtilityShader.h>
+#include <RE/Offsets_VTABLE.h>
+#include <REL/Module.h>
+#include <REL/Relocation.h>
 #include <array>
 #include <atomic>
 #include <bit>
@@ -17,9 +23,18 @@
 #include <optional>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
+
+static_assert(VRShadowBatch::kRenderShadowmap == static_cast<std::uint32_t>(RE::BSUtilityShader::Flags::RenderShadowmap));
+static_assert(VRShadowBatch::kTreeAnim == static_cast<std::uint32_t>(RE::BSUtilityShader::Flags::TreeAnim));
 
 namespace VRShadowBatch
 {
+	void ReleaseFadeNode::operator()(RE::BSFadeNode* a_node) const noexcept
+	{
+		a_node->DecRefCount();
+	}
+
 	namespace
 	{
 		using Renderer = RE::BSBatchRenderer;
@@ -40,6 +55,7 @@ namespace VRShadowBatch
 			Pass pass{};
 			RE::NiPointer<RE::BSGeometry> geometry;
 			RE::NiPointer<RE::BSShaderProperty> property;
+			FadeNodeOwner fadeNode;
 		};
 		using Store = ShadowBatch::Submissions<Key, Payload, KeyHash, false>;
 		struct BatchState
@@ -59,7 +75,10 @@ namespace VRShadowBatch
 				return;
 			auto* tail = retired;
 			for (auto* record = retired; record; record = record->next) {
-				record->payload = {};
+				// Every published pass is overwritten in full. Only its owners need resetting.
+				record->payload.geometry.reset();
+				record->payload.property.reset();
+				record->payload.fadeNode.reset();
 				tail = record;
 			}
 			const std::lock_guard lock{ state.mutex };
@@ -163,6 +182,57 @@ namespace VRShadowBatch
 			a_state.submissions.Prune([&](std::uint64_t key) { return BucketEmpty(a_renderer, key); });
 		}
 
+		struct TreeNodeLayout
+		{
+			std::uintptr_t fade = RE::VTABLE_BSFadeNode[0].address();
+			std::uintptr_t leaf = RE::VTABLE_BSLeafAnimNode[0].address();
+			std::uintptr_t tree = RE::VTABLE_BSTreeNode[0].address();
+			REL::Segment text = REL::Module::get().segment(REL::Segment::textx);
+		};
+
+		bool TryRetainAncestor(const RE::BSGeometry& a_geometry, RE::BSFadeNode* a_node, const TreeNodeLayout& a_layout) noexcept
+		{
+			constexpr std::size_t leafAnimSlot = 0x40;  // VR 1.4.15 AsLeafAnimNode
+			constexpr unsigned maxDepth = 64;
+			if (reinterpret_cast<std::uintptr_t>(a_node) % alignof(RE::BSFadeNode))
+				return false;
+			__try {
+				auto* parent = a_geometry.parent;
+				for (unsigned depth = 0; parent && depth < maxDepth; ++depth, parent = parent->parent) {
+					if (parent != a_node)
+						continue;
+					// Matching the cached address is insufficient. Never dispatch a virtual call to identify it.
+					const auto table = NativeLayout::Read<std::uintptr_t>(parent, 0);
+					if (!table || (table != a_layout.fade && table != a_layout.leaf && table != a_layout.tree))
+						return false;
+					const auto target = NativeLayout::Read<std::uintptr_t>(reinterpret_cast<const void*>(table), leafAnimSlot * sizeof(std::uintptr_t));
+					return target - a_layout.text.address() < a_layout.text.size() &&
+					       Util::TryIncrementNiRefCount(RE::stl::atomic_ref{ a_node->_refCount });
+				}
+				return false;
+			} __except ((GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR) ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+				return false;
+			}
+		}
+
+		bool RetainTreeFadeNode(const Pass& a_pass, FadeNodeOwner& a_owner)
+		{
+			auto* const node = a_pass.shaderProperty->fadeNode;
+			if (!node)
+				return true;
+			// VR 1.4.15 bypasses leaf animation for its engine-owned default node.
+			static const REL::Relocation<RE::BSFadeNode**> defaultNode{ REL::Offset(0x3422F50) };
+			if (node == *defaultNode)
+				return true;
+
+			static const TreeNodeLayout layout;
+			if (!TryRetainAncestor(*a_pass.geometry, node, layout))
+				return false;
+			a_owner.reset(node);
+			// A shared shader property can be rebound while we walk the hierarchy.
+			return a_pass.shaderProperty->fadeNode == node;
+		}
+
 		Key MakeKey(Pass* a_pass, bool a_sorted)
 		{
 			const auto bytes = static_cast<std::uint32_t>(a_pass->accumulationHint) |
@@ -201,14 +271,20 @@ namespace VRShadowBatch
 		void RegisterSubmission(Renderer* a_renderer, Pass* a_pass, std::uint32_t a_technique, bool a_sorted, std::uintptr_t a_caller)
 		{
 			const auto original = a_sorted ? registerSorted : registerUnsorted;
-			if (!a_pass || !a_pass->shader || !a_pass->geometry || !a_pass->shaderProperty ||
+			if (!a_pass || !a_pass->shader ||
 				!IsIsolatedShadowPass(a_pass->shader->shaderType.get() == RE::BSShader::Type::Utility,
 					a_technique, a_pass->numLights, a_pass->numShadowLights)) {
 				original(a_renderer, a_pass, a_technique);
 				return;
 			}
+			if (!a_pass->geometry || !a_pass->shaderProperty)
+				return;
 			auto& geometry = a_pass->geometry->GetGeometryRuntimeData();
 			auto* shaderProperty = static_cast<RE::BSShaderProperty*>(geometry.shaderProperty.get());
+			// Pin the verified ancestor before a registry lookup or renderer lock can block.
+			FadeNodeOwner fadeNode;
+			if (!shaderProperty || (IsAnimatedTreeShadow(a_technique) && !RetainTreeFadeNode(*a_pass, fadeNode)))
+				return;
 			auto* alpha = static_cast<RE::NiAlphaProperty*>(geometry.alphaProperty.get());
 			const auto bucket = BucketKey(a_technique, BucketIndex(shaderProperty->flags.underlying(), alpha ? alpha->alphaFlags : 0));
 			std::shared_ptr<BatchState> state;
@@ -225,10 +301,18 @@ namespace VRShadowBatch
 				admission = state->submissions.Admit(bucket, MakeKey(a_pass, a_sorted), a_caller, [&](Payload& payload) {
 					payload.geometry.reset(a_pass->geometry);
 					payload.property.reset(a_pass->shaderProperty);
+					if (fadeNode)
+						payload.fadeNode = std::move(fadeNode);
 					payload.pass = *a_pass;
 					payload.pass.next = nullptr;
 					payload.pass.passGroupNext = nullptr;
 					payload.pass.sceneLights = nullptr; }, [&] { return BucketEmpty(a_renderer, bucket); });
+				if (!admission.inserted && fadeNode && admission.record->payload.fadeNode.get() != fadeNode.get()) {
+					// A zero pass address reserves an owner-only entry. Rebinding must not duplicate the draw
+					// or release the old node while a native reader may still be using it.
+					const Key owner{ 0, reinterpret_cast<std::uintptr_t>(fadeNode.get()) };
+					state->submissions.Admit(bucket, owner, a_caller, [&](Payload& payload) { payload.fadeNode = std::move(fadeNode); });
+				}
 				reclaim.pending = state->submissions.HasRetired();
 			} catch (const std::bad_alloc&) {
 				reclaim.pending = true;
@@ -324,6 +408,13 @@ namespace VRShadowBatch
 				return RecordBatch(a_renderer, a_pass, a_bucket, a_list, a_flags);
 			return RenderBatchImpl<false>(nullptr, a_renderer, a_pass, a_bucket, a_list, a_flags);
 		}
+	}
+
+	bool TryRetainTreeShadow(const RE::BSRenderPass& a_pass, FadeNodeOwner& a_owner)
+	{
+		if (!a_pass.shader || !IsLightlessUtility(a_pass.shader->shaderType.get() == RE::BSShader::Type::Utility, a_pass.numLights, a_pass.numShadowLights))
+			return true;
+		return a_pass.geometry && a_pass.shaderProperty && RetainTreeFadeNode(a_pass, a_owner);
 	}
 
 	void Install()

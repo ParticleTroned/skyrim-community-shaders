@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Utils/GrassGroupLock.h"
+#include "Utils/NiRefCount.h"
 #include <RE/B/BSGrassShaderProperty.h>
 #include <RE/B/BSMultiStreamInstanceTriShape.h>
 #include <RE/B/BSRenderPass.h>
@@ -32,16 +33,11 @@ namespace GrassRuntime
 	/** @brief Retain a borrowed shape only while it is live; the caller excludes its deleting destructor. */
 	inline RE::NiPointer<RE::BSMultiStreamInstanceTriShape> TryRetainShape(RE::BSMultiStreamInstanceTriShape* shape)
 	{
-		RE::stl::atomic_ref refs{ shape->_refCount };
-		auto count = refs.load();
-		while (count && count < UINT32_MAX - 1) {
-			if (refs.compare_exchange_weak(count, count + 1)) {
-				RE::NiPointer<RE::BSMultiStreamInstanceTriShape> retained{ shape };
-				shape->DecRefCount();
-				return retained;
-			}
-		}
-		return {};
+		if (!Util::TryIncrementNiRefCount(RE::stl::atomic_ref{ shape->_refCount }))
+			return {};
+		RE::NiPointer<RE::BSMultiStreamInstanceTriShape> retained{ shape };
+		shape->DecRefCount();
+		return retained;
 	}
 
 	/** @brief Borrow attached native groups in the same lock order as grass visibility. */

@@ -1,8 +1,13 @@
+#define NOMINMAX
+#include <Windows.h>
+
 #include "Diagnostics/InitialBatchesDetail.h"
 #include "EngineFixes/ShadowBatchSubmissions.h"
 #include "EngineFixes/VRAlphaPassListFix.h"
+#include "EngineFixes/VRShadowBatch.h"
 #include "EngineFixes/VRShadowBatchLayout.h"
 #include "EngineFixes/VRShadowBatchPolicy.h"
+#include "Utils/NiRefCount.h"
 
 #include <algorithm>
 #include <array>
@@ -53,9 +58,6 @@ void* operator new(std::size_t size)
 void operator delete(void* memory) noexcept { std::free(memory); }
 void operator delete(void* memory, std::size_t) noexcept { std::free(memory); }
 
-using DWORD = unsigned long;
-using USHORT = unsigned short;
-USHORT CaptureStackBackTrace(DWORD, DWORD, void**, void*) { return 0; }
 namespace logger
 {
 	template <class... Args>
@@ -68,6 +70,11 @@ namespace logger
 
 namespace RE
 {
+	namespace stl
+	{
+		using std::atomic_ref;
+	}
+
 	struct RefCounted
 	{
 		std::atomic_int refs{};
@@ -83,6 +90,12 @@ namespace RE
 		NiPointer& operator=(const NiPointer& other)
 		{
 			reset(other.pointer);
+			return *this;
+		}
+		NiPointer& operator=(NiPointer&& other) noexcept
+		{
+			reset();
+			pointer = std::exchange(other.pointer, nullptr);
 			return *this;
 		}
 		~NiPointer() { reset(); }
@@ -101,10 +114,37 @@ namespace RE
 		std::uint64_t value{};
 		std::uint64_t underlying() const { return value; }
 	};
+	struct NodeTable
+	{
+		std::array<std::uintptr_t, 0x41> slots{};
+		NodeTable() { slots[0x40] = 0x10100; }
+		std::uintptr_t address() const { return reinterpret_cast<std::uintptr_t>(slots.data()); }
+	};
+	std::array<NodeTable, 1> VTABLE_BSFadeNode, VTABLE_BSLeafAnimNode, VTABLE_BSTreeNode;
+
+	// Model the native first word explicitly so a bad table never requires corrupting a C++ object.
+	struct NiNode
+	{
+		std::uintptr_t table{};
+		std::uint32_t _refCount{ 1 };
+		NiNode* parent{};
+		std::function<void()> onZero;
+		void DecRefCount()
+		{
+			if (--stl::atomic_ref{ _refCount } == 0 && onZero)
+				onZero();
+		}
+	};
+	class BSFadeNode : public NiNode
+	{
+	public:
+		BSFadeNode() { table = VTABLE_BSFadeNode[0].address(); }
+	};
 	struct BSShaderProperty : RefCounted
 	{
 		Flags flags;
 		void* material{};
+		BSFadeNode* fadeNode{};
 	};
 	struct NiAlphaProperty : RefCounted
 	{
@@ -112,6 +152,7 @@ namespace RE
 	};
 	struct BSGeometry : RefCounted
 	{
+		NiNode* parent{};
 		struct Runtime
 		{
 			NiPointer<BSShaderProperty> shaderProperty;
@@ -132,8 +173,9 @@ namespace RE
 			Type get() const { return value; }
 		} shaderType;
 	};
-	struct BSRenderPass
+	class BSRenderPass
 	{
+	public:
 		struct LODMode
 		{
 			std::uint8_t index: 7;
@@ -170,12 +212,49 @@ namespace RE
 	static_assert(sizeof(BSBatchRenderer::PassGroup) == 0x30);
 }
 
+namespace REL
+{
+	RE::BSFadeNode defaultNode;
+	struct Segment
+	{
+		enum Name
+		{
+			textx
+		};
+		std::uintptr_t address() const { return 0x10000; }
+		std::size_t size() const { return 0x1000; }
+	};
+	struct Module
+	{
+		static Module get() { return {}; }
+		Segment segment(Segment::Name) const { return {}; }
+	};
+	struct Offset
+	{
+		std::uintptr_t rva;
+	};
+	template <class T>
+	struct Relocation
+	{
+		explicit Relocation(Offset offset)
+		{
+			if (offset.rva != 0x3422F50)
+				throw std::runtime_error("unexpected shadow batch relocation");
+		}
+		RE::BSFadeNode* operator*() const { return &defaultNode; }
+	};
+}
+
 #include "shadow_batch_hooks.h"
 
 namespace
 {
 	using Renderer = RE::BSBatchRenderer;
 	using Pass = RE::BSRenderPass;
+	constexpr std::uint32_t treeTechnique = 0x400C0C6;
+	static_assert(VRShadowBatch::IsAnimatedTreeShadow(treeTechnique));
+	static_assert(!VRShadowBatch::IsAnimatedTreeShadow(0));
+	static_assert(!VRShadowBatch::IsAnimatedTreeShadow(VRShadowBatch::kUtilityTechniqueStart + VRShadowBatch::kTreeAnim));
 	int calls{};
 	std::vector<Pass*> draws;
 	std::function<void(Renderer*)> duringDraw;
@@ -269,6 +348,7 @@ namespace
 		NativeClear(renderer);
 		NativeClearMap(renderer);
 	}
+	template <bool GuardDraw>
 	bool NativeStep(Renderer* renderer, std::uint32_t* technique, std::uint32_t* bucket, void*, std::uint32_t)
 	{
 		auto index = renderer->renderPassMap.at(*technique);
@@ -276,9 +356,12 @@ namespace
 		std::size_t limit{};
 		while (pass) {
 			Check(++limit < 10000);
-			draws.push_back(pass);
-			if (duringDraw)
-				duringDraw(renderer);
+			VRShadowBatch::FadeNodeOwner node;
+			if (!GuardDraw || !VRShadowBatch::IsAnimatedTreeShadow(*technique) || VRShadowBatch::TryRetainTreeShadow(*pass, node)) {
+				draws.push_back(pass);
+				if (duringDraw)
+					duringDraw(renderer);
+			}
 			pass = pass->passGroupNext;
 		}
 		if (renderer->autoClearPasses) {
@@ -288,6 +371,7 @@ namespace
 		++*bucket;
 		return false;
 	}
+	template <bool GuardDraw>
 	void NativeRange(Renderer* renderer, std::uint32_t first, std::uint32_t last, std::uint32_t flags)
 	{
 		for (const auto& [technique, index] : renderer->renderPassMap) {
@@ -295,7 +379,7 @@ namespace
 				continue;
 			for (std::uint32_t bucket = 0; bucket < 5;) {
 				auto current = technique;
-				NativeStep(renderer, &current, &bucket, nullptr, flags);
+				NativeStep<GuardDraw>(renderer, &current, &bucket, nullptr, flags);
 			}
 		}
 	}
@@ -464,6 +548,236 @@ namespace
 		Check(FindState(&first)->submissions.Active() == 1);
 		Destroy(&first);
 	}
+	void FadeNodeLifetime(bool sorted)
+	{
+		using namespace VRShadowBatch;
+		constexpr auto technique = treeTechnique;
+		const auto submit = sorted ? RegisterSorted : RegisterUnsorted;
+		RE::BSFadeNode node, next, replacement;
+		RE::BSShaderProperty property;
+		property.fadeNode = &node;
+		property.flags.value = 1ULL << 61;
+		Fixture fixture;
+		fixture.pass.shaderProperty = &property;
+		RE::NiNode branch;
+		branch.parent = &node;
+		fixture.geometry.parent = &branch;
+		Renderer renderer;
+		const std::unique_ptr<Renderer, decltype(&Destroy)> cleanup(&renderer, Destroy);
+		calls = 0;
+		submit(&renderer, &fixture.pass, technique);
+		submit(&renderer, &fixture.pass, technique);
+		Check(calls == 1 && node._refCount == 2);
+		node.DecRefCount();
+		Check(node._refCount == 1);
+		draws.clear();
+		duringDraw = [&](Renderer* active) {
+			Clear<clearPasses>(active);
+			Check(node._refCount == 2 && draws.back()->shaderProperty->fadeNode == &node);
+		};
+		RenderActiveRange(&renderer, technique, technique, 0);
+		duringDraw = {};
+		Check(draws.size() == 1 && node._refCount == 0 && property.refs == 0);
+
+		// Rebinding a shared property must acquire the new owner even in the same live bucket.
+		fixture.geometry.parent = property.fadeNode = &next;
+		submit(&renderer, &fixture.pass, technique);
+		fixture.geometry.parent = property.fadeNode = &replacement;
+		submit(&renderer, &fixture.pass, technique);
+		submit(&renderer, &fixture.pass, technique);
+		Check(calls == 2 && next._refCount == 2 && replacement._refCount == 2 && property.refs == 1);
+		draws.clear();
+		duringDraw = [&](Renderer* active) {
+			Clear<clearPasses>(active);
+			Check(next._refCount == 2 && replacement._refCount == 3);
+		};
+		RenderActiveRange(&renderer, technique, technique, 0);
+		duringDraw = {};
+		Check(draws.size() == 1 && next._refCount == 1 && replacement._refCount == 1);
+		Clear<clearMap>(&renderer);
+
+		fixture.geometry.parent = nullptr;
+		for (auto* fallback : { static_cast<RE::BSFadeNode*>(nullptr), &REL::defaultNode }) {
+			property.fadeNode = fallback;
+			submit(&renderer, &fixture.pass, technique);
+			Check(REL::defaultNode._refCount == 1 && renderer.renderPass[0].passes[0]->shaderProperty->fadeNode == fallback);
+			draws.clear();
+			RenderActiveRange(&renderer, technique, technique, 0);
+			Check(draws.size() == 1 && property.refs == 0);
+		}
+	}
+
+	void DetachedTreeShadows()
+	{
+		using namespace VRShadowBatch;
+		constexpr auto technique = treeTechnique;
+		RE::BSFadeNode node;
+		RE::NiNode branch;
+		Fixture fixture;
+		fixture.pass.passEnum = technique;
+		fixture.property.fadeNode = &node;
+		Renderer renderer;
+		const std::unique_ptr<Renderer, decltype(&Destroy)> cleanup(&renderer, Destroy);
+		calls = 0;
+		FadeNodeOwner owner;
+		fixture.pass.geometry = nullptr;
+		RegisterUnsorted(&renderer, &fixture.pass, technique);
+		Check(!TryRetainTreeShadow(fixture.pass, owner));
+		fixture.pass.geometry = &fixture.geometry;
+		fixture.pass.shaderProperty = nullptr;
+		RegisterSorted(&renderer, &fixture.pass, technique);
+		Check(!TryRetainTreeShadow(fixture.pass, owner));
+		fixture.pass.shaderProperty = &fixture.property;
+		RegisterUnsorted(&renderer, &fixture.pass, technique);
+		branch.parent = &branch;
+		fixture.geometry.parent = &branch;
+		RegisterUnsorted(&renderer, &fixture.pass, technique);
+		Check(!FindState(&renderer) && calls == 0 && node._refCount == 1);
+
+		// Native setup uses the requested technique even when the pass was cached for a tree.
+		RegisterUnsorted(&renderer, &fixture.pass, 0xC0C6);
+		Check(calls == 1 && node._refCount == 1);
+		Clear<clearMap>(&renderer);
+		fixture.geometry.parent = &node;
+		RegisterUnsorted(&renderer, &fixture.pass, technique);
+		Check(calls == 2 && node._refCount == 2);
+		fixture.property.fadeNode = reinterpret_cast<RE::BSFadeNode*>(1);
+		RegisterUnsorted(&renderer, &fixture.pass, technique);
+		draws.clear();
+		RenderActiveRange(&renderer, technique, technique, 0);
+		Check(draws.empty() && calls == 2 && node._refCount == 1 && fixture.geometry.refs == 0);
+
+		fixture.property.fadeNode = &node;
+		fixture.geometry.runtime.shaderProperty.reset();
+		RegisterUnsorted(&renderer, &fixture.pass, technique);
+		Check(calls == 2 && node._refCount == 1);
+	}
+
+	void ReboundTreeDraw()
+	{
+		using namespace VRShadowBatch;
+		RE::BSFadeNode original, replacement;
+		Fixture fixture;
+		Renderer renderer;
+		const std::unique_ptr<Renderer, decltype(&Destroy)> cleanup(&renderer, Destroy);
+		fixture.geometry.parent = fixture.property.fadeNode = &original;
+		RegisterUnsorted(&renderer, &fixture.pass, treeTechnique);
+
+		// No second submission pins the replacement. Its last scene owner leaves during the draw.
+		fixture.geometry.parent = fixture.property.fadeNode = &replacement;
+		bool released{};
+		replacement.onZero = [&] { released = true; };
+		draws.clear();
+		duringDraw = [&](Renderer* active) {
+			replacement.DecRefCount();
+			Clear<clearPasses>(active);
+			Check(!released && replacement._refCount == 1 && original._refCount == 2);
+		};
+		RenderActiveRange(&renderer, treeTechnique, treeTechnique, 0);
+		duringDraw = {};
+		Check(draws.size() == 1 && released && original._refCount == 1 && replacement._refCount == 0);
+	}
+
+	void InvalidTreeNodeTables()
+	{
+		using namespace VRShadowBatch;
+		RE::BSFadeNode node;
+		Fixture fixture;
+		Renderer renderer;
+		const std::unique_ptr<Renderer, decltype(&Destroy)> cleanup(&renderer, Destroy);
+		fixture.geometry.parent = fixture.property.fadeNode = &node;
+		calls = 0;
+		const auto reject = [&] {
+			const auto refs = node._refCount;
+			RegisterSorted(&renderer, &fixture.pass, treeTechnique);
+			FadeNodeOwner owner;
+			Check(!TryRetainTreeShadow(fixture.pass, owner) && !owner);
+			Check(calls == 0 && !FindState(&renderer) && node._refCount == refs && fixture.geometry.refs == 0);
+		};
+
+		RE::NodeTable foreign;
+		for (auto table : { std::uintptr_t{ 0 }, std::uintptr_t{ 1 }, foreign.address() }) {
+			node.table = table;
+			reject();
+		}
+		auto& leaf = RE::VTABLE_BSLeafAnimNode[0];
+		node.table = leaf.address();
+		const auto target = leaf.slots[0x40];
+		for (auto invalid : { std::uintptr_t{ 0 }, std::uintptr_t{ 0x11000 }, foreign.address() }) {
+			leaf.slots[0x40] = invalid;
+			reject();
+		}
+		leaf.slots[0x40] = target;
+		for (auto count : { 0u, UINT32_MAX - 1, UINT32_MAX }) {
+			node._refCount = count;
+			reject();
+		}
+		node._refCount = 1;
+
+		// Both an intermediate parent and the matching cached node can become unreadable.
+		auto* inaccessible = static_cast<RE::BSFadeNode*>(VirtualAlloc(nullptr, 1, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS));
+		Check(inaccessible != nullptr);
+		fixture.geometry.parent = inaccessible;
+		reject();
+		fixture.property.fadeNode = inaccessible;
+		reject();
+		DWORD previous{};
+		Check(VirtualProtect(inaccessible, 1, PAGE_READWRITE, &previous) != 0);
+		std::construct_at(inaccessible);
+		Check(VirtualProtect(inaccessible, 1, PAGE_READONLY, &previous) != 0);
+		reject();
+		Check(VirtualProtect(inaccessible, 1, PAGE_READWRITE, &previous) != 0);
+		std::destroy_at(inaccessible);
+		Check(VirtualFree(inaccessible, 0, MEM_RELEASE) != 0);
+
+		fixture.geometry.parent = fixture.property.fadeNode = &node;
+		for (auto* table : { &RE::VTABLE_BSFadeNode[0], &leaf, &RE::VTABLE_BSTreeNode[0] }) {
+			node.table = table->address();
+			{
+				FadeNodeOwner owner;
+				Check(TryRetainTreeShadow(fixture.pass, owner) && owner.get() == &node && node._refCount == 2);
+			}
+			RegisterUnsorted(&renderer, &fixture.pass, treeTechnique);
+			Check(node._refCount == 2);
+			node.table = 0;
+			draws.clear();
+			RenderActiveRange(&renderer, treeTechnique, treeTechnique, 0);
+			Check(draws.empty() && node._refCount == 1 && fixture.geometry.refs == 0);
+		}
+		Check(calls == 3);
+	}
+
+	void FadeNodeRebindFailure()
+	{
+		using namespace VRShadowBatch;
+		std::array<RE::BSFadeNode, 9> nodes;
+		Fixture fixture;
+		Renderer renderer;
+		const std::unique_ptr<Renderer, decltype(&Destroy)> cleanup(&renderer, Destroy);
+		calls = 0;
+		const auto submit = [&](RE::BSFadeNode& node) {
+			fixture.geometry.parent = fixture.property.fadeNode = &node;
+			RegisterSorted(&renderer, &fixture.pass, treeTechnique);
+		};
+		// Fill the initial membership table, then fail growth for one replacement owner.
+		for (std::size_t i = 0; i + 1 < nodes.size(); ++i)
+			submit(nodes[i]);
+		auto* queued = renderer.renderPass[0].passes[0];
+		failAfter = 0;
+		submit(nodes.back());
+		failAfter = -1;
+		Check(calls == 1 && queued == renderer.renderPass[0].passes[0] && nodes.back()._refCount == 1);
+		submit(nodes.back());
+		for (auto& node : nodes)
+			Check(node._refCount == 2);
+		const auto before = allocations.load();
+		submit(nodes.back());
+		Check(allocations.load() == before && calls == 1);
+		Clear<clearMap>(&renderer);
+		for (auto& node : nodes)
+			Check(node._refCount == 1);
+	}
+
 	void ChangedSubmissionState()
 	{
 		using namespace VRShadowBatch;
@@ -610,14 +924,24 @@ namespace
 		duringDraw = {};
 		Check(a.geometry.refs == 0);
 		Destroy(&renderer);
+		RE::BSFadeNode node;
+		a.property.fadeNode = &node;
 		a.pass.numLights = 1;
-		RegisterUnsorted(&renderer, &a.pass, 0xC0C6);
-		Check(!FindState(&renderer) && renderer.renderPass[0].passes[0] == &a.pass);
+		RegisterUnsorted(&renderer, &a.pass, treeTechnique);
+		Check(!FindState(&renderer) && renderer.renderPass[0].passes[0] == &a.pass && node._refCount == 1);
+		FadeNodeOwner owner;
+		Check(TryRetainTreeShadow(a.pass, owner) && !owner);
 		NativeClear(&renderer);
 		a.pass.numLights = 0;
+		a.pass.numShadowLights = 1;
+		RegisterSorted(&renderer, &a.pass, treeTechnique);
+		Check(!FindState(&renderer) && renderer.renderPass[0].passes[0] == &a.pass);
+		Check(TryRetainTreeShadow(a.pass, owner) && !owner);
+		NativeClear(&renderer);
+		a.pass.numShadowLights = 0;
 		a.shader.shaderType.value = RE::BSShader::Type::Lighting;
-		RegisterUnsorted(&renderer, &a.pass, 0x4800002D);
-		Check(!FindState(&renderer));
+		RegisterUnsorted(&renderer, &a.pass, treeTechnique);
+		Check(!FindState(&renderer) && TryRetainTreeShadow(a.pass, owner) && !owner);
 		NativeClear(&renderer);
 	}
 
@@ -840,23 +1164,29 @@ namespace
 		Check(registry.empty() && fixture.geometry.refs == 0);
 	}
 
-	void Benchmark()
+	void Benchmark(bool animated)
 	{
 		using namespace VRShadowBatch;
+		const auto firstTechnique = animated ? treeTechnique : 0xC0C6U;
 		std::cout << "passes,groups,native_us,protected_us,delta_us,protected_warm_allocations\n";
 		constexpr std::array<std::pair<std::size_t, std::size_t>, 6> workloads{
 			{ { 64, 1 }, { 512, 1 }, { 4096, 1 }, { 64, 16 }, { 512, 16 }, { 4096, 16 } }
 		};
 		for (const auto& [count, groups] : workloads) {
+			std::vector<RE::BSFadeNode> nodes(count);
 			std::vector<Fixture> fixtures(count);
+			for (std::size_t i = 0; i < count; ++i) {
+				fixtures[i].geometry.parent = fixtures[i].property.fadeNode = &nodes[i];
+				fixtures[i].pass.passEnum = firstTechnique;
+			}
 			Renderer renderer;
-			const auto lastTechnique = 0xC0C6U + (static_cast<std::uint32_t>(groups - 1) << 16);
+			const auto lastTechnique = firstTechnique + (static_cast<std::uint32_t>(groups - 1) << 16);
 			auto run = [&](bool protectedPath) {
 				const auto begin = std::chrono::steady_clock::now();
 				for (int repeat = 0; repeat < 30; ++repeat) {
 					for (std::size_t index = 0; index < fixtures.size(); ++index) {
 						auto& fixture = fixtures[index];
-						const auto technique = 0xC0C6U + (static_cast<std::uint32_t>(index % groups) << 16);
+						const auto technique = firstTechnique + (static_cast<std::uint32_t>(index % groups) << 16);
 						if (protectedPath)
 							RegisterUnsorted(&renderer, &fixture.pass, technique);
 						else
@@ -864,9 +1194,9 @@ namespace
 					}
 					draws.clear();
 					if (protectedPath)
-						RenderActiveRange(&renderer, 0xC0C6, lastTechnique, 0);
+						RenderActiveRange(&renderer, firstTechnique, lastTechnique, 0);
 					else
-						NativeRange(&renderer, 0xC0C6, lastTechnique, 0);
+						NativeRange<false>(&renderer, firstTechnique, lastTechnique, 0);
 				}
 				return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - begin).count() / 30;
 			};
@@ -943,14 +1273,20 @@ int main(int argc, char** argv)
 		clearPasses = NativeClear;
 		clearMap = NativeClearMap;
 		destroy = NativeDestroy;
-		renderRange = NativeRange;
-		renderStep = NativeStep;
+		renderRange = NativeRange<true>;
+		renderStep = NativeStep<true>;
 		InitialBatchDiagnostics();
 		AlphaLifetimeNotification();
 		NativeLayoutRegression();
 		NativeOwnershipRegression();
 		Exercise(false);
 		Exercise(true);
+		FadeNodeLifetime(false);
+		FadeNodeLifetime(true);
+		DetachedTreeShadows();
+		ReboundTreeDraw();
+		InvalidTreeNodeTables();
+		FadeNodeRebindFailure();
 		ChangedSubmissionState();
 		NativeDrainAdmissionFailure();
 		NativeDrainOwnerLifetime();
@@ -964,7 +1300,9 @@ int main(int argc, char** argv)
 		UnlockedNativeAndOwnerCallbacks();
 		InterleavedRendererCaches();
 		if (argc == 2 && std::string_view(argv[1]) == "--benchmark")
-			Benchmark();
+			Benchmark(false);
+		if (argc == 2 && std::string_view(argv[1]) == "--benchmark-trees")
+			Benchmark(true);
 		std::cout << "production shadow registration/drain/reset/destruction hook tests passed\n";
 		return 0;
 	} catch (const std::exception& error) {

@@ -12,6 +12,7 @@
 #include "EngineFixes/VRAlphaSort.h"
 #include "EngineFixes/VRRigidMotionHistory.h"
 #include "EngineFixes/VRShadowBatch.h"
+#include "EngineFixes/VRShadowBatchPolicy.h"
 #include "Features/TerrainSeams.h"
 #include "Features/TerrainTessellation.h"
 
@@ -3131,13 +3132,6 @@ namespace Hooks
 
 	static void DrawFeatureRenderPass(RE::BSRenderPass* a_pass, uint32_t a_technique, bool a_alphaTest, uint32_t a_renderFlags, void (*a_draw)(RE::BSRenderPass*, uint32_t, bool, uint32_t))
 	{
-		if (globals::game::isVR && a_pass &&
-			globals::features::vr.ShouldSuppressNativeMenuPointer(a_pass->geometry))
-			return;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		if (a_pass && a_pass->shader)
-			CSX::Diagnostics::GpuCrash::RecordDraw(a_pass->shader->fxpFilename, a_technique, reinterpret_cast<uintptr_t>(a_pass->geometry));
-#endif
 		auto draw = [&] {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			ProfileGrassRenderPass(a_pass, [&] { globals::features::grassOptimizations.GetRenderer().DrawRenderPass(a_pass, a_technique, a_alphaTest, a_renderFlags, a_draw); });
@@ -3152,11 +3146,28 @@ namespace Hooks
 			else
 				draw();
 		};
-		auto& snow = globals::features::snowCover;
-		if (snow.IsActive() && a_pass && a_pass->shader && a_pass->geometry && a_pass->shader->shaderType == RE::BSShader::Type::Lighting)
-			snow.RenderPass(a_pass, drawWithFur);
-		else
-			drawWithFur();
+		auto drawWithSnow = [&] {
+#ifdef DEVBENCH_BRIDGE_ENABLED
+			if (a_pass && a_pass->shader)
+				CSX::Diagnostics::GpuCrash::RecordDraw(a_pass->shader->fxpFilename, a_technique, reinterpret_cast<uintptr_t>(a_pass->geometry));
+#endif
+			auto& snow = globals::features::snowCover;
+			if (snow.IsActive() && a_pass && a_pass->shader && a_pass->geometry && a_pass->shader->shaderType == RE::BSShader::Type::Lighting)
+				snow.RenderPass(a_pass, drawWithFur);
+			else
+				drawWithFur();
+		};
+		if (globals::game::isVR && a_pass) {
+			if (globals::features::vr.ShouldSuppressNativeMenuPointer(a_pass->geometry))
+				return;
+			if (VRShadowBatch::IsAnimatedTreeShadow(a_technique)) {
+				VRShadowBatch::FadeNodeOwner node;
+				if (VRShadowBatch::TryRetainTreeShadow(*a_pass, node))
+					drawWithSnow();
+				return;
+			}
+		}
+		drawWithSnow();
 	}
 
 	// This is from 1.4.0 but absent in 1.4.6

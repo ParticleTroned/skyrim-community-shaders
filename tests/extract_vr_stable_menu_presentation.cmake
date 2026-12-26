@@ -4,7 +4,7 @@ endif()
 
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleTransitions.cpp" _source)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.h" _header)
 extract_between("${_header}"
     "enum class VRRenderScalePresentationPath"
@@ -18,6 +18,7 @@ extract_between("${_source}"
     "bool HasExactVRRenderScaleStableStereoPresentation("
     "bool IsBufferedVRFpsStabilizerDoorHandoff("
     "vr_stable_menu_proof_under_test.h")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRPresentationProof.cpp" _source)
 extract_between("${_source}"
     "\t\tconst auto& left = presentation.eyes[0];"
     "\n\t\tpublished = eye;"

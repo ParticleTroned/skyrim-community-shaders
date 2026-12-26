@@ -12,7 +12,7 @@ args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 units = [
     "src/Features/Upscaling.h",
-    "src/Features/Upscaling.cpp",
+    "src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp",
     "src/Features/Upscaling/NeuralCapture.cpp",
     "src/Utils/CharacterCategoryAuthoring.cpp",
     *[
@@ -43,7 +43,7 @@ symbols = re.compile(
 )
 production_symbols = {
     "Upscaling.h": "neuralRenderingFaceDetailProtectionPercent",
-    "Upscaling.cpp": 'DrawNeuralIntegerSetting("Face detail protection"',
+    "HostSettingsUI.cpp": 'DrawNeuralIntegerSetting("Face detail protection"',
     "NeuralCapture.cpp": "args.faceDetailProtectionPercent",
     "CharacterCategoryAuthoring.cpp": "ObserveFaceDetail",
     "Renderer.h": "faceDetailProtectionPercent",

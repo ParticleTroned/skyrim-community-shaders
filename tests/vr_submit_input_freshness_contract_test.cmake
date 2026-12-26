@@ -7,7 +7,7 @@ file(READ
     _overlay_source
 )
 file(READ
-    "${PROJECT_ROOT}/src/Features/Upscaling.cpp"
+    "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmit.cpp"
     _upscaling_source
 )
 file(READ
@@ -19,8 +19,9 @@ file(READ
     _freshness_policy
 )
 
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmitInputs.cpp" _submit_inputs)
 set(_contract
-    "${_overlay_source}\n${_upscaling_source}\n${_upscaling_header}\n${_freshness_policy}"
+    "${_overlay_source}\n${_submit_inputs}\n${_upscaling_source}\n${_upscaling_header}\n${_freshness_policy}"
 )
 string(REGEX REPLACE "[\r\n\t ]+" " " _contract "${_contract}")
 

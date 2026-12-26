@@ -1,7 +1,7 @@
 if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_DIRECTORY are required")
 endif()
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/Foveation/Calibration.cpp" source)
 string(FIND "${source}" "\tstruct FoveatedHeadsetSnapshot" start)
 string(FIND "${source}" "\n\tMatrix GetFoveatedEyeClipProjection(" end)
 if(start LESS 0 OR end LESS_EQUAL start)

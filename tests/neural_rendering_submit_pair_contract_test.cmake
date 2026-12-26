@@ -24,7 +24,9 @@ endforeach()
 
 file(READ "${_overlay_path}" _overlay)
 file(READ "${_upscaling_header_path}" _upscaling_header)
-file(READ "${_upscaling_source_path}" _upscaling_source)
+include("${CMAKE_CURRENT_LIST_DIR}/upscaling_sources.cmake")
+read_upscaling_sources(_upscaling_source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostRouting.cpp" _routing)
 file(READ "${_pipeline_policy_path}" _pipeline_policy)
 set(
     _contract_text
@@ -248,12 +250,12 @@ foreach(_menu_signature_field IN ITEMS
 endforeach()
 
 string(FIND
-    "${_upscaling_source}"
+    "${_routing}"
     [[uint64_t Upscaling::BeginNeuralSubmitPairBoundary(]]
     _boundary_begin
 )
 string(FIND
-    "${_upscaling_source}"
+    "${_routing}"
     [[void Upscaling::EndNeuralSubmitPairBoundary(]]
     _boundary_end
 )
@@ -263,7 +265,7 @@ if(_boundary_begin EQUAL -1 OR _boundary_end EQUAL -1 OR
 endif()
 math(EXPR _boundary_length "${_boundary_end} - ${_boundary_begin}")
 string(SUBSTRING
-    "${_upscaling_source}"
+    "${_routing}"
     ${_boundary_begin}
     ${_boundary_length}
     _boundary_implementation
@@ -362,12 +364,12 @@ foreach(_owned_boundary_state IN ITEMS
 endforeach()
 
 string(FIND
-    "${_upscaling_source}"
+    "${_routing}"
     [[uint64_t Upscaling::ObserveNeuralSubmitPairBoundaryEye(]]
     _boundary_observer_begin
 )
 string(FIND
-    "${_upscaling_source}"
+    "${_routing}"
     [[const char* Upscaling::GetNeuralStereoRouteRoleName(]]
     _boundary_observer_end
 )
@@ -380,7 +382,7 @@ math(EXPR
     "${_boundary_observer_end} - ${_boundary_observer_begin}"
 )
 string(SUBSTRING
-    "${_upscaling_source}"
+    "${_routing}"
     ${_boundary_observer_begin}
     ${_boundary_observer_length}
     _boundary_observer

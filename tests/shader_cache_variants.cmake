@@ -48,7 +48,8 @@ add_custom_command(
         src/ShaderCache.h
         src/ShaderCache.cpp
         src/ShaderCacheSmartClear.cpp
-        src/Features/Upscaling.cpp
+        src/Features/Upscaling/NeuralRendering/HostPasses.cpp
+        src/Features/Upscaling/NeuralRendering/HostRouting.cpp
         src/TruePBR.cpp
         src/State.cpp
         src/Features/GrassOptimizations.cpp

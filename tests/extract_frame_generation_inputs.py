@@ -30,7 +30,8 @@ def extract(root, output):
             raise ValueError("Frame-generation normalization missing from " + signature)
     if "SanitizeFrameGenerationSettings(" not in function(source, "\tvoid SanitizeUpscalingSettings("):
         raise ValueError("Frame-generation settings are not normalized at the configuration boundary")
-    methods = [function(source, signature) for signature in [
+    menu = (feature / "Upscaling/VRMenuPresentation.cpp").read_text(encoding="utf-8-sig")
+    methods = [function(menu if "IsCommunityShadersMenuOpen" in signature else source, signature) for signature in [
         "\tuint ClampToggleUInt(uint value)\n",
         "\tvoid SanitizeFrameGenerationSettings(",
         "\tbool IsCommunityShadersMenuOpen()\n",

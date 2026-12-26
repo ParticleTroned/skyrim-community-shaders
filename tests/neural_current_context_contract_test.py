@@ -14,7 +14,7 @@ def read(name):
 
 class CurrentContextContract(unittest.TestCase):
     def test_face_protection_preserves_full_eye_input_borrowing(self):
-        source = read("src/Features/Upscaling.cpp")
+        source = read("src/Features/Upscaling/FoveatedVendorDispatch.cpp")
         start = source.index("const bool borrowEligible =")
         end = source.index("const bool wasBorrowed =", start)
         admission = source[start:end]
@@ -118,8 +118,8 @@ class CurrentContextContract(unittest.TestCase):
         serialization = read("src/Features/Upscaling/NeuralRendering/ConfigurationSerialization.h")
         self.assertIn('rendering.erase("neuralCharacterCurrentContextEnabled");', serialization)
         self.assertIn("destination.neuralCharacterCurrentContextEnabled = source.neuralCharacterCurrentContextEnabled;", serialization)
-        source = read("src/Features/Upscaling.cpp")
-        self.assertIn("policy.experimentalCurrentContext = a_settings.neuralCharacterCurrentContextEnabled;", source)
+        source = read("src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp")
+        self.assertIn("policy.experimentalCurrentContext = a_settings.neuralCharacterCurrentContextEnabled;", read("src/Features/Upscaling/NeuralRendering/HostPasses.cpp"))
         self.assertIn("add(a_settings.neuralCharacterCurrentContextEnabled);", source)
         self.assertIn("settings.neuralCharacterCurrentContextEnabled = false;", source)
 
@@ -136,7 +136,7 @@ class CurrentContextContract(unittest.TestCase):
         rendering = read("src/Features/Upscaling/NeuralRendering/CharacterRendering.cpp")
         self.assertIn("bool supportEnabled = false;\n#ifdef DEVBENCH_BRIDGE_ENABLED", rendering)
         self.assertIn("neuralCharacterGpuMaskSupportEnabled = false;", read("src/Features/Upscaling.h"))
-        self.assertIn("neuralCharacterGpuMaskSupportEnabled = false;", read("src/Features/Upscaling.cpp"))
+        self.assertIn("neuralCharacterGpuMaskSupportEnabled = false;", read("src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp"))
 
 
 if __name__ == "__main__":

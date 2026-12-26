@@ -222,7 +222,7 @@ class MemoryRecoveryContracts(unittest.TestCase):
                           "bool Renderer::State::RetryWorkingResolutionLocked(",
                           "void Renderer::State::FinishMemoryRecoveryLocked("):
             self.assertIn("PublishModelResolutionCeilingLocked()", body(RENDERER, signature))
-        evaluation = body(UPSCALING, "bool PrepareNeuralStereoOutputTargets(")
+        evaluation = body((ROOT / "src/Features/Upscaling/NeuralRendering/HostPasses.cpp").read_text(), "bool PrepareNeuralStereoOutputTargets(")
         self.assertEqual(evaluation.count("ModelResolutionCeiling()"), 1)
         self.assertIn("pressureResolutionEnabled &&", evaluation)
         self.assertNotIn("modelResolutionPercent =", evaluation)
@@ -331,7 +331,7 @@ class MemoryRecoveryContracts(unittest.TestCase):
         self.assertLess(ui.index("!upscaling.settings.neuralRenderingEnabled"), ui.index("status.memoryConservation.active"))
         self.assertIn("MemoryRecoveryPhase::Retiring", ui)
         self.assertIn("MemoryRecoveryPhase::Waiting", ui)
-        controls = body(UPSCALING, "void Upscaling::DrawNeuralRenderingMasterControl(", "")
+        controls = body((ROOT / "src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp").read_text(), "void Upscaling::DrawNeuralRenderingMasterControl(", "")
         self.assertLess(controls.index("runtimeInstalled && !status.quarantined"), controls.index("Renderer::Instance().Reset()"))
 
     def test_colour_allocation_preserves_errors_and_one_sizing_rule(self):

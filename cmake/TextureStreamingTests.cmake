@@ -120,7 +120,7 @@ add_custom_command(OUTPUT ${_streaming_gate_headers}
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_streaming_gate_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_texture_streaming_gate.cmake"
-    DEPENDS src/Features/Upscaling.cpp src/Features/Upscaling.h
+    DEPENDS src/Features/Upscaling.cpp src/Features/Upscaling/VRRenderScaleTransitions.cpp src/Features/Upscaling.h
         tests/extract_source_region.cmake tests/extract_texture_streaming_gate.cmake
     VERBATIM)
 add_controller_test(texture_streaming_gate_test TextureStreamingGate tests/texture_streaming_gate_test.cpp)

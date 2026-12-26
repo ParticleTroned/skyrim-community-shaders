@@ -18,10 +18,11 @@ file(READ
     "${PROJECT_ROOT}/src/Features/Upscaling.h"
     _upscaling_header
 )
-file(READ
-    "${PROJECT_ROOT}/src/Features/Upscaling.cpp"
-    _upscaling_source
-)
+include("${CMAKE_CURRENT_LIST_DIR}/upscaling_sources.cmake")
+read_upscaling_sources(_upscaling_source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleTransitions.cpp" _transitions)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScalePolicy.cpp" _policy)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRPresentationProof.cpp" _presentation)
 file(READ
     "${PROJECT_ROOT}/src/Features/Upscaling/VRVendorRelatchPolicy.h"
     _vendor_relatch_policy
@@ -52,12 +53,12 @@ file(READ
 )
 
 string(FIND
-    "${_upscaling_source}"
+    "${_transitions}"
     "bool Upscaling::RecordVRRenderScaleTransitionRequested"
     _fallback_transaction_start
 )
 string(FIND
-    "${_upscaling_source}"
+    "${_transitions}"
     "uint64_t Upscaling::AllocateVRRenderScaleTransitionEpoch"
     _fallback_transaction_end
 )
@@ -70,7 +71,7 @@ math(EXPR _fallback_transaction_length
     "${_fallback_transaction_end} - ${_fallback_transaction_start}"
 )
 string(SUBSTRING
-    "${_upscaling_source}"
+    "${_transitions}"
     ${_fallback_transaction_start}
     ${_fallback_transaction_length}
     _fallback_transaction
@@ -132,10 +133,10 @@ foreach(_required_retry_deferral IN ITEMS
     endif()
 endforeach()
 
-string(FIND "${_upscaling_source}" "bool Upscaling::CanRetryVRStartupNativeFallbackFromSnapshot(" _retry_snapshot_start)
-string(FIND "${_upscaling_source}" "bool Upscaling::IsPerfModeActive()" _retry_snapshot_end)
+string(FIND "${_policy}" "bool Upscaling::CanRetryVRStartupNativeFallbackFromSnapshot(" _retry_snapshot_start)
+string(FIND "${_policy}" "bool Upscaling::IsPerfModeActive()" _retry_snapshot_end)
 math(EXPR _retry_snapshot_length "${_retry_snapshot_end} - ${_retry_snapshot_start}")
-string(SUBSTRING "${_upscaling_source}" ${_retry_snapshot_start} ${_retry_snapshot_length} _retry_snapshot)
+string(SUBSTRING "${_policy}" ${_retry_snapshot_start} ${_retry_snapshot_length} _retry_snapshot)
 foreach(_recursive_retry_read IN ITEMS
     "GetVRRenderScaleTransitionSnapshot("
     "HasPendingVRUpscalingTransition("
@@ -888,12 +889,12 @@ if(_synchronous_lifecycle_epoch_position EQUAL -1)
 endif()
 
 string(FIND
-	"${_upscaling_source}"
+	"${_transitions}"
 	"void Upscaling::RecordVRVendorRuntimeLifecycle"
 	_lifecycle_function_start
 )
 string(FIND
-	"${_upscaling_source}"
+	"${_transitions}"
 	"void Upscaling::ArchiveVRRenderScaleTransitionMetricsLocked"
 	_lifecycle_function_end
 )
@@ -905,7 +906,7 @@ endif()
 math(EXPR _lifecycle_function_length
 	"${_lifecycle_function_end} - ${_lifecycle_function_start}")
 string(SUBSTRING
-	"${_upscaling_source}"
+	"${_transitions}"
 	${_lifecycle_function_start}
 	${_lifecycle_function_length}
 	_lifecycle_function
@@ -1042,9 +1043,9 @@ foreach(_required_direct_menu_mapping IN ITEMS
 	endif()
 endforeach()
 
-string(FIND "${_upscaling_source}" "const bool sameContract =" _same_contract_start)
-string(FIND "${_upscaling_source}" "const bool duplicate =" _duplicate_start)
-string(FIND "${_upscaling_source}" "const bool consecutive =" _consecutive_start)
+string(FIND "${_presentation}" "const bool sameContract =" _same_contract_start)
+string(FIND "${_presentation}" "const bool duplicate =" _duplicate_start)
+string(FIND "${_presentation}" "const bool consecutive =" _consecutive_start)
 if(_same_contract_start EQUAL -1 OR _duplicate_start EQUAL -1 OR
    _consecutive_start EQUAL -1 OR
    _same_contract_start GREATER _duplicate_start OR
@@ -1053,7 +1054,7 @@ if(_same_contract_start EQUAL -1 OR _duplicate_start EQUAL -1 OR
 endif()
 
 math(EXPR _same_contract_length "${_duplicate_start} - ${_same_contract_start}")
-string(SUBSTRING "${_upscaling_source}" ${_same_contract_start}
+string(SUBSTRING "${_presentation}" ${_same_contract_start}
 	${_same_contract_length} _same_contract_block)
 foreach(_per_frame_dispatch_field IN ITEMS
 	"previous.vendorDispatchFrame"
@@ -1069,7 +1070,7 @@ foreach(_per_frame_dispatch_field IN ITEMS
 endforeach()
 
 math(EXPR _duplicate_length "${_consecutive_start} - ${_duplicate_start}")
-string(SUBSTRING "${_upscaling_source}" ${_duplicate_start}
+string(SUBSTRING "${_presentation}" ${_duplicate_start}
 	${_duplicate_length} _duplicate_block)
 foreach(_required_duplicate_field IN ITEMS
 	"previous.vendorDispatchFrame == a_observation.vendorDispatchFrame"

@@ -8,7 +8,7 @@ math(EXPR _length "${_end} - ${_start}")
 string(SUBSTRING "${_source}" ${_start} ${_length} _implementation)
 file(WRITE "${OUTPUT_FILE}" "${_implementation}")
 
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRStabilizer.cpp" _source)
 string(FIND "${_source}" "constexpr std::array<uint32_t, Upscaling::kQualityModeMaxIndex + 1> kVRFpsStabilizerUpscalePresets" _start)
 string(FIND "${_source}" "enum class VRFpsStabilizerSetting" _end)
 if(_start EQUAL -1 OR _end LESS_EQUAL _start)

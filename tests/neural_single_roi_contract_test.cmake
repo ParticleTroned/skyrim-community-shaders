@@ -48,7 +48,10 @@ foreach(_required_path IN ITEMS
 endforeach()
 
 file(READ "${_upscaling_header_path}" _upscaling_header)
-file(READ "${_upscaling_source_path}" _upscaling_source)
+include("${CMAKE_CURRENT_LIST_DIR}/upscaling_sources.cmake")
+read_upscaling_sources(_upscaling_source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostSettingsUI.cpp" _ui)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp" _config)
 file(READ "${_character_settings_json_path}" _character_settings_json)
 file(READ "${_renderer_header_path}" _renderer_header)
 file(READ "${_character_header_path}" _character_header)
@@ -270,13 +273,13 @@ endforeach()
 # A single ROI is intrinsic, with no selectable legacy execution modes.
 
 
-string(FIND "${_upscaling_source}" [[ImGui::TreeNodeEx("Actor coverage and edges"]] _ordinary_roi_begin)
-string(FIND "${_upscaling_source}" [["Actor diagnostics and experiments"]] _diagnostic_roi_begin)
+string(FIND "${_ui}" [[ImGui::TreeNodeEx("Actor coverage and edges"]] _ordinary_roi_begin)
+string(FIND "${_ui}" [["Actor diagnostics and experiments"]] _diagnostic_roi_begin)
 if(_ordinary_roi_begin LESS 0 OR _diagnostic_roi_begin LESS_EQUAL _ordinary_roi_begin)
     message(FATAL_ERROR "Ordinary ROI controls must precede the Debug-only diagnostic section")
 endif()
 math(EXPR _ordinary_roi_length "${_diagnostic_roi_begin} - ${_ordinary_roi_begin}")
-string(SUBSTRING "${_upscaling_source}" ${_ordinary_roi_begin} ${_ordinary_roi_length} _ordinary_roi_controls)
+string(SUBSTRING "${_ui}" ${_ordinary_roi_begin} ${_ordinary_roi_length} _ordinary_roi_controls)
 foreach(_ordinary_roi_control IN ITEMS
     [["Minimum Face Size"]]
     [["Skip small distant actors"]]
@@ -292,10 +295,10 @@ foreach(_ordinary_roi_control IN ITEMS
     endif()
 endforeach()
 
-string(FIND "${_upscaling_source}"
+string(FIND "${_config}"
     [[bool Upscaling::HandleNeuralRenderingSettingsTransition(]]
     _settings_transition_begin)
-string(FIND "${_upscaling_source}"
+string(FIND "${_config}"
     [[Upscaling::GetLatchedNeuralRenderingInsertionPoint()]]
     _settings_transition_end)
 if(_settings_transition_begin EQUAL -1 OR _settings_transition_end EQUAL -1 OR
@@ -304,7 +307,7 @@ if(_settings_transition_begin EQUAL -1 OR _settings_transition_end EQUAL -1 OR
 endif()
 math(EXPR _settings_transition_length
     "${_settings_transition_end} - ${_settings_transition_begin}")
-string(SUBSTRING "${_upscaling_source}" ${_settings_transition_begin}
+string(SUBSTRING "${_config}" ${_settings_transition_begin}
     ${_settings_transition_length} _settings_transition)
 string(REGEX REPLACE "[\r\n\t ]+" " "
     _settings_transition_normalized "${_settings_transition}")

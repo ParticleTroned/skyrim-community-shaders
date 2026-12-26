@@ -1,0 +1,579 @@
+#include "Deferred.h"
+#include "Features/FoveatedCommon.h"
+#include "Features/Upscaling.h"
+#include "Features/Upscaling/Detail/Diagnostics.h"
+#include "Features/Upscaling/Detail/Foveation.h"
+#include "Features/Upscaling/Detail/Texture.h"
+#include "Features/Upscaling/FoveatedBlendPolicy.h"
+#include "State.h"
+#include "Utils/D3D.h"
+#include "Utils/NormalizedCoordinates.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <dxgi1_5.h>
+#include <exception>
+#include <format>
+#include <limits>
+#include <string>
+
+using namespace UpscalingDetail;
+
+bool Upscaling::IsPeripheryTAAEnabled(UpscaleMethod a_upscaleMethod) const
+{
+	return !IsNeuralRenderingEnabled(settings) && IsFoveatedVendorDispatchEnabled(a_upscaleMethod) &&
+	       settings.periphery_taa_enable && FoveatedMaskCalibration::HasPeripheryTaaSetup(settings);
+}
+
+bool Upscaling::IsPeripheryTAAPathActive(UpscaleMethod a_upscaleMethod) const
+{
+	// Preview bypasses temporal dispatch without changing the resource layout.
+	return IsPeripheryTAAEnabled(a_upscaleMethod);
+}
+
+bool Upscaling::EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t outputHeight, ID3D11Resource* colorSource,
+	const UpscalingTextures::TextureSourceDescription* sourceDescription)
+{
+	if (!outputWidthPerEye || !outputHeight || !colorSource)
+		return false;
+
+	UpscalingTextures::TextureSourceDescription colorDescription;
+	if (!sourceDescription || !sourceDescription->Matches(colorSource)) {
+		if (!colorDescription.Capture(colorSource))
+			return false;
+		sourceDescription = &colorDescription;
+	}
+	const auto& colorDesc = sourceDescription->Desc();
+	const auto& regionPlan = foveatedRectCache.plan;
+	if (!regionPlan.IsValid() || regionPlan.outputWidthPerEye != outputWidthPerEye || regionPlan.outputHeight != outputHeight)
+		return false;
+	if (ShouldReuseOrdinarySaveResources()) {
+		const auto matchesTexture = [](const auto& texture, uint32_t width, uint32_t height, DXGI_FORMAT format) {
+			return texture && texture->resource && texture->srv && texture->uav &&
+			       texture->desc.Width == width && texture->desc.Height == height &&
+			       texture->desc.Format == format;
+		};
+		// Check both eyes before any history ownership can change during the save grace.
+		for (uint32_t eye = 0; eye < 2; ++eye) {
+			const auto& required = regionPlan.eyes[eye].peripheryTAAHistoryOutput;
+			const auto& active = peripheryTAAHistoryRects[eye];
+			if (!required.IsValid() || required.maxX > outputWidthPerEye || required.maxY > outputHeight ||
+				active.minX != required.minX || active.minY != required.minY ||
+				active.maxX != required.maxX || active.maxY != required.maxY) {
+				return false;
+			}
+			for (uint32_t slot = 0; slot < 2; ++slot) {
+				if (!matchesTexture(peripheryTAAHistoryColor[eye][slot], required.Width(), required.Height(), colorDesc.Format) ||
+					!matchesTexture(peripheryTAAVelocityHistory[eye][slot], required.Width(), required.Height(), DXGI_FORMAT_R16G16_FLOAT) ||
+					!matchesTexture(peripheryTAALockHistory[eye][slot], required.Width(), required.Height(), DXGI_FORMAT_R16_FLOAT)) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	bool recreatedResources = false;
+	static bool loggedPeripheryTAAResourceFailure = false;
+	static constexpr const char* kHistoryColorNames[2][2]{
+		{ "Upscale_PeripheryTAA_HistoryColor_Left_0", "Upscale_PeripheryTAA_HistoryColor_Left_1" },
+		{ "Upscale_PeripheryTAA_HistoryColor_Right_0", "Upscale_PeripheryTAA_HistoryColor_Right_1" },
+	};
+
+	try {
+		for (uint32_t eye = 0; eye < 2; ++eye) {
+			const std::string suffix = eye == 0 ? "Left" : "Right";
+			const auto& historyRect = regionPlan.eyes[eye].peripheryTAAHistoryOutput;
+			if (!historyRect.IsValid() || historyRect.maxX > outputWidthPerEye || historyRect.maxY > outputHeight) {
+				DestroyPeripheryTAAResources();
+				return false;
+			}
+			const uint32_t historyWidth = historyRect.Width();
+			const uint32_t historyHeight = historyRect.Height();
+			const auto& activeHistoryRect = peripheryTAAHistoryRects[eye];
+			recreatedResources = recreatedResources ||
+			                     activeHistoryRect.minX != historyRect.minX ||
+			                     activeHistoryRect.minY != historyRect.minY ||
+			                     activeHistoryRect.maxX != historyRect.maxX ||
+			                     activeHistoryRect.maxY != historyRect.maxY;
+
+			for (uint32_t historySlot = 0; historySlot < 2; ++historySlot) {
+				auto& historyColorTexture = peripheryTAAHistoryColor[eye][historySlot];
+				const bool recreateHistoryColor =
+					!historyColorTexture ||
+					!historyColorTexture->resource ||
+					historyColorTexture->desc.Width != historyWidth ||
+					historyColorTexture->desc.Height != historyHeight ||
+					historyColorTexture->desc.Format != colorDesc.Format ||
+					!historyColorTexture->srv || !historyColorTexture->uav;
+				recreatedResources = recreatedResources || recreateHistoryColor;
+
+				if (!EnsureFoveatedTexture(
+						historyColorTexture,
+						colorSource,
+						historyWidth,
+						historyHeight,
+						false,
+						true,
+						true,
+						false,
+						kHistoryColorNames[eye][historySlot], DXGI_FORMAT_UNKNOWN, sourceDescription)) {
+					DestroyPeripheryTAAResources();
+					return false;
+				}
+
+				auto& velocityTexture = peripheryTAAVelocityHistory[eye][historySlot];
+				const bool recreateVelocity =
+					!velocityTexture ||
+					!velocityTexture->resource ||
+					velocityTexture->desc.Width != historyWidth ||
+					velocityTexture->desc.Height != historyHeight ||
+					velocityTexture->desc.Format != DXGI_FORMAT_R16G16_FLOAT ||
+					!velocityTexture->srv || !velocityTexture->uav;
+				if (recreateVelocity) {
+					velocityTexture = CreateNamedTexture2D(
+						historyWidth,
+						historyHeight,
+						DXGI_FORMAT_R16G16_FLOAT,
+						true,
+						true,
+						false,
+						(std::format("Upscale_PeripheryTAA_Velocity_{}_{}", suffix, historySlot)).c_str());
+					recreatedResources = true;
+				}
+
+				auto& lockTexture = peripheryTAALockHistory[eye][historySlot];
+				const bool recreateLock =
+					!lockTexture ||
+					!lockTexture->resource ||
+					lockTexture->desc.Width != historyWidth ||
+					lockTexture->desc.Height != historyHeight ||
+					lockTexture->desc.Format != DXGI_FORMAT_R16_FLOAT ||
+					!lockTexture->srv || !lockTexture->uav;
+				if (recreateLock) {
+					lockTexture = CreateNamedTexture2D(
+						historyWidth,
+						historyHeight,
+						DXGI_FORMAT_R16_FLOAT,
+						true,
+						true,
+						false,
+						(std::format("Upscale_PeripheryTAA_Lock_{}_{}", suffix, historySlot)).c_str());
+					recreatedResources = true;
+				}
+			}
+			peripheryTAAHistoryRects[eye] = historyRect;
+		}
+	} catch (const std::exception& e) {
+		LogWarnOnce(
+			loggedPeripheryTAAResourceFailure,
+			"[Upscaling] Failed to create Periphery TAA resources; foveated vendor dispatch will fall back this frame",
+			e);
+		MarkSubmitStageDeviceLostIfNeeded(e, "Periphery TAA resource creation");
+		DestroyPeripheryTAAResources();
+		return false;
+	} catch (...) {
+		LogWarnOnce(
+			loggedPeripheryTAAResourceFailure,
+			"[Upscaling] Failed to create Periphery TAA resources; foveated vendor dispatch will fall back this frame");
+		MarkSubmitStageDeviceLostIfDeviceRemoved("Periphery TAA resource creation");
+		DestroyPeripheryTAAResources();
+		return false;
+	}
+
+	if (recreatedResources) {
+		// Any recreated history surface invalidates temporal continuity.
+		peripheryTAAHistoryReadIndex = 0;
+		peripheryTAAHistory.Reset();
+		submitStageFoveatedPeripheryTAAFrame = std::numeric_limits<uint32_t>::max();
+		submitStageFoveatedPeripheryTAAEyeReady = {};
+	}
+
+	return true;
+}
+
+bool Upscaling::EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCapacity)
+{
+	if (eyeIndex >= 2 || tileCapacity == 0)
+		return false;
+	if (tileCapacity > std::numeric_limits<uint32_t>::max() / sizeof(PeripheryTAATile))
+		return false;
+
+	auto& tileBuffer = peripheryTAATileBuffer[eyeIndex];
+	auto& tileCapacityCurrent = peripheryTAATileCapacity[eyeIndex];
+	if (tileBuffer && tileCapacityCurrent >= tileCapacity && tileBuffer->srv)
+		return true;
+	if (ShouldReuseOrdinarySaveResources())
+		return false;
+
+	D3D11_BUFFER_DESC sbDesc{};
+	sbDesc.Usage = D3D11_USAGE_DYNAMIC;
+	sbDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	sbDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	sbDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+	sbDesc.StructureByteStride = sizeof(PeripheryTAATile);
+	sbDesc.ByteWidth = static_cast<uint32_t>(sizeof(PeripheryTAATile) * tileCapacity);
+
+	static bool loggedTileBufferFailure = false;
+	try {
+		tileBuffer = eastl::make_unique<Buffer>(sbDesc);
+		tileCapacityCurrent = tileCapacity;
+
+		D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+		srvDesc.Format = DXGI_FORMAT_UNKNOWN;
+		srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
+		srvDesc.Buffer.FirstElement = 0;
+		srvDesc.Buffer.NumElements = tileCapacity;
+		tileBuffer->CreateSRV(srvDesc);
+	} catch (const std::exception& e) {
+		LogWarnOnce(
+			loggedTileBufferFailure,
+			"[Upscaling] Failed to create Periphery TAA tile buffer; foveated vendor dispatch will fall back this frame",
+			e);
+		MarkSubmitStageDeviceLostIfNeeded(e, "Periphery TAA tile buffer creation");
+		tileBuffer = nullptr;
+		tileCapacityCurrent = 0;
+		return false;
+	} catch (...) {
+		LogWarnOnce(
+			loggedTileBufferFailure,
+			"[Upscaling] Failed to create Periphery TAA tile buffer; foveated vendor dispatch will fall back this frame");
+		MarkSubmitStageDeviceLostIfDeviceRemoved("Periphery TAA tile buffer creation");
+		tileBuffer = nullptr;
+		tileCapacityCurrent = 0;
+		return false;
+	}
+
+	peripheryTAATileCache[eyeIndex].uploaded = false;
+	return tileBuffer->srv != nullptr;
+}
+
+bool Upscaling::BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount)
+{
+	outTileCount = 0;
+	if (eyeIndex >= 2 || outputWidth == 0 || outputHeight == 0)
+		return false;
+
+	const uint32_t tileSize = static_cast<uint32_t>(FoveatedCommon::kThreadGroupSize);
+	const uint32_t tileColumns = (outputWidth + tileSize - 1u) / tileSize;
+	const uint32_t tileRows = (outputHeight + tileSize - 1u) / tileSize;
+	if (tileColumns != 0 && tileRows > (std::numeric_limits<uint32_t>::max() / tileColumns))
+		return false;
+	const uint32_t maxTileCount = tileColumns * tileRows;
+	if (!EnsurePeripheryTAATileBuffer(eyeIndex, maxTileCount))
+		return false;
+
+	centerScale = ClampFoveatedCenterScale(centerScale);
+	taaOuterScale = ClampPeripheryTAAOuterScaleForCenter(taaOuterScale, centerScale);
+	centerHorizontalScale = ClampFoveatedCenterHorizontalScale(centerHorizontalScale);
+
+	PeripheryTAATileCacheKey cacheKey{};
+	cacheKey.outputWidth = outputWidth;
+	cacheKey.outputHeight = outputHeight;
+	cacheKey.coveragePadding = coveragePadding;
+	cacheKey.centerScaleQ = QuantizePeripheryTAATileParam(centerScale);
+	cacheKey.taaOuterScaleQ = QuantizePeripheryTAATileParam(taaOuterScale);
+	cacheKey.centerHorizontalScaleQ = QuantizePeripheryTAATileParam(centerHorizontalScale);
+	cacheKey.centerOffsetXQ = QuantizePeripheryTAATileParam(centerOffsetX);
+	cacheKey.centerOffsetYQ = QuantizePeripheryTAATileParam(centerOffsetY);
+
+	auto& cacheState = peripheryTAATileCache[eyeIndex];
+	const bool keyMatches =
+		cacheState.valid &&
+		cacheState.key.outputWidth == cacheKey.outputWidth &&
+		cacheState.key.outputHeight == cacheKey.outputHeight &&
+		cacheState.key.coveragePadding == cacheKey.coveragePadding &&
+		cacheState.key.centerScaleQ == cacheKey.centerScaleQ &&
+		cacheState.key.taaOuterScaleQ == cacheKey.taaOuterScaleQ &&
+		cacheState.key.centerHorizontalScaleQ == cacheKey.centerHorizontalScaleQ &&
+		cacheState.key.centerOffsetXQ == cacheKey.centerOffsetXQ &&
+		cacheState.key.centerOffsetYQ == cacheKey.centerOffsetYQ;
+
+	if (!keyMatches) {
+		cacheState.tiles.clear();
+		cacheState.tiles.reserve(maxTileCount);
+
+		const float2 centerOffset{ centerOffsetX, centerOffsetY };
+		const auto coverageBounds = FoveatedRegionPlan::ExpandRect(
+			FoveatedRegionPlan::BuildCenteredOutputRect(outputWidth, outputHeight, taaOuterScale, 0.0f, centerHorizontalScale, centerOffset),
+			coveragePadding,
+			outputWidth,
+			outputHeight);
+		const uint32_t coverageMinX = coverageBounds.minX;
+		const uint32_t coverageMinY = coverageBounds.minY;
+		const uint32_t coverageMaxX = coverageBounds.maxX;
+		const uint32_t coverageMaxY = coverageBounds.maxY;
+		const bool useRectangularCoverage = coveragePadding > 0 && coverageMaxX > coverageMinX && coverageMaxY > coverageMinY;
+
+		for (uint32_t tileY = 0; tileY < outputHeight; tileY += tileSize) {
+			const uint32_t maxY = std::min(tileY + tileSize, outputHeight);
+			for (uint32_t tileX = 0; tileX < outputWidth; tileX += tileSize) {
+				const uint32_t maxX = std::min(tileX + tileSize, outputWidth);
+				if (useRectangularCoverage) {
+					if (maxX <= coverageMinX || tileX >= coverageMaxX || maxY <= coverageMinY || tileY >= coverageMaxY)
+						continue;
+				} else {
+					const float outerMinDistance = FoveatedMaskTileMinDistance(tileX, tileY, maxX, maxY, outputWidth, outputHeight, taaOuterScale, centerHorizontalScale, centerOffsetX, centerOffsetY);
+					if (outerMinDistance > 1.0f + 1e-4f)
+						continue;
+				}
+
+				const uint32_t centerTestMinX = tileX > coveragePadding ? tileX - coveragePadding : 0u;
+				const uint32_t centerTestMinY = tileY > coveragePadding ? tileY - coveragePadding : 0u;
+				const uint32_t centerTestMaxX = std::min(outputWidth, maxX + coveragePadding);
+				const uint32_t centerTestMaxY = std::min(outputHeight, maxY + coveragePadding);
+				const float centerMaxDistance = FoveatedMaskTileMaxDistance(centerTestMinX, centerTestMinY, centerTestMaxX, centerTestMaxY, outputWidth, outputHeight, centerScale, centerHorizontalScale, centerOffsetX, centerOffsetY);
+				if (centerMaxDistance <= 1.0f - 1e-4f)
+					continue;
+
+				cacheState.tiles.push_back({ tileX, tileY });
+			}
+		}
+
+		cacheState.key = cacheKey;
+		cacheState.tileCount = static_cast<uint32_t>(cacheState.tiles.size());
+		cacheState.valid = true;
+		cacheState.uploaded = false;
+	}
+
+	outTileCount = cacheState.tileCount;
+	if (outTileCount == 0)
+		return true;
+	if (cacheState.uploaded)
+		return true;
+
+	auto context = globals::d3d::context;
+	auto& tileBuffer = peripheryTAATileBuffer[eyeIndex];
+	const uint32_t tileCapacity = peripheryTAATileCapacity[eyeIndex];
+	if (!context || !tileBuffer || !tileBuffer->resource || tileCapacity < outTileCount)
+		return false;
+
+	D3D11_MAPPED_SUBRESOURCE mapped{};
+	if (FAILED(context->Map(tileBuffer->resource.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return false;
+	const size_t bytes = sizeof(PeripheryTAATile) * outTileCount;
+	memcpy_s(mapped.pData, sizeof(PeripheryTAATile) * tileCapacity, cacheState.tiles.data(), bytes);
+	context->Unmap(tileBuffer->resource.get(), 0);
+	cacheState.uploaded = true;
+	return true;
+}
+
+void Upscaling::DestroyPeripheryTAAResources()
+{
+	InvalidateFrameScopedUpscalingState();
+	InvalidateVRRenderScaleStereoPresentationPacket(true);
+	for (uint32_t eye = 0; eye < 2; ++eye) {
+		for (uint32_t historySlot = 0; historySlot < 2; ++historySlot) {
+			peripheryTAAHistoryColor[eye][historySlot].reset();
+			peripheryTAAVelocityHistory[eye][historySlot].reset();
+			peripheryTAALockHistory[eye][historySlot].reset();
+		}
+		peripheryTAATileBuffer[eye].reset();
+		peripheryTAATileCapacity[eye] = 0;
+		peripheryTAATileCache[eye] = {};
+		peripheryTAAHistoryRects[eye] = {};
+	}
+	peripheryTAAHistoryReadIndex = 0;
+	peripheryTAAHistory.Reset();
+	submitStageFoveatedPeripheryTAAFrame = std::numeric_limits<uint32_t>::max();
+	submitStageFoveatedPeripheryTAAEyeReady = {};
+}
+
+bool Upscaling::DispatchPeripheryTAAPass(ID3D11ShaderResourceView* currentColorSRV, ID3D11ShaderResourceView* currentDepthSRV, ID3D11ShaderResourceView* currentMotionVectorSRV,
+	ID3D11ShaderResourceView* currentReactiveSRV, ID3D11ShaderResourceView* currentTransparencySRV, ID3D11ShaderResourceView* historyColorSRV,
+	ID3D11ShaderResourceView* historyVelocitySRV, ID3D11ShaderResourceView* historyLockSRV, ID3D11UnorderedAccessView* outputColorUAV, ID3D11UnorderedAccessView* outputHistoryColorUAV,
+	ID3D11UnorderedAccessView* outputVelocityUAV, ID3D11UnorderedAccessView* outputLockUAV, ID3D11ShaderResourceView* tileListSRV, uint32_t tileCount,
+	uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth,
+	uint32_t outputHeight, const FoveatedRegionPlan::Rect& historyRect, uint32_t outputOffsetX, uint32_t outputOffsetY, uint32_t dispatchWidth, uint32_t dispatchHeight, const float4x4& currentViewProjInverse,
+	const float4x4& previousViewProj, const float4& currentCameraPosAdjust, const float4& previousCameraPosAdjust, bool resetHistory, float centerScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY,
+	float inputTextureScaleX, float inputTextureScaleY, float inputTextureOffsetX, float inputTextureOffsetY)
+{
+	// This custom periphery-only TAA path adapts MIT-licensed ideas from:
+	// - Godot's TAA resolve / Spartan Engine lineage (taa_resolve.glsl, copyright Panos Karabelas)
+	// - AMD FidelityFX FSR2/FSR3 lock/reactivity/luminance-instability heuristics.
+	// - Temporal AA survey background: Yang, Liu, Salvi, "A Survey of Temporal Antialiasing Techniques" (2020).
+	// The implementation below is purpose-built for CSX VR periphery resolve and is not a verbatim copy.
+	auto* peripheryTAA = GetPeripheryTAACS();
+	if (!peripheryTAA || !peripheryTAACB)
+		return false;
+	if (!currentColorSRV || !currentDepthSRV || !currentMotionVectorSRV || !currentReactiveSRV || !currentTransparencySRV)
+		return false;
+	if (!historyColorSRV || !historyVelocitySRV || !historyLockSRV)
+		return false;
+	if (!outputColorUAV || !outputHistoryColorUAV || !outputVelocityUAV || !outputLockUAV)
+		return false;
+	if (!inputWidth || !inputHeight || !outputWidth || !outputHeight || !historyRect.IsValid() ||
+		historyRect.maxX > outputWidth || historyRect.maxY > outputHeight)
+		return false;
+	const bool useTileList = tileListSRV && tileCount > 0;
+	if (!useTileList && (!dispatchWidth || !dispatchHeight))
+		return false;
+
+	auto context = globals::d3d::context;
+	auto deferred = globals::deferred;
+	if (!context || !deferred || !deferred->linearSampler)
+		return false;
+
+	uint32_t dispatchGroupsX = 0;
+	uint32_t dispatchGroupsY = 0;
+	if (useTileList) {
+		dispatchGroupsX = std::min(tileCount, 65535u);
+		dispatchGroupsY = (tileCount + dispatchGroupsX - 1u) / dispatchGroupsX;
+		outputOffsetX = 0;
+		outputOffsetY = 0;
+		dispatchWidth = tileCount;
+		dispatchHeight = 1;
+	} else {
+		if (outputOffsetX >= outputWidth || outputOffsetY >= outputHeight)
+			return false;
+
+		dispatchWidth = std::min(dispatchWidth, outputWidth - outputOffsetX);
+		dispatchHeight = std::min(dispatchHeight, outputHeight - outputOffsetY);
+		if (!dispatchWidth || !dispatchHeight)
+			return false;
+
+		dispatchGroupsX = (dispatchWidth + 7u) >> 3;
+		dispatchGroupsY = (dispatchHeight + 7u) >> 3;
+	}
+
+	PeripheryTAACB cbData{};
+	cbData.outputDim = { static_cast<float>(outputWidth), static_cast<float>(outputHeight) };
+	cbData.invOutputDim = {
+		outputWidth > 0 ? 1.0f / static_cast<float>(outputWidth) : 0.0f,
+		outputHeight > 0 ? 1.0f / static_cast<float>(outputHeight) : 0.0f
+	};
+	cbData.inputDim = { static_cast<float>(inputWidth), static_cast<float>(inputHeight) };
+	cbData.invInputDim = {
+		inputWidth > 0 ? 1.0f / static_cast<float>(inputWidth) : 0.0f,
+		inputHeight > 0 ? 1.0f / static_cast<float>(inputHeight) : 0.0f
+	};
+	const auto inputTextureRegion = FoveatedRegionPlan::ClampNormalizedTextureRegion(inputTextureScaleX, inputTextureScaleY, inputTextureOffsetX, inputTextureOffsetY);
+	cbData.inputTextureScale = inputTextureRegion.scale;
+	cbData.inputTextureOffset = inputTextureRegion.offset;
+	cbData.dispatchDim = { static_cast<float>(dispatchWidth), static_cast<float>(dispatchHeight) };
+	cbData.outputOffset = { static_cast<float>(outputOffsetX), static_cast<float>(outputOffsetY) };
+	cbData.jitter = GetJitterForDispatch();
+	cbData.centerOffset = { centerOffsetX, centerOffsetY };
+	centerScale = ClampFoveatedCenterScale(centerScale);
+	centerHorizontalScale = ClampFoveatedCenterHorizontalScale(centerHorizontalScale);
+	const float centerFeather = GetNormalFoveatedBlendFeather(settings, true);
+	const float taaOuterScale = ClampPeripheryTAAOuterScaleForCenter(
+		settings.periphery_taa_outer_scale,
+		centerScale);
+	const float2 centerOffset{ centerOffsetX, centerOffsetY };
+	const auto taaColorWriteBounds = FoveatedRegionPlan::BuildCenteredOutputRect(
+		outputWidth,
+		outputHeight,
+		taaOuterScale,
+		0.0f,
+		centerHorizontalScale,
+		centerOffset);
+	cbData.tuning0 = {
+		centerScale,
+		centerFeather,
+		resetHistory ? 1.0f : 0.0f,
+		taaOuterScale
+	};
+	cbData.tuning1 = {
+		peripheryTAAHistory.HasHistory() && !resetHistory ? 1.0f : 0.0f,
+		centerHorizontalScale,
+		useTileList ? 1.0f : 0.0f,
+		static_cast<float>(dispatchGroupsX)
+	};
+	cbData.tuning2 = {
+		1.0f,
+		1.25f,
+		0.10f,
+		0.92f
+	};
+	cbData.tuning3 = {
+		static_cast<float>(taaColorWriteBounds.minX),
+		static_cast<float>(taaColorWriteBounds.minY),
+		static_cast<float>(taaColorWriteBounds.maxX),
+		static_cast<float>(taaColorWriteBounds.maxY)
+	};
+	cbData.historyRect = {
+		static_cast<float>(historyRect.minX),
+		static_cast<float>(historyRect.minY),
+		static_cast<float>(historyRect.Width()),
+		static_cast<float>(historyRect.Height())
+	};
+	cbData.currentViewProjInverse = currentViewProjInverse;
+	cbData.previousViewProj = previousViewProj;
+	cbData.currentCameraPosAdjust = currentCameraPosAdjust;
+	cbData.previousCameraPosAdjust = previousCameraPosAdjust;
+	cbData.blendTuning = { GetFoveatedBlendFalloff(), 0.0f, 0.0f, 0.0f };
+	peripheryTAACB->Update(cbData);
+
+	ID3D11Buffer* cb = peripheryTAACB->CB();
+	ID3D11SamplerState* samplers[1] = { deferred->linearSampler };
+	ID3D11ShaderResourceView* srvs[9] = {
+		currentColorSRV,
+		currentDepthSRV,
+		currentMotionVectorSRV,
+		currentReactiveSRV,
+		currentTransparencySRV,
+		historyColorSRV,
+		historyVelocitySRV,
+		historyLockSRV,
+		tileListSRV
+	};
+	ID3D11UnorderedAccessView* uavs[4] = { outputColorUAV, outputVelocityUAV, outputLockUAV, outputHistoryColorUAV };
+
+	context->CSSetShader(peripheryTAA, nullptr, 0);
+	context->CSSetConstantBuffers(0, 1, &cb);
+	context->CSSetSamplers(0, 1, samplers);
+	context->CSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
+	context->CSSetUnorderedAccessViews(0, ARRAYSIZE(uavs), uavs, nullptr);
+
+	auto state = globals::state;
+	if (state && state->frameAnnotations) {
+		char buf[64];
+		if (useTileList)
+			snprintf(buf, sizeof(buf), "Periphery TAA Tiles %u", tileCount);
+		else
+			snprintf(buf, sizeof(buf), "Periphery TAA Rect %ux%u", dispatchWidth, dispatchHeight);
+		state->BeginPerfEvent(buf);
+	}
+	context->Dispatch(dispatchGroupsX, dispatchGroupsY, 1);
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	if (IsVRRenderScaleGPUPerformanceTelemetryActive()) {
+		RecordVRRenderScaleGPUPerformanceCounter(VRRenderScaleGPUPerformanceCounter::PeripheryTAAHistoryDispatches);
+		RecordVRRenderScaleGPUPerformanceCounter(
+			VRRenderScaleGPUPerformanceCounter::PeripheryTAAHistoryPixels,
+			static_cast<uint64_t>(historyRect.Width()) * historyRect.Height());
+		RecordVRRenderScaleGPUPerformanceCounter(
+			VRRenderScaleGPUPerformanceCounter::PeripheryTAAFullEyePixels,
+			static_cast<uint64_t>(outputWidth) * outputHeight);
+	}
+#endif
+	if (state && state->frameAnnotations)
+		state->EndPerfEvent();
+
+	ID3D11ShaderResourceView* nullSRV[9] = {};
+	ID3D11UnorderedAccessView* nullUAV[4] = {};
+	ID3D11SamplerState* nullSampler[1] = { nullptr };
+	ID3D11Buffer* nullCB[1] = { nullptr };
+	context->CSSetShaderResources(0, ARRAYSIZE(nullSRV), nullSRV);
+	context->CSSetUnorderedAccessViews(0, ARRAYSIZE(nullUAV), nullUAV, nullptr);
+	context->CSSetSamplers(0, 1, nullSampler);
+	context->CSSetConstantBuffers(0, 1, nullCB);
+	context->CSSetShader(nullptr, nullptr, 0);
+	return true;
+}
+
+VRSubmitTemporalSnapshot::Key Upscaling::GetPeripheryTAAHistoryKey(UpscaleMethod a_upscaleMethod, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight) const
+{
+	if (const auto* snapshot = GetSubmitTemporalSnapshotForDispatch())
+		return snapshot->key;
+	return {
+		.frame = globals::state->frameCount,
+		.generation = GetVRVendorEvaluationContractGeneration(a_upscaleMethod),
+		.method = static_cast<uint32_t>(a_upscaleMethod),
+		.inputWidth = inputWidth,
+		.inputHeight = inputHeight,
+		.outputWidth = outputWidth,
+		.outputHeight = outputHeight,
+		.compositorCycle = 0,
+	};
+}

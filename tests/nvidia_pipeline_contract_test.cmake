@@ -2,7 +2,9 @@ if(NOT DEFINED PROJECT_ROOT)
     message(FATAL_ERROR "PROJECT_ROOT is required")
 endif()
 
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+include("${CMAKE_CURRENT_LIST_DIR}/upscaling_sources.cmake")
+read_upscaling_sources(_upscaling)
+
 foreach(_required IN ITEMS
     "DXGI_SWAP_CHAIN_DESC proxyDesc = *pSwapChainDesc"
     "proxyDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD"

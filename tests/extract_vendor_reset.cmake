@@ -1,7 +1,6 @@
 if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_DIRECTORY are required")
 endif()
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" source)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 function(extract start_token end_token output)
     string(FIND "${source}" "${start_token}" start)
@@ -16,8 +15,10 @@ function(extract start_token end_token output)
     string(SUBSTRING "${tail}" 0 ${end} body)
     file(WRITE "${OUTPUT_DIRECTORY}/${output}" "${body}\n")
 endfunction()
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/ResourceChecks.cpp" source)
 extract("\tbool IsSameTerminalFSRResourceRequest(\n\t\tconst Upscaling::VRRenderScaleTransitionSnapshot& a_controller)\n\t{"
-    "\n\tconst char* BoolText" vendor_lifecycle_under_test.h)
+    "\n}\n\nbool Upscaling::CheckResources" vendor_lifecycle_under_test.h)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRVendorLifecycle.cpp" source)
 extract("bool Upscaling::ApplyPendingVendorRuntimeReset(" "\n\tconst char* context ="
     vendor_reset_under_test.h)
 file(APPEND "${OUTPUT_DIRECTORY}/vendor_reset_under_test.h"

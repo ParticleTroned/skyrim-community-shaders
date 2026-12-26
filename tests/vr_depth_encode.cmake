@@ -16,6 +16,10 @@ add_custom_command(
         "${PROJECT_SOURCE_DIR}/tests/extract_vr_depth_encode.cmake"
     DEPENDS
         src/Features/Upscaling.cpp
+        src/Features/Upscaling/Detail/ScopeExit.h
+        src/Features/Upscaling/Detail/Texture.h
+        src/Features/Upscaling/ResourceChecks.cpp
+        src/Features/Upscaling/VRVendorResources.cpp
         src/Features/Upscaling/TextureSourceDescriptions.h
         tests/extract_vr_depth_encode.cmake
         tests/extract_source_region.cmake

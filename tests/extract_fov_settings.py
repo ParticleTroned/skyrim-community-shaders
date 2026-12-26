@@ -11,22 +11,28 @@ def extract(root, output):
     output.mkdir(parents=True, exist_ok=True)
     sources = {
         name: (root / "src" / name).read_text(encoding="utf-8-sig")
-        for name in ["Features/Upscaling.cpp", "Features/ScreenSpaceGI.cpp",
+        for name in ["Features/Upscaling/FoveationHost.cpp", "Features/Upscaling/Detail/Foveation.h",
+                     "Features/Upscaling/Foveation/SettingsUI.cpp", "Features/ScreenSpaceGI.cpp",
                      "Features/ScreenSpaceShadows.cpp", "Features/VR.cpp",
                      "MenuDevBenchBridge.cpp", "State.cpp"]
     }
-    upscaling_source = sources["Features/Upscaling.cpp"]
+    upscaling_source = sources["Features/Upscaling/Detail/Foveation.h"]
     bodies = [function(upscaling_source, "\tstruct FoveatedMaskProfileParams") + ";"]
-    for name, signatures in {
-        "Features/Upscaling.cpp": [
+    bodies.extend(function(sources["Features/Upscaling/FoveationHost.cpp"], sig) for sig in [
             "\tfloat ClampFoveatedCenterScale(",
             "\tfloat ClampFoveatedCenterHorizontalScale(",
             "\tfloat ClampFoveatedMaskOffsetAdjustment(",
-            "\tFoveatedMaskProfileParams GetFoveatedMaskProfileParams(",
+    ])
+    for name, signatures in {
+        "Features/Upscaling/Detail/Foveation.h": [
+            "\tinline FoveatedMaskProfileParams GetFoveatedMaskProfileParams("],
+        "Features/Upscaling/FoveationHost.cpp": [
             "bool Upscaling::IsSharedFoveatedMaskActive()",
             "bool Upscaling::SetFoveatedUpscalingEnabled(",
             "float Upscaling::GetFoveatedBlendFalloff()",
             "bool Upscaling::SetFoveatedBlendCurve(",
+        ],
+        "Features/Upscaling/Foveation/SettingsUI.cpp": [
             "void Upscaling::DrawFoveatedBlendSettings()",
             "void Upscaling::DrawFoveatedCalibration()"],
         "Features/ScreenSpaceGI.cpp": [

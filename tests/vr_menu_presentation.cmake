@@ -13,7 +13,7 @@ add_custom_command(
     DEPENDS
         src/Features/VR.h src/Features/VR.cpp src/Features/VR/OverlayDrag.cpp
         src/Utils/VRUtils.h src/Utils/VRUtils.cpp
-        src/Features/VR/InSceneOverlay.cpp src/Features/VR/WandPointing.cpp src/Features/Upscaling.cpp src/Features/Upscaling.h
+        src/Features/VR/InSceneOverlay.cpp src/Features/VR/WandPointing.cpp src/Features/Upscaling/VRPresentationProof.cpp src/Features/Upscaling/VRRenderScaleTransitions.cpp src/Features/Upscaling.h
         tests/extract_source_region.cmake tests/extract_vr_menu_presentation.cmake
     VERBATIM
 )

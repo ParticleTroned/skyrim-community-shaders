@@ -18,37 +18,46 @@ def definition(source: str, signature: str) -> str:
     return block(source[match.start():], signature)
 
 
+def renderdoc_check(source):
+    header = (ROOT / "src/Features/Upscaling/Detail/RenderDoc.h").read_text(encoding="utf-8")
+    declaration = next(line for line in header.splitlines() if "bool IsRenderDocUpscalingBlocked(" in line)
+    return declaration + "\n" + definition(source, "bool IsRenderDocUpscalingBlocked(")
+
+
 def build_fixture(source: str) -> str:
-    declarations = definition(source, "class ScopedVRLoadingSerialReadOwner") + ";\n"
+    def host(unit):
+        return (ROOT / "src/Features/Upscaling" / unit).read_text(encoding="utf-8")
+
+    declarations = definition(host("Detail/VRLoading.h"), "class ScopedVRLoadingSerialReadOwner") + ";\n"
     renderdoc = (ROOT / "src/Features/RenderDoc.h").read_text(encoding="utf-8")
     compatibility = ("namespace globals::features { struct RenderDoc {\n"
                      "bool enableRenderDocCapture = false, renderDocModule = false, upscalingCompatible = false;\n" +
                      definition(renderdoc, "bool ShouldBlockUpscaling()") + "\n" +
                      definition(renderdoc, "bool IsUpscalingCompatible()") +
                      "\n} renderDoc; }\n" +
-                     definition(source, "bool IsRenderDocUpscalingBlocked("))
-    queries = "\n".join(definition(source, signature) for signature in (
-        "bool Upscaling::IsVRFpsStabilizerSyncActive()",
-        "bool HasCompletedVRWorldFrameAfterLatestLoad(",
-        "bool IsExplicitSettingsVRRenderScaleTransitionOrigin(",
-        "bool IsVRRenderScaleRelatchSensitiveContextActive(",
-        "bool ShouldDeferExplicitVRRenderScaleRelatch(",
-        "VRVendorRelatchPolicy::StabilizerSyncOwner GetVRFpsStabilizerSyncOwnerLocked(",
-        "std::optional<VRVendorRelatchPolicy::StabilizerSyncOwner> GetReadyVRFpsStabilizerSyncOwner(",
-        "std::optional<VRVendorRelatchPolicy::StabilizerSyncOutcome> GetVRFpsStabilizerSyncOutcomeLocked(",
-        "bool HasTerminalVRFpsStabilizerFallbackForCurrentLoad(",
-        "bool HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(",
-        "bool UsesVRRenderScaleStartupActivationProtection(",
-        "bool CanActivateVRRenderScaleRuntime(",
-        "bool Upscaling::IsPerfModeActive()",
-        "bool CanStartVRRenderScaleRuntime(",
-        "bool ShouldBlockVRRenderScaleBootLatchForPendingWork(",
-        "bool Upscaling::TryGetPerfModeOpenVRRenderTargetSize("))
-    preparation = definition(source, "struct VREngineTargetRecreateCheckpointContext") + ";\n"
-    preparation += definition(source, "void CaptureVREngineTargetGenerationPreparation(")
-    recovery = definition(source, "void Upscaling::PrepareVRRenderScalePostLoadRecovery(")
-    recovery += definition(source, "bool Upscaling::TryResumeVRRenderScalePresentationLocked(")
-    recovery += definition(source, "bool Upscaling::TryRetainFSRForCompletedSaveLoad(")
+                     renderdoc_check(source))
+    queries = "\n".join(definition(host(unit), signature) for unit, signature in (
+        ("VRStabilizer.cpp", "bool Upscaling::IsVRFpsStabilizerSyncActive()"),
+        ("VRMenuPresentation.cpp", "bool HasCompletedVRWorldFrameAfterLatestLoad("),
+        ("VRMenuPresentation.cpp", "bool IsExplicitSettingsVRRenderScaleTransitionOrigin("),
+        ("VRMenuPresentation.cpp", "bool IsVRRenderScaleRelatchSensitiveContextActive("),
+        ("VRMenuPresentation.cpp", "bool ShouldDeferExplicitVRRenderScaleRelatch("),
+        ("VRMenuPresentation.cpp", "VRVendorRelatchPolicy::StabilizerSyncOwner GetVRFpsStabilizerSyncOwnerLocked("),
+        ("VRMenuPresentation.cpp", "std::optional<VRVendorRelatchPolicy::StabilizerSyncOwner> GetReadyVRFpsStabilizerSyncOwner("),
+        ("VRMenuPresentation.cpp", "std::optional<VRVendorRelatchPolicy::StabilizerSyncOutcome> GetVRFpsStabilizerSyncOutcomeLocked("),
+        ("VRMenuPresentation.cpp", "bool HasTerminalVRFpsStabilizerFallbackForCurrentLoad("),
+        ("VRMenuPresentation.cpp", "bool HasUnresolvedVRFpsStabilizerSyncForCurrentLoad("),
+        ("VRMenuPresentation.cpp", "bool UsesVRRenderScaleStartupActivationProtection("),
+        ("VRMenuPresentation.cpp", "bool CanActivateVRRenderScaleRuntime("),
+        ("VRRenderScalePolicy.cpp", "bool Upscaling::IsPerfModeActive()"),
+        ("VRMenuPresentation.cpp", "bool CanStartVRRenderScaleRuntime("),
+        ("VRMenuPresentation.cpp", "bool ShouldBlockVRRenderScaleBootLatchForPendingWork("),
+        ("VRRenderScalePolicy.cpp", "bool Upscaling::TryGetPerfModeOpenVRRenderTargetSize(")))
+    preparation = definition(host("Detail/VRTargets.h"), "struct VREngineTargetRecreateCheckpointContext") + ";\n"
+    preparation += definition(host("VRRenderScaleResources.cpp"), "void CaptureVREngineTargetGenerationPreparation(")
+    recovery = definition(host("VRRenderScaleRecovery.cpp"), "void Upscaling::PrepareVRRenderScalePostLoadRecovery(")
+    recovery += definition(host("VRRenderScaleRecovery.cpp"), "bool Upscaling::TryResumeVRRenderScalePresentationLocked(")
+    recovery += definition(host("VRVendorLifecycle.cpp"), "bool Upscaling::TryRetainFSRForCompletedSaveLoad(")
     callback = definition(source, "struct BSOpenVR_GetRenderTargetSize") + ";\n"
     return (PRELUDE + declarations + compatibility + FIXTURE + queries + preparation + callback +
             RECOVERY_DEPENDENCIES + recovery + CHECKS)
@@ -815,14 +824,15 @@ int main() {
     }
 }
 '''
-        methods = "\n".join(definition(source, signature) for signature in (
+        policy = (ROOT / "src/Features/Upscaling/VRRenderScalePolicy.cpp").read_text(encoding="utf-8")
+        methods = "\n".join(definition(policy if signature in policy else source, signature) for signature in (
             "Upscaling::UpscaleMethod Upscaling::GetUpscaleMethod()",
             "bool Upscaling::IsVRRenderScaleModeLatched()",
             "bool Upscaling::SupportsPerformanceCostMeasurement()",
             "bool Upscaling::HasFrameGenModule()"))
         driver = (driver.replace("BLOCK_POLICY", definition(renderdoc, "bool ShouldBlockUpscaling()"))
                   .replace("COMPATIBILITY", definition(renderdoc, "bool IsUpscalingCompatible()"))
-                  .replace("BLOCK_CHECK", definition(source, "bool IsRenderDocUpscalingBlocked("))
+                  .replace("BLOCK_CHECK", renderdoc_check(source))
                   .replace("METHODS", methods))
         result = compile_fixture(driver)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

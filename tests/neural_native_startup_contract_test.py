@@ -8,7 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 NR = ROOT / "src/Features/Upscaling/NeuralRendering"
 RENDERER = (NR / "Renderer.cpp").read_text()
-UPSCALING = (ROOT / "src/Features/Upscaling.cpp").read_text()
+UPSCALING = (ROOT / "src/Features/Upscaling/NeuralRendering/HostPasses.cpp").read_text()
 BRIDGE = (ROOT / "src/Features/Upscaling/VRRenderScaleDevBenchBridge.cpp").read_text()
 
 

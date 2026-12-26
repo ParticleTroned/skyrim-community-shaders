@@ -6,7 +6,7 @@ file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 file(READ "${PROJECT_ROOT}/src/ShaderCache.h" _header)
 file(READ "${PROJECT_ROOT}/src/ShaderCache.cpp" _source)
 file(READ "${PROJECT_ROOT}/src/ShaderCacheSmartClear.cpp" _capture)
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostPasses.cpp" _upscaling)
 file(READ "${PROJECT_ROOT}/src/State.cpp" _state)
 file(READ "${PROJECT_ROOT}/src/Features/GrassOptimizations.cpp" _grass)
 extract_between("${_grass}" "void GrassOptimizations::GenerateShaderPermutations("
@@ -92,6 +92,7 @@ extract_between(
     "\n\tNeuralRendering::CharacterSettings BuildCharacterSettings("
     "shader_category_configured.h"
 )
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostRouting.cpp" _upscaling)
 extract_between(
     "${_upscaling}" "bool Upscaling::NeedsCharacterCategoryShaders() const"
     "\nbool Upscaling::IsCharacterNeuralRenderingRouteRequested() const"

@@ -117,10 +117,10 @@ class Contracts(unittest.TestCase):
         self.assertIn("state_->InvalidatePreparedMasks();", invalidate)
         self.assertIn("RetainCurrentCharacterAdmissions(state_->actorAdmissions_", invalidate)
         self.assertNotIn("state_->actorAdmissions_.clear()", invalidate)
-        authoring = upscaling.split("bool Upscaling::IsCharacterNeuralRenderingRouteRequested() const", 1)[1].split("\n}", 1)[0]
+        authoring = (ROOT / "src/Features/Upscaling/NeuralRendering/HostRouting.cpp").read_text().split("bool Upscaling::IsCharacterNeuralRenderingRouteRequested() const", 1)[1].split("\n}", 1)[0]
         self.assertNotIn("IsNeuralRenderingInsertionTransitionBlocked", authoring)
         self.assertIn("admission.sourceWorldFrame == admission.currentFrame", authoring)
-        claim = upscaling.split("bool Upscaling::TryClaimNeuralRenderingRoute(", 1)[1].split("\n}", 1)[0]
+        claim = (ROOT / "src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp").read_text().split("bool Upscaling::TryClaimNeuralRenderingRoute(", 1)[1].split("\n}", 1)[0]
         self.assertIn("IsNeuralRenderingInsertionTransitionBlocked()", claim)
         self.assertIn("~state_->capturedEnabledCategoryMask_", char)
         self.assertIn("state_->capturedFrame_ != sourceWorldFrame", char)

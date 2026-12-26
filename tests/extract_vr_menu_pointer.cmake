@@ -3,7 +3,7 @@ if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
 file(READ "${PROJECT_ROOT}/src/Api/AcceptedDrawService.cpp" _service)
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuPresentation.cpp" _upscaling)
 file(READ "${PROJECT_ROOT}/src/Features/VR/WandPointing.cpp" _wand)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 extract_between(
@@ -44,5 +44,7 @@ extract_between(
     "vr_menu_bridge_sampling_under_test.h"
 )
 
-extract_between("${_upscaling}" "\ttemplate <class Fn>\n\tstruct ScopeExit" "\tconstexpr float kPeripheryTAAOuterScaleMin" "vr_menu_bridge_scope_exit.h")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/Detail/ScopeExit.h" _upscaling)
+extract_between("${_upscaling}" "\ttemplate <class Fn>\n\tstruct ScopeExit" "\n}\n" "vr_menu_bridge_scope_exit.h")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuPresentation.cpp" _upscaling)
 extract_between("${_upscaling}" "bool Upscaling::DrawVRMenuBridgeIntoFinalCompositeLayer(" "bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(" "vr_menu_bridge_draw_under_test.h")

@@ -6,7 +6,7 @@ endif()
 string(SUBSTRING "${_source}" ${_start} -1 _implementation)
 file(WRITE "${OUTPUT_FILE}" "${_implementation}")
 
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRStabilizer.cpp" _source)
 string(
     FIND "${_source}"
     "bool HasPendingVRFpsStabilizerRenderScaleIntent("

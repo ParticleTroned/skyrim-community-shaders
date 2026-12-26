@@ -5,12 +5,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "src/Features/Upscaling.cpp").read_text(encoding="utf-8")
-
-
-def section(begin, end):
-    start = SOURCE.index(begin)
-    return SOURCE[start:SOURCE.index(end, start)]
+def section(unit, begin, end=None):
+    source = (ROOT / "src/Features" / unit).read_text(encoding="utf-8")
+    start = source.index(begin)
+    return source[start:source.index(end, start)] if end else source[start:]
 
 
 class PreviewIntegration(unittest.TestCase):
@@ -23,13 +21,13 @@ class PreviewIntegration(unittest.TestCase):
         self.assertIn("CloseMenu();", draw[draw.rindex("if (!keepOpen)"):])
 
     def test_visualization_is_excluded_from_saved_settings(self):
-        fields = section("#define UPSCALING_SETTINGS_JSON_FIELDS(OP)", "void to_json(")
+        fields = section("Upscaling/SettingsSerialization.cpp", "#define UPSCALING_SETTINGS_JSON_FIELDS(OP)", "void to_json(")
         self.assertNotIn("OP(foveatedPeripheryMaskVisualization)", fields)
-        defaults = section("void Upscaling::RestoreDefaultSettings(", "struct BSOpenVR_GetRenderTargetSize")
+        defaults = section("Upscaling.cpp", "void Upscaling::RestoreDefaultSettings(", "struct BSOpenVR_GetRenderTargetSize")
         self.assertIn("settings.foveatedPeripheryMaskVisualization = false", defaults)
 
     def test_submit_preview_uses_presentation_before_temporal_inputs(self):
-        submit = section("bool Upscaling::SubmitVRUpscaledFrame(", "bool Upscaling::TryReplaceVanillaDynamicResolutionUpsample(")
+        submit = section("Upscaling/VRSubmit.cpp", "bool Upscaling::SubmitVRUpscaledFrame(", "bool Upscaling::TryReplaceVanillaDynamicResolutionUpsample(")
         admission = submit.index("if (foveatedMaskVisualizationPreview) {")
         temporal = submit.index("SubmitTemporalInputs temporalInputs;")
         self.assertLess(admission, temporal)
@@ -43,12 +41,12 @@ class PreviewIntegration(unittest.TestCase):
         self.assertNotIn("VendorEvaluated", stretch)
 
     def test_neural_patch_preserves_live_preview(self):
-        patch = section("bool Upscaling::ApplyNeuralRenderingConfiguration(", "bool Upscaling::ResetNeuralRenderingConfiguration(")
+        patch = section("Upscaling/NeuralRendering/HostConfiguration.cpp", "bool Upscaling::ApplyNeuralRenderingConfiguration(", "bool Upscaling::ResetNeuralRenderingConfiguration(")
         preserve = patch.index("candidate.foveatedPeripheryMaskVisualization = settings.foveatedPeripheryMaskVisualization;")
         self.assertLess(preserve, patch.index("settings = std::move(candidate);"))
 
     def test_main_preview_respects_output_ownership_and_skips_encoding(self):
-        main = section("void Upscaling::Upscale()", "void Upscaling::PerformUpscaling()")
+        main = section("Upscaling.cpp", "void Upscaling::Upscale()", "void Upscaling::PerformUpscaling()")
         preview = main.index("if (IsFoveatedMaskVisualizationEnabled(upscaleMethod)) {")
         self.assertLess(main.index("if (vrRenderScaleSubmitStageOwnsOutput)"), preview)
         self.assertLess(preview, main.index("auto encodeUpscalingTextures ="))
@@ -58,7 +56,7 @@ class PreviewIntegration(unittest.TestCase):
         self.assertIn("RequestHistoryReset();", draw)
 
     def test_failed_preview_cannot_bypass_vendor_recovery_admission(self):
-        main = section("void Upscaling::Upscale()", "void Upscaling::PerformUpscaling()")
+        main = section("Upscaling.cpp", "void Upscaling::Upscale()", "void Upscaling::PerformUpscaling()")
         preview = main.index("TryDrawMainFoveatedMaskVisualization(")
         guard = main.index("if (vendorLifecycleMutationDeferred && !CanDispatchExistingVRVendorEvaluation(upscaleMethod))")
         encoding = main.index("auto encodeUpscalingTextures =")
@@ -67,15 +65,15 @@ class PreviewIntegration(unittest.TestCase):
         self.assertIn("return;", main[guard:encoding])
 
     def test_native_preview_uses_scene_format_without_widening_submit_contract(self):
-        helper = section("bool Upscaling::TryDrawMainFoveatedMaskVisualization(", "bool Upscaling::DispatchFoveatedPeripheryPass(")
+        helper = section("Upscaling/Foveation/MaskVisualization.cpp", "bool Upscaling::TryDrawMainFoveatedMaskVisualization(")
         self.assertIn("a_allowResourceCreation, mainDesc.Format", helper)
-        allocator = section("bool Upscaling::EnsureVRPresentationTextures(", "void Upscaling::",)
+        allocator = section("Upscaling/VRVendorResources.cpp", "bool Upscaling::EnsureVRPresentationTextures(", "bool Upscaling::EnsureSubmitStageDLSSSharpenerTexture(")
         self.assertIn("colorSrcDesc.Format != colorFormat", allocator)
         header = (ROOT / "src/Features/Upscaling.h").read_text(encoding="utf-8")
         self.assertIn("DXGI_FORMAT colorFormat = DXGI_FORMAT_R8G8B8A8_UNORM", header)
 
     def test_preview_mirror_cannot_allocate_during_protection(self):
-        mirror = section("bool Upscaling::UpdateVRSubmitDesktopMirror(", "bool Upscaling::SubmitVRUpscaledFrame(")
+        mirror = section("Upscaling/VRPresentation.cpp", "bool Upscaling::UpdateVRSubmitDesktopMirror(")
         guard = mirror.index("ShouldReuseOrdinarySaveResources() || ShouldDeferVRVendorLifecycleMutation()")
         blit = mirror.index("BlitVRRenderScaleDesktopMirror(")
         self.assertLess(guard, blit)
@@ -84,7 +82,7 @@ class PreviewIntegration(unittest.TestCase):
         self.assertIn("return true;", mirror[guard:blit])
 
     def test_eye_preview_preserves_bindings_outside_its_compute_slots(self):
-        dispatch = section("bool Upscaling::DispatchFoveatedMaskVisualization(", "bool Upscaling::TryDrawMainFoveatedMaskVisualization(")
+        dispatch = section("Upscaling/Foveation/MaskVisualization.cpp", "bool Upscaling::DispatchFoveatedMaskVisualization(", "bool Upscaling::TryDrawMainFoveatedMaskVisualization(")
         self.assertIn("NeuralRendering::ComputeStateGuard<1>", dispatch)
         self.assertIn("CSGetSamplers", dispatch)
         self.assertIn("CSSetSamplers", dispatch)

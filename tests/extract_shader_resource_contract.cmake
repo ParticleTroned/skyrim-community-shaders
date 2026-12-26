@@ -1,8 +1,9 @@
 include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/ResourceChecks.cpp" _upscaling)
 extract_between("${_upscaling}" "ID3D11ComputeShader* Upscaling::GetFoveatedCenterBlendCS("
     "ID3D11ComputeShader* Upscaling::GetFoveatedSpatialCompositeCS(" "composite_shader_selection.h")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FoveatedVendorDispatch.cpp" _upscaling)
 string(FIND "${_upscaling}" "bool Upscaling::DispatchFoveatedBlendPass(" _blend_start)
 if(_blend_start EQUAL -1)
     message(FATAL_ERROR "Composite dispatch missing")

@@ -34,16 +34,18 @@ class GpuCrashDiagnosticsTests(unittest.TestCase):
         source = (ROOT / "src/Features/Upscaling.cpp").read_text(encoding="utf-8")
         driver = (ROOT / "tests/vr_device_loss_test.cpp").read_text(encoding="utf-8")
         # Execute the production admission up to the unchanged legacy handling.
+        recovery = (ROOT / "src/Features/Upscaling/VRRenderScaleRecovery.cpp").read_text(encoding="utf-8")
         admission = block(source, "void Upscaling::MarkSubmitStageDeviceLost(")
         admission = admission.split("\tVRVendorRelatchPolicy::InvalidateStartupNativeFallbackRetry(", 1)[0]
         admission += "(void)loggedResult; ++legacyHandlingCalls; }"
+        relatch = (ROOT / "src/Features/Upscaling/Detail/VRRelatch.h").read_text(encoding="utf-8")
         implementations = [
-            re.search(r"constexpr DWORD kVRRenderScaleTerminalFailureExceptionCode = [^;]+;", source).group(),
+            re.search(r"constexpr DWORD kVRRenderScaleTerminalFailureExceptionCode = [^;]+;", relatch).group(),
             block(source, "bool IsD3DDeviceRemovedResult("),
             block(source, "bool IsD3DDeviceRemovedReason("),
             block(source, "HRESULT GetD3DDeviceRemovedReason("),
             block(source, "[[noreturn]] void RaiseVRRenderScaleTerminalFailure("),
-            block(source, "[[noreturn]] void Upscaling::TerminateVRSubmitStageDeviceLoss("),
+            block(recovery, "[[noreturn]] void Upscaling::TerminateVRSubmitStageDeviceLoss("),
             admission,
             block(source, "bool Upscaling::MarkSubmitStageDeviceLostIfNeeded("),
             block(source, "bool Upscaling::MarkSubmitStageDeviceLostIfDeviceRemoved("),

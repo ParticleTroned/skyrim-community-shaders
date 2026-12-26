@@ -62,9 +62,10 @@ extract_between("${_drag}" "void VR::RequestFixedWorldMenuReanchor()" "void VR::
 extract_between("${_drag}" "void VR::UpdateFixedWorldPositioning()" "\n}" "vr_menu_fixed_poll_under_test.h")
 file(APPEND "${OUTPUT_DIRECTORY}/vr_menu_fixed_poll_under_test.h" "\n}\n")
 
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleTransitions.cpp" _upscaling)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.h" _upscaling_header)
 extract_between("${_upscaling}" "bool HasMatchingVRStableResourceKey(" "bool HasExactVRRenderScaleStableStereoPresentation(" "vr_menu_resource_key_under_test.h")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRPresentationProof.cpp" _upscaling)
 extract_between("${_upscaling}" "bool Upscaling::IsVRRenderScaleStablePresentationPacketCurrent(" "Upscaling::VRRenderScaleStereoPresentationPacket\nUpscaling::CaptureVRRenderScaleStereoPresentationPacket(" "vr_menu_packet_under_test.h")
 extract_between("${_upscaling_header}" "struct VRRenderScaleResourceKey" "struct VRRenderScaleResourceCompatibility" "vr_menu_resource_key_type_under_test.h")
 extract_between("${_in_scene}" "const bool suppressOriginalFallback =" "\n\t\t\t}\n\t\t\tif (postLoadReleaseToken == 0 &&" "vr_menu_fallback_under_test.h")

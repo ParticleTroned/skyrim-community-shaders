@@ -92,10 +92,10 @@ class CacheContracts(unittest.TestCase):
         renderer = schema["outputSchema"]["properties"]["neuralRendering"]["properties"]["renderer"]["properties"]
         self.assertIn("shaderGenerationApplied", renderer)
         self.assertEqual(renderer["prewarm"]["properties"]["providerAllocationBytes"]["type"], "null")
-        upscaling = read(ROOT / "src/Features/Upscaling.cpp")
+        upscaling = read(ROOT / "src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp")
         key = body(upscaling, "uint64_t BuildNeuralRenderingSettingsKey(")
         self.assertNotIn("neuralRenderingPrewarmEnabled", key)
-        service = upscaling.split("void Upscaling::ServiceNeuralRenderingPrewarm()", 1)[1].split("void Upscaling::Reset()", 1)[0]
+        service = read(ROOT / "src/Features/Upscaling/NeuralRendering/HostRouting.cpp").split("void Upscaling::ServiceNeuralRenderingPrewarm()", 1)[1].split("\n}", 1)[0]
         self.assertIn("Util::IsMenuOpen<RE::MainMenu>", service)
         self.assertIn("Util::IsMenuOpen<RE::LoadingMenu>", service)
         self.assertIn("resource_grid_not_authoritative", service)

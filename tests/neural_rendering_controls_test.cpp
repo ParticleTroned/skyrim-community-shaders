@@ -29,6 +29,15 @@ namespace globals
 		uint32_t frameCount = 4;
 	};
 	State* state = nullptr;
+	struct Menu
+	{
+		struct Palette
+		{
+			int Warning = 0;
+		} StatusPalette;
+		const Menu& GetTheme() const { return *this; }
+	} menuFixture;
+	Menu* menu = &menuFixture;
 	namespace game
 	{
 		bool isVR = true;
@@ -83,6 +92,8 @@ std::optional<int> GetFoveatedHeadsetGeometry(bool) { return headsetProjectionAv
 constexpr int ImGuiHoveredFlags_AllowWhenDisabled = 1;
 namespace ImGui
 {
+	bool CollapsingHeader(const char*) { return true; }
+	void Text(const char*, ...) {}
 	int disabled = 0, selectedMode = -1;
 	bool taaDisabled = false;
 	std::string tooltip, renderedMessage, unformattedText;
@@ -90,7 +101,7 @@ namespace ImGui
 	bool Button(const char* label) { return disabled ? false : std::string(label) == "Automatic Headset Setup" ? captureHeadset :
 		                                                   std::string(label) == "Mask setup finished"         ? finishSetup :
 		                                                                                                         captureCalibration; }
-	bool SliderFloat(const char*, float*, float, float, const char*) { return false; }
+	bool SliderFloat(const char*, float*, float, float, const char* = nullptr) { return false; }
 	bool IsItemActive() { return false; }
 	void TextWrapped(const char*, const char* text) { renderedMessage = text; }
 	template <class... T>
@@ -116,6 +127,11 @@ namespace ImGui
 namespace Util
 {
 	bool HoverTooltipWrapper() { return false; }
+	struct StatusButtonStyle
+	{
+		explicit StatusButtonStyle(int) {}
+		~StatusButtonStyle() {}
+	};
 	struct DisableGuard
 	{
 		bool disabled;

@@ -79,7 +79,7 @@ if(WIN32)
 	include("${CMAKE_CURRENT_LIST_DIR}/../extract_neural_prepared_selection.cmake")
 	set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 		"${PROJECT_ROOT}/src/Utils/D3D.cpp"
-		"${PROJECT_ROOT}/src/Features/Upscaling.cpp"
+		"${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostPasses.cpp"
 		"${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/CharacterRendering.cpp")
 	target_compile_features(nr_framebuffer_gpu_test PRIVATE cxx_std_20)
 	target_compile_definitions(nr_framebuffer_gpu_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

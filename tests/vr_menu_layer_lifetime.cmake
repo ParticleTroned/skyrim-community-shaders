@@ -3,6 +3,7 @@ set(_menu_lifetime_dir
 )
 set(_menu_lifetime_headers
     "${_menu_lifetime_dir}/vr_map_event_state_under_test.h"
+    "${_menu_lifetime_dir}/vr_menu_bridge_scope_under_test.h"
     "${_menu_lifetime_dir}/vr_map_context_under_test.h"
     "${_menu_lifetime_dir}/vr_non_loading_menu_context_under_test.h"
     "${_menu_lifetime_dir}/vr_map_initial_state_under_test.h"
@@ -28,7 +29,10 @@ add_custom_command(
         "-DOUTPUT_DIRECTORY=${_menu_lifetime_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_vr_menu_layer_lifetime.cmake"
     DEPENDS
-        src/Features/Upscaling.cpp
+        src/Features/Upscaling/VRCompositor.cpp
+        src/Features/Upscaling/VRMenuPresentation.cpp
+        src/Features/Upscaling/VRPresentation.cpp
+        src/Features/Upscaling/VRSubmit.cpp
         src/Features/Upscaling.h
         tests/extract_source_region.cmake
         tests/extract_vr_menu_layer_lifetime.cmake

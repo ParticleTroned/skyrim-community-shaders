@@ -63,6 +63,8 @@ struct ScreenSpaceGI
 	bool loaded = true, recompileFlag = false;
 	std::atomic<bool> queuedResetHistory{ false }, ocuEffectActive{ false };
 	std::atomic<const char*> ocuEffectStatus{ "" };
+	bool IsEnabledRequested() const { return settings.Enabled; }
+	void DrawResourceStatus() const {}
 	bool HasGIResources() { return true; }
 	bool IsResourceProfileRestartPending() { return false; }
 	bool IsRuntimeEnabled() const;
@@ -79,6 +81,7 @@ struct ScreenSpaceShadows
 		unsigned EnableFoveated = ScreenSpaceShadowsFovDefault();
 	} bendSettings;
 	bool loaded = true;
+	bool IsEnabledRequested() const { return bendSettings.Enable != 0; }
 	bool IsRuntimeEnabled() const;
 	void DrawFoveationSettings();
 };

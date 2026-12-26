@@ -4,7 +4,7 @@ endif()
 
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/SettingsUI.cpp" source)
 extract_between("${source}"
     "\tvoid DrawVRRenderScaleModeTooltip()"
     "\tvoid DrawVRStartupNativeFallbackStatus("

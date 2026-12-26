@@ -66,7 +66,12 @@ public:
 	uint64_t commonVendorResourceGeneration = 1;
 	uint32_t vrIntermediateTextureGeneration = 4;
 	std::atomic_bool postLoadRuntimeResetPending{ false };
-	std::atomic_uint64_t submitTemporalCompositorCycle{ 10 };
+	struct SubmitSource
+	{
+		std::atomic_uint64_t cycle{ 10 };
+		void BeginCycle(uint64_t value) { cycle.store(value, std::memory_order_release); }
+		uint64_t Cycle() const { return cycle.load(std::memory_order_acquire); }
+	} submitSource;
 	mutable std::mutex ordinarySaveRecoveryMutex;
 	VROrdinarySaveRecovery::Proof ordinarySaveRecovery;
 	uint64_t submitStageVendorAdmissionCycle = 0;
@@ -105,7 +110,7 @@ public:
 	bool Submit(uint32_t a_eye, bool a_inputsReady, bool a_outputReady,
 		const std::function<void()>& a_duringOutput = {})
 	{
-		const auto a_compositorCycleToken = submitTemporalCompositorCycle.load();
+		const auto a_compositorCycleToken = submitSource.Cycle();
 		const VRSubmitInputFreshnessPolicy::SubmitBoundaryIdentity a_submitBoundaryIdentity{
 			0, a_compositorCycleToken + 1000, 0
 		};
@@ -166,7 +171,7 @@ int main()
 	Upscaling upscaling;
 	auto frame = [&](uint32_t a_frame) {
 		state.lastWorldRenderFrame = state.lastCompletedWorldRenderFrame = a_frame;
-		upscaling.submitTemporalCompositorCycle = a_frame;
+		upscaling.submitSource.BeginCycle(a_frame);
 	};
 	auto qualify = [&](uint32_t a_firstFrame) {
 		upscaling.ordinarySaveRecovery.Reset();

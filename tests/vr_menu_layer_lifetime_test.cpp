@@ -24,6 +24,7 @@ namespace
 	uint32_t g_vrMenuBridgeDirectDrawDepth = 0;
 	const void* higherCallContext = nullptr;
 	const void* GetCurrentVRMenuBridgeHigherCallContext() { return higherCallContext; }
+#include "vr_menu_bridge_scope_under_test.h"
 	bool IsCommunityShadersMenuOpen() { return csMenu; }
 	bool ShouldEmitUpscalingDiagLogs() { return false; }
 	void Require(bool a_condition, const char* a_message)

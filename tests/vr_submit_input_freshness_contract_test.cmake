@@ -7,7 +7,7 @@ file(READ
     _overlay_source
 )
 file(READ
-    "${PROJECT_ROOT}/src/Features/Upscaling.cpp"
+    "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmit.cpp"
     _upscaling_source
 )
 file(READ
@@ -19,8 +19,9 @@ file(READ
     _freshness_policy
 )
 
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmitInputs.cpp" _submit_inputs)
 set(_contract
-    "${_overlay_source}\n${_upscaling_source}\n${_upscaling_header}\n${_freshness_policy}"
+    "${_overlay_source}\n${_submit_inputs}\n${_upscaling_source}\n${_upscaling_header}\n${_freshness_policy}"
 )
 string(REGEX REPLACE "[\r\n\t ]+" " " _contract "${_contract}")
 
@@ -33,15 +34,18 @@ foreach(_required_contract IN ITEMS
     "ResolveProducerProof( submitInputAdmission)"
     "CanConsumePeerInputs( submitInputProof, eyeIndex)"
     "peerInputFreshnessProven && upscaleMethod == UpscaleMethod::kFSR"
-    "peerInputFreshnessProven && otherEyeStateBeforeFullEncode.ready"
-    "MatchesProducerProof( targetEyeState.inputProof, submitInputProof)"
+    "if (!vendorSucceeded && fullEyeVendorFallbackAvailable && peerInputFreshnessProven) { const auto& peer = pairedSubmit.Eye(otherEyeIndex);"
+    "peer.usedFoveatedVendorPath && vendorEyeStateMatchesCurrentContract(peer) && VRSubmitInputFreshnessPolicy::MatchesProducerProof(peer.inputProof, submitInputProof)) replayEye.emplace(peer);"
+    "if (replayEye) { const auto replayResult = replayStoredFullEyeVendorOutput( otherEyeIndex, submitDLSSSharpening, *replayEye)"
     "MatchesProducerProof( cachedEyeState.inputProof, submitInputProof)"
     "submitStageRuntimeFSRStereoState.Matches( submitInputProof"
     "submitStageRuntimeFSRStereoState.Record( submitInputProof"
     "submitStageRuntimeFSRStereoState = {}"
     "sanitizeSubmitStageInputEye(otherEyeIndex, otherSourceRegion)"
-    "if (!peerInputSanitized) { replayOtherEyeFromFoveated = false; runtimeFSRStereoResourcesReady = false; }"
-    "otherEyeState = otherEyeStateBeforeFullEncode"
+    "if (!peerInputSanitized) { replayEye.reset(); runtimeFSRStereoResourcesReady = false; }"
+    "pairedSubmit.ReplayFullEye(otherEyeIndex, *replayEye, vendorPresentation(false))"
+    "replay = source; replay.usedFoveatedVendorPath = false; replay.foveatedBlendFalloff = FoveatedBlendPolicy::NeutralFalloff; replay.presentation = presentation;"
+    "singleEyePublication.identity = peerInputFreshnessProven ? nullptr : &currentEyeInputIdentity;"
     "a_observation.activeHandleIdentity != a_observation.nestedHandleIdentity"
     "submitStageCurrentEyePreparedInputs.Matches(currentEyeInputIdentity)"
     "submitStageCurrentEyePreparedInputs.Invalidate(eyeMask)"
@@ -63,7 +67,8 @@ endforeach()
 
 foreach(_forbidden_contract IN ITEMS
     "const bool runtimeFSRStereoRequested = upscaleMethod == UpscaleMethod::kFSR && sourceContainsBothEyes"
-    "const bool replayOtherEyeFromFoveated = submitStageVendorEyeState[otherEyeIndex].ready"
+    "const bool replayOtherEyeFromFoveated = pairedSubmit.Eye(otherEyeIndex).ready"
+    "const auto otherEyeStateBeforeFullEncode = pairedSubmit.Eye(otherEyeIndex)"
     "activeSourceIdentity"
 )
     string(FIND "${_contract}" "${_forbidden_contract}" _contract_position)

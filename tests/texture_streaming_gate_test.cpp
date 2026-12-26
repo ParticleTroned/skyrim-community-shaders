@@ -1,3 +1,4 @@
+#include "../src/Features/Upscaling/VRRenderScaleTypes.h"
 #include <atomic>
 #include <cstdint>
 #include <iostream>

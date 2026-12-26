@@ -361,6 +361,61 @@ namespace
 		return !history.HasHistory() && !history.CanReuse(next);
 	}
 
+	bool PendingEyesRequireMatchingHistory()
+	{
+		auto key = ValidKey();
+		key.compositorCycle = 9;
+		const auto rejectsMixedPair = [&](const Policy::Key& other) {
+			Policy::CommittedHistory history;
+			history.CompleteEye(0, key);
+			history.CompleteEye(1, other);
+			if (history.HasHistory() || history.ReadIndex() != 0)
+				return false;
+			history.CompleteEye(0, other);
+			return history.HasHistory() && history.ReadIndex() == 1;
+		};
+		for (auto field : { &Policy::Key::generation, &Policy::Key::method, &Policy::Key::frame,
+				 &Policy::Key::inputWidth, &Policy::Key::inputHeight, &Policy::Key::outputWidth, &Policy::Key::outputHeight }) {
+			auto changed = key;
+			++(changed.*field);
+			if (!rejectsMixedPair(changed))
+				return false;
+		}
+		auto changed = key;
+		++changed.depthGeneration;
+		if (!rejectsMixedPair(changed))
+			return false;
+		changed = key;
+		++changed.compositorCycle;
+		if (!rejectsMixedPair(changed))
+			return false;
+
+		Policy::CommittedHistory history;
+		history.CompleteEye(0, key);
+		history.CompleteEye(0, key);
+		if (history.HasHistory())
+			return false;
+		history.BeginEyeWrite(0);
+		history.CompleteEye(1, key);
+		if (history.HasHistory())
+			return false;
+		history.BeginEyeWrite(0);
+		history.CompleteEye(0, key);
+		if (!history.HasHistory() || history.ReadIndex() != 1)
+			return false;
+		history.CompleteEye(1, key);
+		history.CompleteEye(0, key);
+		if (history.ReadIndex() != 1)
+			return false;
+		++key.compositorCycle;
+		++key.frame;
+		history.CompleteEye(0, key);
+		history.Reset();
+		history.CompleteEye(1, key);
+		history.CompleteEye(2, key);
+		return !history.HasHistory() && history.ReadIndex() == 0;
+	}
+
 	bool CommittedHistoryUsesCompositorContinuity()
 	{
 		Policy::CommittedHistory history;
@@ -617,6 +672,7 @@ int main()
 		ResetBootstrapsOnlyMissingPreviousCameraHistory,
 		RetainedCameraHistoryRequiresAdjacentMatchingContract,
 		CommittedHistoryRejectsSkippedOrIncompleteProducers,
+		PendingEyesRequireMatchingHistory,
 		CommittedHistoryUsesCompositorContinuity,
 		CompositorCycleSurvivesDesktopPresent,
 		CycleWrapAndNewerFrameTokenRemainSafe,

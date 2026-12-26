@@ -1,6 +1,7 @@
 #include "Features/RenderDoc.h"
 #include "Features/ScreenshotFeature.h"
 #include "Features/Upscaling.h"
+#include "Features/Upscaling/VRPresentationTypes.h"
 #include "Features/Upscaling/VRRenderScaleDevBenchBridge.h"
 #include "Features/Upscaling/VRSubmitInputFreshnessBoundary.h"
 #include "Features/VR.h"
@@ -1980,9 +1981,9 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 							pBounds,
 							postLoadKeepalive,
 							presentationObservation.path ==
-									Upscaling::VRRenderScalePresentationPath::BoundsMismatchOriginalFallback ||
+									UpscalingContracts::VRRenderScalePresentationPath::BoundsMismatchOriginalFallback ||
 								presentationObservation.path ==
-									Upscaling::VRRenderScalePresentationPath::NativeOriginal,
+									UpscalingContracts::VRRenderScalePresentationPath::NativeOriginal,
 							!nativeRestoreGuardActive);
 					if (!nativeRestoreGuardActive)
 						return suppressionResult;
@@ -2175,7 +2176,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 				isCurrentSubmitSuccess(result);
 			if (currentSubmitSuccess &&
 				presentationObservation.path ==
-					Upscaling::VRRenderScalePresentationPath::
+					UpscalingContracts::VRRenderScalePresentationPath::
 						NativeOriginal) {
 				recordStrictNativeRestoreObservationIfCurrent(
 					presentationObservation.transitionEpoch,
@@ -2184,7 +2185,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 			} else if (
 				currentSubmitSuccess &&
 				presentationObservation.path ==
-					Upscaling::VRRenderScalePresentationPath::
+					UpscalingContracts::VRRenderScalePresentationPath::
 						BoundsMismatchOriginalFallback) {
 				upscaling.RecordVRRenderScalePresentationObservation(
 					presentationObservation,

@@ -156,9 +156,16 @@ struct Texture2D
 struct Buffer
 {
 	std::unique_ptr<int> srv;
-	explicit Buffer(const D3D11_BUFFER_DESC&) { ++bufferCreations; }
+	static inline bool failView = false;
+	Buffer(const D3D11_BUFFER_DESC&, std::nullptr_t, const char* name)
+	{
+		Require(name && *name);
+		++bufferCreations;
+	}
 	void CreateSRV(const D3D11_SHADER_RESOURCE_VIEW_DESC&)
 	{
+		if (failView)
+			throw std::runtime_error("Tile view creation failed");
 		srv = std::make_unique<int>(1);
 		++viewCreations;
 	}
@@ -244,31 +251,37 @@ public:
 	struct
 	{
 		RegionPlan plan;
+		const RegionPlan& Plan() const { return plan; }
 	} foveatedRectCache;
-	std::array<Rect, 2> peripheryTAAHistoryRects;
-	using History = std::array<std::array<std::unique_ptr<Texture2D>, 2>, 2>;
-	History peripheryTAAHistoryColor;
-	History peripheryTAAVelocityHistory;
-	History peripheryTAALockHistory;
-	std::array<std::unique_ptr<Buffer>, 2> peripheryTAATileBuffer;
-	std::array<uint32_t, 2> peripheryTAATileCapacity{};
-	struct TileCache
+	struct PeripheryTAA
 	{
-		bool uploaded = false;
-	};
-	std::array<TileCache, 2> peripheryTAATileCache;
-	struct PeripheryTAATile
-	{
-		uint32_t x, y;
-	};
-	uint32_t peripheryTAAHistoryReadIndex = 1;
-	VRSubmitTemporalSnapshot::CommittedHistory peripheryTAAHistory = [] {
-		VRSubmitTemporalSnapshot::CommittedHistory history;
-		history.Commit({ 50, 1, 3, 100, 80, 100, 80 });
-		return history;
-	}();
-	uint32_t submitStageFoveatedPeripheryTAAFrame = 50;
-	std::array<bool, 2> submitStageFoveatedPeripheryTAAEyeReady{ true, true };
+		bool EnsureHistory(uint32_t outputWidthPerEye, uint32_t outputHeight, ID3D11Resource* colorSource,
+			const UpscalingTextures::TextureSourceDescription* sourceDescription, const auto& regionPlan,
+			auto reuseOnly, auto ensureTexture, auto onDiscard, auto onRecreate, auto onFailure);
+		bool EnsureTileBuffer(uint32_t eyeIndex, uint32_t tileCapacity, auto reuseOnly, auto onFailure);
+		std::array<Rect, 2> peripheryTAAHistoryRects;
+		using History = std::array<std::array<std::unique_ptr<Texture2D>, 2>, 2>;
+		History peripheryTAAHistoryColor;
+		History peripheryTAAVelocityHistory;
+		History peripheryTAALockHistory;
+		std::array<std::unique_ptr<Buffer>, 2> peripheryTAATileBuffer;
+		std::array<uint32_t, 2> peripheryTAATileCapacity{};
+		struct TileCache
+		{
+			bool uploaded = false;
+		};
+		std::array<TileCache, 2> peripheryTAATileCache;
+		struct PeripheryTAATile
+		{
+			uint32_t x, y;
+		};
+		void ResetHistory() { peripheryTAAHistory.Reset(); }
+		VRSubmitTemporalSnapshot::CommittedHistory peripheryTAAHistory = [] {
+			VRSubmitTemporalSnapshot::CommittedHistory history;
+			history.Commit({ 50, 1, 3, 100, 80, 100, 80 });
+			return history;
+		}();
+	} peripheryHistory;
 	bool foveatedPeripheryCS = true;
 	bool peripheryTAACS = true;
 	bool foveatedCenterBlendCS = true;
@@ -364,6 +377,9 @@ namespace
 		}
 		upscaling.reuseOnly = false;
 		std::unique_ptr<Texture2D> texture;
+		const auto beforeAllocation = Counters();
+		Require(!upscaling.EnsureFoveatedTexture(texture, &source, 16385, 80, false, true, true, true, "oversized"));
+		Require(!texture && Counters() == beforeAllocation);
 		Require(upscaling.EnsureFoveatedTexture(texture, &source, 100, 80, false, true, true, true, "test"));
 		Require(texture != nullptr);
 		NeuralRendering::Renderer::Instance().resetSafe = false;
@@ -409,11 +425,11 @@ namespace
 	{
 		for (uint32_t eye = 0; eye < 2; ++eye) {
 			const auto rect = upscaling.foveatedRectCache.plan.eyes[eye].peripheryTAAHistoryOutput;
-			upscaling.peripheryTAAHistoryRects[eye] = rect;
+			upscaling.peripheryHistory.peripheryTAAHistoryRects[eye] = rect;
 			for (uint32_t slot = 0; slot < 2; ++slot) {
-				upscaling.peripheryTAAHistoryColor[eye][slot] = MakeTexture(rect.Width(), rect.Height(), 3);
-				upscaling.peripheryTAAVelocityHistory[eye][slot] = MakeTexture(rect.Width(), rect.Height(), DXGI_FORMAT_R16G16_FLOAT);
-				upscaling.peripheryTAALockHistory[eye][slot] = MakeTexture(rect.Width(), rect.Height(), DXGI_FORMAT_R16_FLOAT);
+				upscaling.peripheryHistory.peripheryTAAHistoryColor[eye][slot] = MakeTexture(rect.Width(), rect.Height(), 3);
+				upscaling.peripheryHistory.peripheryTAAVelocityHistory[eye][slot] = MakeTexture(rect.Width(), rect.Height(), DXGI_FORMAT_R16G16_FLOAT);
+				upscaling.peripheryHistory.peripheryTAALockHistory[eye][slot] = MakeTexture(rect.Width(), rect.Height(), DXGI_FORMAT_R16_FLOAT);
 			}
 		}
 	}
@@ -426,19 +442,19 @@ namespace
 			PopulateHistory(upscaling);
 			switch (fault) {
 			case 1:
-				upscaling.peripheryTAAHistoryColor[1][1]->desc.Format = 4;
+				upscaling.peripheryHistory.peripheryTAAHistoryColor[1][1]->desc.Format = 4;
 				break;
 			case 2:
-				upscaling.peripheryTAAVelocityHistory[1][1]->desc.Width = 1;
+				upscaling.peripheryHistory.peripheryTAAVelocityHistory[1][1]->desc.Width = 1;
 				break;
 			case 3:
-				upscaling.peripheryTAALockHistory[1][1]->uav.reset();
+				upscaling.peripheryHistory.peripheryTAALockHistory[1][1]->uav.reset();
 				break;
 			case 4:
-				upscaling.peripheryTAALockHistory[1][1]->resource.reset();
+				upscaling.peripheryHistory.peripheryTAALockHistory[1][1]->resource.reset();
 				break;
 			case 5:
-				upscaling.peripheryTAAHistoryRects[1].minX += 1;
+				upscaling.peripheryHistory.peripheryTAAHistoryRects[1].minX += 1;
 				break;
 			case 6:
 				upscaling.foveatedRectCache.plan.eyes[1].peripheryTAAHistoryOutput.maxX = 101;
@@ -447,50 +463,50 @@ namespace
 				upscaling.foveatedRectCache.plan.eyes[1].peripheryTAAHistoryOutput = {};
 				break;
 			case 8:
-				upscaling.peripheryTAALockHistory[1][1].reset();
+				upscaling.peripheryHistory.peripheryTAALockHistory[1][1].reset();
 				break;
 			case 9:
-				upscaling.peripheryTAAHistoryColor[0][0]->srv.reset();
+				upscaling.peripheryHistory.peripheryTAAHistoryColor[0][0]->srv.reset();
 				break;
 			}
+			upscaling.peripheryHistory.peripheryTAAHistory.CompleteEye(0, { 51, 1, 3, 100, 80, 100, 80 });
 			const auto before = Counters();
-			const auto* firstEye = upscaling.peripheryTAALockHistory[0][0].get();
+			const auto* firstEye = upscaling.peripheryHistory.peripheryTAALockHistory[0][0].get();
 			Require(upscaling.EnsurePeripheryTAAResources(100, 80, &source) == (fault == 0));
 			Require(Counters() == before);
-			Require(upscaling.peripheryTAALockHistory[0][0].get() == firstEye);
-			Require(upscaling.peripheryTAAHistoryReadIndex == 1 && upscaling.peripheryTAAHistory.HasHistory());
-			Require(upscaling.peripheryTAAHistory.CanReuse({ 51, 1, 3, 100, 80, 100, 80 }));
-			Require(upscaling.submitStageFoveatedPeripheryTAAFrame == 50);
-			Require(upscaling.submitStageFoveatedPeripheryTAAEyeReady[0] && upscaling.submitStageFoveatedPeripheryTAAEyeReady[1]);
+			Require(upscaling.peripheryHistory.peripheryTAALockHistory[0][0].get() == firstEye);
+			Require(upscaling.peripheryHistory.peripheryTAAHistory.ReadIndex() == 1 && upscaling.peripheryHistory.peripheryTAAHistory.HasHistory());
+			Require(upscaling.peripheryHistory.peripheryTAAHistory.CanReuse({ 51, 1, 3, 100, 80, 100, 80 }));
+			upscaling.peripheryHistory.peripheryTAAHistory.CompleteEye(1, { 51, 1, 3, 100, 80, 100, 80 });
+			Require(upscaling.peripheryHistory.peripheryTAAHistory.ReadIndex() == 0);
 		}
 		Upscaling upscaling;
 		upscaling.reuseOnly = false;
 		auto queries = textureDescriptionQueries;
 		Require(upscaling.EnsurePeripheryTAAResources(100, 80, &source));
 		Require(textureDescriptionQueries == queries + 1);
-		Require(upscaling.peripheryTAAHistoryReadIndex == 0 && !upscaling.peripheryTAAHistory.HasHistory());
-		upscaling.peripheryTAAHistory.Commit({ 50, 1, 3, 100, 80, 100, 80 });
-		upscaling.peripheryTAAHistoryReadIndex = 1;
+		Require(upscaling.peripheryHistory.peripheryTAAHistory.ReadIndex() == 0 && !upscaling.peripheryHistory.peripheryTAAHistory.HasHistory());
+		upscaling.peripheryHistory.peripheryTAAHistory.Commit({ 50, 1, 3, 100, 80, 100, 80 });
 		queries = textureDescriptionQueries;
 		const auto creations = textureCreations;
 		Require(upscaling.EnsurePeripheryTAAResources(100, 80, &source));
 		Require(textureDescriptionQueries == queries + 1 && textureCreations == creations);
-		Require(upscaling.peripheryTAAHistory.HasHistory() && upscaling.peripheryTAAHistoryReadIndex == 1);
-		for (auto* history : { &upscaling.peripheryTAAHistoryColor,
-				 &upscaling.peripheryTAAVelocityHistory, &upscaling.peripheryTAALockHistory }) {
+		Require(upscaling.peripheryHistory.peripheryTAAHistory.HasHistory() && upscaling.peripheryHistory.peripheryTAAHistory.ReadIndex() == 1);
+		for (auto* history : { &upscaling.peripheryHistory.peripheryTAAHistoryColor,
+				 &upscaling.peripheryHistory.peripheryTAAVelocityHistory, &upscaling.peripheryHistory.peripheryTAALockHistory }) {
 			(*history)[0][0]->resource.reset();
-			upscaling.peripheryTAAHistory.Commit({ 50, 1, 3, 100, 80, 100, 80 });
-			upscaling.peripheryTAAHistoryReadIndex = 1;
-			upscaling.submitStageFoveatedPeripheryTAAFrame = 50;
-			upscaling.submitStageFoveatedPeripheryTAAEyeReady = { true, true };
+			upscaling.peripheryHistory.peripheryTAAHistory.Commit({ 50, 1, 3, 100, 80, 100, 80 });
+			upscaling.peripheryHistory.peripheryTAAHistory.CompleteEye(0, { 51, 1, 3, 100, 80, 100, 80 });
+			const auto previousInvalidations = packetInvalidations;
 			queries = textureDescriptionQueries;
 			const auto beforeRecreation = textureCreations;
 			Require(upscaling.EnsurePeripheryTAAResources(100, 80, &source));
 			Require(textureDescriptionQueries == queries + 1 && textureCreations == beforeRecreation + 1 &&
 					(*history)[0][0]->resource);
-			Require(!upscaling.peripheryTAAHistory.HasHistory() && upscaling.peripheryTAAHistoryReadIndex == 0 &&
-					upscaling.submitStageFoveatedPeripheryTAAFrame == std::numeric_limits<uint32_t>::max() &&
-					!upscaling.submitStageFoveatedPeripheryTAAEyeReady[0] && !upscaling.submitStageFoveatedPeripheryTAAEyeReady[1]);
+			Require(!upscaling.peripheryHistory.peripheryTAAHistory.HasHistory() && upscaling.peripheryHistory.peripheryTAAHistory.ReadIndex() == 0 &&
+					packetInvalidations > previousInvalidations);
+			upscaling.peripheryHistory.peripheryTAAHistory.CompleteEye(1, { 51, 1, 3, 100, 80, 100, 80 });
+			Require(!upscaling.peripheryHistory.peripheryTAAHistory.HasHistory());
 		}
 	}
 
@@ -504,11 +520,22 @@ namespace
 		Require(upscaling.EnsurePeripheryTAATileBuffer(0, 16));
 		upscaling.reuseOnly = true;
 		before = Counters();
-		const auto* identity = upscaling.peripheryTAATileBuffer[0].get();
+		const auto* identity = upscaling.peripheryHistory.peripheryTAATileBuffer[0].get();
 		Require(upscaling.EnsurePeripheryTAATileBuffer(0, 16));
 		Require(upscaling.EnsurePeripheryTAATileBuffer(0, 8));
 		Require(!upscaling.EnsurePeripheryTAATileBuffer(0, 17));
-		Require(Counters() == before && upscaling.peripheryTAATileBuffer[0].get() == identity);
+		Require(Counters() == before && upscaling.peripheryHistory.peripheryTAATileBuffer[0].get() == identity);
+
+		upscaling.reuseOnly = false;
+		auto& history = upscaling.peripheryHistory;
+		history.peripheryTAATileCache[0].uploaded = true;
+		Buffer::failView = true;
+		Require(!upscaling.EnsurePeripheryTAATileBuffer(0, 32));
+		Buffer::failView = false;
+		Require(history.peripheryTAATileBuffer[0].get() == identity &&
+				history.peripheryTAATileCapacity[0] == 16 && history.peripheryTAATileCache[0].uploaded);
+		Require(upscaling.EnsurePeripheryTAATileBuffer(0, 32));
+		Require(history.peripheryTAATileCapacity[0] == 32 && !history.peripheryTAATileCache[0].uploaded);
 	}
 }
 

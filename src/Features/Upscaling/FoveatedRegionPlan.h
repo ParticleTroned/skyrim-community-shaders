@@ -9,6 +9,13 @@
 
 struct FoveatedRegionPlan
 {
+	/// Require calibrated offsets before converting mask bounds to pixel coordinates.
+	[[nodiscard]] static bool IsValidMaskOffset(const float2& offset)
+	{
+		return offset.x >= FoveatedCommon::kMaskOffsetMin && offset.x <= FoveatedCommon::kMaskOffsetMax &&
+		       offset.y >= FoveatedCommon::kMaskOffsetMin && offset.y <= FoveatedCommon::kMaskOffsetMax;
+	}
+
 	static constexpr uint32_t kDefaultUnderlayHolePadding = 2u;
 	static constexpr uint32_t kDefaultPeripheryHistoryPadding = 2u;  // Covers the Catmull-Rom history footprint.
 	static constexpr uint32_t kDefaultPeripheryInputPadding = 2u;

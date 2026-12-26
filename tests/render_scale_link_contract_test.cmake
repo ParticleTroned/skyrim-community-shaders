@@ -10,7 +10,13 @@ file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleModePolicy.h" _po
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleDevBenchBridge.cpp" _bridge)
 file(READ "${PROJECT_ROOT}/src/Api/UpscalingService.cpp" _api)
 file(READ "${PROJECT_ROOT}/include/VRAPI/CSpluginapi.h" _legacy_api)
-foreach(_text IN ITEMS _header _source _policy _bridge _api _legacy_api)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/SettingsSerialization.cpp" _SettingsSerialization)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/SettingsUI.cpp" _SettingsUI)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuPresentation.cpp" _VRMenuPresentation)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScalePolicy.cpp" _VRRenderScalePolicy)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleTransitions.cpp" _VRRenderScaleTransitions)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRStabilizer.cpp" _VRStabilizer)
+foreach(_text IN ITEMS _header _source _SettingsSerialization _SettingsUI _VRMenuPresentation _VRRenderScalePolicy _VRRenderScaleTransitions _VRStabilizer _policy _bridge _api _legacy_api)
     string(REGEX REPLACE "[\r\n\t ]+" " " ${_text} "${${_text}}")
 endforeach()
 
@@ -34,6 +40,10 @@ function(section _text _begin _end _result)
         message(FATAL_ERROR "Cannot isolate Render Scale link contract section: ${_begin}")
     endif()
     string(SUBSTRING "${_text}" ${_begin_position} -1 _tail)
+    if(_end STREQUAL "")
+        set(${_result} "${_tail}" PARENT_SCOPE)
+        return()
+    endif()
     string(FIND "${_tail}" "${_end}" _length)
     if(_length LESS_EQUAL 0)
         message(FATAL_ERROR "Cannot find end of Render Scale link contract section: ${_begin}")
@@ -45,8 +55,8 @@ endfunction()
 require_contract("${_header}" [[bool renderScaleLinkedToUpscaling = true;]] "default")
 require_contract("${_header}" [[UpscalingTransitionApplyResult ApplyCSMenuUpscalingTransition(]]
     "structured transition acceptance result")
-section("${_source}" [[#define UPSCALING_SETTINGS_JSON_FIELDS(OP)]]
-    [[decltype(&D3D11CreateDeviceAndSwapChain)]] _serializer)
+section("${_SettingsSerialization}" [[#define UPSCALING_SETTINGS_JSON_FIELDS(OP)]]
+    "" _serializer)
 require_contract("${_serializer}" [[OP(renderScaleLinkedToUpscaling)]] "JSON persistence")
 require_contract("${_serializer}" [[UPSCALING_SETTINGS_JSON_FIELDS(UPSCALING_WRITE_JSON_FIELD)]] "JSON write field coverage")
 require_contract("${_serializer}" [[UPSCALING_SETTINGS_JSON_FIELDS(UPSCALING_READ_JSON_FIELD)]] "JSON read field coverage")
@@ -59,7 +69,7 @@ section("${_source}" [[void Upscaling::SaveSettings(]]
 require_contract("${_save}"
     [[if (globals::game::isVR && HasPendingVRUpscalingTransition()) { Settings persistedSettings = CaptureEffectiveVRUpscalingSettings(*this); SanitizeUpscalingSettings(persistedSettings); o_json = persistedSettings; }]]
     "accepted pending selection is serialized from a detached settings copy")
-section("${_source}" [[void ApplyVRUpscalingDesiredProfileToSettings(]]
+section("${_SettingsUI}" [[void ApplyVRUpscalingDesiredProfileToSettings(]]
     [[Upscaling::Settings CaptureEffectiveVRUpscalingSettings(]] _apply_desired)
 require_contract("${_apply_desired}"
     [[a_settings.renderScaleMode = a_profile.renderScaleModePreference ? 1u : 0u;]]
@@ -67,7 +77,7 @@ require_contract("${_apply_desired}"
 require_contract("${_apply_desired}"
     [[a_settings.perfMode = a_profile.perfModeEnabled ? 1u : 0u;]]
     "captured settings retain separate physical mode")
-section("${_source}" [[Upscaling::Settings CaptureEffectiveVRUpscalingSettings(]]
+section("${_SettingsUI}" [[Upscaling::Settings CaptureEffectiveVRUpscalingSettings(]]
     [[json Upscaling::CapturePerformanceSettingsState()]] _capture)
 require_contract("${_capture}" [[Upscaling::Settings capturedSettings = a_upscaling.settings;]]
     "capture starts from a detached settings copy")
@@ -113,7 +123,7 @@ require_contract("${_sanitize}"
     [[if (REL::Module::IsVR() && !IsRenderScaleQualityMode(settings.qualityMode)) { settings.perfMode = 0; }]]
     "native-AA sanitization suspends physical scaling without erasing preference")
 
-section("${_source}"
+section("${_VRRenderScalePolicy}"
     [[bool Upscaling::GetVRRenderScalePreferenceForSelection(]]
     [[bool Upscaling::GetVRRenderScaleModeRequested()]] _selection)
 require_contract("${_selection}" [[VRRenderScaleModePolicy::ResolveSelectionPreference(]] "shared selection policy")
@@ -121,7 +131,7 @@ require_contract("${_selection}" [[IsRenderScaleMethodEligible(a_targetMethod)]]
 require_contract("${_selection}" [[settings.renderScaleLinkedToUpscaling]] "link input")
 require_contract("${_selection}" [[GetVRRenderScaleModePreference()]] "remembered preference input")
 
-section("${_source}" [[void Upscaling::DrawVRRenderScaleLinkSetting(]]
+section("${_SettingsUI}" [[void Upscaling::DrawVRRenderScaleLinkSetting(]]
     [[void Upscaling::DrawSettings()]] _checkbox)
 require_contract("${_checkbox}"
     [[Util::Widgets::Checkbox("Link Render Scale to DLSS/FSR Upscaling", &linked)]] "exact UI name")
@@ -129,7 +139,7 @@ require_contract("${_checkbox}" [[SetRenderScaleLinkedToUpscaling(linked)]]
     "UI uses the shared link setter")
 forbid_contract("${_checkbox}" [[kDefaultRenderScaleQualityMode]] "native-AA quality on link enable")
 section("${_source}" [[bool Upscaling::SetRenderScaleLinkedToUpscaling(]]
-    [[void Upscaling::DrawVRRenderScaleLinkSetting(]] _link_setter)
+    [[Upscaling::OpenCompositeUpscalingBlocker Upscaling::GetOpenCompositeUpscalingBlocker(]] _link_setter)
 require_contract("${_link_setter}"
     [[const auto desiredProfile = queuedSelection ? *queuedSelection : GetPendingVRRenderScaleDesiredProfile();]]
     "link enabling reads one complete pending selection")
@@ -155,11 +165,11 @@ require_contract("${_link_setter}"
     "link preference changes only after accepted enabling; unlinking is preference-only")
 forbid_contract("${_link_setter}" [[kDefaultRenderScaleQualityMode]] "native-AA quality on link enable")
 
-section("${_source}" [[void Upscaling::DrawSettings()]]
+section("${_SettingsUI}" [[void Upscaling::DrawSettings()]]
     [[void Upscaling::DrawPerformanceSettings(]] _full_menu)
-section("${_source}" [[void Upscaling::DrawPerformanceSettings(]]
-    [[bool Upscaling::ApplyNeuralRenderingPreset(]] _performance_menu)
-section("${_source}" [[void DrawVRRenderScaleModeSetting(]]
+section("${_SettingsUI}" [[void Upscaling::DrawPerformanceSettings(]]
+    "" _performance_menu)
+section("${_SettingsUI}" [[void DrawVRRenderScaleModeSetting(]]
     [[void DrawVRStartupNativeFallbackStatus(]] _render_scale_control)
 require_contract("${_render_scale_control}"
     [[const bool renderScaleEditCommitted = renderScaleChanged;]]
@@ -191,7 +201,7 @@ foreach(_menu IN ITEMS _full_menu _performance_menu)
     require_contract("${${_menu}}" [[DrawVRRenderScaleLinkSetting();]] "${_menu} shared checkbox")
 endforeach()
 
-section("${_source}" [[Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransition(]]
+section("${_VRRenderScalePolicy}" [[Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransition(]]
     [[void Upscaling::SetVRUpscalingTransitionProfile(]] _transition)
 forbid_contract("${_transition}" [[renderScaleLinkedToUpscaling]] "explicit transition requests")
 forbid_contract("${_transition}" [[GetVRRenderScalePreferenceForSelection]] "explicit transition requests")
@@ -214,13 +224,13 @@ require_contract("${_transition}"
     [[QueueVRRenderScaleRequest( targetMethod, targetRenderScalePreference,]]
     "transition queues durable intent rather than physical enablement")
 
-section("${_source}"
+section("${_VRRenderScaleTransitions}"
     [[Upscaling::VRRenderScaleDesiredProfile Upscaling::GetPendingVRRenderScaleDesiredProfile()]]
     [[bool Upscaling::ResolvePendingVRUpscalingProviderSelection()]] _desired)
 require_contract("${_desired}"
     [[profile.renderScaleModePreference = renderScale.preference; profile.renderScaleModeEnabled = renderScale.enabled;]]
     "current desired profile separates preference from physical enablement")
-section("${_source}"
+section("${_VRRenderScaleTransitions}"
     [[Upscaling::VRRenderScaleRequestQueueResult Upscaling::QueueVRRenderScaleRequest(]]
     [[std::optional<Upscaling::VRRenderScaleDesiredProfile> Upscaling::TakePendingVRRenderScaleRequest()]] _queue)
 require_contract("${_queue}" [[request.renderScaleModePreference = renderScale.preference;]]
@@ -229,8 +239,8 @@ require_contract("${_queue}" [[request.renderScaleModeEnabled = renderScaleModeE
     "immutable queue retains physical mode separately")
 forbid_contract("${_queue}" [[renderScaleLinkedToUpscaling]] "explicit queued preferences")
 forbid_contract("${_queue}" [[GetVRRenderScalePreferenceForSelection]] "explicit queued preferences")
-section("${_source}" [[void Upscaling::ApplyPendingVRUpscalingTransition()]]
-    [[void Upscaling::FillMenuCameraMotionVectors()]] _consume)
+section("${_VRRenderScaleTransitions}" [[void Upscaling::ApplyPendingVRUpscalingTransition()]]
+    "" _consume)
 require_contract("${_consume}"
     [[IsRenderScaleQualityMode(targetQualityMode), request.renderScaleModePreference);]]
     "consumer resolves immutable preference with the selected quality")
@@ -242,7 +252,7 @@ require_contract("${_consume}" [[settings.renderScaleMode = requestedRenderScale
 forbid_contract("${_consume}" [[renderScaleLinkedToUpscaling]] "explicit consumed preferences")
 forbid_contract("${_consume}" [[GetVRRenderScalePreferenceForSelection]] "explicit consumed preferences")
 
-section("${_source}" [[VRFpsStabilizerTransitionTarget ResolveVRFpsStabilizerTransitionTarget(]]
+section("${_VRStabilizer}" [[VRFpsStabilizerTransitionTarget ResolveVRFpsStabilizerTransitionTarget(]]
     [[bool MatchesVRFpsStabilizerTransitionTarget(]] _stabilizer)
 require_contract("${_stabilizer}"
     [[a_profile.hasRenderScaleMode ? a_profile.renderScaleMode :]] "explicit stabilizer precedence")
@@ -254,14 +264,14 @@ require_contract("${_stabilizer}"
 require_contract("${_stabilizer}"
     [[selectionChanged ? a_upscaling.GetVRRenderScalePreferenceForSelection(target.method) : a_upscaling.GetVRRenderScaleModePreference();]]
     "stabilizer preserves non-selection updates")
-section("${_source}" [[bool MatchesVRFpsStabilizerTransitionTarget(]]
+section("${_VRStabilizer}" [[bool MatchesVRFpsStabilizerTransitionTarget(]]
     [[bool HasCurrentVRRenderScaleControllerTarget(]] _stabilizer_match)
 require_contract("${_stabilizer_match}" [[a_renderScaleMode == a_target.renderScaleMode]]
     "public native-AA profiles compare executable mode")
 forbid_contract("${_stabilizer_match}" [[a_target.renderScaleModePreference]]
     "public API admission of native-AA profiles with suspended preference")
-section("${_source}" [[void Upscaling::ApplyPendingVRFpsStabilizerLoadSync()]]
-    [[bool Upscaling::IsPerfModePresentationActive()]] _stabilizer_sync)
+section("${_VRMenuPresentation}" [[void Upscaling::ApplyPendingVRFpsStabilizerLoadSync()]]
+    [[void Upscaling::MenuManagerDrawInterfaceStartHook::thunk]] _stabilizer_sync)
 require_contract("${_stabilizer_sync}"
     [[GetVRRenderScaleModePreference() == target.renderScaleModePreference && MatchesVRFpsStabilizerTransitionTarget( GetConfiguredUpscaleMethodForTransition(), IsRenderScaleModeRequested(),]]
     "local load sync reconciles preference separately from public active mode")

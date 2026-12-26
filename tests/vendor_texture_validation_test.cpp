@@ -1,4 +1,5 @@
 #define NOMINMAX
+#include "Features/Upscaling/TextureSourceDescriptions.h"
 #include "d3d11_shader_test.h"
 
 #include <winrt/base.h>
@@ -66,6 +67,26 @@ namespace
 		Check(device->CreateUnorderedAccessView(texture.resource.get(), nullptr, texture.uav.put()));
 		Util::SetResourceName(texture.uav.get(), "VendorTextureTest::Texture.UAV");
 		return texture;
+	}
+
+	void CheckStereoCopy(ID3D11Device* device)
+	{
+		const auto target = MakeTexture(device);
+		auto left = target.desc;
+		left.Width /= 2;
+		auto right = left;
+		auto valid = [&] { return UpscalingTextures::CanCopyStereoPair(target.desc, left, right, 8, 8); };
+		Require(valid(), "Full stereo pair was rejected");
+		Require(!UpscalingTextures::CanCopyStereoPair(target.desc, left, right, 0, 8), "Empty copy accepted");
+		Require(!UpscalingTextures::CanCopyStereoPair(target.desc, target.desc, target.desc, 9, 8), "Undersized destination accepted");
+		right.Height = 7;
+		Require(!valid(), "Short peer texture accepted");
+		right = left;
+		left.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+		Require(!valid(), "Mismatched copy format accepted");
+		left = right;
+		right.SampleDesc.Count = 2;
+		Require(!valid(), "Multisampled region copy accepted");
 	}
 
 	void ExpectFailure(const Texture2D* texture, const D3D11_TEXTURE2D_DESC& expected, std::string_view reason)
@@ -189,6 +210,7 @@ int main()
 		const auto device = MakeDevice();
 		globals::d3d::device = device.get();
 		const auto restoreDevice = ScopeExit([]() { globals::d3d::device = nullptr; });
+		CheckStereoCopy(device.get());
 		CheckResources(device.get());
 		CheckViews(device.get());
 		std::cout << "Vendor texture identity, descriptors and view diagnostics passed on D3D11 WARP\n";

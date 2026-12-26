@@ -2,7 +2,7 @@ if(NOT DEFINED PROJECT_ROOT OR NOT DEFINED OUTPUT_DIRECTORY)
     message(FATAL_ERROR "PROJECT_ROOT and OUTPUT_DIRECTORY are required")
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" _upscaling)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuPresentation.cpp" _upscaling)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.h" _header)
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 extract_between(
@@ -11,6 +11,9 @@ extract_between(
     "\n\tstd::atomic_bool g_vrStatsMenuOpenFromEvent"
     "vr_map_event_state_under_test.h"
 )
+extract_between("${_upscaling}" "bool AreVRMenuBridgeScopesClosed()" "\n\t}" "vr_menu_bridge_scope_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/vr_menu_bridge_scope_under_test.h" _bridge_scope)
+file(APPEND "${OUTPUT_DIRECTORY}/vr_menu_bridge_scope_under_test.h" "\n}\n")
 extract_between(
     "${_upscaling}"
     "bool IsMapMenuContextActive()"
@@ -47,12 +50,14 @@ extract_between(
     "\n\tuint64_t EncodeVRMenuBridgeTraceState("
     "vr_explicit_menu_context_under_test.h"
 )
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmit.cpp" _upscaling)
 extract_between(
     "${_upscaling}"
     "const auto requiresNeuralMenuLayer = [&]() {"
     "\n\tconst bool csOverlayOpen ="
     "vr_neural_menu_requirement_under_test.h"
 )
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRMenuPresentation.cpp" _upscaling)
 extract_between(
     "${_upscaling}"
     "const bool sourceMenuContextActive = menuWorldUIBridge ?"
@@ -77,6 +82,7 @@ extract_between(
     "void Upscaling::BeginVRMenuDrawInterface("
     "vr_menu_layer_lifetime_under_test.h"
 )
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmit.cpp" _upscaling)
 extract_between("${_upscaling}"
     "bool lateMenuCompositeReady ="
     "\n\tuint64_t submitStageMenuLayerGeneration ="
@@ -92,11 +98,13 @@ extract_between("${_upscaling}"
     "\n\tauto poisonFailedMenuPresentation ="
     "vr_menu_headset_attempt_under_test.h"
 )
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRCompositor.cpp" _upscaling)
 extract_between("${_upscaling}"
     "const bool currentMenuTransaction ="
     "\n\tfloat2 finalOutputSize = perfMode.GetDisplayScreenSize();"
     "vr_menu_original_fallback_under_test.h"
 )
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRSubmit.cpp" _upscaling)
 extract_between("${_upscaling}"
     "\n\tBeginVRMenuFinalCompositeFrame(currentFrame);"
     "\n\tif (IsVRNativeLayoutSubmitProtectedRenderTargetTexture(sourceTexture))"
@@ -104,6 +112,7 @@ extract_between("${_upscaling}"
 )
 
 # Exercise the exact production admission path before any GPU calls.
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRPresentation.cpp" _upscaling)
 extract_between("${_upscaling}"
     "void Upscaling::PresentVRMenuDesktopMirror("
     "\n\twinrt::com_ptr<ID3D11Texture2D> backBuffer;"

@@ -5034,6 +5034,7 @@ if(BUILD_CONTROLLER_TESTS)
         ShaderResourceContract
         tests/shader_resource_contract_test.cpp
     )
+    set_tests_properties(ShaderResourceContract PROPERTIES TIMEOUT 180)
     set(_resource_contract_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/resource-contract"
     )

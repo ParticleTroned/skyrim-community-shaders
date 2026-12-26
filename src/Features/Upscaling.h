@@ -5361,3 +5361,8 @@ private:
 		static bool Register();
 	};
 };
+
+/** Persist the normalized settings through JSON argument-dependent lookup. */
+void to_json(nlohmann::json&, const Upscaling::Settings&);
+/** Validate and migrate a complete settings document before publication. */
+void from_json(const nlohmann::json&, Upscaling::Settings&);

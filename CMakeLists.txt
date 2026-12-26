@@ -2446,6 +2446,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Features/Bloom.cpp
             tests/extract_look_profiles.cmake
             tests/extract_visuals_export.cmake
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Menu.cpp
             src/TruePBR.cpp
             src/Features/DetailMapsConfig.h
@@ -3667,7 +3668,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_upscaling_settings_serialization_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_upscaling_settings_serialization.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Features/Upscaling.h
             tests/extract_upscaling_settings_serialization.cmake
             tests/extract_source_region.cmake
@@ -6199,7 +6200,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_fsr_temporal_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_fsr_temporal_tuning.cmake"
         DEPENDS
-            src/Features/Upscaling.cpp
+            src/Features/Upscaling/SettingsSerialization.cpp
             src/Features/Upscaling/FidelityFX.cpp
             src/Features/Upscaling/FidelityFX.h
             tests/extract_fsr_temporal_tuning.cmake

@@ -77,8 +77,6 @@ void Upscaling::SetNeuralExecutionContext(NeuralRendering::RendererApplyArgs& ar
 #	include <cstring>
 #	include <memory>
 
-void to_json(nlohmann::json&, const Upscaling::Settings&);
-
 namespace
 {
 	using Json = nlohmann::json;

@@ -70,6 +70,12 @@ namespace UpscalingDetail
 		bool mayBypassMaskDeferral = false;
 	};
 
+	enum class VRSubmitMaskSurface : uint8_t
+	{
+		Input,
+		Output
+	};
+
 	std::optional<VRSubmitStageMaskRepairProof> ValidateVRSubmitStageMaskRepairContract(
 		const Upscaling& a_upscaling,
 		const State* a_state,
@@ -83,7 +89,8 @@ namespace UpscalingDetail
 		uint32_t a_depthOffsetX,
 		uint32_t a_colorOffsetX,
 		uint32_t a_depthOffsetY,
-		uint32_t a_colorOffsetY);
+		uint32_t a_colorOffsetY,
+		VRSubmitMaskSurface a_surface = VRSubmitMaskSurface::Output);
 
 	bool IsVRFixedVendorResolutionPlanOwnerExact(
 		const Upscaling::RuntimeResolutionPlan& a_plan,

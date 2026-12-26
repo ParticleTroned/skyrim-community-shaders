@@ -22,5 +22,7 @@ extract_between("${_cache_header}" "enum class EffectShaderFlags"
 extract_between("${_hooks}" "void BindLightingEnvironmentTexture("
     "struct BSLightingShader_SetupMaterial" "lighting_environment_binding.h")
 file(READ "${PROJECT_ROOT}/src/TruePBR.cpp" _pbr)
+extract_between("${_pbr}" "static bool HasPBRDisplacementTexture("
+    "static std::span<const float> ReadPBRNifFloats(" "pbr_displacement_query.h")
 extract_between("${_pbr}" "const bool hasDisplacement ="
     "const bool hasFeaturesTexture0 =" "pbr_displacement_binding.h")

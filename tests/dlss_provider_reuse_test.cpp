@@ -47,7 +47,15 @@ struct Upscaling
 			void* get() { return this; }
 		} resource;
 	} textures[2];
-	std::array<Texture*, 2> vrIntermediateColorIn{ &textures[0], &textures[1] };
+	struct VendorEye
+	{
+		Texture* colorIn;
+	};
+	VendorEye BorrowVendorEye(uint32_t eye)
+	{
+		Require(eye < 2, "DLSS must borrow a stereo eye");
+		return { &textures[eye] };
+	}
 	std::array<int, 4> sourceResources{};
 	bool deferred = false, ordinarySave = false, advanceAfterSnapshot = false;
 	bool dlssUpscaleOutputInSharpenerTexture = true;
@@ -113,7 +121,7 @@ bool Admit(Upscaling& upscaling, const UpscalingTextures::VRInputSourceDescripti
 													  uint32_t width, uint32_t height, void* source, sl::ViewportHandle&) {
 		++upscaling.viewportChecks;
 		Require(role == DLSSViewportRole::FullEye && eye == nextEye++, "Each viewport must retain its eye ownership");
-		Require(source == upscaling.vrIntermediateColorIn[eye]->resource.get(), "Viewport must use its eye's color input");
+		Require(source == upscaling.textures[eye].resource.get(), "Viewport must use its eye's color input");
 		Require(quality == expectedQuality && preset == expectedPreset, "Viewport profile must use the captured provider");
 		Require(width == 100 && height == 100, "Viewport output dimensions changed");
 		return static_cast<int>(eye) != upscaling.unavailableEye;

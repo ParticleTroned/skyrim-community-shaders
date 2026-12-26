@@ -5044,6 +5044,7 @@ if(BUILD_CONTROLLER_TESTS)
         "${_resource_contract_dir}/effect_material_binding.h"
         "${_resource_contract_dir}/optional_material_binding.h"
         "${_resource_contract_dir}/effect_flags.h"
+        "${_resource_contract_dir}/pbr_displacement_query.h"
         "${_resource_contract_dir}/pbr_displacement_binding.h"
     )
     add_custom_command(

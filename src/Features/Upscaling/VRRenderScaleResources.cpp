@@ -38,122 +38,6 @@ using namespace UpscalingDetail;
 
 namespace UpscalingDetail
 {
-	Upscaling::VRRenderScaleCommonTargetOffer
-	OfferVRRenderScaleCommonTargetResources(
-		const Upscaling& a_upscaling)
-	{
-		Upscaling::VRRenderScaleCommonTargetOffer offer{};
-		auto* renderer = globals::game::renderer;
-		auto* device = globals::d3d::device;
-		if (!renderer || !device)
-			return offer;
-
-		auto appendTexture = [&](ID3D11Texture2D* a_texture) {
-			if (!a_texture ||
-				offer.resourceCount >=
-					Upscaling::kVRRenderScaleCommonTargetOfferCapacity) {
-				return;
-			}
-
-			D3D11_TEXTURE2D_DESC desc{};
-			a_texture->GetDesc(&desc);
-			constexpr uint32_t sharedFlags =
-				D3D11_RESOURCE_MISC_SHARED |
-				D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX |
-				D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
-				D3D11_RESOURCE_MISC_SHARED_DISPLAYABLE |
-				D3D11_RESOURCE_MISC_SHARED_EXCLUSIVE_WRITER;
-			if (desc.Usage == D3D11_USAGE_IMMUTABLE ||
-				desc.CPUAccessFlags != 0 ||
-				(desc.MiscFlags & sharedFlags) != 0) {
-				return;
-			}
-
-			winrt::com_ptr<IDXGIResource> resource;
-			if (FAILED(a_texture->QueryInterface(resource.put())) || !resource)
-				return;
-			const std::uintptr_t identity =
-				GetCOMIdentityAddress(resource.get());
-			if (identity == 0)
-				return;
-			for (uint32_t index = 0;
-				index < a_upscaling.vrRenderScalePoisonedOfferedResourceCount;
-				++index) {
-				if (GetCOMIdentityAddress(
-						a_upscaling.vrRenderScalePoisonedOfferedResources[index].get()) ==
-					identity) {
-					return;
-				}
-			}
-			for (uint32_t index = 0; index < offer.resourceCount; ++index) {
-				if (offer.identities[index] == identity)
-					return;
-			}
-			offer.identities[offer.resourceCount] = identity;
-			offer.resources[offer.resourceCount] = std::move(resource);
-			++offer.resourceCount;
-		};
-		auto appendRenderTarget =
-			[&](RE::RENDER_TARGETS::RENDER_TARGET a_target) {
-				const auto& target =
-					renderer->GetRuntimeData().renderTargets[a_target];
-				appendTexture(REX::W32::AsReal(target.texture));
-				appendTexture(REX::W32::AsReal(target.textureCopy));
-			};
-
-		for (const auto target : kVRRenderScaleEngineSizedTargets)
-			appendRenderTarget(target);
-		for (const auto target : kVRRenderScaleDisplaySizedTargets)
-			appendRenderTarget(target);
-		for (const auto target : kVRRenderScaleDeferredTargets)
-			appendRenderTarget(target);
-		appendRenderTarget(RE::RENDER_TARGETS::kUNDERWATER_MASK);
-
-		const auto& depthStencils =
-			renderer->GetDepthStencilData().depthStencils;
-		appendTexture(
-			REX::W32::AsReal(depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture));
-		appendTexture(
-			REX::W32::AsReal(depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY].texture));
-		if (offer.resourceCount == 0) {
-			offer.result = E_FAIL;
-			return offer;
-		}
-
-		std::array<IDXGIResource*,
-			Upscaling::kVRRenderScaleCommonTargetOfferCapacity>
-			rawResources{};
-		for (uint32_t index = 0; index < offer.resourceCount; ++index)
-			rawResources[index] = offer.resources[index].get();
-
-		if (SUCCEEDED(device->QueryInterface(offer.device4.put())) &&
-			offer.device4) {
-			offer.result = offer.device4->OfferResources1(
-				offer.resourceCount,
-				rawResources.data(),
-				DXGI_OFFER_RESOURCE_PRIORITY_LOW,
-				static_cast<DXGI_OFFER_RESOURCE_FLAGS>(0));
-			if (SUCCEEDED(offer.result)) {
-				offer.api =
-					Upscaling::VRRenderScaleCommonTargetOfferAPI::Device4;
-				offer.usedDecommit = false;
-			}
-			return offer;
-		}
-
-		if (SUCCEEDED(device->QueryInterface(offer.device2.put())) &&
-			offer.device2) {
-			offer.result = offer.device2->OfferResources(
-				offer.resourceCount,
-				rawResources.data(),
-				DXGI_OFFER_RESOURCE_PRIORITY_LOW);
-			if (SUCCEEDED(offer.result)) {
-				offer.api =
-					Upscaling::VRRenderScaleCommonTargetOfferAPI::Device2;
-			}
-		}
-		return offer;
-	}
 
 	std::vector<std::string> GetVRRenderScaleRenderTargetProbeNames(uint64_t a_mask)
 	{
@@ -719,87 +603,6 @@ namespace UpscalingDetail
 		uint64_t poisonedMask = 0;
 	};
 
-	VRRenderScaleOfferedResourceReachability
-	FindVRRenderScaleOfferedResourceReachability(
-		const Upscaling::VRRenderScaleCommonTargetOffer& a_offer,
-		const Upscaling& a_upscaling) noexcept
-	{
-		VRRenderScaleOfferedResourceReachability reachability{};
-		auto* renderer = globals::game::renderer;
-		if (!renderer)
-			return reachability;
-
-		auto markIdentity = [&](std::uintptr_t a_identity) {
-			if (a_identity == 0)
-				return;
-			if (a_offer.Succeeded()) {
-				for (uint32_t index = 0; index < a_offer.resourceCount; ++index) {
-					if (a_offer.identities[index] == a_identity)
-						reachability.offeredMask |= 1ull << index;
-				}
-			}
-			for (uint32_t index = 0;
-				index < a_upscaling.vrRenderScalePoisonedOfferedResourceCount;
-				++index) {
-				if (GetCOMIdentityAddress(
-						a_upscaling.vrRenderScalePoisonedOfferedResources[index].get()) ==
-					a_identity) {
-					reachability.poisonedMask |= 1ull << index;
-				}
-			}
-		};
-		auto markObject = [&](IUnknown* a_object) {
-			markIdentity(GetCOMIdentityAddress(a_object));
-		};
-		auto markView = [&](ID3D11View* a_view) {
-			if (!a_view)
-				return;
-			winrt::com_ptr<ID3D11Resource> resource;
-			a_view->GetResource(resource.put());
-			markObject(resource.get());
-		};
-
-		constexpr uint32_t renderTargetCount =
-			static_cast<uint32_t>(RE::RENDER_TARGETS::kVRTOTAL);
-		auto& renderTargets = renderer->GetRuntimeData().renderTargets;
-		for (uint32_t index = 0; index < renderTargetCount; ++index) {
-			const auto& target = renderTargets[index];
-			markObject(REX::W32::AsReal(target.texture));
-			markObject(REX::W32::AsReal(target.textureCopy));
-			markView(REX::W32::AsReal(target.RTV));
-			markView(REX::W32::AsReal(target.SRV));
-			markView(REX::W32::AsReal(target.SRVCopy));
-			markView(REX::W32::AsReal(target.UAV));
-		}
-
-		constexpr uint32_t depthStencilCount =
-			static_cast<uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL);
-		auto& depthStencils = renderer->GetDepthStencilData().depthStencils;
-		for (uint32_t index = 0; index < depthStencilCount; ++index) {
-			const auto& target = depthStencils[index];
-			markObject(REX::W32::AsReal(target.texture));
-			for (auto* view : target.views)
-				markView(REX::W32::AsReal(view));
-			for (auto* view : target.readOnlyViews)
-				markView(REX::W32::AsReal(view));
-			markView(REX::W32::AsReal(target.depthSRV));
-			markView(REX::W32::AsReal(target.stencilSRV));
-		}
-		return reachability;
-	}
-
-	bool HasLiveVRRenderScalePoisonedOfferedResources(
-		const Upscaling& a_upscaling) noexcept
-	{
-		if (a_upscaling.vrRenderScalePoisonedOfferedResourceCount == 0)
-			return false;
-		const Upscaling::VRRenderScaleCommonTargetOffer noNewOffer{};
-		return FindVRRenderScaleOfferedResourceReachability(
-				   noNewOffer,
-				   a_upscaling)
-		           .poisonedMask != 0;
-	}
-
 	VRRenderScaleCommonTargetReclaimResult
 	ReclaimVRRenderScaleCommonTargetResources(
 		const Upscaling::VRRenderScaleCommonTargetOffer& a_offer,
@@ -896,97 +699,6 @@ namespace UpscalingDetail
 		return reclaim;
 	}
 
-	bool AddVRRenderScalePoisonedOfferedResources(
-		Upscaling& a_upscaling,
-		const Upscaling::VRRenderScaleCommonTargetOffer& a_offer,
-		uint64_t a_unsafeMask) noexcept
-	{
-		std::array<winrt::com_ptr<IUnknown>,
-			Upscaling::kVRRenderScaleCommonTargetOfferCapacity>
-			stagedResources{};
-		std::array<std::uintptr_t,
-			Upscaling::kVRRenderScaleCommonTargetOfferCapacity>
-			stagedIdentities{};
-		uint32_t stagedCount = 0;
-		for (uint32_t offerIndex = 0;
-			offerIndex < a_offer.resourceCount;
-			++offerIndex) {
-			if ((a_unsafeMask & (1ull << offerIndex)) == 0)
-				continue;
-			const std::uintptr_t identity = a_offer.identities[offerIndex];
-			bool alreadyTracked = false;
-			for (uint32_t poisonIndex = 0;
-				poisonIndex < a_upscaling.vrRenderScalePoisonedOfferedResourceCount;
-				++poisonIndex) {
-				if (GetCOMIdentityAddress(
-						a_upscaling.vrRenderScalePoisonedOfferedResources[poisonIndex].get()) ==
-					identity) {
-					alreadyTracked = true;
-					break;
-				}
-			}
-			if (alreadyTracked)
-				continue;
-			bool alreadyStaged = false;
-			for (uint32_t stagedIndex = 0;
-				stagedIndex < stagedCount;
-				++stagedIndex) {
-				if (stagedIdentities[stagedIndex] == identity) {
-					alreadyStaged = true;
-					break;
-				}
-			}
-			if (alreadyStaged)
-				continue;
-			if (a_upscaling.vrRenderScalePoisonedOfferedResourceCount >=
-					Upscaling::kVRRenderScaleCommonTargetOfferCapacity ||
-				stagedCount >=
-					Upscaling::kVRRenderScaleCommonTargetOfferCapacity -
-						a_upscaling.vrRenderScalePoisonedOfferedResourceCount) {
-				return false;
-			}
-
-			if (!a_offer.resources[offerIndex] ||
-				FAILED(a_offer.resources[offerIndex]->QueryInterface(
-					stagedResources[stagedCount].put())) ||
-				!stagedResources[stagedCount]) {
-				return false;
-			}
-			stagedIdentities[stagedCount] = identity;
-			++stagedCount;
-		}
-
-		// Commit only after capacity and every identity reference are proven. A
-		// failed batch must never leave an unsafe resource partially tracked.
-		for (uint32_t stagedIndex = 0;
-			stagedIndex < stagedCount;
-			++stagedIndex) {
-			a_upscaling.vrRenderScalePoisonedOfferedResources[a_upscaling.vrRenderScalePoisonedOfferedResourceCount] =
-				std::move(stagedResources[stagedIndex]);
-			++a_upscaling.vrRenderScalePoisonedOfferedResourceCount;
-		}
-		return true;
-	}
-
-	void TransferVRRenderScalePoisonedOfferedResourcesToRetirement(
-		Upscaling& a_upscaling,
-		VREngineTargetGenerationDelta& a_delta) noexcept
-	{
-		for (uint32_t index = 0;
-			index < a_upscaling.vrRenderScalePoisonedOfferedResourceCount;
-			++index) {
-			if (a_upscaling.vrRenderScalePoisonedOfferedResources[index]) {
-				a_delta.resources.emplace_back(
-					std::move(a_upscaling.vrRenderScalePoisonedOfferedResources[index]));
-				if (a_delta.poisonReferenceCount !=
-					std::numeric_limits<uint32_t>::max()) {
-					++a_delta.poisonReferenceCount;
-				}
-			}
-		}
-		a_upscaling.vrRenderScalePoisonedOfferedResourceCount = 0;
-	}
-
 	static_assert(offsetof(RE::BSGraphics::RenderTargetData, texture) == 0x00);
 	static_assert(offsetof(RE::BSGraphics::RenderTargetData, textureCopy) == 0x08);
 	static_assert(offsetof(RE::BSGraphics::RenderTargetData, RTV) == 0x10);
@@ -1011,16 +723,6 @@ namespace UpscalingDetail
 		// fail-closed until their complete ownership route is proven.
 		return REL::Module::IsVR() &&
 		       REL::Module::get().version() == SKSE::RUNTIME_VR_1_4_15;
-	}
-
-	void InvalidateVREngineTargetOwnershipProvenance(Upscaling& a_upscaling) noexcept
-	{
-		std::fill(
-			a_upscaling.vrEngineTargetOwnedOutputProvenance.begin(),
-			a_upscaling.vrEngineTargetOwnedOutputProvenance.end(),
-			Upscaling::VREngineTargetSlotProvenance{});
-		a_upscaling.vrEngineTargetProvenanceRenderer = nullptr;
-		a_upscaling.vrEngineTargetProvenanceDevice = nullptr;
 	}
 
 	template <class T>
@@ -1067,86 +769,6 @@ namespace UpscalingDetail
 		a_snapshot.slots.push_back(slot);
 	}
 
-	VREngineTargetGenerationSnapshot CaptureVREngineTargetGeneration(Upscaling& a_upscaling)
-	{
-		VREngineTargetGenerationSnapshot snapshot{};
-		snapshot.supported = IsVREngineTargetRetirementAvailable();
-		if (!snapshot.supported || !globals::game::renderer || !globals::d3d::device)
-			return snapshot;
-
-		constexpr uint32_t renderTargetCount =
-			static_cast<uint32_t>(RE::RENDER_TARGETS::kVRTOTAL);
-		constexpr uint32_t depthStencilCount =
-			static_cast<uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL);
-		constexpr size_t renderTargetPointerCount = static_cast<size_t>(renderTargetCount) * 6u;
-		constexpr size_t depthStencilPointerCount = static_cast<size_t>(depthStencilCount) * 19u;
-		constexpr size_t totalPointerCount = renderTargetPointerCount + depthStencilPointerCount;
-		static_assert(totalPointerCount <= std::numeric_limits<uint32_t>::max());
-		snapshot.slots.reserve(totalPointerCount);
-
-		auto* renderer = globals::game::renderer;
-		auto* device = globals::d3d::device;
-		const bool provenanceIdentityChanged =
-			a_upscaling.vrEngineTargetProvenanceRenderer != renderer ||
-			a_upscaling.vrEngineTargetProvenanceDevice != device;
-		if (a_upscaling.vrEngineTargetOwnedOutputProvenance.size() != totalPointerCount) {
-			a_upscaling.vrEngineTargetOwnedOutputProvenance.assign(
-				totalPointerCount,
-				Upscaling::VREngineTargetSlotProvenance{});
-		} else if (provenanceIdentityChanged) {
-			InvalidateVREngineTargetOwnershipProvenance(a_upscaling);
-		}
-		a_upscaling.vrEngineTargetProvenanceRenderer = renderer;
-		a_upscaling.vrEngineTargetProvenanceDevice = device;
-		snapshot.renderer = renderer;
-		snapshot.device = device;
-
-		uint32_t provenanceIndex = 0;
-		auto capture = [&](auto*& a_pointer) {
-			auto& provenance =
-				a_upscaling.vrEngineTargetOwnedOutputProvenance[provenanceIndex];
-			CaptureVREngineOutputSlot(
-				snapshot,
-				a_pointer,
-				provenance,
-				provenanceIndex);
-			++provenanceIndex;
-		};
-		auto& renderTargets = renderer->GetRuntimeData().renderTargets;
-		for (uint32_t index = 0; index < renderTargetCount; ++index) {
-			auto& target = renderTargets[index];
-			capture(target.texture);
-			capture(target.textureCopy);
-			capture(target.RTV);
-			capture(target.SRV);
-			capture(target.SRVCopy);
-			capture(target.UAV);
-		}
-
-		auto& depthStencils = renderer->GetDepthStencilData().depthStencils;
-		for (uint32_t index = 0; index < depthStencilCount; ++index) {
-			auto& target = depthStencils[index];
-			capture(target.texture);
-			for (auto*& view : target.views)
-				capture(view);
-			for (auto*& view : target.readOnlyViews)
-				capture(view);
-			capture(target.depthSRV);
-			capture(target.stencilSRV);
-		}
-
-		// Cubemap and Texture3D targets remain intentionally excluded. The
-		// analysed render/depth creators establish no ownership contract for
-		// those families, even when the parent recreate routine touches them.
-
-		if (provenanceIndex != totalPointerCount) {
-			InvalidateVREngineTargetOwnershipProvenance(a_upscaling);
-			return snapshot;
-		}
-		snapshot.valid = true;
-		return snapshot;
-	}
-
 	VREngineTargetGenerationDelta PrepareVREngineTargetGenerationDelta(
 		const VREngineTargetGenerationSnapshot& a_snapshot)
 	{
@@ -1162,180 +784,6 @@ namespace UpscalingDetail
 			static_cast<std::size_t>(a_snapshot.provenPointerCount) +
 			Upscaling::kVRRenderScaleCommonTargetOfferCapacity);
 		return delta;
-	}
-
-	void NeutralizeReleasedDeferredTargetSnapshots(
-		VREngineTargetGenerationSnapshot& a_snapshot,
-		Upscaling& a_upscaling) noexcept
-	{
-		if (!a_snapshot.valid)
-			return;
-		constexpr std::array deferredTargets{
-			static_cast<uint32_t>(ALBEDO),
-			static_cast<uint32_t>(SPECULAR),
-			static_cast<uint32_t>(REFLECTANCE),
-			static_cast<uint32_t>(NORMALROUGHNESS),
-			static_cast<uint32_t>(MASKS),
-			static_cast<uint32_t>(MASKS2),
-			static_cast<uint32_t>(RE::RENDER_TARGETS::kWATER_1),
-			static_cast<uint32_t>(RE::RENDER_TARGETS::kWATER_2),
-		};
-		// Deferred::ReleaseRenderTargets releases exactly texture, RTV, SRV, and
-		// UAV for these slots. Do not retain their raw pre-release pointers as a
-		// rollback owner; the native creator may legitimately leave one null.
-		constexpr std::array<uint32_t, 4> releasedOffsets{ 0u, 2u, 3u, 5u };
-		for (const uint32_t targetIndex : deferredTargets) {
-			for (const uint32_t offset : releasedOffsets) {
-				const size_t slotIndex =
-					static_cast<size_t>(targetIndex) * 6u + offset;
-				if (slotIndex >= a_snapshot.slots.size())
-					continue;
-				auto& slot = a_snapshot.slots[slotIndex];
-				slot.previous = nullptr;
-				slot.provenReference = nullptr;
-				if (slot.provenanceIndex <
-					a_upscaling.vrEngineTargetOwnedOutputProvenance.size()) {
-					a_upscaling.vrEngineTargetOwnedOutputProvenance[slot.provenanceIndex] = {};
-				}
-			}
-		}
-
-		a_snapshot.capturedPointerCount = 0;
-		a_snapshot.aliasedPointerCount = 0;
-		a_snapshot.provenPointerCount = 0;
-		for (size_t index = 0; index < a_snapshot.slots.size(); ++index) {
-			const auto& slot = a_snapshot.slots[index];
-			if (slot.previous) {
-				++a_snapshot.capturedPointerCount;
-				for (size_t prior = 0; prior < index; ++prior) {
-					if (a_snapshot.slots[prior].previous == slot.previous) {
-						++a_snapshot.aliasedPointerCount;
-						break;
-					}
-				}
-			}
-			if (slot.provenReference)
-				++a_snapshot.provenPointerCount;
-		}
-	}
-
-	bool ReconcileVREngineTargetGeneration(
-		const VREngineTargetGenerationSnapshot& a_snapshot,
-		VREngineTargetGenerationDelta& a_delta,
-		Upscaling& a_upscaling) noexcept
-	{
-		if (!a_snapshot.valid ||
-			a_snapshot.renderer != globals::game::renderer ||
-			a_snapshot.device != globals::d3d::device ||
-			a_upscaling.vrEngineTargetOwnedOutputProvenance.size() != a_snapshot.slots.size() ||
-			!a_delta.resources.empty() ||
-			a_delta.resources.capacity() < a_snapshot.provenPointerCount) {
-			InvalidateVREngineTargetOwnershipProvenance(a_upscaling);
-			a_delta.provenPointerCount = 0;
-			return false;
-		}
-
-		for (size_t index = 0; index < a_snapshot.slots.size(); ++index) {
-			const auto& slot = a_snapshot.slots[index];
-			if (!slot.address ||
-				!slot.read ||
-				!slot.write ||
-				slot.provenanceIndex != static_cast<uint32_t>(index)) {
-				InvalidateVREngineTargetOwnershipProvenance(a_upscaling);
-				a_delta.provenPointerCount = 0;
-				return false;
-			}
-		}
-
-		for (const auto& slot : a_snapshot.slots) {
-			void* current = slot.read(slot.address);
-			auto& provenance =
-				a_upscaling.vrEngineTargetOwnedOutputProvenance[slot.provenanceIndex];
-			if (current == slot.previous)
-				continue;
-
-			if (!current && slot.previous) {
-				slot.write(slot.address, slot.previous);
-				provenance.address = slot.address;
-				provenance.pointer = slot.provenReference ? slot.previous : nullptr;
-				if (a_delta.restoredPointerCount != std::numeric_limits<uint32_t>::max())
-					++a_delta.restoredPointerCount;
-				continue;
-			}
-
-			if (slot.previous) {
-				if (slot.provenReference) {
-					// Capacity was reserved before recreation, so transferring
-					// this proven old reference cannot allocate here.
-					a_delta.resources.emplace_back();
-					a_delta.resources.back().attach(slot.provenReference);
-					if (a_delta.replacedPointerCount != std::numeric_limits<uint32_t>::max())
-						++a_delta.replacedPointerCount;
-				} else if (a_delta.retainedUnprovenPointerCount != std::numeric_limits<uint32_t>::max()) {
-					// Preserve vanilla leak behavior when the old pointer was not
-					// observed as a native output for this exact slot.
-					++a_delta.retainedUnprovenPointerCount;
-				}
-			}
-
-			// No code runs between the native creator and this checkpoint.
-			// A changed non-null value is therefore a proven native output for
-			// this exact slot and may be reclaimed on a later replacement.
-			provenance.address = slot.address;
-			provenance.pointer = current;
-		}
-		return true;
-	}
-
-	void CaptureVREngineTargetGenerationPreparation(void* a_context)
-	{
-		auto* context =
-			static_cast<VREngineTargetRecreateCheckpointContext*>(
-				a_context);
-		if (!context ||
-			!context->upscaling ||
-			!context->snapshot ||
-			!context->delta) {
-			return;
-		}
-
-		// The queue is owned by Apply and the target table by the Hook. Hold the
-		// LoadingMenu edge and serial through native creation plus CSX setup so a
-		// new menu generation cannot begin after admission but before mutation.
-		context->loadingGateLock = std::unique_lock<std::mutex>(
-			g_vrLoadingMenuGateReconciliationMutex);
-		context->loadingSerialLock = std::unique_lock<std::mutex>(
-			g_vrLoadingTransitionSerialMutex);
-		context->loadingSerialReadOwner.emplace(context->loadingSerialLock);
-		if (g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
-			IsLoadingMenuContextActive()) {
-			throw std::runtime_error(
-				"LoadingMenu ownership changed before VR render-target recreation");
-		}
-		if (context->recoveryEpoch != 0) {
-			const uint64_t currentLoadingSerial =
-				g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
-			if (!context->upscaling->OwnsVRRecreationCheckpoint(context->recoveryEpoch, context->transitionEpoch, currentLoadingSerial)) {
-				throw std::runtime_error(
-					"Post-load recovery ownership changed before VR render-target recreation");
-			}
-		}
-
-		// Capture and reserve all bookkeeping before publishing the irreversible
-		// boundary. A bookkeeping allocation failure must not create a false
-		// post-mutation recovery chain.
-		*context->snapshot =
-			CaptureVREngineTargetGeneration(
-				*context->upscaling);
-		if (context->releaseDeferredTargetsForRelief) {
-			NeutralizeReleasedDeferredTargetSnapshots(
-				*context->snapshot,
-				*context->upscaling);
-		}
-		*context->delta =
-			PrepareVREngineTargetGenerationDelta(
-				*context->snapshot);
-		context->captured = true;
 	}
 
 	void MarkVREngineTargetGenerationMutationEntered(void* a_context)
@@ -1371,67 +819,6 @@ namespace UpscalingDetail
 			context->upscaling->PrepareVRRenderScaleCommonTargetResidencyDrain(
 				context->transitionEpoch,
 				context->trimReason);
-	}
-
-	bool ReconcileVREngineTargetGenerationCheckpoint(
-		void* a_context,
-		bool a_reclaimAll) noexcept
-	{
-		auto* context = static_cast<VREngineTargetRecreateCheckpointContext*>(a_context);
-		if (!context)
-			return false;
-
-		if (context->reached)
-			return context->resourcesSafeForRecoverySetup;
-		context->reached = true;
-		if (!context->captured ||
-			!context->upscaling ||
-			!context->snapshot ||
-			!context->delta) {
-			return false;
-		}
-		context->reconciled = ReconcileVREngineTargetGeneration(
-			*context->snapshot,
-			*context->delta,
-			*context->upscaling);
-		const auto reachability =
-			FindVRRenderScaleOfferedResourceReachability(
-				context->offer,
-				*context->upscaling);
-		const uint64_t allOfferedMask =
-			!context->offer.Succeeded() ?
-				0u :
-			context->offer.resourceCount >= 64u ?
-				std::numeric_limits<uint64_t>::max() :
-				((1ull << context->offer.resourceCount) - 1ull);
-		context->reclaim = ReclaimVRRenderScaleCommonTargetResources(
-			context->offer,
-			context->reconciled && !a_reclaimAll ?
-				reachability.offeredMask :
-				allOfferedMask);
-		const bool poisonTracked =
-			context->reclaim.unsafeMask == 0 ||
-			AddVRRenderScalePoisonedOfferedResources(
-				*context->upscaling,
-				context->offer,
-				context->reclaim.unsafeMask);
-		context->poisonTrackingFailed =
-			context->reclaim.unsafeMask != 0 && !poisonTracked;
-		context->resourcesSafeForRecoverySetup =
-			!a_reclaimAll &&
-			context->reconciled &&
-			context->reclaim.Safe() &&
-			poisonTracked &&
-			reachability.poisonedMask == 0;
-		context->generationComplete =
-			context->resourcesSafeForRecoverySetup &&
-			context->delta->restoredPointerCount == 0;
-		if (context->resourcesSafeForRecoverySetup) {
-			TransferVRRenderScalePoisonedOfferedResourcesToRetirement(
-				*context->upscaling,
-				*context->delta);
-		}
-		return context->resourcesSafeForRecoverySetup;
 	}
 
 	bool VRRenderScaleRelatchSignatureEquals(
@@ -2478,7 +1865,7 @@ void Upscaling::QueueVREngineTargetRetirement(
 			queuedReleaseCount) {
 		for (auto& resource : a_resources)
 			resource.detach();
-		InvalidateVREngineTargetOwnershipProvenance(*this);
+		InvalidateVREngineTargetOwnershipProvenance();
 		logger::error(
 			"[VRRenderScale] Engine target provenance accounting failed; retained {} reference(s) and invalidated the ledger. epoch={} captured={} proven={} replaced={} poison={}",
 			queuedReleaseCount,
@@ -2696,7 +2083,7 @@ Upscaling::PrepareVRRenderScaleCommonTargetResidencyDrain(
 	if (globals::game::stateUpdateFlags)
 		globals::game::stateUpdateFlags->set(RE::BSGraphics::ShaderFlags::DIRTY_RENDERTARGET);
 	if (a_reason != VRRenderScaleMemoryTrimReason::None)
-		offer = OfferVRRenderScaleCommonTargetResources(*this);
+		offer = OfferVRRenderScaleCommonTargetResources();
 	// DXGI may defer OfferResources until Present/Flush. Keep the existing single
 	// flush, but place it after the offer so the decommit can lower creator peak.
 	globals::d3d::context->Flush();
@@ -3145,6 +2532,604 @@ bool Upscaling::SampleVRRenderScaleMemory(bool a_force, const char* a_reason)
 			a_reason && *a_reason ? a_reason : "");
 	}
 	return true;
+}
+
+Upscaling::VRRenderScaleCommonTargetOffer Upscaling::OfferVRRenderScaleCommonTargetResources() const
+{
+	Upscaling::VRRenderScaleCommonTargetOffer offer{};
+	auto* renderer = globals::game::renderer;
+	auto* device = globals::d3d::device;
+	if (!renderer || !device)
+		return offer;
+
+	auto appendTexture = [&](ID3D11Texture2D* a_texture) {
+		if (!a_texture ||
+			offer.resourceCount >=
+				Upscaling::kVRRenderScaleCommonTargetOfferCapacity) {
+			return;
+		}
+
+		D3D11_TEXTURE2D_DESC desc{};
+		a_texture->GetDesc(&desc);
+		constexpr uint32_t sharedFlags =
+			D3D11_RESOURCE_MISC_SHARED |
+			D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX |
+			D3D11_RESOURCE_MISC_SHARED_NTHANDLE |
+			D3D11_RESOURCE_MISC_SHARED_DISPLAYABLE |
+			D3D11_RESOURCE_MISC_SHARED_EXCLUSIVE_WRITER;
+		if (desc.Usage == D3D11_USAGE_IMMUTABLE ||
+			desc.CPUAccessFlags != 0 ||
+			(desc.MiscFlags & sharedFlags) != 0) {
+			return;
+		}
+
+		winrt::com_ptr<IDXGIResource> resource;
+		if (FAILED(a_texture->QueryInterface(resource.put())) || !resource)
+			return;
+		const std::uintptr_t identity =
+			GetCOMIdentityAddress(resource.get());
+		if (identity == 0)
+			return;
+		for (uint32_t index = 0;
+			index < vrRenderScalePoisonedOfferedResourceCount;
+			++index) {
+			if (GetCOMIdentityAddress(
+					vrRenderScalePoisonedOfferedResources[index].get()) ==
+				identity) {
+				return;
+			}
+		}
+		for (uint32_t index = 0; index < offer.resourceCount; ++index) {
+			if (offer.identities[index] == identity)
+				return;
+		}
+		offer.identities[offer.resourceCount] = identity;
+		offer.resources[offer.resourceCount] = std::move(resource);
+		++offer.resourceCount;
+	};
+	auto appendRenderTarget =
+		[&](RE::RENDER_TARGETS::RENDER_TARGET a_target) {
+			const auto& target =
+				renderer->GetRuntimeData().renderTargets[a_target];
+			appendTexture(REX::W32::AsReal(target.texture));
+			appendTexture(REX::W32::AsReal(target.textureCopy));
+		};
+
+	for (const auto target : kVRRenderScaleEngineSizedTargets)
+		appendRenderTarget(target);
+	for (const auto target : kVRRenderScaleDisplaySizedTargets)
+		appendRenderTarget(target);
+	for (const auto target : kVRRenderScaleDeferredTargets)
+		appendRenderTarget(target);
+	appendRenderTarget(RE::RENDER_TARGETS::kUNDERWATER_MASK);
+
+	const auto& depthStencils =
+		renderer->GetDepthStencilData().depthStencils;
+	appendTexture(
+		REX::W32::AsReal(depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN].texture));
+	appendTexture(
+		REX::W32::AsReal(depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY].texture));
+	if (offer.resourceCount == 0) {
+		offer.result = E_FAIL;
+		return offer;
+	}
+
+	std::array<IDXGIResource*,
+		Upscaling::kVRRenderScaleCommonTargetOfferCapacity>
+		rawResources{};
+	for (uint32_t index = 0; index < offer.resourceCount; ++index)
+		rawResources[index] = offer.resources[index].get();
+
+	if (SUCCEEDED(device->QueryInterface(offer.device4.put())) &&
+		offer.device4) {
+		offer.result = offer.device4->OfferResources1(
+			offer.resourceCount,
+			rawResources.data(),
+			DXGI_OFFER_RESOURCE_PRIORITY_LOW,
+			static_cast<DXGI_OFFER_RESOURCE_FLAGS>(0));
+		if (SUCCEEDED(offer.result)) {
+			offer.api =
+				Upscaling::VRRenderScaleCommonTargetOfferAPI::Device4;
+			offer.usedDecommit = false;
+		}
+		return offer;
+	}
+
+	if (SUCCEEDED(device->QueryInterface(offer.device2.put())) &&
+		offer.device2) {
+		offer.result = offer.device2->OfferResources(
+			offer.resourceCount,
+			rawResources.data(),
+			DXGI_OFFER_RESOURCE_PRIORITY_LOW);
+		if (SUCCEEDED(offer.result)) {
+			offer.api =
+				Upscaling::VRRenderScaleCommonTargetOfferAPI::Device2;
+		}
+	}
+	return offer;
+}
+
+VRRenderScaleOfferedResourceReachability Upscaling::FindVRRenderScaleOfferedResourceReachability(
+	const Upscaling::VRRenderScaleCommonTargetOffer& a_offer) const noexcept
+{
+	VRRenderScaleOfferedResourceReachability reachability{};
+	auto* renderer = globals::game::renderer;
+	if (!renderer)
+		return reachability;
+
+	auto markIdentity = [&](std::uintptr_t a_identity) {
+		if (a_identity == 0)
+			return;
+		if (a_offer.Succeeded()) {
+			for (uint32_t index = 0; index < a_offer.resourceCount; ++index) {
+				if (a_offer.identities[index] == a_identity)
+					reachability.offeredMask |= 1ull << index;
+			}
+		}
+		for (uint32_t index = 0;
+			index < vrRenderScalePoisonedOfferedResourceCount;
+			++index) {
+			if (GetCOMIdentityAddress(
+					vrRenderScalePoisonedOfferedResources[index].get()) ==
+				a_identity) {
+				reachability.poisonedMask |= 1ull << index;
+			}
+		}
+	};
+	auto markObject = [&](IUnknown* a_object) {
+		markIdentity(GetCOMIdentityAddress(a_object));
+	};
+	auto markView = [&](ID3D11View* a_view) {
+		if (!a_view)
+			return;
+		winrt::com_ptr<ID3D11Resource> resource;
+		a_view->GetResource(resource.put());
+		markObject(resource.get());
+	};
+
+	constexpr uint32_t renderTargetCount =
+		static_cast<uint32_t>(RE::RENDER_TARGETS::kVRTOTAL);
+	auto& renderTargets = renderer->GetRuntimeData().renderTargets;
+	for (uint32_t index = 0; index < renderTargetCount; ++index) {
+		const auto& target = renderTargets[index];
+		markObject(REX::W32::AsReal(target.texture));
+		markObject(REX::W32::AsReal(target.textureCopy));
+		markView(REX::W32::AsReal(target.RTV));
+		markView(REX::W32::AsReal(target.SRV));
+		markView(REX::W32::AsReal(target.SRVCopy));
+		markView(REX::W32::AsReal(target.UAV));
+	}
+
+	constexpr uint32_t depthStencilCount =
+		static_cast<uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL);
+	auto& depthStencils = renderer->GetDepthStencilData().depthStencils;
+	for (uint32_t index = 0; index < depthStencilCount; ++index) {
+		const auto& target = depthStencils[index];
+		markObject(REX::W32::AsReal(target.texture));
+		for (auto* view : target.views)
+			markView(REX::W32::AsReal(view));
+		for (auto* view : target.readOnlyViews)
+			markView(REX::W32::AsReal(view));
+		markView(REX::W32::AsReal(target.depthSRV));
+		markView(REX::W32::AsReal(target.stencilSRV));
+	}
+	return reachability;
+}
+
+bool Upscaling::HasLiveVRRenderScalePoisonedOfferedResources() const noexcept
+{
+	if (vrRenderScalePoisonedOfferedResourceCount == 0)
+		return false;
+	const Upscaling::VRRenderScaleCommonTargetOffer noNewOffer{};
+	return FindVRRenderScaleOfferedResourceReachability(
+			   noNewOffer)
+	           .poisonedMask != 0;
+}
+
+bool Upscaling::AddVRRenderScalePoisonedOfferedResources(
+	const Upscaling::VRRenderScaleCommonTargetOffer& a_offer,
+	uint64_t a_unsafeMask) noexcept
+{
+	std::array<winrt::com_ptr<IUnknown>,
+		Upscaling::kVRRenderScaleCommonTargetOfferCapacity>
+		stagedResources{};
+	std::array<std::uintptr_t,
+		Upscaling::kVRRenderScaleCommonTargetOfferCapacity>
+		stagedIdentities{};
+	uint32_t stagedCount = 0;
+	for (uint32_t offerIndex = 0;
+		offerIndex < a_offer.resourceCount;
+		++offerIndex) {
+		if ((a_unsafeMask & (1ull << offerIndex)) == 0)
+			continue;
+		const std::uintptr_t identity = a_offer.identities[offerIndex];
+		bool alreadyTracked = false;
+		for (uint32_t poisonIndex = 0;
+			poisonIndex < vrRenderScalePoisonedOfferedResourceCount;
+			++poisonIndex) {
+			if (GetCOMIdentityAddress(
+					vrRenderScalePoisonedOfferedResources[poisonIndex].get()) ==
+				identity) {
+				alreadyTracked = true;
+				break;
+			}
+		}
+		if (alreadyTracked)
+			continue;
+		bool alreadyStaged = false;
+		for (uint32_t stagedIndex = 0;
+			stagedIndex < stagedCount;
+			++stagedIndex) {
+			if (stagedIdentities[stagedIndex] == identity) {
+				alreadyStaged = true;
+				break;
+			}
+		}
+		if (alreadyStaged)
+			continue;
+		if (vrRenderScalePoisonedOfferedResourceCount >=
+				Upscaling::kVRRenderScaleCommonTargetOfferCapacity ||
+			stagedCount >=
+				Upscaling::kVRRenderScaleCommonTargetOfferCapacity -
+					vrRenderScalePoisonedOfferedResourceCount) {
+			return false;
+		}
+
+		if (!a_offer.resources[offerIndex] ||
+			FAILED(a_offer.resources[offerIndex]->QueryInterface(
+				stagedResources[stagedCount].put())) ||
+			!stagedResources[stagedCount]) {
+			return false;
+		}
+		stagedIdentities[stagedCount] = identity;
+		++stagedCount;
+	}
+
+	// Commit only after capacity and every identity reference are proven. A
+	// failed batch must never leave an unsafe resource partially tracked.
+	for (uint32_t stagedIndex = 0;
+		stagedIndex < stagedCount;
+		++stagedIndex) {
+		vrRenderScalePoisonedOfferedResources[vrRenderScalePoisonedOfferedResourceCount] =
+			std::move(stagedResources[stagedIndex]);
+		++vrRenderScalePoisonedOfferedResourceCount;
+	}
+	return true;
+}
+
+void Upscaling::TransferVRRenderScalePoisonedOfferedResourcesToRetirement(
+	VREngineTargetGenerationDelta& a_delta) noexcept
+{
+	for (uint32_t index = 0;
+		index < vrRenderScalePoisonedOfferedResourceCount;
+		++index) {
+		if (vrRenderScalePoisonedOfferedResources[index]) {
+			a_delta.resources.emplace_back(
+				std::move(vrRenderScalePoisonedOfferedResources[index]));
+			if (a_delta.poisonReferenceCount !=
+				std::numeric_limits<uint32_t>::max()) {
+				++a_delta.poisonReferenceCount;
+			}
+		}
+	}
+	vrRenderScalePoisonedOfferedResourceCount = 0;
+}
+
+void Upscaling::InvalidateVREngineTargetOwnershipProvenance() noexcept
+{
+	std::fill(
+		vrEngineTargetOwnedOutputProvenance.begin(),
+		vrEngineTargetOwnedOutputProvenance.end(),
+		Upscaling::VREngineTargetSlotProvenance{});
+	vrEngineTargetProvenanceRenderer = nullptr;
+	vrEngineTargetProvenanceDevice = nullptr;
+}
+
+VREngineTargetGenerationSnapshot Upscaling::CaptureVREngineTargetGeneration()
+{
+	VREngineTargetGenerationSnapshot snapshot{};
+	snapshot.supported = IsVREngineTargetRetirementAvailable();
+	if (!snapshot.supported || !globals::game::renderer || !globals::d3d::device)
+		return snapshot;
+
+	constexpr uint32_t renderTargetCount =
+		static_cast<uint32_t>(RE::RENDER_TARGETS::kVRTOTAL);
+	constexpr uint32_t depthStencilCount =
+		static_cast<uint32_t>(RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL);
+	constexpr size_t renderTargetPointerCount = static_cast<size_t>(renderTargetCount) * 6u;
+	constexpr size_t depthStencilPointerCount = static_cast<size_t>(depthStencilCount) * 19u;
+	constexpr size_t totalPointerCount = renderTargetPointerCount + depthStencilPointerCount;
+	static_assert(totalPointerCount <= std::numeric_limits<uint32_t>::max());
+	snapshot.slots.reserve(totalPointerCount);
+
+	auto* renderer = globals::game::renderer;
+	auto* device = globals::d3d::device;
+	const bool provenanceIdentityChanged =
+		vrEngineTargetProvenanceRenderer != renderer ||
+		vrEngineTargetProvenanceDevice != device;
+	if (vrEngineTargetOwnedOutputProvenance.size() != totalPointerCount) {
+		vrEngineTargetOwnedOutputProvenance.assign(
+			totalPointerCount,
+			Upscaling::VREngineTargetSlotProvenance{});
+	} else if (provenanceIdentityChanged) {
+		InvalidateVREngineTargetOwnershipProvenance();
+	}
+	vrEngineTargetProvenanceRenderer = renderer;
+	vrEngineTargetProvenanceDevice = device;
+	snapshot.renderer = renderer;
+	snapshot.device = device;
+
+	uint32_t provenanceIndex = 0;
+	auto capture = [&](auto*& a_pointer) {
+		auto& provenance =
+			vrEngineTargetOwnedOutputProvenance[provenanceIndex];
+		CaptureVREngineOutputSlot(
+			snapshot,
+			a_pointer,
+			provenance,
+			provenanceIndex);
+		++provenanceIndex;
+	};
+	auto& renderTargets = renderer->GetRuntimeData().renderTargets;
+	for (uint32_t index = 0; index < renderTargetCount; ++index) {
+		auto& target = renderTargets[index];
+		capture(target.texture);
+		capture(target.textureCopy);
+		capture(target.RTV);
+		capture(target.SRV);
+		capture(target.SRVCopy);
+		capture(target.UAV);
+	}
+
+	auto& depthStencils = renderer->GetDepthStencilData().depthStencils;
+	for (uint32_t index = 0; index < depthStencilCount; ++index) {
+		auto& target = depthStencils[index];
+		capture(target.texture);
+		for (auto*& view : target.views)
+			capture(view);
+		for (auto*& view : target.readOnlyViews)
+			capture(view);
+		capture(target.depthSRV);
+		capture(target.stencilSRV);
+	}
+
+	// Cubemap and Texture3D targets remain intentionally excluded. The
+	// analysed render/depth creators establish no ownership contract for
+	// those families, even when the parent recreate routine touches them.
+
+	if (provenanceIndex != totalPointerCount) {
+		InvalidateVREngineTargetOwnershipProvenance();
+		return snapshot;
+	}
+	snapshot.valid = true;
+	return snapshot;
+}
+
+void Upscaling::NeutralizeReleasedDeferredTargetSnapshots(
+	VREngineTargetGenerationSnapshot& a_snapshot) noexcept
+{
+	if (!a_snapshot.valid)
+		return;
+	constexpr std::array deferredTargets{
+		static_cast<uint32_t>(ALBEDO),
+		static_cast<uint32_t>(SPECULAR),
+		static_cast<uint32_t>(REFLECTANCE),
+		static_cast<uint32_t>(NORMALROUGHNESS),
+		static_cast<uint32_t>(MASKS),
+		static_cast<uint32_t>(MASKS2),
+		static_cast<uint32_t>(RE::RENDER_TARGETS::kWATER_1),
+		static_cast<uint32_t>(RE::RENDER_TARGETS::kWATER_2),
+	};
+	// Deferred::ReleaseRenderTargets releases exactly texture, RTV, SRV, and
+	// UAV for these slots. Do not retain their raw pre-release pointers as a
+	// rollback owner; the native creator may legitimately leave one null.
+	constexpr std::array<uint32_t, 4> releasedOffsets{ 0u, 2u, 3u, 5u };
+	for (const uint32_t targetIndex : deferredTargets) {
+		for (const uint32_t offset : releasedOffsets) {
+			const size_t slotIndex =
+				static_cast<size_t>(targetIndex) * 6u + offset;
+			if (slotIndex >= a_snapshot.slots.size())
+				continue;
+			auto& slot = a_snapshot.slots[slotIndex];
+			slot.previous = nullptr;
+			slot.provenReference = nullptr;
+			if (slot.provenanceIndex <
+				vrEngineTargetOwnedOutputProvenance.size()) {
+				vrEngineTargetOwnedOutputProvenance[slot.provenanceIndex] = {};
+			}
+		}
+	}
+
+	a_snapshot.capturedPointerCount = 0;
+	a_snapshot.aliasedPointerCount = 0;
+	a_snapshot.provenPointerCount = 0;
+	for (size_t index = 0; index < a_snapshot.slots.size(); ++index) {
+		const auto& slot = a_snapshot.slots[index];
+		if (slot.previous) {
+			++a_snapshot.capturedPointerCount;
+			for (size_t prior = 0; prior < index; ++prior) {
+				if (a_snapshot.slots[prior].previous == slot.previous) {
+					++a_snapshot.aliasedPointerCount;
+					break;
+				}
+			}
+		}
+		if (slot.provenReference)
+			++a_snapshot.provenPointerCount;
+	}
+}
+
+bool Upscaling::ReconcileVREngineTargetGeneration(
+	const VREngineTargetGenerationSnapshot& a_snapshot,
+	VREngineTargetGenerationDelta& a_delta) noexcept
+{
+	if (!a_snapshot.valid ||
+		a_snapshot.renderer != globals::game::renderer ||
+		a_snapshot.device != globals::d3d::device ||
+		vrEngineTargetOwnedOutputProvenance.size() != a_snapshot.slots.size() ||
+		!a_delta.resources.empty() ||
+		a_delta.resources.capacity() < a_snapshot.provenPointerCount) {
+		InvalidateVREngineTargetOwnershipProvenance();
+		a_delta.provenPointerCount = 0;
+		return false;
+	}
+
+	for (size_t index = 0; index < a_snapshot.slots.size(); ++index) {
+		const auto& slot = a_snapshot.slots[index];
+		if (!slot.address ||
+			!slot.read ||
+			!slot.write ||
+			slot.provenanceIndex != static_cast<uint32_t>(index)) {
+			InvalidateVREngineTargetOwnershipProvenance();
+			a_delta.provenPointerCount = 0;
+			return false;
+		}
+	}
+
+	for (const auto& slot : a_snapshot.slots) {
+		void* current = slot.read(slot.address);
+		auto& provenance =
+			vrEngineTargetOwnedOutputProvenance[slot.provenanceIndex];
+		if (current == slot.previous)
+			continue;
+
+		if (!current && slot.previous) {
+			slot.write(slot.address, slot.previous);
+			provenance.address = slot.address;
+			provenance.pointer = slot.provenReference ? slot.previous : nullptr;
+			if (a_delta.restoredPointerCount != std::numeric_limits<uint32_t>::max())
+				++a_delta.restoredPointerCount;
+			continue;
+		}
+
+		if (slot.previous) {
+			if (slot.provenReference) {
+				// Capacity was reserved before recreation, so transferring
+				// this proven old reference cannot allocate here.
+				a_delta.resources.emplace_back();
+				a_delta.resources.back().attach(slot.provenReference);
+				if (a_delta.replacedPointerCount != std::numeric_limits<uint32_t>::max())
+					++a_delta.replacedPointerCount;
+			} else if (a_delta.retainedUnprovenPointerCount != std::numeric_limits<uint32_t>::max()) {
+				// Preserve vanilla leak behavior when the old pointer was not
+				// observed as a native output for this exact slot.
+				++a_delta.retainedUnprovenPointerCount;
+			}
+		}
+
+		// No code runs between the native creator and this checkpoint.
+		// A changed non-null value is therefore a proven native output for
+		// this exact slot and may be reclaimed on a later replacement.
+		provenance.address = slot.address;
+		provenance.pointer = current;
+	}
+	return true;
+}
+
+void Upscaling::CaptureVREngineTargetGenerationPreparation(void* a_context)
+{
+	auto* context =
+		static_cast<VREngineTargetRecreateCheckpointContext*>(
+			a_context);
+	if (!context ||
+		!context->upscaling ||
+		!context->snapshot ||
+		!context->delta) {
+		return;
+	}
+
+	// The queue is owned by Apply and the target table by the Hook. Hold the
+	// LoadingMenu edge and serial through native creation plus CSX setup so a
+	// new menu generation cannot begin after admission but before mutation.
+	context->loadingGateLock = std::unique_lock<std::mutex>(
+		g_vrLoadingMenuGateReconciliationMutex);
+	context->loadingSerialLock = std::unique_lock<std::mutex>(
+		g_vrLoadingTransitionSerialMutex);
+	context->loadingSerialReadOwner.emplace(context->loadingSerialLock);
+	if (g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
+		IsLoadingMenuContextActive()) {
+		throw std::runtime_error(
+			"LoadingMenu ownership changed before VR render-target recreation");
+	}
+	if (context->recoveryEpoch != 0) {
+		const uint64_t currentLoadingSerial =
+			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+		if (!context->upscaling->OwnsVRRecreationCheckpoint(context->recoveryEpoch, context->transitionEpoch, currentLoadingSerial)) {
+			throw std::runtime_error(
+				"Post-load recovery ownership changed before VR render-target recreation");
+		}
+	}
+
+	// Capture and reserve all bookkeeping before publishing the irreversible
+	// boundary. A bookkeeping allocation failure must not create a false
+	// post-mutation recovery chain.
+	*context->snapshot =
+		context->upscaling->CaptureVREngineTargetGeneration();
+	if (context->releaseDeferredTargetsForRelief) {
+		context->upscaling->NeutralizeReleasedDeferredTargetSnapshots(
+			*context->snapshot);
+	}
+	*context->delta =
+		PrepareVREngineTargetGenerationDelta(
+			*context->snapshot);
+	context->captured = true;
+}
+
+bool Upscaling::ReconcileVREngineTargetGenerationCheckpoint(
+	void* a_context,
+	bool a_reclaimAll) noexcept
+{
+	auto* context = static_cast<VREngineTargetRecreateCheckpointContext*>(a_context);
+	if (!context)
+		return false;
+
+	if (context->reached)
+		return context->resourcesSafeForRecoverySetup;
+	context->reached = true;
+	if (!context->captured ||
+		!context->upscaling ||
+		!context->snapshot ||
+		!context->delta) {
+		return false;
+	}
+	context->reconciled = context->upscaling->ReconcileVREngineTargetGeneration(
+		*context->snapshot,
+		*context->delta);
+	const auto reachability =
+		context->upscaling->FindVRRenderScaleOfferedResourceReachability(
+			context->offer);
+	const uint64_t allOfferedMask =
+		!context->offer.Succeeded() ?
+			0u :
+		context->offer.resourceCount >= 64u ?
+			std::numeric_limits<uint64_t>::max() :
+			((1ull << context->offer.resourceCount) - 1ull);
+	context->reclaim = ReclaimVRRenderScaleCommonTargetResources(
+		context->offer,
+		context->reconciled && !a_reclaimAll ?
+			reachability.offeredMask :
+			allOfferedMask);
+	const bool poisonTracked =
+		context->reclaim.unsafeMask == 0 ||
+		context->upscaling->AddVRRenderScalePoisonedOfferedResources(
+			context->offer,
+			context->reclaim.unsafeMask);
+	context->poisonTrackingFailed =
+		context->reclaim.unsafeMask != 0 && !poisonTracked;
+	context->resourcesSafeForRecoverySetup =
+		!a_reclaimAll &&
+		context->reconciled &&
+		context->reclaim.Safe() &&
+		poisonTracked &&
+		reachability.poisonedMask == 0;
+	context->generationComplete =
+		context->resourcesSafeForRecoverySetup &&
+		context->delta->restoredPointerCount == 0;
+	if (context->resourcesSafeForRecoverySetup) {
+		context->upscaling->TransferVRRenderScalePoisonedOfferedResourcesToRetirement(
+			*context->delta);
+	}
+	return context->resourcesSafeForRecoverySetup;
 }
 
 bool Upscaling::OwnsVRRecreationCheckpoint(uint64_t recoveryEpoch, uint64_t transitionEpoch, uint64_t loadingSerial) const

@@ -1461,7 +1461,7 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 			std::memory_order_release);
 	}
 	const bool livePoisonedOfferedResource =
-		HasLiveVRRenderScalePoisonedOfferedResources(*this);
+		HasLiveVRRenderScalePoisonedOfferedResources();
 	if (livePoisonedOfferedResource) {
 		// A discarded/decommitted identity must be replaced by the next physical
 		// generation. Dimension or controller equality is not reuse evidence for
@@ -5285,7 +5285,7 @@ bool Upscaling::ApplyPendingPerfModeRenderTargetRecreate(const char* a_caller)
 				// Unless the post-create checkpoint reconciled completely, none
 				// of those mutations has sufficiently precise provenance.
 				if (!engineTargetCheckpoint.reconciled)
-					InvalidateVREngineTargetOwnershipProvenance(*this);
+					InvalidateVREngineTargetOwnershipProvenance();
 				queueEngineTargetRetirement();
 				throw;
 			}

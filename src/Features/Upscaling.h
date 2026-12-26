@@ -65,6 +65,13 @@
 #	include "Upscaling/VRRenderScaleRetryTelemetry.h"
 #endif
 
+namespace UpscalingDetail
+{
+	struct VREngineTargetGenerationSnapshot;
+	struct VREngineTargetGenerationDelta;
+	struct VRRenderScaleOfferedResourceReachability;
+}
+
 namespace NeuralRendering
 {
 	class FramebufferTransaction;
@@ -2871,7 +2878,6 @@ private:
 	};
 	std::optional<RetiredVREngineTargetGeneration> retiredVREngineTargetGeneration;
 
-public:
 	// Reclaimed resources whose contents DXGI discarded remain poisoned until a
 	// later native checkpoint proves their identities left every live table slot.
 	std::array<winrt::com_ptr<IUnknown>,
@@ -2879,7 +2885,6 @@ public:
 		vrRenderScalePoisonedOfferedResources{};
 	uint32_t vrRenderScalePoisonedOfferedResourceCount = 0;
 
-private:
 	winrt::com_ptr<ID3D11Query> vrEngineTargetRetirementFence;
 	uint32_t vrEngineTargetRetirementFenceFailures = 0;
 	std::atomic_bool vrEngineTargetRetirementCapacityLogged{ false };
@@ -2890,11 +2895,12 @@ public:
 		void* address = nullptr;
 		void* pointer = nullptr;
 	};
+
+private:
 	std::vector<VREngineTargetSlotProvenance> vrEngineTargetOwnedOutputProvenance;
 	void* vrEngineTargetProvenanceRenderer = nullptr;
 	ID3D11Device* vrEngineTargetProvenanceDevice = nullptr;
 
-private:
 	uint32_t vrRenderScaleMemoryLastSampleFrame = 0;
 	std::atomic_bool vrRenderScaleMemorySnapshotValid{ false };
 	winrt::com_ptr<ID3D11Query> vrRenderScaleMemoryTrimFence;
@@ -3535,7 +3541,6 @@ public:
 	[[nodiscard]] bool HasVRNativeRestoreGuardEpoch() const noexcept { return vrNativeRestorePresentationGuardEpoch.load(std::memory_order_acquire) != 0; }
 	[[nodiscard]] bool IsPostLoadRelatchQueued() const noexcept { return pendingPerfModeRenderTargetRecreatePostLoadSettle.load(std::memory_order_acquire); }
 	[[nodiscard]] VRRenderScaleTransitionState ReadVRRenderScaleState() const noexcept { return vrRenderScaleTransitionState.load(std::memory_order_acquire); }
-	[[nodiscard]] bool OwnsVRRecreationCheckpoint(uint64_t recoveryEpoch, uint64_t transitionEpoch, uint64_t loadingSerial) const;
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	struct PhysicalRecoveryStatus
@@ -3553,6 +3558,28 @@ public:
 #endif
 
 private:
+	VRRenderScaleCommonTargetOffer OfferVRRenderScaleCommonTargetResources() const;
+	UpscalingDetail::VRRenderScaleOfferedResourceReachability FindVRRenderScaleOfferedResourceReachability(
+		const VRRenderScaleCommonTargetOffer& a_offer) const noexcept;
+	bool HasLiveVRRenderScalePoisonedOfferedResources() const noexcept;
+	bool AddVRRenderScalePoisonedOfferedResources(
+		const VRRenderScaleCommonTargetOffer& a_offer,
+		uint64_t a_unsafeMask) noexcept;
+	void TransferVRRenderScalePoisonedOfferedResourcesToRetirement(
+		UpscalingDetail::VREngineTargetGenerationDelta& a_delta) noexcept;
+	void InvalidateVREngineTargetOwnershipProvenance() noexcept;
+	UpscalingDetail::VREngineTargetGenerationSnapshot CaptureVREngineTargetGeneration();
+	void NeutralizeReleasedDeferredTargetSnapshots(
+		UpscalingDetail::VREngineTargetGenerationSnapshot& a_snapshot) noexcept;
+	bool ReconcileVREngineTargetGeneration(
+		const UpscalingDetail::VREngineTargetGenerationSnapshot& a_snapshot,
+		UpscalingDetail::VREngineTargetGenerationDelta& a_delta) noexcept;
+	static void CaptureVREngineTargetGenerationPreparation(void* a_context);
+	static bool ReconcileVREngineTargetGenerationCheckpoint(
+		void* a_context,
+		bool a_reclaimAll) noexcept;
+	[[nodiscard]] bool OwnsVRRecreationCheckpoint(uint64_t recoveryEpoch, uint64_t transitionEpoch, uint64_t loadingSerial) const;
+
 	// Requests are published under the request mutex. Physical mutation holds queue authority,
 	// and controller snapshots are published under the controller mutex.
 	mutable std::mutex pendingVRRenderScaleRequestMutex;

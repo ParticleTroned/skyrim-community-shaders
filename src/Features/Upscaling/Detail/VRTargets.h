@@ -168,18 +168,7 @@ namespace UpscalingDetail
 		}
 	};
 
-	bool HasLiveVRRenderScalePoisonedOfferedResources(
-		const Upscaling& a_upscaling) noexcept;
-
-	void InvalidateVREngineTargetOwnershipProvenance(Upscaling& a_upscaling) noexcept;
-
-	void CaptureVREngineTargetGenerationPreparation(void* a_context);
-
 	void MarkVREngineTargetGenerationMutationEntered(void* a_context);
-
-	bool ReconcileVREngineTargetGenerationCheckpoint(
-		void* a_context,
-		bool a_reclaimAll) noexcept;
 
 	bool VRRenderScaleRelatchSignatureEquals(
 		const Upscaling::VRRenderScaleRelatchSignature& a_lhs,

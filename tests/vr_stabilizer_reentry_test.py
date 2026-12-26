@@ -55,7 +55,7 @@ def build_fixture(source: str) -> str:
         ("VRRenderScalePolicy.cpp", "bool Upscaling::TryGetPerfModeOpenVRRenderTargetSize(")))
     preparation = definition(host("Detail/VRTargets.h"), "struct VREngineTargetRecreateCheckpointContext") + ";\n"
     preparation += definition(host("VRRenderScaleResources.cpp"), "bool Upscaling::OwnsVRRecreationCheckpoint(")
-    preparation += definition(host("VRRenderScaleResources.cpp"), "void CaptureVREngineTargetGenerationPreparation(")
+    preparation += definition(host("VRRenderScaleResources.cpp"), "void Upscaling::CaptureVREngineTargetGenerationPreparation(")
     recovery = definition(host("VRRenderScaleRecovery.cpp"), "void Upscaling::PrepareVRRenderScalePostLoadRecovery(")
     recovery += definition(host("VRRenderScaleRecovery.cpp"), "bool Upscaling::TryResumeVRRenderScalePresentationLocked(")
     recovery += definition(host("VRVendorLifecycle.cpp"), "bool Upscaling::TryRetainFSRForCompletedSaveLoad(")
@@ -159,7 +159,11 @@ bool SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride) {
     dynamicResolutionDisabled = true;
     return true;
 }
+struct VREngineTargetGenerationSnapshot;
 struct Upscaling {
+    VREngineTargetGenerationSnapshot CaptureVREngineTargetGeneration();
+    void NeutralizeReleasedDeferredTargetSnapshots(VREngineTargetGenerationSnapshot&);
+    static void CaptureVREngineTargetGenerationPreparation(void*);
     enum class UpscaleMethod { kNONE, kDLSS, kFSR };
     enum class VRRenderScaleMemoryTrimReason { None, PostLoad };
     enum class VRRenderScaleTransitionState { Active, Stabilizing };
@@ -305,11 +309,11 @@ namespace globals::features { Upscaling upscaling; }
 struct VREngineTargetGenerationSnapshot {};
 struct VREngineTargetGenerationDelta {};
 struct VRRenderScaleCommonTargetReclaimResult {};
-VREngineTargetGenerationSnapshot CaptureVREngineTargetGeneration(Upscaling&) {
+VREngineTargetGenerationSnapshot Upscaling::CaptureVREngineTargetGeneration() {
     if (throwDuringPreparation) throw std::runtime_error("snapshot failed");
     return {};
 }
-void NeutralizeReleasedDeferredTargetSnapshots(VREngineTargetGenerationSnapshot&, Upscaling&) {}
+void Upscaling::NeutralizeReleasedDeferredTargetSnapshots(VREngineTargetGenerationSnapshot&) {}
 VREngineTargetGenerationDelta PrepareVREngineTargetGenerationDelta(const VREngineTargetGenerationSnapshot&) { return {}; }
 constexpr uint32_t kVRRenderScaleMemoryReliefFrames = 60;
 bool HasPendingVRVendorRuntimeReset(const Upscaling&, Upscaling::UpscaleMethod) { return false; }
@@ -399,7 +403,7 @@ void CheckRecreationCallbacks() {
         VREngineTargetGenerationDelta delta;
         VREngineTargetRecreateCheckpointContext context{
             .upscaling=&u, .snapshot=&snapshot, .delta=&delta, .transitionEpoch=4, .recoveryEpoch=3};
-        CaptureVREngineTargetGenerationPreparation(&context);
+        Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
         Require(context.captured && context.loadingSerialLock.owns_lock() && context.loadingGateLock.owns_lock(),
             "Recreation did not retain load ownership");
         NativeRenderSizeCallback();
@@ -417,7 +421,7 @@ void CheckReadinessOwnership() {
     VREngineTargetGenerationSnapshot snapshot;
     VREngineTargetGenerationDelta delta;
     VREngineTargetRecreateCheckpointContext context{.upscaling=&u, .snapshot=&snapshot, .delta=&delta};
-    CaptureVREngineTargetGenerationPreparation(&context);
+    Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
     g_vrStabilizerSyncCompletion.reset();
     Require(HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(u), "Borrowed ownership skipped unresolved sync");
     u.pendingVRFpsStabilizerSyncFrame = 100;
@@ -467,7 +471,7 @@ void CheckExceptionCleanup() {
             context.recoveryEpoch = failure == 3 ? 9 : 0;
             physicalMenuOpen = failure == 0;
             throwDuringPreparation = failure == 1;
-            CaptureVREngineTargetGenerationPreparation(&context);
+            Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
             NativeRenderSizeCallback();
             throw std::runtime_error("native creator failed");
         } catch (const std::runtime_error& error) {
@@ -513,7 +517,7 @@ void CheckThreadIsolation() {
     VREngineTargetGenerationSnapshot snapshot;
     VREngineTargetGenerationDelta delta;
     VREngineTargetRecreateCheckpointContext context{.upscaling=&u, .snapshot=&snapshot, .delta=&delta};
-    CaptureVREngineTargetGenerationPreparation(&context);
+    Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
     std::promise<void> started;
     auto startedFuture = started.get_future();
     auto other = std::async(std::launch::async, [&] {
@@ -664,7 +668,7 @@ void CheckRenderDocRecovery() {
             VREngineTargetGenerationDelta delta;
             VREngineTargetRecreateCheckpointContext context{
                 .upscaling=&u, .snapshot=&snapshot, .delta=&delta, .transitionEpoch=4, .recoveryEpoch=3};
-            CaptureVREngineTargetGenerationPreparation(&context);
+            Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
             NativeRenderSizeCallback(allowed);
             context.ReleaseLoadingBoundaryOwnership();
         } else if (route == 1) {

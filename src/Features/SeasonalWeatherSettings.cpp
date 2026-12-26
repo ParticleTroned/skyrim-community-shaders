@@ -233,7 +233,7 @@ void SeasonalWeather::DrawSettingsEnabledControl()
 
 void SeasonalWeather::SetPerformanceCostMeasurementEnabled(bool value)
 {
-	if (value && (!available.load() || faulted.load()))
+	if (value && GetPresetConflictReason())
 		return;
 	std::lock_guard lock(mutex);
 	settings.Enabled = value;
@@ -242,7 +242,7 @@ void SeasonalWeather::SetPerformanceCostMeasurementEnabled(bool value)
 
 const char* SeasonalWeather::GetPerformanceToggleBlockReason() const
 {
-	return !enabled.load() && (!available.load() || faulted.load()) ? "Seasonal Weathers is unavailable; check its feature page for the installation or runtime issue." : nullptr;
+	return enabled.load() ? nullptr : GetPresetConflictReason();
 }
 
 void SeasonalWeather::DrawSettings()

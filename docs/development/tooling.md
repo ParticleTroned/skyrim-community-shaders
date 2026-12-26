@@ -456,6 +456,20 @@ transactions report restoration errors. Choice status covers
 switches, upscaling and named presets; it does not assert equality of every
 custom setting.
 
+For session conflicts, `import_profile` reports explicit choices and
+settings in `unavailableFeatures`. `apply_profile` reports skipped targets
+once in `skippedUnavailableFeatures`. Automatic startup and profile matching
+respect the same availability checks. Included Features shows conflicting
+controls as read-only. Recapturing MyPerformance retains saved preferences
+for those controls. Examples include Texture Streaming with SPS and Terrain
+Tessellation with Smooth Terrain. SPS leaves the other Light Limit Fix
+controls available. Its native shadow-culling settings remain local.
+
+Visuals profiles validate conflicting features against their factory
+schemas so a known plugin conflict can suspend a feature without blocking
+the rest of the profile. Missing required features and invalid settings
+still undergo the usual compatibility checks.
+
 A visual pack may contain only `csx.featureSwitches`; omitted features keep
 their current switches. Particle-light appearance and placed-light scope,
 and the LOD water-reflection switch, travel with visual settings. Explicit

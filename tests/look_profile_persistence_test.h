@@ -61,6 +61,7 @@ struct Feature
 {
 	Json settings = { { "EnableSkylighting", true }, { "ProbeGridQuality", 2 }, { "MinDiffuseVisibility", .3f }, { "MinSpecularVisibility", .4f } };
 	bool loaded = true, throwNext = false, restoreVisualOnEnable = false, toggleSupported = true;
+	const char* conflict = nullptr;
 	unsigned loads = 0;
 	Json transient = Json::object();
 	std::function<void(Json&)> normalizeSettings;
@@ -68,6 +69,7 @@ struct Feature
 	std::string GetShortName() const { return shortName; }
 	std::string GetName() const { return name; }
 	bool SupportsPerformanceProfileToggle() const { return toggleSupported; }
+	const char* GetPresetConflictReason() const { return conflict; }
 	bool IsPerformanceToggleEnabled() const { return settings.at(settings.contains("EnableSkylighting") ? "EnableSkylighting" : "enabled").get<bool>(); }
 	void SetPerformanceToggleEnabled(bool enabled)
 	{
@@ -380,6 +382,70 @@ void TestInheritedModlistFeatureSave(const std::filesystem::path& root)
 		"First feature save under interface-only defaults includes its scene edits and empty inherited selection");
 	feature->settings = originalSettings;
 	Feature::additional.clear();
+	Util::PathHelpers::testRoot = originalRoot;
+	SceneSettingsManager::GetSingleton()->state = originalScenes;
+}
+
+void TestConflictingVisualFeatures(const std::filesystem::path& root)
+{
+	auto* sky = Feature::GetFeatureList().front();
+	const auto original = sky->settings;
+	const auto originalRoot = Util::PathHelpers::testRoot;
+	const auto originalScenes = SceneSettingsManager::GetSingleton()->state;
+	const auto originalFeatures = Feature::additional;
+	Util::PathHelpers::testRoot = root / "VisualConflicts";
+	Feature terrain, helper;
+	terrain.name = "Terrain Tessellation";
+	terrain.shortName = "TerrainTessellation";
+	terrain.settings = { { "enabled", false }, { "Strength", .25 } };
+	helper.name = "Terrain Helper";
+	helper.shortName = "TerrainHelper";
+	helper.settings = { { "enabled", false } };
+	Feature::additional = { &terrain, &helper };
+	const auto source = root / "TerrainSettingsUser.json";
+	Save(source, { { terrain.name, { { "Enabled", true }, { "Strength", .75 } } },
+					 { helper.name, { { "EnableTerrainHelper", true } } }, { sky->name, { { "MinDiffuseVisibility", .65 } } } });
+	LookProfiles profiles;
+	profiles.CaptureFactorySettings();
+	terrain.loaded = helper.toggleSupported = false;
+	terrain.conflict = "SmoothTerrain.dll";
+	helper.conflict = "Missing companion";
+	profiles.Load(Json::object(), Json::object());
+	std::string error;
+	const bool imported = profiles.ImportModlist(source, "Terrain", error, true, false);
+	Require(imported, error);
+	Require(sky->settings["MinDiffuseVisibility"] == .65 && !terrain.loads && !helper.loads &&
+				!terrain.IsPerformanceToggleEnabled() && !helper.IsPerformanceToggleEnabled() && profiles.VisualFeatureOverrides().empty(),
+		"Visuals import skips unavailable controls and still applies other appearance settings");
+	Json saved = Json::object();
+	const bool prepared = profiles.PrepareSave(saved, error);
+	Require(prepared, error);
+	profiles.Load(Json::object(), saved);
+	Require(profiles.GetLoadError().empty() && profiles.ActiveId() == "Terrain" && profiles.Restore(error) &&
+				!terrain.loads && !helper.loads && !helper.IsPerformanceToggleEnabled(),
+		"the installed pack must also reload and restore under the same conflicts");
+	auto edited = saved;
+	auto& personal = edited["Presets"]["csxProfiles"]["Terrain"];
+	personal["featureSwitches"][terrain.shortName] = false;
+	personal["edits"][terrain.shortName]["Strength"] = .5;
+	profiles.Load(Json::object(), edited);
+	Require(profiles.GetLoadError().empty() && profiles.PrepareSave(edited, error) && !terrain.loads &&
+				edited["Presets"]["csxProfiles"]["Terrain"]["featureSwitches"][terrain.shortName] == false,
+		"a conflicting feature keeps its personal switch across saves");
+	Require(profiles.Export("SharedTerrain", error), "export must accept validated dormant settings");
+	terrain.conflict = helper.conflict = nullptr;
+	terrain.loaded = helper.toggleSupported = true;
+	Require(profiles.Select("SharedTerrain", error) && !terrain.IsPerformanceToggleEnabled() &&
+				terrain.settings["Strength"] == .5 && helper.IsPerformanceToggleEnabled(),
+		"sharing a profile must preserve the authored settings and personal edits of inactive features");
+	profiles.Load(Json::object(), saved);
+	Require(profiles.GetLoadError().empty() && terrain.IsPerformanceToggleEnabled() &&
+				terrain.settings["Strength"] == .75 && helper.IsPerformanceToggleEnabled(),
+		"validated pack values must survive until the features become available");
+	terrain.loaded = false;
+	Require(!profiles.Restore(error), "a missing required feature without a known conflict must still fail validation");
+	Feature::additional = originalFeatures;
+	sky->settings = original;
 	Util::PathHelpers::testRoot = originalRoot;
 	SceneSettingsManager::GetSingleton()->state = originalScenes;
 }

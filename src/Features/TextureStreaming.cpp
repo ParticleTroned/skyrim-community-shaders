@@ -3024,11 +3024,19 @@ void TextureStreaming::SetPerformanceCostMeasurementEnabled(bool value)
 	Configure(value, maximum);
 }
 
+const char* TextureStreaming::GetPresetConflictReason() const
+{
+	std::scoped_lock lock(state->mutex);
+	return state->externalStreamingConflict ? streamingConflictWarning : nullptr;
+}
+
 const char* TextureStreaming::GetPerformanceToggleBlockReason() const
 {
 	std::scoped_lock lock(state->mutex);
-	return state->externalStreamingConflict || !state->inventoryFailure.empty() || !originHookReady.load() ?
-	           "Texture Streaming is unavailable; check its feature page for the conflict or inventory issue." :
+	if (state->externalStreamingConflict)
+		return streamingConflictWarning;
+	return !state->inventoryFailure.empty() || !originHookReady.load() ?
+	           "Texture Streaming is unavailable; check its feature page for the hook or inventory issue." :
 	           nullptr;
 }
 static void DrawTextureCoverageControls(StreamingTextures::Options& options)

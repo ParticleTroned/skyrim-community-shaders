@@ -130,13 +130,14 @@ struct SeasonalWeather
 	std::atomic_bool available{ true };
 	std::atomic_bool frameworkDetected{ false };
 	std::atomic_uint64_t adjustedSelections{ 0 };
-	std::mutex mutex;
+	mutable std::mutex mutex;
 	SeasonalWeatherConfig::Settings settings;
 	std::unordered_map<std::string, unsigned> configuredForms;
 	Util::FormEditorIDIndex editorIDIndex;
 	std::string installationError;
 	std::string GetDisplayName() const { return "Seasonal Weathers"; }
 	void DataLoaded();
+	const char* GetPresetConflictReason() const;
 	void Apply(const json& patch);
 	void ApplyEditorEdits(const SeasonalWeatherConfig::Settings& original, const SeasonalWeatherConfig::Settings& edited);
 	std::function<Plan()> prepare;
@@ -384,6 +385,12 @@ int main()
 	data.weatherTypes.clear();
 	Require(testAllocation::outstanding == 0);
 	const auto beforeDetection = SeasonalWeatherConfig::Serialize(feature.settings);
+	feature.available = false;
+	feature.faulted = false;
+	Require(!feature.GetPresetConflictReason());
+	feature.installationError = "Selector unavailable";
+	Require(feature.GetPresetConflictReason());
+	feature.installationError.clear();
 	auto* handler = RE::TESDataHandler::GetSingleton();
 	for (int mode = 0; mode < 3; ++mode) {
 		handler->full = mode == 1;
@@ -391,6 +398,9 @@ int main()
 		feature.DataLoaded();
 		Require(feature.frameworkDetected == (mode != 0));
 		Require(feature.available && hookCalls == mode + 1);
+		Require(!feature.GetPresetConflictReason());
 		Require(SeasonalWeatherConfig::Serialize(feature.settings) == beforeDetection);
 	}
+	feature.faulted = true;
+	Require(feature.GetPresetConflictReason());
 }

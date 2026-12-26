@@ -1,6 +1,7 @@
 #include "Features/LightLimitFix/LightAttachPolicy.h"
 #include "Features/LightLimitFix/ShadowCullingPolicy.h"
 #include "Features/TextureStreaming/RestorationPriority.h"
+#include "Menu/PerformanceTuningController.h"
 #include <atomic>
 #include <iostream>
 #include <limits>
@@ -109,6 +110,10 @@ namespace ShadowStartupFixture
 			}
 		}
 	}
+}
+namespace LightLimitFixDetail::ShadowCulling
+{
+	using ShadowStartupFixture::IsAvailable;
 }
 namespace ShadowSnapshotFixture
 {
@@ -289,8 +294,43 @@ void CheckPerformanceControls()
 		bool IsContactShadowsRequested() const { return settings.EnableContactShadows; }
 		void SetContactShadowsEnabled(bool enabled) { settings.EnableContactShadows = enabled; }
 #include "shadow_controls_under_test.h"
+		void RestorePerformanceToggleState(const json& state) { RestorePerformanceCostMeasurementState(state); }
 		void ReplaceSettings(const Settings& replacement) { settings = replacement; }
 	};
+	for (const bool sps : { false, true }) {
+		ShadowStartupFixture::available = !sps;
+		ShadowStartupFixture::conflict = sps;
+		Controls controls;
+		auto& shadows = controls.settings.ShadowCulling;
+		shadows.sun = shadows.actors = shadows.skipFlameEnclosure = false;
+		shadows.carriedLightNearCutoff = true;
+		shadows.sunDistanceMeters = 47;
+		shadows.torchAngularSize = .015;
+		const auto saved = shadows;
+		std::optional<PerformanceTuningController::DisabledConfiguration> history;
+		Require(PerformanceTuningController::SetEnabled(controls, false, history) && !controls.IsPerformanceToggleEnabled() &&
+					(sps ? shadows == saved : !shadows.Active()),
+			"Profile Off must disable available LLF controls while preserving dormant preferences");
+		Require(PerformanceTuningController::SetEnabled(controls, true, history) && controls.IsPerformanceToggleEnabled() && shadows == saved,
+			"Profile On must restore the exact LLF configuration after Off");
+		controls.settings.EnableParticleLights = controls.settings.SkipRedundantLightAttach = false;
+		Require(controls.IsPerformanceToggleEnabled() == !sps && controls.IsPerformanceCostMeasurementEnabled() == !sps,
+			"Only available culling can keep the LLF master switch on");
+		for (const bool enabled : { true, false }) {
+			controls.SetPerformanceToggleEnabled(enabled);
+			Require(controls.IsPerformanceToggleEnabled() == enabled && controls.settings.EnableParticleLights == enabled &&
+						controls.settings.SkipRedundantLightAttach == enabled,
+				"LLF lighting controls must remain editable with and without SPS");
+			Require(sps ? shadows == saved : shadows.Active() == enabled, "The master switch changed inactive shadow controls");
+			controls.SetPerformanceCostMeasurementEnabled(enabled);
+			Require(controls.IsPerformanceCostMeasurementEnabled() == enabled && (sps ? shadows == saved : shadows.Active() == enabled),
+				"Measurements must respect native shadow availability");
+		}
+		controls.RestorePerformanceCostMeasurementState({ { "ShadowCulling", { { "torch", false } } } });
+		Require(sps ? shadows == saved : !shadows.torch, "Restoration must not overwrite SPS-blocked culling preferences");
+	}
+	ShadowStartupFixture::available = true;
+	ShadowStartupFixture::conflict = false;
 	for (const bool enabled : { false, true }) {
 		Controls controls;
 		Require(controls.settings.SkipRedundantLightAttach, "Redundant light update skipping must default on");

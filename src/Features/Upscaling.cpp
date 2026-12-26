@@ -23585,7 +23585,7 @@ bool Upscaling::GetRuntimeFSR4Enabled() const
 	return settings.fsr4RuntimeEnable;
 }
 
-const char* Upscaling::GetUpscalingSelectionBlockReason() const
+const char* Upscaling::GetPresetConflictReason() const
 {
 	if (IsOpenCompositeUpscalingBlocked())
 		return "Upscaling is unavailable with the current OpenComposite runtime.";

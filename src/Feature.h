@@ -167,6 +167,8 @@ public:
 	virtual bool SupportsPerformanceProfileToggle() const { return SupportsPerformanceCostMeasurement(); }
 	/** Non-null shows a read-only Included Features tile using the requested on/off state. */
 	virtual const char* GetPerformanceProfileReadOnlyReason() const { return nullptr; }
+	/** Session conflicts prevent preset changes without invalidating portable settings. */
+	virtual const char* GetPresetConflictReason() const { return conflictMessage.empty() ? nullptr : conflictMessage.c_str(); }
 	/** Returns the requested on/off state, including features inactive in the current scene. */
 	virtual bool IsPerformanceToggleEnabled() const { return IsPerformanceCostMeasurementEnabled(); }
 	/** Applies the persistent runtime control used by the compact tuning overview. */

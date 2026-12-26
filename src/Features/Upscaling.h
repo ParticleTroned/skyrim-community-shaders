@@ -2603,7 +2603,7 @@ public:
 	virtual void DrawPerformanceSettings(bool a_advanced) override;
 	virtual json CapturePerformanceSettingsState() const override;
 	/** Runtime compatibility reason shared by the menu and Performance presets. */
-	const char* GetUpscalingSelectionBlockReason() const;
+	const char* GetPresetConflictReason() const override;
 	virtual bool SupportsPerformanceCostMeasurement() const override;
 	virtual bool IsPerformanceCostMeasurementEnabled() const override;
 	virtual bool UsesTotalPerformanceCostMeasurement() const override { return true; }

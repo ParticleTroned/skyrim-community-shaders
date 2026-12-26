@@ -79,6 +79,7 @@ namespace Presets
 		static std::filesystem::path RootPath();
 
 	private:
+		static bool HasVisualConflict(const Feature& feature, std::string_view name);
 		Json Capture() const;
 		Json Schemas() const;
 		bool Apply(const Json& candidate, std::string& error);

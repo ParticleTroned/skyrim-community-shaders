@@ -12,6 +12,8 @@ namespace LightLimitFixDetail::ShadowCulling
 {
 	/** Install sun-shadow collection filtering after all plugins load, unless SPS owns it. */
 	void Install();
+	/** True only while CSX owns a working native shadow-culling hook. */
+	[[nodiscard]] bool IsAvailable() noexcept;
 	/** Check once per native sun render so disabled small-part culling leaves sun draws on the unscoped fast path. */
 	bool NeedsSunDrawScope();
 	/** Evaluate the opt-in cutoff once per retained native point-light render. */

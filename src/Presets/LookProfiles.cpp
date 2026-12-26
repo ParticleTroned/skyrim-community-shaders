@@ -172,13 +172,19 @@ namespace Presets
 		}
 	}
 
+	bool LookProfiles::HasVisualConflict(const Feature& feature, std::string_view name)
+	{
+		// NR validates optional settings independently. Upscaling appearance is independent of its method.
+		return name != "NeuralRendering" && name != "Upscaling" && feature.GetPresetConflictReason();
+	}
+
 	Json LookProfiles::Capture() const
 	{
 		Json values = { { "Advanced", CoreAppearance() } };
 		for (auto* feature : Feature::GetFeatureList()) {
-			if (!feature->loaded || !HasProfileSettings(feature->GetShortName()) || !HasVisualRuntime(feature->GetShortName()))
-				continue;
 			const auto name = feature->GetShortName();
+			if (!feature->loaded || !HasProfileSettings(name) || !HasVisualRuntime(name) || HasVisualConflict(*feature, name))
+				continue;
 			if (name == "Upscaling") {
 				values[name] = CaptureUpscalingAppearance(globals::features::upscaling.settings);
 				continue;
@@ -195,9 +201,14 @@ namespace Presets
 	{
 		auto schemas = Capture();
 		for (auto& [feature, values] : schemas.items()) values = CompleteSettingsSchema(feature, std::move(values));
-		for (auto* feature : Feature::GetFeatureList())
-			if (feature->loaded && !HasProfileSettings(feature->GetShortName()))
-				schemas[feature->GetShortName()] = Json::object();
+		for (auto* feature : Feature::GetFeatureList()) {
+			const auto name = feature->GetShortName();
+			// A conflict can disable a known feature after its serializer supplied the factory schema.
+			if (!schemas.contains(name) && factory.contains(name) && HasVisualConflict(*feature, name))
+				schemas[name] = CompleteSettingsSchema(name, factory.at(name));
+			else if (feature->loaded && !HasProfileSettings(name))
+				schemas[name] = Json::object();
+		}
 		if (schemas.contains("AdaptiveBrightness")) {
 			auto& ab = schemas["AdaptiveBrightness"];
 			// Dynamic location lists need an entry shape even before the first authored location.
@@ -233,11 +244,12 @@ namespace Presets
 		Json values = Json::object();
 		if (settings.contains("Advanced"))
 			values["Advanced"] = settings.at("Advanced");
-		for (auto* feature : Feature::GetFeatureList())
-			if (feature->loaded && HasProfileSettings(feature->GetShortName()) && HasVisualRuntime(feature->GetShortName()))
+		for (auto* feature : Feature::GetFeatureList()) {
+			const auto name = feature->GetShortName();
+			if (HasProfileSettings(name) && HasVisualRuntime(name) && (feature->loaded || HasVisualConflict(*feature, name)))
 				if (const auto found = settings.find(feature->GetName()); found != settings.end() && found->is_object())
-					TryLookFeatureSettings(feature->GetShortName(), [&] {
-						if (feature->GetShortName() == "NeuralRendering") {
+					TryLookFeatureSettings(name, [&] {
+						if (name == "NeuralRendering") {
 							std::string error;
 							if (found->contains("schemaVersion") && found->at("schemaVersion") != 1)
 								throw std::runtime_error("unsupported NR settings schema");
@@ -246,7 +258,8 @@ namespace Presets
 							if (!ValidatePatch(*found, CompleteSettingsSchema("NeuralRendering", std::move(schema)), error, "/NeuralRendering"))
 								throw std::runtime_error(error);
 						}
-						values[feature->GetShortName()] = *found; }, [](const auto& warning) { logger::warn("{}", warning); });
+						values[name] = *found; }, [](const auto& warning) { logger::warn("{}", warning); });
+		}
 		return Appearance(values);
 	}
 
@@ -265,7 +278,7 @@ namespace Presets
 		if (!selected.empty())
 			for (auto* feature : Feature::GetFeatureList()) {
 				const auto name = feature->GetShortName();
-				if (feature->loaded && HasVisualRuntime(name) && selected.front().featureSwitches.contains(name) &&
+				if (feature->loaded && HasVisualRuntime(name) && selected.front().featureSwitches.contains(name) && !HasVisualConflict(*feature, name) &&
 					feature->IsPerformanceToggleEnabled() != selected.front().featureSwitches[name].get<bool>())
 					result.push_back(name);
 			}
@@ -613,7 +626,7 @@ namespace Presets
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
 			const auto key = feature->GetName();
-			if ((!onlyFeature || FeatureSettingsScope::IncludesAppearance(onlyFeature->GetName(), key)) && feature->loaded && activeBase.contains(name) && settings.contains(key))
+			if ((!onlyFeature || FeatureSettingsScope::IncludesAppearance(onlyFeature->GetName(), key)) && feature->loaded && activeBase.contains(name) && settings.contains(key) && !HasVisualConflict(*feature, name))
 				settings[key] = PersonalSettings(name, settings[key], activeBase[name]);
 		}
 		if (!onlyFeature && settings.contains("Advanced") && activeBase.contains("Advanced"))
@@ -628,7 +641,7 @@ namespace Presets
 		try {
 			for (auto* feature : Feature::GetFeatureList()) {
 				const auto name = feature->GetShortName();
-				if (!feature->loaded || !HasVisualRuntime(name) || !candidate.contains(name) || (before.contains(name) && before[name] == candidate[name]))
+				if (!feature->loaded || !HasVisualRuntime(name) || !candidate.contains(name) || (before.contains(name) && before[name] == candidate[name]) || HasVisualConflict(*feature, name))
 					continue;
 				touched.push_back(feature);
 				auto settings = candidate[name];
@@ -729,6 +742,8 @@ namespace Presets
 							target = feature;
 							break;
 						}
+					if (target && HasVisualConflict(*target, name))
+						continue;
 					if (!target || !target->loaded)
 						throw std::runtime_error("Visuals feature switch is unavailable: " + name);
 					if (target->IsPerformanceToggleEnabled() != enabled.get<bool>()) {
@@ -1019,22 +1034,39 @@ namespace Presets
 						pack.manifest[key] = selected.front().manifest[key];
 			}
 			const auto captured = Capture();
-			pack.baseline = Appearance(captured);
+			const auto schemas = Schemas();
+			auto baseline = Appearance(captured);
 			for (const auto& [feature, values] : captured.items()) {
 				auto personal = PersonalAppearance(feature, values);
 				if (!personal.empty())
 					Overlay(pack.sceneOverrides[feature], personal);
 			}
-			pack.featureSwitches = Json::object();
+			auto switches = Json::object();
+			if (const auto profiles = savedSelection.find("csxProfiles"); !selected.empty() && profiles != savedSelection.end() && profiles->contains(ActiveId())) {
+				const auto& personal = profiles->at(ActiveId());
+				pack.featureSwitches = PersonalSwitches(pack, personal);
+				OverlayProfileEdits(pack.baseline, AvailableEdits(personal, schemas));
+			}
 			pack.compositeFeatures = Json::array();
-			for (auto* feature : Feature::GetFeatureList())
-				if (feature->loaded && HasVisualFeatureSwitch(feature->GetShortName()) && HasVisualRuntime(feature->GetShortName()))
-					pack.featureSwitches[feature->GetShortName()] = feature->IsPerformanceToggleEnabled();
+			for (auto* feature : Feature::GetFeatureList()) {
+				const auto name = feature->GetShortName();
+				if (!HasVisualFeatureSwitch(name) || !HasVisualRuntime(name))
+					continue;
+				if (HasVisualConflict(*feature, name)) {
+					if (pack.featureSwitches.contains(name))
+						switches[name] = pack.featureSwitches.at(name);
+					if (pack.baseline.contains(name))
+						baseline[name] = pack.baseline.at(name);
+				} else if (feature->loaded)
+					switches[name] = feature->IsPerformanceToggleEnabled();
+			}
+			pack.featureSwitches = std::move(switches);
+			pack.baseline = std::move(baseline);
 			for (const auto* name : { "ExtendedMaterials", "VolumetricLighting", "LightLimitFix" })
 				if (pack.baseline.contains(name))
 					pack.compositeFeatures.push_back(name);
 			pack.interior = Appearance(SceneSettingsManager::GetSingleton()->ExportLookLayer());
-			return WriteLookPack(folder.empty() ? RootPath() : folder, pack, Schemas(), error, CaptureInterface());
+			return WriteLookPack(folder.empty() ? RootPath() : folder, pack, schemas, error, CaptureInterface());
 		} catch (const std::exception& failure) {
 			error = failure.what();
 			return false;

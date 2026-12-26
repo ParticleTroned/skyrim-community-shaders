@@ -93,7 +93,7 @@ void TestSavedSettingsSurviveAutomaticDetection()
 				saved["Performance Selection"] = 42;
 			else if (std::string_view(selection) != "")
 				saved["Performance Selection"] = { { "profile", selection },
-					{ "features", { { "Skylighting", "Quality" }, { "TextureStreaming", "" } } } };
+					{ "features", { { "Skylighting", "Quality" }, { streaming.GetName(), "" } } } };
 			if (std::string_view(selection) == "MyPerformance")
 				saved["Performance Profiles"] = { { "version", 1 }, { "base", "Quality" },
 					{ "choices", { { "features", { { "TextureStreaming", streamingEnabled } } } } } };
@@ -138,6 +138,203 @@ void TestSavedSettingsSurviveAutomaticDetection()
 	PerformancePage::Load(json::object());
 	globals::stateStorage.disabled.clear();
 	Feature::features.clear();
+}
+
+void TestStreamingConflictInProfiles(Feature& sky, Feature& streaming, bool savedEnabled)
+{
+	using namespace MenuUI::PerformancePage;
+	streaming.profileConflictReason = "SPS is active";
+	streaming.toggleBlockReason = "Texture Streaming is unavailable";
+	streaming.settings = { { "enabled", true }, { "preset", "Custom" }, { "MaximumMipDrop", 2 } };
+	const auto original = streaming.settings;
+	const auto section = streaming.GetName();
+	auto profile = PerformanceProfiles::UserProfile{}.Save();
+	profile["choices"] = { { "features", { { streaming.name, savedEnabled } } }, { "presets", { { streaming.name, "Quality" } } } };
+	profile["settings"][section] = { { "MaximumMipDrop", 1 } };
+	Load({ { "Performance Profiles", profile } });
+	auto document = PerformanceProfiles::MakeExport(user, "test");
+	document["profile"]["choices"].clear();
+	const auto settingsOnly = StageImportedProfile(document);
+	Require(settingsOnly["accepted"] && settingsOnly["unavailableFeatures"] == json::array({ streaming.name }),
+		"an imported settings section without a switch must still report the SPS conflict");
+	document["profile"] = profile;
+	const auto imported = StageImportedProfile(document);
+	Require(imported["accepted"] && imported["unavailableFeatures"] == json::array({ streaming.name }) && user.Save() == profile,
+		"import must keep the profile intact and report the SPS conflict once");
+	document["profile"]["choices"]["presets"][streaming.name] = "Unknown";
+	for (const auto& settings : { json::object(), json{ { section, json::object() } }, json{ { section, nullptr } } }) {
+		document["profile"]["settings"] = settings;
+		Require(!StageImportedProfile(document)["accepted"] && user.Save() == profile,
+			"an absent or empty section must not hide an invalid preset until SPS is removed");
+	}
+	for (const auto name : PerformanceProfiles::Names) {
+		sky.settings["preset"] = "Custom";
+		const auto result = Apply(name);
+		Require(result["accepted"], "SPS must not prevent switching performance profiles");
+		Require(std::ranges::count(result["skippedUnavailableFeatures"], json(streaming.name)) == 1 &&
+					streaming.settings == original && sky.settings["preset"] != "Custom" && Matches(Resolve(name)),
+			"profiles must skip only the conflicted streaming choices, including detailed settings, and still match");
+	}
+	sky.settings["preset"] = "Custom";
+	QueueAutomaticDefaults(true);
+	ApplyStartupDefaults();
+	Require(sky.settings["preset"] != "Custom" && streaming.settings == original,
+		"Automatic startup must respect SPS while applying other defaults");
+	streaming.settings["enabled"] = false;
+	Require(Apply("Quality")["accepted"] && streaming.settings["preset"] == "Custom" && Matches(Resolve("Quality")),
+		"SPS must also skip a quality change when the streaming switch already matches");
+	streaming.settings = original;
+	const auto tiles = IncludedFeaturesStatus()["features"];
+	const auto tile = std::ranges::find_if(tiles, [&](const auto& entry) { return entry["feature"] == streaming.name; });
+	Require(tile != tiles.end() && !(*tile)["editable"] && !(*tile)["currentEnabled"] && !(*tile)["selected"] &&
+				(*tile)["readOnlyReason"] == streaming.profileConflictReason && streaming.IsPerformanceToggleEnabled(),
+		"the tile must explain why streaming is inactive without clearing the requested switch");
+	Require(!SelectIncludedFeature(streaming.name, false)["accepted"] && !ApplyFeaturePreset(streaming.name, "Balanced")["accepted"] &&
+				!Capture(streaming.name)["accepted"] && !BeginFeatureEdit(streaming.name)["accepted"],
+		"direct profile actions must respect SPS ownership");
+	Require(BeginFeatureEdit(sky.name)["accepted"], "SPS must allow editing unrelated features");
+	const auto openingSky = sky.settings;
+	const auto openingSelections = MenuUI::FeaturePresets::Save();
+	const auto openingHistory = PerformanceTuningRenderer::CaptureFeatureToggleHistory();
+	sky.settings["tint"] = .27;
+	streaming.settings["MaximumMipDrop"] = 3;
+	MenuUI::FeaturePresets::Clear(streaming);
+	PerformanceTuningRenderer::configurations[streaming.name] = PerformanceTuningController::DisabledConfiguration{ original, streaming.settings };
+	const auto editedHistory = PerformanceTuningRenderer::CaptureFeatureToggleHistory();
+	Require(RestoreFeatureEdit()["accepted"] && sky.settings == openingSky && streaming.settings["MaximumMipDrop"] == 3 &&
+				MenuUI::FeaturePresets::Save().at(section) == "" && PerformanceTuningRenderer::CaptureFeatureToggleHistory() == editedHistory &&
+				EndFeatureEdit()["accepted"],
+		"restoring another editor must leave blocked streaming preferences alone");
+	MenuUI::FeaturePresets::Load(openingSelections);
+	PerformanceTuningRenderer::RestoreFeatureToggleHistory(openingHistory);
+	streaming.settings = original;
+	const auto batch = CaptureAll();
+	Require(batch["accepted"] && batch["skippedFeatures"][streaming.name] == streaming.profileConflictReason &&
+				RestoreIncludedFeatures()["accepted"] && SaveIncludedFeatures()["accepted"] && CaptureCurrentSettings()["accepted"] &&
+				user.choices["features"][streaming.name] == savedEnabled && user.choices["presets"][streaming.name] == "Quality" &&
+				user.settings[section] == profile["settings"][section],
+		"editing other features must retain saved streaming choices for a later session");
+	json saved;
+	Save(saved);
+	Load(saved);
+	Require(Apply("User defined")["accepted"] && streaming.settings == original,
+		"reloading a profile and applying its legacy alias must still respect SPS");
+	const auto priorSky = sky.settings;
+	const auto history = PerformanceTuningRenderer::CaptureFeatureToggleHistory();
+	auto& upscaling = globals::features::upscaling;
+	const auto transitions = upscaling.transitions;
+	upscaling.rejectTransition = true;
+	const auto failed = Apply("Performance");
+	upscaling.rejectTransition = false;
+	Require(!failed["accepted"] && upscaling.transitions == transitions + 1 && sky.settings == priorSky && streaming.settings == original &&
+				PerformanceTuningRenderer::CaptureFeatureToggleHistory() == history && activeProfile == "MyPerformance",
+		"a rejected upscaling transition must still roll back the other features when SPS is active");
+	streaming.profileConflictReason = nullptr;
+	globals::stateStorage.disabled[streaming.name] = true;
+	Require(Apply("MyPerformance")["accepted"] && streaming.settings == original,
+		"startup-disabled streaming must be skipped in the snapshot as well as the feature choices");
+	globals::stateStorage.disabled.erase(streaming.name);
+	Require(!Apply("Balanced")["accepted"] && streaming.settings == original,
+		"ordinary toggle failures must still reject the transaction");
+	streaming.toggleBlockReason = nullptr;
+	Load(saved);
+	streaming.settings["enabled"] = !savedEnabled;
+	Require(Apply("MyPerformance")["accepted"] && streaming.IsPerformanceToggleEnabled() == savedEnabled && streaming.settings["MaximumMipDrop"] == 1,
+		"saved streaming settings must apply again without SPS");
+}
+
+void TestUnavailableProfileFeatures()
+{
+	using namespace MenuUI::PerformancePage;
+	Feature sky("Skylighting"), terrain("TerrainTessellation"), sync("SkySync"), helper("TerrainHelper"),
+		neural("NeuralRendering"), weather("SeasonalWeather"), lights("LightLimitFix"), unsupported("NoToggle");
+	auto& upscaling = globals::features::upscaling;
+	Feature::features = { &sky, &terrain, &sync, &helper, &neural, &weather, &lights, &unsupported, &upscaling };
+	terrain.loaded = sync.loaded = false;
+	terrain.profileConflictReason = "SmoothTerrain.dll";
+	sync.profileConflictReason = "EVLaS.dll";
+	helper.profileToggle = neural.profileToggle = unsupported.profileToggle = false;
+	helper.profileConflictReason = "Missing companion";
+	neural.profileConflictReason = "Missing runtime";
+	weather.profileConflictReason = weather.toggleBlockReason = "Unavailable selector";
+	upscaling.compatibilityBlock = "Incompatible runtime";
+	const auto transitions = upscaling.transitions;
+	PerformanceProfiles::UserProfile profile;
+	for (auto* feature : { &terrain, &sync, &helper, &neural, &weather }) {
+		feature->settings["enabled"] = false;
+		profile.choices["features"][feature->name] = true;
+	}
+	profile.choices["upscaling"] = { { "qualityMode", 5 } };
+	profile.settings[terrain.GetName()] = { { "Enabled", true } };
+	profile.settings[helper.GetName()] = { { "EnableTerrainHelper", true } };
+	lights.settings["ShadowCulling"] = { { "sunDistanceMeters", 47 } };
+	profile.settings[lights.GetName()] = { { "ShadowCulling", { { "sunDistanceMeters", 20 } } } };
+	Load({ { "Performance Profiles", profile.Save() } });
+	const auto tiles = IncludedFeaturesStatus()["features"];
+	for (const auto* feature : { &terrain, &sync, &helper, &neural, &weather }) {
+		const auto tile = std::ranges::find_if(tiles, [&](const auto& entry) { return entry["feature"] == feature->name; });
+		Require(tile != tiles.end() && !(*tile)["editable"] && !(*tile)["selected"] &&
+					(*tile)["readOnlyReason"] == feature->profileConflictReason,
+			"conflicting controls must explain their inactive state without changing the saved switch");
+	}
+	const auto* failure = weather.profileConflictReason;
+	weather.profileConflictReason = weather.toggleBlockReason = nullptr;
+	Require(SelectIncludedFeature(weather.name, false)["accepted"], "a working selector can be edited in a draft");
+	weather.profileConflictReason = weather.toggleBlockReason = failure;
+	Require(SaveIncludedFeatures()["accepted"] && user.choices["features"][weather.name] == true,
+		"a newly unavailable selector must retain its saved choice without blocking other edits");
+	weather.profileConflictReason = weather.toggleBlockReason = nullptr;
+	Require(BeginFeatureEdit(weather.name)["accepted"], "a working selector opens its editor");
+	weather.profileConflictReason = weather.toggleBlockReason = failure;
+	const auto beforeFailure = user.Save();
+	Require(!ApplyFeatureEdit()["accepted"] && !RestoreFeatureEdit()["accepted"] && user.Save() == beforeFailure &&
+				EndFeatureEdit()["accepted"],
+		"an editor must stop applying and restoring a control that became unavailable");
+	Require(CaptureCurrentSettings()["accepted"] && user.choices["features"][terrain.name] == true &&
+				user.settings[terrain.GetName()] == profile.settings[terrain.GetName()] &&
+				!user.settings.contains(lights.GetName()) &&
+				user.choices["upscaling"] == profile.choices["upscaling"],
+		"capturing around disabled features must preserve saved switches, settings and upscaling");
+	auto document = PerformanceProfiles::MakeExport(profile, "test");
+	auto settingsOnly = document;
+	settingsOnly["profile"]["choices"].clear();
+	Require(StageImportedProfile(settingsOnly)["accepted"], "unavailable settings-only profiles must import");
+	const auto settingsResult = Apply("MyPerformance");
+	Require(settingsResult["accepted"] &&
+				std::ranges::count(settingsResult["skippedUnavailableFeatures"], json(terrain.name)) == 1 &&
+				std::ranges::count(settingsResult["skippedUnavailableFeatures"], json(helper.name)) == 1,
+		"settings-only sections must be reported when skipped during application");
+	const auto imported = StageImportedProfile(document);
+	Require(imported["accepted"] && imported["unavailableFeatures"].size() == 6 && user.Save() == profile.Save(),
+		"portable profiles must accept and identify each unavailable control once");
+	auto invalid = document;
+	invalid["profile"]["choices"]["presets"][sync.name] = "Unknown";
+	Require(!StageImportedProfile(invalid)["accepted"] && user.Save() == profile.Save(),
+		"a disabled but registered feature cannot hide an unsupported preset until the next session");
+	document["profile"]["choices"]["features"][unsupported.name] = true;
+	Require(!StageImportedProfile(document)["accepted"] && user.Save() == profile.Save(),
+		"unavailable dependencies must not make unsupported controls importable");
+	for (const auto name : PerformanceProfiles::Names) {
+		sky.settings["preset"] = "Custom";
+		const auto result = Apply(name);
+		Require(result["accepted"] && sky.settings["preset"] != "Custom" && upscaling.transitions == transitions &&
+					Matches(Resolve(name)) && std::ranges::count(result["skippedUnavailableFeatures"], json("Upscaling")) == 1,
+			"external compatibility blocks must leave other profile controls usable");
+	}
+	for (auto* feature : { &terrain, &sync, &helper, &neural, &weather }) {
+		Require(!feature->IsPerformanceToggleEnabled() && !feature->settings.contains("Enabled") &&
+					!feature->settings.contains("EnableTerrainHelper") && !Capture(feature->name)["accepted"],
+			"conflicting settings and switches must be left alone");
+		feature->profileConflictReason = feature->toggleBlockReason = nullptr;
+		feature->profileToggle = feature->loaded = true;
+	}
+	upscaling.compatibilityBlock = nullptr;
+	Require(Apply("MyPerformance")["accepted"] && terrain.IsPerformanceToggleEnabled() && helper.IsPerformanceToggleEnabled() &&
+				sync.IsPerformanceToggleEnabled() && neural.IsPerformanceToggleEnabled() && weather.IsPerformanceToggleEnabled() &&
+				upscaling.transitions == transitions + 1,
+		"the same profile must apply normally when the conflicts are gone");
+	Require(lights.settings["ShadowCulling"]["sunDistanceMeters"] == 47 && !PortableSettings(user.settings).contains(lights.GetName()),
+		"legacy profiles must not apply or re-export local LLF shadow-culling sliders");
 }
 
 void TestDetectedHardwareWithStreamingOff()
@@ -214,6 +411,10 @@ void TestDetectedHardwareWithStreamingOff()
 					"personal profiles must override the new defaults with their saved streaming switch and preset");
 			}
 		}
+		for (bool savedEnabled : { false, true })
+			TestStreamingConflictInProfiles(sky, streaming, savedEnabled);
+		TestUnavailableProfileFeatures();
+		Feature::features = { &sky, &streaming, &upscaling };
 	}
 	PerformancePage::Load(json::object());
 	PerformanceTuningRenderer::configurations.clear();

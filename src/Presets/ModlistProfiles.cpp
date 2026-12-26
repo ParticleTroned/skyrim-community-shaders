@@ -134,11 +134,16 @@ namespace Presets
 		RefreshOwnedValues(owned, preferences);
 		personal["interfaceEdits"] = Difference(owned, selected.front().interfaceSettings);
 		auto& switches = personal["featureSwitches"];
+		const auto previous = std::move(switches);
 		switches = Json::object();
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
-			if (feature->loaded && selected.front().featureSwitches.contains(name) &&
-				feature->IsPerformanceToggleEnabled() != selected.front().featureSwitches.at(name))
+			if (!selected.front().featureSwitches.contains(name))
+				continue;
+			if (HasVisualConflict(*feature, name)) {
+				if (previous.contains(name))
+					switches[name] = previous.at(name);
+			} else if (feature->loaded && feature->IsPerformanceToggleEnabled() != selected.front().featureSwitches.at(name))
 				switches[name] = feature->IsPerformanceToggleEnabled();
 		}
 	}
@@ -217,7 +222,7 @@ namespace Presets
 	{
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
-			if (!feature->loaded || !switches.contains(name) || (name == "NeuralRendering" && !candidate.contains(name)))
+			if (!feature->loaded || !switches.contains(name) || HasVisualConflict(*feature, name) || (name == "NeuralRendering" && !candidate.contains(name)))
 				continue;
 			const auto personal = userSettings.value(feature->GetName(), Json::object());
 			bool explicitSwitch = false;

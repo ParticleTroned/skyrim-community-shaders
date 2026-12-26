@@ -256,8 +256,16 @@ DevBench's `shadow_culling` action exposes `smallActorParts`,
 `actorPartReturnDistanceMeters` inside `shadowCulling`. Partial updates
 preserve omitted settings and reject an invalid resulting distance pair
 before applying changes.
-Texture Streaming defaults to **on**, with **On pressure** selected and
-**Always stream** off. Explicit saved enable and mode choices remain.
+
+CSX Texture Streaming defaults to **off**. When Skyrim Performance Solution
+(SPS) is active, performance presets skip CSX Texture Streaming. The
+**Light Limit Fix** switch still controls lighting and leaves native shadow
+culling alone. Individual culling sliders stay local to your installation.
+
+Performance and Visuals presets also skip Terrain Tessellation while
+Smooth Terrain is loaded. **Included Features** explains why conflicting
+controls are read-only. MyPerformance retains saved choices for a later
+session with those features available.
 
 ## Requirements
 

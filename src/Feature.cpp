@@ -415,7 +415,8 @@ void Feature::DisableForConflict(std::string_view a_conflict)
 {
 	loaded = false;
 	conflictMessage = std::format("This feature is disabled because {} was detected. They cannot be used together.", a_conflict);
-	FeatureIssues::AddFeatureIssue(GetShortName(), version, conflictMessage, FeatureIssues::FeatureIssueInfo::IssueType::CONFLICT);
+	if (!IsHiddenFromUserView())
+		FeatureIssues::AddFeatureIssue(GetShortName(), version, conflictMessage, FeatureIssues::FeatureIssueInfo::IssueType::CONFLICT);
 	logger::warn("[{}] {}", GetDisplayName(), conflictMessage);
 }
 

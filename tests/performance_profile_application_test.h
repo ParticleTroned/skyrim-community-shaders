@@ -33,6 +33,8 @@ struct Feature
 	int loadFailures = 0, restoreFailures = 0, restores = 0, toggleFailures = 0;
 	mutable unsigned presetReads = 0;
 	const char* profileReadOnlyReason = nullptr;
+	const char* profileConflictReason = nullptr;
+	const char* toggleBlockReason = nullptr;
 	nlohmann::json settings{ { "enabled", true }, { "preset", "Quality" }, { "tint", 0.75 } };
 	nlohmann::json transient = nlohmann::json::object();
 	static inline std::vector<Feature*> features;
@@ -44,7 +46,7 @@ struct Feature
 	virtual ~Feature() = default;
 	static const auto& GetFeatureList() { return features; }
 	std::string GetShortName() const { return name; }
-	std::string GetName() const { return name; }
+	std::string GetName() const { return name == "TextureStreaming" ? "Texture Streaming" : name; }
 	void SaveSettings(nlohmann::json& value)
 	{
 		value = settings;
@@ -64,10 +66,11 @@ struct Feature
 	bool SupportsPerformanceCostMeasurement() const { return measurable; }
 	bool SupportsPerformanceProfileToggle() const { return profileToggle; }
 	const char* GetPerformanceProfileReadOnlyReason() const { return profileReadOnlyReason; }
+	virtual const char* GetPresetConflictReason() const { return profileConflictReason; }
 	bool IsHiddenFromUserView() const { return false; }
 	bool IsInMenu() const { return inMenu; }
 	bool IsPerformanceToggleEnabled() const { return settings["enabled"]; }
-	const char* GetPerformanceToggleBlockReason() const { return nullptr; }
+	const char* GetPerformanceToggleBlockReason() const { return toggleBlockReason; }
 	void SetPerformanceToggleEnabled(bool a_enabled)
 	{
 		if (!rejectToggle)
@@ -177,7 +180,7 @@ struct Upscaling : Feature
 	const char* compatibilityBlock = nullptr;
 	int transitions = 0;
 	Upscaling() : Feature("Upscaling") {}
-	const char* GetUpscalingSelectionBlockReason() const { return compatibilityBlock; }
+	const char* GetPresetConflictReason() const override { return compatibilityBlock; }
 	Desired GetPendingVRRenderScaleDesiredProfile() const { return desired; }
 	UpscaleMethod GetUpscaleMethod() const { return currentMethod; }
 	bool GetVRRenderScaleModePreference() const { return renderScalePreference; }
@@ -223,7 +226,7 @@ namespace globals
 			result = globalSettings;
 			result["Disable at Boot"] = disabled;
 			for (auto* feature : Feature::features)
-				result[feature->name] = feature->settings;
+				result[feature->GetName()] = feature->settings;
 			return true;
 		}
 		bool ApplySettingsSnapshot(const nlohmann::json& settings, std::string&)
@@ -231,8 +234,8 @@ namespace globals
 			if (settings.contains("Disable at Boot"))
 				disabled = settings["Disable at Boot"].get<decltype(disabled)>();
 			for (auto* feature : Feature::features)
-				if (settings.contains(feature->name))
-					Presets::Overlay(feature->settings, settings[feature->name]);
+				if (settings.contains(feature->GetName()))
+					Presets::Overlay(feature->settings, settings[feature->GetName()]);
 			for (const auto& [key, value] : settings.items())
 				if (globalSettings.contains(key))
 					globalSettings[key] = value;
@@ -305,7 +308,7 @@ public:
 			configurations[name] = state.is_null() ? std::nullopt : std::optional(PerformanceTuningController::DisabledConfiguration{ state["enabled"], state["disabled"] });
 	}
 	static const char* GetFeatureSceneControlBlockReason(Feature* a_feature) { return a_feature->sceneOwned ? "scene owned" : nullptr; }
-	static const char* GetFeatureControlBlockReason(Feature* a_feature) { return GetFeatureSceneControlBlockReason(a_feature); }
+	static const char* GetFeatureControlBlockReason(Feature* a_feature);
 	static bool SetFeatureEnabled(Feature* a_feature, bool a_enabled);
 	static const char* GetFeatureToggleFailureReason(Feature* feature);
 	static bool ApplyFeatureSettingsTransaction(const std::vector<Feature*>& a_features, const std::function<bool()>& a_apply, bool a_replaceToggleHistory = false);
@@ -352,6 +355,10 @@ namespace logger
 	{}
 }
 #include "performance_feature_toggle_under_test.h"
+inline const char* PerformanceTuningRenderer::GetFeatureControlBlockReason(Feature* feature)
+{
+	return GetFeatureToggleBlockReason(feature);
+}
 using nlohmann::json;
 #include "performance_feature_transaction_under_test.h"
 inline bool PerformanceTuningRenderer::SetFeatureEnabled(Feature* feature, bool enabled)
@@ -534,7 +541,7 @@ void TestProfileApplication()
 	beforeBlocked = upscaling.transitions;
 	upscaling.sceneOwned = false;
 	upscaling.compatibilityBlock = "incompatible capture library";
-	require(!Apply("Balanced")["accepted"], "native upscaling compatibility blocks profiles before feature mutation");
+	require(!Capture("Upscaling")["accepted"], "runtime compatibility still blocks direct upscaling edits");
 	upscaling.compatibilityBlock = nullptr;
 	shadows.settings["enabled"] = false;
 	shadows.rejectToggle = true;
@@ -856,11 +863,18 @@ void TestProfileApplication()
 	require(Apply("MyPerformance")["accepted"] && sky.IsPerformanceToggleEnabled() &&
 				sky.settings["MinDiffuseVisibility"] == .71 && sky.settings["ProbeGridQuality"] == 2,
 		"legacy snapshots apply reviewed quality while retaining visual switches and appearance");
+	const auto priorProfile = user;
+	user.choices["presets"][sky.name] = "Obsolete preset";
+	user.settings[sky.name] = { { "EnableSkylighting", false } };
+	require(StageImportedProfile(PerformanceProfiles::MakeExport(user, "test"))["accepted"] &&
+				Apply("MyPerformance")["accepted"] && Matches(Resolve("MyPerformance")) && sky.IsPerformanceToggleEnabled(),
+		"visual ownership must not resurrect stale quality presets superseded by custom settings");
+	user = priorProfile;
 	upscaling.nrProfileAllowed = false;
 	const auto transitionsBeforeNr = upscaling.transitions;
 	upscaling.selections["qualityMode"] = 0;
 	const auto nrResult = Apply("Balanced");
-	require(nrResult["accepted"] && upscaling.transitions == transitionsBeforeNr &&
+	require(nrResult["accepted"] && Matches(Resolve("Balanced")) && upscaling.transitions == transitionsBeforeNr &&
 				std::ranges::find(nrResult["skippedUnavailableFeatures"], json("Upscaling: required by Neural Rendering")) != nrResult["skippedUnavailableFeatures"].end(),
 		"a conflicting upscaling choice is skipped while compatible performance choices apply");
 	upscaling.nrProfileAllowed = true;

@@ -490,6 +490,10 @@ namespace LightLimitFixDetail::ShadowCulling
 			logger::warn("[LightLimitFix] Shadow collection context unavailable; retaining per-caster checks: {}", error.what());
 		}
 	}
+	bool IsAvailable() noexcept
+	{
+		return available.load();
+	}
 	void Update(const Settings& settings, bool featureEnabled)
 	{
 		if (!available.load() || !featureEnabled || !settings.Active() || !globals::game::smState || !globals::game::shadowState || !globals::state ||

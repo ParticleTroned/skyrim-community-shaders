@@ -420,6 +420,10 @@ StreamingTextures::QualityPreset AutomaticStreamingPreset()
 }
 namespace MenuUI
 {
+	struct SectionPanelScope
+	{
+		~SectionPanelScope() {}
+	};
 	struct ToggleChoice
 	{
 		const char* label;
@@ -556,6 +560,7 @@ struct TextureStreaming : Feature
 	void DrawSettings();
 	bool IsPerformanceCostMeasurementEnabled() const;
 	void SetPerformanceCostMeasurementEnabled(bool value);
+	const char* GetPresetConflictReason() const;
 	const char* GetPerformanceToggleBlockReason() const;
 };
 namespace MenuUI::FeaturePresets
@@ -1136,6 +1141,8 @@ void CheckStreamingConflict()
 	blocked.PostPostLoad();
 	Require(blocked.loaded && !blocked.state->enabled && blocked.state->externalStreamingConflict && !originHookReady && !hookInstalls,
 		"SPS detection installed a competing hook or left native streaming active");
+	Require(blocked.GetPresetConflictReason() == streamingConflictWarning && blocked.GetPerformanceToggleBlockReason() == streamingConflictWarning,
+		"SPS must exclude native streaming from presets and explain the blocked toggle");
 	Require(queriedModule == L"SPS.dll" && blocked.state->detail.find("SPS is active") != std::string::npos &&
 				blocked.state->detail.find("CSX texture streaming is inactive") != std::string::npos &&
 				blocked.state->detail.find("Disable SPS") != std::string::npos && blocked.state->detail.find("restart") != std::string::npos,
@@ -1163,6 +1170,8 @@ void CheckStreamingConflict()
 		"Restoring defaults bypassed the conflict or destroyed trigger preferences");
 	simulatedSPSLoaded = false;
 	TextureStreaming native;
+	Require(!native.GetPresetConflictReason() && native.GetPerformanceToggleBlockReason(),
+		"waiting for the native hook must not be mistaken for an external conflict");
 	native.PostPostLoad();
 	Require(native.loaded && !native.state->enabled && !native.state->requestedEnabled && !native.state->externalStreamingConflict && originHookReady && hookInstalls == 1,
 		"Removing SPS and restarting must permit manual streaming without enabling it");
@@ -1176,6 +1185,8 @@ void CheckStreamingConflict()
 
 	TextureStreaming rejected;
 	rejected.state->inventoryFailure = "Invalid world child inventory; texture streaming suspended until restart";
+	Require(!rejected.GetPresetConflictReason() && rejected.GetPerformanceToggleBlockReason(),
+		"an inventory failure must retain the ordinary toggle guard");
 	rejected.Configure(true, 2, std::nullopt, StreamingTextures::Modes{ false, true });
 	Require(!rejected.state->enabled && rejected.state->requestedEnabled && rejected.state->detail == rejected.state->inventoryFailure,
 		"Configuration re-enabled a rejected inventory or discarded its failure reason");

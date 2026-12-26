@@ -217,12 +217,8 @@ namespace Ripples
 void WetnessEffects::PostPostLoad()
 {
 	if (globals::features::wetterness.loaded) {
-		failedLoadedMessage =
-			"Wetness Effects was automatically disabled because Wetterness is active.\n"
-			"These features cannot run in parallel.";
 		settings.EnableWetnessEffects = false;
-		loaded = false;
-		logger::warn("[{}] {}", GetName(), failedLoadedMessage);
+		DisableForConflict("Wetterness");
 		return;
 	}
 

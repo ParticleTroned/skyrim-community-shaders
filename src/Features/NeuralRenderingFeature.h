@@ -19,6 +19,10 @@ struct NeuralRenderingFeature : Feature
 	void RestoreDefaultSettings() override;
 	/** Uses the installed NR provider's native master toggle for on/off comparisons. */
 	bool SupportsPerformanceCostMeasurement() const override;
+	const char* GetPresetConflictReason() const override
+	{
+		return SupportsPerformanceCostMeasurement() ? nullptr : "Neural Rendering requires a compatible runtime, GPU and driver.";
+	}
 	bool IsPerformanceToggleEnabled() const override;
 	bool IsPerformanceCostMeasurementEnabled() const override;
 	bool IsPerformanceCostMeasurementReady() const override;

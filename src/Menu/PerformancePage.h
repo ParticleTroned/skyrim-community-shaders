@@ -34,7 +34,7 @@ namespace MenuUI::PerformancePage
 	nlohmann::json Capture(std::string_view a_feature);
 	/** Snapshot all editable choices atomically; skipped features retain existing saved choices. */
 	nlohmann::json CaptureAll();
-	/** Copy all CSX settings, including globals and unavailable feature sections, and persist them. */
+	/** Save reviewed performance settings while retaining choices for features blocked by session conflicts. */
 	nlohmann::json CaptureCurrentSettings();
 	nlohmann::json SetBase(std::string_view a_profile);
 	/** Report saved snapshots and whether effective performance choices match. */

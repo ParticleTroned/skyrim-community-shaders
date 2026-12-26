@@ -622,6 +622,7 @@ try {
 	TestEditableModlistProfiles(root);
 	TestModlistProfiles(root);
 	TestInheritedModlistFeatureSave(root);
+	TestConflictingVisualFeatures(root);
 	TestRestoreNamedProfiles(root);
 	TestLegacyPresetProfiles(root);
 	LookSceneJsonTests::Run();

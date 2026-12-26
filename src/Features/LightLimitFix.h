@@ -15,7 +15,7 @@
 #include "Features/LightLimitFix/ParticleLights.h"
 #include "Features/LightLimitFix/PreparedPointLightColours.h"
 #include "Features/LightLimitFix/SceneLightSnapshot.h"
-#include "Features/LightLimitFix/ShadowCullingPolicy.h"
+#include "Features/LightLimitFix/ShadowCulling.h"
 
 #include <algorithm>
 #include <atomic>
@@ -333,7 +333,16 @@ public:
 	virtual json CapturePerformanceSettingsState() const override;
 	virtual bool SupportsPerformanceCostMeasurement() const override { return true; }
 	/** Includes deferred contact-shadow requests in the overview state. */
-	bool IsPerformanceToggleEnabled() const override { return settings.EnableParticleLights || IsContactShadowsRequested() || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
+	bool IsPerformanceToggleEnabled() const override { return HasEnabledEffects(IsContactShadowsRequested()); }
+
+private:
+	bool HasEnabledEffects(bool contactShadows) const
+	{
+		return settings.EnableParticleLights || contactShadows || settings.EnableParticleContactShadows || settings.SkipRedundantLightAttach ||
+		       (LightLimitFixDetail::ShadowCulling::IsAvailable() && settings.ShadowCulling.Active());
+	}
+
+public:
 	bool AreSettingsEnabled() const override { return true; }  // Placed lights and heat distortion have independent controls.
 	/** Changes effect switches while retaining particle and shadow quality controls. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override
@@ -342,50 +351,36 @@ public:
 		settings.EnableParticleLights = a_enabled && defaults.EnableParticleLights;
 		SetContactShadowsEnabled(a_enabled && defaults.EnableContactShadows);
 		settings.EnableParticleContactShadows = a_enabled && defaults.EnableParticleContactShadows;
-		settings.ShadowCulling.sun = a_enabled && defaults.ShadowCulling.sun;
-		settings.ShadowCulling.torch = a_enabled && defaults.ShadowCulling.torch;
-		settings.ShadowCulling.actors = a_enabled && defaults.ShadowCulling.actors;
-		settings.ShadowCulling.smallActorParts = a_enabled && defaults.ShadowCulling.smallActorParts;
-		settings.ShadowCulling.skipFlameEnclosure = a_enabled && defaults.ShadowCulling.skipFlameEnclosure;
-		settings.ShadowCulling.carriedLightNearCutoff = a_enabled && defaults.ShadowCulling.carriedLightNearCutoff;
+		if (LightLimitFixDetail::ShadowCulling::IsAvailable()) {
+			settings.ShadowCulling.sun = a_enabled && defaults.ShadowCulling.sun;
+			settings.ShadowCulling.torch = a_enabled && defaults.ShadowCulling.torch;
+			settings.ShadowCulling.actors = a_enabled && defaults.ShadowCulling.actors;
+			settings.ShadowCulling.smallActorParts = a_enabled && defaults.ShadowCulling.smallActorParts;
+			settings.ShadowCulling.skipFlameEnclosure = a_enabled && defaults.ShadowCulling.skipFlameEnclosure;
+			settings.ShadowCulling.carriedLightNearCutoff = a_enabled && defaults.ShadowCulling.carriedLightNearCutoff;
+		}
 		settings.SkipRedundantLightAttach = a_enabled && defaults.SkipRedundantLightAttach;
 		LightLimitFixDetail::LightAttach::Invalidate();
 	}
 	virtual bool IsPerformanceCostMeasurementReady() const override;
-	virtual bool IsPerformanceCostMeasurementEnabled() const override { return settings.EnableParticleLights || settings.EnableContactShadows || settings.EnableParticleContactShadows || settings.ShadowCulling.Active() || settings.SkipRedundantLightAttach; }
+	virtual bool IsPerformanceCostMeasurementEnabled() const override { return HasEnabledEffects(settings.EnableContactShadows); }
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override
 	{
-		const Settings defaults{};
-		settings.SkipRedundantLightAttach = a_enabled && defaults.SkipRedundantLightAttach;
-		LightLimitFixDetail::LightAttach::Invalidate();
+		SetPerformanceToggleEnabled(a_enabled);
 		if (a_enabled) {
-			settings.EnableParticleLights = defaults.EnableParticleLights;
+			const Settings defaults{};
 			settings.EnableParticleLightsCulling = defaults.EnableParticleLightsCulling;
 			settings.EnableParticleLightsDetection = defaults.EnableParticleLightsDetection;
 			settings.ParticleClusterThreshold = defaults.ParticleClusterThreshold;
 			settings.MaxParticlesPerEmitter = defaults.MaxParticlesPerEmitter;
 			settings.MaxParticleDistance = defaults.MaxParticleDistance;
 			settings.EnableParticleLightsOptimization = defaults.EnableParticleLightsOptimization;
-			SetContactShadowsEnabled(defaults.EnableContactShadows);
 			settings.ContactShadowsInteriorsOnly = defaults.ContactShadowsInteriorsOnly;
-			settings.EnableParticleContactShadows = defaults.EnableParticleContactShadows;
 			settings.ContactShadowQuality = defaults.ContactShadowQuality;
 			settings.ContactShadowClusterBudget = defaults.ContactShadowClusterBudget;
 			settings.ParticleContactShadowBudget = defaults.ParticleContactShadowBudget;
 			settings.StrictContactShadowBudget = defaults.StrictContactShadowBudget;
-			settings.ShadowCulling.sun = defaults.ShadowCulling.sun;
-			settings.ShadowCulling.torch = defaults.ShadowCulling.torch;
-			settings.ShadowCulling.actors = defaults.ShadowCulling.actors;
-			settings.ShadowCulling.smallActorParts = defaults.ShadowCulling.smallActorParts;
-			settings.ShadowCulling.skipFlameEnclosure = defaults.ShadowCulling.skipFlameEnclosure;
-			settings.ShadowCulling.carriedLightNearCutoff = defaults.ShadowCulling.carriedLightNearCutoff;
-			return;
 		}
-
-		settings.EnableParticleLights = false;
-		SetContactShadowsEnabled(false);
-		settings.EnableParticleContactShadows = false;
-		settings.ShadowCulling.sun = settings.ShadowCulling.torch = settings.ShadowCulling.actors = settings.ShadowCulling.smallActorParts = settings.ShadowCulling.skipFlameEnclosure = settings.ShadowCulling.carriedLightNearCutoff = false;
 	}
 	virtual json CapturePerformanceCostMeasurementState() const override
 	{
@@ -429,7 +424,7 @@ public:
 		updated.ContactShadowClusterBudget = a_state.value("ContactShadowClusterBudget", settings.ContactShadowClusterBudget);
 		updated.ParticleContactShadowBudget = a_state.value("ParticleContactShadowBudget", settings.ParticleContactShadowBudget);
 		updated.StrictContactShadowBudget = a_state.value("StrictContactShadowBudget", settings.StrictContactShadowBudget);
-		if (a_state.contains("ShadowCulling"))
+		if (LightLimitFixDetail::ShadowCulling::IsAvailable() && a_state.contains("ShadowCulling"))
 			updated.ShadowCulling = LightLimitFixDetail::ShadowCulling::Parse(a_state.at("ShadowCulling"));
 		updated.SkipRedundantLightAttach = a_state.value("SkipRedundantLightAttach", settings.SkipRedundantLightAttach);
 		updated.LightAttachRefreshFrames = a_state.value("LightAttachRefreshFrames", settings.LightAttachRefreshFrames);

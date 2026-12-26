@@ -31,6 +31,7 @@ struct TextureStreaming : Feature
 	SettingsHeaderStatus GetSettingsHeaderStatus() const override;
 	void DrawSettingsEnabledControl() override;
 	bool SupportsPerformanceProfileToggle() const override { return true; }
+	const char* GetPresetConflictReason() const override;
 	bool IsPerformanceCostMeasurementEnabled() const override;
 	void SetPerformanceCostMeasurementEnabled(bool value) override;
 	const char* GetPerformanceToggleBlockReason() const override;

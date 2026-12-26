@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 struct TerrainHelper : Feature
 {
 private:
@@ -34,11 +36,17 @@ public:
 	std::shared_mutex extendedSlotsMutex;
 	std::unordered_map<uint32_t, ExtendedSlots> extendedSlots;
 	RE::BGSTextureSet* defaultLandTexture = nullptr;
-	bool featureAvailable = false;
+	// Startup profiles can set the preference before DataLoaded checks the companion.
+	std::optional<bool> featureAvailable;
 
 	virtual void DataLoaded() override;
 	/** Exposes the runtime toggle only when its companion plugin is present. */
-	bool SupportsPerformanceCostMeasurement() const override { return featureAvailable; }
+	bool SupportsPerformanceCostMeasurement() const override { return featureAvailable.value_or(false); }
+	bool SupportsPerformanceProfileToggle() const override { return featureAvailable.value_or(true); }
+	const char* GetPresetConflictReason() const override
+	{
+		return SupportsPerformanceProfileToggle() ? nullptr : "Terrain Helper requires the LandscapeDefault texture set from TerrainHelper.esp.";
+	}
 	/** Returns the requested terrain-helper state. */
 	bool IsPerformanceCostMeasurementEnabled() const override { return settings.EnableTerrainHelper; }
 	/** Changes the runtime toggle and clears transient terrain bindings when disabled. */

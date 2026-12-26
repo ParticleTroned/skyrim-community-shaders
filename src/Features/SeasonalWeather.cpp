@@ -119,6 +119,19 @@ void SeasonalWeather::DataLoaded()
 		logger::error("{}: {}", GetDisplayName(), installationError);
 }
 
+const char* SeasonalWeather::GetPresetConflictReason() const
+{
+	if (!faulted.load()) {
+		if (available.load())
+			return nullptr;
+		// Modlist settings can request the selector before DataLoaded installs it.
+		std::lock_guard lock(mutex);
+		if (installationError.empty())
+			return nullptr;
+	}
+	return "Seasonal Weathers is unavailable. Check its feature page for the installation or runtime issue.";
+}
+
 RE::FormID SeasonalWeather::ResolveConfiguredForm(const std::string& key) const
 {
 	const auto found = configuredForms.find(key);

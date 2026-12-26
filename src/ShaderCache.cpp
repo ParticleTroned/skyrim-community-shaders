@@ -894,7 +894,7 @@ namespace SIE
 					const auto expectedRuntime = REL::Module::IsVR() ? "VR" : "SE";
 					std::string manifestError;
 					Util::ShaderCachePack::InstallationIssue manifestIssue;
-					const auto contract = Util::ShaderCachePack::ParseManifestContract(
+					auto contract = Util::ShaderCachePack::ParseManifestContract(
 						manifest,
 						expectedRuntime,
 						&manifestError,
@@ -906,7 +906,8 @@ namespace SIE
 					}
 
 					auto optimized = std::make_unique<Util::ShaderCachePack::Store>(
-						packPaths[0], packPaths[1], Util::ShaderCachePack::Lane::Optimized, contract->packSetId);
+						packPaths[0], packPaths[1], Util::ShaderCachePack::Lane::Optimized, contract->packSetId,
+						std::move(contract->optimizedExactKeyHashes));
 					auto developer = std::make_unique<Util::ShaderCachePack::Store>(
 						packPaths[2], packPaths[3], Util::ShaderCachePack::Lane::Developer, contract->packSetId);
 					auto openLane = [&](Util::ShaderCachePack::Store& a_store,

@@ -231,6 +231,38 @@ namespace
 		return result;
 	}
 
+	bool ReadDepthVariants(
+		const nlohmann::json& a_depths,
+		const std::unordered_set<std::string>& a_variants,
+		std::uint64_t a_optimizedCount,
+		Util::ShaderCachePack::ExactKeyHashes& a_hashes)
+	{
+		if (!a_depths.is_object() || a_depths.empty())
+			return false;
+		for (const auto& [mode, coverage] : a_depths.items()) {
+			if ((mode != "off" && mode != "on") || !coverage.is_object() || coverage.size() != a_variants.size())
+				return false;
+			for (const auto& [name, keys] : coverage.items()) {
+				if (!a_variants.contains(name) || !keys.is_array() || keys.empty() || keys.size() > a_optimizedCount)
+					return false;
+				std::string_view previous;
+				for (const auto& value : keys) {
+					if (!value.is_string())
+						return false;
+					const auto& hash = value.get_ref<const std::string&>();
+					if (hash.size() != 64 || hash <= previous || hash.find_first_not_of("0123456789abcdef") != std::string::npos)
+						return false;
+					// A depth-independent record can occur in more than one coverage list.
+					a_hashes.insert(hash);
+					if (a_hashes.size() > a_optimizedCount)
+						return false;
+					previous = hash;
+				}
+			}
+		}
+		return a_hashes.size() == a_optimizedCount;
+	}
+
 	bool CheckedAdd(std::uint64_t& a_value, std::uint64_t a_addend)
 	{
 		if (a_addend > (std::numeric_limits<std::uint64_t>::max)() - a_value)
@@ -313,6 +345,37 @@ namespace
 		a_stream.seekg(static_cast<std::streamoff>(a_offset));
 		a_stream.read(static_cast<char*>(a_output), static_cast<std::streamsize>(a_size));
 		return a_stream.good();
+	}
+
+	bool MatchesHeader(const FileHeader& a_header, Util::ShaderCachePack::Lane a_lane, const Util::ShaderCachePack::PackSetId& a_id)
+	{
+		const auto hash = Util::CryptoHash::Sha256Bytes(std::span<const std::byte>{
+			reinterpret_cast<const std::byte*>(&a_header), offsetof(FileHeader, hash) });
+		return std::memcmp(a_header.magic, kFileMagic.data(), kFileMagic.size()) == 0 &&
+		       a_header.version == kFormatVersion && a_header.lane == static_cast<std::uint32_t>(a_lane) &&
+		       a_header.reserved == 0 && std::memcmp(a_header.packSetId, a_id.data(), a_id.size()) == 0 &&
+		       std::memcmp(a_header.hash, hash.data(), hash.size()) == 0;
+	}
+
+	bool MatchesPayload(const RecordHeader& a_header, std::span<const std::byte> a_payload, const CommitTrailer& a_trailer)
+	{
+		const auto hash = Util::CryptoHash::Sha256Bytes(a_payload);
+		return std::memcmp(a_trailer.magic, kCommitMagic.data(), kCommitMagic.size()) == 0 &&
+		       a_trailer.totalSize == sizeof(a_header) + a_payload.size() + sizeof(a_trailer) &&
+		       std::memcmp(a_header.payloadHash, hash.data(), hash.size()) == 0 &&
+		       std::memcmp(a_trailer.payloadHash, hash.data(), hash.size()) == 0;
+	}
+
+	bool CopyRecord(std::ofstream& a_output, std::vector<std::byte>& a_record, std::uint64_t a_sequence, std::string* a_error)
+	{
+		// Sequence is outside the hashed payload. Preserve the verified record and trailer verbatim.
+		std::memcpy(a_record.data() + offsetof(RecordHeader, sequence), &a_sequence, sizeof(a_sequence));
+		a_output.write(reinterpret_cast<const char*>(a_record.data()), static_cast<std::streamsize>(a_record.size()));
+		if (!a_output) {
+			SetError(a_error, "failed to copy a committed shader pack record");
+			return false;
+		}
+		return true;
 	}
 
 	Util::CryptoHash::Sha256 HashPayload(
@@ -486,6 +549,11 @@ namespace Util::ShaderCachePack
 			if (optimizedFileTotal != *optimizedRecordCount || developerFileTotal != *developerRecordCount)
 				return reject("managed shader pack manifest aggregate record counts disagree with its file entries");
 
+			ExactKeyHashes optimizedHashes;
+			if (const auto depths = a_manifest.find("depthVariants"); depths != a_manifest.end() &&
+																	  !ReadDepthVariants(*depths, uniqueVariants, *optimizedRecordCount, optimizedHashes))
+				return reject("managed shader pack depth coverage is invalid or disagrees with the optimized baseline");
+
 			if (runtime != a_expectedRuntime) {
 				if (a_issue)
 					*a_issue = runtime == "VR" ? InstallationIssue::VRCacheInFlat : InstallationIssue::FlatCacheInVR;
@@ -500,6 +568,7 @@ namespace Util::ShaderCachePack
 				.optimizedRecordCount = *optimizedRecordCount,
 				.developerRecordCount = *developerRecordCount,
 				.files = fileBaselines,
+				.optimizedExactKeyHashes = std::move(optimizedHashes),
 			};
 		} catch (const std::exception& e) {
 			return reject(std::string("managed shader pack manifest validation failed: ") + e.what());
@@ -531,6 +600,14 @@ namespace Util::ShaderCachePack
 			SetError(a_error, "managed shader pack A/B generations are equal and therefore ambiguous");
 			return false;
 		}
+		// Only the installation generations must contain the complete seed.
+		// Later generations may reflect a reset or a partially recovered pack.
+		if (a_files[0].generation == a_contract.files[0].generation && a_files[1].generation == a_contract.files[1].generation &&
+			a_files[0].indexedShippedRecords && a_files[1].indexedShippedRecords &&
+			*a_files[0].indexedShippedRecords + *a_files[1].indexedShippedRecords != a_contract.optimizedRecordCount) {
+			SetError(a_error, "managed shader pack depth inventory does not match the installed records");
+			return false;
+		}
 		if (a_error)
 			a_error->clear();
 		return true;
@@ -556,8 +633,10 @@ namespace Util::ShaderCachePack
 		std::filesystem::path a_pathA,
 		std::filesystem::path a_pathB,
 		Lane a_lane,
-		PackSetId a_packSetId) :
-		pathA(std::move(a_pathA)), pathB(std::move(a_pathB)), lane(a_lane), packSetId(a_packSetId)
+		PackSetId a_packSetId,
+		ExactKeyHashes a_shippedExactKeyHashes) :
+		pathA(std::move(a_pathA)), pathB(std::move(a_pathB)), lane(a_lane), packSetId(a_packSetId),
+		shippedExactKeyHashes(std::move(a_shippedExactKeyHashes))
 	{}
 
 	Store::~Store()
@@ -658,7 +737,15 @@ namespace Util::ShaderCachePack
 		};
 		const auto& fileA = active.path == pathA ? active : fallback;
 		const auto& fileB = active.path == pathB ? active : fallback;
-		return { state(fileA), state(fileB) };
+		std::array result{ state(fileA), state(fileB) };
+		if (!shippedExactKeyHashes.empty()) {
+			result[0].indexedShippedRecords = result[1].indexedShippedRecords = 0;
+			for (const auto& [_, record] : exactIndex) {
+				if (record.shipped)
+					++*result[record.generation == fileA.generation ? 0 : 1].indexedShippedRecords;
+			}
+		}
+		return result;
 	}
 
 	std::array<std::string, 2> Store::GetFileIdentityKeys() const
@@ -703,11 +790,15 @@ namespace Util::ShaderCachePack
 		opened = false;
 		active = {};
 		fallback = {};
+		ClearIndexes();
+		stats = {};
+	}
+
+	void Store::ClearIndexes() noexcept
+	{
 		exactIndex.clear();
 		recordsByLogical.clear();
-		liveByLogical.clear();
-		activeLiveByLogical.clear();
-		stats = {};
+		runtimeByLogical.clear();
 	}
 
 	bool Store::Scan(const std::filesystem::path& a_path, ScannedFile& a_output, std::string* a_error) const
@@ -750,13 +841,7 @@ namespace Util::ShaderCachePack
 			SetError(a_error, a_output.diagnostic);
 			return false;
 		}
-		const auto expectedHeaderHash = CryptoHash::Sha256Bytes(std::span<const std::byte>{
-			reinterpret_cast<const std::byte*>(&file), offsetof(FileHeader, hash) });
-		if (std::memcmp(file.magic, kFileMagic.data(), kFileMagic.size()) != 0 ||
-			file.version != kFormatVersion || file.lane != static_cast<std::uint32_t>(lane) ||
-			file.reserved != 0 ||
-			std::memcmp(file.packSetId, packSetId.data(), packSetId.size()) != 0 ||
-			std::memcmp(file.hash, expectedHeaderHash.data(), expectedHeaderHash.size()) != 0) {
+		if (!MatchesHeader(file, lane, packSetId)) {
 			a_output.diagnostic = "pack file header, lane, set identity, or header hash is invalid";
 			return true;
 		}
@@ -765,10 +850,11 @@ namespace Util::ShaderCachePack
 		a_output.generation = file.generation;
 		a_output.validSize = sizeof(FileHeader);
 		std::uint64_t offset = sizeof(FileHeader);
+		std::vector<std::byte> payload;
 		while (offset <= a_output.fileSize &&
 			   a_output.fileSize - offset >= sizeof(RecordHeader) + sizeof(CommitTrailer)) {
 			RecordHeader header{};
-			if (!ReadAt(stream, offset, header)) {
+			if (!stream.read(reinterpret_cast<char*>(&header), sizeof(header))) {
 				a_output.diagnostic = "failed to read shader pack record header";
 				break;
 			}
@@ -786,16 +872,10 @@ namespace Util::ShaderCachePack
 				a_output.diagnostic = "shader pack record sequence does not increase within its generation";
 				break;
 			}
-			std::vector<std::byte> payload(static_cast<std::size_t>(layout.payloadSize));
-			if (!ReadBytes(stream, offset + sizeof(RecordHeader), payload.data(), payload.size()))
-				break;
+			payload.resize(static_cast<std::size_t>(layout.payloadSize));
 			CommitTrailer trailer{};
-			if (!ReadAt(stream, offset + sizeof(RecordHeader) + layout.payloadSize, trailer))
-				break;
-			const auto hash = CryptoHash::Sha256Bytes(payload);
-			if (std::memcmp(trailer.magic, kCommitMagic.data(), kCommitMagic.size()) != 0 || trailer.totalSize != layout.totalSize ||
-				std::memcmp(header.payloadHash, hash.data(), hash.size()) != 0 ||
-				std::memcmp(trailer.payloadHash, hash.data(), hash.size()) != 0)
+			if (!stream.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(payload.size())) ||
+				!stream.read(reinterpret_cast<char*>(&trailer), sizeof(trailer)) || !MatchesPayload(header, payload, trailer))
 				break;
 
 			const auto* chars = reinterpret_cast<const char*>(payload.data());
@@ -1195,12 +1275,36 @@ namespace Util::ShaderCachePack
 		return opened;
 	}
 
+	void Store::IndexRecord(const RecordLocation& a_record)
+	{
+		// Scans and appends publish in increasing generation and sequence order.
+		// Shipped variants coexist, while runtime revisions replace one another.
+		const auto [position, inserted] = exactIndex.try_emplace(a_record.exactKey);
+		auto& exact = position->second;
+		const bool shipped = inserted ?
+		                         !shippedExactKeyHashes.empty() && shippedExactKeyHashes.contains(CryptoHash::Sha256Hex(a_record.exactKey)) :
+		                         exact.shipped;
+		auto& retained = shipped ? exact : runtimeByLogical[a_record.logicalKey];
+		if (a_record.generation == active.generation) {
+			++stats.recordCount;
+			stats.committedBytes += a_record.totalSize;
+			if (retained.totalSize && retained.generation == active.generation) {
+				stats.liveBytes -= retained.totalSize;
+				stats.supersededBytes += retained.totalSize;
+			} else {
+				++stats.liveRecordCount;
+			}
+			stats.liveBytes += a_record.totalSize;
+		}
+		if (!shipped)
+			retained = a_record;
+		exact = a_record;
+		exact.shipped = shipped;
+	}
+
 	void Store::RebuildIndexes()
 	{
-		exactIndex.clear();
-		recordsByLogical.clear();
-		liveByLogical.clear();
-		activeLiveByLogical.clear();
+		ClearIndexes();
 		stats = { .available = opened, .activeGeneration = active.generation };
 		const bool fallbackContinuesActive = fallback.valid && fallback.generation != 0 &&
 		                                     fallback.generation < (std::numeric_limits<std::uint64_t>::max)() &&
@@ -1210,112 +1314,79 @@ namespace Util::ShaderCachePack
 			stats.corruptTailBytes += file->fileSize - file->validSize;
 			if (file == &fallback && !fallbackContinuesActive)
 				continue;
-			for (const auto& record : file->records) {
-				exactIndex.insert_or_assign(record.exactKey, record);
-				const auto found = liveByLogical.find(record.logicalKey);
-				if (found == liveByLogical.end() || std::pair{ record.generation, record.sequence } >= std::pair{ found->second.generation, found->second.sequence })
-					liveByLogical.insert_or_assign(record.logicalKey, record);
-				if (file == &active) {
-					stats.committedBytes += record.totalSize;
-					++stats.recordCount;
-					activeLiveByLogical.insert_or_assign(record.logicalKey, record);
-				}
-			}
+			for (const auto& record : file->records)
+				IndexRecord(record);
 		}
-		for (const auto& [_, record] : activeLiveByLogical)
-			stats.liveBytes += record.totalSize;
 		for (const auto& [_, record] : exactIndex)
 			recordsByLogical[record.logicalKey].push_back(record);
-		for (auto& [_, records] : recordsByLogical) {
-			std::ranges::sort(records, [](const RecordLocation& a_left, const RecordLocation& a_right) {
-				return std::pair{ a_left.generation, a_left.sequence } >
-				       std::pair{ a_right.generation, a_right.sequence };
-			});
+		for (auto& [_, records] : recordsByLogical)
+			std::ranges::sort(records, std::ranges::greater{}, &RecordLocation::Order);
+	}
+
+	bool Store::CheckGeneration(std::ifstream& a_input, std::uint64_t a_generation, std::string* a_error) const
+	{
+		FileHeader header{};
+		if (!ReadAt(a_input, 0, header) || header.generation != a_generation || !MatchesHeader(header, lane, packSetId)) {
+			SetError(a_error, "committed shader pack generation changed after indexing");
+			return false;
 		}
-		stats.liveRecordCount = activeLiveByLogical.size();
-		stats.supersededBytes = stats.committedBytes > stats.liveBytes ? stats.committedBytes - stats.liveBytes : 0;
+		return true;
+	}
+
+	bool Store::ReadRecord(
+		std::ifstream& a_input,
+		const RecordLocation& a_location,
+		std::vector<std::byte>& a_record,
+		std::string* a_error)
+	{
+		// The committed extent was bounded during indexing. Never resize from a reread header.
+		a_record.resize(static_cast<std::size_t>(a_location.totalSize));
+		if (!ReadBytes(a_input, a_location.offset, a_record.data(), a_record.size())) {
+			SetError(a_error, "failed to reread committed shader pack record");
+			return false;
+		}
+		RecordHeader header{};
+		std::memcpy(&header, a_record.data(), sizeof(header));
+		RecordLayout layout;
+		if (std::memcmp(header.magic, kRecordMagic.data(), kRecordMagic.size()) != 0 ||
+			header.version != kFormatVersion || header.sequence != a_location.sequence ||
+			!BuildRecordLayout(header, a_location.offset, a_location.totalSize, layout, a_error) ||
+			layout.totalSize != a_location.totalSize || header.bytecodeSize != a_location.bytecodeSize ||
+			header.logicalSize != a_location.logicalKey.size() || header.exactSize != a_location.exactKey.size() ||
+			header.metadataSize != a_location.metadata.size()) {
+			SetError(a_error, "committed shader pack record header or layout changed after indexing");
+			return false;
+		}
+
+		const auto payload = std::span<const std::byte>{ a_record }.subspan(sizeof(header), layout.payloadSize);
+		CommitTrailer trailer{};
+		std::memcpy(&trailer, payload.data() + payload.size(), sizeof(trailer));
+		if (!MatchesPayload(header, payload, trailer)) {
+			SetError(a_error, "committed shader pack payload failed read-time integrity validation");
+			return false;
+		}
+
+		const auto* chars = reinterpret_cast<const char*>(payload.data());
+		if (std::string_view(chars, header.logicalSize) != a_location.logicalKey ||
+			std::string_view(chars + header.logicalSize, header.exactSize) != a_location.exactKey ||
+			std::string_view(chars + header.logicalSize + header.exactSize, header.metadataSize) != a_location.metadata) {
+			SetError(a_error, "committed shader pack identity changed after indexing");
+			return false;
+		}
+		return true;
 	}
 
 	std::optional<Entry> Store::Read(const RecordLocation& a_location, std::string* a_error) const
 	{
 		std::ifstream stream(a_location.path, std::ios::binary);
-		if (!stream) {
-			SetError(a_error, "failed to reopen committed shader pack generation");
+		std::vector<std::byte> record;
+		if (!CheckGeneration(stream, a_location.generation, a_error) || !ReadRecord(stream, a_location, record, a_error))
 			return std::nullopt;
-		}
-		std::error_code sizeError;
-		const auto fileSize = std::filesystem::file_size(a_location.path, sizeError);
-		if (sizeError || a_location.offset > fileSize) {
-			SetError(a_error, "committed shader pack generation changed after indexing");
-			return std::nullopt;
-		}
-		FileHeader fileHeader{};
-		if (!ReadAt(stream, 0, fileHeader)) {
-			SetError(a_error, "failed to reread committed shader pack header");
-			return std::nullopt;
-		}
-		const auto fileHeaderHash = CryptoHash::Sha256Bytes(std::span<const std::byte>{
-			reinterpret_cast<const std::byte*>(&fileHeader), offsetof(FileHeader, hash) });
-		if (std::memcmp(fileHeader.magic, kFileMagic.data(), kFileMagic.size()) != 0 ||
-			fileHeader.version != kFormatVersion ||
-			fileHeader.lane != static_cast<std::uint32_t>(lane) ||
-			fileHeader.generation != a_location.generation ||
-			fileHeader.reserved != 0 ||
-			std::memcmp(fileHeader.packSetId, packSetId.data(), packSetId.size()) != 0 ||
-			std::memcmp(fileHeader.hash, fileHeaderHash.data(), fileHeaderHash.size()) != 0) {
-			SetError(a_error, "committed shader pack generation changed after indexing");
-			return std::nullopt;
-		}
-
-		RecordHeader header{};
-		if (!ReadAt(stream, a_location.offset, header) ||
-			std::memcmp(header.magic, kRecordMagic.data(), kRecordMagic.size()) != 0 ||
-			header.version != kFormatVersion || header.sequence != a_location.sequence) {
-			SetError(a_error, "committed shader pack record header changed after indexing");
-			return std::nullopt;
-		}
-		RecordLayout layout;
-		if (!BuildRecordLayout(header, a_location.offset, fileSize - a_location.offset, layout, a_error) ||
-			layout.totalSize != a_location.totalSize || layout.bytecodeOffset != a_location.bytecodeOffset ||
-			header.bytecodeSize != a_location.bytecodeSize) {
-			SetError(a_error, "committed shader pack record layout changed after indexing");
-			return std::nullopt;
-		}
-		std::vector<std::byte> payload(static_cast<std::size_t>(layout.payloadSize));
-		if (!ReadBytes(stream, layout.logicalOffset, payload.data(), payload.size())) {
-			SetError(a_error, "failed to reread committed shader pack payload");
-			return std::nullopt;
-		}
-		CommitTrailer trailer{};
-		if (!ReadAt(stream, layout.logicalOffset + layout.payloadSize, trailer)) {
-			SetError(a_error, "failed to reread committed shader pack trailer");
-			return std::nullopt;
-		}
-		const auto hash = CryptoHash::Sha256Bytes(payload);
-		if (std::memcmp(trailer.magic, kCommitMagic.data(), kCommitMagic.size()) != 0 ||
-			trailer.totalSize != layout.totalSize ||
-			std::memcmp(header.payloadHash, hash.data(), hash.size()) != 0 ||
-			std::memcmp(trailer.payloadHash, hash.data(), hash.size()) != 0) {
-			SetError(a_error, "committed shader pack payload failed read-time integrity validation");
-			return std::nullopt;
-		}
-
-		const auto* chars = reinterpret_cast<const char*>(payload.data());
-		Entry result{
-			std::string(chars, header.logicalSize),
-			std::string(chars + header.logicalSize, header.exactSize),
-			std::string(chars + header.logicalSize + header.exactSize, header.metadataSize),
-			{}
+		const auto* bytecode = record.data() + (a_location.bytecodeOffset - a_location.offset);
+		return Entry{
+			a_location.logicalKey, a_location.exactKey, a_location.metadata,
+			{ bytecode, bytecode + a_location.bytecodeSize }
 		};
-		if (result.logicalKey != a_location.logicalKey || result.exactKey != a_location.exactKey ||
-			result.metadata != a_location.metadata) {
-			SetError(a_error, "committed shader pack identity changed after indexing");
-			return std::nullopt;
-		}
-		const auto bytecodeBegin = payload.begin() + static_cast<std::ptrdiff_t>(
-														 header.logicalSize + header.exactSize + header.metadataSize);
-		result.bytecode.assign(bytecodeBegin, payload.end());
-		return result;
 	}
 
 	std::optional<Entry> Store::Find(std::string_view a_exactKey, std::string* a_error) const
@@ -1365,28 +1436,12 @@ namespace Util::ShaderCachePack
 		ScannedFile& a_file,
 		const Entry& a_entry,
 		std::uint64_t a_sequence,
-		bool a_checkpoint,
 		std::string* a_error,
-		bool* a_mutationStarted) const
+		bool& a_mutationStarted) const
 	{
 		std::ifstream identityStream(a_file.path, std::ios::binary);
-		FileHeader currentHeader{};
-		if (!ReadAt(identityStream, 0, currentHeader)) {
-			SetError(a_error, "failed to verify managed pack generation before append");
+		if (!CheckGeneration(identityStream, a_file.generation, a_error))
 			return false;
-		}
-		const auto currentHeaderHash = CryptoHash::Sha256Bytes(std::span<const std::byte>{
-			reinterpret_cast<const std::byte*>(&currentHeader), offsetof(FileHeader, hash) });
-		if (std::memcmp(currentHeader.magic, kFileMagic.data(), kFileMagic.size()) != 0 ||
-			currentHeader.version != kFormatVersion ||
-			currentHeader.lane != static_cast<std::uint32_t>(lane) ||
-			currentHeader.generation != a_file.generation ||
-			currentHeader.reserved != 0 ||
-			std::memcmp(currentHeader.packSetId, packSetId.data(), packSetId.size()) != 0 ||
-			std::memcmp(currentHeader.hash, currentHeaderHash.data(), currentHeaderHash.size()) != 0) {
-			SetError(a_error, "managed pack generation changed before append");
-			return false;
-		}
 		if (a_entry.logicalKey.empty() || a_entry.exactKey.empty() || a_entry.bytecode.empty()) {
 			SetError(a_error, "shader pack records require logical key, exact key, and bytecode");
 			return false;
@@ -1421,8 +1476,7 @@ namespace Util::ShaderCachePack
 		trailer.totalSize = layout.totalSize;
 		std::memcpy(trailer.payloadHash, hash.data(), hash.size());
 
-		if (a_mutationStarted)
-			*a_mutationStarted = true;
+		a_mutationStarted = true;
 		std::filesystem::resize_file(a_file.path, a_file.validSize);
 		{
 			std::ofstream stream(a_file.path, std::ios::binary | std::ios::app);
@@ -1437,10 +1491,6 @@ namespace Util::ShaderCachePack
 				SetError(a_error, "failed to append committed shader pack record");
 				return false;
 			}
-		}
-		if (a_checkpoint && !DurableFlush(a_file.path)) {
-			SetError(a_error, "failed to durably flush committed shader pack record");
-			return false;
 		}
 #ifdef CSX_SHADER_CACHE_PACK_TESTING
 		if (ConsumeTestFailurePoint(TestFailurePoint::AfterAppendWrite)) {
@@ -1469,7 +1519,7 @@ namespace Util::ShaderCachePack
 			const auto offset = active.validSize;
 			const auto sequence = active.nextSequence;
 			const auto removedTailBytes = active.fileSize - active.validSize;
-			if (!AppendLocked(active, a_entry, sequence, false, a_error, &mutationStarted)) {
+			if (!AppendLocked(active, a_entry, sequence, a_error, mutationStarted)) {
 				if (mutationStarted) {
 					InvalidateStateLocked();
 					ReleaseWriterLease();
@@ -1512,28 +1562,16 @@ namespace Util::ShaderCachePack
 
 			stats.totalBytes = stats.totalBytes >= removedTailBytes ? stats.totalBytes - removedTailBytes + layout.totalSize : layout.totalSize;
 			stats.corruptTailBytes = stats.corruptTailBytes >= removedTailBytes ? stats.corruptTailBytes - removedTailBytes : 0;
-			stats.committedBytes += layout.totalSize;
-			++stats.recordCount;
-			if (const auto previous = activeLiveByLogical.find(location.logicalKey); previous != activeLiveByLogical.end())
-				stats.liveBytes -= previous->second.totalSize;
-			activeLiveByLogical.insert_or_assign(location.logicalKey, location);
-			stats.liveBytes += location.totalSize;
-			stats.liveRecordCount = activeLiveByLogical.size();
-			stats.supersededBytes = stats.committedBytes > stats.liveBytes ? stats.committedBytes - stats.liveBytes : 0;
+			IndexRecord(location);
 #ifdef CSX_SHADER_CACHE_PACK_TESTING
 			if (ConsumeTestFailurePoint(TestFailurePoint::DuringAppendIndexPublication))
 				throw std::runtime_error("injected exception during shader pack append index publication");
 #endif
-			exactIndex.insert_or_assign(location.exactKey, location);
 			auto& compatibleRecords = recordsByLogical[location.logicalKey];
 			std::erase_if(compatibleRecords, [&](const RecordLocation& a_record) {
 				return a_record.exactKey == location.exactKey;
 			});
 			compatibleRecords.insert(compatibleRecords.begin(), location);
-			const auto live = liveByLogical.find(location.logicalKey);
-			if (live == liveByLogical.end() || std::pair{ location.generation, location.sequence } >=
-												   std::pair{ live->second.generation, live->second.sequence })
-				liveByLogical.insert_or_assign(location.logicalKey, location);
 			return true;
 		} catch (const std::exception& e) {
 			if (admissionPending || mutationStarted) {
@@ -1592,9 +1630,58 @@ namespace Util::ShaderCachePack
 		return opened && fallback.exists && stats.supersededBytes >= a_minimumSupersededBytes && stats.Fragmentation() >= a_minimumFragmentation;
 	}
 
+	bool Store::ProtectFallbackRecords(
+		std::span<RecordLocation*> a_records,
+		std::vector<std::byte>& a_buffer,
+		bool& a_mutated,
+		std::string* a_error)
+	{
+		if (a_records.empty())
+			return true;
+		if (a_records.size() > (std::numeric_limits<std::uint64_t>::max)() - active.nextSequence) {
+			SetError(a_error, "shader pack recovery record sequence is exhausted");
+			return false;
+		}
+		std::ifstream source(fallback.path, std::ios::binary);
+		if (!CheckGeneration(source, fallback.generation, a_error))
+			return false;
+
+		// An interrupted rotation must leave every live variant on disk. Keep the
+		// original copy order even though recovery appends to the active file.
+		auto offset = active.validSize;
+		auto sequence = active.nextSequence;
+		auto end = offset;
+		for (const auto* record : a_records) {
+			if (!CheckedAdd(end, record->totalSize) || !std::in_range<std::streamoff>(end)) {
+				SetError(a_error, "shader pack recovery exceeds file offset limits");
+				return false;
+			}
+		}
+		a_mutated = true;
+		if (active.fileSize != active.validSize)
+			std::filesystem::resize_file(active.path, active.validSize);
+		std::ofstream output(active.path, std::ios::binary | std::ios::app);
+		for (auto* location : a_records) {
+			if (!ReadRecord(source, *location, a_buffer, a_error) || !CopyRecord(output, a_buffer, sequence, a_error))
+				return false;
+			location->bytecodeOffset = offset + (location->bytecodeOffset - location->offset);
+			location->offset = offset;
+			location->sequence = sequence++;
+			location->generation = active.generation;
+			offset += location->totalSize;
+		}
+		output.close();
+		if (!output || !DurableFlush(active.path) || std::filesystem::file_size(active.path) != end) {
+			SetError(a_error, "failed to checkpoint shader variants before reusing the fallback");
+			return false;
+		}
+		return true;
+	}
+
 	bool Store::Compact(std::string* a_error)
 	{
 		InitializeProgress compactionProgress = InitializeProgress::Unchanged;
+		bool recoveryStarted = false;
 		std::unique_lock lock(mutex, std::defer_lock);
 		try {
 			lock.lock();
@@ -1613,48 +1700,77 @@ namespace Util::ShaderCachePack
 				SetError(a_error, "both fixed A/B files are required for compaction");
 				return false;
 			}
-			std::vector<Entry> live;
-			live.reserve(liveByLogical.size());
-			std::vector<RecordLocation> ordered;
-			ordered.reserve(liveByLogical.size());
-			for (const auto& [_, record] : liveByLogical)
-				ordered.push_back(record);
-			std::ranges::sort(ordered, {}, &RecordLocation::logicalKey);
-			for (const auto& record : ordered) {
-				auto entry = Read(record, a_error);
-				if (!entry)
-					return false;
-				live.push_back(std::move(*entry));
-			}
-
 			if (active.generation == (std::numeric_limits<std::uint64_t>::max)()) {
 				SetError(a_error, "shader pack generation is exhausted");
 				return false;
 			}
-			ScannedFile target = fallback;
-			if (!InitializeEmpty(target, active.generation + 1, a_error, &compactionProgress))
-				return compactionProgress == InitializeProgress::Unchanged ? false : failAfterMutation();
-			std::uint64_t sequence = 1;
-			for (const auto& entry : live) {
-				if (!AppendLocked(target, entry, sequence++, false, a_error))
-					return failAfterMutation();
-#ifdef CSX_SHADER_CACHE_PACK_TESTING
-				if (ConsumeTestFailurePoint(TestFailurePoint::DuringCompactionCopy)) {
-					return failAfterMutation("injected failure during shader pack compaction copy");
+			if (std::filesystem::file_size(active.path) != active.fileSize ||
+				(fallback.valid && std::filesystem::file_size(fallback.path) != fallback.fileSize)) {
+				SetError(a_error, "shader pack size changed after indexing");
+				return false;
+			}
+
+			// Oldest first keeps newest-compatible lookup stable after renumbering.
+			std::vector<RecordLocation*> ordered;
+			ordered.reserve(exactIndex.size());
+			for (auto& [_, record] : exactIndex) {
+				if (record.shipped)
+					ordered.push_back(&record);
+			}
+			for (auto& [_, record] : runtimeByLogical)
+				ordered.push_back(&record);
+			std::ranges::sort(ordered, {}, &RecordLocation::Order);
+
+			const auto current = std::ranges::find(ordered, active.generation, &RecordLocation::generation);
+			std::vector<std::byte> buffer;
+			std::ifstream source(active.path, std::ios::binary);
+			if (!CheckGeneration(source, active.generation, a_error))
+				return false;
+			// Reject source damage before destroying a populated fallback.
+			if (!fallback.records.empty()) {
+				for (auto it = current; it != ordered.end(); ++it) {
+					if (!ReadRecord(source, **it, buffer, a_error))
+						return false;
 				}
+			}
+			if (!ProtectFallbackRecords({ ordered.begin(), current }, buffer, recoveryStarted, a_error))
+				return recoveryStarted ? failAfterMutation() : false;
+			ScannedFile target{ .path = fallback.path, .exists = fallback.exists };
+			if (!InitializeEmpty(target, active.generation + 1, a_error, &compactionProgress))
+				return recoveryStarted || compactionProgress != InitializeProgress::Unchanged ? failAfterMutation() : false;
+			// Close the stream before any failure path releases the writer lease.
+			auto writeTarget = [&] {
+				std::ofstream output(target.path, std::ios::binary | std::ios::app);
+				std::uint64_t sequence = 1;
+				for (const auto* record : ordered) {
+					if (!ReadRecord(source, *record, buffer, a_error) || !CopyRecord(output, buffer, sequence++, a_error))
+						return false;
+#ifdef CSX_SHADER_CACHE_PACK_TESTING
+					if (ConsumeTestFailurePoint(TestFailurePoint::DuringCompactionCopy)) {
+						SetError(a_error, "injected failure during shader pack compaction copy");
+						return false;
+					}
 #endif
-				target.validSize = std::filesystem::file_size(target.path);
-			}
-			if (!DurableFlush(target.path)) {
-				return failAfterMutation("failed to durably checkpoint compacted shader pack");
-			}
+				}
+				output.close();
+				if (!output || !DurableFlush(target.path)) {
+					SetError(a_error, "failed to durably checkpoint compacted shader pack");
+					return false;
+				}
+				return true;
+			};
+			if (!writeTarget())
+				return failAfterMutation();
 			if (!OpenLocked(false, a_error)) {
 				ReleaseWriterLease();
 				return false;
 			}
+			if (active.generation != target.generation || stats.liveRecordCount != ordered.size() ||
+				stats.recordCount != ordered.size() || active.fileSize != active.validSize)
+				return failAfterMutation("compacted shader pack did not reopen with all retained records");
 			return true;
 		} catch (const std::exception& e) {
-			if (compactionProgress != InitializeProgress::Unchanged) {
+			if (recoveryStarted || compactionProgress != InitializeProgress::Unchanged) {
 				InvalidateStateLocked();
 				ReleaseWriterLease();
 			}
@@ -1664,7 +1780,7 @@ namespace Util::ShaderCachePack
 			}
 			return false;
 		} catch (...) {
-			if (compactionProgress != InitializeProgress::Unchanged) {
+			if (recoveryStarted || compactionProgress != InitializeProgress::Unchanged) {
 				InvalidateStateLocked();
 				ReleaseWriterLease();
 			}
@@ -1754,10 +1870,7 @@ namespace Util::ShaderCachePack
 				fallback.nextSequence = 1;
 				fallback.diagnostic.clear();
 				fallback.records.clear();
-				exactIndex.clear();
-				recordsByLogical.clear();
-				liveByLogical.clear();
-				activeLiveByLogical.clear();
+				ClearIndexes();
 				stats = {
 					.available = opened,
 					.activeGeneration = active.generation,

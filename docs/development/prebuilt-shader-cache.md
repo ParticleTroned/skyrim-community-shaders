@@ -1158,8 +1158,16 @@ creates, renames, copies, or deletes them. Records become visible only after a
 validated commit trailer and payload SHA-256; an incomplete tail is ignored and
 truncated before the next append. Before the main menu, compaction runs only
 when active-generation superseded bytes and fragmentation cross their bounded
-thresholds. It writes current logical records into the inactive file at a
-higher generation and leaves the old generation searchable as fallback.
+thresholds. For optimized packs with `depthVariants`, each exact identity in
+the manifest stays live independently, even when several share a logical
+shader name. Compaction retains the latest copy of each such identity and
+the newest runtime revision per logical key. Developer packs and packs
+without a depth inventory retain the newest revision per logical key.
+Records are written oldest first so compatible lookups keep their priority.
+If an earlier rotation left a live variant only in the fallback, the store
+checkpoints it in the active file before reusing the fallback. This recovery
+requires room for the missing records and runs only during compaction.
+The previous generation remains searchable as fallback.
 
 Initial runtime admission is non-mutating. Every shipped A/B member must already
 contain a valid header; zero-byte placeholders, directories, reparse points in

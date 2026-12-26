@@ -2,6 +2,7 @@
 
 #include "Utils/CryptoHash.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <chrono>
@@ -67,6 +68,17 @@ namespace
 					{ "Developer.B.csxpack", { { "lane", 2 }, { "generation", 0 }, { "recordCount", 0 } } },
 				} },
 		};
+	}
+
+	nlohmann::json MakeVariantManifest()
+	{
+		auto manifest = MakePackManifest();
+		for (const auto* mode : { "off", "on" }) {
+			std::array keys{ Util::CryptoHash::Sha256Hex(mode), Util::CryptoHash::Sha256Hex("shared") };
+			std::ranges::sort(keys);
+			manifest["depthVariants"][mode]["default"] = keys;
+		}
+		return manifest;
 	}
 
 	bool ValidateOptimizedStore(
@@ -210,6 +222,86 @@ namespace
 		return entry;
 	}
 
+	void VerifyVariantRetention(const std::filesystem::path& a_root, bool a_legacyCompaction, bool a_interrupt = false)
+	{
+		std::filesystem::create_directories(a_root);
+		const auto first = a_root / "Optimized.A.csxpack";
+		const auto second = a_root / "Optimized.B.csxpack";
+		std::ofstream(first, std::ios::binary).close();
+		std::ofstream(second, std::ios::binary).close();
+		std::string error;
+		const auto contract = ParseManifestContract(MakeVariantManifest(), "VR", &error);
+		assert(contract && contract->optimizedExactKeyHashes.size() == 3);
+		{
+			Store seed(first, second, Lane::Optimized, contract->packSetId);
+			assert(seed.InitializeEmptyFilesAndOpen(&error));
+			assert(seed.Append(MakeEntry("lighting", "off", 0x11), &error));
+			assert(seed.Append(MakeEntry("lighting", "on", 0x22), &error));
+			assert(seed.Append(MakeEntry(a_interrupt ? "lighting" : "shared", "shared", 0x33), &error));
+			assert(seed.Checkpoint(&error));
+			if (a_legacyCompaction) {
+				assert(seed.Compact(&error));
+				assert(seed.GetStats().recordCount == (a_interrupt ? 1 : 2));
+			}
+		}
+		if (!a_legacyCompaction) {
+			auto mismatched = contract->optimizedExactKeyHashes;
+			mismatched.erase(Util::CryptoHash::Sha256Hex("on"));
+			mismatched.insert(Util::CryptoHash::Sha256Hex("unrelated"));
+			Store wrong(first, second, Lane::Optimized, contract->packSetId, std::move(mismatched));
+			assert(wrong.Open(&error));
+			assert(!ValidateOptimizedStore(wrong, *contract, &error));
+		}
+		Store store(first, second, Lane::Optimized, contract->packSetId, contract->optimizedExactKeyHashes);
+		assert(store.Open(&error));
+		assert(ValidateOptimizedStore(store, *contract, &error));
+		if (a_interrupt) {
+			// Two variants depend on the file that the next rotation will overwrite.
+			SetTestFailurePoints(static_cast<std::uint32_t>(TestFailurePoint::DuringCompactionCopy));
+			assert(!store.Compact(&error) && !store.GetStats().available);
+			assert(store.Open(&error));
+			assert(store.Find("off", &error) && store.Find("on", &error) && store.Find("shared", &error));
+			assert(store.Compact(&error));
+			assert(store.GetStats().recordCount == 3 && store.GetStats().supersededBytes == 0);
+			return;
+		}
+		const auto initial = store.GetStats();
+		assert(initial.recordCount == (a_legacyCompaction ? 2 : 3));
+		assert(initial.liveRecordCount == initial.recordCount && initial.liveBytes == initial.committedBytes);
+		assert(initial.supersededBytes == 0 && !store.ShouldCompact(0.01, 1));
+		assert(store.Find("off", &error) && store.Find("on", &error));
+
+		// A runtime revision can supersede another revision without evicting either depth mode.
+		assert(store.Append(MakeEntry("lighting", "old", 0x44), &error));
+		const auto oldSize = store.GetStats().committedBytes - initial.committedBytes;
+		assert(store.Append(MakeEntry("lighting", "current", 0x55, 96), &error));
+		assert(store.GetStats().supersededBytes == oldSize && store.ShouldCompact(0.01, 1));
+		const auto beforeReplace = store.GetStats();
+		assert(store.Append(MakeEntry("lighting", "on", 0x66, 128), &error));
+		const auto replaced = store.GetStats();
+		assert(replaced.liveRecordCount == initial.liveRecordCount + 1);
+		assert(replaced.liveBytes == beforeReplace.liveBytes + 64);
+		assert(replaced.supersededBytes == replaced.committedBytes - replaced.liveBytes);
+		assert(store.Checkpoint(&error));
+		store.Close();
+		assert(store.Open(&error));
+		assert(store.GetStats().supersededBytes == replaced.supersededBytes);
+
+		for (int round = 0; round < 2; ++round) {
+			assert(store.Compact(&error));
+			store.Close();
+			assert(store.Open(&error));
+			const auto stats = store.GetStats();
+			assert(stats.recordCount == 4 && stats.liveRecordCount == 4 && stats.supersededBytes == 0);
+			assert(store.Find("off", &error) && store.Find("shared", &error) && store.Find("current", &error));
+			const auto latest = store.FindCompatible("lighting", [](std::string_view) { return true; }, &error);
+			assert(latest && latest->exactKey == "on" && latest->bytecode.front() == std::byte{ 0x66 });
+		}
+		assert(!store.Find("old", &error));
+		assert(store.Reset(&error) == ResetDisposition::Complete);
+		assert(!store.Find("off", &error) && !store.Find("on", &error));
+	}
+
 	std::filesystem::path ActivePack(const std::filesystem::path& a_first, const std::filesystem::path& a_second)
 	{
 		return std::filesystem::file_size(a_first) >= std::filesystem::file_size(a_second) ? a_first : a_second;
@@ -316,11 +408,18 @@ int main(int argc, char** argv)
 #endif
 	if (argc == 5) {
 		std::string error;
-		Store external(argv[1], argv[2], Lane::Optimized, ParsePackSetId(argv[4]));
+		std::ifstream manifestFile(std::filesystem::path(argv[1]).parent_path() / "PackManifest.json");
+		const auto manifest = nlohmann::json::parse(manifestFile);
+		auto contract = ParseManifestContract(manifest, manifest.at("runtime").get<std::string>(), &error);
+		assert(contract && contract->packSetId == ParsePackSetId(argv[4]));
+		Store external(argv[1], argv[2], Lane::Optimized, contract->packSetId, std::move(contract->optimizedExactKeyHashes));
 		const bool opened = external.Open(&error);
 		if (!opened)
 			std::cerr << "External pack admission failed: " << error << '\n';
 		assert(opened);
+		assert(ValidateOptimizedStore(external, *contract, &error));
+		if (manifest.contains("depthVariants"))
+			assert(external.GetStats().liveRecordCount == contract->optimizedRecordCount && external.GetStats().supersededBytes == 0);
 		const auto record = external.Find(argv[3], &error);
 		assert(record && !record->bytecode.empty());
 		return 0;
@@ -329,6 +428,10 @@ int main(int argc, char** argv)
 	const auto unique = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
 	const auto root = std::filesystem::temp_directory_path() / ("csx-pack-test-" + unique);
 	std::filesystem::create_directories(root);
+
+	VerifyVariantRetention(root / "variants", false);
+	VerifyVariantRetention(root / "previously-compacted", true);
+	VerifyVariantRetention(root / "interrupted-recovery", true, true);
 
 	// Runtime admission enforces the same strict manifest shape as packaging.
 	{
@@ -351,6 +454,23 @@ int main(int argc, char** argv)
 			assert(!manifestError.empty());
 			assert(installationIssue == InstallationIssue::InvalidPack);
 		};
+
+		assert(contract->optimizedExactKeyHashes.empty());
+		auto malformed = MakeVariantManifest();
+		auto& keys = malformed["depthVariants"]["off"]["default"];
+		std::swap(keys[0], keys[1]);
+		expectRejected(malformed);
+		keys[0] = keys[1];
+		expectRejected(malformed);
+		keys[0] = std::string(64, 'G');
+		expectRejected(malformed);
+		keys[0] = false;
+		expectRejected(malformed);
+		malformed = MakeVariantManifest();
+		malformed["depthVariants"].erase("on");
+		expectRejected(malformed);
+		malformed["depthVariants"]["bad"] = MakeVariantManifest()["depthVariants"]["on"];
+		expectRejected(malformed);
 
 		for (const auto* runtime : { "SE", "VR" }) {
 			auto manifest = valid;
@@ -1311,6 +1431,15 @@ int main(int argc, char** argv)
 		SetTestFailurePoints(static_cast<std::uint32_t>(TestFailurePoint::BeforeInitializeMutation));
 		assert(!unchanged.Compact(&compactError));
 		assert(unchanged.GetStats().available);
+		assert(unchanged.Find("compact-exact", &compactError));
+
+		// A source that changed after admission must not destroy the previous good generation.
+		assert(unchanged.Compact(&compactError));
+		Overwrite(second, 160, std::byte{ 0xff });
+		assert(!unchanged.Compact(&compactError));
+		assert(unchanged.GetStats().available);
+		unchanged.Close();
+		assert(unchanged.Open(&compactError));
 		assert(unchanged.Find("compact-exact", &compactError));
 	}
 

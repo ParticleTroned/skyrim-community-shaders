@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <iosfwd>
 #include <mutex>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
@@ -12,12 +13,16 @@
 #include <shared_mutex>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace Util::ShaderCachePack
 {
 	using PackSetId = std::array<std::byte, 16>;
+	using ExactKeyHashes = std::unordered_set<std::string>;
 
 	enum class Lane : std::uint32_t
 	{
@@ -111,6 +116,7 @@ namespace Util::ShaderCachePack
 		std::uint64_t optimizedRecordCount = 0;
 		std::uint64_t developerRecordCount = 0;
 		std::array<FileBaseline, 4> files{};
+		ExactKeyHashes optimizedExactKeyHashes;
 	};
 
 	struct PackFileState
@@ -120,6 +126,7 @@ namespace Util::ShaderCachePack
 		bool valid = false;
 		std::uint64_t generation = 0;
 		std::uint64_t recordCount = 0;
+		std::optional<std::uint64_t> indexedShippedRecords;
 	};
 
 	bool IsValidPackSetId(const PackSetId& a_packSetId);
@@ -219,11 +226,13 @@ namespace Util::ShaderCachePack
 	class Store
 	{
 	public:
+		/** Shipped exact keys retain independent variants across compactions of the optimized lane. */
 		Store(
 			std::filesystem::path a_pathA,
 			std::filesystem::path a_pathB,
 			Lane a_lane,
-			PackSetId a_packSetId);
+			PackSetId a_packSetId,
+			ExactKeyHashes a_shippedExactKeyHashes = {});
 		~Store();
 
 		Store(const Store&) = delete;
@@ -266,6 +275,9 @@ namespace Util::ShaderCachePack
 			std::string metadata;
 			std::uint64_t bytecodeOffset = 0;
 			std::uint64_t bytecodeSize = 0;
+			bool shipped = false;
+
+			auto Order() const { return std::pair{ generation, sequence }; }
 		};
 
 		struct ScannedFile
@@ -286,6 +298,7 @@ namespace Util::ShaderCachePack
 		std::filesystem::path pathB;
 		Lane lane;
 		PackSetId packSetId{};
+		ExactKeyHashes shippedExactKeyHashes;
 		bool opened = false;
 		std::array<std::string, 2> fileIdentityKeys{};
 		bool leaseOwned = false;
@@ -299,8 +312,7 @@ namespace Util::ShaderCachePack
 		ScannedFile fallback;
 		std::unordered_map<std::string, RecordLocation> exactIndex;
 		std::unordered_map<std::string, std::vector<RecordLocation>> recordsByLogical;
-		std::unordered_map<std::string, RecordLocation> liveByLogical;
-		std::unordered_map<std::string, RecordLocation> activeLiveByLogical;
+		std::unordered_map<std::string, RecordLocation> runtimeByLogical;
 		Stats stats;
 		enum class InitializeProgress
 		{
@@ -327,8 +339,13 @@ namespace Util::ShaderCachePack
 			std::string* a_error,
 			InitializeProgress* a_progress = nullptr,
 			InitializePurpose a_purpose = InitializePurpose::General) const;
-		bool AppendLocked(ScannedFile& a_file, const Entry& a_entry, std::uint64_t a_sequence, bool a_checkpoint, std::string* a_error, bool* a_mutationStarted = nullptr) const;
+		bool AppendLocked(ScannedFile& a_file, const Entry& a_entry, std::uint64_t a_sequence, std::string* a_error, bool& a_mutationStarted) const;
+		bool CheckGeneration(std::ifstream& a_input, std::uint64_t a_generation, std::string* a_error) const;
+		static bool ReadRecord(std::ifstream& a_input, const RecordLocation& a_location, std::vector<std::byte>& a_record, std::string* a_error);
+		bool ProtectFallbackRecords(std::span<RecordLocation*> a_records, std::vector<std::byte>& a_buffer, bool& a_mutated, std::string* a_error);
 		std::optional<Entry> Read(const RecordLocation& a_location, std::string* a_error) const;
+		void ClearIndexes() noexcept;
+		void IndexRecord(const RecordLocation& a_record);
 		void RebuildIndexes();
 	};
 }

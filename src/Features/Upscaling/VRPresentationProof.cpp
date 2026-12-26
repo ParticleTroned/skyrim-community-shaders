@@ -85,7 +85,8 @@ namespace UpscalingDetail
 		uint32_t a_depthOffsetX,
 		uint32_t a_colorOffsetX,
 		uint32_t a_depthOffsetY,
-		uint32_t a_colorOffsetY)
+		uint32_t a_colorOffsetY,
+		VRSubmitMaskSurface a_surface)
 	{
 		if (!globals::game::isVR ||
 			!a_state ||
@@ -97,7 +98,7 @@ namespace UpscalingDetail
 			IsMainMenuContextActive() ||
 			IsLoadingMenuContextActive() ||
 			IsNonLoadingVRMenuPresentationContextActive() ||
-			(IsSaveLoadTransitionContextActive(a_state) && !a_upscaling.CanActivateVRRenderScaleDuringStartupGrace()) ||
+			a_state->IsEngineSaveLoadActivityActive() ||
 			a_state->pendingPostLoadRuntimeReset ||
 			a_upscaling.postLoadRuntimeResetPending.load(std::memory_order_acquire) ||
 			a_upscaling.IsVRRelatchQueued() ||
@@ -118,9 +119,11 @@ namespace UpscalingDetail
 
 		const auto runtimeMethod = a_upscaling.GetRuntimeUpscaleMethod();
 		const auto boot = a_upscaling.perfMode.GetBootSnapshot();
-		const auto transition = a_upscaling.GetVRRenderScaleTransitionSnapshot();
+		const auto transition = a_upscaling.ReadVRRenderScalePresentationContract();
 		const auto& plan = a_upscaling.GetRuntimeResolutionPlan();
-		const auto* output = a_upscaling.BorrowVendorEye(a_eyeIndex).colorOut;
+		const bool input = a_surface == VRSubmitMaskSurface::Input;
+		const auto eye = a_upscaling.BorrowVendorEye(a_eyeIndex);
+		const auto* color = input ? eye.colorIn : eye.colorOut;
 		const bool activeRenderScaleContract =
 			a_upscaling.IsVRRenderScaleModeLatched() &&
 			a_upscaling.IsPresentationUpscalingActive() &&
@@ -131,6 +134,14 @@ namespace UpscalingDetail
 			plan.owner == Upscaling::ResolutionOwner::VRRenderScaleMode &&
 			IsVRRenderScaleResolutionPlanExact(plan, boot);
 		const auto& applied = transition.applied;
+		if (IsSaveLoadTransitionContextActive(a_state) &&
+			(!applied.transitionEpoch || !a_upscaling.CanActivateVRRenderScaleDuringStartupGrace(applied.transitionEpoch)))
+			return std::nullopt;
+		if (input && (!activeRenderScaleContract ||
+						 transition.state != Upscaling::VRRenderScaleTransitionState::Stabilizing ||
+						 !a_upscaling.IsVRStartupRenderScaleRequest(applied.transitionEpoch)))
+			return std::nullopt;
+
 		const bool stabilizingInactiveContract =
 			transition.state ==
 				Upscaling::VRRenderScaleTransitionState::Stabilizing &&
@@ -155,10 +166,10 @@ namespace UpscalingDetail
 			plan.knownMenuContextActive ||
 			plan.loadingMenuActive ||
 			plan.perfModeRestartRequired ||
-			!output ||
-			!output->resource ||
-			!output->uav ||
-			a_colorUAV != output->uav.get()) {
+			!color ||
+			!color->resource ||
+			!color->uav ||
+			a_colorUAV != color->uav.get()) {
 			return std::nullopt;
 		}
 
@@ -169,7 +180,7 @@ namespace UpscalingDetail
 		const auto colorIdentity = GetCOMIdentityAddress(colorResource.get());
 		if (!colorResource || !depthResource ||
 			colorIdentity == 0 ||
-			GetCOMIdentityAddress(output->resource.get()) !=
+			GetCOMIdentityAddress(color->resource.get()) !=
 				colorIdentity) {
 			return std::nullopt;
 		}
@@ -219,6 +230,14 @@ namespace UpscalingDetail
 			return std::nullopt;
 		}
 
+		// Reused inputs may be larger than the copied region. The compositor output must be exact.
+		const uint32_t colorWidth = input ? renderEyeWidth : displayEyeWidth;
+		const uint32_t colorHeight = input ? renderEyeHeight : displayEyeHeight;
+		const auto matchesAllocation = [input, runtimeMethod](uint32_t allocation, uint32_t render, uint32_t display) {
+			if (!input)
+				return allocation == display;
+			return allocation >= (runtimeMethod == Upscaling::UpscaleMethod::kFSR ? std::max(render, display) : render);
+		};
 		D3D11_TEXTURE2D_DESC colorDesc{};
 		D3D11_TEXTURE2D_DESC depthDesc{};
 		if (!TryGetTexture2DDesc(colorResource.get(), colorDesc) ||
@@ -226,13 +245,13 @@ namespace UpscalingDetail
 			colorDesc.ArraySize != 1 ||
 			colorDesc.MipLevels != 1 ||
 			colorDesc.SampleDesc.Count != 1 ||
-			colorDesc.Width != displayEyeWidth ||
-			colorDesc.Height != displayEyeHeight ||
+			!matchesAllocation(colorDesc.Width, renderEyeWidth, displayEyeWidth) ||
+			!matchesAllocation(colorDesc.Height, renderEyeHeight, displayEyeHeight) ||
 			depthDesc.ArraySize != 1 ||
 			depthDesc.MipLevels != 1 ||
 			depthDesc.SampleDesc.Count != 1 ||
-			a_colorWidth != displayEyeWidth ||
-			a_colorHeight != displayEyeHeight ||
+			a_colorWidth != colorWidth ||
+			a_colorHeight != colorHeight ||
 			a_colorOffsetX != 0 ||
 			a_colorOffsetY != 0 ||
 			a_depthWidth != renderEyeWidth ||
@@ -2177,6 +2196,12 @@ Upscaling::CaptureVRRenderScaleHotPresentationContractLocked(
 	contract.postLoadRecoveryLoadingSerial =
 		controller.postLoadRecovery.loadingSerial;
 	return contract;
+}
+
+Upscaling::VRRenderScaleHotPresentationContract Upscaling::ReadVRRenderScalePresentationContract() const
+{
+	const std::scoped_lock lock(vrRenderScaleTransitionControllerMutex);
+	return CaptureVRRenderScaleHotPresentationContractLocked(0, 0);
 }
 
 Upscaling::VRRenderScaleHotPresentationContract

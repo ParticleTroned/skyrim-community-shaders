@@ -1409,6 +1409,7 @@ bool Upscaling::ArmVRPostLoadCompositorHold(
 		std::memory_order_release);
 	ResetVRPostLoadCompositorHoldLocked(
 		VRPostLoadCompositorHoldState::Armed);
+	vrReleasedStartupMask = {};
 	vrPostLoadCompositorHoldRoute.store(
 		static_cast<uint32_t>(a_route),
 		std::memory_order_release);
@@ -3344,6 +3345,14 @@ Upscaling::CompleteVRPostLoadCompositorSubmit(
 					static_cast<uint32_t>(VRPostLoadCompositorHoldState::Holding),
 					std::memory_order_release);
 				return VRPostLoadCompositorKeepaliveDisposition::NotApplicable;
+			}
+			// Only an accepted startup pair can keep using its masks through the remaining load grace.
+			if (IsVRStartupRenderScaleRequest(releaseMutationEpoch)) {
+				vrReleasedStartupMask = {
+					releaseMutationEpoch,
+					vrPostLoadCompositorHoldLoadingSerial.load(std::memory_order_relaxed),
+					vrPostLoadCompositorHoldReleaseGeneration.load(std::memory_order_relaxed)
+				};
 			}
 			const uint32_t currentScopeContribution =
 				a_initialLoadProtectionEpochAtSubmitEntry != 0 ? 1u : 0u;

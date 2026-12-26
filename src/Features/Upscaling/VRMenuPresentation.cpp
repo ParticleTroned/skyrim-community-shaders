@@ -1453,7 +1453,7 @@ namespace UpscalingDetail
 			return std::nullopt;
 		}
 
-		const bool hasWorldFrame = worldFrame != std::numeric_limits<uint32_t>::max();
+		const bool hasWorldFrame = worldFrame != std::numeric_limits<uint32_t>::max() && worldFrame <= frame;
 		const bool completedWorldFrameAfterClose =
 			hasWorldFrame && (observed.close.frame == 0 || worldFrame > observed.close.frame);
 		const uint32_t sourceCellFormID =
@@ -1463,23 +1463,18 @@ namespace UpscalingDetail
 			currentCellFormID != 0 &&
 			currentCellFormID != sourceCellFormID;
 
-		bool completedWorldFrameAfterDestinationObservation = false;
-		bool observedNewDestination = false;
-		if (destinationCellChanged) {
-			const uint32_t observedDestination =
-				g_vrLoadingTransitionDestinationCellFormID.load(std::memory_order_relaxed);
-			if (observedDestination != currentCellFormID) {
-				// The open owner clears both fields under this same lock.
-				g_vrLoadingTransitionDestinationObservationWorldFrame.store(worldFrame, std::memory_order_release);
-				g_vrLoadingTransitionDestinationCellFormID.store(currentCellFormID, std::memory_order_release);
-				observedNewDestination = true;
-			} else {
-				const uint32_t observationWorldFrame =
-					g_vrLoadingTransitionDestinationObservationWorldFrame.load(std::memory_order_relaxed);
-				completedWorldFrameAfterDestinationObservation =
-					hasWorldFrame && worldFrame > observationWorldFrame;
-			}
+		// A missing frame cannot be a baseline. Returning to a cell requires a fresh observation.
+		const uint32_t destination = destinationCellChanged && hasWorldFrame ? currentCellFormID : 0u;
+		const uint32_t observedDestination =
+			g_vrLoadingTransitionDestinationCellFormID.load(std::memory_order_relaxed);
+		const bool observedNewDestination = destination && destination != observedDestination;
+		if (destination != observedDestination) {
+			g_vrLoadingTransitionDestinationObservationWorldFrame.store(destination ? worldFrame : 0u, std::memory_order_release);
+			g_vrLoadingTransitionDestinationCellFormID.store(destination, std::memory_order_release);
 		}
+		const bool completedWorldFrameAfterDestinationObservation =
+			destination && !observedNewDestination &&
+			worldFrame > g_vrLoadingTransitionDestinationObservationWorldFrame.load(std::memory_order_relaxed);
 
 		const bool ready = VRVendorRelatchPolicy::IsStabilizerDestinationSyncReady({
 			.completedWorldFrameAfterClose = completedWorldFrameAfterClose,
@@ -5693,11 +5688,11 @@ uint64_t Upscaling::GetVRStartupActivationBudgetMs(uint64_t a_transitionEpoch) c
 	return deadline - (now - start);
 }
 
-bool Upscaling::IsVRStartupActivationSafe(uint64_t a_epoch) const
+bool Upscaling::IsVRStartupWorldReady(uint64_t a_epoch, uint64_t a_loadingSerial) const
 {
 	const auto* state = globals::state;
-	if (!state || state->pendingPostLoadRuntimeReset || !state->IsWorldLoadTransitionActive() ||
-		!state->IsSaveLoadSafeModeActive() || !GetVRStartupActivationBudgetMs(a_epoch))
+	if (!a_epoch || !a_loadingSerial || !state || state->pendingPostLoadRuntimeReset ||
+		!state->IsWorldLoadTransitionActive() || !state->IsSaveLoadSafeModeActive())
 		return false;
 
 	// An overlapping ordinary save can extend persistence beyond the world-load grace.
@@ -5721,28 +5716,64 @@ bool Upscaling::IsVRStartupActivationSafe(uint64_t a_epoch) const
 	const bool sync = IsVRFpsStabilizerSyncActive();
 	const auto serialLock = ScopedVRLoadingSerialReadOwner::LockForQuery();
 	const auto owner = GetVRFpsStabilizerSyncOwnerLocked();
-	return owner.close.frame != 0 && completed > owner.close.frame &&
+	return owner.close.serial == a_loadingSerial && owner.close.frame != 0 && completed > owner.close.frame &&
 	       !g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) &&
-	       IsVRPostLoadCompositorHoldOwnedByLoadingSerial(owner.close.serial) &&
-	       (!sync || GetVRFpsStabilizerSyncOutcomeLocked(owner).has_value()) &&
+	       (!sync || GetVRFpsStabilizerSyncOutcomeLocked(owner).has_value());
+}
+
+bool Upscaling::IsVRStartupActivationSafe(uint64_t a_epoch) const
+{
+	const auto serial = vrPostLoadCompositorHoldLoadingSerial.load(std::memory_order_acquire);
+	return GetVRStartupActivationBudgetMs(a_epoch) && IsVRStartupWorldReady(a_epoch, serial) &&
+	       IsVRPostLoadCompositorHoldOwnedByLoadingSerial(serial) &&
 	       IsVRStartupRenderScaleRequest(a_epoch);
+}
+
+bool Upscaling::CanContinueVRStartupSubmitMasks() const
+{
+	const auto* state = globals::state;
+	if (!state || !state->IsWorldLoadTransitionActive() || IsVRInitialLoadPresentationProtectionActive() ||
+		IsVRPostLoadCompositorHoldActive() || submitStageVendorResumeFrame.load(std::memory_order_acquire) ||
+		state->lastWorldRenderFrame != state->frameCount || state->lastCompletedWorldRenderFrame != state->frameCount ||
+		postLoadRuntimeResetPending.load(std::memory_order_acquire) || IsVRRelatchQueued() ||
+		IsPerfModeRenderTargetRecreateInProgress() || ReadVRRenderScaleState() != VRRenderScaleTransitionState::Active)
+		return false;
+
+	const auto& boot = perfMode.GetBootSnapshot();
+	if (!boot.generation || boot.generation != vrIntermediateTextureGeneration ||
+		!boot.submitStageVendorAllowed || !IsVRRenderScaleModeLatched() || HasPendingVRVendorRuntimeReset(*this, boot.method))
+		return false;
+
+	ReleasedStartupMask released;
+	{
+		const std::scoped_lock lock(vrPostLoadCompositorHoldMutex);
+		released = vrReleasedStartupMask;
+	}
+	return released.generation == boot.generation && !HasPendingVRUpscalingTransition() &&
+	       IsVRStartupWorldReady(released.transitionEpoch, released.loadingSerial);
 }
 
 void Upscaling::ObserveVRStartupDestination()
 {
 	const auto* state = globals::state;
-	if (!IsLoadingTransitionTailActive(state) || HasStableVRStartupDestination())
+	if (!IsLoadingTransitionTailActive(state))
 		return;
 
 	const auto epoch = vrStartupRenderScaleActivationEpoch.load(std::memory_order_acquire);
 	const auto serial = g_vrLoadingTransitionSerial.load(std::memory_order_acquire);
 	if (!IsVRStartupActivationSafe(epoch)) {
 		vrStartupDestination = {};
+		g_vrStableStartupLoadingSerial.store(0, std::memory_order_release);
 		return;
 	}
-	if (vrStartupDestination.Observe(epoch, GetVRPlayerCellFormID(), state->lastCompletedWorldRenderFrame) &&
-		GetVRStartupActivationBudgetMs(epoch) && IsVRPostLoadCompositorHoldOwnedByLoadingSerial(serial))
-		g_vrStableStartupLoadingSerial.store(serial, std::memory_order_release);
+	const auto cell = GetVRPlayerCellFormID();
+	const auto frame = state->lastCompletedWorldRenderFrame;
+	// Repeated Configure calls may share a frame. A different cell or profile must prove stability again.
+	if (vrStartupDestination.epoch == epoch && vrStartupDestination.cell == cell && vrStartupDestination.frame == frame)
+		return;
+	const bool stable = vrStartupDestination.Observe(epoch, cell, frame) &&
+	                    GetVRStartupActivationBudgetMs(epoch) && IsVRPostLoadCompositorHoldOwnedByLoadingSerial(serial);
+	g_vrStableStartupLoadingSerial.store(stable ? serial : 0, std::memory_order_release);
 }
 
 bool Upscaling::CanActivateVRRenderScaleDuringStartupGrace(uint64_t a_transitionEpoch) const

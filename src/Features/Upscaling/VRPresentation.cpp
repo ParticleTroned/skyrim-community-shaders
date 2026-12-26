@@ -601,7 +601,9 @@ bool Upscaling::ShouldClearHMDMaskInPhase(Upscaling::HMDMaskClearPhase a_phase) 
 {
 	if (!globals::game::isVR)
 		return false;
-	if (ShouldDeferHMDClearMask())
+	if (ShouldDeferHMDClearMask() &&
+		!((a_phase == HMDMaskClearPhase::SubmitStageInput || a_phase == HMDMaskClearPhase::SubmitStageOutput) &&
+			CanContinueVRStartupSubmitMasks()))
 		return false;
 
 	// The normal VR vendor path and the render-scale submit path are mutually exclusive.

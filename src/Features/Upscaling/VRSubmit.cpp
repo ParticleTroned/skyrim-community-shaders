@@ -2318,19 +2318,30 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			return false;
 	}
 
-	// Presentation RenderScale owns the temporal vendor input, so the ordinary
-	// PerEyeInput phase is intentionally disabled. Restore the same guarantee on
-	// the copied submit-stage eye before DLSS/FSR or Periphery TAA can consume it.
-	// The tiled exact predicate prevents hidden-area color from entering temporal
-	// history. Failure safely retains the original compositor submission.
+	// Stabilization needs a masked input before a vendor pair can prove its output.
+	// The private input clear never counts as compositor release evidence.
+	const auto canClearStartupInput = [&](uint32_t targetEyeIndex, const VRSubmitSourceRegion& region) {
+		if (!vrRenderScaleMode || transitionPresentationCooldown || presentationRenderTarget ||
+			!IsVRStartupRenderScaleRequest(activeTransitionEpoch) ||
+			vrIntermediateTextureGeneration != activeContractGeneration ||
+			!(peerInputFreshnessProven || (targetEyeIndex == eyeIndex && currentEyeInputIdentity.IsValid())))
+			return false;
+
+		const auto proof = ValidateVRSubmitStageMaskRepairContract(
+			*this, state, targetEyeIndex, vrIntermediateColorIn[targetEyeIndex]->uav.get(),
+			REX::W32::AsReal(depth.depthSRV), region.depthWidth, region.depthHeight,
+			eyeWidthIn, eyeHeightIn, region.depthOffsetX, 0u, region.depthOffsetY, 0u,
+			VRSubmitMaskSurface::Input);
+		return proof && proof->method == upscaleMethod && proof->generation == activeContractGeneration;
+	};
 	const auto sanitizeSubmitStageInputEye = [&](uint32_t targetEyeIndex,
 												 const VRSubmitSourceRegion& targetSourceRegion) {
-		const bool inputMaskEligible =
-			ShouldClearHMDMaskInPhase(HMDMaskClearPhase::SubmitStageInput);
+		const bool ordinaryClear = ShouldClearHMDMaskInPhase(HMDMaskClearPhase::SubmitStageInput);
 		bool inputMaskCleared = false;
-		if (inputMaskEligible && depth.depthSRV && targetEyeIndex < 2u &&
+		if (depth.depthSRV && targetEyeIndex < 2u &&
 			vrIntermediateColorIn[targetEyeIndex] &&
-			vrIntermediateColorIn[targetEyeIndex]->uav) {
+			vrIntermediateColorIn[targetEyeIndex]->uav &&
+			(ordinaryClear || canClearStartupInput(targetEyeIndex, targetSourceRegion))) {
 #ifdef DEVBENCH_BRIDGE_ENABLED
 			VRRenderScaleDevBenchBridge::RecordSubmitFreshnessWork(
 				VRRenderScaleDevBenchBridge::SubmitFreshnessWork::InputSanitizationEyes,
@@ -2347,7 +2358,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				0u,
 				targetSourceRegion.depthOffsetY,
 				0u,
-				false,
+				!ordinaryClear,
 				false);
 		}
 		if (!inputMaskCleared) {

@@ -2112,6 +2112,8 @@ public:
 	bool IsLatestVRRenderScaleRequest(uint64_t a_requestID) const;
 	/** @brief Returns one lock-consistent copy of requested, applying, applied, and stable state. */
 	VRRenderScaleTransitionSnapshot GetVRRenderScaleTransitionSnapshot() const;
+	/// Revalidate the live controller without copying its diagnostics or reusing an earlier eye's publication.
+	[[nodiscard]] VRRenderScaleHotPresentationContract ReadVRRenderScalePresentationContract() const;
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	VRRenderScaleStressSessionSnapshot GetVRRenderScaleStressSessionSnapshot() const;
 	/** @brief Returns lock-consistent main- and submit-stage stereo NR route decisions. */
@@ -4928,9 +4930,18 @@ private:
 	std::atomic<uint64_t> vrPostLoadCompositorHoldEpoch{ 0 };
 	bool vrInitialSaveLoadHold = false;  // Protected by vrPostLoadCompositorHoldMutex.
 	std::atomic<uint64_t> vrStartupRenderScaleActivationEpoch{ 0 };
+	struct ReleasedStartupMask
+	{
+		uint64_t transitionEpoch = 0;
+		uint64_t loadingSerial = 0;
+		uint32_t generation = 0;
+	};
+	ReleasedStartupMask vrReleasedStartupMask;  // Protected by vrPostLoadCompositorHoldMutex.
 	VRVendorRelatchPolicy::StartupDestination vrStartupDestination;
 	void ObserveVRStartupDestination();
+	[[nodiscard]] bool IsVRStartupWorldReady(uint64_t a_epoch, uint64_t a_loadingSerial) const;
 	[[nodiscard]] bool IsVRStartupActivationSafe(uint64_t a_epoch) const;
+	[[nodiscard]] bool CanContinueVRStartupSubmitMasks() const;
 	[[nodiscard]] uint64_t GetVRStartupActivationBudgetMs(uint64_t a_transitionEpoch) const noexcept;
 	std::atomic<uint64_t> vrPostLoadCompositorHoldAwaitingSyncEpoch{ 0 };
 	// The game-owned black FaderMenu remains at the first fade-in frame until

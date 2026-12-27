@@ -22,7 +22,7 @@ struct TextureHandleOwner
 {
 	D3D11_TEXTURE2D_DESC desc{};
 	winrt::com_ptr<ID3D11Texture2D> resource;
-	winrt::handle sharedHandle_;
+	mutable winrt::handle sharedHandle_;
 #include "shared_guide_handle_under_test.h"
 };
 
@@ -105,7 +105,7 @@ namespace
 		}
 	};
 
-	void ReadSharedGuide(Devices& a_devices, TextureHandleOwner& a_texture, ID3D11UnorderedAccessView* a_uav,
+	void ReadSharedGuide(Devices& a_devices, const TextureHandleOwner& a_texture, ID3D11UnorderedAccessView* a_uav,
 		uint32_t a_bytesPerPixel, uint32_t a_expectedPixel, float a_value)
 	{
 		WrappedResource imported(a_texture.resource.get(), a_devices.device12.get(), "InteropTest::GuideImport", a_texture.GetOrCreateSharedHandle());

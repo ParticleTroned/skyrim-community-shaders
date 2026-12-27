@@ -1,9 +1,12 @@
 #pragma once
 
+#include "NeuralRendering/PipelinePolicy.h"
 #include "VRPresentationStretchTelemetryPolicy.h"
+#include "VRRenderScaleProfiles.h"
 #include "VRRenderScaleTypes.h"
 #include <array>
 #include <cstdint>
+#include <memory>
 
 namespace UpscalingContracts
 {
@@ -101,5 +104,55 @@ namespace UpscalingContracts
 		// QPC ticks per second. Zero means millisecond conversion is unavailable.
 		uint64_t presentationStretchQpcFrequency = 0;
 #endif
+	};
+
+	/** Diagnostic captures remain opaque to consumers of the presentation contract. */
+	template <class CaptureRecord = void>
+	struct VRRenderScalePresentationObservation
+	{
+		bool valid = false;
+		VRRenderScalePresentationPath path = VRRenderScalePresentationPath::Unknown;
+		uint32_t eyeIndex = 0;
+		uint32_t frame = 0;
+		uint64_t compositorCycleToken = 0;
+		uint64_t transitionEpoch = 0;
+		uint32_t contractGeneration = 0;
+		UpscaleMethod method = UpscaleMethod::kNONE;
+		uint32_t inputWidth = 0;
+		uint32_t inputHeight = 0;
+		uint32_t expectedInputWidth = 0;
+		uint32_t expectedInputHeight = 0;
+		uint32_t outputWidth = 0;
+		uint32_t outputHeight = 0;
+		VRRenderScaleBackendKind vendorBackend = VRRenderScaleBackendKind::None;
+		uint32_t vendorDispatchFrame = 0;
+		uint64_t vendorDispatchSerial = 0;
+		bool vendorRuntimeFallback = false;
+		bool loadingOrMenuContext = false;
+		bool transitionCooldown = false;
+		VRPresentationStretchTelemetryPolicy::StretchReason stretchReason =
+			VRPresentationStretchTelemetryPolicy::StretchReason::Unattributed;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+		std::shared_ptr<const CaptureRecord> neuralCapture;
+		std::uintptr_t neuralCaptureTexture = 0;
+#endif
+		bool retainedNeuralPair = false;
+		uint64_t retainedNeuralCompositorCycleToken = 0;
+		uint64_t retainedNeuralSettingsKey = 0;
+		NeuralRendering::SubmitStereoSourceProof retainedNeuralSubmitSourceProof{};
+	};
+
+	struct VRRenderScaleHotPresentationContract
+	{
+		uint64_t compositorCycleToken = 0;
+		uint32_t frame = 0;
+		uint64_t revision = 0;
+		VRRenderScaleTransitionState state = VRRenderScaleTransitionState::Idle;
+		uint64_t targetEpoch = 0;
+		uint32_t stateFrame = 0;
+		VRRenderScaleProfileSnapshot applied{};
+		VRRenderScaleProfileSnapshot stable{};
+		VRRenderScalePresentationSnapshot presentation{};
+		uint64_t postLoadRecoveryLoadingSerial = 0;
 	};
 }

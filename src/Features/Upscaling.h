@@ -32,6 +32,13 @@
 #include "Upscaling/VROrdinarySaveRecovery.h"
 #include "Upscaling/VRPresentationStretchTelemetryPolicy.h"
 #include "Upscaling/VRPresentationTypes.h"
+#include "Upscaling/VRRenderScalePreparationTypes.h"
+#include "Upscaling/VRRenderScaleProfiles.h"
+#include "Upscaling/VRRenderScaleResourceOwners.h"
+#include "Upscaling/VRRenderScaleTransitionTypes.h"
+#include "Upscaling/VRSubmitPresentationTypes.h"
+#include "Upscaling/VRSubmitSourceTypes.h"
+#include "Upscaling/VendorDispatchInputs.h"
 #include "Upscaling/VRRelatchReleasePolicy.h"
 #include "Upscaling/VRRenderScaleAuthorityPolicy.h"
 #include "Upscaling/VRRenderScalePreparationPolicy.h"
@@ -279,29 +286,24 @@ public:
 	using VRRenderScaleOwnerKey = UpscalingContracts::VRRenderScaleOwnerKey;
 	using VRUpscalingTransitionOrigin = UpscalingContracts::VRUpscalingTransitionOrigin;
 
-	enum class DLSSSharpenerMode : uint8_t
-	{
-		Off,
-		RCAS,
-		LumaUnsharp
-	};
+	using DLSSSharpenerMode = UpscalingContracts::DLSSSharpenerMode;
 
 	// Shared DLSS/FSR/FSR4.1 render-scale presets:
 	// 0=Native AA/DLAA, 1=Hoshipa, 2=Ultra Quality, 3=Quality,
 	// 4=Balanced, 5=Performance, 6=Ultra Performance
-	static constexpr uint32_t kQualityModeMaxIndex = 6;
-	static constexpr uint32_t kDLSSPresetJ = 0;
-	static constexpr uint32_t kDLSSPresetK = 1;
-	static constexpr uint32_t kDLSSPresetL = 2;
-	static constexpr uint32_t kDLSSPresetM = 3;
-	static constexpr uint32_t kDLSSPresetF = 4;
-	static constexpr uint32_t kDLSSPresetE = 5;
-	static constexpr uint32_t kDLSSPresetMaxIndex = kDLSSPresetE;
-	static constexpr uint32_t kFsr4RuntimeSelectionSchemaVersion = 2;
+	static constexpr uint32_t kQualityModeMaxIndex = UpscalingContracts::kQualityModeMaxIndex;
+	static constexpr uint32_t kDLSSPresetJ = UpscalingContracts::kDLSSPresetJ;
+	static constexpr uint32_t kDLSSPresetK = UpscalingContracts::kDLSSPresetK;
+	static constexpr uint32_t kDLSSPresetL = UpscalingContracts::kDLSSPresetL;
+	static constexpr uint32_t kDLSSPresetM = UpscalingContracts::kDLSSPresetM;
+	static constexpr uint32_t kDLSSPresetF = UpscalingContracts::kDLSSPresetF;
+	static constexpr uint32_t kDLSSPresetE = UpscalingContracts::kDLSSPresetE;
+	static constexpr uint32_t kDLSSPresetMaxIndex = UpscalingContracts::kDLSSPresetMaxIndex;
+	static constexpr uint32_t kFsr4RuntimeSelectionSchemaVersion = UpscalingContracts::kFsr4RuntimeSelectionSchemaVersion;
 	// CSX owns renderer-transition coverage; the external Stabilizer fade must
 	// stay disabled to avoid stacking a second timed black hold.
 	static constexpr float kVRFpsStabilizerDefaultFadeDuration = 0.0f;
-	static constexpr uint32_t kDLSSSharpenerModeMaxIndex = 2;
+	static constexpr uint32_t kDLSSSharpenerModeMaxIndex = UpscalingContracts::kDLSSSharpenerModeMaxIndex;
 	static constexpr float kFoveatedManualOffsetMin = FoveatedMaskCalibration::kMinimumOffset;
 	static constexpr float kFoveatedManualOffsetMax = FoveatedMaskCalibration::kMaximumOffset;
 	static constexpr float kFoveatedBlendFeatherMin = 0.0f;
@@ -318,7 +320,7 @@ public:
 	static constexpr uint32_t kVRUpscalingApplyBlockStartupNativeFallback = 1u << 6;
 	static constexpr uint32_t ClampDLSSPresetUInt(uint32_t a_preset)
 	{
-		return a_preset <= kDLSSPresetMaxIndex ? a_preset : kDLSSPresetMaxIndex;
+		return UpscalingContracts::ClampDLSSPresetUInt(a_preset);
 	}
 
 	/** Return the stable one-letter name used by settings and automation. */
@@ -578,7 +580,12 @@ public:
 	};
 
 	Settings settings;
-	struct VRRenderScalePresentationObservation;
+#ifdef DEVBENCH_BRIDGE_ENABLED
+	struct NeuralCaptureRecord;
+	using VRRenderScalePresentationObservation = UpscalingContracts::VRRenderScalePresentationObservation<NeuralCaptureRecord>;
+#else
+	using VRRenderScalePresentationObservation = UpscalingContracts::VRRenderScalePresentationObservation<>;
+#endif
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	struct NeuralCaptureStage
 	{
@@ -861,623 +868,87 @@ public:
 #endif
 
 	/** @brief Complete, immutable target captured for one deferred VR render-scale request. */
-	struct VRRenderScaleDesiredProfile
-	{
-		bool pending = false;
-		uint64_t requestID = 0;
-		uint64_t transitionEpoch = 0;
-		uint64_t preparationOptionsGeneration = 0;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		uint32_t qualityMode = 0;
-		// Persisted user intent, retained while native-quality modes force the
-		// physical render-scale path inactive.
-		bool renderScaleModePreference = false;
-		bool renderScaleModeEnabled = false;
-		uint32_t dlssPreset = kDLSSPresetK;
-		bool perfModeEnabled = false;
-		bool fsr4RuntimeEnabled = false;
-		uint32_t dlssSharpener = static_cast<uint32_t>(DLSSSharpenerMode::RCAS);
-		float dlssSharpness = 0.0f;
-		float fsrSharpness = 0.0f;
-		uint32_t queuedFrame = 0;
-		VRUpscalingTransitionOrigin origin = VRUpscalingTransitionOrigin::CSMenu;
-		bool directMenuEdit = false;
-		VRVendorRelatchPolicy::StartupNativeFallbackControlAction
-			startupNativeFallbackControlAction =
-				VRVendorRelatchPolicy::StartupNativeFallbackControlAction::PassThrough;
-		bool stabilizerDoorHandoff = false;
-		uint64_t stabilizerDoorHandoffSerial = 0;
+	using VRRenderScaleDesiredProfile = UpscalingContracts::VRRenderScaleDesiredProfile;
 
-		bool HasPendingSettings() const
-		{
-			return pending;
-		}
-	};
+	using VRRenderScaleRequestQueueDisposition = UpscalingContracts::VRRenderScaleRequestQueueDisposition;
 
-	enum class VRRenderScaleRequestQueueDisposition : uint8_t
-	{
-		Rejected,
-		Deferred,
-		Coalesced,
-		Published
-	};
+	using VRRenderScaleRequestQueueResult = UpscalingContracts::VRRenderScaleRequestQueueResult;
 
-	struct VRRenderScaleRequestQueueResult
-	{
-		VRRenderScaleRequestQueueDisposition disposition =
-			VRRenderScaleRequestQueueDisposition::Rejected;
-		uint64_t requestID = 0;
-		uint64_t transitionEpoch = 0;
+	using UpscalingTransitionApplyDisposition = UpscalingContracts::UpscalingTransitionApplyDisposition;
 
-		[[nodiscard]] bool Accepted() const
-		{
-			return disposition != VRRenderScaleRequestQueueDisposition::Rejected &&
-			       requestID != 0 &&
-			       transitionEpoch != 0;
-		}
-
-		[[nodiscard]] bool Published() const
-		{
-			return disposition == VRRenderScaleRequestQueueDisposition::Published;
-		}
-
-		[[nodiscard]] bool Deferred() const
-		{
-			return disposition == VRRenderScaleRequestQueueDisposition::Deferred;
-		}
-	};
-
-	enum class UpscalingTransitionApplyDisposition : uint8_t
-	{
-		Rejected,
-		NoChange,
-		AppliedSynchronously,
-		Queued,
-		Deferred,
-		Coalesced
-	};
-
-	enum class UpscalingTransitionApplyRejection : uint8_t
-	{
-		None,
-		OpenComposite,
-		StartupNativeFallback,
-		TransitionOwnership,
-		QueueRejected,
-		NeuralRenderScaleRequired
-	};
+	using UpscalingTransitionApplyRejection = UpscalingContracts::UpscalingTransitionApplyRejection;
 
 	/** Exact outcome from the internal atomic profile transition entry point. */
-	struct UpscalingTransitionApplyResult
-	{
-		UpscalingTransitionApplyDisposition disposition =
-			UpscalingTransitionApplyDisposition::Rejected;
-		UpscalingTransitionApplyRejection rejection =
-			UpscalingTransitionApplyRejection::None;
-		uint64_t requestID = 0;
-		uint64_t transitionEpoch = 0;
-	};
+	using UpscalingTransitionApplyResult = UpscalingContracts::UpscalingTransitionApplyResult;
 
-	struct VRRenderScaleRelatchSignature
-	{
-		bool valid = false;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		bool renderScaleActive = false;
-		uint32_t qualityMode = 0;
-		uint32_t dlssPreset = kDLSSPresetK;
-		uint32_t renderEyeWidth = 0;
-		uint32_t renderEyeHeight = 0;
-		uint32_t displayEyeWidth = 0;
-		uint32_t displayEyeHeight = 0;
-	};
+	using VRRenderScaleRelatchSignature = UpscalingContracts::VRRenderScaleRelatchSignature;
 
 	using VRRenderScaleBackendKind = UpscalingContracts::VRRenderScaleBackendKind;
 
-	enum class VRRenderScaleResourceChange : uint32_t
-	{
-		None = 0,
-		RenderTargets = 1u << 0,
-		VendorRuntime = 1u << 1,
-		Presentation = 1u << 2,
-		Options = 1u << 3
-	};
+	using VRRenderScaleResourceChange = UpscalingContracts::VRRenderScaleResourceChange;
 
 	/** @brief Backend-neutral identity for resources owned by one physical render-scale contract. */
-	struct VRRenderScaleResourceKey
-	{
-		bool reversedDepth = false;
-		double additionalDepthBytesPerPixel = 0;
-		bool valid = false;
-		bool active = false;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		VRRenderScaleBackendKind backend = VRRenderScaleBackendKind::None;
-		uint32_t qualityMode = 0;
-		uint32_t dlssPreset = kDLSSPresetK;
-		uint32_t displayEyeWidth = 0;
-		uint32_t displayEyeHeight = 0;
-		uint32_t renderEyeWidth = 0;
-		uint32_t renderEyeHeight = 0;
-		uint32_t contextCount = 0;
-		bool foveatedVendorDispatch = false;
-		bool peripheryTAA = false;
-	};
+	using VRRenderScaleResourceKey = UpscalingContracts::VRRenderScaleResourceKey;
 
-	struct VRRenderScaleResourceCompatibility
-	{
-		uint32_t changeMask = static_cast<uint32_t>(VRRenderScaleResourceChange::None);
-		bool exact = false;
-		bool canReuseRenderTargets = false;
-		bool canReuseVendorRuntime = false;
-		bool canReusePresentation = false;
-	};
+	using VRRenderScaleResourceCompatibility = UpscalingContracts::VRRenderScaleResourceCompatibility;
 
-	enum class VRRenderScaleRelatchAction : uint32_t
-	{
-		None = 0,
-		RecreateRenderTargets = 1u << 0,
-		ResetDLSS = 1u << 1,
-		ResetFSR = 1u << 2,
-		RecreateFSR = 1u << 3,
-		RefreshPresentation = 1u << 4,
-		UpdateOptions = 1u << 5,
-		RetireTransientResources = 1u << 6
-	};
+	using VRRenderScaleRelatchAction = UpscalingContracts::VRRenderScaleRelatchAction;
 
-	enum class VRRenderScaleMemoryPressure : uint8_t
-	{
-		Unknown,
-		Normal,
-		Elevated,
-		High,
-		Critical
-	};
+	using VRRenderScaleMemoryPressure = UpscalingContracts::VRRenderScaleMemoryPressure;
 
-	enum class VRRenderScaleSystemCommitAdmissionPolicy : uint8_t
-	{
-		None,
-		BoundedReserve,
-		DoorHandoffFixedReserve
-	};
+	using VRRenderScaleSystemCommitAdmissionPolicy = UpscalingContracts::VRRenderScaleSystemCommitAdmissionPolicy;
 
-	enum class VRRenderScaleMemoryTrimReason : uint8_t
-	{
-		None,
-		RapidRelatch,
-		Pressure,
-		PostLoad,
-		NativeRestore
-	};
+	using VRRenderScaleMemoryTrimReason = UpscalingContracts::VRRenderScaleMemoryTrimReason;
 
 	/** @brief Immutable physical work plan admitted for one transition epoch. */
-	struct VRRenderScaleRelatchPlan
-	{
-		bool valid = false;
-		uint64_t transitionEpoch = 0;
-		uint32_t contractGeneration = 0;
-		VRUpscalingTransitionOrigin origin = VRUpscalingTransitionOrigin::CSMenu;
-		UpscaleMethod previousVendorMethod = UpscaleMethod::kNONE;
-		VRRenderScaleResourceKey current{};
-		VRRenderScaleResourceKey target{};
-		VRRenderScaleResourceCompatibility compatibility{};
-		uint32_t actionMask = static_cast<uint32_t>(VRRenderScaleRelatchAction::None);
-		bool reuseRenderTargets = false;
-		bool reuseStableRenderTargets = false;
-		bool reusePublishableInactiveRenderTargets = false;
-		bool renderTargetDimensionsMatch = false;
-		bool stableContractEvidenceMatches = false;
-		bool stateScreenDimensionsMatch = false;
-		uint64_t renderTargetMissingMask = 0;
-		uint64_t renderTargetRequiredMissingMask = 0;
-		uint64_t renderTargetDimensionMismatchMask = 0;
-		uint64_t stableContractEvidenceBlockers = 0;
-		uint32_t stateScreenWidth = 0;
-		uint32_t stateScreenHeight = 0;
-		bool vendorDimensionsUnchanged = false;
-		bool reuseSharedSubmitResources = false;
-		bool preserveDLSSResources = false;
-		bool preserveFSRResources = false;
-		bool reuseCompatibleFSRResources = false;
-		bool preserveCompatibleFSRIntermediates = false;
-		bool retainInactiveDLSSResources = false;
-		bool retainWarmDLSSResources = false;
-		bool retainWarmFSRResources = false;
-		bool reuseWarmTargetRuntime = false;
-		bool destroyDLSSResources = false;
-		bool destroyFSRResources = false;
-		bool recreateFSRResources = false;
-		bool waitForFSRDrain = false;
-		bool lowPeakNativeRestore = false;
-		bool preserveStablePresentationResources = false;
-		VRRenderScaleMemoryPressure memoryPressure = VRRenderScaleMemoryPressure::Unknown;
-		uint64_t estimatedCurrentBytes = 0;
-		uint64_t estimatedTargetBytes = 0;
-		uint64_t estimatedAdditionalBytes = 0;
-		uint64_t projectedAdditionalBytes = 0;
-		uint64_t projectedUsageBytes = 0;
-		uint64_t admissionUsageLimitBytes = 0;
-		uint64_t postTrimAdmissionUsageLimitBytes = 0;
-		uint64_t projectedSystemCommitAdditionalBytes = 0;
-		uint64_t projectedSystemCommitBytes = 0;
-		VRRenderScaleSystemCommitAdmissionPolicy systemCommitAdmissionPolicy =
-			VRRenderScaleSystemCommitAdmissionPolicy::None;
-		uint64_t systemCommitLimitBytes = 0;
-		uint64_t systemCommitReserveBytes = 0;
-		uint64_t systemCommitAdmissionLimitBytes = 0;
-		bool pressureCleanupRequired = false;
-		bool projectedResidencyGuardActive = false;
-		bool projectedResidencyPostTrimRelaxed = false;
-		bool projectedResidencyDeferred = false;
-		bool systemCommitGuardActive = false;
-		bool doorHandoffHardReserveOnly = false;
-		bool systemCommitDeferred = false;
-		bool pressureDeferred = false;
-		bool emergencySystemCommitGuardActive = false;
-		uint64_t emergencySystemCommitProjectionMultiplier = 0;
-		uint64_t emergencySystemCommitMinimumProjectionBytes = 0;
-		bool emergencySystemCommitProjectionValid = false;
-		uint64_t emergencyProjectedSystemCommitAdditionalBytes = 0;
-		uint64_t emergencyProjectedSystemCommitBytes = 0;
-		uint64_t emergencySystemCommitReserveBytes = 0;
-		uint64_t emergencySystemCommitAdmissionLimitBytes = 0;
-		bool emergencySystemCommitSafe = false;
-	};
+	using VRRenderScaleRelatchPlan = UpscalingContracts::VRRenderScaleRelatchPlan;
 
-	struct VRRenderScaleRetirementSnapshot
-	{
-		uint32_t pendingSets = 0;
-		uint64_t oldestEpoch = 0;
-		uint64_t newestEpoch = 0;
-		uint32_t nextCleanupFrame = 0;
-		bool fencePending = false;
-		bool capacityBlocked = false;
-	};
+	using VRRenderScaleRetirementSnapshot = UpscalingContracts::VRRenderScaleRetirementSnapshot;
 
-	struct VREngineTargetRetirementSnapshot
-	{
-		bool supported = false;
-		bool pending = false;
-		uint64_t oldestEpoch = 0;
-		uint64_t newestEpoch = 0;
-		uint32_t pendingGenerations = 0;
-		uint32_t capturedPointerCount = 0;
-		uint32_t aliasedPointerCount = 0;
-		uint32_t provenPointerCount = 0;
-		uint32_t retainedUnprovenPointerCount = 0;
-		uint32_t replacedPointerCount = 0;
-		uint32_t poisonReferenceCount = 0;
-		uint32_t restoredPointerCount = 0;
-		uint32_t pendingReleaseCount = 0;
-		uint32_t lastReleasedPointerCount = 0;
-		uint64_t totalReleasedPointerCount = 0;
-		uint32_t completedCount = 0;
-		uint32_t fenceFailures = 0;
-		bool fencePending = false;
-		bool capacityBlocked = false;
-	};
+	using VREngineTargetRetirementSnapshot = UpscalingContracts::VREngineTargetRetirementSnapshot;
 
-	struct VRRenderScaleMemorySnapshot
-	{
-		bool valid = false;
-		uint32_t sampleFrame = 0;
-		uint64_t transitionEpoch = 0;
-		uint64_t budgetBytes = 0;
-		uint64_t currentUsageBytes = 0;
-		uint64_t currentReservationBytes = 0;
-		uint64_t availableForReservationBytes = 0;
-		uint64_t headroomBytes = 0;
-		double usageRatio = 0.0;
-		bool systemCommitValid = false;
-		uint64_t systemCommitBytes = 0;
-		uint64_t systemCommitLimitBytes = 0;
-		uint64_t systemCommitHeadroomBytes = 0;
-		double systemCommitRatio = 0.0;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		bool processPrivateUsageValid = false;
-		uint64_t processPrivateUsageBytes = 0;
-#endif
-		VRRenderScaleMemoryPressure observedPressure = VRRenderScaleMemoryPressure::Unknown;
-		VRRenderScaleMemoryPressure pressure = VRRenderScaleMemoryPressure::Unknown;
-		uint32_t pressureSinceFrame = 0;
-		uint32_t recoverySamples = 0;
-	};
+	using VRRenderScaleMemorySnapshot = UpscalingContracts::VRRenderScaleMemorySnapshot;
 
-	struct VRRenderScaleMemoryTrimSnapshot
-	{
-		bool pending = false;
-		VRRenderScaleMemoryTrimReason reason = VRRenderScaleMemoryTrimReason::None;
-		uint64_t ownerEpoch = 0;
-		uint32_t requestedFrame = 0;
-		uint32_t completedFrame = 0;
-		uint32_t fenceFailures = 0;
-		uint32_t completedCount = 0;
-		uint32_t failures = 0;
-		bool lastSucceeded = false;
-		uint32_t preRecreateDrainCount = 0;
-		uint32_t preRecreateDrainFailures = 0;
-		uint32_t lastOfferedResourceCount = 0;
-		bool lastOfferUsedDecommit = false;
-	};
+	using VRRenderScaleMemoryTrimSnapshot = UpscalingContracts::VRRenderScaleMemoryTrimSnapshot;
 
-	static constexpr std::size_t kVRRenderScaleCommonTargetOfferCapacity = 64u;
-	enum class VRRenderScaleCommonTargetOfferAPI : uint8_t
-	{
-		None,
-		Device4,
-		Device2
-	};
+	static constexpr std::size_t kVRRenderScaleCommonTargetOfferCapacity = UpscalingContracts::kVRRenderScaleCommonTargetOfferCapacity;
+	using VRRenderScaleCommonTargetOfferAPI = UpscalingContracts::VRRenderScaleCommonTargetOfferAPI;
 
 	// One synchronous pre-recreate offer transaction. Fixed storage keeps this
 	// transition-only optimization allocation-free and preserves the exact API
 	// pair required for reclaim when the old generation remains reachable.
-	struct VRRenderScaleCommonTargetOffer
-	{
-		HRESULT result = E_NOINTERFACE;
-		VRRenderScaleCommonTargetOfferAPI api =
-			VRRenderScaleCommonTargetOfferAPI::None;
-		uint32_t resourceCount = 0;
-		bool usedDecommit = false;
-		std::array<winrt::com_ptr<IDXGIResource>,
-			kVRRenderScaleCommonTargetOfferCapacity>
-			resources{};
-		std::array<std::uintptr_t,
-			kVRRenderScaleCommonTargetOfferCapacity>
-			identities{};
-		winrt::com_ptr<IDXGIDevice4> device4;
-		winrt::com_ptr<IDXGIDevice2> device2;
+	using VRRenderScaleCommonTargetOffer = UpscalingContracts::VRRenderScaleCommonTargetOffer;
 
-		[[nodiscard]] bool Succeeded() const noexcept
-		{
-			return SUCCEEDED(result) && resourceCount != 0 &&
-			       api != VRRenderScaleCommonTargetOfferAPI::None;
-		}
-	};
+	using VRRenderScalePostLoadRecoverySnapshot = UpscalingContracts::VRRenderScalePostLoadRecoverySnapshot;
 
-	struct VRRenderScalePostLoadRecoverySnapshot
-	{
-		bool active = false;
-		uint64_t recoveryEpoch = 0;
-		uint64_t transitionEpoch = 0;
-		uint64_t loadingSerial = 0;
-		uint32_t startFrame = 0;
-		uint32_t lastSampleFrame = 0;
-		uint32_t admissionWaitStartFrame = 0;
-		uint32_t firstSettledFrame = 0;
-		uint32_t lastSettledFrame = 0;
-		uint32_t settledSamples = 0;
-		uint64_t baselineUsageBytes = 0;
-		uint64_t peakUsageBytes = 0;
-		uint64_t baselineSystemCommitBytes = 0;
-		uint64_t peakSystemCommitBytes = 0;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		uint64_t baselineProcessPrivateUsageBytes = 0;
-		uint64_t peakProcessPrivateUsageBytes = 0;
-#endif
-		VRRenderScaleMemoryPressure peakPressure = VRRenderScaleMemoryPressure::Unknown;
-		bool cleanupArmed = false;
-		bool cleanupDrained = false;
-		bool trimArmed = false;
-		bool trimCompleted = false;
-		bool trimSucceeded = false;
-		bool settleTimeoutUsed = false;
-		bool settleDeadlineExpired = false;
-		bool timedAttemptConsumed = false;
-		bool timedAttemptInProgress = false;
-		uint64_t timedAttemptStartTickMs = 0;
-		VRVendorRelatchPolicy::PostLoadVendorTeardownPhase vendorTeardownPhase =
-			VRVendorRelatchPolicy::PostLoadVendorTeardownPhase::Idle;
-		bool vendorTeardownFallbackRequested = false;
-		bool engineTargetCreateEntered = false;
-		bool relatchAdmitted = false;
-		bool cleanupDeferredUntilStable = false;
-	};
+	using VRRenderScalePhysicalMutationSnapshot = UpscalingContracts::VRRenderScalePhysicalMutationSnapshot;
 
-	struct VRRenderScalePhysicalMutationSnapshot
-	{
-		uint64_t epoch = 0;
-		uint64_t serializationEpoch = 0;
-		uint64_t chainSerial = 0;
-		uint64_t startTickMs = 0;
-		VRVendorRelatchPolicy::PostMutationProgressPhase progressPhase =
-			VRVendorRelatchPolicy::PostMutationProgressPhase::None;
-		uint64_t lastProgressTickMs = 0;
-		bool emergencyAttemptConsumed = false;
-		bool emergencyRecoveryRequested = false;
-	};
+	using VRVendorRuntimeLifecyclePhase = UpscalingContracts::VRVendorRuntimeLifecyclePhase;
 
-	enum class VRVendorRuntimeLifecyclePhase : uint8_t
-	{
-		Inactive,
-		Dirty,
-		WaitingForDrain,
-		Destroying,
-		Creating,
-		Ready,
-		Failed
-	};
+	using VRVendorResourceResetResult = UpscalingContracts::VRVendorResourceResetResult;
 
-	enum class VRVendorResourceResetResult : uint8_t
-	{
-		Ready,
-		Pending,
-		Failed,
-		FailedAfterMutation
-	};
+	using VRVendorRuntimeLifecycleSnapshot = UpscalingContracts::VRVendorRuntimeLifecycleSnapshot;
 
-	struct VRVendorRuntimeLifecycleSnapshot
-	{
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		VRRenderScaleBackendKind backend = VRRenderScaleBackendKind::None;
-		VRVendorRuntimeLifecyclePhase phase = VRVendorRuntimeLifecyclePhase::Inactive;
-		uint64_t transitionEpoch = 0;
-		uint32_t requestedGeneration = 0;
-		uint32_t runtimeGeneration = 0;
-		uint32_t stateFrame = 0;
-		uint32_t attempts = 0;
-		uint32_t deferrals = 0;
-		uint32_t failures = 0;
-		bool resourcesPresent = false;
-		bool readyForContract = false;
-	};
+	using VRRenderScaleRetryKind = UpscalingContracts::VRRenderScaleRetryKind;
 
-	enum class VRRenderScaleRetryKind : uint8_t
-	{
-		Other,
-		Pressure,
-		Retirement,
-		Backend,
-		PreMutationReadiness
-	};
+	using VRRenderScaleFailureKind = UpscalingContracts::VRRenderScaleFailureKind;
 
-	enum class VRRenderScaleFailureKind : uint8_t
-	{
-		None,
-		Unknown,
-		Backend,
-		OutOfMemory,
-		DeviceLost
-	};
+	using VRRenderScaleTransitionMetrics = UpscalingContracts::VRRenderScaleTransitionMetrics;
 
-	struct VRRenderScaleTransitionMetrics
-	{
-		bool valid = false;
-		bool completed = false;
-		bool superseded = false;
-		uint64_t transitionEpoch = 0;
-		uint64_t requestID = 0;
-		uint32_t contractGeneration = 0;
-		VRUpscalingTransitionOrigin origin = VRUpscalingTransitionOrigin::CSMenu;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		VRRenderScaleResourceKey resources{};
-		uint32_t requestedFrame = 0;
-		uint32_t preparingFrame = 0;
-		uint32_t applyingFrame = 0;
-		uint32_t appliedFrame = 0;
-		uint32_t stableFrame = 0;
-		uint32_t totalFrames = 0;
-		uint32_t retries = 0;
-		uint32_t pressureDeferrals = 0;
-		uint32_t retirementDeferrals = 0;
-		uint32_t backendDeferrals = 0;
-		uint32_t readinessDeferrals = 0;
-		uint32_t failures = 0;
-		uint32_t outOfMemoryFailures = 0;
-		uint32_t deviceLostFailures = 0;
-		uint32_t fidelityMismatches = 0;
-		VRRenderScaleFailureKind lastFailure = VRRenderScaleFailureKind::None;
-		VRRenderScaleMemoryPressure peakPressure = VRRenderScaleMemoryPressure::Unknown;
-		uint64_t peakUsageBytes = 0;
-		uint64_t peakSystemCommitBytes = 0;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		uint64_t peakProcessPrivateUsageBytes = 0;
-#endif
-		uint32_t peakRetiredSets = 0;
-		uint32_t memoryTrimCount = 0;
-		uint32_t memoryTrimFailures = 0;
-		uint32_t memoryPreRecreateDrainCount = 0;
-		uint32_t memoryPreRecreateDrainFailures = 0;
-	};
+	static constexpr std::size_t kVRRenderScaleTransitionMetricRetentionCapacity = UpscalingContracts::kVRRenderScaleTransitionMetricRetentionCapacity;
+	static constexpr std::size_t kVRRenderScaleStressEventRetentionCapacity = UpscalingContracts::kVRRenderScaleStressEventRetentionCapacity;
 
-	static constexpr std::size_t kVRRenderScaleTransitionMetricRetentionCapacity = 50;
-	static constexpr std::size_t kVRRenderScaleStressEventRetentionCapacity =
-		(kVRRenderScaleTransitionMetricRetentionCapacity * 6) + 2;
+	using VRRenderScaleMetricsSnapshot = UpscalingContracts::VRRenderScaleMetricsSnapshot;
 
-	struct VRRenderScaleMetricsSnapshot
-	{
-		VRRenderScaleTransitionMetrics current{};
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		std::array<VRRenderScaleTransitionMetrics, kVRRenderScaleTransitionMetricRetentionCapacity> recent{};
-		uint32_t nextIndex = 0;
-		uint32_t count = 0;
-#endif
-	};
+	using VRRenderScaleFidelityMismatch = UpscalingContracts::VRRenderScaleFidelityMismatch;
 
-	enum class VRRenderScaleFidelityMismatch : uint32_t
-	{
-		None = 0,
-		Evaluation = 1u << 0,
-		Epoch = 1u << 1,
-		Method = 1u << 2,
-		Generation = 1u << 3,
-		InputDimensions = 1u << 4,
-		OutputDimensions = 1u << 5,
-		EyeAsymmetry = 1u << 6
-	};
+	using VRRenderScaleFidelityEyeSnapshot = UpscalingContracts::VRRenderScaleFidelityEyeSnapshot;
 
-	struct VRRenderScaleFidelityEyeSnapshot
-	{
-		uint32_t frame = 0;
-		uint32_t generation = 0;
-		uint32_t inputWidth = 0;
-		uint32_t inputHeight = 0;
-		uint32_t outputWidth = 0;
-		uint32_t outputHeight = 0;
-		bool evaluated = false;
-		bool valid = false;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		bool fsrDispatchPathValid = false;
-		VRRenderScaleBackendKind fsrDispatchBackend = VRRenderScaleBackendKind::None;
-		bool fsrRuntimeFallback = false;
-		uint64_t fsrDispatchSerial = 0;
-#endif
-	};
-
-	struct VRRenderScaleFidelitySnapshot
-	{
-		bool active = false;
-		uint64_t transitionEpoch = 0;
-		uint32_t contractGeneration = 0;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		VRRenderScaleBackendKind backend = VRRenderScaleBackendKind::None;
-		uint32_t expectedInputWidth = 0;
-		uint32_t expectedInputHeight = 0;
-		uint32_t expectedOutputWidth = 0;
-		uint32_t expectedOutputHeight = 0;
-		uint32_t observationEyeMask = 0;
-		uint32_t evaluationEyeMask = 0;
-		uint32_t invariantEyeMask = 0;
-		uint32_t lastMismatchMask = static_cast<uint32_t>(VRRenderScaleFidelityMismatch::None);
-		uint32_t mismatchCount = 0;
-		uint32_t consecutiveValidFrames = 0;
-		uint32_t lastBothEyesFrame = 0;
-		bool bothEyesValid = false;
-		std::array<VRRenderScaleFidelityEyeSnapshot, 2> eyes{};
-	};
+	using VRRenderScaleFidelitySnapshot = UpscalingContracts::VRRenderScaleFidelitySnapshot;
 
 	using VRRenderScalePresentationPath = UpscalingContracts::VRRenderScalePresentationPath;
 
-	struct VRRenderScalePresentationObservation
-	{
-		bool valid = false;
-		VRRenderScalePresentationPath path = VRRenderScalePresentationPath::Unknown;
-		uint32_t eyeIndex = 0;
-		uint32_t frame = 0;
-		uint64_t compositorCycleToken = 0;
-		uint64_t transitionEpoch = 0;
-		uint32_t contractGeneration = 0;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		uint32_t inputWidth = 0;
-		uint32_t inputHeight = 0;
-		uint32_t expectedInputWidth = 0;
-		uint32_t expectedInputHeight = 0;
-		uint32_t outputWidth = 0;
-		uint32_t outputHeight = 0;
-		VRRenderScaleBackendKind vendorBackend = VRRenderScaleBackendKind::None;
-		uint32_t vendorDispatchFrame = 0;
-		uint64_t vendorDispatchSerial = 0;
-		bool vendorRuntimeFallback = false;
-		bool loadingOrMenuContext = false;
-		bool transitionCooldown = false;
-		VRPresentationStretchTelemetryPolicy::StretchReason stretchReason =
-			VRPresentationStretchTelemetryPolicy::StretchReason::Unattributed;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		std::shared_ptr<const NeuralCaptureRecord> neuralCapture;
-		std::uintptr_t neuralCaptureTexture = 0;
-#endif
-		bool retainedNeuralPair = false;
-		uint64_t retainedNeuralCompositorCycleToken = 0;
-		uint64_t retainedNeuralSettingsKey = 0;
-		NeuralRendering::SubmitStereoSourceProof retainedNeuralSubmitSourceProof{};
-	};
+
 
 	using VRRenderScalePresentationEyeSnapshot = UpscalingContracts::VRRenderScalePresentationEyeSnapshot;
 	using VRRenderScaleStereoPresentationProof = UpscalingContracts::VRRenderScaleStereoPresentationProof;
@@ -1608,122 +1079,19 @@ public:
 		std::array<float, kVRLoadPresentationProbeSampleCount> luminance{};
 	};
 
-	static constexpr std::size_t
-		kVRRenderScalePreparationEventRetentionCapacity = 512;
+	static constexpr std::size_t kVRRenderScalePreparationEventRetentionCapacity = UpscalingContracts::kVRRenderScalePreparationEventRetentionCapacity;
 
-	enum class VRRenderScalePreparationEventType : uint8_t
-	{
-		RequestQueued,
-		AdmissionCheck,
-		EarlyExit,
-		ShaderCacheBusyWait,
-		SSSRaymarchPrewarm,
-		SSGIPrewarm,
-		DLSSPreparation,
-		FSRPreparation,
-		FSR4Preparation,
-		D3DObjectCreation,
-		TotalPreparation,
-		RequestToPrepared,
-		PreparedToCreator
-	};
+	using VRRenderScalePreparationEventType = UpscalingContracts::VRRenderScalePreparationEventType;
 
-	enum class VRRenderScalePreparationOutcome : uint8_t
-	{
-		Observed,
-		Eligible,
-		Busy,
-		Ready,
-		NotNeeded,
-		Failed,
-		Superseded,
-		DeviceChanged,
-		Cancelled,
-		ProtectedFallback
-	};
+	using VRRenderScalePreparationOutcome = UpscalingContracts::VRRenderScalePreparationOutcome;
 
-	enum class VRRenderScalePreparationReason : uint64_t
-	{
-		None = 0,
-		InactiveRequest = 1ull << 0,
-		WrongOrigin = 1ull << 1,
-		MethodIneligible = 1ull << 2,
-		RenderScaleDisabled = 1ull << 3,
-		QualityIneligible = 1ull << 4,
-		MissingDevice = 1ull << 5,
-		InvalidDimensions = 1ull << 6,
-		DeviceLost = 1ull << 7,
-		PostLoadReset = 1ull << 8,
-		ProviderReset = 1ull << 9,
-		ShaderCacheBusy = 1ull << 10,
-		AlreadyAttempted = 1ull << 11,
-		MemoryUnavailable = 1ull << 12,
-		Superseded = 1ull << 13,
-		DeviceChanged = 1ull << 14,
-		ShaderFailure = 1ull << 15,
-		ProviderFailure = 1ull << 16,
-		NonDirectEdit = 1ull << 17
-	};
+	using VRRenderScalePreparationReason = UpscalingContracts::VRRenderScalePreparationReason;
 
-	struct VRRenderScalePreparationEvent
-	{
-		uint64_t sequence = 0;
-		uint64_t sessionID = 0;
-		uint64_t requestID = 0;
-		uint64_t transitionEpoch = 0;
-		uint64_t optionsGeneration = 0;
-		uint64_t shaderDefinesGeneration = 0;
-		uintptr_t deviceIdentity = 0;
-		uint32_t frame = 0;
-		uint32_t lastFrame = 0;
-		uint32_t occurrences = 1;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		uint32_t qualityMode = 0;
-		uint32_t dlssPreset = kDLSSPresetK;
-		uint32_t renderEyeWidth = 0;
-		uint32_t renderEyeHeight = 0;
-		uint32_t displayEyeWidth = 0;
-		uint32_t displayEyeHeight = 0;
-		bool fsr4RuntimeEnabled = false;
-		VRRenderScalePreparationEventType type =
-			VRRenderScalePreparationEventType::AdmissionCheck;
-		VRRenderScalePreparationOutcome outcome =
-			VRRenderScalePreparationOutcome::Observed;
-		uint64_t reasonMask = 0;
-		uint64_t beginQpc = 0;
-		uint64_t endQpc = 0;
-		uint64_t durationQpcTicks = 0;
-		uint64_t bytecodeCompilationQpcTicks = 0;
-		uint64_t d3dObjectCreationQpcTicks = 0;
-	};
+	using VRRenderScalePreparationEvent = UpscalingContracts::VRRenderScalePreparationEvent;
 
-	struct VRRenderScalePreparationTelemetrySnapshot
-	{
-		bool active = false;
-		uint64_t sessionID = 0;
-		uint64_t qpcFrequency = 0;
-		uint64_t nextSequence = 1;
-		uint32_t nextIndex = 0;
-		uint32_t count = 0;
-		uint32_t overwrittenEvents = 0;
-		uint32_t coalescedEvents = 0;
-		std::array<
-			VRRenderScalePreparationEvent,
-			kVRRenderScalePreparationEventRetentionCapacity>
-			events{};
-	};
+	using VRRenderScalePreparationTelemetrySnapshot = UpscalingContracts::VRRenderScalePreparationTelemetrySnapshot;
 
-	struct VRRenderScalePreparationAdmissionSnapshot
-	{
-		bool observed = false;
-		uint64_t sequence = 0;
-		uint64_t requestID = 0;
-		uint64_t transitionEpoch = 0;
-		uint32_t frame = 0;
-		VRRenderScalePreparationOutcome outcome =
-			VRRenderScalePreparationOutcome::Observed;
-		uint64_t reasonMask = 0;
-	};
+	using VRRenderScalePreparationAdmissionSnapshot = UpscalingContracts::VRRenderScalePreparationAdmissionSnapshot;
 #endif
 
 	enum class VRRenderScaleStressEventType : uint8_t
@@ -1826,130 +1194,23 @@ public:
 	};
 
 	/** @brief Immutable controller-visible profile at one transition milestone. */
-	struct VRRenderScaleProfileSnapshot
-	{
-		bool valid = false;
-		bool active = false;
-		uint64_t requestID = 0;
-		uint64_t transitionEpoch = 0;
-		uint64_t preparationOptionsGeneration = 0;
-		uint32_t contractGeneration = 0;
-		UpscaleMethod method = UpscaleMethod::kNONE;
-		uint32_t qualityMode = 0;
-		uint32_t dlssPreset = kDLSSPresetK;
-		uint32_t dlssSharpener = static_cast<uint32_t>(DLSSSharpenerMode::RCAS);
-		float dlssSharpness = 0.0f;
-		float fsrSharpness = 0.0f;
-		float renderScale = 1.0f;
-		bool renderScaleModePreference = false;
-		bool renderScaleModeEnabled = false;
-		bool perfModeEnabled = false;
-		bool fsr4RuntimeEnabled = false;
-		uint32_t displayEyeWidth = 0;
-		uint32_t displayEyeHeight = 0;
-		uint32_t renderEyeWidth = 0;
-		uint32_t renderEyeHeight = 0;
-		uint32_t queuedFrame = 0;
-		VRUpscalingTransitionOrigin origin = VRUpscalingTransitionOrigin::CSMenu;
-		bool directMenuEdit = false;
-		bool stabilizerDoorHandoff = false;
-		uint64_t stabilizerDoorHandoffSerial = 0;
-		VRRenderScaleResourceKey resources{};
-	};
+	using VRRenderScaleProfileSnapshot = UpscalingContracts::VRRenderScaleProfileSnapshot;
 
 	/** @brief Coherent read model for the complete render-scale transition controller. */
-	struct VRRenderScaleTransitionSnapshot
-	{
-		VRRenderScaleTransitionState state = VRRenderScaleTransitionState::Idle;
-		uint64_t targetEpoch = 0;
-		uint64_t transitionStartEpoch = 0;
-		uint32_t transitionStartFrame = 0;
-		uint32_t stateFrame = 0;
-		uint64_t revision = 0;
-		VRRenderScaleProfileSnapshot requested{};
-		VRRenderScaleProfileSnapshot applying{};
-		VRRenderScaleProfileSnapshot applied{};
-		VRRenderScaleProfileSnapshot stable{};
-		VRRenderScaleRelatchPlan relatchPlan{};
-		VRRenderScaleRetirementSnapshot retirement{};
-		VREngineTargetRetirementSnapshot engineTargetRetirement{};
-		VRRenderScaleMemorySnapshot memory{};
-		VRRenderScaleMemoryTrimSnapshot memoryTrim{};
-		VRRenderScalePostLoadRecoverySnapshot postLoadRecovery{};
-		VRVendorRuntimeLifecycleSnapshot dlssLifecycle{};
-		VRVendorRuntimeLifecycleSnapshot fsrLifecycle{};
-		VRRenderScaleMetricsSnapshot metrics{};
-		VRRenderScaleFidelitySnapshot fidelity{};
-		VRRenderScalePresentationSnapshot presentation{};
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		VRRenderScaleOwnerKey desiredOwner{};
-		VRRenderScaleOwnerKey physicalOwner{};
-		VRRenderScaleOwnerKey presentationOwner{};
-		VRRenderScalePhysicalPhase physicalPhase =
-			VRRenderScalePhysicalPhase::None;
-		VRRenderScalePresentationPhase presentationPhase =
-			VRRenderScalePresentationPhase::Idle;
-#endif
-	};
+	using VRRenderScaleTransitionSnapshot = UpscalingContracts::VRRenderScaleTransitionSnapshot;
 
 	/** @brief Compact controller state consumed by the per-eye presentation path. */
-	struct VRRenderScaleHotPresentationContract
-	{
-		uint64_t compositorCycleToken = 0;
-		uint32_t frame = 0;
-		uint64_t revision = 0;
-		VRRenderScaleTransitionState state = VRRenderScaleTransitionState::Idle;
-		uint64_t targetEpoch = 0;
-		uint32_t stateFrame = 0;
-		VRRenderScaleProfileSnapshot applied{};
-		VRRenderScaleProfileSnapshot stable{};
-		VRRenderScalePresentationSnapshot presentation{};
-		uint64_t postLoadRecoveryLoadingSerial = 0;
-	};
+	using VRRenderScaleHotPresentationContract = UpscalingContracts::VRRenderScaleHotPresentationContract;
 	static_assert(
 		sizeof(VRRenderScaleHotPresentationContract) <
 		sizeof(VRRenderScaleTransitionSnapshot));
 
-	struct VRRenderScaleStereoEyeResourceContract
-	{
-		uint32_t contractGeneration = 0;
-		D3D11_TEXTURE2D_DESC colorInputDesc{};
-		D3D11_TEXTURE2D_DESC colorOutputDesc{};
-		winrt::com_ptr<ID3D11Texture2D> colorInput;
-		winrt::com_ptr<ID3D11Texture2D> colorOutput;
-		winrt::com_ptr<ID3D11Texture2D> depth;
-		winrt::com_ptr<ID3D11Texture2D> linearDepth;
-		winrt::com_ptr<ID3D11Texture2D> motionVectors;
-		winrt::com_ptr<ID3D11Texture2D> reactiveMask;
-		winrt::com_ptr<ID3D11Texture2D> transparencyMask;
-		winrt::com_ptr<ID3D11Texture2D> dlssSharpener;
-	};
+	using VRRenderScaleStereoEyeResourceContract = UpscalingContracts::VRRenderScaleStereoEyeResourceContract;
 
-	struct VRRenderScaleStereoResourceLifetime
-	{
-		static constexpr uint32_t kAuxiliaryLifetimeCapacity = 36;
-
-		winrt::com_ptr<ID3D11Device> device;
-		uint64_t revision = 0;
-		uint32_t intermediateGeneration = 0;
-		std::array<VRRenderScaleStereoEyeResourceContract, 2> eyes{};
-		std::array<winrt::com_ptr<ID3D11Texture2D>,
-			kAuxiliaryLifetimeCapacity>
-			auxiliaryLifetimes{};
-		uint32_t auxiliaryLifetimeCount = 0;
-	};
+	using VRRenderScaleStereoResourceLifetime = UpscalingContracts::VRRenderScaleStereoResourceLifetime;
 
 	/** @brief Immutable stereo policy and strong resource ownership for one compositor cycle. */
-	struct VRRenderScaleStereoPresentationPacket
-	{
-		VRRenderScaleHotPresentationContract contract{};
-		std::shared_ptr<const VRRenderScaleStereoResourceLifetime> resources;
-
-		[[nodiscard]] bool IsValid() const noexcept
-		{
-			return contract.compositorCycleToken != 0 && resources;
-		}
-	};
+	using VRRenderScaleStereoPresentationPacket = UpscalingContracts::VRRenderScaleStereoPresentationPacket;
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	struct VRRenderScaleAuthorityDiagnosticSnapshot
@@ -2044,23 +1305,7 @@ public:
 
 	struct PerfModeState
 	{
-		struct BootSnapshot
-		{
-			bool valid = false;
-			bool active = false;
-			UpscaleMethod method = UpscaleMethod::kNONE;
-			uint32_t qualityMode = 0;
-			uint32_t dlssPreset = kDLSSPresetK;
-			float renderScale = 1.0f;
-			uint32_t displayEyeWidth = 0;
-			uint32_t displayEyeHeight = 0;
-			uint32_t renderEyeWidth = 0;
-			uint32_t renderEyeHeight = 0;
-			bool renderScaleEnabled = false;
-			bool perfModeEnabled = false;
-			bool submitStageVendorAllowed = false;
-			uint32_t generation = 0;
-		};
+		using BootSnapshot = UpscalingContracts::VRRenderScaleBootSnapshot;
 
 		void ResetBootLatch();
 		void RestoreBootLatch(const BootSnapshot& a_snapshot);
@@ -2785,16 +2030,7 @@ public:
 	// Shared VR Per-Eye Intermediate Buffers
 	// Owned here so both Streamline (DLSS) and FidelityFX (FSR) can use them.
 	/// Borrowed only for synchronous dispatch after per-eye preparation. Packets retain their own COM references.
-	struct VendorEye
-	{
-		Texture2D* colorIn;
-		Texture2D* colorOut;
-		Texture2D* depth;
-		Texture2D* linearDepth;
-		Texture2D* motionVectors;
-		Texture2D* reactiveMask;
-		Texture2D* transparencyMask;
-	};
+	using VendorEye = UpscalingContracts::VendorEye;
 	[[nodiscard]] VendorEye BorrowVendorEye(uint32_t eye) const noexcept
 	{
 		if (eye >= 2)
@@ -3836,12 +3072,7 @@ public:
 	mutable std::atomic_bool submitStageDeviceLost{ false };
 	using SubmitEyeCamera = UpscalingContracts::SubmitEyeCamera<Matrix, float4>;
 	using SubmitTemporalSnapshot = VRSubmitTemporalSnapshot::Snapshot<SubmitEyeCamera>;
-	struct SubmitTemporalInputs
-	{
-		SubmitTemporalSnapshot snapshot;
-		winrt::com_ptr<ID3D11Texture2D> depth;
-		winrt::com_ptr<ID3D11Texture2D> motion;
-	};
+	using SubmitTemporalInputs = UpscalingContracts::SubmitTemporalInputs<SubmitEyeCamera, winrt::com_ptr<ID3D11Texture2D>>;
 
 private:
 	/** Requires ownership of perfModeRenderTargetRecreateQueueMutex. */
@@ -3906,12 +3137,7 @@ private:
 	uint32_t submitStagePreparedEyeMask = 0;
 	VRSubmitInputFreshnessPolicy::ProducerProof submitStagePreparedInputProof{};
 	VRSubmitInputReusePolicy::PreparedInputs submitStageCurrentEyePreparedInputs{};
-	struct SubmitStageCurrentEyeSourceOwners
-	{
-		winrt::com_ptr<ID3D11Texture2D> color;
-		winrt::com_ptr<ID3D11Texture2D> depth;
-		winrt::com_ptr<ID3D11Texture2D> motionVectors;
-	};
+	using SubmitStageCurrentEyeSourceOwners = UpscalingContracts::SubmitStageCurrentEyeSourceOwners<winrt::com_ptr<ID3D11Texture2D>>;
 	std::array<SubmitStageCurrentEyeSourceOwners, 2> submitStageCurrentEyeSourceOwners{};
 	winrt::com_ptr<ID3D11Texture2D> submitStagePreparedColorSourceOwner;
 	winrt::com_ptr<ID3D11Texture2D> submitStagePreparedDepthSourceOwner;
@@ -3929,49 +3155,8 @@ private:
 	uint32_t submitStageVendorAdmissionEyeMask = 0;
 	VRRenderScaleHotPresentationContract submitStageHotPresentationContract{};
 	uint64_t submitStageVendorRelatchDeferredEpoch = 0;
-	struct VendorPresentation
-	{
-		bool usedDLSSSharpening = false;
-		bool usedMenuFinalComposite = false;
-		uint64_t menuLayerGeneration = 0;
-#ifdef DEVBENCH_BRIDGE_ENABLED
-		VRRenderScaleBackendKind vendorBackend = VRRenderScaleBackendKind::None;
-		uint32_t vendorDispatchFrame = 0;
-		uint64_t vendorDispatchSerial = 0;
-		bool vendorRuntimeFallback = false;
-#endif
-	};
-	struct SubmitStageVendorEyeState
-	{
-		bool ready = false;
-		VendorPresentation presentation{};
-		VRSubmitInputFreshnessPolicy::ProducerProof inputProof{};
-		VRSubmitInputReusePolicy::CurrentEyeIdentity currentEyeIdentity{};
-		bool usedFoveatedVendorPath = false;
-		float foveatedBlendFalloff = 1.0f;
-		bool temporalAdmissionAdmitted = false;
-		bool retainedWorldFrame = false;
-		uint64_t compositorCycle = 0;
-		uint64_t neuralSettingsKey = 0;
-		uint32_t frame = std::numeric_limits<uint32_t>::max();
-		uint32_t sourceWorldFrame = std::numeric_limits<uint32_t>::max();
-		uint32_t method = static_cast<uint32_t>(UpscaleMethod::kNONE);
-		uint32_t generation = 0;
-		VRSubmitColorContract::Contract colorContract{};
-		uint32_t inputWidth = 0;
-		uint32_t inputHeight = 0;
-		uint32_t outputWidth = 0;
-		uint32_t outputHeight = 0;
-		UINT sourceSubresource = 0;
-		uint32_t sourceBoxLeft = 0;
-		uint32_t sourceBoxTop = 0;
-		uint32_t sourceBoxRight = 0;
-		uint32_t sourceBoxBottom = 0;
-		uint32_t depthWidth = 0;
-		uint32_t depthHeight = 0;
-		uint32_t depthOffsetX = 0;
-		uint32_t depthOffsetY = 0;
-	};
+	using VendorPresentation = UpscalingContracts::VendorPresentation;
+	using SubmitStageVendorEyeState = UpscalingContracts::SubmitStageVendorEyeState;
 	struct SubmitStageFoveatedCenterState
 	{
 		bool ready = false;

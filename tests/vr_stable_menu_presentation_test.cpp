@@ -16,14 +16,19 @@ struct Upscaling
 	using VRRenderScaleStereoPresentationProof = UpscalingContracts::VRRenderScaleStereoPresentationProof;
 	using VRRenderScalePresentationSnapshot = UpscalingContracts::VRRenderScalePresentationSnapshot;
 
-	struct VRRenderScaleProfileSnapshot
+	struct VRRenderScaleProfileSnapshot : UpscalingContracts::VRRenderScaleProfileSnapshot
 	{
-		bool valid = true, active = true;
-		uint64_t transitionEpoch = 1;
-		uint32_t contractGeneration = 7;
-		UpscaleMethod method = UpscaleMethod::kFSR;
-		uint32_t renderEyeWidth = 1200, renderEyeHeight = 1300;
-		uint32_t displayEyeWidth = 1800, displayEyeHeight = 1950;
+		VRRenderScaleProfileSnapshot()
+		{
+			valid = active = true;
+			transitionEpoch = 1;
+			contractGeneration = 7;
+			method = UpscaleMethod::kFSR;
+			renderEyeWidth = 1200;
+			renderEyeHeight = 1300;
+			displayEyeWidth = 1800;
+			displayEyeHeight = 1950;
+		}
 	};
 };
 

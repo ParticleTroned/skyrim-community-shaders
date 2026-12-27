@@ -1,3 +1,4 @@
+#include "Features/Upscaling/VRRenderScaleProfiles.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>

@@ -1,6 +1,6 @@
 set(_vr_menu_presentation_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/vr-menu-presentation")
 set(_vr_menu_presentation_headers)
-foreach(_part IN ITEMS scale path route native_scale matrix_conversion native_relative native_placement native_hit projection defaults effective offsets layout_lock fixed_helpers fixed_update world_admission poses fixed_poll desktop_helpers desktop_management texture_render presented_surface copy_cache copy_formats copy_submit resource_key packet resource_key_type fallback indicator_shader context)
+foreach(_part IN ITEMS scale path route native_scale matrix_conversion native_relative native_placement native_hit projection defaults effective offsets layout_lock fixed_helpers fixed_update world_admission poses fixed_poll desktop_helpers desktop_management texture_render presented_surface copy_cache copy_formats copy_submit resource_key packet fallback indicator_shader context)
     list(APPEND _vr_menu_presentation_headers
         "${_vr_menu_presentation_dir}/vr_menu_${_part}_under_test.h")
 endforeach()
@@ -13,7 +13,7 @@ add_custom_command(
     DEPENDS
         src/Features/VR.h src/Features/VR.cpp src/Features/VR/OverlayDrag.cpp
         src/Utils/VRUtils.h src/Utils/VRUtils.cpp
-        src/Features/VR/InSceneOverlay.cpp src/Features/VR/WandPointing.cpp src/Features/Upscaling/VRPresentationProof.cpp src/Features/Upscaling/VRRenderScaleTransitions.cpp src/Features/Upscaling.h
+        src/Features/VR/InSceneOverlay.cpp src/Features/VR/WandPointing.cpp src/Features/Upscaling/VRPresentationProof.cpp src/Features/Upscaling/VRRenderScaleContractChecks.cpp
         tests/extract_source_region.cmake tests/extract_vr_menu_presentation.cmake
     VERBATIM
 )

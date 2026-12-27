@@ -1,10 +1,13 @@
 #pragma once
 
-#include "Features/Upscaling.h"
-#include "ShaderCache.h"
-#include "Utils/D3D.h"
-#include "Utils/Game.h"
+#include "Features/Upscaling/VRPresentationTypes.h"
+#include "Features/Upscaling/VRRenderScalePreparationPolicy.h"
+#include "Features/Upscaling/VRRenderScalePreparationTypes.h"
+#include "Features/Upscaling/VRRenderScaleProfiles.h"
+#include "Utils/ShaderCompileTiming.h"
 #include <cstdint>
+
+struct Upscaling;
 
 namespace UpscalingDetail
 {
@@ -24,24 +27,24 @@ namespace UpscalingDetail
 
 	VRRenderScalePreparationPolicy::Key BuildVRRenderScalePreparationKey(
 		const Upscaling& a_upscaling,
-		const Upscaling::VRRenderScaleDesiredProfile& a_request);
+		const UpscalingContracts::VRRenderScaleDesiredProfile& a_request);
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	uint64_t VRRenderScalePreparationReasonMask(
-		Upscaling::VRRenderScalePreparationReason a_reason) noexcept;
+		UpscalingContracts::VRRenderScalePreparationReason a_reason) noexcept;
 #endif
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	void AddVRRenderScalePreparationReason(
 		uint64_t& a_mask,
-		Upscaling::VRRenderScalePreparationReason a_reason) noexcept;
+		UpscalingContracts::VRRenderScalePreparationReason a_reason) noexcept;
 #endif
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
-	Upscaling::VRRenderScalePreparationEvent BuildVRRenderScalePreparationEvent(
+	UpscalingContracts::VRRenderScalePreparationEvent BuildVRRenderScalePreparationEvent(
 		const VRRenderScalePreparationPolicy::Key& a_key,
-		Upscaling::VRRenderScalePreparationEventType a_type,
-		Upscaling::VRRenderScalePreparationOutcome a_outcome,
+		UpscalingContracts::VRRenderScalePreparationEventType a_type,
+		UpscalingContracts::VRRenderScalePreparationOutcome a_outcome,
 		uint64_t a_reasonMask,
 		uint64_t a_beginQpc,
 		uint64_t a_endQpc,
@@ -50,7 +53,7 @@ namespace UpscalingDetail
 
 #ifdef DEVBENCH_BRIDGE_ENABLED
 	VRPresentationStretchTelemetryPolicy::ObservationKind GetVRRenderScalePresentationStretchObservationKind(
-		Upscaling::VRRenderScalePresentationPath a_path) noexcept;
+		UpscalingContracts::VRRenderScalePresentationPath a_path) noexcept;
 #endif
 
 #ifdef DEVBENCH_BRIDGE_ENABLED

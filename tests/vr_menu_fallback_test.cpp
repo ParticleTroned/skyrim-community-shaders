@@ -55,17 +55,20 @@ struct Upscaling
 		Stabilizing,
 		Active
 	};
-	static constexpr uint32_t kQualityModeMaxIndex = 4, kDLSSPresetK = 11;
-	static uint32_t ClampDLSSPresetUInt(uint32_t value) { return std::min(value, kDLSSPresetK); }
-#include "vr_menu_resource_key_type_under_test.h"
-	struct VRRenderScaleProfileSnapshot
+	using VRRenderScaleResourceKey = UpscalingContracts::VRRenderScaleResourceKey;
+	struct VRRenderScaleProfileSnapshot : UpscalingContracts::VRRenderScaleProfileSnapshot
 	{
-		bool valid = true, active = true;
-		uint64_t transitionEpoch = 1;
-		uint32_t contractGeneration = 7, qualityMode = 0, dlssPreset = kDLSSPresetK;
-		UpscaleMethod method = UpscaleMethod::kFSR;
-		uint32_t renderEyeWidth = 12, renderEyeHeight = 13, displayEyeWidth = 18, displayEyeHeight = 19;
-		VRRenderScaleResourceKey resources{};
+		VRRenderScaleProfileSnapshot()
+		{
+			valid = active = true;
+			transitionEpoch = 1;
+			contractGeneration = 7;
+			method = UpscaleMethod::kFSR;
+			renderEyeWidth = 12;
+			renderEyeHeight = 13;
+			displayEyeWidth = 18;
+			displayEyeHeight = 19;
+		}
 	};
 	struct Contract
 	{

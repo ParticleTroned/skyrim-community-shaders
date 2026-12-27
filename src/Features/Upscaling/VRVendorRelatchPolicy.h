@@ -1,5 +1,7 @@
 #pragma once
 
+#include "VRRelatchTypes.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -1975,13 +1977,6 @@ namespace VRVendorRelatchPolicy
 		return PostLoadRecoveryDeadlineAction::RetainStableContract;
 	}
 
-	enum class PostLoadVendorTeardownPhase : std::uint8_t
-	{
-		Idle,
-		Draining,
-		Released
-	};
-
 	enum class PostLoadVendorTeardownAction : std::uint8_t
 	{
 		Inactive,
@@ -2122,19 +2117,6 @@ namespace VRVendorRelatchPolicy
 				   a_state.currentTickMs,
 				   a_state.cueStartDelayMs);
 	}
-
-	enum class PostMutationProgressPhase : std::uint8_t
-	{
-		None,
-		MutationEntered,
-		TableChanged,
-		EmergencyRecoveryRequested,
-		RecoveryResourcesReady,
-		EmergencyCreatorClaimed,
-		EngineTargetsReconciled,
-		ContractPublished,
-		PresentationStabilizing
-	};
 
 	[[nodiscard]] constexpr bool IsPostMutationRecoveryActivelyProgressing(
 		PostMutationProgressPhase a_phase) noexcept
@@ -2511,14 +2493,6 @@ namespace VRVendorRelatchPolicy
 		None,
 		DisableSavedProfile,
 		RetrySavedProfile
-	};
-
-	enum class StartupNativeFallbackControlAction : std::uint8_t
-	{
-		PassThrough,
-		Reject,
-		ResolveDisabled,
-		ResolveRetry
 	};
 
 	struct StartupNativeFallbackControlRequest

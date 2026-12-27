@@ -1788,6 +1788,8 @@ if(BUILD_CONTROLLER_TESTS)
         set_tests_properties(${TEST_NAME} PROPERTIES LABELS "ControllerTests")
     endfunction()
 
+    include(tests/upscaling_contracts.cmake)
+
     set(_feature_control_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/feature-control"
     )
@@ -6443,7 +6445,7 @@ if(BUILD_CONTROLLER_TESTS)
             "${PROJECT_SOURCE_DIR}/tests/extract_vr_stable_menu_presentation.cmake"
         DEPENDS
             src/Features/Upscaling/VRPresentationProof.cpp
-            src/Features/Upscaling/VRRenderScaleTransitions.cpp
+            src/Features/Upscaling/VRRenderScaleContractChecks.cpp
             src/Features/Upscaling.h
             tests/extract_vr_stable_menu_presentation.cmake
             tests/extract_source_region.cmake

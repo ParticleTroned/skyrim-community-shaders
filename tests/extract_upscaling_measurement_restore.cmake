@@ -20,8 +20,8 @@ endfunction()
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 extract_restore_section(
     src/Features/Upscaling.h
-    "enum class UpscalingTransitionApplyDisposition"
-    "struct VRRenderScaleRelatchSignature"
+    "using UpscalingTransitionApplyDisposition ="
+    "using VRRenderScaleRelatchSignature ="
     upscaling_measurement_restore_types.h
 )
 extract_restore_section(

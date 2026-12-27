@@ -3,11 +3,13 @@
 #include "RE/B/BSMultiBound.h"
 #include "RE/B/BSMultiBoundNode.h"
 #include "RE/B/BSMultiBoundShape.h"
+#include "RE/N/NiAVObject.h"
 #include "RE/N/NiRTTI.h"
 #include "RE/N/NiSmartPointer.h"
 
 #include <atomic>
 #include <unordered_map>
+#include <utility>
 
 /** @brief Retains native terrain water while replacements are attached; ownership operations require the water-system lock. */
 class UnifiedWaterLOD
@@ -48,11 +50,16 @@ public:
 		return root && HasIndependentBound(root->GetRuntimeData().multiBound.get(), originalData.multiBound.get()) ? root : RE::NiPointer<RE::BSMultiBoundNode>{};
 	}
 
-	/// Pins both nodes until the replacement is detached and its original restored.
-	void Register(RE::BSMultiBoundNode* replacement, RE::BSMultiBoundNode* original)
+	/// Keeps the native visibility source and both water nodes alive until terrain detach.
+	void Register(RE::BSMultiBoundNode* replacement, RE::BSMultiBoundNode* original, RE::NiAVObject* landMesh)
 	{
-		originals.insert_or_assign(replacement, Entry{ RE::NiPointer<RE::BSMultiBoundNode>{ replacement }, RE::NiPointer<RE::BSMultiBoundNode>{ original } });
-		replacement->SetAppCulled(IsCulled());
+		Entry entry{
+			RE::NiPointer<RE::BSMultiBoundNode>{ replacement },
+			RE::NiPointer<RE::BSMultiBoundNode>{ original },
+			RE::NiPointer<RE::NiAVObject>{ landMesh }
+		};
+		entry.ApplyCull(IsCulled());
+		originals.insert_or_assign(replacement, std::move(entry));
 	}
 
 	/// Allows unchanged visibility to skip the water-system lock and node traversal.
@@ -64,15 +71,23 @@ public:
 		if (IsCulled() == value)
 			return;
 		for (const auto& [replacement, entry] : originals)
-			entry.replacement->SetAppCulled(value);
+			entry.ApplyCull(value);
 		culled.store(value, std::memory_order_release);
 	}
 
-	/// Recognizes the replacement root and its directly attached generated tiles.
-	bool Contains(const RE::NiAVObject* water) const
+	/// Resolves a generated tile or its root to the pinned replacement under the water-system lock.
+	RE::BSMultiBoundNode* FindRoot(const RE::NiAVObject* water) const
 	{
-		return water && (originals.contains(water) || originals.contains(water->parent));
+		if (!water)
+			return nullptr;
+		auto entry = originals.find(water);
+		if (entry == originals.end() && water->parent)
+			entry = originals.find(water->parent);
+		return entry == originals.end() ? nullptr : entry->second.replacement.get();
 	}
+
+	/// Recognizes the replacement root and its directly attached generated tiles.
+	bool Contains(const RE::NiAVObject* water) const { return FindRoot(water) != nullptr; }
 
 	/// Keeps the native node alive while detach restores it to the terrain chunk.
 	RE::NiPointer<RE::BSMultiBoundNode> GetOriginal(const RE::NiAVObject* replacement) const
@@ -105,6 +120,15 @@ private:
 	{
 		RE::NiPointer<RE::BSMultiBoundNode> replacement;
 		RE::NiPointer<RE::BSMultiBoundNode> original;
+		RE::NiPointer<RE::NiAVObject> landMesh;
+
+		void ApplyCull(bool hideWater) const
+		{
+			// Native terrain selection hides land and water together, even across a water-only detach.
+			const bool hidden = hideWater || (landMesh && landMesh->GetAppCulled());
+			if (replacement->GetAppCulled() != hidden)
+				replacement->SetAppCulled(hidden);
+		}
 	};
 	std::unordered_map<const RE::NiAVObject*, Entry> originals;
 	std::atomic_bool culled{ false };

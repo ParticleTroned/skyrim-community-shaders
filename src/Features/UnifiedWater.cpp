@@ -1248,9 +1248,21 @@ void UnifiedWater::TES_DestroySkyCell::thunk(RE::TES* tes)
 
 void UnifiedWater::TESWaterSystem_AddLODWater::thunk(RE::TESWaterSystem* waterSystem, RE::NiAVObject* water, RE::TESWorldSpace* worldSpace, RE::NiNode* root, RE::BSMultiBoundNode* bound, bool enableLODWaterHeight)
 {
-	// Native LOD registration also reparents the node and updates its transforms.
-	if (!globals::features::unifiedWater.IsGeneratedWater(water))
-		func(waterSystem, water, worldSpace, root, bound, enableLODWaterHeight);
+	auto& uw = globals::features::unifiedWater;
+	if (water && waterSystem) {
+		RE::BSSpinLockGuard guard(waterSystem->lock);
+		if (const auto replacement = uw.waterLOD.FindRoot(water)) {
+			// AttachWater can detach water while keeping terrain loaded, then request the same root once per tile.
+			if (replacement == bound && !replacement->parent && root && uw.gWaterLOD && root == *uw.gWaterLOD) {
+				RE::NiUpdateData updateData{};
+				replacement->Update(updateData);
+				root->AttachChild(replacement, true);
+				waterSystem->Enable();
+			}
+			return;
+		}
+	}
+	func(waterSystem, water, worldSpace, root, bound, enableLODWaterHeight);
 }
 
 void UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::thunk(const RE::BGSTerrainNode* node, RE::BSMultiBoundNode* waterParent)
@@ -1322,7 +1334,7 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 	}
 
 	water->local.translate = block->chunk->local.translate;
-	RE::NiUpdateData updateData;
+	RE::NiUpdateData updateData{};
 	// Material initialization reads world transforms normally updated by native attach.
 	water->Update(updateData);
 
@@ -1368,7 +1380,7 @@ void UnifiedWater::BGSTerrainChunk_Attach::thunk(RE::BGSTerrainChunk* block)
 		return;
 	{
 		RE::BSSpinLockGuard guard(waterSystem->lock);
-		uw.waterLOD.Register(water.get(), original.get());
+		uw.waterLOD.Register(water.get(), original.get(), block->landMesh.get());
 		RE::BSVisit::TraverseScenegraphObjects(original.get(), [&](RE::NiAVObject* object) {
 			waterSystem->RemoveWater(object);
 			return RE::BSVisit::BSVisitControl::kContinue;

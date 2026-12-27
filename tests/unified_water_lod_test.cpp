@@ -301,6 +301,7 @@ namespace RE
 		NiPointer<BSMultiBoundNode> chunk;
 		NiPointer<BSMultiBoundNode> waterNode;
 		bool doneLoading = true, attached = false, waterAttached = false;
+		NiPointer<BSTriShape> landMesh{ new BSTriShape };
 	};
 	struct BSSpinLockGuard
 	{
@@ -315,10 +316,10 @@ namespace RE
 	};
 	struct TESWaterSystem
 	{
-		int lock = 0, removals = 0;
+		int lock = 0, removals = 0, enableCalls = 0;
 		std::vector<int> waterObjects;
 		void RemoveWater(NiAVObject*) { ++removals; }
-		void Enable() {}
+		void Enable() { ++enableCalls; }
 	};
 	namespace BSVisit
 	{
@@ -534,6 +535,7 @@ static int nativeLODRegistrations = 0;
 static void NativeAddLODWater(RE::TESWaterSystem* system, RE::NiAVObject* water, RE::TESWorldSpace* world, RE::NiNode* root, RE::BSMultiBoundNode* bound, bool enableHeight)
 {
 	assert(system == globals::game::waterSystem && water && world && root && bound);
+	assert(system->lock == 0);
 	assert(water->parent == bound && enableHeight);
 	++nativeLODRegistrations;
 }
@@ -795,6 +797,8 @@ static void TestVisibilityAndReparentedDetach()
 	RE::NiPointer<RE::BSMultiBoundNode> replacement{ s.block.waterNode }, otherParent{ new RE::BSMultiBoundNode };
 	s.lod->DetachChild2(replacement.get());
 	otherParent->AttachChild(replacement.get(), true);
+	UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, replacement->children.front().get(), &s.world, s.lod.get(), replacement.get(), true);
+	assert(replacement->parent == otherParent.get() && s.lod->children.empty());
 	s.Detach();
 	assert(!replacement->parent && otherParent->children.empty() && !s.uw.IsGeneratedWater(replacement.get()));
 	s.CheckNative();
@@ -803,7 +807,6 @@ static void TestVisibilityAndReparentedDetach()
 static void TestLODRegistrationGate()
 {
 	Scene s;
-	UnifiedWater::TESWaterSystem_AddLODWater::func = NativeAddLODWater;
 	UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, s.nativeTile.get(), &s.world, s.lod.get(), s.original.get(), true);
 	assert(nativeLODRegistrations == 1);
 	s.Ready();
@@ -815,6 +818,69 @@ static void TestLODRegistrationGate()
 	s.Detach();
 	UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, s.nativeTile.get(), &s.world, s.lod.get(), s.original.get(), true);
 	assert(nativeLODRegistrations == 2);
+}
+
+static void TestWaterOnlyReattachment()
+{
+	Scene s;
+	s.Ready();
+	s.cache.instructions.push_back({ { &s.form }, 1, 0 });
+	s.Attach();
+	auto* water = s.block.waterNode.get();
+	const auto registrationsBefore = nativeLODRegistrations;
+	const auto enableBefore = s.system.enableCalls;
+	water->children.back()->SetAppCulled(true);
+	for (int visit = 1; visit <= 3; ++visit) {
+		// Native terrain selection can change while the water layer is detached.
+		const bool terrainHidden = visit == 2;
+		s.uw.exterior = false;
+		s.uw.UpdateWaterLODCull();
+		// Native RemoveLODWater detaches the common parent while terrain stays attached.
+		s.lod->DetachChild2(water);
+		s.block.waterAttached = false;
+		s.block.landMesh->SetAppCulled(terrainHidden);
+		assert(s.block.attached && !water->parent && water->culled);
+		water->worldUpdated = false;
+		auto* first = water->children.front().get();
+		UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, first, &s.world, s.lod.get(), s.original.get(), true);
+		UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, first, &s.world, s.chunk.get(), water, true);
+		assert(!water->parent && !s.original->parent && !water->worldUpdated);
+
+		// AttachWater calls AddLODWater once per tile and marks the chunk attached itself.
+		for (const auto& tile : water->children) {
+			UnifiedWater::TESWaterSystem_AddLODWater::thunk(&s.system, tile.get(), &s.world, s.lod.get(), water, true);
+			s.block.waterAttached = true;
+		}
+		assert(water->parent == s.lod.get() && s.lod->children.size() == 1 && water->worldUpdated);
+		assert(s.system.enableCalls == enableBefore + visit && nativeLODRegistrations == registrationsBefore);
+		assert(water->culled && s.uw.materialInitializations == 2 && s.uw.reflectionCapture.sources == 1);
+		s.uw.exterior = true;
+		s.uw.UpdateWaterLODCull();
+		assert(water->culled == terrainHidden && !water->children.front()->culled && water->children.back()->culled);
+	}
+	s.Detach();
+	s.CheckNative();
+	assert(s.lod->children.empty());
+}
+
+static void TestInitialTerrainVisibility()
+{
+	for (const bool hasLand : { false, true }) {
+		Scene s;
+		s.Ready();
+		if (hasLand)
+			s.block.landMesh->SetAppCulled(true);
+		else
+			s.block.landMesh = nullptr;
+		s.Attach();
+		assert(s.block.waterNode->culled == hasLand);
+		s.uw.exterior = false;
+		s.uw.UpdateWaterLODCull();
+		assert(s.block.waterNode->culled);
+		s.uw.mapMenuOpen = true;
+		s.uw.UpdateWaterLODCull();
+		assert(s.block.waterNode->culled == hasLand);
+	}
 }
 
 static void TestCachePublicationAndReload()
@@ -879,6 +945,7 @@ int main(int argc, char**)
 	UnifiedWater::BGSTerrainChunk_Attach::func = NativeAttach;
 	UnifiedWater::BGSTerrainChunk_Detach::func = NativeDetach;
 	UnifiedWater::BGSTerrainNode_UpdateWaterMeshSubVisibility::func = NativeVisibility;
+	UnifiedWater::TESWaterSystem_AddLODWater::func = NativeAddLODWater;
 	const auto live = RE::NiObject::live;
 	TestFallbacks();
 	TestRootOnlyCloning();
@@ -889,6 +956,8 @@ int main(int argc, char**)
 	TestInitializationFailure();
 	TestVisibilityAndReparentedDetach();
 	TestLODRegistrationGate();
+	TestWaterOnlyReattachment();
+	TestInitialTerrainVisibility();
 	assert(RE::NiObject::live == live);
 	std::cout << "Water LOD: native fallback, replacement, publication, reload, visibility and patch preflight passed\n";
 }

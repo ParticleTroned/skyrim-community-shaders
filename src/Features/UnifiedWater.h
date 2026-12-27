@@ -79,7 +79,7 @@ struct UnifiedWater : OverlayFeature
 		static inline REL::Relocation<decltype(thunk)> func;
 	};
 
-	/** @brief Keeps native LOD registration and reattachment limited to unowned water. */
+	/** @brief Reattaches generated roots without registering their tiles as native water. */
 	struct TESWaterSystem_AddLODWater
 	{
 		static void thunk(RE::TESWaterSystem* waterSystem, RE::NiAVObject* water, RE::TESWorldSpace* worldSpace, RE::NiNode* root, RE::BSMultiBoundNode* bound, bool enableLODWaterHeight);

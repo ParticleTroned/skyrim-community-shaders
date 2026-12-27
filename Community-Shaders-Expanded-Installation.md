@@ -145,6 +145,8 @@ Upscaling
 Wetness Effects
 ```
 
+**CSX includes Wetterness.** When using CSX, leave the separate Wetness Effects package disabled.
+
 Anything outside the supported current list should not be installed. If you use the SE/AE CSX instead of official Community Shaders 1.5.2, match the feature versions required by that fork/base version, not random newer or older files.
 
 ![Remaining active Community Shaders features to update](Images-Fork-Installation/intro4.png)

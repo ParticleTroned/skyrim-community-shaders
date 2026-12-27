@@ -27,9 +27,6 @@ namespace Wetterness
 		return val * val;
 	}
 
-	float3 ReorientNormal(float3 u, float3 t, float3 s) { return NormalBlending::Reorient(u, t, s); }
-	float3 ReorientNormal(float3 n1, float3 n2) { return NormalBlending::Reorient(n1, n2); }
-
 	struct RainDropCellContext
 	{
 		int2 gridCurr;
@@ -112,7 +109,7 @@ namespace Wetterness
 						float3 bitangent = float3(-grad.y, grad.x, 0.0);
 						float3 rippleSampleNormal = normalize(cross(grad, bitangent));
 
-						rippleNormal = ReorientNormal(rippleSampleNormal, rippleNormal);
+						rippleNormal = NormalBlending::Reorient(rippleSampleNormal, rippleNormal);
 					}
 				}
 			}

@@ -114,7 +114,7 @@ To create feature-specific overrides, you need to use the correct feature short 
 -   `VR` - VR
 -   `WaterEffects` - Water Effects
 -   `PerformanceOverlay` - Performance Overlay
--   `WetnessEffects` - Wetness Effects
+-   `Wetterness` - Wetterness
 -   `ExtendedTranslucency` - Extended Translucency
 
 **This list is not exhaustive. It is current as of 11/08/2025. All Feature Short Names will work.**

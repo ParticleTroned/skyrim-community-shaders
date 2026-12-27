@@ -62,7 +62,6 @@
 #include "Features/VolumetricShadows.h"
 #include "Features/WaterEffects.h"
 #include "Features/WeatherPicker.h"
-#include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "Menu.h"
 #include "Menu/PerformancePage.h"
@@ -116,8 +115,6 @@ namespace
 
 namespace
 {
-	static constexpr std::array<std::string_view, 0> kForcedDisableAtBootFeatures{};
-
 	std::vector<std::string> SaveUserOverrides(const json& a_settings, Feature* a_feature = nullptr)
 	{
 		std::vector<std::string> failedLayers;
@@ -202,58 +199,23 @@ namespace
 		}
 	}
 
-	void ForceDisableAtBootFeature(json& a_disabledFeaturesJson, std::string_view a_featureName)
-	{
-		const std::string featureKey(a_featureName);
-		if (!a_disabledFeaturesJson.value(featureKey, false)) {
-			logger::info("Feature '{}' is force-disabled at boot by this build", a_featureName);
-		}
-		a_disabledFeaturesJson[featureKey] = true;
-	}
-
 	void ApplyDefaultDisableAtBootSettings(json& a_disabledFeaturesJson)
 	{
+		// A retired package's boot flag must never disable Wetterness.
+		if (a_disabledFeaturesJson.is_object())
+			a_disabledFeaturesJson.erase("WetnessEffects");
 		static constexpr std::pair<std::string_view, bool> defaultDisableAtBootSettings[] = {
 			{ "TerrainTessellation", false },
 			{ "UnifiedWater", false },
-			{ "WaterHorizon", false },
-			{ WetnessEffects::kShortName, false }
+			{ "WaterHorizon", false }
 		};
 
 		for (const auto& [featureName, isDisabled] : defaultDisableAtBootSettings) {
-			if constexpr (WetnessEffects::kForceDisableInAIO) {
-				if (featureName == WetnessEffects::kShortName) {
-					continue;
-				}
-			}
-
 			const std::string featureKey(featureName);
 			if (!a_disabledFeaturesJson.contains(featureKey)) {
 				a_disabledFeaturesJson[featureKey] = isDisabled;
 				logger::info("Default boot state for '{}' set to {}", featureName, isDisabled ? "Disabled" : "Enabled");
 			}
-		}
-	}
-
-	bool IsForcedDisableAtBootFeature(std::string_view a_featureName)
-	{
-		if constexpr (WetnessEffects::kForceDisableInAIO) {
-			if (a_featureName == WetnessEffects::kShortName) {
-				return true;
-			}
-		}
-		return std::ranges::find(kForcedDisableAtBootFeatures, a_featureName) != std::end(kForcedDisableAtBootFeatures);
-	}
-
-	void ApplyForcedDisableAtBootSettings(json& a_disabledFeaturesJson)
-	{
-		// Build-level kill switches: keep features registered for cache/config handling
-		// while preventing load, hooks, resources, prepass, and shader defines.
-		for (const auto featureName : kForcedDisableAtBootFeatures) {
-			ForceDisableAtBootFeature(a_disabledFeaturesJson, featureName);
-		}
-		if constexpr (WetnessEffects::kForceDisableInAIO) {
-			ForceDisableAtBootFeature(a_disabledFeaturesJson, WetnessEffects::kShortName);
 		}
 	}
 
@@ -1347,7 +1309,6 @@ bool State::ApplySettingsSnapshot(const json& a_settings, std::string& a_error)
 		if (startupChanged && settings.contains("Disable at Boot")) {
 			auto disabled = settings.at("Disable at Boot");
 			ApplyDefaultDisableAtBootSettings(disabled);
-			ApplyForcedDisableAtBootSettings(disabled);
 			decltype(disabledFeatures) candidate;
 			for (const auto& [name, value] : disabled.items()) {
 				if (!value.is_boolean())
@@ -1723,7 +1684,6 @@ void State::Load(
 
 		json& disabledFeaturesJson = settings["Disable at Boot"];
 		ApplyDefaultDisableAtBootSettings(disabledFeaturesJson);
-		ApplyForcedDisableAtBootSettings(disabledFeaturesJson);
 		logger::info("Loading 'Disable at Boot' settings");
 
 		disabledFeatures.clear();
@@ -1896,13 +1856,7 @@ void State::SaveToJson(
 	});
 	settings["Replace Original Shaders"] = originalShaders;
 
-	json disabledFeaturesJson;
-	for (const auto& [featureName, isDisabled] : disabledFeatures) {
-		if (IsForcedDisableAtBootFeature(featureName))
-			continue;
-
-		disabledFeaturesJson[featureName] = isDisabled;
-	}
+	json disabledFeaturesJson = disabledFeatures;
 	ApplyDefaultDisableAtBootSettings(disabledFeaturesJson);
 	settings["Disable at Boot"] = disabledFeaturesJson;
 
@@ -3018,15 +2972,10 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		const auto& vr = globals::features::vr;
 		const auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 		const auto& waterEffects = globals::features::waterEffects;
-		const auto& wetnessEffects = globals::features::wetnessEffects;
 		const auto& wetterness = globals::features::wetterness;
 		const bool dynamicSSRActive = dynamicCubemaps.IsSSRRuntimeActive();
 		const bool waterParallaxActive = vr.settings.EnableWaterParallaxFoveation && waterEffects.loaded;
-		const bool wetnessEffectsActive = wetnessEffects.IsRuntimeActive();
-		const bool wetternessFoveationActive =
-			vr.settings.EnableWetternessFoveation &&
-			wetterness.IsRuntimeProcessingActive() &&
-			!wetnessEffectsActive;
+		const bool wetternessFoveationActive = vr.settings.EnableWetternessFoveation && wetterness.IsRuntimeProcessingActive();
 		const bool anyFoveatedShaderDetailEnabled =
 			vr.settings.EnableLightingFoveation ||
 			(vr.settings.EnableSSRFoveation && dynamicSSRActive) ||

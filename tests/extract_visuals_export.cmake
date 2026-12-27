@@ -5,7 +5,7 @@ set(features CloudShadows DynamicCubemaps ExtendedMaterials ExtendedTranslucency
     ScreenSpaceGI ScreenSpaceShadows Skylighting SkySync SnowCover
     SubsurfaceScattering TerrainBlending TerrainHelper TerrainShadows
     TerrainVariation UnifiedWater VolumetricLighting VolumetricShadows
-    WetnessEffects Wetterness VR TruePBR Menu PerformanceOverlay WeatherPicker DetailMaps)
+    Wetterness VR TruePBR Menu PerformanceOverlay WeatherPicker DetailMaps)
 file(APPEND "${OUTPUT_FILE}" "\nconst std::vector<std::pair<std::string, std::string>> serializedVisualFields{\n")
 foreach(feature IN LISTS features)
     set(type "${feature}::Settings")

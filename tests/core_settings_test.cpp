@@ -28,7 +28,7 @@ namespace
 			{ "Advanced", { { "Compiler Threads", std::int32_t{ 4 } }, { "Log Level", std::uint32_t{ 2 } },
 							  { "Refraction Scale", 1.0f }, { "Shader Defines", "DEFAULT" } } },
 			{ "Replace Original Shaders", { { "Lighting", true }, { "Water", true } } },
-			{ "Disable at Boot", { { "Upscaling", false }, { "WetnessEffects", true } } },
+			{ "Disable at Boot", { { "Upscaling", false }, { "Wetterness", true } } },
 			{ "Upscaling", { { "fsr4RuntimeEnable", false } } } };
 	}
 
@@ -49,7 +49,7 @@ namespace
 		Check(!defaults["General"]["Enable Shaders"].get<bool>() && defaults["General"]["Enable Async"].get<bool>(), "Partial general settings discarded defaults");
 		Check(defaults["Advanced"]["Compiler Threads"] == 7 && defaults["Advanced"]["Refraction Scale"] == 1.0f && defaults["Advanced"]["Shader Defines"] == "USER", "Valid advanced settings were lost");
 		Check(defaults["Replace Original Shaders"]["Lighting"].get<bool>() && !defaults["Replace Original Shaders"]["Water"].get<bool>(), "Shader replacement flags were reset");
-		Check(defaults["Disable at Boot"]["Upscaling"].get<bool>() && defaults["Disable at Boot"]["WetnessEffects"].get<bool>() && !defaults["Disable at Boot"]["NewFeature"].get<bool>(), "Partial boot flags discarded saved choices");
+		Check(defaults["Disable at Boot"]["Upscaling"].get<bool>() && defaults["Disable at Boot"]["Wetterness"].get<bool>() && !defaults["Disable at Boot"]["NewFeature"].get<bool>(), "Partial boot flags discarded saved choices");
 		Check(defaults["Upscaling"] == Defaults()["Upscaling"], "Core overlay synthesized a feature migration field");
 
 		for (const auto* section : { "General", "Advanced", "Replace Original Shaders", "Disable at Boot" }) {
@@ -62,7 +62,7 @@ namespace
 		defaults = Defaults();
 		Util::Settings::OverlayCoreSettings(defaults, "General", { { "Enable Async", "yes" }, { "Enable Shaders", false } });
 		Util::Settings::OverlayCoreSettings(defaults, "Advanced", { { "Shader Defines", true }, { "Compiler Threads", 2 }, { "FutureSetting", "retained" } });
-		Util::Settings::OverlayCoreSettings(defaults, "Disable at Boot", { { "Upscaling", nullptr }, { "WetnessEffects", "false" }, { "NewFeature", 0 } });
+		Util::Settings::OverlayCoreSettings(defaults, "Disable at Boot", { { "Upscaling", nullptr }, { "Wetterness", "false" }, { "NewFeature", 0 } });
 		Util::Settings::OverlayCoreSettings(defaults, "Replace Original Shaders", { { "Lighting", 1 }, { "Water", false } });
 		Check(defaults["General"]["Enable Async"].get<bool>() && !defaults["General"]["Enable Shaders"].get<bool>(), "Malformed sibling discarded a valid general choice");
 		Check(defaults["Advanced"]["Shader Defines"] == "DEFAULT" && defaults["Advanced"]["Compiler Threads"] == 2 && defaults["Advanced"]["FutureSetting"] == "retained", "Known-value validation discarded valid siblings or owner data");

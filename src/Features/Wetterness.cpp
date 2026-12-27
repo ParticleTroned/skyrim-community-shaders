@@ -9,9 +9,9 @@
 #include "Utils/Game.h"
 #include "Utils/PrecipitationFade.h"
 #include "Utils/UI.h"
-#include "Utils/WaterRainRipples.h"
 #include "WeatherPicker.h"
 #include "Wetterness/SnowMelt.h"
+#include "Wetterness/WaterRainRipples.h"
 #include "WetternessLightingPolicy.h"
 
 #include <algorithm>
@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
 #include <utility>
 
 namespace
@@ -195,27 +196,20 @@ namespace
 			6.0f,
 			0.35f } } };
 
-	// Cached per-frame data for debug/weather analysis UI.
-	// Keep this outside Wetterness object layout to avoid class-level alignment padding warnings.
-	Wetterness::PerFrame g_lastFrameData{};
-	bool g_hasLastFrameData = false;
-	Wetterness::PerFrame g_cachedCommonBufferData{};
-	bool g_hasCachedCommonBufferData = false;
-	uint32_t g_cachedCommonBufferFrame = 0;
+	// Rendering and weather analysis share the same simulation result.
+	std::optional<Wetterness::PerFrame> g_lastFrameData;
+	std::optional<uint32_t> g_cachedCommonBufferFrame;
 	REX::W32::XMFLOAT4X4 g_lastValidOcclusionViewProj{};
 	bool g_hasLastValidOcclusionViewProj = false;
 	uint32_t g_lastValidOcclusionViewProjFrame = 0;
 
-	Wetterness::PerFrame CacheCommonBufferData(const Wetterness::PerFrame& data)
+	const Wetterness::PerFrame& CacheCommonBufferData(const Wetterness::PerFrame& data)
 	{
-		g_lastFrameData = data;
-		g_hasLastFrameData = true;
-		if (globals::state) {
-			g_cachedCommonBufferData = data;
-			g_hasCachedCommonBufferData = true;
+		if (globals::state)
 			g_cachedCommonBufferFrame = globals::state->frameCount;
-		}
-		return data;
+		else
+			g_cachedCommonBufferFrame.reset();
+		return g_lastFrameData.emplace(data);
 	}
 
 	float GetWeatherRainIntensity(RE::TESWeather* weather)
@@ -1206,11 +1200,8 @@ static void DrawWeatherAnalysisLabel(const char* a_label)
 void Wetterness::ResetRuntimeState() const
 {
 	runtimeState = {};
-	g_lastFrameData = {};
-	g_hasLastFrameData = false;
-	g_cachedCommonBufferData = {};
-	g_hasCachedCommonBufferData = false;
-	g_cachedCommonBufferFrame = 0;
+	g_lastFrameData.reset();
+	g_cachedCommonBufferFrame.reset();
 	g_lastValidOcclusionViewProj = {};
 	g_hasLastValidOcclusionViewProj = false;
 	g_lastValidOcclusionViewProjFrame = 0;
@@ -1816,7 +1807,7 @@ void Wetterness::DrawSettings()
 			std::vector<std::string> tooltipLines = {
 				"View-depth fade range for dev-style wetness culling.",
 				"Higher = puddles, wet sheen, wet darkening, and wet-normal flattening stay visible farther away.",
-				"Lower = these wetness effects fade sooner for performance.",
+				"Lower values fade wetness sooner for performance.",
 				"Does not affect raindrop FX or water ripple range.",
 				std::format("{:.1f} units", wetnessDistanceFadeRange),
 				std::format("{:.2f} m", fadeRangeMeters)
@@ -2345,18 +2336,20 @@ void Wetterness::RestorePerformanceCostMeasurementState(const json& a_state)
 	DetectCurrentPreset();
 }
 
-Wetterness::PerFrame Wetterness::GetCommonBufferData() const
+const Wetterness::PerFrame& Wetterness::GetCommonBufferData() const
 {
-	const bool canUseFrameCache = globals::state != nullptr;
-	const uint32_t frameIndex = canUseFrameCache ? globals::state->frameCount : 0u;
-	if (canUseFrameCache && g_hasCachedCommonBufferData && g_cachedCommonBufferFrame == frameIndex) {
-		return g_cachedCommonBufferData;
+	// A master switch change must take effect even after another pass has sampled this frame.
+	if (!IsRuntimeActive()) {
+		if (g_lastFrameData)
+			ResetRuntimeState();
+		static const auto disabled = MakeDisabledPerFrameData();
+		return disabled;
 	}
 
-	if (!loaded || settings.EnableWetterness == 0u) {
-		ResetRuntimeState();
-		return CacheCommonBufferData(MakeDisabledPerFrameData());
-	}
+	const bool canUseFrameCache = globals::state != nullptr;
+	const uint32_t frameIndex = canUseFrameCache ? globals::state->frameCount : 0u;
+	if (canUseFrameCache && g_lastFrameData && g_cachedCommonBufferFrame == frameIndex)
+		return *g_lastFrameData;
 
 	const bool gamePaused = globals::game::ui && globals::game::ui->GameIsPaused();
 	const float timelineDeltaSeconds = UpdateRuntimeClock(gamePaused);
@@ -2783,26 +2776,20 @@ void Wetterness::Prepass()
 		return;
 	}
 
-	if (g_hasLastFrameData && g_lastFrameData.settings.EnableWetterness == 0u) {
-		if (rainResourcesBound) {
-			static_assert(kWetnessPsSrvPuddleMaskSlot == kWetnessPsSrvPrecipOcclusionSlot + 1);
-			ID3D11ShaderResourceView* nullSrvs[2]{};
-			context->PSSetShaderResources(kWetnessPsSrvPrecipOcclusionSlot, 2, nullSrvs);
-			rainResourcesBound = false;
-		}
+	const bool active = IsRuntimeActive() && (!g_lastFrameData || g_lastFrameData->settings.EnableWetterness != 0u);
+	if (!active && !rainResourcesBound)
 		return;
-	}
 
-	ID3D11ShaderResourceView* activePuddleMask = puddleMaskSrv.get();
-	context->PSSetShaderResources(kWetnessPsSrvPuddleMaskSlot, 1, &activePuddleMask);
-	ID3D11ShaderResourceView* precipOcclusionSrv = nullptr;
-	auto& precipOcclusionTexture = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
-	if (precipOcclusionTexture.depthSRV) {
-		precipOcclusionSrv = REX::W32::AsReal(precipOcclusionTexture.depthSRV);
+	static_assert(kWetnessPsSrvPuddleMaskSlot == kWetnessPsSrvPrecipOcclusionSlot + 1);
+	ID3D11ShaderResourceView* views[2]{};
+	if (active) {
+		const auto& texture = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
+		if (texture.depthSRV)
+			views[0] = REX::W32::AsReal(texture.depthSRV);
+		views[1] = puddleMaskSrv.get();
 	}
-
-	context->PSSetShaderResources(kWetnessPsSrvPrecipOcclusionSlot, 1, &precipOcclusionSrv);
-	rainResourcesBound = true;
+	context->PSSetShaderResources(kWetnessPsSrvPrecipOcclusionSlot, 2, views);
+	rainResourcesBound = active;
 }
 
 void Wetterness::LoadSettings(json& o_json)
@@ -2841,7 +2828,7 @@ void Wetterness::LoadSettings(json& o_json)
 		logger::warn("[{}] Wetterness settings root is not an object; using defaults.", GetName());
 	}
 	if (isObject && !o_json.contains("EnableWetterness") && o_json.contains("EnableWetnessEffects")) {
-		// Backward compatibility: accept legacy key name from older Wetterness configs.
+		// Older Wetterness profiles used this key for the master switch.
 		const bool fallbackEnabled = settings.EnableWetterness != 0;
 		settings.EnableWetterness = JsonValueToBool(o_json["EnableWetnessEffects"], fallbackEnabled) ? 1u : 0u;
 	}
@@ -2986,11 +2973,9 @@ void Wetterness::DrawWeatherAnalysis() const
 	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull || !sky->IsRaining())
 		return;
 
-	// Get the current frame data (reuses already calculated values)
-	if (!g_hasLastFrameData) {
+	if (!g_lastFrameData)
 		return;
-	}
-	const auto frameData = g_lastFrameData;
+	const auto& frameData = *g_lastFrameData;
 
 	// Get weather particle density for precipitation calculations
 	float weatherMaxParticleDensity = 0.0f;

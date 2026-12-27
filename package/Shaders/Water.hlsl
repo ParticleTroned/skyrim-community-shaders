@@ -667,33 +667,10 @@ FlowmapData GetFlowmapDataWorldSpace(FlowmapData textureSpaceData)
 
 #			if defined(LOD)
 #				undef WATER_EFFECTS
-#				undef WETNESS_EFFECTS
 #			endif
 
 #			if defined(WETTERNESS)
-#				define CS_WETNESS_SETTINGS SharedData::wetternessSettings
 #				include "Wetterness/Wetterness.hlsli"
-#				define CS_GET_FLOW_AWARE_RIPPLE_OFFSET(flowVector, flowStrength, timingScale, flowMultiplier, uvWorldScale) Wetterness::GetFlowAwareRippleOffset(flowVector, flowStrength, timingScale, flowMultiplier, uvWorldScale)
-#				define CS_GET_RAIN_DROPS(worldPos, time, normal, strength) Wetterness::GetRainDrops(worldPos, time, normal, strength)
-#				define CS_REORIENT_NORMAL(n1, n2) Wetterness::ReorientNormal(n1, n2)
-#				define CS_GET_DEBUG_WETNESS_COLOR_SPECULAR(rippleInfo, rippleMultiplier, splashMultiplier) Wetterness::GetDebugWetnessColorSpecular(rippleInfo, rippleMultiplier, splashMultiplier)
-#				define CS_GET_DEBUG_WETNESS_COLOR_UNDERWATER(rippleInfo, rippleMultiplier, splashMultiplier) Wetterness::GetDebugWetnessColorUnderwater(rippleInfo, rippleMultiplier, splashMultiplier)
-#				define CS_GET_DEBUG_WETNESS_COLOR_STANDARD(rippleInfo, rippleMultiplier, splashMultiplier) Wetterness::GetDebugWetnessColorStandard(rippleInfo, rippleMultiplier, splashMultiplier)
-#				if defined(DEBUG_WETTERNESS) || defined(DEBUG_WETNESS_EFFECTS)
-#					define CS_DEBUG_WETNESS
-#				endif
-#			elif defined(WETNESS_EFFECTS)
-#				define CS_WETNESS_SETTINGS SharedData::wetnessEffectsSettings
-#				include "WetnessEffects/WetnessEffects.hlsli"
-#				define CS_GET_FLOW_AWARE_RIPPLE_OFFSET(flowVector, flowStrength, timingScale, flowMultiplier, uvWorldScale) WetnessEffects::GetFlowAwareRippleOffset(flowVector, flowStrength, timingScale, flowMultiplier, uvWorldScale)
-#				define CS_GET_RAIN_DROPS(worldPos, time, normal, strength) WetnessEffects::GetRainDrops(worldPos, time, normal, strength)
-#				define CS_REORIENT_NORMAL(n1, n2) WetnessEffects::ReorientNormal(n1, n2)
-#				define CS_GET_DEBUG_WETNESS_COLOR_SPECULAR(rippleInfo, rippleMultiplier, splashMultiplier) WetnessEffects::GetDebugWetnessColorSpecular(rippleInfo, rippleMultiplier, splashMultiplier)
-#				define CS_GET_DEBUG_WETNESS_COLOR_UNDERWATER(rippleInfo, rippleMultiplier, splashMultiplier) WetnessEffects::GetDebugWetnessColorUnderwater(rippleInfo, rippleMultiplier, splashMultiplier)
-#				define CS_GET_DEBUG_WETNESS_COLOR_STANDARD(rippleInfo, rippleMultiplier, splashMultiplier) WetnessEffects::GetDebugWetnessColorStandard(rippleInfo, rippleMultiplier, splashMultiplier)
-#				if defined(DEBUG_WETNESS_EFFECTS)
-#					define CS_DEBUG_WETNESS
-#				endif
 #			endif
 
 #			if defined(WATER_EFFECTS) && !defined(VC)
@@ -859,19 +836,14 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	}
 #			endif
 
-#			if defined(WETTERNESS) || defined(WETNESS_EFFECTS)
-	// Wetness Effects Debug System:
-	// DEBUG_WETNESS_EFFECTS Color Legend:
-	// - BRIGHT MAGENTA: Ripples, BRIGHT GREEN: Splashes, CYAN: Both effects
+#			if defined(WETTERNESS)
 	const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
-#				if defined(WETTERNESS)
-	[branch] if (inWorld && finalNormal.z > 0 && CS_WETNESS_SETTINGS.Raining > 0.0f && CS_WETNESS_SETTINGS.EnableRaindropFx)
+	[branch] if (inWorld && finalNormal.z > 0 && SharedData::wetternessSettings.Raining > 0.0f && SharedData::wetternessSettings.EnableRaindropFx)
 	{
-		float maxRainDropDistance = CS_WETNESS_SETTINGS.RaindropFxRange * CS_WETNESS_SETTINGS.RaindropFxRange * 3;
+		float maxRainDropDistance = SharedData::wetternessSettings.RaindropFxRange * SharedData::wetternessSettings.RaindropFxRange * 3;
 		float rainDropDistance = dot(input.WPosition.xyz, input.WPosition.xyz);
 		[branch] if (rainDropDistance < maxRainDropDistance)
 		{
-#				endif
 #				if defined(SKYLIGHTING)
 #					if defined(VR)
 			float3 positionMSSkylight = input.WPosition.xyz + FrameBuffer::CameraPosAdjust[eyeIndex].xyz - FrameBuffer::CameraPosAdjust[0].xyz;
@@ -882,19 +854,14 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 			float skylighting = SphericalHarmonics::Unproject(skylightingSH, float3(0, 0, 1));
 
 			float skylightingWetness = saturate(skylighting);
-			float wetnessOcclusion = inWorld ? skylightingWetness * skylightingWetness : 0;
+			float wetnessOcclusion = skylightingWetness * skylightingWetness;
 #				else
-	float wetnessOcclusion = inWorld;
+			float wetnessOcclusion = inWorld;
 #				endif
 
 			float4 raindropInfo = float4(0, 0, 1, 0);
-#				if !defined(WETTERNESS)
-			float maxRainDropDistance = CS_WETNESS_SETTINGS.RaindropFxRange * CS_WETNESS_SETTINGS.RaindropFxRange * 3;
-			float rainDropDistance = dot(input.WPosition.xyz, input.WPosition.xyz);
-#				endif
 			float distanceFadeout = saturate((1 - saturate(rainDropDistance / maxRainDropDistance)) * 3);
-			if (finalNormal.z > 0 && CS_WETNESS_SETTINGS.Raining > 0.0f && CS_WETNESS_SETTINGS.EnableRaindropFx &&
-				(rainDropDistance < maxRainDropDistance) && wetnessOcclusion > 0.05) {
+			if (wetnessOcclusion > 0.05) {
 				float rippleStrengthModifier = (wetnessOcclusion * wetnessOcclusion) * distanceFadeout;
 				float3 rippleWPosition = input.WPosition.xyz + finalNormal * 16;
 #				if defined(WATER_PARALLAX)
@@ -907,7 +874,7 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 				// Calculate flow-aware ripple offset using centralized timing logic
 				// Parameters: avgFlowmapMultiplier=9.26 (average of GetWaterNormal flowmap normal multipliers: 9.92, 10.64, 8, 8.48)
 				// uvToWorldScale=0.125 (1/8 - relates to 64× texture coordinate scaling factor)
-				float2 flowOffset = CS_GET_FLOW_AWARE_RIPPLE_OFFSET(
+				float2 flowOffset = Wetterness::GetFlowAwareRippleOffset(
 					worldFlowData.flowVector,
 					worldFlowData.color.w,      // Flow strength from flowmap alpha
 					0.001 * ReflectionColor.w,  // Reflection timing scale (matches GetFlowmapNormal)
@@ -917,7 +884,7 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 
 				rippleWPosition.xy += flowOffset;
 #				endif
-				raindropInfo = CS_GET_RAIN_DROPS(rippleWPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, CS_WETNESS_SETTINGS.Time, finalNormal, rippleStrengthModifier);
+				raindropInfo = Wetterness::GetRainDrops(rippleWPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, SharedData::wetternessSettings.Time, finalNormal, rippleStrengthModifier);
 
 				// Calculate ripple and splash color intensities
 				float rippleIntensity = length(raindropInfo.xy) * rippleStrengthModifier;
@@ -929,12 +896,10 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 			}
 			if (any(raindropInfo.xyz != float3(0, 0, 1))) {
 				float3 rippleNormal = normalize(raindropInfo.xyz);
-				finalNormal = CS_REORIENT_NORMAL(rippleNormal, finalNormal);
+				finalNormal = NormalBlending::Reorient(rippleNormal, finalNormal);
 			}
-#				if defined(WETTERNESS)
 		}
 	}
-#				endif
 #			endif
 
 	[branch] if (SharedData::waterAppearanceSettings.Enabled)
@@ -1405,9 +1370,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 	finalColor *= fresnel;
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
-#				if defined(CS_DEBUG_WETNESS)
+#				if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	// DEBUG MODE: Override specular color with debug visualization
-	float3 debugColor = CS_GET_DEBUG_WETNESS_COLOR_SPECULAR(waterData.rippleInfo, 2.5, 4.0);
+	float3 debugColor = Wetterness::GetDebugWetnessColorSpecular(waterData.rippleInfo, 2.5, 4.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
 	}
@@ -1623,9 +1588,9 @@ PS_OUTPUT main(PS_INPUT input)
 	float3 finalColor = saturate(1 - length(input.WPosition.xyz) * 0.002) * ((1 - fresnel) * (diffuseColor - finalSpecularColor)) + finalSpecularColor;
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
 	// Add ripple and splash color effects for underwater
-#					if defined(CS_DEBUG_WETNESS)
+#					if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	// DEBUG MODE: Override water color with debug visualization (darker for underwater)
-	float3 debugColor = CS_GET_DEBUG_WETNESS_COLOR_UNDERWATER(waterData.rippleInfo, 1.5, 2.0);
+	float3 debugColor = Wetterness::GetDebugWetnessColorUnderwater(waterData.rippleInfo, 1.5, 2.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
 	}
@@ -1662,9 +1627,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
 
-#						if defined(CS_DEBUG_WETNESS)
+#						if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	// DEBUG MODE: Override water color with debug visualization
-	float3 debugColor = CS_GET_DEBUG_WETNESS_COLOR_STANDARD(waterData.rippleInfo, 2.0, 3.0);
+	float3 debugColor = Wetterness::GetDebugWetnessColorStandard(waterData.rippleInfo, 2.0, 3.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
 	}
@@ -1705,9 +1670,9 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float3 finalColor = lerp(refractionColor, finalColorPreFog, diffuseOutput.refractionMul);
 	finalColor = ApplyWaterAppearanceBrightness(finalColor);
-#						if defined(CS_DEBUG_WETNESS)
+#						if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	// DEBUG MODE: Override water color with debug visualization
-	float3 debugColor = CS_GET_DEBUG_WETNESS_COLOR_STANDARD(waterData.rippleInfo, 2.0, 3.0);
+	float3 debugColor = Wetterness::GetDebugWetnessColorStandard(waterData.rippleInfo, 2.0, 3.0);
 	if (any(debugColor)) {
 		finalColor = debugColor;
 	}

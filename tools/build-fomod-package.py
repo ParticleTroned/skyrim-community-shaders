@@ -727,8 +727,6 @@ def cache_license_sources() -> dict[Path, Path]:
     source = SHADER_CACHE_CONTRACT.REPO
     files = {Path(name): source / name for name in ("COPYING", "COPYING.LESSER", "EXCEPTIONS.md")}
     for root in SHADER_CACHE_CONTRACT.shader_source_roots(source):
-        if root.parent.name in SHADER_CACHE_CONTRACT.NON_SHIPPED_PACKAGES:
-            continue
         for path in root.rglob("*"):
             relative = path.relative_to(root)
             if (path.is_file() and "Tests" not in relative.parts

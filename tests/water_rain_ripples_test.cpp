@@ -151,7 +151,7 @@ namespace SKSE
 	Tasks* GetTaskInterface() { return taskQueueAvailable ? &tasks : nullptr; }
 }
 
-#include "Utils/WaterRainRipples.cpp"
+#include "Features/Wetterness/WaterRainRipples.cpp"
 
 int main(int argc, char** argv)
 {

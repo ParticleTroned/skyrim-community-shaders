@@ -57,7 +57,6 @@
 #include "Features/WaterEffects.h"
 #include "Features/WaterHorizonRenderer.h"
 #include "Features/WeatherPicker.h"
-#include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "LegacyUtilityCompatibility.h"
 #include "Menu.h"
@@ -300,7 +299,6 @@ namespace
 			&globals::features::grassCollision,
 			&globals::features::screenSpaceShadows,
 			&globals::features::extendedMaterials,
-			&globals::features::wetnessEffects,
 			&globals::features::wetterness,
 			&globals::features::lightLimitFix,
 			&globals::features::dynamicCubemaps,

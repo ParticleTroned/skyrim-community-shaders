@@ -83,6 +83,7 @@ namespace
 		ComPtr<ID3D11ShaderResourceView> precipitationView;
 		ComPtr<ID3D11SamplerState> precipitationSampler;
 		UINT precipitationSlot = 0, samplerSlot = 0;
+		const char* enableField = "EnableWetterness";
 		std::unique_ptr<ConstantBuffer> feature, inputs, materialConstants;
 
 		Fixture(ID3D11Device* device, bool vr, bool pbr, const char* entry = "main", bool reference = false, const char* material = nullptr,
@@ -130,7 +131,22 @@ namespace
 				feature = std::make_unique<ConstantBuffer>(device, reflection.Get(), "SharedData::FeatureData");
 				if (std::strcmp(entry, "main") == 0 || surfaceChannels || surfaceDirections)
 					inputs = std::make_unique<ConstantBuffer>(device, reflection.Get(), "TestInputs");
-				auto* wetnessType = reflection->GetConstantBufferByName("SharedData::FeatureData")->GetVariableByName("SharedData::wetternessSettings")->GetType();
+				auto* data = reflection->GetConstantBufferByName("SharedData::FeatureData");
+				auto* wetterness = data->GetVariableByName("SharedData::wetternessSettings");
+				auto* wetnessType = wetterness->GetType();
+				D3D11_SHADER_TYPE_DESC enabled{};
+				if (sourceRoot == ".") {
+					D3D11_SHADER_VARIABLE_DESC wet{}, sky{};
+					Check(wetterness->GetDesc(&wet));
+					Check(data->GetVariableByName("SharedData::skylightingSettings")->GetDesc(&sky));
+					Require(wet.StartOffset == 208 && wet.Size == 272 && sky.StartOffset == wet.StartOffset + wet.Size,
+						"Wetterness must occupy a single block between light limits and skylighting");
+				} else if (FAILED(wetnessType->GetMemberTypeByName(enableField)->GetDesc(&enabled))) {
+					// Independently compiled baselines can use the earlier name for the same Wetterness field.
+					enableField = "EnableWetnessEffects";
+				}
+				Check(wetnessType->GetMemberTypeByName(enableField)->GetDesc(&enabled));
+				Require(enabled.Offset == 80, "Wetterness switch offset mismatch");
 				D3D11_SHADER_TYPE_DESC night{};
 				Check(wetnessType->GetMemberTypeByName("NightFactor")->GetDesc(&night));
 				Require(night.Offset == 260, "Wetterness night field changed the CPU/GPU layout");
@@ -198,7 +214,7 @@ namespace
 		void SetSurface(bool preserve, float percent, float reduction, float wetness, float rain, float puddles, float shore)
 		{
 			auto set = [&](const char* name, auto value) { feature->SetMember("SharedData::wetternessSettings", name, value); };
-			set("EnableWetnessEffects", 1u);
+			set(enableField, 1u);
 			set("MaxRainWetness", 1.0f);
 			set("SkinWetness", 1.0f);
 			set("MaxPuddleWetness", 6.0f);
@@ -226,7 +242,7 @@ namespace
 		{
 			SetSurface(sample.preserve, sample.filmPercent, 2.5f, sample.wetness, sample.rain, sample.puddles, sample.shore);
 			auto set = [&](const char* name, auto value) { feature->SetMember("SharedData::wetternessSettings", name, value); };
-			set("EnableWetnessEffects", unsigned(sample.enabled));
+			set(enableField, unsigned(sample.enabled));
 			set("WetDarkeningStrength", rainDarkening);
 			set("ShorePersistentDarkeningStrength", shoreDarkening);
 			set("StoneDryingMultiplier", 3.0f);
@@ -688,7 +704,7 @@ namespace
 					   bool forwardBias = true) {
 			fixture.SetSurface(preserve, percent, 3.72f, wetness, wetness > 0 ? 1.0f : 0.0f, puddles, shore);
 			auto set = [&](const char* name, auto value) { fixture.feature->SetMember("SharedData::wetternessSettings", name, value); };
-			set("EnableWetnessEffects", unsigned(enabled));
+			set(fixture.enableField, unsigned(enabled));
 			set("EnableModernWetReflection", unsigned(!legacy));
 			set("EnableLegacyWetReflection", unsigned(legacy));
 			set("WetIndirectSpecularScale", shine);

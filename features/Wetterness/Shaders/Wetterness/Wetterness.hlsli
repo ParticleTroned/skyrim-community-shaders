@@ -1,17 +1,8 @@
-#include "Common/BRDF.hlsli"
 #include "Wetterness/WetternessLighting.hlsli"
-#include "Wetterness/optimized-ggx.hlsli"
 
 namespace Wetterness
 {
-	float3 GetWetnessSpecular(float3 N, float3 L, float3 V, float3 lightColor, float roughness)
-	{
-		return LightingFuncGGX_OPT3(N, V, L, roughness, 0.02) * lightColor;
-	}
-
-// Debug visualization functions for Wetterness. Keep DEBUG_WETNESS_EFFECTS
-// accepted so existing shader debug toggles still work with the separate feature.
-#if defined(DEBUG_WETTERNESS) || defined(DEBUG_WETNESS_EFFECTS)
+#if defined(DEBUG_WETTERNESS)
 	/**
 	 * Calculates ripple and splash effect intensities from water ripple info
 	 *
@@ -31,7 +22,7 @@ namespace Wetterness
 	}
 
 	/**
-	 * Generates debug color visualization for wetness effects
+	 * Generates the Wetterness ripple and splash overlay
 	 *
 	 * @param effectIntensities float2 from GetDebugEffectIntensities()
 	 * @param rippleColor Color to use for ripple visualization

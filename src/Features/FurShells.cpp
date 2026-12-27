@@ -1121,8 +1121,8 @@ void FurShells::FillDynamics(PerPass& a_perPass, const RE::BSGeometry* a_geometr
 	const auto wind = GetWind();
 	a_perPass.Current.Wind = { wind.x, wind.y, wind.z, 0.0f };
 	windSpeed = std::max(windSpeed, wind.Length());
-	if (settings.EnableWetFur && settings.WetStrength > 0.0f && GetWearer(a_geometry, true) != 0 && globals::features::wetterness.IsRuntimeActive()) {
-		const auto data = globals::features::wetterness.GetCommonBufferData();
+	if (settings.EnableWetFur && settings.WetStrength > 0.0f && globals::features::wetterness.IsRuntimeActive() && GetWearer(a_geometry, true) != 0) {
+		const auto& data = globals::features::wetterness.GetCommonBufferData();
 		a_perPass.Current.WetStrength = Util::ClampFinite(data.Wetness, 0.0f, 1.0f, 0.0f) * settings.WetStrength;
 	}
 	a_perPass.Current.Inertia = GetInertia(a_geometry, a_perPass.Length, a_perPass.Droop);

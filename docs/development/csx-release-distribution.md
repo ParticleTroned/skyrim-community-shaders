@@ -31,7 +31,7 @@ shader-cache builder. The inventory follows packaged feature INIs, excludes
 hidden/unshipped packages, resolves runtime display names and includes
 modules outside `src/Features`, such as True PBR. Every listed module is
 part of the CSX core AIO, independent of its inherited standalone metadata.
-The obsolete Wetness Effects package is excluded; Wetterness is included.
+Wetterness handles surface wetness and rain ripples on SE, AE and VR.
 
 Module counts are not a count of all CSX capabilities. Visuals
 and Performance Tuning are versioned modules; shader-cache management is

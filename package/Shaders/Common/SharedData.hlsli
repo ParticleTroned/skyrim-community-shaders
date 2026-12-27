@@ -113,51 +113,6 @@ namespace SharedData
 		uint ClusteredLightFlags;
 	};
 
-	struct WetnessEffectsSettings
-	{
-		row_major float4x4 OcclusionViewProj;
-
-		float Time;
-		float Raining;
-		float Wetness;
-		float PuddleWetness;
-
-		bool EnableWetnessEffects;
-		float MaxRainWetness;
-		float MaxPuddleWetness;
-		float MaxShoreWetness;
-
-		uint ShoreRange;
-		float PuddleRadius;
-		float PuddleMaxAngle;
-		float PuddleMinWetness;
-
-		float MinRainWetness;
-		float SkinWetness;
-		float WeatherTransitionSpeed;
-		bool EnableRaindropFx;
-
-		bool EnableSplashes;
-		bool EnableRipples;
-		uint EnableVanillaRipples;
-		float RaindropFxRange;
-
-		float RaindropGridSizeRcp;
-		float RaindropIntervalRcp;
-		float RaindropChance;
-		float SplashesLifetime;
-
-		float SplashesStrength;
-		float SplashesMinRadius;
-		float SplashesMaxRadius;
-		float RippleStrength;
-
-		float RippleRadius;
-		float RippleBreadth;
-		float RippleLifetimeRcp;
-		float pad0;
-	};
-
 	struct WetternessSettings
 	{
 		row_major float4x4 OcclusionViewProj;
@@ -167,7 +122,7 @@ namespace SharedData
 		float Wetness;
 		float PuddleWetness;
 
-		uint EnableWetnessEffects;
+		uint EnableWetterness;
 		float MaxRainWetness;
 		float MaxPuddleWetness;
 		float MaxShoreWetness;
@@ -637,7 +592,6 @@ namespace SharedData
 		CubemapCreatorSettings cubemapCreatorSettings;
 		TerraOccSettings terraOccSettings;
 		LightLimitFixSettings lightLimitFixSettings;
-		WetnessEffectsSettings wetnessEffectsSettings;
 		WetternessSettings wetternessSettings;
 		SkylightingSettings skylightingSettings;
 		CloudShadowsSettings cloudShadowsSettings;

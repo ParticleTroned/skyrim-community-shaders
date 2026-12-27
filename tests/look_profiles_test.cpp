@@ -320,6 +320,13 @@ try {
 				"invalid sharpening settings must not partially apply");
 		}
 	}
+	for (const auto* field : { "RaindropGridSize", "RaindropInterval", "RippleLifetime" }) {
+		const std::string path = std::string("/Wetterness/") + field;
+		std::string error;
+		Require(!ValidatePatch(0.0, 1.0, error, path) && !ValidatePatch(-1.0, 1.0, error, path) &&
+					ValidatePatch(0.5, 1.0, error, path),
+			"Wetterness timing and grid divisors must be positive");
+	}
 	Require(Classify("Wetterness", "/WetternessFadeRange") == SettingsDomain::Performance,
 		"Wetterness's serialized fade distance belongs to performance settings");
 	{

@@ -849,9 +849,9 @@ class ShaderCachePackagingTests(unittest.TestCase):
     def test_se_distribution_profile_excludes_only_feature_packages(self) -> None:
         profile = BUILDER.derive_distribution_profile(REPO)
         self.assertNotIn("WaterHorizon", profile.excluded_short_names)
-        self.assertIn("WetnessEffects", profile.excluded_short_names)
-        self.assertIn("Wetness Effects", profile.excluded_packages)
-        self.assertIn("WETNESS_EFFECTS", profile.excluded_defines)
+        self.assertNotIn("Wetterness", profile.excluded_short_names)
+        self.assertNotIn("Wetterness", profile.excluded_packages)
+        self.assertNotIn("WETTERNESS", profile.excluded_defines)
 
     def test_patka_profile_removes_disabled_feature_defines(self) -> None:
         self.assertEqual(
@@ -902,7 +902,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
         self.assertIn("WATER_EFFECTS", names)
         self.assertTrue(BUILDER.PATKA_EXCLUDED_DEFINES.isdisjoint(names))
         self.assertTrue(BUILDER.DEBUG_PROFILE_DEFINES.isdisjoint(names))
-        self.assertTrue(BUILDER.NON_SHIPPED_DEFINES.isdisjoint(names))
+        self.assertTrue(BUILDER.OBSOLETE_CAPTURE_DEFINES.isdisjoint(names))
 
     def test_patka_profile_writes_matching_feature_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -21,7 +21,7 @@
 #	include "Features/TerrainBlending.h"
 #	include "Features/TerrainTessellation.h"
 #	include "Features/Wetterness.h"
-#	include "Utils/WaterRainRipples.h"
+#	include "Features/Wetterness/WaterRainRipples.h"
 #	include "Features/ReverseZ.h"
 #	include "Features/TerrainSeams.h"
 #	include "Features/FurShells.h"
@@ -908,7 +908,7 @@ namespace CSX::Api::FeatureDevBenchBridge
 														  { "sessionOnly", { { "const", true } } } } }
 			};
 			spec["description"] = spec["description"].get<std::string>() +
-			                      " skin inspects Advanced Skin on SE, AE and VR. Optional skin applies validated partial session settings without shader compilation. WetParams is a four-component array. EnableSkin controls runtime lighting, detail and actor wetness; EnableSkinDetail and UseSSS control detail normals and transmission. SSSAmount scales the Advanced Skin post-process diffusion mask from 0 to 1; male/female Burley tuning still applies, while zero skips diffusion and its color adjustments. WetResponse scales rain, sweat and retained water on Advanced Skin from 0 to 1 without changing hair or clothing. Both default to 1. Sweat and retained water require Wetterness or Wetness Effects. skinOperation=reload reloads optional DDS maps; do not combine it with settings. Menu Save persists settings. Reports resource availability and optional detail loading. No editor or per-character profiles are exposed.";
+			                      " skin inspects Advanced Skin on SE, AE and VR. Optional skin applies validated partial session settings without shader compilation. WetParams is a four-component array. EnableSkin controls runtime lighting, detail and actor wetness; EnableSkinDetail and UseSSS control detail normals and transmission. SSSAmount scales the Advanced Skin post-process diffusion mask from 0 to 1; male/female Burley tuning still applies, while zero skips diffusion and its color adjustments. WetResponse scales rain, sweat and retained water on Advanced Skin from 0 to 1 without changing hair or clothing. Both default to 1. Sweat and retained water require Wetterness. skinOperation=reload reloads optional DDS maps; do not combine it with settings. Menu Save persists settings. Reports resource availability and optional detail loading. No editor or per-character profiles are exposed.";
 			spec["inputSchema"]["properties"]["action"]["enum"].push_back("vr_alpha_sort");
 			spec["description"] = spec["description"].get<std::string>() +
 			                      " vr_alpha_sort inspects VR 1.4.15 distance ordering: active provider (engineFixes, csx or none), local installation, metric, and local sorted queue and consume-scope counts. CSX defers when Engine Fixes reports AlphaDistanceSort installed; otherwise it attempts its guarded fallback. installed and the counters describe CSX only; active also includes a confirmed Engine Fixes provider. It changes no live settings; replacement builds are required for A/B. Distance ordering covers alpha lists, grouped depth keys, queue peeking and consumption; opaque ordering is unchanged. This remains object-level transparency ordering, not per-pixel sorting.";

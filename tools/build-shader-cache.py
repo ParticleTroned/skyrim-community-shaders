@@ -116,16 +116,6 @@ RUNTIME_EXCLUDED_FEATURES = {
 # Distribution profile transforms. The source validation configs are still
 # useful as compile inventories, but cache profiles select the feature state
 # represented by the compiled bytecode and Info.ini metadata.
-NON_SHIPPED_FEATURES = {
-    "WetnessEffects": {
-        "define": "WETNESS_EFFECTS",
-        "package": "Wetness Effects",
-    },
-}
-NON_SHIPPED_DEFINES = {
-    feature["define"]
-    for feature in NON_SHIPPED_FEATURES.values()
-}
 DEBUG_PROFILE_DEFINES = {
     "DEBUG",
     "_DEBUG",
@@ -133,11 +123,7 @@ DEBUG_PROFILE_DEFINES = {
     "D3DCOMPILE_DEBUG",
     "D3DCOMPILE_SKIP_OPTIMIZATION",
 }
-OBSOLETE_CAPTURE_DEFINES = frozenset({"VANILLA_FRESNEL", "HDR_OUTPUT"})
-NON_SHIPPED_PACKAGES = {
-    feature["package"]
-    for feature in NON_SHIPPED_FEATURES.values()
-}
+OBSOLETE_CAPTURE_DEFINES = frozenset({"VANILLA_FRESNEL", "HDR_OUTPUT", "WETNESS_EFFECTS"})
 
 # A clean SE capture records only the permutations exercised by that load
 # order. Keep separately observed SE-valid RunGrass permutations in a release
@@ -1191,9 +1177,7 @@ def build_managed_shader_packs(
     return variant_counts
 
 
-BASE_EXCLUDED_DEFINES = frozenset(
-    NON_SHIPPED_DEFINES | DEBUG_PROFILE_DEFINES | OBSOLETE_CAPTURE_DEFINES
-)
+BASE_EXCLUDED_DEFINES = frozenset(DEBUG_PROFILE_DEFINES | OBSOLETE_CAPTURE_DEFINES)
 SHIPPED_CACHE_PROFILE = CacheProfile(
     name="shipped",
     display_name="Shipped",
@@ -1518,15 +1502,15 @@ def derive_distribution_profile(source_root: Path) -> DistributionProfile:
         )
 
     return DistributionProfile(
-        excluded_short_names=frozenset(hidden_short_names | NON_SHIPPED_FEATURES.keys()),
+        excluded_short_names=frozenset(hidden_short_names),
         excluded_packages=frozenset(
             packages[short_name] for short_name in hidden_short_names
-        ) | frozenset(NON_SHIPPED_PACKAGES),
+        ),
         excluded_defines=frozenset(
             contract.shader_define
             for short_name, contract in contracts.items()
             if short_name in hidden_short_names and contract.shader_define
-        ) | frozenset(NON_SHIPPED_DEFINES),
+        ),
     )
 
 
@@ -1569,16 +1553,11 @@ def stage_merged_shaders(
     if not features_root.is_dir():
         raise SystemExit(f"missing feature directory: {features_root}")
 
-    excluded_packages = (
-        frozenset(NON_SHIPPED_PACKAGES)
-        if excluded_packages is None
-        else frozenset(excluded_packages)
-    )
     ignore_tests = shutil.ignore_patterns("Tests")
     shutil.copytree(package_shaders, stage, ignore=ignore_tests)
     for shaders_dir in source_roots[1:]:
         feature_dir = shaders_dir.parent
-        if feature_dir.name in excluded_packages:
+        if excluded_packages and feature_dir.name in excluded_packages:
             continue
         shutil.copytree(
             shaders_dir,
@@ -2349,11 +2328,7 @@ def write_info_ini(
     ]
     count = 0
     seen_features: set[str] = set()
-    excluded_features = (
-        frozenset(NON_SHIPPED_FEATURES)
-        if excluded_features is None
-        else frozenset(excluded_features)
-    )
+    excluded_features = excluded_features or frozenset()
     enabled_overrides = enabled_overrides or {}
     contracts = feature_contracts(source_root)
 
@@ -3572,7 +3547,7 @@ def main() -> int:
                 (
                     distribution_profile.excluded_packages
                     if runtime == "SE" and distribution_profile is not None
-                    else frozenset(NON_SHIPPED_PACKAGES)
+                    else None
                 ),
             )
             print(f"{runtime}: staged merged shader tree")

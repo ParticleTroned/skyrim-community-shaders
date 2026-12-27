@@ -305,7 +305,7 @@ All graphics features are globally accessible for cross-feature coordination:
 -   Lighting: `lightLimitFix`, `volumetricLighting`, `skylighting`, `ibl`
 -   Terrain: `terrainShadows`, `terrainBlending`, `terrainVariation`, `terrainHelper`
 -   Materials: `extendedMaterials`, `hairSpecular`, `subsurfaceScattering`
--   Effects: `screenSpaceGI`, `screenSpaceShadows`, `waterEffects`, `wetnessEffects`
+-   Effects: `screenSpaceGI`, `screenSpaceShadows`, `waterEffects`, `wetterness`
 -   Environment: `cloudShadows`, `dynamicCubemaps`, `weatherEditor`, `skySync`
 -   VR: `vr` - VR-specific adaptations and coordinate transformations
 

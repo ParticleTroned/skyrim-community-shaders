@@ -44,7 +44,6 @@ struct VR;
 struct WaterEffects;
 struct WeatherPicker;
 struct PerformanceOverlay;
-struct WetnessEffects;
 struct ExtendedTranslucency;
 struct Upscaling;
 struct CSEditor;
@@ -116,7 +115,6 @@ namespace globals
 		extern VR vr;
 		extern WaterEffects waterEffects;
 		extern PerformanceOverlay performanceOverlay;
-		extern WetnessEffects wetnessEffects;
 		extern ExtendedTranslucency extendedTranslucency;
 		extern Upscaling upscaling;
 		extern RenderDoc renderDoc;

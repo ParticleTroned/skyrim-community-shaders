@@ -189,11 +189,6 @@ option(
     OFF
 )
 option(
-    SHADER_VALIDATION_INCLUDE_NON_SHIPPED_FEATURES
-    "Stage non-shipped feature shaders for the validation-only prepare_shaders target."
-    OFF
-)
-option(
     AIO_EXCLUDE_HIDDEN_FEATURE_PACKAGES
     "Exclude feature packages hidden from user-facing feature lists from AIO and package outputs."
     OFF
@@ -203,7 +198,6 @@ set(AIO_EXCLUDED_FEATURE_PACKAGES
     CACHE STRING
     "Additional semicolon-separated feature package directories to exclude from AIO and package outputs."
 )
-set(AIO_NON_SHIPPED_FEATURE_PACKAGES "Wetness Effects")
 message("\tAuto plugin deployment: ${AUTO_PLUGIN_DEPLOYMENT}")
 message("\tZip to dist: ${ZIP_TO_DIST}")
 message("\tAIO Zip to dist: ${AIO_ZIP_TO_DIST}")
@@ -217,9 +211,6 @@ message(
 )
 message(
     "\tAdditional excluded AIO feature packages: ${AIO_EXCLUDED_FEATURE_PACKAGES}"
-)
-message(
-    "\tNon-shipped AIO feature packages: ${AIO_NON_SHIPPED_FEATURE_PACKAGES}"
 )
 
 # #######################################################################################################################
@@ -697,12 +688,8 @@ file(
     CONFIGURE_DEPENDS
     ${CMAKE_SOURCE_DIR}/features/*
 )
-set(_ALL_FEATURE_PATHS ${FEATURE_PATHS})
 
-set(_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE
-    ${AIO_NON_SHIPPED_FEATURE_PACKAGES}
-    ${AIO_EXCLUDED_FEATURE_PACKAGES}
-)
+set(_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE ${AIO_EXCLUDED_FEATURE_PACKAGES})
 
 if(AIO_EXCLUDE_HIDDEN_FEATURE_PACKAGES)
     file(
@@ -794,7 +781,6 @@ if(_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE)
     list(REMOVE_DUPLICATES _AIO_FEATURE_DIR_NAMES_TO_EXCLUDE)
     set(_VISIBLE_FEATURE_PATHS)
     set(_UNMATCHED_AIO_FEATURE_DIR_NAMES_TO_EXCLUDE
-        ${AIO_NON_SHIPPED_FEATURE_PACKAGES}
         ${AIO_EXCLUDED_FEATURE_PACKAGES}
     )
     foreach(_fpath IN LISTS FEATURE_PATHS)

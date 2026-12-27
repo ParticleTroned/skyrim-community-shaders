@@ -4,6 +4,7 @@
 
 #include "Buffer.h"
 #include "OCUEffectFoveationClient.h"
+#include "ScreenSpaceGIFoveationPolicy.h"
 #include <algorithm>
 
 namespace Util
@@ -75,6 +76,8 @@ public:
 	virtual void RestorePerformanceCostMeasurementState(const json& a_state) override;
 	/** Reports whether the feature is loaded and its current effect switch is on. */
 	bool IsRuntimeEnabled() const;
+	/** Reports saved FOV intent and whether the current configuration admits masked AO. */
+	ScreenSpaceGIFoveation::Status GetFoveationStatus() const;
 	/** Stage shared-mask selection and synchronize its shader settings. */
 	void SetFoveationEnabled(bool a_enabled);
 	void DrawFoveationSettings();

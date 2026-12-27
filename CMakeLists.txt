@@ -2520,8 +2520,13 @@ if(BUILD_CONTROLLER_TESTS)
         OUTPUT
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
+            "${_performance_profiles_dir}/vr_profile_toggle_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"
             "${_performance_profiles_dir}/performance_feature_transaction_under_test.h"
+        BYPRODUCTS
+            "${_performance_profiles_dir}/ssgi_settings.h"
+            "${_performance_profiles_dir}/ssgi_settings_json.h"
+            "${_performance_profiles_dir}/ssgi_settings_reload.h"
         COMMAND
             ${CMAKE_COMMAND} -DPROJECT_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
             -DOUTPUT_DIRECTORY=${_performance_profiles_dir} -P
@@ -2532,7 +2537,9 @@ if(BUILD_CONTROLLER_TESTS)
             src/Menu/PerformanceTuningRenderer.cpp
             src/Features/ScreenSpaceGI.cpp
             src/Features/ScreenSpaceGI.h
+            src/Features/VR.cpp
             tests/extract_performance_profiles.cmake
+            tests/extract_ssgi_settings_reload.cmake
             tests/extract_source_region.cmake
         VERBATIM
     )
@@ -2545,6 +2552,7 @@ if(BUILD_CONTROLLER_TESTS)
             src/Features/SnowCover/Config.cpp
             "${_performance_profiles_dir}/performance_profile_actions_under_test.h"
             "${_performance_profiles_dir}/ssgi_presets_under_test.h"
+            "${_performance_profiles_dir}/vr_profile_toggle_under_test.h"
             "${_performance_profiles_dir}/performance_feature_toggle_under_test.h"
             "${_performance_profiles_dir}/performance_feature_transaction_under_test.h"
     )

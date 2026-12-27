@@ -221,6 +221,8 @@ public:
 	virtual json CapturePerformanceSettingsState() const override;
 	virtual bool SupportsPerformanceCostMeasurement() const override;
 	virtual bool IsPerformanceCostMeasurementEnabled() const override;
+	/** Preserve requested optimizations while their runtime prerequisites are unavailable. */
+	bool IsPerformanceToggleEnabled() const override;
 	virtual bool UsesTotalPerformanceCostMeasurement() const override { return true; }
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
 	/** Preserves the selected culling quality when toggling runtime optimizations. */

@@ -321,12 +321,8 @@ bool Upscaling::CheckResources(UpscaleMethod a_upscalemethod)
 
 	const auto makeFoveatedLayoutKey = [&](bool usePeripheryTAAProfile, bool usePeripheryTAAPath) {
 		const auto profile = GetFoveatedMaskProfileParams(settings, usePeripheryTAAProfile);
-		const float normalCenterFeather = GetNormalFoveatedBlendFeather(
+		const float centerFeather = GetNormalFoveatedBlendFeather(
 			settings, usePeripheryTAAPath);
-		const float centerFeather = GetFoveatedReconstructionSupportFeather(
-			settings,
-			normalCenterFeather,
-			a_upscalemethod == UpscaleMethod::kDLSS);
 		const auto centerOffsets = GetResolvedFoveatedMaskCenterOffsets(usePeripheryTAAProfile);
 
 		FoveatedLayoutKey key{};

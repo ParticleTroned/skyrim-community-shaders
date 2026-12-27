@@ -755,13 +755,8 @@ void Upscaling::RefreshRuntimeResolutionPlan(
 		const bool usePeripheryTAAProfile = plan.peripheryTAAActive;
 		const bool usePeripheryTAAPath = IsPeripheryTAAPathActive(plan.upscaleMethod);
 		const auto profile = GetFoveatedMaskProfileParams(settings, usePeripheryTAAProfile);
-		const float normalCenterFeather = GetNormalFoveatedBlendFeather(
+		const float centerFeather = GetNormalFoveatedBlendFeather(
 			settings, usePeripheryTAAPath);
-		const float reconstructionSupportFeather =
-			GetFoveatedReconstructionSupportFeather(
-				settings,
-				normalCenterFeather,
-				plan.upscaleMethod == UpscaleMethod::kDLSS);
 		auto centerOffsets = GetResolvedFoveatedMaskCenterOffsets(usePeripheryTAAProfile);
 		if (!globals::game::isVR)
 			centerOffsets[1] = { 0.0f, 0.0f };
@@ -783,7 +778,7 @@ void Upscaling::RefreshRuntimeResolutionPlan(
 			outputHeight,
 			globals::game::isVR,
 			profile.centerScale,
-			reconstructionSupportFeather,
+			centerFeather,
 			profile.centerHorizontalScale,
 			centerOffsets,
 			0u,

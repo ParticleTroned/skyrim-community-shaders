@@ -56,7 +56,7 @@ namespace UpscalingDetail
 		bool usePeripheryTAAPath)
 	{
 		if (!usePeripheryTAAPath)
-			return FoveatedCommon::GetOuterFeather(settings.foveatedOuterBlendFeather, settings.foveatedDisableOuterFeather);
+			return 0.0f;
 		return FoveatedMaskCalibration::GetInnerFeather(settings);
 	}
 
@@ -67,21 +67,6 @@ namespace UpscalingDetail
 		       NeuralRendering::ResolveInsertionPoint(
 				   NeuralRendering::ClampRenderingMode(settings.neuralRenderingMode)) ==
 		           NeuralRendering::InsertionPoint::FinalLdrPreUi;
-	}
-
-	float GetFoveatedReconstructionSupportFeather(
-		const Upscaling::Settings& settings,
-		float normalBlendFeather,
-		bool allowFinalLdrNeural)
-	{
-		const bool finalLdrNeuralRequested =
-			allowFinalLdrNeural && !settings.foveatedDisableOuterFeather && UsesFinalLdrNeuralBlend(settings);
-		return finalLdrNeuralRequested ?
-		           std::max(
-					   ClampFoveatedBlendFeather(normalBlendFeather),
-					   ClampFoveatedBlendFeather(
-						   settings.neuralRenderingBlendFeather)) :
-		           ClampFoveatedBlendFeather(normalBlendFeather);
 	}
 
 	float ClampPeripheryTAAOuterScale(float value)
@@ -208,8 +193,10 @@ namespace UpscalingDetail
 		settings.foveatedRightEyeMaskOffsetY = ClampFoveatedMaskOffsetAdjustment(settings.foveatedRightEyeMaskOffsetY);
 		if (globals::game::isVR)
 			FoveatedMaskCalibration::InheritFovOnlyBoundary(settings);
-		else
+		else {
+			FoveatedMaskCalibration::EnforceHardOuterBoundary(settings);
 			settings.periphery_taa_center_area = ClampFoveatedCenterScale(settings.periphery_taa_center_area);
+		}
 		NeuralRendering::NormalizeRenderingCoverage(settings, globals::game::isVR);
 	}
 
@@ -399,7 +386,6 @@ Upscaling::ActiveUpscalingFoveatedProfile Upscaling::GetActiveUpscalingFoveatedP
 	profile.sharedVisibleFeather = GetNormalFoveatedBlendFeather(settings, false);
 	if (profile.usesPeripheryTAAOuterMask && FoveatedMaskCalibration::UsesIndependentLegacyTaaProfile(settings)) {
 		profile.sharedVisibleScale = ClampPeripheryTAAOuterScaleForCenter(settings.periphery_taa_outer_scale, maskParams.centerScale);
-		profile.sharedVisibleFeather = FoveatedCommon::kCenterFeather;
 	}
 	profile.centerHorizontalScale = maskParams.centerHorizontalScale;
 	profile.centerOffsets = GetResolvedFoveatedMaskCenterOffsets(profile.usesPeripheryTAAOuterMask);
@@ -490,7 +476,7 @@ bool Upscaling::GetRuntimeFoveatedRegionDimensions(uint32_t& a_inputWidthPerEye,
 	return true;
 }
 
-bool Upscaling::BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, bool isVR, float centerScale, float centerFeather, float centerHorizontalScale, UpscaleMethod a_upscaleMethod, bool usePeripheryTAAProfile, const ActiveUpscalingFoveatedProfile* sharedMaskProfile)
+bool Upscaling::BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t inputHeight, uint32_t outputWidthPerEye, uint32_t outputHeight, bool isVR, float centerScale, float centerFeather, float centerHorizontalScale, UpscaleMethod, bool usePeripheryTAAProfile, const ActiveUpscalingFoveatedProfile* sharedMaskProfile)
 {
 	if (sharedMaskProfile && !sharedMaskProfile->available) {
 		foveatedRectCache.Reset();
@@ -511,11 +497,6 @@ bool Upscaling::BuildFoveatedDispatchRects(uint32_t inputWidthPerEye, uint32_t i
 		centerHorizontalScale = sharedMaskProfile->centerHorizontalScale;
 		centerFeather = sharedMaskProfile->sharedVisibleFeather;
 		usePeripheryTAAProfile = false;
-	} else if (!sharedMaskProfile) {
-		centerFeather = GetFoveatedReconstructionSupportFeather(
-			settings,
-			centerFeather,
-			a_upscaleMethod == UpscaleMethod::kDLSS);
 	}
 	centerScale = ClampFoveatedCenterScale(centerScale);
 	centerHorizontalScale = ClampFoveatedCenterHorizontalScale(centerHorizontalScale);

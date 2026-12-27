@@ -155,7 +155,7 @@ namespace
 				.foveatedVendorDispatch = settings.foveatedVendorDispatch,
 				.fovOnlyCalibrated = FoveatedMaskCalibration::HasFovOnlySetup(settings),
 				.foveatedCenterArea = settings.foveatedCenterArea,
-				.foveatedOuterFeather = FoveatedCommon::GetOuterFeather(settings.foveatedOuterBlendFeather, settings.foveatedDisableOuterFeather),
+				.foveatedOuterFeather = 0.0,
 				.peripheryTAAEnabled = settings.periphery_taa_enable,
 				.peripheryTAACenterArea = settings.periphery_taa_center_area,
 				.peripheryTAAOuterScale = settings.periphery_taa_outer_scale,

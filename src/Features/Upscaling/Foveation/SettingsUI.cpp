@@ -23,20 +23,22 @@ using namespace UpscalingDetail;
 namespace UpscalingDetail
 {
 	constexpr const char* kFoveatedUpscalingSetupInstructions = R"(Automatic setup:
-1) Select FOV only, then press Automatic Headset Setup. 100% Outer Coverage fits the view supplied by your headset.
-2) Turn FOV Mask Visualization on. Yellow-and-black stripes show areas outside the mask.
-3) Lower Outer Coverage until stripes just enter your view, then increase slightly until they disappear. Release after each change; the masks and centre refit automatically. You do not need Calibrate Masks for automatic setup or Outer Coverage changes.
+1) Select FOV only, then press Automatic Headset Setup. 100% Outer Coverage fits a hard, full-quality boundary around the view supplied by your headset.
+2) Turn FOV Mask Visualization on. Yellow-and-black stripes begin outside that hard boundary; there is no outer fade.
+3) Lower Outer Coverage until stripes just enter your view, then increase slightly to leave a small margin beyond your visible edges and corners. Release after each change; the masks and centre refit automatically. You do not need Calibrate Masks for automatic setup or Outer Coverage changes.
 4) Check each eye separately, then both eyes open, including edges and corners. Turn visualization off and check for flicker. Increase coverage slightly if needed.
 5) Always click Mask setup finished to confirm your checked fit, then Save settings. The button is highlighted yellow while the current fit still needs confirmation.
 
 Manual adjustments (optional alternative or fine-tuning):
 Manual adjustments may give a closer fit and greater savings than automatic setup alone. Keep the outer edges and corners clear in each eye and with both eyes open.
 1) Select FOV only, turn visualization on and expand Manual adjustments. You can fine-tune the automatic fit or start manually without Automatic Headset Setup.
-2) Use FOV Only Visible Scale for size, Expand FOV Scale R/L for width, and each eye's X/Y sliders for position. Fit each eye so stripes sit just outside your visible edges and corners.
+2) Use FOV Only Visible Scale for size, Expand FOV Scale R/L for width, and each eye's X/Y sliders for position. Fit each eye so stripes sit beyond your visible edges and corners with a small safety margin.
 3) Use Calibrate Masks inside Manual adjustments to refit the centre and cover shared-view gaps after manual changes. It keeps your chosen Outer Coverage percentage. If the VR runtime cannot supply calibration data, finish the fit manually. Check each eye and both eyes together again.
 4) Turn visualization off and check for flicker. Adjust again if needed. Always click Mask setup finished, then Save settings, including after changing a previously confirmed fit.
 
-Optional: select FOV + TAA for further performance savings (not compatible with NR). Adjust centre size; your outer borders stay fixed.)";
+Optional: select FOV + TAA for further performance savings (not compatible with NR). Adjust centre size and the smooth centre-to-TAA transition inside the visible image; your hard outer borders stay fixed.
+
+Recheck older fits that used an outer fade. Saved full-quality mask geometry is retained, but the faded area outside it is no longer included.)";
 }
 
 void Upscaling::DrawFovSettingsLink() const
@@ -104,12 +106,15 @@ void Upscaling::DrawPeripheryTAAControl()
 
 void Upscaling::DrawFoveatedBlendSettings()
 {
+	if (!settings.periphery_taa_enable)
+		return;
+
 	bool enabled = settings.foveatedBlendCurveEnabled;
 	float falloff = settings.foveatedBlendFalloff;
 	bool changed = Util::Widgets::Checkbox("FOV Blend Curve", &enabled);
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextUnformatted("Reshapes the center/periphery fade for FOV-only and FOV + TAA.");
-		ImGui::TextUnformatted("Off restores current feathering and remembers the curve value.");
+		ImGui::TextUnformatted("Reshapes the smooth centre-to-TAA transition inside the visible image.");
+		ImGui::TextUnformatted("Off restores the standard transition and remembers the curve value. The hard outer boundary stays fixed.");
 	}
 	{
 		auto guard = Util::DisableGuard(!enabled);
@@ -128,7 +133,7 @@ void Upscaling::DrawFoveatedCalibration()
 	using FoveatedMaskCalibration::CaptureMode;
 	const bool headsetSetup = ImGui::Button("Automatic Headset Setup");
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("Fits each eye's view supplied by OpenVR and sets Outer Coverage to 100%%. Lower coverage to find your visible boundary. The masks and centre refit automatically; individual eye views may need X/Y fine-tuning. Without a visible-area mesh, the starting fit covers the full eye texture.");
+		ImGui::TextWrapped("Fits a hard, full-quality boundary around each eye's view supplied by OpenVR and sets Outer Coverage to 100%%. Lower coverage to find your visible boundary, leaving a small safety margin. The masks and centre refit automatically; individual eye views may need X/Y fine-tuning. Without a visible-area mesh, the starting fit covers the full eye texture.");
 	float percent = headsetSetup ? 100.0f : pendingFoveatedMaskScaling.value_or(settings.foveatedAutomaticMaskScaling);
 	bool scaleChanged = false;
 	{
@@ -146,7 +151,7 @@ void Upscaling::DrawFoveatedCalibration()
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped(
 			"Scales your saved outer view from 25%% to 100%%. After Automatic Headset Setup, 100%% is the maximum view supplied by OpenVR; your eyes may see less. This is a size control, not the percentage of area saved.\n\n"
-			"Decrease until you just see flicker at the outside (or yellow-and-black stripes with visualization on), then increase slightly until it disappears. Release after each adjustment: the masks and centre refit automatically, without Calibrate Masks. Check each eye, then both eyes open. Click Mask setup finished, then Save settings.");
+			"Yellow-and-black stripes begin outside the hard boundary. Decrease until stripes just enter your view, then increase slightly to leave a small margin beyond the visible edges and corners. Release after each adjustment: the masks and centre refit automatically, without Calibrate Masks. Check each eye, then both eyes open, and check for flicker with visualization off. Click Mask setup finished, then Save settings.");
 	bool capture = false;
 	if (ImGui::CollapsingHeader("Manual adjustments")) {
 		ImGui::TextWrapped("Optional fine-tuning may give a closer fit and greater savings. Use Calibrate Masks after manual changes, then check both eyes and click Mask setup finished.");
@@ -154,7 +159,7 @@ void Upscaling::DrawFoveatedCalibration()
 		bool manualChanged = Util::Widgets::SliderFloat("FOV Only Visible Scale", &manual.centerScale,
 			FoveatedCommon::kCenterScaleMin, FoveatedCommon::kCenterScaleMax, "%.2f");
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextUnformatted("Fits the visible headset area. Smaller values cover less; 1.00 covers the full eye image.");
+			ImGui::TextUnformatted("Fits the hard, full-quality boundary around the visible headset area. Leave a small margin beyond each eye's visible edges and corners. Smaller values cover less; 1.00 covers the full eye image.");
 		manualChanged |= Util::Widgets::SliderFloat("Expand FOV Scale R/L", &manual.centerHorizontalScale, FoveatedCommon::kCenterHorizontalScaleMin, FoveatedCommon::kCenterHorizontalScaleMax, "%.2f");
 		if (auto _tt = Util::HoverTooltipWrapper()) {
 			ImGui::TextUnformatted("Widens the upscaling center mask horizontally.");
@@ -336,11 +341,12 @@ void Upscaling::DrawFoveatedSettings()
 		ImGui::TextUnformatted("Temporary setup preview; it is not saved with your settings.");
 		ImGui::TextUnformatted("Works at full coverage and with an in-game menu open. Pauses during loading; turns off when you close CSX.");
 		ImGui::TextUnformatted("Each eye shows its own mask: magenta = left FOV, green = right FOV, charcoal = TAA.");
-		ImGui::TextUnformatted("Amber stripes (80% opaque) begin outside this eye's outline, including uncovered areas toward the centre.");
+		ImGui::TextUnformatted("Yellow-and-black stripes (80% opaque) begin outside this eye's hard coverage boundary, including uncovered areas toward the centre.");
+		ImGui::TextUnformatted("Fit that boundary beyond all visible edges and corners in each eye. FOV + TAA keeps its smooth centre transition inside the same outer boundary.");
 		ImGui::TextUnformatted("Shared-view coverage gaps are checked automatically and reported separately below.");
 		ImGui::TextUnformatted("Preview bypasses DLSS/FSR, TAA and NR; the scene may shimmer. Turn it off to check image quality.");
 		ImGui::TextUnformatted(FoveatedMaskCalibration::HasLegacyTaaProfile(settings) && settings.periphery_taa_enable ?
-								   "The saved legacy TAA boundary is preserved." :
+								   "A legacy TAA profile is active with a hard outer boundary. Recheck older fits that used an outer fade." :
 							   settings.periphery_taa_enable ? "The visible boundary is inherited from FOV only." :
 															   "Run Automatic Headset Setup and adjust Outer Coverage, or fit each eye manually and press Calibrate Masks.");
 	}
@@ -360,13 +366,13 @@ void Upscaling::DrawFoveatedSettings()
 	}
 	const auto coverage = GetFoveatedMaskCoverage();
 	ImGui::Text("FOV area saved (approx.): L %.1f%% / R %.1f%%", coverage[0].savedPercent, coverage[1].savedPercent);
-	Util::AddTooltip("Area saved estimates eye-texture pixels outside the mask, including pixels hidden by headset lenses. It includes feathering and is not a performance estimate.");
+	Util::AddTooltip("Area saved estimates eye-texture pixels outside the hard boundary, including pixels hidden by headset lenses. The centre-to-TAA transition stays inside it. This is not a performance estimate.");
 
 	MenuUI::SectionPanelScope sectionPanels;
 	MenuUI::SectionHeading("Upscaling FOV Controls");
 
 	if (settings.periphery_taa_enable && FoveatedMaskCalibration::HasLegacyTaaProfile(settings)) {
-		Util::Text::WrappedWarning("Your saved FOV + TAA profile is preserved. To change its mask, select FOV only, fit both eyes and click Mask setup finished. Switching to FOV only can increase DLSS/FSR work.");
+		Util::Text::WrappedWarning("A legacy FOV + TAA profile is active with a hard outer boundary. Recheck older fits that used an outer fade. To change its mask, select FOV only, fit both eyes and click Mask setup finished. Switching to FOV only can increase DLSS/FSR work.");
 		DrawFoveatedBlendSettings();
 		drawActiveFoveatedProfileStatus();
 		return;
@@ -377,18 +383,8 @@ void Upscaling::DrawFoveatedSettings()
 		if (!HandleNeuralRenderingSettingsTransition(previousSettings, "VR FOV mask geometry")) {
 			settings = previousSettings;
 			Util::Text::WrappedError("NR could not switch FOV coverage; previous settings retained.");
-		} else if (settings.foveatedDisableOuterFeather != previousSettings.foveatedDisableOuterFeather) {
-			RequestHistoryReset();
 		}
 	});
-	if (globals::state && globals::state->IsDeveloperMode()) {
-		Util::Widgets::Checkbox("Disable Outer FOV Feather", &settings.foveatedDisableOuterFeather);
-		if (auto _tt = Util::HoverTooltipWrapper()) {
-			ImGui::TextUnformatted("Uses a hard outer mask boundary. Keeps the blend between the FOV centre and TAA inside that boundary.");
-			ImGui::TextUnformatted("Saved with your settings and remains active in Info mode. The configured feather width is remembered.");
-		}
-		FoveatedMaskCalibration::InheritFovOnlyBoundary(settings);
-	}
 	if (settings.periphery_taa_enable) {
 		const float minimum = FoveatedMaskCalibration::MinimumInnerScale(settings);
 		{
@@ -398,13 +394,8 @@ void Upscaling::DrawFoveatedSettings()
 		}
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted("Smaller = less DLSS/FSR processing and more TAA around the centre. TAA fills the rest of your confirmed mask; the visible boundary stays fixed. To change its outer edges, return to FOV only and finish setup again.");
-		if (minimum > FoveatedCommon::kCenterScaleMin)
-			ImGui::TextWrapped("This wide mask needs the current centre to retain its feathered edge. Reduce the FOV-only visible scale first to use a smaller TAA centre.");
-		{
-			auto guard = Util::DisableGuard(minimum > FoveatedCommon::kCenterScaleMin);
-			Util::Widgets::SliderFloat("Centre / TAA feather", &settings.periphery_taa_center_blend_feather,
-				0.0f, FoveatedCommon::kMaximumFeather, "%.3f");
-		}
+		Util::Widgets::SliderFloat("Centre / TAA feather", &settings.periphery_taa_center_blend_feather,
+			0.0f, FoveatedCommon::kMaximumFeather, "%.3f");
 		if (auto _tt = Util::HoverTooltipWrapper())
 			ImGui::TextUnformatted("Softens the transition from DLSS/FSR to TAA. The effective width is limited to keep it inside your outer mask.");
 		DrawFoveatedBlendSettings();
@@ -413,7 +404,6 @@ void Upscaling::DrawFoveatedSettings()
 		return;
 	}
 
-	DrawFoveatedBlendSettings();
 	FoveatedMaskCalibration::InheritFovOnlyBoundary(settings);
 
 	ImGui::Dummy(ImVec2(0.0f, 4.0f));

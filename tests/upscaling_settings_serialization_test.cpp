@@ -35,6 +35,7 @@ void CheckLegacyTaaMigration()
 	REL::Module::vr = true;
 	Upscaling::Settings legacy;
 	legacy.foveatedVendorDispatch = true;
+	legacy.foveatedDisableOuterFeather = false;
 	legacy.foveatedCenterArea = 0.8f;
 	legacy.periphery_taa_enable = true;
 	legacy.periphery_taa_center_area = 0.3f;
@@ -49,6 +50,18 @@ void CheckLegacyTaaMigration()
 	auto loaded = old.get<Upscaling::Settings>();
 	Check(HasLegacyTaaProfile(loaded) && HasPeripheryTaaSetup(loaded) && !HasFovOnlySetup(loaded),
 		"An old TAA profile must remain available without inventing user confirmation");
+	Check(loaded.foveatedDisableOuterFeather && loaded.foveatedMaskSetup.legacyTaa.disableOuterFeather,
+		"Legacy outer fading must migrate to the enforced hard boundary");
+	{
+		auto missingFlag = old;
+		missingFlag.erase("foveatedDisableOuterFeather");
+		Check(missingFlag.get<Upscaling::Settings>() == loaded,
+			"A missing old flag must migrate with the same legacy convention as an explicit false value");
+		auto frozen = legacy;
+		frozen.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(frozen, false);
+		Check(json(frozen).get<Upscaling::Settings>() == loaded,
+			"A previously frozen independent legacy profile must migrate without changing its outer geometry");
+	}
 	for (int repeat = 0; repeat != 3; ++repeat) {
 		InheritFovOnlyBoundary(loaded);
 		Check(loaded.periphery_taa_enable && loaded.periphery_taa_center_area == 0.3f &&
@@ -91,8 +104,17 @@ void CheckLegacyTaaMigration()
 			feature.Load({ { "Upscaling", calibrated } });
 			Check(feature.settings == loaded && feature.resets == 0, "Feature loading must retain settings on ambiguous legacy layouts");
 		} else {
-			Check(calibrated.get<Upscaling::Settings>().foveatedMaskSetup.legacyTaa.sharedBoundary,
+			const auto shared = calibrated.get<Upscaling::Settings>();
+			Check(shared.foveatedMaskSetup.legacyTaa.sharedBoundary && shared.foveatedDisableOuterFeather &&
+					  HasLegacyTaaProfile(shared) && shared.periphery_taa_outer_scale == legacy.foveatedCenterArea &&
+					  shared.foveatedMaskSetup.legacyTaa.geometry == CaptureSetupConfirmation(legacy).geometry,
 				"Unambiguous shared-boundary profiles must retain their newer eye-centre convention");
+			Check(json(shared).get<Upscaling::Settings>() == shared,
+				"A migrated shared boundary must be idempotent on save/reload");
+			auto missingFlag = calibrated;
+			missingFlag.erase("foveatedDisableOuterFeather");
+			Check(missingFlag.get<Upscaling::Settings>() == shared,
+				"An absent legacy flag must be validated before the shared boundary is hardened");
 			calibrated["periphery_taa_center_area"] = 0.9f;
 			bool rejected = false;
 			try {
@@ -316,6 +338,18 @@ int main()
 		settings.foveatedPeripheryMaskVisualization = true;
 		from_json(saved, settings);
 		Check(settings == expected, "Loading settings must disable preview and retain the fitted mask");
+		for (bool present : { false, true }) {
+			auto oldBoundary = saved;
+			if (present)
+				oldBoundary["foveatedDisableOuterFeather"] = false;
+			else
+				oldBoundary.erase("foveatedDisableOuterFeather");
+			from_json(oldBoundary, settings);
+			Check(settings == expected && FoveatedMaskCalibration::HasFovOnlySetup(settings),
+				"Retiring a saved outer fade must preserve the fitted geometry, reference, confirmation and inner controls");
+			Check(json(settings).get<Upscaling::Settings>() == expected,
+				"The enforced boundary and preserved calibration must survive another save/reload");
+		}
 		auto extended = saved;
 		extended["foveatedAutomaticMaskScaling"] = 130;
 		from_json(extended, settings);
@@ -331,7 +365,8 @@ int main()
 			Check(settings.fsr4RuntimeEnable == automatic, "loading old FSR settings must preserve either explicit preference");
 		}
 		from_json(json::object(), settings);
-		Check(!settings.foveatedPeripheryMaskVisualization, "Defaults must not enable visualization");
+		Check(!settings.foveatedPeripheryMaskVisualization && settings.foveatedDisableOuterFeather,
+			"Defaults must retain the hard boundary without enabling visualization");
 	}
 	std::cout << "Upscaling settings serialization passed\n";
 }

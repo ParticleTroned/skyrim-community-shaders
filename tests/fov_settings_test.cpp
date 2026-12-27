@@ -392,6 +392,10 @@ void TestUi()
 	Click("SSGI FOV");
 	Require(!gi.settings.EnableFoveated && !FovSettingsStatus().at("ssgiAvailable").get<bool>(), "OCU must take priority over shared-mask SSGI");
 	up.SetFoveatedBlendCurve(false, 2.0f);
+	up.settings.periphery_taa_enable = false;
+	Click(nullptr, true);
+	Require(Util::controlCenters.empty(), "FOV-only must not expose ineffective transition controls");
+	up.settings.periphery_taa_enable = true;
 	Click("FOV Blend Curve", true);
 	Require(up.settings.foveatedBlendCurveEnabled && up.GetFoveatedBlendFalloff() == 2.0f, "Checkbox must enable remembered curve");
 	const int resets = up.historyResets;

@@ -103,19 +103,19 @@ namespace
 					settings.periphery_taa_enable = true;
 					settings.periphery_taa_center_area = inner;
 					InheritFovOnlyBoundary(settings);
-					Require(settings.periphery_taa_enable && settings.foveatedCalibrationReference == reference &&
+					Require(settings.periphery_taa_enable && settings.foveatedDisableOuterFeather && settings.foveatedCalibrationReference == reference &&
 								settings.foveatedCenterArea == outer && settings.foveatedOuterBlendFeather == feather,
 						"Mode and inner changes must preserve FOV-only geometry and its reference");
 					Require(settings.periphery_taa_center_area <= outer && settings.periphery_taa_center_area >= MinimumInnerScale(settings),
-						"The inner area must stay bounded by inherited feather support");
+						"The inner area must stay bounded by the fitted hard outer boundary");
 					Require(settings.periphery_taa_center_blend_feather == 0.02f, "TAA must retain its independent inner feather");
 					for (const float horizontal : { 1.0f, 1.8f }) {
 						for (const float offset : { -0.3f, 0.0f, 0.3f }) {
-							const auto original = FoveatedMaskVisualization::MeasureCoverage(outer, FoveatedCommon::GetOuterFeather(feather), horizontal, offset, 0.04f, false, 1.0f);
+							const auto original = FoveatedMaskVisualization::MeasureCoverage(outer, 0.0f, horizontal, offset, 0.04f, false, 1.0f);
 							const auto inherited = FoveatedMaskVisualization::MeasureCoverage(settings.periphery_taa_center_area,
 								GetInnerFeather(settings), horizontal, offset, 0.04f, true, settings.periphery_taa_outer_scale);
 							Require(std::abs(original.totalPercent - inherited.totalPercent) < 0.0001f,
-								"Inherited outer coverage must remain equal across centre sizes, clipping and wide feather support");
+								"Inherited hard outer coverage must remain equal across centre sizes, clipping and saved feather values");
 						}
 					}
 				}
@@ -132,22 +132,22 @@ namespace
 			settings.periphery_taa_enable = true;
 			settings.periphery_taa_center_area = 0.3f;
 			InheritFovOnlyBoundary(settings);
-			Require(settings.periphery_taa_enable && settings.foveatedCalibrationReference == savedReference,
-				"Outer fade experiments must preserve calibrated TAA availability and saved scaling references");
-			Require(std::abs(settings.periphery_taa_outer_scale - (disabled ? 0.6f : 0.7f)) < 1e-6f &&
+			Require(settings.periphery_taa_enable && settings.foveatedDisableOuterFeather && settings.foveatedCalibrationReference == savedReference,
+				"Old outer-fade values must retain hard boundaries, calibrated TAA availability and saved scaling references");
+			Require(settings.periphery_taa_outer_scale == 0.6f &&
 						GetInnerFeather(settings) == 0.05f && settings.periphery_taa_center_blend_feather == 0.05f,
-				"Only outer support changes; the inner transition and configured width stay intact");
+				"The hard outer boundary must preserve the inner transition and its configured width");
 			settings.periphery_taa_center_area = 0.58f;
 			InheritFovOnlyBoundary(settings);
-			Require(!disabled || settings.periphery_taa_center_area + 2 * GetInnerFeather(settings) <= settings.periphery_taa_outer_scale,
+			Require(settings.periphery_taa_center_area + 2 * GetInnerFeather(settings) <= settings.periphery_taa_outer_scale,
 				"A narrow inner transition must remain within the hard outer boundary");
 			settings.periphery_taa_center_area = 0.5999f;
 			InheritFovOnlyBoundary(settings);
-			Require(!disabled || GetInnerFeather(settings) == 0,
+			Require(GetInnerFeather(settings) == 0,
 				"A sub-minimum transition must not acquire the shader's minimum outside the hard boundary");
 			settings.periphery_taa_center_area = settings.foveatedCenterArea;
 			InheritFovOnlyBoundary(settings);
-			Require(!disabled || GetInnerFeather(settings) == 0, "No TAA ring must not reintroduce outer feathering");
+			Require(GetInnerFeather(settings) == 0, "No TAA ring must not reintroduce outer feathering");
 		}
 		settings.foveatedDisableOuterFeather = false;
 		for (auto member : { &Settings::foveatedCenterArea, &Settings::foveatedCenterHorizontalScale,
@@ -165,6 +165,41 @@ namespace
 		settings.periphery_taa_center_area = std::numeric_limits<float>::quiet_NaN();
 		InheritFovOnlyBoundary(settings);
 		Require(!settings.periphery_taa_enable && std::isfinite(settings.periphery_taa_center_area), "Corrupt saved inner values must sanitize safely");
+
+		for (bool shared : { false, true }) {
+			Settings legacy;
+			legacy.periphery_taa_outer_scale = shared ? 0.7f : 0.9f;
+			legacy.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(legacy, shared);
+			Require(HasLegacyTaaProfile(legacy), "The legacy fixture must have valid frozen geometry before migration");
+			const auto geometry = legacy.foveatedMaskSetup.legacyTaa.geometry;
+			for (unsigned repeat = 0; repeat != 3; ++repeat) {
+				InheritFovOnlyBoundary(legacy);
+				Require(legacy.foveatedDisableOuterFeather && legacy.periphery_taa_enable && HasLegacyTaaProfile(legacy) &&
+							legacy.foveatedMaskSetup.legacyTaa.geometry == geometry &&
+							legacy.periphery_taa_outer_scale == (shared ? 0.6f : 0.9f),
+					"Hard-boundary migration must preserve valid legacy geometry and its ownership on every call");
+			}
+			for (float inner : { legacy.periphery_taa_outer_scale - 0.01f, legacy.periphery_taa_outer_scale - 0.0001f, legacy.periphery_taa_outer_scale }) {
+				legacy.periphery_taa_center_area = inner;
+				legacy.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(legacy, shared);
+				Require(HasLegacyTaaProfile(legacy) && inner + 2.0f * GetInnerFeather(legacy) <= legacy.periphery_taa_outer_scale,
+					"Both legacy inner transitions must end inside their own hard outer boundary");
+			}
+			legacy.periphery_taa_center_area = 0.3f;
+			legacy.periphery_taa_center_blend_feather = 0.0f;
+			legacy.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(legacy, shared);
+			Require(shared || GetInnerFeather(legacy) == 0.0f,
+				"Migrating an independent legacy profile must preserve an explicitly disabled inner transition");
+
+			auto invalid = legacy;
+			invalid.foveatedDisableOuterFeather = false;
+			Require(!HasLegacyTaaProfile(invalid), "A changed flag must invalidate the frozen legacy profile before enforcement");
+			EnforceHardOuterBoundary(invalid);
+			Require(invalid.foveatedDisableOuterFeather && invalid.foveatedMaskSetup.legacyTaa.version == 0,
+				"Forcing a flag back to its saved value must not resurrect an invalid compatibility snapshot");
+			InheritFovOnlyBoundary(invalid);
+			Require(!invalid.periphery_taa_enable, "Discarded compatibility must not authorize unconfirmed TAA");
+		}
 	}
 
 	void CheckPersistence(const Reference& reference)
@@ -397,6 +432,16 @@ int main()
 	Require(smallest.areaPercent < smaller.areaPercent && smaller.areaPercent < baseline.areaPercent,
 		"Scaling must change processed area in the requested direction");
 	Require(CheckFit(reference, 100).geometry == baseline.geometry, "Returning to 100 percent must restore the exact deterministic fit");
+	{
+		auto hardReference = reference;
+		hardReference.outer = { .scale = .58f, .horizontalScale = 1.3f, .centers = { .43f, .47f, .57f, .53f } };
+		hardReference.leftToRight = { .93, .04, .12, -.02, 1.03, .015, .08, .01, 1 };
+		hardReference.feather = 0.0f;
+		const auto retained = hardReference;
+		for (float percent : { 50.0f, 85.0f, 100.0f })
+			CheckFit(hardReference, percent);
+		Require(hardReference == retained, "Hard-boundary fitting must retain the saved reference and cover its complete stereo targets");
+	}
 
 	// Dense analytic samples independently check preservation between circumscribed polygon vertices.
 	for (unsigned eye = 0; eye < 2; ++eye) {

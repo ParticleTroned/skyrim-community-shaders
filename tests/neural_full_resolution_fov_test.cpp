@@ -69,7 +69,7 @@ struct Upscaling
 		float foveatedCenterArea = 0.50f, periphery_taa_center_area = 0.35f, periphery_taa_outer_scale = 0.8f;
 		float foveatedCenterHorizontalScale = 1.1f;
 		float foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
-		bool foveatedDisableOuterFeather = false;
+		bool foveatedDisableOuterFeather = true;
 		float foveatedLeftEyeMaskOffsetX = 0.0f, foveatedLeftEyeMaskOffsetY = 0.0f;
 		float foveatedRightEyeMaskOffsetX = 0.0f, foveatedRightEyeMaskOffsetY = 0.0f;
 		float periphery_taa_center_blend_feather = 0.03f;
@@ -185,6 +185,8 @@ void CheckHeadsetSetupTransaction()
 			manual.foveatedDisableOuterFeather = hardEdge;
 			Require(upscaling.PrepareFoveatedMaskCalibration(manual, CaptureMode::Reuse, percent, error),
 				"Outer Coverage must establish the selected fit before manual fine-tuning");
+			Require(manual.foveatedDisableOuterFeather && GetNormalFoveatedBlendFeather(manual, false) == 0.0f,
+				"Automatic fitting must enforce a hard outer boundary even for a stale feathered flag");
 			const auto automaticFit = manual;
 			Require(upscaling.PrepareFoveatedMaskCalibration(manual, CaptureMode::Manual, 100, error) && manual == automaticFit,
 				"Calibration after automatic outer scaling must retain the headset reference and fit when no manual controls changed");
@@ -224,7 +226,7 @@ void CheckHeadsetSetupTransaction()
 		candidate.foveatedDisableOuterFeather = hardEdge;
 		const auto locked = candidate;
 		Require(!upscaling.PrepareFoveatedMaskCalibration(candidate, CaptureMode::Reuse, 65, error) && candidate == locked,
-			"Outer coverage must remain locked in TAA mode with or without an outer feather");
+			"Outer coverage must remain locked in TAA mode even with a stale feathered flag");
 	}
 	candidate = scaled;
 	liveHeadset->outlines[0][0].y = .01;
@@ -325,12 +327,13 @@ void CheckLegacyTaaDispatch()
 					settings.periphery_taa_center_area = center;
 					settings.periphery_taa_outer_scale = 0.9f;
 					settings.periphery_taa_center_blend_feather = feather;
+					settings.foveatedDisableOuterFeather = false;
 					settings.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(settings, false);
 					InheritFovOnlyBoundary(settings);
 					const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
 					Require(profile.vendorCenterScale == center && profile.sharedVisibleScale == 0.9f &&
-								profile.sharedVisibleFeather == FoveatedCommon::kCenterFeather,
-						"Legacy vendor and shared-effect masks must retain their independent sizes and outer feather");
+								profile.sharedVisibleFeather == 0.0f,
+						"Legacy vendor and shared-effect masks must retain their independent sizes with a hard outer boundary");
 					Require(GetNormalFoveatedBlendFeather(settings, true) == feather,
 						"Legacy centre feather, including zero, must retain its prior support");
 					Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true, profile.vendorCenterScale,
@@ -347,31 +350,72 @@ void CheckLegacyTaaDispatch()
 				}
 }
 
+void CheckLegacyTaaBinocularCoverage()
+{
+	using namespace FoveatedMaskCalibration;
+	const Polygon rectangle{ { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
+	liveHeadset = FoveatedHeadsetSnapshot{ .leftToRight = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, .innerLimits = { .8f, .2f }, .outlines = { rectangle, rectangle } };
+	Upscaling upscaling;
+	auto candidate = upscaling.settings;
+	candidate.neuralRenderingEnabled = false;
+	candidate.periphery_taa_enable = true;
+	candidate.foveatedCenterArea = .8f;
+	candidate.periphery_taa_center_area = .3f;
+	candidate.periphery_taa_outer_scale = .5f;
+	candidate.foveatedCenterHorizontalScale = 1.2f;
+	candidate.foveatedLeftEyeMaskOffsetX = .03f;
+	candidate.foveatedRightEyeMaskOffsetX = -.03f;
+	candidate.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(candidate, false);
+	Require(HasLegacyTaaProfile(candidate), "The legacy diagnostic fixture must have valid independent geometry");
+	const auto current = CaptureFoveatedMaskReference(candidate, liveHeadset->leftToRight, liveHeadset->innerLimits, true);
+	Require(current.peripheryTaa && current.outer.scale == .5f && current.centerScale == .3f &&
+				std::abs(current.outer.centers[0] - .5f) < 1e-6f && std::abs(current.outer.centers[2] - .5f) < 1e-6f,
+		"Legacy diagnostics must use the active ring's outer scale and vendor-centred horizontal expansion");
+	const auto dormantFov = CaptureFoveatedMaskReference(candidate, liveHeadset->leftToRight, liveHeadset->innerLimits);
+	Require(CheckCoverage(dormantFov, 100, { .3f, 1.2f, dormantFov.outer.centers }, .5f, false, true, kManualContourTolerance).hasGap,
+		"The regression fixture must expose the false gap caused by checking the larger dormant FOV-only mask");
+	const auto retained = candidate;
+	const auto coverage = upscaling.GetFoveatedBinocularCoverage(candidate);
+	Require(coverage.available && !coverage.hasGap && candidate == retained && upscaling.settings != candidate,
+		"Legacy coverage must verify the candidate ring without borrowing live settings or modifying its geometry");
+	candidate.foveatedCalibrationReference = dormantFov;
+	candidate.foveatedCalibrationReference.leftToRight[2] = .1;
+	const auto withDormantReference = upscaling.GetFoveatedBinocularCoverage(candidate);
+	Require(withDormantReference.available && !withDormantReference.hasGap,
+		"An unrelated FOV-only reference must not invalidate an independent legacy TAA diagnostic");
+	candidate.periphery_taa_outer_scale = .3f;
+	candidate.foveatedMaskSetup.legacyTaa = CaptureLegacyTaaProfile(candidate, false);
+	const auto gap = upscaling.GetFoveatedBinocularCoverage(candidate);
+	Require(gap.available && gap.hasGap,
+		"Legacy diagnostics must still report a real nasal gap when the active ring cannot cover the required shared view");
+}
+
 int main()
 {
 	try {
 		CheckRegionCacheInputs();
 		CheckLegacyTaaDispatch();
+		CheckLegacyTaaBinocularCoverage();
 		CheckHeadsetSetupTransaction();
 		Upscaling upscaling;
 		const auto baseline = upscaling.GetActiveUpscalingFoveatedProfile();
-		for (float feather : { 0.0f, 0.001f, 0.01f, 0.0100005f, 0.05f, 0.10f }) {
-			upscaling.settings.foveatedOuterBlendFeather = feather;
-			Require(GetNormalFoveatedBlendFeather(upscaling.settings, false) == std::max(FoveatedCommon::kMinimumFeather, feather),
-				"FOV-only blend must use the selected outer feather");
-			Require(GetNormalFoveatedBlendFeather(upscaling.settings, true) == upscaling.settings.periphery_taa_center_blend_feather,
-				"Outer feather experiments must preserve the TAA transition");
-			Require(GetFoveatedReconstructionSupportFeather(upscaling.settings, feather, true) == 0.10f,
-				"Final-LDR NR must retain its wider independent support when needed");
-			CheckSharedPlan(upscaling);
-		}
+		for (const bool savedHardEdge : { false, true })
+			for (float feather : { 0.0f, 0.001f, 0.01f, 0.0100005f, 0.05f, 0.10f }) {
+				upscaling.settings.foveatedDisableOuterFeather = savedHardEdge;
+				upscaling.settings.foveatedOuterBlendFeather = feather;
+				Require(GetNormalFoveatedBlendFeather(upscaling.settings, false) == 0.0f,
+					"Remembered outer-fade settings must never restore runtime feathering");
+				Require(GetNormalFoveatedBlendFeather(upscaling.settings, true) == upscaling.settings.periphery_taa_center_blend_feather,
+					"Remembered outer-fade settings must preserve the inner TAA transition");
+				CheckSharedPlan(upscaling);
+				Require(upscaling.foveatedRectCache.Feather() == 0.0f,
+					"Final-LDR NR must not expand the shared hard boundary");
+			}
 		upscaling.settings.foveatedOuterBlendFeather = 0.05f;
 		upscaling.settings.foveatedDisableOuterFeather = true;
 		Require(GetNormalFoveatedBlendFeather(upscaling.settings, false) == 0.0f &&
 					GetNormalFoveatedBlendFeather(upscaling.settings, true) == 0.03f,
 			"Disabling the outer fade must preserve an inner FOV-to-TAA transition");
-		Require(GetFoveatedReconstructionSupportFeather(upscaling.settings, 0.0f, true) == 0.0f,
-			"Shared FOV NR cannot restore an outer fade during the hard-boundary experiment");
 		for (bool taa : { false, true }) {
 			upscaling.settings.periphery_taa_enable = taa;
 			CheckSharedPlan(upscaling);
@@ -399,8 +443,8 @@ int main()
 					featheredReference.innerLimits == std::array<float, 2>{ .953f, .047f },
 			"Feathered capture must retain the full-strength core separately from outer fade and headset nasal limits");
 		const auto narrow = upscaling.GetActiveUpscalingFoveatedProfile();
-		Require(narrow.sharedVisibleFeather < baseline.sharedVisibleFeather,
-			"Shared FOV geometry must expose narrower feather support");
+		Require(narrow.sharedVisibleFeather == 0.0f && narrow.sharedVisibleScale == baseline.sharedVisibleScale,
+			"Changing remembered feather metadata must preserve the hard boundary and full-strength geometry");
 		upscaling.settings.foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
 
 		CheckSharedPlan(upscaling);
@@ -469,10 +513,10 @@ int main()
 		upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::Foveated);
 		upscaling.settings.neuralRenderingBlendFeather = 0.08f;
 		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, true,
-					0.5f, 0.02f, 1.0f, Upscaling::UpscaleMethod::kDLSS, false),
+					0.5f, GetNormalFoveatedBlendFeather(upscaling.settings, false), 1.0f, Upscaling::UpscaleMethod::kDLSS, false),
 			"Existing vendor planning must remain available");
-		Require(upscaling.foveatedRectCache.Feather() == 0.08f,
-			"Ordinary foveated reconstruction must retain its independent NR support feather");
+		Require(upscaling.foveatedRectCache.Feather() == 0.0f,
+			"Ordinary foveated reconstruction must not expand the hard boundary for NR");
 		upscaling.settings.neuralRenderingInsertionPoint = static_cast<uint>(NeuralRendering::InsertionPoint::UpscaledCenter);
 		Require(UsesFinalLdrNeuralBlend(upscaling.settings),
 			"Legacy early placement must retain final-LDR support for Foveated");

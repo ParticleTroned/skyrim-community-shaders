@@ -106,17 +106,18 @@ std::array<FoveatedMaskVisualization::Coverage, 2> Upscaling::GetFoveatedMaskCov
 namespace
 {
 	FoveatedMaskCalibration::Reference CaptureFoveatedMaskReference(const Upscaling::Settings& candidate,
-		const FoveatedMaskCalibration::Projection& projection, std::array<float, 2> innerLimits = { 1.0f, 0.0f })
+		const FoveatedMaskCalibration::Projection& projection, std::array<float, 2> innerLimits = { 1.0f, 0.0f }, bool independentLegacyTaa = false)
 	{
 		using namespace FoveatedMaskCalibration;
-		const auto profile = GetFoveatedMaskProfileParams(candidate, false);
+		const auto profile = GetFoveatedMaskProfileParams(candidate, independentLegacyTaa);
 		Reference reference;
 		reference.version = kReferenceVersion;
-		reference.peripheryTaa = false;
+		reference.peripheryTaa = independentLegacyTaa;
 		reference.centerScale = profile.centerScale;
-		reference.feather = FoveatedCommon::GetOuterFeather(candidate.foveatedOuterBlendFeather);
+		reference.feather = independentLegacyTaa ? GetNormalFoveatedBlendFeather(candidate, true) :
+		                                           FoveatedCommon::GetOuterFeather(candidate.foveatedOuterBlendFeather);
 		reference.fullImage = !FoveatedCommon::IsActiveCoverage(profile.centerScale);
-		reference.outer.scale = profile.centerScale;
+		reference.outer.scale = independentLegacyTaa ? ClampPeripheryTAAOuterScaleForCenter(candidate.periphery_taa_outer_scale, profile.centerScale) : profile.centerScale;
 		reference.innerLimits = innerLimits;
 		reference.outer.horizontalScale = profile.centerHorizontalScale;
 		reference.outer.centers = {
@@ -152,13 +153,16 @@ FoveatedMaskCalibration::CoverageCheck Upscaling::GetFoveatedBinocularCoverage(c
 	if (!headset)
 		return {};
 	const auto& projection = headset->leftToRight;
-	const auto current = CaptureFoveatedMaskReference(a_settings, projection, headset->innerLimits);
-	const bool saved = MatchesProfile(a_settings.foveatedCalibrationReference, false, a_settings.foveatedCenterArea, current.feather);
+	const bool peripheryTaa = a_settings.periphery_taa_enable && !IsNeuralRenderingEnabled(a_settings);
+	const bool independentLegacyTaa = peripheryTaa && UsesIndependentLegacyTaaProfile(a_settings);
+	const auto current = CaptureFoveatedMaskReference(a_settings, projection, headset->innerLimits, independentLegacyTaa);
+	// An independent legacy ring owns its outline and expands centres about the vendor scale.
+	// A saved FOV-only reference describes neither that boundary nor those eye centres.
+	const bool saved = !independentLegacyTaa && MatchesProfile(a_settings.foveatedCalibrationReference, false, a_settings.foveatedCenterArea, current.feather);
 	if (saved && !headset->Matches(a_settings.foveatedCalibrationReference))
 		return {};
 	auto reference = saved ? a_settings.foveatedCalibrationReference : current;
 	const float percent = saved ? a_settings.foveatedAutomaticMaskScaling : 100.0f;
-	const bool peripheryTaa = a_settings.periphery_taa_enable && !IsNeuralRenderingEnabled(a_settings);
 	const float centerScale = GetFoveatedMaskProfileParams(a_settings, peripheryTaa).centerScale;
 	Geometry geometry{ centerScale, current.outer.horizontalScale, current.outer.centers };
 	const float visibleScale = peripheryTaa ?

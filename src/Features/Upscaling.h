@@ -553,8 +553,9 @@ public:
 		uint neuralCharacterMaskTestMode = static_cast<uint>(
 			NeuralRendering::CharacterMaskTestMode::Authored);
 		float foveatedCenterArea = 0.3f;
+		// Retained for saved calibration/legacy-profile identity; the active outer boundary is hard.
 		float foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
-		bool foveatedDisableOuterFeather = false;
+		bool foveatedDisableOuterFeather = true;
 		float foveatedCenterHorizontalScale = 1.0f;
 		bool foveatedBlendCurveEnabled = false;
 		float foveatedBlendFalloff = 1.0f;
@@ -1925,7 +1926,7 @@ public:
 		float vendorCenterScale = 1.0f;
 		// Shared HMD-visible/protected boundary used by VR foveation consumers.
 		float sharedVisibleScale = 1.0f;
-		float sharedVisibleFeather = FoveatedCommon::kCenterFeather;
+		float sharedVisibleFeather = 0.0f;
 		float centerHorizontalScale = 1.0f;
 		std::array<float2, 2> centerOffsets{};
 	};

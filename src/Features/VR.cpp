@@ -2151,29 +2151,10 @@ namespace
 			MenuUI::SectionHeading(a_label);
 		};
 
-		auto drawDetailBudget = [](const char* a_label, bool& a_enabled, const char* a_hardCutoffLabel, bool& a_hardCutoff,
-									const char* a_line0, const char* a_line1, const char* a_line2,
-									const char* a_hardLine0, const char* a_hardLine1, const char* a_hardLine2) {
-			auto drawTooltipLine = [](const char* a_text) {
-				if (a_text && a_text[0] != '\0')
-					ImGui::TextUnformatted(a_text);
-			};
-
+		auto drawDetailBudget = [](const char* a_label, bool& a_enabled, const char* a_help) {
 			Util::Widgets::Checkbox(a_label, &a_enabled);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				drawTooltipLine(a_line0);
-				drawTooltipLine(a_line1);
-				drawTooltipLine(a_line2);
-			}
-
-			ImGui::BeginDisabled(!a_enabled);
-			Util::Widgets::Checkbox(a_hardCutoffLabel, &a_hardCutoff);
-			if (auto _tt = Util::HoverTooltipWrapper()) {
-				drawTooltipLine(a_hardLine0);
-				drawTooltipLine(a_hardLine1);
-				drawTooltipLine(a_hardLine2);
-			}
-			ImGui::EndDisabled();
+			if (auto _tt = Util::HoverTooltipWrapper())
+				ImGui::TextUnformatted(a_help);
 		};
 
 		if (maskOnly) {
@@ -2189,6 +2170,8 @@ namespace
 		const bool wetternessFoveationRuntimeActive = wetterness.IsRuntimeProcessingActive();
 		const bool screenSpaceShadowsRuntimeActive = screenSpaceShadows.IsRuntimeEnabled();
 		const bool screenSpaceGIRuntimeActive = screenSpaceGI.IsRuntimeEnabled();
+		const bool screenSpaceGIEnabled = screenSpaceGIRuntimeActive && screenSpaceGI.settings.EnableFoveated &&
+		                                  !screenSpaceGI.settings.ExperimentalOCUEffectFoveation;
 		const bool dynamicCubemapsRuntimeActive = dynamicCubemaps.loaded;
 		const bool lightingFoveationAvailable = foveatedProfileActive;
 		const bool ssrFoveationAvailable = foveatedProfileActive && ssrAvailable;
@@ -2203,7 +2186,7 @@ namespace
 			(settings.EnableDynamicCubemapFoveation && dynamicCubemapsRuntimeActive) ||
 			(settings.EnableDynamicCubemapVisibilityThrottle && dynamicCubemapsRuntimeActive) ||
 			(screenSpaceShadowsRuntimeActive && screenSpaceShadows.bendSettings.EnableFoveated != 0) ||
-			(screenSpaceGIRuntimeActive && screenSpaceGI.settings.EnableFoveated);
+			screenSpaceGIEnabled;
 
 		if (profile.available) {
 			ImGui::Text("FOV mode: %s", Upscaling::GetFoveatedUpscalingModeName(profile.mode));
@@ -2226,7 +2209,6 @@ namespace
 		const bool dynamicCubemapCadenceEnabled = settings.EnableDynamicCubemapFoveation && dynamicCubemapsRuntimeActive;
 		const bool dynamicCubemapVisibilityEnabled = settings.EnableDynamicCubemapVisibilityThrottle && dynamicCubemapsRuntimeActive;
 		const bool screenSpaceShadowsEnabled = screenSpaceShadowsRuntimeActive && screenSpaceShadows.bendSettings.EnableFoveated != 0;
-		const bool screenSpaceGIEnabled = screenSpaceGIRuntimeActive && screenSpaceGI.settings.EnableFoveated;
 
 		drawSection("Screen-Space Effects");
 		screenSpaceShadows.DrawFoveationSettings();
@@ -2319,32 +2301,19 @@ namespace
 		}
 		if (!foveatedProfileActive)
 			MenuUI::AvailabilityNotice("Lighting, SSR, Water and Wetterness budgets need active foveated upscaling. Set FOV Only Visible Scale below 1.00 in VR > FOV.");
+		ImGui::TextDisabled("Shader effects use the fitted hard FOV boundary.");
 
 		ImGui::BeginDisabled(!foveatedProfileActive);
 		drawDetailBudget(
 			"Lighting Auxiliary Detail",
 			settings.EnableLightingFoveation,
-			"Hard Cutoff Outside FOV##Lighting",
-			settings.EnableLightingFoveationHardCutoff,
-			"Reduces extra lighting detail near the edge of your VR view.",
-			"Can improve performance with little change in the center.",
-			"",
-			"Stronger version of the setting above.",
-			"Saves more performance, but edge changes may be more visible.",
-			"");
+			"Reduces auxiliary lighting work outside the fitted FOV mask.");
 
 		ImGui::BeginDisabled(!ssrAvailable);
 		drawDetailBudget(
 			"SSR Raymarch",
 			settings.EnableSSRFoveation,
-			"Hard Cutoff Outside FOV##SSR",
-			settings.EnableSSRFoveationHardCutoff,
-			"Reduces reflection detail near the edge of your VR view.",
-			"Can improve performance while keeping reflections strongest where you look.",
-			"",
-			"Stronger version of the setting above.",
-			"Saves more performance, but reflections may change more at the edge.",
-			"");
+			"Reduces reflection raymarch work outside the fitted FOV mask.");
 		ImGui::EndDisabled();
 		if (!ssrAvailable) {
 			MenuUI::AvailabilityNotice("SSR foveation requires Dynamic Cubemaps SSR.");
@@ -2356,14 +2325,7 @@ namespace
 		drawDetailBudget(
 			"Water Parallax Detail",
 			settings.EnableWaterParallaxFoveation,
-			"Hard Cutoff Outside FOV##WaterParallax",
-			settings.EnableWaterParallaxFoveationHardCutoff,
-			"Reduces small water detail near the edge of your VR view.",
-			"Can improve performance while keeping water detail strongest where you look.",
-			"",
-			"Stronger version of the setting above.",
-			"Saves more performance, but water detail may change more at the edge.",
-			"");
+			"Reduces water parallax work outside the fitted FOV mask.");
 		ImGui::EndDisabled();
 		if (!waterParallaxAvailable)
 			MenuUI::AvailabilityNotice("Water parallax foveation requires Water Effects.");
@@ -2372,14 +2334,7 @@ namespace
 		drawDetailBudget(
 			"Wetterness Dynamic Detail",
 			settings.EnableWetternessFoveation,
-			"Hard Cutoff Outside FOV##Wetterness",
-			settings.EnableWetternessFoveationHardCutoff,
-			"Reduces small rain and wetness detail near the edge of your VR view.",
-			"Can improve performance while keeping wet detail strongest where you look.",
-			"",
-			"Stronger version of the setting above.",
-			"Saves more performance, but wet detail may change more at the edge.",
-			"");
+			"Reduces dynamic rain and wetness work outside the fitted FOV mask.");
 		ImGui::EndDisabled();
 		if (!wetterness.loaded)
 			MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness.");
@@ -2428,10 +2383,11 @@ namespace
 			const bool statusCubemapVisibilityActive = dynamicCubemapVisibilityEnabled && foveatedProfileActive;
 			const bool statusScreenSpaceShadowsEnabled = screenSpaceShadowsEnabled;
 			const bool statusSsgiFoveatedEnabled = screenSpaceGIEnabled;
-			const auto statusLightingMode = FoveatedCommon::GetDetailMode(settings.EnableLightingFoveation, settings.EnableLightingFoveationHardCutoff);
-			const auto statusSSRMode = FoveatedCommon::GetDetailMode(ssrFoveationEnabled, settings.EnableSSRFoveationHardCutoff);
-			const auto statusWaterParallaxMode = FoveatedCommon::GetDetailMode(waterParallaxFoveationEnabled, settings.EnableWaterParallaxFoveationHardCutoff);
-			const auto statusWetternessMode = FoveatedCommon::GetDetailMode(wetternessFoveationEnabled, settings.EnableWetternessFoveationHardCutoff);
+			const bool sharedHardBoundary = profile.sharedVisibleFeather <= 0.0f;
+			const auto statusLightingMode = FoveatedCommon::GetDetailMode(settings.EnableLightingFoveation, sharedHardBoundary || settings.EnableLightingFoveationHardCutoff);
+			const auto statusSSRMode = FoveatedCommon::GetDetailMode(ssrFoveationEnabled, sharedHardBoundary || settings.EnableSSRFoveationHardCutoff);
+			const auto statusWaterParallaxMode = FoveatedCommon::GetDetailMode(waterParallaxFoveationEnabled, sharedHardBoundary || settings.EnableWaterParallaxFoveationHardCutoff);
+			const auto statusWetternessMode = FoveatedCommon::GetDetailMode(wetternessFoveationEnabled, sharedHardBoundary || settings.EnableWetternessFoveationHardCutoff);
 			ImGui::Text("Shared FOV area: %s", foveatedProfileActive ? "active" : profile.available ? "full visible coverage" :
 																									  "unavailable");
 			ImGui::Text("Lighting auxiliary detail: %s (%s)", statusLightingActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusLightingMode));

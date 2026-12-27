@@ -91,8 +91,58 @@ uint64_t CheckedKey(const Upscaling::Settings& settings, bool includeCropMode = 
 
 #include "neural_settings_key_compatibility.h"
 
+void CheckHardBoundaryKeyInvariance()
+{
+	for (const bool vr : { false, true }) {
+		globals::game::isVR = vr;
+		for (const uint mode : { 0u, 2u }) {
+			Upscaling::Settings baseline;
+			baseline.neuralRenderingEnabled = true;
+			baseline.neuralRenderingMode = mode;
+			baseline.foveatedVendorDispatch = true;
+			baseline.foveatedCenterArea = 0.65f;
+			baseline.periphery_taa_enable = false;
+			baseline.foveatedMaskSetup = FoveatedMaskCalibration::CaptureSetupConfirmation(baseline);
+			FoveatedMaskCalibration::InheritFovOnlyBoundary(baseline);
+			baseline = json(baseline).get<Upscaling::Settings>();
+			NeuralRendering::NormalizeRenderingCoverage(baseline, vr);
+			const auto key = CheckedKey(baseline);
+			for (const float metadata : { 0.0f, 0.02f, 0.1f }) {
+				auto saved = json(baseline);
+				saved["foveatedOuterBlendFeather"] = metadata;
+				saved["foveatedMaskSetup"]["feather"] = metadata;
+				saved["neuralRenderingBlendFeather"] = metadata;
+				saved["foveatedDisableOuterFeather"] = false;
+				auto restored = saved.get<Upscaling::Settings>();
+				FoveatedMaskCalibration::InheritFovOnlyBoundary(restored);
+				NeuralRendering::NormalizeRenderingCoverage(restored, vr);
+				Require(restored.foveatedDisableOuterFeather && restored.foveatedCenterArea == baseline.foveatedCenterArea);
+				Require(FoveatedMaskCalibration::HasFovOnlySetup(restored));
+				Require(CheckedKey(restored) == key);
+			}
+			auto dormantCurve = baseline;
+			dormantCurve.foveatedBlendCurveEnabled = true;
+			dormantCurve.foveatedBlendFalloff = FoveatedBlendPolicy::MaxFalloff;
+			Require(CheckedKey(dormantCurve) == key);
+			auto rawLegacyFlag = baseline;
+			rawLegacyFlag.foveatedDisableOuterFeather = false;
+			Require(CheckedKey(rawLegacyFlag) == key);
+			auto activeChange = baseline;
+			activeChange.neuralRenderingIntensity = 1.5f;
+			Require(CheckedKey(activeChange) != key);
+			if (vr) {
+				activeChange = baseline;
+				activeChange.foveatedCenterArea = 0.7f;
+				Require(CheckedKey(activeChange) != key);
+			}
+		}
+	}
+	globals::game::isVR = true;
+}
+
 int main()
 {
+	CheckHardBoundaryKeyInvariance();
 	CheckNormalizationAndKeys();
 	CheckKeyBranches();
 	CheckVisualsRenderingExchange();
@@ -201,15 +251,15 @@ int main()
 		outer.foveatedOuterBlendFeather = 0.05f;
 		const auto original = CheckedKey(outer);
 		auto hard = outer;
-		hard.foveatedDisableOuterFeather = true;
-		Require(CheckedKey(hard) != original);
+		hard.foveatedDisableOuterFeather = false;
+		Require(CheckedKey(hard) == original);
 		outer.foveatedOuterBlendFeather = 0.01f;
-		Require(CheckedKey(outer) != original);
+		Require(CheckedKey(outer) == original);
 		outer.periphery_taa_enable = true;
 		const auto taaKey = CheckedKey(outer);
 		hard = outer;
-		hard.foveatedDisableOuterFeather = true;
-		Require(CheckedKey(hard) != taaKey);
+		hard.foveatedDisableOuterFeather = false;
+		Require(CheckedKey(hard) == taaKey);
 		outer.foveatedOuterBlendFeather = 0.08f;
 		Require(CheckedKey(outer) == taaKey);
 	}
@@ -287,12 +337,12 @@ int main()
 		Require(CheckedKey(foveated) == foveatedKey);
 	}
 	foveated.neuralRenderingBlendFeather = 0.1f;
-	Require(CheckedKey(foveated) != foveatedKey);
+	Require(CheckedKey(foveated) == foveatedKey);
 	auto curved = foveated;
 	curved.foveatedBlendFalloff = 1.5f;
 	Require(CheckedKey(curved) == CheckedKey(foveated));
 	curved.foveatedBlendCurveEnabled = true;
-	Require(CheckedKey(curved) != CheckedKey(foveated));
+	Require(CheckedKey(curved) == CheckedKey(foveated));
 	curved.foveatedBlendFalloff = 1.0f;
 	Require(CheckedKey(curved) == CheckedKey(foveated));
 	curved.foveatedBlendFalloff = 1.5f;

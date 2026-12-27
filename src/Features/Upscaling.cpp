@@ -4237,8 +4237,6 @@ void Upscaling::UpdateHistoryResetState(UpscaleMethod a_upscaleMethod)
 	const float foveatedCenterBlendFeather = GetNormalFoveatedBlendFeather(
 		settings,
 		peripheryTAAPathActive);
-	const float neuralBlendFeather =
-		ClampFoveatedBlendFeather(settings.neuralRenderingBlendFeather);
 	const bool finalLdrNeuralLayout =
 		foveatedDispatchEnabled && a_upscaleMethod == UpscaleMethod::kDLSS &&
 		UsesFinalLdrNeuralBlend(settings);
@@ -4305,10 +4303,7 @@ void Upscaling::UpdateHistoryResetState(UpscaleMethod a_upscaleMethod)
 			std::abs(foveatedCenterBlendFeather -
 					 previousHistoryFoveatedCenterBlendFeather) > 1e-4f;
 		const bool finalLdrNeuralLayoutChanged =
-			finalLdrNeuralLayout != previousHistoryFinalLdrNeuralLayout ||
-			((finalLdrNeuralLayout || previousHistoryFinalLdrNeuralLayout) &&
-				std::abs(neuralBlendFeather -
-						 previousHistoryNeuralBlendFeather) > 1e-4f);
+			finalLdrNeuralLayout != previousHistoryFinalLdrNeuralLayout;
 		const bool foveatedOffsetsChanged =
 			compareFoveatedScale &&
 			(std::abs(foveatedCenterOffsets[0].x - previousHistoryFoveatedCenterOffsets[0].x) > 1e-4f ||
@@ -4378,7 +4373,6 @@ void Upscaling::UpdateHistoryResetState(UpscaleMethod a_upscaleMethod)
 	previousHistoryFoveatedDispatch = foveatedDispatchEnabled;
 	previousHistoryFoveatedCenterScale = foveatedCenterScale;
 	previousHistoryFoveatedCenterBlendFeather = foveatedCenterBlendFeather;
-	previousHistoryNeuralBlendFeather = neuralBlendFeather;
 	previousHistoryFinalLdrNeuralLayout = finalLdrNeuralLayout;
 	previousHistoryFoveatedMaskVisualization = foveatedMaskVisualization;
 	previousHistoryFoveatedCenterHorizontalScale = foveatedCenterHorizontalScale;

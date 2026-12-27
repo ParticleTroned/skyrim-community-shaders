@@ -291,7 +291,10 @@ bool Upscaling::SetFoveatedUpscalingEnabled(bool a_enabled)
 
 float Upscaling::GetFoveatedBlendFalloff() const
 {
-	return FoveatedBlendPolicy::EffectiveFalloff(globals::game::isVR && settings.foveatedBlendCurveEnabled, settings.foveatedBlendFalloff);
+	if (!globals::game::isVR || !loaded || !settings.foveatedBlendCurveEnabled || !settings.foveatedVendorDispatch ||
+		!settings.periphery_taa_enable || FoveatedMaskCalibration::GetInnerFeather(settings) <= 0.0f)
+		return FoveatedBlendPolicy::NeutralFalloff;
+	return FoveatedBlendPolicy::EffectiveFalloff(IsPeripheryTAAPathActive(GetRuntimeUpscaleMethod()), settings.foveatedBlendFalloff);
 }
 
 bool Upscaling::SetFoveatedBlendCurve(bool a_enabled, float a_falloff)

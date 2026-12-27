@@ -22,11 +22,13 @@
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 #include <wrl/client.h>
 
 #include "Feature.h"
 #include "FeatureConstraints.h"
 #include "FeatureIssues.h"
+#include "FeatureSettingsScope.h"
 #include "Features/AdaptiveBrightness.h"
 #include "Features/CSEditor.h"
 #include "Features/LightLimitFix/ParticleLights.h"
@@ -1350,13 +1352,11 @@ void FeatureListRenderer::DrawMenuVisitor::operator()(Feature* feat)
 		bool sceneControlled = !external && sceneManager->HasActiveSettingsForFeature(featureName) && !sceneManager->IsFeaturePaused(featureName);
 
 		// Render feature header with integrated action buttons
-		auto* water = &globals::features::unifiedWater;
-		auto* horizon = &globals::features::waterHorizon;
-		std::array<std::pair<Feature*, json>, 3> editedSettings{
-			std::pair<Feature*, json>{ feat, {} },
-			std::pair<Feature*, json>{ feat == &globals::features::adaptiveBrightness && water->loaded ? water : nullptr, {} },
-			std::pair<Feature*, json>{ feat == &globals::features::adaptiveBrightness && horizon->loaded ? horizon : nullptr, {} }
-		};
+		const auto settingsOwner = feat->GetName();
+		std::vector<std::pair<Feature*, json>> editedSettings{ { feat, {} } };
+		for (auto* related : Feature::GetFeatureList())
+			if (related != feat && related->loaded && FeatureSettingsScope::Includes(settingsOwner, related->GetName()))
+				editedSettings.emplace_back(related, json{});
 		for (auto& [edited, before] : editedSettings)
 			if (edited)
 				edited->SaveSettings(before);

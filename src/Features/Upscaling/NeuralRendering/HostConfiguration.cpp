@@ -6,7 +6,6 @@
 #include "Features/Upscaling/Detail/Settings.h"
 #include "Features/Upscaling/Detail/VRLoading.h"
 #include "Features/Upscaling/Detail/VRPolicy.h"
-#include "Features/Upscaling/FoveatedBlendPolicy.h"
 #include "Features/Upscaling/NeuralRendering/ConfigurationSerialization.h"
 #include "Features/Upscaling/NeuralRendering/ModelResolution.h"
 #include "Features/Upscaling/NeuralRendering/Renderer.h"
@@ -133,10 +132,6 @@ namespace UpscalingDetail
 			}
 			add(a_settings.neuralCharacterMaskTestMode);
 		}
-		if (insertionPoint == NeuralRendering::InsertionPoint::FinalLdrPreUi) {
-			addFloat(ClampFoveatedBlendFeather(
-				a_settings.neuralRenderingBlendFeather));
-		}
 
 		const auto addMaskGeometry = [&]() {
 			addFloat(ClampFoveatedCenterHorizontalScale(
@@ -162,12 +157,9 @@ namespace UpscalingDetail
 		if (!foveatedRequested && !NeuralRendering::RequiresFoveatedMask(mode, coverage.neuralRenderingFovOnly, globals::game::isVR, coverage.neuralRenderingRenderscaleFov))
 			return hash;
 
-		addFloat(FoveatedBlendPolicy::EffectiveFalloff(
-			globals::game::isVR && a_settings.foveatedBlendCurveEnabled, a_settings.foveatedBlendFalloff));
 		const bool visualizeMask =
 			a_settings.foveatedPeripheryMaskVisualization;
 		add(visualizeMask);
-		add(a_settings.foveatedDisableOuterFeather);
 
 		if (!centralUsesMaskGeometry)
 			addMaskGeometry();
@@ -185,7 +177,6 @@ namespace UpscalingDetail
 				centerArea));
 		} else {
 			addFloat(ClampFoveatedCenterScale(a_settings.foveatedCenterArea));
-			addFloat(ClampFoveatedBlendFeather(a_settings.foveatedOuterBlendFeather));
 		}
 		return hash;
 	}

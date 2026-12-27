@@ -315,12 +315,14 @@ void CheckHardOuterBoundaryAssertions()
 				renderer = {};
 				renderer.quarantined = true;
 				renderer.resetSucceeds = false;
-				for (unsigned fields : { 1u, 2u, 3u }) {
+				for (unsigned fields : { 1u, 2u, 3u, 4u, 5u, 6u, 7u }) {
 					FoveationConfigurationRequest assertion;
 					if (fields & 1u)
 						assertion.disableOuterFeather = true;
 					if (fields & 2u)
 						assertion.fovOnlyOuterFeather = 0.0f;
+					if (fields & 4u)
+						assertion.neuralFinalLdrBlendFeather = 0.0f;
 					Require(assertion.HasAnyControl() && !assertion.HasSettingsControl(),
 						"Compatibility assertions must not become mutable settings controls");
 					const auto response = ApplyFoveationConfiguration(upscaling, assertion, "foveation_configure", true);
@@ -332,13 +334,7 @@ void CheckHardOuterBoundaryAssertions()
 								upscaling.invalidations == 0 && renderer.resets == 0,
 						"Boundary assertions must not reset history, invalidate state or retire NR");
 				}
-				for (unsigned invalid : { 0u, 1u, 2u, 3u, 4u }) {
-					FoveationConfigurationRequest request;
-					request.disableOuterFeather = invalid != 0u;
-					request.fovOnlyOuterFeather = invalid == 1u ? 0.01f : invalid == 2u ? -0.01f :
-					                                                  invalid == 3u     ? std::numeric_limits<float>::quiet_NaN() :
-					                                                  invalid == 4u     ? std::numeric_limits<float>::infinity() :
-					                                                                      0.0f;
+				const auto rejectsAtomically = [&](FoveationConfigurationRequest request) {
 					request.automaticHeadsetSetup = true;
 					request.maskVisualization = true;
 					request.maskBinocularGapVisualization = true;
@@ -349,6 +345,16 @@ void CheckHardOuterBoundaryAssertions()
 								upscaling.capturedMode == FoveatedMaskCalibration::CaptureMode::Reuse && upscaling.historyResets == 0 &&
 								upscaling.invalidations == 0 && renderer.resets == 0,
 						"Forbidden boundary requests must fail before calibration, preview edits or NR transitions");
+				};
+				FoveationConfigurationRequest softBoundary;
+				softBoundary.disableOuterFeather = false;
+				rejectsAtomically(softBoundary);
+				for (const auto field : { &FoveationConfigurationRequest::fovOnlyOuterFeather, &FoveationConfigurationRequest::neuralFinalLdrBlendFeather }) {
+					for (const float invalid : { 0.01f, -0.01f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+						FoveationConfigurationRequest request;
+						request.*field = invalid;
+						rejectsAtomically(request);
+					}
 				}
 			}
 		}

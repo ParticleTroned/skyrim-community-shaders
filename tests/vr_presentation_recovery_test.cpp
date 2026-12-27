@@ -1,4 +1,5 @@
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
+#include "Features/Upscaling/VRLoadingState.h"
 
 #include <algorithm>
 #include <atomic>
@@ -59,7 +60,7 @@ namespace globals
 	State* state = &storage;
 }
 #include "vr_presentation_mutexes_under_test.h"
-std::atomic<bool> g_vrLoadingTransitionSerialOpen{ false };
+using UpscalingDetail::GetVRLoadingState;
 bool loadMenu = false, knownMenu = false, worldReady = true, exactContract = true, vendorReset = false;
 bool IsLoadingMenuContextActive() { return loadMenu; }
 bool IsKnownGameMenuContextActive() { return knownMenu; }
@@ -399,10 +400,16 @@ int main()
 	}
 	{
 		Upscaling u;
-		g_vrLoadingTransitionSerialOpen = true;
+		{
+			const auto loadingOwner = GetVRLoadingState().LockSerial();
+			(void)GetVRLoadingState().BeginLoad(loadingOwner, 1, UpscalingDetail::VRLoadingState::OpenEvidence::MenuEvent);
+		}
 		u.ServiceVRRenderScalePostMutationWatchdog("new load");
 		Require(u.resumes == 0 && u.nativeFallbacks == 0, "An open physical load cannot resume");
-		g_vrLoadingTransitionSerialOpen = false;
+		{
+			const auto loadingOwner = GetVRLoadingState().LockSerial();
+			(void)GetVRLoadingState().CloseLoad(loadingOwner, 0, 0, true);
+		}
 		u.ServiceVRRenderScalePresentationRecovery(6, "stale owner");
 		Require(u.resumes == 0 && u.nativeFallbacks == 0, "Stale service cannot affect the current owner");
 	}

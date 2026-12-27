@@ -30,6 +30,7 @@ function(read_upscaling_sources output)
         "${root}/VRRenderScaleTelemetry.cpp"
         "${root}/VRRenderScaleTransitions.cpp"
         "${root}/VRStabilizer.cpp"
+        "${root}/VRLoadingState.cpp"
         "${root}/VRSubmit.cpp"
         "${root}/VRSubmitInputs.cpp"
         "${root}/VRSubmitSource.cpp"

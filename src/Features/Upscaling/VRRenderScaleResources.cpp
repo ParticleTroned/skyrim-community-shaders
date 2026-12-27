@@ -1010,14 +1010,11 @@ bool Upscaling::TryResumeVRLowPeakNativeRestoreAfterProvenRetirement(
 	uint64_t expectedRetirementSerial = 0;
 	uint64_t completedRetirementSerial = 0;
 	{
-		const std::scoped_lock admissionLock(
-			perfModeRenderTargetRecreateQueueMutex,
-			g_vrLoadingTransitionSerialMutex,
-			g_vrLoadingMenuGateReconciliationMutex);
+		const auto admissionLock = GetVRLoadingState().LockBoundary(perfModeRenderTargetRecreateQueueMutex);
 		const uint64_t currentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+			GetVRLoadingState().Serial();
 		const bool loadingSerialOpen =
-			g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed);
+			GetVRLoadingState().IsOpen();
 		const bool loadingMenuOpen =
 			loadingMenuPhysicallyOpen ||
 			IsLoadingMenuContextActive() ||
@@ -2992,19 +2989,15 @@ void Upscaling::CaptureVREngineTargetGenerationPreparation(void* a_context)
 	// The queue is owned by Apply and the target table by the Hook. Hold the
 	// LoadingMenu edge and serial through native creation plus CSX setup so a
 	// new menu generation cannot begin after admission but before mutation.
-	context->loadingGateLock = std::unique_lock<std::mutex>(
-		g_vrLoadingMenuGateReconciliationMutex);
-	context->loadingSerialLock = std::unique_lock<std::mutex>(
-		g_vrLoadingTransitionSerialMutex);
-	context->loadingSerialReadOwner.emplace(context->loadingSerialLock);
-	if (g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
+	context->loadingBoundary.emplace(GetVRLoadingState());
+	if (GetVRLoadingState().IsOpen() ||
 		IsLoadingMenuContextActive()) {
 		throw std::runtime_error(
 			"LoadingMenu ownership changed before VR render-target recreation");
 	}
 	if (context->recoveryEpoch != 0) {
 		const uint64_t currentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+			GetVRLoadingState().Serial();
 		if (!context->upscaling->OwnsVRRecreationCheckpoint(context->recoveryEpoch, context->transitionEpoch, currentLoadingSerial)) {
 			throw std::runtime_error(
 				"Post-load recovery ownership changed before VR render-target recreation");

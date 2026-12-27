@@ -460,7 +460,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 									 IsSaveLoadTransitionContextActive() ||
 									 IsVRLoadingSubmitProtectionContextActive(*this, state));
 	const uint64_t neuralMenuQueryEpoch = neuralSubmitConfigured ?
-	                                          g_neuralMenuQueryEpoch.load(std::memory_order_acquire) :
+	                                          GetVRLoadingState().MenuQueryEpoch() :
 	                                          0;
 	const bool replayLateMenuCompositeReady =
 		neuralSubmitConfigured &&
@@ -1796,8 +1796,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 					vrPostLoadCompositorHoldLoadingSerial.load(
 						std::memory_order_acquire),
 				.currentLoadingSerial =
-					g_vrLoadingTransitionSerial.load(
-						std::memory_order_acquire),
+					GetVRLoadingState().Serial(),
 			};
 		const bool saveLoadSafeModeActive =
 			state->IsSaveLoadSafeModeActive();

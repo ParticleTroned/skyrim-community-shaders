@@ -1,4 +1,5 @@
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
+#include "Features/Upscaling/VRLoadingState.h"
 
 #include <atomic>
 #include <cstdint>
@@ -11,7 +12,7 @@ namespace
 {
 #include "vr_map_event_state_under_test.h"
 	static_assert(std::atomic<VRMapMenuEventState>::is_always_lock_free);
-	std::atomic_uint64_t g_neuralMenuQueryEpoch{ 1 };
+	using UpscalingDetail::GetVRLoadingState;
 	bool explicitMenu = true;
 	bool activationPrompt = false;
 	bool presentationTail = false;

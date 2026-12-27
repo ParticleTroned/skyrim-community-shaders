@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Features/Upscaling.h"
+#include "Features/Upscaling/VRLoadingState.h"
 #include "Features/Upscaling/Detail/VRTransition.h"
 #include "Features/VR/StabilizerIntegration.h"
 #include "RE/B/BarterMenu.h"
@@ -17,59 +18,6 @@
 
 namespace UpscalingDetail
 {
-	extern std::mutex g_vrLoadingMenuGateReconciliationMutex;
-
-	extern std::atomic_uint64_t g_vrLoadingTransitionSerial;
-
-	extern std::atomic_bool g_vrLoadingTransitionSerialOpen;
-
-	extern std::mutex g_vrLoadingTransitionSerialMutex;
-
-	class ScopedVRLoadingSerialReadOwner
-	{
-	public:
-		explicit ScopedVRLoadingSerialReadOwner(const std::unique_lock<std::mutex>& a_owner) noexcept :
-			previousOwner(std::exchange(currentOwner, std::addressof(a_owner)))
-		{}
-
-		~ScopedVRLoadingSerialReadOwner() { currentOwner = previousOwner; }
-		ScopedVRLoadingSerialReadOwner(const ScopedVRLoadingSerialReadOwner&) = delete;
-		ScopedVRLoadingSerialReadOwner& operator=(const ScopedVRLoadingSerialReadOwner&) = delete;
-
-		/** Acquire query ownership unless this thread already owns the same mutex here. */
-		static std::unique_lock<std::mutex> LockForQuery()
-		{
-			std::unique_lock lock(g_vrLoadingTransitionSerialMutex, std::defer_lock);
-			if (!currentOwner || currentOwner->mutex() != &g_vrLoadingTransitionSerialMutex || !currentOwner->owns_lock())
-				lock.lock();
-			return lock;
-		}
-
-	private:
-		static inline thread_local const std::unique_lock<std::mutex>* currentOwner = nullptr;
-		const std::unique_lock<std::mutex>* previousOwner;
-	};
-
-	extern VRVendorRelatchPolicy::LoadingMenuClose g_vrDeferredPostLoadFSRReset;
-
-	extern std::atomic_uint64_t g_vrRetainedPostLoadPresentationSerial;
-
-	extern std::atomic_uint32_t g_vrRetainedPostLoadPresentationCloseFrame;
-
-	extern std::atomic_uint32_t g_vrLoadingTransitionSourceCellFormID;
-
-	extern std::atomic_uint32_t g_vrLoadingTransitionDestinationCellFormID;
-
-	extern std::atomic_uint32_t g_vrLoadingTransitionDestinationObservationWorldFrame;
-
-	extern std::atomic_uint32_t g_vrLastResolvedWorldCellFormID;
-
-	extern std::atomic_uint32_t g_vrLoadingTransitionCloseFrame;
-
-	extern std::atomic_uint64_t g_vrLoadingTransitionCloseTickMs;
-
-	extern std::atomic_uint64_t g_neuralMenuQueryEpoch;
-
 	uint32_t GetVRPlayerCellFormID();
 
 	void ClearVRFpsStabilizerPendingSyncLocked(Upscaling& a_upscaling);
@@ -164,7 +112,7 @@ namespace UpscalingDetail
 		uint32_t a_contractGeneration)
 	{
 		const auto* state = globals::state;
-		const uint32_t closeFrame = g_vrLoadingTransitionCloseFrame.load(std::memory_order_acquire);
+		const uint32_t closeFrame = GetVRLoadingState().CloseFrame();
 		const auto& applied = a_controller.applied;
 		return HasResolvedVRFpsStabilizerDoorHandoffContext(a_upscaling, state, closeFrame) &&
 		       !IsNonLoadingVRMenuPresentationContextActive() &&
@@ -176,8 +124,7 @@ namespace UpscalingDetail
 				   applied,
 				   a_controller.targetEpoch,
 				   closeFrame,
-				   g_vrLoadingTransitionSerial.load(
-					   std::memory_order_acquire)) &&
+				   GetVRLoadingState().Serial()) &&
 		       applied.method == a_upscaleMethod &&
 		       applied.contractGeneration != 0 &&
 		       applied.contractGeneration == a_contractGeneration;

@@ -1615,7 +1615,7 @@ string(SUBSTRING
 )
 string(FIND
     "${_menu_notification}"
-    [[g_neuralMenuQueryEpoch.fetch_add(]]
+    [[GetVRLoadingState().InvalidateMenuQueries()]]
     _menu_epoch_advance_position
 )
 if(_menu_epoch_advance_position EQUAL -1)

@@ -1709,7 +1709,7 @@ bool Upscaling::ApplyOpenCompositeUpscalingBlocker(bool a_forceRefresh)
 	settings.renderScaleMode = 0;
 	settings.perfMode = 0;
 	{
-		const std::scoped_lock serialLock(g_vrLoadingTransitionSerialMutex);
+		const auto serialLock = GetVRLoadingState().LockSerial();
 		ClearVRFpsStabilizerPendingSyncLocked(*this);
 	}
 	const auto hasProviderNeutralRecoveryOwner = [&]() {
@@ -2974,7 +2974,7 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 	ServiceDeferredVRRenderScalePostLoadRecovery();
 	const bool stabilizerDoorHandoffPending = IsVRFpsStabilizerDoorHandoffPending(*this);
 	const bool loadingMenuOwnsMutation =
-		g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire) ||
+		GetVRLoadingState().IsOpen() ||
 		IsLoadingMenuContextActive() ||
 		IsLoadingMenuPhysicallyOpen();
 	const bool emitUpscalingDiagLogs = ShouldEmitUpscalingDiagLogs();

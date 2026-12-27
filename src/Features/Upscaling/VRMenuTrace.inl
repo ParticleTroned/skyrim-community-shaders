@@ -567,7 +567,7 @@ namespace UpscalingDetail
 		if (!g_vrMenuPresentationTraceRaceSexPreRollActive.load(std::memory_order_acquire)) {
 			if (g_vrMenuPresentationTraceRaceSexPreRollPending.load(std::memory_order_acquire) &&
 				GetVRStartupLoadKind() == VRStartupLoadKind::NewGame &&
-				g_vrLoadingTransitionCloseFrame.load(std::memory_order_acquire) != 0 &&
+				GetVRLoadingState().CloseFrame() != 0 &&
 				!g_vrRaceSexMenuOpenFromEvent.load(std::memory_order_acquire)) {
 				StartVRMenuPresentationTraceRaceSexPreRoll(GetVRMenuPresentationTraceFrame());
 			}

@@ -2580,6 +2580,17 @@ if(BUILD_CONTROLLER_TESTS)
         tests/vr_fps_stabilizer_config_test.cpp
     )
     add_controller_test(
+        vr_loading_state_test
+        VRLoadingState
+        tests/vr_loading_state_test.cpp
+    )
+    target_sources(
+        vr_loading_state_test PRIVATE
+        tests/vr_loading_state_peer.cpp
+        src/Features/Upscaling/VRLoadingState.cpp
+    )
+    set_tests_properties(VRLoadingState PROPERTIES TIMEOUT 15)
+    add_controller_test(
         vr_fps_stabilizer_integration_test
         VRFpsStabilizerIntegration
         tests/vr_fps_stabilizer_integration_test.cpp
@@ -5563,6 +5574,7 @@ if(BUILD_CONTROLLER_TESTS)
     target_sources(
         vr_presentation_recovery_test
         PRIVATE ${_vr_presentation_recovery_test_headers}
+        src/Features/Upscaling/VRLoadingState.cpp
     )
     target_include_directories(
         vr_presentation_recovery_test
@@ -5738,6 +5750,7 @@ if(BUILD_CONTROLLER_TESTS)
     target_sources(
         upscaling_transition_test
         PRIVATE ${_upscaling_transition_test_headers}
+        src/Features/Upscaling/VRLoadingState.cpp
     )
     target_include_directories(
         upscaling_transition_test

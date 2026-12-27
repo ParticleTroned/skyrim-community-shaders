@@ -28,7 +28,7 @@ def build_fixture(source: str) -> str:
     def host(unit):
         return (ROOT / "src/Features/Upscaling" / unit).read_text(encoding="utf-8")
 
-    declarations = definition(host("Detail/VRLoading.h"), "class ScopedVRLoadingSerialReadOwner") + ";\n"
+    declarations = ""
     renderdoc = (ROOT / "src/Features/RenderDoc.h").read_text(encoding="utf-8")
     compatibility = ("namespace globals::features { struct RenderDoc {\n"
                      "bool enableRenderDocCapture = false, renderDocModule = false, upscalingCompatible = false;\n" +
@@ -94,8 +94,8 @@ PRELUDE = r'''
 #include <stdexcept>
 #include <string_view>
 #include <utility>
-#include "Features/Upscaling/VRVendorRelatchPolicy.h"
-std::mutex g_vrLoadingTransitionSerialMutex;
+#include "Features/Upscaling/VRLoadingState.cpp"
+using UpscalingDetail::VRLoadingState;
 bool injectedRenderDoc = false;
 bool IsRenderDocDllLoaded(bool) { return injectedRenderDoc; }
 '''
@@ -134,13 +134,28 @@ template<class F> struct Relocation {
     template<class... Args> auto operator()(Args... args) { return target(args...); }
 };
 }
-std::mutex g_vrLoadingMenuGateReconciliationMutex;
-std::atomic_uint64_t g_vrLoadingTransitionSerial{1};
-std::atomic_bool g_vrLoadingTransitionSerialOpen{false};
-std::atomic_uint32_t g_vrLoadingTransitionCloseFrame{100};
-std::atomic_uint32_t g_vrLoadingTransitionSourceCellFormID{1};
-std::atomic_uint32_t g_vrLoadingTransitionDestinationCellFormID{1};
-std::atomic_uint32_t g_vrLoadingTransitionDestinationObservationWorldFrame{150};
+std::optional<VRLoadingState> fixtureLoading(std::in_place);
+VRLoadingState& GetVRLoadingState() { return *fixtureLoading; }
+void RebuildLoading(uint32_t closeFrame = 100) {
+    fixtureLoading.emplace();
+    const auto owner = GetVRLoadingState().LockSerial();
+    (void)GetVRLoadingState().BeginLoad(owner, 1, VRLoadingState::OpenEvidence::MenuEvent);
+    (void)GetVRLoadingState().CloseLoad(owner, closeFrame, 1000, true);
+}
+void OpenFixtureLoading() {
+    const auto owner = GetVRLoadingState().LockForQuery();
+    (void)GetVRLoadingState().BeginLoad(owner, 1, VRLoadingState::OpenEvidence::MenuEvent);
+}
+void AdvanceFixtureLoading() {
+    const auto owner = GetVRLoadingState().LockForQuery();
+    const auto close = GetVRLoadingState().CloseFrame();
+    (void)GetVRLoadingState().BeginLoad(owner, 1, VRLoadingState::OpenEvidence::MenuEvent);
+    (void)GetVRLoadingState().CloseLoad(owner, close, 1000, true);
+}
+void StampFixtureLoadingClose(uint32_t frame) {
+    const auto owner = GetVRLoadingState().LockForQuery();
+    (void)GetVRLoadingState().CloseLoad(owner, frame, 1000, true);
+}
 uint64_t g_vrLoadingMenuEdgeGeneration = 1;
 constexpr uint32_t kVRFpsStabilizerIdentitySyncFallbackFrames = 30;
 thread_local bool g_vrNativeRenderTargetRecreateOverrideActive = false;
@@ -149,6 +164,7 @@ bool throwDuringProviderCheck = false;
 bool enableSyncDuringSnapshot = false;
 bool raceMenuOpen = false, raceMenuTail = false, otherMenu = false, doorHandoff = false;
 std::function<void()> duringProviderCheck;
+std::function<void()> duringHistoryReset;
 uint32_t playerCell = 1;
 struct VRStabilizerSyncCompletion {
     VRVendorRelatchPolicy::StabilizerSyncOwner owner;
@@ -156,7 +172,6 @@ struct VRStabilizerSyncCompletion {
 };
 std::optional<VRStabilizerSyncCompletion> g_vrStabilizerSyncCompletion;
 bool IsLoadingMenuContextActive() { return physicalMenuOpen; }
-std::atomic_bool g_vrLoadingTransitionPhysicalClosePending{false};
 std::atomic_uint64_t g_vrStableStartupLoadingSerial{0};
 std::atomic_uint32_t g_vrLoadingTransitionTailEndFrame{0}, g_vrMenuPresentationTailEndFrame{0};
 std::atomic_uint32_t g_vrLoadingMenuPresentationTailEndFrame{0};
@@ -178,10 +193,10 @@ bool IsSaveLoadMutationContextActive(const State* state) {
 bool HasCompletedVRWorldFrameAfterLatestLoad(const State*);
 uint32_t GetVRPlayerCellFormID() {
     if (replaceOwnerDuringSample) {
-        const std::scoped_lock lock(g_vrLoadingTransitionSerialMutex);
+        const auto lock = GetVRLoadingState().LockSerial();
         ++g_vrLoadingMenuEdgeGeneration;
-        g_vrLoadingTransitionSerial = 2;
-        g_vrLoadingTransitionCloseFrame = 180;
+        (void)GetVRLoadingState().BeginLoad(lock, 1, VRLoadingState::OpenEvidence::MenuEvent);
+        (void)GetVRLoadingState().CloseLoad(lock, 180, 1000, true);
     }
     return playerCell;
 }
@@ -344,7 +359,7 @@ struct Upscaling {
     bool GetVRRenderScaleModeRequested() const { return true; }
     uint32_t GetEffectiveUpscalingQualityMode() const { return 3; }
     bool CanDispatchExistingVRVendorEvaluation(UpscaleMethod) const { return true; }
-    void RequestHistoryReset() {}
+    void RequestHistoryReset() { if (duringHistoryReset) duringHistoryReset(); }
     std::atomic_uint32_t pendingVRFpsStabilizerSyncFrame{0};
     std::atomic_bool pendingPerfModeRenderTargetRecreate{false};
     std::atomic_bool postLoadRuntimeResetPending{false};
@@ -365,9 +380,6 @@ struct Upscaling {
 bool DeferVRPerfModeBootLatchForPendingDLSS(const Upscaling&) { return false; }
 bool IsCurrentVRFpsStabilizerDoorHandoff(const Upscaling&, uint64_t) { return doorHandoff; }
 bool IsVRRenderScaleAppliedVendorContractExact(const auto&, const auto&, Upscaling::UpscaleMethod) { return true; }
-std::atomic_uint64_t g_vrRetainedPostLoadPresentationSerial{0};
-std::atomic_uint32_t g_vrRetainedPostLoadPresentationCloseFrame{0};
-struct {} g_vrDeferredPostLoadFSRReset;
 namespace globals::features { Upscaling upscaling; }
 struct VREngineTargetGenerationSnapshot {};
 struct VREngineTargetGenerationDelta {};
@@ -404,6 +416,7 @@ void Reset() {
     globals::features::renderDoc = {};
     globals::game::isVR = VRFpsStabilizer::loaded = true;
     duringProviderCheck = {};
+    duringHistoryReset = {};
     playerCell = 1;
     fixtureState.frameCount = 200;
     fixtureState.lastCompletedWorldRenderFrame = fixtureState.lastWorldRenderFrame = 199;
@@ -415,13 +428,8 @@ void Reset() {
     fixtureState.engineIdle = true;
     fixtureState.worldLoad = false;
     globals::state = &fixtureState;
-    g_vrLoadingTransitionSerial = 1;
-    g_vrLoadingTransitionCloseFrame = 100;
-    g_vrLoadingTransitionSerialOpen = false;
+    RebuildLoading();
     g_vrLoadingMenuEdgeGeneration = 1;
-    g_vrLoadingTransitionSourceCellFormID = 1;
-    g_vrLoadingTransitionDestinationCellFormID = 1;
-    g_vrLoadingTransitionDestinationObservationWorldFrame = 150;
     g_vrStabilizerSyncCompletion = VRStabilizerSyncCompletion{
         {{1,100},1}, VRVendorRelatchPolicy::StabilizerSyncOutcome::Resolved};
     auto& u = globals::features::upscaling;
@@ -441,8 +449,6 @@ void Reset() {
     u.perfMode.boot = {};
     u.targetEpoch = 4;
     u.vrStartupDestination = {};
-    g_vrRetainedPostLoadPresentationSerial = 0;
-    g_vrRetainedPostLoadPresentationCloseFrame = 0;
     u.pendingVRFpsStabilizerSyncFrame = 0;
     u.vrRenderScaleTransitionController = {};
     u.providerChecks = u.cleanupCalls = 0;
@@ -455,11 +461,11 @@ void Reset() {
     dynamicResolutionDisabled = false;
 }
 void RequireReleased() {
-    auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
+    auto query = GetVRLoadingState().LockForQuery();
     Require(query.owns_lock(), "A stale recreation owner bypassed normal locking");
     query.unlock();
-    std::unique_lock gate(g_vrLoadingMenuGateReconciliationMutex, std::try_to_lock);
-    Require(gate.owns_lock(), "Recreation retained the loading gate");
+    const auto boundary = GetVRLoadingState().LockBoundary();
+    Require(boundary.owns_lock(), "Recreation retained the loading gate");
 }
 void NativeRenderSizeCallback(bool reduced = true) {
     BSOpenVR_GetRenderTargetSize::func.target = [](RE::BSOpenVR*, uint32_t* width, uint32_t* height) {
@@ -481,12 +487,12 @@ void CheckRecreationCallbacks() {
         VREngineTargetRecreateCheckpointContext context{
             .upscaling=&u, .snapshot=&snapshot, .delta=&delta, .transitionEpoch=4, .recoveryEpoch=3};
         Upscaling::CaptureVREngineTargetGenerationPreparation(&context);
-        Require(context.captured && context.loadingSerialLock.owns_lock() && context.loadingGateLock.owns_lock(),
+        Require(context.captured && context.loadingBoundary && context.loadingBoundary->owns_lock(),
             "Recreation did not retain load ownership");
         NativeRenderSizeCallback();
         Require(!HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(u), "Resolved sync was lost during setup");
         Require(!HasTerminalVRFpsStabilizerFallbackForCurrentLoad(), "Resolved sync became terminal");
-        Require(context.loadingSerialLock.owns_lock(), "Readiness query released the recreation lock");
+        Require(context.loadingBoundary && context.loadingBoundary->owns_lock(), "Readiness query released the recreation lock");
         context.ReleaseLoadingBoundaryOwnership();
         context.ReleaseLoadingBoundaryOwnership();
         RequireReleased();
@@ -511,13 +517,13 @@ void CheckReadinessOwnership() {
     for (auto invalid : {UINT32_MAX, 201u}) {
         fixtureState.lastCompletedWorldRenderFrame = invalid;
         Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState) &&
-            !g_vrLoadingTransitionDestinationCellFormID && !g_vrLoadingTransitionDestinationObservationWorldFrame,
+            !GetVRLoadingState().ReadDestination().destinationCell && !GetVRLoadingState().ReadDestination().observationWorldFrame,
             "Missing or future world frame poisoned destination readiness");
     }
     fixtureState.lastCompletedWorldRenderFrame = 199;
     Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState), "First destination sample became ready");
-    Require(g_vrLoadingTransitionDestinationCellFormID == 2 &&
-        g_vrLoadingTransitionDestinationObservationWorldFrame == 199, "Destination observation was not published");
+    Require(GetVRLoadingState().ReadDestination().destinationCell == 2 &&
+        GetVRLoadingState().ReadDestination().observationWorldFrame == 199, "Destination observation was not published");
     fixtureState.lastCompletedWorldRenderFrame = 200;
     Require(GetReadyVRFpsStabilizerSyncOwner(&fixtureState).has_value(), "Fresh destination frame was not admitted");
     playerCell = 0;
@@ -530,9 +536,9 @@ void CheckReadinessOwnership() {
     Reset();
     replaceOwnerDuringSample = true;
     Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState), "A superseded load was accepted");
-    Require(g_vrLoadingTransitionDestinationCellFormID == 1, "Stale sampling replaced destination ownership");
+    Require(GetVRLoadingState().ReadDestination().destinationCell == 0, "Stale sampling replaced destination ownership");
     Reset();
-    g_vrLoadingTransitionSerialOpen = true;
+    OpenFixtureLoading();
     Require(!GetReadyVRFpsStabilizerSyncOwner(&fixtureState), "An open load was accepted");
     Require(!HasTerminalVRFpsStabilizerFallbackForCurrentLoad(), "An open load inherited old fallback");
     Reset();
@@ -574,27 +580,24 @@ void CheckExceptionCleanup() {
 void CheckBorrowedOwnerBounds() {
     Reset();
     {
-        std::mutex unrelated;
-        std::unique_lock owner(unrelated);
-        ScopedVRLoadingSerialReadOwner scope(owner);
-        auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
-        Require(query.owns_lock(), "An unrelated mutex bypassed serial locking");
+        VRLoadingState unrelated;
+        const auto owner = unrelated.LockSerial();
+        auto query = GetVRLoadingState().LockForQuery();
+        Require(query.owns_lock(), "An unrelated owner bypassed serial locking");
     }
     {
-        std::unique_lock owner(g_vrLoadingTransitionSerialMutex, std::defer_lock);
-        ScopedVRLoadingSerialReadOwner scope(owner);
-        auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
+        auto owner = GetVRLoadingState().DeferSerialLock();
+        auto query = GetVRLoadingState().LockForQuery();
         Require(query.owns_lock(), "An unowned lock bypassed serial locking");
     }
     {
-        std::unique_lock owner(g_vrLoadingTransitionSerialMutex);
-        ScopedVRLoadingSerialReadOwner outer(owner);
+        const auto owner = GetVRLoadingState().LockSerial();
         {
-            ScopedVRLoadingSerialReadOwner inner(owner);
-            auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
+            const auto inner = GetVRLoadingState().LockForQuery();
+            const auto query = GetVRLoadingState().LockForQuery();
             Require(!query.owns_lock(), "A nested query reacquired the recreation lock");
         }
-        auto query = ScopedVRLoadingSerialReadOwner::LockForQuery();
+        const auto query = GetVRLoadingState().LockForQuery();
         Require(!query.owns_lock() && owner.owns_lock(), "Nested cleanup lost the enclosing owner");
     }
     RequireReleased();
@@ -650,7 +653,7 @@ void CheckPostLoadRecovery() {
         Reset();
         auto& u = globals::features::upscaling;
         if (stale == 1) physicalMenuOpen = true;
-        if (stale == 2) g_vrLoadingTransitionSerialOpen = true;
+        if (stale == 2) OpenFixtureLoading();
         if (stale == 3) u.vrRenderScaleTransitionController.postLoadRecovery.recoveryEpoch = 9;
         if (stale == 4) u.vrRenderScaleTransitionController.postLoadRecovery.loadingSerial = 2;
         u.PrepareVRRenderScalePostLoadRecovery(stale == 0 ? 0 : 3);
@@ -689,7 +692,7 @@ void CheckPresentationResume() {
         Reset();
         auto& u = globals::features::upscaling;
         fixtureState.lastCompletedWorldRenderFrame = fixtureState.lastWorldRenderFrame = 200;
-        if (gate == 0) g_vrLoadingTransitionSerialOpen = true;
+        if (gate == 0) OpenFixtureLoading();
         if (gate == 1) u.vrRenderScaleUnresolvedPhysicalMutationEpoch = 4;
         if (gate == 2) u.vrRenderScalePostMutationSerializationEpoch = 5;
         if (gate == 3) fixtureState.lastCompletedWorldRenderFrame = 199;
@@ -823,10 +826,10 @@ void CheckStartupGraceAdmission() {
     reject([&] { s.lastCompletedWorldRenderFrame = 198; }, "Stale destination accepted");
     reject([&] { s.lastCompletedWorldRenderFrame = UINT32_MAX; }, "Missing destination accepted");
     reject([&] { s.lastCompletedWorldRenderFrame = 201; }, "Future destination accepted");
-    reject([] { g_vrLoadingTransitionCloseFrame = 199; }, "Pre-close frame accepted");
-    reject([] { g_vrLoadingTransitionCloseFrame = 0; }, "Missing close accepted");
-    reject([] { g_vrLoadingTransitionSerialOpen = true; }, "Reopened load accepted");
-    reject([] { ++g_vrLoadingTransitionSerial; }, "Different load accepted");
+    reject([] { StampFixtureLoadingClose(199); }, "Pre-close frame accepted");
+    reject([] { RebuildLoading(0); }, "Missing close accepted");
+    reject([] { OpenFixtureLoading(); }, "Reopened load accepted");
+    reject([] { AdvanceFixtureLoading(); }, "Different load accepted");
     reject([] { physicalMenuOpen = true; }, "Loading menu accepted");
     reject([] { raceMenuTail = true; }, "Race menu tail accepted");
     reject([] { otherMenu = true; }, "Other menu accepted");
@@ -876,8 +879,8 @@ void CheckReleasedStartupMasks() {
     reject([&] { s.engineIdle = false; }, "Engine activity");
     reject([&] { ++s.saveLoadSafeModeEndFrame; }, "Overlapping save");
     reject([&] { s.worldLoad = false; }, "Ordinary save");
-    reject([] { ++g_vrLoadingTransitionSerial; }, "New load");
-    reject([] { g_vrLoadingTransitionSerialOpen = true; }, "Reopened loading menu");
+    reject([] { AdvanceFixtureLoading(); }, "New load");
+    reject([] { OpenFixtureLoading(); }, "Reopened loading menu");
     reject([] { otherMenu = true; }, "Menu presentation");
     reject([] { g_vrStabilizerSyncCompletion.reset(); }, "Unresolved Stabilizer");
 }
@@ -927,8 +930,7 @@ void CheckStartupDestination() {
     s.engineIdle = true;
     Require(!observe(110), "Interrupted proof was retained");
     {
-        std::unique_lock lock(g_vrLoadingTransitionSerialMutex);
-        const ScopedVRLoadingSerialReadOwner owner(lock);
+        const auto lock = GetVRLoadingState().LockSerial();
         Require(observe(111) && lock.owns_lock(), "Stable destination failed under borrowed lock");
     }
     Require(!ShouldDeferExplicitVRRenderScaleRelatch(u, Origin::PostLoadSync, &s, 4) &&
@@ -949,20 +951,19 @@ void CheckStartupDestination() {
     Require(!observe(117) && observe(118), "World failed to recover safely during the loading tail");
     g_vrMenuPresentationTailEndFrame = 125;
     Require(!observe(119) && IsVRMenuPresentationTailActive(&s), "Unrelated menu tail lost protection");
-    ++g_vrLoadingTransitionSerial;
+    AdvanceFixtureLoading();
     Require(IsVRLoadingPresentationTailActive(&s) && !observe(120), "New loading serial inherited proof");
 }
 void CheckNewGameAndRaceMenuAdmission() {
     Reset();
     auto& u = globals::features::upscaling;
-    g_vrLoadingTransitionSerial = g_vrLoadingMenuEdgeGeneration = 0;
-    g_vrLoadingTransitionCloseFrame = g_vrLoadingTransitionSourceCellFormID = 0;
+    fixtureLoading.emplace();
+    g_vrLoadingMenuEdgeGeneration = 0;
     g_vrStabilizerSyncCompletion.reset();
     fixtureState.lastCompletedWorldRenderFrame = UINT32_MAX;
     u.latched = false;
     {
-        std::unique_lock serial(g_vrLoadingTransitionSerialMutex);
-        const ScopedVRLoadingSerialReadOwner owner(serial);
+        const auto serial = GetVRLoadingState().LockSerial();
         Require(UsesVRRenderScaleStartupActivationProtection(u, &fixtureState, true) &&
                 !CanActivateVRRenderScaleRuntime(u), "New game activated before a completed world frame");
         fixtureState.lastCompletedWorldRenderFrame = 199;
@@ -999,9 +1000,21 @@ void CheckFSRRetentionConfigReload() {
         u.vrRenderScalePostMutationSerializationEpoch = 0;
         // A config reload can publish after inactive-sync admission without owning the serial mutex.
         enableSyncDuringSnapshot = reload;
+        u.postLoadRuntimeResetPending = true;
+        uint32_t historyResets = 0;
+        duringHistoryReset = [&] {
+            ++historyResets;
+            Require(!GetVRLoadingState().RetainsPresentation({1, 100}),
+                "Retained presentation was published before history reset");
+            Require(u.postLoadRuntimeResetPending,
+                "Pending recovery was cleared before history reset");
+        };
         Require(u.TryRetainFSRForCompletedSaveLoad(Upscaling::UpscaleMethod::kFSR, 3) &&
-                g_vrRetainedPostLoadPresentationSerial == 1 && g_vrRetainedPostLoadPresentationCloseFrame == 100,
+                GetVRLoadingState().RetainsPresentation({1, 100}),
             "FSR retention failed when Stabilizer was enabled after admission");
+        Require(historyResets == 1 && !u.postLoadRuntimeResetPending,
+            "Retained presentation did not commit its host reset work");
+        duringHistoryReset = {};
         Require(u.providerChecks == 1, "FSR retention skipped resource validation");
         RequireRecoveryReleased();
     }

@@ -208,7 +208,7 @@ namespace UpscalingDetail
 	{
 		return IsCurrentVRFpsStabilizerDoorHandoff(
 			a_profile,
-			g_vrLoadingTransitionSerial.load(std::memory_order_acquire));
+			GetVRLoadingState().Serial());
 	}
 
 	bool ShouldAcceptVRUpscalingTransitionRequest(

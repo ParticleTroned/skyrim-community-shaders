@@ -1,5 +1,6 @@
 #include "Features/Upscaling/VRRenderScaleProfiles.h"
 #include "Features/Upscaling/VRRenderScaleModePolicy.h"
+#include "Features/Upscaling/VRLoadingState.h"
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
 
 #include <algorithm>
@@ -42,8 +43,7 @@ namespace magic_enum
 	}
 }
 const char* BoolText(bool value) { return value ? "true" : "false"; }
-std::atomic<bool> g_vrLoadingTransitionSerialOpen = false;
-std::atomic<uint64_t> g_vrLoadingTransitionSerial = 0;
+using UpscalingDetail::GetVRLoadingState;
 bool IsLoadingTransitionTailActive(void*) { return false; }
 struct float2
 {

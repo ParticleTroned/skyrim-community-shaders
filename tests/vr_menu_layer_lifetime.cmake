@@ -43,7 +43,8 @@ add_controller_test(
     VRMenuLayerLifetime
     tests/vr_menu_layer_lifetime_test.cpp
 )
-target_sources(vr_menu_layer_lifetime_test PRIVATE ${_menu_lifetime_headers})
+target_sources(vr_menu_layer_lifetime_test PRIVATE ${_menu_lifetime_headers}
+    src/Features/Upscaling/VRLoadingState.cpp)
 target_include_directories(
     vr_menu_layer_lifetime_test
     PRIVATE "${_menu_lifetime_dir}"

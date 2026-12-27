@@ -13,12 +13,40 @@ if(DEVBENCH_BRIDGE)
     list(APPEND VCPKG_MANIFEST_FEATURES "devbench-bridge")
 endif()
 
-set(_CSX_VERSION_DEFAULT "3.21-VR")
-if(CMAKE_BINARY_DIR MATCHES [[[/\\]build[/\\]AIO-Release$]])
+if(
+    CMAKE_BINARY_DIR MATCHES [[[/\\]build[/\\]AIO-Release$]]
+    OR (DEFINED ENABLE_SKYRIM_VR AND NOT ENABLE_SKYRIM_VR)
+)
     set(_CSX_VERSION_DEFAULT "3.15-SE")
-elseif(DEFINED ENABLE_SKYRIM_VR AND NOT ENABLE_SKYRIM_VR)
-    set(_CSX_VERSION_DEFAULT "3.15-SE")
+else()
+    set(_CSX_VERSION_DEFAULT "3.22-VR")
 endif()
+
+# Automatic regeneration retains the previous preset. Older local caches
+# with a nonzero patch used the mapped VR line.
+if(
+    CSX_VERSION
+        STREQUAL
+        "${CMAKE_PROJECT_VERSION_MAJOR}.${CMAKE_PROJECT_VERSION_MINOR}-VR"
+    AND NOT CSX_VERSION STREQUAL _CSX_VERSION_DEFAULT
+    AND _CSX_VERSION_DEFAULT MATCHES "-VR$"
+    AND NOT CSX_RELEASE_VERSION
+    AND NOT CSX_TEST_BUILD
+    AND (
+        CSX_VERSION STREQUAL _CSX_PREVIOUS_DEFAULT
+        OR (
+            NOT DEFINED _CSX_PREVIOUS_DEFAULT
+            AND CMAKE_PROJECT_VERSION_PATCH GREATER 0
+        )
+    )
+)
+    unset(CSX_VERSION CACHE)
+endif()
+set(_CSX_PREVIOUS_DEFAULT
+    "${_CSX_VERSION_DEFAULT}"
+    CACHE INTERNAL
+    "Last CSX default compatibility line."
+)
 set(CSX_VERSION
     "${_CSX_VERSION_DEFAULT}"
     CACHE STRING

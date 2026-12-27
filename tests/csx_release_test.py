@@ -54,6 +54,7 @@ class ReleaseTests(unittest.TestCase):
         for expected, baseline, core in (
             ("3.20.0", "csx3.19.2", (3, 20)),
             ("3.21.0", "csx3.20.1", (3, 21)),
+            ("3.22.0", "csx3.21.3", (3, 22)),
         ):
             with self.subTest(expected=expected):
                 result = self.planned(expected, tags=["csx3.18.9", baseline], core=core)
@@ -79,6 +80,7 @@ class ReleaseTests(unittest.TestCase):
                 ("3.19.2", "3.19-VR", True), ("3.15.7", "3.15-SE", True),
                 ("3.20.0", "3.20-VR", True), ("3.21.0", "3.21-VR", True),
                 ("3.21.1", "3.21-VR", True),
+                ("3.22.0", "3.22-VR", True), ("3.21.3", "3.22-VR", False),
                 ("3.20.1", "3.21-VR", False),
                 ("3.19.2", "3.15-SE", False), ("03.19.2", "3.19-VR", False),
                 ("3.19.2-rc.1", "3.19-VR", False), ("3.19.65536", "3.19-VR", False),
@@ -91,6 +93,16 @@ class ReleaseTests(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
 
+    def test_vr_presets_share_the_release_line(self):
+        presets = json.loads((ROOT / "CMakePresets.json").read_text(encoding="utf-8"))
+        variables = {p["name"]: p.get("cacheVariables", {}) for p in presets["configurePresets"]}
+        versions = json.loads((ROOT / "version/local-build.json").read_text(encoding="utf-8"))
+        line = variables["ALL"]["CSX_VERSION"]
+        self.assertEqual(versions[line], "3.22.0")
+        for name in ("VR", "PRE-AE", "ALL-VS2022"):
+            with self.subTest(preset=name):
+                self.assertEqual(variables[name]["CSX_VERSION"], line)
+
     def test_local_versions_metadata_and_reconfiguration(self):
         version_setup = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8").split("\nproject(", 1)[0]
         # Metadata-only probes do not need the compiler/toolchain's CMake minimum.
@@ -102,6 +114,21 @@ class ReleaseTests(unittest.TestCase):
             (source / "version").mkdir(parents=True)
             manifest = source / "version/local-build.json"
             manifest.write_bytes((ROOT / "version/local-build.json").read_bytes())
+
+            def configure(*arguments):
+                return subprocess.run(
+                    ["cmake", "-G", "Ninja", "-S", str(source), "-B", str(build),
+                     "-DCSX_RELEASE_VERSION=", "-DCSX_TEST_BUILD=", *arguments],
+                    text=True, capture_output=True,
+                )
+
+            # Start with the cache of a previously configured local VR build.
+            (source / "CMakeLists.txt").write_text(
+                'cmake_minimum_required(VERSION 3.20)\nproject(VersionProbe VERSION 3.21.3 LANGUAGES NONE)\n',
+                encoding="utf-8",
+            )
+            result = configure("-DCSX_VERSION:STRING=3.21-VR")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             (source / "CMakeLists.txt").write_text(
                 version_setup + '\nproject(VersionProbe VERSION "${_CSX_PROJECT_VERSION}" LANGUAGES NONE)\n'
                 'file(WRITE "${CMAKE_BINARY_DIR}/labels.txt" "${PROJECT_VERSION}|${CSX_PLUGIN_VERSION}|${CSX_BUILD_LABEL}")\n'
@@ -110,21 +137,17 @@ class ReleaseTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            def configure(*arguments):
-                return subprocess.run(
-                    ["cmake", "-G", "Ninja", "-S", str(source), "-B", str(build),
-                     "-DCSX_VERSION=3.21-VR", "-DCSX_RELEASE_VERSION=", "-DCSX_TEST_BUILD=", *arguments],
-                    text=True, capture_output=True,
-                )
-
+            local = "3.22.0|CSX 3.22.0-VR|CSX 3.22.0-VR"
+            custom = "3.23.0|CSX 3.23.0-VR|CSX 3.23.0-VR"
             for arguments, expected in (
-                ([], "3.21.3|CSX 3.21.3-VR|CSX 3.21.3-VR"),
+                ([], local),
                 (["-DCSX_VERSION=3.15-SE"], "3.15.0|CSX 3.15.0-SE|CSX 3.15.0-SE"),
-                ([], "3.21.3|CSX 3.21.3-VR|CSX 3.21.3-VR"),
-                (["-DCSX_VERSION=3.22-VR"], "3.22.0|CSX 3.22.0-VR|CSX 3.22.0-VR"),
-                (["-DCSX_RELEASE_VERSION=3.21.5"], "3.21.5|CSX 3.21.5-VR|CSX 3.21.5-VR"),
-                (["-DCSX_TEST_BUILD=RC218-2026-09-07"], "3.21.3|CSX 3.21.3-VR|CSX 3.21-VR RC218 (2026-09-07)"),
-                ([], "3.21.3|CSX 3.21.3-VR|CSX 3.21.3-VR"),
+                (["-UCSX_VERSION"], local),
+                (["-DCSX_VERSION=3.23-VR"], custom),
+                ([], custom),
+                (["-DCSX_VERSION=3.22-VR", "-DCSX_RELEASE_VERSION=3.22.2"], "3.22.2|CSX 3.22.2-VR|CSX 3.22.2-VR"),
+                (["-DCSX_TEST_BUILD=RC218-2026-09-07"], "3.22.0|CSX 3.22.0-VR|CSX 3.22-VR RC218 (2026-09-07)"),
+                ([], local),
             ):
                 with self.subTest(arguments=arguments):
                     result = configure(*arguments)
@@ -141,15 +164,15 @@ class ReleaseTests(unittest.TestCase):
                     self.assertIn(f'"FileVersion", "{numeric}.0"', resource)
                     self.assertIn(f'"ProductVersion", "{label}"', resource)
 
-            manifest.write_text(json.dumps({"3.21-VR": "3.21.4"}), encoding="utf-8")
+            manifest.write_text(json.dumps({"3.22-VR": "3.22.1"}), encoding="utf-8")
             result = subprocess.run(["cmake", "--build", str(build)], text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual((build / "labels.txt").read_text(encoding="utf-8"),
-                             "3.21.4|CSX 3.21.4-VR|CSX 3.21.4-VR")
+                             "3.22.1|CSX 3.22.1-VR|CSX 3.22.1-VR")
 
             for content in ('{', '[]', *(
-                json.dumps({"3.21-VR": value})
-                for value in ("", "3.21.01", "3.21.1-rc.1", "3.21.65536", "3.20.1", 1, None)
+                json.dumps({"3.22-VR": value})
+                for value in ("", "3.22.01", "3.22.1-rc.1", "3.22.65536", "3.21.3", 1, None)
             )):
                 with self.subTest(manifest=content):
                     manifest.write_text(content, encoding="utf-8")

@@ -3,18 +3,18 @@
 CSX keeps release metadata separate from test-build identities:
 
 -   `CSX_VERSION` is the release and compatibility version, such as
-    `3.21-VR`.
+    `3.22-VR`.
 -   `version/local-build.json` maps compatibility lines to local numeric
-    versions, currently `3.21.3` for `3.21-VR`. Unlisted lines retain patch
+    versions, currently `3.22.0` for `3.22-VR`. Unlisted lines retain patch
     zero. CMake and shader-cache packaging read this same file. Stable
     release automation can override it through `CSX_RELEASE_VERSION`.
 -   `CSX_TEST_BUILD` is an optional test-distribution identity, such as
     `RC218-2026-09-07`.
 
-A stable build displays `CSX 3.21.3-VR`, including the patch component.
+A stable build displays `CSX 3.22.0-VR`, including the patch component.
 Allocated test builds retain the independent series and RC identity, for
-example `CSX 3.21-VR RC218 (2026-09-07)`, with archive name
-`CSX_AIO-3.21-VR-RC218-2026-09-07.7z`. Persisted plugin metadata contains
+example `CSX 3.22-VR RC218 (2026-09-07)`, with archive name
+`CSX_AIO-3.22-VR-RC218-2026-09-07.7z`. Persisted plugin metadata contains
 the numeric version without the test identifier.
 
 ## Stored state
@@ -96,9 +96,7 @@ source.
 
 ## Shader-cache boundary
 
-The test-build identity currently does **not** alter `Plugin::VERSION_LABEL`,
-`CSX_PLUGIN_VERSION`, the compatibility marker, Settings version, or any
-shader-cache metadata or validation. The compatibility marker continues to
-use `CSX_VERSION`. Numeric plugin metadata uses the version resolved from
-`CSX_VERSION`, `version/local-build.json`, and any `CSX_RELEASE_VERSION` override.
-This is intentional until shader management owns and defines the relationship.
+The RC number and date appear in the display label and archive name.
+The DLL, saved settings, and shader-cache metadata use the numeric plugin
+version from `CSX_VERSION`, `version/local-build.json`, and any stable
+`CSX_RELEASE_VERSION` override. The RC identity does not affect shader reuse.

@@ -9,7 +9,7 @@
 struct Upscaling;
 namespace RE
 {
-	struct MenuOpenCloseEvent;
+	class MenuOpenCloseEvent;
 }
 
 namespace UpscalingDetail

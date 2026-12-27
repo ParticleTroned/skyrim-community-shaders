@@ -1054,7 +1054,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
 
     def test_shipped_caches_match_local_plugin_version(self) -> None:
         for runtime in ("SE", "VR"):
-            self.assertEqual(BUILDER.default_plugin_version(REPO, runtime), "CSX 3.21.3-VR")
+            self.assertEqual(BUILDER.default_plugin_version(REPO, runtime), "CSX 3.22.0-VR")
 
     def test_runtime_remains_in_each_record_compile_state(self) -> None:
         states: list[str] = []

@@ -383,7 +383,7 @@ the supplied cache.
 | Managed A/B pack format and runtime store       | `src/Utils/ShaderCachePack.*`                       |
 | External compatibility ABI                      | `include/VRAPI/CSshadercompatibilityapi.h`          |
 | Offline compatibility variants                  | `config/shader-compatibility-variants.json`         |
-| Plugin versions written to `Info.ini`           | `CMakePresets.json`                                 |
+| Plugin versions written to `Info.ini`           | `CMakePresets.json` and `version/local-build.json`  |
 | Feature versions written to `Info.ini`          | `features/*/Shaders/Features/*.ini`                 |
 | Standalone/reusable cache CI                    | `.github/workflows/shader-cache.yaml`               |
 | Managed-cache FOMOD assembly                    | `tools/build-fomod-package.py`                      |
@@ -515,6 +515,7 @@ if ($status) {
 
 git rev-parse HEAD
 Select-String -Path CMakePresets.json -Pattern "CSX_VERSION"
+Get-Content version/local-build.json
 ```
 
 Run the feature-version audit before compiling. Shader or include changes
@@ -750,7 +751,7 @@ For one runtime:
 ```powershell
 & $cachePython tools/build-shader-cache.py `
     --runtime SE `
-    --plugin-version "CSX 3.15-SE" `
+    --plugin-version "CSX 3.15.0-SE" `
     --package `
     --package-label "v1.7.0"
 ```
@@ -760,17 +761,17 @@ For both runtimes:
 ```powershell
 & $cachePython tools/build-shader-cache.py `
     --runtime both `
-    --plugin-version-se "CSX 3.15-SE" `
-    --plugin-version-vr "CSX 3.19-VR" `
+    --plugin-version-se "CSX 3.15.0-SE" `
+    --plugin-version-vr "CSX 3.22.0-VR" `
     --package `
     --package-label "v1.7.0"
 ```
 
-`--plugin-version` cannot be used with `--runtime both`. Never use the release
-tag as the plugin version unless it is literally the plugin's runtime version
-label. The label and generated marker are the package handshake; packed-record
-validity is independently determined from shader ABI, source, compile state,
-and applicable external compatibility requirements.
+`--plugin-version` cannot be used with `--runtime both`. Use the DLL's
+`Plugin::VERSION_LABEL` for `Info.ini` and the release tag for `--package-label`.
+The runtime checks packed records against the shader ABI, source, compile
+state, and applicable external compatibility requirements. Changing only
+the plugin version does not invalidate compatible shader bytecode.
 
 ## Validation and artifact checks
 
@@ -965,13 +966,12 @@ both runtimes; manual runs include both by default.
 ### Stable main-VR releases
 
 Dispatch `Release: Semantic Version` on `main-VR` with `release_type=stable`
-and `expected_version` set to the next CSX patch, for example `3.19.2`
-after `csx3.19.1`. The explicit expectation prevents accidentally releasing
-a different version. The pipeline requires a clean checkout, the exact
-current remote head, a reachable CSX baseline in the universal core's
-major/minor line, and an unused next patch tag. It never rewrites tags or
-force-pushes a branch. The existing dev/hotfix semantic-release path remains
-separate.
+and `expected_version` set to the next patch or the first release of the
+next minor line, for example `3.22.0` after `csx3.21.3`. The pipeline checks
+the requested version against the universal core's major/minor line and
+the latest reachable stable CSX baseline. It requires a clean checkout,
+the exact current remote head, and an unused release tag. It never rewrites
+tags or force-pushes a branch. The dev/hotfix release path remains separate.
 
 The pipeline audits feature versions against the preceding CSX tag, applies
 required feature INI bumps unless disabled, and rejects unresolved audit
@@ -982,12 +982,11 @@ If artifact dispatch fails after allocation, resume `release-build.yaml`
 on that existing tag; do not allocate or replace the tag again.
 
 The shared build passes the validated tag version as `CSX_RELEASE_VERSION`.
-For `csx3.19.2`, the DLL/file version is `3.19.2`, its display label is
-`CSX 3.19.2-VR`, and the AIO is `CSX_AIO-3.19.2-VR.7z`. The compatibility
-label remains `CSX 3.19-VR`, shared by the universal core and both shader
-caches. The release version is recorded in producer provenance and cannot
-be combined with a test-build identity. Ordinary builds retain their
-existing version behavior.
+For `csx3.22.0`, the project version is `3.22.0`, the Windows file version
+is `3.22.0.0`, and the AIO is `CSX_AIO-3.22.0-VR.7z`. The universal core
+and both shader caches use `CSX 3.22.0-VR` as the plugin version.
+The compatibility line is `3.22-VR`. A release version cannot be combined
+with a test-build identity.
 
 Production explicitly disables DevBench and Tracy. The release build runs
 controller tests, shader validation and shader tests, builds both runtime
@@ -1055,7 +1054,7 @@ ShaderCache-SE-AE/ShaderCache/
 | Feature `[Info] Version` or shipped enabled profile                                          | Rebuild and verify generated `Info.ini`                                                           |
 | SE/VR validation YAML or permutation inventory                                               | Rebuild that runtime; rebuild both if shared assumptions changed                                  |
 | Selected profile constants, excluded packages, or ImageSpace mapping in the builder          | Rebuild every affected profile/runtime                                                            |
-| Plugin version label                                                                         | Update `CMakePresets.json`, then rebuild matching runtime caches                                  |
+| Plugin version label                                                                         | [Update the version inputs](#updating-the-plugin-version) and verify release cache metadata       |
 | Compiler flags, macro ordering, cache filename/key, descriptor mapping, or source resolution | Coordinate runtime and builder changes, then rebuild                                              |
 | Digest algorithm or manifest shape                                                           | Update both languages and schema; update the pin if source hashing changes, then rebuild          |
 | Pinned hlslkit revision                                                                      | Perform the compatibility procedure below; never bump blindly                                     |
@@ -1090,13 +1089,14 @@ check to a warning.
 
 1. Update the appropriate `CSX_VERSION` values in
    `CMakePresets.json` and the matching default in `CMakeLists.txt`.
-   Keep the project version derived from these values; release automation
-   supplies the stable patch version.
-2. Confirm the compiled plugin's `Plugin::VERSION_LABEL` will be identical.
-3. Rebuild the caches; do not reuse archives whose `Info.ini` has the previous
-   label.
-4. Use the release tag only as `--package-label`.
-5. Inspect both generated `Info.ini` files before publishing.
+   Record the full local version in `version/local-build.json`. Release
+   automation supplies the stable version through `CSX_RELEASE_VERSION`.
+2. Reconfigure with the intended preset and confirm `Plugin::VERSION_LABEL`
+   matches the release DLL's build manifest.
+3. Generate release caches from the release sources. Use the release tag
+   only as `--package-label`.
+4. Verify `PluginVersion` in both generated `Info.ini` files against the
+   DLL's plugin version before publishing.
 
 ## Updating hlslkit or the manifest contract
 

@@ -7080,6 +7080,7 @@ if(BUILD_CONTROLLER_TESTS)
     set_tests_properties(AcceptedDrawService PROPERTIES TIMEOUT 30)
     include(tests/vr_menu_pointer.cmake)
     include(tests/vr_menu_layer_lifetime.cmake)
+    include(tests/vr_menu_trace_boundary.cmake)
     include(tests/menu_lookup.cmake)
     add_executable(
         preset_compatibility_test

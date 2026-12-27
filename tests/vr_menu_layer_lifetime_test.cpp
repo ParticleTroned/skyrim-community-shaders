@@ -24,7 +24,7 @@ namespace
 	uint32_t g_vrMenuSemanticEpochDepth = 0;
 	uint32_t g_vrMenuBridgeDirectDrawDepth = 0;
 	const void* higherCallContext = nullptr;
-	const void* GetCurrentVRMenuBridgeHigherCallContext() { return higherCallContext; }
+	bool AreVRMenuBridgeDrawScopesClosed() { return !higherCallContext && g_vrMenuBridgeDirectDrawDepth == 0; }
 #include "vr_menu_bridge_scope_under_test.h"
 	bool IsCommunityShadersMenuOpen() { return csMenu; }
 	bool ShouldEmitUpscalingDiagLogs() { return false; }
@@ -751,6 +751,16 @@ namespace
 
 int main()
 try {
+	Require(AreVRMenuBridgeScopesClosed(), "Empty bridge scopes must be closed");
+	g_vrMenuSemanticEpochDepth = 1;
+	Require(!AreVRMenuBridgeScopesClosed(), "A semantic epoch must hold the bridge open");
+	g_vrMenuSemanticEpochDepth = 0;
+	higherCallContext = &higherCallContext;
+	Require(!AreVRMenuBridgeScopesClosed(), "A higher-call scope must hold the bridge open");
+	higherCallContext = nullptr;
+	g_vrMenuBridgeDirectDrawDepth = 1;
+	Require(!AreVRMenuBridgeScopesClosed(), "A direct draw must hold the bridge open");
+	g_vrMenuBridgeDirectDrawDepth = 0;
 	TestDesktopLayerAdmission();
 	TestIntermittentDialogueCapture();
 	TestOriginalLoadingFallback();

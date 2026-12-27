@@ -608,6 +608,13 @@ bool VR::SupportsPerformanceCostMeasurement() const
 	return REL::Module::IsVR();
 }
 
+bool VR::IsPerformanceToggleEnabled() const
+{
+	const auto& screenSpaceGI = globals::features::screenSpaceGI;
+	return (screenSpaceGI.loaded && screenSpaceGI.settings.Enabled && screenSpaceGI.settings.EnableFoveated) ||
+	       IsPerformanceCostMeasurementEnabled();
+}
+
 bool VR::IsPerformanceCostMeasurementEnabled() const
 {
 	const auto& screenSpaceShadows = globals::features::screenSpaceShadows;
@@ -620,10 +627,7 @@ bool VR::IsPerformanceCostMeasurementEnabled() const
 		screenSpaceShadows.loaded &&
 		screenSpaceShadows.bendSettings.Enable != 0 &&
 		screenSpaceShadows.enableStereoSync;
-	const bool screenSpaceGIFoveatedActive =
-		screenSpaceGI.loaded &&
-		screenSpaceGI.settings.Enabled &&
-		screenSpaceGI.settings.EnableFoveated;
+	const bool screenSpaceGIFoveatedActive = screenSpaceGI.settings.EnableFoveated && screenSpaceGI.GetFoveationStatus().IsActive();
 	const bool screenSpaceGIStereoSyncActive =
 		screenSpaceGI.loaded &&
 		screenSpaceGI.settings.Enabled &&
@@ -2050,7 +2054,7 @@ namespace
 				screenSpaceGIEnabled,
 				"Keeps ambient shadowing more consistent between both eyes.",
 				"Can reduce VR shimmer or left/right mismatch.",
-				"Costs some performance while SSGI is active.",
+				"Uses regular SSGI with added stereo processing cost; the FOV request is retained.",
 				"Requires VR and active SSGI.");
 			{
 				auto guard = Util::DisableGuard(!screenSpaceGIEnabled || !screenSpaceGI.settings.EnableStereoSync);
@@ -2059,7 +2063,7 @@ namespace
 				if (auto _tt = Util::HoverTooltipWrapper()) {
 					ImGui::TextUnformatted("Transfers exact Eye 0 (left) SSGI/AO results into Eye 1 (right).");
 					ImGui::TextUnformatted("Usually faster than bilateral sync because many Eye 1 pixels skip the GI march.");
-					ImGui::TextUnformatted("Falls back to the current sync path for foveated SSGI and unsupported modes.");
+					ImGui::TextUnformatted("Uses regular SSGI; unsupported reprojection modes retain bilateral sync.");
 					ImGui::TextUnformatted("HQ Specular IL disables the reprojection optimization for full GI.");
 					if (!screenSpaceGIEnabled)
 						ImGui::TextUnformatted("Requires VR and active SSGI.");
@@ -2175,9 +2179,7 @@ namespace
 		const bool wetternessSettingsAvailable = wetternessFeatureAvailable && wetterness.IsRuntimeActive();
 		const bool wetternessFoveationRuntimeActive = wetterness.IsRuntimeProcessingActive() && !wetnessEffectsRuntimeActive;
 		const bool screenSpaceShadowsRuntimeActive = screenSpaceShadows.IsRuntimeEnabled();
-		const bool screenSpaceGIRuntimeActive = screenSpaceGI.IsRuntimeEnabled();
-		const bool screenSpaceGIEnabled = screenSpaceGIRuntimeActive && screenSpaceGI.settings.EnableFoveated &&
-		                                  !screenSpaceGI.settings.ExperimentalOCUEffectFoveation;
+		const auto ssgiFoveationStatus = screenSpaceGI.GetFoveationStatus();
 		const bool dynamicCubemapsRuntimeActive = dynamicCubemaps.loaded;
 		const bool lightingFoveationAvailable = foveatedProfileActive;
 		const bool ssrFoveationAvailable = foveatedProfileActive && ssrAvailable;
@@ -2192,7 +2194,7 @@ namespace
 			(settings.EnableDynamicCubemapFoveation && dynamicCubemapsRuntimeActive) ||
 			(settings.EnableDynamicCubemapVisibilityThrottle && dynamicCubemapsRuntimeActive) ||
 			(screenSpaceShadowsRuntimeActive && screenSpaceShadows.bendSettings.EnableFoveated != 0) ||
-			screenSpaceGIEnabled;
+			ssgiFoveationStatus.NeedsSharedMask();
 
 		if (profile.available) {
 			ImGui::Text("FOV mode: %s", Upscaling::GetFoveatedUpscalingModeName(profile.mode));
@@ -2390,7 +2392,6 @@ namespace
 			const bool statusCubemapCadenceActive = dynamicCubemapCadenceEnabled && foveatedProfileActive;
 			const bool statusCubemapVisibilityActive = dynamicCubemapVisibilityEnabled && foveatedProfileActive;
 			const bool statusScreenSpaceShadowsEnabled = screenSpaceShadowsEnabled;
-			const bool statusSsgiFoveatedEnabled = screenSpaceGIEnabled;
 			const bool sharedHardBoundary = profile.sharedVisibleFeather <= 0.0f;
 			const auto statusLightingMode = FoveatedCommon::GetDetailMode(settings.EnableLightingFoveation, sharedHardBoundary || settings.EnableLightingFoveationHardCutoff);
 			const auto statusSSRMode = FoveatedCommon::GetDetailMode(ssrFoveationEnabled, sharedHardBoundary || settings.EnableSSRFoveationHardCutoff);
@@ -2403,7 +2404,7 @@ namespace
 			ImGui::Text("Water parallax detail: %s (%s)", statusWaterParallaxActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusWaterParallaxMode));
 			ImGui::Text("Wetterness dynamic detail: %s (%s)", statusWetternessActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusWetternessMode));
 			ImGui::Text("Screen Space Shadows: %s", statusScreenSpaceShadowsEnabled && foveatedProfileActive ? "active" : "inactive");
-			ImGui::Text("Screen Space GI: %s", statusSsgiFoveatedEnabled && foveatedProfileActive ? "active" : "inactive");
+			ImGui::TextWrapped("Screen Space GI: %s", screenSpaceGI.GetFoveationStatus().GetDescription());
 			ImGui::Text("Dynamic cubemap cadence: %s", statusCubemapCadenceActive ? "active" : "inactive");
 			ImGui::Text("Dynamic cubemap visibility throttle: %s", statusCubemapVisibilityActive ? "active" : "inactive");
 		}

@@ -1,10 +1,11 @@
 #include "Menu/PerformanceProfiles.h"
+#include "Features/ScreenSpaceGIFoveationPolicy.h"
 
 #include "performance_profile_application_test.h"
-#include "ssgi_presets_under_test.h"
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
+#include "ssgi_presets_under_test.h"
 
 using nlohmann::json;
 
@@ -15,6 +16,129 @@ namespace
 		if (!a_value)
 			throw std::runtime_error(a_message);
 	}
+}
+
+namespace VRToggleTest
+{
+	namespace globals::features
+	{
+		struct Ssgi
+		{
+			bool loaded = true, maskActive = true;
+			SsgiPresetTest::ScreenSpaceGI::Settings settings;
+			auto GetFoveationStatus() const
+			{
+				return ScreenSpaceGIFoveation::Resolve(settings, ::REL::Module::IsVR(), maskActive, loaded && settings.Enabled);
+			}
+		} screenSpaceGI;
+	}
+
+	struct VR : ::Feature
+	{
+		int toggleWrites = 0;
+		VR() : Feature("VR") {}
+		std::vector<std::string> GetPerformancePresetNames() const override { return {}; }
+		std::string GetPerformancePresetName() const override { return {}; }
+		bool IsPerformanceToggleEnabled() const override;
+		bool IsPerformanceCostMeasurementEnabled() const
+		{
+			const auto& gi = globals::features::screenSpaceGI;
+			return gi.GetFoveationStatus().IsActive() || (gi.loaded && gi.settings.Enabled && gi.settings.EnableStereoSync);
+		}
+		void SetPerformanceToggleEnabled(bool value) override
+		{
+			++toggleWrites;
+			globals::features::screenSpaceGI.settings.EnableFoveated = value;
+		}
+	};
+
+#include "vr_profile_toggle_under_test.h"
+}
+
+void TestBypassedSsgiRequestInVRProfiles()
+{
+	using namespace MenuUI::PerformancePage;
+	REL::Module::vr = SsgiPresetTest::REL::Module::vr = true;
+	VRToggleTest::VR vr;
+	auto& gi = VRToggleTest::globals::features::screenSpaceGI;
+	Feature::features = { &vr };
+	const bool upscalingLoaded = globals::features::upscaling.loaded;
+	globals::features::upscaling.loaded = false;
+	Presets::LookProfiles::Get().switches.clear();
+	PerformanceTuningRenderer::configurations.clear();
+	for (int mode = 0; mode < 6; ++mode) {
+		Load(json::object());
+		gi.settings = {};
+		gi.settings.Enabled = true;
+		gi.maskActive = mode != 5;
+		gi.settings.EnableGI = mode == 0;
+		gi.settings.EnableTemporalDenoiser = mode == 1;
+		gi.settings.ResolutionMode = mode == 2 ? 1 : 0;
+		gi.settings.EnableStereoSync = mode == 3;
+		gi.settings.ExperimentalOCUEffectFoveation = mode == 4;
+		vr.toggleWrites = 0;
+		Require(vr.IsPerformanceCostMeasurementEnabled() == (mode == 3) && vr.IsPerformanceToggleEnabled(),
+			"bypassed SSGI FOV remains a selected VR preference independently of current masked or stereo work");
+		Require(Capture("VR")["accepted"] && user.choices["features"]["VR"] == true,
+			"MyPerformance capture must preserve a temporarily bypassed FOV request");
+		json saved;
+		Save(saved);
+		gi.settings.EnableGI = gi.settings.EnableTemporalDenoiser = gi.settings.EnableStereoSync = gi.settings.ExperimentalOCUEffectFoveation = false;
+		gi.settings.ResolutionMode = 0;
+		gi.maskActive = true;
+		Load(saved);
+		Require(Apply("MyPerformance")["accepted"] && gi.settings.EnableFoveated && vr.toggleWrites == 0,
+			"saved VR choices must not clear FOV when Visuals or mask availability restores compatible AO");
+	}
+	Load(json::object());
+	Feature::features.clear();
+	globals::features::upscaling.loaded = upscalingLoaded;
+	REL::Module::vr = SsgiPresetTest::REL::Module::vr = false;
+}
+
+void TestSsgiVisualsAndNativePresets()
+{
+	using SsgiPresetTest::ScreenSpaceGI;
+	auto& look = Presets::LookProfiles::Get();
+	for (const bool vr : { false, true }) {
+		REL::Module::vr = SsgiPresetTest::REL::Module::vr = vr;
+		for (const bool enabled : { false, true }) {
+			ScreenSpaceGI effect;
+			Feature::features = { &effect };
+			look.switches["ScreenSpaceGI"] = enabled;
+			effect.LatchResourceProfile();
+			effect.SetGIEnabled(true);
+			effect.settings.AOPower = .65f;
+			auto initial = json(effect.settings);
+			initial["Enabled"] = enabled;
+			effect.LoadSettings(initial);
+			for (const auto preset : { "AO only", "AO + GI", "Reference", "Automatic" }) {
+				effect.SetGIEnabled(true);
+				Require(MenuUI::FeaturePresets::Apply(effect, preset), "native SSGI performance preset applies through its real settings serializer");
+				Require(effect.settings.EnableGI && effect.settings.ResourceProfile == effect.kResourceProfileFullGI &&
+						effect.IsResourceProfileRestartPending() == vr && effect.IsEnabledRequested() == enabled && effect.settings.AOPower == .65f,
+					"Performance presets preserve Visuals GI, enabled preference, appearance and restart-latched resources");
+				Require(!SsgiPresetTest::IsRuntimeFoveatedActive(effect.settings), "Visuals GI blocks masked AO independently of the sampling preset");
+				json saved;
+				effect.SaveSettings(saved);
+				Require(!saved.contains("CenterFullResMaskScale") && saved.value("EnableFoveated", false) == vr,
+					"SSGI serialization retains requested VR FOV without exporting derived coverage");
+				auto appearance = Presets::SelectDomain("ScreenSpaceGI", saved, Presets::SettingsDomain::Appearance);
+				appearance["EnableGI"] = false;
+				auto ao = Presets::ReplaceAppearance("ScreenSpaceGI", saved, appearance);
+				effect.LoadSettings(ao);
+				json restored;
+				effect.SaveSettings(restored);
+				Require(Presets::SelectDomain("ScreenSpaceGI", restored, Presets::SettingsDomain::Performance) ==
+						Presets::SelectDomain("ScreenSpaceGI", saved, Presets::SettingsDomain::Performance) &&
+						SsgiPresetTest::IsRuntimeFoveatedActive(effect.settings) == vr,
+					"Visuals appearance changes preserve performance choices and reactivate compatible saved FOV");
+			}
+		}
+	}
+	look.switches.clear();
+	Feature::features.clear();
+	REL::Module::vr = SsgiPresetTest::REL::Module::vr = false;
 }
 
 void TestTransactionTimingFeedback()
@@ -445,6 +569,14 @@ void TestSsgiPresets()
 		feature.ApplyPerformancePreset("AO only");
 		Require(feature.settings.ResourceProfile == feature.kResourceProfileFullGI && feature.GetPerformancePresetName() == "AO only",
 			"AO effect presets retain full resources and remain selected");
+		feature.settings.EnableFoveated = true;
+		feature.settings.EnableGI = true;
+		Require(feature.GetPerformancePresetName() == "AO only" &&
+				!ScreenSpaceGIFoveation::Resolve(feature.settings, vr, true).IsActive(),
+			"AO sampling preset labels cannot admit masked AO when Visuals requests GI");
+		feature.settings.EnableGI = false;
+		Require(ScreenSpaceGIFoveation::Resolve(feature.settings, vr, true).IsActive() == vr && feature.settings.EnableFoveated,
+			"restoring compatible AO reactivates the saved FOV request only in VR");
 		feature.settings.ResourceProfile = feature.kResourceProfileAOOnly;
 		Require(feature.ResolveAutomaticPerformancePreset("AO + GI") == "AO only",
 			"Automatic respects an explicit AO-only resource choice");
@@ -829,6 +961,8 @@ int main()
 		REL::Module::vr = false;
 		TestDetectedHardwareWithStreamingOff();
 		TestSsgiPresets();
+		TestSsgiVisualsAndNativePresets();
+		TestBypassedSsgiRequestInVRProfiles();
 		std::cout << "Performance profile policy and unified-tier checks passed\n";
 		return 0;
 	} catch (const std::exception& error) {

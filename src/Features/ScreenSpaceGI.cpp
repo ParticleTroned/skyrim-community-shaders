@@ -144,12 +144,18 @@ namespace
 		return true;
 	}
 
+	ScreenSpaceGIFoveation::Status ResolveSharedMaskStatus(const ScreenSpaceGI::Settings& a_settings, bool a_featureActive = true)
+	{
+		auto status = ScreenSpaceGIFoveation::Resolve(a_settings, REL::Module::IsVR(), true, a_featureActive);
+		// Avoid constructing an upscaling profile for incompatible processing settings.
+		if (status.IsAvailable() && !globals::features::upscaling.IsSharedFoveatedMaskActive())
+			status.blockReason = ScreenSpaceGIFoveation::BlockReason::SharedMaskInactive;
+		return status;
+	}
+
 	bool IsRuntimeFoveatedActive(const ScreenSpaceGI::Settings& a_settings)
 	{
-		// The OCU sample-count experiment preserves the complete GI/temporal path.
-		// Do not let the older AO-only crop silently replace that path.
-		return REL::Module::IsVR() && !a_settings.ExperimentalOCUEffectFoveation &&
-		       a_settings.EnableFoveated && globals::features::upscaling.IsSharedFoveatedMaskActive();
+		return a_settings.EnableFoveated && ResolveSharedMaskStatus(a_settings).IsActive();
 	}
 
 	uint32_t QuantizeCenterOffset(float a_value)
@@ -305,13 +311,9 @@ namespace
 		} else {
 			a_settings.EnableVanillaSSAO = false;
 		}
-		if (IsRuntimeFoveatedActive(a_settings)) {
-			a_settings.CenterFullResMaskScale = GetUpscalingActiveSharedMaskScale();
-		} else {
-			a_settings.CenterFullResMaskScale = 0.0f;
-		}
 		if (a_settings.ResourceProfile == ScreenSpaceGI::kResourceProfileAOOnly)
 			DisableGIEffects(a_settings);
+		SyncResolvedSharedMaskScale(a_settings);
 	}
 
 	bool DrawResolutionModeSelector(const char* a_tableId, int& a_resolutionMode)
@@ -784,12 +786,17 @@ bool ScreenSpaceGI::IsRuntimeEnabled() const
 	return loaded && settings.Enabled;
 }
 
+ScreenSpaceGIFoveation::Status ScreenSpaceGI::GetFoveationStatus() const
+{
+	return ResolveSharedMaskStatus(settings, IsRuntimeEnabled());
+}
+
 void ScreenSpaceGI::SetFoveationEnabled(bool a_enabled)
 {
 	a_enabled = REL::Module::IsVR() && a_enabled;
 	if (settings.EnableFoveated != a_enabled) {
 		settings.EnableFoveated = a_enabled;
-		recompileFlag = true;
+		queuedResetHistory.store(true, std::memory_order_release);
 	}
 	SyncResolvedSharedMaskScale(settings);
 }
@@ -816,8 +823,9 @@ void ScreenSpaceGI::DrawFoveationSettings()
 			SetFoveationEnabled(foveatedEnabled);
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextUnformatted("Focuses ambient shadowing in the clearest part of the VR view.");
-		ImGui::TextUnformatted("Can improve performance, but the effect is reduced near the edge of your view.");
+		ImGui::TextUnformatted("Uses the fitted CSX visible mask for full-resolution AO.");
+		ImGui::TextWrapped("GI, temporal denoising, reduced resolution and stereo processing use regular SSGI to preserve the selected settings.");
+		ImGui::TextWrapped("The FOV request is retained and becomes active again with compatible AO settings.");
 		if (!loaded)
 			ImGui::TextUnformatted("Requires Screen Space GI.");
 		else if (!featureRuntimeActive)
@@ -830,15 +838,15 @@ void ScreenSpaceGI::DrawFoveationSettings()
 	else if (!featureRuntimeActive)
 		MenuUI::AvailabilityNotice("Enable Screen Space GI to use SSGI FOV.");
 	else if (settings.ExperimentalOCUEffectFoveation)
-		MenuUI::AvailabilityNotice("OCU effect foveation controls SSGI coverage. Turn it off to use SSGI FOV.");
+		MenuUI::AvailabilityNotice("OCU peripheral sampling takes precedence. Turn it off to use SSGI FOV.");
 	else if (!foveatedAvailable)
 		MenuUI::AvailabilityNotice("SSGI FOV needs active foveated upscaling. Complete Display > VR > FOV setup.");
 
 	ImGui::Spacing();
 
 	SyncResolvedSharedMaskScale(settings);
-	if (settings.EnableFoveated && featureRuntimeActive && IsRuntimeFoveatedActive(settings))
-		ImGui::TextUnformatted("SSGI FOV active");
+	if (settings.EnableFoveated && featureRuntimeActive)
+		ImGui::TextWrapped("%s", GetFoveationStatus().GetDescription());
 	DrawResourceStatus();
 }
 
@@ -1492,9 +1500,14 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing, b
 		prefilterNormalCompute = nullptr;
 	std::vector<winrt::com_ptr<ID3D11ComputeShader>> compiledShaders(shaderInfos.size());
 	bool compilationComplete = true;
-	for (std::size_t i = 0; i < shaderInfos.size(); ++i) {
-		compiledShaders[i] = compileShader(shaderInfos[i]);
-		compilationComplete = compiledShaders[i] && compilationComplete;
+	try {
+		for (std::size_t i = 0; i < shaderInfos.size(); ++i) {
+			compiledShaders[i] = compileShader(shaderInfos[i]);
+			compilationComplete = compiledShaders[i] && compilationComplete;
+		}
+	} catch (const std::exception& error) {
+		logger::warn("Required SSGI shader failed; disabling the current shader cohort: {}", error.what());
+		compilationComplete = false;
 	}
 	if (compilationComplete) {
 		for (std::size_t i = 0; i < shaderInfos.size(); ++i)
@@ -1506,6 +1519,10 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing, b
 				logger::warn("Optional OCU shader failed; keeping native SSGI sampling: {}", error.what());
 			}
 		}
+	} else {
+		// A failed prewarm must not admit shaders from a different quality setting.
+		for (auto& info : shaderInfos)
+			*info.programPtr = nullptr;
 	}
 
 	recompileFlag = false;
@@ -1874,7 +1891,8 @@ void ScreenSpaceGI::DrawSSGI()
 	}
 
 	if (!ShadersOK()) {
-		logger::warn("SSGI shader set incomplete for current runtime mode; skipping frame.");
+		if (!skippedLastFrame)
+			logger::warn("SSGI shader set incomplete for current runtime mode; skipping frame.");
 		clearOutputsAndReturn();
 		return;
 	}

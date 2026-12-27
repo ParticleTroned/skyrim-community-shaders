@@ -1,4 +1,5 @@
 #include "Features/FoveatedCommon.h"
+#include "Features/ScreenSpaceGIFoveationPolicy.h"
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
 #include "Features/Upscaling/FoveatedMaskCalibration.h"
 
@@ -57,6 +58,8 @@ struct ScreenSpaceGI
 	struct Settings
 	{
 		bool Enabled = false, ExperimentalOCUEffectFoveation = false, EnableGI = false;
+		bool EnableTemporalDenoiser = false, EnableStereoSync = false;
+		int ResolutionMode = 0;
 		float CenterFullResMaskScale = 0;
 		bool EnableFoveated = ScreenSpaceGIFovDefault();
 	} settings;
@@ -68,6 +71,7 @@ struct ScreenSpaceGI
 	bool HasGIResources() { return true; }
 	bool IsResourceProfileRestartPending() { return false; }
 	bool IsRuntimeEnabled() const;
+	ScreenSpaceGIFoveation::Status GetFoveationStatus() const;
 	void SetFoveationEnabled(bool enabled);
 	void SetOCUEffectFoveationEnabled(bool enabled);
 	void DrawOCUEffectFoveationSettings();
@@ -267,7 +271,8 @@ void TestTransitions()
 	Require(up.SetFoveatedUpscalingEnabled(true), "VR enable rejected");
 	Require(gi.settings.EnableFoveated && shadows.bendSettings.EnableFoveated, "Master enable must select both children");
 	Require(!gi.settings.Enabled && !shadows.bendSettings.Enable, "Master must preserve parent effects");
-	Require(gi.recompileFlag && gi.settings.CenterFullResMaskScale == 0.8f, "SSGI shader settings must be synchronized");
+	Require(!gi.recompileFlag && gi.queuedResetHistory && gi.settings.CenterFullResMaskScale == 0.8f,
+		"SSGI FOV transitions synchronize coverage and history without compiling existing shaders");
 	Require(up.invalidations == 1 && globals::ui.dirty == 1, "Master must notify resources and dirty state");
 	gi.SetFoveationEnabled(false);
 	shadows.bendSettings.EnableFoveated = 0;
@@ -390,6 +395,8 @@ void TestUi()
 		Require(gi.settings.EnableFoveated == available && (shadows.bendSettings.EnableFoveated != 0) == available, "UI availability mismatch");
 		const auto status = FovSettingsStatus();
 		Require(status.at("ssgiAvailable") == available && status.at("screenSpaceShadowsAvailable") == available, "DevBench availability must match clickable controls");
+		Require(status.at("ssgiSelected") == gi.settings.EnableFoveated && status.at("ssgiActive") == available,
+			"DevBench reports requested and effective SSGI FOV separately");
 		Click("OCU peripheral sampling (experimental)");
 		Require(gi.settings.ExperimentalOCUEffectFoveation == (gi.loaded && gi.settings.Enabled), "OCU requires SSGI, but not shared-mask upscaling");
 		gi.SetOCUEffectFoveationEnabled(false);
@@ -400,6 +407,35 @@ void TestUi()
 	gi.settings.EnableFoveated = false;
 	Click("SSGI FOV");
 	Require(!gi.settings.EnableFoveated && !FovSettingsStatus().at("ssgiAvailable").get<bool>(), "OCU must take priority over shared-mask SSGI");
+	gi.SetOCUEffectFoveationEnabled(false);
+	for (int mode = 0; mode < 4; ++mode) {
+		gi.settings.EnableGI = mode == 0;
+		gi.settings.EnableTemporalDenoiser = mode == 1;
+		gi.settings.ResolutionMode = mode == 2 ? 1 : 0;
+		gi.settings.EnableStereoSync = mode == 3;
+		gi.settings.EnableFoveated = false;
+		gi.recompileFlag = false;
+		Click("SSGI FOV");
+		const auto status = FovSettingsStatus();
+		Require(gi.settings.EnableFoveated && status.at("ssgiSelected") == true &&
+				status.at("ssgiAvailable") == false && status.at("ssgiActive") == false,
+			"incompatible quality keeps an editable FOV request while reporting ordinary SSGI");
+		Require(!SsgiBufferResolved(gi.settings) && gi.settings.CenterFullResMaskScale == 0.0f &&
+				status.at("ssgiBlockReason") == ScreenSpaceGIFoveation::GetBlockReasonName(gi.GetFoveationStatus().blockReason),
+			"shader output interpretation, coverage cache and bridge reason must follow the selected route");
+		Require(gi.settings.EnableGI == (mode == 0) && gi.settings.EnableTemporalDenoiser == (mode == 1) &&
+				gi.settings.ResolutionMode == (mode == 2 ? 1 : 0) && gi.settings.EnableStereoSync == (mode == 3) && !gi.recompileFlag,
+			"FOV UI must preserve selected processing without shader recompilation");
+		Click("SSGI FOV");
+		Require(!gi.settings.EnableFoveated, "a bypassed FOV request remains switchable");
+	}
+	gi.settings.EnableGI = gi.settings.EnableTemporalDenoiser = gi.settings.EnableStereoSync = false;
+	gi.settings.ResolutionMode = 0;
+	Require(FovSettingsStatus().at("ssgiAvailable") == true && FovSettingsStatus().at("ssgiActive") == false,
+		"compatible processing is available even when FOV is not selected");
+	gi.SetFoveationEnabled(true);
+	Require(SsgiBufferResolved(gi.settings) && FovSettingsStatus().at("ssgiActive") == true,
+		"restored masked AO uses resolved output and reports the active route");
 	up.SetFoveatedBlendCurve(false, 2.0f);
 	up.settings.periphery_taa_enable = false;
 	Click(nullptr, true);

@@ -36,6 +36,7 @@ def extract(root, output):
             "void Upscaling::DrawFoveatedBlendSettings()",
             "void Upscaling::DrawFoveatedCalibration()"],
         "Features/ScreenSpaceGI.cpp": [
+            "\tScreenSpaceGIFoveation::Status ResolveSharedMaskStatus(",
             "\tbool IsRuntimeFoveatedActive(",
             "\tfloat GetUpscalingActiveSharedMaskScale()",
             "\tfloat GetSharedUpscalingCenterMaskHorizontalScale()",
@@ -46,6 +47,7 @@ def extract(root, output):
             "void ScreenSpaceGI::SetOCUEffectFoveationEnabled(",
             "void ScreenSpaceGI::DrawOCUEffectFoveationSettings()",
             "bool ScreenSpaceGI::IsRuntimeEnabled()",
+            "ScreenSpaceGIFoveation::Status ScreenSpaceGI::GetFoveationStatus() const",
             "void ScreenSpaceGI::SetFoveationEnabled(",
             "void ScreenSpaceGI::DrawFoveationSettings()"],
         "Features/ScreenSpaceShadows.cpp": [
@@ -89,6 +91,10 @@ def extract(root, output):
                   "struct { float CenterFullResMaskFeather = 0.0f; } data;\n"
                   + assignment(gi, r"data\.CenterFullResMaskFeather\s*=[^;]+;")
                   + "return data.CenterFullResMaskFeather; }\n")
+    bodies.append("bool SsgiBufferResolved(const ScreenSpaceGI::Settings& settings) {\n"
+                  "struct { bool AOOutputResolved = false; } data;\n"
+                  + assignment(gi, r"data\.AOOutputResolved\s*=[^;]+;")
+                  + "return data.AOOutputResolved; }\n")
     bodies.append("std::array<float, 2> ShadowBufferFeathers(const FoveatedShadowState& foveatedState) {\n"
                   "struct { float FoveatedData0[4]{}; } data, cbData;\n"
                   + assignment(shadows, r"\bdata\.FoveatedData0\[1\]\s*=[^;]+;")

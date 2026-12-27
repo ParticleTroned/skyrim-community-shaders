@@ -15,6 +15,14 @@ extract_between(
     "bool ScreenSpaceGI::ShadersOK()"
     "ocu_shader_batch_under_test.h"
 )
+string(FIND "${_ssgi}" "bool ScreenSpaceGI::RequiredShadersOK()" _readiness_start)
+string(FIND "${_ssgi}" "void ScreenSpaceGI::UpdateSB()" _readiness_end)
+if(_readiness_start EQUAL -1 OR _readiness_end LESS _readiness_start)
+    message(FATAL_ERROR "SSGI shader readiness and prewarm methods were not found")
+endif()
+math(EXPR _readiness_length "${_readiness_end} - ${_readiness_start}")
+string(SUBSTRING "${_ssgi}" ${_readiness_start} ${_readiness_length} _readiness)
+file(APPEND "${OUTPUT_DIRECTORY}/ocu_shader_batch_under_test.h" "\n${_readiness}")
 extract_between(
     "${_ssgi}"
     "void ScreenSpaceGI::SetOCUEffectFoveationEnabled("

@@ -2749,7 +2749,6 @@ public:
 	bool previousHistoryFoveatedDispatch = false;
 	float previousHistoryFoveatedCenterScale = 1.0f;
 	float previousHistoryFoveatedCenterBlendFeather = 0.05f;
-	float previousHistoryNeuralBlendFeather = 0.05f;
 	bool previousHistoryFinalLdrNeuralLayout = false;
 	bool previousHistoryFoveatedMaskVisualization = false;
 	float previousHistoryFoveatedCenterHorizontalScale = 1.0f;

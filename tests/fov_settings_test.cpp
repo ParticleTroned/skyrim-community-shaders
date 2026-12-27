@@ -96,13 +96,15 @@ struct Upscaling
 		float foveatedLeftEyeMaskOffsetX = 0, foveatedLeftEyeMaskOffsetY = 0;
 		float foveatedRightEyeMaskOffsetX = 0, foveatedRightEyeMaskOffsetY = 0;
 		float foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
+		bool foveatedDisableOuterFeather = true;
+		float periphery_taa_outer_scale = .8f, periphery_taa_center_blend_feather = .05f;
 		float periphery_taa_center_area = .3f, foveatedAutomaticMaskScaling = 100;
 		bool periphery_taa_enable = false;
 		FoveatedMaskCalibration::Reference foveatedCalibrationReference;
 		FoveatedMaskCalibration::SetupConfirmation foveatedMaskSetup;
 		bool operator==(const Settings&) const = default;
 	} settings;
-	bool loaded = true;
+	bool loaded = true, taaPathAvailable = true;
 	struct Profile
 	{
 		bool available = true;
@@ -123,6 +125,13 @@ struct Upscaling
 	int method = 2, invalidations = 0;
 	std::string GetShortName() const { return "Upscaling"; }
 	int GetUpscaleMethod() const { return method; }
+	mutable unsigned runtimeMethodQueries = 0;
+	int GetRuntimeUpscaleMethod() const
+	{
+		++runtimeMethodQueries;
+		return method;
+	}
+	bool IsPeripheryTAAPathActive(int) const { return loaded && taaPathAvailable && settings.foveatedVendorDispatch && settings.periphery_taa_enable; }
 	static bool SupportsFoveatedVendorDispatch(int method) { return method == 2 || method == 3; }
 	void InvalidateFrameScopedUpscalingState() { ++invalidations; }
 	bool allowNeuralTransition = true;
@@ -396,6 +405,7 @@ void TestUi()
 	Click(nullptr, true);
 	Require(Util::controlCenters.empty(), "FOV-only must not expose ineffective transition controls");
 	up.settings.periphery_taa_enable = true;
+	up.settings.foveatedVendorDispatch = true;
 	Click("FOV Blend Curve", true);
 	Require(up.settings.foveatedBlendCurveEnabled && up.GetFoveatedBlendFalloff() == 2.0f, "Checkbox must enable remembered curve");
 	const int resets = up.historyResets;
@@ -451,6 +461,11 @@ void TestUi()
 	Click("Mask setup finished", false, true, true);
 	Require(FoveatedMaskCalibration::HasFovOnlySetup(up.settings) && Util::setupHighlights == 0,
 		"Manual setup must finish through the same explicit confirmation");
+	up.settings.foveatedCenterArea = 1.0f;
+	const int fullCoverageConfirmations = up.confirmationCalls;
+	Click("Mask setup finished", false, true);
+	Require(up.confirmationCalls == fullCoverageConfirmations && Util::setupHighlights == 0 && !up.foveatedCalibrationWarning,
+		"Full-eye coverage must not highlight or invoke an impossible confirmation");
 	ImGui::DestroyContext();
 }
 
@@ -460,12 +475,16 @@ void TestBlendCurve()
 	Require(!foveatedBlendCurveEnabledDefault() && foveatedBlendFalloffDefault() == 1.0f, "Old configs must keep legacy feathering");
 	globals::game::isVR = true;
 	globals::state = &globals::storage;
+	up = {};
 	up.loaded = true;
+	up.settings.foveatedVendorDispatch = true;
+	up.settings.periphery_taa_enable = true;
 	up.settings.foveatedBlendCurveEnabled = false;
 	up.settings.foveatedBlendFalloff = 1.0f;
 	up.historyResets = up.invalidations = 0;
 	Require(up.SetFoveatedBlendCurve(false, 2.0f), "Disabled curve must accept a saved value");
-	Require(up.GetFoveatedBlendFalloff() == 1.0f && up.historyResets == 0, "Editing disabled curve must not change history");
+	Require(up.GetFoveatedBlendFalloff() == 1.0f && up.historyResets == 0 && up.runtimeMethodQueries == 0,
+		"Editing a disabled curve must not query runtime state or change history");
 	Require(up.SetFoveatedBlendCurve(true, 2.0f), "Enable rejected");
 	Require(up.historyResets == 1 && up.invalidations == 1, "Effective change must invalidate frame and history state");
 	up.SetFoveatedBlendCurve(true, 2.0f);
@@ -481,11 +500,33 @@ void TestBlendCurve()
 	up.SetFoveatedBlendCurve(true, 10.0f);
 	Require(up.GetFoveatedBlendFalloff() == 2.0f, "Upper range must clamp");
 	Require(FovSettingsStatus().at("blendCurve").at("effectiveFalloff") == 2.0f, "DevBench must report effective value");
+	for (unsigned inactive : { 0u, 1u, 2u, 3u }) {
+		up.settings.periphery_taa_enable = inactive != 0u;
+		up.settings.foveatedVendorDispatch = inactive != 1u;
+		up.taaPathAvailable = inactive != 2u;
+		up.settings.periphery_taa_center_area = inactive == 3u ? up.settings.foveatedCenterArea : .3f;
+		const int resets = up.historyResets, invalidations = up.invalidations;
+		const unsigned lookups = up.runtimeMethodQueries;
+		Require(up.SetFoveatedBlendCurve(true, 0.5f) && up.SetFoveatedBlendCurve(true, 2.0f),
+			"Dormant curve preference must remain editable");
+		Require(up.GetFoveatedBlendFalloff() == 1.0f && up.historyResets == resets && up.invalidations == invalidations &&
+					up.settings.foveatedBlendFalloff == 2.0f && FovSettingsStatus().at("blendCurve").at("effectiveFalloff") == 1.0f &&
+					FovSettingsStatus().at("blendCurve").at("applicable") == false,
+			"FOV-only, inactive TAA and zero-width transitions must save preferences without resetting history");
+		if (inactive != 2u)
+			Require(up.runtimeMethodQueries == lookups, "Dormant controls must bypass runtime resolution queries");
+	}
+	up.settings.periphery_taa_enable = up.settings.foveatedVendorDispatch = up.taaPathAvailable = true;
+	up.settings.periphery_taa_center_area = .3f;
+	Require(up.GetFoveatedBlendFalloff() == 2.0f, "Reactivating an inner transition must restore the remembered curve");
 	globals::game::isVR = false;
 	Require(!up.SetFoveatedBlendCurve(false, 0.5f) && up.GetFoveatedBlendFalloff() == 1.0f && up.settings.foveatedBlendFalloff == 2.0f, "SE/AE must remain neutral and reject mutation");
 	globals::game::isVR = true;
 	up.loaded = false;
-	Require(!up.SetFoveatedBlendCurve(false, 0.5f), "Unloaded feature must reject mutation");
+	const unsigned unloadedLookups = up.runtimeMethodQueries;
+	Require(!up.SetFoveatedBlendCurve(false, 0.5f) && up.GetFoveatedBlendFalloff() == 1.0f &&
+				FovSettingsStatus().at("blendCurve").at("applicable") == false && up.runtimeMethodQueries == unloadedLookups,
+		"Unloaded features must reject mutation and report neutral, inapplicable curves without runtime queries");
 	up.loaded = true;
 	for (float value : { 0.5f, 1.0f, 2.0f })
 		Require(ValidateFovBlendCurve(json{ { "enabled", true }, { "falloff", value } }).empty(), "Valid DevBench range rejected");

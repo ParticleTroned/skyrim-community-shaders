@@ -1002,6 +1002,7 @@ foreach(
         [[Util::Widgets::Checkbox("Disable Outer FOV Feather", &settings.foveatedDisableOuterFeather);]]
         [[a_settings.foveatedOuterBlendFeather = *a_request.fovOnlyOuterFeather;]]
         [[a_settings.foveatedDisableOuterFeather = *a_request.disableOuterFeather;]]
+        [[a_settings.neuralRenderingBlendFeather = *a_request.neuralFinalLdrBlendFeather;]]
 )
     string(
         FIND "${_upscaling}${_bridge}"
@@ -1081,6 +1082,106 @@ if(
         "Outer feather must be fixed at zero; compatibility assertions must not conflict with automatic scaling"
     )
 endif()
+string(
+    JSON _nr_feather_const
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    neuralFinalLdrBlendFeather
+    const
+)
+string(
+    JSON _nr_feather_default
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    neuralFinalLdrBlendFeather
+    default
+)
+string(
+    JSON _nr_feather_status
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    settings
+    properties
+    neuralFinalLdrBlendFeather
+    const
+)
+if(
+    NOT _nr_feather_const EQUAL 0
+    OR NOT _nr_feather_default EQUAL 0
+    OR NOT _nr_feather_status EQUAL 0
+)
+    message(
+        FATAL_ERROR
+        "Retired NR outer-feather control must be a fixed zero compatibility assertion"
+    )
+endif()
+string(JSON _cycle_rule_count LENGTH "${_descriptor_json}" inputSchema allOf)
+math(EXPR _cycle_rule_last "${_cycle_rule_count} - 1")
+set(_retired_cycle_rule_found FALSE)
+foreach(_rule RANGE 0 ${_cycle_rule_last})
+    string(
+        JSON _control
+        ERROR_VARIABLE _control_error
+        GET "${_descriptor_json}"
+        inputSchema
+        allOf
+        ${_rule}
+        if
+        properties
+        control
+        const
+    )
+    if(
+        NOT _control_error
+        AND _control STREQUAL "neural_final_ldr_blend_feather"
+    )
+        string(
+            JSON _retired_cycle_max
+            GET "${_descriptor_json}"
+            inputSchema
+            allOf
+            ${_rule}
+            then
+            properties
+            valueIndex
+            maximum
+        )
+        if(NOT _retired_cycle_max EQUAL 0)
+            message(
+                FATAL_ERROR
+                "Retired NR feather cycle must expose only its effective zero value"
+            )
+        endif()
+        set(_retired_cycle_rule_found TRUE)
+    endif()
+endforeach()
+if(NOT _retired_cycle_rule_found)
+    message(
+        FATAL_ERROR
+        "Retired NR feather cycle is missing its one-value schema contract"
+    )
+endif()
+foreach(
+    _fixed_nr_contract
+    IN
+    ITEMS
+        [[constexpr std::array<float, 1> kBlendFeatherCycleValues{ 0.0f };]]
+        [[{ "finalLdrBlendFeather", 0.0f }]]
+        [[{ "neuralFinalLdrBlendFeather", 0.0f }]]
+)
+    string(FIND "${_bridge}" "${_fixed_nr_contract}" _fixed_nr_position)
+    if(_fixed_nr_position EQUAL -1)
+        message(
+            FATAL_ERROR
+            "Retired NR feather must report effective zero: ${_fixed_nr_contract}"
+        )
+    endif()
+endforeach()
 string(JSON _calibrate_true GET "${_descriptor_json}" inputSchema properties calibrateMasks const)
 string(JSON _headset_true GET "${_descriptor_json}" inputSchema properties automaticHeadsetSetup const)
 string(JSON _headset_conflicts LENGTH "${_descriptor_json}" inputSchema allOf 1 then allOf 1 then not anyOf)

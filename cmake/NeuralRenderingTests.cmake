@@ -174,21 +174,46 @@ target_compile_definitions(neural_renderer_ownership_test PRIVATE NOMINMAX WIN32
 target_link_libraries(neural_renderer_ownership_test PRIVATE nlohmann_json::nlohmann_json spdlog::spdlog)
 set_tests_properties(NeuralRendererOwnership PROPERTIES TIMEOUT 10)
 
-set(_neural_resource_key_test_dir "${CMAKE_CURRENT_BINARY_DIR}/neural_resource_key_test")
+set(_neural_resource_key_test_dir
+    "${CMAKE_CURRENT_BINARY_DIR}/neural_resource_key_test"
+)
 add_custom_command(
-    OUTPUT "${_neural_resource_key_test_dir}/neural_resource_key_under_test.h"
+    OUTPUT
+        "${_neural_resource_key_test_dir}/neural_resource_key_under_test.h"
         "${_neural_resource_key_test_dir}/neural_resource_key_types.h"
-    COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
+        "${_neural_resource_key_test_dir}/upscaling_history_fields.h"
+    COMMAND
+        "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_resource_key_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_resource_key.cmake"
-    DEPENDS src/Features/Upscaling/Detail/Foveation.h src/Features/Upscaling/FoveationHost.cpp src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp src/Features/Upscaling/PeripheryTAA.cpp src/Features/Upscaling/VRRenderScalePolicy.cpp src/Features/Upscaling/VRRenderScaleTypes.h src/Features/Upscaling/VRRenderScaleProfiles.h src/Features/Upscaling/VRRenderScaleResourceTypes.h tests/extract_neural_resource_key.cmake
+    DEPENDS
+        src/Features/Upscaling.h
+        src/Features/Upscaling.cpp
+        src/Features/Upscaling/Detail/Foveation.h
+        src/Features/Upscaling/Detail/ResourceKey.h
+        src/Features/Upscaling/FoveationHost.cpp
+        src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp
+        src/Features/Upscaling/PeripheryTAA.cpp
+        src/Features/Upscaling/ResourceChecks.cpp
+        src/Features/Upscaling/VRRenderScalePolicy.cpp
+        src/Features/Upscaling/VRRenderScaleTypes.h
+        src/Features/Upscaling/VRRenderScaleProfiles.h
+        src/Features/Upscaling/VRRenderScaleResourceTypes.h
+        tests/extract_neural_resource_key.cmake
     VERBATIM
 )
 add_controller_test(neural_resource_key_test NeuralResourceKey tests/neural_resource_key_test.cpp)
-target_sources(neural_resource_key_test PRIVATE
-    "${_neural_resource_key_test_dir}/neural_resource_key_under_test.h"
-    "${_neural_resource_key_test_dir}/neural_resource_key_types.h")
-target_include_directories(neural_resource_key_test PRIVATE "${_neural_resource_key_test_dir}")
+target_sources(
+    neural_resource_key_test
+    PRIVATE
+        "${_neural_resource_key_test_dir}/neural_resource_key_under_test.h"
+        "${_neural_resource_key_test_dir}/neural_resource_key_types.h"
+        "${_neural_resource_key_test_dir}/upscaling_history_fields.h"
+)
+target_include_directories(
+    neural_resource_key_test
+    PRIVATE "${_neural_resource_key_test_dir}"
+)
 
 foreach(_policy IN ITEMS
     neural_rendering_pipeline character_region character_actor

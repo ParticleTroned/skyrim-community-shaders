@@ -83,7 +83,7 @@ struct Feature
 	nlohmann::json defaults = { { "Enabled", true } };
 	std::string GetName() const { return name; }
 	bool HasFeatureSettings() const { return hasSettings; }
-	int loadFailures = 0, loads = 0;
+	int loadFailures = 0, loads = 0, defaultsApplied = 0;
 	void SaveSettings(nlohmann::json& value) const { value = settings; }
 	void SaveBaseSettings(nlohmann::json& value) const { value = settings; }
 	void LoadSettings(nlohmann::json& value)
@@ -95,7 +95,11 @@ struct Feature
 			throw std::runtime_error("Feature load failed");
 		}
 	}
-	void RestoreDefaultSettings() { settings = defaults; }
+	void RestoreDefaultSettings()
+	{
+		++defaultsApplied;
+		settings = defaults;
+	}
 	std::string GetShortName() const { return name; }
 	bool SupportsPerformanceCostMeasurement() const { return supportsMeasurement; }
 	std::string GetDisplayName() const { return name; }
@@ -3090,6 +3094,48 @@ int main()
 			Feature::features = previousFeatures;
 			globals::menu->savedFeatures.clear();
 			globals::state->savedFeature = nullptr;
+		}
+
+		{
+			using Action = MenuUI::GlobalSettingsAction;
+			Feature vr{ "VR" }, reverseZ{ "Reverse Z" }, upscaling{ "Upscaling" }, gi{ "Screen Space GI" }, shadows{ "Screen Space Shadows" };
+			const auto previousFeatures = Feature::features;
+			Feature::features = { &vr, &reverseZ, &upscaling, &gi, &shadows };
+			upscaling.settings = { { "foveatedCenterArea", .4 }, { "foveatedMaskSetup", { { "confirmed", false } } }, { "qualityMode", 4 }, { "sharpnessDLSS", .8 } };
+			gi.settings = { { "EnableFoveated", false }, { "ExperimentalOCUEffectFoveation", false }, { "NumSteps", 16 } };
+			shadows.settings = { { "EnableFoveated", 0 }, { "SampleCount", 64 } };
+			for (auto* feature : Feature::features)
+				globals::menu->savedFeatures[feature->name] = feature->settings;
+			globals::menu->savedFeatures["Upscaling"] = { { "foveatedCenterArea", .7 }, { "foveatedMaskSetup", { { "confirmed", true } } }, { "qualityMode", 2 }, { "sharpnessDLSS", .2 } };
+			globals::menu->savedFeatures["Screen Space GI"] = { { "EnableFoveated", true }, { "ExperimentalOCUEffectFoveation", true }, { "NumSteps", 8 } };
+			globals::menu->savedFeatures["Screen Space Shadows"] = { { "EnableFoveated", 1 }, { "SampleCount", 32 } };
+			globals::state->disabledFeatures[gi.GetShortName()] = true;
+			globals::state->disabledFeatures[shadows.GetShortName()] = true;
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &vr) && upscaling.settings["foveatedCenterArea"] == .7 &&
+						upscaling.settings["foveatedMaskSetup"]["confirmed"] == true && upscaling.settings["qualityMode"] == 4 && upscaling.settings["sharpnessDLSS"] == .8 &&
+						gi.settings["EnableFoveated"] == true && gi.settings["ExperimentalOCUEffectFoveation"] == true && gi.settings["NumSteps"] == 16 && shadows.settings["EnableFoveated"] == 1 && shadows.settings["SampleCount"] == 64,
+				"VR Load restores the complete fitted mask and hosted FOV switches while preserving performance and appearance");
+			const auto before = upscaling.settings;
+			shadows.loadFailures = 1;
+			globals::menu->savedFeatures["Upscaling"]["foveatedCenterArea"] = .5;
+			require(!MenuUI::InvokeFeatureSettingsAction(Action::Load, &vr) && upscaling.settings == before && gi.settings["EnableFoveated"] == true,
+				"A failing hosted effect load rolls the fitted mask and preceding FOV owners back atomically");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::RestoreDefaults, &vr) && !upscaling.settings.contains("foveatedCenterArea") &&
+						!upscaling.settings.contains("foveatedMaskSetup") && upscaling.settings["qualityMode"] == 4 && upscaling.settings["sharpnessDLSS"] == .8 &&
+						!gi.settings.contains("EnableFoveated") && !gi.settings.contains("ExperimentalOCUEffectFoveation") && gi.settings["NumSteps"] == 16 && shadows.settings["SampleCount"] == 64 &&
+						upscaling.defaultsApplied == 0 && gi.defaultsApplied == 0 && shadows.defaultsApplied == 0,
+				"VR Defaults uses native omitted-field defaults without temporarily resetting renderers or effect quality presets");
+			globals::menu->savedFeatures.erase("Upscaling");
+			globals::menu->savedFeatures.erase("Screen Space GI");
+			globals::menu->savedFeatures.erase("Screen Space Shadows");
+			require(MenuUI::InvokeFeatureSettingsAction(Action::Load, &vr) && upscaling.settings["qualityMode"] == 4 && gi.settings["NumSteps"] == 16,
+				"Older VR saves without hosted FOV sections restore their defaults without altering unrelated choices");
+			require(globals::state->IsFeatureDisabled(gi.GetShortName()) && globals::state->IsFeatureDisabled(shadows.GetShortName()),
+				"VR actions must retain pending effect startup choices while restoring their hosted FOV preferences");
+			globals::state->disabledFeatures.erase(gi.GetShortName());
+			globals::state->disabledFeatures.erase(shadows.GetShortName());
+			Feature::features = previousFeatures;
+			globals::menu->savedFeatures.clear();
 		}
 
 		{

@@ -112,10 +112,6 @@ namespace NeuralSettingsKeyReference
 			}
 			add(a_settings.neuralCharacterMaskTestMode);
 		}
-		if (insertionPoint == NeuralRendering::InsertionPoint::FinalLdrPreUi) {
-			addFloat(ClampFoveatedBlendFeather(
-				a_settings.neuralRenderingBlendFeather));
-		}
 
 		const auto addMaskGeometry = [&]() {
 			addFloat(ClampFoveatedCenterHorizontalScale(
@@ -141,12 +137,9 @@ namespace NeuralSettingsKeyReference
 		if (!foveatedRequested && !NeuralRendering::RequiresFoveatedMask(mode, a_settings.neuralRenderingFovOnly, globals::game::isVR, a_settings.neuralRenderingRenderscaleFov))
 			return hash;
 
-		addFloat(FoveatedBlendPolicy::EffectiveFalloff(
-			globals::game::isVR && a_settings.foveatedBlendCurveEnabled, a_settings.foveatedBlendFalloff));
 		const bool visualizeMask =
 			a_settings.foveatedPeripheryMaskVisualization;
 		add(visualizeMask);
-		add(a_settings.foveatedDisableOuterFeather);
 
 		if (!centralUsesMaskGeometry)
 			addMaskGeometry();
@@ -164,7 +157,6 @@ namespace NeuralSettingsKeyReference
 				centerArea));
 		} else {
 			addFloat(ClampFoveatedCenterScale(a_settings.foveatedCenterArea));
-			addFloat(ClampFoveatedBlendFeather(a_settings.foveatedOuterBlendFeather));
 		}
 		return hash;
 	}

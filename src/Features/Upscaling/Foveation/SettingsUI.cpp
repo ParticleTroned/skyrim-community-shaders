@@ -27,16 +27,16 @@ namespace UpscalingDetail
 2) Turn FOV Mask Visualization on. Yellow-and-black stripes begin outside that hard boundary; there is no outer fade.
 3) Lower Outer Coverage until stripes just enter your view, then increase slightly to leave a small margin beyond your visible edges and corners. Release after each change; the masks and centre refit automatically. You do not need Calibrate Masks for automatic setup or Outer Coverage changes.
 4) Check each eye separately, then both eyes open, including edges and corners. Turn visualization off and check for flicker. Increase coverage slightly if needed.
-5) Always click Mask setup finished to confirm your checked fit, then Save settings. The button is highlighted yellow while the current fit still needs confirmation.
+5) For a mask smaller than the full eye image, click Mask setup finished to confirm your checked fit, then Save settings. Yellow means that fit needs confirmation. Full-eye coverage needs no confirmation; save it directly. FOV + TAA requires a smaller confirmed mask.
 
 Manual adjustments (optional alternative or fine-tuning):
 Manual adjustments may give a closer fit and greater savings than automatic setup alone. Keep the outer edges and corners clear in each eye and with both eyes open.
 1) Select FOV only, turn visualization on and expand Manual adjustments. You can fine-tune the automatic fit or start manually without Automatic Headset Setup.
 2) Use FOV Only Visible Scale for size, Expand FOV Scale R/L for width, and each eye's X/Y sliders for position. Fit each eye so stripes sit beyond your visible edges and corners with a small safety margin.
 3) Use Calibrate Masks inside Manual adjustments to refit the centre and cover shared-view gaps after manual changes. It keeps your chosen Outer Coverage percentage. If the VR runtime cannot supply calibration data, finish the fit manually. Check each eye and both eyes together again.
-4) Turn visualization off and check for flicker. Adjust again if needed. Always click Mask setup finished, then Save settings, including after changing a previously confirmed fit.
+4) Turn visualization off and check for flicker. Adjust again if needed. Confirm a smaller mask with Mask setup finished, then Save settings, including after changing a previously confirmed fit. Full-eye coverage can be saved directly.
 
-Optional: select FOV + TAA for further performance savings (not compatible with NR). Adjust centre size and the smooth centre-to-TAA transition inside the visible image; your hard outer borders stay fixed.
+Optional: after confirming a smaller FOV mask, select FOV + TAA for further performance savings (not compatible with NR). Adjust centre size and the smooth centre-to-TAA transition inside the visible image; your hard outer borders stay fixed.
 
 Recheck older fits that used an outer fade. Saved full-quality mask geometry is retained, but the faded area outside it is no longer included.)";
 }
@@ -151,10 +151,10 @@ void Upscaling::DrawFoveatedCalibration()
 	if (auto _tt = Util::HoverTooltipWrapper())
 		ImGui::TextWrapped(
 			"Scales your saved outer view from 25%% to 100%%. After Automatic Headset Setup, 100%% is the maximum view supplied by OpenVR; your eyes may see less. This is a size control, not the percentage of area saved.\n\n"
-			"Yellow-and-black stripes begin outside the hard boundary. Decrease until stripes just enter your view, then increase slightly to leave a small margin beyond the visible edges and corners. Release after each adjustment: the masks and centre refit automatically, without Calibrate Masks. Check each eye, then both eyes open, and check for flicker with visualization off. Click Mask setup finished, then Save settings.");
+			"Yellow-and-black stripes begin outside the hard boundary. Decrease until stripes just enter your view, then increase slightly to leave a small margin beyond the visible edges and corners. Release after each adjustment: the masks and centre refit automatically, without Calibrate Masks. Check each eye, then both eyes open, and check for flicker with visualization off. Confirm smaller masks with Mask setup finished, then Save settings. Full-eye coverage can be saved directly.");
 	bool capture = false;
 	if (ImGui::CollapsingHeader("Manual adjustments")) {
-		ImGui::TextWrapped("Optional fine-tuning may give a closer fit and greater savings. Use Calibrate Masks after manual changes, then check both eyes and click Mask setup finished.");
+		ImGui::TextWrapped("Optional fine-tuning may give a closer fit and greater savings. Use Calibrate Masks after manual changes, then check both eyes and confirm any smaller mask with Mask setup finished.");
 		auto manual = GetFoveatedMaskProfileParams(settings, false);
 		bool manualChanged = Util::Widgets::SliderFloat("FOV Only Visible Scale", &manual.centerScale,
 			FoveatedCommon::kCenterScaleMin, FoveatedCommon::kCenterScaleMax, "%.2f");
@@ -183,7 +183,7 @@ void Upscaling::DrawFoveatedCalibration()
 
 		capture = ImGui::Button("Calibrate Masks");
 		if (auto _tt = Util::HoverTooltipWrapper())
-			ImGui::TextWrapped("Refits a manual FOV-only setup using each eye's outer edges and fills the centre. Press after manual size, R/L expansion or X/Y changes. Automatic Headset Setup and Outer Coverage already refit automatically and do not need this step. Keeps your chosen coverage percentage; check both eyes, then click Mask setup finished.");
+			ImGui::TextWrapped("Refits a manual FOV-only setup using each eye's outer edges and fills the centre. Press after manual size, R/L expansion or X/Y changes. Automatic Headset Setup and Outer Coverage already refit automatically and do not need this step. Keeps your chosen coverage percentage; check both eyes, then confirm any smaller mask with Mask setup finished.");
 		if (manualChanged) {
 			const auto previousSettings = settings;
 			settings.foveatedCenterArea = ClampFoveatedCenterScale(manual.centerScale);
@@ -222,22 +222,25 @@ void Upscaling::DrawFoveatedCalibration()
 		}
 	}
 	{
+		const bool setupRequired = FoveatedCommon::IsActiveCoverage(settings.foveatedCenterArea);
 		const bool setupConfirmed = FoveatedMaskCalibration::HasFovOnlySetup(settings);
-		auto guard = Util::DisableGuard(setupConfirmed);
+		auto guard = Util::DisableGuard(setupConfirmed || !setupRequired);
 		const bool finishSetup = [&]() {
-			if (setupConfirmed)
+			if (setupConfirmed || !setupRequired)
 				return ImGui::Button("Mask setup finished");
 			const auto highlight = Util::StatusButtonStyle(globals::menu->GetTheme().StatusPalette.Warning);
 			return ImGui::Button("Mask setup finished");
 		}();
-		if (finishSetup) {
+		if (finishSetup && setupRequired) {
 			foveatedCalibrationWarning = !ConfirmFoveatedMaskSetup(settings, foveatedCalibrationMessage);
 			if (!foveatedCalibrationWarning)
 				foveatedCalibrationMessage.clear();
 		}
 	}
 	if (auto _tt = Util::HoverTooltipWrapper())
-		ImGui::TextWrapped("Required after either automatic or manual setup: check each eye separately, then with both eyes open, and click to confirm. Yellow means the current fit still needs confirmation. Unlocks FOV + TAA when NR is off; available shared-view checks must pass. Changing the outer mask requires confirmation again. Save settings to keep this fit.");
+		ImGui::TextWrapped("For a mask smaller than the full eye image, check each eye separately, then both eyes open, and click to confirm. Yellow means that fit needs confirmation. Unlocks FOV + TAA when NR is off; available shared-view checks must pass. Full-eye coverage needs no confirmation and can be saved directly. Changing a smaller outer mask requires confirmation again.");
+	if (!FoveatedCommon::IsActiveCoverage(settings.foveatedCenterArea))
+		ImGui::TextUnformatted("Full-eye coverage needs no mask confirmation. Save settings to keep it. FOV + TAA requires a smaller visible mask that still covers your headset view.");
 	if (!foveatedCalibrationMessage.empty()) {
 		if (foveatedCalibrationWarning)
 			Util::Text::WrappedWarning("%s", foveatedCalibrationMessage.c_str());

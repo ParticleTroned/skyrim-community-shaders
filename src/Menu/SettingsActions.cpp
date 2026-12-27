@@ -83,14 +83,16 @@ namespace MenuUI
 					targets.push_back(related);
 			json previous = json::object();
 			for (auto* target : targets) {
-				// Hosted horizon controls remain live until the requested startup change takes effect.
-				const bool requireEnabledAtBoot = !FeatureSettingsScope::IsWaterHorizonScope(feature->GetName(), target->GetName());
+				// Hosted preferences remain editable independently of their owner's startup switch.
+				const bool requireEnabledAtBoot = !FeatureSettingsScope::IsWaterHorizonScope(feature->GetName(), target->GetName()) &&
+				                                  !FeatureSettingsScope::IsVRFoveationScope(feature->GetName(), target->GetName());
 				if (const auto* reason = FeatureSettingsActionBlockReason(target, requireEnabledAtBoot, action))
 					throw std::runtime_error(reason);
 				target->SaveBaseSettings(previous[target->GetName()]);
 				if (action == GlobalSettingsAction::Load && !saved.contains(target->GetName()) &&
 					!FeatureSettingsScope::IsWaterSurfaceScope(feature->GetName(), target->GetName()) &&
-					!FeatureSettingsScope::IsWaterHorizonScope(feature->GetName(), target->GetName()))
+					!FeatureSettingsScope::IsWaterHorizonScope(feature->GetName(), target->GetName()) &&
+					!FeatureSettingsScope::IsVRFoveationScope(feature->GetName(), target->GetName()))
 					throw std::runtime_error("No saved settings are available for " + target->GetName() + ".");
 			}
 			json previousMenu = json::object();
@@ -101,6 +103,10 @@ namespace MenuUI
 						if (action == GlobalSettingsAction::Load) {
 							auto loaded = FeatureSettingsScope::MergeSection(feature->GetName(), target->GetName(), previous.at(target->GetName()), saved.value(target->GetName(), json::object()));
 							target->LoadSettings(loaded);
+						} else if (FeatureSettingsScope::IsVRFoveationScope(feature->GetName(), target->GetName())) {
+							// Omitted FOV fields decode to defaults without temporarily resetting the renderer or quality profile.
+							auto restored = FeatureSettingsScope::MergeSection(feature->GetName(), target->GetName(), previous.at(target->GetName()), json::object());
+							target->LoadSettings(restored);
 						} else {
 							target->RestoreDefaultSettings();
 							if (FeatureSettingsScope::IsPartialSection(feature->GetName(), target->GetName())) {

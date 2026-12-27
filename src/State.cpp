@@ -57,6 +57,7 @@
 #include "Features/TerrainBlending.h"
 #include "Features/TerrainHelper.h"
 #include "Features/Upscaling.h"
+#include "Features/Upscaling/Foveation/SettingsKeys.h"
 #include "Features/VR.h"
 #include "Features/VolumetricLighting.h"
 #include "Features/VolumetricShadows.h"
@@ -117,6 +118,48 @@ namespace
 namespace
 {
 	static constexpr std::array<std::string_view, 0> kForcedDisableAtBootFeatures{};
+
+	void OverlayManagedFeatureSettings(json& values, const json& personal, std::string_view feature)
+	{
+		if (feature != "Upscaling") {
+			Presets::Overlay(values, personal);
+			return;
+		}
+		// A complete old mask must migrate before it is reapplied over the first load's
+		// hardened compatibility snapshot. Partial edits still inherit their base values.
+		static constexpr std::array<std::string_view, 10> legacyGeometryKeys{
+			"foveatedCenterArea", "foveatedCenterHorizontalScale",
+			"foveatedLeftEyeMaskOffsetX", "foveatedLeftEyeMaskOffsetY",
+			"foveatedRightEyeMaskOffsetX", "foveatedRightEyeMaskOffsetY",
+			"periphery_taa_center_area", "periphery_taa_outer_scale",
+			"periphery_taa_center_blend_feather", "periphery_taa_enable"
+		};
+		if (!std::ranges::all_of(legacyGeometryKeys, [&](auto key) { return personal.contains(key); })) {
+			auto patch = personal;
+			if (auto flag = patch.find("foveatedDisableOuterFeather"); flag != patch.end()) {
+				const bool requestedHardBoundary = flag->get<bool>();
+				if (!requestedHardBoundary && !patch.contains("foveatedMaskSetup") && values.value("foveatedDisableOuterFeather", false)) {
+					(void)values.get<Upscaling::Settings>();  // Validate the existing hard snapshot before retaining it.
+					*flag = true;
+				}
+			}
+			Presets::Overlay(values, patch);
+			return;
+		}
+		auto source = personal;
+		if (!source.contains("foveatedOuterBlendFeather") && values.contains("foveatedOuterBlendFeather"))
+			source["foveatedOuterBlendFeather"] = values.at("foveatedOuterBlendFeather");
+		const json normalized = source.get<Upscaling::Settings>();
+		auto remaining = personal;
+		for (const auto key : UpscalingFoveation::kSettingsKeys) {
+			if (personal.contains(key) || key == "foveatedDisableOuterFeather" || key == "foveatedMaskSetup") {
+				// Replace metadata atomically: a recursive merge could retain a retired legacyTaa snapshot.
+				values[std::string(key)] = normalized.at(key);
+				remaining.erase(std::string(key));
+			}
+		}
+		Presets::Overlay(values, remaining);
+	}
 
 	std::vector<std::string> SaveUserOverrides(const json& a_settings, Feature* a_feature = nullptr)
 	{
@@ -1783,7 +1826,7 @@ void State::Load(
 						if (const auto user = profileUserSettings.find(feature->GetName()); user != profileUserSettings.end() && user->is_object()) {
 							json values;
 							feature->SaveSettings(values);
-							Presets::Overlay(values, *user);
+							OverlayManagedFeatureSettings(values, *user, featureName);
 							feature->LoadSettings(values);
 						}
 					}

@@ -3706,6 +3706,20 @@ if(BUILD_CONTROLLER_TESTS)
             "${_upscaling_settings_serialization_dir}/upscaling_settings_${_name}.h"
         )
     endforeach()
+    foreach(
+        _name
+        IN
+        ITEMS
+            feature_settings_load
+            managed_feature_settings_overlay
+            presets_complete_map
+            presets_overlay
+    )
+        list(
+            APPEND _upscaling_settings_serialization_headers
+            "${_upscaling_settings_serialization_dir}/${_name}_under_test.h"
+        )
+    endforeach()
     add_custom_command(
         OUTPUT ${_upscaling_settings_serialization_headers}
         COMMAND
@@ -3713,6 +3727,9 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_upscaling_settings_serialization_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_upscaling_settings_serialization.cmake"
         DEPENDS
+            src/Feature.cpp
+            src/State.cpp
+            src/Presets/SettingsDomains.cpp
             src/Features/Upscaling/SettingsSerialization.cpp
             src/Features/Upscaling.h
             src/Features/Upscaling/VRRenderScaleTypes.h

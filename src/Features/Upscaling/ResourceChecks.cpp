@@ -63,17 +63,12 @@ namespace UpscalingDetail
 			return hash;
 
 		add(a_settings.foveatedPeripheryMaskVisualization);
-		add(a_settings.foveatedDisableOuterFeather);
 		const bool peripheryTAARequested = a_settings.periphery_taa_enable;
 		add(peripheryTAARequested);
 		add(a_settings.neuralRenderingEnabled);
 		if (a_settings.neuralRenderingEnabled) {
 			add(static_cast<uint64_t>(NeuralRendering::ResolveInsertionPoint(
 				NeuralRendering::ClampRenderingMode(a_settings.neuralRenderingMode))));
-		}
-		if (UsesFinalLdrNeuralBlend(a_settings)) {
-			addFloat(ClampFoveatedBlendFeather(
-				a_settings.neuralRenderingBlendFeather));
 		}
 		addFloat(ClampFoveatedCenterHorizontalScale(a_settings.foveatedCenterHorizontalScale));
 		addFloat(ClampFoveatedMaskOffsetAdjustment(a_settings.foveatedLeftEyeMaskOffsetX));
@@ -95,7 +90,6 @@ namespace UpscalingDetail
 			}
 		} else {
 			addFloat(ClampFoveatedCenterScale(a_settings.foveatedCenterArea));
-			addFloat(ClampFoveatedBlendFeather(a_settings.foveatedOuterBlendFeather));
 		}
 		return hash;
 	}
@@ -144,15 +138,9 @@ namespace UpscalingDetail
 				a_upscaling.IsPeripheryTAAPathActive(a_upscaleMethod);
 			add(peripheryTAAEnabled);
 			add(peripheryTAAPathActive);
-			add(settings.foveatedDisableOuterFeather);
 			addFloat(GetNormalFoveatedBlendFeather(
 				settings,
 				peripheryTAAPathActive));
-			if (a_upscaleMethod == Upscaling::UpscaleMethod::kDLSS &&
-				UsesFinalLdrNeuralBlend(settings)) {
-				addFloat(ClampFoveatedBlendFeather(
-					settings.neuralRenderingBlendFeather));
-			}
 			addFloat(ClampFoveatedCenterHorizontalScale(settings.foveatedCenterHorizontalScale));
 			addFloat(ClampFoveatedMaskOffsetAdjustment(settings.foveatedLeftEyeMaskOffsetX));
 			addFloat(ClampFoveatedMaskOffsetAdjustment(settings.foveatedLeftEyeMaskOffsetY));

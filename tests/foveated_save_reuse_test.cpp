@@ -9,6 +9,8 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <string_view>
 #include <stdexcept>
 #include <string>
 
@@ -20,6 +22,9 @@ namespace eastl
 
 using DXGI_FORMAT = uint32_t;
 constexpr DXGI_FORMAT DXGI_FORMAT_UNKNOWN = 0;
+constexpr DXGI_FORMAT DXGI_FORMAT_R11G11B10_FLOAT = 10;
+constexpr DXGI_FORMAT DXGI_FORMAT_R32_FLOAT = 11;
+constexpr uint32_t D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION = 16384;
 constexpr DXGI_FORMAT DXGI_FORMAT_R16G16_FLOAT = 1;
 constexpr DXGI_FORMAT DXGI_FORMAT_R16_FLOAT = 2;
 constexpr uint32_t D3D11_RTV_DIMENSION_TEXTURE2D = 1;
@@ -79,6 +84,7 @@ struct D3D11_BUFFER_DESC
 struct ID3D11Resource
 {
 	D3D11_TEXTURE2D_DESC desc;
+	bool readable = true;
 };
 
 namespace
@@ -108,11 +114,44 @@ namespace
 	}
 }
 
+namespace globals::d3d
+{
+	int deviceValue = 1;
+	int* device = &deviceValue;
+}
+
+namespace Util
+{
+	struct GpuMemoryBudget
+	{
+		static GpuMemoryBudget& Get() { static GpuMemoryBudget budget; return budget; }
+		void Sample(int*, int, bool) { ++samples; }
+		uint32_t samples = 0;
+	};
+}
+
+namespace FidelityFX
+{
+	enum class UpscaleResult { Failed, Ready };
+}
+
 namespace NeuralRendering
 {
+	bool RunsBeforeDlss(bool before) { return before; }
+	std::optional<uint64_t> LogicalTextureBytes(DXGI_FORMAT format, uint32_t width, uint32_t height)
+	{
+		return format ? std::optional<uint64_t>{ uint64_t(width) * height * 4 } : std::nullopt;
+	}
 	struct Renderer
 	{
 		bool resetSafe = true;
+		bool allowReservation = true;
+		uint32_t reservations = 0;
+		bool ReserveOutputAllocation(int*, uint64_t)
+		{
+			++reservations;
+			return allowReservation;
+		}
 		static Renderer& Instance()
 		{
 			static Renderer renderer;
@@ -129,6 +168,7 @@ namespace NeuralRendering
 
 struct Texture2D
 {
+	std::string name;
 	D3D11_TEXTURE2D_DESC desc;
 	std::unique_ptr<ID3D11Resource> resource;
 	std::unique_ptr<int> srv;
@@ -209,7 +249,7 @@ std::unique_ptr<Texture2D> MakeTexture(uint32_t width, uint32_t height, DXGI_FOR
 bool TryGetTexture2DDesc(ID3D11Resource* source, D3D11_TEXTURE2D_DESC& desc)
 {
 	++textureDescriptionQueries;
-	if (!source)
+	if (!source || !source->readable)
 		return false;
 	desc = source->desc;
 	return true;
@@ -217,14 +257,22 @@ bool TryGetTexture2DDesc(ID3D11Resource* source, D3D11_TEXTURE2D_DESC& desc)
 
 namespace UpscalingTextures
 {
+	enum class CenterInput { Color, Depth, Motion, Reactive, Transparency };
+
 	struct TextureSourceDescription
 	{
 		ID3D11Resource* source = nullptr;
 		D3D11_TEXTURE2D_DESC desc{};
 		bool Capture(ID3D11Resource* value)
 		{
+			if (Matches(value))
+				return true;
+			if (!TryGetTexture2DDesc(value, desc)) {
+				*this = {};
+				return false;
+			}
 			source = value;
-			return TryGetTexture2DDesc(value, desc);
+			return true;
 		}
 		bool Matches(ID3D11Resource* value) const { return source && source == value; }
 		const D3D11_TEXTURE2D_DESC& Desc() const { return desc; }
@@ -247,6 +295,37 @@ class Upscaling
 {
 public:
 	bool reuseOnly = true;
+	bool beforeDlss = false;
+	bool GetNeuralRenderingArrangement() const { return beforeDlss; }
+	using Eyes = std::array<std::unique_ptr<Texture2D>, 2>;
+	Eyes submitNeuralFloatColorIn, submitNeuralFloatColorOut, submitNeuralFloatStagedOut;
+	Eyes foveatedCenterNeuralSelected, foveatedCenterNeuralOut;
+	Eyes foveatedCenterColorIn, foveatedCenterColorOut, foveatedCenterDepth;
+	Eyes foveatedCenterMotionVectors, foveatedCenterReactiveMask, foveatedCenterTransparencyMask;
+	Texture2D* GetFoveatedCenterInput(uint32_t eye, UpscalingTextures::CenterInput input)
+	{
+		switch (input) {
+		case UpscalingTextures::CenterInput::Color:
+			return foveatedCenterColorIn[eye].get();
+		case UpscalingTextures::CenterInput::Depth:
+			return foveatedCenterDepth[eye].get();
+		case UpscalingTextures::CenterInput::Motion:
+			return foveatedCenterMotionVectors[eye].get();
+		case UpscalingTextures::CenterInput::Reactive:
+			return foveatedCenterReactiveMask[eye].get();
+		case UpscalingTextures::CenterInput::Transparency:
+			return foveatedCenterTransparencyMask[eye].get();
+		}
+		return nullptr;
+	}
+	bool EnsureFoveatedDepthGuideSRV(Texture2D& texture, const char*) { return texture.srv != nullptr; }
+	bool PrepareSubmitNeuralFloatResources(uint32_t, ID3D11Resource*, uint32_t, uint32_t, bool, bool,
+		const UpscalingTextures::TextureSourceDescription* = nullptr);
+	bool EnsureReducedResolutionNeuralSelected(uint32_t, ID3D11Resource*, uint32_t, uint32_t, bool = false,
+		const UpscalingTextures::TextureSourceDescription* = nullptr);
+	FidelityFX::UpscaleResult PrepareCenterTextures(uint32_t eyeIndex,
+		const std::array<ID3D11Resource*, 5>& sources, bool validateStagedResources = false, bool borrowedInputs = false,
+		bool neuralRenderingRequested = false, bool useSubmitNeuralFloatBridge = false);
 	bool ShouldReuseOrdinarySaveResources() const { return reuseOnly; }
 	struct
 	{
@@ -320,11 +399,13 @@ public:
 	void MarkSubmitStageDeviceLostIfDeviceRemoved(const char*) {}
 	void DestroyPeripheryTAAResources() { ++historyDestructions; }
 	void AbandonFoveatedResourcesUnsafe() { ++unsafeAbandons; }
-	auto CreateTextureFromSource(ID3D11Resource* source, uint32_t width, uint32_t height, bool, bool, bool, const char*, bool, bool, DXGI_FORMAT format,
+	auto CreateTextureFromSource(ID3D11Resource* source, uint32_t width, uint32_t height, bool, bool, bool, const char* name, bool, bool, DXGI_FORMAT format,
 		const UpscalingTextures::TextureSourceDescription* description)
 	{
 		Require(description && description->Matches(source));
-		return MakeTexture(width, height, format);
+		auto texture = MakeTexture(width, height, format);
+		texture->name = name ? name : "";
+		return texture;
 	}
 	bool EnsureFoveatedTexture(eastl::unique_ptr<Texture2D>&, ID3D11Resource*, uint32_t, uint32_t, bool, bool, bool, bool, const char*, DXGI_FORMAT = DXGI_FORMAT_UNKNOWN,
 		const UpscalingTextures::TextureSourceDescription* = nullptr);
@@ -335,6 +416,24 @@ public:
 };
 
 #include "foveated_save_reuse_under_test.h"
+
+FidelityFX::UpscaleResult Upscaling::PrepareCenterTextures(uint32_t eyeIndex,
+	const std::array<ID3D11Resource*, 5>& sources, bool validateStagedResources, bool borrowedInputs,
+	bool neuralRenderingRequested, bool useSubmitNeuralFloatBridge)
+{
+	Require(eyeIndex < 2);
+	const auto [colorIn, depthIn, motionVectorsIn, reactiveMaskIn, transparencyMaskIn] = sources;
+	const bool createFsrViews = !neuralRenderingRequested;
+	constexpr bool directNeuralCommit = false, characterVisualIsolation = false;
+	constexpr uint32_t centerInputAllocationWidth = 100, centerInputAllocationHeight = 80;
+	constexpr uint32_t neuralOutputWidth = 100, neuralOutputHeight = 80;
+	const struct { uint32_t outputWidth = 100, outputHeight = 80; } rect;
+#include "foveated_prepare_region.h"
+	Require(!neuralRenderingRequested || neuralResourcesReady);
+	Require(std::string_view(neuralOutNames[eyeIndex]) == (eyeIndex == 0 ?
+		"NeuralRendering::FoveatedCenterOutputLeft" : "NeuralRendering::FoveatedCenterOutputRight"));
+	return FidelityFX::UpscaleResult::Ready;
+}
 
 namespace
 {
@@ -391,6 +490,142 @@ namespace
 		NeuralRendering::Renderer::Instance().resetSafe = true;
 		Require(upscaling.EnsureFoveatedTexture(texture, &source, 100, 80, false, true, true, true, "format", 9));
 		Require(texture->desc.Format == 9);
+	}
+
+	void TestCenterPreparationReuse()
+	{
+		for (uint32_t eye = 0; eye < 2; ++eye) {
+			Upscaling upscaling;
+			upscaling.reuseOnly = false;
+			std::array<ID3D11Resource, 5> resources{
+				ID3D11Resource{ { 100, 80, 3 } }, ID3D11Resource{ { 100, 80, DXGI_FORMAT_R32_FLOAT } },
+				ID3D11Resource{ { 100, 80, 4 } }, ID3D11Resource{ { 100, 80, 5 } }, ID3D11Resource{ { 100, 80, 6 } }
+			};
+			const std::array sources{ &resources[0], &resources[1], &resources[2], &resources[3], &resources[4] };
+			auto queries = textureDescriptionQueries;
+			Require(upscaling.PrepareCenterTextures(eye, sources) == FidelityFX::UpscaleResult::Ready);
+			Require(textureDescriptionQueries == queries + 5);
+			const std::string suffix = eye == 0 ? "Left" : "Right";
+			Require(upscaling.foveatedCenterColorOut[eye]->name == "Upscale_FoveatedCenter_ColorOut_" + suffix);
+			Require(upscaling.foveatedCenterColorIn[eye]->name == "Upscale_FoveatedCenter_ColorIn_" + suffix);
+			Require(upscaling.foveatedCenterDepth[eye]->name == "Upscale_FoveatedCenter_Depth_" + suffix);
+			Require(upscaling.foveatedCenterMotionVectors[eye]->name == "Upscale_FoveatedCenter_MVec_" + suffix);
+			Require(upscaling.foveatedCenterReactiveMask[eye]->name == "Upscale_FoveatedCenter_Reactive_" + suffix);
+			Require(upscaling.foveatedCenterTransparencyMask[eye]->name == "Upscale_FoveatedCenter_Transparency_" + suffix);
+			const auto before = Counters();
+			queries = textureDescriptionQueries;
+			Require(upscaling.PrepareCenterTextures(eye, sources) == FidelityFX::UpscaleResult::Ready);
+			Require(textureDescriptionQueries == queries + 5 && Counters() == before);
+			queries = textureDescriptionQueries;
+			Require(upscaling.PrepareCenterTextures(eye, sources, true) == FidelityFX::UpscaleResult::Ready);
+			Require(textureDescriptionQueries == queries + 4 && Counters() == before);
+			queries = textureDescriptionQueries;
+			Require(upscaling.PrepareCenterTextures(eye, sources, true, true) == FidelityFX::UpscaleResult::Ready);
+			Require(textureDescriptionQueries == queries + 1 && Counters() == before);
+			resources[2].readable = false;
+			Require(upscaling.PrepareCenterTextures(eye, sources, true) == FidelityFX::UpscaleResult::Failed);
+			Require(Counters() == before);
+			resources[2].readable = true;
+			++upscaling.foveatedCenterColorIn[eye]->desc.Width;
+			Require(upscaling.PrepareCenterTextures(eye, sources, true) == FidelityFX::UpscaleResult::Failed);
+			Require(Counters() == before);
+			--upscaling.foveatedCenterColorIn[eye]->desc.Width;
+			resources[0].readable = false;
+			queries = textureDescriptionQueries;
+			Require(upscaling.PrepareCenterTextures(eye, sources) == FidelityFX::UpscaleResult::Failed);
+			Require(textureDescriptionQueries == queries + 1 && Counters() == before);
+			resources[0].readable = true;
+			for (const bool floatBridge : { false, true }) {
+				upscaling.beforeDlss = !floatBridge;
+				queries = textureDescriptionQueries;
+				Require(upscaling.PrepareCenterTextures(eye, sources, false, false, true, floatBridge) == FidelityFX::UpscaleResult::Ready);
+				Require(textureDescriptionQueries == queries + 5);
+				const auto prepared = Counters();
+				queries = textureDescriptionQueries;
+				Require(upscaling.PrepareCenterTextures(eye, sources, false, false, true, floatBridge) == FidelityFX::UpscaleResult::Ready);
+				Require(textureDescriptionQueries == queries + 5 && Counters() == prepared);
+				queries = textureDescriptionQueries;
+				Require(upscaling.PrepareCenterTextures(eye, sources, true, false, true, floatBridge) == FidelityFX::UpscaleResult::Ready);
+				Require(textureDescriptionQueries == queries + 4 && Counters() == prepared);
+			}
+		}
+	}
+
+	void TestNeuralDescriptionReuse()
+	{
+		ID3D11Resource source{ { 100, 80, 3 } }, other{ { 100, 80, 4 } };
+		UpscalingTextures::TextureSourceDescription description, mismatch;
+		Require(description.Capture(&source) && mismatch.Capture(&other));
+		Upscaling invalid;
+		const auto invalidQueries = textureDescriptionQueries;
+		Require(!invalid.PrepareSubmitNeuralFloatResources(2, &source, 100, 80, false, false));
+		Require(!invalid.PrepareSubmitNeuralFloatResources(0, nullptr, 100, 80, false, false));
+		Require(!invalid.PrepareSubmitNeuralFloatResources(0, &source, 16385, 80, false, false));
+		Require(!invalid.EnsureReducedResolutionNeuralSelected(2, &source, 100, 80));
+		Require(!invalid.EnsureReducedResolutionNeuralSelected(0, &source, 16385, 80));
+		Require(textureDescriptionQueries == invalidQueries);
+		for (uint32_t eye = 0; eye < 2; ++eye) {
+			for (const bool direct : { false, true }) {
+				Upscaling upscaling;
+				upscaling.reuseOnly = false;
+				auto queries = textureDescriptionQueries;
+				const auto creations = textureCreations;
+				Require(upscaling.PrepareSubmitNeuralFloatResources(eye, &source, 100, 80, direct, false));
+				Require(textureDescriptionQueries == queries + 1 && textureCreations == creations + (direct ? 2 : 3));
+				const std::string suffix = eye == 0 ? "Left" : "Right";
+				Require(upscaling.submitNeuralFloatColorIn[eye]->name == "NeuralRendering::SubmitFloatColorIn" + suffix);
+				Require(upscaling.submitNeuralFloatColorOut[eye]->name == "NeuralRendering::SubmitFloatColorOut" + suffix);
+				if (!direct)
+					Require(upscaling.submitNeuralFloatStagedOut[eye]->name == "NeuralRendering::SubmitFloatStagedOut" + suffix);
+				const auto before = Counters();
+				queries = textureDescriptionQueries;
+				Require(upscaling.PrepareSubmitNeuralFloatResources(eye, &source, 100, 80, direct, false, &description));
+				Require(textureDescriptionQueries == queries && Counters() == before);
+				Require(upscaling.PrepareSubmitNeuralFloatResources(eye, &source, 100, 80, direct, false, &mismatch));
+				Require(textureDescriptionQueries == queries + 1 && Counters() == before);
+				source.readable = false;
+				queries = textureDescriptionQueries;
+				Require(upscaling.PrepareSubmitNeuralFloatResources(eye, &source, 100, 80, direct, true, &mismatch));
+				Require(textureDescriptionQueries == queries && Counters() == before);
+				Require(!upscaling.PrepareSubmitNeuralFloatResources(eye, &source, 100, 80, direct, false, &mismatch));
+				Require(textureDescriptionQueries == queries + 1 && Counters() == before);
+				source.readable = true;
+				upscaling.submitNeuralFloatColorIn[eye]->srv.reset();
+				const auto broken = Counters();
+				queries = textureDescriptionQueries;
+				Require(!upscaling.PrepareSubmitNeuralFloatResources(eye, &source, 100, 80, direct, true));
+				Require(textureDescriptionQueries == queries && Counters() == broken);
+			}
+			Upscaling upscaling;
+			upscaling.reuseOnly = false;
+			auto queries = textureDescriptionQueries;
+			Require(upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 100, 80));
+			Require(textureDescriptionQueries == queries + 1);
+			Require(upscaling.foveatedCenterNeuralSelected[eye]->name == (eye == 0 ?
+				"NeuralRendering::ReducedSelectedLeft" : "NeuralRendering::ReducedSelectedRight"));
+			const auto before = Counters();
+			queries = textureDescriptionQueries;
+			Require(upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 100, 80, true, &description));
+			Require(textureDescriptionQueries == queries && Counters() == before);
+			Require(upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 100, 80, true, &mismatch));
+			Require(textureDescriptionQueries == queries + 1 && Counters() == before);
+			auto& renderer = NeuralRendering::Renderer::Instance();
+			const auto reservations = renderer.reservations;
+			Require(!upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 50, 40, true, &description));
+			Require(renderer.reservations == reservations && Counters() == before);
+			upscaling.reuseOnly = true;
+			Require(!upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 50, 40, false, &description));
+			Require(renderer.reservations == reservations && Counters() == before);
+			upscaling.reuseOnly = false;
+			renderer.allowReservation = false;
+			const auto samples = Util::GpuMemoryBudget::Get().samples;
+			Require(!upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 50, 40, false, &description));
+			Require(renderer.reservations == reservations + 1 && Counters() == before && Util::GpuMemoryBudget::Get().samples == samples);
+			renderer.allowReservation = true;
+			queries = textureDescriptionQueries;
+			Require(upscaling.EnsureReducedResolutionNeuralSelected(eye, &source, 50, 40, false, &description));
+			Require(textureDescriptionQueries == queries && Util::GpuMemoryBudget::Get().samples == samples + 1);
+		}
 	}
 
 	void TestShaders()
@@ -542,8 +777,10 @@ namespace
 int main()
 {
 	TestTextures();
+	TestCenterPreparationReuse();
+	TestNeuralDescriptionReuse();
 	TestShaders();
 	TestHistory();
 	TestTileBuffers();
-	std::cout << "Foveated save resource reuse passed\n";
+	std::cout << "Foveated save reuse, descriptor reuse, staged validation and resource names passed\n";
 }

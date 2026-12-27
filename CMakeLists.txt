@@ -3756,6 +3756,7 @@ if(BUILD_CONTROLLER_TESTS)
     add_custom_command(
         OUTPUT
             "${_foveated_save_reuse_test_dir}/foveated_save_reuse_under_test.h"
+            "${_foveated_save_reuse_test_dir}/foveated_prepare_region.h"
         COMMAND
             "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
             "-DOUTPUT_DIRECTORY=${_foveated_save_reuse_test_dir}" -P
@@ -3763,6 +3764,8 @@ if(BUILD_CONTROLLER_TESTS)
         DEPENDS
             src/Features/Upscaling/FoveatedResources.cpp
             src/Features/Upscaling/PeripheryTAA.cpp
+            src/Features/Upscaling/FoveatedVendorDispatch.cpp
+            src/Features/Upscaling/NeuralRendering/HostPasses.cpp
             tests/extract_foveated_save_reuse.cmake
         VERBATIM
     )
@@ -3771,6 +3774,7 @@ if(BUILD_CONTROLLER_TESTS)
         foveated_save_reuse_test
         PRIVATE
             "${_foveated_save_reuse_test_dir}/foveated_save_reuse_under_test.h"
+            "${_foveated_save_reuse_test_dir}/foveated_prepare_region.h"
     )
     target_include_directories(
         foveated_save_reuse_test

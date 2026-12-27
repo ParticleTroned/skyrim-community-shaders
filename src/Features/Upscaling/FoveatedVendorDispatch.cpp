@@ -12,6 +12,7 @@
 #include "Features/Upscaling/Detail/VRPolicy.h"
 #include "Features/Upscaling/Detail/VRSubmit.h"
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
+#include "Features/Upscaling/TextureExtent.h"
 #include "Features/Upscaling/NeuralRendering/ModelResolution.h"
 #include "Features/Upscaling/NeuralRendering/Renderer.h"
 #include "GpuPass.h"
@@ -613,7 +614,6 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 	if (!rect.outputWidth || !rect.outputHeight || !rect.inputWidth || !rect.inputHeight)
 		return FidelityFX::UpscaleResult::Failed;
 
-	const std::string suffix = eyeIndex == 0 ? "Left" : "Right";
 	const bool createFsrViews = useFSR;
 	const uint32_t centerInputAllocationWidth = useFSR ? std::max(rect.inputWidth, outputWidthPerEye) : rect.inputWidth;
 	const uint32_t centerInputAllocationHeight = useFSR ? std::max(rect.inputHeight, outputHeight) : rect.inputHeight;
@@ -664,6 +664,17 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 	// Resolve must not fall back to stale staged contents after a producer changes.
 	if (validateStagedResources && wasBorrowed && !borrowedInputs)
 		return FidelityFX::UpscaleResult::Failed;
+	UpscalingTextures::TextureSourceDescription colorDescription;
+	if ((!validateStagedResources && !UpscalingTextures::ValidExtent(rect.outputWidth, rect.outputHeight)) ||
+		!colorDescription.Capture(colorIn))
+		return FidelityFX::UpscaleResult::Failed;
+	static constexpr std::array colorOutNames{ "Upscale_FoveatedCenter_ColorOut_Left", "Upscale_FoveatedCenter_ColorOut_Right" };
+	static constexpr std::array colorInNames{ "Upscale_FoveatedCenter_ColorIn_Left", "Upscale_FoveatedCenter_ColorIn_Right" };
+	static constexpr std::array depthNames{ "Upscale_FoveatedCenter_Depth_Left", "Upscale_FoveatedCenter_Depth_Right" };
+	static constexpr std::array motionNames{ "Upscale_FoveatedCenter_MVec_Left", "Upscale_FoveatedCenter_MVec_Right" };
+	static constexpr std::array reactiveNames{ "Upscale_FoveatedCenter_Reactive_Left", "Upscale_FoveatedCenter_Reactive_Right" };
+	static constexpr std::array transparencyNames{ "Upscale_FoveatedCenter_Transparency_Left", "Upscale_FoveatedCenter_Transparency_Right" };
+	static constexpr std::array neuralOutNames{ "NeuralRendering::FoveatedCenterOutputLeft", "NeuralRendering::FoveatedCenterOutputRight" };
 	const auto prepareFoveatedTexture = [&]<class TexturePointer>(
 											TexturePointer& a_texture,
 											ID3D11Resource* a_source,
@@ -674,6 +685,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 											bool a_requireUAV,
 											bool a_requireRTV,
 											const char* a_name) {
+		const auto* sourceDescription = colorDescription.Matches(a_source) ? &colorDescription : nullptr;
 		if (!validateStagedResources) {
 			return EnsureFoveatedTexture(
 				a_texture,
@@ -684,11 +696,15 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 				a_requireSRV,
 				a_requireUAV,
 				a_requireRTV,
-				a_name);
+				a_name, DXGI_FORMAT_UNKNOWN, sourceDescription);
 		}
 
 		D3D11_TEXTURE2D_DESC sourceDesc{};
-		return a_source && TryGetTexture2DDesc(a_source, sourceDesc) &&
+		if (sourceDescription)
+			sourceDesc = sourceDescription->Desc();
+		else if (!TryGetTexture2DDesc(a_source, sourceDesc))
+			return false;
+		return a_source &&
 		       a_texture && a_texture->resource &&
 		       a_texture->desc.Width == a_width &&
 		       a_texture->desc.Height == a_height &&
@@ -698,17 +714,17 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 		       (!a_requireRTV || a_texture->rtv);
 	};
 
-	if (!prepareFoveatedTexture(foveatedCenterColorOut[eyeIndex], colorIn, rect.outputWidth, rect.outputHeight, false, true, createFsrViews, false, ("Upscale_FoveatedCenter_ColorOut_" + suffix).c_str()))
+	if (!prepareFoveatedTexture(foveatedCenterColorOut[eyeIndex], colorIn, rect.outputWidth, rect.outputHeight, false, true, createFsrViews, false, colorOutNames[eyeIndex]))
 		return FidelityFX::UpscaleResult::Failed;
 	if (!borrowedInputs) {
-		if (!prepareFoveatedTexture(foveatedCenterColorIn[eyeIndex], colorIn, centerInputAllocationWidth, centerInputAllocationHeight, false, createFsrViews || NeuralRendering::RunsBeforeDlss(GetNeuralRenderingArrangement()), false, false, ("Upscale_FoveatedCenter_ColorIn_" + suffix).c_str()))
+		if (!prepareFoveatedTexture(foveatedCenterColorIn[eyeIndex], colorIn, centerInputAllocationWidth, centerInputAllocationHeight, false, createFsrViews || NeuralRendering::RunsBeforeDlss(GetNeuralRenderingArrangement()), false, false, colorInNames[eyeIndex]))
 			return FidelityFX::UpscaleResult::Failed;
 		// FSR already supplies numeric R32 depth. Raw DLSS depth uses the same
 		// numeric storage but must be extracted from DSV sources through an SRV.
 		if (!validateStagedResources) {
 			if (!EnsureFoveatedTexture(foveatedCenterDepth[eyeIndex], depthIn,
 					centerInputAllocationWidth, centerInputAllocationHeight,
-					false, true, true, false, ("Upscale_FoveatedCenter_Depth_" + suffix).c_str(),
+					false, true, true, false, depthNames[eyeIndex],
 					DXGI_FORMAT_R32_FLOAT))
 				return FidelityFX::UpscaleResult::Failed;
 		} else if (!foveatedCenterDepth[eyeIndex] || !foveatedCenterDepth[eyeIndex]->resource ||
@@ -718,11 +734,11 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 				   foveatedCenterDepth[eyeIndex]->desc.Height != centerInputAllocationHeight) {
 			return FidelityFX::UpscaleResult::Failed;
 		}
-		if (!prepareFoveatedTexture(foveatedCenterMotionVectors[eyeIndex], motionVectorsIn, centerInputAllocationWidth, centerInputAllocationHeight, false, createFsrViews, false, false, ("Upscale_FoveatedCenter_MVec_" + suffix).c_str()))
+		if (!prepareFoveatedTexture(foveatedCenterMotionVectors[eyeIndex], motionVectorsIn, centerInputAllocationWidth, centerInputAllocationHeight, false, createFsrViews, false, false, motionNames[eyeIndex]))
 			return FidelityFX::UpscaleResult::Failed;
-		if (!prepareFoveatedTexture(foveatedCenterReactiveMask[eyeIndex], reactiveMaskIn, centerInputAllocationWidth, centerInputAllocationHeight, false, createFsrViews, false, false, ("Upscale_FoveatedCenter_Reactive_" + suffix).c_str()))
+		if (!prepareFoveatedTexture(foveatedCenterReactiveMask[eyeIndex], reactiveMaskIn, centerInputAllocationWidth, centerInputAllocationHeight, false, createFsrViews, false, false, reactiveNames[eyeIndex]))
 			return FidelityFX::UpscaleResult::Failed;
-		if (!prepareFoveatedTexture(foveatedCenterTransparencyMask[eyeIndex], transparencyMaskIn, centerInputAllocationWidth, centerInputAllocationHeight, false, createFsrViews, false, false, ("Upscale_FoveatedCenter_Transparency_" + suffix).c_str()))
+		if (!prepareFoveatedTexture(foveatedCenterTransparencyMask[eyeIndex], transparencyMaskIn, centerInputAllocationWidth, centerInputAllocationHeight, false, createFsrViews, false, false, transparencyNames[eyeIndex]))
 			return FidelityFX::UpscaleResult::Failed;
 	}
 
@@ -739,14 +755,14 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 		(!directNeuralCommit || characterVisualIsolation)) {
 		const bool beforeDlss = NeuralRendering::RunsBeforeDlss(GetNeuralRenderingArrangement());
 		neuralResourcesReady = beforeDlss ?
-		                           EnsureReducedResolutionNeuralSelected(eyeIndex, colorIn, neuralOutputWidth, neuralOutputHeight, validateStagedResources) :
+		                           EnsureReducedResolutionNeuralSelected(eyeIndex, colorIn, neuralOutputWidth, neuralOutputHeight, validateStagedResources, &colorDescription) :
 		                           prepareFoveatedTexture(foveatedCenterNeuralOut[eyeIndex], colorIn, neuralOutputWidth, neuralOutputHeight,
-									   false, true, false, false, ("NeuralRendering::FoveatedCenterOutput" + suffix).c_str());
+									   false, true, false, false, neuralOutNames[eyeIndex]);
 	}
 	if (neuralResourcesReady && useSubmitNeuralFloatBridge) {
 		neuralResourcesReady = PrepareSubmitNeuralFloatResources(
 			eyeIndex, colorIn, neuralOutputWidth, neuralOutputHeight,
-			directNeuralCommit, validateStagedResources);
+			directNeuralCommit, validateStagedResources, &colorDescription);
 	}
 	if (neuralResourcesReady) {
 		neuralResourcesReady = (validateStagedResources || borrowedInputs) ?
@@ -754,7 +770,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 		                               centerDepth->srv != nullptr :
 		                           EnsureFoveatedDepthGuideSRV(
 									   *centerDepth,
-									   ("Upscale_FoveatedCenter_Depth_" + suffix).c_str());
+									   depthNames[eyeIndex]);
 	}
 
 	auto context = globals::d3d::context;

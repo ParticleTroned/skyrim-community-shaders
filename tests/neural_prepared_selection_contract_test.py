@@ -136,7 +136,7 @@ class PreparedSelectionContract(unittest.TestCase):
         self.assertNotIn("EnsureFoveatedTexture(foveatedCenterNeuralSelected", vendor)
         self.assertNotIn("EnsureFoveatedTexture(foveatedCenterNeuralSelected", source)
         self.assertEqual(source.count("EnsureReducedResolutionNeuralSelected(") + vendor.count("EnsureReducedResolutionNeuralSelected("), 5)
-        self.assertIn("neuralOutputHeight, validateStagedResources)", vendor)
+        self.assertIn("neuralOutputHeight, validateStagedResources, &colorDescription)", vendor)
         self.assertIn("EnsureReducedResolutionNeuralSelected(0, color, width, height)", source)
 
     def test_fused_selection_diagnostics_match_the_registered_schema(self):

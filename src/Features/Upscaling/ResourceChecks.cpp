@@ -1006,15 +1006,18 @@ bool Upscaling::EnsureResourcesCurrent(UpscaleMethod a_upscalemethod)
 		return true;
 	}
 
+	const bool fsrResetPending = pendingFSRReset.load(std::memory_order_acquire);
+	const bool inactiveFSRResourcesPendingTeardown =
+		a_upscalemethod != UpscaleMethod::kFSR &&
+		fidelityFX.HasFSRResourcesPendingTeardown();
 	const bool retainTerminalInactiveFSRResources =
+		a_upscalemethod != UpscaleMethod::kFSR &&
+		(fsrResetPending || inactiveFSRResourcesPendingTeardown) &&
 		ShouldRetainInactiveFSROwnership(*this, a_upscalemethod);
 	const bool pendingFSRResetBlocksStableCheck =
-		pendingFSRReset.load(std::memory_order_acquire) &&
-		!retainTerminalInactiveFSRResources;
+		fsrResetPending && !retainTerminalInactiveFSRResources;
 	const bool fsrResourcesNeedRetirement =
-		a_upscalemethod != UpscaleMethod::kFSR &&
-		fidelityFX.HasFSRResourcesPendingTeardown() &&
-		!retainTerminalInactiveFSRResources;
+		inactiveFSRResourcesPendingTeardown && !retainTerminalInactiveFSRResources;
 	if (resourceCheckStable &&
 		resourceCheckStableMethod == a_upscalemethod &&
 		!pendingDLSSReset.load(std::memory_order_acquire) &&

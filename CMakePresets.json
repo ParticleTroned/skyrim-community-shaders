@@ -77,7 +77,7 @@
                 "ENABLE_SKYRIM_AE": "OFF",
                 "ENABLE_SKYRIM_SE": "OFF",
                 "ENABLE_SKYRIM_VR": "ON",
-                "CSX_VERSION": "3.21-VR"
+                "CSX_VERSION": "3.22-VR"
             },
             "inherits": "skyrim"
         },
@@ -88,7 +88,7 @@
                 "ENABLE_SKYRIM_SE": "ON",
                 "ENABLE_SKYRIM_VR": "ON",
                 "AUTO_PLUGIN_DEPLOYMENT": "OFF",
-                "CSX_VERSION": "3.21-VR"
+                "CSX_VERSION": "3.22-VR"
             },
             "inherits": "skyrim"
         },
@@ -98,7 +98,7 @@
                 "ENABLE_SKYRIM_AE": "OFF",
                 "ENABLE_SKYRIM_SE": "ON",
                 "ENABLE_SKYRIM_VR": "ON",
-                "CSX_VERSION": "3.21-VR"
+                "CSX_VERSION": "3.22-VR"
             },
             "inherits": "skyrim"
         },
@@ -128,7 +128,7 @@
                 "ENABLE_SKYRIM_SE": "ON",
                 "ENABLE_SKYRIM_VR": "ON",
                 "AUTO_PLUGIN_DEPLOYMENT": "OFF",
-                "CSX_VERSION": "3.21-VR"
+                "CSX_VERSION": "3.22-VR"
             },
             "inherits": "skyrim"
         },

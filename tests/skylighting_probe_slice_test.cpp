@@ -51,13 +51,10 @@ namespace
 				defines.push_back({ "IBL", "" });
 				defines.push_back({ "SSGI", "" });
 			}
-			if (variant == 2)
-				defines.push_back({ "WETNESS_EFFECTS", "" });
-			if (variant == 3) {
+			if (variant == 2 || variant == 3 || water)
 				defines.push_back({ "WETTERNESS", "" });
-				defines.push_back({ "WETNESS_EFFECTS", "" });
+			if (variant == 3)
 				defines.push_back({ "SNOW_COVER", "" });
-			}
 			if (variant == 5)
 				defines.push_back({ "DEFERRED", "" });
 			if (water) {

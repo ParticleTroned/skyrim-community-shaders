@@ -1040,12 +1040,12 @@ namespace
 			const bool eye = material == 2;
 			for (bool sky : { false, true }) {
 				for (bool dynamic : { true, false }) {
-					for (uint32_t wet : { 0u, 1u, 2u }) {
-						if (!dynamic && wet != 0)
+					for (bool wet : { false, true }) {
+						if (!dynamic && wet)
 							continue;
 						std::vector<const char*> defines;
 						for (auto [enabled, name] : { std::pair{ pbr, "TRUE_PBR" }, { eye, "EYE" }, { sky, "SKYLIGHTING" },
-								 { dynamic, "DYNAMIC_CUBEMAPS" }, { wet == 1, "WETTERNESS" }, { wet == 2, "WETNESS_EFFECTS" } })
+								 { dynamic, "DYNAMIC_CUBEMAPS" }, { wet, "WETTERNESS" } })
 							if (enabled)
 								defines.push_back(name);
 						Fixture fixture(device, vr, ShaderMode::ReflectionComposition, defines);
@@ -1068,8 +1068,8 @@ namespace
 											float specular = direct * scale * eyeSpecular;
 											float fallback = 0;
 											if (dynamic) {
-												specular += weights[0] * eyeSpecular * (wet == 1 ? 1 - weights[3] : 1) * 0.01f;
-												if (wet == 1 || (wet == 2 && roughness < 1))
+												specular += weights[0] * eyeSpecular * (wet ? 1 - weights[3] : 1) * 0.01f;
+												if (wet)
 													specular += weights[1] * 0.02f;
 											} else {
 												fallback = weights[0] * (linearAdjustments ? eyeSpecular : std::pow(eyeSpecular, 1.0f / 1.6f)) * 0.2f;
@@ -1086,7 +1086,7 @@ namespace
 												CompareAppearance(actual, expected, "Production forward reflection composition changed lighting domains");
 												for (const auto& pixel : actual)
 													Require(Close(pixel[3], specular), "Forward linear specular energy changed");
-												if (!linearAdjustments && !pbr && !eye && !sky && dynamic && wet == 0 && direct == 0 && weights[0] == 1)
+												if (!linearAdjustments && !pbr && !eye && !sky && dynamic && !wet && direct == 0 && weights[0] == 1)
 													Require(Close(actual[2][0], 0.08200233f), "Forward reflection dark-base regression");
 											} catch (...) {
 												std::cerr << "Composition VR=" << vr << " material=" << material << " sky=" << sky << " dynamic=" << dynamic

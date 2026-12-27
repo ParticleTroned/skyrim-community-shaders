@@ -109,6 +109,20 @@ int main(int argc, char** argv)
 		std::filesystem::remove(providers);
 		std::filesystem::rename(retained, providers);
 		Check(manager.DiscoverOverrides() == 0 && !manager.HasDiscoveryFailed(), "Successful rediscovery restores clean-install eligibility");
+	} else if (test == "wetterness-overrides") {
+		const json legacy = { { "EnableWetnessEffects", false }, { "WetnessFadeRange", 5500.0 }, { "EnableProceduralPuddleNoise", false } };
+		const json current = { { "EnableWetterness", 1u }, { "WetternessFadeRange", 9000.0 }, { "PuddleMaskMode", 1u } };
+		const json expected = { { "EnableWetterness", 0u }, { "WetternessFadeRange", 5500.0 }, { "PuddleMaskMode", 0u } };
+		Write(providers / "author_Global.json", { { "Wetterness", legacy } });
+		Write(providers / "author_Wetterness.json", legacy);
+		Write(users / "Wetterness.user.json", { { "EnableWetnessEffects", 1 }, { "WetnessDistanceFadeRange", 9000.0 }, { "EnableProceduralPuddleNoise", true } });
+		Check(manager.DiscoverOverrides() == 2, "Wetterness override discovery failed");
+		json root = { { "Wetterness", current } };
+		Check(manager.ApplyGlobalOverrides(root) == 1 && root["Wetterness"] == expected, "Global aliases lost to inherited defaults");
+		auto feature = current;
+		Check(manager.ApplyOverrides("Wetterness", feature) == 1 && feature == expected, "Feature aliases lost to inherited defaults");
+		Check(manager.LoadUserOverride("Wetterness", feature) && feature == current, "Personal Wetterness overrides lost to provider values");
+		Check(Read(providers / "author_Wetterness.json") == legacy, "Wetterness migration rewrote the provider");
 	} else if (test == "override-order") {
 		Write(providers / "zeta_TestFeature.json", { { "value", 9 } });
 		Write(providers / "alpha_TestFeature.json", { { "value", 1 } });

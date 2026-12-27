@@ -6,23 +6,18 @@
 
 struct Wetterness : Feature
 {
-private:
-	static constexpr std::string_view MOD_ID = "112739";
-
-public:
 	virtual inline std::string GetName() override { return "Wetterness"; }
 	virtual inline std::string GetShortName() override { return "Wetterness"; }
-	virtual inline std::string GetFeatureModLink() override { return MakeNexusModURL(MOD_ID); }
 	virtual inline std::string_view GetShaderDefineName() override { return "WETTERNESS"; }
 	std::string_view GetShaderCacheAbiVersion() override { return "8"; }
-	virtual std::string_view GetCategory() const override { return "Water"; }
+	virtual std::string_view GetCategory() const override { return FeatureCategories::kWater; }
 
 	virtual std::pair<std::string, std::vector<std::string>> GetFeatureSummary() override
 	{
 		return {
 			"Adds rain and snowmelt wetness, puddles, shore wetness and raindrop effects.",
 			{ "Dynamic surface wetness based on weather conditions",
-				"Realistic puddle formation and shore wetness effects",
+				"Realistic puddle formation and shoreline wetness",
 				"Animated raindrop effects with splashes and ripples",
 				"Configurable wetness intensity and weather transitions",
 				"Support for skin wetness and configurable wet reflection response" }
@@ -259,7 +254,8 @@ public:
 	static constexpr ClimatePreset defaultPreset = ClimatePreset::NordicStandard;
 	ClimatePreset climatePreset = defaultPreset;
 
-	PerFrame GetCommonBufferData() const;
+	/** Render-thread snapshot valid until the next update or reset. Retires bindings after unload. */
+	const PerFrame& GetCommonBufferData() const;
 	void PostPostLoad() override;
 	/** Maps the persisted ground-film scale to the user-facing percentage. */
 	float GetRainFilmPercent() const;
@@ -324,11 +320,11 @@ private:
 	void DrawPuddleMaskSettings();
 	void DrawWeatherAnalysis() const;
 	void ResetRuntimeState() const;
+	void BindRainResources(bool active) const;
 	bool HasPendingDrying() const;
 	void DecayRainHistory(float deltaSeconds) const;
 	float UpdateRuntimeClock(bool gamePaused) const;
 	PerFrame MakeDryPerFrameData() const;
-	void ApplyReflectionSettings(ShaderSettings& a_settings) const;
 	void InvalidateSanitizedSettingsCache();
 	const Settings& GetSanitizedSettings() const;
 
@@ -342,7 +338,6 @@ private:
 		float postRainElapsedSeconds = 0.0f;
 		float postRainStartWetnessDepth = 0.0f;
 		float postRainStartPuddleDepth = 0.0f;
-		float grassLightingWetnessPhase = 0.0f;
 		double rainTimerSeconds = 0.0;
 		double lastGameTimeSeconds = 0.0;
 		bool hasLastGameTime = false;
@@ -351,6 +346,6 @@ private:
 	mutable RuntimeState runtimeState{};
 	mutable Settings sanitizedSettingsCache{};
 	mutable bool sanitizedSettingsCacheValid = false;
+	mutable bool rainResourcesBound = false;
 	winrt::com_ptr<ID3D11ShaderResourceView> puddleMaskSrv;
-	bool rainResourcesBound = false;
 };

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -172,8 +173,11 @@ namespace RE
 struct Context
 {
 	unsigned binds = 0, clears = 0;
-	void PSSetShaderResources(uint, uint count, ID3D11ShaderResourceView* const* views)
+	std::array<ID3D11ShaderResourceView*, 2> rainViews{};
+	void PSSetShaderResources(uint slot, uint count, ID3D11ShaderResourceView* const* views)
 	{
+		for (uint i = 0; i < count; ++i)
+			rainViews.at(slot + i - 70) = views[i];
 		++binds;
 		if (count == 2 && !views[0] && !views[1])
 			++clears;
@@ -212,7 +216,7 @@ struct Wetterness
 {
 #include "wetterness_members.h"
 #include "wetterness_state.h"
-	bool loaded = true, rainResourcesBound = false;
+	bool loaded = true;
 	struct
 	{
 		ID3D11ShaderResourceView view;
@@ -222,7 +226,8 @@ struct Wetterness
 	static constexpr float MAX_RAIN_PARTICLE_DENSITY = 3.0f;
 	bool IsRuntimeActive() const { return loaded && settings.EnableWetterness != 0; }
 	void ResetRuntimeState() const;
-	void ApplyReflectionSettings(ShaderSettings& a_settings) const;
+	void BindRainResources(bool active) const;
+	void SetPerformanceToggleEnabled(bool enabled);
 	void InvalidateSanitizedSettingsCache();
 	void DetectCurrentPreset() {}
 	std::vector<std::string> GetPerformancePresetNames() const;
@@ -235,7 +240,6 @@ struct Wetterness
 	PerFrame MakeDryPerFrameData() const;
 	bool IsRuntimeProcessingActive() const;
 	float4 GetDryingHours(float) const;
-	PerFrame GetCommonBufferData() const;
 	float GetRainFilmPercent() const;
 	void SetRainFilmPercent(float percent);
 	void Prepass();
@@ -307,7 +311,8 @@ namespace
 			calendar.seconds += seconds;
 			++state.frameCount;
 			auto data = wetness.GetCommonBufferData();
-			wetness.Prepass();
+			if (wetness.loaded)
+				wetness.Prepass();
 			return data;
 		}
 		void Rain()
@@ -357,6 +362,111 @@ namespace
 		Require(restarted.Raining > 0 && restarted.Wetness > 0 && restarted.Wetness < 0.01f, "Rain restart accumulated dry elapsed time or stayed disabled");
 		const auto cached = f.wetness.GetCommonBufferData();
 		Require(cached.Wetness == restarted.Wetness && weatherUpdates == updates + 1, "Same frame advanced the simulation twice");
+	}
+
+	void CheckMasterTransitions()
+	{
+		for (bool unload : { false, true }) {
+			Fixture f;
+			f.wetness.InvalidateSanitizedSettingsCache();
+			ID3D11ShaderResourceView depth;
+			f.renderer.depths.depthStencils[0].depthSRV = &depth;
+			f.Step();
+			f.Rain();
+			const auto rain = f.Step(300);
+			Require(rain.Raining > 0 && rain.Wetness > 0 && f.context.rainViews[0] == &depth &&
+						f.context.rainViews[1] == f.wetness.puddleMaskSrv.get() && f.context.binds == 1,
+				"Rain did not bind precipitation and puddle resources in shader order");
+
+			if (unload)
+				f.wetness.loaded = false;
+			else
+				f.wetness.settings.EnableWetterness = 0;
+			f.wetness.InvalidateSanitizedSettingsCache();
+			if (unload) {
+				// Unloaded features no longer receive a prepass from the renderer.
+				globals::d3d::context = nullptr;
+				f.wetness.GetCommonBufferData();
+				Require(f.context.clears == 0, "A missing context cannot release rain views");
+				globals::d3d::context = &f.context;
+			} else {
+				f.wetness.Prepass();
+			}
+			const auto disabled = f.wetness.GetCommonBufferData();
+			Require(f.context.clears == 1, "Rain views survived a master disable or unload");
+			Require(!WaterRainRipples::featureEnabled, "An inactive feature kept suppressing native weather");
+			Require(!disabled.settings.EnableWetterness && disabled.Wetness == 0 && disabled.Raining == 0 &&
+						disabled.settings.MaxShoreWetness == 0 && !f.wetness.IsRuntimeProcessingActive(),
+				"Disabling Wetterness reused rain from earlier in the frame");
+			f.Step();
+			Require(!f.context.rainViews[0] && !f.context.rainViews[1] && f.context.clears == 1,
+				"Inactive Wetterness must release both rain views once");
+
+			f.wetness.loaded = true;
+			f.wetness.settings.EnableWetterness = 1;
+			f.wetness.InvalidateSanitizedSettingsCache();
+			const auto resumed = f.wetness.GetCommonBufferData();
+			Require(resumed.settings.EnableWetterness && resumed.Raining > 0 && resumed.Wetness == 0,
+				"Re-enabling Wetterness reused disabled output or accumulated inactive time");
+			f.wetness.Prepass();
+			Require(f.context.rainViews[0] == &depth && f.context.rainViews[1] == f.wetness.puddleMaskSrv.get(),
+				"Re-enabling Wetterness failed to rebind rain resources");
+		}
+	}
+
+	void CheckPrepassTransitions()
+	{
+		Fixture f;
+		f.wetness.Prepass();
+		Require(f.context.binds == 0, "A dry prepass without an earlier upload bound rain resources");
+		f.Rain();
+		f.calendar.seconds += 300;
+		++f.state.frameCount;
+		f.wetness.Prepass();
+		const auto rain = f.wetness.GetCommonBufferData();
+		Require(f.context.binds == 1 && rain.Wetness > 0 && weatherUpdates == 1,
+			"Prepass and rendering must share the current weather snapshot");
+		f.wetness.SetPerformanceToggleEnabled(false);
+		f.calendar.seconds += 300;
+		f.wetness.SetPerformanceToggleEnabled(true);
+		const auto resumed = f.wetness.GetCommonBufferData();
+		Require(resumed.Wetness == 0 && resumed.Raining > 0 && weatherUpdates == 2,
+			"An off/on cycle between uploads kept stale accumulation");
+		globals::game::renderer = nullptr;
+		f.wetness.Prepass();
+		f.wetness.Prepass();
+		Require(f.context.clears == 1, "Renderer loss must release bound views exactly once");
+		globals::game::renderer = &f.renderer;
+		f.wetness.Prepass();
+		Require(f.context.rainViews[1] == f.wetness.puddleMaskSrv.get() && weatherUpdates == 2,
+			"Renderer recovery lost the puddle mask or advanced the clock twice");
+	}
+
+	void CheckReflectionModes()
+	{
+		for (bool rainy : { false, true }) {
+			Fixture f;
+			if (rainy)
+				f.Rain();
+			auto& wetness = f.wetness;
+			wetness.modernWetIndirectSpecularScale = 0.30f;
+			wetness.legacyWetIndirectSpecularScale = 0.28f;
+			wetness.settings.EnableLegacyWetReflection = 1;
+			const auto modern = f.Step().settings;
+			Require(modern.EnableModernWetReflection && !modern.EnableLegacyWetReflection &&
+						std::abs(modern.WetIndirectSpecularScale - 0.02f) < 1e-6f,
+				"Conflicting modes must retain the modern reflection curve");
+			wetness.settings.EnableModernWetReflection = 0;
+			wetness.settings.EnableLegacyWetReflection = 1;
+			wetness.InvalidateSanitizedSettingsCache();
+			const auto legacy = f.Step().settings;
+			Require(legacy.EnableLegacyWetReflection && !legacy.EnableModernWetReflection &&
+						std::abs(legacy.WetIndirectSpecularScale - 0.001f) < 1e-6f,
+				"Legacy Wetterness reflection mode lost its own curve");
+			wetness.settings.EnableLegacyWetReflection = 0;
+			wetness.InvalidateSanitizedSettingsCache();
+			Require(f.Step().settings.WetIndirectSpecularScale == 0, "Disabled reflections retained a cached scale");
+		}
 	}
 
 	void CheckGrassAndClock()
@@ -427,6 +537,21 @@ namespace
 		f.wetness.debugSettings.EnableWetnessOverride = true;
 		f.wetness.debugSettings.WetnessOverride.y = 0.4f;
 		Require(f.Step().Wetness == 0.4f, "Dry fast path ignored debug override");
+		Util::interior = true;
+		f.Rain();
+		auto& debug = f.wetness.debugSettings;
+		debug.EnableIntExOverride = true;
+		debug.WetnessOverride.x = 0.2f;
+		const auto fullSky = f.Step(300);
+		Require(fullSky.Wetness == 0.4f && fullSky.Raining == 0 && fullSky.PuddleWetness == 0 && fullSky.GrassWetnessPhase == 0,
+			"An interior with full sky must isolate the override from natural rain");
+		f.sky.mode.value = RE::Sky::Mode::kInterior;
+		debug.EnableRainOverride = debug.EnablePuddleOverride = true;
+		debug.RainOverride = { 0.3f, 0.8f };
+		debug.PuddleWetnessOverride = { 0.6f, 0.9f };
+		const auto interior = f.Step();
+		Require(interior.Wetness == 0.2f && interior.Raining == 0.3f && interior.PuddleWetness == 0.6f && interior.GrassWetnessPhase == 1,
+			"Interior overrides must select the interior channel for each effect");
 		f.wetness.settings.EnableWetterness = 0;
 		const auto disabled = f.Step();
 		Require(!disabled.settings.EnableWetterness && disabled.Wetness == 0 && disabled.settings.MaxShoreWetness == 0, "Master disable retained effects");
@@ -524,13 +649,18 @@ namespace
 		}
 	}
 
-	void CheckAuthoredOutgoingRain()
+	void CheckAuthoredOutgoingRain(RE::TESWeather::WeatherDataFlag flag)
 	{
 		Fixture f;
+		RE::TESWeather next;
+		next.data.flags.value = flag;
+		if (flag == RE::TESWeather::WeatherDataFlag::kSnow)
+			next.precipitationData = &f.particles;
+		f.sky.currentWeather = &next;
+		Require(!f.Step().settings.EnableWetterness && weatherUpdates == 0, "Non-rain weather started rain processing");
 		f.Rain();
-		f.Step();
 		f.Step(3600);
-		f.sky.currentWeather = &f.clear;
+		f.sky.currentWeather = &next;
 		f.sky.lastWeather = &f.rainy;
 		f.sky.currentWeatherPct = 0.1f;
 		f.rainy.data.precipitationEndFadeOut = 51;
@@ -740,7 +870,13 @@ namespace
 		wetness.loaded = false;
 		wetness.settings.EnableWetterness = 1;
 		wetness.SetVanillaRipplesEnabled(false);
-		Require(!WaterRainRipples::featureEnabled && WaterRainRipples::vanillaEnabled, "Unloaded Wetterness overwrote the active owner's policy");
+		Require(!WaterRainRipples::featureEnabled && WaterRainRipples::vanillaEnabled, "Unloaded Wetterness changed the native ripple policy");
+		wetness.loaded = true;
+		wetness.InvalidateSanitizedSettingsCache();
+		wetness.ResetRuntimeState();
+		wetness.loaded = false;
+		Require(!wetness.GetCommonBufferData().settings.EnableWetterness && !WaterRainRipples::featureEnabled,
+			"Unloading before the first upload left native ripples suppressed");
 	}
 
 	void CheckPresetRoundTrips()
@@ -797,7 +933,9 @@ int main()
 		for (bool isAE : { false, true }) {
 			REL::Module::isAE = isAE;
 			CheckAuthoredIncomingRain();
-			CheckAuthoredOutgoingRain();
+			using Flag = RE::TESWeather::WeatherDataFlag;
+			for (auto flag : { Flag::kPleasant, Flag::kCloudy, Flag::kSnow })
+				CheckAuthoredOutgoingRain(flag);
 			CheckRainToRainTransition();
 			CheckRainSimulationIsolation();
 		}
@@ -806,6 +944,9 @@ int main()
 		CheckRainFilmControls();
 		CheckSnowMeltLifecycle();
 		CheckNativeRipplePolicy();
+		CheckMasterTransitions();
+		CheckPrepassTransitions();
+		CheckReflectionModes();
 		CheckPresetRoundTrips();
 		std::cout << "Wetterness runtime lifecycle passed\n";
 		return 0;

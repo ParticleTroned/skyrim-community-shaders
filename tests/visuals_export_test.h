@@ -689,7 +689,6 @@ void TestSerializedFeatureCoverage(const std::filesystem::path& root)
 		{ "TerrainBlending", { "TerrainCullDistance" } },
 		{ "UnifiedWater", { "UseOptimisedMeshes", "SurfaceVisibilityModelVersion" } },
 		{ "VolumetricLighting", { "ExteriorQuality", "InteriorQuality", "ExteriorCustomSize", "InteriorCustomSize" } },
-		{ "WetnessEffects", { "RaindropFxRange", "RaindropGridSize", "RaindropInterval", "RaindropChance", "SplashesLifetime", "RippleLifetime" } },
 		{ "Wetterness", { "RaindropFxRangeWorldUnits", "RaindropGridSize", "RaindropInterval", "RaindropChance", "SplashesLifetime", "RippleLifetime", "WetnessDistanceFadeRange", "WetternessFadeRange" } },
 		{ "VR", { "EnableDepthBufferCullingInterior", "EnableDepthBufferCullingExterior", "DepthCullingLegacyMode", "MinOccludeeBoxExtentExterior", "MinOccludeeBoxExtentInterior", "EnableLightingFoveation", "EnableLightingFoveationHardCutoff", "EnableSSRFoveation", "EnableSSRFoveationHardCutoff", "EnableWaterParallaxFoveation", "EnableWaterParallaxFoveationHardCutoff", "EnableWetternessFoveation", "EnableWetternessFoveationHardCutoff", "EnableDynamicCubemapFoveation", "EnableDynamicCubemapVisibilityThrottle" } }
 	};

@@ -37,7 +37,6 @@
 #include "Features/UnifiedWater.h"
 #include "Features/VR.h"
 #include "Features/WaterHorizonRenderer.h"
-#include "Features/Wetterness.h"
 #include "Fonts.h"
 #include "Globals.h"
 #include "Menu.h"
@@ -1459,8 +1458,6 @@ void FeatureListRenderer::DrawMenuVisitor::RenderFeatureHeader(Feature* feat, bo
 	auto status = feat->GetSettingsHeaderStatus();
 	if (!feat->failedLoadedMessage.empty() && feat->DrawFailLoadMessage() && !FeatureIssues::IsObsoleteFeature(featureName))
 		status = { "Unavailable", true, feat->failedLoadedMessage };
-	else if (isDisabled && featureName == "WetnessEffects" && globals::features::wetterness.loaded)
-		status = { "Conflict", true, "Wetness Effects cannot run with Wetterness and is automatically disabled while Wetterness is active." };
 	else if (isDisabled)
 		status = isLoaded ? Feature::SettingsHeaderStatus{ "Restart pending", true, "Save settings and restart the game to unload this feature.", true } :
 		                    Feature::SettingsHeaderStatus{ "Off", true, "Enable this feature in Settings > Startup, save settings and restart the game." };

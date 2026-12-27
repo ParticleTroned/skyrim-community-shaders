@@ -105,7 +105,7 @@ FEATURE_FILE_INFO;
 FEATURE_ISSUE_INFO;
 std::vector<FeatureIssueInfo> issues;
 auto& s_featureIssues = issues;
-std::map<std::string, FeatureIssueInfo> s_obsoleteFeatureData{ { "WaterBlending", {} } };
+OBSOLETE_REGISTRY;
 struct Lookup {
     Feature* FindFeature(const std::string& name) { return Feature::FindRegisteredFeatureByShortName(name); }
 } s_featureLookupCache;
@@ -167,6 +167,16 @@ int main(int argc, char** argv) {
         Check(issues.size() == 1 && issues[0].shortName == "NotAFeature" &&
             issues[0].issueType == Type::UNKNOWN, "Unknown INI warning was lost");
         std::filesystem::remove(Util::PathHelpers::featuresPath / "NotAFeature.ini");
+        issues.clear();
+        WriteINI("WetnessEffects.ini");
+        WriteINI("Wetterness.ini");
+        ScanForOrphanedFeatureINIs(false);
+        Check(!Feature::IsFeatureKnown("WetnessEffects") && Feature::IsFeatureKnown("Wetterness"),
+            "Wetterness must be the only registered wetness feature");
+        Check(issues.size() == 1 && issues[0].shortName == "WetnessEffects" && issues[0].IsObsolete() &&
+            issues[0].replacementFeature == "Wetterness" && !issues[0].ModifiedShaderDirectory(),
+            "A stale wetness INI must point to Wetterness without flagging core shaders");
+        std::filesystem::remove(Util::PathHelpers::featuresPath / "WetnessEffects.ini");
         issues.clear();
         WriteINI("WaterBlending.ini");
         ScanForOrphanedFeatureINIs(false);
@@ -240,6 +250,7 @@ int main(int argc, char** argv) {
             ("DISABLE_FOR_CONFLICT", block(feature, "void Feature::DisableForConflict(")),
             ("LEGACY_UTILITY_ALIAS", block(legacy_utility, "bool LegacyUtilityCompatibility::IsAlias(")),
             ("KNOWN_FEATURE", block(feature, "bool Feature::IsFeatureKnown(")),
+            ("OBSOLETE_REGISTRY", block(source, "std::map<std::string, FeatureIssueInfo> s_obsoleteFeatureData")),
             ("OBSOLETE_FEATURE", block(source, "bool IsObsoleteFeature(")),
             ("ORPHAN_SCANNER", block(source, "void ScanForOrphanedFeatureINIs(")),
         ):

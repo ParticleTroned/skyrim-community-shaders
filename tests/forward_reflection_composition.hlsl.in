@@ -81,7 +81,6 @@ namespace Skylighting
 	float3 vertexNormal = worldNormal;
 	float3 viewDirection = worldNormal;
 	float3 wetIndirectNormal = float3(0, 1, 0);
-	float3 wetnessNormal = wetIndirectNormal;
 	float waterRoughnessSpecular = reflectionInputs.w;
 	float3 wetnessReflectance = reflectionWeights.y.xxx;
 	float wetRainCubemapSuppression = reflectionWeights.w;

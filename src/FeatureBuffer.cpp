@@ -21,7 +21,6 @@
 #include "Features/TerrainVariation.h"
 #include "Features/UnifiedWater.h"
 #include "Features/WaterAppearance.h"
-#include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "Features/Wetterness/SnowMelt.h"
 #include "TruePBR.h"
@@ -39,7 +38,6 @@ namespace
 	using DynamicCubemapsSettingsCB = DynamicCubemaps::CommonBufferData;
 	using TerrainShadowsSettingsCB = TerrainShadows::PerFrame;
 	using LightLimitFixSettingsCB = LightLimitFix::PerFrame;
-	using WetnessEffectsSettingsCB = WetnessEffects::PerFrame;
 	using WetternessSettingsCB = Wetterness::PerFrame;
 	using SkylightingSettingsCB = Skylighting::SkylightingCB;
 	using CloudShadowsSettingsCB = CloudShadows::Settings;
@@ -66,7 +64,6 @@ namespace
 		DynamicCubemapsSettingsCB cubemapCreatorSettings;
 		TerrainShadowsSettingsCB terraOccSettings;
 		LightLimitFixSettingsCB lightLimitFixSettings;
-		WetnessEffectsSettingsCB wetnessEffectsSettings;
 		WetternessSettingsCB wetternessSettings;
 		SkylightingSettingsCB skylightingSettings;
 		CloudShadowsSettingsCB cloudShadowsSettings;
@@ -94,7 +91,6 @@ namespace
 		DynamicCubemapsSettingsCB,
 		TerrainShadowsSettingsCB,
 		LightLimitFixSettingsCB,
-		WetnessEffectsSettingsCB,
 		WetternessSettingsCB,
 		SkylightingSettingsCB,
 		CloudShadowsSettingsCB,
@@ -127,7 +123,6 @@ namespace
 	static_assert(offsetof(TerrainShadowsSettingsCB, ZBlur) == 32);
 	static_assert(offsetof(TerrainShadowsSettingsCB, pad0) == 36);
 	static_assert(sizeof(LightLimitFixSettingsCB) == 32);
-	static_assert(sizeof(WetnessEffectsSettingsCB) == 192);
 	static_assert(sizeof(WetternessSettingsCB) == 272);
 	static_assert(sizeof(SkylightingSettingsCB) == 256);
 	static_assert(sizeof(CloudShadowsSettingsCB) == 16);
@@ -198,16 +193,15 @@ namespace
 	static_assert(offsetof(FeatureDataLayout, cubemapCreatorSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB));
 	static_assert(offsetof(FeatureDataLayout, terraOccSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB));
 	static_assert(offsetof(FeatureDataLayout, lightLimitFixSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, wetnessEffectsSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, wetternessSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, skylightingSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB) + sizeof(WetternessSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, cloudShadowsSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB) + sizeof(WetternessSettingsCB) + sizeof(SkylightingSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, lodBlendingSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB) + sizeof(WetternessSettingsCB) + sizeof(SkylightingSettingsCB) + sizeof(CloudShadowsSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, hairSpecularSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB) + sizeof(WetternessSettingsCB) + sizeof(SkylightingSettingsCB) + sizeof(CloudShadowsSettingsCB) + sizeof(LODBlendingSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, terrainVariationSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB) + sizeof(WetternessSettingsCB) + sizeof(SkylightingSettingsCB) + sizeof(CloudShadowsSettingsCB) + sizeof(LODBlendingSettingsCB) + sizeof(HairSpecularSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, iblSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB) + sizeof(WetternessSettingsCB) + sizeof(SkylightingSettingsCB) + sizeof(CloudShadowsSettingsCB) + sizeof(LODBlendingSettingsCB) + sizeof(HairSpecularSettingsCB) + sizeof(TerrainVariationSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, extendedTranslucencySettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB) + sizeof(WetternessSettingsCB) + sizeof(SkylightingSettingsCB) + sizeof(CloudShadowsSettingsCB) + sizeof(LODBlendingSettingsCB) + sizeof(HairSpecularSettingsCB) + sizeof(TerrainVariationSettingsCB) + sizeof(IBLSettingsCB));
-	static_assert(offsetof(FeatureDataLayout, adaptiveBalanceSettings) == sizeof(GrassLightingSettingsCB) + sizeof(ExtendedMaterialsSettingsCB) + sizeof(DynamicCubemapsSettingsCB) + sizeof(TerrainShadowsSettingsCB) + sizeof(LightLimitFixSettingsCB) + sizeof(WetnessEffectsSettingsCB) + sizeof(WetternessSettingsCB) + sizeof(SkylightingSettingsCB) + sizeof(CloudShadowsSettingsCB) + sizeof(LODBlendingSettingsCB) + sizeof(HairSpecularSettingsCB) + sizeof(TerrainVariationSettingsCB) + sizeof(IBLSettingsCB) + sizeof(ExtendedTranslucencySettingsCB));
+	static_assert(offsetof(FeatureDataLayout, wetternessSettings) == offsetof(FeatureDataLayout, lightLimitFixSettings) + sizeof(LightLimitFixSettingsCB));
+	static_assert(offsetof(FeatureDataLayout, skylightingSettings) == offsetof(FeatureDataLayout, wetternessSettings) + sizeof(WetternessSettingsCB));
+	static_assert(offsetof(FeatureDataLayout, cloudShadowsSettings) == offsetof(FeatureDataLayout, skylightingSettings) + sizeof(SkylightingSettingsCB));
+	static_assert(offsetof(FeatureDataLayout, lodBlendingSettings) == offsetof(FeatureDataLayout, cloudShadowsSettings) + sizeof(CloudShadowsSettingsCB));
+	static_assert(offsetof(FeatureDataLayout, hairSpecularSettings) == offsetof(FeatureDataLayout, lodBlendingSettings) + sizeof(LODBlendingSettingsCB));
+	static_assert(offsetof(FeatureDataLayout, terrainVariationSettings) == offsetof(FeatureDataLayout, hairSpecularSettings) + sizeof(HairSpecularSettingsCB));
+	static_assert(offsetof(FeatureDataLayout, iblSettings) == offsetof(FeatureDataLayout, terrainVariationSettings) + sizeof(TerrainVariationSettingsCB));
+	static_assert(offsetof(FeatureDataLayout, extendedTranslucencySettings) == offsetof(FeatureDataLayout, iblSettings) + sizeof(IBLSettingsCB));
+	static_assert(offsetof(FeatureDataLayout, adaptiveBalanceSettings) == offsetof(FeatureDataLayout, extendedTranslucencySettings) + sizeof(ExtendedTranslucencySettingsCB));
 	static_assert(offsetof(FeatureDataLayout, linearLightingSettings) == offsetof(FeatureDataLayout, adaptiveBalanceSettings) + sizeof(AdaptiveBalanceSettingsCB));
 	static_assert(offsetof(FeatureDataLayout, terrainBlendingSettings) == offsetof(FeatureDataLayout, linearLightingSettings) + sizeof(LinearLightingSettingsCB));
 	static_assert(offsetof(FeatureDataLayout, truePBRSettings) == offsetof(FeatureDataLayout, terrainBlendingSettings) + sizeof(TerrainBlendingSettingsCB));
@@ -240,10 +234,8 @@ namespace
 		static_assert(totalSize % 16 == 0);
 		static_assert(totalSize == sizeof(FeatureDataLayout));
 
+		// PackField copies every byte, including the complete snowmelt history.
 		alignas(16) static thread_local std::array<unsigned char, totalSize> data;
-		// Initialize the complete payload, including inactive history samples.
-		std::memset(data.data(), 0, data.size());
-
 		size_t offset = 0;
 		(PackField(data.data(), offset, a_fields), ...);
 
@@ -256,7 +248,7 @@ std::pair<const unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 	auto grassLightingSettings = globals::features::grassLighting.settings;
 	const auto snowCoverSettings = globals::features::snowCover.GetCommonBufferData(a_inWorld);
 	const auto& snowMeltSettings = WetternessSnowMelt::GetCommonBufferData();
-	const auto wetternessSettings = globals::features::wetterness.GetCommonBufferData();
+	const auto& wetternessSettings = globals::features::wetterness.GetCommonBufferData();
 	grassLightingSettings.Glossiness = globals::features::wetterness.GetEffectiveGrassGlossiness(
 		grassLightingSettings.Glossiness,
 		wetternessSettings);
@@ -275,7 +267,6 @@ std::pair<const unsigned char*, size_t> GetFeatureBufferData(bool a_inWorld)
 		globals::features::dynamicCubemaps.GetCommonBufferData(),
 		globals::features::terrainShadows.GetCommonBufferData(),
 		globals::features::lightLimitFix.GetCommonBufferData(),
-		globals::features::wetnessEffects.GetCommonBufferData(),
 		wetternessSettings,
 		globals::features::skylighting.GetCommonBufferData(a_inWorld),
 		globals::features::cloudShadows.GetCommonBufferData(),

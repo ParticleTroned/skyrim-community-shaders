@@ -52,7 +52,6 @@
 #include "Features/WaterEffects.h"
 #include "Features/WaterHorizonRenderer.h"
 #include "Features/WeatherPicker.h"
-#include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "Menu.h"
 #include "Menu/ProfilerRecordingUI.h"
@@ -125,7 +124,6 @@ namespace globals
 		VR vr{};
 		WaterEffects waterEffects{};
 		PerformanceOverlay performanceOverlay{};
-		WetnessEffects wetnessEffects{};
 		ExtendedTranslucency extendedTranslucency{};
 		Upscaling upscaling{};
 		RenderDoc renderDoc{};

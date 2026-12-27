@@ -509,6 +509,9 @@ namespace logger
 	template <class... Args>
 	void warn(Args&&...)
 	{}
+	template <class... Args>
+	void info(Args&&...)
+	{}
 }
 namespace Util::FileHelpers
 {
@@ -593,8 +596,6 @@ namespace MenuUI::PerformancePage
 		return { { "accepted", name == "Automatic" && !rejectAutomatic }, { "error", "Automatic rejected" } };
 	}
 }
-void ApplyDefaultDisableAtBootSettings(nlohmann::json&) {}
-void ApplyForcedDisableAtBootSettings(nlohmann::json&) {}
 namespace globals
 {
 	using json = nlohmann::json;
@@ -4346,10 +4347,14 @@ int main()
 			desired["General"]["shaders"] = false;
 			desired["SnapshotFeature"]["Enabled"] = false;
 			desired["Disable at Boot"]["SnapshotFeature"] = true;
+			desired["Disable at Boot"]["WetnessEffects"] = true;
+			desired["Disable at Boot"]["Wetterness"] = false;
 			desired["Unavailable feature"]["detail"] = 23;
 			require(state.ApplySettingsSnapshot(desired, error) && !snapshotFeature.settings["Enabled"] &&
 						state.disabledFeatures[snapshotFeature.name] && !state.settings["General"]["shaders"],
 				"full snapshot applies global settings, native feature values and requested startup states");
+			require(!state.disabledFeatures.contains("WetnessEffects") && !state.disabledFeatures.at("Wetterness"),
+				"A retired boot flag must not disable Wetterness or survive a snapshot restore");
 			require(state.appliedPresetSettings["Unavailable feature"]["detail"] == 23 &&
 						!state.appliedPresetSettings.contains("Performance Profiles"),
 				"applied presets retain unavailable settings for subsequent saves without recursive profiles");

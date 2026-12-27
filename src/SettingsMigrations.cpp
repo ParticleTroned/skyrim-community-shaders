@@ -21,6 +21,7 @@ bool SettingsMigrations::PrepareUserSettingsLayer(nlohmann::json& a_layer, std::
 	try {
 		auto converted = a_layer;
 		MigrateEditorSettingsRootLayer(converted);
+		MigrateWetternessRootLayer(converted);
 		MigrateAdaptiveBalanceRootLayer(converted, true);
 		a_layer.swap(converted);
 		return true;

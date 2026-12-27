@@ -277,13 +277,21 @@ ColorOutput FoliageMaterial(float4 position : SV_Position)
 		IndirectLobeWeights actualLight, expectedLight;
 		reference.BaseColor = material.BaseColor;
 #	if defined(TREE_ANIM)
+		// Wet leaf ambient is part of the substrate and passes through the fuzz layer.
 		reference.FoliageSnowCoverage = 1;
+		reference.FuzzWeight = 0;
 #	endif
 		PBR::GetIndirectLobeWeights(actualLight, context, material);
 		PBR::GetIndirectLobeWeights(expectedLight, context, reference);
 #	if defined(TREE_ANIM)
 		if (SharedData::foliageLightingSettings.EnableFoliageAmbientBoost)
 			expectedLight.diffuse += leafColor * (1 - coverage) * SharedData::foliageLightingSettings.FoliageAmbientAmount;
+		if ((PBRFlags & PBR::Flags::Fuzz) != 0 && fuzz > 0) {
+			const float NdotV = dot(context.worldNormal, context.viewDir);
+			const float weight = fuzz * Fuzz::FuzzDirectionalAlbedo(NdotV, reference.FuzzRoughness);
+			const float3 substrate = Color::PBRMaterialToLinear(expectedLight.diffuse);
+			expectedLight.diffuse = Color::LinearToPBRMaterial(lerp(substrate, reference.FuzzColor * reference.AO, weight));
+		}
 #	endif
 		result.actual = float4(actualLight.diffuse, 1);
 		result.expected = float4(expectedLight.diffuse, 1);

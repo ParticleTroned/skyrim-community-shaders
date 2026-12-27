@@ -2,7 +2,6 @@
 
 #include "Skin/TransmissionProfile.h"
 
-#include "Features/WetnessEffects.h"
 #include "Features/Wetterness.h"
 #include "Globals.h"
 #include "Menu/SettingsPage.h"
@@ -174,7 +173,7 @@ void Skin::DrawSettings()
 	MenuUI::SettingsPage page("Skin", { { "lighting", "Lighting", "Tune highlights and skin color.", "Dual specular lobes and fuzz", true, true, "Refine skin lighting" },
 										  { "detail", "Detail", "Add fine surface normals.", "Skin texture detail", true, true, nullptr },
 										  { "transmission", "Transmission & SSS", "Control backlighting and skin diffusion.", "Backlit skin and subsurface scattering", true, true, nullptr },
-										  { "wetness", "Wetness", "Tune sweat and drying after leaving water.", "Requires Wetterness or Wetness Effects", true, true, nullptr } });
+										  { "wetness", "Wetness", "Tune sweat and drying after leaving water.", "Requires Wetterness", true, true, nullptr } });
 	const auto disabled = Util::DisableGuard(!settings.EnableSkin);
 	MenuUI::SectionPanelScope sectionPanels;
 	if (page.Is("detail")) {
@@ -191,7 +190,7 @@ void Skin::DrawSettings()
 	if (page.Is("wetness")) {
 		MenuUI::SectionHeading("Skin wetness", "Hair and clothing keep their own wetness response.");
 		if (settings.EnableSkin && !wetnessAvailable)
-			MenuUI::PageNotice("Enable Wetterness or Wetness Effects to use skin wetness.", MenuUI::NoticeKind::Unavailable);
+			MenuUI::PageNotice("Enable Wetterness to use skin wetness.", MenuUI::NoticeKind::Unavailable);
 	}
 	for (const auto& field : Numbers) {
 		if (page.Is(field.section)) {
@@ -234,7 +233,7 @@ Skin::SkinData Skin::GetCommonBufferData() const
 
 bool Skin::IsWetnessEnabled() const
 {
-	return globals::features::wetterness.loaded ? globals::features::wetterness.IsRuntimeActive() : globals::features::wetnessEffects.IsRuntimeActive();
+	return globals::features::wetterness.IsRuntimeActive();
 }
 
 #ifdef DEVBENCH_BRIDGE_ENABLED

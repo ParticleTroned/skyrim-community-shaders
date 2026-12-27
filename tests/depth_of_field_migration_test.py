@@ -90,6 +90,9 @@ class DepthOfFieldMigrationTests(unittest.TestCase):
     def test_override_order_routing_and_personal_precedence(self):
         self.check_case("override-order")
 
+    def test_wetterness_overrides_preserve_layer_precedence(self):
+        self.check_case("wetterness-overrides")
+
     def test_user_layer_conversion_preserves_choices_and_rejected_sources(self):
         self.check_case("user-layer-conversion")
 

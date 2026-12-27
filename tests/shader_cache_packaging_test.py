@@ -624,7 +624,19 @@ class ShaderCachePackagingTests(unittest.TestCase):
         import yaml
         from hlslkit.compile_shaders import parse_shader_configs
 
+        def check_tasks(path: Path, macro: str) -> None:
+            grass_stages = set()
+            for source, stage, entry, defines in parse_shader_configs(str(path)):
+                values = [value for value in defines if value.partition("=")[0] in {"WETTERNESS", "WETNESS_EFFECTS"}]
+                expected = [macro] if source in {"Lighting.hlsl", "Water.hlsl", "RunGrass.hlsl"} else []
+                self.assertEqual(values, expected, (source, stage, entry))
+                if source == "RunGrass.hlsl":
+                    grass_stages.add(stage)
+            self.assertEqual(grass_stages, {"PSHADER", "VSHADER"})
+
         for runtime, captured in BUILDER.configs_for(REPO).items():
+            with self.subTest(runtime=runtime, profile="validation"):
+                check_tasks(captured, "WETTERNESS")
             for reverse_z in (False, True):
                 with self.subTest(runtime=runtime, reverse_z=reverse_z), tempfile.TemporaryDirectory() as temporary:
                     filtered = BUILDER.filter_profile_defines(
@@ -633,15 +645,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
                         feature_states={"ReverseZ": True, "Wetterness": True},
                         reverse_z_enabled=reverse_z,
                     )
-                    tasks = parse_shader_configs(str(filtered))
-                    grass_stages = set()
-                    for source, stage, entry, defines in tasks:
-                        values = [value for value in defines if value.partition("=")[0] == "WETTERNESS"]
-                        expected = ["WETTERNESS="] if source in {"Lighting.hlsl", "Water.hlsl", "RunGrass.hlsl"} else []
-                        self.assertEqual(values, expected, (source, stage, entry))
-                        if source == "RunGrass.hlsl":
-                            grass_stages.add(stage)
-                    self.assertEqual(grass_stages, {"PSHADER", "VSHADER"})
+                    check_tasks(filtered, "WETTERNESS=")
 
     def test_profile_globals_reach_compiler_stages_without_capture_aliases(self) -> None:
         import yaml
@@ -849,9 +853,9 @@ class ShaderCachePackagingTests(unittest.TestCase):
     def test_se_distribution_profile_excludes_only_feature_packages(self) -> None:
         profile = BUILDER.derive_distribution_profile(REPO)
         self.assertNotIn("WaterHorizon", profile.excluded_short_names)
-        self.assertIn("WetnessEffects", profile.excluded_short_names)
-        self.assertIn("Wetness Effects", profile.excluded_packages)
-        self.assertIn("WETNESS_EFFECTS", profile.excluded_defines)
+        self.assertNotIn("Wetterness", profile.excluded_short_names)
+        self.assertNotIn("Wetterness", profile.excluded_packages)
+        self.assertNotIn("WETTERNESS", profile.excluded_defines)
 
     def test_patka_profile_removes_disabled_feature_defines(self) -> None:
         self.assertEqual(
@@ -902,7 +906,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
         self.assertIn("WATER_EFFECTS", names)
         self.assertTrue(BUILDER.PATKA_EXCLUDED_DEFINES.isdisjoint(names))
         self.assertTrue(BUILDER.DEBUG_PROFILE_DEFINES.isdisjoint(names))
-        self.assertTrue(BUILDER.NON_SHIPPED_DEFINES.isdisjoint(names))
+        self.assertTrue(BUILDER.OBSOLETE_CAPTURE_DEFINES.isdisjoint(names))
 
     def test_patka_profile_writes_matching_feature_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

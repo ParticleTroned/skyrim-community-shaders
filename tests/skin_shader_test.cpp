@@ -37,8 +37,8 @@ int main()
 					for (unsigned lightingFeatures : { 0u, 1u, 2u, 3u })
 						for (unsigned geometryFlags : { 0u, 1u, 2u, 3u })
 							for (const char* material : { "FACEGEN", "FACEGEN_RGB_TINT" })
-								for (const char* wetness : { "", "WETTERNESS", "WETNESS_EFFECTS" }) {
-									if (lightingFeatures != 3 && (geometryFlags != 0 || std::string_view(material) != "FACEGEN" || std::string_view(wetness) != "WETNESS_EFFECTS"))
+								for (bool wetterness : { false, true }) {
+									if (lightingFeatures != 3 && (geometryFlags != 0 || std::string_view(material) != "FACEGEN" || !wetterness))
 										continue;
 									auto includes = PackageIncludes::AllFeatures(".");
 									std::vector<D3D_SHADER_MACRO> defines{
@@ -60,8 +60,8 @@ int main()
 										defines.push_back({ "MODELSPACENORMALS", "1" });
 									if (geometryFlags & 2u)
 										defines.push_back({ "SKINNED", "1" });
-									if (*wetness)
-										defines.push_back({ wetness, "1" });
+									if (wetterness)
+										defines.push_back({ "WETTERNESS", "1" });
 									defines.push_back({ nullptr, nullptr });
 									ComPtr<ID3DBlob> code, errors;
 									const auto result = D3DCompileFromFile(L"package/Shaders/Lighting.hlsl", defines.data(), &includes, "main", "ps_5_0",
@@ -93,7 +93,7 @@ int main()
 										Binding(reflection.Get(), "Skin::DetailSampler", 7);
 										Binding(reflection.Get(), "Skin::TexSkinExtra", 75);
 										Binding(reflection.Get(), "Skin::TexSkinThickness", 99);
-										if (*wetness)
+										if (wetterness)
 											Binding(reflection.Get(), "Skin::TexSkinWetness", 74);
 										D3D11_SHADER_BUFFER_DESC buffer{};
 										Check(reflection->GetConstantBufferByName("Skin::SkinPerGeometry")->GetDesc(&buffer));

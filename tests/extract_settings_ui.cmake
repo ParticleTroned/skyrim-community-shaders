@@ -175,7 +175,11 @@ file(WRITE "${OUTPUT_DIRECTORY}/settings_constraint_warning_under_test.h" "${war
 extract_between("${source}" "void FeatureListRenderer::RenderPerformancePage(" "void FeatureListRenderer::SetSidebarVisible(" "settings_performance_navigation_under_test.h")
 
 file(READ "${PROJECT_ROOT}/src/State.cpp" source)
+extract_between("${source}" "\tvoid ApplyDefaultDisableAtBootSettings(" "\tfloat2 GetMainRenderTargetSize()" "settings_restore_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/settings_restore_under_test.h" boot_settings)
 extract_between("${source}" "bool State::CaptureSettingsSnapshot(" "void State::Load(" "settings_restore_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/settings_restore_under_test.h" snapshot_settings)
+file(WRITE "${OUTPUT_DIRECTORY}/settings_restore_under_test.h" "${boot_settings}\n${snapshot_settings}")
 file(READ "${PROJECT_ROOT}/src/Menu/ProfilingRenderer.cpp" source)
 extract_between("${source}" "bool ProfilingRenderer::RenderEnabledControl()" "void ProfilingRenderer::RenderStatistics(" "settings_profiling_enabled_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Menu/PerformanceTuningRenderer.cpp" source)

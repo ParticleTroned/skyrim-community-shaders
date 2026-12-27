@@ -191,15 +191,14 @@ The default `shipped` release profile:
 
 -   merges `package/Shaders` and feature `Shaders` trees;
 -   excludes every `Tests` directory;
--   mirrors the AIO hidden-feature contract for SE and retains the mandatory
-    exclusion of legacy `Wetness Effects` sources, metadata and
-    `WETNESS_EFFECTS` in both runtimes;
+-   mirrors the AIO hidden-feature contract for SE;
 -   enables `UNIFIED_WATER` globally;
 -   defaults Reverse Z compiler inputs to off for every cache profile,
     independently of the loaded feature's metadata and shader ABI;
 -   removes captured global occurrences of file-scoped defines before enabling
     `WETTERNESS` only for `Lighting.hlsl`, `Water.hlsl` and `RunGrass.hlsl`;
--   removes obsolete captured `VANILLA_FRESNEL` and `HDR_OUTPUT` defines;
+-   filters obsolete defines such as `VANILLA_FRESNEL` and `HDR_OUTPUT` from
+    older captures;
 -   omits the VR feature metadata from an SE cache;
 -   compiles release bytecode using the runtime's family policy, without
     developer/debug defines.
@@ -321,9 +320,10 @@ The VR inventory separately includes observed grass, utility, lighting and
 volumetric-compute requests that were absent from the earlier capture.
 
 The compiler-identity tests also compare generated SE macro tasks with
-preserved runtime requests and verify that non-shipped conditional includes
-cannot enter the source hash. Pack integrity and matching top-level metadata
-alone do not prove that the runtime can reuse individual records.
+preserved runtime requests and verify that Lighting and Water both track
+changes to the Wetterness rain shader on SE and VR. Pack integrity and
+matching top-level metadata alone do not prove that the runtime can reuse
+individual records.
 Trace/debug logging selects
 the separate developer cache, so release-cache reuse must be tested at Info
 level or above.

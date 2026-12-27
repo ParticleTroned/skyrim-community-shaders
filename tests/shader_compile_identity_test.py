@@ -503,32 +503,40 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                     with self.subTest(stage=stage, descriptor=descriptor):
                         self.assertEqual(generated[key], expected)
 
-    def test_se_stage_excludes_non_shipped_includes_from_source_identity(self) -> None:
+    def test_wetterness_is_the_only_staged_wetness_provider(self) -> None:
         distribution = BUILDER.derive_distribution_profile(REPO)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            stage = root / "SE"
-            BUILDER.stage_merged_shaders(REPO, stage, distribution.excluded_packages)
-            self.assertFalse((stage / "Features/WetnessEffects.ini").exists())
-            self.assertFalse((stage / "WetnessEffects").exists())
-            cache = root / "cache"
-            cache.mkdir()
-            BUILDER.write_info_ini(
-                cache, stage, REPO, "CSX 3.19-VR", "SE",
-                BUILDER.SHIPPED_CACHE_PROFILE, "test-abi",
-                excluded_features=distribution.excluded_short_names,
-            )
-            self.assertNotIn("WetnessEffects", BUILDER.read_feature_states(cache))
-
-            for name in ("Lighting.hlsl", "Water.hlsl"):
-                before = compute_shader_content_digest(stage / name, stage, {})
-                self.assertIsNotNone(before)
-                # The legacy conditional include participates even when its macro is off.
-                legacy = stage / "WetnessEffects/WetnessEffects.hlsli"
-                legacy.parent.mkdir(exist_ok=True)
-                legacy.write_text("// unshipped include\n", encoding="utf-8")
-                self.assertNotEqual(before, compute_shader_content_digest(stage / name, stage, {}))
-                legacy.unlink()
+            for runtime in ("SE", "VR"):
+                with self.subTest(runtime=runtime):
+                    stage = root / runtime
+                    flat = runtime == "SE"
+                    BUILDER.stage_merged_shaders(
+                        REPO, stage, distribution.excluded_packages if flat else None,
+                    )
+                    cache = root / f"{runtime}-cache"
+                    cache.mkdir()
+                    BUILDER.write_info_ini(
+                        cache, stage, REPO, "CSX 3.19-VR", runtime,
+                        BUILDER.SHIPPED_CACHE_PROFILE, "test-abi",
+                        excluded_features=distribution.excluded_short_names if flat else None,
+                    )
+                    states = BUILDER.read_feature_states(cache)
+                    self.assertTrue(states["Wetterness"])
+                    self.assertNotIn("WetnessEffects", states)
+                    self.assertFalse((stage / "WetnessEffects").exists())
+                    shaders = [stage / name for name in ("Lighting.hlsl", "Water.hlsl")]
+                    before = [compute_shader_content_digest(path, stage, {}) for path in shaders]
+                    self.assertNotIn(None, before)
+                    # Both shaders must track the same raindrop implementation.
+                    rain = stage / "Wetterness/WetternessLighting.hlsli"
+                    self.assertTrue(rain.is_file())
+                    with rain.open("a", encoding="utf-8") as file:
+                        file.write("// changed rain logic\n")
+                    for path, digest in zip(shaders, before):
+                        changed = compute_shader_content_digest(path, stage, {})
+                        self.assertIsNotNone(changed)
+                        self.assertNotEqual(digest, changed)
 
     def test_shipped_inventories_resolve_unique_macro_tasks(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

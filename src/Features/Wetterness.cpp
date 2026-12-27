@@ -5,13 +5,14 @@
 #include "Menu/FeaturePresets.h"
 #include "Menu/SettingsPage.h"
 #include "Profiler.h"
+#include "SettingsMigrations.h"
 #include "State.h"
 #include "Utils/Game.h"
 #include "Utils/PrecipitationFade.h"
 #include "Utils/UI.h"
-#include "Utils/WaterRainRipples.h"
 #include "WeatherPicker.h"
 #include "Wetterness/SnowMelt.h"
+#include "Wetterness/WaterRainRipples.h"
 #include "WetternessLightingPolicy.h"
 
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
+#include <optional>
 #include <utility>
 
 namespace
@@ -71,7 +73,6 @@ namespace
 	constexpr float LEGACY_WET_REFLECTION_UI_SCALE_MAX = 1.00f;
 	constexpr float MODERN_WET_REFLECTION_BASE_UI_MAX = 1.00f;
 	constexpr float MAX_MODERN_WET_REFLECTION_UI_SCALE = 2.00f;
-	constexpr float DEFAULT_WET_INDIRECT_SPECULAR_SCALE = 0.8f;
 	constexpr float DEFAULT_LEGACY_WET_REFLECTION_UI = 0.50f;
 	constexpr float DEFAULT_MODERN_WET_REFLECTION_UI = 0.75f;
 	constexpr float DEFAULT_POST_RAIN_PUDDLE_SHINE = 2.5f;
@@ -195,27 +196,20 @@ namespace
 			6.0f,
 			0.35f } } };
 
-	// Cached per-frame data for debug/weather analysis UI.
-	// Keep this outside Wetterness object layout to avoid class-level alignment padding warnings.
-	Wetterness::PerFrame g_lastFrameData{};
-	bool g_hasLastFrameData = false;
-	Wetterness::PerFrame g_cachedCommonBufferData{};
-	bool g_hasCachedCommonBufferData = false;
-	uint32_t g_cachedCommonBufferFrame = 0;
+	// Rendering and weather analysis share the same simulation result.
+	std::optional<Wetterness::PerFrame> g_lastFrameData;
+	std::optional<uint32_t> g_cachedCommonBufferFrame;
 	REX::W32::XMFLOAT4X4 g_lastValidOcclusionViewProj{};
 	bool g_hasLastValidOcclusionViewProj = false;
 	uint32_t g_lastValidOcclusionViewProjFrame = 0;
 
-	Wetterness::PerFrame CacheCommonBufferData(const Wetterness::PerFrame& data)
+	const Wetterness::PerFrame& CacheCommonBufferData(const Wetterness::PerFrame& data)
 	{
-		g_lastFrameData = data;
-		g_hasLastFrameData = true;
-		if (globals::state) {
-			g_cachedCommonBufferData = data;
-			g_hasCachedCommonBufferData = true;
+		if (globals::state)
 			g_cachedCommonBufferFrame = globals::state->frameCount;
-		}
-		return data;
+		else
+			g_cachedCommonBufferFrame.reset();
+		return g_lastFrameData.emplace(data);
 	}
 
 	float GetWeatherRainIntensity(RE::TESWeather* weather)
@@ -536,20 +530,6 @@ namespace
 		puddleDepth = std::clamp(puddleDepth + puddleDeltaPerSecond * deltaSeconds, 0.0f, MAX_PUDDLE_DEPTH);
 	}
 
-	float SanitizeUnitScale(float value, float fallback = DEFAULT_WET_INDIRECT_SPECULAR_SCALE)
-	{
-		if (value >= 0.0f && value <= MAX_MODERN_WET_REFLECTION_UI_SCALE) {
-			return value;
-		}
-		if (value < 0.0f) {
-			return 0.0f;
-		}
-		if (value > MAX_MODERN_WET_REFLECTION_UI_SCALE) {
-			return MAX_MODERN_WET_REFLECTION_UI_SCALE;
-		}
-		return fallback;
-	}
-
 	float GetLegacyReflectionUiMax()
 	{
 		return LEGACY_WET_REFLECTION_UI_SCALE_MAX;
@@ -597,23 +577,6 @@ namespace
 		return value != 0 ? 1u : 0u;
 	}
 
-	void SanitizeReflectionSettings(Wetterness::Settings& settings)
-	{
-		settings.EnableModernWetReflection = SanitizeToggle(settings.EnableModernWetReflection);
-		settings.EnableLegacyWetReflection = SanitizeToggle(settings.EnableLegacyWetReflection);
-		if (settings.EnableModernWetReflection && settings.EnableLegacyWetReflection) {
-			// Keep modes mutually exclusive; modern wins on invalid combined input.
-			settings.EnableLegacyWetReflection = 0u;
-		}
-		settings.WetIndirectSpecularScale = SanitizeUnitScale(settings.WetIndirectSpecularScale, DEFAULT_WET_INDIRECT_SPECULAR_SCALE);
-		if (settings.EnableLegacyWetReflection && !settings.EnableModernWetReflection) {
-			settings.WetIndirectSpecularScale = std::min(settings.WetIndirectSpecularScale, GetLegacyReflectionUiMax());
-		}
-		if (!settings.EnableModernWetReflection && !settings.EnableLegacyWetReflection) {
-			settings.WetIndirectSpecularScale = 0.0f;
-		}
-	}
-
 	float SanitizeReflectionScale(float value, float maxValue, float fallback)
 	{
 		if (!std::isfinite(value)) {
@@ -622,35 +585,22 @@ namespace
 		return std::clamp(value, 0.0f, maxValue);
 	}
 
-	template <class TSettings>
-	void SyncActiveReflectionScale(
-		TSettings& settings,
-		float modernScale,
-		float legacyScale)
-	{
-		if (settings.EnableLegacyWetReflection && !settings.EnableModernWetReflection) {
-			settings.WetIndirectSpecularScale = legacyScale;
-			return;
-		}
-		if (settings.EnableModernWetReflection) {
-			settings.WetIndirectSpecularScale = modernScale;
-			return;
-		}
-		settings.WetIndirectSpecularScale = 0.0f;
-	}
-
 	void SanitizePersistentReflectionSettings(
 		Wetterness::Settings& settings,
 		float& modernScale,
 		float& legacyScale)
 	{
-		SanitizeReflectionSettings(settings);
+		settings.EnableModernWetReflection = SanitizeToggle(settings.EnableModernWetReflection);
+		settings.EnableLegacyWetReflection = !settings.EnableModernWetReflection && settings.EnableLegacyWetReflection;
 		const float legacyScaleMax = GetLegacyReflectionUiMax();
 		modernScale = SanitizeReflectionScale(modernScale, MAX_MODERN_WET_REFLECTION_UI_SCALE, DEFAULT_MODERN_WET_REFLECTION_UI);
 		legacyScale = SanitizeReflectionScale(legacyScale, legacyScaleMax, DEFAULT_LEGACY_WET_REFLECTION_UI);
-		const float modernMappedScale = ModernWetReflectionScaleFromUi(modernScale);
-		const float legacyMappedScale = LegacyWetReflectionScaleFromUi(legacyScale, legacyScaleMax);
-		SyncActiveReflectionScale(settings, modernMappedScale, legacyMappedScale);
+		if (settings.EnableModernWetReflection)
+			settings.WetIndirectSpecularScale = ModernWetReflectionScaleFromUi(modernScale);
+		else if (settings.EnableLegacyWetReflection)
+			settings.WetIndirectSpecularScale = LegacyWetReflectionScaleFromUi(legacyScale, legacyScaleMax);
+		else
+			settings.WetIndirectSpecularScale = 0.0f;
 	}
 
 	float ClampFiniteOrDefault(float value, float minValue, float maxValue, float fallback);
@@ -933,7 +883,6 @@ namespace
 		settings.EnableRipples = SanitizeToggle(settings.EnableRipples);
 		settings.EnableForwardReflectionBias = SanitizeToggle(settings.EnableForwardReflectionBias);
 		settings.EnableVanillaReflectionCompensation = SanitizeToggle(settings.EnableVanillaReflectionCompensation);
-		SanitizeReflectionSettings(settings);
 	}
 
 	float ClampFiniteOrDefault(float value, float minValue, float maxValue, float fallback)
@@ -1206,11 +1155,8 @@ static void DrawWeatherAnalysisLabel(const char* a_label)
 void Wetterness::ResetRuntimeState() const
 {
 	runtimeState = {};
-	g_lastFrameData = {};
-	g_hasLastFrameData = false;
-	g_cachedCommonBufferData = {};
-	g_hasCachedCommonBufferData = false;
-	g_cachedCommonBufferFrame = 0;
+	g_lastFrameData.reset();
+	g_cachedCommonBufferFrame.reset();
 	g_lastValidOcclusionViewProj = {};
 	g_hasLastValidOcclusionViewProj = false;
 	g_lastValidOcclusionViewProjFrame = 0;
@@ -1221,6 +1167,15 @@ void Wetterness::InvalidateSanitizedSettingsCache()
 	sanitizedSettingsCacheValid = false;
 	if (loaded)
 		WaterRainRipples::UpdateSettings(settings.EnableWetterness != 0, enableVanillaRipples.load(std::memory_order_relaxed));
+}
+
+void Wetterness::SetPerformanceToggleEnabled(bool a_enabled)
+{
+	// A full off/on cycle may occur between two buffer uploads.
+	if (!a_enabled && settings.EnableWetterness)
+		ResetRuntimeState();
+	settings.EnableWetterness = a_enabled ? 1u : 0u;
+	InvalidateSanitizedSettingsCache();
 }
 
 void Wetterness::SetVanillaRipplesEnabled(bool enabled)
@@ -1234,6 +1189,9 @@ const Wetterness::Settings& Wetterness::GetSanitizedSettings() const
 	if (!sanitizedSettingsCacheValid) {
 		sanitizedSettingsCache = settings;
 		SanitizeToggleSettings(sanitizedSettingsCache);
+		auto modern = modernWetIndirectSpecularScale;
+		auto legacy = legacyWetIndirectSpecularScale;
+		SanitizePersistentReflectionSettings(sanitizedSettingsCache, modern, legacy);
 		SanitizeShaderFacingSettings(sanitizedSettingsCache);
 		sanitizedSettingsCacheValid = true;
 	}
@@ -1816,7 +1774,7 @@ void Wetterness::DrawSettings()
 			std::vector<std::string> tooltipLines = {
 				"View-depth fade range for dev-style wetness culling.",
 				"Higher = puddles, wet sheen, wet darkening, and wet-normal flattening stay visible farther away.",
-				"Lower = these wetness effects fade sooner for performance.",
+				"Lower values fade wetness sooner for performance.",
 				"Does not affect raindrop FX or water ripple range.",
 				std::format("{:.1f} units", wetnessDistanceFadeRange),
 				std::format("{:.2f} m", fadeRangeMeters)
@@ -2108,15 +2066,6 @@ float Wetterness::UpdateRuntimeClock(bool gamePaused) const
 	return std::isfinite(deltaSeconds) ? std::clamp(deltaSeconds, 0.0f, static_cast<float>(MAX_TIME_DELTA_SECONDS)) : 0.0f;
 }
 
-void Wetterness::ApplyReflectionSettings(ShaderSettings& a_settings) const
-{
-	const float modernReflectionUi = SanitizeReflectionScale(modernWetIndirectSpecularScale, MAX_MODERN_WET_REFLECTION_UI_SCALE, DEFAULT_MODERN_WET_REFLECTION_UI);
-	const float legacyReflectionUi = SanitizeReflectionScale(legacyWetIndirectSpecularScale, GetLegacyReflectionUiMax(), DEFAULT_LEGACY_WET_REFLECTION_UI);
-	const float modernReflectionScale = ModernWetReflectionScaleFromUi(modernReflectionUi);
-	const float legacyReflectionScale = LegacyWetReflectionScaleFromUi(legacyReflectionUi, GetLegacyReflectionUiMax());
-	SyncActiveReflectionScale(a_settings, modernReflectionScale, legacyReflectionScale);
-}
-
 Wetterness::PerFrame Wetterness::MakeDryPerFrameData() const
 {
 	PerFrame data = MakeDisabledPerFrameData();
@@ -2127,7 +2076,7 @@ Wetterness::PerFrame Wetterness::MakeDryPerFrameData() const
 	data.settings.EnableForwardReflectionBias = sanitizedSettings.EnableForwardReflectionBias;
 	data.settings.EnableVanillaReflectionCompensation = sanitizedSettings.EnableVanillaReflectionCompensation;
 	data.settings.SkinWetness = sanitizedSettings.SkinWetness;
-	ApplyReflectionSettings(data.settings);
+	data.settings.WetIndirectSpecularScale = sanitizedSettings.WetIndirectSpecularScale;
 	data.settings.MaxShoreWetness = sanitizedSettings.MaxShoreWetness;
 	data.settings.ShoreRange = sanitizedSettings.ShoreRange;
 	data.settings.WetDarkeningStrength = sanitizedSettings.WetDarkeningStrength;
@@ -2180,12 +2129,12 @@ float4 Wetterness::GetDryingHours(float precipitationWeight) const
 float Wetterness::GetEffectiveGrassGlossiness(float dryGlossiness, const PerFrame& frameData) const
 {
 	const float dryEndpoint = GrassLighting::ClampGlossiness(dryGlossiness, GrassLighting::Settings{}.Glossiness);
-	if (!loaded || settings.EnableWetterness == 0u || frameData.settings.EnableWetterness == 0u) {
+	if (!IsRuntimeActive() || !frameData.settings.EnableWetterness || frameData.GrassWetnessPhase <= 0.0f) {
 		return dryEndpoint;
 	}
 
 	const float rainEndpoint = GrassLighting::ClampGlossiness(rainGrassGlossiness, kDefaultRainGrassGlossiness);
-	return BlendGrassLightingEndpoint(dryEndpoint, rainEndpoint, runtimeState.grassLightingWetnessPhase);
+	return BlendGrassLightingEndpoint(dryEndpoint, rainEndpoint, frameData.GrassWetnessPhase);
 }
 
 float Wetterness::GetEffectiveGrassSpecularStrength(float drySpecularStrength, const PerFrame& frameData) const
@@ -2193,14 +2142,14 @@ float Wetterness::GetEffectiveGrassSpecularStrength(float drySpecularStrength, c
 	const float dryEndpoint = GrassLighting::ClampSpecularStrength(
 		drySpecularStrength,
 		GrassLighting::Settings{}.SpecularStrength);
-	if (!loaded || settings.EnableWetterness == 0u || frameData.settings.EnableWetterness == 0u) {
+	if (!IsRuntimeActive() || !frameData.settings.EnableWetterness || frameData.GrassWetnessPhase <= 0.0f) {
 		return dryEndpoint;
 	}
 
 	const float rainEndpoint = GrassLighting::ClampSpecularStrength(
 		rainGrassSpecularStrength,
 		kDefaultRainGrassSpecularStrength);
-	return BlendGrassLightingEndpoint(dryEndpoint, rainEndpoint, runtimeState.grassLightingWetnessPhase);
+	return BlendGrassLightingEndpoint(dryEndpoint, rainEndpoint, frameData.GrassWetnessPhase);
 }
 
 void Wetterness::DrawPerformanceSettings(bool a_advanced)
@@ -2282,12 +2231,6 @@ json Wetterness::CapturePerformanceSettingsState() const
 	};
 }
 
-void Wetterness::SetPerformanceToggleEnabled(bool a_enabled)
-{
-	settings.EnableWetterness = a_enabled ? 1u : 0u;
-	InvalidateSanitizedSettingsCache();
-}
-
 void Wetterness::SetPerformanceCostMeasurementEnabled(bool a_enabled)
 {
 	if (a_enabled) {
@@ -2345,18 +2288,26 @@ void Wetterness::RestorePerformanceCostMeasurementState(const json& a_state)
 	DetectCurrentPreset();
 }
 
-Wetterness::PerFrame Wetterness::GetCommonBufferData() const
+const Wetterness::PerFrame& Wetterness::GetCommonBufferData() const
 {
-	const bool canUseFrameCache = globals::state != nullptr;
-	const uint32_t frameIndex = canUseFrameCache ? globals::state->frameCount : 0u;
-	if (canUseFrameCache && g_hasCachedCommonBufferData && g_cachedCommonBufferFrame == frameIndex) {
-		return g_cachedCommonBufferData;
+	// A master switch change must take effect even after another pass has sampled this frame.
+	if (!IsRuntimeActive()) {
+		if (g_lastFrameData)
+			ResetRuntimeState();
+		// Unloaded features no longer receive a prepass to release their views.
+		if (!loaded) {
+			WaterRainRipples::UpdateSettings(false, false);
+			if (rainResourcesBound)
+				BindRainResources(false);
+		}
+		static const auto disabled = MakeDisabledPerFrameData();
+		return disabled;
 	}
 
-	if (!loaded || settings.EnableWetterness == 0u) {
-		ResetRuntimeState();
-		return CacheCommonBufferData(MakeDisabledPerFrameData());
-	}
+	const bool canUseFrameCache = globals::state != nullptr;
+	const uint32_t frameIndex = canUseFrameCache ? globals::state->frameCount : 0u;
+	if (canUseFrameCache && g_lastFrameData && g_cachedCommonBufferFrame == frameIndex)
+		return *g_lastFrameData;
 
 	const bool gamePaused = globals::game::ui && globals::game::ui->GameIsPaused();
 	const float timelineDeltaSeconds = UpdateRuntimeClock(gamePaused);
@@ -2586,52 +2537,25 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 		runtimeState.postRainStartWetnessDepth = 0.0f;
 		runtimeState.postRainStartPuddleDepth = 0.0f;
 		runtimeState.wasRainingLastFrame = false;
-		runtimeState.grassLightingWetnessPhase = 0.0f;
 		g_hasLastValidOcclusionViewProj = false;
 		if (!WetternessSnowMelt::HasHistory())
 			return CacheCommonBufferData(MakeDryPerFrameData());
 	}
 
-	if (settings.EnableWetterness) {
-		if (fullSkyMode) {
-			data.Raining = blendedRainingVisualSnapped;
-			data.Wetness = std::min(runtimeState.wetnessDepth, MAX_OUTPUT_WETNESS);
-			data.PuddleWetness = std::min(runtimeState.puddleDepth, MAX_OUTPUT_PUDDLE_WETNESS);
-			if (debugSettings.EnableWetnessOverride) {
-				data.Wetness = debugSettings.WetnessOverride.y;
-			}
-			if (debugSettings.EnablePuddleOverride) {
-				data.PuddleWetness = debugSettings.PuddleWetnessOverride.y;
-			}
-			if (debugSettings.EnableRainOverride) {
-				data.Raining = debugSettings.RainOverride.y;
-			}
-		} else {
-			if (debugSettings.EnableWetnessOverride) {
-				data.Wetness = debugSettings.EnableIntExOverride ? debugSettings.WetnessOverride.x : debugSettings.WetnessOverride.y;
-			}
-			if (debugSettings.EnablePuddleOverride) {
-				data.PuddleWetness = debugSettings.EnableIntExOverride ? debugSettings.PuddleWetnessOverride.x : debugSettings.PuddleWetnessOverride.y;
-			}
-			if (debugSettings.EnableRainOverride) {
-				data.Raining = debugSettings.EnableIntExOverride ? debugSettings.RainOverride.x : debugSettings.RainOverride.y;
-			}
-		}
+	if (fullSkyMode && !isInterior) {
+		data.Raining = blendedRainingVisualSnapped;
+		data.Wetness = std::min(runtimeState.wetnessDepth, MAX_OUTPUT_WETNESS);
+		data.PuddleWetness = std::min(runtimeState.puddleDepth, MAX_OUTPUT_PUDDLE_WETNESS);
 	}
 
-	// Strict interior guard for normal runtime. Debug overrides intentionally bypass
-	// this per channel so interior/exterior override values can be tested.
-	if (isInterior) {
-		if (!debugSettings.EnableRainOverride) {
-			data.Raining = 0.0f;
-		}
-		if (!debugSettings.EnableWetnessOverride) {
-			data.Wetness = 0.0f;
-		}
-		if (!debugSettings.EnablePuddleOverride) {
-			data.PuddleWetness = 0.0f;
-		}
-	}
+	// Debug overrides use the sky mode to select a channel, even in exterior-like interiors.
+	const bool useInteriorOverride = !fullSkyMode && debugSettings.EnableIntExOverride;
+	if (debugSettings.EnableWetnessOverride)
+		data.Wetness = useInteriorOverride ? debugSettings.WetnessOverride.x : debugSettings.WetnessOverride.y;
+	if (debugSettings.EnablePuddleOverride)
+		data.PuddleWetness = useInteriorOverride ? debugSettings.PuddleWetnessOverride.x : debugSettings.PuddleWetnessOverride.y;
+	if (debugSettings.EnableRainOverride)
+		data.Raining = useInteriorOverride ? debugSettings.RainOverride.x : debugSettings.RainOverride.y;
 
 	// Keep raindrop animation cadence tied to real frame time, not game-time/calendar deltas.
 	// Calendar-based deltas (wait/sleep/timescale) are intentionally used for wetness timelines,
@@ -2653,58 +2577,22 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 	if (weatherRainTransitionWeight <= 0.005f || isInterior) {
 		data.settings.EnableRaindropFx = 0u;
 	}
-	ApplyReflectionSettings(data.settings);
-	const float clampedPuddleLayout = std::clamp(puddleLayout, PUDDLE_LAYOUT_MIN, PUDDLE_LAYOUT_MAX);
-	// Shader CB carries puddle layout in its dedicated shader-facing field.
-	// CPU simulation above still uses settings.WeatherTransitionSpeed.
-	data.settings.PuddleLayout = clampedPuddleLayout;
-	const float basePuddleRadiusGameUnits = ClampFiniteOrDefault(data.settings.PuddleRadius, PUDDLE_RADIUS_UI_MIN_GAME_UNITS, PUDDLE_RADIUS_CLAMP_MAX_GAME_UNITS, DEFAULT_PUDDLE_RADIUS_GAME_UNITS);
-	data.settings.PuddleRadius = std::clamp(basePuddleRadiusGameUnits, PUDDLE_RADIUS_UI_MIN_GAME_UNITS, PUDDLE_RADIUS_UI_MAX_GAME_UNITS);
+	data.settings.PuddleLayout = ClampFiniteOrDefault(puddleLayout, PUDDLE_LAYOUT_MIN, PUDDLE_LAYOUT_MAX, DEFAULT_PUDDLE_LAYOUT);
+	data.settings.PuddleRadius = std::min(data.settings.PuddleRadius, PUDDLE_RADIUS_UI_MAX_GAME_UNITS);
+	data.settings.RaindropFxRange = std::min(data.settings.RaindropFxRange, RAINDROP_FX_RANGE_UI_MAX_GAME_UNITS);
 	data.settings.StoneDryingMultiplier = effectiveDryingHours.stoneHours;
 	data.settings.GrassDryingMultiplier = effectiveDryingHours.grassHours;
 	data.settings.DirtDryingMultiplier = effectiveDryingHours.dirtHours;
-	data.settings.MaxShoreWetness = settings.EnableWetterness != 0 ? data.settings.MaxShoreWetness : 0.0f;
-	const float clampedShorePersistentDarkeningStrength = ClampFiniteOrDefault(
-		shorePersistentDarkeningStrength,
-		SHORE_PERSISTENT_DARKENING_MIN,
-		SHORE_PERSISTENT_DARKENING_MAX,
-		SHORE_PERSISTENT_DARKENING_DEFAULT);
-	const bool masterWetnessEnabled = settings.EnableWetterness != 0;
-	const float activeShorePersistentDarkeningStrength = masterWetnessEnabled ? clampedShorePersistentDarkeningStrength : 0.0f;
-	const float activeRainReflectionBalance = masterWetnessEnabled ?
-	                                              ClampFiniteOrDefault(
-													  rainReflectionBalance,
-													  RAIN_REFLECTION_BALANCE_MIN,
-													  RAIN_REFLECTION_BALANCE_MAX,
-													  DEFAULT_RAIN_REFLECTION_BALANCE) :
-	                                              0.0f;
-	const float activePostRainWaterClarity = masterWetnessEnabled ?
-	                                             ClampFiniteOrDefault(
-													 postRainWaterClarity,
-													 POST_RAIN_WATER_CLARITY_MIN,
-													 POST_RAIN_WATER_CLARITY_MAX,
-													 DEFAULT_POST_RAIN_WATER_CLARITY) :
-	                                             0.0f;
-	const float postRainCubemapGlareReductionFromClarity = activePostRainWaterClarity;
-	const float postRainSpecBoostFromClarity = activePostRainWaterClarity;
-	const float inRainCubemapSuppressionFromBalance = activeRainReflectionBalance;
-	const float inRainFilmSpecularBoostFromBalance = activeRainReflectionBalance;
-	const float wetFilmRainPhaseSource = debugSettings.EnableRainOverride ? data.Raining : blendedWetFilmRainingVisualSnapped;
-	const float activeWetFilmRainPhase =
-		(data.settings.EnableWetterness != 0 && !(isInterior && !debugSettings.EnableRainOverride)) ?
-			ClampFiniteOrDefault(wetFilmRainPhaseSource, 0.0f, 1.0f, 0.0f) :
-			0.0f;
-	const bool grassLightingRainActive = data.Raining > RUNTIME_DRY_EPSILON || (!isInterior && rainingNow);
-	float grassLightingWetnessPhase = 0.0f;
-	if (masterWetnessEnabled && data.settings.EnableWetterness != 0 && !(isInterior && !debugSettings.EnableRainOverride)) {
-		if (grassLightingRainActive) {
-			grassLightingWetnessPhase = 1.0f;
-		} else {
-			grassLightingWetnessPhase = remainingGrassWetness;
-		}
+	data.settings.ShorePersistentDarkeningStrength = ClampFiniteOrDefault(
+		shorePersistentDarkeningStrength, SHORE_PERSISTENT_DARKENING_MIN, SHORE_PERSISTENT_DARKENING_MAX, SHORE_PERSISTENT_DARKENING_DEFAULT);
+
+	float wetFilmRainPhase = 0.0f;
+	if (!isInterior || debugSettings.EnableRainOverride) {
+		const float rainPhase = debugSettings.EnableRainOverride ? data.Raining : blendedWetFilmRainingVisualSnapped;
+		wetFilmRainPhase = ClampFiniteOrDefault(rainPhase, 0.0f, 1.0f, 0.0f);
+		const bool grassRainActive = data.Raining > RUNTIME_DRY_EPSILON || (!isInterior && rainingNow);
+		data.GrassWetnessPhase = grassRainActive ? 1.0f : remainingGrassWetness;
 	}
-	runtimeState.grassLightingWetnessPhase = grassLightingWetnessPhase;
-	data.GrassWetnessPhase = grassLightingWetnessPhase;
 	data.GrassWetDarkeningStrength = ClampRainGrassDarkening(rainGrassDarkening);
 	auto effectivePuddleMaskMode = SanitizePuddleMaskMode(static_cast<uint32_t>(puddleMaskMode));
 	if ((effectivePuddleMaskMode == PuddleMaskMode::Textured || effectivePuddleMaskMode == PuddleMaskMode::TexturedHighQuality) &&
@@ -2712,34 +2600,15 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 		effectivePuddleMaskMode = PuddleMaskMode::Simple;
 	}
 	data.PuddleMaskMode = static_cast<uint32_t>(effectivePuddleMaskMode);
-	const float activePuddleSkyReflectionScale = masterWetnessEnabled ?
-	                                                 ClampFiniteOrDefault(
-														 puddleSkyReflectionScale,
-														 PUDDLE_SKY_REFLECTION_SCALE_MIN,
-														 PUDDLE_SKY_REFLECTION_SCALE_MAX,
-														 DEFAULT_PUDDLE_SKY_REFLECTION_SCALE) :
-	                                                 DEFAULT_PUDDLE_SKY_REFLECTION_SCALE;
-	const float activeRainContactWetnessScale = data.settings.EnableWetterness ?
-	                                                ClampFiniteOrDefault(
-														sanitizedSettings.RainContactWetnessScale,
-														RAIN_CONTACT_WETNESS_SCALE_MIN,
-														RAIN_CONTACT_WETNESS_SCALE_MAX,
-														DEFAULT_RAIN_CONTACT_WETNESS_SCALE) :
-	                                                0.0f;
-	data.settings.ShorePersistentDarkeningStrength = activeShorePersistentDarkeningStrength;
-	// Pack derived [0..1] controls into one uint lane using UNORM10 triplet:
-	// bits  0.. 9 = post-rain spec boost (derived from Post-Rain Water Clarity)
-	// bits 10..19 = puddle sky/cubemap reflection scale
-	// bits 20..29 = faster wet-film rain phase
-	data.PackedPostRainControl = PackThreeUnorm10(postRainSpecBoostFromClarity, activePuddleSkyReflectionScale, activeWetFilmRainPhase);
+	const float clarity = ClampFiniteOrDefault(postRainWaterClarity, POST_RAIN_WATER_CLARITY_MIN, POST_RAIN_WATER_CLARITY_MAX, DEFAULT_POST_RAIN_WATER_CLARITY);
+	const float skyScale = ClampFiniteOrDefault(puddleSkyReflectionScale, PUDDLE_SKY_REFLECTION_SCALE_MIN, PUDDLE_SKY_REFLECTION_SCALE_MAX, DEFAULT_PUDDLE_SKY_REFLECTION_SCALE);
+	const float balance = ClampFiniteOrDefault(rainReflectionBalance, RAIN_REFLECTION_BALANCE_MIN, RAIN_REFLECTION_BALANCE_MAX, DEFAULT_RAIN_REFLECTION_BALANCE);
+	// The shader reads specular boost, sky reflection and film phase as three UNORM10 lanes.
+	data.PackedPostRainControl = PackThreeUnorm10(clarity, skyScale, wetFilmRainPhase);
 	if (preserveWetnessHighlights)
 		data.PackedPostRainControl |= POST_RAIN_CONTROL_PRESERVE_WETNESS_HIGHLIGHTS_BIT;
-	// Pack derived [0..1] controls into one uint lane using UNORM10 triplet:
-	// bits  0.. 9 = post-rain cubemap glare reduction (derived from Post-Rain Water Clarity)
-	// bits 10..19 = in-rain cubemap suppression (derived from Rain Reflection Balance)
-	// bits 20..29 = in-rain film specular boost (derived from Rain Reflection Balance)
-	// bit 31 = restrict standing puddles to nearly horizontal mesh surfaces
-	uint32_t packedRainReflectionControl = PackThreeUnorm10(postRainCubemapGlareReductionFromClarity, inRainCubemapSuppressionFromBalance, inRainFilmSpecularBoostFromBalance);
+	// Clarity also controls glare. Balance drives both cubemap suppression and film boost.
+	uint32_t packedRainReflectionControl = PackThreeUnorm10(clarity, balance, balance);
 	if (hasValidOcclusionProjection) {
 		packedRainReflectionControl |= RAIN_REFLECTION_CONTROL_OCCLUSION_VALID_BIT;
 	}
@@ -2747,22 +2616,8 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 		packedRainReflectionControl |= RAIN_REFLECTION_CONTROL_RESTRICT_PUDDLE_SLOPES_BIT;
 	}
 	data.PackedRainReflectionControl = packedRainReflectionControl;
-	// Remaining wetness packed lane carries wetness distance fade in game units.
-	data.settings.PostRainPuddleWaterStrength = ClampFiniteOrDefault(
-		data.settings.PostRainPuddleWaterStrength,
-		POST_RAIN_PUDDLE_SHINE_MIN,
-		POST_RAIN_PUDDLE_SHINE_MAX,
-		DEFAULT_POST_RAIN_PUDDLE_SHINE);
-	data.settings.RaindropFxRange = std::clamp(
-		ClampFiniteOrDefault(
-			data.settings.RaindropFxRange,
-			RAINDROP_FX_RANGE_UI_MIN_GAME_UNITS,
-			RAINDROP_FX_RANGE_CLAMP_MAX_GAME_UNITS,
-			DEFAULT_RAINDROP_FX_RANGE_GAME_UNITS),
-		RAINDROP_FX_RANGE_UI_MIN_GAME_UNITS,
-		RAINDROP_FX_RANGE_UI_MAX_GAME_UNITS);
 	data.WetnessDistanceFadeRangePacked = EncodeFloatToUint(ClampWetnessDistanceFadeRange(wetnessDistanceFadeRange));
-	data.RainContactWetnessScale = activeRainContactWetnessScale;
+	data.RainContactWetnessScale = sanitizedSettings.RainContactWetnessScale;
 	data.settings.RaindropChance *= data.Raining * data.Raining;
 	data.settings.RaindropChance = std::clamp(data.settings.RaindropChance, 0.0f, 1.0f);
 	const float safeRaindropGridSize = std::max(data.settings.RaindropGridSize, MIN_RAINDROP_GRID_SIZE);
@@ -2777,36 +2632,31 @@ Wetterness::PerFrame Wetterness::GetCommonBufferData() const
 
 void Wetterness::Prepass()
 {
-	auto renderer = globals::game::renderer;
+	if (globals::d3d::context)
+		BindRainResources(globals::game::renderer && globals::state && GetCommonBufferData().settings.EnableWetterness != 0u);
+}
+
+void Wetterness::BindRainResources(bool active) const
+{
 	auto context = globals::d3d::context;
-	if (!renderer || !context) {
+	if (!context || (!active && !rainResourcesBound))
 		return;
-	}
 
-	if (g_hasLastFrameData && g_lastFrameData.settings.EnableWetterness == 0u) {
-		if (rainResourcesBound) {
-			static_assert(kWetnessPsSrvPuddleMaskSlot == kWetnessPsSrvPrecipOcclusionSlot + 1);
-			ID3D11ShaderResourceView* nullSrvs[2]{};
-			context->PSSetShaderResources(kWetnessPsSrvPrecipOcclusionSlot, 2, nullSrvs);
-			rainResourcesBound = false;
-		}
-		return;
+	static_assert(kWetnessPsSrvPuddleMaskSlot == kWetnessPsSrvPrecipOcclusionSlot + 1);
+	ID3D11ShaderResourceView* views[2]{};
+	if (active) {
+		const auto& texture = globals::game::renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
+		if (texture.depthSRV)
+			views[0] = REX::W32::AsReal(texture.depthSRV);
+		views[1] = puddleMaskSrv.get();
 	}
-
-	ID3D11ShaderResourceView* activePuddleMask = puddleMaskSrv.get();
-	context->PSSetShaderResources(kWetnessPsSrvPuddleMaskSlot, 1, &activePuddleMask);
-	ID3D11ShaderResourceView* precipOcclusionSrv = nullptr;
-	auto& precipOcclusionTexture = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kPRECIPITATION_OCCLUSION_MAP];
-	if (precipOcclusionTexture.depthSRV) {
-		precipOcclusionSrv = REX::W32::AsReal(precipOcclusionTexture.depthSRV);
-	}
-
-	context->PSSetShaderResources(kWetnessPsSrvPrecipOcclusionSlot, 1, &precipOcclusionSrv);
-	rainResourcesBound = true;
+	context->PSSetShaderResources(kWetnessPsSrvPrecipOcclusionSlot, 2, views);
+	rainResourcesBound = active;
 }
 
 void Wetterness::LoadSettings(json& o_json)
 {
+	SettingsMigrations::MigrateWetternessSettings(o_json);
 	enableVanillaRipples = JsonValueOr<bool>(o_json, "EnableVanillaRipples", false);
 	const bool isObject = o_json.is_object();
 	const bool hasExplicitWetternessSettings = JsonHasAnyNonDebugKey(o_json);
@@ -2834,16 +2684,14 @@ void Wetterness::LoadSettings(json& o_json)
 		try {
 			settings = o_json.get<Settings>();
 		} catch (const std::exception& e) {
-			logger::warn("[{}] Failed to parse Wetterness settings object ({}); using defaults.", GetName(), e.what());
+			logger::warn("[{}] Failed to parse Wetterness settings ({}). Using default tuning.", GetName(), e.what());
 			settings = {};
+			// A malformed tuning field must not switch the feature back on.
+			if (const auto enabled = o_json.find("EnableWetterness"); enabled != o_json.end())
+				settings.EnableWetterness = JsonValueToBool(*enabled, settings.EnableWetterness != 0) ? 1u : 0u;
 		}
 	} else {
 		logger::warn("[{}] Wetterness settings root is not an object; using defaults.", GetName());
-	}
-	if (isObject && !o_json.contains("EnableWetterness") && o_json.contains("EnableWetnessEffects")) {
-		// Backward compatibility: accept legacy key name from older Wetterness configs.
-		const bool fallbackEnabled = settings.EnableWetterness != 0;
-		settings.EnableWetterness = JsonValueToBool(o_json["EnableWetnessEffects"], fallbackEnabled) ? 1u : 0u;
 	}
 
 	puddleLayout = JsonValueOr<float>(o_json, "PuddleLayout", DEFAULT_PUDDLE_LAYOUT);
@@ -2851,18 +2699,9 @@ void Wetterness::LoadSettings(json& o_json)
 	rainReflectionBalance = JsonValueOr<float>(o_json, "RainReflectionBalance", DEFAULT_RAIN_REFLECTION_BALANCE);
 	puddleSkyReflectionScale = JsonValueOr<float>(o_json, "PuddleSkyReflectionScale", DEFAULT_PUDDLE_SKY_REFLECTION_SCALE);
 	postRainWaterClarity = JsonValueOr<float>(o_json, "PostRainWaterClarity", DEFAULT_POST_RAIN_WATER_CLARITY);
-	if (isObject && o_json.contains("PuddleMaskMode")) {
-		puddleMaskMode = SanitizePuddleMaskMode(JsonValueOr<int64_t>(o_json, "PuddleMaskMode", static_cast<int64_t>(PuddleMaskMode::Textured)));
-	} else if (isObject && o_json.contains("EnableProceduralPuddleNoise")) {
-		puddleMaskMode = JsonValueToBool(o_json["EnableProceduralPuddleNoise"], true) ?
-		                     PuddleMaskMode::Textured :
-		                     PuddleMaskMode::Simple;
-	}
+	puddleMaskMode = SanitizePuddleMaskMode(JsonValueOr<int64_t>(o_json, "PuddleMaskMode", static_cast<int64_t>(PuddleMaskMode::Textured)));
 	shorePersistentDarkeningStrength = JsonValueOr<float>(o_json, "ShorePersistentDarkeningStrength", SHORE_PERSISTENT_DARKENING_DEFAULT);
-	wetnessDistanceFadeRange = JsonValueOr<float>(
-		o_json,
-		"WetternessFadeRange",
-		JsonValueOr<float>(o_json, "WetnessFadeRange", DEFAULT_WETNESS_DISTANCE_FADE_RANGE_GAME_UNITS));
+	wetnessDistanceFadeRange = JsonValueOr<float>(o_json, "WetternessFadeRange", DEFAULT_WETNESS_DISTANCE_FADE_RANGE_GAME_UNITS);
 	rainGrassGlossiness = GrassLighting::ClampGlossiness(
 		JsonValueOr<float>(o_json, "RainGrassGlossiness", kDefaultRainGrassGlossiness),
 		kDefaultRainGrassGlossiness);
@@ -2979,18 +2818,16 @@ void Wetterness::RestoreDefaultSettings()
 void Wetterness::DrawWeatherAnalysis() const
 {
 	// Only show rain system analysis when it's raining and Wetterness is enabled.
-	if (!settings.EnableWetterness)
+	if (!IsRuntimeActive())
 		return;
 
 	auto sky = globals::game::sky;
 	if (!sky || sky->mode.get() != RE::Sky::Mode::kFull || !sky->IsRaining())
 		return;
 
-	// Get the current frame data (reuses already calculated values)
-	if (!g_hasLastFrameData) {
+	if (!g_lastFrameData)
 		return;
-	}
-	const auto frameData = g_lastFrameData;
+	const auto& frameData = *g_lastFrameData;
 
 	// Get weather particle density for precipitation calculations
 	float weatherMaxParticleDensity = 0.0f;

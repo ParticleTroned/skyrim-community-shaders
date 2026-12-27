@@ -390,7 +390,7 @@ def worker_mode(config_path: Path, config: dict) -> int:
             for runtime in selection["runtimes"]:
                 snapshot = state / f"source-{runtime}"
                 exclusions = (distribution.excluded_packages if runtime == "SE" and distribution is not None
-                              else frozenset(builder.NON_SHIPPED_PACKAGES))
+                              else None)
                 # Always derive and verify a fresh candidate, even after interrupted snapshot creation.
                 candidate = state / f".source-{runtime}-{uuid.uuid4().hex}"
                 builder.stage_merged_shaders(source, candidate, exclusions)

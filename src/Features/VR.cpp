@@ -31,7 +31,6 @@
 #include "VRDepthCullingSettings.h"
 #include "VRDepthCullingTemporal.h"
 #include "WaterEffects.h"
-#include "WetnessEffects.h"
 #include "Wetterness.h"
 #include <openvr.h>
 
@@ -1528,12 +1527,10 @@ void VR::DrawPerformanceSettings(bool a_advanced)
 	MenuUI::SectionHeading("Shader FOV");
 	auto& dynamicCubemaps = globals::features::dynamicCubemaps;
 	auto& waterEffects = globals::features::waterEffects;
-	auto& wetnessEffects = globals::features::wetnessEffects;
 	auto& wetterness = globals::features::wetterness;
 	const bool ssrAvailable = dynamicCubemaps.IsSSRRuntimeActive();
 	const bool waterParallaxAvailable = waterEffects.loaded;
-	const bool wetnessEffectsRuntimeActive = wetnessEffects.IsRuntimeActive();
-	const bool wetternessAvailable = wetterness.loaded && wetterness.IsRuntimeActive() && !wetnessEffectsRuntimeActive;
+	const bool wetternessAvailable = wetterness.IsRuntimeActive();
 	const bool dynamicCubemapsAvailable = dynamicCubemaps.loaded;
 
 	Util::Widgets::Checkbox("Lighting", &settings.EnableLightingFoveation);
@@ -1554,7 +1551,7 @@ void VR::DrawPerformanceSettings(bool a_advanced)
 	if (!waterParallaxAvailable)
 		MenuUI::AvailabilityNotice("Water Parallax Detail requires Water Effects.");
 	if (!wetternessAvailable)
-		MenuUI::AvailabilityNotice(wetnessEffectsRuntimeActive ? "Wetterness foveation is not available with legacy Wetness Effects." : "Wetterness foveation requires Wetterness to be enabled.");
+		MenuUI::AvailabilityNotice("Wetterness foveation requires Wetterness to be enabled.");
 	{
 		auto guard = Util::DisableGuard(!dynamicCubemapsAvailable);
 		Util::Widgets::Checkbox("Dynamic Cubemap Cadence", &settings.EnableDynamicCubemapFoveation);
@@ -2139,7 +2136,6 @@ namespace
 		auto& screenSpaceGI = globals::features::screenSpaceGI;
 		auto& screenSpaceShadows = globals::features::screenSpaceShadows;
 		auto& waterEffects = globals::features::waterEffects;
-		auto& wetnessEffects = globals::features::wetnessEffects;
 		auto& wetterness = globals::features::wetterness;
 		const bool isVR = REL::Module::IsVR();
 		if (!isVR) {
@@ -2189,10 +2185,8 @@ namespace
 		const bool foveatedProfileActive = upscaling.IsSharedFoveatedMaskActive();
 		const bool ssrAvailable = dynamicCubemaps.IsSSRRuntimeActive();
 		const bool waterParallaxAvailable = waterEffects.loaded;
-		const bool wetnessEffectsRuntimeActive = wetnessEffects.IsRuntimeActive();
-		const bool wetternessFeatureAvailable = wetterness.loaded && !wetnessEffectsRuntimeActive;
-		const bool wetternessSettingsAvailable = wetternessFeatureAvailable && wetterness.IsRuntimeActive();
-		const bool wetternessFoveationRuntimeActive = wetterness.IsRuntimeProcessingActive() && !wetnessEffectsRuntimeActive;
+		const bool wetternessSettingsAvailable = wetterness.IsRuntimeActive();
+		const bool wetternessFoveationRuntimeActive = wetterness.IsRuntimeProcessingActive();
 		const bool screenSpaceShadowsRuntimeActive = screenSpaceShadows.IsRuntimeEnabled();
 		const bool screenSpaceGIRuntimeActive = screenSpaceGI.IsRuntimeEnabled();
 		const bool dynamicCubemapsRuntimeActive = dynamicCubemaps.loaded;
@@ -2387,9 +2381,7 @@ namespace
 			"Saves more performance, but wet detail may change more at the edge.",
 			"");
 		ImGui::EndDisabled();
-		if (wetnessEffectsRuntimeActive)
-			MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness; legacy Wetness Effects is unsupported.");
-		else if (!wetternessFeatureAvailable)
+		if (!wetterness.loaded)
 			MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness.");
 		else if (!wetternessSettingsAvailable)
 			MenuUI::AvailabilityNotice("Wetterness dynamic-detail foveation requires Wetterness to be enabled.");

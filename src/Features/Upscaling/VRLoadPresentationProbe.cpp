@@ -2401,7 +2401,7 @@ uint64_t Upscaling::BeginVRLoadPresentationProbeSubmit(
 		record.compositorCycleToken = a_compositorCycleToken;
 		record.frame = globals::state ? std::max(globals::state->frameCount, 1u) : 0u;
 		record.lastCompletedWorldFrame = globals::state ? globals::state->lastCompletedWorldRenderFrame : 0u;
-		record.loadingCloseFrame = g_vrLoadingTransitionCloseFrame.load(std::memory_order_acquire);
+		record.loadingCloseFrame = GetVRLoadingState().CloseFrame();
 		record.eyeIndex = a_eye == vr::Eye_Right ? 1u : 0u;
 		if (a_openVRAttempt &&
 			(a_eye == vr::Eye_Left || a_eye == vr::Eye_Right)) {

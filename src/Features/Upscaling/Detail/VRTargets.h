@@ -153,18 +153,11 @@ namespace UpscalingDetail
 		bool resourcesSafeForRecoverySetup = false;
 		bool generationComplete = false;
 		bool recoverySetupCompleted = false;
-		std::unique_lock<std::mutex> loadingGateLock{};
-		std::unique_lock<std::mutex> loadingSerialLock{};
-		// Clear the borrowed owner before its lock is released or destroyed.
-		std::optional<ScopedVRLoadingSerialReadOwner> loadingSerialReadOwner{};
+		std::optional<VRLoadingState::RecreationBoundary> loadingBoundary{};
 
 		void ReleaseLoadingBoundaryOwnership() noexcept
 		{
-			loadingSerialReadOwner.reset();
-			if (loadingSerialLock.owns_lock())
-				loadingSerialLock.unlock();
-			if (loadingGateLock.owns_lock())
-				loadingGateLock.unlock();
+			loadingBoundary.reset();
 		}
 	};
 

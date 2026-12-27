@@ -228,13 +228,9 @@ bool Upscaling::PromoteVRRenderScalePreMutationToNativeRecovery(
 		vrPostLoadCompositorHoldMutex);
 	VRRenderScaleProfileSnapshot supersededProfile{};
 	{
-		const std::scoped_lock exactOwnerLock(
-			g_vrLoadingMenuGateReconciliationMutex,
-			g_vrLoadingTransitionSerialMutex,
-			vrRenderScalePhysicalMutationMutex,
-			vrRenderScaleTransitionControllerMutex);
+		const auto exactOwnerLock = GetVRLoadingState().LockBoundary(vrRenderScalePhysicalMutationMutex, vrRenderScaleTransitionControllerMutex);
 		const uint64_t currentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+			GetVRLoadingState().Serial();
 		const auto& controller = vrRenderScaleTransitionController;
 		const auto& recovery = controller.postLoadRecovery;
 		const auto* transitionOwner =
@@ -383,13 +379,9 @@ bool Upscaling::PromoteVRRenderScalePreMutationToNativeRecovery(
 
 	bool exactPreMutationOwner = false;
 	{
-		const std::scoped_lock exactOwnerLock(
-			g_vrLoadingMenuGateReconciliationMutex,
-			g_vrLoadingTransitionSerialMutex,
-			vrRenderScalePhysicalMutationMutex,
-			vrRenderScaleTransitionControllerMutex);
+		const auto exactOwnerLock = GetVRLoadingState().LockBoundary(vrRenderScalePhysicalMutationMutex, vrRenderScaleTransitionControllerMutex);
 		const uint64_t currentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+			GetVRLoadingState().Serial();
 		const auto& controller = vrRenderScaleTransitionController;
 		const auto& recovery = controller.postLoadRecovery;
 		exactPreMutationOwner =
@@ -485,11 +477,11 @@ void Upscaling::ServiceVRRenderScalePreMutationNativeFallbackWatchdog(
 		return;
 	}
 	const uint64_t currentLoadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_acquire);
+		GetVRLoadingState().Serial();
 	const bool currentLoadingSerialOpen =
-		g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire);
+		GetVRLoadingState().IsOpen();
 	const uint64_t currentLoadingCloseTickMs =
-		g_vrLoadingTransitionCloseTickMs.load(std::memory_order_acquire);
+		GetVRLoadingState().CloseTickMs();
 	const uint64_t effectiveStartTickMs =
 		VRVendorRelatchPolicy::SelectPreMutationNativeFallbackStartTick({
 			.fallbackLoadingSerial = loadingSerial,
@@ -531,14 +523,7 @@ void Upscaling::ServiceVRRenderScalePreMutationNativeFallbackWatchdog(
 
 	bool releasedExpiredPresentationOwner = false;
 	{
-		const std::scoped_lock exactOwnerLock(
-			perfModeRenderTargetRecreateQueueMutex,
-			pendingVRRenderScaleRequestMutex,
-			vrPostLoadCompositorHoldMutex,
-			g_vrLoadingMenuGateReconciliationMutex,
-			g_vrLoadingTransitionSerialMutex,
-			vrRenderScalePhysicalMutationMutex,
-			vrRenderScaleTransitionControllerMutex);
+		const auto exactOwnerLock = GetVRLoadingState().LockBoundary(perfModeRenderTargetRecreateQueueMutex, pendingVRRenderScaleRequestMutex, vrPostLoadCompositorHoldMutex, vrRenderScalePhysicalMutationMutex, vrRenderScaleTransitionControllerMutex);
 		if (vrRenderScalePreMutationNativeFallbackTransitionEpoch.load(
 				std::memory_order_relaxed) != transitionEpoch) {
 			return;
@@ -563,11 +548,11 @@ void Upscaling::ServiceVRRenderScalePreMutationNativeFallbackWatchdog(
 			return;
 		}
 		const uint64_t exactCurrentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+			GetVRLoadingState().Serial();
 		const bool exactCurrentLoadingSerialOpen =
-			g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed);
+			GetVRLoadingState().IsOpen();
 		const uint64_t exactCurrentLoadingCloseTickMs =
-			g_vrLoadingTransitionCloseTickMs.load(std::memory_order_relaxed);
+			GetVRLoadingState().CloseTickMs();
 		const uint64_t exactEffectiveStartTickMs =
 			VRVendorRelatchPolicy::SelectPreMutationNativeFallbackStartTick({
 				.fallbackLoadingSerial = exactLoadingSerial,
@@ -753,12 +738,9 @@ uint64_t Upscaling::BeginVRRenderScalePostLoadRecovery()
 {
 	const uint32_t frame =
 		globals::state ? std::max(globals::state->frameCount, 1u) : 1u;
-	const std::scoped_lock ownerLock(
-		perfModeRenderTargetRecreateQueueMutex,
-		g_vrLoadingMenuGateReconciliationMutex,
-		g_vrLoadingTransitionSerialMutex);
+	const auto ownerLock = GetVRLoadingState().LockBoundary(perfModeRenderTargetRecreateQueueMutex);
 	const uint64_t currentLoadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+		GetVRLoadingState().Serial();
 	const std::scoped_lock physicalLock(
 		vrRenderScalePhysicalMutationMutex);
 	const std::scoped_lock controllerLock(
@@ -780,17 +762,13 @@ void Upscaling::PrepareVRRenderScalePostLoadRecovery(uint64_t a_recoveryEpoch)
 
 	// Keep load ownership through cleanup; nested readiness queries borrow
 	// only this thread's held serial lock without weakening menu-edge exclusion.
-	std::unique_lock queueLock(perfModeRenderTargetRecreateQueueMutex, std::defer_lock);
-	std::unique_lock loadingGateLock(g_vrLoadingMenuGateReconciliationMutex, std::defer_lock);
-	std::unique_lock loadingSerialLock(g_vrLoadingTransitionSerialMutex, std::defer_lock);
-	std::lock(queueLock, loadingGateLock, loadingSerialLock);
-	const ScopedVRLoadingSerialReadOwner loadingSerialReadOwner(loadingSerialLock);
-	if (g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
+	const auto loadingOwner = GetVRLoadingState().LockBoundary(perfModeRenderTargetRecreateQueueMutex);
+	if (GetVRLoadingState().IsOpen() ||
 		IsLoadingMenuContextActive()) {
 		return;
 	}
 	const uint64_t currentLoadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+		GetVRLoadingState().Serial();
 
 	bool active = false;
 	bool cleanupArmed = false;
@@ -879,17 +857,13 @@ bool Upscaling::CanAdmitVRRenderScalePostLoadRecoveryRelatch(
 	VRRenderScalePostLoadRecoverySnapshot recoverySnapshot{};
 	VRRenderScaleMemorySnapshot memorySnapshot{};
 	{
-		const std::scoped_lock ownerLock(
-			perfModeRenderTargetRecreateQueueMutex,
-			g_vrLoadingMenuGateReconciliationMutex,
-			g_vrLoadingTransitionSerialMutex,
-			vrRenderScalePhysicalMutationMutex);
-		if (g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
+		const auto ownerLock = GetVRLoadingState().LockBoundary(perfModeRenderTargetRecreateQueueMutex, vrRenderScalePhysicalMutationMutex);
+		if (GetVRLoadingState().IsOpen() ||
 			IsLoadingMenuContextActive()) {
 			return false;
 		}
 		const uint64_t currentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+			GetVRLoadingState().Serial();
 		std::scoped_lock controllerLock(
 			vrRenderScaleTransitionControllerMutex);
 		auto& recovery = vrRenderScaleTransitionController.postLoadRecovery;
@@ -1059,16 +1033,13 @@ void Upscaling::DeferVRRenderScalePostLoadRecoveryUntilStable(
 	auto recoveryEpochUsable = [&](uint64_t a_epoch) {
 		if (a_epoch == 0)
 			return false;
-		const std::scoped_lock ownerLock(
-			perfModeRenderTargetRecreateQueueMutex,
-			g_vrLoadingMenuGateReconciliationMutex,
-			g_vrLoadingTransitionSerialMutex);
-		if (g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
+		const auto ownerLock = GetVRLoadingState().LockBoundary(perfModeRenderTargetRecreateQueueMutex);
+		if (GetVRLoadingState().IsOpen() ||
 			IsLoadingMenuContextActive()) {
 			return false;
 		}
 		const uint64_t currentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+			GetVRLoadingState().Serial();
 		std::scoped_lock controllerLock(
 			vrRenderScaleTransitionControllerMutex);
 		const auto& recovery = vrRenderScaleTransitionController.postLoadRecovery;
@@ -1082,16 +1053,13 @@ void Upscaling::DeferVRRenderScalePostLoadRecoveryUntilStable(
 		recoveryEpoch = BeginVRRenderScalePostLoadRecovery();
 
 	{
-		const std::scoped_lock ownerLock(
-			perfModeRenderTargetRecreateQueueMutex,
-			g_vrLoadingMenuGateReconciliationMutex,
-			g_vrLoadingTransitionSerialMutex);
-		if (g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
+		const auto ownerLock = GetVRLoadingState().LockBoundary(perfModeRenderTargetRecreateQueueMutex);
+		if (GetVRLoadingState().IsOpen() ||
 			IsLoadingMenuContextActive()) {
 			return;
 		}
 		const uint64_t currentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+			GetVRLoadingState().Serial();
 		std::scoped_lock controllerLock(
 			vrRenderScaleTransitionControllerMutex);
 		auto& recovery = vrRenderScaleTransitionController.postLoadRecovery;
@@ -1123,9 +1091,7 @@ void Upscaling::AbandonDeferredVRRenderScalePostLoadRecovery(
 	uint64_t abandonedRecoveryEpoch = 0;
 	uint64_t abandonedTransitionEpoch = 0;
 	{
-		const std::scoped_lock loadingOwnerLock(
-			g_vrLoadingMenuGateReconciliationMutex,
-			g_vrLoadingTransitionSerialMutex);
+		const auto loadingOwnerLock = GetVRLoadingState().LockBoundary();
 		const std::scoped_lock physicalLock(
 			vrRenderScalePhysicalMutationMutex);
 		const std::scoped_lock controllerLock(
@@ -1224,14 +1190,14 @@ void Upscaling::ServiceDeferredVRRenderScalePostLoadRecovery()
 	}
 
 	const bool loadingMenuOwnsMutation =
-		g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire) ||
+		GetVRLoadingState().IsOpen() ||
 		IsLoadingMenuContextActive() ||
 		IsLoadingMenuPhysicallyOpen();
 	if (loadingMenuOwnsMutation)
 		return;
 
 	const uint64_t loadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_acquire);
+		GetVRLoadingState().Serial();
 	if (loadingSerial != recovery.loadingSerial) {
 		AbandonDeferredVRRenderScalePostLoadRecovery(
 			recovery.recoveryEpoch,
@@ -1277,12 +1243,9 @@ void Upscaling::CompleteVRRenderScalePostLoadRecovery(uint64_t a_recoveryEpoch, 
 {
 	if (a_recoveryEpoch == 0)
 		return;
-	const std::scoped_lock ownerLock(
-		perfModeRenderTargetRecreateQueueMutex,
-		g_vrLoadingMenuGateReconciliationMutex,
-		g_vrLoadingTransitionSerialMutex);
+	const auto ownerLock = GetVRLoadingState().LockBoundary(perfModeRenderTargetRecreateQueueMutex);
 	const uint64_t currentLoadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+		GetVRLoadingState().Serial();
 	const uint64_t globalRecoveryEpoch =
 		pendingPostLoadRuntimeResetEpoch.load(std::memory_order_acquire);
 	if (postLoadRuntimeResetPending.load(std::memory_order_acquire) &&
@@ -1687,11 +1650,9 @@ bool Upscaling::TransferVRRenderScalePostMutationOwner(
 		a_expectedRecoveryEpoch == 0)
 		return false;
 
-	const std::scoped_lock loadingOwnerLock(
-		g_vrLoadingMenuGateReconciliationMutex,
-		g_vrLoadingTransitionSerialMutex);
+	const auto loadingOwnerLock = GetVRLoadingState().LockBoundary();
 	const uint64_t currentLoadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+		GetVRLoadingState().Serial();
 	const std::scoped_lock physicalLock(
 		vrRenderScalePhysicalMutationMutex);
 	const uint64_t physicalMutationEpoch =
@@ -1815,9 +1776,7 @@ bool Upscaling::TryClaimVRRenderScalePostMutationEmergencyAttempt(
 		a_expectedRecoveryEpoch == 0)
 		return false;
 
-	const std::scoped_lock loadingOwnerLock(
-		g_vrLoadingMenuGateReconciliationMutex,
-		g_vrLoadingTransitionSerialMutex);
+	const auto loadingOwnerLock = GetVRLoadingState().LockBoundary();
 	const std::scoped_lock physicalLock(
 		vrRenderScalePhysicalMutationMutex);
 	const uint64_t physicalMutationEpoch =
@@ -1833,7 +1792,7 @@ bool Upscaling::TryClaimVRRenderScalePostMutationEmergencyAttempt(
 		return false;
 	}
 	const uint64_t currentLoadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
+		GetVRLoadingState().Serial();
 	const std::scoped_lock controllerLock(
 		vrRenderScaleTransitionControllerMutex);
 	const auto& recovery =
@@ -1965,7 +1924,7 @@ void Upscaling::LogVRRenderScalePresentationStall(
 		GetVRRenderScaleTransitionStateName(transition.state), transition.targetEpoch,
 		applied.transitionEpoch, applied.contractGeneration, magic_enum::enum_name(boot.method), boot.generation,
 		recovery.recoveryEpoch, recovery.transitionEpoch, recovery.loadingSerial,
-		g_vrLoadingTransitionSerial.load(std::memory_order_acquire), IsVRPostLoadCompositorHoldActive(),
+		GetVRLoadingState().Serial(), IsVRPostLoadCompositorHoldActive(),
 		pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire),
 		pendingPerfModeRenderTargetRecreateEpoch.load(std::memory_order_acquire),
 		pendingPerfModeRenderTargetRecreateRecoveryEpoch.load(std::memory_order_acquire),
@@ -1985,7 +1944,7 @@ void Upscaling::LogVRRenderScalePresentationStall(
 		"[VRRenderScale][PresentationRecovery] blockers owner={} frame={} worldFrame={} completedFrame={} loadOpen={} loadingMenu={} engineBusy={} worldReady={} safeMode={} graceEnd={} workGate={} relatchFrame={} relatchSettle={} inProgress={} pendingSettings={} lifecycleDeferred={} exactContract={} resourcesReady={} physicalConverged={} drainEpoch={} holdEpoch={} holdLoad={} stereoFrames={} eyeMask={}",
 		a_epoch, state ? state->frameCount : 0u, state ? state->lastWorldRenderFrame : 0u,
 		state ? state->lastCompletedWorldRenderFrame : 0u,
-		g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire),
+		GetVRLoadingState().IsOpen(),
 		IsLoadingMenuContextActive(), state && state->IsEngineSaveLoadActivityActive(),
 		HasCompletedVRWorldFrameAfterLatestLoad(state), state && state->IsSaveLoadSafeModeActive(),
 		state ? state->saveLoadSafeModeEndFrame.load(std::memory_order_acquire) : 0u,
@@ -2006,15 +1965,12 @@ void Upscaling::LogVRRenderScalePresentationStall(
 
 bool Upscaling::TryResumeVRRenderScalePresentationLocked(uint64_t a_epoch)
 {
-	std::unique_lock loadingGateLock(g_vrLoadingMenuGateReconciliationMutex, std::defer_lock);
-	std::unique_lock loadingSerialLock(g_vrLoadingTransitionSerialMutex, std::defer_lock);
-	std::lock(loadingGateLock, loadingSerialLock);
-	const ScopedVRLoadingSerialReadOwner loadingSerialReadOwner(loadingSerialLock);
+	const auto loadingOwner = GetVRLoadingState().LockBoundary();
 	const auto transition = GetVRRenderScaleTransitionSnapshot();
 	const auto& applied = transition.applied;
 	const auto boot = perfMode.GetBootSnapshot();
 	auto* state = globals::state;
-	if (!state || g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire) ||
+	if (!state || GetVRLoadingState().IsOpen() ||
 		IsLoadingMenuContextActive() || state->IsEngineSaveLoadActivityActive() ||
 		state->pendingPostLoadRuntimeReset ||
 		!HasCompletedVRWorldFrameAfterLatestLoad(state) ||
@@ -2116,7 +2072,7 @@ void Upscaling::ServiceVRRenderScalePresentationRecovery(
 		return;
 	}
 	const auto* state = globals::state;
-	if (!state || g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire) ||
+	if (!state || GetVRLoadingState().IsOpen() ||
 		IsLoadingMenuContextActive() || state->IsEngineSaveLoadActivityActive() ||
 		!HasCompletedVRWorldFrameAfterLatestLoad(state) ||
 		state->lastWorldRenderFrame != state->frameCount ||
@@ -2450,7 +2406,7 @@ void Upscaling::ServiceDeferredVRRenderScaleRequestAfterPhysicalRecovery()
 		                          std::max(globals::state->frameCount, 1u) :
 		                          replay->queuedFrame;
 		const uint64_t currentLoadingSerial =
-			g_vrLoadingTransitionSerial.load(std::memory_order_acquire);
+			GetVRLoadingState().Serial();
 		if (replay->stabilizerDoorHandoffSerial == 0 ||
 			replay->stabilizerDoorHandoffSerial != currentLoadingSerial) {
 			replay->stabilizerDoorHandoff = false;

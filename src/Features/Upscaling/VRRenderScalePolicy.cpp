@@ -1450,10 +1450,10 @@ Upscaling::UpscalingTransitionApplyResult Upscaling::ApplyCSMenuUpscalingTransit
 				0;
 		if (transitionCoverLoadingSerial == 0 &&
 			a_origin != VRUpscalingTransitionOrigin::CSMenu &&
-			(g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire) ||
+			(GetVRLoadingState().IsOpen() ||
 				IsLoadingTransitionTailActive(globals::state))) {
 			transitionCoverLoadingSerial =
-				g_vrLoadingTransitionSerial.load(std::memory_order_acquire);
+				GetVRLoadingState().Serial();
 		}
 		if (transitionCoverLoadingSerial != 0) {
 			ArmVRRenderTransitionCompositorCover(

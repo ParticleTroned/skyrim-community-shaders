@@ -603,19 +603,20 @@ Upscaling::VRVendorWorkGateSnapshot Upscaling::GetVRVendorWorkGateSnapshot(
 		pendingVRFpsStabilizerSyncFrame.load(std::memory_order_acquire) != 0 ||
 		HasUnresolvedVRFpsStabilizerSyncForCurrentLoad(*this);
 	snapshot.loadingTransitionSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_acquire);
+		GetVRLoadingState().Serial();
 	snapshot.loadingTransitionSerialOpen =
-		g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire);
+		GetVRLoadingState().IsOpen();
 	snapshot.loadingTransitionCloseFrame =
-		g_vrLoadingTransitionCloseFrame.load(std::memory_order_acquire);
+		GetVRLoadingState().CloseFrame();
+	const auto loadingDestination = GetVRLoadingState().ReadDestination();
 	snapshot.loadingTransitionSourceCellFormID =
-		g_vrLoadingTransitionSourceCellFormID.load(std::memory_order_acquire);
+		loadingDestination.sourceCell;
 	snapshot.loadingTransitionDestinationCellFormID =
-		g_vrLoadingTransitionDestinationCellFormID.load(std::memory_order_acquire);
+		loadingDestination.destinationCell;
 	snapshot.loadingTransitionDestinationObservationWorldFrame =
-		g_vrLoadingTransitionDestinationObservationWorldFrame.load(std::memory_order_acquire);
+		loadingDestination.observationWorldFrame;
 	snapshot.lastResolvedWorldCellFormID =
-		g_vrLastResolvedWorldCellFormID.load(std::memory_order_acquire);
+		loadingDestination.lastResolvedCell;
 	snapshot.currentPlayerCellFormID = GetVRPlayerCellFormID();
 	snapshot.stabilizerPendingSyncFrame =
 		pendingVRFpsStabilizerSyncFrame.load(std::memory_order_acquire);
@@ -2227,12 +2228,9 @@ bool Upscaling::TryRetainFSRForCompletedSaveLoad(
 		return false;
 	}
 
-	std::unique_lock loadingGateLock(g_vrLoadingMenuGateReconciliationMutex, std::defer_lock);
-	std::unique_lock loadingSerialLock(g_vrLoadingTransitionSerialMutex, std::defer_lock);
-	std::lock(loadingGateLock, loadingSerialLock);
-	const ScopedVRLoadingSerialReadOwner loadingSerialReadOwner(loadingSerialLock);
-	const auto loadSerial = g_vrLoadingTransitionSerial.load(std::memory_order_relaxed);
-	const auto closeFrame = g_vrLoadingTransitionCloseFrame.load(std::memory_order_relaxed);
+	const auto loadingOwner = GetVRLoadingState().LockBoundary();
+	const auto loadSerial = GetVRLoadingState().Serial();
+	const auto closeFrame = GetVRLoadingState().CloseFrame();
 	const auto transition = GetVRRenderScaleTransitionSnapshot();
 	const auto& recovery = transition.postLoadRecovery;
 	const auto holdState = static_cast<VRPostLoadCompositorHoldState>(
@@ -2245,7 +2243,7 @@ bool Upscaling::TryRetainFSRForCompletedSaveLoad(
 			.recoveryStartFrame = recovery.startFrame,
 			.completedWorldFrame = state->lastCompletedWorldRenderFrame,
 			.currentFrame = state->frameCount,
-			.loadingOpen = g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
+			.loadingOpen = GetVRLoadingState().IsOpen() ||
 	                       IsLoadingMenuContextActive(),
 			.inGameLoadHold = (holdState == VRPostLoadCompositorHoldState::Armed ||
 								  holdState == VRPostLoadCompositorHoldState::Holding) &&
@@ -2279,10 +2277,10 @@ bool Upscaling::TryRetainFSRForCompletedSaveLoad(
 	// release and requires fresh, exact stereo outputs. Keep the game-entry
 	// lifecycle work gate while the save/load mutation grace remains active.
 	RequestHistoryReset();
-	g_vrDeferredPostLoadFSRReset = {};
 	postLoadRuntimeResetPending.store(false, std::memory_order_release);
-	g_vrRetainedPostLoadPresentationSerial.store(loadSerial, std::memory_order_relaxed);
-	g_vrRetainedPostLoadPresentationCloseFrame.store(closeFrame, std::memory_order_release);
+	// Lock-free tail queries may proceed as soon as the retained close is published.
+	if (!GetVRLoadingState().RetainPresentation(loadingOwner, { loadSerial, closeFrame }))
+		return false;
 	logger::info(
 		"[VRRenderScale][PostLoad] Retained FSR provider after save load serial={} recoveryEpoch={} generation={} worldFrame={} frame={}",
 		loadSerial, a_recoveryEpoch, boot.generation, state->lastCompletedWorldRenderFrame, state->frameCount);
@@ -2313,13 +2311,9 @@ bool Upscaling::ApplyPendingPostLoadRuntimeReset(UpscaleMethod a_upscaleMethod)
 	if (IsSaveLoadMutationContextActive(state) && !CanActivateVRRenderScaleDuringStartupGrace())
 		return true;
 
-	const auto deferredClose = std::exchange(g_vrDeferredPostLoadFSRReset, {});
-	if (deferredClose.serial != 0) {
-		const std::scoped_lock serialLock(g_vrLoadingTransitionSerialMutex);
-		if (deferredClose.Matches(
-				g_vrLoadingTransitionSerial.load(std::memory_order_relaxed),
-				g_vrLoadingTransitionCloseFrame.load(std::memory_order_relaxed),
-				g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed))) {
+	if (GetVRLoadingState().HasDeferredFSRReset()) {
+		const auto serialLock = GetVRLoadingState().LockSerial();
+		if (GetVRLoadingState().ConsumeDeferredFSRReset(serialLock)) {
 			QueueVendorRuntimeResetAfterLoadingMenu(*this);
 		}
 	}

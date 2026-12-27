@@ -1368,18 +1368,16 @@ bool Upscaling::ArmVRPostLoadCompositorHold(
 		return false;
 	}
 
-	std::unique_lock serialLock(
-		g_vrLoadingTransitionSerialMutex,
-		std::defer_lock);
+	auto serialLock = GetVRLoadingState().DeferSerialLock();
 	bool loadingSerialOpen = false;
 	if (a_loadingSerial != 0) {
 		serialLock.lock();
-		if (g_vrLoadingTransitionSerial.load(std::memory_order_relaxed) !=
+		if (GetVRLoadingState().Serial() !=
 			a_loadingSerial) {
 			return false;
 		}
 		loadingSerialOpen =
-			g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed);
+			GetVRLoadingState().IsOpen();
 		if (a_route == VRPostLoadCompositorHoldRoute::RenderTransition &&
 			!loadingSerialOpen &&
 			!IsLoadingTransitionTailActive(globals::state)) {
@@ -1429,7 +1427,7 @@ bool Upscaling::ArmVRPostLoadCompositorHold(
 			true,
 			std::memory_order_release);
 		uint64_t startTickMs =
-			g_vrLoadingTransitionCloseTickMs.load(std::memory_order_acquire);
+			GetVRLoadingState().CloseTickMs();
 		if (startTickMs == 0)
 			startTickMs = ::GetTickCount64();
 		vrPostLoadCompositorHoldStartTickMs.store(
@@ -1454,9 +1452,9 @@ void Upscaling::ArmVRRenderTransitionCompositorCover(
 	}
 
 	const uint64_t currentLoadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_acquire);
+		GetVRLoadingState().Serial();
 	const bool serialOpen =
-		g_vrLoadingTransitionSerialOpen.load(std::memory_order_acquire);
+		GetVRLoadingState().IsOpen();
 	const bool transitionTailActive =
 		IsLoadingTransitionTailActive(globals::state);
 	const bool presentationCoverActive = IsVRPostLoadCompositorHoldActive();
@@ -1505,10 +1503,10 @@ void Upscaling::NotifyVRPostLoadCompositorLoadingMenuOpened(
 		return;
 
 	const std::scoped_lock holdLock(vrPostLoadCompositorHoldMutex);
-	const std::scoped_lock serialLock(g_vrLoadingTransitionSerialMutex);
-	if (g_vrLoadingTransitionSerial.load(std::memory_order_relaxed) !=
+	const auto serialLock = GetVRLoadingState().LockSerial();
+	if (GetVRLoadingState().Serial() !=
 			a_loadingSerial ||
-		!g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed)) {
+		!GetVRLoadingState().IsOpen()) {
 		return;
 	}
 	if (!vrInitialLoadPresentationProtectionActive.load(std::memory_order_acquire) ||
@@ -1530,11 +1528,11 @@ void Upscaling::NotifyVRPostLoadCompositorLoadingMenuClosed(
 	uint64_t a_loadingSerial, std::optional<uint32_t> a_closeFrame)
 {
 	const std::scoped_lock holdLock(vrPostLoadCompositorHoldMutex);
-	const std::scoped_lock serialLock(g_vrLoadingTransitionSerialMutex);
-	if (g_vrLoadingTransitionSerial.load(std::memory_order_relaxed) !=
+	const auto serialLock = GetVRLoadingState().LockSerial();
+	if (GetVRLoadingState().Serial() !=
 			a_loadingSerial ||
-		g_vrLoadingTransitionSerialOpen.load(std::memory_order_relaxed) ||
-		(a_closeFrame && *a_closeFrame != g_vrLoadingTransitionCloseFrame.load(std::memory_order_relaxed))) {
+		GetVRLoadingState().IsOpen() ||
+		(a_closeFrame && *a_closeFrame != GetVRLoadingState().CloseFrame())) {
 		return;
 	}
 	const uint64_t ownedLoadingSerial =
@@ -1637,7 +1635,7 @@ bool Upscaling::ShouldFreezeVRLoadingFadeInLocked()
 	const uint64_t currentHoldLoadingSerial =
 		vrPostLoadCompositorHoldLoadingSerial.load(std::memory_order_acquire);
 	const uint64_t currentLoadingSerial =
-		g_vrLoadingTransitionSerial.load(std::memory_order_acquire);
+		GetVRLoadingState().Serial();
 	const auto holdState = static_cast<VRPostLoadCompositorHoldState>(
 		vrPostLoadCompositorHoldState.load(std::memory_order_acquire));
 	const bool keepFrozen =

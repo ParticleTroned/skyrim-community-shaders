@@ -20,6 +20,7 @@ function(read_upscaling_sources output)
         "${root}/VRCompositor.cpp"
         "${root}/VRLoadPresentationProbe.cpp"
         "${root}/VRMenuPresentation.cpp"
+        "${root}/VRMenuTrace.cpp"
         "${root}/VRPresentation.cpp"
         "${root}/VRPresentationProof.cpp"
         "${root}/VRRenderScaleContractChecks.cpp"

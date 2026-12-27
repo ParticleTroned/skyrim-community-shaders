@@ -16,6 +16,7 @@ add_custom_command(
     DEPENDS
         src/Utils/MenuLookup.h
         src/Features/Upscaling/VRMenuPresentation.cpp
+        src/Features/Upscaling/VRMenuNames.h
         tests/extract_source_region.cmake
         tests/extract_menu_lookup.cmake
     VERBATIM

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Features/Upscaling.h"
+#include "Features/Upscaling/Detail/VRMenuTrace.h"
 #include "State.h"
 #include "Utils/ComIdentity.h"
 #include <cstdint>
@@ -40,10 +41,6 @@ namespace UpscalingDetail
 	void RefreshVRMenuBridgeTraceState(const State* a_state);
 
 	bool IsGameMenuContextActive();
-
-	bool IsVRMenuPresentationTraceActive();
-
-	void ServiceVRMenuPresentationTraceRaceSexPreRoll();
 }
 
 bool TryInstallVRMenuBridgeHigherCallHook();

@@ -9,6 +9,9 @@
 #include "Features/Upscaling/Detail/Texture.h"
 #include "Features/Upscaling/Detail/VRLoading.h"
 #include "Features/Upscaling/Detail/VRMenu.h"
+#include "Features/Upscaling/Detail/VRMenuTrace.h"
+#include "Features/Upscaling/Detail/VRMenuComposition.h"
+#include "Features/Upscaling/VRMenuNames.h"
 #include "Features/Upscaling/Detail/VRPolicy.h"
 #include "Features/Upscaling/Detail/VRRelatch.h"
 #include "Features/Upscaling/Detail/VRStabilizer.h"
@@ -231,31 +234,9 @@ namespace UpscalingDetail
 		candidate.firstClosedWorldFrameRecorded = false;
 	}
 
-	constexpr uint32_t kVRMenuBridgeHigherCallsiteRva = 0x1349742u;
-	constexpr std::array<uint8_t, 5> kVRMenuBridgeHigherCallExpectedBytes{
-		0xE8, 0xC9, 0x03, 0x00, 0x00
-	};
-	constexpr uint8_t kVRMenuBridgeHigherExpectedFlag = 0u;
-	constexpr uint32_t kVRMenuBridgeHigherExpectedMode = 0u;
-	constexpr uint8_t kVRMainLoadingMenuBridgeHigherExpectedFlag = 1u;
-	constexpr uint32_t kVRMainLoadingMenuBridgeHigherExpectedMode = 516u;
-	constexpr uint32_t kVRMenuBridgeDirectDrawCallsiteRva = 0xDBDDF3u;
-	constexpr uint32_t kVRMenuBridgeDirectDrawCallerRva = 0xDBDDF9u;
-	constexpr std::array<uint8_t, 6> kVRMenuBridgeDirectDrawExpectedBytes{
-		0xFF, 0x90, 0xA0, 0x00, 0x00, 0x00
-	};
 	constexpr uint32_t kVRCellTransitionTailFrames = 4;
 	constexpr uint32_t kVRCellTransitionPresentationTailFrames = kVRCellTransitionTailFrames;
 	constexpr uint32_t kVRFpsStabilizerIdentitySyncFallbackFrames = 30;
-	struct VRMenuBridgeHigherCallContext
-	{
-		bool active = false;
-	};
-	thread_local VRMenuBridgeHigherCallContext g_vrMenuBridgeHigherCallContext;
-	thread_local uint32_t g_vrMenuBridgeDirectDrawDepth = 0;
-	std::atomic_bool g_vrMenuBridgeHigherCallHookInstalled{ false };
-	std::atomic_bool g_vrMenuBridgeDirectDrawHookInstalled{ false };
-
 	struct VRMenuSemanticEpochContext
 	{
 		uint64_t epochId = 0;
@@ -295,205 +276,6 @@ namespace UpscalingDetail
 		return false;
 	}
 
-	// Keep the retained-record counter bounded without dropping required evidence.
-	// Keep this disabled for performance captures: once installed, the high-frequency
-	// D3D detours retain call overhead even when the runtime diagnostic state is idle.
-	// Enable only for dedicated menu-presentation forensic builds, then rebuild and restart.
-	constexpr bool kEnableVRMenuPresentationTraceDiagnostics = false;
-	constexpr uint32_t kVRMenuPresentationTraceMaxRecordsPerSession = 300000u;
-	constexpr uint32_t kVRMenuPresentationTraceMaxAccumulatorDepth = 16u;
-	constexpr uint32_t kVRMenuPresentationTraceMaxObservedDrawContexts = 8u;
-	constexpr std::size_t kVRMenuPresentationTraceD3DHookBankCount = 8u;
-	constexpr std::size_t kVRMenuPresentationTraceD3DHookMethodCount = 22u;
-	constexpr uint32_t kVRMenuPresentationTraceRaceSexPreRollFrames = 180u;
-	constexpr uint32_t kVRMenuPresentationTraceUnknownRenderMode = std::numeric_limits<uint32_t>::max();
-	struct VRMenuPresentationTraceAccumulatorContext
-	{
-		uint64_t epochId = 0;
-		uint64_t parentEpochId = 0;
-		std::uintptr_t accumulatorIdentity = 0;
-		uint32_t session = 0;
-		uint32_t frame = 0;
-		uint32_t menuMask = 0;
-		uint32_t renderMode = kVRMenuPresentationTraceUnknownRenderMode;
-		uint32_t firstPass = 0;
-		uint32_t lastPass = 0;
-		uint32_t renderFlags = 0;
-		int groupIndex = 0;
-		uint32_t totalDraws = 0;
-		uint32_t compositionSourceDraws = 0;
-		uint32_t menuOutputDraws = 0;
-		uint32_t directBridgeDraws = 0;
-		uint32_t directBridgeDrawsIssued = 0;
-		uint32_t directBridgeDrawsSuppressed = 0;
-		uint32_t genericDirectBridgeDraws = 0;
-		uint32_t higherCallEntries = 0;
-		uint32_t bridgeDecisions = 0;
-		uint32_t internalReplayDraws = 0;
-		uint32_t unrelatedDraws = 0;
-		uint32_t mapDetailedDraws = 0;
-		uint32_t mapDetailedUnrelatedDraws = 0;
-		uint32_t unrelatedBeforeFirstBridge = 0;
-		uint32_t unrelatedBetweenBridges = 0;
-		uint32_t unrelatedSinceLastBridge = 0;
-		uint32_t destinationProjectedMenu = 0;
-		uint32_t destinationHUDMenu = 0;
-		uint32_t destinationMenuBG = 0;
-		uint32_t destinationVRFramebuffer = 0;
-		uint32_t destinationOtherRegistered = 0;
-		uint32_t destinationUnregistered = 0;
-		std::array<std::uintptr_t, kVRMenuPresentationTraceMaxObservedDrawContexts> drawContextIdentities{};
-		std::array<std::uintptr_t, kVRMenuPresentationTraceMaxObservedDrawContexts> drawVtableIdentities{};
-		uint32_t drawContextCount = 0;
-		bool relevant = false;
-		bool higherScopeAtBegin = false;
-		bool directScopeAtBegin = false;
-		bool d3dHooksInstalledAtBegin = false;
-		bool primaryContextCoveredAtBegin = false;
-		bool drawContextOverflow = false;
-		bool drawHookCoverageChanged = false;
-		bool drawHookCoverageFailed = false;
-	};
-	struct VRMenuPresentationTraceHigherCallContext
-	{
-		bool active = false;
-		bool valuesReadable = false;
-		std::uintptr_t wrapperIdentity = 0;
-		std::uintptr_t subjectIdentity = 0;
-		uint8_t flag = 0;
-		uint8_t selector = 0;
-		uint32_t mode = 0;
-	};
-	struct VRMenuPresentationTraceCounters
-	{
-		std::atomic_uint32_t menuOpens{ 0 };
-		std::atomic_uint32_t menuCloses{ 0 };
-		std::atomic_uint32_t drawInterfaceBegins{ 0 };
-		std::atomic_uint32_t drawInterfaceEnds{ 0 };
-		std::atomic_uint32_t compositionDraws{ 0 };
-		std::atomic_uint32_t projectedMenuInputs{ 0 };
-		std::atomic_uint32_t hudMenuInputs{ 0 };
-		std::atomic_uint32_t destinationVRFramebuffer{ 0 };
-		std::atomic_uint32_t destinationMenuBG{ 0 };
-		std::atomic_uint32_t destinationOtherRegistered{ 0 };
-		std::atomic_uint32_t destinationUnregistered{ 0 };
-		std::atomic_uint32_t drawsWithHigherCall{ 0 };
-		std::atomic_uint32_t drawsWithoutHigherCall{ 0 };
-		std::atomic_uint32_t compositionRenderMode24{ 0 };
-		std::atomic_uint32_t compositionRenderModeOther{ 0 };
-		std::atomic_uint32_t compositionRenderModeUnknown{ 0 };
-		std::atomic_uint32_t accumulatorStackOverflows{ 0 };
-		std::atomic_uint32_t accumulatorEpochs{ 0 };
-		std::atomic_uint32_t accumulatorMode24Epochs{ 0 };
-		std::atomic_uint32_t accumulatorRelevantEpochs{ 0 };
-		std::atomic_uint32_t accumulatorDraws{ 0 };
-		std::atomic_uint32_t accumulatorUnrelatedDraws{ 0 };
-		std::atomic_uint32_t accumulatorAuthoritativeUnrelatedDraws{ 0 };
-		std::atomic_uint32_t accumulatorHigherCallEntries{ 0 };
-		std::atomic_uint32_t accumulatorDirectBridgeDraws{ 0 };
-		std::atomic_uint32_t accumulatorDirectBridgeDrawsIssued{ 0 };
-		std::atomic_uint32_t accumulatorDirectBridgeDrawsSuppressed{ 0 };
-		std::atomic_uint32_t accumulatorGenericDirectBridgeDraws{ 0 };
-		std::atomic_uint32_t accumulatorBridgeDecisions{ 0 };
-		std::atomic_uint32_t accumulatorAuthoritativeEpochs{ 0 };
-		std::atomic_uint32_t accumulatorUncalibratedEpochs{ 0 };
-		std::atomic_uint32_t mapDetailedDraws{ 0 };
-		std::atomic_uint32_t mapDetailedDrawsInsideAccumulator{ 0 };
-		std::atomic_uint32_t mapDetailedDrawsOutsideAccumulator{ 0 };
-		std::atomic_uint32_t mapDetailedUnrelatedDraws{ 0 };
-		std::atomic_uint32_t mapResourceOperations{ 0 };
-		std::atomic_uint32_t compositionDepthBound{ 0 };
-		std::atomic_uint32_t compositionDepthEnabled{ 0 };
-		std::atomic_uint32_t compositionDepthDisabled{ 0 };
-		std::atomic_uint32_t compositionRenderScaleActive{ 0 };
-		std::atomic_uint32_t compositionRenderScaleInactive{ 0 };
-		std::atomic_uint32_t compositionPresentationUpscalingActive{ 0 };
-		std::atomic_uint32_t compositionPresentationUpscalingInactive{ 0 };
-		std::atomic_uint32_t producerPasses{ 0 };
-		std::atomic_uint32_t producerResources{ 0 };
-		std::atomic_uint32_t producerDraws{ 0 };
-		std::atomic_uint32_t producerColorClearThenDraw{ 0 };
-		std::atomic_uint32_t producerFullReplaceThenDraw{ 0 };
-		std::atomic_uint32_t producerIncrementalCandidates{ 0 };
-		std::atomic_uint32_t producerWithoutObservedReset{ 0 };
-		std::atomic_uint32_t producerOperationsOnly{ 0 };
-		std::atomic_uint32_t producerDroppedResources{ 0 };
-		std::atomic_uint32_t globalOutputPasses{ 0 };
-		std::atomic_uint32_t globalOutputResources{ 0 };
-		std::atomic_uint32_t globalOutputDraws{ 0 };
-		std::atomic_uint32_t globalOutputInsideDrawInterface{ 0 };
-		std::atomic_uint32_t globalOutputOutsideDrawInterface{ 0 };
-		std::atomic_uint32_t globalOutputColorClearThenDraw{ 0 };
-		std::atomic_uint32_t globalOutputFullReplaceThenDraw{ 0 };
-		std::atomic_uint32_t globalOutputIncrementalCandidates{ 0 };
-		std::atomic_uint32_t globalOutputWithoutObservedReset{ 0 };
-		std::atomic_uint32_t globalOutputOperationsOnly{ 0 };
-		std::atomic_uint32_t globalOutputDroppedResources{ 0 };
-		std::atomic_uint32_t resourceOperations{ 0 };
-		std::atomic_uint32_t generationConsumptions{ 0 };
-		std::atomic_uint32_t generationCompleteConsumptions{ 0 };
-		std::atomic_uint32_t generationIncompleteConsumptions{ 0 };
-		std::atomic_uint32_t generationUnobservedConsumptions{ 0 };
-		std::atomic_uint32_t bridgeDecisionRecords{ 0 };
-		std::atomic_uint32_t bridgeCandidatesAccepted{ 0 };
-		std::atomic_uint32_t bridgeCandidatesRejected{ 0 };
-		std::atomic_uint32_t bridgeCaptureAttempts{ 0 };
-		std::atomic_uint32_t bridgeDrawsSuppressed{ 0 };
-		std::atomic_uint32_t bridgeDrawsKept{ 0 };
-		std::atomic_uint32_t finalCompositeAttempts{ 0 };
-		std::atomic_uint32_t finalCompositeApplied{ 0 };
-		std::atomic_uint32_t finalCompositeRejected{ 0 };
-		std::atomic_uint32_t openVRSubmits{ 0 };
-		std::atomic_uint32_t openVRSubmitSuccesses{ 0 };
-		std::atomic_uint32_t openVRSubmitFailures{ 0 };
-	};
-	std::atomic_uint32_t g_vrMenuPresentationTraceSession{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceSequence{ 0 };
-	std::atomic_uint32_t g_vrMenuPresentationTraceRecordsThisSession{ 0 };
-	std::atomic_bool g_vrMenuPresentationTraceSessionCapLogged{ false };
-	std::atomic_bool g_vrMenuPresentationTraceFaulted{ false };
-	std::atomic_bool g_vrMenuPresentationTraceFaultLogged{ false };
-	std::atomic_bool g_vrMenuPresentationTraceDiagnosticsEnabled{ false };
-	std::atomic_bool g_vrMenuPresentationTraceD3DHooksInstalled{ false };
-	std::atomic_uint32_t g_vrMenuPresentationTraceD3DHookBanksInstalled{ 0 };
-	std::atomic_bool g_vrMenuPresentationTraceCreateDeferredContextHookInstalled{ false };
-	std::uintptr_t g_vrMenuPresentationTraceCreateDeferredContextTarget = 0;
-	std::atomic_uint32_t g_vrMenuPresentationTraceMenuMask{ 0 };
-	std::atomic_uint32_t g_vrMenuPresentationTraceObservedMenuMask{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceNextEpochId{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceLastAccumulatorEpochId{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceLastCompositionEpochId{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceLastBridgeEpochId{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceMapDrawOrdinal{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceMapResourceOperationOrdinal{ 0 };
-	std::atomic_bool g_vrMenuPresentationTraceRaceSexPreRollPending{ false };
-	std::atomic_bool g_vrMenuPresentationTraceRaceSexPreRollActive{ false };
-	std::atomic_uint32_t g_vrMenuPresentationTraceRaceSexPreRollEndFrame{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceNextLayerGeneration{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceCurrentLayerGeneration{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceCurrentLayerEpoch{ 0 };
-	std::atomic_uint64_t g_vrMenuPresentationTraceCurrentLayerLastOperationEpoch{ 0 };
-	std::atomic_uint32_t g_vrMenuPresentationTraceCurrentLayerFrame{ 0 };
-	std::atomic_uint32_t g_vrMenuPresentationTraceCurrentLayerOperations{ 0 };
-	std::atomic_bool g_vrMenuPresentationTraceCurrentLayerPublished{ false };
-	std::mutex g_vrMenuPresentationTraceRecordMutex;
-	std::mutex g_vrMenuPresentationTraceSessionMutex;
-	std::string g_vrMenuPresentationTraceTriggerMenu;
-	uint32_t g_vrMenuPresentationTraceStartFrame = 0;
-	uint32_t g_vrMenuPresentationTraceStartMenuMask = 0;
-	VRMenuPresentationTraceCounters g_vrMenuPresentationTraceCounters;
-	thread_local uint32_t g_vrMenuPresentationTraceDrawInterfaceDepth = 0;
-	thread_local uint32_t g_vrMenuPresentationTraceHigherCallDepth = 0;
-	thread_local uint32_t g_vrMenuPresentationTraceDirectDrawDepth = 0;
-	thread_local uint32_t g_vrMenuPresentationTraceAccumulatorDepth = 0;
-	thread_local uint32_t g_vrMenuPresentationTraceUntrackedAccumulatorDepth = 0;
-	thread_local std::array<VRMenuPresentationTraceAccumulatorContext, kVRMenuPresentationTraceMaxAccumulatorDepth>
-		g_vrMenuPresentationTraceAccumulatorStack{};
-	thread_local std::vector<VRMenuPresentationTraceAccumulatorContext>
-		g_vrMenuPresentationTraceAccumulatorOverflowStack;
-	thread_local VRMenuPresentationTraceHigherCallContext g_vrMenuPresentationTraceHigherCallContext{};
-
-	const VRMenuBridgeHigherCallContext* GetCurrentVRMenuBridgeHigherCallContext();
 	VRVendorRelatchPolicy::LoadingMenuClose TryReconcileMissedVRLoadingMenuClose(Upscaling& a_upscaling)
 	{
 		if (g_vrLoadingMenuReconcileCandidateGeneration.load(
@@ -617,34 +399,6 @@ namespace UpscalingDetail
 	}
 	constexpr uint32_t kVRMenuPresentationTailFrames = 30;
 	constexpr uint32_t kVRObservedMenuPresentationTailFrames = 3;
-	constexpr std::string_view kSkyrimPresentationMenuNames[] = {
-		"Journal Menu",
-		"StatsMenu",
-		"InventoryMenu",
-		"MagicMenu",
-		"FavoritesMenu",
-		"TweenMenu",
-		"Book Menu",
-		"ContainerMenu",
-		"BarterMenu",
-		"GiftMenu",
-		"Sleep/Wait Menu",
-		"Crafting Menu",
-		"Lockpicking Menu",
-		"Training Menu",
-		"LevelUp Menu",
-		RE::DialogueMenu::MENU_NAME,
-		"MessageBoxMenu",
-		RE::RaceSexMenu::MENU_NAME,
-		"Tutorial Menu",
-		"Credits Menu",
-		"CalibrationOptionMenu",
-		"Console",
-		// SKSE hosts mod-provided Scaleform menus, including Alternate Perspective, here.
-		"CustomMenu",
-	};
-	constexpr std::string_view kVRActivationPromptMenuName = "WSActivateRollover";
-
 	bool IsVRObservedMenuPresentationSeedRenderTargetTexture(ID3D11Texture2D* a_texture)
 	{
 		return IsRenderTargetTextureInTargets(a_texture, kVRObservedMenuPresentationSeedTargets);
@@ -719,44 +473,6 @@ namespace UpscalingDetail
 		return name.empty() ? std::string_view{ "unknown" } : name;
 	}
 
-	struct VRMenuCompositionTargetMatch
-	{
-		bool matched = false;
-		RE::RENDER_TARGETS::RENDER_TARGET target = RE::RENDER_TARGETS::kMENUBG;
-		std::string_view name = "unknown";
-		uint32_t width = 0;
-		uint32_t height = 0;
-		uint32_t mipLevels = 0;
-		uint32_t arraySize = 0;
-		uint32_t samples = 0;
-		DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-		std::uintptr_t viewIdentity = 0;
-		std::uintptr_t resourceIdentity = 0;
-		bool usesTextureCopy = false;
-	};
-	constexpr auto kVRMenuPresentationTraceTargets = std::to_array<RE::RENDER_TARGETS::RENDER_TARGET>({
-		RE::RENDER_TARGETS::kVR_FRAMEBUFFER,
-		RE::RENDER_TARGETS::kMENUBG,
-		RE::RENDER_TARGETS::kLOCAL_MAP,
-		RE::RENDER_TARGETS::kLOCAL_MAP_SWAP,
-		RE::RENDER_TARGETS::kTEMPORAL_AA_UI_ACCUMULATION_1,
-		RE::RENDER_TARGETS::kTEMPORAL_AA_UI_ACCUMULATION_2,
-		RE::RENDER_TARGETS::kBOOK_TEXT_0,
-		RE::RENDER_TARGETS::kBOOK_TEXT_1,
-		RE::RENDER_TARGETS::kBOOK_TEXT_2,
-		RE::RENDER_TARGETS::kBOOK_TEXT_3,
-		RE::RENDER_TARGETS::kPROJECTEDMENU,
-		RE::RENDER_TARGETS::kHUDMENU,
-		RE::RENDER_TARGETS::kFADERUI,
-		RE::RENDER_TARGETS::kWORLDUI0,
-		RE::RENDER_TARGETS::kWORLDUI1,
-		RE::RENDER_TARGETS::kWORLDUI2,
-		RE::RENDER_TARGETS::kWORLDUI3,
-		RE::RENDER_TARGETS::kWORLDUI4,
-		RE::RENDER_TARGETS::kWORLDUI5,
-		RE::RENDER_TARGETS::kWORLDUI6,
-	});
-
 	bool TryResolveVRMenuCompositionResource(ID3D11Resource* a_resource, VRMenuCompositionTargetMatch& a_outMatch)
 	{
 		auto renderer = globals::game::renderer;
@@ -819,71 +535,14 @@ namespace UpscalingDetail
 		return true;
 	}
 
-	const VRMenuBridgeHigherCallContext* GetCurrentVRMenuBridgeHigherCallContext()
-	{
-		return g_vrMenuBridgeHigherCallContext.active ? &g_vrMenuBridgeHigherCallContext : nullptr;
-	}
 
 	bool AreVRMenuBridgeScopesClosed() noexcept
 	{
 		return g_vrMenuSemanticEpochDepth == 0 &&
-		       GetCurrentVRMenuBridgeHigherCallContext() == nullptr &&
-		       g_vrMenuBridgeDirectDrawDepth == 0;
+		       AreVRMenuBridgeDrawScopesClosed();
 	}
 
-	VRMenuPresentationTraceHigherCallContext CaptureVRMenuPresentationTraceHigherCallContext(
-		std::uintptr_t a_wrapperIdentity,
-		uint8_t a_flag,
-		uint32_t a_mode) noexcept
-	{
-		VRMenuPresentationTraceHigherCallContext context{};
-		context.active = true;
-		context.wrapperIdentity = a_wrapperIdentity;
-		context.flag = a_flag;
-		context.mode = a_mode;
-		__try {
-			context.subjectIdentity = a_wrapperIdentity ?
-			                              *reinterpret_cast<const std::uintptr_t*>(a_wrapperIdentity) :
-			                              0u;
-			context.selector = context.subjectIdentity ?
-			                       *reinterpret_cast<const uint8_t*>(context.subjectIdentity + 0x190u) :
-			                       0u;
-			context.valuesReadable = true;
-		} __except (EXCEPTION_EXECUTE_HANDLER) {
-			context.subjectIdentity = 0;
-			context.selector = 0;
-		}
-		return context;
-	}
 
-	bool TryMakeVRMenuBridgeHigherFilterContext(
-		std::uintptr_t a_wrapperIdentity,
-		uint8_t a_flag,
-		uint32_t a_mode,
-		VRMenuBridgeHigherCallContext& a_outContext)
-	{
-		if (!a_wrapperIdentity)
-			return false;
-
-		const bool ordinaryMenuBridge =
-			a_flag == kVRMenuBridgeHigherExpectedFlag &&
-			a_mode == kVRMenuBridgeHigherExpectedMode;
-		// Fast-travel Loading and the post-game MainMenu use the same direct
-		// PROJECTEDMENU consumer and stable enclosing signature. Authorize it only
-		// while one of those menus is open; the direct hook still requires the exact
-		// registered source and kVR_FRAMEBUFFER destination before it can claim or
-		// suppress the draw.
-		const bool mainOrLoadingMenuBridge =
-			a_flag == kVRMainLoadingMenuBridgeHigherExpectedFlag &&
-			a_mode == kVRMainLoadingMenuBridgeHigherExpectedMode &&
-			IsMainOrLoadingMenuContextActive();
-		if (!ordinaryMenuBridge && !mainOrLoadingMenuBridge) {
-			return false;
-		}
-
-		a_outContext.active = true;
-		return true;
-	}
 
 	bool IsLoadingMenuContextActive()
 	{
@@ -2188,191 +1847,29 @@ namespace UpscalingDetail
 			std::memory_order_relaxed);
 	}
 
+
+	bool IsVRNewGameStartupLoad() noexcept
+	{
+		return GetVRStartupLoadKind() == VRStartupLoadKind::NewGame;
+	}
+	bool IsVRLoadingMenuEventOpen() noexcept
+	{
+		return g_vrLoadingMenuOpenFromEvent.load(std::memory_order_acquire);
+	}
+
+	bool IsVRRaceSexMenuEventOpen() noexcept
+	{
+		return g_vrRaceSexMenuOpenFromEvent.load(std::memory_order_acquire);
+	}
+
+	void ClearVRMenuBridgeTraceCache() noexcept
+	{
+		g_vrMenuBridgeTraceCachedState.store(0, std::memory_order_relaxed);
+	}
+
 	bool IsGameMenuContextActive()
 	{
 		return IsKnownGameMenuContextActive();
-	}
-}
-
-#include "VRMenuTrace.inl"
-
-// Draw hooks consume the trace helpers in this translation unit.
-#include "VRMenuHooks.inl"
-
-bool Upscaling::InstallAcceptedDrawD3DHooks(ID3D11DeviceContext* a_context)
-{
-	if (!globals::game::isVR || !a_context || a_context->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE)
-		return false;
-	std::scoped_lock lock(g_vrMenuPresentationTraceD3DHookInstallMutex);
-	const auto* vtable = *reinterpret_cast<std::uintptr_t**>(a_context);
-	if (IsVRMenuPresentationTraceD3DHookTargetCovered(VRMenuPresentationTraceD3DHookMethod::DrawIndexed, vtable[12]) &&
-		IsVRMenuPresentationTraceD3DHookTargetCovered(VRMenuPresentationTraceD3DHookMethod::DrawIndexedInstanced, vtable[20]))
-		return true;
-	if (g_vrMenuPresentationTraceD3DHookBanksUsed >= kVRMenuPresentationTraceD3DHookBankCount)
-		return false;
-	VRMenuPresentationTraceD3DHookPendingRegistration pending{};
-	LONG result = DetourTransactionBegin();
-	if (result != NO_ERROR)
-		return false;
-	result = DetourUpdateThread(GetCurrentThread());
-	if (result == NO_ERROR)
-		result = QueueVRMenuPresentationTraceD3DHookBank(g_vrMenuPresentationTraceD3DHookBanksUsed, a_context, pending, true);
-	if (result != NO_ERROR) {
-		DetourTransactionAbort();
-		return false;
-	}
-	if (DetourTransactionCommit() != NO_ERROR)
-		return false;
-	RecordVRMenuPresentationTraceD3DHookBank(pending);
-	return true;
-}
-
-#ifdef DEVBENCH_BRIDGE_ENABLED
-void Upscaling::InstallVRMenuPresentationTraceD3DHooks(ID3D11DeviceContext* a_context)
-{
-	if (!kEnableVRMenuPresentationTraceDiagnostics || !globals::game::isVR ||
-		!a_context || !ShouldEmitUpscalingDiagLogs())
-		return;
-	g_vrMenuPresentationTraceDiagnosticsEnabled.store(true, std::memory_order_relaxed);
-	const auto armCurrentMenu = []() {
-		if (g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire) != 0)
-			return;
-		const uint32_t menuMask = ReadVRMenuPresentationTraceMenuMask();
-		if (menuMask != 0)
-			ArmVRMenuPresentationTrace("runtime-debug-enable", menuMask);
-	};
-
-	ID3D11Device* device = nullptr;
-	a_context->GetDevice(&device);
-	auto releaseDevice = ScopeExit([&]() {
-		if (device)
-			device->Release();
-	});
-	const auto* deviceVtable =
-		device ? *reinterpret_cast<std::uintptr_t**>(device) : nullptr;
-	const std::uintptr_t createDeferredContextTarget = deviceVtable ? deviceVtable[27] : 0u;
-
-	std::unique_lock lock(g_vrMenuPresentationTraceD3DHookInstallMutex);
-	const bool contextCoverageComplete =
-		IsVRMenuPresentationTraceD3DContextHookCoverageCompleteUnlocked(a_context);
-	const bool createDeferredContextCoverageComplete =
-		createDeferredContextTarget == 0 ||
-		(g_vrMenuPresentationTraceCreateDeferredContextHookInstalled.load(std::memory_order_acquire) &&
-			g_vrMenuPresentationTraceCreateDeferredContextTarget == createDeferredContextTarget);
-	if (contextCoverageComplete && createDeferredContextCoverageComplete) {
-		lock.unlock();
-		armCurrentMenu();
-		return;
-	}
-	if (g_vrMenuPresentationTraceD3DHookBanksUsed >= kVRMenuPresentationTraceD3DHookBankCount) {
-		const auto vtable = reinterpret_cast<std::uintptr_t>(*reinterpret_cast<std::uintptr_t**>(a_context));
-		lock.unlock();
-		logger::error(
-			"[VRMenuTrace] Could not cover D3D11 context=0x{:X} vtable=0x{:X}: all {} hook banks are in use.",
-			reinterpret_cast<std::uintptr_t>(a_context),
-			vtable,
-			kVRMenuPresentationTraceD3DHookBankCount);
-		return;
-	}
-
-	VRMenuPresentationTraceD3DHookPendingRegistration pending{};
-	LONG result = DetourTransactionBegin();
-	if (result != NO_ERROR) {
-		logger::error("[VRMenuTrace] Could not begin the developer-mode D3D11 hook transaction (error {}).", result);
-		return;
-	}
-
-	result = DetourUpdateThread(GetCurrentThread());
-	if (result == NO_ERROR)
-		result = QueueVRMenuPresentationTraceD3DHookBank(
-			g_vrMenuPresentationTraceD3DHookBanksUsed,
-			a_context,
-			pending);
-	const bool queueCreateDeferredContextHook =
-		result == NO_ERROR &&
-		createDeferredContextTarget != 0 &&
-		!g_vrMenuPresentationTraceCreateDeferredContextHookInstalled.load(std::memory_order_acquire);
-	if (queueCreateDeferredContextHook) {
-		VRMenuTraceD3D11CreateDeferredContext::func = createDeferredContextTarget;
-		result = DetourAttach(
-			reinterpret_cast<PVOID*>(&VRMenuTraceD3D11CreateDeferredContext::func),
-			reinterpret_cast<PVOID>(VRMenuTraceD3D11CreateDeferredContext::thunk));
-	}
-
-	if (result != NO_ERROR) {
-		DetourTransactionAbort();
-		logger::error("[VRMenuTrace] Could not install the developer-mode D3D11 hooks (error {}).", result);
-		return;
-	}
-
-	result = DetourTransactionCommit();
-	if (result != NO_ERROR) {
-		logger::error("[VRMenuTrace] Could not commit the developer-mode D3D11 hooks (error {}).", result);
-		return;
-	}
-
-	const std::size_t bank = RecordVRMenuPresentationTraceD3DHookBank(pending);
-	if (queueCreateDeferredContextHook) {
-		g_vrMenuPresentationTraceCreateDeferredContextTarget = createDeferredContextTarget;
-		g_vrMenuPresentationTraceCreateDeferredContextHookInstalled.store(true, std::memory_order_release);
-	}
-	const bool drawCoverageComplete =
-		IsVRMenuPresentationTraceD3DContextDrawCoverageCompleteUnlocked(a_context);
-	g_vrMenuPresentationTraceD3DHooksInstalled.store(true, std::memory_order_release);
-	g_vrMenuPresentationTraceD3DHookBanksInstalled.store(
-		static_cast<uint32_t>(g_vrMenuPresentationTraceD3DHookBanksUsed),
-		std::memory_order_release);
-	const auto contextIdentity = reinterpret_cast<std::uintptr_t>(a_context);
-	const auto vtableIdentity = reinterpret_cast<std::uintptr_t>(*reinterpret_cast<std::uintptr_t**>(a_context));
-	lock.unlock();
-	logger::debug(
-		"[VRMenuTrace] Installed developer-mode D3D11 menu presentation hook bank={} context=0x{:X} vtable=0x{:X} drawCoverageComplete={} createDeferredContextCoverage={} banksUsed={}/{}.",
-		bank,
-		contextIdentity,
-		vtableIdentity,
-		drawCoverageComplete,
-		g_vrMenuPresentationTraceCreateDeferredContextHookInstalled.load(std::memory_order_acquire),
-		bank + 1u,
-		kVRMenuPresentationTraceD3DHookBankCount);
-	armCurrentMenu();
-}
-#endif
-
-void Upscaling::DisableVRMenuPresentationTraceDiagnostics() noexcept
-{
-	const auto clearDiagnosticState = []() noexcept {
-		g_vrMenuPresentationTraceDiagnosticsEnabled.store(false, std::memory_order_relaxed);
-		g_vrMenuPresentationTraceMenuMask.store(0, std::memory_order_release);
-		g_vrMenuPresentationTraceObservedMenuMask.store(0, std::memory_order_release);
-		g_vrMenuPresentationTraceRaceSexPreRollPending.store(false, std::memory_order_release);
-		g_vrMenuPresentationTraceRaceSexPreRollActive.store(false, std::memory_order_release);
-		g_vrMenuPresentationTraceRaceSexPreRollEndFrame.store(0, std::memory_order_release);
-		g_vrMenuBridgeTraceCachedState.store(0, std::memory_order_relaxed);
-	};
-
-	try {
-		const uint32_t previousMenuMask =
-			g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire);
-		if (previousMenuMask != 0) {
-			// State calls this while Debug is still active, allowing the final pass
-			// evidence and session summary to be retained before the gate closes.
-			FlushVRMenuPresentationTraceProducerPass("developer-mode-disabled");
-			FlushVRMenuPresentationTraceGlobalOutputPass("developer-mode-disabled");
-			g_vrMenuPresentationTraceMenuMask.store(0, std::memory_order_release);
-			LogVRMenuPresentationTraceSummary(
-				"developer-mode-disabled",
-				"LogLevel",
-				0);
-		}
-
-		clearDiagnosticState();
-		ResetVRMenuPresentationTraceGenerations();
-		// Drain work that could have raced the first flush after the active gate
-		// has closed. These calls clear state without emitting Info-level output.
-		FlushVRMenuPresentationTraceProducerPass("developer-mode-disabled-discard");
-		FlushVRMenuPresentationTraceGlobalOutputPass("developer-mode-disabled-discard");
-	} catch (...) {
-		clearDiagnosticState();
 	}
 }
 
@@ -2408,8 +1905,7 @@ bool Upscaling::IsVRMenuSemanticAdapterEligible() const
 	// tail-only frames here would keep the adapter and render-scale block alive.
 	if (!IsExplicitVRMenuPresentationContextActive())
 		return false;
-	if (!g_vrMenuBridgeHigherCallHookInstalled.load(std::memory_order_acquire) ||
-		!g_vrMenuBridgeDirectDrawHookInstalled.load(std::memory_order_acquire)) {
+	if (!AreVRMenuBridgeHooksInstalled()) {
 		return false;
 	}
 	if (HasPendingVRRenderScaleTransition() ||
@@ -3039,7 +2535,7 @@ bool Upscaling::IsVRMenuSemanticBridgeOperationActive() const
 
 	const auto& context = g_vrMenuSemanticEpochStack[g_vrMenuSemanticEpochDepth - 1u];
 	return context.eligible && context.renderMode == 24u &&
-	       GetCurrentVRMenuBridgeHigherCallContext() != nullptr &&
+	       IsVRMenuBridgeHigherCallActive() &&
 	       IsVRMenuSemanticAdapterEligible();
 }
 
@@ -3053,302 +2549,6 @@ void Upscaling::RecordVRMenuSemanticCapture(bool a_suppressed)
 	if (a_suppressed)
 		++vrMenuFrameTransaction.suppressedOperations;
 }
-
-bool Upscaling::BeginVRMenuAccumulatorTrace(
-	void* a_accumulator,
-	uint32_t a_firstPass,
-	uint32_t a_lastPass,
-	uint32_t a_renderFlags,
-	int a_groupIndex)
-{
-	auto* accumulator = static_cast<RE::BSGraphics::BSShaderAccumulator*>(a_accumulator);
-	const uint32_t renderMode = accumulator ?
-	                                static_cast<uint32_t>(accumulator->GetRuntimeData().renderMode) :
-	                                kVRMenuPresentationTraceUnknownRenderMode;
-	auto& upscaling = globals::features::upscaling;
-	const bool semanticEpoch = upscaling.BeginVRMenuSemanticEpoch(
-		a_accumulator,
-		a_firstPass,
-		a_lastPass,
-		a_renderFlags,
-		a_groupIndex,
-		renderMode);
-	if (!IsVRMenuPresentationTraceActive())
-		return semanticEpoch;
-	if (g_vrMenuPresentationTraceUntrackedAccumulatorDepth != 0) {
-		++g_vrMenuPresentationTraceAccumulatorDepth;
-		++g_vrMenuPresentationTraceUntrackedAccumulatorDepth;
-		return true;
-	}
-
-	VRMenuPresentationTraceAccumulatorContext context{};
-	context.epochId = g_vrMenuPresentationTraceNextEpochId.fetch_add(1, std::memory_order_acq_rel) + 1u;
-	context.parentEpochId = GetCurrentVRMenuPresentationTraceAccumulatorEpochId();
-	context.accumulatorIdentity = reinterpret_cast<std::uintptr_t>(a_accumulator);
-	context.session = g_vrMenuPresentationTraceSession.load(std::memory_order_acquire);
-	context.frame = GetVRMenuPresentationTraceFrame();
-	context.menuMask = g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire);
-	context.renderMode = renderMode;
-	context.firstPass = a_firstPass;
-	context.lastPass = a_lastPass;
-	context.renderFlags = a_renderFlags;
-	context.groupIndex = a_groupIndex;
-	context.higherScopeAtBegin = g_vrMenuPresentationTraceHigherCallDepth != 0;
-	context.directScopeAtBegin = g_vrMenuPresentationTraceDirectDrawDepth != 0;
-	context.d3dHooksInstalledAtBegin =
-		g_vrMenuPresentationTraceD3DHooksInstalled.load(std::memory_order_acquire);
-	context.primaryContextCoveredAtBegin =
-		IsVRMenuPresentationTraceD3DContextDrawCoverageComplete(globals::d3d::context);
-	context.relevant = renderMode == 24u || g_vrMenuPresentationTraceHigherCallDepth != 0 ||
-	                   g_vrMenuPresentationTraceDirectDrawDepth != 0;
-	const uint32_t index = g_vrMenuPresentationTraceAccumulatorDepth;
-	if (index < kVRMenuPresentationTraceMaxAccumulatorDepth) {
-		g_vrMenuPresentationTraceAccumulatorStack[index] = context;
-	} else {
-		g_vrMenuPresentationTraceCounters.accumulatorStackOverflows.fetch_add(1, std::memory_order_acq_rel);
-		try {
-			g_vrMenuPresentationTraceAccumulatorOverflowStack.push_back(context);
-		} catch (...) {
-			ReportVRMenuPresentationTraceFault("while retaining an overflow accumulator epoch");
-			++g_vrMenuPresentationTraceAccumulatorDepth;
-			++g_vrMenuPresentationTraceUntrackedAccumulatorDepth;
-			return true;
-		}
-	}
-	++g_vrMenuPresentationTraceAccumulatorDepth;
-	LogVRMenuPresentationTraceLazy(
-		"menu-accumulator-begin",
-		[&]() { return std::format(
-					"epoch={} parentEpoch={} accumulator=0x{:X} arguments(firstPass={},lastPass={},renderFlags=0x{:X},groupIndex={}) renderMode={} depth={} inheritedScope(higher={},direct={}) drawAccounting(hooksInstalled={},primaryContextCovered={}) menus=\"{}\"",
-					context.epochId,
-					context.parentEpochId,
-					context.accumulatorIdentity,
-					context.firstPass,
-					context.lastPass,
-					context.renderFlags,
-					context.groupIndex,
-					context.renderMode,
-					g_vrMenuPresentationTraceAccumulatorDepth,
-					context.higherScopeAtBegin,
-					context.directScopeAtBegin,
-					context.d3dHooksInstalledAtBegin,
-					context.primaryContextCoveredAtBegin,
-					DescribeVRMenuPresentationTraceMenuMask(context.menuMask)); });
-	return true;
-}
-
-void Upscaling::EndVRMenuAccumulatorTrace(
-	void* a_accumulator,
-	uint32_t a_firstPass,
-	uint32_t a_lastPass,
-	uint32_t a_renderFlags,
-	int a_groupIndex)
-{
-	globals::features::upscaling.EndVRMenuSemanticEpoch(
-		a_accumulator,
-		a_firstPass,
-		a_lastPass,
-		a_renderFlags,
-		a_groupIndex);
-	if (g_vrMenuPresentationTraceUntrackedAccumulatorDepth != 0) {
-		--g_vrMenuPresentationTraceUntrackedAccumulatorDepth;
-		if (g_vrMenuPresentationTraceAccumulatorDepth != 0)
-			--g_vrMenuPresentationTraceAccumulatorDepth;
-		return;
-	}
-	if (g_vrMenuPresentationTraceAccumulatorDepth == 0)
-		return;
-
-	auto* current = GetCurrentVRMenuPresentationTraceAccumulatorContext();
-	if (!current) {
-		--g_vrMenuPresentationTraceAccumulatorDepth;
-		return;
-	}
-	const auto context = *current;
-	const bool endArgumentsMatch =
-		context.accumulatorIdentity == reinterpret_cast<std::uintptr_t>(a_accumulator) &&
-		context.firstPass == a_firstPass && context.lastPass == a_lastPass &&
-		context.renderFlags == a_renderFlags && context.groupIndex == a_groupIndex;
-	const bool sessionMatch =
-		context.session == g_vrMenuPresentationTraceSession.load(std::memory_order_acquire);
-	const bool directDrawCalibrationMatch =
-		context.directBridgeDraws ==
-			context.directBridgeDrawsIssued + context.directBridgeDrawsSuppressed &&
-		context.directBridgeDrawsIssued == context.genericDirectBridgeDraws &&
-		context.directBridgeDrawsSuppressed == context.internalReplayDraws;
-	const bool unrelatedDrawAccountingAuthoritative =
-		context.directBridgeDraws != 0 &&
-		context.bridgeDecisions != 0 &&
-		endArgumentsMatch &&
-		sessionMatch &&
-		context.d3dHooksInstalledAtBegin &&
-		context.primaryContextCoveredAtBegin &&
-		!context.drawContextOverflow &&
-		!context.drawHookCoverageChanged &&
-		!context.drawHookCoverageFailed &&
-		directDrawCalibrationMatch;
-	PublishVRMenuPresentationTraceLayer(
-		context.epochId,
-		unrelatedDrawAccountingAuthoritative,
-		endArgumentsMatch,
-		sessionMatch);
-	std::string drawContexts;
-	for (uint32_t index = 0; index < context.drawContextCount; ++index) {
-		if (!drawContexts.empty())
-			drawContexts += "; ";
-		drawContexts += std::format(
-			"{}(context=0x{:X},vtable=0x{:X})",
-			index,
-			context.drawContextIdentities[index],
-			context.drawVtableIdentities[index]);
-	}
-	if (drawContexts.empty())
-		drawContexts = "none";
-	const bool overflow = g_vrMenuPresentationTraceAccumulatorDepth > kVRMenuPresentationTraceMaxAccumulatorDepth;
-	if (overflow && !g_vrMenuPresentationTraceAccumulatorOverflowStack.empty())
-		g_vrMenuPresentationTraceAccumulatorOverflowStack.pop_back();
-	--g_vrMenuPresentationTraceAccumulatorDepth;
-	CompleteVRMenuPresentationTraceGenerationsForEpoch(context.epochId);
-
-	g_vrMenuPresentationTraceCounters.accumulatorEpochs.fetch_add(1, std::memory_order_acq_rel);
-	if (context.renderMode == 24u)
-		g_vrMenuPresentationTraceCounters.accumulatorMode24Epochs.fetch_add(1, std::memory_order_acq_rel);
-	if (context.relevant)
-		g_vrMenuPresentationTraceCounters.accumulatorRelevantEpochs.fetch_add(1, std::memory_order_acq_rel);
-	g_vrMenuPresentationTraceCounters.accumulatorDraws.fetch_add(context.totalDraws, std::memory_order_acq_rel);
-	g_vrMenuPresentationTraceCounters.accumulatorUnrelatedDraws.fetch_add(
-		context.unrelatedDraws,
-		std::memory_order_acq_rel);
-	g_vrMenuPresentationTraceCounters.accumulatorHigherCallEntries.fetch_add(
-		context.higherCallEntries,
-		std::memory_order_acq_rel);
-	g_vrMenuPresentationTraceCounters.accumulatorDirectBridgeDraws.fetch_add(
-		context.directBridgeDraws,
-		std::memory_order_acq_rel);
-	g_vrMenuPresentationTraceCounters.accumulatorDirectBridgeDrawsIssued.fetch_add(
-		context.directBridgeDrawsIssued,
-		std::memory_order_acq_rel);
-	g_vrMenuPresentationTraceCounters.accumulatorDirectBridgeDrawsSuppressed.fetch_add(
-		context.directBridgeDrawsSuppressed,
-		std::memory_order_acq_rel);
-	g_vrMenuPresentationTraceCounters.accumulatorGenericDirectBridgeDraws.fetch_add(
-		context.genericDirectBridgeDraws,
-		std::memory_order_acq_rel);
-	g_vrMenuPresentationTraceCounters.accumulatorBridgeDecisions.fetch_add(
-		context.bridgeDecisions,
-		std::memory_order_acq_rel);
-	if (unrelatedDrawAccountingAuthoritative) {
-		g_vrMenuPresentationTraceCounters.accumulatorAuthoritativeUnrelatedDraws.fetch_add(
-			context.unrelatedDraws,
-			std::memory_order_acq_rel);
-		g_vrMenuPresentationTraceCounters.accumulatorAuthoritativeEpochs.fetch_add(1, std::memory_order_acq_rel);
-	} else if (context.directBridgeDraws != 0) {
-		g_vrMenuPresentationTraceCounters.accumulatorUncalibratedEpochs.fetch_add(1, std::memory_order_acq_rel);
-	}
-	g_vrMenuPresentationTraceLastAccumulatorEpochId.store(context.epochId, std::memory_order_release);
-
-	LogVRMenuPresentationTraceLazy(
-		"menu-accumulator-end",
-		[&]() { return std::format(
-					"epoch={} parentEpoch={} accumulator=0x{:X} arguments(firstPass={},lastPass={},renderFlags=0x{:X},groupIndex={}) endArgumentsMatch={} renderMode={} depth={} relevant={} inheritedScope(higher={},direct={}) draws(total={},compositionSource={},menuOutput={},directBridge={},directIssued={},directSuppressed={},genericDirect={},internalReplay={},unrelated={},unrelatedPlacement(beforeFirstBridge={},betweenBridges={},afterLastBridge={}),mapDetailed(total={},unrelated={})) drawAccounting(authoritative={},calibrationMatch={},sessionMatch={},hooksInstalledAtBegin={},primaryContextCoveredAtBegin={},coverageChanged={},coverageFailed={},contextOverflow={},contexts=[{}]) calls(higherEntries={},bridgeDecisions={}) destination(projected={},hud={},menuBG={},vrFramebuffer={},otherRegistered={},unregistered={}) begin(session={},frame={},menus=\"{}\")",
-					context.epochId,
-					context.parentEpochId,
-					context.accumulatorIdentity,
-					context.firstPass,
-					context.lastPass,
-					context.renderFlags,
-					context.groupIndex,
-					endArgumentsMatch,
-					context.renderMode,
-					g_vrMenuPresentationTraceAccumulatorDepth + 1u,
-					context.relevant,
-					context.higherScopeAtBegin,
-					context.directScopeAtBegin,
-					context.totalDraws,
-					context.compositionSourceDraws,
-					context.menuOutputDraws,
-					context.directBridgeDraws,
-					context.directBridgeDrawsIssued,
-					context.directBridgeDrawsSuppressed,
-					context.genericDirectBridgeDraws,
-					context.internalReplayDraws,
-					context.unrelatedDraws,
-					context.unrelatedBeforeFirstBridge,
-					context.unrelatedBetweenBridges,
-					context.unrelatedSinceLastBridge,
-					context.mapDetailedDraws,
-					context.mapDetailedUnrelatedDraws,
-					unrelatedDrawAccountingAuthoritative,
-					directDrawCalibrationMatch,
-					sessionMatch,
-					context.d3dHooksInstalledAtBegin,
-					context.primaryContextCoveredAtBegin,
-					context.drawHookCoverageChanged,
-					context.drawHookCoverageFailed,
-					context.drawContextOverflow,
-					drawContexts,
-					context.higherCallEntries,
-					context.bridgeDecisions,
-					context.destinationProjectedMenu,
-					context.destinationHUDMenu,
-					context.destinationMenuBG,
-					context.destinationVRFramebuffer,
-					context.destinationOtherRegistered,
-					context.destinationUnregistered,
-					context.session,
-					context.frame,
-					DescribeVRMenuPresentationTraceMenuMask(context.menuMask)); });
-}
-
-#ifdef DEVBENCH_BRIDGE_ENABLED
-void Upscaling::TraceVRMenuPresentationOpenVRSubmit(
-	const char* a_path,
-	vr::EVREye a_eye,
-	const vr::Texture_t* a_texture,
-	const vr::VRTextureBounds_t* a_bounds,
-	vr::EVRSubmitFlags a_flags,
-	vr::EVRCompositorError a_result) noexcept
-{
-	if (!IsVRMenuPresentationTraceActive())
-		return;
-	FlushVRMenuPresentationTraceGlobalOutputPass("openvr-submit");
-	g_vrMenuPresentationTraceCounters.openVRSubmits.fetch_add(1, std::memory_order_acq_rel);
-	if (a_result == vr::VRCompositorError_None) {
-		g_vrMenuPresentationTraceCounters.openVRSubmitSuccesses.fetch_add(1, std::memory_order_acq_rel);
-	} else {
-		g_vrMenuPresentationTraceCounters.openVRSubmitFailures.fetch_add(1, std::memory_order_acq_rel);
-	}
-
-	LogVRMenuPresentationTraceLazy(
-		"openvr-submit",
-		[&]() {
-			std::string textureDescription = "unavailable";
-			if (a_texture && a_texture->handle && a_texture->eType == vr::TextureType_DirectX) {
-				textureDescription = DescribeVRMenuPresentationTraceResource(
-					static_cast<ID3D11Resource*>(a_texture->handle));
-			}
-			return std::format(
-				"path={} eye={} textureType={} colorSpace={} texture={} bounds={} flags=0x{:X} result={} currentGenerations=[{}] {}",
-				a_path && *a_path ? a_path : "unknown",
-				a_eye == vr::Eye_Right ? 1u : 0u,
-				a_texture ? static_cast<uint32_t>(a_texture->eType) : std::numeric_limits<uint32_t>::max(),
-				a_texture ? static_cast<uint32_t>(a_texture->eColorSpace) : std::numeric_limits<uint32_t>::max(),
-				textureDescription,
-				a_bounds ?
-					std::format(
-						"[{:.6f},{:.6f},{:.6f},{:.6f}]",
-						a_bounds->uMin,
-						a_bounds->vMin,
-						a_bounds->uMax,
-						a_bounds->vMax) :
-					"full",
-				static_cast<uint32_t>(a_flags),
-				static_cast<uint32_t>(a_result),
-				DescribeVRMenuPresentationTraceCurrentGenerations(),
-				GetVRMenuPresentationTraceScopeDescription());
-		});
-}
-#endif
 
 void Upscaling::BeginVRMenuFinalCompositeFrame(uint32_t a_frame)
 {
@@ -4295,7 +3495,7 @@ bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(
 	// so capture does not repeatedly run the same resolution/UI eligibility test.
 	const bool authorizedDirectBridge =
 		!semanticBridge &&
-		GetCurrentVRMenuBridgeHigherCallContext() != nullptr &&
+		IsVRMenuBridgeHigherCallActive() &&
 		IsMainOrLoadingMenuContextActive() &&
 		IsVRMenuSemanticAdapterEligible();
 	if (!semanticBridge && !authorizedDirectBridge)
@@ -4499,7 +3699,6 @@ bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(
 		*this,
 		menuSourceMatch,
 		destination,
-		plan,
 		state->frameCount);
 
 	RecordVRMenuSemanticCapture(true);
@@ -4734,9 +3933,9 @@ bool Upscaling::ShouldTraceVRMenuBridgeDirectDrawCandidate(
 
 	if (!globals::game::isVR)
 		return decide("not-vr", false);
-	if (!g_vrMenuBridgeHigherCallHookInstalled.load(std::memory_order_relaxed))
+	if (!IsVRMenuBridgeHigherHookInstalled())
 		return decide("higher-hook-not-installed", false);
-	if (GetCurrentVRMenuBridgeHigherCallContext() == nullptr)
+	if (!IsVRMenuBridgeHigherCallActive())
 		return decide("higher-filter-context-inactive", false);
 	const bool semanticScopeEligible =
 		g_vrMenuSemanticEpochDepth != 0 &&
@@ -4774,186 +3973,10 @@ bool Upscaling::TraceVRMenuBridgeDrawOperation(
 	return captured;
 }
 
-namespace
-{
-	void LogVRMenuPresentationTraceBridgeDecision(
-		ID3D11DeviceContext* a_context,
-		UINT a_indexCount,
-		UINT a_instanceCount,
-		UINT a_startIndexLocation,
-		INT a_baseVertexLocation,
-		UINT a_startInstanceLocation,
-		uint32_t a_callerRva,
-		bool a_candidateAccepted,
-		const char* a_candidateReason,
-		bool a_bridgeOperationActive,
-		const char* a_bridgeOperationReason,
-		bool a_captureAttempted,
-		bool a_drawSuppressed,
-		const char* a_captureReason) noexcept
-	{
-		try {
-			if (!a_context || !IsVRMenuPresentationTraceActive())
-				return;
-
-			std::array<ID3D11ShaderResourceView*, D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT> psSRVs{};
-			a_context->PSGetShaderResources(0, static_cast<UINT>(psSRVs.size()), psSRVs.data());
-			auto releaseViews = ScopeExit([&]() {
-				for (auto* srv : psSRVs) {
-					if (srv)
-						srv->Release();
-				}
-			});
-
-			std::string sources;
-			for (uint32_t slot = 0; slot < psSRVs.size(); ++slot) {
-				VRMenuCompositionTargetMatch source{};
-				if (!TryResolveVRMenuCompositionView(psSRVs[slot], source) ||
-					(!IsVRMenuPresentationTraceCompositionSource(source) &&
-						!IsVRMenuWorldUITraceSource(source))) {
-					continue;
-				}
-				if (!sources.empty())
-					sources += "; ";
-				const auto generation = GetVRMenuPresentationTraceGeneration(source);
-				sources += std::format(
-					"{}:{} view=0x{:X} resource=0x{:X} size={}x{} samples={} format={} copy={} {}",
-					slot,
-					source.name,
-					source.viewIdentity,
-					source.resourceIdentity,
-					source.width,
-					source.height,
-					source.samples,
-					static_cast<uint32_t>(source.format),
-					source.usesTextureCopy,
-					DescribeVRMenuPresentationTraceGeneration(generation));
-			}
-			if (sources.empty())
-				return;
-
-			RecordVRMenuPresentationTraceAccumulatorBridgeDecision();
-			g_vrMenuPresentationTraceLastBridgeEpochId.store(
-				GetCurrentVRMenuPresentationTraceAccumulatorEpochId(),
-				std::memory_order_release);
-			const auto rawHigherCall = g_vrMenuPresentationTraceHigherCallContext;
-			const bool filteredHigherCallActive = GetCurrentVRMenuBridgeHigherCallContext() != nullptr;
-			const auto outputs = DescribeVRMenuPresentationTraceDrawOutputs(a_context);
-			const auto pipelineState = DescribeVRMenuPresentationTraceBridgePipelineState(a_context);
-			ID3D11VertexShader* vertexShader = nullptr;
-			ID3D11PixelShader* pixelShader = nullptr;
-			a_context->VSGetShader(&vertexShader, nullptr, nullptr);
-			a_context->PSGetShader(&pixelShader, nullptr, nullptr);
-			auto releaseShaders = ScopeExit([&]() {
-				if (vertexShader)
-					vertexShader->Release();
-				if (pixelShader)
-					pixelShader->Release();
-			});
-			const uint32_t engineVS = globals::game::currentVertexShader && *globals::game::currentVertexShader ?
-			                              (*globals::game::currentVertexShader)->id :
-			                              0u;
-			const uint32_t enginePS = globals::game::currentPixelShader && *globals::game::currentPixelShader ?
-			                              (*globals::game::currentPixelShader)->id :
-			                              0u;
-			const auto contextIdentity = reinterpret_cast<std::uintptr_t>(a_context);
-			const auto* contextVtable = *reinterpret_cast<std::uintptr_t**>(a_context);
-			const auto vtableIdentity = reinterpret_cast<std::uintptr_t>(contextVtable);
-			const auto drawTarget = contextVtable ? contextVtable[20] : 0u;
-			const bool drawCoverageComplete =
-				IsVRMenuPresentationTraceD3DContextDrawCoverageComplete(a_context);
-			const auto& upscaling = globals::features::upscaling;
-			const auto& runtimePlan = upscaling.GetRuntimeResolutionPlan();
-			g_vrMenuPresentationTraceCounters.bridgeDecisionRecords.fetch_add(1, std::memory_order_acq_rel);
-			if (a_candidateAccepted) {
-				g_vrMenuPresentationTraceCounters.bridgeCandidatesAccepted.fetch_add(1, std::memory_order_acq_rel);
-			} else {
-				g_vrMenuPresentationTraceCounters.bridgeCandidatesRejected.fetch_add(1, std::memory_order_acq_rel);
-			}
-			if (a_captureAttempted)
-				g_vrMenuPresentationTraceCounters.bridgeCaptureAttempts.fetch_add(1, std::memory_order_acq_rel);
-			if (a_drawSuppressed) {
-				g_vrMenuPresentationTraceCounters.bridgeDrawsSuppressed.fetch_add(1, std::memory_order_acq_rel);
-			} else {
-				g_vrMenuPresentationTraceCounters.bridgeDrawsKept.fetch_add(1, std::memory_order_acq_rel);
-			}
-
-			LogVRMenuPresentationTraceLazy(
-				"bridge-decision",
-				[&]() { return std::format(
-							"result={} candidate(accepted={},reason={}) operation(active={},reason={}) capture(attempted={},reason={}) callerRva=0x{:X} arguments=(indexCountPerInstance={},instanceCount={},startIndex={},baseVertex={},startInstance={}) d3dContext(pointer=0x{:X},vtable=0x{:X},drawTarget=0x{:X},type={},drawCoverageComplete={}) sources=[{}] destination={} shaders(d3dVS=0x{:X},d3dPS=0x{:X},engineVS={},enginePS={}) pipeline=({}) higher(rawActive={},readable={},wrapper=0x{:X},subject=0x{:X},flag={},mode={},selector={},filteredActive={},hookInstalled={}) transaction(epoch={},layerGeneration={},firstLayerEpoch={},lastLayerOperationEpoch={},layerFrame={},operations={},published={},runtimePlan(contractGeneration={},method={},owner={},outputTarget={},quality={},render={}x{},final={}x{})) {}",
-							a_drawSuppressed ? "suppressed" : "kept-original",
-							a_candidateAccepted,
-							a_candidateReason ? a_candidateReason : "unavailable",
-							a_bridgeOperationActive,
-							a_bridgeOperationReason ? a_bridgeOperationReason : "unavailable",
-							a_captureAttempted,
-							a_captureReason ? a_captureReason : "not-attempted",
-							a_callerRva,
-							a_indexCount,
-							a_instanceCount,
-							a_startIndexLocation,
-							a_baseVertexLocation,
-							a_startInstanceLocation,
-							contextIdentity,
-							vtableIdentity,
-							drawTarget,
-							static_cast<uint32_t>(a_context->GetType()),
-							drawCoverageComplete,
-							sources,
-							outputs.text,
-							GetCOMIdentityAddress(vertexShader),
-							GetCOMIdentityAddress(pixelShader),
-							engineVS,
-							enginePS,
-							pipelineState,
-							rawHigherCall.active,
-							rawHigherCall.valuesReadable,
-							rawHigherCall.wrapperIdentity,
-							rawHigherCall.subjectIdentity,
-							static_cast<uint32_t>(rawHigherCall.flag),
-							rawHigherCall.mode,
-							static_cast<uint32_t>(rawHigherCall.selector),
-							filteredHigherCallActive,
-							g_vrMenuBridgeHigherCallHookInstalled.load(std::memory_order_acquire),
-							GetCurrentVRMenuPresentationTraceAccumulatorEpochId(),
-							g_vrMenuPresentationTraceCurrentLayerGeneration.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerEpoch.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerLastOperationEpoch.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerFrame.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerOperations.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerPublished.load(std::memory_order_acquire),
-							upscaling.GetActiveVRRenderScaleContractGeneration(),
-							static_cast<uint32_t>(runtimePlan.upscaleMethod),
-							static_cast<uint32_t>(runtimePlan.owner),
-							static_cast<uint32_t>(runtimePlan.outputTarget),
-							runtimePlan.qualityMode,
-							ClampPositiveDimension(runtimePlan.engineRenderSize.x),
-							ClampPositiveDimension(runtimePlan.engineRenderSize.y),
-							ClampPositiveDimension(runtimePlan.finalOutputSize.x),
-							ClampPositiveDimension(runtimePlan.finalOutputSize.y),
-							GetVRMenuPresentationTraceScopeDescription()); });
-		} catch (const std::exception& e) {
-			InvalidateVRMenuPresentationTraceAccumulatorDrawAccounting();
-			ReportVRMenuPresentationTraceFault("while tracing a bridge decision", e.what());
-		} catch (...) {
-			InvalidateVRMenuPresentationTraceAccumulatorDrawAccounting();
-			ReportVRMenuPresentationTraceFault("while tracing a bridge decision");
-		}
-	}
-}
-
 bool Upscaling::ApplyKnownGameMenuFinalComposite(uint32_t a_eyeIndex, Texture2D& a_outputTexture, uint32_t a_eyeWidth, uint32_t a_eyeHeight, uint32_t a_frame)
 {
 	auto traceResult = [&](std::string_view a_result, std::string_view a_reason) {
-		if (IsVRMenuPresentationTraceActive()) {
-			g_vrMenuPresentationTraceCounters.finalCompositeAttempts.fetch_add(1, std::memory_order_acq_rel);
-			if (a_result == "applied") {
-				g_vrMenuPresentationTraceCounters.finalCompositeApplied.fetch_add(1, std::memory_order_acq_rel);
-			} else {
-				g_vrMenuPresentationTraceCounters.finalCompositeRejected.fetch_add(1, std::memory_order_acq_rel);
-			}
-		}
+		RecordVRMenuTraceCompositeResult(a_result);
 		LogVRMenuPresentationTraceLazy(
 			"final-composite",
 			[&]() { return std::format(
@@ -5211,22 +4234,7 @@ bool Upscaling::ApplyKnownGameMenuFinalComposite(uint32_t a_eyeIndex, Texture2D&
 	restorePipelineState();
 	restoreState.Release();
 	traceResult("applied", "success");
-	LogVRMenuPresentationTraceLazy(
-		"menu-layer-lifecycle",
-		[&]() { return std::format(
-					"action=consume result=applied eye={} requestedFrame={} layerGeneration={} firstEpoch={} lastOperationEpoch={} commitFrame={} ageFrames={} operations={} published={} {}",
-					a_eyeIndex,
-					a_frame,
-					g_vrMenuPresentationTraceCurrentLayerGeneration.load(std::memory_order_acquire),
-					g_vrMenuPresentationTraceCurrentLayerEpoch.load(std::memory_order_acquire),
-					g_vrMenuPresentationTraceCurrentLayerLastOperationEpoch.load(std::memory_order_acquire),
-					g_vrMenuPresentationTraceCurrentLayerFrame.load(std::memory_order_acquire),
-					a_frame >= g_vrMenuPresentationTraceCurrentLayerFrame.load(std::memory_order_acquire) ?
-						a_frame - g_vrMenuPresentationTraceCurrentLayerFrame.load(std::memory_order_acquire) :
-						0u,
-					g_vrMenuPresentationTraceCurrentLayerOperations.load(std::memory_order_acquire),
-					g_vrMenuPresentationTraceCurrentLayerPublished.load(std::memory_order_acquire),
-					GetVRMenuPresentationTraceScopeDescription()); });
+	RecordVRMenuTraceLayerConsumption(a_eyeIndex, a_frame);
 	return true;
 }
 
@@ -5269,78 +4277,7 @@ RE::BSEventNotifyControl Upscaling::MenuOpenCloseEventHandler::ProcessEvent(
 	const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*)
 {
 	TrackVRFastTravelInteractionMenuLifecycle(a_event);
-
-	if (a_event && a_event->opening && a_event->menuName == RE::RaceSexMenu::MENU_NAME) {
-		g_vrMenuPresentationTraceRaceSexPreRollPending.store(false, std::memory_order_release);
-		StopVRMenuPresentationTraceRaceSexPreRoll("racesex-open");
-	}
-
-	const bool traceDiagnostics = kEnableVRMenuPresentationTraceDiagnostics &&
-	                              a_event && globals::game::isVR &&
-	                              (ShouldEmitUpscalingDiagLogs() ||
-									  g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire) != 0);
-	const uint32_t traceMenuBit = traceDiagnostics ? GetVRMenuPresentationTraceMenuBit(a_event->menuName.c_str()) : 0;
-	if (traceMenuBit != 0) {
-		const uint32_t previousMenuMask = g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire);
-		if (a_event->opening) {
-			const uint32_t newMenuMask = previousMenuMask | traceMenuBit;
-			if (previousMenuMask != 0) {
-				FlushVRMenuPresentationTraceProducerPass("interrupted-by-menu-open");
-				FlushVRMenuPresentationTraceGlobalOutputPass("interrupted-by-menu-open");
-				g_vrMenuPresentationTraceMenuMask.store(0, std::memory_order_release);
-				LogVRMenuPresentationTraceSummary(
-					"rearmed-on-menu-open",
-					a_event->menuName.c_str(),
-					previousMenuMask);
-			}
-			ArmVRMenuPresentationTrace(a_event->menuName.c_str(), newMenuMask);
-			g_vrMenuPresentationTraceCounters.menuOpens.fetch_add(1, std::memory_order_acq_rel);
-			LogVRMenuPresentationTraceLazy(
-				"menu-event",
-				[&]() { return std::format(
-							"menu=\"{}\" opening=true presentationBit=0x{:X} menus=\"{}\" layer(generation={},firstEpoch={},lastOperationEpoch={},frame={},operations={},published={}) {}",
-							a_event->menuName.c_str(),
-							traceMenuBit,
-							DescribeVRMenuPresentationTraceMenuMask(newMenuMask),
-							g_vrMenuPresentationTraceCurrentLayerGeneration.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerEpoch.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerLastOperationEpoch.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerFrame.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerOperations.load(std::memory_order_acquire),
-							g_vrMenuPresentationTraceCurrentLayerPublished.load(std::memory_order_acquire),
-							GetVRMenuPresentationTraceScopeDescription()); });
-		} else {
-			const uint32_t newMenuMask = previousMenuMask & ~traceMenuBit;
-			if (previousMenuMask != 0) {
-				FlushVRMenuPresentationTraceProducerPass("interrupted-by-menu-close");
-				FlushVRMenuPresentationTraceGlobalOutputPass("interrupted-by-menu-close");
-				g_vrMenuPresentationTraceCounters.menuCloses.fetch_add(1, std::memory_order_acq_rel);
-				LogVRMenuPresentationTraceLazy(
-					"menu-event",
-					[&]() { return std::format(
-								"menu=\"{}\" opening=false presentationBit=0x{:X} menus=\"{}\" layer(generation={},firstEpoch={},lastOperationEpoch={},frame={},operations={},published={}) {}",
-								a_event->menuName.c_str(),
-								traceMenuBit,
-								DescribeVRMenuPresentationTraceMenuMask(newMenuMask),
-								g_vrMenuPresentationTraceCurrentLayerGeneration.load(std::memory_order_acquire),
-								g_vrMenuPresentationTraceCurrentLayerEpoch.load(std::memory_order_acquire),
-								g_vrMenuPresentationTraceCurrentLayerLastOperationEpoch.load(std::memory_order_acquire),
-								g_vrMenuPresentationTraceCurrentLayerFrame.load(std::memory_order_acquire),
-								g_vrMenuPresentationTraceCurrentLayerOperations.load(std::memory_order_acquire),
-								g_vrMenuPresentationTraceCurrentLayerPublished.load(std::memory_order_acquire),
-								GetVRMenuPresentationTraceScopeDescription()); });
-				g_vrMenuPresentationTraceMenuMask.store(newMenuMask, std::memory_order_release);
-				LogVRMenuPresentationTraceSummary(
-					"menu-close",
-					a_event->menuName.c_str(),
-					newMenuMask);
-				if (newMenuMask != 0)
-					ArmVRMenuPresentationTrace("continuation-after-close", newMenuMask);
-			} else {
-				g_vrMenuPresentationTraceMenuMask.store(newMenuMask, std::memory_order_release);
-			}
-		}
-	}
+	RecordVRMenuTraceEvent(a_event);
 
 	if (a_event && a_event->menuName == RE::RaceSexMenu::MENU_NAME) {
 		g_vrRaceSexMenuOpenFromEvent.store(a_event->opening, std::memory_order_release);
@@ -5528,14 +4465,7 @@ bool Upscaling::MenuOpenCloseEventHandler::Register()
 	g_vrStatsMenuOpenFromEvent.store(ui->IsMenuOpen("StatsMenu"), std::memory_order_release);
 	g_vrDialogueMenuOpenFromEvent.store(ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME), std::memory_order_release);
 	g_vrRaceSexMenuOpenFromEvent.store(raceSexMenuOpen, std::memory_order_release);
-	if (kEnableVRMenuPresentationTraceDiagnostics &&
-		globals::game::isVR && ShouldEmitUpscalingDiagLogs()) {
-		const uint32_t initialMenuMask = ReadVRMenuPresentationTraceMenuMask();
-		if (initialMenuMask != 0 &&
-			g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire) == 0) {
-			ArmVRMenuPresentationTrace("event-registration", initialMenuMask);
-		}
-	}
+	ArmVRMenuTraceFromCurrentMenus();
 	if (raceSexMenuOpen) {
 		ExtendVRRaceSexMenuPresentationTail();
 	}
@@ -5702,20 +4632,7 @@ void Upscaling::NotifyGameLoadStarted(
 	ArmVRVendorWorkGate(
 		VRVendorWorkGateSource::GameLoadNotification,
 		a_newGame ? "SKSE new-game notification" : "SKSE post-load notification");
-	StopVRMenuPresentationTraceRaceSexPreRoll("game-load-started");
-	g_vrMenuPresentationTraceRaceSexPreRollPending.store(
-		kEnableVRMenuPresentationTraceDiagnostics && a_newGame,
-		std::memory_order_release);
-	g_vrMenuPresentationTraceRaceSexPreRollActive.store(false, std::memory_order_release);
-	g_vrMenuPresentationTraceRaceSexPreRollEndFrame.store(0, std::memory_order_release);
-	LogVRMenuPresentationTraceLazy(
-		"menu-generation-reset",
-		[&]() { return std::format(
-					"reason=game-load-started newGame={} previousGenerations=[{}] {}",
-					a_newGame,
-					DescribeVRMenuPresentationTraceCurrentGenerations(),
-					GetVRMenuPresentationTraceScopeDescription()); });
-	ResetVRMenuPresentationTraceGenerations();
+	ResetVRMenuTraceForGameLoad(a_newGame);
 	g_vrStartupLoadKind.store(
 		static_cast<uint32_t>(a_newGame ? VRStartupLoadKind::NewGame : VRStartupLoadKind::PostLoadGame),
 		std::memory_order_release);
@@ -5817,220 +4734,6 @@ void Upscaling::FaderMenuAdvanceMovieHook::thunk(
 		a_menu,
 		freezeAdvance ? 0.0f : a_interval,
 		effectiveCurrentTime);
-}
-
-struct VRMenuBridgeHigherCallHook
-{
-	static std::uintptr_t thunk(std::uintptr_t a_wrapperIdentity, uint8_t a_flag, uint32_t a_mode)
-	{
-		const auto invokeProduction = [&]() -> std::uintptr_t {
-			VRMenuBridgeHigherCallContext nextContext{};
-			VRMenuBridgeHigherCallContext filterContext{};
-			if (TryMakeVRMenuBridgeHigherFilterContext(
-					a_wrapperIdentity,
-					a_flag,
-					a_mode,
-					filterContext) &&
-				Upscaling::ShouldTraceVRMenuBridgeDrawOperation()) {
-				nextContext = filterContext;
-			}
-
-			const auto previousContext = g_vrMenuBridgeHigherCallContext;
-			if (previousContext.active == nextContext.active)
-				return func(a_wrapperIdentity, a_flag, a_mode);
-
-			g_vrMenuBridgeHigherCallContext = nextContext;
-			auto restoreContext = ScopeExit([&]() {
-				g_vrMenuBridgeHigherCallContext = previousContext;
-			});
-			return func(a_wrapperIdentity, a_flag, a_mode);
-		};
-
-		const bool presentationTrace = IsVRMenuPresentationTraceActive();
-		if (!presentationTrace)
-			return invokeProduction();
-
-		const auto previousPresentationTraceContext = g_vrMenuPresentationTraceHigherCallContext;
-		++g_vrMenuPresentationTraceHigherCallDepth;
-		RecordVRMenuPresentationTraceAccumulatorHigherCall();
-		g_vrMenuPresentationTraceHigherCallContext =
-			CaptureVRMenuPresentationTraceHigherCallContext(a_wrapperIdentity, a_flag, a_mode);
-		auto finishPresentationTrace = ScopeExit([&]() {
-			g_vrMenuPresentationTraceHigherCallContext = previousPresentationTraceContext;
-			if (g_vrMenuPresentationTraceHigherCallDepth != 0)
-				--g_vrMenuPresentationTraceHigherCallDepth;
-		});
-		return invokeProduction();
-	}
-
-	static inline REL::Relocation<decltype(thunk)> func;
-};
-
-bool TryInstallVRMenuBridgeHigherCallHook()
-{
-	if (!globals::game::isVR)
-		return true;
-
-	static bool attempted = false;
-	static bool installed = false;
-	if (attempted)
-		return installed;
-
-	attempted = true;
-	const auto callsite = REL::Offset(kVRMenuBridgeHigherCallsiteRva).address();
-	if (std::memcmp(
-			reinterpret_cast<const void*>(callsite),
-			kVRMenuBridgeHigherCallExpectedBytes.data(),
-			kVRMenuBridgeHigherCallExpectedBytes.size()) != 0) {
-		logger::warn("[Upscaling] VR menu bridge higher call hook signature mismatch; menu bridge capture disabled.");
-		g_vrMenuBridgeHigherCallHookInstalled.store(false, std::memory_order_release);
-		return false;
-	}
-
-	stl::write_thunk_call<VRMenuBridgeHigherCallHook>(callsite);
-	g_vrMenuBridgeHigherCallHookInstalled.store(true, std::memory_order_release);
-	installed = true;
-	if (ShouldEmitUpscalingDiagLogs()) {
-		logger::debug(
-			"[VRMenuTrace] Installed higher menu bridge hook at RVA 0x{:X}.",
-			kVRMenuBridgeHigherCallsiteRva);
-	}
-	return true;
-}
-
-struct VRMenuBridgeDirectDrawHook
-{
-	static void thunk(
-		ID3D11DeviceContext* a_context,
-		UINT a_indexCount,
-		UINT a_instanceCount,
-		UINT a_startIndexLocation,
-		INT a_baseVertexLocation,
-		UINT a_startInstanceLocation)
-	{
-		const bool presentationTrace = IsVRMenuPresentationTraceActive();
-		if (!presentationTrace && GetCurrentVRMenuBridgeHigherCallContext() == nullptr) {
-			a_context->DrawIndexedInstanced(
-				a_indexCount,
-				a_instanceCount,
-				a_startIndexLocation,
-				a_baseVertexLocation,
-				a_startInstanceLocation);
-			return;
-		}
-
-		++g_vrMenuBridgeDirectDrawDepth;
-		auto finishProductionScope = ScopeExit([&]() {
-			if (g_vrMenuBridgeDirectDrawDepth != 0)
-				--g_vrMenuBridgeDirectDrawDepth;
-		});
-		if (presentationTrace)
-			++g_vrMenuPresentationTraceDirectDrawDepth;
-		auto finishPresentationTrace = ScopeExit([&]() {
-			if (presentationTrace && g_vrMenuPresentationTraceDirectDrawDepth != 0)
-				--g_vrMenuPresentationTraceDirectDrawDepth;
-		});
-		if (presentationTrace) {
-			const bool coverageAtEntry =
-				IsVRMenuPresentationTraceD3DContextDrawCoverageComplete(a_context);
-#ifdef DEVBENCH_BRIDGE_ENABLED
-			Upscaling::InstallVRMenuPresentationTraceD3DHooks(a_context);
-#endif
-			const bool coverageAfterInstall =
-				IsVRMenuPresentationTraceD3DContextDrawCoverageComplete(a_context);
-			RecordVRMenuPresentationTraceAccumulatorDirectBridgeDraw(
-				a_context,
-				coverageAtEntry,
-				coverageAfterInstall);
-		}
-
-		const char* candidateReason = "not-evaluated";
-		const bool bridgeCandidate = Upscaling::ShouldTraceVRMenuBridgeDirectDrawCandidate(
-			a_indexCount,
-			a_instanceCount,
-			a_startIndexLocation,
-			a_baseVertexLocation,
-			a_startInstanceLocation,
-			&candidateReason);
-		const char* bridgeOperationReason = bridgeCandidate ? "not-evaluated" : "candidate-inactive";
-		const bool bridgeOperationActive =
-			bridgeCandidate && Upscaling::ShouldTraceVRMenuBridgeDrawOperation(&bridgeOperationReason);
-		const char* captureReason = "not-attempted";
-		const bool captureAttempted = bridgeCandidate && bridgeOperationActive;
-		const bool drawSuppressed = captureAttempted &&
-		                            Upscaling::TraceVRMenuBridgeDrawOperation(
-										a_context,
-										a_indexCount,
-										a_instanceCount,
-										a_startIndexLocation,
-										a_baseVertexLocation,
-										a_startInstanceLocation,
-										kVRMenuBridgeDirectDrawCallerRva,
-										&captureReason);
-		if (presentationTrace) {
-			LogVRMenuPresentationTraceBridgeDecision(
-				a_context,
-				a_indexCount,
-				a_instanceCount,
-				a_startIndexLocation,
-				a_baseVertexLocation,
-				a_startInstanceLocation,
-				kVRMenuBridgeDirectDrawCallerRva,
-				bridgeCandidate,
-				candidateReason,
-				bridgeOperationActive,
-				bridgeOperationReason,
-				captureAttempted,
-				drawSuppressed,
-				captureReason);
-		}
-		if (presentationTrace)
-			RecordVRMenuPresentationTraceAccumulatorDirectBridgeDrawOutcome(drawSuppressed);
-
-		if (drawSuppressed) {
-			return;
-		}
-
-		a_context->DrawIndexedInstanced(
-			a_indexCount,
-			a_instanceCount,
-			a_startIndexLocation,
-			a_baseVertexLocation,
-			a_startInstanceLocation);
-	}
-};
-
-bool TryInstallVRMenuBridgeDirectDrawHook()
-{
-	if (!globals::game::isVR)
-		return true;
-
-	static bool attempted = false;
-	static bool installed = false;
-	if (attempted)
-		return installed;
-
-	attempted = true;
-	const auto callsite = REL::Offset(kVRMenuBridgeDirectDrawCallsiteRva).address();
-	if (std::memcmp(
-			reinterpret_cast<const void*>(callsite),
-			kVRMenuBridgeDirectDrawExpectedBytes.data(),
-			kVRMenuBridgeDirectDrawExpectedBytes.size()) != 0) {
-		logger::warn("[Upscaling] VR menu bridge direct draw hook signature mismatch; menu bridge capture disabled.");
-		g_vrMenuBridgeDirectDrawHookInstalled.store(false, std::memory_order_release);
-		return false;
-	}
-
-	SKSE::GetTrampoline().write_call<6>(callsite, VRMenuBridgeDirectDrawHook::thunk);
-	g_vrMenuBridgeDirectDrawHookInstalled.store(true, std::memory_order_release);
-	installed = true;
-	if (ShouldEmitUpscalingDiagLogs()) {
-		logger::debug(
-			"[VRMenuTrace] Installed direct menu bridge draw hook at RVA 0x{:X} (caller RVA 0x{:X}).",
-			kVRMenuBridgeDirectDrawCallsiteRva,
-			kVRMenuBridgeDirectDrawCallerRva);
-	}
-	return true;
 }
 
 uint32_t Upscaling::GetVRUpscalingApplyBlockReasonsForAPI() const
@@ -6619,54 +5322,10 @@ void Upscaling::MenuManagerDrawInterfaceStartHook::thunk(int64_t a1)
 	if (!globals::game::isVR)
 		upscaling.ApplyMainFinalLdrNeuralStereo();
 	upscaling.BeginVRMenuDrawInterface();
-	const bool presentationTrace = IsVRMenuPresentationTraceActive();
-	const uint32_t presentationTraceSession = presentationTrace ?
-	                                              g_vrMenuPresentationTraceSession.load(std::memory_order_acquire) :
-	                                              0u;
-	const bool producerTrace = presentationTrace && g_vrMenuPresentationTraceDrawInterfaceDepth == 0;
-	if (presentationTrace) {
-		++g_vrMenuPresentationTraceDrawInterfaceDepth;
-		if (producerTrace) {
-			BeginVRMenuPresentationTraceProducerPass(
-				presentationTraceSession,
-				g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire));
-		}
-		g_vrMenuPresentationTraceCounters.drawInterfaceBegins.fetch_add(1, std::memory_order_acq_rel);
-		LogVRMenuPresentationTraceLazy(
-			"draw-interface-begin",
-			[&]() {
-				const uint32_t menuMask = g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire);
-				return std::format(
-					"argument=0x{:X} menus=\"{}\" {} {}",
-					a1,
-					DescribeVRMenuPresentationTraceMenuMask(menuMask),
-					GetVRMenuPresentationTraceScopeDescription(),
-					DescribeVRMenuPresentationTraceOutputs(globals::d3d::context));
-			});
-	}
+	const auto presentationTrace = BeginVRMenuDrawInterfaceTrace(a1);
 	{
 		auto finishPresentationTrace = ScopeExit([&]() {
-			if (!presentationTrace)
-				return;
-			if (producerTrace)
-				FlushVRMenuPresentationTraceProducerPass("draw-interface-end");
-			if (IsVRMenuPresentationTraceActive() &&
-				g_vrMenuPresentationTraceSession.load(std::memory_order_acquire) == presentationTraceSession) {
-				g_vrMenuPresentationTraceCounters.drawInterfaceEnds.fetch_add(1, std::memory_order_acq_rel);
-				LogVRMenuPresentationTraceLazy(
-					"draw-interface-end",
-					[&]() {
-						const uint32_t menuMask = g_vrMenuPresentationTraceMenuMask.load(std::memory_order_acquire);
-						return std::format(
-							"argument=0x{:X} menus=\"{}\" {} {}",
-							a1,
-							DescribeVRMenuPresentationTraceMenuMask(menuMask),
-							GetVRMenuPresentationTraceScopeDescription(),
-							DescribeVRMenuPresentationTraceOutputs(globals::d3d::context));
-					});
-			}
-			if (g_vrMenuPresentationTraceDrawInterfaceDepth != 0)
-				--g_vrMenuPresentationTraceDrawInterfaceDepth;
+			EndVRMenuDrawInterfaceTrace(presentationTrace, a1);
 		});
 		auto finishProductionMenuPass = ScopeExit([&]() {
 			upscaling.EndVRMenuDrawInterface();

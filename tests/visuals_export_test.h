@@ -226,6 +226,29 @@ void TestOptionalNeuralSettings(const std::filesystem::path& root, bool installe
 	const auto source = root / "OptionalNRExports/OptionalNR/SKSE/Plugins/CommunityShaders";
 	const auto pack = source / "Presets/OptionalNR";
 	auto manifest = ReadProfileDocument(pack / "OptionalNR.json");
+	if (!installed) {
+		Util::PathHelpers::testRoot = source;
+		Json disabled;
+		SetLookSelection(disabled["Presets"], "OptionalNR", false);
+		disabled["Presets"]["csxProfiles"]["OptionalNR"]["featureSwitches"]["NeuralRendering"] = false;
+		NeuralRendering::Runtime::installed = false;
+		LookProfiles offline;
+		offline.CaptureFactorySettings();
+		offline.Load(Json::object(), disabled);
+		Json resaved;
+		offline.SaveSelection(resaved);
+		Require(offline.GetLoadError().empty() && !offline.ControlsFeatureSwitch("NeuralRendering") &&
+					resaved["Presets"]["csxProfiles"]["OptionalNR"]["featureSwitches"]["NeuralRendering"] == false,
+			"an absent NR runtime must not erase a saved personal switch");
+		NeuralRendering::Runtime::installed = true;
+		const auto before = neural.settings;
+		LookProfiles restored;
+		restored.CaptureFactorySettings();
+		restored.Load(Json::object(), resaved);
+		Require(restored.GetLoadError().empty() && restored.ControlsFeatureSwitch("NeuralRendering") && !neural.IsPerformanceToggleEnabled(),
+			"the personal switch must override the authored switch when NR returns");
+		neural.settings = before;
+	}
 	manifest["csx"]["featureSwitches"]["NeuralRendering"] = "ignored without provider";
 	manifest["csx"]["sceneOverrides"]["NeuralRendering"] = { { "colour", { { "mode", "unknown" } } } };
 	manifest["csx"]["compositeFeatures"].push_back("NeuralRendering");

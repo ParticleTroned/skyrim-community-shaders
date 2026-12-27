@@ -643,6 +643,15 @@ void TestAutomaticPresets()
 	const auto afterManual = sky.settings;
 	PerformancePage::Load(savedSelection);
 	Require(sky.settings == afterManual && PerformancePage::Status()["selected"] == "" && FeaturePresets::Selected(sky) == "Quality", "selection persistence does not reapply presets");
+	auto legacySelection = savedSelection;
+	legacySelection["Performance Selection"]["profile"] = "User defined";
+	PerformancePage::Load(legacySelection);
+	json normalized;
+	PerformancePage::Save(normalized);
+	legacySelection["Performance Selection"]["profile"] = "MyPerformance";
+	Require(normalized == legacySelection && sky.settings == afterManual,
+		"the legacy selection name must retain feature selections without reapplying them");
+	PerformancePage::Load(savedSelection);
 	const auto restores = sky.restores;
 	Require(!PerformancePage::ApplyFeaturePreset("Skylighting", "Invalid")["accepted"] && sky.restores == restores && sky.settings == afterManual,
 		"invalid preset requests must not capture or restore native resources");

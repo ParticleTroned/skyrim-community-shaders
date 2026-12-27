@@ -136,6 +136,10 @@ namespace Presets
 		auto& switches = personal["featureSwitches"];
 		const auto previous = std::move(switches);
 		switches = Json::object();
+		// Optional NR switches are omitted from the active pack while its provider is absent.
+		if (selected.front().hasOptionalSettings && !selected.front().featureSwitches.contains("NeuralRendering"))
+			if (const auto saved = previous.find("NeuralRendering"); saved != previous.end() && saved->is_boolean())
+				switches["NeuralRendering"] = *saved;
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
 			if (!selected.front().featureSwitches.contains(name))

@@ -40,7 +40,7 @@ void TestLegacyPresetProfiles(const std::filesystem::path& root)
 		loaded.StageLegacySettings(source, converted);
 		auto saved = source;
 		Require(loaded.PrepareLegacySave(saved, error) && saved == converted, id + " keeps the effective saved legacy baseline");
-		const bool prepared = PresetCompatibility::PrepareUserSave(saved, Plugin::VERSION_LABEL, true, error);
+		const bool prepared = PresetCompatibility::PrepareUserSave(saved, "CSX 3.21.2-VR", true, error);
 		Require(prepared, id + ": " + error);
 		const bool collected = loaded.PrepareSave(saved, error, feature);
 		Require(collected, id + ": " + error);
@@ -50,6 +50,11 @@ void TestLegacyPresetProfiles(const std::filesystem::path& root)
 		Require(saved.at("Preset Source") == source.at("Preset Compatibility") && !saved.contains("Preset Compatibility") &&
 					saved.at("Presets").at("csxLookSchema") == 1,
 			id + " adopts the current profile layout with source provenance");
+		auto upgraded = saved;
+		upgraded["Version"] = Plugin::VERSION_LABEL;
+		Require(!PresetCompatibility::NeedsUserMigration(saved) && PresetCompatibility::Evaluate(saved, Plugin::VERSION_LABEL).ShouldApply() &&
+					PresetCompatibility::PrepareUserSave(saved, Plugin::VERSION_LABEL, true, error) && saved == upgraded,
+			id + " patch upgrades must preserve every setting and the original source marker");
 		LookProfiles reloaded;
 		reloaded.CaptureFactorySettings();
 		reloaded.Load(Json::object(), saved);

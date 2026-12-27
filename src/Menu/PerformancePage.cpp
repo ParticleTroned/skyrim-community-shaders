@@ -818,14 +818,17 @@ namespace MenuUI::PerformancePage
 		}
 		try {
 			const auto selection = a_settings.value("Performance Selection", json::object());
-			const auto profile = selection.value("profile", std::string{});
-			if (!profile.empty() && std::ranges::find(PerformanceProfiles::Names, profile) == PerformanceProfiles::Names.end())
+			const auto savedName = selection.value("profile", std::string{});
+			const auto profile = ProfileName(savedName);
+			const auto position = std::ranges::find(PerformanceProfiles::Names, profile);
+			if (!profile.empty() && position == PerformanceProfiles::Names.end())
 				throw std::invalid_argument("Unknown selected performance preset");
 			FeaturePresets::Load(selection.value("features", json::object()));
 			activeProfile = profile;
-			selectedProfile = profile.empty() ? 4 : static_cast<int>(std::ranges::find(PerformanceProfiles::Names, profile) - PerformanceProfiles::Names.begin());
+			selectedProfile = profile.empty() ? 4 : static_cast<int>(position - PerformanceProfiles::Names.begin());
 		} catch (const std::exception& error) {
 			activeProfile.clear();
+			selectedProfile = 4;
 			FeaturePresets::Load(json::object());
 			logger::warn("Performance Selection: invalid metadata ignored; feature settings retained: {}", error.what());
 		}

@@ -1885,13 +1885,15 @@ int main() {
 
     def test_graphics_revision_invalidation_coverage(self):
         source = (ROOT / "src/ShaderCache.cpp").read_text(encoding="utf-8")
-        for signature in ("void ShaderCache::Clear()", "void ShaderCache::Clear(RE::BSShader::Type"):
+        for signature in ("void ShaderCache::Clear(ClearReason", "void ShaderCache::Clear(RE::BSShader::Type"):
             with self.subTest(signature=signature):
                 self.assertIn("graphicsShaderRevision.fetch_add(1, std::memory_order_release)", block(source, signature))
 
     def test_paired_shader_readiness(self):
         source = (ROOT / "src/Features/GrassOptimizations/GrassBucketRenderer.cpp").read_text(encoding="utf-8")
         method = block(source, "bool GrassBucketRenderer::Impl::PrepareDrawShaders(")
+        header = (ROOT / "src/ShaderCache.h").read_text(encoding="utf-8")
+        descriptors = header[header.index("enum class GrassShaderTechniques"):header.index("enum class ParticleShaderTechniques")]
         driver = r'''
 #include <array>
 #include <cassert>
@@ -1903,9 +1905,8 @@ namespace RE { struct BSShader { enum class Type { Grass }; }; }
 template<class T> struct Retained { T* value = nullptr; explicit operator bool() const { return value != nullptr; } };
 namespace SIE {
 struct ShaderCache {
-    enum class GrassShaderTechniques { RenderDepth = 8 };
-    enum class GrassShaderFlags { NoCollision = 0x400, BasicCollision = 0x800, AlphaTest = 0x10000 };
     static constexpr uint32_t GetCharacterCategoryFlag(RE::BSShader::Type) { return 0x200; }
+    DESCRIPTORS
     struct Vertex { ID3D11VertexShader* shader; };
     struct Pixel { ID3D11PixelShader* shader; };
     std::array<ID3D11VertexShader, 2> vertexObjects;
@@ -2036,7 +2037,7 @@ int main() {
         assert(renderer.PrepareDrawShaders());
     }
 }
-'''.replace("METHOD", method)
+'''.replace("METHOD", method).replace("DESCRIPTORS", descriptors)
         result = compile_fixture(driver)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

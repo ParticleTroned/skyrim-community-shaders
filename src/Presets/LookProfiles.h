@@ -81,7 +81,8 @@ namespace Presets
 	private:
 		static bool HasVisualConflict(const Feature& feature, std::string_view name);
 		Json Capture() const;
-		Json Schemas() const;
+		Json Schemas() const { return Schemas(Capture()); }
+		Json Schemas(Json schemas) const;
 		bool Apply(const Json& candidate, std::string& error);
 		Json Appearance(const Json& values) const;
 		Json DocumentAppearance(const Json& settings) const;

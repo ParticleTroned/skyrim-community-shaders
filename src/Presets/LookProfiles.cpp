@@ -197,9 +197,8 @@ namespace Presets
 		return values;
 	}
 
-	Json LookProfiles::Schemas() const
+	Json LookProfiles::Schemas(Json schemas) const
 	{
-		auto schemas = Capture();
 		for (auto& [feature, values] : schemas.items()) values = CompleteSettingsSchema(feature, std::move(values));
 		for (auto* feature : Feature::GetFeatureList()) {
 			const auto name = feature->GetShortName();
@@ -373,8 +372,8 @@ namespace Presets
 			}
 			std::vector<LookPack> packs;
 			Json interior = Json::object();
+			const auto schemas = managed ? Schemas(previous) : Json::object();
 			if (managed) {
-				const auto schemas = Schemas();
 				const auto ids = savedSelection.value("baselinePackIds", Json::array());
 				if (!ids.is_array() || ids.size() > 1)
 					throw std::runtime_error("CSX selects one Look at a time");
@@ -404,7 +403,7 @@ namespace Presets
 				if (!profiles.is_object())
 					throw std::runtime_error("Invalid personal Visuals profiles");
 				const auto personal = profiles.value(id, Json::object());
-				const auto edits = AvailableEdits(personal, Schemas());
+				const auto edits = AvailableEdits(personal, schemas);
 				Json preferences = Json::object();
 				if (!packs.empty()) {
 					ApplyModlistSwitches(PersonalSwitches(packs.front(), personal), userSettings, candidate);
@@ -427,7 +426,7 @@ namespace Presets
 					OverlayProfileEdits(appearance, Appearance(edits));
 					for (const auto& [feature, values] : appearance.items())
 						candidate[feature] = ReplaceAppearance(feature, candidate[feature], values);
-					scenes->LoadLookEdits(ReplaceInteriorAppearance(scenes->SerializeLookEdits(), personal.value("interior", Json::array())), Schemas());
+					scenes->LoadLookEdits(ReplaceInteriorAppearance(scenes->SerializeLookEdits(), personal.value("interior", Json::array())), schemas);
 				}
 				std::string error;
 				if (!packs.empty() && packs.front().baseline.contains("ScreenSpaceGI") && candidate.contains("ScreenSpaceGI") &&
@@ -728,7 +727,8 @@ namespace Presets
 			if (resetEdits)
 				profiles.erase(newId);
 			const auto personal = profiles.value(newId, Json::object());
-			const auto edits = AvailableEdits(personal, Schemas());
+			const auto schemas = Schemas(current);
+			const auto edits = AvailableEdits(personal, schemas);
 			const auto requestedSwitches = packs.empty() ? Json::object() : PersonalSwitches(packs.front(), personal);
 			const auto preferences = packs.empty() ? Json::object() : PresetInterface(packs.front(), personal);
 			std::vector<Feature*> switches;
@@ -793,7 +793,7 @@ namespace Presets
 				interfaceTouched = true;
 				ApplyInterface(preferences);
 			}
-			scenes->LoadLookEdits(ReplaceInteriorAppearance(scenes->SerializeLookEdits(), personal.value("interior", Json::array())), Schemas());
+			scenes->LoadLookEdits(ReplaceInteriorAppearance(scenes->SerializeLookEdits(), personal.value("interior", Json::array())), schemas);
 			scenes->UseLookPersistence(true);
 			Json interior = Json::object();
 			for (const auto& pack : packs) Overlay(interior, pack.interior);
@@ -1028,13 +1028,8 @@ namespace Presets
 			pack.interfaceSettings = preferences;
 			if (pack.manifest.empty())
 				pack.manifest = { { "version", "1.0.0" }, { "description", "CSX appearance preset" } };
-			if (selected.size() == 1) {
-				for (const auto* key : { "csVersion", "requiredPlugins" })
-					if (selected.front().manifest.contains(key))
-						pack.manifest[key] = selected.front().manifest[key];
-			}
 			const auto captured = Capture();
-			const auto schemas = Schemas();
+			const auto schemas = Schemas(captured);
 			auto baseline = Appearance(captured);
 			for (const auto& [feature, values] : captured.items()) {
 				auto personal = PersonalAppearance(feature, values);
@@ -1042,10 +1037,12 @@ namespace Presets
 					Overlay(pack.sceneOverrides[feature], personal);
 			}
 			auto switches = Json::object();
-			if (const auto profiles = savedSelection.find("csxProfiles"); !selected.empty() && profiles != savedSelection.end() && profiles->contains(ActiveId())) {
+			auto savedEdits = Json::object();
+			if (const auto profiles = savedSelection.find("csxProfiles"); profiles != savedSelection.end() && profiles->contains(ActiveId())) {
 				const auto& personal = profiles->at(ActiveId());
-				pack.featureSwitches = PersonalSwitches(pack, personal);
-				OverlayProfileEdits(pack.baseline, AvailableEdits(personal, schemas));
+				if (!selected.empty())
+					pack.featureSwitches = PersonalSwitches(pack, personal);
+				savedEdits = AvailableEdits(personal, schemas);
 			}
 			pack.compositeFeatures = Json::array();
 			for (auto* feature : Feature::GetFeatureList()) {
@@ -1057,6 +1054,12 @@ namespace Presets
 						switches[name] = pack.featureSwitches.at(name);
 					if (pack.baseline.contains(name))
 						baseline[name] = pack.baseline.at(name);
+					// Dormant personal edits still take precedence over weather and interior layers.
+					if (const auto edit = savedEdits.find(name); edit != savedEdits.end()) {
+						const auto values = InheritLegacyVisualsFlags(name, baseline[name], *edit);
+						Overlay(baseline[name], values);
+						Overlay(pack.sceneOverrides[name], values);
+					}
 				} else if (feature->loaded)
 					switches[name] = feature->IsPerformanceToggleEnabled();
 			}

@@ -56,7 +56,7 @@ namespace
 				document["Upscaling"] = { { "upscaleMethod", 2 }, { "upscaleMethodNoDLSS", 2 }, { "qualityMode", 1 } };
 				document["Unavailable Feature"] = { { "enabled", false }, { "value", 0 }, { "future", nullptr } };
 				const auto original = document;
-				for (const auto label : { "CSX 3.19.2-VR", "CSX 3.20.1-VR", "CSX 3.21.1-VR", "CSX 3.22.0-VR", "CSX 4.0.0-VR" }) {
+				for (const auto label : { "CSX 3.19.2-VR", "CSX 3.20.1-VR", "CSX 3.21.1-VR", "CSX 3.21.3-VR", "CSX 3.22.0-VR", "CSX 4.0.0-VR" }) {
 					assert(PresetCompatibility::Evaluate(document, label).ShouldApply() && document == original);
 					auto saved = document;
 					std::string error;
@@ -113,9 +113,12 @@ namespace
 		reject(Json::array());
 		reject(Json(nullptr));
 		for (const auto runtime : { "SE", "AE", "VR" }) {
-			const auto label = std::string("CSX 3.21.1-") + runtime;
+			const auto label = std::string("CSX 3.21.2-") + runtime;
+			const auto next = std::string("CSX 3.21.3-") + runtime;
 			for (const auto revision : { 1u, 40u, 41u }) {
 				Json saved{ { "Settings Format", { { "version", 1u }, { "settingsRevision", revision }, { "runtime", runtime } } },
+					{ "Presets", { { "csxLookSchema", 1 }, { "csxProfiles", { { "", { { "manualEdits", { { "Skylighting", { { "MinDiffuseVisibility", .35 } } } } } } } } } } },
+					{ "Performance Profiles", { { "version", 2 }, { "base", "Quality" }, { "choices", { { "features", { { "Wetterness", false } } } } }, { "settings", Json::object() } } },
 					{ "Upscaling", { { "upscaleMethod", 2 }, { "qualityMode", 1 } } },
 					{ "Unavailable Feature", { { "enabled", false }, { "custom", 0 } } } };
 				assert(PresetCompatibility::Evaluate(saved, label).ShouldApply());
@@ -126,6 +129,11 @@ namespace
 				std::string error;
 				assert(PresetCompatibility::PrepareUserSave(saved, label, true, error) && saved == expected);
 				assert(!PresetCompatibility::NeedsUserMigration(saved));
+				assert(PresetCompatibility::Evaluate(saved, next).ShouldApply());
+				assert(PresetCompatibility::PrepareUserSave(saved, next, false, error) && saved == expected);
+				expected["Version"] = next;
+				assert(PresetCompatibility::PrepareUserSave(saved, next, true, error) && saved == expected);
+				assert(PresetCompatibility::Evaluate(saved, label).ShouldApply());
 			}
 		}
 	}

@@ -29,7 +29,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(float3, x, y, z)
 #include "Features/WaterAppearance.h"
 namespace Plugin
 {
-	constexpr auto VERSION_LABEL = "CSX 3.21.1-VR";
+	constexpr auto VERSION_LABEL = "CSX 3.21.3-VR";
 }
 
 // Only engine services are substituted; profile loading, saving and exchange use production code.
@@ -433,6 +433,10 @@ void TestConflictingVisualFeatures(const std::filesystem::path& root)
 				edited["Presets"]["csxProfiles"]["Terrain"]["featureSwitches"][terrain.shortName] == false,
 		"a conflicting feature keeps its personal switch across saves");
 	Require(profiles.Export("SharedTerrain", error), "export must accept validated dormant settings");
+	const auto shared = ReadProfileDocument(LookProfiles::RootPath() / "SharedTerrain/SharedTerrain.json");
+	Require(shared["csx"].contains("sceneOverrides") && shared["csx"]["sceneOverrides"].contains(terrain.shortName) &&
+				shared["csx"]["sceneOverrides"][terrain.shortName].at("Strength") == .5,
+		"exported personal edits must still override scene layers after a conflict ends");
 	terrain.conflict = helper.conflict = nullptr;
 	terrain.loaded = helper.toggleSupported = true;
 	Require(profiles.Select("SharedTerrain", error) && !terrain.IsPerformanceToggleEnabled() &&

@@ -6148,6 +6148,8 @@ if(BUILD_CONTROLLER_TESTS)
     set(_vendor_reset_headers
         "${_vendor_reset_test_dir}/vendor_lifecycle_under_test.h"
         "${_vendor_reset_test_dir}/vendor_reset_under_test.h"
+        "${_vendor_reset_test_dir}/vendor_pending_reset_under_test.h"
+        "${_vendor_reset_test_dir}/vendor_resources_current_under_test.h"
     )
     add_custom_command(
         OUTPUT ${_vendor_reset_headers}
@@ -6156,6 +6158,7 @@ if(BUILD_CONTROLLER_TESTS)
             "-DOUTPUT_DIRECTORY=${_vendor_reset_test_dir}" -P
             "${PROJECT_SOURCE_DIR}/tests/extract_vendor_reset.cmake"
         DEPENDS
+            src/Features/Upscaling.cpp
             src/Features/Upscaling/ResourceChecks.cpp
             src/Features/Upscaling/VRVendorLifecycle.cpp
             tests/extract_vendor_reset.cmake

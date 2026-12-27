@@ -2,12 +2,18 @@
 
 #include <atomic>
 #include <cstdint>
+#include <iostream>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
 namespace globals::game
 {
 	bool isVR = true;
+}
+namespace FSRColorContractPolicy
+{
+	enum class ReplacementState { None, Pending, Ready };
 }
 namespace FidelityFX
 {
@@ -26,7 +32,8 @@ struct Upscaling
 	{
 		kDLSS,
 		kFSR,
-		kTAA
+		kTAA,
+		kNONE
 	};
 	enum class VRVendorRuntimeLifecyclePhase
 	{
@@ -57,8 +64,20 @@ struct Upscaling
 	} controller;
 	struct Host
 	{
-		bool quarantined = false;
-		bool IsHostFSRStateQuarantined() const { return quarantined; }
+		bool quarantined = false, pendingTeardown = false;
+		mutable unsigned quarantineReads = 0, teardownReads = 0;
+		bool IsHostFSRStateQuarantined() const
+		{
+			++quarantineReads;
+			return quarantined;
+		}
+		bool HasFSRResourcesPendingTeardown() const
+		{
+			++teardownReads;
+			return quarantined || pendingTeardown;
+		}
+		FSRColorContractPolicy::ReplacementState replacement = FSRColorContractPolicy::ReplacementState::None;
+		auto GetDevBenchFsrColorContractReplacementState() const { return replacement; }
 	} fidelityFX;
 	std::atomic<bool> pendingDLSSReset = false, pendingFSRReset = false;
 	std::atomic<bool> pendingPerfModeRenderTargetRecreate = false, perfModeRenderTargetRecreateInProgress = false;
@@ -67,7 +86,28 @@ struct Upscaling
 	uint64_t requestKey = 7;
 	bool includeInactive = true, loading = false;
 	mutable unsigned keyReads = 0, snapshotReads = 0, generationReads = 0;
-	unsigned resetPathCalls = 0;
+	unsigned resetPathCalls = 0, resourceChecks = 0;
+	bool runtimeReady = true, deferLifecycle = false, reuseOrdinarySave = false;
+	bool pendingTransition = false, commonCurrent = true;
+	std::atomic<bool> vrRenderScaleResourceTrackingSyncPending = false;
+	uint32_t resourceCheckLastCompletedFrame = std::numeric_limits<uint32_t>::max();
+	UpscaleMethod resourceCheckLastCompletedMethod = UpscaleMethod::kNONE;
+	uint64_t resourceCheckLastCompletedGateState = 0, gateState = 1;
+	bool resourceCheckStable = true;
+	UpscaleMethod resourceCheckStableMethod = UpscaleMethod::kDLSS;
+	uint64_t resourceCheckStableKey = 5, stableKey = 5;
+	bool IsVendorRuntimeReadyForActiveContract(UpscaleMethod) const { return runtimeReady; }
+	bool ShouldDeferVRVendorLifecycleMutation() const { return deferLifecycle; }
+	bool ShouldReuseOrdinarySaveResources() const { return reuseOrdinarySave; }
+	bool HasPendingVRUpscalingTransition() const { return pendingTransition; }
+	bool IsCommonVendorResourceContractCurrent(UpscaleMethod) const { return commonCurrent; }
+	uint64_t GetVRVendorEffectiveWorkGateState() const { return gateState; }
+	bool CheckResources(UpscaleMethod)
+	{
+		++resourceChecks;
+		return false;
+	}
+	bool EnsureResourcesCurrent(UpscaleMethod);
 	uint32_t GetVRVendorEvaluationContractGeneration(UpscaleMethod) const
 	{
 		++generationReads;
@@ -91,8 +131,14 @@ bool ShouldIncludeInactiveVRVendorReset(const Upscaling& upscaling, Upscaling::U
 bool IsUpscalingLoadTransitionContextActive(const Upscaling& upscaling) { return upscaling.loading; }
 bool ShouldRetainInactiveFSROwnership(const Upscaling&, Upscaling::UpscaleMethod, std::optional<bool> = std::nullopt);
 
+uint32_t currentFrame = 11;
+uint32_t GetFrameScopedUpscalingWorkFrame() { return currentFrame; }
+uint64_t BuildResourceCheckStableKey(const Upscaling& upscaling, Upscaling::UpscaleMethod) { return upscaling.stableKey; }
+
 #include "vendor_lifecycle_under_test.h"
 #include "vendor_reset_under_test.h"
+#include "vendor_pending_reset_under_test.h"
+#include "vendor_resources_current_under_test.h"
 
 void Require(bool value)
 {
@@ -100,8 +146,111 @@ void Require(bool value)
 		throw std::runtime_error("Vendor reset admission regression");
 }
 
+void ConfigureRetention(Upscaling& up, unsigned state)
+{
+	using Method = Upscaling::UpscaleMethod;
+	up.fidelityFX.quarantined = state == 1;
+	if (state == 2 || state == 3)
+		up.fsrResourceFailureRequestKey = up.requestKey + (state == 3 ? 1 : 0);
+	if (state >= 4) {
+		up.controller.fsrLifecycle.phase = Upscaling::VRVendorRuntimeLifecyclePhase::Failed;
+		up.controller.fsrLifecycle.transitionEpoch = state == 4 ? up.controller.targetEpoch : 0;
+		if (state == 5) {
+			up.controller.fsrLifecycle.requestedGeneration = 4;
+			up.controller.stable = { true, false, Method::kFSR, 4 };
+			up.controller.requested = { true, false, Method::kTAA, 0, Upscaling::VRUpscalingTransitionOrigin::RecoveryRelatch };
+		}
+	}
+}
+
+void CheckRetentionWork(const Upscaling& up, bool needed, unsigned retention)
+{
+	Require(up.fidelityFX.quarantineReads == (needed ? 1u : 0u));
+	Require(up.keyReads == (needed && retention != 1 ? 1u : 0u));
+	Require(up.snapshotReads == (needed && retention != 1 && retention != 2 ? 1u : 0u));
+}
+
+void CheckPendingResetAdmission()
+{
+	using Method = Upscaling::UpscaleMethod;
+	for (auto method : { Method::kNONE, Method::kTAA, Method::kDLSS, Method::kFSR }) {
+		for (unsigned flags = 0; flags < 16; ++flags) {
+			for (unsigned retention = 0; retention < 6; ++retention) {
+				Upscaling up;
+				up.includeInactive = (flags & 1) != 0;
+				up.runtimeReady = (flags & 2) != 0;
+				up.pendingDLSSReset = (flags & 4) != 0;
+				up.pendingFSRReset = (flags & 8) != 0;
+				ConfigureRetention(up, retention);
+				const bool retainsInactive = retention != 0 && retention != 3;
+				const bool dlssBlocked = !up.runtimeReady || up.pendingDLSSReset ||
+					(up.includeInactive && up.pendingFSRReset && !retainsInactive);
+				const bool fsrBlocked = !up.runtimeReady || up.pendingFSRReset ||
+					(up.includeInactive && up.pendingDLSSReset);
+				const bool expected = method == Method::kDLSS ? dlssBlocked :
+					method == Method::kFSR ? fsrBlocked : false;
+				Require(HasPendingVRVendorRuntimeReset(up, method) == expected);
+				const bool needsRetention = method == Method::kDLSS && up.runtimeReady &&
+					!up.pendingDLSSReset && up.includeInactive && up.pendingFSRReset;
+				CheckRetentionWork(up, needsRetention, retention);
+			}
+		}
+	}
+}
+
+void CheckStableResourceAdmission()
+{
+	using Method = Upscaling::UpscaleMethod;
+	for (auto method : { Method::kNONE, Method::kTAA, Method::kDLSS, Method::kFSR }) {
+		for (unsigned flags = 0; flags < 8; ++flags) {
+			for (unsigned retention = 0; retention < 6; ++retention) {
+				Upscaling up;
+				up.resourceCheckStableMethod = method;
+				up.pendingFSRReset = (flags & 1) != 0;
+				up.fidelityFX.pendingTeardown = (flags & 2) != 0;
+				up.pendingDLSSReset = (flags & 4) != 0;
+				ConfigureRetention(up, retention);
+				const bool inactiveResources = method != Method::kFSR &&
+					(up.fidelityFX.pendingTeardown || up.fidelityFX.quarantined);
+				const bool retainsInactive = method != Method::kFSR && retention != 0 && retention != 3;
+				const bool expected = !up.pendingDLSSReset &&
+					(!(up.pendingFSRReset || inactiveResources) || retainsInactive);
+				Require(up.EnsureResourcesCurrent(method) == expected);
+				Require(up.resourceChecks == (expected ? 0u : 1u));
+				const bool needsRetention = method != Method::kFSR && (up.pendingFSRReset || inactiveResources);
+				CheckRetentionWork(up, needsRetention, retention);
+				Require(up.fidelityFX.teardownReads == (method == Method::kFSR ? 0u : 1u));
+			}
+		}
+	}
+	// Each new frame observes current retirement and failure state without a cache.
+	Upscaling up;
+	Require(up.EnsureResourcesCurrent(Method::kDLSS));
+	++currentFrame;
+	up.pendingFSRReset = true;
+	Require(!up.EnsureResourcesCurrent(Method::kDLSS));
+	up.fsrResourceFailureRequestKey = up.requestKey;
+	Require(up.EnsureResourcesCurrent(Method::kDLSS));
+	++currentFrame;
+	up.fsrResourceFailureRequestKey.reset();
+	Require(!up.EnsureResourcesCurrent(Method::kDLSS));
+	up.pendingFSRReset = false;
+	up.fidelityFX.pendingTeardown = true;
+	Require(!up.EnsureResourcesCurrent(Method::kDLSS));
+	up.fidelityFX.quarantined = true;
+	Require(up.EnsureResourcesCurrent(Method::kDLSS));
+	++currentFrame;
+	up.resourceCheckStableMethod = Method::kFSR;
+	up.pendingFSRReset = true;
+	Require(!up.EnsureResourcesCurrent(Method::kFSR));
+	up.reuseOrdinarySave = true;
+	Require(!up.EnsureResourcesCurrent(Method::kFSR));
+}
+
 int main()
 {
+	CheckPendingResetAdmission();
+	CheckStableResourceAdmission();
 	using Method = Upscaling::UpscaleMethod;
 	for (bool quarantine : { false, true }) {
 		for (auto active : { 0u, 2u }) {
@@ -171,4 +320,5 @@ int main()
 		Require(up.ApplyPendingVendorRuntimeReset(Method::kDLSS, "") && up.resetPathCalls == 0);
 		Require(up.keyReads == (defer == 3 ? 0u : 1u));
 	}
+	std::cout << "FSR retention admission: 576 state combinations and live rechecks passed\n";
 }

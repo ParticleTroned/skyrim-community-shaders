@@ -23,3 +23,10 @@ extract("bool Upscaling::ApplyPendingVendorRuntimeReset(" "\n\tconst char* conte
     vendor_reset_under_test.h)
 file(APPEND "${OUTPUT_DIRECTORY}/vendor_reset_under_test.h"
     "\t(void)a_context;\n\t(void)latchTerminalFSRFailure;\n\t++resetPathCalls;\n\treturn false;\n}\n")
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling.cpp" source)
+extract("\tbool HasPendingVRVendorRuntimeReset(" "\n\tbool ShouldDeferHMDClearMask("
+    vendor_pending_reset_under_test.h)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/ResourceChecks.cpp" source)
+extract("bool Upscaling::EnsureResourcesCurrent(" "\n}\n"
+    vendor_resources_current_under_test.h)
+file(APPEND "${OUTPUT_DIRECTORY}/vendor_resources_current_under_test.h" "}\n")

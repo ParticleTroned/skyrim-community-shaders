@@ -1058,15 +1058,13 @@ namespace UpscalingDetail
 	{
 		const bool includeInactiveVendorReset = ShouldIncludeInactiveVRVendorReset(a_upscaling, a_upscaleMethod);
 		const bool activeRuntimeGenerationMismatch = !a_upscaling.IsVendorRuntimeReadyForActiveContract(a_upscaleMethod);
-		const bool terminalInactiveFSRReset =
-			ShouldRetainInactiveFSROwnership(a_upscaling, a_upscaleMethod);
 		switch (a_upscaleMethod) {
 		case Upscaling::UpscaleMethod::kDLSS:
 			return activeRuntimeGenerationMismatch ||
 			       a_upscaling.pendingDLSSReset.load(std::memory_order_acquire) ||
 			       (includeInactiveVendorReset &&
-					   !terminalInactiveFSRReset &&
-					   a_upscaling.pendingFSRReset.load(std::memory_order_acquire));
+					   a_upscaling.pendingFSRReset.load(std::memory_order_acquire) &&
+					   !ShouldRetainInactiveFSROwnership(a_upscaling, a_upscaleMethod));
 		case Upscaling::UpscaleMethod::kFSR:
 			return activeRuntimeGenerationMismatch ||
 			       a_upscaling.pendingFSRReset.load(std::memory_order_acquire) ||

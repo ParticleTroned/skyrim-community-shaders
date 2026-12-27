@@ -37,6 +37,12 @@ RWStructuredBuffer<float4> Result : register(u4);
 }
 
 #if !defined(TEST_CAPTURE)
+	PS_OUTPUT CheckFoveation(PS_INPUT input)
+{
+	input.TexCoord = Stereo::ConvertToStereoUV(RayStart.xy, Eye);
+	return ReflectionMain(input);
+}
+
 	[numthreads(1, 1, 1)] void CheckResolve()
 {
 	float3 resolved;

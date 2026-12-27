@@ -56,8 +56,6 @@ bool IsReflectionDepthValid(float rawDepth)
 
 #	if defined(VR)
 static const int minFoveatedIterations = 16;
-static const float kSSRFoveationDepthAgreeThreshold = 0.05f;
-static const float kSSRFoveationBackCheckThresholdPixels = 1.0f;
 
 float GetVRSSRFoveationWeight(float ssrFoveationMode, float2 eyeUv, uint eyeIndex)
 {
@@ -335,26 +333,8 @@ PS_OUTPUT main(PS_INPUT input)
 	float ssrFoveationMode = SharedData::VRFoveationModes.x;
 	[branch] if (ssrFoveationMode >= FOVEATED_SHADER_DETAIL_MODE_FEATHERED)
 	{
-		float ownFoveationWeight = GetVRSSRFoveationWeight(ssrFoveationMode, uv, eyeIndex);
-		float otherFoveationWeight = ownFoveationWeight;
-		bool otherFoveationValid = false;
-		Stereo::StereoBilateralResult reprojection = Stereo::ReprojectToOtherEye(
-			Stereo::ConvertToStereoUV(uv, eyeIndex), nativeDepth, eyeIndex, float2(depthTextureDimensions));
-		[branch] if (reprojection.valid)
-		{
-			float2 otherEyeScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
-				FrameBuffer::GetDynamicResolutionAdjustedScreenPosition(reprojection.otherStereoUV),
-				1 - eyeIndex, depthTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
-			float otherDepth = DepthTex.SampleLevel(DepthSampler, otherEyeScreenPosition, 0).x;
-			// Nonlinear depth alone can accept an occluder at a different distance.
-			Stereo::FinalizeStereoBlend(reprojection, Stereo::ConvertToStereoUV(uv, eyeIndex), nativeDepth, otherDepth,
-				eyeIndex, float2(depthTextureDimensions), kSSRFoveationDepthAgreeThreshold, 1.0f, kSSRFoveationBackCheckThresholdPixels);
-			otherFoveationValid = DepthOrder::IsInteriorDepth(nativeDepth, 1e-5) && DepthOrder::IsInteriorDepth(otherDepth, 1e-5) &&
-			                      reprojection.backCheckPassed && Stereo::IsReprojectionExact(reprojection, nativeDepth, otherDepth, kSSRFoveationDepthAgreeThreshold);
-			otherFoveationWeight = GetVRSSRFoveationWeight(
-				ssrFoveationMode, Stereo::ConvertFromStereoUV(reprojection.otherStereoUV, 1 - eyeIndex), 1 - eyeIndex);
-		}
-		ssrFoveationWeight = FoveatedCombineEyeWeights(ownFoveationWeight, otherFoveationWeight, otherFoveationValid);
+		// A surface visible here can lie outside the other eye's fitted mask.
+		ssrFoveationWeight = GetVRSSRFoveationWeight(ssrFoveationMode, uv, eyeIndex);
 		[branch] if (!ShouldEvaluateVRSSR(ssrFoveationWeight))
 		{
 			return psout;

@@ -5871,6 +5871,7 @@ if(BUILD_CONTROLLER_TESTS)
         VRSubmitTemporalSnapshot
         tests/vr_submit_temporal_snapshot_test.cpp
     )
+    include(cmake/UpscalingOwnerTests.cmake)
     add_controller_test(
         vr_submit_color_contract_test
         VRSubmitColorContract

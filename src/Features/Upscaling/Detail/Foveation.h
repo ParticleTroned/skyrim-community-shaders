@@ -39,11 +39,6 @@ namespace UpscalingDetail
 
 	bool UsesFinalLdrNeuralBlend(const Upscaling::Settings& settings);
 
-	float GetFoveatedReconstructionSupportFeather(
-		const Upscaling::Settings& settings,
-		float normalBlendFeather,
-		bool allowFinalLdrNeural);
-
 	float ClampPeripheryTAAOuterScaleForCenter(float value, float centerScale);
 
 	float ClampFiniteUnitRange(float value, float fallback);

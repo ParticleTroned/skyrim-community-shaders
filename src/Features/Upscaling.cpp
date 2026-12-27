@@ -889,7 +889,7 @@ namespace UpscalingDetail
 			NeuralRendering::CharacterMaskTestMode::Authored);
 		settings.foveatedCenterArea = 0.3f;
 		settings.foveatedOuterBlendFeather = FoveatedCommon::kCenterFeather;
-		settings.foveatedDisableOuterFeather = false;
+		settings.foveatedDisableOuterFeather = true;
 		settings.foveatedCenterHorizontalScale = 1.0f;
 		settings.foveatedBlendCurveEnabled = false;
 		settings.foveatedBlendFalloff = FoveatedBlendPolicy::NeutralFalloff;

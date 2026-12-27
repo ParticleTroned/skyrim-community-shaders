@@ -14,7 +14,7 @@ namespace
 			.developerMode = true,
 			.foveatedVendorDispatch = true,
 			.fovOnlyCalibrated = true,
-			.foveatedCenterArea = FovOnlyFixtureScale(0.05),
+			.foveatedCenterArea = FovOnlyFixtureScale(0.0),
 			.peripheryTAAEnabled = true,
 			.peripheryTAACenterArea = kPeripheryTAACenterArea,
 			.peripheryTAAOuterScale = kPeripheryTAAOuterScale,

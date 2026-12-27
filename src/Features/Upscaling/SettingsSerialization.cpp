@@ -154,7 +154,12 @@ void from_json(const json& a_json, Upscaling::Settings& a_settings)
 		parsed.foveatedCalibrationReference = {};
 		parsed.foveatedAutomaticMaskScaling = FoveatedMaskCalibration::kMaximumPercent;
 	}
+	// Profiles predating the hard-boundary policy used false when this flag was absent.
+	// Validate their frozen geometry under that convention before updating its policy.
+	if (!a_json.contains("foveatedDisableOuterFeather"))
+		parsed.foveatedDisableOuterFeather = false;
 	FoveatedMaskCalibration::ReadLegacyTaaProfile(a_json, parsed, REL::Module::IsVR());
+	FoveatedMaskCalibration::EnforceHardOuterBoundary(parsed);
 	a_settings = parsed;
 }
 

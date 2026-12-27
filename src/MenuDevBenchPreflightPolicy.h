@@ -22,7 +22,7 @@ namespace MenuDevBenchPreflightPolicy
 		bool foveatedVendorDispatch = false;
 		bool fovOnlyCalibrated = false;
 		double foveatedCenterArea = 0.0;
-		double foveatedOuterFeather = 0.05;
+		double foveatedOuterFeather = 0.0;
 		bool peripheryTAAEnabled = false;
 		double peripheryTAACenterArea = 0.0;
 		double peripheryTAAOuterScale = 0.0;

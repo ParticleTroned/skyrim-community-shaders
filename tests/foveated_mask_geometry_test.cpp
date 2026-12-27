@@ -30,7 +30,7 @@ struct Upscaling
 		float foveatedRightEyeMaskOffsetX = 0.0f;
 		float foveatedRightEyeMaskOffsetY = 0.0f;
 		float foveatedOuterBlendFeather = 0.05f, periphery_taa_outer_scale = 0.8f, periphery_taa_center_blend_feather = 0.05f;
-		bool foveatedDisableOuterFeather = false;
+		bool foveatedDisableOuterFeather = true;
 		FoveatedMaskCalibration::SetupConfirmation foveatedMaskSetup;
 	} settings;
 
@@ -136,7 +136,7 @@ int main()
 	const auto legacy = upscaling.GetResolvedFoveatedMaskCenterOffsets(true);
 	Require(Near(legacy[0].x, -0.005f) && Near(legacy[1].x, -0.005f));
 	Require(Near(legacy[0].y, -0.02f) && Near(legacy[1].y, 0.03f));
-	upscaling.settings.periphery_taa_outer_scale = 0.7f;
+	upscaling.settings.periphery_taa_outer_scale = upscaling.settings.foveatedCenterArea;
 	upscaling.settings.foveatedMaskSetup.legacyTaa = FoveatedMaskCalibration::CaptureLegacyTaaProfile(upscaling.settings, true);
 	Require(FoveatedMaskCalibration::HasLegacyTaaProfile(upscaling.settings));
 	const auto shared = upscaling.GetResolvedFoveatedMaskCenterOffsets(true);

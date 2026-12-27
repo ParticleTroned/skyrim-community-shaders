@@ -962,27 +962,124 @@ if(NOT _binocular_gap_type STREQUAL "boolean")
 endif()
 string(JSON _disable_outer_type GET "${_descriptor_json}" inputSchema properties disableOuterFeather type)
 string(JSON _disable_outer_default GET "${_descriptor_json}" inputSchema properties disableOuterFeather default)
-string(JSON _disable_outer_status GET "${_descriptor_json}" outputSchema properties foveation properties settings properties disableOuterFeather type)
-if(NOT _disable_outer_type STREQUAL "boolean" OR _disable_outer_default OR NOT _disable_outer_status STREQUAL "boolean")
-    message(FATAL_ERROR "The saved outer-fade experiment must default off and expose its active preference")
-endif()
-foreach(_saved_outer_contract IN ITEMS
-    [[OP(foveatedDisableOuterFeather)]]
-    [[OP(foveatedMaskSetup)]]
-    [[o_json.erase("foveatedDisableOuterFeather");]]
-    [[if (globals::state && globals::state->IsDeveloperMode()) {]]
-    [[Util::Widgets::Checkbox("Disable Outer FOV Feather", &settings.foveatedDisableOuterFeather);]]
+string(
+    JSON _disable_outer_const
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    disableOuterFeather
+    const
 )
-    string(FIND "${_upscaling}" "${_saved_outer_contract}" _outer_contract_position)
-    if(_outer_contract_position EQUAL -1)
-        message(FATAL_ERROR "Outer-fade persistence or debug visibility contract missing: ${_saved_outer_contract}")
+string(JSON _disable_outer_status GET "${_descriptor_json}" outputSchema properties foveation properties settings properties disableOuterFeather type)
+string(
+    JSON _disable_outer_status_const
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    settings
+    properties
+    disableOuterFeather
+    const
+)
+if(
+    NOT _disable_outer_type STREQUAL "boolean"
+    OR NOT _disable_outer_default
+    OR NOT _disable_outer_const
+    OR NOT _disable_outer_status STREQUAL "boolean"
+    OR NOT _disable_outer_status_const
+)
+    message(
+        FATAL_ERROR
+        "Hard outer boundaries must be fixed, default on, and expose an always-true compatibility assertion"
+    )
+endif()
+foreach(
+    _removed_outer_control
+    IN
+    ITEMS
+        [[Util::Widgets::Checkbox("Disable Outer FOV Feather", &settings.foveatedDisableOuterFeather);]]
+        [[a_settings.foveatedOuterBlendFeather = *a_request.fovOnlyOuterFeather;]]
+        [[a_settings.foveatedDisableOuterFeather = *a_request.disableOuterFeather;]]
+)
+    string(
+        FIND "${_upscaling}${_bridge}"
+        "${_removed_outer_control}"
+        _outer_contract_position
+    )
+    if(NOT _outer_contract_position EQUAL -1)
+        message(
+            FATAL_ERROR
+            "Retired outer-fade controls must not mutate settings: ${_removed_outer_control}"
+        )
     endif()
 endforeach()
-string(JSON _outer_feather_min GET "${_descriptor_json}" inputSchema properties fovOnlyOuterFeather minimum)
-string(JSON _outer_feather_max GET "${_descriptor_json}" inputSchema properties fovOnlyOuterFeather maximum)
+string(
+    JSON _outer_feather_const
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    fovOnlyOuterFeather
+    const
+)
+string(
+    JSON _outer_feather_default
+    GET "${_descriptor_json}"
+    inputSchema
+    properties
+    fovOnlyOuterFeather
+    default
+)
+string(
+    JSON _outer_feather_status_const
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    settings
+    properties
+    fovOnlyOuterFeather
+    const
+)
+string(
+    JSON _effective_outer_status_const
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    settings
+    properties
+    effectiveOuterFeather
+    const
+)
+string(
+    JSON _preview_includes_feather
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    visualization
+    properties
+    includesFeather
+    const
+)
 string(JSON _scaling_conflicts LENGTH "${_descriptor_json}" inputSchema allOf 1 then allOf 0 then not anyOf)
-if(NOT _outer_feather_min EQUAL 0 OR NOT _outer_feather_max EQUAL 0.1 OR NOT _scaling_conflicts EQUAL 13)
-    message(FATAL_ERROR "Outer feather bounds and automatic/manual exclusions must match the runtime contract")
+if(
+    NOT _outer_feather_const EQUAL 0
+    OR NOT _outer_feather_default EQUAL 0
+    OR NOT _outer_feather_status_const EQUAL 0
+    OR NOT _effective_outer_status_const EQUAL 0
+    OR _preview_includes_feather
+    OR NOT _scaling_conflicts EQUAL 11
+)
+    message(
+        FATAL_ERROR
+        "Outer feather must be fixed at zero; compatibility assertions must not conflict with automatic scaling"
+    )
 endif()
 string(JSON _calibrate_true GET "${_descriptor_json}" inputSchema properties calibrateMasks const)
 string(JSON _headset_true GET "${_descriptor_json}" inputSchema properties automaticHeadsetSetup const)
@@ -1021,7 +1118,36 @@ if(NOT _calibrate_true OR NOT _scaling_min EQUAL 25 OR NOT _scaling_max EQUAL 10
 endif()
 string(JSON _scaling_output_min GET "${_descriptor_json}" outputSchema properties foveation properties calibration properties automaticMaskScaling minimum)
 string(JSON _scaling_output_max GET "${_descriptor_json}" outputSchema properties foveation properties calibration properties automaticMaskScaling maximum)
-if(NOT _scaling_output_min EQUAL _scaling_min OR NOT _scaling_output_max EQUAL _scaling_max)
+string(
+    JSON _scaling_limit_min
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    calibration
+    properties
+    minimumPercent
+    const
+)
+string(
+    JSON _scaling_limit_max
+    GET "${_descriptor_json}"
+    outputSchema
+    properties
+    foveation
+    properties
+    calibration
+    properties
+    maximumPercent
+    const
+)
+if(
+    NOT _scaling_output_min EQUAL _scaling_min
+    OR NOT _scaling_output_max EQUAL _scaling_max
+    OR NOT _scaling_limit_min EQUAL _scaling_min
+    OR NOT _scaling_limit_max EQUAL _scaling_max
+)
     message(FATAL_ERROR "FOV calibration input and status ranges must agree")
 endif()
 
@@ -1230,8 +1356,8 @@ foreach(_status_contract IN ITEMS
     [[{ "currentWorkFrame", std::move(currentWorkFrameJson) }]]
     [[{ "measurementSafeFromFrame", std::move(measurementSafeFromFrame) }]]
     [[{ "matchesRequestedSettings", FoveatedPlanMatchesSettings(]]
-    [[{ "finalLdrNeuralSupportRequested", finalLdrNeuralSupportRequested }]]
-    [[{ "finalLdrNeuralSupportLatched", finalLdrNeuralSupportLatched }]]
+        [[{ "finalLdrNeuralSupportRequested", false }]]
+        [[{ "finalLdrNeuralSupportLatched", false }]]
     [[{ "output", FoveatedRectJson(a_eye.output) }]]
     [[{ "input", FoveatedRectJson(a_eye.input) }]]
 )

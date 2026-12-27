@@ -1548,6 +1548,7 @@ void State::Load(
 	if (loadedDefaultFromDisk) {
 		canonicalizeConfig(defaultConfigFilePath, settings);
 		SettingsMigrations::MigrateEditorSettingsRootLayer(settings);
+		SettingsMigrations::MigrateWetternessRootLayer(settings);
 		SettingsMigrations::MigrateAdaptiveBalanceRootLayer(settings);
 		if (auto adaptiveIt = settings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
 			adaptiveIt != settings.end())
@@ -2975,16 +2976,14 @@ void State::UpdateSharedData([[maybe_unused]] bool a_inWorld, [[maybe_unused]] b
 		const auto& wetterness = globals::features::wetterness;
 		const bool dynamicSSRActive = dynamicCubemaps.IsSSRRuntimeActive();
 		const bool waterParallaxActive = vr.settings.EnableWaterParallaxFoveation && waterEffects.loaded;
-		const bool wetternessFoveationActive = vr.settings.EnableWetternessFoveation && wetterness.IsRuntimeProcessingActive();
+		const bool canFoveate = globals::game::isVR && vr.loaded && upscaling.loaded;
+		const bool wetternessFoveationActive = canFoveate && vr.settings.EnableWetternessFoveation && wetterness.IsRuntimeProcessingActive();
 		const bool anyFoveatedShaderDetailEnabled =
 			vr.settings.EnableLightingFoveation ||
 			(vr.settings.EnableSSRFoveation && dynamicSSRActive) ||
 			waterParallaxActive ||
 			wetternessFoveationActive;
-		if (globals::game::isVR &&
-			vr.loaded &&
-			anyFoveatedShaderDetailEnabled &&
-			upscaling.loaded) {
+		if (canFoveate && anyFoveatedShaderDetailEnabled) {
 			const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
 			if (profile.available) {
 				const float centerScale = FoveatedCommon::ClampCenterScale(profile.sharedVisibleScale);

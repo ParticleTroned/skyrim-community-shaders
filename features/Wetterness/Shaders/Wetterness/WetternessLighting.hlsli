@@ -116,6 +116,16 @@ namespace Wetterness
 		}
 	}
 
+	bool RainSplashesEnabled()
+	{
+#if defined(WATER) && !defined(DEBUG_WETTERNESS)
+		// Water only consumes the splash channel in the debug overlay.
+		return false;
+#else
+		return SharedData::wetternessSettings.EnableSplashes != 0;
+#endif
+	}
+
 	// xyz - ripple normal, w - splotches
 	float4 GetRainDrops(float3 worldPos, float t, float3 normal, float rippleStrengthModifier = 1.0, float2 flowOffset = float2(0.0, 0.0))
 	{
@@ -128,7 +138,7 @@ namespace Wetterness
 		float intervalRcp = SharedData::wetternessSettings.RaindropIntervalRcp;
 		float lifetimeRcp = SharedData::wetternessSettings.RippleLifetimeRcp;
 		float raindropChance = saturate(SharedData::wetternessSettings.RaindropChance);
-		bool enableSplashes = SharedData::wetternessSettings.EnableSplashes;
+		bool enableSplashes = RainSplashesEnabled();
 		bool enableRipples = SharedData::wetternessSettings.EnableRipples;
 		bool hasEffects = enableSplashes || enableRipples;
 

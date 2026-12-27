@@ -234,10 +234,8 @@ namespace
 		static_assert(totalSize % 16 == 0);
 		static_assert(totalSize == sizeof(FeatureDataLayout));
 
+		// PackField copies every byte, including the complete snowmelt history.
 		alignas(16) static thread_local std::array<unsigned char, totalSize> data;
-		// Initialize the complete payload, including inactive history samples.
-		std::memset(data.data(), 0, data.size());
-
 		size_t offset = 0;
 		(PackField(data.data(), offset, a_fields), ...);
 

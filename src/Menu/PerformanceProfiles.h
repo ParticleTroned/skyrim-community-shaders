@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Presets/PerformancePolicy.h"
+#include "SettingsMigrations.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -149,8 +150,10 @@ namespace PerformanceProfiles
 			UserProfile candidate;
 			candidate.base = a_document["base"].get<std::string>();
 			candidate.choices = a_document["choices"];
-			if (const auto snapshot = a_document.find("settings"); snapshot != a_document.end())
+			if (const auto snapshot = a_document.find("settings"); snapshot != a_document.end()) {
 				candidate.settings = *snapshot;
+				SettingsMigrations::MigrateWetternessRootLayer(candidate.settings);
+			}
 			*this = std::move(candidate);
 			return true;
 		}

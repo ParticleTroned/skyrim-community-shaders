@@ -324,7 +324,6 @@ private:
 	void DecayRainHistory(float deltaSeconds) const;
 	float UpdateRuntimeClock(bool gamePaused) const;
 	PerFrame MakeDryPerFrameData() const;
-	void ApplyReflectionSettings(ShaderSettings& a_settings) const;
 	void InvalidateSanitizedSettingsCache();
 	const Settings& GetSanitizedSettings() const;
 
@@ -338,7 +337,6 @@ private:
 		float postRainElapsedSeconds = 0.0f;
 		float postRainStartWetnessDepth = 0.0f;
 		float postRainStartPuddleDepth = 0.0f;
-		float grassLightingWetnessPhase = 0.0f;
 		double rainTimerSeconds = 0.0;
 		double lastGameTimeSeconds = 0.0;
 		bool hasLastGameTime = false;

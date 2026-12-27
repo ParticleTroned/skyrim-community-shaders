@@ -197,6 +197,39 @@ void CheckPartialBaselines(const std::filesystem::path& root)
 #include "preset_restore_test.h"
 #include "visuals_export_test.h"
 
+void CheckWetternessMigration()
+{
+	Feature wet;
+	wet.name = wet.shortName = "Wetterness";
+	const auto previousFeatures = Feature::additional;
+	Feature::additional = { &wet };
+	const Json retired{ { "EnableWetnessEffects", true }, { "WetnessFadeRange", 15000.0 } };
+	Json source{ { "Wetness Effects", retired }, { "Disable at Boot", { { "WetnessEffects", true } } } };
+	std::string error;
+	Require(SettingsMigrations::PrepareUserSettingsLayer(source, error) && !source.contains("Wetterness") &&
+				ReadVisualSwitches(source, Json::object()).empty(), "Retired settings must not control Wetterness");
+	source["Wetterness"] = { { "EnableWetnessEffects", false }, { "WetnessFadeRange", 5500.0 }, { "MaxRainWetness", .75 } };
+	auto converted = source;
+	Require(SettingsMigrations::PrepareUserSettingsLayer(converted, error) &&
+				ReadVisualSwitches(converted, Json::object()) == Json{ { "Wetterness", false } } &&
+				SelectDomain("Wetterness", converted["Wetterness"], SettingsDomain::Appearance) == Json{ { "MaxRainWetness", .75 } },
+		"Visuals import keeps the old Wetterness switch separate from appearance and quality");
+	PerformanceProfiles::UserProfile profile;
+	profile.settings = source;
+	Require(profile.Load(profile.Save()) && profile.settings == converted &&
+				SelectDomain("Wetterness", profile.settings["Wetterness"], SettingsDomain::Performance) ==
+					Json{ { "EnableWetterness", 0u }, { "WetternessFadeRange", 5500.0 } },
+		"MyPerformance imports older Wetterness quality choices without changing retired sections");
+	source["Wetterness"].update({ { "EnableWetterness", 1u }, { "WetternessFadeRange", 9000.0 } });
+	Require(SettingsMigrations::PrepareUserSettingsLayer(source, error) &&
+				source["Wetterness"] == Json{ { "EnableWetterness", 1u }, { "WetternessFadeRange", 9000.0 }, { "MaxRainWetness", .75 } },
+		"Canonical Wetterness settings win over aliases within the same layer");
+	Json malformed{ { "EnableWetnessEffects", "false" }, { "WetnessFadeRange", 1e100 }, { "MaxRainWetness", .75 } };
+	SettingsMigrations::MigrateWetternessSettings(malformed);
+	Require(malformed == Json{ { "MaxRainWetness", .75 } }, "Malformed aliases must not replace inherited settings");
+	Feature::additional = previousFeatures;
+}
+
 void CheckWaterMigration(const std::filesystem::path& root)
 {
 	const Json schemas{ { "UnifiedWater", { { "ShallowWaterStrength", 1.0 }, { "WaterTintStrength", 0.0 } } } };
@@ -298,6 +331,7 @@ try {
 	} cleanup{ root };
 	std::filesystem::create_directories(root);
 	CheckBaselineCompatibility(root);
+	CheckWetternessMigration();
 	CheckWaterMigration(root);
 	CheckPartialBaselines(root);
 	{

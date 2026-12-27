@@ -624,7 +624,19 @@ class ShaderCachePackagingTests(unittest.TestCase):
         import yaml
         from hlslkit.compile_shaders import parse_shader_configs
 
+        def check_tasks(path: Path, macro: str) -> None:
+            grass_stages = set()
+            for source, stage, entry, defines in parse_shader_configs(str(path)):
+                values = [value for value in defines if value.partition("=")[0] in {"WETTERNESS", "WETNESS_EFFECTS"}]
+                expected = [macro] if source in {"Lighting.hlsl", "Water.hlsl", "RunGrass.hlsl"} else []
+                self.assertEqual(values, expected, (source, stage, entry))
+                if source == "RunGrass.hlsl":
+                    grass_stages.add(stage)
+            self.assertEqual(grass_stages, {"PSHADER", "VSHADER"})
+
         for runtime, captured in BUILDER.configs_for(REPO).items():
+            with self.subTest(runtime=runtime, profile="validation"):
+                check_tasks(captured, "WETTERNESS")
             for reverse_z in (False, True):
                 with self.subTest(runtime=runtime, reverse_z=reverse_z), tempfile.TemporaryDirectory() as temporary:
                     filtered = BUILDER.filter_profile_defines(
@@ -633,15 +645,7 @@ class ShaderCachePackagingTests(unittest.TestCase):
                         feature_states={"ReverseZ": True, "Wetterness": True},
                         reverse_z_enabled=reverse_z,
                     )
-                    tasks = parse_shader_configs(str(filtered))
-                    grass_stages = set()
-                    for source, stage, entry, defines in tasks:
-                        values = [value for value in defines if value.partition("=")[0] == "WETTERNESS"]
-                        expected = ["WETTERNESS="] if source in {"Lighting.hlsl", "Water.hlsl", "RunGrass.hlsl"} else []
-                        self.assertEqual(values, expected, (source, stage, entry))
-                        if source == "RunGrass.hlsl":
-                            grass_stages.add(stage)
-                    self.assertEqual(grass_stages, {"PSHADER", "VSHADER"})
+                    check_tasks(filtered, "WETTERNESS=")
 
     def test_profile_globals_reach_compiler_stages_without_capture_aliases(self) -> None:
         import yaml

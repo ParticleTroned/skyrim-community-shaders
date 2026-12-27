@@ -685,11 +685,12 @@ FlowmapData GetFlowmapDataWorldSpace(FlowmapData textureSpaceData)
 #				include "DynamicCubemaps/DynamicCubemaps.hlsli"
 #			endif
 
-// Structure to return both normal and ripple/splash color information
 struct WaterNormalData
 {
 	float3 normal;
+#			if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	float4 rippleInfo;  // xyz = scaled ripple normal (normalized normal * intensity), w = splash effect intensity
+#			endif
 };
 
 #			if defined(VR) && (defined(WATER_PARALLAX) || defined(LIGHT_LIMIT_FIX))
@@ -716,7 +717,9 @@ float GetVRWaterParallaxDetailWeight(float2 eyeUv, uint eyeIndex)
 WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float normalsDepthFactor, float3 viewDirection, float depth, uint eyeIndex, float waterParallaxDetailWeight)
 {
 	WaterNormalData result;
+#			if defined(WETTERNESS) && defined(DEBUG_WETTERNESS)
 	result.rippleInfo = float4(0, 0, 0, 0);
+#			endif
 	float3 normalScalesRcp = rcp(input.NormalsScale.xyz);
 
 #			if defined(WATER_PARALLAX)
@@ -840,9 +843,10 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 	const bool inWorld = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InWorld);
 	[branch] if (inWorld && finalNormal.z > 0 && SharedData::wetternessSettings.Raining > 0.0f && SharedData::wetternessSettings.EnableRaindropFx)
 	{
+		const bool needsRainDrops = SharedData::wetternessSettings.EnableRipples || Wetterness::RainSplashesEnabled();
 		float maxRainDropDistance = SharedData::wetternessSettings.RaindropFxRange * SharedData::wetternessSettings.RaindropFxRange * 3;
 		float rainDropDistance = dot(input.WPosition.xyz, input.WPosition.xyz);
-		[branch] if (rainDropDistance < maxRainDropDistance)
+		[branch] if (needsRainDrops && rainDropDistance < maxRainDropDistance)
 		{
 #				if defined(SKYLIGHTING)
 #					if defined(VR)
@@ -886,13 +890,11 @@ WaterNormalData GetWaterNormal(PS_INPUT input, float distanceFactor, float norma
 #				endif
 				raindropInfo = Wetterness::GetRainDrops(rippleWPosition + FrameBuffer::CameraPosAdjust[eyeIndex].xyz, SharedData::wetternessSettings.Time, finalNormal, rippleStrengthModifier);
 
-				// Calculate ripple and splash color intensities
+#				if defined(DEBUG_WETTERNESS)
 				float rippleIntensity = length(raindropInfo.xy) * rippleStrengthModifier;
-				float splashIntensity = raindropInfo.w * distanceFadeout;
-
-				// Store ripple and splash information for color effects
 				result.rippleInfo.xyz = raindropInfo.xyz * rippleIntensity;
-				result.rippleInfo.w = splashIntensity;
+				result.rippleInfo.w = raindropInfo.w * distanceFadeout;
+#				endif
 			}
 			if (any(raindropInfo.xyz != float3(0, 0, 1))) {
 				float3 rippleNormal = normalize(raindropInfo.xyz);

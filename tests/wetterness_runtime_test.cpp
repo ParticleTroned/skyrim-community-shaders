@@ -226,7 +226,7 @@ struct Wetterness
 	static constexpr float MAX_RAIN_PARTICLE_DENSITY = 3.0f;
 	bool IsRuntimeActive() const { return loaded && settings.EnableWetterness != 0; }
 	void ResetRuntimeState() const;
-	void ApplyReflectionSettings(ShaderSettings& a_settings) const;
+	void SetPerformanceToggleEnabled(bool enabled);
 	void InvalidateSanitizedSettingsCache();
 	void DetectCurrentPreset() {}
 	std::vector<std::string> GetPerformancePresetNames() const;
@@ -366,6 +366,7 @@ namespace
 	{
 		for (bool unload : { false, true }) {
 			Fixture f;
+			f.wetness.InvalidateSanitizedSettingsCache();
 			ID3D11ShaderResourceView depth;
 			f.renderer.depths.depthStencils[0].depthSRV = &depth;
 			f.Step();
@@ -383,6 +384,7 @@ namespace
 			f.wetness.Prepass();
 			Require(f.context.clears == 1, "The prepass kept rain views after a mid-frame disable");
 			const auto disabled = f.wetness.GetCommonBufferData();
+			Require(!WaterRainRipples::featureEnabled, "An inactive feature kept suppressing native weather");
 			Require(!disabled.settings.EnableWetterness && disabled.Wetness == 0 && disabled.Raining == 0 &&
 						disabled.settings.MaxShoreWetness == 0 && !f.wetness.IsRuntimeProcessingActive(),
 				"Disabling Wetterness reused rain from earlier in the frame");
@@ -399,6 +401,61 @@ namespace
 			f.wetness.Prepass();
 			Require(f.context.rainViews[0] == &depth && f.context.rainViews[1] == f.wetness.puddleMaskSrv.get(),
 				"Re-enabling Wetterness failed to rebind rain resources");
+		}
+	}
+
+	void CheckPrepassTransitions()
+	{
+		Fixture f;
+		f.wetness.Prepass();
+		Require(f.context.binds == 0, "A dry prepass without an earlier upload bound rain resources");
+		f.Rain();
+		f.calendar.seconds += 300;
+		++f.state.frameCount;
+		f.wetness.Prepass();
+		const auto rain = f.wetness.GetCommonBufferData();
+		Require(f.context.binds == 1 && rain.Wetness > 0 && weatherUpdates == 1,
+			"Prepass and rendering must share the current weather snapshot");
+		f.wetness.SetPerformanceToggleEnabled(false);
+		f.calendar.seconds += 300;
+		f.wetness.SetPerformanceToggleEnabled(true);
+		const auto resumed = f.wetness.GetCommonBufferData();
+		Require(resumed.Wetness == 0 && resumed.Raining > 0 && weatherUpdates == 2,
+			"An off/on cycle between uploads kept stale accumulation");
+		globals::game::renderer = nullptr;
+		f.wetness.Prepass();
+		f.wetness.Prepass();
+		Require(f.context.clears == 1, "Renderer loss must release bound views exactly once");
+		globals::game::renderer = &f.renderer;
+		f.wetness.Prepass();
+		Require(f.context.rainViews[1] == f.wetness.puddleMaskSrv.get() && weatherUpdates == 2,
+			"Renderer recovery lost the puddle mask or advanced the clock twice");
+	}
+
+	void CheckReflectionModes()
+	{
+		for (bool rainy : { false, true }) {
+			Fixture f;
+			if (rainy)
+				f.Rain();
+			auto& wetness = f.wetness;
+			wetness.modernWetIndirectSpecularScale = 0.30f;
+			wetness.legacyWetIndirectSpecularScale = 0.28f;
+			wetness.settings.EnableLegacyWetReflection = 1;
+			const auto modern = f.Step().settings;
+			Require(modern.EnableModernWetReflection && !modern.EnableLegacyWetReflection &&
+						std::abs(modern.WetIndirectSpecularScale - 0.02f) < 1e-6f,
+				"Conflicting modes must retain the modern reflection curve");
+			wetness.settings.EnableModernWetReflection = 0;
+			wetness.settings.EnableLegacyWetReflection = 1;
+			wetness.InvalidateSanitizedSettingsCache();
+			const auto legacy = f.Step().settings;
+			Require(legacy.EnableLegacyWetReflection && !legacy.EnableModernWetReflection &&
+						std::abs(legacy.WetIndirectSpecularScale - 0.001f) < 1e-6f,
+				"Legacy Wetterness reflection mode lost its own curve");
+			wetness.settings.EnableLegacyWetReflection = 0;
+			wetness.InvalidateSanitizedSettingsCache();
+			Require(f.Step().settings.WetIndirectSpecularScale == 0, "Disabled reflections retained a cached scale");
 		}
 	}
 
@@ -789,6 +846,12 @@ namespace
 		wetness.settings.EnableWetterness = 1;
 		wetness.SetVanillaRipplesEnabled(false);
 		Require(!WaterRainRipples::featureEnabled && WaterRainRipples::vanillaEnabled, "Unloaded Wetterness changed the native ripple policy");
+		wetness.loaded = true;
+		wetness.InvalidateSanitizedSettingsCache();
+		wetness.ResetRuntimeState();
+		wetness.loaded = false;
+		Require(!wetness.GetCommonBufferData().settings.EnableWetterness && !WaterRainRipples::featureEnabled,
+			"Unloading before the first upload left native ripples suppressed");
 	}
 
 	void CheckPresetRoundTrips()
@@ -857,6 +920,8 @@ int main()
 		CheckSnowMeltLifecycle();
 		CheckNativeRipplePolicy();
 		CheckMasterTransitions();
+		CheckPrepassTransitions();
+		CheckReflectionModes();
 		CheckPresetRoundTrips();
 		std::cout << "Wetterness runtime lifecycle passed\n";
 		return 0;

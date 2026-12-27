@@ -72,4 +72,30 @@ namespace UpscalingContracts
 		FSRRuntime,
 		FSR4Runtime
 	};
+
+	enum class DLSSSharpenerMode : uint8_t
+	{
+		Off,
+		RCAS,
+		LumaUnsharp
+	};
+
+	inline constexpr uint32_t kQualityModeMaxIndex = 6;
+
+	inline constexpr uint32_t kDLSSPresetJ = 0;
+	inline constexpr uint32_t kDLSSPresetK = 1;
+	inline constexpr uint32_t kDLSSPresetL = 2;
+	inline constexpr uint32_t kDLSSPresetM = 3;
+	inline constexpr uint32_t kDLSSPresetF = 4;
+	inline constexpr uint32_t kDLSSPresetE = 5;
+	inline constexpr uint32_t kDLSSPresetMaxIndex = kDLSSPresetE;
+
+	inline constexpr uint32_t kFsr4RuntimeSelectionSchemaVersion = 2;
+
+	inline constexpr uint32_t kDLSSSharpenerModeMaxIndex = 2;
+
+	[[nodiscard]] constexpr uint32_t ClampDLSSPresetUInt(uint32_t preset) noexcept
+	{
+		return preset <= kDLSSPresetMaxIndex ? preset : kDLSSPresetMaxIndex;
+	}
 }

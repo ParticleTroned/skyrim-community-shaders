@@ -315,7 +315,7 @@ public:
 	}
 
 	/** Keeps the single NT sharing handle alive for repeated imports on the render thread. */
-	HANDLE GetOrCreateSharedHandle()
+	HANDLE GetOrCreateSharedHandle() const
 	{
 		if (!sharedHandle_) {
 			DX::ThrowIfFailed((desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE) ? S_OK : E_INVALIDARG);
@@ -363,7 +363,7 @@ public:
 	winrt::com_ptr<ID3D11DepthStencilView> dsv;
 
 private:
-	winrt::handle sharedHandle_;
+	mutable winrt::handle sharedHandle_;
 	std::string name_;
 };
 

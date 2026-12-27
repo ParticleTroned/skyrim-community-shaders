@@ -4077,7 +4077,7 @@ WrappedResource* FidelityFX::ResolveRuntimeSharedGuide(uint32_t a_eye, FSRShared
 	auto& upscaling = globals::features::upscaling;
 	auto& swapChain = upscaling.dx12SwapChain;
 	const auto prepared = upscaling.BorrowVendorEye(a_eye);
-	Texture2D* expectedGuide = nullptr;
+	const Texture2D* expectedGuide = nullptr;
 	const char* guideName = "";
 	switch (a_guide) {
 	case Guide::Depth:

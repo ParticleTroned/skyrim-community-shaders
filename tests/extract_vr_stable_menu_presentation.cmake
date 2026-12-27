@@ -4,10 +4,10 @@ endif()
 
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
-file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleTransitions.cpp" _source)
+file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScaleContractChecks.cpp" _source)
 extract_between("${_source}"
     "bool HasExactVRRenderScaleStableStereoPresentation("
-    "bool IsBufferedVRFpsStabilizerDoorHandoff("
+    "\n}\n"
     "vr_stable_menu_proof_under_test.h")
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRPresentationProof.cpp" _source)
 extract_between("${_source}"

@@ -6,8 +6,8 @@ file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 include("${CMAKE_CURRENT_LIST_DIR}/extract_source_region.cmake")
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling.h" header)
 extract_between("${header}"
-    "enum class VRRenderScaleRequestQueueDisposition"
-    "struct VRRenderScaleRelatchSignature"
+    "using VRRenderScaleRequestQueueDisposition ="
+    "using VRRenderScaleRelatchSignature ="
     "upscaling_transition_types.h")
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRRenderScalePolicy.cpp" source)
 extract_between("${source}"

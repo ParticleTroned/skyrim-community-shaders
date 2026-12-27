@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Features/Upscaling.h"
+#include "Features/Upscaling/VRRenderScaleContractChecks.h"
 #include "Features/Upscaling/Detail/VRLoading.h"
 #include "Features/VR/StabilizerIntegration.h"
 #include <atomic>
@@ -28,19 +29,6 @@ namespace UpscalingDetail
 		Upscaling::VRUpscalingTransitionOrigin a_current,
 		Upscaling::VRUpscalingTransitionOrigin a_next,
 		bool a_transitionAlreadyQueued);
-
-	bool HasSameVRRenderScaleProfileContract(
-		const Upscaling::VRRenderScaleProfileSnapshot& a_left,
-		const Upscaling::VRRenderScaleProfileSnapshot& a_right);
-
-	bool HasMatchingVRStableResourceKey(const Upscaling::VRRenderScaleProfileSnapshot& stable);
-
-	bool HasExactVRRenderScaleStableStereoPresentation(
-		const Upscaling::VRRenderScaleProfileSnapshot& a_stable,
-		const Upscaling::VRRenderScalePresentationSnapshot& a_presentation,
-		uintptr_t a_deviceIdentity,
-		uint64_t a_resourceRevision);
-
 	bool IsBufferedVRFpsStabilizerDoorHandoff(
 		const Upscaling::VRRenderScaleDesiredProfile& a_profile);
 

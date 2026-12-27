@@ -1,4 +1,5 @@
 #include "Features/Upscaling/FSRSharedGuidePolicy.h"
+#include "Features/Upscaling/VendorDispatchInputs.h"
 
 #include <algorithm>
 #include <array>
@@ -156,14 +157,15 @@ struct WrappedResource
 	WrappedResource(GraphicsObject*, GraphicsObject*, const std::string&, void*) { ++effects.wrappedCreates; }
 	~WrappedResource() { ++effects.wrappedDestroys; }
 };
-struct Texture2D
+class Texture2D
 {
+public:
 	GraphicsObject storage;
 	winrt::com_ptr<GraphicsObject> resource{ &storage };
-	void* GetOrCreateSharedHandle()
+	void* GetOrCreateSharedHandle() const
 	{
 		++effects.sharedHandles;
-		return this;
+		return resource.get();
 	}
 };
 struct Upscaling
@@ -192,16 +194,10 @@ struct Upscaling
 	bool ShouldReuseOrdinarySaveResources() const { return reuseOnly; }
 	std::array<std::unique_ptr<Texture2D>, 2> vrIntermediateLinearDepth, vrIntermediateMotionVectors;
 	std::array<std::unique_ptr<Texture2D>, 2> vrIntermediateReactiveMask, vrIntermediateTransparencyMask;
-	struct VendorEye
-	{
-		Texture2D* linearDepth;
-		Texture2D* motionVectors;
-		Texture2D* reactiveMask;
-		Texture2D* transparencyMask;
-	};
+	using VendorEye = UpscalingContracts::VendorEye;
 	VendorEye BorrowVendorEye(uint32_t eye) const
 	{
-		return { vrIntermediateLinearDepth.at(eye).get(), vrIntermediateMotionVectors.at(eye).get(),
+		return { nullptr, nullptr, nullptr, vrIntermediateLinearDepth.at(eye).get(), vrIntermediateMotionVectors.at(eye).get(),
 			vrIntermediateReactiveMask.at(eye).get(), vrIntermediateTransparencyMask.at(eye).get() };
 	}
 };

@@ -181,7 +181,7 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_resource_key_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_resource_key.cmake"
-    DEPENDS src/Features/Upscaling/Detail/Foveation.h src/Features/Upscaling/FoveationHost.cpp src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp src/Features/Upscaling/PeripheryTAA.cpp src/Features/Upscaling/VRRenderScalePolicy.cpp src/Features/Upscaling.h src/Features/Upscaling/VRRenderScaleTypes.h tests/extract_neural_resource_key.cmake
+    DEPENDS src/Features/Upscaling/Detail/Foveation.h src/Features/Upscaling/FoveationHost.cpp src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp src/Features/Upscaling/PeripheryTAA.cpp src/Features/Upscaling/VRRenderScalePolicy.cpp src/Features/Upscaling/VRRenderScaleTypes.h src/Features/Upscaling/VRRenderScaleProfiles.h src/Features/Upscaling/VRRenderScaleResourceTypes.h tests/extract_neural_resource_key.cmake
     VERBATIM
 )
 add_controller_test(neural_resource_key_test NeuralResourceKey tests/neural_resource_key_test.cpp)

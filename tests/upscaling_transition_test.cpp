@@ -1,3 +1,4 @@
+#include "Features/Upscaling/VRRenderScaleProfiles.h"
 #include "Features/Upscaling/VRRenderScaleModePolicy.h"
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
 

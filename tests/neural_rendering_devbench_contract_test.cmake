@@ -649,7 +649,7 @@ foreach(_submit_float_resource_contract IN ITEMS
     endif()
 endforeach()
 string(REGEX MATCHALL
-    [[neuralFormat\)]]
+    [[neuralFormat, sourceDescription\)]]
     _submit_float_format_bindings
     "${_submit_float_resource_section}"
 )
@@ -732,7 +732,8 @@ endforeach()
 
 foreach(_final_ldr_float_contract IN ITEMS
     [[args.insertionPoint = NeuralRendering::InsertionPoint::FinalLdrPreUi]]
-    [[("NeuralRendering::FinalLdrColorIn" + suffix).c_str(), targetUavDescs[eye].Format]]
+    [[const char* inputName = eye == 0 ? "NeuralRendering::FinalLdrColorInLeft" : "NeuralRendering::FinalLdrColorInRight"]]
+    [[inputName, targetUavDescs[eye].Format]]
     [[PrepareSubmitNeuralFloatResources( eye, target.resource, rect.outputWidth, rect.outputHeight, directCommit, false)]]
     [[DispatchSubmitStageColorRegion( neuralFinalLdrColorIn[eye]->srv.get(), submitNeuralFloatColorIn[eye]->uav.get()]]
     [[args.colorInput = submitNeuralFloatColorIn[eye]->resource.get()]]

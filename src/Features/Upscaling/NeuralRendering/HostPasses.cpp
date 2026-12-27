@@ -20,6 +20,7 @@
 #include "Features/Upscaling/NeuralRendering/Renderer.h"
 #include "Features/Upscaling/NeuralRendering/Runtime.h"
 #include "Features/Upscaling/NvidiaComIdentity.h"
+#include "Features/Upscaling/TextureExtent.h"
 #include "GpuPass.h"
 #include "State.h"
 #include "Utils/ComIdentity.h"
@@ -255,29 +256,40 @@ bool Upscaling::PrepareSubmitNeuralFloatResources(
 	uint32_t width,
 	uint32_t height,
 	bool directCommit,
-	bool validateOnly)
+	bool validateOnly,
+	const UpscalingTextures::TextureSourceDescription* sourceDescription)
 {
 	if (eyeIndex >= 2 || !source || !width || !height)
 		return false;
 
 	constexpr DXGI_FORMAT neuralFormat = DXGI_FORMAT_R11G11B10_FLOAT;
-	const std::string suffix = eyeIndex == 0 ? "Left" : "Right";
 	if (!validateOnly) {
+		if (!UpscalingTextures::ValidExtent(width, height))
+			return false;
+		UpscalingTextures::TextureSourceDescription localDescription;
+		if (!sourceDescription || !sourceDescription->Matches(source)) {
+			if (!localDescription.Capture(source))
+				return false;
+			sourceDescription = &localDescription;
+		}
+		static constexpr std::array inputNames{ "NeuralRendering::SubmitFloatColorInLeft", "NeuralRendering::SubmitFloatColorInRight" };
+		static constexpr std::array outputNames{ "NeuralRendering::SubmitFloatColorOutLeft", "NeuralRendering::SubmitFloatColorOutRight" };
+		static constexpr std::array stagedNames{ "NeuralRendering::SubmitFloatStagedOutLeft", "NeuralRendering::SubmitFloatStagedOutRight" };
 		if (!EnsureFoveatedTexture(
 				submitNeuralFloatColorIn[eyeIndex], source, width, height,
 				false, true, true, false,
-				("NeuralRendering::SubmitFloatColorIn" + suffix).c_str(),
-				neuralFormat) ||
+				inputNames[eyeIndex],
+				neuralFormat, sourceDescription) ||
 			!EnsureFoveatedTexture(
 				submitNeuralFloatColorOut[eyeIndex], source, width, height,
 				false, true, false, false,
-				("NeuralRendering::SubmitFloatColorOut" + suffix).c_str(),
-				neuralFormat) ||
+				outputNames[eyeIndex],
+				neuralFormat, sourceDescription) ||
 			(!directCommit && !EnsureFoveatedTexture(
 								  submitNeuralFloatStagedOut[eyeIndex], source, width, height,
 								  false, false, false, false,
-								  ("NeuralRendering::SubmitFloatStagedOut" + suffix).c_str(),
-								  neuralFormat))) {
+								  stagedNames[eyeIndex],
+								  neuralFormat, sourceDescription))) {
 			return false;
 		}
 	}
@@ -339,14 +351,19 @@ bool Upscaling::CommitSubmitNeuralFloatOutput(
 		computeSubrect);
 }
 
-bool Upscaling::EnsureReducedResolutionNeuralSelected(uint32_t eye, ID3D11Resource* source, uint32_t width, uint32_t height, bool validateStaged)
+bool Upscaling::EnsureReducedResolutionNeuralSelected(uint32_t eye, ID3D11Resource* source, uint32_t width, uint32_t height, bool validateStaged,
+	const UpscalingTextures::TextureSourceDescription* sourceDescription)
 {
 	if (eye >= 2 || !source || !width || !height ||
 		width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION)
 		return false;
-	D3D11_TEXTURE2D_DESC sourceDesc{};
-	if (!TryGetTexture2DDesc(source, sourceDesc))
-		return false;
+	UpscalingTextures::TextureSourceDescription localDescription;
+	if (!sourceDescription || !sourceDescription->Matches(source)) {
+		if (!localDescription.Capture(source))
+			return false;
+		sourceDescription = &localDescription;
+	}
+	const auto& sourceDesc = sourceDescription->Desc();
 	auto& selected = foveatedCenterNeuralSelected[eye];
 	if (selected && selected->resource && selected->srv && selected->uav &&
 		selected->desc.Width == width && selected->desc.Height == height && selected->desc.Format == sourceDesc.Format)
@@ -360,8 +377,8 @@ bool Upscaling::EnsureReducedResolutionNeuralSelected(uint32_t eye, ID3D11Resour
 	auto reservation = NeuralRendering::Renderer::Instance().ReserveOutputAllocation(device, *bytes);
 	if (!reservation)
 		return false;
-	const std::string name = eye == 0 ? "NeuralRendering::ReducedSelectedLeft" : "NeuralRendering::ReducedSelectedRight";
-	if (!EnsureFoveatedTexture(selected, source, width, height, false, true, true, false, name.c_str()))
+	const char* name = eye == 0 ? "NeuralRendering::ReducedSelectedLeft" : "NeuralRendering::ReducedSelectedRight";
+	if (!EnsureFoveatedTexture(selected, source, width, height, false, true, true, false, name, DXGI_FORMAT_UNKNOWN, sourceDescription))
 		return false;
 	Util::GpuMemoryBudget::Get().Sample(device, 0, true);
 	return true;
@@ -383,7 +400,6 @@ bool Upscaling::PrepareReducedResolutionNeuralOutputTarget(uint32_t eye, NeuralR
 		return false;
 	fuseSelection = fuseSelection || selection.sceneCategories.has_value();
 	auto& selected = foveatedCenterNeuralSelected[eye];
-	const std::string suffix = eye == 0 ? "Left" : "Right";
 	if (!EnsureReducedResolutionNeuralSelected(eye, args.colorInput, args.outputWidth, args.outputHeight))
 		return false;
 	args.modelOutputSelection.reset();
@@ -400,8 +416,9 @@ bool Upscaling::PrepareReducedResolutionNeuralOutputTarget(uint32_t eye, NeuralR
 		return true;
 	}
 	auto& output = foveatedCenterNeuralOut[eye];
+	const char* outputName = eye == 0 ? "NeuralRendering::ReducedOutputLeft" : "NeuralRendering::ReducedOutputRight";
 	if (!EnsureFoveatedTexture(output, args.colorInput, args.outputWidth, args.outputHeight,
-			false, true, false, false, ("NeuralRendering::ReducedOutput" + suffix).c_str()))
+			false, true, false, false, outputName))
 		return false;
 	args.colorOutput = output->resource.get();
 	return true;
@@ -1299,19 +1316,20 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 			const auto& target = a_targets[eye];
 			const auto& rect = foveatedRectCache.Rect(eye);
 			const auto& eyePlan = foveatedRectCache.Plan().eyes[eye];
-			const std::string suffix = eye == 0 ? "Left" : "Right";
+			const char* inputName = eye == 0 ? "NeuralRendering::FinalLdrColorInLeft" : "NeuralRendering::FinalLdrColorInRight";
+			const char* depthName = eye == 0 ? "Upscale_FoveatedCenter_Depth_Left" : "Upscale_FoveatedCenter_Depth_Right";
 			if (!eyePlan.IsValid() ||
 				!EnsureFoveatedTexture(
 					neuralFinalLdrColorIn[eye], target.resource,
 					rect.outputWidth, rect.outputHeight, false, true, false, false,
-					("NeuralRendering::FinalLdrColorIn" + suffix).c_str(),
+					inputName,
 					targetUavDescs[eye].Format) ||
 				!PrepareSubmitNeuralFloatResources(
 					eye, target.resource, rect.outputWidth, rect.outputHeight,
 					directCommit, false) ||
 				!EnsureFoveatedDepthGuideSRV(
 					*depthGuides[eye],
-					("Upscale_FoveatedCenter_Depth_" + suffix).c_str())) {
+					depthName)) {
 				return false;
 			}
 			auto& args = neuralArgs[eye];
@@ -1636,11 +1654,12 @@ bool Upscaling::PrepareFullResolutionNeuralInputs(uint32_t inputWidthPerEye, uin
 	uint32_t emptyEyeMask = 0;
 	for (uint32_t eye = 0; eye < eyeCount; ++eye) {
 		const auto& rect = foveatedRectCache.Rect(eye);
-		const std::string suffix = eye == 0 ? "Left" : "Right";
+		const char* depthName = eye == 0 ? "NeuralRendering::FullResolutionDepth_Left" : "NeuralRendering::FullResolutionDepth_Right";
+		const char* motionName = eye == 0 ? "NeuralRendering::FullResolutionMotionVectors_Left" : "NeuralRendering::FullResolutionMotionVectors_Right";
 		if (!EnsureFoveatedTexture(neuralFullResolutionDepth[eye], depth, rect.inputWidth, rect.inputHeight,
-				false, true, true, false, ("NeuralRendering::FullResolutionDepth_" + suffix).c_str(), DXGI_FORMAT_R32_FLOAT) ||
+				false, true, true, false, depthName, DXGI_FORMAT_R32_FLOAT) ||
 			!EnsureFoveatedTexture(neuralFullResolutionMotionVectors[eye], motion, rect.inputWidth, rect.inputHeight,
-				false, true, false, false, ("NeuralRendering::FullResolutionMotionVectors_" + suffix).c_str()))
+				false, true, false, false, motionName))
 			return false;
 		if (UsesCharacterVisualIsolation(settings)) {
 			NeuralRendering::RendererApplyArgs planArgs{};

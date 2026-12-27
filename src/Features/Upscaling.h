@@ -3631,7 +3631,8 @@ public:
 		const D3D11_BOX& sourceBox, UINT destinationX = 0, UINT destinationY = 0);
 	bool EnsureFoveatedTexture(eastl::unique_ptr<Texture2D>& texture, ID3D11Resource* source, uint32_t width, uint32_t height, bool copyBindFlags, bool createSRV, bool createUAV, bool createRTV, const char* name, DXGI_FORMAT formatOverride = DXGI_FORMAT_UNKNOWN,
 		const UpscalingTextures::TextureSourceDescription* sourceDescription = nullptr);
-	bool PrepareSubmitNeuralFloatResources(uint32_t eyeIndex, ID3D11Resource* source, uint32_t width, uint32_t height, bool directCommit, bool validateOnly);
+	bool PrepareSubmitNeuralFloatResources(uint32_t eyeIndex, ID3D11Resource* source, uint32_t width, uint32_t height, bool directCommit, bool validateOnly,
+		const UpscalingTextures::TextureSourceDescription* sourceDescription = nullptr);
 	ID3D11Resource* GetSubmitNeuralFloatEvaluationOutput(uint32_t eyeIndex, bool directCommit) const noexcept;
 	bool CommitSubmitNeuralFloatOutput(uint32_t eyeIndex, bool directCommit,
 		const NeuralRendering::ComputeSubrect& computeSubrect) noexcept;
@@ -3720,7 +3721,8 @@ public:
 		bool providerBlending = false;
 	};
 	/** Admits full C output replacement overlap; staged validation never allocates. */
-	bool EnsureReducedResolutionNeuralSelected(uint32_t eye, ID3D11Resource* source, uint32_t width, uint32_t height, bool validateStaged = false);
+	bool EnsureReducedResolutionNeuralSelected(uint32_t eye, ID3D11Resource* source, uint32_t width, uint32_t height, bool validateStaged = false,
+		const UpscalingTextures::TextureSourceDescription* sourceDescription = nullptr);
 	/** Allocates private C output roles before evaluation; selected outputs require renderer completion. */
 	bool PrepareReducedResolutionNeuralOutputTarget(uint32_t eye, NeuralRendering::RendererApplyArgs& args, bool fuseSelection);
 	/** Builds a complete low-resolution candidate before DLSS consumes either eye. */

@@ -73,6 +73,15 @@ float3 BurleyApplyAlbedo(float3 irradiance, float3 originalLinearColor, float3 l
 	return irradiance * linearAlbedo * participation + originalLinearColor * (1.0f - participation * participation);
 }
 
+float3 BurleyHumanSkinColor(float3 original, float3 scattered, bool isFemale, float sssAmount)
+{
+	float intensity = clamp(isFemale ? SharedData::SSSHumanFemaleIntensity : SharedData::SSSHumanMaleIntensity, 0.0f, 2.0f);
+	float brightness = clamp(isFemale ? SharedData::SSSHumanFemaleBrightness : SharedData::SSSHumanMaleBrightness, 0.0f, 2.0f);
+	float baseSat = clamp(isFemale ? SharedData::SSSHumanFemaleBaseSaturation : SharedData::SSSHumanMaleBaseSaturation, 0.0f, 2.0f);
+	float finalSat = clamp(isFemale ? SharedData::SSSHumanFemaleSaturation : SharedData::SSSHumanMaleSaturation, 0.0f, 2.0f);
+	return BurleySkinColor(original, scattered, intensity, brightness, baseSat, finalSat, sssAmount);
+}
+
 float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssAmount, bool humanProfile, bool isFemale)
 {
 	float centerDepth = SharedData::GetScreenDepth(DepthTexture[DTid].x);
@@ -80,6 +89,12 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 	float4 centerColor = ColorTexture[DTid];
 	if (sssAmount == 0 || centerDepth <= 0) {
 		return centerColor;
+	}
+
+	// Zero intensity removes kernel dependence, but final saturation still grades the skin.
+	[branch] if (humanProfile && (isFemale ? SharedData::SSSHumanFemaleIntensity : SharedData::SSSHumanMaleIntensity) <= 0.0f)
+	{
+		return float4(BurleyHumanSkinColor(centerColor.xyz, centerColor.xyz, isFemale, sssAmount), centerColor.w);
 	}
 
 	float4 surfaceAlbedoSample = AlbedoTexture[DTid];
@@ -169,12 +184,7 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 	color = Color::IrradianceToGamma(color);
 
 	if (humanProfile) {
-		float intensity = clamp(isFemale ? SharedData::SSSHumanFemaleIntensity : SharedData::SSSHumanMaleIntensity, 0.0f, 2.0f);
-		float brightness = clamp(isFemale ? SharedData::SSSHumanFemaleBrightness : SharedData::SSSHumanMaleBrightness, 0.0f, 2.0f);
-		float baseSat = clamp(isFemale ? SharedData::SSSHumanFemaleBaseSaturation : SharedData::SSSHumanMaleBaseSaturation, 0.0f, 2.0f);
-		float finalSat = clamp(isFemale ? SharedData::SSSHumanFemaleSaturation : SharedData::SSSHumanMaleSaturation, 0.0f, 2.0f);
-
-		color = BurleySkinColor(centerColor.xyz, color, intensity, brightness, baseSat, finalSat, sssAmount);
+		color = BurleyHumanSkinColor(centerColor.xyz, color, isFemale, sssAmount);
 	}
 
 	float4 outColor = float4(color, centerColor.w);

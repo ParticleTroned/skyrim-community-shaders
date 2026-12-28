@@ -28,4 +28,33 @@ namespace SSS
 			split((a_regions[0].Width() + 7) / 8 * 8)
 		{}
 	};
+
+	/** Horizontal producers retain kernel support; vertical receivers retain every skin pixel. */
+	struct DispatchPlan
+	{
+		Regions producers;
+		Regions receivers;
+	};
+
+	/** Keep producer columns and split; reduce rows only when a dispatch group is saved. */
+	inline Regions SelectReceiverRows(const Regions& a_producers, const Regions& a_receivers)
+	{
+		Regions result = a_producers;
+		for (auto& output : result) {
+			const auto producer = output;
+			output.top = output.bottom = 0;
+			bool found = false;
+			for (const auto& receiver : a_receivers) {
+				const auto top = std::max(producer.top, receiver.top);
+				const auto bottom = std::min(producer.bottom, receiver.bottom);
+				if (producer.Empty() || receiver.Empty() || top >= bottom ||
+					producer.left >= receiver.right || producer.right <= receiver.left)
+					continue;
+				output.top = found ? std::min(output.top, top) : top;
+				output.bottom = std::max(output.bottom, bottom);
+				found = true;
+			}
+		}
+		return Dispatch(result).y < Dispatch(a_producers).y ? result : a_producers;
+	}
 }

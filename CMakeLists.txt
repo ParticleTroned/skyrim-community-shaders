@@ -4491,6 +4491,9 @@ if(BUILD_CONTROLLER_TESTS)
     add_controller_test(
         shadow_dispatch_bounds_test ShadowDispatchBounds tests/shadow_dispatch_bounds_test.cpp
     )
+    add_controller_test(
+        sss_dispatch_regions_test SSSDispatchRegions tests/sss_dispatch_regions_test.cpp
+    )
     add_d3d_shader_test(
         sss_deferred_input_test SSSDeferredInput tests/sss_deferred_input_test.cpp
     )

@@ -284,6 +284,8 @@ int main(int argc, char** argv)
 				Require(culling->vertex == cached.vertex && culling->domain == cached.domain && offset->hull == culling->hull,
 					"Patch reuse lost stage sharing across culling and offset-depth variants");
 			}
+			// The cancellation deadline measures worker handoff, excluding cold FXC compilation.
+			Require(pipelines.Get(utility, 3), "VR Reverse Z patch-reuse shaders failed to compile");
 			const auto warmed = compiles.load();
 			for (bool enabled : { false, true, true, false }) {
 				pipelines.SetReusePatchSurface(enabled);

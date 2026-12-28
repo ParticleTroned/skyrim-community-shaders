@@ -1,5 +1,6 @@
 #include "Common/DepthOrder.hlsli"
 #include "Upscaling/FoveatedBlend.hlsli"
+#include "Upscaling/FoveatedExterior.hlsli"
 
 // Custom CSX VR periphery-only TAA.
 // Source lineage and required attribution for adapted MIT-licensed ideas:
@@ -34,7 +35,7 @@ cbuffer PeripheryTAACB : register(b0)
 	row_major float4x4 PreviousViewProj;
 	float4 CurrentCameraPosAdjust;
 	float4 PreviousCameraPosAdjust;
-	float4 BlendTuning;  // x=blendFalloff
+	float4 BlendTuning;  // x=blendFalloff, y=discardExterior, z=rounded exterior support padding
 };
 
 Texture2D<float4> CurrentColor : register(t0);
@@ -79,6 +80,8 @@ groupshared uint gTileFastPathMode;
 static const uint kTileFastPathNone = 0;
 static const uint kTileFastPathOutsideTAA = 1;
 static const uint kTileFastPathCenter = 2;
+static const uint kTileFastPathExteriorFill = 3;
+static const uint kExteriorFillTileFlag = 0x80000000u;
 
 float3 Reinhard(float3 color)
 {
@@ -388,8 +391,11 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 	uint2 localPos;
 	uint2 outputPos;
 	bool pixelValid;
+	bool exteriorFillTile = false;
 	if (tileDispatch) {
 		tileOrigin = DispatchTiles[tileIndex];
+		exteriorFillTile = (tileOrigin.x & kExteriorFillTileFlag) != 0u;
+		tileOrigin.x &= ~kExteriorFillTileFlag;
 		localPos = groupThreadID.xy;
 		outputPos = tileOrigin + groupThreadID.xy;
 		pixelValid = !any(outputPos >= uint2(OutputDim));
@@ -398,6 +404,13 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 		localPos = dispatchID.xy;
 		outputPos = localPos + uint2(OutputOffset + 0.5);
 		pixelValid = !any(localPos >= uint2(DispatchDim)) && !any(outputPos >= uint2(OutputDim));
+	}
+	const bool discardExterior = BlendTuning.y > 0.5;
+	// Cached classification is uniform and retains every possible 4x4 history-filter tap.
+	if (discardExterior && exteriorFillTile) {
+		if (pixelValid && IsInsideTAAColorWriteBounds(outputPos))
+			OutColor[outputPos] = 0.0.xxxx;
+		return;
 	}
 
 	float centerScale = Tuning0.x;
@@ -416,6 +429,11 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 			float outerMinDistance = FoveatedTileMinDistance(tileOrigin, tileMax, taaOuterScale, centerHorizontalScale);
 			if (outerMinDistance > 1.0 + 1e-4) {
 				fastPathMode = kTileFastPathOutsideTAA;
+				// Tile-list failure keeps the same protection in the rectangular fallback.
+				if (!tileDispatch && discardExterior && FoveatedOutsideProtectedSupport(
+					(float2(tileOrigin) + 0.5) * InvOutputDim, (float2(tileMax) - 0.5) * InvOutputDim,
+					taaOuterScale, 0.0, centerHorizontalScale, CenterOffset, BlendTuning.z * InvOutputDim))
+					fastPathMode = kTileFastPathExteriorFill;
 			} else {
 				float centerMaxDistance = FoveatedTileMaxDistance(tileOrigin, tileMax, centerScale, centerHorizontalScale);
 				if (centerMaxDistance <= 1.0 - 1e-4)
@@ -431,6 +449,11 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 		}
 	}
 	GroupMemoryBarrierWithGroupSync();
+	if (gTileFastPathMode == kTileFastPathExteriorFill) {
+		if (pixelValid && IsInsideTAAColorWriteBounds(outputPos))
+			OutColor[outputPos] = 0.0.xxxx;
+		return;
+	}
 
 	float2 outputUV = (float2(outputPos) + 0.5) * InvOutputDim;
 	float2 inputUV = ClampInputUV(outputUV - (Jitter * InvInputDim));

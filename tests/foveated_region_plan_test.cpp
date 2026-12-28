@@ -21,28 +21,33 @@ namespace ExteriorShaderPolicyTest
 	float2 operator*(float2 a, float2 b) { return { a.x * b.x, a.y * b.y }; }
 	float2 operator/(float2 a, float2 b) { return { a.x / b.x, a.y / b.y }; }
 	float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+	float min(float a, float b) { return std::min(a, b); }
+	float max(float a, float b) { return std::max(a, b); }
+	float2 max(float2 a, float2 b) { return { max(a.x, b.x), max(a.y, b.y) }; }
+	float clamp(float value, float minValue, float maxValue) { return std::clamp(value, minValue, maxValue); }
 	float2 clamp(float2 value, float2 minValue, float2 maxValue)
 	{
 		return { std::clamp(value.x, minValue.x, maxValue.x), std::clamp(value.y, minValue.y, maxValue.y) };
 	}
-	float2 FoveatedComputeCenterUV(float2 offset)
+	float2 abs(float2 value) { return { std::abs(value.x), std::abs(value.y) }; }
+	float smoothstep(float minValue, float maxValue, float value)
 	{
-		return clamp({ 0.5f + offset.x, 0.5f + offset.y }, {}, { 1.0f, 1.0f });
+		const float t = clamp((value - minValue) / (maxValue - minValue), 0.0f, 1.0f);
+		return t * t * (3.0f - 2.0f * t);
 	}
-	float2 FoveatedComputeMaskRadii(float scale, float horizontalScale)
+	using std::sqrt;
+	struct ShaderScalar
 	{
-		const float radius = FoveatedCommon::ClampCenterScale(scale) * 0.5f;
-		return { radius * FoveatedCommon::ClampCenterHorizontalScale(horizontalScale), radius };
-	}
-	float FoveatedComputeNormalizedFeather(float scale, float feather, float horizontalScale)
-	{
-		const auto radii = FoveatedComputeMaskRadii(scale, horizontalScale);
-		return feather <= 0.0f ? 0.0f : std::max(feather, FoveatedCommon::kMinimumFeather) / std::min(radii.x, radii.y);
-	}
-	// Execute the production shader predicate against the canonical CPU distance contract.
-#define FOVEATED_MASK_HLSLI
-#define FOVEATED_MASK_SHAPE_POWER 4
+		float value;
+		float2 xx;
+		operator float() const { return value; }
+	};
+	const ShaderScalar minimumFeather{ 1e-4f, { 1e-4f, 1e-4f } };
+	// Keep production mask arithmetic, including its rounding, in the shader policy checks.
+#define FOVEATED_CENTER_FEATHER_MIN minimumFeather
+#include "../package/Shaders/Common/FoveatedMask.hlsli"
 #include "../features/Upscaling/Shaders/Upscaling/FoveatedExterior.hlsli"
+#undef FOVEATED_CENTER_FEATHER_MIN
 #undef FOVEATED_MASK_SHAPE_POWER
 #undef FOVEATED_MASK_HLSLI
 }
@@ -321,6 +326,113 @@ namespace
 				}
 		}
 	}
+
+	void CheckPeripheryHistoryRoundingReserve()
+	{
+		using namespace FoveatedExterior;
+		constexpr uint32_t historyPadding = FoveatedRegionPlan::kDefaultPeripheryHistoryPadding;
+		constexpr uint32_t maximum = std::numeric_limits<uint32_t>::max();
+		Require(HistorySupportPadding(0u, historyPadding) == 3u);
+		Require(HistorySupportPadding(2u, historyPadding) == 3u);
+		Require(HistorySupportPadding(3u, historyPadding) == 4u);
+		Require(HistorySupportPadding(maximum, historyPadding) == maximum);
+
+		constexpr uint32_t width = 5864u, height = 12056u;
+		constexpr uint32_t tileX = 3328u, tileY = 6160u;
+		const Mask mask{ 0.387383371591568f, 0.0f, 1.0948255062103271f,
+			{ 0.01147895585745573f, 0.20521551370620728f } };
+		const float2 historyUV{ 0.5672749280929565f, 0.5117368698120117f };
+		const float shaderDistance = ExteriorShaderPolicyTest::FoveatedComputeMaskDistance(historyUV,
+			mask.scale, mask.horizontalScale, mask.offset);
+		Require(shaderDistance <= 1.0f + 1e-4f);
+		Require(ExteriorShaderPolicyTest::FoveatedComputeCenterBlendWeight(historyUV,
+			0.25f, 0.01f, mask.horizontalScale, mask.offset) < 1.0f);
+		const auto plan = FoveatedRegionPlan::Build(width, height, width, height, true,
+			0.25f, 0.01f, mask.horizontalScale, { mask.offset, mask.offset }, 0u, mask.scale);
+		const auto& historyRect = plan.eyes[0].peripheryTAAHistoryOutput;
+		const float historyX = historyUV.x * width;
+		const float historyY = historyUV.y * height;
+		Require(historyX >= historyRect.minX && historyX < historyRect.maxX &&
+			historyY >= historyRect.minY && historyY < historyRect.maxY);
+		const auto tapX = static_cast<uint32_t>(std::floor(historyX - 0.5f)) + 2u;
+		const auto tapY = static_cast<uint32_t>(std::floor(historyY - 0.5f)) - 1u;
+		Require(tapX >= tileX && tapX < tileX + 8u && tapY >= tileY && tapY < tileY + 8u);
+		// Float rounding can admit a 4x4 tap into a tile rejected by the exact two-pixel CPU guard.
+		Require(RectIsOutsideProtectedMask(tileX, tileY, tileX + 8u, tileY + 8u,
+			width, height, mask, historyPadding));
+		for (const uint32_t requestedPadding : { 2u, 3u }) {
+			const uint32_t padding = HistorySupportPadding(requestedPadding, historyPadding);
+			const float2 invDim{ 1.0f / width, 1.0f / height };
+			const float2 minUV{ (tileX + 0.5f) * invDim.x, (tileY + 0.5f) * invDim.y };
+			const float2 maxUV{ (tileX + 7.5f) * invDim.x, (tileY + 7.5f) * invDim.y };
+			Require(!RectIsOutsideProtectedMask(tileX, tileY, tileX + 8u, tileY + 8u,
+				width, height, mask, padding));
+			Require(!ExteriorShaderPolicyTest::FoveatedOutsideProtectedSupport(minUV, maxUV,
+				mask.scale, mask.feather, mask.horizontalScale, mask.offset,
+				{ padding * invDim.x, padding * invDim.y }));
+		}
+	}
+
+	void CheckPeripheryHistoryFootprint()
+	{
+		// Every accepted subpixel history lookup must keep its complete 4x4 footprint.
+		const std::array<FoveatedExterior::Mask, 5> masks{
+			FoveatedExterior::Mask{ 0.25f, 0.0f, 1.0f, {} },
+			FoveatedExterior::Mask{ 0.50f, 0.0f, 1.35f, { -0.123f, 0.071f } },
+			FoveatedExterior::Mask{ 0.80f, 0.0f, 2.0f, { 0.30f, -0.30f } },
+			FoveatedExterior::Mask{ 0.80f, 0.0f, 1.0f, { -0.30f, 0.30f } },
+			FoveatedExterior::Mask{ 1.0f, 0.0f, 1.0f, {} }
+		};
+		uint32_t rejectedTiles = 0;
+		for (const auto& [width, height] : std::array<std::array<uint32_t, 2>, 3>{ { { 9u, 5u }, { 127u, 95u }, { 256u, 192u } } }) {
+			for (const auto& mask : masks) {
+				// Offset grids exercise rectangular fallback bands as well as cached aligned tiles.
+				for (const uint32_t origin : { 0u, 3u, 7u }) {
+					const uint32_t padding = FoveatedExterior::HistorySupportPadding(origin == 3u ? 3u : 2u,
+						FoveatedRegionPlan::kDefaultPeripheryHistoryPadding);
+					std::vector<bool> rejected(width * height, false);
+					for (uint32_t y = origin; y < height; y += 8u) {
+						for (uint32_t x = origin; x < width; x += 8u) {
+							const uint32_t maxX = std::min(x + 8u, width);
+							const uint32_t maxY = std::min(y + 8u, height);
+							if (!FoveatedExterior::RectIsOutsideProtectedMask(x, y, maxX, maxY, width, height, mask, padding))
+								continue;
+							++rejectedTiles;
+							for (uint32_t py = y; py < maxY; ++py) {
+								for (uint32_t px = x; px < maxX; ++px)
+									rejected[py * width + px] = true;
+							}
+						}
+					}
+					for (uint32_t y = 0; y < height; ++y) {
+						for (uint32_t x = 0; x < width; ++x) {
+							for (const float phase : { 0.0f, 0.499f, 0.5f, 0.999f }) {
+								const float historyX = static_cast<float>(x) + phase;
+								const float historyY = static_cast<float>(y) + (1.0f - phase);
+								if (historyY >= static_cast<float>(height) ||
+									FoveatedCommon::MaskDistanceUV(historyX / width, historyY / height,
+										mask.scale, mask.horizontalScale, mask.offset.x, mask.offset.y) > 1.0f + 1e-4f)
+									continue;
+								const int baseX = static_cast<int>(std::floor(historyX - 0.5f));
+								const int baseY = static_cast<int>(std::floor(historyY - 0.5f));
+								for (int dy = -1; dy <= 2; ++dy) {
+									for (int dx = -1; dx <= 2; ++dx) {
+										const auto tapX = static_cast<uint32_t>(std::clamp(baseX + dx, 0, static_cast<int>(width) - 1));
+										const auto tapY = static_cast<uint32_t>(std::clamp(baseY + dy, 0, static_cast<int>(height) - 1));
+										Require(!rejected[tapY * width + tapX]);
+									}
+								}
+								const auto auxX = std::min(static_cast<uint32_t>(historyX), width - 1u);
+								const auto auxY = std::min(static_cast<uint32_t>(historyY), height - 1u);
+								Require(!rejected[auxY * width + auxX]);
+							}
+						}
+					}
+				}
+			}
+		}
+		Require(rejectedTiles > 0);
+	}
 }
 
 int main()
@@ -328,6 +440,8 @@ int main()
 	CheckHardBoundaryFilterMargins();
 	CheckExteriorBands();
 	CheckProtectedExteriorFootprints();
+	CheckPeripheryHistoryRoundingReserve();
+	CheckPeripheryHistoryFootprint();
 	Require(FoveatedRegionPlan::Rect{ 0u, 0u, 9u, 5u }.CoversExtent(9u, 5u));
 	Require(!FoveatedRegionPlan::Rect{}.CoversExtent(0u, 0u));
 	Require(!FoveatedRegionPlan::Rect{ 1u, 0u, 9u, 5u }.CoversExtent(9u, 5u));

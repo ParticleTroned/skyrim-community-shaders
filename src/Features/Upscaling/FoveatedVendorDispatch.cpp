@@ -1994,7 +1994,9 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 			params.peripherySourceScaleX,
 			params.peripherySourceScaleY,
 			params.peripherySourceOffsetX,
-			params.peripherySourceOffsetY);
+			params.peripherySourceOffsetY,
+			params.discardExterior,
+			params.exteriorSupportPadding);
 	};
 
 	auto dispatchPeripheryTAABand = [&](uint32_t outputOffsetX, uint32_t outputOffsetY, uint32_t dispatchWidth, uint32_t dispatchHeight) -> bool {
@@ -2042,7 +2044,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 	if (params.usePeripheryTAA) {
 		if (hasTaaOuterRegion) {
 			uint32_t tileCount = 0;
-			const bool tileListBuilt = BuildPeripheryTAATileList(eyeIndex, params.outputWidthPerEye, params.outputHeight, params.centerScale, taaOuterScale, params.centerHorizontalScale, centerOffset.x, centerOffset.y, FoveatedRegionPlan::kDefaultPeripheryHistoryPadding, tileCount);
+			const bool tileListBuilt = BuildPeripheryTAATileList(eyeIndex, params.outputWidthPerEye, params.outputHeight, params.centerScale, taaOuterScale, params.centerHorizontalScale, centerOffset.x, centerOffset.y, FoveatedRegionPlan::kDefaultPeripheryHistoryPadding, tileCount, params.discardExterior, params.exteriorSupportPadding);
 			auto* tileList = peripheryHistory.Tiles(eyeIndex);
 			if (tileListBuilt && tileCount > 0 && tileList) {
 				if (!dispatchPeripheryTAA(tileList, tileCount, 0, 0, params.outputWidthPerEye, params.outputHeight))

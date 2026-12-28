@@ -5,12 +5,20 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 namespace FoveatedExterior
 {
 	inline constexpr uint32_t kOutputSupportPadding = 2u;
 	inline constexpr uint32_t kSharpeningInputPadding = 1u;
 	inline constexpr float kDistanceTolerance = 1e-4f;
+
+	/** Reserve a pixel for CPU/shader rounding beyond temporal and downstream filter support. */
+	[[nodiscard]] inline constexpr uint32_t HistorySupportPadding(uint32_t requestedPadding, uint32_t historyPadding) noexcept
+	{
+		const uint32_t support = std::max(requestedPadding, historyPadding);
+		return support == std::numeric_limits<uint32_t>::max() ? support : support + 1u;
+	}
 
 	/** Includes mask-distance tolerance in pixel padding; supported mask radii are at most one UV. */
 	[[nodiscard]] inline uint32_t RectangularSupportPadding(uint32_t width, uint32_t height, uint32_t padding) noexcept

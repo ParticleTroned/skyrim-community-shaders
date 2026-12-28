@@ -180,6 +180,7 @@ namespace globals
 			bool IsNeuralRenderingRequested() const noexcept;
 			bool IsFoveatedVendorDispatchEnabled(UpscaleMethod) const;
 			bool IsActiveUpscalingFoveatedProfileAvailable() const;
+			bool IsActiveUpscalingFoveatedProfileAvailable(UpscaleMethod) const;
 			void DrawSelectionControls();
 			void DrawNeuralRenderingEnableControl();
 			void DrawNeuralRenderingMasterControl(bool a_showDiagnostics);

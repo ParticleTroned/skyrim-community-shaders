@@ -128,9 +128,6 @@ struct Upscaling
 		result.available &= settings.foveatedVendorDispatch && SupportsFoveatedVendorDispatch(method);
 		return result;
 	}
-	float GetActiveFoveatedSharedVisibleScale() const { return testProfile.sharedVisibleScale; }
-	float GetActiveFoveatedCenterHorizontalScale() const { return testProfile.centerHorizontalScale; }
-	auto GetActiveResolvedFoveatedMaskCenterOffsets() const { return testProfile.centerOffsets; }
 	int method = 2, invalidations = 0;
 	std::string GetShortName() const { return "Upscaling"; }
 	int GetUpscaleMethod() const { return method; }
@@ -711,8 +708,11 @@ void TestShadowStereoCoverage()
 			shadows.enableStereoSync = stereo;
 			for (bool reproject : { false, true }) {
 				shadows.useStereoReproject = reproject;
+				const auto profileQueries = up.profileQueries;
 				const auto state = ShadowRaymarchCoverage(shadows);
-				Require(state.available && state.active == !stereo,
+				Require(up.profileQueries == profileQueries + (stereo ? 0u : 1u),
+					"Stereo source coverage must skip inactive mask resolution");
+				Require(state.available == !stereo && state.active == !stereo,
 					"Stereo requires ordinary source coverage; dormant reprojection must not disable independent-eye FOV");
 				Require(shadows.bendSettings.EnableFoveated == 1,
 					"Stereo source protection must preserve the saved FOV request");
@@ -720,10 +720,12 @@ void TestShadowStereoCoverage()
 				Require(status.at("screenSpaceShadowsSelected") == true && status.at("screenSpaceShadowsAvailable") == true &&
 						status.at("screenSpaceShadowsActive") == !stereo && shadows.IsFoveationActive() == !stereo,
 					"Status must preserve selectable FOV requests while reporting the stereo coverage fallback");
-				Require(state.centerScale == .8f && state.centerFeather == 0.0f &&
-						state.centerOffsets[0].x == -.12f && state.centerOffsets[0].y == .03f &&
-						state.centerOffsets[1].x == .12f && state.centerOffsets[1].y == -.02f,
-					"Source fallback must preserve the resolved outer mask and independent eye offsets");
+				if (!stereo) {
+					Require(state.centerScale == .8f && state.centerFeather == 0.0f &&
+								state.centerOffsets[0].x == -.12f && state.centerOffsets[0].y == .03f &&
+								state.centerOffsets[1].x == .12f && state.centerOffsets[1].y == -.02f,
+						"Independent-eye FOV must preserve the resolved outer mask and eye offsets");
+				}
 				Require(ShadowRaymarchMode(state) == (stereo ? 0.0f : 1.0f),
 					"Raymarch shader constants must retain ordinary source coverage for stereo");
 			}

@@ -28,7 +28,7 @@ extract("src/Features/Upscaling/FoveationHost.cpp"
     "\n}\n\nbool Upscaling::IsSharedFoveatedMaskActive" fov_request)
 extract("src/Features/Upscaling/Detail/Foveation.h"
     "\tstruct FoveatedMaskProfileParams"
-    "\tfloat FoveatedMaskTileMinDistance(" fov_profile)
+    "\tinline float2 ResolveFoveatedMaskCenterOffset(" fov_profile)
 extract("src/Features/Upscaling/FoveationHost.cpp"
     "bool Upscaling::IsNeuralRenderingFovConfigurationAvailable()"
     "const char* Upscaling::GetFoveatedUpscalingModeName(" fov_readiness)

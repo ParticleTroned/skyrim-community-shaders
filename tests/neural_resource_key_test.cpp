@@ -212,7 +212,6 @@ struct Upscaling
 	void EnsureRuntimeResolutionStateCurrent() {}
 	unsigned historyResets = 0;
 	void RequestHistoryReset() { ++historyResets; }
-	float2 GetDefaultFoveatedMaskCenterOffset(uint32_t) const;
 	float2 GetResolvedFoveatedMaskCenterOffset(uint32_t, bool) const;
 	std::array<float2, 2> GetResolvedFoveatedMaskCenterOffsets(bool) const;
 	float GetFoveatedBlendFalloff() const;

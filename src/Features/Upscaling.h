@@ -1916,6 +1916,7 @@ public:
 	bool AdjustVRRenderScaleRenderTargetProperties(RE::RENDER_TARGETS::RENDER_TARGET a_target, RE::BSGraphics::RenderTargetProperties* a_properties) const;
 	bool UseActiveFoveatedPeripheryTAAProfile() const;
 	bool IsActiveUpscalingFoveatedProfileAvailable() const;
+	bool IsActiveUpscalingFoveatedProfileAvailable(UpscaleMethod upscaleMethod) const;
 	/** Tests FOV execution readiness using the effective runtime upscaler. */
 	bool IsNeuralRenderingFovConfigurationAvailable() const;
 	/** Tests a mask against a supplied upscaler; UI passes the configured method. */
@@ -1943,9 +1944,6 @@ public:
 	ActiveUpscalingFoveatedProfile GetActiveUpscalingFoveatedProfile() const;
 	/** Reports whether loaded VR upscaling provides a shared mask below full coverage. */
 	bool IsSharedFoveatedMaskActive() const;
-	float GetActiveFoveatedSharedVisibleScale() const;
-	float GetActiveFoveatedCenterHorizontalScale() const;
-	std::array<float2, 2> GetActiveResolvedFoveatedMaskCenterOffsets() const;
 
 	bool CheckResources(UpscaleMethod a_upscalemethod);
 	bool EnsureResourcesCurrent(UpscaleMethod a_upscalemethod);
@@ -3632,7 +3630,6 @@ public:
 	bool IsFoveatedVendorDispatchEnabled(UpscaleMethod a_upscaleMethod) const;
 	bool IsPeripheryTAAEnabled(UpscaleMethod a_upscaleMethod) const;
 	bool IsPeripheryTAAPathActive(UpscaleMethod a_upscaleMethod) const;
-	float2 GetDefaultFoveatedMaskCenterOffset(uint32_t eyeIndex) const;
 	float2 GetResolvedFoveatedMaskCenterOffset(uint32_t eyeIndex, bool usePeripheryTAAProfile = false) const;
 	std::array<float2, 2> GetResolvedFoveatedMaskCenterOffsets(bool usePeripheryTAAProfile = false) const;
 	bool GetRuntimeFoveatedRegionDimensions(uint32_t& a_inputWidthPerEye, uint32_t& a_inputHeight, uint32_t& a_outputWidthPerEye, uint32_t& a_outputHeight) const;

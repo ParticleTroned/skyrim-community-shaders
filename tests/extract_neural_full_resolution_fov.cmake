@@ -30,7 +30,7 @@ extract("src/Features/Upscaling/Foveation/Calibration.cpp" "FoveatedMaskCalibrat
 extract("src/Features/Upscaling/Foveation/Calibration.cpp" "bool Upscaling::ConfirmFoveatedMaskSetup(" "bool Upscaling::PrepareFoveatedMaskCalibration(" confirmation)
 extract("src/Features/Upscaling/Foveation/Calibration.cpp" "bool Upscaling::ValidateFoveatedMaskSetupContext(" "bool Upscaling::ConfirmFoveatedMaskSetup(" setup_context)
 extract("src/Features/Upscaling/Foveation/Calibration.cpp" "bool Upscaling::PrepareFoveatedMaskCalibration(" "" calibration)
-extract("src/Features/Upscaling/FoveationHost.cpp" "Upscaling::ActiveUpscalingFoveatedProfile Upscaling::GetActiveUpscalingFoveatedProfile()" "float Upscaling::GetActiveFoveatedSharedVisibleScale()" profile)
+extract("src/Features/Upscaling/FoveationHost.cpp" "Upscaling::ActiveUpscalingFoveatedProfile Upscaling::GetActiveUpscalingFoveatedProfile()" "float2 Upscaling::GetResolvedFoveatedMaskCenterOffset(" profile)
 extract("src/Features/Upscaling/FoveationHost.cpp" "bool Upscaling::BuildFoveatedDispatchRects(" "bool Upscaling::GetFoveatedEncodeRegions(" build)
 extract("src/Features/Upscaling/FoveatedVendorDispatch.cpp" "bool Upscaling::CanDiscardFoveatedPresentationExterior()" "bool Upscaling::DispatchFoveatedExteriorBands(" exterior_policy)
 extract("src/Features/Upscaling/NeuralRendering/HostPasses.cpp" "bool Upscaling::PrepareFullResolutionNeuralInputs(" "void Upscaling::PrepareMainFullResolutionNeuralFrame()" prepare)

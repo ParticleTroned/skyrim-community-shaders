@@ -25,7 +25,7 @@ extract("src/Features/Upscaling/FoveationHost.cpp" "bool Upscaling::IsFoveatedVe
 extract("src/Features/Upscaling/PeripheryTAA.cpp" "bool Upscaling::IsPeripheryTAAEnabled(" "bool Upscaling::PeripheryTAA::EnsureHistory(" taa_gate)
 extract("src/Features/Upscaling/VRRenderScalePolicy.cpp" "Upscaling::VRRenderScaleResourceKey Upscaling::BuildVRRenderScaleResourceKey(" "Upscaling::VRRenderScaleResourceCompatibility Upscaling::CompareVRRenderScaleResourceKeys(" resource_key)
 extract("src/Features/Upscaling/FoveationHost.cpp" "\tfloat ClampFoveatedCenterScale(" "\tfloat ClampFiniteUnitRange(" mask_helpers)
-extract("src/Features/Upscaling/FoveationHost.cpp" "float2 Upscaling::GetDefaultFoveatedMaskCenterOffset(" "std::array<float2, 2> Upscaling::GetActiveResolvedFoveatedMaskCenterOffsets(" mask_offsets)
+extract("src/Features/Upscaling/FoveationHost.cpp" "float2 Upscaling::GetResolvedFoveatedMaskCenterOffset(" "bool Upscaling::GetRuntimeFoveatedRegionDimensions(" mask_offsets)
 extract("src/Features/Upscaling/FoveationHost.cpp" "float Upscaling::GetFoveatedBlendFalloff()" "bool Upscaling::SetFoveatedBlendCurve(" blend_curve)
 extract("src/Features/Upscaling/FoveationHost.cpp" "bool Upscaling::IsFSRRuntimePathActive(" "bool Upscaling::UseActiveFoveatedPeripheryTAAProfile(" fsr_gate)
 extract("src/Features/Upscaling/Detail/ResourceKey.h" "\tinline uint64_t HashResourceCheckValue(" "\tuint64_t BuildUpscalingResourceMutationSettingsKey(" hash_helpers)

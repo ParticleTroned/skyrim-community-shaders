@@ -19,8 +19,8 @@ extract_between(
 )
 extract_between(
     "${_upscaling}"
-    "bool IsSkyrimMenuPresentationContextActive(RE::UI* a_ui)\n\t{"
-    "\n\tbool IsKnownGameMenuContextActive()"
+    "bool IsSkyrimMenuPresentationContextActive(RE::UI* a_ui, bool a_ignoreDialogue)\n\t{"
+    "\n\tbool IsKnownGameMenuContextActive("
     "menu_lookup_presentation_under_test.h"
 )
 extract_between(

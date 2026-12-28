@@ -1068,6 +1068,7 @@ namespace
 	std::atomic_uint32_t g_vrLoadingTransitionTailEndFrame{ 0 };
 	std::atomic_uint32_t g_vrStartupRaceSexFirstLoadCloseFrame{ 0 };
 	std::atomic_uint32_t g_vrMenuPresentationTailEndFrame{ 0 };
+	std::atomic_uint32_t g_vrDialogueCloseTailEndFrame{ 0 };
 	std::atomic_uint32_t g_vrRaceSexMenuPresentationTailEndFrame{ 0 };
 	std::atomic_uint32_t g_vrObservedProjectedMenuTailEndFrame{ 0 };
 	// Track short menu-bridge tails for exact menu draw suppression.
@@ -1896,8 +1897,8 @@ namespace
 	bool HasTerminalVRFpsStabilizerFallbackForCurrentLoad();
 	bool IsStatsMenuContextActive();
 	bool IsDialogueMenuContextActive();
-	bool IsSkyrimMenuPresentationContextActive(RE::UI* a_ui);
-	bool IsKnownGameMenuContextActive();
+	bool IsSkyrimMenuPresentationContextActive(RE::UI* a_ui, bool a_ignoreDialogue = false);
+	bool IsKnownGameMenuContextActive(bool a_ignoreDialogue = false);
 	bool IsVRMenuPresentationContextActive();
 	bool IsCommunityShadersMenuOpen();
 	bool IsRaceSexMenuContextActive(RE::UI* a_ui);
@@ -2083,7 +2084,7 @@ namespace
 		"Lockpicking Menu",
 		"Training Menu",
 		"LevelUp Menu",
-		"Dialogue Menu",
+		RE::DialogueMenu::MENU_NAME,
 		"MessageBoxMenu",
 		RE::RaceSexMenu::MENU_NAME,
 		"Tutorial Menu",
@@ -7459,10 +7460,10 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		return endFrame != 0 && a_state->frameCount < endFrame;
 	}
 
-	void ExtendFrameTail(std::atomic_uint32_t& a_endFrame, uint32_t a_tailFrames)
+	uint32_t ExtendFrameTail(std::atomic_uint32_t& a_endFrame, uint32_t a_tailFrames)
 	{
 		if (!globals::state)
-			return;
+			return 0;
 
 		const uint32_t currentFrame = std::max(globals::state->frameCount, 1u);
 		const uint32_t tailEndFrame = currentFrame + std::max(a_tailFrames, 1u);
@@ -7474,6 +7475,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 				   std::memory_order_acq_rel,
 				   std::memory_order_acquire)) {
 		}
+		return tailEndFrame;
 	}
 
 	bool IsVRMenuPresentationTailActive(const State* a_state)
@@ -7740,12 +7742,17 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		       (IsKnownGameMenuContextActive() || IsVRMenuPresentationTailActive(globals::state));
 	}
 
-	void ExtendVRMenuPresentationTail(uint32_t a_tailFrames = kVRMenuPresentationTailFrames)
+	void ExtendVRMenuPresentationTail(uint32_t a_tailFrames, const RE::MenuOpenCloseEvent* a_event = nullptr)
 	{
-		if (!globals::game::isVR || !globals::state)
+		if (!globals::game::isVR)
 			return;
 
-		ExtendFrameTail(g_vrMenuPresentationTailEndFrame, a_tailFrames);
+		const auto deadline = ExtendFrameTail(g_vrMenuPresentationTailEndFrame, a_tailFrames);
+		if (a_event) {
+			// Only the most recent menu edge can authorize a return to gameplay after dialogue.
+			const bool dialogueClosed = !a_event->opening && a_event->menuName == RE::DialogueMenu::MENU_NAME;
+			g_vrDialogueCloseTailEndFrame.store(dialogueClosed ? deadline : 0, std::memory_order_release);
+		}
 	}
 
 	void ExtendVRRaceSexMenuPresentationTail(uint32_t a_tailFrames = kVRMenuPresentationTailFrames)
@@ -7773,6 +7780,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 	void ResetVRMenuPresentationTrackingState()
 	{
 		g_vrMenuPresentationTailEndFrame.store(0, std::memory_order_release);
+		g_vrDialogueCloseTailEndFrame.store(0, std::memory_order_release);
 		g_vrMapMenuStateFromEvent.store(VRMapMenuEventState::Unknown, std::memory_order_release);
 		g_vrStatsMenuOpenFromEvent.store(false, std::memory_order_release);
 		g_vrDialogueMenuOpenFromEvent.store(false, std::memory_order_release);
@@ -7791,7 +7799,7 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 		ExtendFrameTail(g_vrMenuBridgeTraceTailEndFrame, a_tailFrames);
 	}
 
-	bool IsSkyrimMenuPresentationContextActive(RE::UI* a_ui)
+	bool IsSkyrimMenuPresentationContextActive(RE::UI* a_ui, bool a_ignoreDialogue)
 	{
 		if (!a_ui)
 			return false;
@@ -7802,24 +7810,25 @@ Optional: select FOV + TAA for further performance savings (not compatible with 
 				names[index] = kSkyrimPresentationMenuNames[index];
 			return names;
 		}();
-		for (const auto& menuName : menuNames) {
-			if (Util::IsMenuOpen(a_ui, menuName))
+		for (size_t index = 0; index < menuNames.size(); ++index) {
+			if (Util::IsMenuOpen(a_ui, menuNames[index]) &&
+				(!a_ignoreDialogue || kSkyrimPresentationMenuNames[index] != RE::DialogueMenu::MENU_NAME))
 				return true;
 		}
 
 		return false;
 	}
 
-	bool IsKnownGameMenuContextActive()
+	bool IsKnownGameMenuContextActive(bool a_ignoreDialogue)
 	{
 		auto ui = globals::game::ui;
 		return IsMapMenuContextActive() ||
 		       g_vrStatsMenuOpenFromEvent.load(std::memory_order_acquire) ||
-		       g_vrDialogueMenuOpenFromEvent.load(std::memory_order_acquire) ||
+		       (!a_ignoreDialogue && g_vrDialogueMenuOpenFromEvent.load(std::memory_order_acquire)) ||
 		       g_vrRaceSexMenuOpenFromEvent.load(std::memory_order_acquire) ||
 		       IsMainMenuContextActive() ||
 		       IsLoadingMenuContextActive() ||
-		       IsSkyrimMenuPresentationContextActive(ui);
+		       IsSkyrimMenuPresentationContextActive(ui, a_ignoreDialogue);
 	}
 
 	bool IsCommunityShadersMenuOpen()
@@ -15180,6 +15189,33 @@ bool Upscaling::CanPresentVRMenuCommittedLayer(uint32_t a_frame) const
 	       vrMenuCommittedLayerPlanGeneration == GetActiveVRRenderScaleContractGeneration();
 }
 
+bool Upscaling::CanContinueVRDialogueFoveation(bool a_lateMenuCompositeReady) const
+{
+	using Owner = VRMenuFrameTransaction::WorldUIOwner;
+	const auto& transaction = vrMenuFrameTransaction;
+	if (transaction.poisoned || transaction.mapLayerRequired || transaction.worldUIOwner == Owner::Unresolved)
+		return false;
+
+	const bool dialogue = transaction.worldUIOwner == Owner::Dialogue;
+	if (!dialogue && !IsFrameTailActive(globals::state, g_vrDialogueCloseTailEndFrame))
+		return false;
+
+	// A close may leave an empty scene or a fresh activation prompt, never a retained HUD.
+	if (transaction.worldUIOwner == Owner::None) {
+		if (transaction.menuLayerRequired || transaction.recognizedOperations != 0 || transaction.OwnsPresentationWork())
+			return false;
+	} else if (!transaction.sealed || !a_lateMenuCompositeReady || vrMenuCommittedLayerFrame != transaction.frame) {
+		return false;
+	}
+
+	auto* ui = globals::game::ui;
+	return ui && !ui->GameIsPaused() &&
+	       (!dialogue || IsDialogueMenuContextActive()) &&
+	       IsVRActivationPromptContextActive() == (transaction.worldUIOwner == Owner::ActivationPrompt) &&
+	       !IsKnownGameMenuContextActive(dialogue) &&
+	       vrMenuPresentationContextChangeConsumedSequence == vrMenuPresentationContextChangeSequence.load(std::memory_order_acquire);
+}
+
 void Upscaling::BeginVRMenuDrawInterface()
 {
 	if (!globals::game::isVR)
@@ -15896,6 +15932,8 @@ bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(
 			}
 			if (depthDesc.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO ||
 				(depthDesc.StencilEnable && depthDesc.StencilWriteMask != 0)) {
+				// Native depth-writing text can coexist with a successfully isolated draw.
+				vrMenuFrameTransaction.worldUIOwner = VRMenuFrameTransaction::WorldUIOwner::Unresolved;
 				const char* reason = "stats-world-ui-depth-stencil-write";
 				if (mapWorldUIEligible)
 					reason = "map-world-ui-depth-stencil-write";
@@ -16009,6 +16047,8 @@ bool Upscaling::TryCaptureAndSuppressVRMenuBridgeDraw(
 		state->frameCount);
 
 	RecordVRMenuSemanticCapture(true);
+	if (menuWorldUIBridge)
+		vrMenuFrameTransaction.RecordWorldUIOwner(dialogueWorldUIEligible, activationWorldUIEligible, statsWorldUIEligible || mapWorldUIEligible);
 	if (loadingDirectBridge)
 		g_vrLoadingDirectLayerCapturedSinceOpen.store(true, std::memory_order_release);
 	if (!semanticBridge && vrMenuDrawInterfaceDepth == 0)
@@ -21660,7 +21700,7 @@ RE::BSEventNotifyControl Upscaling::MenuOpenCloseEventHandler::ProcessEvent(
 	}
 	if (a_event && a_event->menuName == "StatsMenu")
 		g_vrStatsMenuOpenFromEvent.store(a_event->opening, std::memory_order_release);
-	if (a_event && a_event->menuName == "Dialogue Menu")
+	if (a_event && a_event->menuName == RE::DialogueMenu::MENU_NAME)
 		g_vrDialogueMenuOpenFromEvent.store(a_event->opening, std::memory_order_release);
 	if (a_event && a_event->menuName == RE::MainMenu::MENU_NAME && a_event->opening) {
 		if (IsBeforeFirstCompletedVRWorldFrame(globals::state))
@@ -21758,7 +21798,7 @@ RE::BSEventNotifyControl Upscaling::MenuOpenCloseEventHandler::ProcessEvent(
 	}
 
 	if (a_event && IsVRMenuPresentationTailMenuName(a_event->menuName)) {
-		ExtendVRMenuPresentationTail();
+		ExtendVRMenuPresentationTail(kVRMenuPresentationTailFrames, a_event);
 		ExtendVRMenuBridgeTraceTail();
 		globals::features::upscaling.NotifyVRMenuPresentationContextChange(
 			a_event->opening ? "menu-open" : "menu-close");
@@ -21851,7 +21891,7 @@ bool Upscaling::MenuOpenCloseEventHandler::Register()
 	g_vrMapMenuStateFromEvent.compare_exchange_strong(
 		unknownMapState, initialMapState, std::memory_order_acq_rel);
 	g_vrStatsMenuOpenFromEvent.store(ui->IsMenuOpen("StatsMenu"), std::memory_order_release);
-	g_vrDialogueMenuOpenFromEvent.store(ui->IsMenuOpen("Dialogue Menu"), std::memory_order_release);
+	g_vrDialogueMenuOpenFromEvent.store(ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME), std::memory_order_release);
 	g_vrRaceSexMenuOpenFromEvent.store(raceSexMenuOpen, std::memory_order_release);
 	if (kEnableVRMenuPresentationTraceDiagnostics &&
 		globals::game::isVR && ShouldEmitUpscalingDiagLogs()) {
@@ -58447,7 +58487,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 	const bool communityShadersMenuOpen = IsCommunityShadersMenuOpen();
 	const bool foveatedMaskVisualizationPreview =
 		IsFoveatedMaskVisualizationEnabled(upscaleMethod) && !submitPresentationContext;
-	const bool sceneFeatureMenuPauseContext =
+	const bool liveSceneMenuPause =
 		globals::game::isVR &&
 		(currentMenuPresentationContext || communityShadersMenuOpen);
 	const bool menuTextProtectionContext =
@@ -58455,7 +58495,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		resolutionPlan.knownMenuContextActive ||
 		resolutionPlan.menuContextActive ||
 		currentMenuPresentationContext ||
-		sceneFeatureMenuPauseContext;
+		liveSceneMenuPause;
 	bool lateMenuCompositeReady =
 		vrRenderScaleMode &&
 		!presentationRenderTarget &&
@@ -58511,6 +58551,11 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				menuTextProtectionContext;
 			vrMenuFrameTransaction.presentationCommunityShadersMenuOpen =
 				communityShadersMenuOpen;
+			vrMenuFrameTransaction.presentationSceneMenuPause = liveSceneMenuPause;
+			vrMenuFrameTransaction.presentationDialogueContinuity =
+				liveSceneMenuPause && resolutionPlan.foveatedActive && !neuralSubmitConfigured &&
+				!communityShadersMenuOpen && !submitPresentationContext &&
+				CanContinueVRDialogueFoveation(lateMenuCompositeReady);
 		}
 		if (menuPresentationAttempt &&
 			!vrMenuFrameTransaction.presentationStarted) {
@@ -58770,7 +58815,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		const bool submitBoundsGameplayMismatch =
 			!submitPresentationContext &&
 			!currentMenuPresentationContext &&
-			!sceneFeatureMenuPauseContext &&
+			!liveSceneMenuPause &&
 			!resolutionPlan.knownMenuContextActive &&
 			!resolutionPlan.menuContextActive &&
 			!resolutionPlan.loadingMenuActive &&
@@ -59617,13 +59662,21 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		}
 	}
 
+	// Both eyes must agree on menu policy even when the UI worker publishes a new event mid-pair.
+	const bool useLatchedMenuPolicy = !neuralSubmitConfigured && vrRenderScaleMode &&
+	                                  vrMenuFrameTransaction.frame == currentFrame && vrMenuFrameTransaction.presentationDecisionLatched;
+	const bool sceneFeatureMenuPauseContext =
+		useLatchedMenuPolicy ? vrMenuFrameTransaction.presentationSceneMenuPause : liveSceneMenuPause;
 	const bool neuralMenuContinuityDispatch = sceneFeatureMenuPauseContext &&
 	                                          peerInputFreshnessProven && neuralSubmitBaseEligible && menuContinuityAllowed;
+	const bool dialogueContinuityDispatch =
+		useLatchedMenuPolicy && vrMenuFrameTransaction.presentationDialogueContinuity && peerInputFreshnessProven &&
+		(!menuPresentationAttempt || lateMenuCompositeReady);
 	const bool foveatedRequested =
 		!fullResolutionNeural &&
 		!presentationOnly &&
 		!vendorLifecycleMutationDeferred &&
-		(!sceneFeatureMenuPauseContext || neuralMenuContinuityDispatch) &&
+		(!sceneFeatureMenuPauseContext || neuralMenuContinuityDispatch || dialogueContinuityDispatch) &&
 		IsFoveatedVendorDispatchEnabled(upscaleMethod) &&
 		!foveatedTransitionBypass &&
 		!foveatedFailureBackoffActive;

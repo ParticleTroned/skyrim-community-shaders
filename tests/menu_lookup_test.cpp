@@ -84,6 +84,7 @@ namespace
 	std::atomic_bool g_vrLoadingMenuOpenFromEvent{ false };
 	std::atomic_bool g_vrStatsMenuOpenFromEvent{ false };
 	std::atomic_bool g_vrDialogueMenuOpenFromEvent{ false };
+	bool IsSkyrimMenuPresentationContextActive(RE::UI*, bool = false);
 #include "menu_lookup_loading_under_test.h"
 #include "menu_lookup_main_under_test.h"
 #include "menu_lookup_names_under_test.h"
@@ -160,6 +161,8 @@ try {
 		for (unsigned query = 0; query < 10; ++query) {
 			menu->onStack = (query % 2) != 0;
 			Require(IsSkyrimMenuPresentationContextActive(&ui) == menu->onStack, "presentation-menu transition was cached or omitted");
+			Require(IsSkyrimMenuPresentationContextActive(&ui, true) == (menu->onStack && name != RE::DialogueMenu::MENU_NAME),
+				"dialogue exclusion changed another menu's protection");
 		}
 		Require(RE::BSFixedString::constructions == before, "presentation scan re-interned names");
 		ui.menuMap.clear();

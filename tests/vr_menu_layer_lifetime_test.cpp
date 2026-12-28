@@ -1,11 +1,13 @@
 #include "Features/Upscaling/VRVendorRelatchPolicy.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 
 namespace
 {
@@ -38,6 +40,20 @@ namespace RE
 	{
 		static constexpr auto MENU_NAME = "MapMenu";
 	};
+	struct DialogueMenu
+	{
+		static constexpr std::string_view MENU_NAME = "Dialogue Menu";
+	};
+	struct MenuOpenCloseEvent
+	{
+		std::string_view menuName;
+		bool opening;
+	};
+	struct UI
+	{
+		bool paused = false;
+		bool GameIsPaused() const { return paused; }
+	};
 }
 namespace globals
 {
@@ -50,7 +66,8 @@ namespace globals
 	namespace game
 	{
 		bool isVR = true;
-		const void* ui = nullptr;
+		RE::UI uiValue;
+		RE::UI* ui = &uiValue;
 	}
 }
 namespace
@@ -67,7 +84,7 @@ namespace
 	{
 		return loadingSubmitProtection;
 	}
-	bool IsSkyrimMenuPresentationContextActive(const void*)
+	bool IsSkyrimMenuPresentationContextActive(const void*, bool = false)
 	{
 		++menuQueries;
 		return explicitMenu;
@@ -75,20 +92,20 @@ namespace
 	bool IsVRActivationPromptContextActive() { return globals::game::isVR && activationPrompt; }
 	bool IsStatsMenuContextActive() { return g_vrStatsMenuOpenFromEvent.load(); }
 	bool IsDialogueMenuContextActive() { return g_vrDialogueMenuOpenFromEvent.load(); }
-	bool IsKnownGameMenuContextActive();
+	bool IsKnownGameMenuContextActive(bool = false);
 #include "vr_explicit_menu_context_under_test.h"
 #include "vr_known_menu_context_under_test.h"
 #include "vr_non_loading_menu_context_under_test.h"
-	bool IsVRMenuPresentationTailActive(const globals::State*)
+	using State = globals::State;
+	std::atomic_uint32_t g_vrMenuPresentationTailEndFrame{ 0 };
+	std::atomic_uint32_t g_vrDialogueCloseTailEndFrame{ 0 };
+#include "vr_menu_frame_tail_under_test.h"
+	bool IsVRMenuPresentationTailActive(const globals::State* state)
 	{
 		++tailQueries;
-		return presentationTail;
+		return presentationTail || IsFrameTailActive(state, g_vrMenuPresentationTailEndFrame);
 	}
-	[[maybe_unused]] bool IsVRMenuPresentationContextActive()
-	{
-		return (globals::game::isVR && IsKnownGameMenuContextActive()) ||
-		       (globals::game::isVR && IsVRMenuPresentationTailActive(globals::state));
-	}
+#include "vr_menu_presentation_tail_under_test.h"
 }
 namespace logger
 {
@@ -161,6 +178,7 @@ struct Upscaling
 	void ConsumeVRMenuPresentationContextChange(uint32_t);
 	bool SealVRMenuFrameTransaction(uint32_t);
 	bool CanPresentVRMenuCommittedLayer(uint32_t) const;
+	bool CanContinueVRDialogueFoveation(bool) const;
 	bool CanPresentDesktopLayer(void*);
 	bool CaptureVRMapMenuLayer(uint32_t) { return false; }
 	bool PrepareHeadsetMenuTransaction(uint32_t currentFrame)
@@ -189,7 +207,13 @@ struct Upscaling
 #include "vr_menu_headset_request_under_test.h"
 		return submitStageMenuFinalCompositeRequested;
 	}
-	bool BeginHeadsetMenuPresentation(uint32_t currentFrame)
+	bool neuralSubmitConfigured = false;
+	bool submitPresentationContext = false;
+	struct
+	{
+		bool foveatedActive = true;
+	} resolutionPlan;
+	bool BeginHeadsetMenuPresentation(uint32_t currentFrame, bool liveSceneMenuPause, bool lateMenuCompositeReady)
 	{
 		const bool vrRenderScaleMode = globals::game::isVR;
 		const bool menuTextProtectionContext = IsExplicitVRMenuPresentationContextActive();
@@ -197,6 +221,28 @@ struct Upscaling
 		bool menuPresentationAttempt = false;
 #include "vr_menu_headset_attempt_under_test.h"
 		return menuPresentationAttempt;
+	}
+	bool BeginHeadsetMenuPresentation(uint32_t currentFrame)
+	{
+		return BeginHeadsetMenuPresentation(currentFrame, IsVRMenuPresentationContextActive() || IsCommunityShadersMenuOpen(),
+			IsHeadsetMenuLayerReady(currentFrame));
+	}
+	bool IsFoveatedVendorDispatchEnabled(int) const { return resolutionPlan.foveatedActive; }
+	bool RequestsFoveation(uint32_t currentFrame, bool peerInputFreshnessProven = true, bool neuralSubmitBaseEligible = false)
+	{
+		const bool vrRenderScaleMode = globals::game::isVR;
+		const bool liveSceneMenuPause = IsVRMenuPresentationContextActive() || IsCommunityShadersMenuOpen();
+		const bool lateMenuCompositeReady = IsHeadsetMenuLayerReady(currentFrame);
+		const bool menuContinuityAllowed = neuralSubmitBaseEligible;
+		const bool fullResolutionNeural = false;
+		const bool presentationOnly = false;
+		const bool vendorLifecycleMutationDeferred = false;
+		const bool foveatedTransitionBypass = false;
+		const bool foveatedFailureBackoffActive = false;
+		const int upscaleMethod = 0;
+		const bool menuPresentationAttempt = BeginHeadsetMenuPresentation(currentFrame, liveSceneMenuPause, lateMenuCompositeReady);
+#include "vr_menu_foveation_under_test.h"
+		return foveatedRequested;
 	}
 	bool HasUnconditionalOriginalMenuFallback(uint32_t a_frame) const
 	{
@@ -297,6 +343,137 @@ namespace
 		upscaling.BeginVRMenuFinalCompositeFrame(87);
 		Require(!upscaling.IsHeadsetMenuLayerReady(87) && !upscaling.IsHeadsetMenuLayerRequested(87),
 			"closed dialogue kept presenting subtitles");
+	}
+
+	void TestDialogueFoveation()
+	{
+		Upscaling upscaling;
+		auto publishDialogue = [&](uint32_t frame) {
+			PrepareLayer(upscaling, frame);
+			upscaling.vrMenuFrameTransaction.RecordWorldUIOwner(true, false, false);
+			Require(upscaling.SealVRMenuFrameTransaction(frame), "dialogue did not seal");
+		};
+		explicitMenu = false;
+		presentationTail = false;
+		upscaling.BeginVRMenuFinalCompositeFrame(90);
+		Require(upscaling.RequestsFoveation(90), "gameplay lost foveation");
+		g_vrDialogueMenuOpenFromEvent = true;
+		Require(upscaling.RequestsFoveation(90), "dialogue opening split the gameplay eye pair");
+		publishDialogue(91);
+		Require(upscaling.RequestsFoveation(91), "isolated dialogue forced full-eye upscaling");
+		Require(!upscaling.RequestsFoveation(91, false), "stale world inputs admitted foveation");
+		g_vrDialogueMenuOpenFromEvent = false;
+		explicitMenu = true;
+		upscaling.NotifyVRMenuPresentationContextChange("dialogue-to-barter");
+		Require(upscaling.RequestsFoveation(91), "menu replacement changed the second eye's dialogue policy");
+		g_vrDialogueMenuOpenFromEvent = true;
+		explicitMenu = false;
+		upscaling.BeginVRMenuFinalCompositeFrame(92);
+		Require(!upscaling.RequestsFoveation(92), "uncaptured dialogue lost full-eye protection");
+		g_vrDialogueMenuOpenFromEvent = false;
+		Require(!upscaling.RequestsFoveation(92), "uncaptured dialogue close split the eye pair");
+		g_vrDialogueMenuOpenFromEvent = true;
+		PublishLayer(upscaling, 93);
+		Require(!upscaling.RequestsFoveation(93), "HUD-only capture authorized dialogue foveation");
+		explicitMenu = true;
+		publishDialogue(94);
+		Require(!upscaling.RequestsFoveation(94), "nested menu inherited dialogue foveation");
+		explicitMenu = false;
+		globals::game::ui->paused = true;
+		publishDialogue(95);
+		Require(!upscaling.RequestsFoveation(95), "paused world admitted dialogue foveation");
+		globals::game::ui->paused = false;
+		upscaling.neuralSubmitConfigured = true;
+		publishDialogue(96);
+		Require(!upscaling.RequestsFoveation(96), "dialogue bypassed neural continuity policy");
+		Require(upscaling.RequestsFoveation(96, true, true), "valid neural continuity lost foveation");
+		upscaling.neuralSubmitConfigured = false;
+		publishDialogue(97);
+		upscaling.vrMenuFrameTransaction.poisoned = true;
+		Require(!upscaling.RequestsFoveation(97), "poisoned capture admitted foveation");
+		publishDialogue(98);
+		upscaling.NotifyVRMenuPresentationContextChange("changed-before-submit");
+		Require(!upscaling.RequestsFoveation(98), "changed context admitted a stale dialogue capture");
+		publishDialogue(99);
+		upscaling.vrMenuCommittedLayerFrame = 98;
+		Require(!upscaling.RequestsFoveation(99), "retained layer authorized foveation");
+		publishDialogue(100);
+		upscaling.resolutionPlan.foveatedActive = false;
+		upscaling.RequestsFoveation(100);
+		Require(!upscaling.vrMenuFrameTransaction.presentationDialogueContinuity, "disabled foveation acquired dialogue policy");
+		upscaling.resolutionPlan.foveatedActive = true;
+		publishDialogue(101);
+		csMenu = true;
+		Require(!upscaling.RequestsFoveation(101), "CS overlay inherited dialogue foveation");
+		csMenu = false;
+		publishDialogue(102);
+		upscaling.submitPresentationContext = true;
+		Require(!upscaling.RequestsFoveation(102), "loading protection inherited dialogue foveation");
+		g_vrDialogueMenuOpenFromEvent = false;
+	}
+
+	void TestDialogueWorldUIOwners()
+	{
+		Upscaling upscaling;
+		explicitMenu = false;
+		g_vrDialogueMenuOpenFromEvent = true;
+		for (uint32_t flags = 0; flags < 8; ++flags) {
+			const uint32_t frame = 110 + flags;
+			PrepareLayer(upscaling, frame);
+			auto& transaction = upscaling.vrMenuFrameTransaction;
+			transaction.RecordWorldUIOwner(true, false, false);
+			transaction.RecordWorldUIOwner((flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0);
+			transaction.RecordWorldUIOwner(true, false, false);
+			Require(upscaling.SealVRMenuFrameTransaction(frame), "mixed capture lost normal presentation");
+			Require(upscaling.RequestsFoveation(frame) == (flags == 1), "mixed WORLDUI sources claimed exclusive dialogue ownership");
+		}
+		g_vrDialogueMenuOpenFromEvent = false;
+	}
+
+	void TestDialogueCloseFoveation()
+	{
+		Upscaling upscaling;
+		explicitMenu = false;
+		const RE::MenuOpenCloseEvent close{ RE::DialogueMenu::MENU_NAME, false };
+		const RE::MenuOpenCloseEvent barter{ "BarterMenu", true };
+		const auto previousFrame = globals::state->frameCount;
+		globals::state->frameCount = 120;
+		ExtendVRMenuPresentationTail(6, &close);
+		Require(g_vrDialogueCloseTailEndFrame == g_vrMenuPresentationTailEndFrame.load() &&
+					g_vrDialogueCloseTailEndFrame == 126,
+			"dialogue close did not share the presentation deadline");
+		auto startFrame = [&](uint32_t frame) {
+			globals::state->frameCount = frame;
+			upscaling.BeginVRMenuFinalCompositeFrame(frame);
+		};
+		startFrame(120);
+		Require(upscaling.RequestsFoveation(120), "empty dialogue close tail forced full-eye upscaling");
+		startFrame(121);
+		upscaling.vrMenuFrameTransaction.menuLayerRequired = true;
+		Require(!upscaling.RequestsFoveation(121), "missing required UI treated as an empty close tail");
+		activationPrompt = true;
+		startFrame(122);
+		PublishLayer(upscaling, 122);
+		Require(!upscaling.RequestsFoveation(122), "unrelated HUD layer inherited dialogue foveation");
+		startFrame(123);
+		Require(!upscaling.RequestsFoveation(123), "uncaptured activation prompt treated as empty dialogue tail");
+		startFrame(124);
+		PrepareLayer(upscaling, 124);
+		upscaling.vrMenuFrameTransaction.RecordWorldUIOwner(false, true, false);
+		Require(upscaling.SealVRMenuFrameTransaction(124) && upscaling.RequestsFoveation(124),
+			"fresh activation prompt prolonged the dialogue pause");
+		activationPrompt = false;
+		startFrame(125);
+		ExtendVRMenuPresentationTail(4);
+		Require(upscaling.RequestsFoveation(125), "short observation ended dialogue continuity early");
+		startFrame(126);
+		Require(!upscaling.RequestsFoveation(126), "observation extended the expired dialogue exception");
+		ExtendVRMenuPresentationTail(6, &close);
+		ExtendVRMenuPresentationTail(6, &barter);
+		startFrame(127);
+		Require(!upscaling.RequestsFoveation(127), "barter inherited a previous dialogue close");
+		g_vrMenuPresentationTailEndFrame = 0;
+		globals::state->frameCount = previousFrame;
 	}
 
 	void TestOriginalLoadingFallback()
@@ -751,6 +928,9 @@ int main()
 try {
 	TestDesktopLayerAdmission();
 	TestIntermittentDialogueCapture();
+	TestDialogueFoveation();
+	TestDialogueWorldUIOwners();
+	TestDialogueCloseFoveation();
 	TestOriginalLoadingFallback();
 	TestOwnedFailureStereoAdmission();
 	TestCommittedLayerValidation();

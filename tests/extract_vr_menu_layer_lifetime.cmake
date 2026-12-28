@@ -31,9 +31,19 @@ extract_between(
 )
 extract_between(
     "${_upscaling}"
-    "bool IsKnownGameMenuContextActive()\n\t{"
+    "bool IsKnownGameMenuContextActive(bool a_ignoreDialogue)\n\t{"
     "\n\tbool IsCommunityShadersMenuOpen()"
     "vr_known_menu_context_under_test.h"
+)
+extract_between("${_upscaling}"
+    "bool IsFrameTailActive("
+    "\n\tbool IsVRMenuPresentationTailActive("
+    "vr_menu_frame_tail_under_test.h"
+)
+extract_between("${_upscaling}"
+    "bool IsVRMenuPresentationContextActive()\n\t{"
+    "\n\tvoid ExtendVRRaceSexMenuPresentationTail("
+    "vr_menu_presentation_tail_under_test.h"
 )
 extract_between(
     "${_upscaling}"
@@ -91,6 +101,11 @@ extract_between("${_upscaling}"
     "\n\tif (vrRenderScaleMode && vrMenuFrameTransaction.frame == currentFrame) {"
     "\n\tauto poisonFailedMenuPresentation ="
     "vr_menu_headset_attempt_under_test.h"
+)
+extract_between("${_upscaling}"
+    "const bool useLatchedMenuPolicy ="
+    "\n\tconst bool submitStageFoveatedPeripheryTAAPathActive ="
+    "vr_menu_foveation_under_test.h"
 )
 extract_between("${_upscaling}"
     "const bool currentMenuTransaction ="

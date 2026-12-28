@@ -5130,6 +5130,8 @@ private:
 	bool SealVRMenuFrameTransaction(uint32_t a_frame);
 	/** @brief Allows committed UI replay only when this frame owns captured menu work. */
 	bool CanPresentVRMenuCommittedLayer(uint32_t a_frame) const;
+	/** @brief Allows foveation behind isolated dialogue and on the return to gameplay. */
+	bool CanContinueVRDialogueFoveation(bool a_lateMenuCompositeReady) const;
 	bool EnsureVRMenuFullResolutionDepth(uint32_t a_width, uint32_t a_height);
 	bool BeginVRMenuDisplayResolutionPass();
 	void EndVRMenuDisplayResolutionPass();
@@ -5150,6 +5152,14 @@ private:
 	static constexpr uint32_t kVRMenuTransactionMaxEpochs = 16;
 	struct VRMenuFrameTransaction
 	{
+		enum class WorldUIOwner : uint8_t
+		{
+			None,
+			Dialogue,
+			ActivationPrompt,
+			Unresolved
+		};
+
 		uint32_t frame = std::numeric_limits<uint32_t>::max();
 		uint32_t planGeneration = 0;
 		std::array<uint64_t, kVRMenuTransactionMaxEpochs> epochIds{};
@@ -5165,12 +5175,24 @@ private:
 		bool presentationMenuAttempt = false;
 		bool presentationMenuTextProtectionContext = false;
 		bool presentationCommunityShadersMenuOpen = false;
+		WorldUIOwner worldUIOwner = WorldUIOwner::None;
+		bool presentationSceneMenuPause = false;
+		bool presentationDialogueContinuity = false;
 		bool sealed = false;
 		bool poisoned = false;
 		bool menuLayerRequired = false;
 		bool mapLayerRequired = false;
 		bool mapLayerCapture = false;
 		const char* failureReason = nullptr;
+
+		/** A shared WORLDUI target cannot establish exclusive ownership across mixed draws. */
+		void RecordWorldUIOwner(bool a_dialogue, bool a_activationPrompt, bool a_otherMenu) noexcept
+		{
+			const auto owner = a_otherMenu || a_dialogue == a_activationPrompt ? WorldUIOwner::Unresolved :
+			                   a_dialogue                                      ? WorldUIOwner::Dialogue :
+			                                                                     WorldUIOwner::ActivationPrompt;
+			worldUIOwner = worldUIOwner == WorldUIOwner::None || worldUIOwner == owner ? owner : WorldUIOwner::Unresolved;
+		}
 
 		[[nodiscard]] bool OwnsPresentationWork() const noexcept
 		{

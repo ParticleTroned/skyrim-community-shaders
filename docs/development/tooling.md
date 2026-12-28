@@ -210,6 +210,20 @@ identities. The Git launcher adds only the current worktree as a command-scoped
 `safe.directory`; it never adds `safe.directory=*` or changes the user's global
 safe-directory list.
 
+### FidelityFX on Windows
+
+The DX11 shader compiler can exceed the Windows path limit when it adds
+permutation names and hashes. CMake measures the SDK's shader paths and
+uses PowerShell to create short directory junctions only when needed.
+Later configurations verify and reuse them. Generated files stay in the
+selected build tree. Reconfigure an existing build in place to pick up
+the fix, then rerun the same build command.
+
+Junctions live under `build/.ffx` or, for deeper checkouts,
+`%LOCALAPPDATA%/CSX/ffx`. To choose another writable local directory, pass
+`-DCSX_FFX_SHORT_ROOT=<short-absolute-directory>` when configuring. CMake
+rejects an existing junction that points at a different directory.
+
 ## GitHub transport
 
 Repository remotes use SSH for authenticated Git operations. Public pre-commit and dependency sources remain HTTPS. Avoid a global `url.git@github.com:.insteadof=https://github.com/` rewrite because it silently converts public tool downloads into authenticated SSH operations.

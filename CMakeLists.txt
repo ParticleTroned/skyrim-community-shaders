@@ -1648,6 +1648,18 @@ endif()
 
 if(BUILD_CONTROLLER_TESTS)
     enable_testing()
+    if(CMAKE_HOST_WIN32)
+        add_test(
+            NAME FidelityFXPaths
+            COMMAND
+                "${CMAKE_COMMAND}"
+                "-DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/Testing/FidelityFXPaths"
+                "-DCSX_FFX_SHORT_ROOT=${CSX_FFX_SHORT_ROOT}" -P
+                "${PROJECT_SOURCE_DIR}/tests/fidelityfx_paths_test.cmake"
+            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        )
+        set_tests_properties(FidelityFXPaths PROPERTIES LABELS ControllerTests)
+    endif()
     add_test(
         NAME ShaderStaging
         COMMAND

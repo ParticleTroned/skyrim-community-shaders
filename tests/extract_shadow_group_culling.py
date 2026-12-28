@@ -13,6 +13,7 @@ def extract(root, output):
     raymarch = (shaders / "bend_sss_gpu.hlsli").read_text(encoding="utf-8-sig")
     wave_size = re.search(r"#define WAVE_SIZE (\d+)", raymarch).group(1)
     source = ownership + "\n" + "\n".join(function(raymarch, signature) for signature in [
+        "static uint GetShadowReadCount(",
         "static bool FoveatedGroupHasReceivers(",
         "static bool ComputeWavefrontExtents(",
     ])

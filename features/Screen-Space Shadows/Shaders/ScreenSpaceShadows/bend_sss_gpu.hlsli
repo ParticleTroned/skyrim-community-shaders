@@ -284,6 +284,17 @@ static half SampleShadowDepth(DispatchParameters inParameters, SSS_COORD2 texelX
 // Number of bilinear sample reads performed per-thread
 #define READ_COUNT (SAMPLE_COUNT / WAVE_SIZE + 2)
 
+// Invalid uploaded counts retain the complete source window for every receiver.
+static uint GetShadowReadCount(uint dynamicSampleCount, uint dynamicReadCount, uint compiledSampleCount)
+{
+	const uint staticReadCount = compiledSampleCount / WAVE_SIZE + 2u;
+	// The minimum compiled window cannot benefit from dynamic bounds.
+	if (staticReadCount == 2u)
+		return staticReadCount;
+	const uint requiredReadCount = min(dynamicSampleCount, compiledSampleCount) / WAVE_SIZE + 2u;
+	return dynamicReadCount >= requiredReadCount && dynamicReadCount <= staticReadCount ? dynamicReadCount : staticReadCount;
+}
+
 // Common shared data
 groupshared half DepthData[READ_COUNT * WAVE_SIZE];
 
@@ -319,9 +330,12 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	float foveatedShadowWeight = 1.0;
 
 	static const half kDepthThicknessFloor = 1e-4h;
+	const uint readCount = GetShadowReadCount(inParameters.DynamicSampleCount, inParameters.DynamicReadCount, SAMPLE_COUNT);
 
 	[unroll] for (i = 0; i < READ_COUNT; i++)
 	{
+		if (i >= 2 && (uint)i >= readCount)
+			break;
 		// We sample depth twice per pixel per sample, and interpolate with an edge detect filter
 		// Interpolation should only occur on the minor axis of the ray - major axis coordinates should be at pixel centers
 		SSS_COORD2 read_xy = floor(pixel_xy);
@@ -370,6 +384,8 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 	// Write the shadow depths to LDS
 	[unroll] for (i = 0; i < READ_COUNT; i++)
 	{
+		if (i >= 2 && (uint)i >= readCount)
+			break;
 		// Perspective correct the shadowing depth, in this space, all light rays are parallel
 		half stored_depth = (shadowing_depth[i] - inParameters.LightCoordinate.z) / sample_distance[i];
 

@@ -59,7 +59,9 @@ RWTexture2D<float4> outY : register(u1);
 RWTexture2D<float2> outCoCg : register(u2);
 RWTexture2D<float4> outGISpecular : register(u3);
 #endif
+#if defined(SSGI_REPROJECTION) && !defined(CENTER_FULL_PASS)
 RWTexture2D<half3> outPrevGeo : register(u4);
+#endif
 
 #if defined(GI) && !defined(CENTER_FULL_PASS)
 float2 LoadNormalMip(float2 uv, float lod, uint eyeIndex)
@@ -485,8 +487,8 @@ void CalculateGI(
 #endif
 	float3 viewspaceNormal = GBuffer::DecodeNormal(normalSample);
 
+#if defined(SSGI_REPROJECTION) && !defined(CENTER_FULL_PASS)
 	half2 encodedWorldNormal = GBuffer::EncodeNormal(ViewToWorldVector(viewspaceNormal, FrameBuffer::CameraViewInverse[eyeIndex]));
-#ifndef CENTER_FULL_PASS
 	outPrevGeo[pxCoord] = half3(viewspaceZ, encodedWorldNormal);
 #endif
 

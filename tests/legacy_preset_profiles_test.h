@@ -47,6 +47,8 @@ void TestLegacyPresetProfiles(const std::filesystem::path& root)
 		Require(saved.at("Upscaling") == source.at("Upscaling") && saved.at("Disable at Boot") == source.at("Disable at Boot") &&
 					saved.at("Seasonal Weather") == converted.at("Seasonal Weather"),
 			id + " first feature save preserves unrelated settings");
+		for (const auto* section : { "Screen Space GI", "Screen Space Shadows", "Volumetric Shadows" })
+			Require(saved.at(section) == converted.at(section), id + " first feature save preserves " + section);
 		Require(saved.at("Preset Source") == source.at("Preset Compatibility") && !saved.contains("Preset Compatibility") &&
 					saved.at("Presets").at("csxLookSchema") == 1,
 			id + " adopts the current profile layout with source provenance");
@@ -61,6 +63,26 @@ void TestLegacyPresetProfiles(const std::filesystem::path& root)
 		waterFeature.shortName = "UnifiedWater";
 		waterFeature.settings = Json::object();
 		Feature::additional = { &waterFeature };
+		std::map<std::string, Feature> effects;
+		for (const auto& [shortName, name] : { std::pair{ "ScreenSpaceGI", "Screen Space GI" },
+				 std::pair{ "ScreenSpaceShadows", "Screen Space Shadows" }, std::pair{ "VolumetricShadows", "Volumetric Shadows" } }) {
+			auto& effect = effects[shortName];
+			effect.name = name;
+			effect.shortName = shortName;
+			effect.settings = converted.at(name);
+			const auto* switchKey = effect.settings.contains("Enabled") ? "Enabled" : "Enable";
+			const Json& savedSwitch = effect.settings.at(switchKey);
+			effect.settings["enabled"] = !(savedSwitch.is_boolean() ? savedSwitch.get<bool>() : savedSwitch.get<int>() != 0);
+			effect.settings.erase(switchKey);
+			Feature::additional.push_back(&effect);
+		}
+		auto& gi = effects.at("ScreenSpaceGI");
+		gi.settings.update({ { "AOPower", .65 }, { "NumSlices", 8 }, { "ResolutionMode", 0 }, { "EnableFoveated", false } });
+		auto& shadows = effects.at("ScreenSpaceShadows");
+		shadows.settings.update({ { "ShadowContrast", .75 }, { "SampleCount", 2 }, { "EnableFoveated", 0 }, { "EnableStereoSync", true } });
+		std::map<std::string, Json> recipientEffects;
+		for (const auto& [shortName, effect] : effects)
+			recipientEffects[shortName] = effect.settings;
 		feature->settings = Json::object();
 		for (const auto& [owner, field] : serializedVisualFields) {
 			if (owner == "Skylighting" && converted.at("Skylighting").contains(field))
@@ -87,6 +109,31 @@ void TestLegacyPresetProfiles(const std::filesystem::path& root)
 		Require(waterFeature.settings.at("ShallowWaterStrength") == water.at("ShallowWaterStrength") &&
 					waterFeature.settings.at("UseOptimisedMeshes") == localWaterMeshes,
 			id + " Visuals import migrates water appearance while retaining local mesh choices");
+		std::map<std::string, Json> importedEffects;
+		for (const auto& [shortName, effect] : effects) {
+			Require(SelectDomain(shortName, effect.settings, SettingsDomain::Appearance) ==
+							SelectDomain(shortName, converted.at(effect.name), SettingsDomain::Appearance) &&
+						effect.IsPerformanceToggleEnabled() != recipientEffects.at(shortName).at("enabled").get<bool>(),
+				id + " Visuals imports " + shortName + " appearance and its explicit feature switch");
+			for (const auto& [key, value] : recipientEffects.at(shortName).items())
+				if (!IsFeatureSwitchSetting(key) && Classify(shortName, "/" + key) != SettingsDomain::Appearance)
+					Require(effect.settings.at(key) == value, id + " Visuals preserves local " + shortName + "/" + key);
+			importedEffects[shortName] = effect.settings;
+		}
+		Json effectSave;
+		for (auto* savedFeature : Feature::GetFeatureList())
+			effectSave[savedFeature->GetName()] = savedFeature->settings;
+		Require(imported.PrepareSave(effectSave, error), id + " saves imported effects: " + error);
+		const auto beforeEffectSave = effectSave;
+		gi.settings["AOPower"] = .45;
+		shadows.settings["ShadowContrast"] = .5;
+		effectSave[gi.name] = gi.settings;
+		Require(imported.PrepareSave(effectSave, error, &gi) &&
+					effectSave.at(shadows.name) == beforeEffectSave.at(shadows.name) &&
+					effectSave["Presets"]["csxProfiles"][id]["edits"][gi.shortName]["AOPower"] == .45,
+			id + " scoped SSGI save preserves unrelated unsaved shadow appearance");
+		for (auto& [shortName, effect] : effects)
+			effect.settings = importedEffects.at(shortName);
 		const auto importedSkylighting = feature->settings;
 		const auto importedWater = waterFeature.settings;
 		const auto exports = fixtureRoot / "Exports";
@@ -94,6 +141,8 @@ void TestLegacyPresetProfiles(const std::filesystem::path& root)
 		Require(exported, id + " Visuals export: " + error);
 		feature->settings["MinDiffuseVisibility"] = .123;
 		waterFeature.settings["ShallowWaterStrength"] = .123;
+		gi.settings["AOPower"] = .123;
+		shadows.settings["ShadowContrast"] = .5;
 		Util::PathHelpers::testRoot = fixtureRoot / "Reimport";
 		LookProfiles roundTrip;
 		roundTrip.CaptureFactorySettings();
@@ -103,6 +152,8 @@ void TestLegacyPresetProfiles(const std::filesystem::path& root)
 		Require(feature->settings == importedSkylighting && waterFeature.settings == importedWater &&
 					globals::features::upscaling.settings.renderScaleMode == 7,
 			id + " legacy appearance survives current Visuals exchange without changing hardware choices");
+		for (const auto& [shortName, effect] : effects)
+			Require(effect.settings == importedEffects.at(shortName), id + " " + shortName + " survives current Visuals export and re-import");
 		Require(ReadProfileDocument(path, true) == source, id + " loading and migration leave the fixture unchanged");
 		Feature::additional = originalFeatures;
 	});

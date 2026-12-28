@@ -60,10 +60,15 @@ struct ScreenSpaceGI : ::Feature {
 };
 #include \"ssgi_settings_json.h\"
 namespace globals::features { struct Upscaling {
-    bool maskActive = true;
-    bool IsSharedFoveatedMaskActive() const { return maskActive; }
-    float GetActiveFoveatedSharedVisibleScale() const { return .8f; }
+    bool loaded = true, maskActive = true;
+    struct ActiveUpscalingFoveatedProfile {
+        bool available;
+        float sharedVisibleScale = .8f, sharedVisibleFeather = 0.0f, centerHorizontalScale = 1.0f;
+        std::array<float2, 2> centerOffsets{};
+    };
+    ActiveUpscalingFoveatedProfile GetActiveUpscalingFoveatedProfile() const { return { maskActive }; }
 } upscaling; }
+using Upscaling = globals::features::Upscaling;
 void ClearScreenSpaceGIProfilerTimersIfDisabled(bool, const ScreenSpaceGI::Settings&) {}
 #include \"ssgi_settings_reload.h\"
 ${preset_functions}\n${preset_methods}\n}\n")

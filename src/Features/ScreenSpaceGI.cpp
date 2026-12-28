@@ -61,8 +61,26 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(
 	BlurRadius,
 	DistanceNormalisation)
 
+namespace ScreenSpaceGIDetail
+{
+	/** One shared-profile snapshot for AO coverage, constants and dispatch bounds. */
+	struct FoveatedMask
+	{
+		ScreenSpaceGIFoveation::Status status;
+		float scale = 0.0f;
+		float feather = 0.0f;
+		float horizontalScale = 1.0f;
+		std::array<float2, 2> offsets{};
+
+		bool NeedsBlend() const { return status.IsActive() && !(feather <= 0.0f); }
+	};
+
+}
+
 namespace
 {
+	using ScreenSpaceGIDetail::FoveatedMask;
+
 	constexpr float kVRCullDistanceMin = 0.0f;
 	constexpr float kVRCullDistanceMax = 40960.0f;
 	constexpr int kResolutionModeMin = 0;
@@ -144,18 +162,33 @@ namespace
 		return true;
 	}
 
-	ScreenSpaceGIFoveation::Status ResolveSharedMaskStatus(const ScreenSpaceGI::Settings& a_settings, bool a_featureActive = true)
+	FoveatedMask ResolveSharedMask(const ScreenSpaceGI::Settings& a_settings,
+		const Upscaling::ActiveUpscalingFoveatedProfile& a_profile, bool a_featureActive = true)
 	{
-		auto status = ScreenSpaceGIFoveation::Resolve(a_settings, REL::Module::IsVR(), true, a_featureActive);
-		// Avoid constructing an upscaling profile for incompatible processing settings.
-		if (status.IsAvailable() && !globals::features::upscaling.IsSharedFoveatedMaskActive())
-			status.blockReason = ScreenSpaceGIFoveation::BlockReason::SharedMaskInactive;
-		return status;
+		FoveatedMask mask{};
+		mask.status = ScreenSpaceGIFoveation::Resolve(a_settings, REL::Module::IsVR(),
+			globals::features::upscaling.loaded && a_profile.available && FoveatedCommon::IsActiveCoverage(a_profile.sharedVisibleScale), a_featureActive);
+		if (mask.status.IsActive()) {
+			mask.scale = a_profile.sharedVisibleScale;
+			mask.feather = a_profile.sharedVisibleFeather;
+			mask.horizontalScale = a_profile.centerHorizontalScale;
+			mask.offsets = a_profile.centerOffsets;
+		}
+		return mask;
 	}
 
-	bool IsRuntimeFoveatedActive(const ScreenSpaceGI::Settings& a_settings)
+	FoveatedMask ResolveSharedMask(const ScreenSpaceGI::Settings& a_settings, bool a_featureActive = true)
 	{
-		return a_settings.EnableFoveated && ResolveSharedMaskStatus(a_settings).IsActive();
+		const auto status = ScreenSpaceGIFoveation::Resolve(a_settings, REL::Module::IsVR(), globals::features::upscaling.loaded, a_featureActive);
+		// Incompatible processing never consumes a shared profile.
+		if (!status.IsAvailable())
+			return { .status = status };
+		return ResolveSharedMask(a_settings, globals::features::upscaling.GetActiveUpscalingFoveatedProfile(), a_featureActive);
+	}
+
+	FoveatedMask ResolveActiveSharedMask(const ScreenSpaceGI::Settings& a_settings)
+	{
+		return a_settings.EnableFoveated ? ResolveSharedMask(a_settings) : FoveatedMask{};
 	}
 
 	uint32_t QuantizeCenterOffset(float a_value)
@@ -163,37 +196,9 @@ namespace
 		return static_cast<uint32_t>(std::lround((a_value + 1.0f) * 10000.0f));
 	}
 
-	float GetUpscalingActiveSharedMaskScale()
-	{
-		return globals::features::upscaling.GetActiveFoveatedSharedVisibleScale();
-	}
-
-	float GetSharedUpscalingCenterMaskFeather()
-	{
-		return globals::features::upscaling.GetActiveUpscalingFoveatedProfile().sharedVisibleFeather;
-	}
-
-	float GetSharedUpscalingCenterMaskHorizontalScale()
-	{
-		return globals::features::upscaling.GetActiveFoveatedCenterHorizontalScale();
-	}
-
-	float ResolveFoveatedSharedMaskScale(const ScreenSpaceGI::Settings& a_settings)
-	{
-		if (!IsRuntimeFoveatedActive(a_settings))
-			return 0.0f;
-
-		return GetUpscalingActiveSharedMaskScale();
-	}
-
-	std::array<float2, 2> GetSharedUpscalingMaskOffsetsForSsgi()
-	{
-		return globals::features::upscaling.GetActiveResolvedFoveatedMaskCenterOffsets();
-	}
-
 	void SyncResolvedSharedMaskScale(ScreenSpaceGI::Settings& a_settings)
 	{
-		a_settings.CenterFullResMaskScale = ResolveFoveatedSharedMaskScale(a_settings);
+		a_settings.CenterFullResMaskScale = ResolveActiveSharedMask(a_settings).scale;
 	}
 
 	void ResetVRSpecificSettings(ScreenSpaceGI::Settings& a_settings)
@@ -297,7 +302,7 @@ namespace
 		a_settings.NumSteps = std::clamp<uint>(a_settings.NumSteps, kNumStepsMin, kNumStepsMax);
 	}
 
-	void ApplyPlatformSettingOverrides(ScreenSpaceGI::Settings& a_settings)
+	void ApplyPlatformSettingOverrides(ScreenSpaceGI::Settings& a_settings, bool a_syncSharedMask = true)
 	{
 		ClampSampleCounts(a_settings);
 		a_settings.ResolutionMode = ClampResolutionMode(a_settings.ResolutionMode);
@@ -313,7 +318,8 @@ namespace
 		}
 		if (a_settings.ResourceProfile == ScreenSpaceGI::kResourceProfileAOOnly)
 			DisableGIEffects(a_settings);
-		SyncResolvedSharedMaskScale(a_settings);
+		if (a_syncSharedMask)
+			SyncResolvedSharedMaskScale(a_settings);
 	}
 
 	bool DrawResolutionModeSelector(const char* a_tableId, int& a_resolutionMode)
@@ -469,8 +475,9 @@ void ScreenSpaceGI::DrawResourceStatus() const
 
 void ScreenSpaceGI::DrawSettings()
 {
-	ApplyPlatformSettingOverrides(settings);
-	SyncResolvedSharedMaskScale(settings);
+	ApplyPlatformSettingOverrides(settings, false);
+	const auto mask = ResolveActiveSharedMask(settings);
+	settings.CenterFullResMaskScale = mask.scale;
 	const bool isVR = REL::Module::IsVR();
 
 	MenuUI::SettingsPage page("ScreenSpaceGI", {
@@ -483,7 +490,7 @@ void ScreenSpaceGI::DrawSettings()
 											   });
 
 	if (!page.Is("overview") && !page.Is("performance") && !page.Is("profiling")) {
-		if (!ShadersOK())
+		if (!ShadersOK(mask))
 			Util::Text::Error("Compute shaders failed to compile!");
 	}
 	if (page.Is("coverage") && !isVR) {
@@ -742,7 +749,11 @@ void ScreenSpaceGI::DrawSettings()
 
 		BUFFER_VIEWER_NODE(texNoise, debugRescale)
 		BUFFER_VIEWER_NODE(texWorkingDepth, debugRescale)
-		BUFFER_VIEWER_NODE(texPrevGeo, debugRescale)
+		if (previousGeometryActive) {
+			BUFFER_VIEWER_NODE(texPrevGeo, debugRescale)
+		} else {
+			ImGui::TextDisabled("Previous geometry is inactive without a rendered temporal pass.");
+		}
 		BUFFER_VIEWER_NODE_TITLE(texRadianceTemp, "Radiance", debugRescale)
 		BUFFER_VIEWER_NODE(texAo[0], debugRescale)
 		BUFFER_VIEWER_NODE(texAo[1], debugRescale)
@@ -788,7 +799,7 @@ bool ScreenSpaceGI::IsRuntimeEnabled() const
 
 ScreenSpaceGIFoveation::Status ScreenSpaceGI::GetFoveationStatus() const
 {
-	return ResolveSharedMaskStatus(settings, IsRuntimeEnabled());
+	return ResolveSharedMask(settings, IsRuntimeEnabled()).status;
 }
 
 void ScreenSpaceGI::SetFoveationEnabled(bool a_enabled)
@@ -808,14 +819,15 @@ void ScreenSpaceGI::DrawFoveationSettings()
 		return;
 	}
 
-	ApplyPlatformSettingOverrides(settings);
-	SyncResolvedSharedMaskScale(settings);
+	ApplyPlatformSettingOverrides(settings, false);
+	const auto profile = globals::features::upscaling.GetActiveUpscalingFoveatedProfile();
+	settings.CenterFullResMaskScale = ResolveSharedMask(settings, profile).scale;
 	const bool featureRuntimeActive = loaded && IsEnabledRequested();
 	{
 		auto featureGuard = Util::DisableGuard(!featureRuntimeActive);
 		DrawOCUEffectFoveationSettings();
 	}
-	const bool foveatedAvailable = globals::features::upscaling.IsSharedFoveatedMaskActive();
+	const bool foveatedAvailable = globals::features::upscaling.loaded && profile.available && FoveatedCommon::IsActiveCoverage(profile.sharedVisibleScale);
 	bool foveatedEnabled = settings.EnableFoveated;
 	{
 		auto foveatedGuard = Util::DisableGuard(!featureRuntimeActive || !foveatedAvailable || settings.ExperimentalOCUEffectFoveation);
@@ -844,19 +856,20 @@ void ScreenSpaceGI::DrawFoveationSettings()
 
 	ImGui::Spacing();
 
-	SyncResolvedSharedMaskScale(settings);
+	settings.CenterFullResMaskScale = ResolveSharedMask(settings, profile).scale;
 	if (settings.EnableFoveated && featureRuntimeActive)
-		ImGui::TextWrapped("%s", GetFoveationStatus().GetDescription());
+		ImGui::TextWrapped("%s", ResolveSharedMask(settings, profile, IsRuntimeEnabled()).status.GetDescription());
 	DrawResourceStatus();
 }
 
 void ScreenSpaceGI::DrawPerformanceSettings(bool a_advanced)
 {
-	ApplyPlatformSettingOverrides(settings);
-	SyncResolvedSharedMaskScale(settings);
+	ApplyPlatformSettingOverrides(settings, false);
+	const auto mask = ResolveActiveSharedMask(settings);
+	settings.CenterFullResMaskScale = mask.scale;
 	const bool isVR = REL::Module::IsVR();
 
-	if (!ShadersOK())
+	if (!ShadersOK(mask))
 		Util::Text::Error("Compute shaders failed to compile!");
 
 	DrawScreenSpaceGIEnabledCheckbox(*this);
@@ -1038,6 +1051,7 @@ void ScreenSpaceGI::PostPostLoad()
 void ScreenSpaceGI::SetupResources()
 {
 	idleOutputsCleared = false;
+	previousGeometryActive = false;
 	auto renderer = globals::game::renderer;
 	auto device = globals::d3d::device;
 
@@ -1076,9 +1090,6 @@ void ScreenSpaceGI::SetupResources()
 	texIlCoCg[1] = nullptr;
 	texGiSpecular[0] = nullptr;
 	texGiSpecular[1] = nullptr;
-	texCenterIlY = nullptr;
-	texCenterIlCoCg = nullptr;
-	texCenterGiSpecular = nullptr;
 	outputAoIdx = 0;
 	outputIlIdx = 0;
 	centerRectCache = {};
@@ -1264,26 +1275,6 @@ void ScreenSpaceGI::SetupResources()
 			texAccumFrames[1]->CreateUAV(uavDesc);
 		}
 
-		if (allocateGIResources) {
-			srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-			{
-				texCenterIlY = eastl::make_unique<Texture2D>(texDesc);
-				texCenterIlY->CreateSRV(srvDesc);
-				texCenterIlY->CreateUAV(uavDesc);
-
-				texCenterGiSpecular = eastl::make_unique<Texture2D>(texDesc);
-				texCenterGiSpecular->CreateSRV(srvDesc);
-				texCenterGiSpecular->CreateUAV(uavDesc);
-			}
-
-			srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
-			{
-				texCenterIlCoCg = eastl::make_unique<Texture2D>(texDesc);
-				texCenterIlCoCg->CreateSRV(srvDesc);
-				texCenterIlCoCg->CreateUAV(uavDesc);
-			}
-		}
-
 		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
 		{
 			texPrevGeo = eastl::make_unique<Texture2D>(texDesc);
@@ -1368,18 +1359,14 @@ void ScreenSpaceGI::ClearShaderCache()
 		&giAOOnlyOCUEffectCompute,
 		&giEye0OnlyCompute,
 		&giAOOnlyEye0OnlyCompute,
-		&centerGIMaskedCompute,
 		&centerGIMaskedAOOnlyCompute,
 		&blurCompute,
 		&stereoSyncCompute,
 		&stereoSyncAOOnlyCompute,
 		&reprojectCompute,
 		&reprojectAOOnlyCompute,
-		&centerStereoSyncCompute,
-		&centerStereoSyncAOOnlyCompute,
 		&upsampleCompute,
 		&upsampleAOOnlyCompute,
-		&centerBlendCompute,
 		&centerBlendAOOnlyCompute
 	};
 
@@ -1419,7 +1406,6 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing, b
 		shaderInfos.push_back({ &giAOOnlyEye0OnlyCompute, "gi.cs.hlsl", { { "STEREO_EYE0_ONLY", "" }, { "FRAMEBUFFER", "" } }, true, true, false, true });
 		shaderInfos.push_back({ &reprojectAOOnlyCompute, "reproject.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, false });
 		shaderInfos.push_back({ &stereoSyncAOOnlyCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, false });
-		shaderInfos.push_back({ &centerStereoSyncAOOnlyCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" }, { "CENTER_DISPATCH", "" } }, false, false, false });
 	}
 	const auto aoShaderCount = shaderInfos.size();
 	if (HasGIResources() || a_prepareCache) {
@@ -1429,16 +1415,13 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing, b
 		shaderInfos.push_back({ &giCompute, "gi.cs.hlsl", {}, true, true, true, true });
 		if (HasGIResources() && REL::Module::IsVR() && settings.ExperimentalOCUEffectFoveation)
 			optionalShaderInfos.push_back({ &giOCUEffectCompute, "giOCUEffect.cs.hlsl", {}, true, true, true, true });
-		shaderInfos.push_back({ &centerGIMaskedCompute, "gi.cs.hlsl", { { "CENTER_FULL_PASS", "" } }, false, false, true, true });
 		shaderInfos.push_back({ &blurCompute, "blur.cs.hlsl", {} });
 		if (REL::Module::IsVR()) {
 			shaderInfos.push_back({ &giEye0OnlyCompute, "gi.cs.hlsl", { { "GI", "" }, { "STEREO_EYE0_ONLY", "" }, { "FRAMEBUFFER", "" } }, true, true, false, true });
 			shaderInfos.push_back({ &reprojectCompute, "reproject.cs.hlsl", { { "GI", "" }, { "FRAMEBUFFER", "" } }, true, false, false });
 			shaderInfos.push_back({ &stereoSyncCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" } }, true, false, true });
-			shaderInfos.push_back({ &centerStereoSyncCompute, "stereoSync.cs.hlsl", { { "FRAMEBUFFER", "" }, { "CENTER_DISPATCH", "" } }, false, false, true });
 		}
 		shaderInfos.push_back({ &upsampleCompute, "upsample.cs.hlsl", {} });
-		shaderInfos.push_back({ &centerBlendCompute, "centerBlend.cs.hlsl", {}, false, false });
 	}
 	const auto buildDefines = [](const ShaderCompileInfo& info, int resolution, bool temporal, bool adaptive, bool gi, bool specular) {
 		auto defines = info.defines;
@@ -1531,76 +1514,80 @@ bool ScreenSpaceGI::CompileComputeShaders(Util::ShaderCompileTiming* a_timing, b
 
 bool ScreenSpaceGI::ShadersOK()
 {
-	if (!RequiredShadersOK())
+	return ShadersOK(ResolveActiveSharedMask(settings));
+}
+
+bool ScreenSpaceGI::UseStereoReprojection(bool a_runGI) const
+{
+	return REL::Module::IsVR() && settings.EnableStereoSync && settings.UseStereoReproject &&
+	       (!a_runGI || !settings.EnableExperimentalSpecularGI) &&
+	       (a_runGI ? giEye0OnlyCompute : giAOOnlyEye0OnlyCompute) &&
+	       (a_runGI ? reprojectCompute : reprojectAOOnlyCompute);
+}
+
+bool ScreenSpaceGI::ShadersOK(const FoveatedMask& a_mask) const
+{
+	const bool runGI = !a_mask.status.IsActive() && IsGIActive() &&
+	                   LocationContext::AllowsInteriorOnly(settings.ILInteriorsOnly, LocationContext::Get());
+	return ShadersOK(a_mask, runGI, UseStereoReprojection(runGI));
+}
+
+bool ScreenSpaceGI::ShadersOK(const FoveatedMask& a_mask, bool a_runGI, bool a_useStereoReproject) const
+{
+	const auto outputReady = [](const auto& texture) { return texture && texture->srv && texture->uav; };
+	if (!ssgiCB || !texNoise || !texNoise->srv || !texWorkingDepth || !texWorkingDepth->srv ||
+		!prefilterDepthsCompute || !pointClampSampler || !linearClampSampler ||
+		!uavWorkingDepth[0] || !uavWorkingDepth[1] || !uavWorkingDepth[2] || !uavWorkingDepth[3] || !uavWorkingDepth[4] ||
+		!outputReady(texAo[0]) || !outputReady(texAo[1]))
 		return false;
 
-	const bool baseShadersOK = texNoise &&
-	                           texWorkingDepth &&
-	                           texPrevGeo &&
-	                           texNormal && texNormal->srv && uavNormal[0] &&
-	                           texAo[0] &&
-	                           texAo[1] &&
-	                           texAccumFrames[0] &&
-	                           texAccumFrames[1];
+	if (a_mask.status.IsActive())
+		return centerGIMaskedAOOnlyCompute &&
+		       (!a_mask.NeedsBlend() || (centerBlendAOOnlyCompute && outputReady(texCenterAo)));
 
-	const float centerScale = ResolveFoveatedSharedMaskScale(settings);
-	const bool foveatedSsgiActive = IsRuntimeFoveatedActive(settings);
-	const bool runtimeGIActive = !foveatedSsgiActive && IsGIActive();
-	const bool fullGIShadersOK = !runtimeGIActive ||
-	                             (texRadiance &&
-									 uavNormal[1] && uavNormal[2] && uavNormal[3] && uavNormal[4] &&
-									 texRadianceTemp &&
-									 texIlY[0] &&
-									 texIlY[1] &&
-									 texIlCoCg[0] &&
-									 texIlCoCg[1] &&
-									 texGiSpecular[0] &&
-									 texGiSpecular[1]);
+	if (!texNormal || !texNormal->srv || !uavNormal[0] ||
+		!(a_runGI ? prefilterNormalCompute : prefilterNormalAOOnlyCompute))
+		return false;
+	if (settings.EnableTemporalDenoiser &&
+		(!outputReady(texPrevGeo) || !outputReady(texAccumFrames[0]) || !outputReady(texAccumFrames[1])))
+		return false;
+	if ((a_runGI || settings.EnableTemporalDenoiser) && !(a_runGI ? radianceDisoccCompute : radianceDisoccAOOnlyCompute))
+		return false;
+	// Location-gated GI still clears its published outputs to neutral.
+	if (IsGIActive() &&
+		(!outputReady(texIlY[0]) || !outputReady(texIlY[1]) ||
+			!outputReady(texIlCoCg[0]) || !outputReady(texIlCoCg[1]) ||
+			!outputReady(texGiSpecular[0]) || !outputReady(texGiSpecular[1])))
+		return false;
+	if (a_runGI &&
+		(!texRadiance || !texRadiance->srv || !outputReady(texRadianceTemp) || !prefilterRadianceCompute ||
+			!uavNormal[1] || !uavNormal[2] || !uavNormal[3] || !uavNormal[4] ||
+			!uavRadiance[0] || !uavRadiance[1] || !uavRadiance[2] || !uavRadiance[3] || !uavRadiance[4] ||
+			(settings.EnableBlur && !blurCompute)))
+		return false;
 
-	const bool centerAOShadersOK = static_cast<bool>(texCenterAo);
-	const bool centerGIShadersOK = !runtimeGIActive ||
-	                               (texCenterIlY &&
-									   texCenterIlCoCg &&
-									   texCenterGiSpecular);
-	const bool centerMaskActive = foveatedSsgiActive && centerScale > 0.0f;
-
-	if (!centerMaskActive)
-		return baseShadersOK && fullGIShadersOK;
-
-	return baseShadersOK && fullGIShadersOK && centerAOShadersOK && centerGIShadersOK;
+	if (a_useStereoReproject) {
+		if (!(a_runGI ? giEye0OnlyCompute : giAOOnlyEye0OnlyCompute) || !(a_runGI ? reprojectCompute : reprojectAOOnlyCompute))
+			return false;
+	} else if (!(a_runGI ? giCompute : giAOOnlyCompute) ||
+			   (REL::Module::IsVR() && settings.EnableStereoSync && !(a_runGI ? stereoSyncCompute : stereoSyncAOOnlyCompute))) {
+		return false;
+	}
+	return settings.ResolutionMode == 0 || (a_runGI ? upsampleCompute : upsampleAOOnlyCompute);
 }
 
 bool ScreenSpaceGI::RequiredShadersOK() const
 {
-	const bool baseShadersOK = prefilterDepthsCompute &&
-	                           prefilterNormalAOOnlyCompute &&
-	                           radianceDisoccAOOnlyCompute &&
-	                           giAOOnlyCompute &&
-	                           upsampleAOOnlyCompute &&
-	                           (!REL::Module::IsVR() || stereoSyncAOOnlyCompute);
-	const float centerScale = ResolveFoveatedSharedMaskScale(settings);
-	const bool foveatedSsgiActive = IsRuntimeFoveatedActive(settings);
-	const bool runtimeGIActive = !foveatedSsgiActive && IsGIActive();
-	const bool fullGIShadersOK = !runtimeGIActive ||
-	                             (prefilterRadianceCompute &&
-									 prefilterNormalCompute &&
-									 radianceDisoccCompute &&
-									 giCompute &&
-									 blurCompute &&
-									 upsampleCompute &&
-									 (!REL::Module::IsVR() || stereoSyncCompute));
-	const bool centerMaskActive = foveatedSsgiActive && centerScale > 0.0f;
-	if (!centerMaskActive)
-		return baseShadersOK && fullGIShadersOK;
-
-	const bool centerAOShadersOK = centerGIMaskedAOOnlyCompute &&
-	                               centerBlendAOOnlyCompute &&
-	                               (!REL::Module::IsVR() || centerStereoSyncAOOnlyCompute);
-	const bool centerGIShadersOK = !runtimeGIActive ||
-	                               (centerGIMaskedCompute &&
-									   centerBlendCompute &&
-									   (!REL::Module::IsVR() || centerStereoSyncCompute));
-	return baseShadersOK && fullGIShadersOK && centerAOShadersOK && centerGIShadersOK;
+	// Prewarm admits a complete native cohort; render readiness only checks its active route.
+	const bool aoShadersOK = prefilterDepthsCompute && prefilterNormalAOOnlyCompute &&
+	                         radianceDisoccAOOnlyCompute && giAOOnlyCompute && upsampleAOOnlyCompute &&
+	                         centerGIMaskedAOOnlyCompute && centerBlendAOOnlyCompute &&
+	                         (!REL::Module::IsVR() || (giAOOnlyEye0OnlyCompute && reprojectAOOnlyCompute && stereoSyncAOOnlyCompute));
+	const bool giShadersOK = !HasGIResources() ||
+	                         (prefilterRadianceCompute && prefilterNormalCompute && radianceDisoccCompute &&
+								 giCompute && blurCompute && upsampleCompute &&
+								 (!REL::Module::IsVR() || (giEye0OnlyCompute && reprojectCompute && stereoSyncCompute)));
+	return aoShadersOK && giShadersOK;
 }
 
 bool ScreenSpaceGI::PrewarmShaders(Util::ShaderCompileTiming* a_timing)
@@ -1612,14 +1599,13 @@ bool ScreenSpaceGI::PrewarmShaders(Util::ShaderCompileTiming* a_timing)
 	return RequiredShadersOK();
 }
 
-void ScreenSpaceGI::UpdateSB()
+void ScreenSpaceGI::UpdateSB(const FoveatedMask& a_mask)
 {
 	float2 res = { (float)texWorkingDepth->desc.Width, (float)texWorkingDepth->desc.Height };
 	float2 dynres = GetHardenedSsgiFrameDim(res);
 	dynres.x = std::clamp(dynres.x, 1.0f, res.x);
 	dynres.y = std::clamp(dynres.y, 1.0f, res.y);
 	const bool isVR = REL::Module::IsVR();
-	const float centerMaskScale = ResolveFoveatedSharedMaskScale(settings);
 
 	static float4x4 prevInvView[2] = {};
 
@@ -1662,7 +1648,7 @@ void ScreenSpaceGI::UpdateSB()
 		data.RcpTexDim = float2(1.0f) / res;
 		data.FrameDim = dynres;
 		data.RcpFrameDim = float2(1.0f) / dynres;
-		data.AOOutputResolved = IsRuntimeFoveatedActive(settings);
+		data.AOOutputResolved = a_mask.status.IsActive();
 
 		data.NumSlices = settings.NumSlices;
 		data.NumSteps = settings.NumSteps;
@@ -1695,11 +1681,10 @@ void ScreenSpaceGI::UpdateSB()
 		data.BlurRadius = settings.BlurRadius;
 		data.DistanceNormalisation = settings.DistanceNormalisation;
 		data.VRCullDistance = isVR && std::isfinite(settings.VRCullDistance) ? ClampVRCullDistance(settings.VRCullDistance) : 0.0f;
-		data.CenterFullResMaskScale = centerMaskScale;
-		data.CenterFullResMaskHorizontalScale = GetSharedUpscalingCenterMaskHorizontalScale();
-		data.CenterFullResMaskFeather = GetSharedUpscalingCenterMaskFeather();
-		auto centerOffsets = GetSharedUpscalingMaskOffsetsForSsgi();
-		data.CenterFullResMaskOffsets = { centerOffsets[0].x, centerOffsets[0].y, centerOffsets[1].x, centerOffsets[1].y };
+		data.CenterFullResMaskScale = a_mask.scale;
+		data.CenterFullResMaskHorizontalScale = a_mask.horizontalScale;
+		data.CenterFullResMaskFeather = a_mask.feather;
+		data.CenterFullResMaskOffsets = { a_mask.offsets[0].x, a_mask.offsets[0].y, a_mask.offsets[1].x, a_mask.offsets[1].y };
 		data.CenterDispatchOffsetX = 0.0f;
 		data.CenterDispatchOffsetY = 0.0f;
 		data.CenterDispatchSizeX = dynres.x;
@@ -1729,21 +1714,23 @@ void ScreenSpaceGI::SyncVanillaSSAO()
 
 void ScreenSpaceGI::DrawSSGI()
 {
+	previousGeometryActive = false;
 	const bool wasEnabled = settings.Enabled;
 	runtimeToggle.Apply(settings.Enabled, globals::state);
 	ClearScreenSpaceGIProfilerTimersIfDisabled(wasEnabled, settings);
 	ocuEffectActive.store(false, std::memory_order_relaxed);
 	ocuEffectStatus.store(settings.ExperimentalOCUEffectFoveation ? "Native sampling: SSGI pass not active" : "OCU peripheral sampling disabled", std::memory_order_relaxed);
-	ApplyPlatformSettingOverrides(settings);
-	SyncResolvedSharedMaskScale(settings);
+	ApplyPlatformSettingOverrides(settings, false);
+	const auto mask = ResolveActiveSharedMask(settings);
+	settings.CenterFullResMaskScale = mask.scale;
 
 	auto context = globals::d3d::context;
 	if (!context)
 		return;
 	const bool isVR = REL::Module::IsVR();
 	const int resolutionMode = ClampResolutionMode(settings.ResolutionMode);
-	const float centerScale = ResolveFoveatedSharedMaskScale(settings);
-	const bool foveatedSsgiActive = IsRuntimeFoveatedActive(settings);
+	const float centerScale = mask.scale;
+	const bool foveatedSsgiActive = mask.status.IsActive();
 
 	const auto location = LocationContext::Get();
 	const bool allowAOSpace = LocationContext::AllowsInteriorOnly(settings.AOInteriorsOnly, location);
@@ -1755,31 +1742,22 @@ void ScreenSpaceGI::DrawSSGI()
 	const bool blurEnabled = !foveatedSsgiActive && settings.EnableBlur && runILPath;
 	const bool ssgiOutputNeeded = allowAOSpace || runILPath;
 	const bool vrStereoSyncEnabled = isVR && settings.EnableStereoSync;
-	const bool vrStereoReprojectEnabled = vrStereoSyncEnabled && settings.UseStereoReproject;
 	ID3D11ComputeShader* activeRadianceDisoccCompute = nullptr;
 	ID3D11ComputeShader* activeGICompute = nullptr;
-	ID3D11ComputeShader* activeCenterGICompute = nullptr;
-	ID3D11ComputeShader* activeCenterBlendCompute = nullptr;
 	ID3D11ComputeShader* activeUpsampleCompute = nullptr;
 	ID3D11ComputeShader* activeStereoSyncCompute = nullptr;
 	ID3D11ComputeShader* activeStereoReprojectGICompute = nullptr;
 	ID3D11ComputeShader* activeReprojectCompute = nullptr;
-	ID3D11ComputeShader* activeCenterStereoSyncCompute = nullptr;
 	auto refreshActiveShaders = [&]() {
 		activeRadianceDisoccCompute = runILPath ? radianceDisoccCompute.get() : radianceDisoccAOOnlyCompute.get();
 		activeGICompute = runILPath ? giCompute.get() : giAOOnlyCompute.get();
 		activeStereoReprojectGICompute = runILPath ? giEye0OnlyCompute.get() : giAOOnlyEye0OnlyCompute.get();
-		activeCenterGICompute = runILPath ? centerGIMaskedCompute.get() : centerGIMaskedAOOnlyCompute.get();
-		activeCenterBlendCompute = runILPath ? centerBlendCompute.get() : centerBlendAOOnlyCompute.get();
 		activeUpsampleCompute = runILPath ? upsampleCompute.get() : upsampleAOOnlyCompute.get();
 		activeStereoSyncCompute = runILPath ? stereoSyncCompute.get() : stereoSyncAOOnlyCompute.get();
 		activeReprojectCompute = runILPath ? reprojectCompute.get() : reprojectAOOnlyCompute.get();
-		activeCenterStereoSyncCompute = runILPath ? centerStereoSyncCompute.get() : centerStereoSyncAOOnlyCompute.get();
 	};
 	refreshActiveShaders();
-	const bool stereoReprojectBaseEnabled =
-		vrStereoReprojectEnabled && !foveatedSsgiActive && ssgiOutputNeeded && (!runILPath || !settings.EnableExperimentalSpecularGI);
-	const bool useStereoReproject = stereoReprojectBaseEnabled && activeStereoReprojectGICompute && activeReprojectCompute;
+	const bool useStereoReproject = !foveatedSsgiActive && ssgiOutputNeeded && UseStereoReprojection(runILPath);
 	const bool stereoSyncBaseEnabled = vrStereoSyncEnabled && !foveatedSsgiActive && ssgiOutputNeeded && !useStereoReproject;
 	static uint lastFrameAoTexIdx = 0;
 	static uint lastFrameGITexIdx = 0;
@@ -1847,8 +1825,8 @@ void ScreenSpaceGI::DrawSSGI()
 		return;
 	}
 	const uint modeCenterScaleMilli = static_cast<uint>(std::round(centerScale * 1000.0f));
-	const uint modeCenterHorizontalScaleMilli = static_cast<uint>(std::round(GetSharedUpscalingCenterMaskHorizontalScale() * 1000.0f));
-	UpdateSB();
+	const uint modeCenterHorizontalScaleMilli = static_cast<uint>(std::round(mask.horizontalScale * 1000.0f));
+	UpdateSB(mask);
 	uint64_t modeSignature = 1469598103934665603ull;
 	auto hashCombine = [&](uint64_t a_value) {
 		modeSignature ^= a_value + 0x9e3779b97f4a7c15ull + (modeSignature << 6) + (modeSignature >> 2);
@@ -1862,7 +1840,7 @@ void ScreenSpaceGI::DrawSSGI()
 	hashCombine(static_cast<uint64_t>(modeCenterScaleMilli));
 	if (modeCenterScaleMilli > 0) {
 		hashCombine(static_cast<uint64_t>(modeCenterHorizontalScaleMilli));
-		const auto modeCenterOffsets = GetSharedUpscalingMaskOffsetsForSsgi();
+		const auto modeCenterOffsets = mask.offsets;
 		hashCombine(static_cast<uint64_t>(QuantizeCenterOffset(modeCenterOffsets[0].x)));
 		hashCombine(static_cast<uint64_t>(QuantizeCenterOffset(modeCenterOffsets[0].y)));
 		if (isVR) {
@@ -1890,51 +1868,15 @@ void ScreenSpaceGI::DrawSSGI()
 		return;
 	}
 
-	if (!ShadersOK()) {
+	if (!ShadersOK(mask, runILPath, useStereoReproject)) {
 		if (!skippedLastFrame)
 			logger::warn("SSGI shader set incomplete for current runtime mode; skipping frame.");
 		clearOutputsAndReturn();
 		return;
 	}
 
-	const bool centerAOShadersReady = texCenterAo &&
-	                                  centerGIMaskedAOOnlyCompute &&
-	                                  centerBlendAOOnlyCompute;
-	const bool centerGIShadersReady = !runILPath ||
-	                                  (texCenterIlY &&
-										  texCenterIlCoCg &&
-										  texCenterGiSpecular &&
-										  centerGIMaskedCompute &&
-										  centerBlendCompute);
-	const bool centerShadersReady = centerAOShadersReady && centerGIShadersReady;
-	const bool centerMaskEnabled = centerShadersReady &&
-	                               foveatedSsgiActive &&
-	                               (centerScale > 0.0f);
-	const bool stereoSyncCenterEnabled = vrStereoSyncEnabled && centerMaskEnabled && ssgiOutputNeeded;
-	const bool centerBlendNeeded = centerMaskEnabled && (centerScale < 0.99f);
-	const bool centerDirectWrite = centerMaskEnabled && !centerBlendNeeded;
-
-	auto requireActiveShader = [&](bool a_needed, ID3D11ComputeShader* a_shader, const char* a_name) {
-		if (!a_needed)
-			return true;
-		if (a_shader)
-			return true;
-		logger::warn("SSGI runtime shader missing ({}); skipping frame.", a_name);
-		clearOutputsAndReturn();
-		return false;
-	};
-	auto activePrefilterNormalCompute = runILPath ? prefilterNormalCompute.get() : prefilterNormalAOOnlyCompute.get();
-	if (!requireActiveShader(!foveatedSsgiActive, activePrefilterNormalCompute, "prefilterNormal(active)") ||
-		!requireActiveShader(runRadianceDisoccPass, activeRadianceDisoccCompute, "radianceDisocc(active)") ||
-		!requireActiveShader(!foveatedSsgiActive, activeGICompute, "gi(active)") ||
-		!requireActiveShader(blurEnabled, blurCompute.get(), "blur") ||
-		!requireActiveShader(stereoSyncBaseEnabled, activeStereoSyncCompute, "stereoSync(active)") ||
-		!requireActiveShader((resolutionMode != 0) && !centerDirectWrite && !foveatedSsgiActive, activeUpsampleCompute, "upsample(active)") ||
-		!requireActiveShader(centerMaskEnabled, activeCenterGICompute, "centerGI(active)") ||
-		!requireActiveShader(stereoSyncCenterEnabled, activeCenterStereoSyncCompute, "centerStereoSync(active)") ||
-		!requireActiveShader(centerBlendNeeded, activeCenterBlendCompute, "centerBlend(active)")) {
-		return;
-	}
+	const bool centerMaskEnabled = foveatedSsgiActive && centerScale > 0.0f;
+	const bool centerBlendNeeded = centerMaskEnabled && mask.NeedsBlend();
 
 	// Keep pending resets until the active shader path can consume fresh history.
 	const bool historyResetQueued = queuedResetHistory.exchange(false, std::memory_order_acq_rel);
@@ -1964,9 +1906,9 @@ void ScreenSpaceGI::DrawSSGI()
 	};
 	auto internalRes = resChoices[resolutionMode];
 	using DispatchRect = CenterDispatchRect;
-	auto centerOffsets = GetSharedUpscalingMaskOffsetsForSsgi();
-	const float centerHorizontalScale = GetSharedUpscalingCenterMaskHorizontalScale();
-	const float centerFeather = GetSharedUpscalingCenterMaskFeather();
+	auto centerOffsets = mask.offsets;
+	const float centerHorizontalScale = mask.horizontalScale;
+	const float centerFeather = mask.feather;
 
 	auto buildCenterDispatchRect = [&](uint a_eyeIndex) -> DispatchRect {
 		DispatchRect rect{};
@@ -2088,7 +2030,7 @@ void ScreenSpaceGI::DrawSSGI()
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
 	};
 
-	auto runStereoSync = [&](ID3D11ComputeShader* a_shader, bool a_centerOnly, std::string_view a_profileName) {
+	auto runStereoSync = [&](ID3D11ComputeShader* a_shader, std::string_view a_profileName) {
 		const uint dstAoIdx = !inputAoTexIdx;
 		const uint dstGITexIdx = !inputGITexIdx;
 
@@ -2108,16 +2050,6 @@ void ScreenSpaceGI::DrawSSGI()
 
 		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-		if (a_centerOnly) {
-			dispatchCenterShader(a_shader, a_profileName);
-			resetViews();
-			copyTextureRects(texAo[inputAoTexIdx]->resource.get(), texAo[dstAoIdx]->resource.get());
-			if (runILPath) {
-				copyTextureRects(texIlY[inputGITexIdx]->resource.get(), texIlY[dstGITexIdx]->resource.get());
-				copyTextureRects(texIlCoCg[inputGITexIdx]->resource.get(), texIlCoCg[dstGITexIdx]->resource.get());
-			}
-			return;
-		}
 
 		context->CSSetShader(a_shader, nullptr, 0);
 		{
@@ -2237,7 +2169,7 @@ void ScreenSpaceGI::DrawSSGI()
 
 		context->CSSetShaderResources(0, 1, srvs.data());
 		context->CSSetUnorderedAccessViews(0, runILPath ? 5u : 1u, uavs.data(), nullptr);
-		context->CSSetShader(activePrefilterNormalCompute, nullptr, 0);
+		context->CSSetShader(runILPath ? prefilterNormalCompute.get() : prefilterNormalAOOnlyCompute.get(), nullptr, 0);
 		{
 			CS_GPU_PASS("ScreenSpaceGI::PrefilterNormals");
 			context->Dispatch((internalRes[0] + 15u) >> 4, (internalRes[1] + 15u) >> 4, 1);
@@ -2268,7 +2200,7 @@ void ScreenSpaceGI::DrawSSGI()
 			uavs.at(2) = texIlCoCg[!inputGITexIdx]->uav.get();
 			uavs.at(3) = texGiSpecular[!inputAoTexIdx]->uav.get();
 		}
-		uavs.at(4) = texPrevGeo->uav.get();
+		uavs.at(4) = temporalEnabled ? texPrevGeo->uav.get() : nullptr;
 
 		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
@@ -2326,6 +2258,7 @@ void ScreenSpaceGI::DrawSSGI()
 			CS_GPU_PASS("ScreenSpaceGI::GI");
 			context->Dispatch((internalRes[0] + 7u) >> 3, (internalRes[1] + 7u) >> 3, 1);
 		}
+		previousGeometryActive = temporalEnabled;
 		ocuEffectActive.store(useOCUEffect, std::memory_order_relaxed);
 		ocuEffectStatus.store(effectStatus, std::memory_order_relaxed);
 
@@ -2394,11 +2327,11 @@ void ScreenSpaceGI::DrawSSGI()
 	}
 
 	if (stereoSyncBaseEnabled) {
-		runStereoSync(activeStereoSyncCompute, false, "ScreenSpaceGI::StereoSync");
+		runStereoSync(activeStereoSyncCompute, "ScreenSpaceGI::StereoSync");
 	}
 
 	// upsample
-	if (resolutionMode != 0 && !centerDirectWrite && !foveatedSsgiActive) {
+	if (resolutionMode != 0 && !foveatedSsgiActive) {
 		resetViews();
 		srvs.at(0) = texWorkingDepth->srv.get();
 		srvs.at(1) = texAo[inputAoTexIdx]->srv.get();
@@ -2427,78 +2360,37 @@ void ScreenSpaceGI::DrawSSGI()
 		inputGITexIdx = !inputGITexIdx;
 	}
 
-	// FOV-only center pass, optionally feathered into a cleared output.
+	// Stateless masked AO resolves directly unless fractional coverage needs a blend.
 	if (centerMaskEnabled) {
-		if (foveatedSsgiActive) {
-			FLOAT clr[4] = { 0.f, 0.f, 0.f, 0.f };
-			const uint clearAoIdx = centerBlendNeeded ? inputAoTexIdx : !inputAoTexIdx;
-			if (clearAoIdx < 2 && texAo[clearAoIdx] && texAo[clearAoIdx]->uav)
-				context->ClearUnorderedAccessViewFloat(texAo[clearAoIdx]->uav.get(), clr);
-		}
+		FLOAT clr[4] = { 0.f, 0.f, 0.f, 0.f };
+		const uint clearAoIdx = centerBlendNeeded ? inputAoTexIdx : !inputAoTexIdx;
+		context->ClearUnorderedAccessViewFloat(texAo[clearAoIdx]->uav.get(), clr);
 
-		{
-			resetViews();
-			srvs.at(0) = texWorkingDepth->srv.get();
-			srvs.at(1) = REX::W32::AsReal(rts[NORMALROUGHNESS].SRV);
-			srvs.at(2) = runILPath ? texRadiance->srv.get() : nullptr;
-			srvs.at(3) = texNoise->srv.get();
-			srvs.at(9) = REX::W32::AsReal(runILPath ? rts[deferred->forwardRenderTargets[0]].SRV : nullptr);
-			srvs.at(10) = texNormal->srv.get();
+		resetViews();
+		srvs.at(0) = texWorkingDepth->srv.get();
+		srvs.at(1) = REX::W32::AsReal(rts[NORMALROUGHNESS].SRV);
+		srvs.at(3) = texNoise->srv.get();
+		uavs.at(0) = centerBlendNeeded ? texCenterAo->uav.get() : texAo[!inputAoTexIdx]->uav.get();
 
-			uavs.at(0) = centerBlendNeeded ? texCenterAo->uav.get() : texAo[!inputAoTexIdx]->uav.get();
-			if (runILPath) {
-				uavs.at(1) = centerBlendNeeded ? texCenterIlY->uav.get() : texIlY[!inputGITexIdx]->uav.get();
-				uavs.at(2) = centerBlendNeeded ? texCenterIlCoCg->uav.get() : texIlCoCg[!inputGITexIdx]->uav.get();
-			}
-			const bool writeCenterSpecular = runILPath && settings.EnableExperimentalSpecularGI;
-			uavs.at(3) = writeCenterSpecular ?
-			                 (centerBlendNeeded ? texCenterGiSpecular->uav.get() : texGiSpecular[!inputAoTexIdx]->uav.get()) :
-			                 nullptr;
-			uavs.at(4) = texPrevGeo->uav.get();
-
-			context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
-			context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-			dispatchCenterShader(activeCenterGICompute, "ScreenSpaceGI::CenterGI");
-		}
+		context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
+		context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
+		dispatchCenterShader(centerGIMaskedAOOnlyCompute.get(), "ScreenSpaceGI::CenterGI");
 
 		if (centerBlendNeeded) {
 			resetViews();
-
 			srvs.at(0) = texAo[inputAoTexIdx]->srv.get();
 			srvs.at(4) = texCenterAo->srv.get();
 			uavs.at(0) = texAo[!inputAoTexIdx]->uav.get();
-			if (runILPath) {
-				srvs.at(1) = texIlY[inputGITexIdx]->srv.get();
-				srvs.at(2) = texIlCoCg[inputGITexIdx]->srv.get();
-				srvs.at(3) = texGiSpecular[inputAoTexIdx]->srv.get();
-				srvs.at(5) = texCenterIlY->srv.get();
-				srvs.at(6) = texCenterIlCoCg->srv.get();
-				srvs.at(7) = texCenterGiSpecular->srv.get();
-				uavs.at(1) = texIlY[!inputGITexIdx]->uav.get();
-				uavs.at(2) = texIlCoCg[!inputGITexIdx]->uav.get();
-				uavs.at(3) = texGiSpecular[!inputAoTexIdx]->uav.get();
-			}
 
 			context->CSSetShaderResources(0, (uint)srvs.size(), srvs.data());
 			context->CSSetUnorderedAccessViews(0, (uint)uavs.size(), uavs.data(), nullptr);
-			dispatchCenterShader(activeCenterBlendCompute, "ScreenSpaceGI::CenterBlend");
+			dispatchCenterShader(centerBlendAOOnlyCompute.get(), "ScreenSpaceGI::CenterBlend");
 
-			// Blend pass runs center-rect only; copy just those rects back into the full-frame source.
+			// Only these rectangles have been produced; the cleared exterior stays neutral.
 			resetViews();
 			copyTextureRects(texAo[inputAoTexIdx]->resource.get(), texAo[!inputAoTexIdx]->resource.get());
-			if (runILPath) {
-				copyTextureRects(texIlY[inputGITexIdx]->resource.get(), texIlY[!inputGITexIdx]->resource.get());
-				copyTextureRects(texIlCoCg[inputGITexIdx]->resource.get(), texIlCoCg[!inputGITexIdx]->resource.get());
-				copyTextureRects(texGiSpecular[inputAoTexIdx]->resource.get(), texGiSpecular[!inputAoTexIdx]->resource.get());
-			}
 		} else {
-			// Center pass wrote directly into the destination full-res buffers.
 			inputAoTexIdx = !inputAoTexIdx;
-			inputGITexIdx = !inputGITexIdx;
-		}
-
-		if (stereoSyncCenterEnabled) {
-			runStereoSync(activeCenterStereoSyncCompute, true, "ScreenSpaceGI::CenterStereoSync");
 		}
 	}
 

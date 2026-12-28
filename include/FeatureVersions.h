@@ -42,7 +42,7 @@ namespace FeatureVersions
         {"SeasonalWeather"sv,      {1,0,1}},
         {"Skin"sv,                 {0,2,1}},
         {"SkySync"sv,              {1,5,1}},
-        {"Skylighting"sv,          {1,5,4}},
+        {"Skylighting"sv,          {1,5,5}},
         {"SnowCover"sv,            {1,8,0}},
         {"SubsurfaceScattering"sv, {3,1,9}},
         {"TerrainBlending"sv,      {1,2,1}},

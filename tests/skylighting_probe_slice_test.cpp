@@ -432,19 +432,16 @@ namespace
 				if (!IsSelected(i, test))
 					continue;
 				if (test.invalid) {
-					expected.history[i] = UINT32_MAX;
-					expected.visibility[i] = 1.0f;
 					expected.accumulation[i] = unknownRoofState;
 					expected.lighting[i] = { std::sqrt(4.0f * std::numbers::pi_v<float>), 0.0f, 0.0f, 0.0f };
 				}
-				if (!test.shadowAvailable) {
+				if (test.shadowAvailable && test.invalid) {
 					expected.history[i] = UINT32_MAX;
 					expected.visibility[i] = 1.0f;
-				} else if (test.onScreen) {
-					expected.history[i] = (expected.history[i] << 1) | (test.shadowLit ? 1u : 0u);
-					expected.visibility[i] = static_cast<float>(std::popcount(expected.history[i])) / 32.0f;
 				}
 				if (test.shadowAvailable && test.onScreen) {
+					expected.history[i] = (expected.history[i] << 1) | (test.shadowLit ? 1u : 0u);
+					expected.visibility[i] = static_cast<float>(std::popcount(expected.history[i])) / 32.0f;
 					const auto cursor = ((expected.accumulation[i] >> 8) + 1u) % 32;
 					expected.accumulation[i] = static_cast<uint16_t>(unknownRoofState | (cursor << 8) | (expected.accumulation[i] & 255u));
 				}
@@ -460,13 +457,18 @@ namespace
 		ProbeState expected;
 		fixture.Reset(expected);
 		fixture.Dispatch(test);
+		fixture.Verify(expected, "unavailable shadow history remains untouched");
+
+		// The host clears both complete shadow volumes before recovered history is consumed.
+		const UINT litMask[4]{ UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+		const float litVisibility[4]{ 1, 1, 1, 1 };
+		fixture.context->ClearUnorderedAccessViewUint(fixture.history.uav.Get(), litMask);
+		fixture.context->ClearUnorderedAccessViewFloat(fixture.visibility.uav.Get(), litVisibility);
 		for (size_t i = 0; i < volumeElements; ++i) {
-			if (IsSelected(i, test)) {
-				expected.history[i] = UINT32_MAX;
-				expected.visibility[i] = 1.0f;
-			}
+			expected.history[i] = UINT32_MAX;
+			expected.visibility[i] = 1.0f;
 		}
-		fixture.Verify(expected, test.name);
+		fixture.Verify(expected, "recovery clears every slice before the next dispatch");
 		test.shadowAvailable = true;
 		fixture.Dispatch(test);
 		for (size_t i = 0; i < volumeElements; ++i) {
@@ -614,8 +616,6 @@ namespace
 					expected.accumulation[i] = static_cast<uint16_t>(historyBits | (roofState << 13));
 					if (invalid)
 						expected.lighting[i] = { std::sqrt(4.0f * std::numbers::pi_v<float>), 0, 0, 0 };
-					expected.history[i] = UINT32_MAX;
-					expected.visibility[i] = 1.0f;
 				}
 				fixture.Verify(expected, std::string(test.name) + " state " + std::to_string(coverage) + (invalid ? " invalid" : " valid"));
 			}

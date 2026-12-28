@@ -4,6 +4,7 @@
 #include "Features/Upscaling/Detail/ScopeExit.h"
 #include "Features/Upscaling/Detail/Texture.h"
 #include "Features/Upscaling/Detail/VRSubmit.h"
+#include "Features/Upscaling/NeuralRendering/ComputeStateGuard.h"
 #include "Features/Upscaling/VRRenderScaleDevBenchBridge.h"
 #include "GpuPass.h"
 #include "State.h"
@@ -338,56 +339,12 @@ bool Upscaling::DispatchSubmitStageColorRegion(
 	if (!stretchCS)
 		return false;
 
-	ID3D11ComputeShader* previousCS = nullptr;
-	std::array<ID3D11ClassInstance*, D3D11_SHADER_MAX_INTERFACES>
-		previousCSClassInstances{};
-	UINT previousCSClassInstanceCount = static_cast<UINT>(
-		previousCSClassInstances.size());
-	ID3D11ShaderResourceView* previousSRV = nullptr;
-	ID3D11UnorderedAccessView* previousUAV = nullptr;
-	ID3D11Buffer* previousCB = nullptr;
-	ID3D11SamplerState* previousSampler = nullptr;
-
-	context->CSGetShader(
-		&previousCS, previousCSClassInstances.data(),
-		&previousCSClassInstanceCount);
-	context->CSGetShaderResources(0, 1, &previousSRV);
-	context->CSGetUnorderedAccessViews(0, 1, &previousUAV);
-	context->CSGetConstantBuffers(0, 1, &previousCB);
-	context->CSGetSamplers(0, 1, &previousSampler);
-
-	auto restoreStretchState = ScopeExit([&]() {
-		ID3D11ShaderResourceView* nullSRV[1] = { nullptr };
-		ID3D11UnorderedAccessView* nullUAV[1] = { nullptr };
-		ID3D11Buffer* nullCB[1] = { nullptr };
-		ID3D11SamplerState* nullSampler[1] = { nullptr };
-		context->CSSetShaderResources(0, 1, nullSRV);
-		context->CSSetUnorderedAccessViews(0, 1, nullUAV, nullptr);
-		context->CSSetConstantBuffers(0, 1, nullCB);
-		context->CSSetSamplers(0, 1, nullSampler);
-
-		context->CSSetShader(
-			previousCS, previousCSClassInstances.data(),
-			previousCSClassInstanceCount);
-		context->CSSetShaderResources(0, 1, &previousSRV);
-		context->CSSetUnorderedAccessViews(0, 1, &previousUAV, nullptr);
-		context->CSSetConstantBuffers(0, 1, &previousCB);
-		context->CSSetSamplers(0, 1, &previousSampler);
-
-		if (previousCS)
-			previousCS->Release();
-		for (UINT index = 0; index < previousCSClassInstanceCount; ++index) {
-			if (previousCSClassInstances[index])
-				previousCSClassInstances[index]->Release();
-		}
-		if (previousSRV)
-			previousSRV->Release();
-		if (previousUAV)
-			previousUAV->Release();
-		if (previousCB)
-			previousCB->Release();
-		if (previousSampler)
-			previousSampler->Release();
+	NeuralRendering::ComputeStateGuard<1, 1, NeuralRendering::ComputeStatePolicy::PreserveBindings> computeState(context);
+	Microsoft::WRL::ComPtr<ID3D11SamplerState> previousSampler;
+	context->CSGetSamplers(0, 1, previousSampler.GetAddressOf());
+	auto restoreSampler = ScopeExit([&]() {
+		auto* sampler = previousSampler.Get();
+		context->CSSetSamplers(0, 1, &sampler);
 	});
 
 	static bool loggedStretchDispatchFailure = false;

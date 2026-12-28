@@ -2080,7 +2080,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 			if (tileListBuilt && tileCount > 0 && tileList) {
 				if (!dispatchPeripheryTAA(tileList, tileCount, 0, 0, params.outputWidthPerEye, params.outputHeight))
 					return FidelityFX::UpscaleResult::Failed;
-			} else if (!tileListBuilt || tileCount == 0 || (tileCount > 0 && !tileList)) {
+			} else {
 				if (state->frameAnnotations)
 					state->BeginPerfEvent("Periphery TAA Fallback Rect");
 				const bool fallbackDispatched = hasCenterUnderlayHole ?

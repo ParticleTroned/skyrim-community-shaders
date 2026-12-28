@@ -16,6 +16,7 @@
 #include "Features/Upscaling/Detail/VRTargets.h"
 #include "Features/Upscaling/Detail/VendorResources.h"
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
+#include "Features/Upscaling/Foveation/ExteriorPolicy.h"
 #include "Features/Upscaling/MotionSharpeningSettings.h"
 #include "Features/Upscaling/NeuralRendering/ConfigurationSerialization.h"
 #include "Features/Upscaling/NeuralRendering/Renderer.h"
@@ -2484,14 +2485,33 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 	};
 
 	auto finalizeSubmitStageEyeOutput = [&](uint32_t targetEyeIndex, Texture2D& targetVendorColorOutput, bool targetSubmitDLSSSharpening,
+											bool actualFoveatedOutput,
 											uint32_t clearDepthWidth, uint32_t clearDepthHeight, uint32_t clearDepthOffsetX, uint32_t clearDepthOffsetY) -> bool {
 		if (targetSubmitDLSSSharpening) {
 			// Raw engine motion covers the full eye even when vendor inputs encode only foveated crops.
-			const MotionSharpening::Region motionRegion{
+			MotionSharpening::Region motionRegion{
 				.output = { 0, 0, eyeWidthOut, eyeHeightOut },
 				.source = { clearDepthOffsetX, clearDepthOffsetY, clearDepthWidth, clearDepthHeight },
 				.sourceEye = { targetEyeIndex * eyeWidthIn, 0, eyeWidthIn, eyeHeightIn },
 			};
+			const auto& regionPlan = foveatedRectCache.Plan();
+			if (actualFoveatedOutput && CanDiscardFoveatedPresentationExterior() && targetEyeIndex < 2 &&
+				regionPlan.IsValid() && regionPlan.isVR &&
+				foveatedRectCache.MatchesExtent(eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut)) {
+				const bool hasOuterTAA = regionPlan.peripheryTAAOuterScale > 0.0f;
+				const FoveatedExterior::Mask mask{
+					.scale = hasOuterTAA ? regionPlan.peripheryTAAOuterScale : regionPlan.centerScale,
+					.feather = hasOuterTAA ? 0.0f : regionPlan.centerFeather,
+					.horizontalScale = regionPlan.centerHorizontalScale,
+					.offset = regionPlan.eyes[targetEyeIndex].centerOffset,
+				};
+				if (mask.IsValid()) {
+					motionRegion.foveated.geometry = { mask.scale, mask.feather, mask.horizontalScale, 1.0f };
+					motionRegion.foveated.support = { mask.offset.x, mask.offset.y,
+						static_cast<float>(FoveatedExterior::kOutputSupportPadding) / eyeWidthOut,
+						static_cast<float>(FoveatedExterior::kOutputSupportPadding) / eyeHeightOut };
+				}
+			}
 			const bool currentMotion = submitInputProof.IsValid() && !ShouldResetHistoryThisFrame() &&
 			                           !resolutionPlan.menuContextActive && !resolutionPlan.loadingMenuActive && !presentationRenderTarget;
 			if (!ApplySubmitStageDLSSSharpening(targetEyeIndex, targetVendorColorOutput,
@@ -2663,6 +2683,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				targetEyeIndex,
 				*replayVendorColorOutput,
 				replaySubmitDLSSSharpening,
+				false,
 				targetEyeState.depthWidth,
 				targetEyeState.depthHeight,
 				targetEyeState.depthOffsetX,
@@ -2693,6 +2714,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 
 	// A completed stereo batch has already advanced both FSR histories.
 	bool vendorSucceeded = reuseRuntimeFSRStereoOutput;
+	bool foveatedOutputReady = false;
 	if (reuseRuntimeFSRStereoOutput)
 		submitStageFSRBatch = &submitStageRuntimeFSRStereoState;
 	bool submitNeuralStereoBatchAttempted = false;
@@ -3134,7 +3156,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 				for (uint32_t stereoEye = 0; stereoEye < neuralResults.size(); ++stereoEye) {
 					const auto& region = stereoSourceRegions[stereoEye];
 					if (!finalizeSubmitStageEyeOutput(
-							stereoEye, *stereoVendorOutputs[stereoEye], pairSharpening,
+							stereoEye, *stereoVendorOutputs[stereoEye], pairSharpening, !fullResolutionNeural,
 							region.depthWidth, region.depthHeight, region.depthOffsetX, region.depthOffsetY)) {
 						stereoBatchSucceeded = false;
 						break;
@@ -3441,6 +3463,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		}
 		if (!vendorSucceeded && MarkSubmitStageDeviceLostIfDeviceRemoved("submit-stage foveated vendor dispatch"))
 			return false;
+		foveatedOutputReady = vendorSucceeded;
 		if (!vendorSucceeded) {
 			submitStageForceFullEyeVendorFallback = true;
 			RequestHistoryReset();
@@ -3631,6 +3654,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 								otherEyeIndex,
 								*vrIntermediateColorOut[otherEyeIndex],
 								false,
+								false,
 								replayEye->depthWidth,
 								replayEye->depthHeight,
 								replayEye->depthOffsetX,
@@ -3800,6 +3824,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 												 eyeIndex,
 												 *vendorColorOutput,
 												 submitDLSSSharpening,
+												 foveatedOutputReady,
 												 sourceRegion.depthWidth,
 												 sourceRegion.depthHeight,
 												 sourceRegion.depthOffsetX,

@@ -67,6 +67,8 @@ namespace
 				[[maybe_unused]] auto& submitStageRuntimeFSRStereoState = fixture.cache;
 				const Cache* submitStageFSRBatch = nullptr;
 #include "vr_stereo_admission_under_test.h"
+				if (foveatedOutputReady)
+					return false;
 				if (!vendorSucceeded) {
 					++dispatchCount;
 					++historyAdvances[0];

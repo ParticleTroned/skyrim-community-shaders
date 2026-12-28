@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -62,12 +63,21 @@ namespace MotionSharpening
 		uint32_t height = 0;
 	};
 
+	/** Optional late-eye support; zero active flag retains ordinary full-output sharpening. */
+	struct FoveatedOutputSupport
+	{
+		std::array<float, 4> geometry{};  // Scale, feather, horizontal scale, active.
+		std::array<float, 4> support{};   // Centre offset and output-pixel padding in UVs.
+	};
+	static_assert(sizeof(FoveatedOutputSupport) == 32);
+
 	/** Maps one final image region to raw, unjittered motion in a single engine eye. */
 	struct Region
 	{
 		Rect output;
 		Rect source;
 		Rect sourceEye;
+		FoveatedOutputSupport foveated{};
 	};
 
 	constexpr bool Contains(const Rect& outer, const Rect& inner) noexcept

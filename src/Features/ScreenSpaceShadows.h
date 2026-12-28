@@ -6,6 +6,7 @@
 #include "Utils/LazyShader.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -117,9 +118,13 @@ public:
 
 	Texture2D* screenSpaceShadowsTexture = nullptr;
 	bool shadowTextureCleared = false;
+	// Device/resource failures remain latched across settings changes until resources are recreated.
+	std::atomic<bool> shadowDispatchFailed{ false };
 
 	// VR stereo sync resources
-	Texture2D* stereoSyncCopyTex = nullptr;
+	Texture2D* stereoSyncScratchTexture = nullptr;
+	// The scratch texture is neutral outside this prior raymarch extent; zero means uninitialized.
+	std::array<uint32_t, 2> stereoSyncScratchExtent{};
 	ConstantBuffer* stereoSyncCB = nullptr;
 	Util::LazyShader<ID3D11ComputeShader> stereoSyncCS;
 	bool stereoSyncUsesTerrainBlendingDepth = false;
@@ -141,11 +146,11 @@ public:
 	/** Uses the native switch without resetting detailed settings. */
 	void SetPerformanceToggleEnabled(bool a_enabled) override { SetEnabled(a_enabled); }
 	virtual bool IsPerformanceCostMeasurementReady() const override;
-	virtual bool IsPerformanceCostMeasurementEnabled() const override { return bendSettings.Enable != 0; }
+	virtual bool IsPerformanceCostMeasurementEnabled() const override { return IsRuntimeEnabled(); }
 	virtual void SetPerformanceCostMeasurementEnabled(bool a_enabled) override;
 	virtual json CapturePerformanceCostMeasurementState() const override;
 	virtual void RestorePerformanceCostMeasurementState(const json& a_state) override;
-	/** Reports whether the feature is loaded and its current effect switch is on. */
+	/** Reports whether the feature is loaded, enabled and free of a latched render failure. */
 	bool IsRuntimeEnabled() const;
 	/** Reports effective FOV eligibility while preserving the saved request during stereo processing. */
 	bool IsFoveationActive() const;
@@ -178,4 +183,8 @@ public:
 	virtual void RestoreDefaultSettings() override;
 
 	virtual bool SupportsVR() override { return true; };
+
+private:
+	/** @brief Validates both ping-pong roles before either eye can rely on stereo output. */
+	bool HasStereoSyncResources(float2 a_resolution) const;
 };

@@ -4874,6 +4874,18 @@ if(BUILD_CONTROLLER_TESTS)
                 "CXX=${CMAKE_CXX_COMPILER};CSX_JSON_INCLUDE=$<TARGET_PROPERTY:nlohmann_json::nlohmann_json,INTERFACE_INCLUDE_DIRECTORIES>"
     )
     add_test(
+        NAME ScreenSpaceShadowsStereo
+        COMMAND
+            ${_settings_test_launcher} "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/screen_space_shadows_stereo_test.py"
+    )
+    set_tests_properties(
+        ScreenSpaceShadowsStereo
+        PROPERTIES
+            LABELS "ControllerTests"
+            ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}"
+    )
+    add_test(
         NAME FeatureVersionRegistry
         COMMAND
             "${Python3_EXECUTABLE}"

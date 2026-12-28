@@ -79,6 +79,7 @@ struct ScreenSpaceGI
 };
 struct ScreenSpaceShadows
 {
+	std::atomic<bool> shadowDispatchFailed{ false };
 	struct BendSettings
 	{
 		unsigned Enable = 0;
@@ -423,6 +424,15 @@ void TestUi()
 	Require(shadows.bendSettings.EnableFoveated == 1 && restoredShadowStatus.at("screenSpaceShadowsSelected") == true &&
 				restoredShadowStatus.at("screenSpaceShadowsActive") == true,
 		"Clearing shadow stereo processing restores the retained FOV request");
+	shadows.shadowDispatchFailed.store(true, std::memory_order_relaxed);
+	Click("Screen Space Shadows FOV");
+	const auto failedShadowStatus = FovSettingsStatus();
+	Require(!shadows.IsRuntimeEnabled() && !shadows.IsFoveationActive() &&
+				failedShadowStatus.at("screenSpaceShadowsAvailable") == false &&
+				failedShadowStatus.at("screenSpaceShadowsActive") == false &&
+				failedShadowStatus.at("screenSpaceShadowsSelected") == true && shadows.bendSettings.EnableFoveated == 1,
+		"A rendering failure disables effective shadow FOV without changing its selected request");
+	shadows.shadowDispatchFailed.store(false, std::memory_order_relaxed);
 	gi.SetOCUEffectFoveationEnabled(true);
 	gi.settings.EnableFoveated = false;
 	Click("SSGI FOV");
@@ -696,7 +706,10 @@ void TestShadowStereoCoverage()
 	auto& up = globals::features::upscaling;
 	auto& shadows = globals::features::screenSpaceShadows;
 	up = {};
-	shadows = {};
+	shadows.bendSettings = {};
+	shadows.loaded = true;
+	shadows.enableStereoSync = shadows.useStereoReproject = false;
+	shadows.shadowDispatchFailed.store(false, std::memory_order_relaxed);
 	REL::Module::vr = globals::game::isVR = true;
 	up.settings.foveatedVendorDispatch = true;
 	up.testProfile = { true, .8f, 0.0f, 1.0f, { float2{ -.12f, .03f }, float2{ .12f, -.02f } } };

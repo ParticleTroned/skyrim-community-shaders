@@ -91,6 +91,19 @@ uint64_t CheckedKey(const Upscaling::Settings& settings, bool includeCropMode = 
 
 #include "neural_settings_key_compatibility.h"
 
+void CheckPartialNeuralFusionAdmission()
+{
+	Require(FoveatedBlendPolicy::CanFusePartialNeural(false, 0.0f));
+	Require(FoveatedBlendPolicy::CanFusePartialNeural(false, -0.0f));
+	for (const float feather : { 1e-7f, 0.02f, -0.02f, std::numeric_limits<float>::quiet_NaN(),
+			 std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() }) {
+		// Fractional blends need their intermediate typed store; malformed coverage fails closed.
+		Require(!FoveatedBlendPolicy::CanFusePartialNeural(false, feather));
+		// Full-image composition overrides mask geometry, including legacy feather metadata.
+		Require(FoveatedBlendPolicy::CanFusePartialNeural(true, feather));
+	}
+}
+
 void CheckHardBoundaryKeyInvariance()
 {
 	for (const bool vr : { false, true }) {
@@ -142,6 +155,7 @@ void CheckHardBoundaryKeyInvariance()
 
 int main()
 {
+	CheckPartialNeuralFusionAdmission();
 	CheckHardBoundaryKeyInvariance();
 	CheckNormalizationAndKeys();
 	CheckKeyBranches();

@@ -185,17 +185,24 @@ string(REPLACE "set(CMAKE_SOURCE_DIR \"${PROJECT_ROOT}\")"
 file(WRITE "${_root}/renderdoc-policy.cmake" "${_renderdoc_policy}")
 run_cmake("RenderDoc DLL does not match" -P "${_root}/renderdoc-policy.cmake")
 
-# A language-free fixture checks install ordering without building any target.
+# A language-free fixture checks incremental notice staging and install ordering.
 set(_fixture "${_root}/install project")
 file(MAKE_DIRECTORY "${_fixture}")
+file(WRITE "${_fixture}/License.txt" "original notice")
 file(
     WRITE "${_fixture}/CMakeLists.txt"
     "cmake_minimum_required(VERSION 4.2)\nproject(RuntimeInstall NONE)\n"
+    "include(\"${PROJECT_ROOT}/cmake/RuntimePayload.cmake\")\n"
+    "csx_stage_runtime_notice(STREAMLINE \"${_root}/install build\" \"${_fixture}/License.txt\" nvapi.license.txt)\n"
     "install(SCRIPT \"${_root}/payload/runtime_payload_install_guard.cmake\" ALL_COMPONENTS)\n"
     "install(CODE \"file(WRITE \\\"${_root}/install-mutated\\\" \\\"changed\\\")\")\n"
     "install(CODE \"file(WRITE \\\"${_root}/skse-installed\\\" \\\"ok\\\")\" COMPONENT SKSE)\n"
 )
 run_cmake(pass -S "${_fixture}" -B "${_root}/install build")
+expect_content("${_root}/install build/nvapi.license.txt" "original notice")
+file(WRITE "${_fixture}/License.txt" "updated @SDK@ notice")
+run_cmake(pass --build "${_root}/install build" --config Release)
+expect_content("${_root}/install build/nvapi.license.txt" "updated @SDK@ notice")
 run_cmake("FidelityFX runtime payload" --install "${_root}/install build")
 expect_absent("${_root}/install-mutated")
 run_cmake("FidelityFX runtime payload" --install "${_root}/install build" --component FidelityFXRuntime)

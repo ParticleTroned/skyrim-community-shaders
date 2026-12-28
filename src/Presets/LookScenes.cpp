@@ -191,11 +191,29 @@ namespace Presets
 
 	namespace
 	{
+		bool UsesScenePeriods(const std::string& root, const Json* flat, const std::map<std::string, bool>& periodicContexts)
+		{
+			if (root == "TimeOfDay")
+				return true;
+			const auto configured = periodicContexts.find(root);
+			return configured != periodicContexts.end() ? configured->second : !flat || flat->empty();
+		}
+
+		bool HasPeriodicSceneLayer(const std::map<std::string, Json>& layers, const std::string& root, const std::map<std::string, bool>& periodicContexts)
+		{
+			const auto flat = layers.find(root);
+			if (!UsesScenePeriods(root, flat == layers.end() ? nullptr : &flat->second, periodicContexts))
+				return false;
+			return std::ranges::any_of(ScenePeriods, [&](const auto* period) {
+				const auto layer = layers.find(root + "/" + period);
+				return layer != layers.end() && !layer->second.empty();
+			});
+		}
+
 		Json PeriodLayer(const std::map<std::string, Json>& layers, const std::string& root, const LookSceneContext& context, const Json& base, const std::map<std::string, bool>& periodicContexts)
 		{
 			const auto flat = layers.find(root);
-			const bool periodic = root == "TimeOfDay" || (periodicContexts.contains(root) ? periodicContexts.at(root) : flat == layers.end() || flat->second.empty());
-			if (!periodic)
+			if (!UsesScenePeriods(root, flat == layers.end() ? nullptr : &flat->second, periodicContexts))
 				return flat == layers.end() ? Json::object() : flat->second;
 
 			Json blended = Json::object();
@@ -212,6 +230,31 @@ namespace Presets
 			}
 			return blended;
 		}
+	}
+
+	bool LookSceneDependencies::Matches(const LookSceneContext& first, const LookSceneContext& second) const noexcept
+	{
+		return first.interior == second.interior && first.locations == second.locations &&
+		       first.worldspace == second.worldspace && first.cell == second.cell &&
+		       (!periods || first.periods == second.periods) &&
+		       (!weather || (first.previousWeather == second.previousWeather && first.weather == second.weather && first.weatherWeight == second.weatherWeight));
+	}
+
+	LookSceneDependencies GetLookSceneDependencies(const std::map<std::string, Json>& layers, const LookSceneContext& context, const std::map<std::string, bool>& periodicContexts)
+	{
+		LookSceneDependencies dependencies;
+		if (!context.interior) {
+			const auto firstWeather = layers.lower_bound("Weather/");
+			dependencies.weather = firstWeather != layers.end() && firstWeather->first.starts_with("Weather/");
+			dependencies.periods = HasPeriodicSceneLayer(layers, "TimeOfDay", periodicContexts) ||
+			                       HasPeriodicSceneLayer(layers, "Weather/" + context.previousWeather, periodicContexts) ||
+			                       HasPeriodicSceneLayer(layers, "Weather/" + context.weather, periodicContexts);
+		}
+		if (!dependencies.periods)
+			dependencies.periods = std::ranges::any_of(context.locations, [&](const auto& key) {
+				return HasPeriodicSceneLayer(layers, "Locations/" + key, periodicContexts);
+			});
+		return dependencies;
 	}
 
 	Json ResolveLookLocations(const std::map<std::string, Json>& layers, const LookSceneContext& context, const Json& base, const std::map<std::string, bool>& periodicContexts, const std::map<std::string, Json>& locationOverrides)

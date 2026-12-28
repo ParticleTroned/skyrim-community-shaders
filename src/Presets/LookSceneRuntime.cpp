@@ -28,6 +28,7 @@ namespace Presets::LookSceneRuntime
 		{
 			Json values;
 			bool flattened = false;
+			bool hadWeatherOverrides = false;
 			/** Prepare fields only after the caller's runtime eligibility checks. */
 			const Json& Fields()
 			{
@@ -45,6 +46,7 @@ namespace Presets::LookSceneRuntime
 		bool locationOverridesChanged = false;
 		std::map<std::string, bool> periodicContexts;
 		std::optional<LookSceneContext> lastContext;
+		LookSceneDependencies contextDependencies;
 		Json manifest = Json::object(), saved = Json::object(), transitionFrom = Json::object();
 		PreparedFields previousFields;
 		// Every saved field keeps its parsed address until profile restoration completes.
@@ -55,6 +57,7 @@ namespace Presets::LookSceneRuntime
 		std::vector<std::string> lastLocations;
 		std::chrono::steady_clock::time_point lastTick{};
 		float transitionStart = 0;
+		bool locationBlendPending = false;
 		Json cachedBase = Json::object(), authoredBase = Json::object();
 		unsigned suspended = 0;
 		std::string failure;
@@ -103,6 +106,7 @@ namespace Presets::LookSceneRuntime
 		void ResetResolution()
 		{
 			lastContext.reset();
+			contextDependencies = {};
 			cachedBase = Json::object();
 			features.clear();
 			for (const auto* source : { &layers, &locationOverrides })
@@ -110,6 +114,7 @@ namespace Presets::LookSceneRuntime
 					for (const auto& [name, settings] : values.items()) features.insert(name);
 			lastLocations.clear();
 			transitionFrom = Json::object();
+			locationBlendPending = false;
 			lastTick = {};
 			failure.clear();
 			lastFrame = ~uint32_t{ 0 };
@@ -168,19 +173,25 @@ namespace Presets::LookSceneRuntime
 
 		void Apply(const Json& base, PreparedFields& fields, bool weatherOnly = false)
 		{
-			if (weatherOnly && std::ranges::none_of(features, [](const auto& name) { return WeatherManager::GetSingleton()->HasActiveVariablesForFeature(name); }))
+			if (weatherOnly && std::ranges::none_of(features, [&](const auto& name) {
+					if (WeatherManager::GetSingleton()->HasActiveVariablesForFeature(name))
+						return true;
+					const auto found = fields.find(name);
+					return found != fields.end() && found->second.hadWeatherOverrides;
+				}))
 				return;
 			std::optional<Json> beforeSaved;
 			std::map<std::string, Json> snapshots;
 			try {
 				for (const auto& name : features) {
-					if (weatherOnly && !WeatherManager::GetSingleton()->HasActiveVariablesForFeature(name))
+					const auto found = fields.find(name);
+					const bool weatherActive = WeatherManager::GetSingleton()->HasActiveVariablesForFeature(name);
+					if (weatherOnly && !weatherActive && (found == fields.end() || !found->second.hadWeatherOverrides))
 						continue;
 					auto* feature = Feature::FindFeatureByShortName(name);
 					if (!feature || !feature->loaded || !base.contains(name))
 						continue;
 					const auto owned = saved.find(name);
-					const auto found = fields.find(name);
 					const bool applyFields = found != fields.end() && !SceneSettingsManager::GetSingleton()->IsFeaturePaused(name);
 					Json current;
 					// Serializers may normalize live settings even when no scene fields are owned.
@@ -268,6 +279,9 @@ namespace Presets::LookSceneRuntime
 						else
 							saved[name] = std::move(nextSaved);
 					}
+					// Native weather release restores its baseline before dropping ownership.
+					if (found != fields.end())
+						found->second.hadWeatherOverrides = applyFields && weatherActive;
 				}
 			} catch (const std::exception& failure) {
 				std::string message = failure.what();
@@ -405,10 +419,15 @@ namespace Presets::LookSceneRuntime
 			const auto context = Context();
 			const auto duration = manifest.value("locationTransitionSeconds", 5.f);
 			const auto sinceTransition = globals::state->timer - transitionStart;
-			if (lastContext && *lastContext == context && (sinceTransition < 0 || sinceTransition >= duration)) {
+			if (lastContext && contextDependencies.Matches(*lastContext, context) && !locationBlendPending && (sinceTransition < 0 || sinceTransition >= duration)) {
 				Apply(cachedBase, previousFields, true);
+				lastContext = context;
 				return;
 			}
+			// Layer roots stay the same while only period or weather blend weights advance.
+			const bool sameRoots = lastContext && LookSceneDependencies{}.Matches(*lastContext, context) &&
+			                       (context.interior || (lastContext->previousWeather == context.previousWeather && lastContext->weather == context.weather));
+			const auto dependencies = sameRoots ? contextDependencies : GetLookSceneDependencies(layers, context, periodicContexts);
 			Json base = Json::object();
 			for (const auto& name : features) {
 				auto* feature = Feature::FindFeatureByShortName(name);
@@ -436,7 +455,8 @@ namespace Presets::LookSceneRuntime
 				lastLocations = context.locations;
 			}
 			const auto elapsed = globals::state->timer - transitionStart;
-			if (duration > 0 && elapsed >= 0 && elapsed < duration) {
+			const bool blending = duration > 0 && elapsed >= 0 && elapsed < duration;
+			if (blending) {
 				const auto progress = std::clamp(elapsed / duration, 0.f, 1.f);
 				const auto smooth = progress * progress * progress * (progress * (progress * 6 - 15) + 10);
 				locations = BlendSceneLayers(locationBase, transitionFrom, locations, std::lerp(progress, smooth, manifest.value("transitionEase", 1.f)));
@@ -452,6 +472,9 @@ namespace Presets::LookSceneRuntime
 			// Weather reapplication consumes prepared fields until the next context resolution.
 			previousFields = std::move(fields);
 			lastContext = context;
+			contextDependencies = dependencies;
+			// A previously blended result needs one final resolution after its duration expires.
+			locationBlendPending = blending;
 		} catch (const std::exception& error) {
 			failure = error.what();
 			try {

@@ -18,6 +18,15 @@ namespace Presets
 		std::string worldspace, cell;
 		bool operator==(const LookSceneContext&) const = default;
 	};
+	/** Inputs consumed by the resolved layers; structural context always participates. */
+	struct LookSceneDependencies
+	{
+		bool periods = false, weather = false;
+		/** Compare only consumed inputs without discarding the observed scene context. */
+		bool Matches(const LookSceneContext& first, const LookSceneContext& second) const noexcept;
+	};
+	/** Share the resolver's flat/periodic rules; weather dependencies conservatively cover the pack. */
+	LookSceneDependencies GetLookSceneDependencies(const std::map<std::string, Json>& layers, const LookSceneContext& context, const std::map<std::string, bool>& periodicContexts = {});
 	/** Canonical matching for file-key contexts, independent of plugin case and hex padding. */
 	std::string SceneFormKey(std::string_view key);
 	/** Overlays covered leaf fields without replacing neighbouring array elements. */

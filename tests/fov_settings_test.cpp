@@ -85,8 +85,10 @@ struct ScreenSpaceShadows
 		unsigned EnableFoveated = ScreenSpaceShadowsFovDefault();
 	} bendSettings;
 	bool loaded = true;
+	bool enableStereoSync = false, useStereoReproject = false;
 	bool IsEnabledRequested() const { return bendSettings.Enable != 0; }
 	bool IsRuntimeEnabled() const;
+	bool IsFoveationActive() const;
 	void DrawFoveationSettings();
 };
 struct Upscaling
@@ -397,12 +399,30 @@ void TestUi()
 		Require(status.at("ssgiAvailable") == available && status.at("screenSpaceShadowsAvailable") == available, "DevBench availability must match clickable controls");
 		Require(status.at("ssgiSelected") == gi.settings.EnableFoveated && status.at("ssgiActive") == available,
 			"DevBench reports requested and effective SSGI FOV separately");
+		Require(status.at("screenSpaceShadowsActive") == available,
+			"Shadow FOV status must match effective coverage on the ordinary independent-eye route");
 		Click("OCU peripheral sampling (experimental)");
 		Require(gi.settings.ExperimentalOCUEffectFoveation == (gi.loaded && gi.settings.Enabled), "OCU requires SSGI, but not shared-mask upscaling");
 		gi.SetOCUEffectFoveationEnabled(false);
 	}
 	up.loaded = gi.loaded = gi.settings.Enabled = true;
 	up.testProfile = { true, 0.8f };
+	shadows.loaded = true;
+	shadows.bendSettings.Enable = shadows.bendSettings.EnableFoveated = 1;
+	shadows.enableStereoSync = true;
+	for (bool selected : { false, true }) {
+		Click("Screen Space Shadows FOV");
+		const auto status = FovSettingsStatus();
+		Require((shadows.bendSettings.EnableFoveated != 0) == selected && shadows.enableStereoSync &&
+					status.at("screenSpaceShadowsSelected") == selected && status.at("screenSpaceShadowsAvailable") == true &&
+					status.at("screenSpaceShadowsActive") == false,
+			"Shadow FOV remains editable during stereo processing without changing its full-coverage route");
+	}
+	shadows.enableStereoSync = false;
+	const auto restoredShadowStatus = FovSettingsStatus();
+	Require(shadows.bendSettings.EnableFoveated == 1 && restoredShadowStatus.at("screenSpaceShadowsSelected") == true &&
+				restoredShadowStatus.at("screenSpaceShadowsActive") == true,
+		"Clearing shadow stereo processing restores the retained FOV request");
 	gi.SetOCUEffectFoveationEnabled(true);
 	gi.settings.EnableFoveated = false;
 	Click("SSGI FOV");
@@ -588,9 +608,8 @@ void TestSharedFeather()
 		up.testProfile.sharedVisibleFeather = feather;
 		Require(ShaderDetailFeather(up.testProfile) == feather && SsgiBufferFeather() == feather,
 			"Lighting and SSGI shader constants must follow the active shared outer feather");
-		const auto state = ResolveFoveatedShadowState(shadows.bendSettings);
-		for (float value : ShadowBufferFeathers(state))
-			Require(value == feather, "Shadow raymarch and stereo sync must use the same active outer feather");
+		const auto state = ResolveFoveatedShadowState(shadows.bendSettings, shadows.enableStereoSync);
+		Require(ShadowRaymarchFeather(state) == feather, "Shadow raymarch must use the active shared outer feather");
 		gi.UpdateFoveatedBounds();
 		Require(gi.centerRectCache.feather == feather, "SSGI cache must retain the exact selected feather");
 		for (unsigned eye = 0; eye < 2; ++eye) {
@@ -606,8 +625,106 @@ void TestSharedFeather()
 		}
 	}
 	REL::Module::vr = globals::game::isVR = false;
-	Require(!ResolveFoveatedShadowState(shadows.bendSettings).active && !IsRuntimeFoveatedActive(gi.settings),
+	Require(!ResolveFoveatedShadowState(shadows.bendSettings, shadows.enableStereoSync).active && !IsRuntimeFoveatedActive(gi.settings),
 		"Shared FOV feather consumers must remain disabled on flat runtimes");
+}
+
+void TestShadowStereoCoverage()
+{
+	auto& up = globals::features::upscaling;
+	auto& shadows = globals::features::screenSpaceShadows;
+	up = {};
+	shadows = {};
+	REL::Module::vr = globals::game::isVR = true;
+	up.settings.foveatedVendorDispatch = true;
+	up.testProfile = { true, .8f, 0.0f, 1.0f, { float2{ -.12f, .03f }, float2{ .12f, -.02f } } };
+	shadows.bendSettings.Enable = 1;
+	shadows.bendSettings.EnableFoveated = 1;
+	for (bool taa : { false, true }) {
+		up.settings.periphery_taa_enable = taa;
+		for (bool stereo : { false, true }) {
+			shadows.enableStereoSync = stereo;
+			for (bool reproject : { false, true }) {
+				shadows.useStereoReproject = reproject;
+				const auto state = ShadowRaymarchCoverage(shadows);
+				Require(state.available && state.active == !stereo,
+					"Stereo requires ordinary source coverage; dormant reprojection must not disable independent-eye FOV");
+				Require(shadows.bendSettings.EnableFoveated == 1,
+					"Stereo source protection must preserve the saved FOV request");
+				const auto status = FovSettingsStatus();
+				Require(status.at("screenSpaceShadowsSelected") == true && status.at("screenSpaceShadowsAvailable") == true &&
+						status.at("screenSpaceShadowsActive") == !stereo && shadows.IsFoveationActive() == !stereo,
+					"Status must preserve selectable FOV requests while reporting the stereo coverage fallback");
+				Require(state.centerScale == .8f && state.centerFeather == 0.0f &&
+						state.centerOffsets[0].x == -.12f && state.centerOffsets[0].y == .03f &&
+						state.centerOffsets[1].x == .12f && state.centerOffsets[1].y == -.02f,
+					"Source fallback must preserve the resolved outer mask and independent eye offsets");
+				Require(ShadowRaymarchMode(state) == (stereo ? 0.0f : 1.0f),
+					"Raymarch shader constants must retain ordinary source coverage for stereo");
+			}
+		}
+	}
+	for (const float2 resolution : { float2{ 2000, 1000 }, float2{ 1998, 997 } }) {
+		const auto constants = ShadowStereoConstants(resolution);
+		Require(constants.FoveatedData0[3] == 0.0f &&
+					constants.DispatchBase[0] == 0.0f && constants.DispatchBase[1] == 0.0f &&
+					constants.DispatchExtent[0] == resolution.x && constants.DispatchExtent[1] == resolution.y,
+			"Stereo output must cover the entire active frame without a receiver mask");
+		Require(constants.FrameDim[0] == resolution.x && constants.FrameDim[1] == resolution.y &&
+					constants.RcpFrameDim[0] == 1.0f / resolution.x && constants.RcpFrameDim[1] == 1.0f / resolution.y,
+			"Stereo coordinates must retain the active dynamic-resolution dimensions");
+	}
+
+	up.testProfile = { true, .8f, 0.0f, 1.0f };
+	const auto fitted = ResolveFoveatedShadowState(shadows.bendSettings, false);
+	const auto complete = ResolveFoveatedShadowState(shadows.bendSettings, true);
+	const auto produced = [](const FoveatedShadowState& state, float x, float y, unsigned eye = 0u) {
+		const auto offset = state.centerOffsets[eye];
+		return !state.active || FoveatedCommon::MaskDistanceUV(x, y, state.centerScale,
+			state.centerHorizontalScale, offset.x, offset.y) <= 1.0f;
+	};
+	Require(produced(fitted, .4815f, .8995f), "Blur regression receiver must remain visible");
+	// These legal rotated blur taps straddle the hard mask on a constant-depth surface.
+	constexpr std::array<std::array<unsigned, 2>, 4> taps{ { { 482, 900 }, { 482, 899 }, { 483, 900 }, { 481, 899 } } };
+	const auto localBlur = [&](const FoveatedShadowState& state) {
+		float sum = 0.0f;
+		for (const auto& tap : taps)
+			sum += produced(state, (tap[0] + .5f) / 1000.0f, (tap[1] + .5f) / 1000.0f) ? .25f : 1.0f;
+		return sum / taps.size();
+	};
+	Require(localBlur(fitted) == .625f && localBlur(complete) == .25f,
+		"Stereo filtering must not replace required neighboring shadow values with white exterior");
+
+	up.testProfile.centerOffsets = { float2{ -.12f, 0.0f }, float2{ .12f, 0.0f } };
+	const auto asymmetricFitted = ResolveFoveatedShadowState(shadows.bendSettings, false);
+	const auto asymmetricComplete = ResolveFoveatedShadowState(shadows.bendSettings, true);
+	Require(produced(asymmetricFitted, .77f, .5f, 1u) && !produced(asymmetricFitted, .81f, .5f, 0u),
+		"Cross-eye regression must retain the receiver while excluding its displaced peer donor");
+	Require(produced(asymmetricComplete, .81f, .5f, 0u),
+		"Stereo source protection must retain donors outside the peer eye's own visible mask");
+
+	for (bool stereo : { false, true }) {
+		up.testProfile.sharedVisibleScale = 1.0f;
+		Require(!ResolveFoveatedShadowState(shadows.bendSettings, stereo).active,
+			"Full coverage must remain ordinary regardless of stereo selection");
+		up.testProfile.sharedVisibleScale = .8f;
+		up.testProfile.available = false;
+		Require(!ResolveFoveatedShadowState(shadows.bendSettings, stereo).active,
+			"Unavailable shared masks must remain ordinary");
+		up.testProfile.available = true;
+		up.loaded = false;
+		Require(!ResolveFoveatedShadowState(shadows.bendSettings, stereo).active,
+			"An unloaded upscaler must not supply active shadow coverage");
+		up.loaded = true;
+		shadows.bendSettings.EnableFoveated = 0;
+		Require(!ResolveFoveatedShadowState(shadows.bendSettings, stereo).active,
+			"An opted-out shadow pass must remain ordinary");
+		shadows.bendSettings.EnableFoveated = 1;
+		REL::Module::vr = globals::game::isVR = false;
+		Require(!ResolveFoveatedShadowState(shadows.bendSettings, stereo).active,
+			"SE and AE must remain independent of shadow FOV and stereo preferences");
+		REL::Module::vr = globals::game::isVR = true;
+	}
 }
 
 int main()
@@ -618,6 +735,7 @@ int main()
 		TestBlendCurve();
 		TestUi();
 		TestSharedFeather();
+		TestShadowStereoCoverage();
 		std::cout << "PASS: FOV transitions, defaults, SSGI synchronization, 64 ImGui availability combinations, DevBench validation/status, FOV curve history/checkbox, and independent OCU controls\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

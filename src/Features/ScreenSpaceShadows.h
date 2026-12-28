@@ -151,6 +151,8 @@ public:
 	virtual void RestorePerformanceCostMeasurementState(const json& a_state) override;
 	/** Reports whether the feature is loaded and its current effect switch is on. */
 	bool IsRuntimeEnabled() const;
+	/** Reports effective FOV eligibility while preserving the saved request during stereo processing. */
+	bool IsFoveationActive() const;
 	void DrawFoveationSettings();
 
 	virtual void ClearShaderCache() override;

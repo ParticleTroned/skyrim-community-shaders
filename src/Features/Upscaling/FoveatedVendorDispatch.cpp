@@ -1663,12 +1663,14 @@ bool Upscaling::CanDiscardFoveatedPresentationExterior()
 }
 
 bool Upscaling::DispatchFoveatedExteriorBands(const FoveatedEyeDispatchParams& params,
-	ID3D11UnorderedAccessView* output, const FoveatedRegionPlan::Rect& outer)
+	ID3D11UnorderedAccessView* output, const FoveatedRegionPlan::Rect& hole,
+	const FoveatedRegionPlan::Rect& protectedOuter)
 {
 	if (!UpscalingTextures::ValidExtent(params.outputWidthPerEye, params.outputHeight) ||
-		!outer.IsValid() || outer.maxX > params.outputWidthPerEye || outer.maxY > params.outputHeight)
+		!hole.IsValid() || hole.maxX > params.outputWidthPerEye || hole.maxY > params.outputHeight ||
+		!protectedOuter.IsValid() || protectedOuter.maxX > params.outputWidthPerEye || protectedOuter.maxY > params.outputHeight)
 		return false;
-	const auto bands = FoveatedExterior::Bands::Build(params.outputWidthPerEye, params.outputHeight, outer);
+	const auto bands = FoveatedExterior::Bands::Build(params.outputWidthPerEye, params.outputHeight, hole);
 	if (!bands.GroupCount())
 		return true;
 	auto* shader = GetFoveatedPeripheryCS();
@@ -1692,7 +1694,7 @@ bool Upscaling::DispatchFoveatedExteriorBands(const FoveatedEyeDispatchParams& p
 	cb.exteriorDispatch = { bands.groupsPerRow, bands.GroupCount(), params.discardExterior ? 1u : 0u, 0u };
 	const auto padding = FoveatedExterior::RectangularSupportPadding(params.outputWidthPerEye,
 		params.outputHeight, params.exteriorSupportPadding);
-	const auto support = FoveatedRegionPlan::ExpandRect(outer, padding,
+	const auto support = FoveatedRegionPlan::ExpandRect(protectedOuter, padding,
 		params.outputWidthPerEye, params.outputHeight);
 	cb.exteriorSupport = { support.minX, support.minY, support.maxX, support.maxY };
 	foveatedPeripheryCB->Update(cb);
@@ -2105,14 +2107,26 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 				if (!dispatchRectMinusHole(0, 0, params.outputWidthPerEye, params.outputHeight,
 						taaOuter.minX, taaOuter.minY, taaOuter.maxX, taaOuter.maxY, dispatchPeripheryBand))
 					return failAfterUnbind();
-			} else if (!DispatchFoveatedExteriorBands(params, outputColorUAV, taaOuter)) {
+			} else if (!DispatchFoveatedExteriorBands(params, outputColorUAV, taaOuter, taaOuter)) {
 				return failAfterUnbind();
 			}
 		} else if (!dispatchPeripheryBand(0, 0, params.outputWidthPerEye, params.outputHeight)) {
 			return failAfterUnbind();
 		}
 	} else if (!skipPeripheryUnderlay) {
-		if (!dispatchPeripheryBand(0, 0, params.outputWidthPerEye, params.outputHeight))
+		// The centre blend overwrites this conservative interior before publishing either eye.
+		const bool omitCenterUnderlay =
+			!params.visualizeMask && preparedCenter && hasCenterUnderlayHole &&
+			!UsesFullImageFoveatedBlend() &&
+			GetNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi &&
+			GetLatchedNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi &&
+			preparedCenter->desc.Width == centerRect.outputWidth && preparedCenter->desc.Height == centerRect.outputHeight &&
+			underlayHole.minX >= eyePlan.output.minX && underlayHole.minY >= eyePlan.output.minY &&
+			underlayHole.maxX <= eyePlan.output.maxX && underlayHole.maxY <= eyePlan.output.maxY;
+		const bool dispatched = omitCenterUnderlay ?
+		                            DispatchFoveatedExteriorBands(params, outputColorUAV, underlayHole, eyePlan.output) :
+		                            dispatchPeripheryBand(0, 0, params.outputWidthPerEye, params.outputHeight);
+		if (!dispatched)
 			return failAfterUnbind();
 	}
 

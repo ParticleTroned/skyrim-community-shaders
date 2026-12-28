@@ -477,6 +477,28 @@ int main()
 									  static_cast<uint32_t>(expected.maxY) }));
 	}
 
+	for (const uint32_t width : { 17u, 127u, 513u, 2064u }) {
+		const uint32_t height = width * 3u / 4u + 1u;
+		for (const float scale : { 0.25f, 0.6f, 0.99f })
+			for (const float horizontal : { 0.5f, 1.0f, 2.0f })
+				for (const float offset : { -0.3f, 0.0f, 0.3f })
+					for (const float feather : { 0.0f, 0.05f, 0.15f }) {
+						const auto plan = FoveatedRegionPlan::Build(width, height, width, height, true,
+							scale, feather, horizontal, { float2{ offset, -offset }, float2{ -offset, offset } });
+						for (const auto& eye : plan.eyes) {
+							const auto& hole = eye.centerUnderlayHoleOutput;
+							if (!hole.IsValid())
+								continue;
+							Require(Contains(eye.output, hole));
+							for (const auto x : { hole.minX, hole.maxX - 1u })
+								for (const auto y : { hole.minY, hole.maxY - 1u })
+									Require(ExteriorShaderPolicyTest::FoveatedComputeCenterBlendWeight(
+												{ (x + .5f) / width, (y + .5f) / height }, plan.centerScale,
+												plan.centerFeather, plan.centerHorizontalScale, eye.centerOffset) == 1.0f);
+						}
+					}
+	}
+
 	const auto narrowFeather = FoveatedRegionPlan::Build(
 		960u, 1080u, 1920u, 2160u, true,
 		0.60f, 0.02f, 1.20f, offsets);

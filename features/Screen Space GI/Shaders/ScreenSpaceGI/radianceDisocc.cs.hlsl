@@ -10,8 +10,7 @@
 Texture2D<half4> srcDiffuse : register(t0);
 #endif
 Texture2D<half> srcCurrDepth : register(t1);
-Texture2D<half4> srcCurrNormal : register(t2);
-Texture2D<half3> srcPrevGeo : register(t3);  // maybe half-res
+Texture2D<half3> srcPrevGeo : register(t3);  // depth in x, maybe half-res
 Texture2D<float4> srcMotionVec : register(t4);
 Texture2D<unorm float> srcAccumFrames : register(t5);  // maybe half-res
 Texture2D<float> srcPrevAo : register(t6);             // maybe half-res
@@ -60,9 +59,7 @@ void readHistory(
 	if (any(screen_pos < 0) || any(screen_pos > 1))
 		return;
 
-	const half3 prev_geo = srcPrevGeo[pixCoord];
-	const float prev_depth = prev_geo.x;
-	// const float3 prev_normal = GBuffer::DecodeNormal(prev_geo.yz);  // prev normal is already world
+	const float prev_depth = srcPrevGeo[pixCoord].x;
 
 	if (abs(curr_depth - prev_depth) > curr_depth * DepthDisocclusion * 3)
 		return;
@@ -71,12 +68,10 @@ void readHistory(
 	prev_pos = ViewToWorldPosition(prev_pos, PrevInvViewMat[eyeIndex]) + FrameBuffer::CameraPreviousPosAdjust[eyeIndex].xyz;
 
 	float3 delta_pos = curr_pos - prev_pos;
-	// float normal_prod = dot(curr_normal, prev_normal);
 
 	const float movement_thres = curr_depth * DepthDisocclusion;
 
 	bool depth_pass = dot(delta_pos, delta_pos) < movement_thres * movement_thres;
-	// bool normal_pass = normal_prod * normal_prod > NormalDisocclusion;
 	if (depth_pass) {
 #ifdef TEMPORAL_DENOISER
 		prev_ao += srcPrevAo[pixCoord] * bilinear_weight;
@@ -192,8 +187,6 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 #ifdef SSGI_REPROJECTION
 	float2 staticPrevScreenPos = screen_pos;
 	if ((curr_depth <= DepthFadeRange.y) && all(isfinite(prev_screen_pos)) && !(any(prev_screen_pos < 0) || any(prev_screen_pos > 1))) {
-		// float3 curr_normal = GBuffer::DecodeNormal(srcCurrNormal[pixCoord]);
-		// curr_normal = ViewToWorldVector(curr_normal, FrameBuffer::CameraViewInverse[eyeIndex]);
 		float3 curr_pos = ScreenToViewPosition(screen_pos, curr_depth, eyeIndex);
 		curr_pos = ViewToWorldPosition(curr_pos, FrameBuffer::CameraViewInverse[eyeIndex]);
 #	ifdef TEMPORAL_DENOISER

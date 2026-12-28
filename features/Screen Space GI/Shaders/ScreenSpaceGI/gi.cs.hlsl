@@ -49,9 +49,6 @@ Texture2D<float4> srcPrevY : register(t6);             // maybe half-res
 Texture2D<float2> srcPrevCoCg : register(t7);          // maybe half-res
 Texture2D<float4> srcPrevGISpecular : register(t8);    // maybe half-res
 Texture2D<float2> srcNormal : register(t10);
-#ifdef CENTER_FULL_PASS
-Texture2D<float4> srcSceneColor : register(t9);
-#endif
 
 RWTexture2D<unorm float> outAo : register(u0);
 #ifdef GI
@@ -63,7 +60,7 @@ RWTexture2D<float4> outGISpecular : register(u3);
 RWTexture2D<half3> outPrevGeo : register(u4);
 #endif
 
-#if defined(GI) && !defined(CENTER_FULL_PASS)
+#ifdef GI
 float2 LoadNormalMip(float2 uv, float lod, uint eyeIndex)
 {
 	uint mip = min((uint)(lod + 0.5), 4u);
@@ -82,6 +79,20 @@ float2 LoadNormalMip(float2 uv, float lod, uint eyeIndex)
 	return srcNormal.Load(int3(pixel, mip));
 }
 #endif
+
+float2 LoadCurrentNormal(uint2 pxCoord, float2 uv)
+{
+#ifdef CENTER_FULL_PASS
+	return srcNormalRoughness[pxCoord].xy;
+#elif !defined(GI) && !defined(HALF_RES) && !defined(QUARTER_RES)
+	// Match the R10G10B10A2 -> R8G8_UNORM prepass without dispatching or reading it.
+	// R10_UNORM inputs never lie on an R8 half-step, so round has no tie ambiguity.
+	return round(saturate(srcNormalRoughness[pxCoord].xy) * 255.0) / 255.0;
+#else
+	const float2 frameScale = FrameDim * RcpTexDim;
+	return FULLRES_LOAD(srcNormal, pxCoord, uv * OUT_FRAME_SCALE, samplerLinearClamp);
+#endif
+}
 
 float GetDepthFade(float depth)
 {
@@ -370,11 +381,7 @@ void CalculateGI(
 					float giBoost = 1 + GIDistanceCompensation * smoothstep(0, GICompensationMaxDist, s * EffectRadius);
 
 					// IL
-#	ifdef CENTER_FULL_PASS
-					float3 normalSample = GBuffer::DecodeNormal(srcNormalRoughness.SampleLevel(samplerPointClamp, sampleUV * frameScale, 0).xy);
-#	else
 					float3 normalSample = GBuffer::DecodeNormal(LoadNormalMip(sampleUV, mipLevelRadiance, sampleEyeIndex));
-#	endif
 					if (dot(samplePos, normalSample) > 0)
 						normalSample = -normalSample;
 					float3 sampleHorizonVec = sampleDelta * rcpDist;
@@ -383,12 +390,7 @@ void CalculateGI(
 
 					if (frontBackMult > 0.f) {
 						float3 sampleHorizonVecWS = normalize(mul(FrameBuffer::CameraViewInverse[eyeIndex], half4(sampleHorizonVec, 0)).xyz);
-						float3 sampleRadiance;
-#	ifdef CENTER_FULL_PASS
-						sampleRadiance = Color::RadianceToLinear(srcSceneColor.SampleLevel(samplerPointClamp, sampleUV * frameScale, 0).rgb * GIStrength);
-#	else
-						sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb;
-#	endif
+						float3 sampleRadiance = srcRadiance.SampleLevel(samplerPointClamp, sampleUV * OUT_FRAME_SCALE, mipLevelRadiance).rgb;
 						sampleRadiance *= frontBackMult * giBoost;
 						float3 diffuseRadiance = max(sampleRadiance * (4.0 * Math::PI * 0.03125) * countbits(validBits), 0);
 
@@ -467,29 +469,15 @@ void CalculateGI(
 #ifdef CENTER_FULL_PASS
 	if (GetCenterFullMaskWeight(uv, eyeIndex) <= 0.0) {
 		outAo[pxCoord] = 0;
-#	ifdef GI
-		outY[pxCoord] = 0;
-		outCoCg[pxCoord] = 0;
-#		ifdef GI_SPECULAR
-		outGISpecular[pxCoord] = 0;
-#		endif
-#	endif
 		return;
 	}
 #endif
 
 	float viewspaceZ = READ_DEPTH(srcWorkingDepth, pxCoord);
-
-#ifdef CENTER_FULL_PASS
-	float2 normalSample = FULLRES_LOAD(srcNormalRoughness, pxCoord, uv * frameScale, samplerLinearClamp).xy;
-#else
-	float2 normalSample = FULLRES_LOAD(srcNormal, pxCoord, uv * OUT_FRAME_SCALE, samplerLinearClamp);
-#endif
-	float3 viewspaceNormal = GBuffer::DecodeNormal(normalSample);
-
 #if defined(SSGI_REPROJECTION) && !defined(CENTER_FULL_PASS)
-	half2 encodedWorldNormal = GBuffer::EncodeNormal(ViewToWorldVector(viewspaceNormal, FrameBuffer::CameraViewInverse[eyeIndex]));
-	outPrevGeo[pxCoord] = half3(viewspaceZ, encodedWorldNormal);
+	// Rejection only consumes depth. Retain the packed R11 depth channel and
+	// initialized spare channels, including pixels rejected below.
+	outPrevGeo[pxCoord] = half3(viewspaceZ, 0, 0);
 #endif
 
 #ifdef STEREO_EYE0_ONLY
@@ -518,6 +506,7 @@ void CalculateGI(
 
 	bool needGI = viewspaceZ > FP_Z && viewspaceZ < DepthFadeRange.y && vrCullFade > 0.0;
 	if (needGI) {
+		const float3 viewspaceNormal = GBuffer::DecodeNormal(LoadCurrentNormal(pxCoord, uv));
 		CalculateGI(
 			pxCoord, uv, viewspaceZ, viewspaceNormal,
 			currAo, currY, currCoCg, currGIAOSpecular);

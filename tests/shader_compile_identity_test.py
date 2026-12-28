@@ -278,10 +278,11 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             flags = defaults.copy()
             flags[:len(values)] = [value == "true" for value in values]
             recipes.append((filename, macros, flags))
-        self.assertGreater(len(recipes), 20)
+        self.assertTrue(recipes, "No native SSGI shader descriptors were extracted")
         for runtime in ("SE", "VR"):
             inventory = {(task["source"], standalone.serialize_defines(task["defines"]))
                          for task in standalone.release_requests(runtime, {"ScreenSpaceGI": True})}
+            runtime_inventory = set()
             for resolution, temporal, adaptive, gi in product((None, "HALF_RES", "QUARTER_RES"), (False, True), (False, True), (False, True)):
                 for filename, macros, flags in recipes:
                     if runtime == "SE" and ("FRAMEBUFFER", "") in macros:
@@ -294,7 +295,12 @@ class ShaderCompileIdentityTests(unittest.TestCase):
                         if enabled and flag:
                             defines.append((macro, ""))
                     expected = ("ScreenSpaceGI/" + filename, standalone.serialize_defines(defines))
+                    runtime_inventory.add(expected)
                     self.assertIn(expected, inventory, (runtime, resolution, temporal, adaptive, gi))
+            # Coverage in both directions also rejects obsolete center-GI and
+            # center-stereo recipes, rather than only testing cache misses.
+            self.assertEqual({request for request in inventory if request[0].startswith("ScreenSpaceGI/")},
+                             runtime_inventory)
             for ao_only, interior in product((False, True), (False, True)):
                 macros = [("SSGI", ""), ("COMPUTESHADER", ""), ("WINPC", ""), ("DX11", "")]
                 if runtime == "VR":

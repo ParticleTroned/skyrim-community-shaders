@@ -193,7 +193,7 @@ public:
 		bool EnableTemporalDenoiser = REL::Module::IsVR() ? false : true;
 		bool EnableBlur = REL::Module::IsVR() ? false : true;
 		float DepthDisocclusion = .1f;
-		float NormalDisocclusion = .1f;
+		float NormalDisocclusion = .1f;  // Legacy preset key; temporal rejection uses depth.
 		uint MaxAccumFrames = 16;
 		float BlurRadius = 2.f;
 		float DistanceNormalisation = 2.f;

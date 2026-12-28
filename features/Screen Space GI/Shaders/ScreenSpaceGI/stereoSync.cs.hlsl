@@ -51,13 +51,7 @@ float4 SampleCrossDepths(float2 centerUV, float2 step, float2 texScale, uint eye
 {
 	const float2 outFrameDim = OUT_FRAME_DIM;
 
-#ifdef CENTER_DISPATCH
-	if (any(dtid >= uint2((uint)CenterDispatchSizeX, (uint)CenterDispatchSizeY)))
-		return;
-	uint2 px = dtid + uint2((uint)CenterDispatchOffsetX, (uint)CenterDispatchOffsetY);
-#else
 	uint2 px = dtid;
-#endif
 
 	if (any(px >= uint2(outFrameDim)))
 		return;

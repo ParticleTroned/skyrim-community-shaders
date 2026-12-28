@@ -67,6 +67,19 @@ namespace UpscalingDetail
 		return params;
 	}
 
+	inline float2 ResolveFoveatedMaskCenterOffset(const FoveatedMaskProfileParams& params, float visibleScale,
+		uint32_t eyeIndex, bool isVR)
+	{
+		const bool rightEye = eyeIndex != 0;
+		float2 offset{ rightEye ? params.rightOffsetX : params.leftOffsetX,
+			rightEye ? params.rightOffsetY : params.leftOffsetY };
+		offset.x = FoveatedCommon::ResolveMaskOffsetX(offset.x, visibleScale,
+			params.centerHorizontalScale, rightEye, isVR);
+		offset.x = std::clamp(offset.x, FoveatedCommon::kMaskOffsetMin, FoveatedCommon::kMaskOffsetMax);
+		offset.y = std::clamp(offset.y, FoveatedCommon::kMaskOffsetMin, FoveatedCommon::kMaskOffsetMax);
+		return offset;
+	}
+
 	float FoveatedMaskTileMinDistance(uint32_t minX, uint32_t minY, uint32_t maxX, uint32_t maxY, uint32_t width, uint32_t height, float centerScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY);
 
 	float FoveatedMaskTileMaxDistance(uint32_t minX, uint32_t minY, uint32_t maxX, uint32_t maxY, uint32_t width, uint32_t height, float centerScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY);

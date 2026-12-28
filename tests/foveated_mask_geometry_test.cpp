@@ -34,7 +34,6 @@ struct Upscaling
 		FoveatedMaskCalibration::SetupConfirmation foveatedMaskSetup;
 	} settings;
 
-	float2 GetDefaultFoveatedMaskCenterOffset(uint32_t eyeIndex) const;
 	float2 GetResolvedFoveatedMaskCenterOffset(uint32_t eyeIndex, bool usePeripheryTAAProfile = false) const;
 	std::array<float2, 2> GetResolvedFoveatedMaskCenterOffsets(bool usePeripheryTAAProfile = false) const;
 	struct ActiveProfile

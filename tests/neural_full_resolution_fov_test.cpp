@@ -97,7 +97,7 @@ struct Upscaling
 	UpscaleMethod method = UpscaleMethod::kDLSS;
 	UpscaleMethod GetRuntimeUpscaleMethod() const { return method; }
 	UpscaleMethod GetUpscaleMethod() const { return method; }
-	bool IsActiveUpscalingFoveatedProfileAvailable() const { return available; }
+	bool IsActiveUpscalingFoveatedProfileAvailable(UpscaleMethod) const { return available; }
 	bool IsPeripheryTAAEnabled(UpscaleMethod) const { return available && settings.periphery_taa_enable; }
 	auto GetResolvedFoveatedMaskCenterOffsets(bool) const { return fovOffsets; }
 	ActiveUpscalingFoveatedProfile GetActiveUpscalingFoveatedProfile() const;

@@ -23,7 +23,7 @@ extract("void Upscaling::DrawPeripheryTAAControl(" "void Upscaling::DrawFoveated
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/FoveationHost.cpp" source)
 extract("\tfloat ClampFoveatedCenterScale(" "\tfloat ClampPeripheryTAACenterBlendFeather(" clamps)
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/Detail/Foveation.h" source)
-extract("\tstruct FoveatedMaskProfileParams" "\tfloat FoveatedMaskTileMinDistance(" profile)
+extract("\tstruct FoveatedMaskProfileParams" "\tinline float2 ResolveFoveatedMaskCenterOffset(" profile)
 string(CONCAT controls "constexpr float kFoveatedMaskOffsetAdjustMin = FoveatedMaskCalibration::kMinimumOffset;\n"
     "constexpr float kFoveatedMaskOffsetAdjustMax = FoveatedMaskCalibration::kMaximumOffset;\n${clamps}\n${profile}\n${warning}\n}\n${availability}\n${periphery}")
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp" source)

@@ -89,7 +89,7 @@ namespace
 	FoveatedShadowState ResolveFoveatedShadowState(const ScreenSpaceShadows::BendSettings& a_settings, bool a_stereoEnabled)
 	{
 		FoveatedShadowState state{};
-		if (!globals::game::isVR)
+		if (!globals::game::isVR || a_settings.EnableFoveated == 0 || a_stereoEnabled)
 			return state;
 
 		const auto& upscaling = globals::features::upscaling;
@@ -107,7 +107,7 @@ namespace
 		state.available = FoveatedCommon::IsActiveCoverage(state.centerScale);
 		// Stereo filters and reprojection need receivers beyond either eye's mask.
 		// Keep source and output coverage complete across stereo shader fallbacks.
-		state.active = state.available && a_settings.EnableFoveated != 0 && !a_stereoEnabled;
+		state.active = state.available;
 		return state;
 	}
 

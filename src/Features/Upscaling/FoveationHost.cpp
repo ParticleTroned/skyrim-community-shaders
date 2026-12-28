@@ -344,8 +344,13 @@ bool Upscaling::UseActiveFoveatedPeripheryTAAProfile() const
 
 bool Upscaling::IsActiveUpscalingFoveatedProfileAvailable() const
 {
+	return IsActiveUpscalingFoveatedProfileAvailable(GetRuntimeUpscaleMethod());
+}
+
+bool Upscaling::IsActiveUpscalingFoveatedProfileAvailable(UpscaleMethod upscaleMethod) const
+{
 	const bool usePeripheryTAAProfile = settings.periphery_taa_enable && !Upscaling::IsNeuralRenderingEnabled(settings);
-	return IsFoveatedMaskConfigured(settings, GetRuntimeUpscaleMethod(), usePeripheryTAAProfile);
+	return IsFoveatedMaskConfigured(settings, upscaleMethod, usePeripheryTAAProfile);
 }
 
 bool Upscaling::IsNeuralRenderingFovConfigurationAvailable() const
@@ -375,7 +380,7 @@ Upscaling::ActiveUpscalingFoveatedProfile Upscaling::GetActiveUpscalingFoveatedP
 {
 	ActiveUpscalingFoveatedProfile profile{};
 	const auto upscaleMethod = GetRuntimeUpscaleMethod();
-	profile.available = IsActiveUpscalingFoveatedProfileAvailable();
+	profile.available = IsActiveUpscalingFoveatedProfileAvailable(upscaleMethod);
 	if (!profile.available)
 		return profile;
 
@@ -397,52 +402,21 @@ Upscaling::ActiveUpscalingFoveatedProfile Upscaling::GetActiveUpscalingFoveatedP
 	return profile;
 }
 
-float Upscaling::GetActiveFoveatedSharedVisibleScale() const
-{
-	return GetActiveUpscalingFoveatedProfile().sharedVisibleScale;
-}
-
-float Upscaling::GetActiveFoveatedCenterHorizontalScale() const
-{
-	if (!globals::game::isVR)
-		return 1.0f;
-
-	return GetActiveUpscalingFoveatedProfile().centerHorizontalScale;
-}
-
-float2 Upscaling::GetDefaultFoveatedMaskCenterOffset(uint32_t eyeIndex) const
-{
-	(void)eyeIndex;
-	return { 0.0f, 0.0f };
-}
-
 float2 Upscaling::GetResolvedFoveatedMaskCenterOffset(uint32_t eyeIndex, bool usePeripheryTAAProfile) const
 {
-	float2 resolved = GetDefaultFoveatedMaskCenterOffset(eyeIndex);
-	const bool isLeftEye = eyeIndex == 0;
 	const auto params = GetFoveatedMaskProfileParams(settings, usePeripheryTAAProfile);
-	const float userAdjustX = isLeftEye ? params.leftOffsetX : params.rightOffsetX;
-	const float userAdjustY = isLeftEye ? params.leftOffsetY : params.rightOffsetY;
-	resolved.x += ClampFoveatedMaskOffsetAdjustment(userAdjustX);
-	resolved.y += ClampFoveatedMaskOffsetAdjustment(userAdjustY);
-
 	const bool legacyCenter = usePeripheryTAAProfile && FoveatedMaskCalibration::UsesIndependentLegacyTaaProfile(settings);
-	resolved.x = FoveatedCommon::ResolveMaskOffsetX(resolved.x, legacyCenter ? params.centerScale : ClampFoveatedCenterScale(settings.foveatedCenterArea), params.centerHorizontalScale,
-		!isLeftEye, globals::game::isVR);
-
-	resolved.x = std::clamp(resolved.x, kFoveatedMaskOffsetResolvedMin, kFoveatedMaskOffsetResolvedMax);
-	resolved.y = std::clamp(resolved.y, kFoveatedMaskOffsetResolvedMin, kFoveatedMaskOffsetResolvedMax);
-	return resolved;
+	const float visibleScale = legacyCenter ? params.centerScale : ClampFoveatedCenterScale(settings.foveatedCenterArea);
+	return ResolveFoveatedMaskCenterOffset(params, visibleScale, eyeIndex, globals::game::isVR);
 }
 
 std::array<float2, 2> Upscaling::GetResolvedFoveatedMaskCenterOffsets(bool usePeripheryTAAProfile) const
 {
-	return { GetResolvedFoveatedMaskCenterOffset(0, usePeripheryTAAProfile), GetResolvedFoveatedMaskCenterOffset(1, usePeripheryTAAProfile) };
-}
-
-std::array<float2, 2> Upscaling::GetActiveResolvedFoveatedMaskCenterOffsets() const
-{
-	return GetActiveUpscalingFoveatedProfile().centerOffsets;
+	const auto params = GetFoveatedMaskProfileParams(settings, usePeripheryTAAProfile);
+	const bool legacyCenter = usePeripheryTAAProfile && FoveatedMaskCalibration::UsesIndependentLegacyTaaProfile(settings);
+	const float visibleScale = legacyCenter ? params.centerScale : ClampFoveatedCenterScale(settings.foveatedCenterArea);
+	return { ResolveFoveatedMaskCenterOffset(params, visibleScale, 0, globals::game::isVR),
+		ResolveFoveatedMaskCenterOffset(params, visibleScale, 1, globals::game::isVR) };
 }
 
 bool Upscaling::GetRuntimeFoveatedRegionDimensions(uint32_t& a_inputWidthPerEye, uint32_t& a_inputHeight, uint32_t& a_outputWidthPerEye, uint32_t& a_outputHeight) const

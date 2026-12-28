@@ -24,6 +24,7 @@
 //--------------------------------------------------------------
 
 #include "Common/FoveatedMask.hlsli"
+#include "Common/FoveatedReceiverSupport.hlsli"
 #include "ScreenSpaceShadows/ShadowRayOwnership.hlsli"
 
 // The main shadow generation function is WriteScreenSpaceShadow(), it will read a depth texture, and write to a shadow texture
@@ -157,9 +158,33 @@ struct DispatchParameters
 //	(int)	inGroupThreadId:	Compute shader group thread id register (SV_GroupThreadID)
 void WriteScreenSpaceShadow(struct DispatchParameters inParameters, int3 inGroupID, int inGroupThreadID);
 
-// Gets the start pixel coordinates for the pixels in the wavefront
-// Also returns the delta to get to the next pixel after WAVE_COUNT pixels along the ray
-static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGroupID, uint inGroupThreadID, out SSS_COORD2 outDeltaXY, out SSS_COORD2 outPixelXY, out SSS_COORD outPixelDistance, out bool outMajorAxisX, out int2 outOwnedTexel, out bool outOwnsTexel)
+/** @brief Conservatively retains groups with any possible receiver inside the fitted eye mask. */
+static bool FoveatedGroupHasReceivers(DispatchParameters inParameters, int2 ray, SSS_COORD2 lightFraction,
+	bool majorAxisX, SSS_COORD majorDistance)
+{
+	if (!isfinite(majorDistance) || majorDistance <= (WAVE_SIZE - 1))
+		return true;
+
+	int2 minimum, maximum;
+	BendShadow::OwnedTexelBounds(ray, lightFraction, majorAxisX, majorDistance, WAVE_SIZE - 1, minimum, maximum);
+	int2 lightOrigin = (int2)floor(inParameters.LightCoordinate.xy);
+	int2 eyeSize = (int2)round(1.0 / inParameters.InvDepthTextureSize);
+	// Retain a texel around the ownership endpoints before clipping to this eye.
+	const int2 roundingPadding = int2(1, 1);
+	minimum = max(minimum + lightOrigin - roundingPadding, int2(0, 0));
+	maximum = min(maximum + lightOrigin + roundingPadding, eyeSize - 1);
+	if (any(minimum > maximum))
+		return false;
+
+	float2 minimumUV = saturate((float2(minimum) + 0.5) * inParameters.InvDepthTextureSize);
+	float2 maximumUV = saturate((float2(maximum) + 0.5) * inParameters.InvDepthTextureSize);
+	return !FoveatedOutsideProtectedSupport(minimumUV, maximumUV, inParameters.FoveatedCenterScale,
+		inParameters.FoveatedCenterFeather, inParameters.FoveatedCenterHorizontalScale,
+		inParameters.FoveatedCenterOffset, float2(0, 0));
+}
+
+// Gets wavefront sampling and ownership coordinates; false rejects the complete group.
+static bool ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGroupID, uint inGroupThreadID, out SSS_COORD2 outDeltaXY, out SSS_COORD2 outPixelXY, out SSS_COORD outPixelDistance, out bool outMajorAxisX, out int2 outOwnedTexel, out bool outOwnsTexel)
 {
 	int2 xy = inGroupID.yz * WAVE_SIZE + inParameters.WaveOffset.xy;
 
@@ -189,6 +214,22 @@ static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	SSS_COORD ma_light_frac = x_axis_major ? light_xy_fraction.x : light_xy_fraction.y;
 	ma_light_frac = major_axis > 0 ? -ma_light_frac : ma_light_frac;
 
+#if defined(VR)
+	// This decision uses only group-uniform geometry, before any shared samples are needed.
+	[branch] if (inParameters.FoveatedEnabled) {
+		if (!FoveatedGroupHasReceivers(inParameters, xy, light_xy_fraction,
+				x_axis_major, major_axis_start + ma_light_frac)) {
+			outDeltaXY = 0;
+			outPixelXY = 0;
+			outPixelDistance = 0;
+			outMajorAxisX = false;
+			outOwnedTexel = 0;
+			outOwnsTexel = false;
+			return false;
+		}
+	}
+#endif
+
 	// back in to screen direction
 	SSS_COORD2 start_xy = xy_f + light_xy;
 
@@ -213,6 +254,7 @@ static void ComputeWavefrontExtents(DispatchParameters inParameters, int3 inGrou
 	outPixelDistance = pixel_distance;
 	outDeltaXY = xy_delta;
 	outMajorAxisX = x_axis_major;
+	return true;
 }
 
 /** @brief Samples an eye-local texel without exposing another eye or inactive depth. */
@@ -259,7 +301,8 @@ void WriteScreenSpaceShadow(DispatchParameters inParameters, int3 inGroupID, int
 
 	int2 owned_texel;
 	bool owns_texel;
-	ComputeWavefrontExtents(inParameters, (int3)inGroupID, inGroupThreadID.x, xy_delta, pixel_xy, pixel_distance, x_axis_major, owned_texel, owns_texel);
+	if (!ComputeWavefrontExtents(inParameters, (int3)inGroupID, inGroupThreadID.x, xy_delta, pixel_xy, pixel_distance, x_axis_major, owned_texel, owns_texel))
+		return;
 
 	// Read in the depth values
 	half first_sample_depth = inParameters.FarDepthValue;

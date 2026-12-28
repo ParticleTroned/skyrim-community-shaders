@@ -17,6 +17,30 @@
 
 namespace BendShadow
 {
+	static const int kOwnedTexelCandidateRadius = 1;
+
+	int NearestOwnedMinor(int rayMinor, float minorLightFraction, float threadStep, float majorDistance)
+	{
+		return rayMinor + (int)floor((minorLightFraction - rayMinor) * threadStep / majorDistance + 0.5);
+	}
+
+	/** @brief Bounds every ownership candidate in a ray's group, including unowned candidates. */
+	void OwnedTexelBounds(int2 ray, float2 lightFraction, bool majorAxisX, float majorDistance,
+		int lastThreadStep, out int2 minimum, out int2 maximum)
+	{
+		int rayMinor = majorAxisX ? ray.y : ray.x;
+		int rayMajor = majorAxisX ? ray.x : ray.y;
+		float minorLightFraction = majorAxisX ? lightFraction.y : lightFraction.x;
+		// Rows and nearest minor candidates are monotone in the thread step.
+		int lastMinor = NearestOwnedMinor(rayMinor, minorLightFraction, (float)lastThreadStep, majorDistance);
+		int lastRow = rayMajor - sign(rayMajor) * lastThreadStep;
+		int2 rows = int2(min(rayMajor, lastRow), max(rayMajor, lastRow));
+		int2 minors = int2(min(rayMinor, lastMinor) - kOwnedTexelCandidateRadius,
+			max(rayMinor, lastMinor) + kOwnedTexelCandidateRadius);
+		minimum = majorAxisX ? int2(rows.x, minors.x) : int2(minors.x, rows.x);
+		maximum = majorAxisX ? int2(rows.y, minors.y) : int2(minors.y, rows.y);
+	}
+
 	/** @brief Selects the texel owned by this ray, relative to floor(light position).
 	 * Pixel and major-axis distances must be positive, as produced by the dispatch rings. */
 	bool FindOwnedTexel(int2 ray, float2 lightFraction, bool majorAxisX, float threadStep,
@@ -27,11 +51,11 @@ namespace BendShadow
 		int row = rayMajor - sign(rayMajor) * (int)threadStep;
 		float minorLightFraction = majorAxisX ? lightFraction.y : lightFraction.x;
 		float convergence = threadStep / pixelDistance;
-		int nearest = rayMinor + (int)floor((minorLightFraction - rayMinor) * threadStep / majorDistance + 0.5);
+		int nearest = NearestOwnedMinor(rayMinor, minorLightFraction, threadStep, majorDistance);
 
 		ownedOffset = 0;
 		bool ownsTexel = false;
-		[unroll] for (int candidate = -1; candidate <= 1; candidate++)
+		[unroll] for (int candidate = -kOwnedTexelCandidateRadius; candidate <= kOwnedTexelCandidateRadius; candidate++)
 		{
 			int minor = nearest + candidate;
 			int owner = minor + (int)floor((minor - minorLightFraction) * convergence + 0.5);

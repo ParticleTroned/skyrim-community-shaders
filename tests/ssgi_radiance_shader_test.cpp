@@ -12,6 +12,7 @@
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace
@@ -73,6 +74,36 @@ RWStructuredBuffer<float4> Result : register(u6);
 		Require(hasDepth == gi, "Raw scene depth must be compiled out of AO-only shaders");
 		if (gi)
 			Require(desc.BindPoint == 10 && desc.Type == D3D_SIT_TEXTURE, "GI raw depth must occupy t10");
+	}
+
+	void CheckCompositeBindings(bool vr, bool aoOnly, bool specular)
+	{
+		std::vector<D3D_SHADER_MACRO> defines{ { "CSHADER", "1" }, { "SSGI", "1" }, { "DYNAMIC_CUBEMAPS", "1" } };
+		if (vr)
+			defines.push_back({ "VR", "1" });
+		if (aoOnly)
+			defines.push_back({ "SSGI_AO_ONLY", "1" });
+		if (specular)
+			defines.push_back({ "SSGI_SPECULAR", "1" });
+		defines.push_back({ nullptr, nullptr });
+		auto includes = PackageIncludes::AllFeatures(".");
+		ComPtr<ID3DBlob> code, errors;
+		const auto result = D3DCompileFromFile(L"package/Shaders/DeferredCompositeCS.hlsl", defines.data(), &includes, "main", "cs_5_0",
+			D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_WARNINGS_ARE_ERRORS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+		if (errors)
+			std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+		Check(result);
+		ComPtr<ID3D11ShaderReflection> reflection;
+		Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(&reflection)));
+		for (const auto& entry : { std::pair{ "SsgiAoTexture", 10u }, std::pair{ "SsgiYTexture", 11u },
+				 std::pair{ "SsgiCoCgTexture", 12u }, std::pair{ "SsgiSpecularTexture", 13u } }) {
+			D3D11_SHADER_INPUT_BIND_DESC binding{};
+			const bool present = SUCCEEDED(reflection->GetResourceBindingDescByName(entry.first, &binding));
+			const bool required = entry.second == 10 || (!aoOnly && (entry.second != 13 || specular));
+			Require(present == required, "Composite GI bindings must follow the resource profile while retaining AO");
+			if (present)
+				Require(binding.BindPoint == entry.second && binding.Type == D3D_SIT_TEXTURE, "Composite resource slot differs from its CPU binding");
+		}
 	}
 
 	struct Fixture
@@ -209,6 +240,10 @@ int main()
 	try {
 		Fixture fixture;
 		unsigned checked = 0;
+		for (bool vr : { false, true })
+			for (bool aoOnly : { false, true })
+				for (bool specular : { false, true })
+					CheckCompositeBindings(vr, aoOnly, specular);
 		for (UINT scale : { 1u, 2u, 4u })
 			for (bool vr : { false, true })
 				for (bool reverse : { false, true }) {
@@ -239,7 +274,7 @@ int main()
 							}
 					}
 				}
-		std::cout << "Passed " << checked << " radiance cases and 24 production permutations\n";
+		std::cout << "Passed " << checked << " radiance cases, 24 radiance and 8 composite permutations\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

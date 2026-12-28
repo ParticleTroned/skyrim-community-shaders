@@ -5,7 +5,8 @@ extract_between("${source}" "#ifdef DEVBENCH_BRIDGE_ENABLED\nstd::uint64_t Light
 extract_between("${source}" "\tlightCountDiagnostics.Collect(" "\n\t{\n\t\tCS_PROFILE_CPU_SCOPE(\"LightLimitFix::UploadLightsCPU\")" "light_count_collection.h")
 file(READ "${PROJECT_ROOT}/src/Api/FeatureDevBenchBridge.cpp" bridge)
 extract_between("${bridge}" "\tjson ControlLightDiagnostics(" "\n\tjson BuildResult(" "light_count_api.h")
-extract_between("${bridge}" "\tjson BuildResult(" "\n\t\tif (args.contains(\"alphaPassIntegrity\")" "light_count_dispatch_start.h")
+extract_between("${bridge}" "\tjson BuildResult(" "\n\t\tif (" "light_count_dispatch_start.h")
+extract_between("${bridge}" "\t\tif (args.contains(\"lightDiagnostics\")" "\n\t\tif (" "light_count_dispatch_validation.h")
 extract_between("${bridge}" "\t\tif (action == \"light_diagnostics\") {" "\n\t\tif (args.contains(\"lightAttach\")" "light_count_dispatch_action.h")
 foreach(required IN ITEMS
     "AddLightDiagnosticsSchema(spec);"

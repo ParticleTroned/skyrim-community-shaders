@@ -72,6 +72,16 @@ namespace RE
 	{};
 }
 
+namespace globals
+{
+	struct StartupState
+	{
+		bool complete = false;
+		bool IsStartupMenuInitializationComplete() const { return complete; }
+	} startupState;
+	auto* state = &startupState;
+}
+
 namespace globals::game
 {
 	inline RE::INISettingCollection* iniSettingCollection = nullptr;
@@ -249,6 +259,9 @@ namespace
 		cubemaps.DataLoaded();
 		Check(silhouette.data.b && detail.data.b, "First startup must enable reflection defaults");
 		silhouette.data.b = false;
+		cubemaps.OnSettingsSaved();
+		Check(!std::filesystem::exists(iniPath), "Startup must not persist temporary reflection values");
+		globals::state->complete = true;
 		cubemaps.OnSettingsSaved();
 		Check(std::filesystem::is_regular_file(iniPath), "Save must create the missing directory and INI");
 		silhouette.data.b = true;

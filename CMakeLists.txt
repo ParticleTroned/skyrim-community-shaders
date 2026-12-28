@@ -2624,9 +2624,10 @@ if(BUILD_CONTROLLER_TESTS)
         tests/vr_loading_state_test.cpp
     )
     target_sources(
-        vr_loading_state_test PRIVATE
-        tests/vr_loading_state_peer.cpp
-        src/Features/Upscaling/VRLoadingState.cpp
+        vr_loading_state_test
+        PRIVATE
+            tests/vr_loading_state_peer.cpp
+            src/Features/Upscaling/VRLoadingState.cpp
     )
     set_tests_properties(VRLoadingState PROPERTIES TIMEOUT 15)
     add_controller_test(
@@ -5603,8 +5604,9 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_sources(
         vr_presentation_recovery_test
-        PRIVATE ${_vr_presentation_recovery_test_headers}
-        src/Features/Upscaling/VRLoadingState.cpp
+        PRIVATE
+            ${_vr_presentation_recovery_test_headers}
+            src/Features/Upscaling/VRLoadingState.cpp
     )
     target_include_directories(
         vr_presentation_recovery_test
@@ -5779,8 +5781,9 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_sources(
         upscaling_transition_test
-        PRIVATE ${_upscaling_transition_test_headers}
-        src/Features/Upscaling/VRLoadingState.cpp
+        PRIVATE
+            ${_upscaling_transition_test_headers}
+            src/Features/Upscaling/VRLoadingState.cpp
     )
     target_include_directories(
         upscaling_transition_test
@@ -6722,6 +6725,7 @@ if(BUILD_CONTROLLER_TESTS)
         "${_light_count_dir}/light_count_collection.h"
         "${_light_count_dir}/light_count_api.h"
         "${_light_count_dir}/light_count_dispatch_start.h"
+        "${_light_count_dir}/light_count_dispatch_validation.h"
         "${_light_count_dir}/light_count_dispatch_action.h"
     )
     add_custom_command(

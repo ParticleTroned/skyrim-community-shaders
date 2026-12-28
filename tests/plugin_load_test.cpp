@@ -19,6 +19,8 @@ namespace
 		int loggerInitializations = 0;
 		int loggerReplacements = 0;
 		int resultsInitializations = 0;
+		int hostInitializations = 0;
+		int memoryInitializations = 0;
 		int initCalls = 0;
 		int loadCalls = 0;
 		int poolAttempts = 0;
@@ -79,6 +81,20 @@ namespace logger
 namespace BuildProvenance
 {
 	void LogRuntimeIdentity() { fixture.log.emplace_back("Build ID: startup-test-identity"); }
+}
+
+namespace Util::Hardware
+{
+	void InitializeHost() { ++fixture.hostInitializations; }
+}
+
+namespace StartupMemoryWarning
+{
+	void Initialize()
+	{
+		Check(fixture.hostInitializations == 1, "Memory checks require initialized host capabilities");
+		++fixture.memoryInitializations;
+	}
 }
 
 namespace Util
@@ -176,6 +192,7 @@ void TestLoad(bool interfacePresent, bool poolSucceeds, bool loadResult)
 	fixture.loadResult = loadResult;
 	Check(SKSEPlugin_Load(&SKSE::loadInterface) == loadResult, "Plugin load failure must propagate");
 	Check(fixture.initCalls == 1 && fixture.loadCalls == 1, "Startup must initialize and load once");
+	Check(fixture.hostInitializations == 1 && fixture.memoryInitializations == 1, "Startup must initialize host and memory checks once");
 	Check(fixture.resultsInitializations == 1, "Performance history must initialize for every startup outcome");
 	Check(fixture.loggerInitializations == 1 && fixture.loggerReplacements == 0, "CommonLib must preserve CSX's logger");
 	const std::vector<std::string> expectedLog{

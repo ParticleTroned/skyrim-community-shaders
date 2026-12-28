@@ -144,6 +144,7 @@ json OnMain(Task task)
 }
 // clang-format off
 #include "light_count_dispatch_start.h"
+#include "light_count_dispatch_validation.h"
 #include "light_count_dispatch_action.h"
     return Foundation().MakeError(args, "unsupported_action", "Unknown action");
 }

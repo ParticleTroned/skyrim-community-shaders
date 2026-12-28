@@ -8,6 +8,7 @@
 #include <functional>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -18,6 +19,7 @@ using json = nlohmann::json;
 struct Feature
 {
 	virtual ~Feature() = default;
+	std::string conflictMessage;
 #include "terrain_tessellation_performance_base_under_test.h"
 };
 

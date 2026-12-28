@@ -1,3 +1,4 @@
+#include "Diagnostics/CullingDetail.h"
 #include "Features/VRDepthCullingSubmissionPolicy.h"
 #include "Features/VRDepthCullingTemporal.h"
 #include "Features/VRDepthCullingVisibilityHistory.h"
@@ -173,6 +174,8 @@ namespace globals
 	}
 }
 
+#define CS_GPU_PASS(name) static_cast<void>(name)
+
 namespace VRDepthCullingTemporal
 {
 	namespace
@@ -183,6 +186,14 @@ namespace VRDepthCullingTemporal
 			static inline std::int32_t lastResult = S_OK;
 		};
 		using SubmissionPolicy::Reason;
+		unsigned capturedSubmissions = 0;
+		void RecordNativeCulling(void*, CSX::ProfilerRecording::CullingDetail::NativeStage stage, bool = true,
+			const SubmissionPolicy::Submission& = {}) noexcept
+		{
+			Require(CSX::ProfilerRecording::CullingDetail::Enabled(), "An inactive capture must not record a culling stage");
+			if (stage == CSX::ProfilerRecording::CullingDetail::NativeStage::Submitted)
+				++capturedSubmissions;
+		}
 		SubmissionPolicy::Handoff g_handoff;
 		SubmissionPolicy::ReadbackProjection g_pendingReadbackProjection;
 		VRDepthCullingTemporalPolicy::NativeVisibilityHistory g_visibilityHistory;
@@ -401,12 +412,16 @@ namespace
 			"Unobserved native copy was accepted as fresh visibility evidence");
 	}
 
-	void TestReverseZRouting()
+	void TestReverseZRouting(bool capture)
 	{
 		for (const auto mode : { Mode::Legacy, Mode::Balanced }) {
 			Reset(mode);
 			auto shader = Shader();
+			capturedSubmissions = 0;
+			CSX::ProfilerRecording::CullingDetail::SetEnabled(capture);
 			DepthCullingRender::thunk(&shader, 37);
+			CSX::ProfilerRecording::CullingDetail::SetEnabled(false);
+			Require(capturedSubmissions == unsigned(capture), "Capture must record exactly one submitted batch when enabled");
 			Require(nativeRenders == 1 && globals::features::reverseZ.boundsRenders == 1 &&
 						lastRenderShader == &shader && lastRenderParam == 37 && !globals::features::reverseZ.renderingBounds,
 				"Reverse-Z wrapper changed the native bounds callback or its arguments");
@@ -542,7 +557,8 @@ int main()
 	TestPreparationBoundaries(true);
 	TestVisibilityLifecycle();
 	TestReadbackOwnership();
-	TestReverseZRouting();
+	TestReverseZRouting(false);
+	TestReverseZRouting(true);
 	TestRegistrationAndUnrelatedEvents();
 	std::puts("Passed map-close, readback ownership, culling epoch, history and depth-routing integration cases");
 }

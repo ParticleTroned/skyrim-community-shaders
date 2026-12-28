@@ -1,3 +1,7 @@
+#define NOMINMAX
+#include "Diagnostics/EngineUpdateSampler.h"
+#include "Diagnostics/ThreadCpuSnapshotRuntime.h"
+
 #include <array>
 #include <atomic>
 #include <barrier>
@@ -203,6 +207,15 @@ namespace REL
 	template <class Signature>
 	using Relocation = std::function<Signature>;
 }
+namespace globals
+{
+	struct FrameState
+	{
+		std::atomic_uint32_t frameCountAtomic{ 1 };
+	} frameState;
+	auto* state = &frameState;
+}
+
 namespace globals::features
 {
 	struct Upscaling

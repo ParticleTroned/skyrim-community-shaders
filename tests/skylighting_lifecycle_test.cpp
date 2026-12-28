@@ -25,7 +25,7 @@ using UINT = unsigned int;
 using uint = unsigned int;
 namespace RE
 {
-	class NiCamera;
+	struct NiCamera;
 }
 namespace logger
 {

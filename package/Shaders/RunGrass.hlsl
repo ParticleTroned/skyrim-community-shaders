@@ -576,7 +576,19 @@ cbuffer AlphaTestRefCB : register(b11)
 #	endif
 
 #	if defined(LIGHT_LIMIT_FIX)
+#		define LLF_PREPARED_POINT_LIGHT_COLOUR
 #		include "LightLimitFix/LightLimitFix.hlsli"
+
+bool UsePreparedGrassPointLightColour()
+{
+#		if defined(TRUE_PBR)
+	// Grass's legacy color function is included before its PBR material define.
+	return false;
+#		else
+	const bool inReflection = (Permutation::ExtraShaderDescriptor & Permutation::ExtraFlags::InReflection) != 0;
+	return LightLimitFix::UsePreparedPointLightColour(inReflection);
+#		endif
+}
 #	endif
 
 #	if defined(ISL) && defined(LIGHT_LIMIT_FIX)
@@ -774,6 +786,7 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 #		if defined(LIGHT_LIMIT_FIX)
 	uint clusterIndex = 0;
 	uint lightCount = 0;
+	const bool usePreparedColour = UsePreparedGrassPointLightColour();
 
 	if (GRASS_DETAILED(LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))) {
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
@@ -800,8 +813,7 @@ PS_OUTPUT RenderBasicGrass(PS_INPUT input, bool frontFace)
 				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
 #			endif
 
-				const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
-				float3 lightColor = Color::PointLight(light.color.xyz, isPointLightLinear, light.lightFlags) * intensityMultiplier * light.fade;
+				float3 lightColor = LightLimitFix::GetPointLightColour(light, clusteredLightIndex, usePreparedColour) * intensityMultiplier * light.fade;
 
 				float lightShadow = 1.0;
 
@@ -1127,6 +1139,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 #			if defined(LIGHT_LIMIT_FIX)
 	uint clusterIndex = 0;
 	uint lightCount = 0;
+	const bool usePreparedColour = UsePreparedGrassPointLightColour();
 
 	if (GRASS_DETAILED(LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))) {
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
@@ -1153,8 +1166,7 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 				float intensityMultiplier = 1 - intensityFactor * intensityFactor;
 #				endif
 
-				const bool isPointLightLinear = light.lightFlags & LightLimitFix::LightFlags::Linear;
-				float3 lightColor = Color::PointLight(light.color.xyz, isPointLightLinear, light.lightFlags) * intensityMultiplier * light.fade;
+				float3 lightColor = LightLimitFix::GetPointLightColour(light, clusteredLightIndex, usePreparedColour) * intensityMultiplier * light.fade;
 				float lightShadow = 1.0;
 
 				float shadowComponent = 1.0;

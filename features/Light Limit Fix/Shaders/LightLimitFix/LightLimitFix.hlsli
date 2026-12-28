@@ -18,7 +18,7 @@ namespace LightLimitFix
 		Light StrictLights[15];
 	};
 
-#if defined(LIGHTING)
+#if defined(LIGHTING) || defined(LLF_PREPARED_POINT_LIGHT_COLOUR)
 #	include "LightLimitFix/PreparedPointLightColour.hlsli"
 #endif
 	StructuredBuffer<Light> lights : register(t35);
@@ -63,8 +63,10 @@ namespace LightLimitFix
 		return IsSaturated(value.x) && IsSaturated(value.y);
 	}
 
-	bool IsContactShadowCandidate(uint lightIndex, uint contactShadowOffset, uint contactShadowCount)
+	bool IsContactShadowCandidate(uint lightIndex, uint contactShadowOffset, uint contactShadowCount, uint2 contactShadowFilter)
 	{
+		[branch] if (!ContactShadowFilterMayContain(lightIndex, contactShadowFilter))
+			return false;
 		contactShadowCount = min(contactShadowCount, MAX_CONTACT_SHADOW_LIGHTS);
 
 		[unroll] for (uint i = 0; i < MAX_CONTACT_SHADOW_LIGHTS; ++i)
@@ -79,10 +81,11 @@ namespace LightLimitFix
 		return false;
 	}
 
-	bool GetContactShadowClusterRange(uint clusterIndex, out uint contactShadowOffset, out uint contactShadowCount)
+	bool GetContactShadowClusterRange(uint clusterIndex, out uint contactShadowOffset, out uint contactShadowCount, out uint2 contactShadowFilter)
 	{
 		contactShadowOffset = 0;
 		contactShadowCount = 0;
+		contactShadowFilter = 0;
 
 		const uint3 clusterSize = SharedData::lightLimitFixSettings.ClusterSize.xyz;
 		const uint clusterCount = clusterSize.x * clusterSize.y * clusterSize.z;
@@ -106,6 +109,7 @@ namespace LightLimitFix
 
 		contactShadowOffset = offset;
 		contactShadowCount = count;
+		contactShadowFilter = uint2(cachedLights.contactShadowFilter[0], cachedLights.contactShadowFilter[1]);
 		return true;
 	}
 
@@ -138,6 +142,11 @@ namespace LightLimitFix
 		return isParticle ? 512.0 : 1024.0;
 	}
 
+	bool IsContactShadowReceiverInRange(float viewDepth, bool isParticle)
+	{
+		return !(abs(viewDepth) >= GetContactShadowFadeDistance(isParticle));
+	}
+
 	float2 GetContactShadowScreenDim()
 	{
 		float2 screenDim = SharedData::BufferDim.xy;
@@ -165,7 +174,7 @@ namespace LightLimitFix
 	{
 		const float fadeDistance = GetContactShadowFadeDistance(isParticle);
 		const float viewDistance = abs(viewPosition.z);
-		if (viewDistance >= fadeDistance)
+		if (!IsContactShadowReceiverInRange(viewPosition.z, isParticle))
 			return 1.0;
 
 		float3 lightPositionVS = FrameBuffer::WorldToView(lightPositionWS, true, eyeIndex);

@@ -20,7 +20,9 @@ namespace SharedData
 @CONTACT_LIMIT@
 @CONTACT_GRID@
 static LightGrid contactShadowGrid[2];
+static uint contactShadowList[16];
 @CONTACT_RANGE@
+@CONTACT_DISTANCE@
 namespace Skylighting
 {
 	bool IsEnabled() { return SharedData::skylightingSettings.Enabled != 0; }
@@ -81,9 +83,42 @@ RWTexture2D<float4> Results : register(u0);
 	contactShadowGrid[0] = (LightGrid)0;
 	contactShadowGrid[0].offset = offsets[condition];
 	contactShadowGrid[0].lightCount = counts[condition];
+	contactShadowGrid[0].contactShadowFilter[0] = 4;
+	contactShadowGrid[0].contactShadowFilter[1] = 8;
 	contactShadowGrid[1] = (LightGrid)0;
 	uint offset = 123, count = 123;
-	bool valid = GetContactShadowClusterRange(condition == 6 ? 2 : 0, offset, count);
+	uint2 filter = uint2(123, 456);
+	bool valid = GetContactShadowClusterRange(condition == 6 ? 2 : 0, offset, count, filter);
 	// Callers can consume the output range without retaining the success flag.
-	Results[id.xy] = float4(valid, offset, count, 0);
+	Results[id.xy] = float4(valid, offset, count, filter.x | filter.y);
+}
+
+[numthreads(64, 1, 1)] void ContactMembership(uint3 id : SV_DispatchThreadID)
+{
+	const uint candidates[] = { 0, 31, 32, 63, 64, 127, 255, 1023 };
+	const uint queries[] = { 0, 31, 32, 63, 64, 127, 255, 1023, 1, 33, 65, 95, 96, 128, 191, 0xFFFFFFFFu };
+	uint scenario = id.x / 16;
+	uint count = scenario % 9;
+	uint2 filter = 0;
+	for (uint i = 0; i < count; ++i) {
+		contactShadowList[i] = candidates[i];
+		filter |= ContactShadowCandidateBit(candidates[i]);
+	}
+	bool unavailable = scenario >= 9 && scenario < 18;
+	if (unavailable)
+		filter = 0;
+	uint query = queries[id.x % 16];
+	Results[id.xy] = float4(IsContactShadowCandidate(query, 0, count, filter),
+		ContactShadowFilterMayContain(query, filter), count, unavailable);
+}
+
+[numthreads(64, 1, 1)] void ContactDistance(uint3 id : SV_DispatchThreadID)
+{
+	const float depths[] = { 0, 511.999, 512, 512.001, 1023.999, 1024, 1024.001, 2048 };
+	float depth = depths[id.x % 8] * ((id.x & 8) ? -1.0 : 1.0);
+	float scale = (id.x & 16) ? 0.25 : 1.0;
+	float scaledDepth = depth * scale;
+	Results[id.xy] = float4(IsContactShadowReceiverInRange(depth, false),
+		IsContactShadowReceiverInRange(depth, true), IsContactShadowReceiverInRange(scaledDepth, false),
+		IsContactShadowReceiverInRange(scaledDepth, true));
 }

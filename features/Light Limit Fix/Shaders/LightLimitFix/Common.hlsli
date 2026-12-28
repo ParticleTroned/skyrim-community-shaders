@@ -57,8 +57,20 @@ struct LightGrid
 {
 	uint offset;
 	uint lightCount;
-	uint pad0[2];
+	uint contactShadowFilter[2];
 };
+
+uint2 ContactShadowCandidateBit(uint lightIndex)
+{
+	uint bit = 1u << (lightIndex & 31u);
+	return (lightIndex & 32u) != 0 ? uint2(0, bit) : uint2(bit, 0);
+}
+
+bool ContactShadowFilterMayContain(uint lightIndex, uint2 filter)
+{
+	// Zero denotes an unavailable filter; collisions retain the exact ID scan.
+	return !any(filter) || any(filter & ContactShadowCandidateBit(lightIndex));
+}
 
 namespace ContactShadowParams
 {

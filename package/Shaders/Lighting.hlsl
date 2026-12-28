@@ -4473,11 +4473,13 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 	const bool contactShadowsEnabled = SharedData::lightLimitFixSettings.ContactShadowFlags != 0;
 	uint contactShadowOffset = 0;
 	uint contactShadowCount = 0;
+	uint2 contactShadowFilter = 0;
 	bool hasContactShadowRange = false;
 	float contactShadowNoise = 0.0;
 	bool hasContactShadowNoise = false;
 	float2 contactShadowScreenDim = 0.0;
 	float3 contactShadowViewPosition = viewPosition;
+	const float contactShadowViewDepth = viewPosition.z * contactShadowViewScale;
 #			endif
 	[branch] if (inWorld && LightLimitFix::GetClusterIndex(screenUV, viewPosition.z, clusterIndex))
 	{
@@ -4536,25 +4538,6 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		float3 normalizedLightDirection = lightDirection / lightDist;
 		float lightAngle = dot(worldNormal.xyz, normalizedLightDirection.xyz);
-#			if defined(DEFERRED)
-		const bool isParticleLight = (light.lightFlags & LightLimitFix::LightFlags::Particle) != 0;
-		const bool canUseContactShadow = contactShadowsEnabled && vrAuxDetailEnabled &&
-		                                 lightAngle > 0.0 && shadowComponent != 0.0 && intensityMultiplier > 1e-5 &&
-		                                 LightLimitFix::CanUseContactShadows(light, isParticleLight);
-		bool isContactShadowCandidate = false;
-		[branch] if (canUseContactShadow)
-		{
-			if (isClusteredLight) {
-				if (!hasContactShadowRange) {
-					LightLimitFix::GetContactShadowClusterRange(clusterIndex, contactShadowOffset, contactShadowCount);
-					hasContactShadowRange = true;
-				}
-				isContactShadowCandidate = contactShadowCount > 0 && LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount);
-			} else {
-				isContactShadowCandidate = !isParticleLight && lightIndex < LightLimitFix::GetStrictContactShadowBudget();
-			}
-		}
-#			endif
 
 		float3 refractedLightDirection = normalizedLightDirection;
 #			if defined(TRUE_PBR) && !defined(LANDSCAPE) && !defined(LODLANDSCAPE)
@@ -4613,6 +4596,24 @@ PS_OUTPUT main(PS_INPUT input, bool frontFace : SV_IsFrontFace)
 
 		float contactShadow = 1.0;
 #			if defined(DEFERRED)
+		const bool isParticleLight = (light.lightFlags & LightLimitFix::LightFlags::Particle) != 0;
+		const bool canUseContactShadow = contactShadowsEnabled && vrAuxDetailEnabled && parallaxShadow != 0.0 &&
+		                                 LightLimitFix::IsContactShadowReceiverInRange(contactShadowViewDepth, isParticleLight) &&
+		                                 lightAngle > 0.0 && shadowComponent != 0.0 && intensityMultiplier > 1e-5 &&
+		                                 LightLimitFix::CanUseContactShadows(light, isParticleLight);
+		bool isContactShadowCandidate = false;
+		[branch] if (canUseContactShadow)
+		{
+			if (isClusteredLight) {
+				if (!hasContactShadowRange) {
+					LightLimitFix::GetContactShadowClusterRange(clusterIndex, contactShadowOffset, contactShadowCount, contactShadowFilter);
+					hasContactShadowRange = true;
+				}
+				isContactShadowCandidate = contactShadowCount > 0 && LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount, contactShadowFilter);
+			} else {
+				isContactShadowCandidate = !isParticleLight && lightIndex < LightLimitFix::GetStrictContactShadowBudget();
+			}
+		}
 		[branch] if (isContactShadowCandidate)
 		{
 			if (!hasContactShadowNoise) {

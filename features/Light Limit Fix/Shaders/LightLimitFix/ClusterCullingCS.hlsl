@@ -252,16 +252,18 @@ void InsertContactShadowCandidate(
 	lightGrid[clusterIndex] = output;
 
 	uint contactShadowOffset = 0;
+	uint2 contactShadowFilter = 0;
 	if (contactShadowLightCount > 0) {
 		InterlockedAdd(contactShadowIndexCounter[0], contactShadowLightCount, contactShadowOffset);
 
 		for (uint k = 0; k < contactShadowLightCount; k++) {
 			contactShadowIndexList[contactShadowOffset + k] = contactShadowLightIndices[k];
+			contactShadowFilter |= ContactShadowCandidateBit(contactShadowLightIndices[k]);
 		}
 	}
 
 	LightGrid contactShadowOutput = {
-		contactShadowOffset, contactShadowLightCount, 0, 0
+		contactShadowOffset, contactShadowLightCount, contactShadowFilter.x, contactShadowFilter.y
 	};
 
 	contactShadowGrid[clusterIndex] = contactShadowOutput;

@@ -118,7 +118,7 @@ public:
 	{
 		uint offset;
 		uint lightCount;
-		uint pad0[2];
+		uint contactShadowFilter[2];
 	};
 	STATIC_ASSERT_ALIGNAS_16(LightGrid);
 

@@ -249,7 +249,7 @@ namespace
 			culling->SetVariable("ContactShadowFlagsPacked", particles ? 2u : 1u);
 			culling->SetVariable("ContactShadowParamsPacked", (8u << 16) | (4u << 8));
 			const UINT poison[4]{ ~0u, ~0u, ~0u, ~0u };
-			for (unsigned count : { 0u, 1u, capacity }) {
+			for (unsigned count : { 0u, 1u, 32u, 64u, 256u, capacity }) {
 				context->ClearUnorderedAccessViewUint(grid.uav.Get(), poison);
 				context->ClearUnorderedAccessViewUint(contactGrid.uav.Get(), poison);
 				Prepare(count, true, 17, 17, 5, foveatedContacts);
@@ -274,6 +274,13 @@ namespace
 					std::sort(selected.begin(), selected.end());
 					for (unsigned i = 0; i < expectedClusterContact; ++i)
 						Require(selected[i] == expectedVisible - expectedClusterContact + i, "Strongest contact light selection differs");
+					std::array<unsigned, 2> filter{};
+					for (const auto candidate : selected)
+						filter[(candidate % 64) / 32] |= 1u << (candidate % 32);
+					Require(contact[cluster * 4 + 2] == filter[0] && contact[cluster * 4 + 3] == filter[1],
+						"Contact filter omitted a final candidate or retained an evicted candidate");
+					Require(visible[cluster * 4 + 2] == 0 && visible[cluster * 4 + 3] == 0,
+						"Ordinary lighting grid acquired contact metadata");
 				}
 				Require(Read(counter)[0] == expectedAllocation, "Cluster contact allocation count differs");
 				for (unsigned i = clusterCapacity * 4; i < visible.size(); ++i)

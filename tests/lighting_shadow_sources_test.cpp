@@ -152,8 +152,8 @@ int main()
 		constexpr std::array<Material, 7> materials{ { { "dynamic", nullptr }, { "soft", "SOFT_LIGHTING", true }, { "rim", "RIM_LIGHTING", true },
 			{ "back", "BACK_LIGHTING", true }, { "skin-sss", "SOFT_LIGHTING", true },
 			{ "landscape", "LANDSCAPE", false, true }, { "lod", "LODOBJECTS", false, true } } };
-		constexpr std::array<Pixel, 9> ranges{ { { 0, 0, 0, 0 }, { 1, 8, 3, 0 }, { 0, 0, 0, 0 },
-			{ 0, 0, 0, 0 }, { 1, 0, 8, 0 }, { 1, 15, 1, 0 },
+		constexpr std::array<Pixel, 9> ranges{ { { 0, 0, 0, 0 }, { 1, 8, 3, 12 }, { 0, 0, 0, 0 },
+			{ 0, 0, 0, 0 }, { 1, 0, 8, 12 }, { 1, 15, 1, 12 },
 			{ 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 } } };
 		for (bool vr : { false, true }) {
 			auto shader = fixture.Compile(vr, true, false, false, materials[0], "ContactRanges");
@@ -161,6 +161,36 @@ int main()
 			for (UINT condition = 0; condition < kCases; ++condition)
 				if (pixels[condition] != ranges[condition % ranges.size()])
 					throw std::runtime_error("Contact-shadow range did not fail closed: case=" + std::to_string(condition % ranges.size()));
+		}
+		for (bool vr : { false, true }) {
+			auto shader = fixture.Compile(vr, true, false, false, materials[0], "ContactMembership");
+			const auto membership = fixture.Draw(shader.Get(), 0);
+			constexpr std::array<unsigned, 8> candidates{ 0, 31, 32, 63, 64, 127, 255, 1023 };
+			constexpr std::array<unsigned, 16> queries{ 0, 31, 32, 63, 64, 127, 255, 1023, 1, 33, 65, 95, 96, 128, 191, ~0u };
+			unsigned rejected = 0, collisions = 0;
+			for (UINT condition = 0; condition < kCases; ++condition) {
+				const unsigned scenario = condition / static_cast<unsigned>(queries.size()), count = scenario % 9;
+				const bool unavailable = scenario >= 9 && scenario < 18;
+				const unsigned query = queries[condition % queries.size()];
+				const bool expected = std::find(candidates.begin(), candidates.begin() + count, query) != candidates.begin() + count;
+				const auto& actual = membership[condition];
+				if (actual[0] != float(expected) || actual[2] != float(count) || actual[3] != float(unavailable) ||
+					((unavailable || expected) && actual[1] != 1.0f))
+					throw std::runtime_error("Contact candidate filter changed exact membership or unavailable fallback");
+				rejected += actual[1] == 0.0f;
+				collisions += !unavailable && count > 0 && !expected && actual[1] == 1.0f;
+			}
+			if (!rejected || !collisions)
+				throw std::runtime_error("Contact candidate fixtures missed rejection or collision cases");
+			shader = fixture.Compile(vr, true, false, false, materials[0], "ContactDistance");
+			const auto distances = fixture.Draw(shader.Get(), 0);
+			constexpr std::array<float, 8> depths{ 0, 511.999f, 512, 512.001f, 1023.999f, 1024, 1024.001f, 2048 };
+			for (UINT condition = 0; condition < kCases; ++condition) {
+				const float depth = depths[condition % depths.size()], scale = condition & 16 ? .25f : 1.0f;
+				const Pixel expected{ float(depth < 1024), float(depth < 512), float(depth * scale < 1024), float(depth * scale < 512) };
+				if (distances[condition] != expected)
+					throw std::runtime_error("Contact receiver distance changed its boundary or scaled view contract");
+			}
 		}
 		for (bool vr : { false, true })
 			for (bool deferred : { false, true })

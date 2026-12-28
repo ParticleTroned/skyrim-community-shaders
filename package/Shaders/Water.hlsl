@@ -1485,9 +1485,12 @@ PS_OUTPUT main(PS_INPUT input)
 	// main-view depth buffer, and the packed flags already honor point/particle
 	// and interiors-only settings.
 	const bool contactShadowsEnabled =
-		SharedData::lightLimitFixSettings.ContactShadowFlags != 0 && inWorld && !inReflection;
+		SharedData::lightLimitFixSettings.ContactShadowFlags != 0 && inWorld && !inReflection &&
+		LightLimitFix::IsContactShadowReceiverInRange(viewPosition.z,
+			(SharedData::lightLimitFixSettings.ContactShadowFlags & LightLimitFix::ContactShadowFlags::Point) == 0);
 	uint contactShadowOffset = 0;
 	uint contactShadowCount = 0;
+	uint2 contactShadowFilter = 0;
 	float contactShadowNoise = 0.0;
 	bool hasContactShadowNoise = false;
 	float2 contactShadowScreenDim = 0.0;
@@ -1509,7 +1512,7 @@ PS_OUTPUT main(PS_INPUT input)
 		lightCount = LightLimitFix::lightGrid[clusterIndex].lightCount;
 		uint lightOffset = LightLimitFix::lightGrid[clusterIndex].offset;
 		[branch] if (contactShadowsEnabled && contactShadowDetailEnabled)
-			LightLimitFix::GetContactShadowClusterRange(clusterIndex, contactShadowOffset, contactShadowCount);
+			LightLimitFix::GetContactShadowClusterRange(clusterIndex, contactShadowOffset, contactShadowCount, contactShadowFilter);
 		[loop] for (uint i = 0; i < lightCount; i++)
 		{
 			uint clusteredLightIndex = LightLimitFix::lightList[lightOffset + i];
@@ -1548,6 +1551,7 @@ PS_OUTPUT main(PS_INPUT input)
 				contactShadowsEnabled &&
 				contactShadowDetailEnabled &&
 				contactShadowCount > 0 &&
+				LightLimitFix::IsContactShadowReceiverInRange(viewPosition.z, isParticleLight) &&
 				intensityMultiplier > 1e-5 &&
 				LightLimitFix::CanUseContactShadows(light, isParticleLight))
 			{
@@ -1555,7 +1559,7 @@ PS_OUTPUT main(PS_INPUT input)
 				const float3 lightMagnitude = abs(lightColor);
 				[branch] if (max(lightMagnitude.x, max(lightMagnitude.y, lightMagnitude.z)) > 1e-4)
 				{
-					[branch] if (LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount))
+					[branch] if (LightLimitFix::IsContactShadowCandidate(clusteredLightIndex, contactShadowOffset, contactShadowCount, contactShadowFilter))
 					{
 						if (!hasContactShadowNoise) {
 							contactShadowNoise = Random::InterleavedGradientNoise(

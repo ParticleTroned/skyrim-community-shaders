@@ -293,12 +293,19 @@ int main(int argc, char** argv)
 				}
 				for (bool vertex : { false, true }) {
 					for (bool alpha : { false, true }) {
-						auto shader = Compile(vertex, vr, true, true, false, alpha, true, optimized);
-						++compiled;
-						if (vertex)
-							CheckGeometry(shader.Get(), vr);
-						else
-							CheckMaterial(shader.Get());
+						for (bool pbr : { false, true }) {
+							auto shader = Compile(vertex, vr, true, pbr, false, alpha, true, optimized);
+							++compiled;
+							if (vertex)
+								CheckGeometry(shader.Get(), vr);
+							else if (pbr) {
+								CheckMaterial(shader.Get());
+								D3D11_SHADER_INPUT_BIND_DESC prepared{};
+								Require(FAILED(shader->GetResourceBindingDescByName("LightLimitFix::preparedPointLightColours", &prepared)),
+									"PBR grass admitted ordinary prepared colors");
+							} else
+								CheckBinding(shader.Get(), "LightLimitFix::preparedPointLightColours", 41);
+						}
 					}
 				}
 			}

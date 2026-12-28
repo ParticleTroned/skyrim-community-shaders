@@ -110,7 +110,7 @@ extract_between("${_upscaling}"
 )
 extract_between("${_upscaling}"
     "const bool useLatchedMenuPolicy ="
-    "\n\tconst bool submitStageFoveatedPeripheryTAAPathActive ="
+    "\n\tconst bool submitStage"
     "vr_menu_foveation_under_test.h"
 )
 file(READ "${PROJECT_ROOT}/src/Features/Upscaling/VRCompositor.cpp" _upscaling)

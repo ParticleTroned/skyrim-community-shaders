@@ -112,6 +112,12 @@ cbuffer PerTechnique : register(b0)
 		}
 	}
 
+	[branch] if (!noShadow)
+	{
+		DensityRW[dispatchID.xyz] = 0.0;
+		return;
+	}
+
 	float3 noiseUv = 0.0125 * (InverseDensityScale * (positionWS.xyz + WindInput[eyeIndex]));
 	float noise = NoiseTex.SampleLevel(NoiseSampler, noiseUv, 0);
 	float densityFactor = noise * (1 - 0.75 * smoothstep(0, 1, saturate(2 * positionWS.z / 300)));

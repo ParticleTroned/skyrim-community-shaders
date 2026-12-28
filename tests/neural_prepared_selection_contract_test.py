@@ -50,6 +50,25 @@ class PreparedSelectionContract(unittest.TestCase):
         self.assertIn("ScopeExit(", spatial)
         self.assertIn('MarkSubmitStageDeviceLostIfDeviceRemoved("foveated spatial composite")', spatial)
 
+    def test_spatial_underlay_hole_preserves_visible_and_final_ldr_support(self):
+        source = read("src/Features/Upscaling/FoveatedVendorDispatch.cpp")
+        start = source.index("const bool omitCenterUnderlay =")
+        gate = source[start:source.index("unbindPeripheryBindings();", start)]
+        for guard in ("!params.visualizeMask", "preparedCenter", "hasCenterUnderlayHole",
+                      "!UsesFullImageFoveatedBlend()",
+                      "GetNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi",
+                      "GetLatchedNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi",
+                      "preparedCenter->desc.Width == centerRect.outputWidth",
+                      "preparedCenter->desc.Height == centerRect.outputHeight"):
+            self.assertIn(guard, gate)
+        self.assertIn("DispatchFoveatedExteriorBands(params, outputColorUAV, underlayHole, eyePlan.output)", gate)
+        self.assertIn("dispatchPeripheryBand(0, 0, params.outputWidthPerEye, params.outputHeight)", gate)
+        bands = source[source.index("bool Upscaling::DispatchFoveatedExteriorBands("):
+                       source.index("void Upscaling::ConfigureFoveatedPeripherySourceRegion(")]
+        self.assertIn("Bands::Build(params.outputWidthPerEye, params.outputHeight, hole)", bands)
+        self.assertIn("FoveatedRegionPlan::ExpandRect(protectedOuter, padding", bands)
+        self.assertIn("params.discardExterior ? 1u : 0u", bands)
+
     def test_each_neural_override_participates_in_change_detection(self):
         import re
 

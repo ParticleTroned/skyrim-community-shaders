@@ -168,7 +168,8 @@ namespace
 			cb.SetVariable("ExteriorGroupEnds", bands.groupEnds);
 			for (const uint32_t padding : { FoveatedExterior::kOutputSupportPadding,
 					 FoveatedExterior::kOutputSupportPadding + FoveatedExterior::kSharpeningInputPadding }) {
-				const auto support = FoveatedRegionPlan::ExpandRect(hole,
+				const auto protectedOuter = FoveatedRegionPlan::ExpandRect(hole, 19u, kWidth, kHeight);
+				const auto support = FoveatedRegionPlan::ExpandRect(protectedOuter,
 					FoveatedExterior::RectangularSupportPadding(kWidth, kHeight, padding), kWidth, kHeight);
 				cb.SetVariable("ExteriorSupport", std::array<uint32_t, 4>{ support.minX, support.minY, support.maxX, support.maxY });
 				for (const bool discard : { false, true }) {

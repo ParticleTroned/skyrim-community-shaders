@@ -4887,6 +4887,18 @@ if(BUILD_CONTROLLER_TESTS)
             ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}"
     )
     add_test(
+        NAME PeripheryTAADepthBorrow
+        COMMAND
+            ${_settings_test_launcher} "${Python3_EXECUTABLE}"
+            "${PROJECT_SOURCE_DIR}/tests/periphery_taa_depth_borrow_test.py"
+    )
+    set_tests_properties(
+        PeripheryTAADepthBorrow
+        PROPERTIES
+            LABELS "ControllerTests"
+            ENVIRONMENT "CXX=${CMAKE_CXX_COMPILER}"
+    )
+    add_test(
         NAME FeatureVersionRegistry
         COMMAND
             "${Python3_EXECUTABLE}"

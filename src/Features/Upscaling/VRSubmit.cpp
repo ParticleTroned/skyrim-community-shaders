@@ -1891,12 +1891,8 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		IsFoveatedVendorDispatchEnabled(upscaleMethod) &&
 		!foveatedTransitionBypass &&
 		!foveatedFailureBackoffActive;
-	const bool submitStageFoveatedPeripheryTAAPathActive =
-		foveatedRequested &&
-		IsPeripheryTAAPathActive(upscaleMethod);
-	const bool submitStageNeedsRawDepthInput =
-		upscaleMethod == UpscaleMethod::kDLSS ||
-		submitStageFoveatedPeripheryTAAPathActive;
+	// Periphery TAA borrows FSR's typed encode; only DLSS needs the separate depth role.
+	const bool submitStageNeedsRawDepthInput = upscaleMethod == UpscaleMethod::kDLSS;
 
 	const uint32_t requiredPreparedEyeMask =
 		peerInputFreshnessProven ? 0x3u : (1u << eyeIndex);

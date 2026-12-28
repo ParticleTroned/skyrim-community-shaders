@@ -1766,11 +1766,16 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 	}
 
 	PeripheryTAA::Views historyViews{};
+	const Texture2D* peripheryDepth = nullptr;
 	if (params.usePeripheryTAA) {
+		// FSR's typed encode preserves device depth, so TAA can read its producer directly.
+		peripheryDepth = a_upscaleMethod == UpscaleMethod::kFSR ?
+		                     vrIntermediateLinearDepth[eyeIndex].get() :
+		                     vrIntermediateDepth[eyeIndex].get();
 		peripheryHistory.BeginEyeWrite(eyeIndex);
 		historyViews = peripheryHistory.Borrow(eyeIndex, params.peripheryTAAHistoryReadIndex, params.peripheryTAAHistoryWriteIndex);
 		if (!vrIntermediateColorIn[eyeIndex] || !vrIntermediateColorIn[eyeIndex]->srv ||
-			!vrIntermediateDepth[eyeIndex] || !vrIntermediateDepth[eyeIndex]->srv ||
+			!IsVRDepthEncodeTargetValid(peripheryDepth, params.inputWidthPerEye, params.inputHeight) ||
 			!vrIntermediateMotionVectors[eyeIndex] || !vrIntermediateMotionVectors[eyeIndex]->srv ||
 			!vrIntermediateReactiveMask[eyeIndex] || !vrIntermediateReactiveMask[eyeIndex]->srv ||
 			!vrIntermediateTransparencyMask[eyeIndex] || !vrIntermediateTransparencyMask[eyeIndex]->srv ||
@@ -1993,7 +1998,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 	auto dispatchPeripheryTAA = [&](ID3D11ShaderResourceView* tileListSRV, uint32_t tileCount, uint32_t outputOffsetX, uint32_t outputOffsetY, uint32_t dispatchWidth, uint32_t dispatchHeight) -> bool {
 		return DispatchPeripheryTAAPass(
 			vrIntermediateColorIn[eyeIndex]->srv.get(),
-			vrIntermediateDepth[eyeIndex]->srv.get(),
+			peripheryDepth->srv.get(),
 			vrIntermediateMotionVectors[eyeIndex]->srv.get(),
 			vrIntermediateReactiveMask[eyeIndex]->srv.get(),
 			vrIntermediateTransparencyMask[eyeIndex]->srv.get(),
@@ -2329,7 +2334,7 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorUpscaling(UpscaleMeth
 	// Keep copyAuxiliaryInputs=false here: Encode Upscaling Textures has already
 	// written the per-eye motion/reactive/transparency resources used by
 	// Periphery TAA, and this pass must not overwrite them.
-	const bool copyDepthInput = !visualizeMask && (a_upscaleMethod == UpscaleMethod::kDLSS || usePeripheryTAA);
+	const bool copyDepthInput = !visualizeMask && a_upscaleMethod == UpscaleMethod::kDLSS;
 	if (!PreparePerEyeInputs(colorTexture, depthTexture, motionVectors, reactiveMask, transparencyMask, false, copyDepthInput, sourceDescriptions))
 		return FidelityFX::UpscaleResult::Failed;
 	if (usePeripheryTAA && !EnsurePeripheryTAAResources(outputWidthPerEye, outputHeight, colorTexture,
@@ -2663,7 +2668,10 @@ FidelityFX::UpscaleResult Upscaling::DispatchSubmitStageFoveatedVendorEye(Upscal
 	}
 
 	if (usePeripheryTAA) {
-		if (!vrIntermediateDepth[eyeIndex] || !vrIntermediateDepth[eyeIndex]->srv ||
+		const auto* peripheryDepth = a_upscaleMethod == UpscaleMethod::kFSR ?
+		                                 vrIntermediateLinearDepth[eyeIndex].get() :
+		                                 vrIntermediateDepth[eyeIndex].get();
+		if (!IsVRDepthEncodeTargetValid(peripheryDepth, inputWidthPerEye, inputHeight) ||
 			!vrIntermediateMotionVectors[eyeIndex] || !vrIntermediateMotionVectors[eyeIndex]->srv ||
 			!vrIntermediateReactiveMask[eyeIndex] || !vrIntermediateReactiveMask[eyeIndex]->srv ||
 			!vrIntermediateTransparencyMask[eyeIndex] || !vrIntermediateTransparencyMask[eyeIndex]->srv) {

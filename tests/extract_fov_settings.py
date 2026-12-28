@@ -62,6 +62,7 @@ def extract(root, output):
     bodies.extend(function(shadows, sig) for sig in [
         "\tFoveatedShadowState ResolveFoveatedShadowState(",
         "\tFoveatedCommon::DispatchBounds BuildFoveatedBounds("])
+    bodies.append(function(shadows, "bool ScreenSpaceShadows::IsFoveationActive() const"))
     bodies.append("void ScreenSpaceGI::UpdateFoveatedBounds() {\n"
                   "const bool isVR = REL::Module::IsVR();\n"
                   "const float centerScale = ResolveFoveatedSharedMaskScale(settings);\n"
@@ -95,11 +96,28 @@ def extract(root, output):
                   "struct { bool AOOutputResolved = false; } data;\n"
                   + assignment(gi, r"data\.AOOutputResolved\s*=[^;]+;")
                   + "return data.AOOutputResolved; }\n")
-    bodies.append("std::array<float, 2> ShadowBufferFeathers(const FoveatedShadowState& foveatedState) {\n"
-                  "struct { float FoveatedData0[4]{}; } data, cbData;\n"
+    bodies.append("float ShadowRaymarchFeather(const FoveatedShadowState& foveatedState) {\n"
+                  "struct { float FoveatedData0[4]{}; } data;\n"
                   + assignment(shadows, r"\bdata\.FoveatedData0\[1\]\s*=[^;]+;")
-                  + assignment(shadows, r"\bcbData\.FoveatedData0\[1\]\s*=[^;]+;")
-                  + "return { data.FoveatedData0[1], cbData.FoveatedData0[1] }; }\n")
+                  + "return data.FoveatedData0[1]; }\n")
+    bodies.append("float ShadowRaymarchMode(const FoveatedShadowState& foveatedState) {\n"
+                  "struct { float FoveatedData0[4]{}; } data;\n"
+                  + assignment(shadows, r"\bdata\.FoveatedData0\[3\]\s*=[^;]+;")
+                  + "return data.FoveatedData0[3]; }\n")
+    bodies.append("FoveatedShadowState ShadowRaymarchCoverage(const ScreenSpaceShadows& shadows) {\n"
+                  "const auto& bendSettings = shadows.bendSettings;\n"
+                  "const bool enableStereoSync = shadows.enableStereoSync;\n"
+                  + assignment(function(shadows, "void ScreenSpaceShadows::DrawShadows()"),
+                               r"const FoveatedShadowState foveatedState\s*=[^;]+;")
+                  + "return foveatedState; }\n")
+    shadow_header = (root / "src/Features/ScreenSpaceShadows.h").read_text(encoding="utf-8-sig")
+    bodies.append(function(shadow_header, "\tstruct alignas(16) StereoSyncCB") + ";")
+    stereo_sync = function(shadows, "void ScreenSpaceShadows::DrawStereoSync()")
+    bodies.append("StereoSyncCB ShadowStereoConstants(float2 resolution) {\n"
+                  + assignment(stereo_sync, r"const uint32_t frameWidth\s*=[^;]+;")
+                  + assignment(stereo_sync, r"const uint32_t frameHeight\s*=[^;]+;")
+                  + between(stereo_sync, "StereoSyncCB cbData{};", "stereoSyncCB->Update(cbData);")
+                  + "return cbData; }\n")
     vr = sources["Features/VR.cpp"]
     start = vr.index('\t\tdrawSection("Screen-Space Effects");')
     end = vr.index('\t\tdrawSection("Shader FOV");', start)

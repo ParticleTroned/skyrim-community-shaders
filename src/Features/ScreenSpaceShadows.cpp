@@ -86,13 +86,15 @@ namespace
 		       tb.blendedDepthTexture->srv.get();
 	}
 
-	FoveatedShadowState ResolveFoveatedShadowState(const ScreenSpaceShadows::BendSettings& a_settings)
+	FoveatedShadowState ResolveFoveatedShadowState(const ScreenSpaceShadows::BendSettings& a_settings, bool a_stereoEnabled)
 	{
 		FoveatedShadowState state{};
 		if (!globals::game::isVR)
 			return state;
 
 		const auto& upscaling = globals::features::upscaling;
+		if (!upscaling.loaded)
+			return state;
 		const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
 		state.available = profile.available;
 		if (!state.available)
@@ -103,7 +105,9 @@ namespace
 		state.centerHorizontalScale = FoveatedCommon::ClampCenterHorizontalScale(profile.centerHorizontalScale);
 		state.centerOffsets = profile.centerOffsets;
 		state.available = FoveatedCommon::IsActiveCoverage(state.centerScale);
-		state.active = state.available && a_settings.EnableFoveated != 0;
+		// Stereo filters and reprojection need receivers beyond either eye's mask.
+		// Keep source and output coverage complete across stereo shader fallbacks.
+		state.active = state.available && a_settings.EnableFoveated != 0 && !a_stereoEnabled;
 		return state;
 	}
 
@@ -248,6 +252,11 @@ bool ScreenSpaceShadows::IsRuntimeEnabled() const
 	return loaded && bendSettings.Enable != 0;
 }
 
+bool ScreenSpaceShadows::IsFoveationActive() const
+{
+	return IsRuntimeEnabled() && ResolveFoveatedShadowState(bendSettings, enableStereoSync).active;
+}
+
 void ScreenSpaceShadows::DrawFoveationSettings()
 {
 	if (!globals::game::isVR) {
@@ -264,8 +273,8 @@ void ScreenSpaceShadows::DrawFoveationSettings()
 			bendSettings.EnableFoveated = foveatedEnabled ? 1u : 0u;
 	}
 	if (auto _tt = Util::HoverTooltipWrapper()) {
-		ImGui::TextUnformatted("Focuses shadow detail in the clearest part of the VR view.");
-		ImGui::TextUnformatted("Can improve performance, but shadows may fade near the edge of your view.");
+		ImGui::TextUnformatted("Uses the fitted visible FOV to limit shadow processing.");
+		ImGui::TextUnformatted("Stereo processing retains full shadow coverage for neighboring and cross-eye samples.");
 		if (!loaded)
 			ImGui::TextUnformatted("Requires Screen Space Shadows.");
 		else if (!featureRuntimeActive)
@@ -278,6 +287,8 @@ void ScreenSpaceShadows::DrawFoveationSettings()
 		MenuUI::AvailabilityNotice("Enable Screen Space Shadows to use its FOV controls.");
 	else if (!foveatedAvailable)
 		MenuUI::AvailabilityNotice("Shadow FOV needs active foveated upscaling. Complete Display > VR > FOV setup.");
+	else if (foveatedEnabled && enableStereoSync)
+		ImGui::TextWrapped("Shadow FOV selected; full shadow coverage retained for stereo processing.");
 	else if (foveatedEnabled)
 		ImGui::TextUnformatted("Shadow FOV active");
 }
@@ -502,7 +513,7 @@ void ScreenSpaceShadows::DrawShadows()
 	if (globals::game::isVR)
 		viewportSize[0] /= 2;
 
-	const FoveatedShadowState foveatedState = ResolveFoveatedShadowState(bendSettings);
+	const FoveatedShadowState foveatedState = ResolveFoveatedShadowState(bendSettings, enableStereoSync);
 
 	// Setup common render state.
 	// SSS always uses 24/32-bit depth, never the R16_UNORM half-precision path.
@@ -726,60 +737,8 @@ void ScreenSpaceShadows::DrawStereoSync()
 	float2 resolution = Util::ConvertToDynamic(globals::state->screenSize);
 	const uint32_t frameWidth = static_cast<uint32_t>(resolution.x);
 	const uint32_t frameHeight = static_cast<uint32_t>(resolution.y);
-	const FoveatedShadowState foveatedState = ResolveFoveatedShadowState(bendSettings);
 	if (frameWidth == 0 || frameHeight == 0)
 		return;
-
-	const bool foveatedStereoSync = foveatedState.active && frameWidth > 1;
-	std::array<FoveatedCommon::DispatchBounds, 2> syncBounds{};
-	if (foveatedStereoSync) {
-		const uint32_t eyeWidth = frameWidth >> 1;
-		syncBounds[0] = BuildFoveatedBounds(foveatedState, 0, 0, eyeWidth, frameHeight);
-		syncBounds[1] = BuildFoveatedBounds(foveatedState, 1, eyeWidth, frameWidth, frameHeight);
-	} else {
-		syncBounds[0].minX = 0;
-		syncBounds[0].minY = 0;
-		syncBounds[0].maxX = static_cast<int>(frameWidth);
-		syncBounds[0].maxY = static_cast<int>(frameHeight);
-	}
-
-	auto ForEachSyncBounds = [&](auto&& a_fn) {
-		a_fn(syncBounds[0], 0u);
-		if (foveatedStereoSync)
-			a_fn(syncBounds[1], 1u);
-	};
-
-	auto CopyStereoSyncSource = [&] {
-		if (!foveatedStereoSync || !stereoSyncCopyTex->uav) {
-			context->CopyResource(stereoSyncCopyTex->resource.get(), screenSpaceShadowsTexture->resource.get());
-			return;
-		}
-
-		const FLOAT white[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-		context->ClearUnorderedAccessViewFloat(stereoSyncCopyTex->uav.get(), white);
-		ForEachSyncBounds([&](const FoveatedCommon::DispatchBounds& bounds, uint32_t) {
-			if (bounds.maxX <= bounds.minX || bounds.maxY <= bounds.minY)
-				return;
-
-			D3D11_BOX srcBox{
-				static_cast<UINT>(bounds.minX),
-				static_cast<UINT>(bounds.minY),
-				0u,
-				static_cast<UINT>(bounds.maxX),
-				static_cast<UINT>(bounds.maxY),
-				1u
-			};
-			context->CopySubresourceRegion(
-				stereoSyncCopyTex->resource.get(),
-				0,
-				srcBox.left,
-				srcBox.top,
-				0,
-				screenSpaceShadowsTexture->resource.get(),
-				0,
-				&srcBox);
-		});
-	};
 
 	// Same 24/32-bit depth path as the raymarch. SrcDepthTexture's HLSL type is
 	// conditional on TERRAIN_BLENDING via the active depth source.
@@ -788,51 +747,30 @@ void ScreenSpaceShadows::DrawStereoSync()
 	ID3D11UnorderedAccessView* uavs[1]{ screenSpaceShadowsTexture->uav.get() };
 
 	{
-		CopyStereoSyncSource();
+		// Neighboring and cross-eye donors require complete source and output coverage.
+		context->CopyResource(stereoSyncCopyTex->resource.get(), screenSpaceShadowsTexture->resource.get());
 
 		Util::BindGlobalConstantBuffersForCS(context);
 		context->CSSetShaderResources(0, 2, srvs);
 		context->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
 		context->CSSetShader(stereoCS, nullptr, 0);
 
-		auto DispatchSyncBounds = [&](const FoveatedCommon::DispatchBounds& bounds, uint32_t eyeIndex) {
-			if (bounds.maxX <= bounds.minX || bounds.maxY <= bounds.minY)
-				return;
+		StereoSyncCB cbData{};
+		cbData.FrameDim[0] = resolution.x;
+		cbData.FrameDim[1] = resolution.y;
+		cbData.RcpFrameDim[0] = 1.0f / resolution.x;
+		cbData.RcpFrameDim[1] = 1.0f / resolution.y;
+		cbData.DispatchExtent[0] = static_cast<float>(frameWidth);
+		cbData.DispatchExtent[1] = static_cast<float>(frameHeight);
+		cbData.FoveatedData0[3] = 0.0f;
 
-			const uint32_t dispatchWidth = static_cast<uint32_t>(bounds.maxX - bounds.minX);
-			const uint32_t dispatchHeight = static_cast<uint32_t>(bounds.maxY - bounds.minY);
-			if (dispatchWidth == 0 || dispatchHeight == 0)
-				return;
+		stereoSyncCB->Update(cbData);
+		auto cbPtr = stereoSyncCB->CB();
+		context->CSSetConstantBuffers(1, 1, &cbPtr);
 
-			StereoSyncCB cbData{};
-			cbData.FrameDim[0] = resolution.x;
-			cbData.FrameDim[1] = resolution.y;
-			cbData.RcpFrameDim[0] = 1.0f / resolution.x;
-			cbData.RcpFrameDim[1] = 1.0f / resolution.y;
-			cbData.DispatchBase[0] = static_cast<float>(bounds.minX);
-			cbData.DispatchBase[1] = static_cast<float>(bounds.minY);
-			cbData.DispatchExtent[0] = static_cast<float>(dispatchWidth);
-			cbData.DispatchExtent[1] = static_cast<float>(dispatchHeight);
-			cbData.FoveatedData0[0] = foveatedState.centerScale;
-			cbData.FoveatedData0[1] = foveatedState.centerFeather;
-			cbData.FoveatedData0[2] = foveatedState.centerHorizontalScale;
-			cbData.FoveatedData0[3] = foveatedState.active ? 1.0f : 0.0f;
-			const auto centerOffset = foveatedState.centerOffsets[std::min<size_t>(eyeIndex, foveatedState.centerOffsets.size() - 1)];
-			cbData.FoveatedCenterOffset[0] = centerOffset.x;
-			cbData.FoveatedCenterOffset[1] = centerOffset.y;
-			cbData.FoveatedCenterOffset[2] = 0.0f;
-			cbData.FoveatedCenterOffset[3] = 0.0f;
-
-			stereoSyncCB->Update(cbData);
-			auto cbPtr = stereoSyncCB->CB();
-			context->CSSetConstantBuffers(1, 1, &cbPtr);
-
-			const uint32_t groupsX = (dispatchWidth + 7u) / 8u;
-			const uint32_t groupsY = (dispatchHeight + 7u) / 8u;
-			context->Dispatch(groupsX, groupsY, 1);
-		};
-
-		ForEachSyncBounds(DispatchSyncBounds);
+		const uint32_t groupsX = (frameWidth + 7u) / 8u;
+		const uint32_t groupsY = (frameHeight + 7u) / 8u;
+		context->Dispatch(groupsX, groupsY, 1);
 	}
 
 	srvs[0] = nullptr;

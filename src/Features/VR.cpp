@@ -2395,7 +2395,8 @@ namespace
 			ImGui::Text("SSR reflections: %s (%s)", statusSSRActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusSSRMode));
 			ImGui::Text("Water parallax detail: %s (%s)", statusWaterParallaxActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusWaterParallaxMode));
 			ImGui::Text("Wetterness dynamic detail: %s (%s)", statusWetternessActive ? "active" : "inactive", FoveatedCommon::GetDetailModeName(statusWetternessMode));
-			ImGui::Text("Screen Space Shadows: %s", statusScreenSpaceShadowsEnabled && foveatedProfileActive ? "active" : "inactive");
+			ImGui::Text("Screen Space Shadows: %s", screenSpaceShadows.IsFoveationActive() ? "active" :
+				statusScreenSpaceShadowsEnabled && foveatedProfileActive && screenSpaceShadows.enableStereoSync ? "full coverage for stereo processing" : "inactive");
 			ImGui::TextWrapped("Screen Space GI: %s", screenSpaceGI.GetFoveationStatus().GetDescription());
 			ImGui::Text("Dynamic cubemap cadence: %s", statusCubemapCadenceActive ? "active" : "inactive");
 			ImGui::Text("Dynamic cubemap visibility throttle: %s", statusCubemapVisibilityActive ? "active" : "inactive");

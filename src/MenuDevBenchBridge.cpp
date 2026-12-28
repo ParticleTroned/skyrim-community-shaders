@@ -673,6 +673,7 @@ namespace
 			{ "ssgiStatus", ssgiFoveationStatus.GetDescription() },
 			{ "screenSpaceShadowsSelected", shadows.bendSettings.EnableFoveated != 0 },
 			{ "screenSpaceShadowsAvailable", maskActive && shadows.IsRuntimeEnabled() },
+			{ "screenSpaceShadowsActive", shadows.IsFoveationActive() },
 		};
 	}
 
@@ -1898,6 +1899,9 @@ namespace MenuDevBenchBridge
 					{ "ssgiActive", { { "type", "boolean" }, { "description", "Shared-mask AO is selected and available; describes routing eligibility, not a successful GPU dispatch receipt." } } },
 					{ "ssgiBlockReason", { { "type", "string" }, { "description", "Compatibility or availability blocker, independent of the stored FOV request; none means available." } } },
 					{ "ssgiStatus", { { "type", "string" }, { "description", "User-facing effective SSGI FOV status and fallback explanation." } } },
+					{ "screenSpaceShadowsSelected", { { "type", "boolean" }, { "description", "Saved shadow FOV request, retained while stereo processing requires full coverage." } } },
+					{ "screenSpaceShadowsAvailable", { { "type", "boolean" }, { "description", "Shadow FOV control availability; the saved request remains editable during stereo processing." } } },
+					{ "screenSpaceShadowsActive", { { "type", "boolean" }, { "description", "Effective shadow FOV eligibility; false while stereo processing requires ordinary full source and output coverage. Not a GPU dispatch receipt." } } },
 				} },
 			};
 			document["outputSchema"]["$defs"]["fovStatus"] = fovStatusSchema;
@@ -1906,7 +1910,9 @@ namespace MenuDevBenchBridge
 			document["description"] = document["description"].get<std::string>() +
 			                          " FOV status preserves ssgiSelected as the shared-mask AO request. ssgiAvailable reports compatibility and runtime availability; ssgiActive also requires that request. "
 			                          "ssgiBlockReason and ssgiStatus explain why regular SSGI is selected to preserve GI, temporal denoising, reduced resolution or stereo processing. "
-			                          "OCU peripheral sampling retains precedence and its native fallback. These fields describe routing eligibility, not GPU completion; GI resource-profile changes retain the restart requirement.";
+			                          "OCU peripheral sampling retains precedence and its native fallback. These fields describe routing eligibility, not GPU completion; GI resource-profile changes retain the restart requirement. "
+			                          "screenSpaceShadowsSelected preserves the FOV request and screenSpaceShadowsAvailable reports control availability. "
+			                          "screenSpaceShadowsActive is false while shadow stereo processing is selected, preserving full source and output coverage for its blur and cross-eye samples.";
 			document["inputSchema"]["properties"]["visuals"]["properties"]["waterHorizonEnabled"]["description"] =
 				"In-game Water Horizon switch. Initial and reset default is off; omission preserves the current value. Requires WaterHorizon to be loaded this session (startup default on); otherwise the entire update is rejected with water_horizon_unavailable. Startup changes require saving and restarting; this switch applies immediately.";
 			const json hazeSchema{ { "type", "number" }, { "minimum", 0.0 }, { "maximum", WaterHorizonRenderer::MaxHazeDegrees },

@@ -1,5 +1,6 @@
 #include "Renderer.h"
 #include "DevelopmentDiagnostics.h"
+#include "DeviceCapabilities.h"
 #include "Diagnostics/RuntimeDetail.h"
 #include "Features/RenderDoc.h"
 #include "Globals.h"
@@ -375,30 +376,6 @@ namespace NeuralRendering
 		{
 			return a_format == DXGI_FORMAT_R16G16_FLOAT ||
 			       a_format == DXGI_FORMAT_R32G32_FLOAT;
-		}
-
-		bool SupportsD3D11Format(
-			ID3D11Device* a_device,
-			DXGI_FORMAT a_format,
-			UINT a_requiredSupport) noexcept
-		{
-			UINT support = 0;
-			return a_device && a_format != DXGI_FORMAT_UNKNOWN &&
-			       SUCCEEDED(a_device->CheckFormatSupport(a_format, &support)) &&
-			       (support & a_requiredSupport) == a_requiredSupport;
-		}
-
-		bool SupportsD3D11SharedFormat(
-			ID3D11Device* a_device,
-			DXGI_FORMAT a_format) noexcept
-		{
-			if (!a_device || a_format == DXGI_FORMAT_UNKNOWN)
-				return false;
-
-			D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{ .InFormat = a_format };
-			return SUCCEEDED(a_device->CheckFeatureSupport(
-					   D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) &&
-			       (support.OutFormatSupport2 & D3D11_FORMAT_SUPPORT2_SHAREABLE) != 0;
 		}
 
 		bool SupportsD3D12Format(
@@ -1086,6 +1063,7 @@ namespace NeuralRendering
 		Color::Pipeline colorPipeline_;
 		ModelResolution modelResolution_;
 		std::array<Slot, Runtime::kFeatureSlotCount> slots_{};
+		DeviceCapabilities deviceCapabilities_;
 		ComPtr<ID3D11Device> device_;
 		ComPtr<ID3D11DeviceContext> context_;
 		ComPtr<ID3D11ComputeShader> copyDepthGuideCS_;
@@ -1386,9 +1364,9 @@ namespace NeuralRendering
 			return fail("the depth guide SRV must expose Texture2D mip zero only");
 		}
 		a_resources.depthViewFormat = depthViewDesc.Format;
+		deviceCapabilities_.SetDevice(a_args.device);
 		if (depthViewDesc.Format == DXGI_FORMAT_UNKNOWN ||
-			!SupportsD3D11Format(
-				a_args.device,
+			!deviceCapabilities_.SupportsFormat(
 				depthViewDesc.Format,
 				D3D11_FORMAT_SUPPORT_TEXTURE2D |
 					D3D11_FORMAT_SUPPORT_SHADER_SAMPLE |
@@ -1396,10 +1374,7 @@ namespace NeuralRendering
 			return fail("the depth guide SRV format is not sampleable");
 		}
 
-		D3D11_FEATURE_DATA_D3D11_OPTIONS5 options5{};
-		if (FAILED(a_args.device->CheckFeatureSupport(
-				D3D11_FEATURE_D3D11_OPTIONS5, &options5, sizeof(options5))) ||
-			options5.SharedResourceTier < D3D11_SHARED_RESOURCE_TIER_1) {
+		if (!deviceCapabilities_.SupportsSharedResources()) {
 			return fail("the D3D11 device does not support shared NT-handle resources");
 		}
 
@@ -1408,28 +1383,28 @@ namespace NeuralRendering
 		                              D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
 		constexpr UINT outputSupport = D3D11_FORMAT_SUPPORT_TEXTURE2D |
 		                               D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW;
-		if (!SupportsD3D11Format(a_args.device, a_resources.color.desc.Format, inputSupport))
+		if (!deviceCapabilities_.SupportsFormat(a_resources.color.desc.Format, inputSupport))
 			return fail("the color format cannot back a shared SRV/UAV texture");
-		if (!SupportsD3D11SharedFormat(a_args.device, a_resources.color.desc.Format))
+		if (!deviceCapabilities_.SupportsSharedFormat(a_resources.color.desc.Format))
 			return fail("the color format is not shareable across D3D11 and D3D12");
-		if (!SupportsD3D11Format(a_args.device, a_resources.motionVectors.desc.Format, inputSupport))
+		if (!deviceCapabilities_.SupportsFormat(a_resources.motionVectors.desc.Format, inputSupport))
 			return fail("the motion-vector format cannot back a shared SRV/UAV texture");
-		if (!SupportsD3D11SharedFormat(a_args.device, a_resources.motionVectors.desc.Format))
+		if (!deviceCapabilities_.SupportsSharedFormat(a_resources.motionVectors.desc.Format))
 			return fail("the motion-vector format is not shareable across D3D11 and D3D12");
-		if (!SupportsD3D11Format(a_args.device, DXGI_FORMAT_R32_FLOAT, inputSupport))
+		if (!deviceCapabilities_.SupportsFormat(DXGI_FORMAT_R32_FLOAT, inputSupport))
 			return fail("R32_FLOAT depth-guide sharing is unsupported");
-		if (!SupportsD3D11SharedFormat(a_args.device, DXGI_FORMAT_R32_FLOAT))
+		if (!deviceCapabilities_.SupportsSharedFormat(DXGI_FORMAT_R32_FLOAT))
 			return fail("R32_FLOAT depth guides are not shareable across D3D11 and D3D12");
-		if (!SupportsD3D11Format(a_args.device, a_resources.output.desc.Format, outputSupport))
+		if (!deviceCapabilities_.SupportsFormat(a_resources.output.desc.Format, outputSupport))
 			return fail("the output format cannot back a shared UAV texture");
-		if (!SupportsD3D11SharedFormat(a_args.device, a_resources.output.desc.Format))
+		if (!deviceCapabilities_.SupportsSharedFormat(a_resources.output.desc.Format))
 			return fail("the output format is not shareable across D3D11 and D3D12");
 		if (hasControlMask &&
-			!SupportsD3D11Format(a_args.device, DXGI_FORMAT_R8_UNORM, inputSupport)) {
+			!deviceCapabilities_.SupportsFormat(DXGI_FORMAT_R8_UNORM, inputSupport)) {
 			return fail("R8_UNORM control masks cannot back a shared SRV/UAV texture");
 		}
 		if (hasControlMask &&
-			!SupportsD3D11SharedFormat(a_args.device, DXGI_FORMAT_R8_UNORM)) {
+			!deviceCapabilities_.SupportsSharedFormat(DXGI_FORMAT_R8_UNORM)) {
 			return fail("R8_UNORM control masks are not shareable across D3D11 and D3D12");
 		}
 
@@ -2051,6 +2026,7 @@ namespace NeuralRendering
 		if (!retainBackend) {
 			// Warm measurements cannot authorize allocations after the provider loses its caches.
 			nativeMemory_ = {};
+			deviceCapabilities_.Reset();
 			device_.Reset();
 			context_.Reset();
 		}

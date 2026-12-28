@@ -133,7 +133,11 @@ set(SKSE_SUPPORT_XBYAK ON CACHE BOOL "Enable CommonLib trampoline support for Xb
 # Upstream bundles omit the pinned fork's runtime and initialization fixes.
 set(COMMONLIB_BUILD_FROM_SOURCE ON)
 
-add_subdirectory(${CommonLibPath} ${CommonLibName} EXCLUDE_FROM_ALL)
+# CommonLib's policy baseline predates CMP0135. Fresh extraction times let archive updates trigger rebuilds.
+block()
+	set(CMAKE_POLICY_DEFAULT_CMP0135 NEW)
+	add_subdirectory(${CommonLibPath} ${CommonLibName} EXCLUDE_FROM_ALL)
+endblock()
 
 find_package(spdlog CONFIG REQUIRED)
 

@@ -77,13 +77,15 @@ namespace
 		};
 		for (const auto& layout : {
 				 Layout{ L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", "FoveatedCenterBlendCB", "BlendFalloff", 96, 76 },
-				 Layout{ L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl", "FoveatedSpatialCompositeCB", "Tuning", 96, 80 },
+				 Layout{ L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl", "FoveatedSpatialCompositeCB", "Tuning", 112, 80 },
 				 Layout{ L"features/Upscaling/Shaders/Upscaling/PeripheryTAACS.hlsl", "PeripheryTAACB", "BlendTuning", 336, 320 } }) {
 			auto code = Compile(layout.path, vr, std::string_view(layout.buffer) == "PeripheryTAACB");
 			ComPtr<ID3D11ShaderReflection> reflection;
 			Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())));
 			ConstantBuffer buffer(device, reflection.Get(), layout.buffer);
 			Require(buffer.bytes.size() == layout.size && buffer.Offset(layout.field) == layout.offset, "Production blend buffer layout mismatch");
+			if (std::string_view(layout.buffer) == "FoveatedSpatialCompositeCB")
+				Require(buffer.Offset("ExteriorPolicy") == 96, "Production spatial exterior support layout mismatch");
 		}
 	}
 

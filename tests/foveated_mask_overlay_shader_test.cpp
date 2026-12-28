@@ -189,6 +189,36 @@ namespace
 		}
 	}
 
+	void CheckProtectedSpatialComposite(Fixture& f, ComputeShader& fused, ConstantBuffer& constants,
+		ID3D11ShaderResourceView* center, const std::vector<Pixel>& baseline, const FoveatedExterior::Mask& mask)
+	{
+		using namespace FoveatedExterior;
+		for (uint32_t padding : { kOutputSupportPadding, kOutputSupportPadding + kSharpeningInputPadding }) {
+			constants.SetVariable("ExteriorPolicy", Pixel{ float(padding) / kWidth, float(padding) / kHeight, 1, 0 });
+			const auto result = f.Draw(fused.shader.Get(), constants, nullptr, center);
+			unsigned protectedPixels = 0, guardPixels = 0, discardedPixels = 0;
+			for (UINT y = 0; y < kHeight; ++y)
+				for (UINT x = 0; x < kWidth; ++x) {
+					const auto index = y * kWidth + x;
+					const bool protectedPixel = !RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, kWidth, kHeight, mask, padding);
+					const bool farOutside = RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, kWidth, kHeight, mask, padding + 1u);
+					for (unsigned channel = 0; channel < 4; ++channel) {
+						Require(std::isfinite(result[index][channel]), "Exterior discard left nonfinite output");
+						if (protectedPixel)
+							Require(std::abs(result[index][channel] - baseline[index][channel]) < 3e-5f,
+								"Exterior discard changed visible colour, alpha or retained filtering support");
+						if (farOutside)
+							Require(result[index][channel] == 0.0f, "Disposable exterior must have defined transparent black output");
+					}
+					protectedPixels += protectedPixel;
+					guardPixels += protectedPixel && RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, kWidth, kHeight, mask, 0u);
+					discardedPixels += farOutside;
+				}
+			Require(protectedPixels && guardPixels && discardedPixels, "Exterior comparison must exercise visible, guard and disposable pixels");
+		}
+		constants.SetVariable("ExteriorPolicy", Pixel{});
+	}
+
 	void CheckPreparedSpatialComposite(Fixture& f, bool vr)
 	{
 		ComputeShader periphery(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedPeripheryCS.hlsl", vr,
@@ -272,7 +302,34 @@ namespace
 						peripheryWrites += combined[i] == underlay[i];
 					}
 					Require(centerWrites && peripheryWrites, "Composite comparison did not exercise both sources");
+					CheckProtectedSpatialComposite(f, fused, fusedCB, centerSRV.Get(), combined,
+						{ .3f, feather, 1.1f, { centerOffset[0], centerOffset[1] } });
 				}
+		}
+	}
+
+	void CheckClippedExteriorSupport(Fixture& f, bool vr)
+	{
+		ComputeShader fused(f.device.Get(), L"features/Upscaling/Shaders/Upscaling/FoveatedSpatialCompositeCS.hlsl", vr,
+			"FovExteriorTest::Fused CS");
+		ConstantBuffer constants(f.device.Get(), fused.reflection.Get(), "FoveatedSpatialCompositeCB");
+		std::vector<Pixel> scene(kWidth * kHeight, kScene);
+		f.context->UpdateSubresource(f.input.Get(), 0, nullptr, scene.data(), kWidth * sizeof(Pixel), 0);
+		const Pair dimensions{ float(kWidth), float(kHeight) }, inverse{ 1.f / kWidth, 1.f / kHeight };
+		constants.SetVariable("OutputDim", dimensions);
+		constants.SetVariable("InvOutputDim", inverse);
+		constants.SetVariable("InvPeripherySourceDim", inverse);
+		constants.SetVariable("PeripherySourceScale", Pair{ 1, 1 });
+		constants.SetVariable("CenterRectDim", dimensions);
+		constants.SetVariable("InvCenterSourceDim", inverse);
+		for (const auto& mask : {
+				 FoveatedExterior::Mask{ .6f, 0.f, 1.2f, { -.3f, .3f } },
+				 FoveatedExterior::Mask{ .98f, 0.f, 2.f, { .3f, -.3f } },
+				 FoveatedExterior::Mask{ .25f, .05f, 1.5f, { .14f, -.12f } } }) {
+			constants.SetVariable("Tuning", Pixel{ mask.scale, mask.feather, mask.horizontalScale, 1 });
+			constants.SetVariable("CenterOffset", Pair{ mask.offset.x, mask.offset.y });
+			const auto baseline = f.Draw(fused.shader.Get(), constants, nullptr, f.srv.Get());
+			CheckProtectedSpatialComposite(f, fused, constants, f.srv.Get(), baseline, mask);
 		}
 	}
 
@@ -597,7 +654,9 @@ int main()
 		CheckCalibratedBlend(fixture, true);
 		CheckPreparedSpatialComposite(fixture, false);
 		CheckPreparedSpatialComposite(fixture, true);
-		std::cout << "PASS: production VR/flat overlay, tints, independent X/Y boundaries, binocular gaps, readout, feather area, full coverage, source bounds and calibrated blend stability\n";
+		CheckClippedExteriorSupport(fixture, false);
+		CheckClippedExteriorSupport(fixture, true);
+		std::cout << "PASS: production VR/flat overlay, tints, independent X/Y boundaries, binocular gaps, readout, feather area, full coverage, source bounds, calibrated blend stability and protected exterior sampling\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

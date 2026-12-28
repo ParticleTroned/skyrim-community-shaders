@@ -104,6 +104,9 @@ target_include_directories(
     cluster_scheduling_test
     PRIVATE "${_cluster_scheduling_dir}"
 )
+add_controller_test(
+    contact_shadow_foveation_test ContactShadowFoveation tests/contact_shadow_foveation_test.cpp
+)
 
 set(_mapped_emission_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/mapped-emission")
 set(_mapped_emission_shader "${_mapped_emission_dir}/mapped_emission.hlsl")

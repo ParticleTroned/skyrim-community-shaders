@@ -6,6 +6,9 @@
 #include "Common/Color.hlsli"
 #include "Common/FrameBuffer.hlsli"
 #include "LightLimitFix/Common.hlsli"
+#if defined(VR)
+#	include "LightLimitFix/ContactShadowFoveation.hlsli"
+#endif
 
 cbuffer PerFrame : register(b0)
 {
@@ -14,6 +17,7 @@ cbuffer PerFrame : register(b0)
 	uint ContactShadowParamsPacked;
 	uint PreparePointLightColours;
 	uint4 ClusterSize;
+	uint4 ContactShadowRects[2];
 }
 
 //references
@@ -181,7 +185,12 @@ void InsertContactShadowCandidate(
 	ClusterAABB cluster = clusters[clusterIndex];
 	const uint contactShadowClusterBudget = min(ContactShadowParams::ClusterBudget(ContactShadowParamsPacked), MAX_CONTACT_SHADOW_LIGHTS);
 	const uint contactShadowParticleBudget = ContactShadowParams::ParticleBudget(ContactShadowParamsPacked);
-	const bool contactShadowsEnabled = ContactShadowFlagsPacked != 0 && contactShadowClusterBudget > 0;
+	bool contactShadowsEnabled = ContactShadowFlagsPacked != 0 && contactShadowClusterBudget > 0;
+#if defined(VR)
+	[branch] if (contactShadowsEnabled && ClusterSize.w != 0)
+		contactShadowsEnabled = ContactShadowClusterHasReceivers(dispatchThreadId.x, dispatchThreadId.y,
+			ClusterSize.x, ClusterSize.y, ContactShadowRects[0], ContactShadowRects[1]);
+#endif
 
 	for (uint i = 0; i < lightCount; i++) {
 		float4 lightVS = sharedLightsVS[i];

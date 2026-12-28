@@ -10,7 +10,9 @@
 #include "LinearLighting.h"
 #include "LocationContext.h"
 #include "Menu/SettingsPage.h"
+#include "Upscaling.h"
 #include "Utils/UI.h"
+#include "VR.h"
 
 #include "Menu/ThemeManager.h"
 #include "Shadercache.h"
@@ -3831,7 +3833,8 @@ void LightLimitFix::UpdateStructure()
 		lightsFar = *globals::game::cameraFar;
 	}
 
-	auto renderSize = Util::ConvertToDynamic(globals::state->screenSize);
+	const auto frameSize = Util::ConvertToDynamic(globals::state->screenSize);
+	auto renderSize = frameSize;
 	if (REL::Module::IsVR())
 		renderSize.x *= .5;
 	clusterSize[0] = ((uint)renderSize.x + 63) / 64;
@@ -3903,6 +3906,23 @@ void LightLimitFix::UpdateStructure()
 		updateData.ContactShadowFlags = PackContactShadowFlags(settings);
 		updateData.ContactShadowParams = PackContactShadowParams(settings);
 		std::copy(clusterSize, clusterSize + 3, updateData.ClusterSize);
+		const auto& vr = globals::features::vr;
+		const auto& upscaling = globals::features::upscaling;
+		if (globals::game::isVR && globals::state->inWorld &&
+			!(globals::state->permutationData.ExtraShaderDescriptor & static_cast<uint32_t>(State::ExtraShaderDescriptors::IsReflections)) &&
+			vr.loaded && vr.settings.EnableLightingFoveation && upscaling.loaded &&
+			updateData.ContactShadowFlags != 0 && ((updateData.ContactShadowParams >> 16) & 0xFFu) != 0) {
+			const auto profile = upscaling.GetActiveUpscalingFoveatedProfile();
+			if (profile.available) {
+				const auto bounds = LightLimitFixDetail::BuildContactShadowFoveationBounds(
+					static_cast<std::uint32_t>(frameSize.x), static_cast<std::uint32_t>(frameSize.y), clusterSize[0], clusterSize[1],
+					profile.sharedVisibleScale, profile.sharedVisibleFeather, profile.centerHorizontalScale,
+					{ std::array{ profile.centerOffsets[0].x, profile.centerOffsets[0].y },
+						std::array{ profile.centerOffsets[1].x, profile.centerOffsets[1].y } });
+				updateData.ClusterSize[3] = bounds.enabled;
+				updateData.ContactShadowRects = bounds.eyes;
+			}
+		}
 
 		lightCullingCB->Update(updateData);
 

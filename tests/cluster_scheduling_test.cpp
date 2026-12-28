@@ -1,3 +1,4 @@
+#include "Features/LightLimitFix/ContactShadowFoveation.h"
 #include "Features/LightLimitFix/PreparedPointLightColours.h"
 #include <algorithm>
 #include <array>
@@ -79,11 +80,14 @@ struct Buffer
 	View<ID3D11UnorderedAccessView> uav;
 	unsigned updates = 0;
 	bool failUpdate = false;
+	std::vector<std::byte> lastUpdate;
 	template <class T>
-	void Update(const T&)
+	void Update(const T& data)
 	{
 		if (failUpdate)
 			throw std::runtime_error("Constant upload failed");
+		lastUpdate.resize(sizeof(data));
+		std::memcpy(lastUpdate.data(), &data, sizeof(data));
 		++updates;
 	}
 	ID3D11Buffer* CB() { return resource.get(); }
@@ -135,6 +139,14 @@ struct Context
 };
 struct State
 {
+	enum class ExtraShaderDescriptors : unsigned
+	{
+		IsReflections = 2
+	};
+	struct
+	{
+		unsigned ExtraShaderDescriptor = 0;
+	} permutationData;
 	float2 screenSize{ 2048, 1024 };
 	bool inWorld = true;
 	Buffer feature;
@@ -155,6 +167,28 @@ namespace globals
 		float nearValue = 1, farValue = 10000;
 		float* cameraNear = &nearValue;
 		float* cameraFar = &farValue;
+	}
+	namespace features
+	{
+		struct
+		{
+			bool loaded = true;
+			struct
+			{
+				bool EnableLightingFoveation = true;
+			} settings;
+		} vr;
+		struct
+		{
+			bool loaded = true;
+			struct Profile
+			{
+				bool available = true;
+				float sharedVisibleScale = .5f, sharedVisibleFeather = 0, centerHorizontalScale = 1;
+				std::array<float2, 2> centerOffsets{};
+			} profile;
+			Profile GetActiveUpscalingFoveatedProfile() const { return profile; }
+		} upscaling;
 	}
 }
 namespace REL
@@ -199,6 +233,7 @@ struct LightLimitFix
 	struct LightCullingCB
 	{
 		unsigned LightCount, ContactShadowFlags, ContactShadowParams, PreparePointLightColours, ClusterSize[4];
+		std::array<LightLimitFixDetail::ContactShadowRect, 2> ContactShadowRects;
 	};
 	std::array<Buffer, 9> buffers;
 	Buffer* lightBuildingCB = &buffers[0];
@@ -215,11 +250,12 @@ struct LightLimitFix
 	LightLimitFixDetail::PreparedPointLightColours preparedColourState;
 	Shader clusterBuildingCS{ { true } }, clusterCullingCS{ { false } };
 	unsigned lightCount = 0, clusterSize[4]{}, settings = 0, effectUploads = 0;
+	unsigned contactShadowFlags = 0, contactShadowParams = 0;
 	float lightsNear = 1, lightsFar = 10000;
 	bool clusteredLightsAvailable = false;
 	std::vector<LightData> lightsData;
-	unsigned PackContactShadowFlags(unsigned) { return 0; }
-	unsigned PackContactShadowParams(unsigned) { return 0; }
+	unsigned PackContactShadowFlags(unsigned) { return contactShadowFlags; }
+	unsigned PackContactShadowParams(unsigned) { return contactShadowParams; }
 	void UploadEffectSpotlights() { ++effectUploads; }
 	void UpdateStructure();
 	void Upload()
@@ -235,6 +271,39 @@ void Require(bool condition, const char* message)
 	if (!condition)
 		throw std::runtime_error(message);
 }
+
+void CheckContactShadowFoveation()
+{
+	LightLimitFix lighting;
+	lighting.lightsData.resize(1);
+	lighting.contactShadowFlags = 1;
+	lighting.contactShadowParams = 8u << 16;
+	globals::testState.screenSize = { 2048, 1024 };
+	for (unsigned condition = 0; condition < 9; ++condition) {
+		globals::game::isVR = condition != 1;
+		globals::testState.inWorld = condition != 2;
+		globals::testState.permutationData.ExtraShaderDescriptor = condition == 3 ? 2 : 0;
+		globals::features::vr.loaded = condition != 4;
+		globals::features::vr.settings.EnableLightingFoveation = condition != 5;
+		globals::features::upscaling.loaded = condition != 6;
+		globals::features::upscaling.profile.available = condition != 7;
+		lighting.contactShadowParams = condition == 8 ? 0 : 8u << 16;
+		lighting.Upload();
+		LightLimitFix::LightCullingCB data{};
+		Require(lighting.lightCullingCB->lastUpdate.size() == sizeof(data), "Culling upload lost its complete constant layout");
+		std::memcpy(&data, lighting.lightCullingCB->lastUpdate.data(), sizeof(data));
+		Require((data.ClusterSize[3] != 0) == (condition == 0), "Contact FOV capability fallback or request changed");
+		Require(data.LightCount == 1 && data.ContactShadowFlags == 1 && lighting.clusteredLightsAvailable,
+			"Contact FOV pruning changed ordinary cluster-light availability");
+	}
+	lighting.contactShadowParams = 8u << 16;
+	lighting.contactShadowFlags = 0;
+	lighting.Upload();
+	LightLimitFix::LightCullingCB data{};
+	std::memcpy(&data, lighting.lightCullingCB->lastUpdate.data(), sizeof(data));
+	Require(!data.ClusterSize[3], "Disabled contact shadows must not enable candidate pruning");
+}
+
 int main()
 {
 	try {
@@ -340,6 +409,7 @@ int main()
 		lighting.Upload();
 		Require(!lighting.preparedColourState.IsReady(), "Missing cull shader retained prepared colours");
 		Require(context.maps == context.unmaps, "Upload mapping was not balanced");
+		CheckContactShadowFoveation();
 		std::cout << "Production standalone empty/upload/build/cull scheduling checks passed.\n";
 		return 0;
 	} catch (const std::exception& e) {

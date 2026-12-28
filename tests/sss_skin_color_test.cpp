@@ -268,8 +268,21 @@ namespace
 		std::array<ID3D11ShaderResourceView*, 5> views;
 		for (unsigned i = 0; i < views.size(); ++i)
 			views[i] = textures[i].srv.Get();
+		Fixture grading(device, vr);
+		ConstantBuffer gradingFeature(device, grading.reflection.Get(), "SharedData::FeatureData");
+		ConstantBuffer gradingInputs(device, grading.reflection.Get(), "Samples");
+		std::array gradingBuffers{ &gradingFeature, &gradingInputs };
+		gradingInputs.SetVariable("originals", colors);
+		auto arbitraryScattered = colors;
+		for (auto& color : arbitraryScattered) {
+			color[0] = 0.3f;
+			color[1] = 2.0f;
+			color[2] = 0.05f;
+		}
+		gradingInputs.SetVariable("scattered", arbitraryScattered);
 		for (bool linear : { false, true }) {
 			feature.SetMember("SharedData::linearLightingSettings", "enableLinearLighting", unsigned(linear));
+			gradingFeature.SetMember("SharedData::linearLightingSettings", "enableLinearLighting", unsigned(linear));
 			for (const char* sex : { "Male", "Female" })
 				for (const char* setting : { "Intensity", "Brightness", "Saturation", "BaseSaturation" })
 					shared.SetVariable((std::string("SharedData::SSSHuman") + sex + setting).c_str(), 1.0f);
@@ -293,6 +306,32 @@ namespace
 						Require(changed > 0, "Burley did not apply the selected saturation control");
 						shared.SetVariable(name.c_str(), 1.0f);
 					}
+			for (const char* sex : { "Male", "Female" }) {
+				for (const Pixel controls : { Pixel{ 0, 0, 0, 0 }, Pixel{ 0, 2, 2, 2 }, Pixel{ 0, 1.3f, 1, 1.5f }, Pixel{ 0, 0.2f, 2, 1 } }) {
+					unsigned control = 0;
+					for (const char* setting : { "Intensity", "Brightness", "BaseSaturation", "Saturation" })
+						shared.SetVariable((std::string("SharedData::SSSHuman") + sex + setting).c_str(), controls[control++]);
+					gradingInputs.SetVariable("controls", controls);
+					const auto result = fixture.Draw(context, buffers, views);
+					const float selected = std::string_view(sex) == "Male" ? 1.0f : 2.0f;
+					for (unsigned row = 0; row < maskValues.size(); ++row) {
+						gradingInputs.SetVariable("mask", maskValues[row]);
+						const auto expected = grading.Draw(context, gradingBuffers);
+						for (unsigned x = 0; x < colors.size(); ++x) {
+							const unsigned i = row * 8 + x;
+							Require(result[i][3] == source[i][3], "Zero-intensity Burley changed alpha");
+							if (masks[i][0] == 0 || masks[i][1] != selected) {
+								Require(result[i] == neutral[i], "Zero-intensity bypass escaped the selected human class");
+								continue;
+							}
+							for (unsigned channel = 0; channel < 3; ++channel)
+								Require(Close(result[i][channel], expected[x][channel]), "Zero-intensity Burley lost pointwise skin grading");
+						}
+					}
+				}
+				for (const char* setting : { "Intensity", "Brightness", "BaseSaturation", "Saturation" })
+					shared.SetVariable((std::string("SharedData::SSSHuman") + sex + setting).c_str(), 1.0f);
+			}
 		}
 	}
 }

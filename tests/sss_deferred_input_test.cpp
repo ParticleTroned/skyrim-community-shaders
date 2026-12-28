@@ -427,6 +427,9 @@ namespace
 			Clear(context, temporary, { 1000, 2000, 3000, 1 });
 			const auto regions = cropped ? padded : SSS::Regions{ SSS::Rect{ 0, 0, width, height }, SSS::Rect{} };
 			const SSS::Dispatch dispatch(regions);
+			const auto receiverRows = cropped ? SSS::SelectReceiverRows(regions, core) : regions;
+			const auto receiverGroupsY = SSS::Dispatch(receiverRows).y;
+			Require(!cropped || receiverGroupsY < dispatch.y, "Separable receiver fixture did not remove a dispatch group");
 			for (const Shader* shader : { &horizontal, &vertical }) {
 				ConstantBuffer shared(device, shader->reflection.Get(), "SharedData::SharedData");
 				ConstantBuffer feature(device, shader->reflection.Get(), "SharedData::FeatureData");
@@ -440,6 +443,8 @@ namespace
 				sss.SetVariable("SSSBufferDim", std::array{ width, height });
 				sss.SetVariable("SSSDispatchRects", regions);
 				sss.SetVariable("SSSDispatchSplit", dispatch.split);
+				sss.SetVariable("SSSReceiverY0", std::array{ receiverRows[0].top, receiverRows[0].bottom });
+				sss.SetVariable("SSSReceiverY1", std::array{ receiverRows[1].top, receiverRows[1].bottom });
 				std::array<Pixel, 42> kernels{};
 				for (unsigned i = 0; i < kernels.size(); ++i)
 					kernels[i] = { 1.0f / 21, 1.0f / 21, 1.0f / 21, i % 21 == 0 ? 0.0f : i % 2 ? -3.0f :
@@ -453,7 +458,7 @@ namespace
 				auto* output = shader == &horizontal ? temporary.uav.Get() : main.uav.Get();
 				context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
 				context->CSSetShader(shader->shader.Get(), nullptr, 0);
-				context->Dispatch(dispatch.x, dispatch.y, 1);
+				context->Dispatch(dispatch.x, shader == &horizontal ? dispatch.y : receiverGroupsY, 1);
 				context->ClearState();
 			}
 			const auto actual = main.Read(device, context);

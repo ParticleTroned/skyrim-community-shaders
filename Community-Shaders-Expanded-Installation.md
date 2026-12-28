@@ -314,6 +314,8 @@ The screenshots below use the current UI. The text gives high-level guidance onl
 
 After changing settings, use the save icon in the menu header. Restart the game when a tooltip says a setting requires restart.
 
+If `Disable at Boot` in `SettingsUser.json` has the wrong format, CSX uses the inherited startup settings so you can finish setup. The welcome screen saves only your shortcuts and setup completion. The next time you save settings from the menu, CSX backs up the file as `SettingsUser.json.legacy.bak` (or a numbered copy) before repairing the section.
+
 ### Menu Basics
 
 #### Home

@@ -197,6 +197,25 @@ void CheckPartialBaselines(const std::filesystem::path& root)
 #include "preset_restore_test.h"
 #include "visuals_export_test.h"
 
+void CheckBootSettingsRecovery()
+{
+	const Json settings{ { "Menu", { { "ToggleKey", 35 } } }, { "Presets", { { "csxLookSchema", 1 } } } };
+	std::string error;
+	for (const auto& invalid : { Json(nullptr), Json(false), Json(1), Json("invalid"), Json::array({ "Upscaling" }) }) {
+		auto layer = settings;
+		layer["Disable at Boot"] = invalid;
+		Require(SettingsMigrations::PrepareUserSettingsLayer(layer, error) && layer.at("Disable at Boot") == Json::object(),
+			"Malformed boot switches should become an empty user overlay");
+		Json inherited{ { "Disable at Boot", { { "Upscaling", true } } } };
+		Overlay(inherited, layer);
+		Require(inherited.at("Disable at Boot").at("Upscaling") == true && inherited.at("Menu") == settings.at("Menu"),
+			"Managed profiles retain inherited boot switches and user shortcuts");
+	}
+	auto missing = settings;
+	Require(SettingsMigrations::PrepareUserSettingsLayer(missing, error) && missing == settings,
+		"Absent boot settings should stay absent");
+}
+
 void CheckWetternessMigration()
 {
 	Feature wet;
@@ -332,6 +351,7 @@ try {
 	} cleanup{ root };
 	std::filesystem::create_directories(root);
 	CheckBaselineCompatibility(root);
+	CheckBootSettingsRecovery();
 	CheckWetternessMigration();
 	CheckWaterMigration(root);
 	CheckPartialBaselines(root);

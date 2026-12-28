@@ -1589,6 +1589,8 @@ void State::Load(
 				} else {
 					if (!PresetCompatibility::NeedsUserMigration(originalUserSettings))
 						canonicalizeConfig(configPath, originalUserSettings);
+					else if (SettingsMigrations::HasMalformedBootSettings(originalUserSettings))
+						logger::warn("Ignoring malformed 'Disable at Boot' in {}. Using inherited startup settings. Save settings to repair the section.", configPath.string());
 					if (const auto sourceAdaptiveIt = userSettings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
 						sourceAdaptiveIt != userSettings.end() && SettingsMigrations::HasForcedLegacyWaterAppearance(*sourceAdaptiveIt)) {
 						if (auto targetAdaptiveIt = settings.find(SettingsMigrations::kAdaptiveBalanceSettingsName.data());
@@ -1677,12 +1679,8 @@ void State::Load(
 		// Load core settings (Menu, Advanced, General, Replace Original Shaders)
 		logger::info("Loading core settings");
 		LoadFromJson(settings, false, a_applyMode);
-		// Ensure 'Disable at Boot' section exists in the JSON
-		if (!settings.contains("Disable at Boot") || !settings["Disable at Boot"].is_object()) {
-			// Initialize to an empty object if it doesn't exist
-			settings["Disable at Boot"] = json::object();
-		}
-
+		// Global overrides can replace the user layer after conversion.
+		SettingsMigrations::NormalizeBootSettings(settings);
 		json& disabledFeaturesJson = settings["Disable at Boot"];
 		ApplyDefaultDisableAtBootSettings(disabledFeaturesJson);
 		logger::info("Loading 'Disable at Boot' settings");
@@ -2065,7 +2063,11 @@ bool State::SaveSettingsPatch(const json& a_patch, std::string& a_error)
 		}
 		if (!changed)
 			return true;
-		if (!SettingsSerialization::WriteFileAtomic(configPath, saved, a_error))
+		// A narrow patch must not collapse ambiguous data before the repair backup.
+		const bool written = SettingsMigrations::HasMalformedBootSettings(previous) ?
+		                         SettingsSerialization::WriteCheckedPatchAtomic(configPath, previous, saved, a_error) :
+		                         SettingsSerialization::WriteFileAtomic(configPath, saved, a_error);
+		if (!written)
 			return false;
 		Presets::LookProfiles::Get().AcceptLegacySettingsPatch(previous, saved);
 		return true;

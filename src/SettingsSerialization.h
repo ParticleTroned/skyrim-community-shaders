@@ -27,6 +27,10 @@ namespace SettingsSerialization
 		const nlohmann::json& a_settings,
 		std::string& o_errorMessage);
 
+	/** Recheck an unmigrated source for changes and duplicate keys before an atomic patch. */
+	bool WriteCheckedPatchAtomic(const std::filesystem::path& path, const nlohmann::json& original,
+		const nlohmann::json& patched, std::string& error);
+
 	/** Preserve original bytes without replacing an earlier backup; reject changed sources and non-atomic writes. */
 	bool WriteMigratedFileAtomic(const std::filesystem::path& path, const nlohmann::json& original,
 		const nlohmann::json& migrated, std::string& error);

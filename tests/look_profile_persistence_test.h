@@ -530,14 +530,19 @@ void TestLegacyProfileMigration()
 	const Json source{ { "Skylighting", feature->settings }, { "Other", { { "enabled", false }, { "quality", 2 } } },
 		{ "Unavailable", { { "custom", 0 } } } };
 	profile.Load(Json::object(), source);
-	profile.StageLegacySettings(source, source);
-	auto preferenceSave = source;
+	auto legacySource = source;
+	legacySource["Disable at Boot"] = nullptr;
+	auto effective = source;
+	effective["Disable at Boot"] = { { "Upscaling", true } };
+	profile.StageLegacySettings(legacySource, effective);
+	auto preferenceSave = legacySource;
 	preferenceSave["Menu"] = { { "FirstTimeSetupCompleted", true } };
-	profile.AcceptLegacySettingsPatch(source, preferenceSave);
+	profile.AcceptLegacySettingsPatch(legacySource, preferenceSave);
 	auto preferenceDraft = preferenceSave;
 	std::string error;
-	Require(profile.PrepareLegacySave(preferenceDraft, error) && preferenceDraft["Menu"]["FirstTimeSetupCompleted"] == true,
-		"narrow startup preference saves remain in the legacy migration baseline");
+	Require(profile.PrepareLegacySave(preferenceDraft, error) && preferenceDraft["Menu"]["FirstTimeSetupCompleted"] == true &&
+				preferenceDraft.at("Disable at Boot") == effective.at("Disable at Boot"),
+		"setup updates the legacy source without replacing inherited startup choices");
 	profile.StageLegacySettings(source, source);
 	const auto beforeDiffuse = feature->settings;
 	feature->settings["MinDiffuseVisibility"] = .75f;

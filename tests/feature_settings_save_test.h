@@ -147,15 +147,21 @@ namespace FeatureSettingsSaveTest
 			Util::FileHelpers::file = value;
 			return true;
 		}
-		int backups = 0;
-		bool WriteMigratedFileAtomic(const std::filesystem::path& path, const json& original, const json& value, std::string& error)
+		int checkedWrites = 0;
+		bool WriteCheckedPatchAtomic(const std::filesystem::path& path, const json& original, const json& value, std::string& error)
 		{
+			++checkedWrites;
 			if (original != Util::FileHelpers::file) {
 				error = "Source changed";
 				return false;
 			}
-			++backups;
 			return WriteFileAtomic(path, value, error);
+		}
+		int backups = 0;
+		bool WriteMigratedFileAtomic(const std::filesystem::path& path, const json& original, const json& value, std::string& error)
+		{
+			++backups;
+			return WriteCheckedPatchAtomic(path, original, value, error);
 		}
 	}
 	Feature* overrideFeature = nullptr;
@@ -165,6 +171,7 @@ namespace FeatureSettingsSaveTest
 	namespace SettingsMigrations
 	{
 		bool MigrateAdaptiveBalanceRootLayer(json&) { return false; }
+		using ::SettingsMigrations::HasMalformedBootSettings;
 		using ::SettingsMigrations::MigrateEditorSettingsRootLayer;
 		using ::SettingsMigrations::MigrateReverseZStartup;
 		constexpr std::string_view kAdaptiveBalanceFeatureName = "AdaptiveBrightness";
@@ -357,6 +364,7 @@ namespace FeatureSettingsSaveTest
 		const json chord{ { "FirstTimeSetupCompleted", true }, { "ToggleKey", { 17, 35 } }, { "CSEditorToggleKey", { 17, 16, 35 } } };
 		PresetCompatibility::Publish(PresetCompatibility::Evaluate(json::object(), Plugin::VERSION_LABEL));
 		Util::FileHelpers::result = Util::FileHelpers::JsonFileReadResult::Success;
+		const int checks = SettingsSerialization::checkedWrites;
 		for (const auto& setup : { single, chord }) {
 			Util::FileHelpers::file = saved;
 			require(state.SaveFirstTimeSetupSettings(setup, error) && error.empty(), "setup accepts canonical single-key and chord encodings");
@@ -367,6 +375,30 @@ namespace FeatureSettingsSaveTest
 			const int writes = SettingsSerialization::writes;
 			require(state.SaveFirstTimeSetupSettings(setup, error) && SettingsSerialization::writes == writes, "unchanged setup avoids another disk write");
 		}
+		require(SettingsSerialization::checkedWrites == checks, "ordinary setup needs no extra source read");
+		auto recoverable = saved;
+		recoverable["Settings Format"] = { { "version", 1u }, { "settingsRevision", PresetCompatibility::kSettingsContractRevision }, { "runtime", "VR" } };
+		recoverable["Disable at Boot"] = nullptr;
+		Util::FileHelpers::file = recoverable;
+		PresetCompatibility::Publish(PresetCompatibility::Evaluate(recoverable, Plugin::VERSION_LABEL));
+		const int backups = SettingsSerialization::backups;
+		auto expected = recoverable;
+		expected["Menu"].update(single);
+		SettingsSerialization::fail = true;
+		require(!state.SaveFirstTimeSetupSettings(single, error) && !error.empty() && Util::FileHelpers::file == recoverable,
+			"failed setup writes retain the recoverable source for retry");
+		SettingsSerialization::fail = false;
+		require(state.SaveFirstTimeSetupSettings(single, error) && Util::FileHelpers::file == expected &&
+					SettingsSerialization::checkedWrites == checks + 2 && SettingsSerialization::backups == backups,
+			"invalid boot flags must not block setup or widen its menu patch");
+		require(PresetCompatibility::Evaluate(Util::FileHelpers::file, Plugin::VERSION_LABEL).ShouldApply(),
+			"setup completion must remain readable on restart before a full save");
+		state.globalSettings["Disable at Boot"] = { { "Upscaling", true } };
+		require(state.Save() && SettingsSerialization::backups == backups + 1 &&
+					Util::FileHelpers::file.at("Disable at Boot") == state.globalSettings.at("Disable at Boot") &&
+					Util::FileHelpers::file.at("Menu") == expected.at("Menu") && Util::FileHelpers::file.at("Unknown") == saved.at("Unknown") &&
+					!PresetCompatibility::NeedsUserMigration(Util::FileHelpers::file),
+			"explicit save backs up even a current-format file before repairing the boot section");
 		for (const json malformed : { json::array(), json{ { "Menu", nullptr } }, json{ { "Preset Compatibility", false } } }) {
 			Util::FileHelpers::file = malformed;
 			const int writes = SettingsSerialization::writes;

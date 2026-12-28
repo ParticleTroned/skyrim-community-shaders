@@ -79,7 +79,8 @@ namespace
 			return "Settings must be a JSON object.";
 		if (const auto version = settings.find("Version"); version != settings.end() && !version->is_string())
 			return "Settings Version must be a string.";
-		const std::string_view objectSections[]{ "Menu", "General", "Advanced", "Disable at Boot", "Replace Original Shaders",
+		// Disable at Boot can safely inherit defaults when its container is malformed.
+		const std::string_view objectSections[]{ "Menu", "General", "Advanced", "Replace Original Shaders",
 			"Performance Selection", "Upscaling", "VR", "Reverse Z", SettingsMigrations::kEditorSettingsName,
 			SettingsMigrations::kLegacyEditorSettingsName, SettingsMigrations::kAdaptiveBalanceSettingsName,
 			SettingsMigrations::kLegacyAdaptiveBalanceSettingsName, SettingsMigrations::kLegacyAdaptiveBrightnessSettingsName,
@@ -263,7 +264,8 @@ PresetCompatibility::Evaluation PresetCompatibility::Evaluate(
 bool PresetCompatibility::NeedsUserMigration(const nlohmann::json& settings)
 {
 	const auto format = settings.find(kUserFormatKey);
-	return settings.contains(kSettingsKey) || format == settings.end() || !format->is_object() ||
+	return SettingsMigrations::HasMalformedBootSettings(settings) ||
+	       settings.contains(kSettingsKey) || format == settings.end() || !format->is_object() ||
 	       format->value("version", nlohmann::json{}) != kUserFormatVersion ||
 	       format->value("settingsRevision", nlohmann::json{}) != kSettingsContractRevision;
 }
@@ -290,6 +292,7 @@ bool PresetCompatibility::PrepareUserSave(
 			o_error = "This CSX build has an unrecognized version label.";
 			return false;
 		}
+		SettingsMigrations::NormalizeBootSettings(a_settings);
 		if (const auto source = a_settings.find(kSettingsKey); source != a_settings.end())
 			a_settings[std::string(kSourcePresetKey)] = *source;
 		a_settings.erase(std::string(kSettingsKey));

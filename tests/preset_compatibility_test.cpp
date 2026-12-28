@@ -93,6 +93,16 @@ namespace
 		}
 		for (const bool marked : { false, true }) {
 			auto document = marked ? CompatiblePreset() : Json::object();
+			auto recoverable = document;
+			recoverable["Disable at Boot"] = Json::array();
+			auto draft = recoverable;
+			std::string error;
+			assert(PresetCompatibility::PrepareUserSave(draft, "CSX 3.21.0-VR", false, error) && draft == recoverable);
+			assert(PresetCompatibility::PrepareUserSave(draft, "CSX 3.21.0-VR", true, error) && draft.at("Disable at Boot") == Json::object());
+			if (marked)
+				reject(recoverable, "CSX 3.21.0-SE");
+			recoverable["General"] = false;
+			reject(recoverable);
 			for (const auto& patch : { Json{ { "Menu", Json::array() } }, Json{ { "Visuals", false } },
 					 Json{ { "Adaptive Balance", nullptr } }, Json{ { "Upscaling", "invalid" } },
 					 Json{ { "Presets", { { "csxLookSchema", 2 } } } }, Json{ { "Performance Profiles", { { "version", 3 } } } },
@@ -134,6 +144,11 @@ namespace
 				expected["Version"] = next;
 				assert(PresetCompatibility::PrepareUserSave(saved, next, true, error) && saved == expected);
 				assert(PresetCompatibility::Evaluate(saved, label).ShouldApply());
+				saved["Disable at Boot"] = false;
+				assert(PresetCompatibility::NeedsUserMigration(saved));
+				expected["Disable at Boot"] = Json::object();
+				assert(PresetCompatibility::PrepareUserSave(saved, next, true, error) && saved == expected);
+				assert(!PresetCompatibility::NeedsUserMigration(saved));
 			}
 		}
 	}

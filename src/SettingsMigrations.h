@@ -37,6 +37,20 @@ namespace SettingsMigrations
 		return true;
 	}
 
+	/** A missing boot section inherits defaults and needs no repair. */
+	inline bool HasMalformedBootSettings(const nlohmann::json& settings)
+	{
+		const auto boot = settings.find("Disable at Boot");
+		return boot != settings.end() && !boot->is_object();
+	}
+
+	/** An empty overlay preserves inherited switches in both legacy and managed profiles. */
+	inline void NormalizeBootSettings(nlohmann::json& settings)
+	{
+		if (HasMalformedBootSettings(settings))
+			settings["Disable at Boot"] = nlohmann::json::object();
+	}
+
 	/** Preserve a legacy Reverse Z startup disable as its single depth-mode setting. */
 	inline void MigrateReverseZStartup(nlohmann::json& settings)
 	{

@@ -44,6 +44,7 @@ namespace ShadowShaderTest
 	float min(float a, float b) { return std::min(a, b); }
 	float max(float a, float b) { return std::max(a, b); }
 	int min(int a, int b) { return std::min(a, b); }
+	uint min(uint a, uint b) { return std::min(a, b); }
 	int max(int a, int b) { return std::max(a, b); }
 	int2 min(int2 a, int2 b) { return { min(a.x, b.x), min(a.y, b.y) }; }
 	int2 max(int2 a, int2 b) { return { max(a.x, b.x), max(a.y, b.y) }; }
@@ -124,6 +125,33 @@ namespace
 		uint64_t groups = 0, rejected = 0, receivers = 0;
 	};
 
+	void CheckSourceReadCoverage()
+	{
+		for (const uint compiled : { 1u, 8u, 48u, 63u, 64u, 65u, 127u, 128u, 129u, 256u, 512u }) {
+			const uint staticReads = compiled / WAVE_SIZE + 2u;
+			for (uint dynamic = 0; dynamic <= compiled + 1; ++dynamic) {
+				const uint expectedReads = std::min(dynamic, compiled) / WAVE_SIZE + 2u;
+				for (const uint uploaded : { 0u, 1u, expectedReads - 1u, expectedReads, expectedReads + 1u,
+						 staticReads, staticReads + 1u, std::numeric_limits<uint>::max() }) {
+					const uint reads = GetShadowReadCount(dynamic, uploaded, compiled);
+					Require(reads >= 2 && reads <= staticReads, "Source staging exceeds static storage or omits mandatory blocks");
+					if (uploaded == expectedReads)
+						Require(reads == expectedReads, "Valid dynamic staging retained unused source blocks");
+					if (uploaded < expectedReads || uploaded > staticReads)
+						Require(reads == staticReads, "Malformed source count did not retain full staging");
+					for (uint lane = 0; lane < WAVE_SIZE; ++lane)
+						for (uint sample = 0; sample < compiled; ++sample) {
+							if (sample == dynamic)
+								break;
+							Require(lane + 1u + sample < reads * WAVE_SIZE, "Receiver reads an unstaged source lane");
+						}
+				}
+			}
+			Require(GetShadowReadCount(std::numeric_limits<uint>::max(), 0, compiled) == staticReads,
+				"Out-of-range sample count did not retain full source coverage");
+		}
+	}
+
 	void CheckOwnershipBounds()
 	{
 		for (const int major : { 64, 128, 4096, 10000064 })
@@ -202,6 +230,7 @@ namespace
 int main()
 {
 	try {
+		CheckSourceReadCoverage();
 		CheckOwnershipBounds();
 		Counts fullCounts, croppedCounts;
 		for (const int2 size : { int2{ 63, 65 }, int2{ 129, 127 }, int2{ 256, 256 }, int2{ 511, 399 } })

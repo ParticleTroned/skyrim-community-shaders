@@ -46,6 +46,8 @@ namespace ExteriorShaderPolicyTest
 	// Keep production mask arithmetic, including its rounding, in the shader policy checks.
 #define FOVEATED_CENTER_FEATHER_MIN minimumFeather
 #include "../package/Shaders/Common/FoveatedMask.hlsli"
+#include "../package/Shaders/Common/FoveatedReceiverSupport.hlsli"
+
 #include "../features/Upscaling/Shaders/Upscaling/FoveatedExterior.hlsli"
 #undef FOVEATED_CENTER_FEATHER_MIN
 #undef FOVEATED_MASK_SHAPE_POWER

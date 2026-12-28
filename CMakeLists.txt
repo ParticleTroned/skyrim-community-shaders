@@ -4520,6 +4520,7 @@ if(BUILD_CONTROLLER_TESTS)
     add_controller_test(
         shadow_dispatch_bounds_test ShadowDispatchBounds tests/shadow_dispatch_bounds_test.cpp
     )
+    include("${PROJECT_SOURCE_DIR}/tests/shadow_group_culling.cmake")
     add_controller_test(
         sss_dispatch_regions_test SSSDispatchRegions tests/sss_dispatch_regions_test.cpp
     )

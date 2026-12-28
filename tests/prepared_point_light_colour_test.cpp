@@ -176,7 +176,7 @@ namespace
 			context->ClearUnorderedAccessViewUint(colours->uav.Get(), poison);
 		}
 
-		void Prepare(unsigned count, bool enabled, unsigned gridWidth, unsigned gridHeight = 1, unsigned gridDepth = 1)
+		void Prepare(unsigned count, bool enabled, unsigned gridWidth, unsigned gridHeight = 1, unsigned gridDepth = 1, bool foveatedContacts = false)
 		{
 			ID3D11ShaderResourceView* nullView = nullptr;
 			context->PSSetShaderResources(41, 1, &nullView);
@@ -184,7 +184,9 @@ namespace
 			context->UpdateSubresource(lights.buffer.Get(), 0, nullptr, lightData.data(), 0, 0);
 			culling->SetVariable("LightCount", count);
 			culling->SetVariable("PreparePointLightColours", unsigned(enabled));
-			culling->SetVariable("ClusterSize", std::array<unsigned, 4>{ gridWidth, gridHeight, gridDepth, 0 });
+			culling->SetVariable("ClusterSize", std::array<unsigned, 4>{ gridWidth, gridHeight, gridDepth, unsigned(foveatedContacts) });
+			if (foveatedContacts)
+				culling->SetVariable("ContactShadowRects", std::array<unsigned, 8>{ 1, 2, 7, 9, 10, 4, 16, 16 });
 			culling->Bind(context);
 			feature->Bind(context);
 			frame->Bind(context);
@@ -236,7 +238,7 @@ namespace
 			return values;
 		}
 
-		void CheckClusterCoverage(bool particles)
+		void CheckClusterCoverage(bool particles, bool foveatedContacts = false)
 		{
 			for (unsigned i = 0; i < capacity; ++i) {
 				lightData[i] = Light{};
@@ -250,23 +252,30 @@ namespace
 			for (unsigned count : { 0u, 1u, capacity }) {
 				context->ClearUnorderedAccessViewUint(grid.uav.Get(), poison);
 				context->ClearUnorderedAccessViewUint(contactGrid.uav.Get(), poison);
-				Prepare(count, true, 17, 17, 5);
+				Prepare(count, true, 17, 17, 5, foveatedContacts);
 				const auto visible = Read(grid), visibleIndices = Read(indices), contact = Read(contactGrid), candidates = Read(contactIndices);
 				const unsigned expectedVisible = std::min(count, 256u), expectedContact = std::min(count, particles ? 4u : 8u);
-				Require(Read(counter)[0] == clusterCapacity * expectedContact, "Cluster contact allocation count differs");
+				unsigned expectedAllocation = 0;
 				for (unsigned cluster = 0; cluster < clusterCapacity; ++cluster) {
 					Require(visible[cluster * 4] == cluster * 256 && visible[cluster * 4 + 1] == expectedVisible,
 						"Logical cluster tile lost or duplicated a cluster");
 					for (unsigned i = 0; i < expectedVisible; ++i)
 						Require(visibleIndices[cluster * 256 + i] == i, "Cluster visibility indices differ");
+					const unsigned x = cluster % 17, y = cluster / 17 % 17;
+					const bool hasReceiver = !foveatedContacts || (x == 8 && y == 8) ||
+					                         (x >= 1 && x < 7 && y >= 2 && y < 9) || (x >= 10 && x < 16 && y >= 4 && y < 16);
+					const unsigned expectedClusterContact = hasReceiver ? expectedContact : 0;
+					expectedAllocation += expectedClusterContact;
 					const unsigned offset = contact[cluster * 4];
-					Require(contact[cluster * 4 + 1] == expectedContact && offset + expectedContact <= candidates.size(),
+					Require(contact[cluster * 4 + 1] == expectedClusterContact && offset <= candidates.size() &&
+								expectedClusterContact <= candidates.size() - offset,
 						"Contact candidate count or offset differs");
-					std::vector<unsigned> selected(candidates.begin() + offset, candidates.begin() + offset + expectedContact);
+					std::vector<unsigned> selected(candidates.begin() + offset, candidates.begin() + offset + expectedClusterContact);
 					std::sort(selected.begin(), selected.end());
-					for (unsigned i = 0; i < expectedContact; ++i)
-						Require(selected[i] == expectedVisible - expectedContact + i, "Strongest contact light selection differs");
+					for (unsigned i = 0; i < expectedClusterContact; ++i)
+						Require(selected[i] == expectedVisible - expectedClusterContact + i, "Strongest contact light selection differs");
 				}
+				Require(Read(counter)[0] == expectedAllocation, "Cluster contact allocation count differs");
 				for (unsigned i = clusterCapacity * 4; i < visible.size(); ++i)
 					Require(visible[i] == ~0u && contact[i] == ~0u, "Partial cluster group wrote past the grid");
 			}
@@ -408,6 +417,11 @@ int main()
 				Fixture fixture(device.Get(), context.Get(), vr, reference);
 				fixture.CheckClusterCoverage(false);
 				fixture.CheckClusterCoverage(true);
+				if (vr) {
+					fixture.CheckClusterCoverage(false, true);
+					fixture.CheckClusterCoverage(true, true);
+					fixture.CheckClusterCoverage(false);
+				}
 				for (unsigned i = 0; i < capacity; ++i) {
 					std::copy_n(colours[i % colours.size()].begin(), 3, fixture.lightData[i].colour.begin());
 					fixture.lightData[i].fade = i % 3 == 0 ? 0 : 0.83f;

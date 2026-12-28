@@ -7,6 +7,7 @@
 #include "Utils/LazyShader.h"
 #include "Utils/PointLightFlags.h"
 
+#include "Features/LightLimitFix/ContactShadowFoveation.h"
 #include "Features/LightLimitFix/EffectSpotlight.h"
 #include "Features/LightLimitFix/LightAttach.h"
 #include "Features/LightLimitFix/LightCountDiagnostics.h"
@@ -137,9 +138,11 @@ public:
 		uint ContactShadowParams;
 		uint PreparePointLightColours;
 		uint ClusterSize[4];
+		std::array<LightLimitFixDetail::ContactShadowRect, 2> ContactShadowRects;
 	};
 	STATIC_ASSERT_ALIGNAS_16(LightCullingCB);
-	static_assert(sizeof(LightCullingCB) == 32);
+	static_assert(sizeof(LightCullingCB) == 64);
+	static_assert(offsetof(LightCullingCB, ContactShadowRects) == 32);
 
 	struct alignas(16) PerFrame
 	{

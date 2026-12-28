@@ -2315,7 +2315,7 @@ namespace
 		drawDetailBudget(
 			"Lighting Auxiliary Detail",
 			settings.EnableLightingFoveation,
-			"Reduces auxiliary lighting work outside the fitted FOV mask.");
+			"Reduces auxiliary lighting work and contact-shadow preparation outside the fitted FOV mask.");
 
 		ImGui::BeginDisabled(!ssrAvailable);
 		drawDetailBudget(

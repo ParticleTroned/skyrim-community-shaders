@@ -11,6 +11,7 @@
 #include "Upscaling/FoveatedMaskCalibration.h"
 #include "Upscaling/FoveatedMaskVisualization.h"
 #include "Upscaling/FoveatedRegionPlan.h"
+#include "Upscaling/Foveation/ExteriorPolicy.h"
 #include "Upscaling/Foveation/RegionCache.h"
 #include "Upscaling/LumaSharpen/LumaSharpen.h"
 #include "Upscaling/NeuralRendering/CaptureEvidence.h"
@@ -1520,6 +1521,10 @@ public:
 		float4 preview;        // xy=other eye center, z=eye index, w=full-image coverage
 		Matrix previewClipToOtherEye;
 		float4 previewArea;  // x=area saved percent, y=validated stereo projection, z=binocular diagnostic overlay
+		std::array<std::array<uint32_t, 4>, 4> exteriorRects{};
+		std::array<uint32_t, 4> exteriorGroupEnds{};
+		std::array<uint32_t, 4> exteriorDispatch{};  // x=groups per row, y=total groups, z=discard exterior
+		std::array<uint32_t, 4> exteriorSupport{};   // protected min/max output coordinates
 	};
 
 	struct FoveatedCenterBlendCB
@@ -1592,10 +1597,12 @@ public:
 		"UpscalingDataCB source bounds offset changed; update HLSL cbuffer.");
 	static_assert(sizeof(DynamicResolutionStretchCB) == 48, "DynamicResolutionStretchCB layout changed; update HLSL cbuffer.");
 	static_assert(sizeof(VRMenuLayerCompositeCB) == 16, "VRMenuLayerCompositeCB layout changed; update HLSL cbuffer.");
-	static_assert(sizeof(FoveatedPeripheryCB) == 192, "FoveatedPeripheryCB layout changed; update HLSL cbuffer.");
+	static_assert(sizeof(FoveatedPeripheryCB) == 304, "FoveatedPeripheryCB layout changed; update HLSL cbuffer.");
 	static_assert(offsetof(FoveatedPeripheryCB, preview) == 96, "Preview offsets must match HLSL.");
 	static_assert(offsetof(FoveatedPeripheryCB, previewClipToOtherEye) == 112, "Preview projection must match HLSL.");
 	static_assert(offsetof(FoveatedPeripheryCB, previewArea) == 176, "Preview area must match HLSL.");
+	static_assert(offsetof(FoveatedPeripheryCB, exteriorRects) == 192, "Exterior rectangles must match HLSL.");
+	static_assert(offsetof(FoveatedPeripheryCB, exteriorSupport) == 288, "Exterior support must match HLSL.");
 	static_assert(sizeof(FoveatedCenterBlendCB) == 96, "FoveatedCenterBlendCB layout changed; update HLSL cbuffer.");
 	static_assert(sizeof(FoveatedSpatialCompositeCB) == 96, "FoveatedSpatialCompositeCB layout changed; update HLSL cbuffer.");
 	static_assert(sizeof(PeripheryTAACB) == 336, "PeripheryTAACB layout changed; update HLSL cbuffer.");
@@ -3682,6 +3689,8 @@ public:
 		bool usePeripheryTAAProfile = false;
 		bool visualizeMask = false;
 		bool resetPeripheryTAA = false;
+		bool discardExterior = false;
+		uint32_t exteriorSupportPadding = FoveatedExterior::kOutputSupportPadding;
 		uint32_t peripheryTAAHistoryReadIndex = 0;
 		uint32_t peripheryTAAHistoryWriteIndex = 0;
 		ID3D11ShaderResourceView* peripherySourceSRV = nullptr;
@@ -3709,6 +3718,10 @@ public:
 		uint64_t neuralGeneration = 0;
 		Streamline::DLSSViewportRole dlssViewportRole = Streamline::DLSSViewportRole::FoveatedCenter;
 	};
+	/** Called only for late presentation; pending neural inputs retain their original colour. */
+	[[nodiscard]] bool CanDiscardFoveatedPresentationExterior();
+	/** Writes only exterior bands, preserving the visible output and its sampling support. */
+	bool DispatchFoveatedExteriorBands(const FoveatedEyeDispatchParams& params, ID3D11UnorderedAccessView* output, const FoveatedRegionPlan::Rect& outer);
 	void ConfigureFoveatedPeripherySourceRegion(FoveatedEyeDispatchParams& params, const eastl::unique_ptr<Texture2D>& sourceTexture, uint32_t validWidth, uint32_t validHeight) const;
 	FidelityFX::UpscaleResult DispatchFoveatedVendorEyeComposite(UpscaleMethod a_upscaleMethod, uint32_t eyeIndex, const FoveatedEyeDispatchParams& params, NeuralCenterDispatchResult* neuralResult = nullptr);
 	FidelityFX::UpscaleResult DispatchSingleFoveatedVendorEye(UpscaleMethod a_upscaleMethod, uint32_t eyeIndex, ID3D11Resource* colorIn, ID3D11Resource* depthIn, ID3D11Resource* motionVectorsIn, ID3D11Resource* reactiveMaskIn, ID3D11Resource* transparencyMaskIn, uint32_t outputWidthPerEye, uint32_t outputHeight, uint32_t inputWidthPerEye, uint32_t inputHeight, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, uint32_t colorInputBaseOffsetX = 0, uint32_t depthInputBaseOffsetX = 0, uint32_t auxInputBaseOffsetX = 0, ID3D11UnorderedAccessView* outputUAV = nullptr, Streamline::DLSSViewportRole dlssViewportRole = Streamline::DLSSViewportRole::FoveatedCenter, UINT submitSourceSubresource = 0, const D3D11_BOX* submitSourceBox = nullptr, bool compositeCenter = true, NeuralCenterPhase neuralCenterPhase = NeuralCenterPhase::Disabled, bool neuralEyeApplied = false, NeuralCenterDispatchResult* neuralResult = nullptr, bool neuralDirectCommit = false, bool neuralDirectOutputMayNeedRestore = false, NeuralRendering::RendererApplyArgs* neuralBatchArgs = nullptr, uint32_t neuralSourceFrame = std::numeric_limits<uint32_t>::max(), uint64_t neuralGeneration = 0);

@@ -11,6 +11,7 @@ using uint = unsigned;
 
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 
 namespace globals::game
@@ -89,6 +90,10 @@ struct Upscaling
 	std::array<float2, 2> fovOffsets{ float2{ -0.03f, 0.02f }, float2{ 0.04f, -0.01f } };
 	bool IsNeuralRenderingRequested() const { return settings.neuralRenderingEnabled; }
 	auto GetNeuralRenderingMode() const { return NeuralRendering::ClampRenderingMode(settings.neuralRenderingMode); }
+	auto GetNeuralRenderingInsertionPoint() const { return NeuralRendering::ResolveInsertionPoint(GetNeuralRenderingMode(), settings.neuralRenderingInsertionPoint); }
+	std::optional<NeuralRendering::InsertionPoint> latchedInsertionPoint;
+	auto GetLatchedNeuralRenderingInsertionPoint() const { return latchedInsertionPoint.value_or(GetNeuralRenderingInsertionPoint()); }
+	bool CanDiscardFoveatedPresentationExterior();
 	UpscaleMethod method = UpscaleMethod::kDLSS;
 	UpscaleMethod GetRuntimeUpscaleMethod() const { return method; }
 	UpscaleMethod GetUpscaleMethod() const { return method; }
@@ -390,6 +395,62 @@ void CheckLegacyTaaBinocularCoverage()
 		"Legacy diagnostics must still report a real nasal gap when the active ring cannot cover the required shared view");
 }
 
+void CheckPresentationExteriorEligibility()
+{
+	Upscaling upscaling;
+	upscaling.settings.neuralRenderingEnabled = false;
+	const auto buildPlan = [&](float centerScale, bool useTaa = false, bool stereo = true) {
+		Require(upscaling.BuildFoveatedDispatchRects(1007, 811, 1511, 1217, stereo,
+				centerScale, 0.0f, 1.1f, Upscaling::UpscaleMethod::kDLSS, useTaa),
+			"Presentation exterior fixture needs a valid resolved plan");
+	};
+	buildPlan(.6f);
+	Require(upscaling.CanDiscardFoveatedPresentationExterior(), "Fitted FOV-only output may discard its exterior");
+	upscaling.settings.foveatedVendorDispatch = false;
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Disabled FOV must preserve full output");
+	upscaling.settings.foveatedVendorDispatch = true;
+	upscaling.settings.foveatedPeripheryMaskVisualization = true;
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Mask previews must retain their exterior");
+	upscaling.settings.foveatedPeripheryMaskVisualization = false;
+	globals::game::isVR = false;
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Flat output must preserve its exterior");
+	globals::game::isVR = true;
+	upscaling.foveatedRectCache.Reset();
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Missing resolved geometry cannot prove disposable exterior");
+	buildPlan(.6f, false, false);
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Mono geometry cannot prove disposable stereo exterior");
+	buildPlan(1.0f);
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Full-eye FOV-only coverage must retain every corner");
+
+	upscaling.settings.foveatedCenterArea = 1.0f;
+	upscaling.settings.periphery_taa_outer_scale = 1.0f;
+	buildPlan(.35f, true);
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Full-eye outer TAA coverage must not be narrowed to the vendor center");
+	upscaling.settings.periphery_taa_outer_scale = .8f;
+	buildPlan(.35f, true);
+	Require(upscaling.CanDiscardFoveatedPresentationExterior(), "A legacy fitted TAA outer mask must use its resolved coverage");
+
+	upscaling.settings.neuralRenderingEnabled = true;
+	upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::ReducedResolution);
+	NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+	Require(upscaling.settings.foveatedVendorDispatch && !upscaling.settings.neuralRenderingRenderscaleFov,
+		"Full-image reduced NR must be exercised with the raw FOV flag still enabled");
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Unmasked NR must reject a retained fitted plan");
+	buildPlan(.35f, true);
+	Require(upscaling.foveatedRectCache.Plan().eyes[0].output.CoversExtent(1511, 1217) &&
+			!upscaling.CanDiscardFoveatedPresentationExterior(),
+		"Full-image reduced NR must preserve every corner after plan resolution");
+	upscaling.settings.foveatedCenterArea = .6f;
+	NeuralRendering::NormalizeRenderingCoverage(upscaling.settings, true);
+	buildPlan(.6f);
+	Require(upscaling.CanDiscardFoveatedPresentationExterior(), "Reduced NR with a fitted visible mask may discard exterior");
+	upscaling.latchedInsertionPoint = NeuralRendering::InsertionPoint::FinalLdrPreUi;
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Latched final-LDR NR must preserve filter inputs");
+	upscaling.latchedInsertionPoint.reset();
+	upscaling.settings.neuralRenderingMode = static_cast<uint>(NeuralRendering::RenderingMode::FullResolution);
+	Require(!upscaling.CanDiscardFoveatedPresentationExterior(), "Requested final-LDR NR must preserve filter inputs");
+}
+
 int main()
 {
 	try {
@@ -397,6 +458,7 @@ int main()
 		CheckLegacyTaaDispatch();
 		CheckLegacyTaaBinocularCoverage();
 		CheckHeadsetSetupTransaction();
+		CheckPresentationExteriorEligibility();
 		Upscaling upscaling;
 		const auto baseline = upscaling.GetActiveUpscalingFoveatedProfile();
 		for (const bool savedHardEdge : { false, true })
@@ -568,7 +630,7 @@ int main()
 					upscaling.foveatedRectCache.Plan().eyes[0].input.CoversExtent(1007, 811) &&
 					upscaling.foveatedRectCache.Plan().eyes[0].output.CoversExtent(1511, 1217),
 			"Flat renderscale NR must retain complete mono coverage");
-		std::cout << "Shared FOV geometry passed, including 18 VR renderscale on/off comparisons and flat coverage\n";
+		std::cout << "Shared FOV geometry and presentation exterior eligibility passed, including 18 VR renderscale on/off comparisons and flat coverage\n";
 		return 0;
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';

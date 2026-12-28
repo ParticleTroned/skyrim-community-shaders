@@ -352,6 +352,34 @@ namespace
 		}
 	}
 
+	void VerifyEmptyReceivers(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	{
+		const UINT width = vr ? 130 : 65;
+		constexpr UINT height = 49;
+		Fixture fixture(device, context, vr, true, true, width, height, D3D11_FILTER_MIN_MAG_MIP_LINEAR);
+		fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams1", float4{ .725f, .61f, .725f, .61f });
+		fixture.frame->SetVariable("FrameBuffer::DynamicResolutionParams2", float4{ 1 / .725f, 1 / .61f, .725f, .725f });
+		SharedDataCB data{};
+		data.VolumetricLightingClarity = { .6f, 3, 0, 0 };
+		data.VolumetricLightingOpacity = 2;
+		data.VolumetricLightingSaturation = 4;
+		data.VolumetricLightingCustomColor = { 0, 1, 0, 1 };
+		for (float raw : { 0.0f, -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+			const std::vector<float4> pixels(width * height, { raw, 0, 0, 0 });
+			context->UpdateSubresource(fixture.shafts.resource.Get(), 0, nullptr, pixels.data(), width * sizeof(float4), 0);
+			for (bool linear : { false, true }) {
+				const float4 expected = linear ? float4{ std::pow(.1f, 1.6f), std::pow(.2f, 1.6f), std::pow(.3f, 1.6f), 0 } : Fixture::flarePixels[0];
+				for (float gamma : { .5f, 1.0f, 2.0f }) {
+					for (bool depthAvailable : { false, true }) {
+						fixture.depthAvailable = depthAvailable;
+						for (const auto& pixel : fixture.DrawPixels({ 2, .6f, .2f, 0 }, data, linear, gamma))
+							Expect(pixel, expected, "Empty volumetric receivers changed lens flare or retained clarity lighting");
+					}
+				}
+			}
+		}
+	}
+
 	void VerifySeparation(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
 	{
 		const UINT width = vr ? 256 : 128;
@@ -608,6 +636,7 @@ int main()
 		for (bool vr : { false, true }) {
 			VerifyClarity(device.Get(), context.Get(), vr);
 			VerifyClarityFiltering(device.Get(), context.Get(), vr);
+			VerifyEmptyReceivers(device.Get(), context.Get(), vr);
 			VerifySeparation(device.Get(), context.Get(), vr);
 			VerifySilhouettes(device.Get(), context.Get(), vr);
 			std::cout << (vr ? "VR" : "SE/AE") << " separation: independent controls, moving silhouettes, fog gradients, gamma, dynamic bounds and depth fallback passed\n";

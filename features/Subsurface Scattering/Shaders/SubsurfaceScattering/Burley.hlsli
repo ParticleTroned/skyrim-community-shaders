@@ -145,8 +145,6 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 		float radius = max(RadiusApprox(d, rand.x), 1e-5f);
 		float theta = rand.y * 2.0f * Math::PI;
 
-		float pdf = GetBurleyPDF(radius, dmfpForSampling, s);
-
 		float2 uvOffset = uvScale * radius;
 		uvOffset.x *= cos(theta);
 		uvOffset.y *= sin(theta);
@@ -160,6 +158,7 @@ float4 BurleyNormalizedSS(uint2 DTid, float2 texCoord, uint eyeIndex, float sssA
 		if (!mask)
 			continue;
 
+		float pdf = GetBurleyPDF(radius, dmfpForSampling, s);
 		float3 sampleLinearColor = Color::IrradianceToLinear(ColorTexture[samplePixcoord].xyz) * maskSample;
 		float3 sampleAlbedo = BurleyDecodeAlbedo(AlbedoTexture[samplePixcoord].xyz);
 		float3 sampleColor = BurleyRemoveAlbedo(sampleLinearColor, sampleAlbedo);

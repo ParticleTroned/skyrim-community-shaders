@@ -1,6 +1,16 @@
 #ifndef CSX_MOTION_SHARPENING
 #define CSX_MOTION_SHARPENING
 
+#include "Upscaling/FoveatedExterior.hlsli"
+
+bool SharpeningOutsideFoveatedSupport(uint2 pixel, uint2 outputSize, float4 geometry, float4 support)
+{
+	if (geometry.w <= 0.5)
+		return false;
+	float2 uv = (float2(pixel) + 0.5) / float2(outputSize);
+	return FoveatedOutsideProtectedSupport(uv, uv, geometry.x, geometry.y, geometry.z, support.xy, support.zw);
+}
+
 uint2 MotionSharpeningSourcePixel(uint2 localOutput, uint2 outputSize, uint4 sourceRect)
 {
 	uint2 pixel = uint2((float2(localOutput) + 0.5) * float2(sourceRect.zw) / float2(outputSize));

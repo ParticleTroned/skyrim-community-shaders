@@ -19,6 +19,8 @@ cbuffer LumaSharpenConfig : register(b0)
 	uint outputSplitX;
 	float pad;
 #endif
+	float4 foveatedGeometry;
+	float4 foveatedSupport;
 };
 
 Texture2D<float4> Source : register(t0);
@@ -52,6 +54,11 @@ float3 LoadSourceClamped(int2 pixel, int2 maxPixel, uint centerX)
 	if (DTid.x >= texDim.x || DTid.y >= texDim.y)
 		return;
 #endif
+	// The submit owner proves this is final foveated colour and retains filter input support.
+	if (SharpeningOutsideFoveatedSupport(DTid.xy, texDim, foveatedGeometry, foveatedSupport)) {
+		Dest[DTid.xy] = float4(0.0, 0.0, 0.0, 0.0);
+		return;
+	}
 
 	int2 sp = int2(DTid.xy);
 	int2 maxPixel = int2(texDim) - int2(1, 1);

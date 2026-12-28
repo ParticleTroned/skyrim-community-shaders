@@ -32,6 +32,7 @@ extract("src/Features/Upscaling/Foveation/Calibration.cpp" "bool Upscaling::Vali
 extract("src/Features/Upscaling/Foveation/Calibration.cpp" "bool Upscaling::PrepareFoveatedMaskCalibration(" "" calibration)
 extract("src/Features/Upscaling/FoveationHost.cpp" "Upscaling::ActiveUpscalingFoveatedProfile Upscaling::GetActiveUpscalingFoveatedProfile()" "float Upscaling::GetActiveFoveatedSharedVisibleScale()" profile)
 extract("src/Features/Upscaling/FoveationHost.cpp" "bool Upscaling::BuildFoveatedDispatchRects(" "bool Upscaling::GetFoveatedEncodeRegions(" build)
+extract("src/Features/Upscaling/FoveatedVendorDispatch.cpp" "bool Upscaling::CanDiscardFoveatedPresentationExterior()" "bool Upscaling::DispatchFoveatedExteriorBands(" exterior_policy)
 extract("src/Features/Upscaling/NeuralRendering/HostPasses.cpp" "bool Upscaling::PrepareFullResolutionNeuralInputs(" "void Upscaling::PrepareMainFullResolutionNeuralFrame()" prepare)
 extract("src/Features/Upscaling/NeuralRendering/HostPasses.cpp" "bool Upscaling::ApplyFinalLdrNeuralStereo(" "bool Upscaling::PrepareFullResolutionNeuralInputs(" apply)
 string(REGEX REPLACE "[ \t\r\n]+" " " apply "${apply}")
@@ -60,4 +61,4 @@ endif()
 file(MAKE_DIRECTORY "${OUTPUT_DIRECTORY}")
 file(WRITE "${OUTPUT_DIRECTORY}/neural_full_resolution_fov_types.h" "${constants}\nFoveatedRegionCache foveatedRectCache;\n${profile_type}")
 file(WRITE "${OUTPUT_DIRECTORY}/neural_full_resolution_fov_under_test.h"
-    "${headset_snapshot}\n${availability_policy}\n${helper_constants}\n${helpers}\n${profile_parameters}\n${reference_capture}\n${binocular}\n${setup_context}\n${confirmation}\n${calibration}\n${profile}\n${build}")
+    "${headset_snapshot}\n${availability_policy}\n${helper_constants}\n${helpers}\n${profile_parameters}\n${reference_capture}\n${binocular}\n${setup_context}\n${confirmation}\n${calibration}\n${profile}\n${build}\n${exterior_policy}")

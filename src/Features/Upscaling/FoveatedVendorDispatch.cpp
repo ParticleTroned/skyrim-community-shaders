@@ -12,6 +12,7 @@
 #include "Features/Upscaling/Detail/VRPolicy.h"
 #include "Features/Upscaling/Detail/VRSubmit.h"
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
+#include "Features/Upscaling/Foveation/ExteriorBands.h"
 #include "Features/Upscaling/TextureExtent.h"
 #include "Features/Upscaling/NeuralRendering/ModelResolution.h"
 #include "Features/Upscaling/NeuralRendering/Renderer.h"
@@ -1606,6 +1607,80 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorCenterStereo(UpscaleM
 	}
 }
 
+bool Upscaling::CanDiscardFoveatedPresentationExterior()
+{
+	if (!globals::game::isVR || !settings.foveatedVendorDispatch || settings.foveatedPeripheryMaskVisualization)
+		return false;
+	const auto& regionPlan = foveatedRectCache.Plan();
+	const float visibleScale = regionPlan.peripheryTAAOuterScale > 0.0f ? regionPlan.peripheryTAAOuterScale : regionPlan.centerScale;
+	if (!regionPlan.IsValid() || !regionPlan.isVR || !FoveatedCommon::IsActiveCoverage(visibleScale))
+		return false;
+	return !IsNeuralRenderingRequested() ||
+	       (NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly,
+				globals::game::isVR, settings.neuralRenderingRenderscaleFov) &&
+			GetNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi &&
+			GetLatchedNeuralRenderingInsertionPoint() != NeuralRendering::InsertionPoint::FinalLdrPreUi);
+}
+
+bool Upscaling::DispatchFoveatedExteriorBands(const FoveatedEyeDispatchParams& params,
+	ID3D11UnorderedAccessView* output, const FoveatedRegionPlan::Rect& outer)
+{
+	if (!UpscalingTextures::ValidExtent(params.outputWidthPerEye, params.outputHeight) ||
+		!outer.IsValid() || outer.maxX > params.outputWidthPerEye || outer.maxY > params.outputHeight)
+		return false;
+	const auto bands = FoveatedExterior::Bands::Build(params.outputWidthPerEye, params.outputHeight, outer);
+	if (!bands.GroupCount())
+		return true;
+	auto* shader = GetFoveatedPeripheryCS();
+	auto* context = globals::d3d::context;
+	auto* deferred = globals::deferred;
+	if (!shader || !context || !deferred || !deferred->linearSampler || !output || !foveatedPeripheryCB ||
+		!params.peripherySourceSRV || !params.peripherySourceWidth || !params.peripherySourceHeight)
+		return false;
+
+	FoveatedPeripheryCB cb{};
+	cb.outputDim = { static_cast<float>(params.outputWidthPerEye), static_cast<float>(params.outputHeight) };
+	cb.invOutputDim = { 1.0f / cb.outputDim.x, 1.0f / cb.outputDim.y };
+	cb.invSourceDim = { 1.0f / params.peripherySourceWidth, 1.0f / params.peripherySourceHeight };
+	const auto source = FoveatedRegionPlan::ClampNormalizedTextureRegion(params.peripherySourceScaleX,
+		params.peripherySourceScaleY, params.peripherySourceOffsetX, params.peripherySourceOffsetY);
+	cb.sourceScale = source.scale;
+	cb.sourceOffset = source.offset;
+	cb.jitter = GetJitterForDispatch();
+	cb.exteriorRects = bands.rectangles;
+	cb.exteriorGroupEnds = bands.groupEnds;
+	cb.exteriorDispatch = { bands.groupsPerRow, bands.GroupCount(), params.discardExterior ? 1u : 0u, 0u };
+	const auto padding = FoveatedExterior::RectangularSupportPadding(params.outputWidthPerEye,
+		params.outputHeight, params.exteriorSupportPadding);
+	const auto support = FoveatedRegionPlan::ExpandRect(outer, padding,
+		params.outputWidthPerEye, params.outputHeight);
+	cb.exteriorSupport = { support.minX, support.minY, support.maxX, support.maxY };
+	foveatedPeripheryCB->Update(cb);
+
+	ID3D11Buffer* buffer = foveatedPeripheryCB->CB();
+	ID3D11ShaderResourceView* sourceView = params.peripherySourceSRV;
+	ID3D11SamplerState* sampler = deferred->linearSampler;
+	auto releaseBindings = ScopeExit([&] {
+		ID3D11Buffer* noBuffer = nullptr;
+		ID3D11ShaderResourceView* noSource = nullptr;
+		ID3D11UnorderedAccessView* noOutput = nullptr;
+		ID3D11SamplerState* noSampler = nullptr;
+		context->CSSetConstantBuffers(0, 1, &noBuffer);
+		context->CSSetShaderResources(0, 1, &noSource);
+		context->CSSetUnorderedAccessViews(0, 1, &noOutput, nullptr);
+		context->CSSetSamplers(0, 1, &noSampler);
+		context->CSSetShader(nullptr, nullptr, 0);
+	});
+	context->CSSetShader(shader, nullptr, 0);
+	context->CSSetConstantBuffers(0, 1, &buffer);
+	context->CSSetShaderResources(0, 1, &sourceView);
+	context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+	context->CSSetSamplers(0, 1, &sampler);
+	CS_GPU_PASS("Upscaling::FoveatedExterior");
+	context->Dispatch(bands.groupsPerRow, bands.rows, 1);
+	return true;
+}
+
 void Upscaling::ConfigureFoveatedPeripherySourceRegion(FoveatedEyeDispatchParams& params, const eastl::unique_ptr<Texture2D>& sourceTexture, uint32_t validWidth, uint32_t validHeight) const
 {
 	params.peripherySourceSRV = sourceTexture && sourceTexture->srv ? sourceTexture->srv.get() : nullptr;
@@ -1982,16 +2057,11 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 					return failAfterUnbind();
 			}
 
-			if (!dispatchRectMinusHole(
-					0,
-					0,
-					params.outputWidthPerEye,
-					params.outputHeight,
-					taaOuter.minX,
-					taaOuter.minY,
-					taaOuter.maxX,
-					taaOuter.maxY,
-					dispatchPeripheryBand)) {
+			if (params.visualizeMask) {
+				if (!dispatchRectMinusHole(0, 0, params.outputWidthPerEye, params.outputHeight,
+						taaOuter.minX, taaOuter.minY, taaOuter.maxX, taaOuter.maxY, dispatchPeripheryBand))
+					return failAfterUnbind();
+			} else if (!DispatchFoveatedExteriorBands(params, outputColorUAV, taaOuter)) {
 				return failAfterUnbind();
 			}
 		} else if (!dispatchPeripheryBand(0, 0, params.outputWidthPerEye, params.outputHeight)) {
@@ -2561,6 +2631,9 @@ FidelityFX::UpscaleResult Upscaling::DispatchSubmitStageFoveatedVendorEye(Upscal
 	params.usePeripheryTAA = usePeripheryTAA;
 	params.usePeripheryTAAProfile = usePeripheryTAAProfile;
 	params.visualizeMask = visualizeMask;
+	params.discardExterior = CanDiscardFoveatedPresentationExterior();
+	params.exteriorSupportPadding = FoveatedExterior::kOutputSupportPadding +
+	                                (protectPostProcessInput ? FoveatedExterior::kSharpeningInputPadding : 0u);
 	params.resetPeripheryTAA = resetPeripheryTAA;
 	params.peripheryTAAHistoryReadIndex = peripheryTAAReadIndex;
 	params.peripheryTAAHistoryWriteIndex = peripheryTAAWriteIndex;

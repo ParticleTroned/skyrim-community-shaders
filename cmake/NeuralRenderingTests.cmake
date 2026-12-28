@@ -371,7 +371,7 @@ add_custom_command(
     COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_SOURCE_DIR}"
         "-DOUTPUT_DIRECTORY=${_neural_full_resolution_fov_test_dir}" -P
         "${PROJECT_SOURCE_DIR}/tests/extract_neural_full_resolution_fov.cmake"
-    DEPENDS src/Features/Upscaling/Detail/Foveation.h src/Features/Upscaling/Foveation/Calibration.cpp src/Features/Upscaling/FoveationHost.cpp src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp src/Features/Upscaling/NeuralRendering/HostPasses.cpp src/Features/Upscaling.h tests/extract_neural_full_resolution_fov.cmake
+    DEPENDS src/Features/Upscaling/Detail/Foveation.h src/Features/Upscaling/Foveation/Calibration.cpp src/Features/Upscaling/FoveationHost.cpp src/Features/Upscaling/FoveatedVendorDispatch.cpp src/Features/Upscaling/NeuralRendering/HostConfiguration.cpp src/Features/Upscaling/NeuralRendering/HostPasses.cpp src/Features/Upscaling.h tests/extract_neural_full_resolution_fov.cmake
     VERBATIM
 )
 add_controller_test(neural_full_resolution_fov_test NeuralFullResolutionFov

@@ -114,10 +114,14 @@ def extract(root, output):
     bodies.append(function(shadow_header, "\tstruct alignas(16) StereoSyncCB") + ";")
     stereo_sync = function(shadows, "void ScreenSpaceShadows::DrawStereoSync()")
     bodies.append("StereoSyncCB ShadowStereoConstants(float2 resolution) {\n"
-                  + assignment(stereo_sync, r"const uint32_t frameWidth\s*=[^;]+;")
-                  + assignment(stereo_sync, r"const uint32_t frameHeight\s*=[^;]+;")
                   + between(stereo_sync, "StereoSyncCB cbData{};", "stereoSyncCB->Update(cbData);")
                   + "return cbData; }\n")
+    bodies.append("std::array<uint32_t, 2> ShadowStereoDispatch(float2 resolution) {\n"
+                  + assignment(stereo_sync, r"const uint32_t frameWidth\s*=[^;]+;")
+                  + assignment(stereo_sync, r"const uint32_t frameHeight\s*=[^;]+;")
+                  + assignment(stereo_sync, r"const uint32_t groupsX\s*=[^;]+;")
+                  + assignment(stereo_sync, r"const uint32_t groupsY\s*=[^;]+;")
+                  + "return { groupsX, groupsY }; }\n")
     vr = sources["Features/VR.cpp"]
     start = vr.index('\t\tdrawSection("Screen-Space Effects");')
     end = vr.index('\t\tdrawSection("Shader FOV");', start)

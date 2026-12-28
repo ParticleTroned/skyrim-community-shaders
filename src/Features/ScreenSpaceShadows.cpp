@@ -760,9 +760,6 @@ void ScreenSpaceShadows::DrawStereoSync()
 		cbData.FrameDim[1] = resolution.y;
 		cbData.RcpFrameDim[0] = 1.0f / resolution.x;
 		cbData.RcpFrameDim[1] = 1.0f / resolution.y;
-		cbData.DispatchExtent[0] = static_cast<float>(frameWidth);
-		cbData.DispatchExtent[1] = static_cast<float>(frameHeight);
-		cbData.FoveatedData0[3] = 0.0f;
 
 		stereoSyncCB->Update(cbData);
 		auto cbPtr = stereoSyncCB->CB();

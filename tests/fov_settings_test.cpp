@@ -666,13 +666,15 @@ void TestShadowStereoCoverage()
 	}
 	for (const float2 resolution : { float2{ 2000, 1000 }, float2{ 1998, 997 } }) {
 		const auto constants = ShadowStereoConstants(resolution);
-		Require(constants.FoveatedData0[3] == 0.0f &&
-					constants.DispatchBase[0] == 0.0f && constants.DispatchBase[1] == 0.0f &&
-					constants.DispatchExtent[0] == resolution.x && constants.DispatchExtent[1] == resolution.y,
-			"Stereo output must cover the entire active frame without a receiver mask");
 		Require(constants.FrameDim[0] == resolution.x && constants.FrameDim[1] == resolution.y &&
 					constants.RcpFrameDim[0] == 1.0f / resolution.x && constants.RcpFrameDim[1] == 1.0f / resolution.y,
 			"Stereo coordinates must retain the active dynamic-resolution dimensions");
+		const auto groups = ShadowStereoDispatch(resolution);
+		for (size_t axis = 0; axis < groups.size(); ++axis) {
+			const auto activeSize = static_cast<uint32_t>(constants.FrameDim[axis]);
+			Require(groups[axis] * 8u >= activeSize && (groups[axis] - 1u) * 8u < activeSize,
+				"Stereo dispatch must cover the entire active frame with only edge-group padding");
+		}
 	}
 
 	up.testProfile = { true, .8f, 0.0f, 1.0f };

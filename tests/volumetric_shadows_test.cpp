@@ -372,7 +372,7 @@ namespace
 						!feature.shadowCopySRV && !feature.shadowCopyMip0SRV && !feature.shadowCopyMip1SRV &&
 						!feature.shadowCopyMip0UAV && !feature.shadowCopyMip1UAV && !feature.shadowBlurTempMip0SRV &&
 						!feature.shadowBlurTempMip1SRV && !feature.shadowBlurTempMip0UAV && !feature.shadowBlurTempMip1UAV &&
-						feature.shadowCopyWidth == 0 && feature.shadowCopyHeight == 0 && feature.fallbackShadowSRV == fallback,
+						feature.fallbackShadowSRV == fallback,
 				"Allocation failure did not discard every partial resource and preserve the fallback");
 			Require(logger::allocationErrors == previousErrors + 1, "Allocation failure was not reported once");
 			const auto allocations = globals::d3d::device->allocationCalls;

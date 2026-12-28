@@ -202,19 +202,16 @@ bool VolumetricShadows::EnsureShadowCopyTextures()
 	});
 
 	try {
-		shadowCopyWidth = kShadowCopySize;
-		shadowCopyHeight = kShadowCopySize;
-
 		D3D11_TEXTURE2D_DESC copyDesc{};
-		copyDesc.Width = shadowCopyWidth;
-		copyDesc.Height = shadowCopyHeight;
+		copyDesc.Width = kShadowCopySize;
+		copyDesc.Height = kShadowCopySize;
 		copyDesc.MipLevels = 2;
 		copyDesc.ArraySize = 1;
 		copyDesc.Format = DXGI_FORMAT_R16G16_UNORM;
 		copyDesc.SampleDesc.Count = 1;
 		copyDesc.SampleDesc.Quality = 0;
 		copyDesc.Usage = D3D11_USAGE_DEFAULT;
-		copyDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_RENDER_TARGET;
+		copyDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
 
 		DX::ThrowIfFailed(device->CreateTexture2D(&copyDesc, nullptr, &shadowCopyTexture));
 		Util::SetResourceName(shadowCopyTexture, "VolumetricShadows::ShadowCopy");
@@ -558,8 +555,6 @@ void VolumetricShadows::ReleaseShadowCopyTextures()
 	SafeRelease(shadowBlurTempMip0UAV);
 	SafeRelease(shadowBlurTempMip1UAV);
 	SafeRelease(shadowBlurTempTexture);
-	shadowCopyWidth = 0;
-	shadowCopyHeight = 0;
 	shadowCopyValid = false;
 }
 

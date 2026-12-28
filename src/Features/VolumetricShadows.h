@@ -69,8 +69,6 @@ public:
 	ID3D11ShaderResourceView* shadowCopyMip1SRV = nullptr;
 	ID3D11UnorderedAccessView* shadowCopyMip0UAV = nullptr;
 	ID3D11UnorderedAccessView* shadowCopyMip1UAV = nullptr;
-	uint32_t shadowCopyWidth = 0;
-	uint32_t shadowCopyHeight = 0;
 	bool shadowCopyValid = false;
 	// Retry failed allocation only after shader reset or device recreation.
 	bool shadowCopyAllocationFailed = false;

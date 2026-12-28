@@ -119,8 +119,11 @@ struct Upscaling
 		float centerHorizontalScale = 1.0f;
 		std::array<float2, 2> centerOffsets{};
 	} testProfile;
+	using ActiveUpscalingFoveatedProfile = Profile;
+	mutable unsigned profileQueries = 0;
 	Profile GetActiveUpscalingFoveatedProfile() const
 	{
+		++profileQueries;
 		auto result = testProfile;
 		result.available &= settings.foveatedVendorDispatch && SupportsFoveatedVendorDispatch(method);
 		return result;
@@ -231,7 +234,7 @@ namespace Util
 		void WrappedWarning(const char*, const char*) {}
 	}
 }
-void ApplyPlatformSettingOverrides(ScreenSpaceGI::Settings&) {}
+void ApplyPlatformSettingOverrides(ScreenSpaceGI::Settings&, bool = true) {}
 void SyncResolvedSharedMaskScale(ScreenSpaceGI::Settings& settings);
 void drawSection(const char*) { ImGui::Spacing(); }
 
@@ -592,6 +595,68 @@ void TestBlendCurve()
 	Require(!ValidateFovBlendCurve(json::object()).empty() && !ValidateFovBlendCurve(json{ { "enabled", 1 } }).empty(), "Boolean enabled is required");
 }
 
+void TestSsgiMaskSnapshot()
+{
+	auto& up = globals::features::upscaling;
+	auto& gi = globals::features::screenSpaceGI;
+	REL::Module::vr = globals::game::isVR = true;
+	up.loaded = true;
+	up.settings.foveatedVendorDispatch = true;
+	up.method = 2;
+	up.testProfile = { true, .65f, .0f, 1.2f, { float2{ .03f, -.02f }, float2{ -.04f, .01f } } };
+	gi.settings = {};
+	gi.settings.EnableFoveated = true;
+	up.profileQueries = 0;
+	const auto mask = ResolveSharedMask(gi.settings);
+	Require(up.profileQueries == 1 && mask.status.IsActive() && !mask.NeedsBlend(), "Hard masked AO must use one profile snapshot and direct output");
+	Require(mask.scale == .65f && mask.horizontalScale == 1.2f && mask.offsets[0].x == .03f && mask.offsets[1].y == .01f,
+		"One snapshot must retain the complete shared mask");
+	up.testProfile.sharedVisibleScale = .8f;
+	Require(mask.scale == .65f, "Captured coverage must not change after profile updates");
+	up.profileQueries = 0;
+	gi.UpdateFoveatedBounds();
+	Require(up.profileQueries == 1, "AO dispatch bounds must reuse one profile snapshot");
+	up.loaded = false;
+	up.profileQueries = 0;
+	Require(!ResolveSharedMask(gi.settings).status.IsActive() && up.profileQueries == 0,
+		"Unloaded upscaling must reject before constructing a profile");
+	Require(!ResolveSharedMask(gi.settings, up.testProfile).status.IsActive(),
+		"An available cached profile must not activate unloaded upscaling");
+	up.loaded = true;
+	up.testProfile.sharedVisibleFeather = .05f;
+	Require(ResolveSharedMask(gi.settings).NeedsBlend(), "Fractional AO coverage must retain its blend fallback");
+	for (float scale : { .98f, .99f, .995f, .9989f }) {
+		up.testProfile.sharedVisibleScale = scale;
+		Require(ResolveActiveSharedMask(gi.settings).NeedsBlend(), "Every active fractional mask must retain its blend fallback");
+	}
+	for (float scale : { .999f, 1.0f }) {
+		up.testProfile.sharedVisibleScale = scale;
+		const auto fullMask = ResolveActiveSharedMask(gi.settings);
+		Require(!fullMask.status.IsActive() && !fullMask.NeedsBlend(), "Full coverage must preserve the regular AO route");
+	}
+	up.testProfile.sharedVisibleScale = .8f;
+	gi.settings.EnableFoveated = false;
+	up.profileQueries = 0;
+	gi.UpdateFoveatedBounds();
+	SyncResolvedSharedMaskScale(gi.settings);
+	Require(!ResolveActiveSharedMask(gi.settings).status.IsActive() && gi.settings.CenterFullResMaskScale == 0.0f && up.profileQueries == 0,
+		"Unselected AO coverage must not construct render profiles");
+	gi.settings.Enabled = true;
+	for (bool available : { false, true }) {
+		up.testProfile.available = available;
+		Require(gi.GetFoveationStatus().IsAvailable() == available, "Unselected public FOV status must retain actual shared-mask availability");
+	}
+	gi.settings.EnableFoveated = true;
+	for (auto field : { &ScreenSpaceGI::Settings::EnableGI, &ScreenSpaceGI::Settings::EnableTemporalDenoiser,
+			 &ScreenSpaceGI::Settings::EnableStereoSync, &ScreenSpaceGI::Settings::ExperimentalOCUEffectFoveation }) {
+		gi.settings.*field = true;
+		up.profileQueries = 0;
+		Require(!ResolveSharedMask(gi.settings).status.IsActive() && up.profileQueries == 0,
+			"Incompatible AO processing must reject before constructing a profile");
+		gi.settings.*field = false;
+	}
+}
+
 void TestSharedFeather()
 {
 	auto& up = globals::features::upscaling;
@@ -625,7 +690,7 @@ void TestSharedFeather()
 		}
 	}
 	REL::Module::vr = globals::game::isVR = false;
-	Require(!ResolveFoveatedShadowState(shadows.bendSettings, shadows.enableStereoSync).active && !IsRuntimeFoveatedActive(gi.settings),
+	Require(!ResolveFoveatedShadowState(shadows.bendSettings, shadows.enableStereoSync).active && !ResolveSharedMask(gi.settings).status.IsActive(),
 		"Shared FOV feather consumers must remain disabled on flat runtimes");
 }
 
@@ -736,6 +801,7 @@ int main()
 		TestRejectedTransitions();
 		TestBlendCurve();
 		TestUi();
+		TestSsgiMaskSnapshot();
 		TestSharedFeather();
 		TestShadowStereoCoverage();
 		std::cout << "PASS: FOV transitions, defaults, SSGI synchronization, 64 ImGui availability combinations, DevBench validation/status, FOV curve history/checkbox, and independent OCU controls\n";

@@ -7,6 +7,11 @@
 #include "ScreenSpaceGIFoveationPolicy.h"
 #include <algorithm>
 
+namespace ScreenSpaceGIDetail
+{
+	struct FoveatedMask;
+}
+
 namespace Util
 {
 	struct ShaderCompileTiming;
@@ -94,6 +99,8 @@ public:
 	virtual void SetupRenderTargetResources() override;
 	virtual void ClearShaderCache() override;
 	bool CompileComputeShaders(Util::ShaderCompileTiming* a_timing = nullptr, bool a_prepareCache = false);
+
+	/** Checks the prepared native shader cohort, independently of the current render route. */
 	bool RequiredShadersOK() const;
 	bool ShadersOK();
 	/** @brief Compiles the currently admitted SSGI permutation set before relatch. */
@@ -102,14 +109,21 @@ public:
 	void DrawSSGI();
 	/** @brief Applies native SSAO compatibility before world rendering, even when this feature is unloaded. */
 	void SyncVanillaSSAO();
-	void UpdateSB();
 
+private:
+	bool UseStereoReprojection(bool a_runGI) const;
+	bool ShadersOK(const ScreenSpaceGIDetail::FoveatedMask& a_mask) const;
+	bool ShadersOK(const ScreenSpaceGIDetail::FoveatedMask& a_mask, bool a_runGI, bool a_useStereoReproject) const;
+	void UpdateSB(const ScreenSpaceGIDetail::FoveatedMask& a_mask);
+
+public:
 	//////////////////////////////////////////////////////////////////////////////////
 
 	bool recompileFlag = false;
 	uint outputAoIdx = 0;
 	uint outputIlIdx = 0;
 	bool idleOutputsCleared = false;
+	bool previousGeometryActive = false;
 	std::atomic_bool queuedResetHistory{ true };
 
 	class MenuOpenCloseEventHandler : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
@@ -282,9 +296,6 @@ public:
 	eastl::unique_ptr<Texture2D> texIlCoCg[2] = { nullptr };
 	eastl::unique_ptr<Texture2D> texGiSpecular[2] = { nullptr };
 	eastl::unique_ptr<Texture2D> texCenterAo = nullptr;
-	eastl::unique_ptr<Texture2D> texCenterIlY = nullptr;
-	eastl::unique_ptr<Texture2D> texCenterIlCoCg = nullptr;
-	eastl::unique_ptr<Texture2D> texCenterGiSpecular = nullptr;
 
 	inline std::tuple<ID3D11ShaderResourceView*, ID3D11ShaderResourceView*, ID3D11ShaderResourceView*, ID3D11ShaderResourceView*> GetOutputTextures()
 	{
@@ -314,17 +325,13 @@ public:
 	winrt::com_ptr<ID3D11ComputeShader> giAOOnlyOCUEffectCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> giEye0OnlyCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> giAOOnlyEye0OnlyCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> centerGIMaskedCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> centerGIMaskedAOOnlyCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> blurCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> stereoSyncCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> stereoSyncAOOnlyCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> reprojectCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> reprojectAOOnlyCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> centerStereoSyncCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> centerStereoSyncAOOnlyCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> upsampleCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> upsampleAOOnlyCompute = nullptr;
-	winrt::com_ptr<ID3D11ComputeShader> centerBlendCompute = nullptr;
 	winrt::com_ptr<ID3D11ComputeShader> centerBlendAOOnlyCompute = nullptr;
 };

@@ -18,6 +18,9 @@ def extract(root, output):
     }
     upscaling_source = sources["Features/Upscaling/Detail/Foveation.h"]
     bodies = [function(upscaling_source, "\tstruct FoveatedMaskProfileParams") + ";"]
+    bodies.append("namespace ScreenSpaceGIDetail {\n" +
+                  function(sources["Features/ScreenSpaceGI.cpp"], "\tstruct FoveatedMask") +
+                  ";\n}\nusing ScreenSpaceGIDetail::FoveatedMask;\n")
     bodies.extend(function(sources["Features/Upscaling/FoveationHost.cpp"], sig) for sig in [
             "\tfloat ClampFoveatedCenterScale(",
             "\tfloat ClampFoveatedCenterHorizontalScale(",
@@ -36,13 +39,9 @@ def extract(root, output):
             "void Upscaling::DrawFoveatedBlendSettings()",
             "void Upscaling::DrawFoveatedCalibration()"],
         "Features/ScreenSpaceGI.cpp": [
-            "\tScreenSpaceGIFoveation::Status ResolveSharedMaskStatus(",
-            "\tbool IsRuntimeFoveatedActive(",
-            "\tfloat GetUpscalingActiveSharedMaskScale()",
-            "\tfloat GetSharedUpscalingCenterMaskHorizontalScale()",
-            "\tfloat GetSharedUpscalingCenterMaskFeather()",
-            "\tstd::array<float2, 2> GetSharedUpscalingMaskOffsetsForSsgi()",
-            "\tfloat ResolveFoveatedSharedMaskScale(",
+            "\tFoveatedMask ResolveSharedMask(const ScreenSpaceGI::Settings& a_settings,\n",
+            "\tFoveatedMask ResolveSharedMask(const ScreenSpaceGI::Settings& a_settings, bool",
+            "\tFoveatedMask ResolveActiveSharedMask(",
             "\tvoid SyncResolvedSharedMaskScale(",
             "void ScreenSpaceGI::SetOCUEffectFoveationEnabled(",
             "void ScreenSpaceGI::DrawOCUEffectFoveationSettings()",
@@ -65,7 +64,8 @@ def extract(root, output):
     bodies.append(function(shadows, "bool ScreenSpaceShadows::IsFoveationActive() const"))
     bodies.append("void ScreenSpaceGI::UpdateFoveatedBounds() {\n"
                   "const bool isVR = REL::Module::IsVR();\n"
-                  "const float centerScale = ResolveFoveatedSharedMaskScale(settings);\n"
+                  "const auto mask = ResolveActiveSharedMask(settings);\n"
+                  "const float centerScale = mask.scale;\n"
                   "const std::array<uint, 2> resolution{2000, 1000};\n"
                   + between(gi, "\tusing DispatchRect = CenterDispatchRect;",
                             "\tauto forEachCenterRect") + "}\n")
@@ -89,10 +89,12 @@ def extract(root, output):
                                r"data\.VRFoveationData0\s*=\s*\{\s*centerScale[^;]+;")
                   + "return data.VRFoveationData0[1]; }\n")
     bodies.append("float SsgiBufferFeather() {\n"
+                  "const auto a_mask = ResolveActiveSharedMask(globals::features::screenSpaceGI.settings);\n"
                   "struct { float CenterFullResMaskFeather = 0.0f; } data;\n"
                   + assignment(gi, r"data\.CenterFullResMaskFeather\s*=[^;]+;")
                   + "return data.CenterFullResMaskFeather; }\n")
     bodies.append("bool SsgiBufferResolved(const ScreenSpaceGI::Settings& settings) {\n"
+                  "const auto a_mask = ResolveActiveSharedMask(settings);\n"
                   "struct { bool AOOutputResolved = false; } data;\n"
                   + assignment(gi, r"data\.AOOutputResolved\s*=[^;]+;")
                   + "return data.AOOutputResolved; }\n")

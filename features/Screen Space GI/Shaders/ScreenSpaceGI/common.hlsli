@@ -103,6 +103,10 @@ float4 filterInf(float4 v) { return float4(filterInf(v.x), filterInf(v.y), filte
 // uv - normalised position in FrameDim, both eye
 // texCoord - texture coordinate
 
+#if defined(TEMPORAL_DENOISER) || defined(HALF_RATE)
+#	define SSGI_REPROJECTION
+#endif
+
 #ifdef HALF_RES
 #	define RES_MIP 1
 #	define READ_DEPTH(tex, px) tex.Load(int3(px, RES_MIP))

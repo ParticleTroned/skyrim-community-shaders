@@ -226,7 +226,7 @@ namespace globals
 			result = globalSettings;
 			result["Disable at Boot"] = disabled;
 			for (auto* feature : Feature::features)
-				result[feature->GetName()] = feature->settings;
+				feature->SaveBaseSettings(result[feature->GetName()]);
 			return true;
 		}
 		bool ApplySettingsSnapshot(const nlohmann::json& settings, std::string&)
@@ -234,8 +234,12 @@ namespace globals
 			if (settings.contains("Disable at Boot"))
 				disabled = settings["Disable at Boot"].get<decltype(disabled)>();
 			for (auto* feature : Feature::features)
-				if (settings.contains(feature->GetName()))
-					Presets::Overlay(feature->settings, settings[feature->GetName()]);
+				if (settings.contains(feature->GetName())) {
+					nlohmann::json current;
+					feature->SaveBaseSettings(current);
+					Presets::Overlay(current, settings[feature->GetName()]);
+					feature->LoadSettings(current);
+				}
 			for (const auto& [key, value] : settings.items())
 				if (globalSettings.contains(key))
 					globalSettings[key] = value;

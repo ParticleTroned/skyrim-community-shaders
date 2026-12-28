@@ -1,11 +1,13 @@
-#include "Menu/PerformanceProfiles.h"
+#include "Features/FoveatedCommon.h"
 #include "Features/ScreenSpaceGIFoveationPolicy.h"
+#include "Menu/PerformanceProfiles.h"
 
+#include "legacy_preset_fixtures.h"
 #include "performance_profile_application_test.h"
+#include "ssgi_presets_under_test.h"
 #include <iostream>
 #include <stdexcept>
 #include <tuple>
-#include "ssgi_presets_under_test.h"
 
 using nlohmann::json;
 
@@ -118,7 +120,7 @@ void TestSsgiVisualsAndNativePresets()
 				Require(effect.settings.EnableGI && effect.settings.ResourceProfile == effect.kResourceProfileFullGI &&
 						effect.IsResourceProfileRestartPending() == vr && effect.IsEnabledRequested() == enabled && effect.settings.AOPower == .65f,
 					"Performance presets preserve Visuals GI, enabled preference, appearance and restart-latched resources");
-				Require(!SsgiPresetTest::IsRuntimeFoveatedActive(effect.settings), "Visuals GI blocks masked AO independently of the sampling preset");
+				Require(!SsgiPresetTest::ResolveSharedMask(effect.settings).status.IsActive(), "Visuals GI blocks masked AO independently of the sampling preset");
 				json saved;
 				effect.SaveSettings(saved);
 				Require(!saved.contains("CenterFullResMaskScale") && saved.value("EnableFoveated", false) == vr,
@@ -130,14 +132,66 @@ void TestSsgiVisualsAndNativePresets()
 				json restored;
 				effect.SaveSettings(restored);
 				Require(Presets::SelectDomain("ScreenSpaceGI", restored, Presets::SettingsDomain::Performance) ==
-						Presets::SelectDomain("ScreenSpaceGI", saved, Presets::SettingsDomain::Performance) &&
-						SsgiPresetTest::IsRuntimeFoveatedActive(effect.settings) == vr,
+								Presets::SelectDomain("ScreenSpaceGI", saved, Presets::SettingsDomain::Performance) &&
+							SsgiPresetTest::ResolveSharedMask(effect.settings).status.IsActive() == vr,
 					"Visuals appearance changes preserve performance choices and reactivate compatible saved FOV");
 			}
 		}
 	}
 	look.switches.clear();
 	Feature::features.clear();
+	REL::Module::vr = SsgiPresetTest::REL::Module::vr = false;
+}
+
+void TestHistoricalSsgiPerformanceProfiles()
+{
+	using namespace MenuUI::PerformancePage;
+	REL::Module::vr = SsgiPresetTest::REL::Module::vr = true;
+	const bool upscalingLoaded = globals::features::upscaling.loaded;
+	globals::features::upscaling.loaded = false;
+	auto& look = Presets::LookProfiles::Get();
+	look.switches.clear();
+	LegacyPresetFixtures::ForEach([&](const auto&, const json& source, const auto&) {
+		SsgiPresetTest::ScreenSpaceGI effect;
+		Feature::features = { &effect };
+		Load(json::object());
+		PerformanceTuningRenderer::configurations.clear();
+		auto historical = source.at("Screen Space GI");
+		effect.LoadSettings(historical);
+		effect.LatchResourceProfile();
+		json original;
+		effect.SaveSettings(original);
+		Require(original == historical && !effect.IsResourceProfileRestartPending(),
+			"historical SSGI settings load without losing saved quality, FOV or resource choices");
+		Require(CaptureCurrentSettings()["accepted"], "historical SSGI settings can be captured in MyPerformance");
+		json saved;
+		Save(saved);
+		PerformanceProfiles::UserProfile exchanged;
+		Require(PerformanceProfiles::ReadExport(PerformanceProfiles::MakeExport(user, "test"), exchanged) &&
+					exchanged.Save() == saved.at("Performance Profiles"),
+			"historical SSGI performance choices survive profile export and import");
+
+		auto edited = original;
+		edited["AOPower"] = .65f;
+		edited["EnableFoveated"] = false;
+		edited["NumSlices"] = 8;
+		edited["ResolutionMode"] = 0;
+		effect.LoadSettings(edited);
+		Load({ { "Performance Profiles", exchanged.Save() } });
+		Require(Apply("MyPerformance")["accepted"], "reloaded historical SSGI performance choices apply");
+		json restored;
+		effect.SaveSettings(restored);
+		auto expected = original;
+		expected["AOPower"] = .65f;
+		Require(restored == expected && !effect.IsResourceProfileRestartPending(),
+			("MyPerformance restores historical sampling and requested FOV while preserving current appearance: " +
+				json::diff(expected, restored).dump())
+				.c_str());
+		Feature::features.clear();
+	});
+	Load(json::object());
+	Feature::features.clear();
+	globals::features::upscaling.loaded = upscalingLoaded;
 	REL::Module::vr = SsgiPresetTest::REL::Module::vr = false;
 }
 
@@ -971,6 +1025,7 @@ int main()
 		TestDetectedHardwareWithStreamingOff();
 		TestSsgiPresets();
 		TestSsgiVisualsAndNativePresets();
+		TestHistoricalSsgiPerformanceProfiles();
 		TestBypassedSsgiRequestInVRProfiles();
 		std::cout << "Performance profile policy and unified-tier checks passed\n";
 		return 0;

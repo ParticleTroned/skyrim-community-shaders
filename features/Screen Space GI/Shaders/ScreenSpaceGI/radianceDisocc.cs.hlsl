@@ -33,10 +33,6 @@ RWTexture2D<float2> outRemappedIlCoCg : register(u4);
 RWTexture2D<float4> outRemappedPrevGISpecular : register(u5);
 #endif
 
-#if defined(TEMPORAL_DENOISER) || defined(HALF_RATE)
-#	define REPROJECTION
-#endif
-
 #ifdef TEMPORAL_DENOISER
 /** Projects a stationary surface into the previous eye, falling back when projection is invalid. */
 float2 StaticPreviousScreenPosition(float3 cameraRelativePosition, uint eyeIndex, float2 fallback)
@@ -160,7 +156,7 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 	const float2 screen_pos = Stereo::ConvertFromStereoUV(uv, eyeIndex);
 
 	float2 prev_screen_pos = screen_pos;
-#ifdef REPROJECTION
+#ifdef SSGI_REPROJECTION
 	prev_screen_pos += FULLRES_LOAD(srcMotionVec, pixCoord, uv * frameScale, samplerLinearClamp).xy;
 #endif
 	float2 prev_uv = Stereo::ConvertToStereoUV(prev_screen_pos, eyeIndex);
@@ -193,7 +189,7 @@ half3 LoadSurfaceRadiance(uint2 pixCoord, uint eyeIndex)
 		return;
 	}
 
-#ifdef REPROJECTION
+#ifdef SSGI_REPROJECTION
 	float2 staticPrevScreenPos = screen_pos;
 	if ((curr_depth <= DepthFadeRange.y) && all(isfinite(prev_screen_pos)) && !(any(prev_screen_pos < 0) || any(prev_screen_pos > 1))) {
 		// float3 curr_normal = GBuffer::DecodeNormal(srcCurrNormal[pixCoord]);

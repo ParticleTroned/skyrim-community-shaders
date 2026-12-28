@@ -1,4 +1,5 @@
 #include "FeatureSettingsScope.h"
+#include "Features/FoveatedCommon.h"
 #include "Features/ScreenSpaceGIFoveationPolicy.h"
 #include "Utils/RuntimeToggle.h"
 #include <algorithm>
@@ -50,12 +51,25 @@ namespace globals::features
 {
 	struct Upscaling
 	{
-		bool maskActive = false;
+		bool loaded = true, maskActive = false;
 		float visibleScale = 0.8f;
-		bool IsSharedFoveatedMaskActive() const { return maskActive; }
-		float GetActiveFoveatedSharedVisibleScale() const { return visibleScale; }
+		struct ActiveUpscalingFoveatedProfile
+		{
+			bool available;
+			float sharedVisibleScale;
+			float sharedVisibleFeather = 0.0f;
+			float centerHorizontalScale = 1.0f;
+			std::array<float2, 2> centerOffsets{};
+		};
+		mutable unsigned profileQueries = 0;
+		ActiveUpscalingFoveatedProfile GetActiveUpscalingFoveatedProfile() const
+		{
+			++profileQueries;
+			return { maskActive, visibleScale };
+		}
 	} upscaling;
 }
+using Upscaling = globals::features::Upscaling;
 void ClearScreenSpaceGIProfilerTimersIfDisabled(bool, const ScreenSpaceGI::Settings&) {}
 #include "ssgi_settings_reload.h"
 
@@ -123,7 +137,7 @@ void TestFoveationTransitions()
 		upscaling.visibleScale = scale;
 		ScreenSpaceGI effect;
 		ApplyPlatformSettingOverrides(effect.settings);
-		Require(IsRuntimeFoveatedActive(effect.settings) && effect.settings.CenterFullResMaskScale == scale);
+		Require(ResolveSharedMask(effect.settings).status.IsActive() && effect.settings.CenterFullResMaskScale == scale);
 		const auto before = effect.settings;
 		effect.SetFoveationEnabled(false);
 		Require(!effect.settings.EnableFoveated && effect.settings.CenterFullResMaskScale == 0.0f);
@@ -147,7 +161,7 @@ void TestFoveationTransitions()
 		else
 			selected[key] = true;
 		effect.LoadSettings(selected);
-		Require(effect.settings.EnableFoveated && !IsRuntimeFoveatedActive(effect.settings));
+		Require(effect.settings.EnableFoveated && !ResolveSharedMask(effect.settings).status.IsActive());
 		Require(effect.settings.CenterFullResMaskScale == 0.0f && effect.queuedResetHistory);
 		Require(effect.recompileFlag == (std::string_view(key) != "EnableStereoSync"));
 		json saved;
@@ -164,28 +178,28 @@ void TestFoveationTransitions()
 		Require(json(effect.settings) == saved && !effect.recompileFlag);
 		auto restored = baseline;
 		effect.LoadSettings(restored);
-		Require(IsRuntimeFoveatedActive(effect.settings) && effect.settings.EnableFoveated);
+		Require(ResolveSharedMask(effect.settings).status.IsActive() && effect.settings.EnableFoveated);
 		Require(effect.settings.CenterFullResMaskScale == upscaling.visibleScale && effect.queuedResetHistory);
 	}
 	ScreenSpaceGI pending;
 	pending.LatchResourceProfile();
 	pending.SetGIEnabled(true);
 	Require(pending.settings.EnableGI && !pending.IsGIActive() && pending.IsResourceProfileRestartPending());
-	Require(!IsRuntimeFoveatedActive(pending.settings) && pending.settings.EnableFoveated && !pending.recompileFlag);
+	Require(!ResolveSharedMask(pending.settings).status.IsActive() && pending.settings.EnableFoveated && !pending.recompileFlag);
 	pending.SetGIEnabled(false);
 	ApplyPlatformSettingOverrides(pending.settings);
-	Require(IsRuntimeFoveatedActive(pending.settings) && pending.settings.CenterFullResMaskScale == upscaling.visibleScale);
+	Require(ResolveSharedMask(pending.settings).status.IsActive() && pending.settings.CenterFullResMaskScale == upscaling.visibleScale);
 	upscaling.maskActive = false;
 	SyncResolvedSharedMaskScale(pending.settings);
-	Require(!IsRuntimeFoveatedActive(pending.settings) && pending.settings.CenterFullResMaskScale == 0.0f && pending.settings.EnableFoveated);
+	Require(!ResolveSharedMask(pending.settings).status.IsActive() && pending.settings.CenterFullResMaskScale == 0.0f && pending.settings.EnableFoveated);
 	upscaling.maskActive = true;
 	SyncResolvedSharedMaskScale(pending.settings);
-	Require(IsRuntimeFoveatedActive(pending.settings) && pending.settings.CenterFullResMaskScale == upscaling.visibleScale);
+	Require(ResolveSharedMask(pending.settings).status.IsActive() && pending.settings.CenterFullResMaskScale == upscaling.visibleScale);
 	ScreenSpaceGI normalized;
 	auto input = json(normalized.settings);
 	input["EnableGI"] = true;
 	normalized.LoadSettings(input);
-	Require(!normalized.settings.EnableGI && IsRuntimeFoveatedActive(normalized.settings));
+	Require(!normalized.settings.EnableGI && ResolveSharedMask(normalized.settings).status.IsActive());
 	Require(normalized.settings.CenterFullResMaskScale == upscaling.visibleScale);
 	upscaling.maskActive = false;
 }
@@ -266,11 +280,11 @@ void TestFoveationScopedPersistence()
 	auto restored = FeatureSettingsScope::MergeSection("VR", "Screen Space GI", actual, saved);
 	effect.LoadSettings(restored);
 	effect.SaveSettings(actual);
-	Require(actual == saved && !IsRuntimeFoveatedActive(effect.settings));
+	Require(actual == saved && !ResolveSharedMask(effect.settings).status.IsActive());
 	auto defaults = FeatureSettingsScope::MergeSection("VR", "Screen Space GI", expected, json::object());
 	effect.LoadSettings(defaults);
 	effect.SaveSettings(actual);
-	Require(actual == saved && !IsRuntimeFoveatedActive(effect.settings));
+	Require(actual == saved && !ResolveSharedMask(effect.settings).status.IsActive());
 	globals::features::upscaling.maskActive = false;
 }
 

@@ -72,7 +72,7 @@ static const float kCameraVelocityRelaxThresholdPixels = 0.50;
 static const float kCameraVelocityRelaxScale = 0.10;
 static const uint kCurrentCacheDim = 16;
 
-groupshared float4 gCurrentColorCache[kCurrentCacheDim * kCurrentCacheDim];
+groupshared float3 gCurrentColorCache[kCurrentCacheDim * kCurrentCacheDim];
 groupshared float gCurrentDepthCache[kCurrentCacheDim * kCurrentCacheDim];
 groupshared int2 gCurrentCacheBase;
 groupshared uint gTileFastPathMode;
@@ -467,7 +467,7 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 		for (uint cacheIndex = groupThreadIndex; cacheIndex < kCurrentCacheDim * kCurrentCacheDim; cacheIndex += 64u) {
 			int2 cacheOffset = int2((int)(cacheIndex % kCurrentCacheDim), (int)(cacheIndex / kCurrentCacheDim));
 			int2 samplePos = gCurrentCacheBase + cacheOffset;
-			gCurrentColorCache[cacheIndex] = LoadCurrentSampleClamped(samplePos);
+			gCurrentColorCache[cacheIndex] = LoadCurrentColorClamped(samplePos);
 			gCurrentDepthCache[cacheIndex] = LoadDepthClamped(samplePos);
 		}
 		GroupMemoryBarrierWithGroupSync();
@@ -519,16 +519,10 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 	NeighborhoodStats neighborhood = GatherNeighborhoodStats3x3(inputUV);
 	float currentDepth = neighborhood.depth;
 	float2 currentVelocity = neighborhood.velocity;
-	float2 hmdHistoryDeltaLookup = 0.0.xx;
-	hmdHistoryDeltaLookup = ComputeHmdHistoryDelta(neighborhood.uv, currentDepth);
 	// Per-eye motion vectors already include camera motion as well as object motion.
 	float2 historyVelocity = currentVelocity;
 	float2 rejectionVelocity = currentVelocity;
-	float velocityPixels = length(rejectionVelocity * OutputDim);
 	float2 historyUV = outputUV + historyVelocity;
-	float reactiveMask = CurrentReactiveMask.SampleLevel(LinearSampler, inputTextureUV, 0.0);
-	float transparencyMask = CurrentTransparencyMask.SampleLevel(LinearSampler, inputTextureUV, 0.0);
-	float reactivity = saturate(max(reactiveMask, transparencyMask) * Tuning2.x);
 
 	float3 resolvedColor = currentColor;
 	float currentBlend = 1.0;
@@ -542,6 +536,11 @@ float ComputeHmdRejectionRelaxation(float2 hmdDelta)
 	if (historyValid) {
 		bool historyAuxValid = IsHistoryAuxValid(historyUV, centerScale, centerFeather, centerHorizontalScale, taaOuterScale);
 		if (historyAuxValid) {
+			float2 hmdHistoryDeltaLookup = ComputeHmdHistoryDelta(neighborhood.uv, currentDepth);
+			float velocityPixels = length(rejectionVelocity * OutputDim);
+			float reactiveMask = CurrentReactiveMask.SampleLevel(LinearSampler, inputTextureUV, 0.0);
+			float transparencyMask = CurrentTransparencyMask.SampleLevel(LinearSampler, inputTextureUV, 0.0);
+			float reactivity = saturate(max(reactiveMask, transparencyMask) * Tuning2.x);
 			float3 rawHistoryColor = SampleHistoryCatmullRom(historyUV);
 			float3 clippedHistory = VarianceClipHistory3x3(neighborhood, rawHistoryColor, rejectionVelocity);
 

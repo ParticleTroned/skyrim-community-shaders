@@ -289,7 +289,14 @@ void Warning(const char* value) {
 template<class... Args> void WrappedError(const char*, Args...) { ++ImGui::failures; }
 }
 }
-namespace MenuUI { void SectionHeading(const char*) {} }
+namespace MenuUI {
+bool panelOpen = false;
+struct SectionPanelScope {
+    SectionPanelScope() { assert(!panelOpen); panelOpen = true; }
+    ~SectionPanelScope() { panelOpen = false; }
+};
+void SectionHeading(const char*) { assert(panelOpen); }
+}
 struct ReverseZ {
 SETTINGS;
     Settings settings;
@@ -321,7 +328,7 @@ int main() {
         const auto controls = ImGui::controls;
         const auto restarts = Util::Text::restarts;
         feature.DrawSettings();
-        assert(ImGui::controls == controls + 1);
+        assert(!MenuUI::panelOpen && ImGui::controls == controls + 1);
         assert(Util::Text::restarts == restarts + unsigned(expectedRestart));
         assert(feature.HasPendingBootChange() == expectedRestart);
         assert(ImGui::activeLabel == (feature.IsActive() ? "Active: Reverse Z" : "Active: Standard Z"));
@@ -710,7 +717,7 @@ int main() {
     assert(resource.releases == 2);
     assert(cache.shaderMap.empty() && cache.hlslToShaderMap.empty());
     assert(cache.deferredEvictions.empty() && cache.deferredEvictionCount == 0);
-    assert(feature.clears == 1 && globals::deferred->clears == 1);
+    assert(feature.clears == 1 && feature.scopedClears == 0 && globals::deferred->clears == 1);
     // A delayed worker must not repopulate cleared descriptor slots or replace new stages.
     assert(!cache.MakeAndAddVertexShader(water, 7, before));
     assert(!cache.MakeAndAddPixelShader(water, 7, before));
@@ -738,7 +745,7 @@ int main() {
         driver = driver.replace("REVERSE_METHODS", "\n".join(block(source, signature) for signature in (
             "void ReverseZ::LatchBootState(", "bool ReverseZ::HasShaderDefine(")))
         methods = "\n".join(block(cache, signature) for signature in (
-            "void ShaderCache::Clear()", "RE::BSGraphics::VertexShader* ShaderCache::MakeAndAddVertexShader(",
+            "void ShaderCache::Clear(ClearReason", "RE::BSGraphics::VertexShader* ShaderCache::MakeAndAddVertexShader(",
             "RE::BSGraphics::PixelShader* ShaderCache::MakeAndAddPixelShader("))
         methods += publication_generation_methods(cache_header)
         methods += block(cache, "void CompilationSet::BumpGeneration()").replace(

@@ -1539,11 +1539,11 @@ public:
 		float2 invSourceDim;
 		float centerHorizontalScale;
 		uint32_t targetOffsetX;
-		uint32_t characterSelectionMode;
+		uint32_t characterSelectionMode;  // 0=none, 1=character, 2=provider, 3=partial NR
 		uint32_t finalLdrColorMode;  // 0=ordinary, 1=finite/alpha, 2=finite/alpha + UNORM range
 		uint32_t fullImage;
 		float blendFalloff;
-		float4 characterMaskBounds;  // normalized min/max, includes the linear footprint
+		float4 characterMaskBounds;  // normalized character support, or pixel bounds for partial NR
 	};
 
 	struct FoveatedSpatialCompositeCB
@@ -3837,7 +3837,9 @@ public:
 	bool TryDrawMainFoveatedMaskVisualization(bool a_allowResourceCreation);
 	/** Exterior discard is restricted to final presentation with its downstream filtering support retained. */
 	bool DispatchFoveatedSpatialComposite(ID3D11ShaderResourceView* peripherySRV, ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t peripherySourceWidth, uint32_t peripherySourceHeight, uint32_t outputWidth, uint32_t outputHeight, const FoveatedDispatchRect& centerRect, float peripherySourceScaleX, float peripherySourceScaleY, float peripherySourceOffsetX, float peripherySourceOffsetY, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, bool discardExterior = false, uint32_t exteriorSupportPadding = FoveatedExterior::kOutputSupportPadding);
-	bool DispatchFoveatedBlendPass(ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t outputWidthPerEye, uint32_t outputHeight, const FoveatedDispatchRect& rect, const FoveatedRegionPlan::Rect& visibleOutput, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, uint32_t targetOffsetX = 0, ID3D11ShaderResourceView* baselineCenterSRV = nullptr, ID3D11ShaderResourceView* characterMaskSRV = nullptr, uint32_t finalLdrColorMode = 0, bool forceFullImage = false, const NeuralRendering::ComputeSubrect* characterMaskSupport = nullptr, bool providerBlending = false);
+	/** Keep partial-NR admission consistent with the final composite's mask policy. */
+	bool UsesFullImageFoveatedBlend(bool forceFullImage = false) const noexcept;
+	bool DispatchFoveatedBlendPass(ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t outputWidthPerEye, uint32_t outputHeight, const FoveatedDispatchRect& rect, const FoveatedRegionPlan::Rect& visibleOutput, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, uint32_t targetOffsetX = 0, ID3D11ShaderResourceView* baselineCenterSRV = nullptr, ID3D11ShaderResourceView* characterMaskSRV = nullptr, uint32_t finalLdrColorMode = 0, bool forceFullImage = false, const NeuralRendering::ComputeSubrect* characterMaskSupport = nullptr, bool providerBlending = false, const FoveatedRegionPlan::Rect* partialNeuralOutput = nullptr);
 
 	/**
 	 * @brief Resolves the DLSS output into the main render target after upscaling.

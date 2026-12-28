@@ -1,3 +1,4 @@
+#include "Features/Upscaling/FoveatedBlendPolicy.h"
 #include "Features/Upscaling/FoveatedInputBundle.h"
 #include "Features/Upscaling/NeuralRendering/ComputeStateGuard.h"
 #include "Features/Upscaling/NeuralRendering/ModelResolution.h"
@@ -2157,6 +2158,109 @@ namespace
 		return pixels;
 	}
 
+	template <class Stored>
+	void CheckPartialNeuralFormat(ID3D11Device* device, ID3D11DeviceContext* context, Shader& shader, DXGI_FORMAT format)
+	{
+		constexpr Size source{ 31, 23 }, eyeSize{ 43, 35 }, packedSize{ 2 * eyeSize[0], eyeSize[1] }, centerOrigin{ 4, 5 };
+		constexpr Region visible{ { 7, 7 }, { 24, 18 } };
+		// These ROIs meet different clipped visible edges; neither starts at the source origin.
+		constexpr std::array<Region, 2> partialRegions{ Region{ { 12, 7 }, { 19, 12 } }, Region{ { 7, 13 }, { 16, 12 } } };
+		std::vector<Pixel> baselinePixels(source[0] * source[1]), neuralPixels(baselinePixels.size());
+		for (UINT y = 0; y < source[1]; ++y)
+			for (UINT x = 0; x < source[0]; ++x) {
+				const auto i = y * source[0] + x;
+				baselinePixels[i] = { 0.071f + 0.013f * float(x) + (x % 4 == 0 ? 1.37f : 0.0f),
+					0.137f + 0.009f * float(y), -0.035f + 0.011f * float((x + 2 * y) % 9), 0.19f + 0.013f * float(x % 11) };
+				neuralPixels[i] = { baselinePixels[i][0] + 0.1431f, baselinePixels[i][1] + 0.2137f,
+					baselinePixels[i][2] + 0.1679f, 0.73f - 0.011f * float(y % 7) };
+			}
+		Texture baseline(device, source, DXGI_FORMAT_R32G32B32A32_FLOAT, baselinePixels);
+		Texture neural(device, source, DXGI_FORMAT_R32G32B32A32_FLOAT, neuralPixels);
+		const auto initial = StorePixels<Stored>(std::vector(packedSize[0] * packedSize[1], Pixel{ 0.037f, 0.061f, 0.089f, 0.113f }), format);
+		ConstantBuffer constants(device, shader.reflection.Get(), "FoveatedCenterBlendCB");
+		constants.SetVariable("InvOutputDim", Motion{ 1.0f / eyeSize[0], 1.0f / eyeSize[1] });
+		constants.SetVariable("InvSourceDim", Motion{ 1.0f / source[0], 1.0f / source[1] });
+		constants.SetVariable("CenterScale", 0.52f);
+		constants.SetVariable("CenterHorizontalScale", 1.2f);
+		constants.SetVariable("CenterOffset", Motion{ 0.05f, -0.03f });
+		constants.SetVariable("BlendFalloff", 1.7f);
+		ComPtr<ID3D11SamplerState> sampler;
+		D3D11_SAMPLER_DESC sampling{};
+		sampling.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+		sampling.AddressU = sampling.AddressV = sampling.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+		sampling.MaxLOD = D3D11_FLOAT32_MAX;
+		Check(device->CreateSamplerState(&sampling, &sampler));
+		Util::SetResourceName(sampler.Get(), "NRModelResolutionTest::PartialBlend Sampler");
+		for (const bool fullImage : { false, true })
+			for (const auto& partial : partialRegions)
+				for (const UINT eye : { 0u, 1u }) {
+					Texture reference(device, packedSize, format, initial), fused(device, packedSize, format, initial);
+					constants.SetVariable("FullImage", UINT(fullImage));
+					constants.SetVariable("CenterFeather", fullImage ? 0.2f : 0.0f);
+					constants.SetVariable("TargetOffsetX", eye * eyeSize[0]);
+					constants.SetVariable("CharacterMaskBounds", Pixel{ float(partial.offset[0]), float(partial.offset[1]),
+																	 float(partial.offset[0] + partial.size[0]), float(partial.offset[1] + partial.size[1]) });
+					const auto blend = [&](const Texture& center, const Texture* fallback, Region output, const Texture& destination) {
+						constants.SetVariable("OutputOffset", Motion{ float(output.offset[0]), float(output.offset[1]) });
+						constants.SetVariable("SourceOffset", Motion{ float(output.offset[0] - centerOrigin[0]), float(output.offset[1] - centerOrigin[1]) });
+						constants.SetVariable("DispatchDim", Motion{ float(output.size[0]), float(output.size[1]) });
+						constants.SetVariable("CharacterSelectionMode", fallback ? FoveatedBlendPolicy::PartialNeuralSelection : 0u);
+						auto* rawSampler = sampler.Get();
+						context->CSSetSamplers(0, 1, &rawSampler);
+						const std::array inputs{ center.srv.Get(), fallback ? fallback->srv.Get() : nullptr };
+						const std::array outputs{ destination.uav.Get() };
+						Dispatch(context, shader, constants, output.size, inputs, outputs);
+					};
+					// Use the same production shader and linear sampler for both original passes.
+					blend(baseline, nullptr, visible, reference);
+					blend(neural, nullptr, partial, reference);
+					blend(neural, &baseline, visible, fused);
+					const auto expected = reference.Read<Stored>(device, context);
+					const auto actual = fused.Read<Stored>(device, context);
+					UINT neuralWrites = 0, baselineWrites = 0, maskedPixels = 0;
+					for (UINT y = 0; y < packedSize[1]; ++y)
+						for (UINT x = 0; x < packedSize[0]; ++x) {
+							const auto i = y * packedSize[0] + x;
+							if (actual[i] != expected[i]) {
+								std::cerr << "Partial NR mismatch: format " << format << " full image " << fullImage
+										  << " eye " << eye << " at " << x << ',' << y << '\n';
+								Require(false, "Partial NR fusion changed linear sampling, alpha or typed-store rounding");
+							}
+							const auto localX = x % eyeSize[0];
+							if (x / eyeSize[0] != eye || !visible.Contains(localX, y))
+								Require(actual[i] == initial[i], "Partial NR fusion changed the other eye or undispatched pixels");
+							else if (actual[i] == initial[i])
+								++maskedPixels;
+							else if (partial.Contains(localX, y))
+								++neuralWrites;
+							else
+								++baselineWrites;
+						}
+					Require(neuralWrites && baselineWrites, "Partial NR comparison did not exercise both source branches");
+					Require(fullImage ? maskedPixels == 0 : maskedPixels > 0, "Partial NR comparison did not exercise hard-mask rejection");
+				}
+	}
+
+	void CheckPartialNeuralFusion(ID3D11Device* device, ID3D11DeviceContext* context, bool vr)
+	{
+		Shader floating(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr, "features/Upscaling/Shaders");
+		const std::array<D3D_SHADER_MACRO, 1> unormDefine{ D3D_SHADER_MACRO{ "OUTPUT_UNORM", "1" } };
+		Shader unorm(device, L"features/Upscaling/Shaders/Upscaling/FoveatedCenterBlendCS.hlsl", vr, "features/Upscaling/Shaders", false, false, unormDefine);
+		CheckPartialNeuralFormat<Pixel>(device, context, floating, DXGI_FORMAT_R32G32B32A32_FLOAT);
+		CheckPartialNeuralFormat<HalfPixel>(device, context, floating, DXGI_FORMAT_R16G16B16A16_FLOAT);
+		CheckPartialNeuralFormat<UnormPixel>(device, context, unorm, DXGI_FORMAT_R8G8B8A8_UNORM);
+		CheckPartialNeuralFormat<HalfPixel>(device, context, unorm, DXGI_FORMAT_R16G16B16A16_UNORM);
+		for (const auto format : { DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R10G10B10A2_UNORM }) {
+			D3D11_FEATURE_DATA_FORMAT_SUPPORT2 support{ format, 0 };
+			constexpr UINT required = D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD | D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+			if (SUCCEEDED(device->CheckFeatureSupport(D3D11_FEATURE_FORMAT_SUPPORT2, &support, sizeof(support))) &&
+				(support.OutFormatSupport2 & required) == required)
+				CheckPartialNeuralFormat<PackedPixel>(device, context, format == DXGI_FORMAT_R11G11B10_FLOAT ? floating : unorm, format);
+			else
+				std::cout << "SKIP: partial NR packed format " << format << " lacks typed UAV load/store support\n";
+		}
+	}
+
 	void LegacySelect(ID3D11Device* device, ID3D11DeviceContext* context, Shader& shader,
 		Size source, const Texture& neural, const Texture& baseline, const Texture* mask,
 		NeuralRendering::ComputeSubrect support, bool provider, const Texture& destination)
@@ -2839,6 +2943,7 @@ int main()
 		static_assert(NeuralRendering::Color::Work::AllocationExtent(wide)[1] == 384);
 		for (bool vr : { false, true }) {
 			AdapterCompiler::vr = vr;
+			CheckPartialNeuralFusion(device.Get(), context.Get(), vr);
 			CheckFiniteClassification(device.Get(), context.Get(), vr);
 			for (bool reversed : { false, true }) {
 				const std::array<D3D_SHADER_MACRO, 1> depthDefines{ D3D_SHADER_MACRO{ "REVERSE_Z", "1" } };
@@ -2925,7 +3030,7 @@ int main()
 				CheckReconstructionKernel(device.Get(), context.Get(), reconstruct);
 			}
 		}
-		std::cout << "PASS: NR production adapter and shaders on WARP: shared/staged pixel equivalence, fused/legacy selection, all carrier rounding, mixed precision, provider masks, central feather, packed stereo coverage, alias preflight, allocation reuse, stereo commit, area reduction, guide/mask ownership, odd sizes, identity, residual detail, alpha, ROI isolation and finite fallback (flat/VR)\n";
+		std::cout << "PASS: NR production adapter and shaders on WARP: shared/staged pixel equivalence, fused/legacy selection, partial-NR hard/full blend equivalence, all carrier rounding, mixed precision, provider masks, central feather, packed stereo coverage, alias preflight, allocation reuse, stereo commit, area reduction, guide/mask ownership, odd sizes, identity, residual detail, alpha, ROI isolation and finite fallback (flat/VR)\n";
 	} catch (const std::exception& error) {
 		std::cerr << error.what() << '\n';
 		return 1;

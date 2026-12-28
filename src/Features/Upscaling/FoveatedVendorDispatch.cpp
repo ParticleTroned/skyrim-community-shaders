@@ -147,12 +147,27 @@ bool Upscaling::DispatchFoveatedPeripheryPass(ID3D11ShaderResourceView* sourceSR
 	return true;
 }
 
-bool Upscaling::DispatchFoveatedBlendPass(ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t outputWidthPerEye, uint32_t outputHeight, const FoveatedDispatchRect& rect, const FoveatedRegionPlan::Rect& visibleOutput, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, uint32_t targetOffsetX, ID3D11ShaderResourceView* baselineCenterSRV, ID3D11ShaderResourceView* characterMaskSRV, uint32_t finalLdrColorMode, bool forceFullImage, const NeuralRendering::ComputeSubrect* characterMaskSupport, bool providerBlending)
+bool Upscaling::UsesFullImageFoveatedBlend(bool forceFullImage) const noexcept
+{
+	return forceFullImage || (IsNeuralRenderingRequested() &&
+								 !NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly,
+									 globals::game::isVR, settings.neuralRenderingRenderscaleFov));
+}
+
+bool Upscaling::DispatchFoveatedBlendPass(ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t outputWidthPerEye, uint32_t outputHeight, const FoveatedDispatchRect& rect, const FoveatedRegionPlan::Rect& visibleOutput, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, uint32_t targetOffsetX, ID3D11ShaderResourceView* baselineCenterSRV, ID3D11ShaderResourceView* characterMaskSRV, uint32_t finalLdrColorMode, bool forceFullImage, const NeuralRendering::ComputeSubrect* characterMaskSupport, bool providerBlending, const FoveatedRegionPlan::Rect* partialNeuralOutput)
 {
 	if (!centerSRV || !outputUAV || rect.outputWidth == 0 || rect.outputHeight == 0 || !foveatedCenterBlendCB)
 		return false;
-	if ((baselineCenterSRV == nullptr) != (characterMaskSRV == nullptr) ||
-		(characterMaskSRV == nullptr) != (characterMaskSupport == nullptr))
+	const bool fullImage = UsesFullImageFoveatedBlend(forceFullImage);
+	if (partialNeuralOutput) {
+		if (!baselineCenterSRV || characterMaskSRV || characterMaskSupport || providerBlending || finalLdrColorMode ||
+			!FoveatedBlendPolicy::CanFusePartialNeural(fullImage, centerFeather) ||
+			!partialNeuralOutput->IsValid() || partialNeuralOutput->minX < visibleOutput.minX ||
+			partialNeuralOutput->minY < visibleOutput.minY || partialNeuralOutput->maxX > visibleOutput.maxX ||
+			partialNeuralOutput->maxY > visibleOutput.maxY)
+			return false;
+	} else if ((baselineCenterSRV == nullptr) != (characterMaskSRV == nullptr) ||
+			   (characterMaskSRV == nullptr) != (characterMaskSupport == nullptr))
 		return false;
 	if (!visibleOutput.IsValid())
 		return false;
@@ -199,10 +214,15 @@ bool Upscaling::DispatchFoveatedBlendPass(ID3D11ShaderResourceView* centerSRV, I
 	};
 	cbData.centerHorizontalScale = ClampFoveatedCenterHorizontalScale(centerHorizontalScale);
 	cbData.targetOffsetX = targetOffsetX;
-	cbData.characterSelectionMode = characterMaskSRV ? (providerBlending ? 2u : 1u) : 0u;
+	cbData.characterSelectionMode = partialNeuralOutput ? FoveatedBlendPolicy::PartialNeuralSelection :
+	                                characterMaskSRV    ? (providerBlending ? 2u : 1u) :
+	                                                      0u;
 	cbData.finalLdrColorMode = finalLdrColorMode;
-	cbData.fullImage = forceFullImage || (IsNeuralRenderingRequested() && !NeuralRendering::RequiresFoveatedMask(GetNeuralRenderingMode(), settings.neuralRenderingFovOnly, globals::game::isVR, settings.neuralRenderingRenderscaleFov)) ? 1u : 0u;
-	if (characterMaskSRV) {
+	cbData.fullImage = fullImage ? 1u : 0u;
+	if (partialNeuralOutput) {
+		cbData.characterMaskBounds = { static_cast<float>(partialNeuralOutput->minX), static_cast<float>(partialNeuralOutput->minY),
+			static_cast<float>(partialNeuralOutput->maxX), static_cast<float>(partialNeuralOutput->maxY) };
+	} else if (characterMaskSRV) {
 		const auto& support = *characterMaskSupport;
 		cbData.characterMaskBounds = {
 			support.baseX * cbData.invSourceDim.x,
@@ -1373,6 +1393,8 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 		currentFrame);
 	auto blendVisibleOutput =
 		foveatedRectCache.Plan().eyes[eyeIndex].output;
+	FoveatedRegionPlan::Rect partialNeuralOutput{};
+	ID3D11ShaderResourceView* partialBaseline = nullptr;
 	if (neuralAppliedForComposite && useSubmitNeuralFloatBridge &&
 		!characterVisualIsolation) {
 		const auto computeSubrect = NeuralRendering::BuildCenteredComputeSubrect(
@@ -1380,17 +1402,25 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 			settings.neuralRenderingSingleSubrectScale);
 		if (computeSubrect.Area() !=
 			static_cast<std::uint64_t>(rect.outputWidth) * rect.outputHeight) {
-			if (!DispatchFoveatedBlendPass(
-					foveatedCenterColorOut[eyeIndex]->srv.get(), outputUAV,
-					outputWidthPerEye, outputHeight, rect,
-					blendVisibleOutput, centerScale, centerHorizontalScale,
-					centerOffset, centerBlendFeather)) {
-				return FidelityFX::UpscaleResult::Failed;
-			}
-			blendVisibleOutput = RestrictVisibleOutputToComputeSubrect(
+			const auto neuralOutput = RestrictVisibleOutputToComputeSubrect(
 				blendVisibleOutput, rect, computeSubrect);
-			if (!blendVisibleOutput.IsValid())
+			if (!neuralOutput.IsValid())
 				return FidelityFX::UpscaleResult::Failed;
+			if (!settings.foveatedPeripheryMaskVisualization && !characterComposite.mask &&
+				!characterComposite.baseline && !characterComposite.providerBlending &&
+				FoveatedBlendPolicy::CanFusePartialNeural(UsesFullImageFoveatedBlend(), centerBlendFeather)) {
+				partialNeuralOutput = neuralOutput;
+				partialBaseline = foveatedCenterColorOut[eyeIndex]->srv.get();
+			} else {
+				if (!DispatchFoveatedBlendPass(
+						foveatedCenterColorOut[eyeIndex]->srv.get(), outputUAV,
+						outputWidthPerEye, outputHeight, rect,
+						blendVisibleOutput, centerScale, centerHorizontalScale,
+						centerOffset, centerBlendFeather)) {
+					return FidelityFX::UpscaleResult::Failed;
+				}
+				blendVisibleOutput = neuralOutput;
+			}
 		}
 	}
 	const auto compositeTiming = neuralAppliedForComposite ? CaptureNeuralStage(routeRole, eyeIndex,
@@ -1410,9 +1440,10 @@ FidelityFX::UpscaleResult Upscaling::DispatchSingleFoveatedVendorEye(UpscaleMeth
 			centerOffset,
 			centerBlendFeather,
 			0,
-			characterComposite.baseline,
+			partialBaseline ? partialBaseline : characterComposite.baseline,
 			characterComposite.mask.Get(), 0u, false,
-			characterComposite.mask ? &characterComposite.maskSupport : nullptr, characterComposite.providerBlending);
+			characterComposite.mask ? &characterComposite.maskSupport : nullptr, characterComposite.providerBlending,
+			partialBaseline ? &partialNeuralOutput : nullptr);
 	}();
 	if (blended) {
 		RecordNeuralStageWork(compositeTiming, static_cast<uint64_t>(blendVisibleOutput.Width()) * blendVisibleOutput.Height());
@@ -2126,6 +2157,8 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 		RecordNeuralPassTelemetry(routeRole, eyeIndex, NeuralPhysicalPass::CenterBlend, true, false, frame);
 		auto blendVisibleOutput =
 			foveatedRectCache.Plan().eyes[eyeIndex].output;
+		FoveatedRegionPlan::Rect partialNeuralOutput{};
+		ID3D11ShaderResourceView* partialBaseline = nullptr;
 		if (useSubmitNeuralFloatOutput && !isolateCharacterOutput) {
 			const auto computeSubrect =
 				NeuralRendering::BuildCenteredComputeSubrect(
@@ -2133,18 +2166,26 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 					settings.neuralRenderingSingleSubrectScale);
 			if (computeSubrect.Area() !=
 				static_cast<std::uint64_t>(rect.outputWidth) * rect.outputHeight) {
-				if (!DispatchFoveatedBlendPass(
-						centerOutput->srv.get(), outputColorUAV,
-						params.outputWidthPerEye, params.outputHeight, rect,
-						blendVisibleOutput, params.centerScale,
-						params.centerHorizontalScale, centerOffset,
-						centerBlendFeather)) {
-					return FidelityFX::UpscaleResult::Failed;
-				}
-				blendVisibleOutput = RestrictVisibleOutputToComputeSubrect(
+				const auto neuralOutput = RestrictVisibleOutputToComputeSubrect(
 					blendVisibleOutput, rect, computeSubrect);
-				if (!blendVisibleOutput.IsValid())
+				if (!neuralOutput.IsValid())
 					return FidelityFX::UpscaleResult::Failed;
+				if (!params.visualizeMask && !characterComposite.mask &&
+					!characterComposite.baseline && !characterComposite.providerBlending &&
+					FoveatedBlendPolicy::CanFusePartialNeural(UsesFullImageFoveatedBlend(), centerBlendFeather)) {
+					partialNeuralOutput = neuralOutput;
+					partialBaseline = centerOutput->srv.get();
+				} else {
+					if (!DispatchFoveatedBlendPass(
+							centerOutput->srv.get(), outputColorUAV,
+							params.outputWidthPerEye, params.outputHeight, rect,
+							blendVisibleOutput, params.centerScale,
+							params.centerHorizontalScale, centerOffset,
+							centerBlendFeather)) {
+						return FidelityFX::UpscaleResult::Failed;
+					}
+					blendVisibleOutput = neuralOutput;
+				}
 			}
 		}
 		const bool blended = dispatchPreparedComposite([&]() {
@@ -2160,9 +2201,10 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 				centerOffset,
 				centerBlendFeather,
 				0,
-				characterComposite.baseline,
+				partialBaseline ? partialBaseline : characterComposite.baseline,
 				characterComposite.mask.Get(), 0u, false,
-				characterComposite.mask ? &characterComposite.maskSupport : nullptr, characterComposite.providerBlending);
+				characterComposite.mask ? &characterComposite.maskSupport : nullptr, characterComposite.providerBlending,
+				partialBaseline ? &partialNeuralOutput : nullptr);
 		},
 			static_cast<uint64_t>(blendVisibleOutput.Width()) * blendVisibleOutput.Height());
 		return blended ? FidelityFX::UpscaleResult::Ready : FidelityFX::UpscaleResult::Failed;

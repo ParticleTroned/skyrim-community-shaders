@@ -25,7 +25,7 @@ add_custom_target(
     DEPENDS ${_hmd_mask_resources_test_headers}
 )
 function(add_hmd_mask_resources_test TARGET_NAME TEST_NAME)
-    add_d3d_shader_test(
+    add_d3d_test(
         ${TARGET_NAME} ${TEST_NAME} tests/hmd_mask_resources_test.cpp
     )
     add_dependencies(${TARGET_NAME} hmd_mask_resources_test_headers)

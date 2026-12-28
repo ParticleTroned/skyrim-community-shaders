@@ -53,7 +53,7 @@ target_compile_definitions(
     shader_content_reuse_test
     PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
 )
-set_tests_properties(ShaderContentReuse PROPERTIES TIMEOUT 60)
+mark_shader_compile_tests(ShaderContentReuse)
 if(MSVC)
     target_compile_definitions(shader_content_reuse_test PRIVATE _SILENCE_CXX20_U8PATH_DEPRECATION_WARNING)
     target_compile_options(shader_content_reuse_test PRIVATE /UNDEBUG /utf-8)

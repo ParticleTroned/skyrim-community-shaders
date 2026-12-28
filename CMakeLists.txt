@@ -1669,6 +1669,10 @@ if(BUILD_CONTROLLER_TESTS)
         PROPERTY BUILDSYSTEM_TARGETS
     )
 
+    function(mark_shader_compile_tests)
+        set_property(DIRECTORY APPEND PROPERTY CSX_SHADER_COMPILE_TESTS ${ARGV})
+    endfunction()
+
     add_executable(water_horizon_draw_test tests/water_horizon_draw_test.cpp)
     target_compile_features(water_horizon_draw_test PRIVATE cxx_std_20)
     target_include_directories(water_horizon_draw_test PRIVATE src)
@@ -1681,6 +1685,7 @@ if(BUILD_CONTROLLER_TESTS)
         WaterHorizonDraw
         PROPERTIES LABELS "ControllerTests;ShaderTests"
     )
+    mark_shader_compile_tests(WaterHorizonDraw)
 
     add_test(
         NAME ScreenshotApiContract
@@ -4072,7 +4077,7 @@ if(BUILD_CONTROLLER_TESTS)
     )
     target_link_libraries(sharpener_bindings_test PRIVATE d3d11.lib)
     include("${PROJECT_SOURCE_DIR}/tests/d3d11_shader_test.cmake")
-    add_d3d_shader_test(
+    add_d3d_test(
         terrain_tessellation_material_state_test
         TerrainTessellationMaterialState
         tests/terrain_tessellation_material_state_test.cpp
@@ -4125,30 +4130,12 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     )
     target_link_libraries(terrain_tessellation_shader_test PRIVATE dxgi.lib)
-    set_tests_properties(TerrainTessellationShader PROPERTIES TIMEOUT 600)
-    add_test(
-        NAME TerrainTessellationMaterial
-        COMMAND terrain_tessellation_shader_test --material
+    add_d3d_shader_variant(terrain_tessellation_shader_test TerrainTessellationMaterial --material)
+    add_d3d_shader_variant(
+        terrain_tessellation_shader_test TerrainTessellationPatchSurface --patch-surface
     )
-    set_tests_properties(
-        TerrainTessellationMaterial
-        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
-    )
-    add_test(
-        NAME TerrainTessellationPatchSurface
-        COMMAND terrain_tessellation_shader_test --patch-surface
-    )
-    set_tests_properties(
-        TerrainTessellationPatchSurface
-        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
-    )
-    add_test(
-        NAME TerrainTessellationCulling
-        COMMAND terrain_tessellation_shader_test --culling-only
-    )
-    set_tests_properties(
-        TerrainTessellationCulling
-        PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 600
+    add_d3d_shader_variant(
+        terrain_tessellation_shader_test TerrainTessellationCulling --culling-only
     )
     add_d3d_shader_test(
         terrain_tessellation_pipeline_test
@@ -4187,15 +4174,7 @@ if(BUILD_CONTROLLER_TESTS)
         terrain_tessellation_pipeline_test
         PRIVATE nlohmann_json::nlohmann_json
     )
-    set_tests_properties(TerrainTessellationPipeline PROPERTIES TIMEOUT 600)
-    add_test(
-        NAME TerrainTessellationAsync
-        COMMAND terrain_tessellation_pipeline_test --async-only
-    )
-    set_tests_properties(
-        TerrainTessellationAsync
-        PROPERTIES TIMEOUT 60 WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-    )
+    add_d3d_shader_variant(terrain_tessellation_pipeline_test TerrainTessellationAsync --async-only)
     add_test(
         NAME TerrainPrewarmExport
         COMMAND
@@ -4213,7 +4192,6 @@ if(BUILD_CONTROLLER_TESTS)
     target_compile_definitions(terrain_blending_d3d_test PRIVATE NOMINMAX)
 
     add_d3d_shader_test(terrain_blending_surface_shader_test TerrainBlendingSurfaceShader tests/terrain_blending_surface_shader_test.cpp)
-    set_tests_properties(TerrainBlendingSurfaceShader PROPERTIES TIMEOUT 180)
 
     add_controller_test(skin_wetness_test SkinWetness tests/skin_wetness_test.cpp)
     add_controller_test(texture_path_test TexturePath tests/texture_path_test.cpp)
@@ -4251,7 +4229,6 @@ if(BUILD_CONTROLLER_TESTS)
         PROPERTIES LABELS "ControllerTests"
     )
     add_d3d_shader_test(skin_shader_test SkinShader tests/skin_shader_test.cpp)
-    set_tests_properties(SkinShader PROPERTIES TIMEOUT 0)
     add_d3d_shader_test(perlin_noise_test PerlinNoise tests/perlin_noise_test.cpp)
 
     add_d3d_shader_test(skin_transmission_test SkinTransmission tests/skin_transmission_test.cpp)
@@ -4289,7 +4266,7 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/fp:fast>"
     )
 
-    add_d3d_shader_test(commonlib_d3d_bridge_test CommonLibD3DBridge tests/commonlib_d3d_bridge_test.cpp)
+    add_d3d_test(commonlib_d3d_bridge_test CommonLibD3DBridge tests/commonlib_d3d_bridge_test.cpp)
     target_link_libraries(
         commonlib_d3d_bridge_test
         PRIVATE CommonLibSSE::CommonLibSSE
@@ -4319,7 +4296,6 @@ if(BUILD_CONTROLLER_TESTS)
         PRIVATE nlohmann_json::nlohmann_json
     )
     add_d3d_shader_test(detail_maps_shader_test DetailMapsShader tests/detail_maps_shader_test.cpp)
-    set_tests_properties(DetailMapsShader PROPERTIES TIMEOUT 0)
     add_controller_test(detail_maps_reload_test DetailMapsReload tests/detail_maps_reload_test.cpp)
     target_link_libraries(
         detail_maps_reload_test
@@ -4398,7 +4374,6 @@ if(BUILD_CONTROLLER_TESTS)
         downsample_stereo_shader_test
         PRIVATE spdlog::spdlog windowsapp.lib
     )
-    set_tests_properties(DownsampleStereoShader PROPERTIES TIMEOUT 0)
     add_d3d_shader_test(carried_light_shadow_test CarriedLightShadow tests/carried_light_shadow_test.cpp)
     target_sources(
         carried_light_shadow_test
@@ -4408,14 +4383,12 @@ if(BUILD_CONTROLLER_TESTS)
         carried_light_shadow_test
         PRIVATE spdlog::spdlog windowsapp.lib
     )
-    set_tests_properties(CarriedLightShadow PROPERTIES TIMEOUT 0)
     add_d3d_shader_test(paraboloid_sampling_test ParaboloidSampling tests/paraboloid_sampling_test.cpp)
     target_sources(paraboloid_sampling_test PRIVATE src/Utils/ShaderInclude.cpp)
     target_link_libraries(
         paraboloid_sampling_test
         PRIVATE spdlog::spdlog windowsapp.lib
     )
-    set_tests_properties(ParaboloidSampling PROPERTIES TIMEOUT 0)
 
     include("${PROJECT_SOURCE_DIR}/tests/volumetric_lighting_depth.cmake")
     add_d3d_shader_test(
@@ -4464,17 +4437,8 @@ if(BUILD_CONTROLLER_TESTS)
         wetterness_highlights_test WetternessHighlights
         tests/wetterness_highlights_test.cpp
     )
-    add_test(
-        NAME SmoothHighlights
-        COMMAND wetterness_highlights_test --smooth-highlights-only
-    )
-    set_tests_properties(
-        SmoothHighlights
-        PROPERTIES
-            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-            TIMEOUT 60
-            LABELS ControllerTests
-    )
+    add_d3d_shader_variant(wetterness_highlights_test SmoothHighlights --smooth-highlights-only)
+    set_tests_properties(SmoothHighlights PROPERTIES LABELS ControllerTests)
     include("${PROJECT_SOURCE_DIR}/tests/wetterness_runtime.cmake")
     add_controller_test(
         wetterness_snow_history_test WetternessSnowHistory
@@ -4513,11 +4477,10 @@ if(BUILD_CONTROLLER_TESTS)
         wetterness_snow_melt_test WetternessSnowMelt
         tests/wetterness_snow_melt_test.cpp
     )
-    set_tests_properties(WetternessSnowMelt PROPERTIES TIMEOUT 300)
     add_d3d_shader_test(
         snow_cover_color_test SnowCoverColor tests/snow_cover_color_test.cpp
     )
-    add_d3d_shader_test(lazy_shader_test LazyShader tests/lazy_shader_test.cpp)
+    add_d3d_test(lazy_shader_test LazyShader tests/lazy_shader_test.cpp)
     target_link_libraries(
         lazy_shader_test
         PRIVATE CommonLibSSE::CommonLibSSE spdlog::spdlog windowsapp.lib
@@ -4570,7 +4533,6 @@ if(BUILD_CONTROLLER_TESTS)
     include("${PROJECT_SOURCE_DIR}/tests/vr_depth_encode.cmake")
     add_d3d_shader_test(reverse_z_depth_test ReverseZDepth tests/reverse_z_depth_test.cpp)
     target_link_libraries(reverse_z_depth_test PRIVATE windowsapp.lib)
-    set_tests_properties(ReverseZDepth PROPERTIES TIMEOUT 600)
     set(_reverse_z_state_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/reverse-z-state"
     )
@@ -4619,7 +4581,7 @@ if(BUILD_CONTROLLER_TESTS)
         reverse_z_state_test
         PRIVATE windowsapp.lib nlohmann_json::nlohmann_json
     )
-    add_d3d_shader_test(d3d_capture_hook_test D3DCaptureHook tests/d3d_capture_hook_test.cpp)
+    add_d3d_test(d3d_capture_hook_test D3DCaptureHook tests/d3d_capture_hook_test.cpp)
     target_include_directories(
         d3d_capture_hook_test
         PRIVATE "${DETOURS_INCLUDE_DIRS}"
@@ -4707,23 +4669,14 @@ if(BUILD_CONTROLLER_TESTS)
     add_d3d_shader_test(grass_batch_shader_test GrassBatchShader tests/grass_batch_shader_test.cpp)
     target_sources(grass_batch_shader_test PRIVATE src/Utils/ShaderInclude.cpp)
     target_link_libraries(grass_batch_shader_test PRIVATE spdlog::spdlog)
-    set_tests_properties(GrassBatchShader PROPERTIES TIMEOUT 180)
     add_d3d_shader_test(
         pbr_grass_shader_test
         PBRGrassShader
         tests/pbr_grass_shader_test.cpp
     )
-    set_tests_properties(PBRGrassShader PROPERTIES TIMEOUT 180)
     add_d3d_shader_test(pbr_fuzz_shader_test PBRFuzzShader tests/pbr_fuzz_shader_test.cpp)
-    set_tests_properties(PBRFuzzShader PROPERTIES TIMEOUT 180)
-    add_test(NAME GrassLODLighting COMMAND pbr_grass_shader_test --lod-lighting)
-    set_tests_properties(
-        GrassLODLighting
-        PROPERTIES
-            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
-            TIMEOUT 180
-            LABELS ControllerTests
-    )
+    add_d3d_shader_variant(pbr_grass_shader_test GrassLODLighting --lod-lighting)
+    set_tests_properties(GrassLODLighting PROPERTIES LABELS ControllerTests)
     add_d3d_shader_test(
         ambient_balance_shader_test
         AmbientBalanceShader
@@ -4736,14 +4689,6 @@ if(BUILD_CONTROLLER_TESTS)
     )
     add_d3d_shader_test(skylighting_receiver_gpu_test SkylightingReceiverGPU tests/skylighting_receiver_gpu_test.cpp)
     target_link_libraries(skylighting_receiver_gpu_test PRIVATE dxgi.lib)
-    set_tests_properties(SkylightingReceiverGPU PROPERTIES TIMEOUT 180)
-    # FXC optimizes full SE/AE and VR material permutations before the wet surface comparisons.
-    set_tests_properties(
-        WetternessHighlights
-        SnowCoverColor
-        SkylightingProbeSlice
-        PROPERTIES TIMEOUT 900
-    )
     set(_settings_test_launcher)
     if(MSVC)
         find_program(CSX_PWSH NAMES pwsh REQUIRED)
@@ -5432,7 +5377,7 @@ if(BUILD_CONTROLLER_TESTS)
             tests/extract_source_region.cmake
         VERBATIM
     )
-    add_d3d_shader_test(
+    add_d3d_test(
         vendor_texture_validation_test VendorTextureValidation
         tests/vendor_texture_validation_test.cpp
     )
@@ -6572,6 +6517,7 @@ if(BUILD_CONTROLLER_TESTS)
         shader_compile_identity_test
         PRIVATE xxHash::xxhash nlohmann_json::nlohmann_json d3dcompiler.lib
     )
+    mark_shader_compile_tests(ShaderCompileIdentity)
     add_controller_test(
         shader_source_provenance_test
         ShaderSourceProvenance
@@ -6813,6 +6759,7 @@ if(BUILD_CONTROLLER_TESTS)
         tests/vr_wand_beam_test.cpp
     )
     target_link_libraries(vr_wand_beam_test PRIVATE d3dcompiler.lib)
+    mark_shader_compile_tests(VRWandBeam)
     add_d3d_shader_test(
         vr_menu_overlay_test
         VRMenuOverlay
@@ -7984,6 +7931,15 @@ if(BUILD_CONTROLLER_TESTS)
             add_dependencies(controller_tests ${_target})
         endif()
     endforeach()
+
+    # FXC time varies with permutation count and host load. Apply zero last
+    # so neither suite-specific limits nor CTest's default cut compilation short.
+    get_property(
+        _shader_compile_tests
+        DIRECTORY
+        PROPERTY CSX_SHADER_COMPILE_TESTS
+    )
+    set_tests_properties(${_shader_compile_tests} PROPERTIES TIMEOUT 0)
 
     # Tests own their scratch files; inherited user temp paths may be inaccessible.
     set(_controller_temp "${CMAKE_BINARY_DIR}/test-temp")

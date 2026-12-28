@@ -18,7 +18,7 @@ add_custom_target(
     DEPENDS "${_d3d_shader_test_naming_header}"
 )
 
-function(add_d3d_shader_test TARGET_NAME TEST_NAME SOURCE_FILE)
+function(add_d3d_test TARGET_NAME TEST_NAME SOURCE_FILE)
     add_controller_test(${TARGET_NAME} ${TEST_NAME} ${SOURCE_FILE})
     add_dependencies(${TARGET_NAME} d3d_shader_test_headers)
     target_include_directories(${TARGET_NAME} PRIVATE "${_d3d_shader_test_dir}")
@@ -27,4 +27,18 @@ function(add_d3d_shader_test TARGET_NAME TEST_NAME SOURCE_FILE)
         ${TEST_NAME}
         PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}" TIMEOUT 60
     )
+endfunction()
+
+function(add_d3d_shader_test TARGET_NAME TEST_NAME SOURCE_FILE)
+    add_d3d_test(${TARGET_NAME} ${TEST_NAME} ${SOURCE_FILE})
+    mark_shader_compile_tests(${TEST_NAME})
+endfunction()
+
+function(add_d3d_shader_variant TARGET_NAME TEST_NAME)
+    add_test(
+        NAME ${TEST_NAME}
+        COMMAND ${TARGET_NAME} ${ARGN}
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+    mark_shader_compile_tests(${TEST_NAME})
 endfunction()

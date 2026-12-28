@@ -63,7 +63,7 @@ target_compile_definitions(
 )
 set_tests_properties(
     StandaloneShaderCache
-    PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}" TIMEOUT 120
+    PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
 if(MSVC)
     target_compile_options(standalone_shader_cache_test PRIVATE /UNDEBUG /utf-8)

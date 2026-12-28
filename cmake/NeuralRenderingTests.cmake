@@ -68,8 +68,6 @@ target_compile_definitions(nr_model_resolution_shader_bridge_test PRIVATE DEVBEN
 add_test(NAME NRReconstructionBridgeGate COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tests/nr_reconstruction_bridge_gate_test.py" --compiler "${CMAKE_CXX_COMPILER}")
 set_tests_properties(NRReconstructionBridgeGate PROPERTIES LABELS "ControllerTests" TIMEOUT 30)
-# WARP also compiles every permutation; the bridge adds diagnostic shader cases.
-set_tests_properties(${_nr_model_tests} PROPERTIES TIMEOUT 300)
 set(_neural_failure_dir "${CMAKE_CURRENT_BINARY_DIR}/neural_failure_diagnostics")
 set(_neural_failure_headers
     "${_neural_failure_dir}/neural_failure_diagnostics_under_test.h"
@@ -243,7 +241,7 @@ target_sources(neural_compute_state_guard_test PRIVATE
 target_include_directories(neural_compute_state_guard_test PRIVATE "${_neural_compute_guard_test_dir}")
 target_compile_definitions(neural_compute_state_guard_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(neural_compute_state_guard_test PRIVATE d3d11 d3dcompiler)
-set_tests_properties(NeuralComputeStateGuard PROPERTIES TIMEOUT 30)
+mark_shader_compile_tests(NeuralComputeStateGuard)
 
 set(_foveated_geometry_test_dir
     "${CMAKE_CURRENT_BINARY_DIR}/foveated_geometry_test"
@@ -309,7 +307,8 @@ foreach(_test IN ITEMS character_mask character_mask_bounds)
     target_include_directories(${_test}_gpu_test PRIVATE "${PROJECT_SOURCE_DIR}/src")
     target_link_libraries(${_test}_gpu_test PRIVATE d3d11 d3d12 d3dcompiler)
     add_test(NAME ${_test}_shaders COMMAND ${_test}_gpu_test "${PROJECT_SOURCE_DIR}/package/Shaders")
-    set_tests_properties(${_test}_shaders PROPERTIES LABELS "ControllerTests" TIMEOUT 60)
+    set_tests_properties(${_test}_shaders PROPERTIES LABELS "ControllerTests")
+    mark_shader_compile_tests(${_test}_shaders)
 endforeach()
 add_dependencies(character_mask_gpu_test d3d_shader_test_headers)
 target_include_directories(character_mask_gpu_test PRIVATE "${_d3d_shader_test_dir}")
@@ -528,7 +527,7 @@ add_custom_command(
     DEPENDS src/Deferred.cpp tests/extract_deferred_mask.cmake tests/extract_source_region.cmake
     VERBATIM
 )
-add_d3d_shader_test(deferred_mask_test DeferredMaskWARP tests/deferred_mask_test.cpp)
+add_d3d_test(deferred_mask_test DeferredMaskWARP tests/deferred_mask_test.cpp)
 target_sources(deferred_mask_test PRIVATE "${_deferred_mask_test_dir}/deferred_mask_under_test.h")
 target_include_directories(deferred_mask_test PRIVATE "${_deferred_mask_test_dir}")
 

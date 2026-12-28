@@ -18,7 +18,7 @@ add_custom_command(
     VERBATIM
 )
 add_custom_target(vr_menu_presentation_sources DEPENDS ${_vr_menu_presentation_headers})
-add_d3d_shader_test(vr_menu_context_test VRMenuContext tests/vr_menu_context_test.cpp)
+add_d3d_test(vr_menu_context_test VRMenuContext tests/vr_menu_context_test.cpp)
 add_dependencies(vr_menu_context_test vr_menu_presentation_sources)
 target_include_directories(vr_menu_context_test PRIVATE "${_vr_menu_presentation_dir}")
 
@@ -68,7 +68,7 @@ target_include_directories(
         "${PROJECT_SOURCE_DIR}/extern/CommonLibSSE-NG/extern/openvr/headers"
 )
 
-add_d3d_shader_test(vr_menu_texture_test VRMenuTexture tests/vr_menu_texture_test.cpp)
+add_d3d_test(vr_menu_texture_test VRMenuTexture tests/vr_menu_texture_test.cpp)
 add_dependencies(vr_menu_texture_test vr_menu_presentation_sources)
 target_include_directories(vr_menu_texture_test PRIVATE "${_vr_menu_presentation_dir}")
 target_link_libraries(vr_menu_texture_test PRIVATE imgui::imgui)
@@ -78,7 +78,7 @@ add_dependencies(vr_menu_desktop_window_test vr_menu_presentation_sources)
 target_include_directories(vr_menu_desktop_window_test PRIVATE "${_vr_menu_presentation_dir}")
 
 foreach(_variant IN ITEMS production devbench)
-    add_d3d_shader_test(vr_menu_fallback_${_variant}_test VRMenuFallback_${_variant} tests/vr_menu_fallback_test.cpp)
+    add_d3d_test(vr_menu_fallback_${_variant}_test VRMenuFallback_${_variant} tests/vr_menu_fallback_test.cpp)
     add_dependencies(
         vr_menu_fallback_${_variant}_test
         vr_menu_presentation_sources

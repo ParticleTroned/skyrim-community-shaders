@@ -23,7 +23,6 @@ target_sources(volumetric_shadows_test PRIVATE ${_vs_test_headers})
 target_include_directories(volumetric_shadows_test PRIVATE "${_vs_test_dir}")
 target_link_libraries(volumetric_shadows_test PRIVATE windowsapp.lib)
 target_compile_definitions(volumetric_shadows_test PRIVATE NOMINMAX)
-set_tests_properties(VolumetricShadows PROPERTIES TIMEOUT 180)
 
 set(_lighting_shadow_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/lighting-shadow-sources")
 set(_lighting_shadow_shader "${_lighting_shadow_dir}/lighting_shadow_sources.hlsl")
@@ -49,4 +48,3 @@ set_source_files_properties("${_lighting_shadow_shader}" PROPERTIES HEADER_FILE_
 target_sources(lighting_shadow_sources_test PRIVATE "${_lighting_shadow_shader}")
 target_compile_definitions(lighting_shadow_sources_test PRIVATE
     LIGHTING_SHADOW_TEST_SHADER=L"${_lighting_shadow_shader}" NOMINMAX)
-set_tests_properties(LightingShadowSources PROPERTIES TIMEOUT 180)

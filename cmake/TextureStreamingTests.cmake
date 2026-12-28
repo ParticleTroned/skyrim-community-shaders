@@ -79,7 +79,7 @@ foreach(_streaming_transaction_test IN ITEMS texture_streaming_transaction_test 
     target_include_directories(${_streaming_transaction_test} PRIVATE "${_streaming_maintenance_dir}")
 endforeach()
 
-add_d3d_shader_test(texture_streaming_tracy_test TextureStreamingTracy tests/texture_streaming_tracy_test.cpp)
+add_d3d_test(texture_streaming_tracy_test TextureStreamingTracy tests/texture_streaming_tracy_test.cpp)
 target_sources(texture_streaming_tracy_test PRIVATE src/Features/TextureStreaming/TextureData.cpp)
 target_compile_definitions(texture_streaming_tracy_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_link_libraries(texture_streaming_tracy_test PRIVATE Microsoft::DirectXTex)
@@ -105,7 +105,7 @@ add_controller_test(texture_streaming_traversal_test TextureStreamingTraversal t
 target_sources(texture_streaming_traversal_test PRIVATE ${_streaming_traversal_headers})
 target_include_directories(texture_streaming_traversal_test PRIVATE "${_streaming_traversal_dir}")
 
-add_d3d_shader_test(texture_streaming_gpu_test TextureStreamingWARP tests/texture_streaming_gpu_test.cpp)
+add_d3d_test(texture_streaming_gpu_test TextureStreamingWARP tests/texture_streaming_gpu_test.cpp)
 target_sources(texture_streaming_gpu_test PRIVATE
     src/Features/TextureStreaming/TextureData.cpp
     src/Utils/GpuMemoryBudget.cpp)
@@ -188,7 +188,7 @@ add_custom_command(OUTPUT ${_streaming_publication_headers}
 target_sources(texture_streaming_gpu_test PRIVATE tests/texture_streaming_publication_checks.h tests/texture_streaming_reader_checks.h tests/texture_streaming_inventory_checks.h ${_streaming_publication_headers})
 target_include_directories(texture_streaming_gpu_test PRIVATE "${_streaming_publication_dir}")
 
-add_d3d_shader_test(texture_streaming_gpu_debug_test TextureStreamingWARPDebug tests/texture_streaming_gpu_test.cpp)
+add_d3d_test(texture_streaming_gpu_debug_test TextureStreamingWARPDebug tests/texture_streaming_gpu_test.cpp)
 target_sources(texture_streaming_gpu_debug_test PRIVATE
     src/Features/TextureStreaming/TextureData.cpp
     src/Utils/GpuMemoryBudget.cpp
@@ -205,7 +205,7 @@ add_custom_command(OUTPUT "${_streaming_load_header}"
         "-DOUTPUT_HEADER=${_streaming_load_header}" -P "${PROJECT_SOURCE_DIR}/tests/extract_texture_streaming_load.cmake"
     DEPENDS src/Features/TextureStreaming/LoadHooks.cpp src/Features/TextureStreaming.cpp tests/extract_texture_streaming_load.cmake
     VERBATIM)
-add_d3d_shader_test(texture_streaming_load_test TextureStreamingRememberedLoads tests/texture_streaming_load_test.cpp)
+add_d3d_test(texture_streaming_load_test TextureStreamingRememberedLoads tests/texture_streaming_load_test.cpp)
 target_sources(texture_streaming_load_test PRIVATE "${_streaming_load_header}" src/Features/TextureStreaming/TextureData.cpp)
 target_include_directories(texture_streaming_load_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/streaming-load")
 target_compile_definitions(texture_streaming_load_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

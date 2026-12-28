@@ -6,6 +6,7 @@
 #include "Features/Upscaling/Detail/Foveation.h"
 #include "Features/Upscaling/Detail/Texture.h"
 #include "Features/Upscaling/FoveatedBlendPolicy.h"
+#include "Features/Upscaling/Foveation/ExteriorPolicy.h"
 #include "Features/Upscaling/TextureExtent.h"
 #include "State.h"
 #include "Utils/D3D.h"
@@ -49,6 +50,17 @@ bool Upscaling::PeripheryTAA::EnsureHistory(uint32_t outputWidthPerEye, uint32_t
 	const auto& colorDesc = sourceDescription->Desc();
 	if (!regionPlan.IsValid() || regionPlan.outputWidthPerEye != outputWidthPerEye || regionPlan.outputHeight != outputHeight)
 		return false;
+	const std::array<float, 8> historyMaskKey{
+		regionPlan.centerScale, regionPlan.centerFeather, regionPlan.centerHorizontalScale, regionPlan.peripheryTAAOuterScale,
+		regionPlan.eyes[0].centerOffset.x, regionPlan.eyes[0].centerOffset.y,
+		regionPlan.eyes[1].centerOffset.x, regionPlan.eyes[1].centerOffset.y
+	};
+	const auto acceptHistoryGeometry = [&] {
+		// Even subpixel mask changes can expose history that a previous exterior tile did not write.
+		if (peripheryTAAHistoryMaskKey != historyMaskKey)
+			ResetHistory();
+		peripheryTAAHistoryMaskKey = historyMaskKey;
+	};
 
 	const auto matchesTexture = [](const auto& texture, uint32_t width, uint32_t height, DXGI_FORMAT format) {
 		return texture && texture->resource && texture->srv && texture->uav &&
@@ -73,6 +85,7 @@ bool Upscaling::PeripheryTAA::EnsureHistory(uint32_t outputWidthPerEye, uint32_t
 				}
 			}
 		}
+		acceptHistoryGeometry();
 		return true;
 	}
 
@@ -166,6 +179,7 @@ bool Upscaling::PeripheryTAA::EnsureHistory(uint32_t outputWidthPerEye, uint32_t
 		return false;
 	}
 
+	acceptHistoryGeometry();
 	if (recreatedResources) {
 		// Any recreated history surface invalidates temporal continuity.
 		ResetHistory();
@@ -250,8 +264,10 @@ bool Upscaling::EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCap
 				MarkSubmitStageDeviceLostIfDeviceRemoved(context); });
 }
 
-bool Upscaling::PeripheryTAA::BuildTiles(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount, auto ensureBuffer)
+bool Upscaling::PeripheryTAA::BuildTiles(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float centerFeather, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount, bool discardExterior, uint32_t exteriorSupportPadding, auto ensureBuffer)
 {
+	static_assert(!UpscalingTextures::ValidExtent(PeripheryTAATile::kExteriorFill, 1u));
+	static_assert(sizeof(PeripheryTAATile) == sizeof(uint32_t) * 2u);
 	outTileCount = 0;
 	if (eyeIndex >= 2 || !UpscalingTextures::ValidExtent(outputWidth, outputHeight) ||
 		!FoveatedRegionPlan::IsValidMaskOffset({ centerOffsetX, centerOffsetY }) ||
@@ -270,10 +286,14 @@ bool Upscaling::PeripheryTAA::BuildTiles(uint32_t eyeIndex, uint32_t outputWidth
 	centerScale = ClampFoveatedCenterScale(centerScale);
 	taaOuterScale = ClampPeripheryTAAOuterScaleForCenter(taaOuterScale, centerScale);
 	centerHorizontalScale = ClampFoveatedCenterHorizontalScale(centerHorizontalScale);
+	// Match the shader's history admission even when the inner transition extends past the fitted outer scale.
+	const float normalizedFeather = centerFeather <= 0.0f ? 0.0f : std::max(centerFeather, FoveatedCommon::kMinimumFeather) / (centerScale * 0.5f);
+	const float historySupportScale = discardExterior ? std::min(std::max(taaOuterScale, centerScale * (1.0f + normalizedFeather)), 1.0f) : 0.0f;
+	exteriorSupportPadding = FoveatedExterior::HistorySupportPadding(exteriorSupportPadding, FoveatedRegionPlan::kDefaultPeripheryHistoryPadding);
 
 	// Subpixel changes can move a coverage edge across a thread group boundary.
 	const PeripheryTAATileCacheKey cacheKey{
-		outputWidth, outputHeight, coveragePadding, centerScale, taaOuterScale, centerHorizontalScale, centerOffsetX, centerOffsetY
+		outputWidth, outputHeight, coveragePadding, centerScale, taaOuterScale, centerHorizontalScale, centerOffsetX, centerOffsetY, historySupportScale, discardExterior, exteriorSupportPadding
 	};
 	auto& cacheState = peripheryTAATileCache[eyeIndex];
 	if (!cacheState.valid || cacheState.key != cacheKey) {
@@ -287,6 +307,7 @@ bool Upscaling::PeripheryTAA::BuildTiles(uint32_t eyeIndex, uint32_t outputWidth
 		cacheState.tiles.clear();
 
 		const float2 centerOffset{ centerOffsetX, centerOffsetY };
+		const FoveatedExterior::Mask historySupport{ historySupportScale, 0.0f, centerHorizontalScale, centerOffset };
 		const auto coverageBounds = FoveatedRegionPlan::ExpandRect(
 			FoveatedRegionPlan::BuildCenteredOutputRect(outputWidth, outputHeight, taaOuterScale, 0.0f, centerHorizontalScale, centerOffset),
 			coveragePadding,
@@ -315,7 +336,9 @@ bool Upscaling::PeripheryTAA::BuildTiles(uint32_t eyeIndex, uint32_t outputWidth
 				if (centerMaxDistance <= 1.0f - 1e-4f)
 					continue;
 
-				cacheState.tiles.push_back({ tileX, tileY });
+				const bool fillOnly = discardExterior && FoveatedExterior::RectIsOutsideProtectedMask(
+					tileX, tileY, maxX, maxY, outputWidth, outputHeight, historySupport, exteriorSupportPadding);
+				cacheState.tiles.push_back({ tileX | (fillOnly ? PeripheryTAATile::kExteriorFill : 0u), tileY });
 			}
 		}
 
@@ -346,10 +369,10 @@ bool Upscaling::PeripheryTAA::BuildTiles(uint32_t eyeIndex, uint32_t outputWidth
 	return cacheState.uploaded;
 }
 
-bool Upscaling::BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount)
+bool Upscaling::BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount, bool discardExterior, uint32_t exteriorSupportPadding)
 {
-	return peripheryHistory.BuildTiles(eyeIndex, outputWidth, outputHeight, centerScale, taaOuterScale, centerHorizontalScale,
-		centerOffsetX, centerOffsetY, coveragePadding, outTileCount,
+	return peripheryHistory.BuildTiles(eyeIndex, outputWidth, outputHeight, centerScale, GetNormalFoveatedBlendFeather(settings, true), taaOuterScale, centerHorizontalScale,
+		centerOffsetX, centerOffsetY, coveragePadding, outTileCount, discardExterior, exteriorSupportPadding,
 		[this](uint32_t eye, uint32_t capacity) { return EnsurePeripheryTAATileBuffer(eye, capacity); });
 }
 
@@ -378,6 +401,7 @@ void Upscaling::PeripheryTAA::Destroy()
 		peripheryTAATileCache[eye] = {};
 		peripheryTAAHistoryRects[eye] = {};
 	}
+	peripheryTAAHistoryMaskKey = {};
 	ResetHistory();
 }
 
@@ -395,7 +419,7 @@ bool Upscaling::DispatchPeripheryTAAPass(ID3D11ShaderResourceView* currentColorS
 	uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth,
 	uint32_t outputHeight, const FoveatedRegionPlan::Rect& historyRect, uint32_t outputOffsetX, uint32_t outputOffsetY, uint32_t dispatchWidth, uint32_t dispatchHeight, const float4x4& currentViewProjInverse,
 	const float4x4& previousViewProj, const float4& currentCameraPosAdjust, const float4& previousCameraPosAdjust, bool resetHistory, float centerScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY,
-	float inputTextureScaleX, float inputTextureScaleY, float inputTextureOffsetX, float inputTextureOffsetY)
+	float inputTextureScaleX, float inputTextureScaleY, float inputTextureOffsetX, float inputTextureOffsetY, bool discardExterior, uint32_t exteriorSupportPadding)
 {
 	// This custom periphery-only TAA path adapts MIT-licensed ideas from:
 	// - Godot's TAA resolve / Spartan Engine lineage (taa_resolve.glsl, copyright Panos Karabelas)
@@ -511,7 +535,8 @@ bool Upscaling::DispatchPeripheryTAAPass(ID3D11ShaderResourceView* currentColorS
 	cbData.previousViewProj = previousViewProj;
 	cbData.currentCameraPosAdjust = currentCameraPosAdjust;
 	cbData.previousCameraPosAdjust = previousCameraPosAdjust;
-	cbData.blendTuning = { GetFoveatedBlendFalloff(), 0.0f, 0.0f, 0.0f };
+	cbData.blendTuning = { GetFoveatedBlendFalloff(), discardExterior ? 1.0f : 0.0f,
+		static_cast<float>(FoveatedExterior::HistorySupportPadding(exteriorSupportPadding, FoveatedRegionPlan::kDefaultPeripheryHistoryPadding)), 0.0f };
 	peripheryTAACB->Update(cbData);
 
 	ID3D11Buffer* cb = peripheryTAACB->CB();

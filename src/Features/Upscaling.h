@@ -2608,7 +2608,7 @@ private:
 			const UpscalingTextures::TextureSourceDescription* sourceDescription, const auto& regionPlan,
 			auto reuseOnly, auto ensureTexture, auto onDiscard, auto onRecreate, auto onFailure);
 		bool EnsureTileBuffer(uint32_t eyeIndex, uint32_t tileCapacity, auto reuseOnly, auto onFailure);
-		bool BuildTiles(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount, auto ensureBuffer);
+		bool BuildTiles(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float centerFeather, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount, bool discardExterior, uint32_t exteriorSupportPadding, auto ensureBuffer);
 		void Destroy();
 		void AbandonEye(uint32_t eye);
 		void ResetHistory() noexcept { peripheryTAAHistory.Reset(); }
@@ -2657,6 +2657,8 @@ private:
 	private:
 		struct PeripheryTAATile
 		{
+			// Extents are limited to 16384; the high x bit preserves the uint2 GPU stride.
+			static constexpr uint32_t kExteriorFill = 0x80000000u;
 			uint32_t x = 0;
 			uint32_t y = 0;
 		};
@@ -2671,6 +2673,9 @@ private:
 			float centerHorizontalScale = 0;
 			float centerOffsetX = 0;
 			float centerOffsetY = 0;
+			float historySupportScale = 0;
+			bool discardExterior = false;
+			uint32_t exteriorSupportPadding = 0;
 			bool operator==(const PeripheryTAATileCacheKey&) const = default;
 		};
 
@@ -2686,6 +2691,7 @@ private:
 		eastl::unique_ptr<Texture2D> peripheryTAAVelocityHistory[2][2];
 		eastl::unique_ptr<Texture2D> peripheryTAALockHistory[2][2];
 		std::array<FoveatedRegionPlan::Rect, 2> peripheryTAAHistoryRects{};
+		std::array<float, 8> peripheryTAAHistoryMaskKey{};
 		eastl::unique_ptr<Buffer> peripheryTAATileBuffer[2];
 		uint32_t peripheryTAATileCapacity[2] = {};
 		std::array<PeripheryTAATileCacheState, 2> peripheryTAATileCache{};
@@ -3654,7 +3660,7 @@ public:
 	bool EnsurePeripheryTAAResources(uint32_t outputWidthPerEye, uint32_t outputHeight, ID3D11Resource* colorSource,
 		const UpscalingTextures::TextureSourceDescription* sourceDescription = nullptr);
 	bool EnsurePeripheryTAATileBuffer(uint32_t eyeIndex, uint32_t tileCapacity);
-	bool BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount);
+	bool BuildPeripheryTAATileList(uint32_t eyeIndex, uint32_t outputWidth, uint32_t outputHeight, float centerScale, float taaOuterScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY, uint32_t coveragePadding, uint32_t& outTileCount, bool discardExterior = false, uint32_t exteriorSupportPadding = FoveatedExterior::kOutputSupportPadding);
 	void DestroyPeripheryTAAResources();
 	/** Returns the producer and resource contract used by both periphery history dispatch routes. */
 	[[nodiscard]] VRSubmitTemporalSnapshot::Key GetPeripheryTAAHistoryKey(UpscaleMethod a_upscaleMethod, uint32_t inputWidth, uint32_t inputHeight, uint32_t outputWidth, uint32_t outputHeight) const;
@@ -3819,7 +3825,7 @@ public:
 		uint32_t outputWidth, uint32_t outputHeight, const FoveatedRegionPlan::Rect& historyRect, uint32_t outputOffsetX, uint32_t outputOffsetY, uint32_t dispatchWidth, uint32_t dispatchHeight,
 		const float4x4& currentViewProjInverse, const float4x4& previousViewProj, const float4& currentCameraPosAdjust, const float4& previousCameraPosAdjust,
 		bool resetHistory, float centerScale, float centerHorizontalScale, float centerOffsetX, float centerOffsetY,
-		float inputTextureScaleX = 1.0f, float inputTextureScaleY = 1.0f, float inputTextureOffsetX = 0.0f, float inputTextureOffsetY = 0.0f);
+		float inputTextureScaleX = 1.0f, float inputTextureScaleY = 1.0f, float inputTextureOffsetX = 0.0f, float inputTextureOffsetY = 0.0f, bool discardExterior = false, uint32_t exteriorSupportPadding = FoveatedExterior::kOutputSupportPadding);
 	/** Ends the setup preview and discards unapplied coverage edits without changing the fitted mask. */
 	void EndFoveatedMaskVisualization();
 	bool IsFoveatedMaskVisualizationEnabled(UpscaleMethod a_upscaleMethod) const;

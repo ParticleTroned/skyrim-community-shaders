@@ -39,7 +39,7 @@ float2 FoveatedComputeMaskRadii(float centerScale, float centerHorizontalScale)
 {
 	float clampedCenterScale = FoveatedClampCenterArea(centerScale);
 	float clampedCenterHorizontalScale = FoveatedClampCenterHorizontalScale(centerHorizontalScale);
-	float2 radii = float2(clampedCenterScale * clampedCenterHorizontalScale * 0.5, clampedCenterScale * 0.5);
+	float2 radii = float2(clampedCenterScale * clampedCenterHorizontalScale * 0.5f, clampedCenterScale * 0.5f);
 	return max(radii, FOVEATED_CENTER_FEATHER_MIN.xx);
 }
 
@@ -80,8 +80,8 @@ float FoveatedComputeCenterBlendWeight(float2 eyeUv, float centerScale, float ce
 	float normalizedFeather = FoveatedComputeNormalizedFeather(centerScale, centerFeather, centerHorizontalScale);
 	float maskDistance = FoveatedComputeMaskDistance(eyeUv, centerScale, centerHorizontalScale, centerOffset);
 	if (normalizedFeather <= 0.0)
-		return maskDistance <= 1.0 ? 1.0 : 0.0;
-	return 1.0 - smoothstep(1.0, 1.0 + normalizedFeather, maskDistance);
+		return maskDistance <= 1.0f ? 1.0f : 0.0f;
+	return 1.0f - smoothstep(1.0f, 1.0f + normalizedFeather, maskDistance);
 }
 
 float FoveatedComputeCenterBlendWeight(float2 eyeUv, float centerScale, float centerFeather, float2 centerOffset)

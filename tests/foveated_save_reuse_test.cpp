@@ -226,11 +226,20 @@ struct RegionPlan
 {
 	uint32_t outputWidthPerEye = 100;
 	uint32_t outputHeight = 80;
+	float centerScale = 0.5f;
+	float centerFeather = 0.05f;
+	float centerHorizontalScale = 1.0f;
+	float peripheryTAAOuterScale = 0.8f;
 	struct Eye
 	{
 		Rect peripheryTAAHistoryOutput;
+		struct
+		{
+			float x = 0.0f;
+			float y = 0.0f;
+		} centerOffset;
 	};
-	std::array<Eye, 2> eyes{ Eye{ { 10, 10, 90, 70 } }, Eye{ { 12, 8, 88, 72 } } };
+	std::array<Eye, 2> eyes{ Eye{ { 10, 10, 90, 70 }, {} }, Eye{ { 12, 8, 88, 72 }, {} } };
 	bool IsValid() const { return outputWidthPerEye != 0 && outputHeight != 0; }
 };
 
@@ -339,6 +348,7 @@ public:
 			auto reuseOnly, auto ensureTexture, auto onDiscard, auto onRecreate, auto onFailure);
 		bool EnsureTileBuffer(uint32_t eyeIndex, uint32_t tileCapacity, auto reuseOnly, auto onFailure);
 		std::array<Rect, 2> peripheryTAAHistoryRects;
+		std::array<float, 8> peripheryTAAHistoryMaskKey{};
 		using History = std::array<std::array<std::unique_ptr<Texture2D>, 2>, 2>;
 		History peripheryTAAHistoryColor;
 		History peripheryTAAVelocityHistory;
@@ -667,6 +677,9 @@ namespace
 				upscaling.peripheryHistory.peripheryTAALockHistory[eye][slot] = MakeTexture(rect.Width(), rect.Height(), DXGI_FORMAT_R16_FLOAT);
 			}
 		}
+		ID3D11Resource source{ { 100, 80, 3 } };
+		Require(upscaling.EnsurePeripheryTAAResources(100, 80, &source));
+		upscaling.peripheryHistory.peripheryTAAHistory.Commit({ 50, 1, 3, 100, 80, 100, 80 });
 	}
 
 	void TestHistory()
@@ -772,6 +785,33 @@ namespace
 		Require(upscaling.EnsurePeripheryTAATileBuffer(0, 32));
 		Require(history.peripheryTAATileCapacity[0] == 32 && !history.peripheryTAATileCache[0].uploaded);
 	}
+
+	void TestHistoryMaskChanges()
+	{
+		ID3D11Resource source{ { 100, 80, 3 } };
+		for (const bool reuseOnly : { false, true }) {
+			Upscaling upscaling;
+			upscaling.reuseOnly = reuseOnly;
+			PopulateHistory(upscaling);
+			auto& plan = upscaling.foveatedRectCache.plan;
+			auto& history = upscaling.peripheryHistory.peripheryTAAHistory;
+			for (auto* value : { &plan.centerScale, &plan.centerFeather, &plan.centerHorizontalScale, &plan.peripheryTAAOuterScale,
+					 &plan.eyes[0].centerOffset.x, &plan.eyes[0].centerOffset.y, &plan.eyes[1].centerOffset.x, &plan.eyes[1].centerOffset.y }) {
+				const auto before = Counters();
+				const auto* surface = upscaling.peripheryHistory.peripheryTAAHistoryColor[0][0].get();
+				history.CompleteEye(0, { 51, 1, 3, 100, 80, 100, 80 });
+				*value += 0.000001f;
+				Require(upscaling.EnsurePeripheryTAAResources(100, 80, &source));
+				Require(!history.HasHistory() && history.ReadIndex() == 0);
+				Require(Counters() == before && upscaling.peripheryHistory.peripheryTAAHistoryColor[0][0].get() == surface);
+				history.CompleteEye(1, { 51, 1, 3, 100, 80, 100, 80 });
+				Require(!history.HasHistory());
+				history.Commit({ 50, 1, 3, 100, 80, 100, 80 });
+				Require(upscaling.EnsurePeripheryTAAResources(100, 80, &source));
+				Require(history.HasHistory() && history.ReadIndex() == 1 && Counters() == before);
+			}
+		}
+	}
 }
 
 int main()
@@ -781,6 +821,7 @@ int main()
 	TestNeuralDescriptionReuse();
 	TestShaders();
 	TestHistory();
+	TestHistoryMaskChanges();
 	TestTileBuffers();
 	std::cout << "Foveated save reuse, descriptor reuse, staged validation and resource names passed\n";
 }

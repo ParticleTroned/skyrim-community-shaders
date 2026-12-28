@@ -109,12 +109,12 @@ def extract(root, output):
     bodies.append("FoveatedShadowState ShadowRaymarchCoverage(const ScreenSpaceShadows& shadows) {\n"
                   "const auto& bendSettings = shadows.bendSettings;\n"
                   "const bool enableStereoSync = shadows.enableStereoSync;\n"
-                  + assignment(function(shadows, "void ScreenSpaceShadows::DrawShadows()"),
+                  + assignment(function(shadows, "ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()"),
                                r"const FoveatedShadowState foveatedState\s*=[^;]+;")
                   + "return foveatedState; }\n")
     shadow_header = (root / "src/Features/ScreenSpaceShadows.h").read_text(encoding="utf-8-sig")
     bodies.append(function(shadow_header, "\tstruct alignas(16) StereoSyncCB") + ";")
-    stereo_sync = function(shadows, "void ScreenSpaceShadows::DrawStereoSync()")
+    stereo_sync = function(shadows, "void ScreenSpaceShadows::DrawStereoSync(")
     bodies.append("StereoSyncCB ShadowStereoConstants(float2 resolution) {\n"
                   + between(stereo_sync, "StereoSyncCB cbData{};", "stereoSyncCB->Update(cbData);")
                   + "return cbData; }\n")

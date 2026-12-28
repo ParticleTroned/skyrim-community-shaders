@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #pragma warning(push)
@@ -129,6 +130,21 @@ namespace
 			a_state.centerFeather,
 			a_state.centerHorizontalScale);
 	}
+
+	void ClearShadowComputeState(ID3D11DeviceContext* a_context, bool a_usesSampler)
+	{
+		ID3D11ShaderResourceView* views[2]{};
+		ID3D11UnorderedAccessView* uav = nullptr;
+		ID3D11Buffer* buffer = nullptr;
+		a_context->CSSetShaderResources(0, 2, views);
+		a_context->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+		a_context->CSSetConstantBuffers(1, 1, &buffer);
+		a_context->CSSetShader(nullptr, nullptr, 0);
+		if (a_usesSampler) {
+			ID3D11SamplerState* sampler = nullptr;
+			a_context->CSSetSamplers(0, 1, &sampler);
+		}
+	}
 }
 
 void ScreenSpaceShadows::DrawSettings()
@@ -204,7 +220,8 @@ void ScreenSpaceShadows::DrawPerformanceSettings(bool)
 
 bool ScreenSpaceShadows::IsPerformanceCostMeasurementReady() const
 {
-	return !Util::IsRuntimeToggleBlocked(globals::state) && (bendSettings.Enable != 0) == IsEnabledRequested();
+	return !shadowDispatchFailed.load(std::memory_order_relaxed) &&
+	       !Util::IsRuntimeToggleBlocked(globals::state) && (bendSettings.Enable != 0) == IsEnabledRequested();
 }
 
 json ScreenSpaceShadows::CapturePerformanceSettingsState() const
@@ -249,7 +266,7 @@ void ScreenSpaceShadows::RestorePerformanceCostMeasurementState(const json& a_st
 
 bool ScreenSpaceShadows::IsRuntimeEnabled() const
 {
-	return loaded && bendSettings.Enable != 0;
+	return loaded && bendSettings.Enable != 0 && !shadowDispatchFailed.load(std::memory_order_relaxed);
 }
 
 bool ScreenSpaceShadows::IsFoveationActive() const
@@ -265,7 +282,8 @@ void ScreenSpaceShadows::DrawFoveationSettings()
 	}
 
 	const bool foveatedAvailable = globals::features::upscaling.IsSharedFoveatedMaskActive();
-	const bool featureRuntimeActive = loaded && IsEnabledRequested();
+	const bool failed = shadowDispatchFailed.load(std::memory_order_relaxed);
+	const bool featureRuntimeActive = loaded && IsEnabledRequested() && !failed;
 	bool foveatedEnabled = bendSettings.EnableFoveated != 0;
 	{
 		auto foveatedGuard = Util::DisableGuard(!featureRuntimeActive || !foveatedAvailable);
@@ -277,13 +295,17 @@ void ScreenSpaceShadows::DrawFoveationSettings()
 		ImGui::TextUnformatted("Stereo processing retains full shadow coverage for neighboring and cross-eye samples.");
 		if (!loaded)
 			ImGui::TextUnformatted("Requires Screen Space Shadows.");
+		else if (failed)
+			ImGui::TextUnformatted("Unavailable after a rendering error.");
 		else if (!featureRuntimeActive)
 			ImGui::TextUnformatted("Requires Screen Space Shadows to be enabled.");
 		else if (!foveatedAvailable)
 			ImGui::TextUnformatted("Requires active foveated upscaling.");
 	}
 
-	if (!featureRuntimeActive)
+	if (failed)
+		MenuUI::AvailabilityNotice("Screen Space Shadows is unavailable after a rendering error.");
+	else if (!featureRuntimeActive)
 		MenuUI::AvailabilityNotice("Enable Screen Space Shadows to use its FOV controls.");
 	else if (!foveatedAvailable)
 		MenuUI::AvailabilityNotice("Shadow FOV needs active foveated upscaling. Complete Display > VR > FOV setup.");
@@ -367,18 +389,25 @@ ID3D11ComputeShader* ScreenSpaceShadows::GetComputeRaymarchRight()
 	return GetOrCreateRaymarchShader(GetScaledSampleCount(false), true);
 }
 
-ID3D11ComputeShader* ScreenSpaceShadows::GetStereoReprojectCS()
+ID3D11ComputeShader* ScreenSpaceShadows::GetStereoShader(bool a_reproject)
 {
+	auto& shader = a_reproject ? stereoReprojectCS : stereoSyncCS;
+	auto& terrainDepth = a_reproject ? stereoReprojectUsesTerrainBlendingDepth : stereoSyncUsesTerrainBlendingDepth;
 	const bool useTerrainBlendingDepth = UseTerrainBlendingDepth();
-	if (stereoReprojectUsesTerrainBlendingDepth != useTerrainBlendingDepth) {
-		stereoReprojectCS.Reset();
-		stereoReprojectUsesTerrainBlendingDepth = useTerrainBlendingDepth;
+	if (terrainDepth != useTerrainBlendingDepth) {
+		shader.Reset();
+		terrainDepth = useTerrainBlendingDepth;
 	}
+
+	if (shader || shader.HasFailed())
+		return shader.get();
 
 	std::vector<std::pair<const char*, const char*>> defines{ { "VR", "" }, { "FRAMEBUFFER", "" } };
 	if (useTerrainBlendingDepth)
 		defines.push_back({ "TERRAIN_BLENDING", "" });
-	return stereoReprojectCS.Get(L"Data\\Shaders\\ScreenSpaceShadows\\ShadowReprojectCS.hlsl", defines, "cs_5_0", "main", "ScreenSpaceShadows::StereoReprojectCS");
+	return shader.Get(
+		a_reproject ? L"Data\\Shaders\\ScreenSpaceShadows\\ShadowReprojectCS.hlsl" : L"Data\\Shaders\\ScreenSpaceShadows\\StereoSyncCS.hlsl",
+		defines, "cs_5_0", "main", a_reproject ? "ScreenSpaceShadows::StereoReprojectCS" : "ScreenSpaceShadows::StereoSyncCS");
 }
 
 ID3D11ComputeShader* ScreenSpaceShadows::GetOrCreateRaymarchShader(
@@ -469,7 +498,7 @@ bool ScreenSpaceShadows::PrewarmVRRenderScaleShaders(
 	       GetOrCreateRaymarchShader(sampleCount, true, a_timing) != nullptr;
 }
 
-void ScreenSpaceShadows::DrawShadows()
+ScreenSpaceShadows::StereoPass ScreenSpaceShadows::DrawShadows()
 {
 	ZoneScopedS(8);
 	CS_GPU_PASS("ScreenSpaceShadows::DrawShadows");
@@ -480,17 +509,17 @@ void ScreenSpaceShadows::DrawShadows()
 	auto smState = globals::game::smState;
 	auto accumulator = *globals::game::currentAccumulator.get();
 	if (!smState || !accumulator)
-		return;
+		return {};
 
 	// Non-world accumulators can carry an opaque value in the scene-node slot.
 	const auto* scene = accumulator->GetRuntimeData().activeShadowSceneNode;
 	if (!scene || scene != smState->shadowSceneNode[0])
-		return;
+		return {};
 
 	const auto* sunLight = scene->GetRuntimeData().sunLight;
 	auto dirLight = sunLight ? skyrim_cast<RE::NiDirectionalLight*>(sunLight->light.get()) : nullptr;
 	if (!dirLight)
-		return;
+		return {};
 
 	auto& directionNi = dirLight->GetWorldDirection();
 	float3 light = { directionNi.x, directionNi.y, directionNi.z };
@@ -507,7 +536,10 @@ void ScreenSpaceShadows::DrawShadows()
 
 	auto lightProjectionF = CalculateLightProjection(0);
 
-	float2 renderSize = Util::ConvertToDynamic(state->screenSize);
+	const float2 renderSize = Util::ConvertToDynamic(state->screenSize);
+	if (!(renderSize.x >= (globals::game::isVR ? 2.0f : 1.0f) && renderSize.y >= 1.0f &&
+			renderSize.x <= screenSpaceShadowsTexture->desc.Width && renderSize.y <= screenSpaceShadowsTexture->desc.Height))
+		return {};
 	int viewportSize[2] = { (int)renderSize.x, (int)renderSize.y };
 
 	if (globals::game::isVR)
@@ -515,13 +547,12 @@ void ScreenSpaceShadows::DrawShadows()
 
 	const FoveatedShadowState foveatedState = ResolveFoveatedShadowState(bendSettings, enableStereoSync);
 
-	// Setup common render state.
-	// SSS always uses 24/32-bit depth, never the R16_UNORM half-precision path.
-	// With active TerrainBlending depth the SRV is R32_FLOAT (blendedDepthTexture);
-	// otherwise, the game's kPOST_ZPREPASS_COPY (R24_UNORM_X8_TYPELESS).
-	// The shader's DepthTexture declaration is conditional on TERRAIN_BLENDING:
-	// `<float>` for the R32_FLOAT path, `<unorm float>` for the R24_UNORM path.
+	// The raymarch and stereo pass must use the same full-precision scene depth.
 	auto* depthSRV = Util::GetCurrentSceneDepthSRV(false);
+	if (!depthSRV)
+		return {};
+
+	const SKSE::stl::scope_exit clearRaymarchState([&] { ClearShadowComputeState(context, true); });
 	context->CSSetShaderResources(0, 1, &depthSRV);
 
 	auto uav = screenSpaceShadowsTexture->uav.get();
@@ -531,22 +562,6 @@ void ScreenSpaceShadows::DrawShadows()
 
 	auto buffer = raymarchCB->CB();
 	context->CSSetConstantBuffers(1, 1, &buffer);
-
-	auto ClearRaymarchState = [&] {
-		ID3D11ShaderResourceView* views[1]{ nullptr };
-		context->CSSetShaderResources(0, 1, views);
-
-		ID3D11UnorderedAccessView* uavs[1]{ nullptr };
-		context->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
-
-		context->CSSetShader(nullptr, nullptr, 0);
-
-		ID3D11SamplerState* sampler = nullptr;
-		context->CSSetSamplers(0, 1, &sampler);
-
-		buffer = nullptr;
-		context->CSSetConstantBuffers(1, 1, &buffer);
-	};
 
 	auto viewport = globals::game::graphicsState;
 
@@ -583,22 +598,11 @@ void ScreenSpaceShadows::DrawShadows()
 	}
 
 	auto* raymarchLeft = GetComputeRaymarch();
-	const bool stereoReprojectResourcesReady =
-		stereoSyncCopyTex &&
-		stereoSyncCopyTex->resource &&
-		stereoSyncCopyTex->srv &&
-		stereoSyncCB;
-	const bool stereoReprojectActive =
-		globals::game::isVR &&
-		enableStereoSync &&
-		stereoReprojectResourcesReady &&
-		useStereoReproject &&
-		GetStereoReprojectCS();
-	ID3D11ComputeShader* raymarchRight = (globals::game::isVR && !stereoReprojectActive) ? GetComputeRaymarchRight() : nullptr;
-	if (!raymarchLeft || (globals::game::isVR && !stereoReprojectActive && !raymarchRight)) {
-		ClearRaymarchState();
-		return;
-	}
+	const bool stereoReady = globals::game::isVR && enableStereoSync && HasStereoSyncResources(renderSize);
+	auto* reproject = stereoReady && useStereoReproject ? GetStereoShader(true) : nullptr;
+	ID3D11ComputeShader* raymarchRight = (globals::game::isVR && !reproject) ? GetComputeRaymarchRight() : nullptr;
+	if (!raymarchLeft || (globals::game::isVR && !reproject && !raymarchRight))
+		return {};
 
 	uint maxCompiledSamples = compiledSampleCount > 0 ? compiledSampleCount : GetScaledSampleCount(false);
 
@@ -687,7 +691,7 @@ void ScreenSpaceShadows::DrawShadows()
 			DispatchEye("Left Eye", raymarchLeft, 0, lightProjectionF.data(), InvTexSizeX, InvTexSizeY);
 		}
 
-		if (!stereoReprojectActive) {
+		if (!reproject) {
 			auto lightProjectionRightF = CalculateLightProjection(1);
 			{
 				CS_GPU_PASS("SSS::RightEye");
@@ -695,73 +699,70 @@ void ScreenSpaceShadows::DrawShadows()
 			}
 		}
 	}
-
-	ClearRaymarchState();
+	return stereoReady ? StereoPass{ renderSize, depthSRV, reproject } : StereoPass{};
 }
 
-void ScreenSpaceShadows::DrawStereoSync()
+bool ScreenSpaceShadows::HasStereoSyncResources(float2 a_resolution) const
 {
-	if (!globals::game::isVR ||
-		!enableStereoSync ||
-		!stereoSyncCopyTex ||
-		!stereoSyncCopyTex->resource ||
-		!stereoSyncCopyTex->srv ||
-		!stereoSyncCB) {
-		return;
-	}
+	return screenSpaceShadowsTexture &&
+	       screenSpaceShadowsTexture->resource &&
+	       screenSpaceShadowsTexture->srv &&
+	       screenSpaceShadowsTexture->uav &&
+	       stereoSyncScratchTexture &&
+	       stereoSyncScratchTexture->resource &&
+	       stereoSyncScratchTexture->srv &&
+	       stereoSyncScratchTexture->uav &&
+	       screenSpaceShadowsTexture->resource.get() != stereoSyncScratchTexture->resource.get() &&
+	       stereoSyncCB &&
+	       a_resolution.x >= 1.0f && a_resolution.y >= 1.0f &&
+	       a_resolution.x <= screenSpaceShadowsTexture->desc.Width &&
+	       a_resolution.y <= screenSpaceShadowsTexture->desc.Height &&
+	       a_resolution.x <= stereoSyncScratchTexture->desc.Width &&
+	       a_resolution.y <= stereoSyncScratchTexture->desc.Height;
+}
 
-	const bool useTerrainBlendingDepth = UseTerrainBlendingDepth();
-	if (stereoSyncUsesTerrainBlendingDepth != useTerrainBlendingDepth) {
-		stereoSyncCS.Reset();
-		stereoSyncUsesTerrainBlendingDepth = useTerrainBlendingDepth;
-	}
-
-	ID3D11ComputeShader* stereoCS = nullptr;
-	if (useStereoReproject)
-		stereoCS = GetStereoReprojectCS();
-	const bool usingSync = !stereoCS;
-	if (!stereoCS) {
-		std::vector<std::pair<const char*, const char*>> defines{ { "VR", "" }, { "FRAMEBUFFER", "" } };
-		if (useTerrainBlendingDepth)
-			defines.push_back({ "TERRAIN_BLENDING", "" });
-		stereoCS = stereoSyncCS.Get(L"Data\\Shaders\\ScreenSpaceShadows\\StereoSyncCS.hlsl", defines, "cs_5_0", "main", "ScreenSpaceShadows::StereoSyncCS");
-	}
+void ScreenSpaceShadows::DrawStereoSync(const StereoPass& a_pass)
+{
+	auto context = globals::d3d::context;
+	const float2 resolution = a_pass.resolution;
+	const bool usingSync = !a_pass.reproject;
+	auto* stereoCS = usingSync ? GetStereoShader(false) : a_pass.reproject;
 	if (!stereoCS)
 		return;
 
 	ZoneScoped;
 	CS_GPU_PASS_SELECT(usingSync, "ScreenSpaceShadows::StereoSync", "ScreenSpaceShadows::StereoReproject");
 
-	auto context = globals::d3d::context;
-
-	float2 resolution = Util::ConvertToDynamic(globals::state->screenSize);
 	const uint32_t frameWidth = static_cast<uint32_t>(resolution.x);
 	const uint32_t frameHeight = static_cast<uint32_t>(resolution.y);
-	if (frameWidth == 0 || frameHeight == 0)
-		return;
 
-	// Same 24/32-bit depth path as the raymarch. SrcDepthTexture's HLSL type is
-	// conditional on TERRAIN_BLENDING via the active depth source.
-	auto* depthSRV = Util::GetCurrentSceneDepthSRV(false);
-	ID3D11ShaderResourceView* srvs[2]{ depthSRV, stereoSyncCopyTex->srv.get() };
-	ID3D11UnorderedAccessView* uavs[1]{ screenSpaceShadowsTexture->uav.get() };
+	ID3D11ShaderResourceView* srvs[2]{ a_pass.depth, screenSpaceShadowsTexture->srv.get() };
+	ID3D11UnorderedAccessView* uavs[1]{ stereoSyncScratchTexture->uav.get() };
+
+	StereoSyncCB cbData{};
+	cbData.FrameDim[0] = resolution.x;
+	cbData.FrameDim[1] = resolution.y;
+	cbData.RcpFrameDim[0] = 1.0f / resolution.x;
+	cbData.RcpFrameDim[1] = 1.0f / resolution.y;
+	stereoSyncCB->Update(cbData);
 
 	{
-		// Neighboring and cross-eye donors require complete source and output coverage.
-		context->CopyResource(stereoSyncCopyTex->resource.get(), screenSpaceShadowsTexture->resource.get());
+		const SKSE::stl::scope_exit clearStereoState([&] { ClearShadowComputeState(context, false); });
+		// Both stereo shaders overwrite every active pixel. Preserve neutral padding when
+		// a previously larger raymarch becomes the scratch target, or on first use.
+		if (stereoSyncScratchExtent[0] == 0 ||
+			frameWidth < stereoSyncScratchExtent[0] ||
+			frameHeight < stereoSyncScratchExtent[1]) {
+			const float white[4] = { 1, 1, 1, 1 };
+			context->ClearUnorderedAccessViewFloat(stereoSyncScratchTexture->uav.get(), white);
+		}
 
+		// Neighboring and cross-eye donors require complete source and output coverage.
 		Util::BindGlobalConstantBuffersForCS(context);
 		context->CSSetShaderResources(0, 2, srvs);
 		context->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
 		context->CSSetShader(stereoCS, nullptr, 0);
 
-		StereoSyncCB cbData{};
-		cbData.FrameDim[0] = resolution.x;
-		cbData.FrameDim[1] = resolution.y;
-		cbData.RcpFrameDim[0] = 1.0f / resolution.x;
-		cbData.RcpFrameDim[1] = 1.0f / resolution.y;
-
-		stereoSyncCB->Update(cbData);
 		auto cbPtr = stereoSyncCB->CB();
 		context->CSSetConstantBuffers(1, 1, &cbPtr);
 
@@ -770,14 +771,9 @@ void ScreenSpaceShadows::DrawStereoSync()
 		context->Dispatch(groupsX, groupsY, 1);
 	}
 
-	srvs[0] = nullptr;
-	srvs[1] = nullptr;
-	uavs[0] = nullptr;
-	ID3D11Buffer* cbPtr = nullptr;
-	context->CSSetShaderResources(0, 2, srvs);
-	context->CSSetUnorderedAccessViews(0, 1, uavs, nullptr);
-	context->CSSetConstantBuffers(1, 1, &cbPtr);
-	context->CSSetShader(nullptr, nullptr, 0);
+	std::swap(screenSpaceShadowsTexture, stereoSyncScratchTexture);
+	// Prepass cleared the new scratch before raymarching this active rectangle.
+	stereoSyncScratchExtent = { frameWidth, frameHeight };
 }
 
 void ScreenSpaceShadows::Prepass()
@@ -802,15 +798,31 @@ void ScreenSpaceShadows::Prepass()
 	}
 
 	auto* sky = globals::game::sky;
-	const bool drawShadows = sky && bendSettings.Enable && sky->mode.get() == RE::Sky::Mode::kFull;
+	const bool drawShadows = !shadowDispatchFailed.load(std::memory_order_relaxed) &&
+	                         sky && bendSettings.Enable && sky->mode.get() == RE::Sky::Mode::kFull;
 	if (drawShadows || !shadowTextureCleared) {
+		clearOutputView();
 		const float white[4] = { 1, 1, 1, 1 };
 		context->ClearUnorderedAccessViewFloat(screenSpaceShadowsTexture->uav.get(), white);
 	}
 	shadowTextureCleared = !drawShadows;
 	if (drawShadows) {
-		DrawShadows();
-		DrawStereoSync();
+		try {
+			if (const auto stereo = DrawShadows(); stereo.depth)
+				DrawStereoSync(stereo);
+		} catch (const std::exception& error) {
+			shadowDispatchFailed.store(true, std::memory_order_relaxed);
+			logger::warn("[ScreenSpaceShadows] Disabling shadow dispatch until resource recreation: {}", error.what());
+		} catch (...) {
+			shadowDispatchFailed.store(true, std::memory_order_relaxed);
+			logger::warn("[ScreenSpaceShadows] Disabling shadow dispatch until resource recreation after an unknown rendering error.");
+		}
+		if (shadowDispatchFailed.load(std::memory_order_relaxed)) {
+			// A failed stereo pass may leave only the donor eye raymarched.
+			const float white[4] = { 1, 1, 1, 1 };
+			context->ClearUnorderedAccessViewFloat(screenSpaceShadowsTexture->uav.get(), white);
+			shadowTextureCleared = true;
+		}
 	}
 
 	auto view = screenSpaceShadowsTexture->srv.get();
@@ -848,6 +860,7 @@ bool ScreenSpaceShadows::HasShaderDefine(RE::BSShader::Type)
 void ScreenSpaceShadows::SetupResources()
 {
 	shadowTextureCleared = false;
+	stereoSyncScratchExtent = {};
 	auto device = globals::d3d::device;
 	static ID3D11Device* shaderDevice = nullptr;
 	if (shaderDevice != device) {
@@ -857,12 +870,12 @@ void ScreenSpaceShadows::SetupResources()
 
 	delete raymarchCB;
 	raymarchCB = nullptr;
-	raymarchCB = new ConstantBuffer(ConstantBufferDesc<RaymarchCB>());
+	raymarchCB = new ConstantBuffer(ConstantBufferDesc<RaymarchCB>(), "ScreenSpaceShadows::RaymarchCB");
 
 	delete stereoSyncCB;
 	stereoSyncCB = nullptr;
 	if (globals::game::isVR) {
-		stereoSyncCB = new ConstantBuffer(ConstantBufferDesc<StereoSyncCB>());
+		stereoSyncCB = new ConstantBuffer(ConstantBufferDesc<StereoSyncCB>(), "ScreenSpaceShadows::StereoSyncCB");
 	}
 
 	if (pointBorderSampler) {
@@ -871,8 +884,8 @@ void ScreenSpaceShadows::SetupResources()
 	}
 	delete screenSpaceShadowsTexture;
 	screenSpaceShadowsTexture = nullptr;
-	delete stereoSyncCopyTex;
-	stereoSyncCopyTex = nullptr;
+	delete stereoSyncScratchTexture;
+	stereoSyncScratchTexture = nullptr;
 
 	{
 		D3D11_SAMPLER_DESC samplerDesc = {};
@@ -888,6 +901,7 @@ void ScreenSpaceShadows::SetupResources()
 		samplerDesc.BorderColor[2] = globals::features::reverseZ.GetFarDepth();
 		samplerDesc.BorderColor[3] = globals::features::reverseZ.GetFarDepth();
 		DX::ThrowIfFailed(device->CreateSamplerState(&samplerDesc, &pointBorderSampler));
+		Util::SetResourceName(pointBorderSampler, "ScreenSpaceShadows::PointBorderSampler");
 	}
 
 	{
@@ -925,19 +939,19 @@ void ScreenSpaceShadows::SetupResources()
 		};
 
 		try {
-			auto screenSpaceShadowsReplacement = std::make_unique<Texture2D>(texDesc);
+			auto screenSpaceShadowsReplacement = std::make_unique<Texture2D>(texDesc, "ScreenSpaceShadows::ShadowA");
 			screenSpaceShadowsReplacement->CreateSRV(srvDesc);
 			screenSpaceShadowsReplacement->CreateUAV(uavDesc);
 
-			std::unique_ptr<Texture2D> stereoSyncCopyReplacement;
+			std::unique_ptr<Texture2D> stereoSyncScratchReplacement;
 			if (globals::game::isVR) {
-				stereoSyncCopyReplacement = std::make_unique<Texture2D>(texDesc);
-				stereoSyncCopyReplacement->CreateSRV(srvDesc);
-				stereoSyncCopyReplacement->CreateUAV(uavDesc);
+				stereoSyncScratchReplacement = std::make_unique<Texture2D>(texDesc, "ScreenSpaceShadows::ShadowB");
+				stereoSyncScratchReplacement->CreateSRV(srvDesc);
+				stereoSyncScratchReplacement->CreateUAV(uavDesc);
 			}
 
 			screenSpaceShadowsTexture = screenSpaceShadowsReplacement.release();
-			stereoSyncCopyTex = stereoSyncCopyReplacement.release();
+			stereoSyncScratchTexture = stereoSyncScratchReplacement.release();
 			loggedShadowResourceAllocationFailure = false;
 		} catch (const std::exception& e) {
 			if (!loggedShadowResourceAllocationFailure) {
@@ -953,6 +967,7 @@ void ScreenSpaceShadows::SetupResources()
 			return;
 		}
 	}
+	shadowDispatchFailed.store(false, std::memory_order_relaxed);
 }
 
 void ScreenSpaceShadows::SetupRenderTargetResources()

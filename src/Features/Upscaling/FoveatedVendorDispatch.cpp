@@ -287,7 +287,7 @@ bool Upscaling::DispatchFoveatedBlendPass(ID3D11ShaderResourceView* centerSRV, I
 	return !MarkSubmitStageDeviceLostIfDeviceRemoved("foveated center blend");
 }
 
-bool Upscaling::DispatchFoveatedSpatialComposite(ID3D11ShaderResourceView* peripherySRV, ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t peripherySourceWidth, uint32_t peripherySourceHeight, uint32_t outputWidth, uint32_t outputHeight, const FoveatedDispatchRect& centerRect, float peripherySourceScaleX, float peripherySourceScaleY, float peripherySourceOffsetX, float peripherySourceOffsetY, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather)
+bool Upscaling::DispatchFoveatedSpatialComposite(ID3D11ShaderResourceView* peripherySRV, ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t peripherySourceWidth, uint32_t peripherySourceHeight, uint32_t outputWidth, uint32_t outputHeight, const FoveatedDispatchRect& centerRect, float peripherySourceScaleX, float peripherySourceScaleY, float peripherySourceOffsetX, float peripherySourceOffsetY, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, bool discardExterior, uint32_t exteriorSupportPadding)
 {
 	CS_GPU_PASS("Upscaling::FoveatedSpatialComposite");
 	if (!peripherySRV || !centerSRV || !outputUAV || !peripherySourceWidth || !peripherySourceHeight ||
@@ -330,6 +330,15 @@ bool Upscaling::DispatchFoveatedSpatialComposite(ID3D11ShaderResourceView* perip
 		ClampFoveatedCenterHorizontalScale(centerHorizontalScale),
 		GetFoveatedBlendFalloff()
 	};
+	if (discardExterior && FoveatedExterior::Mask{ cbData.tuning.x, cbData.tuning.y, cbData.tuning.z, centerOffset }.IsValid()) {
+		const float supportPadding = static_cast<float>(std::max(exteriorSupportPadding, FoveatedExterior::kOutputSupportPadding));
+		cbData.exteriorPolicy = {
+			supportPadding * cbData.invOutputDim.x,
+			supportPadding * cbData.invOutputDim.y,
+			1.0f,
+			0.0f
+		};
+	}
 	foveatedSpatialCompositeCB->Update(cbData);
 
 	ID3D11Buffer* cb = foveatedSpatialCompositeCB->CB();
@@ -1869,7 +1878,9 @@ FidelityFX::UpscaleResult Upscaling::DispatchFoveatedVendorEyeComposite(UpscaleM
 				params.centerScale,
 				params.centerHorizontalScale,
 				centerOffset,
-				params.centerBlendFeather);
+				params.centerBlendFeather,
+				params.discardExterior,
+				params.exteriorSupportPadding);
 		};
 		if (params.centerAlreadyPrepared)
 			RecordNeuralPassTelemetry(routeRole, eyeIndex, NeuralPhysicalPass::CenterBlend, true, false, frame);

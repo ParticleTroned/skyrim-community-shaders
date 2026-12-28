@@ -14,6 +14,39 @@ struct float2
 #include <limits>
 #include <vector>
 
+namespace ExteriorShaderPolicyTest
+{
+	float2 operator+(float2 a, float2 b) { return { a.x + b.x, a.y + b.y }; }
+	float2 operator-(float2 a, float2 b) { return { a.x - b.x, a.y - b.y }; }
+	float2 operator*(float2 a, float2 b) { return { a.x * b.x, a.y * b.y }; }
+	float2 operator/(float2 a, float2 b) { return { a.x / b.x, a.y / b.y }; }
+	float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+	float2 clamp(float2 value, float2 minValue, float2 maxValue)
+	{
+		return { std::clamp(value.x, minValue.x, maxValue.x), std::clamp(value.y, minValue.y, maxValue.y) };
+	}
+	float2 FoveatedComputeCenterUV(float2 offset)
+	{
+		return clamp({ 0.5f + offset.x, 0.5f + offset.y }, {}, { 1.0f, 1.0f });
+	}
+	float2 FoveatedComputeMaskRadii(float scale, float horizontalScale)
+	{
+		const float radius = FoveatedCommon::ClampCenterScale(scale) * 0.5f;
+		return { radius * FoveatedCommon::ClampCenterHorizontalScale(horizontalScale), radius };
+	}
+	float FoveatedComputeNormalizedFeather(float scale, float feather, float horizontalScale)
+	{
+		const auto radii = FoveatedComputeMaskRadii(scale, horizontalScale);
+		return feather <= 0.0f ? 0.0f : std::max(feather, FoveatedCommon::kMinimumFeather) / std::min(radii.x, radii.y);
+	}
+	// Execute the production shader predicate against the canonical CPU distance contract.
+#define FOVEATED_MASK_HLSLI
+#define FOVEATED_MASK_SHAPE_POWER 4
+#include "../features/Upscaling/Shaders/Upscaling/FoveatedExterior.hlsli"
+#undef FOVEATED_MASK_SHAPE_POWER
+#undef FOVEATED_MASK_HLSLI
+}
+
 namespace
 {
 	void Require(bool a_condition)
@@ -217,12 +250,84 @@ namespace
 			Require(!eye.centerUnderlayHoleOutput.IsValid());
 		}
 	}
+
+	void CheckProtectedExteriorFootprints()
+	{
+		using namespace FoveatedExterior;
+		const Mask baseline{ 0.5f, 0.0f, 1.0f, {} };
+		Require(baseline.IsValid() && !Mask{}.IsValid());
+		Require(!RectIsOutsideProtectedMask(97u, 63u, 98u, 64u, 128u, 128u, baseline));
+		Require(RectIsOutsideProtectedMask(98u, 63u, 99u, 64u, 128u, 128u, baseline));
+		Require(!RectIsOutsideProtectedMask(98u, 63u, 99u, 64u, 128u, 128u, baseline,
+			kOutputSupportPadding + kSharpeningInputPadding));
+		for (unsigned field = 0; field < 5; ++field) {
+			auto invalid = baseline;
+			const std::array fields{ &invalid.scale, &invalid.feather, &invalid.horizontalScale, &invalid.offset.x, &invalid.offset.y };
+			*fields[field] = std::numeric_limits<float>::quiet_NaN();
+			Require(!invalid.IsValid() && !RectIsOutsideProtectedMask(0u, 0u, 1u, 1u, 128u, 128u, invalid));
+		}
+		Require(!RectIsOutsideProtectedMask(0u, 0u, 1u, 1u, 0u, 128u, baseline));
+		Require(!RectIsOutsideProtectedMask(0u, 0u, 0u, 1u, 128u, 128u, baseline));
+		Require(!RectIsOutsideProtectedMask(0u, 0u, 129u, 1u, 128u, 128u, baseline));
+
+		struct Case
+		{
+			uint32_t width, height;
+			Mask mask;
+		};
+		for (const auto& test : {
+				 Case{ 31u, 23u, { 0.25f, 0.0f, 1.0f, {} } },
+				 Case{ 127u, 95u, { 0.6f, 0.0f, 1.2f, { -0.3f, 0.3f } } },
+				 Case{ 193u, 129u, { 0.98f, 0.0f, 2.0f, { 0.3f, -0.3f } } },
+				 Case{ 65u, 73u, { 0.4f, 0.05f, 1.5f, { 0.14f, -0.12f } } },
+				 Case{ 17u, 11u, { 0.6f, 0.00005f, 1.0f, { 0.3f, 0.3f } } },
+				 Case{ 3u, 2u, { 0.25f, 0.0f, 1.0f, {} } } }) {
+			const auto& mask = test.mask;
+			const float support = 1.0f + (mask.feather <= 0.0f ? 0.0f :
+				std::max(mask.feather, FoveatedCommon::kMinimumFeather) / (mask.scale * 0.5f));
+			for (uint32_t y = 0; y < test.height; ++y)
+				for (uint32_t x = 0; x < test.width; ++x) {
+					const bool outside = RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, test.width, test.height, mask);
+					const bool outsideSharpening = RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, test.width, test.height, mask,
+						kOutputSupportPadding + kSharpeningInputPadding);
+					Require(!outsideSharpening || outside);
+					const float2 uv{ (x + 0.5f) / test.width, (y + 0.5f) / test.height };
+					for (uint32_t padding : { kOutputSupportPadding, kOutputSupportPadding + kSharpeningInputPadding }) {
+						const bool shaderOutside = ExteriorShaderPolicyTest::FoveatedOutsideProtectedSupport(uv, uv,
+							mask.scale, mask.feather, mask.horizontalScale, mask.offset,
+							{ static_cast<float>(padding) / test.width, static_cast<float>(padding) / test.height });
+						Require(shaderOutside == RectIsOutsideProtectedMask(x, y, x + 1u, y + 1u, test.width, test.height, mask, padding));
+					}
+					if (!outside)
+						for (int dy = -static_cast<int>(kSharpeningInputPadding); dy <= static_cast<int>(kSharpeningInputPadding); ++dy)
+							for (int dx = -static_cast<int>(kSharpeningInputPadding); dx <= static_cast<int>(kSharpeningInputPadding); ++dx) {
+								const auto sampleX = static_cast<uint32_t>(std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(test.width) - 1));
+								const auto sampleY = static_cast<uint32_t>(std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(test.height) - 1));
+								Require(!RectIsOutsideProtectedMask(sampleX, sampleY, sampleX + 1u, sampleY + 1u,
+									test.width, test.height, mask, kOutputSupportPadding + kSharpeningInputPadding));
+							}
+					const float distance = FoveatedCommon::MaskDistanceUV((x + 0.5f) / test.width, (y + 0.5f) / test.height,
+						mask.scale, mask.horizontalScale, mask.offset.x, mask.offset.y);
+					if (distance > support)
+						continue;
+					for (uint32_t padding : { kOutputSupportPadding, kOutputSupportPadding + kSharpeningInputPadding })
+						for (int dy = -static_cast<int>(padding); dy <= static_cast<int>(padding); ++dy)
+							for (int dx = -static_cast<int>(padding); dx <= static_cast<int>(padding); ++dx) {
+								const auto sampleX = static_cast<uint32_t>(std::clamp(static_cast<int>(x) + dx, 0, static_cast<int>(test.width) - 1));
+								const auto sampleY = static_cast<uint32_t>(std::clamp(static_cast<int>(y) + dy, 0, static_cast<int>(test.height) - 1));
+								Require(!RectIsOutsideProtectedMask(sampleX, sampleY, sampleX + 1u, sampleY + 1u,
+									test.width, test.height, mask, padding));
+							}
+				}
+		}
+	}
 }
 
 int main()
 {
 	CheckHardBoundaryFilterMargins();
 	CheckExteriorBands();
+	CheckProtectedExteriorFootprints();
 	Require(FoveatedRegionPlan::Rect{ 0u, 0u, 9u, 5u }.CoversExtent(9u, 5u));
 	Require(!FoveatedRegionPlan::Rect{}.CoversExtent(0u, 0u));
 	Require(!FoveatedRegionPlan::Rect{ 1u, 0u, 9u, 5u }.CoversExtent(9u, 5u));

@@ -1,4 +1,5 @@
 #include "Upscaling/FoveatedBlend.hlsli"
+#include "Upscaling/FoveatedExterior.hlsli"
 
 cbuffer FoveatedSpatialCompositeCB : register(b0)
 {
@@ -13,6 +14,7 @@ cbuffer FoveatedSpatialCompositeCB : register(b0)
 	float2 InvCenterSourceDim;
 	float2 CenterOffset;
 	float4 Tuning;  // x=centerScale, y=centerFeather, z=centerHorizontalScale
+	float4 ExteriorPolicy;  // xy=protected output support in UV, z=discard exterior
 };
 
 Texture2D<float4> PeripheryColor : register(t0);
@@ -41,6 +43,12 @@ RWTexture2D<float4> OutputColor : register(u0);
 				return;
 			}
 		}
+	}
+	// Retain the source footprint that downstream filters can sample at the hard edge.
+	if (ExteriorPolicy.z > 0.5 && blendWeight <= 0.0 &&
+		FoveatedOutsideProtectedSupport(outputUV, outputUV, Tuning.x, Tuning.y, Tuning.z, CenterOffset, ExteriorPolicy.xy)) {
+		OutputColor[outputPos] = 0.0.xxxx;
+		return;
 	}
 
 	float2 sourceRegionMin = PeripherySourceOffset;

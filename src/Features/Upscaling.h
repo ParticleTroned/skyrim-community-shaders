@@ -1559,6 +1559,7 @@ public:
 		float2 invCenterSourceDim;
 		float2 centerOffset;
 		float4 tuning;  // x=centerScale, y=centerFeather, z=centerHorizontalScale, w=blendFalloff
+		float4 exteriorPolicy;  // xy=protected output support in UV, z=discard exterior
 	};
 
 	struct PeripheryTAACB
@@ -1604,10 +1605,11 @@ public:
 	static_assert(offsetof(FoveatedPeripheryCB, exteriorRects) == 192, "Exterior rectangles must match HLSL.");
 	static_assert(offsetof(FoveatedPeripheryCB, exteriorSupport) == 288, "Exterior support must match HLSL.");
 	static_assert(sizeof(FoveatedCenterBlendCB) == 96, "FoveatedCenterBlendCB layout changed; update HLSL cbuffer.");
-	static_assert(sizeof(FoveatedSpatialCompositeCB) == 96, "FoveatedSpatialCompositeCB layout changed; update HLSL cbuffer.");
+	static_assert(sizeof(FoveatedSpatialCompositeCB) == 112, "FoveatedSpatialCompositeCB layout changed; update HLSL cbuffer.");
 	static_assert(sizeof(PeripheryTAACB) == 336, "PeripheryTAACB layout changed; update HLSL cbuffer.");
 	static_assert(offsetof(FoveatedCenterBlendCB, blendFalloff) == 76, "Center blend falloff must match HLSL.");
 	static_assert(offsetof(FoveatedSpatialCompositeCB, tuning) == 80, "Spatial blend tuning must match HLSL.");
+	static_assert(offsetof(FoveatedSpatialCompositeCB, exteriorPolicy) == 96, "Spatial exterior support must match HLSL.");
 	static_assert(offsetof(PeripheryTAACB, blendTuning) == 320, "Periphery blend tuning must match HLSL.");
 	static_assert(offsetof(FoveatedCenterBlendCB, finalLdrColorMode) == 68, "Final-LDR mode must match HLSL.");
 	static_assert(sizeof(CameraMotionVectorsCB) == 256, "CameraMotionVectorsCB layout changed; update HLSL cbuffer.");
@@ -3827,7 +3829,8 @@ public:
 	std::array<FoveatedMaskVisualization::Coverage, 2> GetFoveatedMaskCoverage() const;
 	/** Draw a complete native HDR preview; false retains ordinary vendor upscaling. */
 	bool TryDrawMainFoveatedMaskVisualization(bool a_allowResourceCreation);
-	bool DispatchFoveatedSpatialComposite(ID3D11ShaderResourceView* peripherySRV, ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t peripherySourceWidth, uint32_t peripherySourceHeight, uint32_t outputWidth, uint32_t outputHeight, const FoveatedDispatchRect& centerRect, float peripherySourceScaleX, float peripherySourceScaleY, float peripherySourceOffsetX, float peripherySourceOffsetY, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather);
+	/** Exterior discard is restricted to final presentation with its downstream filtering support retained. */
+	bool DispatchFoveatedSpatialComposite(ID3D11ShaderResourceView* peripherySRV, ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t peripherySourceWidth, uint32_t peripherySourceHeight, uint32_t outputWidth, uint32_t outputHeight, const FoveatedDispatchRect& centerRect, float peripherySourceScaleX, float peripherySourceScaleY, float peripherySourceOffsetX, float peripherySourceOffsetY, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, bool discardExterior = false, uint32_t exteriorSupportPadding = FoveatedExterior::kOutputSupportPadding);
 	bool DispatchFoveatedBlendPass(ID3D11ShaderResourceView* centerSRV, ID3D11UnorderedAccessView* outputUAV, uint32_t outputWidthPerEye, uint32_t outputHeight, const FoveatedDispatchRect& rect, const FoveatedRegionPlan::Rect& visibleOutput, float centerScale, float centerHorizontalScale, const float2& centerOffset, float centerFeather, uint32_t targetOffsetX = 0, ID3D11ShaderResourceView* baselineCenterSRV = nullptr, ID3D11ShaderResourceView* characterMaskSRV = nullptr, uint32_t finalLdrColorMode = 0, bool forceFullImage = false, const NeuralRendering::ComputeSubrect* characterMaskSupport = nullptr, bool providerBlending = false);
 
 	/**

@@ -305,29 +305,19 @@ PS_OUTPUT main(PS_INPUT input)
 
 	float ssrFoveationWeight = 1.0;
 #	if defined(VR)
-	uint2 depthTextureDimensions;
-	DepthTex.GetDimensions(depthTextureDimensions.x, depthTextureDimensions.y);
 	uint2 normalTextureDimensions;
 	NormalTex.GetDimensions(normalTextureDimensions.x, normalTextureDimensions.y);
 	normalScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
 		screenPosition, eyeIndex, normalTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
-	depthScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
-		screenPosition, eyeIndex, depthTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
 #	endif
 
+	// Keep implicit-derivative sampling ahead of the divergent FOV gate.
 	[branch] if (NormalTex.Sample(NormalSampler, normalScreenPosition).z <= 0)
 	{
 		return psout;
 	}
 
 	float3 viewNormal = DefaultNormal;
-
-	float nativeDepth = DepthTex.SampleLevel(DepthSampler, depthScreenPosition, 0).x;
-	// Synthetic far water already uses cubemap reflections and cannot supply an SSR hit.
-	[branch] if (!IsReflectionDepthValid(nativeDepth))
-	{
-		return psout;
-	}
 
 #	if defined(VR)
 	float ssrFoveationMode = SharedData::VRFoveationModes.x;
@@ -340,7 +330,18 @@ PS_OUTPUT main(PS_INPUT input)
 			return psout;
 		}
 	}
+	uint2 depthTextureDimensions;
+	DepthTex.GetDimensions(depthTextureDimensions.x, depthTextureDimensions.y);
+	depthScreenPosition = VRStereoEffects::ClampDynamicStereoUVToEyeTexel(
+		screenPosition, eyeIndex, depthTextureDimensions, FrameBuffer::DynamicResolutionParams1.xy);
 #	endif
+
+	float nativeDepth = DepthTex.SampleLevel(DepthSampler, depthScreenPosition, 0).x;
+	// Synthetic far water already uses cubemap reflections and cannot supply an SSR hit.
+	[branch] if (!IsReflectionDepthValid(nativeDepth))
+	{
+		return psout;
+	}
 
 	float4 positionVS = float4(float2(uv.x, 1.0 - uv.y) * 2.0 - 1.0, nativeDepth, 1.0);
 	positionVS = mul(FrameBuffer::CameraProjInverse[eyeIndex], positionVS);

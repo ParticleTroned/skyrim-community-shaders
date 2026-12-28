@@ -100,13 +100,19 @@ struct WeatherManager
 		RE::Form* lastWeather = nullptr;
 		float lerpFactor = 1;
 	};
+	Current observed;
+	std::map<std::string, bool> featureActivity;
 	static WeatherManager* GetSingleton()
 	{
 		static WeatherManager manager;
 		return &manager;
 	}
-	Current GetCurrentWeathers() { return {}; }
-	bool HasActiveVariablesForFeature(const std::string&) const { return active; }
+	Current GetCurrentWeathers() { return observed; }
+	bool HasActiveVariablesForFeature(const std::string& feature) const
+	{
+		const auto found = featureActivity.find(feature);
+		return found == featureActivity.end() ? active : found->second;
+	}
 };
 struct SceneSettingsManager
 {
@@ -127,7 +133,7 @@ struct Feature
 	static std::vector<std::string> GetLoadedFeatureNames() { return { "Skin", "SubsurfaceScattering", "GrassLighting", "TerrainHelper" }; }
 	Json settings = { { "MinDiffuseVisibility", .1f } };
 	std::string name;
-	unsigned loads = 0, saves = 0;
+	unsigned loads = 0, saves = 0, baseSaves = 0;
 	std::set<unsigned> failLoads;
 	bool normalizeOnSave = false;
 	bool loaded = true, throwNext = false;
@@ -147,6 +153,7 @@ struct Feature
 	}
 	void SaveBaseSettings(Json& value)
 	{
+		++baseSaves;
 		value = settings;
 		if (Util::interior && name == "Skylighting")
 			value["MinDiffuseVisibility"] = .1f;
@@ -289,6 +296,13 @@ void CheckPreparedFields()
 	Update();
 	Require(feature->settings["MinDiffuseVisibility"] == .3f && water->settings["Value"] == 20.f, "Multi-feature prepared application failed");
 	WeatherManager::GetSingleton()->active = false;
+	feature->settings["MinDiffuseVisibility"] = .1f;
+	water->settings["Value"] = 10.f;
+	lastTick = std::chrono::steady_clock::now();
+	++globals::state->frameCount;
+	Update();
+	Require(feature->settings["MinDiffuseVisibility"] == .3f && water->settings["Value"] == 20.f,
+		"Native weather release must reapply the retained scene fields once");
 	feature->settings["MinDiffuseVisibility"] = .7f;
 	lastTick = std::chrono::steady_clock::now();
 	++globals::state->frameCount;
@@ -464,6 +478,248 @@ void CheckCompleteMapRemoval(const std::string& featureName, const Json& authore
 	}
 }
 
+void CheckSceneDependencies()
+{
+	using namespace Presets;
+	const Json patch{ { "F", { { "value", .4f } } } };
+	std::map<std::string, Json> sceneLayers{
+		{ "Locations/cell", patch }, { "Locations/cell/Night", patch }, { "Locations/elsewhere/Day", patch }
+	};
+	LookSceneContext context;
+	context.locations = { "cell" };
+	context.worldspace = "world";
+	context.cell = "cell";
+	auto changed = context;
+	changed.periods = { 0, 0, 0, 0, 0, 1 };
+	changed.previousWeather = "sun";
+	changed.weather = "rain";
+	changed.weatherWeight = .2f;
+	auto dependencies = GetLookSceneDependencies(sceneLayers, context);
+	Require(!dependencies.periods && !dependencies.weather && dependencies.Matches(context, changed),
+		"Inactive periodic locations and flat-root children must not consume time or weather");
+	Require(ResolveLookScenes(sceneLayers, context, patch) == ResolveLookScenes(sceneLayers, changed, patch),
+		"Ignored context inputs must leave resolution unchanged");
+	for (unsigned part = 0; part < 4; ++part) {
+		auto structural = context;
+		if (part == 0)
+			structural.interior = true;
+		if (part == 1)
+			structural.locations.push_back("other");
+		if (part == 2)
+			structural.worldspace = "other";
+		if (part == 3)
+			structural.cell = "other";
+		Require(!dependencies.Matches(context, structural), "Every structural context change must invalidate resolution");
+	}
+	dependencies = GetLookSceneDependencies(sceneLayers, context, { { "Locations/cell", true } });
+	Require(dependencies.periods && !dependencies.Matches(context, changed), "Explicit periodic mode must override a nonempty flat layer");
+	sceneLayers.erase("Locations/cell");
+	Require(!GetLookSceneDependencies(sceneLayers, context, { { "Locations/cell", false } }).periods,
+		"Explicit flat mode must suppress periodic children even without a flat layer");
+	Require(GetLookSceneDependencies(sceneLayers, context).periods, "Missing flat layer must enable existing periodic children");
+	sceneLayers["Locations/cell"] = patch;
+	sceneLayers["Weather/rain"] = patch;
+	sceneLayers["Weather/rain/Night"] = patch;
+	context.weather = context.previousWeather = "rain";
+	dependencies = GetLookSceneDependencies(sceneLayers, context);
+	Require(dependencies.weather && !dependencies.periods, "Flat weather must consume weather transitions but suppress periodic children");
+	Require(GetLookSceneDependencies(sceneLayers, context, { { "Weather/rain", true } }).periods, "Active periodic weather must consume time");
+	context.weather = context.previousWeather = "sun";
+	Require(!GetLookSceneDependencies(sceneLayers, context, { { "Weather/rain", true } }).periods, "Unmatched periodic weather must not consume time");
+	sceneLayers["TimeOfDay/Night"] = patch;
+	Require(GetLookSceneDependencies(sceneLayers, context, { { "TimeOfDay", false } }).periods, "Global periods must follow the resolver's unconditional periodic rule");
+	context.interior = true;
+	dependencies = GetLookSceneDependencies(sceneLayers, context);
+	Require(!dependencies.periods && !dependencies.weather, "Interiors must exclude global period and weather dependencies");
+	Require(GetLookSceneDependencies(sceneLayers, context, { { "Locations/cell", true } }).periods, "Interior location periods remain active");
+}
+
+void CheckDependencyAwareRuntime()
+{
+	using namespace Presets;
+	using namespace Presets::LookSceneRuntime;
+	Use(nullptr);
+	SetLocationOverrides({});
+	Util::interior = false;
+	RE::locationContext = false;
+	auto* cell = RE::PlayerCharacter::GetSingleton()->GetParentCell();
+	cell->key = "0x1~Test.esm";
+	auto* weather = WeatherManager::GetSingleton();
+	weather->active = true;
+	weather->observed = {};
+	RE::Form rain{ "0x7~Test.esm" }, sun{ "0x8~Test.esm" };
+	auto* feature = Feature::FindFeatureByShortName("Skylighting");
+	feature->settings = { { "MinDiffuseVisibility", .1f }, { "MinSpecularVisibility", .1f } };
+	globals::game::calendarStorage.hour.value = 12;
+	globals::state->timer = 100;
+	const auto tick = [] {
+		lastTick = {};
+		++globals::state->frameCount;
+		Update();
+		Require(Error().empty(), "Dependency-aware runtime update failed");
+	};
+	LookPack pack;
+	pack.scenes["Locations/0x1~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", .4f } } } };
+	pack.scenes["Locations/0x1~Test.esm/Night"] = { { "Skylighting", { { "MinDiffuseVisibility", .8f } } } };
+	Use(&pack);
+	tick();
+	const auto flatExports = feature->baseSaves;
+	globals::game::calendarStorage.hour.value = 22;
+	weather->observed = { &rain, &sun, .25f };
+	feature->settings["MinDiffuseVisibility"] = .7f;
+	tick();
+	Require(feature->baseSaves == flatExports && feature->settings["MinDiffuseVisibility"] == .4f,
+		"Ignored time/weather must skip base export and resolution while still reasserting active weather fields");
+	Require(lastContext == Context(), "Cache hits must retain the complete newly observed context");
+	weather->active = false;
+	feature->settings["MinDiffuseVisibility"] = .1f;
+	tick();
+	Require(feature->baseSaves == flatExports && feature->settings["MinDiffuseVisibility"] == .4f,
+		"Weather release must restore the flat scene without resolving it again");
+	feature->settings["MinDiffuseVisibility"] = .6f;
+	globals::game::calendarStorage.hour.value = 12;
+	tick();
+	Require(feature->baseSaves == flatExports && feature->settings["MinDiffuseVisibility"] == .6f,
+		"Cached resolution must preserve the inactive-weather apply gate");
+	weather->active = true;
+
+	pack.periodicContexts["Locations/0x1~Test.esm"] = true;
+	pack.scenes["Locations/0x1~Test.esm/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", .3f }, { "MinSpecularVisibility", .4f } } } };
+	pack.scenes["Locations/0x1~Test.esm/Night"]["Skylighting"]["MinSpecularVisibility"] = .7f;
+	Use(&pack);
+	SetLocationOverrides({ { "0x1~test.esm", { { "Skylighting", { { "MinSpecularVisibility", .6f } } } } } });
+	tick();
+	const auto periodicExports = feature->baseSaves;
+	globals::game::calendarStorage.hour.value = 22;
+	tick();
+	Require(feature->baseSaves == periodicExports + 1 && feature->settings["MinDiffuseVisibility"] == .8f && feature->settings["MinSpecularVisibility"] == .6f,
+		"Flat personal overlays must retain their priority without suppressing uncovered periodic pack fields");
+	SetLocationOverrides({});
+	pack.periodicContexts.clear();
+	pack.scenes["TimeOfDay/Day"] = { { "Skylighting", { { "MinDiffuseVisibility", .3f } } } };
+	pack.scenes["Weather/0x7~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", .9f } } } };
+	Util::interior = true;
+	Use(&pack);
+	tick();
+	const auto interiorExports = feature->baseSaves;
+	globals::game::calendarStorage.hour.value = 12;
+	weather->observed = { &sun, &rain, .75f };
+	tick();
+	Require(feature->baseSaves == interiorExports && feature->settings["MinDiffuseVisibility"] == .4f,
+		"Interior flat locations must ignore global time/weather changes");
+
+	Util::interior = false;
+	pack.scenes.clear();
+	pack.scenes["Weather/0x7~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", .8f } } } };
+	pack.scenes["Weather/0x8~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", .2f } } } };
+	weather->observed = { &rain, &sun, .25f };
+	pack.manifest["transitionEase"] = 0.f;
+	Use(&pack);
+	tick();
+	const auto weatherExports = feature->baseSaves;
+	weather->observed.lerpFactor = .75f;
+	tick();
+	Require(feature->baseSaves == weatherExports + 1 && std::abs(feature->settings["MinDiffuseVisibility"].get<float>() - .65f) < .0001f,
+		"Relevant weather blend weights must invalidate flat weather resolution");
+
+	pack.scenes.clear();
+	pack.scenes["Locations/0x1~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", .2f } } } };
+	pack.scenes["Locations/0x3~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", .8f } } } };
+	pack.manifest["locationTransitionSeconds"] = 10.f;
+	RE::locationContext = true;
+	Use(&pack);
+	tick();
+	cell->key = "0x3~Test.esm";
+	globals::state->timer = 101;
+	tick();
+	const auto blendExports = feature->baseSaves;
+	globals::state->timer = 105;
+	tick();
+	Require(feature->baseSaves == blendExports + 1 && std::abs(feature->settings["MinDiffuseVisibility"].get<float>() - .44f) < .0001f,
+		"An in-progress location blend must advance despite unchanged dependencies");
+	globals::state->timer = 111;
+	tick();
+	Require(feature->settings["MinDiffuseVisibility"] == .8f, "Location blend must reach its final endpoint");
+	const auto settledExports = feature->baseSaves;
+	globals::state->timer = 112;
+	weather->observed.lerpFactor = .1f;
+	tick();
+	Require(feature->baseSaves == settledExports, "Settled location-only scenes must resume dependency-based reuse");
+	Suspend();
+	Resume();
+	tick();
+	Require(feature->baseSaves == settledExports + 1, "Resume must invalidate cached dependency resolution");
+	Use(nullptr);
+	cell->key = "0x1~Test.esm";
+	RE::locationContext = false;
+	weather->observed = {};
+	globals::game::calendarStorage.hour.value = 12;
+	globals::state->timer = 100;
+}
+
+void CheckNativeWeatherRelease()
+{
+	using namespace Presets;
+	using namespace Presets::LookSceneRuntime;
+	Use(nullptr);
+	SetLocationOverrides({});
+	Util::interior = false;
+	RE::locationContext = false;
+	auto* weather = WeatherManager::GetSingleton();
+	weather->active = false;
+	weather->featureActivity = { { "Skylighting", true }, { "Water", true } };
+	auto* light = Feature::FindFeatureByShortName("Skylighting");
+	auto* water = Feature::FindFeatureByShortName("Water");
+	light->settings = { { "MinDiffuseVisibility", .1f } };
+	water->settings = { { "Value", 10.f } };
+	LookPack pack;
+	pack.scenes["Locations/0x1~Test.esm"] = { { "Skylighting", { { "MinDiffuseVisibility", .4f } } }, { "Water", { { "Value", 20.f } } } };
+	Use(&pack);
+	lastTick = {};
+	++globals::state->frameCount;
+	Update();
+	Require(Error().empty() && light->settings["MinDiffuseVisibility"] == .4f && water->settings["Value"] == 20.f,
+		"Initial native-weather scene application failed");
+	const auto lightExports = light->baseSaves, waterExports = water->baseSaves;
+	const auto tick = [] {
+		lastTick = std::chrono::steady_clock::now();
+		++globals::state->frameCount;
+		Update();
+		Require(Error().empty(), "Native-weather release update failed");
+	};
+	// The native manager restores released variables before removing weather ownership.
+	light->settings["MinDiffuseVisibility"] = .1f;
+	weather->featureActivity["Skylighting"] = false;
+	water->settings["Value"] = 50.f;
+	tick();
+	Require(light->settings["MinDiffuseVisibility"] == .4f && water->settings["Value"] == 20.f &&
+				light->baseSaves == lightExports && water->baseSaves == waterExports,
+		"One feature's release must reapply its cached scene while another stays active, without waiting for resolution");
+	const auto lightSaves = light->saves;
+	light->settings["MinDiffuseVisibility"] = .6f;
+	water->settings["Value"] = 50.f;
+	tick();
+	Require(light->saves == lightSaves && light->settings["MinDiffuseVisibility"] == .6f && water->settings["Value"] == 20.f,
+		"A handled release must stop serializing the inactive feature while active peers still reapply");
+	water->settings["Value"] = 10.f;
+	weather->featureActivity["Water"] = false;
+	water->loaded = false;
+	const auto waterSaves = water->saves;
+	tick();
+	Require(water->saves == waterSaves && water->settings["Value"] == 10.f, "Unavailable features must defer release handling");
+	water->loaded = true;
+	tick();
+	Require(water->settings["Value"] == 20.f && water->saves == waterSaves + 1,
+		"Pending release must survive ineligibility and the no-active-weather early gate");
+	tick();
+	Require(light->saves == lightSaves && water->saves == waterSaves + 1 &&
+				light->baseSaves == lightExports && water->baseSaves == waterExports,
+		"Settled inactive cache hits must perform neither serialization nor scene resolution");
+	Use(nullptr);
+	weather->featureActivity.clear();
+	weather->active = true;
+}
+
 int main()
 try {
 	using namespace Presets::LookSceneRuntime;
@@ -550,6 +806,9 @@ try {
 	CheckPreparationGates();
 	LookSceneApplyTests::Run();
 	CheckLocationSkyLighting();
+	CheckSceneDependencies();
+	CheckDependencyAwareRuntime();
+	CheckNativeWeatherRelease();
 	std::cout << "Visuals scene transaction and restoration tests passed\n";
 	return 0;
 } catch (const std::exception& error) {

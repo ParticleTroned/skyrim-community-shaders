@@ -63,9 +63,11 @@ SamplerState LinearSampler : register(s0);
 
 #if defined(SSGI)
 Texture2D<float4> SsgiAoTexture : register(t10);
+#	if !defined(SSGI_AO_ONLY)
 Texture2D<float4> SsgiYTexture : register(t11);
 Texture2D<float4> SsgiCoCgTexture : register(t12);
 Texture2D<float4> SsgiSpecularTexture : register(t13);
+#	endif
 
 void SampleSSGI(uint2 pixCoord, float3 normalWS, float depth, out float ao, out float3 il)
 {
@@ -74,12 +76,16 @@ void SampleSSGI(uint2 pixCoord, float3 normalWS, float depth, out float ao, out 
 		ao = 1.0 - storedAo;
 	else ao = ScreenSpaceAO::Visibility(storedAo, depth,
 		SsgiAOPower, SsgiAOFadeStart, SsgiAOFadeScale, SsgiAOCullDistance);
+#	if defined(SSGI_AO_ONLY)
+	il = 0.0;
+#	else
 	float4 ssgiIlYSh = SsgiYTexture[pixCoord];
 	// without ZH hallucination
 	// float ssgiIlY = SphericalHarmonics::FuncProductIntegral(ssgiIlYSh, SphericalHarmonics::EvaluateCosineLobe(normalWS));
 	float ssgiIlY = SphericalHarmonics::SHHallucinateZH3Irradiance(ssgiIlYSh, normalWS);
 	float2 ssgiIlCoCg = SsgiCoCgTexture[pixCoord].xy;
 	il = max(0, Color::YCoCgToRGB(float3(ssgiIlY, ssgiIlCoCg)));
+#	endif
 }
 
 void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il, in float3 normal, in float3 view, in float roughness)
@@ -88,7 +94,9 @@ void SampleSSGISpecular(uint2 pixCoord, sh2 lobe, inout float ao, out float3 il,
 	float alpha = roughness * roughness;
 	ao = SpecularOcclusion(saturate(NdotV), alpha, ao);
 
-#	if defined(SSGI_SPECULAR)
+#	if defined(SSGI_AO_ONLY)
+	il = 0.0;
+#	elif defined(SSGI_SPECULAR)
 	float4 hq_spec = SsgiSpecularTexture[pixCoord];
 	ao *= 1 - hq_spec.a;
 	il = hq_spec.rgb;

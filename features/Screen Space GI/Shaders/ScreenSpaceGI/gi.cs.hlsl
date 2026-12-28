@@ -290,6 +290,11 @@ void CalculateGI(
 				s *= s;     // default 2 is fine
 				s += minS;  // avoid sampling center pixel
 
+#ifndef GI
+				// Later steps on this side are farther away and cannot add AO coverage.
+				[branch] if (s >= AORadius) break;
+#endif
+
 				float2 sampleOffset = s * omega;
 
 				float2 samplePxCoord = dtid + .5 + sampleOffset * sideSign;

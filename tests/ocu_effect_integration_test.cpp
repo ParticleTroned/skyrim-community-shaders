@@ -1,5 +1,6 @@
 #include "Features/ScreenSpaceGIFoveationPolicy.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <filesystem>

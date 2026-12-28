@@ -4688,6 +4688,7 @@ if(BUILD_CONTROLLER_TESTS)
     add_d3d_shader_test(sun_glare_shader_test SunGlareShader tests/sun_glare_shader_test.cpp)
     add_d3d_shader_test(ssgi_radiance_shader_test SSGIRadianceShader tests/ssgi_radiance_shader_test.cpp)
     add_d3d_shader_test(ssgi_reprojection_shader_test SSGIReprojectionShader tests/ssgi_reprojection_shader_test.cpp)
+    add_d3d_shader_test(ssgi_prepass_shader_test SSGIPrepassShader tests/ssgi_prepass_shader_test.cpp)
     set(_ssgi_camera_test_dir
         "${CMAKE_CURRENT_BINARY_DIR}/generated/ssgi-camera"
     )

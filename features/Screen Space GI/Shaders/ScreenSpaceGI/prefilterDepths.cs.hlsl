@@ -77,17 +77,38 @@ groupshared float g_scratchDepths[8][8];
 	float depth2;
 	float depth3;
 #ifdef VR
-	// Prevent cross-eye taps near the stereo seam in VR.
 	const uint eyeIndex = Stereo::GetEyeIndexFromTexCoord(uv);
-	const float2 uv00 = GetEyeSafeSampleUV(pixCoord + uint2(0, 0), eyeIndex);
-	const float2 uv10 = GetEyeSafeSampleUV(pixCoord + uint2(1, 0), eyeIndex);
-	const float2 uv01 = GetEyeSafeSampleUV(pixCoord + uint2(0, 1), eyeIndex);
-	const float2 uv11 = GetEyeSafeSampleUV(pixCoord + uint2(1, 1), eyeIndex);
-
-	depth0 = ClampDepth(srcNDCDepth.SampleLevel(samplerPointClamp, uv00 * frameScale, 0));
-	depth1 = ClampDepth(srcNDCDepth.SampleLevel(samplerPointClamp, uv10 * frameScale, 0));
-	depth2 = ClampDepth(srcNDCDepth.SampleLevel(samplerPointClamp, uv01 * frameScale, 0));
-	depth3 = ClampDepth(srcNDCDepth.SampleLevel(samplerPointClamp, uv11 * frameScale, 0));
+	const uint eyeWidth = (uint)FrameDim.x / 2;
+	const uint eyeMin = eyeIndex * eyeWidth;
+	uint2 sourceDim;
+	srcNDCDepth.GetDimensions(sourceDim.x, sourceDim.y);
+	// An integral, even-width stereo frame has an exact 2x2 interior footprint.
+	// Fractional/odd layouts and boundary quads retain the established clamped taps.
+	const bool gatherSafe = all(FrameDim == floor(FrameDim)) && ((uint)FrameDim.x % 2 == 0) &&
+	                        all(sourceDim == uint2(TexDim)) && all(FrameDim <= TexDim) &&
+	                        all(pixCoord + 1 < uint2(FrameDim)) &&
+	                        pixCoord.x >= eyeMin && pixCoord.x + 1 < eyeMin + eyeWidth;
+	[branch] if (gatherSafe)
+	{
+		// Center between texels, away from rounding-sensitive gather boundaries.
+		const float4 depths4 = srcNDCDepth.GatherRed(samplerPointClamp, (pixCoord + 1.0) * RcpTexDim);
+		depth0 = ClampDepth(depths4.w);
+		depth1 = ClampDepth(depths4.z);
+		depth2 = ClampDepth(depths4.x);
+		depth3 = ClampDepth(depths4.y);
+	}
+	else
+	{
+		// Prevent cross-eye taps near the stereo seam in VR.
+		const float2 uv00 = GetEyeSafeSampleUV(pixCoord + uint2(0, 0), eyeIndex);
+		const float2 uv10 = GetEyeSafeSampleUV(pixCoord + uint2(1, 0), eyeIndex);
+		const float2 uv01 = GetEyeSafeSampleUV(pixCoord + uint2(0, 1), eyeIndex);
+		const float2 uv11 = GetEyeSafeSampleUV(pixCoord + uint2(1, 1), eyeIndex);
+		depth0 = ClampDepth(srcNDCDepth.SampleLevel(samplerPointClamp, uv00 * frameScale, 0));
+		depth1 = ClampDepth(srcNDCDepth.SampleLevel(samplerPointClamp, uv10 * frameScale, 0));
+		depth2 = ClampDepth(srcNDCDepth.SampleLevel(samplerPointClamp, uv01 * frameScale, 0));
+		depth3 = ClampDepth(srcNDCDepth.SampleLevel(samplerPointClamp, uv11 * frameScale, 0));
+	}
 #else
 	float4 depths4 = srcNDCDepth.GatherRed(samplerPointClamp, uv * frameScale);
 	depth0 = ClampDepth(depths4.w);

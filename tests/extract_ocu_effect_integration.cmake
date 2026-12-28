@@ -28,9 +28,13 @@ file(READ "${OUTPUT_DIRECTORY}/ssgi_mask_under_test.h" _mask)
 file(APPEND "${OUTPUT_DIRECTORY}/ocu_shader_batch_under_test.h" "\n${_mask}\nusing ScreenSpaceGIDetail::FoveatedMask;\n")
 extract_between("${_ssgi}" "bool ScreenSpaceGI::UseStereoReprojection(" "bool ScreenSpaceGI::ShadersOK(const FoveatedMask& a_mask)" "ssgi_stereo_route_under_test.h")
 file(READ "${OUTPUT_DIRECTORY}/ssgi_stereo_route_under_test.h" _stereo_route)
+extract_between("${_ssgi}" "constexpr int kResolutionModeMin" "constexpr int kNumSlicesMin" "ssgi_resolution_limits_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/ssgi_resolution_limits_under_test.h" _limits)
+extract_between("${_ssgi}" "int ClampResolutionMode(" "int ClampResourceProfile(" "ssgi_resolution_mode_under_test.h")
+file(READ "${OUTPUT_DIRECTORY}/ssgi_resolution_mode_under_test.h" _resolution_mode)
 extract_between("${_ssgi}" "bool ScreenSpaceGI::ShadersOK(const FoveatedMask& a_mask, " "bool ScreenSpaceGI::RequiredShadersOK()" "ssgi_runtime_ready_under_test.h")
 file(READ "${OUTPUT_DIRECTORY}/ssgi_runtime_ready_under_test.h" _runtime_ready)
-file(APPEND "${OUTPUT_DIRECTORY}/ocu_shader_batch_under_test.h" "\n${_stereo_route}\n${_runtime_ready}")
+file(APPEND "${OUTPUT_DIRECTORY}/ocu_shader_batch_under_test.h" "\n${_stereo_route}\n${_limits}\n${_resolution_mode}\n${_runtime_ready}")
 extract_between(
     "${_ssgi}"
     "void ScreenSpaceGI::SetOCUEffectFoveationEnabled("

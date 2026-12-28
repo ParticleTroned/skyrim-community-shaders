@@ -750,9 +750,9 @@ void ScreenSpaceGI::DrawSettings()
 		BUFFER_VIEWER_NODE(texNoise, debugRescale)
 		BUFFER_VIEWER_NODE(texWorkingDepth, debugRescale)
 		if (previousGeometryActive) {
-			BUFFER_VIEWER_NODE(texPrevGeo, debugRescale)
+			BUFFER_VIEWER_NODE_TITLE(texPrevGeo, "Previous depth", debugRescale)
 		} else {
-			ImGui::TextDisabled("Previous geometry is inactive without a rendered temporal pass.");
+			ImGui::TextDisabled("Previous depth is inactive without a rendered temporal pass.");
 		}
 		BUFFER_VIEWER_NODE_TITLE(texRadianceTemp, "Radiance", debugRescale)
 		BUFFER_VIEWER_NODE(texAo[0], debugRescale)
@@ -1275,6 +1275,7 @@ void ScreenSpaceGI::SetupResources()
 			texAccumFrames[1]->CreateUAV(uavDesc);
 		}
 
+		// Only x is consumed; retain R11 depth precision and the existing resource layout.
 		srvDesc.Format = uavDesc.Format = texDesc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
 		{
 			texPrevGeo = eastl::make_unique<Texture2D>(texDesc);
@@ -1545,8 +1546,9 @@ bool ScreenSpaceGI::ShadersOK(const FoveatedMask& a_mask, bool a_runGI, bool a_u
 		return centerGIMaskedAOOnlyCompute &&
 		       (!a_mask.NeedsBlend() || (centerBlendAOOnlyCompute && outputReady(texCenterAo)));
 
-	if (!texNormal || !texNormal->srv || !uavNormal[0] ||
-		!(a_runGI ? prefilterNormalCompute : prefilterNormalAOOnlyCompute))
+	if ((a_runGI || ClampResolutionMode(settings.ResolutionMode) != 0) &&
+		(!texNormal || !texNormal->srv || !uavNormal[0] ||
+			!(a_runGI ? prefilterNormalCompute : prefilterNormalAOOnlyCompute)))
 		return false;
 	if (settings.EnableTemporalDenoiser &&
 		(!outputReady(texPrevGeo) || !outputReady(texAccumFrames[0]) || !outputReady(texAccumFrames[1])))
@@ -2095,7 +2097,6 @@ void ScreenSpaceGI::DrawSSGI()
 		resetViews();
 		srvs.at(0) = REX::W32::AsReal(runILPath ? rts[deferred->forwardRenderTargets[0]].SRV : nullptr);
 		srvs.at(1) = texWorkingDepth->srv.get();
-		srvs.at(2) = REX::W32::AsReal(rts[NORMALROUGHNESS].SRV);
 		if (temporalEnabled) {
 			srvs.at(3) = texPrevGeo->srv.get();
 			srvs.at(4) = REX::W32::AsReal(rts[RE::RENDER_TARGET::kMOTION_VECTOR].SRV);
@@ -2155,8 +2156,10 @@ void ScreenSpaceGI::DrawSSGI()
 			lastFrameAccumTexIdx = !lastFrameAccumTexIdx;
 	}
 
-	// Prefilter normals for the regular AO/GI path.
-	if (!foveatedSsgiActive) {
+	// Full-resolution AO reads and quantizes the G-buffer directly. GI still
+	// needs the normal mip chain; reduced-resolution AO needs filtered normals.
+	const bool prefilterNormals = !foveatedSsgiActive && (runILPath || resolutionMode != 0);
+	if (prefilterNormals) {
 		resetViews();
 		srvs.at(0) = REX::W32::AsReal(rts[NORMALROUGHNESS].SRV);
 		uavs.at(0) = uavNormal[0].get();
@@ -2192,7 +2195,7 @@ void ScreenSpaceGI::DrawSSGI()
 				srvs.at(8) = texGiSpecular[inputAoTexIdx]->srv.get();
 			}
 		}
-		srvs.at(10) = texNormal->srv.get();
+		srvs.at(10) = prefilterNormals ? texNormal->srv.get() : nullptr;
 
 		uavs.at(0) = texAo[!inputAoTexIdx]->uav.get();
 		if (runILPath) {

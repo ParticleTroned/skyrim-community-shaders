@@ -199,14 +199,15 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
             ("prefilterNormal.cs.hlsl", [("GI", "")], True, False, False, False),
             ("prefilterRadiance.cs.hlsl", [], True, True, True, False),
             ("blur.cs.hlsl", [], True, True, True, False),
+            # Masked center AO is stateless and has no GI or stereo-sync cohort.
+            ("gi.cs.hlsl", [("CENTER_FULL_PASS", "")], False, False, False, True),
+            ("centerBlend.cs.hlsl", [], False, False, False, False),
         ]
         for gi_variant in (False, True):
             specs.extend([
                 ("radianceDisocc.cs.hlsl", [], True, True, gi_variant, False),
                 ("gi.cs.hlsl", [], True, True, gi_variant, True),
-                ("gi.cs.hlsl", [("CENTER_FULL_PASS", "")], False, False, gi_variant, True),
                 ("upsample.cs.hlsl", [], True, gi_variant, gi_variant, False),
-                ("centerBlend.cs.hlsl", [], False, False, gi_variant, False),
             ])
             if runtime == "VR":
                 gi_macro = [("GI", "")] if gi_variant else []
@@ -214,7 +215,6 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
                     ("gi.cs.hlsl", [*gi_macro, ("STEREO_EYE0_ONLY", ""), ("FRAMEBUFFER", "")], True, True, False, True),
                     ("reproject.cs.hlsl", [*gi_macro, ("FRAMEBUFFER", "")], True, False, False, False),
                     ("stereoSync.cs.hlsl", [("FRAMEBUFFER", "")], True, False, gi_variant, False),
-                    ("stereoSync.cs.hlsl", [("FRAMEBUFFER", ""), ("CENTER_DISPATCH", "")], False, False, gi_variant, False),
                 ])
         for name, macros, use_resolution, use_temporal, use_gi, use_adaptive in specs:
             macros = list(macros)

@@ -625,8 +625,6 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 			NeuralStereoFallbackReason::SubmitDeviceUnavailable;
 		return false;
 	}
-	if (!IsVendorUpscalingMethod(upscaleMethod))
-		return false;
 	const bool presentationUpscalingActive = IsPresentationUpscalingActive();
 	const bool vrRenderScaleMode = resolutionPlan.owner == ResolutionOwner::VRRenderScaleMode;
 	const bool mainMenuPresentationContext = IsMainMenuContextActive();
@@ -2041,7 +2039,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 		submitStagePreparedMotionVectorSourceOwner = nullptr;
 	} else if (!submitStagePreparedThisFrame || submitStagePreparedFramePresentationOnly) {
 		bool encodedFoveatedRegions = false;
-		if (!EncodeSubmitStageVRInputs(sourceTexture, REX::W32::AsReal(motionVector.texture), REX::W32::AsReal(depth.texture), eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut, submitStageNeedsRawDepthInput, foveatedRequested, &encodedFoveatedRegions, activeContractGeneration, requiredPreparedEyeMask)) {
+		if (!EncodeSubmitStageVRInputs(upscaleMethod, sourceTexture, REX::W32::AsReal(motionVector.texture), REX::W32::AsReal(depth.texture), eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut, submitStageNeedsRawDepthInput, foveatedRequested, &encodedFoveatedRegions, activeContractGeneration, requiredPreparedEyeMask)) {
 			if (IsSubmitStageDeviceLost())
 				return false;
 			return false;
@@ -3517,6 +3515,7 @@ bool Upscaling::SubmitVRUpscaledFrame(vr::EVREye a_eye, uint64_t a_compositorCyc
 	if (!vendorSucceeded && fullEyeVendorFallbackAvailable && submitStagePreparedFrameFoveatedRegionEncode) {
 		bool encodedFoveatedRegions = false;
 		fullEyeVendorFallbackAvailable = EncodeSubmitStageVRInputs(
+			upscaleMethod,
 			sourceTexture,
 			REX::W32::AsReal(motionVector.texture),
 			REX::W32::AsReal(depth.texture),

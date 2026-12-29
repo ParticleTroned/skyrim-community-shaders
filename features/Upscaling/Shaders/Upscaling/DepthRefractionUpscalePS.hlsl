@@ -10,7 +10,6 @@ typedef VS_OUTPUT PS_INPUT;
 struct PS_OUTPUT
 {
 	float4 RefractionNormals: SV_TARGET0;
-	float SAOCameraZ: SV_TARGET1;
 	float Depth: SV_Depth;
 };
 
@@ -70,17 +69,6 @@ float SampleNearestDepth3x3(float2 uv)
 	return FrameBuffer::NearerDepth(row0, FrameBuffer::NearerDepth(row1, row2));
 }
 
-int2 GetClampedTexelCoord(float2 uv)
-{
-	uint width;
-	uint height;
-	DepthTex.GetDimensions(width, height);
-
-	float2 texelPos = uv * float2(width, height);
-	int2 texelCoord = int2(floor(texelPos));
-	return clamp(texelCoord, int2(0, 0), int2(width - 1, height - 1));
-}
-
 bool IsHiddenStencilFootprint(float2 uv)
 {
 	// Explicit loads preserve the 2x2 footprint on stencil formats without gather support.
@@ -112,14 +100,8 @@ PS_OUTPUT main(PS_INPUT input)
 	if (IsHiddenStencilFootprint(uv))
 		discard;
 
-	// Upscale using linear sampling
 	psout.RefractionNormals = RefractionNormals.SampleLevel(LinearSampler, uv, 0);
-	psout.Depth = DepthTex.SampleLevel(LinearSampler, uv, 0);
-
-	float bilinearDepth = psout.Depth;
 	psout.Depth = (useWideKernel > 0.5f) ? SampleNearestDepth3x3(uv) : SampleNearestDepth2x2(uv);
-	// Keep SAO camera Z smooth to avoid over-occlusion; depth culling uses SV_Depth.
-	psout.SAOCameraZ = bilinearDepth;
 
 	return psout;
 }

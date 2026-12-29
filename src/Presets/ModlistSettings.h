@@ -11,6 +11,8 @@ namespace Presets::ModlistSettings
 	bool Owns(std::string_view section, std::string_view key);
 	/** Extracts only reviewed interface and input preferences from root settings. */
 	Json SelectInterface(const Json& settings);
+	/** Normalize earlier VR exports before validating portable fields and personal edits. */
+	Json ReadInterface(Json settings, const Json& schema);
 	/** Embedded themes are portable without the author's separately saved theme file. */
 	Json PortableInterface(Json settings);
 	/** Validates portable preferences against native serializers before applying a layer. */

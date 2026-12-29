@@ -186,6 +186,11 @@ int main() {
     def test_producer_and_sampling_contracts(self):
         prepare = block(self.resources, "bool Upscaling::PreparePerEyeInputs(")
         encode = block(self.inputs, "bool Upscaling::EncodeSubmitStageVRInputs(")
+        main = block((ROOT / "src/Features/Upscaling.cpp").read_text(encoding="utf-8"), "void Upscaling::Upscale()")
+        for producer in (main, encode):
+            self.assertIn("GetEncodeTexturesCS(upscaleMethod)", producer)
+            self.assertIn("EnsureVRIntermediateTextures(upscaleMethod,", producer)
+        self.assertIn("const auto runtimeMethod = runtimeResolutionPlan.upscaleMethod", prepare)
         for producer in (prepare, encode):
             self.assertLess(producer.index("HasQuarantinedVRGuideInputs()"), producer.index("context->CopySubresourceRegion("))
             self.assertIn("AreActiveVRIntermediateTexturesCompatible(", producer)

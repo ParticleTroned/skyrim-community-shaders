@@ -52,7 +52,7 @@ namespace FeatureVersions
         {"TerrainVariation"sv,     {1,3,0}},
         {"TruePBR"sv,              {1,1,0}},
         {"UnifiedWater"sv,         {1,9,0}},
-        {"Upscaling"sv,            {2,10,0}},
+        {"Upscaling"sv,            {2,10,1}},
         {"VR"sv,                   {2,5,0}},
         {"VolumetricLighting"sv,   {1,1,7}},
         {"VolumetricShadows"sv,    {2,5,2}},

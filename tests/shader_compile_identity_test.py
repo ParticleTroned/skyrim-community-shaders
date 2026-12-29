@@ -206,6 +206,31 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             with self.subTest(stage=stage), self.assertRaises(ValueError):
                 BUILDER.validate_dxbc(make_dxbc(stage=stage), ".gso")
 
+    def test_release_engine_inventory_requires_vr_for_every_task(self) -> None:
+        task = ("Grass.hlsl", "PSHADER", "Grass:Pixel:7", ["PSHADER=", "VR="])
+        for markers in ([], ["VR=0"], ["VR_OTHER"], ["NAME=VR"], ["VR=", "VR=0"]):
+            mixed = [task, ("Sky.hlsl", "PSHADER", "Sky:Pixel:0", ["PSHADER=", *markers])]
+            with self.subTest(markers=markers), mock.patch("hlslkit.compile_shaders.parse_shader_configs", return_value=mixed):
+                with self.assertRaisesRegex(ValueError, "VR shader marker for Sky.hlsl"):
+                    BUILDER.load_engine_tasks(Path("inventory.yaml"))
+
+    def test_depth_refraction_matches_vr_upscale_request(self) -> None:
+        source = "Upscaling/DepthRefractionUpscalePS.hlsl"
+        for enabled, reverse in product((False, True), repeat=2):
+            with self.subTest(enabled=enabled, reverse=reverse):
+                requests = standalone.release_requests("VR", {"Upscaling": enabled, "ReverseZ": True},
+                                                       reverse_z_enabled=reverse)
+                matches = [item for item in requests if item["source"] == source]
+                self.assertEqual(len(matches), int(enabled))
+                if enabled:
+                    defines = [("PSHADER", ""), ("VR", ""), ("PSHADER", "")]
+                    if reverse:
+                        defines.append(("REVERSE_Z", "1"))
+                    defines.extend((("WINPC", ""), ("DX11", "")))
+                    expected = dict(source=source, profile="ps_5_0", entry="main", defines=defines)
+                    self.assertEqual(standalone.compile_digest(matches[0], "VR;"),
+                                     standalone.compile_digest(expected, "VR;"))
+
     def test_startup_helpers_and_eye_pixel_are_in_inventory(self) -> None:
         features = {"GrassOptimizations": True, "Upscaling": True}
         vr = standalone.release_requests("VR", features)
@@ -220,7 +245,7 @@ class ShaderCompileIdentityTests(unittest.TestCase):
             config = BUILDER.filter_profile_defines(BUILDER.configs_for(REPO)[runtime],
                 Path(temporary) / "inputs.yaml", yaml, BUILDER.SHIPPED_CACHE_PROFILE,
                 feature_states={"ReverseZ": False})
-            tasks = parse_shader_configs(str(config))
+            tasks = BUILDER.load_engine_tasks(config)
             eye = next(task for task in tasks if task[0] == "Lighting.hlsl" and task[1] == "PSHADER"
                 and task[2] == "Lighting:Pixel:10000001")
             self.assertIn("EYE=", eye[3])

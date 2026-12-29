@@ -101,7 +101,7 @@ int main()
 	probes = 0;
 	Require(FindReusableCharacterMaskReadback(std::span<RingEntry>(ring), completed) == &ring[2] && probes == 2);
 	Fixture f;
-	f.CaptureSourceGeometry(10, 2);
+	f.CaptureSourceGeometry(10);
 	Require(f.capturedGeometry_.frame == 10 && f.invalidations == 1);
 	Require(f.FindCapturedAdmission(10)->identity == 1 && !f.FindCapturedAdmission(30));
 	Require(f.capturedGeometry_.averageEye == RE::NiPoint3{ 3, 4, 5 });
@@ -113,6 +113,7 @@ int main()
 	globals::game::frameBufferCached.epoch = 900;
 	Util::cameraData = { 9, 8, 7, 6 };
 	positions[0] = { 100, 200, 300 };
+	positions[1] = { 102, 204, 306 };
 	Require(f.capturedGeometry_.observations.size() == 2 && f.capturedGeometry_.observations[0].identity == 7);
 	Require(f.FindCapturedAdmission(10)->identity == 1 && f.capturedGeometry_.unboundedCategoryMask == 2);
 	for (unsigned eye = 0; eye < 2; ++eye) {
@@ -122,10 +123,11 @@ int main()
 		Require(f.capturedGeometry_.eyes[eye].inverse == first.eyes[eye].inverse);
 	}
 	Require(f.capturedGeometry_.depthLinearization == first.depthLinearization);
-	f.CaptureSourceGeometry(11, 1);
+	f.CaptureSourceGeometry(11);
 	Require(f.capturedGeometry_.frame == 11 && f.capturedGeometry_.observations[0].identity == 90);
 	Require(f.FindCapturedAdmission(10)->identity == 99 && !f.FindCapturedAdmission(20));
-	Require(f.capturedGeometry_.averageEye == positions[0] && f.capturedGeometry_.eyes[0].inverse.identity == 904);
+	Require(f.capturedGeometry_.averageEye == RE::NiPoint3{ 101, 202, 303 });
+	Require(f.capturedGeometry_.eyes[0].inverse.identity == 904 && f.capturedGeometry_.eyes[1].inverse.identity == 905);
 	Require(f.capturedGeometry_.depthLinearization == Util::cameraData);
 
 	CharacterMaskPrepareArgs args{};

@@ -1,15 +1,9 @@
 #pragma once
 
-#include <atomic>
 #include <cstdint>
-#include <limits>
-#include <mutex>
-#include <optional>
 
 namespace CSX::NvidiaPipelinePolicy
 {
-	inline constexpr std::uint32_t kRenderTargetOutputUsage = 0x20;
-
 	enum class BoundedCopyResult : std::uint8_t
 	{
 		Complete,

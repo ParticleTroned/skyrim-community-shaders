@@ -36,7 +36,6 @@
 #include "Menu/FeatureListRenderer.h"
 #include "Menu/FeaturePresets.h"
 #include "Menu/Fonts.h"
-#include "Menu/HomePageRenderer.h"
 #include "Menu/IconLoader.h"
 #include "Menu/Layout.h"
 #include "Menu/MenuHeaderRenderer.h"

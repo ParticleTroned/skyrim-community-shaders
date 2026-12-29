@@ -356,7 +356,7 @@ namespace NeuralRendering
 			std::vector<std::pair<std::uint32_t, ActorAdmission>> admissions;
 		};
 
-		void CaptureSourceGeometry(std::uint32_t a_frame, std::uint32_t a_eyeCount)
+		void CaptureSourceGeometry(std::uint32_t a_frame)
 		{
 			capturedGeometry_.frame = a_frame;
 			capturedGeometry_.unboundedCategoryMask = unboundedCategoryMask_;
@@ -368,7 +368,7 @@ namespace NeuralRendering
 				if (entry.second.frame == a_frame)
 					admissions.push_back(entry);
 			std::ranges::sort(admissions, {}, [](const auto& entry) { return entry.first; });
-			for (std::uint32_t eye = 0; eye < a_eyeCount; ++eye) {
+			for (std::uint32_t eye = 0; eye < capturedGeometry_.eyes.size(); ++eye) {
 				capturedGeometry_.eyes[eye] = {
 					GetProjectionEyePosition(eye),
 					globals::game::frameBufferCached.GetCameraViewProjUnjittered(eye).Transpose(),
@@ -376,13 +376,10 @@ namespace NeuralRendering
 					globals::game::frameBufferCached.GetCameraProjInverse(eye)
 				};
 			}
-			capturedGeometry_.averageEye = capturedGeometry_.eyes[0].position;
-			if (a_eyeCount == 2u) {
-				const auto& left = capturedGeometry_.eyes[0].position;
-				const auto& right = capturedGeometry_.eyes[1].position;
-				capturedGeometry_.averageEye = { (left.x + right.x) * 0.5f,
-					(left.y + right.y) * 0.5f, (left.z + right.z) * 0.5f };
-			}
+			const auto& left = capturedGeometry_.eyes[0].position;
+			const auto& right = capturedGeometry_.eyes[1].position;
+			capturedGeometry_.averageEye = { (left.x + right.x) * 0.5f,
+				(left.y + right.y) * 0.5f, (left.z + right.z) * 0.5f };
 			InvalidateProjectionCache();
 		}
 
@@ -2899,7 +2896,7 @@ namespace NeuralRendering
 					});
 			const auto eyeCount = 2u;
 			if (!hasSelectedObservation) {
-				state_->CaptureSourceGeometry(a_frame, eyeCount);
+				state_->CaptureSourceGeometry(a_frame);
 				// A logical empty capture bypasses Feature 18 without copying
 				// G-buffer data when no selected character was observed.
 				state_->capturedFrame_ = a_frame;
@@ -2978,7 +2975,7 @@ namespace NeuralRendering
 			}
 			if (!state_->EnsureCaptureShader(a_device, a_categorySource))
 				return fail("character snapshot shader/resources could not be created");
-			state_->CaptureSourceGeometry(a_frame, eyeCount);
+			state_->CaptureSourceGeometry(a_frame);
 
 			// Capture only the current projected character area, not the much larger
 			// temporally retained provider ROI. Unknown projections still capture
@@ -3246,8 +3243,7 @@ namespace NeuralRendering
 						sourceError)) {
 					return fail(std::move(sourceError));
 				}
-				// The capture owns the exact active-view allocation; its logical
-				// eye stride remains authoritative for mono and packed stereo.
+				// Use the capture's logical eye stride within the packed stereo texture.
 				sourceEyeWidth = state_->capturedEyeWidth_;
 				if (!sourceEyeWidth || a_args.eyeIndex >= state_->capturedEyeCount_ ||
 					static_cast<std::uint64_t>(sourceEyeWidth) * state_->capturedEyeCount_ != sourceDesc.Width ||

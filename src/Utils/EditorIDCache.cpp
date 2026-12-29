@@ -1,7 +1,6 @@
 #include "EditorIDCache.h"
 
 #include <atomic>
-#include <cstring>
 #include <exception>
 #include <mutex>
 #include <shared_mutex>

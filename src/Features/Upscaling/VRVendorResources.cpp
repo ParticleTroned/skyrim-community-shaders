@@ -728,7 +728,7 @@ bool Upscaling::AreCommonVendorTexturesReady(UpscaleMethod a_upscaleMethod, std:
 	       checkTexture("DLSS sharpener", sharpenerTexture, mainDesc);
 }
 
-bool Upscaling::CreateVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
+bool Upscaling::CreateVRIntermediateTextures(UpscaleMethod upscaleMethod, uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
 	ID3D11Resource* colorSrc, ID3D11Resource* mvecSrc, ID3D11Resource* reactiveSrc, ID3D11Resource* transparencySrc, uint32_t contractGeneration,
 	const UpscalingTextures::VRInputSourceDescriptions* sourceDescriptions)
 {
@@ -745,14 +745,8 @@ bool Upscaling::CreateVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight
 			return false;
 		sourceDescriptions = &localDescriptions;
 	}
-	const auto& colorSrcDesc = sourceDescriptions->color.Desc();
-	const bool presentationOutputActive = IsPresentationUpscalingActive();
-	// Keep submit-stage output copy-compatible with the stereo source. The desktop
-	// mirror writeback uses CopySubresourceRegion into that source texture.
-	const DXGI_FORMAT colorOutFormat = colorSrcDesc.Format;
-	const bool requiresColorOutRTV = presentationOutputActive;
-	const bool useStableFSRInputBounds =
-		GetRuntimeUpscaleMethod() == UpscaleMethod::kFSR;
+	const bool requiresColorOutRTV = IsPresentationUpscalingActive();
+	const bool useStableFSRInputBounds = upscaleMethod == UpscaleMethod::kFSR;
 	const uint32_t allocationInWidth = useStableFSRInputBounds ? std::max(inWidth, outWidth) : inWidth;
 	const uint32_t allocationInHeight = useStableFSRInputBounds ? std::max(inHeight, outHeight) : inHeight;
 	const bool shareGuidesWithRuntime = useStableFSRInputBounds &&
@@ -764,11 +758,9 @@ bool Upscaling::CreateVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight
 
 		replacement.colorIn[i] = CreateTextureFromSource(colorSrc, allocationInWidth, allocationInHeight, false, true, true, ("Upscale_ColorIn_" + suffix).c_str(),
 			false, false, DXGI_FORMAT_UNKNOWN, &sourceDescriptions->color);
-		replacement.colorOut[i] =
-			colorOutFormat == colorSrcDesc.Format ?
-				CreateTextureFromSource(colorSrc, outWidth, outHeight, false, true, true, ("Upscale_ColorOut_" + suffix).c_str(), requiresColorOutRTV,
-					false, DXGI_FORMAT_UNKNOWN, &sourceDescriptions->color) :
-				CreateNamedTexture2D(outWidth, outHeight, colorOutFormat, true, true, requiresColorOutRTV, ("Upscale_ColorOut_" + suffix).c_str());
+		// Desktop mirror writeback copies these pixels back into the stereo source.
+		replacement.colorOut[i] = CreateTextureFromSource(colorSrc, outWidth, outHeight, false, true, true, ("Upscale_ColorOut_" + suffix).c_str(),
+			requiresColorOutRTV, false, DXGI_FORMAT_UNKNOWN, &sourceDescriptions->color);
 
 		// Typed depth can be cropped per eye without depth-stencil copy restrictions.
 		// The encoder preserves the native depth values sampled through the engine SRV.
@@ -883,7 +875,7 @@ bool Upscaling::CreateVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight
 	return true;
 }
 
-void Upscaling::EnsureVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
+void Upscaling::EnsureVRIntermediateTextures(UpscaleMethod upscaleMethod, uint32_t inWidth, uint32_t inHeight, uint32_t outWidth, uint32_t outHeight,
 	ID3D11Resource* colorSrc, ID3D11Resource* mvecSrc, ID3D11Resource* reactiveSrc, ID3D11Resource* transparencySrc, uint32_t contractGeneration,
 	const UpscalingTextures::VRInputSourceDescriptions* sourceDescriptions)
 {
@@ -899,13 +891,11 @@ void Upscaling::EnsureVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight
 	const auto& mvecSrcDesc = sourceDescriptions->motion.Desc();
 	const auto& reactiveSrcDesc = sourceDescriptions->reactive.Desc();
 	const auto& transparencySrcDesc = sourceDescriptions->transparency.Desc();
-	const bool presentationOutputActive = IsPresentationUpscalingActive();
 	// Must match CreateVRIntermediateTextures(), otherwise the active output can
 	// make the desktop mirror writeback fail its format compatibility check.
 	const DXGI_FORMAT expectedColorOutFormat = colorSrcDesc.Format;
-	const bool requiresColorOutRTV = presentationOutputActive;
-	const bool useStableFSRInputBounds =
-		GetRuntimeUpscaleMethod() == UpscaleMethod::kFSR;
+	const bool requiresColorOutRTV = IsPresentationUpscalingActive();
+	const bool useStableFSRInputBounds = upscaleMethod == UpscaleMethod::kFSR;
 	const uint32_t allocationInWidth = useStableFSRInputBounds ? std::max(inWidth, outWidth) : inWidth;
 	const uint32_t allocationInHeight = useStableFSRInputBounds ? std::max(inHeight, outHeight) : inHeight;
 	const auto coversInput = [allocationInWidth, allocationInHeight](const eastl::unique_ptr<Texture2D>& texture, DXGI_FORMAT format, bool requireUAV) {
@@ -975,7 +965,7 @@ void Upscaling::EnsureVRIntermediateTextures(uint32_t inWidth, uint32_t inHeight
 	if (needsRecreate) {
 		logger::debug("[Upscaling] (Re)creating VR intermediates: active per-eye in {}x{}, allocated in {}x{}, out {}x{} generation {} stableFSRBounds={}",
 			inWidth, inHeight, allocationInWidth, allocationInHeight, outWidth, outHeight, contractGeneration, BoolText(useStableFSRInputBounds));
-		(void)CreateVRIntermediateTextures(inWidth, inHeight, outWidth, outHeight, colorSrc, mvecSrc, reactiveSrc, transparencySrc, contractGeneration, sourceDescriptions);
+		(void)CreateVRIntermediateTextures(upscaleMethod, inWidth, inHeight, outWidth, outHeight, colorSrc, mvecSrc, reactiveSrc, transparencySrc, contractGeneration, sourceDescriptions);
 	} else if (generationChanged) {
 		// Compatible FSR resources are allocated to the maximum per-eye display
 		// bounds. Advancing contract ownership must not change their D3D identity.
@@ -1212,7 +1202,7 @@ bool Upscaling::PreparePerEyeInputs(ID3D11Resource* colorSrc, ID3D11Resource* de
 	uint32_t eyeHeightOut = (uint32_t)screenSize.y;
 	uint32_t eyeWidthIn = (uint32_t)(renderSize.x / 2);
 	uint32_t eyeHeightIn = (uint32_t)renderSize.y;
-	const auto runtimeMethod = GetRuntimeUpscaleMethod();
+	const auto runtimeMethod = runtimeResolutionPlan.upscaleMethod;
 	const uint32_t contractGeneration =
 		GetVRVendorEvaluationContractGeneration(runtimeMethod);
 	// Encoded guides belong to this resource set; replacing it would discard their contents.

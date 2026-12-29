@@ -2,6 +2,7 @@
 #include "Features/GrassPlacementSettings.h"
 #include "Features/SeasonalWeatherConfig.h"
 #include "Features/SnowCover/Config.h"
+#include "Features/UnifiedWaterSettingsMigration.h"
 #include "LocationSkyLighting.h"
 
 #include <algorithm>
@@ -16,6 +17,9 @@ namespace Presets
 {
 	namespace
 	{
+		// Earlier VR snapshots always serialized this disabled option.
+		constexpr auto kRetiredScreenSpaceKey = "EnableVanillaSSAO";
+
 		// New serialized controls stay local until their ownership has been reviewed.
 		const std::map<std::string_view, std::set<std::string_view>> profileKeys{
 			{ "AdaptiveBrightness", { "enabled", "bloomEnabled", "useAmbientEffectLighting", "godrayFinalBrightness", "volumetricClarity", "godrays", "moonReflectionStrength", "dayStartHour", "nightStartHour", "transitionHours", "globalProfile", "depthOfField", "imageSpaceTint", "profiles", "locationOverrides" } },
@@ -214,6 +218,26 @@ namespace Presets
 	bool HasProfileSettings(std::string_view feature)
 	{
 		return profileKeys.contains(feature);
+	}
+
+	void MigrateVisualPatch(std::string_view feature, Json& values)
+	{
+		if (feature == "UnifiedWater")
+			UnifiedWaterSettingsMigration::MigrateShallowSurface(values);
+		else if (feature == "ScreenSpaceGI") {
+			if (const auto field = values.find(kRetiredScreenSpaceKey); field != values.end() && *field == false)
+				values.erase(field);
+		}
+	}
+
+	bool SkipInteriorEdit(const Json& entry)
+	{
+		const auto feature = entry.find("feature");
+		if (feature == entry.end())
+			return false;
+		return *feature == "NeuralRendering" ||
+		       (*feature == "ScreenSpaceGI" && entry.contains("setting") && entry.at("setting") == kRetiredScreenSpaceKey &&
+		        entry.contains("value") && entry.at("value") == false);
 	}
 
 	Json CompleteSettingsSchema(std::string_view feature, Json captured)

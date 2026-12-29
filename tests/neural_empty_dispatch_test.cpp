@@ -84,12 +84,12 @@ namespace NeuralRendering
 			viewsClearedAtPublication = globals::d3d::context->clearedSRVs == 1 && globals::d3d::context->clearedUAVs == 1;
 			return completePair && succeeds;
 		}
-		bool PrepareRegions(const std::array<EyeRegion, 2>& values, uint32_t mask, uint32_t count, uint32_t w, uint32_t h)
+		bool PrepareRegions(const std::array<EyeRegion, 2>& values, uint32_t mask, uint32_t w, uint32_t h)
 		{
 			++calls;
 			regions = values;
 			active = mask;
-			eyes = count;
+			eyes = static_cast<uint32_t>(values.size());
 			width = w;
 			height = h;
 			return succeeds;

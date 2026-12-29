@@ -984,29 +984,22 @@ bool Upscaling::EnsureResourcesCurrent(UpscaleMethod a_upscalemethod)
 	return CheckResources(a_upscalemethod);
 }
 
-ID3D11ComputeShader* Upscaling::GetEncodeTexturesCS()
+ID3D11ComputeShader* Upscaling::GetEncodeTexturesCS(UpscaleMethod a_method)
 {
-	auto upscaleMethod = GetRuntimeUpscaleMethod();
-	uint methodIndex = (uint)upscaleMethod;
-
-	// The upscalers require typed R32_FLOAT depth instead of the
-	// game's typeless depth allocation.
-	if (upscaleMethod == UpscaleMethod::kFSR) {
-		return encodeTexturesCSDepthOutput.Get(
-			L"Data/Shaders/Upscaling/EncodeTexturesCS.hlsl", { { "FSR", "" }, { "DEPTH_OUTPUT", "" } }, "cs_5_0",
-			"main", "Upscaling::EncodeTexturesDepthOutputCS");
-	}
-
-	const auto getShader = [&](std::initializer_list<std::pair<const char*, const char*>> defines) {
-		return encodeTexturesCS[methodIndex].Get(
-			L"Data/Shaders/Upscaling/EncodeTexturesCS.hlsl", defines, "cs_5_0",
-			"main", "Upscaling::EncodeTexturesCS");
-	};
-	switch (upscaleMethod) {
+	// Use the method that selected the eye resources, even during a settings transition.
+	constexpr auto source = L"Data/Shaders/Upscaling/EncodeTexturesCS.hlsl";
+	switch (a_method) {
 	case UpscaleMethod::kDLSS:
-		return getShader({ { "DLSS", "" }, { "DEPTH_OUTPUT", "" } });
+		return encodeTexturesDLSSCS.Get(source, { { "DLSS", "" }, { "DEPTH_OUTPUT", "" } },
+			"cs_5_0", "main", "Upscaling::EncodeTexturesCS");
+	case UpscaleMethod::kFSR:
+		return encodeTexturesFSRCS.Get(source, { { "FSR", "" }, { "DEPTH_OUTPUT", "" } },
+			"cs_5_0", "main", "Upscaling::EncodeTexturesDepthOutputCS");
+	case UpscaleMethod::kNONE:
+	case UpscaleMethod::kTAA:
+		return encodeTexturesCS.Get(source, {}, "cs_5_0", "main", "Upscaling::EncodeTexturesCS");
 	default:
-		return getShader({});
+		return nullptr;
 	}
 }
 

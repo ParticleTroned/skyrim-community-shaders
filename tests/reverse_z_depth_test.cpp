@@ -567,6 +567,17 @@ RWBuffer<float> Output : register(u0);
 			Util::SetResourceName(shader.get(), "StencilTest::DepthUpscale");
 			winrt::com_ptr<ID3D11ShaderReflection> reflection;
 			Check(D3DReflect(code->GetBufferPointer(), code->GetBufferSize(), IID_PPV_ARGS(reflection.put())));
+			D3D11_SHADER_DESC desc{};
+			Check(reflection->GetDesc(&desc));
+			bool writesNormals = false;
+			bool writesDepth = false;
+			for (UINT i = 0; i < desc.OutputParameters; ++i) {
+				D3D11_SIGNATURE_PARAMETER_DESC output{};
+				Check(reflection->GetOutputParameterDesc(i, &output));
+				writesNormals |= output.SystemValueType == D3D_NAME_TARGET && output.SemanticIndex == 0;
+				writesDepth |= output.SystemValueType == D3D_NAME_DEPTH;
+			}
+			Require(desc.OutputParameters == 2 && writesNormals && writesDepth, "Depth upscale must write only refraction normals and depth");
 			D3D11ShaderTest::ConstantBuffer frame(device.get(), reflection.get(), "FrameBuffer::PerFrame");
 			D3D11ShaderTest::ConstantBuffer shared(device.get(), reflection.get(), "SharedData::SharedData");
 			D3D11ShaderTest::ConstantBuffer jitterConstants(device.get(), reflection.get(), "JitterCB");

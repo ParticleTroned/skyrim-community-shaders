@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Presets/PerformancePolicy.h"
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -13,11 +12,6 @@
 namespace PerformanceProfiles
 {
 	inline constexpr std::array<std::string_view, 5> Names{ Util::Hardware::TierNames[0], Util::Hardware::TierNames[1], Util::Hardware::TierNames[2], "MyPerformance", PerformancePresets::Automatic };
-	/** A saved profile inherits exactly one concrete tier, without resolving hardware. */
-	inline bool IsBaseTier(std::string_view name)
-	{
-		return std::ranges::find(Util::Hardware::TierNames, name) != Util::Hardware::TierNames.end();
-	}
 
 	/** Bound portable feature documents before passing them to native settings loaders. */
 	inline bool ValidateSettings(const nlohmann::json& value, unsigned depth = 0)
@@ -97,7 +91,7 @@ namespace PerformanceProfiles
 		const bool automatic = a_name == "Automatic";
 		if (automatic)
 			a_name = Util::Hardware::TierNames[static_cast<unsigned>(rendering)];
-		if (!IsBaseTier(a_name))
+		if (!PerformancePresets::IsBaseTier(a_name))
 			return nullptr;
 		const bool performance = a_name == Names[0];
 		const unsigned qualityMode = performance ? 4 : a_name == Names[1] ? 3 :
@@ -135,7 +129,7 @@ namespace PerformanceProfiles
 				a_document.size() != (a_document["version"] == 1 ? 3 : 4) ||
 				(a_document["version"] == 2 && !a_document.contains("settings")) ||
 				!a_document.contains("base") || !a_document["base"].is_string() ||
-				!IsBaseTier(a_document["base"].get_ref<const std::string&>()) ||
+				!PerformancePresets::IsBaseTier(a_document["base"].get_ref<const std::string&>()) ||
 				!a_document.contains("choices") || !ValidateChoices(a_document["choices"]))
 				return false;
 			const auto snapshot = a_document.find("settings");

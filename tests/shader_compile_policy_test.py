@@ -2,13 +2,46 @@
 from copy import deepcopy
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "tools"))
-from shader_compile_policy import optimized_validation_config
+from shader_compile_policy import optimized_validation_config, stage_runtime_inputs
+
+
+class RuntimeValidationTests(unittest.TestCase):
+    def test_all_runtime_variants_reach_the_compiler(self):
+        path = REPO / ".github/configs/runtime-foveated-compute-shaders-vr.yaml"
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        root = REPO / "features/Upscaling/Shaders/Upscaling"
+        with tempfile.TemporaryDirectory() as temporary:
+            stage = Path(temporary)
+            stage_runtime_inputs(config, root, stage)
+            for shader in config["shaders"]:
+                self.assertTrue((stage / shader["file"]).is_file(), shader["file"])
+            for shader in ("RCAS", "LumaSharpen"):
+                name = shader + ".hlsl"
+                self.assertEqual((stage / name).read_bytes(), (root / shader / name).read_bytes())
+                item = next(s for s in config["shaders"] if s["file"] == name)
+                self.assertEqual({"MOTION_ADAPTIVE=1" in e["defines"] for e in item["configs"]["CSHADER"]["entries"]},
+                                 {False, True})
+
+    def test_missing_and_ambiguous_inputs_fail_before_staging(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            dest = source / "output"
+            config = {"shaders": [{"file": "Test.hlsl"}]}
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                stage_runtime_inputs(config, source, dest)
+            for folder in ("a", "b"):
+                (source / folder).mkdir()
+                (source / folder / "Test.hlsl").touch()
+            with self.assertRaisesRegex(ValueError, "Ambiguous"):
+                stage_runtime_inputs(config, source, dest)
+            self.assertFalse(dest.exists())
 
 
 class OptimizedValidationTests(unittest.TestCase):

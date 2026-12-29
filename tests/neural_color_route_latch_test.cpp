@@ -65,19 +65,18 @@ namespace
 	{
 		const char* name;
 		RenderingMode mode;
-		bool fovOnly;
 		InsertionPoint insertion;
 		ComputeSubrect region;
 	};
 
 	// Geometry fixtures enter the shared colour stage; they do not render the game routes.
 	constexpr std::array transactionCases{
-		TransactionCase{ "A full", RenderingMode::FullResolution, false, InsertionPoint::FinalLdrPreUi, { 0u, 0u, 64u, 40u } },
-		TransactionCase{ "A FOV", RenderingMode::FullResolution, true, InsertionPoint::FinalLdrPreUi, { 3u, 5u, 35u, 19u } },
-		TransactionCase{ "B legacy centre migrated", RenderingMode::Foveated, false, InsertionPoint::UpscaledCenter, { 3u, 5u, 35u, 19u } },
-		TransactionCase{ "B final", RenderingMode::Foveated, false, InsertionPoint::FinalLdrPreUi, { 3u, 5u, 35u, 19u } },
-		TransactionCase{ "C full", RenderingMode::ReducedResolution, false, InsertionPoint::UpscaledCenter, { 0u, 0u, 32u, 20u } },
-		TransactionCase{ "C FOV", RenderingMode::ReducedResolution, true, InsertionPoint::UpscaledCenter, { 3u, 5u, 17u, 9u } },
+		TransactionCase{ "A full", RenderingMode::FullResolution, InsertionPoint::FinalLdrPreUi, { 0u, 0u, 64u, 40u } },
+		TransactionCase{ "A FOV", RenderingMode::FullResolution, InsertionPoint::FinalLdrPreUi, { 3u, 5u, 35u, 19u } },
+		TransactionCase{ "B legacy centre migrated", RenderingMode::Foveated, InsertionPoint::UpscaledCenter, { 3u, 5u, 35u, 19u } },
+		TransactionCase{ "B final", RenderingMode::Foveated, InsertionPoint::FinalLdrPreUi, { 3u, 5u, 35u, 19u } },
+		TransactionCase{ "C full", RenderingMode::ReducedResolution, InsertionPoint::UpscaledCenter, { 0u, 0u, 32u, 20u } },
+		TransactionCase{ "C FOV", RenderingMode::ReducedResolution, InsertionPoint::UpscaledCenter, { 3u, 5u, 17u, 9u } },
 	};
 
 	void CheckTransaction(const TransactionCase& fixture, bool submit, bool actorCrop)

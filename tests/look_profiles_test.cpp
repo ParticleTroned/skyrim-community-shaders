@@ -197,6 +197,48 @@ void CheckPartialBaselines(const std::filesystem::path& root)
 #include "preset_restore_test.h"
 #include "visuals_export_test.h"
 
+void CheckVRProfileImport(const std::filesystem::path& root)
+{
+	const Json schema{ { "ScreenSpaceGI", { { "AOPower", 1.0 } } } };
+	const Json appearance{ { "AOPower", 1.25 } };
+	const Json saved{ { "AOPower", 1.25 }, { "EnableVanillaSSAO", false } };
+	const Json preferences{ { "Performance Overlay", { { "ShowPreFGFrameTimeGraph", true } } } };
+	auto previous = preferences;
+	previous["Performance Overlay"]["ShowPostFGFrameTimeGraph"] = true;
+	const auto descriptor = root / "VRModlist" / ModlistSettings::FileName;
+	Save(descriptor, { { "format", "CSX.ModlistSettings" }, { "version", 1 }, { "interface", previous } });
+	Require(ModlistSettings::Read(descriptor, preferences).at("interface") == preferences &&
+				ModlistSettings::HasOnlyPreferences(previous),
+		"Existing VR modlists retain supported preferences and automatic tuning eligibility");
+	Save(root / "VRSettings" / "VRSettings.json", { { "csx", { { "interface", previous }, { "sceneOverrides", { { "ScreenSpaceGI", saved } } } } } });
+	Save(root / "VRSettings" / "Baseline" / "ScreenSpaceGI.json", saved);
+	Save(root / "VRSettings" / "InteriorOnly" / "ScreenSpaceGI.json", saved);
+	const auto pack = ReadLookPack(root, "VRSettings", schema, preferences);
+	Require(pack.IsCompatible() && pack.interfaceSettings == preferences && pack.sceneOverrides.at("ScreenSpaceGI") == appearance &&
+				pack.baseline.at("ScreenSpaceGI") == appearance && pack.interior.at("ScreenSpaceGI") == appearance,
+		"Earlier VR exports keep appearance, scene and interface settings");
+	Require(ResolveInterface(Json::object(), previous, Json::object(), preferences) == preferences,
+		"Saved interface edits retain supported preferences");
+	Require(AvailableEdits(Json{ { "manualEdits", { { "ScreenSpaceGI", saved } } } }, schema).at("ScreenSpaceGI") == appearance,
+		"Saved VR profile edits retain the active settings");
+	const auto active = Json{ { "feature", "ScreenSpaceGI" }, { "setting", "AOPower" }, { "value", 1.25 }, { "paused", false } };
+	const auto retired = Json{ { "feature", "ScreenSpaceGI" }, { "setting", "EnableVanillaSSAO" }, { "value", false }, { "paused", false } };
+	Require(SupportedInteriorEdits(Json::array({ active, retired })) == Json::array({ active }),
+		"Retired entries do not invalidate active interior edits");
+	std::string error;
+	auto exported = pack;
+	exported.id = "UpdatedVR";
+	Require(WriteLookPack(root, exported, schema, error, preferences), error);
+	Require(ReadProfileDocument(root / "UpdatedVR" / "UpdatedVR.json").at("csx").at("interface") == preferences &&
+				ReadProfileDocument(root / "UpdatedVR" / "Baseline" / "ScreenSpaceGI.json") == appearance &&
+				!ReadProfileDocument(root / "UpdatedVR" / "InteriorOnly" / "ScreenSpaceGI.json").contains("EnableVanillaSSAO"),
+		"Re-export writes only supported VR controls");
+	previous["Performance Overlay"]["ShowPostFGFrameTimeGraph"] = 1;
+	Save(root / "VRSettings" / "VRSettings.json", { { "csx", { { "interface", previous } } } });
+	Require(!ReadLookPack(root, "VRSettings", schema, preferences).IsCompatible(),
+		"Malformed interface preferences are still rejected");
+}
+
 void CheckWaterMigration(const std::filesystem::path& root)
 {
 	const Json schemas{ { "UnifiedWater", { { "ShallowWaterStrength", 1.0 }, { "WaterTintStrength", 0.0 } } } };
@@ -299,6 +341,7 @@ try {
 	std::filesystem::create_directories(root);
 	CheckBaselineCompatibility(root);
 	CheckWaterMigration(root);
+	CheckVRProfileImport(root);
 	CheckPartialBaselines(root);
 	{
 		Upscaling::Settings settings;

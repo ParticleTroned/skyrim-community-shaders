@@ -28,7 +28,6 @@ class GrassLODLifecycleTests(unittest.TestCase):
 #include <cstring>
 #include <filesystem>
 #include <iostream>
-struct RootVisibleHook { static void UpdateRoot() {} };
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -359,7 +358,6 @@ int main() {
 #include <functional>
 #include <future>
 #include <iostream>
-struct RootVisibleHook { static void UpdateRoot() {} };
 #include <memory>
 #include <mutex>
 #include <new>
@@ -698,8 +696,8 @@ int main() {
 #include <atomic>
 #include <cstdlib>
 #include <iostream>
-struct RootVisibleHook { static void UpdateRoot() {} };
 #include <memory>
+#include <mutex>
 #include <new>
 #include <shared_mutex>
 #include <stdexcept>
@@ -867,6 +865,8 @@ void CheckDemandAllocationFailure() {
             auto& state = *renderer.impl;
             state.frameSettings = settings;
             state.residents[1] = Source{};
+            // Keep the third allocation reachable even when std::set stores its sentinel inline.
+            state.residents[1].model = "meshes/landscape/grass/vr-lod-test.nif";
             state.UpdateLODDemand(settings);
             const auto& source = state.residents[1];
             const LODKey key{source.model, source.descriptor, source.texture, 0};

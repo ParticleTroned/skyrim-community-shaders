@@ -117,7 +117,8 @@ def release_requests(runtime: str, features: dict[str, bool], *, reverse_z_enabl
         for macros in ((), (("MOTION_ADAPTIVE", "1"),)):
             add(source, macros, feature="Upscaling")
     add("Upscaling/UpscaleVS.hlsl", feature="Upscaling", profile="vs_5_0")
-    add("Upscaling/UnderwaterMaskUpscalePS.hlsl", feature="Upscaling", profile="ps_5_0")
+    for source in ("DepthRefractionUpscalePS.hlsl", "UnderwaterMaskUpscalePS.hlsl"):
+        add("Upscaling/" + source, feature="Upscaling", profile="ps_5_0")
     for macros in ((), (("DLSS", ""), ("DEPTH_OUTPUT", "")), (("FSR", ""), ("DEPTH_OUTPUT", ""))):
         add("Upscaling/EncodeTexturesCS.hlsl", macros, feature="Upscaling")
     for source in ("ClearHMDMaskCS.hlsl", "FoveatedPeripheryCS.hlsl", "SubmitStageStretchCS.hlsl"):

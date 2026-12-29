@@ -3115,6 +3115,19 @@ def prepare_standalone_tasks(runtime, feature_states, global_state, stage, compi
     return selected
 
 
+def load_engine_tasks(config_path: Path) -> list:
+    """Validate the flattened production macros before compiling an engine inventory."""
+    from hlslkit.compile_shaders import parse_shader_configs
+
+    tasks = parse_shader_configs(str(config_path))
+    for source, _, entry, defines in tasks:
+        markers = {token for token in defines if token.partition("=")[0] == "VR"}
+        if not markers or not markers <= {"VR", "VR=", "VR=1"}:
+            raise ValueError(f"Missing or invalid VR shader marker for {source}/{entry}")
+    compile_task_defines(tasks)
+    return tasks
+
+
 def compile_engine_config(compiler, stage, cache_dir, filtered_config, jobs, fxc):
     command = [
         *compiler,
@@ -3193,9 +3206,7 @@ def compile_runtime_depth(
             reverse_z_enabled=reverse_z_enabled,
             source_root=source_root,
         )
-        from hlslkit.compile_shaders import parse_shader_configs
-        compile_tasks = parse_shader_configs(str(filtered_config))
-        compile_task_defines(compile_tasks)
+        compile_tasks = load_engine_tasks(filtered_config)
         standalone_tasks = prepare_standalone_tasks(
             runtime, feature_states,
             shader_cache_global_state(cache_dir, runtime, shader_cache_abi),
@@ -3242,8 +3253,7 @@ def compile_runtime_depth(
                            shader_cache_abi)
             extra_config = workspace / f"config-{runtime}-{name}{cache_suffix}.yaml"
             extra_config.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
-            extra_tasks = parse_shader_configs(str(extra_config))
-            compile_task_defines(extra_tasks)
+            extra_tasks = load_engine_tasks(extra_config)
             print(f"{runtime}/{name}: {len(extra_tasks)} additional captured engine inputs")
             compile_engine_config(compiler, stage, extra_cache, extra_config, jobs, fxc)
             prune_non_cache_files(extra_cache)

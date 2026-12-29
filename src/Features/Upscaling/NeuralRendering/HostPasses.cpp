@@ -1017,8 +1017,8 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 	}
 	lateStage = LateStage::Formats;
 	lateEye = 2u;
-	if (eyeCount == 2u && (targetDescs[0].Format != targetDescs[1].Format ||
-							  targetUavDescs[0].Format != targetUavDescs[1].Format)) {
+	if (targetDescs[0].Format != targetDescs[1].Format ||
+		targetUavDescs[0].Format != targetUavDescs[1].Format) {
 		return false;
 	}
 	lateStage = LateStage::Shader;
@@ -1279,7 +1279,7 @@ bool Upscaling::ApplyFinalLdrNeuralStereo(
 			}
 			if (a_role != NeuralStereoRouteRole::Main ||
 				!a_mainTransaction->PrepareRegions(regions, finalizedInputs->ActiveEyeMask(),
-					eyeCount, a_outputWidthPerEye, a_outputHeight)) {
+					a_outputWidthPerEye, a_outputHeight)) {
 				RequestHistoryReset();
 				return false;
 			}

@@ -558,27 +558,19 @@ namespace logger {
     template<class... T> void warn(T&&...) { ++warnings; }
 }
 namespace RE {
-    struct NiRTTI {};
-    inline NiRTTI shapeRTTI;
-    inline const NiRTTI* NiRTTI_BSMultiStreamInstanceTriShape = &shapeRTTI;
     template<class T> using NiPointer = std::shared_ptr<T>;
     struct NiCullingProcess { void* camera = nullptr; bool doCustomCullPlanes = false, updateAccumulateFlag = false; unsigned appended = 0; };
     struct Main { static void* WorldRootCamera() { static int camera; return &camera; } };
     struct NiAVObject {
-        enum class Flag { kPreProcessedNode = 1, kAlwaysDraw = 2 };
-        struct Flags { unsigned value = 0; bool any(Flag flag) const { return (value & unsigned(flag)) != 0; } } flags;
         struct Bound { float radius = 1; } worldBound;
         unsigned calls = 0;
         bool appCulled = false;
         virtual ~NiAVObject() = default;
-        virtual const NiRTTI* GetRTTI() const { return nullptr; }
         virtual void OnVisible(NiCullingProcess*, int32_t) { ++calls; }
-        const auto& GetFlags() const { return flags; }
         bool GetAppCulled() const { return appCulled; }
         void Cull(NiCullingProcess* process, int32_t index) { OnVisible(process, index); }
     };
     struct BSMultiStreamInstanceTriShape : NiAVObject {
-        const NiRTTI* GetRTTI() const override { return &shapeRTTI; }
         void OnVisible(NiCullingProcess*, int32_t) override;
     };
     struct NiNode : NiAVObject {

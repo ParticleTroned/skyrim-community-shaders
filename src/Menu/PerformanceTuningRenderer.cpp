@@ -2439,11 +2439,11 @@ namespace
 		state.epoch = epoch;
 		state.lastDrawFrame = frame;
 		const auto frameIdentity = summary.sampleFrameCount;
-		const auto renderIdentity = summary.sampleFrameCount;
-		state.feedback.Observe(ImGui::GetTime(), { { { summary.frameSampleMs, summary.hasFrameSample ? frameIdentity : 0 },
-													 { summary.gameGpuSampleMs, summary.hasGameGpuSample ? renderIdentity : 0 },
-													 { summary.gameCpuSampleMs, summary.hasGameCpuSample ? renderIdentity : 0 } } });
-		return state.feedback.Directions(ImGui::GetTime());
+		const auto now = ImGui::GetTime();
+		state.feedback.Observe(now, { { { summary.frameSampleMs, summary.hasFrameSample ? frameIdentity : 0 },
+									{ summary.gameGpuSampleMs, summary.hasGameGpuSample ? frameIdentity : 0 },
+									{ summary.gameCpuSampleMs, summary.hasGameCpuSample ? frameIdentity : 0 } } });
+		return state.feedback.Directions(now);
 	}
 
 	void RecordFeatureTimingEdit(Feature* feature)

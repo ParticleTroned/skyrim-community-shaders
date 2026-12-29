@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace Presets::ModlistSettings
 {
@@ -24,6 +25,9 @@ namespace Presets::ModlistSettings
 										 "ShowFPS", "ShowInOverlay", "ShowPreFGFrameTimeGraph", "ShowRenderTargets", "ShowVRAM", "TextSize" } },
 			{ "Weather Picker", { "Enabled", "Position", "PositionSet", "ShowInOverlay" } }
 		};
+
+		// Prior VR exports included this inert preference even when the overlay was hidden.
+		constexpr auto kRetiredOverlayKey = "ShowPostFGFrameTimeGraph";
 
 		bool Key(const Json& value)
 		{
@@ -102,6 +106,22 @@ namespace Presets::ModlistSettings
 		return true;
 	}
 
+	Json ReadInterface(Json settings, const Json& schema)
+	{
+		if (auto overlay = settings.find("Performance Overlay"); overlay != settings.end()) {
+			const auto field = overlay->find(kRetiredOverlayKey);
+			if (field != overlay->end() && field->is_boolean()) {
+				overlay->erase(field);
+				if (overlay->empty())
+					settings.erase(overlay);
+			}
+		}
+		std::string error;
+		if (!ValidateInterface(settings, schema, error))
+			throw std::runtime_error(error);
+		return settings;
+	}
+
 	Json PortableInterface(Json settings)
 	{
 		if (settings.contains("Menu") && settings["Menu"].contains("Theme"))
@@ -122,14 +142,11 @@ namespace Presets::ModlistSettings
 		const auto id = document.value("visualProfile", std::string{});
 		if (!id.empty() && !IsPackId(id))
 			throw std::runtime_error("Invalid modlist visual profile identifier.");
-		const auto preferences = document.value("interface", Json::object());
-		std::string error;
-		if (!ValidateInterface(preferences, interfaceSchema, error))
-			throw std::runtime_error(error);
+		auto preferences = ReadInterface(document.value("interface", Json::object()), interfaceSchema);
 		if (id.empty() && preferences.empty())
 			throw std::runtime_error("The modlist settings package is empty.");
 		if (document.contains("interface"))
-			document["interface"] = PortableInterface(preferences);
+			document["interface"] = PortableInterface(std::move(preferences));
 		return document;
 	}
 
@@ -143,7 +160,8 @@ namespace Presets::ModlistSettings
 			if (!fields.contains(section) || !values.is_object())
 				return false;
 			for (const auto& [key, value] : values.items()) {
-				(void)value;
+				if (section == "Performance Overlay" && key == kRetiredOverlayKey && value.is_boolean())
+					continue;
 				if (!Owns(section, key) && !(section == "Menu" && key == "FirstTimeSetupCompleted"))
 					return false;
 			}

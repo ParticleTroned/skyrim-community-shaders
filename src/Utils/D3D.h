@@ -42,19 +42,18 @@ namespace Util
 	void ApplyHighlightTintToTexture(ID3D11Texture2D* texture, bool isHighlighted, const std::array<float, 4>& highlightColor = { 1.0f, 0.5f, 0.0f, 0.3f });
 	HRESULT CreateOverlayTextureAndRTV(ID3D11Device* device, int width, int height, ID3D11Texture2D** outTex, ID3D11RenderTargetView** outRTV);
 
-	// VR-aware counts for render targets
-	inline int GetRenderTargetCount()
+	constexpr int GetRenderTargetCount()
 	{
 		return RE::RENDER_TARGETS::kVRTOTAL;
 	}
 
-	inline int GetDepthStencilCount()
+	constexpr int GetDepthStencilCount()
 	{
 		return RE::RENDER_TARGETS_DEPTHSTENCIL::kVRTOTAL;
 	}
 
 	/** @brief Checks a texture-backed render-target index; the material sentinel -1 is not a target. */
-	[[nodiscard]] inline bool IsValidRenderTargetIndex(std::int32_t index)
+	[[nodiscard]] constexpr bool IsValidRenderTargetIndex(std::int32_t index)
 	{
 		return index >= 0 && index < GetRenderTargetCount();
 	}

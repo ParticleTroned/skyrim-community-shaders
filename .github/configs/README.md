@@ -34,6 +34,8 @@ The required log files will be created at:
 Automatic detection prefers `CSX.log` and falls back to
 `CommunityShaders.log` when the current filename is absent. Use `-LogFile`
 to select an archived log explicitly.
+Every engine compilation must carry the VR marker. A mixed capture is
+rejected before the existing inventory is replaced, even with `-Force`.
 
 ### Running the Script
 
@@ -86,6 +88,10 @@ These files are automatically used by the GitHub Actions workflows during shader
 Maintain `runtime-foveated-compute-shaders-vr.yaml` separately from the
 engine log. Keep its default encoder, depth-output DLSS and FSR, sharpening
 and foveation entries aligned with the runtime compute shaders.
+The validation job stages each configured entry file by basename from
+`Shaders/Upscaling`, including nested RCAS and LumaSharpen files. It
+rejects missing or ambiguous names and resolves includes from the original
+merged `Shaders` directory.
 
 The files should be regenerated when:
 

@@ -62,8 +62,7 @@ RWTexture2D<float4> Results : register(u0);
 	float skylightingShadowVisibility = (id.x & 128) != 0 ? 0.2 : 0.8;
 	vsmVisibility = (id.x & 128) != 0 ? 0.8 : 0.2;
 	vsmSamples = 0;
-	uint eyeIndex = 0;
-	eyeIndex = (id.x >> 8) & 1;
+	uint eyeIndex = (id.x >> 8) & 1;
 	Input input = (Input)0;
 	float screenNoise = 0.5;
 @ENGINE_MASK@

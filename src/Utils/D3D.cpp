@@ -130,10 +130,11 @@ namespace Util
 
 	void BindFrameBufferConstantBuffersForCS(ID3D11DeviceContext* a_context, ID3D11Buffer* a_perFrame)
 	{
-		a_context->CSSetConstantBuffers(12, 1, &a_perFrame);
 		static REL::Relocation<ID3D11Buffer**> vrValues{ REL::Offset(0x3180688) };
-		if (auto values = vrValues.get(); values && *values)
-			a_context->CSSetConstantBuffers(13, 1, values);
+		auto* values = vrValues.get();
+		ID3D11Buffer* buffers[] = { a_perFrame, values ? *values : nullptr };
+		// Leave b13 untouched until the engine publishes its stereo constants.
+		a_context->CSSetConstantBuffers(12, buffers[1] ? 2u : 1u, buffers);
 	}
 
 	void BindSharedDataConstantBuffersForPS(ID3D11DeviceContext* a_context)

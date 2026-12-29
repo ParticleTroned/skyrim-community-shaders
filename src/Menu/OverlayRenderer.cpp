@@ -2,7 +2,6 @@
 #ifdef DEVBENCH_BRIDGE_ENABLED
 #	include "Features/PerformanceOverlay/ABTesting/ABComparisonRunner.h"
 #endif
-#include "HomePageRenderer.h"
 #include "OverlayPolicy.h"
 #include "PerformanceTuningRenderer.h"
 #include "ProfilerRecordingUI.h"

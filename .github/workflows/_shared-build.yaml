@@ -322,8 +322,11 @@ jobs:
                       --optimization-level 3 --strip-debug-defines --max-warnings 0 --suppress-warnings X1519 --dedupe
                   fi
                   if [ -n "$RUNTIME_CONFIG" ]; then
+                    # The pinned compiler only resolves basenames within its input directory.
+                    python tools/shader_compile_policy.py --stage-runtime-inputs "$RUNTIME_CONFIG" \
+                      build/VR/aio/Shaders/Upscaling build/RuntimeShaderInputs
                     hlslkit-compile --fxc "${{ steps.find_fxc.outputs.fxc_path }}" \
-                      --shader-dir build/VR/aio/Shaders/Upscaling \
+                      --shader-dir build/RuntimeShaderInputs \
                       --output-dir build/RuntimeShaderValidation \
                       --extra-includes build/VR/aio/Shaders \
                       --config "$RUNTIME_CONFIG" --optimization-level 3 \

@@ -24,8 +24,7 @@ RWStructuredBuffer<float4> Results : register(u0);
 	input.ModelPosition = input.WorldPosition.xyz;
 	// Partial shelter keeps weak-rain bead occlusion active below the wet-film rain threshold.
 	sh2 sky = Skylighting::UNIT_SH * 0.6;
-	uint eyeIndex = 0;
-	eyeIndex = id.x / 256;
+	uint eyeIndex = id.x / 256;
 	WetnessSurfaceState wet = CreateWetnessSurfaceState(input, normal, normal, float3(0, 0, 500), view,
 		surfaceWaterHeight, true, eyeIndex,
 #	if !defined(SKIN) && !defined(HAIR)
@@ -301,8 +300,7 @@ WetnessLightingState CreateTestFilmLighting(WetnessSurfaceState wet, float3 norm
 	float shoreRange = max(1.0, (float)SharedData::wetternessSettings.ShoreRange);
 	const float heights[8] = { -2 * shoreRange, -shoreRange, -0.5 * shoreRange, 0, 0.4999, 0.5001, 12, 76 };
 	uint sampleIndex = id.x % 8;
-	uint eyeIndex = 0;
-	eyeIndex = (id.x / 8) % 2;
+	uint eyeIndex = (id.x / 8) % 2;
 	float waterHeight = eyeIndex == 0 ? 100.0 : -200.0;
 	float3 normal = float3(0, 0, 1);
 	PS_INPUT input = (PS_INPUT)0;

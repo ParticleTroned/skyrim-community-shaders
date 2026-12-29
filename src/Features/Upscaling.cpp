@@ -33,7 +33,6 @@
 #include "Features/Upscaling/MotionSharpeningSettings.h"
 #include "Features/Upscaling/NeuralRendering/ConfigurationSerialization.h"
 #include "Features/Upscaling/NeuralRendering/Renderer.h"
-#include "Features/Upscaling/NvidiaComIdentity.h"
 #include "Features/Upscaling/ReflexPolicy.h"
 #include "Features/Upscaling/UpscalingProviderSelectionPolicy.h"
 #include "Features/Upscaling/VRRenderScaleDevBenchBridge.h"
@@ -780,11 +779,10 @@ namespace UpscalingDetail
 			settings.fsr4RuntimeSelectionSchemaVersion, Upscaling::kFsr4RuntimeSelectionSchemaVersion);
 	}
 
-	bool ShouldUseReducedResolutionForUpscaling(Upscaling::UpscaleMethod a_upscaleMethod, const float2& a_resolutionScale)
+	bool ShouldUseReducedResolutionForUpscaling(const float2& a_resolutionScale)
 	{
-		return IsVendorUpscalingMethod(a_upscaleMethod) &&
-		       (a_resolutionScale.x < kDynamicResolutionUpscalingScaleThreshold ||
-				   a_resolutionScale.y < kDynamicResolutionUpscalingScaleThreshold);
+		return a_resolutionScale.x < kDynamicResolutionUpscalingScaleThreshold ||
+		       a_resolutionScale.y < kDynamicResolutionUpscalingScaleThreshold;
 	}
 
 	enum class DynamicResolutionOverride : uint8_t
@@ -802,7 +800,7 @@ namespace UpscalingDetail
 		static bool originalEnabled = false;
 		static bool overrideActive = false;
 
-		const static auto address = REL::ID{508794}.address();
+		const static auto address = REL::ID{ 508794 }.address();
 		auto* enabled = reinterpret_cast<bool*>(address);
 		const bool targetOverrideActive = a_override != DynamicResolutionOverride::RestoreOriginal;
 		if (targetOverrideActive && !overrideActive)
@@ -1745,9 +1743,9 @@ bool Upscaling::IsTextureStreamingTransitionActive() const noexcept
 	return postLoadRuntimeResetPending.load(std::memory_order_acquire) ||
 	       pendingPerfModeRenderTargetRecreate.load(std::memory_order_acquire) ||
 	       perfModeRenderTargetRecreateInProgress.load(std::memory_order_acquire) ||
-	       ((IsVRRenderScaleTransitionPending(transition) ||
-									   deferredVRRenderScalePostLoadRecoveryEpoch.load(std::memory_order_acquire) != 0 ||
-									   vrRenderScaleMemoryTrimPending.load(std::memory_order_acquire))) ||
+	       IsVRRenderScaleTransitionPending(transition) ||
+	       deferredVRRenderScalePostLoadRecoveryEpoch.load(std::memory_order_acquire) != 0 ||
+	       vrRenderScaleMemoryTrimPending.load(std::memory_order_acquire) ||
 	       IsNeuralRenderingInsertionTransitionBlocked();
 }
 
@@ -2450,11 +2448,6 @@ bool Upscaling::ShouldApplyDLSSSharpening() const
 	return settings.sharpnessDLSS > 0.0f && GetDLSSSharpenerMode() != DLSSSharpenerMode::Off;
 }
 
-bool Upscaling::ShouldRouteDLSSMainPassThroughSharpener() const
-{
-	return ShouldApplyDLSSSharpening();
-}
-
 bool Upscaling::CanChangeFSRSharedGuideInputs() const noexcept
 {
 #ifdef DEVBENCH_BRIDGE_ENABLED
@@ -2804,8 +2797,6 @@ void Upscaling::ConfigureUpscaling(RE::BSGraphics::State* a_viewport)
 	if (vendorProjectionDirty && !dynamicResolutionDirty)
 		UpdateCameraData();
 	EnsureResourcesCurrent(upscaleMethod);
-
-	// Disable dynamic resolution unless the game explicitly enables it.
 }
 
 bool Upscaling::ApplyLockedFullResolutionDynamicResolutionState(RE::BSGraphics::State* a_viewport)
@@ -2848,57 +2839,34 @@ bool Upscaling::ApplyDynamicResolutionState(RE::BSGraphics::State* a_viewport)
 		return ApplyLockedFullResolutionDynamicResolutionState(a_viewport);
 	}
 
-	auto& runtimeData = a_viewport->GetRuntimeData();
-	auto upscaleMethod = GetRuntimeUpscaleMethod();
+	const auto upscaleMethod = GetRuntimeUpscaleMethod();
 	if (!IsVendorUpscalingMethod(upscaleMethod))
 		return false;
+	if (!ShouldUseReducedResolutionForUpscaling(resolutionScale))
+		return ApplyLockedFullResolutionDynamicResolutionState(a_viewport);
 
-	const bool shouldUseReducedResolution = ShouldUseReducedResolutionForUpscaling(upscaleMethod, resolutionScale);
-
-	{
-		// CSX owns the VR vendor-resolution contract in this branch. Keep Skyrim's
-		// automatic controller off so it cannot mutate the fixed ratios below.
-		bool cameraDataDirty = SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::ForceDisabled);
-		if (shouldUseReducedResolution) {
-			if (runtimeData.dynamicResolutionPreviousWidthRatio != runtimeData.dynamicResolutionWidthRatio ||
-				runtimeData.dynamicResolutionPreviousHeightRatio != runtimeData.dynamicResolutionHeightRatio ||
-				runtimeData.dynamicResolutionWidthRatio != resolutionScale.x ||
-				runtimeData.dynamicResolutionHeightRatio != resolutionScale.y ||
-				runtimeData.dynamicResolutionLock != 0 ||
-				dynamicResolutionWidthRatio != resolutionScale.x ||
-				dynamicResolutionHeightRatio != resolutionScale.y) {
-				runtimeData.dynamicResolutionPreviousWidthRatio = runtimeData.dynamicResolutionWidthRatio;
-				runtimeData.dynamicResolutionPreviousHeightRatio = runtimeData.dynamicResolutionHeightRatio;
-				runtimeData.dynamicResolutionWidthRatio = resolutionScale.x;
-				runtimeData.dynamicResolutionHeightRatio = resolutionScale.y;
-				runtimeData.dynamicResolutionLock = 0;
-				dynamicResolutionWidthRatio = resolutionScale.x;
-				dynamicResolutionHeightRatio = resolutionScale.y;
-				cameraDataDirty = true;
-			}
-		} else {
-			if (runtimeData.dynamicResolutionPreviousWidthRatio != 1.0f ||
-				runtimeData.dynamicResolutionPreviousHeightRatio != 1.0f ||
-				runtimeData.dynamicResolutionWidthRatio != 1.0f ||
-				runtimeData.dynamicResolutionHeightRatio != 1.0f ||
-				runtimeData.dynamicResolutionLock != 1 ||
-				dynamicResolutionWidthRatio != 1.0f ||
-				dynamicResolutionHeightRatio != 1.0f) {
-				runtimeData.dynamicResolutionPreviousWidthRatio = 1.0f;
-				runtimeData.dynamicResolutionPreviousHeightRatio = 1.0f;
-				runtimeData.dynamicResolutionWidthRatio = 1.0f;
-				runtimeData.dynamicResolutionHeightRatio = 1.0f;
-				runtimeData.dynamicResolutionLock = 1;
-				dynamicResolutionWidthRatio = 1.0f;
-				dynamicResolutionHeightRatio = 1.0f;
-				cameraDataDirty = true;
-			}
-		}
-		if (cameraDataDirty)
-			UpdateCameraData();
-		return cameraDataDirty;
+	// Keep Skyrim's automatic controller from changing the fixed vendor ratios.
+	auto& runtimeData = a_viewport->GetRuntimeData();
+	bool cameraDataDirty = SetDynamicResolutionOverrideForUpscaling(DynamicResolutionOverride::ForceDisabled);
+	if (runtimeData.dynamicResolutionPreviousWidthRatio != runtimeData.dynamicResolutionWidthRatio ||
+		runtimeData.dynamicResolutionPreviousHeightRatio != runtimeData.dynamicResolutionHeightRatio ||
+		runtimeData.dynamicResolutionWidthRatio != resolutionScale.x ||
+		runtimeData.dynamicResolutionHeightRatio != resolutionScale.y ||
+		runtimeData.dynamicResolutionLock != 0 ||
+		dynamicResolutionWidthRatio != resolutionScale.x ||
+		dynamicResolutionHeightRatio != resolutionScale.y) {
+		runtimeData.dynamicResolutionPreviousWidthRatio = runtimeData.dynamicResolutionWidthRatio;
+		runtimeData.dynamicResolutionPreviousHeightRatio = runtimeData.dynamicResolutionHeightRatio;
+		runtimeData.dynamicResolutionWidthRatio = resolutionScale.x;
+		runtimeData.dynamicResolutionHeightRatio = resolutionScale.y;
+		runtimeData.dynamicResolutionLock = 0;
+		dynamicResolutionWidthRatio = resolutionScale.x;
+		dynamicResolutionHeightRatio = resolutionScale.y;
+		cameraDataDirty = true;
 	}
-
+	if (cameraDataDirty)
+		UpdateCameraData();
+	return cameraDataDirty;
 }
 
 void Upscaling::PrepareFullResolutionPostProcessing(RE::BSGraphics::State* a_viewport, bool a_resetProjection)
@@ -3114,10 +3082,9 @@ void Upscaling::ClearShaderCacheScoped()
 
 void Upscaling::ClearUpscalingShaderCache()
 {
-	for (int i = 0; i < 5; ++i) {
-		encodeTexturesCS[i].Reset();
-	}
-	encodeTexturesCSDepthOutput.Reset();
+	encodeTexturesCS.Reset();
+	encodeTexturesDLSSCS.Reset();
+	encodeTexturesFSRCS.Reset();
 
 	depthRefractionUpscalePS.Reset();
 	underwaterMaskUpscalePS.Reset();
@@ -3187,28 +3154,12 @@ void Upscaling::PostDisplay()
 
 bool Upscaling::IsUpscalingActive() const
 {
-	auto method = GetRuntimeUpscaleMethod();
-
-	// Only consider vendor upscalers (FSR/DLSS) as "active" when the
-	// selected method actually produces a downscale. If the renderer is
-	// currently running at 1:1 (no downscale), treat upscaling as inactive.
-	if (!IsVendorUpscalingMethod(method)) {
-		return false;
-	}
-
-	return resolutionScale.x < kDynamicResolutionUpscalingScaleThreshold ||
-	       resolutionScale.y < kDynamicResolutionUpscalingScaleThreshold;
+	return IsVendorUpscalingMethod(GetRuntimeUpscaleMethod()) && ShouldUseReducedResolutionForUpscaling(resolutionScale);
 }
 
 bool Upscaling::IsSubmitStageUpscalingActive() const
 {
-	if (IsSubmitStageDeviceLost()) {
-		return false;
-	}
-
-	const bool submitStageSceneActive = IsPerfModePresentationActive();
-
-	return submitStageSceneActive;
+	return !IsSubmitStageDeviceLost() && IsPerfModePresentationActive();
 }
 
 bool Upscaling::IsPerfModeRenderTargetRecreateInProgress() const
@@ -3890,7 +3841,7 @@ void Upscaling::Upscale()
 		auto& temporalAAMask = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGETS::kTEMPORAL_AA_MASK];
 		auto& normals = renderer->GetRuntimeData().renderTargets[deferred->forwardRenderTargets[2]];
 		auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
-		auto* encodeShader = GetEncodeTexturesCS();
+		auto* encodeShader = GetEncodeTexturesCS(upscaleMethod);
 		if (!temporalAAMask.SRV || !normals.SRV || !motionVector.SRV || !motionVector.texture || !depth.depthSRV || !encodeShader ||
 			!upscalingDataCB || !main.texture || !reactiveMaskTexture || !reactiveMaskTexture->resource || !reactiveMaskTexture->uav ||
 			!transparencyCompositionMaskTexture || !transparencyCompositionMaskTexture->resource || !transparencyCompositionMaskTexture->uav) {
@@ -3983,7 +3934,7 @@ void Upscaling::Upscale()
 			}
 
 			try {
-				EnsureVRIntermediateTextures(eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut,
+				EnsureVRIntermediateTextures(upscaleMethod, eyeWidthIn, eyeHeightIn, eyeWidthOut, eyeHeightOut,
 					REX::W32::AsReal(main.texture), REX::W32::AsReal(motionVector.texture), reactiveMaskTexture->resource.get(), transparencyCompositionMaskTexture->resource.get(), contractGeneration, &sourceDescriptions);
 			} catch (const std::exception& e) {
 				logger::warn("[Upscaling] Failed to create VR encode intermediates: {}", e.what());
@@ -4109,7 +4060,7 @@ void Upscaling::Upscale()
 			auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 			const bool foveatedOutputToSharpener =
 				upscaleMethod == UpscaleMethod::kDLSS &&
-				ShouldRouteDLSSMainPassThroughSharpener() &&
+				ShouldApplyDLSSSharpening() &&
 				sharpenerTexture &&
 				sharpenerTexture->resource &&
 				sharpenerTexture->srv &&
@@ -4300,7 +4251,6 @@ void Upscaling::UpscaleDepth()
 	auto& depth = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN];
 	auto& depthCopy = renderer->GetDepthStencilData().depthStencils[RE::RENDER_TARGETS_DEPTHSTENCIL::kMAIN_COPY];
 	auto& refractionNormals = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kREFRACTION_NORMALS];
-	auto& saoCameraZ = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kSAO_CAMERAZ];
 	auto& underwaterMask = renderer->GetRuntimeData().renderTargets[RE::RENDER_TARGET::kUNDERWATER_MASK];
 
 	if (!depth.texture || !depthCopy.texture || !depthCopy.depthSRV ||
@@ -4308,7 +4258,7 @@ void Upscaling::UpscaleDepth()
 		return;
 	}
 	if (depthUpscaleActive &&
-		(!depth.views[0] || !refractionNormals.texture || !refractionNormals.textureCopy || !refractionNormals.SRVCopy || !refractionNormals.RTV || !saoCameraZ.RTV)) {
+		(!depth.views[0] || !refractionNormals.texture || !refractionNormals.textureCopy || !refractionNormals.SRVCopy || !refractionNormals.RTV)) {
 		return;
 	}
 	if (depthUpscaleActive && (!depthCopy.stencilSRV || depth.texture == depthCopy.texture)) {
@@ -4394,11 +4344,9 @@ void Upscaling::UpscaleDepth()
 		ID3D11ShaderResourceView* srvs[] = { REX::W32::AsReal(refractionNormals.SRVCopy), REX::W32::AsReal(depthCopy.depthSRV), REX::W32::AsReal(depthCopy.stencilSRV) };
 		context->PSSetShaderResources(0, ARRAYSIZE(srvs), srvs);
 
-		// kSAO_CAMERAZ is at quarter-stereo resolution in VR; the full-stereo viewport would
-		// corrupt only the top-left quarter. The engine's ISSAOCameraZ pass populates it correctly.
-		ID3D11RenderTargetView* rtvs[] = { REX::W32::AsReal(refractionNormals.RTV),
-			nullptr };
-		context->OMSetRenderTargets(2, rtvs, REX::W32::AsReal(depth.views[0]));
+		// The engine's separate ISSAOCameraZ pass owns the quarter-resolution depth target.
+		auto* refractionRTV = REX::W32::AsReal(refractionNormals.RTV);
+		context->OMSetRenderTargets(1, &refractionRTV, REX::W32::AsReal(depth.views[0]));
 
 		context->PSSetShader(depthUpscalePS, nullptr, 0);
 		context->Draw(3, 0);
@@ -4418,7 +4366,7 @@ void Upscaling::UpscaleDepth()
 		CopyResourceIfNonAliased(context, REX::W32::AsReal(depthCopy.texture), REX::W32::AsReal(depth.texture));
 	}
 
-	if (!(ShouldDeferVRProjectedMaskRepair(*this, state))) {
+	if (!ShouldDeferVRProjectedMaskRepair(*this, state)) {
 		CS_GPU_PASS("Upscaling::UnderwaterMaskUpscale");
 
 		viewport.Width = screenSize.x * 0.5f;

@@ -186,12 +186,12 @@ struct Upscaling
 		return deviceRemoved;
 	}
 
-	UnrelatedShader encodeTexturesCS[5], encodeTexturesCSDepthOutput;
+	UnrelatedShader encodeTexturesCS, encodeTexturesDLSSCS, encodeTexturesFSRCS;
 	UnrelatedShader depthRefractionUpscalePS, underwaterMaskUpscalePS;
 	UnrelatedShader underwaterMaskUpscaleDynamicDepthNoStencilPS, underwaterMaskUpscaleRawDepthNoStencilPS;
 	UnrelatedShader cameraMotionVectorsPS, upscaleVS, foveatedPeripheryCS;
 	UnrelatedShader foveatedCenterBlendCS, foveatedCenterBlendUnormCS, foveatedSpatialCompositeCS, peripheryTAACS;
-	UnrelatedShader submitStageStretchCS, vrDesktopMirrorBlitPS, vrMenuLayerCompositePS;
+	UnrelatedShader submitStageStretchCS, vrDesktopMirrorBlitPS;
 	winrt::com_ptr<ID3D11RenderTargetView> vrDesktopMirrorBlitRTV;
 	winrt::com_ptr<ID3D11Texture2D> vrDesktopMirrorBlitTarget;
 	winrt::com_ptr<ID3D11ComputeShader> copyRawDepthRegionCS;
@@ -266,6 +266,8 @@ int main()
 				"Compiler recovery alone must not bypass the failure latch");
 
 			upscaling.ClearShaderCache();
+			Require(upscaling.encodeTexturesCS.resets == 2 && upscaling.encodeTexturesDLSSCS.resets == 2 && upscaling.encodeTexturesFSRCS.resets == 2,
+				"Device and shader invalidation must reset every encoder variant");
 			Require(upscaling.foveatedCenterBlendCS.resets == 2 && upscaling.foveatedCenterBlendUnormCS.resets == 2,
 				"Shader invalidation must reset both foveated center output formats");
 			Require(upscaling.EnsureHMDMaskClearResources() && compileCalls == 2 && bufferCalls == 1,

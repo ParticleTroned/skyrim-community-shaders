@@ -735,7 +735,7 @@ void Upscaling::RefreshRuntimeResolutionPlan(
 		plan.owner = ResolutionOwner::VendorDynamicResolution;
 		const bool dlssUsesSharpenerOutput =
 			plan.upscaleMethod == UpscaleMethod::kDLSS &&
-			ShouldRouteDLSSMainPassThroughSharpener();
+			ShouldApplyDLSSSharpening();
 		plan.outputTarget = dlssUsesSharpenerOutput ?
 		                        UpscalingOutputTarget::Sharpener :
 		                        UpscalingOutputTarget::Main;

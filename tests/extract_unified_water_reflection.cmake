@@ -14,7 +14,7 @@ string(REPLACE "\r\n" "\n" _water "${_water}")
 include("${PROJECT_ROOT}/tests/extract_source_region.cmake")
 extract_between("${_water}"
     "\ttemplate <class Entry>\n\tvoid EraseEntry"
-    "\n\tfloat ClampFiniteOrDefault"
+    "\n\tvoid SanitizeSettings("
     "water_entry_cleanup_under_test.h")
 extract_between("${_water}"
     "namespace\n{\n\tRE::BSWaterShaderProperty* GetWaterProperty"

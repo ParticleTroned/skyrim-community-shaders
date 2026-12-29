@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Utils/HardwareProfile.h"
+#include <algorithm>
 #include <string_view>
 
 namespace PerformancePresets
@@ -15,12 +16,16 @@ namespace PerformancePresets
 
 	inline constexpr std::string_view Automatic = "Automatic";
 
+	/** A saved profile inherits exactly one concrete tier, without resolving hardware. */
+	inline bool IsBaseTier(std::string_view name)
+	{
+		return std::ranges::find(Util::Hardware::TierNames, name) != Util::Hardware::TierNames.end();
+	}
+
 	/** VR quality tiers keep the AO-only resource contract; explicit GI presets stay available. */
 	inline std::string_view ScreenSpacePreset(std::string_view preset)
 	{
-		if (preset == "Performance")
-			return "AO only";
-		if (preset == "Balanced" || preset == "Quality")
+		if (IsBaseTier(preset))
 			return "AO only";
 		return preset;
 	}

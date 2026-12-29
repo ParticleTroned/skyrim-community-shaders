@@ -100,6 +100,12 @@ function Invoke-ShaderConfigGeneration {
         if ($capturedVariants -eq 0) {
             throw "No engine-managed shader source compilations were found in $resolvedLog"
         }
+        foreach ($record in $compileRecords) {
+            $markers = @(($record.Groups[3].Value -split '\s+') -cmatch '^VR(?:=|$)')
+            if (-not $markers.Count -or ($markers -cnotmatch '^VR(?:=1?)?$')) {
+                throw "Missing or invalid VR shader marker for $($record.Groups[2].Value) in $resolvedLog"
+            }
+        }
         $queueStates = [regex]::Matches($logContent, '\[ShaderTiming\][^\r\n]*?remaining=(\d+)')
         if ($queueStates.Count -eq 0) {
             throw 'No shader queue-state records were found; preserve a completed log before generating an inventory'

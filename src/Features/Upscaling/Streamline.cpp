@@ -3590,7 +3590,7 @@ bool Streamline::Upscale(ID3D11Resource* a_upscalingTexture, ID3D11Resource* a_r
 	// Isolate each eye input before writing the combined sharpener target.
 	const bool useSharpenerOutput =
 		sharpenerOutputReady &&
-		upscaling.ShouldRouteDLSSMainPassThroughSharpener();
+		upscaling.ShouldApplyDLSSSharpening();
 	ID3D11Resource* colorOut = useSharpenerOutput ? upscaling.sharpenerTexture->resource.get() : a_upscalingTexture;
 	ID3D11UnorderedAccessView* colorOutUAV = useSharpenerOutput ? upscaling.sharpenerTexture->uav.get() : REX::W32::AsReal(mainTarget.UAV);
 	const bool outputToSharpener = useSharpenerOutput;

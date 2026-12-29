@@ -185,7 +185,6 @@ struct Upscaling
 	bool IsRenderScaleModeRequested() const { return requested; }
 	uint64_t GetVRVendorEffectiveWorkGateState() const { return 1; }
 	bool GetRuntimeFSR4Enabled() const { return settings.fsr4RuntimeEnable; }
-	bool d3d12SwapChainActive = false;
 	enum class ResolutionOwner
 	{
 		Native,

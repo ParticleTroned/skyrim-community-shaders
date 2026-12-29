@@ -48,7 +48,7 @@ namespace Util
 
 	RE::TESObjectREFR* GetOwnUserData(const RE::NiAVObject* object)
 	{
-		return object ? REL::RelocateMember<RE::TESObjectREFR*>(object, 0x110) : nullptr;
+		return object ? object->userData : nullptr;
 	}
 
 	void RefreshForcedWeatherSky(RE::Sky* a_sky)

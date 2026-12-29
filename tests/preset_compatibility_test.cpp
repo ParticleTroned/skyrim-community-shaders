@@ -214,6 +214,14 @@ int main()
 		const auto original = future;
 		assert(!PresetCompatibility::PrepareUserSave(future, "CSX 3.21.0-VR", true, saveError) && future == original);
 	}
+	for (const auto runtime : { "SE", "AE" }) {
+		auto foreign = legacyUser;
+		foreign["Settings Format"]["runtime"] = runtime;
+		foreign["Performance Overlay"]["ShowPostFGFrameTimeGraph"] = true;
+		const auto original = foreign;
+		assert(!PresetCompatibility::PrepareUserSave(foreign, "CSX 3.21.0-VR", true, saveError));
+		assert(foreign == original && !saveError.empty());
+	}
 	for (const auto runtime : { "CSX 3.21.0-SE", "CSX 3.21.0-AE" }) {
 		auto rejectedUser = originalUser;
 		assert(!PresetCompatibility::PrepareUserSave(rejectedUser, runtime, true, saveError));

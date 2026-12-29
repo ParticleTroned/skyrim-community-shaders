@@ -164,7 +164,6 @@ namespace globals
 		float* cameraNear = &testNear;
 	}
 }
-bool UseSplitPerEyeFSRContexts() { return true; }
 bool ShouldEmitFidelityFXDiagLogs() { return false; }
 uint32_t UpscalerVersionToString(uint32_t a_version) { return a_version; }
 const char* GetHostFsrSdkLabel() { return "host FSR"; }
